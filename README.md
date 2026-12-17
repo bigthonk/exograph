@@ -1,5 +1,8 @@
 # Exograph
 
+[![crates.io](https://img.shields.io/crates/v/exograph.svg)](https://crates.io/crates/exograph)
+[![CI](https://github.com/bigthonk/exograph/actions/workflows/ci.yml/badge.svg)](https://github.com/bigthonk/exograph/actions/workflows/ci.yml)
+
 **A memory you own, that works for you, for your AI assistants, and for the code you
 build together.**
 
@@ -10,52 +13,47 @@ was stated or inferred, when it was true, and what replaced it.
 
 This project is unrelated to exograph.dev.
 
-## Why I built this
+## Get started
 
-I was frustrated with how AI memory works today.
+```sh
+curl -fsSL https://github.com/bigthonk/exograph/releases/latest/download/install.sh | sh
+exograph init
+```
 
-**The memory built into Claude and ChatGPT is thin, and it is locked in.** Switch models
-and the context goes with it, or the new model only half understands it. You can't take
-it to another provider, or use two providers at once on the same work. The memory
-belongs to the product, not to you, and the models themselves are changing every few
-months. The thing that should last is the context.
+Or install with `brew install bigthonk/tap/exograph` or `cargo install exograph`
+([Install](#install) has the details). `init` makes your memory in `~/exograph` and
+connects it to Claude Code, Claude Desktop, Cursor and Codex, whichever you have.
+Restart the client and ask it to remember something.
 
-**You can't tell your ideas from the AI's.** After a few months, an assistant's memory is
-a blend of what you said, what it inferred, and what it got wrong. Nothing marks which
-is which, so when a wrong idea gets in, it is hard to find and harder to unwind.
+## See it
 
-**Markdown memory is the right base, but on its own it falls short.** Most open memory
-tools, and most "second brain" setups, come down to a folder of Markdown notes. That is
-a good choice: it's readable, it lasts, and you own it. But a plain folder of notes
-breaks down once AI writes to it:
+![The demo tour: a plain folder of notes in git on the left, Exograph on the right](demo/media/tour.gif)
 
-- **No authorship per line.** A note mixes your words with the AI's paraphrase of them,
-  and nothing says which line came from whom, or from which model.
-- **Edits erase.** When an assistant "updates" a note, it rewrites it. Your original
-  framing is gone, and git can tell you the file changed, but not which belief replaced
-  which.
-- **No sense of time.** An old fact and its replacement sit side by side, or the old one
-  is silently overwritten. "What did we believe in June?" has no answer.
-- **No evidence.** Nothing records what the AI had read when it wrote a line, so you
-  can't check what an inference was based on.
-- **Cut off from the code.** Notes name functions and files that get renamed or
-  rewritten, and nothing notices when the code under a note changes.
-- **Costly to read.** The assistant either reads whole files, which costs tokens, or
-  searches by similarity, which is fuzzy. Neither gives an exact answer to "who decided
-  this, and when?"
-- **All or nothing.** It's one folder: share it and you share everything.
+The same questions about an invented company, asked of a folder of notes in git and of
+Exograph: who may see what, who moved a launch date and what it had read first, and
+what a person said versus what an assistant guessed.
 
-**A second brain now has three users.** An Obsidian-style second brain only had to work
-for you. The memory we are building now is a mix of our ideas, the models' reasoning and
-our codebases, so it has to work for three readers:
+![The atlas: the tour's four beats, two readers side by side](demo/media/viz.gif)
 
-- **You,** as plain notes you can read and own, and add to through the server (editing
-  by hand is a [known limit](#writing-as-a-person));
-- **an AI,** as exact, cheap answers with their sources;
-- **the deterministic software you're building with it,** as code, history and links it
-  can check, rebuilt identically every time.
+The same memory drawn as an atlas: a vault is an island, a folder a region, a note a disc
+of signed lines. Each beat of the tour is a real call made through the server, shown as
+two people see it: an island sealed in one pane is something that reader may not see.
 
-Exograph is my attempt at all three.
+Both run on your machine from a checkout of this repository. Seeding the demo takes about
+10 s (measured); see [demo/](demo/).
+
+## Why, in short
+
+- **The memory built into AI products is locked in.** Switch models or providers and
+  the context goes with it. Exograph keeps it as files you own, served to any client.
+- **You can't tell your ideas from the AI's.** Here every line says who wrote it, whether
+  it was stated or inferred, and what it was based on.
+- **Edits erase.** Exograph only appends: an idea that changes keeps its history, so
+  "what did we believe in June?" has an answer.
+- **Notes drift from the code.** A note can point at a function at a commit, and Exograph
+  notices when that code changes.
+
+The longer version is [Why I built this](#why-i-built-this).
 
 ## What it looks like
 
@@ -86,23 +84,6 @@ From lines like these, Exograph can answer questions a folder of notes can't:
 
 Exograph never rewrites a line. It only appends to notes, so unwinding a bad idea
 means finding its line and the lines that cite it, not reconstructing a rewritten file.
-
-## See it
-
-![The demo tour: a plain folder of notes in git on the left, Exograph on the right](demo/media/tour.gif)
-
-The same questions about an invented company, asked of a folder of notes in git and of
-Exograph: who may see what, who moved a launch date and what it had read first, and
-what a person said versus what an assistant guessed.
-
-![The atlas: the tour's four beats, two readers side by side](demo/media/viz.gif)
-
-The same memory drawn as an atlas: a vault is an island, a folder a region, a note a disc
-of signed lines. Each beat of the tour is a real call made through the server, shown as
-two people see it: an island sealed in one pane is something that reader may not see.
-
-Both run on your machine once the binary is built. Seeding the demo takes about 10 s
-(measured); see [demo/](demo/).
 
 ## Portable by design
 
@@ -165,24 +146,6 @@ and 2026-12-05.
   against git itself need no model either (`docs/EVAL.md`, "How to run"): 1,519 calls
   on 2026-12-11 at commit `3b20cc7`, no mismatch.
 
-## Where it is going: from one person to an organisation
-
-It started as memory for one person. The natural next step, and where the work is now,
-is memory for a whole organisation.
-
-The intelligence of a company is not in any one model. It is in how its people and
-agents work together, and that needs a shared memory to run on. That shared memory has
-to know who wrote what, keep private things private, let a person's assistant see only
-what that person may see, and hold both the code and what people have learned about it
-(`docs/VISION.md`).
-
-What already works for this:
-- **Vaults per scope:** one for the organisation, each team, each person and each agent.
-- **Identity chains:** "Alice's assistant, acting for Alice".
-- **Access** that follows from both.
-- **A hosted mode,** in preview, where many people and agents connect to one server, each
-  with their own credential.
-
 ## Install
 
 ```sh
@@ -224,15 +187,16 @@ server clones and indexes in the background. Every command uses `~/exograph` unl
 clients: it never rewrites `exograph.toml`. `exograph init --help` lists the options.
 
 **Try the demo,** if you like. It needs a checkout of this repository and Python 3.9 or
-later: `demo/setup --fresh && demo/tour` seeds an invented company and runs the story
-above. [demo/README.md](demo/README.md) has the visualization and the Claude Code path.
+later: `demo/setup --fresh && demo/tour` seeds an invented company and runs the story in
+[See it](#see-it). [demo/README.md](demo/README.md) has the visualization and the Claude
+Code path.
 
-### A root of your own
+## Teams and access, by hand
 
-The steps below build a root by hand, with two people, a team and an agent, to show
-what the access rules do. To build from a checkout instead of installing, you need
-Rust 1.100 or later, a C compiler (the build compiles SQLite and the tree-sitter
-grammars) and `git`:
+`exograph init` makes a root for one person. The steps below build one by hand, with two
+people, a team and an agent, to show what the access rules do. To build from a checkout
+instead of installing, you need Rust 1.100 or later, a C compiler (the build compiles
+SQLite and the tree-sitter grammars) and `git`:
 
 ```sh
 cargo build --release          # the binary is target/release/exograph
@@ -396,6 +360,71 @@ and writes are committed to each vault's git. It has no TLS of its own, so run i
 a proxy, and name the host clients use with `--allowed-host`: the server answers only
 its loopback names and its own address otherwise. The details are in
 `docs/CONTRACT.md` section 7.4.
+
+## Why I built this
+
+I was frustrated with how AI memory works today.
+
+**The memory built into Claude and ChatGPT is thin, and it is locked in.** Switch models
+and the context goes with it, or the new model only half understands it. You can't take
+it to another provider, or use two providers at once on the same work. The memory
+belongs to the product, not to you, and the models themselves are changing every few
+months. The thing that should last is the context.
+
+**You can't tell your ideas from the AI's.** After a few months, an assistant's memory is
+a blend of what you said, what it inferred, and what it got wrong. Nothing marks which
+is which, so when a wrong idea gets in, it is hard to find and harder to unwind.
+
+**Markdown memory is the right base, but on its own it falls short.** Most open memory
+tools, and most "second brain" setups, come down to a folder of Markdown notes. That is
+a good choice: it's readable, it lasts, and you own it. But a plain folder of notes
+breaks down once AI writes to it:
+
+- **No authorship per line.** A note mixes your words with the AI's paraphrase of them,
+  and nothing says which line came from whom, or from which model.
+- **Edits erase.** When an assistant "updates" a note, it rewrites it. Your original
+  framing is gone, and git can tell you the file changed, but not which belief replaced
+  which.
+- **No sense of time.** An old fact and its replacement sit side by side, or the old one
+  is silently overwritten. "What did we believe in June?" has no answer.
+- **No evidence.** Nothing records what the AI had read when it wrote a line, so you
+  can't check what an inference was based on.
+- **Cut off from the code.** Notes name functions and files that get renamed or
+  rewritten, and nothing notices when the code under a note changes.
+- **Costly to read.** The assistant either reads whole files, which costs tokens, or
+  searches by similarity, which is fuzzy. Neither gives an exact answer to "who decided
+  this, and when?"
+- **All or nothing.** It's one folder: share it and you share everything.
+
+**A second brain now has three users.** An Obsidian-style second brain only had to work
+for you. The memory we are building now is a mix of our ideas, the models' reasoning and
+our codebases, so it has to work for three readers:
+
+- **You,** as plain notes you can read and own, and add to through the server (editing
+  by hand is a [known limit](#writing-as-a-person));
+- **an AI,** as exact, cheap answers with their sources;
+- **the deterministic software you're building with it,** as code, history and links it
+  can check, rebuilt identically every time.
+
+Exograph is my attempt at all three.
+
+## Where it is going: from one person to an organisation
+
+It started as memory for one person. The natural next step, and where the work is now,
+is memory for a whole organisation.
+
+The intelligence of a company is not in any one model. It is in how its people and
+agents work together, and that needs a shared memory to run on. That shared memory has
+to know who wrote what, keep private things private, let a person's assistant see only
+what that person may see, and hold both the code and what people have learned about it
+(`docs/VISION.md`).
+
+What already works for this:
+- **Vaults per scope:** one for the organisation, each team, each person and each agent.
+- **Identity chains:** "Alice's assistant, acting for Alice".
+- **Access** that follows from both.
+- **A hosted mode,** in preview, where many people and agents connect to one server, each
+  with their own credential.
 
 ## Status and limits
 
