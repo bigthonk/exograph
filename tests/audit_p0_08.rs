@@ -915,7 +915,9 @@ fn usage_errors_and_failed_starts_write_nothing_on_stdout() {
     for args in [
         &["index"][..],
         &[][..],
-        &["serve"][..],
+        // `serve` alone uses the default root (contract row 96); a flag without its
+        // value is still a usage error.
+        &["serve", "--as"][..],
         &["call", "--root"][..],
     ] {
         let out = exograph().args(args).output().unwrap();

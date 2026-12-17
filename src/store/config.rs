@@ -545,7 +545,7 @@ pub fn is_agent_name(name: &str) -> bool {
     chars.all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
-fn is_local_path(url: &str) -> bool {
+pub(crate) fn is_local_path(url: &str) -> bool {
     if url.contains("://") {
         return false;
     }

@@ -314,7 +314,8 @@ fn the_binary_syncs_a_root() {
     assert_eq!(report["repos"][0]["new_blobs"], 0);
 
     // Usage errors exit with 2; a failed tool call prints the contract's error body.
-    assert_eq!(exograph(&["sync"]).status.code(), Some(2));
+    // (`sync` alone is no usage error: it uses the default root, contract row 96.)
+    assert_eq!(exograph(&["sync", "--root"]).status.code(), Some(2));
     assert_eq!(exograph(&["frobnicate"]).status.code(), Some(2));
     let bad = exograph(&["call", "--root", root_arg, "no_such_tool"]);
     assert_eq!(bad.status.code(), Some(1));
