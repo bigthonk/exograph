@@ -16,10 +16,9 @@ repository = "https://github.com/bigthonk/exograph"
 readme = "README.md"
 keywords = ["mcp", "memory", "ai", "markdown", "git"]
 categories = ["command-line-utilities", "development-tools"]
-# Not published to any registry until the owner removes this line (KICKOFF.md, Naming).
-# Everything else a publish needs is in place: `cargo package --allow-dirty` with the
-# line removed builds the crate from exactly the files below.
-publish = false
+# Published to crates.io: the owner published 0.1.0 by hand on 2026-12-17 (KICKOFF.md,
+# Naming), and .github/workflows/publish.yml publishes each later release by trusted
+# publishing.
 # What the crate on crates.io holds: the source, the three contract files that
 # src/mcp/mod.rs and src/store/db.rs compile in, the licence and the README. The tests,
 # docs, evaluation and demo stay in the repository (about 24 MB the crate does not need).

@@ -5,9 +5,9 @@ name: Publish
 #
 #   homebrew   writes the formula for the release (packaging/homebrew/formula.sh) and
 #              pushes it to bigthonk/homebrew-tap, for `brew install bigthonk/tap/exograph`.
-#              Needs the secret HOMEBREW_TAP_TOKEN: a fine-grained token with Contents
-#              read and write on that repository only. Without it the formula is kept as
-#              a workflow artifact and nothing is pushed.
+#              Needs the secret HOMEBREW_TAP_DEPLOY_KEY: the private half of an SSH deploy
+#              key that has write access to that repository and to nothing else. Without
+#              it the formula is kept as a workflow artifact and nothing is pushed.
 #   crates-io  publishes the crate with crates.io trusted publishing: no token is stored,
 #              crates.io trusts this workflow of this repository. It does nothing while
 #              Cargo.toml says `publish = false` (KICKOFF.md, Naming: the owner publishes
@@ -56,15 +56,15 @@ jobs:
           path: dist/exograph.rb
           if-no-files-found: error
 
-      - name: Is there a token for the tap
+      - name: Is there a key for the tap
         id: token
         env:
-          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAP_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
         run: |
-          if [ -n "$TAP_TOKEN" ]; then
+          if [ -n "$TAP_KEY" ]; then
             echo "push=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::HOMEBREW_TAP_TOKEN is not set: the formula is in the workflow's artifacts and was not pushed to bigthonk/homebrew-tap"
+            echo "::warning::HOMEBREW_TAP_DEPLOY_KEY is not set: the formula is in the workflow's artifacts and was not pushed to bigthonk/homebrew-tap"
             echo "push=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -72,7 +72,7 @@ jobs:
         if: steps.token.outputs.push == 'true'
         with:
           repository: bigthonk/homebrew-tap
-          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          ssh-key: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
           path: tap
 
       - name: Push the formula to the tap
