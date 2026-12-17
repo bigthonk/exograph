@@ -1,11 +1,13 @@
 //! `store`: the config, the layout of a root on disk, the two kinds of index file, the
-//! indexer lease, and the indexing pipeline that calls every other module.
+//! indexer lease, the indexing pipeline that calls every other module, and the new root
+//! and default root of `exograph init` ([`init`]).
 //!
 //! Contract sections 1 and 2. Everything under `index/` is derived and disposable.
 
 pub mod config;
 pub mod db;
 pub mod indexer;
+pub mod init;
 pub mod testkit;
 
 use std::fs::{File, OpenOptions, TryLockError};

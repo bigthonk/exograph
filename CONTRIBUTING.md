@@ -70,6 +70,21 @@ estimates as estimates. `docs/EVAL.md` describes the harness.
 - A choice the contract leaves open goes in `docs/ASSUMPTIONS.md`, with where to change it.
 - A decision that changes the contract or a rule goes in a note under `docs/decisions/`.
 
+## Releasing
+
+The owner releases; the steps are in the workflows' headers.
+
+1. Raise `version` in `Cargo.toml`, merge, and push the tag `v<version>`.
+   `.github/workflows/release.yml` builds the four archives, writes `SHA256SUMS` and the
+   release's `install.sh`, and drafts a GitHub Release.
+2. Check the draft and publish it. Publishing runs `.github/workflows/publish.yml`,
+   which pushes the Homebrew formula to `bigthonk/homebrew-tap` and publishes the crate
+   to crates.io (once `publish = false` is gone from `Cargo.toml`).
+
+`curl -fsSL https://github.com/bigthonk/exograph/releases/latest/download/install.sh | sh`
+and `brew install bigthonk/tap/exograph` then install the new version
+(`docs/decisions/2026-12-16-install-and-init.md`).
+
 ## Reporting a security problem
 
 Do not open a public issue. See `SECURITY.md`.

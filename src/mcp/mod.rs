@@ -29,12 +29,14 @@
 //! | [`tools`] | The eight tools |
 //! | [`server`] | The stdio server and its background indexer |
 //! | [`http`] | The hosted server: streamable HTTP behind bearer credentials |
+//! | [`clients`] | Registering the stdio server with the MCP clients on a machine (`exograph init`) |
 //!
 //! **Status.** The server, validation, the read-set, the helpers and all eight tools
 //! are implemented. What each tool guesses, and what it cannot do yet, is recorded
 //! under its heading in `docs/ASSUMPTIONS.md`.
 
 pub use crate::vault::anchor;
+pub mod clients;
 mod commits;
 pub mod cursor;
 pub mod http;

@@ -2,6 +2,7 @@
 //! library.
 //!
 //! ```text
+//! exograph init  [--root <dir>] [--name <name>] [--org <name>] [--repo <url or path>]... [--client <name>]... [--no-clients]
 //! exograph serve --root <dir> [--as <identity> [--for <identity>]... | --agent <name>]
 //! exograph serve --root <dir> --http <addr> [--allow-remote] [--allowed-host <name>]...
 //! exograph credential issue --root <dir> --as <identity> [--for <identity>]... [--expires <duration>]
@@ -11,6 +12,9 @@
 //! exograph call  --root <dir> [--as <identity> [--for <identity>]... | --agent <name>] <tool> ['<json arguments>']
 //! exograph --version
 //! ```
+//!
+//! `--root` may be left out of every command: the root is then `$EXOGRAPH_ROOT`, or
+//! `~/exograph` when that is unset.
 
 #![forbid(unsafe_code)]
 
@@ -21,6 +25,8 @@ use std::process::ExitCode;
 use exograph::access::{Caller, caller_from_agent_flag, caller_from_flags, credential};
 use exograph::error::{Error, Result};
 use exograph::mcp;
+use exograph::mcp::clients::{self, Client, Launch, Outcome};
+use exograph::store::init::{self as root_init, NewRoot};
 use exograph::store::{Lease, Root, SyncOptions, SyncReport, sync_all};
 use exograph::util::{format_rfc3339, now_unix};
 use serde_json::{Value, json};
@@ -29,6 +35,15 @@ const USAGE: &str = "\
 exograph: an MCP-first, code-aware memory engine
 
 Usage:
+  exograph init [--root <dir>] [--name <name>] [--org <name>] [--repo <url or path>]...
+                [--client <name>]... [--no-clients]
+      Make a root, then register it with the MCP clients on this machine. The root
+      has you as its one person (--name, else your login name), an organisation
+      (--org, else your name), an agent for each client, and the repositories given
+      with --repo: a clone URL, or the path of a local repository, such as `.`.
+      Clients: claude-code, claude-desktop, cursor, codex. Without --client, every one
+      that is installed; --no-clients registers none. Run again on an existing root,
+      it leaves exograph.toml as it is and registers the clients only.
   exograph serve --root <dir> [--as <identity> [--for <identity>]... | --agent <name>]
       Serve the eight tools to one MCP client over stdio.
   exograph serve --root <dir> --http <addr> [--allow-remote] [--allowed-host <name>]...
@@ -57,6 +72,7 @@ Usage:
   exograph --help
 
 <dir> is a root: a directory with an exograph.toml (docs/CONTRACT.md, sections 1 and 7).
+Without --root a command uses $EXOGRAPH_ROOT, or ~/exograph when that is unset.
 --as names who is calling: person:<name> or agent:<name>. --for names who the work is
 for, and is given once for each earlier identity of the chain, in order:
   --as agent:review-bot --for person:alice --for agent:alice-assistant
@@ -143,12 +159,29 @@ enum Command {
     CredentialList {
         root: PathBuf,
     },
+    Init {
+        root: PathBuf,
+        /// `--name`: the person, on a new root the one person.
+        name: Option<String>,
+        /// `--org`: the organisation of a new root.
+        org: Option<String>,
+        /// `--repo`, each a clone URL or a local path, for a new root.
+        repos: Vec<String>,
+        /// `--client`, in order; empty for every installed client.
+        clients: Vec<String>,
+        /// `--no-clients`.
+        no_clients: bool,
+    },
     Version,
     Help,
 }
 
-/// Parses the arguments after the program name. The error is a message for the user.
-fn parse_args(args: &[String]) -> std::result::Result<Command, String> {
+/// Parses the arguments after the program name. A command without `--root` gets
+/// `default_root`. The error is a message for the user.
+fn parse_args(
+    args: &[String],
+    default_root: Option<PathBuf>,
+) -> std::result::Result<Command, String> {
     let Some((first, rest)) = args.split_first() else {
         return Err("no command given".to_string());
     };
@@ -156,7 +189,7 @@ fn parse_args(args: &[String]) -> std::result::Result<Command, String> {
     let (command, rest) = match first.as_str() {
         "--version" | "-V" => return Ok(Command::Version),
         "--help" | "-h" | "help" => return Ok(Command::Help),
-        "serve" | "sync" | "call" => (first.clone(), rest),
+        "init" | "serve" | "sync" | "call" => (first.clone(), rest),
         "credential" => match rest.split_first() {
             Some((sub, rest)) if matches!(sub.as_str(), "issue" | "revoke" | "list") => {
                 (format!("credential-{sub}"), rest)
@@ -177,6 +210,11 @@ fn parse_args(args: &[String]) -> std::result::Result<Command, String> {
     let mut allow_remote = false;
     let mut allowed_hosts: Vec<String> = Vec::new();
     let mut expires: Option<String> = None;
+    let mut name: Option<String> = None;
+    let mut org: Option<String> = None;
+    let mut init_repos: Vec<String> = Vec::new();
+    let mut clients: Vec<String> = Vec::new();
+    let mut no_clients = false;
     let mut positional: Vec<String> = Vec::new();
     let mut it = rest.iter();
     while let Some(arg) = it.next() {
@@ -215,9 +253,39 @@ fn parse_args(args: &[String]) -> std::result::Result<Command, String> {
                 allowed(&["serve", "call", "credential-issue"])?;
                 who.for_.push(value("--for")?);
             }
+            "--repo" if command == "init" => init_repos.push(value("--repo")?),
             "--repo" => {
                 allowed(&["sync"])?;
                 repo = Some(value("--repo")?);
+            }
+            "--name" => {
+                allowed(&["init"])?;
+                name = Some(value("--name")?);
+            }
+            "--org" => {
+                allowed(&["init"])?;
+                org = Some(value("--org")?);
+            }
+            "--client" => {
+                allowed(&["init"])?;
+                let client = value("--client")?;
+                if Client::parse(&client).is_none() {
+                    let known: Vec<&str> = Client::ALL.iter().map(|c| c.name()).collect();
+                    return Err(format!(
+                        "unknown client {client:?}; the clients are {}",
+                        known.join(", ")
+                    ));
+                }
+                if !clients.contains(&client) {
+                    clients.push(client);
+                }
+            }
+            "--no-clients" => {
+                allowed(&["init"])?;
+                if inline.is_some() {
+                    return Err("--no-clients takes no value".to_string());
+                }
+                no_clients = true;
             }
             "--http" => {
                 allowed(&["serve"])?;
@@ -263,7 +331,15 @@ fn parse_args(args: &[String]) -> std::result::Result<Command, String> {
         }
     }
     let shown = command.replace('-', " ");
-    let root = root.ok_or_else(|| format!("`{shown}` needs --root <dir>"))?;
+    let root = root.or(default_root).ok_or_else(|| {
+        format!(
+            "`{shown}` needs --root <dir>: no home directory was found, and {} is not set",
+            root_init::ROOT_ENV
+        )
+    })?;
+    if no_clients && !clients.is_empty() {
+        return Err("give --client or --no-clients, not both".to_string());
+    }
     if who.agent.is_some() && who.as_.is_some() {
         return Err("give --as or --agent, not both".to_string());
     }
@@ -291,6 +367,14 @@ fn parse_args(args: &[String]) -> std::result::Result<Command, String> {
             None => Ok(Command::Serve { root, who }),
         },
         "sync" => Ok(Command::Sync { root, fetch, repo }),
+        "init" => Ok(Command::Init {
+            root,
+            name,
+            org,
+            repos: init_repos,
+            clients,
+            no_clients,
+        }),
         "credential-issue" => {
             if who.as_.is_none() {
                 return Err("`credential issue` needs --as <identity>".to_string());
@@ -427,8 +511,226 @@ fn print_json(value: &Value) -> std::result::Result<(), Failure> {
     }
 }
 
+/// Opens the root at `dir`. A directory without an `exograph.toml` is answered with
+/// how to make one.
+fn open_root(dir: PathBuf) -> Result<Root> {
+    if !dir.join("exograph.toml").exists() {
+        return Err(Error::config(format!(
+            "{} has no exograph.toml: run `exograph init` to make a root there, or give --root <dir>",
+            dir.display()
+        )));
+    }
+    Root::open(dir)
+}
+
+/// The person a new root is made for: `--name`, else a name made from the login name.
+fn new_person(name: Option<String>) -> Result<String> {
+    match name {
+        Some(name) if exograph::store::config::is_agent_name(&name) => Ok(name),
+        Some(name) => Err(Error::invalid(
+            "name",
+            format!(
+                "{name:?} is not a name: a lowercase letter or digit, then letters, digits or '-'"
+            ),
+        )),
+        None => root_init::login_name()
+            .as_deref()
+            .and_then(root_init::name_from_login)
+            .ok_or_else(|| {
+                Error::invalid(
+                    "name",
+                    "no name could be made from your login name; give --name <name>",
+                )
+            }),
+    }
+}
+
+/// The person an existing root is used as: `--name`, else its one person, else the
+/// person named after the login name.
+fn existing_person(root: &Root, name: Option<String>) -> Result<String> {
+    let people = &root.config.people;
+    if let Some(name) = name {
+        return if people.contains_key(&name) {
+            Ok(name)
+        } else {
+            Err(Error::invalid(
+                "name",
+                format!("{} has no [people.{name}]", root.config_path().display()),
+            ))
+        };
+    }
+    if people.len() == 1 {
+        return Ok(people.keys().next().cloned().unwrap_or_default());
+    }
+    if let Some(login) = root_init::login_name()
+        .as_deref()
+        .and_then(root_init::name_from_login)
+        .filter(|n| people.contains_key(n))
+    {
+        return Ok(login);
+    }
+    let names: Vec<&str> = people.keys().map(String::as_str).collect();
+    Err(Error::invalid(
+        "name",
+        format!(
+            "say which person you are with --name: {} names {}",
+            root.config_path().display(),
+            if names.is_empty() {
+                "no person".to_string()
+            } else {
+                names.join(", ")
+            }
+        ),
+    ))
+}
+
+/// `exograph init`. Prints what it did; fails when a client named with `--client`
+/// could not be registered.
+fn init(
+    root_dir: PathBuf,
+    name: Option<String>,
+    org: Option<String>,
+    repos: Vec<String>,
+    clients: Vec<String>,
+    no_clients: bool,
+) -> std::result::Result<ExitCode, Failure> {
+    let made = !root_dir.join("exograph.toml").exists();
+    let mut person = None;
+    if made {
+        let name = new_person(name.clone())?;
+        let cwd = std::env::current_dir().map_err(|e| Error::io("current directory", e))?;
+        let repos = repos
+            .iter()
+            .map(|r| root_init::repo_url(r, &cwd))
+            .collect::<Result<Vec<_>>>()?;
+        let text = NewRoot {
+            organisation: org.unwrap_or_else(|| name.clone()),
+            person: name.clone(),
+            agents: Client::ALL.iter().map(|c| c.name().to_string()).collect(),
+            repos,
+        }
+        .config_text()
+        .map_err(|e| Error::invalid("name", format!("{e}; give another --name")))?;
+        root_init::write_config(&root_dir, &text)?;
+        person = Some(name);
+    } else if org.is_some() || !repos.is_empty() {
+        return Err(Error::refused(format!(
+            "{} exists already, and --org and --repo only shape a new root: edit the file instead",
+            root_dir.join("exograph.toml").display()
+        ))
+        .into());
+    }
+    let root = open_root(root_dir)?;
+    let person = match person {
+        Some(p) => p,
+        None => existing_person(&root, name)?,
+    };
+
+    let mut out = if made {
+        format!(
+            "Made a root at {}, with you as person:{person}.
+",
+            root.dir().display()
+        )
+    } else {
+        format!(
+            "Using the root at {} as person:{person}; its exograph.toml is unchanged.
+",
+            root.dir().display()
+        )
+    };
+    let named = !clients.is_empty();
+    let selected: Vec<Client> = if no_clients {
+        Vec::new()
+    } else if named {
+        clients.iter().filter_map(|c| Client::parse(c)).collect()
+    } else {
+        Client::ALL.to_vec()
+    };
+    let env = clients::Env::from_process();
+    let current = std::env::current_exe().map_err(|e| Error::io("find this program", e))?;
+    let exe = clients::stable_exe(&current, env.as_ref().and_then(|e| e.path.as_deref()));
+    let mut failed = false;
+    let mut registered = 0;
+    if !selected.is_empty() {
+        out.push_str("\nClients:\n");
+    }
+    for client in selected {
+        let agent = client.name();
+        let launch = Launch::serve(&exe, root.dir(), agent, &person);
+        let outcome = match env.as_ref().filter(|env| clients::installed(client, env)) {
+            None => Outcome::NotFound,
+            Some(env) => match caller_from_flags(
+                &root.config,
+                &format!("agent:{agent}"),
+                Some(&format!("person:{person}")),
+            ) {
+                Err(e) => Outcome::Failed(format!(
+                    "exograph.toml does not let agent:{agent} act for person:{person} ({e}); add\n      [agents.{agent}]\n      owner = \"person:{person}\""
+                )),
+                Ok(_) => clients::register(client, &launch, env),
+            },
+        };
+        let label = client.label();
+        let line = match &outcome {
+            Outcome::Registered(at) => {
+                registered += 1;
+                format!("registered ({at})")
+            }
+            Outcome::AlreadyThere(at) => {
+                registered += 1;
+                format!("already has a server named exograph, left as it is ({at})")
+            }
+            Outcome::NotFound if named => {
+                failed = true;
+                "not found on this machine".to_string()
+            }
+            Outcome::NotFound => "not installed".to_string(),
+            Outcome::Failed(why) => {
+                failed = true;
+                format!(
+                    "not registered: {why}\n      To add it by hand, have it run: {}",
+                    launch.shell_line()
+                )
+            }
+        };
+        out.push_str(&format!("  {label:<15} {line}\n"));
+    }
+    if registered > 0 {
+        out.push_str("\nRestart a client to load the server, then ask it to remember something.\n");
+    } else {
+        let agents: Vec<&str> = Client::ALL.iter().map(|c| c.name()).collect();
+        out.push_str(&format!(
+            "\nNo client was registered. A client connects by running this, with its own agent\n({}) after --as:\n  {}\n",
+            agents.join(", "),
+            Launch::serve(&exe, root.dir(), Client::ClaudeCode.name(), &person).shell_line()
+        ));
+    }
+    let repos = root.config.repos.len();
+    if made && repos > 0 {
+        out.push_str(&format!(
+            "A running server clones and indexes the {repos} repositor{} in the background; `exograph sync` does it now.\n",
+            if repos == 1 { "y" } else { "ies" }
+        ));
+    }
+    print_out(&out)?;
+    Ok(if failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    })
+}
+
 fn run(command: Command) -> std::result::Result<ExitCode, Failure> {
     match command {
+        Command::Init {
+            root,
+            name,
+            org,
+            repos,
+            clients,
+            no_clients,
+        } => init(root, name, org, repos, clients, no_clients),
         Command::Version => {
             print_out(&format!("exograph {}\n", env!("CARGO_PKG_VERSION")))?;
             Ok(ExitCode::SUCCESS)
@@ -438,7 +740,7 @@ fn run(command: Command) -> std::result::Result<ExitCode, Failure> {
             Ok(ExitCode::SUCCESS)
         }
         Command::Serve { root, who } => {
-            let root = Root::open(root)?;
+            let root = open_root(root)?;
             let caller = who.caller(&root)?;
             mcp::serve(root, caller)?;
             Ok(ExitCode::SUCCESS)
@@ -449,12 +751,12 @@ fn run(command: Command) -> std::result::Result<ExitCode, Failure> {
             allow_remote,
             allowed_hosts,
         } => {
-            let root = Root::open(root)?;
+            let root = open_root(root)?;
             mcp::serve_http(root, &addr, allow_remote, &allowed_hosts)?;
             Ok(ExitCode::SUCCESS)
         }
         Command::CredentialIssue { root, who, expires } => {
-            let root = Root::open(root)?;
+            let root = open_root(root)?;
             let now = now_unix();
             let expires = expires
                 .map(|text| {
@@ -476,13 +778,13 @@ fn run(command: Command) -> std::result::Result<ExitCode, Failure> {
             Ok(ExitCode::SUCCESS)
         }
         Command::CredentialRevoke { root, id } => {
-            let root = Root::open(root)?;
+            let root = open_root(root)?;
             let revoked = credential::revoke(&root, &id, now_unix())?;
             print_json(&credential_json(&revoked, "revoked"))?;
             Ok(ExitCode::SUCCESS)
         }
         Command::CredentialList { root } => {
-            let root = Root::open(root)?;
+            let root = open_root(root)?;
             let listing = credential::list_all(root.dir())?;
             for skipped in &listing.unreadable {
                 print_err(&format!("exograph: skipped: {skipped}\n"));
@@ -497,7 +799,7 @@ fn run(command: Command) -> std::result::Result<ExitCode, Failure> {
             Ok(ExitCode::SUCCESS)
         }
         Command::Sync { root, fetch, repo } => {
-            let root = Root::open(root)?;
+            let root = open_root(root)?;
             let lease = Lease::try_acquire(&root)?.ok_or_else(|| {
                 Error::refused(
                     "another exograph process is indexing this root; it holds index/lease.lock",
@@ -519,7 +821,7 @@ fn run(command: Command) -> std::result::Result<ExitCode, Failure> {
         } => {
             let args: Value = serde_json::from_str(&args)
                 .map_err(|e| Error::invalid("arguments", format!("not valid JSON: {e}")))?;
-            let root = Root::open(root)?;
+            let root = open_root(root)?;
             let caller = who.caller(&root)?;
             let mut ctx = mcp::Ctx::open_as(root, caller, false)?;
             let result = mcp::call_tool(&mut ctx, &tool, &args)
@@ -544,7 +846,9 @@ fn utf8_args(
 
 fn main() -> ExitCode {
     mcp::install_panic_hook();
-    let command = match utf8_args(std::env::args_os().skip(1)).and_then(|args| parse_args(&args)) {
+    let command = match utf8_args(std::env::args_os().skip(1))
+        .and_then(|args| parse_args(&args, root_init::default_root()))
+    {
         Ok(command) => command,
         Err(message) => {
             print_err(&format!("exograph: {message}\n\n{USAGE}"));
@@ -575,7 +879,109 @@ mod tests {
     use super::*;
 
     fn parse(args: &[&str]) -> std::result::Result<Command, String> {
-        parse_args(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+        parse_with(args, None)
+    }
+
+    fn parse_with(
+        args: &[&str],
+        default_root: Option<&str>,
+    ) -> std::result::Result<Command, String> {
+        parse_args(
+            &args.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+            default_root.map(PathBuf::from),
+        )
+    }
+
+    #[test]
+    fn without_root_a_command_uses_the_default_root() {
+        assert_eq!(
+            parse_with(&["sync"], Some("/home/a/exograph")),
+            Ok(Command::Sync {
+                root: "/home/a/exograph".into(),
+                fetch: true,
+                repo: None
+            })
+        );
+        assert_eq!(
+            parse_with(&["sync", "--root", "/r"], Some("/home/a/exograph")),
+            Ok(Command::Sync {
+                root: "/r".into(),
+                fetch: true,
+                repo: None
+            })
+        );
+        let no_home = parse(&["credential", "list"]).unwrap_err();
+        assert!(no_home.contains("--root") && no_home.contains("EXOGRAPH_ROOT"));
+    }
+
+    #[test]
+    fn init() {
+        assert_eq!(
+            parse_with(&["init"], Some("/d")),
+            Ok(Command::Init {
+                root: "/d".into(),
+                name: None,
+                org: None,
+                repos: vec![],
+                clients: vec![],
+                no_clients: false,
+            })
+        );
+        assert_eq!(
+            parse(&[
+                "init",
+                "--root",
+                "/r",
+                "--name",
+                "alice",
+                "--org=acme",
+                "--repo",
+                ".",
+                "--repo",
+                "git@github.com:a/b.git",
+                "--client",
+                "cursor",
+                "--client",
+                "claude-code",
+                "--client",
+                "cursor",
+            ]),
+            Ok(Command::Init {
+                root: "/r".into(),
+                name: Some("alice".into()),
+                org: Some("acme".into()),
+                repos: vec![".".into(), "git@github.com:a/b.git".into()],
+                clients: vec!["cursor".into(), "claude-code".into()],
+                no_clients: false,
+            })
+        );
+        assert_eq!(
+            parse(&["init", "--root", "/r", "--no-clients"]),
+            Ok(Command::Init {
+                root: "/r".into(),
+                name: None,
+                org: None,
+                repos: vec![],
+                clients: vec![],
+                no_clients: true,
+            })
+        );
+        assert!(
+            parse(&["init", "--root", "/r", "--client", "vim"])
+                .unwrap_err()
+                .contains("claude-code, claude-desktop, cursor, codex")
+        );
+        assert!(parse(&["init", "--root", "/r", "--client", "cursor", "--no-clients"]).is_err());
+        assert!(parse(&["init", "--root", "/r", "--no-clients=yes"]).is_err());
+        assert!(parse(&["init", "--root", "/r", "--as", "person:a"]).is_err());
+        assert!(parse(&["init", "--root", "/r", "extra"]).is_err());
+        for flag in ["--name", "--org", "--client"] {
+            assert!(
+                parse(&["sync", "--root", "/r", flag, "x"]).is_err(),
+                "{flag}"
+            );
+        }
+        assert!(parse(&["sync", "--root", "/r", "--no-clients"]).is_err());
     }
 
     #[test]

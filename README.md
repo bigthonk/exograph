@@ -183,25 +183,65 @@ What already works for this:
 - **A hosted mode,** in preview, where many people and agents connect to one server, each
   with their own credential.
 
+## Install
+
+```sh
+curl -fsSL https://github.com/bigthonk/exograph/releases/latest/download/install.sh | sh
+```
+
+or
+
+```sh
+brew install bigthonk/tap/exograph
+```
+
+Both install a prebuilt binary for macOS (Apple silicon or Intel) or Linux (x86_64 or
+aarch64; static, so any distribution). The script checks the download against the
+release's `SHA256SUMS`, puts the binary in `~/.local/bin` and changes no shell profile;
+[install.sh](install.sh) lists its settings. Exograph runs `git`, so that must be
+installed. Windows is not supported yet.
+
+With Rust 1.100 or later and a C compiler, `cargo install exograph` builds it instead,
+and `cargo binstall exograph` fetches the prebuilt binary.
+
 ## Quickstart
 
-You need a Rust toolchain (1.100 or later; nothing older was tried), a C compiler (the
-build compiles SQLite and the tree-sitter grammars) and `git`. `demo/` and `eval/` also
-need Python 3.9 or later, and the optional check of the visualization uses Chrome.
-Built and run on macOS (arm64) and on Ubuntu 24.04 (arm64, in a container); CI runs on
-`ubuntu-latest`. Windows has not been built or run, and the demo scripts need a Unix
-shell.
+```sh
+exograph init
+```
+
+That is the whole setup for one person. `init` makes your memory in `~/exograph`: an
+`exograph.toml` with you as its one person (named after your login name; `--name`
+chooses another) and an agent for each AI client. Then it registers the server with
+Claude Code, Claude Desktop, Cursor and Codex, whichever are installed, each as its own
+agent acting for you. Restart the client and ask it to remember something: the line is
+stamped with the client's agent and with you.
+
+To index code as well, run `exograph init --repo .` in a repository, or give clone URLs
+with `--repo`. Later, add a `[[repo]]` table to `~/exograph/exograph.toml`. A running
+server clones and indexes in the background. Every command uses `~/exograph` unless
+`--root` or `EXOGRAPH_ROOT` names another root, and running `init` again only registers
+clients: it never rewrites `exograph.toml`. `exograph init --help` lists the options.
+
+**Try the demo,** if you like. It needs a checkout of this repository and Python 3.9 or
+later: `demo/setup --fresh && demo/tour` seeds an invented company and runs the story
+above. [demo/README.md](demo/README.md) has the visualization and the Claude Code path.
+
+### A root of your own
+
+The steps below build a root by hand, with two people, a team and an agent, to show
+what the access rules do. To build from a checkout instead of installing, you need
+Rust 1.100 or later, a C compiler (the build compiles SQLite and the tree-sitter
+grammars) and `git`:
 
 ```sh
 cargo build --release          # the binary is target/release/exograph
 export PATH="$PWD/target/release:$PATH"   # so the steps below can say `exograph`
 ```
 
-Or `cargo install --path .`, which puts `exograph` in `~/.cargo/bin`.
-
-**Try the demo first,** if you like: `demo/setup --fresh && demo/tour` seeds an invented
-company and runs the story above. [demo/README.md](demo/README.md) has the visualization
-and the Claude Code path. The steps below start your own root instead.
+`demo/` and `eval/` also need Python 3.9 or later, and the optional check of the
+visualization uses Chrome. Built and run on macOS (arm64) and on Linux (arm64, glibc and
+musl, in containers); CI runs on `ubuntu-latest`. The demo scripts need a Unix shell.
 
 **1. Make a root,** a directory for the config, vaults, mirrors and index. Run
 `mkdir myroot` and put this in `myroot/exograph.toml`:
@@ -359,7 +399,7 @@ its loopback names and its own address otherwise. The details are in
 
 ## Status and limits
 
-Pre-alpha: no release yet (the crate is at 0.1.0). Contract version 2 is frozen. The
+Pre-alpha: the first release is 0.1.0. Contract version 2 is frozen. The
 code was written between 2026-11-30 and 2026-12-13 by AI coding assistants working to
 my brief and decisions (`KICKOFF.md`, `docs/decisions/`), and replaces an earlier
 version that is not in this repository. CI runs the tests, clippy, `cargo deny`, the

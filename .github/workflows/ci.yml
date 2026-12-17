@@ -113,6 +113,21 @@ jobs:
   # the runner's python3 and the standard library. It checks the files that are
   # committed, not the change being built: the number moves only when a new run, which
   # costs money, is committed. Point the two last steps at the newest full run then.
+  scripts:
+    name: install scripts (shellcheck)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # tests/install_sh.rs runs install.sh with the runner's /bin/sh (dash) in the rust
+      # job; this checks both scripts against POSIX sh. shellcheck comes with the runner.
+      - name: shellcheck
+        run: |
+          shellcheck --version | head -n 2
+          shellcheck -s sh install.sh packaging/homebrew/formula.sh
+
   comparison:
     name: comparison results (token gate, scores)
     runs-on: ubuntu-latest
