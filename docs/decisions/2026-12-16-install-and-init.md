@@ -76,7 +76,10 @@ exograph init too".
   access to it.~~ Done on 2026-12-17: the tap exists, and `publish.yml` pushes with an
   SSH deploy key that can write to the tap only (secret `HOMEBREW_TAP_DEPLOY_KEY`). GitHub
   has no API to create a fine-grained token, and a deploy key is the narrower grant.
-- Remove `publish = false` and run the first `cargo publish`. Then add a trusted
-  publisher on crates.io (repository `bigthonk/exograph`, workflow `publish.yml`).
+- ~~Remove `publish = false` and run the first `cargo publish`. Then add a trusted
+  publisher on crates.io (repository `bigthonk/exograph`, workflow `publish.yml`).~~
+  Done on 2026-12-17: `publish = false` is gone, the owner ran the first `cargo publish`
+  himself (`.claude/settings.json` denies it to Claude), and `publish.yml` is the crate's
+  trusted publisher.
 - ~~Tag `v0.1.0` and publish the draft release that `release.yml` makes.~~ Done on
   2026-12-17, at the owner's request.
