@@ -72,9 +72,11 @@ exograph init too".
 
 ## What only the owner can do
 
-- Create the public repository `bigthonk/homebrew-tap`, and add the secret
-  `HOMEBREW_TAP_TOKEN` to this repository: a fine-grained token with Contents read and
-  write on the tap only.
+- ~~Create the public repository `bigthonk/homebrew-tap` and give `publish.yml` write
+  access to it.~~ Done on 2026-12-17: the tap exists, and `publish.yml` pushes with an
+  SSH deploy key that can write to the tap only (secret `HOMEBREW_TAP_DEPLOY_KEY`). GitHub
+  has no API to create a fine-grained token, and a deploy key is the narrower grant.
 - Remove `publish = false` and run the first `cargo publish`. Then add a trusted
   publisher on crates.io (repository `bigthonk/exograph`, workflow `publish.yml`).
-- Tag `v0.1.0` and publish the draft release that `release.yml` makes.
+- ~~Tag `v0.1.0` and publish the draft release that `release.yml` makes.~~ Done on
+  2026-12-17, at the owner's request.
