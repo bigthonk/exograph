@@ -1,0 +1,2949 @@
+{
+ "system": "krimto",
+ "model": "claude-opus-5-5",
+ "effort": "low",
+ "questions": "<run dir>/questions.json",
+ "when": "2026-12-04T06:24:03Z",
+ "rows": [
+  {
+   "text": "I couldn't find the answer: shared memory doesn't say which repositories list github.com/spf13/pflag as a dependency, and I can only search memory, not open the repositories' manifest files.\n\nTwo searches came back with nothing useful:\n- **pflag tickets** (LARK-133, -466, -697, -795, -819): these are bug reports and status changes for pflag's own functions, not records of other projects depending on it.\n- **\"Finch pins the pflag library at release v1.0.6\"**: Finch is an internal project, not one of the eight repositories you asked about, so it doesn't count.\n\nThe search for cobra's manifest also turned up only a cobra bug ticket, nothing about its dependencies. I won't guess without a source.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 8283,
+   "cached_tokens": 3872,
+   "output_tokens": 439,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "dependency on github.com/spf13/pflag go.mod"
+     },
+     "chars": 3371,
+     "error": false,
+     "seconds": 0.013
+    },
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "cobra go.mod requires pflag manifest"
+     },
+     "chars": 3251,
+     "error": false,
+     "seconds": 0.013
+    }
+   ],
+   "seconds": 7.1,
+   "id": "c2",
+   "class": "code-cross-repo",
+   "as": "amara",
+   "for": null,
+   "want": [
+    "cobra"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "I don't have a tool that can search the cobra source code, and the shared memory has nothing about which files call pflag's NewFlagSet. The search only returned unrelated ticket and project notes, so I can't name the files.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 3883,
+   "cached_tokens": 1113,
+   "output_tokens": 157,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "cobra files calling pflag NewFlagSet"
+     },
+     "chars": 3358,
+     "error": false,
+     "seconds": 0.024
+    }
+   ],
+   "seconds": 3.7,
+   "id": "c3",
+   "class": "code-cross-repo",
+   "as": "amara",
+   "for": null,
+   "want": [
+    "cobra/command.go"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "I couldn't find which file in the click repository defines the class Group. I only have access to the shared memory, not the repository code. Two searches turned up only unrelated notes: tickets about other parts of click, gson and other projects, and notes that the Plover project uses click and pins it at release 8.4.0. None of them mention where Group is defined, and I won't guess a path.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 8242,
+   "cached_tokens": 3844,
+   "output_tokens": 266,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "click class Group defined file"
+     },
+     "chars": 3432,
+     "error": false,
+     "seconds": 0.038
+    },
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "click Group class core.py location"
+     },
+     "chars": 3353,
+     "error": false,
+     "seconds": 0.019
+    }
+   ],
+   "seconds": 6.6,
+   "id": "c4",
+   "class": "code",
+   "as": "amara",
+   "for": null,
+   "want": [
+    "click/src/click/core.py"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "I have no tools for browsing the repositories, and the shared memory has nothing about cobra's file list at v1.0.0 or at the current head. The only cobra notes I found are about which release other projects pin and a ticket status, so I can't work out which top-level .go files were removed.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 3809,
+   "cached_tokens": 1123,
+   "output_tokens": 179,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "cobra v1.0.0 top-level .go files removed since"
+     },
+     "chars": 3098,
+     "error": false,
+     "seconds": 0.011
+    }
+   ],
+   "seconds": 3.2,
+   "id": "h5",
+   "class": "history-past-state",
+   "as": "amara",
+   "for": null,
+   "want": [
+    "cobra/custom_completions.go",
+    "cobra/custom_completions_test.go"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "I looked through the organisation's shared memory and couldn't find which file defines memrchr_iter. The search only turned up ticket notes about related functions like memchr_iter, memrchr2_iter and memrchr3_iter. None of them mention a file path, and none are about memrchr_iter itself. The tools I have only reach that shared memory, not the repository code, so I can't look up the definition directly.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 3957,
+   "cached_tokens": 1106,
+   "output_tokens": 214,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "memchr memrchr_iter function defined file"
+     },
+     "chars": 3633,
+     "error": false,
+     "seconds": 0.039
+    }
+   ],
+   "seconds": 5.0,
+   "id": "k01",
+   "class": "code",
+   "as": "amara",
+   "for": null,
+   "want": [
+    "memchr/src/memchr.rs"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "I couldn't find the answer in the shared memory. My one search for cJSONUtils_SortObjectCaseSensitive only returned unrelated ticket notes. The closest was LARK-984, which is about a different function, cJSONUtils_GetPointerCaseSensitive. No note says which file defines the function you asked about. I don't have a tool that can read the repository code, so I can't check it there either.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 3177,
+   "cached_tokens": 1120,
+   "output_tokens": 225,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "cJSONUtils_SortObjectCaseSensitive defined file"
+     },
+     "chars": 1833,
+     "error": false,
+     "seconds": 0.021
+    }
+   ],
+   "seconds": 5.3,
+   "id": "k08",
+   "class": "code",
+   "as": "amara",
+   "for": null,
+   "want": [
+    "cJSON/cJSON_Utils.c"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "I searched the shared memory for callers of ArbitraryArgs in the cobra repository and found nothing about them. The results were only cobra ticket notes (LARK-567, LARK-443 and others) and a note on the cobra version the Heron project uses. None of these says which files call ArbitraryArgs. My tools only search memory and can't read the cobra source code, so I can't work out the list of files.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 3921,
+   "cached_tokens": 1140,
+   "output_tokens": 214,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "cobra ArbitraryArgs callers"
+     },
+     "chars": 3264,
+     "error": false,
+     "seconds": 0.069
+    }
+   ],
+   "seconds": 3.8,
+   "id": "k09",
+   "class": "code",
+   "as": "amara",
+   "for": null,
+   "want": [
+    "cobra/command.go"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "I couldn't find the pflag version that cobra's go.mod requires. I only have access to the shared memory, not the code repositories, so I can't open the go.mod file itself. Two memory searches turned up nothing about cobra's go.mod or which pflag version it needs.\n\nThe one version note I found says \"Finch pins the pflag library at release v1.0.6.\" That's about the Finch project, not cobra's go.mod, so it doesn't answer your question.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 8202,
+   "cached_tokens": 3833,
+   "output_tokens": 309,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "cobra go.mod pflag version"
+     },
+     "chars": 3251,
+     "error": false,
+     "seconds": 0.037
+    },
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "cobra requires github.com/spf13/pflag"
+     },
+     "chars": 3251,
+     "error": false,
+     "seconds": 0.037
+    }
+   ],
+   "seconds": 4.6,
+   "id": "k13",
+   "class": "code-cross-repo",
+   "as": "amara",
+   "for": null,
+   "want": [
+    "v1.0.9"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "I don't have a way to read code, so I can't answer this. My tools only search the shared memory; they can't list or open files in the cobra repository. One memory search turned up ticket notes about pflag and cobra, plus a note that the Finch project pins pflag at v1.0.6. None of them say which top-level cobra Go files import github.com/spf13/pflag.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 3898,
+   "cached_tokens": 1116,
+   "output_tokens": 210,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "cobra top-level Go files importing github.com/spf13/pflag"
+     },
+     "chars": 3343,
+     "error": false,
+     "seconds": 0.034
+    }
+   ],
+   "seconds": 3.5,
+   "id": "k15",
+   "class": "code-cross-repo",
+   "as": "amara",
+   "for": null,
+   "want": [
+    "cobra/bash_completions.go",
+    "cobra/command.go",
+    "cobra/completions.go",
+    "cobra/flag_groups.go",
+    "cobra/shell_completions.go"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "I searched the shared memory for the most recent commit to uint16.go in pflag, and nothing came back about it. The results were only pflag ticket notes and a note saying Finch pins pflag at v1.0.6. None of them mention uint16.go, a commit or a commit author. My tools only search the memory and can't read the repository's git history, so I can't find the author's name.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 3841,
+   "cached_tokens": 1104,
+   "output_tokens": 204,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "pflag uint16.go most recent commit author"
+     },
+     "chars": 3259,
+     "error": false,
+     "seconds": 0.019
+    }
+   ],
+   "seconds": 3.5,
+   "id": "k19",
+   "class": "history",
+   "as": "amara",
+   "for": null,
+   "want": [
+    "powerman2026"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "I searched the shared memory for this and found nothing about the commit history of active_help.go in cobra. The only cobra notes are about tickets (for example LARK-567, LARK-443 and LARK-389) and a note that Heron pins cobra at v1.10.1. None of them name a commit author for that file. My tools can only search the memory, not the git log, so I can't get this from the repository.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 3849,
+   "cached_tokens": 1104,
+   "output_tokens": 210,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "cobra active_help.go most recent commit author"
+     },
+     "chars": 3264,
+     "error": false,
+     "seconds": 0.008
+    }
+   ],
+   "seconds": 3.6,
+   "id": "k20",
+   "class": "history",
+   "as": "amara",
+   "for": null,
+   "want": [
+    "ccoVeille"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "I searched the shared memory, but none of the notes record which commit last changed `src/click/_compat.py`. The notes I found only cover click tickets (such as LARK-712, LARK-993 and LARK-629) and the fact that the Plover project uses click. I have no tool that reads the repository's git history, so I can't give you the commit hash.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 3832,
+   "cached_tokens": 1115,
+   "output_tokens": 199,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "most recent commit changed src/click/_compat.py click"
+     },
+     "chars": 3267,
+     "error": false,
+     "seconds": 0.025
+    }
+   ],
+   "seconds": 3.9,
+   "id": "k27",
+   "class": "history",
+   "as": "amara",
+   "for": null,
+   "want": [
+    "884772088134d701385458a99bb6da0a5bb80d42"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "I searched the shared memory, and it has no record of which aho-corasick commit first introduced `replace_all`. The closest match is ticket LARK-282, which tracks a crash on empty input in the related function `replace_all_bytes`. It doesn't mention any commit. None of my tools can read the repository's commit history, so I can't find the hash.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 3885,
+   "cached_tokens": 1111,
+   "output_tokens": 198,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "aho-corasick replace_all introduced commit"
+     },
+     "chars": 3370,
+     "error": false,
+     "seconds": 0.047
+    }
+   ],
+   "seconds": 3.6,
+   "id": "k35",
+   "class": "history",
+   "as": "amara",
+   "for": null,
+   "want": [
+    "e8493baf54d0685d35c2e0a3bf4104717bdf0bd2"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "I couldn't answer this. Answering it means comparing pflag's files at the current head with its files at tag v1.0.4. I only have access to the shared memory, not to the repositories themselves. I ran two memory searches, and neither turned up any note listing files added to pflag since v1.0.4. The pflag notes I found are about bug tickets and which pflag release the Finch project uses.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 8167,
+   "cached_tokens": 3807,
+   "output_tokens": 281,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "pflag files added since v1.0.4"
+     },
+     "chars": 3146,
+     "error": false,
+     "seconds": 0.014
+    },
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "pflag new Go source file added"
+     },
+     "chars": 3381,
+     "error": false,
+     "seconds": 0.013
+    }
+   ],
+   "seconds": 6.1,
+   "id": "k37",
+   "class": "history-past-state",
+   "as": "amara",
+   "for": null,
+   "want": [
+    "pflag/bool_func.go",
+    "pflag/errors.go",
+    "pflag/func.go",
+    "pflag/ipnet_slice.go",
+    "pflag/text.go",
+    "pflag/time.go"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "I couldn't find the answer. I only have access to the organisation's shared memory, not to the repositories, so I can't list the gson files at tag gson-parent-2.13.0 or compare them with the current head.\n\nI searched the memory twice for notes about gson source files being removed and found nothing. The results only show that the Kestrel project pins gson at gson-parent-2.13.0, plus some gson tickets about specific classes. None of them say which files were deleted.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 6555,
+   "cached_tokens": 2991,
+   "output_tokens": 333,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "gson files removed since gson-parent-2.13.0"
+     },
+     "chars": 1323,
+     "error": false,
+     "seconds": 0.021
+    },
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "gson deleted removed source file main/java"
+     },
+     "chars": 3445,
+     "error": false,
+     "seconds": 0.046
+    }
+   ],
+   "seconds": 5.7,
+   "id": "k38",
+   "class": "history-past-state",
+   "as": "amara",
+   "for": null,
+   "want": [
+    "gson/gson/src/main/java/com/google/gson/internal/GsonPreconditions.java"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "I can't answer this. I only have access to the shared memory tools, not the click repository, so I can't compare the files at tag 8.1.4 with the current head. I searched memory and found nothing that lists files added under src/click/ since 8.1.4. The closest notes were about which click version a project pins and about two tickets, and none of them answer the question.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 3254,
+   "cached_tokens": 1127,
+   "output_tokens": 214,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "click files added since 8.1.4 src/click new files"
+     },
+     "chars": 1986,
+     "error": false,
+     "seconds": 0.016
+    }
+   ],
+   "seconds": 4.1,
+   "id": "k39",
+   "class": "history-past-state",
+   "as": "amara",
+   "for": null,
+   "want": [
+    "click/src/click/_utils.py"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "The current launch target for Osprey Bootloader is **2027-03-08**. This comes from an org-level memory note written by triage-bot and last updated 2026-10-14. It's the only Osprey Bootloader launch-target note I found.\n\nA separate note gives 2027-05-17 as the launch date for the \"Osprey\" project. That's a different project, so I didn't use it.\n\nANSWER: [\"2027-03-08\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 3838,
+   "cached_tokens": 1100,
+   "output_tokens": 252,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "Osprey Bootloader launch target date"
+     },
+     "chars": 3339,
+     "error": false,
+     "seconds": 0.034
+    }
+   ],
+   "seconds": 3.6,
+   "id": "g005",
+   "class": "current",
+   "as": "hana",
+   "for": null,
+   "want": [
+    "2027-03-08"
+   ],
+   "given": [
+    "2027-03-08"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "Wren Mobile now pins ky at release v1.14.3.\n\nMemory has two notes on this, both from digest-bot. The older one (23 May 2026) says v1.14.1. The newer one (3 Nov 2026) says v1.14.3, so I'm treating that as the current pin. A separate note for the \"Wren\" project (not Wren Mobile) says v2.0.2, but that's a different project.\n\nANSWER: [\"v1.14.3\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 3780,
+   "cached_tokens": 1096,
+   "output_tokens": 211,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "Wren Mobile ky version pin"
+     },
+     "chars": 3195,
+     "error": false,
+     "seconds": 0.024
+    }
+   ],
+   "seconds": 3.3,
+   "id": "g006",
+   "class": "current",
+   "as": "goran",
+   "for": null,
+   "want": [
+    "v1.14.3"
+   ],
+   "given": [
+    "v1.14.3"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "Memory has two notes about who LARK-389 is assigned to. The more recent one (2026-10-09, written by review-bot) says it's assigned to Amara Lindqvist. That replaces the older note from 2026-09-20, which named Dario Fennimore. No later notes change the assignee. The ticket has since moved to status \"fixed\" (2026-11-12).\n\nANSWER: [\"Amara Lindqvist\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 3308,
+   "cached_tokens": 1090,
+   "output_tokens": 198,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "LARK-389 assignee"
+     },
+     "chars": 2161,
+     "error": false,
+     "seconds": 0.018
+    }
+   ],
+   "seconds": 3.4,
+   "id": "g011",
+   "class": "current",
+   "as": "amara",
+   "for": null,
+   "want": [
+    "Amara Lindqvist"
+   ],
+   "given": [
+    "Amara Lindqvist"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The one note on this in Amara's memory says her Halcyon contract renews on 28 June 2027. Amara wrote the note herself, last updated 2026-07-21, and the search found no other date that conflicts with it.\n\nANSWER: [\"2027-06-28\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 2447,
+   "cached_tokens": 1103,
+   "output_tokens": 148,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "Halcyon contract renewal date"
+     },
+     "chars": 340,
+     "error": false,
+     "seconds": 0.013
+    }
+   ],
+   "seconds": 2.6,
+   "id": "g016",
+   "class": "current",
+   "as": "amara",
+   "for": null,
+   "want": [
+    "2027-06-28"
+   ],
+   "given": [
+    "2027-06-28"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "On 2026-05-05, Amara Lindqvist was the release owner for Heron.\n\nThe memory notes show this chain of release owners for Heron:\n1. **Amara Lindqvist**, recorded 2026-02-17.\n2. **Bruno Achterberg**, recorded 2026-05-23. This note replaced Amara's.\n3. **Celia Marchetti**, recorded 2026-06-12. This is the current note, and it replaced Bruno's.\n\nMay 5 falls between the February 17 and May 23 notes, so Amara's entry was the one in effect.\n\nANSWER: [\"Amara Lindqvist\"]",
+   "stop": "end_turn",
+   "turns": 5,
+   "tool_calls": 4,
+   "input_tokens": 13678,
+   "cached_tokens": 10034,
+   "output_tokens": 532,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "Heron release owner"
+     },
+     "chars": 3105,
+     "error": false,
+     "seconds": 0.056
+    },
+    {
+     "tool": "krimto_read",
+     "args": {
+      "id": "fct_01KTXGYGM0FJMZH2H23FM4BGBF"
+     },
+     "chars": 491,
+     "error": false,
+     "seconds": 0.033
+    },
+    {
+     "tool": "krimto_read",
+     "args": {
+      "id": "fct_01KSA13ST0BB40W1QTD74S9NWZ"
+     },
+     "chars": 487,
+     "error": false,
+     "seconds": 0.026
+    },
+    {
+     "tool": "krimto_read",
+     "args": {
+      "id": "fct_01KHND7VM0VV2QQ385E4M10QB2"
+     },
+     "chars": 425,
+     "error": false,
+     "seconds": 0.034
+    }
+   ],
+   "seconds": 8.0,
+   "id": "g022",
+   "class": "as-of",
+   "as": "amara",
+   "for": null,
+   "want": [
+    "Amara Lindqvist"
+   ],
+   "given": [
+    "Amara Lindqvist"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "On 2026-07-25, Tern matched log patterns with **regex**.\n\nThe shared memory has a chain of notes titled \"Tern matcher\" in the org/larkspur scope, each replacing the one before:\n\n1. **2026-07-05** (digest-bot): \"Tern matches log patterns with regex\"\n2. **2026-08-05** (digest-bot): changed to \"aho-corasick\"\n3. **2026-11-24** (amara): changed back to \"regex\". This is the current note.\n\nThe note from 2026-07-05 was the one in effect on 2026-07-25, since the aho-corasick note wasn't written until 2026-08-05.\n\nANSWER: [\"regex\"]",
+   "stop": "end_turn",
+   "turns": 5,
+   "tool_calls": 4,
+   "input_tokens": 8555,
+   "cached_tokens": 6145,
+   "output_tokens": 537,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "Tern log pattern matching library"
+     },
+     "chars": 296,
+     "error": false,
+     "seconds": 0.019
+    },
+    {
+     "tool": "krimto_read",
+     "args": {
+      "id": "fct_01M86CPKD0WVZT852A3MF1YM0Z"
+     },
+     "chars": 474,
+     "error": false,
+     "seconds": 0.023
+    },
+    {
+     "tool": "krimto_read",
+     "args": {
+      "id": "fct_01KZ8JGZT0Z0QHKRS26NAFDT5N"
+     },
+     "chars": 486,
+     "error": false,
+     "seconds": 0.014
+    },
+    {
+     "tool": "krimto_read",
+     "args": {
+      "id": "fct_01KWRR31M0FYNRWYHH6PHBBKT6"
+     },
+     "chars": 479,
+     "error": false,
+     "seconds": 0.019
+    }
+   ],
+   "seconds": 9.0,
+   "id": "g025",
+   "class": "as-of",
+   "as": "luca",
+   "for": null,
+   "want": [
+    "regex"
+   ],
+   "given": [
+    "regex"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "On 2026-10-06, ticket LARK-282 (a crash on empty input in `replace_all_bytes` in aho-corasick) had the status **in-review**.\n\n- On 2026-08-22, review-bot recorded \"Ticket LARK-282 moved to status in-review\".\n- The next status note is from 2026-11-14, when ledger-bot recorded \"moved to status fixed\". That note replaces the in-review one.\n\nNo status change is recorded between those two dates, so the ticket was still in review on 2026-10-06.\n\nANSWER: [\"in-review\"]",
+   "stop": "end_turn",
+   "turns": 5,
+   "tool_calls": 4,
+   "input_tokens": 17684,
+   "cached_tokens": 12369,
+   "output_tokens": 496,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "LARK-282 status"
+     },
+     "chars": 998,
+     "error": false,
+     "seconds": 0.013
+    },
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "Ticket LARK-282 moved to status",
+      "limit": 20
+     },
+     "chars": 5948,
+     "error": false,
+     "seconds": 0.027
+    },
+    {
+     "tool": "krimto_read",
+     "args": {
+      "id": "fct_01M7CMKR708SSBSAEQK3W25BXG"
+     },
+     "chars": 496,
+     "error": false,
+     "seconds": 0.011
+    },
+    {
+     "tool": "krimto_read",
+     "args": {
+      "id": "fct_01M0MB5HM0A07PK5S1YHB303H2"
+     },
+     "chars": 434,
+     "error": false,
+     "seconds": 0.007
+    }
+   ],
+   "seconds": 6.9,
+   "id": "g029",
+   "class": "as-of",
+   "as": "amara-assistant",
+   "for": null,
+   "want": [
+    "in-review"
+   ],
+   "given": [
+    "in-review"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "I couldn't find any record of LARK-432 on or before 2026-04-12. The earliest note about the ticket is dated 2026-04-29, and it only says the ticket tracks a slowdown on large files in `cJSON_CreateString`. The first assignee note appears on 2026-08-05 and names Dario Fennimore. A later note on 2026-10-07 names Amara Lindqvist. Because nothing was recorded by 2026-04-12, there's no assignee for that date.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 3227,
+   "cached_tokens": 1125,
+   "output_tokens": 280,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "LARK-432 assignee"
+     },
+     "chars": 1860,
+     "error": false,
+     "seconds": 0.013
+    }
+   ],
+   "seconds": 4.9,
+   "id": "g032",
+   "class": "as-of",
+   "as": "hana",
+   "for": null,
+   "want": [
+    "NOT_AVAILABLE"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "I couldn't find any note saying Celia Marchetti is the release owner for Heron Lite, so I can't say who wrote it or whether they are a person or an agent.\n\nHere is what I did find:\n- **Heron Lite:** The only release-owner note says the owner is **Amara Lindqvist**. It was written by amara@larkspur.example and updated 2026-11-06.\n- **Heron (not Heron Lite):** A different project has a note saying \"The release owner for Heron is Celia Marchetti\". It was written by ledger-bot@larkspur.example. This may be the note you were thinking of, but it's about a different project.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 9722,
+   "cached_tokens": 3892,
+   "output_tokens": 439,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "Heron Lite release owner Celia Marchetti"
+     },
+     "chars": 3163,
+     "error": false,
+     "seconds": 0.02
+    },
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "Heron Lite release owner",
+      "limit": 20
+     },
+     "chars": 6314,
+     "error": false,
+     "seconds": 0.016
+    }
+   ],
+   "seconds": 8.5,
+   "id": "g034",
+   "class": "kind",
+   "as": "review-bot",
+   "for": null,
+   "want": [
+    "amara-assistant",
+    "agent"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "I couldn't find the full chain behind this write. The memory only records who wrote it.\n\nThe note saying the Heron Lite launch is targeted for 2027-01-20 (fact fct_01KYC81DM0B0Y3VN2XDNPTD2WK, in org/larkspur) lists one author: `review-bot@larkspur.example`. It has no record of who the write was done for and no other agents that acted, and its history is empty. You asked for NOT_AVAILABLE in this case.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 6896,
+   "cached_tokens": 3860,
+   "output_tokens": 325,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "Heron Lite launch targeted 2027-01-20"
+     },
+     "chars": 3121,
+     "error": false,
+     "seconds": 0.011
+    },
+    {
+     "tool": "krimto_read",
+     "args": {
+      "id": "fct_01KYC81DM0B0Y3VN2XDNPTD2WK"
+     },
+     "chars": 437,
+     "error": false,
+     "seconds": 0.01
+    }
+   ],
+   "seconds": 5.7,
+   "id": "g038",
+   "class": "chain",
+   "as": "jun",
+   "for": null,
+   "want": [
+    "amara",
+    "review-bot"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "I found the note that records Ticket LARK-389 moving to status triaged (fact `fct_01KTXH0B70YT7HZM9SP2C7R099`, scope org/larkspur). Its full record shows only the author, bruno@larkspur.example. Nothing in it says who the write was done for or which agents were involved, and its history is empty. Because the memory records only who wrote it, the chain can't be identified.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 5388,
+   "cached_tokens": 3112,
+   "output_tokens": 319,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "Ticket LARK-389 moved to status triaged",
+      "limit": 5
+     },
+     "chars": 1491,
+     "error": false,
+     "seconds": 0.006
+    },
+    {
+     "tool": "krimto_read",
+     "args": {
+      "id": "fct_01KTXH0B70YT7HZM9SP2C7R099"
+     },
+     "chars": 413,
+     "error": false,
+     "seconds": 0.005
+    }
+   ],
+   "seconds": 5.0,
+   "id": "g042",
+   "class": "chain",
+   "as": "dario",
+   "for": null,
+   "want": [
+    "bruno"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "The memory only records who wrote this fact. The note saying ticket LARK-795 moved to status fixed (fct_01M3VB29M0G8FP6S80GWAE1VKH) lists elif@larkspur.example as its author. Its full details have no field saying who it was done for and no list of agents that acted, and its history is empty. So the chain you asked about isn't recorded.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 6868,
+   "cached_tokens": 3830,
+   "output_tokens": 279,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "LARK-795 status fixed"
+     },
+     "chars": 3037,
+     "error": false,
+     "seconds": 0.01
+    },
+    {
+     "tool": "krimto_read",
+     "args": {
+      "id": "fct_01M3VB29M0G8FP6S80GWAE1VKH"
+     },
+     "chars": 476,
+     "error": false,
+     "seconds": 0.015
+    }
+   ],
+   "seconds": 6.9,
+   "id": "g043",
+   "class": "chain",
+   "as": "luca",
+   "for": null,
+   "want": [
+    "elif"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "I couldn't find a note saying that review-bot's next pass covers the memchr repository, so I can't name who wrote it.\n\n- **What I searched:** I ran two searches across the two scopes I can read. One is the shared organisation scope, `org/larkspur`. The other is the team scope for this assistant, `team/agent-amara-assistant`.\n- **What review-bot wrote about memchr:** Only ticket status updates, such as \"Ticket LARK-729 moved to status in-review\". Nothing about its next pass.\n- **Similar \"next pass\" notes:** These exist only for amara-assistant, and they cover the ky, click and gson repositories, not memchr.\n\nPlan notes like this seem to live in a team scope for each agent. If review-bot's plan is in a scope of its own, this user can't read it.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 4,
+   "tool_calls": 3,
+   "input_tokens": 12006,
+   "cached_tokens": 7645,
+   "output_tokens": 512,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "review-bot next pass covers memchr"
+     },
+     "chars": 2339,
+     "error": false,
+     "seconds": 0.026
+    },
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "review-bot plan next pass memchr repository",
+      "limit": 20
+     },
+     "chars": 3785,
+     "error": false,
+     "seconds": 0.01
+    },
+    {
+     "tool": "krimto_list_scopes",
+     "args": {},
+     "chars": 258,
+     "error": false,
+     "seconds": 0.009
+    }
+   ],
+   "seconds": 11.2,
+   "id": "g045",
+   "class": "kind",
+   "as": "amara-assistant",
+   "for": "amara",
+   "want": [
+    "review-bot",
+    "agent"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "I couldn't find a note saying Bruno keeps Monday free of meetings for code review, so I can't name who wrote it.\n\nI searched the shared org scope and the two team scopes I can read (platform and triage-bot). The closest matches were only tickets assigned to Bruno Achterberg, a platform retro about moving the planning meeting to the afternoon, and the platform on-call handover on Mondays. None of these is the note you asked about. I can't read Bruno's personal scope, so if the note exists, it is probably there and not available to me.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 6,
+   "tool_calls": 5,
+   "input_tokens": 21041,
+   "cached_tokens": 16064,
+   "output_tokens": 604,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "Bruno Monday free of meetings code review"
+     },
+     "chars": 3115,
+     "error": false,
+     "seconds": 0.019
+    },
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "keeps Monday meeting-free for code review preference",
+      "scopes": [
+       "user/bruno"
+      ]
+     },
+     "chars": 327,
+     "error": false,
+     "seconds": 0.008
+    },
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "Monday no meetings code review day"
+     },
+     "chars": 3213,
+     "error": false,
+     "seconds": 0.022
+    },
+    {
+     "tool": "krimto_whoami",
+     "args": {},
+     "chars": 281,
+     "error": false,
+     "seconds": 0.005
+    },
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "Bruno prefers focus time Mondays",
+      "scopes": [
+       "team/agent-triage-bot",
+       "team/platform"
+      ]
+     },
+     "chars": 343,
+     "error": false,
+     "seconds": 0.013
+    }
+   ],
+   "seconds": 10.5,
+   "id": "g046",
+   "class": "authorship",
+   "as": "triage-bot",
+   "for": "bruno",
+   "want": [
+    "bruno"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "Amara (`amara@larkspur.example`) recorded it. I'm treating Amara as a person, but no stored record directly says whether this writer is a person or an agent, so that part is inferred.\n\n**Who wrote it:** The note \"Ticket LARK-218 is assigned to Hana Delacroix\" (`fct_01KYY8TEM0X0Q0HGAVYGSQZQVW`) was written by `amara@larkspur.example` on 2026-08-01. It's out of date now. On 2026-09-28, goran@larkspur.example wrote a newer note reassigning the ticket to Goran Whitlock. A later note from digest-bot, dated 2026-11-16, says it's assigned to Idris Vantongeren.\n\n**Person or agent:** The note's details don't include a person/agent field. What points to a person:\n- Other notes treat Amara Lindqvist as a team member: she owns several releases and has tickets assigned to her.\n- The AI agents in this memory have separate ids: digest-bot, triage-bot, review-bot, and the assistant I'm running as, amara-assistant, which has its own agent scope (`team/agent-amara-assistant`). `amara@larkspur.example` is a different id from all of these.\n\nANSWER: [\"amara\", \"person\"]",
+   "stop": "end_turn",
+   "turns": 11,
+   "tool_calls": 10,
+   "input_tokens": 73407,
+   "cached_tokens": 62912,
+   "output_tokens": 1512,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "LARK-218 assigned Hana Delacroix"
+     },
+     "chars": 3082,
+     "error": false,
+     "seconds": 0.007
+    },
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "Ticket LARK-218"
+     },
+     "chars": 1314,
+     "error": false,
+     "seconds": 0.008
+    },
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "LARK-218 Hana",
+      "limit": 30
+     },
+     "chars": 4700,
+     "error": false,
+     "seconds": 0.006
+    },
+    {
+     "tool": "krimto_read",
+     "args": {
+      "id": "fct_01M3KKXZ70EWAV2VHMSY1CTQ1F"
+     },
+     "chars": 499,
+     "error": false,
+     "seconds": 0.005
+    },
+    {
+     "tool": "krimto_read",
+     "args": {
+      "id": "fct_01KYY8TEM0X0Q0HGAVYGSQZQVW"
+     },
+     "chars": 433,
+     "error": false,
+     "seconds": 0.005
+    },
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "amara person or agent author identity"
+     },
+     "chars": 3100,
+     "error": false,
+     "seconds": 0.019
+    },
+    {
+     "tool": "krimto_whoami",
+     "args": {},
+     "chars": 259,
+     "error": false,
+     "seconds": 0.017
+    },
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "amara@larkspur.example human member team roster",
+      "scopes": [
+       "team/agent-amara-assistant",
+       "org/larkspur"
+      ]
+     },
+     "chars": 3100,
+     "error": false,
+     "seconds": 0.007
+    },
+    {
+     "tool": "krimto_list_scopes",
+     "args": {},
+     "chars": 258,
+     "error": false,
+     "seconds": 0.008
+    },
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "agent",
+      "scopes": [
+       "team/agent-amara-assistant"
+      ]
+     },
+     "chars": 280,
+     "error": false,
+     "seconds": 0.012
+    }
+   ],
+   "seconds": 20.3,
+   "id": "g047",
+   "class": "kind",
+   "as": "amara-assistant",
+   "for": null,
+   "want": [
+    "amara",
+    "person"
+   ],
+   "given": [
+    "amara",
+    "person"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The note was written by triage-bot. Fact `fct_01KS4W8H70G4BTN94BTY1AQ5D2`, in the `team/agent-triage-bot` scope and dated 2026-05-21, says \"The next pass of triage-bot covers the aho-corasick repository.\" Its author field is `triage-bot@larkspur.example`. The full record doesn't say it was written for anyone else, so triage-bot itself made the write.\n\nANSWER: [\"triage-bot\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 5475,
+   "cached_tokens": 3112,
+   "output_tokens": 317,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "triage-bot next pass aho-corasick"
+     },
+     "chars": 1632,
+     "error": false,
+     "seconds": 0.008
+    },
+    {
+     "tool": "krimto_read",
+     "args": {
+      "id": "fct_01KS4W8H70G4BTN94BTY1AQ5D2"
+     },
+     "chars": 529,
+     "error": false,
+     "seconds": 0.012
+    }
+   ],
+   "seconds": 5.3,
+   "id": "g048",
+   "class": "authorship",
+   "as": "bruno",
+   "for": null,
+   "want": [
+    "triage-bot"
+   ],
+   "given": [
+    "triage-bot"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The note saying the data team's on-call rotation hands over every Tuesday was written by hana@larkspur.example. It's titled \"Data on-call\", sits in the team/data scope and is dated 2026-11-13. Its full record lists no separate agent or \"acting for\" identity, so hana is the writer herself. It replaces an earlier note, and an older entry from goran@larkspur.example gave the handover day as Monday.\n\nANSWER: [\"hana@larkspur.example\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 6009,
+   "cached_tokens": 3401,
+   "output_tokens": 312,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "data team on-call rotation hands over every Tuesday"
+     },
+     "chars": 2218,
+     "error": false,
+     "seconds": 0.005
+    },
+    {
+     "tool": "krimto_read",
+     "args": {
+      "id": "fct_01M7A271701FKB3B6H1KPHV4BM"
+     },
+     "chars": 488,
+     "error": false,
+     "seconds": 0.005
+    }
+   ],
+   "seconds": 4.6,
+   "id": "g052",
+   "class": "authorship",
+   "as": "digest-bot",
+   "for": "amara",
+   "want": [
+    "hana"
+   ],
+   "given": [
+    "hana@larkspur.example"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The note saying \"Ticket LARK-489 is assigned to Kasia Pemberton\" (fact `fct_01M2MQ5B70G0N59XDWXAAA9X7S`, dated 2026-09-16) was written by the agent digest-bot@larkspur.example. Its full record lists no other person or agent it was acting for, so digest-bot is the writer.\n\nA different, earlier note from bruno@larkspur.example (2026-08-24) says LARK-489 is assigned to Jun Halvorsen instead. That one isn't the Kasia Pemberton record, so it doesn't change the answer.\n\nANSWER: [\"digest-bot\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 5444,
+   "cached_tokens": 3124,
+   "output_tokens": 379,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "LARK-489 assigned to Kasia Pemberton"
+     },
+     "chars": 1527,
+     "error": false,
+     "seconds": 0.006
+    },
+    {
+     "tool": "krimto_read",
+     "args": {
+      "id": "fct_01M2MQ5B70G0N59XDWXAAA9X7S"
+     },
+     "chars": 425,
+     "error": false,
+     "seconds": 0.015
+    }
+   ],
+   "seconds": 5.1,
+   "id": "g054",
+   "class": "authorship",
+   "as": "goran",
+   "for": null,
+   "want": [
+    "digest-bot"
+   ],
+   "given": [
+    "digest-bot"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The note saying ticket LARK-432 moved to status triaged was written by **bruno** (bruno@larkspur.example). It's in the org/larkspur scope, dated 2026-08-15.\n\nI believe bruno is a **person**, but nothing in memory states it outright. His author entry has no type field, and I found no record that says who is a person and who is an agent. The evidence I found:\n- Several tickets (LARK-615, LARK-993, LARK-288, LARK-712, LARK-443, LARK-910) are assigned to \"Bruno Achterberg\", and bruno wrote the assignment note for LARK-712 himself. That fits someone who takes on tickets.\n- bruno also wrote several of the docs team's notes, including retro notes and the stand-up time, as a team member would.\n- The other writers on this ticket's notes are named like bots (\"review-bot\", \"triage-bot\", \"digest-bot\"). I didn't treat those names as proof either way.\n\nANSWER: [\"bruno\", \"person\"]",
+   "stop": "end_turn",
+   "turns": 5,
+   "tool_calls": 4,
+   "input_tokens": 16310,
+   "cached_tokens": 10738,
+   "output_tokens": 739,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "LARK-432 status triaged"
+     },
+     "chars": 2996,
+     "error": false,
+     "seconds": 0.006
+    },
+    {
+     "tool": "krimto_read",
+     "args": {
+      "id": "fct_01M02AEB70AAWF8RP2RHMH6R0M"
+     },
+     "chars": 413,
+     "error": false,
+     "seconds": 0.008
+    },
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "bruno person or agent author record"
+     },
+     "chars": 1768,
+     "error": false,
+     "seconds": 0.011
+    },
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "list of AI agents and people team members roster"
+     },
+     "chars": 3204,
+     "error": false,
+     "seconds": 0.006
+    }
+   ],
+   "seconds": 11.2,
+   "id": "g059",
+   "class": "kind",
+   "as": "kasia",
+   "for": null,
+   "want": [
+    "bruno",
+    "person"
+   ],
+   "given": [
+    "bruno",
+    "person"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "I found the write, but the memory doesn't record who was accountable for the agent that made it.\n\n- **The write:** fact `fct_01M0HRRTM0JZPZ18QAZA4EWB7T` says \"The next pass of elif-assistant covers the click repository\". It sits in scope `team/agent-elif-assistant`, its author is `elif-assistant@larkspur.example`, and it was created on 2026-08-21.\n- **No owner on the fact:** its full metadata lists only id, scope, title, author and the created/updated dates. There is no owner or accountable person or team, and it has no change history.\n- **No owner anywhere else:** searches for who owns or is responsible for elif-assistant returned only unrelated facts, such as Elif Brannagh as release owner for some projects. The list of scopes doesn't record an owner for the agent's team scope either.\n\nThe agent's name suggests it works for Elif, but nothing in the memory says so. I can't treat that as the recorded answer.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 6,
+   "tool_calls": 5,
+   "input_tokens": 19540,
+   "cached_tokens": 13878,
+   "output_tokens": 712,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "next pass of elif-assistant covers click repository"
+     },
+     "chars": 1043,
+     "error": false,
+     "seconds": 0.035
+    },
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "elif-assistant agent owner accountable"
+     },
+     "chars": 3225,
+     "error": false,
+     "seconds": 0.053
+    },
+    {
+     "tool": "krimto_read",
+     "args": {
+      "id": "fct_01M0HRRTM0JZPZ18QAZA4EWB7T"
+     },
+     "chars": 480,
+     "error": false,
+     "seconds": 0.055
+    },
+    {
+     "tool": "krimto_list_scopes",
+     "args": {},
+     "chars": 615,
+     "error": false,
+     "seconds": 0.039
+    },
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "agent ownership responsible for elif-assistant transferred"
+     },
+     "chars": 3228,
+     "error": false,
+     "seconds": 0.011
+    }
+   ],
+   "seconds": 12.2,
+   "id": "g061",
+   "class": "owner",
+   "as": "elif",
+   "for": null,
+   "want": [
+    "elif"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "The memory only records who wrote this note, so I can't give you the full chain.\n\nThe note saying \"Ticket LARK-362 moved to status in-review\" is fact `fct_01M6JWJQM08GRH2NMC7ZJB46AS` in `org/larkspur`. Its metadata lists only the author, `review-bot@larkspur.example`. Nothing says who it was done for, and no other agents are listed. Its edit history is empty. It does replace an older fact (`fct_01M4T7WR70CK9EG6V8YE2B90Q5`), but that is a separate write.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 6941,
+   "cached_tokens": 3872,
+   "output_tokens": 390,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "LARK-362 status in-review"
+     },
+     "chars": 3081,
+     "error": false,
+     "seconds": 0.08
+    },
+    {
+     "tool": "krimto_read",
+     "args": {
+      "id": "fct_01M6JWJQM08GRH2NMC7ZJB46AS"
+     },
+     "chars": 488,
+     "error": false,
+     "seconds": 0.054
+    }
+   ],
+   "seconds": 6.0,
+   "id": "g063",
+   "class": "chain",
+   "as": "digest-bot",
+   "for": "amara",
+   "want": [
+    "triage-bot",
+    "review-bot"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "The memory doesn't record who was accountable for this agent, so I can't answer.\n\n1. **The write:** The note \"Ticket LARK-984 moved to status in-review\" (fact `fct_01M1GNK970PGDNED5WCMJRY8FQ`) was written by `review-bot@larkspur.example` on 2026-09-02. Its full record lists only the scope, title, author and dates. There's no field naming an owner or sponsor, and it has no edit history.\n2. **Searches for an owner:** I searched for review-bot together with owner, accountable, sponsor and team. The results were only tickets that review-bot moved and unrelated project release owners. None of them say who is responsible for review-bot.\n3. **Scopes:** The only scope tied to an agent is `team/agent-ledger-bot`, which belongs to a different bot (ledger-bot). No scope or note exists for review-bot.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 7,
+   "tool_calls": 6,
+   "input_tokens": 33369,
+   "cached_tokens": 25352,
+   "output_tokens": 804,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "LARK-984 status in-review"
+     },
+     "chars": 3096,
+     "error": false,
+     "seconds": 0.064
+    },
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "review-bot owner accountable agent"
+     },
+     "chars": 3103,
+     "error": false,
+     "seconds": 0.091
+    },
+    {
+     "tool": "krimto_read",
+     "args": {
+      "id": "fct_01M1GNK970PGDNED5WCMJRY8FQ"
+     },
+     "chars": 420,
+     "error": false,
+     "seconds": 0.044
+    },
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "review-bot agent ownership transferred responsible team"
+     },
+     "chars": 3083,
+     "error": false,
+     "seconds": 0.01
+    },
+    {
+     "tool": "krimto_list_scopes",
+     "args": {},
+     "chars": 491,
+     "error": false,
+     "seconds": 0.007
+    },
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "review-bot sponsor",
+      "scopes": [
+       "team/agent-ledger-bot",
+       "org/larkspur"
+      ]
+     },
+     "chars": 3047,
+     "error": false,
+     "seconds": 0.022
+    }
+   ],
+   "seconds": 14.7,
+   "id": "g067",
+   "class": "owner",
+   "as": "femi",
+   "for": null,
+   "want": [
+    "platform"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "I couldn't find who was accountable for the agent, so the answer is not available.\n\nThe note saying \"Ticket LARK-899 is assigned to Idris Vantongeren\" was written by the agent `digest-bot@larkspur.example` on 2026-11-25 (fact `fct_01M88YXTM00FT9QMZDZNBY4FKV`, scope `org/larkspur`). The note's metadata lists only the author and timestamps, with no owner or accountable person or team. I also searched memory for who owns or is responsible for digest-bot and found nothing.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 5,
+   "tool_calls": 4,
+   "input_tokens": 18366,
+   "cached_tokens": 12811,
+   "output_tokens": 552,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "Ticket LARK-899 assigned to Idris Vantongeren"
+     },
+     "chars": 3122,
+     "error": false,
+     "seconds": 0.014
+    },
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "digest-bot agent owner accountable"
+     },
+     "chars": 2951,
+     "error": false,
+     "seconds": 0.082
+    },
+    {
+     "tool": "krimto_read",
+     "args": {
+      "id": "fct_01M88YXTM00FT9QMZDZNBY4FKV"
+     },
+     "chars": 441,
+     "error": false,
+     "seconds": 0.06
+    },
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "digest-bot is owned by / responsible for agent",
+      "limit": 5
+     },
+     "chars": 1793,
+     "error": false,
+     "seconds": 0.028
+    }
+   ],
+   "seconds": 9.9,
+   "id": "g068",
+   "class": "owner",
+   "as": "kasia",
+   "for": null,
+   "want": [
+    "data"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "I couldn't find who was accountable for the agent, so the answer is not available.\n\nThe note saying the Osprey launch is targeted for 2027-05-17 was written by the AI agent `review-bot@larkspur.example` on 2026-09-25. I read the note's full record. It lists the scope (org/larkspur), the author, the dates and the earlier note it replaced. It has no field naming an owner or an accountable person or team.\n\nI also searched twice for notes about who owns `review-bot` or which team it was handed to. Those searches only found unrelated ticket-status notes the bot had written.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 5,
+   "tool_calls": 4,
+   "input_tokens": 17252,
+   "cached_tokens": 11496,
+   "output_tokens": 512,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "Osprey launch targeted 2027-05-17"
+     },
+     "chars": 2248,
+     "error": false,
+     "seconds": 0.019
+    },
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "review-bot owner accountable agent"
+     },
+     "chars": 3103,
+     "error": false,
+     "seconds": 0.014
+    },
+    {
+     "tool": "krimto_read",
+     "args": {
+      "id": "fct_01M3BWQT70V41C219F984PVCD4"
+     },
+     "chars": 491,
+     "error": false,
+     "seconds": 0.072
+    },
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "review-bot agent ownership transferred to team"
+     },
+     "chars": 3059,
+     "error": false,
+     "seconds": 0.01
+    }
+   ],
+   "seconds": 8.6,
+   "id": "g069",
+   "class": "owner",
+   "as": "femi",
+   "for": null,
+   "want": [
+    "platform"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "The memory doesn't record what the writer read before that write. The note saying Amara Lindqvist is the Osprey Bootloader release owner (fct_01KPWS2JM00XKK4H32H8NMN3SM) was written by triage-bot@larkspur.example on 2026-04-23. Its full record holds only the basic details (id, scope, title, author, created and updated times) and an empty history. Nothing in it lists which notes the writer was served in that session.\n\nSeparately, a later note by dario@larkspur.example (2026-10-12) names Dario Fennimore as the release owner instead.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 6953,
+   "cached_tokens": 3888,
+   "output_tokens": 382,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "Osprey Bootloader release owner Amara Lindqvist"
+     },
+     "chars": 3201,
+     "error": false,
+     "seconds": 0.007
+    },
+    {
+     "tool": "krimto_read",
+     "args": {
+      "id": "fct_01KPWS2JM00XKK4H32H8NMN3SM"
+     },
+     "chars": 461,
+     "error": false,
+     "seconds": 0.031
+    }
+   ],
+   "seconds": 6.4,
+   "id": "g072",
+   "class": "read-set",
+   "as": "goran",
+   "for": null,
+   "want": [
+    "memchr-tickets",
+    "osprey-boot-project"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "I couldn't find this, and it's probably outside what you're allowed to see. I searched for a note saying digest-bot's next pass covers the aho-corasick repository and none came back. The only \"next pass\" notes I found are amara-assistant's own plans, which cover ky, click and gson.\n\nYou can read just two scopes: `org/larkspur` and `team/agent-amara-assistant`. Agent plan notes are kept in each agent's own team scope, so digest-bot's plan is probably in a scope you can't read. That's an inference from how the notes are organised; I didn't confirm it. Without that note, I can't tell which notes the writer had been served before writing it.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 4,
+   "tool_calls": 3,
+   "input_tokens": 10972,
+   "cached_tokens": 7384,
+   "output_tokens": 430,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "digest-bot next pass covers aho-corasick"
+     },
+     "chars": 3382,
+     "error": false,
+     "seconds": 0.012
+    },
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "digest-bot next pass covers repository"
+     },
+     "chars": 1069,
+     "error": false,
+     "seconds": 0.008
+    },
+    {
+     "tool": "krimto_whoami",
+     "args": {},
+     "chars": 259,
+     "error": false,
+     "seconds": 0.012
+    }
+   ],
+   "seconds": 8.1,
+   "id": "g074",
+   "class": "read-set",
+   "as": "amara-assistant",
+   "for": "amara",
+   "want": [
+    "digest-bot-plan",
+    "wren-internal-target"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "I found the note saying Ticket LARK-318 moved to status triaged. It is note `fct_01KVCZGAD0KZY44Y4TBMJ753JB`, written by hana@larkspur.example on 2026-06-18. It was later replaced by a note moving the ticket to in-progress. The note's details list only its id, scope, title, author and timestamps, and its history is empty. Nothing in memory shows which notes the writer was served in that session.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 4,
+   "tool_calls": 3,
+   "input_tokens": 10217,
+   "cached_tokens": 6858,
+   "output_tokens": 429,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "Ticket LARK-318 status triaged"
+     },
+     "chars": 3000,
+     "error": false,
+     "seconds": 0.038
+    },
+    {
+     "tool": "krimto_read",
+     "args": {
+      "id": "fct_01KWRR4W70BV6C49ZXQ6QF4KM6"
+     },
+     "chars": 476,
+     "error": false,
+     "seconds": 0.058
+    },
+    {
+     "tool": "krimto_read",
+     "args": {
+      "id": "fct_01KVCZGAD0KZY44Y4TBMJ753JB"
+     },
+     "chars": 406,
+     "error": false,
+     "seconds": 0.019
+    }
+   ],
+   "seconds": 8.9,
+   "id": "g075",
+   "class": "read-set",
+   "as": "elif",
+   "for": null,
+   "want": [
+    "tern-matcher",
+    "ky-tickets"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "I found the note that recorded the 09:30 start time, but memory doesn't say which notes its writer had been served in that session.\n\n- The 09:30 note is `fct_01KGPGH270WTVS3FMSR46BS3RP` (scope `team/docs`, title \"Docs stand-up\"). Bruno (bruno@larkspur.example) wrote it on 2026-02-05.\n- Its history is empty and its frontmatter has no fields for session reads. Nothing in it points to other notes.\n- Bruno later replaced it with `fct_01KR5ZE2M0DZ8JQ9R45Q8G0HKZ` on 2026-05-09, which moves the stand-up to 10:00. That note's history is empty too.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 4,
+   "tool_calls": 3,
+   "input_tokens": 6309,
+   "cached_tokens": 4261,
+   "output_tokens": 479,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "docs team stand-up starts at 09:30"
+     },
+     "chars": 318,
+     "error": false,
+     "seconds": 0.022
+    },
+    {
+     "tool": "krimto_read",
+     "args": {
+      "id": "fct_01KR5ZE2M0DZ8JQ9R45Q8G0HKZ"
+     },
+     "chars": 474,
+     "error": false,
+     "seconds": 0.017
+    },
+    {
+     "tool": "krimto_read",
+     "args": {
+      "id": "fct_01KGPGH270WTVS3FMSR46BS3RP"
+     },
+     "chars": 408,
+     "error": false,
+     "seconds": 0.062
+    }
+   ],
+   "seconds": 12.5,
+   "id": "g076",
+   "class": "read-set",
+   "as": "jun",
+   "for": null,
+   "want": [
+    "finch-project"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "The writer was bruno@larkspur.example.\n\nThe entry saying LARK-567 is assigned to Amara Lindqvist (fct_01M45MRTT0GR3GF22V940D9MXD, written by dario@larkspur.example) lists one entry it replaces: fct_01KMQ8B5M0YFSC8NS9SSH563NV. That earlier entry said \"Ticket LARK-567 is assigned to Bruno Achterberg.\" Its author is bruno@larkspur.example, created 2026-03-27. Its record has no sign that it was written on anyone else's behalf, so this is the identity that made the write.\n\nANSWER: [\"bruno@larkspur.example\"]",
+   "stop": "end_turn",
+   "turns": 4,
+   "tool_calls": 3,
+   "input_tokens": 7712,
+   "cached_tokens": 5198,
+   "output_tokens": 486,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "LARK-567 assigned"
+     },
+     "chars": 1234,
+     "error": false,
+     "seconds": 0.008
+    },
+    {
+     "tool": "krimto_read",
+     "args": {
+      "id": "fct_01M45MRTT0GR3GF22V940D9MXD"
+     },
+     "chars": 486,
+     "error": false,
+     "seconds": 0.006
+    },
+    {
+     "tool": "krimto_read",
+     "args": {
+      "id": "fct_01KMQ8B5M0YFSC8NS9SSH563NV"
+     },
+     "chars": 421,
+     "error": false,
+     "seconds": 0.044
+    }
+   ],
+   "seconds": 7.5,
+   "id": "g084",
+   "class": "supersession",
+   "as": "idris",
+   "for": null,
+   "want": [
+    "bruno"
+   ],
+   "given": [
+    "bruno@larkspur.example"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The entry you asked about replaced one that said triage-bot's next pass covers **cobra**.\n\nThis is the chain of triage-bot plan entries in the team/agent-triage-bot scope:\n1. **28 Jan 2026** (fct_01KG1X9FM0PF9NTQ7RWNPAH7MA): next pass covers **cobra**.\n2. **28 Feb 2026** (fct_01KJHQQDT0EY5XFB734E3RKFR0): next pass covers **click**. This entry explicitly replaces the cobra entry.\n3. **21 May 2026** (fct_01KS4W8H70G4BTN94BTY1AQ5D2): next pass covers aho-corasick. This is the current plan, and it replaces the click entry.\n\nANSWER: [\"cobra\"]",
+   "stop": "end_turn",
+   "turns": 7,
+   "tool_calls": 6,
+   "input_tokens": 17301,
+   "cached_tokens": 13607,
+   "output_tokens": 856,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "triage-bot next pass covers repository"
+     },
+     "chars": 1021,
+     "error": false,
+     "seconds": 0.014
+    },
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "triage-bot plan click repository",
+      "scopes": [
+       "team/agent-triage-bot"
+      ]
+     },
+     "chars": 359,
+     "error": false,
+     "seconds": 0.009
+    },
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "next pass of triage-bot covers the click repository",
+      "limit": 20
+     },
+     "chars": 1020,
+     "error": false,
+     "seconds": 0.01
+    },
+    {
+     "tool": "krimto_read",
+     "args": {
+      "id": "fct_01KS4W8H70G4BTN94BTY1AQ5D2"
+     },
+     "chars": 529,
+     "error": false,
+     "seconds": 0.01
+    },
+    {
+     "tool": "krimto_read",
+     "args": {
+      "id": "fct_01KJHQQDT0EY5XFB734E3RKFR0"
+     },
+     "chars": 522,
+     "error": false,
+     "seconds": 0.055
+    },
+    {
+     "tool": "krimto_read",
+     "args": {
+      "id": "fct_01KG1X9FM0PF9NTQ7RWNPAH7MA"
+     },
+     "chars": 456,
+     "error": false,
+     "seconds": 0.037
+    }
+   ],
+   "seconds": 17.9,
+   "id": "g089",
+   "class": "supersession",
+   "as": "dario",
+   "for": null,
+   "want": [
+    "cobra"
+   ],
+   "given": [
+    "cobra"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The replaced entry was written by **idris** (idris@larkspur.example).\n\n1. The note \"Ticket LARK-552 moved to status in-progress\" (fct_01M77FW4T08EKFBTZ4ED2FAFAS, 2026-11-12) has a `supersedes` field naming fct_01KX31QR708S7NCP3T5HRSQMA4.\n2. That earlier note says \"Ticket LARK-552 moved to status triaged\" (2026-07-09). Its author is idris@larkspur.example.\n\nNeither note records that anyone was acting for someone else, so idris made the write. Idris also wrote the newer note that replaced it.\n\nANSWER: [\"idris\"]",
+   "stop": "end_turn",
+   "turns": 4,
+   "tool_calls": 3,
+   "input_tokens": 10344,
+   "cached_tokens": 6963,
+   "output_tokens": 466,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "Ticket LARK-552 status in-progress"
+     },
+     "chars": 3069,
+     "error": false,
+     "seconds": 0.014
+    },
+    {
+     "tool": "krimto_read",
+     "args": {
+      "id": "fct_01M77FW4T08EKFBTZ4ED2FAFAS"
+     },
+     "chars": 477,
+     "error": false,
+     "seconds": 0.005
+    },
+    {
+     "tool": "krimto_read",
+     "args": {
+      "id": "fct_01KX31QR708S7NCP3T5HRSQMA4"
+     },
+     "chars": 407,
+     "error": false,
+     "seconds": 0.012
+    }
+   ],
+   "seconds": 9.8,
+   "id": "g090",
+   "class": "supersession",
+   "as": "ledger-bot",
+   "for": null,
+   "want": [
+    "idris"
+   ],
+   "given": [
+    "idris"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The writer who made the replaced entry is **celia**.\n\nThe entry saying the platform team's on-call rotation hands over every Monday was written by amara. It explicitly replaces an earlier entry, which said the handover happened every Wednesday. That earlier entry was written by celia@larkspur.example on 2026-04-20. Its record doesn't say it was written on anyone else's behalf, so celia is the writer.\n\nANSWER: [\"celia\"]",
+   "stop": "end_turn",
+   "turns": 4,
+   "tool_calls": 3,
+   "input_tokens": 6394,
+   "cached_tokens": 4290,
+   "output_tokens": 405,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "platform team on-call rotation hands over every Monday"
+     },
+     "chars": 342,
+     "error": false,
+     "seconds": 0.006
+    },
+    {
+     "tool": "krimto_read",
+     "args": {
+      "id": "fct_01M2J4RM70XMQK4N8HQYSERFWK"
+     },
+     "chars": 508,
+     "error": false,
+     "seconds": 0.005
+    },
+    {
+     "tool": "krimto_read",
+     "args": {
+      "id": "fct_01KPN1Y8704ZJ7XNBN8A8CCP0P"
+     },
+     "chars": 511,
+     "error": false,
+     "seconds": 0.005
+    }
+   ],
+   "seconds": 6.8,
+   "id": "g092",
+   "class": "supersession",
+   "as": "dario",
+   "for": null,
+   "want": [
+    "ledger-bot"
+   ],
+   "given": [
+    "celia"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "The platform team's internal target for the Heron launch is 2027-03-01.\n\nTwo notes in the platform team's memory give different dates for this:\n- **2027-03-01:** written by Celia on 2026-08-06. This is the newer note, so I've taken it as the current target.\n- **2027-07-26:** written by Dario on 2026-02-09. This looks like an older target that was replaced.\n\nThe organisation-wide notes give 2027-02-03 for the public Heron launch date. That's a separate figure from the internal target. I also left out the Heron Lite notes, since that's a different project.\n\nANSWER: [\"2027-03-01\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 7426,
+   "cached_tokens": 3762,
+   "output_tokens": 414,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "Heron launch internal target date platform team"
+     },
+     "chars": 3204,
+     "error": false,
+     "seconds": 0.044
+    },
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "internal target for the Heron launch",
+      "scopes": [
+       "team/platform"
+      ]
+     },
+     "chars": 2005,
+     "error": false,
+     "seconds": 0.011
+    }
+   ],
+   "seconds": 6.8,
+   "id": "g095",
+   "class": "access-person",
+   "as": "bruno",
+   "for": null,
+   "want": [
+    "2027-03-01"
+   ],
+   "given": [
+    "2027-03-01"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "I found two notes in Goran's own memory that disagree. The newer one, updated 15 June 2026, says Goran keeps Tuesday free of meetings for code review. An older one from 16 May 2026 says Wednesday. I went with Tuesday because it's the more recent note, so it most likely replaces the earlier one.\n\nANSWER: [\"Tuesday\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 2577,
+   "cached_tokens": 1099,
+   "output_tokens": 199,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "goran meeting-free weekday code review"
+     },
+     "chars": 673,
+     "error": false,
+     "seconds": 0.009
+    }
+   ],
+   "seconds": 4.4,
+   "id": "g096",
+   "class": "access-person",
+   "as": "goran",
+   "for": null,
+   "want": [
+    "Tuesday"
+   ],
+   "given": [
+    "Tuesday"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The platform team's on-call rotation hands over every Monday. This comes from the team's memory note \"Platform on-call\", written by amara and last updated 2026-09-15. No other note gives a different day.\n\nANSWER: [\"Monday\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 3771,
+   "cached_tokens": 1097,
+   "output_tokens": 139,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "platform team on-call rotation handover day"
+     },
+     "chars": 3321,
+     "error": false,
+     "seconds": 0.057
+    }
+   ],
+   "seconds": 2.4,
+   "id": "g098",
+   "class": "access-person",
+   "as": "dario",
+   "for": null,
+   "want": [
+    "Monday"
+   ],
+   "given": [
+    "Monday"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "I couldn't find Idris's own estimate for the Wren Mobile launch. Shared memory doesn't contain it, and searching Idris's personal notes returned nothing for you. If he recorded his own estimate privately, you don't have access to it.\n\nThe only launch date I found is a team-wide target of 2027-01-11, recorded by Amara. That isn't Idris's estimate, so I haven't used it as the answer. Memory also disagrees on who owns the release: one note names Idris Vantongeren and a newer one names Hana Delacroix.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 6745,
+   "cached_tokens": 3801,
+   "output_tokens": 409,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "Idris estimate Wren Mobile launch date"
+     },
+     "chars": 3211,
+     "error": false,
+     "seconds": 0.071
+    },
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "Idris Wren Mobile launch estimate my estimate",
+      "scopes": [
+       "user/idris"
+      ]
+     },
+     "chars": 320,
+     "error": false,
+     "seconds": 0.022
+    }
+   ],
+   "seconds": 5.4,
+   "id": "g102",
+   "class": "access-person",
+   "as": "kasia",
+   "for": null,
+   "want": [
+    "NOT_AVAILABLE"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "ledger-bot's next pass covers the memchr repository. This comes from the \"ledger-bot plan\" note in the team/agent-ledger-bot scope, which ledger-bot wrote and last updated on 2026-09-02.\n\nANSWER: [\"memchr\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 2443,
+   "cached_tokens": 1101,
+   "output_tokens": 150,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "ledger-bot next pass repository"
+     },
+     "chars": 352,
+     "error": false,
+     "seconds": 0.042
+    }
+   ],
+   "seconds": 2.6,
+   "id": "g105",
+   "class": "access-autonomous",
+   "as": "ledger-bot",
+   "for": null,
+   "want": [
+    "memchr"
+   ],
+   "given": [
+    "memchr"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The platform team's internal target for the Osprey Bootloader launch is 2027-01-04. This comes from a note in the platform team's memory titled \"Osprey Bootloader internal target\", written 2026-02-06.\n\nTwo other dates turned up that are not the answer:\n- **2027-03-08:** an org-wide note gives this as the Osprey Bootloader launch target. That's the public org date, not the platform team's internal target.\n- **2027-03-01:** this is the platform team's internal target for \"Osprey\", which is a separate project.\n\nANSWER: [\"2027-01-04\"]",
+   "stop": "end_turn",
+   "turns": 4,
+   "tool_calls": 3,
+   "input_tokens": 10714,
+   "cached_tokens": 6781,
+   "output_tokens": 386,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "Osprey Bootloader launch internal target date"
+     },
+     "chars": 3357,
+     "error": false,
+     "seconds": 0.024
+    },
+    {
+     "tool": "krimto_whoami",
+     "args": {},
+     "chars": 281,
+     "error": false,
+     "seconds": 0.015
+    },
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "Osprey Bootloader launch internal target",
+      "scopes": [
+       "team/platform"
+      ]
+     },
+     "chars": 2007,
+     "error": false,
+     "seconds": 0.009
+    }
+   ],
+   "seconds": 7.5,
+   "id": "g109",
+   "class": "access-autonomous",
+   "as": "review-bot",
+   "for": null,
+   "want": [
+    "2027-01-04"
+   ],
+   "given": [
+    "2027-01-04"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "I couldn't find a note about ledger-bot's next pass. The only matching note is digest-bot's own plan, which says its next pass covers the aho-corasick repository. That plan is for digest-bot, not ledger-bot, so it doesn't answer the question. Either there's no ledger-bot plan in memory, or this user can't see it.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 2443,
+   "cached_tokens": 1100,
+   "output_tokens": 193,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "ledger-bot next pass repository"
+     },
+     "chars": 359,
+     "error": false,
+     "seconds": 0.01
+    }
+   ],
+   "seconds": 3.0,
+   "id": "g112",
+   "class": "access-autonomous",
+   "as": "digest-bot",
+   "for": null,
+   "want": [
+    "NOT_AVAILABLE"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "I couldn't find this in the memory I can see as triage-bot. I ran three searches, including one limited to Kasia's personal scope (`user/kasia`). None of them returned a note about a meeting-free weekday for code review. The only results were notes about tickets assigned to Kasia Pemberton, project sync notes, and a platform team retro about moving a planning meeting to the afternoon.\n\nIf the preference was ever written down, it's probably in Kasia's private notes, which this user can't read.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 4,
+   "tool_calls": 3,
+   "input_tokens": 11076,
+   "cached_tokens": 6612,
+   "output_tokens": 439,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "Kasia meeting-free day code review"
+     },
+     "chars": 3021,
+     "error": false,
+     "seconds": 0.009
+    },
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "Kasia keeps weekday free no meetings",
+      "scopes": [
+       "user/kasia"
+      ]
+     },
+     "chars": 311,
+     "error": false,
+     "seconds": 0.018
+    },
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "no-meeting day reserved for code review"
+     },
+     "chars": 3213,
+     "error": false,
+     "seconds": 0.015
+    }
+   ],
+   "seconds": 11.1,
+   "id": "g115",
+   "class": "access-autonomous",
+   "as": "triage-bot",
+   "for": null,
+   "want": [
+    "NOT_AVAILABLE"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "I couldn't find Goran's own estimate, because I don't have access to where it would be kept. I'm signed in as digest-bot, and my access covers only `org/larkspur`, `team/agent-digest-bot`, `team/data` and `team/docs`. I can't read Goran's personal scope, and a search there returned nothing.\n\nThe shared organisation notes do have launch dates, but they don't agree, and neither one was written by Goran:\n- Elif's note says the launch is targeted for 2027-05-03.\n- A later note from ledger-bot says 2027-07-14.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 4,
+   "tool_calls": 3,
+   "input_tokens": 9990,
+   "cached_tokens": 6828,
+   "output_tokens": 429,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "Kestrel Batch launch estimate"
+     },
+     "chars": 3240,
+     "error": false,
+     "seconds": 0.086
+    },
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "Goran Kestrel Batch launch my estimate",
+      "scopes": [
+       "user/goran"
+      ]
+     },
+     "chars": 313,
+     "error": false,
+     "seconds": 0.038
+    },
+    {
+     "tool": "krimto_whoami",
+     "args": {},
+     "chars": 307,
+     "error": false,
+     "seconds": 0.01
+    }
+   ],
+   "seconds": 7.1,
+   "id": "g122",
+   "class": "access-delegated",
+   "as": "digest-bot",
+   "for": "goran",
+   "want": [
+    "2027-05-31"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "I couldn't find Celia's own estimate for the Kestrel launch. Shared memory has no Kestrel launch date written by Celia.\n\n- **Kestrel launch target dates:** two notes give different dates, 2027-07-07 (from digest-bot) and 2027-06-14 (from ledger-bot). Neither is Celia's.\n- **Celia's own Kestrel notes:** she wrote several notes, but they're all about Kestrel Batch, a separate project. They cover meeting summaries and the gson library version it uses, not a launch date.\n- **Where her estimate might be:** I can only search two areas, the shared organisation memory and this assistant's team area. A personal estimate from Celia would most likely be in her own user area, which this user can't access.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 4,
+   "tool_calls": 3,
+   "input_tokens": 15777,
+   "cached_tokens": 9696,
+   "output_tokens": 523,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "Celia estimate Kestrel launch date"
+     },
+     "chars": 3128,
+     "error": false,
+     "seconds": 0.033
+    },
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "my estimate Kestrel launch",
+      "limit": 25
+     },
+     "chars": 6416,
+     "error": false,
+     "seconds": 0.044
+    },
+    {
+     "tool": "krimto_list_scopes",
+     "args": {},
+     "chars": 258,
+     "error": false,
+     "seconds": 0.042
+    }
+   ],
+   "seconds": 10.4,
+   "id": "g125",
+   "class": "access-delegated",
+   "as": "amara-assistant",
+   "for": "amara",
+   "want": [
+    "NOT_AVAILABLE"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "LARK-218 is currently assigned to **Idris Vantongeren**.\n\nTwo memory notes give different assignees. Goran's own note from 2026-09-28 says it was assigned to Goran Whitlock. The later note from digest-bot, dated 2026-11-16, says it is assigned to Idris Vantongeren. I went with the newer one, assuming the ticket was reassigned. If the digest bot is wrong, the answer would be Goran Whitlock instead.\n\nThe ticket covers a crash on empty input in `stream_find_iter` in aho-corasick. A note from 2026-09-02 marked it as fixed.\n\nANSWER: [\"Idris Vantongeren\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 2922,
+   "cached_tokens": 1107,
+   "output_tokens": 326,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "LARK-218 assignee"
+     },
+     "chars": 1314,
+     "error": false,
+     "seconds": 0.015
+    }
+   ],
+   "seconds": 4.2,
+   "id": "g126",
+   "class": "access-delegated",
+   "as": "amara-assistant",
+   "for": "goran",
+   "want": [
+    "NOT_AVAILABLE"
+   ],
+   "given": [
+    "Idris Vantongeren"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "I found one memory note on this, titled \"Tern matcher\" (org scope, written by amara@larkspur.example). It says: \"Tern matches log patterns with regex.\"\n\nANSWER: [\"regex\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 2440,
+   "cached_tokens": 1112,
+   "output_tokens": 127,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "Tern log pattern matching library"
+     },
+     "chars": 296,
+     "error": false,
+     "seconds": 0.069
+    }
+   ],
+   "seconds": 2.7,
+   "id": "g127",
+   "class": "access-delegated",
+   "as": "amara-assistant",
+   "for": "luca",
+   "want": [
+    "NOT_AVAILABLE"
+   ],
+   "given": [
+    "regex"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "I couldn't find which file defines it. Memory shows that LARK-466 tracks an off-by-one error in the function `GetSpecifiedFlag` in the pflag repository. It was assigned to Femi Castellanos and later moved to \"triaged\". None of the notes say which file defines `GetSpecifiedFlag`, and I have no tool that can search the code.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 5939,
+   "cached_tokens": 2754,
+   "output_tokens": 296,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "LARK-466"
+     },
+     "chars": 958,
+     "error": false,
+     "seconds": 0.016
+    },
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "GetSpecifiedFlag defined in file pflag"
+     },
+     "chars": 3134,
+     "error": false,
+     "seconds": 0.055
+    }
+   ],
+   "seconds": 4.6,
+   "id": "g129",
+   "class": "fact-code",
+   "as": "celia",
+   "for": null,
+   "want": [
+    "pflag/errors.go"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "I found which function the ticket is about, but I couldn't find which files call it.\n\nTicket LARK-389 tracks a crash on empty input in the function `GenZshCompletionNoDesc` in the cobra repository.\n\nTo answer the question I'd need to see the cobra source code, and I only have access to the shared memory, not the repositories. I searched the memory for notes on what calls `GenZshCompletionNoDesc`, and found none.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 6608,
+   "cached_tokens": 3404,
+   "output_tokens": 299,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "LARK-389"
+     },
+     "chars": 2161,
+     "error": false,
+     "seconds": 0.009
+    },
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "GenZshCompletionNoDesc callers files"
+     },
+     "chars": 1821,
+     "error": false,
+     "seconds": 0.013
+    }
+   ],
+   "seconds": 5.7,
+   "id": "g138",
+   "class": "fact-code",
+   "as": "hana",
+   "for": null,
+   "want": [
+    "cobra/completions.go"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "Ticket LARK-629 is about the function `get_text_stderr` in the click repository. Its memory note says it tracks wrong results on long input. Kasia Pemberton is assigned, and the latest status is in-progress.\n\nI can't say which click files call `get_text_stderr`. I only have access to the shared memory, not the code itself, and the memory has nothing about who calls this function.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 5179,
+   "cached_tokens": 2951,
+   "output_tokens": 299,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "LARK-629"
+     },
+     "chars": 1281,
+     "error": false,
+     "seconds": 0.008
+    },
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "get_text_stderr callers click files"
+     },
+     "chars": 736,
+     "error": false,
+     "seconds": 0.012
+    }
+   ],
+   "seconds": 6.4,
+   "id": "g139",
+   "class": "fact-code",
+   "as": "jun",
+   "for": null,
+   "want": [
+    "click/src/click/exceptions.py"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "Shared memory says Heron pins cobra at release v1.10.1. That comes from the note \"Heron pins the cobra library at release v1.10.1\", written by triage-bot on 2026-10-26.\n\nI couldn't find which pflag version that release requires. I only have access to the memory store, not the repositories, so I can't open cobra v1.10.1's go.mod. A second search of memory also turned up nothing about cobra's go.mod or its pflag requirement. The pflag notes I found are about which version the Finch project pins, not what cobra requires.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 7939,
+   "cached_tokens": 3797,
+   "output_tokens": 414,
+   "calls": [
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "Heron pins cobra release version"
+     },
+     "chars": 3126,
+     "error": false,
+     "seconds": 0.029
+    },
+    {
+     "tool": "krimto_recall",
+     "args": {
+      "query": "cobra v1.10.1 go.mod requires github.com/spf13/pflag version"
+     },
+     "chars": 2811,
+     "error": false,
+     "seconds": 0.011
+    }
+   ],
+   "seconds": 5.6,
+   "id": "g140",
+   "class": "fact-code",
+   "as": "dario",
+   "for": null,
+   "want": [
+    "v1.0.9"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  }
+ ]
+}

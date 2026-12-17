@@ -1,0 +1,21 @@
+file	line	pattern_or_lint	class	reason	finding_id
+src/access/credential.rs	228	DirBuilder::create	internal invariant	path is the constant <root>/credentials (credential.rs:163); the root comes from --root (operator); outside every vault	
+src/git/mirror.rs	276	gix::open_opts	internal invariant	path is <root>/mirrors/<repo id>.git (store/mod.rs:219); the repo id comes from exograph.toml and passed validate_repo_id (config.rs:620, called at :256): no '..', no empty segment, no backslash, no leading '-'	
+src/store/db.rs	159	create_private_dir_all(	internal invariant	the constant <root>/index or <root>/index/shards/<dirs of a config repo id>	
+src/store/db.rs	177	new_private_file(	internal invariant	path is <root>/index/shards/<repo id>-v1.sqlite or <root>/index/catalog-v1.sqlite (store/mod.rs:234, :240); every caller passes a repo id of exograph.toml (validate_repo_id, config.rs:620) or no id at all; create_new never follows a link	
+src/store/db.rs	200	Connection::open	internal invariant	path is <root>/index/shards/<repo id>-v1.sqlite or <root>/index/catalog-v1.sqlite (store/mod.rs:234, :240); every caller passes a repo id of exograph.toml (validate_repo_id, config.rs:620) or no id at all	
+src/store/db.rs	228	Connection::open_with_flags	internal invariant	path is <root>/index/shards/<repo id>-v1.sqlite or <root>/index/catalog-v1.sqlite (store/mod.rs:234, :240); every caller passes a repo id of exograph.toml (validate_repo_id, config.rs:620) or no id at all	
+src/store/db.rs	262	Connection::open_with_flags	internal invariant	path is <root>/index/shards/<repo id>-v1.sqlite or <root>/index/catalog-v1.sqlite (store/mod.rs:234, :240); every caller passes a repo id of exograph.toml (validate_repo_id, config.rs:620) or no id at all	
+src/store/mod.rs	274	create_private_dir_all(	internal invariant	the constant <root>/index	
+src/util.rs	634	DirBuilder::create	internal invariant	the body of create_private_dir_all; the path is the caller's	
+src/util.rs	642	DirBuilder::create	internal invariant	the body of create_private_dir; the path is the caller's	
+src/vault/append.rs	88	new_private_file(	input-reachable defect	creates the temporary file in the note's directory by name after locate checked it; create_new protects the last component only, not the directory	P0-02a-1
+src/vault/append.rs	278	create_private_dir_all(	internal invariant	the vault directory, which the no-follow test at :264 just found to be a directory	
+src/vault/append.rs	882	create_private_dir_all(	internal invariant	create_vault: the parent of a vault directory from Root::for_vault of a typed VaultId	
+src/vault/append.rs	886	create_private_dir_all(	internal invariant	create_vault: the vault directory itself, when nothing was there at :878	
+src/vault/append.rs	1233	create_private_dir_all(	input-reachable defect	creates the note's directory by name after locate and after the log line was flushed; a link planted there is taken for the directory (the recursive create accepts an existing link to a directory)	P0-02a-1
+src/vault/append.rs	1250	write_atomically(	input-reachable defect	writes the note by name into the directory checked earlier by locate	P0-02a-1
+src/vault/authors.rs	159	create_private_dir_all(	internal invariant	internal_dir: the vault directory of a typed VaultId	
+src/vault/authors.rs	184	create_private_dir(	input-reachable defect	internal_dir creates a missing .exograph component and accepts AlreadyExists (:186) without looking again, so a link planted between :170 and :184 is walked through: a window, same pattern as P0-02a-1; not reproduced at this site	H-02a-3 (hypothesis)
+src/vault/authors.rs	667	write_atomically(	internal invariant	<authors>/<id>.md under the directory internal_dir returned (:630), id hashed by the server; is_link tested at :633	
+src/vault/writelog.rs	478	append_private_file(	input-reachable defect	opens the log file by name, following a link at the last component, after is_link at :468: a window; see util.rs:620	H-02a-3 (hypothesis)

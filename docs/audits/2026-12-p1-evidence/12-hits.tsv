@@ -1,0 +1,44 @@
+file:line	snippet	class	reason
+src/lib.rs:26	#![forbid(unsafe_code)]	not applicable	crate-level forbid(unsafe_code): a deny-type control, not an allow. Present
+src/main.rs:15	#![forbid(unsafe_code)]	not applicable	crate-level forbid(unsafe_code): a deny-type control, not an allow. Present
+src/mcp/http.rs:840	#[allow(unreachable_code)]	not applicable	compile-time lint suppression, no runtime value. No reason given (P1-12-1). STALE: as #[expect] it is unfulfilled, accept_loop returns () so nothing after it is unreachable (P1-12-3)
+src/mcp/tools/note_append.rs:97	#[allow(unused_imports)]	not applicable	compile-time lint suppression, no runtime value. No reason given (P1-12-1). Fires: the three names are used only in intra-doc links of the module comment
+src/vault/mod.rs:527	#[allow(clippy::too_many_arguments)]	not applicable	compile-time lint suppression of clippy::too_many_arguments, no runtime value. No reason given (P1-12-1); as #[expect] it is fulfilled (the function has 8 or more arguments)
+src/vault/mod.rs:709	#[allow(clippy::too_many_arguments)]	not applicable	compile-time lint suppression of clippy::too_many_arguments, no runtime value. No reason given (P1-12-1); as #[expect] it is fulfilled (the function has 8 or more arguments)
+src/vault/query.rs:1291	#[allow(clippy::too_many_arguments)]	not applicable	compile-time lint suppression of clippy::too_many_arguments, no runtime value. No reason given (P1-12-1); as #[expect] it is fulfilled (the function has 8 or more arguments)
+src/vault/query.rs:1793	#[allow(clippy::too_many_arguments)]	not applicable	compile-time lint suppression, no runtime value. No reason given (P1-12-1). STALE: note_links has self plus 6 arguments, under clippy's limit of 7; as #[expect] it is unfulfilled (P1-12-3)
+src/vault/query.rs:2076	#[allow(clippy::too_many_arguments)]	not applicable	compile-time lint suppression of clippy::too_many_arguments, no runtime value. No reason given (P1-12-1); as #[expect] it is fulfilled (the function has 8 or more arguments)
+src/vault/query.rs:2092	#[allow(clippy::too_many_arguments)]	not applicable	compile-time lint suppression of clippy::too_many_arguments, no runtime value. No reason given (P1-12-1); as #[expect] it is fulfilled (the function has 8 or more arguments)
+src/vault/query.rs:2134	#[allow(clippy::too_many_arguments)]	not applicable	compile-time lint suppression of clippy::too_many_arguments, no runtime value. No reason given (P1-12-1); as #[expect] it is fulfilled (the function has 8 or more arguments)
+tests/audit_p0_10.rs:21	#![forbid(unsafe_code)]	not applicable	crate-level forbid(unsafe_code) in a P0 audit test: a deny-type control. Present
+tests/audit_p0_10.rs:186	/// True when the crate root at `rel` opens with `#![forbid(unsafe_code)]`: the 	not applicable	text inside a doc comment of the P0 audit test, not an attribute
+tests/audit_p0_10.rs:190	if l == "#![forbid(unsafe_code)]" {	not applicable	string literal compared against source lines, not an attribute
+tests/audit_p0_10.rs:211	"#![forbid(unsafe_code)]\n",	not applicable	string literal in a test fixture, not an attribute
+tests/tool_search.rs:70	#[allow(dead_code)]	not applicable	test code, compile-time lint suppression. No reason given (P1-12-1). Fires: field web is never read
+tests/vault_fixture/mod.rs:12	#![allow(dead_code)]	not applicable	module-level (not crate-level) inner allow in a helper module shared by 3 test crates; blanket over the module but not over a crate. No reason given (P1-12-1)
+tests/vault_fixture/mod.rs:70	#[allow(dead_code)]	not applicable	test code. No reason given (P1-12-1). STALE in test crate vault: already covered by the module-level allow at line 12; as #[expect] it is unfulfilled (P1-12-3)
+Cargo.toml:1	[workspace]	not applicable	workspace table; no [workspace.lints] in it. Not needed: one member (line 2), see the_workspace_is_one_package_with_its_own_lints_table
+Cargo.toml:2	members = ["."]	not applicable	single-member workspace: the package's own [lints] reaches every target, so lints.workspace = true has nothing to inherit
+Cargo.toml:11	rust-version = "1.100"	not applicable	a minimum supported version, not a pin: any newer toolchain (stable or the nightly the fuzz harness used) builds the crate. The pin is missing locally (P1-12-2)
+Cargo.toml:20	[lints.rust]	not applicable	the package lint table: only unsafe_code. No [lints.clippy] table, so allow_attributes_without_reason is off (P1-12-1)
+Cargo.toml:21	unsafe_code = "forbid"	not applicable	control present (P0 H-14 fix); covers every target
+.github/workflows/ci.yml:37	RUST_RELEASE: "1.100.1"	not applicable	exact pin 1.100.1, same in all 4 jobs: control present in CI
+.github/workflows/ci.yml:39	rustup toolchain install "$RUST_RELEASE" --profile minimal --component rustfmt,c	not applicable	installs the pinned release in CI
+.github/workflows/ci.yml:40	rustup default "$RUST_RELEASE"	not applicable	makes the pinned release the CI default; a rust-toolchain.toml would override it, so the two must agree
+.github/workflows/ci.yml:45	run: cargo fmt --all --check	not applicable	format check; cargo fmt takes no --locked (it does not resolve dependencies), so the absence is correct
+.github/workflows/ci.yml:48	run: cargo clippy --workspace --all-targets --locked -- -D warnings	not applicable	control present: --workspace --all-targets --locked -- -D warnings; rustc and clippy warnings of every target fail CI
+.github/workflows/ci.yml:51	run: cargo build --workspace --all-targets --locked	not applicable	control present: --locked. Warnings are not denied here, but the clippy step already denies them for every target
+.github/workflows/ci.yml:55	run: cargo test --workspace --locked --no-fail-fast	not applicable	control present: --locked. Warnings are not denied here, but the clippy step already denies them for every target
+.github/workflows/ci.yml:121	RUST_RELEASE: "1.100.1"	not applicable	exact pin 1.100.1, same in all 4 jobs: control present in CI
+.github/workflows/ci.yml:123	rustup toolchain install "$RUST_RELEASE" --profile minimal --no-self-update	not applicable	installs the pinned release in CI
+.github/workflows/ci.yml:124	rustup default "$RUST_RELEASE"	not applicable	makes the pinned release the CI default; a rust-toolchain.toml would override it, so the two must agree
+.github/workflows/ci.yml:129	run: cargo build --release --locked	not applicable	control present: --locked. Warnings are not denied here, but the clippy step already denies them for every target
+.github/workflows/eval.yml:43	RUST_RELEASE: "1.100.1"	not applicable	exact pin 1.100.1, same in all 4 jobs: control present in CI
+.github/workflows/eval.yml:45	rustup toolchain install "$RUST_RELEASE" --profile minimal --no-self-update	not applicable	installs the pinned release in CI
+.github/workflows/eval.yml:46	rustup default "$RUST_RELEASE"	not applicable	makes the pinned release the CI default; a rust-toolchain.toml would override it, so the two must agree
+.github/workflows/eval.yml:51	run: cargo build --release --locked	not applicable	control present: --locked. Warnings are not denied here, but the clippy step already denies them for every target
+.github/workflows/release.yml:68	RUST_RELEASE: "1.100.1"	not applicable	exact pin 1.100.1, same in all 4 jobs: control present in CI
+.github/workflows/release.yml:70	rustup toolchain install "$RUST_RELEASE" --profile minimal --target "${{ matrix.	not applicable	installs the pinned release in CI
+.github/workflows/release.yml:71	rustup default "$RUST_RELEASE"	not applicable	makes the pinned release the CI default; a rust-toolchain.toml would override it, so the two must agree
+.github/workflows/release.yml:76	run: cargo build --release --locked --target "${{ matrix.target }}"	not applicable	control present: --locked. Warnings are not denied here, but the clippy step already denies them for every target
+.github/workflows/third_party_licenses.py:32	r = subprocess.run(["cargo", "metadata", "--format-version", "1", "--locked", "-	not applicable	toolchain-related line, no control at stake

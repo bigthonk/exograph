@@ -1,0 +1,9 @@
+# The release every build of this repository uses, locally and in CI. rustup reads this
+# file, so a local `cargo` runs the same compiler, rustfmt and clippy as CI does, not
+# whatever rustup has as its default. The workflows under .github/workflows install this
+# exact release by name; raise it here, there and in `rust-version` in Cargo.toml
+# together. `cargo +<toolchain>` still overrides it (the fuzz harness uses nightly).
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

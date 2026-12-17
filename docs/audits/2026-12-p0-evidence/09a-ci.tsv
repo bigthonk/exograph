@@ -1,0 +1,29 @@
+file	line	pattern_or_lint	class	reason	finding_id
+.github/workflows/ci.yml	35	cargo invocation without --locked (git grep -n cargo -- .github)	not applicable	cargo --version prints the version; resolves no dependencies	
+.github/workflows/ci.yml	38	cargo invocation without --locked (git grep -n cargo -- .github)	not applicable	cargo fmt --all --check: cargo fmt has no --locked option (cargo fmt --help: 0 matches) and does not resolve the dependency graph	
+.github/workflows/ci.yml	41	cargo invocation without --locked (git grep -n cargo -- .github)	not applicable	--locked present	
+.github/workflows/ci.yml	44	cargo invocation without --locked (git grep -n cargo -- .github)	not applicable	--locked present	
+.github/workflows/ci.yml	47	cargo invocation without --locked (git grep -n cargo -- .github)	not applicable	--locked present	
+.github/workflows/ci.yml	50	cargo invocation without --locked (git grep -n cargo -- .github)	not applicable	job name, not a command	
+.github/workflows/ci.yml	59	cargo invocation without --locked (git grep -n cargo -- .github)	not applicable	comment; says the action ships cargo-deny 0.22.2 (this audit ran 0.22.3) [unverified: not checked against the action]	
+.github/workflows/ci.yml	60	cargo invocation without --locked (git grep -n cargo -- .github)	not applicable	cargo-deny-action runs cargo deny check, which calls cargo metadata; no --locked is passed by the workflow (the action's own default arguments were not checked: no network). Not a lock-drift risk in effect: the Build job runs --locked on the same commit and fails first if Cargo.toml and Cargo.lock disagree. Hygiene note only	
+.github/workflows/ci.yml	119	cargo invocation without --locked (git grep -n cargo -- .github)	not applicable	comment	
+.github/workflows/ci.yml	121	cargo invocation without --locked (git grep -n cargo -- .github)	not applicable	--locked present	
+.github/workflows/eval.yml	51	cargo invocation without --locked (git grep -n cargo -- .github)	not applicable	--locked present	
+.github/workflows/release.yml	76	cargo invocation without --locked (git grep -n cargo -- .github)	not applicable	--locked present	
+.github/workflows/third_party_licenses.py	7	cargo invocation without --locked (git grep -n cargo -- .github)	not applicable	docstring	
+.github/workflows/third_party_licenses.py	10	cargo invocation without --locked (git grep -n cargo -- .github)	not applicable	docstring	
+.github/workflows/third_party_licenses.py	12	cargo invocation without --locked (git grep -n cargo -- .github)	not applicable	docstring	
+.github/workflows/third_party_licenses.py	32	cargo invocation without --locked (git grep -n cargo -- .github)	not applicable	cargo metadata --locked present	
+.github/workflows/third_party_licenses.py	35	cargo invocation without --locked (git grep -n cargo -- .github)	not applicable	error message string	
+.github/workflows/ci.yml	19	action not pinned to a commit SHA (git grep -nE uses: -- .github)	not applicable	pinned: actions/checkout@3d3c42e5aac5... (40 hex digits)	
+.github/workflows/ci.yml	53	action not pinned to a commit SHA (git grep -nE uses: -- .github)	not applicable	pinned: actions/checkout@3d3c42e5aac5... (40 hex digits)	
+.github/workflows/ci.yml	60	action not pinned to a commit SHA (git grep -nE uses: -- .github)	not applicable	pinned: EmbarkStudios/cargo-deny-action@bb119f768ea2... (40 hex digits)	
+.github/workflows/ci.yml	71	action not pinned to a commit SHA (git grep -nE uses: -- .github)	not applicable	pinned: actions/checkout@3d3c42e5aac5... (40 hex digits)	
+.github/workflows/ci.yml	104	action not pinned to a commit SHA (git grep -nE uses: -- .github)	not applicable	pinned: actions/checkout@3d3c42e5aac5... (40 hex digits)	
+.github/workflows/eval.yml	33	action not pinned to a commit SHA (git grep -nE uses: -- .github)	not applicable	pinned: actions/checkout@3d3c42e5aac5... (40 hex digits)	
+.github/workflows/release.yml	40	action not pinned to a commit SHA (git grep -nE uses: -- .github)	not applicable	pinned: actions/checkout@3d3c42e5aac5... (40 hex digits)	
+.github/workflows/release.yml	106	action not pinned to a commit SHA (git grep -nE uses: -- .github)	not applicable	pinned: actions/upload-artifact@cf430e030ddb... (40 hex digits)	
+.github/workflows/release.yml	117	action not pinned to a commit SHA (git grep -nE uses: -- .github)	not applicable	pinned: actions/download-artifact@9000827ccba6... (40 hex digits)	
+.github/workflows/release.yml	138	action not pinned to a commit SHA (git grep -nE uses: -- .github)	not applicable	pinned: actions/upload-artifact@cf430e030ddb... (40 hex digits)	
+.github/workflows/release.yml	156	action not pinned to a commit SHA (git grep -nE uses: -- .github)	not applicable	pinned: actions/download-artifact@9000827ccba6... (40 hex digits)	

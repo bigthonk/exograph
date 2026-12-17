@@ -1,0 +1,31 @@
+src/util.rs:509:5: replace line_body -> &str with ""
+src/util.rs:509:5: replace line_body -> &str with "xyzzy"
+src/util.rs:517:5: replace line_id -> String with String::new()
+src/util.rs:517:5: replace line_id -> String with "xyzzy".into()
+src/util.rs:674:5: replace segments -> Vec<&str> with vec![]
+src/util.rs:674:5: replace segments -> Vec<&str> with vec![""]
+src/util.rs:674:5: replace segments -> Vec<&str> with vec!["xyzzy"]
+src/util.rs:675:39: replace && with || in segments
+src/util.rs:675:23: delete ! in segments
+src/util.rs:675:47: replace != with == in segments
+src/util.rs:817:5: replace path_glob_match -> bool with true
+src/util.rs:817:5: replace path_glob_match -> bool with false
+src/util.rs:818:36: replace && with || in path_glob_match
+src/util.rs:818:28: replace == with != in path_glob_match
+src/util.rs:818:42: replace == with != in path_glob_match
+src/util.rs:824:22: replace && with || in path_glob_match
+src/util.rs:824:32: replace == with != in path_glob_match
+src/util.rs:825:22: replace + with - in path_glob_match
+src/util.rs:825:22: replace + with * in path_glob_match
+src/util.rs:840:16: delete ! in path_glob_match
+src/util.rs:843:23: replace == with != in path_glob_match
+src/util.rs:846:24: replace + with - in path_glob_match
+src/util.rs:846:24: replace + with * in path_glob_match
+src/util.rs:850:12: delete ! in path_glob_match
+src/util.rs:862:5: replace path_glob_prefix -> String with String::new()
+src/util.rs:862:5: replace path_glob_prefix -> String with "xyzzy".into()
+src/util.rs:864:27: delete ! in path_glob_prefix
+src/util.rs:872:5: replace repo_glob_match -> bool with true
+src/util.rs:872:5: replace repo_glob_match -> bool with false
+src/util.rs:873:13: replace == with != in repo_glob_match
+src/util.rs:874:9: replace && with || in repo_glob_match

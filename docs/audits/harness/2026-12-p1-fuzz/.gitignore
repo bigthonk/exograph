@@ -1,0 +1,4 @@
+target/
+coverage/
+# the unpacked corpus.tar.xz (README.md); the archive is what is committed
+/corpus/

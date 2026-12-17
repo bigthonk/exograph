@@ -1,0 +1,361 @@
+{
+  "about": "The beats of demo/tour, in order. Each step shows the same question asked of a plain folder of the notes in git (left, 'without') and of Exograph (right, 'with'). Every exograph call names the identity that asks, the tool and its arguments; each expectation is checked by `demo/tour --check`. `$line:<key>` is the line id of the scenario line <key>, looked up in <root>/seeded.json, because line ids carry the day the seed ran. Paths: `a.b` is a field, `a[]` every item of a list, `a[k=v]` the items whose field k is v, `a[0]` the first item. The left side runs each command with sh in <twin>/notes and expects stdout_contains in the output. Expectations on the right: is (exactly one value, equal), all (at least one value, every one equal), list (the values, in order), contains, excludes, count, match (some value contains the text), absent (no value), exit (the exit status of `exograph call`). Rows: `{path}` is a value (lists joined with ', '), `{#path}` a count, `{path|short}` the first 8 characters, `{path|body}` a note line without its tags and stamp, `{path|day}` the date part of a time, `{path|uniq}` each value once; `a.*` is every value of a map; text in [[ ]] is left out when a value inside it is empty. A call with `hide` is checked but not shown; `brief` replaces its arguments on screen. A step with `session` runs its calls in one `exograph serve` session on a scratch copy of the root, and `{\"$from\": [i, path]}` takes an argument from the answer to the step's i-th call.",
+  "header": [
+    "Larkspur, one week. Invented data: three people, three agents, two public Go repositories.",
+    "Left: the same notes as a plain folder in git, one commit per write with a Chain: trailer.",
+    "Right: exograph call --root demo/.root, as the identity named on each call."
+  ],
+  "steps": [
+    {
+      "id": "1a",
+      "beat": "1. Same question, different asker",
+      "title": "A private estimate",
+      "caption": "Amara keeps an estimate in her own vault. Her assistant may read it. Elif's assistant may not.",
+      "without": {
+        "commands": ["grep -rn 'three weeks' ."],
+        "expect": [{"stdout_contains": "person/amara/notes/heron-estimates.md"}],
+        "note": "Anyone who can open the folder reads it."
+      },
+      "with": {
+        "calls": [
+          {"as": "agent:amara-assistant", "for": ["person:amara"], "tool": "search",
+           "args": {"query": "three weeks of testing", "mode": "literal", "scope": ["notes"]},
+           "show": [{"each": "hits[]", "row": "{loc.vault} {loc.note}  by {by.actor}"}],
+           "expect": [
+             {"path": "hits[].loc.vault", "contains": "person/amara"},
+             {"path": "hits[].loc.line_id", "contains": "$line:amara-estimate"}]},
+          {"as": "agent:elif-assistant", "for": ["person:elif"], "tool": "search",
+           "args": {"query": "three weeks of testing", "mode": "literal", "scope": ["notes"]},
+           "show": [{"row": "{#hits} hits; vaults searched: {vaults}"}],
+           "expect": [
+             {"path": "hits", "count": 0},
+             {"path": "vaults", "excludes": "person/amara"},
+             {"path": "vaults", "contains": "person/elif"}]},
+          {"as": "agent:elif-assistant", "for": ["person:elif"], "tool": "read",
+           "args": {"vault": "person/amara", "note": "notes/heron-estimates.md"},
+           "show": [{"row": "{error.code}"}],
+           "expect": [{"path": "error.code", "is": "not_found"}, {"exit": 1}]}
+        ],
+        "note": "Each identity searches only the vaults it may read."
+      }
+    },
+    {
+      "id": "1b",
+      "beat": "1. Same question, different asker",
+      "title": "An assistant acts only for its owner",
+      "caption": "Can Amara's assistant act for Elif?",
+      "without": {
+        "commands": ["grep -A2 'agents.amara-assistant' ../organisation.toml"],
+        "expect": [{"stdout_contains": "owner = \"person:amara\""}],
+        "note": "The folder can record the owner. Nothing enforces it."
+      },
+      "with": {
+        "calls": [
+          {"as": "agent:amara-assistant", "for": ["person:elif"], "tool": "status", "args": {},
+           "show": [{"row": "{error.code}: {error.message}"}],
+           "expect": [
+             {"path": "error.code", "is": "refused"},
+             {"path": "error.message", "match": "acts only for that person"},
+             {"exit": 1}]}
+        ],
+        "note": "The chain is refused before any tool runs."
+      }
+    },
+    {
+      "id": "1c",
+      "beat": "1. Same question, different asker",
+      "title": "A date only the platform team may see",
+      "caption": "The platform team set Osprey an internal target and kept it inside the team.",
+      "without": {
+        "commands": ["grep -rln 'internal target is' ."],
+        "expect": [{"stdout_contains": "team/platform/targets/osprey-internal-target.md"}],
+        "note": "Elif's grep finds it too."
+      },
+      "with": {
+        "calls": [
+          {"as": "person:dario", "tool": "search",
+           "args": {"query": "internal target is", "mode": "literal", "scope": ["notes"]},
+           "show": [{"each": "hits[]", "row": "{loc.vault} {loc.note}"}],
+           "expect": [{"path": "hits[].loc.note", "contains": "targets/osprey-internal-target.md"}]},
+          {"as": "person:elif", "tool": "search",
+           "args": {"query": "internal target is", "mode": "literal", "scope": ["notes"]},
+           "show": [{"row": "{#hits} hits; vaults searched: {vaults}"}],
+           "expect": [{"path": "hits", "count": 0}, {"path": "vaults", "excludes": "team/platform"}]},
+          {"as": "person:elif", "tool": "read",
+           "args": {"vault": "team/platform", "note": "targets/osprey-internal-target.md"},
+           "show": [{"row": "{error.code}"}],
+           "expect": [{"path": "error.code", "is": "not_found"}, {"exit": 1}]}
+        ],
+        "note": "For Elif the note does not exist: no hit, no count, no path."
+      }
+    },
+    {
+      "id": "2a",
+      "beat": "2. The launch moved four months",
+      "title": "Who moved it, and what did it replace?",
+      "caption": "On 2026-11-30 Heron's launch in the org note moved from June 2027 to 2027-02-03. Nobody agreed to that date.",
+      "without": {
+        "commands": [
+          "git log --date=short --format='%ad %an  Chain: %(trailers:key=Chain,valueonly,separator=%x2C )' -- org/projects/heron.md",
+          "grep -n launches org/projects/heron.md"],
+        "expect": [{"stdout_contains": "2026-11-30 triage-bot  Chain: agent:triage-bot"}, {"stdout_contains": "2027-02-03"}],
+        "note": "git has who and when. The old dates survive only in history."
+      },
+      "with": {
+        "calls": [
+          {"as": "person:dario", "tool": "search",
+           "args": {"query": "Heron launches on", "mode": "literal", "vault": ["org"], "path": "projects/heron.md", "scope": ["notes"], "verbosity": "detailed"},
+           "show": [{"each": "hits[]", "row": "{text[0]|body}\n  valid {line.valid.from}..{line.valid.to}  #{line.provenance} by {line.author.chain} ({line.author.kind}[[, owned by {line.author.owners.*}]])[[\n  superseded by {superseded_by[].line_id}]]"}],
+           "expect": [
+             {"path": "hits", "count": 3},
+             {"path": "hits[loc.line_id=$line:heron-launch-1].superseded_by[].line_id", "list": ["$line:heron-launch-2"]},
+             {"path": "hits[loc.line_id=$line:heron-launch-2].superseded_by[].line_id", "list": ["$line:heron-launch-3"]},
+             {"path": "hits[loc.line_id=$line:heron-launch-3].superseded_by[].line_id", "absent": true},
+             {"path": "hits[loc.line_id=$line:heron-launch-3].line.valid.from", "is": "2026-11-30"},
+             {"path": "hits[loc.line_id=$line:heron-launch-3].line.valid.to", "absent": true},
+             {"path": "hits[loc.line_id=$line:heron-launch-3].line.author.chain[]", "list": ["agent:triage-bot"]},
+             {"path": "hits[loc.line_id=$line:heron-launch-3].line.author.kind", "is": "ai"},
+             {"path": "hits[loc.line_id=$line:heron-launch-3].line.author.owners.agent:triage-bot", "is": "team:platform"},
+             {"path": "hits[loc.line_id=$line:heron-launch-3].line.provenance", "is": "inferred"},
+             {"path": "hits[loc.line_id=$line:heron-launch-3].line.sources[].target", "list": ["Release calendar 2026-11"]},
+             {"path": "hits[loc.line_id=$line:heron-launch-3].text[0]", "match": "2027-02-03"}]}
+        ],
+        "note": "triage-bot, an AI agent of the platform team, inferred it, and cites the release calendar."
+      }
+    },
+    {
+      "id": "2b",
+      "beat": "2. The launch moved four months",
+      "title": "What had triage-bot read?",
+      "caption": "The release calendar it cites says 2027-06-02. So where did 2027-02-03 come from?",
+      "without": {
+        "commands": ["git show --stat --date=short --format='%an %ad%n%b' $(git log -1 --format=%h --author=triage-bot -- org/projects/heron.md) | grep ."],
+        "expect": [{"stdout_contains": "org/projects/heron.md"}],
+        "note": "git records what changed, not what the writer had read. The plain agent scored 0 of 10 on these questions."
+      },
+      "with": {
+        "calls": [
+          {"as": "person:dario", "tool": "links",
+           "args": {"vault": "org", "note": "projects/heron.md", "line_id": "$line:heron-launch-3", "kind": ["evidence"], "direction": "out"},
+           "show": [{"each": "edges[]", "row": "{kind}: {to.vault} {to.note}"}],
+           "expect": [
+             {"path": "edges", "count": 4},
+             {"path": "edges[].kind", "all": "evidence"},
+             {"path": "edges[].by.actor", "all": "agent:triage-bot"},
+             {"path": "edges[].to.note", "contains": "sources/calendar/2026-11-release-calendar.md"},
+             {"path": "edges[to.vault=team/platform].to.note", "list": ["targets/osprey-internal-target.md"]}]},
+          {"as": "person:dario", "tool": "search", "hide": true,
+           "args": {"query": "2027-02-03", "mode": "literal", "vault": ["team/platform"], "path": "targets/osprey-internal-target.md", "scope": ["notes"]},
+           "expect": [{"path": "hits[].loc.note", "contains": "targets/osprey-internal-target.md"}]},
+          {"as": "person:dario", "tool": "search", "hide": true,
+           "args": {"query": "2027-06-02", "mode": "literal", "vault": ["org"], "path": "sources/calendar/**", "scope": ["notes"]},
+           "expect": [{"path": "hits[].loc.note", "contains": "sources/calendar/2026-11-release-calendar.md"}]},
+          {"as": "person:dario", "tool": "search", "hide": true,
+           "args": {"query": "2027-02-03", "mode": "literal", "vault": ["org"], "path": "sources/calendar/**", "scope": ["notes"]},
+           "expect": [{"path": "hits", "count": 0}]}
+        ],
+        "note": "Before writing, it was served the platform team's internal Osprey target, whose date is 2027-02-03. The calendar does not hold that date."
+      }
+    },
+    {
+      "id": "2c",
+      "beat": "2. The launch moved four months",
+      "title": "The same question, asked by Elif",
+      "caption": "Elif plans the refund migration around Heron's launch. She may not see the platform team's notes.",
+      "without": {
+        "commands": ["grep -rl 2027-02-03 . | sort"],
+        "expect": [{"stdout_contains": "team/platform/targets/osprey-internal-target.md"}],
+        "note": "In one shared folder the clue is also the leak."
+      },
+      "with": {
+        "calls": [
+          {"as": "person:elif", "tool": "links",
+           "args": {"vault": "org", "note": "projects/heron.md", "line_id": "$line:heron-launch-3", "kind": ["evidence"], "direction": "out"},
+           "show": [{"each": "edges[]", "row": "{kind}: {to.vault} {to.note}"}],
+           "expect": [
+             {"path": "edges", "count": 3},
+             {"path": "edges[].to.vault", "excludes": "team/platform"},
+             {"path": "edges[].to.note", "contains": "sources/calendar/2026-11-release-calendar.md"}]}
+        ],
+        "note": "She gets the evidence she may see, and no hint of the rest: not the path, not the count."
+      }
+    },
+    {
+      "id": "3a",
+      "beat": "3. Said, or guessed?",
+      "title": "Which lines did a person state?",
+      "caption": "Amara's decision note on Heron's CLI holds her own lines and her assistant's.",
+      "without": {
+        "commands": [
+          "git log --format='%an  Chain: %(trailers:key=Chain,valueonly,separator=%x2C )' -- team/platform/decisions/heron-cli.md",
+          "grep -n 'decision\\]\\|risk\\]\\|idea\\]' team/platform/decisions/heron-cli.md"],
+        "expect": [{"stdout_contains": "amara-assistant  Chain: person:amara > agent:amara-assistant"}],
+        "note": "Commits and Chain: trailers say who wrote what; the plain agent scored 38 of 38 on authorship. Nothing marks a line as stated, inferred or a hunch, or names the model."
+      },
+      "with": {
+        "calls": [
+          {"as": "person:dario", "tool": "search",
+           "args": {"query": "Heron", "vault": ["team/platform"], "path": "decisions/heron-cli.md", "scope": ["notes"], "author": {"kind": "ai"}, "verbosity": "detailed"},
+           "show": [{"each": "hits[]", "row": "#{line.provenance} {text[0]|body}\n  by {line.author.chain}, {line.author.model}"}],
+           "expect": [
+             {"path": "hits", "count": 2},
+             {"path": "hits[].line.provenance", "list": ["inferred", "hunch"]},
+             {"path": "hits[].line.author.kind", "all": "ai"},
+             {"path": "hits[].line.author.model", "all": "anthropic/claude-opus-5-5"},
+             {"path": "hits[loc.line_id=$line:cli-risk].line.author.chain[]", "list": ["person:amara", "agent:amara-assistant"]},
+             {"path": "hits[loc.line_id=$line:cli-risk].line.anchors[].anchor", "match": "Command.ExecuteC@bf11ab63"}]},
+          {"as": "person:dario", "tool": "search",
+           "args": {"query": "Heron", "vault": ["team/platform"], "path": "decisions/heron-cli.md", "scope": ["notes"], "author": {"kind": "human"}, "verbosity": "detailed"},
+           "show": [{"row": "{#hits} lines by people: #{hits[].line.provenance|uniq}, by {hits[].line.author.actor|uniq}"}],
+           "expect": [
+             {"path": "hits", "count": 4},
+             {"path": "hits[].line.provenance", "all": "stated"},
+             {"path": "hits[].line.author.chain[]", "all": "person:amara"}]}
+        ],
+        "note": "Each line carries its provenance tag, the chain that wrote it and the model."
+      }
+    },
+    {
+      "id": "3b",
+      "beat": "3. Said, or guessed?",
+      "title": "What had the assistant read when it wrote the risk?",
+      "caption": "Amara asks, and so does Dario, who may not read Amara's private notes.",
+      "without": {
+        "commands": ["git log --author=amara-assistant --stat --format='%an %ad' --date=short | grep ."],
+        "expect": [{"stdout_contains": "team/platform/decisions/heron-cli.md"}],
+        "note": "The commit lists the file it changed, and nothing it read."
+      },
+      "with": {
+        "calls": [
+          {"as": "person:amara", "tool": "links",
+           "args": {"vault": "team/platform", "note": "decisions/heron-cli.md", "line_id": "$line:cli-risk", "kind": ["evidence"], "direction": "out"},
+           "show": [{"each": "edges[]", "row": "{to.vault}{to.repo} {to.note}{to.path}[[ {to.symbol}@{to.commit|short}]]"}],
+           "expect": [
+             {"path": "edges", "count": 6},
+             {"path": "edges[].to.note", "contains": "notes/heron-estimates.md"},
+             {"path": "edges[to.repo=github.com/spf13/cobra].to.commit", "list": ["40b5bc1437a564fc795d388b23835e84f54cd1d1", "bf11ab6321f2831be5390fdd71ab0bb2edbd9ed5"]}]},
+          {"as": "person:dario", "tool": "links",
+           "args": {"vault": "team/platform", "note": "decisions/heron-cli.md", "line_id": "$line:cli-risk", "kind": ["evidence"], "direction": "out"},
+           "show": [{"row": "as person:dario: {#edges} edges; vaults: {edges[].to.vault|uniq}"}],
+           "expect": [
+             {"path": "edges", "count": 5},
+             {"path": "edges[].to.vault", "excludes": "person/amara"}]}
+        ],
+        "note": "It had read the sync notes, Heron's org note, Amara's private estimate and two versions of ExecuteC. Dario sees all of it but the estimate."
+      }
+    },
+    {
+      "id": "3c",
+      "beat": "3. Said, or guessed?",
+      "title": "A live write, and what it was served",
+      "caption": "On a scratch copy of the root, Amara's assistant reads her estimate and one function, then writes a new risk.",
+      "without": {
+        "commands": [],
+        "expect": [],
+        "note": "A commit records the lines that changed. Nothing records what the writer was shown."
+      },
+      "with": {
+        "session": {"as": "agent:amara-assistant", "for": ["person:amara"], "scratch": true},
+        "calls": [
+          {"tool": "read", "args": {"vault": "person/amara", "note": "notes/heron-estimates.md"}},
+          {"tool": "read", "args": {"anchor": "code://github.com/spf13/cobra/command.go#Command.ExecuteC@bf11ab6321f2831be5390fdd71ab0bb2edbd9ed5"}},
+          {"tool": "read", "args": {"vault": "team/platform", "note": "decisions/heron-cli.md"}},
+          {"tool": "note_append",
+           "brief": "team/platform decisions/heron-cli.md [risk] With three weeks of testing after the code freeze, a 2027-02-03 launch needs Heron's CLI frozen by 2027-01-13 #inferred",
+           "args":{"vault": "team/platform", "note": "decisions/heron-cli.md", "expected_checksum": {"$from": [2, "loc.checksum"]},
+                    "model": "anthropic/claude-opus-5-5", "verbosity": "detailed",
+                    "observations": [{"category": "risk", "provenance": "inferred", "date": "2026-12-05",
+                                      "text": "With three weeks of testing after the code freeze, a 2027-02-03 launch needs Heron's CLI frozen by 2027-01-13",
+                                      "sources": [{"title": "Heron sync 2026-12-02"}]}]},
+           "show": [
+             {"row": "wrote line {written[].line_id} as {author.chain}"},
+             {"each": "served.notes[]", "row": "served note: {vault} {path}"},
+             {"each": "served.code[]", "row": "served code: {.}"}],
+           "expect": [
+             {"path": "written", "count": 1},
+             {"path": "author.chain[]", "list": ["person:amara", "agent:amara-assistant"]},
+             {"path": "served.notes[].path", "list": ["notes/heron-estimates.md", "decisions/heron-cli.md"]},
+             {"path": "served.notes[].vault", "list": ["person/amara", "team/platform"]},
+             {"path": "served.code[]", "list": ["code://github.com/spf13/cobra/command.go#Command.ExecuteC@bf11ab6321f2831be5390fdd71ab0bb2edbd9ed5"]},
+             {"path": "served.tools.read", "is": 3}]}
+        ],
+        "note": "The server lists what this session was served. The writer cannot add to it or leave anything out."
+      }
+    },
+    {
+      "id": "4",
+      "beat": "4. The code moved under the note",
+      "title": "Has the code behind the risk changed?",
+      "caption": "The risk points at cobra's Command.ExecuteC at commit bf11ab63. The platform mirror tracks cobra v1.9.1.",
+      "without": {
+        "commands": ["grep -rn -o 'ExecuteC@[0-9a-f]*' ."],
+        "expect": [{"stdout_contains": "ExecuteC@bf11ab63"}],
+        "note": "The commit id is in the text. Nothing checks it against the code."
+      },
+      "with": {
+        "calls": [
+          {"as": "person:amara", "tool": "read",
+           "args": {"vault": "team/platform", "note": "decisions/heron-cli.md"},
+           "show": [{"each": "drift[]", "row": "line {line}: {drift} ({basis}); head {head|short}\n  {anchor}"}],
+           "expect": [
+             {"path": "drift", "count": 1},
+             {"path": "drift[].drift", "is": "changed"},
+             {"path": "drift[].basis", "is": "symbol"},
+             {"path": "drift[].head", "is": "40b5bc1437a564fc795d388b23835e84f54cd1d1"}]},
+          {"as": "person:amara", "tool": "history",
+           "args": {"op": "log", "repo": ["github.com/spf13/cobra"], "path": "command.go", "symbol": "Command.ExecuteC", "since": "bf11ab6321f2831be5390fdd71ab0bb2edbd9ed5"},
+           "show": [{"each": "commits[]", "row": "{loc.commit|short} {time|day} {subject}"}],
+           "expect": [
+             {"path": "commits", "count": 4},
+             {"path": "commits[0].loc.commit", "is": "40b5bc1437a564fc795d388b23835e84f54cd1d1"},
+             {"path": "resolved[].ref", "is": "refs/tags/v1.9.1"}]}
+        ],
+        "note": "The anchor is checked against the indexed code: four commits changed ExecuteC since bf11ab63."
+      }
+    },
+    {
+      "id": "5",
+      "beat": "Epilogue: what did we believe in July?",
+      "title": "The launch date as of 2026-07-01, and now",
+      "caption": "Lines keep their dates, so the memory can answer for any day.",
+      "without": {
+        "commands": ["git show \"$(git rev-list -1 --before=2026-07-01 HEAD)\":org/projects/heron.md | grep launches"],
+        "expect": [{"stdout_contains": "2027-06-07"}],
+        "note": "git answers this too: the plain agent scored 43 of 44 on time questions."
+      },
+      "with": {
+        "calls": [
+          {"as": "person:elif", "tool": "search",
+           "args": {"query": "Heron launches on", "mode": "literal", "vault": ["org"], "path": "projects/heron.md", "scope": ["notes"], "as_of": "2026-07-01", "verbosity": "detailed"},
+           "show": [{"each": "hits[]", "row": "as of 2026-07-01: {text[0]|body}"}],
+           "expect": [{"path": "hits[].loc.line_id", "list": ["$line:heron-launch-1"]}]},
+          {"as": "person:elif", "tool": "search",
+           "args": {"query": "Heron launches on", "mode": "literal", "vault": ["org"], "path": "projects/heron.md", "scope": ["notes"], "as_of": "2026-12-05", "verbosity": "detailed"},
+           "show": [{"each": "hits[]", "row": "as of 2026-12-05: {text[0]|body}"}],
+           "expect": [{"path": "hits[].loc.line_id", "list": ["$line:heron-launch-3"]}]}
+        ],
+        "note": "The memory is Markdown in git that you own; the index can be deleted and rebuilt."
+      }
+    }
+  ],
+  "scorecard": {
+    "title": "The evaluation: 199 questions about an invented organisation, scored by exact match",
+    "source": "docs/landscape/matrix.md, 'By question group, full set (199)'; docs/EVAL.md, 'Token gate'",
+    "columns": ["Exograph", "Plain agent"],
+    "subtitle": "Same agent loop and model (claude-opus-5-5). The plain agent has grep, file reads and read-only git, and no shell.",
+    "rows": [
+      {"label": "Access (36)", "matrix": "Access (36)", "values": [36, 29]},
+      {"label": "Authorship, chain, kind, owner (38)", "matrix": "Authorship, chain, kind, owner (38)", "values": [37, 38]},
+      {"label": "Read-set (10)", "matrix": "Read-set (10)", "values": [10, 0]},
+      {"label": "As-of, current, supersession (44)", "matrix": "As-of, current, supersession (44)", "values": [44, 43]},
+      {"label": "History (34)", "matrix": "History (34)", "values": [34, 33]},
+      {"label": "Code (37)", "matrix": "Code (37)", "values": [37, 37]},
+      {"label": "Total (199)", "matrix": "**Total (199)**", "values": [198, 180]}
+    ],
+    "tokens": {"label": "Input tokens per exact answer", "values": ["21,869", "7,011"]},
+    "notes": [
+      "The plain agent wins on authorship (38 to 37) and ties on code: git and grep answer those.",
+      "Exograph spends 3.12 times the plain agent's input tokens per exact answer, mostly tool definitions."
+    ]
+  }
+}

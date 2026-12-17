@@ -1,0 +1,9 @@
+src/util.rs:687:5: replace unsafe_in_a_line -> bool with true
+src/util.rs:687:5: replace unsafe_in_a_line -> bool with false
+src/util.rs:688:9: replace || with && in unsafe_in_a_line
+src/util.rs:702:5: replace unsafe_in_a_path -> bool with true
+src/util.rs:702:5: replace unsafe_in_a_path -> bool with false
+src/util.rs:703:9: replace || with && in unsafe_in_a_path
+src/util.rs:732:5: replace path_skeleton -> String with String::new()
+src/util.rs:732:5: replace path_skeleton -> String with "xyzzy".into()
+src/util.rs:748:19: delete ! in path_skeleton

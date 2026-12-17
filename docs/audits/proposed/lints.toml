@@ -1,0 +1,54 @@
+# PROPOSAL, not applied. To adopt: paste the tables below into Cargo.toml.
+#
+# Hit counts are for commit 82c8c3f, non-test code (the library and the binary with
+# tests compiled out), from docs/audits/run-p0.sh. Test code is exempted from the panic
+# lints through clippy.toml in this folder.
+#
+# Levels: "warn" where existing hits must first be classified and annotated one by one;
+# "deny" where the count is already zero, so the setting only stops new ones. CI runs
+# clippy with -D warnings, so a "warn" lint fails CI as soon as it is adopted: adopt
+# each group in the same change that brings its count to zero (a fix, or
+# #[expect(clippy::<lint>, reason = "...")] on an internal invariant).
+
+[lints.rust]
+# Already true of the library and the binary through #![forbid(unsafe_code)]; here it
+# covers every target of the package, the integration tests included.
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[lints.clippy]
+# --- Panics (check 0.7). Stricter than ripgrep, tokio, ruff, uv, Zed, rust-analyzer,
+# omicron and cargo, none of which bans these workspace-wide. ---
+unwrap_used = "deny"            # 0 hits
+todo = "deny"                   # 0 hits
+unimplemented = "deny"          # 0 hits
+expect_used = "warn"            # 46 hits
+indexing_slicing = "warn"       # 270 hits
+string_slice = "warn"           # 99 hits
+panic = "warn"                  # 1 hit
+unwrap_in_result = "warn"       # 0 hits
+panic_in_result_fn = "warn"     # 0 hits
+get_unwrap = "deny"
+
+# --- Output (check 0.8). The server speaks JSON-RPC on stdout: a stray print corrupts
+# the stream. The command-line commands that print on purpose carry an #[expect]. ---
+print_stdout = "deny"           # 3 hits, all in src/main.rs
+print_stderr = "warn"           # 5 hits, all in src/main.rs
+dbg_macro = "deny"              # 0 hits
+
+# --- Discarded errors (check 0.12). ---
+let_underscore_must_use = "warn"   # 25 hits
+map_err_ignore = "warn"            # 5 hits
+unused_result_ok = "warn"          # 0 hits
+
+# --- Annotations. An exception must say why. ---
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+
+# --- Choke points (checks 0.2 and 0.3) are enforced by disallowed-methods in
+# clippy.toml; this turns the mechanism on. ---
+disallowed_methods = "deny"
+
+# --- The small set the surveyed projects agree on. ---
+rc_mutex = "deny"
+redundant_clone = "warn"

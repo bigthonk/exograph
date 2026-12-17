@@ -1,0 +1,62 @@
+0.1	gitleaks exit status	1
+0.1	gitleaks findings	3
+0.1	trufflehog exit status	0
+0.1	trufflehog findings (unverified)	2
+0.1	commits in all refs	590
+0.1	history lines matching home-paths	52
+0.1	commits touching home-paths	9
+0.1	history lines matching key-shapes	0
+0.1	commits touching key-shapes	0
+0.1	history lines matching emails	601
+0.1	commits touching emails	74
+0.1	distinct author and committer identities	2
+0.1	paths ever added	347
+0.2	grep hits (spec pattern), src, all lines	578
+0.2	grep hits (spec pattern), src, non-test lines	248
+0.2	grep hits (every filesystem call form), src, all lines	240
+0.2	grep hits (every filesystem call form), src, non-test lines	109
+0.2	files with a filesystem call in non-test lines, src	17
+0.3	Command::new sites, src, all lines	5
+0.3	Command::new sites, src, non-test lines	2
+0.3	lines naming a git hardening control, src	53
+0.3	cargo tree -i gix exit status	0
+0.3	cargo tree -i git2 exit status	101
+0.4	functions named like an authorization decision, src	27
+0.5	grep hits (spec pattern), src, all lines	37
+0.5	grep hits (spec pattern), src, non-test lines	0
+0.5	lines with a write, sync or rename call, src, all lines	100
+0.5	lines with a write, sync or rename call, src, non-test lines	26
+0.5	sync_all or sync_data lines, src, non-test lines	8
+0.6	lines naming a lock or lease, src, all lines	364
+0.6	lines naming a lock or lease, src, non-test lines	137
+clippy	non-test run exit status	0
+clippy	all-targets run exit status	0
+0.7	panic-lint hits, all targets (the spec's command)	6351
+0.7	panic-lint hits, non-test code (lib and bin, tests compiled out)	416
+0.7	residual grep hits (no panic lint covers these), non-test src	288
+0.8	print_stdout hits, non-test	3
+0.8	print_stderr hits, non-test	5
+0.8	dbg_macro hits, non-test	0
+0.8	lines that print, take stdout or set a panic hook, src, all lines	18
+0.8	lines that print, take stdout or set a panic hook, src, non-test lines	13
+0.8	profile lines in Cargo.toml	0
+0.12	discarded-error lint hits, non-test	30
+0.12	grep hits (spec pattern, widened), src, all lines	614
+0.12	grep hits (spec pattern, widened), src, non-test lines	436
+0.9	cargo deny check exit status	0
+0.9	cargo audit exit status	0
+0.9	cargo tree -i serde_yaml exit status (non-zero means absent)	101
+0.9	cargo tree -i serde_yml exit status (non-zero means absent)	101
+0.9	cargo tree -i yaml-rust exit status (non-zero means absent)	101
+0.9	cargo tree -i yaml-rust2 exit status (non-zero means absent)	101
+0.9	serde_json raw_value feature lines	0
+0.9	direct dependencies (incl. dev)	27
+0.9	packages in Cargo.lock	233
+0.9	Cargo.lock tracked by git (1 = yes)	1
+0.10	lines with the word unsafe, tracked .rs files	4
+0.10	unsafe blocks, fns, impls or traits	1
+0.10	forbid(unsafe_code) attributes	2
+0.10	transmute, unchecked, set_var or mmap names, src	0
+0.11	#[instrument] attributes, src	0
+0.11	lines naming a credential, src, all lines	406
+0.11	lines naming a credential, src, non-test lines	255

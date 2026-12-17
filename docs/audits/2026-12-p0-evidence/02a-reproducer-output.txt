@@ -1,0 +1,103 @@
+Audit P0, check 0.2 run A: output of the reproducers and of the passing evidence, commit 82c8c3f.
+Paths outside the repository are left out. rustc 1.100.1, Darwin 24.6.0 arm64 (APFS, case-insensitive).
+
+$ cargo test --locked --test audit_p0_02a
+running 16 tests
+test a_link_at_the_writers_own_author_record_is_not_opened ... ignored, audit P0 finding P0-02a-4: note_append opens a link at its own author record and blocks on it while holding the root's write lock
+test a_link_planted_during_a_write_does_not_take_it_outside_the_vault ... ignored, audit P0 finding P0-02a-1: a link planted between the path check and the write takes note_append outside the vault
+test a_note_path_that_starts_with_a_dash_is_refused ... ignored, audit P0 finding P0-02a-7: note_append accepts a note path that starts with '-'
+test a_note_swapped_for_a_link_during_a_read_is_not_served ... ignored, audit P0 finding P0-02a-2: a note swapped for a link between the check and the open is read from outside the vault
+test a_vault_directory_that_is_a_link_is_not_read ... ignored, audit P0 finding P0-02a-6: read follows a vault directory that is a link, which the indexer and the write path refuse
+test an_author_record_that_is_a_link_is_not_read ... ignored, audit P0 finding P0-02a-3: a link at .exograph/authors/<id>.md is followed out of the vault when a line's author is shown
+test only_a_markdown_file_can_be_named_for_a_write ... ok
+test hostile_note_paths_are_refused_and_create_nothing ... ok
+test a_write_never_follows_a_link ... ok
+test a_note_has_one_unicode_spelling ... ok
+test a_link_in_place_of_the_logs_month_directory_stops_the_write ... ok
+test a_vault_directory_that_is_a_link_is_not_written_or_indexed ... ok
+test a_vault_argument_is_an_id_and_never_a_path ... ok
+test a_link_in_place_of_the_internal_directories_stops_the_write ... ok
+test a_read_never_leaves_the_vault ... ok
+test repository_arguments_are_names_not_paths ... ok
+test result: ok. 10 passed; 0 failed; 6 ignored; 0 measured; 0 filtered out; finished in 0.24s
+
+$ cargo test --locked --test audit_p0_02a -- --ignored     (every test is expected to FAIL: each is a finding)
+
+running 6 tests
+test a_vault_directory_that_is_a_link_is_not_read ... FAILED
+test a_link_planted_during_a_write_does_not_take_it_outside_the_vault ... FAILED
+test a_note_path_that_starts_with_a_dash_is_refused ... FAILED
+test an_author_record_that_is_a_link_is_not_read ... FAILED
+test a_note_swapped_for_a_link_during_a_read_is_not_served ... FAILED
+test a_link_at_the_writers_own_author_record_is_not_opened ... FAILED
+
+failures:
+
+---- a_vault_directory_that_is_a_link_is_not_read stdout ----
+
+thread 'a_vault_directory_that_is_a_link_is_not_read' panicked at tests/audit_p0_02a.rs:896:9:
+read {"note":"diary.md","vault":"team/platform"} served a note of person/bob: Ok(Object {"drift": Array [], "loc": Object {"checksum": String("sha256:83fbf1752cda41f4d62d08edad8824d89f53b0ad25ee2148081ea2a495f77bee"), "note": String("diary.md"), "vault": String("team/platform")}, "text": String("# diary.md\n\n- [fact] bobsecretword #stated\n"), "truncated": Bool(false), "vaults": Array [String("team/platform")]})
+
+---- a_link_planted_during_a_write_does_not_take_it_outside_the_vault stdout ----
+
+thread 'a_link_planted_during_a_write_does_not_take_it_outside_the_vault' panicked at tests/audit_p0_02a.rs:702:5:
+write number 20 landed outside the vault, in the directory the link named: [".n20.md.2be813660061-3ae25b02e39f2038.tmp"]
+
+---- a_note_path_that_starts_with_a_dash_is_refused stdout ----
+
+thread 'a_note_path_that_starts_with_a_dash_is_refused' panicked at tests/audit_p0_02a.rs:919:5:
+created: ["-x.md", "--output=x.md", "-rf/x.md"]
+
+---- an_author_record_that_is_a_link_is_not_read stdout ----
+
+thread 'an_author_record_that_is_a_link_is_not_read' panicked at tests/audit_p0_02a.rs:809:5:
+read served the author record of person/bob: Ok(Object {"drift": Array [], "lines": Array [Object {"anchors": Array [], "author": Object {"actor": String("person:bob"), "chain": Array [String("person:bob")], "id": String("b05689e0"), "identity_trust": String("local"), "kind": String("human"), "model": String("acme/bobs-private-model"), "model_trust": String("client-reported"), "origin": String("record"), "owners": Object {}}, "category": String("fact"), "loc": Object {"checksum": String("sha256:79eeafdcb7708c9bec53a6752eeabbde662e973c37b448ccff7aedb6fb9f25ee"), "line_id": String("35fb8d231f72"), "lines": Array [Number(5), Number(5)], "note": String("n.md"), "vault": String("person/alex")}, "pointers": Array [], "provenance": String("stated"), "sources": Array [], "written": String("2026-12-01")}], "loc": Object {"checksum": String("sha256:79eeafdcb7708c9bec53a6752eeabbde662e973c37b448ccf
+
+---- a_note_swapped_for_a_link_during_a_read_is_not_served stdout ----
+
+thread 'a_note_swapped_for_a_link_during_a_read_is_not_served' panicked at tests/audit_p0_02a.rs:753:5:
+read number 203 served a file outside the vault: {"drift":[],"loc":{"checksum":"sha256:0c9d00a50db15eae79ca7207173320ec7f4034db0ce7ff8079eb3696593535e9","note":"n.md","vault":"person/alex"},"text":"# Outside\n\n- [fact] outsidesecretword #stated\n","truncated":false,"vaults":["agent/helper","org","person/alex","team/platform"]}
+
+---- a_link_at_the_writers_own_author_record_is_not_opened stdout ----
+
+thread 'a_link_at_the_writers_own_author_record_is_not_opened' panicked at tests/audit_p0_02a.rs:870:9:
+note_append did not answer within 10 seconds: it was reading the pipe the link names (the root's write lock was held meanwhile: true)
+
+
+failures:
+    a_link_at_the_writers_own_author_record_is_not_opened
+    a_link_planted_during_a_write_does_not_take_it_outside_the_vault
+    a_note_path_that_starts_with_a_dash_is_refused
+    a_note_swapped_for_a_link_during_a_read_is_not_served
+    a_vault_directory_that_is_a_link_is_not_read
+    an_author_record_that_is_a_link_is_not_read
+
+test result: FAILED. 0 passed; 6 failed; 0 ignored; 0 measured; 10 filtered out; finished in 10.10s
+
+
+The two race reproducers, seven runs each on this commit (the full run above and six single runs):
+  P0-02a-1 a_link_planted_during_a_write...: failed 7 of 7; the write that landed outside was number 16, 1, 11, 4, 17, 16, 20
+  P0-02a-2 a_note_swapped_for_a_link...:     failed 7 of 7; the read that served the outside file was number 779, 133, 2081, 95, 2180, 725, 203
+
+$ bash docs/audits/reproducers/2026-12-p0/02a-1.sh <debug binary>      (exit status 1)
+read, 10-byte record:   peak memory 17137664 bytes
+read, 512 MiB record:   peak memory 554074112 bytes
+DEFECT: read loaded the whole record file (query.rs:287 has no size limit)
+note_append, 10-byte record: peak memory 15564800 bytes
+note_append, 512 MiB record: peak memory 553041920 bytes
+DEFECT: note_append loaded the whole record file (authors.rs:582 and :638 have no size limit)
+
+P0-02a-8, the structural clause (no single module, no lint):
+$ git ls-files | grep -ci "clippy.toml"
+0
+$ git grep -nE "disallowed[-_](methods|types)" -- . ":!docs/audits" | wc -l
+       0
+$ git grep -nE "^\[(workspace\.)?lints" -- Cargo.toml | wc -l
+       0
+$ python3 docs/audits/tools/src_grep.py "<wide pattern of run-p0.sh line 82>" | grep -c "^code"
+109
+$ ... | grep "^code" | cut -f2 | cut -d: -f1 | sort -u | wc -l
+      17
+
+$ rustfmt --edition 2024 --check tests/audit_p0_02a.rs      (exit status 0, no output)
+$ cargo clippy --locked --test audit_p0_02a -- -D warnings  (exit status 0, no warning)

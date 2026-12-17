@@ -1,0 +1,4 @@
+run	selection (cargo mutants -F)	mutants selected	mutants tested	caught	missed	timeout	unviable	not tested (time box)
+selected	append.rs: check_note_path, may_write, target_vault; writelog.rs: is_zero, LoggedReadSet::all, LoggedReadSet::for_vault, left_out, may_name_in_log	34	34	24	4	0	6	0
+batch2 (stopped at the time box)	append.rs: locate, same_dir_as_sources, looks_like_sources, looks_hidden	40	8	6	2	0	0	32 (all 30 of locate, 2 of same_dir_as_sources)
+shard total	src/vault/append.rs (350), src/vault/writelog.rs (73), src/vault/index.rs (177)	600	42	30	6	0	6	558 (index.rs 177, writelog.rs 57, append.rs 324)

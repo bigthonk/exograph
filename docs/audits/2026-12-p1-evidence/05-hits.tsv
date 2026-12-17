@@ -1,0 +1,52 @@
+file:line	snippet	class	reason
+src/git/mod.rs:515	let (tx, rx) = std::sync::mpsc::channel();	internal invariant	Unbounded type, but one message: the drain thread sends once (src/git/mod.rs:517-521). Queue length is at most 1. The Vec it carries is git output; its size is the call's own bound, outside 1.5.
+src/mcp/http.rs:983	let (tx, rx) = std::sync::mpsc::channel();	not applicable	Test code (serve_ok in mod tests).
+src/mcp/server.rs:577	let (done_tx, done_rx) = std::sync::mpsc::channel();	internal invariant	One message per retry thread (src/mcp/server.rs:583-585); only one retry runs at a time, self.retrying is Some until collect_retry takes it (src/mcp/server.rs:589, 607).
+src/history/diff.rs:9	use std::collections::{HashMap, VecDeque};	not applicable	An import; the VecDeque is BLAME_CACHE, classified on its own line.
+src/history/diff.rs:510	static BLAME_CACHE: Mutex<VecDeque<BlameEntry>> = Mutex::new(VecDeque::new());	internal invariant	Process-wide cache, 32 entries: pop_front when len >= BLAME_CACHE_ENTRIES before push_back (src/history/diff.rs:531-536). Entry size is bounded by BLAME_MAX_* in git/mirror.rs (outside 1.5).
+src/mcp/http.rs:639	pub const MAX_CONNECTIONS: usize = 128;	internal invariant	The connection bound; enforced in Connections::admit (src/mcp/http.rs:684-697). Evidence: test idle_connections_beyond_the_cap_are_given_back.
+src/mcp/http.rs:641	pub const MAX_CONNECTIONS_PER_SOURCE: usize = 32;	internal invariant	Per-source bound with --allow-remote; enforced in Connections::admit (src/mcp/http.rs:688).
+src/mcp/http.rs:645	struct ConnectionLimits {	not applicable	Type definition of the limits.
+src/mcp/http.rs:652	impl ConnectionLimits {	not applicable	Impl block header.
+src/mcp/http.rs:655	fn serving(allow_remote: bool) -> ConnectionLimits {	not applicable	Constructor of the limits the server uses.
+src/mcp/http.rs:656	ConnectionLimits {	not applicable	Constructor body.
+src/mcp/http.rs:658	total: MAX_CONNECTIONS,	internal invariant	Same bound as line 639.
+src/mcp/http.rs:659	per_source: allow_remote.then_some(MAX_CONNECTIONS_PER_SOURCE),	internal invariant	Same bound as line 641.
+src/mcp/http.rs:684	fn admit(self: &Arc<Self>, source: &str, limits: &ConnectionLimits) -> Option<Admitte	internal invariant	Connections map: insert in admit, remove in Drop for Admitted when the count reaches 0 (src/mcp/http.rs:700-712). At most 128 sources. Overflow: the new connection is dropped before anything is read.
+src/mcp/http.rs:729	async fn accept_loop(listener: tokio::net::TcpListener, limits: ConnectionLimits, hand	internal invariant	One tokio::spawn per admitted connection (src/mcp/http.rs:754); admission bounds it at 128 tasks.
+src/mcp/http.rs:839	accept_loop(listener, ConnectionLimits::serving(allow_remote), handle).await;	internal invariant	The server uses the bounded limits.
+src/mcp/server.rs:577	let (done_tx, done_rx) = std::sync::mpsc::channel();	internal invariant	Duplicate of the spec-pattern hit; see above.
+src/git/mod.rs:515	let (tx, rx) = std::sync::mpsc::channel();	internal invariant	Duplicate of the spec-pattern hit; see above.
+src/mcp/http.rs:982	fn serve_ok(limits: ConnectionLimits) -> SocketAddr {	not applicable	Test code.
+src/mcp/http.rs:1031	let addr = serve_ok(ConnectionLimits {	not applicable	Test code.
+src/mcp/http.rs:1059	let addr = serve_ok(ConnectionLimits {	not applicable	Test code.
+src/mcp/http.rs:1090	let limits = ConnectionLimits {	not applicable	Test code.
+src/mcp/http.rs:1104	let serving = ConnectionLimits::serving(false);	not applicable	Test code.
+src/mcp/http.rs:1108	ConnectionLimits::serving(true).per_source,	not applicable	Test code.
+src/mcp/http.rs:1109	Some(MAX_CONNECTIONS_PER_SOURCE)	not applicable	Test code.
+src/mcp/http.rs:1129	let (tx, rx) = channel();	not applicable	Test code.
+src/mcp/http.rs:223	by_id: Mutex<HashMap<String, Window>>,	internal invariant	Failed-attempt maps (attempts, by_source, exchanges). Added in Attempts::failed, removed by succeeded, ended windows, or eviction of the oldest unlocked window; at most MAX_COUNTED_IDS = 4096 keys (src/mcp/http.rs:262-279). Key length is fixed: token_id accepts only a 12-character id (src/access/credential.rs:199-207). Evidence: many_failing_ids_do_not_lift_a_lock_or_lock_out_a_good_token, failing_ids_stop_growing_memory_after_the_cap.
+src/mcp/http.rs:324	sessions: Mutex<HashMap<String, String>>,	input-reachable defect	Session-to-credential map. Pruned to rmcp's live sessions on each new session (src/mcp/http.rs:517-528), so it is as large as the live sessions, which nothing bounds (P1-05-1). The prune is Vec::contains inside retain: quadratic per open, on the runtime thread under the lock (P1-05-2).
+src/mcp/http.rs:517	let live: Vec<String> = self	input-reachable defect	P1-05-2: the live-session list is a Vec; sessions.retain(|id, _| live.contains(id)) at src/mcp/http.rs:526 costs live x sessions comparisons per open.
+src/mcp/http.rs:817	let manager = Arc::new(LocalSessionManager::default());	input-reachable defect	P1-05-1: rmcp 3.12.0 LocalSessionManager keeps one session per initialize with no count limit; the only removal is DELETE or 300 s idle (SessionConfig::DEFAULT_KEEP_ALIVE). Each session holds a Ctx with its own Views (catalog connection, up to MAX_OPEN = 32 repositories).
+src/mcp/views.rs:33	pub const MAX_OPEN: usize = 32;	internal invariant	Bounds the repositories one session holds open (evict the least recently used, src/mcp/views.rs:101-110). It does not bound sessions, so descriptors grow with sessions (P1-05-1).
+src/mcp/readset.rs:176	pub(crate) fn record(read_set: &mut ReadSet, seen: &mut Seen, tool: &str, response: &V	input-reachable defect	Per-session read set grows with every distinct location served, with no cap, for the session's life (a stdio session lives as long as the process). Already raised as P0-06b-3 (U-3, the write log repeats the read set); not re-raised.
+src/mcp/commits.rs:55	vaults: Mutex<BTreeSet<VaultId>>,	internal invariant	Pending vaults: inserted by mark/mark_written only for vaults the server answered for (VaultId::parse of a served or written vault); emptied by take on every commit tick (src/mcp/commits.rs:94-96). Bounded by the root's vaults.
+src/mcp/server.rs:432	failing: HashMap<String, (u32, Instant)>,	internal invariant	Keyed by configured repository ids only (self.root.config.repo(id)); bounded by exograph.toml.
+src/mcp/schema.rs:253	static CACHE: OnceLock<Mutex<BTreeMap<String, Regex>>> = OnceLock::new();	internal invariant	Keys are `pattern` strings of the server's own tool schemas (compiled is called from validate on the schema, src/mcp/schema.rs:268-275), never from arguments; a fixed set.
+src/mcp/schema.rs:45	static DEFS: OnceLock<std::result::Result<Vec<ToolDef>, String>> = OnceLock::new();	internal invariant	Built once from the bundled contract; does not grow.
+src/git/mirror.rs:803	static KNOWN: OnceLock<Mutex<HashMap<(Oid, Oid), bool>>> = OnceLock::new();	internal invariant	Cleared when it reaches KEEP = 4096 entries before an insert (src/git/mirror.rs:821-825).
+src/vault/append.rs:204	static DIR_SYNCS: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new	not applicable	#[cfg(test)] thread_local.
+src/mcp/server.rs:204	let outcome = tokio::task::spawn_blocking(move || match base {	input-reachable defect	Hypothesis H1 only (not a finding): one blocking task per tool call with no semaphore; tokio caps threads at 512 and queues the rest without bound. rmcp spawns one task per request (rmcp service.rs:1672). Over HTTP a client can disconnect after the headers and the call still runs. Not reproduced: calls on an empty index finish in milliseconds (2,000 calls, peak 7 threads).
+rmcp-3.12.0 session/local.rs:520	tokio::sync::mpsc::channel(self.session_config.channel_capacity)	internal invariant	rmcp's per-session channels are bounded, capacity 16 (SessionConfig::DEFAULT_CHANNEL_CAPACITY).
+src/mcp/http.rs:572	self.exchanges.failed(&parent.id, started);	input-reachable defect	P1-05-3: exchanges are counted per parent credential (10 a minute), and an exchanged credential may exchange again (chains up to Chain::MAX_LEN = 8), so one issued credential fans out to 10 + 100 + 1,000 and more. Nothing bounds the total.
+src/mcp/http.rs:573	match credential::prune(&self.root_dir, now) {	input-reachable defect	P1-05-3: every exchange lists and parses every file in credentials/ (credential::prune -> list_all, src/access/credential.rs:498-516, 316-339), synchronously in the async handler on the one runtime thread. Cost grows with the files the exchanges themselves create; measured 11 ms -> 148 ms per exchange at 1,111 files.
+src/access/credential.rs:501	for credential in list_all(root_dir)?.credentials {	input-reachable defect	P1-05-3: credentials/ grows by one file per exchange; exchanged files are removed only 1 h after they expire (EXCHANGE_SECONDS + PRUNE_AFTER_SECONDS = 2 h after creation).
+src/vault/parse.rs:19	static STAMP: LazyLock<Regex> = LazyLock::new(|| {	not applicable	A compiled constant pattern; built once, does not grow.
+src/vault/parse.rs:25	static UNSOURCED: LazyLock<Regex> = LazyLock::new(|| {	not applicable	A compiled constant pattern; built once, does not grow.
+src/vault/parse.rs:28	static EFFECTIVE: LazyLock<Regex> = LazyLock::new(|| {	not applicable	A compiled constant pattern; built once, does not grow.
+src/vault/parse.rs:34	static OBS_DATE: LazyLock<Regex> =	not applicable	A compiled constant pattern; built once, does not grow.
+src/vault/parse.rs:36	static WIKI: LazyLock<Regex> =	not applicable	A compiled constant pattern; built once, does not grow.
+src/vault/parse.rs:38	static SOURCE_AT: LazyLock<Regex> = LazyLock::new(|| {	not applicable	A compiled constant pattern; built once, does not grow.
+src/vault/parse.rs:42	static RELATION: LazyLock<Regex> = LazyLock::new(|| {	not applicable	A compiled constant pattern; built once, does not grow.
+src/vault/query.rs:208	static EMPTY: std::sync::OnceLock<VaultNotes> = std::sync::OnceLock::new();	not applicable	An empty value set once; does not grow.

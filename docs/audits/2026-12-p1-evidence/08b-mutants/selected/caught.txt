@@ -1,0 +1,24 @@
+src/vault/append.rs:259:5: replace check_note_path -> Result<()> with Ok(())
+src/vault/append.rs:262:9: replace || with && in check_note_path
+src/vault/append.rs:261:23: replace > with < in check_note_path
+src/vault/append.rs:262:53: replace || with && in check_note_path
+src/vault/append.rs:262:58: replace == with != in check_note_path
+src/vault/append.rs:274:31: replace || with && in check_note_path
+src/vault/append.rs:274:37: replace == with != in check_note_path
+src/vault/append.rs:274:50: replace == with != in check_note_path
+src/vault/append.rs:286:31: replace || with && in check_note_path
+src/vault/append.rs:286:8: delete ! in check_note_path
+src/vault/append.rs:286:40: replace == with != in check_note_path
+src/vault/append.rs:1097:8: delete ! in may_write
+src/vault/append.rs:1093:5: replace may_write -> Result<()> with Ok(())
+src/vault/writelog.rs:59:5: replace is_zero -> bool with false
+src/vault/writelog.rs:59:5: replace is_zero -> bool with true
+src/vault/writelog.rs:59:8: replace == with != in is_zero
+src/vault/writelog.rs:82:35: replace - with + in LoggedReadSet<'a>::for_vault
+src/vault/writelog.rs:82:35: replace - with / in LoggedReadSet<'a>::for_vault
+src/vault/writelog.rs:138:5: replace may_name_in_log -> bool with true
+src/vault/writelog.rs:138:5: replace may_name_in_log -> bool with false
+src/vault/writelog.rs:138:22: replace || with && in may_name_in_log
+src/vault/writelog.rs:138:28: replace == with != in may_name_in_log
+src/vault/writelog.rs:155:34: replace && with || in may_name_in_log
+src/vault/writelog.rs:155:37: delete ! in may_name_in_log

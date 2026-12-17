@@ -1,0 +1,13 @@
+file	line	pattern_or_lint	class	reason	finding_id
+src/mcp/schema.rs	261	Regex::new	internal invariant	pattern is a `pattern` keyword of the tool input schemas, read from docs/contract/tools-v2.json compiled into the binary (include_str! at src/mcp/mod.rs:70); no tool argument becomes a pattern; no size_limit set (not needed for fixed patterns)	
+src/text/fold.rs	177	Regex::new	not applicable	test code: inside #[cfg(test)] mod tests (src/text/fold.rs:80); pattern built from a loop counter	
+src/text/fold.rs	200	RegexBuilder	not applicable	test code: inside #[cfg(test)] mod tests (src/text/fold.rs:80); sets size_limit(1 << 28)	
+src/text/fold.rs	212	Regex::new	not applicable	test code: inside #[cfg(test)] mod tests (src/text/fold.rs:80); constant pattern	
+src/text/mod.rs	267	RegexBuilder	internal invariant	the one pattern built from input: the search tool's query in regex mode (literal and words modes escape it, src/text/mod.rs:231-247); no size_limit or nest_limit set, so the regex crate's defaults apply; the query is capped at 4096 bytes first (src/text/mod.rs:221, MAX_QUERY_BYTES at :203); tests/audit_p0_09a.rs shows an over-long query, a pattern over the default compile size limit and one over the default nest limit are each refused as invalid_argument on query in well under a second	
+src/vault/parse.rs	20	Regex::new	not applicable	constant pattern (STAMP) built with format! from the constant DATE (src/vault/parse.rs:17); no input	
+src/vault/parse.rs	26	Regex::new	not applicable	constant pattern (UNSOURCED); no input	
+src/vault/parse.rs	29	Regex::new	not applicable	constant pattern (EFFECTIVE) built from the constant DATE; no input	
+src/vault/parse.rs	35	Regex::new	not applicable	constant pattern (OBS_DATE) built from the constant DATE; no input	
+src/vault/parse.rs	37	Regex::new	not applicable	constant pattern (WIKI); no input	
+src/vault/parse.rs	39	Regex::new	not applicable	constant pattern (SOURCE_AT) built from the constant DATE; no input	
+src/vault/parse.rs	43	Regex::new	not applicable	constant pattern (RELATION); no input	

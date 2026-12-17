@@ -1,0 +1,30 @@
+# build output
+/target
+__pycache__/
+*.pyc
+
+# secrets: never commit keys or environment files (example.env is the template)
+.env
+.env.*
+!example.env
+*.key
+*.pem
+keys.json
+
+# Claude Code: personal permissions and worktrees (the committed settings.json holds
+# read-only rules only)
+.claude/settings.local.json
+.claude/worktrees/
+
+# local scratch and editor/OS files
+scratch*/
+*.log
+.DS_Store
+docker-compose.override.yml
+
+# the demo's generated roots, plain-folder twin and per-identity Claude Code configs
+# (written by demo/setup; they hold absolute paths of the machine)
+demo/.root/
+demo/.root-full/
+demo/.twin/
+demo/as-*/.mcp.json

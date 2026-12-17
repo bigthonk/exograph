@@ -1,0 +1,18 @@
+src/util.rs:46:38: replace + with * in hex_val
+src/util.rs:74:9: replace Oid::from_bytes -> Option<Oid> with Some(Default::default())
+src/util.rs:88:9: replace Oid::from_hex -> Option<Oid> with Some(Default::default())
+src/util.rs:120:9: replace <impl FromStr for Oid>::from_str -> Result<Self, Self::Err> with Ok(Default::default())
+src/util.rs:131:9: replace <impl serde::Serialize for Oid>::serialize -> Result<S::Ok, S::Error> with Ok(Default::default())
+src/util.rs:137:9: replace <impl serde::Deserialize<'de> for Oid>::deserialize -> Result<Self, D::Error> with Ok(Default::default())
+src/util.rs:145:9: replace <impl rusqlite::types::ToSql for Oid>::to_sql -> rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> with Ok(Default::default())
+src/util.rs:153:9: replace <impl rusqlite::types::FromSql for Oid>::column_result -> rusqlite::types::FromSqlResult<Self> with FromSqlResult::new()
+src/util.rs:153:9: replace <impl rusqlite::types::FromSql for Oid>::column_result -> rusqlite::types::FromSqlResult<Self> with FromSqlResult::from_iter([Default::default()])
+src/util.rs:153:9: replace <impl rusqlite::types::FromSql for Oid>::column_result -> rusqlite::types::FromSqlResult<Self> with FromSqlResult::new(Default::default())
+src/util.rs:153:9: replace <impl rusqlite::types::FromSql for Oid>::column_result -> rusqlite::types::FromSqlResult<Self> with FromSqlResult::from(Default::default())
+src/util.rs:164:5: replace split_oids -> Option<Vec<Oid>> with Some(vec![Default::default()])
+src/util.rs:315:9: replace NoteDate::parse -> Option<NoteDate> with Some(Default::default())
+src/util.rs:394:9: replace NoteDate::from_unix -> NoteDate with Default::default()
+src/util.rs:398:9: replace NoteDate::from_days -> NoteDate with Default::default()
+src/util.rs:425:5: replace today_local -> NoteDate with Default::default()
+src/util.rs:444:9: replace WhenDate::parse -> Option<WhenDate> with Some(Default::default())
+src/util.rs:454:9: replace WhenDate::upper_unix -> i64 with -1

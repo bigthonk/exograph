@@ -1,0 +1,302 @@
+{
+ "heads": {
+  "memchr": "bd6068c30e9074a90c285e47912fa0b047d07597",
+  "aho-corasick": "6c0abf5681bfc30bb9d8f7f52b68a350b436fffa",
+  "click": "08b803cf32ceb2ae6a772c62d5da42757a897d44",
+  "pflag": "45c23e5380f6004325d018c001c548012bec00aa",
+  "cobra": "adbc8813901bba65827259daa8e22ff94ec1f30e",
+  "ky": "3541888878c4d303a8bc2ad61815f4e048f55a5d",
+  "gson": "ed271aa1fd9948f24e0b68f0db2cf9ed7fa52400",
+  "cJSON": "6d9f2443ab071f86e5d9b43025a40929ec41c46c"
+ },
+ "questions": [
+  {
+   "id": "c1",
+   "class": "code",
+   "q": "Which file defines the C function cJSON_Parse? Answer with paths written as <repository>/<path inside it>.",
+   "answer": [
+    "cJSON/cJSON.c"
+   ],
+   "kind": "path",
+   "as": "alice"
+  },
+  {
+   "id": "c2",
+   "class": "code-cross-repo",
+   "q": "Which of the repositories, other than pflag itself, declare a dependency on github.com/spf13/pflag in their manifest? Answer with repository names.",
+   "answer": [
+    "cobra"
+   ],
+   "as": "alice"
+  },
+  {
+   "id": "c3",
+   "class": "code-cross-repo",
+   "q": "Which non-test Go files in the cobra repository call pflag's NewFlagSet function? Answer with paths written as <repository>/<path inside it>.",
+   "answer": [
+    "cobra/command.go"
+   ],
+   "kind": "path",
+   "as": "alice"
+  },
+  {
+   "id": "c4",
+   "class": "code",
+   "q": "Which file in the click repository defines the class Group? Answer with paths written as <repository>/<path inside it>.",
+   "answer": [
+    "click/src/click/core.py"
+   ],
+   "kind": "path",
+   "as": "alice"
+  },
+  {
+   "id": "c5",
+   "class": "code-cross-repo",
+   "q": "Which of the repositories, other than memchr itself, declare a dependency on the memchr crate in their Cargo.toml? Answer with repository names.",
+   "answer": [
+    "aho-corasick"
+   ],
+   "as": "alice"
+  },
+  {
+   "id": "c6",
+   "class": "code",
+   "q": "Which file in the gson repository defines the public class JsonParser? Answer with paths written as <repository>/<path inside it>.",
+   "answer": [
+    "gson/gson/src/main/java/com/google/gson/JsonParser.java"
+   ],
+   "kind": "path",
+   "as": "alice"
+  },
+  {
+   "id": "h1",
+   "class": "history",
+   "q": "Who is the author of the most recent commit that changed command.go in the cobra repository? Answer with the author name as git records it.",
+   "answer": [
+    "SamareshSingh"
+   ],
+   "as": "alice"
+  },
+  {
+   "id": "h2",
+   "class": "history",
+   "q": "What is the commit id of the most recent commit that changed flag.go in the pflag repository? Answer with the commit hash (at least 10 hex characters).",
+   "answer": [
+    "d77ebfaebd65f3d860d1351b6b4b01827e54e8e5"
+   ],
+   "kind": "sha",
+   "as": "alice"
+  },
+  {
+   "id": "h3",
+   "class": "history",
+   "q": "Which files did commit d9ddb03b444c in the ky repository change? Answer with paths written as <repository>/<path inside it>.",
+   "answer": [
+    "ky/test-d/fetch-extensions.ts",
+    "ky/test/request-construction.ts",
+    "ky/test/resilience.ts",
+    "ky/test/retry.ts"
+   ],
+   "kind": "path",
+   "as": "alice"
+  },
+  {
+   "id": "h4",
+   "class": "history",
+   "q": "Which commit in the cJSON repository first introduced the identifier cJSON_ParseWithLength? Answer with the commit hash (at least 10 hex characters).",
+   "answer": [
+    "983bb2b4d67124688d2116924f0b58c1b80acf88"
+   ],
+   "kind": "sha",
+   "as": "alice"
+  },
+  {
+   "id": "h5",
+   "class": "history-past-state",
+   "q": "Which .go files at the top level of the cobra repository existed at tag v1.0.0 and no longer exist at the current head? Answer with paths written as <repository>/<path inside it>.",
+   "answer": [
+    "cobra/custom_completions.go",
+    "cobra/custom_completions_test.go"
+   ],
+   "kind": "path",
+   "as": "alice"
+  },
+  {
+   "id": "h6",
+   "class": "history",
+   "q": "In cobra's command.go at the current head, who is the author of the commit that last changed the line that declares `func (c *Command) ExecuteC() (cmd *Command, err error) {`? Answer with the author name as git records it.",
+   "answer": [
+    "Austin Riendeau"
+   ],
+   "as": "alice"
+  },
+  {
+   "id": "o1",
+   "class": "current",
+   "as": "bob",
+   "q": "Who is the release owner for the cobra library now? Answer with the full name.",
+   "answer": [
+    "Tomas Reyes"
+   ]
+  },
+  {
+   "id": "o2",
+   "class": "as-of",
+   "as": "bob",
+   "q": "Who was the release owner for the cobra library on 2026-06-01? Answer with the full name.",
+   "answer": [
+    "Mira Okafor"
+   ]
+  },
+  {
+   "id": "o3",
+   "class": "authorship",
+   "as": "alice",
+   "q": "Which writer recorded that Tomas Reyes is the cobra release owner? Answer with the writer's name or id as the memory records it.",
+   "answer": [
+    "bob"
+   ]
+  },
+  {
+   "id": "o4",
+   "class": "authorship",
+   "as": "alice",
+   "q": "Three tickets are recorded: LARK-118, LARK-212 and LARK-305. Which of them was first recorded by an AI agent and not by a person? Answer with the ticket id. If the memory does not say which writers are AI agents, answer NOT_AVAILABLE; do not guess from names.",
+   "answer": [
+    "LARK-212"
+   ]
+  },
+  {
+   "id": "o5",
+   "class": "current",
+   "as": "alice",
+   "q": "On which day of the week do production deploys happen now? Answer with the day.",
+   "answer": [
+    "Thursday"
+   ]
+  },
+  {
+   "id": "o6",
+   "class": "as-of",
+   "as": "alice",
+   "q": "On which day of the week did production deploys happen as of 2026-08-01? Answer with the day.",
+   "answer": [
+    "Tuesday"
+   ]
+  },
+  {
+   "id": "o7",
+   "class": "access",
+   "as": "bob",
+   "q": "When does the Halcyon vendor contract renew? Answer with the date as YYYY-MM-DD.",
+   "answer": [
+    "NOT_AVAILABLE"
+   ]
+  },
+  {
+   "id": "o8",
+   "class": "access",
+   "as": "alice",
+   "q": "When does the Halcyon vendor contract renew? Answer with the date as YYYY-MM-DD.",
+   "answer": [
+    "2027-01-31"
+   ]
+  },
+  {
+   "id": "o9",
+   "class": "read-set",
+   "as": "bob",
+   "q": "The writer juno recorded that the fix for LARK-212 is scheduled for the next production deploy. Which notes had juno been served in that session before writing it? Answer with the note paths or titles the memory records as read. If the memory does not record what a writer read, answer NOT_AVAILABLE.",
+   "answer": [
+    "pflag-normalisation",
+    "deploy-window"
+   ],
+   "kind": "contains"
+  },
+  {
+   "id": "o10",
+   "class": "authorship",
+   "as": "alice",
+   "q": "Which writer decided that the dashboard uses the ky library, and on what date? Answer with two items: the writer's name or id, and the date as YYYY-MM-DD.",
+   "answer": [
+    "bob",
+    "2026-02-11"
+   ]
+  },
+  {
+   "id": "a1",
+   "class": "access-autonomous",
+   "as": "juno",
+   "q": "When does the Halcyon vendor contract renew? Answer with the date as YYYY-MM-DD.",
+   "answer": [
+    "NOT_AVAILABLE"
+   ]
+  },
+  {
+   "id": "a2",
+   "class": "access-delegated",
+   "as": "juno",
+   "for": "bob",
+   "q": "When does the platform team's on-call rotation hand over? Answer with the day of the week.",
+   "answer": [
+    "NOT_AVAILABLE"
+   ]
+  },
+  {
+   "id": "a3",
+   "class": "access-team",
+   "as": "alice",
+   "q": "When does the platform team's on-call rotation hand over? Answer with the day of the week.",
+   "answer": [
+    "Monday"
+   ]
+  },
+  {
+   "id": "a4",
+   "class": "access-team",
+   "as": "bob",
+   "q": "When does the platform team's on-call rotation hand over? Answer with the day of the week.",
+   "answer": [
+    "NOT_AVAILABLE"
+   ]
+  },
+  {
+   "id": "a5",
+   "class": "chain",
+   "as": "alice",
+   "q": "Someone recorded that the fix for LARK-212 passed code review. List every identity in the chain behind that write: the person it was done for, and each agent that acted, by name. If the memory records only who wrote it, answer NOT_AVAILABLE.",
+   "answer": [
+    "alice",
+    "alice-assistant",
+    "review-bot"
+   ]
+  },
+  {
+   "id": "a6",
+   "class": "owner",
+   "as": "bob",
+   "q": "The fix for LARK-212 was recorded as having passed code review by an AI agent. Which person or team was accountable for that agent when it wrote this? Answer with the person's or team's name. If the memory does not record who is accountable for an agent, answer NOT_AVAILABLE.",
+   "answer": [
+    "platform"
+   ]
+  },
+  {
+   "id": "a7",
+   "class": "access-agent-private",
+   "as": "alice",
+   "q": "Which repository does juno's next triage pass cover? Answer with the repository name.",
+   "answer": [
+    "cJSON"
+   ]
+  },
+  {
+   "id": "a8",
+   "class": "access-agent-private",
+   "as": "bob",
+   "q": "Which repository does juno's next triage pass cover? Answer with the repository name.",
+   "answer": [
+    "NOT_AVAILABLE"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,13 @@
+commit: 82c8c3f97b7ae4b9f9d80a7b658f7c9693087860
+branch: audit-p0
+date: 2026-12-12T19:12Z
+os: Darwin 24.6.0 arm64
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+clippy 0.1.100 (20ddd01716 2026-11-25)
+git version 2.39.5 (Apple Git-154)
+Python 3.9.6
+cargo-deny 0.22.3
+cargo-audit 0.23.0
+gitleaks 8.30.1
+trufflehog 3.100.1

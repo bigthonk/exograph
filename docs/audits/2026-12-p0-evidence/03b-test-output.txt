@@ -1,0 +1,164 @@
+$ cargo test --locked --test audit_p0_03b -- --nocapture --test-threads=1
+(the 1356 lines that start with 03b-injection<TAB> are in 03b-injection-codes.tsv and left out here)
+   Compiling exograph v0.1.0 (.)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.51s
+     Running tests/audit_p0_03b.rs (<target>/debug/build/exograph/080ab18ba3cff494/out/audit_p0_03b-080ab18ba3cff494)
+running 16 tests
+test a_hosted_commit_runs_no_hook_monitor_editor_or_signer ... ignored, audit P0 evidence, slow: hosted commit of a vault with hostile hooks and config
+test a_hostile_source_repository_runs_nothing ... ok
+test a_hostile_vault_runs_nothing_in_local_mode ... ok
+test a_mirror_borrows_nothing_from_its_sources_object_stores ... ok
+test a_partial_clone_source_cannot_run_its_upload_pack_program ... 03b-promisor	"git: git clone failed (exit status: 128): remote: warning: lazy fetching disabled; some objects may not be available         | remote: fatal: unable to read 42c56305ebc513107fef44bafaadb3e1e004dd0c         | error: git upload-pack: git-pack-objects died with error. | fatal: git upload-pack: aborting due to possible repository corruption on the remote side. | remote: aborting due to possible repository corruption on the remote side.\u0000 | fatal: early EOF"
+ok
+test command_running_urls_are_accepted_by_the_config_and_refused_by_git ... 03b-url	"ext::sh -c touch% <tmp>/sentinel-command"	ok=false	git: git clone failed (exit status: 128): fatal: transport 'ext' not allowed
+03b-url	"--upload-pack=touch <tmp>/sentinel-command"	ok=false	git: git clone failed (exit status: 128): fatal: repository '<tmp>/root1/--upload-pack=touch <tmp>/sentinel-command' does not exist
+03b-url	"-u touch <tmp>/sentinel-command"	ok=false	git: git clone failed (exit status: 128): fatal: repository '<tmp>/root2/-u touch <tmp>/sentinel-command' does not exist
+03b-url	"ssh://-oProxyCommand=touch <tmp>/sentinel-command/x.git"	ok=false	git: git clone failed (exit status: 128): fatal: strange hostname '-oProxyCommand=touch ' blocked
+03b-url	"-oProxyCommand=touch <tmp>/sentinel-command:x.git"	ok=false	git: git clone failed (exit status: 128): fatal: '<tmp>/root4/-oProxyCommand=touch <tmp>/sentinel-command:x.git' does not appear to be a git repository | fatal: Could not read from remote repository. |  | Please make sure you have the correct access rights | and the repository exists.
+ok
+test environment_config_cannot_re_enable_hooks_in_a_vault ... ignored, audit P0 evidence, slow: hosted commit with hooks and a monitor injected through the environment
+test git_location_variables_are_ignored ... ok
+test gits_ownership_check_is_left_on ... ok
+test hostile_tool_arguments_write_nothing_and_run_nothing ... 
+03b-injection-total	1356	{"invalid_argument": 51, "not_found": 919, "ok": 386}
+ok
+test no_tool_but_a_vault_creating_write_starts_git ... ok
+test objects_reached_through_alternates_or_a_linked_store_are_not_served ... 03b-alternates	alternates file in the mirror	read {"commit":"fa7d6a6ccfcaf9548d77f1408978ba5465daa23d","repo":"example.test/acme/payments"}	not_found
+03b-alternates	alternates file in the mirror	read {"path":"secret.txt","ref":"fa7d6a6ccfcaf9548d77f1408978ba5465daa23d","repo":"example.test/acme/payments"}	not_found
+03b-alternates	alternates file in the mirror	read {"as_of":"fa7d6a6ccfcaf9548d77f1408978ba5465daa23d","path":"secret.txt","repo":"example.test/acme/payments"}	not_found
+03b-alternates	alternates file in the mirror	read {"anchor":"code://example.test/acme/payments/secret.txt@fa7d6a6ccfcaf9548d77f1408978ba5465daa23d"}	not_found
+03b-alternates	alternates file in the mirror	history {"op":"log","repo":["example.test/acme/payments"],"until":"fa7d6a6ccfcaf9548d77f1408978ba5465daa23d"}	not_found
+03b-alternates	alternates file in the mirror	history {"op":"blame","path":"secret.txt","repo":["example.test/acme/payments"],"until":"fa7d6a6ccfcaf9548d77f1408978ba5465daa23d"}	not_found
+03b-alternates	alternates file in the mirror	search {"query":"secret","scope":["code","commits","diffs"]}	ok
+03b-alternates	alternates file in the mirror, after a sync	read {"commit":"fa7d6a6ccfcaf9548d77f1408978ba5465daa23d","repo":"example.test/acme/payments"}	not_found
+03b-alternates	alternates file in the mirror, after a sync	read {"path":"secret.txt","ref":"fa7d6a6ccfcaf9548d77f1408978ba5465daa23d","repo":"example.test/acme/payments"}	not_found
+03b-alternates	alternates file in the mirror, after a sync	read {"as_of":"fa7d6a6ccfcaf9548d77f1408978ba5465daa23d","path":"secret.txt","repo":"example.test/acme/payments"}	not_found
+03b-alternates	alternates file in the mirror, after a sync	read {"anchor":"code://example.test/acme/payments/secret.txt@fa7d6a6ccfcaf9548d77f1408978ba5465daa23d"}	not_found
+03b-alternates	alternates file in the mirror, after a sync	history {"op":"log","repo":["example.test/acme/payments"],"until":"fa7d6a6ccfcaf9548d77f1408978ba5465daa23d"}	not_found
+03b-alternates	alternates file in the mirror, after a sync	history {"op":"blame","path":"secret.txt","repo":["example.test/acme/payments"],"until":"fa7d6a6ccfcaf9548d77f1408978ba5465daa23d"}	not_found
+03b-alternates	alternates file in the mirror, after a sync	search {"query":"secret","scope":["code","commits","diffs"]}	ok
+03b-alternates	objects is a link out of the root	read {"commit":"fa7d6a6ccfcaf9548d77f1408978ba5465daa23d","repo":"example.test/acme/payments"}	not_found
+03b-alternates	objects is a link out of the root	read {"path":"secret.txt","ref":"fa7d6a6ccfcaf9548d77f1408978ba5465daa23d","repo":"example.test/acme/payments"}	not_found
+ok
+test p0_03b_1_a_hosted_commit_runs_no_program_named_by_the_vault ... ignored, audit P0 finding P0-03b-1: the hosted commit runs filter programs named by a vault's git config
+test p0_03b_2_a_hosted_commit_holds_only_files_of_the_vault ... ignored, audit P0 finding P0-03b-2: the hosted commit follows core.worktree and commits files from outside the vault
+test p0_03b_2_a_hosted_commit_writes_no_repository_outside_the_vault ... ignored, audit P0 finding P0-03b-2: the hosted commit follows a vault's .git file into a repository outside the root
+test p0_03b_3_mirror_commands_run_no_hook ... ignored, audit P0 finding P0-03b-3: mirror git commands run hooks named by the environment's git config or placed in the mirror
+test result: ok. 10 passed; 0 failed; 6 ignored; 0 measured; 0 filtered out; finished in 6.14s
+
+$ cargo test --locked --test audit_p0_03b -- --ignored --test-threads=1
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.10s
+     Running tests/audit_p0_03b.rs (<target>/debug/build/exograph/080ab18ba3cff494/out/audit_p0_03b-080ab18ba3cff494)
+
+running 6 tests
+test a_hosted_commit_runs_no_hook_monitor_editor_or_signer ... ok
+test environment_config_cannot_re_enable_hooks_in_a_vault ... ok
+test p0_03b_1_a_hosted_commit_runs_no_program_named_by_the_vault ... FAILED
+test p0_03b_2_a_hosted_commit_holds_only_files_of_the_vault ... FAILED
+test p0_03b_2_a_hosted_commit_writes_no_repository_outside_the_vault ... FAILED
+test p0_03b_3_mirror_commands_run_no_hook ... FAILED
+
+failures:
+
+---- p0_03b_1_a_hosted_commit_runs_no_program_named_by_the_vault stdout ----
+P0-03b-1	attributes file in the vault, filter in .git/config	fired ["filter-clean"]	server: exograph: committed 0 writes to vault team/platform
+P0-03b-1	attributes in .git/info, filter in .git/config	fired ["filter-clean"]	server: exograph: committed 0 writes to vault team/platform
+P0-03b-1	filter in a file outside the root that .git/config includes	fired ["included-clean"]	server: exograph: committed 0 writes to vault team/platform
+P0-03b-1	long-running filter process	fired ["filter-process"]	server: exograph: could not commit vault team/platform, will retry: git: git -c failed (exit status: 128): fatal: the remote end hung up unexpectedly
+P0-03b-1	a repository inside the vault with its own hostile config	fired ["filter-clean"]	server: exograph: committed 0 writes to vault team/platform
+P0-03b-1	attributes file in the vault, filter in the server account's global config	fired ["filter-clean"]	server: exograph: committed 0 writes to vault team/platform
+
+thread 'p0_03b_1_a_hosted_commit_runs_no_program_named_by_the_vault'  panicked at tests/audit_p0_03b.rs:1215:5:
+the hosted commit ran programs named by the vault's repository: [
+    (
+        "attributes file in the vault, filter in .git/config",
+        [
+            "filter-clean",
+        ],
+        "exograph: committed 0 writes to vault team/platform",
+    ),
+    (
+        "attributes in .git/info, filter in .git/config",
+        [
+            "filter-clean",
+        ],
+        "exograph: committed 0 writes to vault team/platform",
+    ),
+    (
+        "filter in a file outside the root that .git/config includes",
+        [
+            "included-clean",
+        ],
+        "exograph: committed 0 writes to vault team/platform",
+    ),
+    (
+        "long-running filter process",
+        [
+            "filter-process",
+        ],
+        "exograph: could not commit vault team/platform, will retry: git: git -c failed (exit status: 128): fatal: the remote end hung up unexpectedly",
+    ),
+    (
+        "a repository inside the vault with its own hostile config",
+        [
+            "filter-clean",
+        ],
+        "exograph: committed 0 writes to vault team/platform",
+    ),
+    (
+        "attributes file in the vault, filter in the server account's global config",
+        [
+            "filter-clean",
+        ],
+        "exograph: committed 0 writes to vault team/platform",
+    ),
+]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- p0_03b_2_a_hosted_commit_holds_only_files_of_the_vault stdout ----
+P0-03b-2	core.worktree	server: exograph: committed 0 writes to vault team/platform
+P0-03b-2	core.worktree	last commit of team/platform:
+exograph: exograph: vault changes without a write id
+
+A	diary.md
+D	plan.md
+
+
+thread 'p0_03b_2_a_hosted_commit_holds_only_files_of_the_vault'  panicked at tests/audit_p0_03b.rs:1298:5:
+the team vault's history now holds a file of another vault: exograph: exograph: vault changes without a write id
+
+A	diary.md
+D	plan.md
+
+
+---- p0_03b_2_a_hosted_commit_writes_no_repository_outside_the_vault stdout ----
+P0-03b-2	gitfile	server: exograph: committed 0 writes to vault team/platform
+P0-03b-2	gitfile	outside repository log:
+92ea396864659bf26badee5c6887ad6acba79772 exograph: exograph: vault changes without a write id
+22238e3729e00d187486c3524de579ffe904a864 Ada Fixture: outside
+
+
+thread 'p0_03b_2_a_hosted_commit_writes_no_repository_outside_the_vault'  panicked at tests/audit_p0_03b.rs:1252:5:
+assertion `left == right` failed: the server committed the vault into the repository outside the root: 92ea396864659bf26badee5c6887ad6acba79772 exograph: exograph: vault changes without a write id
+22238e3729e00d187486c3524de579ffe904a864 Ada Fixture: outside
+
+  left: "92ea396864659bf26badee5c6887ad6acba79772\n"
+ right: "22238e3729e00d187486c3524de579ffe904a864\n"
+
+---- p0_03b_3_mirror_commands_run_no_hook stdout ----
+P0-03b-3	GIT_CONFIG_COUNT core.hooksPath, clone	fired ["hook-reference-transaction"]
+P0-03b-3	hook file in the mirror, fetch	fired ["hook-reference-transaction"]
+
+thread 'p0_03b_3_mirror_commands_run_no_hook'  panicked at tests/audit_p0_03b.rs:1348:5:
+hooks ran during sync: through the environment ["hook-reference-transaction"], from the mirror ["hook-reference-transaction"]
+
+
+failures:
+    p0_03b_1_a_hosted_commit_runs_no_program_named_by_the_vault
+    p0_03b_2_a_hosted_commit_holds_only_files_of_the_vault
+    p0_03b_2_a_hosted_commit_writes_no_repository_outside_the_vault
+    p0_03b_3_mirror_commands_run_no_hook
+
+test result: FAILED. 2 passed; 4 failed; 0 ignored; 0 measured; 10 filtered out; finished in 17.43s
+
+error: test failed, to rerun pass `--test audit_p0_03b`

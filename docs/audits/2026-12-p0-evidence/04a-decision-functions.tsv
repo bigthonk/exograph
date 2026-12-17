@@ -1,0 +1,28 @@
+file	line	pattern_or_lint	class	reason	finding_id
+src/access/credential.rs	94	fn *authori[sz]e|fn *reach|fn *allowed|fn *permit|fn caller	internal invariant	builds the Caller of a verified credential (trust `credential`); a Credential has a private field (src/access/credential.rs:63) and comes only from the store, after authenticate (src/access/credential.rs:418)	
+src/access/reach.rs	126	fn *authori[sz]e|fn *reach|fn *allowed|fn *permit|fn caller	not applicable	THE read and write decision: reach(config, chain) -> Reach{read, write}; starts from the empty Reach (src/access/reach.rs:131) and refuses unknown identities (src/access/reach.rs:128) and agents that may not act (src/access/reach.rs:157). Held to the table of contract 7.3 by tests/audit_p0_04a.rs chains_the_config_does_not_allow_reach_nothing	
+src/access/reach.rs	188	fn *authori[sz]e|fn *reach|fn *allowed|fn *permit|fn caller	not applicable	start-up flags --as/--for to a Caller; calls reach (src/access/reach.rs:194) before it returns Caller::local; negative test the_command_line_names_a_local_caller_and_checks_it	
+src/access/reach.rs	200	fn *authori[sz]e|fn *reach|fn *allowed|fn *permit|fn caller	not applicable	start-up flag --agent to a Caller; goes through caller_from_flags (src/access/reach.rs:188)	
+src/access/tests.rs	66	fn *authori[sz]e|fn *reach|fn *allowed|fn *permit|fn caller	not applicable	test code	
+src/access/tests.rs	236	fn *authori[sz]e|fn *reach|fn *allowed|fn *permit|fn caller	not applicable	test code	
+src/access/tests.rs	269	fn *authori[sz]e|fn *reach|fn *allowed|fn *permit|fn caller	not applicable	test code	
+src/access/tests.rs	371	fn *authori[sz]e|fn *reach|fn *allowed|fn *permit|fn caller	not applicable	test code	
+src/access/tests.rs	410	fn *authori[sz]e|fn *reach|fn *allowed|fn *permit|fn caller	not applicable	test code	
+src/access/tests.rs	444	fn *authori[sz]e|fn *reach|fn *allowed|fn *permit|fn caller	not applicable	test code	
+src/git/mirror.rs	712	fn *authori[sz]e|fn *reach|fn *allowed|fn *permit|fn caller	not applicable	git commit reachability, not access	
+src/git/mirror.rs	1521	fn *authori[sz]e|fn *reach|fn *allowed|fn *permit|fn caller	not applicable	test code	
+src/main.rs	89	fn *authori[sz]e|fn *reach|fn *allowed|fn *permit|fn caller	not applicable	where the stdio and `call` principal comes from: the flags, through caller_from_flags / caller_from_agent_flag; with no flag it returns None, a session with no caller (no notes, no writes): tests the_command_line_names_a_local_caller_and_checks_it, a_stdio_session_is_its_start_up_caller_for_every_call	
+src/mcp/http.rs	356	fn *authori[sz]e|fn *reach|fn *allowed|fn *permit|fn caller	not applicable	the 401 answer of a request without a good credential; one body for every cause: test over_http_no_tool_runs_without_a_credential	
+src/mcp/http.rs	853	fn *authori[sz]e|fn *reach|fn *allowed|fn *permit|fn caller	not applicable	test code	
+src/mcp/mod.rs	306	fn *authori[sz]e|fn *reach|fn *allowed|fn *permit|fn caller	not applicable	Ctx::reach: reach of the session's caller, Err when there is none (src/mcp/mod.rs:308); computed at every call from the config the Ctx holds	
+src/mcp/mod.rs	330	fn *authori[sz]e|fn *reach|fn *allowed|fn *permit|fn caller	internal invariant	Ctx::reachable builds Vaults::Only(self.vaults()); the list is readable_vaults (src/mcp/mod.rs:74), empty without a caller or with a refused chain	
+src/mcp/mod.rs	552	fn *authori[sz]e|fn *reach|fn *allowed|fn *permit|fn caller	not applicable	test code	
+src/mcp/support.rs	357	fn *authori[sz]e|fn *reach|fn *allowed|fn *permit|fn caller	not applicable	which tracked ref reaches a commit: git, not access	
+src/mcp/tools/map.rs	126	fn *authori[sz]e|fn *reach|fn *allowed|fn *permit|fn caller	internal invariant	map's scope: Vaults::Only(ctx.vaults()) (src/mcp/tools/map.rs:127-129); test map_lists_no_note_outside_the_callers_vaults	
+src/store/testkit.rs	77	fn *authori[sz]e|fn *reach|fn *allowed|fn *permit|fn caller	not applicable	test kit (compiled into the library): builds a Caller for tests through caller_from_flags	
+src/store/testkit.rs	162	fn *authori[sz]e|fn *reach|fn *allowed|fn *permit|fn caller	not applicable	test kit (compiled into the library): builds a Caller for tests through caller_from_flags	
+src/syntax/mod.rs	361	fn *authori[sz]e|fn *reach|fn *allowed|fn *permit|fn caller	not applicable	callers of a symbol: code, not access	
+src/syntax/query.rs	646	fn *authori[sz]e|fn *reach|fn *allowed|fn *permit|fn caller	not applicable	callers of a symbol: code, not access	
+src/syntax/query.rs	1421	fn *authori[sz]e|fn *reach|fn *allowed|fn *permit|fn caller	not applicable	test code	
+src/text/fold.rs	197	fn *authori[sz]e|fn *reach|fn *allowed|fn *permit|fn caller	not applicable	test code	
+src/vault/authors.rs	737	fn *authori[sz]e|fn *reach|fn *allowed|fn *permit|fn caller	not applicable	test code	

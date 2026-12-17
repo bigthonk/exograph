@@ -1,0 +1,12 @@
+Tests that failed in runs of tag 08d although the code they test was not mutated (load on a shared 16-core machine, load average 30 to 150).
+
+1. stage 2, first attempt, UNMUTATED baseline: git::mirror::tests::blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place
+    thread 'git::mirror::tests::blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place' (78319030) panicked at src/git/mirror.rs:2601:9:
+    5.54259125s
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+2. stage 2, second attempt, under mutants of src/access/credential.rs, which no history code calls:
+   6 exograph history::diff::tests::a_pathological_line_diff_is_one_replaced_stretch
+   3 exograph history::trailers::tests::a_huge_trailer_block_is_capped_and_linear
+
+Stage 3 excludes these three tests by name (nextest filter) and runs with --no-fail-fast.

@@ -1,0 +1,201 @@
+file	line	pattern_or_lint	class	reason	finding_id
+src/util.rs	759	char::from_u32	internal invariant	cp - 0xFEE0 only inside the check cp in 0xFF01..=0xFF5E (util.rs:758); from_u32 returns Option and never panics	
+src/access/credential.rs	340	sort_by	internal invariant	comparator or key uses Ord::cmp / sort keys only: a total order, so the sort cannot panic on an inconsistent comparator	
+src/git/mirror.rs	855	sort_by	internal invariant	comparator or key uses Ord::cmp / sort keys only: a total order, so the sort cannot panic on an inconsistent comparator	
+src/history/delta.rs	321	sort_by	internal invariant	comparator or key uses Ord::cmp / sort keys only: a total order, so the sort cannot panic on an inconsistent comparator	
+src/history/query.rs	1033	sort_by	internal invariant	comparator or key uses Ord::cmp / sort keys only: a total order, so the sort cannot panic on an inconsistent comparator	
+src/history/search.rs	298	sort_by	internal invariant	comparator chains f64::total_cmp and Ord::cmp: a total order, so the Rust 1.81+ sort cannot detect an inconsistent order and panic	
+src/mcp/mod.rs	79	sort_by	internal invariant	comparator or key uses Ord::cmp / sort keys only: a total order, so the sort cannot panic on an inconsistent comparator	
+src/mcp/mod.rs	99	sort_by	internal invariant	comparator or key uses Ord::cmp / sort keys only: a total order, so the sort cannot panic on an inconsistent comparator	
+src/mcp/mod.rs	193	sort_by	internal invariant	comparator or key uses Ord::cmp / sort keys only: a total order, so the sort cannot panic on an inconsistent comparator	
+src/mcp/support.rs	564	sort_by	internal invariant	comparator or key uses Ord::cmp / sort keys only: a total order, so the sort cannot panic on an inconsistent comparator	
+src/mcp/tools/history.rs	861	sort_by	internal invariant	comparator or key uses Ord::cmp / sort keys only: a total order, so the sort cannot panic on an inconsistent comparator	
+src/mcp/tools/links.rs	404	sort_by	internal invariant	comparator or key uses Ord::cmp / sort keys only: a total order, so the sort cannot panic on an inconsistent comparator	
+src/mcp/tools/links.rs	730	sort_by	internal invariant	comparator or key uses Ord::cmp / sort keys only: a total order, so the sort cannot panic on an inconsistent comparator	
+src/mcp/tools/map.rs	207	sort_by	internal invariant	comparator or key uses Ord::cmp / sort keys only: a total order, so the sort cannot panic on an inconsistent comparator	
+src/mcp/tools/search.rs	729	sort_by	internal invariant	comparator or key uses Ord::cmp / sort keys only: a total order, so the sort cannot panic on an inconsistent comparator	
+src/mcp/tools/search.rs	799	sort_by	internal invariant	comparator or key uses Ord::cmp / sort keys only: a total order, so the sort cannot panic on an inconsistent comparator	
+src/mcp/tools/status.rs	300	sort_by	internal invariant	comparator or key uses Ord::cmp / sort keys only: a total order, so the sort cannot panic on an inconsistent comparator	
+src/mcp/tools/symbol.rs	598	sort_by	internal invariant	comparator or key uses Ord::cmp / sort keys only: a total order, so the sort cannot panic on an inconsistent comparator	
+src/store/db.rs	538	sort_by	internal invariant	comparator or key uses Ord::cmp / sort keys only: a total order, so the sort cannot panic on an inconsistent comparator	
+src/store/indexer.rs	663	sort_by	internal invariant	comparator or key uses Ord::cmp / sort keys only: a total order, so the sort cannot panic on an inconsistent comparator	
+src/store/mod.rs	136	sort_by	internal invariant	comparator or key uses Ord::cmp / sort keys only: a total order, so the sort cannot panic on an inconsistent comparator	
+src/syntax/iface.rs	484	sort_by	internal invariant	comparator or key uses Ord::cmp / sort keys only: a total order, so the sort cannot panic on an inconsistent comparator	
+src/syntax/manifest.rs	86	sort_by	internal invariant	comparator or key uses Ord::cmp / sort keys only: a total order, so the sort cannot panic on an inconsistent comparator	
+src/syntax/query.rs	595	sort_by	internal invariant	comparator or key uses Ord::cmp / sort keys only: a total order, so the sort cannot panic on an inconsistent comparator	
+src/syntax/query.rs	765	sort_by	internal invariant	comparator or key uses Ord::cmp / sort keys only: a total order, so the sort cannot panic on an inconsistent comparator	
+src/syntax/walk.rs	754	sort_by	internal invariant	comparator or key uses Ord::cmp / sort keys only: a total order, so the sort cannot panic on an inconsistent comparator	
+src/syntax/walk.rs	757	sort_by	internal invariant	comparator or key uses Ord::cmp / sort keys only: a total order, so the sort cannot panic on an inconsistent comparator	
+src/syntax/xedge.rs	165	sort_by	internal invariant	comparator or key uses Ord::cmp / sort keys only: a total order, so the sort cannot panic on an inconsistent comparator	
+src/text/rank.rs	149	sort_by	internal invariant	comparator chains f64::total_cmp and Ord::cmp: a total order, so the Rust 1.81+ sort cannot detect an inconsistent order and panic	
+src/text/rank.rs	160	sort_by	internal invariant	comparator or key uses Ord::cmp / sort keys only: a total order, so the sort cannot panic on an inconsistent comparator	
+src/text/rank.rs	244	sort_by	internal invariant	comparator or key uses Ord::cmp / sort keys only: a total order, so the sort cannot panic on an inconsistent comparator	
+src/text/search.rs	346	sort_by	internal invariant	comparator or key uses Ord::cmp / sort keys only: a total order, so the sort cannot panic on an inconsistent comparator	
+src/text/search.rs	450	sort_by	internal invariant	comparator or key uses Ord::cmp / sort keys only: a total order, so the sort cannot panic on an inconsistent comparator	
+src/text/trigram.rs	138	sort_by	internal invariant	comparator or key uses Ord::cmp / sort keys only: a total order, so the sort cannot panic on an inconsistent comparator	
+src/vault/index.rs	131	sort_by	internal invariant	comparator or key uses Ord::cmp / sort keys only: a total order, so the sort cannot panic on an inconsistent comparator	
+src/vault/query.rs	725	sort_by	internal invariant	comparator or key uses Ord::cmp / sort keys only: a total order, so the sort cannot panic on an inconsistent comparator	
+src/vault/query.rs	1196	sort_by	internal invariant	comparator or key uses Ord::cmp / sort keys only: a total order, so the sort cannot panic on an inconsistent comparator	
+src/vault/query.rs	1572	sort_by	internal invariant	comparator or key uses Ord::cmp / sort keys only: a total order, so the sort cannot panic on an inconsistent comparator	
+src/vault/writelog.rs	409	sort_by	internal invariant	comparator or key uses Ord::cmp / sort keys only: a total order, so the sort cannot panic on an inconsistent comparator	
+src/git/mirror.rs	1145	try_from/try_into + unwrap	not applicable	followed by unwrap_or(MAX), not unwrap: never panics	
+src/git/mirror.rs	1148	try_from/try_into + unwrap	not applicable	followed by unwrap_or(MAX), not unwrap: never panics	
+src/git/mirror.rs	1150	try_from/try_into + unwrap	not applicable	followed by unwrap_or(MAX), not unwrap: never panics	
+src/mcp/tools/history.rs	747	try_from/try_into + unwrap	not applicable	followed by unwrap_or(MAX), not unwrap: never panics	
+src/mcp/tools/links.rs	838	try_from/try_into + unwrap	not applicable	followed by unwrap_or(MAX), not unwrap: never panics	
+src/text/oracle.rs	54	try_from/try_into + unwrap	not applicable	followed by unwrap_or(MAX), not unwrap: never panics	
+src/text/search.rs	124	try_from/try_into + unwrap	not applicable	followed by unwrap_or(MAX), not unwrap: never panics	
+src/text/verify.rs	62	try_from/try_into + unwrap	not applicable	followed by unwrap_or(MAX), not unwrap: never panics	
+src/access/identity.rs	218	nth/last + unwrap/expect	internal invariant	Chain is only built by Chain::new (identity.rs:159), which refuses an empty list, so last() is Some	
+src/syntax/xedge.rs	220	nth/last + unwrap/expect	not applicable	nth(1).unwrap_or(""): never panics	
+src/syntax/xedge.rs	259	nth/last + unwrap/expect	not applicable	nth(1).unwrap_or(""): never panics	
+src/history/diff.rs	489	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/mcp/cursor.rs	187	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/mcp/cursor.rs	224	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/mcp/mod.rs	100	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/mcp/schema.rs	415	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/mcp/server.rs	704	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/mcp/tools/history.rs	314	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/mcp/tools/links.rs	360	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/mcp/tools/map/owners.rs	36	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/mcp/tools/search.rs	836	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/store/config.rs	250	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/syntax/iface.rs	51	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/syntax/iface.rs	66	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/syntax/walk.rs	828	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/syntax/walk.rs	929	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/syntax/xedge.rs	130	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/text/rank.rs	287	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/text/search.rs	329	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/text/verify.rs	154	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/text/verify.rs	171	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/util.rs	20	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/util.rs	36	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/util.rs	175	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/util.rs	741	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/util.rs	888	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/vault/anchor.rs	50	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/vault/append.rs	584	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/vault/append.rs	806	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/vault/append.rs	1059	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/vault/append.rs	1070	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/vault/frontmatter.rs	449	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/vault/index.rs	538	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/vault/index.rs	652	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/vault/index.rs	658	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/vault/index.rs	674	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/vault/index.rs	676	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/vault/parse.rs	117	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/vault/query.rs	411	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/vault/query.rs	638	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/vault/query.rs	1170	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/vault/query.rs	2194	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/vault/writelog.rs	283	with_capacity	internal invariant	capacity is the length of a collection or text already in memory (or that plus a constant), never a number read from input: no allocation larger than the data itself	
+src/history/diff.rs	357	vec![x; n]	internal invariant	length is the number of regexes, terms or pattern segments of one query or glob (query at most 4,096 bytes): proportional to input length, not a size field	
+src/history/search.rs	95	vec![x; n]	internal invariant	length is the number of regexes, terms or pattern segments of one query or glob (query at most 4,096 bytes): proportional to input length, not a size field	
+src/text/oracle.rs	43	vec![x; n]	internal invariant	length is the number of regexes, terms or pattern segments of one query or glob (query at most 4,096 bytes): proportional to input length, not a size field	
+src/text/rank.rs	83	vec![x; n]	internal invariant	length is the number of regexes, terms or pattern segments of one query or glob (query at most 4,096 bytes): proportional to input length, not a size field	
+src/text/verify.rs	100	vec![x; n]	internal invariant	length is the number of regexes, terms or pattern segments of one query or glob (query at most 4,096 bytes): proportional to input length, not a size field	
+src/text/verify.rs	124	vec![x; n]	internal invariant	length is the number of regexes, terms or pattern segments of one query or glob (query at most 4,096 bytes): proportional to input length, not a size field	
+src/util.rs	597	vec![x; n]	internal invariant	length is the number of regexes, terms or pattern segments of one query or glob (query at most 4,096 bytes): proportional to input length, not a size field	
+src/util.rs	828	vec![x; n]	internal invariant	length is the number of regexes, terms or pattern segments of one query or glob (query at most 4,096 bytes): proportional to input length, not a size field	
+src/util.rs	837	vec![x; n]	internal invariant	length is the number of regexes, terms or pattern segments of one query or glob (query at most 4,096 bytes): proportional to input length, not a size field	
+src/git/mod.rs	264	parse::<int>	not applicable	environment variable EXOGRAPH_GIT_TIMEOUT_SECONDS (operator), then Duration::from_secs: no arithmetic	
+src/history/notes.rs	140	parse::<int>	internal invariant	line ranges from a git note parsed as u32 with errors skipped; later used only in comparisons and in overlaps() (delta.rs:276) with blob line numbers	
+src/history/notes.rs	142	parse::<int>	internal invariant	line ranges from a git note parsed as u32 with errors skipped; later used only in comparisons and in overlaps() (delta.rs:276) with blob line numbers	
+src/store/db.rs	469	parse::<int>	internal invariant	value the index wrote itself (meta table), errors handled; no arithmetic follows	
+src/text/search.rs	354	parse::<int>	internal invariant	value the index wrote itself (meta table), errors handled; no arithmetic follows	
+src/vault/anchor.rs	72	parse::<int>	internal invariant	anchor line numbers parsed as u32 with errors handled; used with saturating_sub/saturating_add (drift.rs:129-130) and min(len)	
+src/vault/frontmatter.rs	445	parse::<int>	not applicable	f64 parse used as a test only	
+src/mcp/views.rs	25	SystemTime	not applicable	type use or duration_since handled as Result: never panics	
+src/mcp/views.rs	39	SystemTime	not applicable	type use or duration_since handled as Result: never panics	
+src/util.rs	188	SystemTime	not applicable	type use or duration_since handled as Result: never panics	
+src/util.rs	894	SystemTime	not applicable	type use or duration_since handled as Result: never panics	
+src/git/mod.rs	23	Instant	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/git/mod.rs	461	Instant	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/mcp/http.rs	44	Instant	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/mcp/http.rs	208	Instant	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/mcp/http.rs	213	Instant	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/mcp/http.rs	250	Instant	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/mcp/http.rs	263	Instant	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/mcp/http.rs	385	Instant	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/mcp/http.rs	462	Instant	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/mcp/http.rs	558	Instant	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/mcp/server.rs	39	Instant	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/mcp/server.rs	336	Instant	internal invariant	timeout is a fixed internal value or tick_length(), which clamps poll_seconds to 1..VAULT_CHECK_SECONDS (server.rs:467-473)	
+src/mcp/server.rs	346	Instant	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/mcp/server.rs	427	Instant	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/mcp/server.rs	432	Instant	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/mcp/server.rs	562	Instant	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/mcp/server.rs	671	Instant	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/mcp/server.rs	676	Instant	internal invariant	wait <= max(LONGEST_BACKOFF, poll_seconds); poll_seconds comes from the operator's exograph.toml without an upper bound, so a huge value could overflow Instant + Duration: operator configuration only, listed as a hypothesis	
+src/mcp/server.rs	765	Instant	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/mcp/server.rs	770	Instant	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/mcp/server.rs	775	Instant	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/vault/append.rs	163	Instant	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/git/mod.rs	250	Duration	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/git/mod.rs	253	Duration	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/git/mod.rs	257	Duration	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/git/mod.rs	261	Duration	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/git/mod.rs	266	Duration	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/git/mod.rs	398	Duration	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/git/mod.rs	412	Duration	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/git/mod.rs	462	Duration	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/git/mod.rs	489	Duration	internal invariant	Duration arithmetic on constants (min/saturating forms)	
+src/git/mod.rs	493	Duration	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/mcp/commits.rs	21	Duration	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/mcp/commits.rs	208	Duration	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/mcp/http.rs	78	Duration	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/mcp/http.rs	80	Duration	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/mcp/http.rs	302	Duration	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/mcp/http.rs	461	Duration	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/mcp/http.rs	637	Duration	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/mcp/http.rs	646	Duration	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/mcp/http.rs	737	Duration	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/mcp/server.rs	65	Duration	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/mcp/server.rs	335	Duration	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/mcp/server.rs	439	Duration	internal invariant	Duration arithmetic on constants (min/saturating forms)	
+src/mcp/server.rs	468	Duration	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/mcp/server.rs	469	Duration	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/mcp/server.rs	478	Duration	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/mcp/server.rs	666	Duration	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/store/db.rs	201	Duration	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/store/db.rs	232	Duration	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/store/db.rs	266	Duration	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/vault/append.rs	42	Duration	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/vault/append.rs	155	Duration	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/vault/append.rs	168	Duration	not applicable	type use, constructor, comparison or elapsed(): no Duration/Instant arithmetic on this line	
+src/git/mirror.rs	135	integer/float division	internal invariant	divisor is a named constant (MAX_TREE_PATH_BYTES conversion, PARSE_BYTES_PER_TICK = 4, MIN_ITEM_BYTES)	
+src/mcp/cursor.rs	187	integer/float division	internal invariant	divisor is a constant (2, 3 or 4)	
+src/mcp/support.rs	649	integer/float division	internal invariant	divisor is a constant (2, 3 or 4)	
+src/mcp/support.rs	746	integer/float division	internal invariant	divisor is a constant (2, 3 or 4)	
+src/mcp/tools/map.rs	371	integer/float division	internal invariant	divisor is a named constant (MAX_TREE_PATH_BYTES conversion, PARSE_BYTES_PER_TICK = 4, MIN_ITEM_BYTES)	
+src/mcp/tools/search.rs	430	integer/float division	not applicable	floating-point division: never panics (gives inf or NaN; the callers guard best > 0 and files == 0)	
+src/syntax/walk.rs	134	integer/float division	internal invariant	divisor is a named constant (MAX_TREE_PATH_BYTES conversion, PARSE_BYTES_PER_TICK = 4, MIN_ITEM_BYTES)	
+src/text/rank.rs	94	integer/float division	not applicable	floating-point division: never panics (gives inf or NaN; the callers guard best > 0 and files == 0)	
+src/text/rank.rs	99	integer/float division	not applicable	floating-point division: never panics (gives inf or NaN; the callers guard best > 0 and files == 0)	
+src/text/rank.rs	107	integer/float division	not applicable	floating-point division: never panics (gives inf or NaN; the callers guard best > 0 and files == 0)	
+src/text/rank.rs	114	integer/float division	not applicable	floating-point division: never panics (gives inf or NaN; the callers guard best > 0 and files == 0)	
+src/text/rank.rs	120	integer/float division	not applicable	floating-point division: never panics (gives inf or NaN; the callers guard best > 0 and files == 0)	
+src/text/rank.rs	126	integer/float division	not applicable	floating-point division: never panics (gives inf or NaN; the callers guard best > 0 and files == 0)	
+src/text/rank.rs	155	integer/float division	not applicable	floating-point division: never panics (gives inf or NaN; the callers guard best > 0 and files == 0)	
+src/text/trigram.rs	125	integer/float division	internal invariant	integer division by take - 1 only in the else branch of take == 1 with take >= 1 (trigram.rs:117-126)	
+src/util.rs	235	integer/float division	internal invariant	divisor is the constant 86_400	
+src/util.rs	236	integer/float division	internal invariant	divisor is the constant 86_400	
+src/util.rs	394	integer/float division	internal invariant	divisor is the constant 86_400	
+src/util.rs	426	integer/float division	internal invariant	divisor is the constant 86_400	
+src/vault/query.rs	850	integer/float division	not applicable	floating-point division: never panics (gives inf or NaN; the callers guard best > 0 and files == 0)	
+src/vault/query.rs	857	integer/float division	not applicable	floating-point division: never panics (gives inf or NaN; the callers guard best > 0 and files == 0)	
+src/vault/query.rs	862	integer/float division	not applicable	floating-point division: never panics (gives inf or NaN; the callers guard best > 0 and files == 0)	
+src/vault/query.rs	867	integer/float division	not applicable	floating-point division: never panics (gives inf or NaN; the callers guard best > 0 and files == 0)	
+src/vault/query.rs	895	integer/float division	internal invariant	divisor is a constant (2, 3 or 4)	
+src/vault/query.rs	1038	integer/float division	not applicable	floating-point division: never panics (gives inf or NaN; the callers guard best > 0 and files == 0)	
+src/vault/query.rs	1187	integer/float division	not applicable	floating-point division: never panics (gives inf or NaN; the callers guard best > 0 and files == 0)	
+src/mcp/readset.rs	82	recursion: walk (direct recursion over a response Value)	internal invariant	depth of a tool response, fixed by the response types (frontmatter is flat, git-note JSON is not copied into responses); responses are built by the server	
+src/mcp/schema.rs	94	recursion: inline_refs (direct)	internal invariant	refused above depth 32 (schema.rs:95); input is the embedded tools-v2.json	
+src/mcp/schema.rs	153	recursion: served (direct)	internal invariant	embedded tools-v2.json only	
+src/mcp/schema.rs	206	recursion: lint (direct)	internal invariant	embedded tools-v2.json only	
+src/mcp/schema.rs	311	recursion: walk (direct, schema and argument in step)	internal invariant	recurses only where the schema has items/properties, so depth follows the schema (a few levels), not the argument	
+src/mcp/support.rs	161	recursion: write_canonical (direct, over tool arguments for the cursor digest)	internal invariant	arguments were parsed by serde_json, whose recursion limit is 128 (exograph call refuses 300,000-level arguments: deep_json_arguments_and_regex_groups_do_not_crash_the_process)	
+src/text/plan.rs	107	recursion: alternation -> concat -> group -> alternation (regex parser, three functions)	internal invariant	MAX_DEPTH = 32 checked in group (plan.rs:218); query at most 4,096 bytes	
+src/text/trigram.rs	92	recursion: terms / limited / accepts_folded / to_fts5::write (direct, over TrigramQuery)	internal invariant	TrigramQuery depth comes from plan.rs, at most 32 groups, or two levels for literal and words modes	

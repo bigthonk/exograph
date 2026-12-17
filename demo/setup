@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""Sets up the Exograph demo: the Larkspur scenario in demo/.root, its plain-folder twin
+in demo/.twin, and one Claude Code folder per identity.
+
+    demo/setup [--binary <exograph>] [--clones <dir>] [--fresh] [--full]
+
+  --binary   the exograph binary. Otherwise $EXOGRAPH_BINARY, then target/release/exograph
+             in this checkout, then `exograph` on PATH.
+  --clones   a directory holding local clones (cobra/, pflag/, and for --full all eight
+             repositories of eval set 2). Without it, repositories come over https.
+  --fresh    delete demo/.root and demo/.twin (and demo/.root-full with --full) first.
+             Without it, setup refuses to touch a root that exists.
+  --full     also seed eval set 2 (12 people, 6 agents, 529 writes, 8 repositories) into
+             demo/.root-full, with eval/compare/seed2.py --v2. Its root is
+             demo/.root-full/exo-root-v2 and its plain folder demo/.root-full/workspace.
+
+Writes demo/as-amara/.mcp.json (agent:amara-assistant acting for person:amara) and
+demo/as-elif/.mcp.json (agent:elif-assistant acting for person:elif). Open Claude Code in
+either folder to talk to the memory as that identity. These files and the roots hold
+absolute paths of this machine and are not committed (.gitignore).
+
+Python standard library only, 3.9 or later. Needs system git.
+"""
+import argparse, errno, fcntl, json, os, shutil, socket, subprocess, sys, time
+from concurrent.futures import ThreadPoolExecutor
+
+DEMO = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(DEMO)
+ROOT = os.path.join(DEMO, ".root")
+TWIN = os.path.join(DEMO, ".twin")
+FULL = os.path.join(DEMO, ".root-full")
+
+# Claude Code with the memory server only: --tools "" turns off its own file and shell
+# tools, which could otherwise read the vaults under demo/.root directly.
+CLAUDE = 'claude --mcp-config .mcp.json --strict-mcp-config --allowedTools "mcp__exograph__*" --tools ""'
+
+IDENTITIES = {
+    "as-amara": ["--as", "agent:amara-assistant", "--for", "person:amara"],
+    "as-elif": ["--as", "agent:elif-assistant", "--for", "person:elif"],
+}
+
+# Eval set 2's corpus (docs/EVAL.md), for --full.
+SET2_REPOS = {
+    "memchr": "https://github.com/BurntSushi/memchr.git",
+    "aho-corasick": "https://github.com/BurntSushi/aho-corasick.git",
+    "click": "https://github.com/pallets/click.git",
+    "pflag": "https://github.com/spf13/pflag.git",
+    "cobra": "https://github.com/spf13/cobra.git",
+    "ky": "https://github.com/sindresorhus/ky.git",
+    "gson": "https://github.com/google/gson.git",
+    "cJSON": "https://github.com/DaveGamble/cJSON.git",
+}
+
+
+def die(msg, code=1):
+    print("setup: " + msg, file=sys.stderr)
+    sys.exit(code)
+
+
+def find_binary(given):
+    tried = []
+    # A --binary that does not work is an error, not a reason to try the next candidate.
+    given = os.path.abspath(os.path.expanduser(given)) if given else None
+    for cand in [given, os.environ.get("EXOGRAPH_BINARY"), os.path.join(REPO, "target", "release", "exograph"),
+                 shutil.which("exograph")]:
+        if not cand:
+            continue
+        cand = os.path.abspath(os.path.expanduser(cand))
+        tried.append(cand)
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            r = subprocess.run([cand, "--version"], capture_output=True, text=True)
+            if r.returncode == 0:
+                return cand, r.stdout.strip()
+        if cand == given:
+            break
+    die("no exograph binary found (tried: %s). Build one with `cargo build --release`, or pass "
+        "--binary or set EXOGRAPH_BINARY." % (", ".join(tried) or "nothing"))
+
+
+def in_use(root):
+    """Why the root must not be deleted now, or None.
+
+    Every `exograph serve` on a root (demo/viz/run's children, a Claude Code session in
+    demo/as-*) takes or waits for the indexer lease, an exclusive lock on
+    index/lease.lock. Deleting the root under a live server leaves it serving a stale
+    index, and it can recreate index/lease.lock inside the new root and block the seed.
+    """
+    reasons = []
+    port_file = os.path.join(root, "viz", "port")
+    try:
+        with open(port_file) as f:
+            port = int(f.read().strip())
+        with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+            reasons.append("demo/viz/run is serving it on http://127.0.0.1:%d/" % port)
+    except (OSError, ValueError):
+        pass
+    lock = os.path.join(root, "index", "lease.lock")
+    if os.path.isfile(lock):
+        try:
+            with open(lock, "a") as f:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(f, fcntl.LOCK_UN)
+        except OSError as e:
+            if e.errno not in (errno.EWOULDBLOCK, errno.EAGAIN, errno.EACCES):
+                raise
+            reasons.append("an exograph server holds its index/lease.lock (demo/viz/run, or Claude Code "
+                           "open in demo/as-amara or demo/as-elif)")
+    return "; ".join(reasons) or None
+
+
+def remove(path):
+    """Removes one of the demo's own generated directories, and nothing else."""
+    if os.path.dirname(path) != DEMO or os.path.basename(path) not in (".root", ".twin", ".root-full"):
+        die("refusing to remove %s" % path)
+    if os.path.lexists(path):
+        shutil.rmtree(path)
+
+
+def write_mcp(binary):
+    out = []
+    for folder, chain in sorted(IDENTITIES.items()):
+        d = os.path.join(DEMO, folder)
+        os.makedirs(d, exist_ok=True)
+        serve = ["serve", "--root", ROOT] + chain
+        tap = os.path.join(DEMO, "viz", "tap.py")
+        if os.path.isfile(tap):
+            # Through the viz tap (demo/viz/tap.py): bytes pass unchanged, and each tool
+            # call is logged as locations only to demo/.root/viz/events for demo/viz/run.
+            # "python3" from PATH, not this interpreter's path: the tap needs only the
+            # standard library, so any python3 of 3.9 or later will do.
+            cfg = {"mcpServers": {"exograph": {"command": "python3", "args": [
+                tap, "--events", os.path.join(ROOT, "viz", "events"), "--", binary] + serve}}}
+        else:
+            cfg = {"mcpServers": {"exograph": {"command": binary, "args": serve}}}
+        path = os.path.join(d, ".mcp.json")
+        with open(path, "w") as f:
+            json.dump(cfg, f, indent=2)
+            f.write("\n")
+        out.append(path)
+    return out
+
+
+def full(binary, clones):
+    """Eval set 2 into demo/.root-full, through eval/compare/seed2.py --v2."""
+    seed2 = os.path.join(REPO, "eval", "compare", "seed2.py")
+    org = os.path.join(REPO, "eval", "compare", "sets", "set2-org.json")
+    if not (os.path.isfile(seed2) and os.path.isfile(org)):
+        die("--full needs eval/compare/seed2.py and eval/compare/sets/set2-org.json from a full checkout")
+    os.makedirs(FULL)
+    # The committed set 2 is orggen.py's output at the corpus heads of 2026-12-03
+    # (eval/compare/orggen.py, docstring); check.py regenerates and compares it.
+    shutil.copyfile(org, os.path.join(FULL, "org.json"))
+    if clones and all(os.path.isdir(os.path.join(clones, r)) for r in SET2_REPOS):
+        corpus = clones
+        print("full: corpus from %s" % corpus, flush=True)
+    else:
+        corpus = os.path.join(FULL, "corpus")
+        os.makedirs(corpus)
+        t = time.time()
+        print("full: cloning %d repositories over https ..." % len(SET2_REPOS), flush=True)
+
+        def clone(item):
+            name, url = item
+            return name, subprocess.run(["git", "clone", "-q", url, os.path.join(corpus, name)],
+                                        capture_output=True, text=True)
+        with ThreadPoolExecutor(8) as ex:
+            for name, r in ex.map(clone, sorted(SET2_REPOS.items())):
+                if r.returncode:
+                    die("full: git clone %s failed: %s" % (name, r.stderr.strip()))
+        print("full: cloned in %.1f s" % (time.time() - t), flush=True)
+    t = time.time()
+    r = subprocess.run([sys.executable, seed2, FULL, corpus, "--exograph", binary, "--v2"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    if r.returncode:
+        die("full: seed2.py failed: %s" % r.stderr.strip()[-2000:])
+    print("full: set 2 seeded in %.1f s: root %s" % (time.time() - t, os.path.join(FULL, "exo-root-v2")), flush=True)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--binary", "--exograph", dest="binary")
+    ap.add_argument("--clones")
+    ap.add_argument("--fresh", action="store_true")
+    ap.add_argument("--full", action="store_true")
+    a = ap.parse_args()
+    if shutil.which("git") is None:
+        die("git is not on PATH")
+    t0 = time.time()
+    binary, version = find_binary(a.binary)
+    clones = os.path.abspath(os.path.expanduser(a.clones)) if a.clones else None
+    if clones and not os.path.isdir(clones):
+        die("--clones: %s is not a directory" % clones)
+    print("setup: %s (%s)" % (binary, version), flush=True)
+
+    ours = [ROOT, TWIN] + ([FULL] if a.full else [])
+    if a.fresh:
+        for r in [ROOT] + ([os.path.join(FULL, "exo-root-v2")] if a.full else []):
+            why = in_use(r)
+            if why:
+                die("%s is in use: %s. Stop it first (Ctrl-C in its terminal, /exit in Claude Code), then "
+                    "run demo/setup --fresh again. Nothing was deleted." % (os.path.relpath(r, REPO), why), 2)
+        for p in ours:
+            remove(p)
+    else:
+        there = [p for p in ours if os.path.lexists(p)]
+        if there:
+            die("%s already exist(s). Run `demo/setup --fresh` to delete and seed again." %
+                ", ".join(os.path.relpath(p, REPO) for p in there), 2)
+
+    cmd = [sys.executable, os.path.join(DEMO, "seed.py"), "--binary", binary, "--root", ROOT, "--twin", TWIN]
+    if clones:
+        cmd += ["--clones", clones]
+    if subprocess.run(cmd).returncode:
+        die("seeding failed; the partial root is in %s. Fix the cause and run `demo/setup --fresh`." %
+            os.path.relpath(ROOT, REPO))
+    for path in write_mcp(binary):
+        print("setup: wrote %s" % os.path.relpath(path, REPO))
+    if a.full:
+        full(binary, clones)
+    print("setup: done in %.1f s" % (time.time() - t0))
+    line = json.load(open(os.path.join(ROOT, "seeded.json")))["lines"]["heron-launch-3"]["line_id"]
+    b = os.path.relpath(binary) if binary.startswith(REPO) else binary
+    r = os.path.relpath(ROOT)
+    print("""
+Try it. Who moved Heron's launch, and what had it read?
+  %(b)s call --root %(r)s --as person:dario read '{"vault":"org","note":"projects/heron.md","verbosity":"detailed"}'
+  %(b)s call --root %(r)s --as person:dario links '{"vault":"org","note":"projects/heron.md","line_id":"%(l)s","kind":["evidence"],"direction":"out"}'
+  %(b)s call --root %(r)s --as person:elif  links '{"vault":"org","note":"projects/heron.md","line_id":"%(l)s","kind":["evidence"],"direction":"out"}'
+The same week in a plain folder:
+  git -C %(t)s log --format='%%an %%ad %%s' --date=short
+Claude Code as Amara's assistant, or as Elif's (--tools "" keeps it to the memory server):
+  cd %(a)s && %(c)s
+  cd %(e)s && %(c)s
+The live picture, in another terminal (stop it before the next demo/setup --fresh):
+  demo/viz/run --open""" % {"c": CLAUDE, "b": b, "r": r, "l": line, "t": os.path.relpath(os.path.join(TWIN, "notes")),
+                           "a": os.path.relpath(os.path.join(DEMO, "as-amara")),
+                           "e": os.path.relpath(os.path.join(DEMO, "as-elif"))})
+
+
+if __name__ == "__main__":
+    main()

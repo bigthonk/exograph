@@ -1,0 +1,115 @@
+1.1	async fns, non-test	10
+1.1	async blocks, non-test	4
+1.1	closures handed to spawn_blocking or thread::spawn, non-test	7
+1.1	blocking-call grep hits, src, all lines	436
+1.1	blocking-call grep hits, src, non-test lines	152
+1.1	blocking-call grep hits written in an async fn or block, non-test (callees not followed)	1
+1.1	spawn_blocking, thread or rayon sites, src, non-test lines	6
+1.1	runtime builder lines, src, non-test lines	4
+1.1	tokio dependency lines in Cargo.toml	1
+1.1	clippy.toml or .clippy.toml at the root (1 = yes)	0
+1.1	disallowed-methods or disallowed-types settings	0
+1.1	cargo tree -i console-subscriber exit status (non-zero means absent)	101
+clippy	non-test run exit status	0
+clippy	non-test run finished with success (1 = yes)	1
+clippy	all-targets run exit status	0
+clippy	all-targets run finished with success (1 = yes)	1
+clippy	clippy hits of any lint, non-test	2
+clippy	clippy hits of any lint, all targets	2
+1.2	clippy::await_holding_lock hits, non-test	0
+1.2	clippy::await_holding_refcell_ref hits, non-test	0
+1.2	clippy::await_holding_invalid_type hits, non-test	0
+1.2	clippy::await_holding_lock hits, all-targets	0
+1.2	clippy::await_holding_refcell_ref hits, all-targets	0
+1.2	clippy::await_holding_invalid_type hits, all-targets	0
+1.2	functions that return a lock guard, src	5
+1.2	grep hits (spec pattern plus guard helpers and Condvar waits), src, all lines	76
+1.2	grep hits (spec pattern plus guard helpers and Condvar waits), src, non-test lines	54
+1.2	of which written in an async fn or block, non-test	5
+1.2	lines naming a lock, cell or atomic type, src, non-test lines	62
+1.2	lines naming poison handling, src, non-test lines	9
+1.2	cargo tree -i parking_lot exit status (non-zero means absent)	101
+1.2	cargo tree -i dashmap exit status (non-zero means absent)	0
+1.3	grep hits (spec pattern), src, all lines	18
+1.3	grep hits (spec pattern), src, non-test lines	9
+1.3	lines naming a cancel point, timer or cancel-unsafe call, src, non-test lines	46
+1.3	of which written in an async fn or block, non-test	19
+1.3	.await points, src, non-test lines	18
+1.4	grep hits (spec pattern), src, all lines	12
+1.4	grep hits (spec pattern), src, non-test lines	5
+1.4	lines naming a task, join, panic hook, signal, stdin or exit, src, non-test lines	163
+1.4	panic hook lines (set_hook or take_hook), src, non-test lines	0
+1.4	panic = lines in Cargo.toml	0
+1.4	tokio signal feature enabled (1 = yes)	0
+1.5	grep hits (spec pattern), src, all lines	3
+1.5	grep hits (spec pattern), src, non-test lines	2
+1.5	lines naming a channel, queue, fan-out or its bound, src, non-test lines	15
+1.5	channel constructors, src, non-test lines	2
+1.6	cargo tree -i notify exit status (non-zero means absent)	101
+1.6	lines naming a watcher, rescan or tick, src, non-test lines	10
+1.7	items deriving Deserialize, src, non-test	73
+1.7	of which with deny_unknown_fields, non-test	14
+1.7	deny_unknown_fields lines, src, all lines	14
+1.7	#[serde(...)] attribute lines, src, all lines	192
+1.7	#[serde(...)] attribute lines, src, non-test lines	192
+1.7	deserialization call sites, src, non-test lines	29
+1.7	lines naming a limit, schema bound or regex constructor, src, non-test lines	421
+1.7	constants named MAX, LIMIT, CAP, BUDGET or DEPTH, src, non-test lines	71
+1.7	bounds in docs/contract/tools-v2.json (additionalProperties, max/min, pattern)	81
+1.7	tools-v2.json "additionalProperties" occurrences	12
+1.7	tools-v2.json "maxLength" occurrences	2
+1.7	tools-v2.json "maxItems" occurrences	3
+1.7	tools-v2.json "maximum" occurrences	5
+1.7	tools-v2.json "pattern" occurrences	13
+1.8	cargo mutants --list exit status, whole crate	0
+1.8	mutants, whole crate	8523
+1.8	cargo mutants --list exit status, P1 modules	0
+1.8	mutants, P1 modules	2589
+1.8	P1 module files	16
+1.8	P1 module files with no mutant	2
+1.8	#[mutants::skip] lines, src	0
+1.8	.cargo/mutants.toml exists (1 = yes)	0
+1.8	cargo nextest list exit status	0
+1.8	tests, including ignored (nextest list)	1319
+1.8	ignored tests (nextest list --run-ignored only)	103
+1.9-1.10	Cargo.lock packages named proptest	0
+1.9-1.10	Cargo.lock packages named proptest-state-machine	0
+1.9-1.10	Cargo.lock packages named quickcheck	0
+1.9-1.10	Cargo.lock packages named arbitrary	0
+1.9-1.10	Cargo.lock packages named libfuzzer-sys	0
+1.9	proptest-regressions directories tracked	0
+1.10	fuzz/ directory exists (1 = yes)	0
+1.10	cargo +nightly fuzz list exit status (non-zero without fuzz/)	1
+1.11	clippy::iter_over_hash_type hits, non-test	2
+1.11	clippy::iter_over_hash_type hits, all-targets	2
+1.11	grep hits (spec pattern), src, all lines	32
+1.11	grep hits (spec pattern), src, non-test lines	19
+1.11	lines naming a hash container, clock, random source or unstable sort, src, non-test lines	181
+1.11	HashMap or HashSet lines, src, non-test lines	109
+1.11	tracked files named like a golden (golden, snapshot, .snap, expected, recorded)	0
+1.11	tracked fixture files (fixtures/, src/syntax/fixtures/, non-Rust files under tests/)	34
+1.11	include_str!/include_bytes! lines, src and tests	46
+1.11	lines in docs/ (outside docs/audits/) naming the recorded answers	1
+1.12	[workspace.lints] tables in Cargo.toml	0
+1.12	[lints.*] tables in Cargo.toml	1
+1.12	lints.workspace = true lines	0
+1.12	crate manifests tracked (Cargo.toml files)	1
+1.12	#[allow( lines, src and tests	11
+1.12	#[expect( lines, src and tests	0
+1.12	#![allow( lines (crate or module level), src and tests	1
+1.12	#![expect( lines (crate or module level), src and tests	0
+1.12	allow/expect lines with a reason =	0
+1.12	allow_attributes or allow_attributes_without_reason settings	0
+1.12	CI workflow files	3
+1.12	CI clippy invocations	1
+1.12	CI clippy invocations with -D warnings	1
+1.12	CI lines with CARGO_BUILD_WARNINGS	0
+1.12	CI cargo invocations	6
+1.12	CI cargo invocations without --locked	0
+1.12	distinct RUST_RELEASE pins in CI	1
+1.12	rust-toolchain or rust-toolchain.toml tracked (1 = yes)	0
+1.12	clippy.toml or .clippy.toml tracked (1 = yes)	0
+1.13	grep hits (spec pattern: disable_allowed_hosts), src, all lines	1
+1.13	lines naming bind address, host or origin check, token transport, src, non-test lines	32
+1.13	cargo tree -e features -i rmcp exit status	0
+run	git status lines that differ before and after the run (other writers in the worktree show here too)	0

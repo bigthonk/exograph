@@ -1,0 +1,38 @@
+file	line	pattern_or_lint	class	reason	finding_id
+src/access/credential.rs	892	fs::write\(|File::create\(|\.persist\(	not applicable	test code: inside the #[cfg(test)] module that starts at line 553 of the file	
+src/git/testkit.rs	101	fs::write\(|File::create\(|\.persist\(	not applicable	test support: a testkit.rs file is compiled into the library (src_grep.py tags it test by its name), but only tests call it; no tool handler or the binary calls it	
+src/main.rs	589	fs::write\(|File::create\(|\.persist\(	not applicable	test code: inside the #[cfg(test)] module that starts at line 504 of the file	
+src/mcp/commits.rs	236	fs::write\(|File::create\(|\.persist\(	not applicable	test code: inside the #[cfg(test)] module that starts at line 219 of the file	
+src/mcp/commits.rs	237	fs::write\(|File::create\(|\.persist\(	not applicable	test code: inside the #[cfg(test)] module that starts at line 219 of the file	
+src/mcp/commits.rs	257	fs::write\(|File::create\(|\.persist\(	not applicable	test code: inside the #[cfg(test)] module that starts at line 219 of the file	
+src/mcp/commits.rs	258	fs::write\(|File::create\(|\.persist\(	not applicable	test code: inside the #[cfg(test)] module that starts at line 219 of the file	
+src/mcp/commits.rs	289	fs::write\(|File::create\(|\.persist\(	not applicable	test code: inside the #[cfg(test)] module that starts at line 219 of the file	
+src/mcp/commits.rs	297	fs::write\(|File::create\(|\.persist\(	not applicable	test code: inside the #[cfg(test)] module that starts at line 219 of the file	
+src/mcp/commits.rs	310	fs::write\(|File::create\(|\.persist\(	not applicable	test code: inside the #[cfg(test)] module that starts at line 219 of the file	
+src/mcp/commits.rs	322	fs::write\(|File::create\(|\.persist\(	not applicable	test code: inside the #[cfg(test)] module that starts at line 219 of the file	
+src/mcp/mod.rs	464	fs::write\(|File::create\(|\.persist\(	not applicable	test code: inside the #[cfg(test)] module that starts at line 451 of the file	
+src/mcp/tools/note_append/tests.rs	215	fs::write\(|File::create\(|\.persist\(	not applicable	test code: a tests.rs file, compiled only under cfg(test)	
+src/mcp/tools/note_append/tests.rs	221	fs::write\(|File::create\(|\.persist\(	not applicable	test code: a tests.rs file, compiled only under cfg(test)	
+src/mcp/tools/note_append/tests.rs	238	fs::write\(|File::create\(|\.persist\(	not applicable	test code: a tests.rs file, compiled only under cfg(test)	
+src/mcp/tools/read.rs	1097	fs::write\(|File::create\(|\.persist\(	not applicable	test code: inside the #[cfg(test)] module that starts at line 844 of the file	
+src/store/db.rs	639	fs::write\(|File::create\(|\.persist\(	not applicable	test code: inside the #[cfg(test)] module that starts at line 615 of the file	
+src/store/db.rs	892	fs::write\(|File::create\(|\.persist\(	not applicable	test code: inside the #[cfg(test)] module that starts at line 615 of the file	
+src/store/db.rs	905	fs::write\(|File::create\(|\.persist\(	not applicable	test code: inside the #[cfg(test)] module that starts at line 615 of the file	
+src/store/indexer.rs	1474	fs::write\(|File::create\(|\.persist\(	not applicable	test code: inside the #[cfg(test)] module that starts at line 997 of the file	
+src/store/indexer.rs	1617	fs::write\(|File::create\(|\.persist\(	not applicable	test code: inside the #[cfg(test)] module that starts at line 997 of the file	
+src/store/mod.rs	401	fs::write\(|File::create\(|\.persist\(	not applicable	test code: inside the #[cfg(test)] module that starts at line 380 of the file	
+src/store/testkit.rs	130	fs::write\(|File::create\(|\.persist\(	not applicable	test support: a testkit.rs file is compiled into the library (src_grep.py tags it test by its name), but only tests call it; no tool handler or the binary calls it	
+src/store/testkit.rs	178	fs::write\(|File::create\(|\.persist\(	not applicable	test support: a testkit.rs file is compiled into the library (src_grep.py tags it test by its name), but only tests call it; no tool handler or the binary calls it	
+src/vault/append.rs	1315	fs::write\(|File::create\(|\.persist\(	not applicable	test code: inside the #[cfg(test)] module that starts at line 1264 of the file	
+src/vault/authors.rs	1091	fs::write\(|File::create\(|\.persist\(	not applicable	test code: inside the #[cfg(test)] module that starts at line 670 of the file	
+src/vault/authors.rs	1101	fs::write\(|File::create\(|\.persist\(	not applicable	test code: inside the #[cfg(test)] module that starts at line 670 of the file	
+src/vault/authors.rs	1102	fs::write\(|File::create\(|\.persist\(	not applicable	test code: inside the #[cfg(test)] module that starts at line 670 of the file	
+src/vault/authors.rs	1103	fs::write\(|File::create\(|\.persist\(	not applicable	test code: inside the #[cfg(test)] module that starts at line 670 of the file	
+src/vault/index.rs	1143	fs::write\(|File::create\(|\.persist\(	not applicable	test code: inside the #[cfg(test)] module that starts at line 879 of the file	
+src/vault/index.rs	1179	fs::write\(|File::create\(|\.persist\(	not applicable	test code: inside the #[cfg(test)] module that starts at line 879 of the file	
+src/vault/writelog.rs	730	fs::write\(|File::create\(|\.persist\(	not applicable	test code: inside the #[cfg(test)] module that starts at line 484 of the file	
+src/vault/writelog.rs	781	fs::write\(|File::create\(|\.persist\(	not applicable	test code: inside the #[cfg(test)] module that starts at line 484 of the file	
+src/vault/writelog.rs	794	fs::write\(|File::create\(|\.persist\(	not applicable	test code: inside the #[cfg(test)] module that starts at line 484 of the file	
+src/vault/writelog.rs	799	fs::write\(|File::create\(|\.persist\(	not applicable	test code: inside the #[cfg(test)] module that starts at line 484 of the file	
+src/vault/writelog.rs	800	fs::write\(|File::create\(|\.persist\(	not applicable	test code: inside the #[cfg(test)] module that starts at line 484 of the file	
+src/vault/writelog.rs	801	fs::write\(|File::create\(|\.persist\(	not applicable	test code: inside the #[cfg(test)] module that starts at line 484 of the file	

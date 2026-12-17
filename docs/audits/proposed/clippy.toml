@@ -1,0 +1,30 @@
+# PROPOSAL, not applied. To adopt: place this file at the repository root as clippy.toml.
+
+# Tests may unwrap, expect, index and print: a panic there is a failed test.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-panic-in-tests = true
+allow-print-in-tests = true
+allow-dbg-in-tests = true
+
+# One place each for the calls the audit's boundaries depend on. A call anywhere else
+# fails clippy; the one module that may make the call carries
+# #[expect(clippy::disallowed_methods, reason = "...")].
+#
+# The list below is the shape. Which module is the allowed one for each group, and
+# which further functions belong on the list, is decided with the fixes for checks 0.2,
+# 0.3 and 0.5 (docs/audits/2026-12-p0-findings.md).
+disallowed-methods = [
+    # 0.3: git and any other program is started from one wrapper.
+    { path = "std::process::Command::new", reason = "start programs only through the git wrapper (audit 0.3)" },
+
+    # 0.5: a vault file is replaced only by the one durable-write function.
+    { path = "std::fs::write", reason = "use the durable write function: temp file, sync, rename, sync the directory (audit 0.5)" },
+    { path = "std::fs::File::create", reason = "use the durable write function (audit 0.5)" },
+    { path = "std::fs::rename", reason = "use the durable write function (audit 0.5)" },
+
+    # 0.2: a path under a vault is resolved only by the one containment function.
+    { path = "std::fs::canonicalize", reason = "canonicalize-then-compare is racy; resolve through the vault path function (audit 0.2)" },
+    { path = "std::path::Path::canonicalize", reason = "canonicalize-then-compare is racy; resolve through the vault path function (audit 0.2)" },
+]

@@ -1,0 +1,129 @@
+Audit P1, check 1.8 (tests that assert nothing), shard 08a "paths and vault reads"
+Commit b0ae803. cargo-mutants 27.1.0, cargo-nextest 0.9.152, rustc 1.100.1, macOS arm64.
+
+WHAT WAS AND WAS NOT TESTED (no silent caps)
+--------------------------------------------
+Mutants that cargo-mutants generates for the four files: 1222.
+
+  file                    mutants  tested  not tested
+  src/util.rs                 495     423          72
+  src/vault/authors.rs        149       0         149
+  src/vault/parse.rs          157       0         157
+  src/vault/query.rs          421       0         421
+  total                      1222     423         799
+
+src/util.rs, tested: every function from the top of the file to checksum_to_string
+(the first 383 mutants in source order, run phase1), plus unsafe_in_a_line,
+unsafe_in_a_path, path_skeleton (9, phase1c), and line_body, line_id, segments,
+path_glob_match, path_glob_prefix, repo_glob_match (31, phase1d).
+
+src/util.rs, NOT tested (72): segment_match 28, skeleton_char 25, parse_checksum 4,
+author_id 2, author_id_v2 2, author_id_v2_salted 2, random_hex 2,
+random_session_id 2, checksum_to_string 1 (of 2), new_private_file 1,
+append_private_file 1, create_private_dir_all 1, create_private_dir 1.
+src/vault/authors.rs, parse.rs and query.rs: NOT tested at all.
+
+Why: the machine was shared with other auditors' builds (load average 40 to 155 on 16
+cores, and the disk was briefly full). A mutant's build took 10 s unloaded and up to
+400 s loaded. The three-hour time box ran out with util.rs part done.
+
+HOW THE RUNS WERE MADE
+----------------------
+All runs ran from <scratch>/src-08a, a copy of the tree at b0ae803 committed into a
+fresh git repository: tests/audit_p0_10.rs runs `git ls-files` and fails in a copy
+without .git (that is why --copy-vcs=true). TMPDIR=<scratch>/tmp-08a,
+CARGO_INCREMENTAL=0, CARGO_BUILD_JOBS=4. nextest worked as the test tool.
+
+Two stages:
+  stage 1 ("-C --lib"): unit tests only (about 630 tests, 20 s). A mutant they catch
+           is caught. A mutant they miss may still be caught by an integration test.
+  stage 2: the whole suite (about 1200 tests, 4 to 12 minutes under load), for one
+           representative mutant of each missed behaviour.
+
+Wall-clock budget tests were excluded with a nextest filter (files
+nextest-filter-lib.txt, nextest-filter-full.txt, nextest-filter-full2.txt here): they
+fail on a loaded machine whatever the mutant (finding P1-08a-3). util.rs's own budget
+test (a_glob_of_many_double_stars_is_matched_in_no_time_and_as_before) was kept: it
+also compares the matcher with a reference and matters for path_glob_match.
+
+phase1 (interrupted after 383 of 1222; stage 1):
+  cargo mutants --test-tool=nextest -f src/util.rs -f src/vault/query.rs -f src/vault/authors.rs -f src/vault/parse.rs --jobs 2 --timeout 300 --build-timeout 900 --copy-vcs=true -C --lib -o <scratch>/mutants-08a/phase1
+  result: 340 caught, 25 missed, 0 timeout, 18 unviable.
+  No test filter in this run. 11 of its "caught" were caught only by a wall-clock
+  test that failed under load (listed in ../08a-hits.tsv); 1 "unviable"
+  (util.rs:454:9, upper_unix -> -1) failed to build with "No space left on device".
+  Those 12 verdicts are untrusted and were not rerun.
+
+phase1c (stage 1):
+  cargo mutants --test-tool=nextest -f src/util.rs -F 'src/util\.rs:.*(unsafe_in_a_line|unsafe_in_a_path|path_skeleton)' --baseline skip --jobs 2 --timeout 600 --build-timeout 1800 --copy-vcs=true -C --lib -o <scratch>/mutants-08a/phase1c -- -E "$(cat nextest-filter-lib.txt)"
+  result: 9 caught, 0 missed.
+
+phase1d (stage 1):
+  cargo mutants --test-tool=nextest -f src/util.rs -F 'src/util\.rs:.*(path_glob_match|path_glob_prefix|repo_glob_match| segments| in segments|line_body|line_id)' --baseline skip --jobs 2 --timeout 600 --build-timeout 1800 --copy-vcs=true -C --lib -o <scratch>/mutants-08a/phase1d -- -E "$(cat nextest-filter-lib.txt)"
+  result: 31 caught, 0 missed.
+
+phase2b (stage 2, whole suite, 10 representatives; names in phase2b/mutant-names.txt):
+  cargo mutants --test-tool=nextest -f src/util.rs -F '^src/util\.rs:188:5:\ replace\ now_unix\ \->\ i64\ with\ 1$' [... one -F per name, regex-escaped ...] --baseline skip --jobs 2 --timeout 900 --build-timeout 1800 --copy-vcs=true -o <scratch>/mutants-08a/phase2b -- -E "$(cat nextest-filter-full.txt)"
+  result: 1 missed (210:33), 9 recorded caught, of which only 2 for a real reason
+  (188:5 by tests/mcp_http.rs, 261:33 by tests/audit_p0_07ua.rs). The other 7 were
+  caught only by tests that failed for reasons unrelated to the mutant: the
+  audit_p0_06a race (5 times, twice as an abort by signal 10, SIGBUS) and audit_p0_04b
+  run across local midnight (see test-failures-not-caused-by-the-mutant.txt).
+
+phase2c (stage 2, the three most important flaky catches rerun, audit_p0_06a's race
+test also excluded):
+  cargo mutants --test-tool=nextest -f src/util.rs -F '^src/util\.rs:220:28: replace % with / in is_leap$' -F '^src/util\.rs:220:48: replace % with / in is_leap$' -F '^src/util\.rs:255:22: replace \|\| with && in parse_rfc3339$' --baseline skip --jobs 2 --timeout 900 --build-timeout 1800 --copy-vcs=true -o <scratch>/mutants-08a/phase2c -- -E "$(cat nextest-filter-full2.txt)"
+  result: 220:48 MISSED (1199 tests, all passed), 255:22 MISSED (1199 tests, all
+  passed), 220:28 recorded caught only by audit_p0_03b failing with NotFound (unrelated).
+
+Earlier attempts, not used as evidence: a trial in the worktree (baseline failed:
+audit_p0_10 needs .git), phase1b on query.rs (baseline failed: disk full), phase2a
+(baseline failed twice on wall-clock tests; replaced by phase2b).
+
+THE 25 MUTANTS THE UNIT TESTS MISSED, CLASSIFIED (full table: ../08a-hits.tsv)
+------------------------------------------------------------------------------
+  equivalent  1  util.rs:38:41 hex_decode | -> ^ (the two halves never overlap)
+  unimportant 2  util.rs:113:9 Debug of Oid; util.rs:190:19 clock before 1970
+  caught by the whole suite 1  util.rs:188:5 now_unix -> 1
+  test gap   21  in three behaviours:
+     G1 calendar outside 2000-2099 (7): 210:48 x1, 210:33 x2, 220:28 x2, 220:48 x2
+        whole suite: 210:33 MISSED, 220:48 MISSED -> finding P1-08a-1
+     G2 RFC 3339 time of a When argument (13): 255:22, 261:33, 261:43 x2, 277:19 x2,
+        277:24, 277:30 x2, 280:35, 280:40, 290:21, 290:46
+        whole suite: 255:22 MISSED -> finding P1-08a-2 (separator check);
+        261:33 caught (so 261:33 is not a gap); 277:24, 280:35, 290:21 inconclusive
+        -> hypothesis H-1
+     G3 sign of the zone offset in today_local (1): 426:38
+        whole suite inconclusive (caught only by a SIGBUS of an unrelated test)
+        -> hypothesis H-2
+
+NEW TESTS AND THE MUTANTS THEY CATCH (run "pair")
+-------------------------------------------------
+tests/audit_p1_08a.rs holds three ordinary tests. They pass on b0ae803:
+  cargo test --locked --test audit_p1_08a     (3 passed, 0 ignored)
+They were run against the 22 non-equivalent unit-test misses, in a copy of the tree
+that also holds the new file, building and running only that test target:
+  cargo mutants --test-tool=nextest -f src/util.rs [the 22 -F names of pair/mutant-names.txt] --jobs 2 --timeout 300 --build-timeout 1800 --copy-vcs=true -C --test -C audit_p1_08a -o <scratch>/mutants-08a/pair
+  result: 21 caught, 1 missed (util.rs:188:5 now_unix -> 1, which no new test
+  targets; the whole suite catches it).
+  calendar_dates_from_1600_to_2500_are_each_the_day_after_the_one_before
+      catches 210:48, 210:33 x2, 220:28 x2, 220:48 x2 (G1, 7 of 7)
+  rfc3339_times_honour_offset_minutes_and_refuse_malformed_fields
+      catches 255:22, 261:33, 261:43 x2, 277:19 x2, 277:24, 277:30 x2, 280:35,
+      280:40, 290:21, 290:46 (G2, 13 of 13)
+  note_append_stamps_the_local_date_of_a_server_far_east_of_utc
+      catches 426:38 (G3, 1 of 1), through `exograph call note_append` with
+      TZ=<+14>-14
+
+PASS COLUMN OF ROW 1.8, FOR THIS SHARD
+--------------------------------------
+"Every missed mutant in those modules has a new test, an equivalence justification, or
+a reasoned #[mutants::skip]; a mutant in output formatting is caught."
+  - Within the 423 tested mutants: yes. 3 misses are justified (equivalent or
+    unimportant), 1 is caught by the whole suite, and the 21 test gaps each have a new
+    test here that catches them (as evidence; the owner decides whether to adopt them).
+    No #[mutants::skip] was added (that would edit src/).
+  - Output formatting: format_rfc3339 (commit times as printed) had surviving mutants
+    (210:x, through civil_from_days); the new calendar test catches them.
+  - 799 mutants were not tested, including all of authors.rs, parse.rs and query.rs.
+    The check is NOT determined for those.

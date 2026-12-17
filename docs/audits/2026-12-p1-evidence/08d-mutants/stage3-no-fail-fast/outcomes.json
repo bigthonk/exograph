@@ -1,0 +1,1013 @@
+{
+  "outcomes": [
+    {
+      "scenario": "Baseline",
+      "summary": "Success",
+      "log_path": "log/baseline.log",
+      "diff_path": null,
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 94.794890292,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--bins",
+            "--test=mcp_http",
+            "--test=audit_p0_11a",
+            "--test=audit_p0_11b",
+            "--test=audit_p0_07ua",
+            "--test=audit_p0_07ub",
+            "--test=audit_p0_04a",
+            "--test=audit_p0_04b",
+            "--test=audit_p0_12b",
+            "--test=audit_p1_08d"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 75.625280833,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--bins",
+            "--test=mcp_http",
+            "--test=audit_p0_11a",
+            "--test=audit_p0_11b",
+            "--test=audit_p0_07ua",
+            "--test=audit_p0_07ub",
+            "--test=audit_p0_04a",
+            "--test=audit_p0_04b",
+            "--test=audit_p0_12b",
+            "--test=audit_p1_08d",
+            "--no-fail-fast",
+            "-E",
+            "not (test(blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place) | test(a_pathological_line_diff_is_one_replaced_stretch) | test(a_huge_trailer_block_is_capped_and_linear))"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/access/credential.rs:141:13: replace || with && in Credential::from_stored",
+          "package": "exograph",
+          "file": "src/access/credential.rs",
+          "function": {
+            "function_name": "Credential::from_stored",
+            "return_type": "-> Option<Credential>",
+            "span": {
+              "start": {
+                "line": 136,
+                "column": 5
+              },
+              "end": {
+                "line": 160,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 141,
+              "column": 13
+            },
+            "end": {
+              "line": 141,
+              "column": 15
+            }
+          },
+          "replacement": "&&",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__access__credential.rs_line_141_col_13.log",
+      "diff_path": "diff/src__access__credential.rs_line_141_col_13.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 67.683611041,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--bins",
+            "--test=mcp_http",
+            "--test=audit_p0_11a",
+            "--test=audit_p0_11b",
+            "--test=audit_p0_07ua",
+            "--test=audit_p0_07ub",
+            "--test=audit_p0_04a",
+            "--test=audit_p0_04b",
+            "--test=audit_p0_12b",
+            "--test=audit_p1_08d"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 87.644319833,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--bins",
+            "--test=mcp_http",
+            "--test=audit_p0_11a",
+            "--test=audit_p0_11b",
+            "--test=audit_p0_07ua",
+            "--test=audit_p0_07ub",
+            "--test=audit_p0_04a",
+            "--test=audit_p0_04b",
+            "--test=audit_p0_12b",
+            "--test=audit_p1_08d",
+            "--no-fail-fast",
+            "-E",
+            "not (test(blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place) | test(a_pathological_line_diff_is_one_replaced_stretch) | test(a_huge_trailer_block_is_capped_and_linear))"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/access/credential.rs:140:13: replace || with && in Credential::from_stored",
+          "package": "exograph",
+          "file": "src/access/credential.rs",
+          "function": {
+            "function_name": "Credential::from_stored",
+            "return_type": "-> Option<Credential>",
+            "span": {
+              "start": {
+                "line": 136,
+                "column": 5
+              },
+              "end": {
+                "line": 160,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 140,
+              "column": 13
+            },
+            "end": {
+              "line": 140,
+              "column": 15
+            }
+          },
+          "replacement": "&&",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__access__credential.rs_line_140_col_13.log",
+      "diff_path": "diff/src__access__credential.rs_line_140_col_13.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 172.314840209,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--bins",
+            "--test=mcp_http",
+            "--test=audit_p0_11a",
+            "--test=audit_p0_11b",
+            "--test=audit_p0_07ua",
+            "--test=audit_p0_07ub",
+            "--test=audit_p0_04a",
+            "--test=audit_p0_04b",
+            "--test=audit_p0_12b",
+            "--test=audit_p1_08d"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 92.476488041,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--bins",
+            "--test=mcp_http",
+            "--test=audit_p0_11a",
+            "--test=audit_p0_11b",
+            "--test=audit_p0_07ua",
+            "--test=audit_p0_07ub",
+            "--test=audit_p0_04a",
+            "--test=audit_p0_04b",
+            "--test=audit_p0_12b",
+            "--test=audit_p1_08d",
+            "--no-fail-fast",
+            "-E",
+            "not (test(blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place) | test(a_pathological_line_diff_is_one_replaced_stretch) | test(a_huge_trailer_block_is_capped_and_linear))"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/access/credential.rs:169:5: replace is_id -> bool with true",
+          "package": "exograph",
+          "file": "src/access/credential.rs",
+          "function": {
+            "function_name": "is_id",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 168,
+                "column": 1
+              },
+              "end": {
+                "line": 170,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 169,
+              "column": 5
+            },
+            "end": {
+              "line": 169,
+              "column": 83
+            }
+          },
+          "replacement": "true",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__access__credential.rs_line_169_col_5.log",
+      "diff_path": "diff/src__access__credential.rs_line_169_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 103.314830875,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--bins",
+            "--test=mcp_http",
+            "--test=audit_p0_11a",
+            "--test=audit_p0_11b",
+            "--test=audit_p0_07ua",
+            "--test=audit_p0_07ub",
+            "--test=audit_p0_04a",
+            "--test=audit_p0_04b",
+            "--test=audit_p0_12b",
+            "--test=audit_p1_08d"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 111.387890042,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--bins",
+            "--test=mcp_http",
+            "--test=audit_p0_11a",
+            "--test=audit_p0_11b",
+            "--test=audit_p0_07ua",
+            "--test=audit_p0_07ub",
+            "--test=audit_p0_04a",
+            "--test=audit_p0_04b",
+            "--test=audit_p0_12b",
+            "--test=audit_p1_08d",
+            "--no-fail-fast",
+            "-E",
+            "not (test(blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place) | test(a_pathological_line_diff_is_one_replaced_stretch) | test(a_huge_trailer_block_is_capped_and_linear))"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/access/credential.rs:169:23: replace && with || in is_id",
+          "package": "exograph",
+          "file": "src/access/credential.rs",
+          "function": {
+            "function_name": "is_id",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 168,
+                "column": 1
+              },
+              "end": {
+                "line": 170,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 169,
+              "column": 23
+            },
+            "end": {
+              "line": 169,
+              "column": 25
+            }
+          },
+          "replacement": "||",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__access__credential.rs_line_169_col_23.log",
+      "diff_path": "diff/src__access__credential.rs_line_169_col_23.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 110.208679625,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--bins",
+            "--test=mcp_http",
+            "--test=audit_p0_11a",
+            "--test=audit_p0_11b",
+            "--test=audit_p0_07ua",
+            "--test=audit_p0_07ub",
+            "--test=audit_p0_04a",
+            "--test=audit_p0_04b",
+            "--test=audit_p0_12b",
+            "--test=audit_p1_08d"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 100.990341542,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--bins",
+            "--test=mcp_http",
+            "--test=audit_p0_11a",
+            "--test=audit_p0_11b",
+            "--test=audit_p0_07ua",
+            "--test=audit_p0_07ub",
+            "--test=audit_p0_04a",
+            "--test=audit_p0_04b",
+            "--test=audit_p0_12b",
+            "--test=audit_p1_08d",
+            "--no-fail-fast",
+            "-E",
+            "not (test(blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place) | test(a_pathological_line_diff_is_one_replaced_stretch) | test(a_huge_trailer_block_is_capped_and_linear))"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/access/credential.rs:195:5: replace token_id -> Option<&str> with Some(\"\")",
+          "package": "exograph",
+          "file": "src/access/credential.rs",
+          "function": {
+            "function_name": "token_id",
+            "return_type": "-> Option<&str>",
+            "span": {
+              "start": {
+                "line": 192,
+                "column": 1
+              },
+              "end": {
+                "line": 196,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 195,
+              "column": 5
+            },
+            "end": {
+              "line": 195,
+              "column": 23
+            }
+          },
+          "replacement": "Some(\"\")",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__access__credential.rs_line_195_col_5.log",
+      "diff_path": "diff/src__access__credential.rs_line_195_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 122.543088833,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--bins",
+            "--test=mcp_http",
+            "--test=audit_p0_11a",
+            "--test=audit_p0_11b",
+            "--test=audit_p0_07ua",
+            "--test=audit_p0_07ub",
+            "--test=audit_p0_04a",
+            "--test=audit_p0_04b",
+            "--test=audit_p0_12b",
+            "--test=audit_p1_08d"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 78.447041792,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--bins",
+            "--test=mcp_http",
+            "--test=audit_p0_11a",
+            "--test=audit_p0_11b",
+            "--test=audit_p0_07ua",
+            "--test=audit_p0_07ub",
+            "--test=audit_p0_04a",
+            "--test=audit_p0_04b",
+            "--test=audit_p0_12b",
+            "--test=audit_p1_08d",
+            "--no-fail-fast",
+            "-E",
+            "not (test(blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place) | test(a_pathological_line_diff_is_one_replaced_stretch) | test(a_huge_trailer_block_is_capped_and_linear))"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/access/credential.rs:203:9: replace && with || in id_of_token",
+          "package": "exograph",
+          "file": "src/access/credential.rs",
+          "function": {
+            "function_name": "id_of_token",
+            "return_type": "-> Option<&str>",
+            "span": {
+              "start": {
+                "line": 198,
+                "column": 1
+              },
+              "end": {
+                "line": 207,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 203,
+              "column": 9
+            },
+            "end": {
+              "line": 203,
+              "column": 11
+            }
+          },
+          "replacement": "||",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__access__credential.rs_line_203_col_9.log",
+      "diff_path": "diff/src__access__credential.rs_line_203_col_9.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 93.7093555,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--bins",
+            "--test=mcp_http",
+            "--test=audit_p0_11a",
+            "--test=audit_p0_11b",
+            "--test=audit_p0_07ua",
+            "--test=audit_p0_07ub",
+            "--test=audit_p0_04a",
+            "--test=audit_p0_04b",
+            "--test=audit_p0_12b",
+            "--test=audit_p1_08d"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 30.027844958,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--bins",
+            "--test=mcp_http",
+            "--test=audit_p0_11a",
+            "--test=audit_p0_11b",
+            "--test=audit_p0_07ua",
+            "--test=audit_p0_07ub",
+            "--test=audit_p0_04a",
+            "--test=audit_p0_04b",
+            "--test=audit_p0_12b",
+            "--test=audit_p1_08d",
+            "--no-fail-fast",
+            "-E",
+            "not (test(blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place) | test(a_pathological_line_diff_is_one_replaced_stretch) | test(a_huge_trailer_block_is_capped_and_linear))"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/access/credential.rs:206:16: replace && with || in id_of_token",
+          "package": "exograph",
+          "file": "src/access/credential.rs",
+          "function": {
+            "function_name": "id_of_token",
+            "return_type": "-> Option<&str>",
+            "span": {
+              "start": {
+                "line": 198,
+                "column": 1
+              },
+              "end": {
+                "line": 207,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 206,
+              "column": 16
+            },
+            "end": {
+              "line": 206,
+              "column": 18
+            }
+          },
+          "replacement": "||",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__access__credential.rs_line_206_col_16.log",
+      "diff_path": "diff/src__access__credential.rs_line_206_col_16.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 22.521799125,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--bins",
+            "--test=mcp_http",
+            "--test=audit_p0_11a",
+            "--test=audit_p0_11b",
+            "--test=audit_p0_07ua",
+            "--test=audit_p0_07ub",
+            "--test=audit_p0_04a",
+            "--test=audit_p0_04b",
+            "--test=audit_p0_12b",
+            "--test=audit_p1_08d"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 28.67373975,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--bins",
+            "--test=mcp_http",
+            "--test=audit_p0_11a",
+            "--test=audit_p0_11b",
+            "--test=audit_p0_07ua",
+            "--test=audit_p0_07ub",
+            "--test=audit_p0_04a",
+            "--test=audit_p0_04b",
+            "--test=audit_p0_12b",
+            "--test=audit_p1_08d",
+            "--no-fail-fast",
+            "-E",
+            "not (test(blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place) | test(a_pathological_line_diff_is_one_replaced_stretch) | test(a_huge_trailer_block_is_capped_and_linear))"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/access/credential.rs:280:19: replace match guard e.kind() == std::io::ErrorKind::NotFound with true in load",
+          "package": "exograph",
+          "file": "src/access/credential.rs",
+          "function": {
+            "function_name": "load",
+            "return_type": "-> Result<Option<Credential>>",
+            "span": {
+              "start": {
+                "line": 272,
+                "column": 1
+              },
+              "end": {
+                "line": 295,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 280,
+              "column": 19
+            },
+            "end": {
+              "line": 280,
+              "column": 59
+            }
+          },
+          "replacement": "true",
+          "genre": "MatchArmGuard"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__access__credential.rs_line_280_col_19.log",
+      "diff_path": "diff/src__access__credential.rs_line_280_col_19.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 21.188623791,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--bins",
+            "--test=mcp_http",
+            "--test=audit_p0_11a",
+            "--test=audit_p0_11b",
+            "--test=audit_p0_07ua",
+            "--test=audit_p0_07ub",
+            "--test=audit_p0_04a",
+            "--test=audit_p0_04b",
+            "--test=audit_p0_12b",
+            "--test=audit_p1_08d"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 33.203815167,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--bins",
+            "--test=mcp_http",
+            "--test=audit_p0_11a",
+            "--test=audit_p0_11b",
+            "--test=audit_p0_07ua",
+            "--test=audit_p0_07ub",
+            "--test=audit_p0_04a",
+            "--test=audit_p0_04b",
+            "--test=audit_p0_12b",
+            "--test=audit_p1_08d",
+            "--no-fail-fast",
+            "-E",
+            "not (test(blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place) | test(a_pathological_line_diff_is_one_replaced_stretch) | test(a_huge_trailer_block_is_capped_and_linear))"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/access/credential.rs:320:19: replace match guard e.kind() == std::io::ErrorKind::NotFound with true in list_all",
+          "package": "exograph",
+          "file": "src/access/credential.rs",
+          "function": {
+            "function_name": "list_all",
+            "return_type": "-> Result<Listing>",
+            "span": {
+              "start": {
+                "line": 313,
+                "column": 1
+              },
+              "end": {
+                "line": 339,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 320,
+              "column": 19
+            },
+            "end": {
+              "line": 320,
+              "column": 59
+            }
+          },
+          "replacement": "true",
+          "genre": "MatchArmGuard"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__access__credential.rs_line_320_col_19.log",
+      "diff_path": "diff/src__access__credential.rs_line_320_col_19.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 25.512710375,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--bins",
+            "--test=mcp_http",
+            "--test=audit_p0_11a",
+            "--test=audit_p0_11b",
+            "--test=audit_p0_07ua",
+            "--test=audit_p0_07ub",
+            "--test=audit_p0_04a",
+            "--test=audit_p0_04b",
+            "--test=audit_p0_12b",
+            "--test=audit_p1_08d"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 30.519426041,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--bins",
+            "--test=mcp_http",
+            "--test=audit_p0_11a",
+            "--test=audit_p0_11b",
+            "--test=audit_p0_07ua",
+            "--test=audit_p0_07ub",
+            "--test=audit_p0_04a",
+            "--test=audit_p0_04b",
+            "--test=audit_p0_12b",
+            "--test=audit_p1_08d",
+            "--no-fail-fast",
+            "-E",
+            "not (test(blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place) | test(a_pathological_line_diff_is_one_replaced_stretch) | test(a_huge_trailer_block_is_capped_and_linear))"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/access/credential.rs:455:57: replace == with != in state",
+          "package": "exograph",
+          "file": "src/access/credential.rs",
+          "function": {
+            "function_name": "state",
+            "return_type": "-> &'static str",
+            "span": {
+              "start": {
+                "line": 438,
+                "column": 1
+              },
+              "end": {
+                "line": 462,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 455,
+              "column": 57
+            },
+            "end": {
+              "line": 455,
+              "column": 59
+            }
+          },
+          "replacement": "!=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__access__credential.rs_line_455_col_57.log",
+      "diff_path": "diff/src__access__credential.rs_line_455_col_57.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 19.711258084,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--bins",
+            "--test=mcp_http",
+            "--test=audit_p0_11a",
+            "--test=audit_p0_11b",
+            "--test=audit_p0_07ua",
+            "--test=audit_p0_07ub",
+            "--test=audit_p0_04a",
+            "--test=audit_p0_04b",
+            "--test=audit_p0_12b",
+            "--test=audit_p1_08d"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 32.142645167,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--bins",
+            "--test=mcp_http",
+            "--test=audit_p0_11a",
+            "--test=audit_p0_11b",
+            "--test=audit_p0_07ua",
+            "--test=audit_p0_07ub",
+            "--test=audit_p0_04a",
+            "--test=audit_p0_04b",
+            "--test=audit_p0_12b",
+            "--test=audit_p1_08d",
+            "--no-fail-fast",
+            "-E",
+            "not (test(blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place) | test(a_pathological_line_diff_is_one_replaced_stretch) | test(a_huge_trailer_block_is_capped_and_linear))"
+          ]
+        }
+      ]
+    }
+  ],
+  "total_mutants": 10,
+  "missed": 0,
+  "caught": 10,
+  "timeout": 0,
+  "unviable": 0,
+  "success": 0,
+  "start_time": "2026-12-14T09:14:01.426122Z",
+  "end_time": "2026-12-14T09:28:42.850685Z",
+  "cargo_mutants_version": "27.1.0"
+}

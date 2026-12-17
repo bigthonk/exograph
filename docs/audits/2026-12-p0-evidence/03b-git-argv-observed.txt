@@ -1,0 +1,40 @@
+## sync (clone)
+argv: [-c] [http.lowSpeedLimit=1] [-c] [http.lowSpeedTime=30] [-c] [core.askPass=] [-c] [credential.interactive=never] [clone] [--bare] [--no-local] [--quiet] [-c] [remote.origin.fetch=+refs/notes/*:refs/notes/*] [--] [<tmp>/up] [<tmp>/root/mirrors/example.test/acme/up.git.cloning-<pid>]
+argv: [-C] [<tmp>/root/mirrors/example.test/acme/up.git] [-c] [http.lowSpeedLimit=1] [-c] [http.lowSpeedTime=30] [-c] [core.askPass=] [-c] [credential.interactive=never] [-c] [gc.autoDetach=false] [-c] [maintenance.autoDetach=false] [fetch] [--prune] [--quiet] [--] [<tmp>/up] [+refs/heads/*:refs/heads/*] [+refs/tags/*:refs/tags/*] [+refs/notes/*:refs/notes/*]
+argv: [-C] [<tmp>/root/mirrors/example.test/acme/up.git] [-c] [http.lowSpeedLimit=1] [-c] [http.lowSpeedTime=30] [-c] [core.askPass=] [-c] [credential.interactive=never] [-c] [gc.autoDetach=false] [-c] [maintenance.autoDetach=false] [fetch] [--quiet] [--] [<tmp>/up] [+refs/changes/1/1:refs/changes/1/1]
+argv: [-C] [<tmp>/root/mirrors/example.test/acme/up.git] [for-each-ref] [--format=%(refname)]
+argv: [-c] [http.lowSpeedLimit=1] [-c] [http.lowSpeedTime=30] [-c] [core.askPass=] [-c] [credential.interactive=never] [ls-remote] [--symref] [--quiet] [--] [<tmp>/up] [HEAD]
+## sync (fetch; the remote's HEAD now names another branch)
+argv: [-C] [<tmp>/root/mirrors/example.test/acme/up.git] [-c] [http.lowSpeedLimit=1] [-c] [http.lowSpeedTime=30] [-c] [core.askPass=] [-c] [credential.interactive=never] [-c] [gc.autoDetach=false] [-c] [maintenance.autoDetach=false] [fetch] [--prune] [--quiet] [--] [<tmp>/up] [+refs/heads/*:refs/heads/*] [+refs/tags/*:refs/tags/*] [+refs/notes/*:refs/notes/*]
+argv: [-C] [<tmp>/root/mirrors/example.test/acme/up.git] [-c] [http.lowSpeedLimit=1] [-c] [http.lowSpeedTime=30] [-c] [core.askPass=] [-c] [credential.interactive=never] [-c] [gc.autoDetach=false] [-c] [maintenance.autoDetach=false] [fetch] [--quiet] [--] [<tmp>/up] [+refs/changes/1/1:refs/changes/1/1]
+argv: [-C] [<tmp>/root/mirrors/example.test/acme/up.git] [for-each-ref] [--format=%(refname)]
+argv: [-c] [http.lowSpeedLimit=1] [-c] [http.lowSpeedTime=30] [-c] [core.askPass=] [-c] [credential.interactive=never] [ls-remote] [--symref] [--quiet] [--] [<tmp>/up] [HEAD]
+argv: [-C] [<tmp>/root/mirrors/example.test/acme/up.git] [symbolic-ref] [HEAD] [refs/heads/other]
+## sync --no-fetch
+## read tools
+## note_append that creates vault person/alex (local mode)
+argv: [-c] [core.hooksPath=/dev/null] [-c] [core.fsmonitor=false] [init] [-q] [<tmp>/root/vaults/person/alex]
+## note_append to the existing vault (local mode)
+## serve --http for 4 seconds (the hosted commit tick and the indexer)
+argv: [-C] [<tmp>/root/mirrors/example.test/acme/up.git] [-c] [http.lowSpeedLimit=1] [-c] [http.lowSpeedTime=30] [-c] [core.askPass=] [-c] [credential.interactive=never] [-c] [gc.autoDetach=false] [-c] [maintenance.autoDetach=false] [fetch] [--prune] [--quiet] [--] [<tmp>/up] [+refs/heads/*:refs/heads/*] [+refs/tags/*:refs/tags/*] [+refs/notes/*:refs/notes/*]
+argv: [-C] [<tmp>/root/mirrors/example.test/acme/up.git] [-c] [http.lowSpeedLimit=1] [-c] [http.lowSpeedTime=30] [-c] [core.askPass=] [-c] [credential.interactive=never] [-c] [gc.autoDetach=false] [-c] [maintenance.autoDetach=false] [fetch] [--quiet] [--] [<tmp>/up] [+refs/changes/1/1:refs/changes/1/1]
+argv: [-C] [<tmp>/root/mirrors/example.test/acme/up.git] [for-each-ref] [--format=%(refname)]
+argv: [-c] [http.lowSpeedLimit=1] [-c] [http.lowSpeedTime=30] [-c] [core.askPass=] [-c] [credential.interactive=never] [ls-remote] [--symref] [--quiet] [--] [<tmp>/up] [HEAD]
+argv: [-C] [<tmp>/root/vaults/person/alex] [-c] [core.hooksPath=/dev/null] [-c] [core.fsmonitor=false] [add] [-A]
+argv: [-C] [<tmp>/root/vaults/person/alex] [-c] [core.hooksPath=/dev/null] [-c] [core.fsmonitor=false] [diff] [--cached] [--name-only] [-z]
+argv: [-C] [<tmp>/root/vaults/person/alex] [-c] [core.hooksPath=/dev/null] [-c] [core.fsmonitor=false] [diff] [--cached] [--no-ext-diff] [--no-textconv] [--no-color] [--unified=0] [--] [.exograph/writes]
+argv: [-C] [<tmp>/root/vaults/person/alex] [-c] [core.hooksPath=/dev/null] [-c] [core.fsmonitor=false] [-c] [user.name=exograph] [-c] [user.email=exograph@localhost] [-c] [commit.gpgsign=false] [commit] [-q] [--no-verify] [-m] [exograph: 2 writes
+
+Exograph-Write: 19bd53cf3d4c.1
+Exograph-Write: 83b7cf7a0eb2.1
+]
+## serve over stdio for 3 seconds, no request (the indexer)
+argv: [-C] [<tmp>/root/mirrors/example.test/acme/up.git] [-c] [http.lowSpeedLimit=1] [-c] [http.lowSpeedTime=30] [-c] [core.askPass=] [-c] [credential.interactive=never] [-c] [gc.autoDetach=false] [-c] [maintenance.autoDetach=false] [fetch] [--prune] [--quiet] [--] [<tmp>/up] [+refs/heads/*:refs/heads/*] [+refs/tags/*:refs/tags/*] [+refs/notes/*:refs/notes/*]
+argv: [-C] [<tmp>/root/mirrors/example.test/acme/up.git] [-c] [http.lowSpeedLimit=1] [-c] [http.lowSpeedTime=30] [-c] [core.askPass=] [-c] [credential.interactive=never] [-c] [gc.autoDetach=false] [-c] [maintenance.autoDetach=false] [fetch] [--quiet] [--] [<tmp>/up] [+refs/changes/1/1:refs/changes/1/1]
+argv: [-C] [<tmp>/root/mirrors/example.test/acme/up.git] [for-each-ref] [--format=%(refname)]
+argv: [-c] [http.lowSpeedLimit=1] [-c] [http.lowSpeedTime=30] [-c] [core.askPass=] [-c] [credential.interactive=never] [ls-remote] [--symref] [--quiet] [--] [<tmp>/up] [HEAD]
+## observed
+commits in vault person/alex after two local writes: 0
+last commit in vault person/alex after the hosted server ran: exograph <exograph@localhost>: exograph: 2 writes
+git processes started by the 13 read-tool calls: 0
+sentinel-output does not exist

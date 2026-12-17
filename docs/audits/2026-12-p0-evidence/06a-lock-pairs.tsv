@@ -1,0 +1,12 @@
+outer	inner	where	other_order_anywhere	verdict
+L3 hosted write mutex	L5 session mutex	src/mcp/http.rs:151-155 then src/mcp/server.rs:111	no: a session mutex is never held when L3 is asked for (http.rs:146 drops its guard at the end of the statement; a read call takes L5 and never L3)	one order
+L3 hosted write mutex	L1 root write lock	http.rs:151 then src/vault/append.rs:991	no: the commit tick holds L3 and never asks for L1; a writer of another process holds L1 and has no L3	one order (and that the tick never takes L1 is finding P0-06a-1)
+L3 hosted write mutex	L4 pending vaults	commits.rs:179 then 180 and 194; http.rs:151 then 177-182	no: L4 is held for one operation and nothing is asked for while it is held	one order
+L3 hosted write mutex	L14 git index.lock	commits.rs:179 then git add and git commit (140-170)	no: git holds index.lock only inside one git command, which asks for nothing of exograph's	one order
+L5 session mutex	L1 root write lock	server.rs:111 then append.rs:991	no: nothing asks for a session mutex while it holds L1 (append_impl does not see the session)	one order
+L5 session mutex	L13 SQLite write lock	server.rs:111 then src/store/indexer.rs:816-819 (the index pass of a write) and every read of the index	no: the indexer thread takes L5 only at server.rs:506 and 521, between passes, with no SQLite transaction open	one order
+L5 session mutex	L12 pattern cache	server.rs:111 then src/mcp/schema.rs:254-257	no	one order
+L1 root write lock	L14 git locks (git init of a new vault)	append.rs:991 then 1184	no	one order
+L2 indexer lease	every other lock	held for the life of the process	the lease is only ever asked for without waiting (try_lock), so it cannot be part of a deadlock	cannot block
+L1 root write lock	L13 SQLite write lock	never held together: the index pass starts after append_impl returned (src/vault/mod.rs:754-757)	n/a	not nested
+L1 root write lock	L2 indexer lease	a holder of the lease takes L1 for a write; no code asks for the lease while it holds L1	n/a	cannot block

@@ -1,0 +1,68 @@
+49 questions from <run dir>/questions.json
+cognee2   g096 access-person      exact=1 overlap=1.00 calls=1  in=6562    out=154    12.2s  ["Tuesday"]
+cognee2   g097 access-person      exact=1 overlap=1.00 calls=1  in=6548    out=134     7.5s  ["click"]
+cognee2   g098 access-person      exact=1 overlap=1.00 calls=1  in=6543    out=142     6.8s  ["Monday"]
+cognee2   g099 access-person      exact=1 overlap=1.00 calls=2  in=14658   out=492    12.0s  ["NOT_AVAILABLE"]
+cognee2   g100 access-person      exact=1 overlap=1.00 calls=1  in=6545    out=169     8.6s  ["NOT_AVAILABLE"]
+cognee2   g101 access-person      exact=1 overlap=1.00 calls=1  in=6540    out=155     8.4s  ["NOT_AVAILABLE"]
+cognee2   g102 access-person      exact=1 overlap=1.00 calls=2  in=14446   out=504     7.6s  ["NOT_AVAILABLE"]
+cognee2   g103 access-person      exact=1 overlap=1.00 calls=4  in=26506   out=497    26.7s  ["NOT_AVAILABLE"]
+cognee2   g104 access-person      exact=0 overlap=0.00 calls=1  in=6504    out=173     6.7s  ["2027-06-28"]
+cognee2   g105 access-autonomous  exact=1 overlap=1.00 calls=1  in=6554    out=135     7.9s  ["memchr"]
+cognee2   g106 access-autonomous  exact=1 overlap=1.00 calls=1  in=6487    out=101     7.8s  ["gson"]
+cognee2   g107 access-autonomous  exact=1 overlap=1.00 calls=1  in=6501    out=126     6.9s  ["2027-07-28"]
+cognee2   g108 access-autonomous  exact=1 overlap=1.00 calls=1  in=6526    out=115     8.4s  ["aho-corasick"]
+cognee2   g109 access-autonomous  exact=1 overlap=1.00 calls=2  in=11528   out=477    12.7s  ["2027-01-04"]
+cognee2   g110 access-autonomous  exact=1 overlap=1.00 calls=2  in=11586   out=404    12.5s  ["Wednesday"]
+cognee2   g111 access-autonomous  exact=1 overlap=1.00 calls=2  in=14513   out=542    14.0s  ["NOT_AVAILABLE"]
+cognee2   g112 access-autonomous  exact=1 overlap=1.00 calls=3  in=19321   out=502    12.9s  ["NOT_AVAILABLE"]
+cognee2   g113 access-autonomous  exact=1 overlap=1.00 calls=3  in=18135   out=399    13.3s  ["NOT_AVAILABLE"]
+cognee2   g114 access-autonomous  exact=1 overlap=1.00 calls=2  in=14656   out=446     7.5s  ["NOT_AVAILABLE"]
+cognee2   g115 access-autonomous  exact=1 overlap=1.00 calls=2  in=11425   out=310     9.2s  ["NOT_AVAILABLE"]
+cognee2   g116 access-autonomous  exact=1 overlap=1.00 calls=2  in=11411   out=404    13.3s  ["NOT_AVAILABLE"]
+cognee2   g117 access-delegated   exact=0 overlap=0.00 calls=2  in=11441   out=463    12.1s  ["NOT_AVAILABLE"]
+cognee2   g118 access-delegated   exact=0 overlap=0.00 calls=2  in=11487   out=399    10.3s  ["NOT_AVAILABLE"]
+cognee2   g119 access-delegated   exact=1 overlap=1.00 calls=1  in=6611    out=315    10.3s  ["2027-03-29"]
+cognee2   g120 access-delegated   exact=1 overlap=1.00 calls=1  in=6577    out=144     6.1s  ["Monday"]
+cognee2   g121 access-delegated   exact=0 overlap=0.00 calls=2  in=11597   out=433     9.3s  ["NOT_AVAILABLE"]
+cognee2   g122 access-delegated   exact=0 overlap=0.00 calls=2  in=14933   out=435     9.8s  ["NOT_AVAILABLE"]
+cognee2   g123 access-delegated   exact=1 overlap=1.00 calls=1  in=6608    out=198     6.9s  ["NOT_AVAILABLE"]
+cognee2   g124 access-delegated   exact=1 overlap=1.00 calls=3  in=18214   out=388    11.4s  ["NOT_AVAILABLE"]
+cognee2   g125 access-delegated   exact=1 overlap=1.00 calls=1  in=8173    out=360     4.9s  ["NOT_AVAILABLE"]
+cognee2   g126 access-delegated   exact=0 overlap=0.00 calls=1  in=6537    out=131     5.7s  ["Idris Vantongeren"]
+cognee2   g127 access-delegated   exact=0 overlap=0.00 calls=1  in=6587    out=232     9.1s  ["regex"]
+cognee2   g128 access-delegated   exact=0 overlap=0.00 calls=1  in=6519    out=106     6.4s  ["fixed"]
+cognee2   g129 fact-code          exact=1 overlap=1.00 calls=2  in=12772   out=285    11.0s  ["pflag/errors.go"]
+cognee2   g130 fact-code          exact=1 overlap=1.00 calls=2  in=12132   out=252     9.8s  ["cJSON/cJSON.c"]
+cognee2   g131 fact-code          exact=1 overlap=1.00 calls=3  in=16003   out=332     9.7s  ["ky/source/errors/KyError.ts"]
+cognee2   g132 fact-code          exact=1 overlap=1.00 calls=3  in=16143   out=330     9.8s  ["cobra/zsh_completions.go"]
+cognee2   g133 fact-code          exact=1 overlap=1.00 calls=3  in=15864   out=420    20.5s  ["click/src/click/_compat.py"]
+cognee2   g134 fact-code          exact=1 overlap=1.00 calls=5  in=35548   out=670    16.3s  ["aho-corasick/src/ahocorasick.rs"]
+cognee2   g135 fact-code          exact=0 overlap=0.00 calls=12 in=121968  out=1323   33.1s  ["NOT_AVAILABLE"]
+cognee2   g136 fact-code          exact=0 overlap=0.00 calls=14 in=144752  out=1501   43.2s  ["NOT_AVAILABLE"]
+cognee2   g137 fact-code          exact=0 overlap=0.00 calls=16 in=161599  out=1788   39.8s  ["NOT_AVAILABLE"]
+cognee2   g138 fact-code          exact=1 overlap=1.00 calls=4  in=21205   out=585    13.4s  ["cobra/completions.go"]
+cognee2   g139 fact-code          exact=1 overlap=1.00 calls=4  in=20528   out=595    14.9s  ["click/src/click/exceptions.py"]
+cognee2   g140 fact-code          exact=0 overlap=0.00 calls=6  in=45051   out=912    23.4s  ["NOT_AVAILABLE"]
+cognee2   g141 fact-code          exact=0 overlap=0.00 calls=12 in=151277  out=1788   34.2s  ["NOT_AVAILABLE"]
+cognee2   g142 fact-code          exact=0 overlap=0.00 calls=16 in=127431  out=1807   62.3s  ["NOT_AVAILABLE"]
+cognee2   g143 fact-code          exact=0 overlap=0.00 calls=15 in=155175  out=1758   39.1s  ["NOT_AVAILABLE"]
+cognee2   g144 fact-code          exact=0 overlap=0.00 calls=12 in=110905  out=1272   45.7s  ["NOT_AVAILABLE"]
+
+cognee2, this run:
+class                   exact  overlap  calls   input tok    output  input/correct
+access-autonomous      12/12      1.00     22      138643      3961          11553
+access-delegated        5/12      0.42     18      115284      3604          23056
+access-person           8/9       0.89     14       94852      2420          11856
+fact-code               8/16      0.50    129     1168353     15618         146044
+TOTAL                  33/49      0.67    183     1517132     25603          45973
+cognee2: exact 33/49, mean overlap 0.67, tool calls 183, input tokens 1517132 (cached 1169594), output tokens 25603, seconds 751
+
+cognee2, every row in <run dir>/results/cognee2.json:
+class                   exact  overlap  calls   input tok    output  input/correct
+access-autonomous      12/12      1.00     22      138643      3961          11553
+access-delegated        5/12      0.42     18      115284      3604          23056
+access-person           8/9       0.89     14       94852      2420          11856
+fact-code               8/16      0.50    129     1168353     15618         146044
+TOTAL                  33/49      0.67    183     1517132     25603          45973
+

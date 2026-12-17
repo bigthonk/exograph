@@ -1,0 +1,10 @@
+bash docs/audits/reproducers/2026-12-p1/11-2.sh <target>/debug/build/exograph/dad1e94505e1d926/out/exograph-dad1e94505e1d926 3   (macOS 15 arm64, commit b0ae803)
+run 1 (load 70.89 68.96 60.66): test result: FAILED. 632 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 66.09s
+  FAILED git::mirror::tests::blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place: 7.831760958s
+run 2 (load 74.06 71.04 62.20): test result: FAILED. 632 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 75.70s
+  FAILED git::mirror::tests::blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place: 10.585551083s
+run 3 (load 77.63 73.61 64.12): test result: FAILED. 631 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 89.48s
+  FAILED history::diff::tests::a_pathological_line_diff_is_one_replaced_stretch: assertion failed: started.elapsed() < std::time::Duration::from_secs(5)
+  FAILED git::mirror::tests::blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place: 8.7694785s
+DEFECT: a wall-clock assertion failed in 3 of 3 runs of the unchanged suite
+exit 1

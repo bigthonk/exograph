@@ -1,0 +1,40 @@
+Audit P1, finding P1-03a-1, commit b0ae803. Output of:
+  SWEEP=1 bash docs/audits/reproducers/2026-12-p1/03a-1.sh <debug build of exograph>
+run on macOS on a loaded machine (other audit builds running), 2026-12-13.
+Each line is one stdio session: another writer holds <root>/.lock for the time shown,
+the client sends note_append and closes stdin 0.3 s later. The write's own lock wait
+is 30 s, so in every run the lock was freed in time for the write to finish.
+
+== lock held 12 s (the write's own wait is 30 s)
+lock held 12s: exit status 0 after 5.3s; answered=no log_lines=0 note_written=no leftovers=[]
+== lock freed around the moment of exit (timing-dependent)
+lock held 4.9s: exit status 0 after 5.1s; answered=yes log_lines=1 note_written=yes leftovers=[]
+lock held 5.15s: exit status 0 after 5.4s; answered=yes log_lines=1 note_written=yes leftovers=[]
+lock held 5.16s: exit status 0 after 5.3s; answered=yes log_lines=1 note_written=yes leftovers=[]
+lock held 5.17s: exit status 0 after 5.3s; answered=no log_lines=1 note_written=no leftovers=[.m.md.b3ce9ab0321b-1f1c72988a8465a7.tmp ]
+lock held 5.18s: exit status 0 after 5.3s; answered=yes log_lines=1 note_written=yes leftovers=[]
+lock held 5.19s: exit status 0 after 5.4s; answered=yes log_lines=1 note_written=yes leftovers=[]
+lock held 5.20s: exit status 0 after 5.3s; answered=yes log_lines=1 note_written=yes leftovers=[]
+lock held 5.21s: exit status 0 after 5.3s; answered=yes log_lines=1 note_written=yes leftovers=[]
+lock held 5.22s: exit status 0 after 5.3s; answered=no log_lines=1 note_written=yes leftovers=[]
+lock held 5.23s: exit status 0 after 5.4s; answered=no log_lines=1 note_written=yes leftovers=[]
+lock held 5.24s: exit status 0 after 5.3s; answered=no log_lines=0 note_written=no leftovers=[]
+lock held 5.25s: exit status 0 after 5.9s; answered=no log_lines=0 note_written=no leftovers=[]
+lock held 5.26s: exit status 0 after 5.4s; answered=no log_lines=1 note_written=no leftovers=[]
+lock held 5.27s: exit status 0 after 5.4s; answered=no log_lines=1 note_written=yes leftovers=[]
+lock held 5.28s: exit status 0 after 5.3s; answered=no log_lines=0 note_written=no leftovers=[]
+lock held 5.29s: exit status 0 after 5.3s; answered=no log_lines=0 note_written=no leftovers=[]
+lock held 5.30s: exit status 0 after 5.3s; answered=no log_lines=0 note_written=no leftovers=[]
+lock held 5.31s: exit status 0 after 5.3s; answered=no log_lines=0 note_written=no leftovers=[]
+lock held 5.32s: exit status 0 after 5.3s; answered=no log_lines=0 note_written=no leftovers=[]
+lock held 5.33s: exit status 0 after 5.3s; answered=no log_lines=0 note_written=no leftovers=[]
+lock held 5.34s: exit status 0 after 5.3s; answered=no log_lines=0 note_written=no leftovers=[]
+lock held 5.35s: exit status 0 after 5.3s; answered=no log_lines=0 note_written=no leftovers=[]
+lock held 5.6s: exit status 0 after 5.4s; answered=no log_lines=0 note_written=no leftovers=[]
+REPRODUCED: the server exited at end of input without finishing or answering the write
+
+Reading: every run exits with status 0 about 5.3 s after the call, whatever the write
+is doing. Freed at 5.17 s: the log line and the temporary file were written, the
+rename never happened. Freed at 5.26 s: a log line without its note. Freed at 5.22,
+5.23 and 5.27 s: the note was written but the client was never told. Freed at 5.24 s or
+later: the write never ran and was not answered.

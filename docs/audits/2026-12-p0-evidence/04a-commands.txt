@@ -1,0 +1,127 @@
+Audit P0, check 0.4 run A (authorization shape), commit 82c8c3f: the commands relied on, as run, with their output.
+Run from the repository root. Paths are relative to it. Counts are lines of output.
+Tools: rustc 1.100.1, cargo 1.100.1, clippy 0.1.100, git 2.39.5, Python 3.9.6.
+
+== 1. Enumeration: one table per command, one row per hit ==
+
+# C1 (the command of docs/audits/run-p0.sh for row 0.4). Table: 04a-decision-functions.tsv
+$ python3 docs/audits/tools/src_grep.py 'fn [a-z_]*authori[sz]e|fn [a-z_]*reach|fn [a-z_]*allowed|fn [a-z_]*permit|fn caller' | wc -l
+27
+
+# C2: every place a scope, a reach, a caller or a request's access is written down. Table: 04a-scope-constructors.tsv
+$ python3 docs/audits/tools/src_grep.py 'Vaults::(All|Only)|Vaults::default|NoteQuery::default|\.\.Default::default\(\)|Reach \{|Reach::default|Caller \{|Caller::local|RequestAccess \{' | grep '^code' | wc -l
+36
+
+# C3: every place a decision is asked for. Table: 04a-decision-sites.tsv (rows 1-48)
+$ python3 docs/audits/tools/src_grep.py '\.allows\(|\.can_read\(|\.can_write\(|may_write\(|readable_vaults\(|writable_vaults\(|\.vaults\(\)|\.reachable\(\)|reach\(|may_name_in_log\(|may_act_for\(|check_known\(' | grep '^code' | wc -l
+48
+
+# C3b: decisions written as a list test, which C3 misses. Table: 04a-decision-sites.tsv (rows 49-51)
+$ python3 docs/audits/tools/src_grep.py '\.contains\(&?v(ault)?\)|is_none_or\(\|patterns\|' 'src/mcp/*.rs' 'src/mcp/tools/*.rs' 'src/vault/*.rs' | grep '^code' | wc -l
+3
+
+# C4: every place a vault's directory is named or a Root is narrowed to a vault. Table: 04a-vault-directories.tsv
+$ python3 docs/audits/tools/src_grep.py 'for_vault\(|vault_dir_named\(|vault_dir_of\(|vaults_on_disk\(|checked_vault_dir\(' | grep '^code' | wc -l
+25
+
+# C5: fallback arms and unreachable! in the access, dispatch, HTTP and start-up code. Table: 04a-fallback-arms.tsv
+$ python3 docs/audits/tools/src_grep.py '_ =>|unreachable!|unimplemented!|todo!' 'src/access/*.rs' src/mcp/mod.rs src/mcp/tools/mod.rs src/mcp/http.rs src/mcp/server.rs src/main.rs | grep '^code' | wc -l
+13
+
+# C6: the SQL that reads note data. Table: 04a-note-sql.tsv
+$ python3 docs/audits/tools/src_grep.py 'FROM (note|note_text|obs|link|rel|write_read|author|meta|"write")|note_text MATCH' src/vault/query.rs 'src/mcp/tools/*.rs' src/mcp/readset.rs src/mcp/support.rs src/vault/index.rs src/vault/mod.rs | grep '^code' | wc -l
+26
+
+# C7: calls of the seven read functions that take no scope. Five hits, all definitions; no call. Table: 04a-unscoped-read-callers.tsv
+$ python3 docs/audits/tools/src_grep.py 'vault::(read|notes_citing|notes_citing_repos|links|links_each|line_texts|links_walk)\(|[^_a-z](notes_citing|notes_citing_repos|links_each|line_texts|links_walk)\(' | grep '^code'
+code	src/vault/mod.rs:554:pub fn notes_citing(
+code	src/vault/mod.rs:578:pub fn notes_citing_repos(catalog: &Connection, repos: &[String]) -> Result<Vec<NoteLoc>> {
+code	src/vault/mod.rs:638:pub fn links_each(
+code	src/vault/mod.rs:683:pub fn line_texts(
+code	src/vault/mod.rs:708:pub fn links_walk(
+
+Hits classified: 27 + 36 + 48 + 3 + 25 + 13 + 26 + 5 = 183.
+The entry points, one row per (entry point, data source): 04a-entry-points.tsv (31 rows).
+
+== 2. The tests ==
+
+$ cargo test --locked --test audit_p0_04a
+running 21 tests
+test a_write_changes_nothing_in_a_vault_outside_the_write_reach ... ignored, audit P0 finding P0-04a-4: a write adds a log line inside a vault the caller may only read
+test a_write_changes_nothing_in_a_vault_the_caller_no_longer_reaches ... ignored, audit P0 finding P0-04a-4: a write adds a log line inside a vault the caller can no longer read
+test search_time_does_not_depend_on_the_words_of_vaults_out_of_reach ... ignored, audit P0 finding P0-04a-3: how long a search takes says whether a word is in vaults out of reach
+test search_time_does_not_grow_with_the_notes_of_vaults_out_of_reach ... ignored, audit P0 finding P0-04a-3: a search takes longer the more notes there are in vaults out of reach
+test the_exchange_endpoint_answers_alike_for_an_agent_out_of_reach_and_one_that_is_not_there ... ignored, audit P0 finding P0-04a-2: the exchange endpoint tells any credential which agents exist and who owns them
+test the_scope_of_a_read_cannot_be_made_outside_the_access_module ... ignored, audit P0 finding P0-04a-1: the vault scope is a public value whose default is every vault
+test chains_the_config_does_not_allow_reach_nothing ... ok
+test no_argument_and_no_tool_name_changes_who_is_calling ... ok
+test a_cursor_carries_no_reach ... ok
+test note_append_is_refused_outside_the_write_reach_and_writes_nothing ... ok
+test symbol_and_history_return_code_and_never_a_note ... ok
+test a_session_whose_chain_is_refused_reads_and_writes_nothing ... ok
+test status_counts_and_names_only_the_callers_vaults ... ok
+test map_lists_no_note_outside_the_callers_vaults ... ok
+test read_serves_no_note_outside_the_callers_vaults ... ok
+test links_follows_no_edge_out_of_the_callers_vaults ... ok
+test a_stdio_session_is_its_start_up_caller_for_every_call ... ok
+test the_command_line_names_a_local_caller_and_checks_it ... ok
+test over_http_reach_is_decided_again_at_every_call_of_a_session ... ok
+test search_reads_only_the_callers_vaults ... ok
+test over_http_no_tool_runs_without_a_credential ... ok
+test result: ok. 15 passed; 0 failed; 6 ignored; 0 measured; 0 filtered out; finished in 1.71s
+[exit 0]
+
+$ cargo test --locked --test audit_p0_04a -- --ignored     (the reproducers: each fails; third run of three, the same six failed each time)
+running 6 tests
+test the_scope_of_a_read_cannot_be_made_outside_the_access_module ... FAILED
+test a_write_changes_nothing_in_a_vault_outside_the_write_reach ... FAILED
+test the_exchange_endpoint_answers_alike_for_an_agent_out_of_reach_and_one_that_is_not_there ... FAILED
+test a_write_changes_nothing_in_a_vault_the_caller_no_longer_reaches ... FAILED
+test search_time_does_not_grow_with_the_notes_of_vaults_out_of_reach ... FAILED
+test search_time_does_not_depend_on_the_words_of_vaults_out_of_reach ... FAILED
+failures:
+---- the_scope_of_a_read_cannot_be_made_outside_the_access_module stdout ----
+thread 'the_scope_of_a_read_cannot_be_made_outside_the_access_module' panicked at tests/audit_p0_04a.rs:1871:5:
+code outside src/access made or widened a scope in 6 ways:
+  Vaults::default() allows person/bob
+  vault::read_in, with a scope written by hand, returned bob's note
+  vault::read, which takes no scope, returned bob's note
+  a Reach written by hand says person/bob may be written
+  a Caller with trust `credential` was built without a credential
+  Ctx.caller was assigned after the session was opened
+---- a_write_changes_nothing_in_a_vault_outside_the_write_reach stdout ----
+thread 'a_write_changes_nothing_in_a_vault_outside_the_write_reach' panicked at tests/audit_p0_04a.rs:2053:5:
+person:alice may not write to agent/juno, and her write to org added there: [".exograph/", ".exograph/writes/", ".exograph/writes/2026-12/", ".exograph/writes/2026-12/ffee25d95a83.jsonl 198"]
+---- the_exchange_endpoint_answers_alike_for_an_agent_out_of_reach_and_one_that_is_not_there stdout ----
+thread 'the_exchange_endpoint_answers_alike_for_an_agent_out_of_reach_and_one_that_is_not_there' panicked at tests/audit_p0_04a.rs:1919:5:
+an agent that is not there answers:
+  403 {"error":{"code":"refused","message":"agent \"<agent>\" is not listed under [agents] in exograph.toml, so it cannot act"}}
+these agents answer otherwise:
+  ledger-bot: 403 {"error":{"code":"refused","message":"agent:<agent> may not act for person:carol: it is owned by team:finance, and person:carol is not in team finance"}}
+  bob-assistant: 403 {"error":{"code":"refused","message":"agent:<agent> may not act for person:carol: it is owned by person:bob, and an agent owned by a person acts only for that person"}}
+  juno: 403 {"error":{"code":"refused","message":"agent:<agent> may not act for person:carol: it is owned by team:platform, and person:carol is not in team platform"}}
+  alice-assistant: 403 {"error":{"code":"refused","message":"agent:<agent> may not act for person:carol: it is owned by person:alice, and an agent owned by a person acts only for that person"}}
+  orphan: 403 {"error":{"code":"refused","message":"agent:<agent> is suspended: its owner person:dave is no longer under [people] and the agent is in no team, so it has no owner until exograph.toml gives it one"}}
+---- a_write_changes_nothing_in_a_vault_the_caller_no_longer_reaches stdout ----
+thread 'a_write_changes_nothing_in_a_vault_the_caller_no_longer_reaches' panicked at tests/audit_p0_04a.rs:2097:5:
+person:alice reaches team/platform no longer, and her write to org added there: [".exograph/", ".exograph/writes/", ".exograph/writes/2026-12/", ".exograph/writes/2026-12/885586b89e9f.jsonl 200"]
+---- search_time_does_not_grow_with_the_notes_of_vaults_out_of_reach stdout ----
+thread 'search_time_does_not_grow_with_the_notes_of_vaults_out_of_reach' panicked at tests/audit_p0_04a.rs:1985:5:
+carol's search for a word no note holds took [2.2, 2.1, 2.1] times as long with 4,000 notes in person/bob, which she cannot read
+---- search_time_does_not_depend_on_the_words_of_vaults_out_of_reach stdout ----
+thread 'search_time_does_not_depend_on_the_words_of_vaults_out_of_reach' panicked at tests/audit_p0_04a.rs:2010:5:
+carol's search for a word that 4,000 notes of person/bob hold took [1.42, 1.44, 1.43, 1.45, 1.45] times as long as her search for a word no note holds; both answers are empty
+failures:
+    a_write_changes_nothing_in_a_vault_outside_the_write_reach
+    a_write_changes_nothing_in_a_vault_the_caller_no_longer_reaches
+    search_time_does_not_depend_on_the_words_of_vaults_out_of_reach
+    search_time_does_not_grow_with_the_notes_of_vaults_out_of_reach
+    the_exchange_endpoint_answers_alike_for_an_agent_out_of_reach_and_one_that_is_not_there
+    the_scope_of_a_read_cannot_be_made_outside_the_access_module
+test result: FAILED. 0 passed; 6 failed; 0 ignored; 0 measured; 15 filtered out; finished in 2.52s
+[exit 101]
+
+$ rustfmt --edition 2024 --check tests/audit_p0_04a.rs
+[exit 0]
+$ cargo clippy --locked --test audit_p0_04a -- -D warnings
+[exit 0]

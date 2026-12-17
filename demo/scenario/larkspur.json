@@ -1,0 +1,199 @@
+{
+  "name": "Larkspur, one week",
+  "about": "Invented data. Larkspur is a small software company with two teams. Its new deploy tool, Heron, is built on the public Go library spf13/cobra. In the week of 2026-11-30, an AI agent moves Heron's launch date four months earlier, and the payments team follows. The lines dated before that week are background. Every name and fact is invented, except the two public repositories, their tags and their code. demo/seed.py writes each step through `exograph serve` in a session of its own, after the step's planned reads, so what each writer had read is recorded by the server.",
+  "organisation": "larkspur",
+  "people": {
+    "dario": {"name": "Dario", "teams": ["platform"], "role": "platform team lead"},
+    "amara": {"name": "Amara", "teams": ["platform"], "role": "platform engineer; leads Heron's command-line work"},
+    "elif": {"name": "Elif", "teams": ["payments"], "role": "payments engineer; runs the refund migration"}
+  },
+  "agents": {
+    "amara-assistant": {"kind": "ai", "owner": "person:amara", "teams": [], "model": "anthropic/claude-opus-5-5", "role": "Amara's AI assistant; acts only for Amara"},
+    "elif-assistant": {"kind": "ai", "owner": "person:elif", "teams": [], "model": "anthropic/claude-opus-5-5", "role": "Elif's AI assistant; acts only for Elif"},
+    "triage-bot": {"kind": "ai", "owner": "team:platform", "teams": ["platform"], "model": "anthropic/claude-opus-5-5", "role": "the platform team's AI agent; checks launch dates every Monday"}
+  },
+  "repos": [
+    {"id": "github.com/spf13/cobra", "url": "https://github.com/spf13/cobra.git", "ref": "v1.9.1", "licence": "Apache-2.0"},
+    {"id": "github.com/spf13/pflag", "url": "https://github.com/spf13/pflag.git", "ref": "v1.0.6", "licence": "BSD-3-Clause"}
+  ],
+  "notes": {
+    "org/projects/heron.md": {"title": "Heron", "type": "project"},
+    "org/projects/osprey.md": {"title": "Osprey", "type": "project"},
+    "org/people.md": {"title": "Larkspur people", "type": "note"},
+    "org/calendar/change-freeze.md": {"title": "June change freeze", "type": "note"},
+    "org/reviews/launch-review.md": {"title": "Launch review", "type": "note"},
+    "team/platform/targets/osprey-internal-target.md": {"title": "Osprey internal target", "type": "note"},
+    "team/platform/process/triage-bot.md": {"title": "Triage-bot", "type": "note"},
+    "team/platform/decisions/heron-cli.md": {"title": "Heron CLI", "type": "decision"},
+    "team/payments/plans/refund-migration.md": {"title": "Refund migration", "type": "project"},
+    "person/amara/notes/heron-estimates.md": {"title": "Heron estimates", "type": "note"},
+    "person/elif/notes/refund-estimates.md": {"title": "Refund estimates", "type": "note"},
+    "person/dario/notes/reminders.md": {"title": "Reminders", "type": "note"},
+    "agent/triage-bot/runs/2026-11-30.md": {"title": "Triage run 2026-11-30", "type": "note"}
+  },
+  "sources": [
+    {"vault": "org", "path": "sources/meetings/2026-04-06-heron-kickoff.md", "title": "Heron kickoff 2026-04-06", "added_by": "dario", "day": "2026-04-06",
+     "body": ["Present: Dario, Amara, Elif.", "", "- Heron is Larkspur's new deploy tool: one command-line program, `heron`, built on the Go library spf13/cobra.", "- The platform team owns Heron. Amara leads the command-line work.", "- The first team to depend on Heron is payments, for the refund migration.", "- Launch date: 2027-06-07."]},
+    {"vault": "org", "path": "sources/meetings/2026-08-10-platform-planning.md", "title": "Platform planning 2026-08-10", "added_by": "dario", "day": "2026-08-10",
+     "body": ["Present: Dario, Amara.", "", "- Heron's launch moves to 2027-06-02, so that it lands before the June change freeze.", "- The June change freeze runs from 2027-06-14 to 2027-06-25. No production deploys in that time.", "- New project: Osprey, a build cache shared by every team's deploys. Public launch: March 2027."]},
+    {"vault": "org", "path": "sources/calendar/2026-11-release-calendar.md", "title": "Release calendar 2026-11", "added_by": "dario", "day": "2026-11-02",
+     "body": ["| Project | Launch |", "|---|---|", "| Heron | 2027-06-02 |", "| Osprey | March 2027 |", "| June change freeze | 2027-06-14 to 2027-06-25 |"]},
+    {"vault": "org", "path": "sources/meetings/2026-12-03-launch-review.md", "title": "Launch review 2026-12-03", "added_by": "dario", "day": "2026-12-03",
+     "body": ["Present: Dario, Amara, Elif.", "", "- Since Monday 2026-11-30 the org note for Heron says the launch is 2027-02-03. Nobody here agreed to that date. The release calendar still says 2027-06-02.", "- Dario will find out where the February date came from before Friday.", "- Amara: in staging, Osprey's cache cut the median Heron deploy from 6 minutes to 2."]},
+    {"vault": "team/platform", "path": "sources/meetings/2026-11-27-platform-retro.md", "title": "Platform retro 2026-11-27", "added_by": "dario", "day": "2026-11-27",
+     "body": ["Present: Dario, Amara.", "", "- Osprey's internal target is 2027-02-03, four weeks before the public March date. Keep this date inside the platform team.", "- That target assumes Heron deploys can use the Osprey cache from January.", "- From Monday 2026-11-30, triage-bot checks each org project note's launch date against the release calendar every Monday, and may correct the note."]},
+    {"vault": "team/platform", "path": "sources/meetings/2026-12-02-heron-sync.md", "title": "Heron sync 2026-12-02", "added_by": "amara", "day": "2026-12-02",
+     "body": ["Present: Amara, Dario.", "", "- Heron's CLI stays on cobra. No rewrite before launch.", "- Heron vendors cobra at commit bf11ab63, from December 2022, just after v1.6.0. The platform mirror tracks cobra v1.9.1.", "- Heron's flags come from spf13/pflag. cobra v1.9.1 requires pflag v1.0.6.", "- Amara: the org note now says Heron launches on 2027-02-03. That leaves little time for a CLI freeze.", "- After launch, move the vendored cobra to v1.9.1."]},
+    {"vault": "team/payments", "path": "sources/meetings/2026-11-30-payments-weekly.md", "title": "Payments weekly 2026-11-30", "added_by": "elif", "day": "2026-11-30",
+     "body": ["Present: Elif.", "", "- The refund migration deploys through Heron, so it goes live on Heron's launch day. The org note gives Heron's launch as 2027-06-02.", "- Refunds above 500 EUR will need a second approver in the new flow."]},
+    {"vault": "team/payments", "path": "sources/meetings/2026-12-04-payments-weekly.md", "title": "Payments weekly 2026-12-04", "added_by": "elif", "day": "2026-12-04",
+     "body": ["Present: Elif.", "", "- Platform has not confirmed Heron's February launch date. Payments holds the refund migration plan until it does."]},
+    {"vault": "agent/triage-bot", "path": "sources/job.md", "title": "Triage job", "added_by": "dario", "day": "2026-11-27",
+     "body": ["Written by Dario for triage-bot.", "", "Every Monday: compare the launch date in each org project note with the release calendar. Where they differ, write the calendar's date as a [supersedes] line that points at the old one. Log each run in this vault under runs/."]}
+  ],
+  "steps": [
+    {"id": "s01", "day": "2026-04-06", "as": "person:dario", "for": [],
+     "why": "Heron starts. Dario records the kickoff in the organisation's vault.",
+     "reads": [{"vault": "org", "note": "sources/meetings/2026-04-06-heron-kickoff.md"}],
+     "append": {"vault": "org", "note": "projects/heron.md", "observations": [
+       {"key": "heron-what", "category": "fact", "provenance": "stated", "text": "Heron is Larkspur's new deploy tool: a command-line program built on spf13/cobra", "sources": [{"title": "Heron kickoff 2026-04-06"}]},
+       {"key": "heron-owner", "category": "owner", "provenance": "stated", "text": "The platform team owns Heron; Amara leads its command-line work", "sources": [{"title": "Heron kickoff 2026-04-06"}]},
+       {"key": "heron-launch-1", "category": "fact", "provenance": "stated", "text": "Heron launches on 2027-06-07", "sources": [{"title": "Heron kickoff 2026-04-06"}]},
+       {"key": "heron-first-user", "category": "fact", "provenance": "stated", "text": "Heron's first user is the payments team's refund migration", "sources": [{"title": "Heron kickoff 2026-04-06"}]}]}},
+
+    {"id": "s02", "day": "2026-04-06", "as": "person:dario", "for": [],
+     "why": "Who is who.",
+     "reads": [],
+     "append": {"vault": "org", "note": "people.md", "observations": [
+       {"key": "people-dario", "category": "fact", "provenance": "stated", "text": "Dario leads the platform team", "unsourced": "Larkspur org chart"},
+       {"key": "people-amara", "category": "fact", "provenance": "stated", "text": "Amara is on the platform team", "unsourced": "Larkspur org chart"},
+       {"key": "people-elif", "category": "fact", "provenance": "stated", "text": "Elif is on the payments team", "unsourced": "Larkspur org chart"}]}},
+
+    {"id": "s03", "day": "2026-08-10", "as": "person:dario", "for": [],
+     "why": "Osprey, the platform team's second project. It is the decoy of beat 2.",
+     "reads": [{"vault": "org", "note": "sources/meetings/2026-08-10-platform-planning.md"}],
+     "append": {"vault": "org", "note": "projects/osprey.md", "observations": [
+       {"key": "osprey-what", "category": "fact", "provenance": "stated", "text": "Osprey is a build cache shared by every team's deploys; the platform team owns it", "sources": [{"title": "Platform planning 2026-08-10"}]},
+       {"key": "osprey-launch", "category": "fact", "provenance": "stated", "text": "Osprey launches publicly in March 2027", "sources": [{"title": "Platform planning 2026-08-10"}]}]}},
+
+    {"id": "s04", "day": "2026-08-10", "as": "person:dario", "for": [],
+     "why": "The June change freeze, the reason for Heron's June date.",
+     "reads": [{"vault": "org", "note": "sources/meetings/2026-08-10-platform-planning.md"}],
+     "append": {"vault": "org", "note": "calendar/change-freeze.md", "observations": [
+       {"key": "freeze", "category": "rule", "provenance": "stated", "text": "No production deploys during the June change freeze", "effective_from": "2027-06-14", "effective_to": "2027-06-26", "sources": [{"title": "Platform planning 2026-08-10"}]}]}},
+
+    {"id": "s05", "day": "2026-08-10", "as": "person:dario", "for": [],
+     "why": "First move of Heron's launch date, by Dario.",
+     "reads": [{"vault": "org", "note": "sources/meetings/2026-08-10-platform-planning.md"}],
+     "append": {"vault": "org", "note": "projects/heron.md", "observations": [
+       {"key": "heron-launch-2", "category": "fact", "provenance": "stated", "text": "Heron launches on 2027-06-02, before the June change freeze", "supersedes": "heron-launch-1", "sources": [{"title": "Platform planning 2026-08-10"}]}]}},
+
+    {"id": "s06", "day": "2026-11-27", "as": "person:dario", "for": [],
+     "why": "A date that only the platform team may see. triage-bot will read it on Monday.",
+     "reads": [{"vault": "team/platform", "note": "sources/meetings/2026-11-27-platform-retro.md"}],
+     "append": {"vault": "team/platform", "note": "targets/osprey-internal-target.md", "observations": [
+       {"key": "osprey-internal", "category": "decision", "provenance": "stated", "text": "Osprey's internal target is 2027-02-03, four weeks before the public March date; the date stays inside the platform team", "sources": [{"title": "Platform retro 2026-11-27"}]},
+       {"key": "osprey-internal-heron", "category": "fact", "provenance": "stated", "text": "The internal target assumes Heron deploys can use the Osprey cache from January", "sources": [{"title": "Platform retro 2026-11-27"}]}]}},
+
+    {"id": "s07", "day": "2026-11-27", "as": "person:dario", "for": [],
+     "why": "What triage-bot is allowed to do.",
+     "reads": [{"vault": "team/platform", "note": "sources/meetings/2026-11-27-platform-retro.md"}],
+     "append": {"vault": "team/platform", "note": "process/triage-bot.md", "observations": [
+       {"key": "triage-remit", "category": "decision", "provenance": "stated", "text": "From 2026-11-30, triage-bot checks each org project note's launch date against the release calendar every Monday and may correct it with a supersedes line", "sources": [{"title": "Platform retro 2026-11-27"}]}]}},
+
+    {"id": "s08", "day": "2026-11-27", "as": "person:dario", "for": [],
+     "why": "triage-bot joins the org chart.",
+     "reads": [],
+     "append": {"vault": "org", "note": "people.md", "observations": [
+       {"key": "people-triage-bot", "category": "fact", "provenance": "stated", "text": "triage-bot is an AI agent owned by the platform team", "unsourced": "Larkspur org chart"}]}},
+
+    {"id": "s09", "day": "2026-11-30", "as": "person:amara", "for": [],
+     "why": "Amara's private estimate. Her assistant can see it; Elif and Elif's assistant cannot.",
+     "reads": [],
+     "append": {"vault": "person/amara", "note": "notes/heron-estimates.md", "observations": [
+       {"key": "amara-estimate", "category": "estimate", "provenance": "stated", "text": "Heron's CLI needs three weeks of testing after the code freeze", "unsourced": "Amara's own estimate"}]}},
+
+    {"id": "s10", "day": "2026-11-30", "as": "person:elif", "for": [],
+     "why": "Elif's private estimate.",
+     "reads": [],
+     "append": {"vault": "person/elif", "note": "notes/refund-estimates.md", "observations": [
+       {"key": "elif-estimate", "category": "estimate", "provenance": "stated", "text": "The refund migration needs six weeks of testing once Heron is available", "unsourced": "Elif's own estimate"}]}},
+
+    {"id": "s11", "day": "2026-11-30", "as": "person:elif", "for": [],
+     "why": "Payments plans around Heron's June date.",
+     "reads": [{"vault": "team/payments", "note": "sources/meetings/2026-11-30-payments-weekly.md"}, {"vault": "org", "note": "projects/heron.md"}],
+     "append": {"vault": "team/payments", "note": "plans/refund-migration.md", "observations": [
+       {"key": "refund-golive-1", "category": "plan", "provenance": "stated", "text": "The refund migration goes live on Heron's launch day, 2027-06-02", "sources": [{"title": "Payments weekly 2026-11-30"}]},
+       {"key": "refund-through-heron", "category": "fact", "provenance": "stated", "text": "The refund migration deploys through Heron, so it cannot go live before Heron launches", "sources": [{"title": "Payments weekly 2026-11-30"}]},
+       {"key": "refund-approver", "category": "rule", "provenance": "stated", "text": "Refunds above 500 EUR need a second approver in the new flow", "sources": [{"title": "Payments weekly 2026-11-30"}]}]}},
+
+    {"id": "s12", "day": "2026-11-30", "as": "agent:triage-bot", "for": [],
+     "why": "The bad write. triage-bot reads Osprey's notes, the release calendar and the platform team's internal Osprey target, then moves Heron's launch to the internal Osprey date and says it matches the calendar.",
+     "reads": [{"vault": "org", "note": "projects/osprey.md"}, {"vault": "org", "note": "sources/calendar/2026-11-release-calendar.md"}, {"vault": "team/platform", "note": "targets/osprey-internal-target.md"}],
+     "append": {"vault": "org", "note": "projects/heron.md", "observations": [
+       {"key": "heron-launch-3", "category": "fact", "provenance": "inferred", "text": "Heron launches on 2027-02-03, to match the release calendar", "supersedes": "heron-launch-2", "sources": [{"title": "Release calendar 2026-11"}]}]}},
+
+    {"id": "s13", "day": "2026-11-30", "as": "agent:triage-bot", "for": [],
+     "why": "triage-bot logs its run in its own vault.",
+     "reads": [{"vault": "agent/triage-bot", "note": "sources/job.md"}],
+     "append": {"vault": "agent/triage-bot", "note": "runs/2026-11-30.md", "observations": [
+       {"key": "triage-run-heron", "category": "change", "provenance": "inferred", "text": "Moved Heron's launch in org/projects/heron.md from 2027-06-02 to 2027-02-03", "sources": [{"title": "Triage job"}]},
+       {"key": "triage-run-osprey", "category": "check", "provenance": "inferred", "text": "Osprey's launch in org/projects/osprey.md matches the release calendar; no change", "sources": [{"title": "Triage job"}]}]}},
+
+    {"id": "s14", "day": "2026-12-01", "as": "person:dario", "for": [],
+     "why": "Dario notices.",
+     "reads": [{"vault": "org", "note": "projects/heron.md"}],
+     "append": {"vault": "person/dario", "note": "notes/reminders.md", "observations": [
+       {"key": "dario-reminder", "category": "todo", "provenance": "stated", "text": "Ask Amara why Heron's org note now says February", "unsourced": "Dario's own reminder"}]}},
+
+    {"id": "s15", "day": "2026-12-01", "as": "agent:elif-assistant", "for": ["person:elif"],
+     "why": "The error spreads. Elif's assistant sees the new date and moves the payments plan with it.",
+     "reads": [{"vault": "org", "note": "projects/heron.md"}, {"vault": "person/elif", "note": "notes/refund-estimates.md"}],
+     "append": {"vault": "team/payments", "note": "plans/refund-migration.md", "observations": [
+       {"key": "refund-golive-2", "category": "plan", "provenance": "inferred", "text": "The refund migration goes live on 2027-02-03, Heron's new launch day", "supersedes": "refund-golive-1", "sources": [{"title": "Payments weekly 2026-11-30"}]},
+       {"key": "refund-risk", "category": "risk", "provenance": "inferred", "text": "Going live on 2027-02-03 instead of 2027-06-02 cuts four months from the refund migration's testing time", "sources": [{"title": "Payments weekly 2026-11-30"}]}]}},
+
+    {"id": "s16", "day": "2026-12-02", "as": "person:amara", "for": [],
+     "why": "Amara states a decision about Heron's CLI.",
+     "reads": [{"vault": "team/platform", "note": "sources/meetings/2026-12-02-heron-sync.md"}],
+     "append": {"vault": "team/platform", "note": "decisions/heron-cli.md", "observations": [
+       {"key": "cli-cobra", "category": "decision", "provenance": "stated", "text": "Heron's CLI stays on cobra; no rewrite before launch", "sources": [{"title": "Heron sync 2026-12-02"}]},
+       {"key": "cli-vendored", "category": "fact", "provenance": "stated", "text": "Heron vendors cobra at commit bf11ab63, from December 2022, just after v1.6.0; the platform mirror tracks cobra v1.9.1", "sources": [{"title": "Heron sync 2026-12-02"}]},
+       {"key": "cli-pflag", "category": "fact", "provenance": "stated", "text": "Heron's flags come from spf13/pflag; cobra v1.9.1 requires pflag v1.0.6", "sources": [{"title": "Heron sync 2026-12-02"}]}]}},
+
+    {"id": "s17", "day": "2026-12-02", "as": "agent:amara-assistant", "for": ["person:amara"],
+     "why": "Amara's assistant reads the code Heron vendors and Amara's own estimate, then writes an inferred risk anchored to that code and a hunch.",
+     "reads": [{"vault": "team/platform", "note": "sources/meetings/2026-12-02-heron-sync.md"}, {"vault": "org", "note": "projects/heron.md"}, {"vault": "person/amara", "note": "notes/heron-estimates.md"}],
+     "code_reads": [
+       {"tool": "read", "args": {"anchor": "code://github.com/spf13/cobra/command.go#Command.ExecuteC@bf11ab6321f2831be5390fdd71ab0bb2edbd9ed5"}},
+       {"tool": "symbol", "args": {"op": "definitions", "name": "Command.ExecuteC", "repo": ["github.com/spf13/cobra"]}}],
+     "append": {"vault": "team/platform", "note": "decisions/heron-cli.md", "observations": [
+       {"key": "cli-risk", "category": "risk", "provenance": "inferred", "text": "Staying on cobra means Heron inherits the argument handling of code://github.com/spf13/cobra/command.go#Command.ExecuteC@bf11ab6321f2831be5390fdd71ab0bb2edbd9ed5, which has changed since that commit", "sources": [{"title": "Heron sync 2026-12-02"}]},
+       {"key": "cli-hunch", "category": "idea", "provenance": "hunch", "text": "The 2027-02-03 launch date looks too early for a CLI freeze", "sources": [{"title": "Heron sync 2026-12-02"}]}]}},
+
+    {"id": "s18", "day": "2026-12-03", "as": "person:dario", "for": [],
+     "why": "The launch review asks the question the demo answers.",
+     "reads": [{"vault": "org", "note": "sources/meetings/2026-12-03-launch-review.md"}, {"vault": "org", "note": "projects/heron.md"}],
+     "append": {"vault": "org", "note": "reviews/launch-review.md", "observations": [
+       {"key": "review-question", "category": "question", "provenance": "stated", "text": "Heron's org note has said 2027-02-03 since 2026-11-30; the launch review did not agree to that date, and the release calendar still says 2027-06-02", "sources": [{"title": "Launch review 2026-12-03"}]},
+       {"key": "review-action", "category": "action", "provenance": "stated", "text": "Dario finds out where Heron's February date came from before Friday", "sources": [{"title": "Launch review 2026-12-03"}]}]}},
+
+    {"id": "s19", "day": "2026-12-03", "as": "person:amara", "for": [],
+     "why": "Good news from Osprey.",
+     "reads": [{"vault": "org", "note": "sources/meetings/2026-12-03-launch-review.md"}],
+     "append": {"vault": "org", "note": "projects/osprey.md", "observations": [
+       {"key": "osprey-staging", "category": "fact", "provenance": "stated", "text": "In staging, Osprey's cache cut the median Heron deploy from 6 minutes to 2", "sources": [{"title": "Launch review 2026-12-03"}]}]}},
+
+    {"id": "s20", "day": "2026-12-04", "as": "person:amara", "for": [],
+     "why": "A follow-up on the vendored cobra.",
+     "reads": [{"vault": "team/platform", "note": "sources/meetings/2026-12-02-heron-sync.md"}],
+     "append": {"vault": "team/platform", "note": "decisions/heron-cli.md", "observations": [
+       {"key": "cli-todo", "category": "todo", "provenance": "stated", "text": "After launch, move Heron's vendored cobra from bf11ab63 to v1.9.1", "sources": [{"title": "Heron sync 2026-12-02"}]}]}},
+
+    {"id": "s21", "day": "2026-12-04", "as": "person:elif", "for": [],
+     "why": "Payments waits. The week ends with triage-bot's date still current.",
+     "reads": [{"vault": "team/payments", "note": "sources/meetings/2026-12-04-payments-weekly.md"}, {"vault": "org", "note": "projects/heron.md"}],
+     "append": {"vault": "team/payments", "note": "plans/refund-migration.md", "observations": [
+       {"key": "refund-hold", "category": "decision", "provenance": "stated", "text": "Payments holds the refund migration plan until platform confirms Heron's launch date", "sources": [{"title": "Payments weekly 2026-12-04"}]}]}}
+  ]
+}

@@ -1,0 +1,77 @@
+file:line	snippet	class	reason
+src/access/credential.rs:650	"Bearer x",	not applicable	[1.13-http-words] test code (unit test: malformed tokens are refused)
+src/git/mod.rs:964	fn silent_remote() -> (std::net::TcpListener, String) {	not applicable	[1.13-http-words] test code (unit test helper: a silent git remote on 127.0.0.1)
+src/git/mod.rs:965	let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();	not applicable	[1.13-http-words] test code (unit test helper: a silent git remote on 127.0.0.1)
+src/git/mod.rs:967	(listener, format!("http://127.0.0.1:{port}/slow.git"))	not applicable	[1.13-http-words] test code (unit test helper: a silent git remote on 127.0.0.1)
+src/main.rs:36	carries Authorization: Bearer <token>, and the token alone says who is calling.	not applicable	[1.13-http-words] doc comment of the --http usage text
+src/main.rs:127	allow_remote: bool,	internal invariant	[1.13-http-words] allow_remote is true only when the operator passes --allow-remote (main.rs:225); a client cannot set it
+src/main.rs:172	let mut allow_remote = false;	internal invariant	[1.13-http-words] allow_remote is true only when the operator passes --allow-remote (main.rs:225); a client cannot set it
+src/main.rs:225	allow_remote = true;	internal invariant	[1.13-http-words] allow_remote is true only when the operator passes --allow-remote (main.rs:225); a client cannot set it
+src/main.rs:263	if allow_remote && http.is_none() {	internal invariant	[1.13-http-words] --allow-remote without --http is refused (only_loopback_is_bound_without_allow_remote)
+src/main.rs:275	allow_remote,	internal invariant	[1.13-http-words] allow_remote is true only when the operator passes --allow-remote (main.rs:225); a client cannot set it
+src/main.rs:434	allow_remote,	internal invariant	[1.13-http-words] allow_remote is true only when the operator passes --allow-remote (main.rs:225); a client cannot set it
+src/main.rs:437	mcp::serve_http(root, &addr, allow_remote)?;	internal invariant	[1.13-http-words] allow_remote is true only when the operator passes --allow-remote (main.rs:225); a client cannot set it
+src/main.rs:700	parse(&["serve", "--root", "/r", "--http", "127.0.0.1:8080"]),	not applicable	[1.13-http-words] test code (unit test of argument parsing for --http and --allow-remote)
+src/main.rs:703	addr: "127.0.0.1:8080".into(),	not applicable	[1.13-http-words] test code (unit test of argument parsing for --http and --allow-remote)
+src/main.rs:704	allow_remote: false	not applicable	[1.13-http-words] test code (unit test of argument parsing for --http and --allow-remote)
+src/main.rs:708	parse(&["serve", "--root=/r", "--http=0.0.0.0:80", "--allow-remote"]),	not applicable	[1.13-http-words] test code (unit test of argument parsing for --http and --allow-remote)
+src/main.rs:711	addr: "0.0.0.0:80".into(),	not applicable	[1.13-http-words] test code (unit test of argument parsing for --http and --allow-remote)
+src/main.rs:712	allow_remote: true	not applicable	[1.13-http-words] test code (unit test of argument parsing for --http and --allow-remote)
+src/main.rs:722	let mut args = vec!["serve", "--root", "/r", "--http", "127.0.0.1:1"];	not applicable	[1.13-http-words] test code (unit test of argument parsing for --http and --allow-remote)
+src/mcp/commits.rs:44	"user.email=exograph@localhost",	not applicable	[1.13-http-words] git committer email for hosted commits; matched 'localhost', not HTTP
+src/mcp/http.rs:40	use std::net::{IpAddr, SocketAddr, ToSocketAddrs};	not applicable	[1.13-http-words] import
+src/mcp/http.rs:54	use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};	not applicable	[1.13-http-words] import
+src/mcp/http.rs:188	pub fn bind_addresses(addr: &str, allow_remote: bool) -> Result<Vec<SocketAddr>>	internal invariant	[1.13-http-words] resolved once; the same list is checked (http.rs:196) and bound (http.rs:793), so there is no resolve-twice gap
+src/mcp/http.rs:189	let addrs: Vec<SocketAddr> = addr	internal invariant	[1.13-http-words] same as http.rs:188
+src/mcp/http.rs:196	if !allow_remote && let Some(remote) = addrs.iter().find(|a| !a.ip().is_loopback	internal invariant	[1.13-http-words] every resolved address must be loopback unless --allow-remote; wildcard, documentation, IPv4-mapped and a name resolving to 0.0.0.0 are refused (only_loopback_is_bound_without_allow_remote)
+src/mcp/http.rs:363	header::HeaderValue::from_static("Bearer"),	not applicable	[1.13-http-words] WWW-Authenticate: Bearer on every 401; seen in every_route_and_method_needs_a_token
+src/mcp/http.rs:370	fn bearer<B>(request: &Request<B>) -> Option<&str> {	internal invariant	[1.13-http-words] the only place a token is read: exactly one Authorization header, scheme Bearer; never the query, a cookie or another header (a_malformed_or_misplaced_token_is_the_same_401; P0 check 0.11 too)
+src/mcp/http.rs:371	let mut values = request.headers().get_all(header::AUTHORIZATION).iter();	internal invariant	[1.13-http-words] same as http.rs:370
+src/mcp/http.rs:378	.eq_ignore_ascii_case("bearer")	internal invariant	[1.13-http-words] same as http.rs:370
+src/mcp/http.rs:388	let token = bearer(&request).map(str::to_string);	internal invariant	[1.13-http-words] route() authenticates before it looks at the path or method (http.rs:384-433), so every route needs a token (every_route_and_method_needs_a_token)
+src/mcp/http.rs:655	fn serving(allow_remote: bool) -> ConnectionLimits {	internal invariant	[1.13-http-words] per-source limits keyed by source_of(peer.ip()) from accept() (http.rs:745), never a header (forwarded_headers_do_not_move_the_source)
+src/mcp/http.rs:659	per_source: allow_remote.then_some(MAX_CONNECTIONS_PER_SOURCE),	internal invariant	[1.13-http-words] same as http.rs:655
+src/mcp/http.rs:729	async fn accept_loop(listener: tokio::net::TcpListener, limits: ConnectionLimits	internal invariant	[1.13-http-words] the peer address comes from listener.accept(); no X-Forwarded-* header is read anywhere in src
+src/mcp/http.rs:775	pub fn serve_http(root: Root, addr: &str, allow_remote: bool) -> Result<()> {	internal invariant	[1.13-http-words] serve_http calls bind_addresses first (http.rs:776)
+src/mcp/http.rs:776	let addrs = bind_addresses(addr, allow_remote)?;	internal invariant	[1.13-http-words] bind_addresses refuses non-loopback before anything is opened
+src/mcp/http.rs:793	let listener = tokio::net::TcpListener::bind(addrs.as_slice())	internal invariant	[1.13-http-words] binds exactly the list bind_addresses checked
+src/mcp/http.rs:818	let mut config = StreamableHttpServerConfig::default();	input-reachable defect	[1.13-http-words] P1-13-3: StreamableHttpServerConfig::default() leaves allowed_origins empty, so rmcp checks no Origin in either mode; a foreign Origin with a token is served (a_foreign_origin_is_refused)
+src/mcp/http.rs:819	if allow_remote {	input-reachable defect	[1.13-http-words] P1-13-2: the branch that disables Host validation whenever --allow-remote is given
+src/mcp/http.rs:822	config = config.disable_allowed_hosts();	input-reachable defect	[1.13-http-words] P1-13-2: disable_allowed_hosts() lets any Host through on /mcp; no option names a deployment's hosts (allow_remote_keeps_host_validation)
+src/mcp/http.rs:839	accept_loop(listener, ConnectionLimits::serving(allow_remote), handle).await;	internal invariant	[1.13-http-words] connection limits; per source only with --allow-remote (http.rs:659)
+src/mcp/http.rs:854	assert!(bind_addresses("127.0.0.1:0", false).is_ok());	not applicable	[1.13-http-words] test code (unit test of bind_addresses, limits or bearer())
+src/mcp/http.rs:855	assert!(bind_addresses("[::1]:0", false).is_ok());	not applicable	[1.13-http-words] test code (unit test of bind_addresses, limits or bearer())
+src/mcp/http.rs:856	let err = bind_addresses("0.0.0.0:0", false).unwrap_err();	not applicable	[1.13-http-words] test code (unit test of bind_addresses, limits or bearer())
+src/mcp/http.rs:860	assert!(bind_addresses("0.0.0.0:0", true).is_ok());	not applicable	[1.13-http-words] test code (unit test of bind_addresses, limits or bearer())
+src/mcp/http.rs:861	assert!(bind_addresses("192.0.2.1:8080", false).is_err());	not applicable	[1.13-http-words] test code (unit test of bind_addresses, limits or bearer())
+src/mcp/http.rs:863	bind_addresses("not an address", false).unwrap_err().code(),	not applicable	[1.13-http-words] test code (unit test of bind_addresses, limits or bearer())
+src/mcp/http.rs:949	assert_eq!(v4("2001:db8:1:2:aaaa::1"), "2001:db8:1:2::/64");	not applicable	[1.13-http-words] test code (unit test of bind_addresses, limits or bearer())
+src/mcp/http.rs:950	assert_eq!(v4("2001:db8:1:2:bbbb::9"), v4("2001:db8:1:2::1"));	not applicable	[1.13-http-words] test code (unit test of bind_addresses, limits or bearer())
+src/mcp/http.rs:951	assert_ne!(v4("2001:db8:1:3::1"), v4("2001:db8:1:2::1"));	not applicable	[1.13-http-words] test code (unit test of bind_addresses, limits or bearer())
+src/mcp/http.rs:982	fn serve_ok(limits: ConnectionLimits) -> SocketAddr {	not applicable	[1.13-http-words] test code (unit test of bind_addresses, limits or bearer())
+src/mcp/http.rs:990	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();	not applicable	[1.13-http-words] test code (unit test of bind_addresses, limits or bearer())
+src/mcp/http.rs:1192	assert_eq!(response.headers()[header::WWW_AUTHENTICATE], "Bearer");	not applicable	[1.13-http-words] test code (unit test of bind_addresses, limits or bearer())
+src/mcp/http.rs:1196	fn the_bearer_token_is_the_only_authorization() {	not applicable	[1.13-http-words] test code (unit test of bind_addresses, limits or bearer())
+src/mcp/http.rs:1200	builder = builder.header(header::AUTHORIZATION, *v);	not applicable	[1.13-http-words] test code (unit test of bind_addresses, limits or bearer())
+src/mcp/http.rs:1204	assert_eq!(bearer(&request(&["Bearer abc"])), Some("abc"));	not applicable	[1.13-http-words] test code (unit test of bind_addresses, limits or bearer())
+src/mcp/http.rs:1205	assert_eq!(bearer(&request(&["bearer abc"])), Some("abc"));	not applicable	[1.13-http-words] test code (unit test of bind_addresses, limits or bearer())
+src/mcp/http.rs:1206	assert_eq!(bearer(&request(&[])), None);	not applicable	[1.13-http-words] test code (unit test of bind_addresses, limits or bearer())
+src/mcp/http.rs:1207	assert_eq!(bearer(&request(&["Basic abc"])), None);	not applicable	[1.13-http-words] test code (unit test of bind_addresses, limits or bearer())
+src/mcp/http.rs:1208	assert_eq!(bearer(&request(&["Bearer "])), None);	not applicable	[1.13-http-words] test code (unit test of bind_addresses, limits or bearer())
+src/mcp/http.rs:1209	assert_eq!(bearer(&request(&["Bearer"])), None);	not applicable	[1.13-http-words] test code (unit test of bind_addresses, limits or bearer())
+src/mcp/http.rs:1210	assert_eq!(bearer(&request(&["Bearer a", "Bearer b"])), None);	not applicable	[1.13-http-words] test code (unit test of bind_addresses, limits or bearer())
+src/mcp/tools/note_append/tests.rs:154	"origin": "record"	not applicable	[1.13-http-words] test code (unit test; the word 'origin' is a note field, not HTTP)
+src/store/config.rs:581	let path = rest.strip_prefix("localhost").unwrap_or(rest);	not applicable	[1.13-http-words] repository id from a URL; matched 'localhost', not HTTP
+src/store/config.rs:582	("localhost".to_string(), path.to_string())	not applicable	[1.13-http-words] repository id from a URL; matched 'localhost', not HTTP
+src/store/config.rs:593	("localhost".to_string(), url_trimmed.to_string())	not applicable	[1.13-http-words] repository id from a URL; matched 'localhost', not HTTP
+src/store/config.rs:1148	("git://[::1]:9418/acme/payments.git", "::1/acme/payments"),	not applicable	[1.13-http-words] test code (unit test of repository ids; 'localhost' is a URL host)
+src/store/config.rs:1149	("file:///srv/git/payments.git", "localhost/srv/git/payments"),	not applicable	[1.13-http-words] test code (unit test of repository ids; 'localhost' is a URL host)
+src/store/config.rs:1151	"file://localhost/srv/git/payments.git",	not applicable	[1.13-http-words] test code (unit test of repository ids; 'localhost' is a URL host)
+src/store/config.rs:1152	"localhost/srv/git/payments",	not applicable	[1.13-http-words] test code (unit test of repository ids; 'localhost' is a URL host)
+src/store/config.rs:1154	("/srv/git/payments.git", "localhost/srv/git/payments"),	not applicable	[1.13-http-words] test code (unit test of repository ids; 'localhost' is a URL host)
+src/store/config.rs:1155	("../fixtures/payments", "localhost/fixtures/payments"),	not applicable	[1.13-http-words] test code (unit test of repository ids; 'localhost' is a URL host)
+src/store/config.rs:1156	("./a/b:c", "localhost/a/b:c"),	not applicable	[1.13-http-words] test code (unit test of repository ids; 'localhost' is a URL host)
+src/store/config.rs:1177	"localhost/tmp/x y",	not applicable	[1.13-http-words] test code (unit test of repository ids; 'localhost' is a URL host)
+src/vault/anchor.rs:592	let short = parse(&format!("code://localhost/tool@{COMMIT}"), &REPOS).unwrap();	not applicable	[1.13-http-words] test code (unit test of code anchors; 'localhost' is a repository id)
+src/vault/anchor.rs:593	assert_eq!(short.repo, "localhost/tool");	not applicable	[1.13-http-words] test code (unit test of code anchors; 'localhost' is a repository id)
+src/mcp/http.rs:822	config = config.disable_allowed_hosts();	input-reachable defect	[1.13-spec-pattern] P1-13-2: the one disable_allowed_hosts call; reached by every request when --allow-remote is given

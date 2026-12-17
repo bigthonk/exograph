@@ -1,0 +1,42 @@
+A. stdio server; panic injected at hit 103 (query.rs:1328, the text of a read span)
+  [ok] the root is indexed by an unmarked run of sync
+  [ok] the call that panics is answered with an error, code internal: {"error": {"code": "internal", "message": "internal: tool read panicked: audit fault injection at hit 103"}}
+  [ok] the next call on the same session is answered: {"repos": [], "server": {"agent": "alex", "chain": ["person:alex"], "identity_tr ...
+  [ok] a search on the same session finds the note: {"hits": [{"by": {"actor": "person:alex", "kind": "unknown"}, "loc": {"checksum": "sha256:c68ff814e0c97907df8f3db99c0e2a ...
+  [ok] the same call panics again and is answered again
+  [ok] the server process is still running
+  [ok] the server exits with status 0 when its input closes: 0
+  [ok] standard error carries the panic message: exograph: serving <tmp>/a as indexer thread 'tokio-rt-worker' (58996764) panicked at src/lib.rs:65:9: audit fault injection at hit 103 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace thread  ...
+B. stdio server; panic injected at hit 53 (index.rs:567, every index pass over a note)
+  [ok] the indexer logs that a pass panicked: exograph: serving <tmp>/b as indexer thread 'exograph-indexer' (58996873) panicked at src/lib.rs:65:9: audit fault injection at hit 53 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace exograp ...
+  [ok] the server still answers status: {"repos": [], "server": {"agent": "alex", "chain": ["person:alex"], "identity_tr ...
+  [ok] search is answered, and does not find the note: the vault never gets indexed: {"hits": [], "more": false, "vaults": ["agent/test-agent", "org", "person/alex"]}
+      read of the note by path: error=False {"drift": [], "loc": {"checksum": "sha256:c68ff814e0c97907df8f3db99c0e2ada6e800788e9dc8ea1e5a3a25dbd3a210c", "note": "pricing.md", "vault": "person/alex"}, "tex ...
+  [ok] the indexer goes on trying: more than one pass panicked: 2 passes so far
+  [ok] the server process is still running
+  [ok] the server exits with status 0 when its input closes: 0
+B2. stdio server; panic injected at hit 88 (frontmatter.rs:385, reached only by a note whose frontmatter holds a [list]); that note is in person/alex, another note is in org
+  [ok] the indexer logs that a pass panicked
+  [ok] the note of the OTHER vault is not found either: one note that panics the pass keeps every vault of the root out of the index: {"hits": [], "more": false, "vaults": ["agent/test-agent", "org", "person/alex"]}
+  [ok] once the note is removed the same server indexes the root and finds the other note: {"hits": [{"by": {"actor": "person:alex", "kind": "unknown"}, "loc": {"checksum": "sha256:b1b3836fffa5de0f671393def6ea7d ...
+C. stdio server; panic injected at hit 31 (append.rs:766, placing a line in a section that exists, under the write lock)
+  [ok] the write that panics is answered with an error, code internal: {"error": {"code": "internal", "message": "internal: tool note_append panicked: audit fault injection at hit 31"}}
+  [ok] the note is byte for byte what it was
+      other entries beside the note after the panic: []
+  [ok] a second write on the same server, which does not reach the hit, succeeds: the write lock was released: {"author": {"actor": "agent:test-agent", "chain": ["person:alex", "agent:test-agent"], "harness": "audit 1", "harness_tr ...
+  [ok] a write from another process succeeds while the server is up: { "author": { "actor": "agent:test-agent", "chain": [ "person:alex", "agent:test-agent" ], "id": "315cad42", "identity_t ...
+  [ok] the server process is still running
+D. one-shot commands
+      exograph call read, panic in the tool: exit status 1; stdout '{ "error": { "code": "internal", "message": "internal: tool read panicked: audit fault injection at hit 103" } }'; stderr "thread 'main' (59001666) panicked at src/lib.rs:65:9: audit fault injection at hit 103 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace exograph: internal: tool read panic ..."
+  [ok] exograph call reports the panic as an error and exits with a failure status
+      exograph sync, panic in the index pass: exit status 101; stderr "thread 'main' (59001669) panicked at src/lib.rs:65:9: audit fault injection at hit 53 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"
+  [ok] exograph sync ends with a failure status
+  [ok] the next unmarked call reads the note: nothing was left broken on disk
+E. HTTP server; panic injected at hit 103 (query.rs:1328)
+  [ok] the request that panics gets a tool error, code internal: {"error": {"code": "internal", "message": "internal: tool read panicked: audit fault injection at hit 103"}}
+  [ok] the next request of the same session is answered: {"repos": [], "server": {"agent": "alex", "chain": ["person:alex"], "identity_tr ...
+  [ok] a second session is answered and finds the note: {"hits": [{"by": {"actor": "person:alex", "kind": "unknown"}, "loc": {"checksum": "sha256:c68ff814e0c97907df8f3db99c0e2a ...
+  [ok] the server process is still running
+  [ok] standard error carries the panic message
+
+Summary: a panic inside a tool call is caught. The caller gets the error code `internal` with the panic message, the server process and the session go on, the write lock is released, and the note is unchanged. A panic inside an index pass is caught and logged; the indexer tries again at its next tick, and until the cause is removed no vault of the root is indexed (notes are still read by path); once it is removed indexing resumes. One-shot commands end with a failure status.

@@ -1,0 +1,1610 @@
+{
+  "outcomes": [
+    {
+      "scenario": "Baseline",
+      "summary": "Success",
+      "log_path": "log/baseline.log",
+      "diff_path": null,
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 380.209528167,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 19.742928625,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/util.rs:188:5: replace now_unix -> i64 with 1",
+          "package": "exograph",
+          "file": "src/util.rs",
+          "function": {
+            "function_name": "now_unix",
+            "return_type": "-> i64",
+            "span": {
+              "start": {
+                "line": 186,
+                "column": 1
+              },
+              "end": {
+                "line": 192,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 188,
+              "column": 5
+            },
+            "end": {
+              "line": 191,
+              "column": 6
+            }
+          },
+          "replacement": "1",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "MissedMutant",
+      "log_path": "log/src__util.rs_line_188_col_5.log",
+      "diff_path": "diff/src__util.rs_line_188_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 400.724353792,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 9.081690083,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/util.rs:210:48: replace - with / in civil_from_days",
+          "package": "exograph",
+          "file": "src/util.rs",
+          "function": {
+            "function_name": "civil_from_days",
+            "return_type": "-> (i64, u32, u32)",
+            "span": {
+              "start": {
+                "line": 205,
+                "column": 1
+              },
+              "end": {
+                "line": 217,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 210,
+              "column": 48
+            },
+            "end": {
+              "line": 210,
+              "column": 49
+            }
+          },
+          "replacement": "/",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__util.rs_line_210_col_48.log",
+      "diff_path": "diff/src__util.rs_line_210_col_48.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 738.317895666,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 10.45680675,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/util.rs:210:33: replace + with - in civil_from_days",
+          "package": "exograph",
+          "file": "src/util.rs",
+          "function": {
+            "function_name": "civil_from_days",
+            "return_type": "-> (i64, u32, u32)",
+            "span": {
+              "start": {
+                "line": 205,
+                "column": 1
+              },
+              "end": {
+                "line": 217,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 210,
+              "column": 33
+            },
+            "end": {
+              "line": 210,
+              "column": 34
+            }
+          },
+          "replacement": "-",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__util.rs_line_210_col_33.log",
+      "diff_path": "diff/src__util.rs_line_210_col_33.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 340.525729791,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 12.205021375,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/util.rs:210:33: replace + with * in civil_from_days",
+          "package": "exograph",
+          "file": "src/util.rs",
+          "function": {
+            "function_name": "civil_from_days",
+            "return_type": "-> (i64, u32, u32)",
+            "span": {
+              "start": {
+                "line": 205,
+                "column": 1
+              },
+              "end": {
+                "line": 217,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 210,
+              "column": 33
+            },
+            "end": {
+              "line": 210,
+              "column": 34
+            }
+          },
+          "replacement": "*",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__util.rs_line_210_col_33_001.log",
+      "diff_path": "diff/src__util.rs_line_210_col_33_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 55.717363083,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 1.5498468330000001,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/util.rs:220:28: replace % with / in is_leap",
+          "package": "exograph",
+          "file": "src/util.rs",
+          "function": {
+            "function_name": "is_leap",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 219,
+                "column": 1
+              },
+              "end": {
+                "line": 221,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 220,
+              "column": 28
+            },
+            "end": {
+              "line": 220,
+              "column": 29
+            }
+          },
+          "replacement": "/",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__util.rs_line_220_col_28.log",
+      "diff_path": "diff/src__util.rs_line_220_col_28.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 63.122743667,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 8.818874749999999,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/util.rs:220:28: replace % with + in is_leap",
+          "package": "exograph",
+          "file": "src/util.rs",
+          "function": {
+            "function_name": "is_leap",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 219,
+                "column": 1
+              },
+              "end": {
+                "line": 221,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 220,
+              "column": 28
+            },
+            "end": {
+              "line": 220,
+              "column": 29
+            }
+          },
+          "replacement": "+",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__util.rs_line_220_col_28_001.log",
+      "diff_path": "diff/src__util.rs_line_220_col_28_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 34.296129542,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 2.266038583,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/util.rs:220:48: replace % with / in is_leap",
+          "package": "exograph",
+          "file": "src/util.rs",
+          "function": {
+            "function_name": "is_leap",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 219,
+                "column": 1
+              },
+              "end": {
+                "line": 221,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 220,
+              "column": 48
+            },
+            "end": {
+              "line": 220,
+              "column": 49
+            }
+          },
+          "replacement": "/",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__util.rs_line_220_col_48.log",
+      "diff_path": "diff/src__util.rs_line_220_col_48.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 57.104688708,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 11.584634167,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/util.rs:220:48: replace % with + in is_leap",
+          "package": "exograph",
+          "file": "src/util.rs",
+          "function": {
+            "function_name": "is_leap",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 219,
+                "column": 1
+              },
+              "end": {
+                "line": 221,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 220,
+              "column": 48
+            },
+            "end": {
+              "line": 220,
+              "column": 49
+            }
+          },
+          "replacement": "+",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__util.rs_line_220_col_48_001.log",
+      "diff_path": "diff/src__util.rs_line_220_col_48_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 44.784660375,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 11.237795916,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/util.rs:255:22: replace || with && in parse_rfc3339",
+          "package": "exograph",
+          "file": "src/util.rs",
+          "function": {
+            "function_name": "parse_rfc3339",
+            "return_type": "-> Option<i64>",
+            "span": {
+              "start": {
+                "line": 246,
+                "column": 1
+              },
+              "end": {
+                "line": 287,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 255,
+              "column": 22
+            },
+            "end": {
+              "line": 255,
+              "column": 24
+            }
+          },
+          "replacement": "&&",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__util.rs_line_255_col_22.log",
+      "diff_path": "diff/src__util.rs_line_255_col_22.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 20.339744792,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 4.786622958,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/util.rs:261:33: replace || with && in parse_rfc3339",
+          "package": "exograph",
+          "file": "src/util.rs",
+          "function": {
+            "function_name": "parse_rfc3339",
+            "return_type": "-> Option<i64>",
+            "span": {
+              "start": {
+                "line": 246,
+                "column": 1
+              },
+              "end": {
+                "line": 287,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 261,
+              "column": 33
+            },
+            "end": {
+              "line": 261,
+              "column": 35
+            }
+          },
+          "replacement": "&&",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__util.rs_line_261_col_33.log",
+      "diff_path": "diff/src__util.rs_line_261_col_33.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 20.114038042,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 6.751419333,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/util.rs:261:43: replace > with == in parse_rfc3339",
+          "package": "exograph",
+          "file": "src/util.rs",
+          "function": {
+            "function_name": "parse_rfc3339",
+            "return_type": "-> Option<i64>",
+            "span": {
+              "start": {
+                "line": 246,
+                "column": 1
+              },
+              "end": {
+                "line": 287,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 261,
+              "column": 43
+            },
+            "end": {
+              "line": 261,
+              "column": 44
+            }
+          },
+          "replacement": "==",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__util.rs_line_261_col_43.log",
+      "diff_path": "diff/src__util.rs_line_261_col_43.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 46.40367475,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 2.9610454170000002,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/util.rs:261:43: replace > with >= in parse_rfc3339",
+          "package": "exograph",
+          "file": "src/util.rs",
+          "function": {
+            "function_name": "parse_rfc3339",
+            "return_type": "-> Option<i64>",
+            "span": {
+              "start": {
+                "line": 246,
+                "column": 1
+              },
+              "end": {
+                "line": 287,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 261,
+              "column": 43
+            },
+            "end": {
+              "line": 261,
+              "column": 44
+            }
+          },
+          "replacement": ">=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__util.rs_line_261_col_43_001.log",
+      "diff_path": "diff/src__util.rs_line_261_col_43_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 45.20294475,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 3.080930625,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/util.rs:277:24: replace || with && in parse_rfc3339",
+          "package": "exograph",
+          "file": "src/util.rs",
+          "function": {
+            "function_name": "parse_rfc3339",
+            "return_type": "-> Option<i64>",
+            "span": {
+              "start": {
+                "line": 246,
+                "column": 1
+              },
+              "end": {
+                "line": 287,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 277,
+              "column": 24
+            },
+            "end": {
+              "line": 277,
+              "column": 26
+            }
+          },
+          "replacement": "&&",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__util.rs_line_277_col_24.log",
+      "diff_path": "diff/src__util.rs_line_277_col_24.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 36.005277667,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 2.5470040000000003,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/util.rs:277:19: replace > with == in parse_rfc3339",
+          "package": "exograph",
+          "file": "src/util.rs",
+          "function": {
+            "function_name": "parse_rfc3339",
+            "return_type": "-> Option<i64>",
+            "span": {
+              "start": {
+                "line": 246,
+                "column": 1
+              },
+              "end": {
+                "line": 287,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 277,
+              "column": 19
+            },
+            "end": {
+              "line": 277,
+              "column": 20
+            }
+          },
+          "replacement": "==",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__util.rs_line_277_col_19.log",
+      "diff_path": "diff/src__util.rs_line_277_col_19.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 34.763363917,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 3.192741667,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/util.rs:277:19: replace > with >= in parse_rfc3339",
+          "package": "exograph",
+          "file": "src/util.rs",
+          "function": {
+            "function_name": "parse_rfc3339",
+            "return_type": "-> Option<i64>",
+            "span": {
+              "start": {
+                "line": 246,
+                "column": 1
+              },
+              "end": {
+                "line": 287,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 277,
+              "column": 19
+            },
+            "end": {
+              "line": 277,
+              "column": 20
+            }
+          },
+          "replacement": ">=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__util.rs_line_277_col_19_001.log",
+      "diff_path": "diff/src__util.rs_line_277_col_19_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 31.895831875,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 2.562147,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/util.rs:277:30: replace > with == in parse_rfc3339",
+          "package": "exograph",
+          "file": "src/util.rs",
+          "function": {
+            "function_name": "parse_rfc3339",
+            "return_type": "-> Option<i64>",
+            "span": {
+              "start": {
+                "line": 246,
+                "column": 1
+              },
+              "end": {
+                "line": 287,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 277,
+              "column": 30
+            },
+            "end": {
+              "line": 277,
+              "column": 31
+            }
+          },
+          "replacement": "==",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__util.rs_line_277_col_30.log",
+      "diff_path": "diff/src__util.rs_line_277_col_30.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 32.1800665,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 3.02174775,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/util.rs:277:30: replace > with >= in parse_rfc3339",
+          "package": "exograph",
+          "file": "src/util.rs",
+          "function": {
+            "function_name": "parse_rfc3339",
+            "return_type": "-> Option<i64>",
+            "span": {
+              "start": {
+                "line": 246,
+                "column": 1
+              },
+              "end": {
+                "line": 287,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 277,
+              "column": 30
+            },
+            "end": {
+              "line": 277,
+              "column": 31
+            }
+          },
+          "replacement": ">=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__util.rs_line_277_col_30_001.log",
+      "diff_path": "diff/src__util.rs_line_277_col_30_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 30.74029525,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 2.401657083,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/util.rs:280:35: replace + with - in parse_rfc3339",
+          "package": "exograph",
+          "file": "src/util.rs",
+          "function": {
+            "function_name": "parse_rfc3339",
+            "return_type": "-> Option<i64>",
+            "span": {
+              "start": {
+                "line": 246,
+                "column": 1
+              },
+              "end": {
+                "line": 287,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 280,
+              "column": 35
+            },
+            "end": {
+              "line": 280,
+              "column": 36
+            }
+          },
+          "replacement": "-",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__util.rs_line_280_col_35.log",
+      "diff_path": "diff/src__util.rs_line_280_col_35.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 42.44078425,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 3.583849208,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/util.rs:280:40: replace * with / in parse_rfc3339",
+          "package": "exograph",
+          "file": "src/util.rs",
+          "function": {
+            "function_name": "parse_rfc3339",
+            "return_type": "-> Option<i64>",
+            "span": {
+              "start": {
+                "line": 246,
+                "column": 1
+              },
+              "end": {
+                "line": 287,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 280,
+              "column": 40
+            },
+            "end": {
+              "line": 280,
+              "column": 41
+            }
+          },
+          "replacement": "/",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__util.rs_line_280_col_40.log",
+      "diff_path": "diff/src__util.rs_line_280_col_40.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 24.194425625,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 2.211025792,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/util.rs:290:46: replace && with || in two_digits",
+          "package": "exograph",
+          "file": "src/util.rs",
+          "function": {
+            "function_name": "two_digits",
+            "return_type": "-> Option<u32>",
+            "span": {
+              "start": {
+                "line": 289,
+                "column": 1
+              },
+              "end": {
+                "line": 295,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 290,
+              "column": 46
+            },
+            "end": {
+              "line": 290,
+              "column": 48
+            }
+          },
+          "replacement": "||",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__util.rs_line_290_col_46.log",
+      "diff_path": "diff/src__util.rs_line_290_col_46.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 29.530527792,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 3.416685583,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/util.rs:290:21: replace && with || in two_digits",
+          "package": "exograph",
+          "file": "src/util.rs",
+          "function": {
+            "function_name": "two_digits",
+            "return_type": "-> Option<u32>",
+            "span": {
+              "start": {
+                "line": 289,
+                "column": 1
+              },
+              "end": {
+                "line": 295,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 290,
+              "column": 21
+            },
+            "end": {
+              "line": 290,
+              "column": 23
+            }
+          },
+          "replacement": "||",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__util.rs_line_290_col_21.log",
+      "diff_path": "diff/src__util.rs_line_290_col_21.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 25.758237,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 5.003413209,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/util.rs:426:38: replace + with - in today_local",
+          "package": "exograph",
+          "file": "src/util.rs",
+          "function": {
+            "function_name": "today_local",
+            "return_type": "-> NoteDate",
+            "span": {
+              "start": {
+                "line": 420,
+                "column": 1
+              },
+              "end": {
+                "line": 427,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 426,
+              "column": 38
+            },
+            "end": {
+              "line": 426,
+              "column": 39
+            }
+          },
+          "replacement": "-",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__util.rs_line_426_col_38.log",
+      "diff_path": "diff/src__util.rs_line_426_col_38.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 21.834524292,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 6.708618625,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test",
+            "audit_p1_08a"
+          ]
+        }
+      ]
+    }
+  ],
+  "total_mutants": 22,
+  "missed": 1,
+  "caught": 21,
+  "timeout": 0,
+  "unviable": 0,
+  "success": 0,
+  "start_time": "2026-12-14T06:05:03.366512Z",
+  "end_time": "2026-12-14T06:31:50.516819Z",
+  "cargo_mutants_version": "27.1.0"
+}

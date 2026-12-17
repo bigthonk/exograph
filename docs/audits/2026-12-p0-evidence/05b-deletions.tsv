@@ -1,0 +1,20 @@
+file	line	pattern_or_lint	class	reason	finding_id
+src/access/credential.rs	261	remove_file|remove_dir	not applicable	not a vault file: removes the credential store's own temporary name .<id>.json.tmp under <root>/credentials before creating it	
+src/access/credential.rs	511	remove_file|remove_dir	not applicable	not a vault file: prunes expired exchanged credentials under <root>/credentials	
+src/git/mirror.rs	243	remove_file|remove_dir	not applicable	not a vault file: removes a leftover <mirror>.cloning-<pid> directory under <root>/mirrors before cloning	
+src/git/mirror.rs	265	remove_file|remove_dir	not applicable	not a vault file: removes the partial clone after git clone failed	
+src/git/testkit.rs	96	remove_file|remove_dir	not applicable	test support: a testkit.rs file is compiled into the library (src_grep.py tags it test by its name), but only tests call it; no tool handler or the binary calls it	
+src/git/testkit.rs	109	remove_file|remove_dir	not applicable	test support: a testkit.rs file is compiled into the library (src_grep.py tags it test by its name), but only tests call it; no tool handler or the binary calls it	
+src/git/testkit.rs	111	remove_file|remove_dir	not applicable	test support: a testkit.rs file is compiled into the library (src_grep.py tags it test by its name), but only tests call it; no tool handler or the binary calls it	
+src/mcp/server.rs	1152	remove_file|remove_dir	not applicable	test code: inside the #[cfg(test)] module that starts at line 928 of the file	
+src/mcp/server.rs	1431	remove_file|remove_dir	not applicable	test code: inside the #[cfg(test)] module that starts at line 928 of the file	
+src/mcp/views.rs	263	remove_file|remove_dir	not applicable	test code: inside the #[cfg(test)] module that starts at line 176 of the file	
+src/store/db.rs	329	remove_file|remove_dir	not applicable	not a vault file: deletes a damaged index database and its -wal and -shm files; the index is derived and rebuilt	
+src/store/db.rs	386	remove_file|remove_dir	not applicable	not a vault file: removes empty directories under <root>/index/shards	
+src/store/indexer.rs	1813	remove_file|remove_dir	not applicable	test code: inside the #[cfg(test)] module that starts at line 997 of the file	
+src/store/mod.rs	390	remove_file|remove_dir	not applicable	test code: inside the #[cfg(test)] module that starts at line 380 of the file	
+src/vault/append.rs	79	remove_file|remove_dir	input-reachable defect	before each write, deletes every regular file or link beside the note whose name starts with .<file>. and ends with .tmp; the name is the only test and the result is discarded. A file the server did not make (.p.md.draft.tmp, .p.md.tmp) is deleted and the caller is not told; in hosted mode the next commit records the deletion	P0-05b-3
+src/vault/append.rs	112	remove_file|remove_dir	internal invariant	removes the temporary file this call created itself (path built at src/vault/append.rs:87, opened O_EXCL) after its write, flush or rename failed. 05b-2.sh cases 01, 03, 17: no temporary file left after a failed call	
+src/vault/append.rs	891	remove_file|remove_dir	internal invariant	removes the vault directory this call created a moment before (create_vault returns at src/vault/append.rs:878 when anything already exists at the path; the write lock is held) when git init failed. 05b-2.sh case 18. A writer killed between the mkdir and git init never reaches this line; the next write then takes the empty directory for a vault (src/vault/append.rs:878): finding P0-05b-1, which no grep hit names	
+src/vault/append.rs	1276	remove_file|remove_dir	not applicable	test code: inside the #[cfg(test)] module that starts at line 1264 of the file	
+src/vault/authors.rs	1100	remove_file|remove_dir	not applicable	test code: inside the #[cfg(test)] module that starts at line 670 of the file	

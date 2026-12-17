@@ -1,0 +1,32 @@
+kind	name	src_path	carries_forbid_unsafe_code	compile_probe_10-1.sh	finding_id
+lib	exograph	./src/lib.rs	yes, src/lib.rs:26 (also covers its #[cfg(test)] unit-test build)	rejected (lib, lib-allow, lib-unittest cases)	
+bin	exograph	./src/main.rs	yes, src/main.rs:15 (also covers its test build)	rejected (bin case)	
+test	foundation	./tests/foundation.rs	no	not probed individually; same as tests/vault.rs (no attribute, no [lints] table)	P0-10-1
+test	history	./tests/history.rs	no	not probed individually; same as tests/vault.rs (no attribute, no [lints] table)	P0-10-1
+test	history_perf	./tests/history_perf.rs	no	not probed individually; same as tests/vault.rs (no attribute, no [lints] table)	P0-10-1
+test	legacy_stamps	./tests/legacy_stamps.rs	no	not probed individually; same as tests/vault.rs (no attribute, no [lints] table)	P0-10-1
+test	mcp_http	./tests/mcp_http.rs	no	not probed individually; same as tests/vault.rs (no attribute, no [lints] table)	P0-10-1
+test	mcp_stdio	./tests/mcp_stdio.rs	no	not probed individually; same as tests/vault.rs (no attribute, no [lints] table)	P0-10-1
+test	mcp_tools	./tests/mcp_tools.rs	no	not probed individually; same as tests/vault.rs (no attribute, no [lints] table)	P0-10-1
+test	pipeline	./tests/pipeline.rs	no	not probed individually; same as tests/vault.rs (no attribute, no [lints] table)	P0-10-1
+test	public_repo	./tests/public_repo.rs	no	not probed individually; same as tests/vault.rs (no attribute, no [lints] table)	P0-10-1
+test	real_root	./tests/real_root.rs	no	not probed individually; same as tests/vault.rs (no attribute, no [lints] table)	P0-10-1
+test	robustness	./tests/robustness.rs	no	not probed individually; same as tests/vault.rs (no attribute, no [lints] table)	P0-10-1
+test	security_fs_write	./tests/security_fs_write.rs	no	not probed individually; same as tests/vault.rs (no attribute, no [lints] table)	P0-10-1
+test	security_names	./tests/security_names.rs	no	not probed individually; same as tests/vault.rs (no attribute, no [lints] table)	P0-10-1
+test	syntax	./tests/syntax.rs	no	not probed individually; same as tests/vault.rs (no attribute, no [lints] table)	P0-10-1
+test	text	./tests/text.rs	no	not probed individually; same as tests/vault.rs (no attribute, no [lints] table)	P0-10-1
+test	text_bench	./tests/text_bench.rs	no	not probed individually; same as tests/vault.rs (no attribute, no [lints] table)	P0-10-1
+test	tool_history	./tests/tool_history.rs	no	not probed individually; same as tests/vault.rs (no attribute, no [lints] table)	P0-10-1
+test	tool_links	./tests/tool_links.rs	no	not probed individually; same as tests/vault.rs (no attribute, no [lints] table)	P0-10-1
+test	tool_map	./tests/tool_map.rs	no	not probed individually; same as tests/vault.rs (no attribute, no [lints] table)	P0-10-1
+test	tool_note_append	./tests/tool_note_append.rs	no	not probed individually; same as tests/vault.rs (no attribute, no [lints] table)	P0-10-1
+test	tool_read	./tests/tool_read.rs	no	not probed individually; same as tests/vault.rs (no attribute, no [lints] table)	P0-10-1
+test	tool_search	./tests/tool_search.rs	no	not probed individually; same as tests/vault.rs (no attribute, no [lints] table)	P0-10-1
+test	tool_symbol	./tests/tool_symbol.rs	no	not probed individually; same as tests/vault.rs (no attribute, no [lints] table)	P0-10-1
+test	vault	./tests/vault.rs	no	accepted: unsafe { std::env::set_var(..) } in a #[test] compiled (integration case)	P0-10-1
+test	vault_append	./tests/vault_append.rs	no	not probed individually; same as tests/vault.rs (no attribute, no [lints] table)	P0-10-1
+test	vaults	./tests/vaults.rs	no	not probed individually; same as tests/vault.rs (no attribute, no [lints] table)	P0-10-1
+doctest	exograph doc examples	src/access/mod.rs:10, src/git/testkit.rs:12 (no_run), src/store/testkit.rs:12 (no_run)	no (doctests are separate crates; a [lints] table does not reach them either)	accepted: set_var line in the src/access/mod.rs example compiled and ran (doctest case)	P0-10-1
+custom-build	(none)	no build.rs tracked	n/a	n/a	
+bench/example	(none)	no benches/ or examples/ tracked	n/a	n/a	

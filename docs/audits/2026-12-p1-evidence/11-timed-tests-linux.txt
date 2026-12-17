@@ -1,0 +1,9 @@
+# Linux (ubuntu:24.04 container, aarch64, 16 CPUs in the VM, non-root user), commit b0ae803
+# bash docs/audits/reproducers/2026-12-p1/11-2.sh <target>/debug/build/exograph/<hash>/out/exograph-<hash> 5
+run 1 (load 4.46, 2.10, 1.20): test result: ok. 633 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 26.38s
+run 2 (load 7.02, 3.12, 1.59): test result: ok. 633 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 36.06s
+run 3 (load 13.67, 5.57, 2.50): test result: ok. 633 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 47.21s
+run 4 (load 11.14, 5.80, 2.68): test result: ok. 633 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 29.41s
+run 5 (load 10.51, 6.14, 2.88): test result: ok. 633 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 26.82s
+not reproduced: the timed tests passed in 5 runs
+exit 0

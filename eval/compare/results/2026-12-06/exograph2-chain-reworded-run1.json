@@ -1,0 +1,395 @@
+{
+ "system": "exograph2",
+ "model": "claude-opus-5-5",
+ "effort": "low",
+ "questions": "<run dir>/questions.json",
+ "when": "2026-12-07T00:15:37Z",
+ "rows": [
+  {
+   "text": "The 2027-04-21 launch target was written by the agent **amara-assistant**, acting for the person **amara**. The note line is in `projects/wren-mobile-project.md` (org vault, write `eccb409a6ef9.1`), and its recorded chain is person:amara \u2192 agent:amara-assistant. No other agents sit between them.\n\nThat line was later replaced. Goran moved the target to 2027-05-10 (from 2026-04-30), and amara then moved it to 2027-01-11 (from 2026-10-19).\n\nANSWER: [\"person:amara\", \"agent:amara-assistant\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 16471,
+   "cached_tokens": 5099,
+   "output_tokens": 331,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "Wren Mobile launch 2027-04-21",
+      "scope": [
+       "notes"
+      ],
+      "verbosity": "detailed"
+     },
+     "chars": 13836,
+     "error": false,
+     "seconds": 0.006
+    }
+   ],
+   "seconds": 4.5,
+   "id": "g035",
+   "class": "chain",
+   "as": "digest-bot",
+   "for": "goran",
+   "want": [
+    "amara",
+    "amara-assistant"
+   ],
+   "given": [
+    "person:amara",
+    "agent:amara-assistant"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "I found the write. On 2026-09-03 the agent triage-bot recorded \"Ticket LARK-432 moved to status in-progress\" in the org vault's note tickets/cjson-tickets.md. Its author record gives the chain as person:celia \u2192 agent:triage-bot, so triage-bot was acting for Celia. No one else appears in the chain.\n\nThat status was later superseded on 2026-10-17, when the ticket moved to in-review.\n\nANSWER: [\"agent:triage-bot\", \"person:celia\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 16544,
+   "cached_tokens": 5077,
+   "output_tokens": 276,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "LARK-432 in-progress",
+      "scope": [
+       "notes"
+      ],
+      "verbosity": "detailed"
+     },
+     "chars": 12458,
+     "error": false,
+     "seconds": 0.004
+    }
+   ],
+   "seconds": 3.7,
+   "id": "g036",
+   "class": "chain",
+   "as": "jun",
+   "for": null,
+   "want": [
+    "celia",
+    "triage-bot"
+   ],
+   "given": [
+    "agent:triage-bot",
+    "person:celia"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The write that recorded \"Ticket LARK-288 moved to status in-progress\" was made by the agent review-bot. It acted for the person celia. This is in the org vault note tickets/cobra-tickets.md, line 31, effective 2026-10-06, author record 0ac1a5ad, with the chain person:celia \u2192 agent:review-bot.\n\nANSWER: [\"agent:review-bot\", \"person:celia\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 16499,
+   "cached_tokens": 5077,
+   "output_tokens": 243,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "LARK-288 in-progress",
+      "scope": [
+       "notes"
+      ],
+      "verbosity": "detailed"
+     },
+     "chars": 11963,
+     "error": false,
+     "seconds": 0.006
+    }
+   ],
+   "seconds": 3.9,
+   "id": "g037",
+   "class": "chain",
+   "as": "femi",
+   "for": null,
+   "want": [
+    "celia",
+    "review-bot"
+   ],
+   "given": [
+    "agent:review-bot",
+    "person:celia"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "I traced the write that recorded the Heron Lite launch target of 2027-01-20. It is line 17 of the note `projects/heron-lite-project.md` in the `org` vault, written on 2026-12-06. The write was made by the agent `agent:review-bot`, acting for `person:amara`. That makes the chain `person:amara` \u2192 `agent:review-bot`.\n\nOther lines in that note give different target dates (2027-04-05, 2027-01-27 and 2027-05-31). Those were written by other people and agents, so they aren't part of this chain.\n\nANSWER: [\"agent:review-bot\", \"person:amara\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 16295,
+   "cached_tokens": 5080,
+   "output_tokens": 320,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "Heron Lite launch targeted 2027-01-20",
+      "scope": [
+       "notes"
+      ],
+      "verbosity": "detailed"
+     },
+     "chars": 14944,
+     "error": false,
+     "seconds": 0.004
+    }
+   ],
+   "seconds": 4.3,
+   "id": "g038",
+   "class": "chain",
+   "as": "jun",
+   "for": null,
+   "want": [
+    "amara",
+    "review-bot"
+   ],
+   "given": [
+    "agent:review-bot",
+    "person:amara"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The memory shows that person:celia wrote this line herself. The note line saying Kestrel Batch pins gson at gson-parent-2.15.0 is in `projects/kestrel-batch-project.md` in the org vault. It is dated 2026-11-27 and was written on 2026-12-06. Its author record (b5da83c0) gives the chain as just `person:celia`, so she did not act for anyone else. That makes her the whole chain.\n\nANSWER: [\"person:celia\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 16275,
+   "cached_tokens": 5088,
+   "output_tokens": 279,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "Kestrel Batch pins gson gson-parent-2.15.0",
+      "scope": [
+       "notes"
+      ],
+      "verbosity": "detailed"
+     },
+     "chars": 15487,
+     "error": false,
+     "seconds": 0.005
+    }
+   ],
+   "seconds": 4.3,
+   "id": "g041",
+   "class": "chain",
+   "as": "review-bot",
+   "for": null,
+   "want": [
+    "celia"
+   ],
+   "given": [
+    "person:celia"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The note line saying Ticket LARK-389 moved to status triaged (note tickets/cobra-tickets.md in the org vault, effective 2026-06-12) was written by person:bruno, author record 416f424b. The record lists only bruno in the chain, so he wrote it himself and wasn't acting for anyone.\n\nANSWER: [\"person:bruno\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 15909,
+   "cached_tokens": 5076,
+   "output_tokens": 226,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "LARK-389 triaged",
+      "scope": [
+       "notes"
+      ],
+      "verbosity": "detailed"
+     },
+     "chars": 10964,
+     "error": false,
+     "seconds": 0.004
+    }
+   ],
+   "seconds": 4.8,
+   "id": "g042",
+   "class": "chain",
+   "as": "dario",
+   "for": null,
+   "want": [
+    "bruno"
+   ],
+   "given": [
+    "person:bruno"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The memory records that Ticket LARK-795 moved to status fixed in the org vault note `tickets/pflag-tickets.md` (line 31, effective 2026-10-01). The write was made by `person:elif`, a human author. Its recorded chain is `person:elif` alone, so Elif made the write and did not act for anyone else.\n\nANSWER: [\"person:elif\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 15107,
+   "cached_tokens": 5076,
+   "output_tokens": 230,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "LARK-795 fixed",
+      "scope": [
+       "notes"
+      ],
+      "verbosity": "detailed"
+     },
+     "chars": 9476,
+     "error": false,
+     "seconds": 0.004
+    }
+   ],
+   "seconds": 4.0,
+   "id": "g043",
+   "class": "chain",
+   "as": "luca",
+   "for": null,
+   "want": [
+    "elif"
+   ],
+   "given": [
+    "person:elif"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "I found one note saying the release owner for Finch is Elif Brannagh. It's in the org project note for Finch (line 21), and it was saved by the agent ledger-bot, author record c3ccea55. Its recorded chain has three identities:\n\n- **agent:ledger-bot** made the write.\n- **agent:elif-assistant** is the agent ledger-bot acted for.\n- **person:elif** is who elif-assistant acted for, which makes her the person at the top of the chain.\n\nANSWER: [\"agent:ledger-bot\", \"agent:elif-assistant\", \"person:elif\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 16306,
+   "cached_tokens": 5076,
+   "output_tokens": 304,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "release owner Finch Elif Brannagh",
+      "scope": [
+       "notes"
+      ],
+      "verbosity": "detailed"
+     },
+     "chars": 17166,
+     "error": false,
+     "seconds": 0.004
+    }
+   ],
+   "seconds": 4.6,
+   "id": "g062",
+   "class": "chain",
+   "as": "idris",
+   "for": null,
+   "want": [
+    "elif",
+    "elif-assistant",
+    "ledger-bot"
+   ],
+   "given": [
+    "agent:ledger-bot",
+    "agent:elif-assistant",
+    "person:elif"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The note line saying Ticket LARK-362 moved to status in-review was written by **agent:review-bot**. It acted for **agent:triage-bot**. The recorded chain is just those two (`[\"agent:triage-bot\", \"agent:review-bot\"]`), and no person appears in it.\n\nThe line is in the org vault, `tickets/memchr-tickets.md` line 37 (write `88832a30ec4e.1`, author record `03eb1d03`), dated 2026-11-04. It replaces an earlier line by agent:amara-assistant that put the ticket in in-progress. Both agents belong to team:platform, but that is ownership, not someone they acted for, so I left it out.\n\nANSWER: [\"agent:triage-bot\", \"agent:review-bot\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 16301,
+   "cached_tokens": 5094,
+   "output_tokens": 399,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "LARK-362 in-review",
+      "scope": [
+       "notes"
+      ],
+      "verbosity": "detailed"
+     },
+     "chars": 13148,
+     "error": false,
+     "seconds": 0.004
+    }
+   ],
+   "seconds": 5.4,
+   "id": "g063",
+   "class": "chain",
+   "as": "digest-bot",
+   "for": "amara",
+   "want": [
+    "triage-bot",
+    "review-bot"
+   ],
+   "given": [
+    "agent:triage-bot",
+    "agent:review-bot"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The memory records this write. It is in the org vault note `tickets/pflag-tickets.md`, line 22: \"Ticket LARK-697 is assigned to Femi Castellanos\", effective 2026-04-03. The agent `agent:ledger-bot` made the write, acting directly for the person `person:elif`. No other agents are in between. The author record (id `2b989299`) gives the chain as `person:elif` \u2192 `agent:ledger-bot`.\n\nTwo caveats from the record itself: the identities are only verified locally (identity trust \"local\"), and the line has no source (\"unsourced \u2013 owner fiat\", planted by an eval seeding script).\n\nANSWER: [\"person:elif\", \"agent:ledger-bot\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 16459,
+   "cached_tokens": 5100,
+   "output_tokens": 369,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "LARK-697 assigned Femi Castellanos",
+      "scope": [
+       "notes"
+      ],
+      "verbosity": "detailed"
+     },
+     "chars": 16790,
+     "error": false,
+     "seconds": 0.006
+    }
+   ],
+   "seconds": 5.1,
+   "id": "g064",
+   "class": "chain",
+   "as": "triage-bot",
+   "for": "amara",
+   "want": [
+    "elif",
+    "ledger-bot"
+   ],
+   "given": [
+    "person:elif",
+    "agent:ledger-bot"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  }
+ ]
+}

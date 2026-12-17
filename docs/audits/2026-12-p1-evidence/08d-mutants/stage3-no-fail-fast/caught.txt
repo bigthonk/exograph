@@ -1,0 +1,10 @@
+src/access/credential.rs:141:13: replace || with && in Credential::from_stored
+src/access/credential.rs:140:13: replace || with && in Credential::from_stored
+src/access/credential.rs:169:5: replace is_id -> bool with true
+src/access/credential.rs:169:23: replace && with || in is_id
+src/access/credential.rs:195:5: replace token_id -> Option<&str> with Some("")
+src/access/credential.rs:203:9: replace && with || in id_of_token
+src/access/credential.rs:206:16: replace && with || in id_of_token
+src/access/credential.rs:280:19: replace match guard e.kind() == std::io::ErrorKind::NotFound with true in load
+src/access/credential.rs:320:19: replace match guard e.kind() == std::io::ErrorKind::NotFound with true in list_all
+src/access/credential.rs:455:57: replace == with != in state

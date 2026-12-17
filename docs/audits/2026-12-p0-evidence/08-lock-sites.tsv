@@ -1,0 +1,15 @@
+file	line	pattern_or_lint	class	reason	finding_id
+src/git/mirror.rs	531	src_grep.py '\.lock\(\)'	internal invariant	poisoned cache lock treated as a miss (.ok() / if let Ok): the answer is computed afresh; the cache is unused thereafter; no panic (merge-base cache)	
+src/git/mirror.rs	542	src_grep.py '\.lock\(\)'	internal invariant	poisoned cache lock treated as a miss (.ok() / if let Ok): the answer is computed afresh; the cache is unused thereafter; no panic (merge-base cache)	
+src/history/diff.rs	525	src_grep.py '\.lock\(\)'	internal invariant	poisoned cache lock treated as a miss (.ok() / if let Ok): the answer is computed afresh; the cache is unused thereafter; no panic (blame cache)	
+src/history/diff.rs	531	src_grep.py '\.lock\(\)'	internal invariant	poisoned cache lock treated as a miss (.ok() / if let Ok): the answer is computed afresh; the cache is unused thereafter; no panic (blame cache)	
+src/mcp/commits.rs	75	src_grep.py '\.lock\(\)'	internal invariant	poisoned lock recovered with into_inner: later callers proceed with the data as the panicking holder left it; no panic (hosted write lock)	
+src/mcp/commits.rs	81	src_grep.py '\.lock\(\)'	internal invariant	poisoned lock recovered with into_inner: later callers proceed with the data as the panicking holder left it; no panic (pending vaults)	
+src/mcp/http.rs	245	src_grep.py '\.lock\(\)'	internal invariant	poisoned lock recovered with into_inner: later callers proceed with the data as the panicking holder left it; no panic (credential attempt windows)	
+src/mcp/http.rs	540	src_grep.py '\.lock\(\)'	internal invariant	poisoned lock recovered with into_inner: later callers proceed with the data as the panicking holder left it; no panic (HTTP sessions)	
+src/mcp/http.rs	679	src_grep.py '\.lock\(\)'	internal invariant	poisoned lock recovered with into_inner: later callers proceed with the data as the panicking holder left it; no panic (connection counts)	
+src/mcp/schema.rs	256	src_grep.py '\.lock\(\)'	internal invariant	poisoned lock recovered with into_inner: later callers proceed with the data as the panicking holder left it; no panic (regex cache)	
+src/mcp/server.rs	69	src_grep.py '\.lock\(\)'	not applicable	std::io::stderr().lock() is a reentrant stream lock, not a Mutex; it cannot be poisoned	
+src/mcp/server.rs	79	src_grep.py '\.lock\(\)'	internal invariant	poisoned lock recovered with into_inner: later callers proceed with the data as the panicking holder left it; no panic (the session, shared by tool calls and the indexer). A tool panic is caught inside the lock (src/mcp/mod.rs:421), so the lock is not poisoned by it in the first place; shown: the session answers after a panic	
+src/mcp/server.rs	299	src_grep.py '\.lock\(\)'	internal invariant	poisoned lock recovered with into_inner: later callers proceed with the data as the panicking holder left it; no panic (indexer signal)	
+src/mcp/server.rs	1073	src_grep.py '\.lock\(\)'	not applicable	test code (poisons the session lock on purpose)	

@@ -1,0 +1,350 @@
+file	line	pattern_or_lint	class	reason	finding_id
+src/access/credential.rs	224	A: filesystem change	input-reachable defect	credential store, state of record: creates <root>/credentials (0700); the new directory is never flushed in the root directory	P0-05a-5
+src/access/credential.rs	226	A: filesystem change	input-reachable defect	same site as line 224 (the mode of the new credentials directory)	P0-05a-5
+src/access/credential.rs	244	A: filesystem change	not applicable	tightens the mode of an existing credentials directory; no content is written	
+src/access/credential.rs	261	A: filesystem change	internal invariant	removes a stale temporary file of this credential before making a new one; the name is .<id>.json.tmp and the id is 12 hex digits (is_id, credential.rs:167-169: a new id is random hex, and revoke reads the credential through load, which checks it at 277), error ignored on purpose because create_new at 263 fails if anything is left	
+src/access/credential.rs	262	A: filesystem change	internal invariant	credential store: temporary file in the same directory, opened at 267 with create_new (O_EXCL) and mode 0600	
+src/access/credential.rs	263	A: filesystem change	internal invariant	same site as 262: write + create_new, so an existing file or link is refused	
+src/access/credential.rs	265	A: filesystem change	internal invariant	same site as 262: mode 0600	
+src/access/credential.rs	268	A: filesystem change	internal invariant	credential store: write_all on the temporary file; error returned at 270	
+src/access/credential.rs	269	A: filesystem change	internal invariant	credential store: sync_all on the temporary file; error returned at 270, no retry	
+src/access/credential.rs	272	A: filesystem change	input-reachable defect	credential store, state of record: rename over <id>.json, error returned, but the function ends here: the credentials directory is never flushed, so an issue or a revocation that was reported can be undone by a power loss	P0-05a-5
+src/access/credential.rs	511	A: filesystem change	internal invariant	removes the file of an exchanged credential that expired at least PRUNE_AFTER_SECONDS ago; a removal lost in a crash brings back a file that authenticates nothing, because expiry is checked at use (credential.rs:119)	
+src/access/credential.rs	574	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/access/credential.rs	575	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/access/credential.rs	892	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/git/mirror.rs	234	A: filesystem change	not applicable	derived state: the parent directory of a mirror; a mirror is a clone and is fetched again	
+src/git/mirror.rs	243	A: filesystem change	not applicable	derived state: removes a leftover <mirror>.cloning-<pid> directory of this process id before cloning	
+src/git/mirror.rs	265	A: filesystem change	not applicable	derived state: removes the temporary clone after a failed clone	
+src/git/mirror.rs	268	A: filesystem change	not applicable	derived state: renames the finished clone into place; not flushed, and a lost rename means the clone is made again	
+src/git/mirror.rs	1178	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/git/mirror.rs	1185	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/git/mirror.rs	1220	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/git/mirror.rs	1243	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/git/mirror.rs	1299	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/git/mirror.rs	1336	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/git/mirror.rs	1603	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/git/mirror.rs	1686	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/git/mirror.rs	1772	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/git/mirror.rs	1803	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/git/mirror.rs	1860	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/git/mirror.rs	1944	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/git/mirror.rs	2011	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/git/mirror.rs	2100	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/git/mirror.rs	2147	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/git/mirror.rs	2231	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/git/mirror.rs	2268	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/git/mirror.rs	2296	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/git/mirror.rs	2382	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/git/mirror.rs	2417	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/git/mirror.rs	2496	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/git/mod.rs	455	A: filesystem change	not applicable	writes to the standard input pipe of a git child process, not to a file	
+src/git/mod.rs	614	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/git/testkit.rs	53	A: filesystem change	not applicable	test kit: tagged test by its file name, though the file is compiled into the library (pub mod testkit); it builds fixture roots and repositories, and no non-test code calls it (src_grep.py 'testkit' has 2 code hits, both the pub mod lines)	
+src/git/testkit.rs	96	A: filesystem change	not applicable	test kit: tagged test by its file name, though the file is compiled into the library (pub mod testkit); it builds fixture roots and repositories, and no non-test code calls it (src_grep.py 'testkit' has 2 code hits, both the pub mod lines)	
+src/git/testkit.rs	99	A: filesystem change	not applicable	test kit: tagged test by its file name, though the file is compiled into the library (pub mod testkit); it builds fixture roots and repositories, and no non-test code calls it (src_grep.py 'testkit' has 2 code hits, both the pub mod lines)	
+src/git/testkit.rs	101	A: filesystem change	not applicable	test kit: tagged test by its file name, though the file is compiled into the library (pub mod testkit); it builds fixture roots and repositories, and no non-test code calls it (src_grep.py 'testkit' has 2 code hits, both the pub mod lines)	
+src/git/testkit.rs	109	A: filesystem change	not applicable	test kit: tagged test by its file name, though the file is compiled into the library (pub mod testkit); it builds fixture roots and repositories, and no non-test code calls it (src_grep.py 'testkit' has 2 code hits, both the pub mod lines)	
+src/git/testkit.rs	111	A: filesystem change	not applicable	test kit: tagged test by its file name, though the file is compiled into the library (pub mod testkit); it builds fixture roots and repositories, and no non-test code calls it (src_grep.py 'testkit' has 2 code hits, both the pub mod lines)	
+src/git/testkit.rs	120	A: filesystem change	not applicable	test kit: tagged test by its file name, though the file is compiled into the library (pub mod testkit); it builds fixture roots and repositories, and no non-test code calls it (src_grep.py 'testkit' has 2 code hits, both the pub mod lines)	
+src/git/testkit.rs	123	A: filesystem change	not applicable	test kit: tagged test by its file name, though the file is compiled into the library (pub mod testkit); it builds fixture roots and repositories, and no non-test code calls it (src_grep.py 'testkit' has 2 code hits, both the pub mod lines)	
+src/git/testkit.rs	150	A: filesystem change	not applicable	test kit: tagged test by its file name, though the file is compiled into the library (pub mod testkit); it builds fixture roots and repositories, and no non-test code calls it (src_grep.py 'testkit' has 2 code hits, both the pub mod lines)	
+src/git/testkit.rs	323	A: filesystem change	not applicable	test kit: tagged test by its file name, though the file is compiled into the library (pub mod testkit); it builds fixture roots and repositories, and no non-test code calls it (src_grep.py 'testkit' has 2 code hits, both the pub mod lines)	
+src/git/testkit.rs	353	A: filesystem change	not applicable	test kit: tagged test by its file name, though the file is compiled into the library (pub mod testkit); it builds fixture roots and repositories, and no non-test code calls it (src_grep.py 'testkit' has 2 code hits, both the pub mod lines)	
+src/git/testkit.rs	379	A: filesystem change	not applicable	test kit: tagged test by its file name, though the file is compiled into the library (pub mod testkit); it builds fixture roots and repositories, and no non-test code calls it (src_grep.py 'testkit' has 2 code hits, both the pub mod lines)	
+src/history/diff.rs	774	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/history/diff.rs	821	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/history/mailmap.rs	489	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/history/query.rs	1189	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/history/search.rs	339	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/main.rs	586	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/main.rs	588	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/main.rs	589	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/commits.rs	229	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/commits.rs	235	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/commits.rs	236	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/commits.rs	237	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/commits.rs	257	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/commits.rs	258	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/commits.rs	268	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/commits.rs	272	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/commits.rs	275	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/commits.rs	289	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/commits.rs	294	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/commits.rs	297	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/commits.rs	310	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/commits.rs	318	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/commits.rs	321	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/commits.rs	322	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/http.rs	1018	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/http.rs	1038	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/http.rs	1077	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/http.rs	1117	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/mod.rs	462	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/mod.rs	463	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/mod.rs	464	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/server.rs	1020	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/server.rs	1021	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/server.rs	1152	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/server.rs	1182	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/server.rs	1281	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/server.rs	1334	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/server.rs	1375	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/server.rs	1389	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/server.rs	1404	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/server.rs	1431	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/tools/history.rs	1011	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/tools/map/tree.rs	132	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/tools/note_append/tests.rs	90	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/tools/note_append/tests.rs	202	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/tools/note_append/tests.rs	213	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/tools/note_append/tests.rs	215	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/tools/note_append/tests.rs	221	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/tools/note_append/tests.rs	237	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/tools/note_append/tests.rs	238	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/tools/note_append/tests.rs	254	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/tools/note_append/tests.rs	277	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/tools/note_append/tests.rs	279	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/tools/note_append/tests.rs	334	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/tools/read.rs	1096	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/tools/read.rs	1097	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/tools/status.rs	422	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/tools/status.rs	429	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/tools/status.rs	685	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/tools/symbol.rs	826	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/tools/symbol.rs	873	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/views.rs	185	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/views.rs	186	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/views.rs	263	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/views.rs	292	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/store/db.rs	159	A: filesystem change	not applicable	derived state: creates index/ and index/shards (0700)	
+src/store/db.rs	177	A: filesystem change	not applicable	derived state: creates an empty index database file (0600, O_EXCL) that SQLite then fills	
+src/store/db.rs	329	A: filesystem change	not applicable	derived state: deletes an index file with its -wal and -shm	
+src/store/db.rs	386	A: filesystem change	not applicable	derived state: removes an empty directory under index/shards	
+src/store/db.rs	623	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/store/db.rs	637	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/store/db.rs	639	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/store/db.rs	820	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/store/db.rs	891	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/store/db.rs	892	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/store/db.rs	904	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/store/db.rs	905	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/store/indexer.rs	1020	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/store/indexer.rs	1021	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/store/indexer.rs	1430	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/store/indexer.rs	1474	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/store/indexer.rs	1488	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/store/indexer.rs	1543	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/store/indexer.rs	1617	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/store/indexer.rs	1633	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/store/indexer.rs	1813	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/store/mod.rs	11	A: filesystem change	not applicable	an import line	
+src/store/mod.rs	274	A: filesystem change	not applicable	derived state: creates index/ for the lease file	
+src/store/mod.rs	277	A: filesystem change	not applicable	lock file index/lease.lock: created empty, never written, holds no state	
+src/store/mod.rs	386	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/store/mod.rs	390	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/store/mod.rs	399	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/store/mod.rs	400	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/store/mod.rs	401	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/store/mod.rs	463	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/store/testkit.rs	129	A: filesystem change	not applicable	test kit: tagged test by its file name, though the file is compiled into the library (pub mod testkit); it builds fixture roots and repositories, and no non-test code calls it (src_grep.py 'testkit' has 2 code hits, both the pub mod lines)	
+src/store/testkit.rs	130	A: filesystem change	not applicable	test kit: tagged test by its file name, though the file is compiled into the library (pub mod testkit); it builds fixture roots and repositories, and no non-test code calls it (src_grep.py 'testkit' has 2 code hits, both the pub mod lines)	
+src/store/testkit.rs	132	A: filesystem change	not applicable	test kit: tagged test by its file name, though the file is compiled into the library (pub mod testkit); it builds fixture roots and repositories, and no non-test code calls it (src_grep.py 'testkit' has 2 code hits, both the pub mod lines)	
+src/store/testkit.rs	146	A: filesystem change	not applicable	test kit: tagged test by its file name, though the file is compiled into the library (pub mod testkit); it builds fixture roots and repositories, and no non-test code calls it (src_grep.py 'testkit' has 2 code hits, both the pub mod lines)	
+src/store/testkit.rs	176	A: filesystem change	not applicable	test kit: tagged test by its file name, though the file is compiled into the library (pub mod testkit); it builds fixture roots and repositories, and no non-test code calls it (src_grep.py 'testkit' has 2 code hits, both the pub mod lines)	
+src/store/testkit.rs	178	A: filesystem change	not applicable	test kit: tagged test by its file name, though the file is compiled into the library (pub mod testkit); it builds fixture roots and repositories, and no non-test code calls it (src_grep.py 'testkit' has 2 code hits, both the pub mod lines)	
+src/store/testkit.rs	190	A: filesystem change	not applicable	test kit: tagged test by its file name, though the file is compiled into the library (pub mod testkit); it builds fixture roots and repositories, and no non-test code calls it (src_grep.py 'testkit' has 2 code hits, both the pub mod lines)	
+src/store/testkit.rs	222	A: filesystem change	not applicable	test kit: tagged test by its file name, though the file is compiled into the library (pub mod testkit); it builds fixture roots and repositories, and no non-test code calls it (src_grep.py 'testkit' has 2 code hits, both the pub mod lines)	
+src/store/testkit.rs	247	A: filesystem change	not applicable	test kit: tagged test by its file name, though the file is compiled into the library (pub mod testkit); it builds fixture roots and repositories, and no non-test code calls it (src_grep.py 'testkit' has 2 code hits, both the pub mod lines)	
+src/text/search.rs	925	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/util.rs	609	A: filesystem change	not applicable	definition of the helper new_private_file (O_EXCL, 0600); its two callers are classified at db.rs:177 and append.rs:88	
+src/util.rs	610	A: filesystem change	not applicable	body of new_private_file	
+src/util.rs	611	A: filesystem change	not applicable	body of new_private_file: write + create_new	
+src/util.rs	613	A: filesystem change	not applicable	body of new_private_file: mode 0600	
+src/util.rs	619	A: filesystem change	not applicable	definition of the helper append_private_file (O_APPEND, O_CREAT, 0600); its one caller is classified at writelog.rs:478	
+src/util.rs	620	A: filesystem change	not applicable	body of append_private_file	
+src/util.rs	623	A: filesystem change	not applicable	body of append_private_file: mode 0600	
+src/util.rs	629	A: filesystem change	not applicable	definition of the helper create_private_dir_all (0700); callers are classified at their own lines	
+src/util.rs	630	A: filesystem change	not applicable	body of create_private_dir_all	
+src/util.rs	633	A: filesystem change	not applicable	body of create_private_dir_all: mode 0700	
+src/util.rs	638	A: filesystem change	not applicable	definition of the helper create_private_dir (0700); its one caller is classified at authors.rs:184	
+src/util.rs	639	A: filesystem change	not applicable	body of create_private_dir	
+src/util.rs	641	A: filesystem change	not applicable	body of create_private_dir: mode 0700	
+src/vault/append.rs	57	A: filesystem change	internal invariant	definition of the one write function for vault files: src/vault/append.rs:57-117 (write_atomically: temporary file with O_EXCL in the note's directory, write_all, sync_all, rename, then sync_dir on the directory; every error returned)	
+src/vault/append.rs	79	A: filesystem change	input-reachable defect	vault, state of record: before a write every regular file or link beside the note named .<note>.<anything>.tmp is deleted as stale; the server's own names are .<note>.<12 hex>-<16 hex>.tmp, so a file the server never made is deleted by a write to another file	P0-05a-4
+src/vault/append.rs	88	A: filesystem change	input-reachable defect	vault: creates the temporary file .<note>.<tag>-<16 random hex>.tmp (O_EXCL, 0600) in the note's directory; the name is 35 bytes longer than the note's, so a note whose name is 221 to 255 bytes long cannot be written	P0-05a-7
+src/vault/append.rs	105	A: filesystem change	internal invariant	vault note and author record: write_all on the temporary file; error returned, temporary file removed (111-114); src/vault/append.rs:57-117 (write_atomically: temporary file with O_EXCL in the note's directory, write_all, sync_all, rename, then sync_dir on the directory; every error returned)	
+src/vault/append.rs	106	A: filesystem change	internal invariant	vault note and author record: sync_all on the temporary file before the rename; error returned, no retry	
+src/vault/append.rs	108	A: filesystem change	internal invariant	vault note and author record: rename over the note, after the flush of the file; error returned	
+src/vault/append.rs	112	A: filesystem change	internal invariant	removes the temporary file when write, flush or rename failed; the error of the failed step is what the caller gets	
+src/vault/append.rs	129	A: filesystem change	internal invariant	sync_dir: sync_all on the note's directory after the rename (called at append.rs:117); error returned, so a call whose directory flush fails reports failure	
+src/vault/append.rs	157	A: filesystem change	not applicable	lock file <root>/.lock: created empty, never written, holds no state	
+src/vault/append.rs	278	A: filesystem change	internal invariant	create_private_dir_all on the vault directory in locate: the directory exists here (a missing vault returned at append.rs:275), so nothing is created	
+src/vault/append.rs	882	A: filesystem change	input-reachable defect	vault creation: creates vaults/<kind>/ for a new vault; the new directories are never flushed in their parents, so the first write to a new vault is reported before the vault's own directory entry is on disk	P0-05a-2
+src/vault/append.rs	886	A: filesystem change	input-reachable defect	vault creation: creates the vault directory before git init; never flushed in its parent	P0-05a-2
+src/vault/append.rs	891	A: filesystem change	internal invariant	removes the vault directory when git init failed; the directory did not exist before this call (append.rs:878, under the write lock), so nothing of the owner's is removed	
+src/vault/append.rs	1233	A: filesystem change	input-reachable defect	vault note: creates the missing directories on the way to a new note; write_atomically flushes only the note's own directory, so the entry of a new directory in its parent is never flushed	P0-05a-2
+src/vault/append.rs	1250	A: filesystem change	internal invariant	the note is written with the one write function; the tag is the session id, 12 hex digits (checked by writelog.rs:418 before this line is reached)	
+src/vault/append.rs	1271	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/append.rs	1273	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/append.rs	1276	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/append.rs	1290	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/append.rs	1292	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/append.rs	1295	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/append.rs	1301	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/append.rs	1311	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/append.rs	1313	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/append.rs	1315	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/append.rs	1317	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/append.rs	1319	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/append.rs	1323	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/authors.rs	159	A: filesystem change	internal invariant	create_private_dir_all on the vault directory in internal_dir: the vault exists by then (create_vault ran at append.rs:1184), so nothing is created	
+src/vault/authors.rs	184	A: filesystem change	input-reachable defect	vault: creates .exograph, .exograph/authors, .exograph/writes and writes/<month> when missing; none is flushed in its parent	P0-05a-2
+src/vault/authors.rs	667	A: filesystem change	internal invariant	the author record is written with the one write function (tag author); a record is created once and never rewritten	
+src/vault/authors.rs	923	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/authors.rs	963	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/authors.rs	985	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/authors.rs	1050	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/authors.rs	1081	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/authors.rs	1091	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/authors.rs	1100	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/authors.rs	1101	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/authors.rs	1102	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/authors.rs	1103	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/authors.rs	1154	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/index.rs	1128	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/index.rs	1142	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/index.rs	1143	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/index.rs	1176	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/index.rs	1178	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/index.rs	1179	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/mod.rs	779	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/query.rs	2252	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/writelog.rs	478	A: filesystem change	input-reachable defect	vault write log, state of record: opened O_APPEND and written in place, not through the one write function; no check that the file ends with a line end, so a fragment left by a cut-short append is joined to the next entry	P0-05a-1
+src/vault/writelog.rs	479	A: filesystem change	input-reachable defect	vault write log: write_all in place; a short write (full disk, file size limit) leaves the start of a line in the log, error returned	P0-05a-1
+src/vault/writelog.rs	480	A: filesystem change	input-reachable defect	vault write log: sync_all on the log file, error returned; when the file is new (the first write of every session) its directory is not flushed	P0-05a-2
+src/vault/writelog.rs	508	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/writelog.rs	598	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/writelog.rs	637	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/writelog.rs	716	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/writelog.rs	729	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/writelog.rs	730	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/writelog.rs	745	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/writelog.rs	765	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/writelog.rs	779	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/writelog.rs	780	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/writelog.rs	781	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/writelog.rs	794	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/writelog.rs	799	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/writelog.rs	800	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/writelog.rs	801	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/writelog.rs	829	A: filesystem change	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/tools/read.rs	831	B: SQLite open, pragma, transaction	not applicable	an in-memory database, never on disk	
+src/store/db.rs	186	B: SQLite open, pragma, transaction	not applicable	derived state (index database, rebuilt from mirrors and vaults): creating a new index database: schema and meta rows in one IMMEDIATE transaction	
+src/store/db.rs	191	B: SQLite open, pragma, transaction	not applicable	derived state (index database, rebuilt from mirrors and vaults): commit of that transaction	
+src/store/db.rs	200	B: SQLite open, pragma, transaction	not applicable	derived state (index database, rebuilt from mirrors and vaults): the one place a database is opened for writing (open_writable)	
+src/store/db.rs	203	B: SQLite open, pragma, transaction	not applicable	derived state (index database, rebuilt from mirrors and vaults): journal mode WAL, checked at 204-209	
+src/store/db.rs	214	B: SQLite open, pragma, transaction	not applicable	derived state (index database, rebuilt from mirrors and vaults): synchronous NORMAL: in WAL mode a commit is not flushed, so the last transactions can be lost in a power failure and the file stays consistent; no locking_mode is set (the default, NORMAL)	
+src/store/db.rs	215	B: SQLite open, pragma, transaction	not applicable	derived state (index database, rebuilt from mirrors and vaults): journal_size_limit 16 MiB	
+src/store/db.rs	228	B: SQLite open, pragma, transaction	not applicable	derived state (index database, rebuilt from mirrors and vaults): read-only open	
+src/store/db.rs	233	B: SQLite open, pragma, transaction	not applicable	derived state (index database, rebuilt from mirrors and vaults): read-only connection: query_only	
+src/store/db.rs	262	B: SQLite open, pragma, transaction	not applicable	derived state (index database, rebuilt from mirrors and vaults): read-only open for the soundness check	
+src/store/db.rs	267	B: SQLite open, pragma, transaction	not applicable	derived state (index database, rebuilt from mirrors and vaults): quick_check, a read	
+src/store/db.rs	397	B: SQLite open, pragma, transaction	not applicable	derived state (index database, rebuilt from mirrors and vaults): the one write transaction of an ingest step	
+src/store/db.rs	398	B: SQLite open, pragma, transaction	not applicable	derived state (index database, rebuilt from mirrors and vaults): defer_foreign_keys inside that transaction	
+src/store/db.rs	626	B: SQLite open, pragma, transaction	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/store/db.rs	630	B: SQLite open, pragma, transaction	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/store/db.rs	674	B: SQLite open, pragma, transaction	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/store/db.rs	711	B: SQLite open, pragma, transaction	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/store/db.rs	753	B: SQLite open, pragma, transaction	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/store/db.rs	826	B: SQLite open, pragma, transaction	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/store/db.rs	871	B: SQLite open, pragma, transaction	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/store/db.rs	875	B: SQLite open, pragma, transaction	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/store/db.rs	936	B: SQLite open, pragma, transaction	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/store/db.rs	952	B: SQLite open, pragma, transaction	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/store/db.rs	964	B: SQLite open, pragma, transaction	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/store/db.rs	998	B: SQLite open, pragma, transaction	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/store/indexer.rs	298	B: SQLite open, pragma, transaction	not applicable	derived state (index database): wal_checkpoint(TRUNCATE) after a failed shard transaction	
+src/store/indexer.rs	447	B: SQLite open, pragma, transaction	not applicable	derived state (index database): commit of a shard ingest transaction	
+src/store/indexer.rs	804	B: SQLite open, pragma, transaction	not applicable	derived state (index database): commit of a catalog transaction	
+src/store/indexer.rs	819	B: SQLite open, pragma, transaction	not applicable	derived state (index database): commit of a catalog transaction	
+src/store/indexer.rs	983	B: SQLite open, pragma, transaction	not applicable	derived state (index database): commit of a catalog transaction	
+src/store/mod.rs	526	B: SQLite open, pragma, transaction	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/store/mod.rs	623	B: SQLite open, pragma, transaction	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/store/mod.rs	632	B: SQLite open, pragma, transaction	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/syntax/index.rs	113	B: SQLite open, pragma, transaction	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/syntax/link.rs	1461	B: SQLite open, pragma, transaction	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/syntax/link.rs	2103	B: SQLite open, pragma, transaction	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/syntax/link.rs	2180	B: SQLite open, pragma, transaction	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/syntax/xedge.rs	374	B: SQLite open, pragma, transaction	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/text/mod.rs	362	B: SQLite open, pragma, transaction	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/text/search.rs	804	B: SQLite open, pragma, transaction	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/text/trigram.rs	309	B: SQLite open, pragma, transaction	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/util.rs	1019	B: SQLite open, pragma, transaction	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/query.rs	2329	B: SQLite open, pragma, transaction	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/git/mirror.rs	246	C: git process	not applicable	derived state: git clone --bare of a code repository into a temporary sibling directory	
+src/git/mirror.rs	343	C: git process	not applicable	derived state: git fetch into a mirror (the body of quiet_fetch)	
+src/git/mirror.rs	345	C: git process	not applicable	derived state: git fetch --prune into a mirror	
+src/git/mirror.rs	348	C: git process	not applicable	derived state: git fetch of one tracked ref into a mirror	
+src/git/mirror.rs	369	C: git process	not applicable	git for-each-ref: a read	
+src/git/mirror.rs	384	C: git process	not applicable	derived state: git update-ref --stdin deletes refs of a mirror that are not tracked	
+src/git/mirror.rs	417	C: git process	not applicable	derived state: git symbolic-ref HEAD in a mirror	
+src/git/mirror.rs	1222	C: git process	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/git/mirror.rs	1707	C: git process	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/git/mirror.rs	1731	C: git process	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/git/mod.rs	339	C: git process	not applicable	git config --get core.sshCommand: a read	
+src/git/mod.rs	369	C: git process	not applicable	definition of init_working_tree; its one caller is classified at append.rs:888	
+src/git/mod.rs	370	C: git process	not applicable	body of init_working_tree: git -c core.hooksPath=/dev/null -c core.fsmonitor=false init -q <dir>; classified at append.rs:888	
+src/git/mod.rs	404	C: git process	not applicable	run_git calls run_git_input: the wrapper; callers are classified at their own lines	
+src/git/mod.rs	419	C: git process	not applicable	the wrapper that starts every git command; callers are classified at their own lines	
+src/git/mod.rs	544	C: git process	not applicable	git ls-remote: a read of a remote	
+src/git/mod.rs	625	C: git process	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/git/mod.rs	633	C: git process	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/git/mod.rs	648	C: git process	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/git/mod.rs	671	C: git process	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/git/mod.rs	697	C: git process	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/git/mod.rs	714	C: git process	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/git/mod.rs	778	C: git process	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/git/mod.rs	794	C: git process	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/git/testkit.rs	266	C: git process	not applicable	test kit: tagged test by its file name, though the file is compiled into the library (pub mod testkit); it builds fixture roots and repositories, and no non-test code calls it (src_grep.py 'testkit' has 2 code hits, both the pub mod lines)	
+src/mcp/commits.rs	46	C: git process	not applicable	vault_git: the wrapper of git commands in a vault; callers are classified at their own lines	
+src/mcp/commits.rs	140	C: git process	not applicable	definition of commit_vault	
+src/mcp/commits.rs	146	C: git process	input-reachable defect	hosted mode, vault git: git add -A stages every file of the vault, a temporary file left by a killed write included; nothing excludes .<note>.*.tmp	P0-05a-6
+src/mcp/commits.rs	147	C: git process	not applicable	git diff --cached --name-only: a read	
+src/mcp/commits.rs	151	C: git process	not applicable	git diff --cached of the write log: a read	
+src/mcp/commits.rs	168	C: git process	input-reachable defect	hosted mode, vault git: git commit with git's default durability; no core.fsync or core.fsyncMethod is passed here or set in the vault, so loose objects and refs are not flushed, and no document says what is promised for the history	P0-05a-3
+src/mcp/commits.rs	185	C: git process	internal invariant	the commit tick: a vault whose commit failed stays pending and is tried again at the next tick (commits.rs:192-195); the notes are already on disk, so nothing reported is lost by the failure	
+src/mcp/commits.rs	224	C: git process	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/commits.rs	231	C: git process	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/commits.rs	232	C: git process	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/commits.rs	243	C: git process	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/commits.rs	259	C: git process	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/commits.rs	261	C: git process	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/commits.rs	270	C: git process	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/commits.rs	298	C: git process	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/commits.rs	311	C: git process	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/commits.rs	319	C: git process	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/mcp/commits.rs	323	C: git process	not applicable	test code (inside #[cfg(test)] or a tests.rs file): not in the released binary	
+src/vault/append.rs	888	C: git process	input-reachable defect	vault creation: git init with no durability setting; this is where a vault's core.fsync could be decided, and it is not	P0-05a-3
+src/error.rs	252	D2: gix use	not applicable	conversion of a gix error	
+src/error.rs	253	D2: gix use	not applicable	conversion of a gix error	
+src/git/mirror.rs	7	D2: gix use	not applicable	gix used to read a mirror (types, object lookup, revision walk, blame, diff); nothing is written through gix (the write-name search has 0 hits)	
+src/git/mirror.rs	8	D2: gix use	not applicable	gix used to read a mirror (types, object lookup, revision walk, blame, diff); nothing is written through gix (the write-name search has 0 hits)	
+src/git/mirror.rs	70	D2: gix use	not applicable	gix used to read a mirror (types, object lookup, revision walk, blame, diff); nothing is written through gix (the write-name search has 0 hits)	
+src/git/mirror.rs	276	D2: gix use	not applicable	gix::open_opts with Options::isolated: opens a mirror for reading; the only place a repository is opened with gix	
+src/git/mirror.rs	434	D2: gix use	not applicable	gix used to read a mirror (types, object lookup, revision walk, blame, diff); nothing is written through gix (the write-name search has 0 hits)	
+src/git/mirror.rs	486	D2: gix use	not applicable	gix used to read a mirror (types, object lookup, revision walk, blame, diff); nothing is written through gix (the write-name search has 0 hits)	
+src/git/mirror.rs	514	D2: gix use	not applicable	gix used to read a mirror (types, object lookup, revision walk, blame, diff); nothing is written through gix (the write-name search has 0 hits)	
+src/git/mirror.rs	557	D2: gix use	not applicable	gix used to read a mirror (types, object lookup, revision walk, blame, diff); nothing is written through gix (the write-name search has 0 hits)	
+src/git/mirror.rs	589	D2: gix use	not applicable	gix used to read a mirror (types, object lookup, revision walk, blame, diff); nothing is written through gix (the write-name search has 0 hits)	
+src/git/mirror.rs	726	D2: gix use	not applicable	gix used to read a mirror (types, object lookup, revision walk, blame, diff); nothing is written through gix (the write-name search has 0 hits)	
+src/git/mirror.rs	727	D2: gix use	not applicable	gix used to read a mirror (types, object lookup, revision walk, blame, diff); nothing is written through gix (the write-name search has 0 hits)	
+src/git/mirror.rs	826	D2: gix use	not applicable	gix used to read a mirror (types, object lookup, revision walk, blame, diff); nothing is written through gix (the write-name search has 0 hits)	
+src/git/mirror.rs	829	D2: gix use	not applicable	gix used to read a mirror (types, object lookup, revision walk, blame, diff); nothing is written through gix (the write-name search has 0 hits)	
+src/git/mirror.rs	832	D2: gix use	not applicable	gix used to read a mirror (types, object lookup, revision walk, blame, diff); nothing is written through gix (the write-name search has 0 hits)	
+src/git/mirror.rs	833	D2: gix use	not applicable	gix used to read a mirror (types, object lookup, revision walk, blame, diff); nothing is written through gix (the write-name search has 0 hits)	
+src/git/mirror.rs	835	D2: gix use	not applicable	gix used to read a mirror (types, object lookup, revision walk, blame, diff); nothing is written through gix (the write-name search has 0 hits)	
+src/git/mirror.rs	954	D2: gix use	not applicable	gix used to read a mirror (types, object lookup, revision walk, blame, diff); nothing is written through gix (the write-name search has 0 hits)	
+src/git/mirror.rs	1128	D2: gix use	not applicable	gix used to read a mirror (types, object lookup, revision walk, blame, diff); nothing is written through gix (the write-name search has 0 hits)	
+src/git/mod.rs	225	D2: gix use	not applicable	gix used to read a mirror (types, object lookup, revision walk, blame, diff); nothing is written through gix (the write-name search has 0 hits)	
+src/util.rs	425	D2: gix use	not applicable	gix::date::Time::now_local_or_utc: reads the clock	

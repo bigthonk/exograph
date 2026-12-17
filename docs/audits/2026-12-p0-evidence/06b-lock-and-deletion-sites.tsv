@@ -1,0 +1,50 @@
+file	line	pattern_or_lint	class	reason	finding_id
+src/access/credential.rs	261	remove_file	not applicable	Removes the leftover temporary file .<id>.json.tmp of a credential in <root>/credentials before writing that credential again. Not a lock file and not in a vault: a different concern (credential store, check 0.11).	
+src/access/credential.rs	511	remove_file	not applicable	Prunes an expired exchanged credential file <id>.json. Not a lock file: a different concern (credential store).	
+src/git/mirror.rs	243	remove_dir_all	not applicable	Removes a leftover <mirror>.cloning-<pid> directory named for this process id before cloning into it again (src/git/mirror.rs:238-244). A temporary clone directory of the mirror cache, not a lock file; mirror syncs run only in the lease holder.	
+src/git/mirror.rs	265	remove_dir_all	not applicable	Removes the temporary clone directory this same call created, after its clone failed. Its own directory, not a lock file.	
+src/git/testkit.rs	96	remove_dir_all	not applicable	Test code: testkit.rs is compiled into the library (exograph::git::testkit) but only tests call it; it edits fixture repositories.	
+src/git/testkit.rs	109	remove_dir_all	not applicable	Test code: testkit.rs is compiled into the library but only tests call it.	
+src/git/testkit.rs	111	remove_file	not applicable	Test code: testkit.rs is compiled into the library but only tests call it.	
+src/mcp/server.rs	1152	remove_file	not applicable	Test code: inside #[cfg(test)].	
+src/mcp/server.rs	1431	remove_dir_all	not applicable	Test code: inside #[cfg(test)].	
+src/mcp/views.rs	263	remove_dir_all	not applicable	Test code: inside #[cfg(test)].	
+src/store/db.rs	329	remove_file	internal invariant	Deletes an index database with its -wal and -shm files (SQLite's own journal and shared-memory files). The suffixes are fixed at src/store/db.rs:325 and every caller passes the catalog path or a shard path under <root>/index (src/store/db.rs:173, 295, 301, 310, 315, 377; callers in src/store/indexer.rs and src/mcp/server.rs:744), so the name is never .lock, lease.lock or a git lock. Callers are documented as lease-holder only (src/store/db.rs:289, 345). Not a stale-lock deletion of a lock the server does not own; deleting -shm under a live reader is outside this check.	
+src/store/db.rs	386	remove_dir	internal invariant	Removes directories under <root>/index/shards that are empty; remove_dir fails on a directory that holds anything (src/store/db.rs:382-386). lease.lock is in <root>/index, not under index/shards (src/store/mod.rs:247), and <root>/.lock is at the root (src/store/mod.rs:254).	
+src/store/indexer.rs	1813	remove_dir_all	not applicable	Test code: inside #[cfg(test)].	
+src/store/mod.rs	390	remove_dir_all	not applicable	Test code: inside #[cfg(test)].	
+src/vault/append.rs	79	remove_file	input-reachable defect	Before every note write (and author record write), deletes every regular file or symbolic link named .<note file name>.<anything>.tmp in the note's directory, on the stated reasoning that writers take turns so any such file is stale (src/vault/append.rs:64-81). The name is matched by prefix and suffix only, not by the tag/random-suffix shape the server makes, so a file the owner put there or that arrived with a pulled vault is deleted. Not a lock file, so it does not break the clause 'no stale-lock deletion code path', but it is a blind deletion by name. Reproduced 3 of 3 runs by docs/audits/reproducers/2026-12-p0/06b-2.sh (exograph call) and 2 of 2 runs by tests/audit_p0_06b.rs a_write_leaves_alone_a_file_it_did_not_create; git status afterwards shows ' D .a.md.draft-of-the-owner.tmp'.	P0-06b-2
+src/vault/append.rs	112	remove_file	internal invariant	Removes the temporary file this same call created a few lines above (src/vault/append.rs:83-98: created with O_EXCL under a random name) after its write, flush or rename failed.	
+src/vault/append.rs	891	remove_dir_all	internal invariant	Removes the vault directory this same call created when git init in it failed: create_vault returns early when the directory exists (src/vault/append.rs:878-880) and runs under the write lock taken at src/vault/append.rs:991 (called at src/vault/append.rs:1184). Test: two_first_writes_create_the_vault_once.	
+src/vault/append.rs	1276	remove_dir_all	not applicable	Test code: inside #[cfg(test)].	
+src/vault/authors.rs	1100	remove_file	not applicable	Test code: inside #[cfg(test)].	
+src/main.rs	451	lease.lock	not applicable	The text of the message exograph sync prints when Lease::try_acquire returns None (another process holds the lease). A string, not a file operation. Observed: 06b-beside.sh sync-stdio, where every sync beside a server is refused with it.	
+src/store/mod.rs	11	TryLockError	not applicable	An import line.	
+src/store/mod.rs	246	lease_path	internal invariant	The path of the indexer lease, <root>/index/lease.lock (src/store/mod.rs:247): the root directory and a constant. No tool argument reaches it.	
+src/store/mod.rs	247	lease.lock	internal invariant	The constant file name lease.lock of src/store/mod.rs:246.	
+src/store/mod.rs	253	write_lock_path	internal invariant	The path of the write lock, <root>/.lock (src/store/mod.rs:254): the root directory and a constant. No tool argument reaches it.	
+src/store/mod.rs	254	.lock"	internal invariant	The constant file name .lock of the write lock. See src/store/mod.rs:253.	
+src/store/mod.rs	272	lease_path	internal invariant	Lease::try_acquire opens the lease path of src/store/mod.rs:246 with create(true), truncate(false): an existing file is reused, never removed.	
+src/store/mod.rs	283	try_lock	internal invariant	The lease is an operating-system lock (flock) on the open file, taken without waiting; the system releases it when the process ends, so a leftover file locks nobody out and is never deleted. Tests: leftover_lock_files_of_a_dead_process_neither_block_nor_get_deleted; 06b-beside.sh kill.	
+src/store/mod.rs	285	TryLockError	internal invariant	Held by another process: the caller becomes a reader (src/mcp/mod.rs:250-258) or exograph sync refuses (src/main.rs:449-452). Nothing is deleted. Observed in 06b-writers.sh stdio and 06b-beside.sh sync-stdio.	
+src/store/mod.rs	286	TryLockError	internal invariant	An error of the lock call itself is returned to the caller; no retry and no deletion.	
+src/store/mod.rs	426	lease.lock	not applicable	Test code: inside #[cfg(test)].	
+src/store/mod.rs	474	lease_path	not applicable	Test code: inside #[cfg(test)].	
+src/syntax/manifest.rs	1194	.lock"	not applicable	Test code, and a false match: the file name Cargo.lock in a manifest-kind test.	
+src/vault/append.rs	146	WriteLock	internal invariant	The write lock type: an open file whose operating-system lock is released when the value is dropped or the process ends (src/vault/append.rs:141-148).	
+src/vault/append.rs	150	WriteLock	not applicable	An impl line.	
+src/vault/append.rs	151	WriteLock	internal invariant	acquire takes the lock with the fixed wait LOCK_WAIT, 30 seconds (src/vault/append.rs:42).	
+src/vault/append.rs	152	WriteLock	internal invariant	See src/vault/append.rs:151.	
+src/vault/append.rs	155	WriteLock	internal invariant	The bounded wait: try, sleep 2 ms, try again until wait has passed (src/vault/append.rs:164-181). Test: a_held_write_lock_makes_the_next_writer_wait_then_fail_without_deleting_it (waited 30.0 s, then an error, nothing written, lock file unchanged).	
+src/vault/append.rs	156	write_lock_path	internal invariant	Opens the lock path of src/store/mod.rs:253 with create(true), truncate(false) (src/vault/append.rs:157-162): an existing file is reused, never removed.	
+src/vault/append.rs	165	try_lock	internal invariant	The lock call, without waiting, inside the bounded loop of src/vault/append.rs:164.	
+src/vault/append.rs	166	WriteLock	internal invariant	Lock taken: the caller holds it until append_impl returns (bound at src/vault/append.rs:991).	
+src/vault/append.rs	167	TryLockError	internal invariant	Held elsewhere and the wait is not over: sleep 2 ms and ask again; bounded by wait.	
+src/vault/append.rs	170	TryLockError	internal invariant	Held elsewhere for the whole wait: the call fails with code internal and a message saying so (the contract has no busy code). Nothing is written and the lock file is not touched. Test: a_held_write_lock_makes_the_next_writer_wait_then_fail_without_deleting_it.	
+src/vault/append.rs	177	TryLockError	internal invariant	An error of the lock call itself is returned; no retry and no deletion.	
+src/vault/append.rs	991	WriteLock	internal invariant	The one place a write takes the lock: before the note is read, held until the note is renamed into place and the function returns. Every arrangement of this run (threads, call, stdio, http, mixed) found 0 lost, torn or duplicated lines.	
+src/vault/append.rs	1274	WriteLock	not applicable	Test code: inside #[cfg(test)].	
+src/vault/append.rs	1279	WriteLock	not applicable	Test code: inside #[cfg(test)].	
+src/vault/append.rs	1282	write_lock_path	not applicable	Test code: inside #[cfg(test)].	
+src/vault/append.rs	1283	write_lock_path	not applicable	Test code: inside #[cfg(test)].	
+src/vault/append.rs	1285	WriteLock	not applicable	Test code: inside #[cfg(test)].	

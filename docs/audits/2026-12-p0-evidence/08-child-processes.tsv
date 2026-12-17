@@ -1,0 +1,6 @@
+file	line	pattern_or_lint	class	reason	finding_id
+src/git/mirror.rs	1222	src_grep.py 'Command::new'	not applicable	test code	
+src/git/mod.rs	339	src_grep.py 'Command::new'	internal invariant	git config --get core.sshCommand, run with .output(): std captures stdout into a pipe unless told otherwise; stdin and stderr set to null at src/git/mod.rs:343-344. The child cannot write to the server's stdout	
+src/git/mod.rs	419	src_grep.py 'Command::new'	internal invariant	the one wrapper every other git call goes through (clone, fetch, ls-remote, init, hosted commits): stdout and stderr piped and drained at src/git/mod.rs:441-442 and 458-459, stdin null or piped at :436-440. Hooks, filters and ssh started by git inherit git's pipes, never the server's stdout. Shown: a mirror hook that prints to stdout, stderr and /dev/fd/1 ran during a fetch while serving over stdio, and every stdout line stayed a JSON-RPC message	
+src/git/mod.rs	778	src_grep.py 'Command::new'	not applicable	test code	
+src/git/testkit.rs	266	src_grep.py 'Command::new'	not applicable	testkit: tagged test by name but compiled into the library; the binary never calls it (only tests do); its stdout is piped or captured at src/git/testkit.rs:306-317	

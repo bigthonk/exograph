@@ -1,0 +1,125 @@
+[workspace]
+members = ["."]
+resolver = "3"
+
+[package]
+name = "exograph"
+version = "0.1.0"
+edition = "2024"
+# The release the code is written against and tested with; rust-toolchain.toml pins it
+# for local builds and CI installs exactly this one (.github/workflows/ci.yml). Nothing
+# older was tried.
+rust-version = "1.100"
+description = "MCP-first, code-aware memory engine: a Markdown vault and git mirrors as truth, a disposable index beside them."
+license = "Apache-2.0"
+# Not published to any registry until the owner removes this line (KICKOFF.md, Naming).
+publish = false
+
+# Every crate target: the library, the binary, each integration test. The library's
+# doctests are separate crates that this table does not reach; src/lib.rs covers them
+# with #![doc(test(attr(forbid(unsafe_code))))].
+[lints.rust]
+unsafe_code = "forbid"
+
+# A lint is switched off only with #[expect(lint, reason = "...")]: the reason says why,
+# and the expectation warns once it suppresses nothing (audit P1, H-3 and H-5). CI runs
+# clippy with -D warnings, so either warning fails it.
+[lints.clippy]
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+
+[lib]
+name = "exograph"
+path = "src/lib.rs"
+
+[[bin]]
+name = "exograph"
+path = "src/main.rs"
+
+# Every crate below is recorded in docs/DEPENDENCIES.md with its licence. Edit this list
+# by hand and update that file in the same commit.
+[dependencies]
+# store: SQLite compiled into the binary (FTS5 with the trigram tokenizer and
+# contentless_delete, both needed by the contract DDL).
+rusqlite = { version = "0.43.0", features = ["bundled"] }
+
+# text: verifies trigram candidates against blob text.
+regex = "1.13.2"
+
+# git: local reads only. Default features are off because `max-performance` enables
+# `pack-cache-lru-static`, which links the MPL-2.0 crate `uluru`. Do not enable it.
+#   sha1                    object ids of SHA-1 repositories
+#   revision                rev-parse of user-supplied revisions
+#   blob-diff               line diffs between two blobs, and the high-level tree diff
+#   blame                   `history` op blame
+#   pack-cache-lru-dynamic  pack delta cache backed by `clru` (MIT)
+#   parallel                makes `gix::Repository` (and so `git::Mirror`) `Send`: without
+#                           it gix shares state through `Rc`, and a mirror could not be
+#                           handed to the indexer thread or used from the server's runtime
+gix = { version = "0.91.0", default-features = false, features = [
+    "sha1",
+    "revision",
+    "blob-diff",
+    "blame",
+    "pack-cache-lru-dynamic",
+    "parallel",
+] }
+
+# mcp: the server side of the Rust MCP SDK over stdio and over streamable HTTP, and the
+# runtime it needs. The HTTP transport is rmcp's own; hyper serves it, as in rmcp's
+# tests, and hyper-util only adapts tokio's sockets to hyper (contract 7.4).
+rmcp = { version = "3.12.0", default-features = false, features = [
+    "server",
+    "transport-io",
+    "transport-streamable-http-server",
+] }
+tokio = { version = "1.54.1", default-features = false, features = ["rt", "io-std", "io-util", "net", "sync", "time", "signal"] }
+hyper = { version = "1.13.0", default-features = false, features = ["server", "http1"] }
+hyper-util = { version = "0.1.21", default-features = false, features = ["tokio"] }
+http = "1.6.0"
+http-body-util = "0.1.5"
+
+# access: credential tokens and ids come from the operating system's random source.
+# Already in the tree through gix.
+getrandom = "0.4.3"
+
+# util: canonical decomposition for the look-alike check of path segments (FS-4).
+# Already in the tree through gix and rmcp.
+unicode-normalization = "0.1.26"
+
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+toml = "1.2.3"
+sha2 = "0.11.3"
+# access: compares token digests in constant time (ConstantTimeEq). Default features are
+# off: `std` and `i128` add only impls this crate does not use.
+subtle = { version = "2.6.1", default-features = false }
+
+# syntax: the runtime and the grammars are pinned together (KICKOFF.md, Decisions). A
+# test loads every grammar into the runtime, so an ABI mismatch fails the build's tests.
+tree-sitter = "=0.27.2"
+tree-sitter-rust = "=0.24.2"
+tree-sitter-python = "=0.25.0"
+tree-sitter-javascript = "=0.25.0"
+tree-sitter-typescript = "=0.23.2"
+tree-sitter-go = "=0.25.0"
+tree-sitter-java = "=0.23.5"
+tree-sitter-c = "=0.24.2"
+tree-sitter-cpp = "=0.23.4"
+tree-sitter-c-sharp = "=0.24.0"
+tree-sitter-ruby = "=0.23.1"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+# A panic must unwind: the catch_unwind guards in src/mcp turn a panic in one tool call
+# or index pass into an error instead of the end of the server. src/lib.rs refuses to
+# build with `abort` (audit P1, H-2). Test and bench builds inherit these two profiles.
+[profile.dev]
+panic = "unwind"
+
+[profile.release]
+panic = "unwind"
+# A wrapping integer operation panics, so it becomes a caught error instead of a silently
+# wrong number (audit P0, 0.7). Debug and test builds already check.
+overflow-checks = true

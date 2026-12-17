@@ -1,0 +1,18 @@
+tree: 82c8c3f97b7a
+lib                    rejected  error: usage of an `unsafe` block
+lib-allow              rejected  error[E0453]: allow(unsafe_code) incompatible with previous forbid
+lib-unittest           rejected  error: usage of an `unsafe` block
+bin                    rejected  error: usage of an `unsafe` block
+integration            accepted  
+    probe line: src/access/mod.rs:24://! unsafe { std::env::set_var("AUDIT_P0_10_PROBE", "1") };
+doctest                accepted  
+    test src/access/mod.rs - access (line 10) ... ok
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.01s
+-- with [lints.rust] unsafe_code = "forbid" in Cargo.toml (control, design option 1)
+lints-clean-all        accepted  
+lints-integration      rejected  error: usage of an `unsafe` block
+lints-doctest          accepted  
+    test src/access/mod.rs - access (line 10) ... ok
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+targets that accepted an unsafe block (gaps): 2; cases with an unexpected result: 0
+DEFECT REPRODUCES: a first-party crate target is not covered by forbid(unsafe_code)

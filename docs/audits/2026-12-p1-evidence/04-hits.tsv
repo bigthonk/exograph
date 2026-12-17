@@ -1,0 +1,267 @@
+file:line	snippet	class	reason
+src/git/mod.rs:516	std::thread::spawn(move || {	internal invariant	[life+spec] drain thread, detached on purpose: the body only reads the pipe to its end and sends on a channel, both results ignored, so it cannot panic (src/git/mod.rs:516-523); it ends when the pipe closes; the caller waits on the channel with recv_timeout (src/git/mod.rs:654-655)
+src/git/mod.rs:613	std::thread::spawn(move || {	internal invariant	[life+spec] stdin-feeder thread, detached on purpose: write_all result ignored, cannot panic; ends when the write completes or the child exits (EPIPE, Rust ignores SIGPIPE)
+src/git/mod.rs:993	let stopper = std::thread::spawn(move || {	not applicable	[life,test+spec,test] test code: a thread a unit test starts and joins or drops; not part of the server
+src/git/mod.rs:997	let worker = std::thread::spawn(move || {	not applicable	[life,test+spec,test] test code: a thread a unit test starts and joins or drops; not part of the server
+src/mcp/commits.rs:205	std::thread::spawn(move || {	input-reachable defect	[life+spec] hosted commit thread: detached, infinite loop, no stop flag, no catch_unwind (src/mcp/commits.rs:205-210); on SIGTERM or SIGINT acknowledged writes are left uncommitted: P1-04-2, reproducer tests/audit_p1_04.rs; a panic in it would end hosted commits for the life of the process (hypothesis, no reachable panic found)
+src/mcp/http.rs:754	tokio::spawn(async move {	internal invariant	[life+spec] one task per connection, detached on purpose; tokio catches a panic in a task and only that connection ends; the Admitted guard is dropped during unwinding so the connection count stays right (src/mcp/http.rs:700-712); the default panic hook prints the panic to stderr
+src/mcp/http.rs:984	std::thread::spawn(move || {	not applicable	[life,test+spec,test] test code: a thread a unit test starts and joins or drops; not part of the server
+src/mcp/http.rs:1130	std::thread::spawn(move || {	not applicable	[life,test+spec,test] test code: a thread a unit test starts and joins or drops; not part of the server
+src/mcp/server.rs:204	let outcome = tokio::task::spawn_blocking(move || match base {	internal invariant	[life+spec] spawn_blocking for each tool call: awaited, a JoinError becomes an internal error (src/mcp/server.rs:208-212), panics are already caught inside by run_tool (src/mcp/server.rs:110); if a call outlasts rmcp's 5 s drain after stdin EOF the future is dropped and the thread is killed at process exit (hypothesis H-2)
+src/mcp/server.rs:1072	let _ = std::thread::spawn(move || {	not applicable	[life,test+spec,test] test code: a thread a unit test starts and joins or drops; not part of the server
+src/mcp/server.rs:1096	let waiter = std::thread::spawn(move || other.wait(Duration::from_secs(30)));	not applicable	[life,test+spec,test] test code: a thread a unit test starts and joins or drops; not part of the server
+src/store/mod.rs:548	let from_thread = std::thread::spawn(move || Lease::try_acquire(&again).unwrap()	not applicable	[life,test+spec,test] test code: a thread a unit test starts and joins or drops; not part of the server
+src/git/mirror.rs:663	["update-ref", "--stdin"],	not applicable	[life] git update-ref --stdin reads a pipe the server writes; not process stdin
+src/git/mirror.rs:1852	up.git_stdin(&["update-ref", "--stdin"], lines.as_bytes());	not applicable	[life,test] test code
+src/git/mirror.rs:2506	let lost = repo.git_stdin(	not applicable	[life,test] test code
+src/git/mirror.rs:2631	.git_stdin(&["hash-object", "-w", "--stdin"], b"odd\n")	not applicable	[life,test] test code
+src/git/mirror.rs:2640	.git_stdin(	not applicable	[life,test] test code
+src/git/mirror.rs:2655	.git_stdin(&["mktree", "-z", "--missing"], &listing)	not applicable	[life,test] test code
+src/git/mirror.rs:2698	let hex = repo.git_stdin(	not applicable	[life,test] test code
+src/git/mirror.rs:2699	&["hash-object", "-t", "tree", "-w", "--literally", "--stdin"],	not applicable	[life,test] test code
+src/git/mirror.rs:2715	repo.git_stdin(&["hash-object", "-w", "--stdin"], text.as_bytes())	not applicable	[life,test] test code
+src/git/mirror.rs:2791	let nested = repo.git_stdin(&["mktree"], listing.as_bytes());	not applicable	[life,test] test code
+src/git/mirror.rs:2809	let blob_y = repo.git_stdin(&["hash-object", "-w", "--stdin"], b"y\n");	not applicable	[life,test] test code
+src/git/mirror.rs:2815	Oid::from_hex(repo.git_stdin(&["mktree"], listing.as_bytes()).trim()).unwrap();	not applicable	[life,test] test code
+src/git/mirror.rs:2820	other = Oid::from_hex(repo.git_stdin(&["mktree"], listing.as_bytes()).trim()).un	not applicable	[life,test] test code
+src/git/mod.rs:406	.stdin(Stdio::null());	not applicable	[life] git's own stdin is null, so a git child never reads the MCP frames on the server's stdin; correct isolation
+src/git/mod.rs:596	.stdin(if input.is_some() {	not applicable	[life] git's stdin is a pipe only when the server feeds it input; never the server's stdin
+src/git/mod.rs:608	.spawn()	input-reachable defect	[life] the git child is owned and waited in a loop that kills it on the server's closing flag or its time limit (src/git/mod.rs:621-649); but on SIGTERM or SIGINT the server dies without running that loop, so git is orphaned and finishes a clone into mirrors/<id>.cloning-<pid> that nothing removes: P1-04-1, reproducer 04-1.sh
+src/git/mod.rs:610	if let (Some(input), Some(mut pipe)) = (input, child.stdin.take()) {	not applicable	[life] takes the child's stdin pipe to feed it; not process stdin
+src/git/mod.rs:751	let blob = repo.git_stdin(&["hash-object", "-w", "--stdin"], b"x\n");	not applicable	[life,test] test code
+src/git/mod.rs:756	let mut tree = repo.git_stdin(&["mktree"], listing.as_bytes());	not applicable	[life,test] test code
+src/git/mod.rs:761	tree = repo.git_stdin(&["mktree"], listing.as_bytes());	not applicable	[life,test] test code
+src/git/mod.rs:1008	stopper.join().unwrap();	not applicable	[life,test] test code
+src/git/mod.rs:1009	let (outcome, took) = worker.join().unwrap();	not applicable	[life,test] test code
+src/git/testkit.rs:127	let blob = self.git_stdin(&["hash-object", "-w", "--stdin"], target.as_bytes());	not applicable	[life,test] test code
+src/git/testkit.rs:259	pub fn git_stdin(&self, args: &[&str], stdin: &[u8]) -> String {	not applicable	[life,test] test code
+src/git/testkit.rs:260	self.run(args, None, Some(stdin))	not applicable	[life,test] test code
+src/git/testkit.rs:263	fn run(&self, args: &[&str], author: Option<(&str, &str)>, stdin: Option<&[u8]>)	not applicable	[life,test] test code
+src/git/testkit.rs:308	let output = match stdin {	not applicable	[life,test] test code
+src/git/testkit.rs:310	.stdin(std::process::Stdio::null())	not applicable	[life,test] test code
+src/git/testkit.rs:316	.stdin(std::process::Stdio::piped())	not applicable	[life,test] test code
+src/git/testkit.rs:317	.spawn()	not applicable	[life,test] test code: a thread a unit test starts and joins or drops; not part of the server
+src/git/testkit.rs:320	.stdin	not applicable	[life,test] test code
+src/git/testkit.rs:322	.expect("git's stdin is piped")	not applicable	[life,test] test code
+src/git/testkit.rs:324	.expect("write to git's stdin");	not applicable	[life,test] test code
+src/git/testkit.rs:400	let hashed = repo.git_stdin(&["hash-object", "--stdin"], b"b\n");	not applicable	[life,test] test code
+src/history/index.rs:86	fn insert_contrib(conn: &Connection, commit_id: i64, ord: i64, signal: &Signal) 	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/index.rs:88	"INSERT INTO contrib (commit_id, ord, kind, name, email, tool, model, signal, ti	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/index.rs:94	signal.kind.as_str(),	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/index.rs:95	&signal.name,	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/index.rs:96	&signal.email,	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/index.rs:97	&signal.tool,	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/index.rs:98	&signal.model,	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/index.rs:99	signal.signal,	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/index.rs:100	signal.tier,	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/index.rs:271	for (ord, signal) in parse_trailers(&info.message).iter().enumerate() {	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/index.rs:272	insert_contrib(self.conn, id, ord as i64, signal)?;	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/index.rs:472	WHERE k.signal = ?1",	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/index.rs:494	.prepare_cached("DELETE FROM contrib WHERE commit_id = ?1 AND signal = ?2")?	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/index.rs:506	for (offset, signal) in note.contribs.iter().enumerate() {	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/index.rs:507	insert_contrib(conn, *id, base + offset as i64, signal)?;	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/index.rs:541	"SELECT count(DISTINCT commit_id) FROM contrib WHERE signal = ?1",	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/index.rs:547	"DELETE FROM contrib WHERE signal = ?1",	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/mod.rs:272	pub fn signals(view: &RepoView, head: &Head, query: &HistoryQuery) -> Result<Sig	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/mod.rs:273	query::signals(view, head, query)	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/notes.rs:82	signal: SIGNAL_GIT_AI_NOTE,	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/notes.rs:111	signal: SIGNAL_GIT_AI_NOTE,	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/notes.rs:128	signal: SIGNAL_GIT_AI_NOTE,	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/notes.rs:173	let signal_for = |key: &str| -> Signal {	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/notes.rs:204	let mut signals: Vec<Signal> = Vec::new();	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/notes.rs:205	let mut signal_ids: HashMap<Signal, usize> = HashMap::new();	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/notes.rs:221	let signal = signal_for(key);	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/notes.rs:222	let signal = match signal_ids.get(&signal) {	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/notes.rs:225	signals.push(signal.clone());	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/notes.rs:226	signal_ids.insert(signal, signals.len() - 1);	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/notes.rs:227	signals.len() - 1	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/notes.rs:234	let (held_last, held_signal) = *held.get();	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/notes.rs:237	.then_with(|| signals[signal].cmp(&signals[held_signal]));	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/notes.rs:239	held.insert((last, signal));	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/notes.rs:243	slot.insert((last, signal));	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/notes.rs:268	found.extend(signals.iter().cloned());	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/notes.rs:274	.map(|((path, first), (last, signal))| NoteRange {	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/notes.rs:278	contrib: index[&signals[signal]],	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/notes.rs:342	assert!(note.contribs.iter().all(|s| s.signal == "git-ai-note"));	not applicable	[life,test] test code
+src/history/notes.rs:444	assert_eq!(note.contribs[0].signal, "git-ai-note");	not applicable	[life,test] test code
+src/history/query.rs:570	with_signals: bool,	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/query.rs:637	with_signals || tool_commits.is_some() || author.is_some_and(|a| a.kind.is_some(	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/query.rs:687	pub(crate) fn has_signal(&self, commit_id: i64) -> bool {	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/query.rs:879	"SELECT kind, name, tool, model, signal, tier FROM contrib	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/query.rs:888	signal: r.get(4)?,	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/query.rs:975	pub(crate) fn signals(view: &RepoView, head: &Head, query: &HistoryQuery) -> Res	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/query.rs:985	let mut signals = Signals {	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/query.rs:987	with_signal: 0,	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/query.rs:995	signals.commits += 1;	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/query.rs:996	signals.with_signal += u64::from(filter.has_signal(row.id));	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/query.rs:1000	Ok(signals)	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/query.rs:1021	let (tallies, signals) = activity_tallies(view, head, query)?;	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/query.rs:1035	Ok((out, signals))	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/query.rs:1069	let mut signals = Signals {	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/query.rs:1071	with_signal: 0,	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/query.rs:1081	signals.commits += 1;	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/query.rs:1082	signals.with_signal += u64::from(filter.has_signal(row.id));	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/query.rs:1136	let signals = (filter.by_author || group_by == "kind").then_some(signals);	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/query.rs:1137	Ok((out, signals))	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/query.rs:1216	let (tallies, signals) = activity_tallies(&view, &head, &query("path", 1)).unwra	not applicable	[life,test] test code
+src/history/query.rs:1217	assert_eq!(signals, None);	not applicable	[life,test] test code
+src/history/query.rs:1247	let (tallies, tally_signals) =	not applicable	[life,test] test code
+src/history/query.rs:1249	let (groups, signals) = activity(&view, &head, &query(group_by, 100)).unwrap();	not applicable	[life,test] test code
+src/history/query.rs:1250	assert_eq!(tally_signals, signals, "{group_by}");	not applicable	[life,test] test code
+src/history/query.rs:1251	assert_eq!(signals.is_some(), group_by == "kind");	not applicable	[life,test] test code
+src/history/query.rs:1265	let (kinds, signals) = activity_tallies(&view, &head, &query("kind", 0)).unwrap(	not applicable	[life,test] test code
+src/history/query.rs:1274	signals,	not applicable	[life,test] test code
+src/history/query.rs:1277	with_signal: 1	not applicable	[life,test] test code
+src/history/trailers.rs:31	pub signal: &'static str,	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/trailers.rs:190	signal: SIGNAL_CO_AUTHORED,	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/trailers.rs:209	fn assisted(value: &str, signal: &'static str) -> Signal {	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/trailers.rs:210	let always_ai = signal == SIGNAL_AI_ASSISTED;	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/trailers.rs:226	signal,	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/trailers.rs:237	signal,	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/trailers.rs:248	signal,	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/trailers.rs:275	let signal = match key.to_ascii_lowercase().as_str() {	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/trailers.rs:281	if seen.insert(signal.clone()) {	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/trailers.rs:282	out.push(signal);	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/history/trailers.rs:404	fn a_message_without_trailers_gives_no_signal() {	not applicable	[life,test] test code
+src/history/trailers.rs:410	"a sign-off is not an attribution signal"	not applicable	[life,test] test code
+src/history/trailers.rs:430	signal: "co-authored-by",	not applicable	[life,test] test code
+src/history/trailers.rs:462	assert_eq!(s.signal, "co-authored-by");	not applicable	[life,test] test code
+src/history/trailers.rs:507	signal: "assisted-by",	not applicable	[life,test] test code
+src/history/trailers.rs:540	assert_eq!((s.signal, s.tier), ("ai-assisted-by", 3));	not applicable	[life,test] test code
+src/history/trailers.rs:558	let kinds: Vec<(AuthorKind, &str)> = all.iter().map(|s| (s.kind, s.signal)).coll	not applicable	[life,test] test code
+src/history/trailers.rs:598	let kinds: Vec<(AuthorKind, &str)> = all.iter().map(|s| (s.kind, s.signal)).coll	not applicable	[life,test] test code
+src/main.rs:19	use std::process::ExitCode;	not applicable	[life] exit codes of the command line: serve returns SUCCESS only after the service ends on stdin EOF; a signal never reaches this code
+src/main.rs:392	.and_then(|()| out.flush())	not applicable	[life] CLI output helper flushes stdout and treats a closed pipe as a failure (P0 H-17 fix); serve does not print through it
+src/main.rs:415	fn run(command: Command) -> std::result::Result<ExitCode, Failure> {	not applicable	[life] exit codes of the command line: serve returns SUCCESS only after the service ends on stdin EOF; a signal never reaches this code
+src/main.rs:419	Ok(ExitCode::SUCCESS)	not applicable	[life] exit codes of the command line: serve returns SUCCESS only after the service ends on stdin EOF; a signal never reaches this code
+src/main.rs:423	Ok(ExitCode::SUCCESS)	not applicable	[life] exit codes of the command line: serve returns SUCCESS only after the service ends on stdin EOF; a signal never reaches this code
+src/main.rs:429	Ok(ExitCode::SUCCESS)	not applicable	[life] exit codes of the command line: serve returns SUCCESS only after the service ends on stdin EOF; a signal never reaches this code
+src/main.rs:438	Ok(ExitCode::SUCCESS)	not applicable	[life] exit codes of the command line: serve returns SUCCESS only after the service ends on stdin EOF; a signal never reaches this code
+src/main.rs:460	Ok(ExitCode::SUCCESS)	not applicable	[life] exit codes of the command line: serve returns SUCCESS only after the service ends on stdin EOF; a signal never reaches this code
+src/main.rs:466	Ok(ExitCode::SUCCESS)	not applicable	[life] exit codes of the command line: serve returns SUCCESS only after the service ends on stdin EOF; a signal never reaches this code
+src/main.rs:481	Ok(ExitCode::SUCCESS)	not applicable	[life] exit codes of the command line: serve returns SUCCESS only after the service ends on stdin EOF; a signal never reaches this code
+src/main.rs:493	ExitCode::SUCCESS	not applicable	[life] exit codes of the command line: serve returns SUCCESS only after the service ends on stdin EOF; a signal never reaches this code
+src/main.rs:495	ExitCode::FAILURE	not applicable	[life] exit codes of the command line: serve returns SUCCESS only after the service ends on stdin EOF; a signal never reaches this code
+src/main.rs:512	Ok(ExitCode::SUCCESS)	not applicable	[life] exit codes of the command line: serve returns SUCCESS only after the service ends on stdin EOF; a signal never reaches this code
+src/main.rs:529	fn main() -> ExitCode {	not applicable	[life] exit codes of the command line: serve returns SUCCESS only after the service ends on stdin EOF; a signal never reaches this code
+src/main.rs:534	return ExitCode::from(2);	not applicable	[life] exit codes of the command line: serve returns SUCCESS only after the service ends on stdin EOF; a signal never reaches this code
+src/main.rs:547	ExitCode::FAILURE	not applicable	[life] exit codes of the command line: serve returns SUCCESS only after the service ends on stdin EOF; a signal never reaches this code
+src/main.rs:551	ExitCode::FAILURE	not applicable	[life] exit codes of the command line: serve returns SUCCESS only after the service ends on stdin EOF; a signal never reaches this code
+src/mcp/http.rs:805	let signal = background.signal.clone();	not applicable	[life] the indexer's Signal struct (an in-process condition variable), not an OS signal
+src/mcp/http.rs:813	signal: signal.clone(),	not applicable	[life] the indexer's Signal struct, not an OS signal
+src/mcp/mod.rs:50	use std::panic::{AssertUnwindSafe, catch_unwind};	not applicable	[life] import of catch_unwind
+src/mcp/mod.rs:421	let outcome = catch_unwind(AssertUnwindSafe(|| run(ctx, &call)));	internal invariant	[life] panic guard around every tool run; returns an internal error and clears open views; works because the profile keeps the default panic = unwind (no panic key in Cargo.toml, see P1-04-4)
+src/mcp/mod.rs:873	let text = catch_unwind(|| panic!("hunks are never empty")).unwrap_err();	not applicable	[life,test] test code
+src/mcp/mod.rs:875	let formatted = catch_unwind(|| panic!("bad span {}", 3)).unwrap_err();	not applicable	[life,test] test code
+src/mcp/mod.rs:877	let other = catch_unwind(|| std::panic::panic_any(7u8)).unwrap_err();	not applicable	[life,test] test code
+src/mcp/server.rs:35	use std::panic::{AssertUnwindSafe, catch_unwind};	not applicable	[life] import of catch_unwind
+src/mcp/server.rs:110	let outcome = catch_unwind(AssertUnwindSafe(|| {	internal invariant	[life] panic guard around the session lock and the tool call (src/mcp/server.rs:110-120); relies on panic = unwind, the unpinned default (P1-04-4)
+src/mcp/server.rs:149	pub(crate) signal: Arc<Signal>,	not applicable	[life] the indexer's in-process Signal (stop, nudge, damage flags), not an OS signal; its stop path is correct and is reached only on stdin EOF
+src/mcp/server.rs:217	self.signal.report_damage();	not applicable	[life] the indexer's in-process Signal (stop, nudge, damage flags), not an OS signal; its stop path is correct and is reached only on stdin EOF
+src/mcp/server.rs:221	self.signal.nudge();	not applicable	[life] the indexer's in-process Signal (stop, nudge, damage flags), not an OS signal; its stop path is correct and is reached only on stdin EOF
+src/mcp/server.rs:423	signal: Arc<Signal>,	not applicable	[life] the indexer's in-process Signal (stop, nudge, damage flags), not an OS signal; its stop path is correct and is reached only on stdin EOF
+src/mcp/server.rs:484	if self.signal.stopped() {	not applicable	[life] the indexer's in-process Signal (stop, nudge, damage flags), not an OS signal; its stop path is correct and is reached only on stdin EOF
+src/mcp/server.rs:489	if let Err(panic) = catch_unwind(AssertUnwindSafe(|| self.tick())) {	internal invariant	[life] panic guard around each indexer tick; a panic is logged with the exograph: prefix and indexing continues at the next tick (src/mcp/server.rs:489-494)
+src/mcp/server.rs:495	if self.signal.wait(self.tick_length()) {	not applicable	[life] the indexer's in-process Signal (stop, nudge, damage flags), not an OS signal; its stop path is correct and is reached only on stdin EOF
+src/mcp/server.rs:512	if self.signal.take_damage()	not applicable	[life] the indexer's in-process Signal (stop, nudge, damage flags), not an OS signal; its stop path is correct and is reached only on stdin EOF
+src/mcp/server.rs:542	if !self.synced && !self.signal.stopped() {	not applicable	[life] the indexer's in-process Signal (stop, nudge, damage flags), not an OS signal; its stop path is correct and is reached only on stdin EOF
+src/mcp/server.rs:559	if self.retrying.is_some() || self.signal.stopped() {	not applicable	[life] the indexer's in-process Signal (stop, nudge, damage flags), not an OS signal; its stop path is correct and is reached only on stdin EOF
+src/mcp/server.rs:578	let (root, lease, signal) = (self.root.clone(), lease.clone(), self.signal.clone	not applicable	[life] the indexer's in-process Signal (stop, nudge, damage flags), not an OS signal; its stop path is correct and is reached only on stdin EOF
+src/mcp/server.rs:580	let started = std::thread::Builder::new()	internal invariant	[life] retry thread, JoinHandle dropped on purpose: result comes back on a channel; a panic drops the sender and collect_retry logs 'the retry ended without a result' (src/mcp/server.rs:603-608); its git is ended by cancel_when on a clean stop (src/mcp/server.rs:583)
+src/mcp/server.rs:582	.spawn(move || {	internal invariant	[life] same retry thread as src/mcp/server.rs:580
+src/mcp/server.rs:583	crate::git::cancel_when(signal.closing());	not applicable	[life] the indexer's in-process Signal (stop, nudge, damage flags), not an OS signal; its stop path is correct and is reached only on stdin EOF
+src/mcp/server.rs:587	signal.nudge();	not applicable	[life] the indexer's in-process Signal (stop, nudge, damage flags), not an OS signal; its stop path is correct and is reached only on stdin EOF
+src/mcp/server.rs:615	self.signal.report_damage();	not applicable	[life] the indexer's in-process Signal (stop, nudge, damage flags), not an OS signal; its stop path is correct and is reached only on stdin EOF
+src/mcp/server.rs:628	let closing = self.signal.closing();	not applicable	[life] the indexer's in-process Signal (stop, nudge, damage flags), not an OS signal; its stop path is correct and is reached only on stdin EOF
+src/mcp/server.rs:632	let worker = scope.spawn(move || {	internal invariant	[life] scoped worker: owned and joined by the scope (src/mcp/server.rs:645); a panic is logged and the pass returns None
+src/mcp/server.rs:641	if !self.signal.stopped() {	not applicable	[life] the indexer's in-process Signal (stop, nudge, damage flags), not an OS signal; its stop path is correct and is reached only on stdin EOF
+src/mcp/server.rs:645	match worker.join() {	internal invariant	[life] join of the scoped worker; panic logged
+src/mcp/server.rs:695	let signal = self.signal.clone();	not applicable	[life] the indexer's in-process Signal (stop, nudge, damage flags), not an OS signal; its stop path is correct and is reached only on stdin EOF
+src/mcp/server.rs:706	if signal.stopped() {	not applicable	[life] the indexer's in-process Signal (stop, nudge, damage flags), not an OS signal; its stop path is correct and is reached only on stdin EOF
+src/mcp/server.rs:719	if self.signal.stopped() {	not applicable	[life] the indexer's in-process Signal (stop, nudge, damage flags), not an OS signal; its stop path is correct and is reached only on stdin EOF
+src/mcp/server.rs:734	self.signal.report_damage();	not applicable	[life] the indexer's in-process Signal (stop, nudge, damage flags), not an OS signal; its stop path is correct and is reached only on stdin EOF
+src/mcp/server.rs:815	self.signal.report_damage();	not applicable	[life] the indexer's in-process Signal (stop, nudge, damage flags), not an OS signal; its stop path is correct and is reached only on stdin EOF
+src/mcp/server.rs:857	signal: background.signal.clone(),	not applicable	[life] the indexer's in-process Signal (stop, nudge, damage flags), not an OS signal; its stop path is correct and is reached only on stdin EOF
+src/mcp/server.rs:871	pub(crate) signal: Arc<Signal>,	not applicable	[life] the indexer's in-process Signal (stop, nudge, damage flags), not an OS signal; its stop path is correct and is reached only on stdin EOF
+src/mcp/server.rs:878	self.signal.stop();	input-reachable defect	[life] Background::stop, the only clean stop: called after stdin EOF over stdio, never over HTTP (accept_loop never returns, src/mcp/http.rs:839-844) and never on SIGTERM or SIGINT, since no handler exists (tokio signal feature off, counts.tsv): P1-04-1 and P1-04-2
+src/mcp/server.rs:887	let signal = Arc::new(Signal::default());	not applicable	[life] the indexer's in-process Signal (stop, nudge, damage flags), not an OS signal; its stop path is correct and is reached only on stdin EOF
+src/mcp/server.rs:892	signal: signal.clone(),	not applicable	[life] the indexer's in-process Signal (stop, nudge, damage flags), not an OS signal; its stop path is correct and is reached only on stdin EOF
+src/mcp/server.rs:901	std::thread::Builder::new()	internal invariant	[life] indexer thread, JoinHandle dropped on purpose; Background::stop sets the stop flag and waits up to SHUTDOWN_GRACE (3 s) on the done channel (src/mcp/server.rs:877-880); ticks are panic-guarded (src/mcp/server.rs:489); only reached on stdin EOF: SIGTERM and SIGINT kill the process first
+src/mcp/server.rs:903	.spawn(move || {	internal invariant	[life] same indexer thread as src/mcp/server.rs:901
+src/mcp/server.rs:910	signal,	not applicable	[life] the indexer's in-process Signal (stop, nudge, damage flags), not an OS signal; its stop path is correct and is reached only on stdin EOF
+src/mcp/server.rs:1003	signal: Arc::new(Signal::default()),	not applicable	[life,test] test code
+src/mcp/server.rs:1076	.join();	not applicable	[life,test] test code
+src/mcp/server.rs:1082	fn the_signal_wakes_and_stops() {	not applicable	[life,test] test code
+src/mcp/server.rs:1083	let signal = Arc::new(Signal::default());	not applicable	[life,test] test code
+src/mcp/server.rs:1084	assert!(!signal.stopped());	not applicable	[life,test] test code
+src/mcp/server.rs:1087	assert!(!signal.wait(Duration::from_millis(30)));	not applicable	[life,test] test code
+src/mcp/server.rs:1090	signal.nudge();	not applicable	[life,test] test code
+src/mcp/server.rs:1092	assert!(!signal.wait(Duration::from_secs(30)));	not applicable	[life,test] test code
+src/mcp/server.rs:1095	let other = signal.clone();	not applicable	[life,test] test code
+src/mcp/server.rs:1098	signal.stop();	not applicable	[life,test] test code
+src/mcp/server.rs:1099	assert!(waiter.join().unwrap());	not applicable	[life,test] test code
+src/mcp/server.rs:1100	assert!(signal.stopped());	not applicable	[life,test] test code
+src/mcp/server.rs:1101	assert!(signal.wait(Duration::from_secs(30)));	not applicable	[life,test] test code
+src/mcp/server.rs:1160	let signal = Arc::new(Signal::default());	not applicable	[life,test] test code
+src/mcp/server.rs:1164	signal: signal.clone(),	not applicable	[life,test] test code
+src/mcp/server.rs:1172	(indexer, shared, signal)	not applicable	[life,test] test code
+src/mcp/server.rs:1190	let (mut indexer, shared, _signal) = (0..500)	not applicable	[life,test] test code
+src/mcp/server.rs:1241	let (mut indexer, shared, _signal) = indexer_for(&t.root, true);	not applicable	[life,test] test code
+src/mcp/server.rs:1288	let (indexer, _shared, signal) = (0..500)	not applicable	[life,test] test code
+src/mcp/server.rs:1297	signal.stop();	not applicable	[life,test] test code
+src/mcp/server.rs:1303	signal: indexer.signal.clone(),	not applicable	[life,test] test code
+src/mcp/server.rs:1340	let (mut indexer, _shared, _signal) = leased_indexer(&t.root);	not applicable	[life,test] test code
+src/mcp/server.rs:1382	let (mut indexer, shared, _signal) = leased_indexer(&t.root);	not applicable	[life,test] test code
+src/mcp/server.rs:1427	let (mut indexer, shared, _signal) = leased_indexer(&t.root);	not applicable	[life,test] test code
+src/mcp/tools/history.rs:265	fn wants_signals(&self) -> bool {	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/mcp/tools/history.rs:294	signals: Option<Signals>,	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/mcp/tools/history.rs:434	(result.more, result.cursor, result.signals) =	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/mcp/tools/history.rs:435	(paged.more, paged.cursor, paged.signals);	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/mcp/tools/history.rs:461	(result.more, result.cursor, result.signals) =	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/mcp/tools/history.rs:462	(paged.more, paged.cursor, paged.signals);	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/mcp/tools/history.rs:490	signals: Option<Signals>,	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/mcp/tools/history.rs:504	signals: None,	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/mcp/tools/history.rs:530	let signals = match &state["g"] {	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/mcp/tools/history.rs:534	with_signal: pair[1].as_u64().ok_or_else(unreadable_cursor)?,	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/mcp/tools/history.rs:541	signals,	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/mcp/tools/history.rs:559	if let Some(signals) = &self.signals {	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/mcp/tools/history.rs:560	state["g"] = json!([signals.commits, signals.with_signal]);	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/mcp/tools/history.rs:624	fn commit_signals(ctx: &mut Ctx, request: &Request, plans: &[Plan]) -> Result<Op	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/mcp/tools/history.rs:627	with_signal: 0,	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/mcp/tools/history.rs:633	let one = history::signals(view, &plan.head, &request.query(plan, 0))?;	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/mcp/tools/history.rs:635	total.with_signal += one.with_signal;	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/mcp/tools/history.rs:664	if request.wants_signals() && place.signals.is_none() {	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/mcp/tools/history.rs:665	match commit_signals(ctx, request, plans)? {	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/mcp/tools/history.rs:666	Some(signals) => place.signals = Some(signals),	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/mcp/tools/history.rs:735	let signals = place.signals.clone();	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/mcp/tools/history.rs:741	signals,	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/mcp/tools/history.rs:802	signals: None,	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/mcp/tools/history.rs:828	let mut signals = Signals {	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/mcp/tools/history.rs:830	with_signal: 0,	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/mcp/tools/history.rs:839	signals.commits += counted.commits;	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/mcp/tools/history.rs:840	signals.with_signal += counted.with_signal;	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/mcp/tools/history.rs:875	signals: request.wants_signals().then_some(signals),	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/mcp/tools/history.rs:916	signals: None,	not applicable	[life,test] test code
+src/mcp/tools/history.rs:922	signals: Some(Signals {	not applicable	[life,test] test code
+src/mcp/tools/history.rs:924	with_signal: 3,	not applicable	[life,test] test code
+src/mcp/tools/history.rs:931	signals: Some(Signals {	not applicable	[life,test] test code
+src/mcp/tools/history.rs:933	with_signal: 0,	not applicable	[life,test] test code
+src/mcp/tools/history.rs:998	assert!(!bare(Op::Log).wants_signals());	not applicable	[life,test] test code
+src/mcp/tools/history.rs:1003	assert!(kinds.wants_signals());	not applicable	[life,test] test code
+src/mcp/tools/history.rs:1008	assert!(filtered.wants_signals());	not applicable	[life,test] test code
+src/mcp/types.rs:350	pub signal: String,	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/mcp/types.rs:810	pub with_signal: u64,	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/mcp/types.rs:831	pub signals: Option<Signals>,	not applicable	[life] 'signal' here is a commit-attribution signal (trailer or note), not an OS signal
+src/mcp/types.rs:1375	signals: Some(Signals {	not applicable	[life,test] test code
+src/mcp/types.rs:1377	with_signal: 1,	not applicable	[life,test] test code
+src/store/indexer.rs:1083	let blob = hex(repo.git_stdin(&["hash-object", "-w", "--stdin"], b"hello\n"));	not applicable	[life,test] test code
+src/store/indexer.rs:1089	let tree = hex(repo.git_stdin(	not applicable	[life,test] test code
+src/store/indexer.rs:1090	&["hash-object", "-t", "tree", "-w", "--literally", "--stdin"],	not applicable	[life,test] test code
+src/store/indexer.rs:1171	let blob = repo.git_stdin(&["hash-object", "-w", "--stdin"], b"later\n");	not applicable	[life,test] test code
+src/store/indexer.rs:1177	let later_tree = repo.git_stdin(&["mktree"], listing.as_bytes());	not applicable	[life,test] test code
+src/store/mod.rs:549	.join()	not applicable	[life,test] test code
+src/syntax/extract_tests.rs:1508	let worker = std::thread::Builder::new()	not applicable	[life,test] test code: a thread a unit test starts and joins or drops; not part of the server
+src/syntax/extract_tests.rs:1510	.spawn(move || {	not applicable	[life,test] test code: a thread a unit test starts and joins or drops; not part of the server
+src/syntax/extract_tests.rs:1539	worker.join().unwrap();	not applicable	[life,test] test code
+Cargo.toml:107	[profile.release]	not applicable	[profile] release profile sets overflow-checks only; there is no panic key in any profile (the missing key is P1-04-4)
+Cargo.toml:110	overflow-checks = true	not applicable	[profile] release profile sets overflow-checks only; there is no panic key in any profile (the missing key is P1-04-4)

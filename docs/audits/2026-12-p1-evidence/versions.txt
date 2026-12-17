@@ -1,0 +1,14 @@
+commit: b0ae8038e429cfeb6cd69fb8a79e338d108e4bf5
+branch: audit-p1
+date: 2026-12-14T03:49Z
+os: Darwin 24.6.0 arm64
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+clippy 0.1.100 (20ddd01716 2026-11-25)
+git version 2.39.5 (Apple Git-154)
+Python 3.9.6
+cargo-mutants 27.1.0
+cargo-nextest 0.9.152 (26ebeda79 2026-11-13)
+cargo-fuzz 0.13.2
+nightly: rustc 1.102.0-nightly (a27f10be2 2026-12-13)
+nightly: cargo 1.102.0-nightly (7eba9fe95 2026-12-11)

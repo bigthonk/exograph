@@ -1,0 +1,93 @@
+Audit P0, check 0.11 run A: the machine code of the credential comparison.
+Commit 82c8c3f. rustc 1.100.1 (20ddd0171 2026-11-25).
+
+The source (src/access/credential.rs:187-193) is a hand-written fold: XOR each of the
+32 byte pairs, OR the results together, pass the one byte through std::hint::black_box,
+compare it with zero. It is called once, at src/access/credential.rs:423, on two
+[u8; 32] SHA-256 digests. Neither `subtle` nor `constant_time_eq` is a dependency.
+What follows is what the compiler made of it: no branch depends on which byte differs.
+
+== 1. The shipped code path: release build, aarch64-apple-darwin ==
+
+    cargo build --locked --release
+    SYM=$(nm $CARGO_TARGET_DIR/release/exograph | grep 'credential12authenticate' | awk '{print $3}')
+    objdump -d --no-show-raw-insn --disassemble-symbols="$SYM" $CARGO_TARGET_DIR/release/exograph
+
+same_hash is inlined into authenticate. The comparison is these instructions (the two
+digests are loaded as two 16-byte halves each, XORed, ORed together, folded to one
+byte, stored and reloaded for black_box, and tested once):
+
+1004452e8:     	ldp	q0, q1, [sp, #0x20]
+1004452ec:     	ldp	q2, q3, [sp, #0xb0]
+1004452f0:     	eor.16b	v1, v3, v1
+1004452f4:     	eor.16b	v0, v2, v0
+1004452f8:     	orr.16b	v0, v0, v1
+1004452fc:     	mov	d1, v0[1]
+100445300:     	orr.8b	v0, v0, v1
+100445304:     	fmov	x9, d0
+100445308:     	orr	x9, x9, x9, lsr #32
+10044530c:     	lsr	x10, x9, #16
+100445310:     	orr	w9, w9, w10
+100445314:     	orr	w9, w9, w9, lsr #8
+100445318:     	strb	w9, [sp, #0x1f0]
+10044531c:     	add	x9, sp, #0x1f0
+100445320:     	ldrb	w9, [sp, #0x1f0]
+100445324:     	cbnz	w9, 0x100445344 <authenticate+0x15c>
+
+The branch at the end (cbnz) is taken when any bit of any byte differed. The next
+instructions check revocation and expiry.
+
+== 2. The same function compiled alone for x86_64 ==
+
+The release workflow also builds for x86_64; no x86_64 build of the crate was made in
+this audit. This is a verbatim copy of the function in a file of its own:
+
+    rustc --edition 2024 -C opt-level=3 --crate-type lib --target x86_64-pc-windows-msvc --emit asm samehash.rs
+
+same_hash:
+.seh_proc same_hash
+	pushq	%rax
+	.seh_stackalloc 8
+	.seh_endprologue
+	movdqu	(%rcx), %xmm0
+	movdqu	16(%rcx), %xmm1
+	movdqu	(%rdx), %xmm2
+	pxor	%xmm0, %xmm2
+	movdqu	16(%rdx), %xmm0
+	pxor	%xmm1, %xmm0
+	por	%xmm2, %xmm0
+	pshufd	$238, %xmm0, %xmm1
+	por	%xmm0, %xmm1
+	pshufd	$85, %xmm1, %xmm0
+	por	%xmm1, %xmm0
+	movdqa	%xmm0, %xmm1
+	psrld	$16, %xmm1
+	por	%xmm0, %xmm1
+	movdqa	%xmm1, %xmm0
+	psrlw	$8, %xmm0
+	por	%xmm1, %xmm0
+	movd	%xmm0, %eax
+	movb	%al, 7(%rsp)
+	leaq	7(%rsp), %rax
+	#APP
+	#NO_APP
+	cmpb	$0, 7(%rsp)
+	sete	%al
+	.seh_startepilogue
+	popq	%rcx
+	.seh_endepilogue
+	retq
+	.seh_endproc
+
+Again: two XORs, ORs down to one byte, one compare at the end, no early exit.
+
+== What this does and does not show ==
+
+It shows that this compiler, at these settings, emits a comparison whose running time
+does not depend on the position of the first differing byte. It is not a guarantee:
+the documentation of std::hint::black_box says it must not be relied on for
+cryptographic purposes, and another compiler release may emit other code. The values
+compared are SHA-256 digests of a 256-bit random token, so a timing difference would
+reveal at most bits of the stored digest, which does not authenticate (test
+the_stored_hash_is_not_a_token); and over HTTP every refusal waits out a 100 ms floor
+(src/mcp/http.rs:481; test the_server_takes_a_token_only_from_the_authorization_header).

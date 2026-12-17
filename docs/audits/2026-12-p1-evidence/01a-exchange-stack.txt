@@ -1,0 +1,57 @@
+macOS `sample <pid> 2` of the HTTP server (debug build of b0ae803) during the burst of
+tests/audit_p1_01a.rs::http_credential_exchanges_do_not_stall_other_sessions (1,112
+credential files). The main thread runs the current_thread runtime: 1,495 of its 1,501
+samples are in Hosted::exchange, 1,491 in credential::prune -> list_all -> load ->
+read_to_string. Frames below the accept_loop task; addresses, paths and the tokio
+frames above it removed. Symbol names are Rust v0 mangled.
+
+ 1501 Thread_75343374 DispatchQueue_1: com.apple.main-thread (serial)
+ + 1501 _RNvNtNtCsakDh4ou9Hdj_8exograph3mcp4http10serve_http 
+ + ! 1500 _RINvNtNtNtCslAFO23dmbh0_5tokio7runtime4task3raw4pollNCNCNvNtNtCsakDh4ou9Hdj_8exograph3mcp4http11accept_loop00INtNtCsknDr5v74dwp_5alloc4sync3ArcNtNtNtB6_9scheduler14current_thread6HandleEEBY
+ + ! 1500 _RNvMs0_NtNtNtCslAFO23dmbh0_5tokio7runtime4task7harnessINtB5_7HarnessNCNCNvNtNtCsakDh4ou9Hdj_8exograph3mcp4http11accept_loop00INtNtCsknDr5v74dwp_5alloc4sync3ArcNtNtNtB9_9scheduler14current_t
+ + ! 1500 _RNvMs0_NtNtNtCslAFO23dmbh0_5tokio7runtime4task7harnessINtB5_7HarnessNCNCNvNtNtCsakDh4ou9Hdj_8exograph3mcp4http11accept_loop00INtNtCsknDr5v74dwp_5alloc4sync3ArcNtNtNtB9_9scheduler14current_t
+ + ! 1500 _RINvNtNtNtCslAFO23dmbh0_5tokio7runtime4task7harness11poll_futureNCNCNvNtNtCsakDh4ou9Hdj_8exograph3mcp4http11accept_loop00INtNtCsknDr5v74dwp_5alloc4sync3ArcNtNtNtB6_9scheduler14current_threa
+ + ! 1500 _RINvNtCslElat0oqjV8_3std5panic12catch_unwindINtNtNtCsaHfKWZq67oM_4core5panic11unwind_safe16AssertUnwindSafeNCINvNtNtNtCslAFO23dmbh0_5tokio7runtime4task7harness11poll_futureNCNCNvNtNtCsakDh4
+ + ! 1500 _RINvNvNtCslElat0oqjV8_3std9panicking12catch_unwind7do_callINtNtNtCsaHfKWZq67oM_4core5panic11unwind_safe16AssertUnwindSafeNCINvNtNtNtCslAFO23dmbh0_5tokio7runtime4task7harness11poll_futureNCN
+ + ! 1500 _RNvXsn_NtNtCsaHfKWZq67oM_4core5panic11unwind_safeINtB5_16AssertUnwindSafeNCINvNtNtNtCslAFO23dmbh0_5tokio7runtime4task7harness11poll_futureNCNCNvNtNtCsakDh4ou9Hdj_8exograph3mcp4http11accept_
+ + ! 1500 _RNCINvNtNtNtCslAFO23dmbh0_5tokio7runtime4task7harness11poll_futureNCNCNvNtNtCsakDh4ou9Hdj_8exograph3mcp4http11accept_loop00INtNtCsknDr5v74dwp_5alloc4sync3ArcNtNtNtB8_9scheduler14current_thr
+ + ! 1500 _RNvMs4_NtNtNtCslAFO23dmbh0_5tokio7runtime4task4coreINtB5_4CoreNCNCNvNtNtCsakDh4ou9Hdj_8exograph3mcp4http11accept_loop00INtNtCsknDr5v74dwp_5alloc4sync3ArcNtNtNtB9_9scheduler14current_thread6
+ + ! 1500 _RNCNvMs4_NtNtNtCslAFO23dmbh0_5tokio7runtime4task4coreINtB7_4CoreNCNCNvNtNtCsakDh4ou9Hdj_8exograph3mcp4http11accept_loop00INtNtCsknDr5v74dwp_5alloc4sync3ArcNtNtNtBb_9scheduler14current_threa
+ + ! 1500 _RNCNCNvNtNtCsakDh4ou9Hdj_8exograph3mcp4http11accept_loop00B9_ 
+ + ! 1500 _RNvXs0_NtNtNtCselpXZb2WjNd_5hyper6server4conn5http1INtB5_10ConnectionINtNtNtCseulmQK3oNaL_10hyper_util2rt5tokio7TokioIoNtNtNtNtCslAFO23dmbh0_5tokio3net3tcp6stream9TcpStreamEINtNtNtBb_7servi
+ + ! 1500 _RNvXs_NtNtNtCselpXZb2WjNd_5hyper5proto2h18dispatchINtB4_10DispatcherINtB4_6ServerINtNtNtBa_7service4util9ServiceFnNCNCNCNvNtNtCsakDh4ou9Hdj_8exograph3mcp4http11accept_loop000NtNtNtBa_4body8
+ + ! 1500 _RNvMNtNtNtCselpXZb2WjNd_5hyper5proto2h18dispatchINtB2_10DispatcherINtB2_6ServerINtNtNtB8_7service4util9ServiceFnNCNCNCNvNtNtCsakDh4ou9Hdj_8exograph3mcp4http11accept_loop000NtNtNtB8_4body8in
+ + ! 1500 _RNvMNtNtNtCselpXZb2WjNd_5hyper5proto2h18dispatchINtB2_10DispatcherINtB2_6ServerINtNtNtB8_7service4util9ServiceFnNCNCNCNvNtNtCsakDh4ou9Hdj_8exograph3mcp4http11accept_loop000NtNtNtB8_4body8in
+ + ! 1499 _RNvMNtNtNtCselpXZb2WjNd_5hyper5proto2h18dispatchINtB2_10DispatcherINtB2_6ServerINtNtNtB8_7service4util9ServiceFnNCNCNCNvNtNtCsakDh4ou9Hdj_8exograph3mcp4http11accept_loop000NtNtNtB8_4body8in
+ + ! : 1499 _RNvMNtNtNtCselpXZb2WjNd_5hyper5proto2h18dispatchINtB2_10DispatcherINtB2_6ServerINtNtNtB8_7service4util9ServiceFnNCNCNCNvNtNtCsakDh4ou9Hdj_8exograph3mcp4http11accept_loop000NtNtNtB8_4body8
+ + ! : 1499 _RNvXs6_NtNtNtCselpXZb2WjNd_5hyper5proto2h18dispatchINtB5_6ServerINtNtNtBb_7service4util9ServiceFnNCNCNCNvNtNtCsakDh4ou9Hdj_8exograph3mcp4http11accept_loop000NtNtNtBb_4body8incoming8Incomi
+ + ! : 1499 _RNCNCNCNCNvNtNtCsakDh4ou9Hdj_8exograph3mcp4http11accept_loop0000Bd_ 
+ + ! : 1499 _RNCNCNCNvNtNtCsakDh4ou9Hdj_8exograph3mcp4http10serve_https_0s1_00Bb_ 
+ + ! : 1497 _RNCNvMs2_NtNtCsakDh4ou9Hdj_8exograph3mcp4httpNtB7_6Hosted5route0Bb_ 
+ + ! : | 1495 _RNCNvMs2_NtNtCsakDh4ou9Hdj_8exograph3mcp4httpNtB7_6Hosted8exchange0Bb_ 
+ + ! : | + 1491 _RNvNtNtCsakDh4ou9Hdj_8exograph6access10credential5prune 
+ + ! : | + ! 1426 _RNvNtNtCsakDh4ou9Hdj_8exograph6access10credential8list_all 
+ + ! : | + ! : 960 _RNvNtNtCsakDh4ou9Hdj_8exograph6access10credential4load 
+ + ! : | + ! : | 960 _RINvNtCslElat0oqjV8_3std2fs14read_to_stringRNtNtB4_4path7PathBufECsakDh4ou9Hdj_8exograph 
+ + ! : | + ! : | 813 _RNvNvNtCslElat0oqjV8_3std2fs14read_to_string5inner 
+ + ! : | + ! : | + 811 _RNvMsi_NtNtNtCslElat0oqjV8_3std3sys2fs4unixNtB5_4File6open_c 
+ + ! : | + ! : | + ! 811 __open 
+ + ! : | + ! : | + 2 _RNvMsi_NtNtNtCslElat0oqjV8_3std3sys2fs4unixNtB5_4File6open_c 
+ + ! : | + ! : | 57 _RNvNvNtCslElat0oqjV8_3std2fs14read_to_string5inner 
+ + ! : | + ! : | 36 _RNvNvNtCslElat0oqjV8_3std2fs14read_to_string5inner 
+ + ! : | + ! : | + 27 _RINvNtNtCsknDr5v74dwp_5alloc2io4read19default_read_to_endNtNtCslElat0oqjV8_3std2fs4FileEBX_ 
+ + ! : | + ! : | + 8 _RINvNtNtCsknDr5v74dwp_5alloc2io4read19default_read_to_endNtNtCslElat0oqjV8_3std2fs4FileEBX_ 
+ + ! : | + ! : | + ! 8 _RINvNvNtNtCsknDr5v74dwp_5alloc2io4read19default_read_to_end16small_probe_readNtNtCslElat0oqjV8_3std2fs4FileEB1h_ 
+ + ! : | + ! : | + 1 _RINvNtNtCsknDr5v74dwp_5alloc2io4read19default_read_to_endNtNtCslElat0oqjV8_3std2fs4FileEBX_ 
+ + ! : | + ! : | 29 _RNvNvNtCslElat0oqjV8_3std2fs14read_to_string5inner 
+ + ! : | + ! : | 24 _RNvNvNtCslElat0oqjV8_3std2fs14read_to_string5inner 
+ + ! : | + ! : | 1 _RNvNvNtCslElat0oqjV8_3std2fs14read_to_string5inner 
+ + ! : | + ! : 282 _RNvNtNtCsakDh4ou9Hdj_8exograph6access10credential4load 
+ + ! : | + ! : | 211 _RINvNtCsiGRAJmIbZGt_10serde_json2de8from_strNtNtNtCsakDh4ou9Hdj_8exograph6access10credential6StoredEBM_ 
+ + ! : | + ! : | + 198 _RINvNtCsiGRAJmIbZGt_10serde_json2de10from_traitNtNtB4_4read7StrReadNtNtNtCsakDh4ou9Hdj_8exograph6access10credential6StoredEB19_ 
+ + ! : | + ! : | + ! 198 _RINvXNvNtNtCsakDh4ou9Hdj_8exograph6access10credentials_1__NtB5_6StoredNtNtCs8X9F6gLJMXS_10serde_core2de11Deserialize11deserializeQINtNtCsiGRAJmIbZGt_10serde_json2de12Deserial
+ + ! : | + ! : | + ! 197 _RINvXs5_NtCsiGRAJmIbZGt_10serde_json2deQINtB6_12DeserializerNtNtB8_4read7StrReadENtNtCs8X9F6gLJMXS_10serde_core2de12Deserializer18deserialize_structNtNvXNvNtNtCsakDh4ou9Hdj_8
+ + ! : | + ! : | + ! : 96 _RINvXs0_NvXNvNtNtCsakDh4ou9Hdj_8exograph6access10credentials_1__NtBb_6StoredNtNtCs8X9F6gLJMXS_10serde_core2de11Deserialize11deserializeNtB6_9___VisitorNtB1e_7Visitor9visit_m
+ + ! : | + ! : | + ! : | 96 _RINvYINtNtCsiGRAJmIbZGt_10serde_json2de9MapAccessNtNtB8_4read7StrReadENtNtCs8X9F6gLJMXS_10serde_core2de9MapAccess8next_keyNtNvXNvNtNtCsakDh4ou9Hdj_8exograph6access10creden
+ + ! : | + ! : | + ! : | 67 _RINvXs9_NtCsiGRAJmIbZGt_10serde_json2deINtB6_9MapAccessNtNtB8_4read7StrReadENtNtCs8X9F6gLJMXS_10serde_core2de9MapAccess13next_key_seedINtNtCsaHfKWZq67oM_4core6marker11Phan
+ + ! : | + ! : | + ! : | + 67 _RINvXs3_NtCs8X9F6gLJMXS_10serde_core2deINtNtCsaHfKWZq67oM_4core6marker11PhantomDataNtNvXNvNtNtCsakDh4ou9Hdj_8exograph6access10credentials_1__NtB1q_6StoredNtB6_11Deserial

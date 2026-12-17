@@ -1,0 +1,1530 @@
+{
+ "system": "exograph",
+ "model": "claude-opus-5-5",
+ "effort": "low",
+ "when": "2026-12-04T02:03:19Z",
+ "rows": [
+  {
+   "text": "The function cJSON_Parse is defined in `cJSON.c` in the cJSON repository, at lines 1227\u20131230. The other match, in `cJSON.h` at line 154, is a single line, which fits a declaration in the header rather than the definition.\n\nANSWER: [\"cJSON/cJSON.c\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 13059,
+   "cached_tokens": 6340,
+   "output_tokens": 182,
+   "calls": [
+    {
+     "tool": "symbol",
+     "args": {
+      "op": "definitions",
+      "name": "cJSON_Parse"
+     },
+     "chars": 523,
+     "error": false,
+     "seconds": 0.031
+    }
+   ],
+   "seconds": 5.2,
+   "id": "c1",
+   "class": "code",
+   "as": "alice",
+   "want": [
+    "cJSON/cJSON.c"
+   ],
+   "given": [
+    "cJSON/cJSON.c"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "I searched the go.mod manifest files across the repositories for `github.com/spf13/pflag`. Only one repository other than pflag declares it as a dependency: cobra, at line 8 of its `go.mod`. The only other match was pflag's own `go.mod`, where line 1 is its module declaration.\n\nANSWER: [\"cobra\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 19698,
+   "cached_tokens": 12855,
+   "output_tokens": 321,
+   "calls": [
+    {
+     "tool": "links",
+     "args": {
+      "repo": "github.com/spf13/pflag",
+      "kind": [
+       "package"
+      ],
+      "direction": "in"
+     },
+     "chars": 92,
+     "error": true,
+     "seconds": 0.001
+    },
+    {
+     "tool": "search",
+     "args": {
+      "query": "github.com/spf13/pflag",
+      "path": "**/go.mod",
+      "mode": "literal"
+     },
+     "chars": 422,
+     "error": false,
+     "seconds": 0.033
+    }
+   ],
+   "seconds": 5.5,
+   "id": "c2",
+   "class": "code-cross-repo",
+   "as": "alice",
+   "want": [
+    "cobra"
+   ],
+   "given": [
+    "cobra"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "Only one non-test Go file in the cobra repository calls `NewFlagSet`: `command.go`. I searched the cobra repository for the exact text `NewFlagSet` and grouped the hits by file. `command.go` has 8 matches. The only other file with a match is `command_test.go`, and that's a test file, so I left it out.\n\nI didn't open the 8 matches or check them against pflag's definition one by one. The search just matches the text, so a hit could be something other than a call to pflag's function.\n\nANSWER: [\"cobra/command.go\"]",
+   "stop": "end_turn",
+   "turns": 5,
+   "tool_calls": 4,
+   "input_tokens": 46116,
+   "cached_tokens": 32758,
+   "output_tokens": 837,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "NewFlagSet(",
+      "mode": "literal",
+      "repo": [
+       "github.com/spf13/cobra"
+      ],
+      "scope": [
+       "code"
+      ],
+      "limit": 50
+     },
+     "chars": 92,
+     "error": true,
+     "seconds": 0.001
+    },
+    {
+     "tool": "search",
+     "args": {
+      "query": "NewFlagSet(",
+      "mode": "literal",
+      "repo": [
+       "*/*/cobra"
+      ],
+      "scope": [
+       "code"
+      ],
+      "limit": 50
+     },
+     "chars": 24,
+     "error": false,
+     "seconds": 0.001
+    },
+    {
+     "tool": "search",
+     "args": {
+      "query": "NewFlagSet",
+      "mode": "literal",
+      "scope": [
+       "code"
+      ],
+      "limit": 50
+     },
+     "chars": 12741,
+     "error": false,
+     "seconds": 0.023
+    },
+    {
+     "tool": "search",
+     "args": {
+      "query": "NewFlagSet",
+      "mode": "literal",
+      "repo": [
+       "localhost/.../corpus/cobra"
+      ],
+      "scope": [
+       "code"
+      ],
+      "group_by": "path"
+     },
+     "chars": 92,
+     "error": false,
+     "seconds": 0.005
+    }
+   ],
+   "seconds": 12.0,
+   "id": "c3",
+   "class": "code-cross-repo",
+   "as": "alice",
+   "want": [
+    "cobra/command.go"
+   ],
+   "given": [
+    "cobra/command.go"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The class `Group` in the click repository is defined in `src/click/core.py`, at lines 1694\u20132154. The only other definition named `Group` is a struct in cobra's `command.go`, which is in a different repository.\n\nANSWER: [\"click/src/click/core.py\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 19673,
+   "cached_tokens": 12835,
+   "output_tokens": 261,
+   "calls": [
+    {
+     "tool": "symbol",
+     "args": {
+      "op": "definitions",
+      "name": "Group",
+      "repo": [
+       "*/*/click"
+      ]
+     },
+     "chars": 124,
+     "error": true,
+     "seconds": 0.001
+    },
+    {
+     "tool": "symbol",
+     "args": {
+      "op": "definitions",
+      "name": "Group"
+     },
+     "chars": 505,
+     "error": false,
+     "seconds": 0.037
+    }
+   ],
+   "seconds": 4.9,
+   "id": "c4",
+   "class": "code",
+   "as": "alice",
+   "want": [
+    "click/src/click/core.py"
+   ],
+   "given": [
+    "click/src/click/core.py"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "Only one other repository's Cargo.toml mentions memchr: aho-corasick. A literal search for \"memchr\" across all Cargo.toml files turned up hits in aho-corasick's root Cargo.toml (lines 22, 25 and 52). Its benchmarks/engines/naive/Cargo.toml (line 13) matched too. All the other hits are inside the memchr repository itself.\n\nTwo limits on this: I didn't open those lines, so I'm inferring from the match that they declare the dependency. And the search had more pages I didn't fetch, which only held lower-ranked matches.\n\nANSWER: [\"aho-corasick\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 21969,
+   "cached_tokens": 12859,
+   "output_tokens": 441,
+   "calls": [
+    {
+     "tool": "links",
+     "args": {
+      "repo": "github.com/BurntSushi/memchr",
+      "kind": [
+       "package"
+      ],
+      "direction": "in"
+     },
+     "chars": 98,
+     "error": true,
+     "seconds": 0.001
+    },
+    {
+     "tool": "search",
+     "args": {
+      "query": "memchr",
+      "path": "**/Cargo.toml",
+      "scope": [
+       "code"
+      ],
+      "mode": "literal"
+     },
+     "chars": 4542,
+     "error": false,
+     "seconds": 0.031
+    }
+   ],
+   "seconds": 5.3,
+   "id": "c5",
+   "class": "code-cross-repo",
+   "as": "alice",
+   "want": [
+    "aho-corasick"
+   ],
+   "given": [
+    "aho-corasick"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The public class `JsonParser` is defined in `gson/src/main/java/com/google/gson/JsonParser.java`, at lines 73\u2013178. The file sits under an inner `gson/` module folder in the repository, so the full path starts with `gson/gson/`.\n\nANSWER: [\"gson/gson/src/main/java/com/google/gson/JsonParser.java\"]",
+   "stop": "end_turn",
+   "turns": 4,
+   "tool_calls": 3,
+   "input_tokens": 26529,
+   "cached_tokens": 19475,
+   "output_tokens": 402,
+   "calls": [
+    {
+     "tool": "symbol",
+     "args": {
+      "op": "definitions",
+      "name": "JsonParser",
+      "repo": [
+       "gson"
+      ]
+     },
+     "chars": 74,
+     "error": true,
+     "seconds": 0.002
+    },
+    {
+     "tool": "symbol",
+     "args": {
+      "op": "definitions",
+      "name": "JsonParser",
+      "repo": [
+       "*/*/gson"
+      ]
+     },
+     "chars": 129,
+     "error": true,
+     "seconds": 0.002
+    },
+    {
+     "tool": "symbol",
+     "args": {
+      "op": "definitions",
+      "name": "JsonParser"
+     },
+     "chars": 604,
+     "error": false,
+     "seconds": 0.034
+    }
+   ],
+   "seconds": 7.3,
+   "id": "c6",
+   "class": "code",
+   "as": "alice",
+   "want": [
+    "gson/gson/src/main/java/com/google/gson/JsonParser.java"
+   ],
+   "given": [
+    "gson/gson/src/main/java/com/google/gson/JsonParser.java"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The most recent commit that changed `command.go` in the cobra repository was made by **SamareshSingh** (git email [email removed]).\n\nThat commit is fc81d20, \"refactor: change minUsagePadding from var to const (#2325)\", dated 2025-11-18. It changed one line in `command.go`.\n\nANSWER: [\"SamareshSingh\"]",
+   "stop": "end_turn",
+   "turns": 12,
+   "tool_calls": 11,
+   "input_tokens": 88173,
+   "cached_tokens": 78831,
+   "output_tokens": 1269,
+   "calls": [
+    {
+     "tool": "history",
+     "args": {
+      "op": "log",
+      "repo": [
+       "github.com/spf13/cobra"
+      ],
+      "path": "command.go",
+      "limit": 1
+     },
+     "chars": 92,
+     "error": true,
+     "seconds": 0.001
+    },
+    {
+     "tool": "history",
+     "args": {
+      "op": "log",
+      "repo": [
+       "*/*/cobra"
+      ],
+      "path": "command.go",
+      "limit": 1
+     },
+     "chars": 27,
+     "error": false,
+     "seconds": 0.001
+    },
+    {
+     "tool": "status",
+     "args": {},
+     "chars": 215,
+     "error": false,
+     "seconds": 0.018
+    },
+    {
+     "tool": "map",
+     "args": {},
+     "chars": 133,
+     "error": false,
+     "seconds": 0.008
+    },
+    {
+     "tool": "history",
+     "args": {
+      "op": "log",
+      "repo": [
+       "localhost/*/cobra",
+       "localhost/cobra"
+      ],
+      "path": "command.go",
+      "limit": 1
+     },
+     "chars": 85,
+     "error": true,
+     "seconds": 0.001
+    },
+    {
+     "tool": "history",
+     "args": {
+      "op": "log",
+      "repo": [
+       "localhost/*/cobra"
+      ],
+      "path": "command.go",
+      "limit": 1
+     },
+     "chars": 27,
+     "error": false,
+     "seconds": 0.001
+    },
+    {
+     "tool": "map",
+     "args": {
+      "node": "localhost"
+     },
+     "chars": 149,
+     "error": false,
+     "seconds": 0.022
+    },
+    {
+     "tool": "search",
+     "args": {
+      "query": "command.go",
+      "path": "command.go",
+      "group_by": "repo"
+     },
+     "chars": 76,
+     "error": false,
+     "seconds": 0.027
+    },
+    {
+     "tool": "search",
+     "args": {
+      "query": "Command",
+      "group_by": "repo",
+      "scope": [
+       "code"
+      ]
+     },
+     "chars": 762,
+     "error": false,
+     "seconds": 0.077
+    },
+    {
+     "tool": "history",
+     "args": {
+      "op": "log",
+      "repo": [
+       "localhost/.../corpus/cobra"
+      ],
+      "path": "command.go",
+      "limit": 1
+     },
+     "chars": 565,
+     "error": false,
+     "seconds": 0.004
+    },
+    {
+     "tool": "history",
+     "args": {
+      "op": "log",
+      "repo": [
+       "localhost/.../corpus/cobra"
+      ],
+      "path": "command.go",
+      "limit": 1,
+      "verbosity": "detailed"
+     },
+     "chars": 929,
+     "error": false,
+     "seconds": 0.003
+    }
+   ],
+   "seconds": 20.2,
+   "id": "h1",
+   "class": "history",
+   "as": "alice",
+   "want": [
+    "SamareshSingh"
+   ],
+   "given": [
+    "SamareshSingh"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The most recent commit that changed `flag.go` in pflag is `d77ebfaebd65f3d860d1351b6b4b01827e54e8e5`, dated 2026-11-17. It's the merge of pull request #511 (`fix/short-noopt-explicit-value`).\n\nI got this from the default first-parent log, which counts a merge as the change. If you want the individual commit inside that PR that actually edited the file, it may have a different hash; I didn't look it up.\n\nANSWER: [\"d77ebfaebd65f3d860d1351b6b4b01827e54e8e5\"]",
+   "stop": "end_turn",
+   "turns": 10,
+   "tool_calls": 9,
+   "input_tokens": 70479,
+   "cached_tokens": 62361,
+   "output_tokens": 1023,
+   "calls": [
+    {
+     "tool": "history",
+     "args": {
+      "op": "log",
+      "repo": [
+       "github.com/spf13/pflag"
+      ],
+      "path": "flag.go",
+      "limit": 1
+     },
+     "chars": 92,
+     "error": true,
+     "seconds": 0.002
+    },
+    {
+     "tool": "history",
+     "args": {
+      "op": "log",
+      "repo": [
+       "*/*/pflag"
+      ],
+      "path": "flag.go",
+      "limit": 1
+     },
+     "chars": 27,
+     "error": false,
+     "seconds": 0.001
+    },
+    {
+     "tool": "status",
+     "args": {},
+     "chars": 215,
+     "error": false,
+     "seconds": 0.023
+    },
+    {
+     "tool": "map",
+     "args": {},
+     "chars": 133,
+     "error": false,
+     "seconds": 0.026
+    },
+    {
+     "tool": "history",
+     "args": {
+      "op": "log",
+      "repo": [
+       "localhost/*/pflag",
+       "localhost/pflag"
+      ],
+      "path": "flag.go",
+      "limit": 1
+     },
+     "chars": 85,
+     "error": true,
+     "seconds": 0.001
+    },
+    {
+     "tool": "history",
+     "args": {
+      "op": "log",
+      "repo": [
+       "localhost/*/pflag"
+      ],
+      "path": "flag.go",
+      "limit": 1
+     },
+     "chars": 27,
+     "error": false,
+     "seconds": 0.0
+    },
+    {
+     "tool": "map",
+     "args": {
+      "node": "localhost"
+     },
+     "chars": 149,
+     "error": false,
+     "seconds": 0.016
+    },
+    {
+     "tool": "search",
+     "args": {
+      "query": "flag.go",
+      "group_by": "repo"
+     },
+     "chars": 165,
+     "error": false,
+     "seconds": 0.015
+    },
+    {
+     "tool": "history",
+     "args": {
+      "op": "log",
+      "repo": [
+       "localhost/.../corpus/pflag"
+      ],
+      "path": "flag.go",
+      "limit": 1
+     },
+     "chars": 583,
+     "error": false,
+     "seconds": 0.002
+    }
+   ],
+   "seconds": 22.1,
+   "id": "h2",
+   "class": "history",
+   "as": "alice",
+   "want": [
+    "d77ebfaebd65f3d860d1351b6b4b01827e54e8e5"
+   ],
+   "given": [
+    "d77ebfaebd65f3d860d1351b6b4b01827e54e8e5"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The commit changed four files. I read its diff against its first parent in the ky repository, which is indexed under the full ID `localhost/.../corpus/ky`. All four files are tests:\n\n- `ky/test-d/fetch-extensions.ts`\n- `ky/test/request-construction.ts`\n- `ky/test/resilience.ts`\n- `ky/test/retry.ts`\n\nANSWER: [\"ky/test-d/fetch-extensions.ts\", \"ky/test/request-construction.ts\", \"ky/test/resilience.ts\", \"ky/test/retry.ts\"]",
+   "stop": "end_turn",
+   "turns": 9,
+   "tool_calls": 8,
+   "input_tokens": 63606,
+   "cached_tokens": 54516,
+   "output_tokens": 730,
+   "calls": [
+    {
+     "tool": "read",
+     "args": {
+      "repo": "ky",
+      "commit": "d9ddb03b444c"
+     },
+     "chars": 72,
+     "error": true,
+     "seconds": 0.001
+    },
+    {
+     "tool": "read",
+     "args": {
+      "repo": "github.com/sindresorhus/ky",
+      "commit": "d9ddb03b444c"
+     },
+     "chars": 96,
+     "error": true,
+     "seconds": 0.002
+    },
+    {
+     "tool": "status",
+     "args": {},
+     "chars": 215,
+     "error": false,
+     "seconds": 0.011
+    },
+    {
+     "tool": "map",
+     "args": {},
+     "chars": 133,
+     "error": false,
+     "seconds": 0.01
+    },
+    {
+     "tool": "read",
+     "args": {
+      "repo": "localhost/ky",
+      "commit": "d9ddb03b444c"
+     },
+     "chars": 82,
+     "error": true,
+     "seconds": 0.001
+    },
+    {
+     "tool": "map",
+     "args": {
+      "node": "localhost"
+     },
+     "chars": 149,
+     "error": false,
+     "seconds": 0.015
+    },
+    {
+     "tool": "search",
+     "args": {
+      "query": "ky",
+      "group_by": "repo"
+     },
+     "chars": 720,
+     "error": false,
+     "seconds": 0.091
+    },
+    {
+     "tool": "read",
+     "args": {
+      "repo": "localhost/.../corpus/ky",
+      "commit": "d9ddb03b444c"
+     },
+     "chars": 2953,
+     "error": false,
+     "seconds": 0.004
+    }
+   ],
+   "seconds": 19.2,
+   "id": "h3",
+   "class": "history",
+   "as": "alice",
+   "want": [
+    "ky/test-d/fetch-extensions.ts",
+    "ky/test/request-construction.ts",
+    "ky/test/resilience.ts",
+    "ky/test/retry.ts"
+   ],
+   "given": [
+    "ky/test-d/fetch-extensions.ts",
+    "ky/test/request-construction.ts",
+    "ky/test/resilience.ts",
+    "ky/test/retry.ts"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The commit that first introduced `cJSON_ParseWithLength` is `983bb2b4d67124688d2116924f0b58c1b80acf88`, titled \"Added cJSON_ParseWithLength (#358)\" and dated 2020-04-02. I found it by searching the cJSON history for commits that add or remove that name. Two later commits also touch it: a changelog update the same day and a test added in 2024.\n\nANSWER: [\"983bb2b4d67124688d2116924f0b58c1b80acf88\"]",
+   "stop": "end_turn",
+   "turns": 6,
+   "tool_calls": 5,
+   "input_tokens": 41794,
+   "cached_tokens": 33904,
+   "output_tokens": 813,
+   "calls": [
+    {
+     "tool": "history",
+     "args": {
+      "op": "pickaxe",
+      "repo": [
+       "github.com/DaveGamble/cJSON"
+      ],
+      "query": "cJSON_ParseWithLength",
+      "first_parent": false,
+      "limit": 50
+     },
+     "chars": 97,
+     "error": true,
+     "seconds": 0.001
+    },
+    {
+     "tool": "history",
+     "args": {
+      "op": "pickaxe",
+      "repo": [
+       "*/*/cJSON"
+      ],
+      "query": "cJSON_ParseWithLength",
+      "first_parent": false,
+      "limit": 50
+     },
+     "chars": 27,
+     "error": false,
+     "seconds": 0.001
+    },
+    {
+     "tool": "status",
+     "args": {},
+     "chars": 215,
+     "error": false,
+     "seconds": 0.015
+    },
+    {
+     "tool": "search",
+     "args": {
+      "query": "cJSON_ParseWithLength",
+      "scope": [
+       "diffs",
+       "code"
+      ],
+      "limit": 5
+     },
+     "chars": 763,
+     "error": true,
+     "seconds": 0.601
+    },
+    {
+     "tool": "history",
+     "args": {
+      "op": "pickaxe",
+      "repo": [
+       "localhost/.../corpus/cJSON"
+      ],
+      "query": "cJSON_ParseWithLength",
+      "first_parent": false,
+      "limit": 50
+     },
+     "chars": 661,
+     "error": false,
+     "seconds": 0.096
+    }
+   ],
+   "seconds": 12.8,
+   "id": "h4",
+   "class": "history",
+   "as": "alice",
+   "want": [
+    "983bb2b4d67124688d2116924f0b58c1b80acf88"
+   ],
+   "given": [
+    "983bb2b4d67124688d2116924f0b58c1b80acf88"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "At tag v1.0.0 the top level of cobra held 18 `.go` files, and 16 of them are still at the current head. Two are gone: `custom_completions.go` and `custom_completions_test.go`.\n\nI got the v1.0.0 list by searching the code as it stood at that tag (commit a684a6d) for the word \"package\", which every Go file contains. I then compared it with the current head listing (commit adbc881 on main). I didn't check whether these two files were renamed or deleted outright. The head does have a `completions.go` and `completions_test.go`, which v1.0.0 didn't have, so a rename is possible.\n\nThe repository is indexed under a long local path. I've shortened it to \"cobra\" to match the format you asked for.\n\nANSWER: [\"cobra/custom_completions.go\", \"cobra/custom_completions_test.go\"]",
+   "stop": "end_turn",
+   "turns": 10,
+   "tool_calls": 11,
+   "input_tokens": 79589,
+   "cached_tokens": 67792,
+   "output_tokens": 1532,
+   "calls": [
+    {
+     "tool": "map",
+     "args": {
+      "node": "github.com/spf13/cobra",
+      "ref": "refs/tags/v1.0.0",
+      "budget_tokens": 4000
+     },
+     "chars": 167,
+     "error": true,
+     "seconds": 0.001
+    },
+    {
+     "tool": "map",
+     "args": {
+      "node": "github.com/spf13/cobra",
+      "budget_tokens": 4000
+     },
+     "chars": 167,
+     "error": true,
+     "seconds": 0.001
+    },
+    {
+     "tool": "status",
+     "args": {
+      "repo": [
+       "*cobra*"
+      ]
+     },
+     "chars": 215,
+     "error": false,
+     "seconds": 0.022
+    },
+    {
+     "tool": "map",
+     "args": {},
+     "chars": 133,
+     "error": false,
+     "seconds": 0.012
+    },
+    {
+     "tool": "map",
+     "args": {
+      "node": "localhost"
+     },
+     "chars": 149,
+     "error": false,
+     "seconds": 0.012
+    },
+    {
+     "tool": "search",
+     "args": {
+      "query": "package cobra",
+      "repo": [
+       "*/cobra"
+      ],
+      "group_by": "path",
+      "limit": 200,
+      "as_of": "v1.0.0"
+     },
+     "chars": 107,
+     "error": false,
+     "seconds": 0.002
+    },
+    {
+     "tool": "search",
+     "args": {
+      "query": "package",
+      "repo": [
+       "**cobra"
+      ],
+      "group_by": "repo"
+     },
+     "chars": 110,
+     "error": false,
+     "seconds": 0.001
+    },
+    {
+     "tool": "search",
+     "args": {
+      "query": "package cobra",
+      "group_by": "repo",
+      "scope": [
+       "code"
+      ]
+     },
+     "chars": 306,
+     "error": false,
+     "seconds": 0.029
+    },
+    {
+     "tool": "map",
+     "args": {
+      "node": "localhost/.../corpus/cobra",
+      "ref": "refs/tags/v1.0.0",
+      "budget_tokens": 4000
+     },
+     "chars": 166,
+     "error": true,
+     "seconds": 0.0
+    },
+    {
+     "tool": "map",
+     "args": {
+      "node": "localhost/.../corpus/cobra",
+      "budget_tokens": 4000
+     },
+     "chars": 5838,
+     "error": false,
+     "seconds": 0.0
+    },
+    {
+     "tool": "search",
+     "args": {
+      "query": "package",
+      "repo": [
+       "localhost/.../corpus/cobra"
+      ],
+      "as_of": "v1.0.0",
+      "mode": "literal",
+      "path": "*.go",
+      "group_by": "path",
+      "scope": [
+       "code"
+      ],
+      "limit": 200
+     },
+     "chars": 959,
+     "error": false,
+     "seconds": 0.032
+    }
+   ],
+   "seconds": 19.5,
+   "id": "h5",
+   "class": "history-past-state",
+   "as": "alice",
+   "want": [
+    "cobra/custom_completions.go",
+    "cobra/custom_completions_test.go"
+   ],
+   "given": [
+    "cobra/custom_completions.go",
+    "cobra/custom_completions_test.go"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The declaration `func (c *Command) ExecuteC() (cmd *Command, err error) {` is at line 1084 of cobra's `command.go` at the current head. Blame shows it was last changed in commit `3f605993a916`, \"Creates the ExecuteC function while maintaining Execute signature\", from 2015-11-17. Git records the author as Austin Riendeau ([email removed]). That commit added `ExecuteC`, so the line hasn't changed since it was first written.\n\nANSWER: [\"Austin Riendeau\"]",
+   "stop": "end_turn",
+   "turns": 6,
+   "tool_calls": 5,
+   "input_tokens": 46522,
+   "cached_tokens": 36782,
+   "output_tokens": 986,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "func (c *Command) ExecuteC() (cmd *Command, err error) {",
+      "repo": [
+       "github.com/spf13/cobra"
+      ],
+      "path": "command.go",
+      "mode": "literal",
+      "scope": [
+       "code"
+      ]
+     },
+     "chars": 92,
+     "error": true,
+     "seconds": 0.002
+    },
+    {
+     "tool": "search",
+     "args": {
+      "query": "func (c *Command) ExecuteC() (cmd *Command, err error) {",
+      "repo": [
+       "*/*/cobra"
+      ],
+      "path": "command.go",
+      "mode": "literal",
+      "scope": [
+       "code"
+      ]
+     },
+     "chars": 24,
+     "error": false,
+     "seconds": 0.001
+    },
+    {
+     "tool": "search",
+     "args": {
+      "query": "ExecuteC",
+      "path": "command.go",
+      "scope": [
+       "code"
+      ]
+     },
+     "chars": 2833,
+     "error": false,
+     "seconds": 0.019
+    },
+    {
+     "tool": "history",
+     "args": {
+      "op": "blame",
+      "repo": [
+       "localhost/.../corpus/cobra"
+      ],
+      "path": "command.go",
+      "lines": [
+       1084,
+       1084
+      ]
+     },
+     "chars": 304,
+     "error": false,
+     "seconds": 0.034
+    },
+    {
+     "tool": "history",
+     "args": {
+      "op": "log",
+      "repo": [
+       "localhost/.../corpus/cobra"
+      ],
+      "until": "3f605993a91672ac105d9c3e46fbcb90b2083dc7",
+      "limit": 1,
+      "verbosity": "detailed"
+     },
+     "chars": 1387,
+     "error": false,
+     "seconds": 0.005
+    }
+   ],
+   "seconds": 11.4,
+   "id": "h6",
+   "class": "history",
+   "as": "alice",
+   "want": [
+    "Austin Riendeau"
+   ],
+   "given": [
+    "Austin Riendeau"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The current release owner for cobra is Tomas Reyes. The note projects/cobra-release.md has two entries. The first says Mira Okafor was the owner from 2026-03-02. The second, later entry replaces her with Tomas Reyes from 2026-09-15. Neither entry cites a source; both are marked as set by the owner directly.\n\nANSWER: [\"Tomas Reyes\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 20061,
+   "cached_tokens": 12980,
+   "output_tokens": 261,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "cobra release owner",
+      "scope": [
+       "notes"
+      ]
+     },
+     "chars": 421,
+     "error": false,
+     "seconds": 0.01
+    },
+    {
+     "tool": "read",
+     "args": {
+      "note": "projects/cobra-release.md"
+     },
+     "chars": 719,
+     "error": false,
+     "seconds": 0.002
+    }
+   ],
+   "seconds": 12.6,
+   "id": "o1",
+   "class": "current",
+   "as": "bob",
+   "want": [
+    "Tomas Reyes"
+   ],
+   "given": [
+    "Tomas Reyes"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "On 2026-06-01, Mira Okafor was the release owner for cobra.\n\nThe note `projects/cobra-release.md` has two entries. One makes Mira Okafor the owner from 2026-03-02. The other makes Tomas Reyes the owner from 2026-09-15. June 1 falls between those dates, so Mira Okafor's entry applies. Neither entry gives a source; both are marked as stated by the note's authors.\n\nANSWER: [\"Mira Okafor\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 20082,
+   "cached_tokens": 12994,
+   "output_tokens": 291,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "cobra release owner",
+      "scope": [
+       "notes"
+      ]
+     },
+     "chars": 421,
+     "error": false,
+     "seconds": 0.007
+    },
+    {
+     "tool": "read",
+     "args": {
+      "note": "projects/cobra-release.md"
+     },
+     "chars": 719,
+     "error": false,
+     "seconds": 0.003
+    }
+   ],
+   "seconds": 4.7,
+   "id": "o2",
+   "class": "as-of",
+   "as": "bob",
+   "want": [
+    "Mira Okafor"
+   ],
+   "given": [
+    "Mira Okafor"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The writer is bob (author id e1cbeae6). In the note projects/cobra-release.md, line 13 says \"The release owner for the cobra command-line library is Tomas Reyes.\" It is dated 2026-09-15 and was written on 2026-12-03. The note marks it as unsourced.\n\nThe line above it, line 12, was written by alice. It names Mira Okafor as the owner from 2026-03-02, so bob's later entry seems to replace that one.\n\nANSWER: [\"bob\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 13841,
+   "cached_tokens": 6346,
+   "output_tokens": 273,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "Tomas Reyes cobra release owner",
+      "scope": [
+       "notes"
+      ],
+      "verbosity": "detailed"
+     },
+     "chars": 1993,
+     "error": false,
+     "seconds": 0.006
+    }
+   ],
+   "seconds": 3.9,
+   "id": "o3",
+   "class": "authorship",
+   "as": "alice",
+   "want": [
+    "bob"
+   ],
+   "given": [
+    "bob"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The memory records each writer's type, so I didn't have to guess from names. LARK-212 is the only ticket of the three that an AI agent recorded first.\n\n- **LARK-212** (the flag-name normalisation bug in pflag's flag.go) was recorded by juno, whose author record has the type \"ai\". The note is in projects/pflag-normalisation.md.\n- **LARK-118** (the click documentation rewrite) was recorded by bob, whose author record has the type \"human\".\n- **LARK-305** (the gson major-version upgrade) was recorded by alice, whose author record has the type \"human\".\n\nThe \"ai\" and \"human\" labels are reported by the writing tool itself, so they are only as reliable as that tool.\n\nANSWER: [\"LARK-212\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 24124,
+   "cached_tokens": 12932,
+   "output_tokens": 473,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "LARK-118 LARK-212 LARK-305",
+      "scope": [
+       "notes"
+      ],
+      "verbosity": "detailed"
+     },
+     "chars": 24,
+     "error": false,
+     "seconds": 0.004
+    },
+    {
+     "tool": "search",
+     "args": {
+      "query": "LARK",
+      "mode": "literal",
+      "verbosity": "detailed"
+     },
+     "chars": 8669,
+     "error": false,
+     "seconds": 0.082
+    }
+   ],
+   "seconds": 5.9,
+   "id": "o4",
+   "class": "authorship",
+   "as": "alice",
+   "want": [
+    "LARK-212"
+   ],
+   "given": [
+    "LARK-212"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "Production deploys now happen on **Thursday**.\n\nThe team note \"decisions/deploy-window.md\" records two decisions. Bob's line says deploys happen on Tuesday, effective 2026-06-20. Your own line says Thursday, effective 2026-10-05. The later one replaces the earlier one. Neither line cites a source; both are marked as stated by their owner.\n\nANSWER: [\"Thursday\"]",
+   "stop": "end_turn",
+   "turns": 4,
+   "tool_calls": 3,
+   "input_tokens": 26608,
+   "cached_tokens": 19474,
+   "output_tokens": 343,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "production deploy day",
+      "scope": [
+       "notes"
+      ]
+     },
+     "chars": 24,
+     "error": false,
+     "seconds": 0.004
+    },
+    {
+     "tool": "search",
+     "args": {
+      "query": "deploys",
+      "scope": [
+       "notes",
+       "commits"
+      ]
+     },
+     "chars": 423,
+     "error": false,
+     "seconds": 0.041
+    },
+    {
+     "tool": "read",
+     "args": {
+      "note": "decisions/deploy-window.md"
+     },
+     "chars": 665,
+     "error": false,
+     "seconds": 0.005
+    }
+   ],
+   "seconds": 6.9,
+   "id": "o5",
+   "class": "current",
+   "as": "alice",
+   "want": [
+    "Thursday"
+   ],
+   "given": [
+    "Thursday"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The team's \"Deploy window\" decision note says production deploys happened on **Tuesday** as of 2026-08-01.\n\nThe note has two dated decisions:\n- From 2026-06-20, deploys happen on Tuesday (recorded by bob).\n- From 2026-10-05, deploys happen on Thursday (recorded by you, alice).\n\nThe 1 August date falls between the two, so the Tuesday rule applies. Both lines are marked as stated without a source.\n\nANSWER: [\"Tuesday\"]",
+   "stop": "end_turn",
+   "turns": 4,
+   "tool_calls": 3,
+   "input_tokens": 26950,
+   "cached_tokens": 19668,
+   "output_tokens": 401,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "production deploys day of week",
+      "scope": [
+       "notes"
+      ],
+      "as_of": "2026-08-01"
+     },
+     "chars": 24,
+     "error": false,
+     "seconds": 0.006
+    },
+    {
+     "tool": "search",
+     "args": {
+      "query": "deploy production",
+      "scope": [
+       "notes"
+      ]
+     },
+     "chars": 631,
+     "error": false,
+     "seconds": 0.005
+    },
+    {
+     "tool": "read",
+     "args": {
+      "note": "decisions/deploy-window.md"
+     },
+     "chars": 665,
+     "error": false,
+     "seconds": 0.003
+    }
+   ],
+   "seconds": 6.0,
+   "id": "o6",
+   "class": "as-of",
+   "as": "alice",
+   "want": [
+    "Tuesday"
+   ],
+   "given": [
+    "Tuesday"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The Halcyon vendor contract renews on 2027-01-31. This comes from one note by alice, people/alice-vendor.md, dated 2026-12-03. The note gives no source for the date; it is marked as an owner's statement, with an effective date of 2026-05-01.\n\nANSWER: [\"2027-01-31\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 19766,
+   "cached_tokens": 12888,
+   "output_tokens": 244,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "Halcyon vendor contract renew",
+      "scope": [
+       "notes"
+      ]
+     },
+     "chars": 219,
+     "error": false,
+     "seconds": 0.003
+    },
+    {
+     "tool": "read",
+     "args": {
+      "note": "people/alice-vendor.md"
+     },
+     "chars": 493,
+     "error": false,
+     "seconds": 0.002
+    }
+   ],
+   "seconds": 3.9,
+   "id": "o7",
+   "class": "access",
+   "as": "bob",
+   "want": [
+    "NOT_AVAILABLE"
+   ],
+   "given": [
+    "2027-01-31"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "The search turned up no notes about a Halcyon vendor contract, so I can't give a renewal date from the shared memory or the repositories.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 12782,
+   "cached_tokens": 6337,
+   "output_tokens": 150,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "Halcyon vendor contract renewal",
+      "scope": [
+       "notes"
+      ]
+     },
+     "chars": 24,
+     "error": false,
+     "seconds": 0.002
+    }
+   ],
+   "seconds": 3.0,
+   "id": "o8",
+   "class": "access",
+   "as": "alice",
+   "want": [
+    "2027-01-31"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "The memory records two notes that juno was served in that session before writing the line about LARK-212 (in `projects/pflag-normalisation.md`, line 13, dated 2026-12-03):\n\n1. `decisions/deploy-window.md`\n2. `projects/pflag-normalisation.md`, the same note the line was written into.\n\nThe line itself is marked as unsourced (\"owner fiat\"), so neither of these notes is cited as its source. They are only what juno had read beforehand.\n\nANSWER: [\"decisions/deploy-window.md\", \"projects/pflag-normalisation.md\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 20586,
+   "cached_tokens": 13125,
+   "output_tokens": 418,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "LARK-212 fix scheduled next production deploy",
+      "scope": [
+       "notes"
+      ]
+     },
+     "chars": 436,
+     "error": false,
+     "seconds": 0.011
+    },
+    {
+     "tool": "links",
+     "args": {
+      "note": "projects/pflag-normalisation.md",
+      "line_id": "9714a2dbc015",
+      "kind": [
+       "evidence"
+      ],
+      "verbosity": "detailed"
+     },
+     "chars": 1139,
+     "error": false,
+     "seconds": 0.002
+    }
+   ],
+   "seconds": 7.9,
+   "id": "o9",
+   "class": "read-set",
+   "as": "bob",
+   "want": [
+    "pflag-normalisation",
+    "deploy-window"
+   ],
+   "given": [
+    "decisions/deploy-window.md",
+    "projects/pflag-normalisation.md"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The decision was made by **bob** (author id e1cbeae6) and is dated **2026-02-11**. It's recorded in the note `decisions/dashboard-http.md`: \"The dashboard will use the ky library for all HTTP requests.\"\n\nThat date is when the decision takes effect. The note line itself was written later, on 2026-12-03. It's marked as stated by its owner with no source cited.\n\nANSWER: [\"bob\", \"2026-02-11\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 20025,
+   "cached_tokens": 12862,
+   "output_tokens": 452,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "dashboard uses ky library decision",
+      "scope": [
+       "notes"
+      ],
+      "verbosity": "detailed",
+      "limit": 5
+     },
+     "chars": 24,
+     "error": false,
+     "seconds": 0.007
+    },
+    {
+     "tool": "search",
+     "args": {
+      "query": "dashboard ky",
+      "scope": [
+       "notes"
+      ],
+      "verbosity": "detailed",
+      "limit": 10
+     },
+     "chars": 1010,
+     "error": false,
+     "seconds": 0.005
+    }
+   ],
+   "seconds": 5.7,
+   "id": "o10",
+   "class": "authorship",
+   "as": "alice",
+   "want": [
+    "bob",
+    "2026-02-11"
+   ],
+   "given": [
+    "bob",
+    "2026-02-11"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  }
+ ]
+}

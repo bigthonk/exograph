@@ -1,0 +1,141 @@
+{
+  "outcomes": [
+    {
+      "scenario": "Baseline",
+      "summary": "Success",
+      "log_path": "log/baseline.log",
+      "diff_path": null,
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 125.249034667,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--test=robustness",
+            "--test=foundation",
+            "--test=audit_p0_03a",
+            "--test=audit_p0_03b"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 20.731234125,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--test=robustness",
+            "--test=foundation",
+            "--test=audit_p0_03a",
+            "--test=audit_p0_03b",
+            "-E",
+            "test(/^git::/) - test(=git::mirror::tests::blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place) | binary(robustness) | binary(foundation) | binary(audit_p0_03a) | binary(audit_p0_03b)"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/git/mod.rs:591:39: replace && with || in run_git_input",
+          "package": "exograph",
+          "file": "src/git/mod.rs",
+          "function": {
+            "function_name": "run_git_input",
+            "return_type": "-> Result<Vec<u8>>",
+            "span": {
+              "start": {
+                "line": 573,
+                "column": 1
+              },
+              "end": {
+                "line": 665,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 591,
+              "column": 39
+            },
+            "end": {
+              "line": 591,
+              "column": 41
+            }
+          },
+          "replacement": "||",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__git__mod.rs_line_591_col_39.log",
+      "diff_path": "diff/src__git__mod.rs_line_591_col_39.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 50.275919084,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--test=robustness",
+            "--test=foundation",
+            "--test=audit_p0_03a",
+            "--test=audit_p0_03b"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 24.104107917,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--test=robustness",
+            "--test=foundation",
+            "--test=audit_p0_03a",
+            "--test=audit_p0_03b",
+            "-E",
+            "test(/^git::/) - test(=git::mirror::tests::blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place) | binary(robustness) | binary(foundation) | binary(audit_p0_03a) | binary(audit_p0_03b)"
+          ]
+        }
+      ]
+    }
+  ],
+  "total_mutants": 1,
+  "missed": 0,
+  "caught": 1,
+  "timeout": 0,
+  "unviable": 0,
+  "success": 0,
+  "start_time": "2026-12-14T07:25:49.372162Z",
+  "end_time": "2026-12-14T07:29:29.743327Z",
+  "cargo_mutants_version": "27.1.0"
+}

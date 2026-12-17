@@ -1,0 +1,189 @@
+file	line	pattern_or_lint	class	reason	finding_id
+src/access/credential.rs	556	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/access/credential.rs	576	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/git/mirror.rs	1167	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/git/mirror.rs	1168	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/git/mirror.rs	1179	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/git/mirror.rs	1186	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/git/mirror.rs	1244	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/git/mirror.rs	1337	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/git/mirror.rs	1384	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/git/mirror.rs	1385	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/git/mirror.rs	1386	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/git/mirror.rs	1387	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/git/mirror.rs	1398	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/git/mirror.rs	1406	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/git/mirror.rs	1604	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/git/mirror.rs	1687	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/git/mirror.rs	1804	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/git/mirror.rs	1861	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/git/mirror.rs	1924	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/git/mirror.rs	1945	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/git/mirror.rs	1994	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/git/mirror.rs	2012	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/git/mirror.rs	2101	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/git/mirror.rs	2148	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/git/mirror.rs	2232	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/git/mirror.rs	2269	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/git/mirror.rs	2297	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/git/mirror.rs	2383	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/git/mirror.rs	2418	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/git/mirror.rs	2497	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/git/mod.rs	15	testkit|TestRepo|TestRoot [code]	internal invariant	module declaration `pub mod testkit;` with no #[cfg(test)] and no feature gate: the module is part of the released library's public API. It is a declaration, not a call	
+src/git/mod.rs	586	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/git/testkit.rs	42	testkit|TestRepo|TestRoot [test]	not applicable	inside a test kit file itself (definition, documentation example or its own unit tests)	
+src/git/testkit.rs	48	testkit|TestRepo|TestRoot [test]	not applicable	inside a test kit file itself (definition, documentation example or its own unit tests)	
+src/git/testkit.rs	51	testkit|TestRepo|TestRoot [test]	not applicable	inside a test kit file itself (definition, documentation example or its own unit tests)	
+src/git/testkit.rs	54	testkit|TestRepo|TestRoot [test]	not applicable	inside a test kit file itself (definition, documentation example or its own unit tests)	
+src/git/testkit.rs	346	testkit|TestRepo|TestRoot [test]	not applicable	inside a test kit file itself (definition, documentation example or its own unit tests)	
+src/git/testkit.rs	380	testkit|TestRepo|TestRoot [test]	not applicable	inside a test kit file itself (definition, documentation example or its own unit tests)	
+src/history/diff.rs	768	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/history/diff.rs	769	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/history/diff.rs	775	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/history/diff.rs	781	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/history/diff.rs	815	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/history/diff.rs	816	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/history/diff.rs	822	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/history/diff.rs	836	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/history/mailmap.rs	484	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/history/mailmap.rs	485	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/history/mailmap.rs	490	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/history/mailmap.rs	512	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/history/query.rs	1179	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/history/query.rs	1180	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/history/query.rs	1190	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/history/query.rs	1198	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/history/search.rs	334	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/history/search.rs	335	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/history/search.rs	340	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/history/search.rs	350	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/http.rs	1118	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/mod.rs	454	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/mod.rs	508	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/mod.rs	527	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/mod.rs	534	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/mod.rs	537	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/mod.rs	600	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/mod.rs	603	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/mod.rs	613	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/mod.rs	642	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/mod.rs	690	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/mod.rs	740	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/mod.rs	781	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/mod.rs	809	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/server.rs	931	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/server.rs	934	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/server.rs	1000	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/server.rs	1020	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/server.rs	1022	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/server.rs	1060	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/server.rs	1157	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/server.rs	1183	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/server.rs	1187	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/server.rs	1282	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/server.rs	1286	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/server.rs	1335	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/server.rs	1376	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/server.rs	1380	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/tools/history.rs	877	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/tools/history.rs	878	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/tools/history.rs	1012	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/tools/history.rs	1015	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/tools/history.rs	1025	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/tools/map/tree.rs	124	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/tools/map/tree.rs	125	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/tools/map/tree.rs	133	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/tools/map/tree.rs	144	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/tools/map/tree.rs	145	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/tools/note_append/tests.rs	15	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/tools/note_append/tests.rs	19	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/tools/note_append/tests.rs	42	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/tools/note_append/tests.rs	43	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/tools/note_append/tests.rs	46	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/tools/note_append/tests.rs	49	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/tools/note_append/tests.rs	91	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/tools/note_append/tests.rs	97	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/tools/note_append/tests.rs	203	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/tools/note_append/tests.rs	336	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/tools/status.rs	385	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/tools/status.rs	387	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/tools/status.rs	423	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/tools/status.rs	424	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/tools/status.rs	425	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/tools/status.rs	430	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/tools/status.rs	434	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/tools/status.rs	437	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/tools/status.rs	686	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/tools/status.rs	698	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/tools/status.rs	800	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/tools/symbol.rs	821	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/tools/symbol.rs	822	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/tools/symbol.rs	827	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/tools/symbol.rs	830	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/tools/symbol.rs	855	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/tools/symbol.rs	868	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/tools/symbol.rs	869	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/tools/symbol.rs	874	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/tools/symbol.rs	879	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/views.rs	179	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/views.rs	180	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/views.rs	185	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/views.rs	187	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/views.rs	190	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/views.rs	293	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/views.rs	299	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/mcp/views.rs	300	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/store/indexer.rs	1000	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/store/indexer.rs	1001	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/store/indexer.rs	1020	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/store/indexer.rs	1022	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/store/indexer.rs	1027	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/store/indexer.rs	1431	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/store/indexer.rs	1445	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/store/indexer.rs	1489	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/store/indexer.rs	1500	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/store/indexer.rs	1544	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/store/indexer.rs	1557	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/store/indexer.rs	1634	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/store/indexer.rs	1652	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/store/mod.rs	9	testkit|TestRepo|TestRoot [code]	internal invariant	module declaration `pub mod testkit;` with no #[cfg(test)] and no feature gate: the module is part of the released library's public API. It is a declaration, not a call	
+src/store/mod.rs	387	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/store/mod.rs	488	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/store/testkit.rs	32	testkit|TestRepo|TestRoot [test]	not applicable	inside a test kit file itself (definition, documentation example or its own unit tests)	
+src/store/testkit.rs	98	testkit|TestRepo|TestRoot [test]	not applicable	inside a test kit file itself (definition, documentation example or its own unit tests)	
+src/store/testkit.rs	104	testkit|TestRepo|TestRoot [test]	not applicable	inside a test kit file itself (definition, documentation example or its own unit tests)	
+src/store/testkit.rs	113	testkit|TestRepo|TestRoot [test]	not applicable	inside a test kit file itself (definition, documentation example or its own unit tests)	
+src/store/testkit.rs	121	testkit|TestRepo|TestRoot [test]	not applicable	inside a test kit file itself (definition, documentation example or its own unit tests)	
+src/store/testkit.rs	127	testkit|TestRepo|TestRoot [test]	not applicable	inside a test kit file itself (definition, documentation example or its own unit tests)	
+src/store/testkit.rs	134	testkit|TestRepo|TestRoot [test]	not applicable	inside a test kit file itself (definition, documentation example or its own unit tests)	
+src/store/testkit.rs	140	testkit|TestRepo|TestRoot [test]	not applicable	inside a test kit file itself (definition, documentation example or its own unit tests)	
+src/store/testkit.rs	191	testkit|TestRepo|TestRoot [test]	not applicable	inside a test kit file itself (definition, documentation example or its own unit tests)	
+src/store/testkit.rs	192	testkit|TestRepo|TestRoot [test]	not applicable	inside a test kit file itself (definition, documentation example or its own unit tests)	
+src/store/testkit.rs	223	testkit|TestRepo|TestRoot [test]	not applicable	inside a test kit file itself (definition, documentation example or its own unit tests)	
+src/store/testkit.rs	249	testkit|TestRepo|TestRoot [test]	not applicable	inside a test kit file itself (definition, documentation example or its own unit tests)	
+src/text/search.rs	921	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/text/search.rs	922	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/text/search.rs	926	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/text/search.rs	939	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/vault/append.rs	1267	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/vault/append.rs	1272	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/vault/authors.rs	673	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/vault/authors.rs	738	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/vault/authors.rs	924	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/vault/authors.rs	964	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/vault/authors.rs	986	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/vault/authors.rs	1051	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/vault/authors.rs	1082	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/vault/authors.rs	1155	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/vault/mod.rs	778	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/vault/mod.rs	780	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/vault/query.rs	2242	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/vault/query.rs	2253	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/vault/writelog.rs	487	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/vault/writelog.rs	509	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/vault/writelog.rs	599	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/vault/writelog.rs	638	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/vault/writelog.rs	717	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/vault/writelog.rs	746	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/vault/writelog.rs	766	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	
+src/vault/writelog.rs	830	testkit|TestRepo|TestRoot [test]	not applicable	test code inside #[cfg(test)] (or a tests.rs file): compiled only for cargo test	

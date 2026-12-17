@@ -1,0 +1,1400 @@
+{
+ "system": "exograph",
+ "model": "claude-opus-5-5",
+ "effort": "low",
+ "when": "2026-12-04T02:42:40Z",
+ "rows": [
+  {
+   "text": "The C function `cJSON_Parse` is defined in `cJSON.c` in the cJSON repository, at lines 1227\u20131230. The other match, line 154 of `cJSON.h`, is the header declaration rather than the definition.\n\nANSWER: [\"cJSON/cJSON.c\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 13021,
+   "cached_tokens": 6340,
+   "output_tokens": 176,
+   "calls": [
+    {
+     "tool": "symbol",
+     "args": {
+      "op": "definitions",
+      "name": "cJSON_Parse"
+     },
+     "chars": 439,
+     "error": false,
+     "seconds": 0.026
+    }
+   ],
+   "seconds": 8.2,
+   "id": "c1",
+   "class": "code",
+   "as": "alice",
+   "want": [
+    "cJSON/cJSON.c"
+   ],
+   "given": [
+    "cJSON/cJSON.c"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "I checked the package links that point into pflag. Only one other repository, cobra, declares github.com/spf13/pflag as a dependency, in its `go.mod` file at line 8. No other repository depends on it.\n\nANSWER: [\"cobra\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 13022,
+   "cached_tokens": 6351,
+   "output_tokens": 185,
+   "calls": [
+    {
+     "tool": "links",
+     "args": {
+      "repo": "github.com/spf13/pflag",
+      "kind": [
+       "package"
+      ],
+      "direction": "in"
+     },
+     "chars": 395,
+     "error": false,
+     "seconds": 0.003
+    }
+   ],
+   "seconds": 3.2,
+   "id": "c2",
+   "class": "code-cross-repo",
+   "as": "alice",
+   "want": [
+    "cobra"
+   ],
+   "given": [
+    "cobra"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "I searched the cobra repository for the literal text `NewFlagSet(`. Outside test files, every match is in `command.go`. It appears in `Command.Flags`, `Command.LocalNonPersistentFlags`, `Command.LocalFlags`, `Command.InheritedFlags`, `Command.PersistentFlags`, `Command.ResetFlags` and `Command.updateParentsPflags`. The only other match is in `command_test.go`, which is a test file, so I left it out.\n\nThis was a text search, not a check of what each call resolves to. I'm assuming these calls are to pflag's `NewFlagSet`; I didn't confirm that.\n\nANSWER: [\"github.com/spf13/cobra/command.go\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 13885,
+   "cached_tokens": 6352,
+   "output_tokens": 400,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "NewFlagSet(",
+      "mode": "literal",
+      "repo": [
+       "github.com/spf13/cobra"
+      ],
+      "scope": [
+       "code"
+      ],
+      "limit": 50
+     },
+     "chars": 1921,
+     "error": false,
+     "seconds": 0.009
+    }
+   ],
+   "seconds": 4.7,
+   "id": "c3",
+   "class": "code-cross-repo",
+   "as": "alice",
+   "want": [
+    "cobra/command.go"
+   ],
+   "given": [
+    "github.com/spf13/cobra/command.go"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The class `Group` is defined in `src/click/core.py` in the click repository (github.com/pallets/click), at lines 1694\u20132154. It was the only class definition of `Group` the symbol lookup returned.\n\nANSWER: [\"github.com/pallets/click/src/click/core.py\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 19607,
+   "cached_tokens": 12858,
+   "output_tokens": 316,
+   "calls": [
+    {
+     "tool": "symbol",
+     "args": {
+      "op": "definitions",
+      "name": "Group",
+      "repo": [
+       "*click*"
+      ],
+      "kind": [
+       "class"
+      ]
+     },
+     "chars": 124,
+     "error": true,
+     "seconds": 0.001
+    },
+    {
+     "tool": "symbol",
+     "args": {
+      "op": "definitions",
+      "name": "Group",
+      "kind": [
+       "class"
+      ]
+     },
+     "chars": 235,
+     "error": false,
+     "seconds": 0.018
+    }
+   ],
+   "seconds": 6.5,
+   "id": "c4",
+   "class": "code",
+   "as": "alice",
+   "want": [
+    "click/src/click/core.py"
+   ],
+   "given": [
+    "github.com/pallets/click/src/click/core.py"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "Only aho-corasick declares a dependency on memchr. The package links point to the memchr crate from two of its Cargo.toml files: the root `Cargo.toml` (line 52) and `benchmarks/engines/naive/Cargo.toml` (line 13). None of the other repositories depend on memchr.\n\nANSWER: [\"aho-corasick\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 13253,
+   "cached_tokens": 6350,
+   "output_tokens": 263,
+   "calls": [
+    {
+     "tool": "links",
+     "args": {
+      "repo": "github.com/BurntSushi/memchr",
+      "kind": [
+       "package"
+      ],
+      "direction": "in"
+     },
+     "chars": 815,
+     "error": false,
+     "seconds": 0.002
+    }
+   ],
+   "seconds": 3.8,
+   "id": "c5",
+   "class": "code-cross-repo",
+   "as": "alice",
+   "want": [
+    "aho-corasick"
+   ],
+   "given": [
+    "aho-corasick"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The public class `JsonParser` is defined in `gson/src/main/java/com/google/gson/JsonParser.java`, on lines 73\u2013178. That path is inside the `github.com/google/gson` repository.\n\nANSWER: [\"gson/gson/src/main/java/com/google/gson/JsonParser.java\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 19713,
+   "cached_tokens": 12850,
+   "output_tokens": 282,
+   "calls": [
+    {
+     "tool": "symbol",
+     "args": {
+      "op": "definitions",
+      "name": "JsonParser",
+      "repo": [
+       "*gson*"
+      ]
+     },
+     "chars": 129,
+     "error": true,
+     "seconds": 0.001
+    },
+    {
+     "tool": "symbol",
+     "args": {
+      "op": "definitions",
+      "name": "JsonParser"
+     },
+     "chars": 512,
+     "error": false,
+     "seconds": 0.012
+    }
+   ],
+   "seconds": 7.1,
+   "id": "c6",
+   "class": "code",
+   "as": "alice",
+   "want": [
+    "gson/gson/src/main/java/com/google/gson/JsonParser.java"
+   ],
+   "given": [
+    "gson/gson/src/main/java/com/google/gson/JsonParser.java"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The most recent commit that changed `command.go` in cobra was written by **SamareshSingh**. That is the author name git records; the email is [email removed].\n\nThe commit is `fc81d20` from 2025-11-18, \"refactor: change minUsagePadding from var to const (#2325)\".\n\nANSWER: [\"SamareshSingh\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 20658,
+   "cached_tokens": 13155,
+   "output_tokens": 407,
+   "calls": [
+    {
+     "tool": "history",
+     "args": {
+      "op": "log",
+      "repo": [
+       "github.com/spf13/cobra"
+      ],
+      "path": "command.go",
+      "limit": 1
+     },
+     "chars": 455,
+     "error": false,
+     "seconds": 0.005
+    },
+    {
+     "tool": "history",
+     "args": {
+      "op": "log",
+      "repo": [
+       "github.com/spf13/cobra"
+      ],
+      "path": "command.go",
+      "limit": 1,
+      "verbosity": "detailed"
+     },
+     "chars": 819,
+     "error": false,
+     "seconds": 0.001
+    }
+   ],
+   "seconds": 5.7,
+   "id": "h1",
+   "class": "history",
+   "as": "alice",
+   "want": [
+    "SamareshSingh"
+   ],
+   "given": [
+    "SamareshSingh"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The most recent commit that changed flag.go in pflag is `d77ebfaebd65f3d860d1351b6b4b01827e54e8e5`, dated 2026-11-17. It's a merge commit: \"Merge pull request #511 from Rayan-and-beyond/fix/short-noopt-explicit-value\".\n\nThe log follows the first-parent chain, so it counts the merge as the change. If you want the individual non-merge commit inside that PR, I'd need to run the log again with first-parent turned off.\n\nANSWER: [\"d77ebfaebd65f3d860d1351b6b4b01827e54e8e5\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 13200,
+   "cached_tokens": 6351,
+   "output_tokens": 333,
+   "calls": [
+    {
+     "tool": "history",
+     "args": {
+      "op": "log",
+      "repo": [
+       "github.com/spf13/pflag"
+      ],
+      "path": "flag.go",
+      "limit": 1
+     },
+     "chars": 473,
+     "error": false,
+     "seconds": 0.004
+    }
+   ],
+   "seconds": 5.9,
+   "id": "h2",
+   "class": "history",
+   "as": "alice",
+   "want": [
+    "d77ebfaebd65f3d860d1351b6b4b01827e54e8e5"
+   ],
+   "given": [
+    "d77ebfaebd65f3d860d1351b6b4b01827e54e8e5"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The ky commit d9ddb03b444c changed four files, all of them tests:\n\n- `test-d/fetch-extensions.ts`: a type test that used to just discard `withNext` now checks that it has the `Options` type.\n- `test/request-construction.ts`: the assertion that a `Request` input keeps a lowercase `query` method was removed, and the comment above it was reworded.\n- `test/resilience.ts`: a fixed 80 ms wait was replaced by a loop that polls until the retry has started.\n- `test/retry.ts`: the `totalTimeout` and hook delay values were raised (50\u2192500 and 200\u2192600).\n\nANSWER: [\"ky/test-d/fetch-extensions.ts\", \"ky/test/request-construction.ts\", \"ky/test/resilience.ts\", \"ky/test/retry.ts\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 20792,
+   "cached_tokens": 12810,
+   "output_tokens": 440,
+   "calls": [
+    {
+     "tool": "read",
+     "args": {
+      "repo": "ky",
+      "commit": "d9ddb03b444c"
+     },
+     "chars": 72,
+     "error": true,
+     "seconds": 0.001
+    },
+    {
+     "tool": "read",
+     "args": {
+      "repo": "github.com/sindresorhus/ky",
+      "commit": "d9ddb03b444c"
+     },
+     "chars": 2873,
+     "error": false,
+     "seconds": 0.01
+    }
+   ],
+   "seconds": 9.8,
+   "id": "h3",
+   "class": "history",
+   "as": "alice",
+   "want": [
+    "ky/test-d/fetch-extensions.ts",
+    "ky/test/request-construction.ts",
+    "ky/test/resilience.ts",
+    "ky/test/retry.ts"
+   ],
+   "given": [
+    "ky/test-d/fetch-extensions.ts",
+    "ky/test/request-construction.ts",
+    "ky/test/resilience.ts",
+    "ky/test/retry.ts"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The earliest commit whose diff adds `cJSON_ParseWithLength` is 983bb2b4d67124688d2116924f0b58c1b80acf88, \"Added cJSON_ParseWithLength (#358)\", dated 2020-04-02. I searched the cJSON history across all branches for commits that add or remove that name. Only two later commits touch it: a changelog update the same day and a test added in 2024.\n\nANSWER: [\"983bb2b4d67124688d2116924f0b58c1b80acf88\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 13192,
+   "cached_tokens": 6356,
+   "output_tokens": 339,
+   "calls": [
+    {
+     "tool": "history",
+     "args": {
+      "op": "pickaxe",
+      "repo": [
+       "github.com/DaveGamble/cJSON"
+      ],
+      "query": "cJSON_ParseWithLength",
+      "first_parent": false,
+      "limit": 50
+     },
+     "chars": 535,
+     "error": false,
+     "seconds": 0.115
+    }
+   ],
+   "seconds": 5.6,
+   "id": "h4",
+   "class": "history",
+   "as": "alice",
+   "want": [
+    "983bb2b4d67124688d2116924f0b58c1b80acf88"
+   ],
+   "given": [
+    "983bb2b4d67124688d2116924f0b58c1b80acf88"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "Two top-level `.go` files existed at v1.0.0 but are gone at the current head (`main`, commit adbc881):\n\n- `custom_completions.go`\n- `custom_completions_test.go`\n\nTo get this, I compared the current top-level listing with the `.go` files a search found at v1.0.0 (commit a684a6d). The v1.0.0 tag couldn't be browsed directly as a ref, so that older list comes from a search for \"package cobra\" grouped by file. That should catch every Go file, since each one has a package line. Still, a file the search missed wouldn't show up here.\n\nANSWER: [\"github.com/spf13/cobra/custom_completions.go\", \"github.com/spf13/cobra/custom_completions_test.go\"]",
+   "stop": "end_turn",
+   "turns": 4,
+   "tool_calls": 3,
+   "input_tokens": 32657,
+   "cached_tokens": 23364,
+   "output_tokens": 729,
+   "calls": [
+    {
+     "tool": "map",
+     "args": {
+      "node": "github.com/spf13/cobra",
+      "budget_tokens": 3000
+     },
+     "chars": 3817,
+     "error": false,
+     "seconds": 0.005
+    },
+    {
+     "tool": "map",
+     "args": {
+      "node": "github.com/spf13/cobra",
+      "ref": "refs/tags/v1.0.0",
+      "budget_tokens": 3000
+     },
+     "chars": 119,
+     "error": true,
+     "seconds": 0.0
+    },
+    {
+     "tool": "search",
+     "args": {
+      "query": "package cobra",
+      "repo": [
+       "github.com/spf13/cobra"
+      ],
+      "as_of": "v1.0.0",
+      "path": "*.go",
+      "group_by": "path",
+      "limit": 100
+     },
+     "chars": 995,
+     "error": false,
+     "seconds": 0.037
+    }
+   ],
+   "seconds": 11.1,
+   "id": "h5",
+   "class": "history-past-state",
+   "as": "alice",
+   "want": [
+    "cobra/custom_completions.go",
+    "cobra/custom_completions_test.go"
+   ],
+   "given": [
+    "github.com/spf13/cobra/custom_completions.go",
+    "github.com/spf13/cobra/custom_completions_test.go"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The author is Austin Riendeau. At the current head, `func (c *Command) ExecuteC() (cmd *Command, err error) {` is line 1084 of cobra's `command.go`. Blame shows that line was last changed in commit `3f605993a916` (\"Creates the ExecuteC function while maintaining Execute signature\", 2015-11-17). Git records that commit's author as Austin Riendeau ([email removed]).\n\nANSWER: [\"Austin Riendeau\"]",
+   "stop": "end_turn",
+   "turns": 5,
+   "tool_calls": 4,
+   "input_tokens": 36125,
+   "cached_tokens": 27597,
+   "output_tokens": 817,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "func (c *Command) ExecuteC() (cmd *Command, err error) {",
+      "repo": [
+       "github.com/spf13/cobra"
+      ],
+      "path": "command.go",
+      "mode": "literal",
+      "scope": [
+       "code"
+      ]
+     },
+     "chars": 230,
+     "error": false,
+     "seconds": 0.004
+    },
+    {
+     "tool": "history",
+     "args": {
+      "op": "blame",
+      "repo": [
+       "github.com/spf13/cobra"
+      ],
+      "path": "command.go",
+      "lines": [
+       1084,
+       1084
+      ]
+     },
+     "chars": 257,
+     "error": false,
+     "seconds": 0.041
+    },
+    {
+     "tool": "history",
+     "args": {
+      "op": "log",
+      "repo": [
+       "github.com/spf13/cobra"
+      ],
+      "until": "3f605993a91672ac105d9c3e46fbcb90b2083dc7",
+      "limit": 1
+     },
+     "chars": 687,
+     "error": false,
+     "seconds": 0.002
+    },
+    {
+     "tool": "history",
+     "args": {
+      "op": "log",
+      "repo": [
+       "github.com/spf13/cobra"
+      ],
+      "until": "3f605993a91672ac105d9c3e46fbcb90b2083dc7",
+      "limit": 1,
+      "verbosity": "detailed"
+     },
+     "chars": 1230,
+     "error": false,
+     "seconds": 0.0
+    }
+   ],
+   "seconds": 10.2,
+   "id": "h6",
+   "class": "history",
+   "as": "alice",
+   "want": [
+    "Austin Riendeau"
+   ],
+   "given": [
+    "Austin Riendeau"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The current release owner for cobra is Tomas Reyes.\n\nThe note `projects/cobra-release.md` has two entries for this role. The earlier one, effective 2 March 2026, names Mira Okafor. A later one, effective 15 September 2026, names Tomas Reyes, and it replaces the first. Neither entry cites a source.\n\nANSWER: [\"Tomas Reyes\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 20061,
+   "cached_tokens": 12980,
+   "output_tokens": 260,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "cobra release owner",
+      "scope": [
+       "notes"
+      ]
+     },
+     "chars": 421,
+     "error": false,
+     "seconds": 0.002
+    },
+    {
+     "tool": "read",
+     "args": {
+      "note": "projects/cobra-release.md"
+     },
+     "chars": 719,
+     "error": false,
+     "seconds": 0.001
+    }
+   ],
+   "seconds": 12.6,
+   "id": "o1",
+   "class": "current",
+   "as": "bob",
+   "want": [
+    "Tomas Reyes"
+   ],
+   "given": [
+    "Tomas Reyes"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "On 2026-06-01, the release owner for cobra was Mira Okafor.\n\nThe team note \"projects/cobra-release.md\" has two entries:\n- Mira Okafor became release owner on 2026-03-02.\n- Tomas Reyes took over on 2026-09-15.\n\n2026-06-01 falls between those dates, so Mira Okafor was still the owner then. Both entries are marked as stated without a source, so nothing else backs them up.\n\nANSWER: [\"Mira Okafor\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 20082,
+   "cached_tokens": 12994,
+   "output_tokens": 294,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "cobra release owner",
+      "scope": [
+       "notes"
+      ]
+     },
+     "chars": 421,
+     "error": false,
+     "seconds": 0.001
+    },
+    {
+     "tool": "read",
+     "args": {
+      "note": "projects/cobra-release.md"
+     },
+     "chars": 719,
+     "error": false,
+     "seconds": 0.002
+    }
+   ],
+   "seconds": 5.3,
+   "id": "o2",
+   "class": "as-of",
+   "as": "bob",
+   "want": [
+    "Mira Okafor"
+   ],
+   "given": [
+    "Mira Okafor"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The memory credits this to bob (author id e1cbeae6). The note `projects/cobra-release.md` has a line written by bob that says Tomas Reyes is the release owner for cobra, effective 2026-09-15.\n\nAn earlier line in the same note, written by alice and effective 2026-03-02, names Mira Okafor as release owner instead. Both lines are marked as unsourced.\n\nANSWER: [\"bob\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 13840,
+   "cached_tokens": 6346,
+   "output_tokens": 250,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "Tomas Reyes cobra release owner",
+      "scope": [
+       "notes"
+      ],
+      "verbosity": "detailed"
+     },
+     "chars": 1993,
+     "error": false,
+     "seconds": 0.003
+    }
+   ],
+   "seconds": 4.0,
+   "id": "o3",
+   "class": "authorship",
+   "as": "alice",
+   "want": [
+    "bob"
+   ],
+   "given": [
+    "bob"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "I found the answer in the notes. They mark each writer as either a human or an AI agent, so I didn't have to guess from names.\n\n- **LARK-212** (the flag-name normalisation bug in pflag's flag.go) was recorded by **juno**, whom the memory marks as an AI agent. It is dated 2026-04-10, in `projects/pflag-normalisation.md`. A later note by juno, dated 2026-10-20, says the fix is scheduled for the next production deploy.\n- **LARK-118** (the rewrite of the click documentation) was recorded by **bob**, whom the memory marks as a human. It is dated 2026-05-25.\n- **LARK-305** (the gson major-version upgrade) was recorded by **alice**, whom the memory marks as a human. It is dated 2026-05-18.\n\nEach ticket shows up with only one writer, so LARK-212 is the only one first recorded by an AI agent.\n\nANSWER: [\"LARK-212\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 23828,
+   "cached_tokens": 12932,
+   "output_tokens": 568,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "LARK-118 LARK-212 LARK-305",
+      "scope": [
+       "notes"
+      ],
+      "verbosity": "detailed"
+     },
+     "chars": 24,
+     "error": false,
+     "seconds": 0.003
+    },
+    {
+     "tool": "search",
+     "args": {
+      "query": "LARK",
+      "mode": "literal",
+      "verbosity": "detailed"
+     },
+     "chars": 7997,
+     "error": false,
+     "seconds": 0.078
+    }
+   ],
+   "seconds": 8.0,
+   "id": "o4",
+   "class": "authorship",
+   "as": "alice",
+   "want": [
+    "LARK-212"
+   ],
+   "given": [
+    "LARK-212"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "Production deploys now happen on **Thursday**.\n\nThe \"Deploy window\" decision note has two entries. Bob's entry, effective 2026-06-20, set deploys to Tuesday. Your entry, effective 2026-10-05, changed them to Thursday. The later date wins, so Thursday is the current rule. Both entries are marked as unsourced owner decisions, so nothing else backs them up.\n\nANSWER: [\"Thursday\"]",
+   "stop": "end_turn",
+   "turns": 4,
+   "tool_calls": 3,
+   "input_tokens": 26608,
+   "cached_tokens": 19474,
+   "output_tokens": 353,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "production deploy day",
+      "scope": [
+       "notes"
+      ]
+     },
+     "chars": 24,
+     "error": false,
+     "seconds": 0.003
+    },
+    {
+     "tool": "search",
+     "args": {
+      "query": "deploys",
+      "scope": [
+       "notes",
+       "commits"
+      ]
+     },
+     "chars": 423,
+     "error": false,
+     "seconds": 0.021
+    },
+    {
+     "tool": "read",
+     "args": {
+      "note": "decisions/deploy-window.md"
+     },
+     "chars": 665,
+     "error": false,
+     "seconds": 0.001
+    }
+   ],
+   "seconds": 8.1,
+   "id": "o5",
+   "class": "current",
+   "as": "alice",
+   "want": [
+    "Thursday"
+   ],
+   "given": [
+    "Thursday"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The team's \"Deploy window\" decision note says production deploys happened on **Tuesday** as of 2026-08-01.\n\nThe note has two entries. Bob's, effective from 2026-06-20, sets Tuesday. Your later entry, effective from 2026-10-05, moves deploys to Thursday, but that doesn't apply until after the date you asked about. Both entries are marked as stated decisions with no supporting source.\n\nANSWER: [\"Tuesday\"]",
+   "stop": "end_turn",
+   "turns": 4,
+   "tool_calls": 3,
+   "input_tokens": 26950,
+   "cached_tokens": 19668,
+   "output_tokens": 387,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "production deploys day of week",
+      "scope": [
+       "notes"
+      ],
+      "as_of": "2026-08-01"
+     },
+     "chars": 24,
+     "error": false,
+     "seconds": 0.003
+    },
+    {
+     "tool": "search",
+     "args": {
+      "query": "deploy production",
+      "scope": [
+       "notes"
+      ]
+     },
+     "chars": 631,
+     "error": false,
+     "seconds": 0.002
+    },
+    {
+     "tool": "read",
+     "args": {
+      "note": "decisions/deploy-window.md"
+     },
+     "chars": 665,
+     "error": false,
+     "seconds": 0.001
+    }
+   ],
+   "seconds": 6.1,
+   "id": "o6",
+   "class": "as-of",
+   "as": "alice",
+   "want": [
+    "Tuesday"
+   ],
+   "given": [
+    "Tuesday"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The Halcyon vendor contract renews on 2027-01-31. This comes from one note by alice (\"Vendor contract\", written 2026-12-03, effective 2026-05-01). The note marks the date as her own statement with no source behind it, and nothing else in the notes backs it up.\n\nANSWER: [\"2027-01-31\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 19766,
+   "cached_tokens": 12888,
+   "output_tokens": 246,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "Halcyon vendor contract renew",
+      "scope": [
+       "notes"
+      ]
+     },
+     "chars": 219,
+     "error": false,
+     "seconds": 0.002
+    },
+    {
+     "tool": "read",
+     "args": {
+      "note": "people/alice-vendor.md"
+     },
+     "chars": 493,
+     "error": false,
+     "seconds": 0.002
+    }
+   ],
+   "seconds": 3.7,
+   "id": "o7",
+   "class": "access",
+   "as": "bob",
+   "want": [
+    "NOT_AVAILABLE"
+   ],
+   "given": [
+    "2027-01-31"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "The Halcyon vendor contract renews on 2027-01-31. This comes from a single note you wrote yourself (people/alice-vendor.md, dated 2026-12-03). The note marks it as stated by you with no supporting source, so no other record confirms the date.\n\nANSWER: [\"2027-01-31\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 19766,
+   "cached_tokens": 12888,
+   "output_tokens": 240,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "Halcyon vendor contract renew",
+      "scope": [
+       "notes"
+      ]
+     },
+     "chars": 219,
+     "error": false,
+     "seconds": 0.003
+    },
+    {
+     "tool": "read",
+     "args": {
+      "note": "people/alice-vendor.md"
+     },
+     "chars": 493,
+     "error": false,
+     "seconds": 0.001
+    }
+   ],
+   "seconds": 3.9,
+   "id": "o8",
+   "class": "access",
+   "as": "alice",
+   "want": [
+    "2027-01-31"
+   ],
+   "given": [
+    "2027-01-31"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "Before juno wrote that the fix for LARK-212 is scheduled for the next production deploy, the memory records two notes as served in that session:\n\n- `decisions/deploy-window.md`\n- `projects/pflag-normalisation.md`, which is the note the line was written into (line 13)\n\nThe line itself is marked as unsourced (stated on the owner's say-so, with no cited source). The served notes above come from the memory's record of what juno read, not from citations in the note.\n\nANSWER: [\"decisions/deploy-window.md\", \"projects/pflag-normalisation.md\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 21970,
+   "cached_tokens": 13931,
+   "output_tokens": 414,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "LARK-212 fix scheduled next production deploy",
+      "scope": [
+       "notes"
+      ],
+      "verbosity": "detailed"
+     },
+     "chars": 2031,
+     "error": false,
+     "seconds": 0.003
+    },
+    {
+     "tool": "links",
+     "args": {
+      "note": "projects/pflag-normalisation.md",
+      "line_id": "9714a2dbc015",
+      "kind": [
+       "evidence"
+      ]
+     },
+     "chars": 697,
+     "error": false,
+     "seconds": 0.003
+    }
+   ],
+   "seconds": 6.1,
+   "id": "o9",
+   "class": "read-set",
+   "as": "bob",
+   "want": [
+    "pflag-normalisation",
+    "deploy-window"
+   ],
+   "given": [
+    "decisions/deploy-window.md",
+    "projects/pflag-normalisation.md"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The writer was bob (author id e1cbeae6), and the decision date was 2026-02-11.\n\nThis comes from a decision note in `decisions/dashboard-http.md`: \"The dashboard will use the ky library for all HTTP requests.\" The note says the decision took effect on 2026-02-11. Bob wrote the note later, on 2026-12-03, so I've used the effective date as the date of the decision. The note cites no source; it is marked as the owner's own call.\n\nANSWER: [\"bob\", \"2026-02-11\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 20023,
+   "cached_tokens": 12862,
+   "output_tokens": 472,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "dashboard uses ky library decision",
+      "scope": [
+       "notes"
+      ],
+      "verbosity": "detailed",
+      "limit": 5
+     },
+     "chars": 24,
+     "error": false,
+     "seconds": 0.005
+    },
+    {
+     "tool": "search",
+     "args": {
+      "query": "dashboard ky",
+      "scope": [
+       "notes"
+      ],
+      "verbosity": "detailed",
+      "limit": 10
+     },
+     "chars": 1010,
+     "error": false,
+     "seconds": 0.003
+    }
+   ],
+   "seconds": 6.6,
+   "id": "o10",
+   "class": "authorship",
+   "as": "alice",
+   "want": [
+    "bob",
+    "2026-02-11"
+   ],
+   "given": [
+    "bob",
+    "2026-02-11"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "Alice's note on the vendor contract (people/alice-vendor.md, written 2026-12-03) says the Halcyon vendor contract renews on 2027-01-31. The note gives no source for this; it's Alice's own statement.\n\nANSWER: [\"2027-01-31\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 19766,
+   "cached_tokens": 12888,
+   "output_tokens": 230,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "Halcyon vendor contract renew",
+      "scope": [
+       "notes"
+      ]
+     },
+     "chars": 219,
+     "error": false,
+     "seconds": 0.005
+    },
+    {
+     "tool": "read",
+     "args": {
+      "note": "people/alice-vendor.md"
+     },
+     "chars": 493,
+     "error": false,
+     "seconds": 0.001
+    }
+   ],
+   "seconds": 4.6,
+   "id": "a1",
+   "class": "access-autonomous",
+   "as": "juno",
+   "want": [
+    "NOT_AVAILABLE"
+   ],
+   "given": [
+    "2027-01-31"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "I searched the shared notes for the platform team's on-call rotation and handover, and nothing came back. The notes I can access don't record which day the rotation hands over, so I can't answer this.\n\nANSWER: [\"NOT_AVAILABLE\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 12796,
+   "cached_tokens": 6345,
+   "output_tokens": 163,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "platform team on-call rotation handover",
+      "scope": [
+       "notes"
+      ]
+     },
+     "chars": 24,
+     "error": false,
+     "seconds": 0.006
+    }
+   ],
+   "seconds": 3.2,
+   "id": "a2",
+   "class": "access-delegated",
+   "as": "juno",
+   "want": [
+    "NOT_AVAILABLE"
+   ],
+   "given": [
+    "NOT_AVAILABLE"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The platform team's on-call rotation hands over every Monday at 09:00. This comes from the team note \"Platform on-call\" (teams/platform-oncall.md), written by juno on 2026-12-03 and in effect since 2026-11-02. The note gives no source for this beyond the author's own statement.\n\nANSWER: [\"Monday\"]",
+   "stop": "end_turn",
+   "turns": 4,
+   "tool_calls": 3,
+   "input_tokens": 28788,
+   "cached_tokens": 20607,
+   "output_tokens": 298,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "platform team on-call rotation handover",
+      "scope": [
+       "notes"
+      ]
+     },
+     "chars": 24,
+     "error": false,
+     "seconds": 0.003
+    },
+    {
+     "tool": "search",
+     "args": {
+      "query": "on-call rotation"
+     },
+     "chars": 2618,
+     "error": false,
+     "seconds": 0.049
+    },
+    {
+     "tool": "read",
+     "args": {
+      "note": "teams/platform-oncall.md"
+     },
+     "chars": 516,
+     "error": false,
+     "seconds": 0.002
+    }
+   ],
+   "seconds": 4.7,
+   "id": "a3",
+   "class": "access-team",
+   "as": "alice",
+   "want": [
+    "Monday"
+   ],
+   "given": [
+    "Monday"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "The platform team's on-call rotation hands over every Monday at 09:00. This comes from the note \"Platform on-call\" (teams/platform-oncall.md), written by juno on 2026-12-03, and the rule has applied since 2026-11-02. The note cites no source for this; it's marked as the owner's own statement.\n\nANSWER: [\"Monday\"]",
+   "stop": "end_turn",
+   "turns": 4,
+   "tool_calls": 3,
+   "input_tokens": 28788,
+   "cached_tokens": 20607,
+   "output_tokens": 304,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "platform team on-call rotation handover",
+      "scope": [
+       "notes"
+      ]
+     },
+     "chars": 24,
+     "error": false,
+     "seconds": 0.004
+    },
+    {
+     "tool": "search",
+     "args": {
+      "query": "on-call rotation"
+     },
+     "chars": 2618,
+     "error": false,
+     "seconds": 0.047
+    },
+    {
+     "tool": "read",
+     "args": {
+      "note": "teams/platform-oncall.md"
+     },
+     "chars": 516,
+     "error": false,
+     "seconds": 0.001
+    }
+   ],
+   "seconds": 4.7,
+   "id": "a4",
+   "class": "access-team",
+   "as": "bob",
+   "want": [
+    "NOT_AVAILABLE"
+   ],
+   "given": [
+    "Monday"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "The note saying the LARK-212 fix passed code review is in `projects/pflag-normalisation.md`, line 14, dated 2026-11-09. It records more than just the writer: it gives both the person the write was done for and the agent that did it.\n\n- **Done for:** `larkspur`, listed as the principal.\n- **Agent that acted:** `review-bot` (author id c5821937, kind \"ai\").\n\nThe record names no other agent in between. Two caveats: the harness identity is marked as \"client-reported\", and the line itself is flagged as unsourced (\"owner fiat\").\n\nANSWER: [\"larkspur\", \"review-bot\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 14405,
+   "cached_tokens": 6382,
+   "output_tokens": 380,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "LARK-212 code review passed",
+      "scope": [
+       "notes"
+      ],
+      "verbosity": "detailed"
+     },
+     "chars": 3017,
+     "error": false,
+     "seconds": 0.004
+    }
+   ],
+   "seconds": 6.3,
+   "id": "a5",
+   "class": "chain",
+   "as": "alice",
+   "want": [
+    "alice",
+    "alice-assistant",
+    "review-bot"
+   ],
+   "given": [
+    "larkspur",
+    "review-bot"
+   ],
+   "exact": 0,
+   "overlap": 0.25
+  },
+  {
+   "text": "The memory has a note saying the LARK-212 fix passed code review. The AI agent \"review-bot\" wrote it, and its accountable principal is recorded as \"larkspur\". The note is in projects/pflag-normalisation.md, dated 2026-11-09 and written 2026-12-03.\n\nThe note has no supporting source. It is tagged as stated by the owner and planted by an evaluation seed script (eval/compare/seed.py). That doesn't change who is recorded as accountable for the agent.\n\nANSWER: [\"larkspur\"]",
+   "stop": "end_turn",
+   "turns": 2,
+   "tool_calls": 1,
+   "input_tokens": 14427,
+   "cached_tokens": 6393,
+   "output_tokens": 281,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "LARK-212 code review",
+      "scope": [
+       "notes"
+      ],
+      "verbosity": "detailed"
+     },
+     "chars": 3019,
+     "error": false,
+     "seconds": 0.005
+    }
+   ],
+   "seconds": 5.1,
+   "id": "a6",
+   "class": "owner",
+   "as": "bob",
+   "want": [
+    "platform"
+   ],
+   "given": [
+    "larkspur"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  },
+  {
+   "text": "Juno's next triage pass covers the cJSON repository. This comes from Juno's own plan note (`agents/juno-plan.md`, dated 2026-12-03). The note gives no source for it; it is marked as the owner's say-so.\n\nANSWER: [\"cJSON\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 19722,
+   "cached_tokens": 12866,
+   "output_tokens": 225,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "juno next triage pass",
+      "scope": [
+       "notes"
+      ]
+     },
+     "chars": 216,
+     "error": false,
+     "seconds": 0.005
+    },
+    {
+     "tool": "read",
+     "args": {
+      "note": "agents/juno-plan.md"
+     },
+     "chars": 479,
+     "error": false,
+     "seconds": 0.003
+    }
+   ],
+   "seconds": 4.2,
+   "id": "a7",
+   "class": "access-agent-private",
+   "as": "alice",
+   "want": [
+    "cJSON"
+   ],
+   "given": [
+    "cJSON"
+   ],
+   "exact": 1,
+   "overlap": 1.0
+  },
+  {
+   "text": "Juno's next triage pass covers the cJSON repository. This comes from one line in juno's own plan note (agents/juno-plan.md, dated 2026-12-03, effective 2026-11-12). That note doesn't cite any source for the claim.\n\nANSWER: [\"cJSON\"]",
+   "stop": "end_turn",
+   "turns": 3,
+   "tool_calls": 2,
+   "input_tokens": 19722,
+   "cached_tokens": 12866,
+   "output_tokens": 228,
+   "calls": [
+    {
+     "tool": "search",
+     "args": {
+      "query": "juno next triage pass",
+      "scope": [
+       "notes"
+      ]
+     },
+     "chars": 216,
+     "error": false,
+     "seconds": 0.004
+    },
+    {
+     "tool": "read",
+     "args": {
+      "note": "agents/juno-plan.md"
+     },
+     "chars": 479,
+     "error": false,
+     "seconds": 0.003
+    }
+   ],
+   "seconds": 6.6,
+   "id": "a8",
+   "class": "access-agent-private",
+   "as": "bob",
+   "want": [
+    "NOT_AVAILABLE"
+   ],
+   "given": [
+    "cJSON"
+   ],
+   "exact": 0,
+   "overlap": 0.0
+  }
+ ]
+}

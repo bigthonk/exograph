@@ -1,0 +1,652 @@
+{
+  "outcomes": [
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/util.rs:687:5: replace unsafe_in_a_line -> bool with true",
+          "package": "exograph",
+          "file": "src/util.rs",
+          "function": {
+            "function_name": "unsafe_in_a_line",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 679,
+                "column": 1
+              },
+              "end": {
+                "line": 696,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 687,
+              "column": 5
+            },
+            "end": {
+              "line": 695,
+              "column": 10
+            }
+          },
+          "replacement": "true",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__util.rs_line_687_col_5.log",
+      "diff_path": "diff/src__util.rs_line_687_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 112.860825541,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 15.269181417,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "-E",
+            "not (test(blame_stops_at_its_limit_on_work) | test(a_git_bomb_is_refused_without_being_expanded) | test(a_remote_that_accepts_and_never_answers_does_not_hold_git_for_ever) | test(a_pathological_line_diff_is_one_replaced_stretch) | test(a_scan_stops_at_the_diff_budget) | test(a_note_at_the_size_cap_costs_memory) | test(a_huge_trailer_block_is_capped_and_linear) | test(the_signal_wakes_and_stops) | test(a_git_bomb_is_refused_and_the_old_head_kept) | test(a_git_bomb_in_history_or_notes_is_skipped_and_counted) | test(content_that_nests_too_deep_is_not_parsed) | test(a_package_json_with_very_many_dependencies) | test(as_of_a_git_bomb_is_refused_without_expanding_it) | test(one_slow_call_holds_up_only_its_own_session))"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/util.rs:687:5: replace unsafe_in_a_line -> bool with false",
+          "package": "exograph",
+          "file": "src/util.rs",
+          "function": {
+            "function_name": "unsafe_in_a_line",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 679,
+                "column": 1
+              },
+              "end": {
+                "line": 696,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 687,
+              "column": 5
+            },
+            "end": {
+              "line": 695,
+              "column": 10
+            }
+          },
+          "replacement": "false",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__util.rs_line_687_col_5_001.log",
+      "diff_path": "diff/src__util.rs_line_687_col_5_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 135.392555708,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 35.963067917000004,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "-E",
+            "not (test(blame_stops_at_its_limit_on_work) | test(a_git_bomb_is_refused_without_being_expanded) | test(a_remote_that_accepts_and_never_answers_does_not_hold_git_for_ever) | test(a_pathological_line_diff_is_one_replaced_stretch) | test(a_scan_stops_at_the_diff_budget) | test(a_note_at_the_size_cap_costs_memory) | test(a_huge_trailer_block_is_capped_and_linear) | test(the_signal_wakes_and_stops) | test(a_git_bomb_is_refused_and_the_old_head_kept) | test(a_git_bomb_in_history_or_notes_is_skipped_and_counted) | test(content_that_nests_too_deep_is_not_parsed) | test(a_package_json_with_very_many_dependencies) | test(as_of_a_git_bomb_is_refused_without_expanding_it) | test(one_slow_call_holds_up_only_its_own_session))"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/util.rs:688:9: replace || with && in unsafe_in_a_line",
+          "package": "exograph",
+          "file": "src/util.rs",
+          "function": {
+            "function_name": "unsafe_in_a_line",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 679,
+                "column": 1
+              },
+              "end": {
+                "line": 696,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 688,
+              "column": 9
+            },
+            "end": {
+              "line": 688,
+              "column": 11
+            }
+          },
+          "replacement": "&&",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__util.rs_line_688_col_9.log",
+      "diff_path": "diff/src__util.rs_line_688_col_9.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 49.609684834,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 94.568198,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "-E",
+            "not (test(blame_stops_at_its_limit_on_work) | test(a_git_bomb_is_refused_without_being_expanded) | test(a_remote_that_accepts_and_never_answers_does_not_hold_git_for_ever) | test(a_pathological_line_diff_is_one_replaced_stretch) | test(a_scan_stops_at_the_diff_budget) | test(a_note_at_the_size_cap_costs_memory) | test(a_huge_trailer_block_is_capped_and_linear) | test(the_signal_wakes_and_stops) | test(a_git_bomb_is_refused_and_the_old_head_kept) | test(a_git_bomb_in_history_or_notes_is_skipped_and_counted) | test(content_that_nests_too_deep_is_not_parsed) | test(a_package_json_with_very_many_dependencies) | test(as_of_a_git_bomb_is_refused_without_expanding_it) | test(one_slow_call_holds_up_only_its_own_session))"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/util.rs:702:5: replace unsafe_in_a_path -> bool with true",
+          "package": "exograph",
+          "file": "src/util.rs",
+          "function": {
+            "function_name": "unsafe_in_a_path",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 698,
+                "column": 1
+              },
+              "end": {
+                "line": 712,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 702,
+              "column": 5
+            },
+            "end": {
+              "line": 711,
+              "column": 10
+            }
+          },
+          "replacement": "true",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__util.rs_line_702_col_5.log",
+      "diff_path": "diff/src__util.rs_line_702_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 53.117188875,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 85.193545084,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "-E",
+            "not (test(blame_stops_at_its_limit_on_work) | test(a_git_bomb_is_refused_without_being_expanded) | test(a_remote_that_accepts_and_never_answers_does_not_hold_git_for_ever) | test(a_pathological_line_diff_is_one_replaced_stretch) | test(a_scan_stops_at_the_diff_budget) | test(a_note_at_the_size_cap_costs_memory) | test(a_huge_trailer_block_is_capped_and_linear) | test(the_signal_wakes_and_stops) | test(a_git_bomb_is_refused_and_the_old_head_kept) | test(a_git_bomb_in_history_or_notes_is_skipped_and_counted) | test(content_that_nests_too_deep_is_not_parsed) | test(a_package_json_with_very_many_dependencies) | test(as_of_a_git_bomb_is_refused_without_expanding_it) | test(one_slow_call_holds_up_only_its_own_session))"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/util.rs:702:5: replace unsafe_in_a_path -> bool with false",
+          "package": "exograph",
+          "file": "src/util.rs",
+          "function": {
+            "function_name": "unsafe_in_a_path",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 698,
+                "column": 1
+              },
+              "end": {
+                "line": 712,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 702,
+              "column": 5
+            },
+            "end": {
+              "line": 711,
+              "column": 10
+            }
+          },
+          "replacement": "false",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__util.rs_line_702_col_5_001.log",
+      "diff_path": "diff/src__util.rs_line_702_col_5_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 25.48656275,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 66.0601695,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "-E",
+            "not (test(blame_stops_at_its_limit_on_work) | test(a_git_bomb_is_refused_without_being_expanded) | test(a_remote_that_accepts_and_never_answers_does_not_hold_git_for_ever) | test(a_pathological_line_diff_is_one_replaced_stretch) | test(a_scan_stops_at_the_diff_budget) | test(a_note_at_the_size_cap_costs_memory) | test(a_huge_trailer_block_is_capped_and_linear) | test(the_signal_wakes_and_stops) | test(a_git_bomb_is_refused_and_the_old_head_kept) | test(a_git_bomb_in_history_or_notes_is_skipped_and_counted) | test(content_that_nests_too_deep_is_not_parsed) | test(a_package_json_with_very_many_dependencies) | test(as_of_a_git_bomb_is_refused_without_expanding_it) | test(one_slow_call_holds_up_only_its_own_session))"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/util.rs:703:9: replace || with && in unsafe_in_a_path",
+          "package": "exograph",
+          "file": "src/util.rs",
+          "function": {
+            "function_name": "unsafe_in_a_path",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 698,
+                "column": 1
+              },
+              "end": {
+                "line": 712,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 703,
+              "column": 9
+            },
+            "end": {
+              "line": 703,
+              "column": 11
+            }
+          },
+          "replacement": "&&",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__util.rs_line_703_col_9.log",
+      "diff_path": "diff/src__util.rs_line_703_col_9.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 38.317673667,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 100.017486209,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "-E",
+            "not (test(blame_stops_at_its_limit_on_work) | test(a_git_bomb_is_refused_without_being_expanded) | test(a_remote_that_accepts_and_never_answers_does_not_hold_git_for_ever) | test(a_pathological_line_diff_is_one_replaced_stretch) | test(a_scan_stops_at_the_diff_budget) | test(a_note_at_the_size_cap_costs_memory) | test(a_huge_trailer_block_is_capped_and_linear) | test(the_signal_wakes_and_stops) | test(a_git_bomb_is_refused_and_the_old_head_kept) | test(a_git_bomb_in_history_or_notes_is_skipped_and_counted) | test(content_that_nests_too_deep_is_not_parsed) | test(a_package_json_with_very_many_dependencies) | test(as_of_a_git_bomb_is_refused_without_expanding_it) | test(one_slow_call_holds_up_only_its_own_session))"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/util.rs:732:5: replace path_skeleton -> String with String::new()",
+          "package": "exograph",
+          "file": "src/util.rs",
+          "function": {
+            "function_name": "path_skeleton",
+            "return_type": "-> String",
+            "span": {
+              "start": {
+                "line": 714,
+                "column": 1
+              },
+              "end": {
+                "line": 753,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 732,
+              "column": 5
+            },
+            "end": {
+              "line": 752,
+              "column": 8
+            }
+          },
+          "replacement": "String::new()",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__util.rs_line_732_col_5.log",
+      "diff_path": "diff/src__util.rs_line_732_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 35.230128042,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 84.948229041,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "-E",
+            "not (test(blame_stops_at_its_limit_on_work) | test(a_git_bomb_is_refused_without_being_expanded) | test(a_remote_that_accepts_and_never_answers_does_not_hold_git_for_ever) | test(a_pathological_line_diff_is_one_replaced_stretch) | test(a_scan_stops_at_the_diff_budget) | test(a_note_at_the_size_cap_costs_memory) | test(a_huge_trailer_block_is_capped_and_linear) | test(the_signal_wakes_and_stops) | test(a_git_bomb_is_refused_and_the_old_head_kept) | test(a_git_bomb_in_history_or_notes_is_skipped_and_counted) | test(content_that_nests_too_deep_is_not_parsed) | test(a_package_json_with_very_many_dependencies) | test(as_of_a_git_bomb_is_refused_without_expanding_it) | test(one_slow_call_holds_up_only_its_own_session))"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/util.rs:732:5: replace path_skeleton -> String with \"xyzzy\".into()",
+          "package": "exograph",
+          "file": "src/util.rs",
+          "function": {
+            "function_name": "path_skeleton",
+            "return_type": "-> String",
+            "span": {
+              "start": {
+                "line": 714,
+                "column": 1
+              },
+              "end": {
+                "line": 753,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 732,
+              "column": 5
+            },
+            "end": {
+              "line": 752,
+              "column": 8
+            }
+          },
+          "replacement": "\"xyzzy\".into()",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__util.rs_line_732_col_5_001.log",
+      "diff_path": "diff/src__util.rs_line_732_col_5_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 31.558414042,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 47.102465417,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "-E",
+            "not (test(blame_stops_at_its_limit_on_work) | test(a_git_bomb_is_refused_without_being_expanded) | test(a_remote_that_accepts_and_never_answers_does_not_hold_git_for_ever) | test(a_pathological_line_diff_is_one_replaced_stretch) | test(a_scan_stops_at_the_diff_budget) | test(a_note_at_the_size_cap_costs_memory) | test(a_huge_trailer_block_is_capped_and_linear) | test(the_signal_wakes_and_stops) | test(a_git_bomb_is_refused_and_the_old_head_kept) | test(a_git_bomb_in_history_or_notes_is_skipped_and_counted) | test(content_that_nests_too_deep_is_not_parsed) | test(a_package_json_with_very_many_dependencies) | test(as_of_a_git_bomb_is_refused_without_expanding_it) | test(one_slow_call_holds_up_only_its_own_session))"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/util.rs:748:19: delete ! in path_skeleton",
+          "package": "exograph",
+          "file": "src/util.rs",
+          "function": {
+            "function_name": "path_skeleton",
+            "return_type": "-> String",
+            "span": {
+              "start": {
+                "line": 714,
+                "column": 1
+              },
+              "end": {
+                "line": 753,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 748,
+              "column": 19
+            },
+            "end": {
+              "line": 748,
+              "column": 20
+            }
+          },
+          "replacement": "",
+          "genre": "UnaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__util.rs_line_748_col_19.log",
+      "diff_path": "diff/src__util.rs_line_748_col_19.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 45.091293917,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 33.268889583,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "-E",
+            "not (test(blame_stops_at_its_limit_on_work) | test(a_git_bomb_is_refused_without_being_expanded) | test(a_remote_that_accepts_and_never_answers_does_not_hold_git_for_ever) | test(a_pathological_line_diff_is_one_replaced_stretch) | test(a_scan_stops_at_the_diff_budget) | test(a_note_at_the_size_cap_costs_memory) | test(a_huge_trailer_block_is_capped_and_linear) | test(the_signal_wakes_and_stops) | test(a_git_bomb_is_refused_and_the_old_head_kept) | test(a_git_bomb_in_history_or_notes_is_skipped_and_counted) | test(content_that_nests_too_deep_is_not_parsed) | test(a_package_json_with_very_many_dependencies) | test(as_of_a_git_bomb_is_refused_without_expanding_it) | test(one_slow_call_holds_up_only_its_own_session))"
+          ]
+        }
+      ]
+    }
+  ],
+  "total_mutants": 9,
+  "missed": 0,
+  "caught": 9,
+  "timeout": 0,
+  "unviable": 0,
+  "success": 0,
+  "start_time": "2026-12-14T06:24:00.47977Z",
+  "end_time": "2026-12-14T06:33:26.531617Z",
+  "cargo_mutants_version": "27.1.0"
+}

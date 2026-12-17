@@ -1,0 +1,231 @@
+{
+  "about": "Choreography only. Each call names a step of demo/scenario/beats.json and the index of a call in its `with.calls`; the identity, tool and arguments come from there. `at` is seconds from the start of the beat; `pane` 0 is the left lens, 1 the right. $line:<key> is looked up in <root>/seeded.json. A trigger's `live` names an existing line whose writing the live page replays from its evidence edges (the page never writes); record mode runs the real write instead. A beat with no `camera` shows the whole memory; `camera.fit` names vaults, identities and code files to fit instead. `marks` names what the beat draws that the map at rest does not: the bar shows a small legend of them (static/viz.js BEAT_MARKS).",
+  "beats": [
+    {
+      "id": "1",
+      "title": "1. Same question, different asker",
+      "caption": "Amara's assistant and Elif's ask the same thing. Each searches only the vaults its chain may read; for Elif, Amara's estimate does not exist. An assistant acts only for its owner: the chain is refused before any tool runs.",
+      "lenses": [
+        "person:amara>agent:amara-assistant",
+        "person:elif>agent:elif-assistant"
+      ],
+      "split": true,
+      "duration": 11,
+      "calls": [
+        {
+          "step": "1a",
+          "call": 0,
+          "pane": 0,
+          "at": 0.4
+        },
+        {
+          "step": "1a",
+          "call": 1,
+          "pane": 1,
+          "at": 0.4
+        },
+        {
+          "step": "1a",
+          "call": 2,
+          "pane": 1,
+          "at": 3.4
+        },
+        {
+          "step": "1b",
+          "call": 0,
+          "pane": 1,
+          "at": 6.4
+        }
+      ],
+      "marks": [
+        "served",
+        "ranked",
+        "refused",
+        "sealed"
+      ]
+    },
+    {
+      "id": "2",
+      "title": "2. Who moved the launch, having read what",
+      "caption": "Dario's two dates, superseded, then triage-bot's. Its line cites the release calendar, but it had also read the platform team's internal target, which holds its date. Elif is shown what she may see: three of the four, and no hint of the fourth.",
+      "lenses": [
+        "person:dario",
+        "person:elif"
+      ],
+      "split": true,
+      "duration": 13,
+      "calls": [
+        {
+          "step": "1c",
+          "call": 0,
+          "pane": 0,
+          "at": 0.4
+        },
+        {
+          "step": "1c",
+          "call": 1,
+          "pane": 1,
+          "at": 0.4
+        },
+        {
+          "step": "1c",
+          "call": 2,
+          "pane": 1,
+          "at": 2.8
+        },
+        {
+          "step": "2a",
+          "call": 0,
+          "pane": 0,
+          "at": 5.2
+        },
+        {
+          "step": "2b",
+          "call": 0,
+          "pane": 0,
+          "at": 7.6
+        },
+        {
+          "step": "2c",
+          "call": 0,
+          "pane": 1,
+          "at": 7.6
+        }
+      ],
+      "select": [
+        {
+          "vault": "org",
+          "note": "projects/heron.md",
+          "line": "$line:heron-launch-3",
+          "at": 10.5,
+          "panes": [
+            0,
+            1
+          ]
+        }
+      ],
+      "marks": [
+        "served",
+        "superseded",
+        "thread",
+        "source"
+      ]
+    },
+    {
+      "id": "3",
+      "title": "3. Stated or inferred, and what the writer had read",
+      "caption": "Two lines in Heron's CLI decision were written by Amara's assistant: one inferred, one a hunch. The server recorded what it had read when it wrote the risk. Amara sees all six things; Dario sees five, and Amara's private estimate stays hers.",
+      "lenses": [
+        "person:amara",
+        "person:dario"
+      ],
+      "split": true,
+      "duration": 17,
+      "calls": [
+        {
+          "step": "3a",
+          "call": 0,
+          "pane": 1,
+          "at": 0.4
+        },
+        {
+          "step": "3a",
+          "call": 1,
+          "pane": 1,
+          "at": 2.6
+        },
+        {
+          "step": "3b",
+          "call": 0,
+          "pane": 0,
+          "at": 5.0
+        },
+        {
+          "step": "3b",
+          "call": 1,
+          "pane": 1,
+          "at": 5.0
+        }
+      ],
+      "select": [
+        {
+          "vault": "team/platform",
+          "note": "decisions/heron-cli.md",
+          "line": "$line:cli-risk",
+          "at": 9.0,
+          "panes": [
+            0,
+            1
+          ]
+        }
+      ],
+      "triggers": [
+        {
+          "name": "beat3-write",
+          "at": 10.5,
+          "live": {
+            "vault": "team/platform",
+            "note": "decisions/heron-cli.md",
+            "line": "$line:cli-risk",
+            "caption": "replayed: how this line was written"
+          }
+        }
+      ],
+      "marks": [
+        "served",
+        "thread",
+        "source",
+        "written"
+      ]
+    },
+    {
+      "id": "4",
+      "title": "4. The code moved under the note",
+      "caption": "The risk is anchored to cobra's Command.ExecuteC at the commit it was written against. The index checks the anchor against the code it holds: four commits have changed that symbol since.",
+      "lenses": [
+        "person:amara"
+      ],
+      "split": false,
+      "duration": 11,
+      "camera": {
+        "fit": [
+          "team/platform",
+          "person:amara",
+          "c|github.com/spf13/cobra|command.go"
+        ],
+        "pad": 1.45
+      },
+      "calls": [
+        {
+          "step": "4",
+          "call": 0,
+          "pane": 0,
+          "at": 0.4
+        },
+        {
+          "step": "4",
+          "call": 1,
+          "pane": 0,
+          "at": 3.0
+        }
+      ],
+      "select": [
+        {
+          "vault": "team/platform",
+          "note": "decisions/heron-cli.md",
+          "line": "$line:cli-risk",
+          "at": 5.6,
+          "panes": [
+            0
+          ]
+        }
+      ],
+      "marks": [
+        "served",
+        "anchor",
+        "changed",
+        "commit"
+      ]
+    }
+  ]
+}

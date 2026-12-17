@@ -1,0 +1,88 @@
+src/git/mod.rs:100:9: replace CommitInfo::subject -> &str with ""
+src/git/mod.rs:100:9: replace CommitInfo::subject -> &str with "xyzzy"
+src/git/mod.rs:106:9: replace CommitInfo::body -> &str with ""
+src/git/mod.rs:106:9: replace CommitInfo::body -> &str with "xyzzy"
+src/git/mod.rs:162:9: replace ChangeStatus::as_str -> &'static str with "xyzzy"
+src/git/mod.rs:162:9: replace ChangeStatus::as_str -> &'static str with ""
+src/git/mod.rs:313:5: replace passed_env -> Vec<(&'static str, OsString)> with vec![]
+src/git/mod.rs:246:5: replace isolate_git_location with ()
+src/git/mod.rs:313:5: replace passed_env -> Vec<(&'static str, OsString)> with vec![("", Default::default())]
+src/git/mod.rs:313:5: replace passed_env -> Vec<(&'static str, OsString)> with vec![("xyzzy", Default::default())]
+src/git/mod.rs:335:5: replace neutral_dir -> PathBuf with Default::default()
+src/git/mod.rs:355:5: replace ceiling_above -> Result<Option<OsString>> with Ok(None)
+src/git/mod.rs:355:5: replace ceiling_above -> Result<Option<OsString>> with Ok(Some(Default::default()))
+src/git/mod.rs:423:5: replace transfer_limit -> Duration with Default::default()
+src/git/mod.rs:472:5: replace cancelled -> bool with true
+src/git/mod.rs:468:5: replace cancel_when with ()
+src/git/mod.rs:481:5: replace is_ssh_url -> bool with true
+src/git/mod.rs:472:5: replace cancelled -> bool with false
+src/git/mod.rs:481:5: replace is_ssh_url -> bool with false
+src/git/mod.rs:481:34: replace || with && in is_ssh_url
+src/git/mod.rs:490:43: replace && with || in is_ssh_url
+src/git/mod.rs:490:39: replace > with == in is_ssh_url
+src/git/mod.rs:490:39: replace > with < in is_ssh_url
+src/git/mod.rs:490:39: replace > with >= in is_ssh_url
+src/git/mod.rs:490:46: delete ! in is_ssh_url
+src/git/mod.rs:570:5: replace run_git -> Result<Vec<u8>> with Ok(vec![])
+src/git/mod.rs:536:5: replace init_working_tree -> Result<()> with Ok(())
+src/git/mod.rs:570:5: replace run_git -> Result<Vec<u8>> with Ok(vec![0])
+src/git/mod.rs:570:5: replace run_git -> Result<Vec<u8>> with Ok(vec![1])
+src/git/mod.rs:585:5: replace run_git_input -> Result<Vec<u8>> with Ok(vec![])
+src/git/mod.rs:585:5: replace run_git_input -> Result<Vec<u8>> with Ok(vec![0])
+src/git/mod.rs:585:5: replace run_git_input -> Result<Vec<u8>> with Ok(vec![1])
+src/git/mod.rs:634:20: replace || with && in run_git_input
+src/git/mod.rs:634:41: replace >= with < in run_git_input
+src/git/mod.rs:656:8: delete ! in run_git_input
+src/git/mod.rs:673:5: replace ls_remote -> Result<Vec<RefTarget>> with Ok(vec![])
+src/git/mod.rs:680:5: replace remote_default_branch -> Result<Option<String>> with Ok(None)
+src/git/mod.rs:680:5: replace remote_default_branch -> Result<Option<String>> with Ok(Some(String::new()))
+src/git/mod.rs:680:5: replace remote_default_branch -> Result<Option<String>> with Ok(Some("xyzzy".into()))
+src/git/mod.rs:689:5: replace ls_remote_with_default -> Result<(Vec<RefTarget>, Option<String>)> with Ok((vec![], None))
+src/git/mod.rs:689:5: replace ls_remote_with_default -> Result<(Vec<RefTarget>, Option<String>)> with Ok((vec![], Some(String::new())))
+src/git/mod.rs:689:5: replace ls_remote_with_default -> Result<(Vec<RefTarget>, Option<String>)> with Ok((vec![], Some("xyzzy".into())))
+src/git/mod.rs:698:21: replace != with == in ls_remote_with_default
+src/git/mod.rs:713:21: replace == with != in ls_remote_with_default
+src/git/mod.rs:723:51: replace == with != in ls_remote_with_default
+src/git/mirror.rs:73:5: replace check_layout -> Result<()> with Ok(())
+src/git/mirror.rs:74:21: replace match guard meta.file_type().is_symlink() with true in check_layout
+src/git/mirror.rs:93:32: replace == with != in check_layout
+src/git/mirror.rs:93:23: replace match guard e.kind() == std::io::ErrorKind::NotFound with false in check_layout
+src/git/mirror.rs:136:5: replace find_link -> std::io::Result<Option<PathBuf>> with Ok(Some(Default::default()))
+src/git/mirror.rs:138:25: replace match guard meta.file_type().is_symlink() with true in find_link
+src/git/mirror.rs:140:23: replace match guard e.kind() == std::io::ErrorKind::NotFound with false in find_link
+src/git/mirror.rs:140:32: replace == with != in find_link
+src/git/mirror.rs:174:5: replace is_git_directory -> std::result::Result<(), &'static str> with Ok(())
+src/git/mirror.rs:175:8: delete ! in is_git_directory
+src/git/mirror.rs:178:8: delete ! in is_git_directory
+src/git/mirror.rs:182:8: delete ! in is_git_directory
+src/git/mirror.rs:199:52: replace && with || in is_git_directory
+src/git/mirror.rs:199:25: replace == with != in is_git_directory
+src/git/mirror.rs:199:45: replace == with != in is_git_directory
+src/git/mirror.rs:219:5: replace write_new_file -> std::io::Result<()> with Ok(())
+src/git/mirror.rs:228:55: replace & with | in write_new_file
+src/git/mirror.rs:228:55: replace & with ^ in write_new_file
+src/git/mirror.rs:235:19: replace match guard e.kind() == std::io::ErrorKind::AlreadyExists with false in write_new_file
+src/git/mirror.rs:235:28: replace == with != in write_new_file
+src/git/mirror.rs:540:9: replace Mirror::fetch_tracking -> Result<()> with Ok(())
+src/git/mirror.rs:564:74: replace != with == in Mirror::fetch_tracking
+src/git/mirror.rs:565:24: delete ! in Mirror::fetch_tracking
+src/git/mirror.rs:593:9: replace Mirror::reset_config -> Result<()> with Ok(())
+src/git/mirror.rs:604:33: replace || with && in Mirror::reset_config
+src/git/mirror.rs:604:36: delete ! in Mirror::reset_config
+src/git/mirror.rs:612:12: delete ! in Mirror::reset_config
+src/git/mirror.rs:618:13: replace && with || in Mirror::reset_config
+src/git/mirror.rs:618:59: replace == with != in Mirror::reset_config
+src/git/mirror.rs:640:9: replace Mirror::needs_own_refspec -> bool with true
+src/git/mirror.rs:640:9: replace Mirror::needs_own_refspec -> bool with false
+src/git/mirror.rs:640:35: replace && with || in Mirror::needs_own_refspec
+src/git/mirror.rs:640:38: delete ! in Mirror::needs_own_refspec
+src/git/mirror.rs:646:9: replace Mirror::drop_other_refs -> Result<()> with Ok(())
+src/git/mirror.rs:654:71: replace && with || in Mirror::drop_other_refs
+src/git/mirror.rs:654:16: delete ! in Mirror::drop_other_refs
+src/git/mirror.rs:654:74: delete ! in Mirror::drop_other_refs
+src/git/mirror.rs:674:9: replace Mirror::head_branch -> Option<String> with None
+src/git/mirror.rs:674:9: replace Mirror::head_branch -> Option<String> with Some(String::new())
+src/git/mirror.rs:674:9: replace Mirror::head_branch -> Option<String> with Some("xyzzy".into())
+src/git/mirror.rs:683:9: replace Mirror::point_head_at -> Result<()> with Ok(())
+src/git/mirror.rs:683:42: replace == with != in Mirror::point_head_at
+src/git/mirror.rs:691:12: delete ! in Mirror::point_head_at

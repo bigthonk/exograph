@@ -1,0 +1,75 @@
+# Contributing to Exograph
+
+Thank you for looking. Exograph is pre-alpha: the contract in `docs/CONTRACT.md` is still
+a draft, and things change quickly. Open an issue before starting anything large, so that
+the work fits the plan in `KICKOFF.md` and `docs/VISION.md`.
+
+## Sign off every commit (DCO)
+
+Contributions are accepted under the [Developer Certificate of Origin 1.1](https://developercertificate.org/).
+By signing off you certify that you wrote the change, or otherwise have the right to submit
+it under the project's licence (Apache-2.0, see `LICENSE`).
+
+Sign off with `-s`, which adds a `Signed-off-by:` line with your git name and email:
+
+```sh
+git commit -s
+```
+
+A pull request whose commits are not all signed off will not be merged. To sign off commits
+you have already made, `git rebase --signoff main` and force-push your branch.
+
+## The gates every change passes
+
+CI runs these on every pull request (`.github/workflows/ci.yml`). Run them locally first:
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+```
+
+and, if you have it installed, `cargo deny check` (licences, advisories, sources; see
+`deny.toml`). CI also runs the audit's property tests, `cargo test --locked --release` in
+`docs/audits/harness/2026-12-p1-props`. That package and the fuzz package beside it keep
+their own `Cargo.lock`: a change to exograph's dependencies or their features needs
+`cargo update -p exograph` in each of the two directories too, or the locked step fails.
+
+`rust-toolchain.toml` pins the Rust release CI uses, with rustfmt and clippy; rustup
+installs it the first time you run `cargo` in the repository. To switch a lint off, write
+`#[expect(lint, reason = "why")]`: clippy rejects `#[allow]` and an attribute without a
+reason, and an expectation that suppresses nothing is a warning.
+
+- **Tests carry correctness.** Every behaviour change comes with a test that fails before
+  the change and passes after it. The standing test must keep passing: delete the index,
+  rebuild, and get identical answers.
+- **No new dependency without a licence check.** The project is Apache-2.0 and takes no
+  GPL, AGPL, LGPL or source-available code. Before adding a crate, check its licence in
+  its own repository at the release you add, and record it in `docs/DEPENDENCIES.md` in the
+  same commit. Ask in an issue first: new dependencies are rare here.
+- **No real private data.** Tests, fixtures and docs use public repositories and invented
+  content only (`fixtures/vault/` is the model). Never commit secrets, tokens, or paths from
+  your own machine.
+
+## The evaluation rule
+
+**No feature without a failing evaluation question.** A new capability is built only when a
+question in `eval/` fails without it; the pull request names that question and shows it
+passing afterwards. A fix to existing behaviour needs a failing test, not necessarily an
+evaluation question; say in the pull request when there is none.
+
+Evaluation runs that call a model cost money and need an API key: run only the question
+ids your change concerns, and report the numbers as measured, misses included. Label
+estimates as estimates. `docs/EVAL.md` describes the harness.
+
+## Where things are written down
+
+- How the system is built: `docs/ARCHITECTURE.md`. Data layout and tool signatures:
+  `docs/CONTRACT.md` and `docs/contract/`. The research behind the design, written
+  before the build: `docs/archive/2026-11-design-research.md`.
+- A choice the contract leaves open goes in `docs/ASSUMPTIONS.md`, with where to change it.
+- A decision that changes the contract or a rule goes in a note under `docs/decisions/`.
+
+## Reporting a security problem
+
+Do not open a public issue. See `SECURITY.md`.

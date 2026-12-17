@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Exograph atlas</title>
+<link rel="stylesheet" href="/static/viz.css">
+</head>
+<body>
+<canvas id="map" tabindex="0" aria-label="Map of the memory"></canvas>
+<canvas id="map2" hidden aria-label="Map of the memory, as the second lens"></canvas>
+
+<aside id="rail" aria-label="Title, search and contents">
+  <section id="titlecard" class="card">
+    <div class="eyebrow">Exograph · Atlas</div>
+    <div id="cardbtns">
+      <button type="button" id="themebtn" aria-label="Paper or dusk" title="Paper or dusk (t)">◐</button>
+      <button type="button" id="keysbtn" aria-label="Keys" title="What the keys do (?)">?</button>
+    </div>
+    <h1 id="title">The memory</h1>
+    <p id="sentence"></p>
+    <p id="key">An island is a vault, a coloured region a folder, a disc a note, a mark a line. Neighbouring regions are the most linked.</p>
+    <p id="hint">Click an island, a folder or a note to go in. Scroll to zoom, drag to move, Esc to step back.</p>
+  </section>
+  <form id="ask" class="card" autocomplete="off" role="search">
+    <input id="q" aria-label="Ask this memory" placeholder="Ask this memory…" spellcheck="false">
+    <div id="mirror" hidden aria-live="polite"></div>
+    <button type="button" id="qclear" hidden aria-label="Clear the question" title="Clear (Esc)">×</button>
+    <kbd>/</kbd>
+  </form>
+  <div id="chips" aria-label="Kinds of line"></div>
+  <section id="contents" class="card">
+    <button id="contentshead" type="button" aria-expanded="true"><span class="eyebrow">Contents</span><span id="contentsmeta"></span></button>
+    <div id="contentsbody"></div>
+  </section>
+  <section id="results" class="card" hidden aria-label="Answers"></section>
+  <section id="caption" class="card" hidden aria-live="polite"></section>
+</aside>
+
+<nav id="crumbs" aria-label="Where you are"></nav>
+
+<div id="topright">
+  <button id="ticker" type="button" hidden aria-expanded="false" title="The latest call. Click, or press l, for the log"></button>
+  <button id="lenschip" type="button" aria-haspopup="true" aria-expanded="false"></button>
+</div>
+<div id="calllog" class="card" hidden></div>
+<section id="beatbar" class="card" hidden aria-live="polite"></section>
+<button id="chip0" class="panechip" type="button" hidden></button>
+<button id="chip1" class="panechip" type="button" hidden></button>
+<div id="said0" class="said" hidden></div>
+<div id="said1" class="said" hidden></div>
+<div id="lensmenu" class="card" hidden>
+  <div class="eyebrow">See this memory as</div>
+  <div id="lenslist"></div>
+  <form id="lensfree" autocomplete="off">
+    <label for="lensfreeinput">A chain, caller last</label>
+    <input id="lensfreeinput" placeholder="person:elif&gt;agent:elif-assistant" spellcheck="false">
+    <button type="submit">View</button>
+  </form>
+</div>
+
+<aside id="panel" class="card" hidden aria-live="polite"></aside>
+
+<div id="legend" aria-label="Legend"></div>
+
+<div id="minimap" hidden>
+  <canvas id="mini" aria-label="Overview; click to move the view"></canvas>
+  <div id="minibtns">
+    <button type="button" id="zin" aria-label="Zoom in" title="Zoom in (+)">+</button>
+    <button type="button" id="zout" aria-label="Zoom out" title="Zoom out (−)">−</button>
+    <button type="button" id="zhome" aria-label="Whole memory" title="Back to the whole memory (0)">⌂</button>
+  </div>
+</div>
+
+<canvas id="record" tabindex="0" aria-label="The record: raw sources, oldest to newest"></canvas>
+<canvas id="record2" hidden aria-label="The record, as the second lens"></canvas>
+
+<div id="tip" hidden></div>
+<div id="keys" class="card" hidden></div>
+<script type="module" src="/static/viz.js"></script>
+</body>
+</html>

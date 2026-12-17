@@ -1,0 +1,1 @@
+src/git/mod.rs:51:13: delete match arm "sha1" in ObjectFormat::parse

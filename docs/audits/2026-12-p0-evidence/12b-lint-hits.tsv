@@ -1,0 +1,31 @@
+file	line	pattern_or_lint	class	reason	finding_id
+src/access/credential.rs	261	clippy::let_underscore_must_use	not applicable	best-effort removal of a stale temp before create_new; any failure that matters surfaces at the create_new and write that follow (fault matrix: credential issue/revoke with an immutable or blocked temp path answer an error)	
+src/git/mirror.rs	265	clippy::let_underscore_must_use	not applicable	cleanup of a failed clone's temp directory on the error path; the clone error itself is returned on the next line	
+src/git/mod.rs	357	clippy::let_underscore_must_use	not applicable	reader thread for a child's pipe; a read error only shortens captured output, and the git exit status is checked after (sync faults show git errors reported, e.g. mirror read-only)	
+src/git/mod.rs	359	clippy::let_underscore_must_use	not applicable	channel send from the reader thread; the receiver gone means the caller already returned	
+src/git/mod.rs	455	clippy::let_underscore_must_use	not applicable	feeding git's stdin from a thread; a broken pipe means git exited, and its exit status is checked	
+src/git/mod.rs	468	clippy::let_underscore_must_use	not applicable	kill on the error path of try_wait; an error is returned on line 470	
+src/git/mod.rs	469	clippy::let_underscore_must_use	not applicable	reap on the same error path; an error is returned on line 470	
+src/git/mod.rs	477	clippy::let_underscore_must_use	not applicable	kill on timeout or shutdown; an error is returned on line 479 (seen in a serve stderr: 'git for-each-ref was stopped because the server is closing')	
+src/git/mod.rs	478	clippy::let_underscore_must_use	not applicable	reap on the same path; an error is returned on line 479	
+src/mcp/http.rs	760	clippy::let_underscore_must_use	not applicable	result of serving one HTTP connection (client disconnects); not a write path	
+src/mcp/server.rs	69	clippy::let_underscore_must_use	not applicable	writing a log line to stderr; a closed stderr is deliberately not fatal	
+src/mcp/server.rs	585	clippy::let_underscore_must_use	not applicable	thread hand-off of a sync result to the indexer; the receiver gone means the server is closing	
+src/mcp/server.rs	635	clippy::let_underscore_must_use	not applicable	completion signal of a worker thread; the result is returned by the worker on line 636	
+src/mcp/server.rs	879	clippy::let_underscore_must_use	not applicable	bounded wait for the indexer at shutdown	
+src/mcp/server.rs	905	clippy::let_underscore_must_use	not applicable	indexer thread's done signal at exit	
+src/store/db.rs	386	clippy::let_underscore_must_use	not applicable	removing emptied index subdirectories; the comment says failure is the check (a non-empty directory stays)	
+src/store/indexer.rs	296	clippy::let_underscore_must_use	not applicable	checkpoint while releasing a shard after a failure that is already being reported	
+src/store/indexer.rs	302	clippy::let_underscore_must_use	not applicable	deleting an empty first-index shard after a failure that is already being reported; the index is derived	
+src/vault/anchor.rs	38	clippy::let_underscore_must_use	internal invariant	write! into a String through fmt::Write cannot fail (the String impl never returns Err); the target is a local String built in this function	
+src/vault/anchor.rs	98	clippy::let_underscore_must_use	internal invariant	write! into a String; cannot fail	
+src/vault/anchor.rs	101	clippy::let_underscore_must_use	internal invariant	write! into a String; cannot fail	
+src/vault/append.rs	79	clippy::let_underscore_must_use	not applicable	sweeping stale temp files left by an earlier crash; a file that stays is harmless (its name starts with a dot and is never indexed)	
+src/vault/append.rs	112	clippy::let_underscore_must_use	not applicable	removing the temp after a failed write or rename; the error is returned on line 113 (fault matrix: ulimit -f 4 and read-only note directory leave no temp and answer internal)	
+src/vault/append.rs	891	clippy::let_underscore_must_use	not applicable	removing a half-made vault after mkdir or git init failed; the error is returned on line 892 (fault matrix: no git, failing git, read-only vaults/team leave no vault directory)	
+src/vault/mod.rs	756	clippy::let_underscore_must_use	not applicable	the index pass after a write that has already landed; failing the call would make the caller retry a landed write, so success is the true answer (comment at lines 744-745). Fault-tested: the discarded error is not reported to the caller or by status; when the failed pass leaves a read-only SQLite side file the index never catches up (P0-12b-2, whose cause is the side file's mode, not this line)	
+src/access/credential.rs	542	clippy::map_err_ignore	not applicable	parsing the digits of a --expires duration; the replacement error names the bad duration, which is the useful message	
+src/git/mirror.rs	63	clippy::map_err_ignore	not applicable	an object id of the wrong length for gix; the replacement message states exactly that; read path	
+src/git/mirror.rs	962	clippy::map_err_ignore	not applicable	try_into_commit fails only when the object is not a commit, which the not_found message says; read path	
+src/mcp/cursor.rs	138	clippy::map_err_ignore	not applicable	a cursor that does not decode is reported as 'not a cursor this server issued'; read path	
+src/text/mod.rs	134	clippy::map_err_ignore	not applicable	from_utf8 failure maps to the NotUtf8 skip reason, counted in sync's skipped.not_utf8; nothing is lost	

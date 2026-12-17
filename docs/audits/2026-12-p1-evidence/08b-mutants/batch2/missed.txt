@@ -1,0 +1,2 @@
+src/vault/append.rs:320:5: replace same_dir_as_sources -> bool with false
+src/vault/append.rs:320:14: replace == with != in same_dir_as_sources

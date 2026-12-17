@@ -1,0 +1,6 @@
+file	line	pattern_or_lint	class	reason	finding_id
+src/git/mirror.rs	1222	Command::new [test]	not applicable	test code: inside a #[cfg(test)] item	
+src/git/mod.rs	339	Command::new [code]	internal invariant	ssh_command_is_free: `git config --get core.sshCommand` with literal arguments (src/git/mod.rs:342); no input reaches its command line. It is a second call site beside the wrapper, runs in the server's working directory, and has no time limit. It runs only for an ssh URL (src/git/mod.rs:429)	
+src/git/mod.rs	419	Command::new [code]	input-reachable defect	run_git_input, the wrapper: every other git process starts here. Arguments are passed one by one and the exit status is checked, but the environment is inherited (only the eight location variables are removed, src/git/mod.rs:231) and hooks are switched off only by the vault callers, so the mirror commands run hooks (test p0_03b_3_mirror_commands_run_no_hook)	P0-03b-3
+src/git/mod.rs	778	Command::new [test]	not applicable	test code: inside a #[cfg(test)] item	
+src/git/testkit.rs	266	Command::new [test]	not applicable	test support: src/git/testkit.rs is compiled into the library (pub mod testkit, src/git/mod.rs:15) but only tests and the fixtures of the evaluation call it; no tool or server path does	

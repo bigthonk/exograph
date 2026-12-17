@@ -1,0 +1,24 @@
+step	what	where	inside_L1_root_write_lock	inside_L3_hosted_write_mutex	inside_L5_session_mutex	holds_L2_lease	note
+1	the transport hands the call to a blocking thread; a hosted call copies the process's lease state	src/mcp/server.rs:204-208; src/mcp/http.rs:146	no	no	no (the process's own session is locked for one expression at http.rs:146)	n/a	
+2	hosted only: take the hosted write mutex	src/mcp/http.rs:151-154	no	taken here	no	n/a	stdio and exograph call skip this step
+3	lock the session; validate the arguments against the schema and the rules	src/mcp/server.rs:110-113; src/mcp/mod.rs:404-408	no	hosted: yes	taken here	n/a	
+4	who may write and where: target vault, write reach, vault directory, note path as text, counts, title, type, model, the author of the session	src/vault/append.rs:936-988	no	hosted: yes	yes	n/a	reads the config and the vault directory entry only; nothing here is used later without being looked at again under L1
+5	take the root write lock	src/vault/append.rs:991	taken here	hosted: yes	yes	n/a	waits at most 30 s
+6	settle the author id against the records on disk	src/vault/append.rs:992	yes	hosted: yes	yes	n/a	
+7	locate the note: no symbolic link on the way, inside the vault	src/vault/append.rs:993	yes	hosted: yes	yes	n/a	
+8	READ the note (or find that it does not exist)	src/vault/append.rs:994-1006	yes	hosted: yes	yes	n/a	
+9	title and type rules; for a new note, the titles of every note in the vault	src/vault/append.rs:1007-1053	yes	hosted: yes	yes	n/a	
+10	build and validate every new line (sources are read from the vault)	src/vault/append.rs:1056-1073	yes	hosted: yes	yes	n/a	
+11	CHECK the expected checksum against the bytes read in step 8	src/vault/append.rs:1075-1105	yes	hosted: yes	yes	n/a	stale_checksum carries the current checksum
+12	MODIFY: build the new content in memory; size limit; parse it back and check each new line is read where it was put	src/vault/append.rs:1106-1182	yes	hosted: yes	yes	n/a	
+13	create the vault with git init when it does not exist	src/vault/append.rs:1184 (create_vault, 876-895)	yes	hosted: yes	yes	n/a	the only git command of a local write
+14	AUTHOR RECORD: written once, through a temporary file and a rename, if this author is new to the vault	src/vault/append.rs:1185; src/vault/authors.rs:623-668	yes	hosted: yes	yes	n/a	
+15	WRITE LOG: append one line to the session's file and flush it	src/vault/append.rs:1188-1206; src/vault/writelog.rs:448-482	yes	hosted: yes	yes	n/a	one file per session, so no two processes append to one file
+16	read lines in the logs of the other vaults the session was served from	src/vault/append.rs:1211-1231	yes	hosted: yes	yes	n/a	
+17	WRITE: delete leftover temporary files of this note, write the new content to a new temporary file, flush, rename over the note, flush the directory	src/vault/append.rs:1232-1250 (write_atomically, 57-117)	yes	hosted: yes	yes	n/a	the leftover-file deletion at line 79 is safe only because every writer holds L1
+18	release the root write lock	append_impl returns (src/vault/append.rs:1252-1261)	released here	hosted: yes	yes	n/a	
+19	INDEX UPDATE: one pass over the vault into the catalog, only in a process that holds the lease; a failure is ignored	src/vault/mod.rs:755-757; src/store/indexer.rs:814-834	no	hosted: yes	yes	yes, else the step is skipped	outside L1 by design: it reads the vault and writes only index/. SQLite's lock (L13) decides between this pass and the indexer thread's
+20	count the write in the session; record the answer in the read-set; unlock the session	src/mcp/tools/note_append.rs:127-141; src/mcp/mod.rs:433-437	no	hosted: yes	released here	n/a	
+21	hosted only: mark the vault (and the vaults of the read lines) as pending, release the hosted write mutex	src/mcp/http.rs:177-183	no	released here	no	n/a	
+22	wake the indexer thread	src/mcp/server.rs:219-222	no	no	no	n/a	in a reader process the lease holder sees the change at its next look, within 1 to 5 s
+23	GIT COMMIT, hosted only, on a timer (commit_seconds): git add -A, git diff --cached, git commit in each pending vault	src/mcp/commits.rs:175-198 (commit_vault, 140-170)	NO	yes (taken by the tick at 179)	no	n/a	DEFECT P0-06a-1: steps 15 to 17 of a write by another process on the same root can run between git's reads. Local mode never commits (contract 7.7)

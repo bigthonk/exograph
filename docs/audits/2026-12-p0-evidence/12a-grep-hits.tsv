@@ -1,0 +1,437 @@
+file	line	pattern_or_lint	class	reason	finding_id
+src/access/credential.rs	137	.ok() [narrowed]	not applicable	parse of a stored credential's hash: malformed makes the record unusable (None), so it authenticates nothing; read path, fails closed	
+src/access/credential.rs	145	.ok() [narrowed]	not applicable	parse of a stored credential's chain: malformed makes the record unusable (None); read path, fails closed	
+src/access/credential.rs	181	.ok() [narrowed]	not applicable	decoding of a presented token: malformed is not a good token; fails closed	
+src/access/credential.rs	261	let _ = [narrowed]	internal invariant	lint hit clippy::let_underscore_must_use: credential file write: removal of a stale temp file before create; if it fails, OpenOptions create_new(true) at src/access/credential.rs:263-267 fails with AlreadyExists and the error is returned, so no success after a failed write (test issuing_a_credential_into_a_read_only_directory_fails)	
+src/access/credential.rs	422	.ok() [narrowed]	not applicable	authenticate: an unreadable or malformed credential file is treated as no credential, so the request is refused; read path, fails closed by design (forbidden indistinguishable from unknown)	
+src/access/credential.rs	432	.ok() [narrowed]	not applicable	authenticate (the credential it was exchanged from): same as line 422; fails closed	
+src/error.rs	198	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/git/mirror.rs	265	let _ = [narrowed]	not applicable	lint hit clippy::let_underscore_must_use: git clone: removal of the temporary clone after a failed clone; cleanup after a failure that is itself returned to the caller; the call fails either way (the clone error is returned at mirror.rs:266; a left-over directory is removed with its error propagated at mirror.rs:252-255 before the next clone)	
+src/git/mirror.rs	348	.is_ok() [narrowed]	input-reachable defect	git fetch of a tracked ref outside branches/tags: any failure (not only 'remote has no such ref') drops the ref; drop_other_refs then deletes the mirror's copy, the shard drops it, and `exograph sync` answers ok:true, exit 0, with the ref under missing_refs	P0-12a-3
+src/git/mirror.rs	354	if let Ok( [narrowed]	not applicable	git ls-remote for the remote's default branch: a failure leaves the mirror's HEAD as it was (documented at mirror.rs:321-323); nothing is written wrongly and the next fetch asks again	
+src/git/mirror.rs	397	.ok() [narrowed]	not applicable	read of the mirror's HEAD file: unreadable is reported as 'not a branch' (None); read path	
+src/git/mirror.rs	484	.ok() [narrowed]	not applicable	object lookup error in resolve_rev of a full id: reported as not_found 'no commit'; read path (an object-store I/O error reads as not found)	
+src/git/mirror.rs	485	.flatten() [narrowed]	not applicable	Option<Option> flatten of the same lookup as line 484	
+src/git/mirror.rs	487	.ok() [narrowed]	not applicable	peel of an annotated tag to its commit: failure is not_found 'no commit'; read path	
+src/git/mirror.rs	491	.is_err() [narrowed]	not applicable	is_err of resolve_ref for a short hex: decides the message of a not_found; read path	
+src/git/mirror.rs	532	.ok() [narrowed]	not applicable	poisoned process-wide cache mutex: the cache is skipped and the answer computed; no error is lost	
+src/git/mirror.rs	542	if let Ok( [narrowed]	not applicable	poisoned process-wide cache mutex: the answer is not cached; no error is lost	
+src/git/mirror.rs	566	Err(_) => [narrowed]	not applicable	undecodable author/committer signature in git content: indexed with an empty name and time 0; parse of git content, not a write error	
+src/git/mirror.rs	1145	.unwrap_or( [narrowed]	not applicable	u32::try_from saturating to u32::MAX for diff line counts; numeric clamp	
+src/git/mirror.rs	1148	.unwrap_or( [narrowed]	not applicable	u32::try_from saturating to u32::MAX for diff line counts; numeric clamp	
+src/git/mirror.rs	1150	.unwrap_or( [narrowed]	not applicable	u32::try_from saturating to u32::MAX for diff line counts; numeric clamp	
+src/git/mod.rs	100	.unwrap_or( [narrowed]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/git/mod.rs	263	.ok() [narrowed]	not applicable	environment variable EXOGRAPH_GIT_TIMEOUT_SECONDS unset or not Unicode: default limit	
+src/git/mod.rs	264	.ok() [narrowed]	not applicable	EXOGRAPH_GIT_TIMEOUT_SECONDS malformed: silently the default limit (documented 'when that is set to one above zero')	
+src/git/mod.rs	357	let _ = [narrowed]	internal invariant	lint hit clippy::let_underscore_must_use: git output: read of git's stdout/stderr pipe on a drain thread; a read error would truncate output. The pipe is an anonymous pipe made by Stdio::piped() at git/mod.rs:442-443; read_to_end retries EINTR and the other read errors (EBADF, EFAULT) cannot be produced by this code. Not shown reachable	
+src/git/mod.rs	359	let _ = [narrowed]	not applicable	lint hit clippy::let_underscore_must_use: channel send of drained bytes; fails only when the receiver is gone because run_git_input already returned (error or timeout); nothing to report	
+src/git/mod.rs	446	unwrap_or_default() [narrowed]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path (the first argument, for messages)	
+src/git/mod.rs	455	let _ = [narrowed]	internal invariant	lint hit clippy::let_underscore_must_use: git stdin: write of `update-ref --stdin` commands (only caller mirror.rs:384); a write error means git closed its stdin early, and git's exit status is checked at git/mod.rs:497, so the failure reaches the caller. update-ref --stdin applies its transaction only at end of input	
+src/git/mod.rs	468	let _ = [narrowed]	not applicable	lint hit clippy::let_underscore_must_use: kill of git after try_wait failed; cleanup after a failure that is itself returned to the caller; the call fails either way	
+src/git/mod.rs	469	let _ = [narrowed]	not applicable	lint hit clippy::let_underscore_must_use: reap of git after try_wait failed; cleanup after a failure that is itself returned to the caller; the call fails either way	
+src/git/mod.rs	477	let _ = [narrowed]	not applicable	lint hit clippy::let_underscore_must_use: kill of git on timeout or shutdown; cleanup after a failure that is itself returned to the caller; the call fails either way (git/mod.rs:479-487)	
+src/git/mod.rs	478	let _ = [narrowed]	not applicable	lint hit clippy::let_underscore_must_use: reap of git on timeout or shutdown; cleanup after a failure that is itself returned to the caller; the call fails either way	
+src/git/mod.rs	494	unwrap_or_default() [narrowed]	internal invariant	git stdout not received within 30 s after git exited 0 becomes empty output. Not shown reachable: it needs a process that inherits git's stdout and outlives git by 30 s; hooks and fsmonitor are off (commits.rs NO_HOOKS, isolate_git_location). See hypothesis H1	
+src/git/mod.rs	495	unwrap_or_default() [narrowed]	not applicable	git stderr not received in time: only used for the message of a failure (git/mod.rs:497-502)	
+src/history/diff.rs	355	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/history/diff.rs	525	if let Ok( [narrowed]	not applicable	poisoned blame cache mutex: cache skipped, answer computed	
+src/history/diff.rs	531	if let Ok( [narrowed]	not applicable	poisoned blame cache mutex: answer not cached	
+src/history/diff.rs	546	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/history/index.rs	53	.unwrap_or( [narrowed]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path (meta key absent)	
+src/history/index.rs	61	unwrap_or_default() [narrowed]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path (meta key absent)	
+src/history/index.rs	404	.ok() [narrowed]	not applicable	index write: any error resolving refs/notes/ai, not only absence, is taken for 'no notes ref' and the derived note rows are cleared; derived data, rebuilt when the ref resolves again. Not reproduced: hypothesis H2	
+src/history/mailmap.rs	164	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/history/mailmap.rs	257	.ok() [bulk]	not applicable	Result to Option on a read or parse path (number, UTF-8, header, optional lookup): absent and malformed are treated alike; the enclosing function writes nothing and runs no git or SQLite write (12a-narrow.py)	
+src/history/mailmap.rs	265	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/history/mod.rs	109	let _ = [bulk]	not applicable	`let _ = (ref_name, old_head);` silences unused bindings; no Result (clippy did not flag it)	
+src/history/notes.rs	119	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/history/notes.rs	140	.ok() [bulk]	not applicable	Result to Option on a read or parse path (number, UTF-8, header, optional lookup): absent and malformed are treated alike; the enclosing function writes nothing and runs no git or SQLite write (12a-narrow.py)	
+src/history/notes.rs	142	.ok() [bulk]	not applicable	Result to Option on a read or parse path (number, UTF-8, header, optional lookup): absent and malformed are treated alike; the enclosing function writes nothing and runs no git or SQLite write (12a-narrow.py)	
+src/history/notes.rs	175	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/history/notes.rs	253	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/history/query.rs	75	.ok() [bulk]	not applicable	Result to Option on a read or parse path (number, UTF-8, header, optional lookup): absent and malformed are treated alike; the enclosing function writes nothing and runs no git or SQLite write (12a-narrow.py)	
+src/history/query.rs	76	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/history/query.rs	242	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/history/query.rs	424	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/history/query.rs	645	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/history/query.rs	683	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/history/query.rs	735	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/history/query.rs	781	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/history/query.rs	848	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/history/query.rs	871	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/history/query.rs	884	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/history/query.rs	1090	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/history/query.rs	1091	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/history/query.rs	1110	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/history/search.rs	174	.ok() [bulk]	not applicable	history search: a full-text query that cannot be run falls back to a scan of commits; results are the same, slower	
+src/history/trailers.rs	133	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/history/trailers.rs	135	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/history/trailers.rs	148	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/history/trailers.rs	177	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/main.rs	347	.ok() [bulk]	not applicable	false match: SyncReport::ok(), a method named ok; printed as the report's ok field	
+src/main.rs	456	.ok() [narrowed]	not applicable	false match: SyncReport::ok(), a method named ok, not Result::ok; it makes the exit status non-zero on any failure	
+src/mcp/commits.rs	98	.ok() [narrowed]	not applicable	hosted commit marking: vault id parsed from the server's own note_append answer	
+src/mcp/commits.rs	115	.ok() [narrowed]	not applicable	hosted commit message: diff lines that are not JSON (headers) are skipped when collecting write ids; the commit is still made and its failure is logged and retried (commits.rs:186-189)	
+src/mcp/cursor.rs	129	unwrap_or_default() [bulk]	internal invariant	serialising the server's own cursor struct of strings, integers and a JSON value cannot fail (comment cursor.rs:128)	
+src/mcp/cursor.rs	191	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/cursor.rs	192	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/http.rs	161	.ok() [bulk]	not applicable	parse of vault ids from the server's own answer, for hosted commit marking	
+src/mcp/http.rs	376	.ok() [bulk]	not applicable	Authorization header that is not visible ASCII: no token, request refused (fails closed)	
+src/mcp/http.rs	427	.is_err() [bulk]	not applicable	a credential whose chain the config no longer allows is refused (fails closed)	
+src/mcp/http.rs	499	.ok() [bulk]	not applicable	HTTP header value that is not visible ASCII is treated as absent	
+src/mcp/http.rs	514	.ok() [bulk]	not applicable	HTTP header value that is not visible ASCII is treated as absent	
+src/mcp/http.rs	583	Err(_) => [bulk]	not applicable	HTTP body that cannot be read or is too large: answered 400 invalid_argument	
+src/mcp/http.rs	687	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/http.rs	760	let _ = [bulk]	not applicable	lint hit clippy::let_underscore_must_use: response writing: hyper connection error (client gone, header timeout); the tool call's outcome was decided before; a client that disconnected cannot be told anything	
+src/mcp/mod.rs	75	.ok() [bulk]	not applicable	a caller whose chain the config does not reach gets no reach (deny by default); fails closed	
+src/mcp/mod.rs	179	.ok() [bulk]	not applicable	path redaction in error messages: canonicalize falls back to the plain path	
+src/mcp/mod.rs	181	.flatten() [bulk]	not applicable	Option flatten for the same	
+src/mcp/mod.rs	413	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/readset.rs	128	.ok() [bulk]	not applicable	Result to Option on a read or parse path (number, UTF-8, header, optional lookup): absent and malformed are treated alike; the enclosing function writes nothing and runs no git or SQLite write (12a-narrow.py)	
+src/mcp/readset.rs	129	.ok() [bulk]	not applicable	Result to Option on a read or parse path (number, UTF-8, header, optional lookup): absent and malformed are treated alike; the enclosing function writes nothing and runs no git or SQLite write (12a-narrow.py)	
+src/mcp/readset.rs	141	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/rules.rs	39	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/rules.rs	84	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/schema.rs	82	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/schema.rs	84	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/schema.rs	440	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/server.rs	69	let _ = [narrowed]	not applicable	lint hit clippy::let_underscore_must_use: logging: write to standard error; a closed stderr is not worth a panic and has no one to report to	
+src/mcp/server.rs	197	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/server.rs	219	.is_ok() [bulk]	not applicable	nudges the indexer after a successful note_append; not a discard	
+src/mcp/server.rs	381	.flatten() [bulk]	not applicable	vault fingerprint listing: entries that error are skipped; the fingerprint only decides when to re-index	
+src/mcp/server.rs	408	.ok() [bulk]	not applicable	vault fingerprint: modification time unavailable reads as 0	
+src/mcp/server.rs	409	.ok() [bulk]	not applicable	vault fingerprint: a time before 1970 reads as 0	
+src/mcp/server.rs	411	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/server.rs	585	let _ = [bulk]	not applicable	lint hit clippy::let_underscore_must_use: channel send of a retry result; if the receiver is gone, collect_retry treats Disconnected as an error 'the retry ended without a result' (server.rs:610-614)	
+src/mcp/server.rs	635	let _ = [bulk]	not applicable	lint hit clippy::let_underscore_must_use: channel signal that a worker finished; the loop also ends on Disconnected and worker.join() returns the result	
+src/mcp/server.rs	671	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/server.rs	879	let _ = [bulk]	not applicable	lint hit clippy::let_underscore_must_use: shutdown: wait up to SHUTDOWN_GRACE for the indexer; vault writes are synchronous inside tool calls, the index is derived	
+src/mcp/server.rs	905	let _ = [bulk]	not applicable	lint hit clippy::let_underscore_must_use: channel signal that the indexer thread ended; receiver may be gone at shutdown	
+src/mcp/support.rs	81	.ok() [bulk]	not applicable	Result to Option on a read or parse path (number, UTF-8, header, optional lookup): absent and malformed are treated alike; the enclosing function writes nothing and runs no git or SQLite write (12a-narrow.py)	
+src/mcp/support.rs	110	.ok() [bulk]	not applicable	Result to Option on a read or parse path (number, UTF-8, header, optional lookup): absent and malformed are treated alike; the enclosing function writes nothing and runs no git or SQLite write (12a-narrow.py)	
+src/mcp/support.rs	111	.ok() [bulk]	not applicable	Result to Option on a read or parse path (number, UTF-8, header, optional lookup): absent and malformed are treated alike; the enclosing function writes nothing and runs no git or SQLite write (12a-narrow.py)	
+src/mcp/support.rs	506	if let Ok( [bulk]	not applicable	read path: a revision that resolves in the mirror but is not indexed is checked against tracked refs; otherwise the not_indexed error is returned	
+src/mcp/tools/history.rs	183	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/tools/history.rs	311	.flatten() [narrowed]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path (narrowed because its function also writes or reads git/SQLite)	
+src/mcp/tools/history.rs	335	.unwrap_or( [narrowed]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path (narrowed because its function also writes or reads git/SQLite)	
+src/mcp/tools/history.rs	709	.unwrap_or( [narrowed]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path (narrowed because its function also writes or reads git/SQLite)	
+src/mcp/tools/history.rs	747	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/tools/links.rs	236	.flatten() [bulk]	not applicable	flatten of nested Options or of an iterator of Options on a read path; no write	
+src/mcp/tools/links.rs	265	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/tools/links.rs	329	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/tools/links.rs	418	.flatten() [bulk]	not applicable	flatten of nested Options or of an iterator of Options on a read path; no write	
+src/mcp/tools/links.rs	645	.ok() [bulk]	not applicable	Result to Option on a read or parse path (number, UTF-8, header, optional lookup): absent and malformed are treated alike; the enclosing function writes nothing and runs no git or SQLite write (12a-narrow.py)	
+src/mcp/tools/links.rs	736	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/tools/links.rs	838	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/tools/links.rs	900	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/tools/links.rs	995	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/tools/map.rs	103	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/tools/map.rs	120	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/tools/map.rs	247	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/tools/map.rs	326	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/tools/map.rs	372	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/tools/map/node.rs	48	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/tools/map/node.rs	143	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/tools/map/tree.rs	41	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/tools/map/tree.rs	109	.ok() [bulk]	not applicable	Result to Option on a read or parse path (number, UTF-8, header, optional lookup): absent and malformed are treated alike; the enclosing function writes nothing and runs no git or SQLite write (12a-narrow.py)	
+src/mcp/tools/note_append.rs	204	Err(_) => [narrowed]	not applicable	write numbering: a session log that cannot be read makes the number 'not free', so it is skipped (documented note_append.rs:170-172: a skipped number is harmless, a repeated id is not); fails safe	
+src/mcp/tools/read.rs	67	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/tools/read.rs	190	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/tools/read.rs	191	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/tools/read.rs	439	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/tools/read.rs	512	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/tools/read.rs	535	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/tools/read.rs	702	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/tools/search.rs	253	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/tools/search.rs	257	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/tools/search.rs	258	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/tools/search.rs	277	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/tools/search.rs	278	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/tools/search.rs	462	.flatten() [narrowed]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path (narrowed because its function also writes or reads git/SQLite)	
+src/mcp/tools/search.rs	508	.unwrap_or( [narrowed]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path (narrowed because its function also writes or reads git/SQLite)	
+src/mcp/tools/search.rs	592	.flatten() [narrowed]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path (narrowed because its function also writes or reads git/SQLite)	
+src/mcp/tools/search.rs	686	.unwrap_or( [narrowed]	not applicable	usize::try_from of a cursor offset saturating to MAX; numeric clamp	
+src/mcp/tools/status.rs	146	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/tools/status.rs	198	.ok() [bulk]	not applicable	status: a shard that cannot be opened is reported as not indexed yet (documented status.rs:194-195); visible as behind with indexed absent	
+src/mcp/tools/status.rs	201	.ok() [bulk]	not applicable	status: a shard whose heads cannot be read is reported as not indexed yet (same)	
+src/mcp/tools/status.rs	202	unwrap_or_default() [bulk]	not applicable	status: same as line 201	
+src/mcp/tools/status.rs	204	.ok() [bulk]	not applicable	status: detailed counts of a shard that cannot be read are left out	
+src/mcp/tools/status.rs	216	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/tools/status.rs	291	unwrap_or_default() [bulk]	input-reachable defect	status: ref states from the catalog, unwrap_or_default: a catalog that cannot be read gives no states	P0-12a-2
+src/mcp/tools/status.rs	295	unwrap_or_default() [bulk]	input-reachable defect	status: sync errors from the catalog, unwrap_or_default: an unreadable catalog hides failing repositories	P0-12a-2
+src/mcp/tools/status.rs	322	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/tools/status.rs	332	unwrap_or_default() [bulk]	input-reachable defect	status: vault counts from the catalog, unwrap_or_default: an unreadable or damaged catalog is reported as a vault of 0 notes and 0 lines, no error	P0-12a-2
+src/mcp/tools/symbol.rs	167	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/tools/symbol.rs	179	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/tools/symbol.rs	182	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/tools/symbol.rs	460	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/tools/symbol.rs	529	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/tools/symbol.rs	691	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/tools/symbol.rs	729	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/mcp/views.rs	45	.ok() [bulk]	not applicable	cache stamp: a file whose metadata cannot be read has no stamp, so the cached view is not reused	
+src/mcp/views.rs	55	.ok() [bulk]	not applicable	cache stamp: modification time unavailable	
+src/store/config.rs	225	.ok() [bulk]	not applicable	config error message: whether the file declares another schema; the parse error is still returned	
+src/store/config.rs	283	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/store/config.rs	342	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/store/config.rs	390	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/store/config.rs	396	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/store/config.rs	397	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/store/config.rs	581	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/store/config.rs	584	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/store/config.rs	596	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/store/db.rs	123	unwrap_or_default() [narrowed]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path (meta key absent, then checked by ObjectFormat::parse with an error)	
+src/store/db.rs	255	unwrap_or_default() [narrowed]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path (file name for a message)	
+src/store/db.rs	270	.unwrap_or( [narrowed]	not applicable	is_sound: an index file that cannot be opened or checked is reported unsound, so it is deleted and rebuilt. Reached only after SQLite reported the file damaged (callers db.rs:294,300, indexer.rs:646,827,878); derived files only	
+src/store/db.rs	370	.ok() [narrowed]	not applicable	strip_prefix of a listed index path (Result used as Option for path containment)	
+src/store/db.rs	386	let _ = [narrowed]	not applicable	lint hit clippy::let_underscore_must_use: index cleanup: remove_dir of an index subdirectory; failure on a non-empty directory is the documented check (db.rs:383-384); derived files only	
+src/store/db.rs	422	.ok() [narrowed]	not applicable	parse of a count the server itself stored in meta; malformed reads as 0	
+src/store/db.rs	423	.unwrap_or( [narrowed]	not applicable	default 0 for a missing or malformed meta count	
+src/store/db.rs	469	.ok() [narrowed]	not applicable	parse of the first-seen time the server stored with a sync error; malformed reads as now	
+src/store/db.rs	470	.unwrap_or( [narrowed]	not applicable	default now for the same	
+src/store/db.rs	471	unwrap_or_default() [narrowed]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/store/db.rs	499	.unwrap_or( [narrowed]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/store/db.rs	502	.unwrap_or( [narrowed]	not applicable	parse of the stored first-seen time; malformed reads as 0	
+src/store/db.rs	536	unwrap_or_default() [narrowed]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path (meta key absent)	
+src/store/db.rs	542	.unwrap_or( [narrowed]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path (ordering of heads)	
+src/store/indexer.rs	281	.is_err() [narrowed]	not applicable	false match for a discard: the error is kept, cleanup runs, and `outcome?` returns it at indexer.rs:283	
+src/store/indexer.rs	296	let _ = [narrowed]	not applicable	lint hit clippy::let_underscore_must_use: index write: WAL truncate after a failed shard transaction; cleanup after a failure that is itself returned to the caller; the call fails either way (indexer.rs:283 returns the transaction error)	
+src/store/indexer.rs	302	let _ = [narrowed]	not applicable	lint hit clippy::let_underscore_must_use: index write: deletion of an empty shard after a failed first index; cleanup after a failure that is itself returned to the caller; the call fails either way (indexer.rs:283)	
+src/store/indexer.rs	487	.ok() [narrowed]	not applicable	index write (sweep): a blob that cannot be read only loses its skip reason in the counts; the row is deleted regardless	
+src/store/indexer.rs	761	.flatten() [narrowed]	not applicable	Option<Option> flatten of rusqlite optional(); not an error	
+src/store/indexer.rs	930	Err(_) => [narrowed]	not applicable	poll: a tracked ref the mirror cannot resolve is asked for by its config name; poll only, a sync follows	
+src/store/mod.rs	97	.ok() [narrowed]	not applicable	parse of a vault id text: no such vault (None)	
+src/store/mod.rs	120	.flatten() [narrowed]	not applicable	vaults_on_disk: directory entries that error on read are skipped; readdir entry errors after a successful open do not occur for a local directory in practice	
+src/store/mod.rs	152	.ok() [narrowed]	not applicable	vault_dir_of: the 'spelled otherwise on disk' refusal becomes None for readers (documented); writers call checked_vault_dir with ? first (append.rs:939), so a write is refused with the error	
+src/store/mod.rs	165	.is_err() [narrowed]	not applicable	checked_vault_dir: a path that cannot be looked at is treated as not there yet; a write then fails creating it (fails closed)	
+src/store/mod.rs	168	.ok() [narrowed]	not applicable	checked_vault_dir: a parent that cannot be listed skips the spelling check (fails open). Only the owner's own permissions can cause it: hypothesis H3	
+src/store/mod.rs	171	.flatten() [narrowed]	not applicable	checked_vault_dir: entries that error on read are skipped from the spelling check; see line 168	
+src/store/mod.rs	179	.unwrap_or( [narrowed]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path (message text)	
+src/store/mod.rs	369	.unwrap_or( [narrowed]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/detect.rs	6	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/detect.rs	61	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/detect.rs	63	.ok() [bulk]	not applicable	Result to Option on a read or parse path (number, UTF-8, header, optional lookup): absent and malformed are treated alike; the enclosing function writes nothing and runs no git or SQLite write (12a-narrow.py)	
+src/syntax/fixtures/sample.rs	94	let _ = [bulk]	not applicable	fixture source text indexed by tests, not compiled into the crate; also not a Result discard of this program	
+src/syntax/iface.rs	362	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/iface.rs	432	.ok() [bulk]	not applicable	Result to Option on a read or parse path (number, UTF-8, header, optional lookup): absent and malformed are treated alike; the enclosing function writes nothing and runs no git or SQLite write (12a-narrow.py)	
+src/syntax/iface.rs	458	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/iface.rs	464	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/iface.rs	475	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/iface.rs	536	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/iface.rs	550	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/lang_c.rs	25	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/lang_c.rs	207	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/lang_csharp.rs	22	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/lang_csharp.rs	67	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/lang_csharp.rs	114	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/lang_go.rs	55	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/lang_go.rs	116	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/lang_go.rs	228	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/lang_go.rs	235	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/lang_go.rs	248	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/lang_java.rs	25	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/lang_java.rs	232	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/lang_js.rs	32	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/lang_js.rs	416	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/lang_python.rs	25	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/lang_python.rs	209	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/lang_ruby.rs	25	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/lang_ruby.rs	117	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/lang_rust.rs	26	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/lang_rust.rs	231	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/lang_rust.rs	238	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/lang_rust.rs	272	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/lang_rust.rs	275	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/lang_rust.rs	276	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/lang_rust.rs	309	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/link.rs	227	unwrap_or_default() [narrowed]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path (narrowed because its function also writes or reads git/SQLite)	
+src/syntax/link.rs	339	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/link.rs	493	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/link.rs	656	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/link.rs	857	.flatten() [bulk]	not applicable	flatten of nested Options or of an iterator of Options on a read path; no write	
+src/syntax/link.rs	900	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/link.rs	991	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/link.rs	1089	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/link.rs	1101	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/link.rs	1223	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/link.rs	1300	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/link.rs	1380	.flatten() [bulk]	not applicable	flatten of nested Options or of an iterator of Options on a read path; no write	
+src/syntax/link.rs	1406	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/manifest.rs	86	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/manifest.rs	222	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/manifest.rs	226	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/manifest.rs	252	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/manifest.rs	255	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/manifest.rs	266	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/manifest.rs	315	.flatten() [bulk]	not applicable	flatten of nested Options or of an iterator of Options on a read path; no write	
+src/syntax/manifest.rs	394	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/manifest.rs	538	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/manifest.rs	550	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/manifest.rs	555	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/manifest.rs	576	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/manifest.rs	653	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/manifest.rs	673	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/manifest.rs	685	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/manifest.rs	689	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/manifest.rs	690	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/manifest.rs	697	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/manifest.rs	701	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/manifest.rs	702	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/manifest.rs	708	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/manifest.rs	975	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/query.rs	49	.ok() [bulk]	not applicable	read path: a blob id not in the shard gives no bytes for symbol answers	
+src/syntax/query.rs	50	.ok() [bulk]	not applicable	read path: a blob the mirror cannot read gives no bytes for symbol answers (an object-store error reads as absent)	
+src/syntax/query.rs	145	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/query.rs	305	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/query.rs	422	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/query.rs	425	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/query.rs	506	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/query.rs	539	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/query.rs	635	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/query.rs	697	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/query.rs	867	.is_ok() [bulk]	not applicable	read path: a relative import target that is not an indexed file is not a link	
+src/syntax/walk.rs	144	.ok() [bulk]	not applicable	Result to Option on a read or parse path (number, UTF-8, header, optional lookup): absent and malformed are treated alike; the enclosing function writes nothing and runs no git or SQLite write (12a-narrow.py)	
+src/syntax/walk.rs	280	.ok() [bulk]	not applicable	Result to Option on a read or parse path (number, UTF-8, header, optional lookup): absent and malformed are treated alike; the enclosing function writes nothing and runs no git or SQLite write (12a-narrow.py)	
+src/syntax/walk.rs	281	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/walk.rs	300	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/walk.rs	332	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/walk.rs	421	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/walk.rs	448	.ok() [bulk]	not applicable	Result to Option on a read or parse path (number, UTF-8, header, optional lookup): absent and malformed are treated alike; the enclosing function writes nothing and runs no git or SQLite write (12a-narrow.py)	
+src/syntax/walk.rs	895	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/walk.rs	896	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/syntax/xedge.rs	220	.unwrap_or( [narrowed]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path (narrowed because its function also writes or reads git/SQLite)	
+src/syntax/xedge.rs	259	.unwrap_or( [narrowed]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path (narrowed because its function also writes or reads git/SQLite)	
+src/text/fold.rs	49	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/text/fold.rs	52	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/text/mod.rs	96	.is_err() [bulk]	not applicable	content classification: not UTF-8	
+src/text/mod.rs	142	.is_ok() [bulk]	not applicable	content classification result, not an error	
+src/text/mod.rs	143	.is_ok() [bulk]	not applicable	content classification result, not an error	
+src/text/oracle.rs	54	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/text/plan.rs	149	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/text/plan.rs	201	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/text/rank.rs	80	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/text/rank.rs	230	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/text/rank.rs	333	.ok() [bulk]	not applicable	Result to Option on a read or parse path (number, UTF-8, header, optional lookup): absent and malformed are treated alike; the enclosing function writes nothing and runs no git or SQLite write (12a-narrow.py)	
+src/text/rank.rs	349	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/text/search.rs	124	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/text/search.rs	308	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/text/search.rs	354	.ok() [bulk]	not applicable	Result to Option on a read or parse path (number, UTF-8, header, optional lookup): absent and malformed are treated alike; the enclosing function writes nothing and runs no git or SQLite write (12a-narrow.py)	
+src/text/search.rs	355	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/text/search.rs	367	.is_err() [bulk]	not applicable	false match: binary_search Err is 'not present'	
+src/text/search.rs	433	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/text/search.rs	536	.is_ok() [bulk]	not applicable	false match: binary_search Ok is 'present'	
+src/text/search.rs	560	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/text/search.rs	624	.flatten() [bulk]	not applicable	flatten of nested Options or of an iterator of Options on a read path; no write	
+src/text/search.rs	629	.ok() [bulk]	not applicable	Result to Option on a read or parse path (number, UTF-8, header, optional lookup): absent and malformed are treated alike; the enclosing function writes nothing and runs no git or SQLite write (12a-narrow.py)	
+src/text/trigram.rs	63	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/text/trigram.rs	82	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/text/verify.rs	62	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/text/verify.rs	188	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/util.rs	319	.ok() [bulk]	not applicable	Result to Option on a read or parse path (number, UTF-8, header, optional lookup): absent and malformed are treated alike; the enclosing function writes nothing and runs no git or SQLite write (12a-narrow.py)	
+src/util.rs	352	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/util.rs	353	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/util.rs	502	.ok() [bulk]	not applicable	Result to Option on a read or parse path (number, UTF-8, header, optional lookup): absent and malformed are treated alike; the enclosing function writes nothing and runs no git or SQLite write (12a-narrow.py)	
+src/util.rs	510	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/util.rs	542	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/util.rs	543	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/util.rs	544	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/util.rs	545	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/util.rs	584	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/util.rs	585	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/util.rs	586	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/util.rs	587	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/util.rs	894	if let Ok( [bulk]	not applicable	random seed: the clock before 1970 adds no time bytes; other seed parts remain	
+src/vault/anchor.rs	38	let _ = [bulk]	internal invariant	lint hit clippy::let_underscore_must_use: write! into a String: fmt::Write for String never returns Err (std); `out` is &mut String (anchor.rs:33)	
+src/vault/anchor.rs	65	.ok() [bulk]	not applicable	Result to Option on a read or parse path (number, UTF-8, header, optional lookup): absent and malformed are treated alike; the enclosing function writes nothing and runs no git or SQLite write (12a-narrow.py)	
+src/vault/anchor.rs	72	.ok() [bulk]	not applicable	Result to Option on a read or parse path (number, UTF-8, header, optional lookup): absent and malformed are treated alike; the enclosing function writes nothing and runs no git or SQLite write (12a-narrow.py)	
+src/vault/anchor.rs	73	.flatten() [bulk]	not applicable	flatten of nested Options or of an iterator of Options on a read path; no write	
+src/vault/anchor.rs	98	let _ = [bulk]	internal invariant	lint hit clippy::let_underscore_must_use: write! into a String: fmt::Write for String never returns Err (std); `out` is &mut String (anchor.rs:93)	
+src/vault/anchor.rs	101	let _ = [bulk]	internal invariant	lint hit clippy::let_underscore_must_use: write! into a String: fmt::Write for String never returns Err (std); `out` is &mut String (anchor.rs:93)	
+src/vault/anchor.rs	221	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/vault/append.rs	64	unwrap_or_default() [narrowed]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path (narrowed because its function also writes or reads git/SQLite)	
+src/vault/append.rs	69	if let Ok( [narrowed]	not applicable	vault write: listing for stale temp cleanup; if the directory cannot be listed, cleanup is skipped and the write that follows reports its own error	
+src/vault/append.rs	70	.flatten() [narrowed]	not applicable	vault write: entries that error during the stale temp cleanup listing are skipped; cleanup only	
+src/vault/append.rs	79	let _ = [narrowed]	not applicable	lint hit clippy::let_underscore_must_use: vault write: best-effort removal of stale .tmp files of earlier killed writers; a failure leaves a stale temp file the indexer ignores; the write itself uses a new random O_EXCL temp file (append.rs:84-95) and its errors are returned	
+src/vault/append.rs	111	.is_err() [narrowed]	not applicable	false match for a discard: the error is kept and returned at append.rs:113 after cleanup	
+src/vault/append.rs	112	let _ = [narrowed]	not applicable	lint hit clippy::let_underscore_must_use: vault write: removal of the temp file after a failed write/flush/rename; cleanup after a failure that is itself returned to the caller; the call fails either way (append.rs:113; tests an_append_in_a_read_only_directory_fails_and_changes_nothing)	
+src/vault/append.rs	306	.ok() [narrowed]	not applicable	path containment: a resolved note path outside the vault gives None and the write is refused (append.rs:309)	
+src/vault/append.rs	313	unwrap_or_default() [narrowed]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path (narrowed because its function also writes or reads git/SQLite)	
+src/vault/append.rs	503	.unwrap_or( [narrowed]	not applicable	Option: an observation without a date gets today's; parse errors of the date are returned by the ? before it	
+src/vault/append.rs	743	.unwrap_or( [narrowed]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path (inside insert_block, which builds the new note text in memory)	
+src/vault/append.rs	751	.flatten() [narrowed]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path (inside insert_block, which builds the new note text in memory)	
+src/vault/append.rs	761	.unwrap_or( [narrowed]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path (inside insert_block, which builds the new note text in memory)	
+src/vault/append.rs	765	.unwrap_or( [narrowed]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path (inside insert_block, which builds the new note text in memory)	
+src/vault/append.rs	878	.is_ok() [narrowed]	not applicable	vault creation: a vault path that cannot be looked at is treated as absent; creating it then fails with an error (fails closed)	
+src/vault/append.rs	891	let _ = [narrowed]	not applicable	lint hit clippy::let_underscore_must_use: vault creation: removal of a half-made vault after a failed git init; cleanup after a failure that is itself returned to the caller; the call fails either way (append.rs:892; test creating_a_vault_without_git_fails_and_leaves_no_vault). If the removal also failed, an empty vault without .git would stay (hypothesis H4)	
+src/vault/append.rs	1111	.unwrap_or( [narrowed]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path (narrowed because its function also writes or reads git/SQLite)	
+src/vault/authors.rs	48	.ok() [narrowed]	not applicable	parse of an author record's owners: malformed makes the record invalid (rejected, counted in status)	
+src/vault/authors.rs	51	.ok() [narrowed]	not applicable	same as line 48	
+src/vault/authors.rs	115	.unwrap_or( [narrowed]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path (narrowed because its function also writes or reads git/SQLite)	
+src/vault/authors.rs	164	.unwrap_or( [narrowed]	not applicable	internal_dir: canonicalize of the vault falls back to the configured path; every component below is then checked with errors returned (authors.rs:166-193)	
+src/vault/authors.rs	228	if let Ok( [narrowed]	not applicable	collision list: an agent whose author cannot be computed (an invalid chain in the config) is left out; config-level, not a write error	
+src/vault/authors.rs	339	unwrap_or_default() [narrowed]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path (narrowed because its function also writes or reads git/SQLite)	
+src/vault/authors.rs	456	.unwrap_or( [narrowed]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path (narrowed because its function also writes or reads git/SQLite)	
+src/vault/authors.rs	580	.is_err() [narrowed]	not applicable	author id settling: a record path that cannot be looked at counts as free; ensure_record then fails writing it, with the error (fails closed)	
+src/vault/authors.rs	590	Err(_) => [narrowed]	not applicable	author id settling: a record that cannot be read counts as taken if anything is there, so a salted id is used; ensure_record then reads with errors returned (authors.rs:638-652)	
+src/vault/drift.rs	51	.ok() [bulk]	not applicable	read path: a written commit that does not resolve leaves the drift unresolved (reported as such)	
+src/vault/drift.rs	124	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/vault/drift.rs	138	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/vault/frontmatter.rs	167	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/vault/frontmatter.rs	274	.ok() [bulk]	not applicable	Result to Option on a read or parse path (number, UTF-8, header, optional lookup): absent and malformed are treated alike; the enclosing function writes nothing and runs no git or SQLite write (12a-narrow.py)	
+src/vault/frontmatter.rs	275	.flatten() [bulk]	not applicable	flatten of nested Options or of an iterator of Options on a read path; no write	
+src/vault/frontmatter.rs	321	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/vault/frontmatter.rs	333	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/vault/frontmatter.rs	445	.is_err() [bulk]	not applicable	frontmatter value classification: not a number	
+src/vault/index.rs	88	.flatten() [narrowed]	not applicable	walk_sources: directory entries that error on read are skipped; readdir entry errors after a successful open do not occur for a local directory in practice	
+src/vault/index.rs	213	.unwrap_or( [narrowed]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path (narrowed because its function also writes or reads git/SQLite)	
+src/vault/index.rs	214	.unwrap_or( [narrowed]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path (narrowed because its function also writes or reads git/SQLite)	
+src/vault/index.rs	226	unwrap_or_default() [narrowed]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path (narrowed because its function also writes or reads git/SQLite)	
+src/vault/index.rs	254	.unwrap_or( [narrowed]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path (narrowed because its function also writes or reads git/SQLite)	
+src/vault/index.rs	255	.unwrap_or( [narrowed]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path (narrowed because its function also writes or reads git/SQLite)	
+src/vault/index.rs	267	.flatten() [narrowed]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path (narrowed because its function also writes or reads git/SQLite)	
+src/vault/index.rs	299	.unwrap_or( [narrowed]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path (narrowed because its function also writes or reads git/SQLite)	
+src/vault/index.rs	344	unwrap_or_default() [narrowed]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path (narrowed because its function also writes or reads git/SQLite)	
+src/vault/index.rs	485	.unwrap_or( [narrowed]	not applicable	parse of vault counts the server itself stored in meta; malformed reads as 0	
+src/vault/index.rs	496	.unwrap_or( [narrowed]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path (narrowed because its function also writes or reads git/SQLite)	
+src/vault/index.rs	696	.ok() [narrowed]	not applicable	false match: binary_search returns Result<usize, usize>; Err is 'not present', not an error	
+src/vault/mod.rs	756	let _ = [narrowed]	not applicable	lint hit clippy::let_underscore_must_use: index write after a vault write: the vault pass of append_and_index; its error is discarded by design (doc at vault/mod.rs:740-746, note_append.rs:37-41). The note was written, so success is true for the write; the catalog is stale (status counts), search serves the live text, and a server's indexer retries and logs 'could not index the vault' (tests a_locked_catalog_does_not_lose_the_write_and_the_next_pass_indexes_it, a_stdio_server_logs_the_vault_pass_that_the_write_discarded). Not told to the caller	
+src/vault/parse.rs	88	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/vault/parse.rs	90	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/vault/parse.rs	189	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/vault/parse.rs	190	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/vault/parse.rs	312	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/vault/parse.rs	443	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/vault/query.rs	250	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/vault/query.rs	259	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/vault/query.rs	287	if let Ok( [bulk]	not applicable	read path: an author record that cannot be read or parsed falls back to the line's implicit author; read meaning change, no write	
+src/vault/query.rs	323	.ok() [bulk]	not applicable	read path: note_file, symlink_metadata error on the way is None, so the note reads as not found; same mechanism as P0-12a-1 for a directory, not reproduced separately (hypothesis H5)	
+src/vault/query.rs	340	.ok() [bulk]	input-reachable defect	read path: Env::bytes, std::fs::read(..).ok(): a note that exists but cannot be read is None, so `read` answers not_found 'cannot be read' (contract 3.3: a disk error is internal), while note_append on the same note answers internal. The spec's own example pattern	P0-12a-1
+src/vault/query.rs	553	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/vault/query.rs	581	.ok() [bulk]	not applicable	Result to Option on a read or parse path (number, UTF-8, header, optional lookup): absent and malformed are treated alike; the enclosing function writes nothing and runs no git or SQLite write (12a-narrow.py)	
+src/vault/query.rs	582	.ok() [bulk]	not applicable	Result to Option on a read or parse path (number, UTF-8, header, optional lookup): absent and malformed are treated alike; the enclosing function writes nothing and runs no git or SQLite write (12a-narrow.py)	
+src/vault/query.rs	583	.ok() [bulk]	not applicable	Result to Option on a read or parse path (number, UTF-8, header, optional lookup): absent and malformed are treated alike; the enclosing function writes nothing and runs no git or SQLite write (12a-narrow.py)	
+src/vault/query.rs	586	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/vault/query.rs	645	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/vault/query.rs	1024	.flatten() [bulk]	not applicable	flatten of nested Options or of an iterator of Options on a read path; no write	
+src/vault/query.rs	1139	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/vault/query.rs	1157	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/vault/query.rs	1264	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/vault/query.rs	1265	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/vault/query.rs	1320	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/vault/query.rs	1324	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/vault/query.rs	1563	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/vault/query.rs	1567	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/vault/query.rs	1688	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/vault/query.rs	1721	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/vault/query.rs	1722	.unwrap_or( [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/vault/query.rs	1754	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/vault/query.rs	1953	.flatten() [bulk]	not applicable	flatten of nested Options or of an iterator of Options on a read path; no write	
+src/vault/query.rs	2200	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/vault/query.rs	2205	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/vault/query.rs	2210	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/vault/query.rs	2230	unwrap_or_default() [bulk]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path	
+src/vault/writelog.rs	100	if let Ok( [narrowed]	internal invariant	read-set entry with a vault id that does not parse: the read-set is recorded by the server from its own answers (mcp/readset.rs), whose vault ids come from VaultId	
+src/vault/writelog.rs	265	.ok() [narrowed]	not applicable	parse of a write-log line from a vault file: a line that is not JSON is not an entry (skipped); file content, not a write error	
+src/vault/writelog.rs	276	.ok() [narrowed]	not applicable	parse of a write-log line's number: malformed is not an entry	
+src/vault/writelog.rs	280	.is_err() [narrowed]	not applicable	validation of a read line's vault id: malformed is not an entry	
+src/vault/writelog.rs	314	.ok() [narrowed]	not applicable	parse of a write id's number: malformed is not an entry	
+src/vault/writelog.rs	424	.unwrap_or( [narrowed]	not applicable	Option (or a numeric clamp), not an error: a default for an absent value on a read, parse or formatting path (narrowed because its function also writes or reads git/SQLite)	

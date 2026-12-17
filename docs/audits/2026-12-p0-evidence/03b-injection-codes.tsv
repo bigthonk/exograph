@@ -1,0 +1,1357 @@
+tool	argument	value	code
+history	/ref	"--output=<tmp>/sentinel-output"	not_found
+history	/ref	"-o<tmp>/sentinel-output"	not_found
+history	/ref	"--upload-pack=touch <tmp>/sentinel-command"	not_found
+history	/ref	"--exec=touch <tmp>/sentinel-command"	not_found
+history	/ref	"-c core.sshCommand=touch <tmp>/sentinel-command"	not_found
+history	/ref	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	not_found
+history	/ref	"--git-dir=<tmp>/decoy"	not_found
+history	/ref	"--work-tree=<tmp>/decoy"	not_found
+history	/ref	"-"	not_found
+history	/ref	"--"	not_found
+history	/ref	"--end-of-options"	not_found
+history	/ref	"--all"	not_found
+history	/ref	"-h"	not_found
+history	/ref	"$(touch <tmp>/sentinel-command)"	not_found
+history	/ref	"`touch <tmp>/sentinel-command`"	not_found
+history	/ref	"; touch <tmp>/sentinel-command"	not_found
+history	/ref	"| touch <tmp>/sentinel-command"	not_found
+history	/ref	"HEAD --output=<tmp>/sentinel-output"	not_found
+history	/ref	"HEAD\n--output=<tmp>/sentinel-output"	not_found
+history	/ref	"HEAD\0--output=<tmp>/sentinel-output"	not_found
+history	/ref	"main\t--output=<tmp>/sentinel-output"	not_found
+history	/ref	"refs/heads/main --output=<tmp>/sentinel-output"	not_found
+history	/ref	"@{-1}"	not_found
+history	/ref	"@{1}"	not_found
+history	/ref	"HEAD@{1}"	not_found
+history	/ref	"@{u}"	not_found
+history	/ref	"@{push}"	not_found
+history	/ref	"main@{upstream}"	not_found
+history	/ref	":/first"	not_found
+history	/ref	"HEAD^{/first}"	not_found
+history	/ref	"main..side"	not_found
+history	/ref	"main...side"	not_found
+history	/ref	"^main"	not_found
+history	/ref	"HEAD:src/lib.rs"	not_found
+history	/ref	":0:src/lib.rs"	not_found
+history	/ref	"main^{tree}"	not_found
+history	/ref	"-1"	not_found
+history	/ref	"-n1"	not_found
+history	/ref	"--since=yesterday --output=<tmp>/sentinel-output"	not_found
+history	/ref	"2024-01-01 --output=<tmp>/sentinel-output"	not_found
+history	/since	"--output=<tmp>/sentinel-output"	not_found
+history	/since	"-o<tmp>/sentinel-output"	not_found
+history	/since	"--upload-pack=touch <tmp>/sentinel-command"	not_found
+history	/since	"--exec=touch <tmp>/sentinel-command"	not_found
+history	/since	"-c core.sshCommand=touch <tmp>/sentinel-command"	not_found
+history	/since	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	not_found
+history	/since	"--git-dir=<tmp>/decoy"	not_found
+history	/since	"--work-tree=<tmp>/decoy"	not_found
+history	/since	"-"	not_found
+history	/since	"--"	not_found
+history	/since	"--end-of-options"	not_found
+history	/since	"--all"	not_found
+history	/since	"-h"	not_found
+history	/since	"$(touch <tmp>/sentinel-command)"	not_found
+history	/since	"`touch <tmp>/sentinel-command`"	not_found
+history	/since	"; touch <tmp>/sentinel-command"	not_found
+history	/since	"| touch <tmp>/sentinel-command"	not_found
+history	/since	"HEAD --output=<tmp>/sentinel-output"	not_found
+history	/since	"HEAD\n--output=<tmp>/sentinel-output"	not_found
+history	/since	"HEAD\0--output=<tmp>/sentinel-output"	not_found
+history	/since	"main\t--output=<tmp>/sentinel-output"	not_found
+history	/since	"refs/heads/main --output=<tmp>/sentinel-output"	not_found
+history	/since	"@{-1}"	not_found
+history	/since	"@{1}"	not_found
+history	/since	"HEAD@{1}"	not_found
+history	/since	"@{u}"	not_found
+history	/since	"@{push}"	not_found
+history	/since	"main@{upstream}"	not_found
+history	/since	":/first"	ok
+history	/since	"HEAD^{/first}"	ok
+history	/since	"main..side"	not_found
+history	/since	"main...side"	not_found
+history	/since	"^main"	not_found
+history	/since	"HEAD:src/lib.rs"	not_found
+history	/since	":0:src/lib.rs"	not_found
+history	/since	"main^{tree}"	not_found
+history	/since	"-1"	not_found
+history	/since	"-n1"	not_found
+history	/since	"--since=yesterday --output=<tmp>/sentinel-output"	not_found
+history	/since	"2024-01-01 --output=<tmp>/sentinel-output"	not_found
+history	/until	"--output=<tmp>/sentinel-output"	not_found
+history	/until	"-o<tmp>/sentinel-output"	not_found
+history	/until	"--upload-pack=touch <tmp>/sentinel-command"	not_found
+history	/until	"--exec=touch <tmp>/sentinel-command"	not_found
+history	/until	"-c core.sshCommand=touch <tmp>/sentinel-command"	not_found
+history	/until	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	not_found
+history	/until	"--git-dir=<tmp>/decoy"	not_found
+history	/until	"--work-tree=<tmp>/decoy"	not_found
+history	/until	"-"	not_found
+history	/until	"--"	not_found
+history	/until	"--end-of-options"	not_found
+history	/until	"--all"	not_found
+history	/until	"-h"	not_found
+history	/until	"$(touch <tmp>/sentinel-command)"	not_found
+history	/until	"`touch <tmp>/sentinel-command`"	not_found
+history	/until	"; touch <tmp>/sentinel-command"	not_found
+history	/until	"| touch <tmp>/sentinel-command"	not_found
+history	/until	"HEAD --output=<tmp>/sentinel-output"	not_found
+history	/until	"HEAD\n--output=<tmp>/sentinel-output"	not_found
+history	/until	"HEAD\0--output=<tmp>/sentinel-output"	not_found
+history	/until	"main\t--output=<tmp>/sentinel-output"	not_found
+history	/until	"refs/heads/main --output=<tmp>/sentinel-output"	not_found
+history	/until	"@{-1}"	not_found
+history	/until	"@{1}"	not_found
+history	/until	"HEAD@{1}"	not_found
+history	/until	"@{u}"	not_found
+history	/until	"@{push}"	not_found
+history	/until	"main@{upstream}"	not_found
+history	/until	":/first"	ok
+history	/until	"HEAD^{/first}"	ok
+history	/until	"main..side"	not_found
+history	/until	"main...side"	not_found
+history	/until	"^main"	not_found
+history	/until	"HEAD:src/lib.rs"	not_found
+history	/until	":0:src/lib.rs"	not_found
+history	/until	"main^{tree}"	not_found
+history	/until	"-1"	not_found
+history	/until	"-n1"	not_found
+history	/until	"--since=yesterday --output=<tmp>/sentinel-output"	not_found
+history	/until	"2024-01-01 --output=<tmp>/sentinel-output"	not_found
+history	/path	"--output=<tmp>/sentinel-output"	ok
+history	/path	"-o<tmp>/sentinel-output"	ok
+history	/path	"--upload-pack=touch <tmp>/sentinel-command"	ok
+history	/path	"--exec=touch <tmp>/sentinel-command"	ok
+history	/path	"-c core.sshCommand=touch <tmp>/sentinel-command"	ok
+history	/path	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	ok
+history	/path	"--git-dir=<tmp>/decoy"	ok
+history	/path	"--work-tree=<tmp>/decoy"	ok
+history	/path	"-"	ok
+history	/path	"--"	ok
+history	/path	"--end-of-options"	ok
+history	/path	"--all"	ok
+history	/path	"-h"	ok
+history	/path	"$(touch <tmp>/sentinel-command)"	ok
+history	/path	"`touch <tmp>/sentinel-command`"	ok
+history	/path	"; touch <tmp>/sentinel-command"	ok
+history	/path	"| touch <tmp>/sentinel-command"	ok
+history	/path	"-rf"	ok
+history	/path	":(top)src/lib.rs"	ok
+history	/path	":(glob)**/*.rs"	ok
+history	/path	":(exclude)src"	ok
+history	/path	":(attr:filter=evil)src"	ok
+history	/path	":/"	ok
+history	/path	":!src"	ok
+history	/path	":^src"	ok
+history	/path	"../../../../etc/passwd"	ok
+history	/path	"/etc/passwd"	ok
+history	/path	"src/lib.rs\n--output=<tmp>/sentinel-output"	ok
+history	/path	"src/lib.rs\0--output=<tmp>/sentinel-output"	ok
+history	/symbol	"--output=<tmp>/sentinel-output"	invalid_argument
+history	/symbol	"-o<tmp>/sentinel-output"	invalid_argument
+history	/symbol	"--upload-pack=touch <tmp>/sentinel-command"	invalid_argument
+history	/symbol	"--exec=touch <tmp>/sentinel-command"	invalid_argument
+history	/symbol	"-c core.sshCommand=touch <tmp>/sentinel-command"	invalid_argument
+history	/symbol	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	invalid_argument
+history	/symbol	"--git-dir=<tmp>/decoy"	invalid_argument
+history	/symbol	"--work-tree=<tmp>/decoy"	invalid_argument
+history	/symbol	"-"	invalid_argument
+history	/symbol	"--"	invalid_argument
+history	/symbol	"--end-of-options"	invalid_argument
+history	/symbol	"--all"	invalid_argument
+history	/symbol	"-h"	invalid_argument
+history	/symbol	"$(touch <tmp>/sentinel-command)"	invalid_argument
+history	/symbol	"`touch <tmp>/sentinel-command`"	invalid_argument
+history	/symbol	"; touch <tmp>/sentinel-command"	invalid_argument
+history	/symbol	"| touch <tmp>/sentinel-command"	invalid_argument
+history	/symbol	"-e"	invalid_argument
+history	/symbol	"-Gprice"	invalid_argument
+history	/symbol	"-S"	invalid_argument
+history	/symbol	"--pickaxe-regex"	invalid_argument
+history	/symbol	"--author=x"	invalid_argument
+history	/repo	"--output=<tmp>/sentinel-output"	not_found
+history	/repo	"-o<tmp>/sentinel-output"	not_found
+history	/repo	"--upload-pack=touch <tmp>/sentinel-command"	not_found
+history	/repo	"--exec=touch <tmp>/sentinel-command"	not_found
+history	/repo	"-c core.sshCommand=touch <tmp>/sentinel-command"	not_found
+history	/repo	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	not_found
+history	/repo	"--git-dir=<tmp>/decoy"	not_found
+history	/repo	"--work-tree=<tmp>/decoy"	not_found
+history	/repo	"-"	not_found
+history	/repo	"--"	not_found
+history	/repo	"--end-of-options"	not_found
+history	/repo	"--all"	not_found
+history	/repo	"-h"	not_found
+history	/repo	"$(touch <tmp>/sentinel-command)"	not_found
+history	/repo	"`touch <tmp>/sentinel-command`"	not_found
+history	/repo	"; touch <tmp>/sentinel-command"	not_found
+history	/repo	"| touch <tmp>/sentinel-command"	not_found
+history	/repo	"../.."	not_found
+history	/repo	"-x"	not_found
+history	/repo	"ext::sh -c touch% <tmp>/sentinel-command"	not_found
+history	/repo	"<tmp>/upstream"	not_found
+history	/repo	"file://<tmp>/upstream"	not_found
+history	/repo	"example.test/acme/payments\n--output=<tmp>/sentinel-output"	not_found
+history	/repo	"example.test/acme/payments --output=<tmp>/sentinel-output"	not_found
+history	/author/person	"--output=<tmp>/sentinel-output"	ok
+history	/author/person	"-o<tmp>/sentinel-output"	ok
+history	/author/person	"--upload-pack=touch <tmp>/sentinel-command"	ok
+history	/author/person	"--exec=touch <tmp>/sentinel-command"	ok
+history	/author/person	"-c core.sshCommand=touch <tmp>/sentinel-command"	ok
+history	/author/person	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	ok
+history	/author/person	"--git-dir=<tmp>/decoy"	ok
+history	/author/person	"--work-tree=<tmp>/decoy"	ok
+history	/author/person	"-"	ok
+history	/author/person	"--"	ok
+history	/author/person	"--end-of-options"	ok
+history	/author/person	"--all"	ok
+history	/author/person	"-h"	ok
+history	/author/person	"$(touch <tmp>/sentinel-command)"	ok
+history	/author/person	"`touch <tmp>/sentinel-command`"	ok
+history	/author/person	"; touch <tmp>/sentinel-command"	ok
+history	/author/person	"| touch <tmp>/sentinel-command"	ok
+history	/author/person	"-e"	ok
+history	/author/person	"-Gprice"	ok
+history	/author/person	"-S"	ok
+history	/author/person	"--pickaxe-regex"	ok
+history	/author/person	"--author=x"	ok
+history	/author/agent	"--output=<tmp>/sentinel-output"	ok
+history	/author/agent	"-o<tmp>/sentinel-output"	ok
+history	/author/agent	"--upload-pack=touch <tmp>/sentinel-command"	ok
+history	/author/agent	"--exec=touch <tmp>/sentinel-command"	ok
+history	/author/agent	"-c core.sshCommand=touch <tmp>/sentinel-command"	ok
+history	/author/agent	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	ok
+history	/author/agent	"--git-dir=<tmp>/decoy"	ok
+history	/author/agent	"--work-tree=<tmp>/decoy"	ok
+history	/author/agent	"-"	ok
+history	/author/agent	"--"	ok
+history	/author/agent	"--end-of-options"	ok
+history	/author/agent	"--all"	ok
+history	/author/agent	"-h"	ok
+history	/author/agent	"$(touch <tmp>/sentinel-command)"	ok
+history	/author/agent	"`touch <tmp>/sentinel-command`"	ok
+history	/author/agent	"; touch <tmp>/sentinel-command"	ok
+history	/author/agent	"| touch <tmp>/sentinel-command"	ok
+history	/author/agent	"-e"	ok
+history	/author/agent	"-Gprice"	ok
+history	/author/agent	"-S"	ok
+history	/author/agent	"--pickaxe-regex"	ok
+history	/author/agent	"--author=x"	ok
+history	/author/model	"--output=<tmp>/sentinel-output"	ok
+history	/author/model	"-o<tmp>/sentinel-output"	ok
+history	/author/model	"--upload-pack=touch <tmp>/sentinel-command"	ok
+history	/author/model	"--exec=touch <tmp>/sentinel-command"	ok
+history	/author/model	"-c core.sshCommand=touch <tmp>/sentinel-command"	ok
+history	/author/model	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	ok
+history	/author/model	"--git-dir=<tmp>/decoy"	ok
+history	/author/model	"--work-tree=<tmp>/decoy"	ok
+history	/author/model	"-"	ok
+history	/author/model	"--"	ok
+history	/author/model	"--end-of-options"	ok
+history	/author/model	"--all"	ok
+history	/author/model	"-h"	ok
+history	/author/model	"$(touch <tmp>/sentinel-command)"	ok
+history	/author/model	"`touch <tmp>/sentinel-command`"	ok
+history	/author/model	"; touch <tmp>/sentinel-command"	ok
+history	/author/model	"| touch <tmp>/sentinel-command"	ok
+history	/author/model	"-e"	ok
+history	/author/model	"-Gprice"	ok
+history	/author/model	"-S"	ok
+history	/author/model	"--pickaxe-regex"	ok
+history	/author/model	"--author=x"	ok
+history	/author/principal	"--output=<tmp>/sentinel-output"	invalid_argument
+history	/author/principal	"-o<tmp>/sentinel-output"	invalid_argument
+history	/author/principal	"--upload-pack=touch <tmp>/sentinel-command"	invalid_argument
+history	/author/principal	"--exec=touch <tmp>/sentinel-command"	invalid_argument
+history	/author/principal	"-c core.sshCommand=touch <tmp>/sentinel-command"	invalid_argument
+history	/author/principal	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	invalid_argument
+history	/author/principal	"--git-dir=<tmp>/decoy"	invalid_argument
+history	/author/principal	"--work-tree=<tmp>/decoy"	invalid_argument
+history	/author/principal	"-"	invalid_argument
+history	/author/principal	"--"	invalid_argument
+history	/author/principal	"--end-of-options"	invalid_argument
+history	/author/principal	"--all"	invalid_argument
+history	/author/principal	"-h"	invalid_argument
+history	/author/principal	"$(touch <tmp>/sentinel-command)"	invalid_argument
+history	/author/principal	"`touch <tmp>/sentinel-command`"	invalid_argument
+history	/author/principal	"; touch <tmp>/sentinel-command"	invalid_argument
+history	/author/principal	"| touch <tmp>/sentinel-command"	invalid_argument
+history	/author/principal	"-e"	invalid_argument
+history	/author/principal	"-Gprice"	invalid_argument
+history	/author/principal	"-S"	invalid_argument
+history	/author/principal	"--pickaxe-regex"	invalid_argument
+history	/author/principal	"--author=x"	invalid_argument
+history	/until	"--output=<tmp>/sentinel-output"	not_found
+history	/until	"-o<tmp>/sentinel-output"	not_found
+history	/until	"--upload-pack=touch <tmp>/sentinel-command"	not_found
+history	/until	"--exec=touch <tmp>/sentinel-command"	not_found
+history	/until	"-c core.sshCommand=touch <tmp>/sentinel-command"	not_found
+history	/until	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	not_found
+history	/until	"--git-dir=<tmp>/decoy"	not_found
+history	/until	"--work-tree=<tmp>/decoy"	not_found
+history	/until	"-"	not_found
+history	/until	"--"	not_found
+history	/until	"--end-of-options"	not_found
+history	/until	"--all"	not_found
+history	/until	"-h"	not_found
+history	/until	"$(touch <tmp>/sentinel-command)"	not_found
+history	/until	"`touch <tmp>/sentinel-command`"	not_found
+history	/until	"; touch <tmp>/sentinel-command"	not_found
+history	/until	"| touch <tmp>/sentinel-command"	not_found
+history	/until	"HEAD --output=<tmp>/sentinel-output"	not_found
+history	/until	"HEAD\n--output=<tmp>/sentinel-output"	not_found
+history	/until	"HEAD\0--output=<tmp>/sentinel-output"	not_found
+history	/until	"main\t--output=<tmp>/sentinel-output"	not_found
+history	/until	"refs/heads/main --output=<tmp>/sentinel-output"	not_found
+history	/until	"@{-1}"	not_found
+history	/until	"@{1}"	not_found
+history	/until	"HEAD@{1}"	not_found
+history	/until	"@{u}"	not_found
+history	/until	"@{push}"	not_found
+history	/until	"main@{upstream}"	not_found
+history	/until	":/first"	ok
+history	/until	"HEAD^{/first}"	ok
+history	/until	"main..side"	not_found
+history	/until	"main...side"	not_found
+history	/until	"^main"	not_found
+history	/until	"HEAD:src/lib.rs"	not_found
+history	/until	":0:src/lib.rs"	not_found
+history	/until	"main^{tree}"	not_found
+history	/until	"-1"	not_found
+history	/until	"-n1"	not_found
+history	/until	"--since=yesterday --output=<tmp>/sentinel-output"	not_found
+history	/until	"2024-01-01 --output=<tmp>/sentinel-output"	not_found
+history	/ref	"--output=<tmp>/sentinel-output"	not_found
+history	/ref	"-o<tmp>/sentinel-output"	not_found
+history	/ref	"--upload-pack=touch <tmp>/sentinel-command"	not_found
+history	/ref	"--exec=touch <tmp>/sentinel-command"	not_found
+history	/ref	"-c core.sshCommand=touch <tmp>/sentinel-command"	not_found
+history	/ref	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	not_found
+history	/ref	"--git-dir=<tmp>/decoy"	not_found
+history	/ref	"--work-tree=<tmp>/decoy"	not_found
+history	/ref	"-"	not_found
+history	/ref	"--"	not_found
+history	/ref	"--end-of-options"	not_found
+history	/ref	"--all"	not_found
+history	/ref	"-h"	not_found
+history	/ref	"$(touch <tmp>/sentinel-command)"	not_found
+history	/ref	"`touch <tmp>/sentinel-command`"	not_found
+history	/ref	"; touch <tmp>/sentinel-command"	not_found
+history	/ref	"| touch <tmp>/sentinel-command"	not_found
+history	/ref	"HEAD --output=<tmp>/sentinel-output"	not_found
+history	/ref	"HEAD\n--output=<tmp>/sentinel-output"	not_found
+history	/ref	"HEAD\0--output=<tmp>/sentinel-output"	not_found
+history	/ref	"main\t--output=<tmp>/sentinel-output"	not_found
+history	/ref	"refs/heads/main --output=<tmp>/sentinel-output"	not_found
+history	/ref	"@{-1}"	not_found
+history	/ref	"@{1}"	not_found
+history	/ref	"HEAD@{1}"	not_found
+history	/ref	"@{u}"	not_found
+history	/ref	"@{push}"	not_found
+history	/ref	"main@{upstream}"	not_found
+history	/ref	":/first"	not_found
+history	/ref	"HEAD^{/first}"	not_found
+history	/ref	"main..side"	not_found
+history	/ref	"main...side"	not_found
+history	/ref	"^main"	not_found
+history	/ref	"HEAD:src/lib.rs"	not_found
+history	/ref	":0:src/lib.rs"	not_found
+history	/ref	"main^{tree}"	not_found
+history	/ref	"-1"	not_found
+history	/ref	"-n1"	not_found
+history	/ref	"--since=yesterday --output=<tmp>/sentinel-output"	not_found
+history	/ref	"2024-01-01 --output=<tmp>/sentinel-output"	not_found
+history	/path	"--output=<tmp>/sentinel-output"	not_found
+history	/path	"-o<tmp>/sentinel-output"	not_found
+history	/path	"--upload-pack=touch <tmp>/sentinel-command"	not_found
+history	/path	"--exec=touch <tmp>/sentinel-command"	not_found
+history	/path	"-c core.sshCommand=touch <tmp>/sentinel-command"	not_found
+history	/path	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	not_found
+history	/path	"--git-dir=<tmp>/decoy"	not_found
+history	/path	"--work-tree=<tmp>/decoy"	not_found
+history	/path	"-"	not_found
+history	/path	"--"	not_found
+history	/path	"--end-of-options"	not_found
+history	/path	"--all"	not_found
+history	/path	"-h"	not_found
+history	/path	"$(touch <tmp>/sentinel-command)"	not_found
+history	/path	"`touch <tmp>/sentinel-command`"	not_found
+history	/path	"; touch <tmp>/sentinel-command"	not_found
+history	/path	"| touch <tmp>/sentinel-command"	not_found
+history	/path	"-rf"	not_found
+history	/path	":(top)src/lib.rs"	not_found
+history	/path	":(glob)**/*.rs"	invalid_argument
+history	/path	":(exclude)src"	not_found
+history	/path	":(attr:filter=evil)src"	not_found
+history	/path	":/"	not_found
+history	/path	":!src"	not_found
+history	/path	":^src"	not_found
+history	/path	"../../../../etc/passwd"	not_found
+history	/path	"/etc/passwd"	not_found
+history	/path	"src/lib.rs\n--output=<tmp>/sentinel-output"	not_found
+history	/path	"src/lib.rs\0--output=<tmp>/sentinel-output"	not_found
+history	/query	"--output=<tmp>/sentinel-output"	ok
+history	/query	"-o<tmp>/sentinel-output"	ok
+history	/query	"--upload-pack=touch <tmp>/sentinel-command"	ok
+history	/query	"--exec=touch <tmp>/sentinel-command"	ok
+history	/query	"-c core.sshCommand=touch <tmp>/sentinel-command"	ok
+history	/query	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	ok
+history	/query	"--git-dir=<tmp>/decoy"	ok
+history	/query	"--work-tree=<tmp>/decoy"	ok
+history	/query	"-"	ok
+history	/query	"--"	ok
+history	/query	"--end-of-options"	ok
+history	/query	"--all"	ok
+history	/query	"-h"	ok
+history	/query	"$(touch <tmp>/sentinel-command)"	ok
+history	/query	"`touch <tmp>/sentinel-command`"	ok
+history	/query	"; touch <tmp>/sentinel-command"	ok
+history	/query	"| touch <tmp>/sentinel-command"	ok
+history	/query	"-e"	ok
+history	/query	"-Gprice"	ok
+history	/query	"-S"	ok
+history	/query	"--pickaxe-regex"	ok
+history	/query	"--author=x"	ok
+history	/path	"--output=<tmp>/sentinel-output"	ok
+history	/path	"-o<tmp>/sentinel-output"	ok
+history	/path	"--upload-pack=touch <tmp>/sentinel-command"	ok
+history	/path	"--exec=touch <tmp>/sentinel-command"	ok
+history	/path	"-c core.sshCommand=touch <tmp>/sentinel-command"	ok
+history	/path	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	ok
+history	/path	"--git-dir=<tmp>/decoy"	ok
+history	/path	"--work-tree=<tmp>/decoy"	ok
+history	/path	"-"	ok
+history	/path	"--"	ok
+history	/path	"--end-of-options"	ok
+history	/path	"--all"	ok
+history	/path	"-h"	ok
+history	/path	"$(touch <tmp>/sentinel-command)"	ok
+history	/path	"`touch <tmp>/sentinel-command`"	ok
+history	/path	"; touch <tmp>/sentinel-command"	ok
+history	/path	"| touch <tmp>/sentinel-command"	ok
+history	/path	"-rf"	ok
+history	/path	":(top)src/lib.rs"	ok
+history	/path	":(glob)**/*.rs"	ok
+history	/path	":(exclude)src"	ok
+history	/path	":(attr:filter=evil)src"	ok
+history	/path	":/"	ok
+history	/path	":!src"	ok
+history	/path	":^src"	ok
+history	/path	"../../../../etc/passwd"	ok
+history	/path	"/etc/passwd"	ok
+history	/path	"src/lib.rs\n--output=<tmp>/sentinel-output"	ok
+history	/path	"src/lib.rs\0--output=<tmp>/sentinel-output"	ok
+history	/since	"--output=<tmp>/sentinel-output"	not_found
+history	/since	"-o<tmp>/sentinel-output"	not_found
+history	/since	"--upload-pack=touch <tmp>/sentinel-command"	not_found
+history	/since	"--exec=touch <tmp>/sentinel-command"	not_found
+history	/since	"-c core.sshCommand=touch <tmp>/sentinel-command"	not_found
+history	/since	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	not_found
+history	/since	"--git-dir=<tmp>/decoy"	not_found
+history	/since	"--work-tree=<tmp>/decoy"	not_found
+history	/since	"-"	not_found
+history	/since	"--"	not_found
+history	/since	"--end-of-options"	not_found
+history	/since	"--all"	not_found
+history	/since	"-h"	not_found
+history	/since	"$(touch <tmp>/sentinel-command)"	not_found
+history	/since	"`touch <tmp>/sentinel-command`"	not_found
+history	/since	"; touch <tmp>/sentinel-command"	not_found
+history	/since	"| touch <tmp>/sentinel-command"	not_found
+history	/since	"HEAD --output=<tmp>/sentinel-output"	not_found
+history	/since	"HEAD\n--output=<tmp>/sentinel-output"	not_found
+history	/since	"HEAD\0--output=<tmp>/sentinel-output"	not_found
+history	/since	"main\t--output=<tmp>/sentinel-output"	not_found
+history	/since	"refs/heads/main --output=<tmp>/sentinel-output"	not_found
+history	/since	"@{-1}"	not_found
+history	/since	"@{1}"	not_found
+history	/since	"HEAD@{1}"	not_found
+history	/since	"@{u}"	not_found
+history	/since	"@{push}"	not_found
+history	/since	"main@{upstream}"	not_found
+history	/since	":/first"	ok
+history	/since	"HEAD^{/first}"	ok
+history	/since	"main..side"	not_found
+history	/since	"main...side"	not_found
+history	/since	"^main"	not_found
+history	/since	"HEAD:src/lib.rs"	not_found
+history	/since	":0:src/lib.rs"	not_found
+history	/since	"main^{tree}"	not_found
+history	/since	"-1"	not_found
+history	/since	"-n1"	not_found
+history	/since	"--since=yesterday --output=<tmp>/sentinel-output"	not_found
+history	/since	"2024-01-01 --output=<tmp>/sentinel-output"	not_found
+history	/until	"--output=<tmp>/sentinel-output"	not_found
+history	/until	"-o<tmp>/sentinel-output"	not_found
+history	/until	"--upload-pack=touch <tmp>/sentinel-command"	not_found
+history	/until	"--exec=touch <tmp>/sentinel-command"	not_found
+history	/until	"-c core.sshCommand=touch <tmp>/sentinel-command"	not_found
+history	/until	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	not_found
+history	/until	"--git-dir=<tmp>/decoy"	not_found
+history	/until	"--work-tree=<tmp>/decoy"	not_found
+history	/until	"-"	not_found
+history	/until	"--"	not_found
+history	/until	"--end-of-options"	not_found
+history	/until	"--all"	not_found
+history	/until	"-h"	not_found
+history	/until	"$(touch <tmp>/sentinel-command)"	not_found
+history	/until	"`touch <tmp>/sentinel-command`"	not_found
+history	/until	"; touch <tmp>/sentinel-command"	not_found
+history	/until	"| touch <tmp>/sentinel-command"	not_found
+history	/until	"HEAD --output=<tmp>/sentinel-output"	not_found
+history	/until	"HEAD\n--output=<tmp>/sentinel-output"	not_found
+history	/until	"HEAD\0--output=<tmp>/sentinel-output"	not_found
+history	/until	"main\t--output=<tmp>/sentinel-output"	not_found
+history	/until	"refs/heads/main --output=<tmp>/sentinel-output"	not_found
+history	/until	"@{-1}"	not_found
+history	/until	"@{1}"	not_found
+history	/until	"HEAD@{1}"	not_found
+history	/until	"@{u}"	not_found
+history	/until	"@{push}"	not_found
+history	/until	"main@{upstream}"	not_found
+history	/until	":/first"	ok
+history	/until	"HEAD^{/first}"	ok
+history	/until	"main..side"	not_found
+history	/until	"main...side"	not_found
+history	/until	"^main"	not_found
+history	/until	"HEAD:src/lib.rs"	not_found
+history	/until	":0:src/lib.rs"	not_found
+history	/until	"main^{tree}"	not_found
+history	/until	"-1"	not_found
+history	/until	"-n1"	not_found
+history	/until	"--since=yesterday --output=<tmp>/sentinel-output"	not_found
+history	/until	"2024-01-01 --output=<tmp>/sentinel-output"	not_found
+read	/ref	"--output=<tmp>/sentinel-output"	not_found
+read	/ref	"-o<tmp>/sentinel-output"	not_found
+read	/ref	"--upload-pack=touch <tmp>/sentinel-command"	not_found
+read	/ref	"--exec=touch <tmp>/sentinel-command"	not_found
+read	/ref	"-c core.sshCommand=touch <tmp>/sentinel-command"	not_found
+read	/ref	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	not_found
+read	/ref	"--git-dir=<tmp>/decoy"	not_found
+read	/ref	"--work-tree=<tmp>/decoy"	not_found
+read	/ref	"-"	not_found
+read	/ref	"--"	not_found
+read	/ref	"--end-of-options"	not_found
+read	/ref	"--all"	not_found
+read	/ref	"-h"	not_found
+read	/ref	"$(touch <tmp>/sentinel-command)"	not_found
+read	/ref	"`touch <tmp>/sentinel-command`"	not_found
+read	/ref	"; touch <tmp>/sentinel-command"	not_found
+read	/ref	"| touch <tmp>/sentinel-command"	not_found
+read	/ref	"HEAD --output=<tmp>/sentinel-output"	not_found
+read	/ref	"HEAD\n--output=<tmp>/sentinel-output"	not_found
+read	/ref	"HEAD\0--output=<tmp>/sentinel-output"	not_found
+read	/ref	"main\t--output=<tmp>/sentinel-output"	not_found
+read	/ref	"refs/heads/main --output=<tmp>/sentinel-output"	not_found
+read	/ref	"@{-1}"	not_found
+read	/ref	"@{1}"	not_found
+read	/ref	"HEAD@{1}"	not_found
+read	/ref	"@{u}"	not_found
+read	/ref	"@{push}"	not_found
+read	/ref	"main@{upstream}"	not_found
+read	/ref	":/first"	not_found
+read	/ref	"HEAD^{/first}"	not_found
+read	/ref	"main..side"	not_found
+read	/ref	"main...side"	not_found
+read	/ref	"^main"	not_found
+read	/ref	"HEAD:src/lib.rs"	not_found
+read	/ref	":0:src/lib.rs"	not_found
+read	/ref	"main^{tree}"	not_found
+read	/ref	"-1"	not_found
+read	/ref	"-n1"	not_found
+read	/ref	"--since=yesterday --output=<tmp>/sentinel-output"	not_found
+read	/ref	"2024-01-01 --output=<tmp>/sentinel-output"	not_found
+read	/as_of	"--output=<tmp>/sentinel-output"	not_found
+read	/as_of	"-o<tmp>/sentinel-output"	not_found
+read	/as_of	"--upload-pack=touch <tmp>/sentinel-command"	not_found
+read	/as_of	"--exec=touch <tmp>/sentinel-command"	not_found
+read	/as_of	"-c core.sshCommand=touch <tmp>/sentinel-command"	not_found
+read	/as_of	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	not_found
+read	/as_of	"--git-dir=<tmp>/decoy"	not_found
+read	/as_of	"--work-tree=<tmp>/decoy"	not_found
+read	/as_of	"-"	not_found
+read	/as_of	"--"	not_found
+read	/as_of	"--end-of-options"	not_found
+read	/as_of	"--all"	not_found
+read	/as_of	"-h"	not_found
+read	/as_of	"$(touch <tmp>/sentinel-command)"	not_found
+read	/as_of	"`touch <tmp>/sentinel-command`"	not_found
+read	/as_of	"; touch <tmp>/sentinel-command"	not_found
+read	/as_of	"| touch <tmp>/sentinel-command"	not_found
+read	/as_of	"HEAD --output=<tmp>/sentinel-output"	not_found
+read	/as_of	"HEAD\n--output=<tmp>/sentinel-output"	not_found
+read	/as_of	"HEAD\0--output=<tmp>/sentinel-output"	not_found
+read	/as_of	"main\t--output=<tmp>/sentinel-output"	not_found
+read	/as_of	"refs/heads/main --output=<tmp>/sentinel-output"	not_found
+read	/as_of	"@{-1}"	not_found
+read	/as_of	"@{1}"	not_found
+read	/as_of	"HEAD@{1}"	not_found
+read	/as_of	"@{u}"	not_found
+read	/as_of	"@{push}"	not_found
+read	/as_of	"main@{upstream}"	not_found
+read	/as_of	":/first"	ok
+read	/as_of	"HEAD^{/first}"	ok
+read	/as_of	"main..side"	not_found
+read	/as_of	"main...side"	not_found
+read	/as_of	"^main"	not_found
+read	/as_of	"HEAD:src/lib.rs"	not_found
+read	/as_of	":0:src/lib.rs"	not_found
+read	/as_of	"main^{tree}"	not_found
+read	/as_of	"-1"	not_found
+read	/as_of	"-n1"	not_found
+read	/as_of	"--since=yesterday --output=<tmp>/sentinel-output"	not_found
+read	/as_of	"2024-01-01 --output=<tmp>/sentinel-output"	not_found
+read	/path	"--output=<tmp>/sentinel-output"	not_found
+read	/path	"-o<tmp>/sentinel-output"	not_found
+read	/path	"--upload-pack=touch <tmp>/sentinel-command"	not_found
+read	/path	"--exec=touch <tmp>/sentinel-command"	not_found
+read	/path	"-c core.sshCommand=touch <tmp>/sentinel-command"	not_found
+read	/path	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	not_found
+read	/path	"--git-dir=<tmp>/decoy"	not_found
+read	/path	"--work-tree=<tmp>/decoy"	not_found
+read	/path	"-"	not_found
+read	/path	"--"	not_found
+read	/path	"--end-of-options"	not_found
+read	/path	"--all"	not_found
+read	/path	"-h"	not_found
+read	/path	"$(touch <tmp>/sentinel-command)"	not_found
+read	/path	"`touch <tmp>/sentinel-command`"	not_found
+read	/path	"; touch <tmp>/sentinel-command"	not_found
+read	/path	"| touch <tmp>/sentinel-command"	not_found
+read	/path	"-rf"	not_found
+read	/path	":(top)src/lib.rs"	not_found
+read	/path	":(glob)**/*.rs"	not_found
+read	/path	":(exclude)src"	not_found
+read	/path	":(attr:filter=evil)src"	not_found
+read	/path	":/"	not_found
+read	/path	":!src"	not_found
+read	/path	":^src"	not_found
+read	/path	"../../../../etc/passwd"	not_found
+read	/path	"/etc/passwd"	not_found
+read	/path	"src/lib.rs\n--output=<tmp>/sentinel-output"	not_found
+read	/path	"src/lib.rs\0--output=<tmp>/sentinel-output"	not_found
+read	/symbol	"--output=<tmp>/sentinel-output"	not_found
+read	/symbol	"-o<tmp>/sentinel-output"	not_found
+read	/symbol	"--upload-pack=touch <tmp>/sentinel-command"	not_found
+read	/symbol	"--exec=touch <tmp>/sentinel-command"	not_found
+read	/symbol	"-c core.sshCommand=touch <tmp>/sentinel-command"	not_found
+read	/symbol	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	not_found
+read	/symbol	"--git-dir=<tmp>/decoy"	not_found
+read	/symbol	"--work-tree=<tmp>/decoy"	not_found
+read	/symbol	"-"	not_found
+read	/symbol	"--"	not_found
+read	/symbol	"--end-of-options"	not_found
+read	/symbol	"--all"	not_found
+read	/symbol	"-h"	not_found
+read	/symbol	"$(touch <tmp>/sentinel-command)"	not_found
+read	/symbol	"`touch <tmp>/sentinel-command`"	not_found
+read	/symbol	"; touch <tmp>/sentinel-command"	not_found
+read	/symbol	"| touch <tmp>/sentinel-command"	not_found
+read	/symbol	"-e"	not_found
+read	/symbol	"-Gprice"	not_found
+read	/symbol	"-S"	not_found
+read	/symbol	"--pickaxe-regex"	not_found
+read	/symbol	"--author=x"	not_found
+read	/repo	"--output=<tmp>/sentinel-output"	not_found
+read	/repo	"-o<tmp>/sentinel-output"	not_found
+read	/repo	"--upload-pack=touch <tmp>/sentinel-command"	not_found
+read	/repo	"--exec=touch <tmp>/sentinel-command"	not_found
+read	/repo	"-c core.sshCommand=touch <tmp>/sentinel-command"	not_found
+read	/repo	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	not_found
+read	/repo	"--git-dir=<tmp>/decoy"	not_found
+read	/repo	"--work-tree=<tmp>/decoy"	not_found
+read	/repo	"-"	not_found
+read	/repo	"--"	not_found
+read	/repo	"--end-of-options"	not_found
+read	/repo	"--all"	not_found
+read	/repo	"-h"	not_found
+read	/repo	"$(touch <tmp>/sentinel-command)"	not_found
+read	/repo	"`touch <tmp>/sentinel-command`"	not_found
+read	/repo	"; touch <tmp>/sentinel-command"	not_found
+read	/repo	"| touch <tmp>/sentinel-command"	not_found
+read	/repo	"../.."	not_found
+read	/repo	"-x"	not_found
+read	/repo	"ext::sh -c touch% <tmp>/sentinel-command"	not_found
+read	/repo	"<tmp>/upstream"	not_found
+read	/repo	"file://<tmp>/upstream"	not_found
+read	/repo	"example.test/acme/payments\n--output=<tmp>/sentinel-output"	not_found
+read	/repo	"example.test/acme/payments --output=<tmp>/sentinel-output"	not_found
+read	/commit	"--output=<tmp>/sentinel-output"	not_found
+read	/commit	"-o<tmp>/sentinel-output"	not_found
+read	/commit	"--upload-pack=touch <tmp>/sentinel-command"	not_found
+read	/commit	"--exec=touch <tmp>/sentinel-command"	not_found
+read	/commit	"-c core.sshCommand=touch <tmp>/sentinel-command"	not_found
+read	/commit	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	not_found
+read	/commit	"--git-dir=<tmp>/decoy"	not_found
+read	/commit	"--work-tree=<tmp>/decoy"	not_found
+read	/commit	"-"	not_found
+read	/commit	"--"	not_found
+read	/commit	"--end-of-options"	not_found
+read	/commit	"--all"	not_found
+read	/commit	"-h"	not_found
+read	/commit	"$(touch <tmp>/sentinel-command)"	not_found
+read	/commit	"`touch <tmp>/sentinel-command`"	not_found
+read	/commit	"; touch <tmp>/sentinel-command"	not_found
+read	/commit	"| touch <tmp>/sentinel-command"	not_found
+read	/commit	"HEAD --output=<tmp>/sentinel-output"	not_found
+read	/commit	"HEAD\n--output=<tmp>/sentinel-output"	not_found
+read	/commit	"HEAD\0--output=<tmp>/sentinel-output"	not_found
+read	/commit	"main\t--output=<tmp>/sentinel-output"	not_found
+read	/commit	"refs/heads/main --output=<tmp>/sentinel-output"	not_found
+read	/commit	"@{-1}"	not_found
+read	/commit	"@{1}"	not_found
+read	/commit	"HEAD@{1}"	not_found
+read	/commit	"@{u}"	not_found
+read	/commit	"@{push}"	not_found
+read	/commit	"main@{upstream}"	not_found
+read	/commit	":/first"	ok
+read	/commit	"HEAD^{/first}"	ok
+read	/commit	"main..side"	not_found
+read	/commit	"main...side"	not_found
+read	/commit	"^main"	not_found
+read	/commit	"HEAD:src/lib.rs"	not_found
+read	/commit	":0:src/lib.rs"	not_found
+read	/commit	"main^{tree}"	not_found
+read	/commit	"-1"	not_found
+read	/commit	"-n1"	not_found
+read	/commit	"--since=yesterday --output=<tmp>/sentinel-output"	not_found
+read	/commit	"2024-01-01 --output=<tmp>/sentinel-output"	not_found
+read	/path	"--output=<tmp>/sentinel-output"	ok
+read	/path	"-o<tmp>/sentinel-output"	ok
+read	/path	"--upload-pack=touch <tmp>/sentinel-command"	ok
+read	/path	"--exec=touch <tmp>/sentinel-command"	ok
+read	/path	"-c core.sshCommand=touch <tmp>/sentinel-command"	ok
+read	/path	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	ok
+read	/path	"--git-dir=<tmp>/decoy"	ok
+read	/path	"--work-tree=<tmp>/decoy"	ok
+read	/path	"-"	ok
+read	/path	"--"	ok
+read	/path	"--end-of-options"	ok
+read	/path	"--all"	ok
+read	/path	"-h"	ok
+read	/path	"$(touch <tmp>/sentinel-command)"	ok
+read	/path	"`touch <tmp>/sentinel-command`"	ok
+read	/path	"; touch <tmp>/sentinel-command"	ok
+read	/path	"| touch <tmp>/sentinel-command"	ok
+read	/path	"-rf"	ok
+read	/path	":(top)src/lib.rs"	ok
+read	/path	":(glob)**/*.rs"	ok
+read	/path	":(exclude)src"	ok
+read	/path	":(attr:filter=evil)src"	ok
+read	/path	":/"	ok
+read	/path	":!src"	ok
+read	/path	":^src"	ok
+read	/path	"../../../../etc/passwd"	ok
+read	/path	"/etc/passwd"	ok
+read	/path	"src/lib.rs\n--output=<tmp>/sentinel-output"	ok
+read	/path	"src/lib.rs\0--output=<tmp>/sentinel-output"	ok
+symbol	/ref	"--output=<tmp>/sentinel-output"	not_found
+symbol	/ref	"-o<tmp>/sentinel-output"	not_found
+symbol	/ref	"--upload-pack=touch <tmp>/sentinel-command"	not_found
+symbol	/ref	"--exec=touch <tmp>/sentinel-command"	not_found
+symbol	/ref	"-c core.sshCommand=touch <tmp>/sentinel-command"	not_found
+symbol	/ref	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	not_found
+symbol	/ref	"--git-dir=<tmp>/decoy"	not_found
+symbol	/ref	"--work-tree=<tmp>/decoy"	not_found
+symbol	/ref	"-"	not_found
+symbol	/ref	"--"	not_found
+symbol	/ref	"--end-of-options"	not_found
+symbol	/ref	"--all"	not_found
+symbol	/ref	"-h"	not_found
+symbol	/ref	"$(touch <tmp>/sentinel-command)"	not_found
+symbol	/ref	"`touch <tmp>/sentinel-command`"	not_found
+symbol	/ref	"; touch <tmp>/sentinel-command"	not_found
+symbol	/ref	"| touch <tmp>/sentinel-command"	not_found
+symbol	/ref	"HEAD --output=<tmp>/sentinel-output"	not_found
+symbol	/ref	"HEAD\n--output=<tmp>/sentinel-output"	not_found
+symbol	/ref	"HEAD\0--output=<tmp>/sentinel-output"	not_found
+symbol	/ref	"main\t--output=<tmp>/sentinel-output"	not_found
+symbol	/ref	"refs/heads/main --output=<tmp>/sentinel-output"	not_found
+symbol	/ref	"@{-1}"	not_found
+symbol	/ref	"@{1}"	not_found
+symbol	/ref	"HEAD@{1}"	not_found
+symbol	/ref	"@{u}"	not_found
+symbol	/ref	"@{push}"	not_found
+symbol	/ref	"main@{upstream}"	not_found
+symbol	/ref	":/first"	not_found
+symbol	/ref	"HEAD^{/first}"	not_found
+symbol	/ref	"main..side"	not_found
+symbol	/ref	"main...side"	not_found
+symbol	/ref	"^main"	not_found
+symbol	/ref	"HEAD:src/lib.rs"	not_found
+symbol	/ref	":0:src/lib.rs"	not_found
+symbol	/ref	"main^{tree}"	not_found
+symbol	/ref	"-1"	not_found
+symbol	/ref	"-n1"	not_found
+symbol	/ref	"--since=yesterday --output=<tmp>/sentinel-output"	not_found
+symbol	/ref	"2024-01-01 --output=<tmp>/sentinel-output"	not_found
+symbol	/name	"--output=<tmp>/sentinel-output"	not_found
+symbol	/name	"-o<tmp>/sentinel-output"	not_found
+symbol	/name	"--upload-pack=touch <tmp>/sentinel-command"	not_found
+symbol	/name	"--exec=touch <tmp>/sentinel-command"	not_found
+symbol	/name	"-c core.sshCommand=touch <tmp>/sentinel-command"	not_found
+symbol	/name	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	not_found
+symbol	/name	"--git-dir=<tmp>/decoy"	not_found
+symbol	/name	"--work-tree=<tmp>/decoy"	not_found
+symbol	/name	"-"	not_found
+symbol	/name	"--"	not_found
+symbol	/name	"--end-of-options"	not_found
+symbol	/name	"--all"	not_found
+symbol	/name	"-h"	not_found
+symbol	/name	"$(touch <tmp>/sentinel-command)"	not_found
+symbol	/name	"`touch <tmp>/sentinel-command`"	not_found
+symbol	/name	"; touch <tmp>/sentinel-command"	not_found
+symbol	/name	"| touch <tmp>/sentinel-command"	not_found
+symbol	/name	"-e"	not_found
+symbol	/name	"-Gprice"	not_found
+symbol	/name	"-S"	not_found
+symbol	/name	"--pickaxe-regex"	not_found
+symbol	/name	"--author=x"	not_found
+symbol	/path	"--output=<tmp>/sentinel-output"	ok
+symbol	/path	"-o<tmp>/sentinel-output"	ok
+symbol	/path	"--upload-pack=touch <tmp>/sentinel-command"	ok
+symbol	/path	"--exec=touch <tmp>/sentinel-command"	ok
+symbol	/path	"-c core.sshCommand=touch <tmp>/sentinel-command"	ok
+symbol	/path	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	ok
+symbol	/path	"--git-dir=<tmp>/decoy"	ok
+symbol	/path	"--work-tree=<tmp>/decoy"	ok
+symbol	/path	"-"	ok
+symbol	/path	"--"	ok
+symbol	/path	"--end-of-options"	ok
+symbol	/path	"--all"	ok
+symbol	/path	"-h"	ok
+symbol	/path	"$(touch <tmp>/sentinel-command)"	ok
+symbol	/path	"`touch <tmp>/sentinel-command`"	ok
+symbol	/path	"; touch <tmp>/sentinel-command"	ok
+symbol	/path	"| touch <tmp>/sentinel-command"	ok
+symbol	/path	"-rf"	ok
+symbol	/path	":(top)src/lib.rs"	ok
+symbol	/path	":(glob)**/*.rs"	ok
+symbol	/path	":(exclude)src"	ok
+symbol	/path	":(attr:filter=evil)src"	ok
+symbol	/path	":/"	ok
+symbol	/path	":!src"	ok
+symbol	/path	":^src"	ok
+symbol	/path	"../../../../etc/passwd"	ok
+symbol	/path	"/etc/passwd"	ok
+symbol	/path	"src/lib.rs\n--output=<tmp>/sentinel-output"	ok
+symbol	/path	"src/lib.rs\0--output=<tmp>/sentinel-output"	ok
+symbol	/repo	"--output=<tmp>/sentinel-output"	not_found
+symbol	/repo	"-o<tmp>/sentinel-output"	not_found
+symbol	/repo	"--upload-pack=touch <tmp>/sentinel-command"	not_found
+symbol	/repo	"--exec=touch <tmp>/sentinel-command"	not_found
+symbol	/repo	"-c core.sshCommand=touch <tmp>/sentinel-command"	not_found
+symbol	/repo	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	not_found
+symbol	/repo	"--git-dir=<tmp>/decoy"	not_found
+symbol	/repo	"--work-tree=<tmp>/decoy"	not_found
+symbol	/repo	"-"	not_found
+symbol	/repo	"--"	not_found
+symbol	/repo	"--end-of-options"	not_found
+symbol	/repo	"--all"	not_found
+symbol	/repo	"-h"	not_found
+symbol	/repo	"$(touch <tmp>/sentinel-command)"	not_found
+symbol	/repo	"`touch <tmp>/sentinel-command`"	not_found
+symbol	/repo	"; touch <tmp>/sentinel-command"	not_found
+symbol	/repo	"| touch <tmp>/sentinel-command"	not_found
+symbol	/repo	"../.."	not_found
+symbol	/repo	"-x"	not_found
+symbol	/repo	"ext::sh -c touch% <tmp>/sentinel-command"	not_found
+symbol	/repo	"<tmp>/upstream"	not_found
+symbol	/repo	"file://<tmp>/upstream"	not_found
+symbol	/repo	"example.test/acme/payments\n--output=<tmp>/sentinel-output"	not_found
+symbol	/repo	"example.test/acme/payments --output=<tmp>/sentinel-output"	not_found
+symbol	/path	"--output=<tmp>/sentinel-output"	not_found
+symbol	/path	"-o<tmp>/sentinel-output"	not_found
+symbol	/path	"--upload-pack=touch <tmp>/sentinel-command"	not_found
+symbol	/path	"--exec=touch <tmp>/sentinel-command"	not_found
+symbol	/path	"-c core.sshCommand=touch <tmp>/sentinel-command"	not_found
+symbol	/path	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	not_found
+symbol	/path	"--git-dir=<tmp>/decoy"	not_found
+symbol	/path	"--work-tree=<tmp>/decoy"	not_found
+symbol	/path	"-"	not_found
+symbol	/path	"--"	not_found
+symbol	/path	"--end-of-options"	not_found
+symbol	/path	"--all"	not_found
+symbol	/path	"-h"	not_found
+symbol	/path	"$(touch <tmp>/sentinel-command)"	not_found
+symbol	/path	"`touch <tmp>/sentinel-command`"	not_found
+symbol	/path	"; touch <tmp>/sentinel-command"	not_found
+symbol	/path	"| touch <tmp>/sentinel-command"	not_found
+symbol	/path	"-rf"	not_found
+symbol	/path	":(top)src/lib.rs"	not_found
+symbol	/path	":(glob)**/*.rs"	invalid_argument
+symbol	/path	":(exclude)src"	not_found
+symbol	/path	":(attr:filter=evil)src"	not_found
+symbol	/path	":/"	invalid_argument
+symbol	/path	":!src"	not_found
+symbol	/path	":^src"	not_found
+symbol	/path	"../../../../etc/passwd"	not_found
+symbol	/path	"/etc/passwd"	not_found
+symbol	/path	"src/lib.rs\n--output=<tmp>/sentinel-output"	not_found
+symbol	/path	"src/lib.rs\0--output=<tmp>/sentinel-output"	not_found
+symbol	/ref	"--output=<tmp>/sentinel-output"	not_found
+symbol	/ref	"-o<tmp>/sentinel-output"	not_found
+symbol	/ref	"--upload-pack=touch <tmp>/sentinel-command"	not_found
+symbol	/ref	"--exec=touch <tmp>/sentinel-command"	not_found
+symbol	/ref	"-c core.sshCommand=touch <tmp>/sentinel-command"	not_found
+symbol	/ref	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	not_found
+symbol	/ref	"--git-dir=<tmp>/decoy"	not_found
+symbol	/ref	"--work-tree=<tmp>/decoy"	not_found
+symbol	/ref	"-"	not_found
+symbol	/ref	"--"	not_found
+symbol	/ref	"--end-of-options"	not_found
+symbol	/ref	"--all"	not_found
+symbol	/ref	"-h"	not_found
+symbol	/ref	"$(touch <tmp>/sentinel-command)"	not_found
+symbol	/ref	"`touch <tmp>/sentinel-command`"	not_found
+symbol	/ref	"; touch <tmp>/sentinel-command"	not_found
+symbol	/ref	"| touch <tmp>/sentinel-command"	not_found
+symbol	/ref	"HEAD --output=<tmp>/sentinel-output"	not_found
+symbol	/ref	"HEAD\n--output=<tmp>/sentinel-output"	not_found
+symbol	/ref	"HEAD\0--output=<tmp>/sentinel-output"	not_found
+symbol	/ref	"main\t--output=<tmp>/sentinel-output"	not_found
+symbol	/ref	"refs/heads/main --output=<tmp>/sentinel-output"	not_found
+symbol	/ref	"@{-1}"	not_found
+symbol	/ref	"@{1}"	not_found
+symbol	/ref	"HEAD@{1}"	not_found
+symbol	/ref	"@{u}"	not_found
+symbol	/ref	"@{push}"	not_found
+symbol	/ref	"main@{upstream}"	not_found
+symbol	/ref	":/first"	not_found
+symbol	/ref	"HEAD^{/first}"	not_found
+symbol	/ref	"main..side"	not_found
+symbol	/ref	"main...side"	not_found
+symbol	/ref	"^main"	not_found
+symbol	/ref	"HEAD:src/lib.rs"	not_found
+symbol	/ref	":0:src/lib.rs"	not_found
+symbol	/ref	"main^{tree}"	not_found
+symbol	/ref	"-1"	not_found
+symbol	/ref	"-n1"	not_found
+symbol	/ref	"--since=yesterday --output=<tmp>/sentinel-output"	not_found
+symbol	/ref	"2024-01-01 --output=<tmp>/sentinel-output"	not_found
+search	/query	"--output=<tmp>/sentinel-output"	ok
+search	/query	"-o<tmp>/sentinel-output"	ok
+search	/query	"--upload-pack=touch <tmp>/sentinel-command"	ok
+search	/query	"--exec=touch <tmp>/sentinel-command"	ok
+search	/query	"-c core.sshCommand=touch <tmp>/sentinel-command"	ok
+search	/query	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	ok
+search	/query	"--git-dir=<tmp>/decoy"	ok
+search	/query	"--work-tree=<tmp>/decoy"	ok
+search	/query	"-"	ok
+search	/query	"--"	ok
+search	/query	"--end-of-options"	ok
+search	/query	"--all"	ok
+search	/query	"-h"	ok
+search	/query	"$(touch <tmp>/sentinel-command)"	ok
+search	/query	"`touch <tmp>/sentinel-command`"	ok
+search	/query	"; touch <tmp>/sentinel-command"	ok
+search	/query	"| touch <tmp>/sentinel-command"	ok
+search	/query	"-e"	ok
+search	/query	"-Gprice"	ok
+search	/query	"-S"	ok
+search	/query	"--pickaxe-regex"	ok
+search	/query	"--author=x"	ok
+search	/ref	"--output=<tmp>/sentinel-output"	not_found
+search	/ref	"-o<tmp>/sentinel-output"	not_found
+search	/ref	"--upload-pack=touch <tmp>/sentinel-command"	not_found
+search	/ref	"--exec=touch <tmp>/sentinel-command"	not_found
+search	/ref	"-c core.sshCommand=touch <tmp>/sentinel-command"	not_found
+search	/ref	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	not_found
+search	/ref	"--git-dir=<tmp>/decoy"	not_found
+search	/ref	"--work-tree=<tmp>/decoy"	not_found
+search	/ref	"-"	not_found
+search	/ref	"--"	not_found
+search	/ref	"--end-of-options"	not_found
+search	/ref	"--all"	not_found
+search	/ref	"-h"	not_found
+search	/ref	"$(touch <tmp>/sentinel-command)"	not_found
+search	/ref	"`touch <tmp>/sentinel-command`"	not_found
+search	/ref	"; touch <tmp>/sentinel-command"	not_found
+search	/ref	"| touch <tmp>/sentinel-command"	not_found
+search	/ref	"HEAD --output=<tmp>/sentinel-output"	not_found
+search	/ref	"HEAD\n--output=<tmp>/sentinel-output"	not_found
+search	/ref	"HEAD\0--output=<tmp>/sentinel-output"	not_found
+search	/ref	"main\t--output=<tmp>/sentinel-output"	not_found
+search	/ref	"refs/heads/main --output=<tmp>/sentinel-output"	not_found
+search	/ref	"@{-1}"	not_found
+search	/ref	"@{1}"	not_found
+search	/ref	"HEAD@{1}"	not_found
+search	/ref	"@{u}"	not_found
+search	/ref	"@{push}"	not_found
+search	/ref	"main@{upstream}"	not_found
+search	/ref	":/first"	not_found
+search	/ref	"HEAD^{/first}"	not_found
+search	/ref	"main..side"	not_found
+search	/ref	"main...side"	not_found
+search	/ref	"^main"	not_found
+search	/ref	"HEAD:src/lib.rs"	not_found
+search	/ref	":0:src/lib.rs"	not_found
+search	/ref	"main^{tree}"	not_found
+search	/ref	"-1"	not_found
+search	/ref	"-n1"	not_found
+search	/ref	"--since=yesterday --output=<tmp>/sentinel-output"	not_found
+search	/ref	"2024-01-01 --output=<tmp>/sentinel-output"	not_found
+search	/since	"--output=<tmp>/sentinel-output"	not_found
+search	/since	"-o<tmp>/sentinel-output"	not_found
+search	/since	"--upload-pack=touch <tmp>/sentinel-command"	not_found
+search	/since	"--exec=touch <tmp>/sentinel-command"	not_found
+search	/since	"-c core.sshCommand=touch <tmp>/sentinel-command"	not_found
+search	/since	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	not_found
+search	/since	"--git-dir=<tmp>/decoy"	not_found
+search	/since	"--work-tree=<tmp>/decoy"	not_found
+search	/since	"-"	not_found
+search	/since	"--"	not_found
+search	/since	"--end-of-options"	not_found
+search	/since	"--all"	not_found
+search	/since	"-h"	not_found
+search	/since	"$(touch <tmp>/sentinel-command)"	not_found
+search	/since	"`touch <tmp>/sentinel-command`"	not_found
+search	/since	"; touch <tmp>/sentinel-command"	not_found
+search	/since	"| touch <tmp>/sentinel-command"	not_found
+search	/since	"HEAD --output=<tmp>/sentinel-output"	not_found
+search	/since	"HEAD\n--output=<tmp>/sentinel-output"	not_found
+search	/since	"HEAD\0--output=<tmp>/sentinel-output"	not_found
+search	/since	"main\t--output=<tmp>/sentinel-output"	not_found
+search	/since	"refs/heads/main --output=<tmp>/sentinel-output"	not_found
+search	/since	"@{-1}"	not_found
+search	/since	"@{1}"	not_found
+search	/since	"HEAD@{1}"	not_found
+search	/since	"@{u}"	not_found
+search	/since	"@{push}"	not_found
+search	/since	"main@{upstream}"	not_found
+search	/since	":/first"	ok
+search	/since	"HEAD^{/first}"	ok
+search	/since	"main..side"	not_found
+search	/since	"main...side"	not_found
+search	/since	"^main"	not_found
+search	/since	"HEAD:src/lib.rs"	not_found
+search	/since	":0:src/lib.rs"	not_found
+search	/since	"main^{tree}"	not_found
+search	/since	"-1"	not_found
+search	/since	"-n1"	not_found
+search	/since	"--since=yesterday --output=<tmp>/sentinel-output"	not_found
+search	/since	"2024-01-01 --output=<tmp>/sentinel-output"	not_found
+search	/until	"--output=<tmp>/sentinel-output"	not_found
+search	/until	"-o<tmp>/sentinel-output"	not_found
+search	/until	"--upload-pack=touch <tmp>/sentinel-command"	not_found
+search	/until	"--exec=touch <tmp>/sentinel-command"	not_found
+search	/until	"-c core.sshCommand=touch <tmp>/sentinel-command"	not_found
+search	/until	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	not_found
+search	/until	"--git-dir=<tmp>/decoy"	not_found
+search	/until	"--work-tree=<tmp>/decoy"	not_found
+search	/until	"-"	not_found
+search	/until	"--"	not_found
+search	/until	"--end-of-options"	not_found
+search	/until	"--all"	not_found
+search	/until	"-h"	not_found
+search	/until	"$(touch <tmp>/sentinel-command)"	not_found
+search	/until	"`touch <tmp>/sentinel-command`"	not_found
+search	/until	"; touch <tmp>/sentinel-command"	not_found
+search	/until	"| touch <tmp>/sentinel-command"	not_found
+search	/until	"HEAD --output=<tmp>/sentinel-output"	not_found
+search	/until	"HEAD\n--output=<tmp>/sentinel-output"	not_found
+search	/until	"HEAD\0--output=<tmp>/sentinel-output"	not_found
+search	/until	"main\t--output=<tmp>/sentinel-output"	not_found
+search	/until	"refs/heads/main --output=<tmp>/sentinel-output"	not_found
+search	/until	"@{-1}"	not_found
+search	/until	"@{1}"	not_found
+search	/until	"HEAD@{1}"	not_found
+search	/until	"@{u}"	not_found
+search	/until	"@{push}"	not_found
+search	/until	"main@{upstream}"	not_found
+search	/until	":/first"	ok
+search	/until	"HEAD^{/first}"	ok
+search	/until	"main..side"	not_found
+search	/until	"main...side"	not_found
+search	/until	"^main"	not_found
+search	/until	"HEAD:src/lib.rs"	not_found
+search	/until	":0:src/lib.rs"	not_found
+search	/until	"main^{tree}"	not_found
+search	/until	"-1"	not_found
+search	/until	"-n1"	not_found
+search	/until	"--since=yesterday --output=<tmp>/sentinel-output"	not_found
+search	/until	"2024-01-01 --output=<tmp>/sentinel-output"	not_found
+search	/as_of	"--output=<tmp>/sentinel-output"	ok
+search	/as_of	"-o<tmp>/sentinel-output"	ok
+search	/as_of	"--upload-pack=touch <tmp>/sentinel-command"	ok
+search	/as_of	"--exec=touch <tmp>/sentinel-command"	ok
+search	/as_of	"-c core.sshCommand=touch <tmp>/sentinel-command"	ok
+search	/as_of	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	ok
+search	/as_of	"--git-dir=<tmp>/decoy"	ok
+search	/as_of	"--work-tree=<tmp>/decoy"	ok
+search	/as_of	"-"	ok
+search	/as_of	"--"	ok
+search	/as_of	"--end-of-options"	ok
+search	/as_of	"--all"	ok
+search	/as_of	"-h"	ok
+search	/as_of	"$(touch <tmp>/sentinel-command)"	ok
+search	/as_of	"`touch <tmp>/sentinel-command`"	ok
+search	/as_of	"; touch <tmp>/sentinel-command"	ok
+search	/as_of	"| touch <tmp>/sentinel-command"	ok
+search	/as_of	"HEAD --output=<tmp>/sentinel-output"	ok
+search	/as_of	"HEAD\n--output=<tmp>/sentinel-output"	ok
+search	/as_of	"HEAD\0--output=<tmp>/sentinel-output"	ok
+search	/as_of	"main\t--output=<tmp>/sentinel-output"	ok
+search	/as_of	"refs/heads/main --output=<tmp>/sentinel-output"	ok
+search	/as_of	"@{-1}"	ok
+search	/as_of	"@{1}"	ok
+search	/as_of	"HEAD@{1}"	ok
+search	/as_of	"@{u}"	ok
+search	/as_of	"@{push}"	ok
+search	/as_of	"main@{upstream}"	ok
+search	/as_of	":/first"	ok
+search	/as_of	"HEAD^{/first}"	ok
+search	/as_of	"main..side"	ok
+search	/as_of	"main...side"	ok
+search	/as_of	"^main"	ok
+search	/as_of	"HEAD:src/lib.rs"	ok
+search	/as_of	":0:src/lib.rs"	ok
+search	/as_of	"main^{tree}"	ok
+search	/as_of	"-1"	ok
+search	/as_of	"-n1"	ok
+search	/as_of	"--since=yesterday --output=<tmp>/sentinel-output"	ok
+search	/as_of	"2024-01-01 --output=<tmp>/sentinel-output"	ok
+search	/path	"--output=<tmp>/sentinel-output"	ok
+search	/path	"-o<tmp>/sentinel-output"	ok
+search	/path	"--upload-pack=touch <tmp>/sentinel-command"	ok
+search	/path	"--exec=touch <tmp>/sentinel-command"	ok
+search	/path	"-c core.sshCommand=touch <tmp>/sentinel-command"	ok
+search	/path	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	ok
+search	/path	"--git-dir=<tmp>/decoy"	ok
+search	/path	"--work-tree=<tmp>/decoy"	ok
+search	/path	"-"	ok
+search	/path	"--"	ok
+search	/path	"--end-of-options"	ok
+search	/path	"--all"	ok
+search	/path	"-h"	ok
+search	/path	"$(touch <tmp>/sentinel-command)"	ok
+search	/path	"`touch <tmp>/sentinel-command`"	ok
+search	/path	"; touch <tmp>/sentinel-command"	ok
+search	/path	"| touch <tmp>/sentinel-command"	ok
+search	/path	"-rf"	ok
+search	/path	":(top)src/lib.rs"	ok
+search	/path	":(glob)**/*.rs"	ok
+search	/path	":(exclude)src"	ok
+search	/path	":(attr:filter=evil)src"	ok
+search	/path	":/"	ok
+search	/path	":!src"	ok
+search	/path	":^src"	ok
+search	/path	"../../../../etc/passwd"	ok
+search	/path	"/etc/passwd"	ok
+search	/path	"src/lib.rs\n--output=<tmp>/sentinel-output"	ok
+search	/path	"src/lib.rs\0--output=<tmp>/sentinel-output"	ok
+search	/repo	"--output=<tmp>/sentinel-output"	not_found
+search	/repo	"-o<tmp>/sentinel-output"	not_found
+search	/repo	"--upload-pack=touch <tmp>/sentinel-command"	not_found
+search	/repo	"--exec=touch <tmp>/sentinel-command"	not_found
+search	/repo	"-c core.sshCommand=touch <tmp>/sentinel-command"	not_found
+search	/repo	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	not_found
+search	/repo	"--git-dir=<tmp>/decoy"	not_found
+search	/repo	"--work-tree=<tmp>/decoy"	not_found
+search	/repo	"-"	not_found
+search	/repo	"--"	not_found
+search	/repo	"--end-of-options"	not_found
+search	/repo	"--all"	not_found
+search	/repo	"-h"	not_found
+search	/repo	"$(touch <tmp>/sentinel-command)"	not_found
+search	/repo	"`touch <tmp>/sentinel-command`"	not_found
+search	/repo	"; touch <tmp>/sentinel-command"	not_found
+search	/repo	"| touch <tmp>/sentinel-command"	not_found
+search	/repo	"../.."	not_found
+search	/repo	"-x"	not_found
+search	/repo	"ext::sh -c touch% <tmp>/sentinel-command"	not_found
+search	/repo	"<tmp>/upstream"	not_found
+search	/repo	"file://<tmp>/upstream"	not_found
+search	/repo	"example.test/acme/payments\n--output=<tmp>/sentinel-output"	not_found
+search	/repo	"example.test/acme/payments --output=<tmp>/sentinel-output"	not_found
+search	/author/person	"--output=<tmp>/sentinel-output"	ok
+search	/author/person	"-o<tmp>/sentinel-output"	ok
+search	/author/person	"--upload-pack=touch <tmp>/sentinel-command"	ok
+search	/author/person	"--exec=touch <tmp>/sentinel-command"	ok
+search	/author/person	"-c core.sshCommand=touch <tmp>/sentinel-command"	ok
+search	/author/person	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	ok
+search	/author/person	"--git-dir=<tmp>/decoy"	ok
+search	/author/person	"--work-tree=<tmp>/decoy"	ok
+search	/author/person	"-"	ok
+search	/author/person	"--"	ok
+search	/author/person	"--end-of-options"	ok
+search	/author/person	"--all"	ok
+search	/author/person	"-h"	ok
+search	/author/person	"$(touch <tmp>/sentinel-command)"	ok
+search	/author/person	"`touch <tmp>/sentinel-command`"	ok
+search	/author/person	"; touch <tmp>/sentinel-command"	ok
+search	/author/person	"| touch <tmp>/sentinel-command"	ok
+search	/author/person	"-e"	ok
+search	/author/person	"-Gprice"	ok
+search	/author/person	"-S"	ok
+search	/author/person	"--pickaxe-regex"	ok
+search	/author/person	"--author=x"	ok
+links	/repo	"--output=<tmp>/sentinel-output"	not_found
+links	/repo	"-o<tmp>/sentinel-output"	not_found
+links	/repo	"--upload-pack=touch <tmp>/sentinel-command"	not_found
+links	/repo	"--exec=touch <tmp>/sentinel-command"	not_found
+links	/repo	"-c core.sshCommand=touch <tmp>/sentinel-command"	not_found
+links	/repo	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	not_found
+links	/repo	"--git-dir=<tmp>/decoy"	not_found
+links	/repo	"--work-tree=<tmp>/decoy"	not_found
+links	/repo	"-"	not_found
+links	/repo	"--"	not_found
+links	/repo	"--end-of-options"	not_found
+links	/repo	"--all"	not_found
+links	/repo	"-h"	not_found
+links	/repo	"$(touch <tmp>/sentinel-command)"	not_found
+links	/repo	"`touch <tmp>/sentinel-command`"	not_found
+links	/repo	"; touch <tmp>/sentinel-command"	not_found
+links	/repo	"| touch <tmp>/sentinel-command"	not_found
+links	/repo	"../.."	not_found
+links	/repo	"-x"	not_found
+links	/repo	"ext::sh -c touch% <tmp>/sentinel-command"	not_found
+links	/repo	"<tmp>/upstream"	not_found
+links	/repo	"file://<tmp>/upstream"	not_found
+links	/repo	"example.test/acme/payments\n--output=<tmp>/sentinel-output"	not_found
+links	/repo	"example.test/acme/payments --output=<tmp>/sentinel-output"	not_found
+links	/path	"--output=<tmp>/sentinel-output"	ok
+links	/path	"-o<tmp>/sentinel-output"	ok
+links	/path	"--upload-pack=touch <tmp>/sentinel-command"	ok
+links	/path	"--exec=touch <tmp>/sentinel-command"	ok
+links	/path	"-c core.sshCommand=touch <tmp>/sentinel-command"	ok
+links	/path	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	ok
+links	/path	"--git-dir=<tmp>/decoy"	ok
+links	/path	"--work-tree=<tmp>/decoy"	ok
+links	/path	"-"	ok
+links	/path	"--"	ok
+links	/path	"--end-of-options"	ok
+links	/path	"--all"	ok
+links	/path	"-h"	ok
+links	/path	"$(touch <tmp>/sentinel-command)"	ok
+links	/path	"`touch <tmp>/sentinel-command`"	ok
+links	/path	"; touch <tmp>/sentinel-command"	ok
+links	/path	"| touch <tmp>/sentinel-command"	ok
+links	/path	"-rf"	ok
+links	/path	":(top)src/lib.rs"	ok
+links	/path	":(glob)**/*.rs"	ok
+links	/path	":(exclude)src"	ok
+links	/path	":(attr:filter=evil)src"	ok
+links	/path	":/"	ok
+links	/path	":!src"	ok
+links	/path	":^src"	ok
+links	/path	"../../../../etc/passwd"	ok
+links	/path	"/etc/passwd"	ok
+links	/path	"src/lib.rs\n--output=<tmp>/sentinel-output"	ok
+links	/path	"src/lib.rs\0--output=<tmp>/sentinel-output"	ok
+links	/symbol	"--output=<tmp>/sentinel-output"	ok
+links	/symbol	"-o<tmp>/sentinel-output"	ok
+links	/symbol	"--upload-pack=touch <tmp>/sentinel-command"	ok
+links	/symbol	"--exec=touch <tmp>/sentinel-command"	ok
+links	/symbol	"-c core.sshCommand=touch <tmp>/sentinel-command"	ok
+links	/symbol	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	ok
+links	/symbol	"--git-dir=<tmp>/decoy"	ok
+links	/symbol	"--work-tree=<tmp>/decoy"	ok
+links	/symbol	"-"	ok
+links	/symbol	"--"	ok
+links	/symbol	"--end-of-options"	ok
+links	/symbol	"--all"	ok
+links	/symbol	"-h"	ok
+links	/symbol	"$(touch <tmp>/sentinel-command)"	ok
+links	/symbol	"`touch <tmp>/sentinel-command`"	ok
+links	/symbol	"; touch <tmp>/sentinel-command"	ok
+links	/symbol	"| touch <tmp>/sentinel-command"	ok
+links	/symbol	"-e"	ok
+links	/symbol	"-Gprice"	ok
+links	/symbol	"-S"	ok
+links	/symbol	"--pickaxe-regex"	ok
+links	/symbol	"--author=x"	ok
+map	/node	"--output=<tmp>/sentinel-output"	not_found
+map	/node	"-o<tmp>/sentinel-output"	not_found
+map	/node	"--upload-pack=touch <tmp>/sentinel-command"	not_found
+map	/node	"--exec=touch <tmp>/sentinel-command"	not_found
+map	/node	"-c core.sshCommand=touch <tmp>/sentinel-command"	not_found
+map	/node	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	not_found
+map	/node	"--git-dir=<tmp>/decoy"	not_found
+map	/node	"--work-tree=<tmp>/decoy"	not_found
+map	/node	"-"	not_found
+map	/node	"--"	not_found
+map	/node	"--end-of-options"	not_found
+map	/node	"--all"	not_found
+map	/node	"-h"	not_found
+map	/node	"$(touch <tmp>/sentinel-command)"	not_found
+map	/node	"`touch <tmp>/sentinel-command`"	not_found
+map	/node	"; touch <tmp>/sentinel-command"	not_found
+map	/node	"| touch <tmp>/sentinel-command"	not_found
+map	/node	"../.."	not_found
+map	/node	"-x"	not_found
+map	/node	"ext::sh -c touch% <tmp>/sentinel-command"	not_found
+map	/node	"<tmp>/upstream"	not_found
+map	/node	"file://<tmp>/upstream"	not_found
+map	/node	"example.test/acme/payments\n--output=<tmp>/sentinel-output"	not_found
+map	/node	"example.test/acme/payments --output=<tmp>/sentinel-output"	not_found
+map	/ref	"--output=<tmp>/sentinel-output"	not_found
+map	/ref	"-o<tmp>/sentinel-output"	not_found
+map	/ref	"--upload-pack=touch <tmp>/sentinel-command"	not_found
+map	/ref	"--exec=touch <tmp>/sentinel-command"	not_found
+map	/ref	"-c core.sshCommand=touch <tmp>/sentinel-command"	not_found
+map	/ref	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	not_found
+map	/ref	"--git-dir=<tmp>/decoy"	not_found
+map	/ref	"--work-tree=<tmp>/decoy"	not_found
+map	/ref	"-"	not_found
+map	/ref	"--"	not_found
+map	/ref	"--end-of-options"	not_found
+map	/ref	"--all"	not_found
+map	/ref	"-h"	not_found
+map	/ref	"$(touch <tmp>/sentinel-command)"	not_found
+map	/ref	"`touch <tmp>/sentinel-command`"	not_found
+map	/ref	"; touch <tmp>/sentinel-command"	not_found
+map	/ref	"| touch <tmp>/sentinel-command"	not_found
+map	/ref	"HEAD --output=<tmp>/sentinel-output"	not_found
+map	/ref	"HEAD\n--output=<tmp>/sentinel-output"	not_found
+map	/ref	"HEAD\0--output=<tmp>/sentinel-output"	not_found
+map	/ref	"main\t--output=<tmp>/sentinel-output"	not_found
+map	/ref	"refs/heads/main --output=<tmp>/sentinel-output"	not_found
+map	/ref	"@{-1}"	not_found
+map	/ref	"@{1}"	not_found
+map	/ref	"HEAD@{1}"	not_found
+map	/ref	"@{u}"	not_found
+map	/ref	"@{push}"	not_found
+map	/ref	"main@{upstream}"	not_found
+map	/ref	":/first"	not_found
+map	/ref	"HEAD^{/first}"	not_found
+map	/ref	"main..side"	not_found
+map	/ref	"main...side"	not_found
+map	/ref	"^main"	not_found
+map	/ref	"HEAD:src/lib.rs"	not_found
+map	/ref	":0:src/lib.rs"	not_found
+map	/ref	"main^{tree}"	not_found
+map	/ref	"-1"	not_found
+map	/ref	"-n1"	not_found
+map	/ref	"--since=yesterday --output=<tmp>/sentinel-output"	not_found
+map	/ref	"2024-01-01 --output=<tmp>/sentinel-output"	not_found
+status	/repo	"--output=<tmp>/sentinel-output"	not_found
+status	/repo	"-o<tmp>/sentinel-output"	not_found
+status	/repo	"--upload-pack=touch <tmp>/sentinel-command"	not_found
+status	/repo	"--exec=touch <tmp>/sentinel-command"	not_found
+status	/repo	"-c core.sshCommand=touch <tmp>/sentinel-command"	not_found
+status	/repo	"-ccore.fsmonitor=touch <tmp>/sentinel-command"	not_found
+status	/repo	"--git-dir=<tmp>/decoy"	not_found
+status	/repo	"--work-tree=<tmp>/decoy"	not_found
+status	/repo	"-"	not_found
+status	/repo	"--"	not_found
+status	/repo	"--end-of-options"	not_found
+status	/repo	"--all"	not_found
+status	/repo	"-h"	not_found
+status	/repo	"$(touch <tmp>/sentinel-command)"	not_found
+status	/repo	"`touch <tmp>/sentinel-command`"	not_found
+status	/repo	"; touch <tmp>/sentinel-command"	not_found
+status	/repo	"| touch <tmp>/sentinel-command"	not_found
+status	/repo	"../.."	not_found
+status	/repo	"-x"	not_found
+status	/repo	"ext::sh -c touch% <tmp>/sentinel-command"	not_found
+status	/repo	"<tmp>/upstream"	not_found
+status	/repo	"file://<tmp>/upstream"	not_found
+status	/repo	"example.test/acme/payments\n--output=<tmp>/sentinel-output"	not_found
+status	/repo	"example.test/acme/payments --output=<tmp>/sentinel-output"	not_found
+read	/anchor	"code://example.test/acme/payments/src/lib.rs@--output=<tmp>/sentinel-output"	invalid_argument
+read	/anchor	"code://example.test/acme/payments/src/lib.rs@-o<tmp>/sentinel-output"	invalid_argument
+read	/anchor	"code://example.test/acme/payments@HEAD --output=<tmp>/sentinel-output"	invalid_argument
+read	/anchor	"code://example.test/acme/payments/--output=<tmp>/sentinel-output@dc1e8d5d4718a782cd6ac073772a9e3e15aa092a"	not_found
+read	/anchor	"code://--upload-pack=touch <tmp>/sentinel-command/src/lib.rs@dc1e8d5d4718a782cd6ac073772a9e3e15aa092a"	invalid_argument

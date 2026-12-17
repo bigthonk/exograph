@@ -1,0 +1,23 @@
+# Audit P1, check 1.9: sequence-level property tests of Exograph, a harness package of
+# its own. It is not a member of the exograph workspace (the empty [workspace] table
+# below makes it a workspace of one), so the exograph package gains no dependency.
+# Run from this directory:
+#   cargo test --locked --release -- --nocapture
+[package]
+name = "exograph-audit-props"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[workspace]
+
+[dependencies]
+
+[dev-dependencies]
+exograph = { path = "../../../.." }
+# proptest-rs/proptest, MIT OR Apache-2.0.
+proptest = "=1.12.0"
+proptest-state-machine = "=0.9.0"
+serde_json = "1.0.154"
+tempfile = "3.27.0"

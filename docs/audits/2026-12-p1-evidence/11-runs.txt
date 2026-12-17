@@ -1,0 +1,116 @@
+Audit P1, check 1.11, commit b0ae803. Repeated runs of the test suite. Columns of each summary:
+mode (st = --test-threads=1, mt = default threads), run, exit status, seconds, tests ok, tests FAILED.
+
+The goldens: no tracked file in the repository is a golden or recorded answer
+(git ls-files | grep -iE 'golden|snapshot|\.snap$|expected|recorded': 0 lines). The 1,548 recorded
+answers of rule 8 of the specification are named only in docs/decisions/2026-12-11-schema-1-withdrawn.md
+and are kept outside the repository; they were not found on the audit machine. The comparisons that
+stand in for them: 11-answers.sh (the tools' answers on a fixed root, byte for byte) and the test
+binaries that compare tool answers byte for byte (below).
+
+1. The byte-for-byte answer tests, 9 binaries, 121 tests (+3 ignored): pipeline mcp_tools tool_search
+   tool_read tool_symbol tool_map tool_history tool_links audit_p1_11. Each test binary run directly,
+   e.g. <target>/debug/build/exograph/<hash>/out/tool_search-<hash> --test-threads=1
+   (runs 1-2 on macOS through: cargo test --locked --no-fail-fast <the 9 --test flags> -- [--test-threads=1])
+
+macOS 15.7 arm64, load average 20 to 90 on 16 cores (other audit jobs):
+st	1	0	265	121	0
+mt	1	0	55	121	0
+st	2	0	2173	121	0
+mt	2	0	93	121	0
+st	3	0	1583	121	0
+mt	3	0	68	121	0
+st	4	0	376	121	0
+mt	4	0	208	121	0
+st	5	0	378	121	0
+mt	5	0	113	121	0
+st	6	0	339	121	0
+mt	6	0	176	121	0
+st	7	0	386	121	0
+mt	7	0	40	121	0
+st	8	0	85	121	0
+mt	8	0	35	121	0
+st	9	0	84	121	0
+mt	9	0	35	121	0
+st	10	0	141	121	0
+mt	10	0	84	121	0
+st	11	0	1112	121	0
+mt	11	0	83	121	0
+st	12	0	230	121	0
+mt	12	0	79	121	0
+st	13	0	220	121	0
+mt	13	0	140	121	0
+st	14	0	361	121	0
+mt	14	0	60	121	0
+st	15	0	193	121	0
+mt	15	0	56	121	0
+st	16	0	117	121	0
+mt	16	0	45	121	0
+st	17	0	112	121	0
+mt	17	0	58	121	0
+st	18	0	80	121	0
+mt	18	0	30	121	0
+st	19	0	74	121	0
+mt	19	0	28	121	0
+st	20	0	70	121	0
+mt	20	0	31	121	0
+sorted per-test outcome lines, md5 of each of the 40 runs:
+  40 0145533eaddab11ff7b98e7e1b41a214
+
+Linux, ubuntu:24.04 container, aarch64, non-root user, rustc 1.100.1:
+st	1	0	102	121	0
+mt	1	0	64	121	0
+st	2	0	63	121	0
+mt	2	0	102	121	0
+st	3	0	111	121	0
+mt	3	0	57	121	0
+st	4	0	102	121	0
+mt	4	0	83	121	0
+st	5	0	98	121	0
+mt	5	0	111	121	0
+st	6	0	73	121	0
+mt	6	0	42	121	0
+st	7	0	54	121	0
+mt	7	0	16	121	0
+st	8	0	36	121	0
+mt	8	0	13	121	0
+st	9	0	25	121	0
+mt	9	0	12	121	0
+st	10	0	29	121	0
+mt	10	0	19	121	0
+st	11	0	32	121	0
+mt	11	0	12	121	0
+st	12	0	29	121	0
+mt	12	0	12	121	0
+st	13	0	27	121	0
+mt	13	0	18	121	0
+st	14	0	26	121	0
+mt	14	0	11	121	0
+st	15	0	33	121	0
+mt	15	0	16	121	0
+st	16	0	71	121	0
+mt	16	0	32	121	0
+st	17	0	40	121	0
+mt	17	0	20	121	0
+st	18	0	30	121	0
+mt	18	0	17	121	0
+st	19	0	72	121	0
+mt	19	0	943	121	0
+st	20	0	59	121	0
+mt	20	0	45	121	0
+sorted per-test outcome lines, md5 of each of the 40 runs: 40 x 0145533eaddab11ff7b98e7e1b41a214 (same as macOS)
+
+2. The whole tracked suite (--lib --bins and the 52 tracked tests/*.rs; the untracked tests/audit_p1_*.rs
+   of the other P1 auditors left out):
+   cargo test --locked --no-fail-fast <args> -- [--test-threads=1]
+Linux: mt exit 0 353 s, 1216 passed 0 failed; st exit 0 787 s, 1216 passed 0 failed.
+macOS: one st run stopped after 20 of 54 binaries (850 passed, 0 failed) after 95 minutes; a full
+   st run takes hours on this machine under the load of the other audit jobs, so 20 were not run.
+macOS: the library unit tests alone, default threads (the binary run directly, 5 runs, then
+   docs/audits/reproducers/2026-12-p1/11-2.sh three times, 3 runs each): a wall-clock assertion failed in
+   10 of 14 runs (P1-11-2); one cargo run (cargo test --locked --lib ...) failed the same way:
+thread 'git::mirror::tests::blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place' (76534658) panicked at src/git/mirror.rs:2601:9:
+8.691322334s
+test result: FAILED. 632 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 84.23s
+   (runs of the binary outside cargo also fail git::tests::the_callers_environment_does_not_reach_git,
+   which checks that cargo set CARGO_MANIFEST_DIR; 11-2.sh sets it.)

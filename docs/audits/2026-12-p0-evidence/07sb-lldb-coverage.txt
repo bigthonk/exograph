@@ -1,0 +1,129 @@
+# Check 0.7, module group src/syntax/, run B (07sb), commit 82c8c3f.
+# Which of the 111 distinct lines of the 116 panic-lint hits the fast tests of
+# tests/audit_p0_07sb.rs execute. One one-shot, auto-continue breakpoint per line, with
+# move-to-nearest-code off (-m false), so a line without code would show locations = 0.
+# A one-shot breakpoint deletes itself when hit: an empty list after the run means every
+# line ran at least once. A line hit does not show that every operand on it ran.
+#
+# Command (BIN = the test binary cargo test --locked --test audit_p0_07sb --no-run builds):
+#   lldb --batch -s run.lldb -- "$BIN" --test-threads=1
+# run.lldb = the 111 lines below as 'breakpoint set -f <file> -l <line> -o true -G true -m false',
+# then 'breakpoint list -b', 'run', 'breakpoint list -b', 'quit'.
+#
+# Before the run:
+1: file = 'detect.rs', line = 12, exact_match = 1, locations = 2
+2: file = 'detect.rs', line = 25, exact_match = 1, locations = 1
+3: file = 'detect.rs', line = 63, exact_match = 1, locations = 2
+4: file = 'iface.rs', line = 210, exact_match = 1, locations = 1
+5: file = 'iface.rs', line = 27, exact_match = 1, locations = 2
+6: file = 'iface.rs', line = 283, exact_match = 1, locations = 1
+7: file = 'iface.rs', line = 286, exact_match = 1, locations = 1
+8: file = 'iface.rs', line = 291, exact_match = 1, locations = 1
+9: file = 'iface.rs', line = 298, exact_match = 1, locations = 1
+10: file = 'iface.rs', line = 396, exact_match = 1, locations = 1
+11: file = 'iface.rs', line = 405, exact_match = 1, locations = 1
+12: file = 'iface.rs', line = 406, exact_match = 1, locations = 1
+13: file = 'iface.rs', line = 409, exact_match = 1, locations = 1
+14: file = 'iface.rs', line = 41, exact_match = 1, locations = 2
+15: file = 'iface.rs', line = 414, exact_match = 1, locations = 1
+16: file = 'iface.rs', line = 419, exact_match = 1, locations = 1
+17: file = 'iface.rs', line = 46, exact_match = 1, locations = 1
+18: file = 'iface.rs', line = 503, exact_match = 1, locations = 1
+19: file = 'iface.rs', line = 511, exact_match = 1, locations = 1
+20: file = 'iface.rs', line = 517, exact_match = 1, locations = 1
+21: file = 'iface.rs', line = 518, exact_match = 1, locations = 1
+22: file = 'iface.rs', line = 529, exact_match = 1, locations = 1
+23: file = 'iface.rs', line = 530, exact_match = 1, locations = 1
+24: file = 'iface.rs', line = 543, exact_match = 1, locations = 1
+25: file = 'iface.rs', line = 544, exact_match = 1, locations = 1
+26: file = 'iface.rs', line = 545, exact_match = 1, locations = 1
+27: file = 'iface.rs', line = 546, exact_match = 1, locations = 1
+28: file = 'iface.rs', line = 577, exact_match = 1, locations = 1
+29: file = 'iface.rs', line = 634, exact_match = 1, locations = 1
+30: file = 'lang_go.rs', line = 245, exact_match = 1, locations = 1
+31: file = 'lang_js.rs', line = 458, exact_match = 1, locations = 1
+32: file = 'lang_rust.rs', line = 241, exact_match = 1, locations = 1
+33: file = 'lang_rust.rs', line = 347, exact_match = 1, locations = 1
+34: file = 'lang_rust.rs', line = 349, exact_match = 1, locations = 1
+35: file = 'lang_rust.rs', line = 357, exact_match = 1, locations = 2
+36: file = 'lang_rust.rs', line = 360, exact_match = 1, locations = 1
+37: file = 'lang_rust.rs', line = 361, exact_match = 1, locations = 1
+38: file = 'link.rs', line = 1014, exact_match = 1, locations = 1
+39: file = 'link.rs', line = 1015, exact_match = 1, locations = 1
+40: file = 'link.rs', line = 1037, exact_match = 1, locations = 2
+41: file = 'link.rs', line = 1038, exact_match = 1, locations = 1
+42: file = 'link.rs', line = 1144, exact_match = 1, locations = 1
+43: file = 'link.rs', line = 1163, exact_match = 1, locations = 1
+44: file = 'link.rs', line = 1220, exact_match = 1, locations = 2
+45: file = 'link.rs', line = 1237, exact_match = 1, locations = 1
+46: file = 'link.rs', line = 1244, exact_match = 1, locations = 1
+47: file = 'link.rs', line = 1295, exact_match = 1, locations = 1
+48: file = 'link.rs', line = 1321, exact_match = 1, locations = 2
+49: file = 'link.rs', line = 1359, exact_match = 1, locations = 1
+50: file = 'link.rs', line = 1423, exact_match = 1, locations = 1
+51: file = 'link.rs', line = 235, exact_match = 1, locations = 1
+52: file = 'link.rs', line = 485, exact_match = 1, locations = 2
+53: file = 'link.rs', line = 492, exact_match = 1, locations = 1
+54: file = 'link.rs', line = 506, exact_match = 1, locations = 1
+55: file = 'link.rs', line = 510, exact_match = 1, locations = 1
+56: file = 'link.rs', line = 532, exact_match = 1, locations = 2
+57: file = 'link.rs', line = 568, exact_match = 1, locations = 1
+58: file = 'link.rs', line = 593, exact_match = 1, locations = 4
+59: file = 'link.rs', line = 606, exact_match = 1, locations = 4
+60: file = 'link.rs', line = 610, exact_match = 1, locations = 8
+61: file = 'link.rs', line = 623, exact_match = 1, locations = 1
+62: file = 'link.rs', line = 628, exact_match = 1, locations = 1
+63: file = 'link.rs', line = 672, exact_match = 1, locations = 2
+64: file = 'link.rs', line = 740, exact_match = 1, locations = 1
+65: file = 'link.rs', line = 745, exact_match = 1, locations = 1
+66: file = 'link.rs', line = 792, exact_match = 1, locations = 3
+67: file = 'link.rs', line = 802, exact_match = 1, locations = 1
+68: file = 'link.rs', line = 813, exact_match = 1, locations = 1
+69: file = 'link.rs', line = 837, exact_match = 1, locations = 1
+70: file = 'link.rs', line = 873, exact_match = 1, locations = 1
+71: file = 'link.rs', line = 897, exact_match = 1, locations = 1
+72: file = 'link.rs', line = 959, exact_match = 1, locations = 1
+73: file = 'manifest.rs', line = 1028, exact_match = 1, locations = 2
+74: file = 'manifest.rs', line = 1045, exact_match = 1, locations = 1
+75: file = 'manifest.rs', line = 256, exact_match = 1, locations = 1
+76: file = 'manifest.rs', line = 260, exact_match = 1, locations = 1
+77: file = 'manifest.rs', line = 429, exact_match = 1, locations = 2
+78: file = 'manifest.rs', line = 666, exact_match = 1, locations = 1
+79: file = 'manifest.rs', line = 672, exact_match = 1, locations = 1
+80: file = 'manifest.rs', line = 673, exact_match = 1, locations = 2
+81: file = 'manifest.rs', line = 674, exact_match = 1, locations = 1
+82: file = 'manifest.rs', line = 682, exact_match = 1, locations = 1
+83: file = 'manifest.rs', line = 709, exact_match = 1, locations = 1
+84: file = 'manifest.rs', line = 713, exact_match = 1, locations = 1
+85: file = 'manifest.rs', line = 732, exact_match = 1, locations = 1
+86: file = 'manifest.rs', line = 733, exact_match = 1, locations = 1
+87: file = 'manifest.rs', line = 737, exact_match = 1, locations = 1
+88: file = 'manifest.rs', line = 742, exact_match = 1, locations = 1
+89: file = 'manifest.rs', line = 744, exact_match = 1, locations = 1
+90: file = 'manifest.rs', line = 954, exact_match = 1, locations = 1
+91: file = 'manifest.rs', line = 957, exact_match = 1, locations = 1
+92: file = 'manifest.rs', line = 958, exact_match = 1, locations = 1
+93: file = 'manifest.rs', line = 968, exact_match = 1, locations = 2
+94: file = 'walk.rs', line = 156, exact_match = 1, locations = 1
+95: file = 'walk.rs', line = 295, exact_match = 1, locations = 4
+96: file = 'walk.rs', line = 306, exact_match = 1, locations = 1
+97: file = 'walk.rs', line = 467, exact_match = 1, locations = 1
+98: file = 'walk.rs', line = 655, exact_match = 1, locations = 1
+99: file = 'walk.rs', line = 667, exact_match = 1, locations = 1
+100: file = 'walk.rs', line = 673, exact_match = 1, locations = 1
+101: file = 'walk.rs', line = 723, exact_match = 1, locations = 1
+102: file = 'walk.rs', line = 726, exact_match = 1, locations = 1
+103: file = 'walk.rs', line = 889, exact_match = 1, locations = 1
+104: file = 'walk.rs', line = 890, exact_match = 1, locations = 3
+105: file = 'walk.rs', line = 891, exact_match = 1, locations = 1
+106: file = 'walk.rs', line = 897, exact_match = 1, locations = 1
+107: file = 'xedge.rs', line = 199, exact_match = 1, locations = 1
+108: file = 'xedge.rs', line = 233, exact_match = 1, locations = 1
+109: file = 'xedge.rs', line = 242, exact_match = 1, locations = 1
+110: file = 'xedge.rs', line = 244, exact_match = 1, locations = 1
+111: file = 'xedge.rs', line = 291, exact_match = 1, locations = 1
+#
+# Test outcome under lldb:
+test result: ok. 9 passed; 0 failed; 6 ignored; 0 measured; 0 filtered out; finished in 16.78s
+# After the run (breakpoint list -b):
+No breakpoints currently set.

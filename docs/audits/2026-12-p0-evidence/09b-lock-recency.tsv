@@ -1,0 +1,233 @@
+name	locked_version	first_published	days_since_first_published	locked_version_published	days_since_locked_version	locked_version_published_by	trusted_publishing	yanked	lock_checksum_equals_crates_io	downloads_total	repository	flag
+aho-corasick	1.1.5	2015-06-12	4200	2026-08-03	130	BurntSushi	False	False	True	1547477584	https://github.com/BurntSushi/aho-corasick	
+allocator-api2	0.2.22	2023-02-27	1383	2026-11-26	15	zakarumych	False	False	True	701344447	https://github.com/zakarumych/allocator-api2	
+arc-swap	1.9.5	2018-04-16	3161	2026-11-09	32	vorner	False	False	True	467178843	https://github.com/vorner/arc-swap	
+async-trait	0.1.92	2019-07-23	2698	2026-08-08	125	dtolnay	False	False	True	915549195	https://github.com/dtolnay/async-trait	
+atomic-waker	1.1.2	2020-05-29	2387	2023-09-25	1173	notgull	False	False	True	737888020	https://github.com/smol-rs/atomic-waker	
+base64	0.23.1	2015-12-04	4025	2026-08-04	129	marshallpierce	False	False	True	2236131540	https://github.com/marshallpierce/rust-base64	
+bitflags	1.3.2	2015-01-15	4348	2021-08-16	1943	KodrAus	False	False	True	2539589925	https://github.com/bitflags/bitflags	
+bitflags	2.13.2	2015-01-15	4348	2026-09-10	92	KodrAus	False	False	True	2539589925	https://github.com/bitflags/bitflags	
+block-buffer	0.12.1	2017-06-12	3469	2026-06-11	183		True	False	True	1559001817	https://github.com/RustCrypto/utils	
+bstr	1.14.0	2018-10-09	2985	2026-11-18	23	BurntSushi	False	False	True	568018803	https://github.com/BurntSushi/bstr	
+bumpalo	3.20.4	2018-11-24	2939	2026-11-13	28	fitzgen	False	False	True	826536513	https://github.com/fitzgen/bumpalo	
+bytes	1.12.2	2015-01-30	4333	2026-11-17	24	Darksonn	False	False	True	1436784206	https://github.com/tokio-rs/bytes	
+cc	1.12.0	2014-12-16	4378	2026-11-27	14		True	False	True	1705491779	https://github.com/rust-lang/cc-rs	
+cfg-if	1.0.5	2015-07-08	4174	2026-09-16	86	rust-lang-owner	False	False	True	1979583281	https://github.com/rust-lang/cfg-if	
+chacha20	0.10.2	2016-10-06	3718	2026-08-27	106		True	False	True	490852854	https://github.com/RustCrypto/stream-ciphers	
+clru	0.6.3	2020-10-27	2236	2026-03-02	284	marmeladema	False	False	True	65975463	https://github.com/marmeladema/clru-rs	
+const-oid	0.10.3	2020-08-04	2320	2026-11-10	31		True	False	True	770503648	https://github.com/RustCrypto/formats	
+cpufeatures	0.3.1	2021-04-26	2055	2026-08-26	107	tarcieri	False	False	True	1521799920	https://github.com/RustCrypto/utils	
+crc32fast	1.5.6	2018-11-13	2950	2026-11-24	17		True	False	True	992185381	https://github.com/srijs/rust-crc32fast	
+crossbeam-channel	0.5.17	2017-11-26	3302	2026-09-05	97	taiki-e	False	False	True	779555499	https://github.com/crossbeam-rs/crossbeam	
+crossbeam-deque	0.8.8	2017-11-26	3302	2026-09-05	97	taiki-e	False	False	True	858745690	https://github.com/crossbeam-rs/crossbeam	
+crossbeam-epoch	0.9.21	2017-11-26	3302	2026-09-05	97	taiki-e	False	False	True	912526817	https://github.com/crossbeam-rs/crossbeam	
+crossbeam-utils	0.8.23	2017-08-28	3392	2026-09-05	97	taiki-e	False	False	True	1243376194	https://github.com/crossbeam-rs/crossbeam	
+crypto-common	0.2.2	2021-02-10	2130	2026-05-19	206		True	False	True	1378413336	https://github.com/RustCrypto/traits	
+dashmap	6.2.1	2019-08-25	2665	2026-05-17	208	xacrimon	False	False	True	500598241	https://github.com/xacrimon/dashmap	
+defmt-macros	1.2.0	2020-11-11	2221	2026-10-15	57	knoellle	False	False	True	137140444	https://github.com/knurling-rs/defmt	
+defmt-parser	1.1.0	2020-11-11	2221	2026-10-15	57	knoellle	False	False	True	135825341	https://github.com/knurling-rs/defmt	
+defmt	0.3.101	2020-08-14	2310	2026-10-15	57	knoellle	False	False	True	153285035	https://github.com/knurling-rs/defmt	
+defmt	1.2.0	2020-08-14	2310	2026-10-15	57	knoellle	False	False	True	153285035	https://github.com/knurling-rs/defmt	
+digest	0.11.3	2016-10-06	3718	2026-05-03	222		True	False	True	1591182091	https://github.com/RustCrypto/traits	
+dunce	1.0.5	2017-11-22	3306	2024-08-04	859	kornelski	False	False	True	475221039	https://gitlab.com/kornelski/dunce	
+dyn-clone	1.0.20	2019-12-23	2545	2025-07-27	502	dtolnay	False	False	True	513007001	https://github.com/dtolnay/dyn-clone	
+equivalent	1.0.3	2023-02-05	1405	2026-10-13	59	cuviper	False	False	True	1224362230	https://github.com/indexmap-rs/equivalent	
+errno	0.3.15	2015-03-19	4285	2026-11-12	29	lambda-fairy	False	False	True	1203548852	https://github.com/lambda-fairy/rust-errno	
+fallible-iterator	0.3.0	2016-05-06	3871	2023-05-22	1299	dpc	False	False	True	402037195	https://github.com/sfackler/rust-fallible-iterator	
+fallible-streaming-iterator	0.1.9	2016-12-17	3646	2018-05-02	3145		False	False	True	205266336	https://github.com/sfackler/fallible-streaming-iterator	
+faster-hex	2.1.0	2018-10-30	2964	2026-11-27	14	zhangsoledad	False	False	True	76605224	https://github.com/nervosnetwork/faster-hex	
+fastrand	2.5.0	2020-05-27	2389	2026-07-19	145	taiki-e	False	False	True	1264094637	https://github.com/smol-rs/fastrand	
+filetime	0.2.30	2015-05-04	4239	2026-11-16	25	alexcrichton	False	False	True	516072399	https://github.com/alexcrichton/filetime	
+find-msvc-tools	0.1.16	2025-08-29	469	2026-11-27	14		True	False	True	853211930	https://github.com/rust-lang/cc-rs	
+fnv	1.0.7	2015-04-06	4267	2020-05-14	2402	Manishearth	False	False	True	1074396358	https://github.com/servo/rust-fnv	
+foldhash	0.2.0	2024-08-12	851	2025-08-23	475	orlp	False	False	True	1000862186	https://github.com/orlp/foldhash	
+futures-channel	0.3.34	2018-03-05	3203	2026-08-11	122	taiki-e	False	False	True	1207304589	https://github.com/rust-lang/futures-rs	
+futures-core	0.3.34	2018-03-05	3203	2026-08-11	122	taiki-e	False	False	True	1297951781	https://github.com/rust-lang/futures-rs	
+futures-executor	0.3.34	2018-03-05	3203	2026-08-11	122	taiki-e	False	False	True	1008281143	https://github.com/rust-lang/futures-rs	
+futures-io	0.3.34	2016-07-31	3785	2026-08-11	122	taiki-e	False	False	True	1144207118	https://github.com/rust-lang/futures-rs	
+futures-macro	0.3.34	2019-11-06	2592	2026-08-11	122	taiki-e	False	False	True	1077629213	https://github.com/rust-lang/futures-rs	
+futures-sink	0.3.34	2018-03-05	3203	2026-08-11	122	taiki-e	False	False	True	1206730666	https://github.com/rust-lang/futures-rs	
+futures-task	0.3.34	2019-07-29	2692	2026-08-11	122	taiki-e	False	False	True	1278737021	https://github.com/rust-lang/futures-rs	
+futures-util	0.3.34	2018-03-05	3203	2026-08-11	122	taiki-e	False	False	True	1282061847	https://github.com/rust-lang/futures-rs	
+futures	0.3.34	2016-07-31	3785	2026-08-11	122	taiki-e	False	False	True	1034256114	https://github.com/rust-lang/futures-rs	
+getrandom	0.4.3	2019-01-19	2883	2026-06-17	177		True	False	True	2998774585	https://github.com/rust-random/getrandom	
+gix-actor	0.45.0	2023-02-17	1393	2026-11-22	19	Byron	False	False	True	70425899	https://github.com/GitoxideLabs/gitoxide	
+gix-attributes	0.38.0	2023-02-17	1393	2026-11-22	19	Byron	False	False	True	60981793	https://github.com/GitoxideLabs/gitoxide	
+gix-bitmap	0.6.2	2023-02-17	1393	2026-11-22	19	Byron	False	False	True	57627515	https://github.com/GitoxideLabs/gitoxide	
+gix-blame	0.21.0	2025-01-18	692	2026-11-22	19	Byron	False	False	True	9249641	https://github.com/GitoxideLabs/gitoxide	
+gix-chunk	0.10.2	2023-02-17	1393	2026-11-22	19	Byron	False	False	True	60121280	https://github.com/GitoxideLabs/gitoxide	
+gix-command	0.12.2	2023-02-17	1393	2026-11-22	19	Byron	False	False	True	59786728	https://github.com/GitoxideLabs/gitoxide	
+gix-commitgraph	0.43.0	2023-02-17	1393	2026-11-22	19	Byron	False	False	True	62765661	https://github.com/GitoxideLabs/gitoxide	
+gix-config-value	0.21.2	2023-02-17	1393	2026-11-22	19	Byron	False	False	True	68446521	https://github.com/GitoxideLabs/gitoxide	
+gix-config	0.63.0	2023-02-17	1393	2026-11-22	19	Byron	False	False	True	69158875	https://github.com/GitoxideLabs/gitoxide	
+gix-date	0.19.0	2023-02-17	1393	2026-11-22	19	Byron	False	False	True	70938784	https://github.com/GitoxideLabs/gitoxide	
+gix-diff	0.71.0	2023-02-17	1393	2026-11-22	19	Byron	False	False	True	62426745	https://github.com/GitoxideLabs/gitoxide	
+gix-discover	0.58.0	2023-02-17	1393	2026-11-22	19	Byron	False	False	True	62767668	https://github.com/GitoxideLabs/gitoxide	
+gix-encoding	0.1.0	2026-11-22	19	2026-11-22	19	Byron	False	False	True	286889	https://github.com/GitoxideLabs/gitoxide	crate first published <90 days ago
+gix-error	0.5.3	2026-01-22	323	2026-11-22	19	Byron	False	False	True	27716855	https://github.com/GitoxideLabs/gitoxide	
+gix-filter	0.37.0	2023-07-01	1259	2026-11-22	19	Byron	False	False	True	56995893	https://github.com/GitoxideLabs/gitoxide	
+gix-fs	1.0.0	2023-04-19	1332	2026-11-22	19	Byron	False	False	True	72808814	https://github.com/GitoxideLabs/gitoxide	
+gix-glob	0.30.0	2023-02-17	1393	2026-11-22	19	Byron	False	False	True	69889195	https://github.com/GitoxideLabs/gitoxide	
+gix-hash	0.29.0	2023-02-17	1393	2026-11-22	19	Byron	False	False	True	74271516	https://github.com/GitoxideLabs/gitoxide	
+gix-hashtable	0.19.0	2023-02-17	1393	2026-11-22	19	Byron	False	False	True	66168223	https://github.com/GitoxideLabs/gitoxide	
+gix-ignore	0.25.0	2023-04-26	1325	2026-11-22	19	Byron	False	False	True	56540240	https://github.com/GitoxideLabs/gitoxide	
+gix-imara-diff	0.3.4	2026-04-24	231	2026-11-22	19	Byron	False	False	True	8208107	https://github.com/GitoxideLabs/gitoxide	
+gix-index	0.59.0	2023-02-17	1393	2026-11-22	19	Byron	False	False	True	60818973	https://github.com/GitoxideLabs/gitoxide	
+gix-lock	27.0.0	2023-02-17	1393	2026-11-22	19	Byron	False	False	True	69397069	https://github.com/GitoxideLabs/gitoxide	
+gix-macros	0.2.2	2023-09-08	1190	2026-11-22	19	Byron	False	False	True	12902387	https://github.com/GitoxideLabs/gitoxide	
+gix-note	0.4.0	2023-08-17	1212	2026-11-22	19	Byron	False	False	True	5461728	https://github.com/GitoxideLabs/gitoxide	
+gix-object	0.67.0	2023-02-17	1393	2026-11-22	19	Byron	False	False	True	71309751	https://github.com/GitoxideLabs/gitoxide	
+gix-odb	0.88.0	2023-02-17	1393	2026-11-22	19	Byron	False	False	True	62355398	https://github.com/GitoxideLabs/gitoxide	
+gix-pack	0.78.0	2023-02-17	1393	2026-11-22	19	Byron	False	False	True	62501111	https://github.com/GitoxideLabs/gitoxide	
+gix-packetline	0.24.2	2023-02-17	1393	2026-11-22	19	Byron	False	False	True	57892921	https://github.com/GitoxideLabs/gitoxide	
+gix-parallel	0.50.2	2026-10-08	64	2026-11-22	19	Byron	False	False	True	4598822	https://github.com/GitoxideLabs/gitoxide	crate first published <90 days ago
+gix-path	0.14.2	2023-02-17	1393	2026-11-22	19	Byron	False	False	True	70950033	https://github.com/GitoxideLabs/gitoxide	
+gix-pathspec	0.23.0	2023-08-22	1207	2026-11-22	19	Byron	False	False	True	55035825	https://github.com/GitoxideLabs/gitoxide	
+gix-protocol	0.69.0	2023-02-17	1393	2026-11-22	19	Byron	False	False	True	58455104	https://github.com/GitoxideLabs/gitoxide	
+gix-quote	0.10.2	2023-02-17	1393	2026-11-22	19	Byron	False	False	True	62614385	https://github.com/GitoxideLabs/gitoxide	
+gix-ref	0.70.0	2023-02-17	1393	2026-11-22	19	Byron	False	False	True	69892034	https://github.com/GitoxideLabs/gitoxide	
+gix-refspec	0.48.0	2023-02-17	1393	2026-11-22	19	Byron	False	False	True	62731641	https://github.com/GitoxideLabs/gitoxide	
+gix-revision	0.53.0	2023-02-17	1393	2026-11-22	19	Byron	False	False	True	62889497	https://github.com/GitoxideLabs/gitoxide	
+gix-revwalk	0.39.0	2023-06-10	1280	2026-11-22	19	Byron	False	False	True	62972247	https://github.com/GitoxideLabs/gitoxide	
+gix-sec	0.17.0	2023-02-17	1393	2026-11-22	19	Byron	False	False	True	67676596	https://github.com/GitoxideLabs/gitoxide	
+gix-shallow	0.16.0	2024-12-22	719	2026-11-22	19	Byron	False	False	True	50424454	https://github.com/GitoxideLabs/gitoxide	
+gix-submodule	0.37.0	2023-08-07	1222	2026-11-22	19	Byron	False	False	True	54983197	https://github.com/GitoxideLabs/gitoxide	
+gix-tempfile	27.0.0	2023-02-17	1393	2026-11-22	19	Byron	False	False	True	71064496	https://github.com/GitoxideLabs/gitoxide	
+gix-trace	0.3.2	2023-06-16	1274	2026-11-22	19	Byron	False	False	True	66824578	https://github.com/GitoxideLabs/gitoxide	
+gix-transport	0.63.0	2023-02-17	1393	2026-11-22	19	Byron	False	False	True	58570081	https://github.com/GitoxideLabs/gitoxide	
+gix-traverse	0.65.0	2023-02-17	1393	2026-11-22	19	Byron	False	False	True	63353339	https://github.com/GitoxideLabs/gitoxide	
+gix-url	0.41.0	2023-02-17	1393	2026-11-22	19	Byron	False	False	True	64438783	https://github.com/GitoxideLabs/gitoxide	
+gix-utils	0.5.3	2023-04-19	1332	2026-11-22	19	Byron	False	False	True	70946043	https://github.com/GitoxideLabs/gitoxide	
+gix-validate	0.13.2	2023-02-17	1393	2026-11-22	19	Byron	False	False	True	79042105	https://github.com/GitoxideLabs/gitoxide	
+gix-worktree-stream	0.40.0	2023-07-22	1238	2026-11-22	19	Byron	False	False	True	30570614	https://github.com/GitoxideLabs/gitoxide	
+gix-worktree	0.60.0	2023-02-17	1393	2026-11-22	19	Byron	False	False	True	57348566	https://github.com/GitoxideLabs/gitoxide	
+gix-zlib	0.4.1	2026-07-23	141	2026-11-22	19	Byron	False	False	True	6424818	https://github.com/GitoxideLabs/gitoxide	
+gix	0.91.0	2023-02-10	1400	2026-11-22	19	Byron	False	False	True	62142972	https://github.com/GitoxideLabs/gitoxide	
+hashbrown	0.14.5	2018-10-29	2965	2024-04-28	957	Amanieu	False	False	True	3517329628	https://github.com/rust-lang/hashbrown	
+hashbrown	0.16.1	2018-10-29	2965	2025-11-20	386	rust-lang-owner	False	False	True	3517329628	https://github.com/rust-lang/hashbrown	
+hashbrown	0.17.2	2018-10-29	2965	2026-11-22	19		True	False	True	3517329628	https://github.com/rust-lang/hashbrown	
+hashlink	0.12.2	2019-07-06	2715	2026-09-07	95	djc	False	False	True	514345325	https://github.com/djc/hashlink	
+http-body-util	0.1.5	2022-10-25	1508	2026-08-12	121	seanmonstar	False	False	True	726210999	https://github.com/hyperium/http-body	
+http-body	1.1.0	2019-04-04	2808	2026-07-13	151	seanmonstar	False	False	True	1215081582	https://github.com/hyperium/http-body	
+http	1.6.0	2014-11-20	4404	2026-12-01	10	seanmonstar	False	False	True	1410706967	https://github.com/hyperium/http	locked version published <14 days ago
+httparse	1.10.1	2015-02-20	4312	2025-03-03	648	seanmonstar	False	False	True	1013960627	https://github.com/seanmonstar/httparse	
+httpdate	1.0.3	2016-10-15	3709	2023-08-13	1216	pyfisch	False	False	True	822452035	https://github.com/pyfisch/httpdate	
+hybrid-array	0.4.15	2022-05-07	1679	2026-09-08	94		True	False	True	316936101	https://github.com/RustCrypto/hybrid-array	
+hyper-util	0.1.21	2022-01-15	1791	2026-09-24	78	seanmonstar	False	False	True	743399018	https://github.com/hyperium/hyper-util	
+hyper	1.13.0	2014-11-22	4402	2026-11-23	18	seanmonstar	False	False	True	1262163017	https://github.com/hyperium/hyper	
+indexmap	2.14.2	2018-01-30	3237	2026-09-05	97	cuviper	False	False	True	2111650078	https://github.com/indexmap-rs/indexmap	
+itoa	1.0.19	2016-06-25	3821	2026-11-09	32	dtolnay	False	False	True	1854822711	https://github.com/dtolnay/itoa	
+jiff-core	1.0.2	2026-06-30	164	2026-11-24	17		True	False	True	140513705	https://github.com/BurntSushi/jiff	
+jiff-static	1.0.3	2025-03-06	645	2026-11-24	17		True	False	True	222800572	https://github.com/BurntSushi/jiff	
+jiff-tzdb-platform	1.0.0	2024-07-09	885	2026-11-15	26		True	False	True	94499218	https://github.com/BurntSushi/jiff	
+jiff-tzdb	1.0.0	2024-07-09	885	2026-11-15	26		True	False	True	105224369	https://github.com/BurntSushi/jiff	
+jiff	1.0.3	2024-02-17	1028	2026-11-24	17		True	False	True	357559049	https://github.com/BurntSushi/jiff	
+js-sys	0.3.107	2018-07-19	3067	2026-10-30	42		True	False	True	691131681	https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/js-sys	
+libc	0.2.191	2015-01-15	4348	2026-10-16	56		True	False	True	2205333373	https://github.com/rust-lang/libc	
+libsqlite3-sys	0.40.0	2015-02-24	4308	2026-11-11	30	gwenn	False	False	True	374594572	https://github.com/rusqlite/rusqlite	
+linux-raw-sys	0.12.1	2021-06-12	2008	2025-12-23	353	sunfishcode	False	False	True	1486567591	https://github.com/sunfishcode/linux-raw-sys	
+lock_api	0.4.14	2018-06-08	3108	2025-10-03	434	Amanieu	False	False	True	1324315034	https://github.com/Amanieu/parking_lot	
+lock_api	0.5.0	2018-06-08	3108	2026-10-21	51	Amanieu	False	False	True	1324315034	https://github.com/Amanieu/parking_lot	
+log	0.4.35	2014-12-13	4381	2026-10-30	42		True	False	True	1720152737	https://github.com/rust-lang/log	
+memchr	2.8.3	2015-06-11	4201	2026-07-08	156	BurntSushi	False	False	True	1958938700	https://github.com/BurntSushi/memchr	
+memmap2	0.9.12	2020-01-18	2519	2026-10-21	51	de-vri-es	False	False	True	484811866	https://github.com/RazrFalcon/memmap2-rs	
+mio	1.2.5	2014-11-11	4413	2026-11-13	28	Thomasdezeeuw	False	False	True	1413794079	https://github.com/tokio-rs/mio	
+nonempty	0.12.0	2019-11-07	2591	2025-07-19	510	FintanH	False	False	True	68503350	https://github.com/cloudhead/nonempty	
+once_cell	1.21.4	2018-08-02	3053	2026-03-12	274	matklad	False	False	True	1715070548	https://github.com/matklad/once_cell	
+parking_lot	0.12.5	2016-05-13	3864	2025-10-03	434	Amanieu	False	False	True	1413700776	https://github.com/Amanieu/parking_lot	
+parking_lot	0.13.0	2016-05-13	3864	2026-10-21	51	Amanieu	False	False	True	1413700776	https://github.com/Amanieu/parking_lot	
+parking_lot_core	0.10.0	2016-08-26	3759	2026-10-21	51	Amanieu	False	False	True	1447863639	https://github.com/Amanieu/parking_lot	
+parking_lot_core	0.9.12	2016-08-26	3759	2025-10-03	434	Amanieu	False	False	True	1447863639	https://github.com/Amanieu/parking_lot	
+pastey	0.2.3	2025-03-09	642	2026-05-20	205	AS1100K	False	False	True	172142326	https://github.com/as1100k/pastey	
+percent-encoding	2.3.2	2017-06-13	3468	2025-08-21	477	valenting	False	False	True	1243147117	https://github.com/servo/rust-url/	
+pin-project-lite	0.2.19	2019-10-22	2607	2026-12-02	9		True	False	True	1419376491	https://github.com/taiki-e/pin-project-lite	locked version published <14 days ago
+pkg-config	0.3.34	2014-11-11	4413	2026-08-14	119	sdroege	False	False	True	1071900377	https://github.com/rust-lang/pkg-config-rs	
+portable-atomic-util	0.2.8	2023-01-15	1426	2026-09-04	98		True	False	True	195631457	https://github.com/taiki-e/portable-atomic-util	
+portable-atomic	1.15.0	2022-02-24	1751	2026-08-09	124		True	False	True	679589919	https://github.com/taiki-e/portable-atomic	
+proc-macro2	1.0.107	2017-07-06	3445	2026-07-19	145	dtolnay	False	False	True	2179327822	https://github.com/dtolnay/proc-macro2	
+prodash	31.0.1	2020-02-16	2490	2026-10-01	71	Byron	False	False	True	70530422	https://github.com/GitoxideLabs/prodash	
+quote	1.0.47	2016-09-03	3751	2026-07-19	145	dtolnay	False	False	True	2191546575	https://github.com/dtolnay/quote	
+r-efi	6.0.0	2018-12-10	2923	2026-02-03	311	dvdhrm	False	False	True	618407031	https://github.com/r-efi/r-efi	
+rand	0.10.4	2015-02-03	4329	2026-11-15	26		True	False	True	2476749219	https://github.com/rust-random/rand	
+rand_core	0.10.1	2017-09-14	3375	2026-04-13	242		True	False	True	2500226335	https://github.com/rust-lang-nursery/rand	
+redox_syscall	0.5.18	2016-11-03	3690	2025-10-04	433	4lDO2	False	False	True	947468990	https://gitlab.redox-os.org/redox-os/kernel	
+redox_syscall	0.9.5	2016-11-03	3690	2026-10-17	55	4lDO2	False	False	True	947468990	https://gitlab.redox-os.org/redox-os/kernel	
+ref-cast-impl	1.0.27	2017-10-09	3350	2026-08-19	114	dtolnay	False	False	True	424384642	https://github.com/dtolnay/ref-cast	
+ref-cast	1.0.27	2017-10-09	3350	2026-08-19	114	dtolnay	False	False	True	424401288	https://github.com/dtolnay/ref-cast	
+regex-automata	0.4.19	2019-01-02	2900	2026-11-18	23	BurntSushi	False	False	True	1676853916	https://github.com/rust-lang/regex	
+regex-syntax	0.8.12	2015-05-27	4216	2026-11-18	23	BurntSushi	False	False	True	1882897421	https://github.com/rust-lang/regex	
+regex	1.13.2	2014-12-13	4381	2026-11-18	23	BurntSushi	False	False	True	1546780612	https://github.com/rust-lang/regex	
+rmcp	3.12.0	2025-03-16	635	2026-11-26	15	alexhancock	False	False	True	63807999	https://github.com/modelcontextprotocol/rust-sdk/	
+rsqlite-vfs	0.2.0	2026-01-17	328	2026-09-20	82	Spxg	False	False	True	24109883	https://github.com/Spxg/sqlite-wasm-rs	
+rusqlite	0.43.0	2014-11-21	4403	2026-11-15	26	gwenn	False	False	True	187697098	https://github.com/rusqlite/rusqlite	
+rustix	1.1.6	2021-10-29	1869	2026-10-27	45	sunfishcode	False	False	True	1577636631	https://github.com/bytecodealliance/rustix	
+rustversion	1.0.23	2019-07-08	2713	2026-07-07	157	dtolnay	False	False	True	1101882926	https://github.com/dtolnay/rustversion	
+same-file	1.0.6	2017-01-08	3624	2020-01-11	2526	BurntSushi	False	False	True	847788360	https://github.com/BurntSushi/same-file	
+schemars	1.2.3	2019-08-08	2682	2026-10-12	60	GREsau	False	False	True	766212952	https://github.com/GREsau/schemars	
+schemars_derive	1.2.3	2019-08-08	2682	2026-10-12	60	GREsau	False	False	True	350673999	https://github.com/GREsau/schemars	
+scopeguard	1.2.0	2015-04-30	4243	2023-07-17	1243	Amanieu	False	False	True	1272353210	https://github.com/bluss/scopeguard	
+serde	1.0.229	2014-12-05	4389	2026-07-18	146	dtolnay	False	True	True	1911999007	https://github.com/serde-rs/serde	yanked
+serde_core	1.0.229	2025-09-13	454	2026-07-18	146	dtolnay	False	True	True	1047448924	https://github.com/serde-rs/serde	yanked
+serde_derive	1.0.229	2016-08-29	3756	2026-07-18	146	dtolnay	False	True	True	1821580132	https://github.com/serde-rs/serde	yanked
+serde_derive_internals	0.30.0	2017-04-20	3522	2026-07-25	139	dtolnay	False	False	True	351547995	https://github.com/serde-rs/serde	
+serde_json	1.0.157	2015-08-07	4144	2026-12-07	4	dtolnay	False	False	True	1820368858	https://github.com/serde-rs/json	locked version published <14 days ago
+serde_spanned	1.1.3	2023-01-20	1421	2026-11-06	35	epage	False	False	True	875312589	https://github.com/toml-rs/toml	
+sha1dc	0.1.5	2026-09-20	82	2026-09-28	74		True	False	True	4858813	https://github.com/srijs/sha1dc	crate first published <90 days ago
+sha2	0.11.3	2016-05-06	3871	2026-11-30	11		True	False	True	1423894643	https://github.com/RustCrypto/hashes	locked version published <14 days ago
+shlex	2.0.1	2015-06-22	4190	2026-05-17	208	fenhl	False	False	True	1272355376	https://github.com/comex/rust-shlex	
+slab	0.4.12	2015-06-15	4197	2026-01-31	314	Darksonn	False	False	True	1279153907	https://github.com/tokio-rs/slab	
+smallvec	1.16.6	2015-04-06	4267	2026-11-18	23		True	False	True	1644482435	https://github.com/smallvec/smallvec	
+socket2	0.6.5	2017-06-07	3474	2026-07-13	151	Thomasdezeeuw	False	False	True	1660206743	https://github.com/rust-lang/socket2	
+sqlite-wasm-rs	0.6.3	2024-12-29	712	2026-11-10	31	Spxg	False	False	True	24881893	https://github.com/Spxg/sqlite-wasm-rs	
+sse-stream	0.2.6	2025-03-21	630	2026-09-03	99	4t145	False	False	True	46906646	https://github.com/4t145/sse-stream/	
+streaming-iterator	0.1.9	2016-12-05	3658	2023-01-06	1435	cuviper	False	False	True	76058413	https://github.com/sfackler/streaming-iterator	
+syn	2.0.119	2016-09-07	3747	2026-07-15	149	dtolnay	False	False	True	3479666381	https://github.com/dtolnay/syn	
+syn	3.0.10	2016-09-07	3747	2026-11-09	32	dtolnay	False	False	True	3479666381	https://github.com/dtolnay/syn	
+tempfile	3.27.0	2015-04-14	4259	2026-03-11	275	Stebalien	False	False	True	1115969895	https://github.com/Stebalien/tempfile	
+thiserror-impl	2.0.21	2019-10-09	2620	2026-09-23	79	dtolnay	False	False	True	2104057196	https://github.com/dtolnay/thiserror	
+thiserror	2.0.21	2019-10-09	2620	2026-09-23	79	dtolnay	False	False	True	2103915454	https://github.com/dtolnay/thiserror	
+tinyvec	1.13.3	2020-01-07	2530	2026-09-13	89	Lokathor	False	False	True	1021424016	https://github.com/Lokathor/tinyvec	
+tokio-macros	2.7.2	2019-04-24	2788	2026-07-29	135	Darksonn	False	False	True	1099788487	https://github.com/tokio-rs/tokio	
+tokio-stream	0.1.19	2020-12-03	2199	2026-07-22	142	Darksonn	False	False	True	656583006	https://github.com/tokio-rs/tokio	
+tokio-util	0.7.20	2018-02-01	3235	2026-10-09	63	Darksonn	False	False	True	1067997890	https://github.com/tokio-rs/tokio	
+tokio	1.54.1	2016-07-01	3815	2026-10-21	51	Darksonn	False	False	True	1336309761	https://github.com/tokio-rs/tokio	
+toml	1.2.3+spec-1.1.0	2014-11-11	4413	2026-11-25	16	epage	False	False	True	1285299972	https://github.com/toml-rs/toml	
+toml_datetime	1.1.3+spec-1.1.0	2022-10-21	1512	2026-11-06	35	epage	False	False	True	1202824536	https://github.com/toml-rs/toml	
+toml_parser	1.1.7+spec-1.1.0	2025-07-08	521	2026-11-25	16	epage	False	False	True	532021539	https://github.com/toml-rs/toml	
+toml_writer	1.2.0+spec-1.1.0	2025-07-08	521	2026-11-04	37	epage	False	False	True	363885209	https://github.com/toml-rs/toml	
+tower-service	0.3.3	2018-02-19	3217	2024-08-13	850	LucioFranco	False	False	True	900155192	https://github.com/tower-rs/tower	
+tracing-attributes	0.1.31	2019-08-08	2682	2025-11-26	380	hds	False	False	True	1033974838	https://github.com/tokio-rs/tracing	
+tracing-core	0.1.36	2019-06-20	2731	2025-12-18	358	hds	False	False	True	1193214679	https://github.com/tokio-rs/tracing	
+tracing	0.1.44	2017-11-27	3301	2025-12-18	358	hds	False	False	True	1182916151	https://github.com/tokio-rs/tracing	
+tree-sitter-c-sharp	0.24.0	2020-10-28	2235	2026-11-18	23	maxbrunsfeld	False	False	True	9621080	https://github.com/tree-sitter/tree-sitter-c-sharp	
+tree-sitter-c	0.24.2	2021-09-15	1913	2026-04-22	233	maxbrunsfeld	False	False	True	15312632	https://github.com/tree-sitter/tree-sitter-c	
+tree-sitter-cpp	0.23.4	2021-03-04	2108	2024-11-11	760	maxbrunsfeld	False	False	True	15750103	https://github.com/tree-sitter/tree-sitter-cpp	
+tree-sitter-go	0.25.0	2020-10-27	2236	2025-08-29	469	maxbrunsfeld	False	False	True	18969512	https://github.com/tree-sitter/tree-sitter-go	
+tree-sitter-java	0.23.5	2020-10-27	2236	2024-12-21	720	maxbrunsfeld	False	False	True	16183223	https://github.com/tree-sitter/tree-sitter-java	
+tree-sitter-javascript	0.25.0	2020-10-27	2236	2025-09-01	466	maxbrunsfeld	False	False	True	20391275	https://github.com/tree-sitter/tree-sitter-javascript	
+tree-sitter-language	0.1.9	2024-08-26	837	2026-10-08	64		True	False	True	58924482	https://github.com/tree-sitter/tree-sitter	
+tree-sitter-python	0.25.0	2020-10-26	2237	2025-09-11	456	maxbrunsfeld	False	False	True	24557765	https://github.com/tree-sitter/tree-sitter-python	
+tree-sitter-ruby	0.23.1	2020-10-27	2236	2024-11-11	760	maxbrunsfeld	False	False	True	10191104	https://github.com/tree-sitter/tree-sitter-ruby	
+tree-sitter-rust	0.24.2	2021-03-04	2108	2026-03-27	259	maxbrunsfeld	False	False	True	28982257	https://github.com/tree-sitter/tree-sitter-rust	
+tree-sitter-typescript	0.23.2	2021-03-09	2103	2024-11-11	760	maxbrunsfeld	False	False	True	23338729	https://github.com/tree-sitter/tree-sitter-typescript	
+tree-sitter	0.27.2	2018-05-18	3129	2026-11-07	34		True	False	True	68068853	https://github.com/tree-sitter/tree-sitter	
+typenum	1.20.1	2015-09-26	4094	2026-05-29	196	paholg	False	False	True	1272518820	https://github.com/paholg/typenum	
+unicode-bom	2.0.3	2018-10-12	2982	2023-11-13	1124	philbooth	False	False	True	68112990	https://gitlab.com/philbooth/unicode-bom	
+unicode-general-category	1.1.0	2019-12-13	2555	2025-09-16	451	wezm	False	False	True	87605170	https://github.com/yeslogic/unicode-general-category	
+unicode-ident	1.0.27	2021-10-02	1896	2026-10-12	60	dtolnay	False	False	True	1930440422	https://github.com/dtolnay/unicode-ident	
+unicode-normalization	0.1.26	2015-04-15	4258	2026-10-16	56	Manishearth	False	False	True	758261549	https://github.com/unicode-rs/unicode-normalization	
+uuid	1.29.3	2014-11-11	4413	2026-11-17	24	KodrAus	False	False	True	1113540786	https://github.com/uuid-rs/uuid	
+vcpkg	0.2.15	2017-04-20	3522	2021-06-19	2001	waych	False	False	True	670196775	https://github.com/mcgoo/vcpkg-rs	
+walkdir	2.5.1	2015-09-27	4093	2026-11-21	20	BurntSushi	False	False	True	872484471	https://github.com/BurntSushi/walkdir	
+wasi	0.11.1+wasi-snapshot-preview1	2019-03-27	2816	2025-06-10	549	alexcrichton	False	False	True	979390470	https://github.com/bytecodealliance/wasi-rs	
+wasm-bindgen-macro-support	0.2.130	2018-08-13	3042	2026-10-30	42		True	False	True	742377096	https://github.com/wasm-bindgen/wasm-bindgen/tree/main/crates/macro-support	
+wasm-bindgen-macro	0.2.130	2018-03-06	3202	2026-10-30	42		True	False	True	742174913	https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/macro	
+wasm-bindgen-shared	0.2.130	2018-03-06	3202	2026-10-30	42		True	False	True	741686720	https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/shared	
+wasm-bindgen	0.2.130	2018-03-06	3202	2026-10-30	42		True	False	True	743190792	https://github.com/wasm-bindgen/wasm-bindgen	
+winapi-util	0.1.11	2018-08-25	3030	2025-09-07	460	BurntSushi	False	False	True	552403389	https://github.com/BurntSushi/winapi-util	
+windows-link	0.2.1	2024-07-17	877	2025-10-06	431	kennykerr	False	False	True	661538041	https://github.com/microsoft/windows-rs	
+windows-sys	0.61.2	2021-10-18	1880	2025-10-06	431	kennykerr	False	False	True	2148551922	https://github.com/microsoft/windows-rs	
+winnow	1.0.5	2023-02-22	1388	2026-11-05	36	epage	False	False	True	1350106935	https://github.com/winnow-rs/winnow	
+winreg	0.56.0	2015-04-17	4256	2026-03-14	272	gentoo90	False	False	True	279039461	https://github.com/gentoo90/winreg-rs	
+zlib-rs	0.6.9	2024-02-23	1022	2026-11-24	17	folkertdev	False	False	True	328854207	https://github.com/trifectatechfoundation/zlib-rs	
+zmij	1.0.23	2025-12-18	358	2026-07-13	151	dtolnay	False	False	True	859503012	https://github.com/dtolnay/zmij	

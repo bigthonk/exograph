@@ -1,0 +1,618 @@
+{
+  "outcomes": [
+    {
+      "scenario": "Baseline",
+      "summary": "Success",
+      "log_path": "log/baseline.log",
+      "diff_path": null,
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 149.23328775,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "--locked"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 13.97298275,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "--locked",
+            "-E",
+            "test(/^git::/) - test(=git::mirror::tests::a_mirror_with_many_refs_passes_the_layout_check) - test(=git::mirror::tests::a_mirror_with_a_link_inside_its_refs_or_objects_is_refused) - test(=git::mirror::tests::blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place)"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/git/mod.rs:43:9: replace ObjectFormat::as_str -> &'static str with \"\"",
+          "package": "exograph",
+          "file": "src/git/mod.rs",
+          "function": {
+            "function_name": "ObjectFormat::as_str",
+            "return_type": "-> &'static str",
+            "span": {
+              "start": {
+                "line": 41,
+                "column": 5
+              },
+              "end": {
+                "line": 47,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 43,
+              "column": 9
+            },
+            "end": {
+              "line": 46,
+              "column": 10
+            }
+          },
+          "replacement": "\"\"",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__git__mod.rs_line_43_col_9.log",
+      "diff_path": "diff/src__git__mod.rs_line_43_col_9.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 61.182967916,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "--locked"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 7.048210625,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "--locked",
+            "-E",
+            "test(/^git::/) - test(=git::mirror::tests::a_mirror_with_many_refs_passes_the_layout_check) - test(=git::mirror::tests::a_mirror_with_a_link_inside_its_refs_or_objects_is_refused) - test(=git::mirror::tests::blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place)"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/git/mod.rs:43:9: replace ObjectFormat::as_str -> &'static str with \"xyzzy\"",
+          "package": "exograph",
+          "file": "src/git/mod.rs",
+          "function": {
+            "function_name": "ObjectFormat::as_str",
+            "return_type": "-> &'static str",
+            "span": {
+              "start": {
+                "line": 41,
+                "column": 5
+              },
+              "end": {
+                "line": 47,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 43,
+              "column": 9
+            },
+            "end": {
+              "line": 46,
+              "column": 10
+            }
+          },
+          "replacement": "\"xyzzy\"",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__git__mod.rs_line_43_col_9_001.log",
+      "diff_path": "diff/src__git__mod.rs_line_43_col_9_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 101.97028725,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "--locked"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 10.345966792,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "--locked",
+            "-E",
+            "test(/^git::/) - test(=git::mirror::tests::a_mirror_with_many_refs_passes_the_layout_check) - test(=git::mirror::tests::a_mirror_with_a_link_inside_its_refs_or_objects_is_refused) - test(=git::mirror::tests::blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place)"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/git/mod.rs:50:9: replace ObjectFormat::parse -> Option<ObjectFormat> with None",
+          "package": "exograph",
+          "file": "src/git/mod.rs",
+          "function": {
+            "function_name": "ObjectFormat::parse",
+            "return_type": "-> Option<ObjectFormat>",
+            "span": {
+              "start": {
+                "line": 49,
+                "column": 5
+              },
+              "end": {
+                "line": 55,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 50,
+              "column": 9
+            },
+            "end": {
+              "line": 54,
+              "column": 10
+            }
+          },
+          "replacement": "None",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__git__mod.rs_line_50_col_9.log",
+      "diff_path": "diff/src__git__mod.rs_line_50_col_9.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 70.161957416,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "--locked"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 9.359352042,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "--locked",
+            "-E",
+            "test(/^git::/) - test(=git::mirror::tests::a_mirror_with_many_refs_passes_the_layout_check) - test(=git::mirror::tests::a_mirror_with_a_link_inside_its_refs_or_objects_is_refused) - test(=git::mirror::tests::blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place)"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/git/mod.rs:50:9: replace ObjectFormat::parse -> Option<ObjectFormat> with Some(Default::default())",
+          "package": "exograph",
+          "file": "src/git/mod.rs",
+          "function": {
+            "function_name": "ObjectFormat::parse",
+            "return_type": "-> Option<ObjectFormat>",
+            "span": {
+              "start": {
+                "line": 49,
+                "column": 5
+              },
+              "end": {
+                "line": 55,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 50,
+              "column": 9
+            },
+            "end": {
+              "line": 54,
+              "column": 10
+            }
+          },
+          "replacement": "Some(Default::default())",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/src__git__mod.rs_line_50_col_9_001.log",
+      "diff_path": "diff/src__git__mod.rs_line_50_col_9_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 43.573628125,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "--locked"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/git/mod.rs:51:13: delete match arm \"sha1\" in ObjectFormat::parse",
+          "package": "exograph",
+          "file": "src/git/mod.rs",
+          "function": {
+            "function_name": "ObjectFormat::parse",
+            "return_type": "-> Option<ObjectFormat>",
+            "span": {
+              "start": {
+                "line": 49,
+                "column": 5
+              },
+              "end": {
+                "line": 55,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 51,
+              "column": 13
+            },
+            "end": {
+              "line": 51,
+              "column": 48
+            }
+          },
+          "replacement": "",
+          "genre": "MatchArm"
+        }
+      },
+      "summary": "MissedMutant",
+      "log_path": "log/src__git__mod.rs_line_51_col_13.log",
+      "diff_path": "diff/src__git__mod.rs_line_51_col_13.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 98.788627375,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "--locked"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 38.284645541,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "--locked",
+            "-E",
+            "test(/^git::/) - test(=git::mirror::tests::a_mirror_with_many_refs_passes_the_layout_check) - test(=git::mirror::tests::a_mirror_with_a_link_inside_its_refs_or_objects_is_refused) - test(=git::mirror::tests::blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place)"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/git/mod.rs:52:13: delete match arm \"sha256\" in ObjectFormat::parse",
+          "package": "exograph",
+          "file": "src/git/mod.rs",
+          "function": {
+            "function_name": "ObjectFormat::parse",
+            "return_type": "-> Option<ObjectFormat>",
+            "span": {
+              "start": {
+                "line": 49,
+                "column": 5
+              },
+              "end": {
+                "line": 55,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 52,
+              "column": 13
+            },
+            "end": {
+              "line": 52,
+              "column": 52
+            }
+          },
+          "replacement": "",
+          "genre": "MatchArm"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__git__mod.rs_line_52_col_13.log",
+      "diff_path": "diff/src__git__mod.rs_line_52_col_13.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 156.801756167,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "--locked"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 30.571938542,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "--locked",
+            "-E",
+            "test(/^git::/) - test(=git::mirror::tests::a_mirror_with_many_refs_passes_the_layout_check) - test(=git::mirror::tests::a_mirror_with_a_link_inside_its_refs_or_objects_is_refused) - test(=git::mirror::tests::blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place)"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/git/mod.rs:59:9: replace ObjectFormat::oid_len -> usize with 0",
+          "package": "exograph",
+          "file": "src/git/mod.rs",
+          "function": {
+            "function_name": "ObjectFormat::oid_len",
+            "return_type": "-> usize",
+            "span": {
+              "start": {
+                "line": 57,
+                "column": 5
+              },
+              "end": {
+                "line": 63,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 59,
+              "column": 9
+            },
+            "end": {
+              "line": 62,
+              "column": 10
+            }
+          },
+          "replacement": "0",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__git__mod.rs_line_59_col_9.log",
+      "diff_path": "diff/src__git__mod.rs_line_59_col_9.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 236.62468775,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "--locked"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 65.6091605,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "--locked",
+            "-E",
+            "test(/^git::/) - test(=git::mirror::tests::a_mirror_with_many_refs_passes_the_layout_check) - test(=git::mirror::tests::a_mirror_with_a_link_inside_its_refs_or_objects_is_refused) - test(=git::mirror::tests::blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place)"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/git/mod.rs:59:9: replace ObjectFormat::oid_len -> usize with 1",
+          "package": "exograph",
+          "file": "src/git/mod.rs",
+          "function": {
+            "function_name": "ObjectFormat::oid_len",
+            "return_type": "-> usize",
+            "span": {
+              "start": {
+                "line": 57,
+                "column": 5
+              },
+              "end": {
+                "line": 63,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 59,
+              "column": 9
+            },
+            "end": {
+              "line": 62,
+              "column": 10
+            }
+          },
+          "replacement": "1",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__git__mod.rs_line_59_col_9_001.log",
+      "diff_path": "diff/src__git__mod.rs_line_59_col_9_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 190.374490667,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "--locked"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 58.8902485,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "--locked",
+            "-E",
+            "test(/^git::/) - test(=git::mirror::tests::a_mirror_with_many_refs_passes_the_layout_check) - test(=git::mirror::tests::a_mirror_with_a_link_inside_its_refs_or_objects_is_refused) - test(=git::mirror::tests::blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place)"
+          ]
+        }
+      ]
+    }
+  ],
+  "total_mutants": 8,
+  "missed": 1,
+  "caught": 6,
+  "timeout": 0,
+  "unviable": 1,
+  "success": 0,
+  "start_time": "2026-12-14T05:59:12.857969Z",
+  "end_time": null,
+  "cargo_mutants_version": "27.1.0"
+}

@@ -1,0 +1,18 @@
+src/git/mod.rs:426:36: replace > with == in transfer_limit
+src/git/mod.rs:426:36: replace > with < in transfer_limit
+src/git/mod.rs:426:36: replace > with >= in transfer_limit
+src/git/mod.rs:497:5: replace ssh_command_is_free -> bool with true
+src/git/mod.rs:497:54: replace || with && in ssh_command_is_free
+src/git/mod.rs:497:5: replace ssh_command_is_free -> bool with false
+src/git/mod.rs:591:39: replace && with || in run_git_input
+src/git/mod.rs:649:24: replace * with / in run_git_input
+src/git/mirror.rs:74:21: replace match guard meta.file_type().is_symlink() with false in check_layout
+src/git/mirror.rs:81:19: replace match guard e.kind() == std::io::ErrorKind::NotFound with true in check_layout
+src/git/mirror.rs:81:19: replace match guard e.kind() == std::io::ErrorKind::NotFound with false in check_layout
+src/git/mirror.rs:93:23: replace match guard e.kind() == std::io::ErrorKind::NotFound with true in check_layout
+src/git/mirror.rs:81:28: replace == with != in check_layout
+src/git/mirror.rs:136:5: replace find_link -> std::io::Result<Option<PathBuf>> with Ok(None)
+src/git/mirror.rs:138:25: replace match guard meta.file_type().is_symlink() with false in find_link
+src/git/mirror.rs:140:23: replace match guard e.kind() == std::io::ErrorKind::NotFound with true in find_link
+src/git/mirror.rs:199:31: replace || with && in is_git_directory
+src/git/mirror.rs:235:19: replace match guard e.kind() == std::io::ErrorKind::AlreadyExists with true in write_new_file

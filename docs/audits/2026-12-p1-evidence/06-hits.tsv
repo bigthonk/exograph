@@ -1,0 +1,37 @@
+file:line	snippet	class	reason
+Cargo.toml (cargo tree -i notify)	error: package ID specification `notify` did not match any packages	not applicable	Exit 101: no file-system watcher crate. Changes are found by a timed summary instead (server.rs:373), so no event can be dropped or overflow.
+src/mcp/server.rs:221	self.signal.nudge();	not applicable	A wake-up after a successful note_append, not a detector. own_writes_are_indexed_once_and_not_rewritten shows one pass and no further catalog write.
+src/mcp/server.rs:282	nudged: bool,	not applicable	Field declaration of the wake-up flag.
+src/mcp/server.rs:312	self.nudge();	not applicable	Damage report wakes the indexer; repair() resets vault_seen (server.rs:758) so the vault is rebuilt.
+src/mcp/server.rs:325	pub(crate) fn nudge(&self) {	not applicable	Declaration of the wake-up function.
+src/mcp/server.rs:326	self.state().nudged = true;	not applicable	Sets the flag under the mutex; see the wait() row.
+src/mcp/server.rs:342	if state.nudged {	internal invariant	A nudge that arrives during a pass sets the flag under the same mutex (server.rs:326); wait() sees it at once (server.rs:342-344), so a nudge is never lost.
+src/mcp/server.rs:343	state.nudged = false;	internal invariant	Same as server.rs:342: the flag is cleared only by the waiter that saw it.
+src/mcp/server.rs:489	if let Err(panic) = catch_unwind(AssertUnwindSafe(|| self.tick())) {	not applicable	Panic guard around a pass (P0 check 0.7, finding list item 48); not a detector.
+src/mcp/server.rs:501	fn tick(&mut self) {	input-reachable defect	The tick is the only reconciliation. It compares a vault summary with memory and remote heads with catalog heads, and never checks the index files. P1-06-3 (deleted shard) and P1-06-4 (deleted catalog) follow.
+src/mcp/server.rs:587	signal.nudge();	not applicable	Wakes the indexer when a retried repository finishes; not a detector.
+src/mcp/server.rs:62	pub const VAULT_CHECK_SECONDS: u64 = 5;	not applicable	Constant: the longest tick, 5 s. Used by tick_length (server.rs:473).
+src/mcp/server.rs:363	/// [`vault_fingerprint`] of every vault of the root (contract 7.2), each under 	not applicable	Doc comment.
+src/mcp/server.rs:364	fn vaults_fingerprint(root: &Root) -> String {	input-reachable defect	The summary of all vaults. Its input is path, size and mtime only, so a same-size edit that keeps the mtime is missed: P1-06-1.
+src/mcp/server.rs:368	out.push_str(&format!("{id}\n{}\n", vault_fingerprint(&dir)));	not applicable	Concatenates per-vault summaries under their ids; a vault added or removed changes the text (deleting_and_recreating_* tests pass).
+src/mcp/server.rs:373	pub(crate) fn vault_fingerprint(vault: &Path) -> String {	input-reachable defect	Skips a directory it cannot list and a file whose metadata fails, without a word, while walk_from (vault/index.rs:106-110) and index_one (vault/index.rs:556,562) fail the whole pass on the same paths: P1-06-2. It hashes size and mtime, not content: P1-06-1.
+src/mcp/server.rs:429	vault_seen: Option<String>,	not applicable	Field: the summary last indexed, kept in memory only; that is why P1-06-4 is not repaired.
+src/mcp/server.rs:468	fn tick_length(&self) -> Duration {	not applicable	Tick length = poll_seconds clamped to 1..=5 s.
+src/mcp/server.rs:473	.clamp(1, VAULT_CHECK_SECONDS.max(1)),	internal invariant	clamp(1, 5) keeps the tick between 1 and 5 s for any poll_seconds; VAULT_CHECK_SECONDS.max(1) keeps the upper bound >= the lower bound, so clamp cannot panic.
+src/mcp/server.rs:477	fn poll_due(&self) -> bool {	not applicable	Poll timer for remotes.
+src/mcp/server.rs:495	if self.signal.wait(self.tick_length()) {	not applicable	Sleep between ticks; see the wait() rows.
+src/mcp/server.rs:510	self.vault_seen = None;	internal invariant	When the lease file is gone (index/ deleted), vault_seen is reset, so the next holder rebuilds everything. deleting_and_recreating_the_whole_root_converges passes.
+src/mcp/server.rs:538	if self.poll_due() {	not applicable	First full pass at the poll pace.
+src/mcp/server.rs:543	self.check_vault(&lease);	not applicable	Vault check while the first pass keeps failing.
+src/mcp/server.rs:548	if self.poll_due() {	not applicable	Remote poll; behind-detection is in store/indexer.rs:910-980 (poll_one), which rebuilds only when the mirror is missing (912), the catalog row is missing (915) or heads differ (954). A missing shard is none of these: P1-06-3.
+src/mcp/server.rs:552	self.check_vault(&lease);	not applicable	Vault check every tick.
+src/mcp/server.rs:629	let pause = self.tick_length();	not applicable	Vault checks keep running during a long repository pass.
+src/mcp/server.rs:642	self.check_vault(lease);	not applicable	Vault check beside a running repository pass.
+src/mcp/server.rs:693	let vault = vaults_fingerprint(&self.root);	internal invariant	Summary taken before the repository sync and the catalog pass; a file changed during the pass makes the next tick differ and rebuild (server.rs:724-726). At worst one extra pass.
+src/mcp/server.rs:726	self.vault_seen = Some(vault);	internal invariant	Stores the summary taken before the pass (server.rs:693), never one taken after, so a change during the pass is not marked as seen.
+src/mcp/server.rs:758	self.vault_seen = None;	internal invariant	repair() resets vault_seen after deleting a damaged file, so the vault is rebuilt.
+src/mcp/server.rs:805	fn check_vault(&mut self, lease: &Lease) {	not applicable	Declaration.
+src/mcp/server.rs:806	let vault = vaults_fingerprint(&self.root);	internal invariant	Summary taken before sync_vault reads the files (server.rs:810), so a change during the pass shows at the next tick.
+src/mcp/server.rs:807	if self.vault_seen.as_deref() == Some(vault.as_str()) {	input-reachable defect	Compares only with the in-memory summary. A catalog deleted under the server is recreated empty and never refilled when no repository forces a catalog pass: P1-06-4.
+src/mcp/server.rs:811	Ok(_) => self.vault_seen = Some(vault),	input-reachable defect	vault_seen is updated only on success, so a failing pass is retried every tick (good); but one unreadable path fails every vault, and the retry rebuilds and rolls back all vaults each tick: P1-06-2.
+src/mcp/server.rs:896	vault_seen: None,	not applicable	Initial value None: the first tick always indexes the vaults.

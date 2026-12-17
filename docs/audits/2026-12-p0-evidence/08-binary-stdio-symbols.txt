@@ -1,0 +1,17 @@
+# Audit P0, check 0.8, commit 82c8c3f. Which C stdio entry points the built binaries import (macOS arm64).
+# A C library (bundled SQLite, tree-sitter) can reach stdout through stdio only via ___stdoutp, printf, puts, putchar or vprintf; none is imported.
+$ nm -u target/debug/exograph | grep -iE 'print|puts|putc|stdout|stderr|fwrite'
+___snprintf_chk
+___stderrp
+___vsnprintf_chk
+_fprintf
+_fputc
+_fputs
+$ nm -u target/release/exograph | grep -iE 'print|puts|putc|stdout|stderr|fwrite'
+___stderrp
+_fprintf
+_fputc
+_fputs
+_fwrite
+_snprintf
+_vsnprintf

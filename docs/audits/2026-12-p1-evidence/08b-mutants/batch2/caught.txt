@@ -1,0 +1,6 @@
+src/vault/append.rs:307:5: replace looks_like_sources -> bool with true
+src/vault/append.rs:307:28: replace == with != in looks_like_sources
+src/vault/append.rs:307:5: replace looks_like_sources -> bool with false
+src/vault/append.rs:313:5: replace looks_hidden -> bool with true
+src/vault/append.rs:313:5: replace looks_hidden -> bool with false
+src/vault/append.rs:320:5: replace same_dir_as_sources -> bool with true

@@ -1,0 +1,9 @@
+src/git/mod.rs:386:5: replace git_command -> Result<Command> with Ok(Default::default())
+src/git/mod.rs:649:24: replace * with + in run_git_input
+src/git/mod.rs:673:5: replace ls_remote -> Result<Vec<RefTarget>> with Ok(vec![Default::default()])
+src/git/mod.rs:689:5: replace ls_remote_with_default -> Result<(Vec<RefTarget>, Option<String>)> with Ok((vec![Default::default()], None))
+src/git/mod.rs:689:5: replace ls_remote_with_default -> Result<(Vec<RefTarget>, Option<String>)> with Ok((vec![Default::default()], Some(String::new())))
+src/git/mod.rs:689:5: replace ls_remote_with_default -> Result<(Vec<RefTarget>, Option<String>)> with Ok((vec![Default::default()], Some("xyzzy".into())))
+src/git/mirror.rs:421:9: replace Mirror::ensure -> Result<(Mirror, bool)> with Ok((Default::default(), true))
+src/git/mirror.rs:421:9: replace Mirror::ensure -> Result<(Mirror, bool)> with Ok((Default::default(), false))
+src/git/mirror.rs:474:9: replace Mirror::open -> Result<Mirror> with Ok(Default::default())

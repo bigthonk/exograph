@@ -1,0 +1,963 @@
+#!/usr/bin/env python3
+"""The Exograph demo tour: the beats of demo/scenario/beats.json, each asked of a plain
+folder of notes in git (left, "without") and of Exograph (right, "with").
+
+    demo/tour [--pace SECONDS] [--clear] [--width N]
+    demo/tour --check
+
+Run `demo/setup` first. The tour reads demo/.root (the Exograph root) and demo/.twin
+(the same notes as a plain git folder); it never changes either. The one write it makes
+goes to a scratch copy of the root, which it deletes afterwards.
+
+  --pace     wait this many seconds after each step (for recording)
+  --clear    clear the screen before each step (for recording)
+  --width    columns to lay out for; default the terminal's. Below 100 the two sides
+             are printed one after the other.
+  --check    print only one PASS or FAIL line per check, and exit 1 on any failure.
+             The checks: every expectation of beats.json; every argument of every call
+             against the input schemas in docs/contract/tools-v2.json; every response
+             field the tour reads, against the response shapes of docs/CONTRACT.md
+             (sections 3.2, 3.3, 5.2, 7.5 and 7.6) and against the real responses; and
+             the closing scorecard against docs/landscape/matrix.md and docs/EVAL.md.
+
+Colour only on a terminal, and never when NO_COLOR is set. Python standard library
+only, 3.9 or later. Needs system git and a POSIX shell for the left column.
+"""
+import argparse, json, os, re, shutil, subprocess, sys, tempfile, time
+
+DEMO = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(DEMO)
+sys.path.insert(0, DEMO)
+sys.dont_write_bytecode = True
+import seed  # noqa: E402  demo/seed.py: its stdio MCP session, for the one live write
+CLIENT = {"name": "exograph-demo-tour", "version": "1"}
+
+# The response fields the tour's own code reads, beyond those named in beats.json
+# (an unexpected error is printed by its code and message).
+OWN_FIELDS = [("error", "error.code"), ("error", "error.message")]
+
+
+Fail = seed.Fail      # any failure of a run; seed.Session raises it too
+
+
+# ---------------------------------------------------------------------------
+# Paths into a response: a.b, a[], a[k=v], a[0], a.* (each value of a map), and "."
+# for the value itself
+# ---------------------------------------------------------------------------
+
+SEG = re.compile(r"^([^\[\]]*)((?:\[[^\]]*\])*)$")
+
+
+def split_path(path):
+    """'hits[loc.line_id=x].line.author' -> [('hits', ['loc.line_id=x']), ('line', []), ...]"""
+    parts, depth, cur = [], 0, ""
+    for ch in path:
+        if ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth -= 1
+        if ch == "." and depth == 0:
+            parts.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    parts.append(cur)
+    out = []
+    for p in parts:
+        if p == "":
+            continue
+        m = SEG.match(p)
+        if not m:
+            raise Fail("bad path %r" % path)
+        out.append((m.group(1), re.findall(r"\[([^\]]*)\]", m.group(2))))
+    return out
+
+
+def norm_path(path):
+    """The path the contract is asked about: every bracket becomes [], and the keys a
+    filter reads are returned as paths of their own."""
+    segs, extra, out = split_path(path), [], []
+    for name, brackets in segs:
+        s = name
+        for b in brackets:
+            if "=" in b:
+                key = b.split("=", 1)[0]
+                extra.append(".".join(out + [s + "[]"]) + "." + key)
+            s += "[]"
+        out.append(s)
+    return [".".join(out)] + [x for e in extra for x in norm_path(e)]
+
+
+class Reader:
+    """Reads response fields by path, and remembers every path it was asked for."""
+
+    def __init__(self):
+        self.read = set()
+
+    def get(self, ctx, obj, path, base=""):
+        full = (base + "." + path if base and path != "." else base or path).strip(".")
+        for p in norm_path(full):
+            self.read.add((ctx, p))
+        return walk(obj, path)
+
+
+def walk(obj, path):
+    if path in (".", ""):
+        return [obj]
+    vals = [obj]
+    for name, brackets in split_path(path):
+        nxt = []
+        for v in vals:
+            if not isinstance(v, dict):
+                continue
+            if name == "*":
+                xs = [v[k] for k in sorted(v)]
+            elif name in v:
+                xs = [v[name]]
+            else:
+                continue
+            if not brackets:
+                nxt.extend(xs)
+                continue
+            items = xs
+            for b in brackets:
+                new = []
+                for it in items:
+                    if not isinstance(it, list):
+                        continue
+                    if b == "":
+                        new.extend(it)
+                    elif b.isdigit():
+                        if int(b) < len(it):
+                            new.append(it[int(b)])
+                    else:
+                        key, want = b.split("=", 1)
+                        new.extend(e for e in it if walk(e, key)[:1] == [want])
+                items = new
+            nxt.extend(items)
+        vals = nxt
+    return vals
+
+
+def flat(vals):
+    return vals[0] if len(vals) == 1 and isinstance(vals[0], list) else vals
+
+
+def expect_ok(e, vals, exitcode):
+    """(ok, description) for one expectation of beats.json."""
+    if "exit" in e:
+        return exitcode == e["exit"], "exit status %s (got %s)" % (e["exit"], exitcode)
+    p = e["path"]
+    if "is" in e:
+        return len(vals) == 1 and vals[0] == e["is"], "%s is %s (got %s)" % (p, js(e["is"]), js(vals))
+    if "all" in e:
+        return bool(vals) and all(v == e["all"] for v in vals), "%s all %s (got %s)" % (p, js(e["all"]), js(vals))
+    if "list" in e:
+        return vals == e["list"], "%s is the list %s (got %s)" % (p, js(e["list"]), js(vals))
+    if "contains" in e:
+        return e["contains"] in flat(vals), "%s contains %s" % (p, js(e["contains"]))
+    if "excludes" in e:
+        return bool(vals) and e["excludes"] not in flat(vals), "%s excludes %s (got %s)" % (p, js(e["excludes"]), js(flat(vals)))
+    if "count" in e:
+        n = len(flat(vals)) if vals else None
+        return n == e["count"], "%s count %d (got %s)" % (p, e["count"], n)
+    if "match" in e:
+        return any(isinstance(v, str) and e["match"] in v for v in vals), "%s has a value containing %s" % (p, js(e["match"]))
+    if "absent" in e:
+        return not vals, "%s is absent (got %s)" % (p, js(vals))
+    raise Fail("unknown expectation %s" % js(e))
+
+
+def js(x):
+    return json.dumps(x, ensure_ascii=False)
+
+
+# ---------------------------------------------------------------------------
+# Rows: "{path}", "{#path}", "{path|short}", "[[ dropped when a value is empty ]]"
+# ---------------------------------------------------------------------------
+
+STAMP = re.compile(r"\s+#(stated|inferred|hunch)\b.*$")
+
+
+def fmt_value(vals, filt):
+    if filt == "uniq":
+        seen = []
+        for v in vals:
+            if v not in seen:
+                seen.append(v)
+        vals = seen
+    out = []
+    for v in vals:
+        if isinstance(v, list):
+            v = ", ".join(str(x) for x in v)
+        elif v is None:
+            v = ""
+        v = str(v)
+        if filt == "short":
+            v = v[:8]
+        elif filt == "day":
+            v = v[:10]
+        elif filt == "body":
+            v = re.sub(r"^- \[[a-z0-9_-]+\] ", "", STAMP.sub("", v))
+            v = re.sub(r"; replaces \[\[[^\]]*\]\]$", "", v)
+        out.append(v)
+    return ", ".join(out)
+
+
+def render_row(reader, ctx, obj, row, base):
+    def one(text):
+        empty = [False]
+
+        def sub(m):
+            expr = m.group(1)
+            if expr.startswith("#"):
+                vals = reader.get(ctx, obj, expr[1:], base)
+                return str(len(flat(vals))) if vals else "0"
+            path, _, filt = expr.partition("|")
+            s = fmt_value(reader.get(ctx, obj, path, base), filt)
+            if s == "":
+                empty[0] = True
+            return s
+        return re.sub(r"\{([^{}]+)\}", sub, text), empty[0]
+
+    def opt(m):
+        s, empty = one(m.group(1))
+        return "" if empty else s
+    text = re.sub(r"\[\[(.*?)\]\]", opt, row, flags=re.S)
+    return one(text)[0]
+
+
+def row_paths(row, base=""):
+    out = []
+    for expr in re.findall(r"\{([^{}]+)\}", row):
+        p = expr.lstrip("#").partition("|")[0]
+        full = (base + "." + p if base and p != "." else base or p).strip(".")
+        out += norm_path(full)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Running the beats
+# ---------------------------------------------------------------------------
+
+def subst(x, lines):
+    """$line:<key> -> that line's id in seeded.json."""
+    if isinstance(x, str) and x.startswith("$line:"):
+        key = x[6:]
+        if key not in lines:
+            raise Fail("seeded.json has no line %r" % key)
+        return lines[key]["line_id"]
+    if isinstance(x, str) and "$line:" in x:
+        return re.sub(r"\$line:([a-z0-9-]+)", lambda m: subst("$line:" + m.group(1), lines), x)
+    if isinstance(x, list):
+        return [subst(v, lines) for v in x]
+    if isinstance(x, dict):
+        return {k: subst(v, lines) for k, v in x.items()}
+    return x
+
+
+def chain_args(who, fors):
+    out = ["--as", who]
+    for f in fors or []:
+        out += ["--for", f]
+    return out
+
+
+def ctx_of(path, tool):
+    """The response shape a path is read from: a path under error reads the error."""
+    return "error" if path.split(".")[0].split("[")[0] == "error" else tool
+
+
+class Run:
+    def __init__(self, a, beats, lines):
+        self.a, self.beats, self.lines = a, beats, lines
+        self.reader = Reader()
+        self.responses = []      # (tool, response) for every call, errors as ("error", ...)
+        self.results = []        # (ok, label)
+        self.ncalls = 0
+
+    def check(self, ok, label):
+        self.results.append((bool(ok), label))
+
+    # -- the left column --------------------------------------------------
+    def left(self, step):
+        w = step["without"]
+        notes = os.path.join(self.a.twin, "notes")
+        out = []
+        for cmd in w.get("commands", []):
+            r = subprocess.run(["sh", "-c", cmd], cwd=notes, capture_output=True, text=True,
+                               env=dict(os.environ, GIT_PAGER="cat", LC_ALL="C"))
+            text = r.stdout.rstrip("\n")
+            out.append((cmd, text.split("\n") if text else []))
+        joined = "\n".join("\n".join(o) for _, o in out)
+        for e in w.get("expect", []):
+            s = e["stdout_contains"]
+            self.check(s in joined, "%s without: output contains %s" % (step["id"], js(s)))
+        return out
+
+    # -- the right column ---------------------------------------------------
+    def call_cli(self, c, args):
+        argv = [self.a.binary, "call", "--root", self.a.root] + chain_args(c["as"], c.get("for")) + \
+               [c["tool"], json.dumps(args)]
+        r = subprocess.run(argv, capture_output=True, text=True)
+        try:
+            resp = json.loads(r.stdout)
+        except ValueError:
+            raise Fail("exograph call %s gave no JSON (exit %d): %s" % (c["tool"], r.returncode, r.stderr.strip()[-500:]))
+        return resp, r.returncode
+
+    def right(self, step):
+        w = step["with"]
+        sess = w.get("session")
+        shown, scratch, session = [], None, None
+        if sess:
+            scratch = tempfile.mkdtemp(prefix="exograph-tour-")
+            root = os.path.join(scratch, "root")
+            shutil.copytree(self.a.root, root, symlinks=True)
+            seed.CLIENT = CLIENT
+            argv = [self.a.binary, "serve", "--root", root] + chain_args(sess["as"], sess.get("for"))
+            session = seed.Session(argv)
+        try:
+            got = []
+            for c in w["calls"]:
+                args = subst(c["args"], self.lines)
+                args = resolve_from(args, got, w["calls"], self.reader)
+                if session:
+                    try:
+                        resp, rc = session.call(c["tool"], args), 0
+                    except seed.ToolError as e:  # its text is the error JSON
+                        resp, rc = json.loads(str(e)), 1
+                else:
+                    resp, rc = self.call_cli(c, args)
+                self.ncalls += 1
+                got.append(resp)
+                is_err = isinstance(resp, dict) and "error" in resp and rc != 0
+                self.responses.append(("error" if is_err else c["tool"], resp))
+                label = "%s %s%s" % (step["id"], c["tool"], who_label(c, sess))
+                bad = schema_problems(self.a.tools_v2, c["tool"], args)
+                self.check(not bad, "%s: arguments match tools-v2.json%s" % (
+                    label, "" if not bad else " (" + "; ".join(bad) + ")"))
+                wants_err = any(e.get("path", "").startswith("error.") for e in c.get("expect", []))
+                if is_err and not wants_err:
+                    code = self.reader.get("error", resp, "error.code")
+                    msg = self.reader.get("error", resp, "error.message")
+                    self.check(False, "%s: unexpected error %s: %s" % (label, fmt_value(code, ""), fmt_value(msg, "")))
+                for e in subst(c.get("expect", []), self.lines):
+                    vals = self.reader.get(ctx_of(e["path"], c["tool"]), resp, e["path"]) if "path" in e else []
+                    ok, desc = expect_ok(e, vals, rc)
+                    self.check(ok, "%s: %s" % (label, desc))
+                if c.get("hide"):
+                    continue
+                rows = []
+                for sh in c.get("show", []):
+                    ctx = show_ctx(sh, c["tool"])
+                    if "each" in sh:
+                        for i, item in enumerate(self.reader.get(ctx, resp, sh["each"])):
+                            rows += render_row(self.reader, ctx, item, sh["row"], sh["each"]).split("\n")
+                    else:
+                        rows += render_row(self.reader, ctx, resp, sh["row"], "").split("\n")
+                shown.append((c, args, rows))
+        finally:
+            if session:
+                session.close()
+            if scratch:
+                shutil.rmtree(scratch, ignore_errors=True)
+        return shown
+
+
+def who_label(c, sess):
+    who = c.get("as") or (sess or {}).get("as")
+    fors = c.get("for") if "as" in c else (sess or {}).get("for")
+    return " as %s%s" % (who, "".join(" for " + f for f in fors or []))
+
+
+def resolve_from(x, got, calls, reader):
+    """{"$from": [i, "path"]}: a value from the response to the i-th call of this step."""
+    if isinstance(x, dict) and set(x) == {"$from"}:
+        i, path = x["$from"]
+        vals = reader.get(ctx_of(path, calls[i]["tool"]), got[i], path)
+        if len(vals) != 1:
+            raise Fail("$from %s gave %s" % (x["$from"], vals))
+        return vals[0]
+    if isinstance(x, dict):
+        return {k: resolve_from(v, got, calls, reader) for k, v in x.items()}
+    if isinstance(x, list):
+        return [resolve_from(v, got, calls, reader) for v in x]
+    return x
+
+
+def show_ctx(sh, tool):
+    """Rows over an error read the error shape; the rest the tool's own."""
+    first = sh.get("each") or (re.findall(r"\{#?([^{}|]+)", sh["row"]) or [""])[0]
+    return ctx_of(first, tool)
+
+
+# ---------------------------------------------------------------------------
+# Input schemas: docs/contract/tools-v2.json
+# ---------------------------------------------------------------------------
+
+def schema_problems(doc, tool, args):
+    if tool not in doc["tools"]:
+        return ["no tool %s" % tool]
+    probs = []
+
+    def deref(s):
+        while "$ref" in s:
+            s = doc["$defs"][s["$ref"].split("/")[-1]]
+        return s
+
+    def check(s, v, where):
+        s = deref(s)
+        if "enum" in s and v not in s["enum"]:
+            probs.append("%s: %s not in %s" % (where, js(v), s["enum"]))
+        if s.get("type") == "object" and isinstance(v, dict):
+            props = s.get("properties", {})
+            for k, x in v.items():
+                if k not in props:
+                    probs.append("%s.%s is not in the schema" % (where, k))
+                else:
+                    check(props[k], x, where + "." + k)
+            for k in s.get("required", []):
+                if k not in v:
+                    probs.append("%s.%s is required" % (where, k))
+        if s.get("type") == "array" and isinstance(v, list):
+            for i, x in enumerate(v):
+                check(s.get("items", {}), x, "%s[%d]" % (where, i))
+    check(doc["tools"][tool]["inputSchema"], args, tool)
+    return probs
+
+
+# ---------------------------------------------------------------------------
+# Response shapes: the TypeScript blocks of docs/CONTRACT.md
+# ---------------------------------------------------------------------------
+
+ROOTS = {"search": "SearchResult", "read": "ReadResult", "symbol": "SymbolResult", "map": "MapResult",
+         "history": "HistoryResult", "links": "LinksResult", "note_append": "AppendResult",
+         "status": "StatusResult", "error": "ErrorResult"}
+
+# Section 3.3 gives the error shape as a table and one example.
+ERROR_TS = """type ErrorResult = { error: { code: string; message: string; field?: string;
+  candidates?: Loc[]; checksum?: string; index?: number; reason?: string } };"""
+
+# What sections 5.2, 7.5 and 7.6 add to the version-1 shapes in prose. Each entry:
+# type, path inside it, the fields it gains, and where the contract says so.
+V2_PATCHES = [
+    ("NoteLoc", "", "{ vault: string }", "7.6: NoteLoc gains vault"),
+    ("SearchResult", "", "{ vaults: string[] }", "7.6: responses list the vaults searched under vaults"),
+    ("ReadResult", "", "{ vaults: string[] }", "7.6: responses list the vaults searched under vaults"),
+    ("LinksResult", "", "{ vaults?: string[] }", "7.6: responses list the vaults searched under vaults"),
+    ("Hit", "", "{ by?: { actor: string; kind: string } }", "7.6: a note hit carries by: { actor, kind }"),
+    ("ReadSet", "notes[]", "{ vault: string }", "7.5: its read-set names notes as {vault, path, checksum}"),
+    ("ReadSet", "", "{ redacted?: number }", "5.2: counted in redacted, after notes"),
+    ("StatusResult", "server", "{ chain: string[]; identity_trust: string; vaults: string[]; write_vaults: string[] }",
+     "7.6: server gains chain, identity_trust, vaults and write_vaults"),
+]
+
+TOKEN = re.compile(r'\s*(?:("(?:[^"\\]|\\.)*")|([A-Za-z_][A-Za-z0-9_]*)|(-?\d+(?:\.\d+)?)|(.))', re.S)
+
+
+def tokenize(src):
+    src = re.sub(r"//[^\n]*", "", src)
+    out, i = [], 0
+    while i < len(src):
+        m = TOKEN.match(src, i)
+        if not m or m.end() == i:
+            break
+        i = m.end()
+        s, ident, num, p = m.groups()
+        if s is not None:
+            out.append(("str", json.loads(s)))
+        elif ident is not None:
+            out.append(("id", ident))
+        elif num is not None:
+            out.append(("num", num))
+        elif p is not None and not p.isspace():
+            out.append(("p", p))
+    return out
+
+
+class TS:
+    def __init__(self, toks):
+        self.t, self.i = toks, 0
+
+    def peek(self, k=0):
+        return self.t[self.i + k] if self.i + k < len(self.t) else ("eof", None)
+
+    def take(self, kind=None, val=None):
+        tok = self.peek()
+        if (kind and tok[0] != kind) or (val is not None and tok[1] != val):
+            raise Fail("contract parse: expected %s %s at %s" % (kind, val, self.t[self.i:self.i + 8]))
+        self.i += 1
+        return tok
+
+    def is_p(self, v, k=0):
+        return self.peek(k) == ("p", v)
+
+    def file(self):
+        types = {}
+        while self.peek()[0] != "eof":
+            self.take("id", "type")
+            name = self.take("id")[1]
+            self.take("p", "=")
+            types[name] = self.type()
+            if self.is_p(";"):
+                self.take()
+        return types
+
+    def type(self):
+        if self.is_p("|"):
+            self.take()
+        alts = [self.inter()]
+        while self.is_p("|"):
+            self.take()
+            alts.append(self.inter())
+        return alts[0] if len(alts) == 1 else ("union", alts)
+
+    def inter(self):
+        parts = [self.postfix()]
+        while self.is_p("&"):
+            self.take()
+            parts.append(self.postfix())
+        return parts[0] if len(parts) == 1 else ("inter", parts)
+
+    def postfix(self):
+        t = self.primary()
+        while self.is_p("["):
+            if self.is_p("]", 1):
+                self.take(), self.take()
+                t = ("arr", t)
+            else:
+                self.take()
+                key = self.take()[1]
+                self.take("p", "]")
+                t = ("idx", t, key)
+        return t
+
+    def primary(self):
+        tok = self.peek()
+        if tok == ("p", "{"):
+            return self.obj()
+        if tok == ("p", "["):
+            self.take()
+            elems = []
+            while not self.is_p("]"):
+                if self.peek()[0] == "id" and self.is_p(":", 1):
+                    self.take(), self.take()
+                elems.append(self.type())
+                if self.is_p(","):
+                    self.take()
+            self.take("p", "]")
+            return ("tuple", elems)
+        if tok == ("p", "("):
+            self.take()
+            t = self.type()
+            self.take("p", ")")
+            return t
+        self.take()
+        if tok[0] in ("str", "num") or tok[1] in ("true", "false", "null"):
+            return ("lit", tok[1])
+        return ("ref", tok[1])
+
+    def obj(self):
+        self.take("p", "{")
+        fields, idx = {}, None
+        while not self.is_p("}"):
+            if self.is_p("["):
+                self.take(), self.take("id"), self.take("p", ":"), self.take("id"), self.take("p", "]")
+                self.take("p", ":")
+                idx = self.type()
+            else:
+                name = self.take()[1]
+                opt = False
+                if self.is_p("?"):
+                    self.take()
+                    opt = True
+                self.take("p", ":")
+                fields[name] = (opt, self.type())
+            while self.is_p(";") or self.is_p(","):
+                self.take()
+        self.take("p", "}")
+        return ("obj", fields, idx)
+
+
+class Contract:
+    def __init__(self, contract_md):
+        text = open(contract_md).read()
+        blocks = re.findall(r"```ts\n(.*?)```", text, re.S)
+        if len(blocks) < 2:
+            raise Fail("%s: expected the ts blocks of sections 3.2 and 7.6" % contract_md)
+        self.types = {}
+        for b in blocks + [ERROR_TS]:          # 7.6's Author replaces 3.2's
+            self.types.update(TS(tokenize(b)).file())
+        for name, path, ts, why in V2_PATCHES:
+            add = TS(tokenize("type X = %s;" % ts)).file()["X"]
+            target = self.obj_at(self.types[name], path)
+            if target is None:
+                raise Fail("contract patch %s %s (%s): no object there" % (name, path, why))
+            target[1].update(add[1])
+
+    def obj_at(self, node, path):
+        """The object node to patch: the last inline object of an intersection."""
+        node = self.resolve(node)
+        if path:
+            for seg in path.split("."):
+                arr = seg.endswith("[]")
+                node = self.resolve(self.objs(node)[-1][1][seg.rstrip("[]")][1])
+                if arr:
+                    node = self.resolve(node[1])
+        if node[0] == "inter":
+            objs = [p for p in node[1] if p[0] == "obj"]
+            return objs[-1] if objs else None
+        return node if node[0] == "obj" else None
+
+    def resolve(self, node):
+        seen = 0
+        while node[0] == "ref" and node[1] in self.types:
+            node = self.types[node[1]]
+            seen += 1
+            if seen > 50:
+                raise Fail("contract: reference loop")
+        return node
+
+    def objs(self, node):
+        node = self.resolve(node)
+        if node[0] == "obj":
+            return [node]
+        if node[0] == "union":
+            return [o for n in node[1] for o in self.objs(n)]
+        if node[0] == "inter":
+            fields, idx = {}, None
+            for n in node[1]:
+                for o in self.objs(n):
+                    fields.update(o[1])
+                    idx = o[2] or idx
+            return [("obj", fields, idx)]
+        return []
+
+    def elems(self, node):
+        node = self.resolve(node)
+        if node[0] == "arr":
+            return [node[1]]
+        if node[0] == "tuple":
+            return node[1]
+        if node[0] == "union":
+            return [e for n in node[1] for e in self.elems(n)]
+        return []
+
+    def has(self, tool, path):
+        """None if the path exists in the tool's response shape, else the reason."""
+        nodes = [("ref", ROOTS[tool])]
+        for seg in path.split("."):
+            arrs = 0
+            while seg.endswith("[]"):
+                seg, arrs = seg[:-2], arrs + 1
+            nxt = []
+            for n in nodes:
+                for o in self.objs(n):
+                    if seg in o[1]:
+                        nxt.append(o[1][seg][1])
+                    elif o[2] is not None:
+                        nxt.append(o[2])
+            if not nxt:
+                return "no field %r there" % seg
+            for _ in range(arrs):
+                nxt = [e for n in nxt for e in self.elems(n)]
+                if not nxt:
+                    return "%r is not a list" % seg
+            nodes = nxt
+        return None
+
+
+def declared_fields(beats):
+    """(context, path) for every response field beats.json reads, plus the tour's own."""
+    out = set(OWN_FIELDS)
+    for st in beats["steps"]:
+        calls = st["with"]["calls"]
+        for c in calls:
+            tool = c["tool"]
+            for e in c.get("expect", []):
+                if "path" in e:
+                    for p in norm_path(e["path"]):
+                        out.add((ctx_of(p, tool), p))
+            for sh in c.get("show", []):
+                base = sh.get("each", "")
+                ctx = show_ctx(sh, tool)
+                if base:
+                    out.update((ctx, p) for p in norm_path(base))
+                out.update((ctx, p) for p in row_paths(sh["row"], base))
+            for i, path in find_from(c["args"]):
+                out.update((ctx_of(path, calls[i]["tool"]), p) for p in norm_path(path))
+    return out
+
+
+def find_from(x):
+    if isinstance(x, dict):
+        if set(x) == {"$from"}:
+            return [x["$from"]]
+        return [f for v in x.values() for f in find_from(v)]
+    if isinstance(x, list):
+        return [f for v in x for f in find_from(v)]
+    return []
+
+
+def shape_checks(run, beats, contract):
+    """Every declared field is in the contract and in a real response; every field read
+    at run time is declared."""
+    declared = declared_fields(beats)
+    for ctx, p in sorted(declared):
+        why = contract.has(ctx, p)
+        seen = sum(1 for t, r in run.responses if t == ctx and walk(r, p))
+        ok = why is None and seen > 0
+        detail = "in the contract" if why is None else "not in the contract: " + why
+        detail += ", in %d real response(s)" % seen
+        run.check(ok, "field %s %s: %s" % (ctx, p, detail))
+    undeclared = sorted(r for r in run.reader.read if r not in declared)
+    run.check(not undeclared, "every field read at run time is declared%s" % (
+        "" if not undeclared else ": not declared " + ", ".join("%s %s" % u for u in undeclared)))
+
+
+# ---------------------------------------------------------------------------
+# The scorecard, checked against the documents it quotes
+# ---------------------------------------------------------------------------
+
+def scorecard_checks(run, sc, docs):
+    matrix = open(os.path.join(docs, "landscape", "matrix.md")).read()
+    evalmd = open(os.path.join(docs, "EVAL.md")).read()
+    sec = matrix.split("### By question group, full set (199)", 1)
+    rows = {}
+    head = None
+    for line in (sec[1] if len(sec) > 1 else "").split("\n"):
+        if not line.startswith("|"):
+            if head:
+                break
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if head is None:
+            head = cells
+        elif cells[0] in ("**Exograph**", "Plain agent"):
+            rows[cells[0]] = cells
+    for r in sc["rows"]:
+        got = []
+        for who in ("**Exograph**", "Plain agent"):
+            try:
+                cell = rows[who][head.index(r["matrix"])]
+                got.append(int(re.match(r"\**(\d+)", cell).group(1)))
+            except (KeyError, ValueError, AttributeError, TypeError):
+                got.append(None)
+        run.check(got == r["values"], "scorecard %s: %s against matrix.md %s" % (r["label"], r["values"], got))
+    for who, val in zip(("Exograph (`exograph2`)", "Plain agent (`baseline`)"), sc["tokens"]["values"]):
+        m = re.search(r"^\| %s \|[^\n]*\| %s \|$" % (re.escape(who), re.escape(val)), evalmd, re.M)
+        run.check(bool(m), "scorecard tokens %s %s in EVAL.md" % (who, val))
+
+
+# ---------------------------------------------------------------------------
+# Printing
+# ---------------------------------------------------------------------------
+
+class Out:
+    def __init__(self, width, color, unicode_ok):
+        self.w, self.color = width, color
+        self.bar = "│" if unicode_ok else "|"
+        self.rule = "─" if unicode_ok else "-"
+
+    def style(self, s, kind):
+        if not self.color or not s:
+            return s
+        code = {"title": "1", "beat": "1", "cmd": "2", "note": "1", "dim": "2", "fail": "31"}.get(kind)
+        return "\033[%sm%s\033[0m" % (code, s) if code else s
+
+    def wrap(self, text, width, indent):
+        out = []
+        for raw in text.split("\n"):
+            line = raw
+            first = True
+            while True:
+                room = width if first else width - indent
+                if len(line) <= room:
+                    out.append(line if first else " " * indent + line)
+                    break
+                cut = max(line.rfind(" ", 0, room + 1), line.rfind(",", 0, room) + 1)
+                if cut <= room // 3:
+                    cut = room
+                out.append(line[:cut] if first else " " * indent + line[:cut])
+                line = line[cut:].lstrip(" ")
+                first = False
+        return out
+
+    def block(self, items, width):
+        """[(kind, text)] -> [(kind, line)] wrapped to width."""
+        lines = []
+        for kind, text in items:
+            indent = 4 if kind == "cmd" else 2
+            lines += [(kind, l) for l in self.wrap(text, width, indent)]
+        return lines
+
+    def p(self, s=""):
+        print(s, flush=True)
+
+    def columns(self, left, right, lhead, rhead):
+        if self.w >= 100:
+            lw = (self.w - 3) * 9 // 20
+            rw = self.w - 3 - lw
+            L = [("title", lhead)] + self.block(left, lw)
+            R = [("title", rhead)] + self.block(right, rw)
+            for i in range(max(len(L), len(R))):
+                lk, lt = L[i] if i < len(L) else ("", "")
+                rk, rt = R[i] if i < len(R) else ("", "")
+                self.p(self.style(lt, lk) + " " * (lw - len(lt)) + " " + self.style(self.bar, "dim") + " " +
+                       self.style(rt, rk))
+        else:
+            for head, items in ((lhead, left), (rhead, right)):
+                self.p(self.style(head, "title"))
+                for k, t in self.block(items, self.w):
+                    self.p(self.style(t, k))
+                self.p()
+
+
+def show_step(o, step, left_out, shown, sess, first_in_beat):
+    if first_in_beat:
+        o.p()
+        o.p(o.style(step["beat"], "beat"))
+    head = "%s  %s " % (step["id"], step["title"])
+    o.p(o.style(o.rule * 2 + " " + head + o.rule * max(0, o.w - len(head) - 4), "title"))
+    for l in o.wrap(step["caption"], o.w, 0):
+        o.p(l)
+    o.p()
+    left = []
+    for cmd, lines in left_out:
+        left.append(("cmd", "$ " + cmd))
+        if len(lines) > 14:
+            lines = lines[:13] + ["... %d more lines" % (len(lines) - 13)]
+        left += [("out", l) for l in lines] or [("dim", "(no output)")]
+    if not left_out:
+        left.append(("dim", "(nothing to run)"))
+    left += [("", ""), ("note", step["without"]["note"])]
+    right = []
+    if sess:
+        right.append(("cmd", "$ exograph serve %s   # one session, on a scratch copy" %
+                      " ".join(chain_args(sess["as"], sess.get("for")))))
+    for c, args, rows in shown:
+        shown_args = c.get("brief") or json.dumps(args, ensure_ascii=False, separators=(",", ":"))
+        if sess:
+            right.append(("cmd", "> %s %s" % (c["tool"], shown_args)))
+        else:
+            right.append(("cmd", "$ exograph call %s %s '%s'" % (
+                " ".join(chain_args(c["as"], c.get("for"))), c["tool"], shown_args)))
+        right += [("out", r) for r in rows]
+    right += [("", ""), ("note", step["with"]["note"])]
+    o.columns(left, right, "WITHOUT: a plain folder in git", "WITH: exograph")
+    o.p()
+
+
+def show_scorecard(o, sc):
+    o.p(o.style(sc["title"], "beat"))
+    o.p(sc["subtitle"])
+    o.p()
+    lw = max(len(r["label"]) for r in sc["rows"] + [sc["tokens"]]) + 2
+    cw = max(len(c) for c in sc["columns"]) + 3
+    o.p(" " * lw + "".join(c.rjust(cw) for c in sc["columns"]))
+    for r in sc["rows"] + [sc["tokens"]]:
+        line = r["label"].ljust(lw) + "".join(str(v).rjust(cw) for v in r["values"])
+        o.p(o.style(line, "title") if r["label"].startswith("Total") else line)
+    o.p()
+    for n in sc["notes"]:
+        for l in o.wrap(n, o.w, 2):
+            o.p(l)
+    o.p(o.style("Source: " + sc["source"], "dim"))
+
+
+# ---------------------------------------------------------------------------
+
+def find_binary(given):
+    for cand in [given, os.environ.get("EXOGRAPH_BINARY"), os.path.join(REPO, "target", "release", "exograph"),
+                 shutil.which("exograph")]:
+        if cand and os.path.isfile(cand) and os.access(cand, os.X_OK):
+            return os.path.abspath(cand)
+        if given:
+            break
+    raise Fail("no exograph binary; pass --binary or set EXOGRAPH_BINARY")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--check", action="store_true", help="print only PASS/FAIL lines; exit 1 on any failure")
+    ap.add_argument("--pace", type=float, default=0, help="seconds to wait after each step")
+    ap.add_argument("--clear", action="store_true", help="clear the screen before each step")
+    ap.add_argument("--width", type=int, help="columns to lay out for")
+    ap.add_argument("--binary")
+    ap.add_argument("--root", default=os.path.join(DEMO, ".root"))
+    ap.add_argument("--twin", default=os.path.join(DEMO, ".twin"))
+    ap.add_argument("--beats", default=os.path.join(DEMO, "scenario", "beats.json"))
+    ap.add_argument("--contract", default=os.path.join(REPO, "docs", "CONTRACT.md"),
+                    help="docs/CONTRACT.md; matrix.md and EVAL.md are read from beside it")
+    ap.add_argument("--tools", help="default: contract/tools-v2.json beside --contract")
+    a = ap.parse_args()
+    t0 = time.time()
+    try:
+        a.binary = find_binary(a.binary)
+        a.root, a.twin = os.path.abspath(a.root), os.path.abspath(a.twin)
+        for p, what in ((os.path.join(a.root, "seeded.json"), "root"), (os.path.join(a.twin, "notes"), "twin")):
+            if not os.path.exists(p):
+                raise Fail("no seeded %s at %s; run demo/setup first" % (what, os.path.dirname(p)))
+        beats = json.load(open(a.beats))
+        lines = json.load(open(os.path.join(a.root, "seeded.json")))["lines"]
+        a.tools_v2 = json.load(open(a.tools or os.path.join(os.path.dirname(os.path.abspath(a.contract)),
+                                                            "contract", "tools-v2.json")))
+        contract = Contract(a.contract) if a.check else None
+    except (Fail, OSError, ValueError) as e:
+        print("tour: %s" % e, file=sys.stderr)
+        return 1
+
+    width = a.width or shutil.get_terminal_size((120, 40)).columns
+    color = sys.stdout.isatty() and not os.environ.get("NO_COLOR") and os.environ.get("TERM") != "dumb"
+    uni = (sys.stdout.encoding or "").lower().replace("-", "") in ("utf8", "utf_8")
+    o = Out(width, color and not a.check, uni)
+    run = Run(a, beats, lines)
+    try:
+        if not a.check:
+            for h in beats.get("header", []):
+                for l in o.wrap(h, o.w, 2):
+                    o.p(o.style(l, "dim"))
+        beat = None
+        for step in beats["steps"]:
+            before = len(run.results)
+            left_out = run.left(step)
+            shown = run.right(step)
+            if not a.check:
+                if a.clear and sys.stdout.isatty():
+                    sys.stdout.write("\033[2J\033[H")
+                show_step(o, step, left_out, shown, step["with"].get("session"), step["beat"] != beat)
+                for ok, label in run.results[before:]:
+                    if not ok:
+                        o.p(o.style("FAIL " + label, "fail"))
+                if a.pace:
+                    time.sleep(a.pace)
+            beat = step["beat"]
+        scorecard_checks(run, beats["scorecard"], os.path.dirname(os.path.abspath(a.contract)))
+        if a.check:
+            shape_checks(run, beats, contract)
+        else:
+            if a.clear and sys.stdout.isatty():
+                sys.stdout.write("\033[2J\033[H")
+            show_scorecard(o, beats["scorecard"])
+            for ok, label in run.results:
+                if not ok and label.startswith("scorecard"):
+                    o.p(o.style("FAIL " + label, "fail"))
+    except Fail as e:
+        print("tour: %s" % e, file=sys.stderr)
+        return 1
+    bad = [l for ok, l in run.results if not ok]
+    if a.check:
+        for ok, label in run.results:
+            print(("PASS " if ok else "FAIL ") + label)
+        n = len(run.results)
+        print("PASS all %d checks" % n if not bad else "FAIL %d of %d checks" % (len(bad), n))
+    else:
+        o.p(o.style("%d calls, %d checks, %s, in %.1f s" % (
+            run.ncalls, len(run.results), "all passed" if not bad else "%d FAILED" % len(bad),
+            time.time() - t0), "dim"))
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

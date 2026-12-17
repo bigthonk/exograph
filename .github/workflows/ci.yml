@@ -1,0 +1,186 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # Run by hand from the Actions tab, on any branch. GitHub offers this only once this
+  # file, with this trigger, is on the default branch.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    name: fmt, clippy, build, test
+    runs-on: ubuntu-latest
+    # With the audit's test files there are about 55 test binaries. Built with full debug
+    # info and incremental data, they filled the runner's disk ("No space left on
+    # device") during Build. Line tables keep file and line numbers in backtraces;
+    # incremental data only helps a later build on the same machine, which CI never has.
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The token stays out of .git/config, where the build.rs and tests of the
+          # pull request being checked could read it.
+          persist-credentials: false
+
+      # The release is pinned: clippy runs with -D warnings, so a floating "stable" would
+      # let a new Rust release fail this job with no change to the repository. Raise it
+      # deliberately, together with `rust-version` in Cargo.toml and rust-toolchain.toml,
+      # which names the same release and components for local builds.
+      - name: Install Rust (the pinned release, with rustfmt and clippy)
+        env:
+          RUST_RELEASE: "1.100.1"
+        run: |
+          rustup toolchain install "$RUST_RELEASE" --profile minimal --component rustfmt,clippy --no-self-update
+          rustup default "$RUST_RELEASE"
+          rustc --version
+          cargo --version
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Build
+        run: cargo build --workspace --all-targets --locked
+
+      # --no-fail-fast: one run reports every failing test binary, not only the first.
+      - name: Test
+        run: cargo test --workspace --locked --no-fail-fast
+
+  # The sequence-level property tests of audit P1 (check 1.9): a reference model run side
+  # by side with a real root through the real tools. The harness is a package of its own
+  # (an empty [workspace] table and its own Cargo.lock), so the exograph workspace gains
+  # no dependency; docs/audits/harness/2026-12-p1-props/tests/state_machine.rs says what
+  # it checks. 64 cases take about 90 seconds in a release build, after the build.
+  props:
+    name: property tests (audit P1 harness, 64 cases)
+    runs-on: ubuntu-latest
+    # The same lean build settings as the Rust job, for the same reason.
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      PROPTEST_CASES: "64"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The token stays out of .git/config, where the build.rs and tests of the
+          # pull request being checked could read it.
+          persist-credentials: false
+
+      # The same pinned release as the Rust job, for the same reason. rustfmt and clippy
+      # are not used here, but rust-toolchain.toml names them, and rustup would otherwise
+      # fetch them at the first cargo command.
+      - name: Install Rust (the pinned release)
+        env:
+          RUST_RELEASE: "1.100.1"
+        run: |
+          rustup toolchain install "$RUST_RELEASE" --profile minimal --component rustfmt,clippy --no-self-update
+          rustup default "$RUST_RELEASE"
+          rustc --version
+          cargo --version
+
+      # A failure is shrunk to a minimal sequence, which the log shows. The committed
+      # seeds under proptest-regressions/ are replayed first. --locked reads the
+      # harness's own Cargo.lock: a change to exograph's dependencies needs it updated
+      # too (`cargo update -p exograph` in that directory), or this step fails.
+      - name: Test (cargo test --locked --release)
+        working-directory: docs/audits/harness/2026-12-p1-props
+        run: cargo test --locked --release
+
+  deny:
+    name: cargo-deny (licences, advisories, sources)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The token stays out of .git/config, where the build.rs and tests of the
+          # pull request being checked could read it.
+          persist-credentials: false
+
+      # Runs `cargo deny check` against deny.toml. This release of the action ships cargo-deny 0.22.2.
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+
+  # The published comparison, recomputed from the committed result files of the full set-2
+  # runs (eval/compare/results/2026-12-06/README.md). No model, no network and no Rust:
+  # the runner's python3 and the standard library. It checks the files that are
+  # committed, not the change being built: the number moves only when a new run, which
+  # costs money, is committed. Point the two last steps at the newest full run then.
+  comparison:
+    name: comparison results (token gate, scores)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The token stays out of .git/config, where the scripts of the pull request
+          # being checked could read it.
+          persist-credentials: false
+
+      - name: Check the scripts (gate_test.py, run_test.py, report_test.py)
+        run: |
+          python3 eval/compare/gate_test.py
+          python3 eval/compare/run_test.py
+          python3 eval/compare/report_test.py
+
+      # Fails when Exograph's input tokens per exact answer are more than MAX_RATIO
+      # (gate.py) times the plain agent's.
+      - name: Token gate (gate.py on the committed Exograph and plain-agent runs)
+        run: python3 eval/compare/gate.py eval/compare/results/2026-12-06
+
+      # Fails when a stored score is not what score.py gives for the stored answer.
+      - name: Score every committed answer again (report.py --check)
+        run: python3 eval/compare/report.py eval/compare/results/2026-12-06 --check
+
+  # The demo's story checked against a real server. demo/setup seeds the Larkspur scenario
+  # (cobra and pflag cloned over https at the tags pinned in demo/scenario/larkspur.json),
+  # and demo/tour --check runs every beat's assertions and checks each response field it
+  # reads against docs/CONTRACT.md and docs/contract/tools-v2.json. A contract change that
+  # breaks the story fails here.
+  demo:
+    name: demo (setup, tour --check, viz check)
+    # Only after the Rust job passes: a broken build or test would fail this job too, and
+    # the error is clearer there.
+    needs: rust
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The token stays out of .git/config, where the build.rs of the pull request
+          # being checked could read it.
+          persist-credentials: false
+
+      # The same pinned release as the Rust job, for the same reason. rustfmt and clippy
+      # are not used here, but rust-toolchain.toml names them, and rustup would otherwise
+      # fetch them at the first cargo command.
+      - name: Install Rust (the pinned release)
+        env:
+          RUST_RELEASE: "1.100.1"
+        run: |
+          rustup toolchain install "$RUST_RELEASE" --profile minimal --component rustfmt,clippy --no-self-update
+          rustup default "$RUST_RELEASE"
+          rustc --version
+
+      # The demo runs the release binary, as a user would after `cargo build --release`.
+      - name: Build the release binary
+        run: cargo build --release --locked
+
+      # --fresh: the checkout is new, but the flag makes the intent plain. Python standard
+      # library only; the runner's python3 and git are enough.
+      - name: Seed the demo (demo/setup)
+        run: python3 demo/setup --fresh --binary target/release/exograph
+
+      - name: Check the tour (demo/tour --check)
+        run: python3 demo/tour --check --binary target/release/exograph
+
+      # The visualization's own check, with the runner's Google Chrome for the headless
+      # page checks. CI=true (set by GitHub) gives its timed checks three times the room
+      # and runs Chrome without its sandbox (see check.py).
+      - name: Check the visualization (demo/viz/check.py)
+        run: python3 demo/viz/check.py --exograph target/release/exograph --require-chrome

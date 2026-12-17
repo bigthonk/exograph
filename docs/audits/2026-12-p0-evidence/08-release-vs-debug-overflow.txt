@@ -1,0 +1,33 @@
+# Output of docs/audits/2026-12-p0-evidence/08-release-vs-debug-overflow.sh on commit 82c8c3f, rustc 1.100.1, macOS arm64
+== cargo build --locked : target/debug/exograph
+exit: 1
+stdout: {
+  "error": {
+    "code": "internal",
+    "message": "internal: tool history panicked: attempt to add with overflow"
+  }
+}
+
+stderr: 
+thread 'main' (<tid>) panicked at src/mcp/tools/history.rs:729:5:
+attempt to add with overflow
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+exograph: internal: tool history panicked: attempt to add with overflow
+== cargo build --locked --release: target/release/exograph
+exit: 0
+stdout: {
+  "commits": [
+    {
+      "loc": {
+        "commit": "5b5dfaf77fe26a4886fe5a5029e0fc013957168c",
+        "repo": "example.test/acme/up"
+      },
+      "subject": "c2",
+      "time": "2026-12-12T20:24:08Z"
+    }
+  ],
+  "cursor": "eyJ2IjoxLCJ0IjoiaGlzdG9yeSIsImEiOiJmMDRjNmQ4NGJmNWU4OWM5IiwiaCI6IjAyOWI0ZmFmOTNkNjdmM2IiLCJvIjowLCJzIjp7ImMiOiI1YjVkZmFmNzdmZTI2YTQ4ODZmZTVhNTAyOWUwZmMwMTM5NTcxNjhjIiwiayI6ImFmdGVyIiwiciI6ImV4YW1wbGUudGVzdC9hY21lL3VwIn19",
+  "more": true
+}
+
+stderr: 

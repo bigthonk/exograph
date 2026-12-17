@@ -1,0 +1,11 @@
+file	line	pattern_or_lint	class	reason	finding_id
+src/lib.rs	24	git grep -nw 'unsafe' -- '*.rs'	not applicable	inner doc comment (//!) stating the crate has no unsafe; text, not code	
+tests/real_root.rs	49	git grep -nw 'unsafe' -- '*.rs'	not applicable	test code; string literal "unsafe fn" used as a code-search query against a real repository	
+tests/real_root.rs	277	git grep -nw 'unsafe' -- '*.rs'	not applicable	test code; string literal "unsafe" used as a history pickaxe query	
+tests/real_root.rs	286	git grep -nw 'unsafe' -- '*.rs'	not applicable	test code; the word inside a println! format string reporting the query	
+tests/real_root.rs	49	grep -cE 'unsafe *(\{|fn|impl|trait|extern)' on the lines above (run-p0.sh loose count)	not applicable	the one loose match: "unsafe fn" is inside a string literal in test code, not an unsafe fn; same line as row 2	
+src/lib.rs	26	git grep -nE 'forbid\(unsafe_code\)' -- '*.rs'	not applicable	the guard itself: crate-level #![forbid(unsafe_code)] for the library (lib and its #[cfg(test)] unit tests); not a use of unsafe	
+src/main.rs	15	git grep -nE 'forbid\(unsafe_code\)' -- '*.rs'	not applicable	the guard itself: crate-level #![forbid(unsafe_code)] for the binary; not a use of unsafe	
+src/lib.rs	26	git grep -nE '\bunsafe\b|unsafe_code|#\[unsafe|extern *"|no_mangle|export_name|link_section|static mut|UnsafeCell|from_raw|as_ptr|\*const |\*mut ' -- '*.rs' (extension)	not applicable	matches unsafe_code in the forbid attribute; same line as row 6	
+src/main.rs	15	git grep -nE '\bunsafe\b|unsafe_code|#\[unsafe|extern *"|no_mangle|export_name|link_section|static mut|UnsafeCell|from_raw|as_ptr|\*const |\*mut ' -- '*.rs' (extension)	not applicable	matches unsafe_code in the forbid attribute; same line as row 7	
+src/syntax/fixtures/sample.rs	99	git grep -nE '\bunsafe\b|unsafe_code|#\[unsafe|extern *"|no_mangle|export_name|link_section|static mut|UnsafeCell|from_raw|as_ptr|\*const |\*mut ' -- '*.rs' (extension)	not applicable	extern "C" block in a grammar fixture read as a string by include_str! (src/syntax/extract_tests.rs:73); not a module, never compiled (edition 2024 would reject extern without unsafe); test data	

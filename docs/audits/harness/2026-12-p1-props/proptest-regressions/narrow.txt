@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 0eec36f8e3d18b7f8bc44eac13f73c789ad6a6f733f7b571224fb62118c09bb6 # shrinks to (initial_state, transitions, seen_counter) = (Model { alice_swapped: false, notes: {}, seq: [0, 0, 0, 0, 0, 0, 0], indexed: None, dirty: false, last_sent: None, undo: None, served: [{}, {}, {}, {}, {}, {}, {}], served_before: [{}, {}, {}, {}, {}, {}, {}], expect: Nothing }, [Append { session: 1, vault: None, note: 0, observations: [[1]], mode: Guarded }, Append { session: 1, vault: None, note: 0, observations: [[0]], mode: Guarded }, LoseLastWrite, Append { session: 0, vault: None, note: 0, observations: [[0]], mode: Guarded }, Search { session: 0, word: 0 }, Append { session: 1, vault: None, note: 0, observations: [[1]], mode: Guarded }, Read { session: 0, vault: None, note: 0 }, Search { session: 1, word: 1 }, LoseLastWrite, Append { session: 1, vault: None, note: 0, observations: [[0]], mode: Guarded }, Sync, Read { session: 0, vault: None, note: 0 }], None)

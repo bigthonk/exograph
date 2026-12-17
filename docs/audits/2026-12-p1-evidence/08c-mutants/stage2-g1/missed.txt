@@ -1,0 +1,4 @@
+src/git/mod.rs:426:36: replace > with >= in transfer_limit
+src/git/mod.rs:497:5: replace ssh_command_is_free -> bool with true
+src/git/mod.rs:497:5: replace ssh_command_is_free -> bool with false
+src/git/mod.rs:497:54: replace || with && in ssh_command_is_free

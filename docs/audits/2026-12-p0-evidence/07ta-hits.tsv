@@ -1,0 +1,97 @@
+file	line	pattern_or_lint	class	reason	finding_id
+src/mcp/http.rs	336	expect_used	internal invariant	col 5: Response::builder() with a typed StatusCode, the constant header name CONTENT_TYPE and a static ASCII header value (lines 336-340); the builder fails only on an invalid header name or value, and none of the three comes from input (the body is any bytes). Exercised over HTTP by after_a_tool_call_panics_the_http_server_answers_this_and_other_sessions (401, 404, 405 answers).	
+src/mcp/http.rs	344	expect_used	internal invariant	col 5: Response::builder() with a typed StatusCode, the constant header name CONTENT_TYPE and a static ASCII header value (lines 344-348); the builder fails only on an invalid header name or value, and none of the three comes from input (the body is any bytes). Exercised over HTTP by after_a_tool_call_panics_the_http_server_answers_this_and_other_sessions (401, 404, 405 answers).	
+src/history/diff.rs	45	indexing_slicing	internal invariant	col 18: old[prefix..]: prefix counts a zip of old and new (line 44), so prefix <= old.len().	
+src/history/diff.rs	48	indexing_slicing	internal invariant	col 14: new[prefix..]: prefix counts a zip of old and new (line 44), so prefix <= new.len().	
+src/history/diff.rs	115	indexing_slicing	internal invariant	col 22: hunks[last + 1]: guarded by `last + 1 < hunks.len()` on the same line (short-circuit &&).	
+src/history/diff.rs	115	indexing_slicing	internal invariant	col 50: hunks[last]: last + 1 < hunks.len() holds in the same condition, so last < len.	
+src/history/diff.rs	119	indexing_slicing	internal invariant	col 50: hunks[index]: the enclosing loop runs while index < hunks.len() (line 111).	
+src/history/diff.rs	120	indexing_slicing	internal invariant	col 56: hunks[last]: last starts at index (< len, line 111) and only grows while last + 1 < len (line 115).	
+src/history/diff.rs	132	indexing_slicing	internal invariant	col 22: hunks[index..=last]: index <= last < hunks.len() by lines 111-118.	
+src/history/diff.rs	406	indexing_slicing	internal invariant	col 29: satisfied[i]: satisfied = vec![false; regexes.len()] (line 357) and i enumerates regexes (line 404).	
+src/history/index.rs	335	indexing_slicing	internal invariant	col 49: walk.commits[..index]: index comes from enumerate() over walk.commits (line 328), so index < len.	
+src/history/mailmap.rs	227	indexing_slicing	internal invariant	col 23: words[1..]: words.first() returned Some just above (line 220), so words is not empty.	
+src/history/notes.rs	161	indexing_slicing	internal invariant	col 55: lines[divider + 1..]: divider comes from position() over lines (line 158), so divider < len and divider + 1 <= len.	
+src/history/notes.rs	211	indexing_slicing	internal invariant	col 18: lines[..divider]: divider < lines.len() (line 158).	
+src/history/notes.rs	237	indexing_slicing	internal invariant	col 43: signals[signal]: signal ids are only ever signals.len() - 1 right after a push, or an id stored the same way (lines 222-228).	
+src/history/notes.rs	237	indexing_slicing	internal invariant	col 64: signals[held_signal]: held_signal was stored in kept from the same id space (lines 239 and 243).	
+src/history/notes.rs	275	indexing_slicing	internal invariant	col 19: paths[path]: path ids are only ever paths.len() - 1 right after a push (lines 260-262).	
+src/history/notes.rs	278	indexing_slicing	internal invariant	col 22: signals[signal]: same id space as line 237.	
+src/history/notes.rs	278	indexing_slicing	internal invariant	col 29: index[&signals[signal]]: BTreeMap index panics on a missing key; found is extended with every entry of signals (line 268) and index maps every entry of found (line 271). Signal derives Eq and Ord together (src/history/trailers.rs 24), so sort/dedup and the BTreeMap agree. Exercised by NOTE_RECOGNISED (odd ranges, duplicate keys, keys under the wrong map) in the_hostile_inputs_reach_the_code_under_test.	
+src/history/query.rs	296	indexing_slicing	internal invariant	col 47: view.heads[0]: guarded by `view.heads.len() == 1 &&` on the same line (short-circuit).	
+src/history/query.rs	746	indexing_slicing	internal invariant	col 24: parents[1..]: the function returned early when parents.len() < 2 (line 736).	
+src/history/search.rs	105	indexing_slicing	internal invariant	col 17: satisfied[i]: satisfied = vec![false; regexes.len()] (line 95) and i enumerates regexes (line 103).	
+src/history/trailers.rs	305	indexing_slicing	internal invariant	col 26: lines[end - 1]: guarded by `end > 0 &&` on the same line.	
+src/history/trailers.rs	309	indexing_slicing	internal invariant	col 29: lines[first - 1]: guarded by `first > 0 &&` on the same line.	
+src/history/trailers.rs	315	indexing_slicing	internal invariant	col 26: lines[first..end]: first starts at end (line 308) and only decreases while > 0 (line 309); end starts at lines.len() (line 303) and only decreases.	
+src/history/trailers.rs	327	indexing_slicing	internal invariant	col 5: lines[start..]: start is lines.len() (line 302) or a former first, which is <= len.	
+src/mcp/cursor.rs	190	indexing_slicing	internal invariant	col 13: chunk[0]: slice::chunks(3) never yields an empty chunk.	
+src/mcp/cursor.rs	201	indexing_slicing	internal invariant	col 22: ALPHABET[sextet]: every sextet is masked or shifted to at most 63 (lines 194-199); ALPHABET has 64 entries.	
+src/mcp/cursor.rs	228	indexing_slicing	internal invariant	col 13: sextets[i]: i enumerates a chunk of bytes.chunks(4), so i < 4 = sextets.len(). Exercised by text_that_is_not_a_cursor_is_refused (lengths 1 to 5, non-alphabet bytes, 100,000 bytes).	
+src/mcp/readset.rs	128	indexing_slicing	internal invariant	col 31: items[0]: the function returned None unless items.len() == 2 (line 125).	
+src/mcp/readset.rs	129	indexing_slicing	internal invariant	col 30: items[1]: items.len() == 2 (line 125).	
+src/mcp/rules.rs	69	indexing_slicing	internal invariant	col 35: repos[0]: guarded by `repos.len() == 1 &&` on the same line (short-circuit). Exercised by symbol_answers_and_pages_with_detail (repo [], [5], a string, two ids).	
+src/mcp/tools/history.rs	533	indexing_slicing	internal invariant	col 26: pair[0]: the match arm requires pair.len() == 2 (line 532). The cursor state is client-controlled; reads of it (state["r"], ["k"], ["c"], ["g"]) are serde_json Index, which yields Null and never panics. Exercised by a_cursor_changed_by_the_client_is_answered_or_refused.	
+src/mcp/tools/history.rs	534	indexing_slicing	internal invariant	col 30: pair[1]: pair.len() == 2 (line 532).	
+src/mcp/tools/history.rs	547	indexing_slicing	internal invariant	col 38: plans[self.index]: write() is called only at line 731 when more is true; more is set only at the two breaks inside `while place.index < plans.len()` (lines 673, 693, 725) with index unchanged since the check. Place::read takes index from position() over plans (lines 514-517).	
+src/mcp/tools/history.rs	549	indexing_slicing	internal invariant	col 30: state[...] = ...: serde_json IndexMut on a Value panics only if it is not an object or null; state is built as json!({...}) on line 547, an object.	
+src/mcp/tools/history.rs	551	indexing_slicing	internal invariant	col 17: state[...] = ...: serde_json IndexMut on a Value panics only if it is not an object or null; state is built as json!({...}) on line 547, an object.	
+src/mcp/tools/history.rs	552	indexing_slicing	internal invariant	col 17: state[...] = ...: serde_json IndexMut on a Value panics only if it is not an object or null; state is built as json!({...}) on line 547, an object.	
+src/mcp/tools/history.rs	555	indexing_slicing	internal invariant	col 17: state[...] = ...: serde_json IndexMut on a Value panics only if it is not an object or null; state is built as json!({...}) on line 547, an object.	
+src/mcp/tools/history.rs	556	indexing_slicing	internal invariant	col 17: state[...] = ...: serde_json IndexMut on a Value panics only if it is not an object or null; state is built as json!({...}) on line 547, an object.	
+src/mcp/tools/history.rs	560	indexing_slicing	internal invariant	col 13: state[...] = ...: serde_json IndexMut on a Value panics only if it is not an object or null; state is built as json!({...}) on line 547, an object.	
+src/mcp/tools/history.rs	674	indexing_slicing	internal invariant	col 21: plans[place.index]: guarded by `while place.index < plans.len()` on line 673.	
+src/mcp/tools/links.rs	385	indexing_slicing	internal invariant	col 21: edges[i]: i comes from enumerate() over the same edges (lines 368-370) and edges is not shortened in between.	
+src/mcp/tools/map.rs	330	indexing_slicing	internal invariant	col 5: list[..n.min(list.len())]: the bound is clamped to the length on the same line.	
+src/mcp/tools/map/owners.rs	79	indexing_slicing	internal invariant	col 33: pattern[p]: guarded by `p < pattern.len() &&` on the same line.	
+src/mcp/tools/map/owners.rs	82	indexing_slicing	internal invariant	col 41: pattern[p]: guarded by `p < pattern.len() &&` on the same line.	
+src/mcp/tools/map/owners.rs	82	indexing_slicing	internal invariant	col 63: pattern[p]: guarded by `p < pattern.len() &&` on the same line.	
+src/mcp/tools/map/owners.rs	82	indexing_slicing	internal invariant	col 77: text[t]: the loop runs while t < text.len() (line 78).	
+src/mcp/tools/map/owners.rs	93	indexing_slicing	internal invariant	col 5: pattern[p..]: p grows by one only when p < len (lines 81, 83) or is reset to star_p + 1 with star_p < len (line 86), so p <= len. Exercised by the CODEOWNERS fixture (runs of * and ?, multi-byte patterns) through map detailed.	
+src/mcp/tools/search.rs	398	indexing_slicing	internal invariant	col 31: searches[ranked.search]: every Item::Code holds a Ranked from text::rank(&searches) (line 762) over the same, unchanged searches; rank takes s from enumerate() (src/text/rank.rs 142).	
+src/mcp/tools/search.rs	399	indexing_slicing	internal invariant	col 29: search.files[ranked.file]: f comes from enumerate() over search.files in text::rank (src/text/rank.rs 143).	
+src/mcp/tools/search.rs	400	indexing_slicing	internal invariant	col 48: file.lines[ranked.line]: line comes from 0..file.lines.len() in text::rank (src/text/rank.rs 145).	
+src/mcp/tools/search.rs	824	indexing_slicing	internal invariant	col 22: searches[search]: search is ranked.search of a page entry (line 812), valid as for line 398.	
+src/mcp/tools/search.rs	827	indexing_slicing	internal invariant	col 34: code_heads[search]: code_heads and searches are pushed together, one each, at lines 536-537, so they have the same length.	
+src/mcp/tools/symbol.rs	612	indexing_slicing	internal invariant	col 27: targets[index]: index is the target number given by enumerate() over found (line 590); found gets exactly one push per target, in target order (lines 509-514 and 532-541).	
+src/text/oracle.rs	49	indexing_slicing	internal invariant	col 21: seen[i]: seen = vec![false; regexes.len()] (line 43) and i enumerates regexes (line 47). oracle() is public but no tool calls it (git grep shows only the re-export in src/text/mod.rs).	
+src/text/rank.rs	88	indexing_slicing	internal invariant	col 17: term_lines[t]: term_lines = vec![0; terms] (line 83) and t is bounded by .take(terms) (line 87).	
+src/text/rank.rs	124	indexing_slicing	internal invariant	col 21: file.lines[line]: line_weight is called only from rank with i in 0..file.lines.len() (lines 145-146).	
+src/text/rank.rs	161	indexing_slicing	internal invariant	col 26: searches[a.search]: every Ranked was pushed in the loop above with s from enumerate() over the same searches (line 142).	
+src/text/rank.rs	161	indexing_slicing	internal invariant	col 47: searches[b.search]: every Ranked was pushed in the loop above with s from enumerate() over the same searches (line 142).	
+src/text/rank.rs	162	indexing_slicing	internal invariant	col 26: sa.files[a.file]: f from enumerate() over search.files (line 143).	
+src/text/rank.rs	162	indexing_slicing	internal invariant	col 45: sb.files[b.file]: f from enumerate() over search.files (line 143).	
+src/text/rank.rs	167	indexing_slicing	internal invariant	col 27: fa.lines[a.line]: line from 0..file.lines.len() (line 145).	
+src/text/rank.rs	167	indexing_slicing	internal invariant	col 54: fb.lines[b.line]: line from 0..file.lines.len() (line 145).	
+src/text/rank.rs	178	indexing_slicing	internal invariant	col 7: ranked[start..end]: start = offset.min(len) and end = start.saturating_add(limit).min(len) (lines 176-177), so start <= end <= len for any offset, including a forged cursor offset.	
+src/text/rank.rs	279	indexing_slicing	internal invariant	col 39: searches[s].files[f]: (s, f) are keys of wanted, inserted only after searches.get(r.search).and_then(|s| s.files.get(r.file)) and file.lines.get(r.line) succeeded (lines 263-275).	
+src/text/rank.rs	289	indexing_slicing	internal invariant	col 23: searches[r.search]: the same page was checked with get() in the loop at lines 263-275, which returns an error for an index that does not fit.	
+src/text/rank.rs	290	indexing_slicing	internal invariant	col 21: search.files[r.file]: checked with get() at line 266.	
+src/text/rank.rs	291	indexing_slicing	internal invariant	col 21: file.lines[r.line]: checked with get() at line 268.	
+src/text/search.rs	359	indexing_slicing	internal invariant	col 22: places[0]: every Vec in by_blob was created by or_default() followed by a push (line 351), so it is not empty.	
+src/text/search.rs	359	indexing_slicing	internal invariant	col 28: files[places[0]]: places hold indices from enumerate() over files (line 350); files is not changed after (retain and sort happen before, lines 345-346).	
+src/text/search.rs	432	indexing_slicing	internal invariant	col 25: files[*place]: as line 359.	
+src/text/search.rs	599	indexing_slicing	internal invariant	col 81: symbols[i]: i is a value of defined_at, filled from enumerate() over symbols (lines 590-593).	
+src/text/search.rs	614	indexing_slicing	internal invariant	col 68: symbols[i]: as line 599.	
+src/text/verify.rs	106	indexing_slicing	internal invariant	col 21: term_lines[i]: term_lines = vec![0; regexes.len()] (line 100) and i enumerates regexes (line 103).	
+src/text/verify.rs	106	indexing_slicing	internal invariant	col 37: term_lines[i]: as column 21.	
+src/text/verify.rs	133	indexing_slicing	internal invariant	col 25: bytes[counted..m.start()]: counted is 0 or the at of the previous step (line 143), and m = re.find_at(text, at) starts at or after at (regex contract), so counted <= m.start() <= len.	
+src/text/verify.rs	138	indexing_slicing	internal invariant	col 17: term_lines[i]: term_lines = vec![0; regexes.len()] (line 124) and i enumerates regexes (line 125).	
+src/text/verify.rs	138	indexing_slicing	internal invariant	col 33: term_lines[i]: as column 17.	
+src/text/verify.rs	140	indexing_slicing	internal invariant	col 23: bytes[m.start()..]: a match start is <= text.len().	
+src/text/verify.rs	149	indexing_slicing	internal invariant	col 16: term_lines[i]: as line 138.	
+src/text/verify.rs	187	indexing_slicing	internal invariant	col 26: found[i]: i is the Ok index of binary_search_by_key on found (line 186).	
+src/history/diff.rs	154	string_slice	internal invariant	col 22: oid.to_hex()[..7]: Oid has private fields and is built only by Oid::from_bytes (src/util.rs 73-83), which accepts 20 or 32 bytes; to_hex (src/util.rs 100) gives 40 or 64 ASCII hex digits.	
+src/history/diff.rs	268	string_slice	internal invariant	col 21: out[from..]: from = out.len() taken before this path's diff was appended (line 238), and out only grows, so from is in range and on a char boundary. Exercised by a_diff_past_the_line_limit_is_cut_at_a_line_end with 2-, 3- and 4-byte characters.	
+src/history/diff.rs	274	string_slice	internal invariant	col 22: out[from..]: same from as line 268; the cut uses match_indices('\n') so it lands after an ASCII newline. Exercised by a_diff_past_the_line_limit_is_cut_at_a_line_end.	
+src/history/mailmap.rs	61	string_slice	internal invariant	col 24: text[open..]: open comes from text.find('<') (line 60), a char boundary within text.	
+src/history/mailmap.rs	62	string_slice	internal invariant	col 12: text[..open]: open from find('<') and close = open + text[open..].find('>') (lines 60-61) are char boundaries; '<' and '>' are one byte, so open + 1 and close + 1 are boundaries, and close >= open + 1 because text[open] is '<'. Exercised by the MAILMAP fixture (unclosed, reversed, empty, nested brackets beside multi-byte text) indexed by sync_all and read by every log call (src/history/query.rs 581).	
+src/history/mailmap.rs	62	string_slice	internal invariant	col 27: text[open + 1..close]: open from find('<') and close = open + text[open..].find('>') (lines 60-61) are char boundaries; '<' and '>' are one byte, so open + 1 and close + 1 are boundaries, and close >= open + 1 because text[open] is '<'. Exercised by the MAILMAP fixture (unclosed, reversed, empty, nested brackets beside multi-byte text) indexed by sync_all and read by every log call (src/history/query.rs 581).	
+src/history/mailmap.rs	62	string_slice	internal invariant	col 51: text[close + 1..]: open from find('<') and close = open + text[open..].find('>') (lines 60-61) are char boundaries; '<' and '>' are one byte, so open + 1 and close + 1 are boundaries, and close >= open + 1 because text[open] is '<'. Exercised by the MAILMAP fixture (unclosed, reversed, empty, nested brackets beside multi-byte text) indexed by sync_all and read by every log call (src/history/query.rs 581).	
+src/history/search.rs	55	string_slice	internal invariant	col 20: literal[from..to]: from and to come from char_indices() of the same literal or literal.len() (lines 66-77), so both are char boundaries. Exercised by pickaxe_and_commit_search_take_any_pattern with multi-byte literals.	
+src/history/trailers.rs	159	string_slice	internal invariant	col 24: value[open..]: open comes from value.rfind('<') (line 158), a char boundary.	
+src/history/trailers.rs	160	string_slice	internal invariant	col 16: value[..open]: open from rfind('<') (line 158).	
+src/history/trailers.rs	161	string_slice	internal invariant	col 39: value[open + 1..close]: '<' is one byte so open + 1 is a boundary; close = open + value[open..].find('>') is a boundary and >= open + 1. Exercised by the MESSAGES trailers (e.g. 'a<b>c<d', '<', '>x<') indexed by sync_all.	
+src/mcp/cursor.rs	161	string_slice	internal invariant	col 5: sha256_hex(bytes)[..16]: sha256_hex is hex_encode of a 32-byte digest (src/util.rs 482-484, 19-26): 64 ASCII characters.	
+src/mcp/tools/map/node.rs	99	string_slice	internal invariant	col 6: text[..end]: end starts at 200 and steps back until text.is_char_boundary(end) (lines 96-98). Exercised by the_hostile_inputs_reach_the_code_under_test (a 4-byte character across byte 200).	
+src/mcp/tools/read.rs	192	string_slice	internal invariant	col 6: text[from.min(to)..to]: starts come from line_starts on the same text (lines 511/552 and 701/721): 0 and positions just after an ASCII newline; missing entries default to text.len(). All are char boundaries <= len. Exercised by read_cuts_lines_of_any_text_at_line_ends (CRLF, 1- to 4-byte characters, spans past the end).	

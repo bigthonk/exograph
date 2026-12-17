@@ -1,0 +1,539 @@
+Audit P0, check 0.5 run A (durable writes), commit 82c8c3f: the commands relied on, as run, with their output.
+Run from the repository root. Paths are relative to it. Counts are lines of output.
+
+== 1. The enumeration (the per-hit table is 05a-write-sites.tsv) ==
+
+$ python3 docs/audits/tools/src_grep.py 'fs::write\(|File::create\(|\.persist\(' | cut -f1 | sort | uniq -c
+  37 test
+[exit 0]
+
+# Command A: every place a file or directory is created, written, renamed, removed or has its mode set.
+$ python3 docs/audits/tools/src_grep.py 'OpenOptions|File::create|File::options|create_new\(|fs::write\(|\.persist\(|\.write_all\(|\.set_len\(|fs::rename\(|remove_file\(|remove_dir(_all)?\(|create_dir(_all)?\(|fs::copy\(|io::copy\(|hard_link\(|fs::symlink\(|set_permissions\(|DirBuilder|\.sync_all\(\)|\.sync_data\(\)|new_private_file\(|append_private_file\(|create_private_dir(_all)?\(|write_atomically\(|tokio::fs|tempfile::|NamedTempFile|set_modified|set_times' | cut -f1 | sort | uniq -c
+  57 code
+ 183 test
+[exit 0]
+
+# Command B: SQLite opens, pragmas and transactions.
+$ python3 docs/audits/tools/src_grep.py 'Connection::open|open_with_flags|open_in_memory|PRAGMA|transaction_with_behavior|unchecked_transaction|\.transaction\(|tx\.commit\(\)' | cut -f1 | sort | uniq -c
+  18 code
+  25 test
+[exit 0]
+
+# Command C: every git process.
+$ python3 docs/audits/tools/src_grep.py 'Command::new|run_git(_input)?\(|init_working_tree\(|vault_git\(|quiet_fetch\(|commit_vault\(' | cut -f1 | sort | uniq -c
+  21 code
+  23 test
+[exit 0]
+
+# Command D: names of gix calls that write a ref, an object, an index or a config. No hit.
+$ python3 docs/audits/tools/src_grep.py 'write_object|write_blob|write_buf|write_stream|edit_reference|edit_references|set_target_id|config_snapshot_mut|gix::init|gix::create|prepare_clone|prepare_fetch|gix::lock|gix_lock|gix_tempfile|RefEdit|gix::index|\.worktree\(|\.index_or_empty\(|open_index\(|write_to\(' | wc -l
+       0
+[exit 0]
+
+# Command D2: every use of gix, to show what it is used for.
+$ python3 docs/audits/tools/src_grep.py 'gix::' | cut -f1 | sort | uniq -c
+  22 code
+[exit 0]
+
+# The distinct file-system functions named in non-test code (a cross-check that command A misses no kind of call).
+$ python3 docs/audits/tools/src_grep.py 'fs::|File::|set_current_dir' | grep '^code' | grep -oE '(fs::[A-Za-z_]+(::[A-Za-z_]+)?|File::[a-z_]+|set_current_dir)' | sort | uniq -c | sort -rn
+  12 fs::read_dir
+   9 fs::symlink_metadata
+   9 fs::read
+   9 fs::canonicalize
+   8 fs::metadata
+   5 fs::remove_file
+   4 fs::read_to_string
+   4 fs::OpenOptions::new
+   4 fs::Metadata
+   3 fs::rename
+   3 fs::remove_dir_all
+   3 fs::OpenOptionsExt::mode
+   3 fs::File
+   3 fs::DirBuilderExt::mode
+   3 fs::DirBuilder::new
+   2 fs::TryLockError::WouldBlock
+   2 fs::MetadataExt
+   1 fs::TryLockError::Error
+   1 fs::set_permissions
+   1 fs::remove_dir
+   1 fs::PermissionsExt
+   1 fs::Permissions::from_mode
+   1 fs::File::open
+   1 fs::create_dir_all
+   1 File::open
+[exit 0]
+
+# The test kits are tagged test by name and are compiled into the library. Non-test code that names them:
+$ python3 docs/audits/tools/src_grep.py 'testkit' | grep '^code'
+code	src/git/mod.rs:15:pub mod testkit;
+code	src/store/mod.rs:9:pub mod testkit;
+[exit 0]
+
+== 2. Every flush to disk in non-test code ==
+
+$ python3 docs/audits/tools/src_grep.py '\.sync_all\(\)|\.sync_data\(\)|sync_dir\(|F_FULLFSYNC|fsync' | grep '^code'
+code	src/access/credential.rs:269:.and_then(|()| file.sync_all())
+code	src/vault/append.rs:106:file.sync_all().map_err(|e| io("flush", e))?;
+code	src/vault/append.rs:117:sync_dir(dir)
+code	src/vault/append.rs:123:fn sync_dir(dir: &Path) -> Result<()> {
+code	src/vault/append.rs:129:.and_then(|d| d.sync_all())
+code	src/vault/writelog.rs:480:file.sync_all().map_err(io)?;
+[exit 0]
+
+== 3. The one write function for vault files, and its two callers ==
+
+$ sed -n '57,133p' src/vault/append.rs
+pub(crate) fn write_atomically(path: &Path, bytes: &[u8], tag: &str) -> Result<()> {
+    let dir = path
+        .parent()
+        .ok_or_else(|| Error::internal(format!("{} has no directory", path.display())))?;
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    // A writer that was killed between creating its temporary file and renaming it left
+    // that file behind. Writers of a root take turns, so any such file here is stale,
+    // and so is a link at such a name, which no writer makes.
+    let stale_prefix = format!(".{name}.");
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let other = entry.file_name();
+            let other = other.to_string_lossy();
+            if other.starts_with(&stale_prefix)
+                && other.ends_with(".tmp")
+                && entry
+                    .file_type()
+                    .is_ok_and(|t| t.is_file() || t.is_symlink())
+            {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    let mut made = None;
+    for _ in 0..8 {
+        let suffix = random_hex(8)
+            .map_err(|e| Error::internal(format!("the system's random source failed: {e}")))?;
+        let temp = dir.join(format!(".{name}.{tag}-{suffix}.tmp"));
+        match new_private_file(&temp) {
+            Ok(file) => {
+                made = Some((temp, file));
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(Error::io(format!("create {}", temp.display()), e)),
+        }
+    }
+    let Some((temp, mut file)) = made else {
+        return Err(Error::internal(format!(
+            "no free temporary name was found in {}",
+            dir.display()
+        )));
+    };
+    let io = |what: &str, e| Error::io(format!("{what} {}", temp.display()), e);
+    let result = (|| {
+        file.write_all(bytes).map_err(|e| io("write", e))?;
+        file.sync_all().map_err(|e| io("flush", e))?;
+        drop(file);
+        std::fs::rename(&temp, path)
+            .map_err(|e| Error::io(format!("rename onto {}", path.display()), e))
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temp);
+        return result;
+    }
+    // The rename is an entry in the directory: until the directory is flushed a crash
+    // can bring back the old note, or no note, though the call reported success.
+    sync_dir(dir)
+}
+
+/// Flushes the entries of `dir` to disk. On systems where a directory cannot be opened
+/// as a file (Windows) the rename is already durable when it returns, and this does
+/// nothing.
+fn sync_dir(dir: &Path) -> Result<()> {
+    #[cfg(test)]
+    DIR_SYNCS.with(|d| d.borrow_mut().push(dir.to_path_buf()));
+    #[cfg(unix)]
+    {
+        File::open(dir)
+            .and_then(|d| d.sync_all())
+            .map_err(|e| Error::io(format!("flush {}", dir.display()), e))?;
+    }
+    Ok(())
+}
+[exit 0]
+
+$ python3 docs/audits/tools/src_grep.py 'write_atomically\('
+code	src/vault/append.rs:57:pub(crate) fn write_atomically(path: &Path, bytes: &[u8], tag: &str) -> Result<()> {
+code	src/vault/append.rs:1250:write_atomically(&path, &content, writer.session)?;
+test	src/vault/append.rs:1295:write_atomically(&path, b"# A\n", "t").unwrap();
+test	src/vault/append.rs:1301:assert!(write_atomically(&tmp.path().join("missing/b.md"), b"x", "t").is_err());
+test	src/vault/append.rs:1323:write_atomically(&path, b"# A\n", "t").unwrap();
+code	src/vault/authors.rs:667:super::append::write_atomically(&path, text.as_bytes(), "author")
+[exit 0]
+
+== 4. The write log: appended in place (finding P0-05a-1), its directory not flushed (P0-05a-2) ==
+
+$ sed -n '448,481p' src/vault/writelog.rs
+fn append_json(
+    root: &Root,
+    session: &str,
+    session_started: i64,
+    line: &impl Serialize,
+) -> Result<()> {
+    let named = session_file(root, session, session_started)?;
+    let (Some(month), Some(file)) = (
+        named
+            .parent()
+            .and_then(|m| m.file_name())
+            .and_then(|m| m.to_str()),
+        named.file_name(),
+    ) else {
+        return Err(Error::internal("the log file of a session has no name"));
+    };
+    // No part of the way to the file may be a link: the log stays inside the vault,
+    // where the indexer reads it.
+    let dir = super::authors::internal_dir(root, &["writes", month], true)?;
+    let path = dir.join(file);
+    if super::authors::is_link(&path) {
+        return Err(Error::refused(format!(
+            "vault/.exograph/writes/{month}/{} is a symbolic link; the write log is only written inside the vault",
+            file.to_string_lossy()
+        )));
+    }
+    let mut text = serde_json::to_string(line)?;
+    text.push('\n');
+    let io = |e| Error::io(format!("append to {}", path.display()), e);
+    // Readable by its owner only, as the notes are (contract 1).
+    let mut file = append_private_file(&path).map_err(io)?;
+    file.write_all(text.as_bytes()).map_err(io)?;
+    file.sync_all().map_err(io)?;
+    Ok(())
+[exit 0]
+
+$ sed -n '616,625p' src/util.rs
+
+/// Opens `path` for appending, creating it readable and writable by its owner only
+/// (0600 on Unix) when it does not exist.
+pub fn append_private_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)
+}
+[exit 0]
+
+== 5. Directories a write creates, none flushed in its parent (finding P0-05a-2) ==
+
+$ sed -n '874,896p' src/vault/append.rs
+/// Creates the vault that does not exist yet, as a git working tree of its own
+/// (contract 7.2). A vault that exists is left as it is.
+fn create_vault(root: &Root) -> Result<()> {
+    let dir = root.vault_dir();
+    if std::fs::symlink_metadata(&dir).is_ok() {
+        return Ok(());
+    }
+    if let Some(parent) = dir.parent() {
+        create_private_dir_all(parent)
+            .map_err(|e| Error::io(format!("create {}", parent.display()), e))?;
+    }
+    // Made private before `git init` fills it, so nothing in it is ever open to others.
+    let made = create_private_dir_all(&dir)
+        .map_err(|e| Error::io(format!("create {}", dir.display()), e))
+        .and_then(|()| crate::git::init_working_tree(&dir));
+    if let Err(e) = made {
+        // Nothing half-made is left for the next write to take for a vault.
+        let _ = std::fs::remove_dir_all(&dir);
+        return Err(e);
+    }
+    Ok(())
+}
+
+[exit 0]
+
+$ sed -n '1231,1235p;1250p' src/vault/append.rs
+    }
+    if let Some(dir) = path.parent() {
+        create_private_dir_all(dir)
+            .map_err(|e| Error::io(format!("create {}", dir.display()), e))?;
+        // The text checks know the folds and look-alikes of `sources` they list; the
+    write_atomically(&path, &content, writer.session)?;
+[exit 0]
+
+$ sed -n '156,160p;180,189p' src/vault/authors.rs
+pub(crate) fn internal_dir(root: &Root, parts: &[&str], create: bool) -> Result<PathBuf> {
+    let vault = root.vault_dir();
+    if create {
+        create_private_dir_all(&vault)
+            .map_err(|e| Error::io(format!("create {}", vault.display()), e))?;
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if !create {
+                    continue;
+                }
+                match create_private_dir(&current) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    Err(e) => return Err(Error::io(format!("create {shown}"), e)),
+                }
+            }
+[exit 0]
+
+# What the documents say about it.
+$ grep -n 'reported write survives a crash' docs/CONTRACT.md | cut -c1-260
+1197:| 71 | Every vault write holds `<root>/.lock` (outside `index/`), and flushes the note's directory after the rename, so deleting the index cannot admit a second writer and a reported write survives a crash | 1, 4.1 |
+[exit 0]
+
+$ grep -n -o 'The log directory is not flushed when a new log file is created in it' docs/ASSUMPTIONS.md
+1224:The log directory is not flushed when a new log file is created in it
+[exit 0]
+
+$ grep -n -o 'temporary file in the same directory (.[^)]*)' docs/ASSUMPTIONS.md
+1224:temporary file in the same directory (`.<name>.<session>-<pid>-<n>.tmp`, flushed)
+[exit 0]
+
+== 6. Git durability (finding P0-05a-3) ==
+
+$ python3 docs/audits/tools/src_grep.py --comments 'core\.fsync|fsyncMethod|fsync|F_FULLFSYNC' | wc -l
+       0
+[exit 0]
+
+$ git grep -n -i -c -E 'fsync|durab' -- . ':!docs/audits' ':!src' ':!tests' ':!*(1)*' | wc -l
+       0
+[exit 0]
+
+$ sed -n '1109,1116p' docs/CONTRACT.md
+
+In local mode the server runs git in a vault only to create it (`git init`, 7.2), and
+never commits. In hosted mode it
+is the only writer of every vault: it commits the writes it has made, at most every
+`commit_seconds` (default 30), with the write ids in the commit message. Pushing vaults
+to a remote and edits made outside the server are not in version 2. Nor is erasing a
+line from history: a line written is in the vault's git for good. A private vault is a
+separate repository, so what is written there never enters a shared vault's history.
+[exit 0]
+
+$ sed -n '140,170p' src/mcp/commits.rs
+pub(crate) fn commit_vault(dir: &Path) -> Result<Option<Vec<String>>> {
+    // Without its own `.git`, git would find a repository further up, such as one the
+    // root sits in, and commit there.
+    if !dir.join(".git").exists() {
+        return Ok(None);
+    }
+    vault_git(dir, ["add", "-A"])?;
+    let staged = vault_git(dir, ["diff", "--cached", "--name-only", "-z"])?;
+    if staged.is_empty() {
+        return Ok(None);
+    }
+    let diff = vault_git(
+        dir,
+        [
+            "diff",
+            "--cached",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "--unified=0",
+            "--",
+            ".exograph/writes",
+        ],
+    )?;
+    let ids = added_write_ids(&String::from_utf8_lossy(&diff));
+    let text = message(&ids);
+    let mut args: Vec<&str> = COMMITTER.to_vec();
+    args.extend(["commit", "-q", "--no-verify", "-m", &text]);
+    vault_git(dir, args)?;
+    Ok(Some(ids))
+}
+[exit 0]
+
+$ sed -n '369,385p' src/git/mod.rs
+pub(crate) fn init_working_tree(dir: &Path) -> Result<()> {
+    run_git(None, init_args(dir), None, LOCAL_LIMIT).map(|_| ())
+}
+
+/// The arguments of [`init_working_tree`].
+fn init_args(dir: &Path) -> [&OsStr; 7] {
+    [
+        OsStr::new("-c"),
+        OsStr::new("core.hooksPath=/dev/null"),
+        OsStr::new("-c"),
+        OsStr::new("core.fsmonitor=false"),
+        OsStr::new("init"),
+        OsStr::new("-q"),
+        dir.as_os_str(),
+    ]
+}
+
+[exit 0]
+
+== 7. The credential store (finding P0-05a-5) ==
+
+$ sed -n '251,273p' src/access/credential.rs
+/// Writes `credential` to its file, mode 0600, through a temporary file and a rename,
+/// so a reader never sees half a file.
+fn write(dir: &Path, credential: &Credential, create: bool) -> Result<()> {
+    let path = dir.join(format!("{}.json", credential.id));
+    if create && path.exists() {
+        return Err(Error::internal("a new credential id is already taken"));
+    }
+    let tmp = dir.join(format!(".{}.json.tmp", credential.id));
+    let mut text = serde_json::to_string(&credential.to_stored())?;
+    text.push('\n');
+    let _ = fs::remove_file(&tmp);
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let context = || format!("write {}", tmp.display());
+    let mut file = options.open(&tmp).map_err(|e| Error::io(context(), e))?;
+    file.write_all(text.as_bytes())
+        .and_then(|()| file.sync_all())
+        .map_err(|e| Error::io(context(), e))?;
+    drop(file);
+    fs::rename(&tmp, &path).map_err(|e| Error::io(format!("write {}", path.display()), e))
+}
+[exit 0]
+
+$ sed -n '396,411p' src/access/credential.rs
+pub fn revoke(root: &Root, id: &str, now: i64) -> Result<Credential> {
+    let loaded = load(root.dir(), id).map_err(|e| {
+        Error::config(format!(
+            "{e}; it authenticates nothing as it is, so remove the file to be rid of it"
+        ))
+    })?;
+    let Some(mut credential) = loaded else {
+        return Err(Error::not_found(format!("no credential {id:?}")));
+    };
+    if credential.revoked.is_none() {
+        credential.revoked = Some(now);
+        let dir = ensure_dir(root)?;
+        write(&dir, &credential, false)?;
+    }
+    Ok(credential)
+}
+[exit 0]
+
+
+== 8. The test file tests/audit_p0_05a.rs on commit 82c8c3f ==
+
+$ rustfmt --edition 2024 --check tests/audit_p0_05a.rs
+[exit 0]
+
+$ cargo clippy --locked --test audit_p0_05a -- -D warnings
+[exit 0]
+
+$ cargo test --locked --test audit_p0_05a -- --nocapture
+     Running tests/audit_p0_05a.rs (<target>/debug/build/exograph/<hash>/out/audit_p0_05a-<hash>)
+
+running 12 tests
+test finding_1_a_cut_short_log_line_must_not_swallow_the_entry_of_the_next_write ... ignored, audit P0 finding P0-05a-1: a log line cut short swallows the log entry of the next write
+test finding_4_a_write_must_not_delete_a_file_the_server_did_not_make ... ignored, audit P0 finding P0-05a-4: a write deletes any file named .<note>.*.tmp beside the note, not only its own leftovers
+test finding_6_a_leftover_temporary_file_must_not_enter_the_vault_history ... ignored, audit P0 finding P0-05a-6: hosted mode commits a temporary file left by a killed write to the vault's git
+test finding_7_a_note_with_a_long_name_can_be_appended_to ... ignored, audit P0 finding P0-05a-7: a note whose file name is 221 to 255 bytes long cannot be written
+test a_write_that_fails_at_the_log_writes_no_note ... ok
+test an_append_replaces_the_note_file_and_leaves_the_old_bytes_whole ... ok
+test a_link_at_a_leftover_name_is_removed_and_never_followed ... ok
+test a_write_that_cannot_make_its_temporary_file_fails_and_changes_nothing ... ok
+test a_leftover_temporary_file_is_not_a_note_and_the_next_write_to_the_note_removes_it ... ok
+2 writes; the watcher saw {".big.md.0d223b910539-3eefcc147edf2b5c.tmp", ".big.md.0d223b910539-415c27dbfd890385.tmp"}
+test the_temporary_file_is_beside_the_note_hidden_private_and_randomly_named ... ok
+test a_local_write_creates_the_vault_with_git_and_commits_nothing ... ok
+146 reads during 12 appends saw 13 of the 13 whole versions and nothing else
+test a_reader_sees_the_old_note_or_the_new_one_never_a_part ... ok
+
+test result: ok. 8 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 1.25s
+
+[exit 0]
+
+$ cargo test --locked --test audit_p0_05a -- --ignored
+     Running tests/audit_p0_05a.rs (<target>/debug/build/exograph/<hash>/out/audit_p0_05a-<hash>)
+
+running 4 tests
+test finding_7_a_note_with_a_long_name_can_be_appended_to ... FAILED
+test finding_4_a_write_must_not_delete_a_file_the_server_did_not_make ... FAILED
+test finding_1_a_cut_short_log_line_must_not_swallow_the_entry_of_the_next_write ... FAILED
+test finding_6_a_leftover_temporary_file_must_not_enter_the_vault_history ... FAILED
+
+failures:
+
+---- finding_7_a_note_with_a_long_name_can_be_appended_to stdout ----
+
+thread 'finding_7_a_note_with_a_long_name_can_be_appended_to' (<thread>) panicked at tests/audit_p0_05a.rs:675:23:
+a note with a name of 243 bytes cannot be written: code "internal", and the failed call left 1 line(s) in the write log. create <tmp>/root/vaults/person/alex/.<240 n>.md.70e8c6b2b07c-79a24633a8c59e2b.tmp: File name too long (os error 63)
+
+---- finding_4_a_write_must_not_delete_a_file_the_server_did_not_make stdout ----
+
+thread 'finding_4_a_write_must_not_delete_a_file_the_server_did_not_make' (<thread>) panicked at tests/audit_p0_05a.rs:570:9:
+a write to a.md deleted ".a.md.tmp", which the server did not make; left: [".exograph", "a.md"]
+
+---- finding_1_a_cut_short_log_line_must_not_swallow_the_entry_of_the_next_write stdout ----
+
+thread 'finding_1_a_cut_short_log_line_must_not_swallow_the_entry_of_the_next_write' (<thread>) panicked at tests/audit_p0_05a.rs:540:5:
+write dbfc23dba992.2 succeeded. Whole entries of the log: ["dbfc23dba992.1"]; lines of the log that are not JSON: ["836 bytes"]; read names the write: false
+
+---- finding_6_a_leftover_temporary_file_must_not_enter_the_vault_history stdout ----
+
+thread 'finding_6_a_leftover_temporary_file_must_not_enter_the_vault_history' (<thread>) panicked at tests/audit_p0_05a.rs:645:5:
+the first commit of the vault holds a temporary file:
+.b.md.0123456789ab-0123456789abcdef.tmp
+.exograph/authors/8f5c015b.md
+.exograph/writes/2026-12/765d0c8568d1.jsonl
+a.md
+
+
+
+failures:
+    finding_1_a_cut_short_log_line_must_not_swallow_the_entry_of_the_next_write
+    finding_4_a_write_must_not_delete_a_file_the_server_did_not_make
+    finding_6_a_leftover_temporary_file_must_not_enter_the_vault_history
+    finding_7_a_note_with_a_long_name_can_be_appended_to
+
+test result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 8 filtered out; finished in 2.12s
+
+error: test failed, to rerun pass `--test audit_p0_05a`
+[exit 101]
+
+== 9. The scripts (the binary is the debug build of commit 82c8c3f) ==
+
+$ bash docs/audits/reproducers/2026-12-p0/05a-1.sh <target>/debug/exograph
+exit status of the limited call: 1
+its answer: {  "error": {    "code": "internal",    "message": "append to <root>/vaults/person/alice/.exograph/writes/2026-12/d3462865edd9.jsonl: File too large (os error 27)"  }}
+big.md exists: no
+log file root/vaults/person/alice/.exograph/writes/2026-12/30cfb4ae00b6.jsonl: 407 bytes, last byte 0x0a, 1 whole JSON line(s) of 1
+log file root/vaults/person/alice/.exograph/writes/2026-12/d3462865edd9.jsonl: 8192 bytes, last byte 0x34, 0 whole JSON line(s) of 1
+REPRODUCED: a failed append left the start of a line, with no line end, in the write log
+[exit 1]
+
+$ bash docs/audits/reproducers/2026-12-p0/05a-3.sh <target>/debug/exograph
+git commands the server ran (git's own trace, the root shown as .):
+   1 trace: built-in: git add -A
+   1 trace: built-in: git commit -q --no-verify -m 'exograph: 1 write
+   1 trace: built-in: git diff --cached --name-only -z
+   1 trace: built-in: git diff --cached --no-ext-diff --no-textconv --no-color --unified=0 -- .exograph/writes
+   1 trace: built-in: git init -q ./root/vaults/person/alice
+   1 trace: built-in: git maintenance run --auto --quiet
+trace lines that name fsync: 0
+the vault's own git configuration (.git/config):
+  core.repositoryformatversion=0
+  core.filemode=true
+  core.bare=false
+  core.logallrefupdates=true
+  core.ignorecase=true
+  core.precomposeunicode=true
+core.fsync or core.fsyncMethod set in the vault: 0
+commits in the vault: 1
+loose object files written for them: 9
+REPRODUCED: nothing the server runs or sets decides how git flushes the vault's objects and refs
+[exit 1]
+
+== 10. git's documented default for core.fsync (git 2.39.5, the git on the audit machine) ==
+
+$ MANPAGER=cat man git-config | col -b | grep -A 4 'The empty string resets the fsync configuration'
+	   The empty string resets the fsync configuration to the platform
+	   default. The default on most platforms is equivalent to
+	   core.fsync=committed,-loose-object, which has good performance, but
+	   risks losing recent work in the event of an unclean system
+	   shutdown.
+[exit 0]
+

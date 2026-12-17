@@ -1,0 +1,9 @@
+file	mutants_listed	tested	caught	missed	unviable	timeout
+src/access/credential.rs	109	109	79	20	10	0
+src/access/reach.rs	32	32	23	4	5	0
+src/access/identity.rs	56	0	-	-	-	-
+src/access/vault_id.rs	24	0	-	-	-	-
+src/access/mod.rs	0	0	-	-	-	-
+src/access/tests.rs	0	0	-	-	-	-
+src/mcp/http.rs	182	0	-	-	-	-
+total	403	141	102	24	15	0

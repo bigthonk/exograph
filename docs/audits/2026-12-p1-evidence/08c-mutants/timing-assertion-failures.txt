@@ -1,0 +1,20 @@
+Excerpts of two runs on b0ae803 (unmutated) on a machine with load average 40 to 150.
+
+1) cargo nextest run --locked --no-fail-fast (whole suite, warm build), 2026-12-13:
+    thread 'history::diff::tests::a_pathological_line_diff_is_one_replaced_stretch' (74648643) panicked at src/history/diff.rs:729:9:
+    assertion failed: started.elapsed() < std::time::Duration::from_secs(5)
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+    thread 'git::mirror::tests::blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place' (74641667) panicked at src/git/mirror.rs:2601:9:
+    10.234635291s
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   6.082s] ( 261/1216) exograph history::diff::tests::a_pathological_line_diff_is_one_replaced_stretch
+        FAIL [  16.074s] ( 299/1216) exograph git::mirror::tests::blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place
+
+2) cargo-mutants unmutated baseline of stage 1 (first attempt), the git:: unit tests:
+        FAIL [  10.628s] (60/60) exograph git::mirror::tests::blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place
+FAILED   Unmutated baseline in 150s build + 12s test
+    thread 'git::mirror::tests::blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place' (74855130) panicked at src/git/mirror.rs:2601:9:
+    5.425736375s
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace

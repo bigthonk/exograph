@@ -1,0 +1,51 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(cargo fmt --all --check)",
+      "Bash(git status)",
+      "Bash(git status --short)",
+      "Bash(git diff)",
+      "Bash(git diff --stat)",
+      "Bash(git log --oneline)",
+      "Bash(git branch --show-current)",
+      "Bash(git remote -v)"
+    ],
+    "ask": [
+      "Bash(git push --force*)",
+      "Bash(git push -f*)",
+      "Bash(git push * --force*)",
+      "Bash(git push * -f*)",
+      "Bash(git push)",
+      "Bash(git push origin)",
+      "Bash(git push * main)",
+      "Bash(git push * main *)",
+      "Bash(git push * main:*)",
+      "Bash(git push *:main)",
+      "Bash(git push *:main *)",
+      "Bash(git push *refs/heads/main*)",
+      "Bash(git push * HEAD)",
+      "Bash(git push * HEAD *)",
+      "Bash(git push *--all*)",
+      "Bash(git push *--mirror*)",
+      "Bash(git push *--delete*)",
+      "Bash(git push * :*)",
+      "Bash(git push *--tags*)",
+      "Bash(git push *+*)",
+      "Bash(git remote add *)",
+      "Bash(git remote set-url *)",
+      "Bash(git rebase *)",
+      "Bash(git reset *)",
+      "Bash(cargo add *)",
+      "Bash(cargo install *)"
+    ],
+    "deny": [
+      "Bash(rg *--pre*)",
+      "Bash(cargo *--config*)",
+      "Bash(git *--output*)",
+      "Bash(cargo publish *)",
+      "Bash(cargo login *)",
+      "Bash(cargo yank *)",
+      "Bash(cargo owner *)"
+    ]
+  }
+}

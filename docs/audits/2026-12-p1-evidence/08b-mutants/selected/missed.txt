@@ -1,0 +1,4 @@
+src/vault/append.rs:261:9: replace || with && in check_note_path
+src/vault/append.rs:261:23: replace > with == in check_note_path
+src/vault/append.rs:261:23: replace > with >= in check_note_path
+src/vault/append.rs:274:44: replace || with && in check_note_path

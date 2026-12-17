@@ -1,0 +1,102 @@
+src/access/credential.rs:48:44: replace * with +
+src/access/credential.rs:48:44: replace * with /
+src/access/credential.rs:110:9: replace Credential::log_ref -> String with String::new()
+src/access/credential.rs:110:9: replace Credential::log_ref -> String with "xyzzy".into()
+src/access/credential.rs:120:9: replace Credential::is_live -> bool with true
+src/access/credential.rs:120:9: replace Credential::is_live -> bool with false
+src/access/credential.rs:120:32: replace && with || in Credential::is_live
+src/access/credential.rs:120:68: replace < with == in Credential::is_live
+src/access/credential.rs:120:68: replace < with > in Credential::is_live
+src/access/credential.rs:120:68: replace < with <= in Credential::is_live
+src/access/credential.rs:137:9: replace Credential::from_stored -> Option<Credential> with None
+src/access/credential.rs:139:21: replace != with == in Credential::from_stored
+src/access/credential.rs:140:16: delete ! in Credential::from_stored
+src/access/credential.rs:141:57: delete ! in Credential::from_stored
+src/access/credential.rs:165:5: replace credentials_dir -> PathBuf with Default::default()
+src/access/credential.rs:169:5: replace is_id -> bool with false
+src/access/credential.rs:169:13: replace == with != in is_id
+src/access/credential.rs:173:5: replace random_bytes -> Result<[u8; N]> with Ok([1; N])
+src/access/credential.rs:173:5: replace random_bytes -> Result<[u8; N]> with Ok([0; N])
+src/access/credential.rs:180:5: replace token_hash -> [u8; 32] with [1; 32]
+src/access/credential.rs:180:5: replace token_hash -> [u8; 32] with [0; 32]
+src/access/credential.rs:189:5: replace same_hash -> bool with true
+src/access/credential.rs:189:5: replace same_hash -> bool with false
+src/access/credential.rs:200:5: replace id_of_token -> Option<&str> with None
+src/access/credential.rs:200:5: replace id_of_token -> Option<&str> with Some("")
+src/access/credential.rs:200:5: replace id_of_token -> Option<&str> with Some("xyzzy")
+src/access/credential.rs:202:34: replace == with != in id_of_token
+src/access/credential.rs:202:50: replace * with + in id_of_token
+src/access/credential.rs:202:50: replace * with / in id_of_token
+src/access/credential.rs:212:5: replace ensure_dir -> Result<PathBuf> with Ok(Default::default())
+src/access/credential.rs:220:8: delete ! in ensure_dir
+src/access/credential.rs:251:5: replace write -> Result<()> with Ok(())
+src/access/credential.rs:252:15: replace && with || in write
+src/access/credential.rs:274:5: replace load -> Result<Option<Credential>> with Ok(None)
+src/access/credential.rs:274:8: delete ! in load
+src/access/credential.rs:280:19: replace match guard e.kind() == std::io::ErrorKind::NotFound with false in load
+src/access/credential.rs:280:28: replace == with != in load
+src/access/credential.rs:287:22: replace != with == in load
+src/access/credential.rs:310:5: replace list -> Result<Vec<Credential>> with Ok(vec![])
+src/access/credential.rs:317:5: replace list_all -> Result<Listing> with Ok(Default::default())
+src/access/credential.rs:320:19: replace match guard e.kind() == std::io::ErrorKind::NotFound with false in list_all
+src/access/credential.rs:320:28: replace == with != in list_all
+src/access/credential.rs:349:50: replace / with % in new_credential
+src/access/credential.rs:349:50: replace / with * in new_credential
+src/access/credential.rs:373:36: replace <= with > in issue
+src/access/credential.rs:381:34: replace > with == in issue
+src/access/credential.rs:381:34: replace > with < in issue
+src/access/credential.rs:381:34: replace > with >= in issue
+src/access/credential.rs:417:5: replace authenticate -> Option<Credential> with None
+src/access/credential.rs:420:57: replace || with && in authenticate
+src/access/credential.rs:420:8: delete ! in authenticate
+src/access/credential.rs:420:60: delete ! in authenticate
+src/access/credential.rs:430:12: delete ! in authenticate
+src/access/credential.rs:442:5: replace state -> &'static str with ""
+src/access/credential.rs:442:5: replace state -> &'static str with "xyzzy"
+src/access/credential.rs:450:12: delete ! in state
+src/access/credential.rs:483:27: replace + with - in exchange
+src/access/credential.rs:483:27: replace + with * in exchange
+src/access/credential.rs:499:5: replace prune -> Result<usize> with Ok(0)
+src/access/credential.rs:487:16: replace <= with > in exchange
+src/access/credential.rs:499:5: replace prune -> Result<usize> with Ok(1)
+src/access/credential.rs:503:13: replace && with || in prune
+src/access/credential.rs:505:74: replace <= with > in prune
+src/access/credential.rs:509:35: replace += with -= in prune
+src/access/credential.rs:509:35: replace += with *= in prune
+src/access/credential.rs:521:5: replace parse_duration -> Result<i64> with Ok(1)
+src/access/credential.rs:521:5: replace parse_duration -> Result<i64> with Ok(0)
+src/access/credential.rs:521:5: replace parse_duration -> Result<i64> with Ok(-1)
+src/access/credential.rs:533:9: delete match arm Some('s') in parse_duration
+src/access/credential.rs:534:9: delete match arm Some('m') in parse_duration
+src/access/credential.rs:535:9: delete match arm Some('h') in parse_duration
+src/access/credential.rs:536:9: delete match arm Some('d') in parse_duration
+src/access/credential.rs:539:29: delete ! in parse_duration
+src/access/credential.rs:543:54: replace > with == in parse_duration
+src/access/credential.rs:543:54: replace > with < in parse_duration
+src/access/credential.rs:543:54: replace > with >= in parse_duration
+src/access/credential.rs:544:16: replace > with == in parse_duration
+src/access/credential.rs:544:16: replace > with < in parse_duration
+src/access/credential.rs:544:16: replace > with >= in parse_duration
+src/access/reach.rs:19:9: replace Reach::can_read -> bool with true
+src/access/reach.rs:19:9: replace Reach::can_read -> bool with false
+src/access/reach.rs:23:9: replace Reach::can_write -> bool with true
+src/access/reach.rs:23:9: replace Reach::can_write -> bool with false
+src/access/reach.rs:33:9: replace Reach::is_subset -> bool with false
+src/access/reach.rs:37:9: replace Reach::add with ()
+src/access/reach.rs:44:9: replace Reach::keep_kinds with ()
+src/access/reach.rs:65:26: replace && with || in owner_of
+src/access/reach.rs:65:29: delete ! in owner_of
+src/access/reach.rs:89:5: replace may_act_for -> Result<bool> with Ok(true)
+src/access/reach.rs:89:5: replace may_act_for -> Result<bool> with Ok(false)
+src/access/reach.rs:93:26: replace && with || in may_act_for
+src/access/reach.rs:93:35: replace == with != in may_act_for
+src/access/reach.rs:98:5: replace check_known -> Result<()> with Ok(())
+src/access/reach.rs:99:33: replace match guard !config.people.contains_key(identity.name()) with true in check_known
+src/access/reach.rs:99:33: replace match guard !config.people.contains_key(identity.name()) with false in check_known
+src/access/reach.rs:99:33: delete ! in check_known
+src/access/reach.rs:127:5: replace reach -> Result<Reach> with Ok(Default::default())
+src/access/reach.rs:145:37: replace || with && in reach
+src/access/reach.rs:145:27: replace == with != in reach
+src/access/reach.rs:145:57: replace && with || in reach
+src/access/reach.rs:157:12: delete ! in reach
+src/access/reach.rs:178:9: delete match arm IdentityKind::Agent in default_write_vault

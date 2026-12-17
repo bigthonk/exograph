@@ -1,0 +1,4 @@
+src/git/mirror.rs:74:21: replace match guard meta.file_type().is_symlink() with true in check_layout
+src/git/mirror.rs:74:21: replace match guard meta.file_type().is_symlink() with false in check_layout
+src/git/mirror.rs:93:23: replace match guard e.kind() == std::io::ErrorKind::NotFound with false in check_layout
+src/git/mirror.rs:93:32: replace == with != in check_layout

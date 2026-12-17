@@ -1,0 +1,39 @@
+#!/bin/sh
+# Renders demo/media/tour.gif from demo/tour.tape.
+#
+#     demo/media/render [demo/setup options, e.g. --clones DIR]
+#
+# Seeds demo/.root and demo/.twin with demo/setup if either is missing, checks the tour
+# with `demo/tour --check`, then records it with vhs (github.com/charmbracelet/vhs).
+# Needs vhs, with its ttyd and ffmpeg, on PATH. Takes about 75 s.
+#
+# To use another binary, set EXOGRAPH_BINARY: demo/setup and demo/tour both read it.
+set -eu
+
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+cd "$repo"
+
+command -v vhs >/dev/null 2>&1 || { echo "render: vhs not found; see github.com/charmbracelet/vhs" >&2; exit 1; }
+
+if [ ! -f demo/.root/seeded.json ] || [ ! -d demo/.twin/notes ]; then
+    # A half-seeded root is replaced; --fresh deletes only demo/.root, .twin and .root-full.
+    echo "render: no seeded root; running demo/setup --fresh" >&2
+    demo/setup --fresh "$@"
+fi
+
+# The GIF should only ever show a tour whose checks pass.
+if ! demo/tour --check >/dev/null; then
+    echo "render: demo/tour --check failed; run it to see which checks" >&2
+    exit 1
+fi
+
+vhs demo/tour.tape
+
+gif=demo/media/tour.gif
+size=$(wc -c <"$gif" | tr -d ' ')
+if command -v ffprobe >/dev/null 2>&1; then
+    secs=$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$gif")
+    echo "render: wrote $gif, $size bytes, $secs s"
+else
+    echo "render: wrote $gif, $size bytes"
+fi

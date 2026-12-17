@@ -1,0 +1,55 @@
+file:line	snippet	class	reason
+src/syntax/xedge.rs:263	for ((count, _), list) in &routes {	internal invariant	sorted afterwards: matches.sort_unstable() at src/syntax/xedge.rs:279 sorts the whole (provider, name, path, line) tuples, a total order, so equal elements are equal values; the kept set is a BTreeSet (xedge.rs:280-286) and rows a BTreeMap (xedge.rs:168)
+src/vault/index.rs:910	for group in groups.values() {	internal invariant	order-insensitive by proof: each entry index i is in exactly one group (built at src/vault/index.rs:902-908), and the loop writes only possible[i] for i in its own group, reading entries and found, which it does not change
+src/access/credential.rs:318	let entries = match fs::read_dir(&dir) {	input-reachable defect	credentials are sorted (credential.rs:336-337), but Listing::unreadable keeps directory order and main.rs:471 prints it to stderr in that order: finding P1-11-1
+src/git/mirror.rs:144	for entry in std::fs::read_dir(path.join("objects"))? {	not applicable	returns the first link found under objects/ for an error message that names one offending link; any link named is a correct message, and the decision (refuse the mirror) does not depend on which; hypothesis H-1 records the order-dependent wording
+src/git/mirror.rs:152	for entry in std::fs::read_dir(path.join(&dir))? {	not applicable	as mirror.rs:144, under refs/: which link the refusal names may follow directory order; the refusal itself does not; hypothesis H-1
+src/git/mirror.rs:1571	let names: Vec<String> = std::fs::read_dir(&path)	not applicable	test code: asserts no name starts with config., order-insensitive
+src/git/mirror.rs:1720	for entry in std::fs::read_dir(&at).unwrap() {	not applicable	test code: snapshot() fills a BTreeMap, order-insensitive
+src/git/mirror.rs:2011	let siblings: Vec<_> = std::fs::read_dir(f.mirror.path().parent().unwrap())	not applicable	test code: asserts a count
+src/git/mirror.rs:2027	std::fs::read_dir(tmp.path().join("mirrors"))	not applicable	test code: asserts a count
+src/mcp/commits.rs:294	let mut ran_hooks: Vec<String> = std::fs::read_dir(&ran)	not applicable	test code: sorted before the assertion
+src/mcp/commits.rs:307	assert_eq!(std::fs::read_dir(&ran).unwrap().count(), 0, "hooks ran");	not applicable	test code: asserts a count
+src/mcp/server.rs:378	let Ok(listing) = std::fs::read_dir(&dir) else {	internal invariant	sorted afterwards: entries.sort_unstable() at src/mcp/server.rs:415 before hashing; the result is a fingerprint compared for change only
+src/mcp/tools/note_append.rs:184	let months = match std::fs::read_dir(root.writes_dir()) {	internal invariant	order-insensitive by proof: the function is a conjunction over months (false if any month holds the id or cannot be read), so the order the months are visited cannot change the result
+src/mcp/tools/note_append/tests.rs:60	for month in std::fs::read_dir(root.writes_dir()).unwrap() {	not applicable	test code: files.sort() before use
+src/mcp/tools/note_append/tests.rs:61	for file in std::fs::read_dir(month.unwrap().path()).unwrap() {	not applicable	test code: files.sort() before use
+src/store/db.rs:354	let entries = match std::fs::read_dir(&dir) {	internal invariant	order-insensitive: every unlisted shard is removed and counted; the count and the end state do not depend on order (an I/O error stops the sweep, and the next sweep resumes)
+src/store/indexer.rs:1042	let mut names: Vec<String> = std::fs::read_dir(dir)	not applicable	test code: names.sort() before the assertion
+src/store/mod.rs:124	let Ok(entries) = std::fs::read_dir(&dir) else {	internal invariant	sorted afterwards: found.sort_by_key(id) at src/store/mod.rs:143; skipped is a count
+src/store/mod.rs:189	let Some(entries) = std::fs::read_dir(&parent).ok() else {	internal invariant	order-insensitive: any() for the exact name; the find() for an ASCII case variant can match at most one entry, because two names equal ignoring ASCII case fold to one name on the file system that folded them (the only way this line is reached, store/mod.rs:180)
+src/util.rs:188	match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {	not applicable	the clock, by design: stamps and dates of written lines, credential times, and status indexed_at, checked_at and lag_seconds; no read answer on a fixed root depends on it (11-answers.sh: 40 of 40 identical, status without its two clock fields)
+src/util.rs:895	if let Ok(d) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH	not applicable	random by design: a session id must differ between processes (contract 7.5); it appears in write ids and the write log, never in a read answer
+src/vault/append.rs:137	if let Ok(entries) = std::fs::read_dir(dir) {	internal invariant	order-insensitive: removes every stale temporary file of the exact shape; result does not depend on order
+src/vault/append.rs:1013	let Ok(entries) = std::fs::read_dir(dir) else {	internal invariant	order-insensitive: counts at most two entries and looks at the name only when there is exactly one
+src/vault/append.rs:1051	let Ok(entries) = std::fs::read_dir(parent) else {	internal invariant	order-insensitive: removes each unfinished vault directory that matches; no output
+src/vault/append.rs:1069	let only_git = std::fs::read_dir(&path)	internal invariant	order-insensitive: all() over the entries
+src/vault/append.rs:1523	let mut names: Vec<String> = std::fs::read_dir(&parent)	not applicable	test code: names.sort() before the assertion
+src/vault/append.rs:1608	assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);	not applicable	test code: asserts a count
+src/vault/append.rs:1652	let names: Vec<_> = std::fs::read_dir(&dir)	not applicable	test code: compares with a one-element list, so order cannot matter
+src/vault/append.rs:1663	let mut names: Vec<String> = std::fs::read_dir(dir)	not applicable	test code: names.sort() before returning
+src/vault/authors.rs:492	let entries = match std::fs::read_dir(&dir) {	internal invariant	sorted afterwards: files.sort() at src/vault/authors.rs:507 before any record is read
+src/vault/index.rs:83	let entries = match std::fs::read_dir(vault) {	internal invariant	order-insensitive: looks for the one entry named exactly sources; a directory holds at most one entry of a name
+src/vault/index.rs:103	let entries = match std::fs::read_dir(&dir) {	internal invariant	sorted afterwards: files.sort_by(rel) at src/vault/index.rs:131; skipped is a count. Which unreadable directory an error names may follow directory order (hypothesis H-2)
+src/vault/writelog.rs:353	let months = match std::fs::read_dir(&dir) {	internal invariant	sorted afterwards: files.sort() at src/vault/writelog.rs:375
+src/vault/writelog.rs:366	for file in std::fs::read_dir(&path).map_err(listing)? {	internal invariant	sorted afterwards: files.sort() at src/vault/writelog.rs:375
+src/git/mirror.rs:384	for e in self.trees[&id].iter().filter(|e| e.has_sound_name()) {	not applicable	[extension: hashiter.py, a hash iteration clippy does not flag] iterates a Vec (the value of one tree), not the map
+src/mcp/http.rs:266	by_id.retain(|_, w| now < w.end());	internal invariant	[extension: hashiter.py, a hash iteration clippy does not flag] retain over the rate-limit map: removes every ended window, order-insensitive
+src/mcp/http.rs:268	let oldest = by_id	not applicable	[extension: hashiter.py, a hash iteration clippy does not flag] min_by_key(start) picks the oldest window to forget; only exact Instant ties make the choice follow hash order, and either choice meets the rule written at http.rs:259-262; never in an answer
+src/mcp/http.rs:526	sessions.retain(|id, _| live.contains(id));	internal invariant	[extension: hashiter.py, a hash iteration clippy does not flag] retain by membership, order-insensitive
+src/mcp/server.rs:564	.failing	internal invariant	[extension: hashiter.py, a hash iteration clippy does not flag] sorted afterwards: due.sort() at src/mcp/server.rs:569
+src/mcp/server.rs:683	self.failing	not applicable	[extension: hashiter.py, a hash iteration clippy does not flag] #[cfg(test)] helper backing_off()
+src/mcp/server.rs:780	let mut skip: Vec<String> = self.failing.keys().cloned().collect();	internal invariant	[extension: hashiter.py, a hash iteration clippy does not flag] sorted afterwards: skip.sort() at src/mcp/server.rs:781
+src/store/indexer.rs:622	let mut gone: Vec<i64> = old.into_values().map(|(id, _, _)| id).collect();	internal invariant	[extension: hashiter.py, a hash iteration clippy does not flag] sorted afterwards: gone.sort_unstable() at src/store/indexer.rs:623
+src/syntax/link.rs:857	for def in self.by_name.get(&sym.name).into_iter().flatten() {	not applicable	[extension: hashiter.py, a hash iteration clippy does not flag] iterates the Option of one lookup, not the map
+src/syntax/link.rs:546	for (local, target) in &imports.named {	not applicable	[extension: hashiter.py, a hash iteration clippy does not flag] imports.named is a Vec (link.rs:144)
+src/syntax/link.rs:553	next.extend(imports.globs.iter().map(|f| (*f, name.clone())));	not applicable	[extension: hashiter.py, a hash iteration clippy does not flag] imports.globs is a Vec (link.rs:146)
+src/syntax/link.rs:769	for (local, target) in &imports.named {	not applicable	[extension: hashiter.py, a hash iteration clippy does not flag] imports.named is a Vec (link.rs:144)
+src/syntax/link.rs:209	for reference in refs {	not applicable	[extension: hashiter.py, a hash iteration clippy does not flag] refs here is the Vec of one map lookup (link.rs:204)
+src/syntax/link.rs:841	for reference in refs.iter().filter(|r| r.kind == RefKind::Import) {	not applicable	[extension: hashiter.py, a hash iteration clippy does not flag] refs here is a slice argument, not the map
+src/syntax/query.rs:761	let mut found: Vec<LangBytes> = totals	internal invariant	[extension: hashiter.py, a hash iteration clippy does not flag] sorted afterwards: found.sort_by(bytes desc, lang) at src/syntax/query.rs:765; lang is the map key, so the order is total
+src/vault/drift.rs:136	let (_, start, end) = spans.iter().find(|(name, _, _)| name == qname)?;	not applicable	[extension: hashiter.py, a hash iteration clippy does not flag] Spans is a Vec (drift.rs:56)
+src/vault/index.rs:190	.by_title	internal invariant	[extension: hashiter.py, a hash iteration clippy does not flag] sorted afterwards: found.sort_unstable() at src/vault/index.rs:195
+src/vault/query.rs:157	Vaults::Only(ids) => ids.iter().map(|v| v.to_string()).collect(),	not applicable	[extension: hashiter.py, a hash iteration clippy does not flag] ids here is a BTreeSet built from a slice (query.rs:156)
+src/vault/query.rs:170	ids.retain(|id| self.vaults.allows(id));	not applicable	[extension: hashiter.py, a hash iteration clippy does not flag] ids here is a BTreeSet
+src/vault/query.rs:171	Ok(ids.into_iter().collect())	not applicable	[extension: hashiter.py, a hash iteration clippy does not flag] ids here is a BTreeSet

@@ -1,0 +1,77 @@
+file:line	snippet	class	reason
+src/access/credential.rs:441	pub fn state(all: &[Credential], credential: &Credential, now: i64) -> &'static 	not applicable	[lock-calls] false positive of the guard-helper list: credential::state returns a credential state string, not a lock guard
+src/access/credential.rs:774	state(&all, find(&grandchild.credential.id), NOW + 31),	not applicable	[lock-calls] test code inside a #[cfg(test)] module: not part of the served binary; also false positive of the guard-helper list: credential::state returns a credential state string, not a lock guard
+src/access/credential.rs:777	assert_eq!(state(&all, find(&short.credential.id), NOW + 31), "live");	not applicable	[lock-calls] test code inside a #[cfg(test)] module: not part of the served binary; also false positive of the guard-helper list: credential::state returns a credential state string, not a lock guard
+src/access/credential.rs:779	state(&all, find(&short.credential.id), NOW + 100),	not applicable	[lock-calls] test code inside a #[cfg(test)] module: not part of the served binary; also false positive of the guard-helper list: credential::state returns a credential state string, not a lock guard
+src/git/mirror.rs:810	.lock()	internal invariant	[lock-calls] is_ancestor cache: the guard is a temporary of the lookup; no other lock is taken and the fn is sync (mirror.rs:809-815); poison makes .ok() skip the cache, no panic.
+src/git/mirror.rs:821	if let Ok(mut k) = known.lock() {	internal invariant	[lock-calls] is_ancestor cache insert: guard lives only for the insert (mirror.rs:821-826), merge_base runs outside it; poison skips the insert.
+src/git/mod.rs:629	let _ = child.wait();	not applicable	[lock-calls] child.wait() waits for a git subprocess, not a lock (matched by the Condvar .wait pattern)
+src/git/mod.rs:638	let _ = child.wait();	not applicable	[lock-calls] child.wait() waits for a git subprocess, not a lock (matched by the Condvar .wait pattern)
+src/history/diff.rs:525	if let Ok(cache) = BLAME_CACHE.lock()	internal invariant	[lock-calls] blame cache lookup: the guard lives in the if-let chain and the branch returns (diff.rs:525-529); blame is computed after it is released; poison skips the cache.
+src/history/diff.rs:531	if let Ok(mut cache) = BLAME_CACHE.lock() {	internal invariant	[lock-calls] blame cache insert: guard held for pop/push only (diff.rs:531-536); poison skips the insert.
+src/main.rs:390	let mut out = std::io::stdout().lock();	not applicable	[lock-calls] std::io::stdout().lock(): the process's own reentrant stream lock in the command line, not shared state
+src/main.rs:402	let _ = std::io::stderr().lock().write_all(text.as_bytes());	not applicable	[lock-calls] std::io::stderr().lock(): the process's own stream lock in the command line, not shared state
+src/main.rs:478	.map(|c| credential_json(c, credential::state(&all, c, now)))	not applicable	[lock-calls] false positive of the guard-helper list: credential::state returns a credential state string, not a lock guard
+src/mcp/commits.rs:63	pub(crate) fn writing(&self) -> std::sync::MutexGuard<'_, ()> {	internal invariant	[lock-calls] definition of Pending::writing; poison is recovered with into_inner (commits.rs:64-67), so a panicked write cannot block later writes. Observed order: Pending::writing, then the session Ctx (run_call) or Pending::vaults (commit_pending); nothing takes them the other way.
+src/mcp/commits.rs:65	.lock()	internal invariant	[lock-calls] Pending::writing body: unwrap_or_else(into_inner) at commits.rs:66, no panic on poison.
+src/mcp/commits.rs:69	fn guard(&self) -> std::sync::MutexGuard<'_, BTreeSet<VaultId>> {	internal invariant	[lock-calls] definition of Pending::guard (the pending-vault set); leaf lock, poison recovered (commits.rs:70-73).
+src/mcp/commits.rs:71	.lock()	internal invariant	[lock-calls] Pending::guard body: unwrap_or_else(into_inner) at commits.rs:72.
+src/mcp/commits.rs:77	self.guard().insert(vault);	internal invariant	[lock-calls] mark: guard is a temporary of one insert; leaf lock, nothing else taken while held.
+src/mcp/commits.rs:95	std::mem::take(&mut *self.guard())	internal invariant	[lock-calls] take: guard is a temporary of one mem::take; called by commit_pending while Pending::writing is held (order writing then vaults).
+src/mcp/commits.rs:171	if pending.guard().is_empty() {	internal invariant	[lock-calls] commit_pending: the vault-set guard is a temporary of the is_empty test and is dropped before writing() at commits.rs:174, so vaults is never held while writing is taken.
+src/mcp/commits.rs:174	let _writes = pending.writing();	internal invariant	[lock-calls] commit tick holds Pending::writing across the git commits of the pending vaults on its own thread (commits.rs:174-200); writes wait, by design, and no session lock is taken inside. Under stress (tests/audit_p1_02b.rs) no caller hung past 120 s. Hosted runs: every write id committed exactly once.
+src/mcp/http.rs:146	let lease = lock(base).shared_lease();	internal invariant	[lock-calls] lock(base) is a temporary: released at the end of the statement, before writing() and the session lock are taken.
+src/mcp/http.rs:152	Some(pending) if name == "note_append" => Some(pending.writing()),	internal invariant	[lock-calls] run_call takes Pending::writing before run_tool_prepared locks the session (http.rs:151-176); mark_written runs after the session is released (http.rs:177-182). Observed order: Pending::writing, then the session Ctx (run_call) or Pending::vaults (commit_pending); nothing takes them the other way. Under stress (tests/audit_p1_02b.rs) no caller hung past 120 s.
+src/mcp/http.rs:243	fn guard(&self) -> std::sync::MutexGuard<'_, HashMap<String, Window>> {	internal invariant	[lock-calls] definition of the failed-token map guard; leaf lock, poison recovered (http.rs:244-247).
+src/mcp/http.rs:245	.lock()	internal invariant	[lock-calls] guard body: unwrap_or_else(into_inner) at http.rs:246.
+src/mcp/http.rs:251	let by_id = self.guard();	internal invariant	[lock-calls] blocked: guard held for one map lookup in a sync fn.
+src/mcp/http.rs:264	let mut by_id = self.guard();	internal invariant	[lock-calls] failed: guard held for bounded map edits in a sync fn (at most MAX_COUNTED_IDS entries).
+src/mcp/http.rs:297	self.guard().remove(id);	internal invariant	[lock-calls] succeeded: guard is a temporary of one remove.
+src/mcp/http.rs:502	let bound = self.sessions_lock().get(session).cloned();	internal invariant	[lock-calls] async fn, but the guard is a temporary of the let statement and is dropped before the .await at http.rs:508; clippy::await_holding_lock found 0 hits.
+src/mcp/http.rs:520	.read()	not applicable	[lock-calls] tokio RwLock read().await: an async lock meant to be awaited; its guard is a temporary dropped at the end of the statement (http.rs:516-523).
+src/mcp/http.rs:525	let mut sessions = self.sessions_lock();	internal invariant	[lock-calls] the sessions guard is taken after the .await at http.rs:521 has completed and no .await follows in its scope (http.rs:525-527).
+src/mcp/http.rs:531	self.sessions_lock().remove(session);	internal invariant	[lock-calls] temporary guard of one remove, no .await in the statement.
+src/mcp/http.rs:538	fn sessions_lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, String>> {	internal invariant	[lock-calls] definition of sessions_lock; std Mutex, poison recovered (http.rs:539-542); used only in statements without .await.
+src/mcp/http.rs:540	.lock()	internal invariant	[lock-calls] sessions_lock body: unwrap_or_else(into_inner) at http.rs:541.
+src/mcp/http.rs:677	fn guard(&self) -> std::sync::MutexGuard<'_, (usize, HashMap<String, usize>)> {	internal invariant	[lock-calls] definition of the connection-count guard; leaf lock, poison recovered (http.rs:678-681).
+src/mcp/http.rs:679	.lock()	internal invariant	[lock-calls] guard body: unwrap_or_else(into_inner) at http.rs:680.
+src/mcp/http.rs:685	let mut open = self.guard();	internal invariant	[lock-calls] admit: guard held for counter arithmetic in a sync fn.
+src/mcp/http.rs:702	let mut open = self.connections.guard();	internal invariant	[lock-calls] Admitted::drop: guard held for counter arithmetic (saturating_sub); a Drop takes only this leaf lock. Rude clients (cut-off requests, garbage) in the hosted stress run left the server serving a new session.
+src/mcp/http.rs:904	assert_eq!(attempts.guard().len(), MAX_COUNTED_IDS);	not applicable	[lock-calls] test code inside a #[cfg(test)] module: not part of the served binary
+src/mcp/http.rs:926	assert_eq!(attempts.guard().len(), MAX_COUNTED_IDS);	not applicable	[lock-calls] test code inside a #[cfg(test)] module: not part of the served binary
+src/mcp/http.rs:936	assert_eq!(full.guard().len(), MAX_COUNTED_IDS);	not applicable	[lock-calls] test code inside a #[cfg(test)] module: not part of the served binary
+src/mcp/http.rs:941	assert!(full.guard().contains_key("dddddddddddd"));	not applicable	[lock-calls] test code inside a #[cfg(test)] module: not part of the served binary
+src/mcp/http.rs:1103	assert_eq!(connections.guard().0, 4);	not applicable	[lock-calls] test code inside a #[cfg(test)] module: not part of the served binary
+src/mcp/http.rs:1137	let busy = lock(&a);	not applicable	[lock-calls] test code inside a #[cfg(test)] module: not part of the served binary
+src/mcp/http.rs:1159	let committing = pending.writing();	not applicable	[lock-calls] test code inside a #[cfg(test)] module: not part of the served binary
+src/mcp/schema.rs:256	.lock()	internal invariant	[lock-calls] regex cache: leaf lock in a sync fn; patterns come from the server's own schemas; poison recovered at schema.rs:257.
+src/mcp/server.rs:69	let _ = writeln!(std::io::stderr().lock(), "exograph: {message}");	not applicable	[lock-calls] std::io::stderr().lock() for one log line, not shared state
+src/mcp/server.rs:77	pub(crate) fn lock(shared: &Shared) -> MutexGuard<'_, Ctx> {	internal invariant	[lock-calls] definition of lock(&Shared): poison recovered with into_inner (server.rs:78-81); a panicking tool call is caught by catch_unwind in run_tool_prepared.
+src/mcp/server.rs:79	.lock()	internal invariant	[lock-calls] lock body: unwrap_or_else(into_inner) at server.rs:80.
+src/mcp/server.rs:111	let mut ctx = lock(shared);	internal invariant	[lock-calls] run_tool_prepared holds the session for the whole call inside catch_unwind (server.rs:110-121), in a sync fn; over HTTP after Pending::writing, never before it. Under stress (tests/audit_p1_02b.rs) no caller hung past 120 s.
+src/mcp/server.rs:158	lock(&self.shared).set_client(client);	internal invariant	[lock-calls] temporary guard of one set_client call.
+src/mcp/server.rs:225	let root = lock(&self.shared).root.clone();	internal invariant	[lock-calls] async fn, but the guard is a temporary of one clone on the error path, with no .await while held (server.rs:224-227); clippy::await_holding_lock found 0 hits. Whether it blocks a runtime thread is check 1.1.
+src/mcp/server.rs:297	fn state(&self) -> MutexGuard<'_, SignalState> {	internal invariant	[lock-calls] definition of Signal::state; leaf lock, poison recovered (server.rs:298-301).
+src/mcp/server.rs:299	.lock()	internal invariant	[lock-calls] state body: unwrap_or_else(into_inner) at server.rs:300.
+src/mcp/server.rs:305	self.state().stop = true;	internal invariant	[lock-calls] stop: temporary guard; notify_all follows after it is released.
+src/mcp/server.rs:326	self.state().nudged = true;	internal invariant	[lock-calls] nudge: temporary guard; notify_all after release. Called after each successful note_append (server.rs:219-222), which the stress runs drive hundreds of times.
+src/mcp/server.rs:331	self.state().stop	internal invariant	[lock-calls] stopped: temporary guard.
+src/mcp/server.rs:337	let mut state = self.state();	internal invariant	[lock-calls] Signal::wait: the guard is handed to Condvar::wait_timeout in a loop that rechecks stop/nudged and the deadline (server.rs:337-357), so a spurious or missed wakeup costs at most one tick.
+src/mcp/server.rs:352	.wait_timeout(state, deadline - now)	internal invariant	[lock-calls] Condvar::wait_timeout with a finite deadline; poison recovered with into_inner().0 (server.rs:354).
+src/mcp/server.rs:495	if self.signal.wait(self.tick_length()) {	internal invariant	[lock-calls] indexer loop calls Signal::wait with tick_length (server.rs:495); bounded wait, returns on stop.
+src/mcp/server.rs:506	lock(&self.shared).give_up_lease();	internal invariant	[lock-calls] indexer tick: temporary guard of give_up_lease. Killing the indexer process under load (stress test) left a reader taking over.
+src/mcp/server.rs:521	lock(&self.shared).adopt_lease(lease.clone());	internal invariant	[lock-calls] indexer tick: temporary guard of adopt_lease.
+src/mcp/server.rs:1015	lock(&handler.shared).client.as_deref(),	not applicable	[lock-calls] test code inside a #[cfg(test)] module: not part of the served binary
+src/mcp/server.rs:1068	assert_eq!(lock(&shared).read_set.tools.get("status"), Some(&1));	not applicable	[lock-calls] test code inside a #[cfg(test)] module: not part of the served binary
+src/mcp/server.rs:1073	let _guard = poisoner.lock().unwrap();	not applicable	[lock-calls] test code inside a #[cfg(test)] module: not part of the served binary
+src/mcp/server.rs:1087	assert!(!signal.wait(Duration::from_millis(30)));	not applicable	[lock-calls] test code inside a #[cfg(test)] module: not part of the served binary
+src/mcp/server.rs:1092	assert!(!signal.wait(Duration::from_secs(30)));	not applicable	[lock-calls] test code inside a #[cfg(test)] module: not part of the served binary
+src/mcp/server.rs:1096	let waiter = std::thread::spawn(move || other.wait(Duration::from_secs(30)));	not applicable	[lock-calls] test code inside a #[cfg(test)] module: not part of the served binary
+src/mcp/server.rs:1101	assert!(signal.wait(Duration::from_secs(30)));	not applicable	[lock-calls] test code inside a #[cfg(test)] module: not part of the served binary
+src/mcp/server.rs:1199	assert_eq!(lock(&shared).role, Role::Indexer);	not applicable	[lock-calls] test code inside a #[cfg(test)] module: not part of the served binary
+src/mcp/server.rs:1243	assert_eq!(lock(&shared).role, Role::Reader);	not applicable	[lock-calls] test code inside a #[cfg(test)] module: not part of the served binary
+src/mcp/server.rs:1261	let ctx = lock(&shared);	not applicable	[lock-calls] test code inside a #[cfg(test)] module: not part of the served binary
+src/mcp/server.rs:1438	assert_eq!(lock(&shared).role, Role::Reader);	not applicable	[lock-calls] test code inside a #[cfg(test)] module: not part of the served binary
+src/mcp/server.rs:1453	assert_eq!(lock(&shared).role, Role::Indexer);	not applicable	[lock-calls] test code inside a #[cfg(test)] module: not part of the served binary
+src/store/mod.rs:304	match file.try_lock() {	internal invariant	[lock-calls] OS file lock taken with try_lock, never a blocking wait (store/mod.rs:304-308); WouldBlock means another process indexes. Reachable through filesystem state; the stress test that SIGKILLs the indexer saw a reader take the lease.
+src/vault/append.rs:231	match file.try_lock() {	internal invariant	[lock-calls] root write lock: try_lock polled every 2 ms with a 30 s limit set by acquire_within (append.rs:229-243); a holder that never lets go gives an error after 30 s, not a hang. No write in the stress runs waited that long.

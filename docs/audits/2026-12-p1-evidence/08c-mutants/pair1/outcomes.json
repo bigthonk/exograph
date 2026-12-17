@@ -1,0 +1,687 @@
+{
+  "outcomes": [
+    {
+      "scenario": "Baseline",
+      "summary": "Success",
+      "log_path": "log/baseline.log",
+      "diff_path": null,
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 3.5648210000000002,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test=audit_p1_08c",
+            "--locked"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 1.3589170830000001,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test=audit_p1_08c",
+            "--locked"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/git/mod.rs:423:5: replace transfer_limit -> Duration with Default::default()",
+          "package": "exograph",
+          "file": "src/git/mod.rs",
+          "function": {
+            "function_name": "transfer_limit",
+            "return_type": "-> Duration",
+            "span": {
+              "start": {
+                "line": 420,
+                "column": 1
+              },
+              "end": {
+                "line": 428,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 423,
+              "column": 5
+            },
+            "end": {
+              "line": 427,
+              "column": 53
+            }
+          },
+          "replacement": "Default::default()",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__git__mod.rs_line_423_col_5.log",
+      "diff_path": "diff/src__git__mod.rs_line_423_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 27.451013291,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test=audit_p1_08c",
+            "--locked"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 2.050109417,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test=audit_p1_08c",
+            "--locked"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/git/mod.rs:426:36: replace > with == in transfer_limit",
+          "package": "exograph",
+          "file": "src/git/mod.rs",
+          "function": {
+            "function_name": "transfer_limit",
+            "return_type": "-> Duration",
+            "span": {
+              "start": {
+                "line": 420,
+                "column": 1
+              },
+              "end": {
+                "line": 428,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 426,
+              "column": 36
+            },
+            "end": {
+              "line": 426,
+              "column": 37
+            }
+          },
+          "replacement": "==",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__git__mod.rs_line_426_col_36.log",
+      "diff_path": "diff/src__git__mod.rs_line_426_col_36.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 23.922893959,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test=audit_p1_08c",
+            "--locked"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 3.875092334,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test=audit_p1_08c",
+            "--locked"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/git/mod.rs:426:36: replace > with < in transfer_limit",
+          "package": "exograph",
+          "file": "src/git/mod.rs",
+          "function": {
+            "function_name": "transfer_limit",
+            "return_type": "-> Duration",
+            "span": {
+              "start": {
+                "line": 420,
+                "column": 1
+              },
+              "end": {
+                "line": 428,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 426,
+              "column": 36
+            },
+            "end": {
+              "line": 426,
+              "column": 37
+            }
+          },
+          "replacement": "<",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "MissedMutant",
+      "log_path": "log/src__git__mod.rs_line_426_col_36_001.log",
+      "diff_path": "diff/src__git__mod.rs_line_426_col_36_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 33.123703541,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test=audit_p1_08c",
+            "--locked"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 12.365892083,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test=audit_p1_08c",
+            "--locked"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/git/mod.rs:426:36: replace > with >= in transfer_limit",
+          "package": "exograph",
+          "file": "src/git/mod.rs",
+          "function": {
+            "function_name": "transfer_limit",
+            "return_type": "-> Duration",
+            "span": {
+              "start": {
+                "line": 420,
+                "column": 1
+              },
+              "end": {
+                "line": 428,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 426,
+              "column": 36
+            },
+            "end": {
+              "line": 426,
+              "column": 37
+            }
+          },
+          "replacement": ">=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__git__mod.rs_line_426_col_36_002.log",
+      "diff_path": "diff/src__git__mod.rs_line_426_col_36_002.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 45.07336175,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test=audit_p1_08c",
+            "--locked"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 6.029314458,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test=audit_p1_08c",
+            "--locked"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/git/mod.rs:481:5: replace is_ssh_url -> bool with false",
+          "package": "exograph",
+          "file": "src/git/mod.rs",
+          "function": {
+            "function_name": "is_ssh_url",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 479,
+                "column": 1
+              },
+              "end": {
+                "line": 493,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 481,
+              "column": 5
+            },
+            "end": {
+              "line": 492,
+              "column": 6
+            }
+          },
+          "replacement": "false",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__git__mod.rs_line_481_col_5.log",
+      "diff_path": "diff/src__git__mod.rs_line_481_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 53.54849425,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test=audit_p1_08c",
+            "--locked"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 1.369042625,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test=audit_p1_08c",
+            "--locked"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/git/mod.rs:497:5: replace ssh_command_is_free -> bool with true",
+          "package": "exograph",
+          "file": "src/git/mod.rs",
+          "function": {
+            "function_name": "ssh_command_is_free",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 495,
+                "column": 1
+              },
+              "end": {
+                "line": 510,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 497,
+              "column": 5
+            },
+            "end": {
+              "line": 509,
+              "column": 66
+            }
+          },
+          "replacement": "true",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__git__mod.rs_line_497_col_5.log",
+      "diff_path": "diff/src__git__mod.rs_line_497_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 45.154560583,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test=audit_p1_08c",
+            "--locked"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 1.978088042,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test=audit_p1_08c",
+            "--locked"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/git/mod.rs:497:5: replace ssh_command_is_free -> bool with false",
+          "package": "exograph",
+          "file": "src/git/mod.rs",
+          "function": {
+            "function_name": "ssh_command_is_free",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 495,
+                "column": 1
+              },
+              "end": {
+                "line": 510,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 497,
+              "column": 5
+            },
+            "end": {
+              "line": 509,
+              "column": 66
+            }
+          },
+          "replacement": "false",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__git__mod.rs_line_497_col_5_001.log",
+      "diff_path": "diff/src__git__mod.rs_line_497_col_5_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 42.944006792,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test=audit_p1_08c",
+            "--locked"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 1.325176084,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test=audit_p1_08c",
+            "--locked"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/git/mod.rs:497:54: replace || with && in ssh_command_is_free",
+          "package": "exograph",
+          "file": "src/git/mod.rs",
+          "function": {
+            "function_name": "ssh_command_is_free",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 495,
+                "column": 1
+              },
+              "end": {
+                "line": 510,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 497,
+              "column": 54
+            },
+            "end": {
+              "line": 497,
+              "column": 56
+            }
+          },
+          "replacement": "&&",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__git__mod.rs_line_497_col_54.log",
+      "diff_path": "diff/src__git__mod.rs_line_497_col_54.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 46.04900525,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test=audit_p1_08c",
+            "--locked"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 2.906633083,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test=audit_p1_08c",
+            "--locked"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/git/mod.rs:591:39: replace && with || in run_git_input",
+          "package": "exograph",
+          "file": "src/git/mod.rs",
+          "function": {
+            "function_name": "run_git_input",
+            "return_type": "-> Result<Vec<u8>>",
+            "span": {
+              "start": {
+                "line": 573,
+                "column": 1
+              },
+              "end": {
+                "line": 665,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 591,
+              "column": 39
+            },
+            "end": {
+              "line": 591,
+              "column": 41
+            }
+          },
+          "replacement": "||",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__git__mod.rs_line_591_col_39.log",
+      "diff_path": "diff/src__git__mod.rs_line_591_col_39.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 52.083068333,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test=audit_p1_08c",
+            "--locked"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 2.177592542,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--test=audit_p1_08c",
+            "--locked"
+          ]
+        }
+      ]
+    }
+  ],
+  "total_mutants": 9,
+  "missed": 1,
+  "caught": 8,
+  "timeout": 0,
+  "unviable": 0,
+  "success": 0,
+  "start_time": "2026-12-14T06:32:24.792914Z",
+  "end_time": "2026-12-14T06:39:13.464884Z",
+  "cargo_mutants_version": "27.1.0"
+}

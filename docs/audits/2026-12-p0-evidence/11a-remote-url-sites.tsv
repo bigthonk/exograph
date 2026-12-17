@@ -1,0 +1,43 @@
+file	line	pattern_or_lint	class	reason	finding_id
+src/git/mirror.rs	227	url	not applicable	[pass on] signature of Mirror::ensure: carries the clone URL to :258	
+src/git/mirror.rs	258	url	input-reachable defect	[pass on] the URL as written, userinfo and password included, is an argument of `git clone` (visible in ps while the clone runs), and git then writes it as remote.origin.url into mirrors/<id>.git/config, which is mode 0644 under directories 0755	P0-11a-1
+src/git/mirror.rs	261	url	not applicable	[pass on] the URL is given to run_git only to choose prompt and ssh settings (src/git/mod.rs:424, :429); it is not formatted there	
+src/git/mirror.rs	310	url	not applicable	[pass on] signatures and a forwarding call of fetch: carry the URL to :341	
+src/git/mirror.rs	311	url	not applicable	[pass on] signatures and a forwarding call of fetch: carry the URL to :341	
+src/git/mirror.rs	329	url	not applicable	[pass on] signatures and a forwarding call of fetch: carry the URL to :341	
+src/git/mirror.rs	341	url	input-reachable defect	[pass on] the URL with its password is an argument of every `git fetch` (visible in ps while the fetch runs)	P0-11a-1
+src/git/mirror.rs	343	url	not applicable	[pass on] the URL is given to run_git only to choose prompt and ssh settings	
+src/git/mirror.rs	354	url	not applicable	[pass on] forwards the URL to ls-remote (src/git/mod.rs:534)	
+src/git/mod.rs	319	url	not applicable	[n/a] is_ssh_url: looks at the scheme and the host part to choose ssh settings; formats nothing	
+src/git/mod.rs	320	url	not applicable	[n/a] is_ssh_url: looks at the scheme and the host part to choose ssh settings; formats nothing	
+src/git/mod.rs	323	url	not applicable	[n/a] is_ssh_url: looks at the scheme and the host part to choose ssh settings; formats nothing	
+src/git/mod.rs	328	url	not applicable	[n/a] is_ssh_url: looks at the scheme and the host part to choose ssh settings; formats nothing	
+src/git/mod.rs	512	url	not applicable	[pass on] signatures and forwarding calls of ls-remote: carry the URL to :534	
+src/git/mod.rs	513	url	not applicable	[pass on] signatures and forwarding calls of ls-remote: carry the URL to :534	
+src/git/mod.rs	519	url	not applicable	[pass on] signatures and forwarding calls of ls-remote: carry the URL to :534	
+src/git/mod.rs	520	url	not applicable	[pass on] signatures and forwarding calls of ls-remote: carry the URL to :534	
+src/git/mod.rs	526	url	not applicable	[pass on] signatures and forwarding calls of ls-remote: carry the URL to :534	
+src/git/mod.rs	534	url	input-reachable defect	[pass on] the URL with its password is an argument of every `git ls-remote`, which the server runs on a timer for each repository (visible in ps each time)	P0-11a-1
+src/git/mod.rs	544	url	not applicable	[pass on] the URL is given to run_git only to choose prompt and ssh settings. run_git's error text is the first lines of git's standard error (:496-:501); git 2.39.5 writes the URL there without its userinfo (test a_failed_fetch_reports_the_url_without_its_password)	
+src/store/config.rs	66	url	not applicable	[store] RepoConfig.url: the clone URL as written in exograph.toml. RepoConfig derives Debug (:61); no non-test code formats one	
+src/store/config.rs	143	url	not applicable	[load] the raw [[repo]] url key as deserialised	
+src/store/config.rs	254	url	not applicable	[load] derives the repository id from the URL when no id is given; the id leaves the userinfo out (:585, :597)	
+src/store/config.rs	277	url	input-reachable defect	[store] the URL is kept as written: a URL with a password in it is accepted without a word, and nothing later treats that part as a secret	P0-11a-1
+src/store/config.rs	528	clone_url	not applicable	[pass on] clone_url: the URL handed to git, as written (a relative local path is made absolute)	
+src/store/config.rs	529	url	not applicable	[pass on] clone_url: the URL handed to git, as written (a relative local path is made absolute)	
+src/store/config.rs	530	url	not applicable	[pass on] clone_url: the URL handed to git, as written (a relative local path is made absolute)	
+src/store/config.rs	532	url	not applicable	[pass on] clone_url: the URL handed to git, as written (a relative local path is made absolute)	
+src/store/config.rs	548	url	not applicable	[n/a] is_local_path: looks for a scheme or a colon; formats nothing	
+src/store/config.rs	549	url	not applicable	[n/a] is_local_path: looks for a scheme or a colon; formats nothing	
+src/store/config.rs	553	url	not applicable	[n/a] is_local_path: looks for a scheme or a colon; formats nothing	
+src/store/config.rs	572	url	not applicable	[load] signature of repo_id_from_url	
+src/store/config.rs	574	url	input-reachable defect	[log or format] the error text quotes the whole URL with {url:?}, password included: on standard output and standard error of every command, and in the hosted server's log on each request while the config is broken (src/mcp/http.rs:420)	P0-11a-1
+src/store/config.rs	575	url	not applicable	[load] trims the URL; a static reason text	
+src/store/config.rs	577	url	not applicable	[load] trims the URL; a static reason text	
+src/store/indexer.rs	239	url|clone_url	not applicable	[pass on] the URL for this sync, from the config	
+src/store/indexer.rs	247	url	not applicable	[pass on] forwards the URL to Mirror::ensure and Mirror::fetch_tracking	
+src/store/indexer.rs	251	url	not applicable	[pass on] forwards the URL to Mirror::ensure and Mirror::fetch_tracking	
+src/store/indexer.rs	706	url	not applicable	[store] the SQL text of the statement at :708	
+src/store/indexer.rs	707	url	not applicable	[store] the SQL text of the statement at :708	
+src/store/indexer.rs	708	url	input-reachable defect	[store] the URL as written, password included, is stored in the index catalog (table repo, column url; index/catalog-v1.sqlite). Nothing in non-test code reads the column back	P0-11a-1
+src/store/indexer.rs	940	clone_url	not applicable	[pass on] forwards the URL to ls-remote for the timed check of the remote	

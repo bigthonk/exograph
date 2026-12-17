@@ -1,0 +1,718 @@
+{
+  "outcomes": [
+    {
+      "scenario": "Baseline",
+      "summary": "Success",
+      "log_path": "log/baseline.log",
+      "diff_path": null,
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 48.35925975,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--test=robustness",
+            "--test=foundation",
+            "--test=audit_p0_03a",
+            "--test=audit_p0_03b",
+            "--test=audit_p0_02a"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 26.044776958,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--test=robustness",
+            "--test=foundation",
+            "--test=audit_p0_03a",
+            "--test=audit_p0_03b",
+            "--test=audit_p0_02a",
+            "-E",
+            "(test(/^git::/) - test(=git::mirror::tests::blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place)) | binary(robustness) | binary(foundation) | binary(audit_p0_03a) | binary(audit_p0_03b) | binary(audit_p0_02a)"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/git/mirror.rs:74:21: replace match guard meta.file_type().is_symlink() with true in check_layout",
+          "package": "exograph",
+          "file": "src/git/mirror.rs",
+          "function": {
+            "function_name": "check_layout",
+            "return_type": "-> Result<()>",
+            "span": {
+              "start": {
+                "line": 66,
+                "column": 1
+              },
+              "end": {
+                "line": 112,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 74,
+              "column": 21
+            },
+            "end": {
+              "line": 74,
+              "column": 50
+            }
+          },
+          "replacement": "true",
+          "genre": "MatchArmGuard"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__git__mirror.rs_line_74_col_21.log",
+      "diff_path": "diff/src__git__mirror.rs_line_74_col_21.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 62.063421083,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--test=robustness",
+            "--test=foundation",
+            "--test=audit_p0_03a",
+            "--test=audit_p0_03b",
+            "--test=audit_p0_02a"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 2.545694,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--test=robustness",
+            "--test=foundation",
+            "--test=audit_p0_03a",
+            "--test=audit_p0_03b",
+            "--test=audit_p0_02a",
+            "-E",
+            "(test(/^git::/) - test(=git::mirror::tests::blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place)) | binary(robustness) | binary(foundation) | binary(audit_p0_03a) | binary(audit_p0_03b) | binary(audit_p0_02a)"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/git/mirror.rs:74:21: replace match guard meta.file_type().is_symlink() with false in check_layout",
+          "package": "exograph",
+          "file": "src/git/mirror.rs",
+          "function": {
+            "function_name": "check_layout",
+            "return_type": "-> Result<()>",
+            "span": {
+              "start": {
+                "line": 66,
+                "column": 1
+              },
+              "end": {
+                "line": 112,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 74,
+              "column": 21
+            },
+            "end": {
+              "line": 74,
+              "column": 50
+            }
+          },
+          "replacement": "false",
+          "genre": "MatchArmGuard"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__git__mirror.rs_line_74_col_21_001.log",
+      "diff_path": "diff/src__git__mirror.rs_line_74_col_21_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 57.518572375,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--test=robustness",
+            "--test=foundation",
+            "--test=audit_p0_03a",
+            "--test=audit_p0_03b",
+            "--test=audit_p0_02a"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 5.583127041,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--test=robustness",
+            "--test=foundation",
+            "--test=audit_p0_03a",
+            "--test=audit_p0_03b",
+            "--test=audit_p0_02a",
+            "-E",
+            "(test(/^git::/) - test(=git::mirror::tests::blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place)) | binary(robustness) | binary(foundation) | binary(audit_p0_03a) | binary(audit_p0_03b) | binary(audit_p0_02a)"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/git/mirror.rs:81:19: replace match guard e.kind() == std::io::ErrorKind::NotFound with true in check_layout",
+          "package": "exograph",
+          "file": "src/git/mirror.rs",
+          "function": {
+            "function_name": "check_layout",
+            "return_type": "-> Result<()>",
+            "span": {
+              "start": {
+                "line": 66,
+                "column": 1
+              },
+              "end": {
+                "line": 112,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 81,
+              "column": 19
+            },
+            "end": {
+              "line": 81,
+              "column": 59
+            }
+          },
+          "replacement": "true",
+          "genre": "MatchArmGuard"
+        }
+      },
+      "summary": "MissedMutant",
+      "log_path": "log/src__git__mirror.rs_line_81_col_19.log",
+      "diff_path": "diff/src__git__mirror.rs_line_81_col_19.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 52.989459666,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--test=robustness",
+            "--test=foundation",
+            "--test=audit_p0_03a",
+            "--test=audit_p0_03b",
+            "--test=audit_p0_02a"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 25.021997167,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--test=robustness",
+            "--test=foundation",
+            "--test=audit_p0_03a",
+            "--test=audit_p0_03b",
+            "--test=audit_p0_02a",
+            "-E",
+            "(test(/^git::/) - test(=git::mirror::tests::blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place)) | binary(robustness) | binary(foundation) | binary(audit_p0_03a) | binary(audit_p0_03b) | binary(audit_p0_02a)"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/git/mirror.rs:81:19: replace match guard e.kind() == std::io::ErrorKind::NotFound with false in check_layout",
+          "package": "exograph",
+          "file": "src/git/mirror.rs",
+          "function": {
+            "function_name": "check_layout",
+            "return_type": "-> Result<()>",
+            "span": {
+              "start": {
+                "line": 66,
+                "column": 1
+              },
+              "end": {
+                "line": 112,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 81,
+              "column": 19
+            },
+            "end": {
+              "line": 81,
+              "column": 59
+            }
+          },
+          "replacement": "false",
+          "genre": "MatchArmGuard"
+        }
+      },
+      "summary": "MissedMutant",
+      "log_path": "log/src__git__mirror.rs_line_81_col_19_001.log",
+      "diff_path": "diff/src__git__mirror.rs_line_81_col_19_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 56.280223209,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--test=robustness",
+            "--test=foundation",
+            "--test=audit_p0_03a",
+            "--test=audit_p0_03b",
+            "--test=audit_p0_02a"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 21.757132042,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--test=robustness",
+            "--test=foundation",
+            "--test=audit_p0_03a",
+            "--test=audit_p0_03b",
+            "--test=audit_p0_02a",
+            "-E",
+            "(test(/^git::/) - test(=git::mirror::tests::blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place)) | binary(robustness) | binary(foundation) | binary(audit_p0_03a) | binary(audit_p0_03b) | binary(audit_p0_02a)"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/git/mirror.rs:81:28: replace == with != in check_layout",
+          "package": "exograph",
+          "file": "src/git/mirror.rs",
+          "function": {
+            "function_name": "check_layout",
+            "return_type": "-> Result<()>",
+            "span": {
+              "start": {
+                "line": 66,
+                "column": 1
+              },
+              "end": {
+                "line": 112,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 81,
+              "column": 28
+            },
+            "end": {
+              "line": 81,
+              "column": 30
+            }
+          },
+          "replacement": "!=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "MissedMutant",
+      "log_path": "log/src__git__mirror.rs_line_81_col_28.log",
+      "diff_path": "diff/src__git__mirror.rs_line_81_col_28.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 37.571414167,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--test=robustness",
+            "--test=foundation",
+            "--test=audit_p0_03a",
+            "--test=audit_p0_03b",
+            "--test=audit_p0_02a"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 23.812442375,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--test=robustness",
+            "--test=foundation",
+            "--test=audit_p0_03a",
+            "--test=audit_p0_03b",
+            "--test=audit_p0_02a",
+            "-E",
+            "(test(/^git::/) - test(=git::mirror::tests::blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place)) | binary(robustness) | binary(foundation) | binary(audit_p0_03a) | binary(audit_p0_03b) | binary(audit_p0_02a)"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/git/mirror.rs:93:23: replace match guard e.kind() == std::io::ErrorKind::NotFound with true in check_layout",
+          "package": "exograph",
+          "file": "src/git/mirror.rs",
+          "function": {
+            "function_name": "check_layout",
+            "return_type": "-> Result<()>",
+            "span": {
+              "start": {
+                "line": 66,
+                "column": 1
+              },
+              "end": {
+                "line": 112,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 93,
+              "column": 23
+            },
+            "end": {
+              "line": 93,
+              "column": 63
+            }
+          },
+          "replacement": "true",
+          "genre": "MatchArmGuard"
+        }
+      },
+      "summary": "MissedMutant",
+      "log_path": "log/src__git__mirror.rs_line_93_col_23.log",
+      "diff_path": "diff/src__git__mirror.rs_line_93_col_23.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 28.399540166,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--test=robustness",
+            "--test=foundation",
+            "--test=audit_p0_03a",
+            "--test=audit_p0_03b",
+            "--test=audit_p0_02a"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 16.458833292,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--test=robustness",
+            "--test=foundation",
+            "--test=audit_p0_03a",
+            "--test=audit_p0_03b",
+            "--test=audit_p0_02a",
+            "-E",
+            "(test(/^git::/) - test(=git::mirror::tests::blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place)) | binary(robustness) | binary(foundation) | binary(audit_p0_03a) | binary(audit_p0_03b) | binary(audit_p0_02a)"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/git/mirror.rs:93:23: replace match guard e.kind() == std::io::ErrorKind::NotFound with false in check_layout",
+          "package": "exograph",
+          "file": "src/git/mirror.rs",
+          "function": {
+            "function_name": "check_layout",
+            "return_type": "-> Result<()>",
+            "span": {
+              "start": {
+                "line": 66,
+                "column": 1
+              },
+              "end": {
+                "line": 112,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 93,
+              "column": 23
+            },
+            "end": {
+              "line": 93,
+              "column": 63
+            }
+          },
+          "replacement": "false",
+          "genre": "MatchArmGuard"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__git__mirror.rs_line_93_col_23_001.log",
+      "diff_path": "diff/src__git__mirror.rs_line_93_col_23_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 24.801480375,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--test=robustness",
+            "--test=foundation",
+            "--test=audit_p0_03a",
+            "--test=audit_p0_03b",
+            "--test=audit_p0_02a"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 8.275629958,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--test=robustness",
+            "--test=foundation",
+            "--test=audit_p0_03a",
+            "--test=audit_p0_03b",
+            "--test=audit_p0_02a",
+            "-E",
+            "(test(/^git::/) - test(=git::mirror::tests::blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place)) | binary(robustness) | binary(foundation) | binary(audit_p0_03a) | binary(audit_p0_03b) | binary(audit_p0_02a)"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/git/mirror.rs:93:32: replace == with != in check_layout",
+          "package": "exograph",
+          "file": "src/git/mirror.rs",
+          "function": {
+            "function_name": "check_layout",
+            "return_type": "-> Result<()>",
+            "span": {
+              "start": {
+                "line": 66,
+                "column": 1
+              },
+              "end": {
+                "line": 112,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 93,
+              "column": 32
+            },
+            "end": {
+              "line": 93,
+              "column": 34
+            }
+          },
+          "replacement": "!=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__git__mirror.rs_line_93_col_32.log",
+      "diff_path": "diff/src__git__mirror.rs_line_93_col_32.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 33.652401459000004,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--test=robustness",
+            "--test=foundation",
+            "--test=audit_p0_03a",
+            "--test=audit_p0_03b",
+            "--test=audit_p0_02a"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 3.9786685,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--locked",
+            "--lib",
+            "--test=robustness",
+            "--test=foundation",
+            "--test=audit_p0_03a",
+            "--test=audit_p0_03b",
+            "--test=audit_p0_02a",
+            "-E",
+            "(test(/^git::/) - test(=git::mirror::tests::blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place)) | binary(robustness) | binary(foundation) | binary(audit_p0_03a) | binary(audit_p0_03b) | binary(audit_p0_02a)"
+          ]
+        }
+      ]
+    }
+  ],
+  "total_mutants": 8,
+  "missed": 4,
+  "caught": 4,
+  "timeout": 0,
+  "unviable": 0,
+  "success": 0,
+  "start_time": "2026-12-14T07:26:09.948958Z",
+  "end_time": "2026-12-14T07:35:05.231274Z",
+  "cargo_mutants_version": "27.1.0"
+}

@@ -1,0 +1,6 @@
+src/git/mod.rs:43:9: replace ObjectFormat::as_str -> &'static str with ""
+src/git/mod.rs:43:9: replace ObjectFormat::as_str -> &'static str with "xyzzy"
+src/git/mod.rs:50:9: replace ObjectFormat::parse -> Option<ObjectFormat> with None
+src/git/mod.rs:52:13: delete match arm "sha256" in ObjectFormat::parse
+src/git/mod.rs:59:9: replace ObjectFormat::oid_len -> usize with 0
+src/git/mod.rs:59:9: replace ObjectFormat::oid_len -> usize with 1

@@ -1,0 +1,13 @@
+# Clippy's own settings. Lint levels are in Cargo.toml's [lints] tables.
+
+# A guard of a blocking lock must not be held across an .await: the runtime thread would
+# stop on a lock that another task holds (audit P1, check 1.2). Clippy's
+# await_holding_lock already knows the standard guards; listing them here keeps the rule,
+# and the guards it does not know, in one place. WriteLock is the root's lock file
+# (vault::append).
+await-holding-invalid-types = [
+    { path = "std::sync::MutexGuard", reason = "a blocking lock: drop the guard before the .await" },
+    { path = "std::sync::RwLockReadGuard", reason = "a blocking lock: drop the guard before the .await" },
+    { path = "std::sync::RwLockWriteGuard", reason = "a blocking lock: drop the guard before the .await" },
+    { path = "exograph::vault::append::WriteLock", reason = "the root's write lock: take and release it inside spawn_blocking" },
+]

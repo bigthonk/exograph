@@ -1,0 +1,86 @@
+Audit P1, check 1.10 run A (tag 10a), commit b0ae803. Fuzz targets frontmatter, note
+and vault_path of docs/audits/harness/2026-12-p1-fuzz. macOS arm64, cargo-fuzz 0.13.2,
+rustc 1.102.0-nightly (a27f10be2 2026-12-13), libfuzzer-sys 0.4.13, AddressSanitizer,
+debug assertions and overflow checks on (cargo-fuzz's defaults). <target> is the build
+directory, <work> a scratch directory outside the repository holding the working
+corpora, <bin> = <target>/aarch64-apple-darwin/release.
+
+What each target reaches (all through public functions):
+  frontmatter  exograph::vault::parse_note on "---\n<input>\n---\n# Body\n" (the input
+               as it is when it starts with ---): src/vault/frontmatter.rs, private,
+               through the whole-note parse. The indexer calls the same parse_text.
+  note         exograph::vault::parse_note (byte 0 picks projects/a.md, sources/s.md or
+               a.md) and exograph::vault::parse_anchor at every code:// of the text.
+  vault_path   exograph::mcp::call_tool(ctx, "note_append", {"note": <input>[.md],
+               observations: [one without evidence]}) in a session of agent:claude-code
+               for person:alex: check_note_path and locate (src/vault/append.rs,
+               private) through the tool call; plus exograph::util::path_skeleton.
+Oracle beyond "no panic", in fuzz_targets/common.rs and vault_path.rs: (deterministic
+parse; line numbers inside the file and in order; titles non-empty; frontmatter scalars
+one trimmed line; anchors read back from their raw text; source notes yield nothing; a
+path the check lets through is clean and relative; the call never succeeds; the vault's
+top directory is unchanged).
+
+Build (from the repository root):
+  cargo +nightly fuzz build --fuzz-dir docs/audits/harness/2026-12-p1-fuzz --target-dir <target>
+  (14 min 57 s from cold)
+
+Seeds: the 15 tracked fixtures/vault/*.md notes (both note targets), 13 hand-written
+frontmatter blocks, 10 hand-written note bodies, 29 hand-written paths (the FS-1/FS-4
+spellings of tests/security_fs_write.rs, '..', absolute, NUL, bidi, 300-byte name).
+
+Run 1, all three at once, 10 minutes each, from <work> (seeds plus a 30 s smoke run):
+  TMPDIR=<work>/tmp <bin>/<t> <work>/c-<t> -max_total_time=600 -timeout=10 -max_len=<m> \
+    -print_final_stats=1 -artifact_prefix=<work>/art-<t>-        (m = 8192, 8192, 1100)
+  NOT CLEAN: the machine went into idle sleep at 23:48:58 for 395 s (pmset -g log), so
+  each run lasted 684 s of wall time with about 290 s of fuzzing.
+  frontmatter  309823 runs, exit 0, no artifact
+  note         310555 runs, exit 70: "ALARM: working on the last Unit for 393 seconds"
+               (artifact timeout-64d7f479...). Replayed three times alone:
+               <bin>/note <artifact> -timeout=10 -> "Executed ... in 52 ms / 10 ms / 6 ms".
+               The 393 s is the sleep, not the input. Not a finding.
+  vault_path   414920 runs, exit 0, 1 NON-CONTRACT ANSWER (see run 2)
+
+Run 2, the clean run, all three at once, under caffeinate -i (no idle sleep), from the
+corpora run 1 left, same command line:
+  caffeinate -i <work>/go.sh
+  frontmatter  #554279 DONE cov: 7960 ft: 26005 corp: 2329 exec/s: 922; Done 554279 runs in 601 second(s); exit 0
+  note         #582311 DONE cov: 7843 ft: 25638 corp: 2166 exec/s: 968; Done 582311 runs in 601 second(s); exit 0
+  vault_path   #699882 DONE cov: 7120 ft: 10943 corp: 814 exec/s: 1164; Done 699882 runs in 601 second(s); exit 0
+  stat::slowest_unit_time_sec: 0 for all three; peak RSS 635, 629, 514 MB.
+  Crashes 0, timeouts 0, OOM 0, artifacts 0.
+  vault_path printed 1 NON-CONTRACT ANSWER: a note path whose file name is 258 bytes
+  answers internal, Io "look at <vault>/<name>": File name too long (os error 63), from
+  src/vault/append.rs:1185. Already P0 hypothesis 15 ([02b], "Over-long note names
+  answer internal, not refused"); not re-raised.
+  Length control kept inputs of frontmatter and note under about 2.3 KB (lim: 2290), so
+  costs that need large inputs are outside what this fuzzing explores; see the scaling
+  probe below.
+
+Minimise into the committed corpus (cargo fuzz cmin, by coverage edges, then copied to
+docs/audits/harness/2026-12-p1-fuzz/corpus/<t>/):
+  cargo +nightly fuzz cmin --fuzz-dir docs/audits/harness/2026-12-p1-fuzz --target-dir <target> <t> <work>/c-<t>
+      frontmatter 8405 -> 2239, note 8301 -> 2042, vault_path 2434 -> 804 files
+  cargo +nightly fuzz cmin --fuzz-dir docs/audits/harness/2026-12-p1-fuzz --target-dir <target> <t> <work>/c-<t> -- -use_counters=0 -use_value_profile=0
+      frontmatter 496 files (82271 bytes, 7971 edges), note 488 files (70456 bytes,
+      7856 edges), vault_path 167 files (4637 bytes, 9543 edges)
+  The committed corpus replays through parse_note in tests/audit_p1_10a.rs
+  (the_committed_fuzz_corpus_parses_without_a_panic).
+
+Scaling probe (outside the fuzzer; it is what found P1-10a-1). A release build of a
+throwaway binary calling exograph::vault::parse_note on "# T\n\n<line>\n", machine
+loaded by other audit jobs:
+  [[a]] x n, one line:   n=5000 0.006 s, 10000 0.017 s, 20000 0.372 s, 40000 0.660 s, 80000 1.632 s
+  code://.../a.rs@3c9d0e1 x n, one line: n=20000 0.077 s, 40000 0.929 s, 80000 3.192 s
+  src:[[a]] @m1 x n:     n=20000 0.214 s, 40000 1.097 s, 80000 1.708 s
+Reproducers of P1-10a-1 on the real surfaces:
+  bash docs/audits/reproducers/2026-12-p1/10a-1.sh <target>/release/exograph
+    one_n:     1200010 bytes, 3 lines       sync 10.667 s
+    one_2n:    2400010 bytes, 3 lines       sync 55.161 s
+    spread_2n: 2400010 bytes, 400003 lines  sync  1.650 s
+    REPRODUCED, exit 1
+  bash docs/audits/reproducers/2026-12-p1/10a-1.sh <target>/release/exograph 50000
+    sync 1.597 s / 5.183 s / 0.371 s; REPRODUCED, exit 1
+  cargo test --locked --test audit_p1_10a -- --ignored
+    note_append with 60000 links: one per line 1.383789709s, all on one line 22.492318583s
+    (debug build); FAILED as expected

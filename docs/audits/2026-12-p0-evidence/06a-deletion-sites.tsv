@@ -1,0 +1,16 @@
+file	line	pattern_or_lint	class	reason	finding_id
+src/access/credential.rs	261	remove_file	internal invariant	removes .<id>.json.tmp, the temporary file of this credential id, before creating it anew with create_new; not a lock file. A leftover of a killed process of the same id is the only other file of that name	
+src/access/credential.rs	272	fs::rename	not applicable	the rename that puts a credential file in place; deletes nothing	
+src/access/credential.rs	511	remove_file	internal invariant	prune removes an exchanged credential file that has expired; not a lock file	
+src/git/mirror.rs	243	remove_dir	internal invariant	removes <id>.git.cloning-<own pid>, a clone directory left by an earlier process that had this process id; run only by the lease holder (L2); not a lock file	
+src/git/mirror.rs	265	remove_dir	internal invariant	removes the clone directory this call made, after its clone failed	
+src/git/mirror.rs	268	fs::rename	not applicable	the rename that puts a finished clone in place	
+src/main.rs	451	\.lock"	not applicable	a message that names index/lease.lock; no file operation	
+src/store/db.rs	329	remove_file	internal invariant	removes one index file and its -wal and -shm files: a damaged or outdated catalog or shard, derived data, by the lease holder; the names are built from the index file's own path and never name lease.lock	
+src/store/db.rs	386	remove_dir	internal invariant	removes directories under index/shards that are empty; a directory that still holds a file is not removed	
+src/store/mod.rs	247	\.lock"	not applicable	the path of the lease file; no file operation	
+src/store/mod.rs	254	\.lock"	not applicable	the path of the root write lock; no file operation	
+src/vault/append.rs	79	remove_file	internal invariant	removes leftover temporary files of this one note (.<note name>.<tag>-<16 hex>.tmp) in the note's directory, files or links, before writing a new one. This does delete files the call did not create. It is safe because every caller holds L1 (append.rs:991; the author record at src/vault/authors.rs:667 is written from append.rs:1185), so no live writer of this root can own such a file. Not a lock file. Run: tests/audit_p0_06a.rs the_lease_holder_and_a_reader_never_both_win_one_checksum (no temporary file is left)	
+src/vault/append.rs	108	fs::rename	not applicable	the rename that puts the new note in place	
+src/vault/append.rs	112	remove_file	internal invariant	removes the temporary file this call created, after its write or rename failed	
+src/vault/append.rs	891	remove_dir	internal invariant	removes the vault directory this call created, after git init failed in it; reached only when the directory did not exist at line 876, under L1	

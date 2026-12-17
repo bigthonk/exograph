@@ -1,0 +1,993 @@
+{
+  "outcomes": [
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/vault/append.rs:307:5: replace looks_like_sources -> bool with true",
+          "package": "exograph",
+          "file": "src/vault/append.rs",
+          "function": {
+            "function_name": "looks_like_sources",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 302,
+                "column": 1
+              },
+              "end": {
+                "line": 308,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 307,
+              "column": 5
+            },
+            "end": {
+              "line": 307,
+              "column": 40
+            }
+          },
+          "replacement": "true",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__vault__append.rs_line_307_col_5.log",
+      "diff_path": "diff/src__vault__append.rs_line_307_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 73.529006167,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "--test",
+            "vault_append",
+            "--test",
+            "tool_note_append",
+            "--test",
+            "vault",
+            "--test",
+            "vaults",
+            "--test",
+            "security_fs_write",
+            "--test",
+            "audit_p0_05a",
+            "--test",
+            "audit_p0_05b",
+            "--test",
+            "audit_p0_06a",
+            "--test",
+            "audit_p0_06b",
+            "--test",
+            "audit_p0_12a",
+            "--test",
+            "audit_p0_12b",
+            "--test",
+            "legacy_stamps",
+            "--test",
+            "pipeline"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 4.786203,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "--test",
+            "vault_append",
+            "--test",
+            "tool_note_append",
+            "--test",
+            "vault",
+            "--test",
+            "vaults",
+            "--test",
+            "security_fs_write",
+            "--test",
+            "audit_p0_05a",
+            "--test",
+            "audit_p0_05b",
+            "--test",
+            "audit_p0_06a",
+            "--test",
+            "audit_p0_06b",
+            "--test",
+            "audit_p0_12a",
+            "--test",
+            "audit_p0_12b",
+            "--test",
+            "legacy_stamps",
+            "--test",
+            "pipeline",
+            "-E",
+            "not test(=two_index_passes_of_the_lease_holder_at_once_leave_a_whole_catalog) and not test(=a_failed_fetch_of_a_tracked_ref_is_reported_and_keeps_the_ref) and not test(=issuing_a_credential_into_a_read_only_directory_fails) and not test(=a_credential_that_cannot_be_stored_is_not_printed) and not test(=a_revocation_that_cannot_be_stored_fails_and_says_so) and not test(=a_sync_that_cannot_write_a_shard_reports_it) and not (kind(lib) and test(/^(git|text|history|syntax)::|^mcp::views::/))"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/vault/append.rs:307:28: replace == with != in looks_like_sources",
+          "package": "exograph",
+          "file": "src/vault/append.rs",
+          "function": {
+            "function_name": "looks_like_sources",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 302,
+                "column": 1
+              },
+              "end": {
+                "line": 308,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 307,
+              "column": 28
+            },
+            "end": {
+              "line": 307,
+              "column": 30
+            }
+          },
+          "replacement": "!=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__vault__append.rs_line_307_col_28.log",
+      "diff_path": "diff/src__vault__append.rs_line_307_col_28.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 34.083380334,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "--test",
+            "vault_append",
+            "--test",
+            "tool_note_append",
+            "--test",
+            "vault",
+            "--test",
+            "vaults",
+            "--test",
+            "security_fs_write",
+            "--test",
+            "audit_p0_05a",
+            "--test",
+            "audit_p0_05b",
+            "--test",
+            "audit_p0_06a",
+            "--test",
+            "audit_p0_06b",
+            "--test",
+            "audit_p0_12a",
+            "--test",
+            "audit_p0_12b",
+            "--test",
+            "legacy_stamps",
+            "--test",
+            "pipeline"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 2.568359208,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "--test",
+            "vault_append",
+            "--test",
+            "tool_note_append",
+            "--test",
+            "vault",
+            "--test",
+            "vaults",
+            "--test",
+            "security_fs_write",
+            "--test",
+            "audit_p0_05a",
+            "--test",
+            "audit_p0_05b",
+            "--test",
+            "audit_p0_06a",
+            "--test",
+            "audit_p0_06b",
+            "--test",
+            "audit_p0_12a",
+            "--test",
+            "audit_p0_12b",
+            "--test",
+            "legacy_stamps",
+            "--test",
+            "pipeline",
+            "-E",
+            "not test(=two_index_passes_of_the_lease_holder_at_once_leave_a_whole_catalog) and not test(=a_failed_fetch_of_a_tracked_ref_is_reported_and_keeps_the_ref) and not test(=issuing_a_credential_into_a_read_only_directory_fails) and not test(=a_credential_that_cannot_be_stored_is_not_printed) and not test(=a_revocation_that_cannot_be_stored_fails_and_says_so) and not test(=a_sync_that_cannot_write_a_shard_reports_it) and not (kind(lib) and test(/^(git|text|history|syntax)::|^mcp::views::/))"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/vault/append.rs:307:5: replace looks_like_sources -> bool with false",
+          "package": "exograph",
+          "file": "src/vault/append.rs",
+          "function": {
+            "function_name": "looks_like_sources",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 302,
+                "column": 1
+              },
+              "end": {
+                "line": 308,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 307,
+              "column": 5
+            },
+            "end": {
+              "line": 307,
+              "column": 40
+            }
+          },
+          "replacement": "false",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__vault__append.rs_line_307_col_5_001.log",
+      "diff_path": "diff/src__vault__append.rs_line_307_col_5_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 56.182415459,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "--test",
+            "vault_append",
+            "--test",
+            "tool_note_append",
+            "--test",
+            "vault",
+            "--test",
+            "vaults",
+            "--test",
+            "security_fs_write",
+            "--test",
+            "audit_p0_05a",
+            "--test",
+            "audit_p0_05b",
+            "--test",
+            "audit_p0_06a",
+            "--test",
+            "audit_p0_06b",
+            "--test",
+            "audit_p0_12a",
+            "--test",
+            "audit_p0_12b",
+            "--test",
+            "legacy_stamps",
+            "--test",
+            "pipeline"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 7.244665834,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "--test",
+            "vault_append",
+            "--test",
+            "tool_note_append",
+            "--test",
+            "vault",
+            "--test",
+            "vaults",
+            "--test",
+            "security_fs_write",
+            "--test",
+            "audit_p0_05a",
+            "--test",
+            "audit_p0_05b",
+            "--test",
+            "audit_p0_06a",
+            "--test",
+            "audit_p0_06b",
+            "--test",
+            "audit_p0_12a",
+            "--test",
+            "audit_p0_12b",
+            "--test",
+            "legacy_stamps",
+            "--test",
+            "pipeline",
+            "-E",
+            "not test(=two_index_passes_of_the_lease_holder_at_once_leave_a_whole_catalog) and not test(=a_failed_fetch_of_a_tracked_ref_is_reported_and_keeps_the_ref) and not test(=issuing_a_credential_into_a_read_only_directory_fails) and not test(=a_credential_that_cannot_be_stored_is_not_printed) and not test(=a_revocation_that_cannot_be_stored_fails_and_says_so) and not test(=a_sync_that_cannot_write_a_shard_reports_it) and not (kind(lib) and test(/^(git|text|history|syntax)::|^mcp::views::/))"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/vault/append.rs:313:5: replace looks_hidden -> bool with true",
+          "package": "exograph",
+          "file": "src/vault/append.rs",
+          "function": {
+            "function_name": "looks_hidden",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 310,
+                "column": 1
+              },
+              "end": {
+                "line": 314,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 313,
+              "column": 5
+            },
+            "end": {
+              "line": 313,
+              "column": 44
+            }
+          },
+          "replacement": "true",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__vault__append.rs_line_313_col_5.log",
+      "diff_path": "diff/src__vault__append.rs_line_313_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 36.960501375,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "--test",
+            "vault_append",
+            "--test",
+            "tool_note_append",
+            "--test",
+            "vault",
+            "--test",
+            "vaults",
+            "--test",
+            "security_fs_write",
+            "--test",
+            "audit_p0_05a",
+            "--test",
+            "audit_p0_05b",
+            "--test",
+            "audit_p0_06a",
+            "--test",
+            "audit_p0_06b",
+            "--test",
+            "audit_p0_12a",
+            "--test",
+            "audit_p0_12b",
+            "--test",
+            "legacy_stamps",
+            "--test",
+            "pipeline"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 3.852429208,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "--test",
+            "vault_append",
+            "--test",
+            "tool_note_append",
+            "--test",
+            "vault",
+            "--test",
+            "vaults",
+            "--test",
+            "security_fs_write",
+            "--test",
+            "audit_p0_05a",
+            "--test",
+            "audit_p0_05b",
+            "--test",
+            "audit_p0_06a",
+            "--test",
+            "audit_p0_06b",
+            "--test",
+            "audit_p0_12a",
+            "--test",
+            "audit_p0_12b",
+            "--test",
+            "legacy_stamps",
+            "--test",
+            "pipeline",
+            "-E",
+            "not test(=two_index_passes_of_the_lease_holder_at_once_leave_a_whole_catalog) and not test(=a_failed_fetch_of_a_tracked_ref_is_reported_and_keeps_the_ref) and not test(=issuing_a_credential_into_a_read_only_directory_fails) and not test(=a_credential_that_cannot_be_stored_is_not_printed) and not test(=a_revocation_that_cannot_be_stored_fails_and_says_so) and not test(=a_sync_that_cannot_write_a_shard_reports_it) and not (kind(lib) and test(/^(git|text|history|syntax)::|^mcp::views::/))"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/vault/append.rs:313:5: replace looks_hidden -> bool with false",
+          "package": "exograph",
+          "file": "src/vault/append.rs",
+          "function": {
+            "function_name": "looks_hidden",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 310,
+                "column": 1
+              },
+              "end": {
+                "line": 314,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 313,
+              "column": 5
+            },
+            "end": {
+              "line": 313,
+              "column": 44
+            }
+          },
+          "replacement": "false",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__vault__append.rs_line_313_col_5_001.log",
+      "diff_path": "diff/src__vault__append.rs_line_313_col_5_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 39.911884125,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "--test",
+            "vault_append",
+            "--test",
+            "tool_note_append",
+            "--test",
+            "vault",
+            "--test",
+            "vaults",
+            "--test",
+            "security_fs_write",
+            "--test",
+            "audit_p0_05a",
+            "--test",
+            "audit_p0_05b",
+            "--test",
+            "audit_p0_06a",
+            "--test",
+            "audit_p0_06b",
+            "--test",
+            "audit_p0_12a",
+            "--test",
+            "audit_p0_12b",
+            "--test",
+            "legacy_stamps",
+            "--test",
+            "pipeline"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 4.273374417,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "--test",
+            "vault_append",
+            "--test",
+            "tool_note_append",
+            "--test",
+            "vault",
+            "--test",
+            "vaults",
+            "--test",
+            "security_fs_write",
+            "--test",
+            "audit_p0_05a",
+            "--test",
+            "audit_p0_05b",
+            "--test",
+            "audit_p0_06a",
+            "--test",
+            "audit_p0_06b",
+            "--test",
+            "audit_p0_12a",
+            "--test",
+            "audit_p0_12b",
+            "--test",
+            "legacy_stamps",
+            "--test",
+            "pipeline",
+            "-E",
+            "not test(=two_index_passes_of_the_lease_holder_at_once_leave_a_whole_catalog) and not test(=a_failed_fetch_of_a_tracked_ref_is_reported_and_keeps_the_ref) and not test(=issuing_a_credential_into_a_read_only_directory_fails) and not test(=a_credential_that_cannot_be_stored_is_not_printed) and not test(=a_revocation_that_cannot_be_stored_fails_and_says_so) and not test(=a_sync_that_cannot_write_a_shard_reports_it) and not (kind(lib) and test(/^(git|text|history|syntax)::|^mcp::views::/))"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/vault/append.rs:320:5: replace same_dir_as_sources -> bool with true",
+          "package": "exograph",
+          "file": "src/vault/append.rs",
+          "function": {
+            "function_name": "same_dir_as_sources",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 316,
+                "column": 1
+              },
+              "end": {
+                "line": 330,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 320,
+              "column": 5
+            },
+            "end": {
+              "line": 329,
+              "column": 6
+            }
+          },
+          "replacement": "true",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__vault__append.rs_line_320_col_5.log",
+      "diff_path": "diff/src__vault__append.rs_line_320_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 40.586466959,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "--test",
+            "vault_append",
+            "--test",
+            "tool_note_append",
+            "--test",
+            "vault",
+            "--test",
+            "vaults",
+            "--test",
+            "security_fs_write",
+            "--test",
+            "audit_p0_05a",
+            "--test",
+            "audit_p0_05b",
+            "--test",
+            "audit_p0_06a",
+            "--test",
+            "audit_p0_06b",
+            "--test",
+            "audit_p0_12a",
+            "--test",
+            "audit_p0_12b",
+            "--test",
+            "legacy_stamps",
+            "--test",
+            "pipeline"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 11.978945167,
+          "process_status": {
+            "Failure": 100
+          },
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "--test",
+            "vault_append",
+            "--test",
+            "tool_note_append",
+            "--test",
+            "vault",
+            "--test",
+            "vaults",
+            "--test",
+            "security_fs_write",
+            "--test",
+            "audit_p0_05a",
+            "--test",
+            "audit_p0_05b",
+            "--test",
+            "audit_p0_06a",
+            "--test",
+            "audit_p0_06b",
+            "--test",
+            "audit_p0_12a",
+            "--test",
+            "audit_p0_12b",
+            "--test",
+            "legacy_stamps",
+            "--test",
+            "pipeline",
+            "-E",
+            "not test(=two_index_passes_of_the_lease_holder_at_once_leave_a_whole_catalog) and not test(=a_failed_fetch_of_a_tracked_ref_is_reported_and_keeps_the_ref) and not test(=issuing_a_credential_into_a_read_only_directory_fails) and not test(=a_credential_that_cannot_be_stored_is_not_printed) and not test(=a_revocation_that_cannot_be_stored_fails_and_says_so) and not test(=a_sync_that_cannot_write_a_shard_reports_it) and not (kind(lib) and test(/^(git|text|history|syntax)::|^mcp::views::/))"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/vault/append.rs:320:5: replace same_dir_as_sources -> bool with false",
+          "package": "exograph",
+          "file": "src/vault/append.rs",
+          "function": {
+            "function_name": "same_dir_as_sources",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 316,
+                "column": 1
+              },
+              "end": {
+                "line": 330,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 320,
+              "column": 5
+            },
+            "end": {
+              "line": 329,
+              "column": 6
+            }
+          },
+          "replacement": "false",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "MissedMutant",
+      "log_path": "log/src__vault__append.rs_line_320_col_5_001.log",
+      "diff_path": "diff/src__vault__append.rs_line_320_col_5_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 46.122775875,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "--test",
+            "vault_append",
+            "--test",
+            "tool_note_append",
+            "--test",
+            "vault",
+            "--test",
+            "vaults",
+            "--test",
+            "security_fs_write",
+            "--test",
+            "audit_p0_05a",
+            "--test",
+            "audit_p0_05b",
+            "--test",
+            "audit_p0_06a",
+            "--test",
+            "audit_p0_06b",
+            "--test",
+            "audit_p0_12a",
+            "--test",
+            "audit_p0_12b",
+            "--test",
+            "legacy_stamps",
+            "--test",
+            "pipeline"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 32.017833167,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "--test",
+            "vault_append",
+            "--test",
+            "tool_note_append",
+            "--test",
+            "vault",
+            "--test",
+            "vaults",
+            "--test",
+            "security_fs_write",
+            "--test",
+            "audit_p0_05a",
+            "--test",
+            "audit_p0_05b",
+            "--test",
+            "audit_p0_06a",
+            "--test",
+            "audit_p0_06b",
+            "--test",
+            "audit_p0_12a",
+            "--test",
+            "audit_p0_12b",
+            "--test",
+            "legacy_stamps",
+            "--test",
+            "pipeline",
+            "-E",
+            "not test(=two_index_passes_of_the_lease_holder_at_once_leave_a_whole_catalog) and not test(=a_failed_fetch_of_a_tracked_ref_is_reported_and_keeps_the_ref) and not test(=issuing_a_credential_into_a_read_only_directory_fails) and not test(=a_credential_that_cannot_be_stored_is_not_printed) and not test(=a_revocation_that_cannot_be_stored_fails_and_says_so) and not test(=a_sync_that_cannot_write_a_shard_reports_it) and not (kind(lib) and test(/^(git|text|history|syntax)::|^mcp::views::/))"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/vault/append.rs:320:14: replace == with != in same_dir_as_sources",
+          "package": "exograph",
+          "file": "src/vault/append.rs",
+          "function": {
+            "function_name": "same_dir_as_sources",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 316,
+                "column": 1
+              },
+              "end": {
+                "line": 330,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 320,
+              "column": 14
+            },
+            "end": {
+              "line": 320,
+              "column": 16
+            }
+          },
+          "replacement": "!=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "MissedMutant",
+      "log_path": "log/src__vault__append.rs_line_320_col_14.log",
+      "diff_path": "diff/src__vault__append.rs_line_320_col_14.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 62.892015584,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--no-run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "--test",
+            "vault_append",
+            "--test",
+            "tool_note_append",
+            "--test",
+            "vault",
+            "--test",
+            "vaults",
+            "--test",
+            "security_fs_write",
+            "--test",
+            "audit_p0_05a",
+            "--test",
+            "audit_p0_05b",
+            "--test",
+            "audit_p0_06a",
+            "--test",
+            "audit_p0_06b",
+            "--test",
+            "audit_p0_12a",
+            "--test",
+            "audit_p0_12b",
+            "--test",
+            "legacy_stamps",
+            "--test",
+            "pipeline"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 44.127248875,
+          "process_status": "Success",
+          "argv": [
+            "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo",
+            "nextest",
+            "run",
+            "--verbose",
+            "--package=exograph@0.1.0",
+            "--lib",
+            "--test",
+            "vault_append",
+            "--test",
+            "tool_note_append",
+            "--test",
+            "vault",
+            "--test",
+            "vaults",
+            "--test",
+            "security_fs_write",
+            "--test",
+            "audit_p0_05a",
+            "--test",
+            "audit_p0_05b",
+            "--test",
+            "audit_p0_06a",
+            "--test",
+            "audit_p0_06b",
+            "--test",
+            "audit_p0_12a",
+            "--test",
+            "audit_p0_12b",
+            "--test",
+            "legacy_stamps",
+            "--test",
+            "pipeline",
+            "-E",
+            "not test(=two_index_passes_of_the_lease_holder_at_once_leave_a_whole_catalog) and not test(=a_failed_fetch_of_a_tracked_ref_is_reported_and_keeps_the_ref) and not test(=issuing_a_credential_into_a_read_only_directory_fails) and not test(=a_credential_that_cannot_be_stored_is_not_printed) and not test(=a_revocation_that_cannot_be_stored_fails_and_says_so) and not test(=a_sync_that_cannot_write_a_shard_reports_it) and not (kind(lib) and test(/^(git|text|history|syntax)::|^mcp::views::/))"
+          ]
+        }
+      ]
+    }
+  ],
+  "total_mutants": 8,
+  "missed": 2,
+  "caught": 6,
+  "timeout": 0,
+  "unviable": 0,
+  "success": 0,
+  "start_time": "2026-12-14T07:32:57.905204Z",
+  "end_time": null,
+  "cargo_mutants_version": "27.1.0"
+}

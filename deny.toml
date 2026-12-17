@@ -1,0 +1,45 @@
+# cargo-deny policy for exograph. Run locally with: cargo deny check
+#
+# Source of the policy: KICKOFF.md rule 4. The project is Apache-2.0. No AGPL, GPL or
+# LGPL code and no source-available code may be linked in. Licences work as an
+# allowlist: any licence not named under [licenses].allow fails the check.
+#
+# Changing this file is a licence decision. Record the reason in docs/DEPENDENCIES.md.
+
+[graph]
+all-features = true
+
+[advisories]
+# Known vulnerabilities fail the check. Nothing is ignored.
+ignore = []
+# A crate version yanked from its registry fails the check too (the default is "warn").
+yanked = "deny"
+
+[licenses]
+# Each entry is permissive, and docs/DEPENDENCIES.md says which crates need it.
+allow = [
+    "Apache-2.0",
+    # subtle only (constant-time comparison of token digests), added 2026-12-13. A
+    # permissive licence; its notice ships in THIRD-PARTY-LICENSES.txt of each release.
+    "BSD-3-Clause",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+# Deliberately absent: MPL-2.0 (see the gix note in docs/DEPENDENCIES.md), every
+# GPL-family licence, and anything source-available.
+exceptions = []
+
+[bans]
+multiple-versions = "warn"
+# A version requirement of "*" fails the check (the default is "allow"). The package
+# has no path dependencies, so nothing here needs allow-wildcard-paths.
+wildcards = "deny"
+
+[sources]
+# Crates come from crates.io only. A git or alternative-registry source must be
+# added here on purpose.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

@@ -1,0 +1,6 @@
+src/git/mirror.rs:136:5: replace find_link -> std::io::Result<Option<PathBuf>> with Ok(None)
+src/git/mirror.rs:136:5: replace find_link -> std::io::Result<Option<PathBuf>> with Ok(Some(Default::default()))
+src/git/mirror.rs:138:25: replace match guard meta.file_type().is_symlink() with true in find_link
+src/git/mirror.rs:138:25: replace match guard meta.file_type().is_symlink() with false in find_link
+src/git/mirror.rs:140:23: replace match guard e.kind() == std::io::ErrorKind::NotFound with false in find_link
+src/git/mirror.rs:140:32: replace == with != in find_link

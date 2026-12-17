@@ -1,0 +1,13 @@
+canaries: alice, alice2, assistant, bob, bob2, exchanged
+patterns: 2542
+blobs: 1311
+bytes: 871168
+files: 624
+git dirs: 4
+git objects (loose and packed) via cat-file: 55
+loose git objects inflated: 51
+sqlite dump bytes: 43335
+sqlite files dumped: 2
+sqlite tables dumped: 44
+symlinks (target text scanned): 2
+git dirs: root/mirrors/example.test/a/b.git, root/vaults/person/bob/.git, root/vaults/person/alice/.git, up/.git

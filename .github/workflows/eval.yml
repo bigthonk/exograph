@@ -1,0 +1,83 @@
+name: Evaluation
+
+# The free evaluation of docs/EVAL.md ("How to run"): no model and no secret. It builds
+# the release binary, builds a root over eight public repositories, runs one MCP session
+# through all eight tools with every answer checked against the response shapes of
+# docs/CONTRACT.md, and compares answers with git itself (tier 1). Any problem fails
+# the job: eval/session.py and eval/oracle.py exit 1.
+#
+# It reaches the network: `exograph sync` clones the eight repositories named in
+# eval/setup_root.py from github.com over https, at whatever their default branches
+# hold that day, and the servers the scripts start poll those remotes as any
+# `exograph serve` does. So it runs weekly and by hand, not on every push, and a failure can
+# come from upstream as well as from this repository: the questions are drawn from the
+# heads of the day, and the invented notes cite symbols of those repositories by name.
+#
+#   Weekly               Mondays at 05:17 UTC, on the default branch.
+#   Run by hand          from the Actions tab, on any branch. GitHub offers this only
+#                        once this file is on the default branch.
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tier1:
+    name: session, oracle, rebuild and replay
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The token stays out of .git/config, where the build.rs of the commit being
+          # built could read it.
+          persist-credentials: false
+
+      # The same pinned release as ci.yml, release.yml and rust-toolchain.toml. Raise it
+      # there and here together. rustfmt and clippy are not used here, but
+      # rust-toolchain.toml names them, and rustup would otherwise fetch them at the
+      # first cargo command.
+      - name: Install Rust (the pinned release)
+        env:
+          RUST_RELEASE: "1.100.1"
+        run: |
+          rustup toolchain install "$RUST_RELEASE" --profile minimal --component rustfmt,clippy --no-self-update
+          rustup default "$RUST_RELEASE"
+          rustc --version
+
+      # The evaluation runs the release binary, as docs/EVAL.md does.
+      - name: Build the release binary
+        run: cargo build --release --locked
+
+      # Python standard library only; the runner's python3 and git are enough. The
+      # root is outside the checkout.
+      - name: Say what is being measured
+        run: |
+          target/release/exograph --version
+          git --version
+          python3 --version
+
+      # Network: the first sync clones the eight repositories. The root is of config
+      # schema 2: two team vaults, and the caller person:alex > agent:claude-code.
+      - name: Build the evaluation root (eval/setup_root.py)
+        run: python3 eval/setup_root.py "$RUNNER_TEMP/eval-root"
+
+      # Fails on a call that does not answer as expected and on any answer that is not
+      # of the contract's shape, except the differences listed in KNOWN (session.py).
+      - name: The MCP session (eval/session.py)
+        run: python3 eval/session.py "$RUNNER_TEMP/eval-root" --out "$RUNNER_TEMP/answers.json"
+
+      # Fails on any answer that differs from git's without git itself showing why.
+      - name: Tier 1 against git (eval/oracle.py)
+        run: python3 eval/oracle.py "$RUNNER_TEMP/eval-root" --out "$RUNNER_TEMP/report.json"
+
+      # Contract rule 3: delete the index, rebuild it from the mirrors and the vaults,
+      # and every read call of the session must answer as it did.
+      - name: Delete the index, rebuild, same answers (eval/session.py --replay)
+        run: |
+          rm -rf "$RUNNER_TEMP/eval-root/index"
+          target/release/exograph sync --root "$RUNNER_TEMP/eval-root" --no-fetch > /dev/null
+          python3 eval/session.py "$RUNNER_TEMP/eval-root" --replay "$RUNNER_TEMP/answers.json"

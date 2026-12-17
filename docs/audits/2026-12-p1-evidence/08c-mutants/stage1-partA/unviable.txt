@@ -1,0 +1,1 @@
+src/git/mod.rs:50:9: replace ObjectFormat::parse -> Option<ObjectFormat> with Some(Default::default())

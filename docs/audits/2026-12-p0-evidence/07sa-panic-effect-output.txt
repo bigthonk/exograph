@@ -1,0 +1,40 @@
+# Output of docs/audits/2026-12-p0-evidence/07sa-panic-effect.sh on commit 82c8c3f (fault-injected copy), from section A on; the setup's sync report is left out. Long lines were cut at 200 characters.
+A  stdio server: a panic inside a tool call
+  [ok] the server initialises
+  [ok] the read that panics is answered as an internal error naming the panic: {"jsonrpc": "2.0", "id": 2, "result": {"content": [{"type": "text", "text": "{\"error\":{\"code\":\"internal\",\"message\
+  [ok] the process is still running
+  [ok] the same call again gives the same internal error
+  [ok] a different read in the same session answers: {"jsonrpc": "2.0", "id": 4, "result": {"content": [{"type": "text", "text": "{\"loc\":{\"commit\":\"f85be7158ae99287f5d10145da9d3c559b684416\",\"pa
+  [ok] status answers in the same session
+B  stdio server: a panic inside the indexer's pass over one repository
+  [ok] the indexer logs the panic on standard error: thread 'tokio-rt-worker' (59288049) panicked at src/syntax/mod.rs:244:9:
+  [ok] a note added to the vault meanwhile is indexed and found
+  [ok] the server still answers after the failed passes
+  [ok] the new commit of the repository listed after the panicking one is NOT indexed: {"jsonrpc": "2.0", "id": 8, "result": {"content": [{"type": "text", "text": "{\"error\":{\"code\":\"not_found\",\
+  [ok] the process is still running
+  the server logged 'an index pass panicked' 11 times; its other indexing lines:
+  [ok] the server exits when its input closes: exit 0
+C  exograph call: a panic inside the one tool call
+  [ok] exograph call ends with a non-zero status and an internal error, not a crash: exit 1; {
+  "error": {
+    "code": "internal",
+    "message": "internal: tool read panicked: audit 07sa injected panic in syntax::extract"
+  }
+}
+
+thread 'main' (59293208) panicked at src/syntax/mod.rs:244:9:
+audit 07sa injected panic in syntax::extract
+note: run with `RUST_BACKTRACE=1` environment variable 
+D  HTTP server: a panic inside one request
+  [ok] a credential is issued
+  [ok] the HTTP server listens on a port the system picked
+  [ok] the HTTP session initialises: status 200
+  [ok] the request that panics is answered as an internal error: {"jsonrpc": "2.0", "id": 2, "result": {"content": [{"type": "text", "text": "{\"error\":{\"code\":\"internal\",\"message\":\"internal: 
+  [ok] the next request on the same session answers
+  [ok] the HTTP server is still running
+
+summary: a panic inside syntax code during a tool call is caught (src/mcp/mod.rs:421) and
+answered as an 'internal' error; the stdio server, the HTTP server and the session go on.
+A panic inside an index pass is caught and logged (src/mcp/server.rs:489, 645); vault notes
+go on being indexed, but the repositories after the panicking one in that pass are not
+synced, the catalog is not updated, and the pass is tried again at every poll.

@@ -1,0 +1,104 @@
+file	line	pattern_or_lint	class	reason	finding_id
+src/vault/append.rs	211	clippy::expect_used (column 24)	internal invariant	check_note_path(): segments is note.split('/').collect() (append.rs:204); str::split always yields at least one item, so split_last() is Some	
+src/vault/append.rs	445	clippy::expect_used (column 23)	internal invariant	Sources::layer_of(): self.sources is set to Some two lines above when it was None (append.rs:441-444); nothing in between can unset it	
+src/vault/append.rs	453	clippy::expect_used (column 19)	internal invariant	Sources::layer_of(): self.all is set to Some two lines above when it was None (append.rs:449-452)	
+src/vault/parse.rs	20	clippy::expect_used (column 5)	internal invariant	STAMP regex: expect on Regex::new of a pattern built only from constants (parse.rs:20-22, DATE at parse.rs:17); no input reaches it, and any test that parses a line compiles it	
+src/vault/parse.rs	26	clippy::expect_used (column 5)	internal invariant	UNSOURCED regex: expect on Regex::new of a constant pattern (parse.rs:26)	
+src/vault/parse.rs	29	clippy::expect_used (column 5)	internal invariant	EFFECTIVE regex: expect on Regex::new of a pattern built only from constants (parse.rs:29-31)	
+src/vault/parse.rs	35	clippy::expect_used (column 22)	internal invariant	OBS_DATE regex: expect on Regex::new of a pattern built only from constants (parse.rs:35)	
+src/vault/parse.rs	37	clippy::expect_used (column 22)	internal invariant	WIKI regex: expect on Regex::new of a constant pattern (parse.rs:37)	
+src/vault/parse.rs	39	clippy::expect_used (column 5)	internal invariant	SOURCE_AT regex: expect on Regex::new of a pattern built only from constants (parse.rs:39)	
+src/vault/parse.rs	43	clippy::expect_used (column 5)	internal invariant	RELATION regex: expect on Regex::new of a constant pattern (parse.rs:43)	
+src/vault/parse.rs	303	clippy::expect_used (column 25)	internal invariant	parse_line(): m.get(0) on a regex match; group 0 is always present for a match of WIKI.captures_iter (parse.rs:302)	
+src/vault/parse.rs	310	clippy::expect_used (column 25)	internal invariant	parse_line(): m.get(1) on a WIKI match; group 1 is not optional in the pattern \[\[([^\[\]]+)\]\] (parse.rs:37), so it is present in every match	
+src/vault/parse.rs	338	clippy::expect_used (column 28)	internal invariant	parse_line(): caps.get(0) inside SOURCE_AT.captures(...).and_then: group 0 of a successful captures() is always present	
+src/vault/query.rs	1130	clippy::expect_used (column 30)	internal invariant	search loop: superseded is set to Some on the line above when it was None (query.rs:1127-1129)	
+src/vault/anchor.rs	54	clippy::indexing_slicing (column 12)	internal invariant	decode(): bytes[i] inside `while i < bytes.len()` (anchor.rs:53); i only grows by 1 or 3 after the check at :55	
+src/vault/anchor.rs	56	clippy::indexing_slicing (column 51)	internal invariant	decode(): bytes[i + 1] is evaluated only after `i + 2 < bytes.len()` on the same condition (anchor.rs:55), && short-circuits	
+src/vault/anchor.rs	56	clippy::indexing_slicing (column 70)	internal invariant	decode(): bytes[i + 2] is evaluated only after `i + 2 < bytes.len()` on the same condition (anchor.rs:55)	
+src/vault/anchor.rs	61	clippy::indexing_slicing (column 22)	internal invariant	decode(): bytes[i] in the else branch of the same loop; `while i < bytes.len()` (anchor.rs:53) holds	
+src/vault/append.rs	292	clippy::indexing_slicing (column 21)	internal invariant	locate(): segments[..=i] with i from segments.iter().enumerate() (append.rs:285)	
+src/vault/append.rs	319	clippy::indexing_slicing (column 64)	internal invariant	locate(): segments[..=i] with i from segments.iter().enumerate() (append.rs:285)	
+src/vault/append.rs	344	clippy::indexing_slicing (column 25)	internal invariant	locate(): segments[..=i] with i from segments.iter().enumerate() (append.rs:285)	
+src/vault/append.rs	350	clippy::indexing_slicing (column 29)	internal invariant	locate(): segments[..=i] with i from segments.iter().enumerate() (append.rs:285)	
+src/vault/append.rs	695	clippy::indexing_slicing (column 12)	internal invariant	relation_line(): back.pointers[0] after `back.pointers.len() == 1 &&` on the same expression (append.rs:694)	
+src/vault/append.rs	696	clippy::indexing_slicing (column 12)	internal invariant	relation_line(): back.pointers[0] after `back.pointers.len() == 1 &&` (append.rs:694)	
+src/vault/append.rs	697	clippy::indexing_slicing (column 12)	internal invariant	relation_line(): back.pointers[0] after `back.pointers.len() == 1 &&` (append.rs:694)	
+src/vault/append.rs	728	clippy::indexing_slicing (column 19)	internal invariant	insert_block(): original[start..] inside `while start < original.len()` (append.rs:727)	
+src/vault/append.rs	742	clippy::indexing_slicing (column 49)	internal invariant	insert_block(): original[s..e] with (s, e) from ranges built at append.rs:727-733: s < len, e is s+position of '\n' or len, so s <= e <= len (a byte slice: no char boundary needed)	
+src/vault/append.rs	749	clippy::indexing_slicing (column 10)	internal invariant	insert_block(): kinds[i] with i < refs.len(); kinds comes from classify(&refs) (append.rs:747), which pushes exactly one LineKind per line (parse.rs:119-135)	
+src/vault/append.rs	750	clippy::indexing_slicing (column 33)	internal invariant	insert_block(): refs[i] with i in 0..refs.len() (append.rs:753) or head+1..refs.len() (append.rs:759)	
+src/vault/append.rs	764	clippy::indexing_slicing (column 28)	internal invariant	insert_block(): refs[*i] with i in head..end, end <= refs.len() (append.rs:759-761)	
+src/vault/append.rs	766	clippy::indexing_slicing (column 39)	internal invariant	insert_block(): ranges[last] with last < refs.len(); refs has one entry per range (texts mapped from ranges, append.rs:739-746)	
+src/vault/append.rs	807	clippy::indexing_slicing (column 30)	internal invariant	insert_block(): original[..offset], offset is `next` from ranges ((end+1).min(len), append.rs:732) or original.len() (append.rs:788)	
+src/vault/append.rs	809	clippy::indexing_slicing (column 30)	internal invariant	insert_block(): original[offset..], same offset as append.rs:807	
+src/vault/frontmatter.rs	65	clippy::indexing_slicing (column 20)	internal invariant	parse(): lines[1..end], end is an index >= 1 from lines.iter().enumerate().skip(1) (frontmatter.rs:56-61), so 1 <= end <= len	
+src/vault/frontmatter.rs	69	clippy::indexing_slicing (column 20)	internal invariant	parse(): content[i] inside `while i < content.len()` (frontmatter.rs:68)	
+src/vault/frontmatter.rs	79	clippy::indexing_slicing (column 24)	internal invariant	parse(): content[j] inside `while j < content.len()` (frontmatter.rs:78)	
+src/vault/frontmatter.rs	89	clippy::indexing_slicing (column 29)	internal invariant	parse(): content[i + 1..j], j starts at i+1 and only grows while j < content.len() (frontmatter.rs:76-88)	
+src/vault/frontmatter.rs	141	clippy::indexing_slicing (column 11)	internal invariant	read_value(): rest.as_bytes()[0] after `if rest.is_empty() ... return` (frontmatter.rs:133)	
+src/vault/frontmatter.rs	390	clippy::indexing_slicing (column 37)	internal invariant	flow_list(): bytes[pos] after `pos < bytes.len() &&` (frontmatter.rs:390)	
+src/vault/frontmatter.rs	390	clippy::indexing_slicing (column 59)	internal invariant	flow_list(): bytes[pos] after `pos < bytes.len() &&` (frontmatter.rs:390)	
+src/vault/frontmatter.rs	393	clippy::indexing_slicing (column 34)	internal invariant	flow_list(): bytes[pos] after `pos >= bytes.len() ||` (frontmatter.rs:393)	
+src/vault/frontmatter.rs	396	clippy::indexing_slicing (column 26)	internal invariant	flow_list(): bytes[pos]; the break at frontmatter.rs:393 left pos < bytes.len()	
+src/vault/frontmatter.rs	418	clippy::indexing_slicing (column 36)	internal invariant	flow_list(): bytes[pos] after `pos < bytes.len() &&` (frontmatter.rs:418)	
+src/vault/frontmatter.rs	418	clippy::indexing_slicing (column 58)	internal invariant	flow_list(): bytes[pos] after `pos < bytes.len() &&` (frontmatter.rs:418)	
+src/vault/frontmatter.rs	421	clippy::indexing_slicing (column 33)	internal invariant	flow_list(): bytes[pos] after `pos < bytes.len() &&` (frontmatter.rs:421)	
+src/vault/index.rs	170	clippy::indexing_slicing (column 10)	internal invariant	Resolver::path(i): every caller passes an index the same Resolver returned (resolve, candidates, by_path), and add() pushes paths, layers and the map entries together (index.rs:156-166); callers: append.rs:1034,1041, query.rs:523	
+src/vault/index.rs	174	clippy::indexing_slicing (column 9)	internal invariant	Resolver::layer(i): same as index.rs:170; caller append.rs:454 passes an index from all.resolve()	
+src/vault/index.rs	258	clippy::indexing_slicing (column 35)	internal invariant	Resolver::resolve(): self.layers[i] for an i the maps hold; add() pushes layers and the map entries together (index.rs:156-166)	
+src/vault/index.rs	492	clippy::indexing_slicing (column 28)	internal invariant	vault_stats_by_vault(): n[0] after `n.len() == 4 || n.len() == 5` (index.rs:488); the value is a catalog meta row, not vault input	
+src/vault/index.rs	493	clippy::indexing_slicing (column 28)	internal invariant	vault_stats_by_vault(): n[1] after the length check at index.rs:488	
+src/vault/index.rs	494	clippy::indexing_slicing (column 30)	internal invariant	vault_stats_by_vault(): n[2] after the length check at index.rs:488	
+src/vault/index.rs	495	clippy::indexing_slicing (column 30)	internal invariant	vault_stats_by_vault(): n[3] after the length check at index.rs:488	
+src/vault/index.rs	567	clippy::indexing_slicing (column 24)	internal invariant	index_one(): lines[front_lines.min(lines.len())..] (index.rs:567); the min keeps the start <= len	
+src/vault/index.rs	618	clippy::indexing_slicing (column 25)	internal invariant	index_one(): notes[*i] with i from resolver.by_path(); resolver.add() and notes.push() run together once per kept file (index.rs:595-596) and every `continue` comes before both	
+src/vault/index.rs	619	clippy::indexing_slicing (column 23)	internal invariant	index_one(): last_from[&key] (HashMap index); the loop just above (index.rs:608-610) inserts the key of every entry of the same log.entries	
+src/vault/index.rs	625	clippy::indexing_slicing (column 30)	internal invariant	index_one(): notes[i], i from resolver.by_path(), as index.rs:618	
+src/vault/index.rs	640	clippy::indexing_slicing (column 24)	internal invariant	index_one(): notes[note], note from resolver.by_path(), as index.rs:618	
+src/vault/index.rs	681	clippy::indexing_slicing (column 25)	internal invariant	index_one(): notes[i] inside resolve_line's holds closure; i comes from resolver.candidates(), which returns only indices add() created, in lockstep with notes (index.rs:595-596)	
+src/vault/index.rs	697	clippy::indexing_slicing (column 48)	internal invariant	index_one(): observations[i], i from binary_search_by_key(...).ok() on the same vector (index.rs:695-696)	
+src/vault/index.rs	812	clippy::indexing_slicing (column 74)	internal invariant	index_one(): obs_authors[i], i enumerates notes; obs_authors gets one push per note in the loop at index.rs:653-670	
+src/vault/index.rs	833	clippy::indexing_slicing (column 67)	internal invariant	index_one(): targets[i], i enumerates notes; targets gets one push per note in the loop at index.rs:675-710	
+src/vault/parse.rs	238	clippy::indexing_slicing (column 24)	internal invariant	provenance_in(): bytes[pos - 1] after `pos > 0 &&` (parse.rs:238); pos from match_indices('#') is < len	
+src/vault/parse.rs	368	clippy::indexing_slicing (column 23)	internal invariant	parse_line(): masked[*s..*e]; masked is line.as_bytes() (same length). Spans are (pos, pos+anchor.raw.len()) where anchor.raw is a prefix of line[pos..] (anchor.rs:221-222, 283), or (whole.start()-4, end) where end <= line.len() (parse.rs:328-349); 'src:' is 4 bytes so start-4 >= 0	
+src/vault/parse.rs	372	clippy::indexing_slicing (column 43)	internal invariant	parse_line(): masked[text_start.min(masked.len())..]; the min keeps the start in range, and the bytes go through from_utf8_lossy, not a str slice	
+src/vault/query.rs	218	clippy::indexing_slicing (column 50)	internal invariant	row_by_path(): rows[i] with i from resolver.by_path(); Env::notes() runs resolver.add() and rows.push() together per row (query.rs:197-199)	
+src/vault/query.rs	602	clippy::indexing_slicing (column 30)	internal invariant	read name lookup: rows[*one], an index from resolver.titled()/titled_ignoring_case(), created by add() together with rows.push() (query.rs:197-199)	
+src/vault/query.rs	605	clippy::indexing_slicing (column 68)	internal invariant	read name lookup: rows[*i], indices from the same resolver as query.rs:602	
+src/vault/query.rs	811	clippy::indexing_slicing (column 21)	internal invariant	phrase_count(): w[..head.len()] where w comes from toks.windows(phrase.len()) and head is phrase minus its last item, so w.len() = head.len() + 1 (query.rs:803-811)	
+src/vault/query.rs	811	clippy::indexing_slicing (column 49)	internal invariant	phrase_count(): w[head.len()], the last element of a window of length head.len() + 1 (query.rs:803-811)	
+src/vault/query.rs	825	clippy::indexing_slicing (column 33)	internal invariant	NoteTerms::of(): lines[note.front.min(lines.len())..]; the min keeps the start <= len	
+src/vault/query.rs	1176	clippy::indexing_slicing (column 28)	internal invariant	search scoring: scores[f.note]; f.note is note_at = ranked_notes.len() taken just before ranked_notes.push(), which happens whenever candidates.is_some() (query.rs:1003-1006), and scoring runs only when candidates.is_some() (query.rs:1170); note_scores returns one score per ranked note (query.rs:859-873)	
+src/vault/anchor.rs	111	clippy::string_slice (column 31)	internal invariant	write_fragment(): &encoded[1..] only when looks_like_line_span(&encoded) is true (anchor.rs:109), which requires strip_prefix('L') to succeed (anchor.rs:85); 'L' is one byte, so 1 is a char boundary	
+src/vault/anchor.rs	195	clippy::string_slice (column 22)	internal invariant	commit_marker(): token[at + 1..] where `at` comes from token.rmatch_indices('@') (anchor.rs:194); '@' is one byte, so at+1 <= len and is a char boundary	
+src/vault/anchor.rs	222	clippy::string_slice (column 18)	internal invariant	parse(): rest[..token_end], token_end from rest.find(char::is_whitespace) or rest.len() (anchor.rs:221); find returns a char boundary	
+src/vault/anchor.rs	227	clippy::string_slice (column 19)	internal invariant	parse(): token[at+1..at+1+digits]; at from rmatch_indices('@') and digits counts ASCII hex bytes after it with take_while (anchor.rs:195-198), so the range is in bounds and ends on an ASCII byte	
+src/vault/anchor.rs	228	clippy::string_slice (column 17)	internal invariant	parse(): token[..at], at is the byte offset of an '@' from rmatch_indices (anchor.rs:194)	
+src/vault/anchor.rs	250	clippy::string_slice (column 13)	internal invariant	parse(): location[id.len()..] only for an id that passed location.strip_prefix(id).is_some() (anchor.rs:242-244), so id.len() is a char boundary of location	
+src/vault/anchor.rs	259	clippy::string_slice (column 17)	internal invariant	parse(): location[..end], end from location.match_indices('/') or location.len() (anchor.rs:254-257); '/' is one byte	
+src/vault/anchor.rs	260	clippy::string_slice (column 17)	internal invariant	parse(): location[end..], same end as anchor.rs:259	
+src/vault/anchor.rs	283	clippy::string_slice (column 37)	internal invariant	parse(): token[..at + 1 + digits], the same in-bounds range end as anchor.rs:227	
+src/vault/frontmatter.rs	108	clippy::string_slice (column 25)	internal invariant	split_key(): line[1..] only when the first char is '"' or '\'' (frontmatter.rs:106), both one byte	
+src/vault/frontmatter.rs	109	clippy::string_slice (column 25)	internal invariant	split_key(): line[close + 1..], close = line[1..].find(quote) + 1 is the byte offset of an ASCII quote in line (frontmatter.rs:108)	
+src/vault/frontmatter.rs	111	clippy::string_slice (column 15)	internal invariant	split_key(): line[1..close], 1 <= close and both are ASCII quote positions (frontmatter.rs:106-108)	
+src/vault/frontmatter.rs	115	clippy::string_slice (column 30)	internal invariant	split_key(): line[pos + 1..], pos from line.match_indices(':') (frontmatter.rs:114); ':' is one byte	
+src/vault/frontmatter.rs	122	clippy::string_slice (column 15)	internal invariant	split_key(): line[..pos], pos from match_indices(':') (frontmatter.rs:114-121)	
+src/vault/frontmatter.rs	122	clippy::string_slice (column 29)	internal invariant	split_key(): line[pos + 1..], pos from match_indices(':') (frontmatter.rs:114-121)	
+src/vault/frontmatter.rs	178	clippy::string_slice (column 23)	internal invariant	strip_comment(): s[..pos], pos from s.find(" #") or s.find("\t#") (frontmatter.rs:177)	
+src/vault/frontmatter.rs	385	clippy::string_slice (column 17)	internal invariant	flow_list(): text[1..], text starts with rest, which read_value() sends here only when rest.as_bytes()[0] == b'[' (frontmatter.rs:141-142)	
+src/vault/frontmatter.rs	398	clippy::string_slice (column 52)	internal invariant	flow_list(): body[pos..]; pos is a char boundary: it only moves over ASCII bytes (space, tab, ',' and the separator scan that stops at ',' or ']' or the end, frontmatter.rs:390, 418-423) or by `used` from double_quoted/single_quoted, which is pos+1 of an ASCII quote or s.len() (frontmatter.rs:240, 292, 305, 311), or to `end` from find (frontmatter.rs:408-412)	
+src/vault/frontmatter.rs	403	clippy::string_slice (column 52)	internal invariant	flow_list(): body[pos..], same char-boundary argument as frontmatter.rs:398	
+src/vault/frontmatter.rs	408	clippy::string_slice (column 27)	internal invariant	flow_list(): body[pos..], same char-boundary argument as frontmatter.rs:398	
+src/vault/frontmatter.rs	411	clippy::string_slice (column 29)	internal invariant	flow_list(): body[pos..end], end = pos + offset from body[pos..].find([',', ']']) or body.len() (frontmatter.rs:408-410)	
+src/vault/parse.rs	106	clippy::string_slice (column 17)	internal invariant	fence_of(): t[len..], len counts leading bytes equal to c, which is b'`' or b'~' (parse.rs:98-102), so len is a char boundary	
+src/vault/parse.rs	150	clippy::string_slice (column 17)	internal invariant	heading_of(): t[level..], level counts leading b'#' bytes (parse.rs:146)	
+src/vault/parse.rs	214	clippy::string_slice (column 16)	internal invariant	observation_head(): line[indent..], indent = line.len() - line.trim_start().len() (parse.rs:213), the start of the trimmed suffix	
+src/vault/parse.rs	216	clippy::string_slice (column 21)	internal invariant	observation_head(): rest[..close], close from rest.find(']') (parse.rs:215)	
+src/vault/parse.rs	220	clippy::string_slice (column 18)	internal invariant	observation_head(): rest[close + 1..], close is the offset of the one-byte ']' (parse.rs:215)	
+src/vault/parse.rs	241	clippy::string_slice (column 21)	internal invariant	provenance_in(): masked[pos + 1..], pos is the offset of the one-byte '#' (parse.rs:237)	
+src/vault/parse.rs	276	clippy::string_slice (column 25)	internal invariant	parse_line(): line[..pos], pos from line.match_indices("code://") (parse.rs:272)	
+src/vault/parse.rs	283	clippy::string_slice (column 57)	internal invariant	parse_line(): line[pos..], pos from line.match_indices("code://") (parse.rs:272)	
+src/vault/parse.rs	322	clippy::string_slice (column 27)	internal invariant	parse_line(): line[..whole.start()], the start of a regex match on line (parse.rs:303)	
+src/vault/parse.rs	333	clippy::string_slice (column 46)	internal invariant	parse_line(): line[end..], end = whole.end(), the end of a regex match on line (parse.rs:328)	
+src/vault/query.rs	1328	clippy::string_slice (column 9)	internal invariant	read_impl(): note.text[start.min(end)..end]; start and end are 0, a byte offset just after a '\n' from note.text.match_indices('\n') (query.rs:1315), or note.text.len() (query.rs:1316-1324), all char boundaries of the same string	

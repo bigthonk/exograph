@@ -1,0 +1,22 @@
+{
+  "about": "Every response field the viz reads (graph.py, server.py, static/*.js). check.py asserts that each appears in a real response from the binary and in the response types of docs/CONTRACT.md (parsed by demo/tour), less the contract_gaps below. A field the binary stops sending fails the check.",
+  "contract_gaps": {
+    "about": "Fields the binary sends and the viz reads that docs/CONTRACT.md's response types do not name yet. check.py passes only while this list is exactly the gap: a new gap fails, and so does one the contract has since closed.",
+    "note_append": ["vault"]
+  },
+  "fields": {
+    "status": ["server.chain", "server.vaults", "server.write_vaults", "server.role", "vault.lines", "vault.notes", "vault.drifted"],
+    "search": ["hits[].loc.vault", "hits[].loc.note", "hits[].loc.line_id", "hits[].loc.lines", "hits[].line.author.actor",
+               "hits[].line.author.chain", "hits[].line.author.kind", "hits[].line.author.model", "hits[].line.author.owners",
+               "hits[].line.provenance", "hits[].line.category", "hits[].line.date", "hits[].line.valid",
+               "hits[].line.write_id", "hits[].line.anchors", "hits[].line.superseded_by", "hits[].text", "more", "cursor"],
+    "links": ["edges[].kind", "edges[].name", "edges[].from.line_id", "edges[].to.vault", "edges[].to.note",
+              "edges[].to.repo", "edges[].to.path", "edges[].to.symbol", "edges[].to.commit", "edges[].drift.drift",
+              "edges[].drift.head", "more"],
+    "read": ["loc.checksum", "lines[].loc.line_id", "lines[].loc.lines", "lines[].author.actor", "lines[].sources",
+             "superseded[].line", "superseded[].by[].line_id", "drift[].drift", "text"],
+    "map": ["children[].kind", "children[].node", "children[].files"],
+    "note_append": ["write_id", "vault", "note", "written[].line_id", "served.notes[].vault", "served.notes[].path",
+                    "served.code[]"]
+  }
+}

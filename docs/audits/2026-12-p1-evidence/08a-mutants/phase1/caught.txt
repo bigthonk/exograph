@@ -1,0 +1,340 @@
+src/util.rs:20:5: replace hex_encode -> String with String::new()
+src/util.rs:22:25: replace >> with << in hex_encode
+src/util.rs:20:5: replace hex_encode -> String with "xyzzy".into()
+src/util.rs:23:25: replace & with | in hex_encode
+src/util.rs:23:25: replace & with ^ in hex_encode
+src/util.rs:31:5: replace hex_decode -> Option<Vec<u8>> with None
+src/util.rs:31:5: replace hex_decode -> Option<Vec<u8>> with Some(vec![])
+src/util.rs:31:5: replace hex_decode -> Option<Vec<u8>> with Some(vec![0])
+src/util.rs:31:5: replace hex_decode -> Option<Vec<u8>> with Some(vec![1])
+src/util.rs:33:8: delete ! in hex_decode
+src/util.rs:38:41: replace | with & in hex_decode
+src/util.rs:38:35: replace << with >> in hex_decode
+src/util.rs:44:5: replace hex_val -> Option<u8> with None
+src/util.rs:44:5: replace hex_val -> Option<u8> with Some(0)
+src/util.rs:44:5: replace hex_val -> Option<u8> with Some(1)
+src/util.rs:45:9: delete match arm b'0'..= b'9' in hex_val
+src/util.rs:46:9: delete match arm b'a'..= b'f' in hex_val
+src/util.rs:45:31: replace - with + in hex_val
+src/util.rs:45:31: replace - with / in hex_val
+src/util.rs:46:38: replace + with - in hex_val
+src/util.rs:46:31: replace - with + in hex_val
+src/util.rs:46:31: replace - with / in hex_val
+src/util.rs:53:5: replace is_lower_hex -> bool with true
+src/util.rs:53:5: replace is_lower_hex -> bool with false
+src/util.rs:53:19: replace && with || in is_lower_hex
+src/util.rs:53:5: delete ! in is_lower_hex
+src/util.rs:74:9: replace Oid::from_bytes -> Option<Oid> with None
+src/util.rs:74:30: replace && with || in Oid::from_bytes
+src/util.rs:74:24: replace != with == in Oid::from_bytes
+src/util.rs:74:45: replace != with == in Oid::from_bytes
+src/util.rs:88:9: replace Oid::from_hex -> Option<Oid> with None
+src/util.rs:88:28: replace && with || in Oid::from_hex
+src/util.rs:88:22: replace != with == in Oid::from_hex
+src/util.rs:96:9: replace Oid::as_bytes -> &[u8] with Vec::leak(Vec::new())
+src/util.rs:88:41: replace != with == in Oid::from_hex
+src/util.rs:96:9: replace Oid::as_bytes -> &[u8] with Vec::leak(vec![0])
+src/util.rs:96:9: replace Oid::as_bytes -> &[u8] with Vec::leak(vec![1])
+src/util.rs:101:9: replace Oid::to_hex -> String with String::new()
+src/util.rs:101:9: replace Oid::to_hex -> String with "xyzzy".into()
+src/util.rs:107:9: replace <impl fmt::Display for Oid>::fmt -> fmt::Result with Ok(Default::default())
+src/util.rs:164:5: replace split_oids -> Option<Vec<Oid>> with None
+src/util.rs:164:5: replace split_oids -> Option<Vec<Oid>> with Some(vec![])
+src/util.rs:164:19: replace || with && in split_oids
+src/util.rs:164:14: replace == with != in split_oids
+src/util.rs:175:5: replace join_oids -> Vec<u8> with vec![]
+src/util.rs:164:22: delete ! in split_oids
+src/util.rs:175:5: replace join_oids -> Vec<u8> with vec![0]
+src/util.rs:175:5: replace join_oids -> Vec<u8> with vec![1]
+src/util.rs:188:5: replace now_unix -> i64 with 0
+src/util.rs:188:5: replace now_unix -> i64 with -1
+src/util.rs:196:5: replace days_from_civil -> i64 with 0
+src/util.rs:196:5: replace days_from_civil -> i64 with 1
+src/util.rs:196:5: replace days_from_civil -> i64 with -1
+src/util.rs:196:22: replace <= with > in days_from_civil
+src/util.rs:196:34: replace - with + in days_from_civil
+src/util.rs:196:34: replace - with / in days_from_civil
+src/util.rs:197:48: replace / with % in days_from_civil
+src/util.rs:197:48: replace / with * in days_from_civil
+src/util.rs:197:20: replace >= with < in days_from_civil
+src/util.rs:197:40: replace - with + in days_from_civil
+src/util.rs:197:40: replace - with / in days_from_civil
+src/util.rs:198:17: replace - with + in days_from_civil
+src/util.rs:198:23: replace * with + in days_from_civil
+src/util.rs:198:17: replace - with / in days_from_civil
+src/util.rs:198:23: replace * with / in days_from_civil
+src/util.rs:200:80: replace - with + in days_from_civil
+src/util.rs:200:80: replace - with / in days_from_civil
+src/util.rs:200:67: replace + with - in days_from_civil
+src/util.rs:200:63: replace / with % in days_from_civil
+src/util.rs:200:67: replace + with * in days_from_civil
+src/util.rs:200:63: replace / with * in days_from_civil
+src/util.rs:200:58: replace + with - in days_from_civil
+src/util.rs:200:20: replace * with + in days_from_civil
+src/util.rs:200:58: replace + with * in days_from_civil
+src/util.rs:200:20: replace * with / in days_from_civil
+src/util.rs:200:28: replace > with == in days_from_civil
+src/util.rs:200:28: replace > with < in days_from_civil
+src/util.rs:200:36: replace - with + in days_from_civil
+src/util.rs:200:28: replace > with >= in days_from_civil
+src/util.rs:200:36: replace - with / in days_from_civil
+src/util.rs:200:51: replace + with - in days_from_civil
+src/util.rs:200:51: replace + with * in days_from_civil
+src/util.rs:201:47: replace + with - in days_from_civil
+src/util.rs:201:47: replace + with * in days_from_civil
+src/util.rs:201:35: replace - with / in days_from_civil
+src/util.rs:201:35: replace - with + in days_from_civil
+src/util.rs:201:25: replace + with - in days_from_civil
+src/util.rs:201:25: replace + with * in days_from_civil
+src/util.rs:201:19: replace * with + in days_from_civil
+src/util.rs:201:19: replace * with / in days_from_civil
+src/util.rs:201:31: replace / with % in days_from_civil
+src/util.rs:201:31: replace / with * in days_from_civil
+src/util.rs:201:41: replace / with % in days_from_civil
+src/util.rs:201:41: replace / with * in days_from_civil
+src/util.rs:202:25: replace - with + in days_from_civil
+src/util.rs:202:25: replace - with / in days_from_civil
+src/util.rs:202:19: replace + with - in days_from_civil
+src/util.rs:202:19: replace + with * in days_from_civil
+src/util.rs:202:9: replace * with + in days_from_civil
+src/util.rs:202:9: replace * with / in days_from_civil
+src/util.rs:207:5: replace civil_from_days -> (i64, u32, u32) with (0, 0, 0)
+src/util.rs:207:5: replace civil_from_days -> (i64, u32, u32) with (0, 0, 1)
+src/util.rs:207:5: replace civil_from_days -> (i64, u32, u32) with (0, 1, 0)
+src/util.rs:207:5: replace civil_from_days -> (i64, u32, u32) with (0, 1, 1)
+src/util.rs:207:5: replace civil_from_days -> (i64, u32, u32) with (1, 0, 0)
+src/util.rs:207:5: replace civil_from_days -> (i64, u32, u32) with (1, 0, 1)
+src/util.rs:207:5: replace civil_from_days -> (i64, u32, u32) with (1, 1, 0)
+src/util.rs:207:5: replace civil_from_days -> (i64, u32, u32) with (1, 1, 1)
+src/util.rs:207:5: replace civil_from_days -> (i64, u32, u32) with (-1, 0, 0)
+src/util.rs:207:5: replace civil_from_days -> (i64, u32, u32) with (-1, 0, 1)
+src/util.rs:207:5: replace civil_from_days -> (i64, u32, u32) with (-1, 1, 0)
+src/util.rs:207:5: replace civil_from_days -> (i64, u32, u32) with (-1, 1, 1)
+src/util.rs:207:18: replace + with - in civil_from_days
+src/util.rs:207:18: replace + with * in civil_from_days
+src/util.rs:208:52: replace / with % in civil_from_days
+src/util.rs:208:52: replace / with * in civil_from_days
+src/util.rs:208:20: replace >= with < in civil_from_days
+src/util.rs:208:40: replace - with + in civil_from_days
+src/util.rs:208:40: replace - with / in civil_from_days
+src/util.rs:209:17: replace - with + in civil_from_days
+src/util.rs:209:17: replace - with / in civil_from_days
+src/util.rs:209:23: replace * with + in civil_from_days
+src/util.rs:209:23: replace * with / in civil_from_days
+src/util.rs:210:65: replace / with % in civil_from_days
+src/util.rs:210:65: replace / with * in civil_from_days
+src/util.rs:210:48: replace - with + in civil_from_days
+src/util.rs:210:20: replace - with / in civil_from_days
+src/util.rs:210:20: replace - with + in civil_from_days
+src/util.rs:210:26: replace / with % in civil_from_days
+src/util.rs:210:26: replace / with * in civil_from_days
+src/util.rs:210:39: replace / with % in civil_from_days
+src/util.rs:210:39: replace / with * in civil_from_days
+src/util.rs:210:54: replace / with % in civil_from_days
+src/util.rs:210:54: replace / with * in civil_from_days
+src/util.rs:211:17: replace + with - in civil_from_days
+src/util.rs:211:17: replace + with * in civil_from_days
+src/util.rs:211:23: replace * with + in civil_from_days
+src/util.rs:211:23: replace * with / in civil_from_days
+src/util.rs:212:19: replace - with + in civil_from_days
+src/util.rs:212:19: replace - with / in civil_from_days
+src/util.rs:212:42: replace - with / in civil_from_days
+src/util.rs:212:42: replace - with + in civil_from_days
+src/util.rs:212:32: replace + with - in civil_from_days
+src/util.rs:212:32: replace + with * in civil_from_days
+src/util.rs:212:26: replace * with + in civil_from_days
+src/util.rs:212:26: replace * with / in civil_from_days
+src/util.rs:212:38: replace / with % in civil_from_days
+src/util.rs:212:38: replace / with * in civil_from_days
+src/util.rs:212:48: replace / with % in civil_from_days
+src/util.rs:212:48: replace / with * in civil_from_days
+src/util.rs:213:28: replace / with % in civil_from_days
+src/util.rs:213:28: replace / with * in civil_from_days
+src/util.rs:213:23: replace + with - in civil_from_days
+src/util.rs:213:23: replace + with * in civil_from_days
+src/util.rs:213:17: replace * with + in civil_from_days
+src/util.rs:213:17: replace * with / in civil_from_days
+src/util.rs:214:39: replace + with - in civil_from_days
+src/util.rs:214:39: replace + with * in civil_from_days
+src/util.rs:214:18: replace - with + in civil_from_days
+src/util.rs:214:18: replace - with / in civil_from_days
+src/util.rs:214:35: replace / with % in civil_from_days
+src/util.rs:214:35: replace / with * in civil_from_days
+src/util.rs:214:30: replace + with - in civil_from_days
+src/util.rs:214:30: replace + with * in civil_from_days
+src/util.rs:214:25: replace * with + in civil_from_days
+src/util.rs:214:25: replace * with / in civil_from_days
+src/util.rs:215:19: replace < with == in civil_from_days
+src/util.rs:215:19: replace < with > in civil_from_days
+src/util.rs:215:29: replace + with - in civil_from_days
+src/util.rs:215:19: replace < with <= in civil_from_days
+src/util.rs:215:29: replace + with * in civil_from_days
+src/util.rs:215:45: replace - with + in civil_from_days
+src/util.rs:215:45: replace - with / in civil_from_days
+src/util.rs:216:11: replace <= with > in civil_from_days
+src/util.rs:216:20: replace + with - in civil_from_days
+src/util.rs:216:20: replace + with * in civil_from_days
+src/util.rs:220:5: replace is_leap -> bool with true
+src/util.rs:220:5: replace is_leap -> bool with false
+src/util.rs:220:40: replace || with && in is_leap
+src/util.rs:220:20: replace && with || in is_leap
+src/util.rs:220:15: replace == with != in is_leap
+src/util.rs:220:11: replace % with / in is_leap
+src/util.rs:220:11: replace % with + in is_leap
+src/util.rs:220:34: replace != with == in is_leap
+src/util.rs:220:54: replace == with != in is_leap
+src/util.rs:224:5: replace days_in_month -> u32 with 0
+src/util.rs:224:5: replace days_in_month -> u32 with 1
+src/util.rs:225:9: delete match arm 1 | 3 | 5 | 7 | 8 | 10 | 12 in days_in_month
+src/util.rs:226:9: delete match arm 4 | 6 | 9 | 11 in days_in_month
+src/util.rs:228:9: delete match arm 2 in days_in_month
+src/util.rs:227:14: replace match guard is_leap(year) with true in days_in_month
+src/util.rs:235:5: replace format_rfc3339 -> String with String::new()
+src/util.rs:227:14: replace match guard is_leap(year) with false in days_in_month
+src/util.rs:235:5: replace format_rfc3339 -> String with "xyzzy".into()
+src/util.rs:249:5: replace parse_rfc3339 -> Option<i64> with None
+src/util.rs:249:5: replace parse_rfc3339 -> Option<i64> with Some(0)
+src/util.rs:249:5: replace parse_rfc3339 -> Option<i64> with Some(1)
+src/util.rs:249:5: replace parse_rfc3339 -> Option<i64> with Some(-1)
+src/util.rs:250:21: replace || with && in parse_rfc3339
+src/util.rs:250:16: replace < with == in parse_rfc3339
+src/util.rs:250:16: replace < with <= in parse_rfc3339
+src/util.rs:250:16: replace < with > in parse_rfc3339
+src/util.rs:250:24: delete ! in parse_rfc3339
+src/util.rs:250:40: replace || with && in parse_rfc3339
+src/util.rs:250:32: replace == with != in parse_rfc3339
+src/util.rs:250:49: replace == with != in parse_rfc3339
+src/util.rs:255:14: replace != with == in parse_rfc3339
+src/util.rs:255:31: replace != with == in parse_rfc3339
+src/util.rs:261:18: replace || with && in parse_rfc3339
+src/util.rs:261:13: replace > with == in parse_rfc3339
+src/util.rs:261:13: replace > with < in parse_rfc3339
+src/util.rs:261:13: replace > with >= in parse_rfc3339
+src/util.rs:261:28: replace > with == in parse_rfc3339
+src/util.rs:261:28: replace > with < in parse_rfc3339
+src/util.rs:261:28: replace > with >= in parse_rfc3339
+src/util.rs:261:43: replace > with < in parse_rfc3339
+src/util.rs:265:21: replace == with != in parse_rfc3339
+src/util.rs:267:19: replace == with != in parse_rfc3339
+src/util.rs:270:24: replace + with - in parse_rfc3339
+src/util.rs:273:9: delete match arm [b'Z'] |[b'z'] in parse_rfc3339
+src/util.rs:270:24: replace + with * in parse_rfc3339
+src/util.rs:274:9: delete match arm [sign @(b'+' | b'-'), h1, h2, b':', m1, m2] in parse_rfc3339
+src/util.rs:277:19: replace > with < in parse_rfc3339
+src/util.rs:277:30: replace > with < in parse_rfc3339
+src/util.rs:280:35: replace + with * in parse_rfc3339
+src/util.rs:280:28: replace * with / in parse_rfc3339
+src/util.rs:280:28: replace * with + in parse_rfc3339
+src/util.rs:280:40: replace * with + in parse_rfc3339
+src/util.rs:281:22: replace == with != in parse_rfc3339
+src/util.rs:281:46: delete - in parse_rfc3339
+src/util.rs:286:70: replace - with + in parse_rfc3339
+src/util.rs:286:70: replace - with / in parse_rfc3339
+src/util.rs:286:24: replace + with - in parse_rfc3339
+src/util.rs:286:24: replace + with * in parse_rfc3339
+src/util.rs:286:15: replace * with + in parse_rfc3339
+src/util.rs:286:15: replace * with / in parse_rfc3339
+src/util.rs:286:53: replace + with - in parse_rfc3339
+src/util.rs:286:53: replace + with * in parse_rfc3339
+src/util.rs:286:39: replace + with - in parse_rfc3339
+src/util.rs:286:39: replace + with * in parse_rfc3339
+src/util.rs:286:32: replace * with + in parse_rfc3339
+src/util.rs:286:32: replace * with / in parse_rfc3339
+src/util.rs:286:48: replace * with + in parse_rfc3339
+src/util.rs:286:48: replace * with / in parse_rfc3339
+src/util.rs:290:5: replace two_digits -> Option<u32> with None
+src/util.rs:290:5: replace two_digits -> Option<u32> with Some(0)
+src/util.rs:290:5: replace two_digits -> Option<u32> with Some(1)
+src/util.rs:290:16: replace == with != in two_digits
+src/util.rs:291:34: replace + with - in two_digits
+src/util.rs:291:34: replace + with * in two_digits
+src/util.rs:291:29: replace * with + in two_digits
+src/util.rs:291:29: replace * with / in two_digits
+src/util.rs:291:21: replace - with + in two_digits
+src/util.rs:291:21: replace - with / in two_digits
+src/util.rs:291:42: replace - with + in two_digits
+src/util.rs:291:42: replace - with / in two_digits
+src/util.rs:315:9: replace NoteDate::parse -> Option<NoteDate> with None
+src/util.rs:316:43: replace || with && in NoteDate::parse
+src/util.rs:316:12: delete ! in NoteDate::parse
+src/util.rs:316:46: delete ! in NoteDate::parse
+src/util.rs:325:20: replace >= with < in NoteDate::parse
+src/util.rs:326:21: replace != with == in NoteDate::parse
+src/util.rs:330:16: delete ! in NoteDate::parse
+src/util.rs:334:24: replace == with != in NoteDate::parse
+src/util.rs:335:25: replace != with == in NoteDate::parse
+src/util.rs:339:28: replace || with && in NoteDate::parse
+src/util.rs:339:24: replace < with == in NoteDate::parse
+src/util.rs:339:24: replace < with > in NoteDate::parse
+src/util.rs:339:24: replace < with <= in NoteDate::parse
+src/util.rs:339:35: replace > with == in NoteDate::parse
+src/util.rs:339:35: replace > with < in NoteDate::parse
+src/util.rs:339:35: replace > with >= in NoteDate::parse
+src/util.rs:350:9: replace NoteDate::first -> (i64, u32, u32) with (0, 0, 0)
+src/util.rs:350:9: replace NoteDate::first -> (i64, u32, u32) with (0, 0, 1)
+src/util.rs:350:9: replace NoteDate::first -> (i64, u32, u32) with (0, 1, 0)
+src/util.rs:350:9: replace NoteDate::first -> (i64, u32, u32) with (0, 1, 1)
+src/util.rs:350:9: replace NoteDate::first -> (i64, u32, u32) with (1, 0, 0)
+src/util.rs:350:9: replace NoteDate::first -> (i64, u32, u32) with (1, 0, 1)
+src/util.rs:350:9: replace NoteDate::first -> (i64, u32, u32) with (1, 1, 0)
+src/util.rs:350:9: replace NoteDate::first -> (i64, u32, u32) with (1, 1, 1)
+src/util.rs:350:9: replace NoteDate::first -> (i64, u32, u32) with (-1, 0, 0)
+src/util.rs:350:9: replace NoteDate::first -> (i64, u32, u32) with (-1, 0, 1)
+src/util.rs:350:9: replace NoteDate::first -> (i64, u32, u32) with (-1, 1, 0)
+src/util.rs:350:9: replace NoteDate::first -> (i64, u32, u32) with (-1, 1, 1)
+src/util.rs:359:9: replace NoteDate::after -> (i64, u32, u32) with (0, 0, 0)
+src/util.rs:359:9: replace NoteDate::after -> (i64, u32, u32) with (0, 0, 1)
+src/util.rs:359:9: replace NoteDate::after -> (i64, u32, u32) with (0, 1, 0)
+src/util.rs:359:9: replace NoteDate::after -> (i64, u32, u32) with (0, 1, 1)
+src/util.rs:359:9: replace NoteDate::after -> (i64, u32, u32) with (1, 0, 0)
+src/util.rs:359:9: replace NoteDate::after -> (i64, u32, u32) with (1, 0, 1)
+src/util.rs:359:9: replace NoteDate::after -> (i64, u32, u32) with (1, 1, 0)
+src/util.rs:359:9: replace NoteDate::after -> (i64, u32, u32) with (1, 1, 1)
+src/util.rs:359:9: replace NoteDate::after -> (i64, u32, u32) with (-1, 0, 0)
+src/util.rs:359:9: replace NoteDate::after -> (i64, u32, u32) with (-1, 0, 1)
+src/util.rs:359:9: replace NoteDate::after -> (i64, u32, u32) with (-1, 1, 0)
+src/util.rs:359:9: replace NoteDate::after -> (i64, u32, u32) with (-1, 1, 1)
+src/util.rs:362:32: replace match guard m == 12 with true in NoteDate::after
+src/util.rs:362:32: replace match guard m == 12 with false in NoteDate::after
+src/util.rs:361:29: replace + with - in NoteDate::after
+src/util.rs:361:29: replace + with * in NoteDate::after
+src/util.rs:362:34: replace == with != in NoteDate::after
+src/util.rs:362:46: replace + with - in NoteDate::after
+src/util.rs:362:46: replace + with * in NoteDate::after
+src/util.rs:363:38: replace + with - in NoteDate::after
+src/util.rs:363:38: replace + with * in NoteDate::after
+src/util.rs:364:76: replace + with - in NoteDate::after
+src/util.rs:364:76: replace + with * in NoteDate::after
+src/util.rs:370:9: replace NoteDate::start_unix -> i64 with 0
+src/util.rs:370:9: replace NoteDate::start_unix -> i64 with 1
+src/util.rs:370:9: replace NoteDate::start_unix -> i64 with -1
+src/util.rs:371:34: replace * with + in NoteDate::start_unix
+src/util.rs:371:34: replace * with / in NoteDate::start_unix
+src/util.rs:376:9: replace NoteDate::end_unix -> i64 with 0
+src/util.rs:376:9: replace NoteDate::end_unix -> i64 with 1
+src/util.rs:376:9: replace NoteDate::end_unix -> i64 with -1
+src/util.rs:377:34: replace * with + in NoteDate::end_unix
+src/util.rs:377:34: replace * with / in NoteDate::end_unix
+src/util.rs:382:9: replace NoteDate::first_day -> String with String::new()
+src/util.rs:382:9: replace NoteDate::first_day -> String with "xyzzy".into()
+src/util.rs:388:9: replace NoteDate::day_after -> String with String::new()
+src/util.rs:388:9: replace NoteDate::day_after -> String with "xyzzy".into()
+src/util.rs:409:9: replace <impl fmt::Display for NoteDate>::fmt -> fmt::Result with Ok(Default::default())
+src/util.rs:426:38: replace + with * in today_local
+src/util.rs:444:9: replace WhenDate::parse -> Option<WhenDate> with None
+src/util.rs:445:24: replace match guard d.day.is_some() with true in WhenDate::parse
+src/util.rs:445:24: replace match guard d.day.is_some() with false in WhenDate::parse
+src/util.rs:454:9: replace WhenDate::upper_unix -> i64 with 0
+src/util.rs:454:9: replace WhenDate::upper_unix -> i64 with 1
+src/util.rs:455:47: replace - with + in WhenDate::upper_unix
+src/util.rs:455:47: replace - with / in WhenDate::upper_unix
+src/util.rs:463:9: replace WhenDate::lower_unix -> i64 with 0
+src/util.rs:463:9: replace WhenDate::lower_unix -> i64 with 1
+src/util.rs:476:5: replace sha256 -> [u8; 32] with [0; 32]
+src/util.rs:463:9: replace WhenDate::lower_unix -> i64 with -1
+src/util.rs:476:5: replace sha256 -> [u8; 32] with [1; 32]
+src/util.rs:483:5: replace sha256_hex -> String with String::new()
+src/util.rs:483:5: replace sha256_hex -> String with "xyzzy".into()
+src/util.rs:488:5: replace note_checksum -> String with String::new()
+src/util.rs:488:5: replace note_checksum -> String with "xyzzy".into()
+src/util.rs:493:5: replace checksum_to_string -> String with String::new()

@@ -1,0 +1,69 @@
+Excerpts of cargo-mutants logs (commit b0ae803) where the failing test is unrelated to the mutated code.
+Paths of the scratch build directories are shortened to <scratch>.
+
+1. Wall-clock budget assertions that fail on a loaded machine (unit tests, run with -C --lib).
+
+== phase1 log src__util.rs_line_463_col_9.log
+        FAIL [  21.057s] ( 65/633) exograph git::mirror::tests::blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place
+    thread 'git::mirror::tests::blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place' (74778687) panicked at src/git/mirror.rs:2601:9:
+    5.829420708s
+
+== phase1 log src__util.rs_line_493_col_5.log
+        FAIL [   6.816s] (271/633) exograph history::diff::tests::a_pathological_line_diff_is_one_replaced_stretch
+        FAIL [  17.227s] (279/633) exograph git::mirror::tests::blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place
+    thread 'history::diff::tests::a_pathological_line_diff_is_one_replaced_stretch' (74941022) panicked at src/history/diff.rs:729:9:
+    assertion failed: started.elapsed() < std::time::Duration::from_secs(5)
+--
+    thread 'git::mirror::tests::blame_stops_at_its_limit_on_work_and_marks_what_it_could_not_place' (74933309) panicked at src/git/mirror.rs:2601:9:
+    10.010199083s
+
+2. tests/audit_p0_06a.rs two_index_passes_of_the_lease_holder_at_once_leave_a_whole_catalog (whole suite).
+
+== phase2b log src__util.rs_line_220_col_28.log
+        FAIL [  29.273s] ( 803/1200) exograph::audit_p0_06a two_index_passes_of_the_lease_holder_at_once_leave_a_whole_catalog
+     Summary [  96.318s] 818/1200 tests run: 817 passed, 1 failed, 119 skipped
+    thread 'two_index_passes_of_the_lease_holder_at_once_leave_a_whole_catalog' (75997447) panicked at tests/audit_p0_06a.rs:1244:49:
+    called `Result::unwrap()` on an `Err` value: Sqlite(SqliteFailure(Error { code: Unknown, extended_code: 1 }, Some("no such table: meta")))
+
+== phase2b log src__util.rs_line_220_col_48.log
+     Summary [ 303.381s] 911/1200 tests run: 910 passed (3 slow), 1 failed, 119 skipped
+ABORT SIG 10 [  34.479s] ( 896/1200) exograph::audit_p0_06a two_index_passes_of_the_lease_holder_at_once_leave_a_whole_catalog
+
+== phase2b log src__util.rs_line_255_col_22.log
+        FAIL [  32.922s] ( 835/1200) exograph::audit_p0_06a two_index_passes_of_the_lease_holder_at_once_leave_a_whole_catalog
+     Summary [ 268.680s] 850/1200 tests run: 849 passed (3 slow), 1 failed, 119 skipped
+    thread 'two_index_passes_of_the_lease_holder_at_once_leave_a_whole_catalog' (76179895) panicked at tests/audit_p0_06a.rs:1244:49:
+    called `Result::unwrap()` on an `Err` value: Sqlite(SqliteFailure(Error { code: Unknown, extended_code: 1 }, Some("no such table: meta")))
+
+== phase2b log src__util.rs_line_277_col_24.log
+     Summary [  94.663s] 771/1200 tests run: 770 passed (1 slow), 1 failed, 119 skipped
+ABORT SIG 10 [   7.645s] ( 756/1200) exograph::audit_p0_06a two_index_passes_of_the_lease_holder_at_once_leave_a_whole_catalog
+
+== phase2b log src__util.rs_line_280_col_35.log
+        FAIL [  27.705s] ( 824/1200) exograph::audit_p0_06a two_index_passes_of_the_lease_holder_at_once_leave_a_whole_catalog
+     Summary [ 186.674s] 839/1200 tests run: 838 passed (3 slow), 1 failed, 119 skipped
+    thread 'two_index_passes_of_the_lease_holder_at_once_leave_a_whole_catalog' (76597549) panicked at tests/audit_p0_06a.rs:1244:49:
+    called `Result::unwrap()` on an `Err` value: Sqlite(SqliteFailure(Error { code: Unknown, extended_code: 1 }, Some("no such table: meta")))
+
+3. tests/audit_p0_04b.rs a_write_that_cites_an_unreachable_note_reveals_nothing_about_it, run across local midnight (whole suite).
+   The two write logs it compares differ only in the stamp date of one line: 2026-12-13 in one run, 2026-12-14 in the other.
+
+== phase2b log src__util.rs_line_290_col_21.log
+        FAIL [  19.047s] ( 694/1200) exograph::audit_p0_04b an_agent_with_a_ceiling_reads_only_the_kinds_it_names
+        FAIL [  23.055s] ( 691/1200) exograph::audit_p0_04b a_write_that_cites_an_unreachable_note_reveals_nothing_about_it
+     Summary [ 226.153s] 706/1200 tests run: 704 passed (5 slow), 2 failed, 119 skipped
+    thread 'a_write_that_cites_an_unreachable_note_reveals_nothing_about_it' (76895489) panicked at tests/audit_p0_04b.rs:1909:9:
+    assertion `left == right` failed: org
+--
+    thread 'an_agent_with_a_ceiling_reads_only_the_kinds_it_names' (76899980) panicked at tests/audit_p0_04b.rs:679:9:
+    in process, core battery, as narrow-bot for alex: 24 of 296 probes leaked or differed; the first:
+   "lines\":[\"- [fact] A cited line #stated (by:alex@21087dc5 2026-12-13) (unsourced - owner fiat, the audit) (2026-12-01)\"],\"note\":\"person/bea/audit-1.md
+   "lines\":[\"- [fact] A cited line #stated (by:alex@21087dc5 2026-12-14) (unsourced - owner fiat, the audit) (2026-12-01)\"],\"note\":\"person/bea/audit-1.md
+
+4. tests/audit_p0_03b.rs no_tool_but_a_vault_creating_write_starts_git (whole suite).
+
+== phase2c log src__util.rs_line_220_col_28.log
+        FAIL [ 112.775s] ( 702/1199) exograph::audit_p0_03b no_tool_but_a_vault_creating_write_starts_git
+     Summary [ 174.781s] 717/1199 tests run: 716 passed (8 slow), 1 failed, 120 skipped
+    thread 'no_tool_but_a_vault_creating_write_starts_git' (76790195) panicked at tests/audit_p0_03b.rs:863:53:
+    called `Result::unwrap()` on an `Err` value: Os { code: 2, kind: NotFound, message: "No such file or directory" }

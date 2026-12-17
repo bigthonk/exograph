@@ -1,0 +1,6 @@
+src/vault/append.rs:1081:5: replace target_vault -> Result<VaultId> with Ok(Default::default())
+src/vault/writelog.rs:65:9: replace LoggedReadSet<'a>::all -> LoggedReadSet<'a> with Default::default()
+src/vault/writelog.rs:77:9: replace LoggedReadSet<'a>::for_vault -> LoggedReadSet<'a> with Default::default()
+src/vault/writelog.rs:95:5: replace left_out -> std::collections::BTreeMap<VaultId, Vec<ReadNote<'a>>> with BTreeMap::new()
+src/vault/writelog.rs:95:5: replace left_out -> std::collections::BTreeMap<VaultId, Vec<ReadNote<'a>>> with BTreeMap::from_iter([(Default::default(), vec![])])
+src/vault/writelog.rs:95:5: replace left_out -> std::collections::BTreeMap<VaultId, Vec<ReadNote<'a>>> with BTreeMap::from_iter([(Default::default(), vec![Default::default()])])

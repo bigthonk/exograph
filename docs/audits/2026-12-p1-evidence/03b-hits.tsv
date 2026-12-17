@@ -1,0 +1,64 @@
+file:line	snippet	class	reason
+src/access/credential.rs:265	file.write_all(text.as_bytes())	not applicable	synchronous std call in a sync function: no .await, so no dropped future can stop it midway; only a signal can (tested: stdio and HTTP SIGTERM/SIGINT runs); on HTTP it runs after the exchange handler's last .await (src/mcp/http.rs:580)
+src/git/mirror.rs:189	file.take(256).read_to_end(&mut text)	not applicable	synchronous std call in a sync function: no .await, so no dropped future can stop it midway; only a signal can (tested: stdio and HTTP SIGTERM/SIGINT runs); a read of a mirror's gitdir file, no mutation
+src/git/mirror.rs:247	file.write_all(bytes)	not applicable	synchronous std call in a sync function: no .await, so no dropped future can stop it midway; only a signal can (tested: stdio and HTTP SIGTERM/SIGINT runs); mirror setup by the CLI, not a tool call
+src/git/mod.rs:519	let _ = pipe.read_to_end(&mut bytes);	not applicable	sync pipe drain on a thread of its own (drain, src/git/mod.rs:514); not a future
+src/git/mod.rs:521	let _ = tx.send(bytes);	not applicable	std mpsc send from the drain thread; result ignored because the receiver may have given up; no mutation
+src/git/mod.rs:615	let _ = pipe.write_all(&input);	not applicable	stdin of a git child written from a thread; git is killed on cancel or timeout (src/git/mod.rs:634-646), never a half-run future
+src/git/mod.rs:654	let out = stdout.recv_timeout(patience).unwrap_or_default();	not applicable	[also a spec-pattern hit] bounded wait for git's output after it exited; sync, not a cancel point
+src/git/mod.rs:655	let err = stderr.recv_timeout(patience).unwrap_or_default();	not applicable	[also a spec-pattern hit] bounded wait for git's stderr after it exited; sync, not a cancel point
+src/git/testkit.rs:323	.write_all(bytes)	not applicable	test code (#[cfg(test)] or a test helper), not a server path
+src/main.rs:391	out.write_all(text.as_bytes())	not applicable	printing the CLI result; no await, no vault mutation
+src/main.rs:402	let _ = std::io::stderr().lock().write_all(text.as_bytes());	not applicable	printing to stderr; no await, no vault mutation
+src/mcp/http.rs:413	.await;	not applicable	refusal path: the failure counter is updated before this await (src/mcp/http.rs:463-478); dropping it only skips the 401
+src/mcp/http.rs:430	.await;	not applicable	refusal path, as src/mcp/http.rs:413
+src/mcp/http.rs:442	self.mcp_request(request, &credential).await	internal invariant	the tool runs in spawn_blocking (src/mcp/server.rs:204) inside rmcp's session task, so dropping this future (client hang-up) does not stop the write: 300 HTTP hang-ups at 8 points, 0 disagreements
+src/mcp/http.rs:445	self.exchange(request, &credential, &config, now).await	internal invariant	exchange: its only await is the body read (src/mcp/http.rs:580), before anything is written; the credential file is written synchronously after it
+src/mcp/http.rs:481	tokio::time::sleep_until((started + REFUSAL_FLOOR).into()).await;	not applicable	the refusal floor sleep; nothing follows it but the answer
+src/mcp/http.rs:508	let response = self.mcp.handle(request).await;	internal invariant	the tool runs in spawn_blocking (src/mcp/server.rs:204) inside rmcp's session task, so dropping this future (client hang-up) does not stop the write: 300 HTTP hang-ups at 8 points, 0 disagreements
+src/mcp/http.rs:521	.await	not applicable	dropped only when the client hung up on initialize; the session it opened stays unbound and answers 404 to every credential (src/mcp/http.rs:496-500): fails closed, no vault mutation
+src/mcp/http.rs:580	.await	internal invariant	the body read is the exchange's last await and comes before any write; a hang-up mid-body writes nothing
+src/mcp/http.rs:733	let (stream, peer) = match listener.accept().await {	not applicable	accept loop; no mutation in flight
+src/mcp/http.rs:737	tokio::time::sleep(Duration::from_millis(100)).await;	not applicable	back-off sleep after a failed accept; no mutation in flight
+src/mcp/http.rs:758	async move { Ok::<_, Infallible>(answer.await) }	internal invariant	the connection's request future; dropping it is the hang-up case of src/mcp/http.rs:442, made safe by src/mcp/server.rs:204
+src/mcp/http.rs:762	.header_read_timeout(limits.header_read)	not applicable	[also a spec-pattern hit] header read timeout: ends a connection before a request reaches a handler; 'headers' and 'half-body' hang-ups wrote nothing (75 of 75)
+src/mcp/http.rs:764	.await;	internal invariant	serve_connection: dropping it drops the request future; made safe by src/mcp/server.rs:204
+src/mcp/http.rs:794	.await	not applicable	bind at start; no mutation in flight
+src/mcp/http.rs:837	Box::pin(async move { hosted.route(request, peer).await })	internal invariant	routing future per request; as src/mcp/http.rs:442
+src/mcp/http.rs:839	accept_loop(listener, ConnectionLimits::serving(allow_remote), handle).await;	not applicable	the accept loop runs until the process is stopped; nothing is cancelled here
+src/mcp/http.rs:844	runtime.shutdown_background();	not applicable	unreachable in practice: accept_loop never returns; the HTTP server ends only by a signal, which the http-signal and http-group runs tested
+src/mcp/http.rs:990	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();	not applicable	test code (#[cfg(test)] or a test helper), not a server path
+src/mcp/http.rs:991	tx.send(listener.local_addr().unwrap()).unwrap();	not applicable	test code (#[cfg(test)] or a test helper), not a server path
+src/mcp/http.rs:994	accept_loop(listener, limits, handle).await;	not applicable	test code (#[cfg(test)] or a test helper), not a server path
+src/mcp/http.rs:1003	stream.set_read_timeout(Some(within)).unwrap();	not applicable	[also a spec-pattern hit] test code (#[cfg(test)] or a test helper), not a server path
+src/mcp/http.rs:1018	.write_all(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")	not applicable	test code (#[cfg(test)] or a test helper), not a server path
+src/mcp/http.rs:1021	.set_read_timeout(Some(Duration::from_secs(10)))	not applicable	[also a spec-pattern hit] test code (#[cfg(test)] or a test helper), not a server path
+src/mcp/http.rs:1038	slow.write_all(b"POST /mcp HTTP/1.1\r\nHost: x\r\n")	not applicable	test code (#[cfg(test)] or a test helper), not a server path
+src/mcp/http.rs:1075	next.set_read_timeout(Some(Duration::from_secs(5))).unwrap();	not applicable	[also a spec-pattern hit] test code (#[cfg(test)] or a test helper), not a server path
+src/mcp/http.rs:1077	let _ = next.write_all(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n");	not applicable	test code (#[cfg(test)] or a test helper), not a server path
+src/mcp/http.rs:1131	let _ = tx.send(run_call(&base, &session, access, name, &args));	not applicable	test code (#[cfg(test)] or a test helper), not a server path
+src/mcp/http.rs:1142	.recv_timeout(Duration::from_secs(20))	not applicable	[also a spec-pattern hit] test code (#[cfg(test)] or a test helper), not a server path
+src/mcp/http.rs:1146	assert!(stuck.recv_timeout(Duration::from_secs(20)).unwrap().is_ok());	not applicable	[also a spec-pattern hit] test code (#[cfg(test)] or a test helper), not a server path
+src/mcp/http.rs:1169	write.recv_timeout(Duration::from_millis(300)).is_err(),	not applicable	[also a spec-pattern hit] test code (#[cfg(test)] or a test helper), not a server path
+src/mcp/http.rs:1174	read.recv_timeout(Duration::from_secs(20))	not applicable	[also a spec-pattern hit] test code (#[cfg(test)] or a test helper), not a server path
+src/mcp/http.rs:1179	let written = write.recv_timeout(Duration::from_secs(20)).unwrap();	not applicable	[also a spec-pattern hit] test code (#[cfg(test)] or a test helper), not a server path
+src/mcp/server.rs:208	.await;	internal invariant	spawn_blocking: the blocking task completes whether or not this await is dropped (notifications/cancelled and hang-ups tested, 0 torn writes); a process exit is the exception, see src/mcp/server.rs:864
+src/mcp/server.rs:335	pub(crate) fn wait(&self, timeout: Duration) -> bool {	not applicable	the indexer's sleep (Condvar); not async, no mutation
+src/mcp/server.rs:336	let deadline = Instant::now() + timeout;	not applicable	deadline arithmetic of the indexer's sleep
+src/mcp/server.rs:352	.wait_timeout(state, deadline - now)	not applicable	[also a spec-pattern hit] Condvar wait_timeout of the indexer's sleep; poison handled
+src/mcp/server.rs:585	let _ = done_tx.send(done);	not applicable	std mpsc send of a retry's result; the receiver may be gone; no vault mutation
+src/mcp/server.rs:635	let _ = done_tx.send(());	not applicable	std mpsc send from a scoped worker; no vault mutation
+src/mcp/server.rs:639	while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = done_rx.recv_timeout	not applicable	[also a spec-pattern hit] the indexer polling its worker; sync, no vault mutation
+src/mcp/server.rs:864	runtime.shutdown_background();	input-reachable defect	after stdin EOF serve() leaves the runtime without waiting for a tool call that is queued or running, and the process exits: the write is dropped. This is P1-03a-1 (run A); confirmed here with a second trigger (debug build, 8 MB note: 10 of 10 writes sent before EOF got no answer and were not written)
+src/mcp/server.rs:879	let _ = self.done.recv_timeout(SHUTDOWN_GRACE);	not applicable	[also a spec-pattern hit] bounded wait for the indexer at exit; the index is derived and rebuilt from files and log, the write path does not run on that thread
+src/mcp/server.rs:905	let _ = done_tx.send(());	not applicable	std mpsc send when the indexer thread ends; no vault mutation
+src/mcp/server.rs:916	let running = match handler.serve(rmcp::transport::stdio()).await {	not applicable	the MCP handshake; no tool call can be in flight yet ('midframe' and 'no-newline' wrote nothing, 85 of 85)
+src/mcp/server.rs:922	match running.waiting().await {	input-reachable defect	returns at stdin EOF; with a slow tool call in flight serve() then exits at src/mcp/server.rs:864 and drops it: P1-03a-1 (run A)
+src/store/db.rs:201	conn.busy_timeout(std::time::Duration::from_millis(BUSY_TIMEOUT_MS))?;	not applicable	[also a spec-pattern hit] SQLite busy timeout, a lock wait inside a sync call; not a cancel point
+src/store/db.rs:232	conn.busy_timeout(std::time::Duration::from_millis(BUSY_TIMEOUT_MS))?;	not applicable	[also a spec-pattern hit] SQLite busy timeout, as src/store/db.rs:201
+src/store/db.rs:266	conn.busy_timeout(std::time::Duration::from_millis(BUSY_TIMEOUT_MS))?;	not applicable	[also a spec-pattern hit] SQLite busy timeout, as src/store/db.rs:201
+src/store/db.rs:872	second.busy_timeout(std::time::Duration::ZERO).unwrap();	not applicable	[also a spec-pattern hit] test code (#[cfg(test)] or a test helper), not a server path
+src/vault/append.rs:171	file.write_all(bytes).map_err(|e| io("write", e))?;	internal invariant	the temporary file's bytes; on the note_append path, reached from MCP only inside the blocking task of src/mcp/server.rs:204, which runs to completion when its awaiting future is dropped; a signal kills it at any step and leaves the note old or whole (0 torn notes in 216 signalled writes of 03b-cancel.sh)
+src/vault/authors.rs:242	.read_to_end(&mut bytes)?;	not applicable	synchronous std call in a sync function: no .await, so no dropped future can stop it midway; only a signal can (tested: stdio and HTTP SIGTERM/SIGINT runs); a read of an author record
+src/vault/writelog.rs:491	file.write_all(text.as_bytes()).map_err(io)?;	internal invariant	the write log line; on the note_append path, reached from MCP only inside the blocking task of src/mcp/server.rs:204, which runs to completion when its awaiting future is dropped; a signal kills it at any step and leaves the note old or whole (0 torn notes in 216 signalled writes of 03b-cancel.sh); a log line without its note is an abandoned entry, which contract 5.2 allows (and which P1-03b-1 then mis-credits)
+src/vault/writelog.rs:504	file.read_exact(&mut last)?;	internal invariant	reads the log's last byte to repair a torn line; on the note_append path, reached from MCP only inside the blocking task of src/mcp/server.rs:204, which runs to completion when its awaiting future is dropped; a signal kills it at any step and leaves the note old or whole (0 torn notes in 216 signalled writes of 03b-cancel.sh); 0 torn log lines in all runs

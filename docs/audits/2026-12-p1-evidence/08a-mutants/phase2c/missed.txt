@@ -1,0 +1,2 @@
+src/util.rs:220:48: replace % with / in is_leap
+src/util.rs:255:22: replace || with && in parse_rfc3339

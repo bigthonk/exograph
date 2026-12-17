@@ -1,0 +1,34 @@
+Audit P1, check 1.10 run B (tag 10b), commit b0ae803. Fuzz targets tool_args and
+search_patterns of docs/audits/harness/2026-12-p1-fuzz. macOS arm64, cargo-fuzz 0.13.2,
+rustc 1.102.0-nightly (a27f10be2 2026-12-13). <target> is the build directory, <work> a
+scratch directory outside the repository holding the working corpora.
+
+Build (from the repository root):
+  cargo +nightly fuzz build --fuzz-dir docs/audits/harness/2026-12-p1-fuzz search_patterns
+  cargo +nightly fuzz build --fuzz-dir docs/audits/harness/2026-12-p1-fuzz tool_args
+
+Run, both at once, 10 minutes each, from <work> (seeded with hand-written seeds: 117
+tool_args inputs over all eight tools and three sessions, 9 search_patterns inputs):
+  <target>/aarch64-apple-darwin/release/<t> corpus/<t> -dict=<repo>/docs/audits/harness/2026-12-p1-fuzz/dict/<t>.dict \
+    -fork=2 -max_total_time=600 -timeout=10 -rss_limit_mb=4096 -report_slow_units=2 \
+    -print_final_stats=1 -artifact_prefix=art/<t>/
+
+Last status line and exit of each run:
+  search_patterns  #256101: cov: 13540 ft: 57247 corp: 4546 exec/s: 259 oom/timeout/crash: 0/0/0 time: 613s job: 45
+                   INFO: exiting: 0 time: 623s
+  tool_args        #165026: cov: 41196 ft: 99417 corp: 1555 exec/s: 112 oom/timeout/crash: 0/0/0 time: 612s job: 42
+                   INFO: exiting: 0 time: 619s
+Artifacts: none for search_patterns; 11 slow-unit-* files for tool_args, each the first
+input of a forked job (the world is built lazily on the first input); replayed after
+another input in one process each ran in 0 to 14 ms (10b-hits.tsv).
+
+Minimise into the committed corpus:
+  <target>/.../<t> -merge=1 <repo>/docs/audits/harness/2026-12-p1-fuzz/corpus/<t> corpus/<t>
+  search_patterns  4762 -> 3253 files (179560 bytes)
+  tool_args        1647 -> 1269 files (164934 bytes)
+
+Replay of the committed corpora, once each (-runs=0), after the targets were formatted:
+  search_patterns  Done 3254 runs in 11 second(s)      no assertion failed
+  tool_args        Done 1330 runs in 23 second(s)      no assertion failed; one NON-CONTRACT ANSWER kind:
+    NON-CONTRACT ANSWER search {"query":"X\u0000XX&&n&&&&&ice&&&&ice"}: Sqlite(SqliteFailure(Error { code: Unknown, extended_code: 1 }, Some("unterminated string")))
+  -> finding P1-10b-1.

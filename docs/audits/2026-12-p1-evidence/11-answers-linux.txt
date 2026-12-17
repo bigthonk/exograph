@@ -1,0 +1,70 @@
+# Linux (ubuntu:24.04 container, aarch64, non-root user, rustc 1.100.1), commit b0ae803 plus the audit files, debug build
+# bash docs/audits/2026-12-p1-evidence/11-answers.sh <target>/debug/exograph 20 <keep-dir>
+root built; 51 calls; phase A: 20 runs on one index; phase B: 20 fresh indexes
+ 1  search   exit 0    6938 bytes  identical 39 of 39  {"query":"retry"}
+ 2  search   exit 0     964 bytes  identical 39 of 39  {"query":"retry","limit":3}
+ 3  search   exit 0    7685 bytes  identical 39 of 39  {"query":"retries capped","scope":["notes"],"verbosity":"detailed"}
+ 4  search   exit 0    5800 bytes  identical 39 of 39  {"query":"fn","scope":["code"],"lang":["rust","python","go"],"limit":200}
+ 5  search   exit 0    3866 bytes  identical 39 of 39  {"query":"retry","scope":["notes"],"kind":["fact","decision"]}
+ 6  search   exit 0   18312 bytes  identical 39 of 39  {"query":"retry","verbosity":"detailed"}
+ 7  search   exit 0    4605 bytes  identical 39 of 39  {"query":"retries","scope":["notes"]}
+ 8  search   exit 0    1065 bytes  identical 39 of 39  {"query":"retries","scope":["notes"],"limit":2}
+ 9  search   exit 0    1304 bytes  identical 39 of 39  {"query":"retry","scope":["code"],"mode":"literal","limit":200}
+10  search   exit 0    5800 bytes  identical 39 of 39  {"query":"fn [a-z]+","scope":["code"],"mode":"regex","limit":200}
+11  search   exit 0     225 bytes  identical 39 of 39  {"query":"retry","scope":["commits"]}
+12  search   exit 0     223 bytes  identical 39 of 39  {"query":"retry","scope":["diffs"]}
+13  search   exit 0     999 bytes  identical 39 of 39  {"query":"retry","group_by":"path"}
+14  search   exit 0     172 bytes  identical 39 of 39  {"query":"retry","group_by":"lang"}
+15  search   exit 0     194 bytes  identical 39 of 39  {"query":"retry","group_by":"repo"}
+16  search   exit 0     301 bytes  identical 39 of 39  {"query":"retry","group_by":"author","scope":["notes"]}
+17  search   exit 0   15716 bytes  identical 39 of 39  {"query":"the","scope":["code","notes","commits"],"limit":200}
+18  read     exit 0     353 bytes  identical 39 of 39  {"repo":"example.test/acme/payments","path":"src/retry.rs"}
+19  read     exit 0     280 bytes  identical 39 of 39  {"repo":"example.test/acme/payments","path":"src/refund.rs","symbol":"RefundService"}
+20  read     exit 0    1113 bytes  identical 39 of 39  {"repo":"example.test/acme/payments","commit":"HEAD"}
+21  read     exit 0    1107 bytes  identical 39 of 39  {"note":"Retry caps","vault":"team/payments"}
+22  read     exit 0   14132 bytes  identical 39 of 39  {"note":"projects/payments-platform.md","vault":"org","verbosity":"detailed"}
+23  symbol   exit 0    4163 bytes  identical 39 of 39  {"op":"outline","repo":["example.test/acme/payments"],"path":"lib/sample.py"}
+24  symbol   exit 0    6733 bytes  identical 39 of 39  {"op":"outline","repo":["example.test/acme/payments"],"path":"lib/Sample.java"}
+25  symbol   exit 0    1305 bytes  identical 39 of 39  {"op":"outline","repo":["example.test/acme/payments"],"path":"lib/sample.tsx"}
+26  symbol   exit 0    1330 bytes  identical 39 of 39  {"op":"outline","repo":["example.test/acme/payments"],"path":"src/refund.rs"}
+27  symbol   exit 0     687 bytes  identical 39 of 39  {"op":"definitions","name":"issue"}
+28  symbol   exit 0    1920 bytes  identical 39 of 39  {"op":"references","name":"retry"}
+29  symbol   exit 0    2582 bytes  identical 39 of 39  {"op":"callers","name":"retry","depth":3}
+30  symbol   exit 0    1941 bytes  identical 39 of 39  {"op":"callees","name":"issue_twice","depth":3}
+31  map      exit 0    2079 bytes  identical 39 of 39  {}
+32  map      exit 0    2621 bytes  identical 39 of 39  {"node":"example.test/acme/payments"}
+33  map      exit 0    9747 bytes  identical 39 of 39  {"node":"example.test/acme/payments","verbosity":"detailed","budget_tokens":20000}
+34  history  exit 0    1170 bytes  identical 39 of 39  {"op":"log","repo":["example.test/acme/payments"]}
+35  history  exit 0     502 bytes  identical 39 of 39  {"op":"log","repo":["example.test/acme/payments"],"path":"src/retry.rs"}
+36  history  exit 0     670 bytes  identical 39 of 39  {"op":"blame","repo":["example.test/acme/payments"],"path":"src/retry.rs"}
+37  history  exit 0     270 bytes  identical 39 of 39  {"op":"pickaxe","repo":["example.test/acme/payments"],"query":"retry"}
+38  history  exit 0    3099 bytes  identical 39 of 39  {"op":"activity","group_by":"path"}
+39  history  exit 0     177 bytes  identical 39 of 39  {"op":"activity","group_by":"author"}
+40  history  exit 0     612 bytes  identical 39 of 39  {"op":"activity","group_by":"month"}
+41  history  exit 0     213 bytes  identical 39 of 39  {"op":"activity","group_by":"kind"}
+42  history  exit 0    1170 bytes  identical 39 of 39  {"op":"log","repo":["example.test/acme/payments"],"first_parent":true}
+43  history  exit 0     271 bytes  identical 39 of 39  {"op":"log","repo":["example.test/acme/payments"],"path":"src/limits.rs"}
+44  links    exit 0     755 bytes  identical 39 of 39  {"repo":"example.test/acme/web"}
+45  links    exit 0   14202 bytes  identical 39 of 39  {"repo":"example.test/acme/payments","depth":3}
+46  links    exit 0     294 bytes  identical 39 of 39  {"repo":"example.test/acme/payments","group_by":"kind"}
+47  links    exit 0    1016 bytes  identical 39 of 39  {"note":"Retry caps","vault":"team/payments"}
+48  links    exit 0   13171 bytes  identical 39 of 39  {"note":"Payments Platform","vault":"org","depth":2}
+49  links    exit 0     237 bytes  identical 39 of 39  {"note":"Payments Platform","vault":"org","group_by":"drift"}
+50  status   exit 0     637 bytes  identical 39 of 39  {}
+51  status   exit 0    1713 bytes  identical 39 of 39  {"verbosity":"detailed"}
+PASS: every answer identical in all 40 runs (status in phase B without its two clock fields)
+exit 0
+
+# diff -rq <macOS keep-dir> <Linux keep-dir>  (answers of run 1, root path replaced by <ROOT>)
+Files keep-mac/51.out and keep-linux/51.out differ
+# diff of 51.out: only the clock field indexed_at
+21c21
+<       "indexed_at": "2026-12-14T06:46:19Z",
+---
+>       "indexed_at": "2026-12-14T09:10:12Z",
+37c37
+<       "indexed_at": "2026-12-14T06:46:19Z",
+---
+>       "indexed_at": "2026-12-14T09:10:12Z",
+# diff of 51.cmp (status without its clock fields): empty
+exit 0

@@ -1,0 +1,486 @@
+file:line	snippet	class	reason
+src/access/credential.rs:239	fs::metadata(&dir).map_err(|e| Error::io(format!("read {}", dir.display()), e))?	input-reachable defect	P1-01a-3: metadata/set_permissions of credentials/ before each exchanged credential is written, on the runtime thread (http.rs:604)
+src/access/credential.rs:241	fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))	input-reachable defect	P1-01a-3: metadata/set_permissions of credentials/ before each exchanged credential is written, on the runtime thread (http.rs:604)
+src/access/credential.rs:258	let _ = fs::remove_file(&tmp);	input-reachable defect	P1-01a-3: exchange -> credential::exchange -> new_credential -> write, with sync_all (credential.rs:266), on the runtime thread (http.rs:604); about 25 ms per exchange measured with 12 files
+src/access/credential.rs:259	let mut options = fs::OpenOptions::new();	input-reachable defect	P1-01a-3: exchange -> credential::exchange -> new_credential -> write, with sync_all (credential.rs:266), on the runtime thread (http.rs:604); about 25 ms per exchange measured with 12 files
+src/access/credential.rs:262	std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);	input-reachable defect	P1-01a-3: exchange -> credential::exchange -> new_credential -> write, with sync_all (credential.rs:266), on the runtime thread (http.rs:604); about 25 ms per exchange measured with 12 files
+src/access/credential.rs:269	fs::rename(&tmp, &path).map_err(|e| Error::io(format!("write {}", path.display()	input-reachable defect	P1-01a-3: exchange -> credential::exchange -> new_credential -> write, with sync_all (credential.rs:266), on the runtime thread (http.rs:604); about 25 ms per exchange measured with 12 files
+src/access/credential.rs:278	let text = match fs::read_to_string(&path) {	input-reachable defect	P1-01a-3: called once per file by list_all inside prune on the runtime thread (http.rs:573). Also per request from authenticate (http.rs:408), where it is bounded: at most 1 + Chain::MAX_LEN small files (credential.rs:425)
+src/access/credential.rs:318	let entries = match fs::read_dir(&dir) {	input-reachable defect	P1-01a-3: on the HTTP runtime thread, POST /credential/exchange calls credential::prune (http.rs:573), which lists every file in credentials/ before the body is read; the count grows with exchanges
+src/access/credential.rs:508	match fs::remove_file(&path) {	input-reachable defect	P1-01a-3: remove_file of expired exchanged credentials, on the runtime thread at every exchange (http.rs:573)
+src/access/credential.rs:618	let text = fs::read_to_string(&path).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/access/credential.rs:628	let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/access/credential.rs:889	let text = fs::read_to_string(	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/access/credential.rs:898	fs::write(&bad, text).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:73	match std::fs::symlink_metadata(path) {	not applicable	off the runtime: git subprocesses are started from tool calls in spawn_blocking (src/mcp/server.rs:204), the indexer and retry threads, the commit thread (commits.rs:205) or the CLI; no async fn reaches them
+src/git/mirror.rs:86	match std::fs::symlink_metadata(&entry) {	not applicable	off the runtime: git subprocesses are started from tool calls in spawn_blocking (src/mcp/server.rs:204), the indexer and retry threads, the commit thread (commits.rs:205) or the CLI; no async fn reaches them
+src/git/mirror.rs:137	match std::fs::symlink_metadata(path.join(name)) {	not applicable	off the runtime: git subprocesses are started from tool calls in spawn_blocking (src/mcp/server.rs:204), the indexer and retry threads, the commit thread (commits.rs:205) or the CLI; no async fn reaches them
+src/git/mirror.rs:144	for entry in std::fs::read_dir(path.join("objects"))? {	not applicable	off the runtime: git subprocesses are started from tool calls in spawn_blocking (src/mcp/server.rs:204), the indexer and retry threads, the commit thread (commits.rs:205) or the CLI; no async fn reaches them
+src/git/mirror.rs:152	for entry in std::fs::read_dir(path.join(&dir))? {	not applicable	off the runtime: git subprocesses are started from tool calls in spawn_blocking (src/mcp/server.rs:204), the indexer and retry threads, the commit thread (commits.rs:205) or the CLI; no async fn reaches them
+src/git/mirror.rs:174	let is_dir = |name: &str| std::fs::symlink_metadata(path.join(name)).is_ok_and(|	not applicable	off the runtime: git subprocesses are started from tool calls in spawn_blocking (src/mcp/server.rs:204), the indexer and retry threads, the commit thread (commits.rs:205) or the CLI; no async fn reaches them
+src/git/mirror.rs:182	if !std::fs::symlink_metadata(&head).is_ok_and(|m| m.is_file()) {	not applicable	off the runtime: git subprocesses are started from tool calls in spawn_blocking (src/mcp/server.rs:204), the indexer and retry threads, the commit thread (commits.rs:205) or the CLI; no async fn reaches them
+src/git/mirror.rs:187	let read = std::fs::File::open(&head).and_then(|file| {	not applicable	off the runtime: git subprocesses are started from tool calls in spawn_blocking (src/mcp/server.rs:204), the indexer and retry threads, the commit thread (commits.rs:205) or the CLI; no async fn reaches them
+src/git/mirror.rs:189	file.take(256).read_to_end(&mut text)	not applicable	off the runtime: git subprocesses are started from tool calls in spawn_blocking (src/mcp/server.rs:204), the indexer and retry threads, the commit thread (commits.rs:205) or the CLI; no async fn reaches them
+src/git/mirror.rs:220	let mut options = std::fs::OpenOptions::new();	not applicable	off the runtime: git subprocesses are started from tool calls in spawn_blocking (src/mcp/server.rs:204), the indexer and retry threads, the commit thread (commits.rs:205) or the CLI; no async fn reaches them
+src/git/mirror.rs:224	use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};	not applicable	off the runtime: git subprocesses are started from tool calls in spawn_blocking (src/mcp/server.rs:204), the indexer and retry threads, the commit thread (commits.rs:205) or the CLI; no async fn reaches them
+src/git/mirror.rs:225	let mode = std::fs::symlink_metadata(like)	not applicable	off the runtime: git subprocesses are started from tool calls in spawn_blocking (src/mcp/server.rs:204), the indexer and retry threads, the commit thread (commits.rs:205) or the CLI; no async fn reaches them
+src/git/mirror.rs:236	std::fs::remove_file(path)?;	not applicable	off the runtime: git subprocesses are started from tool calls in spawn_blocking (src/mcp/server.rs:204), the indexer and retry threads, the commit thread (commits.rs:205) or the CLI; no async fn reaches them
+src/git/mirror.rs:245	file.set_permissions(std::fs::Permissions::from_mode(mode))?;	not applicable	off the runtime: git subprocesses are started from tool calls in spawn_blocking (src/mcp/server.rs:204), the indexer and retry threads, the commit thread (commits.rs:205) or the CLI; no async fn reaches them
+src/git/mirror.rs:427	std::fs::create_dir_all(parent)	not applicable	off the runtime: git subprocesses are started from tool calls in spawn_blocking (src/mcp/server.rs:204), the indexer and retry threads, the commit thread (commits.rs:205) or the CLI; no async fn reaches them
+src/git/mirror.rs:439	std::fs::remove_dir_all(&tmp)	not applicable	off the runtime: git subprocesses are started from tool calls in spawn_blocking (src/mcp/server.rs:204), the indexer and retry threads, the commit thread (commits.rs:205) or the CLI; no async fn reaches them
+src/git/mirror.rs:461	let _ = std::fs::remove_dir_all(&tmp);	not applicable	off the runtime: git subprocesses are started from tool calls in spawn_blocking (src/mcp/server.rs:204), the indexer and retry threads, the commit thread (commits.rs:205) or the CLI; no async fn reaches them
+src/git/mirror.rs:464	std::fs::rename(&tmp, path)	not applicable	off the runtime: git subprocesses are started from tool calls in spawn_blocking (src/mcp/server.rs:204), the indexer and retry threads, the commit thread (commits.rs:205) or the CLI; no async fn reaches them
+src/git/mirror.rs:475	let mut repo = gix::open_opts(path, gix::open::Options::isolated()).map_err(|e| 	not applicable	off the runtime: git subprocesses are started from tool calls in spawn_blocking (src/mcp/server.rs:204), the indexer and retry threads, the commit thread (commits.rs:205) or the CLI; no async fn reaches them
+src/git/mirror.rs:478	let sha256 = std::fs::read_to_string(path.join("config")).is_ok_and(|config| {	not applicable	off the runtime: git subprocesses are started from tool calls in spawn_blocking (src/mcp/server.rs:204), the indexer and retry threads, the commit thread (commits.rs:205) or the CLI; no async fn reaches them
+src/git/mirror.rs:617	if std::fs::symlink_metadata(&config).is_ok_and(|m| m.is_file())	not applicable	off the runtime: git subprocesses are started from tool calls in spawn_blocking (src/mcp/server.rs:204), the indexer and retry threads, the commit thread (commits.rs:205) or the CLI; no async fn reaches them
+src/git/mirror.rs:618	&& std::fs::read(&config).is_ok_and(|now| now == text.as_bytes())	not applicable	off the runtime: git subprocesses are started from tool calls in spawn_blocking (src/mcp/server.rs:204), the indexer and retry threads, the commit thread (commits.rs:205) or the CLI; no async fn reaches them
+src/git/mirror.rs:628	let _ = std::fs::remove_file(&tmp);	not applicable	off the runtime: git subprocesses are started from tool calls in spawn_blocking (src/mcp/server.rs:204), the indexer and retry threads, the commit thread (commits.rs:205) or the CLI; no async fn reaches them
+src/git/mirror.rs:631	std::fs::rename(&tmp, &config).map_err(|e| {	not applicable	off the runtime: git subprocesses are started from tool calls in spawn_blocking (src/mcp/server.rs:204), the indexer and retry threads, the commit thread (commits.rs:205) or the CLI; no async fn reaches them
+src/git/mirror.rs:632	let _ = std::fs::remove_file(&tmp);	not applicable	off the runtime: git subprocesses are started from tool calls in spawn_blocking (src/mcp/server.rs:204), the indexer and retry threads, the commit thread (commits.rs:205) or the CLI; no async fn reaches them
+src/git/mirror.rs:674	let head = std::fs::read_to_string(self.path.join("HEAD")).ok()?;	not applicable	off the runtime: git subprocesses are started from tool calls in spawn_blocking (src/mcp/server.rs:204), the indexer and retry threads, the commit thread (commits.rs:205) or the CLI; no async fn reaches them
+src/git/mirror.rs:810	.lock()	not applicable	off the runtime: git subprocesses are started from tool calls in spawn_blocking (src/mcp/server.rs:204), the indexer and retry threads, the commit thread (commits.rs:205) or the CLI; no async fn reaches them
+src/git/mirror.rs:821	if let Ok(mut k) = known.lock() {	not applicable	off the runtime: git subprocesses are started from tool calls in spawn_blocking (src/mcp/server.rs:204), the indexer and retry threads, the commit thread (commits.rs:205) or the CLI; no async fn reaches them
+src/git/mirror.rs:1501	let made = std::process::Command::new("git")	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1506	.output()	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1555	let mut text = std::fs::read_to_string(&config).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1562	std::fs::write(&config, text).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1568	std::fs::read_to_string(&config).unwrap(),	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1571	let names: Vec<String> = std::fs::read_dir(&path)	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1596	std::fs::write(	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1608	std::fs::write(path.join(name), format!("{}\n", evil.display())).unwrap()	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1611	std::fs::create_dir(path.join(name)).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1612	std::fs::write(path.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1614	_ => std::fs::write(path.join(name), format!("gitdir: {}\n", evil.display()))	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1627	let main = std::fs::read_to_string(path.join("refs/heads/main"))	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1628	.or_else(|_| std::fs::read_to_string(path.join("packed-refs")))	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1651	"HEAD without refs/" => std::fs::write(m.join("HEAD"), "ref: main\n").unwrap(),	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1652	"HEAD of no sense" => std::fs::write(m.join("HEAD"), "nothing\n").unwrap(),	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1653	"short object id" => std::fs::write(m.join("HEAD"), "0123abcd\n").unwrap(),	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1655	std::fs::rename(m.join("refs"), m.join("refs.x")).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1656	std::fs::write(m.join("refs"), "").unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1658	_ => std::fs::rename(m.join("objects"), m.join("objects.x")).unwrap(),	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1681	let outer_config = std::fs::read(outer.path().join(".git/config")).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1704	std::fs::read(outer.path().join(".git/config")).unwrap(),	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1720	for entry in std::fs::read_dir(&at).unwrap() {	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1733	let target = std::fs::read_link(entry.path()).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1739	seen.insert(name, std::fs::read(entry.path()).unwrap());	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1787	std::fs::create_dir_all(victim.join(dir)).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1789	std::fs::write(	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1794	std::fs::write(victim.join("objects/info/alternates"), "/nowhere/objects\n").unw	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1795	std::fs::write(victim.join("FETCH_HEAD"), "precious\n").unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1799	std::fs::rename(&path, tmp.path().join("aside.git")).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1800	std::os::unix::fs::symlink(&victim, &path).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1804	let _ = std::fs::remove_dir_all(&at);	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1806	let _ = std::fs::remove_file(&at);	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1808	std::os::unix::fs::symlink(victim.join(inside), &at).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1860	std::fs::create_dir(&real).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1861	std::os::unix::fs::symlink(&real, &mirrors).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1875	std::fs::create_dir_all(&loose).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1877	std::fs::write(loose.join(format!("l{n}")), format!("{}\n", first.to_hex())).unw	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1909	std::fs::write(&victim, "precious\n").unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1911	let mut text = std::fs::read_to_string(&config).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1913	std::fs::write(&config, text).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1917	std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o640)).unwrap	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1922	let _ = std::os::unix::fs::symlink(&victim, name);	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1926	assert_eq!(std::fs::read_to_string(&victim).unwrap(), "precious\n");	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1927	let meta = std::fs::symlink_metadata(&config).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1935	std::fs::read_to_string(&config).unwrap(),	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1952	std::fs::write(	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1958	assert_eq!(std::fs::read_to_string(&config).unwrap(), kept);	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1959	std::fs::write(	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:1979	std::fs::write(path.join("refs/heads/-q"), format!("{}\n", first.to_hex())).unwr	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:2011	let siblings: Vec<_> = std::fs::read_dir(f.mirror.path().parent().unwrap())	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:2027	std::fs::read_dir(tmp.path().join("mirrors"))	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mirror.rs:2512	std::fs::remove_file(	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mod.rs:358	std::fs::canonicalize(dir)	not applicable	off the runtime: git subprocesses are started from tool calls in spawn_blocking (src/mcp/server.rs:204), the indexer and retry threads, the commit thread (commits.rs:205) or the CLI; no async fn reaches them
+src/git/mod.rs:386	let mut cmd = Command::new("git");	not applicable	off the runtime: git subprocesses are started from tool calls in spawn_blocking (src/mcp/server.rs:204), the indexer and retry threads, the commit thread (commits.rs:205) or the CLI; no async fn reaches them
+src/git/mod.rs:505	.output()	not applicable	off the runtime: git subprocesses are started from tool calls in spawn_blocking (src/mcp/server.rs:204), the indexer and retry threads, the commit thread (commits.rs:205) or the CLI; no async fn reaches them
+src/git/mod.rs:519	let _ = pipe.read_to_end(&mut bytes);	not applicable	off the runtime: git subprocesses are started from tool calls in spawn_blocking (src/mcp/server.rs:204), the indexer and retry threads, the commit thread (commits.rs:205) or the CLI; no async fn reaches them
+src/git/mod.rs:629	let _ = child.wait();	not applicable	off the runtime: git subprocesses are started from tool calls in spawn_blocking (src/mcp/server.rs:204), the indexer and retry threads, the commit thread (commits.rs:205) or the CLI; no async fn reaches them
+src/git/mod.rs:638	let _ = child.wait();	not applicable	off the runtime: git subprocesses are started from tool calls in spawn_blocking (src/mcp/server.rs:204), the indexer and retry threads, the commit thread (commits.rs:205) or the CLI; no async fn reaches them
+src/git/mod.rs:648	std::thread::sleep(pause);	not applicable	off the runtime: git subprocesses are started from tool calls in spawn_blocking (src/mcp/server.rs:204), the indexer and retry threads, the commit thread (commits.rs:205) or the CLI; no async fn reaches them
+src/git/mod.rs:654	let out = stdout.recv_timeout(patience).unwrap_or_default();	not applicable	off the runtime: git subprocesses are started from tool calls in spawn_blocking (src/mcp/server.rs:204), the indexer and retry threads, the commit thread (commits.rs:205) or the CLI; no async fn reaches them
+src/git/mod.rs:655	let err = stderr.recv_timeout(patience).unwrap_or_default();	not applicable	off the runtime: git subprocesses are started from tool calls in spawn_blocking (src/mcp/server.rs:204), the indexer and retry threads, the commit thread (commits.rs:205) or the CLI; no async fn reaches them
+src/git/mod.rs:805	let mut text = std::fs::read_to_string(&config).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mod.rs:807	std::fs::write(&config, text).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mod.rs:850	std::fs::write(bare.join("HEAD"), "ref: main\n").unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mod.rs:853	std::fs::write(bare.join("HEAD"), "ref: refs/heads/main\n").unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mod.rs:855	assert_eq!(found, std::fs::canonicalize(&bare).unwrap());	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mod.rs:857	std::fs::create_dir_all(&vault).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mod.rs:860	assert_eq!(found, std::fs::canonicalize(vault.join(".git")).unwrap());	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mod.rs:994	std::thread::sleep(Duration::from_millis(300));	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mod.rs:1008	stopper.join().unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mod.rs:1009	let (outcome, took) = worker.join().unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mod.rs:1081	let mut cmd = Command::new("git");	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/testkit.rs:53	std::fs::create_dir_all(&dir).expect("create the fixture directory");	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/testkit.rs:96	std::fs::remove_dir_all(&path).expect("replace a directory with a file");	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/testkit.rs:99	std::fs::create_dir_all(parent).expect("create the file's directories");	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/testkit.rs:101	std::fs::write(&path, content).expect("write a fixture file");	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/testkit.rs:109	std::fs::remove_dir_all(&path).expect("remove a fixture directory");	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/testkit.rs:111	std::fs::remove_file(&path).expect("remove a fixture file");	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/testkit.rs:120	std::fs::create_dir_all(parent).expect("create the link's directories");	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/testkit.rs:123	std::os::unix::fs::symlink(target, &path).expect("create a symbolic link");	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/testkit.rs:146	let mut perms = std::fs::metadata(&path)	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/testkit.rs:150	std::fs::set_permissions(&path, perms).expect("chmod a fixture file");	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/testkit.rs:266	let mut cmd = Command::new("git");	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/testkit.rs:311	.output()	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/history/diff.rs:525	if let Ok(cache) = BLAME_CACHE.lock()	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/history/diff.rs:531	if let Ok(mut cache) = BLAME_CACHE.lock() {	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/main.rs:390	let mut out = std::io::stdout().lock();	not applicable	off the runtime: CLI output on the main thread; no runtime runs in `exograph call` or the other subcommands
+src/main.rs:402	let _ = std::io::stderr().lock().write_all(text.as_bytes());	not applicable	off the runtime: CLI output on the main thread; no runtime runs in `exograph call` or the other subcommands
+src/main.rs:640	std::fs::create_dir_all(&v2).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/main.rs:641	std::fs::write(	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/commits.rs:65	.lock()	not applicable	Pending::writing is taken in run_call (http.rs:152), inside spawn_blocking (server.rs:204), and by the commit thread (commits.rs:205); not on the runtime. Its queue is P1-01a-2
+src/mcp/commits.rs:71	.lock()	not applicable	Pending state mutex, taken in run_call (http.rs:178-181, spawn_blocking) and the commit thread; not on the runtime
+src/mcp/commits.rs:207	std::thread::sleep(every);	not applicable	thread::sleep on the dedicated commit thread (commits.rs:205); not on the runtime
+src/mcp/commits.rs:230	std::fs::create_dir_all(&log).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/commits.rs:231	std::fs::write(dir.join("a.md"), "# A\n").unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/commits.rs:232	std::fs::write(	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/commits.rs:250	let mut more = std::fs::read_to_string(log.join("s1.jsonl")).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/commits.rs:252	std::fs::write(log.join("s1.jsonl"), more).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/commits.rs:253	std::fs::write(dir.join("a.md"), "# A\n\n- [fact] x\n").unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/commits.rs:267	std::fs::create_dir(&ran).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/commits.rs:270	std::fs::create_dir(&elsewhere).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/commits.rs:284	std::fs::write(	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/commits.rs:289	std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap()	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/commits.rs:292	std::fs::write(dir.join("a.md"), "# A\n").unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/commits.rs:294	let mut ran_hooks: Vec<String> = std::fs::read_dir(&ran)	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/commits.rs:305	std::fs::write(dir.join("b.md"), "# B\n").unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/commits.rs:307	assert_eq!(std::fs::read_dir(&ran).unwrap().count(), 0, "hooks ran");	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/commits.rs:318	std::fs::create_dir_all(dir.join("projects")).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/commits.rs:326	std::fs::write(dir.join(name), "half a note").unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/commits.rs:334	std::fs::write(dir.join("a.md"), "# A\n").unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/commits.rs:335	std::fs::write(dir.join("projects/.p.md.draft.tmp"), "the owner's\n").unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/commits.rs:348	std::fs::create_dir_all(&inner).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/commits.rs:349	std::fs::write(inner.join("a.md"), "# A\n").unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/http.rs:245	.lock()	internal invariant	Attempts (http.rs:245) and Connections (http.rs:679) mutexes on the runtime thread; each critical section is a map lookup or update, no await or I/O inside (await_holding_lock: 0 hits, raw/1.2-await-holding-non-test.txt)
+src/mcp/http.rs:530	Some(session) if deleting && response.status().is_success() => {	internal invariant	grep matched sessions_lock() in mcp_request (http.rs:530-531): one map remove on the runtime thread, no await while held
+src/mcp/http.rs:540	.lock()	internal invariant	session-to-credential map on the runtime thread; held for one map operation, never across an await (http.rs:502, 525-526, 531)
+src/mcp/http.rs:679	.lock()	internal invariant	Attempts (http.rs:245) and Connections (http.rs:679) mutexes on the runtime thread; each critical section is a map lookup or update, no await or I/O inside (await_holding_lock: 0 hits, raw/1.2-await-holding-non-test.txt)
+src/mcp/http.rs:792	let served = runtime.block_on(async {	not applicable	block_on: the main thread entering the current_thread runtime (http.rs:792); not a call on a worker
+src/mcp/http.rs:989	runtime.block_on(async move {	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/http.rs:997	rx.recv().unwrap()	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/http.rs:1068	std::thread::sleep(Duration::from_millis(100));	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/http.rs:1083	std::thread::sleep(Duration::from_millis(50));	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/http.rs:1139	std::thread::sleep(Duration::from_millis(100));	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/http.rs:1142	.recv_timeout(Duration::from_secs(20))	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/http.rs:1146	assert!(stuck.recv_timeout(Duration::from_secs(20)).unwrap().is_ok());	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/http.rs:1169	write.recv_timeout(Duration::from_millis(300)).is_err(),	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/http.rs:1174	read.recv_timeout(Duration::from_secs(20))	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/http.rs:1179	let written = write.recv_timeout(Duration::from_secs(20)).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/http.rs:1187	assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/http.rs:1191	assert_eq!(response.status(), StatusCode::UNAUTHORIZED);	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/mod.rs:179	for path in [std::fs::canonicalize(&dir).ok(), Some(dir)]	internal invariant	on the runtime thread for a failed call (server.rs:224-227) and a failed exchange (http.rs:554): one canonicalize of the root directory, a path fixed at start; microseconds. (The lock just before it, server.rs:225, is P1-01a-1)
+src/mcp/mod.rs:464	std::fs::write(tmp.path().join("exograph.toml"), config).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/mod.rs:539	std::thread::sleep(std::time::Duration::from_millis(10));	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/schema.rs:256	.lock()	not applicable	regex cache mutex used by argument validation inside the tool call (spawn_blocking, server.rs:204); not on the runtime
+src/mcp/server.rs:69	let _ = writeln!(std::io::stderr().lock(), "exograph: {message}");	internal invariant	stderr write; reached from runtime code only for rate-limited events (lockout messages once per window, http.rs:467-479; accept refusal once per episode, http.rs:742-747; exchange results, http.rs:575/606). Blocks only if stderr is a pipe nobody drains: hypothesis H-01a-1
+src/mcp/server.rs:79	.lock()	input-reachable defect	P1-01a-1: Handler::call_tool takes the session mutex on the runtime thread, in note_client (server.rs:193-195, 158) and on the error path (server.rs:225), while a running tool call holds the same mutex in spawn_blocking for its whole length (server.rs:110)
+src/mcp/server.rs:299	.lock()	internal invariant	Signal mutex; the runtime takes it in report_damage/nudge (server.rs:212, 217). Every holder only reads or sets fields; Signal::wait releases it while waiting (Condvar::wait_timeout, server.rs:352)
+src/mcp/server.rs:352	.wait_timeout(state, deadline - now)	not applicable	Condvar wait on the indexer thread (Indexer::run, server.rs:495); not on the runtime
+src/mcp/server.rs:378	let Ok(listing) = std::fs::read_dir(&dir) else {	not applicable	off the runtime: the indexer thread (src/mcp/server.rs:901) and its scoped worker (server.rs:632), or the CLI
+src/mcp/server.rs:400	let Ok(meta) = std::fs::metadata(&path) else {	not applicable	off the runtime: the indexer thread (src/mcp/server.rs:901) and its scoped worker (server.rs:632), or the CLI
+src/mcp/server.rs:639	while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = done_rx.recv_timeout	not applicable	off the runtime: the indexer thread (src/mcp/server.rs:901) and its scoped worker (server.rs:632), or the CLI
+src/mcp/server.rs:645	match worker.join() {	not applicable	off the runtime: the indexer thread (src/mcp/server.rs:901) and its scoped worker (server.rs:632), or the CLI
+src/mcp/server.rs:860	let served = runtime.block_on(serve_stdio(handler));	not applicable	block_on: the main thread entering the current_thread runtime (server.rs:860); not a call on a worker
+src/mcp/server.rs:879	let _ = self.done.recv_timeout(SHUTDOWN_GRACE);	not applicable	Background::stop runs on the main thread after block_on has returned (server.rs:861, http.rs:843); not on the runtime
+src/mcp/server.rs:1073	let _guard = poisoner.lock().unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/server.rs:1076	.join();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/server.rs:1097	std::thread::sleep(Duration::from_millis(20));	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/server.rs:1099	assert!(waiter.join().unwrap());	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/server.rs:1152	std::fs::remove_file(vault.join("sources/reviews/r.md")).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/server.rs:1194	std::thread::sleep(Duration::from_millis(10));	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/server.rs:1258	std::thread::sleep(Duration::from_millis(10));	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/server.rs:1292	std::thread::sleep(Duration::from_millis(10));	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/server.rs:1325	std::thread::sleep(Duration::from_millis(10));	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/server.rs:1366	std::thread::sleep(Duration::from_millis(20));	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/server.rs:1389	std::fs::rename(tmp.path().join("upstream"), tmp.path().join("gone")).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/server.rs:1404	std::fs::rename(tmp.path().join("gone"), tmp.path().join("upstream")).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/server.rs:1412	std::thread::sleep(Duration::from_millis(10));	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/server.rs:1431	std::fs::remove_dir_all(t.root.index_dir()).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/server.rs:1450	std::thread::sleep(Duration::from_millis(10));	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/tools/note_append.rs:184	let months = match std::fs::read_dir(root.writes_dir()) {	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/mcp/tools/note_append.rs:193	let text = match std::fs::read(month.path().join(format!("{session}.jsonl"))) {	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/mcp/tools/note_append/tests.rs:60	for month in std::fs::read_dir(root.writes_dir()).unwrap() {	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/tools/note_append/tests.rs:61	for file in std::fs::read_dir(month.unwrap().path()).unwrap() {	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/tools/note_append/tests.rs:69	std::fs::read_to_string(path)	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/tools/note_append/tests.rs:138	let on_disk = std::fs::read_to_string(vault.vault_dir().join("projects/pricing.m	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/tools/note_append/tests.rs:167	let record = std::fs::read_to_string(vault.authors_dir().join("5d4553b9.md")).un	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/tools/note_append/tests.rs:173	let log = std::fs::read_to_string(	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/tools/note_append/tests.rs:213	std::fs::create_dir_all(&month).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/tools/note_append/tests.rs:215	std::fs::write(writes.join("README"), "not a directory\n").unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/tools/note_append/tests.rs:221	std::fs::write(	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/tools/note_append/tests.rs:237	std::fs::create_dir_all(&other).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/tools/note_append/tests.rs:238	std::fs::write(	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/tools/note_append/tests.rs:277	std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/tools/note_append/tests.rs:279	std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/tools/note_append/tests.rs:286	std::fs::read_to_string(dir.join("pricing.md")).unwrap(),	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/tools/read.rs:831	let empty = Connection::open_in_memory()?;	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/mcp/tools/read.rs:1097	std::fs::write(	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/tools/status.rs:911	let _ = std::fs::remove_file(std::path::PathBuf::from(side));	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/tools/status.rs:916	std::fs::create_dir_all(catalog.parent().unwrap()).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/tools/status.rs:917	std::fs::write(&catalog, b"").unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/tools/status.rs:919	std::fs::remove_file(&catalog).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/tools/status.rs:927	let conn = rusqlite::Connection::open(&catalog).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/tools/status.rs:937	let mode = |m| std::fs::set_permissions(&catalog, std::fs::Permissions::from_mod	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/tools/status.rs:946	std::fs::write(&catalog, vec![0x5a; 8192]).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/views.rs:45	let meta = std::fs::metadata(path).ok()?;	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/mcp/views.rs:263	std::fs::remove_dir_all(t.root.index_dir()).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/store/config.rs:208	let text = std::fs::read_to_string(&path)	internal invariant	on the HTTP runtime thread for every authenticated request (http.rs:418): one read and TOML parse of exograph.toml. The file is the operator's, not a client's (the server never writes it), so no client can make it long. Not offloaded, so it misses the strict pass column
+src/store/db.rs:200	let conn = Connection::open(path)?;	not applicable	off the runtime: the indexer thread (src/mcp/server.rs:901) and its scoped worker (server.rs:632), or the CLI
+src/store/db.rs:228	let conn = Connection::open_with_flags(	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/store/db.rs:262	let conn = Connection::open_with_flags(	not applicable	off the runtime: the indexer thread (src/mcp/server.rs:901) and its scoped worker (server.rs:632), or the CLI
+src/store/db.rs:329	match std::fs::remove_file(&p) {	not applicable	off the runtime: the indexer thread (src/mcp/server.rs:901) and its scoped worker (server.rs:632), or the CLI
+src/store/db.rs:354	let entries = match std::fs::read_dir(&dir) {	not applicable	off the runtime: the indexer thread (src/mcp/server.rs:901) and its scoped worker (server.rs:632), or the CLI
+src/store/db.rs:386	let _ = std::fs::remove_dir(dir);	not applicable	off the runtime: the indexer thread (src/mcp/server.rs:901) and its scoped worker (server.rs:632), or the CLI
+src/store/db.rs:639	std::fs::write(&path, "not a database at all\n".repeat(100)).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/store/db.rs:674	let conn = Connection::open_in_memory().unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/store/db.rs:711	let conn = Connection::open_in_memory().unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/store/db.rs:753	let conn = Connection::open_in_memory().unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/store/db.rs:871	let second = Connection::open(&path).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/store/db.rs:892	std::fs::write(	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/store/db.rs:904	std::fs::create_dir_all(path.parent().unwrap()).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/store/db.rs:905	std::fs::write(&path, b"x").unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/store/db.rs:936	let conn = Connection::open_in_memory().unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/store/db.rs:952	let conn = Connection::open_in_memory().unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/store/db.rs:964	let conn = Connection::open_in_memory().unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/store/db.rs:998	let conn = Connection::open_in_memory().unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/store/indexer.rs:1042	let mut names: Vec<String> = std::fs::read_dir(dir)	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/store/indexer.rs:1067	let wal_bytes = std::fs::metadata(std::path::PathBuf::from(wal)).map_or(0, |m| m	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/store/indexer.rs:1474	std::fs::write(t.root.config_path(), config("[\"release\"]")).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/store/indexer.rs:1617	std::fs::write(	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/store/indexer.rs:1813	std::fs::remove_dir_all(t.root.index_dir()).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/store/mod.rs:11	use std::fs::{File, OpenOptions, TryLockError};	not applicable	not a call: an import or a function signature matched the pattern
+src/store/mod.rs:32	std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir())	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/store/mod.rs:124	let Ok(entries) = std::fs::read_dir(&dir) else {	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/store/mod.rs:180	if std::fs::symlink_metadata(&dir).is_err() {	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/store/mod.rs:189	let Some(entries) = std::fs::read_dir(&parent).ok() else {	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/store/mod.rs:298	let file = OpenOptions::new()	not applicable	Lease::try_acquire runs in Ctx::open_as(take_lease=true) before the runtime starts (server.rs:843, http.rs:780) and on the indexer thread (server.rs:518); the HTTP session factory, which runs on the runtime, passes take_lease=false (http.rs:808)
+src/store/mod.rs:318	let (Ok(mine), Ok(named)) = (self.file.metadata(), std::fs::metadata(&self.path)	not applicable	off the runtime: the indexer thread (src/mcp/server.rs:901) and its scoped worker (server.rs:632), or the CLI
+src/store/mod.rs:326	fn same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {	not applicable	not a call: an import or a function signature matched the pattern
+src/store/mod.rs:334	fn same_file(_a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {	not applicable	not a call: an import or a function signature matched the pattern
+src/store/mod.rs:411	std::fs::remove_dir_all(t.root.index_dir()).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/store/mod.rs:422	std::fs::write(tmp.path().join("exograph.toml"), config).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/store/mod.rs:491	std::fs::create_dir_all(vaults.join("person/bea")).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/store/mod.rs:492	std::fs::create_dir_all(vaults.join("agent/juno")).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/store/mod.rs:494	std::fs::write(vaults.join("person/carl"), "a file\n").unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/store/mod.rs:496	std::fs::create_dir_all(teams.join("platform")).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/store/mod.rs:549	.join()	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/store/testkit.rs:62	std::thread::sleep(std::time::Duration::from_millis(10));	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/store/testkit.rs:101	std::fs::create_dir_all(dir).expect("create the test vault");	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/store/testkit.rs:103	std::fs::set_permissions(	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/store/testkit.rs:105	<std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o755),	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/store/testkit.rs:143	std::fs::create_dir_all(dir).expect("create the test root");	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/store/testkit.rs:144	std::fs::write(dir.join("exograph.toml"), config).expect("write exograph.toml");	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/store/testkit.rs:190	std::fs::create_dir_all(parent).expect("create the note's directories");	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/store/testkit.rs:192	std::fs::write(&path, content).expect("write a note");	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/syntax/extract_tests.rs:1539	worker.join().unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/syntax/index.rs:113	let conn = Connection::open_in_memory().unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/syntax/link.rs:1461	let conn = Connection::open_in_memory().unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/syntax/link.rs:2103	let second = Connection::open_in_memory().unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/syntax/link.rs:2180	let conn = Connection::open_in_memory().unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/syntax/xedge.rs:374	let conn = Connection::open_in_memory().unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/text/mod.rs:362	let conn = Connection::open_in_memory().unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/text/search.rs:804	let conn = Connection::open_in_memory().unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/text/trigram.rs:309	let conn = Connection::open_in_memory().unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/util.rs:609	pub fn new_private_file(path: &std::path::Path) -> std::io::Result<std::fs::File	not applicable	not a call: an import or a function signature matched the pattern
+src/util.rs:610	let mut options = std::fs::OpenOptions::new();	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/util.rs:613	std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/util.rs:620	pub fn append_private_file(path: &std::path::Path) -> std::io::Result<std::fs::F	not applicable	not a call: an import or a function signature matched the pattern
+src/util.rs:621	let mut options = std::fs::OpenOptions::new();	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/util.rs:624	std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/util.rs:631	let mut builder = std::fs::DirBuilder::new();	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/util.rs:640	let mut builder = std::fs::DirBuilder::new();	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/util.rs:1020	let conn = rusqlite::Connection::open_in_memory().unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:9	use std::fs::File;	not applicable	not a call: an import or a function signature matched the pattern
+src/vault/append.rs:137	if let Ok(entries) = std::fs::read_dir(dir) {	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/append.rs:145	let _ = std::fs::remove_file(entry.path());	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/append.rs:174	std::fs::rename(&temp, path)	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/append.rs:178	let _ = std::fs::remove_file(&temp);	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/append.rs:194	File::open(dir)	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/append.rs:223	let file = std::fs::OpenOptions::new()	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/append.rs:233	Err(std::fs::TryLockError::WouldBlock) if started.elapsed() < wait => {	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/append.rs:234	std::thread::sleep(std::time::Duration::from_millis(2));	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/append.rs:236	Err(std::fs::TryLockError::WouldBlock) => {	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/append.rs:243	Err(std::fs::TryLockError::Error(e)) => {	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/append.rs:324	std::fs::canonicalize(vault.join(first)),	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/append.rs:325	std::fs::canonicalize(vault.join("sources")),	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/append.rs:338	match std::fs::symlink_metadata(&vault) {	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/append.rs:354	let vault = std::fs::canonicalize(&vault)	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/append.rs:362	match std::fs::symlink_metadata(&current) {	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/append.rs:376	let real = std::fs::canonicalize(&current)	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/append.rs:398	let real = std::fs::canonicalize(&current)	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/append.rs:497	if std::fs::metadata(&file.abs).is_ok_and(|m| m.len() > MAX_NOTE_BYTES) {	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/append.rs:500	let Ok(bytes) = std::fs::read(&file.abs) else {	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/append.rs:961	match std::fs::symlink_metadata(&dir) {	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/append.rs:988	std::fs::rename(&temp, &dir).map_err(|e| {	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/append.rs:994	let _ = std::fs::remove_dir_all(&temp);	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/append.rs:1005	fn left_by_a_killed_creation(meta: &std::fs::Metadata, dir: &Path) -> bool {	not applicable	not a call: an import or a function signature matched the pattern
+src/vault/append.rs:1013	let Ok(entries) = std::fs::read_dir(dir) else {	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/append.rs:1030	std::fs::symlink_metadata(&git).is_ok_and(|m| m.is_dir())	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/append.rs:1031	&& std::fs::symlink_metadata(git.join("HEAD"))	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/append.rs:1051	let Ok(entries) = std::fs::read_dir(parent) else {	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/append.rs:1066	if !std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir()) {	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/append.rs:1069	let only_git = std::fs::read_dir(&path)	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/append.rs:1072	let _ = std::fs::remove_dir_all(&path);	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/append.rs:1174	let existing = match std::fs::metadata(&path) {	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/append.rs:1182	std::fs::read(&path).map_err(|e| Error::io(format!("read {}", path.display()), e	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/append.rs:1453	std::fs::create_dir_all(t.root.index_dir()).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:1456	std::fs::remove_dir_all(t.root.index_dir()).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:1481	std::fs::create_dir_all(&parent).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:1484	std::fs::create_dir_all(after_init.join(".git")).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:1486	std::fs::create_dir_all(&before_init).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:1495	std::fs::create_dir_all(k.join(".git")).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:1498	std::fs::create_dir_all(busy.join(".git")).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:1499	std::fs::write(busy.join("note.md"), "# Note\n").unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:1504	std::fs::create_dir_all(outside.join(".git")).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:1505	std::os::unix::fs::symlink(&outside, parent.join(".new-vault.aaaaaaaaaaaa")).unw	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:1523	let mut names: Vec<String> = std::fs::read_dir(&parent)	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:1568	let private = || std::fs::Permissions::from_mode(0o700);	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:1573	std::fs::create_dir_all(root.vault_dir()).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:1578	std::fs::set_permissions(empty.vault_dir(), private()).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:1583	std::fs::set_permissions(partial.vault_dir(), private()).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:1584	std::fs::create_dir_all(partial.vault_dir().join(".git/objects")).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:1589	std::fs::set_permissions(filled.vault_dir(), private()).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:1591	std::fs::write(&note, "# A\n").unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:1594	assert_eq!(std::fs::read(&note).unwrap(), b"# A\n");	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:1597	std::fs::set_permissions(by_hand.vault_dir(), std::fs::Permissions::from_mode(0o	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:1603	std::fs::set_permissions(linked.vault_dir(), private()).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:1605	std::fs::create_dir_all(&outside).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:1606	std::os::unix::fs::symlink(&outside, linked.vault_dir().join(".git")).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:1608	assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:1615	std::fs::create_dir_all(&dir).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:1619	assert_eq!(std::fs::read(&path).unwrap(), b"# A\n");	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:1636	std::fs::create_dir_all(&dir).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:1638	std::fs::write(&outside, "keep").unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:1640	std::os::unix::fs::symlink(&outside, &planted).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:1647	assert_eq!(std::fs::read(&path).unwrap(), b"# A\n");	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:1648	assert_eq!(std::fs::read_to_string(&outside).unwrap(), "keep");	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:1649	assert!(std::fs::symlink_metadata(&planted).is_err(), "swept");	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:1650	let mode = std::fs::metadata(&path).unwrap().permissions().mode();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:1652	let names: Vec<_> = std::fs::read_dir(&dir)	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:1663	let mut names: Vec<String> = std::fs::read_dir(dir)	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:1678	std::fs::create_dir_all(&dir).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:1696	std::fs::write(dir.join(name), "text").unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:1732	assert_eq!(std::fs::read(&path).unwrap(), b"# A\n");	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:1743	std::fs::create_dir_all(&dir).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:1750	std::fs::write(dir.join(&temp), "half a note").unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:1752	assert_eq!(std::fs::read(dir.join(&name)).unwrap(), b"# N\n");	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/append.rs:1754	std::fs::remove_file(dir.join(&name)).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/authors.rs:171	let mut current = std::fs::canonicalize(&vault).unwrap_or(vault);	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/authors.rs:177	match std::fs::symlink_metadata(&current) {	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/authors.rs:225	let meta = match std::fs::symlink_metadata(path) {	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/authors.rs:240	std::fs::File::open(path)?	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/authors.rs:242	.read_to_end(&mut bytes)?;	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/authors.rs:252	std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/authors.rs:492	let entries = match std::fs::read_dir(&dir) {	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/authors.rs:632	std::fs::symlink_metadata(&path).is_err()	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/authors.rs:644	Ok(RecordFile::Link) => std::fs::metadata(&own).is_err(),	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/authors.rs:1147	assert_eq!(std::fs::read_to_string(&path).unwrap(), EXAMPLE_V2);	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/authors.rs:1150	assert_eq!(std::fs::read_to_string(&path).unwrap(), EXAMPLE_V2);	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/authors.rs:1152	std::fs::write(root.authors_dir().join("015ee0e9.md"), EXAMPLE).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/authors.rs:1161	std::fs::remove_file(root.authors_dir().join("015ee0e9.md")).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/authors.rs:1162	std::fs::write(&path, EXAMPLE_V2.replace("kind: ai", "kind: human")).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/authors.rs:1163	std::fs::write(root.authors_dir().join("notes.txt"), "not a record").unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/authors.rs:1164	std::fs::write(root.authors_dir().join("zzzzzzzz.md"), "junk").unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/authors.rs:1178	std::fs::read_to_string(&path)	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/authors.rs:1218	std::fs::write(&file, EXAMPLE_V2).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/authors.rs:1229	std::fs::write(&full, vec![b'x'; MAX_RECORD_BYTES as usize]).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/authors.rs:1234	std::fs::write(&large, vec![b'x'; MAX_RECORD_BYTES as usize + 1]).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/authors.rs:1251	std::fs::write(&file, EXAMPLE_V2).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/authors.rs:1253	std::os::unix::fs::symlink(&file, &link).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/authors.rs:1257	let made = std::process::Command::new("mkfifo")	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/authors.rs:1259	.status()	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/authors.rs:1279	let made = std::process::Command::new("mkfifo")	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/authors.rs:1281	.status()	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/authors.rs:1289	std::fs::remove_file(&path).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/authors.rs:1290	std::fs::write(&path, vec![b'x'; MAX_RECORD_BYTES as usize + 1]).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/authors.rs:1294	std::fs::metadata(&path).unwrap().len(),	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/authors.rs:1319	let made = std::process::Command::new("mkfifo")	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/authors.rs:1321	.status()	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/authors.rs:1324	std::os::unix::fs::symlink(&pipe, &path).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/authors.rs:1330	std::fs::remove_file(&path).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/authors.rs:1331	std::os::unix::fs::symlink(tmp.path().join("not-there"), &path).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/index.rs:83	let entries = match std::fs::read_dir(vault) {	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/index.rs:103	let entries = match std::fs::read_dir(&dir) {	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/index.rs:549	match std::fs::metadata(&file.abs) {	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/index.rs:558	let bytes = match std::fs::read(&file.abs) {	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/index.rs:1251	std::fs::create_dir_all(path.parent().unwrap()).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/index.rs:1252	std::fs::write(path, "x").unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/index.rs:1287	std::fs::create_dir_all(vault.join("ſources")).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/index.rs:1288	std::fs::write(vault.join("ſources/evil.md"), "# Board minutes\n").unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/query.rs:319	let meta = std::fs::symlink_metadata(&current).ok()?;	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/query.rs:348	match std::fs::read(file) {	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/query.rs:599	.and_then(|dir| std::fs::canonicalize(dir).ok());	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/query.rs:600	let spelled = std::fs::canonicalize(&file).ok().and_then(|real| {	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/query.rs:2382	std::fs::remove_file(dir.join("gone.md")).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/query.rs:2386	std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o000)).unwrap()	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/query.rs:2388	std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o644)).unwrap()	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/query.rs:2401	let conn = Connection::open_in_memory().unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/writelog.rs:353	let months = match std::fs::read_dir(&dir) {	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/writelog.rs:366	for file in std::fs::read_dir(&path).map_err(listing)? {	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/writelog.rs:384	let file = match std::fs::File::open(&path) {	not applicable	off the runtime: reached only from tool calls, which run in spawn_blocking (src/mcp/server.rs:204), or from the indexer thread (server.rs:901), its retry thread (server.rs:580) or the CLI
+src/vault/writelog.rs:497	fn ends_in_a_torn_line(file: &mut std::fs::File) -> std::io::Result<bool> {	not applicable	not a call: an import or a function signature matched the pattern
+src/vault/writelog.rs:561	let text = std::fs::read_to_string(&path).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/writelog.rs:754	std::fs::create_dir_all(&dir).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/writelog.rs:755	std::fs::write(	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/writelog.rs:804	std::fs::create_dir_all(dir.join("2026-11")).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/writelog.rs:805	std::fs::create_dir_all(dir.join("2026-12")).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/writelog.rs:806	std::fs::write(	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/writelog.rs:819	std::fs::write(	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/writelog.rs:824	std::fs::write(dir.join("2026-11").join("notes.txt"), "ignored").unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/writelog.rs:825	std::fs::write(dir.join("stray.jsonl"), "ignored: not in a month directory").unw	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/writelog.rs:826	std::fs::write(	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/writelog.rs:886	let whole = std::fs::read(&path).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/writelog.rs:889	std::fs::write(&path, &cut).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/writelog.rs:892	let text = std::fs::read(&path).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/vault/writelog.rs:912	let third = std::fs::read(&path).unwrap();	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mod.rs:516	std::thread::spawn(move || {	internal invariant	one thread per pipe of a running git child, joined when the child ends (git/mod.rs:654-655); the number follows the number of git children, which run only in tool calls (pool, P1-01a-2), the indexer, retry and commit threads
+src/git/mod.rs:613	std::thread::spawn(move || {	internal invariant	one thread feeding a git child's stdin, ended with the child; same bound as the drain threads
+src/git/mod.rs:993	let stopper = std::thread::spawn(move || {	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mod.rs:997	let worker = std::thread::spawn(move || {	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/commits.rs:205	std::thread::spawn(move || {	internal invariant	one commit thread per HTTP server, started once in serve_http (http.rs:781)
+src/mcp/http.rs:984	std::thread::spawn(move || {	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/http.rs:1130	std::thread::spawn(move || {	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/server.rs:204	let outcome = tokio::task::spawn_blocking(move || match base {	input-reachable defect	P1-01a-2: every tools/call goes to spawn_blocking with no bound of its own; the only cap is tokio's default 512 blocking threads. Measured 515 server threads with 560 waiting writes, and a read of another session queued behind them
+src/mcp/server.rs:580	let started = std::thread::Builder::new()	internal invariant	at most one retry thread at a time: start_retry returns while self.retrying is Some (server.rs:559)
+src/mcp/server.rs:901	std::thread::Builder::new()	internal invariant	one indexer thread per server process, started once in start_background
+src/mcp/server.rs:1072	let _ = std::thread::spawn(move || {	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/server.rs:1096	let waiter = std::thread::spawn(move || other.wait(Duration::from_secs(30)));	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/store/mod.rs:548	let from_thread = std::thread::spawn(move || Lease::try_acquire(&again).unwrap()	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/syntax/extract_tests.rs:1508	let worker = std::thread::Builder::new()	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/http.rs:788	let runtime = tokio::runtime::Builder::new_current_thread()	not applicable	runtime configuration, not a call: current_thread, so the server has exactly one runtime thread; this is why P1-01a-1 and P1-01a-3 stall every request of the process (tokio has only the rt feature, Cargo.toml:68)
+src/mcp/http.rs:789	.enable_all()	not applicable	runtime configuration, not a call: current_thread, so the server has exactly one runtime thread; this is why P1-01a-1 and P1-01a-3 stall every request of the process (tokio has only the rt feature, Cargo.toml:68)
+src/mcp/http.rs:985	let runtime = tokio::runtime::Builder::new_current_thread()	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/http.rs:986	.enable_all()	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/server.rs:850	let runtime = tokio::runtime::Builder::new_current_thread()	not applicable	runtime configuration, not a call: current_thread, so the server has exactly one runtime thread; this is why P1-01a-1 and P1-01a-3 stall every request of the process (tokio has only the rt feature, Cargo.toml:68)
+src/mcp/server.rs:851	.enable_all()	not applicable	runtime configuration, not a call: current_thread, so the server has exactly one runtime thread; this is why P1-01a-1 and P1-01a-3 stall every request of the process (tokio has only the rt feature, Cargo.toml:68)
+src/git/mod.rs:516-522	offloaded in drain	internal invariant	one thread per pipe of a running git child, joined when the child ends (git/mod.rs:654-655); the number follows the number of git children, which run only in tool calls (pool, P1-01a-2), the indexer, retry and commit threads
+src/git/mod.rs:613-616	offloaded in run_git_input	internal invariant	one thread feeding a git child's stdin, ended with the child; same bound as the drain threads
+src/git/mod.rs:993-996	offloaded in a_thread_can_have_its_git_commands_stopped	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/git/mod.rs:997-1007	offloaded in a_thread_can_have_its_git_commands_stopped	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/commits.rs:205-210	offloaded in start	internal invariant	one commit thread per HTTP server, started once in serve_http (http.rs:781)
+src/mcp/http.rs:384-450	async-fn route	internal invariant	runs authenticate (<= 9 small credential reads, credential.rs:425) and Config::load (operator file) on the runtime thread per request; bounded, see those rows
+src/mcp/http.rs:463-486	async-fn refuse	internal invariant	Attempts mutex (map update) and tokio::time::sleep_until; nothing blocking
+src/mcp/http.rs:495-536	async-fn mcp_request	internal invariant	sessions_lock map operations and an async RwLock read; rmcp parses the body, capped at 4 MiB by rmcp (DEFAULT_MAX_REQUEST_BODY_BYTES, rmcp 3.12.0 tower.rs:54)
+src/mcp/http.rs:551-632	async-fn exchange	input-reachable defect	P1-01a-3: credential::prune (http.rs:573) and credential::exchange (http.rs:604) do file I/O and fsync on the runtime thread
+src/mcp/http.rs:729-767	async-fn accept_loop	internal invariant	accept, Connections mutex, spawn; nothing blocking
+src/mcp/http.rs:754-765	async-block in accept_loop	internal invariant	per-connection task: hyper serve_connection with header timeout; calls the route handler
+src/mcp/http.rs:758-758	async-block in accept_loop	internal invariant	per-connection task: hyper serve_connection with header timeout; calls the route handler
+src/mcp/http.rs:792-842	async-block in serve_http	internal invariant	binds the listener, builds Hosted; the session factory inside runs Ctx::open_as(take_lease=false) (http.rs:808), which does no file I/O (mod.rs:249-272)
+src/mcp/http.rs:837-837	async-block in serve_http	internal invariant	binds the listener, builds Hosted; the session factory inside runs Ctx::open_as(take_lease=false) (http.rs:808), which does no file I/O (mod.rs:249-272)
+src/mcp/http.rs:984-996	offloaded in serve_ok	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/http.rs:989-995	async-block in serve_ok	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/http.rs:993-993	async-block in serve_ok	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/http.rs:1130-1132	offloaded in one_slow_call_holds_up_only_its_own_session_and_writes_wait_for_com	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/mcp/server.rs:172-177	async-fn initialize	internal invariant	note_client takes the session lock (server.rs:158), but initialize comes before any tool call of the session can hold it
+src/mcp/server.rs:183-185	async-fn list_tools	internal invariant	clones the fixed tool list built before the runtime started (server.rs:842)
+src/mcp/server.rs:191-229	async-fn call_tool	input-reachable defect	P1-01a-1: note_client (server.rs:193-195) and the error path (server.rs:225) lock the session mutex on the runtime thread; context.client_info() is Some for every call of a session that sent clientInfo in initialize (rmcp 3.12.0 service.rs:1311-1318), which initialize requires
+src/mcp/server.rs:204-207	offloaded in call_tool	input-reachable defect	P1-01a-2: every tools/call goes to spawn_blocking with no bound of its own; the only cap is tokio's default 512 blocking threads. Measured 515 server threads with 560 waiting writes, and a read of another session queued behind them
+src/mcp/server.rs:238-250	async-fn on_custom_request	internal invariant	serialises a small error value; nothing blocking
+src/mcp/server.rs:582-588	offloaded in start_retry	internal invariant	at most one retry thread at a time: start_retry returns while self.retrying is Some (server.rs:559)
+src/mcp/server.rs:632-637	offloaded in beside_the_vault	internal invariant	scoped worker thread of the indexer (std::thread::scope, server.rs:630); one at a time, joined before beside_the_vault returns (server.rs:645)
+src/mcp/server.rs:903-906	offloaded in start_background	internal invariant	one indexer thread per server process, started once in start_background
+src/mcp/server.rs:915-926	async-fn serve_stdio	internal invariant	awaits rmcp's service; nothing blocking
+src/mcp/server.rs:1072-1075	offloaded in tool_calls_run_against_the_shared_session	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime
+src/syntax/extract_tests.rs:1510-1537	offloaded in deep_nesting_does_not_overflow_the_stack	not applicable	test code (#[cfg(test)] module or tests/); never runs on a server's runtime

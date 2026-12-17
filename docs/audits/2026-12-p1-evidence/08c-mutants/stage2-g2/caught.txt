@@ -1,0 +1,1 @@
+src/git/mod.rs:591:39: replace && with || in run_git_input
