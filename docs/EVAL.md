@@ -222,13 +222,13 @@ same questions. `gate_test.py` checks it.
 The published number, from the full set-2 runs of 2026-12-18 (199 questions, both
 systems on `claude-opus-5-5`; the plain agent's rows are those of 2026-12-04 and
 2026-12-05). Two Exograph builds were run side by side on the run directory and the
-questions of 2026-12-06: the build with the shorter tool descriptions of contract row 97,
-and `main` before it (`eval/compare/results/2026-12-18/README.md`):
+questions of 2026-12-06: the build with the shorter tool descriptions of contract row 97
+(commit `6bc1419`), and `main` before it (`8001313`; `eval/compare/results/2026-12-18/README.md`):
 
 | System | Exact | Input tokens | Input tokens per exact answer |
 |---|---|---|---|
-| Exograph, shorter descriptions (`exograph2`, commit `6bc1419`) | 199 of 199 | 4,091,792 | 20,562 |
-| Exograph, the build before (`exograph2-main`, commit `8001313`) | 199 of 199 | 4,467,556 | 22,450 |
+| Exograph (`exograph2`) | 199 of 199 | 4,091,792 | 20,562 |
+| Exograph, the build before (`exograph2-main`) | 199 of 199 | 4,467,556 | 22,450 |
 | Plain agent (`baseline`) | 180 of 199 | 1,261,914 | 7,011 |
 
 Exograph answers 19 more questions exactly and spends **2.93 times** the plain agent's

@@ -345,17 +345,17 @@
     "subtitle": "Same agent loop and model (claude-opus-5-5). The plain agent has grep, file reads and read-only git, and no shell.",
     "rows": [
       {"label": "Access (36)", "matrix": "Access (36)", "values": [36, 29]},
-      {"label": "Authorship, chain, kind, owner (38)", "matrix": "Authorship, chain, kind, owner (38)", "values": [37, 38]},
+      {"label": "Authorship, chain, kind, owner (38)", "matrix": "Authorship, chain, kind, owner (38)", "values": [38, 38]},
       {"label": "Read-set (10)", "matrix": "Read-set (10)", "values": [10, 0]},
       {"label": "As-of, current, supersession (44)", "matrix": "As-of, current, supersession (44)", "values": [44, 43]},
       {"label": "History (34)", "matrix": "History (34)", "values": [34, 33]},
       {"label": "Code (37)", "matrix": "Code (37)", "values": [37, 37]},
-      {"label": "Total (199)", "matrix": "**Total (199)**", "values": [198, 180]}
+      {"label": "Total (199)", "matrix": "**Total (199)**", "values": [199, 180]}
     ],
-    "tokens": {"label": "Input tokens per exact answer", "values": ["21,869", "7,011"]},
+    "tokens": {"label": "Input tokens per exact answer", "values": ["20,562", "7,011"]},
     "notes": [
-      "The plain agent wins on authorship (38 to 37) and ties on code: git and grep answer those.",
-      "Exograph spends 3.12 times the plain agent's input tokens per exact answer, mostly tool definitions."
+      "The plain agent ties on authorship and code: git and grep answer those.",
+      "Exograph spends 2.93 times the plain agent's input tokens per exact answer, mostly tool definitions."
     ]
   }
 }
