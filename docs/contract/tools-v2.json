@@ -4,15 +4,13 @@
   "$defs": {
     "Verbosity": { "type": "string", "enum": ["concise", "detailed"], "default": "concise" },
     "When": { "type": "string", "minLength": 1,
-      "description": "Commit, ref or date, as search describes." },
+      "description": "Commit, ref or date." },
     "Ref": { "type": "string", "minLength": 1 },
     "Repos": { "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 1, "uniqueItems": true },
-    "Vault": { "type": "string", "pattern": "^(org|(team|person|agent)/[a-z0-9][a-z0-9-]*)$",
-      "description": "A vault id: 'org', 'team/<name>', 'person/<name>' or 'agent/<name>'." },
+    "Vault": { "type": "string", "pattern": "^(org|(team|person|agent)/[a-z0-9][a-z0-9-]*)$" },
     "Vaults": { "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 1, "uniqueItems": true,
-      "description": "Vault ids such as 'team/platform'. '*' matches inside one segment ('team/*'). Only vaults the caller may read are searched; the response lists them. Default: every vault the caller may read." },
-    "PathGlob": { "type": "string", "minLength": 1, "maxLength": 1024,
-      "description": "At most 1,024 characters and 64 segments: the parts between slashes, not counting empty parts and '.'." },
+      "description": "Vault ids such as 'team/platform' or 'team/*'. Default: every vault the caller may read." },
+    "PathGlob": { "type": "string", "minLength": 1, "maxLength": 1024 },
     "Lines": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "minItems": 2, "maxItems": 2,
       "description": "[first, last], 1-based, inclusive." },
     "AuthorFilter": { "type": "object", "additionalProperties": false, "minProperties": 1,
@@ -29,13 +27,13 @@
   },
   "tools": {
     "search": {
-      "description": "Ranked hits over code, notes, commit messages and diffs. Parameters that other tools share mean the same there. repo: repository ids such as 'github.com/acme/payments'; '*' matches inside one path segment; default every repository. ref: a tracked ref of the repository; default its first tracked ref. path: path or glob relative to the repository, or to the vault for notes; '*' matches inside a segment, '**' across segments; a directory path matches everything under it. cursor: opaque value from the previous page of the same call. verbosity: concise gives locations and typed fields; detailed adds verbatim source text and per-item detail. as_of, since and until, here and in read and history, take a point in history: a commit id (7 to 64 hex digits), a ref name ('main', 'refs/tags/v3.2') or a date ('2026-09-30' or an RFC 3339 time, in UTC). A date resolves, by committer time, to a commit on the first-parent chain of the ref: the commit nearest the head that is not later than the date (as an upper bound or as_of), or that is earlier than the date (as a lower bound). A date without a time means the end of that day as an upper bound and its start as a lower bound, so both bounds include the named day. The response states the commit it resolved to. A notes search ranks at most 100,000 matching lines and titles; past that, partial names the note it stopped in.",
+      "description": "Ranked hits over code, notes, commit messages and diffs. Parameters other tools share mean the same there. repo: repository ids such as 'github.com/acme/payments'; default all. ref: a tracked ref; default the repository's first. path: path or glob, relative to the repository or, for notes, the vault; '*' matches inside a segment, '**' across; a directory matches everything under it. as_of, since, until: a commit id, a ref ('main', 'refs/tags/v3.2') or a UTC date ('2026-09-30' or RFC 3339); a bare date includes its whole day as either bound; the response states the commit it resolved to. cursor: from the previous page of the same call. verbosity: concise gives locations and typed fields; detailed adds source text.",
       "annotations": { "readOnlyHint": true, "openWorldHint": false },
       "inputSchema": { "type": "object", "additionalProperties": false, "required": ["query"],
         "properties": {
           "query": { "type": "string", "minLength": 1 },
           "mode":  { "type": "string", "enum": ["words", "literal", "regex"], "default": "words",
-            "description": "words: ranked match on all the words, which whitespace and control characters separate; if no hit has them all, the notes lines holding the most of them, marked match: partial. literal: exact substring. regex: a regular expression matched line by line." },
+            "description": "words: hits holding every word; if none, the notes lines holding the most, marked match: partial. literal: exact substring. regex: matched line by line." },
           "scope": { "type": "array", "items": { "type": "string", "enum": ["code", "notes", "commits", "diffs"] }, "minItems": 1, "uniqueItems": true,
             "default": ["code", "notes"] },
           "case_sensitive": { "type": "boolean", "default": false },
@@ -47,22 +45,22 @@
           "kind":   { "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 1,
             "description": "Symbol kinds (code) or line categories (notes)." },
           "author": { "$ref": "#/$defs/AuthorFilter",
-            "description": "id: author record id. agent: agent name on note lines, matched anywhere in the author's chain; tool name on commits. model: 'provider/model'; a trailing '*' matches a prefix. person: commit author by name or email, after mailmap." },
+            "description": "agent: anywhere in a note line's author chain, or a commit's tool. model: 'provider/model', a trailing '*' for a prefix. person: commit author name or email." },
           "since":  { "$ref": "#/$defs/When" },
           "until":  { "$ref": "#/$defs/When" },
           "as_of":  { "$ref": "#/$defs/When" },
           "group_by": { "type": "string", "enum": ["repo", "path", "lang", "kind", "author"],
-            "description": "Return a count per group instead of hits." },
+            "description": "Counts per group instead of hits." },
           "limit":  { "$ref": "#/$defs/Limit" },
           "cursor": { "$ref": "#/$defs/Cursor" },
           "verbosity": { "$ref": "#/$defs/Verbosity" }
         } }
     },
     "read": {
-      "description": "Verbatim text: a span of a file at any commit, a symbol, a note, or a commit's diff. For a note, superseded lists each line in the span that later lines replace, with the replacing lines (by), which hold from their own date.",
+      "description": "Verbatim text: a file span at any commit, a symbol, a note, or a commit's diff. For a note, superseded lists replaced lines with the lines that replace them (by).",
       "annotations": { "readOnlyHint": true, "openWorldHint": false },
       "inputSchema": { "type": "object", "additionalProperties": false,
-        "description": "Give exactly one target: anchor; repo with path; repo with commit; or note (optionally with vault). A note without vault is looked for in every vault the caller may read: found in one, it is read; found in several, the call is ambiguous.",
+        "description": "Exactly one target: anchor; repo with path; repo with commit; or note, with vault or found in the one readable vault that holds it.",
         "properties": {
           "anchor": { "type": "string", "pattern": "^code://" },
           "repo":   { "type": "string", "minLength": 1 },
@@ -70,7 +68,7 @@
             "description": "With repo: the file to read. With repo and commit: limit the diff to this path." },
           "symbol": { "type": "string", "minLength": 1, "description": "With repo and path: read this symbol's span." },
           "commit": { "type": "string", "minLength": 1,
-            "description": "With repo: a commit id or ref; returns its diff against its first parent." },
+            "description": "With repo: commit id or ref; its diff against its first parent." },
           "note":   { "type": "string", "minLength": 1, "description": "Vault path, or note title." },
           "vault":  { "$ref": "#/$defs/Vault" },
           "lines":  { "$ref": "#/$defs/Lines" },
@@ -81,14 +79,14 @@
         } }
     },
     "symbol": {
-      "description": "Definitions, references, callers, callees, or the outline of a file. Every edge states its resolver and tier.",
+      "description": "Definitions, references, callers, callees, or the outline of a file.",
       "annotations": { "readOnlyHint": true, "openWorldHint": false },
       "inputSchema": { "type": "object", "additionalProperties": false, "required": ["op"],
         "properties": {
           "op":    { "type": "string", "enum": ["definitions", "references", "callers", "callees", "outline"],
-            "description": "outline lists the symbols of one file, given by one repo and its path." },
+            "description": "outline: the symbols of one file, given by one repo and its path." },
           "name":  { "type": "string", "minLength": 1,
-            "description": "Symbol name or qualified name such as 'PricingClient.price'. Required unless op is outline." },
+            "description": "Name or qualified name ('PricingClient.price'). Required unless op is outline." },
           "repo":  { "$ref": "#/$defs/Repos" },
           "ref":   { "$ref": "#/$defs/Ref" },
           "path":  { "$ref": "#/$defs/PathGlob" },
@@ -101,7 +99,7 @@
         } }
     },
     "map": {
-      "description": "Deterministic descriptor and children of the whole root, an organisation, a repository or a directory, with the notes anchored there.",
+      "description": "The whole root, an organisation, a repository or a directory: its children and the notes anchored there.",
       "annotations": { "readOnlyHint": true, "openWorldHint": false },
       "inputSchema": { "type": "object", "additionalProperties": false,
         "properties": {
@@ -119,7 +117,7 @@
       "inputSchema": { "type": "object", "additionalProperties": false, "required": ["op"],
         "properties": {
           "op": { "type": "string", "enum": ["log", "blame", "pickaxe", "activity"],
-            "description": "log: commits that changed path or symbol. blame: the commit that last changed each line of one file. pickaxe: commits whose diff adds or removes a line matching query. activity: counts per group." },
+            "description": "log: commits that changed path or symbol. blame: the last commit to change each line of one file. pickaxe: commits adding or removing a line matching query. activity: counts per group." },
           "repo":   { "$ref": "#/$defs/Repos" },
           "ref":    { "$ref": "#/$defs/Ref" },
           "path":   { "$ref": "#/$defs/PathGlob" },
@@ -127,10 +125,10 @@
           "lines":  { "$ref": "#/$defs/Lines", "description": "blame only. Default: the whole file." },
           "query":  { "type": "string", "minLength": 1, "description": "pickaxe only." },
           "mode":   { "type": "string", "enum": ["literal", "regex"], "default": "literal", "description": "pickaxe only." },
-          "since":  { "$ref": "#/$defs/When", "description": "Lower bound, exclusive: commits after this point. Default: the beginning." },
-          "until":  { "$ref": "#/$defs/When", "description": "Upper bound, inclusive, and the revision that blame reads. Default: the indexed head." },
+          "since":  { "$ref": "#/$defs/When", "description": "Exclusive lower bound." },
+          "until":  { "$ref": "#/$defs/When", "description": "Inclusive upper bound, and what blame reads. Default: the indexed head." },
           "first_parent": { "type": "boolean",
-            "description": "true: one entry per commit on the first-parent chain, so a merge counts once with everything it brought in. false: every non-merge commit reachable from until (log given path also lists a merge whose path differs from every parent, as git log -- <path> does), so a change made on a merged branch is listed under the commit that made it, with its own author. Default: false for log and pickaxe given path (which commit changed this file, as git log -- <path> answers it), true otherwise." },
+            "description": "true: first-parent commits only, a merge standing for all it brought in. false: every commit that made a change, with its own author, as git log -- <path>. Default: false for log and pickaxe given path, true otherwise." },
           "author": { "$ref": "#/$defs/AuthorFilter", "description": "As search.author." },
           "group_by": { "type": "string", "enum": ["repo", "path", "author", "month", "kind"],
             "description": "activity only, and required there." },
@@ -143,7 +141,7 @@
       "description": "Edges that are not symbol references: between repositories, from notes to code, between notes, and from a note line to what its author was served. Both directions.",
       "annotations": { "readOnlyHint": true, "openWorldHint": false },
       "inputSchema": { "type": "object", "additionalProperties": false,
-        "description": "Give exactly one subject: repo (optionally with path and symbol), or note (optionally with vault and line_id). A note without vault is looked for in every vault the caller may read: found in one, it is the subject; found in several, the call is ambiguous.",
+        "description": "Exactly one subject: repo (path and symbol optional) or note (vault and line_id optional; without vault, as in read).",
         "properties": {
           "repo":    { "type": "string", "minLength": 1 },
           "path":    { "type": "string", "minLength": 1 },
@@ -154,38 +152,37 @@
           "direction": { "type": "string", "enum": ["out", "in", "both"], "default": "both" },
           "kind": { "type": "array", "minItems": 1, "uniqueItems": true,
             "items": { "type": "string", "enum": ["package", "schema", "route", "anchor", "relation", "evidence"] },
-            "description": "package, schema, route: repository to repository. anchor: note line to code. relation: note to note, including src citations. evidence: note line to what its author was served before writing it. Default: every kind." },
+            "description": "package, schema, route: repository to repository. anchor: note line to code. relation: note to note, src citations included. evidence: note line to what its author was served." },
           "depth": { "type": "integer", "minimum": 1, "maximum": 5, "default": 1 },
           "group_by": { "type": "string", "enum": ["kind", "repo", "tier", "drift", "author"],
-            "description": "Return a count per group instead of edges." },
+            "description": "Counts per group instead of edges." },
           "limit":  { "$ref": "#/$defs/Limit" },
           "cursor": { "$ref": "#/$defs/Cursor" },
           "verbosity": { "$ref": "#/$defs/Verbosity" }
         } }
     },
     "note_append": {
-      "description": "The only write. Appends validated observation and relation lines to a derived note. The server adds the author stamp and records what this session was served. It never edits existing lines. It runs git only to create a vault that does not exist yet (git init), and never commits.",
+      "description": "The only write: appends observation and relation lines to a note. The server stamps the author and records what this session was served. Existing lines are never edited.",
       "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false },
       "inputSchema": { "type": "object", "additionalProperties": false, "required": ["note"],
-        "description": "Give at least one observation or relation. vault defaults to the caller's own private vault: person/<name> for a person, agent/<name> for an agent acting as itself. A vault outside the caller's write reach is refused.",
+        "description": "At least one observation or relation. vault defaults to the caller's private vault: person/<name>, or agent/<name> for an agent acting as itself.",
         "properties": {
           "vault": { "$ref": "#/$defs/Vault" },
           "note": { "type": "string", "pattern": "\\.md$",
-            "description": "Path relative to the vault. Refused under sources/, under any directory whose name starts with a dot, and when a file or directory name in it starts with \"-\"." },
+            "description": "Path in the vault; not under sources/ or a dot directory, and no name starting with '-'." },
           "expected_checksum": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$",
-            "description": "Checksum of the note as the caller last read it. Omit only to create a note that does not exist yet." },
-          "title": { "type": "string", "minLength": 1, "description": "Required when creating a note; not allowed otherwise." },
+            "description": "The note's checksum when last read. Omit only to create a note." },
+          "title": { "type": "string", "minLength": 1, "description": "Required to create a note; refused otherwise." },
           "type":  { "type": "string", "minLength": 1, "description": "Frontmatter type of a new note. Default: note." },
           "observations": { "type": "array", "maxItems": 50, "items": {
             "type": "object", "additionalProperties": false, "required": ["category", "text", "provenance"],
             "properties": {
               "category":   { "type": "string", "pattern": "^[a-z][a-z0-9_-]*$",
-                              "description": "What the line is: fact, decision, rule and so on. A line that replaces another is supersedes, and its text points at the line it replaces with [[Note Title#^<line id>]]; endorsed and contradiction review the line pointed at the same way. superseded is taken as supersedes." },
+                              "description": "fact, decision, rule and so on. supersedes (replaces), endorsed and contradiction name their line in text as [[Note Title#^<line id>]]." },
               "text":       { "type": "string", "minLength": 1, "maxLength": 2000,
-                "description": "One line. May contain code:// anchors and [[wiki links]]. Must not contain a line break, a provenance tag, a (by:...) stamp, a src: citation or a closing (date): the server writes those." },
+                "description": "One line; may hold code:// anchors and [[wiki links]]. No provenance tag, (by:...) stamp, src: citation or closing (date): the server writes those." },
               "provenance": { "type": "string", "enum": ["stated", "inferred", "hunch"] },
               "sources":    { "type": "array", "maxItems": 20, "uniqueItems": true,
-                "description": "At most 20, each cited once. A written line is at most 65,536 bytes.",
                 "items": {
                 "type": "object", "additionalProperties": false, "required": ["title"],
                 "properties": {
@@ -194,7 +191,7 @@
                     "description": "Message number 'm12', a date, or a page 'p.41'." }
                 } } },
               "unsourced":  { "type": "string", "minLength": 1,
-                "description": "Only for a rule or decision the owner states directly with no source to cite: where it was said." },
+                "description": "Only for a rule or decision the owner states directly, with no source: where it was said." },
               "date":       { "type": "string", "pattern": "^[0-9]{4}(-[0-9]{2}(-[0-9]{2})?)?$",
                 "description": "When the observation was true or said. Default: today." },
               "effective_from": { "type": "string", "pattern": "^[0-9]{4}(-[0-9]{2}(-[0-9]{2})?)?$" },
@@ -208,7 +205,7 @@
               "target": { "type": "string", "minLength": 1, "description": "Title of the target note." }
             } } },
           "model": { "type": "string", "maxLength": 200, "pattern": "^[a-z0-9._-]+/[A-Za-z0-9._:-]+$",
-            "description": "The caller's own model as 'provider/model'. Recorded as client-reported. Ignored when the server is configured with a model for this agent." },
+            "description": "Your model as 'provider/model', recorded as client-reported." },
           "verbosity": { "$ref": "#/$defs/Verbosity" }
         } }
     },
