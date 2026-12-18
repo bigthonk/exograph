@@ -2,7 +2,7 @@
 
 - Date: 2026-12-17
 - Decided by: the owner, on a recommendation put the same day ("yeah go ahead")
-- Status: in effect; the token gate is not yet re-measured (below)
+- Status: in effect; measured on 2026-12-18 (below)
 
 ## Why
 
@@ -38,14 +38,30 @@ error, so the code is unchanged and so is every test.
 7,898 characters to 4,948 (37% less); the rest is schema that a call needs (names, types,
 enums, defaults, patterns).
 
-## What is not yet known
+## Measured
 
-The token gate has not been run on the new descriptions: that needs an API key in
-`.env` and one Exograph run of set 2 (199 questions, about four million input tokens at
-the last run, most of them cache reads). The estimate is about 850 fewer tokens a turn,
-2,600 a question, which would move the ratio from 3.12 to about 2.75. The run also shows
-whether accuracy holds (198 of 199 last time). Until it is measured, the gate stays at
-3.5 and the published figures in `docs/EVAL.md` stand.
+On the owner's instruction, before merging: both builds on the 199 questions of
+comparison set 2, side by side on the same evening, on the run directory and questions
+of the published 2026-12-06 run (`eval/compare/results/2026-12-18/`).
+
+| Build | Exact | Input tokens per exact answer | Ratio to the plain agent |
+|---|---|---|---|
+| Shorter descriptions (`6bc1419`) | 199 of 199 | 20,562 | 2.93 |
+| Before them, `main` (`8001313`) | 199 of 199 | 22,450 | 3.20 |
+
+8.4% fewer input tokens per exact answer and no loss of accuracy. Every question group
+got cheaper except access, which is level. On the questions that took as many turns in
+both runs, the saving is a median 731 tokens a turn, close to the estimate of about 850
+made before the run.
+
+Against the other tools of `docs/landscape/matrix.md`, whose rows of 2026-12-06 stand
+since nothing of theirs changed: Exograph now spends fewer input tokens per exact answer
+than any of the memory tools (Krimto, the nearest, 21,465 for 83 exact). Only Zoekt
+(12,818, 42 exact, code only) and the plain agent spend less.
+
+The token gate is lowered from 3.5 to 3.15, so the build before this change would fail
+it (`eval/compare/gate.py`). The README, the matrix and `docs/EVAL.md` give the new
+figures, and keep the 2026-12-06 run as an earlier row.
 
 ## Not done here
 

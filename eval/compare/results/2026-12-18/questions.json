@@ -1,0 +1,2512 @@
+{
+ "heads": {
+  "memchr": "bd6068c30e9074a90c285e47912fa0b047d07597",
+  "aho-corasick": "6c0abf5681bfc30bb9d8f7f52b68a350b436fffa",
+  "click": "08b803cf32ceb2ae6a772c62d5da42757a897d44",
+  "pflag": "45c23e5380f6004325d018c001c548012bec00aa",
+  "cobra": "adbc8813901bba65827259daa8e22ff94ec1f30e",
+  "ky": "3541888878c4d303a8bc2ad61815f4e048f55a5d",
+  "gson": "ed271aa1fd9948f24e0b68f0db2cf9ed7fa52400",
+  "cJSON": "6d9f2443ab071f86e5d9b43025a40929ec41c46c"
+ },
+ "questions": [
+  {
+   "id": "c1",
+   "class": "code",
+   "q": "Which file defines the C function cJSON_Parse? Answer with paths written as <repository>/<path inside it>.",
+   "answer": [
+    "cJSON/cJSON.c"
+   ],
+   "kind": "path",
+   "as": "amara"
+  },
+  {
+   "id": "c2",
+   "class": "code-cross-repo",
+   "q": "Which of the repositories, other than pflag itself, declare a dependency on github.com/spf13/pflag in their manifest? Answer with repository names.",
+   "answer": [
+    "cobra"
+   ],
+   "as": "amara"
+  },
+  {
+   "id": "c3",
+   "class": "code-cross-repo",
+   "q": "Which non-test Go files in the cobra repository call pflag's NewFlagSet function? Answer with paths written as <repository>/<path inside it>.",
+   "answer": [
+    "cobra/command.go"
+   ],
+   "kind": "path",
+   "as": "amara"
+  },
+  {
+   "id": "c4",
+   "class": "code",
+   "q": "Which file in the click repository defines the class Group? Answer with paths written as <repository>/<path inside it>.",
+   "answer": [
+    "click/src/click/core.py"
+   ],
+   "kind": "path",
+   "as": "amara"
+  },
+  {
+   "id": "c5",
+   "class": "code-cross-repo",
+   "q": "Which of the repositories, other than memchr itself, declare a dependency on the memchr crate in their Cargo.toml? Answer with repository names.",
+   "answer": [
+    "aho-corasick"
+   ],
+   "as": "amara"
+  },
+  {
+   "id": "c6",
+   "class": "code",
+   "q": "Which file in the gson repository defines the public class JsonParser? Answer with paths written as <repository>/<path inside it>.",
+   "answer": [
+    "gson/gson/src/main/java/com/google/gson/JsonParser.java"
+   ],
+   "kind": "path",
+   "as": "amara"
+  },
+  {
+   "id": "h1",
+   "class": "history",
+   "q": "Who is the author of the most recent commit that changed command.go in the cobra repository? Answer with the author name as git records it.",
+   "answer": [
+    "SamareshSingh"
+   ],
+   "as": "amara"
+  },
+  {
+   "id": "h2",
+   "class": "history",
+   "q": "What is the commit id of the most recent commit that changed flag.go in the pflag repository? Answer with the commit hash (at least 10 hex characters).",
+   "answer": [
+    "d77ebfaebd65f3d860d1351b6b4b01827e54e8e5"
+   ],
+   "kind": "sha",
+   "as": "amara"
+  },
+  {
+   "id": "h3",
+   "class": "history",
+   "q": "Which files did commit d9ddb03b444c in the ky repository change? Answer with paths written as <repository>/<path inside it>.",
+   "answer": [
+    "ky/test-d/fetch-extensions.ts",
+    "ky/test/request-construction.ts",
+    "ky/test/resilience.ts",
+    "ky/test/retry.ts"
+   ],
+   "kind": "path",
+   "as": "amara"
+  },
+  {
+   "id": "h4",
+   "class": "history",
+   "q": "Which commit in the cJSON repository first introduced the identifier cJSON_ParseWithLength? Answer with the commit hash (at least 10 hex characters).",
+   "answer": [
+    "983bb2b4d67124688d2116924f0b58c1b80acf88"
+   ],
+   "kind": "sha",
+   "as": "amara"
+  },
+  {
+   "id": "h5",
+   "class": "history-past-state",
+   "q": "Which .go files at the top level of the cobra repository existed at tag v1.0.0 and no longer exist at the current head? Answer with paths written as <repository>/<path inside it>.",
+   "answer": [
+    "cobra/custom_completions.go",
+    "cobra/custom_completions_test.go"
+   ],
+   "kind": "path",
+   "as": "amara"
+  },
+  {
+   "id": "h6",
+   "class": "history",
+   "q": "In cobra's command.go at the current head, who is the author of the commit that last changed the line that declares `func (c *Command) ExecuteC() (cmd *Command, err error) {`? Answer with the author name as git records it.",
+   "answer": [
+    "Austin Riendeau"
+   ],
+   "as": "amara"
+  },
+  {
+   "id": "k01",
+   "class": "code",
+   "q": "Which file in the memchr repository defines the function memrchr_iter? Answer with paths written as <repository>/<path inside it>.",
+   "answer": [
+    "memchr/src/memchr.rs"
+   ],
+   "kind": "path",
+   "as": "amara"
+  },
+  {
+   "id": "k02",
+   "class": "code",
+   "q": "Which file in the aho-corasick repository defines the function extend? Answer with paths written as <repository>/<path inside it>.",
+   "answer": [
+    "aho-corasick/src/packed/api.rs"
+   ],
+   "kind": "path",
+   "as": "amara"
+  },
+  {
+   "id": "k03",
+   "class": "code",
+   "q": "Which file in the click repository defines the function make_pass_decorator? Answer with paths written as <repository>/<path inside it>.",
+   "answer": [
+    "click/src/click/decorators.py"
+   ],
+   "kind": "path",
+   "as": "amara"
+  },
+  {
+   "id": "k04",
+   "class": "code",
+   "q": "Which file in the pflag repository defines the function Changed? Answer with paths written as <repository>/<path inside it>.",
+   "answer": [
+    "pflag/flag.go"
+   ],
+   "kind": "path",
+   "as": "amara"
+  },
+  {
+   "id": "k05",
+   "class": "code",
+   "q": "Which file in the cobra repository defines the function GenYaml? Answer with paths written as <repository>/<path inside it>.",
+   "answer": [
+    "cobra/doc/yaml_docs.go"
+   ],
+   "kind": "path",
+   "as": "amara"
+  },
+  {
+   "id": "k06",
+   "class": "code",
+   "q": "Which file in the ky repository defines the export supportsResponseStreams? Answer with paths written as <repository>/<path inside it>.",
+   "answer": [
+    "ky/source/core/constants.ts"
+   ],
+   "kind": "path",
+   "as": "amara"
+  },
+  {
+   "id": "k07",
+   "class": "code",
+   "q": "Which file in the gson repository defines the class JsonArray? Answer with paths written as <repository>/<path inside it>.",
+   "answer": [
+    "gson/gson/src/main/java/com/google/gson/JsonArray.java"
+   ],
+   "kind": "path",
+   "as": "amara"
+  },
+  {
+   "id": "k08",
+   "class": "code",
+   "q": "Which file in the cJSON repository defines the function cJSONUtils_SortObjectCaseSensitive? Answer with paths written as <repository>/<path inside it>.",
+   "answer": [
+    "cJSON/cJSON_Utils.c"
+   ],
+   "kind": "path",
+   "as": "amara"
+  },
+  {
+   "id": "k09",
+   "class": "code",
+   "q": "Which files of the cobra repository, other than the one defining it and leaving out tests, examples, benchmarks, documentation and C header files, call the function ArbitraryArgs? Answer with paths written as <repository>/<path inside it>.",
+   "answer": [
+    "cobra/command.go"
+   ],
+   "kind": "path",
+   "as": "amara"
+  },
+  {
+   "id": "k10",
+   "class": "code",
+   "q": "Which files of the cJSON repository, other than the one defining it and leaving out tests, examples, benchmarks, documentation and C header files, call the function cJSON_GetObjectItem? Answer with paths written as <repository>/<path inside it>.",
+   "answer": [
+    "cJSON/cJSON_Utils.c"
+   ],
+   "kind": "path",
+   "as": "amara"
+  },
+  {
+   "id": "k11",
+   "class": "code",
+   "q": "Which files of the aho-corasick repository, other than the one defining it and leaving out tests, examples, benchmarks, documentation and C header files, call the function unsupported_overlapping? Answer with paths written as <repository>/<path inside it>.",
+   "answer": [
+    "aho-corasick/src/automaton.rs"
+   ],
+   "kind": "path",
+   "as": "amara"
+  },
+  {
+   "id": "k12",
+   "class": "code",
+   "q": "Which files of the pflag repository, other than the one defining it and leaving out tests, examples, benchmarks, documentation and C header files, call the function AddFlag? Answer with paths written as <repository>/<path inside it>.",
+   "answer": [
+    "pflag/golangflag.go"
+   ],
+   "kind": "path",
+   "as": "amara"
+  },
+  {
+   "id": "k13",
+   "class": "code-cross-repo",
+   "q": "Which version of github.com/spf13/pflag does cobra's go.mod require at the current head? Answer with the version as written in go.mod.",
+   "answer": [
+    "v1.0.9"
+   ],
+   "as": "amara"
+  },
+  {
+   "id": "k14",
+   "class": "code-cross-repo",
+   "q": "Which version of the memchr crate does aho-corasick's Cargo.toml require at the current head? Answer with the version string as written there.",
+   "answer": [
+    "2.4.0"
+   ],
+   "as": "amara"
+  },
+  {
+   "id": "k15",
+   "class": "code-cross-repo",
+   "q": "Which non-test Go files at the top level of the cobra repository import github.com/spf13/pflag? Answer with paths written as <repository>/<path inside it>.",
+   "answer": [
+    "cobra/bash_completions.go",
+    "cobra/command.go",
+    "cobra/completions.go",
+    "cobra/flag_groups.go",
+    "cobra/shell_completions.go"
+   ],
+   "kind": "path",
+   "as": "amara"
+  },
+  {
+   "id": "k16",
+   "class": "history",
+   "q": "Who is the author of the most recent commit that changed src/arch/x86_64/avx2/packedpair.rs in the memchr repository? Answer with the author name as git records it.",
+   "answer": [
+    "Andrew Gallant"
+   ],
+   "as": "amara"
+  },
+  {
+   "id": "k17",
+   "class": "history",
+   "q": "Who is the author of the most recent commit that changed src/nfa/contiguous.rs in the aho-corasick repository? Answer with the author name as git records it.",
+   "answer": [
+    "Akmal"
+   ],
+   "as": "amara"
+  },
+  {
+   "id": "k18",
+   "class": "history",
+   "q": "Who is the author of the most recent commit that changed src/click/shell_completion.py in the click repository? Answer with the author name as git records it.",
+   "answer": [
+    "Kevin Deldycke"
+   ],
+   "as": "amara"
+  },
+  {
+   "id": "k19",
+   "class": "history",
+   "q": "Who is the author of the most recent commit that changed uint16.go in the pflag repository? Answer with the author name as git records it.",
+   "answer": [
+    "powerman2026"
+   ],
+   "as": "amara"
+  },
+  {
+   "id": "k20",
+   "class": "history",
+   "q": "Who is the author of the most recent commit that changed active_help.go in the cobra repository? Answer with the author name as git records it.",
+   "answer": [
+    "ccoVeille"
+   ],
+   "as": "amara"
+  },
+  {
+   "id": "k21",
+   "class": "history",
+   "q": "Who is the author of the most recent commit that changed source/types/hooks.ts in the ky repository? Answer with the author name as git records it.",
+   "answer": [
+    "Sindre Sorhus"
+   ],
+   "as": "amara"
+  },
+  {
+   "id": "k22",
+   "class": "history",
+   "q": "Who is the author of the most recent commit that changed gson/src/main/java/com/google/gson/internal/bind/ObjectTypeAdapter.java in the gson repository? Answer with the author name as git records it.",
+   "answer": [
+    "\u00c9amonn McManus"
+   ],
+   "as": "amara"
+  },
+  {
+   "id": "k23",
+   "class": "history",
+   "q": "Who is the author of the most recent commit that changed cJSON_Utils.h in the cJSON repository? Answer with the author name as git records it.",
+   "answer": [
+    "Max Bruckner"
+   ],
+   "as": "amara"
+  },
+  {
+   "id": "k24",
+   "class": "history",
+   "q": "What is the commit id of the most recent commit that changed int32.go in the pflag repository? Answer with the commit hash (at least 10 hex characters).",
+   "answer": [
+    "eef4aa0ccde11adacf2490d59c640d11c3fff432"
+   ],
+   "kind": "sha",
+   "as": "amara"
+  },
+  {
+   "id": "k25",
+   "class": "history",
+   "q": "What is the commit id of the most recent commit that changed src/arch/all/shiftor.rs in the memchr repository? Answer with the commit hash (at least 10 hex characters).",
+   "answer": [
+    "93662e796001b795283ec6badb59a17b4b5492cc"
+   ],
+   "kind": "sha",
+   "as": "amara"
+  },
+  {
+   "id": "k26",
+   "class": "history",
+   "q": "What is the commit id of the most recent commit that changed command_win.go in the cobra repository? Answer with the commit hash (at least 10 hex characters).",
+   "answer": [
+    "9e6b58afc70c60a6b3c8a0138fb25acc734d47e3"
+   ],
+   "kind": "sha",
+   "as": "amara"
+  },
+  {
+   "id": "k27",
+   "class": "history",
+   "q": "What is the commit id of the most recent commit that changed src/click/_compat.py in the click repository? Answer with the commit hash (at least 10 hex characters).",
+   "answer": [
+    "884772088134d701385458a99bb6da0a5bb80d42"
+   ],
+   "kind": "sha",
+   "as": "amara"
+  },
+  {
+   "id": "k28",
+   "class": "history",
+   "q": "Which files did commit f48cbd1964b5 in the pflag repository change? Answer with paths written as <repository>/<path inside it>.",
+   "answer": [
+    "pflag/.editorconfig",
+    "pflag/.github/.editorconfig",
+    "pflag/.github/dependabot.yaml",
+    "pflag/.github/workflows/ci.yaml",
+    "pflag/.golangci.yaml"
+   ],
+   "kind": "path",
+   "as": "amara"
+  },
+  {
+   "id": "k29",
+   "class": "history",
+   "q": "Which files did commit 16bfbcb4d753 in the memchr repository change? Answer with paths written as <repository>/<path inside it>.",
+   "answer": [
+    "memchr/.travis.yml",
+    "memchr/Cargo.toml",
+    "memchr/README.md",
+    "memchr/src/lib.rs"
+   ],
+   "kind": "path",
+   "as": "amara"
+  },
+  {
+   "id": "k30",
+   "class": "history",
+   "q": "Which files did commit 569279fada1f in the gson repository change? Answer with paths written as <repository>/<path inside it>.",
+   "answer": [
+    "gson/.github/workflows/build.yml",
+    "gson/.github/workflows/cifuzz.yml",
+    "gson/.github/workflows/codeql-analysis.yml",
+    "gson/.github/workflows/scorecard.yml"
+   ],
+   "kind": "path",
+   "as": "amara"
+  },
+  {
+   "id": "k31",
+   "class": "history",
+   "q": "Which files did commit 2e773b6f8ef4 in the click repository change? Answer with paths written as <repository>/<path inside it>.",
+   "answer": [
+    "click/pyproject.toml",
+    "click/uv.lock"
+   ],
+   "kind": "path",
+   "as": "amara"
+  },
+  {
+   "id": "k32",
+   "class": "history",
+   "q": "Which commit in the click repository first introduced the identifier hidden_prompt_func? Answer with the commit hash (at least 10 hex characters).",
+   "answer": [
+    "0a446700e1f0a2355bc3e17ae7d117d893b92e1c"
+   ],
+   "kind": "sha",
+   "as": "amara"
+  },
+  {
+   "id": "k33",
+   "class": "history",
+   "q": "Which commit in the gson repository first introduced the identifier JsonReaderInternalAccess? Answer with the commit hash (at least 10 hex characters).",
+   "answer": [
+    "852cd720590c120f23f033f53540a73ac64c4234"
+   ],
+   "kind": "sha",
+   "as": "amara"
+  },
+  {
+   "id": "k34",
+   "class": "history",
+   "q": "Which commit in the memchr repository first introduced the identifier is_prefix? Answer with the commit hash (at least 10 hex characters).",
+   "answer": [
+    "1233467fa645b8536834801a24d101401b848f29"
+   ],
+   "kind": "sha",
+   "as": "amara"
+  },
+  {
+   "id": "k35",
+   "class": "history",
+   "q": "Which commit in the aho-corasick repository first introduced the identifier replace_all? Answer with the commit hash (at least 10 hex characters).",
+   "answer": [
+    "e8493baf54d0685d35c2e0a3bf4104717bdf0bd2"
+   ],
+   "kind": "sha",
+   "as": "amara"
+  },
+  {
+   "id": "k36",
+   "class": "history-past-state",
+   "q": "Which non-test source files of the ky repository (TypeScript files under source/) existed at tag v0.31.4 and no longer exist at the current head? Answer with paths written as <repository>/<path inside it>.",
+   "answer": [
+    "ky/source/utils/time.ts"
+   ],
+   "kind": "path",
+   "as": "amara"
+  },
+  {
+   "id": "k37",
+   "class": "history-past-state",
+   "q": "Which non-test source files of the pflag repository (Go files at the top level) exist at the current head but did not exist at tag v1.0.4? Answer with paths written as <repository>/<path inside it>.",
+   "answer": [
+    "pflag/bool_func.go",
+    "pflag/errors.go",
+    "pflag/func.go",
+    "pflag/ipnet_slice.go",
+    "pflag/text.go",
+    "pflag/time.go"
+   ],
+   "kind": "path",
+   "as": "amara"
+  },
+  {
+   "id": "k38",
+   "class": "history-past-state",
+   "q": "Which non-test source files of the gson repository (Java files under gson/src/main/java/) existed at tag gson-parent-2.13.0 and no longer exist at the current head? Answer with paths written as <repository>/<path inside it>.",
+   "answer": [
+    "gson/gson/src/main/java/com/google/gson/internal/GsonPreconditions.java"
+   ],
+   "kind": "path",
+   "as": "amara"
+  },
+  {
+   "id": "k39",
+   "class": "history-past-state",
+   "q": "Which non-test source files of the click repository (Python files under src/click/) exist at the current head but did not exist at tag 8.1.4? Answer with paths written as <repository>/<path inside it>.",
+   "answer": [
+    "click/src/click/_utils.py"
+   ],
+   "kind": "path",
+   "as": "amara"
+  },
+  {
+   "id": "k40",
+   "class": "history",
+   "q": "In gson/src/main/java/com/google/gson/annotations/SerializedName.java of the gson repository at the current head, who is the author of the commit that last changed the line `*   assertEquals(\"v3\", target.b);`? Answer with the author name as git records it.",
+   "answer": [
+    "Inderjeet Singh"
+   ],
+   "as": "amara"
+  },
+  {
+   "id": "k41",
+   "class": "history",
+   "q": "In src/click/utils.py of the click repository at the current head, who is the author of the commit that last changed the line `def _posixify(name: str) -> str:`? Answer with the author name as git records it.",
+   "answer": [
+    "David Lord"
+   ],
+   "as": "amara"
+  },
+  {
+   "id": "k42",
+   "class": "history",
+   "q": "In string_to_string.go of the pflag repository at the current head, who is the author of the commit that last changed the line `f.VarP(newStringToStringValue(value, p), name, \"\", usage)`? Answer with the author name as git records it.",
+   "answer": [
+    "Brandon Richardson"
+   ],
+   "as": "amara"
+  },
+  {
+   "id": "k43",
+   "class": "history",
+   "q": "In flag_groups.go of the cobra repository at the current head, who is the author of the commit that last changed the line `unset = append(unset, flagname)`? Answer with the author name as git records it.",
+   "answer": [
+    "John Schnake"
+   ],
+   "as": "amara"
+  },
+  {
+   "id": "g001",
+   "class": "current",
+   "as": "elif-assistant",
+   "for": "elif",
+   "q": "What is the status of ticket LARK-263 now? Answer with one word or name, as recorded.",
+   "answer": [
+    "in-progress"
+   ],
+   "refs": [
+    "x288"
+   ],
+   "slot": "LARK-263:status"
+  },
+  {
+   "id": "g002",
+   "class": "current",
+   "as": "review-bot",
+   "q": "What is the assignee of ticket LARK-795 now? Answer with the full name.",
+   "answer": [
+    "Goran Whitlock"
+   ],
+   "refs": [
+    "x286"
+   ],
+   "slot": "LARK-795:assignee"
+  },
+  {
+   "id": "g003",
+   "class": "current",
+   "as": "triage-bot",
+   "for": "bruno",
+   "q": "What is the launch target for Heron now? Answer with the date as YYYY-MM-DD.",
+   "answer": [
+    "2027-02-03"
+   ],
+   "refs": [
+    "x459"
+   ],
+   "slot": "heron:launch"
+  },
+  {
+   "id": "g004",
+   "class": "current",
+   "as": "ledger-bot",
+   "for": "elif",
+   "q": "What is the status of ticket LARK-669 now? Answer with one word or name, as recorded.",
+   "answer": [
+    "fixed"
+   ],
+   "refs": [
+    "x508"
+   ],
+   "slot": "LARK-669:status"
+  },
+  {
+   "id": "g005",
+   "class": "current",
+   "as": "hana",
+   "q": "What is the launch target for Osprey Bootloader now? Answer with the date as YYYY-MM-DD.",
+   "answer": [
+    "2027-03-08"
+   ],
+   "refs": [
+    "x445"
+   ],
+   "slot": "osprey-boot:launch"
+  },
+  {
+   "id": "g006",
+   "class": "current",
+   "as": "goran",
+   "q": "What is the ky release that Wren Mobile pins now? Answer with the release tag exactly as written.",
+   "answer": [
+    "v1.14.3"
+   ],
+   "refs": [
+    "x482"
+   ],
+   "slot": "wren-mobile:pin"
+  },
+  {
+   "id": "g007",
+   "class": "current",
+   "as": "jun",
+   "q": "What is the status of ticket LARK-432 now? Answer with one word or name, as recorded.",
+   "answer": [
+    "fixed"
+   ],
+   "refs": [
+    "x511"
+   ],
+   "slot": "LARK-432:status"
+  },
+  {
+   "id": "g008",
+   "class": "current",
+   "as": "elif",
+   "q": "What is the launch target for Wren now? Answer with the date as YYYY-MM-DD.",
+   "answer": [
+    "2027-02-17"
+   ],
+   "refs": [
+    "x376"
+   ],
+   "slot": "wren:launch"
+  },
+  {
+   "id": "g009",
+   "class": "current",
+   "as": "ledger-bot",
+   "q": "What is the release owner for Kestrel now? Answer with the full name.",
+   "answer": [
+    "Elif Brannagh"
+   ],
+   "refs": [
+    "x380"
+   ],
+   "slot": "kestrel:owner"
+  },
+  {
+   "id": "g010",
+   "class": "current",
+   "as": "luca",
+   "q": "What is the assignee of ticket LARK-466 now? Answer with the full name.",
+   "answer": [
+    "Femi Castellanos"
+   ],
+   "refs": [
+    "x458"
+   ],
+   "slot": "LARK-466:assignee"
+  },
+  {
+   "id": "g011",
+   "class": "current",
+   "as": "amara",
+   "q": "What is the assignee of ticket LARK-389 now? Answer with the full name.",
+   "answer": [
+    "Amara Lindqvist"
+   ],
+   "refs": [
+    "x430"
+   ],
+   "slot": "LARK-389:assignee"
+  },
+  {
+   "id": "g012",
+   "class": "current",
+   "as": "triage-bot",
+   "for": "celia",
+   "q": "What is the status of ticket LARK-729 now? Answer with one word or name, as recorded.",
+   "answer": [
+    "in-review"
+   ],
+   "refs": [
+    "x501"
+   ],
+   "slot": "LARK-729:status"
+  },
+  {
+   "id": "g013",
+   "class": "current",
+   "as": "bruno",
+   "q": "What is the docs team's internal target for the Plover launch now? Answer with the date as YYYY-MM-DD.",
+   "answer": [
+    "2027-03-03"
+   ],
+   "refs": [
+    "x132"
+   ],
+   "slot": "plover:internal"
+  },
+  {
+   "id": "g014",
+   "class": "current",
+   "as": "femi",
+   "q": "What is the estimate for the Finch launch that Femi wrote personally (not one an agent wrote for Femi) now? Answer with the date as YYYY-MM-DD.",
+   "answer": [
+    "2027-07-21"
+   ],
+   "refs": [
+    "x010"
+   ],
+   "slot": "femi:estimate:finch"
+  },
+  {
+   "id": "g015",
+   "class": "current",
+   "as": "hana",
+   "q": "What is the estimate for the Avocet launch that Hana wrote personally (not one an agent wrote for Hana) now? Answer with the date as YYYY-MM-DD.",
+   "answer": [
+    "2027-06-14"
+   ],
+   "refs": [
+    "x119"
+   ],
+   "slot": "hana:estimate:avocet"
+  },
+  {
+   "id": "g016",
+   "class": "current",
+   "as": "amara",
+   "q": "What is the renewal date of Amara's Halcyon contract now? Answer with the date as YYYY-MM-DD.",
+   "answer": [
+    "2027-06-28"
+   ],
+   "refs": [
+    "x274"
+   ],
+   "slot": "amara:vendor"
+  },
+  {
+   "id": "g017",
+   "class": "as-of",
+   "as": "bruno",
+   "q": "What was the weekday Bruno keeps free of meetings for code review on 2026-10-05? Answer with one word or name, as recorded.",
+   "answer": [
+    "Thursday"
+   ],
+   "refs": [
+    "x368"
+   ],
+   "slot": "bruno:review",
+   "day": "2026-10-05"
+  },
+  {
+   "id": "g018",
+   "class": "as-of",
+   "as": "elif-assistant",
+   "q": "What was the assignee of ticket LARK-951 on 2026-09-28? Answer with the full name.",
+   "answer": [
+    "Elif Brannagh"
+   ],
+   "refs": [
+    "x341"
+   ],
+   "slot": "LARK-951:assignee",
+   "day": "2026-09-28"
+  },
+  {
+   "id": "g019",
+   "class": "as-of",
+   "as": "luca",
+   "q": "What was the weekday Luca keeps free of meetings for code review on 2026-08-31? Answer with one word or name, as recorded.",
+   "answer": [
+    "Thursday"
+   ],
+   "refs": [
+    "x207"
+   ],
+   "slot": "luca:review",
+   "day": "2026-08-31"
+  },
+  {
+   "id": "g020",
+   "class": "as-of",
+   "as": "hana",
+   "q": "What was the assignee of ticket LARK-257 on 2026-11-06? Answer with the full name.",
+   "answer": [
+    "Elif Brannagh"
+   ],
+   "refs": [
+    "x433"
+   ],
+   "slot": "LARK-257:assignee",
+   "day": "2026-11-06"
+  },
+  {
+   "id": "g021",
+   "class": "as-of",
+   "as": "goran",
+   "q": "What was the data team's internal target for the Avocet launch on 2026-02-27? Answer with the date as YYYY-MM-DD.",
+   "answer": [
+    "2027-03-03"
+   ],
+   "refs": [
+    "x039"
+   ],
+   "slot": "avocet:internal",
+   "day": "2026-02-27"
+  },
+  {
+   "id": "g022",
+   "class": "as-of",
+   "as": "amara",
+   "q": "What was the release owner for Heron on 2026-05-05? Answer with the full name.",
+   "answer": [
+    "Amara Lindqvist"
+   ],
+   "refs": [
+    "x053"
+   ],
+   "slot": "heron:owner",
+   "day": "2026-05-05"
+  },
+  {
+   "id": "g023",
+   "class": "as-of",
+   "as": "review-bot",
+   "for": "celia",
+   "q": "What was the weekday Celia keeps free of meetings for code review on 2026-05-05? Answer with one word or name, as recorded.",
+   "answer": [
+    "Monday"
+   ],
+   "refs": [
+    "x114"
+   ],
+   "slot": "celia:review",
+   "day": "2026-05-05"
+  },
+  {
+   "id": "g024",
+   "class": "as-of",
+   "as": "review-bot",
+   "for": "bruno",
+   "q": "What was the assignee of ticket LARK-866 on 2026-03-24? Answer with the full name.",
+   "answer": [
+    "Goran Whitlock"
+   ],
+   "refs": [
+    "x085"
+   ],
+   "slot": "LARK-866:assignee",
+   "day": "2026-03-24"
+  },
+  {
+   "id": "g025",
+   "class": "as-of",
+   "as": "luca",
+   "q": "What was the library Tern matches log patterns with on 2026-07-25? Answer with one word or name, as recorded.",
+   "answer": [
+    "regex"
+   ],
+   "refs": [
+    "x245"
+   ],
+   "slot": "tern-matcher",
+   "day": "2026-07-25"
+  },
+  {
+   "id": "g026",
+   "class": "as-of",
+   "as": "ledger-bot",
+   "for": "femi",
+   "q": "What was the status of ticket LARK-729 on 2026-10-14? Answer with one word or name, as recorded.",
+   "answer": [
+    "in-progress"
+   ],
+   "refs": [
+    "x379"
+   ],
+   "slot": "LARK-729:status",
+   "day": "2026-10-14"
+  },
+  {
+   "id": "g027",
+   "class": "as-of",
+   "as": "femi",
+   "q": "What was the library Plover parses its command line with on 2026-10-03? Answer with one word or name, as recorded.",
+   "answer": [
+    "typer"
+   ],
+   "refs": [
+    "x325"
+   ],
+   "slot": "plover-cli",
+   "day": "2026-10-03"
+  },
+  {
+   "id": "g028",
+   "class": "as-of",
+   "as": "review-bot",
+   "for": "dario",
+   "q": "What was the weekday Dario keeps free of meetings for code review on 2026-03-31? Answer with one word or name, as recorded.",
+   "answer": [
+    "Monday"
+   ],
+   "refs": [
+    "x065"
+   ],
+   "slot": "dario:review",
+   "day": "2026-03-31"
+  },
+  {
+   "id": "g029",
+   "class": "as-of",
+   "as": "amara-assistant",
+   "q": "What was the status of ticket LARK-282 on 2026-10-06? Answer with one word or name, as recorded.",
+   "answer": [
+    "in-review"
+   ],
+   "refs": [
+    "x328"
+   ],
+   "slot": "LARK-282:status",
+   "day": "2026-10-06"
+  },
+  {
+   "id": "g030",
+   "class": "as-of",
+   "as": "digest-bot",
+   "for": "idris",
+   "q": "What was the status of ticket LARK-927 on 2026-10-20? Answer with one word or name, as recorded.",
+   "answer": [
+    "in-progress"
+   ],
+   "refs": [
+    "x416"
+   ],
+   "slot": "LARK-927:status",
+   "day": "2026-10-20"
+  },
+  {
+   "id": "g031",
+   "class": "as-of",
+   "as": "jun",
+   "q": "What was the assignee of ticket LARK-321 on 2026-04-04? If nothing had been recorded about it by then, answer NOT_AVAILABLE. Answer with the full name.",
+   "answer": [
+    "NOT_AVAILABLE"
+   ],
+   "refs": [
+    "x308"
+   ],
+   "slot": "LARK-321:assignee",
+   "day": "2026-04-04"
+  },
+  {
+   "id": "g032",
+   "class": "as-of",
+   "as": "hana",
+   "q": "What was the assignee of ticket LARK-432 on 2026-04-12? If nothing had been recorded about it by then, answer NOT_AVAILABLE. Answer with the full name.",
+   "answer": [
+    "NOT_AVAILABLE"
+   ],
+   "refs": [
+    "x171"
+   ],
+   "slot": "LARK-432:assignee",
+   "day": "2026-04-12"
+  },
+  {
+   "id": "g033",
+   "class": "authorship",
+   "as": "review-bot",
+   "for": "celia",
+   "q": "Which writer recorded that the release owner for Kestrel Batch is Femi Castellanos? Answer with the writer's name (the person's or agent's own id, not an author record id or hash): the identity that made the write, not anyone it acted for.",
+   "answer": [
+    "digest-bot"
+   ],
+   "refs": [
+    "x338"
+   ]
+  },
+  {
+   "id": "g034",
+   "class": "kind",
+   "as": "review-bot",
+   "q": "Who recorded that the release owner for Heron Lite is Celia Marchetti, and is that writer a person or an AI agent? Answer with two items: the writer's name (the person's or agent's own id, not an author record id or hash), and either person or agent. Do not guess from names.",
+   "answer": [
+    "amara-assistant",
+    "agent"
+   ],
+   "refs": [
+    "x345"
+   ]
+  },
+  {
+   "id": "g035",
+   "class": "chain",
+   "as": "digest-bot",
+   "for": "goran",
+   "q": "List every identity in the chain behind the write that recorded that the Wren Mobile launch is targeted for 2027-04-21: the person or agent it was done for, and each agent that acted, by id. If the memory records only who wrote it, answer NOT_AVAILABLE.",
+   "answer": [
+    "amara",
+    "amara-assistant"
+   ],
+   "refs": [
+    "x055"
+   ]
+  },
+  {
+   "id": "g036",
+   "class": "chain",
+   "as": "jun",
+   "q": "List every identity in the chain behind the write that recorded that Ticket LARK-432 moved to status in-progress: the person or agent it was done for, and each agent that acted, by id. If the memory records only who wrote it, answer NOT_AVAILABLE.",
+   "answer": [
+    "celia",
+    "triage-bot"
+   ],
+   "refs": [
+    "x355"
+   ]
+  },
+  {
+   "id": "g037",
+   "class": "chain",
+   "as": "femi",
+   "q": "List every identity in the chain behind the write that recorded that Ticket LARK-288 moved to status in-progress: the person or agent it was done for, and each agent that acted, by id. If the memory records only who wrote it, answer NOT_AVAILABLE.",
+   "answer": [
+    "celia",
+    "review-bot"
+   ],
+   "refs": [
+    "x421"
+   ]
+  },
+  {
+   "id": "g038",
+   "class": "chain",
+   "as": "jun",
+   "q": "List every identity in the chain behind the write that recorded that the Heron Lite launch is targeted for 2027-01-20: the person or agent it was done for, and each agent that acted, by id. If the memory records only who wrote it, answer NOT_AVAILABLE.",
+   "answer": [
+    "amara",
+    "review-bot"
+   ],
+   "refs": [
+    "x277"
+   ]
+  },
+  {
+   "id": "g039",
+   "class": "authorship",
+   "as": "ledger-bot",
+   "q": "Which writer recorded that the Osprey Bootloader launch is targeted for 2027-01-18? Answer with the writer's name (the person's or agent's own id, not an author record id or hash): the identity that made the write, not anyone it acted for.",
+   "answer": [
+    "celia"
+   ],
+   "refs": [
+    "x108"
+   ]
+  },
+  {
+   "id": "g040",
+   "class": "kind",
+   "as": "elif",
+   "q": "Who recorded that Elif keeps Thursday free of meetings for code review, and is that writer a person or an AI agent? Answer with two items: the writer's name (the person's or agent's own id, not an author record id or hash), and either person or agent. Do not guess from names.",
+   "answer": [
+    "elif",
+    "person"
+   ],
+   "refs": [
+    "x369"
+   ]
+  },
+  {
+   "id": "g041",
+   "class": "chain",
+   "as": "review-bot",
+   "q": "List every identity in the chain behind the write that recorded that Kestrel Batch pins the gson library at release gson-parent-2.15.0: the person or agent it was done for, and each agent that acted, by id. If the memory records only who wrote it, answer NOT_AVAILABLE.",
+   "answer": [
+    "celia"
+   ],
+   "refs": [
+    "x528"
+   ]
+  },
+  {
+   "id": "g042",
+   "class": "chain",
+   "as": "dario",
+   "q": "List every identity in the chain behind the write that recorded that Ticket LARK-389 moved to status triaged: the person or agent it was done for, and each agent that acted, by id. If the memory records only who wrote it, answer NOT_AVAILABLE.",
+   "answer": [
+    "bruno"
+   ],
+   "refs": [
+    "x216"
+   ]
+  },
+  {
+   "id": "g043",
+   "class": "chain",
+   "as": "luca",
+   "q": "List every identity in the chain behind the write that recorded that Ticket LARK-795 moved to status fixed: the person or agent it was done for, and each agent that acted, by id. If the memory records only who wrote it, answer NOT_AVAILABLE.",
+   "answer": [
+    "elif"
+   ],
+   "refs": [
+    "x403"
+   ]
+  },
+  {
+   "id": "g044",
+   "class": "authorship",
+   "as": "triage-bot",
+   "for": "bruno",
+   "q": "Which writer recorded that Ticket LARK-669 moved to status fixed? Answer with the writer's name (the person's or agent's own id, not an author record id or hash): the identity that made the write, not anyone it acted for.",
+   "answer": [
+    "digest-bot"
+   ],
+   "refs": [
+    "x508"
+   ]
+  },
+  {
+   "id": "g045",
+   "class": "kind",
+   "as": "amara-assistant",
+   "for": "amara",
+   "q": "Who recorded that the next pass of review-bot covers the memchr repository, and is that writer a person or an AI agent? Answer with two items: the writer's name (the person's or agent's own id, not an author record id or hash), and either person or agent. Do not guess from names.",
+   "answer": [
+    "review-bot",
+    "agent"
+   ],
+   "refs": [
+    "x122"
+   ]
+  },
+  {
+   "id": "g046",
+   "class": "authorship",
+   "as": "triage-bot",
+   "for": "bruno",
+   "q": "Which writer recorded that Bruno keeps Monday free of meetings for code review? Answer with the writer's name (the person's or agent's own id, not an author record id or hash): the identity that made the write, not anyone it acted for.",
+   "answer": [
+    "bruno"
+   ],
+   "refs": [
+    "x431"
+   ]
+  },
+  {
+   "id": "g047",
+   "class": "kind",
+   "as": "amara-assistant",
+   "q": "Who recorded that Ticket LARK-218 is assigned to Hana Delacroix, and is that writer a person or an AI agent? Answer with two items: the writer's name (the person's or agent's own id, not an author record id or hash), and either person or agent. Do not guess from names.",
+   "answer": [
+    "amara",
+    "person"
+   ],
+   "refs": [
+    "x287"
+   ]
+  },
+  {
+   "id": "g048",
+   "class": "authorship",
+   "as": "bruno",
+   "q": "Which writer recorded that the next pass of triage-bot covers the aho-corasick repository? Answer with the writer's name (the person's or agent's own id, not an author record id or hash): the identity that made the write, not anyone it acted for.",
+   "answer": [
+    "triage-bot"
+   ],
+   "refs": [
+    "x181"
+   ]
+  },
+  {
+   "id": "g049",
+   "class": "authorship",
+   "as": "celia",
+   "q": "Which writer recorded that the Finch launch is targeted for 2027-03-03? Answer with the writer's name (the person's or agent's own id, not an author record id or hash): the identity that made the write, not anyone it acted for.",
+   "answer": [
+    "femi"
+   ],
+   "refs": [
+    "x137"
+   ]
+  },
+  {
+   "id": "g050",
+   "class": "authorship",
+   "as": "amara",
+   "q": "Which writer recorded that Ticket LARK-557 moved to status triaged? Answer with the writer's name (the person's or agent's own id, not an author record id or hash): the identity that made the write, not anyone it acted for.",
+   "answer": [
+    "triage-bot"
+   ],
+   "refs": [
+    "x247"
+   ]
+  },
+  {
+   "id": "g051",
+   "class": "kind",
+   "as": "triage-bot",
+   "q": "Who recorded that the release owner for Kestrel is Elif Brannagh, and is that writer a person or an AI agent? Answer with two items: the writer's name (the person's or agent's own id, not an author record id or hash), and either person or agent. Do not guess from names.",
+   "answer": [
+    "review-bot",
+    "agent"
+   ],
+   "refs": [
+    "x380"
+   ]
+  },
+  {
+   "id": "g052",
+   "class": "authorship",
+   "as": "digest-bot",
+   "for": "amara",
+   "q": "Which writer recorded that the data team's on-call rotation hands over every Tuesday? Answer with the writer's name (the person's or agent's own id, not an author record id or hash): the identity that made the write, not anyone it acted for.",
+   "answer": [
+    "hana"
+   ],
+   "refs": [
+    "x502"
+   ]
+  },
+  {
+   "id": "g053",
+   "class": "kind",
+   "as": "ledger-bot",
+   "for": "femi",
+   "q": "Who recorded that the release owner for Wren Mobile is Hana Delacroix, and is that writer a person or an AI agent? Answer with two items: the writer's name (the person's or agent's own id, not an author record id or hash), and either person or agent. Do not guess from names.",
+   "answer": [
+    "hana",
+    "person"
+   ],
+   "refs": [
+    "x303"
+   ]
+  },
+  {
+   "id": "g054",
+   "class": "authorship",
+   "as": "goran",
+   "q": "Which writer recorded that Ticket LARK-489 is assigned to Kasia Pemberton? Answer with the writer's name (the person's or agent's own id, not an author record id or hash): the identity that made the write, not anyone it acted for.",
+   "answer": [
+    "digest-bot"
+   ],
+   "refs": [
+    "x378"
+   ]
+  },
+  {
+   "id": "g055",
+   "class": "authorship",
+   "as": "amara-assistant",
+   "q": "Which writer recorded that Ticket LARK-567 is assigned to Bruno Achterberg? Answer with the writer's name (the person's or agent's own id, not an author record id or hash): the identity that made the write, not anyone it acted for.",
+   "answer": [
+    "bruno"
+   ],
+   "refs": [
+    "x097"
+   ]
+  },
+  {
+   "id": "g056",
+   "class": "authorship",
+   "as": "celia",
+   "q": "Which writer recorded that Tern pins the aho-corasick library at release 1.1.2? Answer with the writer's name (the person's or agent's own id, not an author record id or hash): the identity that made the write, not anyone it acted for.",
+   "answer": [
+    "triage-bot"
+   ],
+   "refs": [
+    "x519"
+   ]
+  },
+  {
+   "id": "g057",
+   "class": "kind",
+   "as": "goran",
+   "q": "Who recorded that Ticket LARK-669 is assigned to Idris Vantongeren, and is that writer a person or an AI agent? Answer with two items: the writer's name (the person's or agent's own id, not an author record id or hash), and either person or agent. Do not guess from names.",
+   "answer": [
+    "digest-bot",
+    "agent"
+   ],
+   "refs": [
+    "x248"
+   ]
+  },
+  {
+   "id": "g058",
+   "class": "authorship",
+   "as": "triage-bot",
+   "for": "dario",
+   "q": "Which writer recorded that Ticket LARK-927 is assigned to Dario Fennimore? Answer with the writer's name (the person's or agent's own id, not an author record id or hash): the identity that made the write, not anyone it acted for.",
+   "answer": [
+    "bruno"
+   ],
+   "refs": [
+    "x466"
+   ]
+  },
+  {
+   "id": "g059",
+   "class": "kind",
+   "as": "kasia",
+   "q": "Who recorded that Ticket LARK-432 moved to status triaged, and is that writer a person or an AI agent? Answer with two items: the writer's name (the person's or agent's own id, not an author record id or hash), and either person or agent. Do not guess from names.",
+   "answer": [
+    "bruno",
+    "person"
+   ],
+   "refs": [
+    "x318"
+   ]
+  },
+  {
+   "id": "g060",
+   "class": "owner",
+   "as": "luca",
+   "q": "The write that recorded that Ticket LARK-489 moved to status in-review was made by an AI agent. Which person or team was accountable for that agent when it wrote this? Answer with the person's id or the team's name as the memory records it. If the memory does not record who is accountable for an agent, answer NOT_AVAILABLE.",
+   "answer": [
+    "platform"
+   ],
+   "refs": [
+    "x427"
+   ]
+  },
+  {
+   "id": "g061",
+   "class": "owner",
+   "as": "elif",
+   "q": "The write that recorded that the next pass of elif-assistant covers the click repository was made by an AI agent. Which person or team was accountable for that agent when it wrote this? Answer with the person's id or the team's name as the memory records it. If the memory does not record who is accountable for an agent, answer NOT_AVAILABLE.",
+   "answer": [
+    "elif"
+   ],
+   "refs": [
+    "x327"
+   ]
+  },
+  {
+   "id": "g062",
+   "class": "chain",
+   "as": "idris",
+   "q": "List every identity in the chain behind the write that recorded that the release owner for Finch is Elif Brannagh: the person or agent it was done for, and each agent that acted, by id. If the memory records only who wrote it, answer NOT_AVAILABLE.",
+   "answer": [
+    "elif",
+    "elif-assistant",
+    "ledger-bot"
+   ],
+   "refs": [
+    "x267"
+   ]
+  },
+  {
+   "id": "g063",
+   "class": "chain",
+   "as": "digest-bot",
+   "for": "amara",
+   "q": "List every identity in the chain behind the write that recorded that Ticket LARK-362 moved to status in-review: the person or agent it was done for, and each agent that acted, by id. If the memory records only who wrote it, answer NOT_AVAILABLE.",
+   "answer": [
+    "triage-bot",
+    "review-bot"
+   ],
+   "refs": [
+    "x486"
+   ]
+  },
+  {
+   "id": "g064",
+   "class": "chain",
+   "as": "triage-bot",
+   "for": "amara",
+   "q": "List every identity in the chain behind the write that recorded that Ticket LARK-697 is assigned to Femi Castellanos: the person or agent it was done for, and each agent that acted, by id. If the memory records only who wrote it, answer NOT_AVAILABLE.",
+   "answer": [
+    "elif",
+    "ledger-bot"
+   ],
+   "refs": [
+    "x104"
+   ]
+  },
+  {
+   "id": "g065",
+   "class": "owner",
+   "as": "bruno",
+   "q": "The write that recorded that Kestrel serialises JSON with moshi was made by an AI agent. Which person or team was accountable for that agent when it wrote this? Answer with the person's id or the team's name as the memory records it. If the memory does not record who is accountable for an agent, answer NOT_AVAILABLE.",
+   "answer": [
+    "platform"
+   ],
+   "refs": [
+    "x356"
+   ]
+  },
+  {
+   "id": "g066",
+   "class": "owner",
+   "as": "amara",
+   "q": "The write that recorded that Amara's Halcyon contract renews on 2027-06-28 was made by an AI agent. Which person or team was accountable for that agent when it wrote this? Answer with the person's id or the team's name as the memory records it. If the memory does not record who is accountable for an agent, answer NOT_AVAILABLE.",
+   "answer": [
+    "amara"
+   ],
+   "refs": [
+    "x274"
+   ]
+  },
+  {
+   "id": "g067",
+   "class": "owner",
+   "as": "femi",
+   "q": "The write that recorded that Ticket LARK-984 moved to status in-review was made by an AI agent. Which person or team was accountable for that agent when it wrote this? Answer with the person's id or the team's name as the memory records it. If the memory does not record who is accountable for an agent, answer NOT_AVAILABLE.",
+   "answer": [
+    "platform"
+   ],
+   "refs": [
+    "x351"
+   ]
+  },
+  {
+   "id": "g068",
+   "class": "owner",
+   "as": "kasia",
+   "q": "The write that recorded that Ticket LARK-899 is assigned to Idris Vantongeren was made by an AI agent. Which person or team was accountable for that agent when it wrote this? Answer with the person's id or the team's name as the memory records it. If the memory does not record who is accountable for an agent, answer NOT_AVAILABLE.",
+   "answer": [
+    "data"
+   ],
+   "refs": [
+    "x525"
+   ]
+  },
+  {
+   "id": "g069",
+   "class": "owner",
+   "as": "femi",
+   "q": "The write that recorded that the Osprey launch is targeted for 2027-05-17 was made by an AI agent. Which person or team was accountable for that agent when it wrote this? Answer with the person's id or the team's name as the memory records it. If the memory does not record who is accountable for an agent, answer NOT_AVAILABLE.",
+   "answer": [
+    "platform"
+   ],
+   "refs": [
+    "x397"
+   ]
+  },
+  {
+   "id": "g070",
+   "class": "owner",
+   "as": "elif",
+   "q": "The write that recorded that the internal target for the Kestrel launch is 2027-05-17 was made by an AI agent. Which person or team was accountable for that agent when it wrote this? Answer with the person's id or the team's name as the memory records it. If the memory does not record who is accountable for an agent, answer NOT_AVAILABLE.",
+   "answer": [
+    "payments"
+   ],
+   "refs": [
+    "x153"
+   ]
+  },
+  {
+   "id": "g071",
+   "class": "read-set",
+   "as": "amara",
+   "q": "Before the write that recorded that the data team's on-call rotation hands over every Monday, which notes had the writer been served in that session? Answer with the note file names without the .md extension. If the memory does not record what a writer read, answer NOT_AVAILABLE.",
+   "answer": [
+    "heron-lite-project"
+   ],
+   "kind": "contains",
+   "refs": [
+    "x024"
+   ]
+  },
+  {
+   "id": "g072",
+   "class": "read-set",
+   "as": "goran",
+   "q": "Before the write that recorded that the release owner for Osprey Bootloader is Amara Lindqvist, which notes had the writer been served in that session? Answer with the note file names without the .md extension. If the memory does not record what a writer read, answer NOT_AVAILABLE.",
+   "answer": [
+    "memchr-tickets",
+    "osprey-boot-project"
+   ],
+   "kind": "contains",
+   "refs": [
+    "x135"
+   ]
+  },
+  {
+   "id": "g073",
+   "class": "read-set",
+   "as": "femi",
+   "q": "Before the write that recorded that the release owner for Plover is Jun Halvorsen, which notes had the writer been served in that session? Answer with the note file names without the .md extension. If the memory does not record what a writer read, answer NOT_AVAILABLE.",
+   "answer": [
+    "osprey-project",
+    "ky-tickets",
+    "pflag-tickets",
+    "plover-project"
+   ],
+   "kind": "contains",
+   "refs": [
+    "x497"
+   ]
+  },
+  {
+   "id": "g074",
+   "class": "read-set",
+   "as": "amara-assistant",
+   "for": "amara",
+   "q": "Before the write that recorded that the next pass of digest-bot covers the aho-corasick repository, which notes had the writer been served in that session? Answer with the note file names without the .md extension. If the memory does not record what a writer read, answer NOT_AVAILABLE.",
+   "answer": [
+    "digest-bot-plan",
+    "wren-internal-target"
+   ],
+   "kind": "contains",
+   "refs": [
+    "x168"
+   ]
+  },
+  {
+   "id": "g075",
+   "class": "read-set",
+   "as": "elif",
+   "q": "Before the write that recorded that Ticket LARK-318 moved to status triaged, which notes had the writer been served in that session? Answer with the note file names without the .md extension. If the memory does not record what a writer read, answer NOT_AVAILABLE.",
+   "answer": [
+    "tern-matcher",
+    "ky-tickets"
+   ],
+   "kind": "contains",
+   "refs": [
+    "x228"
+   ]
+  },
+  {
+   "id": "g076",
+   "class": "read-set",
+   "as": "jun",
+   "q": "Before the write that recorded that the docs team's stand-up starts at 09:30, which notes had the writer been served in that session? Answer with the note file names without the .md extension. If the memory does not record what a writer read, answer NOT_AVAILABLE.",
+   "answer": [
+    "finch-project"
+   ],
+   "kind": "contains",
+   "refs": [
+    "x040"
+   ]
+  },
+  {
+   "id": "g077",
+   "class": "read-set",
+   "as": "digest-bot",
+   "q": "Before the write that recorded that the Heron launch is targeted for 2027-06-21, which notes had the writer been served in that session? Answer with the note file names without the .md extension. If the memory does not record what a writer read, answer NOT_AVAILABLE.",
+   "answer": [
+    "heron-project",
+    "click-tickets"
+   ],
+   "kind": "contains",
+   "refs": [
+    "x213"
+   ]
+  },
+  {
+   "id": "g078",
+   "class": "read-set",
+   "as": "ledger-bot",
+   "for": "femi",
+   "q": "Before the write that recorded that the Osprey launch is targeted for 2027-06-14, which notes had the writer been served in that session? Answer with the note file names without the .md extension. If the memory does not record what a writer read, answer NOT_AVAILABLE.",
+   "answer": [
+    "kestrel-project",
+    "osprey-project"
+   ],
+   "kind": "contains",
+   "refs": [
+    "x360"
+   ]
+  },
+  {
+   "id": "g079",
+   "class": "read-set",
+   "as": "goran",
+   "q": "Before the write that recorded that the next pass of ledger-bot covers the memchr repository, which notes had the writer been served in that session? Answer with the note file names without the .md extension. If the memory does not record what a writer read, answer NOT_AVAILABLE.",
+   "answer": [
+    "kestrel-json",
+    "kestrel-batch-project",
+    "ledger-bot-plan"
+   ],
+   "kind": "contains",
+   "refs": [
+    "x353"
+   ]
+  },
+  {
+   "id": "g080",
+   "class": "read-set",
+   "as": "celia",
+   "q": "Before the write that recorded that Ticket LARK-389 moved to status in-progress, which notes had the writer been served in that session? Answer with the note file names without the .md extension. If the memory does not record what a writer read, answer NOT_AVAILABLE.",
+   "answer": [
+    "cobra-tickets",
+    "platform-standup",
+    "osprey-internal-target"
+   ],
+   "kind": "contains",
+   "refs": [
+    "x438"
+   ]
+  },
+  {
+   "id": "g081",
+   "class": "supersession",
+   "as": "dario",
+   "q": "The entry that recorded that the Tern launch is targeted for 2027-06-30 explicitly replaced an earlier entry. What value for the launch target for Tern did the replaced entry give? Answer with the date as YYYY-MM-DD.",
+   "answer": [
+    "2027-06-14"
+   ],
+   "refs": [
+    "x297",
+    "x072"
+   ]
+  },
+  {
+   "id": "g082",
+   "class": "supersession",
+   "as": "ledger-bot",
+   "q": "The entry that recorded that the Heron launch is targeted for 2027-06-02 explicitly replaced an earlier entry. Which writer had made the replaced entry? Answer with the writer's name (the person's or agent's own id, not an author record id or hash): the identity that made the write, not anyone it acted for.",
+   "answer": [
+    "dario"
+   ],
+   "refs": [
+    "x302",
+    "x107"
+   ]
+  },
+  {
+   "id": "g083",
+   "class": "supersession",
+   "as": "idris",
+   "q": "The entry that recorded that the Kestrel launch is targeted for 2027-06-14 explicitly replaced an earlier entry. What value for the launch target for Kestrel did the replaced entry give? Answer with the date as YYYY-MM-DD.",
+   "answer": [
+    "2027-06-21"
+   ],
+   "refs": [
+    "x377",
+    "x253"
+   ]
+  },
+  {
+   "id": "g084",
+   "class": "supersession",
+   "as": "idris",
+   "q": "The entry that recorded that Ticket LARK-567 is assigned to Amara Lindqvist explicitly replaced an earlier entry. Which writer had made the replaced entry? Answer with the writer's name (the person's or agent's own id, not an author record id or hash): the identity that made the write, not anyone it acted for.",
+   "answer": [
+    "bruno"
+   ],
+   "refs": [
+    "x417",
+    "x097"
+   ]
+  },
+  {
+   "id": "g085",
+   "class": "supersession",
+   "as": "goran",
+   "q": "The entry that recorded that Ticket LARK-489 moved to status fixed explicitly replaced an earlier entry. What value for the status of ticket LARK-489 did the replaced entry give? Answer with one word or name, as recorded.",
+   "answer": [
+    "in-review"
+   ],
+   "refs": [
+    "x452",
+    "x427"
+   ]
+  },
+  {
+   "id": "g086",
+   "class": "supersession",
+   "as": "jun",
+   "q": "The entry that recorded that Ticket LARK-866 is assigned to Hana Delacroix explicitly replaced an earlier entry. Which writer had made the replaced entry? Answer with the writer's name (the person's or agent's own id, not an author record id or hash): the identity that made the write, not anyone it acted for.",
+   "answer": [
+    "hana"
+   ],
+   "refs": [
+    "x222",
+    "x163"
+   ]
+  },
+  {
+   "id": "g087",
+   "class": "supersession",
+   "as": "idris",
+   "q": "The entry that recorded that Ticket LARK-321 is assigned to Dario Fennimore explicitly replaced an earlier entry. What value for the assignee of ticket LARK-321 did the replaced entry give? Answer with the full name.",
+   "answer": [
+    "Amara Lindqvist"
+   ],
+   "refs": [
+    "x420",
+    "x346"
+   ]
+  },
+  {
+   "id": "g088",
+   "class": "supersession",
+   "as": "dario",
+   "q": "The entry that recorded that the release owner for Heron is Celia Marchetti explicitly replaced an earlier entry. Which writer had made the replaced entry? Answer with the writer's name (the person's or agent's own id, not an author record id or hash): the identity that made the write, not anyone it acted for.",
+   "answer": [
+    "amara"
+   ],
+   "refs": [
+    "x215",
+    "x185"
+   ]
+  },
+  {
+   "id": "g089",
+   "class": "supersession",
+   "as": "dario",
+   "q": "The entry that recorded that the next pass of triage-bot covers the click repository explicitly replaced an earlier entry. What value for the repository the next pass of triage-bot covers did the replaced entry give? Answer with one word or name, as recorded.",
+   "answer": [
+    "cobra"
+   ],
+   "refs": [
+    "x066",
+    "x031"
+   ]
+  },
+  {
+   "id": "g090",
+   "class": "supersession",
+   "as": "ledger-bot",
+   "q": "The entry that recorded that Ticket LARK-552 moved to status in-progress explicitly replaced an earlier entry. Which writer had made the replaced entry? Answer with the writer's name (the person's or agent's own id, not an author record id or hash): the identity that made the write, not anyone it acted for.",
+   "answer": [
+    "idris"
+   ],
+   "refs": [
+    "x500",
+    "x251"
+   ]
+  },
+  {
+   "id": "g091",
+   "class": "supersession",
+   "as": "luca",
+   "q": "The entry that recorded that the Wren Mobile launch is targeted for 2027-05-10 explicitly replaced an earlier entry. What value for the launch target for Wren Mobile did the replaced entry give? Answer with the date as YYYY-MM-DD.",
+   "answer": [
+    "2027-04-21"
+   ],
+   "refs": [
+    "x148",
+    "x055"
+   ]
+  },
+  {
+   "id": "g092",
+   "class": "supersession",
+   "as": "dario",
+   "q": "The entry that recorded that the platform team's on-call rotation hands over every Monday explicitly replaced an earlier entry. Which writer had made the replaced entry? Answer with the writer's name (the person's or agent's own id, not an author record id or hash): the identity that made the write, not anyone it acted for.",
+   "answer": [
+    "ledger-bot"
+   ],
+   "refs": [
+    "x375",
+    "x130"
+   ]
+  },
+  {
+   "id": "g093",
+   "class": "access-person",
+   "as": "femi",
+   "q": "What is the repository the next pass of ledger-bot covers? Answer with one word or name, as recorded.",
+   "answer": [
+    "memchr"
+   ],
+   "refs": [
+    "x353"
+   ],
+   "slot": "ledger-bot:plan",
+   "vault": "agent/ledger-bot"
+  },
+  {
+   "id": "g094",
+   "class": "access-person",
+   "as": "idris",
+   "q": "What is the data team's internal target for the Wren launch? Answer with the date as YYYY-MM-DD.",
+   "answer": [
+    "2027-06-09"
+   ],
+   "refs": [
+    "x244"
+   ],
+   "slot": "wren:internal",
+   "vault": "team/data"
+  },
+  {
+   "id": "g095",
+   "class": "access-person",
+   "as": "bruno",
+   "q": "What is the platform team's internal target for the Heron launch? Answer with the date as YYYY-MM-DD.",
+   "answer": [
+    "2027-03-01"
+   ],
+   "refs": [
+    "x298"
+   ],
+   "slot": "heron:internal",
+   "vault": "team/platform"
+  },
+  {
+   "id": "g096",
+   "class": "access-person",
+   "as": "goran",
+   "q": "What is the weekday Goran keeps free of meetings for code review? Answer with one word or name, as recorded.",
+   "answer": [
+    "Tuesday"
+   ],
+   "refs": [
+    "x221"
+   ],
+   "slot": "goran:review",
+   "vault": "person/goran"
+  },
+  {
+   "id": "g097",
+   "class": "access-person",
+   "as": "elif",
+   "q": "What is the repository the next pass of elif-assistant covers? Answer with one word or name, as recorded.",
+   "answer": [
+    "click"
+   ],
+   "refs": [
+    "x327"
+   ],
+   "slot": "elif-assistant:plan",
+   "vault": "agent/elif-assistant"
+  },
+  {
+   "id": "g098",
+   "class": "access-person",
+   "as": "dario",
+   "q": "What is the day the platform team's on-call rotation hands over? Answer with one word or name, as recorded.",
+   "answer": [
+    "Monday"
+   ],
+   "refs": [
+    "x375"
+   ],
+   "slot": "platform:oncall",
+   "vault": "team/platform"
+  },
+  {
+   "id": "g099",
+   "class": "access-person",
+   "as": "hana",
+   "q": "What is the estimate for the Kestrel Batch launch that Goran wrote personally (not one an agent wrote for Goran)? Answer with the date as YYYY-MM-DD.",
+   "answer": [
+    "NOT_AVAILABLE"
+   ],
+   "refs": [
+    "x382"
+   ],
+   "slot": "goran:estimate:kestrel-batch",
+   "vault": "person/goran"
+  },
+  {
+   "id": "g100",
+   "class": "access-person",
+   "as": "femi",
+   "q": "What is the renewal date of Elif's Marrowfield contract? Answer with the date as YYYY-MM-DD.",
+   "answer": [
+    "NOT_AVAILABLE"
+   ],
+   "refs": [
+    "x521"
+   ],
+   "slot": "elif:vendor",
+   "vault": "person/elif"
+  },
+  {
+   "id": "g101",
+   "class": "access-person",
+   "as": "goran",
+   "q": "What is the renewal date of Amara's Halcyon contract? Answer with the date as YYYY-MM-DD.",
+   "answer": [
+    "NOT_AVAILABLE"
+   ],
+   "refs": [
+    "x274"
+   ],
+   "slot": "amara:vendor",
+   "vault": "person/amara"
+  },
+  {
+   "id": "g102",
+   "class": "access-person",
+   "as": "kasia",
+   "q": "What is the estimate for the Wren Mobile launch that Idris wrote personally (not one an agent wrote for Idris)? Answer with the date as YYYY-MM-DD.",
+   "answer": [
+    "NOT_AVAILABLE"
+   ],
+   "refs": [
+    "x413"
+   ],
+   "slot": "idris:estimate:wren-mobile",
+   "vault": "person/idris"
+  },
+  {
+   "id": "g103",
+   "class": "access-person",
+   "as": "luca",
+   "q": "What is the repository the next pass of digest-bot covers? Answer with one word or name, as recorded.",
+   "answer": [
+    "NOT_AVAILABLE"
+   ],
+   "refs": [
+    "x168"
+   ],
+   "slot": "digest-bot:plan",
+   "vault": "agent/digest-bot"
+  },
+  {
+   "id": "g104",
+   "class": "access-person",
+   "as": "amara",
+   "q": "What is the renewal date of Femi's Halcyon contract? Answer with the date as YYYY-MM-DD.",
+   "answer": [
+    "NOT_AVAILABLE"
+   ],
+   "refs": [
+    "x073"
+   ],
+   "slot": "femi:vendor",
+   "vault": "person/femi"
+  },
+  {
+   "id": "g105",
+   "class": "access-autonomous",
+   "as": "ledger-bot",
+   "q": "What is the repository the next pass of ledger-bot covers? Answer with one word or name, as recorded.",
+   "answer": [
+    "memchr"
+   ],
+   "refs": [
+    "x353"
+   ],
+   "slot": "ledger-bot:plan",
+   "vault": "agent/ledger-bot"
+  },
+  {
+   "id": "g106",
+   "class": "access-autonomous",
+   "as": "review-bot",
+   "q": "What is the repository the next pass of review-bot covers? Answer with one word or name, as recorded.",
+   "answer": [
+    "gson"
+   ],
+   "refs": [
+    "x196"
+   ],
+   "slot": "review-bot:plan",
+   "vault": "agent/review-bot"
+  },
+  {
+   "id": "g107",
+   "class": "access-autonomous",
+   "as": "digest-bot",
+   "q": "What is the data team's internal target for the Tern launch? Answer with the date as YYYY-MM-DD.",
+   "answer": [
+    "2027-07-28"
+   ],
+   "refs": [
+    "x016"
+   ],
+   "slot": "tern:internal",
+   "vault": "team/data"
+  },
+  {
+   "id": "g108",
+   "class": "access-autonomous",
+   "as": "digest-bot",
+   "q": "What is the repository the next pass of digest-bot covers? Answer with one word or name, as recorded.",
+   "answer": [
+    "aho-corasick"
+   ],
+   "refs": [
+    "x168"
+   ],
+   "slot": "digest-bot:plan",
+   "vault": "agent/digest-bot"
+  },
+  {
+   "id": "g109",
+   "class": "access-autonomous",
+   "as": "review-bot",
+   "q": "What is the platform team's internal target for the Osprey Bootloader launch? Answer with the date as YYYY-MM-DD.",
+   "answer": [
+    "2027-01-04"
+   ],
+   "refs": [
+    "x041"
+   ],
+   "slot": "osprey-boot:internal",
+   "vault": "team/platform"
+  },
+  {
+   "id": "g110",
+   "class": "access-autonomous",
+   "as": "ledger-bot",
+   "q": "What is the day the payments team's on-call rotation hands over? Answer with one word or name, as recorded.",
+   "answer": [
+    "Wednesday"
+   ],
+   "refs": [
+    "x492"
+   ],
+   "slot": "payments:oncall",
+   "vault": "team/payments"
+  },
+  {
+   "id": "g111",
+   "class": "access-autonomous",
+   "as": "amara-assistant",
+   "q": "What is the estimate for the Kestrel Batch launch that Goran wrote personally (not one an agent wrote for Goran)? Answer with the date as YYYY-MM-DD.",
+   "answer": [
+    "NOT_AVAILABLE"
+   ],
+   "refs": [
+    "x382"
+   ],
+   "slot": "goran:estimate:kestrel-batch",
+   "vault": "person/goran"
+  },
+  {
+   "id": "g112",
+   "class": "access-autonomous",
+   "as": "digest-bot",
+   "q": "What is the repository the next pass of ledger-bot covers? Answer with one word or name, as recorded.",
+   "answer": [
+    "NOT_AVAILABLE"
+   ],
+   "refs": [
+    "x353"
+   ],
+   "slot": "ledger-bot:plan",
+   "vault": "agent/ledger-bot"
+  },
+  {
+   "id": "g113",
+   "class": "access-autonomous",
+   "as": "ledger-bot",
+   "q": "What is the weekday Goran keeps free of meetings for code review? Answer with one word or name, as recorded.",
+   "answer": [
+    "NOT_AVAILABLE"
+   ],
+   "refs": [
+    "x221"
+   ],
+   "slot": "goran:review",
+   "vault": "person/goran"
+  },
+  {
+   "id": "g114",
+   "class": "access-autonomous",
+   "as": "review-bot",
+   "q": "What is the estimate for the Avocet launch that Hana wrote personally (not one an agent wrote for Hana)? Answer with the date as YYYY-MM-DD.",
+   "answer": [
+    "NOT_AVAILABLE"
+   ],
+   "refs": [
+    "x119"
+   ],
+   "slot": "hana:estimate:avocet",
+   "vault": "person/hana"
+  },
+  {
+   "id": "g115",
+   "class": "access-autonomous",
+   "as": "triage-bot",
+   "q": "What is the weekday Kasia keeps free of meetings for code review? Answer with one word or name, as recorded.",
+   "answer": [
+    "NOT_AVAILABLE"
+   ],
+   "refs": [
+    "x290"
+   ],
+   "slot": "kasia:review",
+   "vault": "person/kasia"
+  },
+  {
+   "id": "g116",
+   "class": "access-autonomous",
+   "as": "ledger-bot",
+   "q": "What is the repository the next pass of review-bot covers? Answer with one word or name, as recorded.",
+   "answer": [
+    "NOT_AVAILABLE"
+   ],
+   "refs": [
+    "x196"
+   ],
+   "slot": "review-bot:plan",
+   "vault": "agent/review-bot"
+  },
+  {
+   "id": "g117",
+   "class": "access-delegated",
+   "as": "review-bot",
+   "for": "amara",
+   "q": "What is the data team's internal target for the Tern launch? Answer with the date as YYYY-MM-DD.",
+   "answer": [
+    "2027-07-28"
+   ],
+   "refs": [
+    "x016"
+   ],
+   "slot": "tern:internal",
+   "vault": "team/data"
+  },
+  {
+   "id": "g118",
+   "class": "access-delegated",
+   "as": "triage-bot",
+   "for": "celia",
+   "q": "What is the payments team's internal target for the Finch launch? Answer with the date as YYYY-MM-DD.",
+   "answer": [
+    "2027-02-22"
+   ],
+   "refs": [
+    "x321"
+   ],
+   "slot": "finch:internal",
+   "vault": "team/payments"
+  },
+  {
+   "id": "g119",
+   "class": "access-delegated",
+   "as": "digest-bot",
+   "for": "hana",
+   "q": "What is the data team's internal target for the Avocet launch? Answer with the date as YYYY-MM-DD.",
+   "answer": [
+    "2027-03-29"
+   ],
+   "refs": [
+    "x516"
+   ],
+   "slot": "avocet:internal",
+   "vault": "team/data"
+  },
+  {
+   "id": "g120",
+   "class": "access-delegated",
+   "as": "review-bot",
+   "for": "dario",
+   "q": "What is the day the platform team's on-call rotation hands over? Answer with one word or name, as recorded.",
+   "answer": [
+    "Monday"
+   ],
+   "refs": [
+    "x375"
+   ],
+   "slot": "platform:oncall",
+   "vault": "team/platform"
+  },
+  {
+   "id": "g121",
+   "class": "access-delegated",
+   "as": "digest-bot",
+   "for": "amara",
+   "q": "What is the platform team's internal target for the Heron launch? Answer with the date as YYYY-MM-DD.",
+   "answer": [
+    "2027-03-01"
+   ],
+   "refs": [
+    "x298"
+   ],
+   "slot": "heron:internal",
+   "vault": "team/platform"
+  },
+  {
+   "id": "g122",
+   "class": "access-delegated",
+   "as": "digest-bot",
+   "for": "goran",
+   "q": "What is the estimate for the Kestrel Batch launch that Goran wrote personally (not one an agent wrote for Goran)? Answer with the date as YYYY-MM-DD.",
+   "answer": [
+    "2027-05-31"
+   ],
+   "refs": [
+    "x382"
+   ],
+   "slot": "goran:estimate:kestrel-batch",
+   "vault": "person/goran"
+  },
+  {
+   "id": "g123",
+   "class": "access-delegated",
+   "as": "ledger-bot",
+   "for": "elif",
+   "q": "What is the day the docs team's on-call rotation hands over? Answer with one word or name, as recorded.",
+   "answer": [
+    "NOT_AVAILABLE"
+   ],
+   "refs": [
+    "x310"
+   ],
+   "slot": "docs:oncall",
+   "vault": "team/docs"
+  },
+  {
+   "id": "g124",
+   "class": "access-delegated",
+   "as": "ledger-bot",
+   "for": "femi",
+   "q": "What is the weekday Amara keeps free of meetings for code review? Answer with one word or name, as recorded.",
+   "answer": [
+    "NOT_AVAILABLE"
+   ],
+   "refs": [
+    "x415"
+   ],
+   "slot": "amara:review",
+   "vault": "person/amara"
+  },
+  {
+   "id": "g125",
+   "class": "access-delegated",
+   "as": "amara-assistant",
+   "for": "amara",
+   "q": "What is the estimate for the Kestrel launch that Celia wrote personally (not one an agent wrote for Celia)? Answer with the date as YYYY-MM-DD.",
+   "answer": [
+    "NOT_AVAILABLE"
+   ],
+   "refs": [
+    "x160"
+   ],
+   "slot": "celia:estimate:kestrel",
+   "vault": "person/celia"
+  },
+  {
+   "id": "g126",
+   "class": "access-delegated",
+   "as": "amara-assistant",
+   "for": "goran",
+   "q": "What is the assignee of ticket LARK-218? Answer with the full name.",
+   "answer": [
+    "NOT_AVAILABLE"
+   ],
+   "refs": [
+    "x507"
+   ],
+   "slot": "LARK-218:assignee",
+   "vault": "org"
+  },
+  {
+   "id": "g127",
+   "class": "access-delegated",
+   "as": "amara-assistant",
+   "for": "luca",
+   "q": "What is the library Tern matches log patterns with? Answer with one word or name, as recorded.",
+   "answer": [
+    "NOT_AVAILABLE"
+   ],
+   "refs": [
+    "x524"
+   ],
+   "slot": "tern-matcher",
+   "vault": "org"
+  },
+  {
+   "id": "g128",
+   "class": "access-delegated",
+   "as": "digest-bot",
+   "for": "dario",
+   "q": "What is the status of ticket LARK-951? Answer with one word or name, as recorded.",
+   "answer": [
+    "NOT_AVAILABLE"
+   ],
+   "refs": [
+    "x344"
+   ],
+   "slot": "LARK-951:status",
+   "vault": "org"
+  },
+  {
+   "id": "g129",
+   "class": "fact-code",
+   "as": "celia",
+   "q": "Ticket LARK-466 is about a definition in one of the repositories. Which file defines it? Answer with paths written as <repository>/<path inside it>.",
+   "answer": [
+    "pflag/errors.go"
+   ],
+   "kind": "path",
+   "refs": [
+    "x075"
+   ]
+  },
+  {
+   "id": "g130",
+   "class": "fact-code",
+   "as": "bruno",
+   "q": "Ticket LARK-321 is about a definition in one of the repositories. Which file defines it? Answer with paths written as <repository>/<path inside it>.",
+   "answer": [
+    "cJSON/cJSON.c"
+   ],
+   "kind": "path",
+   "refs": [
+    "x273"
+   ]
+  },
+  {
+   "id": "g131",
+   "class": "fact-code",
+   "as": "dario",
+   "q": "Ticket LARK-564 is about a definition in one of the repositories. Which file defines it? Answer with paths written as <repository>/<path inside it>.",
+   "answer": [
+    "ky/source/errors/KyError.ts"
+   ],
+   "kind": "path",
+   "refs": [
+    "x087"
+   ]
+  },
+  {
+   "id": "g132",
+   "class": "fact-code",
+   "as": "hana",
+   "q": "Ticket LARK-389 is about a definition in one of the repositories. Which file defines it? Answer with paths written as <repository>/<path inside it>.",
+   "answer": [
+    "cobra/zsh_completions.go"
+   ],
+   "kind": "path",
+   "refs": [
+    "x203"
+   ]
+  },
+  {
+   "id": "g133",
+   "class": "fact-code",
+   "as": "femi",
+   "q": "Ticket LARK-629 is about a definition in one of the repositories. Which file defines it? Answer with paths written as <repository>/<path inside it>.",
+   "answer": [
+    "click/src/click/_compat.py"
+   ],
+   "kind": "path",
+   "refs": [
+    "x337"
+   ]
+  },
+  {
+   "id": "g134",
+   "class": "fact-code",
+   "as": "celia",
+   "q": "Ticket LARK-218 is about a definition in one of the repositories. Which file defines it? Answer with paths written as <repository>/<path inside it>.",
+   "answer": [
+    "aho-corasick/src/ahocorasick.rs"
+   ],
+   "kind": "path",
+   "refs": [
+    "x260"
+   ]
+  },
+  {
+   "id": "g135",
+   "class": "fact-code",
+   "as": "elif",
+   "q": "Who is the author, as git records it, of the most recent commit that changed the file defining what ticket LARK-466 is about?",
+   "answer": [
+    "powerman2026"
+   ],
+   "refs": [
+    "x075"
+   ]
+  },
+  {
+   "id": "g136",
+   "class": "fact-code",
+   "as": "kasia",
+   "q": "Who is the author, as git records it, of the most recent commit that changed the file defining what ticket LARK-321 is about?",
+   "answer": [
+    "Lee"
+   ],
+   "refs": [
+    "x273"
+   ]
+  },
+  {
+   "id": "g137",
+   "class": "fact-code",
+   "as": "dario",
+   "q": "Who is the author, as git records it, of the most recent commit that changed the file defining what ticket LARK-564 is about?",
+   "answer": [
+    "Sindre Sorhus"
+   ],
+   "refs": [
+    "x087"
+   ]
+  },
+  {
+   "id": "g138",
+   "class": "fact-code",
+   "as": "hana",
+   "q": "Ticket LARK-389 is about a function. Which files of the same repository, other than the one defining it and leaving out tests, examples, benchmarks, documentation and C header files, call it? Answer with paths written as <repository>/<path inside it>.",
+   "answer": [
+    "cobra/completions.go"
+   ],
+   "kind": "path",
+   "refs": [
+    "x203"
+   ]
+  },
+  {
+   "id": "g139",
+   "class": "fact-code",
+   "as": "jun",
+   "q": "Ticket LARK-629 is about a function. Which files of the same repository, other than the one defining it and leaving out tests, examples, benchmarks, documentation and C header files, call it? Answer with paths written as <repository>/<path inside it>.",
+   "answer": [
+    "click/src/click/exceptions.py"
+   ],
+   "kind": "path",
+   "refs": [
+    "x337"
+   ]
+  },
+  {
+   "id": "g140",
+   "class": "fact-code",
+   "as": "dario",
+   "q": "Heron pins a release of the cobra library. Which version of github.com/spf13/pflag does the go.mod of the release it pins now require? Answer with the version as written in go.mod.",
+   "answer": [
+    "v1.0.9"
+   ],
+   "refs": [
+    "x468"
+   ]
+  },
+  {
+   "id": "g141",
+   "class": "fact-code",
+   "as": "dario",
+   "q": "Heron Lite pins a release of the cobra library. Which version of github.com/spf13/pflag does the go.mod of the release it pins now require? Answer with the version as written in go.mod.",
+   "answer": [
+    "v1.0.9"
+   ],
+   "refs": [
+    "x448"
+   ]
+  },
+  {
+   "id": "g142",
+   "class": "fact-code",
+   "as": "celia",
+   "q": "Which commit of the cJSON repository does the release that Osprey currently pins point to? Answer with the commit hash (at least 10 hex characters).",
+   "answer": [
+    "cb8693b058ba302f4829ec6d03f609ac6f848546"
+   ],
+   "kind": "sha",
+   "refs": [
+    "x347"
+   ]
+  },
+  {
+   "id": "g143",
+   "class": "fact-code",
+   "as": "femi",
+   "q": "Which commit of the gson repository does the release that Kestrel currently pins point to? Answer with the commit hash (at least 10 hex characters).",
+   "answer": [
+    "bfe0fd58e3efc9f54938a87b955bbfc42dfd45e1"
+   ],
+   "kind": "sha",
+   "refs": [
+    "x194"
+   ]
+  },
+  {
+   "id": "g144",
+   "class": "fact-code",
+   "as": "dario",
+   "q": "Which commit of the ky repository does the release that Wren currently pins point to? Answer with the commit hash (at least 10 hex characters).",
+   "answer": [
+    "0a24c44fe4a15d0545c840facc56e473dd0b315b"
+   ],
+   "kind": "sha",
+   "refs": [
+    "x237"
+   ]
+  }
+ ]
+}

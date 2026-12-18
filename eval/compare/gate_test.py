@@ -15,7 +15,7 @@ class Gate(unittest.TestCase):
         # The totals of the 2026-12-05 set-2 run (docs/EVAL.md, "Token gate").
         exo = result("exograph2", [("q1", 197, 4561954)])
         base = result("baseline", [("q1", 180, 1261914)])
-        code, lines = gate.compare(exo, base)
+        code, lines = gate.compare(exo, base, max_ratio=3.5)  # the limit then
         self.assertEqual(code, 0)
         self.assertEqual(lines[-1], "ratio 3.30, limit 3.50: pass")
 
@@ -25,7 +25,7 @@ class Gate(unittest.TestCase):
         # 4000 per exact answer against 500: a ratio of 8.
         code, lines = gate.compare(exo, base)
         self.assertEqual(code, 1)
-        self.assertEqual(lines[-1], "ratio 8.00, limit 3.50: FAIL")
+        self.assertEqual(lines[-1], "ratio 8.00, limit 3.15: FAIL")
         # The limit is inclusive.
         self.assertEqual(gate.compare(exo, base, max_ratio=8.0)[0], 0)
 

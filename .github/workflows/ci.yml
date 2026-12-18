@@ -108,11 +108,6 @@ jobs:
       # Runs `cargo deny check` against deny.toml. This release of the action ships cargo-deny 0.22.2.
       - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
 
-  # The published comparison, recomputed from the committed result files of the full set-2
-  # runs (eval/compare/results/2026-12-06/README.md). No model, no network and no Rust:
-  # the runner's python3 and the standard library. It checks the files that are
-  # committed, not the change being built: the number moves only when a new run, which
-  # costs money, is committed. Point the two last steps at the newest full run then.
   scripts:
     name: install scripts (shellcheck)
     runs-on: ubuntu-latest
@@ -128,6 +123,12 @@ jobs:
           shellcheck --version | head -n 2
           shellcheck -s sh install.sh packaging/homebrew/formula.sh
 
+  # The published comparison, recomputed from the committed result files of the full set-2
+  # runs (eval/compare/results/2026-12-06/ and 2026-12-18/, each with a README). No
+  # model, no network and no Rust: the runner's python3 and the standard library. It
+  # checks the files that are committed, not the change being built: the number moves
+  # only when a new run, which costs money, is committed. Point the two last steps at
+  # the newest full run then.
   comparison:
     name: comparison results (token gate, scores)
     runs-on: ubuntu-latest
@@ -147,11 +148,13 @@ jobs:
       # Fails when Exograph's input tokens per exact answer are more than MAX_RATIO
       # (gate.py) times the plain agent's.
       - name: Token gate (gate.py on the committed Exograph and plain-agent runs)
-        run: python3 eval/compare/gate.py eval/compare/results/2026-12-06
+        run: python3 eval/compare/gate.py eval/compare/results/2026-12-18
 
       # Fails when a stored score is not what score.py gives for the stored answer.
       - name: Score every committed answer again (report.py --check)
-        run: python3 eval/compare/report.py eval/compare/results/2026-12-06 --check
+        run: |
+          python3 eval/compare/report.py eval/compare/results/2026-12-06 --check
+          python3 eval/compare/report.py eval/compare/results/2026-12-18 --check
 
   # The demo's story checked against a real server. demo/setup seeds the Larkspur scenario
   # (cobra and pflag cloned over https at the tags pinned in demo/scenario/larkspur.json),

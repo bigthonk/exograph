@@ -19,7 +19,8 @@ No model, no network, Python standard library only. From the repository root:
 # scores every stored answer again with score.py against questions.json.
 python3 eval/compare/report.py eval/compare/results/2026-12-06 --check
 
-# The token gate: Exograph against the plain agent. Prints "ratio 3.12, limit 3.50: pass".
+# The token gate: Exograph against the plain agent. Printed "ratio 3.12, limit 3.50: pass"
+# when the limit was 3.5; since 2026-12-18 the limit is 3.15 (../2026-12-18).
 python3 eval/compare/gate.py eval/compare/results/2026-12-06
 
 # The same for the earlier build of the same day: ratio 3.09.

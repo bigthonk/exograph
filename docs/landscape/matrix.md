@@ -1,6 +1,6 @@
 # Comparison matrix
 
-Written 2026-12-06, revised 2026-12-11. Exograph against the nine tools looked at in
+Written 2026-12-06, revised 2026-12-11; Exograph's set-2 rows revised 2026-12-18. Exograph against the nine tools looked at in
 this landscape (Basic Memory, mcp-memory-service, Graphiti, Cognee, Krimto, PipesHub,
 codebase-memory-mcp, Sourcebot and Zoekt), with Sourcegraph listed as not run, and the
 plain agent the evaluation uses as its baseline.
@@ -17,7 +17,10 @@ plain agent the evaluation uses as its baseline.
   `eval/compare/results/`, and every score and token figure on this page can be
   recomputed from them with no model and no network:
   `python3 eval/compare/report.py eval/compare/results/2026-12-06 --check`. Recomputed
-  on 2026-12-11: every figure below came out as printed here.
+  on 2026-12-11: every figure below came out as printed here. On 2026-12-18 Exograph
+  alone was run again, after its tool descriptions were shortened (contract row 97);
+  its rows are in `eval/compare/results/2026-12-18/` and recompute with the same command
+  on that folder. Nothing of the other tools changed, so their rows stand.
 - **Statements about the other tools.** On 2026-12-11 an AI agent checked each
   statement about a named project against that project's own public material (README,
   documentation, source, licence, changelog) at the version or commit named. A statement
@@ -37,7 +40,7 @@ links are on each tool's page.
 
 | Tool | What it is | Version looked at | Licence | Runs as | Needs a model key | Telemetry, as documented |
 |---|---|---|---|---|---|---|
-| **Exograph** | Memory server over Markdown vaults in git, with the code and its history beside them | Capability cells: the tree of commit `c6fca0a`. Set 2: the build of pull request #10 (commit not recorded by the run) | Apache-2.0 | One Rust binary; MCP over stdio, or HTTP with credentials (preview) | No; no model and no embeddings inside | None in the source; the only network use is `git fetch`. Not traced on the wire |
+| **Exograph** | Memory server over Markdown vaults in git, with the code and its history beside them | Capability cells: the tree of commit `c6fca0a`. Set 2: commit `6bc1419` (2026-12-18); earlier, the build of pull request #10 (commit not recorded by the run) | Apache-2.0 | One Rust binary; MCP over stdio, or HTTP with credentials (preview) | No; no model and no embeddings inside | None in the source; the only network use is `git fetch`. Not traced on the wire |
 | [Basic Memory](tools/basic-memory.md) | Markdown notes as memory over MCP, with semantic search | 1.0.0 | AGPL-3.0 | Python package, MCP over stdio | No | Cloud promotion and cloud sign-in events, sent unless `BASIC_MEMORY_NO_PROMOS=1` is set |
 | [mcp-memory-service](tools/mcp-memory-service.md) | One memory store shared by agents, with semantic search | 13.2.1 | Apache-2.0 | Python package; MCP over stdio or HTTP, REST, dashboard | No; a local embedding model | Not documented. It advertises itself on the local network by default (`MCP_MDNS_ENABLED`) |
 | [Graphiti](tools/graphiti.md) | Temporal knowledge graph built by a model from text episodes | graphiti-core 0.32.1, MCP server 1.1.5 | Apache-2.0 | Python library with reference MCP and REST servers, a graph database and an embedder | Yes: OpenAI by default for inference and embedding | On by default (PostHog); `GRAPHITI_TELEMETRY_ENABLED=false` turns it off |
@@ -64,7 +67,7 @@ file records the model and the effort.
 
 | System | Version run | Latest release when checked (2026-12-03) | Model and embedder the tool itself used | Adapter and seeder (in `eval/compare/`) | Rows, by date |
 |---|---|---|---|---|---|
-| Exograph | The build of pull request #10. The run did not record the commit | n/a | None | `ExographV2` in `systems.py`; `seed2.py` | 199 of 2026-12-06 |
+| Exograph | Commit `6bc1419`, with the shorter tool descriptions. The 2026-12-06 run was the build of pull request #10 and did not record its commit | n/a | None | `ExographV2` in `systems.py`; `seed2.py` | 199 of 2026-12-18, on the run directory and questions of 2026-12-06 |
 | Plain agent | `Baseline` in `systems.py`: `list_dir`, `grep`, `read_file`, read-only `git`. No shell | n/a | None | The same file | Four partial runs, 2026-12-04 to 2026-12-05 |
 | Cognee | 1.6.11; `cognee-mcp` image `main-f63e43e` | v1.6.11 (2026-11-26) | Claude Haiku for extraction and for its answers, per the run notes; not in the committed files | `system_cognee2.py`, `seed_cognee2.py` | 150 rebuilt from the log of a run that stopped, 49 from a second run, both 2026-12-06 |
 | PipesHub | 1.3.0 | v1.3.0 (2026-11-22) | `claude-haiku-5-5` for indexing; `all-MiniLM-L6-v2` embeddings, local | `system_pipeshub2.py`, `pipeshub2/` | 199 of 2026-12-06 |
@@ -97,9 +100,10 @@ What follows from that table:
   codebase-memory-mcp rows were asked in an earlier wording of the writer questions; it
   scores 0 on all eleven. Every file holds the same 199 question ids and the same
   expected answers. `eval/compare/results/2026-12-06/README.md` gives the rows.
-- **The Exograph commit is not recorded.** `exograph2.json` was written 41 seconds
-  before pull request #10 was merged as `e1e8259`; that does not show which commit the
-  binary was built from, or when.
+- **The commit of the 2026-12-06 Exograph run is not recorded.** `exograph2.json` was
+  written 41 seconds before pull request #10 was merged as `e1e8259`; that does not show
+  which commit the binary was built from, or when. The 2026-12-18 runs record theirs
+  (`eval/compare/results/2026-12-18/README.md`).
 - **One run per question.** No variance was measured. A single question can flip
   between runs.
 - **Exograph's contract and the question set were designed by the same project**, and
@@ -166,13 +170,15 @@ Classes are grouped as follows:
 
 ### Totals, full set (199)
 
-From `eval/compare/results/2026-12-06/`. Tool calls, output tokens and seconds are the
+From `eval/compare/results/2026-12-06/`, except the first Exograph row, which is from
+`eval/compare/results/2026-12-18/`. Tool calls, output tokens and seconds are the
 scoring agent's, summed over the 199 questions; seconds include the tool's own time to
 answer.
 
 | System | Result file | Exact of 199 | Input tokens per exact answer | Tool calls | Output tokens | Seconds |
 |---|---|---|---|---|---|---|
-| **Exograph** | `exograph2.json` | **198** | 21,869 | 416 | 90,067 | 1,433 |
+| **Exograph** | `2026-12-18/exograph2.json` | **199** | 20,562 | 423 | 90,963 | 1,448 |
+| Exograph, 2026-12-06 build | `exograph2.json` | 198 | 21,869 | 416 | 90,067 | 1,433 |
 | Plain agent | `baseline.json` | 180 | 7,011 | 468 | 79,213 | 1,362 |
 | Cognee | `cognee2.json` | 127 | 42,590 | 656 | 99,129 | 4,082 |
 | PipesHub | `pipeshub2.json` | 115 | 115,146 | 590 | 97,277 | 1,824 |
@@ -185,7 +191,13 @@ answer.
 | Zoekt | `zoekt.json` | 42 | 12,818 | 199 | 40,918 | 803 |
 | Sourcegraph | not run | | | | | |
 
-Exograph's earlier full run of the same day (`exograph2-wave3.json`) scored 199 of 199
+The 2026-12-18 row is the build with the shorter tool descriptions. Run beside it the
+same evening, the build before them (`2026-12-18/exograph2-main.json`) also scored 199
+of 199, at 22,450 input tokens per exact answer: the shorter descriptions cost 8.4% fewer
+tokens per exact answer and no accuracy. Both runs used the questions and the run
+directory of 2026-12-06.
+
+On 2026-12-06, Exograph's earlier full run of the day (`exograph2-wave3.json`) scored 199 of 199
 at 21,663 input tokens per exact answer (4,311,031 in all). The later build missed
 g041, a chain question about a line a person wrote directly: the model answered
 NOT_AVAILABLE, which the question's wording allowed. The chain questions have since
@@ -202,7 +214,8 @@ Each cell: exact answers, then input tokens per exact answer (n/a when none was 
 
 | System | Access (36) | Authorship, chain, kind, owner (38) | Read-set (10) | As-of, current, supersession (44) | History (34) | Code (37) | **Total (199)** | Input tokens in all |
 |---|---|---|---|---|---|---|---|---|
-| **Exograph** | 36 · 26.8k | 37 · 15.5k | 10 · 27.1k | 44 · 16.1k | 34 · 24.8k | 37 · 26.3k | **198 · 21.9k** | 4.33M (2.60M cached) |
+| **Exograph** | 36 · 27.1k | 38 · 13.9k | 10 · 22.4k | 44 · 14.9k | 34 · 23.3k | 37 · 24.7k | **199 · 20.6k** | 4.09M (2.44M cached) |
+| Exograph, 2026-12-06 build | 36 · 26.8k | 37 · 15.5k | 10 · 27.1k | 44 · 16.1k | 34 · 24.8k | 37 · 26.3k | 198 · 21.9k | 4.33M (2.60M cached) |
 | Plain agent | 29 · 7.1k | 38 · 7.8k | 0 · n/a | 43 · 9.3k | 33 · 3.1k | 37 · 4.2k | **180 · 7.0k** | 1.26M (0.75M cached) |
 | Cognee | 28 · 13.2k | 35 · 13.3k | 0 · n/a | 40 · 12.3k | 0 · n/a | 24 · 77.6k | **127 · 42.6k** | 5.41M (cached not known for 150 rows) |
 | PipesHub | 27 · 61.5k | 26 · 74.8k | 0 · n/a | 41 · 43.7k | 0 · n/a | 21 · 173.3k | **115 · 115.1k** | 13.24M (9.70M cached) |
@@ -304,12 +317,12 @@ review's 62/64 for Exograph was an earlier build whose result file is not commit
 ## Reading the two tables together
 
 - **Exograph answers every class, and is the only system to score on read-sets.** It
-  scores 198 of 199. The plain agent scores 180; the next best tool is Cognee at 127,
+  scores 199 of 199. The plain agent scores 180; the next best tool is Cognee at 127,
   then PipesHub and Basic Memory at 115. Against the plain agent it is ahead on
   read-set (10 against 0) and access (36 against 29), one question each on time and
-  history, and one behind on authorship.
+  history, and level on authorship and code.
 - **Most of the lead over the plain agent is structural.** The plain agent misses 19
-  questions, and Exograph one that the plain agent answers. Of the 19, 10 are read-set
+  questions, and Exograph none. Of the 19, 10 are read-set
   questions for which the plain agent's data holds no record, and 7 are access
   questions on which it is handed every file and not told the rules.
 - **No other tool scored on both memory and history.** The memory tools score 0 on
@@ -317,10 +330,11 @@ review's 62/64 for Exograph was an earlier build whose result file is not commit
   code tools score 0 on authorship, read-set and time, apart from abstentions. For
   Basic Memory, Krimto, mcp-memory-service and Graphiti the 71 code and history
   questions are a forced 0: nothing in the set-up gave them code.
-- **It is not cheap.** 3.12 times the plain agent's input tokens per exact answer, and
-  six to eight times on code and history, where grep and git answer in one or two
-  calls. Among the other tools only Zoekt (12.8k, on code alone) and Krimto (21.5k) cost
-  about the same or less; the rest cost about two to nine times as much as Exograph.
+- **It is not cheap.** 2.93 times the plain agent's input tokens per exact answer (3.12
+  before the shorter descriptions), and six to eight times on code and history, where
+  grep and git answer in one or two calls. Among the other tools only Zoekt (12.8k, on
+  code alone, 42 exact) costs less; Krimto (21.5k, 83 exact) costs about the same, and
+  the rest cost about two to ten times as much as Exograph.
 - **The gap is partly in what the adapters could store**, not only in how the tools
   answer: none was given a place for reads, chains or acting-for, and the time classes
   depend on how well dates could be pushed into each tool.
