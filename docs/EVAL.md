@@ -219,30 +219,38 @@ fails (exit 1) when Exograph's number is more than `MAX_RATIO` times the plain a
 It reads the result files `run.py` writes and calls no model; the two files must hold the
 same questions. `gate_test.py` checks it.
 
-The published number, from the full set-2 run of 2026-12-06 (199 questions, both
-systems on `claude-opus-5-5`; the plain agent's rows are of 2026-12-04 and 2026-12-05).
-The run did not record the commit of the Exograph binary; its result file was written
-41 seconds before pull request #10, the December security fixes, was merged
-(`eval/compare/results/2026-12-06/README.md`, "The Exograph build"):
+The published number, from the full set-2 runs of 2026-12-18 (199 questions, both
+systems on `claude-opus-5-5`; the plain agent's rows are those of 2026-12-04 and
+2026-12-05). Two Exograph builds were run side by side on the run directory and the
+questions of 2026-12-06: the build with the shorter tool descriptions of contract row 97
+(commit `6bc1419`), and `main` before it (`8001313`; `eval/compare/results/2026-12-18/README.md`):
 
 | System | Exact | Input tokens | Input tokens per exact answer |
 |---|---|---|---|
-| Exograph (`exograph2`) | 198 of 199 | 4,330,073 | 21,869 |
+| Exograph (`exograph2`) | 199 of 199 | 4,091,792 | 20,562 |
+| Exograph, the build before (`exograph2-main`) | 199 of 199 | 4,467,556 | 22,450 |
 | Plain agent (`baseline`) | 180 of 199 | 1,261,914 | 7,011 |
 
-Exograph answers 18 more questions exactly and spends **3.12 times** the plain agent's
-input tokens per exact answer (`gate.py` prints whole tokens rounded down, 7,010 for
-the plain agent; the ratio is the same). Most of the difference is the tool
-definitions, which are sent on every turn (review decision 6 of
-`docs/landscape/reviews/2026-12.md`). The gate is **3.5**: a change that pushes the
-ratio over it fails, and the limit is lowered, never raised, as the tool descriptions
-are trimmed. Earlier runs: the wave-3 build of the same day scored 199 of 199 at 21,663
-(4,311,031 tokens, ratio 3.09); the run before the schema descriptions were shortened
-(5,693,182 tokens for 198) was 4.10 and would have failed; the first compacted run
-(4,561,954 for 197) was 3.30. The result files of those two runs are not committed, so
-their figures cannot be recomputed; the wave-3 file is `exograph2-wave3.json`.
+Exograph answers 19 more questions exactly and spends **2.93 times** the plain agent's
+input tokens per exact answer, against 3.20 for the build before (`gate.py` prints whole
+tokens rounded down, 7,010 for the plain agent; the ratios are the same). Most of the
+difference is still the tool definitions, which are sent on every turn (review decision
+6 of `docs/landscape/reviews/2026-12.md`): with `note_append` hidden, as the adapter
+hides it, they are 9,284 characters a turn, 11,624 before. The gate is **3.15**, lowered
+from 3.5 on 2026-12-18 so that the build before the shorter descriptions would fail it:
+a change that pushes the ratio over it fails, and the limit is lowered, never raised, as
+the tool descriptions are trimmed.
 
-The one miss of the final run is g041, a chain question about a line a person wrote
+Earlier runs, on the same questions: the full run of 2026-12-06 (the build of pull
+request #10, which did not record its commit; its result file was written 41 seconds
+before that pull request was merged) scored 198 of 199 at 21,869 (4,330,073 tokens,
+ratio 3.12, limit then 3.5). The wave-3 build of the same day scored 199 of 199 at 21,663
+(4,311,031 tokens, ratio 3.09); the run before the schema descriptions were shortened
+(5,693,182 tokens for 198) was 4.10; the first compacted run (4,561,954 for 197) was
+3.30. The result files of those two runs are not committed, so their figures cannot be
+recomputed; the 2026-12-06 files are in `eval/compare/results/2026-12-06/`.
+
+The one miss of the 2026-12-06 run is g041, a chain question about a line a person wrote
 directly. The question then ended "If the memory records only who wrote it, answer
 NOT_AVAILABLE", which a direct write satisfies, and the model answered NOT_AVAILABLE.
 g043 is the same case and could go either way. The chain questions now
@@ -252,7 +260,8 @@ records no writer at all. The oracles did not change; only the text of the ten c
 questions in `sets/set2-questions.json` did, and `check.py` passes. Two chain-only runs
 of the final build on the new text scored 10 of 10 each, at 162,166 input tokens for the
 ten (161,538 on the old text). The other tools' full runs in
-`docs/landscape/matrix.md` used the old text.
+`docs/landscape/matrix.md` used the old text, and so did both runs of 2026-12-18,
+which scored g041 and g043.
 
 ```sh
 python3 eval/compare/gate.py <run dir>/results     # exograph2 against baseline

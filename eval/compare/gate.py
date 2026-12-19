@@ -11,15 +11,17 @@ agent.py counts them) and input tokens per exact answer, and the ratio of the tw
 questions, or no exact answer). No model is called.
 
 The limit, MAX_RATIO, and the numbers it was set from are in docs/EVAL.md, "Token gate".
-CI runs it on the committed runs of eval/compare/results/2026-12-06 (the `comparison`
+CI runs it on the committed runs of eval/compare/results/2026-12-18 (the `comparison`
 job of .github/workflows/ci.yml). Python standard library only.
 """
 import argparse, json, os, sys
 
 # Exograph may spend at most this many times the plain agent's input tokens per exact
-# answer. Set on 2026-12-05 from the full set-2 run (199 questions): 3.30. Lower it when
-# the tool descriptions are trimmed; never raise it to let a change through.
-MAX_RATIO = 3.5
+# answer. Set on 2026-12-05 from the full set-2 run (199 questions): 3.30, limit 3.5.
+# Lowered on 2026-12-18 to 3.15, below the 3.20 of the build before the shorter
+# descriptions (results/2026-12-18/exograph2-main.json), after they measured 2.93. Lower
+# it when the tool descriptions are trimmed; never raise it to let a change through.
+MAX_RATIO = 3.15
 
 
 def load(path):

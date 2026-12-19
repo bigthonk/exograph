@@ -7,6 +7,7 @@ sys.path.insert(0, HERE)
 import gate, report  # noqa: E402
 
 SET2 = os.path.join(HERE, "results", "2026-12-06")
+SET2_SHORT = os.path.join(HERE, "results", "2026-12-18")
 
 
 def row(id, cls, exact, tokens, want=("x",), given=("x",), asker="amara", text=True):
@@ -98,7 +99,7 @@ class Committed(unittest.TestCase):
     def test_the_published_ratio_is_under_the_gate(self):
         results = dict(report.load(SET2))
         code, lines = gate.compare(results["exograph2"], results["baseline"])
-        self.assertEqual((code, lines[-1]), (0, "ratio 3.12, limit 3.50: pass"))
+        self.assertEqual((code, lines[-1]), (0, "ratio 3.12, limit 3.15: pass"))
 
     def test_every_stored_score_comes_out_the_same(self):
         import json
@@ -107,11 +108,29 @@ class Committed(unittest.TestCase):
         for name, r in report.load(SET2):
             self.assertEqual(report.check(r["rows"], questions)[0], [], name)
 
+    def test_the_shorter_descriptions_run(self):
+        """results/2026-12-18: the branch and the control of contract row 97, both 199 of
+        199; the branch passes the gate and the control, at 3.20, would not."""
+        results = dict(report.load(SET2_SHORT))
+        for name, (exact, per_exact) in {"exograph2": (199, 20562), "exograph2-main": (199, 22450),
+                                         "baseline": (180, 7011)}.items():
+            t = report.total(results[name]["rows"])
+            self.assertEqual((name, t["questions"], t["exact"], round(t["per_exact"])), (name, 199, exact, per_exact))
+        code, lines = gate.compare(results["exograph2"], results["baseline"])
+        self.assertEqual((code, lines[-1]), (0, "ratio 2.93, limit 3.15: pass"))
+        code, lines = gate.compare(results["exograph2-main"], results["baseline"])
+        self.assertEqual((code, lines[-1]), (1, "ratio 3.20, limit 3.15: FAIL"))
+        import json
+        with open(os.path.join(SET2_SHORT, "questions.json")) as f:
+            questions = json.load(f)["questions"]
+        for name, r in results.items():
+            self.assertEqual(report.check(r["rows"], questions)[0], [], name)
+
     def test_no_machine_path_or_address_is_published(self):
         import re
         address = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
         results = os.path.join(HERE, "results")
-        for folder in ("2026-12-03", "2026-12-04", "2026-12-06"):
+        for folder in ("2026-12-03", "2026-12-04", "2026-12-06", "2026-12-18"):
             for name in sorted(os.listdir(os.path.join(results, folder))):
                 with open(os.path.join(results, folder, name), encoding="utf-8") as f:
                     text = f.read()

@@ -260,6 +260,40 @@ Arguments are bounded so that one call has bounded work: a `path` glob is at mos
 and `.`); an observation of `note_append` cites at most 20 sources, none twice at the
 same place, and no line it writes is longer than 65,536 bytes (`invalid_line`).
 
+The tool file's descriptions say what a caller needs to make a call, since a client sends
+them to the model on every turn. Until row 97 of 7.8 they also stated the rules below,
+which hold as written here:
+
+- **Points in history.** `as_of`, `since` and `until` take a commit id (7 to 64 hex
+  digits), a ref name (`main`, `refs/tags/v3.2`) or a date (`2026-09-30` or an RFC 3339
+  time, in UTC). A date resolves, by committer time, to a commit on the first-parent
+  chain of the ref: the commit nearest the head that is not later than the date (as an
+  upper bound or `as_of`), or that is earlier than the date (as a lower bound). A date
+  without a time means the end of that day as an upper bound and its start as a lower
+  bound, so both bounds include the named day.
+- **Globs.** In `repo` and `vault`, `*` matches inside one segment. A `search` given no
+  `vault` searches every vault the caller may read. Only vaults the caller may read are
+  searched, and the response lists them.
+- **`search`.** In mode `words`, whitespace and control characters separate the words.
+  In `author`, `id` is an author record id, and `person` matches a commit author by name
+  or email after `.mailmap`.
+- **`read`.** The lines that replace a superseded line hold from their own date.
+- **`symbol`.** Every edge states its resolver and tier.
+- **`history`.** `since` defaults to the beginning. With `first_parent: true` there is
+  one entry per commit on the first-parent chain, so a merge counts once with everything
+  it brought in. With `false`, every non-merge commit reachable from `until` is listed
+  (and `log` given `path` also lists a merge whose path differs from every parent, as
+  `git log -- <path>` does), so a change made on a merged branch is listed under the
+  commit that made it, with its own author.
+- **`map`.** Its answer is deterministic.
+- **`links`.** `kind` defaults to every kind. An `evidence` edge goes to what the line's
+  author was served before writing it.
+- **`note_append`.** A line that replaces another has category `supersedes`; its text
+  points at the line it replaces with `[[Note Title#^<line id>]]`, and `endorsed` and
+  `contradiction` point at the line they review the same way. `superseded` is taken as
+  `supersedes`. The lines go to a derived note. `model` is ignored when the config
+  pins a model for the agent (5.1).
+
 ### 3.2 Response shapes
 
 Fields below a `// detailed` line appear only at `detailed`. Everything else appears at
@@ -1295,6 +1329,7 @@ separate repository, so what is written there never enters a shared vault's hist
 | 94 | `history` blame has a limit on work: its line diffs may compare at most 1,000,000 lines (both sides of each diff counted, an upper bound measured before blaming) and its walk at most 100,000 commits. Past either, the blame stops at the commit where the limit was reached (gix's `since`): the spans it traced before are exact, and the lines left are put on that commit with `cut: true`, meaning they are unchanged since it but may be older, as git's boundary commits | 3.2 |
 | 95 | Config schema 1, its tool file `tools-v1.json` and the schema-1 meaning of the `--agent` flag are withdrawn before the first release (`docs/decisions/2026-12-11-schema-1-withdrawn.md`). Replaces rows 27 and 34, the schema-1 half of row 30, and what rows 46, 57 and 59 and sections 7.1, 7.2, 7.4, 7.5, 7.6 and 7.7 say of a schema-1 root, 7.5 on its writes and on the owner of its implicit authors included. `exograph.toml` says `schema = 2`; `schema = 1` is a config error that says the schema was withdrawn and names the decision note, so no command starts on such a root. `--agent <name>` is `--as agent:<name>`, checked like `--as`. There is one tool file, `tools-v2.json`. Unchanged: version 1 author records, which stay valid and are read as 7.5 says (row 31); `[legacy]` and implicit authors, which have no owner and whose id is still the `exograph-author/1` hash of 5.1 with the organisation as its `principal`; `mixed` on records already written, on `[legacy]` names and on commits; and every shape of sections 0 to 6 that version 2 inherits | 1, 3.1, 7.1, 7.2, 7.4, 7.5, 7.6, 7.7 |
 | 96 | The command line gains `exograph init` (`docs/decisions/2026-12-16-install-and-init.md`): it writes a new root's `exograph.toml`, one person who owns one agent per MCP client, checked like any config, and never replaces an existing one. It then registers `exograph serve --root <root> --as agent:<client> --for person:<person>` with each client. `--root` may be left out of every command: the root is then `$EXOGRAPH_ROOT`, or `~/exograph` when that is unset. Nothing a tool answers changes, and neither does the layout of a root | 7.4 |
+| 97 | The descriptions in `tools-v2.json` are shortened (`docs/decisions/2026-12-17-shorter-tool-descriptions.md`): `tools/list` serves 12,205 characters for the eight tools instead of 15,276. A rule that only a description stated, and that a caller does not need to make a call, moves word for word to 3.1, which is as normative. No parameter, type, default, bound or pattern changes, nor any answer or error | 3.1 |
 
 Still open, by the owner's choice: flagging lines written under a credential later
 revoked, whether `mixed` stays a kind or becomes a chain, roles inside a vault, and what

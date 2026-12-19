@@ -111,26 +111,24 @@ same project as the tool, so read the numbers with that in mind.
 The setup is 199 questions about an invented organisation (12 people, 6 agents, 529
 writes) over eight public repositories. Answers are scored by exact match, with no model
 as judge (`docs/EVAL.md`). Both rows use the same agent loop and the same model,
-`claude-opus-5-5` at low effort, one run per question. Exograph's run is of 2026-12-06
-(it did not record the commit of the binary); the plain agent's rows are of 2026-12-04
-and 2026-12-05.
+`claude-opus-5-5` at low effort, one run per question. Exograph's run is of 2026-12-18,
+at commit `6bc1419`; the plain agent's rows are of 2026-12-04 and 2026-12-05, on the
+same questions.
 
 | | Exact answers | Input tokens per correct answer |
 |---|---|---|
-| **Exograph** | **198 / 199** | 21,869 |
+| **Exograph** | **199 / 199** | 20,562 |
 | The same model with grep, file reads, directory listings and read-only git, and no shell | 180 / 199 | 7,011 |
 
 - **Where the plain agent falls short:** it misses 19 questions, 17 of them of two
   kinds. It gets 0 of 10 on what a writer had read, for which its data holds no
   record. It gets 29 of 36 on access: it is given every note and is not told the rules,
   and in all seven misses it gave a fact the asker may not see.
-- **What Exograph costs:** 3.12 times the plain agent's input tokens per correct
-  answer. CI recomputes that ratio from the committed result files
-  (`eval/compare/gate.py`) and fails if it is over 3.5. A new measurement needs a paid
-  run, which is made by hand and committed.
-- **The one miss** was a question about a line a person wrote directly. The model
-  answered NOT_AVAILABLE, which the question's wording allowed. The wording has been
-  changed since; an earlier run of the same day scored 199 of 199.
+- **What Exograph costs:** 2.93 times the plain agent's input tokens per correct
+  answer. Shorter tool descriptions brought it down from 3.20, measured against the
+  build before them on the same evening, which also scored 199 of 199. CI recomputes the
+  ratio from the committed result files (`eval/compare/gate.py`) and fails if it is over
+  3.15. A new measurement needs a paid run, which is made by hand and committed.
 - **Other tools:** nine were run on the same questions between 2026-12-04 and
   2026-12-06, each through an adapter in `eval/compare/`. None scored on what a writer
   had read. The six that hold memory scored 0 on the code's history, and the three code
@@ -142,7 +140,8 @@ and 2026-12-05.
   generated but not yet run; anything beyond eight repositories.
 - **Check it:** every figure here comes out of the committed result files
   ([eval/compare/results/](eval/compare/results/)) with no model:
-  `python3 eval/compare/report.py eval/compare/results/2026-12-06 --check`. The checks
+  `python3 eval/compare/report.py eval/compare/results/2026-12-18 --check`, and the
+  same on `2026-12-06` for the other tools. The checks
   against git itself need no model either (`docs/EVAL.md`, "How to run"): 1,519 calls
   on 2026-12-11 at commit `3b20cc7`, no mismatch.
 
