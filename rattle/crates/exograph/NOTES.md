@@ -30,7 +30,10 @@ the workspace share a name, and cargo gives no output-collision warning. Bazel:
   transport. `sync` indexes each mirror as it is on disk; with fetching asked for
   (the default) it says so on standard error and goes on, so that `exograph sync`
   after a `git fetch` in the mirrors does what a user expects. A repository without a
-  mirror is reported as the reference reports it under `--no-fetch`.
+  mirror is reported as the reference reports it under `--no-fetch`. So this binary
+  cannot build a fresh evaluation root: `eval/setup_root.py --binary <this binary>`
+  needs `--mirrors` with a root that the reference binary built (`docs/EVAL.md`,
+  "How to run"). Issue #7 tracks clone and fetch.
 
 ## Not done
 
