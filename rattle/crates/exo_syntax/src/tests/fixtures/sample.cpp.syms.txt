@@ -1,0 +1,26 @@
+0|-|module|acme|4-52|37..858|-|namespace acme
+1|0|module|acme.pricing|5-51|54..834|-|namespace pricing
+2|1|class|acme.pricing.Client|8-25|96..446|75..95|class Client : public Base, private Cache<int>
+3|2|method|acme.pricing.Client.Client|10-10|157..183|-|explicit Client(int base);
+4|2|method|acme.pricing.Client.~Client|11-11|188..198|-|~Client();
+5|2|method|acme.pricing.Client.price|13-13|204..246|-|int price() const
+6|2|method|acme.pricing.Client.total|14-14|251..284|-|virtual int total(int units) = 0;
+7|2|field|acme.pricing.Client.created|15-15|289..308|-|static int created;
+8|2|method|acme.pricing.Client.convert|17-20|314..388|-|template <typename T> T convert(T value)
+9|2|field|acme.pricing.Client.base_|23-23|403..413|-|int base_;
+10|2|field|acme.pricing.Client.history_|24-24|418..444|-|std::vector<int> history_;
+11|2|method|acme.pricing.Client.discounted|27-29|449..545|-|int Client::discounted(int percent) const
+12|2|method|acme.pricing.Client.Client|31-31|547..588|-|Client::Client(int base) : base_(base)
+13|1|class|acme.pricing.Box|33-36|590..639|-|template <typename T> class Box
+14|13|field|acme.pricing.Box.value|35-35|628..636|-|T value;
+15|1|function|acme.pricing.max_of|38-41|641..711|-|template <typename T> T max_of(T a, T b)
+16|1|type|acme.pricing.Quotes|43-43|713..748|-|using Quotes = std::vector<Client>;
+17|1|type|acme.pricing.cents_t|44-44|749..769|-|typedef int cents_t;
+18|1|enum|acme.pricing.Tier|45-45|770..800|-|enum class Tier
+19|18|const|acme.pricing.Tier.Free|45-45|788..792|-|Free
+20|18|const|acme.pricing.Tier.Paid|45-45|794..798|-|Paid
+21|1|struct|acme.pricing.Point|47-49|803..830|-|struct Point
+22|21|field|acme.pricing.Point.x|48-48|822..828|-|int x;
+23|-|module|acme.billing|54-61|879..1072|-|namespace acme::billing
+24|23|function|acme.billing.charge|55-60|905..1070|-|void charge()
+25|-|function|main|63-66|1102..1180|-|int main()

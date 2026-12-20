@@ -1,0 +1,17 @@
+0|-|module|First.Space|4-9|90..188|-|namespace First.Space;
+1|0|module|First.Space.Second.Space|6-8|129..181|-|namespace Second.Space;
+2|1|module|First.Space.Second.Space.Third.Space|8-8|159..181|-|namespace Third.Space;
+3|-|class|Guarded|16-111|323..4425|274..322|#if NET8_0 [Serializable] #endif public class Guarded : Base
+4|3|method|Guarded.AfterRegion|23-23|452..482|-|public int AfterRegion()
+5|3|field|Guarded.debugOnly|28-28|550..581|-|private Foo debugOnly = Make();
+6|3|field|Guarded.releaseOnly|30-30|596..620|-|private Bar releaseOnly;
+7|3|enum|Guarded.Kind|33-33|637..663|-|public enum Kind
+8|7|const|Guarded.Kind.A|33-33|656..657|-|A
+9|7|const|Guarded.Kind.B|33-33|659..660|-|B
+10|3|method|Guarded.Pointers|35-50|669..1450|-|public unsafe void Pointers(delegate* unmanaged[Cdecl]<IntPtr, Status, void> callback, delegate*<Foo, Bar> other)
+11|3|method|Guarded.Readings|52-110|1456..4423|-|void Readings(object o, IEnumerable<Foo> xs)
+12|11|function|Guarded.Readings.Local|108-108|4318..4366|-|void Local(string fileName)
+13|11|function|Guarded.Readings.Declared|109-109|4375..4417|-|static extern int Declared(IntPtr handle);
+14|-|class|Constrained|113-113|4427..4476|-|public class Constrained<T> where T : default
+15|-|module|Braces|115-118|4478..4526|-|namespace Braces
+16|15|method|Braces.Loose|117-117|4501..4524|-|public void Loose()

@@ -1,0 +1,53 @@
+0|-|const|_|1-1|0..17|-|const _: () = ();
+1|-|const|X|2-2|18..71|-|const X: u32 = { fn helper() -> u32 { 1 } helper() };
+2|-|function|helper|2-2|35..59|-|fn helper() -> u32
+3|-|function|outer|3-14|72..387|-|fn outer()
+4|3|struct|outer.Local|7-7|153..176|-|struct Local
+5|4|field|outer.Local.a|7-7|168..174|-|a: u32
+6|3|enum|outer.E|8-8|181..200|-|enum E
+7|6|const|outer.E.A|8-8|190..195|-|A = 1
+8|6|const|outer.E.B|8-8|197..198|-|B
+9|4|method|outer.Local.m|9-9|218..232|-|fn m(&self)
+10|4|const|outer.Local.C|9-9|233..250|-|const C: u32 = 1;
+11|3|function|outer.inner|10-10|257..270|-|fn inner()
+12|3|macro|outer.m|11-11|275..302|-|macro_rules! m { () => {} }
+13|3|function|outer.in_closure|12-12|320..338|-|fn in_closure()
+14|-|function|slice_m|15-15|409..429|-|fn slice_m(&self)
+15|-|method|Foo.ref_m|16-16|461..479|-|fn ref_m(&self)
+16|-|method|Bar.path_m|17-17|506..525|-|fn path_m(&self)
+17|-|function|dyn_m|18-18|550..568|-|fn dyn_m(&self)
+18|-|function|tup_m|19-19|593..611|-|fn tup_m(&self)
+19|-|method|Out.q_m|20-20|642..658|-|fn q_m(&self)
+20|-|method|u32.prim|21-21|672..689|-|fn prim(&self)
+21|-|struct|U|22-22|692..718|-|union U
+22|21|field|U.a|22-22|702..708|-|a: u32
+23|21|field|U.b|22-22|710..716|-|b: f32
+24|-|function|ffi|23-23|719..759|-|pub(crate) unsafe extern "C" fn ffi()
+25|-|trait|UT|25-25|786..891|-|pub unsafe trait UT: Clone + a::Sync where Self: Sized
+26|25|const|UT.K|25-25|843..856|-|const K: u32;
+27|25|type|UT.A|25-25|857..871|-|type A: Clone;
+28|25|method|UT.r#type|25-25|872..889|-|fn r#type(&self);
+29|-|macro|paren|26-26|892..924|-|macro_rules! paren ( () => {} );
+30|-|struct|Unit|27-27|925..937|-|struct Unit;
+31|-|struct|Tup|28-28|938..982|-|struct Tup
+32|-|struct|W|29-29|983..1024|-|struct W<T> where T: Clone
+33|32|field|W.r#async|29-29|1012..1022|-|r#async: T
+34|-|enum|G|30-30|1025..1075|-|enum G<T>
+35|34|const|G.V|30-30|1055..1059|-|V(T)
+36|34|const|G.S|30-30|1061..1073|-|S { f: Foo }
+37|-|function|gap_attr|34-34|1091..1107|1076..1081|fn gap_attr()
+38|-|function|same_line|35-35|1120..1137|1108..1119|fn same_line()
+39|-|function|a|36-36|1138..1147|-|fn a()
+40|-|function|b|37-37|1160..1169|-|fn b()
+41|-|var|M|42-42|1250..1272|-|static mut M: u32 = 0;
+42|-|module|m2|43-43|1273..1312|-|mod m2
+43|42|function|m2.vis|43-43|1282..1310|-|pub(in crate::x) fn vis()
+44|-|function|generic|44-44|1313..1419|-|fn generic<const N: usize, T: Iterator<Item = Foo> + 'static>() -> [u8; N] where [u8; N]: Sized
+45|-|function|af|45-45|1420..1466|-|async fn af()
+46|45|function|af.deep|45-45|1449..1461|-|fn deep()
+47|-|function|exprs|46-89|1467..2912|-|fn exprs(p: &mut dyn Fn(A) -> B, S { a, b }: S) -> impl Iterator<Item = a::C<D>> + '_
+48|-|function|routed|92-92|2957..2971|-|fn routed()
+49|-|trait|Tr2|94-94|3010..3066|-|trait Tr2<T = Def>: Sup<T>
+50|49|method|Tr2.m|94-94|3039..3064|-|fn m() where Self: Sized;
+51|-|type|Al|95-95|3067..3091|-|type Al<T: B1> = Vec<T>;
+52|-|var|ST|96-96|3092..3144|-|static ST: Lazy<Foo> = Lazy::new(|| Foo::default());

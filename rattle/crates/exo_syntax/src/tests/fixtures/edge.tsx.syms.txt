@@ -1,0 +1,20 @@
+0|-|interface|Row|3-3|48..91|-|interface Row
+1|0|field|Row.id|3-3|64..74|-|id: string
+2|0|field|Row.cells|3-3|76..89|-|cells: Cell[]
+3|-|type|Props|4-4|92..153|-|type Props<T> = { rows: T[]; render: (row: T) => ReactNode };
+4|-|function|identity|6-6|155..199|-|const identity = <T,>(value: T): T =>
+5|-|function|bounded|7-7|200..250|-|const bounded = <T extends Row>(row: T) =>
+6|-|function|pick|8-8|251..294|-|const pick = <const T,>(value: T) =>
+7|-|function|Grid|10-26|296..905|-|export function Grid<T extends Row>({ rows, render }: Props<T>): JSX.Element
+8|-|class|Shell|28-33|907..1129|-|class Shell extends React.Component<Props<Row>, State>
+9|8|field|Shell.state|29-29|966..989|-|state: State = { n: 0 }
+10|8|method|Shell.render|30-32|993..1127|-|render(): ReactNode
+11|-|function|App|35-38|1131..1275|-|export default function App()
+12|-|interface|Call|39-43|1276..1350|-|interface Call
+13|12|method|Call.m|42-42|1334..1347|-|m<V>(x: V): V
+14|-|type|Fn|44-44|1351..1376|-|type Fn = <T>(x: T) => T;
+15|-|type|Obj|45-45|1377..1405|-|type Obj = { <W>(x: W): W };
+16|-|class|K|46-49|1406..1469|-|class K
+17|16|method|K.f|47-47|1418..1437|-|f = <T,>(x: T) =>
+18|16|method|K.g|48-48|1441..1467|-|g<T>(x: T): T
+19|-|function|after|50-50|1470..1494|-|function after(a: Fn)

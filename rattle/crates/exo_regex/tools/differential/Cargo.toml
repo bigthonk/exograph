@@ -1,0 +1,17 @@
+# Not part of the rattle workspace or of the build: compares exo_regex with the regex
+# crate the Rust reference links, and writes src/tests/cases.rs. See NOTES.md.
+[package]
+name = "exo_regex_differential"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+regex = "=1.13.2"
+regex-syntax = "=0.8.12"
+exo_regex = { path = "../.." }
+
+[profile.dev]
+opt-level = 2

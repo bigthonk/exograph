@@ -1,0 +1,169 @@
+0|-|interface|Window|9-9|240..270|-|interface Window
+1|0|field|Window.x|9-9|259..268|-|x: number
+2|-|module|ambient|10-10|273..338|-|declare module "ambient"
+3|2|function|ambient.af|10-10|300..336|-|export function af(a: string): void;
+4|-|module|bare|11-11|339..360|-|declare module "bare"
+5|-|const|dc|12-12|376..386|-|dc: number
+6|-|const|dd|12-12|388..398|-|dd: string
+7|-|var|dl|13-13|400..429|-|declare let dl: Foo.Bar<Baz>;
+8|-|function|edf|14-14|437..523|-|declare function edf<T extends Base = Def>(a: T, ...rest: Array<T>): asserts a is Sub;
+9|-|class|DC|15-15|524..655|-|declare class DC<T> extends Base<T> implements I1, NS.I2<T>
+10|9|method|DC.m|15-15|586..595|-|m(): void
+11|9|field|DC.p|15-15|597..601|-|p: P
+12|9|field|DC.s|15-15|603..615|-|static s?: S
+13|9|method|DC.constructor|15-15|635..652|-|constructor(a: A)
+14|-|class|AC|16-16|656..859|-|export abstract class AC
+15|14|method|AC.am|16-16|683..703|-|abstract am(x: X): Y
+16|14|field|AC.ap|16-16|705..720|-|abstract ap: AP
+17|14|method|AC.ag|16-16|722..753|-|protected abstract get ag(): AG
+18|14|field|AC.pf|16-16|755..770|-|private pf!: PF
+19|14|field|AC.rf|16-16|772..799|-|readonly rf = new RF<Arg>()
+20|14|field|AC.df|16-16|801..815|-|declare df: DF
+21|14|method|AC.om|16-16|817..839|-|override om(): void
+22|14|field|AC.acc|16-16|840..856|-|accessor acc = 1
+23|-|module|A.B.C|17-17|860..920|-|namespace A.B.C
+24|23|const|A.B.C.inner|17-17|878..901|-|export const inner = 1;
+25|23|function|A.B.C.nf|17-17|902..918|-|function nf()
+26|-|module|Old|18-18|921..945|-|module Old
+27|26|var|Old.v|18-18|934..943|-|var v = 2
+28|-|enum|CE|19-19|946..995|-|const enum CE
+29|28|const|CE.A|19-19|962..972|-|A = 1 << 2
+30|28|const|CE.B|19-19|974..981|-|B = f()
+31|28|const|CE."s"|19-19|983..990|-|"s" = 3
+32|28|const|CE.C|19-19|992..993|-|C
+33|-|interface|I|20-32|996..1298|-|interface I<T, U extends keyof T = never> extends J<T>, K.L
+34|33|field|I.p|21-21|1060..1074|-|readonly p: P1
+35|33|field|I.q|22-22|1078..1091|-|q?: Q1 | Q2[]
+36|33|method|I.m|23-23|1095..1115|-|m<V>(a: V, b?: W): R
+37|33|method|I.acc|27-27|1182..1196|-|get acc(): Acc
+38|33|method|I.acc|28-28|1200..1215|-|set acc(v: Acc)
+39|33|field|I.'quoted'|29-29|1219..1235|-|'quoted': string
+40|33|field|I.fnp|30-30|1239..1257|-|fnp: (x: F1) => F2
+41|33|field|I.obj|31-31|1261..1295|-|obj: { nested: N3; nm(y: N4): N5 }
+42|33|method|I.nm|31-31|1280..1293|-|nm(y: N4): N5
+43|-|type|Alias1|33-33|1299..1416|-|type Alias1 = string | number | undefined | null | void | never | unknown | any | object | symbol | bigint | boolean;
+44|-|type|Fn|34-34|1417..1464|-|type Fn = <G>(a: G, b: typeof val.x) => a is G;
+45|-|type|Ctor|35-35|1465..1506|-|type Ctor = new (...args: any[]) => Inst;
+46|-|type|Cond|36-36|1507..1589|-|type Cond<T> = T extends (infer U)[] ? U : T extends Promise<infer V> ? V : never;
+47|-|type|Mapped|37-37|1590..1680|-|type Mapped<T> = { readonly [K in keyof T]?: T[K] extends Function ? never : Wrap<T[K]> };
+48|-|type|Tuple|38-38|1681..1731|-|type Tuple = [first: A, second?: B, ...rest: C[]];
+49|-|type|Tmpl|39-39|1732..1760|-|type Tmpl = `prefix-${Str}`;
+50|-|type|Lit|40-40|1761..1838|-|type Lit = 'a' | 1 | -1 | true | typeof import("mod") | import("mod2").Thing;
+51|-|type|ObjT|41-41|1839..1903|-|type ObjT = { a: OA; m(x: OM): void; readonly [k: string]: OI };
+52|-|function|m|41-41|1860..1874|-|m(x: OM): void
+53|-|type|Q|42-42|1904..1938|-|type Q = NS.A.B<C>["key"][number];
+54|-|type|KU|43-43|1939..1989|-|type KU = keyof typeof obj | unique symbol | this;
+55|-|function|over|44-44|1990..2021|-|function over(a: string): void;
+56|-|function|over|45-45|2022..2052|-|function over(a: number): void
+57|-|function|over|46-46|2053..2083|-|function over(a: any): void
+58|-|function|gen|47-47|2084..2221|-|function gen<T, const U extends readonly unknown[]>(this: Win, a: T, { b, c }: Opts = {}, [d]: [D]): a is T
+59|-|const|v1|48-48|2228..2271|-|v1: Map<string, V1> = new Map<string, V1>()
+60|-|const|v2|48-48|2273..2286|-|v2 = <V2>cast
+61|-|const|v3|48-48|2288..2307|-|v3 = y satisfies V3
+62|-|var|v4|49-49|2309..2321|-|let v4!: V4;
+63|-|var|v5|50-50|2322..2332|-|var v5: V5
+64|-|function|arrow|51-51|2333..2401|-|const arrow = async <T,>(a: T, b?: B2): Promise<R2<T>> =>
+65|-|const|call|52-52|2402..2462|-|const call = f<T1, T2>(x) + a.b<T4>() + (c < d) + new N<T5>;
+66|-|const|cmp|53-53|2463..2490|-|const cmp = a < b && c > d;
+67|-|class|K|54-54|2491..2672|-|class K<T>
+68|67|method|K.constructor|54-54|2504..2560|-|constructor(private readonly api: Api, public x?: X1)
+69|67|method|K.method|54-54|2561..2590|-|method<M>(a: M): asserts a
+70|67|field|K.prop|54-54|2591..2603|-|prop: P2 = 1
+71|67|method|K.fn|54-54|2605..2626|-|fn = (a: FA): FR =>
+72|67|method|K.gen|54-54|2628..2670|-|static async *gen(): AsyncGenerator<G1>
+73|-|function|f1|55-55|2673..2740|-|function f1(a = <T,>(x: T) => x, b: (c: C) => D = (c) => c as D)
+74|-|var|u|58-58|2800..2830|-|let u = obj!.prop!.call<T>()!;
+75|-|enum|E2|59-59|2831..2844|-|enum E2
+76|75|const|E2.X|59-59|2841..2842|-|X
+77|-|interface|DI|61-61|2864..2900|-|export default interface DI
+78|77|field|DI.z|61-61|2894..2898|-|z: Z
+79|-|const|v1|62-62|2901..2926|-|const v1 = x + a.b<T1>();
+80|-|const|v2|63-63|2927..2951|-|const v2 = x + f<T2>(1);
+81|-|const|v3|64-64|2952..2977|-|const v3 = x || f<T3>(1);
+82|-|const|v4|65-65|2978..2999|-|const v4 = !f<T4>(1);
+83|-|const|v5|66-66|3000..3026|-|const v5 = await f<T5>(1);
+84|-|const|v6|67-67|3027..3054|-|const v6 = g(x, a.b<T6>());
+85|-|const|v7|68-68|3055..3088|-|const v7 = x ? f<T7>() : h<T8>();
+86|-|const|v8|69-69|3089..3116|-|const v8 = x * f<T9>() + 1;
+87|-|const|v9|70-70|3117..3152|-|const v9 = x && a.b.c<T10>("/url");
+88|-|const|v10|71-71|3153..3181|-|const v10 = typeof f<T11>();
+89|-|const|v11|72-72|3182..3212|-|const v11 = x as Y + f<T12>();
+90|-|const|v12|73-73|3213..3239|-|const v12 = x == f<T13>();
+91|-|const|v13|74-74|3240..3265|-|const v13 = x < f<T14>();
+92|-|const|v14|75-75|3266..3292|-|const v14 = x ?? f<T15>();
+93|-|const|v15|76-76|3293..3315|-|const v15 = -f<T16>();
+94|-|const|v16|77-77|3316..3350|-|const v16 = x instanceof f<T17>();
+95|-|const|v17|78-78|3351..3377|-|const v17 = [...f<T18>()];
+96|-|const|v18|79-79|3378..3409|-|const v18 = x.y + new F<T19>();
+97|-|const|c1|80-80|3410..3432|-|const c1 = g<T3>`tpl`;
+98|-|const|c2|81-81|3433..3454|-|const c2 = a.b<T4>();
+99|-|const|c3|82-82|3455..3483|-|const c3 = a.b.c.d.e<T5>(1);
+100|-|const|c4|83-83|3484..3501|-|const c4 = f<T6>;
+101|-|const|c5|84-84|3502..3528|-|const c5 = new A.B<T7>(1);
+102|-|const|c6|85-85|3529..3559|-|const c6 = x! + y!.z() + w!();
+103|-|const|c7|86-86|3560..3599|-|const c7 = (p as P1).q() + (<P2>p).r();
+104|-|const|c8|87-87|3600..3623|-|const c8 = a < b > (c);
+105|-|const|c9|88-88|3624..3675|-|const c9 = this.http.get<R1[]>("/api/items", opts);
+106|-|const|c10|89-89|3676..3726|-|const c10 = router.get<R2>("/route/:id", handler);
+107|-|const|edc|90-90|3734..3757|-|declare const edc: EDC;
+108|-|function|edf2|91-91|3765..3794|-|declare function edf2(): void
+109|-|interface|TI|93-93|3807..3828|3795..3806|interface TI
+110|109|field|TI.a|93-93|3822..3826|-|a: A
+111|-|type|TA|94-94|3848..3874|-|type TA = B // after alias
+112|-|enum|TE|95-95|3875..3888|-|enum TE
+113|112|const|TE.A|95-95|3885..3886|-|A
+114|-|module|TN|96-96|3903..3931|-|namespace TN
+115|-|function|sig|97-97|3932..3965|-|function sig(): void // after sig
+116|-|class|Deco|98-115|3966..4587|-|@Component({ selector: "x", providers: [provide(Foo)] }) export class Deco
+117|116|field|Deco.name|100-100|4045..4066|-|@Input() name: string
+118|116|field|Deco.change|101-101|4070..4115|-|@Output() change = new EventEmitter<string>()
+119|116|method|Deco.onClick|102-102|4154..4174|-|onClick(e: Event)
+120|116|method|Deco.constructor|103-103|4177..4249|-|constructor(@Inject(TOKEN) private readonly tok: Tok, public pub = 1)
+121|116|method|Deco.m|104-104|4252..4262|-|m?(): void
+122|116|method|Deco.over|105-105|4266..4287|-|over(a: string): void
+123|116|method|Deco.over|106-106|4291..4312|-|over(a: number): void
+124|116|method|Deco.over|107-107|4316..4338|-|over(a: any): void
+125|116|method|Deco.g|108-108|4341..4364|-|get g(): G
+126|116|method|Deco.g|109-109|4367..4382|-|set g(v: G)
+127|116|method|Deco.[Symbol.iterator]|110-110|4385..4431|-|static [Symbol.iterator]<T>(): Iterator<T>
+128|116|method|Deco.handler|111-111|4434..4479|-|private handler = (e: E1): void =>
+129|116|method|Deco.method|112-112|4483..4534|-|method(cb: { run(x: X1): void; prop: P3 }): void
+130|129|function|Deco.method.run|112-112|4496..4512|-|run(x: X1): void
+131|116|method|Deco.x|113-113|4537..4556|-|x = <T,>(a: T) =>
+132|116|field|Deco.y|114-114|4560..4584|-|y: Array<{ k: K1 }> = []
+133|-|class|Impl|116-116|4588..4616|-|class Impl implements I1
+134|-|class|Gen|117-117|4617..4687|-|class Gen<T extends Base> extends mixin(Other)<T> implements I2<T>
+135|-|class|Gen2|118-118|4688..4726|-|class Gen2 extends ns.Base<A1, B1>
+136|-|module|DN.Sub|119-119|4727..4845|-|declare namespace DN.Sub
+137|136|function|DN.Sub.inner|119-119|4754..4777|-|function inner(): void;
+138|136|const|DN.Sub.v|119-119|4778..4789|-|const v: V;
+139|136|class|DN.Sub.C|119-119|4790..4801|-|class C
+140|136|interface|DN.Sub.II|119-119|4802..4818|-|interface II
+141|136|type|DN.Sub.TT|119-119|4819..4831|-|type TT = 1;
+142|136|enum|DN.Sub.EE|119-119|4832..4843|-|enum EE
+143|-|module|M2|120-120|4846..4867|-|declare module M2
+144|-|const|obj|121-121|4868..5000|-|const obj = { m<T>(a: T): R3 { return a }, get g(): G2 { return 1 }, arrow: (a: A2): R4 => a, async *gen(): AsyncGenerator<G3> {} };
+145|-|function|m|121-121|4882..4909|-|m<T>(a: T): R3
+146|-|function|g|121-121|4911..4935|-|get g(): G2
+147|-|function|gen|121-121|4962..4997|-|async *gen(): AsyncGenerator<G3>
+148|-|function|outer|122-122|5001..5127|-|function outer()
+149|148|type|outer.Local|122-122|5020..5036|-|type Local = L1;
+150|148|interface|outer.LI|122-122|5037..5070|-|interface LI
+151|150|field|outer.LI.p|122-122|5052..5057|-|p: LP
+152|150|method|outer.LI.m|122-122|5059..5068|-|m(): void
+153|148|enum|outer.LE|122-122|5089..5102|-|enum LE
+154|153|const|outer.LE.Z|122-122|5099..5100|-|Z
+155|148|function|outer.sig2|122-122|5103..5125|-|function sig2(): void;
+156|-|function|fe|123-123|5128..5175|-|const fe = function <T>(a: T): R5
+157|-|const|fe2|124-124|5176..5238|-|const fe2 = function named(a: A3): R6 { return a }.bind(this);
+158|-|var|tuple|125-125|5243..5271|-|tuple: [a: T1, b?: T2] = [1]
+159|-|var|fnv|125-125|5273..5308|-|fnv: (cb: (e: Err) => void) => void
+160|-|var|u1|125-125|5310..5327|-|u1: unique symbol
+161|-|function|assertIsX|126-126|5329..5390|-|function assertIsX(this: Foo, v: unknown): asserts v is X2
+162|-|function|assertThis|127-127|5391..5429|-|function assertThis(): asserts this
+163|-|class|AB|128-128|5430..5581|-|abstract class AB
+164|163|field|AB.aa|128-128|5450..5465|-|accessor aa: AA
+165|163|method|AB.constructor|128-128|5485..5508|-|protected constructor()
+166|163|field|AB.rs|128-128|5510..5544|-|private static readonly rs: RS = 1
+167|163|method|AB.am|128-128|5546..5578|-|public async am<T>(): Promise<T>
+168|-|class|DAC|129-129|5582..5619|-|export default abstract class DAC

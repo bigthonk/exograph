@@ -1,0 +1,33 @@
+import|os|-|3|41..43
+import|json as j|-|4|51..60
+import|acme.pricing.rates|-|5|68..86
+import|.sibling|-|6|101..108
+import|..core.models.Quote as QuoteModel|-|7|135..154
+import|..core.models.Money|-|7|156..161
+import|flask.*|-|8|162..181
+type|int|-|11|217..220
+call|app.route|-|15|256..265
+route|/v1/quotes/<int:quote_id>|-|15|266..293
+type|int|2|17|356..359
+type|Optional|2|17|371..379
+type|str|2|17|380..383
+type|Dict|2|17|396..400
+type|str|2|17|401..404
+type|Money|2|17|406..411
+call|QuoteModel.load|2|19|454..469
+call|self_check|2|20|484..494
+call|requests.get|2|21|517..529
+client_url|https://rates.example.test/v1/rates/{}|2|21|530..579
+call|acme.pricing.rates.convert|2|22|592..618
+call|response.json|2|22|626..639
+call|router.get|-|25|646..656
+route|/v1/health|-|25|657..669
+type|Base|4|30|731..735
+type|int|4|34|821..824
+call|Catalog|8|44|995..1002
+call|filter|8|44|1003..1009
+type|Money|10|46|1040..1045
+call|super|11|48|1092..1097
+call|.cents|11|48|1100..1105
+call|self.parent.lookup|11|48|1110..1128
+call|quote|-|56|1203..1208

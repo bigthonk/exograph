@@ -1,0 +1,78 @@
+0|-|function|f|2-2|15..45|0..14|void f()
+1|-|function|f|5-5|62..89|47..61|void f()
+2|-|function|f|8-8|106..141|91..105|void f()
+3|-|function|f|11-11|158..195|143..157|void f()
+4|-|function|f|14-14|212..249|197..211|void f()
+5|-|function|f|17-17|266..284|251..265|T<U<V>, W<X>> f();
+6|-|method|A.f|20-20|301..324|286..300|T<U<V>, W<X>> A::f()
+7|-|function|f|23-23|341..361|326..340|T<U<V>, W<X>> f()
+8|-|method|A.f|26-26|378..407|363..377|Q<T<n::U<m::V>, W>> A::f()
+9|-|method|A.f|29-29|424..447|409..423|Q<n::U<m::V>> A::f()
+10|-|method|A.f|32-32|464..481|449..463|Q<U<V>> A::f()
+11|-|method|A.f|35-35|498..521|483..497|T<n::U<V>, W> A::f()
+12|-|method|A.A|38-38|538..563|523..537|A::A(std::map<K, V> m)
+13|-|method|A.A|41-41|580..598|565..579|A::A(B<n::C> d)
+14|-|method|A.A|44-44|615..636|600..614|A::A(B<const C> d)
+15|-|method|A.A|47-47|653..669|638..652|A::A(B<C*> d)
+16|-|method|A.A|50-50|686..707|671..685|A::A(B<C<D>, E> d)
+17|-|method|A.A|53-53|724..745|709..723|A::A(B<C<D<F>>> d)
+18|-|method|A.A|56-56|762..792|747..761|A::A(B<C> d, G<H> i) : j(k)
+19|-|method|A.A|59-59|809..825|794..808|A::A(B<C>& d)
+20|-|method|A.A|62-62|842..866|827..841|A::A(B<C> d) noexcept
+21|-|method|A.A|65-65|883..920|868..882|template <class T> A<T>::A(B<C> d)
+22|-|method|A.B.B|68-68|937..955|922..936|A::B::B(D<C> d)
+23|-|method|A.A|71-71|972..993|957..971|A::A(B<C, D, E> d)
+24|-|method|A.A|74-74|1010..1033|995..1009|A::A(B<3> d, G<H> i)
+25|-|method|A.A|77-77|1050..1070|1035..1049|A::A(B d, G<H> i)
+26|-|method|A.A|80-80|1087..1109|1072..1086|A::A(int d, G<H> i)
+27|-|method|A.A|83-83|1126..1139|1111..1125|A::A(B<C>)
+28|-|method|A.A|86-86|1156..1179|1141..1155|A::A(B<C> d) = default;
+29|-|method|A.~A|89-89|1196..1206|1181..1195|A::~A()
+30|-|method|A.f|92-92|1223..1243|1208..1222|void A::f(B<C> d)
+31|-|method|A.operator=|98-98|1298..1324|1283..1297|A& A::operator=(B<C> d)
+32|-|var|P|107-107|1409..1425|1394..1408|M* (*P)(Q* msg);
+33|-|var|P|113-113|1481..1510|1466..1480|static void (*P)(Q* msg) = s;
+34|-|var|P|116-116|1527..1553|1512..1526|static M (*P)(Q* msg) = s;
+35|-|var|P|119-119|1570..1599|1555..1569|const char* (*P)(Q* msg) = s;
+36|-|function|f|125-125|1654..1737|1639..1653|void f()
+37|-|struct|S|128-128|1754..1801|1739..1753|struct S
+38|37|field|S.P|128-128|1765..1783|-|void (*P)(Q* msg);
+39|37|field|S.R|128-128|1784..1799|-|M (*R)(Q* msg);
+40|-|type|P|143-143|1943..1969|1928..1942|typedef void (*P)(Q* msg);
+41|-|var|reg|155-155|2153..2285|2138..2152|P<D> reg = { [](D* input) { for (O& op : *ops) { auto b = op.key(); } if (Q* p = g()) { } for (int i = 0; i < 3; i++) {} int z; } };
+42|-|var|b|155-155|2202..2220|-|auto b = op.key();
+43|-|var|p|155-155|2227..2237|-|Q* p = g()
+44|-|var|i|155-155|2248..2258|-|int i = 0;
+45|-|var|z|155-155|2274..2280|-|int z;
+46|-|var|x|158-158|2302..2467|2287..2301|auto x = [](D* input) { for (O& op : *ops) { auto b = op.key(); } if (Q* p = g()) { } for (int i = 0; i < 3; i++) {} int z; try { int w; } catch (E& e) { int v; } };
+47|-|var|b|158-158|2347..2365|-|auto b = op.key();
+48|-|var|p|158-158|2372..2382|-|Q* p = g()
+49|-|var|i|158-158|2393..2403|-|int i = 0;
+50|-|var|z|158-158|2419..2425|-|int z;
+51|-|var|w|158-158|2432..2438|-|int w;
+52|-|var|v|158-158|2456..2462|-|int v;
+53|-|function|f|161-161|2484..2552|2469..2483|void f()
+54|-|function|f|164-164|2569..2672|2554..2568|void f()
+55|-|var|S|167-167|2689..2709|2674..2688|int S<float>::p = 5;
+56|-|var|S|173-173|2766..2794|2751..2765|int S<float>::T<int>::p = 5;
+57|-|var|S|176-176|2811..2827|2796..2810|int S<float>::p;
+58|-|var|S|179-179|2844..2872|2829..2843|S<float>::T S<float>::p = 5;
+59|-|module|n|182-182|2889..2962|2874..2888|namespace n
+60|59|var|n.S|182-182|2903..2923|-|int S<float>::p = 5;
+61|-|method|n.S.c|182-182|2924..2960|-|std::string S<float>::c(float v)
+62|-|function|f|185-185|2979..3031|2964..2978|void f()
+63|-|function|g|188-188|3048..3083|3033..3047|void g() noexcept(noexcept(h()))
+64|-|struct|S|191-191|3100..3201|3085..3099|struct S
+65|-|function|f|203-203|3324..3452|3309..3323|void f()
+66|-|struct|S|206-206|3469..3552|3454..3468|struct S
+67|66|method|S.operator&&|206-206|3511..3550|-|A<M...> operator && (A<M...>&& lhs)
+68|-|function|f|209-209|3570..3652|3555..3569|template<typename L> std::enable_if_t<D::g<L>::value, D::M<L>> f(L const& lhs)
+69|-|function|f|212-212|3669..3730|3654..3668|template<typename L> e<g<L>::value, M<L>> f(L const& lhs)
+70|-|function|f|215-215|3747..3805|3732..3746|template<typename L> e<g<L>::value, M> f(L const& lhs)
+71|-|function|f|218-218|3822..3883|3807..3821|template<typename L> e<M<L>, g<L>::value> f(L const& lhs)
+72|-|function|f|221-221|3900..3940|3885..3899|e<g<L>::value, M<L>> f(L const& lhs)
+73|-|var|x|224-224|3957..3980|3942..3956|e<g<L>::value, M<L>> x;
+74|-|struct|C|227-227|3997..4120|3982..3996|struct C
+75|74|method|C.C|227-227|4008..4118|-|template <typename... Args, typename std::enable_if<sizeof...(Args) != 1, int>::type = 0> C(Args&&... args)
+76|-|function|g|230-230|4138..4253|4123..4137|template<typename L> auto g(L const& e) -> typename decltype(e())::type
+77|76|type|g.U|230-230|4212..4251|-|using U = typename decltype(e())::type;

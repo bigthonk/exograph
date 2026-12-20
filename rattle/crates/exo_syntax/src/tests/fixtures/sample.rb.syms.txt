@@ -1,0 +1,16 @@
+0|-|module|Acme|5-45|72..767|45..71|module Acme
+1|0|const|Acme.DEFAULT_CURRENCY|6-6|86..110|-|DEFAULT_CURRENCY = "EUR"
+2|0|class|Acme.Client|9-38|135..693|114..132|class Client < Base::Resource
+3|2|field|Acme.Client.base|11-11|206..211|-|:base
+4|2|field|Acme.Client.currency|11-11|213..222|-|:currency
+5|2|field|Acme.Client.id|12-12|239..242|-|:id
+6|2|method|Acme.Client.initialize|14-16|248..295|-|def initialize(base)
+7|2|method|Acme.Client.price|19-27|330..559|301..325|def price(sku, opts = {})
+8|2|method|Acme.Client.build|29-29|565..599|-|def self.build(*args)
+9|2|method|Acme.Client.default|32-32|625..641|-|def default
+10|2|method|Acme.Client.audit|37-37|668..687|-|def audit(sku)
+11|0|module|Acme.Rates|40-44|697..763|-|module Rates
+12|11|method|Acme.Rates.convert|41-43|714..757|-|def self.convert(cents)
+13|-|class|Acme.Billing.Invoice|47-49|769..818|-|class Acme::Billing::Invoice
+14|13|method|Acme.Billing.Invoice.total|48-48|800..814|-|def total
+15|-|function|run|51-53|820..864|-|def run

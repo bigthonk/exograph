@@ -1,0 +1,11 @@
+# Not part of the rattle workspace or of the build: writes src/tables.rs. See NOTES.md.
+[package]
+name = "exo_regex_unicode_tables"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+regex-syntax = "=0.8.12"

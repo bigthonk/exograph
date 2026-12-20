@@ -1,0 +1,18 @@
+import|System|-|1|0..13
+import|System.Collections.Generic|-|2|14..47
+import|System.Math|-|3|48..73
+import|Acme.Core.PricingClient as Client|-|4|74..113
+type|ControllerBase|1|11|272..286
+type|IHandler|1|11|288..296
+type|PricingClient|1|13|344..357
+type|EventHandler|1|16|465..477
+type|PricingClient|6|18|519..532
+type|Task|7|24|639..643
+type|Quote|7|24|644..649
+call|Audit|7|26|688..693
+call|_client.Price|7|27|709..722
+call|Quote|7|28|756..761
+call|Math.Round|7|29|778..788
+call|quote.WithTier|7|30|814..828
+call|.Normalise|7|30|840..849
+call|Twice|8|36|962..967

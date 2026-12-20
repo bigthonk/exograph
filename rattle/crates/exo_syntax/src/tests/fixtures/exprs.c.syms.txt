@@ -1,0 +1,5 @@
+0|-|type|T|2-2|80..94|0..79|typedef int T;
+1|-|function|f|3-53|95..944|-|void f(void)
+2|-|function|g|54-81|945..1371|-|void g(void)
+3|-|function|h|82-131|1372..2419|-|void h(void)
+4|-|function|k|132-166|2420..3359|-|void k(void)

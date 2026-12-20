@@ -1,0 +1,13 @@
+# The options of Rattle's own .bazelrc that a module using it needs too. Untested until a
+# Rattle toolchain exists (TOOLCHAIN.md).
+
+# The nightly that MODULE.bazel registers for building AnTT.
+build --@rules_rust//rust/toolchain/channel=nightly
+build --incompatible_strict_action_env
+build --sandbox_default_allow_network=false
+build --keep_going
+test --test_output=errors
+test --test_timeout=600,1800,10800,10800
+
+# Your options for Rattle's folder, as Rattle's tests/outside takes them.
+try-import %workspace%/../../rattle/rattle/user.bazelrc

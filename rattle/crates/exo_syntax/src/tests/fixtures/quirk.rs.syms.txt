@@ -1,0 +1,11 @@
+0|-|struct|Config|3-3|76..94|-|pub struct Config;
+1|0|const|Config.DEFAULT|6-6|114..149|-|pub const DEFAULT: Config = Config;
+2|0|method|Config.encode|8-10|155..205|-|pub const fn encode(&self) -> u8
+3|-|struct|Iso|14-14|282..346|209..281|pub struct Iso<const CONFIG: u8 = { Config::DEFAULT.encode() }>;
+4|-|struct|Sized2|16-16|348..432|-|pub struct Sized2<const N: usize = { make(helper::size(), 2) }, const M: usize = 3>;
+5|-|struct|Header|18-20|434..479|-|pub struct Header
+6|5|field|Header.signature|19-19|458..476|-|pub signature: u32
+7|-|module|types|22-27|481..581|-|pub mod types
+8|7|struct|types.Local|23-23|501..518|-|pub struct Local;
+9|8|const|types.Local.SIGNATURE|25-25|544..573|-|pub const SIGNATURE: u32 = 7;
+10|-|function|check|30-44|652..1040|583..651|pub fn check(header: &Header, flags: u32) -> Option<u32>

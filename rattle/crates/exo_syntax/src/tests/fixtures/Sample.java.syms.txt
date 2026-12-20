@@ -1,0 +1,27 @@
+0|-|class|QuoteController|11-81|174..1717|148..173|@RestController @RequestMapping("/v1/quotes") public class QuoteController<T extends Base> extends BaseController implements Handler, java.io.Serializable
+1|0|field|QuoteController.LIMIT|14-14|335..372|-|private static final int LIMIT = 500;
+2|0|field|QuoteController.client|15-15|377..422|-|private final PricingClient client, fallback;
+3|0|field|QuoteController.fallback|15-15|377..422|-|private final PricingClient client, fallback;
+4|0|method|QuoteController.QuoteController|17-19|428..510|-|public QuoteController(PricingClient client)
+5|0|method|QuoteController.get|22-25|538..645|516..533|@GetMapping("/{id}") public Quote get(@PathVariable String id)
+6|0|method|QuoteController.create|27-35|651..968|-|@PostMapping(value = "/create", consumes = "application/json") public Quote create(@RequestBody Quote quote)
+7|0|method|QuoteController.all|37-40|974..1160|-|@RequestMapping(path = "/all", method = RequestMethod.GET) public List<Quote> all()
+8|0|method|QuoteController.audit|42-42|1166..1189|-|private void audit()
+9|0|method|QuoteController.log|44-44|1195..1216|-|void log(int code)
+10|0|method|QuoteController.log|46-46|1222..1249|-|void log(String message)
+11|0|class|QuoteController.Cache|48-52|1255..1324|-|static class Cache
+12|11|field|QuoteController.Cache.size|49-49|1284..1293|-|int size;
+13|11|method|QuoteController.Cache.clear|51-51|1303..1318|-|void clear()
+14|0|interface|QuoteController.Listener|54-58|1330..1413|-|interface Listener
+15|14|const|QuoteController.Listener.PRIORITY|55-55|1359..1376|-|int PRIORITY = 1;
+16|14|method|QuoteController.Listener.changed|57-57|1386..1407|-|void changed(int id);
+17|0|enum|QuoteController.Tier|60-70|1419..1563|-|enum Tier
+18|17|const|QuoteController.Tier.FREE|61-61|1439..1443|-|FREE
+19|17|const|QuoteController.Tier.PAID|61-61|1445..1452|-|PAID(2)
+20|17|method|QuoteController.Tier.Tier|63-63|1463..1472|-|Tier()
+21|17|method|QuoteController.Tier.Tier|65-65|1482..1501|-|Tier(int weight)
+22|17|method|QuoteController.Tier.weight|67-69|1511..1557|-|int weight()
+23|0|class|QuoteController.Point|72-76|1569..1659|-|record Point(int x, int y)
+24|23|method|QuoteController.Point.sum|73-75|1606..1653|-|int sum()
+25|0|interface|QuoteController.Audited|78-80|1665..1715|-|@interface Audited
+26|25|method|QuoteController.Audited.value|79-79|1694..1709|-|String value();

@@ -1,0 +1,24 @@
+0|-|macro|MAX_UNITS|4-4|38..60|-|#define MAX_UNITS
+1|-|macro|SQUARE|5-5|60..90|-|#define SQUARE(x)
+2|-|type|point_t|7-10|91..146|-|typedef struct point { int x; int y; } point_t;
+3|-|struct|point|7-10|99..137|-|struct point
+4|3|field|point.x|8-8|118..124|-|int x;
+5|3|field|point.y|9-9|129..135|-|int y;
+6|-|type|cents_t|12-12|148..178|-|typedef unsigned long cents_t;
+7|-|type|visitor|13-13|179..207|-|typedef int (*visitor)(int);
+8|-|struct|node|15-18|209..263|-|struct node
+9|8|field|node.next|16-16|227..245|-|struct node *next;
+10|8|field|node.at|17-17|250..261|-|point_t at;
+11|-|struct|value|20-23|266..312|-|union value
+12|11|field|value.whole|21-21|284..294|-|int whole;
+13|11|field|value.part|22-22|299..310|-|float part;
+14|-|enum|tier|25-25|315..353|-|enum tier
+15|14|const|tier.TIER_FREE|25-25|327..336|-|TIER_FREE
+16|14|const|tier.TIER_PAID|25-25|338..351|-|TIER_PAID = 2
+17|-|var|requests|27-27|356..380|-|static int requests = 0;
+18|-|var|shared_total|28-28|381..405|-|extern int shared_total;
+19|-|function|fast_total|30-30|407..444|-|int fast_total(int cents, int units);
+20|-|function|last_total|31-31|445..481|-|static inline int *last_total(void);
+21|-|function|fast_total|34-41|521..736|483..520|int fast_total(int cents, int units)
+22|-|function|last_total|43-45|738..777|-|int *last_total(void)
+23|-|function|main|47-49|779..843|-|int main(int argc, char **argv)

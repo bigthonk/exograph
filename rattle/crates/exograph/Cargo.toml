@@ -1,0 +1,16 @@
+[package]
+name = "exograph"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "exograph"
+path = "src/main.rs"
+
+[dependencies]
+exo_cli = { path = "../exo_cli" }
+exo_tools = { path = "../exo_tools" }
+
+[lints]
+workspace = true

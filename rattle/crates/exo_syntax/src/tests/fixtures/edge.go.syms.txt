@@ -1,0 +1,57 @@
+0|-|module|edge|2-2|63..75|0..62|package edge
+1|-|const|Low|16-16|249..267|227..247|Low, High = 1, 100
+2|-|const|High|16-16|249..267|-|Low, High = 1, 100
+3|-|const|Mid|17-17|269..297|-|Mid = (Low + High) / 2
+4|-|const|Only|20-22|301..323|-|const ( Only = iota )
+5|-|const|Single|24-24|325..345|-|const Single int = 3
+6|-|var|hits|28-28|389..405|347..381|hits, misses int
+7|-|var|misses|28-28|389..405|-|hits, misses int
+8|-|var|table|29-29|422..488|-|table = map[string][]Entry{"a": {{Name: "x"}, {Name: "y"}}}
+9|-|var|handler|30-30|490..554|-|handler func(ctx context.Context, e *Entry) (Result, error)
+10|-|var|ch|31-31|556..582|-|ch chan<- *Entry
+11|-|var|fixed|32-32|584..618|-|fixed [len(prefix) + 4]byte
+12|-|var|one|35-35|622..673|-|var one, two = os.Getenv("ONE"), str.ToUpper("two")
+13|-|var|two|35-35|622..673|-|var one, two = os.Getenv("ONE"), str.ToUpper("two")
+14|-|struct|Entry|39-50|703..928|683..701|Entry struct
+15|14|field|Entry.Name|40-40|720..745|-|Name string `json:"name"`
+16|14|field|Entry.Tags|42-42|782..803|748..779|Tags, Labels []string
+17|14|field|Entry.Labels|42-42|782..803|-|Tags, Labels []string
+18|14|field|Entry.Next|45-45|830..841|-|Next *Entry
+19|14|field|Entry.Fn|46-46|844..892|-|Fn func(a int, b ...Opt) (r Result, err error)
+20|14|field|Entry.Anon|47-49|895..925|-|Anon struct { Inner int }
+21|14|field|Entry.Inner|48-48|912..921|-|Inner int
+22|-|type|Result|52-52|931..954|-|Result = map[string]any
+23|-|type|Opt|53-53|956..975|-|Opt func(*Entry)
+24|-|interface|Lone|56-61|979..1044|-|type ( Lone interface
+25|24|method|Lone.Close|59-59|1026..1039|1006..1023|Close() error
+26|-|interface|Number|63-69|1046..1175|-|type Number interface
+27|26|method|Number.String|66-66|1108..1123|-|String() string
+28|26|method|Number.Compare|67-67|1125..1159|-|Compare(other Number) (int, error)
+29|-|struct|Tree|71-75|1177..1284|-|type Tree[T Number, K comparable] struct
+30|29|field|Tree.Left|72-72|1221..1244|-|Left, Right *Tree[T, K]
+31|29|field|Tree.Right|72-72|1221..1244|-|Left, Right *Tree[T, K]
+32|29|field|Tree.Value|73-73|1246..1259|-|Value T
+33|29|field|Tree.Index|74-74|1261..1282|-|Index map[K][]T
+34|-|type|Matrix|77-77|1286..1311|-|type Matrix [3][3]float64
+35|-|type|Grid|78-78|1312..1336|-|type Grid [Size * 2]Cell
+36|-|type|Alias|79-79|1337..1371|-|type Alias = pkg.Other[int, Entry]
+37|-|type|Fn|80-80|1372..1398|-|type Fn func(Entry) Result
+38|-|type|Chan|81-81|1399..1421|-|type Chan <-chan Entry
+39|29|method|Tree.Insert|83-88|1423..1530|-|func (t *Tree[T, K]) Insert(v T) *Tree[T, K]
+40|14|method|Entry.Plain|90-90|1532..1562|-|func (Entry) Plain()
+41|-|method|Other|91-91|1563..1593|-|func (e pkg.Remote) Other()
+42|14|method|Entry.Paren|92-92|1594..1624|-|func (e *(Entry)) Paren()
+43|-|function|external|94-94|1626..1653|-|func external(a, b int) int
+44|-|function|variadic|96-101|1655..1783|-|func variadic(first string, rest ...Opt) (n int, err error)
+45|-|function|unnamed|103-105|1785..1898|-|func unnamed(int, pkg.Thing, *Entry, []Opt, func(Entry) Result, chan<- Cell) (Result, error)
+46|-|function|generics|107-123|1900..2413|-|func generics[T any, S ~[]T](s S, f func(T) bool) (out S)
+47|-|function|statements|125-182|2415..3575|-|func statements(x any, items []Entry)
+48|47|type|statements.first|136-136|2668..2682|-|type first int
+49|47|type|statements.second|138-138|2697..2712|2685..2694|type second int
+50|-|function|routes|184-198|3577..4211|-|func routes(mux *http.ServeMux, r *gin.Engine, client *http.Client)
+51|-|var|literal|200-205|4213..4324|-|var literal = func() Result { // Not a doc. var captured Cell type local struct{ F Cell } return Result{} }
+52|-|var|captured|202-202|4259..4276|-|var captured Cell
+53|-|struct|local|203-203|4278..4305|-|type local struct
+54|53|field|local.F|203-203|4297..4303|-|F Cell
+55|-|var|_|207-207|4326..4353|-|var _ Number = (*Impl)(nil)
+56|-|function|last|209-209|4355..4415|-|func last()

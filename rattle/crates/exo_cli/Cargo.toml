@@ -1,0 +1,25 @@
+[package]
+name = "exo_cli"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+# The skeleton program. Its Bazel package is skeleton/ (Rattle gives a library with
+# proofs and its binary a folder each), so its source lives there.
+[[bin]]
+name = "exograph-skeleton"
+path = "skeleton/src/main.rs"
+
+[dependencies]
+exo_access = { path = "../exo_access" }
+exo_config = { path = "../exo_config" }
+exo_http = { path = "../exo_http" }
+exo_json = { path = "../exo_json" }
+exo_mcp = { path = "../exo_mcp" }
+exo_write = { path = "../exo_write" }
+
+[lints]
+workspace = true

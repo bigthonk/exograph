@@ -28,3 +28,6 @@ demo/.root/
 demo/.root-full/
 demo/.twin/
 demo/as-*/.mcp.json
+
+# the local cargo check of the Rattle sources
+/rattle/target

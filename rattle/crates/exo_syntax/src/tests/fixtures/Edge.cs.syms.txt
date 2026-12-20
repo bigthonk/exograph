@@ -1,0 +1,42 @@
+0|-|module|N|2-127|14..6130|-|namespace N
+1|0|class|N.C|5-116|50..5375|32..45|[Serializable] public class C<T> : IEnumerable<T> where T : Base, new()
+2|1|field|N.C.f1|9-9|171..178|-|int f1;
+3|1|field|N.C.P|11-11|208..270|187..199|public int P
+4|1|field|N.C.Changed|13-13|301..341|-|public event EventHandler<Args> Changed;
+5|1|method|N.C.C|21-21|772..794|-|static C()
+6|1|method|N.C.AfterRegion|24-24|839..861|-|void AfterRegion()
+7|1|method|N.C.WithAttr|27-28|908..942|889..899|[Attr] void WithAttr()
+8|1|method|N.C.Abs|29-29|951..982|-|public abstract Foo Abs(Bar b);
+9|1|method|N.C.Ext|30-30|991..1030|-|public extern static int Ext(IntPtr p);
+10|1|method|N.C.GetEnumerator|31-31|1039..1113|-|IEnumerator<T> IEnumerable<T>.GetEnumerator()
+11|1|method|N.C.Tup|32-32|1122..1181|-|public (int a, Foo b) Tup((Bar x, Baz y) arg)
+12|1|method|N.C.Gen|33-33|1190..1299|-|public Task<List<Foo>> Gen<K, V>(Dictionary<K, V> d) where K : notnull where V : class, IFoo
+13|1|method|N.C.Nul|34-34|1308..1369|-|public int? Nul(int? x, Foo? y, Foo[]? z, List<Foo?> w)
+14|1|method|N.C.Ptr|35-35|1378..1478|-|public unsafe void Ptr(int* p, Foo** q, void* r)
+15|1|method|N.C.Stmts|36-115|1487..5369|-|void Stmts(object o, IEnumerable<Foo> xs)
+16|15|function|N.C.Stmts.LocalFn|100-100|4623..4647|-|int LocalFn(Foo f)
+17|15|function|N.C.Stmts.LocalAsync|101-101|4660..4731|-|static async Task<Foo> LocalAsync(Bar b)
+18|15|function|N.C.Stmts.Generic|102-102|4744..4791|-|T Generic<T2>(T2 t2) where T2 : Foo
+19|0|interface|N.IThing|117-117|5380..5503|-|public interface IThing<in A, out B> : IBase
+20|19|method|N.IThing.Get|117-117|5427..5438|-|B Get(A a);
+21|19|field|N.IThing.Prop|117-117|5439..5456|-|int Prop
+22|19|field|N.IThing.E|117-117|5457..5478|-|event EventHandler E;
+23|19|method|N.IThing.Def|117-117|5479..5501|-|void Def()
+24|0|struct|N.S|118-118|5508..5584|-|public struct S : IEquatable<S>
+25|24|field|N.S.X|118-118|5542..5555|-|public int X;
+26|24|method|N.S.S|118-118|5556..5582|-|public S(int x)
+27|0|class|N.R|119-119|5589..5669|-|public record R(Foo A, Bar B) : RBase(A)
+28|27|field|N.R.C|119-119|5632..5667|-|public Foo C
+29|0|class|N.RS2|120-120|5674..5706|-|public record struct RS2(int X);
+30|0|class|N.RS3|121-121|5711..5755|-|public readonly record struct RS3(Foo X)
+31|0|class|N.RC|122-122|5760..5790|-|public record class RC(Foo X);
+32|0|type|N.Del|123-123|5795..5863|-|public delegate TResult Del<in T, out TResult>(T arg) where T : Foo;
+33|0|enum|N.E|124-124|5868..5938|-|public enum E : byte
+34|33|const|N.E.A|124-124|5904..5905|-|A
+35|33|const|N.E.B|124-124|5907..5924|-|[Desc("x")] B = 2
+36|33|const|N.E.C|124-124|5926..5935|-|C = A | B
+37|0|class|N.Ext|125-125|5943..6087|-|public static class Ext
+38|37|method|N.Ext.M|125-125|5969..6028|-|public static Foo M(this Bar b, params Baz[] rest)
+39|37|method|N.Ext.Count|125-125|6029..6085|-|public static int Count<T>(this IEnumerable<T> xs)
+40|0|module|N.Inner.Deep|126-126|6092..6128|-|namespace Inner.Deep
+41|40|class|N.Inner.Deep.X|126-126|6115..6126|-|class X

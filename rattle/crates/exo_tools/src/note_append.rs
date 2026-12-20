@@ -1,0 +1,402 @@
+//! The `note_append` tool: the one write. The reference's
+//! `src/mcp/tools/note_append.rs` around `exo_write::append`, which does the write
+//! itself (who may write where, the checks of every line, the note, the write log).
+//!
+//! What this module adds, as the reference does: the request read from the validated
+//! arguments, the number of the write within the session (`writes + 1`, kept only
+//! when the write landed or may have reached the log), and one error rewritten for
+//! the caller ([`for_the_caller`]).
+//!
+//! The date of a line's stamp is the server's local date (`crate::localtime::LocalClock`,
+//! from `TZ` and the system's TZif file), as the reference stamps it.
+//!
+//! This process is a reader of the index: nothing is indexed after a write. The
+//! session's notes are read again on the next call, because the vault files changed.
+
+use std::path::Path;
+
+use exo_json::{Map, ObjectBuilder, Value};
+use exo_mcp::ToolError;
+use exo_vault::model::Provenance;
+use exo_write::store::Root;
+use exo_write::{AppendRequest, AppendResult, Author, Clock, NewObservation, NewRelation, NewSource, ReadSet, Writer};
+
+use crate::Ctx;
+use crate::call::Call;
+use crate::err::{Result, invalid, not_found};
+
+pub fn run(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
+    let clock = crate::localtime::LocalClock;
+    let request = read_request(call.args)?;
+    let write_config = ctx.config.write_config();
+    let root = match Root::open(ctx.root_dir, &write_config, ctx.root_state) {
+        Ok(root) => root,
+        Err(e) => return Err(write_error(&e)),
+    };
+    let seq = ctx.writes.saturating_add(1);
+    let writer = Writer {
+        caller: ctx.caller,
+        session: ctx.session,
+        session_started: ctx.session_started,
+        seq,
+        client: ctx.client.as_deref(),
+        now: clock.now_unix(),
+        today: clock.today(),
+    };
+    let mut git = exo_write::GitSkeleton;
+    let mut random = exo_access::OsRandom;
+    let outcome = exo_write::append(&root, &writer, &request, &ctx.reads.read_set, call.detailed(), &mut git, &mut random);
+    match outcome {
+        Ok(result) => {
+            *ctx.writes = seq;
+            Ok(result_json(&result))
+        }
+        Err(error) => {
+            // Every error with a contract code is raised before anything is written.
+            // Any other may have come after the log line.
+            if error.code() == "internal" && !number_is_free(&root, ctx.session, seq) {
+                *ctx.writes = seq;
+            }
+            Err(for_the_caller(&error, &request))
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The request
+// ---------------------------------------------------------------------------
+
+fn text_of(map: &Map, key: &str) -> Option<String> {
+    match map.get(key) {
+        Some(Value::String(text)) => Some(text.clone()),
+        _ => None,
+    }
+}
+
+/// A member that must be a string. The schema has already said so; if the two ever
+/// disagree the caller is told, and nothing is written.
+fn required(map: &Map, key: &str, at: &str) -> Result<String> {
+    match text_of(map, key) {
+        Some(text) => Ok(text),
+        None => Err(invalid("arguments", &format!("{at} needs a string `{key}`"))),
+    }
+}
+
+fn items<'a>(map: &'a Map, key: &str) -> &'a [Value] {
+    match map.get(key) {
+        Some(Value::Array(items)) => items,
+        _ => &[],
+    }
+}
+
+/// The arguments of the call, without `verbosity`, as `exo_write` takes them.
+pub fn read_request(args: &Map) -> Result<AppendRequest> {
+    let mut observations = Vec::new();
+    for item in items(args, "observations") {
+        let map = match item {
+            Value::Object(map) => map,
+            _ => return Err(invalid("arguments", "an observation is not an object")),
+        };
+        let provenance = match Provenance::parse(&required(map, "provenance", "an observation")?) {
+            Some(provenance) => provenance,
+            None => return Err(invalid("arguments", "provenance is stated, inferred or hunch")),
+        };
+        let mut sources = Vec::new();
+        for source in items(map, "sources") {
+            let source = match source {
+                Value::Object(source) => source,
+                _ => return Err(invalid("arguments", "a source is not an object")),
+            };
+            sources.push(NewSource { title: required(source, "title", "a source")?, at: text_of(source, "at") });
+        }
+        observations.push(NewObservation {
+            category: required(map, "category", "an observation")?,
+            text: required(map, "text", "an observation")?,
+            provenance,
+            sources,
+            unsourced: text_of(map, "unsourced"),
+            date: text_of(map, "date"),
+            effective_from: text_of(map, "effective_from"),
+            effective_to: text_of(map, "effective_to"),
+        });
+    }
+    let mut relations = Vec::new();
+    for item in items(args, "relations") {
+        let map = match item {
+            Value::Object(map) => map,
+            _ => return Err(invalid("arguments", "a relation is not an object")),
+        };
+        relations.push(NewRelation {
+            type_: required(map, "type", "a relation")?,
+            target: required(map, "target", "a relation")?,
+        });
+    }
+    Ok(AppendRequest {
+        vault: text_of(args, "vault"),
+        note: required(args, "note", "note_append")?,
+        expected_checksum: text_of(args, "expected_checksum"),
+        title: text_of(args, "title"),
+        type_: text_of(args, "type"),
+        observations,
+        relations,
+        model: text_of(args, "model"),
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Errors
+// ---------------------------------------------------------------------------
+
+/// A failure of the write path with the reference's code, message and members.
+pub fn write_error(error: &exo_write::Error) -> ToolError {
+    match error {
+        exo_write::Error::InvalidArgument { field, message } => invalid(field, message),
+        exo_write::Error::StaleChecksum { checksum, .. } => {
+            ToolError::new("stale_checksum", &error.to_string()).with("checksum", Value::from(checksum.as_str()))
+        }
+        exo_write::Error::InvalidLine { index, reason } => ToolError::new("invalid_line", &error.to_string())
+            .with("index", Value::from(*index as u64))
+            .with("reason", Value::from(reason.as_str())),
+        // `Display` of the rest is the whole message, `internal: ` and the like
+        // included.
+        other => ToolError::new(other.code(), &other.to_string()),
+    }
+}
+
+/// The one error of the write path that would send a caller in a circle.
+///
+/// A call with `expected_checksum` and no `title` says "this note exists". When it
+/// does not, the write path answers `invalid_argument` on `title` ("give a title to
+/// create it"), and a caller who then adds one is told by the rules that `title` does
+/// not go with `expected_checksum`. What is wrong is that there is no such note.
+fn for_the_caller(error: &exo_write::Error, request: &AppendRequest) -> ToolError {
+    if let exo_write::Error::InvalidArgument { field, .. } = error {
+        if field == "title" && request.title.is_none() && request.expected_checksum.is_some() {
+            return not_found(&format!(
+                "note {:?} does not exist; to create it, leave out expected_checksum and give a title",
+                request.note
+            ));
+        }
+    }
+    write_error(error)
+}
+
+// ---------------------------------------------------------------------------
+// The number of a write
+// ---------------------------------------------------------------------------
+
+/// True when it is certain that no write log holds an entry `<session>.<seq>`, so the
+/// number can be given to the next write. A session may write to several vaults, each
+/// with a log of its own; the number is the session's, so it must be free in all.
+/// When a log cannot be read the answer is false: a skipped number is harmless, a
+/// repeated id is not.
+fn number_is_free(root: &Root<'_>, session: &str, seq: u32) -> bool {
+    let (vaults, _, _) = exo_notes::load::vaults_on_disk(root);
+    for (id, _) in vaults {
+        match root.for_vault(&id) {
+            Some(vault) => {
+                if !number_is_free_in(&vault.writes_dir(), session, seq) {
+                    return false;
+                }
+            }
+            None => return false,
+        }
+    }
+    true
+}
+
+fn number_is_free_in(writes_dir: &Path, session: &str, seq: u32) -> bool {
+    let months = match std::fs::read_dir(writes_dir) {
+        Ok(months) => months,
+        Err(e) => return e.kind() == std::io::ErrorKind::NotFound,
+    };
+    let id = format!("{session}.{seq}");
+    for month in months {
+        let month = match month {
+            Ok(month) => month,
+            Err(_) => return false,
+        };
+        let text = match std::fs::read(month.path().join(format!("{session}.jsonl"))) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                // No file of this session in that month, or an entry that is not a
+                // directory at all.
+                if e.kind() == std::io::ErrorKind::NotFound || e.kind() == std::io::ErrorKind::NotADirectory {
+                    continue;
+                }
+                return false;
+            }
+        };
+        if logs_id(&String::from_utf8_lossy(&text), &id) {
+            return false;
+        }
+    }
+    true
+}
+
+/// True when a line of a log file is a JSON object whose `id` is `id`.
+fn logs_id(text: &str, id: &str) -> bool {
+    for line in text.lines() {
+        if let Ok(Value::Object(entry)) = exo_json::parse(line) {
+            if let Some(Value::String(found)) = entry.get("id") {
+                if found == id {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+// ---------------------------------------------------------------------------
+// The answer
+// ---------------------------------------------------------------------------
+
+fn strings(items: &[String]) -> Value {
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        out.push(Value::from(item.as_str()));
+    }
+    Value::Array(out)
+}
+
+/// An author as contract 7.6 prints one.
+pub fn author_json(author: &Author) -> Value {
+    let mut owners = Map::new();
+    for (agent, owner) in &author.owners {
+        owners.insert(agent.clone(), Value::from(owner.as_str()));
+    }
+    let mut out = ObjectBuilder::new()
+        .field("id", author.id.as_str())
+        .field("kind", author.kind.as_str())
+        .field("actor", author.actor.as_str())
+        .field("chain", strings(&author.chain))
+        .field("owners", Value::Object(owners))
+        .field("identity_trust", author.identity_trust.as_str());
+    if let Some(model) = &author.model {
+        out = out.field("model", model.as_str());
+    }
+    if let Some(trust) = &author.model_trust {
+        out = out.field("model_trust", trust.as_str());
+    }
+    if let Some(harness) = &author.harness {
+        out = out.field("harness", harness.as_str());
+    }
+    if let Some(trust) = &author.harness_trust {
+        out = out.field("harness_trust", trust.as_str());
+    }
+    out.field("origin", author.origin.as_str()).build()
+}
+
+/// A read set as the write log and a detailed answer spell it. A note of a version 1
+/// entry has no vault, and then no `vault` member.
+pub fn read_set_json(read_set: &ReadSet) -> Value {
+    let mut notes = Vec::with_capacity(read_set.notes.len());
+    for note in &read_set.notes {
+        let mut one = ObjectBuilder::new();
+        if !note.vault.is_empty() {
+            one = one.field("vault", note.vault.as_str());
+        }
+        notes.push(one.field("path", note.path.as_str()).field("checksum", note.checksum.as_str()).build());
+    }
+    let mut tools = Map::new();
+    for (tool, count) in &read_set.tools {
+        tools.insert(tool.clone(), Value::from(*count));
+    }
+    ObjectBuilder::new()
+        .field("code", strings(&read_set.code))
+        .field("commits", strings(&read_set.commits))
+        .field("notes", Value::Array(notes))
+        .field("tools", Value::Object(tools))
+        .build()
+}
+
+pub fn result_json(result: &AppendResult) -> Value {
+    let mut written = Vec::with_capacity(result.written.len());
+    for line in &result.written {
+        written.push(ObjectBuilder::new().field("line", line.line).field("line_id", line.line_id.as_str()).build());
+    }
+    let mut out = ObjectBuilder::new()
+        .field("vault", result.vault.as_str())
+        .field("note", result.note.as_str())
+        .field("checksum", result.checksum.as_str())
+        .field("write_id", result.write_id.as_str())
+        .field("author", author_json(&result.author))
+        .field("written", Value::Array(written));
+    if let Some(text) = &result.text {
+        out = out.field("text", strings(text));
+    }
+    if let Some(served) = &result.served {
+        out = out.field("served", read_set_json(served));
+    }
+    out.build()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(text: &str) -> Map {
+        match exo_json::parse(text) {
+            Ok(Value::Object(map)) => map,
+            _ => Map::new(),
+        }
+    }
+
+    #[test]
+    fn a_request_is_read_from_validated_arguments() {
+        let request = read_request(&args(
+            r#"{"note":"notes/a.md","vault":"org","title":"A","type":"decision","model":"x/y",
+                "observations":[{"category":"fact","text":"t","provenance":"inferred",
+                  "sources":[{"title":"S","at":"m3"},{"title":"T"}],"unsourced":"said","date":"2026",
+                  "effective_from":"2026-01","effective_to":"2026-02"}],
+                "relations":[{"type":"relates_to","target":"B"}],"verbosity":"detailed"}"#,
+        ))
+        .unwrap();
+        assert_eq!(request.vault.as_deref(), Some("org"));
+        assert_eq!(request.type_.as_deref(), Some("decision"));
+        assert_eq!(request.observations.len(), 1);
+        let obs = &request.observations[0];
+        assert_eq!(obs.provenance, Provenance::Inferred);
+        assert_eq!(obs.sources[0].at.as_deref(), Some("m3"));
+        assert_eq!(obs.sources[1].at, None);
+        assert_eq!(obs.effective_to.as_deref(), Some("2026-02"));
+        assert_eq!(request.relations[0].target, "B");
+        assert_eq!(read_request(&args(r#"{"observations":[]}"#)).unwrap_err().field(), Some("arguments"));
+    }
+
+    #[test]
+    fn errors_keep_their_members() {
+        let stale = exo_write::Error::StaleChecksum { checksum: "sha256:ab".to_string(), message: "moved".to_string() };
+        let e = write_error(&stale);
+        assert_eq!(e.code, "stale_checksum");
+        assert_eq!(e.message, "moved");
+        assert_eq!(e.extra.get("checksum").and_then(Value::as_str), Some("sha256:ab"));
+        let line = write_error(&exo_write::Error::invalid_line(2, "too long".to_string()));
+        assert_eq!(line.code, "invalid_line");
+        assert_eq!(line.message, "line 2: too long");
+        assert_eq!(line.extra.get("index").and_then(Value::as_u64), Some(2));
+        assert_eq!(write_error(&exo_write::Error::internal("x".to_string())).message, "internal: x");
+    }
+
+    #[test]
+    fn a_missing_note_is_not_found_not_a_missing_title() {
+        let mut request = AppendRequest { note: "n.md".to_string(), ..AppendRequest::default() };
+        let error = exo_write::Error::invalid("title", "give a title to create it".to_string());
+        assert_eq!(for_the_caller(&error, &request).code, "invalid_argument");
+        request.expected_checksum = Some("sha256:00".to_string());
+        let e = for_the_caller(&error, &request);
+        assert_eq!(e.code, "not_found");
+        assert!(e.message.starts_with("note \"n.md\" does not exist"));
+        request.title = Some("T".to_string());
+        assert_eq!(for_the_caller(&error, &request).code, "invalid_argument");
+    }
+
+    #[test]
+    fn a_logged_id_is_found_among_damaged_lines() {
+        let text = "not json\n{\"id\":\"abc.1\"}\n[1]\n{\"id\":7}\n";
+        assert!(logs_id(text, "abc.1"));
+        assert!(!logs_id(text, "abc.2"));
+        assert!(!logs_id("", "abc.1"));
+    }
+}

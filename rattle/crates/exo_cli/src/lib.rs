@@ -1,0 +1,51 @@
+//! exo_cli: the `exograph` command line.
+//!
+//! A port of the Rust reference's `src/main.rs` and `src/mcp/clients.rs`, in Rattle's
+//! Rust dialect (`rattle/CONVENTIONS.md`), with the duties `exo_mcp` leaves to the
+//! binary. See this crate's `NOTES.md`.
+//!
+//! | Module | Holds | IO |
+//! |---|---|---|
+//! | `args` | the usage text, the parser | none |
+//! | `clients` | the MCP clients, the launch line, the JSON config edit | config files, at the edge |
+//! | `init` | `exograph init` | the root, the clients |
+//! | `fit` | the 256 KiB cut of an answer | none |
+//! | `status` | `status` for a root without an index | none |
+//! | `tools` | the seam for the tools crate, the session's tools | none |
+//! | `serve` | the stdio and HTTP servers | sockets, the clock |
+//! | `run` | the commands, the exit codes | everything |
+//!
+//! The binary is `skeleton/src/main.rs`: it calls [`run_process`] with [`NoTools`].
+
+// The dialect prefers loops with indices and a plain `match` to iterator chains and
+// combinators (rattle/CONVENTIONS.md), which is the opposite of what these lints ask.
+#![allow(clippy::needless_range_loop)]
+#![allow(clippy::manual_find)]
+#![allow(clippy::manual_map)]
+#![allow(clippy::collapsible_if)]
+#![allow(clippy::collapsible_else_if)]
+#![allow(clippy::question_mark)]
+#![allow(clippy::too_many_arguments)]
+#![allow(clippy::never_loop)]
+#![allow(clippy::manual_flatten)]
+
+pub mod args;
+pub mod clients;
+pub mod fit;
+pub mod init;
+pub mod run;
+pub mod serve;
+pub mod status;
+pub mod tools;
+
+pub use args::{Command, USAGE, Who, parse_args, utf8_args};
+pub use clients::{Client, Env, Launch, NoRunner, Outcome, RunOutput, Runner, add_server};
+pub use fit::{ANSWER_MAX_BYTES, fit_answer};
+pub use init::{InitEnv, InitOptions, InitReport, OpenRoot, init, open_root};
+pub use run::{EXIT_FAILED, EXIT_OK, EXIT_USAGE, Failure, Platform, run_main, run_process, run_process_with};
+pub use serve::{HttpServer, HttpStopper, Log, NoSignals, Shutdown, StderrLog, serve_http, serve_stdio};
+pub use status::VERSION;
+pub use tools::{NoTools, SessionInfo, SessionTools, SyncDone, ToolSet, ToolSource, not_built};
+
+#[cfg(test)]
+mod tests;

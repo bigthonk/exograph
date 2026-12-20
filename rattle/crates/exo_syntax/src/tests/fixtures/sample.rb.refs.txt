@@ -1,0 +1,17 @@
+import|json|-|1|8..14
+import|./lib/rates|-|2|32..43
+type|Base::Resource|2|9|150..164
+type|Comparable|2|10|177..187
+call|audit|7|20|362..367
+call|self.round|7|21|384..389
+call|Rates.convert|7|22|405..412
+call|Acme::Money.new|7|23|434..437
+call|.cents|7|23|441..446
+call|puts|7|24|453..457
+call|HTTP.get|7|25|489..492
+client_url|https://rates.example.test/v1/rates|7|25|493..530
+call|response.body|7|26|547..551
+call|new|8|29|589..592
+call|Acme::Client.new|15|52|843..846
+call|.price|15|52|850..855
+route|/v1/quotes/:id|-|55|870..886

@@ -1,0 +1,134 @@
+0|-|function|f|2-2|15..57|0..14|void f()
+1|-|function|f|5-5|74..113|59..73|void f()
+2|-|function|f|8-8|130..167|115..129|void f()
+3|-|function|f|11-11|184..219|169..183|void f()
+4|-|function|f|14-14|236..270|221..235|void f()
+5|-|function|f|17-17|287..316|272..286|void f()
+6|-|function|f|20-20|333..452|318..332|void f()
+7|-|function|f|23-23|469..601|454..468|void f()
+8|-|function|f|38-38|848..972|833..847|void f()
+9|-|function|f|41-41|989..1028|974..988|void f()
+10|-|function|cur|44-44|1045..1077|1030..1044|thread_local n::W* cur(nullptr);
+11|-|function|cur|47-47|1094..1110|1079..1093|W* cur(nullptr);
+12|-|var|cur|50-50|1127..1140|1112..1126|W cur(false);
+13|-|var|cur|53-53|1157..1166|1142..1156|W cur(1);
+14|-|function|cur|56-56|1183..1201|1168..1182|W cur(a, nullptr);
+15|-|var|cur|59-59|1218..1236|1203..1217|W cur(nullptr, a);
+16|-|struct|S|62-62|1253..1353|1238..1252|struct S : B
+17|-|function|f|65-65|1371..1443|1356..1370|void f()
+18|-|var|nallocx|74-74|1699..1740|1684..1698|size_t (*nallocx)(size_t, int) = nullptr;
+19|-|var|mallctl|77-77|1757..1826|1742..1756|int (*mallctl)(const char*, void*, size_t*, void*, size_t) = nullptr;
+20|-|var|g|80-80|1843..1874|1828..1842|bool (*g)(void* arg) = nullptr;
+21|-|var|g|83-83|1891..1919|1876..1890|bool (*g)(size_t) = nullptr;
+22|-|var|g|86-86|1936..1961|1921..1935|bool (*g)(int) = nullptr;
+23|-|var|g|89-89|1978..2006|1963..1977|bool (*g)(int, T) = nullptr;
+24|-|var|g|92-92|2023..2051|2008..2022|bool (*g)(T, int) = nullptr;
+25|-|var|g|95-95|2068..2095|2053..2067|bool (*g)(int a) = nullptr;
+26|-|function|f|98-98|2112..2199|2097..2111|void f()
+27|-|function|f|101-101|2216..2281|2201..2215|template <typename T> requires std::same_as<T, C> void f(T& o)
+28|-|struct|S|104-104|2298..2389|2283..2297|struct S
+29|28|method|S.S|104-104|2309..2387|-|template <typename T> requires std::same_as<T, C> explicit S(T& o) : v(o.v)
+30|-|function|by_ref|107-107|2407..2474|2392..2406|template <typename... Ts> by_ref(Ts&&...) -> by_ref<ext::d<Ts>...>;
+31|-|function|t|110-110|2491..2582|2476..2490|void t(std::string_view i, bool p)
+32|-|var|cur|113-113|2599..2614|2584..2598|W cur(nullptr);
+33|-|function|cur|116-116|2631..2645|2616..2630|W* cur(false);
+34|-|function|cur|119-119|2662..2675|2647..2661|W* cur(true);
+35|-|function|cur|122-122|2692..2708|2677..2691|W& cur(nullptr);
+36|-|function|f|125-125|2725..2782|2710..2724|void f()
+37|-|var|p|128-128|2799..2868|2784..2798|[[gnu::section(".preinit_array"), gnu::used]] void (*p)(void) = init;
+38|-|function|g|131-131|2885..2917|2870..2884|[[gnu::constructor]] void g()
+39|-|struct|S|134-134|2934..3030|2919..2933|struct S
+40|39|method|S.g|134-134|2945..2971|-|[[nodiscard]] T g() const;
+41|39|method|S.h|134-134|2972..3001|-|[[nodiscard]] bool h() const;
+42|39|field|S.z|134-134|3002..3028|-|[[deprecated("x")]] int z;
+43|-|module|n|137-137|3048..3140|3033..3047|namespace n
+44|43|class|n.C|137-137|3062..3137|-|class C
+45|44|method|n.C.g|137-137|3080..3106|-|[[nodiscard]] T g() const;
+46|44|field|n.C.x|137-137|3116..3124|-|int x{};
+47|44|field|n.C.a|137-137|3125..3135|-|float a{};
+48|-|struct|G|140-140|3157..3203|3142..3156|struct G
+49|48|field|G.advance|140-140|3168..3184|-|float advance{};
+50|48|field|G.lsb|140-140|3185..3195|-|int lsb{};
+51|48|field|G.tr|140-140|3196..3201|-|R tr;
+52|-|function|f|143-143|3221..3278|3206..3220|void f()
+53|52|function|f.foreach|143-143|3232..3271|-|foreach(device, devices)
+54|-|function|f|146-146|3295..3327|3280..3294|void f()
+55|54|function|f.foreach|146-146|3306..3325|-|foreach(a)
+56|-|function|f|149-149|3344..3399|3329..3343|void f()
+57|56|function|f.FOREACH|149-149|3355..3397|-|FOREACH (const N& item, node)
+58|-|function|bench|152-152|3416..3464|3401..3415|MACRO auto bench(size_t iters, auto ep)
+59|-|function|f|164-164|3818..3922|3803..3817|void f()
+60|-|function|f|167-167|3939..4086|3924..3938|void f()
+61|-|function|f|170-170|4103..4209|4088..4102|void f()
+62|61|type|f.W|170-170|4114..4152|-|using W = nontype_t<[] { return 0; }>;
+63|-|struct|S|173-173|4226..4271|4211..4225|struct S
+64|63|type|S.X|173-173|4237..4269|-|using X [[maybe_unused]] = Y<Z>;
+65|-|struct|A|176-176|4289..4387|4274..4288|struct A : std::array<V, C>
+66|65|method|A.operator[]|176-176|4319..4385|-|V& operator[](E i)
+67|-|function|f|179-179|4405..4461|4390..4404|void f()
+68|-|function|f|182-182|4478..4532|4463..4477|void f()
+69|-|function|f|185-185|4549..4589|4534..4548|void f()
+70|-|function|f|188-188|4606..4636|4591..4605|void f()
+71|-|function|f|191-191|4653..4687|4638..4652|void f()
+72|-|function|f|194-194|4704..4736|4689..4703|void f()
+73|-|function|f|197-197|4753..4821|4738..4752|void f()
+74|-|function|f|200-200|4838..4870|4823..4837|void f()
+75|-|function|f|203-203|4887..4920|4872..4886|void f()
+76|-|function|f|206-206|4937..4969|4922..4936|void f()
+77|-|function|f|209-209|4986..5019|4971..4985|void f()
+78|-|function|f|212-212|5036..5068|5021..5035|void f()
+79|-|function|f|215-215|5085..5115|5070..5084|void f()
+80|-|function|f|218-218|5132..5167|5117..5131|void f()
+81|-|function|f|221-221|5184..5219|5169..5183|void f()
+82|-|function|f|224-224|5236..5269|5221..5235|void f()
+83|-|function|f|227-227|5286..5322|5271..5285|void f()
+84|-|function|f|230-230|5339..5372|5324..5338|void f()
+85|-|function|f|233-233|5389..5418|5374..5388|void f()
+86|-|function|f|236-236|5435..5464|5420..5434|void f()
+87|-|function|f|239-239|5481..5522|5466..5480|void f()
+88|-|function|f|242-242|5539..5574|5524..5538|void f()
+89|-|function|f|245-245|5591..5620|5576..5590|void f()
+90|-|function|f|248-248|5637..5670|5622..5636|void f()
+91|-|function|f|251-251|5687..5743|5672..5686|void f()
+92|-|function|f|254-254|5760..5812|5745..5759|void f()
+93|-|function|f|257-257|5829..5867|5814..5828|void f()
+94|-|function|f|260-260|5884..5915|5869..5883|void f()
+95|-|function|f|263-263|5932..5975|5917..5931|void f()
+96|-|function|f|266-266|5992..6026|5977..5991|void f()
+97|-|function|f|269-269|6043..6077|6028..6042|void f()
+98|-|function|f|272-272|6094..6120|6079..6093|void f()
+99|-|function|f|275-275|6137..6163|6122..6136|void f()
+100|-|function|f|278-278|6180..6206|6165..6179|void f()
+101|-|function|f|281-281|6223..6249|6208..6222|void f()
+102|-|function|f|284-284|6266..6292|6251..6265|void f()
+103|-|function|f|287-287|6309..6335|6294..6308|void f()
+104|-|function|f|290-290|6352..6378|6337..6351|void f()
+105|-|function|f|293-293|6395..6421|6380..6394|void f()
+106|-|function|f|296-296|6438..6464|6423..6437|void f()
+107|-|function|f|299-299|6481..6508|6466..6480|void f()
+108|-|function|f|302-302|6525..6552|6510..6524|void f()
+109|-|function|f|305-305|6569..6593|6554..6568|void f()
+110|-|function|f|308-308|6610..6634|6595..6609|void f()
+111|-|function|f|311-311|6651..6676|6636..6650|void f()
+112|-|function|f|314-314|6693..6718|6678..6692|void f()
+113|-|function|f|317-317|6735..6760|6720..6734|void f()
+114|-|function|f|320-320|6777..6801|6762..6776|void f()
+115|-|function|f|323-323|6818..6853|6803..6817|void f()
+116|-|function|f|326-326|6870..6898|6855..6869|void f()
+117|-|function|f|329-329|6915..6967|6900..6914|void f()
+118|-|function|f|332-332|6984..7089|6969..6983|void f()
+119|-|function|f|335-335|7106..7239|7091..7105|void f()
+120|-|function|f|338-338|7256..7392|7241..7255|void f()
+121|-|function|f|341-341|7409..7490|7394..7408|void f()
+122|-|function|f|344-344|7507..7642|7492..7506|void f()
+123|-|function|f|347-347|7659..7709|7644..7658|void f()
+124|-|function|f|350-350|7726..7846|7711..7725|void f()
+125|124|type|f.DM|350-350|7737..7775|-|typedef Matrix<S, D, D, M::Is?R:C> DM;
+126|124|type|f.BM|350-350|7776..7809|-|typedef Matrix<S, R==D?D:2*R> BM;
+127|-|type|BM|353-353|7863..7902|7848..7862|typedef Matrix<S, R==D?D:2*R, a||b> BM;
+128|-|struct|S|356-356|7919..8061|7904..7918|struct S
+129|128|type|S.DM|356-356|7930..7965|-|typedef Matrix<S, D, M::Is?R:C> DM;
+130|128|method|S.begin|356-356|7966..8015|-|T begin() const requires (N == 1)
+131|128|method|S.S|356-356|8016..8059|-|explicit S(T b) requires (N == 1) : d{b}
+132|-|struct|vst|359-359|8079..8244|8064..8078|template<class A, class B, class... Bs> struct vst<A&&, B&&, Bs &&...> : std::ic<bool, std::is_same<typename A::o, typename B::i>::value && vst<B, Bs...>::value>
+133|-|function|f|365-365|8284..8366|8269..8283|void f()

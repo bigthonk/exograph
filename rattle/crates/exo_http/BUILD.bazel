@@ -1,0 +1,19 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "exo_http",
+    # A test constant runs std's `Duration::from_secs` (src/tests/server.rs), which needs
+    # const_eval.
+    const_eval = True,
+    deps = ["@rattle//library/std"],
+    visibility = ["//visibility:public"],
+)
+
+# Runs the #[test] functions in src/ (Rattle's tests/runner/README.md).
+rattle_test(
+    name = "exo_http_test",
+    size = "medium",
+    crate = ":exo_http",
+    # Its tests open loopback sockets (Rattle tags its own such tests so).
+    tags = ["needs_loopback"],
+)

@@ -1,0 +1,201 @@
+0|-|function|f|2-2|15..48|0..14|void f()
+1|-|function|f|5-5|65..86|50..64|void f()
+2|-|function|f|8-8|103..128|88..102|void f()
+3|-|function|f|11-11|145..172|130..144|void f()
+4|-|function|f|14-14|189..209|174..188|void f()
+5|-|function|f|17-17|226..245|211..225|void f()
+6|-|function|f|20-20|262..281|247..261|void f()
+7|-|function|f|23-23|298..318|283..297|void f()
+8|-|function|f|26-26|335..353|320..334|void f()
+9|-|function|f|29-29|370..391|355..369|void f()
+10|-|function|f|32-32|408..428|393..407|void f()
+11|-|function|f|35-35|445..472|430..444|void f()
+12|-|function|f|38-38|489..509|474..488|void f()
+13|-|function|f|41-41|526..550|511..525|void f()
+14|-|function|f|44-44|567..595|552..566|void f()
+15|-|function|f|47-47|612..641|597..611|void f()
+16|-|function|f|50-50|658..682|643..657|void f()
+17|-|function|f|53-53|699..723|684..698|void f()
+18|-|function|f|56-56|740..808|725..739|void f()
+19|-|function|f|59-59|825..896|810..824|void f()
+20|-|var|g|62-62|913..954|898..912|auto g = [](Foo x) { int local = k(x); };
+21|-|var|local|62-62|934..951|-|int local = k(x);
+22|-|function|f|65-65|971..1039|956..970|void f()
+23|-|function|f|68-68|1056..1113|1041..1055|void f()
+24|-|function|f|71-71|1130..1165|1115..1129|void f()
+25|-|function|f|74-74|1182..1278|1167..1181|void f()
+26|-|function|f|77-77|1295..1345|1280..1294|void f()
+27|-|function|f|80-80|1362..1410|1347..1361|void f()
+28|-|function|f|83-83|1427..1465|1412..1426|void f()
+29|-|function|f|86-86|1482..1532|1467..1481|void f()
+30|-|function|f|89-89|1549..1589|1534..1548|void f()
+31|-|var|a|98-98|1680..1698|1665..1679|auto [a, b] = g();
+32|-|function|f|101-101|1715..1744|1700..1714|void f()
+33|-|function|f|104-104|1761..1791|1746..1760|void f()
+34|-|function|f|107-107|1808..1837|1793..1807|void f()
+35|-|function|f|110-110|1854..1966|1839..1853|void f()
+36|-|function|f|113-113|1983..2014|1968..1982|void f()
+37|-|function|f|116-116|2031..2063|2016..2030|void f()
+38|-|function|f|119-119|2080..2132|2065..2079|void f()
+39|-|function|f|122-122|2149..2246|2134..2148|void f()
+40|-|function|NAME|125-125|2263..2279|2248..2262|NAME(x)
+41|-|function|after|131-131|2321..2333|2306..2320|int after();
+42|-|method|Foo.Foo|134-134|2350..2410|2335..2349|Foo::Foo(int a) : b_(a), c{1}, Base<T>(a), ns::Q(2)
+43|-|method|Foo.~Foo|137-137|2427..2441|2412..2426|Foo::~Foo()
+44|-|method|Foo.operator==|143-143|2518..2575|2503..2517|bool Foo::operator==(const Foo& o) const
+45|-|function|operatornew|146-146|2592..2621|2577..2591|void* operator new(size_t n);
+46|-|function|operator""_x|149-149|2638..2671|2623..2637|Foo operator"" _x(const char* s);
+47|-|struct|S|152-152|2688..2860|2673..2687|struct S
+48|47|method|S.operator=|152-152|2722..2745|-|S& operator=(const S&);
+49|47|method|S.operator()|152-152|2746..2767|-|void operator()(int);
+50|47|method|S.operator<|152-152|2768..2799|-|bool operator<(const S&) const;
+51|47|method|S.operator[]|152-152|2800..2820|-|int operator[](int);
+52|-|struct|S|155-155|2878..2983|2863..2877|struct S
+53|52|function|S.g|155-155|2912..2921|-|void g();
+54|52|method|S.operator==|155-155|2929..2981|-|bool operator==(const S&, const S&)
+55|-|var|hidden|161-161|3049..3060|-|int hidden;
+56|-|function|g|161-161|3061..3072|-|void g()
+57|-|module|v1|164-164|3091..3121|3076..3090|inline namespace v1
+58|57|var|v1.x|164-164|3113..3119|-|int x;
+59|-|type|Str|173-173|3210..3244|3195..3209|using Str = std::basic_string<Ch>;
+60|-|type|P|176-176|3261..3349|3246..3260|template <typename T, class U = Def<T>, int N = 3, Foo q = k> using P = std::pair<T, U>;
+61|-|struct|X|179-179|3366..3421|3351..3365|template <typename T> struct X<T*> : Base<T>
+62|61|field|X.p|179-179|3413..3418|-|T* p;
+63|-|struct|X|182-182|3438..3468|3423..3437|template <> struct X<int>
+64|-|var|y|185-185|3504..3519|3470..3484|struct Y { } y;
+65|-|struct|Y|185-185|3504..3516|-|struct Y
+66|-|function|f|188-188|3536..3642|3521..3535|template <template <typename> class TT, typename... Ts> void f(Ts&&... ts)
+67|-|enum|E|197-197|3714..3749|3699..3713|enum class E : uint8_t
+68|67|const|E.A|197-197|3739..3744|-|A = 1
+69|67|const|E.B|197-197|3746..3747|-|B
+70|-|class|C|203-203|3803..3942|3788..3802|class C final : public B, protected virtual ns::D<int>
+71|70|method|C.C|203-203|3868..3872|-|C();
+72|70|field|C.x|203-203|3882..3892|-|int x = 3;
+73|70|field|C.y|203-203|3893..3902|-|int y{4};
+74|70|field|C.z|203-203|3903..3926|-|static const int z = 5;
+75|70|field|C.bits|203-203|3927..3940|-|int bits : 3;
+76|-|struct|S|206-206|3960..4110|3945..3959|struct S
+77|76|method|S.S|206-206|3971..3985|-|S() = default;
+78|76|method|S.S|206-206|3986..4007|-|S(const S&) = delete;
+79|76|method|S.f|206-206|4008..4029|-|virtual void f() = 0;
+80|76|method|S.g|206-206|4030..4063|-|void g() const noexcept override;
+81|76|method|S.h|206-206|4064..4080|-|auto h() -> int;
+82|76|method|S.i|206-206|4081..4093|-|void i() &&;
+83|76|method|S.~S|206-206|4094..4108|-|~S() noexcept;
+84|-|struct|S|209-209|4128..4249|4113..4127|struct S
+85|84|field|S.a|209-209|4139..4155|-|int a, *b, c[3];
+86|84|field|S.b|209-209|4139..4155|-|int a, *b, c[3];
+87|84|field|S.c|209-209|4139..4155|-|int a, *b, c[3];
+88|84|method|S.f|209-209|4156..4170|-|void f(), g();
+89|84|method|S.g|209-209|4156..4170|-|void f(), g();
+90|84|field|S.s|209-209|4171..4184|-|static int s;
+91|84|type|S.T|209-209|4185..4199|-|typedef int T;
+92|84|type|S.U|209-209|4200..4214|-|using U = int;
+93|84|const|S.K|209-209|4222..4223|-|K
+94|84|struct|S.N|209-209|4227..4246|-|struct N
+95|94|field|S.N.m|209-209|4238..4244|-|int m;
+96|-|function|f|212-212|4267..4291|4252..4266|void f()
+97|-|function|f|215-215|4308..4335|4293..4307|void f()
+98|-|function|f|218-218|4352..4379|4337..4351|void f()
+99|-|function|f|221-221|4396..4425|4381..4395|void f()
+100|-|function|f|224-224|4442..4462|4427..4441|void f()
+101|-|function|f|227-227|4479..4502|4464..4478|void f()
+102|-|function|f|230-230|4519..4545|4504..4518|void f()
+103|-|function|f|233-233|4562..4591|4547..4561|void f()
+104|-|function|f|236-236|4608..4639|4593..4607|void f()
+105|-|function|f|239-239|4656..4684|4641..4655|void f()
+106|-|function|f|242-242|4701..4732|4686..4700|void f()
+107|-|function|f|245-245|4749..4772|4734..4748|void f()
+108|-|function|f|248-248|4789..4818|4774..4788|void f()
+109|-|function|f|251-251|4835..4858|4820..4834|void f()
+110|-|function|f|254-254|4875..4899|4860..4874|void f()
+111|-|function|f|257-257|4916..4940|4901..4915|void f()
+112|-|function|f|260-260|4957..4981|4942..4956|void f()
+113|-|function|f|263-263|4998..5021|4983..4997|void f()
+114|-|function|f|266-266|5038..5060|5023..5037|void f()
+115|-|function|f|269-269|5077..5100|5062..5076|void f()
+116|-|function|f|272-272|5117..5143|5102..5116|void f()
+117|-|function|f|275-275|5160..5184|5145..5159|void f()
+118|-|function|f|278-278|5201..5224|5186..5200|void f()
+119|-|function|f|281-281|5241..5281|5226..5240|void f()
+120|-|function|f|284-284|5298..5341|5283..5297|void f()
+121|-|function|f|287-287|5358..5381|5343..5357|void f()
+122|-|function|f|290-290|5398..5418|5383..5397|void f()
+123|-|function|f|293-293|5435..5459|5420..5434|void f()
+124|-|function|f|296-296|5476..5497|5461..5475|void f()
+125|-|function|f|299-299|5514..5540|5499..5513|void f()
+126|-|function|f|302-302|5557..5604|5542..5556|void f()
+127|-|function|f|305-305|5621..5654|5606..5620|void f()
+128|-|function|f|308-308|5671..5706|5656..5670|void f()
+129|133|method|A.A|311-311|5723..5753|5708..5722|A::A(B<C> d, B<C> e) : f(d)
+130|133|method|A.A|314-314|5770..5793|5755..5769|A::A(B<C> d, B<C> e)
+131|133|method|A.A|317-317|5810..5827|5795..5809|A::A(B<C>&& d)
+132|133|method|A.A|320-320|5844..5864|5829..5843|A::A(std::B<C> d)
+133|-|struct|A|326-326|5911..5944|5896..5910|struct A
+134|133|method|A.A|326-326|5922..5942|-|A(B<C> d, B<C> e)
+135|-|struct|A|329-329|5962..5985|5947..5961|struct A
+136|135|method|A.A|329-329|5973..5983|-|A(B<C> d);
+137|133|method|A.g|332-332|6003..6031|5988..6002|void A::g(B<C> d, B<C> e)
+138|133|method|A.~A|335-335|6048..6088|6033..6047|A::~A()
+139|-|function|f|338-338|6105..6195|6090..6104|void f()
+140|-|function|f|344-344|6267..6320|6252..6266|void f()
+141|-|struct|S|347-347|6337..6383|6322..6336|struct S
+142|141|method|S.Run|347-347|6348..6374|-|void Run(C* c) override{};
+143|141|field|S.x|347-347|6375..6381|-|int x;
+144|-|function|f|350-350|6401..6449|6386..6400|void f()
+145|-|function|f|353-353|6466..6517|6451..6465|void f()
+146|-|function|f|356-356|6534..6582|6519..6533|auto f() -> std::enable_if_t<A<B>::value, C>
+147|-|function|f|359-359|6599..6643|6584..6598|void f()
+148|-|struct|S|362-362|6660..6706|6645..6659|struct S
+149|148|method|S.Run|362-362|6671..6697|-|void Run(C* c) override{};
+150|148|field|S.x|362-362|6698..6704|-|int x;
+151|-|struct|S|365-365|6724..6769|6709..6723|struct S
+152|151|method|S.Run|365-365|6735..6760|-|void Run(C* c) override
+153|151|field|S.x|365-365|6761..6767|-|int x;
+154|-|struct|S|368-368|6787..6825|6772..6786|struct S
+155|154|method|S.Run|368-368|6798..6816|-|void Run(C* c) {};
+156|154|field|S.x|368-368|6817..6823|-|int x;
+157|-|struct|S|371-371|6843..6896|6828..6842|struct S
+158|157|method|S.Run|371-371|6854..6886|-|void Run(C* c) override
+159|157|field|S.x|371-371|6888..6894|-|int x;
+160|-|struct|S|374-374|6914..6958|6899..6913|struct S
+161|160|method|S.Run|374-374|6925..6949|-|void Run(C* c) const {};
+162|160|field|S.x|374-374|6950..6956|-|int x;
+163|-|struct|S|377-377|6976..7020|6961..6975|struct S
+164|163|method|S.Run|377-377|6987..7011|-|void Run(C* c) final {};
+165|163|field|S.x|377-377|7012..7018|-|int x;
+166|-|struct|S|380-380|7038..7086|7023..7037|struct S
+167|166|method|S.Run|380-380|7049..7077|-|void Run(C* c) override {} ;
+168|166|field|S.x|380-380|7078..7084|-|int x;
+169|-|struct|S|383-383|7104..7141|7089..7103|struct S
+170|169|method|S.~S|383-383|7115..7131|-|~S() override
+171|169|field|S.x|383-383|7133..7139|-|int x;
+172|-|struct|S|386-386|7159..7186|7144..7158|struct S
+173|172|method|S.S|386-386|7170..7176|-|S()
+174|172|field|S.x|386-386|7178..7184|-|int x;
+175|-|struct|S|389-389|7204..7253|7189..7203|struct S
+176|175|method|S.Run|389-389|7215..7251|-|void Run(C* c) noexcept override {};
+177|-|struct|S|392-392|7271..7326|7256..7270|struct S
+178|177|method|S.Run|392-392|7282..7323|-|void Run(C* c) const override
+179|-|function|Run|395-395|7344..7362|7329..7343|void Run(C* c) {};
+180|-|function|f|398-398|7379..7442|7364..7378|void f()
+181|-|function|f|404-404|7494..7505|7479..7493|void f()
+182|-|var|P|407-407|7522..7545|7507..7521|M* (*P)(Q* msg) = Stub;
+183|-|function|f|410-410|7562..7573|7547..7561|void f()
+184|-|function|f|416-416|7638..7649|7623..7637|void f()
+185|133|method|A.A|419-419|7666..7682|7651..7665|A::A(B<C>* d)
+186|133|method|A.A|422-422|7699..7725|7684..7698|A::A(B<C<D>> d, E<F> g)
+187|133|method|A.A|425-425|7742..7763|7727..7741|A::A(const B<C> d)
+188|133|method|A.A|428-428|7780..7800|7765..7779|A::A(B d, E<F> g)
+189|133|method|A.A|431-431|7817..7845|7802..7816|A::A(B<C> d) : e(f<G>(1))
+190|133|method|A.A|434-434|7862..7879|7847..7861|A::A(::B<C> d)
+191|133|method|A.~A|437-437|7896..7948|7881..7895|A::~A()
+192|-|function|f|440-440|7965..8019|7950..7964|void f()
+193|-|function|f|443-443|8036..8131|8021..8035|void f()
+194|-|var|x|446-446|8148..8223|8133..8147|auto x = [&](const auto& d) -> std::e<!std::v<decltype(d.f())>::value> { };
+195|-|var|reg|449-449|8240..8291|8225..8239|P<D> reg = { [](D* input) { auto b = op.key(); } };
+196|-|var|b|449-449|8268..8286|-|auto b = op.key();
+197|-|var|reg|452-452|8308..8362|8293..8307|P<D> reg = { 1, [](D* input) { auto b = op.key(); } };
+198|-|var|b|452-452|8339..8357|-|auto b = op.key();
+199|-|var|reg|455-455|8379..8427|8364..8378|P<D> reg{ [](D* input) { auto b = op.key(); } };
+200|-|var|b|455-455|8404..8422|-|auto b = op.key();

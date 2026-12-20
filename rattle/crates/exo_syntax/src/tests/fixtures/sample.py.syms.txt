@@ -1,0 +1,13 @@
+0|-|const|DEFAULT_CURRENCY|10-10|183..207|-|DEFAULT_CURRENCY = "EUR"
+1|-|var|retries|11-11|208..224|-|retries: int = 3
+2|-|function|quote|15-22|255..642|418..441|def quote(quote_id: int, currency: Optional[str] = None) -> Dict[str, Money]
+3|-|function|health|25-27|645..714|-|async def health()
+4|-|class|Catalog|30-48|717..1135|762..788|class Catalog(Base, metaclass=Registry)
+5|4|field|Catalog.kind|33-33|794..810|-|kind = "catalog"
+6|4|field|Catalog.size|34-34|815..824|-|size: int
+7|4|method|Catalog.__init__|36-37|830..880|-|def __init__(self, base)
+8|4|method|Catalog.build|39-44|886..1022|-|def build(rows)
+9|8|function|Catalog.build.keep|41-42|929..978|-|def keep(row)
+10|4|class|Catalog.Entry|46-48|1028..1135|-|class Entry(Money)
+11|10|method|Catalog.Entry.cents|47-48|1056..1135|-|def cents(self)
+12|-|function|self_check|51-52|1138..1169|-|def self_check(model)

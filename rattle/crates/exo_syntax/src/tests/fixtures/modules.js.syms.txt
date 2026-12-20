@@ -1,0 +1,3 @@
+0|-|const|r4|14-14|393..423|-|const r4 = require("r4").prop;
+1|-|var|r8|18-18|502..524|-|r8 = require(variable)
+2|-|const|r11|20-20|567..601|-|const r11 = require("r11")("arg");

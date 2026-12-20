@@ -1,0 +1,18 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "exo_json",
+    # `static NULL: Value` (src/value.rs) lays out a type that holds std's `String`, `Vec`
+    # and `BTreeMap`. Whether that needs const_eval is unknown until the compiler runs it;
+    # it costs only build parallelism.
+    const_eval = True,
+    deps = ["@rattle//library/std"],
+    visibility = ["//visibility:public"],
+)
+
+# Runs the #[test] functions in src/ (Rattle's tests/runner/README.md).
+rattle_test(
+    name = "exo_json_test",
+    size = "medium",
+    crate = ":exo_json",
+)

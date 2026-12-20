@@ -1,0 +1,4 @@
+0|-|class|Y|1-26|0..827|-|class Y
+1|0|method|Y.f|2-7|14..205|-|int f(int x)
+2|0|method|Y.yield|8-8|210..230|-|void yield(int n)
+3|0|method|Y.g|9-25|235..825|-|void g(Object o)

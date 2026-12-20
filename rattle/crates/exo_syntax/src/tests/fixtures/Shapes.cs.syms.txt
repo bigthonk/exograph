@@ -1,0 +1,23 @@
+0|-|module|A.B|4-94|49..3048|-|namespace A.B;
+1|0|class|A.B.Two|7-91|79..2967|-|public class Two(int seed, Dep dep) : Base(seed), IFoo
+2|1|field|A.B.Two.debugOnly|10-10|150..181|-|private Foo debugOnly = Make();
+3|1|field|A.B.Two.releaseOnly|12-12|192..216|-|private Bar releaseOnly;
+4|1|field|A.B.Two.dyn|14-14|228..240|-|dynamic dyn;
+5|1|field|A.B.Two.native|15-15|245..257|-|nint native;
+6|1|field|A.B.Two.ptr|16-16|262..278|-|unsafe Foo* ptr;
+7|1|field|A.B.Two.sb|17-17|283..320|-|global::System.Text.StringBuilder sb;
+8|1|field|A.B.Two.ext|18-18|325..343|-|Ext::Lib.Type ext;
+9|1|field|A.B.Two.Req|19-19|348..386|-|public required Foo Req
+10|1|field|A.B.Two.WithInit|20-20|391..438|-|public Foo WithInit
+11|1|field|A.B.Two.Arrow|21-21|443..474|-|public int Arrow
+12|1|field|A.B.Two.Items|22-22|479..519|-|public List<Foo> Items
+13|1|method|A.B.Two.Two|23-23|524..563|-|public Two() : this(0, null)
+14|1|method|A.B.Two.OnChanged|24-24|568..593|-|partial void OnChanged();
+15|1|method|A.B.Two.RefRet|25-25|598..655|-|public ref readonly Foo RefRet(scoped in Foo f)
+16|1|method|A.B.Two.DisposeAsync|26-26|660..713|-|Task IAsyncDisposable<Foo>.DisposeAsync()
+17|1|method|A.B.Two.Attributed|27-27|718..836|-|[Obsolete] [Conditional("X"), Generic<Foo>(typeof(Bar))] void Attributed([FromBody] Foo body, [In, Out] Bar[] arr)
+18|1|method|A.B.Two.M|28-90|841..2965|-|void M(object o, int x, int y, int z)
+19|0|enum|A.B.Flags|93-93|2979..3025|-|public enum Flags : ulong
+20|19|const|A.B.Flags.A|93-93|3007..3012|-|A = 1
+21|19|const|A.B.Flags.B|93-93|3014..3023|-|B = A | 2
+22|0|class|A.B.Hidden|94-94|3026..3047|-|file class Hidden

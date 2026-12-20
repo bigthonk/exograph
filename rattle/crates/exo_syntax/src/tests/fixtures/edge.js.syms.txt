@@ -1,0 +1,68 @@
+0|-|function|named|2-2|9..63|0..8|export default function named(a, b = f())
+1|-|const|a1|3-3|77..83|-|a1 = 1
+2|-|function|a2|3-3|85..97|-|a2 = () =>
+3|-|const|b|5-5|108..127|99..107|export const b = 1;
+4|-|const|c|6-6|128..139|-|const c = 1
+5|-|function|d|7-7|144..167|-|d = function inner()
+6|-|class|e|7-7|169..191|-|e = class K
+7|6|class|e.K|7-7|173..191|-|class K
+8|7|method|e.K.m|7-7|183..189|-|m()
+9|-|var|i|8-8|198..208|-|let i = 0;
+10|-|var|inblock|9-9|252..268|-|let inblock = 1;
+11|-|function|fa|12-12|331..364|-|const fa = async (x) =>
+12|-|function|fb|13-13|365..394|-|const fb = x =>
+13|-|const|fc|14-14|395..423|-|const fc = (function () {});
+14|-|const|fd|15-15|424..461|-|const fd = function () {}.bind(this);
+15|-|function|fe|16-16|462..498|-|const fe = async function* gen()
+16|-|var|ff|17-17|499..524|-|var ff = a ? () => 1 : 2;
+17|-|const|o|18-30|525..715|-|const o = { // doc m m(x) { return x }, get g() { return 1 }, async *ag() {}, 'str'() {}, [comp.key]() {}, 42() {}, k: function kk() {}, arrow: () => {}, async, get, };
+18|-|function|m|20-20|550..567|539..547|m(x)
+19|-|function|g|21-21|571..591|-|get g()
+20|-|function|ag|22-22|595..609|-|async *ag()
+21|-|function|'str'|23-23|613..623|-|'str'()
+22|-|function|[comp.key]|24-24|627..642|-|[comp.key]()
+23|-|function|42|25-25|646..653|-|42()
+24|-|function|outer|31-40|716..920|-|function outer()
+25|24|function|outer.lf|33-33|756..776|-|const lf = () =>
+26|24|function|outer.nested|34-34|779..799|-|function nested()
+27|24|function|outer.om|36-36|837..844|802..821|om()
+28|24|function|outer.om2|38-38|871..879|850..861|om2()
+29|-|class|A|41-55|921..1162|-|class A extends mixin(B)
+30|29|field|A.s|42-42|950..962|-|static s = 1
+31|29|method|A.sm|43-43|966..980|-|static sm()
+32|29|method|A.'quoted'|44-44|983..996|-|'quoted'()
+33|29|method|A.[computed]|45-45|999..1014|-|[computed]()
+34|29|method|A.#priv|46-46|1017..1027|-|#priv()
+35|29|field|A.get|47-47|1030..1037|-|get = 1
+36|29|method|A.gen|48-48|1041..1063|-|static async *gen()
+37|29|method|A.f1|49-49|1066..1085|-|f1 = function ()
+38|29|method|A.f2|50-50|1089..1108|-|f2 = async () =>
+39|29|field|A.f3|51-51|1112..1114|-|f3
+40|29|field|A.f4|52-52|1117..1125|-|f4 = g()
+41|29|method|A.v|54-54|1149..1160|-|set v(x)
+42|-|class|B2|56-56|1163..1197|-|const B2 = class extends A.B.C
+43|-|class|Named|57-57|1202..1225|-|class Named
+44|43|method|Named.nm|57-57|1216..1223|-|nm()
+45|-|function|anon|58-58|1240..1249|-|anon()
+46|-|function|me|59-59|1254..1294|-|module.exports.me = async function ()
+47|-|function|arrow|61-61|1329..1353|-|exports.arrow = (a) =>
+48|29|method|A.pm|63-63|1386..1434|-|A.prototype.pm = function ()
+49|-|function|cond|66-66|1506..1535|-|exports.cond = function ()
+50|-|var|inif|66-66|1537..1550|-|var inif = 1;
+51|-|const|early|69-69|1647..1656|1572..1640|early = 1
+52|-|const|trailing|72-72|1695..1707|-|trailing = 2
+53|-|function|ended|73-73|1758..1800|-|function ended()
+54|-|class|Ended|74-74|1801..1835|-|class Ended
+55|-|var|counter|75-75|1836..1851|-|let counter = 0
+56|-|const|afterPostfix|77-77|1862..1890|-|const afterPostfix = counter
+57|-|const|several|82-82|1984..1995|-|several = 1
+58|-|const|documented|84-84|2021..2035|1999..2018|documented = 2
+59|-|const|made|85-85|2042..2073|-|made = new (factory()).Thing(1)
+60|-|const|other|85-85|2075..2100|-|other = new table[key](2)
+61|-|const|text|86-86|2101..2141|-|const text = `a ${fn(`b ${deep(1)}`)} c`
+62|-|const|settled|87-87|2142..2184|-|const settled = await (pending).then(done)
+63|-|const|waited|88-88|2185..2215|-|const waited = await (pending)
+64|-|const|re|95-95|2348..2398|-|const re = /[/]\/(group)/g.test(s) ? a / b / c : d
+65|-|const|el|96-96|2399..2499|-|const el = <Wrapper a="1" b={render(<Inner {...rest} />)}>text {call()} <b>bold</b> <></> </Wrapper>
+66|-|function|Arrow|97-97|2500..2533|-|const Arrow = () =>
+67|-|function|Empty|98-98|2534..2559|-|const Empty = () =>

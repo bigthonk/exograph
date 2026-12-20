@@ -1,0 +1,13 @@
+0|-|struct|Rustc|7-7|188..205|-|pub struct Rustc;
+1|0|method|Rustc.version|10-12|224..286|-|pub fn version(&self) -> io::Result<u32>
+2|-|function|probe|16-25|331..718|290..330|pub fn probe(rustc: &Rustc, dir: &str, bytes: &[u8]) -> io::Result<u32>
+3|-|function|get_random_u64|30-30|829..856|-|fn get_random_u64() -> u64;
+4|-|function|other|31-31|861..894|-|pub safe fn other(x: u32) -> u32;
+5|-|var|COUNTER|32-32|904..924|-|static COUNTER: u32;
+6|-|function|raw|33-33|929..957|-|unsafe fn raw(p: *const u8);
+7|-|macro|spaced|36-40|961..1058|-|macro_rules! spaced { ($ name : ident , $ ty : ty) => { handle!($name, $ty); }; }
+8|-|macro|dollar|42-46|1060..1162|-|macro_rules! dollar { ($($tokens:tt)*) => { $crate::inner!(@with [$] $($tokens)*) }; }
+9|-|struct|Ranged|48-48|1164..1212|-|pub struct Ranged<const MIN: i8, const MAX: i8>;
+10|-|type|Hours|50-50|1214..1247|-|pub type Hours = Ranged<-25, 25>;
+11|-|function|mapping|52-55|1249..1350|-|pub fn mapping(width: usize) -> Vec::<usize>
+12|-|function|escapes|57-59|1352..1412|-|pub fn escapes() -> &'static str

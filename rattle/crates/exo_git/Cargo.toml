@@ -1,0 +1,12 @@
+[package]
+name = "exo_git"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+exo_hash = { path = "../exo_hash" }
+exo_inflate = { path = "../exo_inflate" }
+
+[lints]
+workspace = true
