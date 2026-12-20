@@ -169,6 +169,19 @@ name = "exo_text"
 version = "0.0.0"
 
 [[package]]
+name = "exo_tls"
+version = "0.0.0"
+dependencies = [
+ "exo_chacha",
+ "exo_ecdsa",
+ "exo_hash",
+ "exo_hkdf",
+ "exo_trust",
+ "exo_x25519",
+ "exo_x509",
+]
+
+[[package]]
 name = "exo_tools"
 version = "0.0.0"
 dependencies = [
