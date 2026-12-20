@@ -71,6 +71,18 @@ pub trait ToolSource: Send + Sync + 'static {
     fn sync(&self, _root_dir: &Path, _config: &Config, _fetch: bool, _repo: Option<&str>) -> Option<Result<SyncDone, ToolError>> {
         None
     }
+
+    /// `exograph serve` (stdio or HTTP) starts on `root_dir`, before it opens its first
+    /// session: a source that indexes takes the indexer lease here when no other
+    /// process holds it, so that the sessions it opens next report the role, and keeps
+    /// the index current in the background from then on. Nothing for a source that does
+    /// not index (the default). [`ToolSource::stop_serving`] follows when the server
+    /// ends. `exograph call` calls neither: a one-shot command never indexes.
+    fn start_serving(&self, _root_dir: &Path, _config: &Config) {}
+
+    /// The server that [`ToolSource::start_serving`] started is over: background work
+    /// stops (a pass under way gets a moment to finish) and the lease is given back.
+    fn stop_serving(&self) {}
 }
 
 /// What a [`ToolSource::sync`] that ran gives back.

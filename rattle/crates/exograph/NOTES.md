@@ -34,15 +34,29 @@ the workspace share a name, and cargo gives no output-collision warning. Bazel:
   disk, with a note on standard error, or reported as having no mirror if it has
   none. Credentials come from the URL only (no credential helpers).
 
+## The indexer
+
+`serve` (stdio and HTTP) takes the indexer lease of the root when no other process
+holds it (`index/rattle-v1/sync.lock`) and then says `serving <dir> as indexer`, and
+`status` reports `server.role` `indexer`; otherwise it serves as a `reader` and asks for
+the lease again at every tick. The indexer syncs every repository once, then every
+`[fetch] poll_seconds` asks each remote for its tracked refs and syncs those that are
+behind, retries failing repositories with a growing pause, and indexes the vaults when
+their files change. `status` fills `lag_seconds` from what the checks and fetches saw.
+`exograph sync` is refused while a server holds the lease, as the reference's is. See
+`exo_tools/NOTES.md`, "The indexer".
+
 ## Not done
 
-- No background indexer: `serve` is always a `reader`. Run `sync` to index.
 - `BUILD.bazel` was written by analogy with the sibling crates and has not been built
   with Bazel.
 
 ## Tests
 
-`cargo test -p exograph`: that `exo_tools::Source` satisfies the seam's trait. The
+`cargo test -p exograph`: that `exo_tools::Source` satisfies the seam's trait, and
+(`tests/reference.rs`, cargo only, skipped without `<repository>/target/release/exograph`)
+that one stdio session gives the reference's answers line for line, `server.role`
+`indexer` included, with the same first line on standard error. The
 seam itself is tested in `exo_cli` (`sync_goes_through_the_seam`), `sync` in
 `exo_tools`.
 

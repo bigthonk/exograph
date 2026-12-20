@@ -1001,6 +1001,118 @@ fn a_stdio_session_in_process() {
     assert_eq!(invalid.pointer("/result/structuredContent/error/code").unwrap().as_str(), Some("invalid_argument"));
 }
 
+/// A source that writes down when it is opened, started and stopped, and whose sets
+/// are the indexer while it is started.
+#[derive(Clone, Default)]
+struct HookSource {
+    events: Arc<Mutex<Vec<&'static str>>>,
+}
+
+impl HookSource {
+    fn note(&self, event: &'static str) {
+        self.events.lock().unwrap().push(event);
+    }
+
+    fn events(&self) -> Vec<&'static str> {
+        self.events.lock().unwrap().clone()
+    }
+}
+
+struct HookSet {
+    indexer: bool,
+}
+
+impl ToolSet for HookSet {
+    fn call(
+        &mut self,
+        _name: &str,
+        _args: &Map,
+        _caller: Option<&exo_access::Caller>,
+        _context: &exo_mcp::CallContext<'_>,
+        _session: &SessionInfo<'_>,
+    ) -> Option<exo_mcp::ToolResult> {
+        None
+    }
+
+    fn role(&self) -> &'static str {
+        if self.indexer { "indexer" } else { "reader" }
+    }
+}
+
+impl ToolSource for HookSource {
+    type Set = HookSet;
+
+    fn open(&self, _root_dir: &Path, _config: &exo_config::Config) -> HookSet {
+        self.note("open");
+        let mut running = false;
+        for event in self.events() {
+            match event {
+                "start" => running = true,
+                "stop" => running = false,
+                _ => {}
+            }
+        }
+        HookSet { indexer: running }
+    }
+
+    fn start_serving(&self, _root_dir: &Path, _config: &exo_config::Config) {
+        self.note("start");
+    }
+
+    fn stop_serving(&self) {
+        self.note("stop");
+    }
+}
+
+/// Stops a server as soon as it starts.
+struct StopAtOnce;
+
+impl Shutdown for StopAtOnce {
+    fn wait(&mut self) -> Option<String> {
+        Some("SIGTERM".to_string())
+    }
+}
+
+#[test]
+fn a_server_starts_the_sources_background_work_first_and_stops_it_last() {
+    let root = new_root(&[]);
+    let opened = open_root(&root).unwrap();
+    let shown = root.display().to_string();
+
+    // stdio: started before the session opens, so the session knows its role.
+    let source = HookSource::default();
+    let input = format!("{INITIALIZE}\n{INITIALIZED}\n{}\n", call_line(2, "status", "{}"));
+    let mut output = Vec::new();
+    let mut log = Vec::new();
+    serve_stdio(&opened.dir, opened.config.clone(), None, &source, input.as_bytes(), &mut output, &mut log).unwrap();
+    assert_eq!(source.events(), vec!["start", "open", "stop"]);
+    assert_eq!(String::from_utf8(log).unwrap(), format!("exograph: serving {shown} as indexer\n"));
+    let answers = lines(&output);
+    assert_eq!(answers[1].pointer("/result/structuredContent/server/role").unwrap().as_str(), Some("indexer"));
+
+    // A one-shot `call` never starts it.
+    let source = HookSource::default();
+    let platform = Platform { tools: source.clone(), runner: NoRunner, shutdown: NoSignals };
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let args = vec![std::ffi::OsString::from("call"), "--root".into(), shown.clone().into(), "status".into()];
+    assert_eq!(run_main(args, None, platform, &b""[..], &mut out, &mut err), EXIT_OK);
+    assert_eq!(source.events(), vec!["open"]);
+    assert!(String::from_utf8(out).unwrap().contains("\"role\": \"reader\""));
+
+    // HTTP: started when it starts to serve, stopped when it is over.
+    let source = HookSource::default();
+    let log = Lines::default();
+    let server = HttpServer::bind(&opened.dir, &opened.config, "127.0.0.1:0", false, &[], source.clone(), log.clone()).unwrap();
+    assert_eq!(source.events(), Vec::<&str>::new(), "nothing starts before it serves");
+    server.run(StopAtOnce);
+    let events = source.events();
+    assert_eq!(events.first(), Some(&"start"));
+    assert_eq!(events.last(), Some(&"stop"));
+    let said = log.0.lock().unwrap().clone();
+    assert!(said[0].starts_with(&format!("serving {shown} as indexer over HTTP at http://127.0.0.1:")), "{said:?}");
+}
+
 #[test]
 fn a_tools_crate_plugs_in_through_the_seam() {
     let root = new_root(&[]);

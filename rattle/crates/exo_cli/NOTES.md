@@ -46,6 +46,8 @@ pub trait ToolSource: Send + Sync + 'static {
     fn open(&self, root_dir: &Path, config: &Config) -> Self::Set;   // one per session
     fn sync(&self, root_dir: &Path, config: &Config, fetch: bool, repo: Option<&str>)
         -> Option<Result<SyncDone, ToolError>> { None }               // `exograph sync`
+    fn start_serving(&self, root_dir: &Path, config: &Config) {}     // `serve` starts
+    fn stop_serving(&self) {}                                         // `serve` is over
 }
 pub struct SyncDone { pub report: Value, pub notes: Vec<String> }
 pub struct SessionInfo<'a> { pub root_dir: &'a Path, pub config: &'a Config }
@@ -63,6 +65,14 @@ error, then `done.report` with sorted keys, indented, and exits 0 when its `ok` 
 `true`, else 1; `Some(Err(e))` prints `exograph: <message>` and exits 1; `None` is the
 refusal above.
 
+`start_serving` and `stop_serving` bracket a server, stdio or HTTP: `serve_stdio` calls
+`start_serving` before it opens its session (so the `serving <dir> as <role>` line and
+`status` see the role the source took) and `stop_serving` when the input ends;
+`HttpServer::run` calls them when it starts to serve and when it is over. `call` calls
+neither. The crate `exo_tools` takes the indexer lease and runs its indexer thread
+there. `a_server_starts_the_sources_background_work_first_and_stops_it_last` tests the
+order.
+
 `NoTools` answers `None` to everything and is what `skeleton/src/main.rs` runs with. The crate
 that implements the eight tools writes a `ToolSource` and a `main` of its own:
 
@@ -74,8 +84,7 @@ Nothing in this crate changes. `run_process_with(Platform { tools, runner, shutd
 also takes the two other seams below. `a_tools_crate_plugs_in_through_the_seam` tests it.
 
 What `serve` does not do, because it belongs to crates that are not built yet: the
-indexer thread and its lease (so the role is always `reader` with `NoTools`), the commit
-timer of hosted mode, the read set, closing running calls with a grace on stdio (calls
+commit timer of hosted mode, the read set, closing running calls with a grace on stdio (calls
 run one at a time on the reading thread, so the end of input is seen after the last
 answer).
 
@@ -211,7 +220,10 @@ does nothing when `<repository>/target/release/exograph` is absent.
 | `init`: new roots, existing roots, names, repositories, Cursor and Claude Desktop configs in a temp home | 25 scenarios (30 runs) | 25 |
 | `call status` and its errors: no caller, chains, `--agent`, `repo` globs, unknown tool, bad arguments, repositories not indexed, a team's agent with a pinned model | 3 scenarios (27 calls) | 3 |
 | `credential` and `serve` refusals | 2 scenarios (10 runs after `init`) | 2 |
-| a stdio session: initialize, tools/list, status, two failed calls, ping | 1 | 1, see below |
+
+The stdio session (initialize, tools/list, status, two failed calls, ping) is compared
+with the complete program instead, in `crates/exograph/tests/reference.rs`: like the
+reference, it serves as the `indexer`, which the skeleton never is.
 
 By hand, with a shell script in the scratchpad, 77 more scenario lines were compared;
 the four that differ are differences 1, 3 and 8 below (three `serve` lines and one
@@ -219,9 +231,11 @@ the four that differ are differences 1, 3 and 8 below (three `serve` lines and o
 
 ## Deliberate differences
 
-1. **The role is `reader`.** The reference's `serve` takes the indexer lease and says
-   `serving <dir> as indexer`; nothing here indexes. It also means no `index/` directory
-   appears under the root.
+1. **With `NoTools` (the skeleton binary), the role is `reader`.** The reference's
+   `serve` takes the indexer lease and says `serving <dir> as indexer`; the skeleton
+   indexes nothing, and no `index/` directory appears under the root. The binary
+   `exograph` takes the lease (`exo_tools`), and its stdio session is compared with the
+   reference's, role included, in `crates/exograph/tests/reference.rs`.
 2. **Answers come in the order asked.** The reference answers a `ping` while a tool call
    is running; here one line is answered before the next is read. Same lines.
 3. **The handshake failure text** is `exo_mcp`'s (its NOTES.md, difference 5).

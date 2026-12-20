@@ -31,8 +31,6 @@ enum Step<'a> {
     File(&'a str, &'a str),
     /// The arguments; `{S}` stands for the sandbox.
     Run(&'a [&'a str]),
-    /// The same, with this on standard input.
-    RunWith(&'a [&'a str], &'a str),
 }
 
 struct Scenario<'a> {
@@ -69,7 +67,7 @@ fn play(binary: &Path, sandbox: &Path, scenario: &Scenario<'_>) -> String {
     let shown = sandbox.display().to_string();
     let mut log = String::new();
     for step in &scenario.steps {
-        let (args, input) = match step {
+        let args = match step {
             Step::Dir(dir) => {
                 std::fs::create_dir_all(sandbox.join(dir)).unwrap();
                 continue;
@@ -78,27 +76,21 @@ fn play(binary: &Path, sandbox: &Path, scenario: &Scenario<'_>) -> String {
                 std::fs::write(sandbox.join(path), text).unwrap();
                 continue;
             }
-            Step::Run(args) => (*args, ""),
-            Step::RunWith(args, input) => (*args, *input),
+            Step::Run(args) => *args,
         };
         let args: Vec<String> = args.iter().map(|a| a.replace("{S}", &shown)).collect();
-        let mut child = Command::new(&exe)
+        let child = Command::new(&exe)
             .args(&args)
             .current_dir(sandbox.join("work"))
             .env_clear()
             .env("HOME", sandbox.join("home"))
             .env("PATH", sandbox.join("emptybin"))
             .env("USER", scenario.user)
-            .stdin(Stdio::piped())
+            .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        {
-            use std::io::Write;
-            let mut stdin = child.stdin.take().unwrap();
-            let _ = stdin.write_all(input.as_bytes());
-        }
         let output = child.wait_with_output().unwrap();
         log.push_str(&format!(
             "$ exograph {}\nexit: {:?}\n--- stdout\n{}--- stderr\n{}",
@@ -429,50 +421,6 @@ fn credential_and_serve_refusals() {
     assert!(compared == 0 || compared == scenarios.len());
 }
 
-/// A stdio session with both binaries: the answers are the same lines (in any order), but for the
-/// role (the reference indexes, so it is the `indexer`; this build is a `reader`).
-#[test]
-fn a_stdio_session_gives_the_same_answers() {
-    let Some(reference) = reference() else {
-        return;
-    };
-    let input = concat!(
-        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}\n",
-        "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n",
-        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}\n",
-        "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"status\",\"arguments\":{\"verbosity\":\"detailed\"}}}\n",
-        "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"status\",\"arguments\":{\"nope\":1}}}\n",
-        "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"nosuch\",\"arguments\":{}}}\n",
-        "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"ping\"}\n",
-    );
-    let scenario = Scenario {
-        name: "session",
-        user: "dan",
-        steps: vec![
-            Step::Run(INIT),
-            Step::RunWith(&["serve", "--root", "r", "--as", "agent:cursor", "--for", "person:dan"], input),
-        ],
-    };
-    let sandbox = std::env::temp_dir().join(format!("exo_cli-ref-{}-stdio", std::process::id()));
-    std::fs::create_dir_all(&sandbox).unwrap();
-    let sandbox = std::fs::canonicalize(&sandbox).unwrap();
-    // Only what the session said: the reference also leaves an index behind.
-    let said = |binary: &Path| -> String {
-        let all = play(binary, &sandbox, &scenario);
-        let from = all.find("$ exograph serve").unwrap();
-        let to = all.find("--- stderr\nexograph: serving").unwrap();
-        let text = all[from..to]
-            .replace("\\\"role\\\":\\\"indexer\\\"", "\\\"role\\\":\\\"reader\\\"")
-            .replace("\"role\":\"indexer\"", "\"role\":\"reader\"");
-        // The reference answers a ping while a tool call is still running, so its
-        // lines can come in another order; this build answers in the order asked.
-        let mut lines: Vec<&str> = text.lines().collect();
-        lines.sort();
-        lines.join("\n")
-    };
-    let expected = said(&reference);
-    let found = said(&ours());
-    assert!(expected.contains("\"id\":6"), "{expected}");
-    assert_eq!(found, expected);
-    let _ = std::fs::remove_dir_all(&sandbox);
-}
+// A stdio session is compared in `crates/exograph/tests/reference.rs`, with the
+// complete program: like the reference, it takes the indexer lease and serves as the
+// `indexer`, where this crate's skeleton never indexes.

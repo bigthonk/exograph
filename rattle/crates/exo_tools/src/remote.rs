@@ -1,0 +1,712 @@
+//! What the remotes were last seen at, for `status`'s `lag_seconds`: the reference's
+//! `state` columns of `repo_ref` (`remote_head`, `checked_at`, `behind_since`) and its
+//! `sync_error:<repository>` rows, in one file per repository,
+//! `<index dir>/repos/<repo id>/remote`. Only the lease holder writes it.
+//!
+//! Two writers, as in the reference:
+//!
+//! - [`record_sync`], after each repository of a sync (`exograph sync` or a pass of the
+//!   server's indexer): a fetch that worked means the remote is at the indexed heads
+//!   (`lag_seconds` 0); a failure is recorded, with the time it was first seen.
+//! - [`poll`], the server's check of the remotes every `[fetch] poll_seconds`: it lists
+//!   each remote's tracked refs (`ls-refs`, the reference's `git ls-remote`), records
+//!   what it saw, and says which repositories are behind and should be synced.
+
+use std::path::Path;
+
+use exo_config::{Config, RepoConfig};
+use exo_git::{Oid, Repo};
+
+use crate::store::{self, Lease};
+use crate::sync::{Fetcher, RepoSync};
+
+/// What the remote of one indexed ref was last seen at.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteRef {
+    /// Full ref name, as in the state file.
+    pub ref_name: String,
+    /// The commit the remote's ref led to.
+    pub remote: Oid,
+    /// When that was seen, in Unix seconds.
+    pub checked_at: i64,
+    /// When the remote was first seen at another commit than the indexed one; `None`
+    /// while the two are equal.
+    pub behind_since: Option<i64>,
+}
+
+/// The remote file of one repository.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RemoteState {
+    pub refs: Vec<RemoteRef>,
+    /// The last clone, fetch, remote check or index pass failed: when the first
+    /// failure of the run of failures was seen, and the latest message (one line).
+    pub error: Option<(i64, String)>,
+}
+
+impl RemoteState {
+    pub fn find(&self, ref_name: &str) -> Option<&RemoteRef> {
+        for r in &self.refs {
+            if r.ref_name == ref_name {
+                return Some(r);
+            }
+        }
+        None
+    }
+
+    /// Records a failure seen at `now`: the time of the first failure in a row is
+    /// kept, the message is the latest.
+    pub fn fail(&mut self, now: i64, message: &str) {
+        let since = match &self.error {
+            Some((since, _)) => *since,
+            None => now,
+        };
+        let line = match message.lines().next() {
+            Some(line) => line,
+            None => "",
+        };
+        self.error = Some((since, line.to_string()));
+    }
+
+    /// Keeps only the entries of refs the index holds, as the reference deletes the
+    /// `repo_ref` rows of heads that went.
+    fn keep_heads(&mut self, heads: &[store::Head]) {
+        let mut kept = Vec::with_capacity(self.refs.len());
+        for r in &self.refs {
+            let mut indexed = false;
+            for head in heads {
+                if head.ref_name == r.ref_name {
+                    indexed = true;
+                }
+            }
+            if indexed {
+                kept.push(r.clone());
+            }
+        }
+        self.refs = kept;
+    }
+
+    /// Sets what the remote of `ref_name` was seen at, at `now`. `behind_since` is
+    /// kept from an earlier check while the remote stays ahead, and cleared when the
+    /// two are equal again.
+    fn saw(&mut self, ref_name: &str, remote: Oid, indexed: Oid, now: i64) {
+        let behind = remote != indexed;
+        let mut earlier: Option<i64> = None;
+        let mut at: Option<usize> = None;
+        for (i, r) in self.refs.iter().enumerate() {
+            if r.ref_name == ref_name {
+                earlier = r.behind_since;
+                at = Some(i);
+            }
+        }
+        let behind_since = if behind {
+            match earlier {
+                Some(since) => Some(since),
+                None => Some(now),
+            }
+        } else {
+            None
+        };
+        let entry = RemoteRef {
+            ref_name: ref_name.to_string(),
+            remote,
+            checked_at: now,
+            behind_since,
+        };
+        match at {
+            Some(i) => self.refs[i] = entry,
+            None => self.refs.push(entry),
+        }
+    }
+}
+
+const MAGIC: &str = "exo_tools remote 1";
+
+pub fn encode(state: &RemoteState) -> String {
+    let mut out = String::from(MAGIC);
+    out.push('\n');
+    if let Some((since, message)) = &state.error {
+        out.push_str(&format!("error {since} {message}\n"));
+    }
+    for r in &state.refs {
+        let since = match r.behind_since {
+            Some(since) => since.to_string(),
+            None => "-".to_string(),
+        };
+        out.push_str(&format!("ref {} {since} {} {}\n", r.checked_at, r.remote.to_hex(), r.ref_name));
+    }
+    out.push_str("end\n");
+    out
+}
+
+/// Reads a remote file. `None` for anything that is not a whole file of this version.
+pub fn decode(text: &str) -> Option<RemoteState> {
+    let mut lines = text.split('\n');
+    if lines.next() != Some(MAGIC) || !text.ends_with("\nend\n") {
+        return None;
+    }
+    let mut state = RemoteState::default();
+    let mut ended = false;
+    for line in lines {
+        if ended {
+            if !line.is_empty() {
+                return None;
+            }
+            continue;
+        }
+        if line == "end" {
+            ended = true;
+            continue;
+        }
+        let (word, rest) = line.split_once(' ')?;
+        match word {
+            "error" => {
+                if state.error.is_some() {
+                    return None;
+                }
+                let (since, message) = match rest.split_once(' ') {
+                    Some((since, message)) => (since, message),
+                    None => (rest, ""),
+                };
+                state.error = Some((since.parse::<i64>().ok()?, message.to_string()));
+            }
+            "ref" => {
+                let mut parts = rest.splitn(4, ' ');
+                let checked_at = parts.next()?.parse::<i64>().ok()?;
+                let behind_since = match parts.next()? {
+                    "-" => None,
+                    since => Some(since.parse::<i64>().ok()?),
+                };
+                let remote = Oid::from_hex(parts.next()?)?;
+                let ref_name = parts.next()?;
+                if ref_name.is_empty() || state.find(ref_name).is_some() {
+                    return None;
+                }
+                state.refs.push(RemoteRef {
+                    ref_name: ref_name.to_string(),
+                    remote,
+                    checked_at,
+                    behind_since,
+                });
+            }
+            _ => return None,
+        }
+    }
+    if ended { Some(state) } else { None }
+}
+
+fn path(root_dir: &Path, repo_id: &str) -> std::path::PathBuf {
+    store::repo_dir(root_dir, repo_id).join("remote")
+}
+
+/// The remote file of a repository; empty when there is none or it cannot be read
+/// (nothing was checked yet, which is what the reference says of a catalog it does
+/// not have).
+pub fn read(root_dir: &Path, repo_id: &str) -> RemoteState {
+    match std::fs::read_to_string(path(root_dir, repo_id)) {
+        Ok(text) => match decode(&text) {
+            Some(state) => state,
+            None => RemoteState::default(),
+        },
+        Err(_) => RemoteState::default(),
+    }
+}
+
+/// Replaces the remote file of a repository, by rename. A failure is left to the next
+/// run: the file only feeds `status`.
+pub fn write(root_dir: &Path, repo_id: &str, state: &RemoteState) -> crate::err::Result<()> {
+    store::write_replacing(&path(root_dir, repo_id), encode(state).as_bytes())
+}
+
+/// What one repository's sync tells about its remote, recorded as the reference's
+/// `sync_catalog` records it: a failure is kept (since when, and the message); a fetch
+/// that worked clears it and sets every indexed head's remote to the indexed commit,
+/// checked now. Entries of refs the index no longer holds go. Best effort.
+pub fn record_sync(root_dir: &Path, done: &RepoSync, now: i64) {
+    let mut state = read(root_dir, &done.repo_id);
+    let before = state.clone();
+    let heads = match store::read_state(root_dir, &done.repo_id) {
+        Some(indexed) => indexed.heads,
+        None => Vec::new(),
+    };
+    match &done.error {
+        Some(message) => state.fail(now, message),
+        None => {
+            if done.fetched {
+                state.error = None;
+                for head in &heads {
+                    state.saw(&head.ref_name, head.commit, head.commit, now);
+                }
+            }
+        }
+    }
+    state.keep_heads(&heads);
+    if state != before {
+        let _ = write(root_dir, &done.repo_id, &state);
+    }
+}
+
+/// `lag_seconds` of an indexed ref (the reference's `status::lag_seconds`): `None`
+/// when its remote was never checked, 0 when the remote is at the indexed commit,
+/// otherwise the seconds since the remote was first seen elsewhere, at least 1.
+pub fn lag_seconds(indexed: &Oid, seen: Option<&RemoteRef>, now: i64) -> Option<u64> {
+    let seen = seen?;
+    if seen.remote == *indexed {
+        return Some(0);
+    }
+    let since = match seen.behind_since {
+        Some(since) => since,
+        None => seen.checked_at,
+    };
+    Some(seconds_since(since, now))
+}
+
+/// `now - since`, at least 1.
+pub fn seconds_since(since: i64, now: i64) -> u64 {
+    let elapsed = now.saturating_sub(since);
+    if elapsed < 1 { 1 } else { elapsed as u64 }
+}
+
+// ---------------------------------------------------------------------------
+// Asking the remotes
+// ---------------------------------------------------------------------------
+
+/// What a remote lists: each ref's full name and the commit it leads to (the peeled
+/// object of an annotated tag), and the branch its `HEAD` names.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Listing {
+    pub refs: Vec<(String, Oid)>,
+    pub head: Option<String>,
+}
+
+/// Lists the refs of a remote: `git ls-remote` in the reference.
+pub trait Lister {
+    /// The refs of the repository at `url` under `prefixes` (full ref names or their
+    /// beginnings), and its `HEAD`. `Ok(None)` when this build cannot ask a remote at
+    /// such a URL (a local path, ssh); `Err` with the message when asking failed.
+    fn list(&mut self, url: &str, prefixes: &[&str]) -> core::result::Result<Option<Listing>, String>;
+
+    /// What clones and fetches mirrors in a sync, when this lister can; `None` (the
+    /// default) indexes the mirrors as they are on disk.
+    fn fetcher(&mut self) -> Option<&mut Fetcher> {
+        None
+    }
+}
+
+impl Lister for Fetcher {
+    /// Over git's smart HTTP protocol (`exo_smart`), with the stall timeout and the
+    /// transfer limit of a fetch.
+    fn list(&mut self, url: &str, prefixes: &[&str]) -> core::result::Result<Option<Listing>, String> {
+        let secure = match exo_smart::parse_url(url) {
+            Ok(parsed) => parsed.secure,
+            Err(exo_smart::FetchError::Unsupported(_)) => return Ok(None),
+            Err(e) => return Err(format!("git: {e}")),
+        };
+        let connector = match self.connector(secure) {
+            Ok(connector) => connector,
+            Err(e) => return Err(e.message),
+        };
+        let mut remote = match exo_smart::Remote::open(connector, url) {
+            Ok(remote) => remote,
+            Err(e) => return Err(format!("git: {e}")),
+        };
+        let listed = match remote.ls_refs(prefixes) {
+            Ok(listed) => listed,
+            Err(e) => return Err(format!("git: {e}")),
+        };
+        Ok(Some(listing_of(&listed)))
+    }
+
+    fn fetcher(&mut self) -> Option<&mut Fetcher> {
+        Some(self)
+    }
+}
+
+/// A listing from what `ls-refs` answered: a ref with an object id (an unborn `HEAD`
+/// has none), peeled when it is an annotated tag.
+pub fn listing_of(listed: &[exo_smart::RemoteRef]) -> Listing {
+    let mut out = Listing::default();
+    for r in listed {
+        if r.name == "HEAD" {
+            if let Some(target) = &r.symref_target {
+                out.head = Some(target.clone());
+            }
+        }
+        let hex = match (&r.peeled, &r.oid) {
+            (Some(peeled), _) => peeled,
+            (None, Some(oid)) => oid,
+            (None, None) => continue,
+        };
+        if let Some(oid) = Oid::from_hex(hex) {
+            out.refs.push((r.name.clone(), oid));
+        }
+    }
+    out
+}
+
+/// True when `short`, a ref as the config writes it, names the ref `full` by the
+/// reference's rules: the name itself, or the name under `refs/`, `refs/tags/`,
+/// `refs/heads/` or `refs/remotes/`.
+pub fn names_ref(short: &str, full: &str) -> bool {
+    if full == short {
+        return true;
+    }
+    for prefix in ["refs/", "refs/tags/", "refs/heads/", "refs/remotes/"] {
+        if full.strip_prefix(prefix) == Some(short) {
+            return true;
+        }
+    }
+    false
+}
+
+/// The prefixes that ask a remote for whatever `short` could name ([`names_ref`]).
+fn prefixes_naming(short: &str, out: &mut Vec<String>) {
+    let mut wanted = vec![short.to_string()];
+    for prefix in ["refs/", "refs/tags/", "refs/heads/", "refs/remotes/"] {
+        wanted.push(format!("{prefix}{short}"));
+    }
+    for p in wanted {
+        // `HEAD` is always listed; a name outside `refs/` is no prefix of a ref.
+        if p.starts_with("refs/") && !out.contains(&p) {
+            out.push(p);
+        }
+    }
+}
+
+/// What one round of asking the remotes found.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Polled {
+    /// Repositories that are behind and should be synced, in config order.
+    pub behind: Vec<String>,
+    /// Repositories whose remote could not be asked, with the reason.
+    pub failed: Vec<(String, String)>,
+}
+
+/// Asks the remote of every configured repository but those in `skip` for its tracked
+/// refs, records what it saw in the repository's remote file, and says which
+/// repositories are behind: the reference's `poll_remotes_except`. A remote that
+/// cannot be asked is recorded as a failure and does not stop the others.
+///
+/// A repository is also behind when its mirror's tracked refs are not the indexed
+/// heads (another program fetched it), which is all that can be checked for a
+/// repository whose remote this build cannot ask.
+pub fn poll<L: Lister>(root_dir: &Path, config: &Config, _lease: &Lease, skip: &[String], lister: &mut L) -> Polled {
+    let mut polled = Polled::default();
+    for repo in &config.repos {
+        if skip.contains(&repo.id) {
+            continue;
+        }
+        let now = store::now_unix();
+        match poll_one(root_dir, repo, lister, now) {
+            Ok(true) => polled.behind.push(repo.id.clone()),
+            Ok(false) => {}
+            Err(message) => {
+                let mut state = read(root_dir, &repo.id);
+                state.fail(now, &message);
+                let _ = write(root_dir, &repo.id, &state);
+                polled.failed.push((repo.id.clone(), message));
+            }
+        }
+    }
+    polled
+}
+
+/// Asks one remote. True when the repository is behind.
+fn poll_one<L: Lister>(
+    root_dir: &Path,
+    repo: &RepoConfig,
+    lister: &mut L,
+    now: i64,
+) -> core::result::Result<bool, String> {
+    let mirror_path = store::mirror_path(root_dir, &repo.id);
+    if !mirror_path.join("HEAD").exists() {
+        return Ok(true);
+    }
+    let indexed = match store::read_state(root_dir, &repo.id) {
+        Some(state) => state,
+        // Never indexed, or an index of another version: a sync builds it.
+        None => return Ok(true),
+    };
+    let mut mirror = match Repo::open(&mirror_path) {
+        Ok(mirror) => mirror,
+        Err(e) => return Err(format!("git: {e}")),
+    };
+    // Full names of the tracked refs the mirror has, with their commits, and the
+    // config's names of those it does not have (a branch that did not exist at the
+    // last fetch).
+    let mut tracked: Vec<(String, Oid)> = Vec::new();
+    let mut absent: Vec<&str> = Vec::new();
+    for name in &repo.refs {
+        match mirror.resolve_ref(name) {
+            Ok((full, commit)) => {
+                let mut known = false;
+                for (have, _) in &tracked {
+                    if *have == full {
+                        known = true;
+                    }
+                }
+                if !known {
+                    tracked.push((full, commit));
+                }
+            }
+            Err(_) => absent.push(name),
+        }
+    }
+    // The mirror moved past the index, or the refs it tracks changed.
+    let mut behind = tracked.len() != indexed.heads.len();
+    for (at, (name, commit)) in tracked.iter().enumerate() {
+        match indexed.heads.get(at) {
+            Some(head) => {
+                if head.ref_name != *name || head.commit != *commit {
+                    behind = true;
+                }
+            }
+            None => behind = true,
+        }
+    }
+
+    let mut follows_default = false;
+    for name in &repo.refs {
+        if name == "HEAD" {
+            follows_default = true;
+        }
+    }
+    let mut prefixes: Vec<String> = Vec::new();
+    for (name, _) in &tracked {
+        if !prefixes.contains(name) {
+            prefixes.push(name.clone());
+        }
+    }
+    for name in &absent {
+        prefixes_naming(name, &mut prefixes);
+    }
+    if prefixes.is_empty() {
+        // Without a prefix a server lists every ref; `HEAD` is what is left to ask.
+        prefixes.push("HEAD".to_string());
+    }
+    let mut asked: Vec<&str> = Vec::with_capacity(prefixes.len());
+    for p in &prefixes {
+        asked.push(p.as_str());
+    }
+    let listing = match lister.list(&repo.clone_url(root_dir), &asked)? {
+        Some(listing) => listing,
+        // No way to ask this remote: what the mirror says is all there is.
+        None => return Ok(behind),
+    };
+
+    let mut state = read(root_dir, &repo.id);
+    for (name, _) in &tracked {
+        let mut seen: Option<Oid> = None;
+        for (listed, commit) in &listing.refs {
+            if listed == name {
+                seen = Some(*commit);
+            }
+        }
+        let mut head: Option<Oid> = None;
+        for h in &indexed.heads {
+            if h.ref_name == *name {
+                head = Some(h.commit);
+            }
+        }
+        match (seen, head) {
+            (Some(seen), Some(head)) => {
+                if seen != head {
+                    behind = true;
+                }
+                state.saw(name, seen, head, now);
+            }
+            // In the mirror and never indexed: a sync indexes it.
+            (Some(_), None) => behind = true,
+            // The remote dropped a ref the index still describes: a sync prunes it.
+            (None, Some(_)) => behind = true,
+            (None, None) => {}
+        }
+    }
+    // A tracked ref the mirror does not have yet is worth a fetch once the remote has
+    // it.
+    for name in &absent {
+        for (listed, _) in &listing.refs {
+            if names_ref(name, listed) {
+                behind = true;
+            }
+        }
+    }
+    // The remote made another branch its default: the fetch of a sync follows it.
+    if follows_default {
+        if let Some(branch) = &listing.head {
+            let mirror_branch = match mirror.head() {
+                Ok(exo_git::Head::Branch { name, .. }) => Some(name),
+                _ => None,
+            };
+            if mirror_branch.as_ref() != Some(branch) {
+                behind = true;
+            }
+        }
+    }
+    state.error = None;
+    state.keep_heads(&indexed.heads);
+    if let Err(e) = write(root_dir, &repo.id, &state) {
+        return Err(e.message);
+    }
+    Ok(behind)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn oid(byte: u8) -> Oid {
+        Oid::from_hex(&format!("{byte:02x}").repeat(20)).unwrap()
+    }
+
+    fn sample() -> RemoteState {
+        RemoteState {
+            refs: vec![
+                RemoteRef {
+                    ref_name: "refs/heads/main".into(),
+                    remote: oid(1),
+                    checked_at: 90,
+                    behind_since: None,
+                },
+                RemoteRef {
+                    ref_name: "refs/tags/v 1".into(),
+                    remote: oid(2),
+                    checked_at: 95,
+                    behind_since: Some(40),
+                },
+            ],
+            error: Some((30, "git: HTTP 503: unavailable".into())),
+        }
+    }
+
+    #[test]
+    fn the_remote_file_round_trips_and_refuses_anything_else() {
+        let state = sample();
+        let text = encode(&state);
+        assert_eq!(decode(&text), Some(state.clone()));
+        assert_eq!(decode(&encode(&RemoteState::default())), Some(RemoteState::default()));
+        // Every proper prefix is refused: a file cut short is no file.
+        for cut in 0..text.len() {
+            if text.is_char_boundary(cut) {
+                assert_eq!(decode(&text[..cut]), None, "{cut}");
+            }
+        }
+        for bad in [
+            "exo_tools remote 2\nend\n",
+            "exo_tools remote 1\nref 1 - nothex refs/heads/main\nend\n",
+            "exo_tools remote 1\nref x - 0101010101010101010101010101010101010101 refs/heads/main\nend\n",
+            "exo_tools remote 1\nref 1 y 0101010101010101010101010101010101010101 refs/heads/main\nend\n",
+            "exo_tools remote 1\nref 1 - 0101010101010101010101010101010101010101 \nend\n",
+            "exo_tools remote 1\nref 1 - 0101010101010101010101010101010101010101 a\nref 2 - 0101010101010101010101010101010101010101 a\nend\n",
+            "exo_tools remote 1\nerror 1 a\nerror 2 b\nend\n",
+            "exo_tools remote 1\nerror x a\nend\n",
+            "exo_tools remote 1\nwhat 1\nend\n",
+            "exo_tools remote 1\nend\nmore\n",
+        ] {
+            assert_eq!(decode(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn lag_is_what_the_reference_computes() {
+        let head = oid(1);
+        assert_eq!(lag_seconds(&head, None, 100), None);
+        let equal = RemoteRef {
+            ref_name: "r".into(),
+            remote: head,
+            checked_at: 90,
+            behind_since: None,
+        };
+        assert_eq!(lag_seconds(&head, Some(&equal), 100), Some(0));
+        let behind = RemoteRef {
+            ref_name: "r".into(),
+            remote: oid(2),
+            checked_at: 90,
+            behind_since: Some(40),
+        };
+        assert_eq!(lag_seconds(&head, Some(&behind), 100), Some(60));
+        // A clock that went backwards still says "behind".
+        assert_eq!(lag_seconds(&head, Some(&behind), 10), Some(1));
+        // Seen equal to an older indexed head: behind since the check.
+        let stale = RemoteRef {
+            ref_name: "r".into(),
+            remote: oid(2),
+            checked_at: 90,
+            behind_since: None,
+        };
+        assert_eq!(lag_seconds(&head, Some(&stale), 100), Some(10));
+        assert_eq!(seconds_since(i64::MIN, i64::MAX), u64::try_from(i64::MAX).unwrap());
+    }
+
+    #[test]
+    fn a_check_keeps_the_time_the_remote_first_moved_ahead() {
+        let mut state = RemoteState::default();
+        state.saw("refs/heads/main", oid(2), oid(1), 100);
+        assert_eq!(state.find("refs/heads/main").unwrap().behind_since, Some(100));
+        state.saw("refs/heads/main", oid(3), oid(1), 150);
+        let seen = state.find("refs/heads/main").unwrap();
+        assert_eq!((seen.remote, seen.checked_at, seen.behind_since), (oid(3), 150, Some(100)));
+        state.saw("refs/heads/main", oid(1), oid(1), 200);
+        assert_eq!(state.find("refs/heads/main").unwrap().behind_since, None);
+        assert_eq!(state.refs.len(), 1);
+
+        state.fail(300, "git: one\nand more");
+        state.fail(400, "git: two");
+        assert_eq!(state.error, Some((300, "git: two".to_string())));
+        state.fail(500, "");
+        assert_eq!(state.error, Some((300, String::new())));
+    }
+
+    #[test]
+    fn names_follow_the_references_lookup_rules() {
+        assert!(names_ref("main", "refs/heads/main"));
+        assert!(names_ref("v1", "refs/tags/v1"));
+        assert!(names_ref("heads/main", "refs/heads/main"));
+        assert!(names_ref("origin/main", "refs/remotes/origin/main"));
+        assert!(names_ref("refs/pull/1/head", "refs/pull/1/head"));
+        assert!(!names_ref("main", "refs/heads/xmain"));
+        assert!(!names_ref("main", "refs/heads/main/x"));
+        let mut prefixes = Vec::new();
+        prefixes_naming("main", &mut prefixes);
+        prefixes_naming("refs/heads/main", &mut prefixes);
+        assert_eq!(
+            prefixes,
+            [
+                "refs/main",
+                "refs/tags/main",
+                "refs/heads/main",
+                "refs/remotes/main",
+                "refs/refs/heads/main",
+                "refs/tags/refs/heads/main",
+                "refs/heads/refs/heads/main",
+                "refs/remotes/refs/heads/main"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_listing_peels_tags_and_names_the_default_branch() {
+        let r = |name: &str, oid: Option<&str>, symref: Option<&str>, peeled: Option<&str>| exo_smart::RemoteRef {
+            name: name.to_string(),
+            oid: oid.map(str::to_string),
+            symref_target: symref.map(str::to_string),
+            peeled: peeled.map(str::to_string),
+        };
+        let one = "01".repeat(20);
+        let two = "02".repeat(20);
+        let listing = listing_of(&[
+            r("HEAD", Some(&one), Some("refs/heads/main"), None),
+            r("refs/heads/main", Some(&one), None, None),
+            r("refs/tags/v1", Some(&two), None, Some(&one)),
+            r("refs/heads/unborn", None, None, None),
+        ]);
+        assert_eq!(listing.head.as_deref(), Some("refs/heads/main"));
+        assert_eq!(
+            listing.refs,
+            vec![
+                ("HEAD".to_string(), oid(1)),
+                ("refs/heads/main".to_string(), oid(1)),
+                ("refs/tags/v1".to_string(), oid(1))
+            ]
+        );
+    }
+}

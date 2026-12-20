@@ -3,7 +3,9 @@
 //! ```text
 //! <root>/mirrors/<repo id>.git                  the bare repository (never written here)
 //! <root>/index/rattle-v1/
+//!     sync.lock                                 the indexer lease (flock)
 //!     repos/<repo id>/state                     the indexed heads and the counts `status` prints
+//!     repos/<repo id>/remote                    what the remote was last seen at, for `lag_seconds`
 //!     repos/<repo id>/facts/                    exo_code's cache: one record per file content
 //!     repos/<repo id>/refs/<16 hex>/graph-<commit>     exo_graph::encode
 //!     repos/<repo id>/refs/<16 hex>/history-<commit>   exo_history::encode
@@ -130,6 +132,63 @@ pub fn write_replacing(path: &Path, bytes: &[u8]) -> Result<()> {
         return Err(io(&format!("rename to {}", path.display()), &e));
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// The indexer lease
+// ---------------------------------------------------------------------------
+
+/// `<index dir>/sync.lock`: the file the indexer lease locks.
+pub fn lease_path(root_dir: &Path) -> PathBuf {
+    index_dir(root_dir).join("sync.lock")
+}
+
+/// The indexer lease: an exclusive lock on `<index dir>/sync.lock`, the reference's
+/// `Lease` over this build's index. The process that holds it is the only one that
+/// fetches mirrors and writes the index: `exograph sync` for the length of its run, a
+/// server for as long as it serves. The operating system releases the lock when the
+/// value is dropped or the process ends, however it ends.
+#[derive(Debug)]
+pub struct Lease {
+    file: std::fs::File,
+    path: PathBuf,
+}
+
+impl Lease {
+    /// Takes the lease without waiting. `Ok(None)` when another process holds it.
+    pub fn try_acquire(root_dir: &Path) -> Result<Option<Lease>> {
+        let dir = index_dir(root_dir);
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            return Err(io(&format!("create {}", dir.display()), &e));
+        }
+        let path = lease_path(root_dir);
+        let file = match std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path) {
+            Ok(file) => file,
+            Err(e) => return Err(io(&format!("open {}", path.display()), &e)),
+        };
+        match file.try_lock() {
+            Ok(()) => Ok(Some(Lease { file, path })),
+            Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+            Err(std::fs::TryLockError::Error(e)) => Err(io(&format!("lock {}", path.display()), &e)),
+        }
+    }
+
+    /// True while the lock file is still the file this lease locked. `rm -rf index/`
+    /// is always safe, and it takes the lock file away from under its holder: the
+    /// next process to ask then locks a new file. A holder that finds this false
+    /// gives the lease up and asks again, as the reference's does.
+    pub fn still_held(&self) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        let mine = match self.file.metadata() {
+            Ok(meta) => meta,
+            Err(_) => return false,
+        };
+        let named = match std::fs::metadata(&self.path) {
+            Ok(meta) => meta,
+            Err(_) => return false,
+        };
+        mine.dev() == named.dev() && mine.ino() == named.ino()
+    }
 }
 
 // ---------------------------------------------------------------------------

@@ -21,8 +21,8 @@ use exo_json::{ObjectBuilder, Value};
 use exo_mcp::ToolError;
 use exo_search::RepoSource;
 
-use crate::err::{Result, bare_message, git, internal, io, not_found, not_indexed};
-use crate::store::{self, Counts, Head, RepoState};
+use crate::err::{Result, bare_message, git, internal, not_found, not_indexed};
+use crate::store::{self, Counts, Head, Lease, RepoState};
 
 /// What `sync` is asked to do.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -54,16 +54,28 @@ fn transfer_limit() -> std::time::Duration {
     std::time::Duration::from_secs(seconds)
 }
 
-/// Opens connections for clones and fetches, with the system trust store, read once.
-struct Fetcher {
+/// Opens connections for clones, fetches and remote checks, with the system trust
+/// store, read once.
+pub struct Fetcher {
     store: Option<core::result::Result<exo_trust::TrustStore, String>>,
 }
 
+impl Default for Fetcher {
+    fn default() -> Fetcher {
+        Fetcher::new()
+    }
+}
+
 impl Fetcher {
+    /// A fetcher that reads the trust store when it first connects.
+    pub fn new() -> Fetcher {
+        Fetcher { store: None }
+    }
+
     /// A connector for a repository at an https (`secure`) or http URL. Without a system
     /// trust store, https is refused; http goes on with an empty store, so that only a
     /// redirect to https fails (no server can be checked against it).
-    fn connector(&mut self, secure: bool) -> Result<exo_smart::NetConnector> {
+    pub(crate) fn connector(&mut self, secure: bool) -> Result<exo_smart::NetConnector> {
         if self.store.is_none() {
             let loaded = exo_trust::TrustStore::system();
             self.store = Some(loaded.map_err(|e| e.to_string()));
@@ -250,41 +262,26 @@ impl SyncReport {
     }
 }
 
-/// The lock a sync holds: `<index dir>/sync.lock`, locked exclusively. The operating
-/// system releases it when the file closes.
-struct SyncLock {
-    _file: std::fs::File,
-}
-
-fn lock(root_dir: &Path) -> Result<SyncLock> {
-    let dir = store::index_dir(root_dir);
-    if let Err(e) = std::fs::create_dir_all(&dir) {
-        return Err(io(&format!("create {}", dir.display()), &e));
-    }
-    let path = dir.join("sync.lock");
-    let file = match std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path) {
-        Ok(file) => file,
-        Err(e) => return Err(io(&format!("open {}", path.display()), &e)),
-    };
-    match file.try_lock() {
-        Ok(()) => Ok(SyncLock { _file: file }),
-        Err(std::fs::TryLockError::WouldBlock) => Err(crate::err::refused("another sync is writing this root's index")),
-        Err(std::fs::TryLockError::Error(e)) => Err(io(&format!("lock {}", path.display()), &e)),
-    }
-}
-
 /// Indexes the configured repositories (or the one `options.repo` names) and the
 /// vaults. A repository that fails is reported and the rest go on; the error returned
-/// is for what stops the whole run: an unknown repository, or the lock.
+/// is for what stops the whole run: an unknown repository, or the lease (held by a server
+/// or another `sync`).
 pub fn sync(root_dir: &Path, config: &Config, options: &SyncOptions) -> Result<SyncReport> {
     if let Some(only) = &options.repo {
         if config.repo(only).is_none() {
             return Err(not_found(&format!("no such repository: {only}")));
         }
     }
-    let _lock = lock(root_dir)?;
+    let lease = match Lease::try_acquire(root_dir)? {
+        Some(lease) => lease,
+        None => {
+            return Err(crate::err::refused(
+                "another exograph process is indexing this root; it holds index/rattle-v1/sync.lock",
+            ));
+        }
+    };
     let mut report = SyncReport::default();
-    let mut fetcher = Fetcher { store: None };
+    let mut fetcher = Fetcher::new();
     for repo in &config.repos {
         if let Some(only) = &options.repo {
             if *only != repo.id {
@@ -296,20 +293,31 @@ pub fn sync(root_dir: &Path, config: &Config, options: &SyncOptions) -> Result<S
         } else {
             None
         };
-        match sync_repo(root_dir, config, repo, fetching) {
-            Ok(done) => report.repos.push(done),
-            Err(e) => report.repos.push(RepoSync {
-                repo_id: repo.id.clone(),
-                error: Some(e.message),
-                ..RepoSync::default()
-            }),
-        }
+        report.repos.push(sync_one(root_dir, config, &lease, repo, fetching));
     }
     report.vault = match sync_vault(root_dir, config) {
         Ok(done) => done,
         Err(e) => VaultSync { error: Some(e.message), ..VaultSync::default() },
     };
     Ok(report)
+}
+
+/// Syncs one repository under the lease, fetching through `fetcher` when one is given,
+/// and records for `status` what the run learnt of its remote
+/// ([`crate::remote::record_sync`]). A failure is the repository's `error`.
+pub fn sync_one(
+    root_dir: &Path,
+    config: &Config,
+    _lease: &Lease,
+    repo: &RepoConfig,
+    fetcher: Option<&mut Fetcher>,
+) -> RepoSync {
+    let done = match sync_repo(root_dir, config, repo, fetcher) {
+        Ok(done) => done,
+        Err(e) => RepoSync { repo_id: repo.id.clone(), error: Some(e.message), ..RepoSync::default() },
+    };
+    crate::remote::record_sync(root_dir, &done, store::now_unix());
+    done
 }
 
 /// Indexes the vaults: the index and the stamp of the files it was built from.
