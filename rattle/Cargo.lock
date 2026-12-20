@@ -10,6 +10,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "exo_chacha"
+version = "0.0.0"
+dependencies = [
+ "exo_hash",
+]
+
+[[package]]
 name = "exo_cli"
 version = "0.0.0"
 dependencies = [
@@ -71,6 +78,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "exo_hkdf"
+version = "0.0.0"
+dependencies = [
+ "exo_hash",
+]
+
+[[package]]
 name = "exo_http"
 version = "0.0.0"
 
@@ -117,6 +131,10 @@ dependencies = [
  "exo_regex",
  "exo_text",
 ]
+
+[[package]]
+name = "exo_sha512"
+version = "0.0.0"
 
 [[package]]
 name = "exo_syntax"
@@ -166,6 +184,10 @@ dependencies = [
  "exo_json",
  "exo_vault",
 ]
+
+[[package]]
+name = "exo_x25519"
+version = "0.0.0"
 
 [[package]]
 name = "exograph"

@@ -1,0 +1,11 @@
+[package]
+name = "exo_chacha"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+exo_hash = { path = "../exo_hash" }
+
+[lints]
+workspace = true
