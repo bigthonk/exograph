@@ -37,7 +37,7 @@ mod text;
 mod world;
 
 #[cfg(test)]
-mod fixtures;
+mod reference_rows;
 #[cfg(test)]
 mod tests;
 

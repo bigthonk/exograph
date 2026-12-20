@@ -52,7 +52,7 @@ pub(crate) const FIXTURES: [(&str, &str, &str, &str); 41] = [
     ),
     (
         "rust",
-        include_str!("fixtures/edge.rs"),
+        include_str!("fixtures/edge.rs.txt"),
         include_str!("fixtures/edge.rs.syms.txt"),
         include_str!("fixtures/edge.rs.refs.txt"),
     ),
@@ -64,7 +64,7 @@ pub(crate) const FIXTURES: [(&str, &str, &str, &str); 41] = [
     ),
     (
         "rust",
-        include_str!("fixtures/lex.rs"),
+        include_str!("fixtures/lex.rs.txt"),
         include_str!("fixtures/lex.rs.syms.txt"),
         include_str!("fixtures/lex.rs.refs.txt"),
     ),
@@ -288,7 +288,7 @@ pub(crate) const FIXTURES: [(&str, &str, &str, &str); 41] = [
 
 /// Rust the reference's grammar reads with an error, and the rows it recovers.
 pub(crate) const PARTIAL_RS: (&str, &str, &str) = (
-    include_str!("fixtures/partial.rs"),
+    include_str!("fixtures/partial.rs.txt"),
     include_str!("fixtures/partial.rs.syms.txt"),
     include_str!("fixtures/partial.rs.refs.txt"),
 );

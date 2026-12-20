@@ -1,7 +1,7 @@
 load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 rattle_library(
-    unproved_tests = ["fixtures", "tests"],
+    unproved_tests = ["reference_rows", "tests"],
     const_eval = True,
     name = "exo_graph",
     deps = ["@rattle//library/std"],

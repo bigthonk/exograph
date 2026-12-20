@@ -32,7 +32,7 @@ mod rev;
 mod walk;
 
 #[cfg(test)]
-mod fixtures;
+mod git_bytes;
 #[cfg(test)]
 mod testkit;
 // tests/git.rs (cargo only) drives the system `git`; Rattle has no `Command`.

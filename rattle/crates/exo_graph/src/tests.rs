@@ -5,7 +5,7 @@
 use crate::codec::{DecodeError, decode, encode, fnv1a};
 use crate::csr::{Graph, NONE};
 use crate::facts::{BlobFacts, DepFact, InputError, RefFact, Snapshot, SymFact, TreeEntry};
-use crate::fixtures::{self, Fx};
+use crate::reference_rows::{self, Fx};
 use crate::linker::{Edge, FUZZY_CAP, Resolver, link};
 use crate::queries::{
     Direction, FileDegree, MAX_COUNTERPARTS, MAX_FRONTIER, Neighbour, WalkEdge, in_dir, normal_name,
@@ -518,8 +518,8 @@ fn same_as_reference(fx: &Fx) {
 
 #[test]
 fn rust_use_paths_are_followed_to_files() {
-    same_as_reference(&fixtures::RUST_USE_PATHS_ARE_FOLLOWED_TO_FILES);
-    let found = linked(&fixtures::RUST_USE_PATHS_ARE_FOLLOWED_TO_FILES);
+    same_as_reference(&reference_rows::RUST_USE_PATHS_ARE_FOLLOWED_TO_FILES);
+    let found = linked(&reference_rows::RUST_USE_PATHS_ARE_FOLLOWED_TO_FILES);
     // The reference's own assertions, a few of them: an alias, a path written out in
     // full, and a name that came from outside the tree.
     assert!(found.contains(&"src/main.rs:10 r -> src/util.rs round [call import 2]".to_string()));
@@ -538,13 +538,13 @@ fn rust_use_paths_are_followed_to_files() {
 
 #[test]
 fn rust_methods_resolve_through_self_and_type_names() {
-    same_as_reference(&fixtures::RUST_METHODS_RESOLVE_THROUGH_SELF_AND_TYPE_NAMES);
+    same_as_reference(&reference_rows::RUST_METHODS_RESOLVE_THROUGH_SELF_AND_TYPE_NAMES);
 }
 
 #[test]
 fn several_candidates_are_fuzzy_and_capped() {
-    same_as_reference(&fixtures::SEVERAL_CANDIDATES_ARE_FUZZY_AND_CAPPED);
-    let found = linked(&fixtures::SEVERAL_CANDIDATES_ARE_FUZZY_AND_CAPPED);
+    same_as_reference(&reference_rows::SEVERAL_CANDIDATES_ARE_FUZZY_AND_CAPPED);
+    let found = linked(&reference_rows::SEVERAL_CANDIDATES_ARE_FUZZY_AND_CAPPED);
     assert_eq!(found.len(), FUZZY_CAP);
     for (i, edge) in found.iter().enumerate() {
         assert_eq!(
@@ -556,50 +556,50 @@ fn several_candidates_are_fuzzy_and_capped() {
 
 #[test]
 fn the_same_file_and_the_same_directory_decide_between_candidates() {
-    same_as_reference(&fixtures::THE_SAME_FILE_AND_THE_SAME_DIRECTORY_DECIDE_BETWEEN_CANDIDATES);
+    same_as_reference(&reference_rows::THE_SAME_FILE_AND_THE_SAME_DIRECTORY_DECIDE_BETWEEN_CANDIDATES);
 }
 
 #[test]
 fn python_imports() {
-    same_as_reference(&fixtures::PYTHON_IMPORTS);
+    same_as_reference(&reference_rows::PYTHON_IMPORTS);
 }
 
 #[test]
 fn javascript_and_typescript_imports() {
-    same_as_reference(&fixtures::JAVASCRIPT_AND_TYPESCRIPT_IMPORTS);
+    same_as_reference(&reference_rows::JAVASCRIPT_AND_TYPESCRIPT_IMPORTS);
 }
 
 #[test]
 fn go_packages() {
-    same_as_reference(&fixtures::GO_PACKAGES);
+    same_as_reference(&reference_rows::GO_PACKAGES);
 }
 
 #[test]
 fn java_imports_and_implicit_this() {
-    same_as_reference(&fixtures::JAVA_IMPORTS_AND_IMPLICIT_THIS);
+    same_as_reference(&reference_rows::JAVA_IMPORTS_AND_IMPLICIT_THIS);
 }
 
 #[test]
 fn c_includes_lead_to_the_header() {
-    same_as_reference(&fixtures::C_INCLUDES_LEAD_TO_THE_HEADER);
+    same_as_reference(&reference_rows::C_INCLUDES_LEAD_TO_THE_HEADER);
 }
 
 #[test]
 fn csharp_namespaces_and_ruby_requires() {
-    same_as_reference(&fixtures::CSHARP_NAMESPACES_AND_RUBY_REQUIRES);
+    same_as_reference(&reference_rows::CSHARP_NAMESPACES_AND_RUBY_REQUIRES);
 }
 
 #[test]
 fn languages_do_not_link_to_each_other() {
-    same_as_reference(&fixtures::LANGUAGES_DO_NOT_LINK_TO_EACH_OTHER);
-    assert!(linked(&fixtures::LANGUAGES_DO_NOT_LINK_TO_EACH_OTHER).is_empty());
+    same_as_reference(&reference_rows::LANGUAGES_DO_NOT_LINK_TO_EACH_OTHER);
+    assert!(linked(&reference_rows::LANGUAGES_DO_NOT_LINK_TO_EACH_OTHER).is_empty());
 }
 
 #[test]
 fn one_content_at_two_paths_gives_edges_from_both() {
-    same_as_reference(&fixtures::ONE_CONTENT_AT_TWO_PATHS_GIVES_EDGES_FROM_BOTH);
+    same_as_reference(&reference_rows::ONE_CONTENT_AT_TWO_PATHS_GIVES_EDGES_FROM_BOTH);
     assert_eq!(
-        linked(&fixtures::ONE_CONTENT_AT_TWO_PATHS_GIVES_EDGES_FROM_BOTH),
+        linked(&reference_rows::ONE_CONTENT_AT_TWO_PATHS_GIVES_EDGES_FROM_BOTH),
         [
             "a/x.py:2 g -> a/x.py g [call unique-name 3]",
             "b/x.py:2 g -> b/x.py g [call unique-name 3]",
@@ -609,7 +609,7 @@ fn one_content_at_two_paths_gives_edges_from_both() {
 
 #[test]
 fn a_relink_gives_the_same_rows_whatever_the_ids() {
-    let fx = &fixtures::A_RELINK_GIVES_THE_SAME_ROWS_WHATEVER_THE_IDS;
+    let fx = &reference_rows::A_RELINK_GIVES_THE_SAME_ROWS_WHATEVER_THE_IDS;
     same_as_reference(fx);
     // The same tree with other content ids, given in another order.
     let (mut snapshot, mut facts) = input(fx);
@@ -630,7 +630,7 @@ fn a_relink_gives_the_same_rows_whatever_the_ids() {
 
 #[test]
 fn imports_that_lead_nowhere_resolve_to_nothing() {
-    same_as_reference(&fixtures::IMPORTS_THAT_LEAD_NOWHERE_RESOLVE_TO_NOTHING);
+    same_as_reference(&reference_rows::IMPORTS_THAT_LEAD_NOWHERE_RESOLVE_TO_NOTHING);
 }
 
 #[test]
@@ -640,15 +640,15 @@ fn an_empty_tree_and_a_tree_without_symbols_link_to_nothing() {
     check(&empty);
     exercise(&empty);
     assert_eq!((empty.file_count(), empty.edge_count()), (0, 0));
-    same_as_reference(&fixtures::AN_EMPTY_TREE_AND_A_TREE_WITHOUT_SYMBOLS_LINK_TO_NOTHING);
-    let g = graph_of(&fixtures::AN_EMPTY_TREE_AND_A_TREE_WITHOUT_SYMBOLS_LINK_TO_NOTHING);
+    same_as_reference(&reference_rows::AN_EMPTY_TREE_AND_A_TREE_WITHOUT_SYMBOLS_LINK_TO_NOTHING);
+    let g = graph_of(&reference_rows::AN_EMPTY_TREE_AND_A_TREE_WITHOUT_SYMBOLS_LINK_TO_NOTHING);
     // The import of the `.proto` file is a site all the same.
     assert_eq!((g.site_count(), g.edge_count()), (1, 0));
 }
 
 #[test]
 fn the_other_fixtures_link_as_the_reference_does() {
-    for (name, fx) in fixtures::ALL {
+    for (name, fx) in reference_rows::ALL {
         assert_eq!(linked(fx), fx.edges, "{name}");
     }
 }
@@ -1153,7 +1153,7 @@ fn hostile_names_and_paths_do_not_panic() {
 #[test]
 fn the_same_input_in_any_order_builds_the_same_bytes() {
     let mut rng = Rng(0x0123_4567_89ab_cdef);
-    for (name, fx) in fixtures::ALL {
+    for (name, fx) in reference_rows::ALL {
         let (snapshot, facts) = input(fx);
         let graph = Graph::build(&snapshot, &facts).unwrap();
         let bytes = encode(&graph);
@@ -1170,7 +1170,7 @@ fn the_same_input_in_any_order_builds_the_same_bytes() {
 
 #[test]
 fn content_ids_and_unused_facts_change_nothing_but_the_ids_stored() {
-    let (snapshot, facts) = input(&fixtures::JAVASCRIPT_AND_TYPESCRIPT_IMPORTS);
+    let (snapshot, facts) = input(&reference_rows::JAVASCRIPT_AND_TYPESCRIPT_IMPORTS);
     let graph = Graph::build(&snapshot, &facts).unwrap();
     let mut renamed = snapshot.clone();
     let mut renamed_facts = facts.clone();
@@ -1206,7 +1206,7 @@ fn content_ids_and_unused_facts_change_nothing_but_the_ids_stored() {
 
 #[test]
 fn every_fixture_builds_arrays_that_keep_the_invariants() {
-    for (name, fx) in fixtures::ALL {
+    for (name, fx) in reference_rows::ALL {
         let g = graph_of(fx);
         check(&g);
         exercise(&g);
@@ -1218,7 +1218,7 @@ fn every_fixture_builds_arrays_that_keep_the_invariants() {
 
 #[test]
 fn nodes_strings_and_rows_are_where_the_layout_says() {
-    let g = graph_of(&fixtures::QUERY_FILES);
+    let g = graph_of(&reference_rows::QUERY_FILES);
     let price = g.file_by_path("src/price.rs").unwrap();
     assert_eq!(g.path(price), "src/price.rs");
     assert_eq!(g.string(g.file(price).unwrap().lang), "rust");
@@ -1283,7 +1283,7 @@ fn qnames(g: &Graph, nodes: &[u32]) -> Vec<String> {
 
 #[test]
 fn definitions_by_name_and_by_qualified_name() {
-    let g = graph_of(&fixtures::QUERY_FILES);
+    let g = graph_of(&reference_rows::QUERY_FILES);
     let found = defs(&g, "Client");
     assert_eq!(found.len(), 1);
     let client = g.symbol(found[0]).unwrap();
@@ -1327,7 +1327,7 @@ fn definitions_by_name_and_by_qualified_name() {
 
 #[test]
 fn definitions_honour_kind_and_limit_in_path_order() {
-    let g = graph_of(&fixtures::QUERY_FILES);
+    let g = graph_of(&reference_rows::QUERY_FILES);
     // `main` is a function in two files.
     let all = defs(&g, "main");
     let paths: Vec<&str> = all
@@ -1377,7 +1377,7 @@ fn definitions_in_one_file_come_in_line_order() {
 
 #[test]
 fn references_callers_and_callees() {
-    let g = graph_of(&fixtures::QUERY_FILES);
+    let g = graph_of(&reference_rows::QUERY_FILES);
     assert_eq!(
         show_walk(&g, &g.references(&defs(&g, "Client"), 100)),
         [
@@ -1435,7 +1435,7 @@ fn references_callers_and_callees() {
 
 #[test]
 fn a_call_cycle_ends() {
-    let g = graph_of(&fixtures::QUERY_CALL_CYCLE);
+    let g = graph_of(&reference_rows::QUERY_CALL_CYCLE);
     let ping = defs(&g, "ping");
     assert_eq!(
         show_walk(&g, &g.callers(&ping, 5, 100)),
@@ -1572,7 +1572,7 @@ fn a_wide_hop_is_followed_from_every_symbol_it_reached() {
 /// (`tests/tool_symbol.rs`).
 #[test]
 fn a_call_tree_in_c_does_not_end_at_a_header_prototype() {
-    let g = graph_of(&fixtures::EXTRA_C_CALL_TREE);
+    let g = graph_of(&reference_rows::EXTRA_C_CALL_TREE);
     let in_file = |name: &str, path: &str| -> u32 {
         let file = g.file_by_path(path).unwrap();
         *defs(&g, name)
@@ -1654,7 +1654,7 @@ fn counterparts_are_capped_and_only_for_c() {
 /// The reference's `two_calls_on_one_line_are_one_edge` (`tests/tool_symbol.rs`).
 #[test]
 fn two_calls_on_one_line_are_one_edge() {
-    let g = graph_of(&fixtures::EXTRA_TWO_CALLS_ON_ONE_LINE);
+    let g = graph_of(&reference_rows::EXTRA_TWO_CALLS_ON_ONE_LINE);
     assert_eq!(g.edge_count(), 3);
     assert_eq!(
         show_walk(&g, &g.callees(&defs(&g, "twice"), 1, 100)),
@@ -1670,7 +1670,7 @@ fn two_calls_on_one_line_are_one_edge() {
 
 #[test]
 fn outline_span_and_enclosing_symbol() {
-    let g = graph_of(&fixtures::QUERY_FILES);
+    let g = graph_of(&reference_rows::QUERY_FILES);
     let price = g.file_by_path("src/price.rs").unwrap();
     let outline = g.outline(price, 100);
     let names: Vec<(&str, &str, Option<&str>)> = outline
@@ -1724,7 +1724,7 @@ fn outline_span_and_enclosing_symbol() {
 
 #[test]
 fn what_the_map_tool_reads() {
-    let g = graph_of(&fixtures::QUERY_FILES);
+    let g = graph_of(&reference_rows::QUERY_FILES);
     let price = g.file_by_path("src/price.rs").unwrap();
     let main = g.file_by_path("src/main.rs").unwrap();
     assert_eq!(
@@ -1747,7 +1747,7 @@ fn what_the_map_tool_reads() {
 
 #[test]
 fn files_and_directories_that_depend_on_each_other() {
-    let g = graph_of(&fixtures::JAVASCRIPT_AND_TYPESCRIPT_IMPORTS);
+    let g = graph_of(&reference_rows::JAVASCRIPT_AND_TYPESCRIPT_IMPORTS);
     let file = |path: &str| g.file_by_path(path).unwrap();
     let paths = |files: &[u32]| -> Vec<&str> { files.iter().map(|f| g.path(*f)).collect() };
     assert_eq!(
@@ -1827,7 +1827,7 @@ fn a_file_with_more_dependents_comes_first() {
 
 #[test]
 fn neighbours_go_both_ways_and_stop_at_the_cap() {
-    let g = graph_of(&fixtures::QUERY_FILES);
+    let g = graph_of(&reference_rows::QUERY_FILES);
     let one = |name: &str| defs(&g, name)[0];
     let near = |name: &str, hops: u32, cap: usize| -> Vec<(String, u32)> {
         g.neighbours(one(name), hops, cap)
@@ -1910,7 +1910,7 @@ fn resealed(mut bytes: Vec<u8>) -> Vec<u8> {
 
 #[test]
 fn a_graph_survives_encoding_and_decoding() {
-    for (name, fx) in fixtures::ALL {
+    for (name, fx) in reference_rows::ALL {
         let g = graph_of(fx);
         let bytes = encode(&g);
         let back = decode(&bytes).unwrap();
@@ -1952,7 +1952,7 @@ fn the_layout_of_the_bytes_is_fixed() {
 
 #[test]
 fn bytes_cut_short_or_changed_anywhere_are_refused() {
-    let g = graph_of(&fixtures::C_INCLUDES_LEAD_TO_THE_HEADER);
+    let g = graph_of(&reference_rows::C_INCLUDES_LEAD_TO_THE_HEADER);
     let bytes = encode(&g);
     for len in 0..bytes.len() {
         assert!(decode(&bytes[..len]).is_err(), "cut at {len}");
@@ -1984,7 +1984,7 @@ fn bytes_cut_short_or_changed_anywhere_are_refused() {
 /// allocated for them.
 #[test]
 fn counts_that_do_not_fit_the_length_are_refused() {
-    let bytes = encode(&graph_of(&fixtures::QUERY_CALL_CYCLE));
+    let bytes = encode(&graph_of(&reference_rows::QUERY_CALL_CYCLE));
     for field in 0..6 {
         for value in [0u32, 1, 0x7fff_ffff, u32::MAX - 1, u32::MAX] {
             let mut bad = bytes.clone();
@@ -2010,9 +2010,9 @@ fn a_damaged_body_with_a_good_checksum_is_refused_or_is_still_a_graph() {
     let mut accepted = 0;
     let mut refused = 0;
     for fx in [
-        &fixtures::C_INCLUDES_LEAD_TO_THE_HEADER,
-        &fixtures::QUERY_CALL_CYCLE,
-        &fixtures::THE_SAME_FILE_AND_THE_SAME_DIRECTORY_DECIDE_BETWEEN_CANDIDATES,
+        &reference_rows::C_INCLUDES_LEAD_TO_THE_HEADER,
+        &reference_rows::QUERY_CALL_CYCLE,
+        &reference_rows::THE_SAME_FILE_AND_THE_SAME_DIRECTORY_DECIDE_BETWEEN_CANDIDATES,
     ] {
         let bytes = encode(&graph_of(fx));
         for at in 0..bytes.len() - 8 {

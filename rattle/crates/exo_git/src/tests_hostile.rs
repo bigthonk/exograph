@@ -4,7 +4,7 @@
 
 use exo_inflate::compress_to_vec;
 
-use crate::fixtures;
+use crate::git_bytes;
 use crate::testkit::{
     Entry, Op, TempDir, build_pack, commit_bytes, delta, loose_file, tree_bytes, write_repo,
 };
@@ -21,17 +21,17 @@ fn fake_id(n: u8) -> Oid {
 /// A repository holding the embedded pack that git wrote.
 fn embedded(tag: &str) -> TempDir {
     let tmp = TempDir::new(tag);
-    let head = Oid::from_hex(fixtures::HEAD).unwrap();
+    let head = Oid::from_hex(git_bytes::HEAD).unwrap();
     write_repo(
         &tmp.0,
         &[(
-            fixtures::bytes(fixtures::PACK),
-            fixtures::bytes(fixtures::IDX),
+            git_bytes::bytes(git_bytes::PACK),
+            git_bytes::bytes(git_bytes::IDX),
         )],
         &[],
         Some(head),
     );
-    std::fs::write(tmp.0.join("packed-refs"), fixtures::PACKED_REFS).unwrap();
+    std::fs::write(tmp.0.join("packed-refs"), git_bytes::PACKED_REFS).unwrap();
     tmp
 }
 
@@ -39,7 +39,7 @@ fn embedded(tag: &str) -> TempDir {
 fn the_embedded_pack_reads_from_disk_without_git() {
     let tmp = embedded("embedded");
     let mut repo = Repo::open(&tmp.0).unwrap();
-    for (hex, kind, size) in fixtures::OBJECTS {
+    for (hex, kind, size) in git_bytes::OBJECTS {
         let id = Oid::from_hex(hex).unwrap();
         assert_eq!(
             repo.object_header(&id).unwrap().unwrap(),
@@ -48,8 +48,8 @@ fn the_embedded_pack_reads_from_disk_without_git() {
         let (k, data) = repo.read_object_verified(&id).unwrap();
         assert_eq!((k.name(), data.len() as u64), (kind, size));
     }
-    let head = Oid::from_hex(fixtures::HEAD).unwrap();
-    let first = Oid::from_hex(fixtures::FIRST).unwrap();
+    let head = Oid::from_hex(git_bytes::HEAD).unwrap();
+    let first = Oid::from_hex(git_bytes::FIRST).unwrap();
     assert_eq!(
         repo.resolve_ref("HEAD").unwrap(),
         ("refs/heads/main".to_string(), head)
@@ -78,7 +78,7 @@ fn the_embedded_pack_reads_from_disk_without_git() {
                 b"dir/hello.txt".to_vec(),
                 "ce013625030ba8dba906f756967f9e9ca394464a".to_string()
             ),
-            (b"notes.txt".to_vec(), fixtures::NOTES_BASE.to_string()),
+            (b"notes.txt".to_vec(), git_bytes::NOTES_BASE.to_string()),
         ]
     );
     let changes = repo.changes(&head, false).unwrap();
@@ -87,7 +87,7 @@ fn the_embedded_pack_reads_from_disk_without_git() {
         (changes[0].path.as_slice(), changes[0].status),
         (&b"notes.txt"[..], ChangeStatus::Modified)
     );
-    assert_eq!(changes[0].old.unwrap().to_hex(), fixtures::NOTES_DELTA);
+    assert_eq!(changes[0].old.unwrap().to_hex(), git_bytes::NOTES_DELTA);
     let root = repo.changes(&first, false).unwrap();
     assert_eq!(
         root.iter().map(|c| c.status.letter()).collect::<Vec<_>>(),
@@ -109,7 +109,7 @@ fn the_embedded_pack_reads_from_disk_without_git() {
             ("refs/heads/main".to_string(), head),
             (
                 "refs/tags/v1".to_string(),
-                Oid::from_hex(fixtures::TAG).unwrap()
+                Oid::from_hex(git_bytes::TAG).unwrap()
             )
         ]
     );
@@ -519,9 +519,9 @@ fn absurd_declared_sizes_allocate_nothing() {
 
 #[test]
 fn truncated_packs_and_offsets_past_the_end() {
-    let pack = fixtures::bytes(fixtures::PACK);
-    let idx = fixtures::bytes(fixtures::IDX);
-    let ids: Vec<Oid> = fixtures::OBJECTS
+    let pack = git_bytes::bytes(git_bytes::PACK);
+    let idx = git_bytes::bytes(git_bytes::IDX);
+    let ids: Vec<Oid> = git_bytes::OBJECTS
         .iter()
         .map(|o| Oid::from_hex(o.0).unwrap())
         .collect();
@@ -639,9 +639,9 @@ impl Lcg {
 
 #[test]
 fn every_single_damaged_byte_is_an_error_or_harmless() {
-    let pack = fixtures::bytes(fixtures::PACK);
-    let idx = fixtures::bytes(fixtures::IDX);
-    let ids: Vec<Oid> = fixtures::OBJECTS
+    let pack = git_bytes::bytes(git_bytes::PACK);
+    let idx = git_bytes::bytes(git_bytes::IDX);
+    let ids: Vec<Oid> = git_bytes::OBJECTS
         .iter()
         .map(|o| Oid::from_hex(o.0).unwrap())
         .collect();
@@ -654,7 +654,7 @@ fn every_single_damaged_byte_is_an_error_or_harmless() {
         let Ok(mut repo) = Repo::open(&tmp.0) else {
             return;
         };
-        for (id, row) in ids.iter().zip(fixtures::OBJECTS) {
+        for (id, row) in ids.iter().zip(git_bytes::OBJECTS) {
             // With the id checked by hashing, a read is right or an error.
             if let Ok((kind, data)) = repo.read_object_verified(id) {
                 assert_eq!(
@@ -695,8 +695,8 @@ fn every_single_damaged_byte_is_an_error_or_harmless() {
 
 #[test]
 fn parsers_take_any_bytes() {
-    let pack = fixtures::bytes(fixtures::PACK);
-    let idx = fixtures::bytes(fixtures::IDX);
+    let pack = git_bytes::bytes(git_bytes::PACK);
+    let idx = git_bytes::bytes(git_bytes::IDX);
     let commit = b"tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nparent 1111111111111111111111111111111111111111\nauthor A <a@b> 1 +0100\ncommitter C <c@d> 2 -0100\ngpgsig x\n y\n\nmessage\n".to_vec();
     let tag = b"object 4b825dc642cb6eb9a060e54bf8d69288fbee4904\ntype commit\ntag v1\ntagger T <t@x> 5 +0000\n\nm\n".to_vec();
     let tree = tree_bytes(&[
@@ -717,7 +717,7 @@ fn parsers_take_any_bytes() {
         ],
     );
     let base = b"the quick brown fox jumps over the lazy dog";
-    let packed = fixtures::PACKED_REFS.as_bytes().to_vec();
+    let packed = git_bytes::PACKED_REFS.as_bytes().to_vec();
     let mut rng = Lcg(0x5eed);
     let seeds: [&[u8]; 7] = [&commit, &tag, &tree, &d, &packed, &pack, &idx];
     for seed in seeds {
@@ -763,7 +763,7 @@ fn parsers_take_any_bytes() {
             if let Ok(index) = Index::parse(bytes.clone(), HashKind::Sha1) {
                 let _ = index.sorted_offsets(849);
                 let mut found = Vec::new();
-                for (hex, _, _) in fixtures::OBJECTS {
+                for (hex, _, _) in git_bytes::OBJECTS {
                     let _ = index.find(&Oid::from_hex(hex).unwrap());
                     index.find_prefix(&Prefix::from_hex(&hex[..5]).unwrap(), &mut found, 4);
                 }

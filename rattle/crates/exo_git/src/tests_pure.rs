@@ -1,11 +1,11 @@
-//! Tests of the parsing layers on bytes embedded in `fixtures.rs` and written here by
+//! Tests of the parsing layers on bytes embedded in `git_bytes.rs` and written here by
 //! hand. Nothing in this file starts a process or touches a file.
 
 use std::cmp::Ordering;
 
 use exo_inflate::{crc32, decompress_prefix_to_vec, decompress_to_vec};
 
-use crate::fixtures;
+use crate::git_bytes;
 use crate::testkit::{Op, delta, entry_header, ofs_bytes};
 use crate::*;
 
@@ -176,7 +176,7 @@ fn loose_headers() {
         "ce013625030ba8dba906f756967f9e9ca394464a"
     );
     assert_eq!(
-        loose_path(&oid(fixtures::FIRST)),
+        loose_path(&oid(git_bytes::FIRST)),
         (
             "d4".to_string(),
             "1eb4439cd7736fd52601ab52588714e49706af".to_string()
@@ -186,11 +186,11 @@ fn loose_headers() {
 
 #[test]
 fn a_loose_object_file_that_git_wrote() {
-    let file = fixtures::bytes(fixtures::LOOSE_COMMIT);
+    let file = git_bytes::bytes(git_bytes::LOOSE_COMMIT);
     let inflated = decompress_to_vec(&file, 1 << 20).unwrap();
     let (kind, body) = parse_loose(&inflated).unwrap();
     assert_eq!(kind, Kind::Commit);
-    assert_eq!(hash_object(kind, body), oid(fixtures::FIRST));
+    assert_eq!(hash_object(kind, body), oid(git_bytes::FIRST));
     let commit = parse_commit(body).unwrap();
     assert_eq!(commit.tree, oid("dcc0dfd861f5a4ac9b816be1b351c32156655268"));
     assert!(commit.parents.is_empty());
@@ -235,8 +235,8 @@ fn from_pack(pack: &[u8], index: &Index, id: &Oid) -> (Kind, Vec<u8>) {
 
 #[test]
 fn a_pack_and_index_that_git_wrote() {
-    let pack = fixtures::bytes(fixtures::PACK);
-    let index = Index::parse(fixtures::bytes(fixtures::IDX), HashKind::Sha1).unwrap();
+    let pack = git_bytes::bytes(git_bytes::PACK);
+    let index = Index::parse(git_bytes::bytes(git_bytes::IDX), HashKind::Sha1).unwrap();
     assert_eq!(parse_pack_header(&pack).unwrap(), 9);
     assert_eq!((index.count(), index.hash()), (9, HashKind::Sha1));
     assert_eq!(index.pack_checksum().unwrap(), &pack[pack.len() - 20..]);
@@ -248,7 +248,7 @@ fn a_pack_and_index_that_git_wrote() {
     assert_eq!(offsets.len(), 9);
     assert_eq!(offsets[0], 12);
     let mut deltas = 0;
-    for (i, (hex, kind, size)) in fixtures::OBJECTS.iter().enumerate() {
+    for (i, (hex, kind, size)) in git_bytes::OBJECTS.iter().enumerate() {
         let id = oid(hex);
         // The table is sorted, and so are the fixture's rows.
         assert_eq!(index.oid_at(i as u64), Some(id));
@@ -270,7 +270,7 @@ fn a_pack_and_index_that_git_wrote() {
             EntryKind::Base(_)
         ) {
             deltas += 1;
-            assert_eq!(*hex, fixtures::NOTES_DELTA);
+            assert_eq!(*hex, git_bytes::NOTES_DELTA);
         }
         let (k, data) = from_pack(&pack, &index, &id);
         assert_eq!((k.name(), data.len() as u64), (*kind, *size), "{hex}");
@@ -292,7 +292,7 @@ fn a_pack_and_index_that_git_wrote() {
     // Abbreviations: two trees and two blobs here share a first digit, none two.
     let mut found = Vec::new();
     index.find_prefix(&Prefix::from_hex("f045").unwrap(), &mut found, 8);
-    assert_eq!(found, [oid(fixtures::HEAD)]);
+    assert_eq!(found, [oid(git_bytes::HEAD)]);
     index.find_prefix(&Prefix::from_hex("f045514ab").unwrap(), &mut found, 8);
     assert_eq!(found.len(), 1, "an id already found is not added again");
     found.clear();
@@ -301,7 +301,7 @@ fn a_pack_and_index_that_git_wrote() {
     index.find_prefix(&Prefix::from_hex("ffff").unwrap(), &mut found, 8);
     index.find_prefix(&Prefix::from_hex(&"c".repeat(41)).unwrap(), &mut found, 8);
     assert!(found.is_empty());
-    for (hex, _, _) in fixtures::OBJECTS {
+    for (hex, _, _) in git_bytes::OBJECTS {
         for len in [4, 5, 11, 40] {
             let mut found = Vec::new();
             index.find_prefix(&Prefix::from_hex(&hex[..len]).unwrap(), &mut found, 8);
@@ -310,9 +310,9 @@ fn a_pack_and_index_that_git_wrote() {
     }
 
     // The objects themselves.
-    let (_, head) = from_pack(&pack, &index, &oid(fixtures::HEAD));
+    let (_, head) = from_pack(&pack, &index, &oid(git_bytes::HEAD));
     let head = parse_commit(&head).unwrap();
-    assert_eq!(head.parents, [oid(fixtures::FIRST)]);
+    assert_eq!(head.parents, [oid(git_bytes::FIRST)]);
     assert_eq!(head.message, b"two\n\nwith a body\n");
     assert!(head.encoding.is_none() && head.extra.is_empty());
     let (_, root) = from_pack(&pack, &index, &head.tree);
@@ -326,12 +326,12 @@ fn a_pack_and_index_that_git_wrote() {
         (root[1].name.as_slice(), root[1].mode, root[1].is_tree()),
         (&b"notes.txt"[..], 0o100644, false)
     );
-    assert_eq!(root[1].oid, oid(fixtures::NOTES_BASE));
-    let (_, tag) = from_pack(&pack, &index, &oid(fixtures::TAG));
+    assert_eq!(root[1].oid, oid(git_bytes::NOTES_BASE));
+    let (_, tag) = from_pack(&pack, &index, &oid(git_bytes::TAG));
     let tag = parse_tag(&tag).unwrap();
     assert_eq!(
         (tag.target, tag.target_kind),
-        (oid(fixtures::FIRST), Kind::Commit)
+        (oid(git_bytes::FIRST), Kind::Commit)
     );
     assert_eq!(
         (tag.name.as_slice(), tag.message.as_slice()),
@@ -342,8 +342,8 @@ fn a_pack_and_index_that_git_wrote() {
         (tagger.name.as_slice(), tagger.time, tagger.tz_minutes),
         (&b"Carl Committer"[..], 1_700_000_105, -420)
     );
-    let (_, old) = from_pack(&pack, &index, &oid(fixtures::NOTES_DELTA));
-    let (_, new) = from_pack(&pack, &index, &oid(fixtures::NOTES_BASE));
+    let (_, old) = from_pack(&pack, &index, &oid(git_bytes::NOTES_DELTA));
+    let (_, new) = from_pack(&pack, &index, &oid(git_bytes::NOTES_BASE));
     assert_eq!(old.len(), new.len());
     assert!(
         String::from_utf8(old)
@@ -359,7 +359,7 @@ fn a_pack_and_index_that_git_wrote() {
 
 #[test]
 fn indexes_that_are_cut_or_lie() {
-    let good = fixtures::bytes(fixtures::IDX);
+    let good = git_bytes::bytes(git_bytes::IDX);
     for cut in 0..good.len() {
         let r = Index::parse(good[..cut].to_vec(), HashKind::Sha1);
         assert!(r.is_err(), "an index cut to {cut} bytes");
@@ -522,7 +522,7 @@ fn pack_and_entry_headers() {
         entry.extend_from_slice(&ofs_bytes(distance));
         assert_eq!(h(&entry).unwrap().kind, EntryKind::OfsDelta { distance });
     }
-    let base = Oid::from_hex(fixtures::HEAD).unwrap();
+    let base = Oid::from_hex(git_bytes::HEAD).unwrap();
     let mut entry = entry_header(7, 300);
     entry.extend_from_slice(base.as_bytes());
     assert_eq!(
@@ -834,7 +834,7 @@ fn tags_parse() {
 
 #[test]
 fn trees_parse() {
-    let id = oid(fixtures::HEAD);
+    let id = oid(git_bytes::HEAD);
     let rows: [(&str, &[u8], Oid); 6] = [
         ("100644", b"a.txt", id),
         ("100755", b"run", id),
@@ -915,7 +915,7 @@ fn trees_parse() {
 
 #[test]
 fn ref_files_parse() {
-    let hex = fixtures::HEAD;
+    let hex = git_bytes::HEAD;
     let id = oid(hex);
     assert_eq!(
         parse_ref_file(format!("{hex}\n").as_bytes()).unwrap(),
@@ -968,19 +968,19 @@ fn ref_files_parse() {
 
 #[test]
 fn packed_refs_parse() {
-    let refs = parse_packed_refs(fixtures::PACKED_REFS.as_bytes()).unwrap();
+    let refs = parse_packed_refs(git_bytes::PACKED_REFS.as_bytes()).unwrap();
     assert_eq!(
         refs,
         [
             PackedRef {
                 name: "refs/heads/main".to_string(),
-                oid: oid(fixtures::HEAD),
+                oid: oid(git_bytes::HEAD),
                 peeled: None
             },
             PackedRef {
                 name: "refs/tags/v1".to_string(),
-                oid: oid(fixtures::TAG),
-                peeled: Some(oid(fixtures::FIRST))
+                oid: oid(git_bytes::TAG),
+                peeled: Some(oid(git_bytes::FIRST))
             },
         ]
     );
@@ -991,8 +991,8 @@ fn packed_refs_parse() {
             .is_empty()
     );
     // No final newline, CRLF, and a name that is not UTF-8 (left out with its `^` line).
-    let h = fixtures::HEAD;
-    let f = fixtures::FIRST;
+    let h = git_bytes::HEAD;
+    let f = git_bytes::FIRST;
     let raw = format!("{h} refs/heads/a\r\n{f} refs/tags/\u{e9}\n{f} refs/heads/b");
     let mut bytes = raw.into_bytes();
     let refs = parse_packed_refs(&bytes).unwrap();
