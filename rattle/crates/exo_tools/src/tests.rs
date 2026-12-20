@@ -109,7 +109,7 @@ fn sync_follows_a_moved_ref_and_forgets_a_ref_that_went() {
     );
     root.git.set_ref("refs/heads/main", &next);
     std::fs::remove_file(root.git.dir.join("refs/heads/feature")).unwrap();
-    let report = sync(&root.dir, &config, &SyncOptions { repo: Some(TINY.to_string()) }).unwrap();
+    let report = sync(&root.dir, &config, &SyncOptions { repo: Some(TINY.to_string()), fetch: false }).unwrap();
     assert_eq!(report.repos.len(), 1);
     let tiny = &report.repos[0];
     assert_eq!(tiny.error, None);
@@ -132,7 +132,7 @@ fn sync_follows_a_moved_ref_and_forgets_a_ref_that_went() {
     assert!(store::text_dir(&dir, &next).exists());
     assert!(!store::text_dir(&dir, &root.main).exists());
 
-    let unknown = sync(&root.dir, &config, &SyncOptions { repo: Some("nope".to_string()) }).unwrap_err();
+    let unknown = sync(&root.dir, &config, &SyncOptions { repo: Some("nope".to_string()), fetch: false }).unwrap_err();
     assert_eq!(unknown.code, "not_found");
 }
 
@@ -391,7 +391,7 @@ fn a_state_of_other_rules_is_not_indexed_until_the_next_sync() {
     std::fs::write(&path, written.replacen(&rules, "rules 0\n", 1)).unwrap();
     let err = ask(&root, "symbol", r#"{"op":"definitions","name":"add","repo":["example.test/acme/tiny"]}"#).unwrap_err();
     assert_eq!(err.code, "not_indexed");
-    let report = sync(&root.dir, &config, &SyncOptions { repo: Some(TINY.to_string()) }).unwrap();
+    let report = sync(&root.dir, &config, &SyncOptions { repo: Some(TINY.to_string()), fetch: false }).unwrap();
     assert_eq!(report.repos[0].error, None);
     assert_eq!(report.repos[0].refs.iter().filter(|r| r.old_head.is_none()).count(), 2, "both refs indexed anew");
     assert_eq!(std::fs::read_to_string(&path).unwrap().lines().next(), written.lines().next());
@@ -736,4 +736,83 @@ fn map_lists_the_routes_a_repository_serves() {
     assert_eq!(text(&out, "/routes/0/name"), "/v1/items/{}");
     assert_eq!(text(&out, "/routes/0/method"), "GET");
     assert_eq!(text(&out, "/routes/0/loc/symbol"), "item");
+}
+
+#[test]
+fn sync_with_fetching_notes_urls_it_cannot_fetch_and_reports_transport_errors() {
+    let root = testkit::root("fetching");
+    // A local path and ssh cannot be fetched by this build: a mirror on disk is indexed
+    // as it is, with a note; no mirror is an error that says why.
+    let config = testkit::CONFIG
+        .replace(
+            "https://example.test/acme/absent.git",
+            "git@example.test:acme/absent.git",
+        )
+        .replace("https://example.test/acme/tiny.git", "../upstream/tiny.git");
+    std::fs::write(root.dir.join("exograph.toml"), config).unwrap();
+    let config = Config::load(&root.dir).unwrap();
+    let fetching = SyncOptions {
+        repo: None,
+        fetch: true,
+    };
+    let report = sync(&root.dir, &config, &fetching).unwrap();
+    let absent = report.repos[0].error.as_deref().unwrap();
+    assert!(
+        absent.starts_with("repository example.test/acme/absent has no mirror yet, and git@example.test:acme/absent.git: this build fetches over https:// and http:// only"),
+        "{absent}"
+    );
+    let tiny = &report.repos[1];
+    assert_eq!(tiny.error, None);
+    assert_eq!(tiny.refs.len(), 2);
+    assert_eq!((tiny.cloned, tiny.fetched), (false, false));
+    let note = tiny.unfetched.as_deref().unwrap();
+    assert!(note.starts_with("example.test/acme/tiny: "), "{note}");
+    assert!(
+        note.ends_with("its mirror was indexed as it is on disk"),
+        "{note}"
+    );
+    let json = report.to_json();
+    assert_eq!(json.pointer("/repos/1/cloned"), Some(&Value::Bool(false)));
+    assert_eq!(json.pointer("/repos/1/fetched"), Some(&Value::Bool(false)));
+    // Without fetching, no note.
+    let report = sync(&root.dir, &config, &SyncOptions::default()).unwrap();
+    assert_eq!(report.repos[1].unfetched, None);
+
+    // An http URL is fetched: a server that is not there is the repository's error, as
+    // git's would be, and the mirror is left as it was.
+    let config = testkit::CONFIG.replace(
+        "https://example.test/acme/tiny.git",
+        "http://127.0.0.1:1/acme/tiny.git",
+    );
+    std::fs::write(root.dir.join("exograph.toml"), config).unwrap();
+    let config = Config::load(&root.dir).unwrap();
+    let only_tiny = SyncOptions {
+        repo: Some(TINY.to_string()),
+        fetch: true,
+    };
+    let report = sync(&root.dir, &config, &only_tiny).unwrap();
+    let tiny = &report.repos[0];
+    let error = tiny.error.as_deref().unwrap();
+    assert!(error.starts_with("git: "), "{error}");
+    assert_eq!((tiny.cloned, tiny.fetched), (false, false));
+    let mirror = root.dir.join("mirrors/example.test/acme/tiny.git");
+    assert_eq!(
+        std::fs::read_to_string(mirror.join("refs/heads/main"))
+            .unwrap()
+            .trim(),
+        root.main.to_hex()
+    );
+}
+
+#[test]
+fn http_needs_no_trust_store_and_https_does() {
+    let missing: Result<exo_trust::TrustStore, String> = Err("no file".to_string());
+    assert!(crate::sync::store_for(&missing, false).is_ok());
+    let refused = crate::sync::store_for(&missing, true).unwrap_err();
+    assert_eq!(
+        refused.message,
+        "git: no trust store to check https servers with: no file"
+    );
+    let found = Ok(exo_trust::TrustStore::default());
+    assert!(crate::sync::store_for(&found, true).is_ok());
 }

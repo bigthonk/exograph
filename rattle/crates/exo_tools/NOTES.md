@@ -4,7 +4,7 @@ The eight tools of the contract (`search`, `read`, `symbol`, `map`, `history`, `
 `note_append`, `status`) over the indexes of the sibling crates, behind `exo_cli`'s
 seam (`ToolSource` / `ToolSet`), and `sync`, which writes those indexes. A port of the
 reference's `src/mcp/tools/*.rs`, `src/mcp/{support,cursor,readset,views}.rs` and the
-part of `src/store/indexer.rs` that does not fetch.
+`sync` of `src/store/indexer.rs`, fetching through `exo_fetch`.
 
 `exo_tools::Source` is the `ToolSource`; it opens one `Tools` per session and answers
 `sync` (`ToolSource::sync`). The crate `exograph` is the three-line program around it.
@@ -102,13 +102,20 @@ visible to the session that wrote it. `status.vault` therefore counts the vault 
 is, and `search` never reports `unindexed.notes`.
 
 No background indexer: `server.role` is always `reader`, and `lag_seconds` is always
-`null` (no remote is ever contacted; the reference prints `null` for a ref whose
+`null` (no poller checks the remotes; the reference prints `null` for a ref whose
 remote it never checked).
 
 ## Deliberate differences from the reference
 
-1. **No fetch.** `sync` indexes mirrors as they are (see `exograph/NOTES.md`).
-   `cloned` and `fetched` are always false in the report.
+1. **Fetching is in process, over https and http only.** With fetching asked for,
+   `sync` clones or fetches each mirror through `exo_fetch` (see
+   `exograph/NOTES.md`) and reports `cloned` and `fetched` as the reference does. A
+   repository at another URL is indexed as its mirror is, and `Source::sync` prints
+   a note for it; without a mirror it is `not_indexed`. A clone or fetch failure is
+   the repository's error, `git: ...`, as in the reference. The system trust store
+   is read once, and only https needs it. Each connection has a
+   30-second stall timeout and a total limit of `EXOGRAPH_GIT_TIMEOUT_SECONDS`
+   (default 3600), as the reference gives git.
 2. **Drift is checked when served, not stored.** `drift.rs` ports
    `src/vault/drift.rs` over `RepoView`; `read` (the `drift` list and each line's
    `anchors`), `links` (anchor edges, `group_by: "drift"`), `search` (anchors of note
@@ -226,11 +233,11 @@ Plus `cmp_drift.py` on `rootDR` (about 1,700 anchors in every drift state and ba
 no difference in `read`, `links`, `search`, `status`, `map` or the sync report.
 `status` on a template whose reference index recorded a failed fetch (`rootRMF`,
 `rootDF`) also differs in `lag_seconds` and `totals.behind` (the reference counts the
-time since the failure; this build never fetches, so lag stays `null`).
+time since the failure; this build records no failed fetches, so lag stays `null`).
 
 ## Not done
 
-- Fetching and a background indexer (above).
+- A background indexer and the poller that checks remotes for `lag_seconds` (above).
 - The reference's hosted-mode vault commits and `vault.failed_commits`.
 - Paths never reached by a differential call, ported line for line and unit-tested
   only where pure: `symbol` `ambiguous` past 1024 definitions; the 256 MiB pickaxe scan
@@ -315,7 +322,8 @@ Not used: process spawning, mmap, threads, `HashMap`, `dyn`, `RefCell`, `unsafe`
 ## Gaps and oddities in sibling crates
 
 - **exo_cli**: had no seam for `sync`; it now has `ToolSource::sync`, which `Source`
-  implements (the report, and on standard error the note that nothing was fetched).
+  implements (the report, and on standard error a note for each repository it could
+  not fetch).
 - **exo_git**: a ref name no file can have (a component over 255 bytes) comes back
   from `resolve_rev` / `resolve_ref` as `Error::Io` ("File name too long") where git
   says not found. Reproduction: `Repo::resolve_rev(&"a".repeat(300))`. Worked around in

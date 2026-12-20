@@ -65,6 +65,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "exo_fetch"
+version = "0.0.0"
+dependencies = [
+ "exo_git",
+ "exo_pack",
+ "exo_smart",
+]
+
+[[package]]
 name = "exo_git"
 version = "0.0.0"
 dependencies = [
@@ -133,6 +142,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "exo_pack"
+version = "0.0.0"
+dependencies = [
+ "exo_git",
+ "exo_hash",
+ "exo_inflate",
+]
+
+[[package]]
 name = "exo_regex"
 version = "0.0.0"
 
@@ -197,6 +215,7 @@ dependencies = [
  "exo_code",
  "exo_config",
  "exo_diff",
+ "exo_fetch",
  "exo_git",
  "exo_graph",
  "exo_hash",
@@ -206,8 +225,10 @@ dependencies = [
  "exo_notes",
  "exo_regex",
  "exo_search",
+ "exo_smart",
  "exo_syntax",
  "exo_text",
+ "exo_trust",
  "exo_vault",
  "exo_write",
 ]

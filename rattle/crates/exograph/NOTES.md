@@ -26,11 +26,13 @@ the workspace share a name, and cargo gives no output-collision warning. Bazel:
 
 ## Deliberate differences
 
-- **`sync` does not fetch.** Rattle starts no process and this workspace has no git
-  transport. `sync` indexes each mirror as it is on disk; with fetching asked for
-  (the default) it says so on standard error and goes on, so that `exograph sync`
-  after a `git fetch` in the mirrors does what a user expects. A repository without a
-  mirror is reported as the reference reports it under `--no-fetch`.
+- **`sync` fetches over https and http only.** Rattle starts no process, so git is
+  not run: `sync` clones a missing mirror and fetches the others in process
+  (`exo_fetch` over `exo_smart` and `exo_tls`, servers checked against the system
+  trust store), leaving the refs and objects `git clone --bare` and `git fetch --prune`
+  leave. A repository at another URL (a local path, ssh) is indexed as its mirror is on
+  disk, with a note on standard error, or reported as having no mirror if it has
+  none. Credentials come from the URL only (no credential helpers).
 
 ## Not done
 

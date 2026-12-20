@@ -11,6 +11,7 @@ rattle_library(
         "//crates/exo_code",
         "//crates/exo_config",
         "//crates/exo_diff",
+        "//crates/exo_fetch",
         "//crates/exo_git",
         "//crates/exo_graph",
         "//crates/exo_hash",
@@ -20,8 +21,10 @@ rattle_library(
         "//crates/exo_notes",
         "//crates/exo_regex",
         "//crates/exo_search",
+        "//crates/exo_smart",
         "//crates/exo_syntax",
         "//crates/exo_text",
+        "//crates/exo_trust",
         "//crates/exo_vault",
         "//crates/exo_write",
     ],
@@ -33,4 +36,6 @@ rattle_test(
     name = "exo_tools_test",
     size = "medium",
     crate = ":exo_tools",
+    # A test connects to a loopback port (Rattle tags its own such tests so).
+    tags = ["needs_loopback"],
 )

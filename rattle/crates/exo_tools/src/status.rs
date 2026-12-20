@@ -4,9 +4,9 @@
 //! `exo_cli::status` gives the parts that need no index (`server`, `author`); this
 //! module gives `repos`, `totals` and `vault` from the index files.
 //!
-//! `lag_seconds` is how long a ref has been behind its remote. This build never
-//! contacts a remote, so it is `null` for every ref, as it is in the reference for a
-//! ref whose remote was never checked.
+//! `lag_seconds` is how long a ref has been behind its remote. This build has no
+//! poller that checks remotes, so it is `null` for every ref, as it is in the
+//! reference for a ref whose remote was never checked.
 
 use exo_json::{ObjectBuilder, Value};
 use exo_notes::gate::Gate;

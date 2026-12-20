@@ -125,10 +125,6 @@ impl Source {
     }
 }
 
-/// What `exograph sync` says on standard error when fetching was asked for (the
-/// default): this build never fetches.
-pub const NO_FETCH_NOTE: &str =
-    "this build does not fetch; each mirror was indexed as it is on disk (--no-fetch says so)";
 
 /// The tools of one session.
 pub struct Tools {
@@ -266,9 +262,10 @@ impl exo_cli::ToolSource for Source {
         Tools::new()
     }
 
-    /// Indexes the root (`repo` limits the run to one repository). Nothing is fetched:
-    /// with `fetch` asked for, the report is followed by [`NO_FETCH_NOTE`]. An error
-    /// carries the bare message the reference prints.
+    /// Indexes the root (`repo` limits the run to one repository), cloning and fetching
+    /// mirrors first when `fetch` is asked for. A repository whose URL this build cannot
+    /// fetch from is indexed as it is, and its note follows the report. An error carries
+    /// the bare message the reference prints.
     fn sync(
         &self,
         root_dir: &Path,
@@ -276,14 +273,16 @@ impl exo_cli::ToolSource for Source {
         fetch: bool,
         repo: Option<&str>,
     ) -> Option<core::result::Result<exo_cli::SyncDone, ToolError>> {
-        let options = SyncOptions { repo: repo.map(str::to_string) };
+        let options = SyncOptions { repo: repo.map(str::to_string), fetch };
         let report = match sync::sync(root_dir, config, &options) {
             Ok(report) => report,
             Err(e) => return Some(Err(ToolError::new(&e.code, &sync::failure_text(&e)))),
         };
         let mut notes = Vec::new();
-        if fetch {
-            notes.push(NO_FETCH_NOTE.to_string());
+        for r in &report.repos {
+            if let Some(note) = &r.unfetched {
+                notes.push(note.clone());
+            }
         }
         Some(Ok(exo_cli::SyncDone { report: report.to_json(), notes }))
     }
