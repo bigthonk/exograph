@@ -963,6 +963,13 @@ fn a_sync_records_its_fetches_and_failures_for_status() {
     crate::remote::record_sync(&root.dir, &fetched, 5_000);
     let seen = crate::remote::read(&root.dir, TINY);
     assert_eq!((seen.error, seen.refs[0].checked_at), (None, 5_000));
+    // A repository this build cannot fetch from: a sync that indexed its mirror as it
+    // is clears a failure, and says nothing of the remote.
+    crate::remote::record_sync(&root.dir, &failed, 6_000);
+    let local = crate::sync::RepoSync { repo_id: TINY.to_string(), unfetched: Some("a note".to_string()), ..Default::default() };
+    crate::remote::record_sync(&root.dir, &local, 7_000);
+    let seen = crate::remote::read(&root.dir, TINY);
+    assert_eq!((seen.error, seen.refs[0].checked_at), (None, 5_000));
 
     // `exograph sync` without fetching records the failure of the repository that has
     // no mirror, as the reference does.
@@ -1017,6 +1024,29 @@ fn the_indexer_syncs_follows_its_mirrors_and_the_vault_and_takes_the_lease_back(
     indexer.poll_next_tick();
     indexer.tick();
     assert_eq!(store::read_state(&root.dir, TINY).unwrap().heads[0].commit, next);
+
+    // The remote moved past the mirror: the poll records it (status: behind), and once
+    // the mirror has the commit, as a fetch would leave it, the sync indexes it and the
+    // remote is where the index is.
+    let ahead = git.commit(&[("README.md", b"# tiny, ahead\n")], &[next], "Alex Example <alex@example.test>", "Ahead");
+    let feature = root.feature;
+    indexer.set_lister(FakeRemote { answer: Ok(Some(tiny_listing(ahead, feature, "refs/heads/main"))), asked: Vec::new() });
+    indexer.poll_next_tick();
+    indexer.tick();
+    let seen = crate::remote::read(&root.dir, TINY);
+    assert_eq!(seen.find("refs/heads/main").unwrap().remote, ahead);
+    assert!(seen.find("refs/heads/main").unwrap().behind_since.is_some());
+    assert_eq!(store::read_state(&root.dir, TINY).unwrap().heads[0].commit, next, "the mirror does not have it yet");
+    git.set_ref("refs/heads/main", &ahead);
+    indexer.poll_next_tick();
+    indexer.tick();
+    assert_eq!(store::read_state(&root.dir, TINY).unwrap().heads[0].commit, ahead);
+    indexer.poll_next_tick();
+    indexer.tick();
+    let main = status_of(&root, r#"{"verbosity":"concise","repo":["example.test/acme/tiny"]}"#);
+    assert_eq!(main.pointer("/repos/0/lag_seconds").and_then(Value::as_u64), Some(0));
+    let next = ahead;
+    indexer.set_lister(FakeRemote { answer: Ok(None), asked: Vec::new() });
 
     // A new note: the stored notes index follows at the next tick.
     let vault = root.dir.join("vaults/person/alex/decisions");

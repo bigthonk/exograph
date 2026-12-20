@@ -221,6 +221,10 @@ pub fn write(root_dir: &Path, repo_id: &str, state: &RemoteState) -> crate::err:
 /// `sync_catalog` records it: a failure is kept (since when, and the message); a fetch
 /// that worked clears it and sets every indexed head's remote to the indexed commit,
 /// checked now. Entries of refs the index no longer holds go. Best effort.
+///
+/// A sync that was to fetch, but found a URL this build cannot fetch from and indexed
+/// the mirror as it is (`unfetched`), also clears a failure: it did all this build can
+/// do, where the reference's git would have fetched. It says nothing of the remote.
 pub fn record_sync(root_dir: &Path, done: &RepoSync, now: i64) {
     let mut state = read(root_dir, &done.repo_id);
     let before = state.clone();
@@ -236,6 +240,8 @@ pub fn record_sync(root_dir: &Path, done: &RepoSync, now: i64) {
                 for head in &heads {
                     state.saw(&head.ref_name, head.commit, head.commit, now);
                 }
+            } else if done.unfetched.is_some() {
+                state.error = None;
             }
         }
     }

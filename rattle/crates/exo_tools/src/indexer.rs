@@ -421,6 +421,12 @@ impl<L: Lister> Indexer<L> {
         self.failing.insert(repo_id.to_string(), (count.saturating_add(1), retry_at));
     }
 
+    /// Replaces what asks the remotes.
+    #[cfg(test)]
+    pub(crate) fn set_lister(&mut self, lister: L) {
+        self.lister = lister;
+    }
+
     /// Makes the next tick poll the remotes, whenever the last poll was.
     #[cfg(test)]
     pub(crate) fn poll_next_tick(&mut self) {

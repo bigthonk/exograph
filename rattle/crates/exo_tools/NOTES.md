@@ -132,7 +132,9 @@ of its catalog (`poll_remotes_except`, the `state` columns of `repo_ref`, the
   when, and since when it is ahead; and the last failure with the time the run of
   failures began. `sync::sync_one` records each repository's sync in it
   (`record_sync`): a fetch that worked sets every indexed ref's remote to its indexed
-  commit and clears the failure; a failure is kept. `remote::poll` lists each remote's
+  commit and clears the failure; a failure is kept; a sync that was to fetch but
+  indexed the mirror of a URL this build cannot fetch from as it is clears the failure
+  too (it did what this build can), and says nothing of the remote. `remote::poll` lists each remote's
   tracked refs (`exo_smart::Remote::ls_refs`; the reference runs `git ls-remote`) and
   records what it saw. A repository is behind when it has no mirror or no index, a
   tracked ref's remote commit differs from the indexed one, the remote gained a tracked
@@ -380,6 +382,11 @@ called one by one: the first pass, the backoff, a moved mirror, a new note, `ind
 deleted, a reader that writes nothing) and
 `a_server_is_the_indexer_until_it_stops_and_another_then_takes_over` (two `Source`s,
 their threads, the role in `status`, the lease handed over and given back).
+`tests/indexer.rs` (cargo only, skipped without git or python3) runs a server's
+indexer against `git http-backend` behind exo_smart's `gen/server.py`: the first pass
+clones, and after a push upstream a poll through the real `Fetcher` (`ls-refs`) sees
+the remote ahead, the sync fetches and indexes the new head, and the remote file says
+the remote is at the indexed commit.
 
 ## Standard library
 
