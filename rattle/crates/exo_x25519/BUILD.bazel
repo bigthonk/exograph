@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "exo_x25519",
+    deps = [
+        "@rattle//library/std",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+# Runs the #[test] functions in src/ (Rattle's tests/runner/README.md).
+rattle_test(
+    name = "exo_x25519_test",
+    size = "small",
+    crate = ":exo_x25519",
+)

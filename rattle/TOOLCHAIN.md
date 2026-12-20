@@ -93,6 +93,7 @@ dependencies (each line needs only the lines above it):
 ```sh
 cd $EXO
 for c in exo_hash exo_inflate exo_json exo_diff exo_graph exo_http exo_regex exo_text exo_syntax \
+         exo_sha512 exo_x25519 exo_hkdf exo_chacha \
          exo_access exo_vault exo_git \
          exo_write exo_code exo_mcp \
          exo_config exo_notes exo_history exo_search \
