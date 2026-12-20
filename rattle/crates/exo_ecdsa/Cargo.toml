@@ -1,0 +1,11 @@
+[package]
+name = "exo_ecdsa"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+exo_bignum = { path = "../exo_bignum" }
+
+[lints]
+workspace = true

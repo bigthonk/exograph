@@ -10,6 +10,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "exo_bignum"
+version = "0.0.0"
+
+[[package]]
 name = "exo_chacha"
 version = "0.0.0"
 dependencies = [
@@ -48,6 +52,13 @@ dependencies = [
 [[package]]
 name = "exo_diff"
 version = "0.0.0"
+
+[[package]]
+name = "exo_ecdsa"
+version = "0.0.0"
+dependencies = [
+ "exo_bignum",
+]
 
 [[package]]
 name = "exo_git"
@@ -120,6 +131,15 @@ dependencies = [
 [[package]]
 name = "exo_regex"
 version = "0.0.0"
+
+[[package]]
+name = "exo_rsa"
+version = "0.0.0"
+dependencies = [
+ "exo_bignum",
+ "exo_hash",
+ "exo_sha512",
+]
 
 [[package]]
 name = "exo_search"
