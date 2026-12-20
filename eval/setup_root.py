@@ -7,6 +7,11 @@
 Python standard library only. The corpus is the eight public repositories listed in
 docs/EVAL.md, fetched over https by `exograph sync` (system git).
 
+The Rattle build of `rattle/` cannot clone or fetch yet (issue #7): with `--binary`
+naming it, pass `--mirrors` with a root that the reference binary built. When the first
+sync clones nothing because the binary cannot (its report says a repository "has no
+mirror yet" although fetching was on), the script stops and says so.
+
 The root is of config schema 2 (docs/CONTRACT.md, section 7): vaults per scope and a
 caller with an identity.
 
@@ -85,9 +90,35 @@ def other_note():
     )
 
 
+def mirror_of(root, repo):
+    return os.path.join(root, "mirrors", repo + ".git")
+
+
 def head_of(root, repo):
-    mirror = os.path.join(root, "mirrors", repo + ".git")
-    return subprocess.check_output(["git", "-C", mirror, "rev-parse", "HEAD"], text=True).strip()
+    return subprocess.check_output(["git", "-C", mirror_of(root, repo), "rev-parse", "HEAD"], text=True).strip()
+
+
+def not_cloned(root):
+    """The repositories of the corpus that have no mirror under `root`."""
+    return [repo for repo, _, _, _ in CORPUS if not os.path.isfile(os.path.join(mirror_of(root, repo), "HEAD"))]
+
+
+# The error of a repository that `sync` did not try to clone: the reference's under
+# `--no-fetch`, and the Rattle build's always (rattle/crates/exo_tools/src/sync.rs).
+NO_MIRROR_YET = "has no mirror yet"
+
+
+def not_tried(report):
+    """The repositories that a fetching sync reports as never cloned, not as failed."""
+    repos = report.get("repos", []) if isinstance(report, dict) else []
+    return [r.get("repo", "?") for r in repos if isinstance(r, dict) and NO_MIRROR_YET in str(r.get("error", ""))]
+
+
+NOT_CLONED = (
+    "sync made no mirror of %s. A binary that cannot clone, such as the Rattle build of "
+    "rattle/ (issue #7), needs the mirrors of a root the reference binary built: run this "
+    "script again with --mirrors <that root>."
+)
 
 
 def notes(root):
@@ -196,10 +227,19 @@ def main():
             shutil.copytree(source, os.path.join(root, "mirrors"), symlinks=True)
         sync.append("--no-fetch")
     start = time.perf_counter()
-    report = json.loads(subprocess.check_output(sync))
+    done = subprocess.run(sync, stdout=subprocess.PIPE, text=True)
     first = time.perf_counter() - start
-    if not report["ok"]:
-        sys.exit("sync failed: %s" % json.dumps(report)[:2000])
+    try:
+        report = json.loads(done.stdout)
+    except ValueError:
+        report = None
+    if not args.mirrors and not_tried(report):
+        sys.exit(NOT_CLONED % ", ".join(not_tried(report)))
+    if done.returncode != 0 or not isinstance(report, dict) or not report.get("ok"):
+        sys.exit("sync failed (exit %d): %s" % (done.returncode, done.stdout[:2000]))
+    missing = [] if args.mirrors else not_cloned(root)
+    if missing:
+        sys.exit(NOT_CLONED % ", ".join(missing))
 
     for path, text in notes(root).items():
         full = os.path.join(vault, path)
