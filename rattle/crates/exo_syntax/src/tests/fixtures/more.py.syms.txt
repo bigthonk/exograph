@@ -1,0 +1,31 @@
+0|-|var|app|2-2|10..22|-|app = make()
+1|-|function|index|5-8|40..131|24..39|def index()
+2|-|function|item|10-11|133..188|-|async def item(id: int)
+3|-|function|z|13-15|190..238|-|def z()
+4|-|class|K|17-33|240..580|-|class K(Base): # about m
+5|4|method|K.m|19-21|273..326|287..294|def m(self)
+6|4|method|K.m|22-25|331..399|369..379|def m(self, v)
+7|4|field|K.A|27-27|405..425|-|A: ClassVar[int] = 3
+8|4|method|K.n|28-33|430..580|-|def n(self)
+9|8|function|K.n.deep|30-32|509..563|-|def deep()
+10|9|class|K.n.deep.L|31-32|533..563|-|class L
+11|10|field|K.n.deep.L.q|32-32|558..563|-|q = 1
+12|-|function|after|35-39|582..633|-|def after()
+13|-|var|y|40-40|640..645|-|y = 1
+14|-|const|Z|40-40|647..652|-|Z = 2
+15|-|var|w|41-41|659..677|-|w = lambda q: q(1)
+16|-|var|data|49-49|792..808|-|data = fh.read()
+17|-|function|co|53-56|871..988|-|async def co()
+18|-|var|x|63-63|1108..1120|-|x = y = f(1)
+19|-|var|d|64-64|1121..1143|-|d = {"a": g(2), **h()}
+20|-|var|s|65-65|1144..1157|-|s = a[1:f(2)]
+21|-|var|t|66-66|1158..1168|-|t: "T" = 1
+22|-|var|u|67-67|1169..1186|-|u: list[Q.R] = []
+23|-|function|p|70-70|1213..1266|-|def p(a, /, b=k(1), *, c: C = C(), **kw) -> "R"
+24|-|function|q|71-74|1267..1299|-|def q( a, b, )
+25|-|class|M|75-75|1300..1329|-|class M(metaclass=Meta)
+26|-|class|N|76-76|1330..1365|-|class N(a.b(), *mixins, **kw)
+27|-|var|r|81-81|1413..1424|-|r = yield x
+28|-|var|r2|82-82|1425..1445|-|r2 = x if c() else y
+29|-|var|big|83-86|1446..1469|-|big = ( 1 + 2 )
+30|-|function|last|88-88|1495..1511|-|def last()

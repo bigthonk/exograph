@@ -1,0 +1,25 @@
+import|express#* as express|-|1|6..13
+import|./pricing#PricingClient|-|2|44..57
+import|./pricing#round as roundCents|-|2|59..76
+import|axios#* as axios|-|3|109..114
+call|express|-|5|148..155
+type|BaseView|3|12|251..259
+call|this.format|8|23|421..432
+call|roundCents|8|23|433..443
+call|PricingClient|8|23|448..461
+call|.price|8|23|464..469
+call|axios.get|10|33|613..622
+client_url|https://rates.example.test/v1/rates/{}|10|33|623..677
+call|res.json|10|34|682..690
+call|QuoteView|10|34|695..704
+call|.render|10|34|720..726
+call|fetch|11|38|784..789
+client_url|/v1/audit|11|38|790..801
+call|res.status|11|39|826..836
+call|.end|11|39|842..845
+call|app.get|-|42|853..860
+route|/v1/quotes/:id|-|42|861..877
+call|app.post|-|43|905..913
+route|/v1/quotes|-|43|914..926
+call|Layout|15|55|1136..1142
+call|QuoteView|15|56|1166..1175

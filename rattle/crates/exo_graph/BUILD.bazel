@@ -1,0 +1,17 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    unproved_tests = ["reference_rows", "tests"],
+    const_eval = True,
+    name = "exo_graph",
+    deps = ["@rattle//library/std"],
+    visibility = ["//visibility:public"],
+)
+
+# Runs the #[test] functions in src/ (Rattle's tests/runner/README.md).
+rattle_test(
+    proved = False,
+    name = "exo_graph_test",
+    size = "medium",
+    crate = ":exo_graph",
+)

@@ -1,0 +1,1 @@
+0|-|function|last_one|156-158|2092..2124|-|def last_one(a)

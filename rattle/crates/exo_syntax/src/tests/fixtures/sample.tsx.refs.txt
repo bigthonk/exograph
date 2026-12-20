@@ -1,0 +1,8 @@
+import|react#default as React|-|1|7..12
+import|./sample#PriceView|-|2|36..45
+type|Props|2|8|137..142
+type|JSX.Element|2|8|145..156
+call|useLabel|2|9|175..183
+call|Card|2|11|206..210
+call|PriceView|2|12|233..242
+call|Card.Body|3|18|345..354

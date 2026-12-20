@@ -453,6 +453,37 @@ the index, rebuild it, and get identical answers.
 
 Every guess made where the contract was silent is in `docs/ASSUMPTIONS.md`.
 
+## The Rattle rewrite
+
+`rattle/` is Exograph written again for [Rattle](https://github.com/anthropics/rattle),
+on the `rattle` branch. Rattle is a language with a Rust dialect and a proof assistant,
+AnTT. A proved Rattle build compiles a crate and proves it, memory safety included, and
+Bazel drives those builds. Rattle's own language is written in `.rt` files, with
+contracts and functional-correctness proofs in `.antt` files (`specs/*.antt`,
+`proofs/*.antt`), as in its example `examples/exprc`. The crates here are plain `.rs`
+files in the Rust dialect, with no contracts yet, so that each crate builds and its tests
+run both with Rattle, through Bazel, and with ordinary `cargo`. Contracts and proofs can
+come later.
+
+What is in git:
+
+- `rattle/MODULE.bazel`, `rattle/.bazelversion` and `rattle/.bazelrc`: the Bazel module,
+  which finds the Rattle compiler in a checkout of Rattle beside this repository.
+- `rattle/TOOLCHAIN.md`: how to bootstrap the compiler and build and test these crates,
+  and what is still unknown.
+- `rattle/CONVENTIONS.md`: the rules the crates are written to.
+- 22 crates under `rattle/crates/`, each with a `BUILD.bazel` that declares a
+  `rattle_library` or, for the two programs, a `rattle_binary`, and a `rattle_test`
+  that runs the crate's `#[test]` functions. Some set `const_eval = True`, and four
+  leave their test modules unproved with `unproved_tests`.
+- The theorems and other build outputs are not committed: Bazel writes them under its
+  output directory, reached through the `bazel-*` links.
+
+What has been checked: on a native x86-64 Linux machine, with the compiler bootstrapped
+from source, the unproved builds of `TOOLCHAIN.md` pass, `/tmp/exograph --version`
+prints `exograph 0.1.0`, every crate builds proved, and `bazel test //crates/...` passes
+all 22 test targets.
+
 ## Development
 
 ```sh
@@ -482,6 +513,7 @@ rules, including "no feature without a failing eval question".
 | `docs/audits/` | The audit specification, its findings with evidence and reproducers, and what has been fixed |
 | `docs/landscape/` | Other memory and code-search tools: what each documents about itself, and how each scored |
 | `docs/archive/` | Historical documents: the design research of November 2026 and the report on the unattended build |
+| `rattle/TOOLCHAIN.md`, `rattle/CONVENTIONS.md` | The Rattle rewrite: how to build and test it, and how its crates are written |
 | `CONTRIBUTING.md`, `SECURITY.md` | How to contribute, and how to report a vulnerability |
 
 ## Licence

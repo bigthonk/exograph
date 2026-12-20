@@ -1,0 +1,341 @@
+# exo_tools
+
+The eight tools of the contract (`search`, `read`, `symbol`, `map`, `history`, `links`,
+`note_append`, `status`) over the indexes of the sibling crates, behind `exo_cli`'s
+seam (`ToolSource` / `ToolSet`), and `sync`, which writes those indexes. A port of the
+reference's `src/mcp/tools/*.rs`, `src/mcp/{support,cursor,readset,views}.rs` and the
+part of `src/store/indexer.rs` that does not fetch.
+
+`exo_tools::Source` is the `ToolSource`; it opens one `Tools` per session and answers
+`sync` (`ToolSource::sync`). The crate `exograph` is the three-line program around it.
+
+## What is wired to what
+
+| Piece | File | Uses |
+|---|---|---|
+| the seam, one call from validation to read set | `lib.rs` (`Source`, `Tools`, `Ctx`) | exo_cli (`ToolSet`, `fit::fit_or_size`), exo_mcp (`ToolError`, `CallContext`) |
+| where the index lives; a repository opened for reading | `store.rs` (`RepoView`, `Views`, `RepoState`) | exo_git `Repo`, exo_code (`index_commit` through the facts cache, read only), exo_graph `decode`, exo_history `decode` + `Lookup`, exo_text `TrigramDir`, exo_search (`CodeIndex`, `RepoSource`) |
+| `sync` | `sync.rs` | exo_code (`CacheDir`, `index_commit`, `build`), exo_graph `encode`, exo_search `sync_text_dir`, exo_history (`build`, `extend`, `encode`, `SyntaxExtractor`), exo_notes (`load_root`, `World::index`, `codec::encode`) |
+| the notes of a session | `notes.rs` (`NotesState`) | exo_notes (`codec::decode`, `load_root`, `Snapshot::bind`), exo_write (`Root`, `walk_notes`) |
+| arguments, `resolved`, `When` arguments, paging | `call.rs`, `support.rs` | exo_history (`resolve_when`, `WhenDate`), exo_git (`resolve_rev`, `is_ancestor`, `resolve_ref`) |
+| cursors | `cursor.rs` | exo_hash (SHA-256), exo_json |
+| the read set | `readset.rs` | exo_vault (`anchor::format_parts`), exo_write (`ReadSet`) |
+| errors of the siblings as contract errors | `err.rs` | every sibling's error type |
+| `status` | `status.rs` | exo_cli `status::run` for `server` and `author`; the state files; `Gate::counts` |
+| `read` | `read.rs`, `read/diff.rs` | exo_git (blobs, `entry_at`, `diff_commits`), exo_diff, exo_graph, exo_notes (`read::read`, `names::named`, `readset::anchors`) |
+| `symbol` | `symbol.rs` | exo_graph (`definitions`, `walk`, `outline`, ...), blobs for signatures and edge text |
+| `map` | `map.rs`, `map/{node,entry,owners}.rs` | exo_graph, exo_code, exo_history (`churn`, `owners`), exo_notes `citing` |
+| `history` | `history.rs` | exo_history (`log`, `signals`, `blame`, `pickaxe`, `activity`), exo_search `Matcher` for regex pickaxe |
+| `links` | `links.rs` | exo_notes (`links`, `links_walk`, `link_groups`, `link_groups_by_drift`, `line_texts`, `names`); exo_code `derive_xedges` for `package`, `schema`, `route` edges, their `text` read from the mirror |
+| drift of anchors | `drift.rs` (`DriftEngine`, `DriftCache`) | exo_git (`entry_at`, `commit`, `has_commit`, `resolve_rev`), blobs, exo_code `detect_lang`, exo_syntax `extract`, exo_notes `drift` |
+| `search` | `search.rs`, `search/{code,notes,commits}.rs` | exo_search (code; an in-memory index for `as_of` at a commit that is no head), exo_notes `search` (notes), exo_history + git messages with bm25 computed here (commits, diffs) |
+| `note_append` | `note_append.rs` | exo_write `append` with `GitSkeleton` (a new vault gets a `.git` via `exo_write::GitSkeleton`), `localtime::LocalClock`, `OsRandom` |
+| the local date of a stamp | `localtime.rs` (`LocalClock`, `Zone`, `Posix`) | std only: `TZ`, `TZDIR`, the TZif files |
+| an observation line as `read` and `search` serve it | `noteline.rs` | exo_notes `out::ObsLine`, `drift.rs` |
+
+**One call** (`Tools::run`): the tool runs on a `Ctx` (root, config, caller, the
+session's `Views`, `NotesState`, read set, session id, write count); its answer is
+key-sorted and cut to 256 KiB with `exo_cli::fit` (the same functions `exo_cli` applies
+afterwards, where they then change nothing); then the read set records what the cut
+answer still names. The reference records after the cut too, which is why the cut is
+done here and not left to `exo_cli`.
+
+**Access.** Every note leaves through an `exo_notes::Gate` made from
+`exo_access::reach(org, caller.chain)`; a session without a caller has the empty reach
+and reads no note. `out::note_loc` takes only the gate's `NoteLoc`, which nothing
+outside `exo_notes::gate` can make. Code is read only from repositories of
+`exograph.toml` (`Views::repo` refuses any other id with `not_found`), which is the
+reference's rule: it does not limit code by caller either.
+
+## The index on disk
+
+```text
+<root>/mirrors/<repo id>.git                          the bare repository; never written here
+<root>/index/rattle-v1/
+    sync.lock                                         held (flock) by a running sync
+    repos/<repo id>/state                             indexed heads in tracked order, counts, max_text_bytes, rules version
+    repos/<repo id>/blobs                             the contents of all tracked trees (for new/removed counts)
+    repos/<repo id>/facts/r<rules>/..                 exo_code's cache: one record per content
+    repos/<repo id>/refs/<16 hex>/graph-<commit>      exo_graph::encode
+    repos/<repo id>/refs/<16 hex>/history-<commit>    exo_history::encode (one index per tracked ref)
+    repos/<repo id>/refs/<16 hex>/text-<commit>/      exo_text trigram runs
+    vault/index                                       exo_notes::codec::encode
+    vault/stamp                                       the vault files the index was built from
+```
+
+`<16 hex>` starts the SHA-256 of the full ref name. It sits beside the reference's
+`index/catalog-v1.sqlite` and `index/shards/` without touching them, so one root can be
+served by both programs (the differential harness does exactly that).
+
+**Atomicity.** Files that a head names carry its commit in their name and are written
+before `state`, which is replaced by rename; old files are swept after. A reader sees a
+repository wholly at its old heads or wholly at its new ones. A reader that loaded the
+old state just before the sweep can find a file gone: it answers `not_indexed` once,
+and the next call re-reads `state`.
+
+**Incremental.** A second `sync` with nothing moved reads only refs and `state`
+(7 ms on the test root). When a head moves: contents already in the facts cache are
+not read again; the text index of the new head starts as a copy of the old head's and
+takes one new run; the history index is `extend`ed from the old head's file. The inputs
+of a commit (file list and facts) are not stored: a session rebuilds them from the tree
+and the facts cache on first use of a head (`RepoView::load_code`), with a cache that
+never writes.
+
+## Missing and stale indexes (the decisions)
+
+| Situation | Answer | Reference |
+|---|---|---|
+| repository not in the config | `not_found` "no such repository: X" | same |
+| no mirror | `not_indexed` "repository X has not been fetched yet" | same |
+| mirror, no state file (or one of another version, or damaged) | `not_indexed` "repository X has not been indexed yet" | same |
+| state with no head | `not_indexed` "repository X has no indexed ref yet" | same |
+| mirror moved since the last sync | tools answer from the **indexed** head; a commit the mirror has and no index holds resolves through `tracked_ref_reaching` as in the reference | same |
+| an index file of a head missing or unreadable | `not_indexed` "the index of repository X cannot be read (...); run `exograph sync`" | the reference deletes and rebuilds a damaged shard when it is the indexer; a reader answers an error |
+| `max_text_bytes` changed in the config | next sync rebuilds the repository's index | same idea (parser set / meta mismatch) |
+| `exo_code::RULES_VERSION` differs from the state's | `not_indexed` "has not been indexed yet" until the next sync, which rebuilds | same idea |
+| vault files changed since sync, or never synced | **the session builds the notes index in memory from the files as they are** and serves it; nothing is written | the reference reads its catalog as of the last sync and the files as they are now, and reports notes as unindexed before the first sync |
+
+The last row is the one deliberate departure. exo_notes binds an index to the exact
+bytes it was built from, so a stale index plus changed files would serve nothing for the
+changed notes; building anew costs one parse of the vault and makes a `note_append`
+visible to the session that wrote it. `status.vault` therefore counts the vault as it
+is, and `search` never reports `unindexed.notes`.
+
+No background indexer: `server.role` is always `reader`, and `lag_seconds` is always
+`null` (no remote is ever contacted; the reference prints `null` for a ref whose
+remote it never checked).
+
+## Deliberate differences from the reference
+
+1. **No fetch.** `sync` indexes mirrors as they are (see `exograph/NOTES.md`).
+   `cloned` and `fetched` are always false in the report.
+2. **Drift is checked when served, not stored.** `drift.rs` ports
+   `src/vault/drift.rs` over `RepoView`; `read` (the `drift` list and each line's
+   `anchors`), `links` (anchor edges, `group_by: "drift"`), `search` (anchors of note
+   hits), `status` (`vault.drifted`, over the notes the caller may read) and the sync
+   report (`drifted`, over every vault, against the heads just indexed) all go
+   through one `DriftEngine`, so they cannot disagree. The reference checks every
+   anchor at sync and stores the answer (and checks a note changed since on the spot);
+   here a session checks an anchor the first time a tool serves it and keeps the
+   answer in its `DriftCache` for as long as the repository's indexed default head is
+   the one it was checked against. Answers are the same after a sync; they could part
+   only where the reference's stored answer is older than its repository index.
+   Verified against the reference on a root with 1,700 anchors pinning old commits of
+   three repositories (every state and basis, abbreviated commits, unknown and
+   unfetched repositories, directories, a note written after the sync): no anchor
+   differs in `read`, `links`, `search`, `status` or the sync report.
+3. **The notes index of a session is current**, not as of the last sync (above).
+   Consequences when vault files changed after the last sync: `status.vault` counts
+   (notes, lines, defects, drifted) are of the files as they are, `read`'s `cited_by`
+   sees a new note, and the vault part of every cursor's scope digest differs from the
+   reference's (which digests its catalog).
+4. **The stamp date of a written line is the local date, read without a library.**
+   std has no time-zone API, but the reference's `today_local`
+   (`gix::date::Time::now_local_or_utc`, i.e. `jiff`) only reads files and the
+   environment, which std can: `localtime.rs` follows `TZ` (unset: `/etc/localtime`;
+   empty: UTC; `:` dropped; an absolute path; a zone name under `$TZDIR` and the
+   zoneinfo directories; a POSIX rule), parses TZif v1-v4 and the POSIX TZ rule of its
+   footer, and falls back to UTC when nothing can be read, as the reference does.
+   Checked against Python's `zoneinfo` for all 598 zones of this machine at 477
+   instants each (1970 to 2242, both sides of every 2026 change): no difference. Where
+   it could still part from `jiff`: a `TZ` that is neither a readable file nor a valid
+   rule (jiff's fallback was not checked), and zone files in directories other than
+   those four.
+5. **`note_append` commits nothing to git**: no process spawning. A new vault gets a
+   `.git` via `exo_write::GitSkeleton` (the skeleton of an empty repository, written
+   as files, no commits), where the reference runs `git init` and commits in its hosted mode.
+6. **One history index per tracked ref**, where the reference has one commits table per
+   repository. `support::history_resolve_when` and `history::index_head` give the
+   reference's answers for a name or commit that only another tracked ref holds; a
+   range whose `since` is only in one ref's index and `until` only in another's is
+   answered from the index that holds `until`.
+7. **Cross-repository edges are derived when asked, not stored.** The reference
+   writes its `xedge` table at the end of each sync. Here `links` derives the edges
+   (`exo_code::derive_xedges`, from the facts at each repository's default head) the
+   first time a session asks for a `package`, `schema` or `route` edge, and keeps them
+   in `Views` until a default head moves; the answers are the same. The first such call
+   of a session opens every indexed repository (for this repository about as long as
+   opening it for `symbol`). `map` `routes` reads the `api` rows of the facts
+   (`exo_code::RULES_VERSION` 6).
+8. `map`: a `package.json` over 16 MiB names no entry points; `package.json` and
+   `__main__.py` are matched by exact basename (the reference's SQL `LIKE` folds case).
+9. `search`: commit messages have no stored index (the reference has FTS5): `words`
+   and `literal` over commits read every message of the indexed heads from git, at
+   most 20,000, and rank with bm25 computed in `search/commits.rs`; tokens follow
+   `exo_notes::text::tokens`, an approximation of unicode61 folding. A strict subset
+   of several vaults is ranked one pass per vault (exo_notes' `NoteQuery` takes one
+   vault), so bm25 statistics are per vault there. The `partial` entry for notes is
+   `{}`. When a
+   head moves during a call the answer is `not_indexed` "the index changed under this
+   search; make the call again" where the reference retries. `as_of` at a commit that
+   is no indexed head builds its index in memory (about 1 s for this repository in a
+   debug build; the reference takes 15-20 ms).
+10. The facts cache keeps records of contents no tracked tree holds any more (exo_code's
+   `CacheDir` has no removal). It only costs disk; `rm -rf index/` is always safe.
+
+## The differential harness
+
+Outside the tree: `scratchpad/exo_tools_work/harness`. `mkroot.sh` makes a root (this
+repository and a small synthetic one as mirrors, the fixture vault, a repository that
+was never fetched); the reference's `sync --no-fetch` and this crate's `sync` index the
+same root; `drive.py <generator> <count>` starts both binaries as stdio MCP servers on
+a private copy of it (holding the reference's index lease, so that the reference
+serves as a reader and does not fetch in the background), sends the same generated
+calls to both and compares the answers as JSON values, classifying each difference.
+Generators cover invalid arguments of every rule, paging by following returned
+cursors, foreign and garbled cursors, unknown and unindexed repositories, several
+identities, and for `note_append` two roots whose vault files are compared afterwards.
+
+### After the `api` rows and cross-repository edges (2026-12-19, `RULES_VERSION` 6)
+
+Templates resynced (`index/rattle-v1` deleted), harness copied to
+`scratchpad/xedge_work/harness`, plus `multi/rootM`: eight repositories that depend on
+each other by package (cargo, npm, PyPI, Maven, NuGet, Go, gem), share a `.proto`
+(imported by path and by base name, gRPC method strings) and call each other's routes
+(axum, Flask, actix attributes, Spring, Sinatra, Express, OpenAPI). Its reference
+`xedge` table has 35 rows of all three kinds.
+
+| Tool | Root | Calls | Equal |
+|---|---|---|---|
+| map | rootRMF | 4,000 | 4,000 |
+| map | rootDF (diffy) | 1,500 | 1,500 |
+| links (alex / agent) | rootTF | 4,000 / 2,000 | all |
+| links (`gen_links_x`: kinds, directions, depth 1-5, paths, group_by, detailed, cursors) | multi, alex / agent | 1,500 / 1,000 | all (first run) |
+| map (`gen_map_x`: every directory and file, budgets, detailed) | multi | 1,500 | all (first run) |
+
+On the multi root the links calls returned 951 package, 768 schema and 1,197 route
+edges (1,493 with `text`), and 173 map answers listed 795 routes.
+
+### The run before (2026-12-19, after drift, the sync seam and the local date)
+
+Templates resynced from scratch (`index/rattle-v1` deleted; `RULES_VERSION` 5), the
+release binary `exograph`, `gaps_work/harness/run_all.sh`:
+
+| Tool | Calls | Equal | Remaining differences |
+|---|---|---|---|
+| status | 4,000 | 3,537 | 463: `indexed_at` (the two syncs ran at different times) |
+| history | 5,000 | 5,000 | |
+| symbol | 5,000 | 5,000 | |
+| read (alex / agent / diffy) | 4,000 / 2,000 / 3,000 | all | |
+| map / map on diffy | 4,000 / 1,500 | 3,957 / 1,483 | `routes` (11 + 5 alone; 32 + 12 where the budget cut then keeps more entry points, languages or top modules here); all equal in the run above |
+| links (alex / agent) | 4,000 / 2,000 | all | |
+| note_append (two roots) | 3,000 | 1,312 | 1,688: the random session id in `write_id`; vault files equal |
+| search (alex / agent) | 4,000 / 1,500 | all | |
+
+Plus `cmp_drift.py` on `rootDR` (about 1,700 anchors in every drift state and basis):
+no difference in `read`, `links`, `search`, `status`, `map` or the sync report.
+`status` on a template whose reference index recorded a failed fetch (`rootRMF`,
+`rootDF`) also differs in `lag_seconds` and `totals.behind` (the reference counts the
+time since the failure; this build never fetches, so lag stays `null`).
+
+## Not done
+
+- Fetching and a background indexer (above).
+- The reference's hosted-mode vault commits and `vault.failed_commits`.
+- Paths never reached by a differential call, ported line for line and unit-tested
+  only where pure: `symbol` `ambiguous` past 1024 definitions; the 256 MiB pickaxe scan
+  cap and its "stuck" cursor; `read` of a file over 64 MiB and the 200,000-line diff
+  cap; the retry when a head moves during a call.
+- `BUILD.bazel` was written by analogy with the siblings and not built with Bazel.
+
+## Size, and where to split
+
+About 13,900 lines with tests, far over one crate's 1000. The seams are already there:
+
+| New crate | Files | Depends on |
+|---|---|---|
+| `exo_index` (store + sync) | `store.rs`, `sync.rs`, `notes.rs`, `drift.rs` | the index crates; no tool |
+| `exo_toolkit` | `call.rs`, `support.rs`, `cursor.rs`, `err.rs`, `out.rs`, `readset.rs`, `noteline.rs` | `exo_index` |
+| one crate per tool | `status.rs`; `read.rs` + `read/`; `symbol.rs`; `map.rs` + `map/`; `history.rs`; `links.rs`; `search.rs`; `note_append.rs` | `exo_toolkit` |
+| `exo_tools` | `lib.rs` | all of them |
+
+`history.rs`, `read.rs` and `search.rs` are over 1000 lines on their own; their natural
+cuts are the cursor state (`history`), the four targets (`read`), and the plan of
+arguments against the merge of scopes (`search`).
+
+## Properties worth proving first
+
+1. **No note leaves but through the gate.** Every `note`/`vault` string in an answer
+   comes from a `NoteLoc` or a gate view; with exo_notes' non-interference property
+   this gives: an answer does not depend on vaults outside the caller's reach.
+2. **Cursor round trip and scope.** `decode(encode(p)) == p` in the same scope; a
+   cursor of another tool, other arguments (but for `cursor`, `limit`, `verbosity`) or
+   other heads is refused with the right code; `base64url_decode` is total and inverse
+   to `base64url_encode`.
+3. **Paging partitions.** For each paged tool, concatenating the pages got by
+   following cursors from offset 0, at any limits, is the unpaged list, each item once.
+4. **`decode_state(encode_state(s)) == Some(s)`**, and `decode_state` is total and
+   refuses every proper prefix (tested by exhaustion on one state).
+5. **Sync is idempotent and atomic**: a second run changes no file; at every point of
+   a run, `state` names only files that exist (until the sweep of a later run).
+6. **The read set only grows**, holds each location once, and records only what the
+   cut answer names.
+7. **Paths stay under the root**: `repo_dir` and `mirror_path` of any text are inside
+   `index/rattle-v1/repos` and `mirrors`.
+8. `search`: the merge comparator is a total order (score descending, then repository,
+   then place; notes first at equal score); `normalise` gives a top score of 1.0 and
+   keeps order; bm25 is finite and non-negative.
+9. Per tool: `read::cut` and `slice_lines` stay in bounds; `map::largest_fitting` fits
+   the budget; the `links` walk terminates and reports each edge at its least depth;
+   `note_append` raises the write count exactly once per logged write.
+
+## Tests
+
+`cargo test -p exo_tools`: unit tests of the pure parts in each module, and
+`src/tests.rs` over whole roots written without the git program (`testkit.rs` writes
+loose objects as stored-deflate zlib streams): sync (first run, idle run, a moved ref,
+a ref that went), views and their `not_indexed`/`not_found` answers, `status`, and
+each tool through `exo_cli::SessionTools` and `exo_mcp`'s validation as a server
+session runs it, including a write that the same session then reads and links.
+`drift_is_the_same_in_read_links_search_status_and_sync` covers every drift state and
+basis and a head that moves; `search_read_and_links_serve_a_line_alike` checks that one
+line (and a line written in the session, stamped with the local date) is the same JSON
+in `search`, `read` and `links`; `localtime` has its own unit tests (rules on both
+hemispheres, TZif files cut at every byte).
+`links_follow_package_and_route_edges_between_repositories` checks repository edges
+(ends, label, detailed text without its carriage return, `group_by: "tier"`, and a
+provider head that moves under the same session); `map_lists_the_routes_a_repository_serves`
+checks `routes` with method and handler.
+
+## Standard library
+
+Everything used was found in Rattle's library (`find -L library ... | xargs grep`):
+`std::fs` (`read`, `write`, `rename`, `copy`, `read_dir`, `create_dir_all`,
+`remove_file`, `remove_dir_all`, `metadata`, `symlink_metadata`, `File::try_lock` with
+`TryLockError`), `SystemTime::duration_since`, `std::process::id`, `BTreeMap`,
+`BTreeSet`, `String::from_utf8`/`from_utf8_lossy`, `str::{split_once, rsplit_once,
+splitn, strip_prefix, trim_matches, is_char_boundary}`, `slice::{sort_by, dedup,
+binary_search_by, partition_point, chunks}`, `div_ceil`, the `checked_*` and
+`saturating_*` integer methods, `core::mem::take`, `Ord::clamp`,
+`io::ErrorKind::NotADirectory`, `env::var_os`, `OsString::into_string`,
+`{u32,i64}::from_be_bytes`, `i64::{div_euclid, rem_euclid}`, `f64::ln` (bm25 over commit messages; float order goes
+through `exo_text::rank::total_cmp`), `{:o}` formatting. Tests also use `AtomicU64` and `std::env::temp_dir`.
+Not used: process spawning, mmap, threads, `HashMap`, `dyn`, `RefCell`, `unsafe`.
+
+## Gaps and oddities in sibling crates
+
+- **exo_cli**: had no seam for `sync`; it now has `ToolSource::sync`, which `Source`
+  implements (the report, and on standard error the note that nothing was fetched).
+- **exo_git**: a ref name no file can have (a component over 255 bytes) comes back
+  from `resolve_rev` / `resolve_ref` as `Error::Io` ("File name too long") where git
+  says not found. Reproduction: `Repo::resolve_rev(&"a".repeat(300))`. Worked around in
+  `support::can_name_a_ref` (found by the comparison: `search` with such an `until`
+  answered `internal`).
+- **exo_history**: `resolve_when` and `Walk` see one ref's index; the tool layer
+  covers other tracked refs. No regex `LineMatch`: `history` wraps
+  `exo_search::Matcher`.
+- **exo_notes**: drift is split (the note side there, the check here). `Gate::str` is crate-private and there is no view of the
+  anchors into one repository path with their fragments, so `read`'s `cited_by` walks
+  `readset::anchors` of every readable vault on each detailed code read
+  (`citing::notes_citing` counts a symbol anchor for the whole file, where the
+  reference checks the symbol's lines).
+- **exo_notes** (search): `Ranked.note` is private, so places are learned by building
+  concise hits; `Ranking::stopped()` is a bool, so nothing can be said in `partial`.
+- **exo_history / exo_text**: no index of commit messages (see difference 9).
+- **exo_code**: `CacheDir` cannot remove a record;
+  `Inputs` has no codec, so a session re-lists the tree and re-reads the cache.
+- **exo_syntax**: reads all eleven languages since `RULES_VERSION` 5; an index synced
+  under an older version answers `not_indexed` until the next sync rebuilds it.
+- **exo_write**: `UtcClock` only. `localtime::LocalClock` here implements its `Clock`;
+  it would sit better in exo_write beside `UtcClock` (a move of one file, std only).
+- No sibling returned a wrong value in the comparison.

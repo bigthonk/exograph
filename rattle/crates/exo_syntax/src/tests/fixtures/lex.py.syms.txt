@@ -1,0 +1,29 @@
+0|-|function|spaces|3-6|11..67|-|def spaces()
+1|-|function|tabs|8-11|69..111|-|def tabs()
+2|-|function|mixed|13-16|113..156|-|def mixed()
+3|-|function|continued|18-22|158..233|-|def continued(a, \ b)
+4|-|function|brackets|24-33|235..315|-|def brackets( a, b, c=[ 1, 2], )
+5|-|function|triple|35-42|317..441|335..394|def triple()
+6|-|function|prefixed|44-51|443..668|-|def prefixed()
+7|-|function|decorated|53-58|670..822|-|async def decorated(x: int) -> str
+8|-|class|Outer|60-73|824..1084|-|class Outer
+9|8|class|Outer.Inner|62-67|842..953|-|class Inner
+10|9|method|Outer.Inner.method|63-63|863..889|-|def method(self)
+11|9|method|Outer.Inner.prop|65-67|899..953|-|def prop(self)
+12|8|method|Outer.after_inner|69-70|959..994|-|def after_inner(self)
+13|8|method|Outer.still_in_class|72-73|1046..1084|995..1041|def still_in_class(self)
+14|-|function|semis|75-75|1086..1125|-|def semis()
+15|-|var|x|76-76|1126..1131|-|x = 1
+16|-|const|Y|76-76|1133..1138|-|Y = 2
+17|-|const|Z|77-77|1145..1150|-|Z = 3
+18|-|function|empty_lines|79-83|1152..1199|-|def empty_lines(): # comment
+19|-|function|nested_def|86-92|1202..1342|-|def nested_def()
+20|19|function|nested_def.one|87-91|1224..1327|-|def one()
+21|20|function|nested_def.one.two|88-90|1243..1308|-|def two()
+22|21|function|nested_def.one.two.three|89-89|1266..1283|-|def three()
+23|-|function|strings_with_escapes|94-95|1344..1405|-|def strings_with_escapes()
+24|-|function|after_strings|97-97|1407..1432|-|def after_strings()
+25|-|var|lambda_var|98-98|1433..1466|-|lambda_var = lambda a, b=2: a + b
+26|-|function|walrus|99-100|1467..1518|-|def walrus()
+27|-|function|dict_and_slices|101-102|1519..1598|-|def dict_and_slices(d)
+28|-|function|last|103-104|1599..1623|-|def last()

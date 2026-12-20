@@ -1,0 +1,45 @@
+0|-|module|Outer|12-96|219..1583|199..218|module Outer # First in body: no doc for the class.
+1|0|class|Outer.Inner|14-83|275..1443|-|class Inner < Base::Thing
+2|1|const|Outer.Inner.LIMIT|20-20|408..418|391..403|LIMIT = 10
+3|1|const|Outer.Inner.NAMES|21-21|423..447|-|NAMES = %w[a b c].freeze
+4|1|const|Outer.Inner.TABLE|22-25|452..504|-|TABLE = { one: 1, two: compute(2), }
+5|1|field|Outer.Inner.name|28-28|537..542|510..520|:name
+6|1|field|Outer.Inner.size|28-28|544..549|-|:size
+7|1|field|Outer.Inner.value|29-29|568..574|-|:value
+8|1|method|Outer.Inner.initialize|33-37|639..783|621..634|def initialize(name, size = default_size, *rest, key: fetch(:key), **opts, &block)
+9|1|method|Outer.Inner.build|39-39|789..823|-|def self.build(*args)
+10|1|method|Outer.Inner.empty?|41-41|829..852|-|def empty?
+11|1|method|Outer.Inner.<=>|43-45|858..906|-|def <=>(other)
+12|1|method|Outer.Inner.[]|47-49|912..952|-|def [](index)
+13|1|method|Outer.Inner.name=|51-53|958..1002|-|def name=(value)
+14|1|method|Outer.Inner.+|55-55|1008..1066|-|def +(other);
+15|1|method|Outer.Inner.-@|57-59|1072..1099|-|def -@
+16|1|method|Outer.Inner.hidden|61-63|1113..1144|-|def hidden
+17|1|method|Outer.Inner.plain|68-70|1204..1246|1163..1199|def plain arg, other = 1
+18|1|method|Outer.Inner.meta|74-76|1308..1338|-|def meta
+19|1|field|Outer.Inner.registry|77-77|1357..1366|-|:registry
+20|-|class|Outer.Inner.Deep.Er|80-80|1380..1414|-|class Deep::Er < ::Top::Level
+21|1|module|Outer.Inner.Mixed|82-82|1420..1437|-|module Mixed
+22|-|class|Outer.Outer.Again|85-89|1447..1531|-|class Outer::Again
+23|22|method|Outer.Outer.Again.x|86-86|1470..1485|-|def self.x
+24|22|method|Outer.Outer.Again.y|87-87|1490..1506|-|def Outer.y
+25|22|method|Outer.Outer.Again.z|88-88|1511..1525|-|def obj.z
+26|0|method|Outer.helper|93-95|1554..1579|-|def helper(a)
+27|-|class|A.B.C|98-104|1585..1647|-|class A::B::C
+28|27|const|A.B.C.D|99-99|1601..1606|-|D = 1
+29|27|method|A.B.C.e|100-103|1609..1643|-|def e
+30|29|function|A.B.C.e.nested|101-102|1619..1637|-|def nested
+31|-|function|total|108-110|1689..1714|-|def total
+32|-|const|CONST_IN_BLOCK|111-111|1717..1735|-|CONST_IN_BLOCK = 2
+33|-|function|top_level|114-116|1741..1787|-|def top_level(x)
+34|-|function|in_if|120-120|1857..1871|-|def in_if
+35|-|function|second_in_if|122-122|1885..1906|1874..1882|def second_in_if
+36|-|function|in_else|125-125|1930..1946|1914..1927|def in_else
+37|-|function|in_begin|130-130|1978..1995|1960..1975|def in_begin
+38|-|module|Fallback|134-135|2054..2075|-|module Fallback
+39|-|function|in_ensure|138-138|2104..2122|2085..2101|def in_ensure
+40|-|function|in_when|144-144|2171..2187|-|def in_when
+41|-|function|after_trailing|149-149|2242..2265|2210..2241|def after_trailing
+42|-|function|after_block_comment|154-155|2296..2323|2267..2295|def after_block_comment
+43|-|const|OTHER|161-161|2391..2421|-|OTHER = if x then 1 else 2 end
+44|-|const|FINAL|162-162|2429..2438|-|FINAL = 4

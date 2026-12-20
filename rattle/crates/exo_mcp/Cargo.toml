@@ -1,0 +1,14 @@
+[package]
+name = "exo_mcp"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+exo_json = { path = "../exo_json" }
+exo_http = { path = "../exo_http" }
+exo_regex = { path = "../exo_regex" }
+exo_access = { path = "../exo_access" }
+
+[lints]
+workspace = true

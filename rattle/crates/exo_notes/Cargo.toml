@@ -1,0 +1,15 @@
+[package]
+name = "exo_notes"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+exo_access = { path = "../exo_access" }
+exo_hash = { path = "../exo_hash" }
+exo_text = { path = "../exo_text" }
+exo_vault = { path = "../exo_vault" }
+exo_write = { path = "../exo_write" }

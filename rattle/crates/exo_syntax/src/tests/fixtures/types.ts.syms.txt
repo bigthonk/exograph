@@ -1,0 +1,67 @@
+0|-|interface|DI|1-1|0..36|-|export default interface DI
+1|0|field|DI.z|1-1|30..34|-|z: Z
+2|-|type|G|7-7|222..264|-|type G = Array<Record<string, Map<K, V>>>;
+3|-|type|F2|8-8|265..303|-|type F2 = (a: A, b: B) => (c: C) => D;
+4|-|type|O|9-9|304..427|-|type O = { [key: string]: V2; (x: X): Y; new (x: X3): Y3; readonly r: R; -readonly [K in keyof T]-?: T[K]; method?(): M; };
+5|-|function|method|9-9|411..423|-|method?(): M
+6|-|type|C3|10-10|428..458|-|type C3 = A extends B ? C : D;
+7|-|type|L|11-11|459..538|-|type L = typeof a.b.c<T9> | keyof typeof e | readonly string[] | (new () => N);
+8|-|type|Acc|12-12|539..569|-|type Acc = T[number]["x"][K2];
+9|-|type|AbsCtor|13-13|570..622|-|type AbsCtor = abstract new (...a: any[]) => object;
+10|-|type|Getter|14-14|623..667|-|type Getter = { get x(): GX; set x(v: SX) };
+11|-|function|x|14-14|639..650|-|get x(): GX
+12|-|function|x|14-14|652..664|-|set x(v: SX)
+13|-|type|Pred|15-15|668..700|-|type Pred = (x: any) => x is PX;
+14|-|type|Opt|16-16|701..725|-|type Opt = [A?, ...B[]];
+15|-|type|Tm|17-17|726..762|-|type Tm = `a${Lowercase<S1>}b${S2}`;
+16|-|type|Imp|18-18|763..794|-|type Imp = import("./mod").Foo;
+17|-|var|a1|19-19|795..827|-|let a1: typeof import("./mod2");
+18|-|interface|Call|20-20|828..922|-|interface Call
+19|18|method|Call.method|20-20|859..892|-|method<U>(this: Call, y: U): void
+20|-|interface|Weird|21-21|923..987|-|interface Weird extends Array<W1>, ns.Other<W2>
+21|20|field|Weird.a|21-21|973..977|-|a: A
+22|20|method|Weird.b|21-21|979..985|-|b(): B
+23|-|const|big|23-23|1019..1044|-|const big = 1n as bigint;
+24|-|var|a|24-24|1045..1058|-|let a: A.B.C;
+25|-|var|b|25-25|1059..1077|-|let b: A.B.C.D<E>;
+26|-|var|c|26-26|1078..1089|-|let c: A.B;
+27|-|type|X|27-27|1090..1115|-|type X = A.B.C | D.E.F.G;
+28|-|function|f|28-28|1116..1146|-|function f(x: P.Q.R): S.T.U
+29|-|const|d|29-29|1147..1212|-|const d = unwrap(iss.inst?._zod.def?.error?.(iss as never)) ?? 1;
+30|-|const|e|30-30|1213..1297|-|const e = a?.b?.(1) + a.b?.c(2) + a?.b.c?.d(3) + x?.(4) + a?.[0]?.(5) + a.b?.[1](6);
+31|-|type|FM|31-31|1298..1402|-|type FM<FnUnion, Args extends GF['Args']> = FnUnion extends infer Fn extends GF ? MFA<Fn, Args> : false;
+32|-|type|I2|32-32|1403..1472|-|type I2 = T extends [infer H extends string, ...infer R] ? H : never;
+33|-|const|a|33-33|1473..1507|-|const a = f(x as A.B1, y as A.B2);
+34|-|const|b|34-34|1508..1541|-|const b = [x as A.B3, x as A.B4];
+35|-|const|d|35-35|1542..1561|-|const d = x as A.B7
+36|-|const|e|36-36|1562..1587|-|const e = x as A.B8 || y;
+37|-|const|r|37-37|1594..1608|-|r = x as A.B21
+38|-|const|s|37-37|1610..1615|-|s = 1
+39|-|const|t|42-42|1695..1721|-|const t = a[x as A.B.C26];
+40|-|const|u|43-43|1722..1751|-|const u = f(a)(x as A.B.C27);
+41|-|const|v|44-44|1752..1782|-|const v = new F(x as A.B.C28);
+42|-|const|w|45-45|1783..1812|-|const w = f<T>(x as A.B.C29);
+43|-|const|z|46-46|1813..1852|-|const z = (x as A.B.C30, y as A.B.C31);
+44|-|const|y1|47-47|1853..1879|-|const y1 = x as A.B.C.D32;
+45|-|const|y2|48-48|1880..1906|-|const y2 = [x as A.B.C33];
+46|-|const|y3|49-49|1907..1938|-|const y3 = { k: x as A.B.C34 };
+47|-|const|c|52-52|1985..2017|-|const c = [await f3<A3, B3>(x)];
+48|-|const|d|53-53|2018..2050|-|const d = (await f4<A4, B4>(x));
+49|-|const|e|61-61|2235..2275|-|const e = { k: await f12<A12, B12>(x) };
+50|-|function|after|64-64|2331..2350|-|function after()
+51|-|const|trailing|65-65|2357..2369|-|trailing = 1
+52|-|type|Trailing|67-67|2470..2520|2414..2469|type Trailing = string /* inside */ // also inside
+53|-|module|Trailed|68-68|2521..2551|-|namespace Trailed
+54|-|function|trailed|69-69|2552..2594|-|declare function trailed(): void // inside
+55|-|interface|NotTrailed|70-70|2595..2618|-|interface NotTrailed
+56|-|const|picked|71-71|2630..2685|-|const picked = cond ? <T>(value: T): T => value : other
+57|-|const|chained|72-72|2686..2762|-|const chained = await db.collection<Doc>(NAME).aggregate<{ n: number }>([]);
+58|-|const|sole|73-73|2763..2828|-|const sole = wrap(await parse<Record<string, unknown>>(request));
+59|-|const|second|74-74|2829..2899|-|const second = wrap(1, await parse<Record<string, unknown>>(request));
+60|-|class|Fields|75-81|2900..3063|-|class Fields
+61|60|field|Fields.debug|76-76|2917..2931|-|private debug?
+62|60|field|Fields.later|77-77|2935..2947|-|later: Later
+63|60|field|Fields.entries|78-78|2951..2987|-|entries: () => Iter<[string, Value]>
+64|60|field|Fields.[Symbol.iterator]|79-79|2990..3036|-|[Symbol.iterator]: () => Iter<[string, Value]>
+65|-|class|Plain|82-83|3064..3092|-|@injectable() class Plain
+66|-|class|Exported|84-84|3093..3120|-|export = class Exported

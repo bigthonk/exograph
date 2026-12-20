@@ -1,0 +1,43 @@
+0|-|module|Outer.Inner|8-112|164..4730|-|namespace Outer.Inner
+1|0|class|Outer.Inner.Probe|11-104|224..4219|192..219|[Serializable, Obsolete("x")] public abstract partial class Probe<T, U> : Base<T>, IOne, Ns.ITwo<U> where T : class, IComparable<T>, new() where U : struct
+2|1|field|Outer.Inner.Probe.A|15-15|416..520|-|private static readonly Dictionary<string, List<int>> A = new Dictionary<string, List<int>>(), B = null;
+3|1|field|Outer.Inner.Probe.B|15-15|416..520|-|private static readonly Dictionary<string, List<int>> A = new Dictionary<string, List<int>>(), B = null;
+4|1|field|Outer.Inner.Probe.Limit|16-16|529..566|-|public const int Limit = 5, More = 6;
+5|1|field|Outer.Inner.Probe.More|16-16|529..566|-|public const int Limit = 5, More = 6;
+6|1|field|Outer.Inner.Probe.xs|17-17|575..597|-|int[] xs = new int[3];
+7|1|field|Outer.Inner.Probe.grid|18-18|606..634|-|Foo[,] grid = new Foo[2, 2];
+8|1|field|Outer.Inner.Probe.maybe|19-19|643..664|-|Ns.Thing<Foo>? maybe;
+9|1|field|Outer.Inner.Probe.tuple|20-20|673..694|-|(int a, Foo b) tuple;
+10|1|field|Outer.Inner.Probe.Changed|21-21|703..750|-|public event EventHandler<Args> Changed, Other;
+11|1|field|Outer.Inner.Probe.Other|21-21|703..750|-|public event EventHandler<Args> Changed, Other;
+12|1|field|Outer.Inner.Probe.Count|23-23|830..881|-|public int Count
+13|1|field|Outer.Inner.Probe.Lazy|24-24|890..921|-|public Foo Lazy
+14|1|field|Outer.Inner.Probe.Abs|25-25|930..962|-|public abstract Bar Abs
+15|1|field|Outer.Inner.Probe.Explicit|26-26|971..1009|-|Ns.Baz IFace.Explicit
+16|1|method|Outer.Inner.Probe.Probe|31-31|1276..1302|-|static Probe()
+17|1|method|Outer.Inner.Probe.Probe|32-32|1311..1344|-|public Probe(int n) : base(n)
+18|1|method|Outer.Inner.Probe.Probe|33-33|1353..1381|-|public Probe() : this(1)
+19|1|method|Outer.Inner.Probe.None|34-34|1390..1418|-|public abstract void None();
+20|1|method|Outer.Inner.Probe.Method|35-35|1427..1450|-|void IFace.Method()
+21|1|method|Outer.Inner.Probe.Run|36-103|1459..4213|-|public async Task<List<Foo>> Run<V>(V v, ref int r, out Foo o, params Bar[] rest) where V : IDisposable
+22|21|function|Outer.Inner.Probe.Run.Local|99-99|4001..4027|-|int Local(int p)
+23|21|function|Outer.Inner.Probe.Run.Local2|100-100|4040..4081|-|static Foo Local2(Bar p)
+24|0|interface|Outer.Inner.IApi|105-105|4224..4312|-|public interface IApi<in Q> : IBase<Q>
+25|24|field|Outer.Inner.IApi.Prop|105-105|4265..4282|-|int Prop
+26|24|method|Outer.Inner.IApi.Get|105-105|4283..4294|-|Q Get(Q q);
+27|24|field|Outer.Inner.IApi.E|105-105|4295..4310|-|event Action E;
+28|0|struct|Outer.Inner.P|106-106|4317..4369|-|public struct P : IEquatable<P>
+29|28|field|Outer.Inner.P.X|106-106|4351..4367|-|public int X, Y;
+30|28|field|Outer.Inner.P.Y|106-106|4351..4367|-|public int X, Y;
+31|0|class|Outer.Inner.RS|107-107|4374..4421|-|public readonly record struct RS(int A, Foo B);
+32|0|class|Outer.Inner.R|108-108|4426..4502|-|public record R(int A, Foo B) : RBase(A)
+33|32|field|Outer.Inner.R.Extra|108-108|4469..4500|-|public int Extra
+34|0|enum|Outer.Inner.E|109-109|4507..4563|-|public enum E : byte
+35|34|const|Outer.Inner.E.A|109-109|4530..4531|-|A
+36|34|const|Outer.Inner.E.B|109-109|4533..4549|-|[Obsolete] B = 2
+37|34|const|Outer.Inner.E.C|109-109|4551..4561|-|C = B << 1
+38|0|type|Outer.Inner.Fn|110-110|4568..4646|-|public delegate TResult Fn<in TArg, out TResult>(TArg arg) where TArg : class;
+39|0|class|Outer.Inner.Ext|111-111|4651..4728|-|internal static class Ext
+40|39|method|Outer.Inner.Ext.Twice|111-111|4679..4726|-|public static int Twice(this Foo f)
+41|-|module|Second|113-113|4731..4763|-|namespace Second
+42|41|class|Second.Z|113-113|4750..4761|-|class Z

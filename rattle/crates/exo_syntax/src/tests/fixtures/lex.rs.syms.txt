@@ -1,0 +1,40 @@
+0|-|function|real1|2-2|66..79|0..65|fn real1()
+1|-|function|raw|3-3|80..140|-|fn raw() -> &'static str
+2|-|function|raw2|4-4|141..205|-|fn raw2() -> &'static str
+3|-|function|bytes|5-5|206..259|-|fn bytes() -> &'static [u8]
+4|-|function|raw_bytes|6-6|260..316|-|fn raw_bytes() -> &'static [u8]
+5|-|function|c_str|7-7|317..377|-|fn c_str() -> &'static core::ffi::CStr
+6|-|function|chars|8-8|378..443|-|fn chars() -> [char; 6]
+7|-|function|byte_chars|9-9|444..494|-|fn byte_chars() -> [u8; 3]
+8|-|function|lifetimes|10-10|495..591|-|fn lifetimes<'a, 'b: 'a>(x: &'a str, y: &'b str) -> &'a str
+9|-|function|numbers|11-11|592..705|-|fn numbers() -> f64
+10|-|function|escapes|12-12|706..750|-|fn escapes() -> &'static str
+11|-|function|after_escapes|13-13|751..772|-|fn after_escapes()
+12|-|function|attributed|16-16|834..852|-|fn attributed()
+13|-|struct|Documented|19-19|902..920|-|struct Documented;
+14|-|macro|odd|20-23|921..1028|-|macro_rules! odd { ($x:expr) => { fn fake10() { $x } }; (@inner $($t:tt)*) => { struct Fake11; }; }
+15|-|function|uses_macro|26-26|1106..1187|-|fn uses_macro()
+16|-|function|helper|27-27|1188..1218|-|fn helper(x: u32) -> u32
+17|-|function|after_line_comment|29-29|1252..1278|1219..1251|fn after_line_comment()
+18|-|function|after_doc|31-31|1307..1324|1279..1306|fn after_doc()
+19|-|function|after_inner|33-33|1348..1367|-|fn after_inner()
+20|-|function|block_documented|35-35|1385..1409|1368..1384|fn block_documented()
+21|-|function|generic_cmp|36-36|1410..1478|-|fn generic_cmp<T: PartialOrd>(a: T, b: T) -> bool
+22|-|function|shifts|37-37|1479..1519|-|fn shifts(a: u32) -> u32
+23|-|function|closures|38-38|1520..1594|-|fn closures()
+24|-|function|r#match|39-39|1595..1636|-|fn r#match(r#type: u32) -> u32
+25|-|function|labels|40-40|1637..1687|-|fn labels()
+26|-|function|ch|41-41|1688..1711|-|fn ch() -> char
+27|-|function|lt_in_generic|42-42|1712..1787|-|fn lt_in_generic(x: Box<dyn Fn(&'static str) -> &'static str + 'static>)
+28|-|module|nested|43-43|1788..1838|-|mod nested
+29|28|module|nested.deeper|43-43|1801..1836|-|pub mod deeper
+30|29|function|nested.deeper.leaf|43-43|1818..1834|-|pub fn leaf()
+31|-|method|Ty.orphan|44-44|1865..1884|-|fn orphan(&self)
+32|-|struct|Holder|45-45|1887..1901|-|struct Holder;
+33|32|method|Holder.held|45-45|1916..1933|-|fn held(&self)
+34|-|function|konst|46-46|1936..1965|-|const fn konst() -> u32
+35|-|function|many_words|47-47|1966..2008|-|pub(crate) async unsafe fn many_words()
+36|-|function|foreign|48-48|2022..2048|-|fn foreign(x: u32) -> u32;
+37|-|var|FOREIGN|48-48|2049..2069|-|static FOREIGN: u32;
+38|-|function|exported|49-49|2072..2106|-|unsafe extern "C" fn exported()
+39|-|function|tail|50-50|2107..2152|-|fn tail() -> u32

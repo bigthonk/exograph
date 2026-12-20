@@ -1,0 +1,59 @@
+import|side|-|1|7..13
+import|m1#default as def|-|2|22..25
+import|m2#* as ns|-|3|44..51
+import|m3#a|-|4|72..73
+import|m3#b as c|-|4|75..81
+import|m3#default as d|-|4|83..95
+import|m4#default as def2|-|5|116..120
+import|m4#e|-|5|124..125
+import|m5#default as def3|-|6|146..150
+import|m5#* as ns2|-|6|152..160
+import|m6#x|-|7|181..182
+import|m6#y|-|7|184..190
+import|m7#*|-|8|218..222
+import|m8#*|-|9|245..249
+import|r1#* as r1|-|11|290..292
+import|r2#r2a|-|12|318..321
+import|r2#r2b as alias|-|12|323..333
+import|r3#* as r3|-|13|368..370
+import|r4|-|14|412..416
+import|r6|-|16|460..464
+import|r7|-|17|474..478
+call|.then|-|17|480..484
+call|m.x|-|17|490..493
+import|r9#* as r9|-|18|526..528
+call|foo|-|19|546..549
+import|r10|-|19|558..563
+import|r11|-|20|587..592
+call|Foo|-|21|606..609
+call|a.b.C|-|22|615..620
+call|get|-|23|630..633
+call|a?.b?.c|-|25|657..664
+call|a.b|-|26|668..671
+call|this.x.y|-|28|686..694
+call|super.z|-|29|698..705
+call|.b|-|30|714..715
+call|tag|-|32|728..731
+call|inner|-|32|738..743
+call|.e|-|33|760..761
+call|a.b.c.d|-|34|765..772
+call|f|-|35|776..777
+call|f|-|36|783..784
+call|.g|-|36|787..788
+call|.h|-|36|791..792
+call|app.get|-|37|796..803
+route|/r1|-|37|804..809
+call|app.get|-|38|815..822
+route|/r2/{}|-|38|823..834
+call|router.post|-|39|840..851
+route|/r3|-|39|852..857
+call|app.get|-|40|867..874
+call|client.get|-|41|884..894
+client_url|/c1|-|41|895..900
+call|axios.get|-|42|906..915
+call|fetch|-|43|949..954
+client_url|https://x.example.test/{}/y|-|43|955..987
+call|fetch|-|44|990..995
+client_url|/local|-|44|996..1004
+call|api.put|-|45|1007..1014
+client_url|/v1/thing|-|45|1015..1026

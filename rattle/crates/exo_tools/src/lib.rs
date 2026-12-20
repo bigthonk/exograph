@@ -1,0 +1,297 @@
+//! exo_tools: the eight tools of the contract over the indexes of the sibling crates,
+//! behind `exo_cli`'s seam, and `sync`, which writes those indexes.
+//!
+//! | File | Holds |
+//! |---|---|
+//! | `store.rs` | where the index lives on disk; a repository opened for reading |
+//! | `sync.rs` | [`sync::sync`]: mirrors and vaults to index files |
+//! | `notes.rs` | the notes of a session: the index and the bytes it is bound to |
+//! | `call.rs`, `support.rs`, `cursor.rs`, `err.rs`, `out.rs` | what the tools share |
+//! | `readset.rs` | the read set of a session |
+//! | `noteline.rs` | an observation line as `read` and `search` serve it |
+//! | `drift.rs` | whether the code an anchor pins is still what the head has |
+//! | `localtime.rs` | the server's local date (TZif and POSIX TZ rules), for a stamp |
+//! | `status.rs` ... `note_append.rs` | one tool each |
+//!
+//! See `NOTES.md`.
+
+// Style the conventions ask for (indices, plain `match`, no `if let` chains) and
+// clippy would rewrite.
+#![allow(clippy::collapsible_if)]
+#![allow(clippy::manual_map)]
+#![allow(clippy::needless_range_loop)]
+#![allow(clippy::question_mark)]
+#![allow(clippy::too_many_arguments)]
+
+pub mod call;
+pub mod cursor;
+pub mod drift;
+pub mod err;
+pub mod history;
+pub mod links;
+pub mod localtime;
+pub mod noteline;
+pub mod map;
+pub mod note_append;
+pub mod notes;
+pub mod out;
+pub mod read;
+pub mod readset;
+pub mod search;
+pub mod status;
+pub mod store;
+pub mod support;
+pub mod symbol;
+pub mod sync;
+
+use std::path::Path;
+
+use exo_access::{Caller, Reach};
+use exo_config::Config;
+use exo_json::Map;
+use exo_mcp::{CallContext, ToolError, ToolResult};
+
+use crate::call::Call;
+use crate::drift::DriftCache;
+use crate::err::Result;
+use crate::notes::NotesState;
+use crate::readset::SessionReads;
+use crate::store::{RepoView, Views};
+
+/// What one call works with: the root, the caller, and what the session keeps.
+pub struct Ctx<'a> {
+    pub root_dir: &'a Path,
+    pub config: &'a Config,
+    pub caller: Option<&'a Caller>,
+    /// The client's reported name and version, when it gave one.
+    pub client: Option<String>,
+    /// `indexer` or `reader`.
+    pub role: &'static str,
+    pub views: &'a mut Views,
+    pub notes: &'a mut NotesState,
+    /// The anchors the session has checked for drift.
+    pub drift: &'a mut DriftCache,
+    /// What the session was served before this call.
+    pub reads: &'a SessionReads,
+    /// Twelve hex digits chosen when the session opened.
+    pub session: &'a str,
+    pub session_started: i64,
+    /// Writes of this session that landed.
+    pub writes: &'a mut u32,
+    /// What the session's writes share: how far each vault's write log was read.
+    pub root_state: &'a exo_write::store::RootState,
+}
+
+impl<'a> Ctx<'a> {
+    /// The view of a configured repository.
+    pub fn repo(&mut self, repo_id: &str) -> Result<&mut RepoView> {
+        self.views.repo(self.root_dir, self.config, repo_id)
+    }
+
+    /// What the caller may read and write; nothing for a session without a caller or
+    /// with a chain the organisation does not accept.
+    pub fn reach(&self) -> Reach {
+        match self.caller {
+            Some(caller) => match exo_access::reach(&self.config.org, &caller.chain) {
+                Ok(reach) => reach,
+                Err(_) => Reach::default(),
+            },
+            None => Reach::default(),
+        }
+    }
+
+    /// The vaults the caller may read, as text, sorted.
+    pub fn readable_vaults(&self) -> Vec<String> {
+        exo_cli::status::readable_vaults(self.config, self.caller)
+    }
+
+    /// The configured repository ids, as `Snapshot::bind` takes them.
+    pub fn repo_ids(&self) -> Vec<&'a str> {
+        let mut ids = Vec::with_capacity(self.config.repos.len());
+        for repo in &self.config.repos {
+            ids.push(repo.id.as_str());
+        }
+        ids
+    }
+}
+
+/// Opens the tools of a session: what `exo_cli::run_process` takes.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Source;
+
+impl Source {
+    pub fn new() -> Source {
+        Source
+    }
+}
+
+/// What `exograph sync` says on standard error when fetching was asked for (the
+/// default): this build never fetches.
+pub const NO_FETCH_NOTE: &str =
+    "this build does not fetch; each mirror was indexed as it is on disk (--no-fetch says so)";
+
+/// The tools of one session.
+pub struct Tools {
+    views: Views,
+    notes: NotesState,
+    drift: DriftCache,
+    reads: SessionReads,
+    session: String,
+    session_started: i64,
+    writes: u32,
+    root_state: exo_write::store::RootState,
+}
+
+fn session_id() -> String {
+    let mut random = exo_access::OsRandom;
+    match exo_write::fsio::random_hex(&mut random, 6) {
+        Ok(hex) => hex,
+        // No random source: the clock and the process id still tell sessions apart.
+        Err(_) => {
+            let nanos = match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+                Ok(d) => d.as_nanos(),
+                Err(_) => 0,
+            };
+            let mut seed = nanos.to_le_bytes().to_vec();
+            seed.extend_from_slice(&std::process::id().to_le_bytes());
+            exo_hash::sha256_hex_prefix(&seed, 12)
+        }
+    }
+}
+
+impl Default for Tools {
+    fn default() -> Tools {
+        Tools::new()
+    }
+}
+
+impl Tools {
+    pub fn new() -> Tools {
+        Tools {
+            views: Views::new(),
+            notes: NotesState::new(),
+            drift: DriftCache::new(),
+            reads: SessionReads::new(),
+            session: session_id(),
+            session_started: store::now_unix(),
+            writes: 0,
+            root_state: exo_write::store::RootState::new(),
+        }
+    }
+
+    /// The read set of the session so far.
+    pub fn read_set(&self) -> &exo_write::types::ReadSet {
+        &self.reads.read_set
+    }
+
+    /// Runs one validated call: the tool, then the sort and the 256 KiB cut, then the
+    /// read set, which records what was served after the cut.
+    pub fn run(
+        &mut self,
+        name: &str,
+        args: &Map,
+        given: &Map,
+        caller: Option<&Caller>,
+        client: Option<String>,
+        root_dir: &Path,
+        config: &Config,
+    ) -> Option<ToolResult> {
+        let call = Call { tool: name, args, given };
+        let mut ctx = Ctx {
+            root_dir,
+            config,
+            caller,
+            client,
+            role: "reader",
+            views: &mut self.views,
+            notes: &mut self.notes,
+            drift: &mut self.drift,
+            reads: &self.reads,
+            session: &self.session,
+            session_started: self.session_started,
+            writes: &mut self.writes,
+            root_state: &self.root_state,
+        };
+        let result = match name {
+            "status" => status::run(&mut ctx, &call),
+            "read" => read::run(&mut ctx, &call),
+            "symbol" => symbol::run(&mut ctx, &call),
+            "map" => map::run(&mut ctx, &call),
+            "history" => history::run(&mut ctx, &call),
+            "links" => links::run(&mut ctx, &call),
+            "search" => search::run(&mut ctx, &call),
+            "note_append" => note_append::run(&mut ctx, &call),
+            _ => return None,
+        };
+        let mut answer = match result {
+            Ok(answer) => answer,
+            Err(e) => return Some(Err(e)),
+        };
+        answer.sort_all_keys();
+        if let Err(size) = exo_cli::fit::fit_or_size(&mut answer) {
+            return Some(Err(ToolError::invalid(
+                "arguments",
+                &format!(
+                    "the answer is {size} bytes of JSON even with its text and lists cut, more than the {} an answer holds; ask for less: a narrower range, a smaller limit, or verbosity concise",
+                    exo_cli::fit::ANSWER_MAX_BYTES
+                ),
+            )));
+        }
+        self.reads.record(name, &answer);
+        Some(Ok(answer))
+    }
+}
+
+impl exo_cli::ToolSet for Tools {
+    fn call(
+        &mut self,
+        name: &str,
+        args: &Map,
+        caller: Option<&Caller>,
+        context: &CallContext<'_>,
+        session: &exo_cli::SessionInfo<'_>,
+    ) -> Option<ToolResult> {
+        let client = match context.client {
+            Some(client) => client.harness(),
+            None => None,
+        };
+        self.run(name, args, context.given, caller, client, session.root_dir, session.config)
+    }
+}
+
+impl exo_cli::ToolSource for Source {
+    type Set = Tools;
+
+    fn open(&self, _root_dir: &Path, _config: &Config) -> Tools {
+        Tools::new()
+    }
+
+    /// Indexes the root (`repo` limits the run to one repository). Nothing is fetched:
+    /// with `fetch` asked for, the report is followed by [`NO_FETCH_NOTE`]. An error
+    /// carries the bare message the reference prints.
+    fn sync(
+        &self,
+        root_dir: &Path,
+        config: &Config,
+        fetch: bool,
+        repo: Option<&str>,
+    ) -> Option<core::result::Result<exo_cli::SyncDone, ToolError>> {
+        let options = SyncOptions { repo: repo.map(str::to_string) };
+        let report = match sync::sync(root_dir, config, &options) {
+            Ok(report) => report,
+            Err(e) => return Some(Err(ToolError::new(&e.code, &sync::failure_text(&e)))),
+        };
+        let mut notes = Vec::new();
+        if fetch {
+            notes.push(NO_FETCH_NOTE.to_string());
+        }
+        Some(Ok(exo_cli::SyncDone { report: report.to_json(), notes }))
+    }
+}
+
+pub use sync::{SyncOptions, SyncReport, default_root};
+
+#[cfg(test)]
+mod testkit;
+#[cfg(test)]
+mod tests;

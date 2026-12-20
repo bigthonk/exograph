@@ -1,0 +1,33 @@
+import|./pricing#default as fmt|-|1|7..10
+import|./pricing#quote|-|1|14..19
+import|./pricing#Money as Cents|-|1|21..35
+import|../lib/rates#* as rates|-|2|63..73
+import|@acme/pricing-client#Quote|-|3|109..114
+import|./polyfill|-|4|153..165
+import|./convert#convert|-|5|176..183
+import|./types#*|-|6|218..227
+type|Base|0|9|296..300
+type|Map|-|15|393..396
+type|Price|-|15|405..410
+type|Price|8|22|502..507
+type|Price|9|23|554..559
+type|Price|10|25|625..630
+call|rates.find|10|26|650..660
+call|String|10|26|661..667
+type|View|11|29|717..721
+type|Props|11|29|722..727
+type|Renderable|11|29|740..750
+type|rates.Sink|11|29|752..762
+type|Event|14|32|840..845
+type|Promise|14|32|848..855
+call|fetch|14|33|877..882
+client_url|/v1/quotes/{}|14|33|883..907
+type|ApiClient|15|36|952..961
+call|fmt|16|41|1015..1018
+call|quote|16|41|1019..1024
+type|Cents|17|44|1073..1078
+call|this.api.get|17|45|1092..1104
+type|Cents|17|45|1105..1110
+client_url|/v1/value|17|45|1112..1123
+type|Shape|21|54|1237..1242
+type|Shape|21|54|1247..1252

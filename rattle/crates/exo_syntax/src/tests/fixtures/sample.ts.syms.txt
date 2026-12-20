@@ -1,0 +1,26 @@
+0|-|interface|Price|9-13|262..368|230..261|export interface Price<T> extends Base
+1|0|field|Price.sku|10-10|305..316|-|sku: string
+2|0|field|Price.cents|11-11|320..333|-|cents: number
+3|0|method|Price.total|12-12|337..365|-|total(units: number): number
+4|-|type|PriceMap|15-15|370..420|-|export type PriceMap = Map<string, Price<number>>;
+5|-|enum|Tier|17-20|422..462|-|export enum Tier
+6|5|const|Tier.Free|18-18|443..447|-|Free
+7|5|const|Tier.Paid|19-19|451..459|-|Paid = 2
+8|-|function|lookup|22-22|464..516|-|declare function lookup(sku: string): Price<number>;
+9|-|function|lookup|23-23|517..568|-|export function lookup(sku: number): Price<number>;
+10|-|function|lookup|25-27|591..676|569..590|export function lookup(sku: any): Price<number>
+11|-|class|PriceView|29-47|678..1131|-|export default class PriceView extends View<Props> implements Renderable, rates.Sink
+12|11|field|PriceView.sku|30-30|767..792|-|private sku: string = "x"
+13|11|field|PriceView.shown|31-31|796..812|-|static shown = 0
+14|11|method|PriceView.onClick|32-34|816..913|-|onClick = async (event: Event): Promise<void> =>
+15|11|method|PriceView.constructor|36-38|918..981|-|constructor(private readonly api: ApiClient)
+16|11|method|PriceView.render|40-42|985..1046|-|render(): string
+17|11|method|PriceView.value|44-46|1050..1129|-|protected get value(): Cents
+18|-|class|Shape|49-51|1133..1184|-|abstract class Shape
+19|18|method|Shape.area|50-50|1158..1181|-|abstract area(): number
+20|-|module|Geometry|53-57|1186..1283|-|namespace Geometry
+21|20|function|Geometry.distance|54-56|1209..1281|-|export function distance(a: Shape, b: Shape): number
+22|-|function|double|59-59|1285..1344|-|export const double = (value: number): number =>
+23|-|function|named|60-62|1345..1416|-|export const named = function inner(value: number)
+24|-|var|counter|63-63|1421..1432|-|counter = 1
+25|-|var|other|64-64|1436..1445|-|other = 2

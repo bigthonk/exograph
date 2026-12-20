@@ -1,0 +1,12 @@
+[package]
+name = "exo_config"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+exo_access = { path = "../exo_access" }
+exo_write = { path = "../exo_write" }

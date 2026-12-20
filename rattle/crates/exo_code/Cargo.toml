@@ -1,0 +1,13 @@
+[package]
+name = "exo_code"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+exo_git = { path = "../exo_git" }
+exo_graph = { path = "../exo_graph" }
+exo_syntax = { path = "../exo_syntax" }
+
+[lints]
+workspace = true

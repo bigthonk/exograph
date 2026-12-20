@@ -1,0 +1,287 @@
+# exo_cli
+
+The `exograph` command line: a library with everything in it, and `skeleton/src/main.rs`, the
+skeleton binary `exograph-skeleton` (the library with `NoTools`). The complete program,
+binary `exograph`, is the crate `exograph`. Ported from the reference's `src/main.rs` and `src/mcp/clients.rs`, with the
+duties `exo_mcp` leaves to the binary (`fit_answer` from `src/mcp/support.rs`,
+`without_root_paths` from `src/mcp/mod.rs`, the serve functions of `src/mcp/server.rs`
+and `src/mcp/http.rs`) and `status` (`src/mcp/tools/status.rs`) for a root that has no
+index. Depends on `exo_access`, `exo_config`, `exo_http`, `exo_json`, `exo_mcp` and
+`exo_write`; not on `exo_notes` or `exo_history`. Std only.
+
+## State
+
+Works under cargo: 29 tests in `src/tests.rs` and 5 in `tests/reference.rs` pass, no
+warning. Not built with Bazel here (no Rattle toolchain on this machine). `BUILD.bazel`
+declares the `rattle_library` (all of `src/`) and its `rattle_test`; the `rattle_binary`
+`exograph_skeleton` is its own package, `skeleton/` (`skeleton/src/main.rs`, which cargo
+builds as the `exograph-skeleton` binary), because every rule in a package takes that
+package's `src/`, `specs/` and `proofs/` (Rattle's `docs/REFERENCE.md`, "A crate"). The
+library has `const_eval = True` for its `Duration` constant and its test static. None of
+it has been through Bazel. `specs/` is empty and `proofs/` has no files.
+
+| Command | Today |
+|---|---|
+| `--help`, `--version`, every usage error | the reference's bytes and exit codes |
+| `init` | as the reference, except starting `claude` and `codex` (see "Starting a program") |
+| `credential issue`, `revoke`, `list` | as the reference, through `exo_access` |
+| `serve` (stdio) | a full MCP session through `exo_mcp`; `status` answered, seven tools refused as not built |
+| `serve --http` | the same over `exo_http` and `exo_mcp`'s `Hosted`, with credentials |
+| `call` | the same validation and tools as a session; prints the answer or the error body |
+| `sync` | parsed exactly; opens the root, then asks `ToolSource::sync`; a source that answers `None` (`NoTools`) gets `refused`, "not built into this exograph binary yet" |
+
+## The seam for the tools crate
+
+`exo_mcp` asks an `exo_mcp::Tools` to run a validated call. Every session here gives it a
+`tools::SessionTools<S>`, which does the binary's duties around a `ToolSet`:
+
+```rust
+pub trait ToolSet: Send + 'static {
+    fn call(&mut self, name: &str, args: &Map, caller: Option<&Caller>,
+            context: &CallContext<'_>, session: &SessionInfo<'_>) -> Option<ToolResult>;
+    fn role(&self) -> &'static str { "reader" }      // "indexer" when the process indexes
+}
+pub trait ToolSource: Send + Sync + 'static {
+    type Set: ToolSet;
+    fn open(&self, root_dir: &Path, config: &Config) -> Self::Set;   // one per session
+    fn sync(&self, root_dir: &Path, config: &Config, fetch: bool, repo: Option<&str>)
+        -> Option<Result<SyncDone, ToolError>> { None }               // `exograph sync`
+}
+pub struct SyncDone { pub report: Value, pub notes: Vec<String> }
+pub struct SessionInfo<'a> { pub root_dir: &'a Path, pub config: &'a Config }
+```
+
+- `Some(answer)`: the set's answer. `SessionTools` sorts its keys, cuts it to 256 KiB
+  (`fit::fit_answer`), refuses it as `invalid_argument` on `arguments` when it is still
+  over, and takes the root's path out of an error (`<root>`).
+- `None` for `status`: this crate's `status::run`, with the set's `role`.
+- `None` for any other tool: `tools::not_built(name)`, which is
+  `{"error":{"code":"refused","message":"the <name> tool is not built into this exograph binary yet: this build answers status and nothing else","not_built":true,"tool":"<name>"}}`.
+
+`sync`: `Some(Ok(done))` prints each of `done.notes` as `exograph: <note>` on standard
+error, then `done.report` with sorted keys, indented, and exits 0 when its `ok` is
+`true`, else 1; `Some(Err(e))` prints `exograph: <message>` and exits 1; `None` is the
+refusal above.
+
+`NoTools` answers `None` to everything and is what `skeleton/src/main.rs` runs with. The crate
+that implements the eight tools writes a `ToolSource` and a `main` of its own:
+
+```rust
+fn main() -> std::process::ExitCode { exo_cli::run_process(its_crate::Source::new()) }
+```
+
+Nothing in this crate changes. `run_process_with(Platform { tools, runner, shutdown })`
+also takes the two other seams below. `a_tools_crate_plugs_in_through_the_seam` tests it.
+
+What `serve` does not do, because it belongs to crates that are not built yet: the
+indexer thread and its lease (so the role is always `reader` with `NoTools`), the commit
+timer of hosted mode, the read set, closing running calls with a grace on stdio (calls
+run one at a time on the reading thread, so the end of input is seen after the last
+answer).
+
+## `status` without an index
+
+`server` (version `0.1.0`, schema 1, role, organisation, the caller's agent, chain and
+trust, the vaults it reads and writes), `totals` and, at `detailed`, `author`
+(`exo_write::authors::session_author`) are worked out in full. Nothing here reads an
+index, so each configured repository is "configured, not indexed yet" (one entry per
+tracked ref, `lag_seconds: null`, counted as behind) and the vault counts are 0. On a root
+nobody has synced that is the reference's answer byte for byte; on a root the reference
+has indexed it is not, and the tools crate answers `status` itself through the seam.
+
+## Signals and the end of the process: what Rattle's std has
+
+- `std::process::exit(i32)`, `ExitCode` with `From<u8>`, and `Termination for ExitCode`
+  exist. `main` returns an `ExitCode`: 0, 1 (a command failed) or 2 (usage).
+- `std::signal::{Signal, Signals}` exists **in Rattle only** (Rust's std has nothing):
+  `Signals::new(&[Signal::Terminate, Signal::Interrupt])` blocks those signals for good
+  and must be called before the program starts any thread; `wait()` blocks for the next
+  one; `close()`. It is a `signalfd`.
+- Because Rust's std has no such thing and the conventions allow no `cfg`, this crate
+  cannot name it and still build under cargo. The seam is `serve::Shutdown`:
+
+  ```rust
+  pub trait Shutdown: Send + 'static { fn wait(&mut self) -> Option<String>; }
+  ```
+
+  `HttpServer::run` gives it a thread; when `wait` returns a name, the line
+  `<name>: stopping` is logged and `Hosted::shutdown` runs (refuse new requests, wait up
+  to 35 s for calls in flight, end the accept loop), then `serve` returns and the exit
+  code is 0. `NoSignals` returns `None`: the default disposition of SIGTERM and SIGINT
+  then ends the process on the spot, without that grace. A Rattle binary gets the
+  reference's behaviour with a `main` that makes the `Signals` first:
+
+  ```rust
+  struct Stop(std::signal::Signals);
+  impl exo_cli::Shutdown for Stop {
+      fn wait(&mut self) -> Option<String> {
+          match self.0.wait() {
+              Ok(std::signal::Signal::Interrupt) => Some("SIGINT".to_string()),
+              Ok(_) => Some("SIGTERM".to_string()),
+              Err(_) => None,
+          }
+      }
+  }
+  ```
+
+- Over stdio the end of input is the ordinary end. A stop signal ends the process;
+  nothing is half-written, because no tool of this build writes.
+- No panic hook is installed (the reference prints `exograph: thread ... panicked`):
+  Rattle's `panic::set_hook` takes a boxed closure, which the conventions steer away
+  from, and nothing here is meant to panic.
+
+## Starting a program
+
+Rattle's std has no `process::Command`. `init` registers Claude Desktop and Cursor by
+editing their JSON file, which needs none. Claude Code and Codex are registered by
+running `claude mcp add ...` and `codex mcp add ...`; that goes through
+
+```rust
+pub trait Runner { fn run(&mut self, program: &Path, args: &[String]) -> Result<RunOutput, String>; }
+```
+
+and `NoRunner` (what `main` uses) answers "this build of exograph cannot start another
+program". `init` then prints, as the reference does for any registration that failed,
+`not registered: could not run <path>: ...` with the line to add by hand, and exits 1.
+So with `NoRunner`, `exograph init` on a machine that has `claude` or `codex` on `PATH`
+makes the root, registers the JSON clients, and exits 1 for the one it could not start;
+`--no-clients` or `--client cursor` avoids that. The arguments (`command_args`) and the reading of
+the command's answer (`command_outcome`, "already exists" included) are pure functions
+and are tested.
+
+## Other duties from exo_mcp's NOTES.md
+
+| Duty | Here |
+|---|---|
+| cut a successful answer to 256 KiB | `fit::fit_answer`, a port; applied in `SessionTools::call` |
+| take the root's path out of errors | `tools::public_error`; `Host::public_text` for log lines |
+| read `exograph.toml` for each HTTP request | `CliHost::org` calls `Config::load` |
+| the tools of a new HTTP session | `CliHost::open`: the config as it is then; a config that cannot be read gives a session whose calls answer `internal` with the reason |
+| remove expired exchanged credentials | at start, then every ten minutes (`PRUNE_EVERY`) on a thread that ends with the server |
+| free file descriptors for the session caps | not measured: std cannot count descriptors, so `SessionCaps::contract()` (128, 32 a line) |
+| signals | the `Shutdown` seam above |
+| stdio: fatal handshake is exit 1, end of input exit 0 | `serve_stdio` |
+
+## Layout
+
+About 2,900 lines without tests, where the conventions ask for about 1,000. It splits
+into three crates, the first two without IO:
+
+| Would-be crate | Modules | Lines | IO |
+|---|---|---|---|
+| arguments and clients | `args`, `clients` | 846 | `clients`: the JSON config files, at the edge |
+| answers | `fit`, `status`, `tools` | 958 | `tools::root_texts` resolves one path |
+| program | `init`, `serve`, `run`, `lib`, `main` | 1,131 | everything |
+
+## Public API
+
+```
+parse_args(&[String], default_root) -> Result<Command, String>     USAGE     utf8_args
+Command::{Serve, ServeHttp, Sync, Call, CredentialIssue, CredentialRevoke, CredentialList, Init, Version, Help}
+Who { agent, as_, for_ }
+clients::{Client, Launch::{serve, shell_line, json_entry}, shell_quote, Env, find_on_path, stable_exe,
+          Outcome, Runner, RunOutput, NoRunner, installed, register, command_args, command_outcome,
+          json_config_place, json_config_path, add_server(old text, launch) -> Result<Option<new text>, String>,
+          write_replacing, json_error_text}
+init::{InitOptions, InitEnv, InitReport{text, failed}, init, open_root -> OpenRoot{dir, config},
+       new_person, existing_person}
+fit::{fit_answer(&mut Value, cap) -> bool, fit_or_size, ANSWER_MAX_BYTES}
+status::{status, run, Session, expand_repos, repo_glob_match, readable_vaults, writable_vaults, VERSION}
+tools::{ToolSet, ToolSource, SyncDone, SessionInfo, NoTools, SessionTools, not_built, tool_error,
+        root_texts, without_root, public_error}
+serve::{serve_stdio, serve_http, HttpServer::{bind, local_addr, stopper, run}, HttpStopper::stop,
+        CliHost, Log, StderrLog, Shutdown, NoSignals, bind_addresses, allowed_hosts, now_unix, Prefixed}
+run::{run_main(args, default_root, platform, stdin, &mut out, &mut err) -> u8,
+      run_process(tools), run_process_with(platform), Platform, Failure, caller_of, credential_json,
+      EXIT_OK, EXIT_FAILED, EXIT_USAGE}
+```
+
+`run_main` takes its streams, so the whole program runs inside a test.
+
+## Agreement with the reference
+
+`tests/reference.rs` runs both binaries in turn in one sandbox (an empty environment, a
+home of its own, nothing on `PATH`) and compares standard output, standard error, the
+exit code and every file left behind. It is outside `src/`, so only cargo builds it; it
+does nothing when `<repository>/target/release/exograph` is absent.
+
+| Group | Compared | Same |
+|---|---|---|
+| `--help`, `--version`, usage errors, not-a-root, arguments that are not JSON | 53 command lines | 53 |
+| `init`: new roots, existing roots, names, repositories, Cursor and Claude Desktop configs in a temp home | 25 scenarios (30 runs) | 25 |
+| `call status` and its errors: no caller, chains, `--agent`, `repo` globs, unknown tool, bad arguments, repositories not indexed, a team's agent with a pinned model | 3 scenarios (27 calls) | 3 |
+| `credential` and `serve` refusals | 2 scenarios (10 runs after `init`) | 2 |
+| a stdio session: initialize, tools/list, status, two failed calls, ping | 1 | 1, see below |
+
+By hand, with a shell script in the scratchpad, 77 more scenario lines were compared;
+the four that differ are differences 1, 3 and 8 below (three `serve` lines and one
+`credential list`).
+
+## Deliberate differences
+
+1. **The role is `reader`.** The reference's `serve` takes the indexer lease and says
+   `serving <dir> as indexer`; nothing here indexes. It also means no `index/` directory
+   appears under the root.
+2. **Answers come in the order asked.** The reference answers a `ping` while a tool call
+   is running; here one line is answered before the next is read. Same lines.
+3. **The handshake failure text** is `exo_mcp`'s (its NOTES.md, difference 5).
+4. **With `NoTools` (the skeleton binary), seven tools and `sync` are refused as not
+   built**, with the bodies above. The binary `exograph` of the crate `exograph` has
+   them all.
+5. **`claude` and `codex` are not started** (`NoRunner`).
+6. **Claude Desktop's directory** is chosen by `std::env::consts::OS == "macos"` at run
+   time where the reference uses `cfg!(target_os = "macos")`: the same directory on each
+   system, without a `cfg`.
+7. **A client's JSON config with the same key twice**: `exo_json` keeps the first
+   position and the last value; the reference's own reader keeps both entries. A number
+   is written back as `exo_json` prints it, which is `serde_json`'s form (compared for
+   `1.0`, `-0`, `1E5`, `0.1e-7`, `18446744073709551615`).
+8. **A credential file that is not JSON** is reported by `credential list` in
+   `exo_access`'s words (`expected an object`), not `serde_json`'s
+   (`expected value at line 1 column 1`). That text comes from `exo_access`.
+9. **`status` on an indexed root** has no index to read (see above).
+10. **No panic hook**, no descriptor count, no vault commits in hosted mode.
+11. Text that is not JSON (`call`'s arguments, a client's config) is refused when
+    `exo_json` refuses it; the message is `serde_json`'s words from
+    `exo_mcp::serde_text::error_text`, and `exo_json`'s own only if that has none.
+12. `write_replacing` removes its temporary file also when writing it failed.
+
+## std APIs
+
+`env::{args_os, var_os, home_dir, current_dir, current_exe, split_paths, consts::OS}`,
+`fs::{read_to_string, canonicalize, metadata, rename, remove_file, File::create,
+File::set_permissions}`, `path::{Path, PathBuf, absolute}` (through `exo_write`),
+`io::{Read, Write, stdin, stdout, stderr}`, `net::{SocketAddr, ToSocketAddrs for &str}`,
+`thread::spawn` and `JoinHandle::join`, `sync::{Arc, Mutex, Condvar::wait_timeout}`,
+`time::{SystemTime, UNIX_EPOCH, Instant, Duration}`, `process::ExitCode`. Each was found
+in Rattle's library. The tests also use `net::TcpStream` and `sync::mpsc`; only
+`tests/reference.rs` uses `process::Command`.
+
+Recursion: the three walks of `fit` recurse over a JSON value and stop at depth 128
+(`fit::MAX_DEPTH`); everything else is loops. No `unsafe`, no `dyn`, no `cfg` but
+`cfg(test)`. The two threads of the HTTP server are `move` closures over `Arc`s.
+
+## Workarounds for sibling crates
+
+None was needed. One thing to know: `exo_access` words a broken credential file
+differently from the reference (difference 8).
+
+## Properties to prove first
+
+1. **`parse_args` is total**: it returns for every argument list and never panics; every
+   index is below `args.len()`.
+2. **The exit code is 0, 1 or 2**, and 2 exactly when `parse_args` or `utf8_args`
+   failed; then nothing was written to standard output and no file was touched.
+3. **`add_server` only adds**: for `add_server(Some(t), l) = Ok(Some(u))`, `u` parses,
+   every key and value of `t` is in `u` in its order, and `u` has
+   `mcpServers.exograph == l.json_entry()`; `add_server(Some(u), l) = Ok(None)`.
+4. **`shell_quote` round-trips**: a POSIX shell reads `shell_quote(w)` back as `w`.
+5. **`fit_answer` never grows an answer beyond its marks and never touches a location**:
+   every string under a key of `LOCATION_KEYS` is unchanged, every list keeps a prefix
+   of its items and at least one, and if it returns with the answer over the cap then no
+   content string is longer than 256 bytes and no list has two items.
+6. **`SessionTools::call` serves at most 256 KiB**: `Ok(v)` implies
+   `to_vec(v).len() <= ANSWER_MAX_BYTES` and `v` is sorted.
+7. **No error names the root**: for every error out of `SessionTools::call`, the message
+   does not contain the root's directory.
+8. **`init` on an existing root writes nothing under it.**

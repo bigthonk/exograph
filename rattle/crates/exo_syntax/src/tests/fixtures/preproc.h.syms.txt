@@ -1,0 +1,34 @@
+0|-|macro|PREPROC_H|2-2|18..36|-|#define PREPROC_H
+1|-|macro|X|4-4|46..58|36..45|#define X
+2|-|function|after_define|5-5|58..81|-|int after_define(void);
+3|-|function|in_ifdef|8-8|102..121|-|int in_ifdef(void);
+4|-|function|f|12-12|148..160|138..147|int f(void);
+5|-|function|g|15-15|176..188|-|int g(void);
+6|-|var|a|18-18|223..229|-|int a;
+7|-|var|b|20-20|248..254|-|int b;
+8|-|var|c|22-22|261..267|-|int c;
+9|-|macro|A|24-24|275..299|-|#define A
+10|-|macro|B|25-25|299..319|-|#define B
+11|-|macro|C|26-28|319..353|-|#define C(x)
+12|-|macro|D|29-29|353..363|-|#define D
+13|-|macro|E|30-30|363..386|-|#define E(a, ...)
+14|-|macro|F|31-31|386..399|-|# define F
+15|-|macro|LONG|32-34|399..447|-|#define LONG(a, b, \ c)
+16|-|macro|MULTI|45-46|602..633|-|#define MULTI
+17|-|var|after_multi|48-48|643..659|633..642|int after_multi;
+18|-|macro|BLANK|49-50|660..698|-|#define BLANK
+19|-|var|kept_after_blank|51-51|698..719|-|int kept_after_blank;
+20|-|macro|BLANK2|52-53|720..745|-|#define BLANK2
+21|-|var|kept_after_comment|54-54|745..768|-|int kept_after_comment;
+22|-|macro|BLANK3|55-57|769..808|-|#define BLANK3
+23|-|struct|s|58-67|808..899|-|struct s
+24|23|macro|s.FLD|59-59|819..833|-|#define FLD
+25|23|field|s.a|60-60|837..843|-|int a;
+26|-|enum|e|68-78|901..988|-|enum e
+27|26|const|e.A|69-69|914..915|-|A
+28|26|const|e.B|71-71|930..931|-|B
+29|26|const|e.C|74-74|958..963|-|C = 1
+30|26|const|e.C|76-76|974..979|-|C = 2
+31|-|function|h|79-110|990..1360|-|void h(void)
+32|31|macro|h.IN|80-80|1005..1018|-|#define IN
+33|31|function|h.if|106-108|1309..1351|-|else if( retry2(err) )

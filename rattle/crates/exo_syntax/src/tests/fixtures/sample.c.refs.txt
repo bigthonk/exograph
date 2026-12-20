@@ -1,0 +1,11 @@
+import|<stdio.h>|-|1|9..18
+import|fast.h|-|2|28..36
+type|node|8|16|234..238
+type|point_t|8|17|250..257
+type|node|21|35|571..575
+type|point_t|21|36|586..593
+call|make_point|21|36|603..613
+call|SQUARE|21|37|643..649
+call|hooks->audit|21|38|658..670
+call|printf|21|39|683..689
+call|fast_total|23|48|824..834

@@ -1,0 +1,27 @@
+0|-|module|limits|8-11|188..289|150..187|pub mod limits
+1|0|const|limits.MAX_UNITS|9-9|209..240|-|pub const MAX_UNITS: u32 = 500;
+2|0|var|limits.DEFAULT_CURRENCY|10-10|245..287|-|pub static DEFAULT_CURRENCY: &str = "EUR";
+3|-|module|rates|13-13|291..301|-|mod rates;
+4|-|struct|PricingClient|17-20|359..447|303..334|pub struct PricingClient<T: Clone>
+5|4|field|PricingClient.base|18-18|400..413|-|pub base: u32
+6|4|field|PricingClient.cache|19-19|419..444|-|cache: HashMap<String, T>
+7|-|struct|Cents|22-22|449..475|-|pub struct Cents
+8|-|enum|Tier|24-28|477..546|-|pub enum Tier
+9|8|const|Tier.Free|25-25|497..501|-|Free
+10|8|const|Tier.Paid|26-26|507..516|-|Paid(u32)
+11|8|const|Tier.Custom|27-27|522..543|-|Custom { floor: u32 }
+12|-|trait|Priced|30-38|548..677|-|pub trait Priced
+13|12|type|Priced.Output|31-31|571..583|-|type Output;
+14|12|method|Priced.price|33-33|589..612|-|fn price(&self) -> u32;
+15|12|method|Priced.doubled|35-37|618..675|-|fn doubled(&self) -> u32
+16|-|type|Quotes|40-40|679..716|-|pub type Quotes = Map<String, Cents>;
+17|4|method|PricingClient.new|44-49|794..918|756..789|pub fn new(base: u32) -> Self
+18|4|method|PricingClient.quote|52-60|955..1312|-|pub async fn quote(&self, tier: Tier) -> Result<Cents, crate::Error>
+19|4|type|PricingClient.Output|64-64|1357..1377|-|type Output = Cents;
+20|4|method|PricingClient.price|66-68|1383..1431|-|fn price(&self) -> u32
+21|-|macro|cents|71-75|1435..1509|-|macro_rules! cents { ($value:expr) => { Cents($value) }; }
+22|-|function|describe|77-83|1511..1661|-|fn describe<D>(tier: &D) -> String where D: std::fmt::Debug,
+23|-|function|router|85-89|1663..1821|-|pub fn router() -> Router
+24|-|function|show_claim|91-91|1823..1847|-|async fn show_claim()
+25|-|function|health|93-97|1849..1981|-|async fn health() -> &'static str
+26|-|function|legacy_total|100-100|2000..2047|-|fn legacy_total(cents: u32, units: u32) -> u32;

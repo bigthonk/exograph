@@ -1,0 +1,15 @@
+[package]
+name = "exo_search"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+exo_code = { path = "../exo_code" }
+exo_git = { path = "../exo_git" }
+exo_graph = { path = "../exo_graph" }
+exo_regex = { path = "../exo_regex" }
+exo_text = { path = "../exo_text" }
+
+[lints]
+workspace = true

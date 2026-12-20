@@ -1,0 +1,49 @@
+0|-|class|Probe|7-101|68..3796|52..67|@Deprecated public final class Probe<T extends Comparable<T> & java.io.Serializable> extends Outer<T>.Inner<String> implements Runnable
+1|0|field|Probe.A|10-10|233..319|210..228|@Inject private static final Map<String, List<Integer>> A = new HashMap<>(), B = null;
+2|0|field|Probe.B|10-10|233..319|-|@Inject private static final Map<String, List<Integer>> A = new HashMap<>(), B = null;
+3|0|field|Probe.xs|11-11|324..361|-|int[] xs = new int[3], ys[] = {1, 2};
+4|0|field|Probe.ys|11-11|324..361|-|int[] xs = new int[3], ys[] = {1, 2};
+5|0|field|Probe.foos|12-12|366..403|-|Foo[] foos = new Foo[] { new Foo() };
+6|0|field|Probe.qualified|13-13|408..483|-|java.util.List<a.b.Thing> qualified = new java.util.ArrayList<a.b.Thing>();
+7|0|method|Probe.Probe|17-17|529..549|-|Probe()
+8|0|method|Probe.Probe|18-18|554..580|-|Probe(int n)
+9|0|method|Probe.generic|19-19|585..692|-|<U extends Number> U generic(U u, final @Nullable String... rest) throws IOException, a.b.Err
+10|0|method|Probe.none|20-20|697..718|-|abstract void none();
+11|0|method|Probe.run|21-72|723..2745|-|void run()
+12|11|method|Probe.run.run|45-45|1538..1578|-|@Override public void run()
+13|11|class|Probe.run.Local|47-47|1604..1631|-|class Local
+14|13|method|Probe.run.Local.m|47-47|1618..1629|-|void m()
+15|11|class|Probe.run.Pair|48-48|1640..1668|-|record Pair(int a, Foo b)
+16|11|enum|Probe.run.E|49-49|1677..1689|-|enum E
+17|16|const|Probe.run.E.X|49-49|1686..1687|-|X
+18|11|interface|Probe.run.I|50-50|1698..1712|-|interface I
+19|0|enum|Probe.Kind|73-77|2750..2884|-|enum Kind implements Tag
+20|19|const|Probe.Kind.A|74-74|2785..2798|-|@Deprecated A
+21|19|const|Probe.Kind.B|74-74|2800..2831|-|B(1) { void m() { inside(); } }
+22|19|method|Probe.Kind.m|74-74|2807..2829|-|void m()
+23|19|const|Probe.Kind.C|74-74|2833..2834|-|C
+24|19|field|Probe.Kind.v|75-75|2844..2860|-|final int v = 0;
+25|19|method|Probe.Kind.Kind|76-76|2869..2878|-|Kind()
+26|0|interface|Probe.Api|78-83|2889..3044|-|interface Api<Q> extends Base<Q>, Other
+27|26|const|Probe.Api.LIMIT|79-79|2939..2963|-|int LIMIT = 1, MORE = 2;
+28|26|const|Probe.Api.MORE|79-79|2939..2963|-|int LIMIT = 1, MORE = 2;
+29|26|method|Probe.Api.d|80-80|2972..2991|-|default void d()
+30|26|method|Probe.Api.get|81-81|3000..3011|-|Q get(Q q);
+31|26|method|Probe.Api.s|82-82|3020..3038|-|static void s()
+32|0|interface|Probe.Ann|84-84|3049..3146|-|@interface Ann
+33|32|method|Probe.Ann.value|84-84|3066..3093|-|String value() default "x";
+34|32|method|Probe.Ann.xs|84-84|3094..3116|-|int[] xs() default {};
+35|32|method|Probe.Ann.type|84-84|3117..3133|-|Class<?> type();
+36|32|const|Probe.Ann.K|84-84|3134..3144|-|int K = 3;
+37|0|class|Probe.Rec|85-89|3151..3317|-|record Rec<T>(T value, @Nullable List<T> more) implements Tag
+38|37|method|Probe.Rec.Rec|87-87|3253..3285|-|Rec(int n)
+39|37|field|Probe.Rec.count|88-88|3294..3311|-|static int count;
+40|0|interface|Probe.S|90-90|3322..3358|-|sealed interface S permits S1, S2
+41|0|class|Probe.S1|91-91|3363..3398|-|non-sealed class S1 implements S
+42|0|class|Probe.Routes|92-100|3403..3794|-|@RequestMapping(value = "/base/") class Routes
+43|42|method|Probe.Routes.arr|94-94|3464..3503|-|@GetMapping({"/a", "/b"}) void arr()
+44|42|method|Probe.Routes.marker|95-95|3512..3540|-|@GetMapping void marker()
+45|42|method|Probe.Routes.scoped|96-96|3549..3594|-|@org.x.GetMapping("/scoped") void scoped()
+46|42|method|Probe.Routes.del|97-97|3603..3659|-|@DeleteMapping(path = "/d") @Other("/not") void del()
+47|42|method|Probe.Routes.put|98-98|3668..3739|-|@RequestMapping(value = "/m", method = RequestMethod.PUT) void put()
+48|42|method|Probe.Routes.bad|99-99|3748..3788|-|@PatchMapping("has space") void bad()

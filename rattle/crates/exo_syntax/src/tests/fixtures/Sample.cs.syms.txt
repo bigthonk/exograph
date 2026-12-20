@@ -1,0 +1,23 @@
+0|-|module|Acme.Pricing|6-62|115..1381|-|namespace Acme.Pricing
+1|0|class|Acme.Pricing.QuoteController|9-43|186..1056|144..181|[ApiController] [Route("api/[controller]")] public class QuoteController<T> : ControllerBase, IHandler where T : class
+2|1|field|Acme.Pricing.QuoteController._client|13-13|327..366|-|private readonly PricingClient _client;
+3|1|field|Acme.Pricing.QuoteController.Limit|14-14|375..404|-|public const int Limit = 500;
+4|1|field|Acme.Pricing.QuoteController.Count|15-15|413..443|-|public int Count
+5|1|field|Acme.Pricing.QuoteController.Changed|16-16|452..486|-|public event EventHandler Changed;
+6|1|method|Acme.Pricing.QuoteController.QuoteController|18-21|496..590|-|public QuoteController(PricingClient client)
+7|1|method|Acme.Pricing.QuoteController.Get|23-31|600..862|-|[HttpGet("{id}")] public async Task<Quote> Get(string id)
+8|1|method|Acme.Pricing.QuoteController.Audit|33-37|872..981|-|private void Audit()
+9|8|function|Acme.Pricing.QuoteController.Audit.Twice|35-35|915..949|-|int Twice(int value)
+10|1|class|Acme.Pricing.QuoteController.Cache|39-42|991..1050|-|class Cache
+11|10|method|Acme.Pricing.QuoteController.Cache.Clear|41-41|1025..1040|-|void Clear()
+12|0|interface|Acme.Pricing.IHandler|45-49|1062..1158|-|public interface IHandler
+13|12|method|Acme.Pricing.IHandler.Handle|47-47|1102..1122|-|void Handle(int id);
+14|12|field|Acme.Pricing.IHandler.Priority|48-48|1131..1152|-|int Priority
+15|0|struct|Acme.Pricing.Point|51-55|1164..1239|-|public struct Point
+16|15|field|Acme.Pricing.Point.X|53-53|1198..1211|-|public int X;
+17|15|field|Acme.Pricing.Point.Y|54-54|1220..1233|-|public int Y;
+18|0|enum|Acme.Pricing.Tier|57-57|1245..1280|-|public enum Tier
+19|18|const|Acme.Pricing.Tier.Free|57-57|1264..1268|-|Free
+20|18|const|Acme.Pricing.Tier.Paid|57-57|1270..1278|-|Paid = 2
+21|0|class|Acme.Pricing.Money|59-59|1286..1334|-|public record Money(int Cents, string Currency);
+22|0|type|Acme.Pricing.Visitor|61-61|1340..1379|-|public delegate int Visitor(int value);

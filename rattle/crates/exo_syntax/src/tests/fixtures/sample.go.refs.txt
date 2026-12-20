@@ -1,0 +1,36 @@
+import|fmt|-|5|69..74
+import|net/http|-|6|76..86
+import|example.test/acme/payments/svc/internal/util as util|-|8|89..140
+import|strings as .|-|9|142..153
+import|embed as _|-|10|155..164
+type|http.Handler|6|26|352..364
+type|Cache|6|27|367..372
+type|fmt.Stringer|10|33|469..481
+type|Client|-|38|523..529
+type|K|14|41|576..577
+type|V|14|42|583..584
+type|Client|17|46|632..638
+call|util.Round|17|47|681..691
+type|Pair|18|50|716..720
+type|K|18|50|721..722
+type|V|18|50|724..725
+type|K|18|50|736..737
+type|T|19|54|795..796
+call|len|19|55|820..823
+type|Client|20|59|855..861
+call|fmt.Println|20|60|874..885
+call|Total|20|60|886..891
+call|c.Price|20|61|911..918
+call|http.HandleFunc|20|62|925..940
+route|/v1/quotes|20|62|941..953
+call|mux.HandleFunc|20|63|970..984
+route|GET /v1/quotes/{id}|20|63|985..1006
+call|r.POST|20|64|1023..1029
+route|/v1/claims/:id|20|64|1030..1046
+call|http.Get|20|65|1062..1070
+client_url|https://rates.example.test/v1/rates|20|65|1071..1108
+call|audit|20|66|1123..1128
+call|ToUpper|20|66|1129..1136
+type|Pricer|20|67|1154..1160
+type|http.ResponseWriter|21|71|1195..1214
+type|http.Request|21|71|1219..1231

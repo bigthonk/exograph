@@ -1,0 +1,16 @@
+0|-|const|app|5-5|136..158|-|const app = express();
+1|-|const|LIMIT|6-6|159..177|-|const LIMIT = 500;
+2|-|var|requests|7-7|178..195|-|let requests = 0;
+3|-|class|QuoteView|12-29|227..529|197..226|class QuoteView extends BaseView
+4|3|field|QuoteView.count|13-13|264..280|-|static count = 0
+5|3|field|QuoteView.#secret|14-14|284..295|-|#secret = 1
+6|3|method|QuoteView.format|15-15|299..335|-|format = (cents) =>
+7|3|method|QuoteView.constructor|17-20|340..395|-|constructor(sku)
+8|3|method|QuoteView.render|22-24|399..486|-|render()
+9|3|method|QuoteView.label|26-28|490..527|-|get label()
+10|-|function|showQuote|32-35|551..732|531..550|async function showQuote(req, res)
+11|-|function|createQuote|37-40|734..851|-|const createQuote = async (req, res) =>
+12|-|function|pages|45-45|943..963|-|function* pages()
+13|-|function|helper|47-49|965..1018|-|exports.helper = function (value)
+14|3|method|QuoteView.reset|50-50|1020..1062|-|QuoteView.prototype.reset = function ()
+15|-|function|Page|53-60|1102..1235|-|function Page()

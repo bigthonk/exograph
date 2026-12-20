@@ -1,0 +1,10 @@
+import|os|-|1|7..9
+call|call_in_f|6|47|563..572
+call|module.decorator|-|54|682..698
+call|call_in_dec|-|54|708..719
+type|int|7|55|746..749
+type|str|7|55|754..757
+call|ctx|7|56|774..777
+call|c.run|7|57|800..805
+call|compute|26|100|1494..1501
+call|d.items|27|102|1572..1579

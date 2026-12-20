@@ -1,0 +1,739 @@
+//! Tests over a whole root: sync, then tools through `Tools::run`, as `exo_cli`
+//! calls them. The root is written by `testkit` without the git program.
+
+use exo_config::Config;
+use exo_json::{Map, Value};
+
+use crate::sync::{SyncOptions, sync};
+use crate::testkit::{self, TINY, TestRoot};
+use crate::{Tools, store};
+
+fn object(text: &str) -> Map {
+    match exo_json::parse(text) {
+        Ok(Value::Object(map)) => map,
+        other => panic!("not an object: {text}: {other:?}"),
+    }
+}
+
+/// One call as person:alex. `args` must carry the defaults the schema would fill.
+fn call(tools: &mut Tools, root: &TestRoot, tool: &str, args: &str) -> Result<Value, exo_mcp::ToolError> {
+    let config = Config::load(&root.dir).unwrap();
+    let caller = exo_access::caller_from_flags(&config.org, "person:alex", None).unwrap();
+    let args = object(args);
+    tools.run(tool, &args, &args, Some(&caller), None, &root.dir, &config).unwrap()
+}
+
+/// One call as `who` through `exo_cli`'s session tools and `exo_mcp`'s validation:
+/// the schema, the defaults and the cross-field rules, as a server session runs it.
+fn ask_as(root: &TestRoot, who: &str, tool: &str, args: &str) -> Result<Value, exo_mcp::ToolError> {
+    let config = Config::load(&root.dir).unwrap();
+    let caller = exo_access::caller_from_flags(&config.org, who, None).unwrap();
+    let catalog = std::sync::Arc::new(exo_mcp::Catalog::contract().unwrap());
+    let mut tools = exo_cli::SessionTools::new(catalog, &root.dir, config, Tools::new());
+    let given = object(args);
+    let id = exo_mcp::RequestId::Number(0);
+    let context = exo_mcp::CallContext { given: &given, client: None, protocol_version: None, request_id: &id };
+    exo_mcp::session::run_tool(&mut tools, tool, &given, Some(&caller), &context)
+}
+
+fn ask(root: &TestRoot, tool: &str, args: &str) -> Result<Value, exo_mcp::ToolError> {
+    ask_as(root, "person:alex", tool, args)
+}
+
+fn text(value: &Value, pointer: &str) -> String {
+    match value.pointer(pointer) {
+        Some(Value::String(text)) => text.clone(),
+        other => panic!("{pointer}: {other:?} in {}", exo_json::to_string(value)),
+    }
+}
+
+fn synced(what: &str) -> (TestRoot, Config) {
+    let root = testkit::root(what);
+    let config = Config::load(&root.dir).unwrap();
+    let report = sync(&root.dir, &config, &SyncOptions::default()).unwrap();
+    assert!(report.repos[1].error.is_none(), "{:?}", report.repos[1].error);
+    (root, config)
+}
+
+#[test]
+fn sync_indexes_a_root_and_a_second_run_reads_nothing() {
+    let root = testkit::root("sync");
+    let config = Config::load(&root.dir).unwrap();
+    let report = sync(&root.dir, &config, &SyncOptions::default()).unwrap();
+    assert!(!report.ok(), "one repository has no mirror");
+    assert_eq!(
+        report.repos[0].error.as_deref(),
+        Some("repository example.test/acme/absent has no mirror yet; sync it with fetching enabled")
+    );
+    let tiny = &report.repos[1];
+    assert_eq!(tiny.error, None);
+    assert_eq!(tiny.refs.len(), 2);
+    assert_eq!(tiny.refs[0].ref_name, "refs/heads/main");
+    assert_eq!(tiny.refs[0].old_head, None);
+    assert_eq!(tiny.refs[0].new_head, root.main);
+    assert_eq!(tiny.refs[0].files, 3);
+    assert_eq!(tiny.refs[1].ref_name, "refs/heads/feature");
+    assert_eq!(tiny.refs[1].new_head, root.feature);
+    assert_eq!(tiny.refs[1].files, 3);
+    // README, lib v2, the binary, the tool: lib v1 is in no tracked tree.
+    assert_eq!(tiny.new_blobs, 4);
+    assert_eq!(tiny.skipped_binary, 1);
+    assert_eq!((report.vault.notes, report.vault.lines, report.vault.defects), (1, 1, 1));
+
+    let state = store::read_state(&root.dir, TINY).unwrap();
+    assert_eq!(state.heads.len(), 2);
+    assert_eq!(state.counts.blobs, 4);
+    assert_eq!(state.counts.commits, 3);
+    assert_eq!(state.counts.skipped_binary, 1);
+    assert_eq!(state.counts.symbols, 3, "add, twice, greet");
+
+    let again = sync(&root.dir, &config, &SyncOptions::default()).unwrap();
+    let tiny = &again.repos[1];
+    assert!(!tiny.refs[0].moved() && !tiny.refs[1].moved());
+    assert_eq!((tiny.refs[0].files, tiny.new_blobs, tiny.removed_blobs), (0, 0, 0));
+    assert_eq!(store::read_state(&root.dir, TINY).unwrap(), state, "indexed_at stays");
+
+    let json = again.to_json();
+    assert_eq!(json.pointer("/repos/1/refs/0/moved"), Some(&Value::Bool(false)));
+    assert_eq!(json.pointer("/vault/drifted").and_then(Value::as_u64), Some(0));
+}
+
+#[test]
+fn sync_follows_a_moved_ref_and_forgets_a_ref_that_went() {
+    let (mut root, config) = synced("moved");
+    let next = root.git.commit(
+        &[("src/lib.rs", testkit::LIB_V1.as_bytes())],
+        &[root.main],
+        "Alex Example <alex@example.test>",
+        "Back to one function",
+    );
+    root.git.set_ref("refs/heads/main", &next);
+    std::fs::remove_file(root.git.dir.join("refs/heads/feature")).unwrap();
+    let report = sync(&root.dir, &config, &SyncOptions { repo: Some(TINY.to_string()) }).unwrap();
+    assert_eq!(report.repos.len(), 1);
+    let tiny = &report.repos[0];
+    assert_eq!(tiny.error, None);
+    assert_eq!(tiny.missing_refs, ["feature"]);
+    assert_eq!(tiny.refs.len(), 1);
+    assert_eq!(tiny.refs[0].old_head, Some(root.main));
+    assert_eq!(tiny.refs[0].new_head, next);
+    assert_eq!(tiny.new_blobs, 1, "lib v1");
+    assert_eq!(tiny.removed_blobs, 4);
+    let state = store::read_state(&root.dir, TINY).unwrap();
+    assert_eq!(state.heads.len(), 1);
+    assert_eq!(state.counts.commits, 3);
+    // Only the tracked ref's directory is left, holding only the new head's files.
+    let refs: Vec<_> = std::fs::read_dir(store::repo_dir(&root.dir, TINY).join("refs")).unwrap().collect();
+    assert_eq!(refs.len(), 1);
+    let dir = store::ref_dir(&store::repo_dir(&root.dir, TINY), "refs/heads/main");
+    assert!(store::graph_path(&dir, &next).exists());
+    assert!(!store::graph_path(&dir, &root.main).exists());
+    assert!(!store::history_path(&dir, &root.main).exists());
+    assert!(store::text_dir(&dir, &next).exists());
+    assert!(!store::text_dir(&dir, &root.main).exists());
+
+    let unknown = sync(&root.dir, &config, &SyncOptions { repo: Some("nope".to_string()) }).unwrap_err();
+    assert_eq!(unknown.code, "not_found");
+}
+
+#[test]
+fn a_view_opens_what_sync_wrote_and_says_what_is_missing() {
+    let (root, config) = synced("view");
+    let mut views = store::Views::new();
+    let view = views.repo(&root.dir, &config, TINY).unwrap();
+    assert_eq!(view.heads[0].commit, root.main);
+    assert_eq!(view.head(Some("feature")).unwrap(), 1);
+    assert_eq!(view.head(Some("nosuch")).unwrap_err().code, "not_found");
+    let (graph, inputs, _) = view.graph_parts(0).unwrap();
+    assert_eq!(inputs.files.len(), 3);
+    assert!(graph.file_by_path("src/lib.rs").is_some());
+    assert!(view.commit_indexed(&root.first).unwrap());
+    let parts = view.history_parts(1).unwrap();
+    assert_eq!(parts.index.commits.len(), 3);
+    assert_eq!(parts.ref_name, "refs/heads/feature");
+
+    let absent = views.repo(&root.dir, &config, "example.test/acme/absent").err().unwrap();
+    assert_eq!((absent.code.as_str(), absent.message.as_str()), ("not_indexed", "repository example.test/acme/absent has not been fetched yet"));
+    let unknown = views.repo(&root.dir, &config, "nope").err().unwrap();
+    assert_eq!((unknown.code.as_str(), unknown.message.as_str()), ("not_found", "no such repository: nope"));
+
+    // A mirror without an index.
+    let bare = testkit::root("bare");
+    let config = Config::load(&bare.dir).unwrap();
+    let e = store::Views::new().repo(&bare.dir, &config, TINY).err().unwrap();
+    assert_eq!((e.code.as_str(), e.message.as_str()), ("not_indexed", "repository example.test/acme/tiny has not been indexed yet"));
+}
+
+#[test]
+fn status_reports_the_index_and_the_callers_vaults() {
+    let (root, _) = synced("status");
+    let mut tools = Tools::new();
+    let concise = call(&mut tools, &root, "status", r#"{"verbosity":"concise"}"#).unwrap();
+    // Only what is behind is listed: the repository that was never fetched.
+    assert_eq!(
+        exo_json::to_string(concise.get("repos").unwrap()),
+        r#"[{"lag_seconds":null,"ref":"HEAD","repo":"example.test/acme/absent"}]"#
+    );
+    assert_eq!(exo_json::to_string(concise.get("totals").unwrap()), r#"{"behind":1,"max_lag_seconds":0,"repos":2}"#);
+    assert_eq!(concise.pointer("/vault/notes").and_then(Value::as_u64), Some(1));
+    assert_eq!(concise.pointer("/server/role").and_then(Value::as_str), Some("reader"));
+
+    let detailed = call(&mut tools, &root, "status", r#"{"verbosity":"detailed","repo":["example.test/acme/tiny"]}"#).unwrap();
+    let repos = detailed.get("repos").and_then(Value::as_array).unwrap();
+    assert_eq!(repos.len(), 2);
+    assert_eq!(repos[0].get("ref").and_then(Value::as_str), Some("refs/heads/main"));
+    assert_eq!(repos[0].get("indexed").and_then(Value::as_str), Some(root.main.to_hex().as_str()));
+    assert_eq!(repos[0].get("blobs").and_then(Value::as_u64), Some(4));
+    assert_eq!(repos[0].get("commits").and_then(Value::as_u64), Some(3));
+    assert_eq!(exo_json::to_string(repos[0].get("skipped").unwrap()), r#"{"binary":1,"not_utf8":0,"oversize":0}"#);
+    assert!(repos[1].get("blobs").is_none(), "counts are on the default ref's entry");
+    assert!(detailed.get("author").is_some());
+
+    let unknown = call(&mut tools, &root, "status", r#"{"verbosity":"concise","repo":["nope"]}"#).unwrap_err();
+    assert_eq!(unknown.message, "no such repository: nope");
+    assert_eq!(tools.read_set().tools.get("status"), Some(&2), "a failed call is not counted");
+}
+
+#[test]
+fn a_session_sees_the_vault_as_it_is_now() {
+    let (root, config) = synced("stale");
+    let mut notes = crate::notes::NotesState::new();
+    notes.refresh(&root.dir, &config).unwrap();
+    assert!(notes.from_disk, "the index sync wrote describes these files");
+    assert_eq!(notes.documents().len(), 1);
+    // A note written after the sync: the stamp no longer matches, the index is built
+    // in memory, and nothing under index/ changes.
+    let before = std::fs::read(store::vault_index_path(&root.dir)).unwrap();
+    std::fs::write(root.dir.join("vaults/person/alex/decisions/second.md"), testkit::NOTE.replace("Ledger", "Second")).unwrap();
+    notes.refresh(&root.dir, &config).unwrap();
+    assert!(!notes.from_disk);
+    assert_eq!(notes.documents().len(), 2);
+    assert_eq!(std::fs::read(store::vault_index_path(&root.dir)).unwrap(), before);
+    let mut tools = Tools::new();
+    let status = call(&mut tools, &root, "status", r#"{"verbosity":"concise"}"#).unwrap();
+    assert_eq!(status.pointer("/vault/notes").and_then(Value::as_u64), Some(2));
+    // A root that was never synced serves its notes all the same.
+    let fresh = testkit::root("nosync");
+    let status = call(&mut Tools::new(), &fresh, "status", r#"{"verbosity":"concise"}"#).unwrap();
+    assert_eq!(status.pointer("/vault/notes").and_then(Value::as_u64), Some(1));
+    assert_eq!(status.pointer("/totals/behind").and_then(Value::as_u64), Some(2));
+}
+
+#[test]
+fn symbol_answers_from_the_graph_sync_wrote() {
+    let (root, _) = synced("symbol");
+    let found = ask(&root, "symbol", r#"{"op":"definitions","name":"twice"}"#).unwrap();
+    assert_eq!(text(&found, "/symbols/0/loc/path"), "src/lib.rs");
+    assert_eq!(text(&found, "/symbols/0/loc/commit"), root.main.to_hex());
+    let callers = ask(&root, "symbol", r#"{"op":"callers","name":"add","repo":["example.test/acme/tiny"]}"#).unwrap();
+    assert_eq!(callers.get("edges").and_then(Value::as_array).map(|e| e.len()), Some(1));
+    // Only the feature branch has the Python file.
+    let main = ask(&root, "symbol", r#"{"op":"outline","repo":["example.test/acme/tiny"],"path":"tools/tool.py"}"#);
+    assert_eq!(main.unwrap_err().code, "not_found");
+    let feature = ask(&root, "symbol", r#"{"op":"outline","repo":["example.test/acme/tiny"],"path":"tools/tool.py","ref":"feature"}"#).unwrap();
+    assert_eq!(text(&feature, "/symbols/0/name"), "greet");
+    assert_eq!(text(&feature, "/resolved/0/ref"), "refs/heads/feature");
+    let invalid = ask(&root, "symbol", r#"{"op":"outline"}"#).unwrap_err();
+    assert_eq!(invalid.code, "invalid_argument");
+}
+
+#[test]
+fn history_answers_from_the_history_index_sync_wrote() {
+    let (root, _) = synced("history");
+    let tiny = r#""repo":["example.test/acme/tiny"]"#;
+    let log = ask(&root, "history", &format!(r#"{{"op":"log",{tiny}}}"#)).unwrap();
+    let commits = log.get("commits").and_then(Value::as_array).unwrap();
+    assert_eq!(commits.len(), 2);
+    assert_eq!(text(&log, "/commits/0/subject"), "Add twice");
+    assert_eq!(text(&log, "/commits/0/loc/commit"), root.main.to_hex());
+    assert_eq!(text(&log, "/commits/1/loc/commit"), root.first.to_hex());
+    // One commit a page, and the cursor continues where the page stopped.
+    let page = ask(&root, "history", &format!(r#"{{"op":"log","limit":1,{tiny}}}"#)).unwrap();
+    let cursor = text(&page, "/cursor");
+    let next = ask(&root, "history", &format!(r#"{{"op":"log","limit":1,{tiny},"cursor":"{cursor}"}}"#)).unwrap();
+    assert_eq!(text(&next, "/commits/0/loc/commit"), root.first.to_hex());
+    assert!(next.get("cursor").is_none());
+    // A cursor of another call is refused by field.
+    let other = ask(&root, "history", &format!(r#"{{"op":"log","path":"src/*",{tiny},"cursor":"{cursor}"}}"#)).unwrap_err();
+    assert_eq!((other.code.as_str(), other.field()), ("invalid_argument", Some("cursor")));
+    // The feature branch has a third commit, by another author.
+    let feature = ask(&root, "history", &format!(r#"{{"op":"log","ref":"feature",{tiny}}}"#)).unwrap();
+    assert_eq!(text(&feature, "/commits/0/subject"), "Add a tool");
+    assert_eq!(text(&feature, "/resolved/0/ref"), "refs/heads/feature");
+    let blame = ask(&root, "history", &format!(r#"{{"op":"blame","path":"src/lib.rs",{tiny}}}"#)).unwrap();
+    let spans = blame.get("blame").and_then(Value::as_array).unwrap();
+    assert_eq!(spans.len(), 2, "four lines of the first commit, four of the second");
+    let pickaxe = ask(&root, "history", &format!(r#"{{"op":"pickaxe","query":"twice",{tiny}}}"#)).unwrap();
+    assert_eq!(text(&pickaxe, "/commits/0/loc/commit"), root.main.to_hex());
+    let absent = ask(&root, "history", r#"{"op":"log","repo":["example.test/acme/absent"]}"#).unwrap_err();
+    assert_eq!(absent.code, "not_indexed");
+}
+
+#[test]
+fn read_serves_code_at_the_indexed_head_and_notes_through_the_gate() {
+    let (root, _) = synced("read");
+    let file = ask(&root, "read", r#"{"repo":"example.test/acme/tiny","path":"src/lib.rs"}"#).unwrap();
+    assert_eq!(text(&file, "/text"), testkit::LIB_V2);
+    assert_eq!(text(&file, "/loc/commit"), root.main.to_hex());
+    let symbol = ask(&root, "read", r#"{"repo":"example.test/acme/tiny","path":"src/lib.rs","symbol":"twice"}"#).unwrap();
+    assert_eq!(text(&symbol, "/text"), "pub fn twice(a: i32) -> i32 {\n    add(a, a)\n}\n");
+    // An anchor pins its own commit: the first commit has the one-function file.
+    let anchor = format!(r#"{{"anchor":"code://example.test/acme/tiny/src/lib.rs@{}"}}"#, root.first.to_hex());
+    assert_eq!(text(&ask(&root, "read", &anchor).unwrap(), "/text"), testkit::LIB_V1);
+    let binary = ask(&root, "read", r#"{"repo":"example.test/acme/tiny","path":"bin/blob.bin"}"#).unwrap_err();
+    assert_ne!(binary.code, "internal");
+    let missing = ask(&root, "read", r#"{"repo":"example.test/acme/tiny","path":"src/nope.rs"}"#).unwrap_err();
+    assert_eq!(missing.code, "not_found");
+    let commit = ask(&root, "read", &format!(r#"{{"repo":"example.test/acme/tiny","commit":"{}"}}"#, root.main.to_hex())).unwrap();
+    assert!(text(&commit, "/text").contains("+pub fn twice(a: i32) -> i32 {"));
+
+    let note = ask(&root, "read", r#"{"note":"decisions/ledger.md"}"#).unwrap();
+    assert_eq!(text(&note, "/text"), testkit::NOTE);
+    assert_eq!(text(&note, "/loc/vault"), "person/alex");
+    // Blake reads neither Alex's vault nor learns that the note exists.
+    let hidden = ask_as(&root, "person:blake", "read", r#"{"note":"decisions/ledger.md"}"#).unwrap_err();
+    assert_eq!(hidden.code, "not_found");
+    let nowhere = ask(&root, "read", r#"{"note":"decisions/none.md"}"#).unwrap_err();
+    assert_eq!(hidden.message.replace("ledger", "none"), nowhere.message, "hidden reads as absent");
+}
+
+#[test]
+fn map_describes_the_root_and_a_repository() {
+    let (root, _) = synced("map");
+    let top = ask(&root, "map", "{}").unwrap();
+    assert!(exo_json::to_string(&top).contains("example.test"));
+    let repo = ask(&root, "map", r#"{"node":"example.test/acme/tiny","verbosity":"detailed"}"#).unwrap();
+    let shown = exo_json::to_string(&repo);
+    assert!(shown.contains(r#""kind":"dir","node":"example.test/acme/tiny/src""#), "{shown}");
+    assert!(shown.contains(r#""languages":[{"bytes":105,"lang":"rust"}]"#), "{shown}");
+    assert_eq!(text(&repo, "/resolved/0/commit"), root.main.to_hex());
+    let unknown = ask(&root, "map", r#"{"node":"example.test/acme/nope"}"#).unwrap_err();
+    assert_eq!(unknown.code, "not_found");
+}
+
+#[test]
+fn note_append_writes_and_the_session_reads_it_back() {
+    let (root, _) = synced("append");
+    let config = Config::load(&root.dir).unwrap();
+    let caller = exo_access::caller_from_flags(&config.org, "person:alex", None).unwrap();
+    let catalog = std::sync::Arc::new(exo_mcp::Catalog::contract().unwrap());
+    let mut tools = exo_cli::SessionTools::new(catalog, &root.dir, config, Tools::new());
+    let id = exo_mcp::RequestId::Number(0);
+    let mut run = |tool: &str, args: &str| {
+        let given = object(args);
+        let context = exo_mcp::CallContext { given: &given, client: None, protocol_version: None, request_id: &id };
+        exo_mcp::session::run_tool(&mut tools, tool, &given, Some(&caller), &context)
+    };
+    // The session reads code first: the write's evidence is what it was served.
+    run("read", r#"{"repo":"example.test/acme/tiny","path":"src/lib.rs","symbol":"twice"}"#).unwrap();
+    let written = run(
+        "note_append",
+        r#"{"note":"decisions/doubling.md","title":"Doubling","type":"decision",
+            "observations":[{"category":"fact","text":"twice calls add with the same argument.","provenance":"stated","unsourced":"seen in the code"}]}"#,
+    )
+    .unwrap();
+    assert_eq!(text(&written, "/vault"), "person/alex");
+    let write_id = text(&written, "/write_id");
+    assert!(write_id.ends_with(".1"), "{write_id}");
+    // Without another sync: the session's index is rebuilt from the files.
+    let note = run("read", r#"{"note":"decisions/doubling.md"}"#).unwrap();
+    assert!(text(&note, "/text").contains("twice calls add with the same argument."));
+    let links = run("links", r#"{"note":"decisions/doubling.md","kind":["evidence"]}"#).unwrap();
+    let shown = exo_json::to_string(&links);
+    assert!(shown.contains("src/lib.rs") && shown.contains("twice"), "{shown}");
+    // An existing note is appended to only with its checksum.
+    let blind = run(
+        "note_append",
+        r#"{"note":"decisions/doubling.md","observations":[{"category":"fact","text":"x","provenance":"stated","unsourced":"seen in the code"}]}"#,
+    )
+    .unwrap_err();
+    assert_eq!(blind.code, "stale_checksum");
+    let second = run(
+        "note_append",
+        &format!(
+            r#"{{"note":"decisions/doubling.md","expected_checksum":"{}","observations":[{{"category":"fact","text":"add overflows like i32 does.","provenance":"inferred","unsourced":"seen in the code"}}]}}"#,
+            text(&written, "/checksum")
+        ),
+    )
+    .unwrap();
+    assert!(text(&second, "/write_id").ends_with(".2"));
+    // A stale checksum is refused with the current one.
+    let stale = run(
+        "note_append",
+        &format!(
+            r#"{{"note":"decisions/doubling.md","expected_checksum":"{}","observations":[{{"category":"fact","text":"x","provenance":"stated","unsourced":"seen in the code"}}]}}"#,
+            text(&written, "/checksum")
+        ),
+    )
+    .unwrap_err();
+    assert_eq!(stale.code, "stale_checksum");
+    assert_eq!(stale.extra.get("checksum").and_then(Value::as_str).map(str::to_string), Some(text(&second, "/checksum")));
+    let status = run("status", "{}").unwrap();
+    assert_eq!(status.pointer("/vault/notes").and_then(Value::as_u64), Some(2));
+    // Blake may not write to Alex's vault.
+    let refused = ask_as(
+        &root,
+        "person:blake",
+        "note_append",
+        r#"{"vault":"person/alex","note":"decisions/x.md","observations":[{"category":"fact","text":"x","provenance":"stated","unsourced":"seen in the code"}]}"#,
+    )
+    .unwrap_err();
+    assert_eq!(refused.code, "refused");
+}
+
+#[test]
+fn a_state_of_other_rules_is_not_indexed_until_the_next_sync() {
+    let (root, config) = synced("rules");
+    let path = store::repo_dir(&root.dir, TINY).join("state");
+    let written = std::fs::read_to_string(&path).unwrap();
+    let rules = format!("rules {}\n", exo_code::RULES_VERSION);
+    assert!(written.starts_with(&format!("exo_tools state 1 {rules}")));
+    std::fs::write(&path, written.replacen(&rules, "rules 0\n", 1)).unwrap();
+    let err = ask(&root, "symbol", r#"{"op":"definitions","name":"add","repo":["example.test/acme/tiny"]}"#).unwrap_err();
+    assert_eq!(err.code, "not_indexed");
+    let report = sync(&root.dir, &config, &SyncOptions { repo: Some(TINY.to_string()) }).unwrap();
+    assert_eq!(report.repos[0].error, None);
+    assert_eq!(report.repos[0].refs.iter().filter(|r| r.old_head.is_none()).count(), 2, "both refs indexed anew");
+    assert_eq!(std::fs::read_to_string(&path).unwrap().lines().next(), written.lines().next());
+    let found = ask(&root, "symbol", r#"{"op":"definitions","name":"add","repo":["example.test/acme/tiny"]}"#).unwrap();
+    assert_eq!(text(&found, "/symbols/0/name"), "add");
+}
+
+#[test]
+fn search_finds_code_notes_and_commits() {
+    let (root, _) = synced("search");
+    let code = ask(&root, "search", r#"{"query":"twice","scope":["code"]}"#).unwrap();
+    assert_eq!(text(&code, "/hits/0/loc/path"), "src/lib.rs");
+    assert_eq!(text(&code, "/hits/0/loc/commit"), root.main.to_hex());
+    let commits = ask(&root, "search", r#"{"query":"twice","scope":["commits"]}"#).unwrap();
+    assert_eq!(text(&commits, "/hits/0/loc/commit"), root.main.to_hex());
+    let notes = ask(&root, "search", r#"{"query":"ledger","scope":["notes"]}"#).unwrap();
+    assert_eq!(text(&notes, "/hits/0/loc/note"), "decisions/ledger.md");
+    // Blake's reach holds no vault with that note: the same question finds nothing.
+    let hidden = ask_as(&root, "person:blake", "search", r#"{"query":"ledger","scope":["notes"]}"#);
+    match hidden {
+        Ok(answer) => assert_eq!(answer.pointer("/hits").and_then(Value::as_array).map(|hits| hits.len()), Some(0)),
+        Err(e) => assert_ne!(e.code, "internal", "{e:?}"),
+    }
+    let bad = ask(&root, "search", r#"{"query":"(","mode":"regex"}"#).unwrap_err();
+    assert_eq!(bad.code, "invalid_argument");
+}
+
+#[test]
+fn a_name_no_file_can_have_is_not_found() {
+    let (root, _) = synced("longname");
+    let long = "a".repeat(300);
+    for (tool, args) in [
+        ("history", format!(r#"{{"op":"log","repo":["{TINY}"],"until":"{long}"}}"#)),
+        ("history", format!(r#"{{"op":"log","repo":["{TINY}"],"since":"x/{long}"}}"#)),
+        ("search", format!(r#"{{"query":"twice","scope":["commits"],"until":"{long}"}}"#)),
+        ("search", format!(r#"{{"query":"twice","scope":["code"],"as_of":"{long}"}}"#)),
+        ("read", format!(r#"{{"repo":"{TINY}","path":"src/lib.rs","ref":"{long}"}}"#)),
+        ("read", format!(r#"{{"repo":"{TINY}","path":"src/lib.rs","as_of":"{long}"}}"#)),
+        ("symbol", format!(r#"{{"op":"definitions","name":"add","repo":["{TINY}"],"ref":"{long}"}}"#)),
+        ("map", format!(r#"{{"node":"{TINY}","ref":"{long}"}}"#)),
+    ] {
+        let err = ask(&root, tool, &args).unwrap_err();
+        assert_eq!(err.code, "not_found", "{tool} {args}: {err:?}");
+    }
+}
+
+/// A note whose anchors cover every drift state and basis, against `main` of tiny.
+fn drift_note(root: &TestRoot) -> Vec<(String, &'static str, &'static str, bool)> {
+    let first = root.first.to_hex();
+    let main = root.main.to_hex();
+    let feature = root.feature.to_hex();
+    let t = format!("code://{TINY}");
+    // (anchor, drift, basis, whether a head was compared against)
+    let anchors: Vec<(String, &'static str, &'static str, bool)> = vec![
+        (format!("{t}/src/lib.rs#add@{first}"), "none", "symbol", true),
+        (format!("{t}/src/lib.rs#twice@{first}"), "changed", "symbol", true),
+        (format!("{t}/src/lib.rs#nope@{main}"), "gone", "symbol", true),
+        (format!("{t}/src/lib.rs#L1-L4@{first}"), "none", "lines", true),
+        (format!("{t}/src/lib.rs#L5-L7@{first}"), "changed", "lines", true),
+        (format!("{t}/src/lib.rs@{first}"), "changed", "blob", true),
+        (format!("{t}/README.md@{}", &first[..9]), "none", "blob", true),
+        (format!("{t}/README.md#Title@{first}"), "none", "blob", true),
+        (format!("{t}/tools/tool.py#greet@{feature}"), "gone", "symbol", true),
+        (format!("{t}/src@{main}"), "gone", "blob", true),
+        (format!("{t}@{first}"), "changed", "blob", true),
+        (format!("{t}@{main}"), "none", "blob", true),
+        (format!("{t}/README.md#L1-L1@0123456789abcdef0123456789abcdef01234567"), "unresolved", "lines", true),
+        ("code://example.test/acme/absent/src/a.rs#f@0123456789abcdef0123456789abcdef01234567".to_string(), "unresolved", "symbol", false),
+        ("code://example.test/other/unknown/a.rs@0123456789abcdef0123456789abcdef01234567".to_string(), "unresolved", "blob", false),
+    ];
+    let mut text = String::from("---\ntitle: Cited\ntype: note\nauthor: alex\n---\n# Cited\n\n## Observations\n\n");
+    for (anchor, _, _, _) in &anchors {
+        text.push_str(&format!(
+            "- [fact] Pinned {anchor} #stated (by:alex 2026-12-02) (unsourced - read the code) (2026-12-02)\n"
+        ));
+    }
+    let dir = root.dir.join("vaults/person/alex/notes");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("cited.md"), text).unwrap();
+    anchors
+}
+
+#[test]
+fn drift_is_the_same_in_read_links_search_status_and_sync() {
+    let root = testkit::root("drift");
+    let anchors = drift_note(&root);
+    let config = Config::load(&root.dir).unwrap();
+    let report = sync(&root.dir, &config, &SyncOptions::default()).unwrap();
+    let drifted = anchors.iter().filter(|a| a.1 != "none").count() as u64;
+    assert_eq!(report.vault.drifted, drifted);
+    let head = root.main.to_hex();
+
+    let expect = |found: &Value, at: &str| {
+        let anchor = text(found, "/anchor");
+        let want = anchors.iter().find(|a| a.0 == anchor).unwrap_or_else(|| panic!("{at}: {anchor}"));
+        assert_eq!((text(found, "/drift").as_str(), text(found, "/basis").as_str()), (want.1, want.2), "{at}: {anchor}");
+        let against = found.get("head").and_then(Value::as_str);
+        assert_eq!(against, if want.3 { Some(head.as_str()) } else { None }, "{at}: {anchor}");
+    };
+
+    // read: every anchor on its line at detailed; the note's list leaves `none` out.
+    let read = ask(&root, "read", r#"{"note":"notes/cited.md","verbosity":"detailed"}"#).unwrap();
+    let lines = read.get("lines").and_then(Value::as_array).unwrap();
+    assert_eq!(lines.len(), anchors.len());
+    for line in lines {
+        let on_line = line.get("anchors").and_then(Value::as_array).unwrap();
+        assert_eq!(on_line.len(), 1);
+        expect(&on_line[0], "read line");
+    }
+    let listed = read.get("drift").and_then(Value::as_array).unwrap();
+    assert_eq!(listed.len() as u64, drifted);
+    for item in listed {
+        expect(item, "read drift");
+        assert_ne!(text(item, "/drift"), "none");
+    }
+    let concise = ask(&root, "read", r#"{"note":"notes/cited.md","lines":[10,13]}"#).unwrap();
+    let listed = concise.get("drift").and_then(Value::as_array).unwrap();
+    assert_eq!(listed.len(), 2, "of lines 10 to 13, two drifted: {}", exo_json::to_string(&concise));
+    // A note that is not derived, or has no anchor, has the member all the same.
+    let ledger = ask(&root, "read", r#"{"note":"decisions/ledger.md"}"#).unwrap();
+    assert_eq!(exo_json::to_string(ledger.get("drift").unwrap()), "[]");
+
+    // links: the same drift on each anchor edge, and the groups count them.
+    let links = ask(&root, "links", r#"{"note":"notes/cited.md","kind":["anchor"],"limit":100}"#).unwrap();
+    let edges = links.get("edges").and_then(Value::as_array).unwrap();
+    assert_eq!(edges.len(), anchors.len());
+    for edge in edges {
+        expect(edge.get("drift").unwrap(), "links");
+    }
+    // The abbreviated commit is spelled out at the far end, as the reference stores it.
+    let abbreviated = edges.iter().find(|e| text(e, "/drift/anchor").contains("README.md@")).unwrap();
+    assert_eq!(text(abbreviated, "/to/commit"), root.first.to_hex());
+    let groups = ask(&root, "links", r#"{"note":"notes/cited.md","kind":["anchor"],"group_by":"drift"}"#).unwrap();
+    let mut counted: Vec<(String, u64)> = Vec::new();
+    for group in groups.get("groups").and_then(Value::as_array).unwrap() {
+        counted.push((text(group, "/key"), group.get("count").and_then(Value::as_u64).unwrap()));
+    }
+    counted.sort();
+    for state in ["none", "changed", "gone", "unresolved"] {
+        let want = anchors.iter().filter(|a| a.1 == state).count() as u64;
+        assert!(counted.contains(&(state.to_string(), want)), "{state}: {counted:?}");
+    }
+    assert_eq!(counted.len(), 4);
+    // Inwards from the code, the same edge with the same drift.
+    let inwards = ask(&root, "links", r#"{"repo":"example.test/acme/tiny","path":"src/lib.rs","direction":"in","limit":100}"#).unwrap();
+    let edges = inwards.get("edges").and_then(Value::as_array).unwrap();
+    assert_eq!(edges.len(), 6);
+    for edge in edges {
+        expect(edge.get("drift").unwrap(), "links inwards");
+    }
+
+    // search: a note hit's line carries the same anchors.
+    let found = ask(&root, "search", r#"{"query":"Pinned","scope":["notes"],"verbosity":"detailed","limit":50}"#).unwrap();
+    let hits = found.get("hits").and_then(Value::as_array).unwrap();
+    assert_eq!(hits.len(), anchors.len());
+    for hit in hits {
+        let on_line = hit.pointer("/line/anchors").and_then(Value::as_array).unwrap();
+        assert_eq!(on_line.len(), 1);
+        expect(&on_line[0], "search");
+    }
+
+    // status: the count, for a caller who reads the vault and for one who does not.
+    let status = ask(&root, "status", "{}").unwrap();
+    assert_eq!(status.pointer("/vault/drifted").and_then(Value::as_u64), Some(drifted));
+
+    // The head moves to `feature`: a session answers against the head that is indexed,
+    // and checks again once that head is the new one.
+    let mut views = store::Views::new();
+    let mut cache = crate::drift::DriftCache::new();
+    let target = |i: usize| {
+        let anchor = exo_vault::parse_anchor(&anchors[i].0, &[TINY]).unwrap();
+        exo_notes::drift::Target {
+            repo: anchor.repo.clone(),
+            repo_known: anchor.repo_known,
+            path: anchor.path.clone(),
+            fragment: anchor.fragment.as_ref().map(|f| f.as_text()),
+            commit: anchor.commit.clone(),
+        }
+    };
+    let (tool, whole) = (target(8), target(11));
+    let mut states = Vec::new();
+    for step in 0..3 {
+        if step == 1 {
+            root.git.set_ref("refs/heads/main", &root.feature);
+        }
+        if step == 2 {
+            let report = sync(&root.dir, &config, &SyncOptions::default()).unwrap();
+            // tools/tool.py is there at the new head; the tree of the old head is not its tree.
+            assert_eq!(report.vault.drifted, drifted);
+        }
+        let mut engine = crate::drift::DriftEngine::new(&root.dir, &config, &mut views, &mut cache);
+        let (a, b) = (engine.check(&tool), engine.check(&whole));
+        states.push((a.state.as_str(), b.state.as_str(), a.head, a.commit));
+    }
+    let (main, feature) = (Some(root.main.to_hex()), Some(root.feature.to_hex()));
+    assert_eq!(states[0], ("gone", "none", main.clone(), feature.clone()));
+    assert_eq!(states[1], states[0], "the mirror moved, the index did not");
+    assert_eq!(states[2], ("none", "changed", feature.clone(), feature));
+}
+
+/// One line is served the same way by `search` (a note hit's `line`), `read` (detailed
+/// `lines`) and `links` (the drift of its anchor edges), including a line written in
+/// the session, whose stamp carries the server's local date.
+#[test]
+fn search_read_and_links_serve_a_line_alike() {
+    let root = testkit::root("alike");
+    let _ = drift_note(&root);
+    let config = Config::load(&root.dir).unwrap();
+    sync(&root.dir, &config, &SyncOptions::default()).unwrap();
+    let anchor = format!("code://{TINY}/src/lib.rs#add@{}", root.first.to_hex());
+    let written = ask(
+        &root,
+        "note_append",
+        &format!(
+            r#"{{"note":"notes/again.md","title":"Again","type":"note","observations":[{{"category":"fact","text":"Pinned again {anchor}","provenance":"stated","unsourced":"read the code"}}]}}"#
+        ),
+    )
+    .unwrap();
+    let today = exo_write::Clock::today(&crate::localtime::LocalClock).to_string();
+    let found = ask(&root, "search", r#"{"query":"Pinned","scope":["notes"],"verbosity":"detailed","limit":50}"#).unwrap();
+    let mut lines: Vec<Value> = Vec::new();
+    let mut edges: Vec<Value> = Vec::new();
+    for note in ["notes/cited.md", "notes/again.md"] {
+        let read = ask(&root, "read", &format!(r#"{{"note":"{note}","verbosity":"detailed"}}"#)).unwrap();
+        lines.extend(read.get("lines").and_then(Value::as_array).unwrap().iter().cloned());
+        let links = ask(&root, "links", &format!(r#"{{"note":"{note}","kind":["anchor"],"limit":100}}"#)).unwrap();
+        edges.extend(links.get("edges").and_then(Value::as_array).unwrap().iter().cloned());
+    }
+    let hits = found.get("hits").and_then(Value::as_array).unwrap();
+    assert_eq!(hits.len(), lines.len(), "{}", exo_json::to_string(&written));
+    let mut stamped_today = 0;
+    for hit in hits {
+        let line = hit.get("line").unwrap();
+        let same = lines.iter().find(|l| l.get("loc") == line.get("loc")).unwrap();
+        assert_eq!(exo_json::to_string(line), exo_json::to_string(same));
+        if line.get("written").and_then(Value::as_str) == Some(today.as_str()) {
+            stamped_today += 1;
+        }
+        for drift in line.get("anchors").and_then(Value::as_array).unwrap() {
+            let edge = edges
+                .iter()
+                .find(|e| {
+                    e.pointer("/drift/anchor") == drift.get("anchor")
+                        && e.pointer("/drift/line") == drift.get("line")
+                        && e.pointer("/from/note") == line.pointer("/loc/note")
+                })
+                .unwrap();
+            assert_eq!(exo_json::to_string(edge.get("drift").unwrap()), exo_json::to_string(drift));
+        }
+    }
+    assert_eq!(stamped_today, 1, "the written line is stamped with the local date {today}");
+}
+
+/// Two repositories: `app` depends on `tiny` by package and calls its route.
+fn two_repositories(what: &str) -> (TestRoot, testkit::GitDir) {
+    let root = testkit::root(what);
+    let config = std::fs::read_to_string(root.dir.join("exograph.toml")).unwrap();
+    let text = config.replacen(
+        "\n[people.alex]",
+        "\n[[repo]]\nurl = \"https://example.test/acme/app.git\"\nid  = \"example.test/acme/app\"\n\n[people.alex]",
+        1,
+    );
+    std::fs::write(root.dir.join("exograph.toml"), text).unwrap();
+    let mut tiny = testkit::GitDir::create(&root.dir.join("mirrors/example.test/acme/tiny.git"));
+    let served = tiny.commit(
+        &[
+            ("Cargo.toml", b"[package]\nname = \"tiny\"\nversion = \"0.1.0\"\n"),
+            ("server.py", b"@app.get(\"/v1/items/{id}\")\ndef item(id):\n    pass\n"),
+        ],
+        &[root.main],
+        "Alex Example <alex@example.test>",
+        "Serve items",
+    );
+    tiny.set_ref("refs/heads/main", &served);
+    let mut app = testkit::GitDir::create(&root.dir.join("mirrors/example.test/acme/app.git"));
+    let start = app.commit(
+        &[
+            ("Cargo.toml", b"[package]\nname = \"app\"\n\n[dependencies]\ntiny = \"0.1\"\n"),
+            ("src/client.py", b"import requests\n\n\ndef load():\n    return requests.get(\"http://tiny.test/v1/items/7\")\r\n"),
+        ],
+        &[],
+        "Alex Example <alex@example.test>",
+        "Start",
+    );
+    app.set_ref("refs/heads/main", &start);
+    (root, tiny)
+}
+
+#[test]
+fn links_follow_package_and_route_edges_between_repositories() {
+    let (root, mut tiny) = two_repositories("xedge-links");
+    let config = Config::load(&root.dir).unwrap();
+    sync(&root.dir, &config, &SyncOptions::default()).unwrap();
+    let mut tools = Tools::new();
+    let args = r#"{"repo":"example.test/acme/app","direction":"out","kind":["package","route"],"depth":1,"limit":20,"verbosity":"detailed"}"#;
+    let out = call(&mut tools, &root, "links", args).unwrap();
+    let edges = out.get("edges").and_then(Value::as_array).unwrap();
+    assert_eq!(edges.len(), 2, "{}", exo_json::to_string(&out));
+    assert_eq!(text(&out, "/edges/0/kind"), "package");
+    assert_eq!(text(&out, "/edges/0/name"), "tiny");
+    assert_eq!(text(&out, "/edges/0/from/path"), "Cargo.toml");
+    assert_eq!(text(&out, "/edges/0/to/repo"), TINY);
+    assert_eq!(text(&out, "/edges/0/label/resolver"), "manifest");
+    assert_eq!(text(&out, "/edges/0/text"), "tiny = \"0.1\"");
+    assert_eq!(text(&out, "/edges/1/kind"), "route");
+    assert_eq!(text(&out, "/edges/1/name"), "/v1/items/{}");
+    assert_eq!(text(&out, "/edges/1/to/path"), "server.py");
+    assert_eq!(text(&out, "/edges/1/label/provenance"), "extracted");
+    // The consumer's line, without its carriage return.
+    assert_eq!(text(&out, "/edges/1/text"), "    return requests.get(\"http://tiny.test/v1/items/7\")");
+    assert_eq!(out.pointer("/edges/1/label/tier"), Some(&Value::from(4u64)));
+
+    // The other way, and grouped.
+    let inwards = call(&mut tools, &root, "links", r#"{"repo":"example.test/acme/tiny","path":"server.py","direction":"in","kind":["route","package"],"depth":1,"limit":20,"verbosity":"concise"}"#).unwrap();
+    assert_eq!(inwards.get("edges").and_then(Value::as_array).unwrap().len(), 1, "{}", exo_json::to_string(&inwards));
+    let groups = call(&mut tools, &root, "links", r#"{"repo":"example.test/acme/app","direction":"out","kind":["package","route"],"depth":1,"limit":20,"group_by":"tier","verbosity":"concise"}"#).unwrap();
+    assert_eq!(exo_json::to_string(groups.get("groups").unwrap()), r#"[{"count":1,"key":"1"},{"count":1,"key":"4"}]"#);
+
+    // The provider stops serving the route: the same session sees the edge go.
+    let quiet = tiny.commit(
+        &[("Cargo.toml", b"[package]\nname = \"tiny\"\nversion = \"0.1.0\"\n")],
+        &[root.main],
+        "Alex Example <alex@example.test>",
+        "Stop serving",
+    );
+    tiny.set_ref("refs/heads/main", &quiet);
+    sync(&root.dir, &config, &SyncOptions::default()).unwrap();
+    let after = call(&mut tools, &root, "links", args).unwrap();
+    let edges = after.get("edges").and_then(Value::as_array).unwrap();
+    assert_eq!(edges.len(), 1, "{}", exo_json::to_string(&after));
+    assert_eq!(text(&after, "/edges/0/kind"), "package");
+}
+
+#[test]
+fn map_lists_the_routes_a_repository_serves() {
+    let (root, _) = two_repositories("xedge-map");
+    let config = Config::load(&root.dir).unwrap();
+    sync(&root.dir, &config, &SyncOptions::default()).unwrap();
+    let out = ask(&root, "map", r#"{"node":"example.test/acme/tiny","verbosity":"detailed"}"#).unwrap();
+    let routes = out.get("routes").and_then(Value::as_array).unwrap();
+    assert_eq!(routes.len(), 1, "{}", exo_json::to_string(&out));
+    assert_eq!(text(&out, "/routes/0/name"), "/v1/items/{}");
+    assert_eq!(text(&out, "/routes/0/method"), "GET");
+    assert_eq!(text(&out, "/routes/0/loc/symbol"), "item");
+}

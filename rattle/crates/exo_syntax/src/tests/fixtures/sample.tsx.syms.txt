@@ -1,0 +1,4 @@
+0|-|interface|Props|4-6|66..100|-|interface Props
+1|0|field|Props.sku|5-5|86..97|-|sku: string
+2|-|function|QuoteCard|8-16|102..315|-|export function QuoteCard({ sku }: Props): JSX.Element
+3|-|function|Empty|18-18|317..358|-|export const Empty = () =>

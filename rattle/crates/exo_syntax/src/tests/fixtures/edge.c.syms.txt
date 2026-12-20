@@ -1,0 +1,105 @@
+0|-|type|p_t|6-6|121..158|111..120|typedef struct p { int x; } p_t, *pp;
+1|-|type|pp|6-6|121..158|-|typedef struct p { int x; } p_t, *pp;
+2|-|struct|p|6-6|129..148|-|struct p
+3|2|field|p.x|6-6|140..146|-|int x;
+4|-|var|v1|8-8|168..202|159..167|static struct q { int y; } v1, v2;
+5|-|var|v2|8-8|168..202|-|static struct q { int y; } v1, v2;
+6|-|struct|q|8-8|175..194|-|struct q
+7|6|field|q.y|8-8|186..192|-|int y;
+8|-|struct|r|10-10|212..259|203..211|struct r
+9|8|field|r.x|10-10|232..241|-|int x, y;
+10|8|field|r.y|10-10|232..241|-|int x, y;
+11|8|field|r.z|10-10|251..257|-|int z;
+12|-|enum|e|12-13|270..308|261..269|enum e
+13|12|const|e.A|12-12|288..289|-|A
+14|12|const|e.B|13-13|302..303|-|B
+15|12|const|e.C|13-13|305..306|-|C
+16|-|var|g1|15-15|319..330|310..318|int g1, g2;
+17|-|var|g2|15-15|319..330|-|int g1, g2;
+18|-|function|h|19-19|344..356|338..343|int h(void);
+19|-|function|k|20-20|357..369|-|int k(void);
+20|-|function|m|21-21|385..397|-|int m(void);
+21|-|const|LONE_A|23-23|446..456|-|LONE_A = 0
+22|-|const|LONE_B|23-23|458..464|-|LONE_B
+23|-|var|kept|25-25|494..515|468..493|enum { KEPT_A } kept;
+24|-|const|KEPT_A|25-25|501..507|-|KEPT_A
+25|-|type|fn_t|27-27|517..549|-|typedef int (*fn_t)(int a, T b);
+26|-|type|s_t|28-28|550..571|-|typedef struct s s_t;
+27|-|type|e_t|29-29|572..596|-|typedef enum { A1 } e_t;
+28|-|const|A1|29-29|587..589|-|A1
+29|-|type|arr_t|30-30|597..624|-|typedef T arr_t[4], *ptr_t;
+30|-|type|ptr_t|30-30|597..624|-|typedef T arr_t[4], *ptr_t;
+31|-|type|fv|31-31|625..646|-|typedef void fv(int);
+32|-|type|name_t|32-32|647..674|-|typedef void (name_t)(int);
+33|-|type|arr2_t|33-33|675..699|-|typedef int (arr2_t)[3];
+34|-|function|signal|36-36|770..816|-|extern int (*signal(int, void (*)(int)))(int);
+35|-|var|fp|37-37|817..837|-|int (*fp)(void) = 0;
+36|-|function|get|38-38|838..859|-|int *(*get(void))[3];
+37|-|var|tbl|39-39|860..900|-|static int (*const tbl[])(int) = { f1 };
+38|-|function|cf|40-40|914..927|-|int cf(void);
+39|-|function|cg|41-41|941..954|-|int cg(void);
+40|-|var|var|44-44|972..982|-|int (var);
+41|-|function|g|45-45|983..1022|-|void g(void (cb)(int), int (x), T (y));
+42|-|var|names|46-46|1023..1065|-|static const char *names[] = { "a", "b" };
+43|-|var|tbl2|47-47|1066..1136|-|static struct s tbl2[] = { { .name = "x", .fn = go }, { "y", stop } };
+44|-|var|handlers|48-48|1137..1161|-|int (*handlers[3])(int);
+45|-|var|p|49-49|1162..1193|-|char *p, **q, r[3][4], (*s)[3];
+46|-|var|q|49-49|1162..1193|-|char *p, **q, r[3][4], (*s)[3];
+47|-|var|r|49-49|1162..1193|-|char *p, **q, r[3][4], (*s)[3];
+48|-|var|s|49-49|1162..1193|-|char *p, **q, r[3][4], (*s)[3];
+49|-|function|signal2|50-50|1194..1256|-|void (*signal2(int sig, void (*func)(int)))(int)
+50|-|function|alloc|51-51|1257..1281|-|T *alloc(void), x1, *x2;
+51|-|var|x1|51-51|1257..1281|-|T *alloc(void), x1, *x2;
+52|-|var|x2|51-51|1257..1281|-|T *alloc(void), x1, *x2;
+53|-|function|f|52-52|1282..1305|-|int f(void), g2(int a);
+54|-|function|g2|52-52|1282..1305|-|int f(void), g2(int a);
+55|-|function|f1|53-53|1306..1323|-|const T f1(void);
+56|-|function|f2|54-54|1324..1364|-|T const *f2(const struct s *restrict p);
+57|-|function|f3|55-55|1365..1415|-|static inline unsigned long f3(void)
+58|-|function|f4|56-56|1416..1434|-|unsigned f4(void);
+59|-|function|f5|57-57|1435..1463|-|long long unsigned f5(void);
+60|-|function|f6|58-58|1464..1484|-|unsigned T f6(void);
+61|-|function|f7|59-59|1485..1500|-|_Bool f7(void);
+62|-|function|f8|60-60|1501..1522|-|struct s f8(void)
+63|-|function|f9|61-61|1523..1539|-|enum e f9(void);
+64|-|function|f10|62-62|1540..1573|-|void f10(int n, int a[static n]);
+65|-|function|f11|63-63|1574..1593|-|void f11(int, ...);
+66|-|function|f12|64-64|1594..1605|-|void f12();
+67|-|function|f13|65-65|1606..1643|-|T f13(a, b) T2 a; T3 b;
+68|-|function|k2|66-66|1644..1673|-|int k2(a, b)
+69|-|function|f14|67-70|1674..1790|-|void f14(unsigned a, T, U u, const V, W *, X x[], Y (*)(Z), unsigned b c)
+70|-|function|f15|71-71|1791..1843|-|int f15(void) __attribute__((format(printf, 1, 2)));
+71|-|function|f16|72-72|1844..1902|-|__attribute__((unused)) static int f16(void)
+72|-|function|f17|73-73|1903..1931|-|void f17(void) NOEX
+73|-|function|f18|74-74|1932..1962|-|void f18(void) MAC(x)
+74|-|function|f19|75-76|1963..2024|-|static const char *f19(const char *beg) WARN_UNUSED_RESULT;
+75|-|struct|packed|78-78|2026..2074|-|struct packed
+76|75|field|packed.a|78-78|2042..2048|-|int a;
+77|-|struct|packed2|79-79|2076..2125|-|struct __attribute__((packed)) packed2
+78|77|field|packed2.b|79-79|2117..2123|-|int b;
+79|-|type|u_t|80-80|2127..2185|-|typedef struct { int c; } __attribute__((aligned(8))) u_t;
+80|-|var|c|80-80|2144..2150|-|int c;
+81|-|var|anon|81-81|2186..2209|-|struct { int a; } anon;
+82|-|var|a|81-81|2195..2201|-|int a;
+83|-|enum|named|82-82|2210..2233|-|enum named : int
+84|83|const|named.N1|82-82|2229..2231|-|N1
+85|-|enum|vals|83-89|2235..2310|-|enum vals
+86|85|const|vals.VA|85-85|2264..2275|2251..2259|VA = 1 << 2
+87|85|const|vals.VB|87-87|2291..2300|2281..2286|VB = f(3)
+88|85|const|vals.VC|88-88|2306..2308|-|VC
+89|-|struct|outer|90-99|2312..2477|-|struct outer
+90|89|field|outer.a|92-92|2338..2350|-|T2 a : 3, b;
+91|89|field|outer.b|92-92|2338..2350|-|T2 a : 3, b;
+92|89|field|outer.cb|93-93|2355..2369|-|T3 (*cb)(U u);
+93|89|method|outer.fn|94-94|2374..2384|-|int fn(V);
+94|89|field|outer.m|95-95|2389..2412|-|struct in { int z; } m;
+95|89|struct|outer.in|95-95|2389..2409|-|struct in
+96|95|field|outer.in.z|95-95|2401..2407|-|int z;
+97|89|field|outer.w|96-96|2426..2432|-|int w;
+98|89|field|outer.un|97-97|2440..2460|-|union { int q; } un;
+99|89|field|outer.q|97-97|2448..2454|-|int q;
+100|-|type|ll_t|100-100|2479..2516|-|__extension__ typedef long long ll_t;
+101|-|var|Y|102-102|2520..2524|-|X Y;
+102|-|var|y|105-105|2549..2565|-|static FOO(x) y;
+103|-|type|v_u64|110-110|2711..2753|-|typedef __vector unsigned long long v_u64;
+104|-|function|GENERATE_TEST|111-115|2754..2835|-|GENERATE_TEST(dict) GENERATE_TEST(table) int main(void)
