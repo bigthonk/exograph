@@ -119,10 +119,12 @@ fn a_server_clones_then_follows_its_remote_over_http() {
     assert_eq!(source.open(&root, &config).role(), "indexer");
     let first = git(&work, &["rev-parse", "main"]).trim().to_string();
     wait_for("the first pass clones and indexes", || indexed_head(&root).as_deref() == Some(first.as_str()));
-    // The clone was a fetch: the remote is where the index is.
-    let seen = remote::read(&root, REPO);
-    assert_eq!(seen.error, None);
-    assert_eq!(seen.find("refs/heads/main").map(|r| r.remote.to_hex()), Some(first.clone()));
+    // The clone was a fetch: the remote is where the index is (recorded just after the
+    // state file is written).
+    wait_for("the clone is recorded as a check of the remote", || {
+        let seen = remote::read(&root, REPO);
+        seen.error.is_none() && seen.find("refs/heads/main").map(|r| r.remote.to_hex()) == Some(first.clone())
+    });
 
     // Upstream moves on: a poll sees it, and the sync that follows fetches it.
     std::fs::write(work.join("lib.rs"), "pub fn two() -> i32 {\n    2\n}\n").unwrap();
