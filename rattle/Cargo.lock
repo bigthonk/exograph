@@ -50,6 +50,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "exo_der"
+version = "0.0.0"
+
+[[package]]
 name = "exo_diff"
 version = "0.0.0"
 
@@ -189,6 +193,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "exo_trust"
+version = "0.0.0"
+dependencies = [
+ "exo_x509",
+]
+
+[[package]]
 name = "exo_vault"
 version = "0.0.0"
 dependencies = [
@@ -208,6 +219,17 @@ dependencies = [
 [[package]]
 name = "exo_x25519"
 version = "0.0.0"
+
+[[package]]
+name = "exo_x509"
+version = "0.0.0"
+dependencies = [
+ "exo_der",
+ "exo_ecdsa",
+ "exo_hash",
+ "exo_rsa",
+ "exo_sha512",
+]
 
 [[package]]
 name = "exograph"
