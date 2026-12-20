@@ -99,11 +99,14 @@ pub fn serve_stdio<S: ToolSource, R: Read, W: Write, L: Write>(
     log: &mut L,
 ) -> Result<()> {
     let catalog = contract_catalog()?;
+    source.start_serving(root_dir, &config);
     let set = source.open(root_dir, &config);
     let mut log = Prefixed::new(log);
     let _ = writeln!(log, "serving {} as {}", root_dir.display(), set.role());
     let mut tools = SessionTools::new(catalog, root_dir, config, set);
-    match stdio::serve(input, output, &mut log, server_info(), caller.as_ref(), &mut tools) {
+    let ended = stdio::serve(input, output, &mut log, server_info(), caller.as_ref(), &mut tools);
+    source.stop_serving();
+    match ended {
         End::Closed => Ok(()),
         End::Fatal(why) => Err(Error::internal(why)),
         End::Io(e) => Err(Error::internal(format!("the MCP service stopped: {e}"))),
@@ -299,7 +302,7 @@ pub struct HttpServer<S: ToolSource, L: Log> {
     hosted: Arc<Hosted<CliHost<S, L>>>,
     allow_remote: bool,
     root_dir: PathBuf,
-    role: &'static str,
+    config: Config,
 }
 
 impl<S: ToolSource, L: Log> HttpServer<S, L> {
@@ -317,7 +320,6 @@ impl<S: ToolSource, L: Log> HttpServer<S, L> {
         let addrs = bind_addresses(addr, allow_remote)?;
         let extra = allowed_hosts(allowed)?;
         let catalog = contract_catalog()?;
-        let role = source.open(root_dir, config).role();
         let mut bound: Option<Server> = None;
         let mut failure: Option<std::io::Error> = None;
         for one in &addrs {
@@ -346,7 +348,7 @@ impl<S: ToolSource, L: Log> HttpServer<S, L> {
         if removed > 0 {
             hosted.host().log.line(&format!("removed {removed} expired exchanged credentials"));
         }
-        Ok(HttpServer { server, hosted, allow_remote, root_dir: root_dir.to_path_buf(), role })
+        Ok(HttpServer { server, hosted, allow_remote, root_dir: root_dir.to_path_buf(), config: config.clone() })
     }
 
     /// The address bound, with the port the system chose for port 0.
@@ -361,14 +363,17 @@ impl<S: ToolSource, L: Log> HttpServer<S, L> {
     }
 
     /// Serves on this thread until `shutdown` says to stop (or a [`HttpStopper`] does).
-    /// Beside it run the thread that waits for `shutdown` and the ten-minute timer
-    /// that removes expired exchanged credentials.
+    /// Beside it run the thread that waits for `shutdown`, the ten-minute timer that
+    /// removes expired exchanged credentials, and whatever the tool source keeps
+    /// running while it serves ([`ToolSource::start_serving`]).
     pub fn run<D: Shutdown>(self, shutdown: D) {
         let local = self.server.local_addr();
+        let source = &self.hosted.host().source;
+        source.start_serving(&self.root_dir, &self.config);
+        let role = source.open(&self.root_dir, &self.config).role();
         self.hosted.host().log.line(&format!(
-            "serving {} as {} over HTTP at http://{local}/mcp",
+            "serving {} as {role} over HTTP at http://{local}/mcp",
             self.root_dir.display(),
-            self.role
         ));
         let over = Arc::new(Over { done: Mutex::new(false), changed: Condvar::new() });
 
@@ -397,6 +402,7 @@ impl<S: ToolSource, L: Log> HttpServer<S, L> {
         *lock(&over.done) = true;
         over.changed.notify_all();
         let _ = timer.join();
+        self.hosted.host().source.stop_serving();
     }
 }
 
