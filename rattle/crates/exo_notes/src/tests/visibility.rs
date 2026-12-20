@@ -283,14 +283,19 @@ fn changes_in_vaults_a_caller_cannot_read_change_none_of_its_answers() {
 /// them names the index, the snapshot or the world.
 #[test]
 fn query_modules_see_rows_through_the_gate_only() {
-    let mut sources: Vec<(&str, String)> = Vec::new();
-    for name in ["names", "lines", "read", "links", "citing", "readset", "search"] {
-        // Tests run in the package's directory.
-        let text = std::fs::read_to_string(format!("src/{name}.rs")).unwrap();
-        sources.push((name, text));
-    }
+    // The sources are read at compile time, so the test needs no files at run time:
+    // under Bazel a test does not run in the package directory, as it does under cargo.
+    let sources: [(&str, &str); 7] = [
+        ("names", include_str!("../names.rs")),
+        ("lines", include_str!("../lines.rs")),
+        ("read", include_str!("../read.rs")),
+        ("links", include_str!("../links.rs")),
+        ("citing", include_str!("../citing.rs")),
+        ("readset", include_str!("../readset.rs")),
+        ("search", include_str!("../search.rs")),
+    ];
     for (name, text) in &sources {
-        let text = text.as_str();
+        let text = *text;
         for word in ["Index", "Snapshot", "World", "Tables", "Parts"] {
             let mut rest = text;
             loop {

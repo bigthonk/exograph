@@ -1,6 +1,7 @@
 load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 rattle_library(
+    unproved_tests = ["tests"],
     name = "exo_notes",
     deps = [
         "//crates/exo_access",
@@ -15,6 +16,7 @@ rattle_library(
 
 # Runs the #[test] functions in src/ (Rattle's tests/runner/README.md).
 rattle_test(
+    proved = False,
     name = "exo_notes_test",
     size = "medium",
     crate = ":exo_notes",

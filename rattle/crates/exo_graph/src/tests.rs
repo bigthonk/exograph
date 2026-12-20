@@ -1629,7 +1629,7 @@ fn counterparts_are_capped_and_only_for_c() {
         .collect();
     for path in &paths {
         files.push(hand(
-            Box::leak(path.clone().into_boxed_str()),
+            path.clone().leak(),
             "c",
             &[("function", "f")],
             &[],

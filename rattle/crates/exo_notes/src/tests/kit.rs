@@ -73,7 +73,7 @@ pub fn write_fixture(dir: &std::path::Path) {
     for (rel, content) in FILES {
         let path = dir.join("vaults").join(VAULT).join(rel);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, content).unwrap();
+        std::fs::write(path, *content).unwrap();
     }
 }
 
