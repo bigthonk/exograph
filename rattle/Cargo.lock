@@ -161,6 +161,13 @@ name = "exo_sha512"
 version = "0.0.0"
 
 [[package]]
+name = "exo_smart"
+version = "0.0.0"
+dependencies = [
+ "exo_tls",
+]
+
+[[package]]
 name = "exo_syntax"
 version = "0.0.0"
 

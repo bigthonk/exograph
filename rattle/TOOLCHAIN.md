@@ -94,7 +94,7 @@ dependencies (each line needs only the lines above it):
 cd $EXO
 for c in exo_hash exo_inflate exo_json exo_diff exo_graph exo_http exo_regex exo_text exo_syntax \
          exo_sha512 exo_x25519 exo_hkdf exo_chacha exo_bignum exo_rsa exo_ecdsa \
-         exo_der exo_x509 exo_trust exo_tls \
+         exo_der exo_x509 exo_trust exo_tls exo_smart \
          exo_access exo_vault exo_git \
          exo_write exo_code exo_mcp \
          exo_config exo_notes exo_history exo_search \
@@ -211,9 +211,9 @@ If proofs block the bring-up:
   very large crates come close to AnTT's step limit. If it fails, split it by language
   or mark it `proved = False`. exo_tools and the crates above it then have to be
   unproved too.
-- **Loopback sockets in the sandbox.** The tests of exo_cli, exo_http and exo_mcp open
-  loopback sockets, and their `rattle_test`s carry the tag `needs_loopback`, as Rattle's
-  do. `.bazelrc` turns the sandbox's network off, as Rattle's does. If those tests fail
+- **Loopback sockets in the sandbox.** The tests of exo_cli, exo_http, exo_mcp and
+  exo_smart open loopback sockets, and their `rattle_test`s carry the tag
+  `needs_loopback`, as Rattle's do. `.bazelrc` turns the sandbox's network off, as Rattle's does. If those tests fail
   for that reason, run them with `--sandbox_default_allow_network=true`.
 - **exo_write's module named `core`.** In a `.rs` root, `core` is also a name for `std`.
   Whether a crate module called `core` shadows it as it does in rustc is unknown. If it
