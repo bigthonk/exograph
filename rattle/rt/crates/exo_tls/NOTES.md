@@ -18,15 +18,14 @@ Native crates with contracts, where one is merged and its API fits:
 - `//rt/crates/exo_trust:exo_trust_rt`: `verify_server`, `parse_host`, `TrustStore`.
   It is re-exported as `exo_trust`, the twin's name.
 
+- `//rt/crates/exo_x509:exo_x509_rt`: the leaf is parsed with its `parse` (total,
+  fails closed), so a parse error is the `X509Error` that `exo_trust_rt`'s
+  `TrustError::BadCertificate` holds. `verify_signature` checks the CertificateVerify;
+  it calls the dialect RSA and ECDSA crates and has no functional contract.
+
 Rust-dialect crates that are still needed:
 
 - `//rust/crates/exo_chacha`: no native crate is merged yet.
-- `//rust/crates/exo_x509` and `//rust/crates/exo_ecdsa`: `exo_trust_rt`'s API is
-  written with their types (`TrustError::BadCertificate(exo_x509::X509Error)`,
-  `PublicKeyInfo::Ec { curve: exo_ecdsa::Curve }`). The leaf is parsed with the same
-  `exo_x509` so that its error fits `TrustError`. `exo_x509_rt::verify_signature` has
-  no contract either (it calls the dialect RSA and ECDSA crates), so switching would
-  prove nothing more about the signature verdict.
 
 Not used: `exo_hkdf_rt`. It calls the Rust-dialect `exo_hash`, so its functions are
 unconfined and have no functional contract (its NOTES say so). `src/keys.rt` writes
@@ -160,11 +159,13 @@ It carries to `handshake` (`alpn_offered`), `connect_with` (`alpn_offered`: the 
   `#[unconfined]`. Only `seal`'s refusal (`too_long` leaves the keys unchanged) and
   `open`'s bounds are stated. The RFC 8448 records and the differential tests check them.
 - The meaning of the chain and signature verdicts. `Verdict(Chain, ..)` is
-  `exo_trust_rt::verify_server(..).is_ok()`, whose contract gives only that `Ok` needs a
-  chain of 1 to 16 certificates and a non-empty store. Its path checks, and
-  `exo_x509::verify_signature` for `Verdict(Signature, ..)`, call Rust-dialect crates
-  with no contracts. The proofs show that `Connected` needs three passing verdicts, not
-  that the chain and signature checks are right.
+  `exo_trust_rt::verify_server(..).is_ok()`. Its contract says that `Ok` needs a chain
+  of 1 to 16 certificates, a non-empty store, a leaf that `exo_x509_rt::parse` accepts
+  (fails closed) and a store anchor that does too. It does not say that the path
+  checks are right: host matching (`matches_dns_name`, `matches_ip`) has no functional
+  contract, and the signature checks, like `exo_x509_rt::verify_signature` for
+  `Verdict(Signature, ..)`, call the dialect RSA and ECDSA crates. The proofs show that
+  `Connected` needs three passing verdicts, not that those checks are right.
 - The Finished MAC in a contract. `finished_mac` equals `specs.verify_data`, `ct_eq`
   returning true implies equal bytes, and `keyed` names the server handshake secret, but
   `handshake`'s contract does not state that the server's Finished body equals
@@ -203,7 +204,6 @@ It carries to `handshake` (`alpn_offered`), `connect_with` (`alpn_offered`: the 
   with `as` casts. Every caller is within them.
 - The transcript is a local of `handshake`, passed to `read_message`, rather than a
   field of the reader, so that the contract can follow it.
-- `TlsError` is `#[partial]`, because `exo_trust_rt::TrustError`'s derived `Drop` is.
 - `unix_now` clamps a clock past `i64::MAX` seconds to `i64::MAX`. The twin's `as i64`
   wraps there.
 - Extra public items: `Fault`, `alert_name`, `Incoming`, `TlsStream::has_failed`,
@@ -212,13 +212,9 @@ It carries to `handshake` (`alpn_offered`), `connect_with` (`alpn_offered`: the 
 
 ## Library gaps
 
-- Dialect crates (`exo_x509`, `exo_ecdsa`) have types without Rattle `PartialEq`
-  (`SignatureAlgorithm`), and `exo_trust_rt::TrustError`'s equality is the loose one.
-  Tests compare them with `match`.
+- Tests compare errors with `match`.
 - `exo_hkdf_rt` has no functional contract (see Dependencies). Once it is built on
   `exo_hash_rt`, `src/keys.rt`'s HMAC and HKDF and their specs could move there.
-- `exo_trust_rt`'s API carries Rust-dialect types (`exo_x509::X509Error`), so a client
-  that uses it can't switch to `exo_x509_rt` for the leaf without converting errors.
 - A trait impl cannot add `ensures`, so the fail-closed contracts sit on `recv`/`send`
   and the `Read`/`Write` impls call those.
 - In `#[total]` tests, `assert!` becomes a proof goal. Tests that assert runtime values

@@ -811,7 +811,7 @@ fn the_client_hello_offers_one_suite_one_group_and_tls_1_3() {
 #[unconfined]
 fn certificate_verify_schemes_must_fit_the_key() {
     let root = unhex(ROOT);
-    let cert = match exo_x509::parse(&root) {
+    let cert = match exo_x509_rt::parse(&root) {
         Ok(c) => c,
         Err(_) => panic!("the test root"),
     };
