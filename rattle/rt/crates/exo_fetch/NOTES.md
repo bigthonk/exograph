@@ -112,8 +112,8 @@ order of steps.
   both (`proofs/Lib.antt`: `shaped-ids`, `hex-lower`, `listed-length`). Nothing after
   the checkpoint uses these facts as a contract. Reading `choose_listed`, a `BadId`
   refusal then cannot happen in `update` (no clause of `choose_native` says so);
-  `choose_listed` keeps its check, since `choose` takes any listing. Checked: requiring `length ≤ 999999` makes
-  the build fail.
+  `choose_listed` keeps its check, since `choose` takes any listing. Checked: requiring
+  `length ≤ 999999`, or `ids_ok ≡ false`, makes the build fail.
 - `parse_oid`, `missing_object` and `connect::missing` are total, with no functional
   contract. The other error builders format a `Path` or an `io::Error`, which may fail
   (`format-allowed` goals), so they stay partial.
@@ -305,7 +305,9 @@ the build fail.
   that id"). The store may return an older copy from another pack or a loose file.
   Neither can happen unless `index_pack` or the object store is wrong. The twin has
   neither check, and would parse a corrupt copy instead. The second costs one more
-  SHA-1 over each new commit, tree and tag the walk reads (and a framed copy of it).
+  SHA-1 over each new object the walk reads, and a framed copy of it: commits, trees,
+  tags, and blobs that are wants or a tag's target (a tag of a large blob doubles that
+  blob in memory while it is checked).
   No contract of `check` says that the two refusals are made (the guards' results are
   not carried into a clause); the test
   `the_walk_refuses_an_unsorted_index_or_an_object_that_is_not_its_id` checks both.
@@ -455,6 +457,6 @@ bytes.
 ## Size
 
 The crate is 2,169 lines of library `.rt` (1,752 that are neither blank nor comments),
-375 of spec, 1,135 of proof and 2,391 of tests. The library is above the thousand
+375 of spec, 1,135 of proof and 2,392 of tests. The library is above the thousand
 lines `CONVENTIONS.md` asks for. If it grows, split the total core (`names`, `choose`,
 `text`, `merge_count`) from the IO shell.

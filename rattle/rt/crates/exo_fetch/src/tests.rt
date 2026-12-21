@@ -721,7 +721,8 @@ fn new_pack_order_and_object_ids_are_checked() {
         assert_eq!(connect::position(&vec![], Oid::from_hex(missing).unwrap().as_bytes()), None);
     }
 
-    // git's ids: `git hash-object` of an empty blob, of "hello\n", and the empty tree.
+    // git's ids: `git hash-object` of an empty blob, of "hello\n", of "hello world\n" (a
+    // two-digit length), and the empty tree.
     let id = |hex: &str| Oid::from_hex(hex).unwrap();
     let empty_blob = id("e69de29bb2d1d6434b8b29ae775ad8c2e48c5391");
     assert!(connect::names_object(Kind::Blob, b"", empty_blob.as_bytes()));
@@ -792,8 +793,8 @@ fn the_walk_refuses_an_unsorted_index_or_an_object_that_is_not_its_id() {
     };
     // A sound new pack passes: the object read back is its id.
     assert!(connect::check(&mut repo, &pack(&[&a]), &[a]).is_ok());
-    // A sorted index with nothing to read passes too (b's entry is never read).
-    assert!(connect::check(&mut repo, &pack(&[&a, &b]), &[]).is_ok());
+    // In a sorted index of two, a is found and read; b's entry is never read.
+    assert!(connect::check(&mut repo, &pack(&[&a, &b]), &[a]).is_ok());
     // b's entry reads back "a", which is not b.
     match connect::check(&mut repo, &pack(&[&b]), &[b]) {
         Err(Error::Refused(why)) => assert!(why.contains("does not hash to"), "{why}"),
