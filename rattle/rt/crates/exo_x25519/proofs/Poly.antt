@@ -1,0 +1,323 @@
+-- Polynomial identities the group law uses, over the integers. A = 486662.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌
+from native.Nat use add_comm, mul_comm
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+-- Doubling: (3u^2 + 2 A u + 1)^2 = (u^2 - 1)^2 + (A + 2u) * 4 u (u^2 + A u + 1),
+-- written without subtraction.
+pub dbl-poly : (u : ℕ) →
+    (3 * u * u + 2 * 486662 * u + 1) * (3 * u * u + 2 * 486662 * u + 1)
+      + 2 * (u * u)
+    ≡ (u * u) * (u * u) + 1
+      + (486662 + 2 * u) * (4 * u * (u * u + 486662 * u + 1))
+dbl-poly u = omega
+
+pub sq-succ : (u : ℕ) → (u + 1) * (u + 1) ≡ u * u + 2 * u + 1
+sq-succ u = omega
+
+-- (d + 2 z)^2 = d^2 + 4 (d + z) z
+pub dbl-expand : (d z : ℕ) →
+    (d + 2 * z) * (d + 2 * z) ≡ d * d + 4 * ((d + z) * z)
+dbl-expand d z = omega
+
+pub a24-four : 4 * 121665 ≡ 486660
+a24-four = omega
+
+pub a-from-a24 : 2 + 4 * 121665 ≡ 486662
+a-from-a24 = omega
+
+-- Doubling closure, cleared of subtraction.
+-- (w + A + 2u) (u - w)^2 + F(u) = N(u) (u - w) + F(w), written with the
+-- negative terms moved to the other side.
+pub dbl-close : (u w : ℕ) →
+    (w + 486662 + 2 * u) * (u * u + w * w) + (3 * u * u + 2 * 486662 * u + 1) * w
+      + (u * u * u + 486662 * u * u + u)
+    ≡ (w + 486662 + 2 * u) * (2 * u * w) + (3 * u * u + 2 * 486662 * u + 1) * u
+      + (w * w * w + 486662 * w * w + w)
+dbl-close u w = omega
+
+-- Expansions for the chord identity. Each product stays under the monomial limit.
+f3-of : (u2 d : ℕ) →
+    (u2 + d) * (u2 + d) + 486662 * (u2 + d) + 1
+      ≡ 1 + 486662 * d + 486662 * u2 + d * d + 2 * u2 * d + u2 * u2
+f3-of u2 d = omega
+
+x-of : (u2 d : ℕ) →
+    (u2 + d) * ((u2 + d) * (u2 + d) + 486662 * (u2 + d) + 1)
+      ≡ d + u2 + 486662 * d * d + 973324 * u2 * d + 486662 * u2 * u2
+        + d * d * d + 3 * u2 * d * d + 3 * u2 * u2 * d + u2 * u2 * u2
+x-of u2 d = omega
+
+y-of : (u2 : ℕ) →
+    u2 * (u2 * u2 + 486662 * u2 + 1) ≡ u2 + 486662 * u2 * u2 + u2 * u2 * u2
+y-of u2 = omega
+
+xl : ℕ → ℕ → ℕ
+xl u2 d = d + u2 + 486662 * d * d + 973324 * u2 * d + 486662 * u2 * u2
+
+xh : ℕ → ℕ → ℕ
+xh u2 d = d * d * d + 3 * u2 * d * d + 3 * u2 * u2 * d + u2 * u2 * u2
+
+x-split : (u2 d : ℕ) →
+    d + u2 + 486662 * d * d + 973324 * u2 * d + 486662 * u2 * u2
+      + d * d * d + 3 * u2 * d * d + 3 * u2 * u2 * d + u2 * u2 * u2
+      ≡ xl u2 d + xh u2 d
+unfolding xl xh
+x-split u2 d = omega
+
+xl2 : (u2 d : ℕ) →
+    xl u2 d * xl u2 d
+      ≡ d * d + 2 * u2 * d + u2 * u2 + 973324 * d * d * d + 2919972 * u2 * d * d
+        + 2919972 * u2 * u2 * d + 973324 * u2 * u2 * u2
+        + 236839902244 * d * d * d * d + 947359608976 * u2 * d * d * d
+        + 1421039413464 * u2 * u2 * d * d + 947359608976 * u2 * u2 * u2 * d
+        + 236839902244 * u2 * u2 * u2 * u2
+unfolding xl
+xl2 u2 d = omega
+
+xlxh : (u2 d : ℕ) →
+    xl u2 d * xh u2 d
+      ≡ d * d * d * d + 4 * u2 * d * d * d + 6 * u2 * u2 * d * d + 4 * u2 * u2 * u2 * d
+        + u2 * u2 * u2 * u2 + 486662 * d * d * d * d * d + 2433310 * u2 * d * d * d * d
+        + 4866620 * u2 * u2 * d * d * d + 4866620 * u2 * u2 * u2 * d * d
+        + 2433310 * u2 * u2 * u2 * u2 * d + 486662 * u2 * u2 * u2 * u2 * u2
+unfolding xl xh
+xlxh u2 d = omega
+
+xh2 : (u2 d : ℕ) →
+    xh u2 d * xh u2 d
+      ≡ d * d * d * d * d * d + 6 * u2 * d * d * d * d * d + 15 * u2 * u2 * d * d * d * d
+        + 20 * u2 * u2 * u2 * d * d * d + 15 * u2 * u2 * u2 * u2 * d * d
+        + 6 * u2 * u2 * u2 * u2 * u2 * d + u2 * u2 * u2 * u2 * u2 * u2
+unfolding xh
+xh2 u2 d = omega
+
+x2-of : (u2 d : ℕ) →
+    (d + u2 + 486662 * d * d + 973324 * u2 * d + 486662 * u2 * u2
+        + d * d * d + 3 * u2 * d * d + 3 * u2 * u2 * d + u2 * u2 * u2)
+      * (d + u2 + 486662 * d * d + 973324 * u2 * d + 486662 * u2 * u2
+        + d * d * d + 3 * u2 * d * d + 3 * u2 * u2 * d + u2 * u2 * u2)
+      ≡ d * d + 2 * u2 * d + u2 * u2 + 973324 * d * d * d + 2919972 * u2 * d * d
+        + 2919972 * u2 * u2 * d + 973324 * u2 * u2 * u2
+        + 236839902246 * d * d * d * d + 947359608984 * u2 * d * d * d
+        + 1421039413476 * u2 * u2 * d * d + 947359608984 * u2 * u2 * u2 * d
+        + 236839902246 * u2 * u2 * u2 * u2
+        + 973324 * d * d * d * d * d + 4866620 * u2 * d * d * d * d
+        + 9733240 * u2 * u2 * d * d * d + 9733240 * u2 * u2 * u2 * d * d
+        + 4866620 * u2 * u2 * u2 * u2 * d + 973324 * u2 * u2 * u2 * u2 * u2
+        + d * d * d * d * d * d + 6 * u2 * d * d * d * d * d
+        + 15 * u2 * u2 * d * d * d * d + 20 * u2 * u2 * u2 * d * d * d
+        + 15 * u2 * u2 * u2 * u2 * d * d + 6 * u2 * u2 * u2 * u2 * u2 * d
+        + u2 * u2 * u2 * u2 * u2 * u2
+x2-of u2 d =
+  let opened :
+      (xl u2 d + xh u2 d) * (xl u2 d + xh u2 d)
+        ≡ xl u2 d * xl u2 d + xl u2 d * xh u2 d + xh u2 d * xl u2 d + xh u2 d * xh u2 d =
+    omega in
+  let squared :
+      (d + u2 + 486662 * d * d + 973324 * u2 * d + 486662 * u2 * u2
+          + d * d * d + 3 * u2 * d * d + 3 * u2 * u2 * d + u2 * u2 * u2)
+        * (d + u2 + 486662 * d * d + 973324 * u2 * d + 486662 * u2 * u2
+          + d * d * d + 3 * u2 * d * d + 3 * u2 * u2 * d + u2 * u2 * u2)
+        ≡ (xl u2 d + xh u2 d) * (xl u2 d + xh u2 d) =
+    ap (λ t. t * t) (x-split u2 d) in
+  let low = xl2 u2 d in
+  let cross = xlxh u2 d in
+  let high = xh2 u2 d in
+  let swapped : xh u2 d * xl u2 d ≡ xl u2 d * xh u2 d = mul_comm (xh u2 d) (xl u2 d) in
+  let low-sum = d * d + 2 * u2 * d + u2 * u2 + 973324 * d * d * d + 2919972 * u2 * d * d
+      + 2919972 * u2 * u2 * d + 973324 * u2 * u2 * u2
+      + 236839902244 * d * d * d * d + 947359608976 * u2 * d * d * d
+      + 1421039413464 * u2 * u2 * d * d + 947359608976 * u2 * u2 * u2 * d
+      + 236839902244 * u2 * u2 * u2 * u2 in
+  let cross-sum = d * d * d * d + 4 * u2 * d * d * d + 6 * u2 * u2 * d * d + 4 * u2 * u2 * u2 * d
+      + u2 * u2 * u2 * u2 + 486662 * d * d * d * d * d + 2433310 * u2 * d * d * d * d
+      + 4866620 * u2 * u2 * d * d * d + 4866620 * u2 * u2 * u2 * d * d
+      + 2433310 * u2 * u2 * u2 * u2 * d + 486662 * u2 * u2 * u2 * u2 * u2 in
+  let high-sum = d * d * d * d * d * d + 6 * u2 * d * d * d * d * d + 15 * u2 * u2 * d * d * d * d
+      + 20 * u2 * u2 * u2 * d * d * d + 15 * u2 * u2 * u2 * u2 * d * d
+      + 6 * u2 * u2 * u2 * u2 * u2 * d + u2 * u2 * u2 * u2 * u2 * u2 in
+  squared ∙ opened
+    ∙ ap (λ t. t + xl u2 d * xh u2 d + xh u2 d * xl u2 d + xh u2 d * xh u2 d) low
+    ∙ ap (λ t. low-sum + t + xh u2 d * xl u2 d + xh u2 d * xh u2 d) cross
+    ∙ ap (λ t. low-sum + cross-sum + t + xh u2 d * xh u2 d) swapped
+    ∙ ap (λ t. low-sum + cross-sum + t + xh u2 d * xh u2 d) cross
+    ∙ ap (λ t. low-sum + cross-sum + cross-sum + t) high
+    ∙ omega
+
+y2-of : (u2 : ℕ) →
+    (u2 + 486662 * u2 * u2 + u2 * u2 * u2) * (u2 + 486662 * u2 * u2 + u2 * u2 * u2)
+      ≡ u2 * u2 + 973324 * u2 * u2 * u2 + 236839902246 * u2 * u2 * u2 * u2
+        + 973324 * u2 * u2 * u2 * u2 * u2 + u2 * u2 * u2 * u2 * u2 * u2
+y2-of u2 = omega
+
+xy-of : (u2 d : ℕ) →
+    (d + u2 + 486662 * d * d + 973324 * u2 * d + 486662 * u2 * u2
+        + d * d * d + 3 * u2 * d * d + 3 * u2 * u2 * d + u2 * u2 * u2)
+      * (u2 + 486662 * u2 * u2 + u2 * u2 * u2)
+      ≡ u2 * d + u2 * u2 + 486662 * u2 * d * d + 1459986 * u2 * u2 * d + 973324 * u2 * u2 * u2
+        + u2 * d * d * d + 236839902247 * u2 * u2 * d * d + 473679804492 * u2 * u2 * u2 * d
+        + 236839902246 * u2 * u2 * u2 * u2 + 486662 * u2 * u2 * d * d * d
+        + 1946648 * u2 * u2 * u2 * d * d + 2433310 * u2 * u2 * u2 * u2 * d
+        + 973324 * u2 * u2 * u2 * u2 * u2 + u2 * u2 * u2 * d * d * d
+        + 3 * u2 * u2 * u2 * u2 * d * d + 3 * u2 * u2 * u2 * u2 * u2 * d
+        + u2 * u2 * u2 * u2 * u2 * u2
+xy-of u2 d = omega
+
+s2d2 : (u2 d : ℕ) →
+    (486662 + u2 + (u2 + d)) * (486662 + u2 + (u2 + d)) * (d * d) * (d * d)
+      ≡ 236839902244 * d * d * d * d + 973324 * d * d * d * d * d
+        + 1946648 * u2 * d * d * d * d + d * d * d * d * d * d
+        + 4 * u2 * d * d * d * d * d + 4 * u2 * u2 * d * d * d * d
+s2d2 u2 d = omega
+
+open-sum : (x y : ℕ) → (x + y) * (x + y) ≡ x * x + x * y + y * x + y * y
+open-sum x y = omega
+
+two-mul : (a b : ℕ) → 2 * a * b ≡ 2 * (a * b)
+two-mul a b = omega
+
+four-comm : (a b : ℕ) → 4 * a * b ≡ 4 * b * a
+four-comm a b = omega
+
+-- Chord identity when the second u-coordinate is the first plus d.
+-- (u3 F3 - u2 F2)^2 + S^2 d^4 = (u2 u3 - 1)^2 d^2 + 2 S d^2 (u2 F2 + u3 F3),
+-- written by moving the negative terms onto the other side.
+pub chord-poly : (u2 d : ℕ) →
+    ((u2 + d) * ((u2 + d) * (u2 + d) + 486662 * (u2 + d) + 1)
+        + u2 * (u2 * u2 + 486662 * u2 + 1))
+      * ((u2 + d) * ((u2 + d) * (u2 + d) + 486662 * (u2 + d) + 1)
+        + u2 * (u2 * u2 + 486662 * u2 + 1))
+      + (486662 + u2 + (u2 + d)) * (486662 + u2 + (u2 + d)) * (d * d) * (d * d)
+      + 2 * u2 * (u2 + d) * (d * d)
+    ≡ (u2 * (u2 + d) * (u2 * (u2 + d)) + 1) * (d * d)
+      + 2 * (486662 + u2 + (u2 + d)) * (d * d)
+        * (u2 * (u2 * u2 + 486662 * u2 + 1)
+          + (u2 + d) * ((u2 + d) * (u2 + d) + 486662 * (u2 + d) + 1))
+      + 4 * (u2 * (u2 * u2 + 486662 * u2 + 1))
+        * ((u2 + d) * ((u2 + d) * (u2 + d) + 486662 * (u2 + d) + 1))
+chord-poly u2 d =
+  let xraw = (u2 + d) * ((u2 + d) * (u2 + d) + 486662 * (u2 + d) + 1) in
+  let yraw = u2 * (u2 * u2 + 486662 * u2 + 1) in
+  let x = d + u2 + 486662 * d * d + 973324 * u2 * d + 486662 * u2 * u2
+      + d * d * d + 3 * u2 * d * d + 3 * u2 * u2 * d + u2 * u2 * u2 in
+  let y = u2 + 486662 * u2 * u2 + u2 * u2 * u2 in
+  let x2 = d * d + 2 * u2 * d + u2 * u2 + 973324 * d * d * d + 2919972 * u2 * d * d
+      + 2919972 * u2 * u2 * d + 973324 * u2 * u2 * u2
+      + 236839902246 * d * d * d * d + 947359608984 * u2 * d * d * d
+      + 1421039413476 * u2 * u2 * d * d + 947359608984 * u2 * u2 * u2 * d
+      + 236839902246 * u2 * u2 * u2 * u2
+      + 973324 * d * d * d * d * d + 4866620 * u2 * d * d * d * d
+      + 9733240 * u2 * u2 * d * d * d + 9733240 * u2 * u2 * u2 * d * d
+      + 4866620 * u2 * u2 * u2 * u2 * d + 973324 * u2 * u2 * u2 * u2 * u2
+      + d * d * d * d * d * d + 6 * u2 * d * d * d * d * d
+      + 15 * u2 * u2 * d * d * d * d + 20 * u2 * u2 * u2 * d * d * d
+      + 15 * u2 * u2 * u2 * u2 * d * d + 6 * u2 * u2 * u2 * u2 * u2 * d
+      + u2 * u2 * u2 * u2 * u2 * u2 in
+  let y2 = u2 * u2 + 973324 * u2 * u2 * u2 + 236839902246 * u2 * u2 * u2 * u2
+      + 973324 * u2 * u2 * u2 * u2 * u2 + u2 * u2 * u2 * u2 * u2 * u2 in
+  let xy = u2 * d + u2 * u2 + 486662 * u2 * d * d + 1459986 * u2 * u2 * d + 973324 * u2 * u2 * u2
+      + u2 * d * d * d + 236839902247 * u2 * u2 * d * d + 473679804492 * u2 * u2 * u2 * d
+      + 236839902246 * u2 * u2 * u2 * u2 + 486662 * u2 * u2 * d * d * d
+      + 1946648 * u2 * u2 * u2 * d * d + 2433310 * u2 * u2 * u2 * u2 * d
+      + 973324 * u2 * u2 * u2 * u2 * u2 + u2 * u2 * u2 * d * d * d
+      + 3 * u2 * u2 * u2 * u2 * d * d + 3 * u2 * u2 * u2 * u2 * u2 * d
+      + u2 * u2 * u2 * u2 * u2 * u2 in
+  let hx : xraw ≡ x = x-of u2 d in
+  let hy : yraw ≡ y = y-of u2 in
+  let sum : xraw + yraw ≡ x + y = ap (λ t. t + yraw) hx ∙ ap (λ t. x + t) hy in
+  let sq : (xraw + yraw) * (xraw + yraw) ≡ (x + y) * (x + y) = ap (λ t. t * t) sum in
+  let opened : (x + y) * (x + y) ≡ x * x + x * y + y * x + y * y = open-sum x y in
+  let hx2 : x * x ≡ x2 = x2-of u2 d in
+  let hy2 : y * y ≡ y2 = y2-of u2 in
+  let hxy : x * y ≡ xy = xy-of u2 d in
+  let hyx : y * x ≡ xy = mul_comm y x ∙ hxy in
+  let flat :
+      (xraw + yraw) * (xraw + yraw) ≡ x2 + xy + xy + y2 =
+    sq ∙ opened
+      ∙ ap (λ t. t + x * y + y * x + y * y) hx2
+      ∙ ap (λ t. x2 + t + y * x + y * y) hxy
+      ∙ ap (λ t. x2 + xy + t + y * y) hyx
+      ∙ ap (λ t. x2 + xy + xy + t) hy2 in
+  let hs = s2d2 u2 d in
+  let left :
+      (xraw + yraw) * (xraw + yraw)
+        + (486662 + u2 + (u2 + d)) * (486662 + u2 + (u2 + d)) * (d * d) * (d * d)
+        + 2 * u2 * (u2 + d) * (d * d)
+      ≡ x2 + xy + xy + y2
+        + (236839902244 * d * d * d * d + 973324 * d * d * d * d * d
+          + 1946648 * u2 * d * d * d * d + d * d * d * d * d * d
+          + 4 * u2 * d * d * d * d * d + 4 * u2 * u2 * d * d * d * d)
+        + 2 * u2 * (u2 + d) * (d * d) =
+    ap (λ t. t
+        + (486662 + u2 + (u2 + d)) * (486662 + u2 + (u2 + d)) * (d * d) * (d * d)
+        + 2 * u2 * (u2 + d) * (d * d)) flat
+      ∙ ap (λ t. x2 + xy + xy + y2 + t + 2 * u2 * (u2 + d) * (d * d)) hs in
+  let right-sum : yraw + xraw ≡ y + x = ap (λ t. t + xraw) hy ∙ ap (λ t. y + t) hx in
+  let hsd :
+      2 * (486662 + u2 + (u2 + d)) * (d * d) * (yraw + xraw)
+        ≡ 2 * (486662 + u2 + (u2 + d)) * (d * d) * (y + x) =
+    ap (λ t. 2 * (486662 + u2 + (u2 + d)) * (d * d) * t) right-sum in
+  let h4 : 4 * yraw * xraw ≡ 4 * y * x =
+    ap (λ t. 4 * t * xraw) hy ∙ ap (λ t. 4 * y * t) hx in
+  let right :
+      (u2 * (u2 + d) * (u2 * (u2 + d)) + 1) * (d * d)
+        + 2 * (486662 + u2 + (u2 + d)) * (d * d) * (yraw + xraw)
+        + 4 * yraw * xraw
+      ≡ (u2 * (u2 + d) * (u2 * (u2 + d)) + 1) * (d * d)
+        + 2 * (486662 + u2 + (u2 + d)) * (d * d) * (y + x)
+        + 4 * y * x =
+    ap (λ t. (u2 * (u2 + d) * (u2 * (u2 + d)) + 1) * (d * d) + t + 4 * yraw * xraw) hsd
+      ∙ ap (λ t. (u2 * (u2 + d) * (u2 * (u2 + d)) + 1) * (d * d)
+          + 2 * (486662 + u2 + (u2 + d)) * (d * d) * (y + x) + t) h4 in
+  left ∙ omega ∙ sym right
+
+-- The same identity with the coordinates swapped.
+pub chord-poly-swap : (u3 d : ℕ) →
+    (u3 * (u3 * u3 + 486662 * u3 + 1)
+        + (u3 + d) * ((u3 + d) * (u3 + d) + 486662 * (u3 + d) + 1))
+      * (u3 * (u3 * u3 + 486662 * u3 + 1)
+        + (u3 + d) * ((u3 + d) * (u3 + d) + 486662 * (u3 + d) + 1))
+      + (486662 + (u3 + d) + u3) * (486662 + (u3 + d) + u3) * (d * d) * (d * d)
+      + 2 * (u3 + d) * u3 * (d * d)
+    ≡ ((u3 + d) * u3 * ((u3 + d) * u3) + 1) * (d * d)
+      + 2 * (486662 + (u3 + d) + u3) * (d * d)
+        * ((u3 + d) * ((u3 + d) * (u3 + d) + 486662 * (u3 + d) + 1)
+          + u3 * (u3 * u3 + 486662 * u3 + 1))
+      + 4 * ((u3 + d) * ((u3 + d) * (u3 + d) + 486662 * (u3 + d) + 1))
+        * (u3 * (u3 * u3 + 486662 * u3 + 1))
+chord-poly-swap u3 d =
+  let a = u3 * (u3 * u3 + 486662 * u3 + 1) in
+  let b = (u3 + d) * ((u3 + d) * (u3 + d) + 486662 * (u3 + d) + 1) in
+  let s1 = 486662 + u3 + (u3 + d) in
+  let s2 = 486662 + (u3 + d) + u3 in
+  let dd = d * d in
+  let base = chord-poly u3 d in
+  let hs : s2 ≡ s1 = omega in
+  let hab : a + b ≡ b + a = add_comm a b in
+  let hba : b + a ≡ a + b = add_comm b a in
+  let hmul : (u3 + d) * u3 ≡ u3 * (u3 + d) = mul_comm (u3 + d) u3 in
+  let left :
+      (a + b) * (a + b) + s2 * s2 * dd * dd + 2 * (u3 + d) * u3 * dd
+        ≡ (b + a) * (b + a) + s1 * s1 * dd * dd + 2 * u3 * (u3 + d) * dd =
+    ap (λ t. t * t + s2 * s2 * dd * dd + 2 * (u3 + d) * u3 * dd) hab
+      ∙ ap (λ t. (b + a) * (b + a) + t * t * dd * dd + 2 * (u3 + d) * u3 * dd) hs
+      ∙ ap (λ t. (b + a) * (b + a) + s1 * s1 * dd * dd + t * dd) (two-mul (u3 + d) u3)
+      ∙ ap (λ t. (b + a) * (b + a) + s1 * s1 * dd * dd + 2 * t * dd) hmul
+      ∙ ap (λ t. (b + a) * (b + a) + s1 * s1 * dd * dd + t * dd) (sym (two-mul u3 (u3 + d))) in
+  let right :
+      (u3 * (u3 + d) * (u3 * (u3 + d)) + 1) * dd
+        + 2 * s1 * dd * (a + b)
+        + 4 * a * b
+      ≡ ((u3 + d) * u3 * ((u3 + d) * u3) + 1) * dd
+        + 2 * s2 * dd * (b + a)
+        + 4 * b * a =
+    ap (λ t. (t * (u3 * (u3 + d)) + 1) * dd + 2 * s1 * dd * (a + b) + 4 * a * b) (sym hmul)
+      ∙ ap (λ t. ((u3 + d) * u3 * t + 1) * dd + 2 * s1 * dd * (a + b) + 4 * a * b) (sym hmul)
+      ∙ ap (λ t. ((u3 + d) * u3 * ((u3 + d) * u3) + 1) * dd + 2 * t * dd * (a + b) + 4 * a * b) (sym hs)
+      ∙ ap (λ t. ((u3 + d) * u3 * ((u3 + d) * u3) + 1) * dd + 2 * s2 * dd * t + 4 * a * b) hab
+      ∙ ap (λ t. ((u3 + d) * u3 * ((u3 + d) * u3) + 1) * dd + 2 * s2 * dd * (b + a) + t)
+          (four-comm a b) in
+  left ∙ base ∙ right
+

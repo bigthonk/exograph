@@ -2,5 +2,7 @@
 
 pub mod Field
 pub mod Ladder
+pub mod Curve
 pub from Field use *
 pub from Ladder use *
+pub from Curve use *

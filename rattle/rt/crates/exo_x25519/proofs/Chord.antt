@@ -1,0 +1,150 @@
+-- The chord and the difference chord, cleared of the slope denominator.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌
+from native.Bool use eqb, eqb-eq-false_iff
+from native.Nat use add_comm, mul-add, mul_assoc, mul_comm, one-mul, zero-mul
+from Rattle.exo_x25519_rt.crate.proofs.Cong use C, cadd, cadd-l, cadd-r, ccancel, cmul, cmul-l, cmul-r, cof, to
+from Rattle.exo_x25519_rt.crate.proofs.Lemmas use p_pos
+from Rattle.exo_x25519_rt.crate.proofs.Mod use
+    addm-c, below, inv-c, mulm-c, nz-below, sub-c, subm-lt
+from Rattle.exo_x25519_rt.specs.Curve use
+    Inverts, addm, curve_a, mulm, on_curve, slope_add, subm
+from Rattle.exo_x25519_rt.specs.Field use p
+from Rattle.exo_x25519_rt.specs.Ladder use finv
+from std.Bool use cond, false
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+zero-add : (b : ℕ) → 0 + b ≡ b
+zero-add b = omega
+
+-- A residue difference of two distinct residues is nonzero.
+pub subm-nz : (a b : ℕ) → a < p → b < p → ¬ (a ≡ b) → ¬ (subm a b % p ≡ 0)
+subm-nz a b la lb ne zero =
+  let ha : a % p ≡ a = below la in
+  let hb : b % p ≡ b = below lb in
+  let sb : subm a b < p = subm-lt a b in
+  let is0 : subm a b ≡ 0 = sym (below sb) ∙ zero in
+  let shifted : subm a b + b ≡ b = ap (λ t. t + b) is0 ∙ zero-add b in
+  let back : C p (subm a b + b) a = sub-c a b in
+  let same : C p b a = to {p = p} (subm a b + b) (sym shifted) ∙ back in
+  ne (sym ha ∙ sym same ∙ hb)
+
+abbrev pub du : ℕ → ℕ → ℕ
+du u3 u2 = subm u3 u2
+
+abbrev pub lam-sum : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+lam-sum cb u2 v2 u3 v3 = slope_add cb u2 v2 u3 v3
+
+abbrev pub lam-diff : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+lam-diff cb u2 v2 u3 v3 = slope_add cb u3 v3 u2 (subm 0 v2)
+
+abbrev pub u-sum : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+u-sum cb u2 v2 u3 v3 =
+    subm (subm (mulm cb (mulm (lam-sum cb u2 v2 u3 v3) (lam-sum cb u2 v2 u3 v3))) curve_a)
+      (addm u2 u3)
+
+abbrev pub u-diff : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+u-diff cb u2 v2 u3 v3 =
+    subm (subm (mulm cb (mulm (lam-diff cb u2 v2 u3 v3) (lam-diff cb u2 v2 u3 v3))) curve_a)
+      (addm u3 u2)
+
+pub slope-open : (cb u1 v1 u2 v2 : ℕ) → u1 < p → u2 < p → ¬ (u1 ≡ u2) →
+    slope_add cb u1 v1 u2 v2 ≡ mulm (subm v2 v1) (finv (subm u2 u1))
+unfolding slope_add
+slope-open cb u1 v1 u2 v2 l1 l2 ne =
+  let h1 : u1 % p ≡ u1 = below l1 in
+  let h2 : u2 % p ≡ u2 = below l2 in
+  let miss : ¬ (u1 % p ≡ u2 % p) = λ e. ne (sym h1 ∙ e ∙ h2) in
+  let bit : eqb (u1 % p) (u2 % p) ≡ false = (eqb-eq-false_iff (u1 % p) (u2 % p)).1 miss in
+  subst (λ t. cond t
+      (mulm (addm (mulm 3 (mulm u1 u1)) (addm (mulm (mulm 2 curve_a) u1) 1))
+        (finv (mulm (mulm 2 cb) v1)))
+      (mulm (subm v2 v1) (finv (subm u2 u1)))
+      ≡ mulm (subm v2 v1) (finv (subm u2 u1)))
+    (sym bit) refl
+
+-- The sum slope times the u-difference is the v-difference.
+pub slope-sum : Inverts → (cb u2 v2 u3 v3 : ℕ) →
+    u2 < p → u3 < p → ¬ (u2 ≡ u3) →
+    C p (lam-sum cb u2 v2 u3 v3 * du u3 u2) (subm v3 v2)
+unfolding lam-sum du
+slope-sum inv cb u2 v2 u3 v3 l2 l3 ne =
+  let opened = slope-open cb u2 v2 u3 v3 l2 l3 ne in
+  let d = subm u3 u2 in
+  let nz : ¬ (d % p ≡ 0) = subm-nz u3 u2 l3 l2 (λ e. ne (sym e)) in
+  let invd : C p (d * finv d) 1 = inv-c inv d nz in
+  let prod : C p (mulm (subm v3 v2) (finv d) * d) (subm v3 v2) =
+    cmul-r (mulm-c (subm v3 v2) (finv d)) d
+      ∙ to {p = p} (subm v3 v2 * (finv d * d)) (mul_assoc (subm v3 v2) (finv d) d)
+      ∙ cmul-l (subm v3 v2)
+          (to {p = p} (d * finv d) (mul_comm (finv d) d) ∙ invd)
+      ∙ to {p = p} (subm v3 v2) (mul_comm (subm v3 v2) 1 ∙ one-mul (subm v3 v2)) in
+  cof (ap (λ t. t * d) opened) ∙ prod
+
+pair-swap : (a b c d : ℕ) → (a + b) + (c + d) ≡ (a + c) + (b + d)
+pair-swap a b c d = omega
+
+add-zero-r : (a : ℕ) → a + 0 ≡ a
+add-zero-r a = omega
+
+-- Opposite residue differences sum to 0.
+opp-sum : (a b : ℕ) → C p (subm a b + subm b a) 0
+opp-sum a b =
+  let joined : C p ((subm a b + b) + (subm b a + a)) (a + b) =
+    cadd (sub-c a b) (sub-c b a) in
+  let flat : (subm a b + b) + (subm b a + a) ≡ (subm a b + subm b a) + (b + a) =
+    pair-swap (subm a b) b (subm b a) a in
+  let ordered : C p ((subm a b + subm b a) + (b + a)) (0 + (b + a)) =
+    (to {p = p} ((subm a b + b) + (subm b a + a)) (sym flat))
+      ∙ joined
+      ∙ (to {p = p} (b + a) (add_comm a b))
+      ∙ (to {p = p} (0 + (b + a)) (sym (zero-add (b + a)))) in
+  ccancel p_pos ordered
+
+-- Negating the first v-coordinate and subtracting the second gives the opposite of their sum.
+neg-diff : (v2 v3 : ℕ) → C p (subm (subm 0 v2) v3 + (v2 + v3)) 0
+neg-diff v2 v3 =
+  let inner : C p (subm (subm 0 v2) v3 + v3) (subm 0 v2) = sub-c (subm 0 v2) v3 in
+  let with2 : C p (subm (subm 0 v2) v3 + v3 + v2) (subm 0 v2 + v2) = cadd-r inner v2 in
+  let zeroed : C p (subm (subm 0 v2) v3 + v3 + v2) 0 = with2 ∙ sub-c 0 v2 in
+  let shape : subm (subm 0 v2) v3 + (v2 + v3) ≡ subm (subm 0 v2) v3 + v3 + v2 = omega in
+  to {p = p} (subm (subm 0 v2) v3 + v3 + v2) shape ∙ zeroed
+
+-- The difference slope times the forward u-difference is the sum of the v-coordinates.
+pub slope-diff : Inverts → (cb u2 v2 u3 v3 : ℕ) →
+    u2 < p → u3 < p → ¬ (u2 ≡ u3) →
+    C p (lam-diff cb u2 v2 u3 v3 * du u3 u2) (v2 + v3)
+unfolding lam-diff du
+slope-diff inv cb u2 v2 u3 v3 l2 l3 ne =
+  let opened = slope-open cb u3 v3 u2 (subm 0 v2) l3 l2 (λ e. ne (sym e)) in
+  let d = subm u3 u2 in
+  let back = subm u2 u3 in
+  let nv = subm (subm 0 v2) v3 in
+  let sumv = v2 + v3 in
+  let nz : ¬ (back % p ≡ 0) = subm-nz u2 u3 l2 l3 ne in
+  let invd : C p (back * finv back) 1 = inv-c inv back nz in
+  let prod : C p (mulm nv (finv back) * back) nv =
+    cmul-r (mulm-c nv (finv back)) back
+      ∙ to {p = p} (nv * (finv back * back)) (mul_assoc nv (finv back) back)
+      ∙ cmul-l nv (to {p = p} (back * finv back) (mul_comm (finv back) back) ∙ invd)
+      ∙ to {p = p} nv (mul_comm nv 1 ∙ one-mul nv) in
+  let lam = slope_add cb u3 v3 u2 (subm 0 v2) in
+  let hit : C p (lam * back) nv = cof (ap (λ t. t * back) opened) ∙ prod in
+  let scaled : C p (lam * (back + d)) (lam * 0) = cmul-l lam (opp-sum u2 u3) in
+  let flat : C p (lam * back + lam * d) 0 =
+    to {p = p} (lam * (back + d)) (sym (mul-add lam back d))
+      ∙ scaled
+      ∙ (to {p = p} (0 * lam) (mul_comm lam 0))
+      ∙ (to {p = p} 0 (zero-mul lam)) in
+  let vs : C p (nv + sumv) 0 = neg-diff v2 v3 in
+  let start : lam * d ≡ lam * d + 0 = sym (add-zero-r (lam * d)) in
+  let filled : C p (lam * d + 0) (lam * d + (nv + sumv)) = cadd-l (lam * d) (sym vs) in
+  let opened-v : lam * d + (nv + sumv) ≡ lam * d + sumv + nv = omega in
+  let swapped : C p (lam * d + sumv + nv) (lam * d + sumv + lam * back) =
+    cadd (to {p = p} (lam * d + sumv) refl) (sym hit) in
+  let regrouped : lam * d + sumv + lam * back ≡ lam * back + lam * d + sumv = omega in
+  let dropped : C p (lam * back + lam * d + sumv) (0 + sumv) = cadd-r flat sumv in
+  cof start ∙ filled ∙ (to {p = p} (lam * d + sumv + nv) opened-v) ∙ swapped
+    ∙ (to {p = p} (lam * back + lam * d + sumv) regrouped) ∙ dropped
+    ∙ (to {p = p} sumv (zero-add sumv))
+

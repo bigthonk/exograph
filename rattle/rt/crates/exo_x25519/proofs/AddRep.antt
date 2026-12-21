@@ -1,0 +1,358 @@
+-- Differential addition represents the affine sum. If (X2 : Z2) stands for A, (X3 : Z3)
+-- stands for B = A + P, and x1 is the u-coordinate of P (not 0), then the result of
+-- `xdadd x1` stands for A + B. Every case is here: A at infinity, B at infinity, B = -A
+-- (the sum is infinity and X stays nonzero), and the chord.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌
+from native.Bool use eqb, eqb-eq-true_iff
+from native.Nat use zero-mod
+from Rattle.exo_x25519_rt.crate.proofs.Add use diff-c, sum-c
+from Rattle.exo_x25519_rt.crate.proofs.AddSq use diff-sq, sum-chord
+from Rattle.exo_x25519_rt.crate.proofs.AddU use
+    bc, da, sum-u, xdadd-same-z, xdadd-x, xdadd-x-lt, xdadd-z, xdadd-z-lt
+from Rattle.exo_x25519_rt.crate.proofs.Chord use du, subm-nz, u-diff, u-sum
+from Rattle.exo_x25519_rt.crate.proofs.ChordId use cancel-factor
+from Rattle.exo_x25519_rt.crate.proofs.ChordOn use eq-of-c
+from Rattle.exo_x25519_rt.crate.proofs.Cong use C, cmul, cmul-l, cmul-r, cof
+from Rattle.exo_x25519_rt.crate.proofs.Dbl use xdbl-x-u
+from Rattle.exo_x25519_rt.crate.proofs.DblRep use double-aff, double-inf, through-v
+from Rattle.exo_x25519_rt.crate.proofs.DblU use dbl-u, lam
+from Rattle.exo_x25519_rt.crate.proofs.Diff use diff-through, pu, pv
+from Rattle.exo_x25519_rt.crate.proofs.Form use curve-c
+from Rattle.exo_x25519_rt.crate.proofs.Group use
+    add-chord, add-opp, add-same, cancel-r, dec, mod-eq, ne-of-mod, onC-chord, onC-neg, solve-neg
+from Rattle.exo_x25519_rt.crate.proofs.Mod use
+    addm-c, mulm-c, mulm-lt, nz-below, nz-mul, nz-two, sub-c, subm-lt
+from Rattle.exo_x25519_rt.crate.proofs.Ord2 use nz-sq
+from Rattle.exo_x25519_rt.specs.Curve use
+    Assoc, Inverts, Mont, OnC, Point, Rep, add, addm, affine, curve_a, double, infinity, mont, mont_u, mulm,
+    mx, mz, neg, on_curve, slope_add, subm, through, u_of, xdadd, xdbl
+from Rattle.exo_x25519_rt.specs.Field use p
+from Rattle.exo_x25519_rt.specs.Ladder use finv
+from RattleGenerated.Prelude use inl, inr, true, ⊤, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev isinf : Point → Type 0
+isinf infinity = ⊤
+isinf (affine _ _) = ⊥
+
+pub inf-ne : {u v : ℕ} → infinity ≡ affine u v → ⊥
+inf-ne e = subst isinf e tt
+
+through-ne : (b l u1 v1 u2 : ℕ) → infinity ≡ through b l u1 v1 u2 → ⊥
+unfolding through
+through-ne b l u1 v1 u2 e = subst isinf e tt
+
+-- a + c = 0 makes a^2 = c^2.
+pub neg-sq : {a c : ℕ} → C p (a + c) 0 → C p (a * a) (c * c)
+neg-sq {a} {c} h =
+  let h1 : C p ((a + c) * a) (0 * a) = cmul-r {p = p} {a = a + c} {b = 0} h a in
+  let h2 : C p ((a + c) * c) (0 * c) = cmul-r {p = p} {a = a + c} {b = 0} h c in
+  omega (h1, h2)
+
+xd-x-c : (x1 x2 z2 x3 z3 : ℕ) →
+    C p (mx (xdadd x1 (mont x2 z2) (mont x3 z3)))
+      ((da x2 z2 x3 z3 + bc x2 z2 x3 z3) * (da x2 z2 x3 z3 + bc x2 z2 x3 z3))
+xd-x-c x1 x2 z2 x3 z3 =
+  cof (xdadd-x x1 x2 z2 x3 z3)
+    ∙ mulm-c (addm (da x2 z2 x3 z3) (bc x2 z2 x3 z3)) (addm (da x2 z2 x3 z3) (bc x2 z2 x3 z3))
+    ∙ cmul (addm-c (da x2 z2 x3 z3) (bc x2 z2 x3 z3)) (addm-c (da x2 z2 x3 z3) (bc x2 z2 x3 z3))
+
+xd-z-c : (x1 x2 z2 x3 z3 : ℕ) →
+    C p (mz (xdadd x1 (mont x2 z2) (mont x3 z3)))
+      (x1 * (subm (da x2 z2 x3 z3) (bc x2 z2 x3 z3) * subm (da x2 z2 x3 z3) (bc x2 z2 x3 z3)))
+xd-z-c x1 x2 z2 x3 z3 =
+  let dd = subm (da x2 z2 x3 z3) (bc x2 z2 x3 z3) in
+  cof (xdadd-z x1 x2 z2 x3 z3) ∙ mulm-c x1 (mulm dd dd) ∙ cmul-l x1 (mulm-c dd dd)
+
+-- x1 times four times the square of a product of nonzero residues is not 0.
+nz-four : Inverts → (x1 s t : ℕ) → x1 < p → ¬ (x1 ≡ 0) → s < p → ¬ (s ≡ 0) → t < p → ¬ (t ≡ 0) →
+    ¬ (C p (x1 * (4 * ((s * t) * (s * t)))) 0)
+nz-four inv x1 s t l1 n1 ls ns lt nt h =
+  let nx : ¬ (x1 % p ≡ 0) = nz-below x1 l1 n1 in
+  let nst : ¬ (s * t % p ≡ 0) = nz-mul inv s t (nz-below s ls ns) (nz-below t lt nt) in
+  let nsq : ¬ ((s * t) * (s * t) % p ≡ 0) = nz-mul inv (s * t) (s * t) nst nst in
+  let n4 : ¬ (4 % p ≡ 0) = nz-below 4 (omega) (omega) in
+  let n4s : ¬ (4 * ((s * t) * (s * t)) % p ≡ 0) = nz-mul inv 4 ((s * t) * (s * t)) n4 nsq in
+  nz-mul inv x1 (4 * ((s * t) * (s * t))) nx n4s (h ∙ zero-mod p)
+
+-- A at infinity, written (X2 : 0); B = P.
+inf-left : Inverts → (x1 x2 x3 z3 : ℕ) → x1 < p → ¬ (x1 ≡ 0) → x2 < p → ¬ (x2 ≡ 0) →
+    x3 ≡ mulm x1 z3 → z3 < p → ¬ (z3 ≡ 0) →
+    (mx (xdadd x1 (mont x2 0) (mont x3 z3)) ≡ mulm x1 (mz (xdadd x1 (mont x2 0) (mont x3 z3))))
+      × ¬ (mz (xdadd x1 (mont x2 0) (mont x3 z3)) ≡ 0)
+inf-left inv x1 x2 x3 z3 l1 n1 l2 n2 hx l3 n3 =
+  let xx = mx (xdadd x1 (mont x2 0) (mont x3 z3)) in
+  let zz = mz (xdadd x1 (mont x2 0) (mont x3 z3)) in
+  let d = da x2 0 x3 z3 in
+  let c = bc x2 0 x3 z3 in
+  let dd = subm d c in
+  let s : C p (d + c + 2 * 0 * z3) (2 * x2 * x3) = sum-c x2 0 x3 z3 in
+  let t : C p (d + 2 * x2 * z3) (c + 2 * x3 * 0) = diff-c x2 0 x3 z3 in
+  let sb : C p (dd + c) d = sub-c d c in
+  let s' : C p (d + c) (2 * x2 * x3) = omega (s) in
+  let n0 : C p (dd + 2 * x2 * z3) 0 = omega (t, sb) in
+  let dsq : C p (dd * dd) ((2 * x2 * z3) * (2 * x2 * z3)) = neg-sq n0 in
+  let xc : C p xx ((d + c) * (d + c)) = xd-x-c x1 x2 0 x3 z3 in
+  let zc : C p zz (x1 * (dd * dd)) = xd-z-c x1 x2 0 x3 z3 in
+  let x3c : C p x3 (x1 * z3) = cof hx ∙ mulm-c x1 z3 in
+  let xs : C p ((d + c) * (d + c)) ((2 * x2 * x3) * (2 * x2 * x3)) = cmul s' s' in
+  let x33 : C p (x2 * x2 * (x3 * x3)) (x2 * x2 * ((x1 * z3) * (x1 * z3))) =
+    cmul-l (x2 * x2) (cmul x3c x3c) in
+  let z1 : C p (x1 * (dd * dd)) (x1 * ((2 * x2 * z3) * (2 * x2 * z3))) = cmul-l x1 dsq in
+  let zx : C p (x1 * zz) (x1 * (x1 * ((2 * x2 * z3) * (2 * x2 * z3)))) = cmul-l x1 (zc ∙ z1) in
+  let rel : C p xx (x1 * zz) = omega (xc, xs, x33, zx) in
+  ( eq-of-c (xdadd-x-lt x1 x2 0 x3 z3) (mulm-lt x1 zz) (rel ∙ sym (mulm-c x1 zz))
+  , λ z0. nz-four inv x1 x2 z3 l1 n1 l2 n2 l3 n3 (omega (zc, z1, z0)) )
+
+-- B at infinity, written (X3 : 0); then A = -P and u(A) = x1.
+inf-right : Inverts → (x1 x2 z2 x3 : ℕ) → x1 < p → ¬ (x1 ≡ 0) →
+    x2 ≡ mulm x1 z2 → z2 < p → ¬ (z2 ≡ 0) → x3 < p → ¬ (x3 ≡ 0) →
+    (mx (xdadd x1 (mont x2 z2) (mont x3 0)) ≡ mulm x1 (mz (xdadd x1 (mont x2 z2) (mont x3 0))))
+      × ¬ (mz (xdadd x1 (mont x2 z2) (mont x3 0)) ≡ 0)
+inf-right inv x1 x2 z2 x3 l1 n1 hx l2 n2 l3 n3 =
+  let xx = mx (xdadd x1 (mont x2 z2) (mont x3 0)) in
+  let zz = mz (xdadd x1 (mont x2 z2) (mont x3 0)) in
+  let d = da x2 z2 x3 0 in
+  let c = bc x2 z2 x3 0 in
+  let dd = subm d c in
+  let s : C p (d + c + 2 * z2 * 0) (2 * x2 * x3) = sum-c x2 z2 x3 0 in
+  let t : C p (d + 2 * x2 * 0) (c + 2 * x3 * z2) = diff-c x2 z2 x3 0 in
+  let sb : C p (dd + c) d = sub-c d c in
+  let s' : C p (d + c) (2 * x2 * x3) = omega (s) in
+  let dl : C p dd (2 * x3 * z2) = omega (t, sb) in
+  let dsq : C p (dd * dd) ((2 * x3 * z2) * (2 * x3 * z2)) = cmul dl dl in
+  let xc : C p xx ((d + c) * (d + c)) = xd-x-c x1 x2 z2 x3 0 in
+  let zc : C p zz (x1 * (dd * dd)) = xd-z-c x1 x2 z2 x3 0 in
+  let x2c : C p x2 (x1 * z2) = cof hx ∙ mulm-c x1 z2 in
+  let xs : C p ((d + c) * (d + c)) ((2 * x2 * x3) * (2 * x2 * x3)) = cmul s' s' in
+  let x22 : C p (x3 * x3 * (x2 * x2)) (x3 * x3 * ((x1 * z2) * (x1 * z2))) =
+    cmul-l (x3 * x3) (cmul x2c x2c) in
+  let z1 : C p (x1 * (dd * dd)) (x1 * ((2 * x3 * z2) * (2 * x3 * z2))) = cmul-l x1 dsq in
+  let zx : C p (x1 * zz) (x1 * (x1 * ((2 * x3 * z2) * (2 * x3 * z2)))) = cmul-l x1 (zc ∙ z1) in
+  let rel : C p xx (x1 * zz) = omega (xc, xs, x22, zx) in
+  ( eq-of-c (xdadd-x-lt x1 x2 z2 x3 0) (mulm-lt x1 zz) (rel ∙ sym (mulm-c x1 zz))
+  , λ z0. nz-four inv x1 x3 z2 l1 n1 l3 n3 l2 n2 (omega (zc, z1, z0)) )
+
+-- B = -A, and u(A)^2 is not 1: the sum is infinity, and X stays nonzero.
+opp-x-nz : Inverts → (x1 x2 z2 x3 z3 u : ℕ) → x2 ≡ mulm u z2 → x3 ≡ mulm u z3 →
+    z2 < p → ¬ (z2 ≡ 0) → z3 < p → ¬ (z3 ≡ 0) → ¬ (C p (u * u) 1) →
+    ¬ (mx (xdadd x1 (mont x2 z2) (mont x3 z3)) ≡ 0)
+opp-x-nz inv x1 x2 z2 x3 z3 u hx2 hx3 l2 n2 l3 n3 notone x0 =
+  let d = da x2 z2 x3 z3 in
+  let c = bc x2 z2 x3 z3 in
+  let s : C p (d + c + 2 * z2 * z3) (2 * u * u * (z2 * z3)) = sum-u x2 z2 x3 z3 u u hx2 hx3 in
+  let xc : C p (mx (xdadd x1 (mont x2 z2) (mont x3 z3))) ((d + c) * (d + c)) =
+    xd-x-c x1 x2 z2 x3 z3 in
+  let sq0 : C p ((d + c) * (d + c)) 0 = omega (xc, x0) in
+  let dc0 : C p (d + c) 0 = nz-sq inv (d + c) sq0 in
+  let two : C p (2 * (z2 * z3)) ((2 * u * u) * (z2 * z3)) = omega (s, dc0) in
+  let nzz : ¬ (z2 * z3 % p ≡ 0) = nz-mul inv z2 z3 (nz-below z2 l2 n2) (nz-below z3 l3 n3) in
+  let c1 : C p 2 (2 * u * u) = cancel-factor inv 2 (2 * u * u) (z2 * z3) nzz two in
+  let c2 : C p (1 * 2) ((u * u) * 2) = omega (c1) in
+  let c3 : C p 1 (u * u) = cancel-factor inv 1 (u * u) 2 nz-two c2 in
+  notone (sym c3)
+
+x-zero : (x q : ℕ) → C p (x + 2 * q * ((1 * 1) * (1 * 1))) (q * q * ((1 * 1) * (1 * 1)) + (1 * 1) * (1 * 1)) →
+    C p q 1 → C p (q * q) (1 * 1) → C p x 0
+x-zero x q h one oo = omega (h, one, oo)
+
+x-contra : (x1 m x f : ℕ) → x1 < p → ¬ (x1 ≡ 0) → x1 % p ≡ m → C p m (x * f) → C p (x * f) (0 * f) → ⊥
+x-contra x1 m x f l1 n1 e h k = omega (l1, n1, e, h, k)
+
+-- P = 2 (-A) with u(P) nonzero rules out u(A)^2 = 1: doubling a point with u^2 = 1
+-- gives u = 0.
+not-pm1 : Inverts → (b x1 v1 u w : ℕ) → ¬ (b % p ≡ 0) → on_curve b u w → x1 < p →
+    ¬ (x1 ≡ 0) → affine x1 v1 ≡ double b (affine u w) → ¬ (C p (u * u) 1)
+unfolding mont_u
+not-pm1 inv b x1 v1 u w nb on l1 n1 e one =
+  elim (dec (w % p) 0)
+    [ inl z ↦
+        let hit : eqb (w % p) 0 ≡ true = (eqb-eq-true_iff (w % p) 0).1 z in
+        inf-ne (sym (e ∙ double-inf b u w hit))
+    | inr nw ↦
+        let hx' : u ≡ mulm u 1 = eq-of-c on.0 (mulm-lt u 1) (sym (mulm-c u 1 ∙ omega)) in
+        let du0 : mont_u (xdbl (mont u 1)) ≡ u_of (double b (affine u w)) =
+          dbl-u inv b u 1 u w on nb nw hx' (omega) (omega) on.0 in
+        let ux : u_of (affine x1 v1) ≡ u_of (double b (affine u w)) = ap u_of e in
+        let xu : C p (mx (xdbl (mont u 1)) + 2 * (u * u) * ((1 * 1) * (1 * 1)))
+            ((u * u) * (u * u) * ((1 * 1) * (1 * 1)) + (1 * 1) * (1 * 1)) = xdbl-x-u u 1 u hx' in
+        let oo : C p ((u * u) * (u * u)) (1 * 1) =
+          cmul {p = p} {a = u * u} {b = 1} {c = u * u} {d = 1} one one in
+        let x0 : C p (mx (xdbl (mont u 1))) 0 = x-zero (mx (xdbl (mont u 1))) (u * u) xu one oo in
+        let f = finv (mz (xdbl (mont u 1))) in
+        let m0 : C p (mx (xdbl (mont u 1)) * f) (0 * f) =
+          cmul-r {p = p} {a = mx (xdbl (mont u 1))} {b = 0} x0 f in
+        let mu : C p (mont_u (xdbl (mont u 1))) (mx (xdbl (mont u 1)) * f) =
+          mulm-c (mx (xdbl (mont u 1))) f in
+        let chain : x1 % p ≡ mont_u (xdbl (mont u 1)) = ux ∙ sym du0 in
+        absurd (x-contra x1 (mont_u (xdbl (mont u 1))) (mx (xdbl (mont u 1))) f l1 n1 chain mu m0) ]
+
+-- Two points of the curve with the same u and different v are opposite.
+sq-cancel : (b q r : ℕ) → C p (b * q) (b * r) → C p (q * b) (r * b)
+sq-cancel b q r h = omega (h)
+
+gprod : (g vA vB : ℕ) → C p ((g + vB) * (vA + vB)) (vA * (vA + vB)) → C p (vA * vA) (vB * vB) →
+    C p ((vA + vB) * g) (0 * g)
+gprod g vA vB gm sq = omega (gm, sq)
+
+vb-of : (vA vB w : ℕ) → C p (vA + vB) 0 → C p (w + vA) 0 → C p vB w
+vb-of vA vB w s0 h = omega (s0, h)
+
+opp-v : Inverts → (b u vA vB : ℕ) → ¬ (b % p ≡ 0) → on_curve b u vA → on_curve b u vB →
+    ¬ (vA % p ≡ vB % p) → vB ≡ subm 0 vA
+opp-v inv b u vA vB nb onA onB dv =
+  let cA : C p (b * (vA * vA)) (u * (u * u + curve_a * u + 1)) = curve-c b u vA onA in
+  let cB : C p (b * (vB * vB)) (u * (u * u + curve_a * u + 1)) = curve-c b u vB onB in
+  let sq : C p (vA * vA) (vB * vB) =
+    cancel-factor inv (vA * vA) (vB * vB) b nb (sq-cancel b (vA * vA) (vB * vB) (cA ∙ sym cB)) in
+  let g = subm vA vB in
+  let hg : C p (g + vB) vA = sub-c vA vB in
+  let gm : C p ((g + vB) * (vA + vB)) (vA * (vA + vB)) = cmul-r hg (vA + vB) in
+  let prod : C p ((vA + vB) * g) (0 * g) = gprod g vA vB gm sq in
+  let ng : ¬ (g % p ≡ 0) = subm-nz vA vB onA.1 onB.1 (ne-of-mod onA.1 onB.1 dv) in
+  let s0 : C p (vA + vB) 0 = cancel-factor inv (vA + vB) 0 g ng prod in
+  let w : C p (subm 0 vA + vA) 0 = sub-c 0 vA in
+  eq-of-c onB.1 (subm-lt 0 vA) (vb-of vA vB (subm 0 vA) s0 w)
+
+-- When B = A + P and u(A) differs from u(B), the difference chord of A and B has u(P).
+ud-of : Inverts → (b uA vA uB vB x1 v1 : ℕ) → ¬ (b % p ≡ 0) → uA < p → x1 < p →
+    affine uB vB ≡ add b (affine uA vA) (affine x1 v1) → ¬ (uA ≡ uB) →
+    u-diff b uA vA uB vB ≡ x1
+ud-of inv b uA vA uB vB x1 v1 nb lA l1 e ne =
+  elim (dec (uA % p) (x1 % p))
+    [ inl su ↦
+        elim (dec (vA % p) (v1 % p))
+          [ inl sv ↦
+              let dbl : affine uB vB ≡ double b (affine uA vA) = e ∙ add-same b uA vA x1 v1 su sv in
+              elim (dec (vA % p) 0)
+                [ inl z ↦
+                    let hit : eqb (vA % p) 0 ≡ true = (eqb-eq-true_iff (vA % p) 0).1 z in
+                    absurd (inf-ne (sym (dbl ∙ double-inf b uA vA hit)))
+                | inr nv ↦
+                    let th : through b (lam b uA vA) uA vA uA ≡ affine uB vB =
+                      through-v b uA vA ∙ sym (double-aff b uA vA lA nv) ∙ sym dbl in
+                    diff-through inv b (lam b uA vA) uA vA uA uB vB lA lA th ne ∙ mod-eq lA l1 su ]
+          | inr dv ↦ absurd (inf-ne (sym (e ∙ add-opp b uA vA x1 v1 su dv))) ]
+    | inr du ↦
+        let th : through b (slope_add b uA vA x1 v1) uA vA x1 ≡ affine uB vB =
+          sym (e ∙ add-chord b uA vA x1 v1 du) in
+        diff-through inv b (slope_add b uA vA x1 v1) uA vA x1 uB vB lA l1 th ne ]
+
+-- The chord case: u(A) and u(B) differ.
+chord-rel : (xx zz us ud x1 k j dd : ℕ) →
+    C p xx k → C p k (4 * j * (us * ud * dd)) → C p ud x1 →
+    C p zz (x1 * (4 * j * dd)) → C p xx (us * zz)
+chord-rel xx zz us ud x1 k j dd hx hk hu hz =
+  let m1 : C p (4 * j * (us * ud * dd)) (4 * j * (us * x1 * dd)) =
+    cmul-l (4 * j) (cmul-r (cmul-l us hu) dd) in
+  let uz : C p (us * zz) (us * (x1 * (4 * j * dd))) = cmul-l us hz in
+  omega (hx, hk, m1, uz)
+
+zero-c : (z k : ℕ) → C p z k → z ≡ 0 → k % p ≡ 0
+zero-c z k h e = omega (h, e)
+
+chord-case : Inverts → (b x1 x2 z2 x3 z3 uA vA uB vB : ℕ) →
+    x1 < p → ¬ (x1 ≡ 0) → on_curve b uA vA → on_curve b uB vB →
+    x2 ≡ mulm uA z2 → z2 < p → ¬ (z2 ≡ 0) → x3 ≡ mulm uB z3 → z3 < p → ¬ (z3 ≡ 0) →
+    ¬ (uA % p ≡ uB % p) → u-diff b uA vA uB vB ≡ x1 →
+    Rep b (xdadd x1 (mont x2 z2) (mont x3 z3)) (through b (slope_add b uA vA uB vB) uA vA uB)
+unfolding through
+chord-case inv b x1 x2 z2 x3 z3 uA vA uB vB l1 n1 onA onB hx2 l2 n2 hx3 l3 n3 dif ud =
+  let ne : ¬ (uA ≡ uB) = ne-of-mod onA.0 onB.0 dif in
+  let xx = mx (xdadd x1 (mont x2 z2) (mont x3 z3)) in
+  let zz = mz (xdadd x1 (mont x2 z2) (mont x3 z3)) in
+  let d = da x2 z2 x3 z3 in
+  let c = bc x2 z2 x3 z3 in
+  let dd = subm d c in
+  let g = du uB uA in
+  let us = u-sum b uA vA uB vB in
+  let xc : C p xx ((d + c) * (d + c)) = xd-x-c x1 x2 z2 x3 z3 in
+  let sc : C p ((d + c) * (d + c)) (4 * ((z2 * z3) * (z2 * z3)) * (us * u-diff b uA vA uB vB * (g * g))) =
+    sum-chord inv b x2 z2 x3 z3 uA vA uB vB onA onB ne hx2 hx3 in
+  let zc : C p zz (x1 * (dd * dd)) = xd-z-c x1 x2 z2 x3 z3 in
+  let ds : C p (dd * dd) (4 * ((z2 * z3) * (z2 * z3)) * (g * g)) =
+    diff-sq x2 z2 x3 z3 uA uB onA.0 onB.0 hx2 hx3 in
+  let zd : C p zz (x1 * (4 * ((z2 * z3) * (z2 * z3)) * (g * g))) = zc ∙ cmul-l x1 ds in
+  let udc : C p (u-diff b uA vA uB vB) x1 = cof ud in
+  let rel : C p xx (us * zz) =
+    chord-rel xx zz us (u-diff b uA vA uB vB) x1 ((d + c) * (d + c)) ((z2 * z3) * (z2 * z3)) (g * g)
+      xc sc udc zd in
+  let ng : ¬ (g % p ≡ 0) = subm-nz uB uA onB.0 onA.0 (λ e. ne (sym e)) in
+  let nzs : ¬ (z2 * z3 % p ≡ 0) = nz-mul inv z2 z3 (nz-below z2 l2 n2) (nz-below z3 l3 n3) in
+  let nzz : ¬ ((z2 * z3) * (z2 * z3) % p ≡ 0) = nz-mul inv (z2 * z3) (z2 * z3) nzs nzs in
+  let n4 : ¬ (4 % p ≡ 0) = nz-below 4 (omega) (omega) in
+  let n4z : ¬ (4 * ((z2 * z3) * (z2 * z3)) % p ≡ 0) = nz-mul inv 4 ((z2 * z3) * (z2 * z3)) n4 nzz in
+  let ngg : ¬ (g * g % p ≡ 0) = nz-mul inv g g ng ng in
+  let nk : ¬ (4 * ((z2 * z3) * (z2 * z3)) * (g * g) % p ≡ 0) =
+    nz-mul inv (4 * ((z2 * z3) * (z2 * z3))) (g * g) n4z ngg in
+  let nall : ¬ (x1 * (4 * ((z2 * z3) * (z2 * z3)) * (g * g)) % p ≡ 0) =
+    nz-mul inv x1 (4 * ((z2 * z3) * (z2 * z3)) * (g * g)) (nz-below x1 l1 n1) nk in
+  ( xdadd-x-lt x1 x2 z2 x3 z3
+  , xdadd-z-lt x1 x2 z2 x3 z3
+  , λ z0. nall (zero-c zz (x1 * (4 * ((z2 * z3) * (z2 * z3)) * (g * g))) zd z0)
+  , onC-chord inv b uA vA uB vB onA onB dif
+  , eq-of-c (xdadd-x-lt x1 x2 z2 x3 z3) (mulm-lt us zz) (rel ∙ sym (mulm-c us zz)) )
+
+-- Differential addition represents A + B, when B = A + P and x1 = u(P) is not 0.
+pub xdadd-rep : Inverts → (b : ℕ) → ¬ (b % p ≡ 0) → Assoc b → (x1 v1 : ℕ) →
+    on_curve b x1 v1 → ¬ (x1 ≡ 0) → (x2 z2 x3 z3 : ℕ) → (q r : Point) →
+    r ≡ add b q (affine x1 v1) → Rep b (mont x2 z2) q → Rep b (mont x3 z3) r →
+    Rep b (xdadd x1 (mont x2 z2) (mont x3 z3)) (add b q r)
+xdadd-rep inv b nb assoc x1 v1 onP n1 x2 z2 x3 z3 infinity infinity e r2 r3 =
+  absurd (inf-ne e)
+xdadd-rep inv b nb assoc x1 v1 onP n1 x2 z2 x3 z3 infinity (affine u3 v3) e r2 r3 =
+  let eu : u3 ≡ x1 = ap pu e in
+  let ev : v3 ≡ v1 = ap pv e in
+  let hx3 : x3 ≡ mulm x1 z3 = r3.4 ∙ ap (λ u. mulm u z3) eu in
+  let got = inf-left inv x1 x2 x3 z3 onP.0 n1 r2.0 r2.3 hx3 r3.1 r3.2 in
+  let rep0 : Rep b (xdadd x1 (mont x2 0) (mont x3 z3)) (affine u3 v3) =
+    ( xdadd-x-lt x1 x2 0 x3 z3, xdadd-z-lt x1 x2 0 x3 z3, got.1, r3.3
+    , got.0 ∙ ap (λ u. mulm u (mz (xdadd x1 (mont x2 0) (mont x3 z3)))) (sym eu) ) in
+  subst (λ z. Rep b (xdadd x1 (mont x2 z) (mont x3 z3)) (affine u3 v3)) (sym r2.2) rep0
+xdadd-rep inv b nb assoc x1 v1 onP n1 x2 z2 x3 z3 (affine uA vA) infinity e r2 r3 =
+  elim (dec (uA % p) (x1 % p))
+    [ inl su ↦
+        let ue : uA ≡ x1 = mod-eq r2.3.0 onP.0 su in
+        let hx2 : x2 ≡ mulm x1 z2 = r2.4 ∙ ap (λ u. mulm u z2) ue in
+        let got = inf-right inv x1 x2 z2 x3 onP.0 n1 hx2 r2.1 r2.2 r3.0 r3.3 in
+        let rep0 : Rep b (xdadd x1 (mont x2 z2) (mont x3 0)) (affine uA vA) =
+          ( xdadd-x-lt x1 x2 z2 x3 0, xdadd-z-lt x1 x2 z2 x3 0, got.1, r2.3
+          , got.0 ∙ ap (λ u. mulm u (mz (xdadd x1 (mont x2 z2) (mont x3 0)))) (sym ue) ) in
+        subst (λ z. Rep b (xdadd x1 (mont x2 z2) (mont x3 z)) (affine uA vA)) (sym r3.2) rep0
+    | inr du ↦ absurd (through-ne b (slope_add b uA vA x1 v1) uA vA x1 (e ∙ add-chord b uA vA x1 v1 du)) ]
+xdadd-rep inv b nb assoc x1 v1 onP n1 x2 z2 x3 z3 (affine uA vA) (affine uB vB) e r2 r3 =
+  elim (dec (uA % p) (uB % p))
+    [ inl su ↦
+        let ue : uB ≡ uA = mod-eq r3.3.0 r2.3.0 (sym su) in
+        elim (dec (vA % p) (vB % p))
+          [ inl sv ↦
+              let ve : vB ≡ vA = mod-eq r3.3.1 r2.3.1 (sym sv) in
+              let same : affine uB vB ≡ affine uA vA = ap (λ u. affine u vB) ue ∙ ap (λ v. affine uA v) ve in
+              let back : add b (affine uA vA) (affine x1 v1) ≡ affine uA vA = sym e ∙ same in
+              let none : affine x1 v1 ≡ infinity =
+                cancel-r inv b nb assoc (affine uA vA) (affine x1 v1) r2.3 onP back in
+              absurd (inf-ne (sym none))
+          | inr dv ↦
+              let onB' : on_curve b uA vB = subst (λ u. on_curve b u vB) ue r3.3 in
+              let ve : vB ≡ subm 0 vA = opp-v inv b uA vA vB nb r2.3 onB' dv in
+              let isneg : add b (affine uA vA) (affine x1 v1) ≡ neg (affine uA vA) =
+                sym e ∙ ap (λ u. affine u vB) ue ∙ ap (λ v. affine uA v) ve in
+              let twice : affine x1 v1 ≡ double b (neg (affine uA vA)) =
+                solve-neg inv b nb assoc (affine uA vA) (affine x1 v1) r2.3 onP isneg in
+              let notone : ¬ (C p (uA * uA) 1) =
+                not-pm1 inv b x1 v1 uA (subm 0 vA) nb (onC-neg b (affine uA vA) r2.3) onP.0 n1 twice in
+              let hx3 : x3 ≡ mulm uA z3 = r3.4 ∙ ap (λ u. mulm u z3) ue in
+              let rep0 : Rep b (xdadd x1 (mont x2 z2) (mont x3 z3)) infinity =
+                ( xdadd-x-lt x1 x2 z2 x3 z3, xdadd-z-lt x1 x2 z2 x3 z3
+                , xdadd-same-z x1 x2 z2 x3 z3 uA r2.4 hx3
+                , opp-x-nz inv x1 x2 z2 x3 z3 uA r2.4 hx3 r2.1 r2.2 r3.1 r3.2 notone ) in
+              subst (λ q. Rep b (xdadd x1 (mont x2 z2) (mont x3 z3)) q)
+                (sym (add-opp b uA vA uB vB su dv)) rep0 ]
+    | inr du ↦
+        let ud : u-diff b uA vA uB vB ≡ x1 =
+          ud-of inv b uA vA uB vB x1 v1 nb r2.3.0 onP.0 e (ne-of-mod r2.3.0 r3.3.0 du) in
+        subst (λ q. Rep b (xdadd x1 (mont x2 z2) (mont x3 z3)) q)
+          (sym (add-chord b uA vA uB vB du))
+          (chord-case inv b x1 x2 z2 x3 z3 uA vA uB vB onP.0 n1 r2.3 r3.3 r2.4 r2.1 r2.2 r3.4 r3.1 r3.2
+            du ud) ]

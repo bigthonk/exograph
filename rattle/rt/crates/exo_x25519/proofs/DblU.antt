@@ -1,0 +1,260 @@
+-- Montgomery doubling recovers the u-coordinate of the affine double.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌
+from native.Bool use eqb, eqb-eq-false_iff
+from native.Nat use add_assoc, add_comm, mul-add, mul_assoc, mul_comm, one-mul
+from Rattle.exo_x25519_rt.crate.proofs.Cong use C, cadd, ccancel, cmod, cmul, cmul-l, cmul-r, to
+from Rattle.exo_x25519_rt.crate.proofs.Dbl use
+    den-nz, num-c, slope-dbl, xdbl-x-lt, xdbl-x-u, xdbl-z-c, xdbl-z-lt, xdbl-z-nz
+from Rattle.exo_x25519_rt.crate.proofs.Form use curve-c, recover
+from Rattle.exo_x25519_rt.crate.proofs.Lemmas use p_pos
+from Rattle.exo_x25519_rt.crate.proofs.Mod use addm-c, below, inv-c, mulm-lt, sub-c, subm-lt
+from Rattle.exo_x25519_rt.crate.proofs.Poly use dbl-poly
+from Rattle.exo_x25519_rt.specs.Curve use
+    Inverts, addm, affine, curve_a, double, infinity, mont, mont_u, mulm, mx, mz, on_curve, slope_add,
+    subm, through, u_of, xdbl
+from Rattle.exo_x25519_rt.specs.Field use p
+from Rattle.exo_x25519_rt.specs.Ladder use finv
+from std.Bool use cond, false
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub num : ℕ → ℕ
+num u = addm (mulm 3 (mulm u u)) (addm (mulm (mulm 2 curve_a) u) 1)
+
+abbrev pub den : ℕ → ℕ → ℕ
+den cb v = mulm (mulm 2 cb) v
+
+abbrev pub lam : ℕ → ℕ → ℕ → ℕ
+lam cb u v = mulm (num u) (finv (den cb v))
+
+abbrev pub u3 : ℕ → ℕ → ℕ → ℕ
+u3 cb u v = subm (subm (mulm cb (mulm (lam cb u v) (lam cb u v))) curve_a) (addm u u)
+
+mulm-prod : (a b : ℕ) → C p (mulm a b) (a * b)
+unfolding mulm
+mulm-prod a b = cmod p (a * b)
+
+mulm-is : (a b : ℕ) → mulm a b ≡ (a * b) % p
+unfolding mulm
+mulm-is a b = refl
+
+sq-den : (cb v : ℕ) → (2 * cb * v) * (2 * cb * v) ≡ 4 * (cb * cb) * (v * v)
+sq-den cb v = omega
+
+sq-split : (l d : ℕ) → (l * l) * (d * d) ≡ (l * d) * (l * d)
+sq-split l d = omega
+
+four-assoc : (cb v : ℕ) → 4 * ((cb * cb) * (v * v)) ≡ 4 * (cb * cb) * (v * v)
+four-assoc cb v = sym (mul_assoc 4 (cb * cb) (v * v))
+
+pull-cb : (cb l u f : ℕ) → cb * (l * l) * (4 * (u * f)) ≡ (l * l) * (4 * (cb * (u * f)))
+pull-cb cb l u f = omega
+
+-- Pure identities. They stay in lemmas whose binders are plain numbers, so omega
+-- does not read a congruence hypothesis.
+open-shift : (u3v a u f : ℕ) →
+    (u3v + (a + (u + u))) * (4 * (u * f))
+      ≡ u3v * (4 * (u * f)) + (a + 2 * u) * (4 * u * f)
+open-shift u3v a u f = omega
+
+reassoc-shift : (u3v a u f : ℕ) →
+    (u3v * (4 * (u * f)) + 2 * (u * u)) + (a + 2 * u) * (4 * u * f)
+      ≡ (u3v * (4 * (u * f)) + (a + 2 * u) * (4 * u * f)) + 2 * (u * u)
+reassoc-shift u3v a u f = omega
+
+regroup-z : (u3v u z4 f : ℕ) →
+    u3v * (4 * u * z4 * f) ≡ z4 * (u3v * (4 * (u * f)))
+regroup-z u3v u z4 f = omega
+
+back-z : (u z4 : ℕ) →
+    z4 * ((u * u) * (u * u) + 1) ≡ (u * u) * (u * u) * z4 + z4
+back-z u z4 = omega
+
+-- dbl-poly writes A as 486662. The curve spec names the same number `curve_a`.
+dbl-poly-a : (u : ℕ) →
+    (3 * (u * u) + 2 * curve_a * u + 1) * (3 * (u * u) + 2 * curve_a * u + 1)
+      + 2 * (u * u)
+    ≡ (u * u) * (u * u) + 1
+      + (curve_a + 2 * u) * (4 * u * (u * u + curve_a * u + 1))
+unfolding curve_a
+dbl-poly-a u = omega
+
+-- The slope times its denominator is the numerator.
+pub lam-den : Inverts → (cb u v : ℕ) → ¬ (cb % p ≡ 0) → ¬ (v % p ≡ 0) →
+    C p (lam cb u v * den cb v) (num u)
+unfolding lam
+lam-den inv cb u v nb nv =
+  let nz = den-nz inv cb v nb nv in
+  let invd : C p (den cb v * finv (den cb v)) 1 = inv-c inv (den cb v) nz in
+  let prod : C p (num u * finv (den cb v) * den cb v) (num u * 1) =
+    to {p = p} (num u * (finv (den cb v) * den cb v)) (mul_assoc (num u) (finv (den cb v)) (den cb v))
+      ∙ cmul-l (num u)
+          (to {p = p} (den cb v * finv (den cb v)) (mul_comm (finv (den cb v)) (den cb v)) ∙ invd) in
+  cmul-r (mulm-prod (num u) (finv (den cb v))) (den cb v)
+    ∙ prod
+    ∙ to {p = p} (num u) (mul_comm (num u) 1 ∙ one-mul (num u))
+
+-- A point that is not order 2 doubles by the tangent.
+double-tan : (cb u v : ℕ) → ¬ (v % p ≡ 0) →
+    double cb (affine u v) ≡ through cb (slope_add cb u v u v) u v u
+unfolding double
+double-tan cb u v nv =
+  let miss : eqb (v % p) 0 ≡ false = (eqb-eq-false_iff (v % p) 0).1 nv in
+  subst (λ b. cond b infinity (through cb (slope_add cb u v u v) u v u)
+      ≡ through cb (slope_add cb u v u v) u v u)
+    (sym miss) refl
+
+pub u3-lt : (cb u v : ℕ) → u3 cb u v < p
+u3-lt cb u v = subm-lt (subm (mulm cb (mulm (lam cb u v) (lam cb u v))) curve_a) (addm u u)
+
+through-u : (cb u v : ℕ) → u_of (through cb (lam cb u v) u v u) ≡ u3 cb u v
+unfolding through u_of
+through-u cb u v = below (u3-lt cb u v)
+
+-- u3 + A + 2u is B λ^2.
+pub u3-plus : (cb u v : ℕ) → C p (u3 cb u v + (curve_a + (u + u))) (cb * (lam cb u v * lam cb u v))
+u3-plus cb u v =
+  let inner = subm (mulm cb (mulm (lam cb u v) (lam cb u v))) curve_a in
+  let h1 : C p (u3 cb u v + addm u u) inner = sub-c inner (addm u u) in
+  let h2 : C p (inner + curve_a) (mulm cb (mulm (lam cb u v) (lam cb u v))) =
+    sub-c (mulm cb (mulm (lam cb u v) (lam cb u v))) curve_a in
+  let sum : C p ((u3 cb u v + addm u u) + curve_a) (mulm cb (mulm (lam cb u v) (lam cb u v))) =
+    cadd h1 refl ∙ h2 in
+  let uu : C p (addm u u) (u + u) = addm-c u u in
+  let start : C p (u3 cb u v + (curve_a + (u + u))) (u3 cb u v + ((u + u) + curve_a)) =
+    cadd refl (to {p = p} ((u + u) + curve_a) (add_comm curve_a (u + u))) in
+  let assoc : C p (u3 cb u v + ((u + u) + curve_a)) ((u3 cb u v + (u + u)) + curve_a) =
+    to {p = p} ((u3 cb u v + (u + u)) + curve_a)
+      (sym (add_assoc (u3 cb u v) (u + u) curve_a)) in
+  let swapped : C p ((u3 cb u v + (u + u)) + curve_a) ((u3 cb u v + addm u u) + curve_a) =
+    cadd (cadd refl (sym uu)) refl in
+  start ∙ assoc ∙ swapped ∙ sum
+    ∙ mulm-prod cb (mulm (lam cb u v) (lam cb u v))
+    ∙ cmul-l cb (mulm-prod (lam cb u v) (lam cb u v))
+
+cancel-shift : (u3v a u f n : ℕ) →
+    C p ((u3v + (a + (u + u))) * (4 * (u * f))) (n * n) →
+    n * n + 2 * (u * u) ≡ (u * u) * (u * u) + 1 + (a + 2 * u) * (4 * u * f) →
+    C p (u3v * (4 * (u * f)) + 2 * (u * u)) ((u * u) * (u * u) + 1)
+cancel-shift u3v a u f n lhs poly =
+  let opened = open-shift u3v a u f in
+  let left : C p ((u3v * (4 * (u * f)) + (a + 2 * u) * (4 * u * f)) + 2 * (u * u))
+      (n * n + 2 * (u * u)) =
+    cadd (sym (to {p = p} (u3v * (4 * (u * f)) + (a + 2 * u) * (4 * u * f)) opened) ∙ lhs) refl in
+  let right : C p (n * n + 2 * (u * u))
+      (((u * u) * (u * u) + 1) + (a + 2 * u) * (4 * u * f)) =
+    to {p = p} (((u * u) * (u * u) + 1) + (a + 2 * u) * (4 * u * f)) poly in
+  let both :
+      C p ((u3v * (4 * (u * f)) + 2 * (u * u)) + (a + 2 * u) * (4 * u * f))
+        (((u * u) * (u * u) + 1) + (a + 2 * u) * (4 * u * f)) =
+    to {p = p}
+        ((u3v * (4 * (u * f)) + (a + 2 * u) * (4 * u * f)) + 2 * (u * u))
+        (reassoc-shift u3v a u f)
+      ∙ left ∙ right in
+  ccancel p_pos both
+
+z4-left : (u z f : ℕ) →
+    4 * u * (z * z * z * z) * f ≡ 4 * u * ((z * z) * (z * z)) * f
+z4-left u z f = ap (λ t. 4 * u * t * f) (mul_assoc (z * z) z z)
+
+finish-x : (x3 z3 u3v u z4 f : ℕ) →
+    C p (u3v * (4 * (u * f)) + 2 * (u * u)) ((u * u) * (u * u) + 1) →
+    C p (x3 + 2 * (u * u) * z4) ((u * u) * (u * u) * z4 + z4) →
+    C p z3 (4 * u * z4 * f) →
+    C p x3 (u3v * z3)
+finish-x x3 z3 u3v u z4 f shifted xc zc =
+  let prod : C p (u3v * z3) (u3v * (4 * u * z4 * f)) = cmul-l u3v zc in
+  let scaled : C p (u3v * z3 + 2 * (u * u) * z4)
+      (z4 * (u3v * (4 * (u * f)) + 2 * (u * u))) =
+    cadd prod refl
+      ∙ to {p = p} (z4 * (u3v * (4 * (u * f))) + 2 * (u * u) * z4)
+          (ap (λ t. t + 2 * (u * u) * z4) (regroup-z u3v u z4 f))
+      ∙ to {p = p} (z4 * (u3v * (4 * (u * f))) + z4 * (2 * (u * u)))
+          (ap (λ t. z4 * (u3v * (4 * (u * f))) + t) (mul_comm (2 * (u * u)) z4))
+      ∙ to {p = p} (z4 * (u3v * (4 * (u * f)) + 2 * (u * u)))
+          (sym (mul-add z4 (u3v * (4 * (u * f))) (2 * (u * u)))) in
+  let hit : C p (u3v * z3 + 2 * (u * u) * z4) (z4 * ((u * u) * (u * u) + 1)) =
+    scaled ∙ cmul-l z4 shifted in
+  let same : C p (u3v * z3 + 2 * (u * u) * z4) (x3 + 2 * (u * u) * z4) =
+    hit ∙ to {p = p} ((u * u) * (u * u) * z4 + z4) (back-z u z4) ∙ sym xc in
+  sym (ccancel p_pos same)
+
+-- The congruence X ≡ u3 Z.
+x-cong : Inverts → (cb x z u v : ℕ) →
+    on_curve cb u v → ¬ (cb % p ≡ 0) → ¬ (v % p ≡ 0) →
+    x ≡ mulm u z → u < p →
+    C p (mx (xdbl (mont x z))) (u3 cb u v * mz (xdbl (mont x z)))
+unfolding curve_a
+x-cong inv cb x z u v curve nb nv hx lu =
+  let n = 3 * (u * u) + 2 * curve_a * u + 1 in
+  let f = u * u + curve_a * u + 1 in
+  let l = lam cb u v in
+  let d = den cb v in
+  let z4 = (z * z) * (z * z) in
+  let ld : C p (l * d) n = lam-den inv cb u v nb nv ∙ num-c u in
+  let sq : C p ((l * d) * (l * d)) (n * n) = cmul ld ld in
+  let d-is : C p d (2 * cb * v) =
+    mulm-prod (mulm 2 cb) v ∙ cmul-r (mulm-prod 2 cb) v in
+  let d2 : C p (d * d) (4 * (cb * cb) * (v * v)) =
+    cmul d-is d-is ∙ to {p = p} (4 * (cb * cb) * (v * v)) (sq-den cb v) in
+  let scaled : C p ((l * l) * (d * d)) (n * n) =
+    to {p = p} ((l * d) * (l * d)) (sq-split l d) ∙ sq in
+  let with-d : C p ((l * l) * (d * d)) ((l * l) * (4 * (cb * cb) * (v * v))) =
+    cmul-l (l * l) d2 in
+  let curve-v : C p (cb * (v * v)) (u * f) = curve-c cb u v curve in
+  let cb2 : C p ((cb * cb) * (v * v)) (cb * (u * f)) =
+    to {p = p} (cb * (cb * (v * v))) (mul_assoc cb cb (v * v))
+      ∙ cmul-l cb curve-v in
+  let cleared : C p (cb * (l * l) * (4 * (u * f))) (n * n) =
+    to {p = p} ((l * l) * (4 * (cb * (u * f)))) (pull-cb cb l u f)
+      ∙ cmul-l (l * l)
+          (cmul-l 4 (sym cb2)
+            ∙ to {p = p} (4 * (cb * cb) * (v * v)) (four-assoc cb v))
+      ∙ sym with-d
+      ∙ scaled in
+  let u3-sum : C p (u3 cb u v + (curve_a + (u + u))) (cb * (l * l)) = u3-plus cb u v in
+  let lhs : C p ((u3 cb u v + (curve_a + (u + u))) * (4 * (u * f))) (n * n) =
+    cmul-r u3-sum (4 * (u * f)) ∙ cleared in
+  let poly : n * n + 2 * (u * u) ≡ (u * u) * (u * u) + 1 + (curve_a + 2 * u) * (4 * u * f) =
+    dbl-poly-a u in
+  let shifted :
+      C p (u3 cb u v * (4 * (u * f)) + 2 * (u * u)) ((u * u) * (u * u) + 1) =
+    cancel-shift (u3 cb u v) curve_a u f n lhs poly in
+  let zc : C p (mz (xdbl (mont x z))) (4 * u * z4 * f) =
+    xdbl-z-c x z u hx ∙ to {p = p} (4 * u * z4 * f) (z4-left u z f) in
+  let xc = xdbl-x-u x z u hx in
+  finish-x (mx (xdbl (mont x z))) (mz (xdbl (mont x z))) (u3 cb u v) u z4 f shifted xc zc
+
+-- X of the double is u3 times Z.
+pub x-is : Inverts → (cb x z u v : ℕ) →
+    on_curve cb u v → ¬ (cb % p ≡ 0) → ¬ (v % p ≡ 0) →
+    x ≡ mulm u z → z < p → ¬ (z ≡ 0) → u < p →
+    mx (xdbl (mont x z)) ≡ mulm (u3 cb u v) (mz (xdbl (mont x z)))
+x-is inv cb x z u v curve nb nv hx lz nz lu =
+  let cong = x-cong inv cb x z u v curve nb nv hx lu in
+  let left : mx (xdbl (mont x z)) % p ≡ mx (xdbl (mont x z)) = below (xdbl-x-lt x z) in
+  let right : mulm (u3 cb u v) (mz (xdbl (mont x z)))
+      ≡ (u3 cb u v * mz (xdbl (mont x z))) % p = mulm-is (u3 cb u v) (mz (xdbl (mont x z))) in
+  sym left ∙ cong ∙ sym right
+
+mont-u3 : Inverts → (cb x z u v : ℕ) →
+    on_curve cb u v → ¬ (cb % p ≡ 0) → ¬ (v % p ≡ 0) →
+    x ≡ mulm u z → z < p → ¬ (z ≡ 0) → u < p →
+    mont_u (xdbl (mont x z)) ≡ u3 cb u v
+mont-u3 inv cb x z u v curve nb nv hx lz nz lu =
+  recover inv (mx (xdbl (mont x z))) (mz (xdbl (mont x z))) (u3 cb u v)
+    (xdbl-z-lt x z) (xdbl-z-nz inv cb x z u v curve nb nv hx lz nz) (u3-lt cb u v)
+    (x-is inv cb x z u v curve nb nv hx lz nz lu)
+
+pub dbl-u : Inverts → (cb x z u v : ℕ) →
+    on_curve cb u v → ¬ (cb % p ≡ 0) → ¬ (v % p ≡ 0) →
+    x ≡ mulm u z → z < p → ¬ (z ≡ 0) → u < p →
+    mont_u (xdbl (mont x z)) ≡ u_of (double cb (affine u v))
+dbl-u inv cb x z u v curve nb nv hx lz nz lu =
+  let tan = double-tan cb u v nv in
+  let slope : slope_add cb u v u v ≡ lam cb u v = slope-dbl cb u v lu in
+  let same : through cb (slope_add cb u v u v) u v u ≡ through cb (lam cb u v) u v u =
+    ap (λ s. through cb s u v u) slope in
+  let u3-is : u_of (double cb (affine u v)) ≡ u3 cb u v =
+    ap u_of (tan ∙ same) ∙ through-u cb u v in
+  mont-u3 inv cb x z u v curve nb nv hx lz nz lu ∙ sym u3-is

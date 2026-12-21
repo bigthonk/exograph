@@ -1,0 +1,248 @@
+-- The affine double of a point that is not order 2 stays on the curve.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌
+from native.Nat use mul_assoc, mul_comm
+from Rattle.exo_x25519_rt.crate.proofs.Cong use C, cadd, ccancel, cmul, cmul-l, cmul-r, cof, to
+from Rattle.exo_x25519_rt.crate.proofs.Dbl use num-c
+from Rattle.exo_x25519_rt.crate.proofs.DblU use den, lam, lam-den, u3, u3-lt, u3-plus
+from Rattle.exo_x25519_rt.crate.proofs.Form use curve-c
+from Rattle.exo_x25519_rt.crate.proofs.Lemmas use p_pos
+from Rattle.exo_x25519_rt.crate.proofs.Mod use addm-c, below, mulm-c, mulm-lt, sub-c, subm-lt
+from Rattle.exo_x25519_rt.specs.Curve use Inverts, addm, curve_a, mulm, on_curve, subm
+from Rattle.exo_x25519_rt.specs.Field use p
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev dlt : ℕ → ℕ → ℕ → ℕ
+dlt cb u v = subm u (u3 cb u v)
+
+abbrev pub v3 : ℕ → ℕ → ℕ → ℕ
+v3 cb u v = subm (mulm (lam cb u v) (dlt cb u v)) v
+
+pub v3-lt : (cb u v : ℕ) → v3 cb u v < p
+v3-lt cb u v = subm-lt (mulm (lam cb u v) (dlt cb u v)) v
+
+v3-sum : (cb u v : ℕ) → C p (v3 cb u v + v) (lam cb u v * dlt cb u v)
+v3-sum cb u v =
+  sub-c (mulm (lam cb u v) (dlt cb u v)) v ∙ mulm-c (lam cb u v) (dlt cb u v)
+
+dlt-sum : (cb u v : ℕ) → u < p → C p (dlt cb u v + u3 cb u v) u
+dlt-sum cb u v lu = sub-c u (u3 cb u v)
+
+den-c : (cb v : ℕ) → C p (den cb v) (2 * cb * v)
+den-c cb v = mulm-c (mulm 2 cb) v ∙ cmul-r (mulm-c 2 cb) v
+
+two-bv : Inverts → (cb u v : ℕ) → ¬ (cb % p ≡ 0) → ¬ (v % p ≡ 0) →
+    C p (2 * cb * v * lam cb u v) (3 * (u * u) + 2 * curve_a * u + 1)
+two-bv inv cb u v nb nv =
+  cmul-r (sym (den-c cb v)) (lam cb u v)
+    ∙ to {p = p} (lam cb u v * den cb v) (mul_comm (den cb v) (lam cb u v))
+    ∙ lam-den inv cb u v nb nv
+    ∙ num-c u
+
+sum-t : (w u : ℕ) → w + (curve_a + (u + u)) ≡ w + curve_a + 2 * u
+sum-t w u = omega
+
+b-lam : (cb u v : ℕ) →
+    C p (cb * (lam cb u v * lam cb u v)) (u3 cb u v + curve_a + 2 * u)
+b-lam cb u v =
+  sym (u3-plus cb u v) ∙ to {p = p} (u3 cb u v + curve_a + 2 * u) (sum-t (u3 cb u v) u)
+
+curve-shape : (u : ℕ) → u * (u * u + curve_a * u + 1) ≡ u * u * u + curve_a * u * u + u
+unfolding curve_a
+curve-shape u = omega
+
+split-b : (L D cb : ℕ) → cb * ((L * D) * (L * D)) ≡ cb * (L * L) * (D * D)
+split-b L D cb = omega
+
+sq-shift : (V vv : ℕ) → (V + vv) * (V + vv) + vv * vv ≡ V * V + 2 * vv * (V + vv)
+sq-shift V vv = omega
+
+mul-both : (cb a b : ℕ) → cb * (a + b) ≡ cb * a + cb * b
+mul-both cb a b = omega
+
+assoc-2 : (cb vv V : ℕ) → cb * (2 * vv * (V + vv)) ≡ 2 * cb * vv * (V + vv)
+assoc-2 cb vv V = omega
+
+assoc-cross : (cb vv L D : ℕ) → 2 * cb * vv * (L * D) ≡ 2 * cb * vv * L * D
+assoc-cross cb vv L D = sym (mul_assoc (2 * cb * vv) L D)
+
+sq-expand : (D W : ℕ) → (D + W) * (D + W) ≡ D * D + 2 * D * W + W * W
+sq-expand D W = omega
+
+mul-three : (T D W : ℕ) →
+    T * (D * D + 2 * D * W + W * W) ≡ T * (D * D) + T * (2 * D * W) + T * (W * W)
+mul-three T D W = omega
+
+reassoc-step : (tdd fi nw tdw tww : ℕ) →
+    tdd + fi + nw + tdw + tww ≡ tdd + tdw + tww + fi + nw
+reassoc-step tdd fi nw tdw tww = omega
+
+gather : (T u W Fi Ni : ℕ) →
+    T * (u * u) + Fi + Ni * W + T * (W * W) ≡ T * (u * u + W * W) + Fi + Ni * W
+gather T u W Fi Ni = omega
+
+close-a : (u W : ℕ) →
+    (W + curve_a + 2 * u) * (u * u + W * W)
+      + (u * u * u + curve_a * u * u + u)
+      + (3 * (u * u) + 2 * curve_a * u + 1) * W
+    ≡ (W + curve_a + 2 * u) * (2 * u * W)
+      + (3 * (u * u) + 2 * curve_a * u + 1) * u
+      + (W * W * W + curve_a * W * W + W)
+unfolding curve_a
+close-a u W = omega
+
+split-u : (D W : ℕ) → (D + W) * W ≡ D * W + W * W
+split-u D W = omega
+
+twice : (T D W : ℕ) →
+    T * (2 * ((D + W) * W)) ≡ T * (2 * D * W) + T * (W * W) + T * (W * W)
+twice T D W = omega
+
+two-u : (u W : ℕ) → 2 * (u * W) ≡ 2 * u * W
+two-u u W = omega
+
+pack-left : (a b c d e : ℕ) → a + b + c + d + e + e ≡ a + (b + c + d + e + e)
+pack-left a b c d e = omega
+
+pack-right : (a b c d e : ℕ) → a + b + c + d + e + e ≡ a + (b + c + d + e + e)
+pack-right a b c d e = omega
+
+sum-f : (W : ℕ) → W * W + (curve_a * W + 1) ≡ W * W + curve_a * W + 1
+sum-f W = omega
+
+end-order : (fw nid niw tdw tww : ℕ) →
+    (tdw + tww + tww + (nid + niw)) + fw ≡ fw + nid + niw + tdw + tww + tww
+end-order fw nid niw tdw tww = omega
+
+-- B v3^2 + N (u - u3) ≡ (u3 + A + 2u) (u - u3)^2 + F(u).
+cleared : Inverts → (cb u v : ℕ) →
+    on_curve cb u v → ¬ (cb % p ≡ 0) → ¬ (v % p ≡ 0) →
+    C p (cb * (v3 cb u v * v3 cb u v) + (3 * (u * u) + 2 * curve_a * u + 1) * dlt cb u v)
+      ((u3 cb u v + curve_a + 2 * u) * (dlt cb u v * dlt cb u v)
+        + (u * u * u + curve_a * u * u + u))
+cleared inv cb u v curve nb nv =
+  let L = lam cb u v in
+  let D = dlt cb u v in
+  let V = v3 cb u v in
+  let Ni = 3 * (u * u) + 2 * curve_a * u + 1 in
+  let Fi = u * u * u + curve_a * u * u + u in
+  let T = u3 cb u v + curve_a + 2 * u in
+  let hs = v3-sum cb u v in
+  let curve-v : C p (cb * (v * v)) Fi =
+    curve-c cb u v curve ∙ to {p = p} Fi (curve-shape u) in
+  let sqs : C p ((V + v) * (V + v)) ((L * D) * (L * D)) = cmul hs hs in
+  let bsq : C p (cb * ((V + v) * (V + v))) (T * (D * D)) =
+    cmul-l cb sqs
+      ∙ to {p = p} (cb * (L * L) * (D * D)) (split-b L D cb)
+      ∙ cmul-r (b-lam cb u v) (D * D) in
+  let cross : C p (2 * cb * v * (V + v)) (Ni * D) =
+    cmul-l (2 * cb * v) hs
+      ∙ to {p = p} (2 * cb * v * L * D) (assoc-cross cb v L D)
+      ∙ cmul-r (two-bv inv cb u v nb nv) D in
+  let opened : C p (cb * ((V + v) * (V + v)) + cb * (v * v))
+      (cb * (V * V) + 2 * cb * v * (V + v)) =
+    to {p = p} (cb * (((V + v) * (V + v)) + v * v))
+        (sym (mul-both cb ((V + v) * (V + v)) (v * v)))
+      ∙ cmul-l cb (to {p = p} (V * V + 2 * v * (V + v)) (sq-shift V v))
+      ∙ to {p = p} (cb * (V * V) + cb * (2 * v * (V + v)))
+          (mul-both cb (V * V) (2 * v * (V + v)))
+      ∙ cadd refl (to {p = p} (2 * cb * v * (V + v)) (assoc-2 cb v V)) in
+  let joined : C p (T * (D * D) + Fi) (cb * (V * V) + Ni * D) =
+    sym (cadd bsq curve-v) ∙ opened ∙ cadd refl cross in
+  sym joined
+
+pub dbl-curve : Inverts → (cb u v : ℕ) →
+    on_curve cb u v → ¬ (cb % p ≡ 0) → ¬ (v % p ≡ 0) → u < p →
+    C p (cb * (v3 cb u v * v3 cb u v))
+      (u3 cb u v * (u3 cb u v * u3 cb u v + curve_a * u3 cb u v + 1))
+dbl-curve inv cb u v curve nb nv lu =
+  let W = u3 cb u v in
+  let D = dlt cb u v in
+  let V = v3 cb u v in
+  let Ni = 3 * (u * u) + 2 * curve_a * u + 1 in
+  let Fi = u * u * u + curve_a * u * u + u in
+  let Fw = W * W * W + curve_a * W * W + W in
+  let T = W + curve_a + 2 * u in
+  let hd = dlt-sum cb u v lu in
+  let base = cleared inv cb u v curve nb nv in
+  let sqd : C p ((D + W) * (D + W)) (u * u) = cmul hd hd in
+  let expanded : C p (D * D + 2 * D * W + W * W) (u * u) =
+    to {p = p} ((D + W) * (D + W)) (sym (sq-expand D W)) ∙ sqd in
+  let scaled :
+      C p (T * (D * D) + T * (2 * D * W) + T * (W * W)) (T * (u * u)) =
+    to {p = p} (T * (D * D + 2 * D * W + W * W)) (sym (mul-three T D W))
+      ∙ cmul-l T expanded in
+  let with-n : C p (Ni * D + Ni * W) (Ni * u) =
+    to {p = p} (Ni * (D + W)) (sym (mul-both Ni D W)) ∙ cmul-l Ni hd in
+  let lifted :
+      C p (cb * (V * V) + Ni * D + Ni * W + T * (2 * D * W) + T * (W * W))
+        (T * (D * D) + Fi + Ni * W + T * (2 * D * W) + T * (W * W)) =
+    cadd (cadd (cadd base refl) refl) refl in
+  let moved :
+      C p (T * (D * D) + Fi + Ni * W + T * (2 * D * W) + T * (W * W))
+        (T * (u * u) + Fi + Ni * W) =
+    to {p = p} (T * (D * D) + T * (2 * D * W) + T * (W * W) + Fi + Ni * W)
+        (reassoc-step (T * (D * D)) Fi (Ni * W) (T * (2 * D * W)) (T * (W * W)))
+      ∙ cadd (cadd scaled refl) refl in
+  let step2 :
+      C p (cb * (V * V) + Ni * D + Ni * W + T * (2 * D * W) + T * (W * W) + T * (W * W))
+        (T * (2 * u * W) + Ni * u + Fw) =
+    cadd (lifted ∙ moved) refl
+      ∙ to {p = p} (T * (u * u + W * W) + Fi + Ni * W) (gather T u W Fi Ni)
+      ∙ to {p = p} (T * (2 * u * W) + Ni * u + Fw) (close-a u W) in
+  let prod : C p ((D + W) * W) (u * W) = cmul-r hd W in
+  let twice-c : C p (T * (2 * ((D + W) * W))) (T * (2 * (u * W))) =
+    cmul-l T (cmul-l 2 prod) in
+  let same-t : C p (T * (2 * u * W)) (T * (2 * D * W) + T * (W * W) + T * (W * W)) =
+    to {p = p} (T * (2 * (u * W))) (sym (ap (λ t. T * t) (two-u u W)))
+      ∙ sym twice-c
+      ∙ to {p = p} (T * (2 * D * W) + T * (W * W) + T * (W * W)) (twice T D W) in
+  let step3 :
+      C p (cb * (V * V) + (Ni * D + Ni * W + T * (2 * D * W) + T * (W * W) + T * (W * W)))
+        (Fw + (Ni * D + Ni * W + T * (2 * D * W) + T * (W * W) + T * (W * W))) =
+    to {p = p}
+        (cb * (V * V) + Ni * D + Ni * W + T * (2 * D * W) + T * (W * W) + T * (W * W))
+        (sym (pack-left (cb * (V * V)) (Ni * D) (Ni * W) (T * (2 * D * W)) (T * (W * W))))
+      ∙ step2
+      ∙ cadd (cadd same-t (sym with-n)) refl
+      ∙ to {p = p}
+          (Fw + Ni * D + Ni * W + T * (2 * D * W) + T * (W * W) + T * (W * W))
+          (end-order Fw (Ni * D) (Ni * W) (T * (2 * D * W)) (T * (W * W)))
+      ∙ to {p = p}
+          (Fw + (Ni * D + Ni * W + T * (2 * D * W) + T * (W * W) + T * (W * W)))
+          (pack-right Fw (Ni * D) (Ni * W) (T * (2 * D * W)) (T * (W * W))) in
+  ccancel p_pos step3
+    ∙ to {p = p} (W * (W * W + curve_a * W + 1)) (sym (curve-shape W))
+
+right-c : (W : ℕ) →
+    C p (mulm W (addm (mulm W W) (addm (mulm curve_a W) 1)))
+      (W * (W * W + curve_a * W + 1))
+right-c W =
+  let ww : C p (mulm W W) (W * W) = mulm-c W W in
+  let aw : C p (mulm curve_a W) (curve_a * W) = mulm-c curve_a W in
+  let inner : C p (addm (mulm curve_a W) 1) (curve_a * W + 1) =
+    addm-c (mulm curve_a W) 1 ∙ cadd aw refl in
+  let sum : C p (addm (mulm W W) (addm (mulm curve_a W) 1))
+      (W * W + curve_a * W + 1) =
+    addm-c (mulm W W) (addm (mulm curve_a W) 1)
+      ∙ cadd ww inner
+      ∙ to {p = p} (W * W + curve_a * W + 1) (sum-f W) in
+  mulm-c W (addm (mulm W W) (addm (mulm curve_a W) 1)) ∙ cmul-l W sum
+
+left-c : (cb V : ℕ) → C p (mulm cb (mulm V V)) (cb * (V * V))
+left-c cb V = mulm-c cb (mulm V V) ∙ cmul-l cb (mulm-c V V)
+
+pub dbl-on : Inverts → (cb u v : ℕ) →
+    on_curve cb u v → ¬ (cb % p ≡ 0) → ¬ (v % p ≡ 0) → u < p →
+    on_curve cb (u3 cb u v) (v3 cb u v)
+unfolding on_curve
+dbl-on inv cb u v curve nb nv lu =
+  let W = u3 cb u v in
+  let V = v3 cb u v in
+  let eq : mulm cb (mulm V V) ≡ mulm W (addm (mulm W W) (addm (mulm curve_a W) 1)) =
+    sym (below (mulm-lt cb (mulm V V)))
+      ∙ left-c cb V
+      ∙ dbl-curve inv cb u v curve nb nv lu
+      ∙ sym (right-c W)
+      ∙ below (mulm-lt W (addm (mulm W W) (addm (mulm curve_a W) 1))) in
+  (u3-lt cb u v, v3-lt cb u v, eq)
