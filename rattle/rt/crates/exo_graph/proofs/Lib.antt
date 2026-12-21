@@ -8,6 +8,7 @@ from Rattle.exo_graph_rt.crate.needs use codec-ascends_to-returns-goal
 from std.List use append-nil, append_assoc
 
 pub mod Derived
+pub mod Dirs
 pub mod Files
 pub mod Ids
 pub mod Offsets
@@ -20,8 +21,13 @@ pub mod Words
 pub from Rattle.exo_graph_rt.crate.proofs.Words use codec-read_u32-returns-then-len-lt4-clause-written
 pub from Rattle.exo_graph_rt.crate.proofs.Derived use
     csr-by_name-returns, csr-by_name-returns-clause-unnamed-2, csr-by_name-returns-clause-unnamed-3,
-    csr-directories-loop-k-preserved, csr-directories-loop-k-2-preserved, csr-files_by_dir-loop-file-preserved,
+    csr-directories-loop-k-preserved, 
     csr-files_by_dir-returns-clause-unnamed-2, csr-named_pairs-loop-node-preserved
+pub from Rattle.exo_graph_rt.crate.proofs.Dirs use
+    csr-dir_of-loop-at-preserved, csr-dir_of-returns-then-bytes-eq47, csr-directories-loop-k-2-preserved,
+    csr-directories-returns-clause-unnamed-5, csr-files_by_dir-loop-file-preserved,
+    csr-files_by_dir-returns-clause-unnamed-3, csr-files_by_dir-returns-clause-unnamed-4, csr-same_text-returns,
+    csr-same_text-returns-clause-unnamed-2, csr-string_at-returns-in-None, csr-string_at-returns-in-None-2
 pub from Rattle.exo_graph_rt.crate.proofs.Files use
     csr-distinct-loop-i-preserved, csr-distinct-returns-clause-unnamed-5, csr-file_pairs-distinct-requires,
     csr-file_pairs-loop-at-preserved, csr-file_pairs-loop-site-preserved, csr-file_pairs-returns-clause-unnamed-4,

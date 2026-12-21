@@ -9,7 +9,7 @@ from Rattle.exo_graph_rt.crate.given use
     world-defs_in_file-given, world-impl-World-a-file-given
 from Rattle.exo_graph_rt.crate.given use
     imports-go_package_files-given, imports-impl-Imports-is_external-given, imports-import_python-given, imports-rust_path-given, linker-insert_sorted-given, queries-contains_sorted-given, queries-impl-Bits-new-given, queries-impl-ByLine-g-next-given, queries-impl-Graph-2-counterparts-given, queries-impl-Graph-2-definitions-given, queries-impl-Graph-2-dir_dependencies-given, queries-impl-Graph-2-edges_at-given, queries-impl-Graph-2-enclosing_symbol-given, queries-impl-Graph-2-name_group-given, queries-impl-Graph-2-neighbours-given, queries-impl-Graph-2-symbols_touching-given, queries-impl-Graph-2-top_files-given, queries-impl-Graph-2-unlisted-given, queries-impl-Graph-2-walk-given, queries-impl-Graph-file_by_path-given, queries-normal_name-given
-from Rattle.exo_graph_rt.specs use AllBelow, Ascending, IdOrNone, Has, InRow, Joins, KeysBelow, Nondecreasing, Splits, ValuesBelow, field_of, fnv, fnv_from, key_of, value_of
+from Rattle.exo_graph_rt.specs use AllBelow, Ascending, IdOrNone, Has, InRow, Joins, KeysBelow, Nondecreasing, Splits, TextBefore, ValuesBelow, dir_back, dir_of_file, dir_spec, field_of, fnv, fnv_from, key_of, value_of
 from RattleGenerated.Prelude use Some, length, ◌%◌, ℕ, ⊤, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌⊎◌
 from Prim.Native.Nat use suc
 from native.List use get_elem?
@@ -223,7 +223,8 @@ csr-named_pairs = record {
 abbrev pub csr-files_by_dir {𝓁} : csr-files_by_dir-given {𝓁, _}
 csr-files_by_dir = record {
   loop-file = λ now. (now.file ≤ now.file_count) × (length now.in_dirs ≡ now.file)
-    × ((i : ℕ) (x : _) → get_elem? now.in_dirs i ≡ Some x → x.1 < now.file_count);
+    × ((i : ℕ) (x : _) → get_elem? now.in_dirs i ≡ Some x → x.1 < now.file_count)
+    × ((i : ℕ) (x : _) → get_elem? now.in_dirs i ≡ Some x → (x.1 ≡ i) × (x.0.now ≡ dir_of_file now.str_off.now now.str_text.now now.files.now (λ r. r.path) x.1));
   loop-file-measure = λ now. now.file_count - now.file;
 }
 
@@ -236,13 +237,20 @@ csr-directories = record {
   loop-k-2 = λ now. (now.k ≤ length now.in_dirs) × (length now.file_dir ≡ now.file_count)
     × (length now.dir_file ≤ now.k) × AllBelow now.dir_file now.file_count
     × ((now.k ≡ 0) ⊎ (0 < length now.dir_file))
-    × (((now.k ≡ 0) × ((i v : ℕ) → get_elem? now.file_dir i ≡ Some v → v ≡ 0)) ⊎ AllBelow now.file_dir (length now.dir_file));
+    × (((now.k ≡ 0) × ((i v : ℕ) → get_elem? now.file_dir i ≡ Some v → v ≡ 0)) ⊎ AllBelow now.file_dir (length now.dir_file))
+    × ((c1 c2 f1 f2 : ℕ) → c1 < c2 → get_elem? now.dir_file c1 ≡ Some f1 → get_elem? now.dir_file c2 ≡ Some f2
+        → TextBefore (dir_of_file now.str_off.now now.str_text.now now.files.now (λ r. r.path) f1) (dir_of_file now.str_off.now now.str_text.now now.files.now (λ r. r.path) f2))
+    × ((x : _) (f : ℕ) → 0 < now.k → get_elem? now.in_dirs (now.k - 1) ≡ Some x
+        → get_elem? now.dir_file (length now.dir_file - 1) ≡ Some f → dir_of_file now.str_off.now now.str_text.now now.files.now (λ r. r.path) f ≡ x.0.now)
+    × ((j : ℕ) (x : _) (c : ℕ) → j < now.k → get_elem? now.in_dirs j ≡ Some x → get_elem? now.file_dir x.1 ≡ Some c
+        → (c < length now.dir_file) × ((f : ℕ) → get_elem? now.dir_file c ≡ Some f → dir_of_file now.str_off.now now.str_text.now now.files.now (λ r. r.path) f ≡ x.0.now));
   loop-k-2-measure = λ now. length now.in_dirs - now.k;
 }
 
 abbrev pub csr-dir_of {𝓁} : csr-dir_of-given {𝓁, _}
 csr-dir_of = record {
-  loop-at = λ now. now.at ≤ length now.bytes.now;
+  loop-at = λ now. (now.at ≤ length now.bytes.now) × (dir_spec now.path.now ≡ dir_back now.path.now now.at)
+    × (now.bytes.now ≡ now.path.now);
   loop-at-measure = λ now. now.at;
 }
 

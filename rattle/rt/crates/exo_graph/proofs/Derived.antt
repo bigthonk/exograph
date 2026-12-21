@@ -1,5 +1,6 @@
--- The symbols by name and the directories (csr.rt: named_pairs, by_name, files_by_dir,
--- directories).
+-- The symbols by name, and the first loop of directories and the bound in files_by_dir
+-- (csr.rt: named_pairs, by_name, files_by_dir, directories). The rest of the directory
+-- proofs are in proofs/Dirs.antt.
 from RattleGenerated.Prelude use ThisTarget
 mod Derived ⦃this_target : ThisTarget⦄ where
 
@@ -12,8 +13,8 @@ from Rattle.core.specs.Lemmas.Lists use moves_to
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front, at_set, has_some
 from Rattle.exo_graph_rt.crate.needs use
     csr-by_name-returns-goal, csr-by_name-returns-clause-unnamed-2-goal, csr-by_name-returns-clause-unnamed-3-goal,
-    csr-directories-loop-k-preserved-goal, csr-directories-loop-k-2-preserved-goal,
-    csr-files_by_dir-loop-file-preserved-goal, csr-files_by_dir-returns-clause-unnamed-2-goal,
+    csr-directories-loop-k-preserved-goal, 
+    csr-files_by_dir-returns-clause-unnamed-2-goal,
     csr-named_pairs-loop-node-preserved-goal
 from Rattle.exo_graph_rt.crate.proofs.Packed use values_below
 from Rattle.exo_graph_rt.crate.proofs.Rows use length_snoc
@@ -114,20 +115,6 @@ csr-by_name-returns-clause-unnamed-3 known = λ node lt.
 
 -- ---- files_by_dir, directories
 
-pub csr-files_by_dir-loop-file-preserved {𝓁} : csr-files_by_dir-loop-file-preserved-goal {𝓁}
-csr-files_by_dir-loop-file-preserved known =
-    let inv = known.loop-file.invariant in
-    let push = known.push.ensures.value in
-    let old = known.loop-file.in_dirs in
-    let new = known.borrow-push.new in
-    let len_new : length new ≡ length old + 1 = rw push (length-append old [ (known.dir_of.result, known.loop-file.file) ]) in
-    ( omega (known.loop-file-test.is, known.file.is)
-    , omega (len_new, inv.1, known.file.is)
-    , λ i x hx. elim (pushed old new (known.dir_of.result, known.loop-file.file) i x push hx) [
-        | inl h ↦ inv.2 i x h
-        | inr last ↦ subst (λ y. y.1 < known.len-file_count.result) (sym last.0) known.loop-file-test.is
-        ] )
-
 pub csr-files_by_dir-returns-clause-unnamed-2 {𝓁} : csr-files_by_dir-returns-clause-unnamed-2-goal {𝓁}
 csr-files_by_dir-returns-clause-unnamed-2 known = λ i x hx.
     let inv = known.loop-file.invariant in
@@ -153,78 +140,3 @@ csr-directories-loop-k-preserved known =
         | inr last ↦ last.0
         ] )
 
-pub csr-directories-loop-k-2-preserved {𝓁} : csr-directories-loop-k-2-preserved-goal {𝓁}
-csr-directories-loop-k-2-preserved known =
-    let inv = known.loop-k-2.invariant in
-    let k = known.loop-k-2.k in
-    let fc = known.len-file_count.result in
-    let ins = known.files_by_dir-in_dirs.result in
-    let old_d = known.loop-k-2.dir_file in
-    let new_d = known.after-if-k-eq0.dir_file in
-    let old_f = known.loop-k-2.file_dir in
-    let new_f = known.after-if-at-len.file_dir in
-    let grows : (length new_d ≡ length old_d + 1) ⊎ (length new_d ≡ length old_d) =
-        elim known.after-if-k-eq0.branch [
-        | inl way ↦ inl (rw way.dir_file-is (rw way.push-then-not-eq.ensures.value (length-append old_d [ way.element-value.value.1 ])))
-        | inr way ↦ inr (ap length way.dir_file-is)
-        ] in
-    let low : length old_d ≤ length new_d = elim grows [ | inl e ↦ omega e | inr e ↦ omega e ] in
-    let high : length new_d ≤ length old_d + 1 = elim grows [ | inl e ↦ omega e | inr e ↦ omega e ] in
-    let below_d : AllBelow new_d fc =
-        elim known.after-if-k-eq0.branch [
-        | inl way ↦ λ i x hx.
-            let hx2 = subst (λ l. get_elem? l i ≡ Some x) way.dir_file-is hx in
-            elim (pushed old_d way.borrow-push-then-not-eq.new way.element-value.value.1 i x way.push-then-not-eq.ensures.value hx2) [
-            | inl h ↦ inv.3 i x h
-            | inr last ↦
-                let at_in : get_elem? ins k ≡ Some way.element-value.value =
-                    subst (λ l. get_elem? l k ≡ Some way.element-value.value) way.deref-then-not-eq.ensures.value way.element-value.is in
-                let b = known.files_by_dir-in_dirs.ensures.unnamed-2 k way.element-value.value at_in in
-                omega (last.0, b, known.len-file_count.ensures.value)
-            ]
-        | inr way ↦ subst (λ l. AllBelow l fc) (sym way.dir_file-is) inv.3
-        ] in
-    let nonempty : 0 < length new_d =
-        elim known.after-if-k-eq0.branch [
-        | inl way ↦
-            let e : length new_d ≡ length old_d + 1 =
-                rw way.dir_file-is (rw way.push-then-not-eq.ensures.value (length-append old_d [ way.element-value.value.1 ])) in
-            omega e
-        | inr way ↦ elim inv.4 [
-            | inl z ↦ absurd (way.if-k-eq0.is z)
-            | inr p ↦ omega (p, low)
-            ]
-        ] in
-    let prev : AllBelow old_f (length new_d) =
-        elim inv.5 [
-        | inl z ↦ λ i x hx. let zero_x = z.1 i x hx in omega (zero_x, nonempty)
-        | inr b ↦ λ i x hx. let lt = b i x hx in omega (lt, low)
-        ] in
-    let len_f : length new_f ≡ length old_f =
-        elim known.after-if-at-len.branch [
-        | inl way ↦
-            let before : way.deref_mut.result.old ≡ old_f = way.deref_mut.ensures.before in
-            let after : way.deref_mut.result.new ≡ way.borrow-deref_mut.new =
-                way.deref_mut.ensures.after in
-            rw way.file_dir-is (sym (ap length after) ∙ ap length way.end-value
-              ∙ length-set way.deref_mut.result.old known.at.result (known.len-count.result - 1) ∙ ap length before)
-        | inr way ↦ ap length way.file_dir-is
-        ] in
-    let below_f : AllBelow new_f (length new_d) =
-        elim known.after-if-at-len.branch [
-        | inl way ↦
-            let before : way.deref_mut.result.old ≡ old_f = way.deref_mut.ensures.before in
-            let after : way.deref_mut.result.new ≡ way.borrow-deref_mut.new =
-                way.deref_mut.ensures.after in
-            let written : way.borrow-deref_mut.new ≡ set old_f known.at.result (known.len-count.result - 1) =
-                sym after ∙ way.end-value ∙ ap (λ l. set l known.at.result (known.len-count.result - 1)) before in
-            rw way.file_dir-is (rw written (below_set old_f known.at.result (known.len-count.result - 1) (length new_d) prev
-              (omega (way.if-count-gt0.is, known.len-count.ensures.value))))
-        | inr way ↦ rw way.file_dir-is prev
-        ] in
-    ( omega (known.loop-k-2-test.is, known.len.ensures.value, known.k.is)
-    , omega (len_f, inv.1)
-    , omega (high, inv.2, known.k.is)
-    , below_d
-    , inr nonempty
-    , inr below_f )

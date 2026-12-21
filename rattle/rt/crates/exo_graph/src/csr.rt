@@ -13,8 +13,8 @@
 //! of the forward rows. The derived rows carry theirs too: the enclosing rows hold exactly
 //! the sites inside each symbol, `by_name` holds each symbol once, `dep` row `f` holds
 //! exactly the other files that an edge from `f` reaches, once each and in ascending order,
-//! `use` is its transpose, and the directory tables are in range. Every id in a record is in
-//! range (`ids`).
+//! `use` is its transpose, and `file_dir` numbers the directories of the paths in name
+//! order, with `dir_file` naming a file of each. Every id in a record is in range (`ids`).
 
 ghost { from std.List use Perm };
 ghost { from native.List use get_elem? };
@@ -166,6 +166,7 @@ pub struct Graph {
     ghost dirs: {
         (length file_dir ≡ length files) × (length dir_file ≤ length files) × specs.AllBelow dir_file (length files)
       × specs.AllBelow file_dir (length dir_file)
+      × specs.DirsNamed str_off str_text files (λ r. r.path) file_dir dir_file
     },
 }
 
@@ -905,6 +906,8 @@ fn named_pairs(syms: &[SymRec]) -> Vec<u64>
 }
 
 /// Directories, numbered in name order: each file's number, and the first file of each.
+/// The contract states that `dir_file[d]` is a file of directory `d`, not that it is the
+/// first (smallest-numbered) one.
 #[total]
 fn directories(str_off: &[u32], str_text: &str, files: &[FileRec]) -> (Vec<u32>, Vec<u32>)
     requires { length files.now < 4294967295 }
@@ -912,6 +915,7 @@ fn directories(str_off: &[u32], str_text: &str, files: &[FileRec]) -> (Vec<u32>,
     ensures { length result.1 ≤ length files.now }
     ensures { specs.AllBelow result.1 (length files.now) }
     ensures { specs.AllBelow result.0 (length result.1) }
+    ensures { specs.DirsNamed str_off.now str_text.now files.now (λ r. r.path) result.0 result.1 }
 {
     let file_count = files.len();
     let in_dirs = files_by_dir(str_off, str_text, files);
@@ -924,7 +928,7 @@ fn directories(str_off: &[u32], str_text: &str, files: &[FileRec]) -> (Vec<u32>,
     let mut dir_file: Vec<u32> = Vec::new();
     let mut k = 0;
     while k < in_dirs.len() {
-        if k == 0 || in_dirs[k - 1].0 != in_dirs[k].0 {
+        if k == 0 || !same_text(in_dirs[k - 1].0, in_dirs[k].0) {
             dir_file.push(in_dirs[k].1);
         }
         let at = in_dirs[k].1 as usize;
@@ -937,12 +941,31 @@ fn directories(str_off: &[u32], str_text: &str, files: &[FileRec]) -> (Vec<u32>,
     (file_dir, dir_file)
 }
 
+/// Whether two strings are the same: `a == b`, compared as bytes so that the contract can
+/// say what it means.
+#[total]
+fn same_text(a: &str, b: &str) -> bool
+    ensures { result ≡ true → a.now ≡ b.now }
+    ensures { result ≡ false → (a.now ≡ b.now → ⊥) }
+{
+    a.as_bytes() == b.as_bytes()
+}
+
 /// Each file with its directory, sorted by directory and then by file.
 #[total]
 fn files_by_dir<'a>(str_off: &[u32], str_text: &'a str, files: &[FileRec]) -> Vec<(&'a str, u32)>
     requires { length files.now < 4294967295 }
     ensures { length result ≡ length files.now }
     ensures { (i : ℕ) (x : _) → get_elem? result i ≡ Some x → x.1 < length files.now }
+    ensures {
+        (i : ℕ) (x : _) → get_elem? result i ≡ Some x
+      → x.0.now ≡ specs.dir_of_file str_off.now str_text.now files.now (λ r. r.path) x.1
+    }
+    ensures { specs.Covers result (λ x. x.1) (length files.now) }
+    ensures {
+        (i j : ℕ) (x y : _) → i < j → get_elem? result i ≡ Some x → get_elem? result j ≡ Some y
+      → specs.TextAtMost x.0.now y.0.now
+    }
 {
     let file_count = files.len();
     let mut in_dirs: Vec<(&str, u32)> = Vec::with_capacity(file_count);
@@ -958,7 +981,9 @@ fn files_by_dir<'a>(str_off: &[u32], str_text: &'a str, files: &[FileRec]) -> Ve
 
 /// String `id` of a table, or the empty string when there is none.
 #[total]
-pub fn string_at<'a>(offsets: &[u32], text: &'a str, id: u32) -> &'a str {
+pub fn string_at<'a>(offsets: &[u32], text: &'a str, id: u32) -> &'a str
+    ensures { result.now ≡ specs.string_spec offsets.now text.now id }
+{
     let start = match offsets.get(id as usize) {
         Some(start) => *start as usize,
         None => return "",
@@ -975,7 +1000,9 @@ pub fn string_at<'a>(offsets: &[u32], text: &'a str, id: u32) -> &'a str {
 
 /// The directory of a path, without a trailing slash; empty for a top-level file.
 #[total]
-pub fn dir_of(path: &str) -> &str {
+pub fn dir_of(path: &str) -> &str
+    ensures { result.now ≡ specs.dir_spec path.now }
+{
     let bytes = path.as_bytes();
     let mut at = bytes.len();
     while at > 0 {
