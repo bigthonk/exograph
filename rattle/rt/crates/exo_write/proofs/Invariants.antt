@@ -1,14 +1,17 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use length, ℕ, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ⊤
+from RattleGenerated.Prelude use length, ℕ, ◌-◌, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌, ⊤
+from std.Option use some
+from Rattle.std.contracts use string-String-read-Hidden
 from Rattle.exo_write_rt.crate.given use
     skeleton-in_ranges-given, skeleton-mapped_skel-given, skeleton-looks_like_sources-given,
     skeleton-looks_hidden-given, chars-any_unsafe_in_a_line-given, chars-any_unsafe_in_a_path-given,
-    validate-split_path-given, validate-check_note_path-given, validate-shown-given,
+    validate-split_bytes-given, validate-is_resolved-given, validate-check_note_path-given, validate-shown-given,
     validate-count_matches-given, insert-rendered-given, core-is_old_with_runs_inserted-given,
     core-insert_block-given,
-    logline-grown-given, logjson-impl-Reader-a-after_space-given, logjson-impl-Reader-a-hex4-given, logjson-impl-Reader-a-ident-given, logjson-impl-Reader-a-skip_digits-given, logjson-impl-Reader-a-skip_string_body-given, logjson-impl-Reader-a-string_body-given, logjson-impl-Reader-a-strings-given, logjson-impl-Reader-a-tools-given, logjson-impl-Reader-a-u64-given, logjson-impl-Reader-a-list-given, logjson-impl-Reader-a-record-given, logjson-impl-Reader-a-skip_value-given
+    logline-grown-given, store-impl-RootState-new-given, writelog-impl-LineReader-R-fill-given,
+    writelog-impl-LineReader-R-next_line-given, logjson-impl-Reader-a-after_space-given, logjson-impl-Reader-a-hex4-given, logjson-impl-Reader-a-ident-given, logjson-impl-Reader-a-skip_digits-given, logjson-impl-Reader-a-skip_string_body-given, logjson-impl-Reader-a-string_body-given, logjson-impl-Reader-a-strings-given, logjson-impl-Reader-a-tools-given, logjson-impl-Reader-a-u64-given, logjson-impl-Reader-a-list-given, logjson-impl-Reader-a-record-given, logjson-impl-Reader-a-skip_value-given
 from Rattle.exo_write_rt.specs use
     in_ranges, mapped_to, sources_from, hidden, any_unsafe_line, any_unsafe_path, characters_of, IsUtf8,
     split_slash, split_from, any_bad, any_dash, any_hidden, rendered
@@ -56,12 +59,17 @@ chars-any_unsafe_in_a_path = record {
 
 -- The segments cut so far, then the rest cut from the segment being cut, are the
 -- segments of the whole path.
-abbrev pub validate-split_path {𝓁} : validate-split_path-given {𝓁, _}
-validate-split_path = record {
-  loop-b = λ now. split_slash now.note.now ≡ now.segs ++ split_from now.cur now.b-iterator;
+abbrev pub validate-split_bytes {𝓁} : validate-split_bytes-given {𝓁, _}
+validate-split_bytes = record {
+  loop-b = λ now. split_slash now.bytes.now ≡ now.segs ++ split_from now.cur now.b-iterator;
 }
 
 -- Each check over the segments: what is left answers as all of them do.
+abbrev pub validate-is_resolved {𝓁} : validate-is_resolved-given {𝓁, _}
+validate-is_resolved = record {
+  loop-s = λ now. any_bad now.segs ≡ any_bad now.s-iterator;
+}
+
 abbrev pub validate-check_note_path {𝓁} : validate-check_note_path-given {𝓁, _}
 validate-check_note_path = record {
   loop-s = λ now. any_bad now.segments ≡ any_bad now.s-iterator;
@@ -195,4 +203,25 @@ abbrev pub logline-grown {𝓁} : logline-grown-given {𝓁, _}
 logline-grown = record {
   loop-cap = λ now. 4 ≤ now.cap;
   loop-cap-measure = λ now. now.want - now.cap;
+}
+
+-- The levelled mutex of the order scans is at level 0: nothing is taken under it.
+abbrev pub store-impl-RootState-new {𝓁} : store-impl-RootState-new-given {𝓁}
+store-impl-RootState-new = record { with_level-ghosts = record { level = some 0 } }
+
+-- A read interrupted by a signal is retried at most 2^20 times; meanwhile the block is
+-- empty and nothing is taken from what is left.
+abbrev pub writelog-impl-LineReader-R-fill {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → writelog-impl-LineReader-R-fill-given {𝓁, _} generics
+writelog-impl-LineReader-R-fill _ = record {
+  loop-self = λ now. (now.interrupts < 1048576) × (now.self.old.start ≡ 0)
+    × (now.self.old.left ≡ now.self-initial.old.left);
+  loop-self-measure = λ now. 1048576 - now.interrupts;
+}
+
+-- Each round takes an unread byte; `fill` adds no more than it takes from the reader.
+abbrev pub writelog-impl-LineReader-R-next_line {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → writelog-impl-LineReader-R-next_line-given {𝓁, _} generics
+writelog-impl-LineReader-R-next_line _ = record {
+  loop-self = λ now. ⊤;
+  loop-self-measure = λ now. now.self.left + (now.self.end - now.self.start);
+  loop-i = λ now. ⊤;
 }

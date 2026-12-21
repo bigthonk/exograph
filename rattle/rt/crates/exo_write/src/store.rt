@@ -4,7 +4,8 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Condvar, Mutex, MutexGuard};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Leveled, Mutex};
 use std::time::{Duration, Instant};
 
 use exo_access_rt::{Org, VaultId};
@@ -95,11 +96,23 @@ impl Config {
 /// A closing server closes it once it stops waiting for its tool calls: a write that
 /// takes the root's write lock after that refuses before it writes anything, and one
 /// already under way is waited for.
-#[derive(Drop, Debug, Default)]
+///
+/// Two atomics, not a mutex: a plain `Mutex` may wait forever, so no total function
+/// could take it, and `WriteTurn`'s drop has to be total. `enter` counts itself and then
+/// looks at `closed` again, so a write that starts as the gate closes is either counted
+/// (and waited for) or refused, as under the twin's mutex. The count `close` returns
+/// may for a moment include a write that `enter` then refuses.
+#[derive(Drop, Debug)]
 pub struct WriteGate {
-    /// (closed, writes under way)
-    state: Mutex<(bool, usize)>,
-    changed: Condvar,
+    closed: AtomicBool,
+    under_way: AtomicUsize,
+}
+
+impl Default for WriteGate {
+    #[total]
+    fn default() -> WriteGate {
+        WriteGate { closed: AtomicBool::new(false), under_way: AtomicUsize::new(0) }
+    }
 }
 
 /// One write under way, from just before its first byte to its end. Dropping it ends
@@ -113,17 +126,18 @@ pub struct WriteTurn<'a> {
 const CLOSE_POLL: Duration = Duration::from_millis(5);
 
 impl WriteGate {
-    fn state(&self) -> MutexGuard<'_, (bool, usize)> {
-        self.state.lock()
-    }
-
     /// Starts a write: `None` once the gate is closed.
+    #[total]
     pub fn enter(&self) -> Option<WriteTurn<'_>> {
-        let mut state = self.state();
-        if state.0 {
+        if self.closed.load(Ordering::SeqCst) {
             return None;
         }
-        state.1 = state.1.saturating_add(1);
+        self.under_way.fetch_add(1, Ordering::SeqCst);
+        // Closed meanwhile: `close` may not have seen this write, so it does not start.
+        if self.closed.load(Ordering::SeqCst) {
+            self.under_way.fetch_sub(1, Ordering::SeqCst);
+            return None;
+        }
         Some(WriteTurn { gate: self })
     }
 
@@ -132,63 +146,93 @@ impl WriteGate {
     #[unconfined]
     pub fn close(&self, within: Duration) -> usize {
         let started = Instant::now();
-        let mut state = self.state();
-        state.0 = true;
-        while state.1 > 0 {
+        self.closed.store(true, Ordering::SeqCst);
+        loop {
+            let left = self.under_way.load(Ordering::SeqCst);
+            if left == 0 {
+                return 0;
+            }
             let waited = started.elapsed();
             if waited >= within {
-                break;
+                return left;
             }
-            // The plain `Condvar` has no timed wait: let go of the state, sleep a
-            // little, and look again.
-            let left = within.saturating_sub(waited);
-            drop(state);
-            std::thread::sleep(left.min(CLOSE_POLL));
-            state = self.state();
+            // The plain `Condvar` has no timed wait: sleep a little and look again.
+            std::thread::sleep(within.saturating_sub(waited).min(CLOSE_POLL));
         }
-        state.1
     }
 
     /// True once [`WriteGate::close`] was called.
+    #[total]
     pub fn is_closed(&self) -> bool {
-        self.state().0
+        self.closed.load(Ordering::SeqCst)
     }
 }
 
 impl Drop for WriteTurn<'_> {
+    #[total]
     fn drop(&mut self) {
-        let mut state = self.gate.state();
-        state.1 = state.1.saturating_sub(1);
-        self.gate.changed.notify_all();
+        self.gate.under_way.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
 /// How far the write log of one vault was read for [`crate::writelog::last_order`]: for
 /// each file the bytes read, up to the end of its last ended line, and the highest
 /// order seen.
-#[derive(Drop, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
 pub struct OrderScan {
     pub read: BTreeMap<PathBuf, u64>,
     pub last: u64,
 }
 
+impl Default for OrderScan {
+    #[total]
+    fn default() -> OrderScan {
+        OrderScan { read: BTreeMap::new(), last: 0 }
+    }
+}
+
+impl OrderScan {
+    /// A copy, as the derived `Clone` gives, in total code.
+    #[total]
+    pub fn copy(&self) -> OrderScan {
+        OrderScan { read: self.read.clone(), last: self.last }
+    }
+}
+
 /// What every [`Root`] of one opening shares: the write gate, and how far the write
 /// log of each vault was read for the write order ([`crate::writelog::last_order`]).
-#[derive(Drop, Debug, Default)]
+///
+/// `scans` is a `Mutex` with a level, so taking it is total; whoever holds it does no
+/// IO and lets it go in the same function (`last_order` copies a scan out, reads the
+/// log, and puts the scan back).
+#[derive(Drop, Debug)]
 pub struct RootState {
     pub(crate) gate: WriteGate,
-    pub(crate) scans: Mutex<BTreeMap<PathBuf, OrderScan>>,
+    pub(crate) scans: Mutex<BTreeMap<PathBuf, OrderScan>, Leveled>,
 }
 
 impl RootState {
+    #[total]
     pub fn new() -> RootState {
-        RootState::default()
+        RootState { gate: WriteGate::default(), scans: Mutex::with_level(BTreeMap::new()) }
     }
 
     /// Forgets what was read of every write log, as a new process has read nothing.
-    pub fn forget_order_scans(&self) {
+    /// Not to be called while a `last_order` of the same root runs: that puts back the
+    /// scan it copied out, and the forgetting is lost (only tests call this).
+    pub fn forget_order_scans(&self)
+        total_if { specs.MayLock self.now.scans this-call.lock_limit }
+    {
         let mut scans = self.scans.lock();
         scans.clear();
+        scans.unlock();
+    }
+}
+
+impl Default for RootState {
+    #[total]
+    fn default() -> RootState {
+        RootState::new()
     }
 }
 
@@ -249,17 +293,24 @@ impl<'a> Root<'a> {
 
     /// `<root>/vaults`.
     #[total]
-    pub fn vaults_dir(&self) -> PathBuf {
-        self.dir.join(VAULTS_DIR)
+    pub fn vaults_dir(&self) -> PathBuf
+        ensures { result.bytes ≡ specs.path_joined self.now.dir.bytes specs.vaults_name }
+    {
+        self.dir.as_path().join(VAULTS_DIR)
     }
 
     /// The vault the single-vault code paths read and write: `<root>/vaults/org`, or,
     /// for a root narrowed by [`Root::for_vault`], that vault.
     #[total]
-    pub fn vault_dir(&self) -> PathBuf {
+    pub fn vault_dir(&self) -> PathBuf
+        ensures { result.bytes ≡ specs.vault_dir_of self.now }
+    {
         match &self.vault {
-            Some((_, dir)) => dir.clone(),
-            None => self.vaults_dir().join("org"),
+            Some((_, dir)) => dir.as_path().to_path_buf(),
+            None => {
+                let vaults = self.vaults_dir();
+                vaults.as_path().join("org")
+            }
         }
     }
 

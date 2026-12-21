@@ -95,20 +95,30 @@ impl Error {
     }
 }
 
+impl Error {
+    /// The text of the error, as `Display` writes it. A `String`, so that total code can
+    /// put it in another message (`format!` over a `Display` owes a goal that it never
+    /// fails).
+    #[total]
+    pub fn text(&self) -> String {
+        match self {
+            Error::InvalidArgument { field, message } => format!("{field}: {message}"),
+            Error::NotFound(m) => m.clone(),
+            Error::StaleChecksum { message, .. } => message.clone(),
+            Error::Refused(m) => m.clone(),
+            Error::InvalidLine { index, reason } => format!("line {index}: {reason}"),
+            Error::Io { context, message } => format!("{context}: {message}"),
+            Error::Git(m) => format!("git: {m}"),
+            Error::Config(m) => format!("config: {m}"),
+            Error::Internal(m) => format!("internal: {m}"),
+        }
+    }
+}
+
 impl fmt::Display for Error {
     #[total]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Error::InvalidArgument { field, message } => write!(f, "{field}: {message}"),
-            Error::NotFound(m) => f.write_str(m),
-            Error::StaleChecksum { message, .. } => f.write_str(message),
-            Error::Refused(m) => f.write_str(m),
-            Error::InvalidLine { index, reason } => write!(f, "line {index}: {reason}"),
-            Error::Io { context, message } => write!(f, "{context}: {message}"),
-            Error::Git(m) => write!(f, "git: {m}"),
-            Error::Config(m) => write!(f, "config: {m}"),
-            Error::Internal(m) => write!(f, "internal: {m}"),
-        }
+        f.write_str(&self.text())
     }
 }
 

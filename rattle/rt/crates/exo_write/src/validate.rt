@@ -48,9 +48,17 @@ fn refuse_note(note: &str, why: &str) -> Error {
 pub fn split_path(note: &str) -> Vec<Vec<u8>>
     ensures { result ≡ specs.split_slash note.now }
 {
+    split_bytes(note.as_bytes())
+}
+
+/// [`split_path`] of any bytes, such as a path the file system gave.
+#[total]
+pub fn split_bytes(bytes: &[u8]) -> Vec<Vec<u8>>
+    ensures { result ≡ specs.split_slash bytes.now }
+{
     let mut segs: Vec<Vec<u8>> = Vec::new();
     let mut cur: Vec<u8> = Vec::new();
-    for b in note.as_bytes() {
+    for b in bytes {
         if *b == b'/' {
             segs.push(cur);
             cur = Vec::new();
@@ -64,7 +72,7 @@ pub fn split_path(note: &str) -> Vec<Vec<u8>>
 
 /// An empty segment, `.` or `..`.
 #[total]
-fn bad_segment(s: &[u8]) -> bool
+pub(crate) fn bad_segment(s: &[u8]) -> bool
     ensures { result ≡ specs.bad_segment s.now }
 {
     match s.split_first() {
@@ -73,6 +81,33 @@ fn bad_segment(s: &[u8]) -> bool
             None => *a == b'.',
             Some((b, more)) => more.is_empty() && *a == b'.' && *b == b'.',
         },
+    }
+}
+
+/// Whether `bytes` read as a resolved path ([`specs.Resolved`]): `/`, then names
+/// joined by `/`, none of them empty, `.` or `..`. What `fsio::resolve` checks of the
+/// path the OS gave back.
+#[total]
+pub(crate) fn is_resolved(bytes: &[u8]) -> bool
+    ensures { result ≡ true → specs.Resolved bytes.now }
+{
+    match bytes.split_first() {
+        None => false,
+        Some((first, rest)) => {
+            if *first != b'/' {
+                return false;
+            }
+            if rest.is_empty() {
+                return true;
+            }
+            let segs = split_bytes(rest);
+            for s in &segs {
+                if bad_segment(s) {
+                    return false;
+                }
+            }
+            true
+        }
     }
 }
 

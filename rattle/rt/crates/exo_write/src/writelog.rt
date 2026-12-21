@@ -16,7 +16,7 @@ use crate::logline::{
     Entry, LogLine, Parsed, ReadEntry, ReadLine, entry_charge, in_write_order, order_of, parse_any,
     pieces, read_charge, render_log_line, render_read_line,
 };
-use crate::store::Root;
+use crate::store::{Root, RootState};
 use crate::validate::MAX_NOTE_BYTES;
 
 pub use crate::logline::MAX_ORDER;
@@ -172,6 +172,11 @@ pub struct LineRead {
 
 const BLOCK: usize = 64 * 1024;
 
+/// How many reads in a row [`LineReader`] retries when a signal interrupts them before
+/// it gives the `Interrupted` error back. The twin retries for ever; a bound lets the
+/// reader be total, and a reader interrupted this often is not making progress.
+pub const MAX_INTERRUPTS: u32 = 1 << 20;
+
 /// Reads lines from `reader` a block at a time, never holding more than the limit of
 /// one line, and never reading past `left` bytes.
 #[derive(Drop)]
@@ -196,8 +201,20 @@ impl<R: Read + Drop> LineReader<R> {
         }
     }
 
-    /// Makes sure the block holds unread bytes; false at the end.
-    fn fill(&mut self) -> std::io::Result<bool> {
+    /// Makes sure the block holds unread bytes; false at the end. When it says so, at
+    /// least one byte is unread, and the bytes left (unread, and not yet read from the
+    /// reader) are no more than before.
+    #[total]
+    fn fill(&mut self) -> std::io::Result<bool>
+        ensures more {
+            elim result [
+              Ok any ↦ (any ≡ true) → (self.new.start < self.new.end)
+                × (self.new.left + (self.new.end - self.new.start)
+                    ≤ self.old.left + (self.old.end - self.old.start))
+            | Err _ ↦ ⊤
+            ]
+        }
+    {
         if self.start < self.end {
             return Ok(true);
         }
@@ -206,24 +223,37 @@ impl<R: Read + Drop> LineReader<R> {
         if self.left == 0 {
             return Ok(false);
         }
+        let room = self.block.len();
         let want = match usize::try_from(self.left) {
-            Ok(left) => left.min(self.block.len()),
-            Err(_) => self.block.len(),
+            Ok(left) => left.min(room),
+            Err(_) => room,
         };
         let space = match self.block.get_mut(..want) {
             Some(space) => space,
             None => return Ok(false),
         };
+        let mut interrupts = 0u32;
         loop {
             match self.reader.read(space) {
                 Ok(n) => {
                     let n = n.min(want);
+                    let got = match u64::try_from(n) {
+                        Ok(got) => got,
+                        Err(_) => return Ok(false),
+                    };
+                    if got > self.left {
+                        return Ok(false);
+                    }
                     self.end = n;
-                    self.left = self.left.saturating_sub(n as u64);
+                    self.left = self.left - got;
                     return Ok(n > 0);
                 }
                 Err(e) => {
                     if e.kind() != std::io::ErrorKind::Interrupted {
+                        return Err(e);
+                    }
+                    interrupts = interrupts.saturating_add(1);
+                    if interrupts >= MAX_INTERRUPTS {
                         return Err(e);
                     }
                 }
@@ -233,15 +263,19 @@ impl<R: Read + Drop> LineReader<R> {
 
     /// Reads the next line into `buf`, holding at most `limit` bytes of it. A longer
     /// line is read to its end and dropped.
+    #[total]
     pub fn next_line(&mut self, buf: &mut Vec<u8>, limit: usize) -> std::io::Result<LineRead> {
         buf.clear();
         let mut read_any = false;
         let mut too_long = false;
         let mut ended = false;
         let mut taken = 0u64;
+        // Each round takes at least one unread byte, and `fill` adds no more than it
+        // takes from what is left of the reader.
         while self.fill()? {
             read_any = true;
-            let unread = match self.block.get(self.start..self.end) {
+            let (start, end) = (self.start, self.end);
+            let unread = match self.block.get(start..end) {
                 Some(unread) => unread,
                 None => break,
             };
@@ -266,10 +300,10 @@ impl<R: Read + Drop> LineReader<R> {
             }
             let used = match newline {
                 Some(i) => i.saturating_add(1),
-                None => unread.len(),
+                None => end.saturating_sub(start),
             };
-            self.start = self.start.saturating_add(used);
-            taken = taken.saturating_add(used as u64);
+            self.start = start.saturating_add(used);
+            taken = taken.saturating_add(u64::try_from(used).unwrap_or(u64::MAX));
             if newline.is_some() {
                 ended = true;
                 break;
@@ -394,15 +428,10 @@ pub fn last_order(root: &Root<'_>) -> Result<u64> {
              next write's order is not known"
         )));
     }
-    let mut scans = root.state().scans.lock();
+    // The scan is copied out and put back: the mutex is held for no IO. The write lock
+    // keeps any other `last_order` of this vault out meanwhile.
     let key = root.writes_dir();
-    if !scans.contains_key(&key) {
-        scans.insert(key.clone(), OrderScan::default());
-    }
-    let scan = match scans.get_mut(&key) {
-        Some(scan) => scan,
-        None => return Err(Error::internal("the write order was not kept".to_string())),
-    };
+    let mut scan = scan_of(root.state(), &key);
     for path in files {
         let mut file = match File::open(&path) {
             Ok(file) => file,
@@ -464,7 +493,31 @@ pub fn last_order(root: &Root<'_>) -> Result<u64> {
         }
         scan.read.insert(path, at);
     }
-    Ok(scan.last)
+    let last = scan.last;
+    put_scan(root.state(), key, scan);
+    Ok(last)
+}
+
+/// What was read of the write log at `key`, or nothing yet.
+fn scan_of(state: &RootState, key: &PathBuf) -> OrderScan
+    total_if { specs.MayLock state.now.scans this-call.lock_limit }
+{
+    let scans = state.scans.lock();
+    let scan = match scans.get(key) {
+        Some(scan) => scan.copy(),
+        None => OrderScan::default(),
+    };
+    scans.unlock();
+    scan
+}
+
+/// Keeps what was read of the write log at `key`.
+fn put_scan(state: &RootState, key: PathBuf, scan: OrderScan)
+    total_if { specs.MayLock state.now.scans this-call.lock_limit }
+{
+    let mut scans = state.scans.lock();
+    scans.insert(key, scan);
+    scans.unlock();
 }
 
 /// The log file of a session: `<writes>/<YYYY-MM>/<session>.jsonl`, with the month the

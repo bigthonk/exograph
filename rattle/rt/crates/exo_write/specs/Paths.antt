@@ -9,7 +9,23 @@ from std.Option use none, some
 from Rattle.core.specs.Text.Characters use characters_of
 from Rattle.exo_write_rt.specs.Chars use any_unsafe_path
 from Rattle.exo_write_rt.specs.Skeleton use hidden, sources_from
-from Rattle.std.specs.System.Path.Parts use is_separator
+from Rattle.std.specs.System.Path.Parts use is_separator, joined
+from Rattle.exo_write_rt.types use store-Root as Root
+
+-- `vaults` and `org`, as bytes.
+abbrev pub vaults_name : List ℕ
+vaults_name = 118 ∷ 97 ∷ 117 ∷ 108 ∷ 116 ∷ 115 ∷ []
+
+abbrev pub org_name : List ℕ
+org_name = 111 ∷ 114 ∷ 103 ∷ []
+
+-- The directory of the vault a root's single-vault paths name (`Root::vault_dir`):
+-- the one `Root::for_vault` set, or `<root>/vaults/org`.
+abbrev pub vault_dir_of : Root → List ℕ
+vault_dir_of root = elim root.vault [
+    | some v ↦ v.1.bytes
+    | none ↦ joined (joined root.dir.bytes vaults_name) org_name
+  ]
 
 -- The '/' that std's `Path::join` puts between `base` and a relative path: none when
 -- `base` is empty or already ends with one.
@@ -35,6 +51,14 @@ bad_segment (a ∷ b ∷ c ∷ rest) = false
 abbrev pub any_bad : List (List ℕ) → Bool
 any_bad [] = false
 any_bad (s ∷ rest) = bad_segment s || any_bad rest
+
+-- A path as `canonicalize` gives one, as far as its text shows: absolute, and every
+-- segment after the root a name (none empty, `.` or `..`); `/` itself is one. What
+-- `fsio::resolve` checks of what `canonicalize` returned.
+abbrev pub Resolved : List ℕ → Type 0
+Resolved [] = ⊥
+Resolved (b ∷ []) = b ≡ 47
+Resolved (b ∷ c ∷ rest) = (b ≡ 47) × (any_bad (split_slash (c ∷ rest)) ≡ false)
 
 -- A segment that starts with '-' (45).
 abbrev pub dash_start : List ℕ → Bool
