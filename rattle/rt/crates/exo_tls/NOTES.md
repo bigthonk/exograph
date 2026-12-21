@@ -159,11 +159,13 @@ It carries to `handshake` (`alpn_offered`), `connect_with` (`alpn_offered`: the 
   `#[unconfined]`. Only `seal`'s refusal (`too_long` leaves the keys unchanged) and
   `open`'s bounds are stated. The RFC 8448 records and the differential tests check them.
 - The meaning of the chain and signature verdicts. `Verdict(Chain, ..)` is
-  `exo_trust_rt::verify_server(..).is_ok()`, whose contract gives only that `Ok` needs a
-  chain of 1 to 16 certificates and a non-empty store. Its signature checks, and
-  `exo_x509_rt::verify_signature` for `Verdict(Signature, ..)`, have no functional
-  contract (they call the dialect RSA and ECDSA crates). The proofs show that `Connected` needs three passing verdicts, not
-  that the chain and signature checks are right.
+  `exo_trust_rt::verify_server(..).is_ok()`. Its contract says that `Ok` needs a chain
+  of 1 to 16 certificates, a non-empty store, a leaf that `exo_x509_rt::parse` accepts
+  (fails closed) and a store anchor that does too. It does not say that the path
+  checks are right: host matching (`matches_dns_name`, `matches_ip`) has no functional
+  contract, and the signature checks, like `exo_x509_rt::verify_signature` for
+  `Verdict(Signature, ..)`, call the dialect RSA and ECDSA crates. The proofs show that
+  `Connected` needs three passing verdicts, not that those checks are right.
 - The Finished MAC in a contract. `finished_mac` equals `specs.verify_data`, `ct_eq`
   returning true implies equal bytes, and `keyed` names the server handshake secret, but
   `handshake`'s contract does not state that the server's Finished body equals
@@ -202,7 +204,6 @@ It carries to `handshake` (`alpn_offered`), `connect_with` (`alpn_offered`: the 
   with `as` casts. Every caller is within them.
 - The transcript is a local of `handshake`, passed to `read_message`, rather than a
   field of the reader, so that the contract can follow it.
-- `TlsError` is `#[partial]`, because `exo_trust_rt::TrustError`'s derived `Drop` is.
 - `unix_now` clamps a clock past `i64::MAX` seconds to `i64::MAX`. The twin's `as i64`
   wraps there.
 - Extra public items: `Fault`, `alert_name`, `Incoming`, `TlsStream::has_failed`,
@@ -211,8 +212,7 @@ It carries to `handshake` (`alpn_offered`), `connect_with` (`alpn_offered`: the 
 
 ## Library gaps
 
-- `exo_trust_rt::TrustError`'s equality is the loose one. Tests compare errors and
-  `SignatureAlgorithm` with `match`.
+- Tests compare errors with `match`.
 - `exo_hkdf_rt` has no functional contract (see Dependencies). Once it is built on
   `exo_hash_rt`, `src/keys.rt`'s HMAC and HKDF and their specs could move there.
 - A trait impl cannot add `ensures`, so the fail-closed contracts sit on `recv`/`send`

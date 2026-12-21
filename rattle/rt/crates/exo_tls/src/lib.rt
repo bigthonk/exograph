@@ -57,9 +57,6 @@ const MAX_HANDSHAKE_MESSAGE: usize = 131072;
 const MAX_CCS: usize = 8;
 
 /// Why a connection failed.
-// `exo_trust_rt::TrustError`'s derived Drop is partial (it holds the dialect crate's
-// `X509Error`), so this one is too: REFERENCE.md's `#[partial]` on the type.
-#[partial]
 #[derive(Drop)]
 pub enum TlsError {
     /// Reading or writing the underlying stream failed.
