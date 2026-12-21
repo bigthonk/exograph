@@ -1,0 +1,259 @@
+//! Differential tests: this crate and its Rust twin, `//rust/crates/exo_tls`, on the
+//! same server bytes, randomness, time and host. They must write the same bytes, read
+//! the same response, and fail with the same error, message included.
+
+use super::*;
+use crate::tests::vectors::*;
+use crate::tests::{Mock, NOW, entropy, flipped, records, store, unhex};
+
+/// What a connection did: the bytes the client wrote and the response, or the error as
+/// text (`Display`, which the two crates write alike) with what the client wrote.
+#[derive(PartialEq, Eq, Drop)]
+enum Outcome {
+    Done(Vec<u8>, Vec<u8>),
+    Failed(String, Vec<u8>),
+}
+
+/// The twin's randomness, the same as `e`.
+#[total]
+fn twin_entropy(e: &Entropy) -> exo_tls::Entropy {
+    exo_tls::Entropy { random: e.random, session_id: e.session_id, key: e.key }
+}
+
+/// Reads to the end of the stream; the response, or the error.
+#[unconfined]
+fn read_all<R: Read>(r: &mut R) -> Result<Vec<u8>, std::io::Error> {
+    let mut response = Vec::new();
+    let mut buf = [0u8; 1000];
+    loop {
+        let n = r.read(&mut buf)?;
+        if n == 0 {
+            return Ok(response);
+        }
+        if n > buf.len() {
+            panic!("read past the buffer");
+        }
+        response.extend_from_slice(&buf[..n]);
+    }
+}
+
+/// A stream that also copies what it is written into a buffer outside it, since
+/// `connect_with` consumes the stream when it fails.
+#[derive(Drop)]
+struct Tap<'a> {
+    inner: Mock,
+    copy: &'a mut Vec<u8>,
+}
+
+impl Read for Tap<'_> {
+    #[unconfined]
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.inner.read(buf)
+    }
+}
+
+impl Write for Tap<'_> {
+    #[unconfined]
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.copy.extend_from_slice(buf);
+        self.inner.write(buf)
+    }
+
+    #[unconfined]
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// This crate on a recording: the handshake, a request, the response, the close.
+#[unconfined]
+fn ours(server: &[u8], chunk: usize, host: &str, now: i64, e: &Entropy, empty_store: bool) -> Outcome {
+    let store = if empty_store { exo_trust::TrustStore::from_pem(b"") } else { store() };
+    let alpn = ["http/1.1"];
+    let config = Config { store: &store, alpn: &alpn };
+    let mut written = Vec::new();
+    let outcome = {
+        let tap = Tap { inner: Mock::new(server.to_vec(), chunk), copy: &mut written };
+        match TlsStream::connect_with(tap, host, &config, now, e) {
+            Err(err) => Err(format!("{}", err)),
+            Ok(mut tls) => {
+                if let Err(err) = tls.write_all(b"GET / HTTP/1.0\r\n\r\n") {
+                    Err(format!("{}", err))
+                } else {
+                    match read_all(&mut tls) {
+                        Err(err) => Err(format!("{}", err)),
+                        Ok(response) => match tls.close() {
+                            Err(err) => Err(format!("{}", err)),
+                            Ok(()) => Ok(response),
+                        },
+                    }
+                }
+            }
+        }
+    };
+    match outcome {
+        Ok(response) => Outcome::Done(written, response),
+        Err(text) => Outcome::Failed(text, written),
+    }
+}
+
+/// The twin on the same recording.
+#[unconfined]
+fn theirs(server: &[u8], chunk: usize, host: &str, now: i64, e: &Entropy, empty_store: bool) -> Outcome {
+    let store = if empty_store { exo_trust::TrustStore::from_pem(b"") } else { store() };
+    let alpn = ["http/1.1"];
+    let config = exo_tls::Config { store: &store, alpn: &alpn };
+    let mut written = Vec::new();
+    let outcome = {
+        let tap = Tap { inner: Mock::new(server.to_vec(), chunk), copy: &mut written };
+        match exo_tls::TlsStream::connect_with(tap, host, &config, now, &twin_entropy(e)) {
+            Err(err) => Err(format!("{}", err)),
+            Ok(mut tls) => {
+                if let Err(err) = tls.write_all(b"GET / HTTP/1.0\r\n\r\n") {
+                    Err(format!("{}", err))
+                } else {
+                    match read_all(&mut tls) {
+                        Err(err) => Err(format!("{}", err)),
+                        Ok(response) => match tls.close() {
+                            Err(err) => Err(format!("{}", err)),
+                            Ok(()) => Ok(response),
+                        },
+                    }
+                }
+            }
+        }
+    };
+    match outcome {
+        Ok(response) => Outcome::Done(written, response),
+        Err(text) => Outcome::Failed(text, written),
+    }
+}
+
+/// Both crates on the same inputs must agree; returns whether they succeeded.
+#[unconfined]
+fn agree(server: &[u8], chunk: usize, host: &str, now: i64, e: &Entropy, empty_store: bool) -> bool {
+    let a = ours(server, chunk, host, now, e, empty_store);
+    let b = theirs(server, chunk, host, now, e, empty_store);
+    if a != b {
+        match (&a, &b) {
+            (Outcome::Failed(x, _), Outcome::Failed(y, _)) => panic!("ours: {}; twin: {}", x, y),
+            (Outcome::Failed(x, _), _) => panic!("ours failed: {}; the twin did not", x),
+            (_, Outcome::Failed(y, _)) => panic!("the twin failed: {}; ours did not", y),
+            _ => panic!("the two wrote or read different bytes"),
+        }
+    }
+    match a {
+        Outcome::Done(_, _) => true,
+        Outcome::Failed(_, _) => false,
+    }
+}
+
+#[test]
+#[unconfined]
+fn differential_recorded_handshakes() {
+    let cases = [ECDSA_SERVER, RSA_SERVER, CERT_REQUEST_SERVER];
+    for server in &cases {
+        for chunk in [usize::MAX, 7, 1] {
+            assert!(agree(&unhex(server), chunk, "tls.test", NOW, &entropy(), false));
+        }
+    }
+    assert!(agree(&unhex(IP_SERVER), 7, "127.0.0.1", NOW, &entropy(), false));
+    assert!(!agree(&unhex(WRONG_HOST_SERVER), usize::MAX, "wrong.test", NOW, &entropy(), false));
+}
+
+#[test]
+#[unconfined]
+fn differential_trust_time_host_and_randomness() {
+    let server = unhex(ECDSA_SERVER);
+    // Expired, not yet valid, an empty store, a bad host, a name the certificate lacks.
+    assert!(!agree(&server, usize::MAX, "tls.test", 2082758401, &entropy(), false));
+    assert!(!agree(&server, usize::MAX, "tls.test", 1767225599, &entropy(), false));
+    assert!(!agree(&server, usize::MAX, "tls.test", NOW, &entropy(), true));
+    assert!(!agree(&server, usize::MAX, "bad host", NOW, &entropy(), false));
+    assert!(!agree(&server, usize::MAX, "other.test", NOW, &entropy(), false));
+    assert!(!agree(&server, usize::MAX, "127.0.0.1", NOW, &entropy(), false));
+    // A trailing dot is dropped from server_name, so the recording still fits.
+    assert!(agree(&server, usize::MAX, "tls.test.", NOW, &entropy(), false));
+    // Other randomness: other keys, another random, another session id, a key that
+    // clamps to the same one.
+    let mut e = entropy();
+    e.key[1] ^= 1;
+    assert!(!agree(&server, usize::MAX, "tls.test", NOW, &e, false));
+    let mut e = entropy();
+    e.random[0] ^= 1;
+    assert!(!agree(&server, usize::MAX, "tls.test", NOW, &e, false));
+    let mut e = entropy();
+    e.session_id[0] ^= 1;
+    assert!(!agree(&server, usize::MAX, "tls.test", NOW, &e, false));
+    let mut e = entropy();
+    e.key[0] ^= 1;
+    assert!(agree(&server, usize::MAX, "tls.test", NOW, &e, false));
+}
+
+#[test]
+#[unconfined]
+fn differential_changed_bytes() {
+    // Every 7th byte of the short records and every 97th of the long ones (the unit
+    // test covers every byte of the short ones for this crate alone), for two servers.
+    for server_hex in [ECDSA_SERVER, CERT_REQUEST_SERVER] {
+        let server = unhex(server_hex);
+        let recs = records(&server);
+        let mut i = 0;
+        while i < server.len() {
+            agree(&flipped(&server, i), usize::MAX, "tls.test", NOW, &entropy(), false);
+            i += if crate::tests::in_long_record(&recs, i) { 97 } else { 7 };
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+fn differential_cut_streams() {
+    for server_hex in [ECDSA_SERVER, RSA_SERVER] {
+        let server = unhex(server_hex);
+        for r in &records(&server) {
+            let (at, len) = *r;
+            for cut in crate::tests::cut_points(at, len) {
+                assert!(cut <= server.len());
+                assert!(!agree(&server[..cut], usize::MAX, "tls.test", NOW, &entropy(), false));
+                assert!(!agree(&server[..cut], 3, "tls.test", NOW, &entropy(), false));
+            }
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+fn differential_hostile_servers() {
+    // Garbage, an alert in place of the ServerHello, ChangeCipherSpec floods, records
+    // over the limits, a TLS 1.2 ServerHello.
+    let alert = plain_record(ALERT, 0x0303, &[2, 40]);
+    let close = plain_record(ALERT, 0x0303, &[1, 0]);
+    let ccs = plain_record(CHANGE_CIPHER_SPEC, 0x0303, &[1]);
+    let mut flood = Vec::new();
+    for _i in 0..9 {
+        flood.extend_from_slice(&ccs);
+    }
+    let inputs: [&[u8]; 8] = [
+        b"HTTP/1.1 400 Bad Request\r\n\r\n",
+        &alert,
+        &close,
+        &flood,
+        &[23, 3, 3, 0x41, 0x01],
+        &[22, 3, 3, 0x40, 0x01],
+        &[22, 3, 3, 0, 0],
+        &[21, 3, 3, 0, 1, 2],
+    ];
+    for input in &inputs {
+        assert!(!agree(input, usize::MAX, "tls.test", NOW, &entropy(), false));
+    }
+    // The recorded ServerHello, then an alert where EncryptedExtensions should be.
+    let server = unhex(ECDSA_SERVER);
+    let recs = records(&server);
+    assert!(recs.len() > 1);
+    let (_, first) = recs[0];
+    assert!(first <= server.len());
+    let mut input = server[..first].to_vec();
+    input.extend_from_slice(&alert);
+    assert!(!agree(&input, usize::MAX, "tls.test", NOW, &entropy(), false));
+}

@@ -951,4 +951,6 @@ impl<S: Read + Write + Drop> Write for TlsStream<S> {
 }
 
 #[cfg(test)]
+mod differential;
+#[cfg(test)]
 mod tests;
