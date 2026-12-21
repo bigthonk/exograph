@@ -1,0 +1,74 @@
+-- What SHA-256 and SHA-1 share: a state of chaining words, the block being filled, a
+-- byte count, the padding of FIPS 180-4 section 5.1.1, and the digest's bytes. Each is a
+-- function of the hash's compression function `compress : words → block → words`.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    List, [], cond, eqb, length, ltb, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌++◌, ◌-◌, ◌/◌, ◌^◌, ◌∷◌
+from Rattle.core.specs.Numbers.Bits use big_endian
+from native.List use drop, replicate, take
+
+-- What a contract sees of a hash in progress: the chaining words, the message bytes of
+-- the block being filled (always fewer than 64), and the message's length modulo 2^64.
+abbrev pub Hashing : Type 0
+Hashing = List ℕ × List ℕ × ℕ
+
+-- The first two of those.
+abbrev pub Blocks : Type 0
+Blocks = List ℕ × List ℕ
+
+abbrev pub Compress : Type 0
+Compress = List ℕ → List ℕ → List ℕ
+
+-- One byte into the block. A full block is compressed into the words.
+abbrev pub push : Compress → Blocks → ℕ → Blocks
+push compress h b =
+    cond (eqb (length h.1 + 1) 64) (compress h.0 (h.1 ++ [ b ]), []) (h.0, h.1 ++ [ b ])
+
+-- The bytes into the block, one at a time.
+abbrev pub feed : Compress → Blocks → List ℕ → Blocks
+feed _ h [] = h
+feed compress h (b ∷ rest) = feed compress (push compress h b) rest
+
+-- `push_byte`: one byte in, and the count left alone, since padding goes through here too.
+abbrev pub step : Compress → Hashing → ℕ → Hashing
+step compress h b = let r = push compress (h.0, h.1) b in (r.0, r.1, h.2)
+
+-- `update`: count the bytes, then feed them.
+abbrev pub absorb : Compress → Hashing → List ℕ → Hashing
+absorb compress h bytes =
+    let r = feed compress (h.0, h.1) bytes in (r.0, r.1, (h.2 + length bytes) % 2 ^ 64)
+
+-- How many zero bytes follow 0x80, after `filled` bytes of the last block, so that the
+-- 8 bytes of the length end a block: the least `k` with `filled + 1 + k + 8 ≡ 0` modulo 64.
+abbrev pub zeros : ℕ → ℕ
+zeros filled = cond (ltb filled 56) (55 - filled) (119 - filled)
+
+-- The padding after a message of `count` bytes modulo 2^64, of which `filled` are in the
+-- last block: 0x80, `zeros filled` zeros, and the length in bits, big-endian, modulo 2^64.
+abbrev pub pad_tail : ℕ → ℕ → List ℕ
+pad_tail filled count = (128 ∷ replicate (zeros filled) 0) ++ big_endian 8 ((count * 8) % 2 ^ 64)
+
+-- The words, each as 4 big-endian bytes.
+abbrev pub words_be : List ℕ → List ℕ
+words_be [] = []
+words_be (w ∷ rest) = big_endian 4 w ++ words_be rest
+
+-- `finalize`: pad, then read out the words.
+abbrev pub finish : Compress → Hashing → List ℕ
+finish compress h = words_be (feed compress (h.0, h.1) (pad_tail (length h.1) h.2)).0
+
+-- ---- FIPS 180-4 as it is written, with no block buffer
+
+-- Section 5.1.1: the message, a 1 bit, zeros, and the length in bits as a 64-bit number.
+abbrev pub pad : List ℕ → List ℕ
+pad msg = msg ++ ((128 ∷ replicate (zeros (length msg % 64)) 0) ++ big_endian 8 ((length msg * 8) % 2 ^ 64))
+
+-- The first `count` 64-byte blocks of `bytes`, compressed in turn into `words`.
+unfoldable pub blocks : Compress → ℕ → List ℕ → List ℕ → List ℕ
+blocks _ zero words _ = words
+blocks compress (suc count) words bytes = blocks compress count (compress words (take 64 bytes)) (drop 64 bytes)
+
+-- A hash as FIPS 180-4 defines it: compress every block of the padded message.
+abbrev pub fips : Compress → List ℕ → List ℕ → List ℕ
+fips compress init msg = words_be (blocks compress (length (pad msg) / 64) init (pad msg))

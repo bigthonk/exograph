@@ -1,0 +1,11 @@
+//! The tests, in the Rust dialect: overflow and bad indices panic there, so test code needs
+//! no proofs of its own, while every call into the crate is still checked against the
+//! callee's contract. A test-only module, so nothing here changes what the crate ships.
+#![dialect(Rust)]
+
+mod ct;
+mod differential;
+mod digest;
+mod hex;
+mod sha1;
+mod sha256;

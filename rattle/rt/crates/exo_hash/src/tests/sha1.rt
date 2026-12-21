@@ -1,0 +1,142 @@
+//! The tests of `rust/crates/exo_hash/src/sha1.rs`, ported unchanged.
+
+use crate::*;
+
+const MSG_448: &[u8] = b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
+const MSG_896: &[u8] = b"abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmn\
+hijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu";
+
+fn hex(bytes: &[u8]) -> String {
+    hex_encode(&sha1(bytes))
+}
+
+#[test]
+fn fips_empty() {
+    assert_eq!(hex(b""), "da39a3ee5e6b4b0d3255bfef95601890afd80709");
+}
+
+#[test]
+fn fips_abc() {
+    assert_eq!(hex(b"abc"), "a9993e364706816aba3e25717850c26c9cd0d89d");
+}
+
+#[test]
+fn fips_448_bits() {
+    assert_eq!(MSG_448.len() * 8, 448);
+    assert_eq!(hex(MSG_448), "84983e441c3bd26ebaae4aa1f95129e5e54670f1");
+}
+
+#[test]
+fn fips_896_bits() {
+    assert_eq!(MSG_896.len() * 8, 896);
+    assert_eq!(hex(MSG_896), "a49b2446a02c645bf419f995b67091253a04a259");
+}
+
+#[test]
+fn fips_one_million_a() {
+    let mut h = Sha1::new();
+    let chunk = [b'a'; 1000];
+    for _ in 0..1000 {
+        h.update(&chunk);
+    }
+    assert_eq!(
+        hex_encode(&h.finalize()),
+        "34aa973cd4c4daa4f61eeb2bdbad27316534016f"
+    );
+    assert_eq!(
+        hex(&vec![b'a'; 1_000_000]),
+        "34aa973cd4c4daa4f61eeb2bdbad27316534016f"
+    );
+}
+
+/// Lengths around the padding boundaries, checked against `shasum -a 1`.
+#[test]
+fn padding_boundaries() {
+    let cases: [(usize, &str); 8] = [
+        (55, "c1c8bbdc22796e28c0e15163d20899b65621d65a"),
+        (56, "c2db330f6083854c99d4b5bfb6e8f29f201be699"),
+        (57, "f08f24908d682555111be7ff6f004e78283d989a"),
+        (63, "03f09f5b158a7a8cdad920bddc29b81c18a551f5"),
+        (64, "0098ba824b5c16427bd7a1122a5a442a25ec644d"),
+        (65, "11655326c708d70319be2610e8a57d9a5b959d3b"),
+        (119, "ee971065aaa017e0632a8ca6c77bb3bf8b1dfc56"),
+        (128, "ad5b3fdbcb526778c2839d2f151ea753995e26a0"),
+    ];
+    for (len, want) in cases {
+        assert_eq!(hex(&vec![b'a'; len]), want, "{len} bytes");
+    }
+}
+
+/// What git computes: the id of the empty blob and of a blob holding `hello\n`.
+#[test]
+fn git_blob_ids() {
+    assert_eq!(hex(b"blob 0\0"), "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391");
+    let mut h = Sha1::new();
+    h.update(b"blob 6\0");
+    h.update(b"hello\n");
+    assert_eq!(
+        hex_encode(&h.finalize()),
+        "ce013625030ba8dba906f756967f9e9ca394464a"
+    );
+}
+
+fn split_at_every_point(msg: &[u8]) {
+    let want = sha1(msg);
+    for cut in 0..=msg.len() {
+        let mut h = Sha1::new();
+        h.update(&msg[..cut]);
+        h.update(&msg[cut..]);
+        assert_eq!(h.finalize(), want, "cut at {cut} of {}", msg.len());
+    }
+}
+
+#[test]
+fn streaming_split_at_every_boundary() {
+    split_at_every_point(b"");
+    split_at_every_point(b"abc");
+    split_at_every_point(MSG_448);
+    split_at_every_point(MSG_896);
+    let mut long = Vec::new();
+    for i in 0..300u32 {
+        long.push((i.wrapping_mul(31) % 251) as u8);
+    }
+    split_at_every_point(&long);
+}
+
+#[test]
+fn streaming_one_byte_at_a_time_and_empty_updates() {
+    let mut h = Sha1::new();
+    h.update(b"");
+    for b in MSG_896 {
+        h.update(&[*b]);
+        h.update(b"");
+    }
+    assert_eq!(h.finalize(), sha1(MSG_896));
+}
+
+#[test]
+fn streaming_three_way_splits() {
+    let msg = MSG_896;
+    let want = sha1(msg);
+    for first in [0, 1, 55, 56, 63, 64, 65, 111] {
+        for second in first..=msg.len() {
+            let mut h = Sha1::new();
+            h.update(&msg[..first]);
+            h.update(&msg[first..second]);
+            h.update(&msg[second..]);
+            assert_eq!(h.finalize(), want, "{first} {second}");
+        }
+    }
+}
+
+#[test]
+fn clone_forks_the_state() {
+    let mut h = Sha1::new();
+    h.update(b"ab");
+    let mut fork = h.clone();
+    h.update(b"c");
+    fork.update(b"d");
+    assert_eq!(h.finalize(), sha1(b"abc"));
+    assert_eq!(fork.finalize(), sha1(b"abd"));
+    assert_eq!(Sha1::default().finalize(), sha1(b""));
+}

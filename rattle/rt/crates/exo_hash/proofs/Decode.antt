@@ -1,0 +1,205 @@
+-- The decoders' loops: what is decoded so far, before the decoding of the rest, is the
+-- decoding of the whole text.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Decode ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use
+    List, None, Option, Some, [], cond, eqb, false, length, refl, true, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌++◌, ◌/◌, ◌<◌,
+    ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.exo_hash_rt.crate.needs use
+    hex-hex_decode-returns-then-len-ne0-goal, hex-hex_decode-returns-in-None-goal,
+    hex-hex_decode-returns-in-None-2-goal, hex-hex_decode-loop-i-preserved-goal, hex-hex_decode-returns-goal,
+    hex-hex_decode_array-returns-in-None-goal, hex-hex_decode_array-returns-in-None-2-goal,
+    hex-hex_decode_array-loop-i-preserved-goal, hex-hex_decode_array-returns-goal,
+    hex-hex_decode-returns-clause-round_trip-goal, hex-hex_encode-returns-clause-round_trip-goal
+from Rattle.exo_hash_rt.crate.proofs.Hex use hex-unhex, unhex-hex
+from Rattle.exo_hash_rt.specs.Hex use hex
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.exo_hash_rt.specs.Hex use cons_byte, prepend, unhex, unhex_exact, val
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, has_some, written_next
+from native.List use drop, drop-length, get_elem?, length-append, length-set, set, take, take-length
+from std.List use append-nil, append_assoc
+from std.Path use ap, sym, ◌∙◌
+
+pub cons_byte-none : (a b : Option ℕ) → cons_byte a b None ≡ None
+cons_byte-none None _ = refl
+cons_byte-none (Some _) None = refl
+cons_byte-none (Some _) (Some _) = refl
+
+-- An odd number of digits has no decoding.
+pub unhex-odd : (l : List ℕ) → length l % 2 ≡ 1 → unhex l ≡ None
+unhex-odd [] odd = absurd (omega odd)
+unhex-odd (_ ∷ []) odd = refl
+unhex-odd (x ∷ y ∷ rest) odd =
+    ap (λ r. cons_byte (val x) (val y) r) (unhex-odd rest (omega odd)) ∙ cons_byte-none (val x) (val y)
+
+-- The decoding from digit `k` on, when digits `k` and `k + 1` are there.
+pub unhex-at : (h : List ℕ) (k x y : ℕ) → get_elem? h k ≡ Some x → get_elem? h (k + 1) ≡ Some y →
+    unhex (drop k h) ≡ cons_byte (val x) (val y) (unhex (drop (k + 2) h))
+unhex-at h k x y first second =
+    let two : k + 1 + 1 ≡ k + 2 = omega in
+    ap unhex (drop_next h k first ∙ ap (λ l. x ∷ l) (drop_next h (k + 1) second))
+      ∙ ap (λ n. cons_byte (val x) (val y) (unhex (drop n h))) two
+
+pub prepend-cons : (out : List ℕ) (high low : ℕ) (rest : Option (List ℕ)) →
+    prepend out (cons_byte (Some high) (Some low) rest) ≡ prepend (out ++ [ high * 16 + low ]) rest
+prepend-cons out high low None = refl
+prepend-cons out high low (Some r) = ap Some (sym (append_assoc out [ high * 16 + low ] r))
+
+-- With an even length and digit `k` there, digit `k + 1` is there too.
+pub second_digit : (h : List ℕ) (k : ℕ) → length h % 2 ≡ 0 → 2 * k < length h →
+    (y : ℕ) × (get_elem? h (2 * k + 1) ≡ Some y)
+second_digit h k even lt = has_some h (2 * k + 1) (omega (even, lt))
+
+pub hex-hex_decode-returns-then-len-ne0 {𝓁} : hex-hex_decode-returns-then-len-ne0-goal {𝓁}
+hex-hex_decode-returns-then-len-ne0 known =
+    let same : known.as_bytes-h.result.now ≡ known.args.hex.now = known.as_bytes-h.ensures.same in
+    let odd : length known.args.hex.now % 2 ≡ 1 =
+        omega (known.if-len-ne0.is, known.len.ensures.value, ap length same) in
+    sym (unhex-odd known.args.hex.now odd)
+
+pub hex-hex_decode-returns-in-None {𝓁} : hex-hex_decode-returns-in-None-goal {𝓁}
+hex-hex_decode-returns-in-None known =
+    let inv = known.loop-i.invariant in
+    let h = known.as_bytes-h.result.now in
+    let i = known.loop-i.i in
+    let more = second_digit h i inv.2 (omega (known.loop-i-test.is, known.len-3.ensures.value, inv.2)) in
+    let bad : val known.element-h.value ≡ None = sym known.hex_val.ensures.value ∙ known.in-None.is in
+    let at = unhex-at h (2 * i) known.element-h.value more.0 known.element-h.is more.1 in
+    sym (ap unhex (sym inv.0) ∙ inv.4 ∙ ap (λ r. prepend known.loop-i.out r) (at ∙ ap (λ v. cons_byte v (val more.0) (unhex (drop (2 * i + 2) h))) bad))
+
+pub hex-hex_decode-returns-in-None-2 {𝓁} : hex-hex_decode-returns-in-None-2-goal {𝓁}
+hex-hex_decode-returns-in-None-2 known =
+    let inv = known.loop-i.invariant in
+    let h = known.as_bytes-h.result.now in
+    let i = known.loop-i.i in
+    let high : val known.element-h.value ≡ Some known.in-Some.field-0 = sym known.hex_val.ensures.value ∙ known.in-Some.is in
+    let bad : val known.element-h-2.value ≡ None = sym known.hex_val-2.ensures.value ∙ known.in-None-hex_val.is in
+    let at = unhex-at h (2 * i) known.element-h.value known.element-h-2.value known.element-h.is known.element-h-2.is in
+    sym (ap unhex (sym inv.0) ∙ inv.4
+      ∙ ap (λ r. prepend known.loop-i.out r)
+          (at ∙ ap (λ v. cons_byte v (val known.element-h-2.value) (unhex (drop (2 * i + 2) h))) high
+              ∙ ap (λ v. cons_byte (Some known.in-Some.field-0) v (unhex (drop (2 * i + 2) h))) bad))
+
+pub hex-hex_decode-loop-i-preserved {𝓁} : hex-hex_decode-loop-i-preserved-goal {𝓁}
+hex-hex_decode-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let h = known.as_bytes-h.result.now in
+    let i = known.loop-i.i in
+    let hi = known.in-Some.field-0 in
+    let lo = known.in-Some-hex_val.field-0 in
+    let high : val known.element-h.value ≡ Some hi = sym known.hex_val.ensures.value ∙ known.in-Some.is in
+    let low : val known.element-h-2.value ≡ Some lo = sym known.hex_val-2.ensures.value ∙ known.in-Some-hex_val.is in
+    let at = unhex-at h (2 * i) known.element-h.value known.element-h-2.value known.element-h.is known.element-h-2.is in
+    let pushed : known.borrow-push.new ≡ known.loop-i.out ++ [ hi * 16 + lo ] = known.push.ensures.value in
+    let steps : 2 * i + 2 ≡ 2 * (i + 1) = omega in
+    let whole : unhex h ≡ prepend known.borrow-push.new (unhex (drop (2 * (i + 1)) h)) =
+        inv.4
+          ∙ ap (λ r. prepend known.loop-i.out r) at
+          ∙ ap (λ v. prepend known.loop-i.out (cons_byte v (val known.element-h-2.value) (unhex (drop (2 * i + 2) h)))) high
+          ∙ ap (λ v. prepend known.loop-i.out (cons_byte (Some hi) v (unhex (drop (2 * i + 2) h)))) low
+          ∙ prepend-cons known.loop-i.out hi lo (unhex (drop (2 * i + 2) h))
+          ∙ ap (λ o. prepend o (unhex (drop (2 * i + 2) h))) (sym pushed)
+          ∙ ap (λ n. prepend known.borrow-push.new (unhex (drop n h))) steps in
+    rw (known.i.is)
+      (inv.0, omega (inv.1, inv.2, known.loop-i-test.is, known.len-3.ensures.value), inv.2,
+       omega (inv.3, ap length pushed, length-append known.loop-i.out [ hi * 16 + lo ]), whole)
+
+pub hex-hex_decode-returns {𝓁} : hex-hex_decode-returns-goal {𝓁}
+hex-hex_decode-returns known =
+    let inv = known.loop-i.invariant in
+    let h = known.as_bytes-h.result.now in
+    let i = known.loop-i.i in
+    let all : 2 * i ≡ length h = omega (inv.1, inv.2, known.loop-i-test.is, known.len-3.ensures.value) in
+    let rest : drop (2 * i) h ≡ [] = ap (λ n. drop n h) all ∙ drop-length h in
+    sym (ap unhex (sym inv.0) ∙ inv.4 ∙ ap (λ l. prepend known.loop-i.out (unhex l)) rest
+      ∙ ap Some (append-nil known.loop-i.out))
+
+-- Whatever `hex_decode` gives back encodes to the text it was given.
+pub hex-hex_decode-returns-clause-round_trip {𝓁} : hex-hex_decode-returns-clause-round_trip-goal {𝓁}
+hex-hex_decode-returns-clause-round_trip known bytes given =
+    let inv = known.loop-i.invariant in
+    let h = known.as_bytes-h.result.now in
+    let i = known.loop-i.i in
+    let all : 2 * i ≡ length h = omega (inv.1, inv.2, known.loop-i-test.is, known.len-3.ensures.value) in
+    let rest : drop (2 * i) h ≡ [] = ap (λ n. drop n h) all ∙ drop-length h in
+    let found : unhex known.args.hex.now ≡ Some bytes =
+        ap unhex (sym inv.0) ∙ inv.4 ∙ ap (λ l. prepend known.loop-i.out (unhex l)) rest
+          ∙ ap Some (append-nil known.loop-i.out) ∙ given in
+    hex-unhex known.args.hex.now bytes found
+
+-- Decoding what `hex_encode` gives back gives the bytes.
+pub hex-hex_encode-returns-clause-round_trip {𝓁} : hex-hex_encode-returns-clause-round_trip-goal {𝓁}
+hex-hex_encode-returns-clause-round_trip known =
+    let encoded : known.loop-b.out ≡ hex known.args.bytes.now = grind (auto, append-nil) in
+    ap unhex encoded ∙ unhex-hex known.args.bytes.now known.ranges.bytes-items
+
+-- ---- `hex_decode_array`: the same, with the bytes so far in `take i out`.
+
+pub exact-is : (n : ℕ) (text : List ℕ) → length text ≡ 2 * n → unhex_exact n text ≡ unhex text
+exact-is n text same = grind (same)
+
+pub hex-hex_decode_array-returns-in-None {𝓁} : hex-hex_decode_array-returns-in-None-goal {𝓁}
+hex-hex_decode_array-returns-in-None generics known =
+    let inv = known.loop-i.invariant in
+    let h = known.as_bytes-h.result.now in
+    let i = known.loop-i.i in
+    let more = second_digit h i (omega inv.2) (omega (known.loop-i-test.is, inv.2)) in
+    let bad : val known.element-h.value ≡ None = sym known.hex_val.ensures.value ∙ known.in-None.is in
+    let at = unhex-at h (2 * i) known.element-h.value more.0 known.element-h.is more.1 in
+    sym (exact-is generics.N known.args.hex.now (ap length (sym inv.0) ∙ inv.2) ∙ ap unhex (sym inv.0) ∙ inv.4
+      ∙ ap (λ r. prepend (take i known.loop-i.out) r)
+          (at ∙ ap (λ v. cons_byte v (val more.0) (unhex (drop (2 * i + 2) h))) bad))
+
+pub hex-hex_decode_array-returns-in-None-2 {𝓁} : hex-hex_decode_array-returns-in-None-2-goal {𝓁}
+hex-hex_decode_array-returns-in-None-2 generics known =
+    let inv = known.loop-i.invariant in
+    let h = known.as_bytes-h.result.now in
+    let i = known.loop-i.i in
+    let high : val known.element-h.value ≡ Some known.in-Some.field-0 = sym known.hex_val.ensures.value ∙ known.in-Some.is in
+    let bad : val known.element-h-2.value ≡ None = sym known.hex_val-2.ensures.value ∙ known.in-None-hex_val.is in
+    let at = unhex-at h (2 * i) known.element-h.value known.element-h-2.value known.element-h.is known.element-h-2.is in
+    sym (exact-is generics.N known.args.hex.now (ap length (sym inv.0) ∙ inv.2) ∙ ap unhex (sym inv.0) ∙ inv.4
+      ∙ ap (λ r. prepend (take i known.loop-i.out) r)
+          (at ∙ ap (λ v. cons_byte v (val known.element-h-2.value) (unhex (drop (2 * i + 2) h))) high
+              ∙ ap (λ v. cons_byte (Some known.in-Some.field-0) v (unhex (drop (2 * i + 2) h))) bad))
+
+pub hex-hex_decode_array-loop-i-preserved {𝓁} : hex-hex_decode_array-loop-i-preserved-goal {𝓁}
+hex-hex_decode_array-loop-i-preserved generics known =
+    let inv = known.loop-i.invariant in
+    let h = known.as_bytes-h.result.now in
+    let i = known.loop-i.i in
+    let out = known.loop-i.out in
+    let hi = known.in-Some.field-0 in
+    let lo = known.in-Some-hex_val.field-0 in
+    let high : val known.element-h.value ≡ Some hi = sym known.hex_val.ensures.value ∙ known.in-Some.is in
+    let low : val known.element-h-2.value ≡ Some lo = sym known.hex_val-2.ensures.value ∙ known.in-Some-hex_val.is in
+    let at = unhex-at h (2 * i) known.element-h.value known.element-h-2.value known.element-h.is known.element-h-2.is in
+    let written : take (i + 1) (set out i (hi * 16 + lo)) ≡ take i out ++ [ hi * 16 + lo ] =
+        written_next out i (hi * 16 + lo) (omega (inv.3, known.loop-i-test.is)) in
+    let steps : 2 * i + 2 ≡ 2 * (i + 1) = omega in
+    let whole : unhex h ≡ prepend (take (i + 1) (set out i (hi * 16 + lo))) (unhex (drop (2 * (i + 1)) h)) =
+        inv.4
+          ∙ ap (λ r. prepend (take i out) r) at
+          ∙ ap (λ v. prepend (take i out) (cons_byte v (val known.element-h-2.value) (unhex (drop (2 * i + 2) h)))) high
+          ∙ ap (λ v. prepend (take i out) (cons_byte (Some hi) v (unhex (drop (2 * i + 2) h)))) low
+          ∙ prepend-cons (take i out) hi lo (unhex (drop (2 * i + 2) h))
+          ∙ ap (λ o. prepend o (unhex (drop (2 * i + 2) h))) (sym written)
+          ∙ ap (λ n. prepend (take (i + 1) (set out i (hi * 16 + lo))) (unhex (drop n h))) steps in
+    rw (known.i.is)
+      (inv.0, omega (inv.1, known.loop-i-test.is), inv.2, length-set out i (hi * 16 + lo) ∙ inv.3, whole)
+
+pub hex-hex_decode_array-returns {𝓁} : hex-hex_decode_array-returns-goal {𝓁}
+hex-hex_decode_array-returns generics known =
+    let inv = known.loop-i.invariant in
+    let h = known.as_bytes-h.result.now in
+    let i = known.loop-i.i in
+    let out = known.loop-i.out in
+    let done : i ≡ generics.N = omega (inv.1, known.loop-i-test.is) in
+    let all : 2 * i ≡ length h = omega (done, inv.2) in
+    let rest : drop (2 * i) h ≡ [] = ap (λ n. drop n h) all ∙ drop-length h in
+    let whole : take i out ≡ out = ap (λ n. take n out) (done ∙ sym inv.3) ∙ take-length out in
+    sym (exact-is generics.N known.args.hex.now (ap length (sym inv.0) ∙ inv.2) ∙ ap unhex (sym inv.0) ∙ inv.4
+      ∙ ap (λ l. prepend (take i out) (unhex l)) rest
+      ∙ ap Some (append-nil (take i out) ∙ whole))

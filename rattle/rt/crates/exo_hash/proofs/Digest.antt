@@ -1,0 +1,46 @@
+-- The hex digests: their lengths, that they are ASCII, and the prefixes.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Digest ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use List, inl, inr, ℕ, ◌*◌, ◌≡◌, ◌≤◌
+from Rattle.exo_hash_rt.crate.needs use
+    digest-sha256_hex-returns-clause-length-goal, digest-sha256_hex-returns-clause-ascii-goal,
+    digest-sha1_hex-returns-clause-length-goal, digest-sha1_hex-returns-clause-ascii-goal,
+    digest-sha256_hex_prefix-returns-goal
+from Rattle.exo_hash_rt.crate.proofs.Hex use hex-ascii, hex-length
+from Rattle.exo_hash_rt.specs.Hex use Ascii
+from native.List use length, take, take_of_length-le
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub digest-sha256_hex-returns-clause-length {𝓁} : digest-sha256_hex-returns-clause-length-goal {𝓁}
+digest-sha256_hex-returns-clause-length known =
+    ap length known.hex_encode.ensures.value
+      ∙ hex-length known.sha256.result
+      ∙ ap (λ n. 2 * n) known.sha256.range-length
+
+pub digest-sha1_hex-returns-clause-length {𝓁} : digest-sha1_hex-returns-clause-length-goal {𝓁}
+digest-sha1_hex-returns-clause-length known =
+    ap length known.hex_encode.ensures.value
+      ∙ hex-length known.sha1.result
+      ∙ ap (λ n. 2 * n) known.sha1.range-length
+
+pub digest-sha256_hex-returns-clause-ascii {𝓁} : digest-sha256_hex-returns-clause-ascii-goal {𝓁}
+digest-sha256_hex-returns-clause-ascii known =
+    subst Ascii (sym known.hex_encode.ensures.value) (hex-ascii known.sha256.result known.sha256.range-items)
+
+pub digest-sha1_hex-returns-clause-ascii {𝓁} : digest-sha1_hex-returns-clause-ascii-goal {𝓁}
+digest-sha1_hex-returns-clause-ascii known =
+    subst Ascii (sym known.hex_encode.ensures.value) (hex-ascii known.sha1.result known.sha1.range-items)
+
+pub digest-sha256_hex_prefix-returns {𝓁} : digest-sha256_hex_prefix-returns-goal {𝓁}
+digest-sha256_hex_prefix-returns known =
+    let full = known.sha256_hex-hex.ensures.value in
+    let digits = known.args.digits in
+    elim known.if-digits-len.branch [
+      | inl way ↦ way.hex-is ∙ way.truncate.ensures.value ∙ ap (take digits) full
+      | inr way ↦
+          let short : length known.sha256_hex-hex.result ≤ digits =
+              omega (way.if-digits-len.is, known.len.ensures.value) in
+          way.hex-is ∙ sym (take_of_length-le known.sha256_hex-hex.result {i = digits} short) ∙ ap (take digits) full
+    ]

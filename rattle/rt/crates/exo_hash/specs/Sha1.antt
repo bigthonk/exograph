@@ -1,0 +1,61 @@
+-- SHA-1 as FIPS 180-4 sections 4.1.1, 4.2.1, 5.3.1 and 6.1 define it, over ℕ modulo
+-- 2^32. The twins of src/sha1.rt.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, [], bit_xor, cond, ltb, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌∷◌, ◌++◌
+from Rattle.exo_hash_rt.types use sha1-INIT
+from Rattle.exo_hash_rt.specs.Stream use absorb, finish, fips
+from Rattle.exo_hash_rt.specs.Words use add32, ch, maj, parity, rotl
+from Rattle.exo_hash_rt.specs.Sha256 use block_word
+from native.List use get_or
+
+-- Word `t` of the schedule, from the words before it.
+abbrev pub sha1_next : List ℕ → ℕ → List ℕ → ℕ
+sha1_next block t ws =
+    cond (ltb t 16) (block_word block t) (
+      rotl (bit_xor (parity (get_or ws (t - 3) 0) (get_or ws (t - 8) 0) (get_or ws (t - 14) 0)) (get_or ws (t - 16) 0)) 1)
+
+-- The first `t` words of the message schedule.
+unfoldable pub sha1_schedule : List ℕ → ℕ → List ℕ
+sha1_schedule _ zero = []
+sha1_schedule block (suc t) =
+    let ws = sha1_schedule block t in ws ++ [ sha1_next block t ws ]
+
+abbrev pub sha1_f : ℕ → ℕ → ℕ → ℕ → ℕ
+sha1_f t b c d = cond (ltb t 20) (ch b c d) (cond (ltb t 40) (parity b c d) (cond (ltb t 60) (maj b c d) (parity b c d)))
+
+abbrev pub sha1_k : ℕ → ℕ
+sha1_k t = cond (ltb t 20) 0x5a827999 (cond (ltb t 40) 0x6ed9eba1 (cond (ltb t 60) 0x8f1bbcdc 0xca62c1d6))
+
+-- The working variables a to e.
+abbrev pub Vars5 : Type 0
+Vars5 = ℕ × ℕ × ℕ × ℕ × ℕ
+
+abbrev pub sha1_round : List ℕ → ℕ → Vars5 → Vars5
+sha1_round w t v =
+    (add32 (add32 (add32 (add32 (rotl v.0 5) (sha1_f t v.1 v.2 v.3)) v.4) (sha1_k t)) (get_or w t 0),
+     v.0, rotl v.1 30, v.2, v.3)
+
+-- The first `t` rounds.
+unfoldable pub sha1_rounds : List ℕ → ℕ → Vars5 → Vars5
+sha1_rounds _ zero v = v
+sha1_rounds w (suc t) v = sha1_round w t (sha1_rounds w t v)
+
+abbrev pub sha1_start : List ℕ → Vars5
+sha1_start st = (get_or st 0 0, get_or st 1 0, get_or st 2 0, get_or st 3 0, get_or st 4 0)
+
+-- One block into the words.
+abbrev pub sha1_compress : List ℕ → List ℕ → List ℕ
+sha1_compress st block =
+    let v = sha1_rounds (sha1_schedule block 80) 80 (sha1_start st) in [
+      add32 (get_or st 0 0) v.0, add32 (get_or st 1 0) v.1, add32 (get_or st 2 0) v.2,
+      add32 (get_or st 3 0) v.3, add32 (get_or st 4 0) v.4
+    ]
+
+-- What `sha1` returns: a fresh state, the message, then the padding.
+abbrev pub sha1 : List ℕ → List ℕ
+sha1 msg = finish sha1_compress (absorb sha1_compress (sha1-INIT, [], 0) msg)
+
+-- SHA-1 as FIPS 180-4 writes it.
+abbrev pub sha1_fips : List ℕ → List ℕ
+sha1_fips msg = fips sha1_compress sha1-INIT msg

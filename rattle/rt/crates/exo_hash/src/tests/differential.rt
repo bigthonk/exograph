@@ -1,0 +1,199 @@
+//! Differential tests: this crate and its Rust-dialect twin, `//rust/crates/exo_hash`
+//! (crate `exo_hash`), give the same outputs on the same inputs. The twin is in turn
+//! checked against the Rust reference by the tests it ported from `src/util.rs`.
+
+use crate::*;
+
+/// Deterministic bytes, so a failure can be replayed: a linear congruential sequence.
+fn bytes(len: usize, seed: u32) -> Vec<u8> {
+    let mut out = Vec::with_capacity(len);
+    let mut x = seed.wrapping_mul(2_654_435_761).wrapping_add(1);
+    for _ in 0..len {
+        x = x.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        out.push((x >> 16) as u8);
+    }
+    out
+}
+
+/// Messages of every length through three blocks, and a few long ones.
+fn messages() -> Vec<Vec<u8>> {
+    let mut all = Vec::new();
+    for len in 0..=200 {
+        all.push(bytes(len, len as u32));
+    }
+    for len in [255, 256, 511, 512, 1000, 4095, 4096, 10_000] {
+        all.push(bytes(len, 7));
+    }
+    all.push(vec![0u8; 1000]);
+    all.push(vec![0xffu8; 1000]);
+    all
+}
+
+#[test]
+#[unconfined]
+fn one_shot_hashes_agree() {
+    for m in messages() {
+        assert_eq!(sha256(&m), exo_hash::sha256(&m), "sha256 of {} bytes", m.len());
+        assert_eq!(sha1(&m), exo_hash::sha1(&m), "sha1 of {} bytes", m.len());
+    }
+}
+
+/// The same message in pieces of every size from 1 to 70, through both hashers.
+#[test]
+#[unconfined]
+fn streaming_hashes_agree() {
+    let m = bytes(300, 99);
+    for piece in 1..=70 {
+        let mut ours = Sha256::new();
+        let mut twin = exo_hash::Sha256::new();
+        let mut ours1 = Sha1::new();
+        let mut twin1 = exo_hash::Sha1::new();
+        let mut at = 0;
+        while at < m.len() {
+            let end = if at + piece < m.len() { at + piece } else { m.len() };
+            ours.update(&m[at..end]);
+            twin.update(&m[at..end]);
+            ours1.update(&m[at..end]);
+            twin1.update(&m[at..end]);
+            // An empty update between pieces changes nothing.
+            ours.update(&[]);
+            twin.update(&[]);
+            ours1.update(&[]);
+            twin1.update(&[]);
+            at = end;
+        }
+        assert_eq!(ours.finalize(), twin.finalize(), "sha256 in pieces of {piece}");
+        assert_eq!(ours1.finalize(), twin1.finalize(), "sha1 in pieces of {piece}");
+    }
+}
+
+#[test]
+#[unconfined]
+fn hex_agrees() {
+    for m in messages() {
+        let ours = hex_encode(&m);
+        assert_eq!(ours, exo_hash::hex_encode(&m));
+        assert_eq!(hex_decode(&ours), exo_hash::hex_decode(&ours));
+        assert_eq!(is_lower_hex(&ours), exo_hash::is_lower_hex(&ours));
+        // Corrupt one character at a few places, and cut one off.
+        for at in [0, ours.len() / 2, ours.len().saturating_sub(1)] {
+            if at < ours.len() {
+                for c in ['g', 'A', 'F', ' ', '0', 'f', '\u{e9}'] {
+                    let mut bad = String::new();
+                    bad.push_str(&ours[..at]);
+                    bad.push(c);
+                    bad.push_str(&ours[at + 1..]);
+                    assert_eq!(hex_decode(&bad), exo_hash::hex_decode(&bad), "{bad:?}");
+                    assert_eq!(is_lower_hex(&bad), exo_hash::is_lower_hex(&bad), "{bad:?}");
+                }
+                let cut = &ours[..ours.len() - 1];
+                assert_eq!(hex_decode(cut), exo_hash::hex_decode(cut));
+            }
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+fn hex_val_agrees_on_every_byte() {
+    for c in 0..=255u8 {
+        assert_eq!(hex_val(c), exo_hash::hex_val(c), "byte {c}");
+        let two = [c, b'0'];
+        if let Ok(s) = core::str::from_utf8(&two) {
+            assert_eq!(hex_decode(s), exo_hash::hex_decode(s), "byte {c}");
+            assert_eq!(is_lower_hex(s), exo_hash::is_lower_hex(s), "byte {c}");
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+fn array_decode_agrees() {
+    for len in 0..=40 {
+        let s = hex_encode(&bytes(len, 3));
+        assert_eq!(hex_decode_array::<0>(&s), exo_hash::hex_decode_array::<0>(&s));
+        assert_eq!(hex_decode_array::<1>(&s), exo_hash::hex_decode_array::<1>(&s));
+        assert_eq!(hex_decode_array::<20>(&s), exo_hash::hex_decode_array::<20>(&s));
+        assert_eq!(hex_decode_array::<32>(&s), exo_hash::hex_decode_array::<32>(&s));
+        let odd = &s[..s.len().saturating_sub(1)];
+        assert_eq!(hex_decode_array::<20>(odd), exo_hash::hex_decode_array::<20>(odd));
+        // A bad digit at either end, at the right length for N = len.
+        if len == 1 || len == 20 || len == 32 {
+            for c in ['g', 'A', ' '] {
+                let mut front = String::new();
+                front.push(c);
+                front.push_str(&s[1..]);
+                let mut back = String::new();
+                back.push_str(&s[..s.len() - 1]);
+                back.push(c);
+                for bad in [&front, &back] {
+                    assert_eq!(hex_decode_array::<1>(bad), exo_hash::hex_decode_array::<1>(bad), "{bad:?}");
+                    assert_eq!(hex_decode_array::<20>(bad), exo_hash::hex_decode_array::<20>(bad), "{bad:?}");
+                    assert_eq!(hex_decode_array::<32>(bad), exo_hash::hex_decode_array::<32>(bad), "{bad:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+fn ct_eq_agrees() {
+    let samples = [bytes(0, 1), bytes(1, 1), bytes(1, 2), bytes(32, 5), bytes(32, 6), bytes(33, 5)];
+    for a in &samples {
+        for b in &samples {
+            assert_eq!(ct_eq(a, b), exo_hash::ct_eq(a, b));
+            assert_eq!(ct_eq(a, b), a == b);
+        }
+        for i in 0..a.len() {
+            let mut c = a.clone();
+            c[i] ^= 0x01;
+            assert_eq!(ct_eq(a, &c), exo_hash::ct_eq(a, &c));
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+fn digests_agree() {
+    for m in messages() {
+        assert_eq!(sha256_hex(&m), exo_hash::sha256_hex(&m));
+        assert_eq!(sha1_hex(&m), exo_hash::sha1_hex(&m));
+        assert_eq!(note_checksum(&m), exo_hash::note_checksum(&m));
+        assert_eq!(checksum_to_string(&m), exo_hash::checksum_to_string(&m));
+        let c = note_checksum(&m);
+        assert_eq!(parse_checksum(&c), exo_hash::parse_checksum(&c));
+        assert_eq!(parse_checksum(&c[1..]), exo_hash::parse_checksum(&c[1..]));
+        let upper = c.to_uppercase();
+        assert_eq!(parse_checksum(&upper), exo_hash::parse_checksum(&upper));
+    }
+    let m = bytes(77, 11);
+    for digits in [0, 1, 7, 8, 11, 12, 16, 63, 64, 65, 1000, usize::MAX] {
+        assert_eq!(sha256_hex_prefix(&m, digits), exo_hash::sha256_hex_prefix(&m, digits));
+    }
+}
+
+#[test]
+#[unconfined]
+fn line_ids_agree() {
+    let lines = [
+        "",
+        " ",
+        "-",
+        "- ",
+        "- - x",
+        "-x",
+        "\t- [x] done  ",
+        "\u{a0}- x\u{2003}",
+        "\u{3000}- wide space\u{3000}",
+        "- depends_on [[Claims Intake]]",
+        "  - [decision] Price lookups go through code://github.com/acme/payments  \r\n",
+        "\u{feff}- not whitespace",
+        "\u{85}- next line\u{85}",
+        "\u{1680}x\u{200b}",
+    ];
+    for line in lines {
+        assert_eq!(line_body(line), exo_hash::line_body(line), "{line:?}");
+        assert_eq!(line_id(line), exo_hash::line_id(line), "{line:?}");
+    }
+}

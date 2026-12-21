@@ -1,0 +1,93 @@
+//! The digests the contract derives from SHA-256: note checksums, line ids and the
+//! short hex ids (`src/util.rs` in the Rust reference).
+
+use crate::hex::{hex_decode_array, hex_encode};
+use crate::sha1::sha1;
+use crate::sha256::sha256;
+
+/// SHA-256 of `bytes` as 64 lowercase hex digits.
+#[total]
+pub fn sha256_hex(bytes: &[u8]) -> String
+    ensures { result ≡ specs.hex (specs.sha256 bytes.now) }
+    ensures length { length result ≡ 64 }
+    ensures ascii { specs.Ascii result }
+{
+    hex_encode(&sha256(bytes))
+}
+
+/// SHA-1 of `bytes` as 40 lowercase hex digits.
+#[total]
+pub fn sha1_hex(bytes: &[u8]) -> String
+    ensures { result ≡ specs.hex (specs.sha1 bytes.now) }
+    ensures length { length result ≡ 40 }
+    ensures ascii { specs.Ascii result }
+{
+    hex_encode(&sha1(bytes))
+}
+
+/// The first `digits` hex digits of the SHA-256 of `bytes`, or all 64 when `digits` is
+/// larger. The reference writes this as `sha256_hex(x)[..n].to_string()`, with 8 for an
+/// author id, 12 for a line id and 16 for a credential reference.
+#[total]
+pub fn sha256_hex_prefix(bytes: &[u8], digits: usize) -> String
+    ensures { result ≡ take digits (specs.hex (specs.sha256 bytes.now)) }
+    ensures length { digits ≤ 64 → length result ≡ digits }
+{
+    let mut hex = sha256_hex(bytes);
+    if digits < hex.len() {
+        hex.truncate(digits);
+    }
+    hex
+}
+
+/// A note checksum over the file's bytes: `sha256:` and 64 hex digits (contract section 0).
+#[total]
+pub fn note_checksum(file_bytes: &[u8]) -> String
+    ensures { result ≡ specs.checksum_text (specs.sha256 file_bytes.now) }
+{
+    checksum_to_string(&sha256(file_bytes))
+}
+
+/// Formats stored checksum bytes (`note.checksum`) the way tools print them.
+#[total]
+pub fn checksum_to_string(sha: &[u8]) -> String
+    ensures { result ≡ specs.checksum_text sha.now }
+{
+    let mut out = String::with_capacity(71);
+    out.push_str("sha256:");
+    out.push_str(&hex_encode(sha));
+    out
+}
+
+/// The 32 bytes of a `sha256:<64 hex>` string. `None` for any other form.
+#[total]
+pub fn parse_checksum(s: &str) -> Option<[u8; 32]>
+    ensures { result ≡ specs.parse_checksum s.now }
+{
+    match s.strip_prefix("sha256:") {
+        Some(hex) => hex_decode_array::<32>(hex),
+        None => None,
+    }
+}
+
+/// The part of a note line that its id is computed over: the line without leading
+/// whitespace, without the `- ` list marker and without trailing whitespace
+/// (contract 4.4).
+#[total]
+pub fn line_body(line: &str) -> &str {
+    let s = line.trim_start();
+    let s = match s.strip_prefix("- ") {
+        Some(rest) => rest,
+        None => s,
+    };
+    s.trim_end()
+}
+
+/// The id of a note line: the first 12 hex digits of the SHA-256 of [`line_body`]
+/// (contract 4.4).
+#[total]
+pub fn line_id(line: &str) -> String
+    ensures { length result ≡ 12 }
+{
+    sha256_hex_prefix(line_body(line).as_bytes(), 12)
+}

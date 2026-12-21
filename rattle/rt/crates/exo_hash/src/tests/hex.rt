@@ -1,0 +1,88 @@
+//! The tests of `rust/crates/exo_hash/src/hex.rs`, ported unchanged.
+
+use crate::*;
+
+/// The reference's `hex_round_trip` (src/util.rs).
+#[test]
+fn hex_round_trip() {
+    assert_eq!(hex_encode(&[0x00, 0xab, 0xff]), "00abff");
+    assert_eq!(hex_decode("00abff"), Some(vec![0x00, 0xab, 0xff]));
+    assert_eq!(hex_decode("0"), None);
+    assert_eq!(hex_decode("0G"), None);
+    assert_eq!(hex_decode("AB"), None, "uppercase is rejected");
+    assert!(is_lower_hex("4f2a9c0"));
+    assert!(!is_lower_hex(""));
+    assert!(!is_lower_hex("4F"));
+}
+
+#[test]
+fn empty_input() {
+    assert_eq!(hex_encode(&[]), "");
+    assert_eq!(hex_decode(""), Some(Vec::new()));
+    assert_eq!(hex_decode_array::<0>(""), Some([]));
+}
+
+#[test]
+fn every_byte_round_trips() {
+    let mut all = Vec::new();
+    for b in 0..=255u8 {
+        all.push(b);
+    }
+    let hex = hex_encode(&all);
+    assert_eq!(hex.len(), 512);
+    assert!(is_lower_hex(&hex));
+    assert_eq!(&hex[..8], "00010203");
+    assert_eq!(&hex[504..], "fcfdfeff");
+    assert_eq!(hex_decode(&hex), Some(all.clone()));
+    assert_eq!(hex_decode_array::<256>(&hex).map(|a| a.to_vec()), Some(all));
+}
+
+#[test]
+fn every_single_digit_value() {
+    for (i, c) in b"0123456789abcdef".iter().enumerate() {
+        assert_eq!(hex_val(*c), Some(i as u8));
+    }
+}
+
+/// Every byte value in either position: only the sixteen lowercase digits decode.
+#[test]
+fn rejects_every_non_digit_byte() {
+    for c in 0..=127u8 {
+        let good = c.is_ascii_digit() || (b'a'..=b'f').contains(&c);
+        assert_eq!(hex_val(c).is_some(), good, "byte {c}");
+        let ch = c as char;
+        assert_eq!(hex_decode(&format!("{ch}0")).is_some(), good, "high {c}");
+        assert_eq!(hex_decode(&format!("0{ch}")).is_some(), good, "low {c}");
+        assert_eq!(is_lower_hex(&format!("0{ch}")), good, "byte {c}");
+    }
+    for c in 128..=255u8 {
+        assert_eq!(hex_val(c), None);
+    }
+}
+
+#[test]
+fn rejects_hostile_strings() {
+    for bad in [
+        "0", "abc", "0x00", " 00", "00 ", "00\n", "+1", "-1", "0g", "g0", "A0", "0A", "é",
+        "éé", "00é", "\u{ff10}\u{ff10}", "\0\0", "0\u{0}",
+    ] {
+        assert_eq!(hex_decode(bad), None, "{bad:?}");
+        assert_eq!(hex_decode_array::<1>(bad), None, "{bad:?}");
+    }
+    // Two bytes of UTF-8 make an even length, and are still not digits.
+    assert_eq!("é".len(), 2);
+    assert!(!is_lower_hex("é"));
+    assert!(!is_lower_hex("0 "));
+}
+
+#[test]
+fn array_decode_is_strict_about_length() {
+    assert_eq!(hex_decode_array::<2>("00ff"), Some([0x00, 0xff]));
+    assert_eq!(hex_decode_array::<2>("00f"), None);
+    assert_eq!(hex_decode_array::<2>("00ff0"), None);
+    assert_eq!(hex_decode_array::<2>("00ff00"), None);
+    assert_eq!(hex_decode_array::<2>("00"), None);
+    assert_eq!(hex_decode_array::<2>(""), None);
+    assert_eq!(hex_decode_array::<2>("00FF"), None);
+    assert_eq!(hex_decode_array::<0>("0"), None);
+}

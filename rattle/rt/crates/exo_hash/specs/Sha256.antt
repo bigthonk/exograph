@@ -1,0 +1,78 @@
+-- SHA-256 as FIPS 180-4 sections 4.1.2, 4.2.2, 5.3.3 and 6.2 define it, over ℕ modulo
+-- 2^32. The twins of src/sha256.rt.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    List, [], bit_xor, cond, ltb, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌∷◌, ◌++◌
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.exo_hash_rt.types use sha256-INIT, sha256-K
+from Rattle.exo_hash_rt.specs.Stream use absorb, finish, fips
+from Rattle.exo_hash_rt.specs.Words use add32, ch, maj, rotr
+from native.List use get_or
+
+abbrev pub sha256_s0 : ℕ → ℕ
+sha256_s0 x = bit_xor (bit_xor (rotr x 7) (rotr x 18)) (x / 2 ^ 3)
+
+abbrev pub sha256_s1 : ℕ → ℕ
+sha256_s1 x = bit_xor (bit_xor (rotr x 17) (rotr x 19)) (x / 2 ^ 10)
+
+abbrev pub sha256_S0 : ℕ → ℕ
+sha256_S0 x = bit_xor (bit_xor (rotr x 2) (rotr x 13)) (rotr x 22)
+
+abbrev pub sha256_S1 : ℕ → ℕ
+sha256_S1 x = bit_xor (bit_xor (rotr x 6) (rotr x 11)) (rotr x 25)
+
+-- Word `t` of a block, big-endian.
+abbrev pub block_word : List ℕ → ℕ → ℕ
+block_word block t = of_big_endian [
+    get_or block (4 * t) 0, get_or block (4 * t + 1) 0, get_or block (4 * t + 2) 0, get_or block (4 * t + 3) 0
+  ]
+
+-- Word `t` of the schedule, from the words before it.
+abbrev pub sha256_next : List ℕ → ℕ → List ℕ → ℕ
+sha256_next block t ws =
+    cond (ltb t 16) (block_word block t) (
+      add32 (add32 (add32 (sha256_s1 (get_or ws (t - 2) 0)) (get_or ws (t - 7) 0))
+        (sha256_s0 (get_or ws (t - 15) 0))) (get_or ws (t - 16) 0))
+
+-- The first `t` words of the message schedule.
+unfoldable pub sha256_schedule : List ℕ → ℕ → List ℕ
+sha256_schedule _ zero = []
+sha256_schedule block (suc t) =
+    let ws = sha256_schedule block t in ws ++ [ sha256_next block t ws ]
+
+-- The working variables a to h.
+abbrev pub Vars : Type 0
+Vars = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ
+
+abbrev pub sha256_round : List ℕ → ℕ → Vars → Vars
+sha256_round w t v =
+    let t1 = add32 (add32 (add32 (add32 v.7 (sha256_S1 v.4)) (ch v.4 v.5 v.6)) (get_or sha256-K t 0)) (get_or w t 0) in
+    let t2 = add32 (sha256_S0 v.0) (maj v.0 v.1 v.2) in
+    (add32 t1 t2, v.0, v.1, v.2, add32 v.3 t1, v.4, v.5, v.6)
+
+
+
+-- The first `t` rounds.
+unfoldable pub sha256_rounds : List ℕ → ℕ → Vars → Vars
+sha256_rounds _ zero v = v
+sha256_rounds w (suc t) v = sha256_round w t (sha256_rounds w t v)
+
+abbrev pub sha256_start : List ℕ → Vars
+sha256_start st = (get_or st 0 0, get_or st 1 0, get_or st 2 0, get_or st 3 0, get_or st 4 0, get_or st 5 0, get_or st 6 0, get_or st 7 0)
+
+-- One block into the words.
+abbrev pub sha256_compress : List ℕ → List ℕ → List ℕ
+sha256_compress st block =
+    let v = sha256_rounds (sha256_schedule block 64) 64 (sha256_start st) in [
+      add32 (get_or st 0 0) v.0, add32 (get_or st 1 0) v.1, add32 (get_or st 2 0) v.2, add32 (get_or st 3 0) v.3,
+      add32 (get_or st 4 0) v.4, add32 (get_or st 5 0) v.5, add32 (get_or st 6 0) v.6, add32 (get_or st 7 0) v.7
+    ]
+
+-- What `sha256` returns: a fresh state, the message, then the padding.
+abbrev pub sha256 : List ℕ → List ℕ
+sha256 msg = finish sha256_compress (absorb sha256_compress (sha256-INIT, [], 0) msg)
+
+-- SHA-256 as FIPS 180-4 writes it.
+abbrev pub sha256_fips : List ℕ → List ℕ
+sha256_fips msg = fips sha256_compress sha256-INIT msg

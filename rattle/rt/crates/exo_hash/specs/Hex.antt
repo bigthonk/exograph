@@ -1,0 +1,80 @@
+-- Lowercase hex, the twins of src/hex.rt.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, false, leb, ltb, true, ℕ, ◌%◌, ◌&&◌, ◌||◌, ◌*◌, ◌+◌, ◌-◌, ◌++◌,
+    ◌/◌, ◌∷◌, ◌<◌, ◌≡◌, eqb, length
+from native.List use drop, get_elem?
+from std.Option use some
+
+-- The lowercase digit of a nibble: `0-9` are 48 to 57, `a-f` are 97 to 102.
+abbrev pub digit : ℕ → ℕ
+digit n = cond (ltb n 10) (n + 48) (n + 87)
+
+-- Two digits a byte, high nibble first.
+abbrev pub hex : List ℕ → List ℕ
+hex [] = []
+hex (b ∷ rest) = digit (b / 16) ∷ digit (b % 16) ∷ hex rest
+
+-- The value of a lowercase digit.
+abbrev pub val : ℕ → Option ℕ
+val c = cond (leb 48 c && leb c 57) (Some (c - 48)) (cond (leb 97 c && leb c 102) (Some (c - 87)) None)
+
+-- `Some (b ∷ rest)` if both are there.
+abbrev pub cons_byte : Option ℕ → Option ℕ → Option (List ℕ) → Option (List ℕ)
+cons_byte None _ _ = None
+cons_byte (Some _) None _ = None
+cons_byte (Some _) (Some _) None = None
+cons_byte (Some high) (Some low) (Some rest) = Some ((high * 16 + low) ∷ rest)
+
+-- The bytes of a lowercase hex text, or `None` for an odd length or a character that is
+-- not one of `0-9a-f`.
+abbrev pub unhex : List ℕ → Option (List ℕ)
+unhex [] = Some []
+unhex (_ ∷ []) = None
+unhex (high ∷ low ∷ rest) = cons_byte (val high) (val low) (unhex rest)
+
+-- Whether a character is a lowercase digit, that is whether `val` gives a value.
+abbrev pub is_digit : ℕ → Bool
+is_digit c = (leb 48 c && leb c 57) || (leb 97 c && leb c 102)
+
+abbrev pub all_digits : List ℕ → Bool
+all_digits [] = true
+all_digits (c ∷ rest) = is_digit c && all_digits rest
+
+-- Not empty, and every character is a lowercase digit.
+abbrev pub is_lower_hex : List ℕ → Bool
+is_lower_hex [] = false
+is_lower_hex (c ∷ rest) = all_digits (c ∷ rest)
+
+-- `out` before the bytes, if there are any.
+abbrev pub prepend : List ℕ → Option (List ℕ) → Option (List ℕ)
+prepend _ None = None
+prepend out (Some rest) = Some (out ++ rest)
+
+-- Every character is ASCII, so every position of the text is a character boundary.
+abbrev pub Ascii : List ℕ → Type 0
+Ascii text = (index c : ℕ) → get_elem? text index ≡ some c → c < 128
+
+-- ---- Checksums, the twins of src/digest.rt
+
+-- "sha256:"
+abbrev pub checksum_prefix : List ℕ
+checksum_prefix = [ 115, 104, 97, 50, 53, 54, 58 ]
+
+abbrev pub checksum_text : List ℕ → List ℕ
+checksum_text sha = checksum_prefix ++ hex sha
+
+-- `unhex`, when the text has exactly `2 * count` digits.
+abbrev pub unhex_exact : ℕ → List ℕ → Option (List ℕ)
+unhex_exact count text = cond (eqb (length text) (2 * count)) (unhex text) None
+
+-- Whether `text` starts with `start`.
+abbrev pub starts_with : List ℕ → List ℕ → Bool
+starts_with [] _ = true
+starts_with (_ ∷ _) [] = false
+starts_with (a ∷ start) (b ∷ text) = eqb a b && starts_with start text
+
+-- A checksum's 32 bytes.
+abbrev pub parse_checksum : List ℕ → Option (List ℕ)
+parse_checksum text = cond (starts_with checksum_prefix text) (unhex_exact 32 (drop 7 text)) None
