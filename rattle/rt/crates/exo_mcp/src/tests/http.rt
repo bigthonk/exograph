@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use exo_access_rt::{Chain, CredentialStore, MemStore, Org, OrgBuilder, RandomSource, credential};
-use exo_http::{Admission, Body, EventStream, Handler, Limits, Next};
+use exo_http_rt::{Admission, Body, EventStream, Handler, Limits, Next};
 use exo_json_rt::Value;
 
 use super::http_cases::CASES;
@@ -21,18 +21,28 @@ use crate::limits::SessionCaps;
 pub struct Shared(Arc<Mutex<MemStore>>);
 
 impl CredentialStore for Shared {
+    #[partial]
+    #[unconfined]
     fn read(&self, id: &str) -> exo_access_rt::Result<Option<String>> {
         self.0.lock().unwrap().read(id)
     }
+    #[partial]
+    #[unconfined]
     fn write(&mut self, id: &str, text: &str, create: bool) -> exo_access_rt::Result<()> {
         self.0.lock().unwrap().write(id, text, create)
     }
+    #[partial]
+    #[unconfined]
     fn names(&self) -> exo_access_rt::Result<Vec<String>> {
         self.0.lock().unwrap().names()
     }
+    #[partial]
+    #[unconfined]
     fn remove(&mut self, id: &str) -> exo_access_rt::Result<bool> {
         self.0.lock().unwrap().remove(id)
     }
+    #[partial]
+    #[unconfined]
     fn describe(&self, id: &str) -> String {
         self.0.lock().unwrap().describe(id)
     }
@@ -42,6 +52,8 @@ impl CredentialStore for Shared {
 pub struct Counter(Arc<Mutex<u64>>);
 
 impl RandomSource for Counter {
+    #[partial]
+    #[unconfined]
     fn fill(&mut self, bytes: &mut [u8]) -> exo_access_rt::Result<()> {
         let mut state = self.0.lock().unwrap();
         for byte in bytes.iter_mut() {
@@ -61,6 +73,8 @@ pub struct TestHost {
     pub log: Arc<Mutex<Vec<String>>>,
 }
 
+#[partial]
+#[unconfined]
 fn org(with_helper: bool) -> Org {
     let mut builder = OrgBuilder::new();
     builder.person("alex", &[]).unwrap();
@@ -76,15 +90,23 @@ impl Host for TestHost {
     type Store = Shared;
     type Random = Counter;
 
+    #[partial]
+    #[unconfined]
     fn now(&self) -> i64 {
         *self.now.lock().unwrap()
     }
+    #[partial]
+    #[unconfined]
     fn store(&self) -> Shared {
         self.store.clone()
     }
+    #[partial]
+    #[unconfined]
     fn random(&self) -> Counter {
         Counter(self.random.clone())
     }
+    #[partial]
+    #[unconfined]
     fn org(&self) -> Result<Org, String> {
         if self.readable.load(Ordering::SeqCst) {
             Ok(org(self.with_helper.load(Ordering::SeqCst)))
@@ -92,9 +114,13 @@ impl Host for TestHost {
             Err("exograph.toml: line 3: nonsense".to_string())
         }
     }
+    #[partial]
+    #[unconfined]
     fn open(&self) -> Stub {
         stub()
     }
+    #[partial]
+    #[unconfined]
     fn log(&self, line: &str) {
         self.log.lock().unwrap().push(line.to_string());
     }
@@ -106,6 +132,8 @@ pub struct Fixture {
     pub id: String,
 }
 
+#[partial]
+#[unconfined]
 fn issue(host: &TestHost, chain: &str) -> (String, String) {
     let issued = credential::issue(
         &mut host.store(),
@@ -119,6 +147,8 @@ fn issue(host: &TestHost, chain: &str) -> (String, String) {
     (issued.token.clone(), issued.credential.id.clone())
 }
 
+#[partial]
+#[unconfined]
 pub fn fixture_with(change: fn(&mut Settings)) -> Fixture {
     let host = TestHost {
         store: Shared::default(),
@@ -135,6 +165,8 @@ pub fn fixture_with(change: fn(&mut Settings)) -> Fixture {
     Fixture { hosted: Arc::new(Hosted::new(host, settings)), token, id }
 }
 
+#[partial]
+#[unconfined]
 pub fn fixture() -> Fixture {
     fixture_with(|_| {})
 }
@@ -151,19 +183,27 @@ pub struct Reply {
 }
 
 impl Reply {
+    #[partial]
+    #[unconfined]
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str())
     }
 
+    #[partial]
+    #[unconfined]
     pub fn json(&self) -> Value {
         j(&self.body)
     }
 }
 
+#[partial]
+#[unconfined]
 fn peer() -> SocketAddr {
     "127.0.0.1:50000".parse().unwrap()
 }
 
+#[partial]
+#[unconfined]
 pub fn request_bytes(method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]) -> Vec<u8> {
     let mut text = format!("{method} {path} HTTP/1.1\r\n");
     let mut has_host = false;
@@ -184,9 +224,11 @@ pub fn request_bytes(method: &str, path: &str, headers: &[(&str, &str)], body: &
 }
 
 /// One request through the handler, as `exo_http`'s server would put it through.
+#[partial]
+#[unconfined]
 pub fn send(hosted: &Hosted<TestHost>, method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]) -> Reply {
     let bytes = request_bytes(method, path, headers, body);
-    let (request, _) = exo_http::parse::parse_request(&bytes, Limits::standard(), usize::MAX).unwrap().unwrap();
+    let (request, _) = exo_http_rt::parse::parse_request(&bytes, Limits::standard(), usize::MAX).unwrap().unwrap();
     let response = match hosted.admit(&request.head, peer()) {
         Admission::Reject(response) => response,
         Admission::Accept { ticket, max_body } => {
@@ -205,7 +247,7 @@ pub fn send(hosted: &Hosted<TestHost>, method: &str, path: &str, headers: &[(&st
             let mut wire = Vec::new();
             loop {
                 match stream.next(Duration::from_millis(5)) {
-                    Next::Event(event) => exo_http::response::encode_event(&event, &mut wire),
+                    Next::Event(event) => exo_http_rt::response::encode_event(&event, &mut wire),
                     Next::Idle => {
                         reply.open = true;
                         break;
@@ -223,10 +265,14 @@ const ACCEPT: (&str, &str) = ("Accept", "application/json, text/event-stream");
 const JSON: (&str, &str) = ("Content-Type", "application/json");
 
 impl Fixture {
+    #[partial]
+    #[unconfined]
     pub fn auth(&self) -> String {
         format!("Bearer {}", self.token)
     }
 
+    #[partial]
+    #[unconfined]
     pub fn post(&self, session: Option<&str>, body: &str) -> Reply {
         let auth = self.auth();
         let mut headers = vec![("Authorization", auth.as_str()), ACCEPT, JSON];
@@ -236,12 +282,16 @@ impl Fixture {
         send(&self.hosted, "POST", "/mcp", &headers, body.as_bytes())
     }
 
+    #[partial]
+    #[unconfined]
     pub fn open(&self) -> String {
         let reply = self.post(None, super::INIT);
         assert_eq!(reply.status, 200, "{}", reply.body);
         reply.header("mcp-session-id").unwrap().to_string()
     }
 
+    #[partial]
+    #[unconfined]
     fn logged(&self) -> Vec<String> {
         self.hosted.host().log.lock().unwrap().clone()
     }
@@ -249,6 +299,8 @@ impl Fixture {
 
 /// Every request of the comparison harness gets the answer the reference binary gave.
 #[test]
+#[partial]
+#[unconfined]
 fn the_reference_binarys_answers() {
     let fixture = fixture_with(|settings| {
         settings.exchanges_per_window = 10_000;
@@ -299,6 +351,8 @@ fn the_reference_binarys_answers() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn a_session_from_initialize_to_delete() {
     let fixture = fixture();
     let opened = fixture.post(None, super::INIT);
@@ -349,12 +403,14 @@ fn a_session_from_initialize_to_delete() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn a_standing_stream_ends_when_its_session_does() {
     let fixture = fixture();
     let session = fixture.open();
     let auth = fixture.auth();
     let bytes = request_bytes("GET", "/mcp", &[("Authorization", auth.as_str()), ("Accept", "text/event-stream"), ("Mcp-Session-Id", session.as_str())], b"");
-    let (request, _) = exo_http::parse::parse_request(&bytes, Limits::standard(), 0).unwrap().unwrap();
+    let (request, _) = exo_http_rt::parse::parse_request(&bytes, Limits::standard(), 0).unwrap().unwrap();
     let Admission::Reject(response) = fixture.hosted.admit(&request.head, peer()) else { panic!("a GET is answered from its head") };
     let Body::Events(mut stream) = response.body else { panic!("not a stream") };
     assert!(matches!(stream.next(Duration::ZERO), Next::Event(_)));
@@ -377,6 +433,8 @@ fn a_standing_stream_ends_when_its_session_does() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn a_session_belongs_to_the_credential_that_opened_it() {
     let fixture = fixture();
     let session = fixture.open();
@@ -391,6 +449,8 @@ fn a_session_belongs_to_the_credential_that_opened_it() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn tokens_that_are_refused() {
     let fixture = fixture();
     let unauthorized = r#"{"error":{"code":"refused","message":"unauthorized"}}"#;
@@ -416,6 +476,8 @@ fn tokens_that_are_refused() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn refused_tokens_lock_their_id_and_then_their_source() {
     let fixture = fixture_with(|settings| {
         settings.failed_attempts = 3;
@@ -444,6 +506,8 @@ fn refused_tokens_lock_their_id_and_then_their_source() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn a_refusal_is_never_sooner_than_the_floor() {
     let fixture = fixture_with(|settings| settings.refusal_floor = Duration::from_millis(60));
     let started = Instant::now();
@@ -455,6 +519,8 @@ fn a_refusal_is_never_sooner_than_the_floor() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn sessions_are_capped_for_a_line_and_for_the_server() {
     let fixture = fixture_with(|settings| settings.caps = SessionCaps { total: 3, per_line: 2 });
     let first = fixture.open();
@@ -484,21 +550,84 @@ fn sessions_are_capped_for_a_line_and_for_the_server() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn an_idle_session_is_closed() {
     let fixture = fixture_with(|settings| {
-        settings.session_idle = Duration::from_millis(40);
+        settings.session_idle = Duration::from_millis(250);
         settings.caps = SessionCaps { total: 2, per_line: 1 };
     });
     let session = fixture.open();
     assert_eq!(fixture.post(None, super::INIT).status, 429);
-    std::thread::sleep(Duration::from_millis(60));
+    std::thread::sleep(Duration::from_millis(300));
     let gone = fixture.post(Some(&session), r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#);
     assert_eq!(gone.status, 404);
     assert_eq!(fixture.hosted.session_count(), 0);
     assert_eq!(fixture.post(None, super::INIT).status, 200, "and its place is free");
 }
 
+/// A `POST` in `session` whose event stream is not read: its call is in flight until
+/// the stream is dropped.
+#[partial]
+#[unconfined]
+fn held_call(fixture: &Fixture, session: &str) -> crate::http::Stream<Stub> {
+    let auth = fixture.auth();
+    let headers = [("Authorization", auth.as_str()), ACCEPT, JSON, ("Mcp-Session-Id", session)];
+    let bytes = request_bytes("POST", "/mcp", &headers, br#"{"jsonrpc":"2.0","id":9,"method":"ping"}"#);
+    let (request, _) = exo_http_rt::parse::parse_request(&bytes, Limits::standard(), usize::MAX).unwrap().unwrap();
+    let Admission::Accept { ticket, .. } = fixture.hosted.admit(&request.head, peer()) else { panic!("refused") };
+    let response = fixture.hosted.handle(ticket, request, peer());
+    assert_eq!(response.status, 200);
+    let Body::Events(stream) = response.body else { panic!("not a stream") };
+    stream
+}
+
 #[test]
+#[partial]
+#[unconfined]
+fn a_call_in_flight_keeps_its_session_and_the_stop_waits_for_it() {
+    let fixture = fixture_with(|settings| {
+        // Wide margins: a session must not go quiet while the test is still using it.
+        settings.session_idle = Duration::from_millis(250);
+        settings.caps = SessionCaps { total: 8, per_line: 8 };
+    });
+    let first = fixture.open();
+    let mut held = held_call(&fixture, &first);
+    assert!(!fixture.hosted.wait_idle(Duration::ZERO), "a call is in flight");
+    let started = Instant::now();
+    assert!(!fixture.hosted.wait_idle(Duration::from_millis(30)));
+    assert!(started.elapsed() >= Duration::from_millis(30), "it waited the grace out");
+    // Opening another sweeps the quiet sessions, but not one with a call running.
+    std::thread::sleep(Duration::from_millis(300));
+    let _second = fixture.open();
+    assert_eq!(fixture.hosted.session_count(), 2);
+    // The call still answers, and once its stream is gone the session can close.
+    let mut events = 0;
+    while let Next::Event(_) = held.next(Duration::ZERO) {
+        events += 1;
+    }
+    assert_eq!(events, 2, "the priming event and the one answer");
+    drop(held);
+    assert!(fixture.hosted.wait_idle(Duration::ZERO));
+    std::thread::sleep(Duration::from_millis(300));
+    let third = fixture.open();
+    assert_eq!(fixture.hosted.session_count(), 1, "both quiet sessions are swept");
+    // Waiting ends as soon as the last call does.
+    let held = held_call(&fixture, &third);
+    let started = Instant::now();
+    let dropper = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(30));
+        drop(held);
+    });
+    assert!(fixture.hosted.wait_idle(Duration::from_secs(5)));
+    let took = started.elapsed();
+    assert!(took >= Duration::from_millis(30) && took < Duration::from_secs(2), "{took:?}");
+    dropper.join().unwrap();
+}
+
+#[test]
+#[partial]
+#[unconfined]
 fn exchanging_a_credential() {
     let fixture = fixture_with(|settings| {
         settings.exchanges_per_window = 3;
@@ -538,6 +667,8 @@ fn exchanging_a_credential() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn a_line_holds_only_so_many_live_exchanged_credentials() {
     let fixture = fixture_with(|settings| settings.live_exchanged = 2);
     let auth = fixture.auth();
@@ -565,6 +696,8 @@ fn a_line_holds_only_so_many_live_exchanged_credentials() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn the_exchange_body() {
     assert_eq!(exchange_agent(br#"{"agent":"helper"}"#), Ok("helper".to_string()));
     assert_eq!(exchange_agent(b" { \"agent\" : \"a\\u0062\" } "), Ok("ab".to_string()));
@@ -588,6 +721,8 @@ fn the_exchange_body() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn ids_of_sessions_and_events() {
     assert_eq!(uuid_v4([0; 16]), "00000000-0000-4000-8000-000000000000");
     assert_eq!(uuid_v4([0xff; 16]), "ffffffff-ffff-4fff-bfff-ffffffffffff");
@@ -599,12 +734,14 @@ fn ids_of_sessions_and_events() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn a_server_that_is_stopping() {
     let fixture = fixture();
     let session = fixture.open();
     let auth = fixture.auth();
     let bytes = request_bytes("GET", "/mcp", &[("Authorization", auth.as_str()), ("Accept", "text/event-stream"), ("Mcp-Session-Id", session.as_str())], b"");
-    let (request, _) = exo_http::parse::parse_request(&bytes, Limits::standard(), 0).unwrap().unwrap();
+    let (request, _) = exo_http_rt::parse::parse_request(&bytes, Limits::standard(), 0).unwrap().unwrap();
     let Admission::Reject(response) = fixture.hosted.admit(&request.head, peer()) else { panic!() };
     let Body::Events(mut standing) = response.body else { panic!() };
     assert!(matches!(standing.next(Duration::ZERO), Next::Event(_)));
@@ -623,6 +760,8 @@ fn a_server_that_is_stopping() {
 // Over loopback
 // ---------------------------------------------------------------------------
 
+#[partial]
+#[unconfined]
 fn dechunk(mut body: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     while let Some(end) = body.windows(2).position(|pair| pair == b"\r\n") {
@@ -637,6 +776,8 @@ fn dechunk(mut body: &[u8]) -> Vec<u8> {
 }
 
 /// One request on its own connection; the status, the head and the body.
+#[partial]
+#[unconfined]
 fn over_tcp(addr: SocketAddr, bytes: &[u8]) -> (u16, String, String) {
     let mut stream = TcpStream::connect(addr).unwrap();
     stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
@@ -657,13 +798,15 @@ fn over_tcp(addr: SocketAddr, bytes: &[u8]) -> (u16, String, String) {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn over_loopback() {
     let fixture = fixture();
-    let listener = exo_http::Server::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let listener = exo_http_rt::Server::bind("127.0.0.1:0".parse().unwrap()).unwrap();
     let addr = listener.local_addr();
     let stopper = listener.stopper();
     let hosted = fixture.hosted.clone();
-    let serving = std::thread::spawn(move || listener.serve(exo_http::Config::contract(false), hosted));
+    let serving = std::thread::spawn(move || listener.serve(exo_http_rt::Config::contract(false), hosted));
     let auth = fixture.auth();
     let close = ("Connection", "close");
     let base = [("Authorization", auth.as_str()), ACCEPT, JSON, close];

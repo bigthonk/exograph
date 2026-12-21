@@ -1,0 +1,354 @@
+//! Differential tests for the plain parts of the HTTP transport: the header checks,
+//! the exchange body, the event ids, the session ids and the `400` for a body that is
+//! no message. This crate and the Rust twin `exo_mcp`, on the same random inputs.
+
+use super::counters::Dice;
+
+#[partial]
+#[unconfined]
+fn ours_answer<T: std::fmt::Debug>(answer: Result<T, crate::http_checks::Answer>) -> String {
+    match answer {
+        Ok(value) => format!("ok {value:?}"),
+        Err(crate::http_checks::Answer::Plain { status, body, allow }) => format!("plain {status} {body} {allow:?}"),
+        Err(crate::http_checks::Answer::Rpc { status, message }) => format!("rpc {status} {}", message.to_json()),
+    }
+}
+
+#[partial]
+#[unconfined]
+fn twin_answer<T: std::fmt::Debug>(answer: Result<T, exo_mcp::http_checks::Answer>) -> String {
+    match answer {
+        Ok(value) => format!("ok {value:?}"),
+        Err(exo_mcp::http_checks::Answer::Plain { status, body, allow }) => format!("plain {status} {body} {allow:?}"),
+        Err(exo_mcp::http_checks::Answer::Rpc { status, message }) => format!("rpc {status} {}", message.to_json()),
+    }
+}
+
+/// Header lines to draw from: names with values that test each rule.
+const LINES: &[(&str, &[u8])] = &[
+    ("accept", b"application/json, text/event-stream"),
+    ("accept", b"application/json;q=0, text/event-stream"),
+    ("accept", b"application/json;q=0.000, text/event-stream;q=0."),
+    ("accept", b"application/json;q=0.0001, TEXT/EVENT-STREAM; Q=0.5"),
+    ("accept", b"application/json;q=0.0000, text/event-stream;q=1.000"),
+    ("accept", b"text/event-stream;q=0.000;x=1"),
+    ("accept", b"application/json;q=00, text/event-stream;q=0.x"),
+    ("accept", b"text/x;a=\"b,application/json\", */*"),
+    ("accept", b"text/x;a=\"b\\\",c\";q=1, application/json"),
+    ("accept", b" application/json ; q = 0 ,text/event-stream"),
+    ("accept", b"application/json\xff, text/event-stream"),
+    ("accept", b""),
+    ("content-type", b"application/json"),
+    ("content-type", b"Application/JSON; charset=utf-8"),
+    ("content-type", b"application/jsonx"),
+    ("content-type", b"text/plain"),
+    ("mcp-protocol-version", b"2025-06-18"),
+    ("mcp-protocol-version", b"2026-07-28"),
+    ("mcp-protocol-version", b"2025-11-25"),
+    ("mcp-protocol-version", b"2031-01-01"),
+    ("mcp-protocol-version", b"2026-07-28\xc3\xa9"),
+    ("mcp-method", b"initialize"),
+    ("mcp-method", b"tools/call"),
+    ("mcp-method", b"tools/list"),
+    ("mcp-method", b"initialize\xff"),
+    ("mcp-method", b"\xc3\xa9\xe2\x82\xf0\x9f\x98"),
+    ("mcp-method", b"\xed\xa0\x80\xf4\x90\x80\x80\xc0\xaf"),
+    ("mcp-name", b"search"),
+    ("mcp-name", b"=?base64?c2VhcmNo?="),
+    ("mcp-name", b"=?base64?c2VhcmM=?="),
+    ("mcp-name", b"=?base64?c2VhcmNoAA==?="),
+    ("mcp-name", b"=?base64?c2Vhc*No?="),
+    ("mcp-name", b"=?base64?/w==?="),
+    ("mcp-name", b"=?base64??="),
+    ("mcp-name", b"sea\xffrch"),
+    ("mcp-session-id", b"abc"),
+    ("last-event-id", b"1/2"),
+];
+
+#[partial]
+#[unconfined]
+fn heads(dice: &mut Dice) -> (exo_http_rt::Head, exo_http::Head, String) {
+    let mut ours = exo_http_rt::Headers::new();
+    let mut twin = exo_http::Headers::new();
+    let mut shown = String::new();
+    for _ in 0..dice.roll(6) {
+        let (name, value) = LINES[dice.roll(LINES.len() as u64) as usize];
+        ours.push(name, value);
+        twin.push(name, value);
+        shown.push_str(&format!("{name}: {} | ", String::from_utf8_lossy(value)));
+    }
+    (
+        exo_http_rt::Head {
+            method: "POST".to_string(),
+            target: "/mcp".to_string(),
+            version: exo_http_rt::Version::Http11,
+            headers: ours,
+            framing: exo_http_rt::Framing::None,
+        },
+        exo_http::Head {
+            method: "POST".to_string(),
+            target: "/mcp".to_string(),
+            version: exo_http::Version::Http11,
+            headers: twin,
+            framing: exo_http::Framing::None,
+        },
+        shown,
+    )
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn header_checks_match_the_rust_twin() {
+    let meta = r#""_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}"#;
+    let bodies = [
+        super::INIT.to_string(),
+        r#"{"jsonrpc":"2.0","id":9,"method":"initialize","params":{"protocolVersion":"2026-07-28","capabilities":{},"clientInfo":{"name":"c","version":"1"}}}"#.to_string(),
+        r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#.to_string(),
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.to_string(),
+        format!(r#"{{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{{"name":"search","arguments":{{}},{meta}}}}}"#),
+        format!(r#"{{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{{"name":"","arguments":{{}},{meta}}}}}"#),
+        format!(r#"{{"jsonrpc":"2.0","id":5,"method":"tools/list","params":{{{meta}}}}}"#),
+        format!(r#"{{"jsonrpc":"2.0","method":"tools/call","params":{{"name":"search",{meta}}}}}"#),
+        r#"{"jsonrpc":"2.0","id":6,"method":"server/discover","params":{}}"#.to_string(),
+    ];
+    let mut dice = Dice(0x5eed_1234_abcd_0001);
+    let mut checked = 0;
+    for _ in 0..3000 {
+        let (ours_head, twin_head, shown) = heads(&mut dice);
+        let (accepts_json, accepts_events) = crate::http_checks::accepts(&ours_head);
+        assert_eq!((accepts_json, accepts_events), exo_mcp::http_checks::accepts(&twin_head), "{shown}");
+        assert_eq!(
+            crate::http_checks::accepted_media_types(&ours_head),
+            exo_mcp::http_checks::accepted_media_types(&twin_head),
+            "{shown}"
+        );
+        assert_eq!(
+            crate::http_checks::content_type_is_json(&ours_head),
+            exo_mcp::http_checks::content_type_is_json(&twin_head),
+            "{shown}"
+        );
+        assert_eq!(crate::http_checks::version_header(&ours_head), exo_mcp::http_checks::version_header(&twin_head));
+        assert_eq!(crate::http_checks::session_header(&ours_head), exo_mcp::http_checks::session_header(&twin_head));
+        for allow in [false, true] {
+            assert_eq!(
+                ours_answer(crate::http_checks::validate_version_header(&ours_head, allow)),
+                twin_answer(exo_mcp::http_checks::validate_version_header(&twin_head, allow)),
+                "{shown}"
+            );
+        }
+        let ours_id = crate::jsonrpc::RequestId::Number(7);
+        let twin_id = exo_mcp::jsonrpc::RequestId::Number(7);
+        assert_eq!(
+            ours_answer(crate::http_checks::validate_header_matches_init_body(&ours_head, "2025-06-18", &ours_id)),
+            twin_answer(exo_mcp::http_checks::validate_header_matches_init_body(&twin_head, "2025-06-18", &twin_id)),
+            "{shown}"
+        );
+        assert_eq!(
+            ours_answer(crate::http_checks::is_legacy_request(None, &ours_head)),
+            twin_answer(exo_mcp::http_checks::is_legacy_request(None, &twin_head)),
+            "{shown}"
+        );
+        let body = &bodies[dice.roll(bodies.len() as u64) as usize];
+        let ours = crate::jsonrpc::decode(body.as_bytes()).ok().unwrap();
+        let twin = exo_mcp::jsonrpc::decode(body.as_bytes()).ok().unwrap();
+        let context = format!("{body} {shown}");
+        assert_eq!(
+            ours_answer(crate::http_checks::is_legacy_request(Some(&ours), &ours_head)),
+            twin_answer(exo_mcp::http_checks::is_legacy_request(Some(&twin), &twin_head)),
+            "{context}"
+        );
+        assert_eq!(
+            ours_answer(crate::http_checks::validate_request_meta_version(&ours_head, &ours)),
+            twin_answer(exo_mcp::http_checks::validate_request_meta_version(&twin_head, &twin)),
+            "{context}"
+        );
+        assert_eq!(
+            ours_answer(crate::http_checks::validate_standard_headers(&ours_head, &ours)),
+            twin_answer(exo_mcp::http_checks::validate_standard_headers(&twin_head, &twin)),
+            "{context}"
+        );
+        checked += 1;
+    }
+    assert_eq!(checked, 3000);
+    for code in [-32700, -32600, -32601, -32602, -32603, -32001, -32021, -32022, -32020, 0, 7] {
+        for malformed in [false, true] {
+            let ours = crate::jsonrpc::Outgoing::error(None, code, "x");
+            let twin = exo_mcp::jsonrpc::Outgoing::error(None, code, "x");
+            assert_eq!(
+                crate::http_checks::jsonrpc_http_status(&ours, malformed),
+                exo_mcp::http_checks::jsonrpc_http_status(&twin, malformed),
+                "{code} {malformed}"
+            );
+        }
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn base64_and_lossy_text_match_the_rust_twin() {
+    let mut dice = Dice(0x0bad_cafe_0123_4567);
+    let alphabet = b"ABCZabcz0189+/=*-_ ";
+    for _ in 0..20_000 {
+        let len = dice.roll(14) as usize;
+        let text: String = (0..len).map(|_| alphabet[dice.roll(alphabet.len() as u64) as usize] as char).collect();
+        assert_eq!(crate::http_checks::base64_decode(&text), exo_mcp::http_checks::base64_decode(&text), "{text}");
+    }
+    // A lead byte of every branch, and continuation bytes at the edges of each range.
+    let bytes_of = [
+        0x41u8, 0x7f, 0x80, 0x8f, 0x90, 0x9f, 0xa0, 0xbf, 0xc0, 0xc1, 0xc2, 0xdf, 0xe0, 0xe1, 0xec, 0xed, 0xee, 0xef, 0xf0, 0xf1, 0xf3,
+        0xf4, 0xf5, 0xff,
+    ];
+    for _ in 0..20_000 {
+        let len = dice.roll(9) as usize;
+        let bytes: Vec<u8> = (0..len).map(|_| bytes_of[dice.roll(bytes_of.len() as u64) as usize]).collect();
+        assert_eq!(crate::http_checks::lossy(&bytes), String::from_utf8_lossy(&bytes).into_owned(), "{bytes:?}");
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn exchange_bodies_and_ids_match_the_rust_twin() {
+    let seeds: &[&[u8]] = &[
+        br#"{"agent":"helper"}"#,
+        br#"{ "agent" : "h\u00e9lper" }"#,
+        br#"["helper"]"#,
+        br#"["helper",]"#,
+        br#"["helper",1]"#,
+        br#"{"agent":"a","agent":"b"}"#,
+        br#"{"agent":null}"#,
+        br#"{"agent":true}"#,
+        br#"{"agent":-1.5e3}"#,
+        br#"{"agent":12}"#,
+        br#"{"agent":[1]}"#,
+        br#"{"agent":{}}"#,
+        br#"{"other":"x"}"#,
+        br#"{}"#,
+        br#"[]"#,
+        br#""text""#,
+        b"7",
+        b"",
+    ];
+    let noise = b"{}[]\",:\\ a1n-.";
+    let mut dice = Dice(0x7777_0000_1111_2222);
+    let mut checked = 0;
+    for seed in seeds {
+        assert_eq!(crate::http::exchange_agent(seed), exo_mcp::http::exchange_agent(seed), "{}", String::from_utf8_lossy(seed));
+        for _ in 0..400 {
+            let mut body = seed.to_vec();
+            for _ in 0..1 + dice.roll(3) {
+                let at = dice.roll(body.len() as u64 + 1) as usize;
+                let byte = noise[dice.roll(noise.len() as u64) as usize];
+                match dice.roll(3) {
+                    0 => body.insert(at, byte),
+                    1 => {
+                        if at < body.len() {
+                            body.remove(at);
+                        }
+                    }
+                    _ => {
+                        if at < body.len() {
+                            body[at] = byte;
+                        }
+                    }
+                }
+            }
+            assert_eq!(
+                crate::http::exchange_agent(&body),
+                exo_mcp::http::exchange_agent(&body),
+                "{}",
+                String::from_utf8_lossy(&body)
+            );
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 7200);
+    let ids = [
+        "", "0", "1", "+1", "-1", "++1", "+", "01", " 1", "1 ", "1/2", "1/+2", "1/-2", "/", "1/", "/1", "1/2/3",
+        "18446744073709551615", "18446744073709551616", "1/18446744073709551615", "1/18446744073709551616",
+        "99999999999999999999999", "\u{0661}", "1\u{0661}", "0/0",
+    ];
+    for text in ids {
+        assert_eq!(crate::http::parse_event_id(text), exo_mcp::http::parse_event_id(text), "{text:?}");
+    }
+    let digits = b"0123456789+/-";
+    for _ in 0..5000 {
+        let len = dice.roll(24) as usize;
+        let text: String = (0..len).map(|_| digits[dice.roll(digits.len() as u64) as usize] as char).collect();
+        assert_eq!(crate::http::parse_event_id(&text), exo_mcp::http::parse_event_id(&text), "{text}");
+    }
+    for _ in 0..2000 {
+        let mut bytes = [0u8; 16];
+        for byte in bytes.iter_mut() {
+            *byte = dice.roll(256) as u8;
+        }
+        assert_eq!(crate::http::uuid_v4(bytes), exo_mcp::http::uuid_v4(bytes));
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn refused_bodies_are_the_twins_400s() {
+    let seeds: &[&[u8]] = &[
+        br#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#,
+        br#"{"jsonrpc":"2.0","id":"a","method":"tools/list","params":{}}"#,
+        br#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        br#"{"jsonrpc":"2.0","id":2,"result":{}}"#,
+        br#"[1,2]"#,
+    ];
+    let noise = b"{}[]\",:\\ a1-.";
+    let mut dice = Dice(0x4004_4004_4004_4004);
+    let mut refused = [0usize; 2];
+    for seed in seeds {
+        for _ in 0..1000 {
+            let mut body = seed.to_vec();
+            for _ in 0..dice.roll(3) {
+                let at = dice.roll(body.len() as u64 + 1) as usize;
+                let byte = noise[dice.roll(noise.len() as u64) as usize];
+                if dice.roll(2) == 0 {
+                    body.insert(at, byte);
+                } else if at < body.len() {
+                    body[at] = byte;
+                }
+            }
+            let context = String::from_utf8_lossy(&body).into_owned();
+            let ours = crate::post::decode_post(&body);
+            // The twin's `post` is private and needs a whole `Host` to reach, so this is its
+            // refusal written out again, from the twin's own decoder and words.
+            let twin = match exo_mcp::jsonrpc::decode(&body) {
+                Ok(_) => None,
+                Err(exo_mcp::jsonrpc::DecodeError::Syntax(error)) => {
+                    let words = match exo_mcp::serde_text::error_text(&body) {
+                        Some(words) => words,
+                        None => error.to_string(),
+                    };
+                    Some(exo_mcp::jsonrpc::Outgoing::error(None, -32700, &format!("Parse error: {words}")).to_json())
+                }
+                Err(exo_mcp::jsonrpc::DecodeError::ShapeThenMore) => Some(
+                    exo_mcp::jsonrpc::Outgoing::error(None, -32700, "Parse error: unrecognized JSON-RPC message").to_json(),
+                ),
+                Err(exo_mcp::jsonrpc::DecodeError::Shape { id, .. }) => Some(
+                    exo_mcp::jsonrpc::Outgoing::error(id, -32600, "Invalid request: unrecognized JSON-RPC message")
+                        .to_json(),
+                ),
+            };
+            match (ours, twin) {
+                (Ok(_), None) => {}
+                (Err(crate::http_checks::Answer::Rpc { status, message }), Some(twin)) => {
+                    assert_eq!(status, 400, "{context}");
+                    assert_eq!(message.to_json(), twin, "{context}");
+                    let code = match &message {
+                        crate::jsonrpc::Outgoing::Error { error, .. } => error.code,
+                        crate::jsonrpc::Outgoing::Result { .. } => 0,
+                    };
+                    refused[usize::from(code == -32600)] += 1;
+                }
+                (ours, twin) => panic!("{context}: ours {:?}, twin {twin:?}", ours.is_ok()),
+            }
+        }
+    }
+    assert!(refused[0] > 500 && refused[1] > 50, "{refused:?}");
+}

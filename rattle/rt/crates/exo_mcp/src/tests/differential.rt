@@ -8,6 +8,8 @@ use crate::stdio::{serve, End};
 
 use super::{say, server, stub, INIT};
 
+#[partial]
+#[unconfined]
 fn kind_ours(bytes: &[u8]) -> &'static str {
     match decode(bytes) {
         Ok(Incoming::Request(_)) => "request",
@@ -21,6 +23,8 @@ fn kind_ours(bytes: &[u8]) -> &'static str {
     }
 }
 
+#[partial]
+#[unconfined]
 fn kind_twin(bytes: &[u8]) -> &'static str {
     match exo_mcp::jsonrpc::decode(bytes) {
         Ok(exo_mcp::jsonrpc::Incoming::Request(_)) => "request",
@@ -35,6 +39,8 @@ fn kind_twin(bytes: &[u8]) -> &'static str {
 }
 
 /// The JSON-RPC corpus: shapes, ids, repeats, and text that is not a message.
+#[partial]
+#[unconfined]
 fn corpus() -> Vec<&'static [u8]> {
     vec![
         br#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#,
@@ -102,6 +108,8 @@ fn corpus() -> Vec<&'static [u8]> {
     ]
 }
 
+#[partial]
+#[unconfined]
 fn id_text(id: &crate::jsonrpc::RequestId) -> String {
     match id {
         crate::jsonrpc::RequestId::Number(n) => n.to_string(),
@@ -109,6 +117,8 @@ fn id_text(id: &crate::jsonrpc::RequestId) -> String {
     }
 }
 
+#[partial]
+#[unconfined]
 fn twin_id_text(id: &exo_mcp::jsonrpc::RequestId) -> String {
     match id {
         exo_mcp::jsonrpc::RequestId::Number(n) => n.to_string(),
@@ -117,6 +127,8 @@ fn twin_id_text(id: &exo_mcp::jsonrpc::RequestId) -> String {
 }
 
 /// A decoded map as compact JSON, keys in their order.
+#[partial]
+#[unconfined]
 fn ours_map(map: Option<&exo_json_rt::Map>) -> String {
     match map {
         Some(map) => exo_json_rt::to_string(&exo_json_rt::Value::Object(map.clone())),
@@ -124,6 +136,8 @@ fn ours_map(map: Option<&exo_json_rt::Map>) -> String {
     }
 }
 
+#[partial]
+#[unconfined]
 fn twin_map(map: Option<&exo_json::Map>) -> String {
     match map {
         Some(map) => exo_json::to_string(&exo_json::Value::Object(map.clone())),
@@ -131,6 +145,8 @@ fn twin_map(map: Option<&exo_json::Map>) -> String {
     }
 }
 
+#[partial]
+#[unconfined]
 fn decode_detail(bytes: &[u8]) -> String {
     match decode(bytes) {
         Ok(Incoming::Request(request)) => format!(
@@ -167,6 +183,8 @@ fn decode_detail(bytes: &[u8]) -> String {
     }
 }
 
+#[partial]
+#[unconfined]
 fn twin_decode_detail(bytes: &[u8]) -> String {
     match exo_mcp::jsonrpc::decode(bytes) {
         Ok(exo_mcp::jsonrpc::Incoming::Request(request)) => format!(
@@ -207,6 +225,7 @@ fn twin_decode_detail(bytes: &[u8]) -> String {
 
 #[test]
 #[unconfined]
+#[partial]
 fn decode_matches_the_rust_twin() {
     for bytes in corpus() {
         assert_eq!(kind_ours(bytes), kind_twin(bytes), "{}", String::from_utf8_lossy(bytes));
@@ -214,6 +233,8 @@ fn decode_matches_the_rust_twin() {
     }
 }
 
+#[partial]
+#[unconfined]
 fn theirs_id(id: &exo_mcp::jsonrpc::RequestId) -> String {
     match id {
         exo_mcp::jsonrpc::RequestId::Number(n) => n.to_string(),
@@ -226,6 +247,8 @@ trait IdText {
 }
 
 impl IdText for crate::jsonrpc::RequestId {
+    #[partial]
+    #[unconfined]
     fn to_value_text(&self) -> String {
         match self {
             crate::jsonrpc::RequestId::Number(n) => n.to_string(),
@@ -234,16 +257,21 @@ impl IdText for crate::jsonrpc::RequestId {
     }
 }
 
-/// A twin stub with the same echo behaviour as [`super::Stub`].
+/// A twin stub with the same echo behaviour as [`super::Stub`]. The catalog is leaked:
+/// the twin's has no total drop, and a reference drops without running anything.
 struct TwinStub {
-    catalog: exo_mcp::Catalog,
+    catalog: &'static exo_mcp::Catalog,
 }
 
 impl exo_mcp::Tools for TwinStub {
+    #[partial]
+    #[unconfined]
     fn catalog(&self) -> &exo_mcp::Catalog {
-        &self.catalog
+        self.catalog
     }
 
+    #[partial]
+    #[unconfined]
     fn call(
         &mut self,
         name: &str,
@@ -269,10 +297,14 @@ impl exo_mcp::Tools for TwinStub {
     }
 }
 
+#[partial]
+#[unconfined]
 fn twin_stub() -> TwinStub {
-    TwinStub { catalog: exo_mcp::Catalog::contract().unwrap() }
+    TwinStub { catalog: Box::leak(Box::new(exo_mcp::Catalog::contract().unwrap())) }
 }
 
+#[partial]
+#[unconfined]
 fn run_ours(input: &[u8]) -> (String, String, bool) {
     let mut out = Vec::new();
     let mut log = Vec::new();
@@ -282,6 +314,8 @@ fn run_ours(input: &[u8]) -> (String, String, bool) {
     (String::from_utf8(out).unwrap(), String::from_utf8(log).unwrap(), closed)
 }
 
+#[partial]
+#[unconfined]
 fn run_twin(input: &[u8]) -> (String, String, bool) {
     let mut out = Vec::new();
     let mut log = Vec::new();
@@ -298,6 +332,8 @@ fn run_twin(input: &[u8]) -> (String, String, bool) {
     (String::from_utf8(out).unwrap(), String::from_utf8(log).unwrap(), closed)
 }
 
+#[partial]
+#[unconfined]
 fn conversations() -> Vec<Vec<u8>> {
     let mut all = Vec::new();
     all.push(format!("{INIT}\n").into_bytes());
@@ -421,6 +457,7 @@ pub const ODD_NAMES: [&str; 6] = [
 
 #[test]
 #[unconfined]
+#[partial]
 fn stdio_matches_the_rust_twin() {
     for input in conversations() {
         let ours = run_ours(&input);
@@ -434,6 +471,7 @@ fn stdio_matches_the_rust_twin() {
 /// refusals (unclosed strings, bad keys, trailing text) far from the hand-picked lines.
 #[test]
 #[unconfined]
+#[partial]
 fn cut_and_mutated_lines_match_the_rust_twin() {
     let swaps: &[u8] = b"\"{}[],:\\0 a";
     for bytes in corpus() {
@@ -460,6 +498,7 @@ fn cut_and_mutated_lines_match_the_rust_twin() {
 /// print as the twin's values print, byte for byte, with and without sorted keys.
 #[test]
 #[unconfined]
+#[partial]
 fn values_print_as_the_twin_prints() {
     let texts = [
         "{}",
@@ -480,6 +519,24 @@ fn values_print_as_the_twin_prints() {
     }
 }
 
+#[partial]
+#[unconfined]
+fn http_head_rt(headers: &[(&str, &str)]) -> exo_http_rt::Head {
+    let mut list = exo_http_rt::Headers::new();
+    for (name, value) in headers {
+        list.push(name, value.as_bytes());
+    }
+    exo_http_rt::Head {
+        method: "POST".to_string(),
+        target: "/mcp".to_string(),
+        version: exo_http_rt::Version::Http11,
+        headers: list,
+        framing: exo_http_rt::Framing::None,
+    }
+}
+
+#[partial]
+#[unconfined]
 fn http_head(headers: &[(&str, &str)]) -> exo_http::Head {
     let mut list = exo_http::Headers::new();
     for (name, value) in headers {
@@ -494,6 +551,8 @@ fn http_head(headers: &[(&str, &str)]) -> exo_http::Head {
     }
 }
 
+#[partial]
+#[unconfined]
 fn ours_answer<T>(answer: Result<T, crate::http_checks::Answer>) -> String
 where
     T: std::fmt::Debug,
@@ -505,6 +564,8 @@ where
     }
 }
 
+#[partial]
+#[unconfined]
 fn twin_answer<T>(answer: Result<T, exo_mcp::http_checks::Answer>) -> String
 where
     T: std::fmt::Debug,
@@ -521,6 +582,7 @@ where
 /// twin's checks on the twin's decoding of the same body.
 #[test]
 #[unconfined]
+#[partial]
 fn http_checks_match_the_rust_twin() {
     let meta = r#""_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}"#;
     let bodies = [
@@ -552,19 +614,20 @@ fn http_checks_match_the_rust_twin() {
         let theirs = exo_mcp::jsonrpc::decode(body.as_bytes()).unwrap();
         for headers in &heads {
             let head = http_head(headers);
+            let ours_head = http_head_rt(headers);
             let context = format!("{body} {headers:?}");
             assert_eq!(
-                ours_answer(crate::http_checks::is_legacy_request(Some(&ours), &head)),
+                ours_answer(crate::http_checks::is_legacy_request(Some(&ours), &ours_head)),
                 twin_answer(exo_mcp::http_checks::is_legacy_request(Some(&theirs), &head)),
                 "is_legacy_request {context}"
             );
             assert_eq!(
-                ours_answer(crate::http_checks::validate_request_meta_version(&head, &ours)),
+                ours_answer(crate::http_checks::validate_request_meta_version(&ours_head, &ours)),
                 twin_answer(exo_mcp::http_checks::validate_request_meta_version(&head, &theirs)),
                 "validate_request_meta_version {context}"
             );
             assert_eq!(
-                ours_answer(crate::http_checks::validate_standard_headers(&head, &ours)),
+                ours_answer(crate::http_checks::validate_standard_headers(&ours_head, &ours)),
                 twin_answer(exo_mcp::http_checks::validate_standard_headers(&head, &theirs)),
                 "validate_standard_headers {context}"
             );
@@ -581,6 +644,7 @@ fn http_checks_match_the_rust_twin() {
 /// the bit reading of `exact_integer` here and through `f64` arithmetic in the twin.
 #[test]
 #[unconfined]
+#[partial]
 fn ids_match_the_rust_twin() {
     let texts = [
         "0", "1", "-1", "-0", "-0.0", "0.0", "1.0", "1e2", "1E2", "-2.0", "0.5", "-0.5", "1.5", "2.5e15",
@@ -607,6 +671,8 @@ fn ids_match_the_rust_twin() {
 const META_2026: &str = r#""_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}"#;
 
 /// The first request of a session, of every class `opening::classify` names.
+#[partial]
+#[unconfined]
 fn openers() -> Vec<String> {
     let mut all = vec![
         r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#.to_string(),
@@ -665,6 +731,7 @@ fn openers() -> Vec<String> {
 /// `classify` and `opens`, so the answers and the end of the session match.
 #[test]
 #[unconfined]
+#[partial]
 fn opening_matches_the_rust_twin() {
     let later = [
         r#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#,
@@ -685,6 +752,7 @@ fn opening_matches_the_rust_twin() {
 
 #[test]
 #[unconfined]
+#[partial]
 fn framing_stays_inside_the_line() {
     let lines: &[&[u8]] = &[
         b"",
@@ -718,6 +786,8 @@ fn framing_stays_inside_the_line() {
     );
 }
 
+#[partial]
+#[unconfined]
 fn run_ours_max(input: &[u8], max: usize) -> (String, String, bool) {
     let mut out = Vec::new();
     let mut log = Vec::new();
@@ -727,6 +797,8 @@ fn run_ours_max(input: &[u8], max: usize) -> (String, String, bool) {
     (String::from_utf8(out).unwrap(), String::from_utf8(log).unwrap(), closed)
 }
 
+#[partial]
+#[unconfined]
 fn run_twin_max(input: &[u8], max: usize) -> (String, String, bool) {
     let mut out = Vec::new();
     let mut log = Vec::new();
@@ -746,6 +818,7 @@ fn run_twin_max(input: &[u8], max: usize) -> (String, String, bool) {
 
 #[test]
 #[unconfined]
+#[partial]
 fn overlong_lines_match_the_rust_twin() {
     let mut input = Vec::new();
     input.extend_from_slice(INIT.as_bytes());
@@ -763,6 +836,7 @@ fn overlong_lines_match_the_rust_twin() {
 
 #[test]
 #[unconfined]
+#[partial]
 fn http_helpers_match_the_rust_twin() {
     let bodies: &[&[u8]] = &[
         br#"{"agent":"helper"}"#,
@@ -796,6 +870,8 @@ struct Trickle<'a> {
 }
 
 impl std::io::Read for Trickle<'_> {
+    #[partial]
+    #[unconfined]
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         match (self.bytes.split_first(), buf.first_mut()) {
             (Some((first, rest)), Some(slot)) => {
@@ -808,6 +884,8 @@ impl std::io::Read for Trickle<'_> {
     }
 }
 
+#[partial]
+#[unconfined]
 fn drain_ours(input: &[u8], max: usize) -> Vec<String> {
     let mut reader = crate::stdio::LineReader::new(Trickle { bytes: input }, max);
     let mut seen = Vec::new();
@@ -827,6 +905,8 @@ fn drain_ours(input: &[u8], max: usize) -> Vec<String> {
     }
 }
 
+#[partial]
+#[unconfined]
 fn drain_twin(input: &[u8], max: usize) -> Vec<String> {
     let mut reader = exo_mcp::stdio::LineReader::new(Trickle { bytes: input }, max);
     let mut seen = Vec::new();
@@ -848,6 +928,7 @@ fn drain_twin(input: &[u8], max: usize) -> Vec<String> {
 
 #[test]
 #[unconfined]
+#[partial]
 fn trickle_lines_match_the_rust_twin() {
     let mut exact = vec![b'a'; 3];
     exact.push(b'\n');
@@ -896,6 +977,8 @@ fn trickle_lines_match_the_rust_twin() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn a_new_session_is_not_open() {
     let state = Session::new(server());
     assert!(!state.is_open());
@@ -904,6 +987,7 @@ fn a_new_session_is_not_open() {
 
 #[test]
 #[unconfined]
+#[partial]
 fn a_request_gets_one_response_and_the_phase_stays_valid() {
     let mut tools = stub();
     let mut state = Session::new(server());

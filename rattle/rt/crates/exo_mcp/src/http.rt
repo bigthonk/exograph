@@ -1,33 +1,41 @@
-#![dialect(Rust)]
+#![dialect(Rattle)]
 
-//! The streamable-HTTP transport (contract 7.4), on `exo_http`: bearer tokens to
+//! The streamable-HTTP transport (contract 7.4), on `exo_http_rt`: bearer tokens to
 //! callers, `/mcp` with its sessions, and `/credential/exchange`. What the reference
 //! does here with rmcp's `StreamableHttpService` and its own `route` is one
-//! [`exo_http::Handler`], [`Hosted`]. See NOTES.md, "HTTP".
+//! [`exo_http_rt::Handler`], [`Hosted`]. See NOTES.md, "HTTP".
 //!
 //! Shared state is behind `std::sync::Mutex`, each lock held for a few lines and never
 //! across a tool call, except a session's own work lock, which is what makes the calls
-//! of one session run one after another.
+//! of one session run one after another. The counts of calls in flight and a
+//! session's end are atomics, so that what gives a place back when it is dropped takes
+//! no lock; who waits for them looks again every few milliseconds.
+//!
+//! Plain Rattle. What can be decided without the clock, the store or a lock is in
+//! `post`, `exchange`, `http_checks` and `limits`, with their contracts; the functions
+//! here that read the clock, the store or the tools are `#[unconfined]`, and those that
+//! lock or wait are `#[partial]`.
 
 use std::net::{IpAddr, SocketAddr};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use exo_access_rt::{Caller, Credential, CredentialStore, Org, RandomSource, credential, reach};
-use exo_http::policy::{self, AllowedHost};
-use exo_http::{Admission, Event, EventStream, Head, Next, Response};
+use exo_http_rt::policy::{self, AllowedHost};
+use exo_http_rt::{Admission, Event, EventStream, Head, Next, Response};
 use exo_json_rt::{ObjectBuilder, Value};
 
 use crate::error::ToolError;
+pub use crate::exchange::{exchange_agent, parse_event_id, uuid_v4};
 use crate::http_checks::{self as checks, Answer};
-use crate::jsonrpc::{self, DecodeError, INVALID_REQUEST, Incoming, Outgoing, PARSE_ERROR, Request};
+use crate::jsonrpc::{INVALID_REQUEST, Incoming, Outgoing, Request};
 use crate::limits::{
     Attempts, CALLS_GRACE, EXCHANGE_BODY_LIMIT, FAILED_ATTEMPT_WINDOW, Lines, MAX_BODY,
     MAX_EXCHANGES_PER_WINDOW, MAX_FAILED_ATTEMPTS, MAX_FAILED_PER_SOURCE, MAX_LIVE_EXCHANGED, REFUSAL_FLOOR,
     SESSION_IDLE, SessionCaps, no_room, whole_seconds,
 };
-use crate::serde_text;
+use crate::post;
 use crate::session::{self, ServerInfo, Session, Tools};
 
 pub const MCP_PATH: &str = "/mcp";
@@ -37,32 +45,39 @@ pub const RETRY_MS: u64 = 3000;
 
 /// What the transport needs from the server around it. One value serves every
 /// connection, from many threads.
-pub trait Host: Send + Sync + 'static {
-    type Tools: Tools + Send + 'static;
-    type Store: CredentialStore;
-    type Random: RandomSource;
+pub trait Host: Send + Sync + Drop + 'static {
+    type Tools: Tools + Send + Drop + 'static;
+    type Store: CredentialStore + Drop;
+    type Random: RandomSource + Drop;
 
     /// The time, in Unix seconds.
+    #[unconfined]
     fn now(&self) -> i64;
     /// The credentials of the root.
+    #[unconfined]
     fn store(&self) -> Self::Store;
+    #[unconfined]
     fn random(&self) -> Self::Random;
     /// The organisation, read again for each request, so that an edit to
     /// `exograph.toml` holds from the next one. `Err` says why it cannot be read; the
     /// text goes to the log, never to a client.
+    #[unconfined]
     fn org(&self) -> Result<Org, String>;
     /// The tools of one new session.
+    #[unconfined]
     fn open(&self) -> Self::Tools;
     /// One line for the operator's log.
+    #[unconfined]
     fn log(&self, _line: &str) {}
     /// An error text as a client may see it: the reference takes the root's path out.
+    #[unconfined]
     fn public_text(&self, text: &str) -> String {
-        text.to_string()
+        String::from(text)
     }
 }
 
 /// What a [`Hosted`] is set up with. [`Settings::contract`] gives the contract's.
-#[derive(Clone, Debug)]
+#[derive(Clone, Drop)]
 pub struct Settings {
     pub server: ServerInfo,
     /// The names a request's `Host` may give.
@@ -80,6 +95,7 @@ pub struct Settings {
 
 impl Settings {
     /// Contract 7.4, for a server bound to `local` that also answers to `extra` names.
+    #[partial]
     pub fn contract(server: ServerInfo, local: IpAddr, extra: &[AllowedHost]) -> Settings {
         Settings {
             server,
@@ -97,30 +113,28 @@ impl Settings {
     }
 }
 
-/// Locks a mutex. Rattle's locks are never poisoned (a panic ends the process); under
-/// cargo a poisoned lock still holds data every writer left whole, so it is used.
+/// Locks a mutex. Rattle's locks are never poisoned: a panic ends the process.
+#[partial]
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    match mutex.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    }
+    mutex.lock()
 }
+
+/// How long a wait for a session's end or for the calls in flight sleeps between looks.
+const POLL: Duration = Duration::from_millis(10);
 
 // ---------------------------------------------------------------------------
 // Sessions
 // ---------------------------------------------------------------------------
 
 /// What a session's requests take turns on.
-struct Work<T> {
+#[derive(Drop)]
+struct Work<T: Drop> {
     state: Session,
     tools: T,
 }
 
-#[derive(Default)]
+#[derive(Drop)]
 struct Signal {
-    closed: bool,
-    /// Requests admitted and not yet answered.
-    calls: usize,
     /// Request streams opened so far: the next one's number.
     streams: u64,
     /// The answers of the last request streams, for a client that lost its stream and
@@ -129,6 +143,7 @@ struct Signal {
 }
 
 /// One finished request stream.
+#[derive(Drop)]
 struct Done {
     number: u64,
     answer: String,
@@ -141,33 +156,40 @@ pub const REPLAY_FOR: Duration = Duration::from_secs(60);
 /// can be 256 KiB, so this one keeps a session's memory bounded.
 pub const REPLAY_KEEPS: usize = 32;
 
-/// An SSE event id of rmcp's: `index`, or `index/stream`.
-pub fn parse_event_id(text: &str) -> Option<(usize, Option<u64>)> {
-    match text.split_once('/') {
-        Some((index, stream)) => {
-            let index = index.parse::<usize>().ok()?;
-            let stream = stream.parse::<u64>().ok()?;
-            Some((index, Some(stream)))
-        }
-        None => Some((text.parse::<usize>().ok()?, None)),
-    }
-}
-
 /// One live session, shared by the table and by the streams that serve it.
-struct Live<T> {
+#[derive(Drop)]
+struct Live<T: Drop> {
     work: Mutex<Work<T>>,
     signal: Mutex<Signal>,
-    changed: Condvar,
+    /// Requests admitted and not yet answered.
+    calls: AtomicUsize,
+    closed: AtomicBool,
 }
 
-impl<T> Live<T> {
+impl<T: Drop> Live<T> {
+    #[total]
+    fn new(state: Session, tools: T) -> Live<T> {
+        Live {
+            work: Mutex::new(Work { state, tools }),
+            signal: Mutex::new(Signal { streams: 0, done: Vec::new() }),
+            calls: AtomicUsize::new(0),
+            closed: AtomicBool::new(false),
+        }
+    }
+
+    #[total]
     fn close(&self) {
-        lock(&self.signal).closed = true;
-        self.changed.notify_all();
+        self.closed.store(true, Ordering::SeqCst);
+    }
+
+    #[total]
+    fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst)
     }
 }
 
-struct Entry<T> {
+#[derive(Drop)]
+struct Entry<T: Drop> {
     id: String,
     /// The credential the session was opened with; no other may use it.
     credential: String,
@@ -178,10 +200,9 @@ struct Entry<T> {
 }
 
 /// Calls in flight on the whole server, for a stop that waits for them.
-#[derive(Default)]
+#[derive(Drop)]
 struct Gate {
-    calls: Mutex<usize>,
-    idle: Condvar,
+    calls: AtomicUsize,
 }
 
 /// One call in flight; gives its place back when dropped.
@@ -190,41 +211,37 @@ struct InFlight {
 }
 
 impl InFlight {
+    #[total]
     fn new(gate: &Arc<Gate>) -> InFlight {
-        let mut calls = lock(&gate.calls);
-        *calls = calls.saturating_add(1);
+        gate.calls.fetch_add(1, Ordering::SeqCst);
         InFlight { gate: gate.clone() }
     }
 }
 
 impl Drop for InFlight {
     fn drop(&mut self) {
-        let mut calls = lock(&self.gate.calls);
-        *calls = calls.saturating_sub(1);
-        if *calls == 0 {
-            self.gate.idle.notify_all();
-        }
+        self.gate.calls.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
 /// A request of a session, waiting for its turn on the connection's thread.
-struct Call<T> {
+struct Call<T: Drop> {
     live: Arc<Live<T>>,
-    message: Incoming,
+    request: Request,
     caller: Caller,
     /// The stream's number in its session.
     number: u64,
     _in_flight: InFlight,
 }
 
-impl<T> Drop for Call<T> {
+impl<T: Drop> Drop for Call<T> {
     fn drop(&mut self) {
-        let mut signal = lock(&self.live.signal);
-        signal.calls = signal.calls.saturating_sub(1);
+        self.live.calls.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
-enum Kind<T> {
+#[derive(Drop)]
+enum Kind<T: Drop> {
     /// Events already made, last first.
     Fixed(Vec<Event>),
     /// The priming event, then the answer of a call that runs when it is asked for.
@@ -234,20 +251,25 @@ enum Kind<T> {
 }
 
 /// The event stream of one response.
-pub struct Stream<T: Tools> {
+#[derive(Drop)]
+pub struct Stream<T: Tools + Drop> {
     kind: Kind<T>,
 }
 
+#[total]
 fn priming(id: &str) -> Event {
-    Event { event: None, data: Some(String::new()), id: Some(id.to_string()), retry: Some(RETRY_MS) }
+    Event { event: None, data: Some(String::new()), id: Some(String::from(id)), retry: Some(RETRY_MS) }
 }
 
-fn fixed<T: Tools>(mut events: Vec<Event>) -> Stream<T> {
+#[total]
+fn fixed<T: Tools + Drop>(mut events: Vec<Event>) -> Stream<T> {
     events.reverse();
     Stream { kind: Kind::Fixed(events) }
 }
 
-impl<T: Tools> EventStream for Stream<T> {
+impl<T: Tools + Drop> EventStream for Stream<T> {
+    #[partial]
+    #[unconfined]
     fn next(&mut self, wait: Duration) -> Next {
         match &mut self.kind {
             Kind::Fixed(events) => match events.pop() {
@@ -261,12 +283,13 @@ impl<T: Tools> EventStream for Stream<T> {
                 let Some(call) = call.take() else {
                     return Next::End;
                 };
+                // One answer, unless the session has failed (`post::answer_request`).
                 let answer = {
                     let mut work = lock(&call.live.work);
                     let state = work.state.clone();
-                    let step = session::handle(state, call.message.clone(), Some(&call.caller), &mut work.tools);
-                    work.state = step.state;
-                    step.out.into_iter().next()
+                    let reply = post::answer_request(state, call.request.clone(), Some(&call.caller), &mut work.tools);
+                    work.state = reply.state;
+                    reply.answer
                 };
                 match answer {
                     Some(answer) => {
@@ -274,11 +297,17 @@ impl<T: Tools> EventStream for Stream<T> {
                         let now = Instant::now();
                         {
                             let mut signal = lock(&call.live.signal);
-                            signal.done.retain(|done| now.saturating_duration_since(done.at) < REPLAY_FOR);
-                            if signal.done.len() >= REPLAY_KEEPS {
-                                signal.done.remove(0);
+                            let mut kept = Vec::new();
+                            for done in signal.done.drain(..) {
+                                if now.saturating_duration_since(done.at) < REPLAY_FOR {
+                                    kept.push(done);
+                                }
                             }
-                            signal.done.push(Done { number: call.number, answer: text.clone(), at: now });
+                            if kept.len() >= REPLAY_KEEPS {
+                                kept.remove(0);
+                            }
+                            kept.push(Done { number: call.number, answer: text.clone(), at: now });
+                            signal.done = kept;
                         }
                         Next::Event(Event {
                             event: None,
@@ -294,15 +323,18 @@ impl<T: Tools> EventStream for Stream<T> {
                 if let Some(event) = priming.take() {
                     return Next::Event(event);
                 }
-                let signal = lock(&live.signal);
-                if signal.closed {
-                    return Next::End;
+                // Until the session ends, or `wait` is over.
+                let started = Instant::now();
+                loop {
+                    if live.is_closed() {
+                        return Next::End;
+                    }
+                    let left = wait.saturating_sub(started.elapsed());
+                    if left.is_zero() {
+                        return Next::Idle;
+                    }
+                    std::thread::sleep(if left < POLL { left } else { POLL });
                 }
-                let closed = match live.changed.wait_timeout(signal, wait) {
-                    Ok((signal, _)) => signal.closed,
-                    Err(poisoned) => poisoned.into_inner().0.closed,
-                };
-                if closed { Next::End } else { Next::Idle }
             }
         }
     }
@@ -312,13 +344,14 @@ impl<T: Tools> EventStream for Stream<T> {
 // The handler
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Drop)]
 enum Route {
     Mcp,
     Exchange,
 }
 
 /// What `admit` learned from a request's head.
+#[derive(Drop)]
 pub struct Ticket {
     route: Route,
     credential: Credential,
@@ -328,7 +361,8 @@ pub struct Ticket {
     now: i64,
 }
 
-/// The hosted MCP server: an [`exo_http::Handler`].
+/// The hosted MCP server: an [`exo_http_rt::Handler`].
+#[derive(Drop)]
 pub struct Hosted<H: Host> {
     host: H,
     settings: Settings,
@@ -341,21 +375,25 @@ pub struct Hosted<H: Host> {
     gate: Arc<Gate>,
 }
 
-type Answered<H> = Response<Stream<<H as Host>::Tools>>;
+type Answered<H: Host> = Response<Stream<<H as Host>::Tools>>;
 
-fn plain<S>(status: u16, body: &str) -> Response<S> {
+#[total]
+fn plain<S: Drop>(status: u16, body: &str) -> Response<S> {
     Response::new(status).body(body.as_bytes().to_vec())
 }
 
-fn json<S>(status: u16, body: &Value) -> Response<S> {
+#[total]
+fn json<S: Drop>(status: u16, body: &Value) -> Response<S> {
     Response::json(status, exo_json_rt::to_vec(body))
 }
 
-fn error_json<S>(status: u16, error: &ToolError) -> Response<S> {
+#[total]
+fn error_json<S: Drop>(status: u16, error: &ToolError) -> Response<S> {
     json(status, &error.to_json())
 }
 
-fn answer<S>(answer: Answer) -> Response<S> {
+#[total]
+fn answer<S: Drop>(answer: Answer) -> Response<S> {
     match answer {
         Answer::Plain { status, body, allow } => {
             let response = plain(status, &body);
@@ -369,141 +407,14 @@ fn answer<S>(answer: Answer) -> Response<S> {
 }
 
 /// `429` with `Retry-After`.
-fn later<S>(seconds: u64, message: &str) -> Response<S> {
-    error_json(429, &ToolError::refused(message)).header("retry-after", &seconds.to_string())
-}
-
-/// A version-4 UUID from sixteen random bytes, as rmcp names its sessions.
-pub fn uuid_v4(mut bytes: [u8; 16]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    if let Some(byte) = bytes.get_mut(6) {
-        *byte = (*byte & 0x0f) | 0x40;
-    }
-    if let Some(byte) = bytes.get_mut(8) {
-        *byte = (*byte & 0x3f) | 0x80;
-    }
-    let mut text = String::with_capacity(36);
-    for (i, byte) in bytes.iter().enumerate() {
-        if i == 4 || i == 6 || i == 8 || i == 10 {
-            text.push('-');
-        }
-        for nibble in [byte >> 4, byte & 0x0f] {
-            if let Some(digit) = HEX.get(usize::from(nibble)) {
-                text.push(char::from(*digit));
-            }
-        }
-    }
-    text
-}
-
-/// The agent a `POST /credential/exchange` body asks for: `{"agent": "<name>"}` and
-/// nothing else. `Err` is the reason in serde's words, with `serde_json`'s line and
-/// column, since the reference puts its error into the answer.
-pub fn exchange_agent(body: &[u8]) -> Result<String, String> {
-    if let Err(error) = exo_json_rt::parse_bytes(body) {
-        return Err(match serde_text::error_text(body) {
-            Some(text) => text,
-            None => error.to_string(),
-        });
-    }
-    // The body is JSON from here on, so every skip below finds what it looks for.
-    let at = jsonrpc::skip_space(body, 0);
-    match body.get(at) {
-        Some(b'{') => exchange_object(body, at),
-        // serde reads a struct from a sequence of its fields too.
-        Some(b'[') => {
-            let first = jsonrpc::skip_space(body, at.saturating_add(1));
-            if body.get(first) == Some(&b']') {
-                return Err(serde_text::located(
-                    body,
-                    "invalid length 0, expected struct Exchange with 1 element",
-                    first.saturating_add(1),
-                ));
-            }
-            let agent = exchange_string(body, first)?;
-            let end = jsonrpc::skip_value(body, first).unwrap_or(body.len());
-            let next = jsonrpc::skip_space(body, end);
-            if body.get(next) != Some(&b',') {
-                return Ok(agent);
-            }
-            let after = jsonrpc::skip_space(body, next.saturating_add(1));
-            let what = if body.get(after) == Some(&b']') { "trailing comma" } else { "trailing characters" };
-            Err(serde_text::located(body, what, after.saturating_add(1)))
-        }
-        _ => Err(unexpected(body, at, "struct Exchange")),
-    }
-}
-
-/// `invalid type: ..., expected ...` for the value at `at`, placed where serde_json
-/// stops: after a scalar, before an array or object.
-fn unexpected(body: &[u8], at: usize, expected: &str) -> String {
-    let end = jsonrpc::skip_value(body, at).unwrap_or(body.len());
-    let token = body.get(at..end).unwrap_or(&[]);
-    let (found, upto) = match exo_json_rt::parse_bytes(token) {
-        Ok(Value::Null) => ("null".to_string(), end),
-        Ok(Value::Bool(b)) => (format!("boolean `{b}`"), end),
-        Ok(Value::Number(n)) => {
-            if n.is_f64() {
-                (format!("floating point `{n}`"), end)
-            } else {
-                (format!("integer `{n}`"), end)
-            }
-        }
-        Ok(Value::String(s)) => (format!("string {s:?}"), end),
-        Ok(Value::Array(_)) => ("sequence".to_string(), at),
-        Ok(Value::Object(_)) | Err(_) => ("map".to_string(), at),
-    };
-    serde_text::located(body, &format!("invalid type: {found}, expected {expected}"), upto)
-}
-
-/// The string at `at`, or serde's refusal of what is there instead.
-fn exchange_string(body: &[u8], at: usize) -> Result<String, String> {
-    let end = jsonrpc::skip_value(body, at).unwrap_or(body.len());
-    match exo_json_rt::parse_bytes(body.get(at..end).unwrap_or(&[])) {
-        Ok(Value::String(text)) => Ok(text),
-        _ => Err(unexpected(body, at, "a string")),
-    }
-}
-
-fn exchange_object(body: &[u8], open: usize) -> Result<String, String> {
-    let mut agent: Option<String> = None;
-    let mut at = jsonrpc::skip_space(body, open.saturating_add(1));
-    loop {
-        if body.get(at) == Some(&b'}') {
-            return match agent {
-                Some(agent) => Ok(agent),
-                None => Err(serde_text::located(body, "missing field `agent`", at.saturating_add(1))),
-            };
-        }
-        let key_end = jsonrpc::skip_string(body, at).unwrap_or(body.len());
-        let key = match exo_json_rt::parse_bytes(body.get(at..key_end).unwrap_or(&[])) {
-            Ok(Value::String(key)) => key,
-            _ => String::new(),
-        };
-        if key != "agent" {
-            return Err(serde_text::located(
-                body,
-                &format!("unknown field `{key}`, expected `agent`"),
-                key_end,
-            ));
-        }
-        if agent.is_some() {
-            return Err(serde_text::located(body, "duplicate field `agent`", key_end));
-        }
-        let colon = jsonrpc::skip_space(body, key_end);
-        let value = jsonrpc::skip_space(body, colon.saturating_add(1));
-        agent = Some(exchange_string(body, value)?);
-        let end = jsonrpc::skip_value(body, value).unwrap_or(body.len());
-        at = jsonrpc::skip_space(body, end);
-        if body.get(at) == Some(&b',') {
-            at = jsonrpc::skip_space(body, at.saturating_add(1));
-        } else if body.get(at) != Some(&b'}') {
-            return Err(serde_text::located(body, "expected `,` or `}`", at.saturating_add(1)));
-        }
-    }
+#[total]
+fn later<S: Drop>(seconds: u64, message: &str) -> Response<S> {
+    error_json(429, &ToolError::refused(message)).header("retry-after", &format!("{seconds}"))
 }
 
 impl<H: Host> Hosted<H> {
+    #[partial]
+    #[unconfined]
     pub fn new(host: H, settings: Settings) -> Hosted<H> {
         let hosted = Hosted {
             attempts: Mutex::new(Attempts::with(
@@ -524,7 +435,7 @@ impl<H: Host> Hosted<H> {
             lines: Mutex::new(Lines::with_limit(settings.live_exchanged)),
             sessions: Mutex::new(Vec::new()),
             stopping: AtomicBool::new(false),
-            gate: Arc::new(Gate::default()),
+            gate: Arc::new(Gate { calls: AtomicUsize::new(0) }),
             host,
             settings,
         };
@@ -532,12 +443,15 @@ impl<H: Host> Hosted<H> {
         hosted
     }
 
+    #[total]
     pub fn host(&self) -> &H {
         &self.host
     }
 
     /// Counts the live exchanged credentials of the store again: at start, and after
     /// each prune, so that a credential removed by hand frees its place.
+    #[partial]
+    #[unconfined]
     pub fn recount(&self) {
         let now = self.host.now();
         let all = match credential::list(&self.host.store()) {
@@ -548,7 +462,7 @@ impl<H: Host> Hosted<H> {
         lines.clear();
         for one in &all {
             if let (Some(_), Some(expires)) = (&one.parent, one.expires) {
-                if let Some(top) = credential::line_top(&all, one, now) {
+                if let Some(top) = credential::line_top(all.as_slice(), one, now) {
                     lines.note(top, expires);
                 }
             }
@@ -557,6 +471,8 @@ impl<H: Host> Hosted<H> {
 
     /// Removes the exchanged credentials that are over (the reference does this every
     /// ten minutes) and counts again. Gives how many were removed.
+    #[partial]
+    #[unconfined]
     pub fn prune(&self) -> usize {
         let mut store = self.host.store();
         let removed = match credential::prune(&mut store, self.host.now()) {
@@ -568,11 +484,13 @@ impl<H: Host> Hosted<H> {
     }
 
     /// How many sessions are open.
+    #[partial]
     pub fn session_count(&self) -> usize {
         lock(&self.sessions).len()
     }
 
     /// From now on every request is answered `503`, and standing streams end.
+    #[partial]
     pub fn begin_stop(&self) {
         self.stopping.store(true, Ordering::SeqCst);
         for entry in lock(&self.sessions).iter() {
@@ -581,33 +499,35 @@ impl<H: Host> Hosted<H> {
     }
 
     /// Waits until no call is in flight, at most `grace`. True when none is left.
+    #[partial]
+    #[unconfined]
     pub fn wait_idle(&self, grace: Duration) -> bool {
         let started = Instant::now();
-        let mut calls = lock(&self.gate.calls);
         loop {
-            if *calls == 0 {
+            if self.gate.calls.load(Ordering::SeqCst) == 0 {
                 return true;
             }
             let left = grace.saturating_sub(started.elapsed());
             if left.is_zero() {
                 return false;
             }
-            calls = match self.gate.idle.wait_timeout(calls, left) {
-                Ok((calls, _)) => calls,
-                Err(poisoned) => poisoned.into_inner().0,
-            };
+            std::thread::sleep(if left < POLL { left } else { POLL });
         }
     }
 
     /// Stops as the reference does: refuse new requests, wait for the calls in flight
     /// for [`CALLS_GRACE`], then end the accept loop. True when every call finished.
-    pub fn shutdown(&self, stopper: &exo_http::Stopper) -> bool {
+    #[partial]
+    #[unconfined]
+    pub fn shutdown(&self, stopper: &exo_http_rt::Stopper) -> bool {
         self.begin_stop();
         let finished = self.wait_idle(CALLS_GRACE);
         stopper.stop();
         finished
     }
 
+    #[partial]
+    #[unconfined]
     fn sleep_to_floor(&self, started: Instant) {
         let left = self.settings.refusal_floor.saturating_sub(started.elapsed());
         if !left.is_zero() {
@@ -617,6 +537,8 @@ impl<H: Host> Hosted<H> {
 
     /// Refuses a request whose token was not accepted: counts it, waits out the floor,
     /// and answers `429` when the key was already locked, else `401`.
+    #[partial]
+    #[unconfined]
     fn refuse(
         &self,
         source: Option<&str>,
@@ -655,26 +577,31 @@ impl<H: Host> Hosted<H> {
     }
 
     /// Closes the sessions that have had no request for too long and no call running.
+    #[partial]
     fn sweep(&self, sessions: &mut Vec<Entry<H::Tools>>, now: Instant) {
         let idle = self.settings.session_idle;
-        sessions.retain(|entry| {
+        let mut kept = Vec::with_capacity(sessions.len());
+        for entry in sessions.drain(..) {
             let quiet = now.saturating_duration_since(entry.last_seen) >= idle;
-            if quiet && lock(&entry.live.signal).calls == 0 {
+            if quiet && entry.live.calls.load(Ordering::SeqCst) == 0 {
                 entry.live.close();
-                return false;
+            } else {
+                kept.push(entry);
             }
-            true
-        });
+        }
+        *sessions = kept;
     }
 
     /// The session `id` when `credential` opened it; marks it as just used.
+    #[partial]
+    #[unconfined]
     fn session_of(&self, id: &str, credential: &str) -> Option<Arc<Live<H::Tools>>> {
         let now = Instant::now();
         let mut sessions = lock(&self.sessions);
         self.sweep(&mut sessions, now);
         for entry in sessions.iter_mut() {
-            if entry.id == id {
-                if entry.credential != credential {
+            if entry.id.as_str() == id {
+                if entry.credential.as_str() != credential {
                     return None;
                 }
                 entry.last_seen = now;
@@ -684,12 +611,20 @@ impl<H: Host> Hosted<H> {
         None
     }
 
+    #[partial]
     fn room_refusal(&self, sessions: &[Entry<H::Tools>], line: &str) -> Option<Answered<H>> {
-        let mine = sessions.iter().filter(|entry| entry.line == line).count();
+        let mut mine = 0usize;
+        for entry in sessions {
+            if entry.line.as_str() == line {
+                mine = mine.saturating_add(1);
+            }
+        }
         let refusal = no_room(mine, sessions.len(), self.settings.caps)?;
         Some(error_json(refusal.status(), &ToolError::refused(&refusal.message())))
     }
 
+    #[partial]
+    #[unconfined]
     fn admit_mcp(&self, head: &Head, ticket: Ticket) -> Admission<Ticket, Stream<H::Tools>> {
         let session = checks::session_header(head);
         let mut live = None;
@@ -699,7 +634,7 @@ impl<H: Host> Hosted<H> {
                 return Admission::Reject(Response::text(404, "Not Found: Session not found\n"));
             }
         }
-        if session.is_none() && head.method == "POST" {
+        if session.is_none() && head.method.as_str() == "POST" {
             let mut sessions = lock(&self.sessions);
             self.sweep(&mut sessions, Instant::now());
             if let Some(refused) = self.room_refusal(&sessions, &ticket.top) {
@@ -736,6 +671,8 @@ impl<H: Host> Hosted<H> {
     }
 
     /// `GET /mcp`: the standing stream of a session.
+    #[partial]
+    #[unconfined]
     fn get(&self, head: &Head, live: Option<Arc<Live<H::Tools>>>) -> Result<Answered<H>, Answer> {
         let (_, accepts_events) = checks::accepts(head);
         if !accepts_events {
@@ -770,8 +707,12 @@ impl<H: Host> Hosted<H> {
                                 retry: None,
                             },
                         ];
-                        for event in both.into_iter().skip(index) {
-                            events.push(event);
+                        let mut at = 0usize;
+                        for event in both {
+                            if at >= index {
+                                events.push(event);
+                            }
+                            at = at.saturating_add(1);
                         }
                     }
                 }
@@ -782,6 +723,7 @@ impl<H: Host> Hosted<H> {
     }
 
     /// `DELETE /mcp`: ends a session.
+    #[partial]
     fn delete(
         &self,
         head: &Head,
@@ -795,42 +737,24 @@ impl<H: Host> Hosted<H> {
             return Err(checks::session_id_required());
         };
         live.close();
-        lock(&self.sessions).retain(|entry| entry.id != id);
+        let mut sessions = lock(&self.sessions);
+        let mut kept = Vec::with_capacity(sessions.len());
+        for entry in sessions.drain(..) {
+            if entry.id.as_str() != id {
+                kept.push(entry);
+            }
+        }
+        *sessions = kept;
         Ok(Response::new(202))
     }
 
     /// `POST /mcp`.
-    fn post(&self, ticket: &Ticket, request: &exo_http::Request) -> Result<Answered<H>, Answer> {
+    #[partial]
+    #[unconfined]
+    fn post(&self, ticket: &Ticket, request: &exo_http_rt::Request) -> Result<Answered<H>, Answer> {
         let head = &request.head;
-        let message = match jsonrpc::decode(&request.body) {
-            Ok(message) => message,
-            Err(DecodeError::Syntax(error)) => {
-                let text = match serde_text::error_text(&request.body) {
-                    Some(text) => text,
-                    None => error.to_string(),
-                };
-                return Err(Answer::Rpc {
-                    status: 400,
-                    message: Outgoing::error(None, PARSE_ERROR, &format!("Parse error: {text}")),
-                });
-            }
-            Err(DecodeError::ShapeThenMore) => {
-                return Err(Answer::Rpc {
-                    status: 400,
-                    message: Outgoing::error(None, PARSE_ERROR, "Parse error: unrecognized JSON-RPC message"),
-                });
-            }
-            Err(DecodeError::Shape { id, .. }) => {
-                return Err(Answer::Rpc {
-                    status: 400,
-                    message: Outgoing::error(
-                        id,
-                        INVALID_REQUEST,
-                        "Invalid request: unrecognized JSON-RPC message",
-                    ),
-                });
-            }
-        };
+        // Proved: a refusal here is a `400` with code -32700 or -32600.
+        let message = post::decode_post(&request.body)?;
         let caller = ticket.credential.caller();
         let _in_flight = InFlight::new(&self.gate);
         let per_request = checks::has_per_request_version(Some(&message));
@@ -858,17 +782,17 @@ impl<H: Host> Hosted<H> {
             checks::validate_version_header(head, per_request)?;
             checks::validate_request_meta_version(head, &message)?;
             checks::validate_standard_headers(head, &message)?;
-            if let Incoming::Request(_) = &message {
+            if let Incoming::Request(request) = message {
                 let number = {
                     let mut signal = lock(&live.signal);
                     let number = signal.streams;
                     signal.streams = signal.streams.saturating_add(1);
-                    signal.calls = signal.calls.saturating_add(1);
+                    live.calls.fetch_add(1, Ordering::SeqCst);
                     number
                 };
                 let call = Call {
                     live,
-                    message,
+                    request,
                     caller,
                     number,
                     _in_flight: InFlight::new(&self.gate),
@@ -898,32 +822,32 @@ impl<H: Host> Hosted<H> {
         }
         let message = Incoming::Request(request);
         checks::validate_standard_headers(head, &message)?;
-        let Incoming::Request(request) = &message else {
+        let Incoming::Request(request) = message else {
             return Err(checks::session_id_required());
         };
-        if session::initialize_version(request).is_none() {
+        if session::initialize_version(&request).is_none() {
             return Err(checks::session_id_required());
         }
-        Ok(self.open_session(ticket, message, &caller))
+        Ok(self.open_session(ticket, request, &caller))
     }
 
     /// Opens a session on an `initialize` request and answers it.
-    fn open_session(&self, ticket: &Ticket, message: Incoming, caller: &Caller) -> Answered<H> {
+    #[partial]
+    #[unconfined]
+    fn open_session(&self, ticket: &Ticket, request: Request, caller: &Caller) -> Answered<H> {
         let mut bytes = [0u8; 16];
         if self.host.random().fill(&mut bytes).is_err() {
             return plain(500, "Internal Server Error: create session");
         }
         let id = uuid_v4(bytes);
         let mut tools = self.host.open();
-        let step = session::handle(Session::new(self.settings.server.clone()), message, Some(caller), &mut tools);
-        let Some(first) = step.out.first() else {
+        let post::Reply { state, answer } =
+            post::answer_opening(self.settings.server.clone(), request, Some(caller), &mut tools);
+        // Never taken: `post::answer_opening` is proved to have an answer.
+        let Some(first) = answer else {
             return plain(500, "Internal Server Error: create stream");
         };
-        let live = Arc::new(Live {
-            work: Mutex::new(Work { state: step.state, tools }),
-            signal: Mutex::new(Signal::default()),
-            changed: Condvar::new(),
-        });
+        let live = Arc::new(Live::new(state, tools));
         {
             let now = Instant::now();
             let mut sessions = lock(&self.sessions);
@@ -941,32 +865,40 @@ impl<H: Host> Hosted<H> {
                 live,
             });
         }
-        let events = vec![priming("0"), Event::data(&first.to_json())];
+        let mut events = Vec::new();
+        events.push(priming("0"));
+        events.push(Event::data(&first.to_json()));
         Response::events(fixed(events)).header(checks::SESSION_HEADER, &id)
     }
 
     /// Serves one request that stands alone (protocol 2026-07-28, or
     /// `server/discover`): no session is made or kept.
+    #[partial]
+    #[unconfined]
     fn direct(&self, request: Request, head: &Head, caller: &Caller) -> Answered<H> {
         let malformed = !session::missing_meta(&request.meta).is_empty();
         let version = match checks::version_header(head) {
             Some(version) => version,
             None => checks::DEFAULT_VERSION,
         };
-        let state = Session::direct(self.settings.server.clone(), version);
         let mut tools = self.host.open();
-        let step = session::handle(state, Incoming::Request(request), Some(caller), &mut tools);
-        let Some(first) = step.out.into_iter().next() else {
+        let answer = post::answer_direct(self.settings.server.clone(), version, request, Some(caller), &mut tools);
+        // Never taken: `post::answer_direct` is proved to have an answer.
+        let Some(first) = answer else {
             return plain(500, "Internal Server Error: empty response");
         };
         let status = checks::jsonrpc_http_status(&first, malformed);
         if status != 200 {
             return Response::json(status, first.to_json().into_bytes());
         }
-        Response::events(fixed(vec![Event::data(&first.to_json())]))
+        let mut events = Vec::new();
+        events.push(Event::data(&first.to_json()));
+        Response::events(fixed(events))
     }
 
     /// `POST /credential/exchange`, its limiter already passed.
+    #[partial]
+    #[unconfined]
     fn exchange(&self, ticket: &Ticket, body: &[u8]) -> Answered<H> {
         let agent = match exchange_agent(body) {
             Ok(agent) => agent,
@@ -1038,12 +970,14 @@ impl<H: Host> Hosted<H> {
     }
 }
 
-impl<H: Host> exo_http::Handler for Hosted<H> {
+impl<H: Host> exo_http_rt::Handler for Hosted<H> {
     type Ticket = Ticket;
     type Stream = Stream<H::Tools>;
 
     /// The reference's `route`: the token first, then `Host` and `Origin`, then the
     /// path, and for `/mcp` everything that can be said from the head.
+    #[partial]
+    #[unconfined]
     fn admit(&self, head: &Head, peer: SocketAddr) -> Admission<Ticket, Stream<H::Tools>> {
         if self.stopping.load(Ordering::SeqCst) {
             return Admission::Reject(Response::text(503, "the server is stopping"));
@@ -1052,8 +986,11 @@ impl<H: Host> exo_http::Handler for Hosted<H> {
         let now = self.host.now();
         let source = policy::source_of(peer.ip()).name();
         let token = policy::bearer(head);
-        let presented = match token.and_then(exo_access_rt::token::token_id) {
-            Some(id) => Some(format!("{source} {id}")),
+        let presented = match token {
+            Some(token) => match exo_access_rt::token::token_id(token) {
+                Some(id) => Some(format!("{source} {id}")),
+                None => None,
+            },
             None => None,
         };
         let mut locked = None;
@@ -1071,7 +1008,11 @@ impl<H: Host> exo_http::Handler for Hosted<H> {
         };
         let Some((credential, top)) = checked else {
             let source = if token.is_some() { Some(source.as_str()) } else { None };
-            return Admission::Reject(self.refuse(source, presented.as_deref(), locked, started));
+            let presented = match &presented {
+                Some(key) => Some(key.as_str()),
+                None => None,
+            };
+            return Admission::Reject(self.refuse(source, presented, locked, started));
         };
         let org = match self.host.org() {
             Ok(org) => org,
@@ -1084,7 +1025,11 @@ impl<H: Host> exo_http::Handler for Hosted<H> {
             }
         };
         if reach(&org, &credential.chain).is_err() {
-            return Admission::Reject(self.refuse(Some(&source), presented.as_deref(), locked, started));
+            let presented = match &presented {
+                Some(key) => Some(key.as_str()),
+                None => None,
+            };
+            return Admission::Reject(self.refuse(Some(source.as_str()), presented, locked, started));
         }
         if let Some(key) = &presented {
             lock(&self.attempts).succeeded(key);
@@ -1099,7 +1044,7 @@ impl<H: Host> exo_http::Handler for Hosted<H> {
         if path != EXCHANGE_PATH {
             return Admission::Reject(Response::text(404, "not found\n"));
         }
-        if head.method != "POST" {
+        if head.method.as_str() != "POST" {
             return Admission::Reject(Response::text(405, "method not allowed\n"));
         }
         // Asked and counted under one lock, so two requests cannot both take the last
@@ -1127,7 +1072,9 @@ impl<H: Host> exo_http::Handler for Hosted<H> {
         }
     }
 
-    fn handle(&self, ticket: Ticket, request: exo_http::Request, _peer: SocketAddr) -> Answered<H> {
+    #[partial]
+    #[unconfined]
+    fn handle(&self, ticket: Ticket, request: exo_http_rt::Request, _peer: SocketAddr) -> Answered<H> {
         match ticket.route {
             Route::Exchange => self.exchange(&ticket, &request.body),
             Route::Mcp => match self.post(&ticket, &request) {
@@ -1137,6 +1084,7 @@ impl<H: Host> exo_http::Handler for Hosted<H> {
         }
     }
 
+    #[total]
     fn too_large(&self, ticket: Ticket, _head: &Head, max_body: usize) -> Answered<H> {
         match ticket.route {
             Route::Mcp => plain(413, &format!("Payload Too Large: request body exceeds {max_body} bytes")),

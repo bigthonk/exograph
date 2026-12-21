@@ -2,11 +2,15 @@ use std::time::{Duration, Instant};
 
 use crate::limits::{Attempts, Lines, NoRoom, SessionCaps, no_room, whole_seconds};
 
+#[partial]
+#[unconfined]
 fn after(start: Instant, seconds: u64) -> Instant {
     start.checked_add(Duration::from_secs(seconds)).unwrap()
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn ten_failures_lock_a_key_for_the_rest_of_its_window() {
     let start = Instant::now();
     let mut attempts = Attempts::new(10);
@@ -24,6 +28,8 @@ fn ten_failures_lock_a_key_for_the_rest_of_its_window() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn a_success_clears_the_count() {
     let start = Instant::now();
     let mut attempts = Attempts::new(2);
@@ -36,6 +42,8 @@ fn a_success_clears_the_count() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn a_full_counter_evicts_the_oldest_key_that_is_not_locked() {
     let start = Instant::now();
     let mut attempts = Attempts::with(2, Duration::from_secs(60), 3);
@@ -63,6 +71,8 @@ fn a_full_counter_evicts_the_oldest_key_that_is_not_locked() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn waits_round_up_to_whole_seconds() {
     assert_eq!(whole_seconds(Duration::ZERO), 0);
     assert_eq!(whole_seconds(Duration::from_millis(1)), 1);
@@ -71,6 +81,8 @@ fn waits_round_up_to_whole_seconds() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn a_line_holds_so_many_live_exchanged_credentials() {
     let mut lines = Lines::with_limit(2);
     assert_eq!(lines.reserve("top", 100, 3700), Ok(()));
@@ -98,6 +110,8 @@ fn a_line_holds_so_many_live_exchanged_credentials() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn session_caps_follow_the_free_descriptors() {
     assert_eq!(SessionCaps::for_free_descriptors(0), SessionCaps { total: 2, per_line: 1 });
     assert_eq!(SessionCaps::for_free_descriptors(40), SessionCaps { total: 10, per_line: 5 });

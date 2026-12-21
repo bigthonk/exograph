@@ -5,6 +5,8 @@ use super::serde_cases::PARSE_ERRORS;
 use crate::serde_text::error_text;
 
 #[test]
+#[partial]
+#[unconfined]
 fn the_words_of_serde_json() {
     let mut checked = 0;
     for (text, words) in PARSE_ERRORS {
@@ -24,6 +26,8 @@ fn the_words_of_serde_json() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn good_json_has_no_words() {
     let deep = format!("{}{}", "[".repeat(127), "]".repeat(127));
     for text in ["1", " null ", "[]", "{}", r#"{"a":[1,2,{"b":"\ud83d\ude00\n"}],"c":-0.5e+3}"#, "\"\"", &deep] {
@@ -33,6 +37,8 @@ fn good_json_has_no_words() {
 
 /// It agrees with the parser on which bytes are JSON, for any bytes, and stops.
 #[test]
+#[partial]
+#[unconfined]
 fn it_refuses_what_the_parser_refuses() {
     let seeds: &[&[u8]] = &[b"{\"a\":[1,2.5e3,\"x\\u00e9\",null,true],\"b\":{}}", b"[\"\\ud83d\\ude00\",-0,1e5]", b" [ ] "];
     let noise = b"{}[]\",:\\u0123456789eE+-.ntf \n\x00\xff";

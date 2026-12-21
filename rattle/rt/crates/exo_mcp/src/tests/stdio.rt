@@ -6,6 +6,8 @@ use super::{INIT, server, stub};
 use crate::stdio::{End, Line, LineReader, serve, serve_with};
 
 /// Serves `input`; what was written, what was logged, how it ended.
+#[partial]
+#[unconfined]
 fn run(input: &[u8]) -> (String, String, End) {
     let mut out = Vec::new();
     let mut log = Vec::new();
@@ -15,6 +17,8 @@ fn run(input: &[u8]) -> (String, String, End) {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn a_client_speaks_mcp_over_lines() {
     let input = format!(
         "{INIT}\n{}\n{}\r\n\n{}\n",
@@ -34,6 +38,8 @@ fn a_client_speaks_mcp_over_lines() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn a_client_that_leaves_before_saying_anything_is_not_an_error() {
     for input in [&b""[..], b"\n\n", b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}"] {
         let (out, _, end) = run(input);
@@ -43,6 +49,8 @@ fn a_client_that_leaves_before_saying_anything_is_not_an_error() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn lines_that_are_not_messages() {
     let mut input = Vec::new();
     input.extend_from_slice(b"\xef\xbb\xbf");
@@ -60,6 +68,8 @@ fn lines_that_are_not_messages() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn the_handshake_can_fail() {
     let (out, _, end) = run(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n");
     assert!(out.is_empty());
@@ -70,6 +80,8 @@ fn the_handshake_can_fail() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn a_line_over_the_limit_is_dropped_whole() {
     let mut input = Vec::new();
     input.extend_from_slice(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n");
@@ -94,6 +106,8 @@ struct Trickle<'a> {
 }
 
 impl Read for Trickle<'_> {
+    #[partial]
+    #[unconfined]
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         match (self.bytes.split_first(), buf.first_mut()) {
             (Some((first, rest)), Some(slot)) => {
@@ -113,6 +127,8 @@ impl Read for Trickle<'_> {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn lines_come_out_whole_however_the_bytes_arrive() {
     let text = b"ab\n\ncdefgh\nijk\nlast";
     let mut reader = LineReader::new(Trickle { bytes: text, fail: false }, 4);
@@ -138,15 +154,21 @@ fn lines_come_out_whole_however_the_bytes_arrive() {
 struct Closed;
 
 impl std::io::Write for Closed {
+    #[partial]
+    #[unconfined]
     fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
         Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe))
     }
+    #[partial]
+    #[unconfined]
     fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
     }
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn a_reader_that_went_away_ends_the_server() {
     let mut tools = stub();
     let input = format!("{INIT}\n{INIT}\n");
