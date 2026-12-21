@@ -10,7 +10,8 @@ import { rememberNote } from '../command/recent';
 import { Button } from '../components/Button';
 import { SearchIcon } from '../components/icons';
 import { Page } from '../components/Page';
-import { EmptyState, ErrorState, LoadingState } from '../components/states';
+import { ServerError } from '../components/RetryLater';
+import { EmptyState, LoadingState } from '../components/states';
 import { CodeReader } from './CodeReader';
 import { HitRow } from './HitRow';
 import {
@@ -201,7 +202,7 @@ export default function SearchPage() {
 
       {search.error ? (
         <div className="mt-4">
-          <ErrorState error={search.error} onRetry={search.reload} />
+          <ServerError error={search.error} onRetry={search.reload} />
           {search.error.code === 'not_indexed' ? (
             <p className="mt-2 text-md text-fg-muted">The index cannot answer yet.</p>
           ) : null}

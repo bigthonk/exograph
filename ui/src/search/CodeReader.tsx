@@ -5,7 +5,8 @@ import { Link } from 'react-router';
 import type { Hit, Loc, ReadArgs } from '../api/generated';
 import { useToolQuery } from '../api/hooks';
 import { Button } from '../components/Button';
-import { ErrorState, LoadingState } from '../components/states';
+import { ServerError } from '../components/RetryLater';
+import { LoadingState } from '../components/states';
 import { isCodeLoc, isCommitLoc } from './loc';
 
 export function CodeReader({ hit, onClose }: { hit: Hit; onClose: () => void }) {
@@ -33,7 +34,7 @@ export function CodeReader({ hit, onClose }: { hit: Hit; onClose: () => void }) 
         </Button>
       </div>
       {read.loading && !read.data ? <LoadingState label="Reading the span" /> : null}
-      {read.error ? <ErrorState error={read.error} onRetry={read.reload} /> : null}
+      {read.error ? <ServerError error={read.error} onRetry={read.reload} /> : null}
       {read.data ? (
         <pre className="overflow-x-auto rounded-md border border-line bg-surface-2 p-3 font-mono text-mono text-fg">
           {numberedSpan(read.data.text, spanStart(read.data.loc, loc))}
