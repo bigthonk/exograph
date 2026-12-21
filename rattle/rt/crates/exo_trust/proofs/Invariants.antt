@@ -7,9 +7,10 @@ from RattleIntegers.Integer use positive_part
 from Rattle.exo_trust_rt.crate.given use
     host-ipv4-given, host-ipv6-given, host-parse_host-given,
     pem-base64_decode-given, pem-certificates-given, pem-line-given, pem-trim-given,
-    path_has-given, impl-TrustStore-from_pem-given, verify_server-given
+    path_has-given, impl-TrustStore-from_pem-given, verify_server-given, allows_server_auth-given
 from native.List use get_elem?, length
-from Rattle.exo_trust_rt.specs use kept_clear
+from Rattle.exo_trust_rt.specs use
+    all_fail_closed, distinct, kept_clear, leaf_ok, not_on, path_ok, some_fails_closed
 from std.Bool use false
 from std.Path use ◌≡◌
 
@@ -107,7 +108,7 @@ pem-certificates = record {
 
 abbrev pub path_has {𝓁} : path_has-given {𝓁, _}
 path_has = record {
-  seen = λ now. now.i ≤ length now.stack.now;
+  seen = λ now. (now.i ≤ length now.stack.now) × not_on now.stack.now now.i now.index;
   seen-measure = λ now. length now.stack - now.i;
 }
 
@@ -116,7 +117,9 @@ impl-TrustStore-from_pem = record {
   loop-i = λ now.
       (now.i ≤ length now.ders)
     × (length now.ders ≤ length now.text.now)
-    × (now.skipped ≤ length now.text.now + 1 + now.i);
+    × (now.skipped ≤ length now.text.now + 1 + now.i)
+    × all_fail_closed now.anchors;
+  loop-i-measure = λ now. length now.ders - now.i;
 }
 
 abbrev pub verify_server {𝓁} : verify_server-given {𝓁, _}
@@ -124,14 +127,28 @@ verify_server = record {
   nodes = λ now.
       (1 ≤ length now.nodes)
     × (1 ≤ now.c)
-    × (now.c ≤ length now.chain.now);
+    × (now.c ≤ length now.chain.now)
+    × leaf_ok now.nodes now.now;
   anchors = λ now.
       (now.a ≤ length now.store.now.anchors)
     × (length now.anchors ≤ now.a)
-    × kept_clear now.anchors;
+    × kept_clear now.anchors
+    × (0 < length now.anchors → some_fails_closed now.store.now.anchors)
+    × leaf_ok now.nodes now.now;
   search = λ now.
       (now.checks ≤ 64)
     × (1 ≤ length now.nodes)
     × (length now.anchors ≤ length now.store.now.anchors)
-    × kept_clear now.anchors;
+    × kept_clear now.anchors
+    × (0 < length now.anchors → some_fails_closed now.store.now.anchors)
+    × leaf_ok now.nodes now.now
+    × path_ok now.nodes now.stack now.now
+    × (length now.stack ≤ 7)
+    × distinct now.stack;
+}
+
+abbrev pub allows_server_auth {𝓁} : allows_server_auth-given {𝓁, _}
+allows_server_auth = record {
+  purposes = λ now. now.i ≤ length now.purposes.now;
+  purposes-measure = λ now. length now.purposes - now.i;
 }

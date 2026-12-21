@@ -17,13 +17,18 @@ rattle_library(
     const_eval = True,
     deps = [
         "@rattle//library/std",
-        # Chain checks call the Rust-dialect twin. Confined code cannot call a crate
-        # whose root is a .rs file, so those functions are #[unconfined].
-        "//rust/crates/exo_x509",
-        "//rust/crates/exo_der",
+        # Certificates are parsed by the native exo_x509_rt, whose `parse` is total and
+        # has a contract (it fails closed), so the store loading and the leaf's and each
+        # CA's checks are total. Its `verify_signature` is unconfined, so `verify_server`
+        # is too.
+        "//rt/crates/exo_x509:exo_x509_rt",
     ],
-    # Differential tests (src/differential.rt) run the twin on the same inputs.
-    test_deps = ["//rust/crates/exo_trust"],
+    # Differential tests (src/differential.rt) run the twin on the same inputs. They also
+    # build the twin's errors, whose payload is //rust/crates/exo_x509's X509Error.
+    test_deps = [
+        "//rust/crates/exo_trust",
+        "//rust/crates/exo_x509",
+    ],
     visibility = ["//visibility:public"],
 )
 

@@ -4,21 +4,33 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, bit_or, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌, ◌%◌, ◌/◌
 from RattleGenerated.Prelude use List, length, pos, [], ◌∷◌, ◌+ℤ◌, ◌-ℤ◌, ◌≤ℤ◌, ◌≡◌
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_end, at_front
+from Rattle.core.specs.Lemmas.Text.Pattern use same_bytes
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_bound, at_end, at_front, at_set_other, at_set_same, at_take, same_or_not
+from Rattle.core.specs.Traits.Clone use Equal, all_equal, same
 from Rattle.exo_trust_rt.crate.needs use
     pem-base64_decode-cast-acc-goal, impl-TrustStore-from_pem-overflow_add-skipped-goal,
-    verify_server-anchors-preserved-goal
-from Rattle.exo_trust_rt.specs use kept_clear
-from Rattle.exo_x509.types use cert-Certificate
+    impl-TrustStore-from_pem-loop-i-preserved-goal, verify_server-anchors-preserved-goal,
+    verify_server-nodes-preserved-goal, verify_server-path_found-requires-goal,
+    verify_server-search-preserved-goal, verify_server-search-preserved-2-goal,
+    verify_server-search-preserved-3-goal, verify_server-search-preserved-4-goal,
+    verify_server-search-preserved-5-goal, verify_server-search-preserved-6-goal,
+    verify_server-search-preserved-7-goal, same-returns-goal
+from Rattle.exo_trust_rt.specs use
+    CertFailsClosed, all_fail_closed, ca_passes, distinct, kept_clear, leaf_ok, link, node_at,
+    not_on, path_ok, some_fails_closed, trusted_path
+from Rattle.exo_trust_rt.types use Frame
+from Rattle.exo_x509_rt.types use cert-Certificate
 from RattleIntegers.Integer use positive_part
 from native.Bits use bit_or-lt-two-pow, two-pow-pos
-from native.List use get_elem?, length-append
+from native.List use get_elem?, get_elem?-eq-none, length-append, length-set, length-take_of_le, set, take
 from native.Nat use div-lt_iff_lt-mul, mod-eq_of_lt, pow-add
 from std.Bool use false
 from std.List use ◌++◌
 from std.Logic use inl, inr, ◌⊎◌
-from std.Option use some
+from std.Option use none, some, map as option_map
 from std.Path use ap, refl, subst, sym, ◌∙◌
+from RattleGenerated.Prelude use ℤ
 
 pub ruleset default_tactic = (auto)
 
@@ -79,6 +91,60 @@ kept_clear_push anchors cert clear plain i found below got =
       ap (λ it. it.has_name_constraints) same ∙ plain
   ]
 
+-- Pushing a DER that fails closed keeps every kept DER failing closed.
+all_fail_closed_push :
+    (ders : List (List ℕ)) (d : List ℕ) →
+    all_fail_closed ders → CertFailsClosed d →
+    all_fail_closed (ders ++ [ d ])
+unfolding all_fail_closed
+all_fail_closed_push ders d closed fails i found below got =
+  let longer : length (ders ++ [ d ]) ≡ length ders + 1 = length-append ders [ d ] in
+  let within : i ≤ length ders = grind (below, longer) in
+  let split : (i < length ders) ⊎ (i ≡ length ders) = grind within in
+  elim split [
+    | inl before ↦
+      let same_at : get_elem? (ders ++ [ d ]) i ≡ get_elem? ders i = at_front ders [ d ] i before in
+      closed i found before (sym same_at ∙ got)
+    | inr last ↦
+      let at : get_elem? (ders ++ [ d ]) (length ders) ≡ some d = at_end ders d in
+      let here : get_elem? (ders ++ [ d ]) i ≡ some d = ap (get_elem? (ders ++ [ d ])) last ∙ at in
+      let is_d : found ≡ d = grind (got, here) in
+      subst CertFailsClosed (sym is_d) fails
+  ]
+
+-- A certificate that parsed is pushed as a clone of its DER, so the store keeps only DER
+-- that exo_x509_rt's `parse` accepted, which fails closed.
+pub impl-TrustStore-from_pem-loop-i-preserved {𝓁} : impl-TrustStore-from_pem-loop-i-preserved-goal {𝓁}
+impl-TrustStore-from_pem-loop-i-preserved known =
+  let inv = known.loop-i.invariant in
+  let index_in : known.loop-i.i < known.len.result = known.loop-i-test.is in
+  let len_is : known.len.result ≡ length known.certificates-ders.result.0 = known.len.ensures.value in
+  let stepped : known.i.result ≤ length known.certificates-ders.result.0 = grind (index_in, len_is, known.i.is) in
+  elim known.match-parse.branch [
+    | inl parsed ↦
+      let fails : CertFailsClosed known.deref.result.now =
+        known.parse.ensures.value parsed.in-Ok.field-0 parsed.in-Ok.is in
+      let viewed : known.deref.result.now ≡ known.element-value.value = known.deref.ensures.value in
+      let cloned : parsed.clone.result ≡ known.element-value.value =
+        all_equal {R = Equal} same known.element-value.value parsed.clone.result parsed.clone.ensures.value in
+      let fails_clone : CertFailsClosed parsed.clone.result =
+        subst CertFailsClosed (viewed ∙ sym cloned) fails in
+      let grown : known.match-parse.anchors ≡ known.loop-i.anchors ++ [ parsed.clone.result ] =
+        parsed.anchors-is ∙ parsed.push.ensures.value in
+      let closed : all_fail_closed known.match-parse.anchors =
+        subst all_fail_closed (sym grown)
+          (all_fail_closed_push known.loop-i.anchors parsed.clone.result inv.3 fails_clone) in
+      let counted : known.match-parse.skipped ≤ length known.args.text.now + 1 + known.i.result =
+        grind (inv.2, parsed.skipped-is, known.i.is) in
+      (stepped, inv.1, counted, closed)
+    | inr refused ↦
+      let closed : all_fail_closed known.match-parse.anchors =
+        subst all_fail_closed (sym refused.anchors-is) inv.3 in
+      let counted : known.match-parse.skipped ≤ length known.args.text.now + 1 + known.i.result =
+        grind (inv.2, refused.skipped-is, refused.skipped.is, known.i.is) in
+      (stepped, inv.1, counted, closed)
+  ]
+
 pub verify_server-anchors-preserved {𝓁} : verify_server-anchors-preserved-goal {𝓁}
 unfolding kept_clear
 verify_server-anchors-preserved known =
@@ -88,6 +154,13 @@ verify_server-anchors-preserved known =
     | inl parsed ↦
       elim parsed.if-not-has_name_constraints.branch [
         | inl kept ↦
+          let fails : CertFailsClosed known.deref-3.result.now =
+            known.parse-3.ensures.value parsed.in-Ok-parse-2.field-0 parsed.in-Ok-parse-2.is in
+          let viewed : known.deref-3.result.now ≡ known.element-value.value = known.deref-3.ensures.value in
+          let fails : CertFailsClosed known.element-value.value = subst CertFailsClosed viewed fails in
+          let listed : known.deref-2.result.now ≡ known.args.store.now.anchors = known.deref-2.ensures.value in
+          let store_at : get_elem? known.args.store.now.anchors known.anchors.a ≡ some known.element-value.value =
+            sym (ap (λ l. get_elem? l known.anchors.a) listed) ∙ known.element-value.is in
           let grown : kept.borrow-push-then-not-has_name_constraints.new ≡ known.anchors.anchors ++ [ parsed.in-Ok-parse-2.field-0 ] =
             kept.push-then-not-has_name_constraints.ensures.value in
           let now : known.after-match-parse-2.anchors ≡ known.anchors.anchors ++ [ parsed.in-Ok-parse-2.field-0 ] =
@@ -96,19 +169,406 @@ verify_server-anchors-preserved known =
             subst kept_clear (sym now) (kept_clear_push known.anchors.anchors parsed.in-Ok-parse-2.field-0 held kept.if-not-has_name_constraints.is) in
           let shorter : length known.after-match-parse-2.anchors ≤ known.a.result =
             grind (now, length-append known.anchors.anchors [ parsed.in-Ok-parse-2.field-0 ], known.anchors.invariant.1, known.a.is) in
-          (index, shorter, clear)
+          let witness : some_fails_closed known.args.store.now.anchors =
+            (known.anchors.a, known.element-value.value, store_at, fails) in
+          (index, shorter, clear, λ _. witness, known.anchors.invariant.4)
         | inr constrained ↦
           let same : known.after-match-parse-2.anchors ≡ known.anchors.anchors =
             parsed.anchors-is ∙ constrained.anchors-is in
           let clear : kept_clear known.after-match-parse-2.anchors = subst kept_clear (sym same) held in
           let shorter : length known.after-match-parse-2.anchors ≤ known.a.result =
             grind (same, known.anchors.invariant.1, known.a.is) in
-          (index, shorter, clear)
+          (index, shorter, clear, λ some. known.anchors.invariant.3 (grind (some, same)), known.anchors.invariant.4)
       ]
     | inr unparsed ↦
       let same : known.after-match-parse-2.anchors ≡ known.anchors.anchors = unparsed.anchors-is in
       let clear : kept_clear known.after-match-parse-2.anchors = subst kept_clear (sym same) held in
       let shorter : length known.after-match-parse-2.anchors ≤ known.a.result =
         grind (same, known.anchors.invariant.1, known.a.is) in
-      (index, shorter, clear)
+      (index, shorter, clear, λ some. known.anchors.invariant.3 (grind (some, same)), known.anchors.invariant.4)
   ]
+
+
+-- ---- The search keeps a path up from the leaf (`specs.path_ok`), and `Ok` is returned
+-- only with one that reaches a kept anchor (`specs.trusted_path`).
+
+-- A link reads the stack only through `node_at`.
+link_moves :
+    (nodes : List cert-Certificate) (s t : List Frame) (now : ℤ) (k : ℕ) →
+    node_at t (k - 1) ≡ node_at s (k - 1) → node_at t k ≡ node_at s k →
+    link nodes s now k → link nodes t now k
+link_moves nodes s t now k lower upper l =
+  (l.0, l.1, l.2, l.3, lower ∙ l.4, upper ∙ l.5, l.6, l.7, l.8, l.9, l.10)
+
+-- `pop` keeps a path: what is left is a prefix.
+path_pop :
+    (nodes : List cert-Certificate) (s : List Frame) (now : ℤ) →
+    path_ok nodes s now → path_ok nodes (take (length s - 1) s) now
+path_pop nodes s now ok =
+  let shorter : length (take (length s - 1) s) ≡ length s - 1 =
+    length-take_of_le (length s - 1) s (omega) in
+  let keeps : (i : ℕ) → i < length s - 1 → node_at (take (length s - 1) s) i ≡ node_at s i =
+    λ i inside. ap (option_map (λ f. f.node)) (at_take s (length s - 1) i inside) in
+  let first : (length (take (length s - 1) s) ≡ 0) ⊎ (node_at (take (length s - 1) s) 0 ≡ some 0) =
+    elim (same_or_not (length s - 1) 0) [
+      | inl gone ↦ inl (shorter ∙ gone)
+      | inr left ↦ elim ok.0 [
+          | inl empty ↦ inl (grind (shorter, empty))
+          | inr leaf ↦ inr (keeps 0 (grind left) ∙ leaf)
+        ]
+    ] in
+  (first, λ k pos inside.
+     let within : k < length s - 1 = grind (inside, shorter) in
+     link_moves nodes s (take (length s - 1) s) now k
+       (keeps (k - 1) (grind (within, pos))) (keeps k within) (ok.1 k pos (grind within)))
+
+-- Writing a frame with the same node keeps a path.
+path_set :
+    (nodes : List cert-Certificate) (s : List Frame) (now : ℤ) (j : ℕ) (f v : Frame) →
+    get_elem? s j ≡ some f → v.node ≡ f.node →
+    path_ok nodes s now → path_ok nodes (set s j v) now
+path_set nodes s now j f v found same ok =
+  let keeps : (i : ℕ) → node_at (set s j v) i ≡ node_at s i =
+    λ i. elim (same_or_not i j) [
+      | inl here ↦
+        let written : get_elem? (set s j v) i ≡ some v =
+          ap (get_elem? (set s j v)) here ∙ at_set_same s j v (at_bound s j found) in
+        let old : get_elem? s i ≡ some f = ap (get_elem? s) here ∙ found in
+        ap (option_map (λ x. x.node)) written ∙ ap some same ∙ sym (ap (option_map (λ x. x.node)) old)
+      | inr other ↦ ap (option_map (λ x. x.node)) (at_set_other s j i v other)
+    ] in
+  let longer : length (set s j v) ≡ length s = length-set s j v in
+  (elim ok.0 [
+     | inl empty ↦ inl (longer ∙ empty)
+     | inr leaf ↦ inr (keeps 0 ∙ leaf)
+   ],
+   λ k pos inside. link_moves nodes s (set s j v) now k (keeps (k - 1)) (keeps k) (ok.1 k pos (grind (inside, longer))))
+
+-- Pushing an issuer of the top certificate that passed `may_issue` keeps a path.
+path_push :
+    (nodes : List cert-Certificate) (s : List Frame) (now : ℤ) (f : Frame)
+    (below : ℕ) (child issuer : cert-Certificate) →
+    0 < length s → node_at s (length s - 1) ≡ some below →
+    get_elem? nodes below ≡ some child → get_elem? nodes f.node ≡ some issuer →
+    issuer.subject.now ≡ child.issuer.now → (child.signature_algorithm ≡ none → ⊥) →
+    ca_passes issuer (length s - 1) now →
+    path_ok nodes s now → path_ok nodes (s ++ [ f ]) now
+path_push nodes s now f below child issuer nonempty top child_at issuer_at named child_alg passes ok =
+  let longer : length (s ++ [ f ]) ≡ length s + 1 = length-append s [ f ] in
+  let keeps : (i : ℕ) → i < length s → node_at (s ++ [ f ]) i ≡ node_at s i =
+    λ i inside. ap (option_map (λ x. x.node)) (at_front s [ f ] i inside) in
+  (elim ok.0 [
+     | inl empty ↦ absurd (grind (empty, nonempty))
+     | inr leaf ↦ inr (keeps 0 nonempty ∙ leaf)
+   ],
+   λ k pos inside. elim (same_or_not k (length s)) [
+     | inl last ↦
+       let lower : node_at (s ++ [ f ]) (k - 1) ≡ some below =
+         keeps (k - 1) (grind (last, nonempty)) ∙ ap (λ i. node_at s (i - 1)) last ∙ top in
+       let upper : node_at (s ++ [ f ]) k ≡ some f.node =
+         ap (node_at (s ++ [ f ])) last ∙ ap (option_map (λ x. x.node)) (at_end s f) in
+       let passes_k : ca_passes issuer (k - 1) now =
+         subst (λ i. ca_passes issuer (i - 1) now) (sym last) passes in
+       (below, f.node, child, issuer, lower, upper, child_at, issuer_at, named, child_alg, passes_k)
+     | inr earlier ↦
+       let within : k < length s = grind (inside, longer, earlier) in
+       link_moves nodes s (s ++ [ f ]) now k (keeps (k - 1) (grind (within, pos))) (keeps k within)
+         (ok.1 k pos within)
+   ])
+
+-- What is left after a pop is no longer than before.
+popped_length : (s : List Frame) → length (take (length s - 1) s) ≡ length s - 1
+popped_length s = length-take_of_le (length s - 1) s (omega)
+
+-- Writing a frame with the same node changes no frame's node.
+set_keeps :
+    (s : List Frame) (j : ℕ) (f v : Frame) →
+    get_elem? s j ≡ some f → v.node ≡ f.node → (i : ℕ) → node_at (set s j v) i ≡ node_at s i
+set_keeps s j f v found same i =
+  elim (same_or_not i j) [
+    | inl here ↦
+      let written : get_elem? (set s j v) i ≡ some v =
+        ap (get_elem? (set s j v)) here ∙ at_set_same s j v (at_bound s j found) in
+      let old : get_elem? s i ≡ some f = ap (get_elem? s) here ∙ found in
+      ap (option_map (λ x. x.node)) written ∙ ap some same ∙ sym (ap (option_map (λ x. x.node)) old)
+    | inr other ↦ ap (option_map (λ x. x.node)) (at_set_other s j i v other)
+  ]
+
+-- A frame found by `node_at` is within the stack.
+node_at_bound : (s : List Frame) (j b : ℕ) → node_at s j ≡ some b → j < length s
+node_at_bound s j b found =
+  let split : (j < length s) ⊎ (length s ≤ j) = omega in
+  elim split [
+    | inl inside ↦ inside
+    | inr past ↦
+      let gone : node_at s j ≡ none = ap (option_map (λ x. x.node)) (get_elem?-eq-none s past) in
+      absurd (grind (gone, found))
+  ]
+
+-- `pop` keeps the stack's certificates distinct.
+distinct_pop : (s : List Frame) → distinct s → distinct (take (length s - 1) s)
+distinct_pop s apart i j a b before inside_a inside_b same =
+  let shorter : length (take (length s - 1) s) ≡ length s - 1 = popped_length s in
+  let j_in : j < length s - 1 = grind (node_at_bound (take (length s - 1) s) j b inside_b, shorter) in
+  apart i j a b before
+    (sym (ap (option_map (λ x. x.node)) (at_take s (length s - 1) i (grind (before, j_in)))) ∙ inside_a)
+    (sym (ap (option_map (λ x. x.node)) (at_take s (length s - 1) j j_in)) ∙ inside_b)
+    same
+
+-- Writing a frame with the same node keeps the certificates distinct.
+distinct_set :
+    (s : List Frame) (j : ℕ) (f v : Frame) →
+    get_elem? s j ≡ some f → v.node ≡ f.node → distinct s → distinct (set s j v)
+distinct_set s j f v found same apart i k a b before inside_a inside_b equal =
+  apart i k a b before
+    (sym (set_keeps s j f v found same i) ∙ inside_a)
+    (sym (set_keeps s j f v found same k) ∙ inside_b)
+    equal
+
+-- Pushing a certificate that is not on the stack keeps them distinct.
+distinct_push :
+    (s : List Frame) (f : Frame) → distinct s → not_on s (length s) f.node → distinct (s ++ [ f ])
+distinct_push s f apart fresh i j a b before inside_a inside_b equal =
+  let keeps : (k : ℕ) → k < length s → node_at (s ++ [ f ]) k ≡ node_at s k =
+    λ k inside. ap (option_map (λ x. x.node)) (at_front s [ f ] k inside) in
+  let longer : length (s ++ [ f ]) ≡ length s + 1 = length-append s [ f ] in
+  let j_le : j ≤ length s =
+    grind (node_at_bound (s ++ [ f ]) j b inside_b, longer) in
+  elim (same_or_not j (length s)) [
+    | inl last ↦
+      let at_last : node_at (s ++ [ f ]) j ≡ some f.node =
+        ap (node_at (s ++ [ f ])) last ∙ ap (option_map (λ x. x.node)) (at_end s f) in
+      let b_is : b ≡ f.node = grind (inside_b, at_last) in
+      let i_in : i < length s = grind (before, last) in
+      fresh i i_in (sym (keeps i i_in) ∙ inside_a ∙ ap some (equal ∙ b_is))
+    | inr other ↦
+      let j_in : j < length s = grind (j_le, other) in
+      apart i j a b before (sym (keeps i (grind (before, j_in))) ∙ inside_a) (sym (keeps j j_in) ∙ inside_b) equal
+  ]
+
+-- After `stack[top_at].next += 1`, the stack is the old one with that frame's `next`
+-- changed and its node kept, so it is still a path, of the same length.
+set_step :
+    (nodes : List cert-Certificate) (s new sold snew : List Frame) (now : ℤ) (j : ℕ) (f v : Frame) →
+    sold ≡ s → snew ≡ new → snew ≡ set sold j v → get_elem? sold j ≡ some f → v.node ≡ f.node →
+    path_ok nodes s now → distinct s →
+    path_ok nodes new now × (length new ≡ length s) × distinct new
+set_step nodes s new sold snew now j f v before after written found same ok apart =
+  let is_set : new ≡ set s j v = sym after ∙ written ∙ ap (λ l. set l j v) before in
+  let found_s : get_elem? s j ≡ some f = sym (ap (λ l. get_elem? l j) before) ∙ found in
+  (subst (λ l. path_ok nodes l now) (sym is_set) (path_set nodes s now j f v found_s same ok),
+   ap length is_set ∙ length-set s j v,
+   subst distinct (sym is_set) (distinct_set s j f v found_s same apart))
+
+pub verify_server-nodes-preserved {𝓁} : verify_server-nodes-preserved-goal {𝓁}
+verify_server-nodes-preserved known =
+  let inv = known.nodes.invariant in
+  let leaf = inv.3 in
+  let index : known.c.result ≤ length known.args.chain.now =
+    grind (known.c.is, known.nodes-test.is, known.len-2.ensures.value) in
+  let counted : 1 ≤ known.c.result = grind (known.c.is) in
+  elim known.after-match-parse.branch [
+    | inl parsed ↦
+      elim parsed.if-not-eq.branch [
+        | inl pushed ↦
+          let grown : known.after-match-parse.nodes ≡ known.nodes.nodes ++ [ parsed.in-Ok-parse.field-0 ] =
+            parsed.nodes-is ∙ pushed.nodes-is ∙ pushed.push-then-not-eq.ensures.value in
+          let front : get_elem? (known.nodes.nodes ++ [ parsed.in-Ok-parse.field-0 ]) 0 ≡ get_elem? known.nodes.nodes 0 =
+            at_front known.nodes.nodes [ parsed.in-Ok-parse.field-0 ] 0 (grind inv.0) in
+          let kept : leaf_ok known.after-match-parse.nodes known.args.now =
+            (leaf.0, ap (λ l. get_elem? l 0) grown ∙ front ∙ leaf.1, leaf.2) in
+          (grind (grown, length-append known.nodes.nodes [ parsed.in-Ok-parse.field-0 ], inv.0), counted, index, kept)
+        | inr same ↦
+          let unchanged : known.after-match-parse.nodes ≡ known.nodes.nodes = parsed.nodes-is ∙ same.nodes-is in
+          (grind (unchanged, inv.0), counted, index, subst (λ l. leaf_ok l known.args.now) (sym unchanged) leaf)
+      ]
+    | inr refused ↦
+      let unchanged : known.after-match-parse.nodes ≡ known.nodes.nodes = refused.nodes-is in
+      (grind (unchanged, inv.0), counted, index, subst (λ l. leaf_ok l known.args.now) (sym unchanged) leaf)
+  ]
+
+-- `stack.pop()` before the frame is touched.
+pub verify_server-search-preserved {𝓁} : verify_server-search-preserved-goal {𝓁}
+verify_server-search-preserved known =
+  let inv = known.search.invariant in
+  let rest = known.pop.ensures.rest in
+  (inv.0, inv.1, inv.2, inv.3, inv.4, inv.5,
+   subst (λ l. path_ok known.nodes.nodes l known.args.now) (sym rest)
+     (path_pop known.nodes.nodes known.search.stack known.args.now inv.6),
+   grind (rest, popped_length known.search.stack, inv.7),
+   subst distinct (sym rest) (distinct_pop known.search.stack inv.8))
+
+-- `stack.pop()` after the frame's `next` was moved on: the node is past the list.
+pub verify_server-search-preserved-2 {𝓁} : verify_server-search-preserved-2-goal {𝓁}
+verify_server-search-preserved-2 known =
+  let inv = known.search.invariant in
+  let stepped = set_step known.nodes.nodes known.search.stack known.borrow-deref_mut.new
+    known.deref_mut.result.old known.deref_mut.result.new known.args.now known.top_at.result
+    known.element-value-3.value record { node = known.element-value-3.value.node; next = known.element-value-3.value.next + 1 }
+    known.deref_mut.ensures.before known.deref_mut.ensures.after known.end-value known.element-value-3.is refl inv.6 inv.8 in
+  let rest = known.pop-then-node-len.ensures.rest in
+  (inv.0, inv.1, inv.2, inv.3, inv.4, inv.5,
+   subst (λ l. path_ok known.nodes.nodes l known.args.now) (sym rest)
+     (path_pop known.nodes.nodes known.borrow-deref_mut.new known.args.now stepped.0),
+   grind (rest, popped_length known.borrow-deref_mut.new, stepped.1, inv.7),
+   subst distinct (sym rest) (distinct_pop known.borrow-deref_mut.new stepped.2))
+
+-- `stack.pop()` after the frame's `next` was moved on: no signature algorithm.
+pub verify_server-search-preserved-3 {𝓁} : verify_server-search-preserved-3-goal {𝓁}
+verify_server-search-preserved-3 known =
+  let inv = known.search.invariant in
+  let stepped = set_step known.nodes.nodes known.search.stack known.borrow-deref_mut.new
+    known.deref_mut.result.old known.deref_mut.result.new known.args.now known.top_at.result
+    known.element-value-3.value record { node = known.element-value-3.value.node; next = known.element-value-3.value.next + 1 }
+    known.deref_mut.ensures.before known.deref_mut.ensures.after known.end-value known.element-value-3.is refl inv.6 inv.8 in
+  let rest = known.pop-in-None.ensures.rest in
+  (inv.0, inv.1, inv.2, inv.3, inv.4, inv.5,
+   subst (λ l. path_ok known.nodes.nodes l known.args.now) (sym rest)
+     (path_pop known.nodes.nodes known.borrow-deref_mut.new known.args.now stepped.0),
+   grind (rest, popped_length known.borrow-deref_mut.new, stepped.1, inv.7),
+   subst distinct (sym rest) (distinct_pop known.borrow-deref_mut.new stepped.2))
+
+-- `continue` after the frame's `next` was moved on: an anchor with another subject.
+pub verify_server-search-preserved-4 {𝓁} : verify_server-search-preserved-4-goal {𝓁}
+verify_server-search-preserved-4 known =
+  let inv = known.search.invariant in
+  let stepped = set_step known.nodes.nodes known.search.stack known.borrow-deref_mut.new
+    known.deref_mut.result.old known.deref_mut.result.new known.args.now known.top_at.result
+    known.element-value-3.value record { node = known.element-value-3.value.node; next = known.element-value-3.value.next + 1 }
+    known.deref_mut.ensures.before known.deref_mut.ensures.after known.end-value known.element-value-3.is refl inv.6 inv.8 in
+  (inv.0, inv.1, inv.2, inv.3, inv.4, inv.5, stepped.0, grind (stepped.1, inv.7), stepped.2)
+
+-- `continue` after a signature check against an anchor failed.
+pub verify_server-search-preserved-5 {𝓁} : verify_server-search-preserved-5-goal {𝓁}
+verify_server-search-preserved-5 known =
+  let inv = known.search.invariant in
+  let stepped = set_step known.nodes.nodes known.search.stack known.borrow-deref_mut.new
+    known.deref_mut.result.old known.deref_mut.result.new known.args.now known.top_at.result
+    known.element-value-3.value record { node = known.element-value-3.value.node; next = known.element-value-3.value.next + 1 }
+    known.deref_mut.ensures.before known.deref_mut.ensures.after known.end-value known.element-value-3.is refl inv.6 inv.8 in
+  (grind (known.checks.is, known.if-checks-eq64.is, inv.0), inv.1, inv.2, inv.3, inv.4, inv.5,
+   stepped.0, grind (stepped.1, inv.7), stepped.2)
+
+-- `continue` when the candidate intermediate may not issue.
+pub verify_server-search-preserved-6 {𝓁} : verify_server-search-preserved-6-goal {𝓁}
+verify_server-search-preserved-6 known =
+  let inv = known.search.invariant in
+  let stepped = set_step known.nodes.nodes known.search.stack known.borrow-deref_mut.new
+    known.deref_mut.result.old known.deref_mut.result.new known.args.now known.top_at.result
+    known.element-value-3.value record { node = known.element-value-3.value.node; next = known.element-value-3.value.next + 1 }
+    known.deref_mut.ensures.before known.deref_mut.ensures.after known.end-value known.element-value-3.is refl inv.6 inv.8 in
+  (inv.0, inv.1, inv.2, inv.3, inv.4, inv.5, stepped.0, grind (stepped.1, inv.7), stepped.2)
+
+-- The end of the loop's body: a signature check against an intermediate, which is pushed
+-- if it verifies.
+pub verify_server-search-preserved-7 {𝓁} : verify_server-search-preserved-7-goal {𝓁}
+verify_server-search-preserved-7 known =
+  let inv = known.search.invariant in
+  let stepped = set_step known.nodes.nodes known.search.stack known.borrow-deref_mut.new
+    known.deref_mut.result.old known.deref_mut.result.new known.args.now known.top_at.result
+    known.element-value-3.value record { node = known.element-value-3.value.node; next = known.element-value-3.value.next + 1 }
+    known.deref_mut.ensures.before known.deref_mut.ensures.after known.end-value known.element-value-3.is refl inv.6 inv.8 in
+  let counted : known.checks.result ≤ 64 = grind (known.checks.is, known.if-checks-eq64-2.is, inv.0) in
+  elim known.if-is_ok-2.branch [
+    | inl verified ↦
+      let stack = known.borrow-deref_mut.new in
+      let nonempty : 0 < length stack =
+        grind (known.search-test.is, known.is_empty-2.ensures.value, stepped.1) in
+      let top_found : get_elem? stack known.top_at.result ≡ some known.element-value-4.value =
+        sym (ap (λ l. get_elem? l known.top_at.result) known.deref-node.ensures.value) ∙ known.element-value-4.is in
+      let top_index : known.top_at.result ≡ length stack - 1 =
+        grind (known.top_at.is, known.len-6.ensures.value, stepped.1) in
+      let top : node_at stack (length stack - 1) ≡ some known.element-value-4.value.node =
+        ap (node_at stack) (sym top_index) ∙ ap (option_map (λ x. x.node)) top_found in
+      let child_at : get_elem? known.nodes.nodes known.element-value-4.value.node ≡ some known.element-value-7.value =
+        sym (ap (λ l. get_elem? l known.element-value-4.value.node) known.deref-else-index-len-2.ensures.value)
+          ∙ known.element-value-7.is in
+      let issuer_at : get_elem? known.nodes.nodes known.index.result ≡ some known.element-value-8.value =
+        sym (ap (λ l. get_elem? l known.index.result) known.deref-else-path_has.ensures.value)
+          ∙ known.element-value-8.is in
+      let subject_at : get_elem? known.nodes.nodes known.index.result ≡ some known.element-value-6.value =
+        sym (ap (λ l. get_elem? l known.index.result) known.deref-else-index-len.ensures.value)
+          ∙ known.element-value-6.is in
+      let one : known.element-value-8.value ≡ known.element-value-6.value = grind (issuer_at, subject_at) in
+      let matched : known.element-value-6.value.subject.now ≡ known.element-value-7.value.issuer.now =
+        (same_bytes known.element-value-6.value.subject.now known.element-value-7.value.issuer.now).0
+          (sym known.eq-else-index-len.ensures.value ∙ known.if-not-eq-else-index-len.is) in
+      let named : known.element-value-8.value.subject.now ≡ known.element-value-7.value.issuer.now =
+        ap (λ c. c.subject.now) one ∙ matched in
+      let checked_at : get_elem? known.nodes.nodes known.element-value-4.value.node ≡ some known.element-value-5.value =
+        sym (ap (λ l. get_elem? l known.element-value-4.value.node) known.deref-5.ensures.value)
+          ∙ known.element-value-5.is in
+      let one_child : known.element-value-5.value ≡ known.element-value-7.value = grind (checked_at, child_at) in
+      let child_alg : known.element-value-7.value.signature_algorithm ≡ none → ⊥ =
+        λ gone. grind (gone, ap (λ c. c.signature_algorithm) one_child, known.in-Some.is) in
+      let below : known.len-depth.result - 1 ≡ length stack - 1 = grind (known.len-depth.ensures.value) in
+      let passes : ca_passes known.element-value-8.value (length stack - 1) known.args.now =
+        subst (λ b. ca_passes known.element-value-8.value b known.args.now) below
+          (known.may_issue.ensures.passes known.if-not-may_issue.is) in
+      let pushed : known.if-is_ok-2.stack ≡ stack ++ [ record { node = known.index.result; next = 0 } ] =
+        verified.stack-is ∙ verified.push-then-is_ok.ensures.value in
+      let path : path_ok known.nodes.nodes (stack ++ [ record { node = known.index.result; next = 0 } ]) known.args.now =
+        path_push known.nodes.nodes stack known.args.now record { node = known.index.result; next = 0 }
+          known.element-value-4.value.node known.element-value-7.value known.element-value-8.value
+          nonempty top child_at issuer_at named child_alg passes stepped.0 in
+      let fresh : not_on stack (length stack) known.index.result =
+        subst (λ l. not_on l (length l) known.index.result) known.deref-else-depth-gt6.ensures.value
+          (known.path_has.ensures.absent known.if-path_has.is) in
+      (counted, inv.1, inv.2, inv.3, inv.4, inv.5,
+       subst (λ l. path_ok known.nodes.nodes l known.args.now) (sym pushed) path,
+       grind (pushed, length-append stack [ record { node = known.index.result; next = 0 } ], stepped.1,
+              known.if-depth-gt6.is, known.len-depth.ensures.value),
+       subst distinct (sym pushed) (distinct_push stack record { node = known.index.result; next = 0 } stepped.2 fresh))
+    | inr refused ↦
+      let same = refused.stack-is in
+      (counted, inv.1, inv.2, inv.3, inv.4, inv.5,
+       subst (λ l. path_ok known.nodes.nodes l known.args.now) (sym same) stepped.0,
+       grind (same, stepped.1, inv.7),
+       subst distinct (sym same) stepped.2)
+  ]
+
+-- The only `Ok`: the stack is a path up from the leaf, and the anchor tried is a kept
+-- one named as the top certificate's issuer.
+pub verify_server-path_found-requires {𝓁} : verify_server-path_found-requires-goal {𝓁}
+verify_server-path_found-requires known =
+  let inv = known.search.invariant in
+  let stepped = set_step known.nodes.nodes known.search.stack known.borrow-deref_mut.new
+    known.deref_mut.result.old known.deref_mut.result.new known.args.now known.top_at.result
+    known.element-value-3.value record { node = known.element-value-3.value.node; next = known.element-value-3.value.next + 1 }
+    known.deref_mut.ensures.before known.deref_mut.ensures.after known.end-value known.element-value-3.is refl inv.6 inv.8 in
+  let stack = known.borrow-deref_mut.new in
+  let nonempty : 0 < length stack =
+    grind (known.search-test.is, known.is_empty-2.ensures.value, stepped.1) in
+  let top_found : get_elem? stack known.top_at.result ≡ some known.element-value-4.value =
+    sym (ap (λ l. get_elem? l known.top_at.result) known.deref-node.ensures.value) ∙ known.element-value-4.is in
+  let top_index : known.top_at.result ≡ length stack - 1 =
+    grind (known.top_at.is, known.len-6.ensures.value, stepped.1) in
+  let top : node_at stack (length stack - 1) ≡ some known.element-value-4.value.node =
+    ap (node_at stack) (sym top_index) ∙ ap (option_map (λ x. x.node)) top_found in
+  let node_at_top : get_elem? known.nodes.nodes known.element-value-4.value.node ≡ some known.element-value-7.value =
+    sym (ap (λ l. get_elem? l known.element-value-4.value.node) known.deref-then-candidate-len-2.ensures.value)
+      ∙ known.element-value-7.is in
+  let anchor_at : get_elem? known.anchors.anchors known.element-value-2.value.next ≡ some known.element-value-6.value =
+    sym (ap (λ l. get_elem? l known.element-value-2.value.next) known.deref-then-candidate-len.ensures.value)
+      ∙ known.element-value-6.is in
+  let named : known.element-value-6.value.subject.now ≡ known.element-value-7.value.issuer.now =
+    (same_bytes known.element-value-6.value.subject.now known.element-value-7.value.issuer.now).0
+      (sym known.eq-then-candidate-len.ensures.value ∙ known.if-not-eq-then-candidate-len.is) in
+  let inside : known.element-value-2.value.next < length known.anchors.anchors =
+    grind (known.if-candidate-len.is, known.len-8.ensures.value) in
+  let clear : known.element-value-6.value.has_name_constraints ≡ false =
+    inv.3 known.element-value-2.value.next known.element-value-6.value inside anchor_at in
+  let checked_at : get_elem? known.nodes.nodes known.element-value-4.value.node ≡ some known.element-value-5.value =
+    sym (ap (λ l. get_elem? l known.element-value-4.value.node) known.deref-5.ensures.value)
+      ∙ known.element-value-5.is in
+  let one : known.element-value-5.value ≡ known.element-value-7.value = grind (checked_at, node_at_top) in
+  let has_algorithm : known.element-value-7.value.signature_algorithm ≡ none → ⊥ =
+    λ gone. grind (gone, ap (λ c. c.signature_algorithm) one, known.in-Some.is) in
+  (inv.5, stepped.0, stepped.2, nonempty, grind (stepped.1, inv.7),
+   (known.element-value-4.value.node, known.element-value-7.value, known.element-value-6.value,
+    top, node_at_top, has_algorithm, anchor_at, named, clear))
+
+-- Slice `==` on bytes is equality of the bytes.
+pub same-returns {𝓁} : same-returns-goal {𝓁}
+same-returns known = λ equal.
+  (same_bytes known.args.a.now known.args.b.now).0 (sym known.eq.ensures.value ∙ equal)
