@@ -2,6 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.exo_regex_rt.crate.given use
+    class-case_fold_partners-given, class-impl-ClassSet-intersect-given, class-fold_run-given,
     compile-first_bytes-given, compile-impl-Compiler-emit_concat-given,
     compile-impl-Compiler-emit_alt-given, compile-impl-Compiler-emit_repeat-given,
     compile-impl-Compiler-emit_at_least-given, compile-mark_range-given, compile-nullable-size-type,
@@ -130,4 +131,24 @@ compile-impl-Compiler-emit_at_least = record {
 abbrev pub compile-impl-Compiler-emit_concat {𝓁} : compile-impl-Compiler-emit_concat-given {𝓁, _}
 compile-impl-Compiler-emit_concat = record {
   loop-i = λ now. Step now.args.self.old now.self.old;
+}
+
+abbrev pub class-case_fold_partners {𝓁} : class-case_fold_partners-given {𝓁, _}
+class-case_fold_partners = record {
+  loop-r = λ _. ⊤;
+  codes = λ _. ⊤;
+  codes-measure = λ now. now.hi + 1 - now.code;
+}
+
+-- Each turn moves on in one of the two lists.
+abbrev pub class-impl-ClassSet-intersect {𝓁} : class-impl-ClassSet-intersect-given {𝓁, _}
+class-impl-ClassSet-intersect = record {
+  loop-i = λ _. ⊤;
+  loop-i-measure = λ now. (length now.self.ranges - now.i) + (length now.other.ranges - now.j);
+}
+
+abbrev pub class-fold_run {𝓁} : class-fold_run-given {𝓁, _}
+class-fold_run = record {
+  step = λ _. ⊤;
+  step-measure = λ now. now.last + 2 - now.c;
 }

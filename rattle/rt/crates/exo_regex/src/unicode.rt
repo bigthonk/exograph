@@ -1,6 +1,7 @@
-#![dialect(Rust)]
 //! Unicode properties from the tables: the Perl classes `\d` `\s` `\w` and the classes
 //! `\p{..}` names (general categories, scripts and four boolean properties).
+//!
+//! Plain Rattle: every function is `#[total]`.
 
 use crate::class::{ClassSet, MAX_CODE_POINT};
 use crate::ranges::{in_ranges, partition_id};
@@ -20,6 +21,7 @@ pub(crate) enum PropertyError {
 }
 
 /// The two-letter name of the general category of `c`, as `"Lu"` or `"Nd"`.
+#[total]
 pub fn general_category(c: char) -> &'static str {
     let id = partition_id(GENERAL_CATEGORY, c as u32) as usize;
     match GC_SHORT.get(id) {
@@ -29,21 +31,25 @@ pub fn general_category(c: char) -> &'static str {
 }
 
 /// The Alphabetic property.
+#[total]
 pub fn is_alphabetic(c: char) -> bool {
     gc_bit(c) & (GC_LETTER | GC_NL) != 0 || in_ranges(OTHER_ALPHABETIC, c as u32)
 }
 
 /// Alphabetic, or a number of any kind (Nd, Nl, No): `char::is_alphanumeric`.
+#[total]
 pub fn is_alphanumeric(c: char) -> bool {
     gc_bit(c) & (GC_LETTER | GC_ND | GC_NL | GC_NO) != 0 || in_ranges(OTHER_ALPHABETIC, c as u32)
 }
 
 /// The White_Space property: `char::is_whitespace`.
+#[total]
 pub fn is_whitespace(c: char) -> bool {
     in_ranges(WHITE_SPACE, c as u32)
 }
 
 /// The code points whose entry in a `(start, id)` partition is selected by `wanted`.
+#[total]
 fn partition_class(table: &[(u32, u8)], mask: u32, script: Option<u8>) -> Vec<(u32, u32)> {
     let mut out: Vec<(u32, u32)> = Vec::new();
     for i in 0..table.len() {
@@ -65,22 +71,26 @@ fn partition_class(table: &[(u32, u8)], mask: u32, script: Option<u8>) -> Vec<(u
     out
 }
 
+#[total]
 fn gc_class(mask: u32) -> ClassSet {
     ClassSet::from_vec(partition_class(GENERAL_CATEGORY, mask, None))
 }
 
 /// `\d`: the decimal digits (Nd).
+#[total]
 pub fn perl_digit() -> ClassSet {
     gc_class(GC_ND)
 }
 
 /// `\s`: White_Space.
+#[total]
 pub fn perl_space() -> ClassSet {
     ClassSet::from_ranges(WHITE_SPACE)
 }
 
 /// `\w`: Alphabetic, marks (M), decimal digits (Nd), connector punctuation (Pc) and the
 /// two join controls.
+#[total]
 pub fn perl_word() -> ClassSet {
     let mut ranges = partition_class(
         GENERAL_CATEGORY,
@@ -94,6 +104,7 @@ pub fn perl_word() -> ClassSet {
 
 /// A property name as UAX44-LM3 compares it: without case, spaces, `_`, `-`, anything
 /// that is not ASCII, and a leading `is`.
+#[total]
 fn normalize(name: &str) -> String {
     let bytes = name.as_bytes();
     let mut start = 0usize;
@@ -117,12 +128,13 @@ fn normalize(name: &str) -> String {
         }
     }
     // "isc" is the abbreviation of ISO_Comment, not "c" with a prefix.
-    if starts_with_is && out == "c" {
-        return "isc".to_string();
+    if starts_with_is && out.as_str() == "c" {
+        return String::from("isc");
     }
     out
 }
 
+#[total]
 fn gc_value(normalized: &str) -> Option<ClassSet> {
     if normalized == "any" {
         return Some(ClassSet::from_ranges(&[(0, MAX_CODE_POINT)]));
@@ -135,23 +147,27 @@ fn gc_value(normalized: &str) -> Option<ClassSet> {
         set.negate(MAX_CODE_POINT);
         return Some(set);
     }
-    for entry in GC_VALUES {
-        if entry.0 == normalized {
-            return Some(gc_class(entry.1));
+    for e in 0..GC_VALUES.len() {
+        let (name, mask) = GC_VALUES[e];
+        if name == normalized {
+            return Some(gc_class(mask));
         }
     }
     None
 }
 
+#[total]
 fn script_value(normalized: &str) -> Option<ClassSet> {
-    for entry in SCRIPT_VALUES {
-        if entry.0 == normalized {
-            return Some(ClassSet::from_vec(partition_class(SCRIPT, 0, Some(entry.1))));
+    for e in 0..SCRIPT_VALUES.len() {
+        let (name, id) = SCRIPT_VALUES[e];
+        if name == normalized {
+            return Some(ClassSet::from_vec(partition_class(SCRIPT, 0, Some(id))));
         }
     }
     None
 }
 
+#[total]
 fn boolean_property(normalized: &str) -> Option<ClassSet> {
     match normalized {
         "alpha" | "alphabetic" => {
@@ -178,6 +194,7 @@ fn boolean_property(normalized: &str) -> Option<ClassSet> {
 ///
 /// A lone name is looked up as a boolean property, then as a general category, then as
 /// a script, as the `regex` crate does; `cf`, `sc` and `lc` are general categories.
+#[total]
 pub(crate) fn property_class(name: &str, value: Option<&str>) -> Result<ClassSet, PropertyError> {
     let normalized = normalize(name);
     match value {
