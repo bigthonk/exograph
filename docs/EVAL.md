@@ -164,8 +164,8 @@ The scripts run `target/release/exograph`; `--binary <path>` names another.
 `setup_root.py <root> --mirrors <a root built before>` copies that root's mirrors and
 clones nothing.
 The Rattle build of `rattle/` clones and fetches by itself (in process, not with system
-`git`), so every script runs with it as with the reference: pass
-`--binary <the Rattle build>`.
+`git`), so `setup_root.py <root> --binary <the Rattle build>` builds a root from nothing,
+without `--mirrors`.
 `.github/workflows/eval.yml` runs the checks weekly and when started by hand.
 
 The generated queries and sampled paths are a function of each repository's head, so a
