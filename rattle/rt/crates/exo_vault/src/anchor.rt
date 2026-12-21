@@ -719,7 +719,8 @@ fn announced_len(first: u8) -> usize
     }
 }
 
-/// Where the run of `0`-`9`, `L` and `-` that ends `raw` starts, plus `from`.
+/// Where the run of `0`-`9`, `L` and `-` that ends `raw` starts, plus `from`. The
+/// contract says only that the byte before it, if any, is outside the run.
 #[total]
 fn plain_start(raw: &[u8], from: usize) -> usize
     requires { from + length raw.now ≤ 18446744073709551615 }

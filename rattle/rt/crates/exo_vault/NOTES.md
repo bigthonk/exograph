@@ -117,14 +117,17 @@ proves the contracts listed in this section. The crate uses no `proved = False`,
    (`upto is_space`), that its marker is `commit_marker` of the token, that the cached
    first `#` and `//` (`FirstOk`) are the first ones at or after the offset stored with
    them, and that its `Fragments` describe the fragments that end at the marker
-   (`FragmentsOk`): the `#` they start after, where the run of `[0-9L-]` before the
-   marker starts (`plain_from`), each `#` with where the decoded bytes after it start
-   (`HashesOk`: they are the decoded bytes of the text after it), and which suffixes of
-   the decoded bytes are UTF-8 (`SuffixesOk`). A cached token is reused only when the
+   (`FragmentsOk`): the `#` they start after, a `plain_from` with that `#` or a byte
+   outside `[0-9L-]` just before it (the code takes the start of the run of `[0-9L-]`
+   before the marker), the `#`s it lists, each with where the decoded bytes after it
+   start (`HashesOk`: they are the decoded bytes of the text after it), and which
+   suffixes of the decoded bytes are UTF-8 (`SuffixesOk`). A `#` that is not listed
+   only sends the reader to `fragment_of`. A cached token is reused only when the
    asked start lies inside it, and a cached `#` or `//` only when the asked offset lies
    between the offset it was searched from and it; otherwise the reader reads again.
-   So no order of calls is assumed, and in increasing order the cost stays about the
-   length of the line. `proofs/Reader.antt` shows that a search that starts later finds
+   So no order of calls is assumed. In increasing order the cost stays about the length
+   of the line, but that is not proved: the specs would also accept a cache that lists
+   fewer `#`s or a smaller `plain_from`. The twin's `line_cost_tests` check the cost. `proofs/Reader.antt` shows that a search that starts later finds
    the same `#`, `//` and whitespace, and that the marker of a later part of a token is
    the same marker (`marker-drop`); `proofs/Suffixes.antt` shows that a suffix is UTF-8
    exactly when the character its first byte announces (`announced`) is whole and
@@ -271,8 +274,8 @@ Each one is behaviour-preserving, and the differential tests check that.
   text is the derived one; the differential tests compare it with the twin's.
 - **`text::find_whitespace`** goes through `text::space_end`, which looks the bytes up
   in a table of the whitespace characters' UTF-8 forms (`space_at`), where the twin
-  loops over `char_indices` and asks `char::is_whitespace`. `LineAnchors` calls
-  `space_end` itself.
+  loops over `char_indices` and asks `char::is_whitespace`. Only its tests call it
+  now: `parse` and `LineAnchors` call `space_end` themselves.
 - **`anchor::parse`** reads bytes where the twin calls `str` methods:
   `starts_with_bytes` and `get(7..)` for `strip_prefix(SCHEME)`, `space_end` for
   `find_whitespace`, `hash_at` for `split_once('#')`, and `get(..end)` then
@@ -287,9 +290,10 @@ Each one is behaviour-preserving, and the differential tests check that.
   the asked offset lies where the cached search covers it, so an out-of-order call is
   answered as `parse` answers, not from stale fields. `at` answers through
   `Token::answer`, which follows `parse`'s steps on offsets in the line;
-  `read_after_scheme` is `parse` after `code://`, and every `get` that cannot fail
-  falls back to it instead of `?`, which keeps the proof free of boundary
-  arguments there. `is_utf8_after` uses `checked_add` where the twin adds 1, and
+  `read_after_scheme` is `parse` after `code://`, and the `get`s of
+  `Token::answer` and of the cache fall back to it instead of `?`, which keeps the
+  proof free of boundary arguments there (`at`'s `get(7..)` after `code://` keeps
+  its `?`). `is_utf8_after` uses `checked_add` where the twin adds 1, and
   `utf8_suffixes` asks `utf8_bytes`, a `match` on `str::from_utf8`, instead of
   `from_utf8(..).is_ok()`. `Fragments` also records the `#` it was read after
   (`base`).
@@ -362,7 +366,7 @@ twin. They are being closed in this order, one pull request each.
 - **`get_elem?` is not in scope in a clause.** `specs/Patterns.antt` names it `byte`
   so that `scan::byte_at` can promise `result ≡ specs.byte bytes.now (at + k)`.
 - **`exo_hash_rt::line_body` has no contract** (another stream's crate), which caps
-  open goal 5.
+  open goal 4.
 - **An array of tuples cannot be imported into a spec**, only arrays of integers, so
   the `\w` table became two arrays (see the differences).
 - **`grind` unfolds `ranges_below 792`** and runs out of steps, so the `\w` proofs move
@@ -413,9 +417,9 @@ twin. They are being closed in this order, one pull request each.
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without the tests; it includes the 792-range `\w` table) | 4,597 |
+| Code (`src/*.rt` without the tests; it includes the 792-range `\w` table) | 4,598 |
 | Contract clauses (`requires` / `ensures`) in that code | 254 |
-| Specs (`specs/*.antt`: anchors 354, scans 219, patterns 163, dates 149, the rest 88) | 973 |
+| Specs (`specs/*.antt`: anchors 356, scans 219, patterns 163, dates 149, the rest 88) | 975 |
 | Proofs (`proofs/*.antt`: hand answers and ruleset 1,654, invariants 418, anchors 357, the line reader 241, UTF-8 suffixes and spans 228, the `FindLast` walk and runs 146, lines 90, dates 58, words 51, line ids 10) | 3,253 |
 | Tests (ported tests, the pattern and reader tests, and `differential.rt`) | 4,541 |
 

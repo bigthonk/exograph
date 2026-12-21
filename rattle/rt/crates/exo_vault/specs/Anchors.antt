@@ -297,9 +297,10 @@ FirstOk xs needle (Some c) = c.1 ≡ c.0 + upto (starts needle) (drop c.0 xs)
 abbrev pub plain_at : List ℕ → ℕ → Bool
 plain_at xs i = holds_at is_plain (get_elem? xs i)
 
--- Each `#` before `i` that `decode_with_hashes` lists: its offset in `text` plus `base`,
--- and where in the decoded bytes it stands, whose bytes after it are those of the text
--- after it.
+-- What `decode_with_hashes` lists for the `#`s before `i`: pairs `(o, d)`, with `o` an
+-- offset in `text` plus `base`, such that the decoded bytes after `d` are the decoded
+-- bytes of the text after `o`. (The code lists every `#`, with `o - base` its offset
+-- and `d` where it stands in the decoded bytes; that much is not stated.)
 abbrev pub HashesBelow : List ℕ → ℕ → ℕ → List (ℕ × ℕ) → Type 0
 HashesBelow text base i hs = (m o d : ℕ) → get_elem? hs m ≡ Some (o, d)
     → (base ≤ o) × (o < base + i) × (drop (d + 1) (decode text) ≡ decode (drop (o - base + 1) text))
@@ -322,9 +323,10 @@ announced b =
       (cond (leb 194 b && leb b 223) 2 (cond (leb 224 b && leb b 239) 3 (cond (leb 240 b && leb b 244) 4 0)))
 
 -- The fragments of a token that end at its `@` at `a`: the `#` at `base` before the first
--- one read; where the run of `[0-9L-]` that ends at `a` starts (just after that `#`, or
--- after a byte that is not in it); each `#` after `base` with where the decoded bytes
--- after it start; and which suffixes of the decoded bytes are UTF-8.
+-- one read; a `plain_from` after `base` with that `#`, or a byte outside `[0-9L-]`, just
+-- before it (the code takes the start of the run of `[0-9L-]` that ends at `a`, which
+-- this does not pin); the listed `#`s (`HashesOk`); and which suffixes of the decoded
+-- bytes are UTF-8.
 abbrev pub FragmentsOk : List ℕ → ℕ → Fragments → Type 0
 FragmentsOk line a f =
     (f.base < a) × (a ≤ length line) × (byte_is line f.base 35 ≡ true)
