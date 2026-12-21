@@ -13,10 +13,23 @@ The pure parts are in plain Rattle, total and with contracts. Matching, the need
 and the text types come from `exo_regex_rt` and `exo_text_rt`, which are plain and
 confined. Indexing a commit comes from `exo_code_rt`, ids and repositories from
 `exo_git_rt`, and the facts and the graph from `exo_graph_rt`: every dependency is a
-native crate, and no Rust twin is left outside the tests. The parts that drive
-`exo_code_rt` and `exo_git_rt`'s repository reads are in the Rust dialect and are
-`#[partial]` and `#[unconfined]`: indexing calls the Rust `exo_syntax` inside
-`exo_code_rt`, and reading a repository does IO.
+native crate, and no Rust twin is left outside the tests. Every module is plain
+Rattle; only the tests are in the Rust dialect, since they link the twin. The crate is
+`#![total]`, and a function is `#[partial]` only where it calls a function of another
+crate that is not marked total. Each such function names its callee in its module docs:
+
+| `#[partial]` here | because of |
+|---|---|
+| `text_batch`, `memory_index` (`index.rt`) | `exo_text_rt`'s `Batch::new`, `add`, `remove`, `is_empty`, `encode`, `TrigramIndex::from_files` |
+| `collect` (`collect.rt`) | `exo_text_rt`'s `plan::plan` and `TrigramIndex::candidates` |
+| `Matcher::new`, `with_options`, `regex_error_text` (`matcher.rt`) | `exo_regex_rt`'s `Error` `Display` (Rust-dialect `error.rt`) |
+| `search` (`hits.rt`) | `Matcher::with_options` and `collect` |
+| the derives of `CodeQuery`, `Found`, `Request`, `SearchResult` | `exo_text_rt`'s derives on `Pattern`, `CodeSearch` and `Group` |
+| `repo.rt`, the IO edge | `exo_git_rt`'s `Repo::open`, `resolve_rev`, `blob`, `blob_size`; `exo_code_rt::index_commit` (the Rust `exo_syntax`); `exo_text_rt`'s `TrigramDir` |
+| hand-written `Debug` impls | `std::fmt` |
+
+Functions that read contents through `BlobSource::read`, which may do IO, are
+`#[unconfined]`.
 
 `exo_git_rt::Oid` has no `Ord`, so `RepoSource`'s cache is keyed by the id's bytes.
 The twin's `exo_search` takes the Rust `exo_code`, `exo_git` and `exo_graph` types, so
@@ -38,12 +51,12 @@ repository test compares the two graphs by their encodings.
 | `order.rt` | paging, the served order of hits and groups | plain, total |
 | `required.rt` | the shortest required literal, and the better of two sets | plain, total |
 | `matcher.rt` | `Matcher`: the compiled pattern over `exo_regex_rt` | plain; matching total, compiling partial |
-| `index.rt` | `CodeIndex`, `text_batch`, `memory_index` | Rust, unconfined |
-| `collect.rt` | `collect`: candidates, verification, symbols | Rust, unconfined |
-| `hits.rt` | `search`: order, page, hits, groups | Rust, unconfined |
-| `repo.rt` | `open_search`, `sync_text_dir`, `RepoSource` | Rust, unconfined |
+| `index.rt` | `CodeIndex`, `text_batch`, `memory_index` | plain; partial (`exo_text_rt` batches) |
+| `collect.rt` | `collect`: candidates, verification, symbols | plain; `annotate`, `definition_line` total, `collect` partial |
+| `hits.rt` | `search`: order, page, hits, groups | plain; `order`, `score_share`, `hits`, `group_counts`, `validate` total, `search` partial |
+| `repo.rt` | `open_search`, `sync_text_dir`, `RepoSource` | plain; the IO edge, partial |
 
-The shell files call the plain modules for every decision they make (the expressions,
+`index.rt`, `collect.rt` and `hits.rt` call the proved modules for every decision they make (the expressions,
 the needle pass, which symbol a line is in, file order, the served order, paging, and
 which required-literal set to keep), so those decisions carry the proofs.
 
@@ -160,15 +173,16 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
   can see. The tests require the reference's message byte for
   byte, so `regex_error_text`, `new` and `with_options` are `#[partial]`. Matching
   does not print an error and is total.
-- **The shell is proved safe only, not correct.** `index.rt`, `collect.rt`,
-  `hits.rt` and `repo.rt` are in the Rust dialect: their arithmetic and indexing are
-  checked at run time, and they have no contracts. A spec of `search` as a whole
-  (candidates → verified lines → order → page) would need contracts on `exo_code_rt`'s
-  indexing (which calls the Rust `exo_syntax`) and on `exo_git_rt`'s repository reads.
-  `repo.rt` also opens files and a git repository.
-- **`score_share`** is in the Rust dialect, since it is float arithmetic (`f64` division
-  and rounding to four places) that the plain dialect does not model; the tests compare it
-  with the twin bit for bit.
+- **The search pipeline is proved safe, not correct.** `annotate`, `order`,
+  `score_share`, `hits`, `group_counts` and `validate` are total: nothing panics,
+  overflows or reads out of bounds, and every loop ends. `text_batch`, `collect` and
+  `search` are plain but partial (see Layout), so their arithmetic and indexing are
+  still proved in bounds, but not that they end. None of them has a contract of what
+  it returns. A spec of `search` as a whole (candidates → verified lines → order →
+  page) would need contracts on `exo_text_rt`'s index and on `exo_code_rt`'s indexing.
+- **`score_share`** divides on `MaybeNan` (no precondition, so a NaN share is allowed
+  as in the twin) and rounds with `exo_text_rt`'s total `round4`. It has no contract;
+  the tests compare it with the twin bit for bit.
 - **`group_order` and `dense_ranks`** are proved in bounds and the right length, not
   proved sorted; the group order is checked against the twin.
 
@@ -188,10 +202,15 @@ All give the same results on the same inputs; the differential tests check it.
 - `collect` orders files with `path_order` (a sort of indices by path) instead of the
   twin's `sort_by` closure; `group_counts` uses `group_order` (count descending, then key
   by bytes, then index).
-- Types that hold Rust-crate values have hand-written `Debug` impls (see the gaps below);
-  `CodeIndex<S>` is `Debug` when `S` is, and shows its inputs by their sizes and its
-  graph by whether there is one, since `exo_code_rt::Inputs` and `exo_graph_rt`'s
-  `Graph` have no `Debug`. `RepoError` and `RepoSearch` do the same.
+- The counters of `BuildStats` and `SearchStats` add with `saturating_add` where the
+  twin uses `+=`, and `order` and `hits` look entries up with `get` where the twin
+  indexes. A counter cannot reach `u64::MAX` on contents that fit in memory, and every
+  lookup finds its entry (`offsets` has one entry per search, `dense_ranks` one per
+  pair, `sort_keys` permutes the raw indices), so the answers are the same.
+- `CodeIndex<S>` has a hand-written `Debug` (when `S` is `Debug`) that shows its inputs
+  by their sizes and its graph by whether there is one, since `exo_code_rt::Inputs` and
+  `exo_graph_rt`'s `Graph` have no `Debug`. `RepoError`, `RepoSearch` and the
+  `RepoSource`-holding types are written out too; every other type derives `Debug`.
   `Matcher` has no `Debug` (the twin's derives one): `Regex::fmt` is not total, so a
   derive is refused, and nothing prints a matcher.
 

@@ -7,21 +7,23 @@
 //! descending, then repository, path and line: two hits whose shares round to the same
 //! number are in path order even when their raw scores differ.
 //!
-//! This module calls `exo_code_rt` and `exo_graph_rt`, which are not confined,
-//! and ranks with `exo_text_rt`, so it is unconfined, in the Rust dialect, and
-//! `#[partial]`. The decisions are
-//! the total functions of plain Rattle: `query::validate_args` reads the arguments,
+//! Plain Rattle. `order`, `score_share`, `hits`, `group_counts` and `validate` are
+//! total; `hits` reads contents through `BlobSource::read`, which may do IO, so it is
+//! `#[unconfined]`. `search` is `#[partial]` only because it compiles the pattern
+//! (`Matcher::with_options`, which prints a refused pattern with `exo_regex_rt`'s
+//! `Error` `Display`) and calls `collect` (`exo_text_rt`'s `plan` and
+//! `TrigramIndex::candidates`). The decisions are the total functions of plain Rattle: `query::validate_args` reads the arguments,
 //! `order::sort_keys` puts the hits in order (proved sorted by a key that tells every
 //! two hits apart, so the order is determined), and `order::page` cuts the page.
-
-#![dialect(Rust)]
 
 use std::collections::BTreeMap;
 
 use exo_code_rt::BlobSource;
 use exo_git_rt::Oid;
 use exo_text_rt::plan::Pattern;
-use exo_text_rt::rank::{CodeSearch, Group, GroupBy, NO_GROUP, Ranked, groups, rank};
+use core::num::MaybeNan;
+
+use exo_text_rt::rank::{CodeSearch, Group, GroupBy, NO_GROUP, Ranked, groups, rank, round4};
 use exo_text_rt::store::Source;
 use exo_text_rt::verify::lines_at;
 
@@ -33,8 +35,7 @@ use crate::places::dense_ranks;
 use crate::query::{DEFAULT_LIMIT, SearchError, validate_args};
 
 /// One hit of scope `code`: a matching line.
-#[partial]
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Drop)]
 pub struct Hit {
     pub repo: String,
     pub path: String,
@@ -57,8 +58,9 @@ pub struct Hit {
 }
 
 /// A `search` call over the code of one indexed commit.
+// `#[partial]` for the derives only: `exo_text_rt`'s `Pattern` derives are not total.
 #[partial]
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
 pub struct Request {
     pub query: CodeQuery,
     /// Counts per group instead of hits.
@@ -75,8 +77,6 @@ pub struct Request {
 
 impl Request {
     /// A call with the contract's defaults: every file, hits, the first page of 20.
-    #[partial]
-    #[unconfined]
     pub fn new(pattern: Pattern) -> Request {
         Request {
             query: CodeQuery { pattern, path: None, langs: Vec::new(), kinds: Vec::new() },
@@ -90,8 +90,9 @@ impl Request {
 }
 
 /// The answer: `hits`, or `groups` when the call has `group_by`.
+// `#[partial]` for the derives only: `exo_text_rt`'s `Group` derives are not total.
 #[partial]
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Drop)]
 pub struct SearchResult {
     pub hits: Option<Vec<Hit>>,
     pub groups: Option<Vec<Group>>,
@@ -107,13 +108,12 @@ pub struct SearchResult {
 /// A score as a share of the best score, rounded to four decimals. A best score that
 /// is not positive puts every hit at 1; a share that is not finite is 0.
 ///
-/// In the Rust dialect, where a float may be a NaN, as in the twin: plain Rattle would
-/// ask for a proof that no operation here gives one.
-#[partial]
-#[unconfined]
+/// The division runs on `MaybeNan`, which has no precondition: a NaN share comes out
+/// as the twin's does, and `round4` makes it 0.
 pub fn score_share(score: f64, best: f64) -> f64 {
     if best > 0.0 {
-        let mut share = score / best;
+        let quotient = MaybeNan::new(score) / MaybeNan::new(best);
+        let mut share = f64::from_bits(quotient.to_bits());
         // `clamp(0, 1)`, which keeps a NaN.
         if share < 0.0 {
             share = 0.0;
@@ -121,7 +121,8 @@ pub fn score_share(score: f64, best: f64) -> f64 {
         if share > 1.0 {
             share = 1.0;
         }
-        if share.is_finite() { (share * 1e4).round() / 1e4 } else { 0.0 }
+        // Four decimals of a finite share, else 0.
+        round4(share)
     } else {
         1.0
     }
@@ -130,8 +131,6 @@ pub fn score_share(score: f64, best: f64) -> f64 {
 /// The schema's rules for the arguments a code search reads, with the reference's
 /// messages: `query` not empty, `limit` within 1 to 200, `path` at most 1024
 /// characters and 64 segments ([`validate_args`], total).
-#[partial]
-#[unconfined]
 pub fn validate(request: &Request) -> Result<(), SearchError> {
     let path: Option<&str> = match &request.query.path {
         Some(path) => Some(path.as_str()),
@@ -143,12 +142,10 @@ pub fn validate(request: &Request) -> Result<(), SearchError> {
 /// Every matching line of the searches in the order of the answer, each with the
 /// score the answer serves: the share of the best raw score, descending, then
 /// repository, path and line, then the raw order.
-#[partial]
-#[unconfined]
 pub fn order(searches: &[CodeSearch]) -> Vec<Ranked> {
     let ranked = rank(searches);
     let mut best: f64 = 0.0;
-    for r in &ranked {
+    'best: for r in &ranked {
         if r.score.is_finite() && r.score > best {
             best = r.score;
         }
@@ -157,48 +154,57 @@ pub fn order(searches: &[CodeSearch]) -> Vec<Ranked> {
     // and of one with no search, as the twin's `place` reads them.
     let mut pairs: Vec<(&str, &str)> = Vec::new();
     let mut offsets: Vec<usize> = Vec::with_capacity(searches.len());
-    for search in searches {
+    'searches: for search in searches {
         offsets.push(pairs.len());
-        for file in &search.files {
+        'files: for file in &search.files {
             pairs.push((search.repo.as_str(), file.path.as_str()));
         }
     }
     let no_search = pairs.len();
     pairs.push(("", ""));
-    for search in searches {
+    'repos: for search in searches {
         pairs.push((search.repo.as_str(), ""));
     }
     let places = dense_ranks(&pairs);
     let mut keys: Vec<RankKey> = Vec::with_capacity(ranked.len());
-    let mut raw = 0;
-    while raw < ranked.len() {
-        let r = &ranked[raw];
+    // `offsets` has one entry per search and `places` one per pair (`dense_ranks`), so
+    // the lookups below find their entries; the sums stay below the number of pairs.
+    let mut raw: usize = 0;
+    'ranked: for r in &ranked {
         let share = score_share(r.score, best);
+        let offset = match offsets.get(r.search) {
+            Some(offset) => *offset,
+            None => 0,
+        };
         let (pair, line) = match searches.get(r.search) {
             Some(search) => match search.files.get(r.file) {
                 Some(file) => match file.lines.get(r.line) {
-                    Some(line) => (offsets[r.search] + r.file, line.line),
-                    None => (offsets[r.search] + r.file, 0),
+                    Some(line) => (offset.saturating_add(r.file), line.line),
+                    None => (offset.saturating_add(r.file), 0),
                 },
-                None => (no_search + 1 + r.search, 0),
+                None => (no_search.saturating_add(1).saturating_add(r.search), 0),
             },
             None => (no_search, 0),
         };
-        keys.push(rank_key(share, places[pair], line, raw));
-        raw += 1;
+        let place = match places.get(pair) {
+            Some(place) => *place,
+            None => 0,
+        };
+        keys.push(rank_key(share, place, line, raw));
+        raw = raw.saturating_add(1);
     }
     sort_keys(&mut keys);
+    // `sort_keys` permutes the keys, so every `raw` is an index of `ranked`.
     let mut out: Vec<Ranked> = Vec::with_capacity(keys.len());
-    for key in &keys {
-        let r = &ranked[key.raw];
-        out.push(Ranked { search: r.search, file: r.file, line: r.line, score: score_share(r.score, best) });
+    'keys: for key in &keys {
+        if let Some(r) = ranked.get(key.raw) {
+            out.push(Ranked { search: r.search, file: r.file, line: r.line, score: score_share(r.score, best) });
+        }
     }
     out
 }
 
 /// The error for a ranked hit that does not belong to the search.
-#[partial]
-#[unconfined]
 fn stale() -> SearchError {
     SearchError::internal(String::from("a ranked hit does not belong to this search"))
 }
@@ -209,7 +215,6 @@ fn stale() -> SearchError {
 /// once per file) and the signature of its symbol. `refs` and `tier` are set when the
 /// line has a symbol, the index has a graph, and resolved references to that symbol
 /// exist.
-#[partial]
 #[unconfined]
 pub fn hits<S: Source, B: BlobSource>(
     found: &Found,
@@ -222,7 +227,7 @@ pub fn hits<S: Source, B: BlobSource>(
     let mut texts: BTreeMap<(usize, u32), String> = BTreeMap::new();
     if detailed {
         let mut wanted: BTreeMap<usize, Vec<u32>> = BTreeMap::new();
-        for r in page {
+        'wanted: for r in page {
             let file = match found.search.files.get(r.file) {
                 Some(file) => file,
                 None => return Err(stale()),
@@ -238,7 +243,7 @@ pub fn hits<S: Source, B: BlobSource>(
                 }
             }
         }
-        for (f, numbers) in &wanted {
+        'read: for (f, numbers) in &wanted {
             let oid = match found.blobs.get(*f) {
                 Some(oid) => oid,
                 None => return Err(stale()),
@@ -249,17 +254,17 @@ pub fn hits<S: Source, B: BlobSource>(
             };
             let text = core::str::from_utf8(&bytes).unwrap_or("");
             let lines = lines_at(text, numbers);
-            let mut k = 0;
-            while k < numbers.len() && k < lines.len() {
-                texts.insert((*f, numbers[k]), lines[k].clone());
-                k += 1;
+            'lines: for k in 0..numbers.len() {
+                if let (Some(number), Some(line)) = (numbers.get(k), lines.get(k)) {
+                    texts.insert((*f, *number), line.clone());
+                }
             }
         }
     }
 
     let mut refs: BTreeMap<(usize, u32), (u64, Option<u8>)> = BTreeMap::new();
     let mut out: Vec<Hit> = Vec::with_capacity(page.len());
-    for r in page {
+    'page: for r in page {
         let file = match found.search.files.get(r.file) {
             Some(file) => file,
             None => return Err(stale()),
@@ -329,32 +334,34 @@ pub fn hits<S: Source, B: BlobSource>(
 /// The group counts of a search as the tool serves them: the key of a file without a
 /// language and of a line that defines nothing is empty, and the order is count
 /// descending, then key ascending.
-#[partial]
-#[unconfined]
 pub fn group_counts(searches: &[CodeSearch], by: GroupBy) -> Vec<Group> {
     let mut counts: BTreeMap<String, u64> = BTreeMap::new();
-    for group in groups(searches, by) {
+    'groups: for group in groups(searches, by) {
         if group.count == 0 {
             continue;
         }
-        let absent = (by == GroupBy::Lang || by == GroupBy::Kind) && group.key == NO_GROUP;
+        let keyed = match by {
+            GroupBy::Lang | GroupBy::Kind => true,
+            _ => false,
+        };
+        let absent = keyed && group.key == NO_GROUP;
         let key = if absent { String::new() } else { group.key };
         let slot = counts.entry(key).or_insert(0);
-        *slot += group.count;
+        *slot = slot.saturating_add(group.count);
     }
     let mut all: Vec<Group> = Vec::with_capacity(counts.len());
-    for (key, count) in counts {
+    'all: for (key, count) in counts {
         all.push(Group { key, count });
     }
     let mut keys: Vec<&str> = Vec::with_capacity(all.len());
     let mut numbers: Vec<u64> = Vec::with_capacity(all.len());
-    for group in &all {
+    'keys: for group in &all {
         keys.push(group.key.as_str());
         numbers.push(group.count);
     }
     let order = group_order(&numbers, &keys);
     let mut out: Vec<Group> = Vec::with_capacity(all.len());
-    for k in order {
+    'order: for k in order {
         if let Some(group) = all.get(k) {
             out.push(group.clone());
         }
@@ -399,59 +406,4 @@ pub fn search<S: Source, B: BlobSource>(
         total: ordered.len(),
         stats: found.stats,
     })
-}
-
-// Written out, as the derive would: the fields' `Debug` impls are in Rust-dialect crates
-// and may do IO, so this one is unconfined.
-impl std::fmt::Debug for Hit {
-    #[partial]
-    #[unconfined]
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Hit")
-            .field("repo", &self.repo)
-            .field("path", &self.path)
-            .field("commit", &self.commit)
-            .field("line", &self.line)
-            .field("symbol", &self.symbol)
-            .field("score", &self.score)
-            .field("refs", &self.refs)
-            .field("tier", &self.tier)
-            .field("text", &self.text)
-            .field("signature", &self.signature)
-            .finish()
-    }
-}
-
-// Written out, as the derive would: the fields' `Debug` impls are in Rust-dialect crates
-// and may do IO, so this one is unconfined.
-impl std::fmt::Debug for Request {
-    #[partial]
-    #[unconfined]
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Request")
-            .field("query", &self.query)
-            .field("group_by", &self.group_by)
-            .field("limit", &self.limit)
-            .field("offset", &self.offset)
-            .field("detailed", &self.detailed)
-            .field("literal_fast_path", &self.literal_fast_path)
-            .finish()
-    }
-}
-
-// Written out, as the derive would: the fields' `Debug` impls are in Rust-dialect crates
-// and may do IO, so this one is unconfined.
-impl std::fmt::Debug for SearchResult {
-    #[partial]
-    #[unconfined]
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SearchResult")
-            .field("hits", &self.hits)
-            .field("groups", &self.groups)
-            .field("more", &self.more)
-            .field("next_offset", &self.next_offset)
-            .field("total", &self.total)
-            .field("stats", &self.stats)
-            .finish()
-    }
 }

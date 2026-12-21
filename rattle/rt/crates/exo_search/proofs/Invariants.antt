@@ -23,7 +23,8 @@ from Rattle.exo_search_rt.crate.given use
     matcher-chars_of-given, matcher-regex_literal-given, matcher-required_in-given, matcher-holds_literal-given,
     matcher-dedup_starts-given, matcher-impl-Matcher-literal_terms-given, matcher-impl-Matcher-terms_matching-given,
     matcher-impl-Matcher-match_text-given, matcher-impl-Matcher-line_pass-given, matcher-impl-Matcher-required_pass-given,
-    matcher-impl-Matcher-whole_pass-given, matcher-impl-Matcher-with_options-given
+    matcher-impl-Matcher-whole_pass-given, matcher-impl-Matcher-with_options-given,
+    collect-annotate-given
 
 abbrev pub glob-segment_match {𝓁} : glob-segment_match-given {𝓁, _}
 glob-segment_match = record {
@@ -321,3 +322,14 @@ matcher-impl-Matcher-whole_pass = record {
   eol-measure = λ now. length now.bytes - now.k;
 }
 
+
+abbrev pub collect-annotate {𝓁} : collect-annotate-given {𝓁, _}
+collect-annotate = record {
+  bare = λ now. ⊤;
+  spans = λ now. ⊤;
+  defined = λ now. ⊤;
+  found = λ now. ⊤;
+  used = λ now. ⊤;
+  out = λ now. ⊤;
+  kept = λ now. ⊤;
+}

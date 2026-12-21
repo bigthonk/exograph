@@ -1,11 +1,12 @@
 //! The IO edge: a git repository and a directory for the trigram index. Objects are
 //! only ever read; the index directory is the only thing written.
 //!
-//! This module opens a repository, reads git objects and writes the trigram index, so
-//! it is unconfined, in the Rust dialect, and `#[partial]`. The batch it commits is
-//! the one `index::text_batch` makes.
-
-#![dialect(Rust)]
+//! Plain Rattle. This module opens a repository, reads git objects and writes the
+//! trigram index, so it is `#[unconfined]`. It is `#[partial]` because what it calls is:
+//! `exo_git_rt`'s `Repo::open`, `resolve_rev`, `blob` and `blob_size`,
+//! `exo_code_rt::index_commit` (which parses with the Rust `exo_syntax`), and
+//! `exo_text_rt`'s `TrigramDir` and `TrigramIndex::docs`. The batch it commits is the one
+//! `index::text_batch` makes.
 
 use std::collections::BTreeMap;
 use std::path::Path;
