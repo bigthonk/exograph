@@ -1,0 +1,169 @@
+-- RFC 8439 section 2.5 and 2.8: Poly1305 and the AEAD MAC input.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌<◌
+from RattleGenerated.Prelude use
+    List, bit_and, cond, drop, eqb, length, ltb, take, [], ◌++◌, ◌∷◌
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from native.List use get_or, replicate, set
+
+abbrev pub p1305 : ℕ
+p1305 = 2 ^ 130 - 5
+
+-- Every limb of `xs` below index `n` is strictly below `bound`.
+unfoldable pub limbs_below : List ℕ → ℕ → ℕ → Type 0
+limbs_below xs n bound = (i : ℕ) → i < n → get_or xs i 0 < bound
+
+-- After `absorb`, limbs 0, 2, 3 and 4 are below 2^26. Limb 1 may hold one spare carry bit.
+unfoldable pub h_carried : List ℕ → Type 0
+h_carried h =
+    (get_or h 0 0 < 67108864)
+    × (get_or h 2 0 < 67108864)
+    × (get_or h 3 0 < 67108864)
+    × (get_or h 4 0 < 67108864)
+
+abbrev pub clamp_rfc : ℕ → ℕ
+clamp_rfc r = bit_and r 0x0ffffffc0ffffffc0ffffffc0fffffff
+
+abbrev pub key_r : List ℕ → ℕ
+key_r key = clamp_rfc (of_little_endian (take 16 key))
+
+abbrev pub key_s : List ℕ → ℕ
+key_s key = of_little_endian (drop 16 (take 32 key))
+
+-- A block of at most 16 bytes, with the RFC's 0x01 byte after it.
+abbrev pub block_n : List ℕ → ℕ
+block_n block = of_little_endian (block ++ [ 1 ])
+
+abbrev pub absorb_n : ℕ → ℕ → ℕ → ℕ
+absorb_n h r n = ((h + n) * r) % p1305
+
+-- Fuel is at least the number of remaining bytes. Each step drops 16 bytes, or stops.
+abbrev pub poly_go : ℕ → ℕ → ℕ → List ℕ → ℕ
+poly_go zero h _ _ = h
+poly_go (suc fuel) h r msg =
+    cond
+        (eqb (length msg) 0)
+        h
+        (poly_go fuel (absorb_n h r (block_n (take 16 msg))) r (drop 16 msg))
+
+abbrev pub poly_hash : List ℕ → List ℕ → ℕ
+poly_hash key msg = poly_go (length msg) 0 (key_r key) msg
+
+abbrev pub poly_tag_n : List ℕ → List ℕ → ℕ
+poly_tag_n key msg = (poly_hash key msg + key_s key) % 2 ^ 128
+
+abbrev pub poly1305 : List ℕ → List ℕ → List ℕ
+poly1305 key msg = little_endian 16 (poly_tag_n key msg)
+
+abbrev pub pad_zeros : ℕ → List ℕ
+pad_zeros zero = []
+pad_zeros (suc n) = 0 ∷ pad_zeros n
+
+abbrev pub pad16 : List ℕ → List ℕ
+pad16 bytes =
+    let n = length bytes % 16 in
+    cond (ltb 0 n) (bytes ++ pad_zeros (16 - n)) bytes
+
+abbrev pub le64 : ℕ → List ℕ
+le64 n = little_endian 8 n
+
+abbrev pub aead_mac_data : List ℕ → List ℕ → List ℕ
+aead_mac_data aad ciphertext =
+    pad16 aad ++ pad16 ciphertext ++ le64 (length aad) ++ le64 (length ciphertext)
+
+abbrev pub aead_tag : List ℕ → List ℕ → List ℕ → List ℕ
+aead_tag otk aad ciphertext = poly1305 otk (aead_mac_data aad ciphertext)
+
+-- Little-endian word at `at`, the same value `le32` reads.
+unfoldable pub le_word : List ℕ → ℕ → ℕ
+le_word bytes at = of_little_endian (take 4 (drop at bytes))
+
+-- The five clamped r limbs, as `Poly1305::new` stores them.
+unfoldable pub r_limbs : List ℕ → List ℕ
+r_limbs key =
+    [ bit_and (le_word key 0) 67108863
+    , bit_and (le_word key 3 / 4) 67108611
+    , bit_and (le_word key 6 / 16) 67092735
+    , bit_and (le_word key 9 / 64) 66076671
+    , bit_and (le_word key 12 / 256) 1048575
+    ]
+
+-- The four words of s.
+unfoldable pub s_words : List ℕ → List ℕ
+s_words key = [ le_word key 16, le_word key 20, le_word key 24, le_word key 28 ]
+
+-- Five 26-bit limbs, low limb first, as one integer.
+unfoldable pub pack5 : List ℕ → ℕ
+pack5 xs =
+    get_or xs 0 0
+      + get_or xs 1 0 * 67108864
+      + get_or xs 2 0 * 4503599627370496
+      + get_or xs 3 0 * 302231454903657293676544
+      + get_or xs 4 0 * 20282409603651670423947251286016
+
+-- A full 16-byte block, with the high bit that `absorb` adds when `hibit` is 2^24.
+unfoldable pub full_block : List ℕ → ℕ
+full_block block = block_n block
+
+-- The integer `absorb` adds: a full block carries 2^128, a short final block does not.
+unfoldable pub absorb_piece : List ℕ → ℕ → ℕ
+absorb_piece block hibit =
+    cond (eqb hibit 16777216) (full_block block) (of_little_endian block)
+
+-- Feed `data` into the pending buffer. A completed block is absorbed with the high bit.
+-- The result is the new accumulator limbs, written as the integer they pack, together
+-- with the bytes still pending. The limb list itself is recovered by the implementation
+-- proof; this function states the integer the limbs must pack to.
+unfoldable pub feed : ℕ → ℕ → List ℕ → ℕ → List ℕ → (ℕ × List ℕ × ℕ)
+feed h r buf filled [] = (h, buf, filled)
+feed h r buf filled (b ∷ rest) =
+    let buf1 = set buf filled b in
+    let filled1 = filled + 1 in
+    cond
+        (eqb filled1 16)
+        (feed (absorb_n h r (full_block buf1)) r buf1 0 rest)
+        (feed h r buf1 filled1 rest)
+
+unfoldable pub feed_h : ℕ → ℕ → List ℕ → ℕ → List ℕ → ℕ
+feed_h h r buf filled bytes = (feed h r buf filled bytes).0
+
+unfoldable pub feed_buf : ℕ → ℕ → List ℕ → ℕ → List ℕ → List ℕ
+feed_buf h r buf filled bytes = (feed h r buf filled bytes).1
+
+unfoldable pub feed_filled : ℕ → ℕ → List ℕ → ℕ → List ℕ → ℕ
+feed_filled h r buf filled bytes = (feed h r buf filled bytes).2
+
+-- The four pad words, low word first, as the integer s.
+unfoldable pub pack4 : List ℕ → ℕ
+pack4 xs =
+    get_or xs 0 0
+      + get_or xs 1 0 * 4294967296
+      + get_or xs 2 0 * 18446744073709551616
+      + get_or xs 3 0 * 79228162514264337593543950336
+
+-- A pending block filled out with zeros.
+unfoldable pub zero_pad : List ℕ → ℕ → List ℕ
+zero_pad buf filled = take filled buf ++ replicate (16 - filled) 0
+
+-- AEAD padding absorbs a nonempty pending block as a full block.
+unfoldable pub pad_hash : ℕ → ℕ → List ℕ → ℕ → ℕ
+pad_hash h r buf filled =
+    cond (eqb filled 0) h (absorb_n h r (full_block (zero_pad buf filled)))
+
+-- A short final block gets the RFC 0x01 byte and no 2^128 bit.
+unfoldable pub last_hash : ℕ → ℕ → List ℕ → ℕ → ℕ
+last_hash h r buf filled =
+    cond (eqb filled 0) h (absorb_n h r (block_n (take filled buf)))
+
+-- Sum of the first `count` words of the hash and of s, before the final reduction modulo 2^128.
+unfoldable pub word_sum : List ℕ → List ℕ → ℕ → ℕ
+word_sum words pad zero = 0
+word_sum words pad (suc n) =
+    word_sum words pad n + (get_or words n 0 + get_or pad n 0) * 4294967296 ^ n
+
+-- The tag bytes: hash plus s, modulo 2^128.
+unfoldable pub mac_bytes : ℕ → List ℕ → List ℕ
+mac_bytes h pad = little_endian 16 ((h + pack4 pad) % 2 ^ 128)
+
+unfoldable pub finish_tag : ℕ → ℕ → List ℕ → List ℕ → ℕ → List ℕ
+finish_tag h r pad buf filled = mac_bytes (last_hash h r buf filled) pad

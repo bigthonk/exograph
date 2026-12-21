@@ -1,0 +1,200 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.exo_chacha_rt.crate.given use
+    aead-mac_key-given,
+    chacha20-block-given,
+    chacha20-xor_in_place-given,
+    ct-ct_eq-given,
+    poly1305-impl-Poly1305-finalize-given,
+    poly1305-impl-Poly1305-pad_to_block-given,
+    poly1305-impl-Poly1305-tag-given,
+    poly1305-impl-Poly1305-update-given
+from RattleGenerated.Prelude use List, ℕ, bit_xor, take, ◌%◌, ◌*◌, ◌-◌, ◌/◌, ◌+◌, ◌<◌, ◌≤◌, ◌≡◌, ◌↔◌, ◌^◌, ◌⊎◌, ◌∷◌, []
+from native.List use get_elem?, get_or, length
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+from Rattle.exo_chacha_rt.specs.ChaCha use byte_at, chacha20_block, initial_state, rounds, sigma, stream_byte, word_at
+from Rattle.exo_chacha_rt.specs.Poly use feed_buf, feed_filled, feed_h, h_carried, limbs_below, p1305, pack5, word_sum
+
+abbrev pub ct-ct_eq {𝓁} : ct-ct_eq-given {𝓁, _}
+ct-ct_eq = record {
+  loop-i = λ now.
+      (now.i ≤ length now.a.now)
+      × (length now.a.now ≡ length now.b.now)
+      × ((now.diff ≡ 0) ↔ ((j : ℕ) → j < now.i → get_elem? now.a.now j ≡ get_elem? now.b.now j));
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub chacha20-block {𝓁} : chacha20-block-given {𝓁, _}
+chacha20-block = record {
+  loop-i = λ now.
+      (now.i ≤ 4)
+      × (length now.input ≡ 16)
+      × ((j : ℕ) → j < now.i → get_or now.input j 0 ≡ get_or sigma j 0)
+      × ((j : ℕ) → now.i ≤ j → j < 16 → get_or now.input j 0 ≡ 0);
+  loop-i-measure = λ now. 4 - now.i;
+  loop-i-2 = λ now.
+      (now.i ≤ 8)
+      × (length now.input ≡ 16)
+      × ((j : ℕ) → j < 4 → get_or now.input j 0 ≡ get_or sigma j 0)
+      × ((j : ℕ) → j < now.i → get_or now.input (4 + j) 0 ≡ word_at now.key.now j)
+      × ((j : ℕ) → now.i ≤ j → j < 8 → get_or now.input (4 + j) 0 ≡ 0)
+      × (get_or now.input 12 0 ≡ 0)
+      × ((j : ℕ) → j < 3 → get_or now.input (13 + j) 0 ≡ 0);
+  loop-i-2-measure = λ now. 8 - now.i;
+  loop-i-3 = λ now.
+      (now.i ≤ 3)
+      × (length now.input ≡ 16)
+      × ((j : ℕ) → j < 4 → get_or now.input j 0 ≡ get_or sigma j 0)
+      × ((j : ℕ) → j < 8 → get_or now.input (4 + j) 0 ≡ word_at now.key.now j)
+      × (get_or now.input 12 0 ≡ now.counter)
+      × ((j : ℕ) → j < now.i → get_or now.input (13 + j) 0 ≡ word_at now.nonce.now j)
+      × ((j : ℕ) → now.i ≤ j → j < 3 → get_or now.input (13 + j) 0 ≡ 0);
+  loop-i-3-measure = λ now. 3 - now.i;
+  loop-round = λ now.
+      (now.round ≤ 10)
+      × (length now.s ≡ 16)
+      × (length now.input ≡ 16)
+      × (now.input ≡ initial_state now.key.now now.counter now.nonce.now)
+      × (now.s ≡ rounds now.round now.input);
+  loop-round-measure = λ now. 10 - now.round;
+  loop-i-4 = λ now.
+      (now.i ≤ 16)
+      × (length now.out ≡ 64)
+      × (length now.s ≡ 16)
+      × (length now.input ≡ 16)
+      × (now.input ≡ initial_state now.key.now now.counter now.nonce.now)
+      × (now.s ≡ rounds 10 now.input)
+      × ((k : ℕ) → k < now.i * 4 → get_or now.out k 0 ≡ byte_at now.s now.input k)
+      × ((k : ℕ) → now.i * 4 ≤ k → k < 64 → get_or now.out k 0 ≡ 0);
+  loop-i-4-measure = λ now. 16 - now.i;
+}
+
+abbrev pub chacha20-xor_in_place {𝓁} : chacha20-xor_in_place-given {𝓁, _}
+chacha20-xor_in_place = record {
+  loop-at = λ now.
+      (now.at ≤ length now.data.old)
+      × (length now.data.old ≡ length now.args.data.old)
+      × ((now.at ≡ length now.data.old) ⊎ (now.at % 64 ≡ 0))
+      × (now.n < 4294967296)
+      × ((now.at < length now.data.old) → now.n ≡ now.args.counter + now.at / 64)
+      × ((now.at < length now.data.old) → now.args.counter + now.at / 64 < 4294967296)
+      × ((k : ℕ) → k < now.at →
+            get_or now.data.old k 0
+              ≡ bit_xor (get_or now.args.data.old k 0)
+                  (stream_byte now.args.key.now now.args.counter now.args.nonce.now k))
+      × ((k : ℕ) → now.at ≤ k → k < length now.data.old →
+            get_or now.data.old k 0 ≡ get_or now.args.data.old k 0);
+  loop-at-measure = λ now. length now.data - now.at;
+  loop-i = λ now.
+      (now.i ≤ 64)
+      × (now.at ≤ length now.data.old)
+      × (length now.stream ≡ 64)
+      × (now.at ≡ now.at-initial + now.i)
+      × (length now.data.old ≡ length now.data-initial.old)
+      × (now.at-initial % 64 ≡ 0)
+      × (now.stream ≡ chacha20_block now.args.key.now now.n now.args.nonce.now)
+      × ((k : ℕ) → k < now.at-initial →
+            get_or now.data.old k 0 ≡ get_or now.data-initial.old k 0)
+      × ((k : ℕ) → now.at-initial ≤ k → k < now.at →
+            get_or now.data.old k 0
+              ≡ bit_xor (get_or now.data-initial.old k 0) (get_or now.stream (k - now.at-initial) 0))
+      × ((k : ℕ) → now.at ≤ k → k < length now.data.old →
+            get_or now.data.old k 0 ≡ get_or now.data-initial.old k 0);
+  loop-i-measure = λ now. 64 - now.i;
+}
+
+abbrev pub aead-mac_key {𝓁} : aead-mac_key-given {𝓁, _}
+aead-mac_key = record {
+  loop-i = λ now.
+      (now.i ≤ 32)
+      × (length now.out ≡ 32)
+      × (length now.block ≡ 64)
+      × ((j : ℕ) → j < now.i → get_or now.out j 0 ≡ get_or now.block j 0);
+  loop-i-measure = λ now. 32 - now.i;
+}
+
+abbrev pub poly1305-impl-Poly1305-update {𝓁} : poly1305-impl-Poly1305-update-given {𝓁, _}
+poly1305-impl-Poly1305-update = record {
+  loop-n = λ now.
+      (now.n ≤ length now.data.now)
+      × (now.fields_of-self.filled < 16)
+      × (now.fields_of-self.r ≡ now.fields_of-self-initial.r)
+      × (now.fields_of-self.pad ≡ now.fields_of-self-initial.pad)
+      × limbs_below now.fields_of-self.r 5 67108864
+      × limbs_below now.fields_of-self.h 5 134217728
+      × limbs_below now.fields_of-self.pad 4 4294967296
+      × h_carried now.fields_of-self.h
+      × (now.fields_of-self.filled
+          ≡ feed_filled
+              (pack5 now.fields_of-self-initial.h % p1305)
+              (pack5 now.fields_of-self-initial.r)
+              now.fields_of-self-initial.buf
+              now.fields_of-self-initial.filled
+              (take now.n now.data.now))
+      × (now.fields_of-self.buf
+          ≡ feed_buf
+              (pack5 now.fields_of-self-initial.h % p1305)
+              (pack5 now.fields_of-self-initial.r)
+              now.fields_of-self-initial.buf
+              now.fields_of-self-initial.filled
+              (take now.n now.data.now))
+      × ((pack5 now.fields_of-self.h % p1305)
+          ≡ (feed_h
+              (pack5 now.fields_of-self-initial.h % p1305)
+              (pack5 now.fields_of-self-initial.r)
+              now.fields_of-self-initial.buf
+              now.fields_of-self-initial.filled
+              (take now.n now.data.now)
+              % p1305));
+  loop-n-measure = λ now. length now.data - now.n;
+}
+
+abbrev pub poly1305-impl-Poly1305-pad_to_block {𝓁} : poly1305-impl-Poly1305-pad_to_block-given {𝓁, _}
+poly1305-impl-Poly1305-pad_to_block = record {
+  loop-self = λ now.
+      (now.fields_of-self.filled ≤ 16)
+      × (now.fields_of-self-initial.filled < 16)
+      × (0 < now.fields_of-self-initial.filled)
+      × (now.fields_of-self-initial.filled ≤ now.fields_of-self.filled)
+      × (now.fields_of-self.r ≡ now.fields_of-self-initial.r)
+      × (now.fields_of-self.h ≡ now.fields_of-self-initial.h)
+      × (now.fields_of-self.pad ≡ now.fields_of-self-initial.pad)
+      × (length now.fields_of-self.buf ≡ 16)
+      × ((j : ℕ) → j < now.fields_of-self-initial.filled →
+            get_or now.fields_of-self.buf j 0 ≡ get_or now.fields_of-self-initial.buf j 0)
+      × ((j : ℕ) → now.fields_of-self-initial.filled ≤ j → j < now.fields_of-self.filled →
+            get_or now.fields_of-self.buf j 0 ≡ 0);
+  loop-self-measure = λ now. 16 - now.fields_of-self.filled;
+}
+
+abbrev pub poly1305-impl-Poly1305-finalize {𝓁} : poly1305-impl-Poly1305-finalize-given {𝓁, _}
+poly1305-impl-Poly1305-finalize = record {
+  loop-i = λ now.
+      (now.i ≤ now.fields_of-self.filled)
+      × (now.fields_of-self.filled < 16)
+      × (length now.last ≡ 16)
+      × (length now.fields_of-self.buf ≡ 16)
+      × ((j : ℕ) → j < now.i → get_or now.last j 0 ≡ get_or now.fields_of-self.buf j 0)
+      × ((j : ℕ) → now.i ≤ j → j < 16 → get_or now.last j 0 ≡ 0);
+  loop-i-measure = λ now. now.fields_of-self.filled - now.i;
+}
+
+abbrev pub poly1305-impl-Poly1305-tag {𝓁} : poly1305-impl-Poly1305-tag-given {𝓁, _}
+poly1305-impl-Poly1305-tag = record {
+  loop-i = λ now.
+      (now.i ≤ 4)
+      × (length now.out ≡ 16)
+      × (length now.words ≡ 4)
+      × (now.carry < 4)
+      × (now.w0 < 4294967296)
+      × (now.w1 < 4294967296)
+      × (now.w2 < 4294967296)
+      × (now.w3 < 4294967296)
+      × limbs_below now.fields_of-self.pad 4 4294967296
+      × (now.words ≡ now.w0 ∷ (now.w1 ∷ (now.w2 ∷ (now.w3 ∷ []))))
+      × (now.carry * 4294967296 ^ now.i
+          + of_little_endian (take (now.i * 4) now.out)
+        ≡ word_sum now.words now.fields_of-self.pad now.i);
+  loop-i-measure = λ now. 4 - now.i;
+}

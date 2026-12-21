@@ -1,0 +1,1786 @@
+-- Poly1305 arithmetic. None of these cite a goal.
+
+from RattleGenerated.Prelude use
+    List, ThisTarget, bit_and, bit_or, cond, drop, eqb, false, inl, inr, length, take, true, ℕ,
+    ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌∷◌, ◌++◌, ◌⊎◌, ◌^◌, []
+mod Poly ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use one, suc, zero
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from Rattle.exo_chacha_rt.crate.proofs.Lemmas use le_len
+from Rattle.exo_chacha_rt.specs.Poly use
+    absorb_n, absorb_piece, aead_mac_data, block_n, clamp_rfc, feed, feed_buf, feed_filled, feed_h, full_block, key_r, key_s, last_hash,
+    le64, le_word, p1305, pack4, pack5, pad_hash, pad_zeros, pad16, poly_go, r_limbs, s_words, zero_pad
+from native.List use replicate, set
+from native.Bits use
+    bit_and-le_right, bit_and-mod-two-pow, bit_and-two-pow, bit_and-two-pow-sub-one, bit_and_assoc,
+    bit_or-eq-add, bit_or-zero, eq_of_test_bit-eq, test_bit, test_bit-bit_and, test_bit-div-two-pow,
+    test_bit-mod-two-pow, test_bit-mul-two-pow-add_of_le, test_bit-mul-two-pow-add_of_lt,
+    test_bit-two-pow-sub-one, test_bit_of_lt-two-pow
+from native.Bool use eqb-eq-false_iff, eqb-eq-true_iff, ltb, ltb-eq-false_iff, ltb-eq-true_iff
+from std.Bool use and-true, true-and, ◌&&◌
+from native.Nat use eq-or-lt_of_le, le_refl
+from native.List use
+    drop, drop-drop, drop-take, drop_of_length-le, ext_get_or, get_or, get_or-append, get_or-append_right, get_or-drop, get_or-replicate,
+    get_or-set-ne, get_or-set_same, get_or-take, length, length-append, length-drop, length-eq-zero_iff, length-replicate,
+    length-set, length-take_of_le, take, take-append-drop, take-take, take_of_length-le
+from native.Nat use
+    add-mul-mod_self_right, add_assoc, add_comm, div-add-mod, div-div-eq-div-mul, div-eq_of_lt, div-one,
+    add-zero, mod-add-div', mod-add-mod, mod-eq_of_lt, mod-lt, mod-mod, mod-mul-mod, mul-mod-mod,
+    min-eq_left, mul-add, mul-add-div, mul-add-mod_self_left, mul-add-mod_self_right, mul-mod_left, mul_assoc, mul_comm, one-le-pow,
+    one-mul, pow-add, pow-suc, pow-zero, zero-add
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- `[] ++ ys` is `ys`, and the empty decode is zero.
+pub le_append : (xs ys : List ℕ)
+    → of_little_endian (xs ++ ys)
+        ≡ of_little_endian xs + 256 ^ length xs * of_little_endian ys
+unfolding of_little_endian
+le_append [] ys =
+    sym (rw (pow-zero 256) (rw (one-mul (of_little_endian ys)) (zero-add (of_little_endian ys))))
+le_append (b ∷ xs) ys =
+    ap (λ n. b + 256 * n) (le_append xs ys)
+      ∙ ap (λ n. b + n) (mul-add 256 (of_little_endian xs) (256 ^ length xs * of_little_endian ys))
+      ∙ sym (add_assoc b (256 * of_little_endian xs) (256 * (256 ^ length xs * of_little_endian ys)))
+      ∙ ap (λ n. (b + 256 * of_little_endian xs) + n)
+          (sym (mul_assoc 256 (256 ^ length xs) (of_little_endian ys))
+            ∙ ap (λ n. n * of_little_endian ys)
+                (mul_comm 256 (256 ^ length xs) ∙ sym (pow-suc 256 (length xs))))
+
+-- Bytes below 256 decode below 256 to the length.
+pub le_bound : (bytes : List ℕ)
+    → ((i : ℕ) → i < length bytes → get_or bytes i 0 < 256)
+    → of_little_endian bytes < 256 ^ length bytes
+unfolding of_little_endian get_or
+le_bound [] below = grind (pow-zero 256)
+le_bound (b ∷ rest) below =
+    let head : b < 256 = below 0 omega in
+    let tail : of_little_endian rest < 256 ^ length rest =
+      le_bound rest (λ i lt. below (suc i) (omega lt)) in
+    grind (head, tail, pow-suc 256 (length rest))
+
+-- A positive power of 256.
+pow256_pos : (k : ℕ) → 0 < 256 ^ k
+pow256_pos k = grind (one-le-pow k 256 omega)
+
+-- Dropping `k` bytes divides the decoded value by 256^k.
+pub le_drop : (bytes : List ℕ) (k : ℕ)
+    → ((i : ℕ) → i < length bytes → get_or bytes i 0 < 256)
+    → k ≤ length bytes
+    → of_little_endian (drop k bytes) ≡ of_little_endian bytes / 256 ^ k
+le_drop bytes k below room =
+    let pref = take k bytes in
+    let suf = drop k bytes in
+    let pref_len : length pref ≡ k = length-take_of_le k bytes room in
+    let low : of_little_endian pref < 256 ^ k =
+      let raw : of_little_endian pref < 256 ^ length pref =
+        le_bound pref λ i lt.
+          let inside : i < k = rw (sym pref_len) lt in
+          rw (get_or-take k bytes i 0 inside) (below i (omega (inside, room))) in
+      subst (λ n. of_little_endian pref < 256 ^ n) pref_len raw in
+    let decoded : of_little_endian bytes
+        ≡ 256 ^ k * of_little_endian suf + of_little_endian pref =
+      ap of_little_endian (sym (take-append-drop k bytes))
+        ∙ le_append pref suf
+        ∙ ap (λ n. of_little_endian pref + 256 ^ n * of_little_endian suf) pref_len
+        ∙ add_comm (of_little_endian pref) (256 ^ k * of_little_endian suf) in
+    sym (ap (λ n. n / 256 ^ k) decoded
+      ∙ mul-add-div {m = 256 ^ k} (pow256_pos k) (of_little_endian suf) (of_little_endian pref)
+      ∙ ap (λ n. of_little_endian suf + n) (div-eq_of_lt low)
+      ∙ omega)
+
+-- The four-byte window is that slice of the decoded integer.
+pub le_window : (bytes : List ℕ) (at : ℕ)
+    → ((i : ℕ) → i < length bytes → get_or bytes i 0 < 256)
+    → at + 4 ≤ length bytes
+    → le_word bytes at ≡ of_little_endian bytes / 256 ^ at % 4294967296
+unfolding le_word
+le_window bytes at below room =
+    let suf = drop at bytes in
+    let suf_len : length suf ≡ length bytes - at = length-drop at bytes in
+    let four : 4 ≤ length suf = rw suf_len (omega room) in
+    let piece = take 4 suf in
+    let rest = drop 4 suf in
+    let piece_len : length piece ≡ 4 = length-take_of_le 4 suf four in
+    let low : of_little_endian piece < 4294967296 =
+      let raw : of_little_endian piece < 256 ^ length piece =
+        le_bound piece λ i lt.
+          let inside : i < 4 = rw (sym piece_len) lt in
+          let from_suf : get_or piece i 0 ≡ get_or suf i 0 = get_or-take 4 suf i 0 inside in
+          let from_all : get_or suf i 0 ≡ get_or bytes (at + i) 0 = get_or-drop at bytes i 0 in
+          rw from_suf (rw from_all (below (at + i) (omega (inside, four, suf_len, room)))) in
+      let four_bytes : of_little_endian piece < 256 ^ 4 =
+        subst (λ n. of_little_endian piece < 256 ^ n) piece_len raw in
+      grind four_bytes in
+    let decoded : of_little_endian suf
+        ≡ 4294967296 * of_little_endian rest + of_little_endian piece =
+      ap of_little_endian (sym (take-append-drop 4 suf))
+        ∙ le_append piece rest
+        ∙ ap (λ n. of_little_endian piece + 256 ^ n * of_little_endian rest) piece_len
+        ∙ ap (λ n. of_little_endian piece + n * of_little_endian rest) (grind)
+        ∙ add_comm (of_little_endian piece) (4294967296 * of_little_endian rest) in
+    let modded : of_little_endian suf % 4294967296 ≡ of_little_endian piece =
+      ap (λ n. n % 4294967296) decoded
+        ∙ mul-add-mod_self_left 4294967296 (of_little_endian rest) (of_little_endian piece)
+        ∙ mod-eq_of_lt {n = of_little_endian piece} {m = 4294967296} low in
+    sym modded ∙ ap (λ n. n % 4294967296) (le_drop bytes at below (omega room))
+
+-- Masking to 26 bits is the remainder.
+pub mask26 : (n : ℕ) → bit_and n 67108863 ≡ n % 67108864
+mask26 n =
+    let mask : 67108863 ≡ 2 ^ 26 - 1 = grind in
+    let width : 2 ^ 26 ≡ 67108864 = grind in
+    rw mask (bit_and-two-pow-sub-one 26 n ∙ ap (λ k. n % k) width)
+
+-- Shifting a 32-bit window and keeping 26 bits matches the same shift of the whole integer.
+pub digit_shift : (n s : ℕ)
+    → s ≤ 6
+    → ((n % 4294967296) / 2 ^ s) % 67108864 ≡ (n / 2 ^ s) % 67108864
+digit_shift n s small =
+    let q = n / 4294967296 in
+    let r = n % 4294967296 in
+    let split : n ≡ 4294967296 * q + r = sym (div-add-mod n 4294967296) in
+    let wide : 4294967296 ≡ 2 ^ s * 2 ^ (32 - s) =
+      let sum : s + (32 - s) ≡ 32 = omega small in
+      let joined : 2 ^ 32 ≡ 2 ^ s * 2 ^ (32 - s) =
+        ap (λ e. 2 ^ e) (sym sum) ∙ pow-add 2 s (32 - s) in
+      let lit : 2 ^ 32 ≡ 4294967296 = grind in
+      sym lit ∙ joined in
+    let shift_pos : 0 < 2 ^ s = grind (one-le-pow s 2 omega) in
+    let shifted : n / 2 ^ s ≡ 2 ^ (32 - s) * q + r / 2 ^ s =
+      ap (λ v. v / 2 ^ s) split
+        ∙ ap (λ v. (v * q + r) / 2 ^ s) wide
+        ∙ ap (λ v. (v + r) / 2 ^ s) (mul_assoc (2 ^ s) (2 ^ (32 - s)) q)
+        ∙ mul-add-div {m = 2 ^ s} shift_pos (2 ^ (32 - s) * q) r in
+    let high : 2 ^ (32 - s) ≡ 67108864 * 2 ^ (6 - s) =
+      let sum : 26 + (6 - s) ≡ 32 - s = omega small in
+      let joined : 2 ^ (32 - s) ≡ 2 ^ 26 * 2 ^ (6 - s) =
+        ap (λ e. 2 ^ e) (sym sum) ∙ pow-add 2 26 (6 - s) in
+      let width : 2 ^ 26 ≡ 67108864 = grind in
+      joined ∙ ap (λ v. v * 2 ^ (6 - s)) width in
+    let regroup : 2 ^ (32 - s) * q ≡ (q * 2 ^ (6 - s)) * 67108864 =
+      ap (λ v. v * q) high
+        ∙ mul_assoc 67108864 (2 ^ (6 - s)) q
+        ∙ ap (λ v. 67108864 * v) (mul_comm (2 ^ (6 - s)) q)
+        ∙ mul_comm 67108864 (q * 2 ^ (6 - s)) in
+    sym (ap (λ v. v % 67108864) shifted
+      ∙ ap (λ v. (v + r / 2 ^ s) % 67108864) regroup
+      ∙ ap (λ v. v % 67108864) (add_comm ((q * 2 ^ (6 - s)) * 67108864) (r / 2 ^ s))
+      ∙ add-mul-mod_self_right (r / 2 ^ s) (q * 2 ^ (6 - s)) 67108864)
+
+-- A 16-byte block decodes below 2^128.
+pub block_bound : (bytes : List ℕ)
+    → length bytes ≡ 16
+    → ((i : ℕ) → i < length bytes → get_or bytes i 0 < 256)
+    → of_little_endian bytes < 340282366920938463463374607431768211456
+block_bound bytes long below =
+    let raw : of_little_endian bytes < 256 ^ length bytes = le_bound bytes below in
+    let sized : of_little_endian bytes < 256 ^ 16 = subst (λ n. of_little_endian bytes < 256 ^ n) long raw in
+    grind sized
+
+-- The low 26-bit digit of a 16-byte block.
+pub limb0 : (bytes : List ℕ)
+    → length bytes ≡ 16
+    → ((i : ℕ) → i < length bytes → get_or bytes i 0 < 256)
+    → bit_and (le_word bytes 0) 67108863 ≡ of_little_endian bytes % 67108864
+limb0 bytes long below =
+    let room : 0 + 4 ≤ length bytes = rw long omega in
+    let window : le_word bytes 0 ≡ of_little_endian bytes / 256 ^ 0 % 4294967296 =
+      le_window bytes 0 below room in
+    let plain : of_little_endian bytes / 256 ^ 0 ≡ of_little_endian bytes =
+      rw (pow-zero 256) (div-one (of_little_endian bytes)) in
+    let n = of_little_endian bytes in
+    let split : n ≡ 4294967296 * (n / 4294967296) + n % 4294967296 = sym (div-add-mod n 4294967296) in
+    let wide : 4294967296 ≡ 67108864 * 64 = grind in
+    let low : n % 67108864 ≡ (n % 4294967296) % 67108864 =
+      ap (λ v. v % 67108864) split
+        ∙ ap (λ v. (v * (n / 4294967296) + n % 4294967296) % 67108864) wide
+        ∙ ap (λ v. (v + n % 4294967296) % 67108864) (mul_assoc 67108864 64 (n / 4294967296))
+        ∙ mul-add-mod_self_left 67108864 (64 * (n / 4294967296)) (n % 4294967296) in
+    mask26 (le_word bytes 0)
+      ∙ ap (λ v. v % 67108864) (window ∙ ap (λ v. v % 4294967296) plain)
+      ∙ sym low
+
+-- A shifted 26-bit digit of the block.
+pub limb_shift : (bytes : List ℕ) (at s : ℕ)
+    → length bytes ≡ 16
+    → ((i : ℕ) → i < length bytes → get_or bytes i 0 < 256)
+    → at + 4 ≤ 16
+    → s ≤ 6
+    → bit_and (le_word bytes at / 2 ^ s) 67108863
+        ≡ of_little_endian bytes / (256 ^ at * 2 ^ s) % 67108864
+limb_shift bytes at s long below room small =
+    let window : le_word bytes at ≡ of_little_endian bytes / 256 ^ at % 4294967296 =
+      le_window bytes at below (rw long room) in
+    mask26 (le_word bytes at / 2 ^ s)
+      ∙ ap (λ v. (v / 2 ^ s) % 67108864) window
+      ∙ digit_shift (of_little_endian bytes / 256 ^ at) s small
+      ∙ ap (λ v. v % 67108864) (div-div-eq-div-mul (of_little_endian bytes) (256 ^ at) (2 ^ s))
+
+-- Every natural splits into 26-bit digits.
+pub rebuild : (n : ℕ)
+    → n ≡ n % 67108864
+        + n / 67108864 % 67108864 * 67108864
+        + n / 4503599627370496 % 67108864 * 4503599627370496
+        + n / 302231454903657293676544 % 67108864 * 302231454903657293676544
+        + n / 20282409603651670423947251286016 * 20282409603651670423947251286016
+rebuild n =
+    let b : ℕ = 67108864 in
+    let s1 : n ≡ n % b + n / b * b = sym (mod-add-div' n b) in
+    let s2 : n / b ≡ n / b % b + n / b / b * b = sym (mod-add-div' (n / b) b) in
+    let s3 : n / b / b ≡ n / b / b % b + n / b / b / b * b = sym (mod-add-div' (n / b / b) b) in
+    let s4 : n / b / b / b ≡ n / b / b / b % b + n / b / b / b / b * b =
+      sym (mod-add-div' (n / b / b / b) b) in
+    let p2 : n / 4503599627370496 ≡ n / b / b = sym (div-div-eq-div-mul n b b) ∙ grind in
+    let p3 : n / 302231454903657293676544 ≡ n / b / b / b =
+      sym (div-div-eq-div-mul n 4503599627370496 b) ∙ ap (λ v. v / b) p2 ∙ grind in
+    let p4 : n / 20282409603651670423947251286016 ≡ n / b / b / b / b =
+      sym (div-div-eq-div-mul n 302231454903657293676544 b) ∙ ap (λ v. v / b) p3 ∙ grind in
+    s1
+      ∙ ap (λ v. n % b + v * b) s2
+      ∙ ap (λ v. n % b + (n / b % b + v * b) * b) s3
+      ∙ ap (λ v. n % b + (n / b % b + (n / b / b % b + v * b) * b) * b) s4
+      ∙ grind (p2, p3, p4)
+
+-- The top window of a 16-byte block is the high 32 bits.
+pub limb4_shift : (bytes : List ℕ)
+    → length bytes ≡ 16
+    → ((i : ℕ) → i < length bytes → get_or bytes i 0 < 256)
+    → le_word bytes 12 / 256 ≡ of_little_endian bytes / 20282409603651670423947251286016
+limb4_shift bytes long below =
+    let n = of_little_endian bytes in
+    let room : 12 + 4 ≤ length bytes = rw long omega in
+    let window : le_word bytes 12 ≡ n / 256 ^ 12 % 4294967296 = le_window bytes 12 below room in
+    let small : n / 256 ^ 12 < 4294967296 =
+      let bound : n < 340282366920938463463374607431768211456 = block_bound bytes long below in
+      grind bound in
+    let exact : n / 256 ^ 12 % 4294967296 ≡ n / 256 ^ 12 =
+      mod-eq_of_lt {n = n / 256 ^ 12} {m = 4294967296} small in
+    ap (λ v. v / 256) (window ∙ exact)
+      ∙ div-div-eq-div-mul n (256 ^ 12) 256
+      ∙ ap (λ v. n / v) grind
+
+-- A value below 2^24 does not share a bit with 2^24.
+pub or_hibit : (n hibit : ℕ)
+    → n < 16777216
+    → (hibit ≡ 0 ⊎ hibit ≡ 16777216)
+    → bit_or n hibit ≡ n + hibit
+or_hibit n hibit small choice =
+    elim choice
+      [ inl z ↦ rw z (bit_or-zero n ∙ sym (add-zero n))
+      | inr hi ↦
+          let off : test_bit n 24 ≡ false = test_bit_of_lt-two-pow 24 n 24 (grind small) omega in
+          let empty : bit_and n (2 ^ 24) ≡ 0 =
+            bit_and-two-pow 24 n ∙ rw off refl in
+          let wide : 16777216 ≡ 2 ^ 24 = grind in
+          let clear : bit_and n 16777216 ≡ 0 = rw (sym wide) empty in
+          rw hi (bit_or-eq-add n 16777216 clear) ]
+
+-- The five message limbs pack to the RFC block integer.
+pub message_pack : (bytes : List ℕ) (hibit : ℕ)
+    → length bytes ≡ 16
+    → ((i : ℕ) → i < length bytes → get_or bytes i 0 < 256)
+    → (hibit ≡ 0 ⊎ hibit ≡ 16777216)
+    → bit_and (le_word bytes 0) 67108863
+        + bit_and (le_word bytes 3 / 2 ^ 2) 67108863 * 67108864
+        + bit_and (le_word bytes 6 / 2 ^ 4) 67108863 * 4503599627370496
+        + bit_and (le_word bytes 9 / 2 ^ 6) 67108863 * 302231454903657293676544
+        + bit_or (le_word bytes 12 / 2 ^ 8) hibit * 20282409603651670423947251286016
+      ≡ absorb_piece bytes hibit
+unfolding absorb_piece full_block block_n
+message_pack bytes hibit long below choice =
+    let n = of_little_endian bytes in
+    let d0 : bit_and (le_word bytes 0) 67108863 ≡ n % 67108864 = limb0 bytes long below in
+    let scale1 : 256 ^ 3 * 2 ^ 2 ≡ 67108864 = grind in
+    let scale2 : 256 ^ 6 * 2 ^ 4 ≡ 4503599627370496 = grind in
+    let scale3 : 256 ^ 9 * 2 ^ 6 ≡ 302231454903657293676544 = grind in
+    let d1 : bit_and (le_word bytes 3 / 2 ^ 2) 67108863 ≡ n / 67108864 % 67108864 =
+      limb_shift bytes 3 2 long below omega omega
+        ∙ ap (λ v. n / v % 67108864) scale1 in
+    let d2 : bit_and (le_word bytes 6 / 2 ^ 4) 67108863 ≡ n / 4503599627370496 % 67108864 =
+      limb_shift bytes 6 4 long below omega omega
+        ∙ ap (λ v. n / v % 67108864) scale2 in
+    let d3 : bit_and (le_word bytes 9 / 2 ^ 6) 67108863 ≡ n / 302231454903657293676544 % 67108864 =
+      limb_shift bytes 9 6 long below omega omega
+        ∙ ap (λ v. n / v % 67108864) scale3 in
+    let top : le_word bytes 12 / 2 ^ 8 ≡ n / 20282409603651670423947251286016 =
+      let byte : 256 ≡ 2 ^ 8 = grind in
+      rw (sym byte) (limb4_shift bytes long below) in
+    let top_small : n / 20282409603651670423947251286016 < 16777216 =
+      grind (block_bound bytes long below) in
+    let packed : bit_and (le_word bytes 0) 67108863
+        + bit_and (le_word bytes 3 / 2 ^ 2) 67108863 * 67108864
+        + bit_and (le_word bytes 6 / 2 ^ 4) 67108863 * 4503599627370496
+        + bit_and (le_word bytes 9 / 2 ^ 6) 67108863 * 302231454903657293676544
+        + (n / 20282409603651670423947251286016) * 20282409603651670423947251286016
+      ≡ n =
+      ap (λ v. v
+          + bit_and (le_word bytes 3 / 2 ^ 2) 67108863 * 67108864
+          + bit_and (le_word bytes 6 / 2 ^ 4) 67108863 * 4503599627370496
+          + bit_and (le_word bytes 9 / 2 ^ 6) 67108863 * 302231454903657293676544
+          + (n / 20282409603651670423947251286016) * 20282409603651670423947251286016) d0
+        ∙ ap (λ v. n % 67108864 + v * 67108864
+          + bit_and (le_word bytes 6 / 2 ^ 4) 67108863 * 4503599627370496
+          + bit_and (le_word bytes 9 / 2 ^ 6) 67108863 * 302231454903657293676544
+          + (n / 20282409603651670423947251286016) * 20282409603651670423947251286016) d1
+        ∙ ap (λ v. n % 67108864 + n / 67108864 % 67108864 * 67108864 + v * 4503599627370496
+          + bit_and (le_word bytes 9 / 2 ^ 6) 67108863 * 302231454903657293676544
+          + (n / 20282409603651670423947251286016) * 20282409603651670423947251286016) d2
+        ∙ ap (λ v. n % 67108864 + n / 67108864 % 67108864 * 67108864
+          + n / 4503599627370496 % 67108864 * 4503599627370496
+          + v * 302231454903657293676544
+          + (n / 20282409603651670423947251286016) * 20282409603651670423947251286016) d3
+        ∙ sym (rebuild n) in
+    elim choice
+      [ inl z ↦
+          let off : eqb hibit 16777216 ≡ false = (eqb-eq-false_iff hibit 16777216).1 (rw z omega) in
+          rw off (
+            ap (λ v. bit_and (le_word bytes 0) 67108863
+              + bit_and (le_word bytes 3 / 2 ^ 2) 67108863 * 67108864
+              + bit_and (le_word bytes 6 / 2 ^ 4) 67108863 * 4503599627370496
+              + bit_and (le_word bytes 9 / 2 ^ 6) 67108863 * 302231454903657293676544
+              + v * 20282409603651670423947251286016)
+              (rw z (or_hibit (le_word bytes 12 / 2 ^ 8) 0 (rw top top_small) (inl refl))
+                ∙ add-zero (le_word bytes 12 / 2 ^ 8) ∙ top)
+            ∙ packed)
+      | inr hi ↦
+          let on : eqb hibit 16777216 ≡ true = (eqb-eq-true_iff hibit 16777216).1 hi in
+          let grown : bit_or (le_word bytes 12 / 2 ^ 8) hibit
+              ≡ n / 20282409603651670423947251286016 + 16777216 =
+            or_hibit (le_word bytes 12 / 2 ^ 8) hibit (rw top top_small) (inr hi)
+              ∙ ap (λ v. v + hibit) top
+              ∙ ap (λ v. n / 20282409603651670423947251286016 + v) hi in
+          let wide : of_little_endian (bytes ++ [ 1 ]) ≡ n + 340282366920938463463374607431768211456 =
+            le_append bytes [ 1 ]
+              ∙ ap (λ k. n + 256 ^ k * of_little_endian [ 1 ]) long
+              ∙ grind in
+          rw on (
+            ap (λ v. bit_and (le_word bytes 0) 67108863
+              + bit_and (le_word bytes 3 / 2 ^ 2) 67108863 * 67108864
+              + bit_and (le_word bytes 6 / 2 ^ 4) 67108863 * 4503599627370496
+              + bit_and (le_word bytes 9 / 2 ^ 6) 67108863 * 302231454903657293676544
+              + v * 20282409603651670423947251286016) grown
+            ∙ (let done : bit_and (le_word bytes 0) 67108863
+                  + bit_and (le_word bytes 3 / 2 ^ 2) 67108863 * 67108864
+                  + bit_and (le_word bytes 6 / 2 ^ 4) 67108863 * 4503599627370496
+                  + bit_and (le_word bytes 9 / 2 ^ 6) 67108863 * 302231454903657293676544
+                  + (n / 20282409603651670423947251286016 + 16777216)
+                    * 20282409603651670423947251286016
+                ≡ of_little_endian (bytes ++ [ 1 ]) =
+                grind (packed, wide) in
+              done)) ]
+
+-- The donna product equals the integer product, up to a multiple of 2^130 - 5.
+pub donna_eq : (h0 h1 h2 h3 h4 r0 r1 r2 r3 r4 : ℕ)
+    → (h0 * r0 + h1 * (r4 * 5) + h2 * (r3 * 5) + h3 * (r2 * 5) + h4 * (r1 * 5))
+        + (h0 * r1 + h1 * r0 + h2 * (r4 * 5) + h3 * (r3 * 5) + h4 * (r2 * 5)) * 67108864
+        + (h0 * r2 + h1 * r1 + h2 * r0 + h3 * (r4 * 5) + h4 * (r3 * 5)) * 4503599627370496
+        + (h0 * r3 + h1 * r2 + h2 * r1 + h3 * r0 + h4 * (r4 * 5)) * 302231454903657293676544
+        + (h0 * r4 + h1 * r3 + h2 * r2 + h3 * r1 + h4 * r0) * 20282409603651670423947251286016
+        + p1305 * (h1 * r4 + h2 * r3 + h2 * r4 * 67108864
+          + h3 * r2 + h3 * r3 * 67108864 + h3 * r4 * 4503599627370496
+          + h4 * r1 + h4 * r2 * 67108864 + h4 * r3 * 4503599627370496
+          + h4 * r4 * 302231454903657293676544)
+      ≡ (h0 + h1 * 67108864 + h2 * 4503599627370496 + h3 * 302231454903657293676544
+          + h4 * 20282409603651670423947251286016)
+        * (r0 + r1 * 67108864 + r2 * 4503599627370496 + r3 * 302231454903657293676544
+          + r4 * 20282409603651670423947251286016)
+unfolding p1305
+donna_eq h0 h1 h2 h3 h4 r0 r1 r2 r3 r4 = grind
+
+-- Carries preserve the packed value, and the carry out of limb 4 subtracts a multiple of the prime.
+pub carry_eq :
+    (d0 d1 d2 d3 d4 c0 n0 e1 c1 n1 e2 c2 n2 e3 c3 n3 e4 c4 n4 f0 c5 g0 g1 : ℕ)
+    → c0 ≡ d0 / 67108864
+    → n0 ≡ d0 % 67108864
+    → e1 ≡ d1 + c0
+    → c1 ≡ e1 / 67108864
+    → n1 ≡ e1 % 67108864
+    → e2 ≡ d2 + c1
+    → c2 ≡ e2 / 67108864
+    → n2 ≡ e2 % 67108864
+    → e3 ≡ d3 + c2
+    → c3 ≡ e3 / 67108864
+    → n3 ≡ e3 % 67108864
+    → e4 ≡ d4 + c3
+    → c4 ≡ e4 / 67108864
+    → n4 ≡ e4 % 67108864
+    → f0 ≡ n0 + c4 * 5
+    → c5 ≡ f0 / 67108864
+    → g0 ≡ f0 % 67108864
+    → g1 ≡ n1 + c5
+    → g0 + g1 * 67108864 + n2 * 4503599627370496 + n3 * 302231454903657293676544
+        + n4 * 20282409603651670423947251286016 + c4 * p1305
+      ≡ d0 + d1 * 67108864 + d2 * 4503599627370496 + d3 * 302231454903657293676544
+        + d4 * 20282409603651670423947251286016
+unfolding p1305
+carry_eq d0 d1 d2 d3 d4 c0 n0 e1 c1 n1 e2 c2 n2 e3 c3 n3 e4 c4 n4 f0 c5 g0 g1
+    hc0 hn0 he1 hc1 hn1 he2 hc2 hn2 he3 hc3 hn3 he4 hc4 hn4 hf0 hc5 hg0 hg1 =
+    let split0 : d0 % 67108864 + d0 / 67108864 * 67108864 ≡ d0 = mod-add-div' d0 67108864 in
+    let split1 : e1 % 67108864 + e1 / 67108864 * 67108864 ≡ e1 = mod-add-div' e1 67108864 in
+    let split2 : e2 % 67108864 + e2 / 67108864 * 67108864 ≡ e2 = mod-add-div' e2 67108864 in
+    let split3 : e3 % 67108864 + e3 / 67108864 * 67108864 ≡ e3 = mod-add-div' e3 67108864 in
+    let split4 : e4 % 67108864 + e4 / 67108864 * 67108864 ≡ e4 = mod-add-div' e4 67108864 in
+    let split5 : f0 % 67108864 + f0 / 67108864 * 67108864 ≡ f0 = mod-add-div' f0 67108864 in
+    grind (hc0, hn0, he1, hc1, hn1, he2, hc2, hn2, he3, hc3, hn3, he4, hc4, hn4, hf0, hc5, hg0, hg1,
+      split0, split1, split2, split3, split4, split5)
+
+-- Five explicit limbs pack to the weighted sum.
+pub pack5_cons : (a b c d e : ℕ)
+    → pack5 (a ∷ (b ∷ (c ∷ (d ∷ (e ∷ [])))))
+        ≡ a + b * 67108864 + c * 4503599627370496 + d * 302231454903657293676544
+          + e * 20282409603651670423947251286016
+unfolding pack5 get_or
+pack5_cons a b c d e = refl
+
+-- A carry and a donna high part change the packed value by a multiple of the prime.
+pub join_mod : (packed dsum high carry product : ℕ)
+    → packed + carry * p1305 ≡ dsum
+    → dsum + p1305 * high ≡ product
+    → packed % p1305 ≡ product % p1305
+unfolding p1305
+join_mod packed dsum high carry product carried donna =
+    let joined : packed + (carry + high) * p1305 ≡ product =
+      grind (carried, donna) in
+    sym (add-mul-mod_self_right packed (carry + high) p1305)
+      ∙ ap (λ n. n % p1305) joined
+
+-- The RFC absorb remainder is the product remainder.
+pub absorb_mod : (packed h r n : ℕ)
+    → packed % p1305 ≡ ((h + n) * r) % p1305
+    → packed % p1305 ≡ absorb_n h r n % p1305
+unfolding absorb_n
+absorb_mod packed h r n same =
+    same ∙ sym (mod-mod ((h + n) * r) p1305)
+
+-- `absorb_n` is already reduced, so reducing it again changes nothing.
+pub absorb_n_idem : (h r n : ℕ) → absorb_n h r n % p1305 ≡ absorb_n h r n
+unfolding absorb_n
+absorb_n_idem h r n = mod-mod ((h + n) * r) p1305
+
+-- Absorbing a reduced accumulator matches absorbing the raw one.
+pub absorb_n_mod : (h r n : ℕ) → absorb_n h r n ≡ absorb_n (h % p1305) r n
+unfolding absorb_n p1305
+absorb_n_mod h r n =
+    sym (mod-mul-mod (h + n) r p1305)
+      ∙ ap (λ v. (v * r) % p1305) (sym (mod-add-mod h p1305 n))
+      ∙ mod-mul-mod ((h % p1305) + n) r p1305
+
+-- Feeding a second chunk continues from the state the first chunk left.
+pub feed_append : (h r : ℕ) (buf : List ℕ) (filled : ℕ) (xs ys : List ℕ)
+    → feed h r buf filled (xs ++ ys)
+        ≡ feed (feed h r buf filled xs).0 r (feed h r buf filled xs).1 (feed h r buf filled xs).2 ys
+unfolding feed
+feed_append h r buf filled [] ys = refl
+feed_append h r buf filled (b ∷ xs) ys =
+    let buf1 = set buf filled b in
+    let filled1 = filled + 1 in
+    elim (eqb filled1 16)
+      as (λ bit. eqb filled1 16 ≡ bit
+        → feed h r buf filled ((b ∷ xs) ++ ys)
+            ≡ feed (feed h r buf filled (b ∷ xs)).0 r
+                (feed h r buf filled (b ∷ xs)).1
+                (feed h r buf filled (b ∷ xs)).2 ys) [
+      | true ↦ λ same.
+          rw same (feed_append (absorb_n h r (full_block buf1)) r buf1 0 xs ys)
+      | false ↦ λ same.
+          rw same (feed_append h r buf1 filled1 xs ys)
+    ] refl
+
+-- One byte that does not fill the block.
+pub feed_byte_partial : (h r : ℕ) (buf : List ℕ) (filled b : ℕ)
+    → filled + 1 ≢ 16
+    → feed h r buf filled (b ∷ []) ≡ (h, set buf filled b, filled + 1)
+unfolding feed
+feed_byte_partial h r buf filled b room =
+    let off : eqb (filled + 1) 16 ≡ false = (eqb-eq-false_iff (filled + 1) 16).1 room in
+    rw off refl
+
+-- One byte that fills the block is absorbed with the high bit.
+pub feed_byte_full : (h r : ℕ) (buf : List ℕ) (filled b : ℕ)
+    → filled + 1 ≡ 16
+    → feed h r buf filled (b ∷ [])
+        ≡ (absorb_n h r (full_block (set buf filled b)), set buf filled b, 0)
+unfolding feed
+feed_byte_full h r buf filled b full =
+    let on : eqb (filled + 1) 16 ≡ true = (eqb-eq-true_iff (filled + 1) 16).1 full in
+    rw on refl
+
+-- `cond` selects its first branch on `true` and its second on `false`.
+pub cond_true : (x y : ℕ) → cond true x y ≡ x
+cond_true x y = refl
+
+pub cond_false : (x y : ℕ) → cond false x y ≡ y
+cond_false x y = refl
+
+-- A short block is read without the 2^128 bit.
+pub piece_short : (block : List ℕ) → absorb_piece block 0 ≡ of_little_endian block
+unfolding absorb_piece
+piece_short block =
+    let off : eqb 0 16777216 ≡ false = (eqb-eq-false_iff 0 16777216).1 (λ eq. absurd (omega eq)) in
+    subst (λ b. cond b (full_block block) (of_little_endian block) ≡ of_little_endian block)
+      (sym off) (cond_false (full_block block) (of_little_endian block))
+
+-- A list of zero bytes decodes to zero.
+le_replicate0 : (n : ℕ) → of_little_endian (replicate n 0) ≡ 0
+unfolding of_little_endian replicate
+le_replicate0 zero = refl
+le_replicate0 (suc n) =
+    ap (λ v. 0 + 256 * v) (le_replicate0 n) ∙ omega
+
+-- Trailing zero bytes do not change a little-endian value.
+pub le_zeros : (xs : List ℕ) (n : ℕ)
+    → of_little_endian (xs ++ replicate n 0) ≡ of_little_endian xs
+le_zeros xs n =
+    le_append xs (replicate n 0)
+      ∙ ap (λ v. of_little_endian xs + 256 ^ length xs * v) (le_replicate0 n)
+      ∙ omega
+
+-- Feeding bytes never leaves a full block pending.
+pub feed_filled_lt : (h r : ℕ) (buf : List ℕ) (filled : ℕ) (bytes : List ℕ)
+    → filled < 16
+    → (feed h r buf filled bytes).2 < 16
+unfolding feed
+feed_filled_lt h r buf filled [] room = room
+feed_filled_lt h r buf filled (b ∷ rest) room =
+    elim (eqb (filled + 1) 16)
+      as (λ bit. eqb (filled + 1) 16 ≡ bit → (feed h r buf filled (b ∷ rest)).2 < 16) [
+      | true ↦ λ on.
+          let full : filled + 1 ≡ 16 = (eqb-eq-true_iff (filled + 1) 16).0 on in
+          rw on (feed_filled_lt (absorb_n h r (full_block (set buf filled b))) r (set buf filled b) 0 rest omega)
+      | false ↦ λ off.
+            let room1 : filled + 1 < 16 =
+            let ne : filled + 1 ≢ 16 = (eqb-eq-false_iff (filled + 1) 16).0 off in
+            elim (eq-or-lt_of_le (omega room)) [
+              | inl eq ↦ absurd (ne eq)
+              | inr lt ↦ lt
+            ] in
+          rw off (feed_filled_lt h r (set buf filled b) (filled + 1) rest room1)
+    ] refl
+
+-- A buffer whose prefix is the original bytes and whose suffix is zeros is the zero pad.
+pub zero_padded : (buf init : List ℕ) (filled start : ℕ)
+    → length buf ≡ 16
+    → length init ≡ 16
+    → start ≤ 16
+    → filled ≡ 16
+    → ((j : ℕ) → j < start → get_or buf j 0 ≡ get_or init j 0)
+    → ((j : ℕ) → start ≤ j → j < filled → get_or buf j 0 ≡ 0)
+    → buf ≡ zero_pad init start
+unfolding zero_pad
+zero_padded buf init filled start buf_len init_len start_le filled16 prefix zeros =
+    let take_len : length (take start init) ≡ start = length-take_of_le start init (rw init_len start_le) in
+    let pad_len : length (zero_pad init start) ≡ 16 =
+      length-append (take start init) (replicate (16 - start) 0)
+        ∙ ap (λ n. n + length {A = ℕ} (replicate (16 - start) 0)) take_len
+        ∙ ap (λ n. start + n) (length-replicate (16 - start) 0)
+        ∙ omega (start_le) in
+    ext_get_or 0 buf (zero_pad init start) (buf_len ∙ sym pad_len) λ i inside.
+      let below : i < 16 = rw (sym buf_len) inside in
+      elim (ltb i start)
+        as (λ bit. ltb i start ≡ bit → get_or buf i 0 ≡ get_or (take start init ++ replicate (16 - start) 0) i 0) [
+        | true ↦ λ on.
+            let lt : i < start = (ltb-eq-true_iff i start).0 on in
+            let in_take : i < length (take start init) = omega (lt, take_len) in
+            prefix i lt
+              ∙ sym (get_or-take start init i 0 lt)
+              ∙ sym (get_or-append (take start init) (replicate (16 - start) 0) 0 i in_take)
+        | false ↦ λ off.
+            let ge : start ≤ i = (ltb-eq-false_iff i start).0 off in
+            let past : length (take start init) ≤ i = rw take_len ge in
+            let slot : i - start < 16 - start = omega (ge, below, start_le) in
+            zeros i ge (rw filled16 below)
+              ∙ sym (get_or-replicate 0 0 (16 - start) slot)
+              ∙ ap (λ n. get_or (replicate (16 - start) 0) (i - n) 0) (sym take_len)
+              ∙ sym (get_or-append_right (take start init) (replicate (16 - start) 0) 0 i past)
+      ] refl
+
+-- The short final block, with the RFC 0x01 byte and trailing zeros, decodes to `block_n`.
+pub short_block : (last buf : List ℕ) (filled : ℕ)
+    → length last ≡ 16
+    → length buf ≡ 16
+    → filled < 16
+    → ((j : ℕ) → j < filled → get_or last j 0 ≡ get_or buf j 0)
+    → ((j : ℕ) → filled ≤ j → j < 16 → get_or last j 0 ≡ 0)
+    → of_little_endian (set last filled 1) ≡ block_n (take filled buf)
+unfolding block_n get_or
+short_block last buf filled last_len buf_len room copied zeros =
+    let in_last : filled < length last = rw last_len room in
+    let take_len : length (take filled buf) ≡ filled =
+      length-take_of_le filled buf (rw buf_len (omega room)) in
+    let built = take filled buf ++ [ 1 ] ++ replicate (15 - filled) 0 in
+    let built_len : length built ≡ 16 =
+      length-append (take filled buf ++ [ 1 ]) (replicate (15 - filled) 0)
+        ∙ ap (λ n. n + length {A = ℕ} (replicate (15 - filled) 0))
+            (length-append (take filled buf) [ 1 ] ∙ ap (λ n. n + 1) take_len)
+        ∙ ap (λ n. (filled + 1) + n) (length-replicate (15 - filled) 0)
+        ∙ omega room in
+    let same : set last filled 1 ≡ built =
+      ext_get_or 0 (set last filled 1) built
+        (length-set last filled 1 ∙ last_len ∙ sym built_len) λ i inside.
+        let below : i < 16 = rw (sym (length-set last filled 1 ∙ last_len)) inside in
+        elim (ltb i filled)
+          as (λ bit. ltb i filled ≡ bit → get_or (set last filled 1) i 0 ≡ get_or built i 0) [
+          | true ↦ λ on.
+              let lt : i < filled = (ltb-eq-true_iff i filled).0 on in
+              let ne : filled ≢ i = λ eq. omega (lt, eq) in
+              let in_take : i < length (take filled buf) = omega (lt, take_len) in
+              let in_head : i < length (take filled buf ++ [ 1 ]) =
+                omega (in_take, length-append (take filled buf) [ 1 ]) in
+              get_or-set-ne last filled i 1 0 ne
+                ∙ copied i lt
+                ∙ sym (get_or-take filled buf i 0 lt)
+                ∙ sym (get_or-append (take filled buf) [ 1 ] 0 i in_take)
+                ∙ sym (get_or-append (take filled buf ++ [ 1 ]) (replicate (15 - filled) 0) 0 i in_head)
+          | false ↦ λ off.
+              let ge : filled ≤ i = (ltb-eq-false_iff i filled).0 off in
+              elim (eq-or-lt_of_le ge) [
+                | inl eq ↦
+                    let head_len : length (take filled buf ++ [ 1 ]) ≡ filled + 1 =
+                      length-append (take filled buf) [ 1 ] ∙ ap (λ n. n + 1) take_len in
+                    let past : length (take filled buf) ≤ filled = rw take_len (le_refl filled) in
+                    let zero_idx : filled - length (take filled buf) ≡ 0 = omega take_len in
+                    let one : get_or [ 1 ] (filled - length (take filled buf)) 0 ≡ 1 =
+                      ap (λ n. get_or [ 1 ] n 0) zero_idx in
+                    let at_filled : get_or (set last filled 1) filled 0 ≡ get_or built filled 0 =
+                      get_or-set_same last filled 1 0 in_last
+                        ∙ sym (
+                            get_or-append (take filled buf ++ [ 1 ]) (replicate (15 - filled) 0) 0 filled
+                                (omega head_len)
+                              ∙ get_or-append_right (take filled buf) [ 1 ] 0 filled past
+                              ∙ one) in
+                    subst (λ k. get_or (set last filled 1) k 0 ≡ get_or built k 0) eq at_filled
+                | inr gt ↦
+                    let ne : filled ≢ i = λ eq. omega (gt, eq) in
+                    let head_len : length (take filled buf ++ [ 1 ]) ≡ filled + 1 =
+                      length-append (take filled buf) [ 1 ] ∙ ap (λ n. n + 1) take_len in
+                    let past : length (take filled buf ++ [ 1 ]) ≤ i = rw head_len (omega gt) in
+                    let slot : i - (filled + 1) < 15 - filled = omega (gt, below, room) in
+                    get_or-set-ne last filled i 1 0 ne
+                      ∙ zeros i ge below
+                      ∙ sym (get_or-replicate 0 0 (15 - filled) slot)
+                      ∙ ap (λ n. get_or (replicate (15 - filled) 0) (i - n) 0) (sym head_len)
+                      ∙ sym (get_or-append_right (take filled buf ++ [ 1 ]) (replicate (15 - filled) 0) 0 i past)
+              ]
+        ] refl in
+    ap of_little_endian same
+      ∙ le_zeros (take filled buf ++ [ 1 ]) (15 - filled)
+
+-- The five zero limbs pack to zero.
+pub pack_zero : pack5 [ 0, 0, 0, 0, 0 ] ≡ 0
+unfolding pack5 get_or
+pack_zero = refl
+
+-- Writing `bytes` into `buf` from `filled`, with no modular wrap of the index.
+abbrev pub written : List ℕ → ℕ → List ℕ → List ℕ
+written buf filled [] = buf
+written buf filled (b ∷ rest) = written (set buf filled b) (filled + 1) rest
+
+written_len : (buf bytes : List ℕ) (filled : ℕ) → length (written buf filled bytes) ≡ length buf
+written_len buf [] filled = refl
+written_len buf (b ∷ rest) filled = written_len (set buf filled b) rest (filled + 1) ∙ length-set buf filled b
+
+-- Bytes before `filled` stay put, and the written bytes land in order.
+written_before : (buf bytes : List ℕ) (filled i : ℕ)
+    → i < filled
+    → get_or (written buf filled bytes) i 0 ≡ get_or buf i 0
+written_before buf [] filled i lt = refl
+written_before buf (b ∷ rest) filled i lt =
+    let ne : filled ≢ i = λ eq. absurd (omega (lt, eq)) in
+    written_before (set buf filled b) rest (filled + 1) i (omega lt)
+      ∙ get_or-set-ne buf filled i b 0 ne
+
+written_at : (buf bytes : List ℕ) (filled k : ℕ)
+    → length buf ≡ 16
+    → filled + length bytes ≤ 16
+    → k < length bytes
+    → get_or (written buf filled bytes) (filled + k) 0 ≡ get_or bytes k 0
+unfolding get_or
+written_at buf [] filled k buf_len room lt = absurd (omega lt)
+written_at buf (b ∷ rest) filled k buf_len room lt =
+    let inside : filled < length buf = rw buf_len (omega room) in
+    elim (eq-or-lt_of_le {n = 0} {m = k} omega) [
+      | inl same ↦
+          let zero_k : k ≡ 0 = omega same in
+          let slot : get_or (written (set buf filled b) (filled + 1) rest) filled 0 ≡ b =
+            written_before (set buf filled b) rest (filled + 1) filled omega
+              ∙ get_or-set_same buf filled b 0 inside in
+          let at0 : filled + k ≡ filled = omega zero_k in
+          subst (λ n. get_or (written buf filled (b ∷ rest)) n 0 ≡ get_or (b ∷ rest) k 0)
+            (sym at0)
+            (slot ∙ subst (λ n. b ≡ get_or (b ∷ rest) n 0) (sym zero_k) refl)
+      | inr later ↦
+          let step : k ≡ suc (k - 1) = omega later in
+          let prev : k - 1 < length rest = omega (later, lt) in
+          let ih : get_or (written (set buf filled b) (filled + 1) rest) ((filled + 1) + (k - 1)) 0
+              ≡ get_or rest (k - 1) 0 =
+            written_at (set buf filled b) rest (filled + 1) (k - 1)
+              (length-set buf filled b ∙ buf_len) (omega room) prev in
+          let idx : filled + k ≡ (filled + 1) + (k - 1) = omega step in
+          subst (λ n. get_or (written buf filled (b ∷ rest)) n 0 ≡ get_or (b ∷ rest) k 0)
+            (sym idx)
+            (ih ∙ subst (λ n. get_or rest (k - 1) 0 ≡ get_or (b ∷ rest) n 0) (sym step) refl)
+    ]
+
+-- A write that stays inside the block leaves the hash alone.
+pub feed_open : (h r : ℕ) (buf bytes : List ℕ) (filled : ℕ)
+    → length buf ≡ 16
+    → filled + length bytes < 16
+    → feed h r buf filled bytes ≡ (h, written buf filled bytes, filled + length bytes)
+unfolding feed
+feed_open h r buf [] filled buf_len room =
+    ap (λ n. (h, buf, n)) (sym (add-zero filled))
+feed_open h r buf (b ∷ rest) filled buf_len room =
+    let room1 : filled + 1 + length rest < 16 = omega room in
+    let not_full : filled + 1 ≢ 16 = λ eq. absurd (omega (room1, eq)) in
+    let off : eqb (filled + 1) 16 ≡ false = (eqb-eq-false_iff (filled + 1) 16).1 not_full in
+    rw off (feed_open h r (set buf filled b) rest (filled + 1) (length-set buf filled b ∙ buf_len) room1)
+      ∙ let stepped : filled + 1 + length rest ≡ filled + length (b ∷ rest) = omega in
+        ap (λ n. (h, written (set buf filled b) (filled + 1) rest, n)) stepped
+
+-- The byte that fills the block is absorbed, and the buffer holds the sixteen bytes.
+pub feed_close : (h r : ℕ) (buf bytes : List ℕ) (filled : ℕ)
+    → length buf ≡ 16
+    → filled < 16
+    → filled + length bytes ≡ 16
+    → feed h r buf filled bytes
+        ≡ (absorb_n h r (full_block (written buf filled bytes)), written buf filled bytes, 0)
+unfolding feed
+feed_close h r buf [] filled buf_len room full = absurd (omega (room, full))
+feed_close h r buf (b ∷ rest) filled buf_len room full =
+    elim (eq-or-lt_of_le (omega full)) [
+      | inl last ↦
+          let rest_empty : rest ≡ [] = (length-eq-zero_iff rest).0 (omega (last, full)) in
+          let on : eqb (filled + 1) 16 ≡ true = (eqb-eq-true_iff (filled + 1) 16).1 last in
+          subst (λ tail. feed h r buf filled (b ∷ tail)
+              ≡ (absorb_n h r (full_block (written buf filled (b ∷ tail))), written buf filled (b ∷ tail), 0))
+            (sym rest_empty)
+            (rw on refl)
+      | inr more ↦
+          let room1 : filled + 1 < 16 = omega more in
+          let not_full : filled + 1 ≢ 16 = λ eq. absurd (omega (room1, eq)) in
+          let off : eqb (filled + 1) 16 ≡ false = (eqb-eq-false_iff (filled + 1) 16).1 not_full in
+          rw off (feed_close h r (set buf filled b) rest (filled + 1)
+            (length-set buf filled b ∙ buf_len) room1 (omega full))
+    ]
+
+-- Sixteen fresh bytes become one full block, and the buffer is those bytes.
+pub feed_block : (h r : ℕ) (buf block : List ℕ)
+    → length buf ≡ 16
+    → length block ≡ 16
+    → feed h r buf 0 block ≡ (absorb_n h r (full_block block), block, 0)
+feed_block h r buf block buf_len block_len =
+    let same : written buf 0 block ≡ block =
+      ext_get_or 0 (written buf 0 block) block
+        (written_len buf block 0 ∙ buf_len ∙ sym block_len) λ i inside.
+        let slot : i < length block =
+          subst (λ n. i < n) (written_len buf block 0 ∙ buf_len ∙ sym block_len) inside in
+        let at : 0 + i ≡ i = zero-add i in
+        subst (λ n. get_or (written buf 0 block) n 0 ≡ get_or block i 0)
+          at
+          (written_at buf block 0 i buf_len (omega block_len) slot) in
+    feed_close h r buf block 0 buf_len omega (omega block_len)
+      ∙ ap (λ bs. (absorb_n h r (full_block bs), bs, 0)) same
+
+poly_go_empty : (fuel : ℕ) (h r : ℕ) → poly_go fuel h r [] ≡ h
+unfolding poly_go
+poly_go_empty zero h r = refl
+poly_go_empty (suc fuel) h r =
+    let on : eqb (length {A = ℕ} []) 0 ≡ true = (eqb-eq-true_iff 0 0).1 refl in
+    subst (λ bit. cond bit h (poly_go fuel h r (drop 16 [])) ≡ h) (sym on)
+      (cond_true h (poly_go fuel h r (drop 16 [])))
+
+feed_done_fuel : (fuel : ℕ) (h r : ℕ) (buf msg : List ℕ)
+    → length buf ≡ 16
+    → length msg ≤ fuel
+    → last_hash (feed h r buf 0 msg).0 r (feed h r buf 0 msg).1 (feed h r buf 0 msg).2
+        ≡ poly_go fuel h r msg
+unfolding last_hash poly_go feed full_block
+feed_done_fuel zero h r buf msg buf_len room =
+    let empty : msg ≡ [] = (length-eq-zero_iff msg).0 (omega room) in
+    subst (λ m. last_hash (feed h r buf 0 m).0 r (feed h r buf 0 m).1 (feed h r buf 0 m).2 ≡ poly_go zero h r m)
+      (sym empty)
+      (let on : eqb 0 0 ≡ true = (eqb-eq-true_iff 0 0).1 refl in
+       subst (λ bit. cond bit h (absorb_n h r (block_n (take 0 buf))) ≡ h) (sym on)
+         (cond_true h (absorb_n h r (block_n (take 0 buf)))))
+feed_done_fuel (suc fuel) h r buf msg buf_len room =
+    elim (eqb (length msg) 0)
+      as (λ bit. eqb (length msg) 0 ≡ bit
+        → last_hash (feed h r buf 0 msg).0 r (feed h r buf 0 msg).1 (feed h r buf 0 msg).2
+            ≡ poly_go (suc fuel) h r msg) [
+      | true ↦ λ on.
+          let empty : msg ≡ [] = (length-eq-zero_iff msg).0 ((eqb-eq-true_iff (length msg) 0).0 on) in
+          subst (λ m. last_hash (feed h r buf 0 m).0 r (feed h r buf 0 m).1 (feed h r buf 0 m).2
+              ≡ poly_go (suc fuel) h r m)
+            (sym empty)
+            (let fed : feed h r buf 0 [] ≡ (h, buf, 0) = refl in
+             let on0 : eqb 0 0 ≡ true = (eqb-eq-true_iff 0 0).1 refl in
+             let hashed : last_hash h r buf 0 ≡ h =
+               subst (λ bit. cond bit h (absorb_n h r (block_n (take 0 buf))) ≡ h) (sym on0)
+                 (cond_true h (absorb_n h r (block_n (take 0 buf)))) in
+             let gone : poly_go (suc fuel) h r [] ≡ h =
+               subst (λ bit. cond bit h (poly_go fuel h r (drop 16 [])) ≡ h) (sym on0)
+                 (cond_true h (poly_go fuel h r (drop 16 []))) in
+             ap (λ st. last_hash st.0 r st.1 st.2) fed ∙ hashed ∙ sym gone)
+      | false ↦ λ off.
+          let nonempty : length msg ≢ 0 = (eqb-eq-false_iff (length msg) 0).0 off in
+          let split_len : (16 ≤ length msg) ⊎ (length msg < 16) = omega nonempty in
+          elim split_len [
+            | inl wide ↦
+                let block = take 16 msg in
+                let rest = drop 16 msg in
+                let block_len : length block ≡ 16 = length-take_of_le 16 msg wide in
+                let fed = feed_block h r buf block buf_len block_len in
+                let split : msg ≡ block ++ rest = sym (take-append-drop 16 msg) in
+                let fed_all : feed h r buf 0 msg
+                    ≡ feed (absorb_n h r (block_n block)) r block 0 rest =
+                  subst (λ m. feed h r buf 0 m ≡ feed (absorb_n h r (block_n block)) r block 0 rest) (sym split)
+                    (feed_append h r buf 0 block rest
+                      ∙ ap (λ st. feed st.0 r st.1 st.2 rest) fed) in
+                let shorter : length rest ≤ fuel = rw (length-drop 16 msg) (omega (room, wide)) in
+                let ih = feed_done_fuel fuel (absorb_n h r (block_n block)) r block rest
+                  (block_len ∙ sym (length-take_of_le 16 msg wide) ∙ block_len) shorter in
+                -- block length is 16, so the recursive buffer is `block`.
+                let moved : last_hash (feed h r buf 0 msg).0 r (feed h r buf 0 msg).1 (feed h r buf 0 msg).2
+                    ≡ poly_go fuel (absorb_n h r (block_n block)) r rest =
+                  subst
+                    (λ st. last_hash st.0 r st.1 st.2
+                      ≡ poly_go fuel (absorb_n h r (block_n block)) r rest)
+                    (sym fed_all)
+                    ih in
+                let shown : poly_go (suc fuel) h r msg
+                    ≡ poly_go fuel (absorb_n h r (block_n block)) r rest =
+                  subst
+                    (λ bit. cond bit h
+                        (poly_go fuel (absorb_n h r (block_n (take 16 msg))) r (drop 16 msg))
+                      ≡ poly_go fuel (absorb_n h r (block_n block)) r rest)
+                    (sym off)
+                    (cond_false h (poly_go fuel (absorb_n h r (block_n block)) r rest)) in
+                moved ∙ sym shown
+            | inr short ↦
+                let opened = feed_open h r buf msg 0 buf_len (omega short) in
+                let filled_is : (feed h r buf 0 msg).2 ≡ length msg =
+                  ap (λ st. st.2) opened ∙ omega in
+                let buf_is : take (length msg) (feed h r buf 0 msg).1 ≡ msg =
+                  let wrote : (feed h r buf 0 msg).1 ≡ written buf 0 msg = ap (λ st. st.1) opened in
+                  ap (λ bs. take (length msg) bs) wrote
+                    ∙ ext_get_or 0 (take (length msg) (written buf 0 msg)) msg
+                    (length-take_of_le (length msg) (written buf 0 msg)
+                        (rw (written_len buf msg 0 ∙ buf_len) (omega short))
+                      ∙ sym refl)
+                    λ i inside.
+                      let slot : i < length msg = rw (sym (length-take_of_le (length msg) (written buf 0 msg)
+                        (rw (written_len buf msg 0 ∙ buf_len) (omega short)))) inside in
+                      let at : 0 + i ≡ i = zero-add i in
+                      get_or-take (length msg) (written buf 0 msg) i 0 slot
+                        ∙ subst (λ n. get_or (written buf 0 msg) n 0 ≡ get_or msg i 0)
+                            at
+                            (written_at buf msg 0 i buf_len (omega short) slot) in
+                let on : eqb (length msg) 0 ≡ false = off in
+                let hash_is : (feed h r buf 0 msg).0 ≡ h = ap (λ st. st.0) opened in
+                let closed : last_hash (feed h r buf 0 msg).0 r (feed h r buf 0 msg).1 (feed h r buf 0 msg).2
+                    ≡ absorb_n h r (block_n msg) =
+                  rw filled_is
+                    (rw hash_is
+                      (rw on
+                        (ap (λ bs. absorb_n h r (block_n bs)) buf_is))) in
+                let rest_empty : drop 16 msg ≡ [] = drop_of_length-le msg {i = 16} (omega short) in
+                let taken : take 16 msg ≡ msg = take_of_length-le msg {i = 16} (omega short) in
+                let rest_done : poly_go fuel (absorb_n h r (block_n msg)) r [] ≡ absorb_n h r (block_n msg) =
+                  poly_go_empty fuel (absorb_n h r (block_n msg)) r in
+                let stepped : poly_go (suc fuel) h r msg ≡ absorb_n h r (block_n msg) =
+                  rw off
+                    (ap (λ bs. poly_go fuel (absorb_n h r (block_n bs)) r (drop 16 msg)) taken
+                      ∙ ap (λ tail. poly_go fuel (absorb_n h r (block_n msg)) r tail) rest_empty
+                      ∙ rest_done) in
+                closed ∙ sym stepped
+          ]
+    ] refl
+
+-- Feeding a message and closing the last block is the RFC polynomial.
+pub feed_done : (h r : ℕ) (buf msg : List ℕ)
+    → length buf ≡ 16
+    → last_hash (feed h r buf 0 msg).0 r (feed h r buf 0 msg).1 (feed h r buf 0 msg).2
+        ≡ poly_go (length msg) h r msg
+feed_done h r buf msg buf_len =
+    feed_done_fuel (length msg) h r buf msg buf_len (le_refl (length msg))
+
+-- A window inside the first sixteen bytes is the same window of the key.
+same_window : (key : List ℕ) (at : ℕ)
+    → at + 4 ≤ 16
+    → le_word (take 16 key) at ≡ le_word key at
+unfolding le_word
+same_window key at room =
+    let four : 4 ≤ 16 - at = omega room in
+    ap (λ bs. of_little_endian (take 4 bs)) (drop-take at 16 key)
+      ∙ ap of_little_endian
+          (take-take 4 (16 - at) (drop at key)
+            ∙ ap (λ m. take m (drop at key)) (min-eq_left four))
+
+-- Masking a 26-bit digit ignores bits above the digit.
+masked_digit : (x m : ℕ) → m < 67108864 → bit_and x m ≡ bit_and (x % 67108864) m
+masked_digit x m small =
+    let width : 2 ^ 26 ≡ 67108864 = grind in
+    let kept : bit_and x m < 67108864 = omega (bit_and-le_right x m, small) in
+    let low : bit_and x m % 67108864 ≡ bit_and x m =
+      mod-eq_of_lt {n = bit_and x m} {m = 67108864} kept in
+    let split : bit_and x m % 67108864 ≡ bit_and (x % 67108864) (m % 67108864) =
+      rw width at (bit_and-mod-two-pow 26 x m) in
+    let mask_low : m % 67108864 ≡ m = mod-eq_of_lt {n = m} {m = 67108864} small in
+    sym low ∙ split ∙ ap (λ v. bit_and (x % 67108864) v) mask_low
+
+-- The RFC clamp is the five donna masks, one in each 26-bit limb.
+clamp_limbs : 21267647620597763993911028882763415551
+    ≡ 67108863
+      + 67108611 * 67108864
+      + 67092735 * 4503599627370496
+      + 66076671 * 302231454903657293676544
+      + 1048575 * 20282409603651670423947251286016
+clamp_limbs = grind
+
+-- A set clamp bit is the corresponding bit of the limb mask.
+clamp_low : (i : ℕ) → i < 26 → test_bit 21267647620597763993911028882763415551 i ≡ true
+clamp_low i lt =
+    let width : 2 ^ 26 ≡ 67108864 = grind in
+    let low : 21267647620597763993911028882763415551 % 67108864 ≡ 67108863 = grind in
+    let seen : test_bit (21267647620597763993911028882763415551 % 67108864) i
+        ≡ (ltb i 26 && test_bit 21267647620597763993911028882763415551 i) =
+      test_bit-mod-two-pow 26 21267647620597763993911028882763415551 i in
+    let full : test_bit 67108863 i ≡ true =
+      let same : 67108863 ≡ 2 ^ 26 - 1 = grind in
+      rw same (test_bit-two-pow-sub-one 26 i) ∙ (ltb-eq-true_iff i 26).1 lt in
+    let on : ltb i 26 ≡ true = (ltb-eq-true_iff i 26).1 lt in
+    let both : (ltb i 26 && test_bit 21267647620597763993911028882763415551 i)
+        ≡ test_bit 21267647620597763993911028882763415551 i =
+      rw on (true-and (test_bit 21267647620597763993911028882763415551 i)) in
+    sym both ∙ sym seen ∙ ap (λ v. test_bit v i) low ∙ full
+
+-- The masked digits of a 128-bit integer pack to the RFC clamp.
+clamp_digits : (n : ℕ)
+    → n < 340282366920938463463374607431768211456
+    → n % 67108864
+        + bit_and (n / 67108864 % 67108864) 67108611 * 67108864
+        + bit_and (n / 4503599627370496 % 67108864) 67092735 * 4503599627370496
+        + bit_and (n / 302231454903657293676544 % 67108864) 66076671 * 302231454903657293676544
+        + bit_and (n / 20282409603651670423947251286016) 1048575 * 20282409603651670423947251286016
+      ≡ bit_and n 21267647620597763993911028882763415551
+clamp_digits n below =
+    let width : 67108864 ≡ 2 ^ 26 = grind in
+    let d0 = n % 67108864 in
+    let d1 = bit_and (n / 67108864 % 67108864) 67108611 in
+    let d2 = bit_and (n / 4503599627370496 % 67108864) 67092735 in
+    let d3 = bit_and (n / 302231454903657293676544 % 67108864) 66076671 in
+    let d4 = bit_and (n / 20282409603651670423947251286016) 1048575 in
+    let packed = d0 + d1 * 67108864 + d2 * 4503599627370496
+      + d3 * 302231454903657293676544 + d4 * 20282409603651670423947251286016 in
+    let d0_lt : d0 < 67108864 = mod-lt n {m = 67108864} omega in
+    let d1_raw : d1 ≤ 67108611 = bit_and-le_right (n / 67108864 % 67108864) 67108611 in
+    let d1_lt : d1 < 67108864 = omega d1_raw in
+    let d2_raw : d2 ≤ 67092735 = bit_and-le_right (n / 4503599627370496 % 67108864) 67092735 in
+    let d2_lt : d2 < 67108864 = omega d2_raw in
+    let d3_raw : d3 ≤ 66076671 = bit_and-le_right (n / 302231454903657293676544 % 67108864) 66076671 in
+    let d3_lt : d3 < 67108864 = omega d3_raw in
+    let h1 = d1 + 67108864 * (d2 + 67108864 * (d3 + 67108864 * d4)) in
+    let h2 = d2 + 67108864 * (d3 + 67108864 * d4) in
+    let h3 = d3 + 67108864 * d4 in
+    let nest : packed ≡ h1 * 2 ^ 26 + d0 =
+      let raw : packed ≡ h1 * 67108864 + d0 = grind in
+      raw ∙ ap (λ w. h1 * w + d0) width in
+    let nest1 : h1 ≡ h2 * 2 ^ 26 + d1 =
+      let raw : h1 ≡ h2 * 67108864 + d1 = grind in
+      raw ∙ ap (λ w. h2 * w + d1) width in
+    let nest2 : h2 ≡ h3 * 2 ^ 26 + d2 =
+      let raw : h2 ≡ h3 * 67108864 + d2 = grind in
+      raw ∙ ap (λ w. h3 * w + d2) width in
+    let nest3 : h3 ≡ d4 * 2 ^ 26 + d3 =
+      let raw : h3 ≡ d4 * 67108864 + d3 = grind in
+      raw ∙ ap (λ w. d4 * w + d3) width in
+    eq_of_test_bit-eq packed (bit_and n 21267647620597763993911028882763415551) λ i.
+      elim (ltb i 26)
+        as (λ bit. ltb i 26 ≡ bit
+          → test_bit packed i ≡ test_bit (bit_and n 21267647620597763993911028882763415551) i) [
+        | true ↦ λ on.
+            let lt : i < 26 = (ltb-eq-true_iff i 26).0 on in
+            let left : test_bit packed i ≡ test_bit d0 i =
+              ap (λ v. test_bit v i) nest ∙ test_bit-mul-two-pow-add_of_lt 26 h1 d0 i lt in
+            let digit : test_bit d0 i ≡ test_bit n i =
+              let cut : test_bit (n % 67108864) i ≡ (ltb i 26 && test_bit n i) =
+                test_bit-mod-two-pow 26 n i in
+              cut ∙ rw on (true-and (test_bit n i)) in
+            let right : test_bit (bit_and n 21267647620597763993911028882763415551) i ≡ test_bit n i =
+              test_bit-bit_and n 21267647620597763993911028882763415551 i
+                ∙ ap (λ b. test_bit n i && b) (clamp_low i lt)
+                ∙ and-true (test_bit n i) in
+            left ∙ digit ∙ sym right
+        | false ↦ λ off.
+            let ge : 26 ≤ i = (ltb-eq-false_iff i 26).0 off in
+            elim (ltb i 52)
+              as (λ bit. ltb i 52 ≡ bit
+                → test_bit packed i ≡ test_bit (bit_and n 21267647620597763993911028882763415551) i) [
+              | true ↦ λ on.
+                  let lt : i < 52 = (ltb-eq-true_iff i 52).0 on in
+                  let j = i - 26 in
+                  let inside : j < 26 = omega (lt, ge) in
+                  let back : 26 + j ≡ i = omega ge in
+                  let left : test_bit packed i ≡ test_bit d1 j =
+                    ap (λ v. test_bit v i) nest
+                      ∙ test_bit-mul-two-pow-add_of_le 26 h1 d0 i d0_lt ge
+                      ∙ ap (λ v. test_bit v j) nest1
+                      ∙ test_bit-mul-two-pow-add_of_lt 26 h2 d1 j inside in
+                  let limb : test_bit d1 j ≡ (test_bit n i && test_bit 67108611 j) =
+                    let cut : test_bit (n / 67108864 % 67108864) j
+                        ≡ (ltb j 26 && test_bit (n / 67108864) j) =
+                      test_bit-mod-two-pow 26 (n / 67108864) j in
+                    let opened : ltb j 26 ≡ true = (ltb-eq-true_iff j 26).1 inside in
+                    let from_n : test_bit (n / 67108864) j ≡ test_bit n i =
+                      test_bit-div-two-pow 26 n j
+                        ∙ ap (λ k. test_bit n k) back in
+                    test_bit-bit_and (n / 67108864 % 67108864) 67108611 j
+                      ∙ ap (λ b. b && test_bit 67108611 j)
+                          (cut ∙ rw opened (true-and (test_bit (n / 67108864) j)) ∙ from_n) in
+                  let mask : test_bit 21267647620597763993911028882763415551 i ≡ test_bit 67108611 j =
+                    let shifted : 21267647620597763993911028882763415551 / 67108864
+                        ≡ 316912645408477842717037035267 = grind in
+                    let digit : 316912645408477842717037035267 % 67108864 ≡ 67108611 = grind in
+                    let opened : ltb j 26 ≡ true = (ltb-eq-true_iff j 26).1 inside in
+                    sym (ap (λ k. test_bit 21267647620597763993911028882763415551 k) back)
+                      ∙ sym (test_bit-div-two-pow 26 21267647620597763993911028882763415551 j)
+                      ∙ ap (λ v. test_bit v j) shifted
+                      ∙ sym (rw opened (true-and (test_bit 316912645408477842717037035267 j)))
+                      ∙ sym (test_bit-mod-two-pow 26 316912645408477842717037035267 j)
+                      ∙ ap (λ v. test_bit v j) digit in
+                  left ∙ limb
+                    ∙ ap (λ b. test_bit n i && b) (sym mask)
+                    ∙ sym (test_bit-bit_and n 21267647620597763993911028882763415551 i)
+              | false ↦ λ off52.
+                  let ge52 : 52 ≤ i = (ltb-eq-false_iff i 52).0 off52 in
+                  elim (ltb i 78)
+                    as (λ bit. ltb i 78 ≡ bit
+                      → test_bit packed i ≡ test_bit (bit_and n 21267647620597763993911028882763415551) i) [
+                    | true ↦ λ on.
+                        let lt : i < 78 = (ltb-eq-true_iff i 78).0 on in
+                        let j = i - 52 in
+                        let inside : j < 26 = omega (lt, ge52) in
+                        let back : 52 + j ≡ i = omega ge52 in
+                        let left : test_bit packed i ≡ test_bit d2 j =
+                          ap (λ v. test_bit v i) nest
+                            ∙ test_bit-mul-two-pow-add_of_le 26 h1 d0 i d0_lt ge
+                            ∙ ap (λ k. test_bit h1 k) (omega (ge, ge52))
+                            ∙ ap (λ v. test_bit v (i - 26)) nest1
+                            ∙ test_bit-mul-two-pow-add_of_le 26 h2 d1 (i - 26) d1_lt (omega ge52)
+                            ∙ ap (λ k. test_bit h2 k) (omega ge52)
+                            ∙ ap (λ v. test_bit v j) nest2
+                            ∙ test_bit-mul-two-pow-add_of_lt 26 h3 d2 j inside in
+                        let limb : test_bit d2 j ≡ (test_bit n i && test_bit 67092735 j) =
+                          let cut : test_bit (n / 4503599627370496 % 67108864) j
+                              ≡ (ltb j 26 && test_bit (n / 4503599627370496) j) =
+                            test_bit-mod-two-pow 26 (n / 4503599627370496) j in
+                          let opened : ltb j 26 ≡ true = (ltb-eq-true_iff j 26).1 inside in
+                          let twice : n / 4503599627370496 ≡ n / 67108864 / 67108864 =
+                            sym (div-div-eq-div-mul n 67108864 67108864) ∙ grind in
+                          let from_n : test_bit (n / 4503599627370496) j ≡ test_bit n i =
+                            let width : 67108864 ≡ 2 ^ 26 = grind in
+                            let up2 : 26 + (26 + j) ≡ 52 + j = omega in
+                            ap (λ v. test_bit v j) twice
+                              ∙ ap (λ v. test_bit (n / 67108864 / v) j) width
+                              ∙ test_bit-div-two-pow 26 (n / 67108864) j
+                              ∙ ap (λ v. test_bit (n / v) (26 + j)) width
+                              ∙ test_bit-div-two-pow 26 n (26 + j)
+                              ∙ ap (λ k. test_bit n k) up2
+                              ∙ ap (λ k. test_bit n k) (omega back) in
+                          test_bit-bit_and (n / 4503599627370496 % 67108864) 67092735 j
+                            ∙ ap (λ b. b && test_bit 67092735 j)
+                                (cut ∙ rw opened (true-and (test_bit (n / 4503599627370496) j)) ∙ from_n) in
+                        let mask : test_bit 21267647620597763993911028882763415551 i ≡ test_bit 67092735 j =
+                          let shifted : 21267647620597763993911028882763415551 / 4503599627370496
+                              ≡ 4722366413600412647679 = grind in
+                          let digit : 4722366413600412647679 % 67108864 ≡ 67092735 = grind in
+                          let opened : ltb j 26 ≡ true = (ltb-eq-true_iff j 26).1 inside in
+                          sym (ap (λ k. test_bit 21267647620597763993911028882763415551 k) back)
+                            ∙ sym (test_bit-div-two-pow 52 21267647620597763993911028882763415551 j)
+                            ∙ ap (λ v. test_bit v j) shifted
+                            ∙ sym (rw opened (true-and (test_bit 4722366413600412647679 j)))
+                            ∙ sym (test_bit-mod-two-pow 26 4722366413600412647679 j)
+                            ∙ ap (λ v. test_bit v j) digit in
+                        left ∙ limb
+                          ∙ ap (λ b. test_bit n i && b) (sym mask)
+                          ∙ sym (test_bit-bit_and n 21267647620597763993911028882763415551 i)
+                    | false ↦ λ off78.
+                        let ge78 : 78 ≤ i = (ltb-eq-false_iff i 78).0 off78 in
+                        elim (ltb i 104)
+                          as (λ bit. ltb i 104 ≡ bit
+                            → test_bit packed i
+                                ≡ test_bit (bit_and n 21267647620597763993911028882763415551) i) [
+                          | true ↦ λ on.
+                              let lt : i < 104 = (ltb-eq-true_iff i 104).0 on in
+                              let j = i - 78 in
+                              let inside : j < 26 = omega (lt, ge78) in
+                              let back : 78 + j ≡ i = omega ge78 in
+                              let left : test_bit packed i ≡ test_bit d3 j =
+                                ap (λ v. test_bit v i) nest
+                                  ∙ test_bit-mul-two-pow-add_of_le 26 h1 d0 i d0_lt ge
+                                  ∙ ap (λ k. test_bit h1 k) (omega (ge, ge78))
+                                  ∙ ap (λ v. test_bit v (i - 26)) nest1
+                                  ∙ test_bit-mul-two-pow-add_of_le 26 h2 d1 (i - 26) d1_lt (omega ge52)
+                                  ∙ ap (λ k. test_bit h2 k) (omega (ge52, ge78))
+                                  ∙ ap (λ v. test_bit v (i - 52)) nest2
+                                  ∙ test_bit-mul-two-pow-add_of_le 26 h3 d2 (i - 52) d2_lt (omega ge78)
+                                  ∙ ap (λ k. test_bit h3 k) (omega ge78)
+                                  ∙ ap (λ v. test_bit v j) nest3
+                                  ∙ test_bit-mul-two-pow-add_of_lt 26 d4 d3 j inside in
+                              let limb : test_bit d3 j ≡ (test_bit n i && test_bit 66076671 j) =
+                                let cut : test_bit (n / 302231454903657293676544 % 67108864) j
+                                    ≡ (ltb j 26 && test_bit (n / 302231454903657293676544) j) =
+                                  test_bit-mod-two-pow 26 (n / 302231454903657293676544) j in
+                                let opened : ltb j 26 ≡ true = (ltb-eq-true_iff j 26).1 inside in
+                                let halved : n / 4503599627370496 ≡ n / 67108864 / 67108864 =
+                                  sym (div-div-eq-div-mul n 67108864 67108864) ∙ grind in
+                                let thrice : n / 302231454903657293676544
+                                    ≡ n / 67108864 / 67108864 / 67108864 =
+                                  sym (div-div-eq-div-mul n 4503599627370496 67108864)
+                                    ∙ ap (λ v. v / 67108864) halved
+                                    ∙ grind in
+                                let from_n : test_bit (n / 302231454903657293676544) j ≡ test_bit n i =
+                                  let width : 67108864 ≡ 2 ^ 26 = grind in
+                                  let up2 : 26 + (26 + j) ≡ 52 + j = omega in
+                                  let up3 : 26 + (52 + j) ≡ 78 + j = omega in
+                                  ap (λ v. test_bit v j) thrice
+                                    ∙ ap (λ v. test_bit (n / 67108864 / 67108864 / v) j) width
+                                    ∙ test_bit-div-two-pow 26 (n / 67108864 / 67108864) j
+                                    ∙ ap (λ v. test_bit (n / 67108864 / v) (26 + j)) width
+                                    ∙ test_bit-div-two-pow 26 (n / 67108864) (26 + j)
+                                    ∙ ap (λ k. test_bit (n / 67108864) k) up2
+                                    ∙ ap (λ v. test_bit (n / v) (52 + j)) width
+                                    ∙ test_bit-div-two-pow 26 n (52 + j)
+                                    ∙ ap (λ k. test_bit n k) up3
+                                    ∙ ap (λ k. test_bit n k) (omega back) in
+                                test_bit-bit_and (n / 302231454903657293676544 % 67108864) 66076671 j
+                                  ∙ ap (λ b. b && test_bit 66076671 j)
+                                      (cut ∙ rw opened (true-and (test_bit (n / 302231454903657293676544) j))
+                                        ∙ from_n) in
+                              let mask : test_bit 21267647620597763993911028882763415551 i ≡ test_bit 66076671 j =
+                                let shifted : 21267647620597763993911028882763415551
+                                    / 302231454903657293676544 ≡ 70368743145471 = grind in
+                                let digit : 70368743145471 % 67108864 ≡ 66076671 = grind in
+                                let opened : ltb j 26 ≡ true = (ltb-eq-true_iff j 26).1 inside in
+                                sym (ap (λ k. test_bit 21267647620597763993911028882763415551 k) back)
+                                  ∙ sym (test_bit-div-two-pow 78 21267647620597763993911028882763415551 j)
+                                  ∙ ap (λ v. test_bit v j) shifted
+                                  ∙ sym (rw opened (true-and (test_bit 70368743145471 j)))
+                                  ∙ sym (test_bit-mod-two-pow 26 70368743145471 j)
+                                  ∙ ap (λ v. test_bit v j) digit in
+                              left ∙ limb
+                                ∙ ap (λ b. test_bit n i && b) (sym mask)
+                                ∙ sym (test_bit-bit_and n 21267647620597763993911028882763415551 i)
+                          | false ↦ λ off104.
+                              let ge104 : 104 ≤ i = (ltb-eq-false_iff i 104).0 off104 in
+                              elim (ltb i 130)
+                                as (λ bit. ltb i 130 ≡ bit
+                                  → test_bit packed i
+                                      ≡ test_bit (bit_and n 21267647620597763993911028882763415551) i) [
+                                | true ↦ λ on.
+                                    let lt : i < 130 = (ltb-eq-true_iff i 130).0 on in
+                                    let j = i - 104 in
+                                    let back : 104 + j ≡ i = omega ge104 in
+                                    let left : test_bit packed i ≡ test_bit d4 j =
+                                      ap (λ v. test_bit v i) nest
+                                        ∙ test_bit-mul-two-pow-add_of_le 26 h1 d0 i d0_lt ge
+                                        ∙ ap (λ k. test_bit h1 k) (omega (ge, ge104))
+                                        ∙ ap (λ v. test_bit v (i - 26)) nest1
+                                        ∙ test_bit-mul-two-pow-add_of_le 26 h2 d1 (i - 26) d1_lt (omega ge52)
+                                        ∙ ap (λ k. test_bit h2 k) (omega (ge52, ge104))
+                                        ∙ ap (λ v. test_bit v (i - 52)) nest2
+                                        ∙ test_bit-mul-two-pow-add_of_le 26 h3 d2 (i - 52) d2_lt (omega ge78)
+                                        ∙ ap (λ k. test_bit h3 k) (omega (ge78, ge104))
+                                        ∙ ap (λ v. test_bit v (i - 78)) nest3
+                                        ∙ test_bit-mul-two-pow-add_of_le 26 d4 d3 (i - 78) d3_lt (omega ge104)
+                                        ∙ ap (λ k. test_bit d4 k) (omega ge104) in
+                                    let limb : test_bit d4 j ≡ (test_bit n i && test_bit 1048575 j) =
+                                      let from_n : test_bit (n / 20282409603651670423947251286016) j ≡ test_bit n i =
+                                        let halved : n / 4503599627370496 ≡ n / 67108864 / 67108864 =
+                                          sym (div-div-eq-div-mul n 67108864 67108864) ∙ grind in
+                                        let thrice : n / 302231454903657293676544
+                                            ≡ n / 67108864 / 67108864 / 67108864 =
+                                          sym (div-div-eq-div-mul n 4503599627370496 67108864)
+                                            ∙ ap (λ v. v / 67108864) halved
+                                            ∙ grind in
+                                        let four : n / 20282409603651670423947251286016
+                                            ≡ n / 67108864 / 67108864 / 67108864 / 67108864 =
+                                          sym (div-div-eq-div-mul n 302231454903657293676544 67108864)
+                                            ∙ ap (λ v. v / 67108864) thrice
+                                            ∙ grind in
+                                        let width : 67108864 ≡ 2 ^ 26 = grind in
+                                        let up2 : 26 + (26 + j) ≡ 52 + j = omega in
+                                        let up3 : 26 + (52 + j) ≡ 78 + j = omega in
+                                        let up4 : 26 + (78 + j) ≡ 104 + j = omega in
+                                        ap (λ v. test_bit v j) four
+                                          ∙ ap (λ v. test_bit (n / 67108864 / 67108864 / 67108864 / v) j) width
+                                          ∙ test_bit-div-two-pow 26
+                                              (n / 67108864 / 67108864 / 67108864) j
+                                          ∙ ap (λ v. test_bit (n / 67108864 / 67108864 / v) (26 + j)) width
+                                          ∙ test_bit-div-two-pow 26
+                                              (n / 67108864 / 67108864) (26 + j)
+                                          ∙ ap (λ k. test_bit (n / 67108864 / 67108864) k) up2
+                                          ∙ ap (λ v. test_bit (n / 67108864 / v) (52 + j)) width
+                                          ∙ test_bit-div-two-pow 26 (n / 67108864) (52 + j)
+                                          ∙ ap (λ k. test_bit (n / 67108864) k) up3
+                                          ∙ ap (λ v. test_bit (n / v) (78 + j)) width
+                                          ∙ test_bit-div-two-pow 26 n (78 + j)
+                                          ∙ ap (λ k. test_bit n k) up4
+                                          ∙ ap (λ k. test_bit n k) (omega back) in
+                                      test_bit-bit_and (n / 20282409603651670423947251286016) 1048575 j
+                                        ∙ ap (λ b. b && test_bit 1048575 j) from_n in
+                                    let mask : test_bit 21267647620597763993911028882763415551 i
+                                        ≡ test_bit 1048575 j =
+                                      let shifted : 21267647620597763993911028882763415551
+                                          / 20282409603651670423947251286016 ≡ 1048575 = grind in
+                                      sym (ap (λ k. test_bit 21267647620597763993911028882763415551 k) back)
+                                        ∙ sym (test_bit-div-two-pow 104
+                                            21267647620597763993911028882763415551 j)
+                                        ∙ ap (λ v. test_bit v j) shifted in
+                                    left ∙ limb
+                                      ∙ ap (λ b. test_bit n i && b) (sym mask)
+                                      ∙ sym (test_bit-bit_and n 21267647620597763993911028882763415551 i)
+                                | false ↦ λ off130.
+                                    let ge130 : 130 ≤ i = (ltb-eq-false_iff i 130).0 off130 in
+                                    let d4_raw : d4 ≤ 1048575 =
+                                      bit_and-le_right (n / 20282409603651670423947251286016) 1048575 in
+                                    let d4_lt : d4 < 67108864 = omega d4_raw in
+                                    let packed_lt : packed < 2 ^ 130 =
+                                      grind (d0_lt, d1_lt, d2_lt, d3_lt, d4_lt, nest) in
+                                    let wide : 2 ^ 130 ≡ 1361129467683753853853498429727072845824 = grind in
+                                    let small : packed < 1361129467683753853853498429727072845824 =
+                                      rw (sym wide) packed_lt in
+                                    let gone : test_bit packed i ≡ false =
+                                      test_bit_of_lt-two-pow 130 packed i (rw wide small) ge130 in
+                                    let clamp_small : 21267647620597763993911028882763415551
+                                        < 1361129467683753853853498429727072845824 = grind in
+                                    let masked_small : bit_and n 21267647620597763993911028882763415551
+                                        < 1361129467683753853853498429727072845824 =
+                                      omega (bit_and-le_right n 21267647620597763993911028882763415551, clamp_small) in
+                                    let clear : test_bit (bit_and n 21267647620597763993911028882763415551) i
+                                        ≡ false =
+                                      test_bit_of_lt-two-pow 130
+                                        (bit_and n 21267647620597763993911028882763415551) i
+                                        (rw wide masked_small) ge130 in
+                                    gone ∙ sym clear
+                              ] refl
+                        ] refl
+                  ] refl
+            ] refl
+      ] refl
+
+-- The clamped r limbs pack to the RFC clamped integer.
+pub r_packed : (key : List ℕ)
+    → length key ≡ 32
+    → ((i : ℕ) → i < 32 → get_or key i 0 < 256)
+    → pack5 (r_limbs key) ≡ key_r key
+unfolding r_limbs pack5 key_r clamp_rfc le_word get_or
+r_packed key key_len below =
+    let head = take 16 key in
+    let head_len : length head ≡ 16 = length-take_of_le 16 key (omega key_len) in
+    let head_below : (i : ℕ) → i < length head → get_or head i 0 < 256 =
+      λ i lt.
+        let slot : i < 16 = rw (sym head_len) lt in
+        rw (get_or-take 16 key i 0 slot) (below i (omega slot)) in
+    let n = of_little_endian head in
+    let two : 4 ≡ 2 ^ 2 = grind in
+    let four : 16 ≡ 2 ^ 4 = grind in
+    let six : 64 ≡ 2 ^ 6 = grind in
+    let eight : 256 ≡ 2 ^ 8 = grind in
+    let scale1 : 256 ^ 3 * 2 ^ 2 ≡ 67108864 = grind in
+    let scale2 : 256 ^ 6 * 2 ^ 4 ≡ 4503599627370496 = grind in
+    let scale3 : 256 ^ 9 * 2 ^ 6 ≡ 302231454903657293676544 = grind in
+    let sub1 : bit_and 67108863 67108611 ≡ 67108611 = grind in
+    let sub2 : bit_and 67108863 67092735 ≡ 67092735 = grind in
+    let sub3 : bit_and 67108863 66076671 ≡ 66076671 = grind in
+    let d0 : bit_and (le_word key 0) 67108863 ≡ n % 67108864 =
+      ap (λ w. bit_and w 67108863) (sym (same_window key 0 omega))
+        ∙ limb0 head head_len head_below in
+    let d1 : bit_and (le_word key 3 / 4) 67108611 ≡ bit_and (n / 67108864 % 67108864) 67108611 =
+      ap (λ w. bit_and (w / 4) 67108611) (sym (same_window key 3 omega))
+        ∙ ap (λ w. bit_and (le_word head 3 / w) 67108611) two
+        ∙ ap (λ m. bit_and (le_word head 3 / 2 ^ 2) m) (sym sub1)
+        ∙ sym (bit_and_assoc (le_word head 3 / 2 ^ 2) 67108863 67108611)
+        ∙ ap (λ v. bit_and v 67108611)
+            (limb_shift head 3 2 head_len head_below omega omega
+              ∙ ap (λ v. n / v % 67108864) scale1) in
+    let d2 : bit_and (le_word key 6 / 16) 67092735 ≡ bit_and (n / 4503599627370496 % 67108864) 67092735 =
+      ap (λ w. bit_and (w / 16) 67092735) (sym (same_window key 6 omega))
+        ∙ ap (λ w. bit_and (le_word head 6 / w) 67092735) four
+        ∙ ap (λ m. bit_and (le_word head 6 / 2 ^ 4) m) (sym sub2)
+        ∙ sym (bit_and_assoc (le_word head 6 / 2 ^ 4) 67108863 67092735)
+        ∙ ap (λ v. bit_and v 67092735)
+            (limb_shift head 6 4 head_len head_below omega omega
+              ∙ ap (λ v. n / v % 67108864) scale2) in
+    let d3 : bit_and (le_word key 9 / 64) 66076671
+        ≡ bit_and (n / 302231454903657293676544 % 67108864) 66076671 =
+      ap (λ w. bit_and (w / 64) 66076671) (sym (same_window key 9 omega))
+        ∙ ap (λ w. bit_and (le_word head 9 / w) 66076671) six
+        ∙ ap (λ m. bit_and (le_word head 9 / 2 ^ 6) m) (sym sub3)
+        ∙ sym (bit_and_assoc (le_word head 9 / 2 ^ 6) 67108863 66076671)
+        ∙ ap (λ v. bit_and v 66076671)
+            (limb_shift head 9 6 head_len head_below omega omega
+              ∙ ap (λ v. n / v % 67108864) scale3) in
+    let d4 : bit_and (le_word key 12 / 256) 1048575 ≡ bit_and (n / 20282409603651670423947251286016) 1048575 =
+      ap (λ w. bit_and (w / 256) 1048575) (sym (same_window key 12 omega))
+        ∙ ap (λ w. bit_and (le_word head 12 / w) 1048575) eight
+        ∙ ap (λ v. bit_and v 1048575) (limb4_shift head head_len head_below) in
+    let packed : pack5 (r_limbs key)
+        ≡ n % 67108864
+          + bit_and (n / 67108864 % 67108864) 67108611 * 67108864
+          + bit_and (n / 4503599627370496 % 67108864) 67092735 * 4503599627370496
+          + bit_and (n / 302231454903657293676544 % 67108864) 66076671 * 302231454903657293676544
+          + bit_and (n / 20282409603651670423947251286016) 1048575 * 20282409603651670423947251286016 =
+      ap (λ v. v
+          + bit_and (le_word key 3 / 4) 67108611 * 67108864
+          + bit_and (le_word key 6 / 16) 67092735 * 4503599627370496
+          + bit_and (le_word key 9 / 64) 66076671 * 302231454903657293676544
+          + bit_and (le_word key 12 / 256) 1048575 * 20282409603651670423947251286016) d0
+        ∙ ap (λ v. n % 67108864 + v * 67108864
+          + bit_and (le_word key 6 / 16) 67092735 * 4503599627370496
+          + bit_and (le_word key 9 / 64) 66076671 * 302231454903657293676544
+          + bit_and (le_word key 12 / 256) 1048575 * 20282409603651670423947251286016) d1
+        ∙ ap (λ v. n % 67108864
+          + bit_and (n / 67108864 % 67108864) 67108611 * 67108864
+          + v * 4503599627370496
+          + bit_and (le_word key 9 / 64) 66076671 * 302231454903657293676544
+          + bit_and (le_word key 12 / 256) 1048575 * 20282409603651670423947251286016) d2
+        ∙ ap (λ v. n % 67108864
+          + bit_and (n / 67108864 % 67108864) 67108611 * 67108864
+          + bit_and (n / 4503599627370496 % 67108864) 67092735 * 4503599627370496
+          + v * 302231454903657293676544
+          + bit_and (le_word key 12 / 256) 1048575 * 20282409603651670423947251286016) d3
+        ∙ ap (λ v. n % 67108864
+          + bit_and (n / 67108864 % 67108864) 67108611 * 67108864
+          + bit_and (n / 4503599627370496 % 67108864) 67092735 * 4503599627370496
+          + bit_and (n / 302231454903657293676544 % 67108864) 66076671 * 302231454903657293676544
+          + v * 20282409603651670423947251286016) d4 in
+    packed ∙ clamp_digits n (block_bound head head_len head_below)
+
+-- The four s words pack to the second half of the key.
+pub s_packed : (key : List ℕ)
+    → length key ≡ 32
+    → pack4 (s_words key) ≡ key_s key
+unfolding s_words pack4 key_s le_word get_or
+s_packed key key_len =
+    let tail = drop 16 key in
+    let tail_len : length tail ≡ 16 = length-drop 16 key ∙ omega key_len in
+    let p0 = take 4 tail in
+    let p1 = take 4 (drop 4 tail) in
+    let p2 = take 4 (drop 8 tail) in
+    let p3 = take 4 (drop 12 tail) in
+    let d0 : tail ≡ p0 ++ drop 4 tail = sym (take-append-drop 4 tail) in
+    let d1 : drop 4 tail ≡ p1 ++ drop 8 tail =
+      sym (take-append-drop 4 (drop 4 tail)) ∙ ap (λ t. p1 ++ t) (drop-drop 4 4 tail) in
+    let d2 : drop 8 tail ≡ p2 ++ drop 12 tail =
+      sym (take-append-drop 4 (drop 8 tail)) ∙ ap (λ t. p2 ++ t) (drop-drop 4 8 tail) in
+    let d3 : drop 12 tail ≡ p3 =
+      let rest : length (drop 12 tail) ≡ 4 = length-drop 12 tail ∙ omega tail_len in
+      sym (take_of_length-le (drop 12 tail) {i = 4} (rw rest (le_refl 4))) in
+    let l0 : length p0 ≡ 4 = length-take_of_le 4 tail (omega tail_len) in
+    let l1 : length p1 ≡ 4 =
+      length-take_of_le 4 (drop 4 tail) (rw (length-drop 4 tail ∙ ap (λ n. n - 4) tail_len) omega) in
+    let l2 : length p2 ≡ 4 =
+      length-take_of_le 4 (drop 8 tail) (rw (length-drop 8 tail ∙ ap (λ n. n - 8) tail_len) omega) in
+    let pow4 : 256 ^ 4 ≡ 4294967296 = grind in
+    let joined : of_little_endian tail
+        ≡ of_little_endian p0
+          + of_little_endian p1 * 4294967296
+          + of_little_endian p2 * 18446744073709551616
+          + of_little_endian p3 * 79228162514264337593543950336 =
+      ap of_little_endian d0
+        ∙ le_append p0 (drop 4 tail)
+        ∙ ap (λ n. of_little_endian p0 + 256 ^ n * of_little_endian (drop 4 tail)) l0
+        ∙ ap (λ n. of_little_endian p0 + n * of_little_endian (drop 4 tail)) pow4
+        ∙ ap (λ v. of_little_endian p0 + 4294967296 * of_little_endian v) d1
+        ∙ ap (λ v. of_little_endian p0 + 4294967296 * v)
+            (le_append p1 (drop 8 tail)
+              ∙ ap (λ n. of_little_endian p1 + 256 ^ n * of_little_endian (drop 8 tail)) l1
+              ∙ ap (λ n. of_little_endian p1 + n * of_little_endian (drop 8 tail)) pow4
+              ∙ ap (λ v. of_little_endian p1 + 4294967296 * of_little_endian v) d2
+              ∙ ap (λ v. of_little_endian p1 + 4294967296 * v)
+                  (le_append p2 (drop 12 tail)
+                    ∙ ap (λ n. of_little_endian p2 + 256 ^ n * of_little_endian (drop 12 tail)) l2
+                    ∙ ap (λ n. of_little_endian p2 + n * of_little_endian (drop 12 tail)) pow4
+                    ∙ ap (λ v. of_little_endian p2 + 4294967296 * of_little_endian v) d3))
+        ∙ grind in
+    let w0 : le_word key 16 ≡ of_little_endian p0 = refl in
+    let w1 : le_word key 20 ≡ of_little_endian p1 =
+      ap (λ t. of_little_endian (take 4 t)) (sym (drop-drop 4 16 key)) in
+    let w2 : le_word key 24 ≡ of_little_endian p2 =
+      ap (λ t. of_little_endian (take 4 t)) (sym (drop-drop 8 16 key)) in
+    let w3 : le_word key 28 ≡ of_little_endian p3 =
+      ap (λ t. of_little_endian (take 4 t)) (sym (drop-drop 12 16 key)) in
+    let taken : take 32 key ≡ key = take_of_length-le key {i = 32} (rw key_len (le_refl 32)) in
+    ap (λ v. v
+        + le_word key 20 * 4294967296
+        + le_word key 24 * 18446744073709551616
+        + le_word key 28 * 79228162514264337593543950336) w0
+      ∙ ap (λ v. of_little_endian p0 + v * 4294967296
+        + le_word key 24 * 18446744073709551616
+        + le_word key 28 * 79228162514264337593543950336) w1
+      ∙ ap (λ v. of_little_endian p0 + of_little_endian p1 * 4294967296
+        + v * 18446744073709551616
+        + le_word key 28 * 79228162514264337593543950336) w2
+      ∙ ap (λ v. of_little_endian p0 + of_little_endian p1 * 4294967296
+        + of_little_endian p2 * 18446744073709551616
+        + v * 79228162514264337593543950336) w3
+      ∙ sym joined
+      ∙ ap of_little_endian (ap (drop 16) (sym taken))
+
+-- A reduced accumulator stays reduced while bytes are fed.
+pub feed_lt : (h r : ℕ) (buf : List ℕ) (filled : ℕ) (bytes : List ℕ)
+    → h < p1305
+    → feed_h h r buf filled bytes < p1305
+unfolding feed feed_h absorb_n p1305
+feed_lt h r buf filled [] small = small
+feed_lt h r buf filled (b ∷ rest) small =
+    elim (eqb (filled + 1) 16)
+      as (λ bit. eqb (filled + 1) 16 ≡ bit
+        → feed_h h r buf filled (b ∷ rest) < p1305) [
+      | true ↦ λ on.
+          let reduced : absorb_n h r (full_block (set buf filled b)) < p1305 =
+            mod-lt (((h + full_block (set buf filled b)) * r)) {m = p1305} omega in
+          rw on (feed_lt (absorb_n h r (full_block (set buf filled b))) r (set buf filled b) 0 rest reduced)
+      | false ↦ λ off.
+          rw off (feed_lt h r (set buf filled b) (filled + 1) rest small)
+    ] refl
+
+-- Feeding keeps the buffer length.
+pub feed_len : (h r : ℕ) (buf bytes : List ℕ) (filled n : ℕ)
+    → length buf ≡ n
+    → length (feed_buf h r buf filled bytes) ≡ n
+unfolding feed feed_buf
+feed_len h r buf [] filled n buf_len = buf_len
+feed_len h r buf (b ∷ rest) filled n buf_len =
+    elim (eqb (filled + 1) 16)
+      as (λ bit. eqb (filled + 1) 16 ≡ bit
+        → length (feed_buf h r buf filled (b ∷ rest)) ≡ n) [
+      | true ↦ λ on.
+          rw on (feed_len (absorb_n h r (full_block (set buf filled b))) r (set buf filled b) rest 0 n
+            (length-set buf filled b ∙ buf_len))
+      | false ↦ λ off.
+          rw off (feed_len h r (set buf filled b) rest (filled + 1) n (length-set buf filled b ∙ buf_len))
+    ] refl
+
+-- From a partial block, the pending count is the start plus the new bytes, modulo 16.
+pub feed_filled_eq : (h r : ℕ) (buf bytes : List ℕ) (filled : ℕ)
+    → filled < 16
+    → feed_filled h r buf filled bytes ≡ (filled + length bytes) % 16
+unfolding feed feed_filled
+feed_filled_eq h r buf [] filled room =
+    let small : filled % 16 ≡ filled = mod-eq_of_lt room in
+    sym small ∙ ap (λ n. n % 16) (sym (add-zero filled))
+feed_filled_eq h r buf (b ∷ rest) filled room =
+    elim (eqb (filled + 1) 16)
+      as (λ bit. eqb (filled + 1) 16 ≡ bit
+        → feed_filled h r buf filled (b ∷ rest) ≡ (filled + length (b ∷ rest)) % 16) [
+      | true ↦ λ on.
+          let full : filled + 1 ≡ 16 = (eqb-eq-true_iff (filled + 1) 16).0 on in
+          let stepped : feed_filled (absorb_n h r (full_block (set buf filled b))) r (set buf filled b) 0 rest
+              ≡ length rest % 16 =
+            feed_filled_eq (absorb_n h r (full_block (set buf filled b))) r (set buf filled b) rest 0 omega
+              ∙ ap (λ n. n % 16) (zero-add (length rest)) in
+          let aligned : (filled + length (b ∷ rest)) % 16 ≡ length rest % 16 =
+            let counted : filled + length (b ∷ rest) ≡ 16 + length rest = omega full in
+            ap (λ n. n % 16) counted
+              ∙ ap (λ n. (n + length rest) % 16) (mul_comm 16 1 ∙ sym (one-mul 16))
+              ∙ mul-add-mod_self_left 16 1 (length rest) in
+          rw on stepped ∙ sym aligned
+      | false ↦ λ off.
+          let room1 : filled + 1 < 16 =
+            let not_full : filled + 1 ≢ 16 = (eqb-eq-false_iff (filled + 1) 16).0 off in
+            omega (room, not_full) in
+          let stepped : feed_filled h r (set buf filled b) (filled + 1) rest
+              ≡ (filled + 1 + length rest) % 16 =
+            feed_filled_eq h r (set buf filled b) rest (filled + 1) room1 in
+          let counted : filled + 1 + length rest ≡ filled + length (b ∷ rest) = omega in
+          rw off stepped ∙ ap (λ n. n % 16) counted
+    ] refl
+
+pad_zeros_len : (n : ℕ) → length (pad_zeros n) ≡ n
+unfolding pad_zeros
+pad_zeros_len zero = refl
+pad_zeros_len (suc n) = ap suc (pad_zeros_len n)
+
+zeros_at : (k : ℕ) (n : ℕ) → k < length (pad_zeros n) → get_or (pad_zeros n) k 0 ≡ 0
+unfolding pad_zeros get_or
+zeros_at k zero lt = absurd (omega lt)
+zeros_at zero (suc n) lt = refl
+zeros_at (suc k) (suc n) lt = zeros_at k n (omega lt)
+
+-- Writing zeros from `filled` fills the block out to `zero_pad`.
+written_zeros : (buf : List ℕ) (filled : ℕ)
+    → length buf ≡ 16
+    → filled < 16
+    → written buf filled (pad_zeros (16 - filled)) ≡ zero_pad buf filled
+unfolding zero_pad
+written_zeros buf filled buf_len room =
+    ext_get_or 0 (written buf filled (pad_zeros (16 - filled))) (zero_pad buf filled)
+      (written_len buf (pad_zeros (16 - filled)) filled ∙ buf_len
+        ∙ sym (length-append (take filled buf) (replicate (16 - filled) 0)
+          ∙ ap (λ n. n + length {A = ℕ} (replicate (16 - filled) 0))
+              (length-take_of_le filled buf (rw buf_len (omega room)))
+          ∙ ap (λ n. filled + n) (length-replicate (16 - filled) 0)
+          ∙ omega room))
+      λ i inside.
+        let below : i < 16 = rw (sym buf_len) (rw (sym (written_len buf (pad_zeros (16 - filled)) filled)) inside) in
+        let split : (i < filled) ⊎ (filled ≤ i) = omega in
+        elim split [
+          | inl before ↦
+              written_before buf (pad_zeros (16 - filled)) filled i before
+                ∙ sym (get_or-take filled buf i 0 before)
+                ∙ sym (get_or-append (take filled buf) (replicate (16 - filled) 0) 0 i
+                    (rw (length-take_of_le filled buf (rw buf_len (omega room))) before))
+          | inr later ↦
+              let k = i - filled in
+              let slot : k < 16 - filled = omega (later, below, room) in
+              let at : filled + k ≡ i = omega later in
+              let zero_k : k < length (pad_zeros (16 - filled)) = rw (pad_zeros_len (16 - filled)) slot in
+              let wrote : get_or (written buf filled (pad_zeros (16 - filled))) i 0 ≡ 0 =
+                subst (λ n. get_or (written buf filled (pad_zeros (16 - filled))) n 0 ≡ 0) at
+                  (written_at buf (pad_zeros (16 - filled)) filled k buf_len
+                      (rw (pad_zeros_len (16 - filled)) (omega room))
+                      zero_k
+                    ∙ zeros_at k (16 - filled) zero_k) in
+              let past : length (take filled buf) ≤ i =
+                rw (length-take_of_le filled buf (rw buf_len (omega room))) later in
+              wrote
+                ∙ sym (get_or-replicate 0 0 (16 - filled) slot)
+                ∙ ap (λ n. get_or (replicate (16 - filled) 0) (i - n) 0)
+                    (sym (length-take_of_le filled buf (rw buf_len (omega room))))
+                ∙ sym (get_or-append_right (take filled buf) (replicate (16 - filled) 0) 0 i past)
+        ]
+
+-- Padding a pending block is the same hash as feeding the RFC zero pad.
+pub pad_closes : (h r : ℕ) (buf msg : List ℕ)
+    → length buf ≡ 16
+    → pad_hash (feed h r buf 0 msg).0 r (feed_buf h r buf 0 msg) (feed_filled h r buf 0 msg)
+        ≡ feed_h h r buf 0 (pad16 msg)
+      × (feed_filled h r buf 0 (pad16 msg) ≡ 0)
+unfolding pad_hash pad16 feed feed_h feed_buf feed_filled
+pad_closes h r buf msg buf_len =
+    let rem = length msg % 16 in
+    let filled_is : feed_filled h r buf 0 msg ≡ rem =
+      feed_filled_eq h r buf msg 0 omega ∙ ap (λ n. n % 16) (zero-add (length msg)) in
+    elim (eqb rem 0)
+      as (λ bit. eqb rem 0 ≡ bit
+        → pad_hash (feed h r buf 0 msg).0 r (feed_buf h r buf 0 msg) (feed_filled h r buf 0 msg)
+            ≡ feed_h h r buf 0 (pad16 msg)
+          × (feed_filled h r buf 0 (pad16 msg) ≡ 0)) [
+      | true ↦ λ on.
+          let rem0 : rem ≡ 0 = (eqb-eq-true_iff rem 0).0 on in
+          let quiet : ltb 0 rem ≡ false = (ltb-eq-false_iff 0 rem).1 (omega rem0) in
+          let same : pad16 msg ≡ msg =
+            subst (λ bit. cond bit (msg ++ pad_zeros (16 - rem)) msg ≡ msg) (sym quiet) refl in
+          let filled0 : feed_filled h r buf 0 msg ≡ 0 = filled_is ∙ rem0 in
+          let opened : eqb (feed_filled h r buf 0 msg) 0 ≡ true = (eqb-eq-true_iff _ 0).1 filled0 in
+          ( subst (λ bit. cond bit (feed h r buf 0 msg).0
+                (absorb_n (feed h r buf 0 msg).0 r (full_block (zero_pad (feed_buf h r buf 0 msg) (feed_filled h r buf 0 msg))))
+              ≡ (feed h r buf 0 msg).0)
+              (sym opened)
+              (cond_true (feed h r buf 0 msg).0
+                (absorb_n (feed h r buf 0 msg).0 r (full_block (zero_pad (feed_buf h r buf 0 msg) (feed_filled h r buf 0 msg)))))
+              ∙ ap (λ bs. feed_h h r buf 0 bs) (sym same)
+          , ap (λ bs. feed_filled h r buf 0 bs) same ∙ filled0 )
+      | false ↦ λ off.
+          let rem_ne : rem ≢ 0 = (eqb-eq-false_iff rem 0).0 off in
+          let room : rem < 16 = mod-lt (length msg) {m = 16} omega in
+          let live : ltb 0 rem ≡ true = (ltb-eq-true_iff 0 rem).1 (omega rem_ne) in
+          let padded : pad16 msg ≡ msg ++ pad_zeros (16 - rem) =
+            subst (λ bit. cond bit (msg ++ pad_zeros (16 - rem)) msg ≡ msg ++ pad_zeros (16 - rem)) (sym live) refl in
+          let filled_rem : feed_filled h r buf 0 msg ≡ rem = filled_is in
+          let room_f : feed_filled h r buf 0 msg < 16 = rw filled_rem room in
+          let zeros_len : length (pad_zeros (16 - rem)) ≡ 16 - rem = pad_zeros_len (16 - rem) in
+          let closes : feed (feed h r buf 0 msg).0 r (feed_buf h r buf 0 msg) (feed_filled h r buf 0 msg)
+                (pad_zeros (16 - rem))
+              ≡ (absorb_n (feed h r buf 0 msg).0 r
+                    (full_block (written (feed_buf h r buf 0 msg) (feed_filled h r buf 0 msg) (pad_zeros (16 - rem))))
+                , written (feed_buf h r buf 0 msg) (feed_filled h r buf 0 msg) (pad_zeros (16 - rem))
+                , 0) =
+            feed_close (feed h r buf 0 msg).0 r (feed_buf h r buf 0 msg) (pad_zeros (16 - rem))
+              (feed_filled h r buf 0 msg)
+              (feed_len h r buf msg 0 16 buf_len)
+              room_f
+              (rw filled_rem (rw zeros_len (omega room))) in
+          let block : written (feed_buf h r buf 0 msg) (feed_filled h r buf 0 msg) (pad_zeros (16 - rem))
+              ≡ zero_pad (feed_buf h r buf 0 msg) (feed_filled h r buf 0 msg) =
+            rw filled_rem
+              (written_zeros (feed_buf h r buf 0 msg) rem (feed_len h r buf msg 0 16 buf_len) room) in
+          let fed : feed h r buf 0 (pad16 msg)
+              ≡ feed (feed h r buf 0 msg).0 r (feed_buf h r buf 0 msg) (feed_filled h r buf 0 msg)
+                  (pad_zeros (16 - rem)) =
+            ap (λ bs. feed h r buf 0 bs) padded ∙ feed_append h r buf 0 msg (pad_zeros (16 - rem)) in
+          let filled_ne : feed_filled h r buf 0 msg ≢ 0 = λ eq. absurd (omega (filled_rem, rem_ne, eq)) in
+          let opened : eqb (feed_filled h r buf 0 msg) 0 ≡ false = (eqb-eq-false_iff _ 0).1 filled_ne in
+          ( subst (λ bit. cond bit (feed h r buf 0 msg).0
+                (absorb_n (feed h r buf 0 msg).0 r (full_block (zero_pad (feed_buf h r buf 0 msg) (feed_filled h r buf 0 msg))))
+              ≡ absorb_n (feed h r buf 0 msg).0 r (full_block (zero_pad (feed_buf h r buf 0 msg) (feed_filled h r buf 0 msg))))
+              (sym opened)
+              (cond_false (feed h r buf 0 msg).0
+                (absorb_n (feed h r buf 0 msg).0 r (full_block (zero_pad (feed_buf h r buf 0 msg) (feed_filled h r buf 0 msg)))))
+              ∙ ap (λ bs. absorb_n (feed h r buf 0 msg).0 r (full_block bs)) (sym block)
+              ∙ sym (ap (λ st. st.0) closes)
+              ∙ sym (ap (λ st. st.0) fed)
+          , ap (λ st. st.2) fed ∙ ap (λ st. st.2) closes )
+    ] refl
+
+-- After the RFC pad, the hash is the polynomial of the padded bytes.
+pub pad_poly : (h r : ℕ) (buf msg : List ℕ)
+    → length buf ≡ 16
+    → pad_hash (feed h r buf 0 msg).0 r (feed_buf h r buf 0 msg) (feed_filled h r buf 0 msg)
+        ≡ poly_go (length (pad16 msg)) h r (pad16 msg)
+unfolding feed_buf feed feed_filled last_hash feed_h
+pad_poly h r buf msg buf_len =
+    let closed = pad_closes h r buf msg buf_len in
+    let done : last_hash (feed h r buf 0 (pad16 msg)).0 r
+        (feed_buf h r buf 0 (pad16 msg)) (feed_filled h r buf 0 (pad16 msg))
+        ≡ poly_go (length (pad16 msg)) h r (pad16 msg) =
+      feed_done h r buf (pad16 msg) buf_len in
+    let on : eqb (feed_filled h r buf 0 (pad16 msg)) 0 ≡ true =
+      (eqb-eq-true_iff (feed_filled h r buf 0 (pad16 msg)) 0).1 closed.1 in
+    closed.0
+      ∙ sym (subst (λ bit. cond bit (feed h r buf 0 (pad16 msg)).0
+            (absorb_n (feed h r buf 0 (pad16 msg)).0 r
+              (block_n (take (feed_filled h r buf 0 (pad16 msg)) (feed_buf h r buf 0 (pad16 msg)))))
+          ≡ (feed h r buf 0 (pad16 msg)).0)
+          (sym on)
+          (cond_true (feed h r buf 0 (pad16 msg)).0
+            (absorb_n (feed h r buf 0 (pad16 msg)).0 r
+              (block_n (take (feed_filled h r buf 0 (pad16 msg)) (feed_buf h r buf 0 (pad16 msg)))))))
+      ∙ done
+
+-- A reduced hash stays reduced after the AEAD pad.
+pub pad_lt : (h r : ℕ) (buf : List ℕ) (filled : ℕ)
+    → h < p1305
+    → pad_hash h r buf filled < p1305
+unfolding pad_hash absorb_n p1305
+pad_lt h r buf filled small =
+    elim (eqb filled 0)
+      as (λ bit. eqb filled 0 ≡ bit → pad_hash h r buf filled < p1305) [
+        | true ↦ λ same. subst (λ bit. cond bit h (absorb_n h r (full_block (zero_pad buf filled))) < p1305) (sym same) small
+        | false ↦ λ same.
+            subst (λ bit. cond bit h (absorb_n h r (full_block (zero_pad buf filled))) < p1305) (sym same)
+              (mod-lt ((h + full_block (zero_pad buf filled)) * r) {m = p1305} omega)
+      ] refl
+
+-- A prefix whose feed ends on a block boundary splits the polynomial.
+pub poly_cat : (h r : ℕ) (buf xs ys : List ℕ)
+    → length buf ≡ 16
+    → feed_filled h r buf 0 xs ≡ 0
+    → poly_go (length (xs ++ ys)) h r (xs ++ ys)
+        ≡ poly_go (length ys) (poly_go (length xs) h r xs) r ys
+unfolding last_hash feed feed_filled feed_buf feed_h
+poly_cat h r buf xs ys buf_len ended =
+    let left : poly_go (length xs) h r xs ≡ feed_h h r buf 0 xs =
+      let done = feed_done h r buf xs buf_len in
+      let on : eqb (feed_filled h r buf 0 xs) 0 ≡ true = (eqb-eq-true_iff _ 0).1 ended in
+      sym done
+        ∙ subst (λ bit. cond bit (feed h r buf 0 xs).0
+              (absorb_n (feed h r buf 0 xs).0 r (block_n (take (feed_filled h r buf 0 xs) (feed_buf h r buf 0 xs))))
+            ≡ (feed h r buf 0 xs).0)
+            (sym on)
+            (cond_true (feed h r buf 0 xs).0
+              (absorb_n (feed h r buf 0 xs).0 r (block_n (take (feed_filled h r buf 0 xs) (feed_buf h r buf 0 xs))))) in
+    let buf1_len : length (feed_buf h r buf 0 xs) ≡ 16 = feed_len h r buf xs 0 16 buf_len in
+    let joined : feed h r buf 0 (xs ++ ys)
+        ≡ feed (feed_h h r buf 0 xs) r (feed_buf h r buf 0 xs) 0 ys =
+      feed_append h r buf 0 xs ys
+        ∙ ap (λ f. feed (feed_h h r buf 0 xs) r (feed_buf h r buf 0 xs) f ys) ended in
+    let whole : last_hash (feed h r buf 0 (xs ++ ys)).0 r
+        (feed_buf h r buf 0 (xs ++ ys)) (feed_filled h r buf 0 (xs ++ ys))
+        ≡ poly_go (length (xs ++ ys)) h r (xs ++ ys) =
+      feed_done h r buf (xs ++ ys) buf_len in
+    let rest : last_hash (feed (feed_h h r buf 0 xs) r (feed_buf h r buf 0 xs) 0 ys).0 r
+        (feed_buf (feed_h h r buf 0 xs) r (feed_buf h r buf 0 xs) 0 ys)
+        (feed_filled (feed_h h r buf 0 xs) r (feed_buf h r buf 0 xs) 0 ys)
+        ≡ poly_go (length ys) (feed_h h r buf 0 xs) r ys =
+      feed_done (feed_h h r buf 0 xs) r (feed_buf h r buf 0 xs) ys buf1_len in
+    sym whole
+      ∙ ap (λ st. last_hash st.0 r st.1 st.2) joined
+      ∙ rest
+      ∙ ap (λ v. poly_go (length ys) v r ys) (sym left)
+
+-- A reduced accumulator is unchanged by the final remainder.
+pub feed_mod : (h r : ℕ) (buf : List ℕ) (filled : ℕ) (bytes : List ℕ)
+    → h < p1305
+    → feed_h h r buf filled bytes % p1305 ≡ feed_h h r buf filled bytes
+feed_mod h r buf filled bytes small = mod-eq_of_lt (feed_lt h r buf filled bytes small)
+
+pub pad_mod : (h r : ℕ) (buf : List ℕ) (filled : ℕ)
+    → h < p1305
+    → pad_hash h r buf filled % p1305 ≡ pad_hash h r buf filled
+pad_mod h r buf filled small = mod-eq_of_lt (pad_lt h r buf filled small)
+
+append_assoc : (a b c : List ℕ) → (a ++ b) ++ c ≡ a ++ (b ++ c)
+append_assoc [] b c = refl
+append_assoc (x ∷ xs) b c = ap (λ rest. x ∷ rest) (append_assoc xs b c)
+
+-- The RFC pad leaves the pending count at zero.
+pub pad_ends : (h r : ℕ) (buf msg : List ℕ)
+    → length buf ≡ 16
+    → feed_filled h r buf 0 (pad16 msg) ≡ 0
+pad_ends h r buf msg buf_len = (pad_closes h r buf msg buf_len).1
+
+pub le64_len : (n : ℕ) → length (le64 n) ≡ 8
+unfolding le64
+le64_len n = le_len 8 n
+
+pub lens_len : (a c : ℕ) → length (le64 a ++ le64 c) ≡ 16
+lens_len a c =
+    length-append (le64 a) (le64 c)
+      ∙ ap (λ n. n + length (le64 c)) (le64_len a)
+      ∙ ap (λ n. 8 + n) (le64_len c)
+
+-- Two length words fill one block.
+pub lens_done : (h r : ℕ) (buf : List ℕ) (a c : ℕ)
+    → length buf ≡ 16
+    → feed_filled h r buf 0 (le64 a ++ le64 c) ≡ 0
+lens_done h r buf a c buf_len =
+    feed_filled_eq h r buf (le64 a ++ le64 c) 0 omega
+      ∙ ap (λ n. (0 + n) % 16) (lens_len a c)
+
+-- A feed that ends on a block boundary is the polynomial of those bytes.
+pub hash_closed : (h r : ℕ) (buf msg : List ℕ)
+    → length buf ≡ 16
+    → feed_filled h r buf 0 msg ≡ 0
+    → poly_go (length msg) h r msg ≡ feed_h h r buf 0 msg
+unfolding last_hash feed feed_filled feed_buf feed_h
+hash_closed h r buf msg buf_len ended =
+    let done = feed_done h r buf msg buf_len in
+    let on : eqb (feed_filled h r buf 0 msg) 0 ≡ true = (eqb-eq-true_iff _ 0).1 ended in
+    sym done
+      ∙ subst (λ bit. cond bit (feed h r buf 0 msg).0
+            (absorb_n (feed h r buf 0 msg).0 r (block_n (take (feed_filled h r buf 0 msg) (feed_buf h r buf 0 msg))))
+          ≡ (feed h r buf 0 msg).0)
+          (sym on)
+          (cond_true (feed h r buf 0 msg).0
+            (absorb_n (feed h r buf 0 msg).0 r (block_n (take (feed_filled h r buf 0 msg) (feed_buf h r buf 0 msg)))))
+
+pub mac_assoc : (aad ct : List ℕ)
+    → aead_mac_data aad ct
+        ≡ pad16 aad ++ (pad16 ct ++ (le64 (length aad) ++ le64 (length ct)))
+unfolding aead_mac_data
+mac_assoc aad ct =
+    append_assoc (pad16 aad ++ pad16 ct) (le64 (length aad)) (le64 (length ct))
+      ∙ append_assoc (pad16 aad) (pad16 ct) (le64 (length aad) ++ le64 (length ct))
+
+-- The AEAD polynomial is the two padded messages, then the two length words.
+pub aead_hash : (r : ℕ) (buf aad ct : List ℕ)
+    → length buf ≡ 16
+    → poly_go (length (aead_mac_data aad ct)) 0 r (aead_mac_data aad ct)
+        ≡ feed_h
+            (poly_go (length (pad16 ct)) (poly_go (length (pad16 aad)) 0 r (pad16 aad)) r (pad16 ct))
+            r buf 0 (le64 (length aad) ++ le64 (length ct))
+aead_hash r buf aad ct buf_len =
+    let p_aad = pad16 aad in
+    let p_ct = pad16 ct in
+    let lens = le64 (length aad) ++ le64 (length ct) in
+    let h_aad = poly_go (length p_aad) 0 r p_aad in
+    let h_ct = poly_go (length p_ct) h_aad r p_ct in
+    ap (λ msg. poly_go (length msg) 0 r msg) (mac_assoc aad ct)
+      ∙ poly_cat 0 r buf p_aad (p_ct ++ lens) buf_len (pad_ends 0 r buf aad buf_len)
+      ∙ poly_cat h_aad r buf p_ct lens buf_len (pad_ends h_aad r buf ct buf_len)
+      ∙ hash_closed h_ct r buf lens buf_len (lens_done h_ct r buf (length aad) (length ct) buf_len)
+
