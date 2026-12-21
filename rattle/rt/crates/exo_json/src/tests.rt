@@ -1,0 +1,62 @@
+//! Tests: the Rust twin's unit tests, ported, and differential tests against the twin
+//! itself (`differential.rt`). The expected texts are what serde_json 1.0.157 prints.
+
+mod differential;
+mod hostile;
+mod parsing;
+mod printing;
+mod value;
+
+use crate::{Error, ErrorKind, Map, Value, parse, parse_bytes, to_string};
+
+/// Parses text that must be valid.
+fn ok(text: &str) -> Value {
+    match parse(text) {
+        Ok(value) => value,
+        Err(_) => panic!("should parse"),
+    }
+}
+
+/// The error for text that must be refused.
+fn bad(text: &str) -> Error {
+    bad_bytes(text.as_bytes())
+}
+
+fn bad_bytes(bytes: &[u8]) -> Error {
+    match parse_bytes(bytes) {
+        Ok(_) => panic!("should be refused"),
+        Err(error) => error,
+    }
+}
+
+fn refuses(text: &str, kind: ErrorKind, offset: usize) {
+    let error = bad(text);
+    assert!(error.kind == kind);
+    assert!(error.offset == offset);
+}
+
+/// Whether `value` prints as `expected`.
+fn prints(value: &Value, expected: &str) -> bool {
+    to_string(value).as_str() == expected
+}
+
+/// Whether two values are equal.
+fn same(a: &Value, b: &Value) -> bool {
+    a.equals(b)
+}
+
+/// Whether the map's keys are `expected`, in order.
+fn keys_are(map: &Map, expected: &[&str]) -> bool {
+    let keys = map.keys();
+    if keys.len() != expected.len() {
+        return false;
+    }
+    let mut index = 0;
+    while index < keys.len() && index < expected.len() {
+        if keys[index].as_str() != expected[index] {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}

@@ -1,0 +1,576 @@
+//! A strict RFC 8259 parser. It keeps its own stack, so nesting never uses the call
+//! stack, and it refuses input nested deeper than a limit.
+//!
+//! The scanning functions take the input and a position, and return the position after
+//! what they read. Each says in its contract that the position stays within the input
+//! and, where it reads anything, that it moves forward.
+
+use crate::error::{Error, ErrorKind};
+use crate::map::Map;
+use crate::number::Number;
+use crate::value::Value;
+
+/// How many arrays and objects may be open at once by default. This is what `serde_json`
+/// allows: 127 nested arrays parse, and 128 are refused.
+pub const DEFAULT_MAX_DEPTH: usize = 127;
+
+/// Parses one JSON value from text, with [`DEFAULT_MAX_DEPTH`].
+#[total]
+pub fn parse(text: &str) -> Result<Value, Error> {
+    parse_bytes_with_depth(text.as_bytes(), DEFAULT_MAX_DEPTH)
+}
+
+/// Parses one JSON value from bytes, which must be UTF-8, with [`DEFAULT_MAX_DEPTH`].
+#[total]
+pub fn parse_bytes(bytes: &[u8]) -> Result<Value, Error> {
+    parse_bytes_with_depth(bytes, DEFAULT_MAX_DEPTH)
+}
+
+/// A container that is still open.
+#[derive(Drop)]
+enum Frame {
+    /// The elements so far.
+    Items(Vec<Value>),
+    /// The keys and values so far, and the key whose value is being parsed.
+    Fields(Vec<String>, Vec<Value>, String),
+}
+
+/// How a value starts.
+#[derive(Drop)]
+enum Begun {
+    /// A scalar or an empty container, whole.
+    Whole(Value),
+    /// An array whose first element comes next.
+    Opened,
+    /// An object whose first key has been read; its value comes next.
+    Keyed(String),
+}
+
+/// What follows an element of a container.
+#[derive(Clone, Copy)]
+enum After {
+    /// A comma: another element follows.
+    More,
+    /// The closing bracket.
+    Close,
+}
+
+/// Parses one JSON value, with at most `max_depth` arrays and objects open at once. With
+/// a limit of 0 only a scalar parses.
+///
+/// Only whitespace may surround the value. A byte order mark is refused. A key that an
+/// object repeats keeps its first position and its last value.
+#[total]
+pub fn parse_bytes_with_depth(bytes: &[u8], max_depth: usize) -> Result<Value, Error>
+    ensures { (value : _) → result ≡ Ok value → specs.depth value ≤ max_depth }
+{
+    let mut pos: usize = 0;
+    let mut stack: Vec<Frame> = Vec::new();
+    'parse: loop {
+        let start = pos;
+        let (begun, next) = begin_value(bytes, pos, stack.len(), max_depth)?;
+        pos = next;
+        let mut value = match begun {
+            Begun::Whole(value) => value,
+            Begun::Opened => {
+                stack.push(Frame::Items(Vec::new()));
+                continue 'parse;
+            }
+            Begun::Keyed(key) => {
+                stack.push(Frame::Fields(Vec::new(), Vec::new(), key));
+                continue 'parse;
+            }
+        };
+        // `value` is complete: hand it to the containers that are open.
+        'close: loop {
+            match stack.pop() {
+                None => {
+                    pos = skip_whitespace(bytes, pos);
+                    if pos < bytes.len() {
+                        return Err(error(ErrorKind::TrailingData, pos));
+                    }
+                    return Ok(value);
+                }
+                Some(Frame::Items(mut items)) => {
+                    items.push(value);
+                    let (after, next) = after_element(bytes, pos, b']')?;
+                    pos = next;
+                    match after {
+                        After::More => {
+                            stack.push(Frame::Items(items));
+                            break 'close;
+                        }
+                        After::Close => value = Value::Array(items),
+                    }
+                }
+                Some(Frame::Fields(mut keys, mut values, key)) => {
+                    keys.push(key);
+                    values.push(value);
+                    let (after, next) = after_element(bytes, pos, b'}')?;
+                    pos = next;
+                    match after {
+                        After::More => {
+                            let (next_key, next) = key_and_colon(bytes, pos)?;
+                            pos = next;
+                            stack.push(Frame::Fields(keys, values, next_key));
+                            break 'close;
+                        }
+                        After::Close => value = Value::Object(Map::from_lists(keys, values)),
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[total]
+fn error(kind: ErrorKind, offset: usize) -> Error {
+    Error { kind, offset }
+}
+
+/// Whether the byte at `pos` is `wanted`.
+#[total]
+fn is_at(bytes: &[u8], pos: usize, wanted: u8) -> bool
+    ensures { result ≡ true → pos < length bytes.now }
+{
+    pos < bytes.len() && bytes[pos] == wanted
+}
+
+/// Whether the byte at `pos` is a digit.
+#[total]
+fn is_digit_at(bytes: &[u8], pos: usize) -> bool
+    ensures { result ≡ true → pos < length bytes.now }
+{
+    pos < bytes.len() && bytes[pos] >= b'0' && bytes[pos] <= b'9'
+}
+
+#[total]
+fn skip_whitespace(bytes: &[u8], pos: usize) -> usize
+    requires { pos ≤ length bytes.now }
+    ensures { pos ≤ result × result ≤ length bytes.now }
+{
+    let mut at = pos;
+    while at < bytes.len() {
+        let byte = bytes[at];
+        if byte != b' ' && byte != b'\t' && byte != b'\n' && byte != b'\r' {
+            return at;
+        }
+        at += 1;
+    }
+    at
+}
+
+/// Starts a value: a scalar or an empty container whole, or the start of a container
+/// whose first element comes next. `depth` containers are open already.
+#[total]
+fn begin_value(bytes: &[u8], pos: usize, depth: usize, max_depth: usize) -> Result<(Begun, usize), Error>
+    requires { (pos ≤ length bytes.now) × (depth ≤ max_depth) }
+    ensures {
+        (begun : _) (end : ℕ) → result ≡ Ok (begun , end)
+        → (pos < end) × (end ≤ length bytes.now) × specs.Starts depth max_depth begun
+    }
+{
+    let pos = skip_whitespace(bytes, pos);
+    if pos >= bytes.len() {
+        return Err(error(ErrorKind::UnexpectedEnd, pos));
+    }
+    let byte = bytes[pos];
+    if byte == b'[' {
+        let pos = open(bytes, pos, depth, max_depth)?;
+        if is_at(bytes, pos, b']') {
+            return Ok((Begun::Whole(Value::Array(Vec::new())), pos + 1));
+        }
+        return Ok((Begun::Opened, pos));
+    }
+    if byte == b'{' {
+        let pos = open(bytes, pos, depth, max_depth)?;
+        if is_at(bytes, pos, b'}') {
+            return Ok((Begun::Whole(Value::Object(Map::new())), pos + 1));
+        }
+        let (key, pos) = key_and_colon(bytes, pos)?;
+        return Ok((Begun::Keyed(key), pos));
+    }
+    if byte == b'"' {
+        let (text, pos) = string(bytes, pos)?;
+        return Ok((Begun::Whole(Value::String(text)), pos));
+    }
+    if byte == b't' {
+        let pos = literal(bytes, pos, b"true")?;
+        return Ok((Begun::Whole(Value::Bool(true)), pos));
+    }
+    if byte == b'f' {
+        let pos = literal(bytes, pos, b"false")?;
+        return Ok((Begun::Whole(Value::Bool(false)), pos));
+    }
+    if byte == b'n' {
+        let pos = literal(bytes, pos, b"null")?;
+        return Ok((Begun::Whole(Value::Null), pos));
+    }
+    if byte == b'-' || (byte >= b'0' && byte <= b'9') {
+        let (number, pos) = number(bytes, pos)?;
+        return Ok((Begun::Whole(Value::Number(number)), pos));
+    }
+    Err(error(ErrorKind::UnexpectedByte, pos))
+}
+
+/// Steps over an opening bracket at `pos` and the whitespace after it, if the limit
+/// allows one more open container.
+#[total]
+fn open(bytes: &[u8], pos: usize, depth: usize, max_depth: usize) -> Result<usize, Error>
+    requires { pos < length bytes.now }
+    ensures { (end : ℕ) → result ≡ Ok end → (pos < end) × (end ≤ length bytes.now) × (depth < max_depth) }
+{
+    if depth >= max_depth {
+        return Err(error(ErrorKind::DepthLimit, pos));
+    }
+    Ok(skip_whitespace(bytes, pos + 1))
+}
+
+/// Steps over `word`, which starts at `pos` and isn't empty.
+#[total]
+fn literal(bytes: &[u8], pos: usize, word: &[u8]) -> Result<usize, Error>
+    requires { (pos ≤ length bytes.now) × (0 < length word.now) }
+    ensures { (end : ℕ) → result ≡ Ok end → (pos < end) × (end ≤ length bytes.now) }
+{
+    let mut index = 0;
+    while index < word.len() {
+        let at = pos + index;
+        if at >= bytes.len() {
+            return Err(error(ErrorKind::UnexpectedEnd, at));
+        }
+        if bytes[at] != word[index] {
+            return Err(error(ErrorKind::InvalidLiteral, at));
+        }
+        index += 1;
+    }
+    Ok(pos + word.len())
+}
+
+/// After an element: a comma, or `close`. A comma right before `close` is refused.
+#[total]
+fn after_element(bytes: &[u8], pos: usize, close: u8) -> Result<(After, usize), Error>
+    requires { pos ≤ length bytes.now }
+    ensures { (after : _) (end : ℕ) → result ≡ Ok (after , end) → (pos < end) × (end ≤ length bytes.now) }
+{
+    let pos = skip_whitespace(bytes, pos);
+    if pos >= bytes.len() {
+        return Err(error(ErrorKind::UnexpectedEnd, pos));
+    }
+    let byte = bytes[pos];
+    if byte == close {
+        return Ok((After::Close, pos + 1));
+    }
+    if byte != b',' {
+        return Err(error(ErrorKind::ExpectedCommaOrClose, pos));
+    }
+    let pos = skip_whitespace(bytes, pos + 1);
+    if is_at(bytes, pos, close) {
+        return Err(error(ErrorKind::TrailingComma, pos));
+    }
+    Ok((After::More, pos))
+}
+
+/// An object's key and the colon after it.
+#[total]
+fn key_and_colon(bytes: &[u8], pos: usize) -> Result<(String, usize), Error>
+    requires { pos ≤ length bytes.now }
+    ensures { (key : _) (end : ℕ) → result ≡ Ok (key , end) → (pos < end) × (end ≤ length bytes.now) }
+{
+    let pos = skip_whitespace(bytes, pos);
+    if pos >= bytes.len() {
+        return Err(error(ErrorKind::UnexpectedEnd, pos));
+    }
+    if bytes[pos] != b'"' {
+        return Err(error(ErrorKind::KeyMustBeString, pos));
+    }
+    let (key, pos) = string(bytes, pos)?;
+    let pos = skip_whitespace(bytes, pos);
+    if pos >= bytes.len() {
+        return Err(error(ErrorKind::UnexpectedEnd, pos));
+    }
+    if bytes[pos] != b':' {
+        return Err(error(ErrorKind::ExpectedColon, pos));
+    }
+    Ok((key, pos + 1))
+}
+
+/// A string. `pos` is at its opening quote.
+#[total]
+fn string(bytes: &[u8], pos: usize) -> Result<(String, usize), Error>
+    requires { pos < length bytes.now }
+    ensures { (text : _) (end : ℕ) → result ≡ Ok (text , end) → (pos < end) × (end ≤ length bytes.now) }
+{
+    let mut out = String::new();
+    let mut at = pos + 1;
+    while at < bytes.len() {
+        let start = at;
+        at = skip_plain(bytes, at);
+        push_run(bytes, start, at, &mut out)?;
+        if at >= bytes.len() {
+            return Err(error(ErrorKind::UnexpectedEnd, at));
+        }
+        let byte = bytes[at];
+        if byte == b'"' {
+            return Ok((out, at + 1));
+        }
+        if byte != b'\\' {
+            return Err(error(ErrorKind::ControlCharacter, at));
+        }
+        at = escape(bytes, at, &mut out)?;
+    }
+    Err(error(ErrorKind::UnexpectedEnd, at))
+}
+
+/// Steps over bytes that stand for themselves in a string.
+#[total]
+fn skip_plain(bytes: &[u8], pos: usize) -> usize
+    requires { pos ≤ length bytes.now }
+    ensures { pos ≤ result × result ≤ length bytes.now }
+{
+    let mut at = pos;
+    while at < bytes.len() {
+        let byte = bytes[at];
+        if byte == b'"' || byte == b'\\' || byte < 0x20 {
+            return at;
+        }
+        at += 1;
+    }
+    at
+}
+
+/// Appends the bytes from `start` to `end`, which must be UTF-8. A quote, a backslash
+/// or a control byte can't be inside a UTF-8 sequence, so each run is checked alone.
+#[total]
+fn push_run(bytes: &[u8], start: usize, end: usize, out: &mut String) -> Result<(), Error>
+    requires { start ≤ end × end ≤ length bytes.now }
+{
+    match std::str::from_utf8(&bytes[start..end]) {
+        Ok(text) => {
+            out.push_str(text);
+            Ok(())
+        }
+        Err(bad) => Err(error(ErrorKind::InvalidUtf8, start.saturating_add(bad.valid_up_to()))),
+    }
+}
+
+/// An escape. `pos` is at its backslash.
+#[total]
+fn escape(bytes: &[u8], pos: usize, out: &mut String) -> Result<usize, Error>
+    requires { pos < length bytes.now }
+    ensures { (end : ℕ) → result ≡ Ok end → (pos < end) × (end ≤ length bytes.now) }
+{
+    let at = pos + 1;
+    if at >= bytes.len() {
+        return Err(error(ErrorKind::UnexpectedEnd, at));
+    }
+    let byte = bytes[at];
+    if byte == b'u' {
+        let (character, end) = unicode(bytes, pos, at + 1)?;
+        out.push(character);
+        return Ok(end);
+    }
+    let character = match byte {
+        b'"' => '"',
+        b'\\' => '\\',
+        b'/' => '/',
+        b'b' => '\u{8}',
+        b'f' => '\u{c}',
+        b'n' => '\n',
+        b'r' => '\r',
+        b't' => '\t',
+        _ => return Err(error(ErrorKind::InvalidEscape, at)),
+    };
+    out.push(character);
+    Ok(at + 1)
+}
+
+/// The character of a `\u` escape that began at `start`, or of two that make a
+/// surrogate pair. `pos` is after the first `u`.
+#[total]
+fn unicode(bytes: &[u8], start: usize, pos: usize) -> Result<(char, usize), Error>
+    requires { pos ≤ length bytes.now }
+    ensures { (character : _) (end : ℕ) → result ≡ Ok (character , end) → (pos < end) × (end ≤ length bytes.now) }
+{
+    let lone = error(ErrorKind::LoneSurrogate, start);
+    let (first, pos) = hex4(bytes, pos)?;
+    if first >= 0xDC00 && first <= 0xDFFF {
+        return Err(lone);
+    }
+    if first < 0xD800 || first > 0xDBFF {
+        return match char::from_u32(first) {
+            Some(character) => Ok((character, pos)),
+            None => Err(lone),
+        };
+    }
+    let pos = expect_low_half(bytes, pos, b'\\', lone)?;
+    let pos = expect_low_half(bytes, pos, b'u', lone)?;
+    let (second, pos) = hex4(bytes, pos)?;
+    if second < 0xDC00 || second > 0xDFFF {
+        return Err(lone);
+    }
+    // Both halves are 10 bits, so this is at most 0x10FFFF.
+    let code = 0x10000 + (first - 0xD800) * 0x400 + (second - 0xDC00);
+    match char::from_u32(code) {
+        Some(character) => Ok((character, pos)),
+        None => Err(lone),
+    }
+}
+
+/// Steps over `wanted`, a byte of the `\u` that must follow a leading surrogate.
+#[total]
+fn expect_low_half(bytes: &[u8], pos: usize, wanted: u8, lone: Error) -> Result<usize, Error>
+    requires { pos ≤ length bytes.now }
+    ensures { (end : ℕ) → result ≡ Ok end → (pos < end) × (end ≤ length bytes.now) }
+{
+    if pos >= bytes.len() {
+        return Err(error(ErrorKind::UnexpectedEnd, pos));
+    }
+    if bytes[pos] != wanted {
+        return Err(lone);
+    }
+    Ok(pos + 1)
+}
+
+/// The value of a hex digit, or `None`.
+#[total]
+fn hex_value(byte: u8) -> Option<u32>
+    ensures { (digit : ℕ) → result ≡ Some digit → digit < 16 }
+{
+    if byte >= b'0' && byte <= b'9' {
+        return Some(u32::from(byte - b'0'));
+    }
+    if byte >= b'a' && byte <= b'f' {
+        return Some(u32::from(byte - b'a') + 10);
+    }
+    if byte >= b'A' && byte <= b'F' {
+        return Some(u32::from(byte - b'A') + 10);
+    }
+    None
+}
+
+/// One hex digit at `pos`.
+#[total]
+fn hex_at(bytes: &[u8], pos: usize) -> Result<u32, Error>
+    ensures { (digit : ℕ) → result ≡ Ok digit → (digit < 16) × (pos < length bytes.now) }
+{
+    if pos >= bytes.len() {
+        return Err(error(ErrorKind::UnexpectedEnd, pos));
+    }
+    match hex_value(bytes[pos]) {
+        Some(digit) => Ok(digit),
+        None => Err(error(ErrorKind::InvalidUnicodeEscape, pos)),
+    }
+}
+
+/// Four hex digits, as a number below 0x10000.
+#[total]
+fn hex4(bytes: &[u8], pos: usize) -> Result<(u32, usize), Error>
+    requires { pos ≤ length bytes.now }
+    ensures {
+        (code end : ℕ) → result ≡ Ok (code , end) → (code < 65536) × (pos < end) × (end ≤ length bytes.now)
+    }
+{
+    let a = hex_at(bytes, pos)?;
+    let b = hex_at(bytes, pos + 1)?;
+    let c = hex_at(bytes, pos + 2)?;
+    let d = hex_at(bytes, pos + 3)?;
+    Ok((a * 0x1000 + b * 0x100 + c * 0x10 + d, pos + 4))
+}
+
+/// A number. `pos` is at its first byte, a digit or a minus sign.
+#[total]
+fn number(bytes: &[u8], pos: usize) -> Result<(Number, usize), Error>
+    requires { pos < length bytes.now }
+    ensures { (number : _) (end : ℕ) → result ≡ Ok (number , end) → (pos < end) × (end ≤ length bytes.now) }
+{
+    let negative = bytes[pos] == b'-';
+    let digits_start = if negative { pos + 1 } else { pos };
+    let mut at = digits_start;
+    if is_at(bytes, at, b'0') {
+        at += 1;
+        if is_digit_at(bytes, at) {
+            return Err(error(ErrorKind::InvalidNumber, at));
+        }
+    } else {
+        at = digits(bytes, at)?;
+    }
+    let digits_end = at;
+    let mut integer = true;
+    if is_at(bytes, at, b'.') {
+        at = digits(bytes, at + 1)?;
+        integer = false;
+    }
+    if is_at(bytes, at, b'e') || is_at(bytes, at, b'E') {
+        at += 1;
+        if is_at(bytes, at, b'+') || is_at(bytes, at, b'-') {
+            at += 1;
+        }
+        at = digits(bytes, at)?;
+        integer = false;
+    }
+    if integer {
+        if let Some(number) = integer_of(bytes, digits_start, digits_end, negative) {
+            return Ok((number, at));
+        }
+    }
+    let number = float_of(bytes, pos, at)?;
+    Ok((number, at))
+}
+
+/// One or more digits.
+#[total]
+fn digits(bytes: &[u8], pos: usize) -> Result<usize, Error>
+    requires { pos ≤ length bytes.now }
+    ensures { (end : ℕ) → result ≡ Ok end → (pos < end) × (end ≤ length bytes.now) }
+{
+    if pos >= bytes.len() {
+        return Err(error(ErrorKind::UnexpectedEnd, pos));
+    }
+    if !is_digit_at(bytes, pos) {
+        return Err(error(ErrorKind::InvalidNumber, pos));
+    }
+    let mut at = pos + 1;
+    while at < bytes.len() {
+        let byte = bytes[at];
+        if byte < b'0' || byte > b'9' {
+            return Ok(at);
+        }
+        at += 1;
+    }
+    Ok(at)
+}
+
+/// The digits from `start` to `end` as an exact integer, or `None` if it fits neither
+/// an `i64` nor a `u64`.
+#[total]
+fn integer_of(bytes: &[u8], start: usize, end: usize, negative: bool) -> Option<Number>
+    requires { start ≤ end × end ≤ length bytes.now }
+{
+    let mut magnitude: u64 = 0;
+    for &byte in &bytes[start..end] {
+        let digit = u64::from(byte.wrapping_sub(b'0'));
+        magnitude = magnitude.checked_mul(10)?.checked_add(digit)?;
+    }
+    Number::from_parts(negative, magnitude)
+}
+
+/// The number text from `start` to `end` as the nearest `f64`. One that rounds to an
+/// infinity is refused; one too small to hold becomes zero.
+#[total]
+fn float_of(bytes: &[u8], start: usize, end: usize) -> Result<Number, Error>
+    requires { start ≤ end × end ≤ length bytes.now }
+{
+    let invalid = error(ErrorKind::InvalidNumber, start);
+    let text = match std::str::from_utf8(&bytes[start..end]) {
+        Ok(text) => text,
+        Err(_) => return Err(invalid),
+    };
+    let value = match text.parse::<f64>() {
+        Ok(value) => value,
+        Err(_) => return Err(invalid),
+    };
+    match Number::from_f64(value) {
+        Some(number) => Ok(number),
+        None => Err(error(ErrorKind::NumberOutOfRange, start)),
+    }
+}

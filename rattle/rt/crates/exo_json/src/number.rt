@@ -1,0 +1,200 @@
+//! A JSON number: an exact integer where one fits, else a finite `f64`.
+
+use std::fmt;
+
+#[derive(Clone, Copy)]
+pub(crate) enum Repr {
+    Pos(u64),
+    Neg(i64),
+    Float(f64),
+}
+
+/// A JSON number. Integers from `i64::MIN` to `u64::MAX` are kept exactly; anything else
+/// is a finite `f64`. As in `serde_json`, an integer and a float are never the same
+/// number, so `1` and `1.0` differ.
+///
+/// The invariant, which every function here proves and may assume: `Neg` holds only
+/// values below zero, and `Float` only finite ones.
+#[derive(Clone, Copy)]
+pub struct Number {
+    pub(crate) repr: Repr,
+    ghost valid: { specs.ReprIsValid repr },
+}
+
+impl Number {
+    /// A float as a number, or `None` for a NaN or an infinity, which JSON can't write.
+    #[total]
+    pub fn from_f64(value: f64) -> Option<Number>
+    {
+        if value.is_finite() {
+            Some(Number { repr: Repr::Float(value) })
+        } else {
+            None
+        }
+    }
+
+    /// The parser's integer: a magnitude and a sign. `None` if it doesn't fit an `i64` or
+    /// a `u64`. `-0` is the float `-0.0`, as in `serde_json`.
+    #[total]
+    pub(crate) fn from_parts(negative: bool, magnitude: u64) -> Option<Number> {
+        if !negative {
+            return Some(Number { repr: Repr::Pos(magnitude) });
+        }
+        if magnitude == 0 {
+            return Some(Number { repr: Repr::Float(-0.0) });
+        }
+        if magnitude > 9_223_372_036_854_775_808 {
+            return None;
+        }
+        // magnitude - 1 fits an i64, so this is -magnitude with no overflow.
+        let below = (magnitude - 1) as i64;
+        Some(Number { repr: Repr::Neg(-below - 1) })
+    }
+
+    /// Whether this is an integer that fits an `i64`.
+    #[total]
+    pub fn is_i64(&self) -> bool {
+        self.as_i64().is_some()
+    }
+
+    /// Whether this is an integer that fits a `u64`.
+    #[total]
+    pub fn is_u64(&self) -> bool {
+        self.as_u64().is_some()
+    }
+
+    /// Whether this is a float, which is any number written with a fraction or an
+    /// exponent, or too large for the integer types.
+    #[total]
+    pub fn is_f64(&self) -> bool {
+        match self.repr {
+            Repr::Float(_) => true,
+            Repr::Pos(_) => false,
+            Repr::Neg(_) => false,
+        }
+    }
+
+    /// The integer, if it is one and fits. A float is never converted, not even `2.0`.
+    #[total]
+    pub fn as_i64(&self) -> Option<i64> {
+        match self.repr {
+            Repr::Pos(value) => {
+                if value <= 9_223_372_036_854_775_807 {
+                    Some(value as i64)
+                } else {
+                    None
+                }
+            }
+            Repr::Neg(value) => Some(value),
+            Repr::Float(_) => None,
+        }
+    }
+
+    /// The integer, if it is one and isn't negative.
+    #[total]
+    pub fn as_u64(&self) -> Option<u64>
+    {
+        match self.repr {
+            Repr::Pos(value) => Some(value),
+            Repr::Neg(_) => None,
+            Repr::Float(_) => None,
+        }
+    }
+
+    /// The number as a float. An integer above 2^53 is rounded to the nearest one.
+    #[total]
+    pub fn as_f64(&self) -> f64 {
+        match self.repr {
+            Repr::Pos(value) => unsigned_to_f64(value),
+            Repr::Neg(value) => f64::rounded_from(value),
+            Repr::Float(value) => value,
+        }
+    }
+
+    /// Whether two numbers are the same, as `serde_json`'s `==`: integers by value, floats
+    /// by `==` (so `0.0` and `-0.0` are the same), and never an integer and a float.
+    #[total]
+    pub fn same(&self, other: &Number) -> bool {
+        match (self.repr, other.repr) {
+            (Repr::Pos(a), Repr::Pos(b)) => a == b,
+            (Repr::Neg(a), Repr::Neg(b)) => a == b,
+            (Repr::Float(a), Repr::Float(b)) => a == b,
+            _ => false,
+        }
+    }
+
+    /// Appends the number as JSON text.
+    pub(crate) fn write(&self, out: &mut String) {
+        match self.repr {
+            Repr::Pos(value) => crate::print::write_u64(out, value),
+            Repr::Neg(value) => {
+                out.push('-');
+                crate::print::write_u64(out, value.unsigned_abs());
+            }
+            Repr::Float(value) => crate::print::write_f64(out, value),
+        }
+    }
+}
+
+/// The nearest float to `value`, as Rust's `value as f64`. Outside the dialect `as` takes
+/// only an integer that needs no rounding, and the library rounds only from an `i64`.
+#[total]
+fn unsigned_to_f64(value: u64) -> f64 {
+    if value <= 9_223_372_036_854_775_807 {
+        return f64::rounded_from(value as i64);
+    }
+    // value / 2 with its last bit kept as a sticky bit: below the 53 bits that survive
+    // rounding, so it rounds as value / 2 does. Doubling is exact, and adds one to the
+    // exponent field of a normal float, which this is (it is at least 2^62).
+    let half = (value / 2) | (value % 2);
+    let rounded = f64::rounded_from(half as i64);
+    f64::from_bits(rounded.to_bits().wrapping_add(0x10_0000_0000_0000))
+}
+
+impl fmt::Display for Number {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut text = String::new();
+        self.write(&mut text);
+        f.write_str(text.as_str())
+    }
+}
+
+impl From<u64> for Number {
+    #[total]
+    fn from(value: u64) -> Number {
+        Number { repr: Repr::Pos(value) }
+    }
+}
+
+impl From<i64> for Number {
+    #[total]
+    fn from(value: i64) -> Number {
+        if value < 0 {
+            Number { repr: Repr::Neg(value) }
+        } else {
+            Number { repr: Repr::Pos(value as u64) }
+        }
+    }
+}
+
+impl From<u32> for Number {
+    #[total]
+    fn from(value: u32) -> Number {
+        Number { repr: Repr::Pos(u64::from(value)) }
+    }
+}
+
+impl From<i32> for Number {
+    #[total]
+    fn from(value: i32) -> Number {
+        Number::from(i64::from(value))
+    }
+}
+
+impl From<usize> for Number {
+    #[total]
+    fn from(value: usize) -> Number {
+        // A usize has 64 bits on the one target this crate supports.
+        Number { repr: Repr::Pos(value as u64) }
+    }
+}

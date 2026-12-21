@@ -1,0 +1,330 @@
+//! An object: keys in insertion order, each at most once.
+
+use std::cmp::Ordering;
+
+use crate::value::Value;
+
+/// A JSON object. Keys keep the order they were first inserted in, and that is the order
+/// they print in. Lookup is a linear scan, which suits protocol-sized objects; building
+/// one from parsed entries sorts an index once, so a hostile object costs O(n log n).
+///
+/// Two maps are equal (`Map::equals`) if they hold the same keys with equal values, in
+/// any order.
+///
+/// The keys and the values are two lists of the same length, `values[i]` belonging to
+/// `keys[i]`.
+#[derive(Clone, Drop)]
+#[total]
+pub struct Map {
+    keys: Vec<String>,
+    values: Vec<Value>,
+}
+
+impl Map {
+    #[total]
+    pub fn new() -> Map
+        ensures { specs.map_depth result ≡ 0 }
+    {
+        Map { keys: Vec::new(), values: Vec::new() }
+    }
+
+    /// Builds a map from entries that may repeat a key. A repeated key keeps its first
+    /// position and its last value. Takes O(n log n) for n entries.
+    #[total]
+    pub fn from_entries(entries: Vec<(String, Value)>) -> Map {
+        let mut keys: Vec<String> = Vec::with_capacity(entries.len());
+        let mut values: Vec<Value> = Vec::with_capacity(entries.len());
+        for (key, value) in entries {
+            keys.push(key);
+            values.push(value);
+        }
+        Map::from_lists(keys, values)
+    }
+
+    /// As `from_entries`, from the keys and the values in two lists of the same length.
+    #[total]
+    pub(crate) fn from_lists(keys: Vec<String>, values: Vec<Value>) -> Map
+        ensures { (bound : ℕ) → specs.Below bound values → specs.map_depth result ≤ bound }
+    {
+        let count = keys.len();
+        let mut order: Vec<usize> = Vec::with_capacity(count);
+        let mut index = 0;
+        while index < count {
+            order.push(index);
+            index += 1;
+        }
+        order.sort_by(|a: &usize, b: &usize| compare_keys(&keys, *a, *b));
+        if !has_repeat(&keys, &order) && values.len() == count {
+            return Map { keys, values };
+        }
+        without_repeats(keys, values, &order)
+    }
+
+    #[total]
+    pub fn len(&self) -> usize {
+        self.keys.len()
+    }
+
+    #[total]
+    pub fn is_empty(&self) -> bool {
+        self.keys.is_empty()
+    }
+
+    fn position(&self, key: &str) -> Option<usize> {
+        let mut index = 0;
+        while index < self.keys.len() {
+            if self.keys[index].as_str() == key {
+                return Some(index);
+            }
+            index += 1;
+        }
+        None
+    }
+
+    pub fn get(&self, key: &str) -> Option<&Value> {
+        match self.position(key) {
+            Some(index) => self.values.get(index),
+            None => None,
+        }
+    }
+
+    pub fn get_mut(&mut self, key: &str) -> Option<&mut Value> {
+        match self.position(key) {
+            Some(index) => self.values.get_mut(index),
+            None => None,
+        }
+    }
+
+    pub fn contains_key(&self, key: &str) -> bool {
+        self.position(key).is_some()
+    }
+
+    /// Sets `key` to `value`. A new key goes last; an existing key keeps its place, and
+    /// its old value is returned.
+    pub fn insert<K: Into<String>, V: Into<Value>>(&mut self, key: K, value: V) -> Option<Value> {
+        let key: String = key.into();
+        let value: Value = value.into();
+        match self.position(key.as_str()) {
+            Some(index) => match self.values.get_mut(index) {
+                Some(slot) => Some(std::mem::replace(slot, value)),
+                None => Some(value),
+            },
+            None => {
+                if self.keys.len() == self.values.len() {
+                    self.keys.push(key);
+                    self.values.push(value);
+                    None
+                } else {
+                    Some(value)
+                }
+            }
+        }
+    }
+
+    /// Removes `key`, keeping the order of the rest.
+    pub fn remove(&mut self, key: &str) -> Option<Value> {
+        match self.position(key) {
+            Some(index) => {
+                if index < self.values.len() {
+                    self.keys.remove(index);
+                    Some(self.values.remove(index))
+                } else {
+                    None
+                }
+            }
+            None => None,
+        }
+    }
+
+    /// The keys in order.
+    #[total]
+    pub fn keys(&self) -> &[String] {
+        self.keys.as_slice()
+    }
+
+    /// The values in order.
+    #[total]
+    pub fn values(&self) -> &[Value] {
+        self.values.as_slice()
+    }
+
+    /// The values in order, for editing in place. Keys can't be changed this way.
+    #[total]
+    pub fn values_mut(&mut self) -> &mut [Value] {
+        self.values.as_mut_slice()
+    }
+
+    /// The entry at `index`, in order.
+    pub fn entry(&self, index: usize) -> Option<(&str, &Value)> {
+        match (self.keys.get(index), self.values.get(index)) {
+            (Some(key), Some(value)) => Some((key.as_str(), value)),
+            _ => None,
+        }
+    }
+
+    /// Sorts the entries by key, in byte order. This is the order `serde_json` prints a
+    /// `Value` in when its `preserve_order` feature is off.
+    pub fn sort_keys(&mut self) {
+        let count = self.keys.len();
+        let mut order: Vec<usize> = Vec::with_capacity(count);
+        let mut index = 0;
+        while index < count {
+            order.push(index);
+            index += 1;
+        }
+        let keys = std::mem::take(&mut self.keys);
+        order.sort_by(|a: &usize, b: &usize| compare_keys(&keys, *a, *b));
+        let values = std::mem::take(&mut self.values);
+        let mut slots: Vec<Option<String>> = Vec::with_capacity(count);
+        for key in keys {
+            slots.push(Some(key));
+        }
+        let mut value_slots: Vec<Option<Value>> = Vec::with_capacity(count);
+        for value in values {
+            value_slots.push(Some(value));
+        }
+        for &at in order.as_slice() {
+            let key = match slots.get_mut(at) {
+                Some(slot) => slot.take(),
+                None => None,
+            };
+            let value = match value_slots.get_mut(at) {
+                Some(slot) => slot.take(),
+                None => None,
+            };
+            if let (Some(key), Some(value)) = (key, value) {
+                self.keys.push(key);
+                self.values.push(value);
+            }
+        }
+    }
+
+    /// The first key that isn't in `known`, for refusing unknown fields.
+    pub fn unknown_key(&self, known: &[&str]) -> Option<&str> {
+        for key in self.keys.as_slice() {
+            let mut found = false;
+            for &name in known {
+                if key.as_str() == name {
+                    found = true;
+                }
+            }
+            if !found {
+                return Some(key.as_str());
+            }
+        }
+        None
+    }
+
+    /// Whether the two maps hold the same keys with equal values, in any order.
+    pub fn equals(&self, other: &Map) -> bool {
+        crate::value::maps_equal(self, other)
+    }
+}
+
+impl Default for Map {
+    fn default() -> Map {
+        Map::new()
+    }
+}
+
+/// Orders two positions by their keys, then by position.
+#[total]
+fn compare_keys(keys: &Vec<String>, a: usize, b: usize) -> Ordering {
+    match (keys.get(a), keys.get(b)) {
+        (Some(left), Some(right)) => match left.as_str().cmp(right.as_str()) {
+            Ordering::Equal => a.cmp(&b),
+            Ordering::Less => Ordering::Less,
+            Ordering::Greater => Ordering::Greater,
+        },
+        _ => a.cmp(&b),
+    }
+}
+
+#[total]
+fn same_key(keys: &[String], a: usize, b: usize) -> bool {
+    match (keys.get(a), keys.get(b)) {
+        (Some(left), Some(right)) => left.as_str() == right.as_str(),
+        _ => false,
+    }
+}
+
+/// Whether two neighbours in `order`, which is sorted by key, have the same key.
+#[total]
+fn has_repeat(keys: &[String], order: &[usize]) -> bool {
+    let mut previous: Option<usize> = None;
+    for &at in order {
+        if let Some(before) = previous {
+            if same_key(keys, before, at) {
+                return true;
+            }
+        }
+        previous = Some(at);
+    }
+    false
+}
+
+/// Drops repeated keys: each key stays at its first position with its last value.
+/// `order` lists the positions sorted by key and then by position.
+#[total]
+fn without_repeats(keys: Vec<String>, values: Vec<Value>, order: &[usize]) -> Map
+    ensures { (bound : ℕ) → specs.Below bound values → specs.map_depth result ≤ bound }
+{
+    let count = keys.len();
+    // For each position: the position whose value it ends with, or None to drop it.
+    let mut source: Vec<Option<usize>> = Vec::with_capacity(count);
+    for index in 0..count {
+        source.push(Some(index));
+    }
+    let mut first: Option<usize> = None;
+    for &at in order {
+        let repeats = match first {
+            Some(head) => same_key(keys.as_slice(), head, at),
+            None => false,
+        };
+        if !repeats {
+            first = Some(at);
+            continue;
+        }
+        if let Some(head) = first {
+            if let Some(slot) = source.get_mut(head) {
+                *slot = Some(at);
+            }
+        }
+        if let Some(slot) = source.get_mut(at) {
+            *slot = None;
+        }
+    }
+    gather(keys, values, source.as_slice())
+}
+
+/// Keeps each position that `source` gives a value for, in order, with that value.
+#[total]
+fn gather(keys: Vec<String>, values: Vec<Value>, source: &[Option<usize>]) -> Map
+    ensures { (bound : ℕ) → specs.Below bound values → specs.map_depth result ≤ bound }
+{
+    let count = keys.len();
+    let mut names = keys;
+    let mut pool = values;
+    let mut kept_keys: Vec<String> = Vec::with_capacity(count);
+    let mut kept_values: Vec<Value> = Vec::with_capacity(count);
+    let mut position = 0;
+    while position < count {
+        let from = match source.get(position) {
+            Some(from) => *from,
+            None => None,
+        };
+        let key = match names.get_mut(position) {
+            Some(slot) => std::mem::replace(slot, String::new()),
+            None => String::new(),
+        };
+        position += 1;
+        if let Some(from) = from {
+            if let Some(slot) = pool.get_mut(from) {
+                let value = std::mem::replace(slot, Value::Null);
+                kept_keys.push(key);
+                kept_values.push(value);
+            }
+        }
+    }
+    Map { keys: kept_keys, values: kept_values }
+}

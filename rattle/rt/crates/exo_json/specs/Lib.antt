@@ -1,0 +1,68 @@
+-- The definitions that the contracts of exo_json_rt use.
+
+from RattleGenerated.Prelude use Bool, length, max, true, ℕ, ℤ, pos, ⊤, ◌+◌, ◌-◌, ◌<◌, ◌<ℤ◌, ◌≡◌, ◌≤◌
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.exo_json_rt.types use
+    Array, Fields, Float, Items, Keyed, Neg, Object, Opened, Pos, Whole, make, map-Map as Map,
+    number-Repr as Repr, parse-Begun as Begun, parse-Frame as Frame, value-Value as Value,
+    value-Value-list as Values, value-Value-list-cons as cons, value-Value-list-nil as nil
+from std.List use List
+use Rattle.core.specs.Numbers.F64.Plain as plain_floats
+
+-- A number's invariant: `Neg` holds only values below zero, and `Float` only finite ones.
+abbrev pub ReprIsValid : Repr → Type 0
+ReprIsValid (Pos _) = ⊤
+ReprIsValid (Neg value) = value <ℤ pos 0
+ReprIsValid (Float value) = plain_floats.is_finite value ≡ true
+
+-- How many arrays and objects a value has, counting itself: what falls at each step of a
+-- recursive drop or clone.
+abbrev mutual
+  pub size : Value → ℕ
+  size (Array items) = sizes items + 1
+  size (Object map) = map_size map + 1
+  size _ = 0
+
+  pub sizes : Values → ℕ
+  sizes nil = 0
+  sizes (cons first rest) = size first + sizes rest
+
+  pub map_size : Map → ℕ
+  map_size (make _ values) = sizes values + 1
+
+-- How deeply arrays and objects nest in a value: 0 for a scalar, 1 for `[]` or `[1]`.
+abbrev mutual
+  pub depth : Value → ℕ
+  depth (Array items) = depths items + 1
+  depth (Object map) = map_depth map + 1
+  depth _ = 0
+
+  pub depths : Values → ℕ
+  depths nil = 0
+  depths (cons first rest) = max (depth first) (depths rest)
+
+  pub map_depth : Map → ℕ
+  map_depth (make _ values) = depths values
+
+-- Each of the values nests at most `bound` deep.
+abbrev pub Below : ℕ → List Value → Type 0
+Below bound values = (index : ℕ) (value : Value) → HasAt values index value → depth value ≤ bound
+
+-- What a parser's started value promises, with `opened` containers open around it and at most
+-- `limit` allowed: a whole value fits, and a container that starts has room.
+abbrev pub Starts : ℕ → ℕ → Begun → Type 0
+Starts opened limit (Whole value) = depth value + opened ≤ limit
+Starts opened limit Opened = opened < limit
+Starts opened limit (Keyed _) = opened < limit
+
+-- The values that an open container has so far nest at most `bound` deep.
+abbrev pub FrameBelow : ℕ → Frame → Type 0
+FrameBelow bound (Items values) = Below bound values
+FrameBelow bound (Fields _ values _) = Below bound values
+
+-- The parser's open containers: at most `limit`, and the values of the one at `index` (from
+-- the outermost) nest at most `limit - index - 1` deep, leaving room for the containers around them.
+abbrev pub Nested : ℕ → List Frame → Type 0
+Nested limit stack =
+    (length stack ≤ limit)
+    × ((index : ℕ) (frame : Frame) → HasAt stack index frame → FrameBelow (limit - (index + 1)) frame)

@@ -1,0 +1,11 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+pub mod Depth
+pub mod Sizes
+pub from Rattle.exo_json_rt.crate.proofs.Sizes use
+    map-Map-impl-Clone-clone-clone-2-ends, map-Map-impl-Drop-drop-drop-value-values-ends,
+    value-Value-impl-Clone-clone-clone-in-Array-ends, value-Value-impl-Drop-drop-drop-value-field-0-ends
+

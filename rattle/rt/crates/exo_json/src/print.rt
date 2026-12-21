@@ -1,0 +1,388 @@
+//! Printing, byte for byte as `serde_json` does: compact, or pretty with two spaces.
+//! The printer keeps its own stack, so a deep value never uses the call stack.
+
+use crate::value::Value;
+
+/// Compact JSON, with no whitespace.
+pub fn to_string(value: &Value) -> String {
+    let mut out = String::new();
+    write_value(&mut out, value, false);
+    out
+}
+
+/// Compact JSON as bytes.
+pub fn to_vec(value: &Value) -> Vec<u8> {
+    to_string(value).into_bytes()
+}
+
+/// Pretty JSON: two spaces a level, `": "` after a key, no newline at the end. Empty
+/// arrays and objects print as `[]` and `{}`.
+pub fn to_string_pretty(value: &Value) -> String {
+    let mut out = String::new();
+    write_value(&mut out, value, true);
+    out
+}
+
+/// Appends compact JSON to `out`.
+pub fn write_compact(out: &mut String, value: &Value) {
+    write_value(out, value, false);
+}
+
+/// Appends pretty JSON to `out`.
+pub fn write_pretty(out: &mut String, value: &Value) {
+    write_value(out, value, true);
+}
+
+/// A container being printed, and how many of its elements have been.
+#[derive(Clone, Copy)]
+enum Frame<'a> {
+    Array(&'a [Value], usize),
+    Object(&'a [String], &'a [Value], usize),
+}
+
+fn write_value(out: &mut String, root: &Value, pretty: bool) {
+    let mut stack: Vec<Frame> = Vec::new();
+    let mut pending: Option<&Value> = Some(root);
+    loop {
+        if let Some(value) = pending {
+            if let Some(frame) = write_start(out, value) {
+                stack.push(frame);
+            }
+            pending = None;
+        }
+        let depth = stack.len();
+        let frame = match stack.pop() {
+            Some(frame) => frame,
+            None => return,
+        };
+        match frame {
+            Frame::Array(items, done) => {
+                if done < items.len() {
+                    if done > 0 {
+                        out.push(',');
+                    }
+                    write_break(out, pretty, depth);
+                    pending = Some(&items[done]);
+                    stack.push(Frame::Array(items, done + 1));
+                } else {
+                    write_break(out, pretty, stack.len());
+                    out.push(']');
+                }
+            }
+            Frame::Object(keys, values, done) => {
+                if done < keys.len() && done < values.len() {
+                    if done > 0 {
+                        out.push(',');
+                    }
+                    write_break(out, pretty, depth);
+                    write_escaped(out, keys[done].as_str());
+                    out.push(':');
+                    if pretty {
+                        out.push(' ');
+                    }
+                    pending = Some(&values[done]);
+                    stack.push(Frame::Object(keys, values, done + 1));
+                } else {
+                    write_break(out, pretty, stack.len());
+                    out.push('}');
+                }
+            }
+        }
+    }
+}
+
+/// Prints a scalar or an empty container whole. For any other container prints its
+/// opening bracket and returns the frame to walk.
+fn write_start<'a>(out: &mut String, value: &'a Value) -> Option<Frame<'a>> {
+    match value {
+        Value::Null => out.push_str("null"),
+        Value::Bool(flag) => {
+            if *flag {
+                out.push_str("true")
+            } else {
+                out.push_str("false")
+            }
+        }
+        Value::Number(number) => number.write(out),
+        Value::String(text) => write_escaped(out, text.as_str()),
+        Value::Array(items) => {
+            if items.is_empty() {
+                out.push_str("[]");
+            } else {
+                out.push('[');
+                return Some(Frame::Array(items.as_slice(), 0));
+            }
+        }
+        Value::Object(map) => {
+            if map.is_empty() {
+                out.push_str("{}");
+            } else {
+                out.push('{');
+                return Some(Frame::Object(map.keys(), map.values(), 0));
+            }
+        }
+    }
+    None
+}
+
+/// In pretty output, a newline and `depth` levels of indentation.
+#[total]
+fn write_break(out: &mut String, pretty: bool, depth: usize) {
+    if !pretty {
+        return;
+    }
+    out.push('\n');
+    for _ in 0..depth {
+        out.push_str("  ");
+    }
+}
+
+/// Appends `text` as a JSON string, quotes included. Escapes `"`, `\` and the bytes below
+/// 0x20 (as `\b`, `\t`, `\n`, `\f`, `\r` or `\u00xx` in lower case) and nothing else.
+#[total]
+pub fn write_escaped(out: &mut String, text: &str) {
+    out.push('"');
+    for character in text.chars() {
+        let code = character as u32;
+        if code == 0x22 || code == 0x5c || code < 0x20 {
+            write_escape(out, code as u8);
+        } else {
+            out.push(character);
+        }
+    }
+    out.push('"');
+}
+
+/// The escape for one of the bytes that `write_escaped` escapes.
+#[total]
+fn write_escape(out: &mut String, byte: u8) {
+    if byte == b'"' {
+        out.push_str("\\\"");
+    } else if byte == b'\\' {
+        out.push_str("\\\\");
+    } else if byte == 0x08 {
+        out.push_str("\\b");
+    } else if byte == b'\t' {
+        out.push_str("\\t");
+    } else if byte == b'\n' {
+        out.push_str("\\n");
+    } else if byte == 0x0c {
+        out.push_str("\\f");
+    } else if byte == b'\r' {
+        out.push_str("\\r");
+    } else {
+        out.push_str("\\u00");
+        out.push(hex_digit(byte / 16));
+        out.push(hex_digit(byte % 16));
+    }
+}
+
+#[total]
+fn hex_digit(nibble: u8) -> char {
+    match nibble {
+        0 => '0',
+        1 => '1',
+        2 => '2',
+        3 => '3',
+        4 => '4',
+        5 => '5',
+        6 => '6',
+        7 => '7',
+        8 => '8',
+        9 => '9',
+        10 => 'a',
+        11 => 'b',
+        12 => 'c',
+        13 => 'd',
+        14 => 'e',
+        _ => 'f',
+    }
+}
+
+/// Appends an integer in decimal.
+#[total]
+pub(crate) fn write_u64(out: &mut String, value: u64) {
+    let mut digits: Vec<u8> = Vec::with_capacity(20);
+    let mut rest = value;
+    for _ in 0..20 {
+        digits.push(b'0' + (rest % 10) as u8);
+        rest /= 10;
+        if rest == 0 {
+            break;
+        }
+    }
+    digits.reverse();
+    for &digit in digits.as_slice() {
+        out.push(char::from(digit));
+    }
+}
+
+/// Appends a finite float as `serde_json` prints it: the shortest digits that read back
+/// as the same float, laid out as Ryu does. A value from 1e-5 up to but not including
+/// 1e16 is written in full with at least one digit after the point (`1.0`, `0.00001`,
+/// `1234567890123456.0`), and any other with a signed exponent (`1e+16`, `1.5e-7`).
+pub(crate) fn write_f64(out: &mut String, value: f64) {
+    if !value.is_finite() {
+        // A `Number` never holds one; this is what serde_json prints for them.
+        out.push_str("null");
+        return;
+    }
+    // `{:e}` gives the shortest digits that round-trip, as `d.ddde-x`.
+    let text = format!("{:e}", value);
+    let (mantissa, exponent_text) = match text.as_str().split_once('e') {
+        Some(parts) => parts,
+        None => (text.as_str(), "0"),
+    };
+    let exponent: i64 = match exponent_text.parse::<i64>() {
+        Ok(exponent) => exponent,
+        Err(_) => 0,
+    };
+    let mut digits = String::new();
+    for &byte in mantissa.as_bytes() {
+        if byte >= b'0' && byte <= b'9' {
+            digits.push(char::from(byte));
+        }
+    }
+    if value.is_sign_negative() {
+        out.push('-');
+    }
+    match even_neighbour(value, digits.as_str(), exponent) {
+        Some(even) => write_decimal(out, even.as_str(), exponent),
+        None => write_decimal(out, digits.as_str(), exponent),
+    }
+}
+
+/// The digits as a number, if there are at most 19 of them.
+#[total]
+fn digits_value(digits: &str) -> Option<u64> {
+    let mut value: u64 = 0;
+    for &byte in digits.as_bytes() {
+        if byte < b'0' || byte > b'9' {
+            return None;
+        }
+        value = value.checked_mul(10)?.checked_add(u64::from(byte - b'0'))?;
+    }
+    Some(value)
+}
+
+/// Ryu's choice where it differs from the formatter's. When `value` lies exactly half way
+/// between two digit strings of the shortest length, Ryu takes the one whose last digit
+/// is even, and Rust's formatter the upper one (`0.3` for 0.25 at one digit, say). This
+/// returns the even one if `digits` is the odd one of such a pair, and both read back as
+/// `value`.
+fn even_neighbour(value: f64, digits: &str, exponent: i64) -> Option<String> {
+    let shown = digits_value(digits)?;
+    if shown % 2 == 0 {
+        return None;
+    }
+    let count = i64::try_from(digits.len()).ok()?;
+    // `value` is about `shown` × 10^scale.
+    let scale = exponent.checked_sub(count)?.checked_add(1)?;
+    let twice = shown.checked_mul(2)?;
+    let even = if is_half(value, twice.checked_sub(1)?, scale) {
+        shown.checked_sub(1)?
+    } else if is_half(value, twice.checked_add(1)?, scale) {
+        shown.checked_add(1)?
+    } else {
+        return None;
+    };
+    let mut text = String::new();
+    write_u64(&mut text, even);
+    if text.len() != digits.len() || even % 10 == 0 {
+        return None;
+    }
+    let reads_back = format!("{}e{}", text, scale).as_str().parse::<f64>().ok()?;
+    if reads_back == value.abs() { Some(text) } else { None }
+}
+
+/// Whether |`value`| is exactly `odd` × 10^`scale` / 2, for an odd `odd`.
+#[total]
+fn is_half(value: f64, odd: u64, scale: i64) -> bool {
+    // |value| = mantissa × 2^power, exactly.
+    let bits = value.to_bits();
+    let fraction = bits % 0x10_0000_0000_0000;
+    let biased = (bits / 0x10_0000_0000_0000) % 0x800;
+    let (mantissa, power): (u64, i64) = if biased == 0 {
+        (fraction, -1074)
+    } else {
+        let Some(mantissa) = fraction.checked_add(0x10_0000_0000_0000) else { return false };
+        let Ok(exponent) = i64::try_from(biased) else { return false };
+        let Some(power) = exponent.checked_sub(1075) else { return false };
+        (mantissa, power)
+    };
+    if mantissa == 0 {
+        return false;
+    }
+    let zeros = mantissa.trailing_zeros();
+    if zeros >= 64 {
+        return false;
+    }
+    let odd_mantissa = mantissa >> zeros;
+    // odd_mantissa × 2^(power + zeros + 1) = odd × 5^scale × 2^scale, both sides odd
+    // times a power of two, so the powers of two agree and so do the odd parts.
+    let Some(twos) = power.checked_add(i64::from(zeros)) else { return false };
+    if twos.checked_add(1) != Some(scale) {
+        return false;
+    }
+    let (mut small, large) = if scale >= 0 { (odd, odd_mantissa) } else { (odd_mantissa, odd) };
+    for _ in 0..scale.unsigned_abs() {
+        small = match small.checked_mul(5) {
+            Some(product) => product,
+            None => return false,
+        };
+        if small > large {
+            return false;
+        }
+    }
+    small == large
+}
+
+/// Lays out `digits` (d1 d2 .. dn, standing for d1.d2..dn × 10^exponent) as Ryu does.
+fn write_decimal(out: &mut String, digits: &str, exponent: i64) {
+    let count = match i64::try_from(digits.len()) {
+        Ok(count) => count,
+        Err(_) => return,
+    };
+    // The decimal point sits after the first `point` digits.
+    let point = exponent.saturating_add(1);
+    if point >= count && point <= 16 {
+        // 1234e7 -> 12340000000.0
+        out.push_str(digits);
+        let mut zeros = count;
+        while zeros < point {
+            out.push('0');
+            zeros += 1;
+        }
+        out.push_str(".0");
+    } else if point > 0 && point <= 16 {
+        // 1234e-2 -> 12.34
+        write_with_point(out, digits, point);
+    } else if point > -5 && point <= 0 {
+        // 1234e-6 -> 0.001234
+        out.push_str("0.");
+        let mut zeros = point;
+        while zeros < 0 {
+            out.push('0');
+            zeros += 1;
+        }
+        out.push_str(digits);
+    } else {
+        // 1e+30, 1.234e+33, 1.5e-7
+        write_with_point(out, digits, 1);
+        out.push('e');
+        out.push(if exponent < 0 { '-' } else { '+' });
+        write_u64(out, exponent.unsigned_abs());
+    }
+}
+
+/// Appends `digits` with a point after the first `point` of them, if any follow it.
+fn write_with_point(out: &mut String, digits: &str, point: i64) {
+    let mut index: i64 = 0;
+    for &byte in digits.as_bytes() {
+        if index == point {
+            out.push('.');
+        }
+        out.push(char::from(byte));
+        index = index.saturating_add(1);
+    }
+}

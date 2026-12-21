@@ -1,0 +1,265 @@
+-- How deeply parsed values nest: lemmas for the parser's open containers.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Depth ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_take
+from Rattle.core.specs.Sequences.Slice use GetsOr, HasAt
+use Rattle.exo_json_rt.crate.needs as needs
+from Rattle.exo_json_rt.contracts use value-Value-make-Array, value-Value-make-Object
+from Rattle.exo_json_rt.specs use Below, FrameBelow, Nested, Starts, depth, depths, map_depth
+from Rattle.exo_json_rt.types use
+    Fields, Items, parse-Frame as Frame, value-Value as Value, value-Value-list as Values, value-Value-list-back,
+    value-Value-list-cons as cons, value-Value-list-nil as nil, value-Value-list-view,
+    value-Value-list-view-back
+from native.List use get_elem?, length, length-append, length-take, set, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- An element of `front ++ [ last ]` is one of `front`'s, or `last` at the end.
+mod _ {A : Type 0} where
+  pub at_pushed_list : (front : List A) (last : A) (i : ℕ) {x : A}
+      → HasAt (front ++ [ last ]) i x
+      → (HasAt front i x) ⊎ ((i ≡ length front) × (x ≡ last))
+  at_pushed_list [] _ zero found = inr (refl, grind only found)
+  at_pushed_list [] _ (suc _) found = absurd (grind only found)
+  at_pushed_list (_ ∷ _) _ zero found = inl found
+  at_pushed_list (_ ∷ rest) last (suc i) found = elim (at_pushed_list rest last i found) [
+    | inl here ↦ inl here
+    | inr there ↦ inr (ap suc there.0, there.1)
+  ]
+
+-- What a lookup that may miss gives.
+mod _ {A Fits : Type 0} {Picks : A → Type 0} {Otherwise : Type 0} where
+  pub gets_some : {result : Option A} {part : A} → GetsOr Fits Picks Otherwise result → result ≡ some part → Picks part
+  gets_some got is = (subst (λ it. GetsOr Fits Picks Otherwise it) is got).1
+
+  pub gets_none : {result : Option A} → GetsOr Fits Picks Otherwise result → result ≡ none → Otherwise
+  gets_none got is = (subst (λ it. GetsOr Fits Picks Otherwise it) is got).1
+
+pub below_empty : (bound : ℕ) → Below bound []
+below_empty _ _ _ found = absurd (grind only found)
+
+pub below_pushed : (bound : ℕ) (values : List Value) (value : Value)
+    → Below bound values → depth value ≤ bound → Below bound (values ++ [ value ])
+below_pushed bound values value below fits index item found =
+    elim (at_pushed_list values value index found) [
+      | inl old ↦ below index item old
+      | inr new ↦ subst (λ it. depth it ≤ bound) (sym new.1) fits
+    ]
+
+pub below_set : (bound : ℕ) (values : List Value) (index : ℕ) (value : Value)
+    → Below bound values → depth value ≤ bound → Below bound (set values index value)
+below_set bound values index value below fits at item found =
+    elim (at_set values index at value found) [
+      | inl same ↦ subst (λ it. depth it ≤ bound) (sym same.1) fits
+      | inr other ↦ below at item other.1
+    ]
+
+below_list : (bound : ℕ) (items : Values) → Below bound (value-Value-list-view items) → depths items ≤ bound
+below_list _ nil _ = omega
+below_list bound (cons first rest) below =
+    let head = below 0 first refl in
+    let tail = below_list bound rest (λ index item found. below (suc index) item found) in
+    grind only (head, tail)
+
+-- An array or an object of such values nests one deeper.
+pub depths_below : (bound : ℕ) (values : List Value)
+    → Below bound values → depths (value-Value-list-back values) ≤ bound
+depths_below bound values below =
+    below_list bound (value-Value-list-back values)
+      (subst (λ list. Below bound list) (sym (value-Value-list-view-back values)) below)
+
+-- Opening a container that has room keeps the stack nested.
+pub nested_pushed : (limit : ℕ) (stack : List Frame) (frame : Frame)
+    → Nested limit stack
+    → length stack < limit
+    → FrameBelow (limit - (length stack + 1)) frame
+    → Nested limit (stack ++ [ frame ])
+nested_pushed limit stack frame nested room fits =
+    (grind only (length-append stack [ frame ], room),
+     λ index it found. elim (at_pushed_list stack frame index found) [
+       | inl old ↦ nested.1 index it old
+       | inr new ↦
+           subst (λ at. FrameBelow (limit - (at + 1)) it) (sym new.0)
+             (subst (λ top. FrameBelow (limit - (length stack + 1)) top) (sym new.1) fits)
+     ])
+
+-- Closing the top container keeps the rest nested.
+pub nested_taken : (limit n : ℕ) (stack : List Frame) → Nested limit stack → Nested limit (take n stack)
+nested_taken limit n stack nested =
+    (grind only (length-take n stack, nested.0),
+     λ index it found.
+       let inside = at_bound (take n stack) index found in
+       let below : index < n = grind only (inside, length-take n stack) in
+       nested.1 index it (sym (at_take stack n index below) ∙ found))
+
+-- The top container's values leave room for it.
+pub nested_top : (limit : ℕ) (stack : List Frame) (frame : Frame)
+    → Nested limit stack
+    → get_elem? stack (length stack - 1) ≡ some frame
+    → FrameBelow (limit - length stack) frame
+nested_top limit stack frame nested found =
+    let inside = at_bound stack (length stack - 1) found in
+    let same : length stack - 1 + 1 ≡ length stack = omega only inside in
+    subst (λ at. FrameBelow (limit - at) frame) same (nested.1 (length stack - 1) frame found)
+
+-- The parser's loop keeps its open containers nested.
+pub parse-parse_bytes_with_depth-parse-preserved {𝓁} : needs.parse-parse_bytes_with_depth-parse-preserved-goal {𝓁}
+parse-parse_bytes_with_depth-parse-preserved known =
+    let started = known.begin_value-begun.ensures.value _ _ known.in_ok-begun.is in
+    let room : known.len.result < known.args.max_depth =
+      subst (λ begun. Starts known.len.result known.args.max_depth begun) known.in-Opened.is started.2 in
+    let fits = subst (λ values. Below (known.args.max_depth - (length known.parse.stack + 1)) values)
+      (sym known.new.ensures.value) (below_empty _) in
+    let nested = nested_pushed known.args.max_depth known.parse.stack (Items known.new.result)
+      known.parse.invariant.1 (subst (λ n. n < known.args.max_depth) known.len.ensures.value room) fits in
+    (omega only (started.1, started.0, known.parse.invariant.0),
+     subst (λ stack. Nested known.args.max_depth stack) (sym known.push.ensures.value) nested)
+
+pub parse-parse_bytes_with_depth-parse-preserved-2 {𝓁} : needs.parse-parse_bytes_with_depth-parse-preserved-2-goal {𝓁}
+parse-parse_bytes_with_depth-parse-preserved-2 known =
+    let started = known.begin_value-begun.ensures.value _ _ known.in_ok-begun.is in
+    let room : known.len.result < known.args.max_depth =
+      subst (λ begun. Starts known.len.result known.args.max_depth begun) known.in-Keyed.is started.2 in
+    let fits = subst (λ values. Below (known.args.max_depth - (length known.parse.stack + 1)) values)
+      (sym known.new-in-Keyed-2.ensures.value) (below_empty _) in
+    let frame = Fields known.new-in-Keyed.result known.new-in-Keyed-2.result known.in-Keyed.field-0 in
+    let nested = nested_pushed known.args.max_depth known.parse.stack frame
+      known.parse.invariant.1 (subst (λ n. n < known.args.max_depth) known.len.ensures.value room) fits in
+    (omega only (started.1, started.0, known.parse.invariant.0),
+     subst (λ stack. Nested known.args.max_depth stack) (sym known.push-in-Keyed.ensures.value) nested)
+
+-- What closing the top container knows: it was the last one, it leaves the rest nested, and
+-- its values leave room for it.
+pub parse-parse_bytes_with_depth-close-preserved {𝓁} : needs.parse-parse_bytes_with_depth-close-preserved-goal {𝓁}
+parse-parse_bytes_with_depth-close-preserved known =
+    let limit = known.args.max_depth in
+    let old = known.close.stack in
+    let invariant = known.close.invariant in
+    let found : get_elem? old (length old - 1) ≡ some known.in-Some.field-0 =
+      sym known.pop.ensures.last ∙ known.in-Some.is in
+    let top = nested_top limit old known.in-Some.field-0 invariant.2 found in
+    let inside = at_bound old (length old - 1) found in
+    let rest = subst (λ stack. Nested limit stack) (sym known.pop.ensures.rest)
+      (nested_taken limit (length old - 1) old invariant.2) in
+    let shorter : length known.borrow-pop.new + 1 ≡ length old =
+      grind only (ap length known.pop.ensures.rest, length-take (length old - 1) old, inside) in
+    let fits : depth known.close.value ≤ limit - length old = omega only invariant.3 in
+    elim known.match-pop-in-Some.branch [
+      | inl way ↦
+          let items = subst (λ frame. FrameBelow (limit - length old) frame) way.in-Items.is top in
+          let pushed = subst (λ values. Below (limit - length old) values) (sym way.push-in-Items.ensures.value)
+            (below_pushed (limit - length old) way.in-Items.field-0 known.close.value items fits) in
+          let inner = depths_below (limit - length old) way.borrow-push-in-Items.new pushed in
+          let unfolded : depth (value-Value-make-Array {𝓁} way.borrow-push-in-Items.new)
+              ≡ depths (value-Value-list-back way.borrow-push-in-Items.new) + 1 = refl in
+          let whole = ap depth way.value-is ∙ unfolded in
+          let after = way.after_element-after.ensures.value _ _ way.in_ok-after.is in
+          (omega only (invariant.0, after.0, way.pos-is),
+           omega only (after.1, way.pos-is),
+           rest,
+           omega only (whole, inner, shorter, inside, invariant.3))
+      | inr way ↦
+          let values = subst (λ frame. FrameBelow (limit - length old) frame) way.in-Fields.is top in
+          let pushed = subst (λ values. Below (limit - length old) values) (sym way.push-in-Fields-2.ensures.value)
+            (below_pushed (limit - length old) way.in-Fields.field-1 known.close.value values fits) in
+          let inner = way.from_lists.ensures.value (limit - length old) pushed in
+          let unfolded : depth (value-Value-make-Object {𝓁} way.from_lists.result)
+              ≡ map_depth way.from_lists.result + 1 = refl in
+          let whole = ap depth way.value-is ∙ unfolded in
+          let after = way.after_element-after-in-Fields.ensures.value _ _ way.in_ok-after-2.is in
+          (omega only (invariant.0, after.0, way.pos-is),
+           omega only (after.1, way.pos-is),
+           rest,
+           omega only (whole, inner, shorter, inside, invariant.3))
+    ]
+
+-- A container that takes more goes back on top, its values still leaving room for it.
+pub parse-parse_bytes_with_depth-parse-preserved-3 {𝓁} : needs.parse-parse_bytes_with_depth-parse-preserved-3-goal {𝓁}
+parse-parse_bytes_with_depth-parse-preserved-3 known =
+    let limit = known.args.max_depth in
+    let old = known.close.stack in
+    let invariant = known.close.invariant in
+    let found : get_elem? old (length old - 1) ≡ some known.in-Some.field-0 =
+      sym known.pop.ensures.last ∙ known.in-Some.is in
+    let top = nested_top limit old known.in-Some.field-0 invariant.2 found in
+    let inside = at_bound old (length old - 1) found in
+    let popped = known.borrow-pop.new in
+    let rest = subst (λ stack. Nested limit stack) (sym known.pop.ensures.rest)
+      (nested_taken limit (length old - 1) old invariant.2) in
+    let shorter : length popped + 1 ≡ length old =
+      grind only (ap length known.pop.ensures.rest, length-take (length old - 1) old, inside) in
+    let room : length popped < limit = omega only (shorter, invariant.3) in
+    let fits : depth known.close.value ≤ limit - length old = omega only invariant.3 in
+    let again : limit - length old ≡ limit - (length popped + 1) = ap (λ n. limit - n) (sym shorter) in
+    elim known.after-close.branch [
+      | inl way ↦
+          let items = subst (λ frame. FrameBelow (limit - length old) frame) way.in-Items.is top in
+          let pushed = subst (λ values. Below (limit - length old) values) (sym way.push-in-Items.ensures.value)
+            (below_pushed (limit - length old) way.in-Items.field-0 known.close.value items fits) in
+          let frame = Items way.borrow-push-in-Items.new in
+          let nested = nested_pushed limit popped frame rest room
+            (subst (λ bound. Below bound way.borrow-push-in-Items.new) again pushed) in
+          let after = way.after_element-after.ensures.value _ _ way.in_ok-after.is in
+          (omega only (after.1, way.pos-is),
+           subst (λ stack. Nested limit stack) (sym (way.stack-is ∙ way.push-in-More.ensures.value)) nested)
+      | inr way ↦
+          let values = subst (λ frame. FrameBelow (limit - length old) frame) way.in-Fields.is top in
+          let pushed = subst (λ values. Below (limit - length old) values) (sym way.push-in-Fields-2.ensures.value)
+            (below_pushed (limit - length old) way.in-Fields.field-1 known.close.value values fits) in
+          let frame = Fields way.borrow-push-in-Fields.new way.borrow-push-in-Fields-2.new way.in_ok-next_key.field-0.0 in
+          let nested = nested_pushed limit popped frame rest room
+            (subst (λ bound. Below bound way.borrow-push-in-Fields-2.new) again pushed) in
+          let after = way.key_and_colon-next_key.ensures.value _ _ way.in_ok-next_key.is in
+          (omega only (after.1, way.pos-is),
+           subst (λ stack. Nested limit stack) (sym (way.stack-is ∙ way.push-in-More-2.ensures.value)) nested)
+    ]
+
+-- A gathered value leaves the pool, which keeps `null` in its place.
+pub map-gather-loop-position-preserved {𝓁} : needs.map-gather-loop-position-preserved-goal {𝓁}
+map-gather-loop-position-preserved known bound below =
+    let before = known.loop-position.invariant bound below in
+    elim known.after-match-from.branch [
+      | inr way ↦
+          (subst (λ pool. Below bound pool) (sym way.pool-is) before.0,
+           subst (λ kept. Below bound kept) (sym way.kept_values-is) before.1)
+      | inl way ↦
+          let slice = way.deref_mut-in-Some.result in
+          let from = way.in-Some-from.field-0 in
+          let old_is : slice.old ≡ known.loop-position.pool = way.deref_mut-in-Some.ensures.before in
+          let new_is : slice.new ≡ way.borrow-deref_mut-in-Some.new = way.deref_mut-in-Some.ensures.after in
+          let pool_old : Below bound slice.old = subst (λ pool. Below bound pool) (sym old_is) before.0 in
+          let pool_is : way.borrow-deref_mut-in-Some.new ≡ known.after-match-from.pool = sym way.pool-is in
+          elim way.after-match-get_mut.branch [
+            | inl inner ↦
+                let part = inner.in-Some-get_mut-2.field-0 in
+                let lends = gets_some way.get_mut-in-Some.ensures.value inner.in-Some-get_mut-2.is in
+                let taken_is : inner.replace-value.result ≡ part.old = inner.replace-value.ensures.value in
+                let taken : HasAt slice.old from inner.replace-value.result =
+                  subst (λ it. HasAt slice.old from it) (sym taken_is) lends.0 in
+                let fits : depth inner.replace-value.result ≤ bound = pool_old from inner.replace-value.result taken in
+                let null_fits : depth part.new ≤ bound =
+                  subst (λ it. depth it ≤ bound) (sym inner.replace-value.ensures.unnamed-2) omega in
+                let pool_new : Below bound slice.new =
+                  subst (λ list. Below bound list) (sym lends.1) (below_set bound slice.old from part.new pool_old null_fits) in
+                let kept = below_pushed bound known.loop-position.kept_values inner.replace-value.result before.1 fits in
+                (subst (λ list. Below bound list) (new_is ∙ pool_is) pool_new,
+                 subst (λ list. Below bound list)
+                   (sym (way.kept_values-is ∙ inner.kept_values-is ∙ inner.push-in-Some.ensures.value)) kept)
+            | inr inner ↦
+                let same : slice.new ≡ slice.old = gets_none way.get_mut-in-Some.ensures.value inner.in-None-get_mut-2.is in
+                (subst (λ list. Below bound list) (sym (sym pool_is ∙ sym new_is ∙ same ∙ old_is)) before.0,
+                 subst (λ list. Below bound list) (sym (way.kept_values-is ∙ inner.kept_values-is)) before.1)
+          ]
+    ]
+
+pub map-gather-returns {𝓁} : needs.map-gather-returns-goal {𝓁}
+map-gather-returns known bound below =
+    depths_below bound known.loop-position.kept_values (known.loop-position.invariant bound below).1
+
+pub map-impl-Map-from_lists-returns-then-len-count {𝓁} : needs.map-impl-Map-from_lists-returns-then-len-count-goal {𝓁}
+map-impl-Map-from_lists-returns-then-len-count known bound below = depths_below bound known.args.values below

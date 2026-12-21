@@ -1,0 +1,309 @@
+use super::{bad, bad_bytes, ok, prints, same};
+use crate::{DEFAULT_MAX_DEPTH, ErrorKind, parse, parse_bytes, parse_bytes_with_depth, to_string, to_string_pretty};
+
+fn repeat(piece: &str, count: usize) -> String {
+    let mut text = String::new();
+    let mut done = 0;
+    while done < count {
+        text.push_str(piece);
+        done += 1;
+    }
+    text
+}
+
+fn nested_arrays(depth: usize) -> String {
+    let mut text = repeat("[", depth);
+    text.push_str(repeat("]", depth).as_str());
+    text
+}
+
+fn nested_objects(depth: usize) -> String {
+    let mut text = repeat("{\"k\":", depth);
+    text.push('1');
+    text.push_str(repeat("}", depth).as_str());
+    text
+}
+
+fn depth_error(bytes: &[u8], max_depth: usize) -> crate::Error {
+    match parse_bytes_with_depth(bytes, max_depth) {
+        Ok(_) => panic!("should be refused"),
+        Err(error) => error,
+    }
+}
+
+#[test]
+fn depth_limit_is_serde_jsons() {
+    assert!(DEFAULT_MAX_DEPTH == 127);
+    assert!(parse(nested_arrays(127).as_str()).is_ok());
+    assert!(parse(nested_objects(127).as_str()).is_ok());
+    let error = bad(nested_arrays(128).as_str());
+    assert!(error.kind == ErrorKind::DepthLimit && error.offset == 127);
+    let error = bad(nested_objects(128).as_str());
+    assert!(error.kind == ErrorKind::DepthLimit && error.offset == 127 * 5);
+}
+
+#[test]
+fn depth_counts_open_containers_not_siblings() {
+    let mut wide = String::from("[");
+    let mut index = 0;
+    while index < 5000 {
+        if index > 0 {
+            wide.push(',');
+        }
+        wide.push_str("[[]]");
+        index += 1;
+    }
+    wide.push(']');
+    match ok(wide.as_str()).as_array() {
+        Some(items) => assert!(items.len() == 5000),
+        None => panic!("an array"),
+    }
+    let mut mixed = repeat("[{\"a\":", 63);
+    mixed.push_str("[]");
+    mixed.push_str(repeat("}]", 63).as_str());
+    assert!(parse(mixed.as_str()).is_ok());
+    let mut too_deep = repeat("[{\"a\":", 64);
+    too_deep.push_str("[]");
+    too_deep.push_str(repeat("}]", 64).as_str());
+    assert!(bad(too_deep.as_str()).kind == ErrorKind::DepthLimit);
+}
+
+#[test]
+fn custom_depth_limits() {
+    match parse_bytes_with_depth(b"1", 0) {
+        Ok(value) => assert!(prints(&value, "1")),
+        Err(_) => panic!("a scalar parses at depth 0"),
+    }
+    assert!(depth_error(b"[]", 0).kind == ErrorKind::DepthLimit);
+    assert!(depth_error(b"{}", 0).kind == ErrorKind::DepthLimit);
+    assert!(parse_bytes_with_depth(b"[[],{}]", 2).is_ok());
+    assert!(depth_error(b"[[[]]]", 2).offset == 2);
+    assert!(parse_bytes_with_depth(nested_arrays(1000).as_bytes(), 1000).is_ok());
+    assert!(depth_error(nested_arrays(1001).as_bytes(), 1000).kind == ErrorKind::DepthLimit);
+}
+
+#[test]
+fn a_million_open_brackets_do_not_overflow_the_stack() {
+    assert!(bad(repeat("[", 1_000_000).as_str()).kind == ErrorKind::DepthLimit);
+    assert!(bad(repeat("{\"a\":", 1_000_000).as_str()).kind == ErrorKind::DepthLimit);
+    assert!(bad(repeat("]", 1_000_000).as_str()).kind == ErrorKind::UnexpectedByte);
+}
+
+/// The newlines and spaces pretty printing adds to `depth` nested arrays, the innermost
+/// of which is empty and stays `[]`.
+fn pretty_overhead(depth: usize) -> usize {
+    let mut total: usize = 0;
+    let mut level: usize = 1;
+    while level < depth {
+        // One line break going in and one coming out, with `level` and `level - 1`
+        // indents: 2 + 2 × level + 2 × (level - 1) bytes.
+        total = total.saturating_add(level.saturating_mul(4));
+        level += 1;
+    }
+    total
+}
+
+#[test]
+fn a_deep_value_parses_and_prints_without_the_call_stack() {
+    // Far deeper than the default; only the explicit stacks grow. Kept under the depth
+    // at which dropping the value, which does recurse, would be a risk.
+    let depth = 3_000;
+    let text = nested_arrays(depth);
+    let value = match parse_bytes_with_depth(text.as_bytes(), depth) {
+        Ok(value) => value,
+        Err(_) => panic!("should parse"),
+    };
+    assert!(to_string(&value).as_str() == text.as_str());
+    assert!(to_string_pretty(&value).len() == text.len().saturating_add(pretty_overhead(depth)));
+}
+
+#[test]
+fn huge_numbers() {
+    let digits = repeat("9", 100_000);
+    assert!(bad(digits.as_str()).kind == ErrorKind::NumberOutOfRange);
+    let mut negative = String::from("-");
+    negative.push_str(digits.as_str());
+    assert!(bad(negative.as_str()).kind == ErrorKind::NumberOutOfRange);
+    let mut small = String::from("0.");
+    small.push_str(repeat("0", 100_000).as_str());
+    small.push('1');
+    assert!(ok(small.as_str()).as_f64() == Some(0.0));
+    let mut long_fraction = String::from("1.");
+    long_fraction.push_str(repeat("3", 100_000).as_str());
+    assert!(ok(long_fraction.as_str()).as_f64() == Some(1.3333333333333333));
+    let mut long_one = String::from("1");
+    long_one.push_str(repeat("0", 300).as_str());
+    long_one.push_str("e-300");
+    assert!(ok(long_one.as_str()).as_f64() == Some(1.0));
+    let mut exponent = String::from("1e");
+    exponent.push_str(repeat("9", 10_000).as_str());
+    assert!(bad(exponent.as_str()).kind == ErrorKind::NumberOutOfRange);
+    let mut negative_exponent = String::from("1e-");
+    negative_exponent.push_str(repeat("9", 10_000).as_str());
+    assert!(ok(negative_exponent.as_str()).as_f64() == Some(0.0));
+}
+
+#[test]
+fn many_repeated_and_distinct_keys() {
+    // Quadratic handling of either would take minutes here.
+    let mut text = String::from("{");
+    let mut index: u64 = 0;
+    while index < 200_000 {
+        if index > 0 {
+            text.push(',');
+        }
+        text.push_str(format!("\"k{}\":{}", index % 100_000, index).as_str());
+        index += 1;
+    }
+    text.push('}');
+    let value = ok(text.as_str());
+    let map = match value.as_object() {
+        Some(map) => map,
+        None => panic!("an object"),
+    };
+    assert!(map.len() == 100_000);
+    match (map.entry(0), map.entry(99_999)) {
+        (Some((first, first_value)), Some((last, last_value))) => {
+            assert!(first == "k0" && first_value.as_u64() == Some(100_000));
+            assert!(last == "k99999" && last_value.as_u64() == Some(199_999));
+        }
+        _ => panic!("100,000 entries"),
+    }
+    let mut same_key = String::from("{");
+    same_key.push_str(repeat("\"a\":1,", 200_000).as_str());
+    same_key.push_str("\"a\":2}");
+    assert!(prints(&ok(same_key.as_str()), "{\"a\":2}"));
+}
+
+#[test]
+fn long_strings_and_many_escapes() {
+    let plain = repeat("x", 1_000_000);
+    let mut quoted = String::from("\"");
+    quoted.push_str(plain.as_str());
+    let unterminated = quoted.clone();
+    quoted.push('"');
+    match ok(quoted.as_str()).as_str() {
+        Some(text) => assert!(text.len() == 1_000_000),
+        None => panic!("a string"),
+    }
+    let mut escapes = String::from("\"");
+    escapes.push_str(repeat("\\u00e9", 100_000).as_str());
+    escapes.push('"');
+    match ok(escapes.as_str()).as_str() {
+        Some(text) => assert!(text.len() == 200_000),
+        None => panic!("a string"),
+    }
+    assert!(bad(unterminated.as_str()).offset == 1_000_001);
+}
+
+#[test]
+fn every_single_byte_and_every_byte_pair_is_handled() {
+    let mut first: u32 = 0;
+    while first < 256 {
+        let a = first as u8;
+        let _ = parse_bytes(&[a]);
+        let mut second: u32 = 0;
+        while second < 256 {
+            let b = second as u8;
+            let _ = parse_bytes(&[a, b]);
+            let _ = parse_bytes(&[b'"', a, b, b'"']);
+            let _ = parse_bytes(&[b'"', b'\\', a, b]);
+            second += 1;
+        }
+        first += 1;
+    }
+}
+
+/// A small deterministic generator, so the test needs no dependency.
+#[derive(Drop)]
+pub(super) struct Random {
+    state: u64,
+}
+
+impl Random {
+    pub(super) fn new(seed: u64) -> Random {
+        Random { state: seed }
+    }
+
+    pub(super) fn next(&mut self) -> u64 {
+        self.state ^= self.state.wrapping_shl(13);
+        self.state ^= self.state >> 7;
+        self.state ^= self.state.wrapping_shl(17);
+        self.state
+    }
+
+    pub(super) fn below(&mut self, bound: usize) -> usize
+        ensures { 0 < bound → result < bound }
+    {
+        if bound == 0 {
+            return 0;
+        }
+        (self.next() % (bound as u64)) as usize
+    }
+}
+
+/// One to three random edits of `seed`: a byte replaced, inserted or removed, or a cut.
+pub(super) fn mutate(seed: &str, random: &mut Random) -> Vec<u8> {
+    let alphabet: &[u8] = b"[]{},:\"\\ue0123456789.-+tfn \n\x00\xff\xc3\xa9\xf0\x9f";
+    let mut bytes: Vec<u8> = Vec::new();
+    bytes.extend_from_slice(seed.as_bytes());
+    let edits = 1 + random.below(3);
+    let mut edit = 0;
+    while edit < edits {
+        edit += 1;
+        if bytes.is_empty() {
+            break;
+        }
+        let at = random.below(bytes.len());
+        let byte = alphabet[random.below(alphabet.len())];
+        let choice = random.below(4);
+        if at >= bytes.len() {
+            break;
+        }
+        if choice == 0 {
+            bytes[at] = byte;
+        } else if choice == 1 {
+            bytes.insert(at, byte);
+        } else if choice == 2 {
+            let _ = bytes.remove(at);
+        } else {
+            bytes.truncate(if at < 1 { 1 } else { at });
+        }
+    }
+    bytes
+}
+
+pub(super) const SEEDS: [&str; 4] = [
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"read\",\"arguments\":{\"note\":\"a.md\",\"lines\":[1,20]}}}",
+    "[1,-2,3.5e-7,\"a\\u00e9\\ud83d\\ude00\\\\\\\"\",true,false,null,{\"k\":[{}, []]}]",
+    "{\"a\":{\"b\":{\"c\":[[[[\"deep\"]]]]}},\"n\":-0.0,\"big\":18446744073709551616}",
+    "  [ \"\u{e9}\u{1F600}\" , 1e300 , 0 ]  ",
+];
+
+#[test]
+fn mutated_documents_never_panic_and_survivors_round_trip() {
+    let mut random = Random::new(0x2545F4914F6CDD1D);
+    let mut survivors: u32 = 0;
+    let mut round = 0;
+    while round < 40_000 {
+        let bytes = mutate(SEEDS[round % 4], &mut random);
+        round += 1;
+        if let Ok(value) = parse_bytes(bytes.as_slice()) {
+            survivors = survivors.saturating_add(1);
+            match parse(to_string(&value).as_str()) {
+                Ok(back) => assert!(same(&back, &value)),
+                Err(_) => panic!("printed JSON parses"),
+            }
+            match parse(to_string_pretty(&value).as_str()) {
+                Ok(back) => assert!(same(&back, &value)),
+                Err(_) => panic!("printed JSON parses"),
+            }
+        }
+    }
+    assert!(survivors > 100);
+}
+
+#[test]
+fn bad_bytes_helper_sees_offsets() {
+    assert!(bad_bytes(b"[1,]").offset == 3);
+}

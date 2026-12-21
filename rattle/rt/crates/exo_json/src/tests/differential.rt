@@ -1,0 +1,216 @@
+//! Differential tests: the same inputs through this crate and through its Rust-dialect
+//! twin, `//rust/crates/exo_json` (crate `exo_json`), must give the same outputs. The
+//! twin's root is a `.rs` file, which makes its functions unconfined, so these tests are
+//! too.
+
+use super::hostile::{Random, SEEDS, mutate};
+
+/// Both crates parse `bytes`: both accept it and print it the same, compact and pretty,
+/// or both refuse it with the same kind of error at the same byte.
+#[unconfined]
+fn agree(bytes: &[u8]) {
+    agree_at(bytes, crate::DEFAULT_MAX_DEPTH);
+}
+
+#[unconfined]
+fn agree_at(bytes: &[u8], max_depth: usize) {
+    let ours = crate::parse_bytes_with_depth(bytes, max_depth);
+    let theirs = exo_json::parse_bytes_with_depth(bytes, max_depth);
+    match (ours, theirs) {
+        (Ok(ours), Ok(theirs)) => {
+            assert!(crate::to_string(&ours).as_str() == exo_json::to_string(&theirs).as_str());
+            assert!(crate::to_string_pretty(&ours).as_str() == exo_json::to_string_pretty(&theirs).as_str());
+            assert!(ours.type_name() == theirs.type_name());
+        }
+        (Err(ours), Err(theirs)) => {
+            assert!(ours.kind.as_str() == theirs.kind.as_str());
+            assert!(ours.offset == theirs.offset);
+            assert!(ours.to_string().as_str() == theirs.to_string().as_str());
+            assert!(ours.line_column(bytes) == theirs.line_column(bytes));
+        }
+        _ => panic!("one crate accepts what the other refuses"),
+    }
+}
+
+const CORPUS: [&str; 60] = [
+    "", " ", "null", "true", "false", "nul", "tru e", "[falsy]", "True",
+    "0", "-0", "-", "01", "-01", "1.", "1.e3", "1e", "1e+", "1e+-2", ".5", "+1", "0x10",
+    "1.5", "-0.25", "1E+2", "25e-1", "0.1e1", "20.0", "1e309", "-1e400", "1e-400",
+    "9223372036854775807", "-9223372036854775808", "18446744073709551615",
+    "18446744073709551616", "-9223372036854775809", "123456789012345678901234567890",
+    "9007199254740993.0", "1.7976931348623157e308", "5e-324", "644379870255761.25",
+    "\"\"", "\"\\\"\\\\\\/\\b\\f\\n\\r\\t\"", "\"\\u0041\\u00e9\\u20AC\\u0000\"",
+    "\"\\ud83d\\ude00\"", "\"\\ud800\"", "\"\\udc00\"", "\"\\ud83d\\ude0\"", "\"\\x41\"",
+    "\"a\nb\"", "[1,]", "[,1]", "{,}", "[1 2]", "{\"a\" 1}", "{\"a\":}", "{1:2}",
+    "{\"a\":1,\"b\":2,\"a\":3,\"c\":4,\"b\":5,\"a\":6}",
+    " { \"a\" : [ 1 , 2.0 , \"x\" , null , true ] , \"b\" : { \"c\" : { } , \"d\" : [ ] } } ",
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"read\",\"arguments\":{\"note\":\"a.md\",\"max_lines\":40}}}",
+];
+
+#[test]
+#[unconfined]
+fn the_corpus_agrees() {
+    for &text in CORPUS.as_slice() {
+        agree(text.as_bytes());
+    }
+    for &text in SEEDS.as_slice() {
+        agree(text.as_bytes());
+    }
+}
+
+#[test]
+#[unconfined]
+fn every_cut_of_every_seed_agrees() {
+    for &text in SEEDS.as_slice() {
+        let bytes = text.as_bytes();
+        let mut cut = 0;
+        while cut <= bytes.len() {
+            agree(&bytes[..cut]);
+            cut += 1;
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+fn every_byte_pair_agrees() {
+    let mut first: u32 = 0;
+    while first < 256 {
+        let a = first as u8;
+        agree(&[a]);
+        let mut second: u32 = 0;
+        while second < 256 {
+            let b = second as u8;
+            agree(&[a, b]);
+            agree(&[b'"', a, b, b'"']);
+            agree(&[b'"', b'\\', a, b, b'"']);
+            agree(&[b'[', a, b, b']']);
+            second += 1;
+        }
+        first += 1;
+    }
+}
+
+#[test]
+#[unconfined]
+fn mutated_documents_agree() {
+    let mut random = Random::new(0x9E3779B97F4A7C15);
+    let mut round = 0;
+    while round < 40_000 {
+        let bytes = mutate(SEEDS[round % 4], &mut random);
+        agree(bytes.as_slice());
+        round += 1;
+    }
+}
+
+#[test]
+#[unconfined]
+fn depth_limits_agree() {
+    let mut text = String::new();
+    let mut depth = 0;
+    while depth < 12 {
+        text.push_str("[{\"a\":");
+        depth += 1;
+    }
+    let mut limit = 0;
+    while limit < 30 {
+        agree_at(text.as_bytes(), limit);
+        limit += 1;
+    }
+}
+
+#[test]
+#[unconfined]
+fn floats_print_the_same() {
+    let mut random = Random::new(0x2545F4914F6CDD1D);
+    let mut checked = 0;
+    while checked < 50_000 {
+        let value = f64::from_bits(random.next());
+        checked += 1;
+        let ours = crate::to_string(&crate::Value::from(value));
+        let theirs = exo_json::to_string(&exo_json::Value::from(value));
+        assert!(ours.as_str() == theirs.as_str());
+    }
+    let ties: [f64; 6] = [
+        644379870255761.25, 1459774851475661.25, 15716493735692.5625, -943238624648691.25,
+        128704686444760.625, 644379870255761.75,
+    ];
+    for &value in ties.as_slice() {
+        let ours = crate::to_string(&crate::Value::from(value));
+        let theirs = exo_json::to_string(&exo_json::Value::from(value));
+        assert!(ours.as_str() == theirs.as_str());
+    }
+}
+
+#[test]
+#[unconfined]
+fn integers_print_the_same() {
+    let mut random = Random::new(7);
+    let mut round = 0;
+    while round < 20_000 {
+        let bits = random.next();
+        let ours = crate::to_string(&crate::Value::from(bits));
+        let theirs = exo_json::to_string(&exo_json::Value::from(bits));
+        assert!(ours.as_str() == theirs.as_str());
+        let signed = bits.cast_signed();
+        let ours = crate::to_string(&crate::Value::from(signed));
+        let theirs = exo_json::to_string(&exo_json::Value::from(signed));
+        assert!(ours.as_str() == theirs.as_str());
+        round += 1;
+    }
+}
+
+#[test]
+#[unconfined]
+fn map_edits_agree() {
+    let mut random = Random::new(11);
+    let mut ours = crate::Map::new();
+    let mut theirs = exo_json::Map::new();
+    let names: [&str; 6] = ["a", "b", "", "\u{e9}", "B", "aa"];
+    let mut round = 0;
+    while round < 2_000 {
+        let key = names[random.below(6)];
+        let number = random.next() % 100;
+        if random.below(3) == 0 {
+            let removed = ours.remove(key).is_some();
+            assert!(removed == theirs.remove(key).is_some());
+        } else {
+            let replaced = ours.insert(key, number).is_some();
+            assert!(replaced == theirs.insert(key, number).is_some());
+        }
+        if random.below(50) == 0 {
+            ours.sort_keys();
+            theirs.sort_keys();
+        }
+        let ours_text = crate::to_string(&crate::Value::Object(ours.clone()));
+        let theirs_text = exo_json::to_string(&exo_json::Value::Object(theirs.clone()));
+        assert!(ours_text.as_str() == theirs_text.as_str());
+        round += 1;
+    }
+}
+
+#[test]
+#[unconfined]
+fn pointers_agree() {
+    let text = "{\"a\":{\"b\":[10,20,{\"c\":\"d\"}]},\"\":1,\"x/y\":2,\"m~n\":3,\"~1\":4,\" \":5,\"01\":6,\"arr\":[[7]]}";
+    let ours = match crate::parse(text) {
+        Ok(value) => value,
+        Err(_) => panic!("should parse"),
+    };
+    let theirs = match exo_json::parse(text) {
+        Ok(value) => value,
+        Err(_) => panic!("should parse"),
+    };
+    let pointers: [&str; 22] = [
+        "", "/a/b/0", "/a/b/2/c", "/", "/x~1y", "/m~0n", "/~01", "/ ", "/01", "/arr/0/0", "a",
+        "/a/b/3", "/a/b/01", "/a/b/+1", "/a/b/-1", "/a/b/1x", "/a/b/", "/a/b/99999999999999999999999999",
+        "/a/b/0/deeper", "/missing", "/a/", "/~2",
+    ];
+    for &pointer in pointers.as_slice() {
+        match (ours.pointer(pointer), theirs.pointer(pointer)) {
+            (Some(a), Some(b)) => assert!(crate::to_string(a).as_str() == exo_json::to_string(b).as_str()),
+            (None, None) => {}
+            _ => panic!("the pointers disagree"),
+        }
+    }
+}

@@ -1,0 +1,79 @@
+-- Loop invariants and measures.
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+use Rattle.exo_json_rt.crate.given as given
+from Rattle.exo_json_rt.specs use Below, Nested, depth, map_size, size
+from Rattle.exo_json_rt.crate.given use
+    map-gather-given, map-impl-Map-from_lists-given, parse-digits-given, parse-literal-given, parse-parse_bytes_with_depth-given,
+    parse-skip_plain-given, parse-skip_whitespace-given, parse-string-given
+from RattleGenerated.Prelude use length, ⊤, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+
+-- The scanning loops keep the position within the input, and move it on each pass.
+abbrev pub parse-skip_whitespace {𝓁} : parse-skip_whitespace-given {𝓁, _}
+parse-skip_whitespace = record {
+  loop-at = λ now. (now.pos ≤ now.at) × (now.at ≤ length now.bytes.now);
+  loop-at-measure = λ now. length now.bytes - now.at;
+}
+
+abbrev pub parse-skip_plain {𝓁} : parse-skip_plain-given {𝓁, _}
+parse-skip_plain = record {
+  loop-at = λ now. (now.pos ≤ now.at) × (now.at ≤ length now.bytes.now);
+  loop-at-measure = λ now. length now.bytes - now.at;
+}
+
+abbrev pub parse-digits {𝓁} : parse-digits-given {𝓁, _}
+parse-digits = record {
+  loop-at = λ now. (now.pos < now.at) × (now.at ≤ length now.bytes.now);
+  loop-at-measure = λ now. length now.bytes - now.at;
+}
+
+abbrev pub parse-string {𝓁} : parse-string-given {𝓁, _}
+parse-string = record {
+  loop-at = λ now. (now.pos < now.at) × (now.at ≤ length now.bytes.now);
+  loop-at-measure = λ now. length now.bytes - now.at;
+}
+
+abbrev pub parse-literal {𝓁} : parse-literal-given {𝓁, _}
+parse-literal = record {
+  loop-index = λ now. (now.pos + now.index ≤ length now.bytes.now) × (now.index ≤ length now.word.now);
+  loop-index-measure = λ now. length now.word - now.index;
+}
+
+abbrev pub parse-parse_bytes_with_depth {𝓁} : parse-parse_bytes_with_depth-given {𝓁, _}
+parse-parse_bytes_with_depth = record {
+  parse = λ now. (now.pos ≤ length now.bytes.now) × Nested now.max_depth now.stack;
+  parse-measure = λ now. length now.bytes - now.pos;
+  close = λ now.
+      (now.start < now.pos) × (now.pos ≤ length now.bytes.now) × Nested now.max_depth now.stack
+      × (depth now.value + length now.stack ≤ now.max_depth);
+  close-measure = λ now. length now.bytes - now.pos;
+}
+
+abbrev pub map-impl-Map-from_lists {𝓁} : map-impl-Map-from_lists-given {𝓁, _}
+map-impl-Map-from_lists = record {
+  loop-index = λ _. ⊤;
+  loop-index-measure = λ now. now.count - now.index;
+}
+
+-- Gathering moves each value it keeps out of the pool, leaving `null`.
+abbrev pub map-gather {𝓁} : map-gather-given {𝓁, _}
+map-gather = record {
+  loop-position = λ now.
+      (bound : ℕ) → Below bound now.args.values → Below bound now.pool × Below bound now.kept_values;
+  loop-position-measure = λ now. now.count - now.position;
+}
+
+-- A recursive drop or clone steps from a value to the values inside it.
+abbrev pub value-Value-impl-Drop-drop-size {𝓁} : given.value-Value-impl-Drop-drop-size-type {𝓁}
+value-Value-impl-Drop-drop-size = λ value. size value
+
+abbrev pub map-Map-impl-Drop-drop-size {𝓁} : given.map-Map-impl-Drop-drop-size-type {𝓁}
+map-Map-impl-Drop-drop-size = λ map. map_size map
+
+abbrev pub value-Value-impl-Clone-clone-size {𝓁} : given.value-Value-impl-Clone-clone-size-type {𝓁}
+value-Value-impl-Clone-clone-size = λ value. size value.now
+
+abbrev pub map-Map-impl-Clone-clone-size {𝓁} : given.map-Map-impl-Clone-clone-size-type {𝓁}
+map-Map-impl-Clone-clone-size = λ map. map_size map.now

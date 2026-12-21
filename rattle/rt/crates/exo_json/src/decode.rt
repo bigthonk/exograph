@@ -1,0 +1,185 @@
+//! Typed reads of an object's fields, for decoding protocol structs by hand.
+//!
+//! `req_*` wants the field present with the right type. `opt_*` also accepts a missing
+//! field or a `null` as `None`, as serde does for an `Option`.
+
+use std::fmt;
+
+use crate::map::Map;
+use crate::value::Value;
+
+/// A field that is missing or has the wrong type.
+#[derive(Clone, Drop, PartialEq, Eq, Debug)]
+pub struct FieldError {
+    /// The field's key.
+    pub field: String,
+    /// What was wanted, such as `"string"`.
+    pub expected: &'static str,
+    /// The type that was found, or `None` if the field is missing.
+    pub found: Option<&'static str>,
+}
+
+impl fmt::Display for FieldError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.found {
+            Some(found) => write!(f, "field `{}`: expected {}, found {}", self.field, self.expected, found),
+            None => write!(f, "missing field `{}`", self.field),
+        }
+    }
+}
+
+fn wrong(key: &str, expected: &'static str, value: &Value) -> FieldError {
+    FieldError { field: String::from(key), expected, found: Some(value.type_name()) }
+}
+
+impl Map {
+    /// The field, or `None` if it is missing or `null`.
+    fn present(&self, key: &str) -> Option<&Value> {
+        match self.get(key) {
+            Some(value) => {
+                if value.is_null() {
+                    None
+                } else {
+                    Some(value)
+                }
+            }
+            None => None,
+        }
+    }
+
+    /// Turns a missing field into an error. A `null` counts as found, with type `null`.
+    fn missing(&self, key: &str, expected: &'static str) -> FieldError {
+        let found = match self.get(key) {
+            Some(value) => Some(value.type_name()),
+            None => None,
+        };
+        FieldError { field: String::from(key), expected, found }
+    }
+
+    pub fn opt_str(&self, key: &str) -> Result<Option<&str>, FieldError> {
+        match self.present(key) {
+            None => Ok(None),
+            Some(value) => match value.as_str() {
+                Some(text) => Ok(Some(text)),
+                None => Err(wrong(key, "string", value)),
+            },
+        }
+    }
+
+    pub fn opt_bool(&self, key: &str) -> Result<Option<bool>, FieldError> {
+        match self.present(key) {
+            None => Ok(None),
+            Some(value) => match value.as_bool() {
+                Some(flag) => Ok(Some(flag)),
+                None => Err(wrong(key, "boolean", value)),
+            },
+        }
+    }
+
+    pub fn opt_i64(&self, key: &str) -> Result<Option<i64>, FieldError> {
+        match self.present(key) {
+            None => Ok(None),
+            Some(value) => match value.as_i64() {
+                Some(number) => Ok(Some(number)),
+                None => Err(wrong(key, "integer", value)),
+            },
+        }
+    }
+
+    pub fn opt_u64(&self, key: &str) -> Result<Option<u64>, FieldError> {
+        match self.present(key) {
+            None => Ok(None),
+            Some(value) => match value.as_u64() {
+                Some(number) => Ok(Some(number)),
+                None => Err(wrong(key, "non-negative integer", value)),
+            },
+        }
+    }
+
+    pub fn opt_f64(&self, key: &str) -> Result<Option<f64>, FieldError> {
+        match self.present(key) {
+            None => Ok(None),
+            Some(value) => match value.as_f64() {
+                Some(number) => Ok(Some(number)),
+                None => Err(wrong(key, "number", value)),
+            },
+        }
+    }
+
+    pub fn opt_array(&self, key: &str) -> Result<Option<&[Value]>, FieldError> {
+        match self.present(key) {
+            None => Ok(None),
+            Some(value) => match value.as_array() {
+                Some(items) => Ok(Some(items)),
+                None => Err(wrong(key, "array", value)),
+            },
+        }
+    }
+
+    pub fn opt_object(&self, key: &str) -> Result<Option<&Map>, FieldError> {
+        match self.present(key) {
+            None => Ok(None),
+            Some(value) => match value.as_object() {
+                Some(map) => Ok(Some(map)),
+                None => Err(wrong(key, "object", value)),
+            },
+        }
+    }
+
+    pub fn req_str(&self, key: &str) -> Result<&str, FieldError> {
+        match self.opt_str(key)? {
+            Some(text) => Ok(text),
+            None => Err(self.missing(key, "string")),
+        }
+    }
+
+    pub fn req_bool(&self, key: &str) -> Result<bool, FieldError> {
+        match self.opt_bool(key)? {
+            Some(flag) => Ok(flag),
+            None => Err(self.missing(key, "boolean")),
+        }
+    }
+
+    pub fn req_i64(&self, key: &str) -> Result<i64, FieldError> {
+        match self.opt_i64(key)? {
+            Some(number) => Ok(number),
+            None => Err(self.missing(key, "integer")),
+        }
+    }
+
+    pub fn req_u64(&self, key: &str) -> Result<u64, FieldError> {
+        match self.opt_u64(key)? {
+            Some(number) => Ok(number),
+            None => Err(self.missing(key, "non-negative integer")),
+        }
+    }
+
+    pub fn req_f64(&self, key: &str) -> Result<f64, FieldError> {
+        match self.opt_f64(key)? {
+            Some(number) => Ok(number),
+            None => Err(self.missing(key, "number")),
+        }
+    }
+
+    pub fn req_array(&self, key: &str) -> Result<&[Value], FieldError> {
+        match self.opt_array(key)? {
+            Some(items) => Ok(items),
+            None => Err(self.missing(key, "array")),
+        }
+    }
+
+    pub fn req_object(&self, key: &str) -> Result<&Map, FieldError> {
+        match self.opt_object(key)? {
+            Some(map) => Ok(map),
+            None => Err(self.missing(key, "object")),
+        }
+    }
+
+    /// The field, whatever its type. A `null` is returned as it is.
+    pub fn req(&self, key: &str) -> Result<&Value, FieldError> {
+        match self.get(key) {
+            Some(value) => Ok(value),
+            None => Err(FieldError { field: String::from(key), expected: "a value", found: None }),
+        }
+    }
+}

@@ -1,0 +1,239 @@
+use super::{ok, prints, same};
+use crate::{Map, Number, ObjectBuilder, Value, parse, to_string, to_string_pretty, to_vec, write_compact, write_escaped, write_pretty};
+
+fn float(value: f64, expected: &str) {
+    assert!(prints(&Value::from(value), expected));
+}
+
+#[test]
+fn scalars() {
+    assert!(prints(&Value::Null, "null"));
+    assert!(prints(&Value::Bool(true), "true"));
+    assert!(prints(&Value::Bool(false), "false"));
+    assert!(prints(&Value::from("a"), "\"a\""));
+    assert!(prints(&Value::from(()), "null"));
+}
+
+#[test]
+fn integers() {
+    assert!(prints(&Value::from(0), "0"));
+    assert!(prints(&Value::from(-1), "-1"));
+    assert!(prints(&Value::from(1234567890u64), "1234567890"));
+    assert!(prints(&Value::from(18446744073709551615u64), "18446744073709551615"));
+    assert!(prints(&Value::from(9223372036854775807i64), "9223372036854775807"));
+    assert!(prints(&Value::from(-9223372036854775807i64 - 1), "-9223372036854775808"));
+    assert!(prints(&Value::from(18446744073709551615usize), "18446744073709551615"));
+    assert!(prints(&Value::from(4294967295u32), "4294967295"));
+    assert!(prints(&Value::from(-2147483647i32 - 1), "-2147483648"));
+    assert!(Number::from(10u64).to_string().as_str() == "10");
+}
+
+#[test]
+fn floats_in_plain_notation() {
+    float(0.0, "0.0");
+    float(-0.0, "-0.0");
+    float(1.0, "1.0");
+    float(-1.5, "-1.5");
+    float(20.0, "20.0");
+    float(0.1, "0.1");
+    float(0.30000000000000004, "0.30000000000000004");
+    float(100000.0, "100000.0");
+    float(1e15, "1000000000000000.0");
+    float(1234567890123456.0, "1234567890123456.0");
+    float(9007199254740992.0, "9007199254740992.0");
+    float(123456.789, "123456.789");
+    float(0.001, "0.001");
+    float(0.0001, "0.0001");
+    float(1e-5, "0.00001");
+    float(1.234e-5, "0.00001234");
+    float(0.000011, "0.000011");
+    float(2.5, "2.5");
+    float(3.141592653589793, "3.141592653589793");
+}
+
+#[test]
+fn floats_with_an_exponent() {
+    float(1e16, "1e+16");
+    float(1.5e16, "1.5e+16");
+    float(12345678901234567.0, "1.2345678901234568e+16");
+    float(123456789012345680.0, "1.2345678901234568e+17");
+    float(1e21, "1e+21");
+    float(1e23, "1e+23");
+    float(8.41e21, "8.41e+21");
+    float(1e300, "1e+300");
+    float(-1e300, "-1e+300");
+    float(1.7976931348623157e308, "1.7976931348623157e+308");
+    float(-1.7976931348623157e308, "-1.7976931348623157e+308");
+    float(1e-6, "1e-6");
+    float(9.999e-6, "9.999e-6");
+    float(1.5e-7, "1.5e-7");
+    float(2.2250738585072014e-308, "2.2250738585072014e-308");
+    float(f64::from_bits(1), "5e-324");
+    float(2.220446049250313e-16, "2.220446049250313e-16");
+    float(18446744073709551616.0, "1.8446744073709552e+19");
+}
+
+#[test]
+fn floats_half_way_between_two_shortest_forms_take_the_even_one() {
+    // Each is exactly ....25 or ....75 with 16 digits to print; Ryu rounds to even.
+    float(644379870255761.25, "644379870255761.2");
+    float(1459774851475661.25, "1459774851475661.2");
+    float(15716493735692.5625, "15716493735692.562");
+    float(-943238624648691.25, "-943238624648691.2");
+    float(128704686444760.625, "128704686444760.62");
+    float(644379870255761.75, "644379870255761.8");
+    // Not ties: these have one shortest form.
+    float(0.25, "0.25");
+    float(2.5e-9, "2.5e-9");
+    float(5e15, "5000000000000000.0");
+}
+
+#[test]
+fn floats_read_back_as_the_same_bits() {
+    let mut state: u64 = 0x9E3779B97F4A7C15;
+    let mut checked = 0;
+    while checked < 20_000 {
+        state ^= state.wrapping_shl(13);
+        state ^= state >> 7;
+        state ^= state.wrapping_shl(17);
+        let value = f64::from_bits(state);
+        if !value.is_finite() {
+            continue;
+        }
+        checked += 1;
+        let text = to_string(&Value::from(value));
+        let back = ok(text.as_str());
+        match back.as_number() {
+            Some(number) => {
+                assert!(number.is_f64());
+                assert!(number.as_f64().to_bits() == value.to_bits());
+            }
+            None => panic!("a number"),
+        }
+    }
+}
+
+#[test]
+fn non_finite_floats_are_null() {
+    assert!(same(&Value::from(f64::NAN), &Value::Null));
+    assert!(same(&Value::from(f64::INFINITY), &Value::Null));
+    assert!(same(&Value::from(f64::NEG_INFINITY), &Value::Null));
+    assert!(Number::from_f64(f64::NAN).is_none());
+    assert!(Number::from_f64(f64::INFINITY).is_none());
+    assert!(Number::from_f64(1.5).is_some());
+    let mut items: Vec<f64> = Vec::new();
+    items.push(f64::NAN);
+    items.push(1.0);
+    assert!(prints(&Value::from(items), "[null,1.0]"));
+}
+
+#[test]
+fn string_escaping() {
+    assert!(prints(&Value::from("a\"b\\c/d"), "\"a\\\"b\\\\c/d\""));
+    assert!(prints(&Value::from("\u{8}\u{c}\n\r\t"), "\"\\b\\f\\n\\r\\t\""));
+    assert!(prints(&Value::from("\u{0}\u{1}\u{b}\u{1f}"), "\"\\u0000\\u0001\\u000b\\u001f\""));
+    // Nothing else is escaped: DEL, the line separators, and anything outside ASCII.
+    assert!(prints(&Value::from("\u{7f}\u{2028}\u{2029}\u{e9}\u{1F600}<>&'"), "\"\u{7f}\u{2028}\u{2029}\u{e9}\u{1F600}<>&'\""));
+    assert!(prints(&Value::from(" "), "\" \""));
+    let mut out = String::from("key=");
+    write_escaped(&mut out, "a\"b");
+    assert!(out.as_str() == "key=\"a\\\"b\"");
+}
+
+#[test]
+fn every_control_character_round_trips() {
+    let mut code: u32 = 0;
+    while code < 0x80 {
+        let character = match char::from_u32(code) {
+            Some(character) => character,
+            None => panic!("ASCII"),
+        };
+        let mut text = String::new();
+        text.push(character);
+        let printed = to_string(&Value::from(text.as_str()));
+        for &byte in printed.as_bytes() {
+            assert!(byte >= 0x20);
+        }
+        assert!(ok(printed.as_str()).as_str() == Some(text.as_str()));
+        code += 1;
+    }
+}
+
+#[test]
+fn compact_containers() {
+    assert!(prints(&Value::Array(Vec::new()), "[]"));
+    assert!(prints(&Value::Object(Map::new()), "{}"));
+    let value = ok(" { \"a\" : [ 1 , 2.0 , \"x\" , null , true ] , \"b\" : { \"c\" : { } , \"d\" : [ ] } } ");
+    assert!(prints(&value, "{\"a\":[1,2.0,\"x\",null,true],\"b\":{\"c\":{},\"d\":[]}}"));
+    assert!(to_vec(&value).as_slice() == to_string(&value).as_bytes());
+    assert!(value.to_string().as_str() == to_string(&value).as_str());
+    assert!(format!("{value}").as_str() == to_string(&value).as_str());
+}
+
+#[test]
+fn pretty_containers() {
+    let value = ok("{\"a\":[1,2.0,\"x\",null,true],\"b\":{\"c\":{},\"d\":[]},\"e\":[[1],[]],\"f\":\"\\n\"}");
+    let expected = "{\n  \"a\": [\n    1,\n    2.0,\n    \"x\",\n    null,\n    true\n  ],\n  \"b\": {\n    \"c\": {},\n    \"d\": []\n  },\n  \"e\": [\n    [\n      1\n    ],\n    []\n  ],\n  \"f\": \"\\n\"\n}";
+    assert!(to_string_pretty(&value).as_str() == expected);
+    assert!(format!("{value:#}").as_str() == expected);
+    assert!(to_string_pretty(&Value::Array(Vec::new())).as_str() == "[]");
+    assert!(to_string_pretty(&Value::Object(Map::new())).as_str() == "{}");
+    assert!(to_string_pretty(&Value::from(1)).as_str() == "1");
+    assert!(to_string_pretty(&ok("[1]")).as_str() == "[\n  1\n]");
+    assert!(to_string_pretty(&ok("{\"a\":1}")).as_str() == "{\n  \"a\": 1\n}");
+}
+
+#[test]
+fn writers_append() {
+    let value = ok("[1,{}]");
+    let mut out = String::from("data: ");
+    write_compact(&mut out, &value);
+    out.push('\n');
+    write_pretty(&mut out, &value);
+    assert!(out.as_str() == "data: [1,{}]\n[\n  1,\n  {}\n]");
+}
+
+#[test]
+fn output_is_stable() {
+    let value = ObjectBuilder::new()
+        .field("jsonrpc", "2.0")
+        .field("id", 3)
+        .field("result", ObjectBuilder::new().field("zeta", 1).field("alpha", 2).build())
+        .build();
+    let first = to_string(&value);
+    assert!(first.as_str() == "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"zeta\":1,\"alpha\":2}}");
+    assert!(to_string(&value.clone()).as_str() == first.as_str());
+    assert!(prints(&ok(first.as_str()), first.as_str()));
+    assert!(prints(&ok(to_string_pretty(&value).as_str()), first.as_str()));
+}
+
+#[test]
+fn round_trips() {
+    let texts: [&str; 16] = [
+        "null",
+        "true",
+        "0",
+        "-0.0",
+        "18446744073709551615",
+        "-9223372036854775808",
+        "1.8446744073709552e+19",
+        "1e-7",
+        "5e-324",
+        "1.7976931348623157e+308",
+        "\"\"",
+        "\"\\u0000\\\"\\\\\\n\\u001f\"",
+        "[]",
+        "{}",
+        "[[],{},[[]],{\"\":{}}]",
+        "{\"b\":1,\"a\":[true,false,null,\"s\",1.5,-2,{\"z\":0,\"y\":[]}]}",
+    ];
+    for &text in texts.as_slice() {
+        let value = ok(text);
+        assert!(prints(&value, text));
+        match parse(to_string_pretty(&value).as_str()) {
+            Ok(back) => assert!(same(&back, &value)),
+            Err(_) => panic!("should parse"),
+        }
+        assert!(prints(&ok(to_string_pretty(&value).as_str()), text));
+    }
+}
