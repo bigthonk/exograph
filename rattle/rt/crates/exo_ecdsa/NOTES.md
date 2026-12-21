@@ -17,8 +17,9 @@ proofs take, holds of both curves (`proofs/Curves.antt`, `inverts`). Together:
 `from_sec1(curve, key)` then `verify_raw(.., digest, r, s)` returns `Ok` exactly when
 `specs.verifies_raw c key digest r s` is true. And the group law is proved associative on
 the curves' points, so the spec's double-and-add `mul` is repeated addition, and the
-verdict is FIPS 186-5's with u1 G and u2 Q as sums for every key's point (`repeated`). The
-contracts:
+verdict is FIPS 186-5's with u1 G and u2 Q as sums for every key's point (`repeated`).
+G has prime order n: n is prime, n G = O, and no k G with 0 < k < n is O
+(`proofs/Order.antt`, `prime-order`). The contracts:
 
 ```
 PublicKey::from_sec1   ensures ok  { result ≡ Ok k → k's curve is `curve` × KeyAt c k.ctx.p k.q bytes }
@@ -82,10 +83,10 @@ in place of `Good c P`, the hypotheses `AssocOn c (base c)` and `AssocOn c P`
   curve is the point at infinity when they are opposite (x2 = x1, y2 = -y1), and
   otherwise the point (s^2 - x1 - x2, s (x1 - x3) - y1) of a slope that satisfies R1 and
   R2 with an inverse of x2 - x1 or of y1 + y2, and `add-by` that every such slope gives
-  the spec's sum. From these: sums are on the curve
-  (`good-add`), P + Q = Q + P (`comm`), -(P + Q) = -P + -Q (`neg-add`), P + (-P) = O, and
-  (P + Q) + (-Q) = P (`cancel-r`). The last needs P + Q ≠ Q, which holds because b^2 is
-  not 4 modulo p, so the curve is not singular (`nonsingular`, by computation). Then
+  the spec's sum. From these: sums are on the curve (`good-add`), P + Q = Q + P
+  (`comm`), -(P + Q) = -P + -Q (`neg-add`), P + (-P) = O, and (P + Q) + (-Q) = P
+  (`cancel-r`). The last needs P + Q ≠ Q, which holds because b^2 is not 4 modulo p, so
+  the curve is not singular (`nonsingular`, by computation). Then
   associativity: where P + Q, Q + R, (P + Q) + R or P + (Q + R) is the point at infinity,
   it follows from those laws; otherwise it is a polynomial identity. With y2 and y3 given
   by R1 of the slopes l (of P + Q) and n (of Q + R), R2 of l and of n are quadratics
@@ -98,6 +99,16 @@ in place of `Good c P`, the hypotheses `AssocOn c (base c)` and `AssocOn c P`
   `Slopes.antt` are found by the solver's `ideal` (a Gröbner basis search) or written
   out. The associativity modules check in about 5 s (`antt check --no-cache`, with the
   solver's copy).
+- **G has prime order n** (`proofs/Order.antt`; `HasOrder` in `specs/Multiples.antt`).
+  `prime-order c` is `Prime (order c) × HasOrder c (base c) (order c)`: n is prime
+  (`prime-n`, the certificates above), n G = O (`order-rep`: `order-of-p256` and
+  `order-of-p384` of `Kat.antt`, the spec's ladder computed by the build, with `mul-rep`),
+  and k G ≠ O for 0 < k < n (`order-least`). For the last: multiples of G add as their
+  counts do (`hom`), so k G = O gives (v k) G = O for v = k^(n-2) mod n, the inverse of k
+  modulo n (`inverts-n`), and v k = q n + 1, so O = (v k) G = (q n) G + G = G, which it
+  is not. So the n multiples 0 G, ..., (n - 1) G are distinct (`multiples-distinct`, by
+  cancellation). This is the property of the domain parameters that ECDSA's correctness
+  uses; that the curve has no other points is not proved (below).
 - **Totality of the library.** The crate is `#![total]`: every library function is
   proved not to panic, overflow, divide by zero, shift too far, index or slice out of
   bounds, or run forever, on every input. (The test modules, `tests.rt`,
@@ -189,9 +200,9 @@ generic over the limb count, and u1 G and u2 Q are two ladders in place of one S
 
 ## Open goals: what is not proved, and why
 
-- **The curves are groups of order n.** n G = O is checked by computation on both curves
-  (`Kat.antt`); that the group of points has exactly n elements (cofactor 1, SEC 2's
-  point count) is not proved, and is not needed by any contract.
+- **#E = n (cofactor 1).** G has prime order n (proved, `prime-order`), so the curve has
+  at least the n points G generates; that it has no others (SEC 2's point count, cofactor
+  1) is not proved. Nothing depends on it: no contract or proof uses the point count.
 
 ## Differences from the twin
 
@@ -242,10 +253,11 @@ pub fn parse_signature(der) -> Option<(&[u8], &[u8])>;   // ensures: computes sp
 
 The library is about 680 lines of code (`lib.rt`, `der.rt`, `point.rt`), under the
 thousand that `rattle/CONVENTIONS.md` asks for; tests and vectors are about 1,000 lines.
-Specs are about 510 lines, proofs about 7,800 (of which `Kat.antt`, `Certs.antt` and
+Specs are about 510 lines, proofs about 7,900 (of which `Kat.antt`, `Certs.antt` and
 `AssocIds.antt`, generated, are 920, 450 and 2,950; primality and Fermat are about 570,
 the reduction of `mul` to repeated addition 85, associativity 820 besides its generated
-identities, the hypothesis-free clauses 80), and the solver's copy 2,840 (with its index).
+identities, the order of G 90, the hypothesis-free clauses 80), and the solver's copy
+2,840 (with its index).
 
 ## Files
 
@@ -261,7 +273,7 @@ identities, the hypothesis-free clauses 80), and the solver's copy 2,840 (with i
 | `specs/Jacobian.antt` | `jdbl`, `jadd` and `Rep`: Jacobian coordinates against affine points |
 | `specs/Verify.antt` | `ParamsAre`, `CtxOf`, `KeyAt`: what the contracts say about constants and keys |
 | `specs/Primality.antt` | `Prime` |
-| `specs/Multiples.antt` | `rep` (k P as k additions), `AssocOn`, `verifies_rep`, `Good` and `key-good` |
+| `specs/Multiples.antt` | `rep` (k P as k additions), `AssocOn`, `verifies_rep`, `HasOrder`, `Good` and `key-good` |
 | `proofs/Cong.antt`, `Field.antt` | Congruences modulo p, and facts about the curves' p |
 | `proofs/Dbl.antt`, `Add.antt`, `Group.antt` | The Jacobian formulas compute the group law |
 | `proofs/Scalar.antt`, `Bits.antt`, `ScalarLoop.antt`, `Invariants*` | `scalar_mul` computes `mul` |
@@ -276,6 +288,7 @@ identities, the hypothesis-free clauses 80), and the solver's copy 2,840 (with i
 | `proofs/Slopes.antt` | The group law's small identities, in any commutative ring |
 | `proofs/AssocIds.antt` | The identities of associativity (generated) |
 | `proofs/Assoc.antt` | The spec's `add` in the ring; commutativity, negation, associativity; `assoc-on` |
+| `proofs/Order.antt` | G has prime order n; its multiples below n are distinct |
 | `proofs/Solver.antt`, `Solver/` | A copy of 19 modules of AnTT's `solver` library (`ring`, `ideal`, `combination`) |
 | `proofs/Verdict.antt` | The `verdict` and `repeated` clauses of `verify` and `verify_raw` |
 

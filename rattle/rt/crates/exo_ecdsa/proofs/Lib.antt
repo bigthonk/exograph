@@ -34,6 +34,7 @@ pub mod Fp
 pub mod Slopes
 pub mod AssocIds
 pub mod Assoc
+pub mod Order
 pub mod Verdict
 
 pub from Rattle.exo_ecdsa_rt.crate.proofs.Verify use

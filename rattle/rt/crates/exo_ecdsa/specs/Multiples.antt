@@ -27,6 +27,11 @@ AssocOn c p = (i j : ℕ) → add c (rep c i p) (add c (rep c j p) p) ≡ add c 
 abbrev pub verifies_rep : Which → Point → List ℕ → ℕ → ℕ → Bool
 verifies_rep c q digest r s = accepts c r s (add c (rep c (u1 c digest s) (base c)) (rep c (u2 c r s) q))
 
+-- P has order n: n P is the point at infinity, and no smaller positive multiple of P is
+-- (proofs/Order.antt proves it of G with n the curve's `order`, which is prime).
+abbrev pub HasOrder : Which → Point → ℕ → Type 0
+HasOrder c p n = (rep c n p ≡ infinity) × ((k : ℕ) → 0 < k → k < n → ¬ (rep c k p ≡ infinity))
+
 -- A point of the curve: the point at infinity, or coordinates below p that satisfy its
 -- equation, as `key_of` gives and G is.
 abbrev pub Good : Which → Point → Type 0
