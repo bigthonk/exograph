@@ -3,6 +3,8 @@ from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, eqb, false, length, take, true, ℕ, ⊤, ◌+◌, ◌-◌, ◌*◌, ◌∷◌, ◌≡◌, ◌≤◌,
     ◌<◌
 from native.List use get_elem?
+from native.Bool use ltb
+pub from Rattle.core.specs.Text.Str use IsBoundary, is_utf8
 from Rattle.core.specs.Traits.Iterator use Lifted
 from Rattle.core.specs.Traits.Iterator.Ending use Remaining
 from Rattle.exo_regex_rt.types use
@@ -186,3 +188,13 @@ Advances old new = old.pos < length old.chars → old.pos < new.pos
 -- What the parser has left to read.
 abbrev pub left : parse-Parser → ℕ
 left p = length p.chars - p.pos
+
+-- The number of bytes of the UTF-8 character whose first byte is `b`, as `utf8::decode`
+-- reads it.
+abbrev pub lead_width : ℕ → ℕ
+lead_width b = cond (ltb b 0x80) 1 (cond (ltb b 0xe0) 2 (cond (ltb b 0xf0) 3 4))
+
+-- Every element of `xs` is a character boundary of `text`: where the threads of a
+-- search started.
+abbrev pub AllBoundaries : List ℕ → List ℕ → Type 0
+AllBoundaries text xs = (i v : ℕ) → get_elem? xs i ≡ Some v → IsBoundary text v

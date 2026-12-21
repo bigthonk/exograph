@@ -1,0 +1,76 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Utf8 ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, None, Some, [], length, true, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌<◌
+from native.List use drop, drop-drop, drop_left, get_elem?, length-append, length-drop
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_drop
+from Rattle.core.specs.Lemmas.Text.Str use before_suffix, test_cut, test_in, test_out
+from Rattle.core.specs.Lemmas.Text.Utf8 use encode_length
+from Rattle.core.specs.Text.Str use IsBoundary, is_utf8
+from Rattle.core.specs.Text.Utf8 use AreScalars, IsScalar, encode, encode_all
+from std.Path use ap, refl, subst, sym, ◌∙◌
+from Rattle.exo_regex_rt.specs use AllBoundaries, lead_width
+from Rattle.exo_regex_rt.crate.needs use utf8-text_is_utf8-returns-clause-utf8-goal, utf8-decode_next-returns-clause-boundary-goal
+
+-- The first byte of a character's encoding gives the length of the encoding, as
+-- `utf8::decode` reads it.
+pub lead-encode : (c : ℕ) (rest : List ℕ) (b : ℕ) → IsScalar c → get_elem? (encode c ++ rest) 0 ≡ Some b
+    → lead_width b ≡ length (encode c)
+lead-encode c rest b scalar found = grind (scalar, found)
+
+after-characters : (text : List ℕ) (at w : ℕ) (cs : List ℕ) → AreScalars cs → drop at text ≡ encode_all cs
+    → at < length text → ((b : ℕ) → get_elem? text at ≡ Some b → w ≡ lead_width b)
+    → IsBoundary text (at + w)
+after-characters text at w [] scalars rest inside width =
+  let len : length (drop at text) ≡ 0 = ap length rest in
+  absurd (omega (len, length-drop at text, inside))
+after-characters text at w (c ∷ cs) scalars rest inside width =
+  let found : get_elem? text at ≡ get_elem? (encode c ++ encode_all cs) 0 = sym (at_drop text at) ∙ ap (λ l. get_elem? l 0) rest in
+  let lead : (b : ℕ) → get_elem? text at ≡ Some b → w ≡ length (encode c) =
+    λ b here. width b here ∙ lead-encode c (encode_all cs) b scalars.0 (sym found ∙ here) in
+  let ok : is_utf8 (encode_all cs) ≡ true = test_in (cs, scalars.1, refl) in
+  let dropped : drop (at + length (encode c)) text ≡ encode_all cs =
+    sym (drop-drop (length (encode c)) at text) ∙ ap (drop (length (encode c))) rest ∙ drop_left (encode c) (encode_all cs) in
+  let lengths : length (drop at text) ≡ length (encode c) + length (encode_all cs) =
+    ap length rest ∙ length-append (encode c) (encode_all cs) in
+  let fits : at + length (encode c) ≤ length text = omega (lengths, length-drop at text, inside) in
+  let boundary : IsBoundary text (at + length (encode c)) =
+    before_suffix text (at + length (encode c)) fits (subst (λ l. is_utf8 l ≡ true) (sym dropped) ok) in
+  grind (boundary, lead, found)
+
+-- In UTF-8 text, the character that starts at a boundary ends at one.
+pub boundary-after : (text : List ℕ) (at w : ℕ) → is_utf8 text ≡ true → IsBoundary text at → at < length text
+    → ((b : ℕ) → get_elem? text at ≡ Some b → w ≡ lead_width b)
+    → IsBoundary text (at + w)
+boundary-after text at w utf8 here inside width =
+  let rest = test_out (drop at text) (test_cut at text utf8 here).1 in
+  after-characters text at w rest.0 rest.1 rest.2 inside width
+
+-- A position at the end of the text, or at a byte that does not continue a character.
+pub boundary-at : (text : List ℕ) (at : ℕ) → at ≤ length text
+    → ((b : ℕ) → get_elem? text at ≡ Some b → b / 64 ≢ 2)
+    → IsBoundary text at
+boundary-at text at fits lead = (fits, λ b _ found. lead b found)
+
+pub all_boundaries-nil : (text : List ℕ) → AllBoundaries text []
+all_boundaries-nil text i v found = absurd (grind_qf)
+
+pub all_boundaries-push : (text : List ℕ) (xs : List ℕ) (x : ℕ) → AllBoundaries text xs → IsBoundary text x
+    → (i v : ℕ) → get_elem? (xs ++ [ x ]) i ≡ Some v → IsBoundary text v
+all_boundaries-push text [] x all this zero v found = let same : x ≡ v = cc found in subst (IsBoundary text) same this
+all_boundaries-push text [] x all this (suc i) v found = absurd (grind_qf)
+all_boundaries-push text (y ∷ ys) x all this zero v found = all zero v found
+all_boundaries-push text (y ∷ ys) x all this (suc i) v found =
+  all_boundaries-push text ys x (λ j w at. all (suc j) w at) this i v found
+
+-- A `&str` is UTF-8: `chars` says so.
+pub utf8-text_is_utf8-returns-clause-utf8 {𝓁} : utf8-text_is_utf8-returns-clause-utf8-goal {𝓁}
+utf8-text_is_utf8-returns-clause-utf8 known = test_in known.chars-_chars.ensures.is_utf8
+
+-- `decode`'s width is the lead byte's, so the character ends at a boundary.
+pub utf8-decode_next-returns-clause-boundary {𝓁} : utf8-decode_next-returns-clause-boundary-goal {𝓁}
+utf8-decode_next-returns-clause-boundary known utf8 here c w found =
+  let wide = known.decode.ensures.width c w found in
+  boundary-after known.args.bytes.now known.args.at w utf8 here (omega (wide.0, wide.2))
+    (λ b at. known.decode.ensures.lead c w b found at)

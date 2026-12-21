@@ -24,7 +24,7 @@
 use crate::compile::{Inst, Program};
 use crate::hir::Look;
 use crate::ranges::in_ranges;
-use crate::utf8::{decode, decode_before, is_continuation};
+use crate::utf8::{decode, decode_before, decode_next, is_continuation, text_is_utf8};
 use crate::word::is_word_char;
 
 /// Working memory of a search, reusable from one search to the next with the same
@@ -221,6 +221,10 @@ fn add_thread(
         (length threads.old.starts ≤ length threads.new.starts)
         × (take (length threads.old.starts) threads.new.starts ≡ threads.old.starts)
     }
+    ensures boundaries {
+        (text : List ℕ) → specs.AllBoundaries text threads.old.starts → specs.IsBoundary text start
+        → specs.AllBoundaries text threads.new.starts
+    }
 {
     stack.push(pc);
     'walk: while let Some(pc) = stack.pop() {
@@ -289,7 +293,11 @@ pub(crate) fn search(
     ensures offsets {
         (s e : ℕ) → result ≡ Some (s, e) → (start ≤ s) × (s ≤ e) × (e ≤ length text.now)
     }
+    ensures boundaries {
+        (s e : ℕ) → result ≡ Some (s, e) → specs.IsBoundary text.now s × specs.IsBoundary text.now e
+    }
 {
+    text_is_utf8(text);
     let bytes = text.as_bytes();
     if start > bytes.len() {
         return None;
@@ -302,6 +310,8 @@ pub(crate) fn search(
         }
         None => {}
     }
+    // The search starts at a character boundary.
+    prove! { specs.IsBoundary bytes.now start };
     let insts = program.insts.as_slice();
     let size = insts.len();
     scratch.current.reset(size);
@@ -341,12 +351,12 @@ pub(crate) fn search(
                 }
             }
         }
-        prove! { (step_at ≤ at) × (at ≤ length bytes.now) };
+        prove! { (step_at ≤ at) × (at ≤ length bytes.now) × specs.IsBoundary bytes.now at };
         if matched.is_none() {
             // A new attempt starting here, after every attempt that started earlier.
             add_thread(insts, &mut scratch.current, &mut scratch.stack, 0, at, &context);
         }
-        let (c, width) = match decode(bytes, at) {
+        let (c, width) = match decode_next(bytes, at) {
             Some((c, width)) => (Some(c), width),
             None => (None, 0),
         };
@@ -374,7 +384,7 @@ pub(crate) fn search(
                 Some(thread_start) => *thread_start,
                 None => continue 'threads,
             };
-            prove! { (start ≤ thread_start) × (thread_start ≤ at) };
+            prove! { (start ≤ thread_start) × (thread_start ≤ at) × specs.IsBoundary bytes.now thread_start };
             let inst = match insts.get(pc) {
                 Some(inst) => *inst,
                 None => continue 'threads,
