@@ -78,3 +78,10 @@ safe_ref_name name =
 abbrev pub PartsOk : ℕ → List ℕ → Type 0
 PartsOk prev [] = prev ≢ 47
 PartsOk prev (b ∷ rest) = (prev ≡ 47 → (b ≢ 47) × (b ≢ 46)) × PartsOk b rest
+
+-- ---- Header fields
+
+-- No field's name and value, together, are longer than `n` bytes.
+abbrev pub FieldsWithin : ℕ → List (List ℕ × List ℕ) → Type 0
+FieldsWithin n [] = ⊤
+FieldsWithin n (f ∷ rest) = (length f.0 + length f.1 ≤ n) × FieldsWithin n rest

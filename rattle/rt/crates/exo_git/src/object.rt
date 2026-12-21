@@ -135,7 +135,9 @@ fn is_space(b: u8) -> bool {
     b == b'\t' || b == b'\n' || b == 0x0c || b == b'\r' || b == b' '
 }
 
-fn trim_ascii(s: &[u8]) -> &[u8] {
+fn trim_ascii(s: &[u8]) -> &[u8]
+    ensures { length result.now ≤ length s.now }
+{
     let mut start = 0;
     while start < s.len() && is_space(s[start]) {
         start += 1;
@@ -156,13 +158,22 @@ struct Headers {
 }
 
 /// Each header line holds at least one byte, so there are at most as many headers as
-/// bytes, and the message is a suffix of the bytes.
+/// bytes; no header's name and value, together, are longer than the bytes; and the
+/// message is a suffix of the bytes.
+///
+/// The header being read is kept aside until the next header (or the blank line, or the
+/// end) shows that no more continuation lines follow, so that `fields` only grows by
+/// `push`.
 fn parse_headers(data: &[u8]) -> Result<Headers, Error>
     ensures bounded {
         (h : _) → result ≡ Ok h → (length h.fields ≤ length data.now) × (length h.message ≤ length data.now)
     }
+    ensures fields_bounded { (h : _) → result ≡ Ok h → specs.FieldsWithin (length data.now) h.fields }
 {
     let mut fields: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    let mut has_cur = false;
+    let mut cur_name: Vec<u8> = Vec::new();
+    let mut cur_value: Vec<u8> = Vec::new();
     let mut pos = 0;
     while pos < data.len() {
         let end = match find_byte(data, pos, b'\n') {
@@ -173,23 +184,39 @@ fn parse_headers(data: &[u8]) -> Result<Headers, Error>
         let next = if end < data.len() { end + 1 } else { end };
         if line.is_empty() {
             // The blank line: the rest is the message.
+            if has_cur {
+                fields.push((cur_name, cur_value));
+            }
             return Ok(Headers { fields, message: data[next..].to_vec() });
         }
         if line[0] == b' ' {
-            match fields.last_mut() {
-                Some(last) => {
-                    last.1.push(b'\n');
-                    last.1.extend_from_slice(&line[1..]);
-                }
-                None => return Err(Error::Corrupt("object: a continuation line before any header")),
+            if !has_cur {
+                return Err(Error::Corrupt("object: a continuation line before any header"));
             }
+            cur_value.push(b'\n');
+            cur_value.extend_from_slice(&line[1..]);
         } else {
-            match find_byte(line, 0, b' ') {
-                Some(sp) => fields.push((line[..sp].to_vec(), line[sp + 1..].to_vec())),
-                None => fields.push((line.to_vec(), Vec::new())),
+            if has_cur {
+                let name = std::mem::replace(&mut cur_name, Vec::new());
+                let value = std::mem::replace(&mut cur_value, Vec::new());
+                fields.push((name, value));
             }
+            match find_byte(line, 0, b' ') {
+                Some(sp) => {
+                    cur_name = line[..sp].to_vec();
+                    cur_value = line[sp + 1..].to_vec();
+                }
+                None => {
+                    cur_name = line.to_vec();
+                    cur_value = Vec::new();
+                }
+            }
+            has_cur = true;
         }
         pos = next;
+    }
+    if has_cur {
+        fields.push((cur_name, cur_value));
     }
     Ok(Headers { fields, message: Vec::new() })
 }
@@ -206,10 +233,16 @@ const TAGGER_FIELD: &[u8] = b"tagger";
 
 /// Parses a commit. It must start with `tree`, and have `author` and `committer`; the
 /// other headers may come in any order. There are at most as many parents and other
-/// headers, together, as bytes.
+/// headers, together, as bytes, and no header value is longer than the bytes.
 pub fn parse_commit(data: &[u8]) -> Result<Commit, Error>
     ensures bounded {
         (c : _) → result ≡ Ok c → (length c.parents + length c.extra ≤ length data.now) × (length c.message ≤ length data.now)
+    }
+    ensures fields_bounded {
+        (c : _) → result ≡ Ok c
+            → (length c.author ≤ length data.now) × (length c.committer ≤ length data.now)
+              × ((e : _) → c.encoding ≡ Some e → length e ≤ length data.now)
+              × specs.FieldsWithin (length data.now) c.extra
     }
 {
     let Headers { fields, message } = parse_headers(data)?;
@@ -257,8 +290,13 @@ pub fn parse_commit(data: &[u8]) -> Result<Commit, Error>
 }
 
 /// Parses an annotated tag: `object`, `type`, `tag`, an optional `tagger`, the message.
+/// None of them is longer than the bytes.
 pub fn parse_tag(data: &[u8]) -> Result<Tag, Error>
-    ensures bounded { (t : _) → result ≡ Ok t → length t.message ≤ length data.now }
+    ensures bounded {
+        (t : _) → result ≡ Ok t
+            → (length t.message ≤ length data.now) × (length t.name ≤ length data.now)
+              × ((g : _) → t.tagger ≡ Some g → length g ≤ length data.now)
+    }
 {
     let Headers { fields, message } = parse_headers(data)?;
     let mut target: Option<Oid> = None;
@@ -342,7 +380,10 @@ fn parse_zone(s: &[u8]) -> Option<i32> {
 /// Parses `Name <email> seconds zone`. The name is what stands before the first `<`,
 /// the email what stands between it and the last `>`; both are trimmed. `None` when
 /// there is no `<...>`. A time or zone that cannot be read is 0, as in the reference.
-pub fn parse_signature(raw: &[u8]) -> Option<Signature> {
+/// The name and the email, together, are no longer than the header.
+pub fn parse_signature(raw: &[u8]) -> Option<Signature>
+    ensures bounded { (g : _) → result ≡ Some g → length g.name + length g.email ≤ length raw.now }
+{
     let lt = find_byte(raw, 0, b'<')?;
     let mut gt: Option<usize> = None;
     let mut i = raw.len();

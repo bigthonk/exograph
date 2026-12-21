@@ -7,13 +7,13 @@ from RattleGenerated.Prelude use
     length, ltb, not, take, true, ℕ, ⊤, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌||◌, ◌&&◌, ◌∷◌,
     ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, refl
 from native.List use get_elem?, get_or
-from Rattle.exo_git_rt.specs use Rising, has_lock, name_cmp, scan
+from Rattle.exo_git_rt.specs use FieldsWithin, Rising, has_lock, name_cmp, scan
 from Rattle.exo_git_rt.crate.given use
     codec-decimal-given, id-impl-Oid-from_bytes-given, id-impl-Oid-from_hex_bytes-given,
     id-impl-Oid-from_sha1-given, id-impl-Prefix-cmp_id-given, id-impl-Prefix-from_hex-given,
     id-impl-Prefix-to_hex-given, loose-loose_path-given, loose-parse_loose_header-given,
     object-find_byte-given, object-parse_commit-given, object-parse_headers-given,
-    object-parse_signature-given, object-parse_tree-given, object-trim_ascii-given,
+    object-parse_signature-given, object-parse_tag-given, object-parse_tree-given, object-trim_ascii-given,
     order-by_name-given, order-compare_names-given, order-insert_by_name-given,
     refs-bytes_ok-given, refs-find_byte-given, refs-has_lock-given, refs-leading_oid-given,
     refs-parse_packed_refs-given, refs-trim_end-given, refs-trim_start-given
@@ -101,7 +101,11 @@ object-trim_ascii = record {
 
 abbrev pub object-parse_headers {𝓁} : object-parse_headers-given {𝓁, _}
 object-parse_headers = record {
-  loop-pos = λ now. (now.pos ≤ length now.data.now) × (length now.fields ≤ now.pos);
+  loop-pos = λ now.
+    (now.pos ≤ length now.data.now) × (length now.fields ≤ now.pos)
+    × (now.has_cur ≡ true → suc (length now.fields) ≤ now.pos)
+    × (length now.cur_name + length now.cur_value ≤ now.pos)
+    × FieldsWithin (length now.data.now) now.fields;
   loop-pos-measure = λ now. length now.data - now.pos;
 }
 
@@ -109,7 +113,21 @@ abbrev pub object-parse_commit {𝓁} : object-parse_commit-given {𝓁, _}
 object-parse_commit = record {
   loop-field = λ now.
     (length now.parents + length now.extra + length now.field-iterator ≤ length now.data.now)
-    × (length now.message ≤ length now.data.now);
+    × (length now.message ≤ length now.data.now)
+    × FieldsWithin (length now.data.now) now.field-iterator
+    × FieldsWithin (length now.data.now) now.extra
+    × ((a : List ℕ) → now.author ≡ Some a → length a ≤ length now.data.now)
+    × ((a : List ℕ) → now.committer ≡ Some a → length a ≤ length now.data.now)
+    × ((a : List ℕ) → now.encoding ≡ Some a → length a ≤ length now.data.now);
+}
+
+abbrev pub object-parse_tag {𝓁} : object-parse_tag-given {𝓁, _}
+object-parse_tag = record {
+  loop-field = λ now.
+    (length now.message ≤ length now.data.now)
+    × FieldsWithin (length now.data.now) now.field-iterator
+    × ((a : List ℕ) → now.name ≡ Some a → length a ≤ length now.data.now)
+    × ((a : List ℕ) → now.tagger ≡ Some a → length a ≤ length now.data.now);
 }
 
 abbrev pub object-parse_signature {𝓁} : object-parse_signature-given {𝓁, _}

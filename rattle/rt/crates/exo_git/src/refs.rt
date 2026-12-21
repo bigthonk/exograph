@@ -42,7 +42,9 @@ fn trim_end(s: &[u8]) -> &[u8]
     &s[..end]
 }
 
-fn trim_start(s: &[u8]) -> &[u8] {
+fn trim_start(s: &[u8]) -> &[u8]
+    ensures { length result.now ≤ length s.now }
+{
     let mut start = 0;
     while start < s.len() && is_space(s[start]) {
         start += 1;
@@ -65,7 +67,9 @@ fn find_byte(data: &[u8], start: usize, wanted: u8) -> Option<usize>
 }
 
 /// An owned copy of `s`.
-fn owned(s: &str) -> String {
+fn owned(s: &str) -> String
+    ensures { result ≡ s.now }
+{
     let mut out = String::new();
     out.push_str(s);
     out
@@ -87,8 +91,11 @@ fn leading_oid(line: &[u8]) -> Option<(Oid, &[u8])> {
 }
 
 /// Parses a loose ref file: `ref: <name>`, or an id followed by nothing or by
-/// whitespace and anything (`FETCH_HEAD` has text after its id).
-pub fn parse_ref_file(data: &[u8]) -> Result<RefValue, Error> {
+/// whitespace and anything (`FETCH_HEAD` has text after its id). A symbolic ref's name
+/// is no longer than the file.
+pub fn parse_ref_file(data: &[u8]) -> Result<RefValue, Error>
+    ensures bounded { (n : _) → result ≡ Ok (types.Symbolic n) → length n ≤ length data.now }
+{
     if data.len() >= 4 && data[0] == b'r' && data[1] == b'e' && data[2] == b'f' && data[3] == b':' {
         let rest = &data[4..];
         let line = match find_byte(rest, 0, b'\n') {

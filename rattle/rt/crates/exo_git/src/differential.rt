@@ -1,5 +1,7 @@
 //! Differential tests: this crate and its Rust twin, `//rust/crates/exo_git`, give the same
 //! answers on the same inputs: every result, every field, and every error's kind and text.
+//! (One step has no twin of its own: the twin inflates loose objects inside `Repo`, so
+//! `check_inflate` compares the zlib step to `exo_inflate` with this crate's texts.)
 //! The twin's crate root is a `.rs` file, so it is unconfined, and so are these tests. They
 //! are in the Rust dialect and `#[partial]`: their counters check at run time.
 //!
@@ -93,7 +95,7 @@ impl Rng {
 fn same_error(a: &Error, b: &exo_git::Error) -> bool {
     match (a, b) {
         (Error::Corrupt(x), exo_git::Error::Corrupt(y)) => *x == y.as_str(),
-        (Error::TooLarge(x), exo_git::Error::TooLarge(_)) => !x.is_empty(),
+        (Error::TooLarge(x), exo_git::Error::TooLarge(y)) => *x == y.as_str(),
         _ => false,
     }
 }
@@ -455,21 +457,26 @@ fn loose_objects_match_the_twin() {
 #[partial]
 #[unconfined]
 fn check_inflate(raw: &[u8], max: u64) {
+    // The twin reads loose objects inside `Repo`, where its texts start with the object's
+    // path (NOTES.md, "Differences"). The zlib step is compared to `exo_inflate` itself,
+    // with this crate's two texts pinned; the header step is compared to the twin's
+    // `parse_loose`, text and all.
     let limit = usize::try_from(max.saturating_add(64)).unwrap_or(usize::MAX);
     let theirs = match exo_inflate::decompress_to_vec(raw, limit) {
         Ok(v) => match exo_git::parse_loose(&v) {
             Ok((k, body)) => Ok((k, body.to_vec())),
-            Err(e) => Err(Some(e)),
+            Err(e) => Err(e),
         },
-        Err(exo_inflate::Error::TooSmall) => Err(None),
-        Err(exo_inflate::Error::Invalid) => Err(Some(exo_git::Error::Corrupt(String::new()))),
+        Err(exo_inflate::Error::TooSmall) => {
+            Err(exo_git::Error::TooLarge(String::from("loose object: more than the limit")))
+        }
+        Err(exo_inflate::Error::Invalid) => {
+            Err(exo_git::Error::Corrupt(String::from("loose object: not a zlib stream")))
+        }
     };
     match (inflate_loose(raw, max), theirs) {
         (Ok((k, body)), Ok((k2, body2))) => assert!(same_kind(k, k2) && body == body2),
-        (Err(Error::TooLarge(_)), Err(None)) => {}
-        (Err(Error::Corrupt(m)), Err(Some(exo_git::Error::Corrupt(t)))) => {
-            assert!(t.is_empty() || m == t.as_str(), "{m} {t}");
-        }
+        (Err(e), Err(t)) => assert!(same_error(&e, &t), "inflate_loose: {e:?} {t:?}"),
         (a, b) => assert!(false, "inflate_loose: {:?} {:?}", a.is_ok(), b.is_ok()),
     }
 }
@@ -653,8 +660,15 @@ fn ref_names_match_the_twin() {
             }
         }
     }
-    // Up to four pieces, for the rules that span several bytes (`.lock`, `..`, `@{`).
-    let pieces = ["a", ".", "/", ".lock", "lock", "..", "@{", "refs/", "HEAD", "x.loc"];
+    // Every bad character, alone and inside a name, at each place.
+    for bad in ["^", ":", "?", "*", "[", "\\", "~", " ", "\t", "\u{0}", "\u{1f}", "\u{7f}"] {
+        for (x, y) in [("", ""), ("a", ""), ("", "a"), ("refs/", "/x"), ("a/", ""), ("", "/a")] {
+            check_ref_name(&format!("{x}{bad}{y}"));
+        }
+    }
+    // Up to four pieces (`""` is one of them), for the rules that span several bytes
+    // (`.lock`, `..`, `@{`).
+    let pieces = ["", "a", ".", "/", ".lock", "lock", "..", "@{", "refs/", "HEAD", "x.loc"];
     for a in pieces {
         for b in pieces {
             for c in pieces {

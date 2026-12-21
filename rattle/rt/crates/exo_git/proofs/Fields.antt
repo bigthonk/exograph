@@ -1,0 +1,10 @@
+-- The bound on header fields: lemmas that cite no goal.
+
+from RattleGenerated.Prelude use List, [], length, ℕ, ⊤, ◌++◌, ◌+◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.exo_git_rt.specs use FieldsWithin
+
+-- A field within the bound, put after fields within it.
+pub fields-snoc : (n : ℕ) (fs : List (List ℕ × List ℕ)) (f : List ℕ × List ℕ)
+  → FieldsWithin n fs → length f.0 + length f.1 ≤ n → FieldsWithin n (fs ++ f ∷ [])
+fields-snoc n [] f h e = (e, h)
+fields-snoc n (g ∷ rest) f h e = (h.0, fields-snoc n rest f h.1 e)

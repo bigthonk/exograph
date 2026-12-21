@@ -1,6 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
+pub mod Fields
 pub mod Names
 pub mod Refs
 
@@ -26,8 +27,9 @@ from Rattle.exo_git_rt.crate.proofs.Names use
     name_cmp-eq, name_cmp-flip, name_cmp-self, name_cmp-short, name_cmp-trans, rising-insert,
     rising-pairwise, rising-set
 from Rattle.exo_git_rt.crate.proofs.Refs use safe-parts, scan-parts
+from Rattle.exo_git_rt.crate.proofs.Fields use fields-snoc
 
-pub ruleset default_tactic = (auto, append_assoc, append-nil, drop_next, drop-drop, length-drop, safe-parts)
+pub ruleset default_tactic = (auto, append_assoc, append-nil, drop_next, drop-drop, length-drop, safe-parts, fields-snoc)
 
 -- ---- order.rt
 

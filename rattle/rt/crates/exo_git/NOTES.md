@@ -42,9 +42,16 @@ or an axiom.
     is shorter than the input by 1 to 32 bytes.
   - `parse_tree`: `entries * 23 ≤ input length` (a mode digit, a space, a NUL and at least
     20 bytes of id per entry), so a tree of `n` bytes allocates at most `n / 23` entries.
-  - `parse_commit`: parents and other headers together are at most the input length, and
-    the message is no longer than the input. `parse_headers`, under it and `parse_tag`:
-    at most one header per byte.
+  - `parse_headers`, under `parse_commit` and `parse_tag`: at most one header per byte,
+    no header whose name and value together are longer than the input
+    (`specs.FieldsWithin`), and a message no longer than the input. A continuation line
+    adds to the header being read, which is kept aside until the next header shows that
+    no more follow, so the list of headers only grows by `push`.
+  - `parse_commit`: parents and other headers together are at most the input length; the
+    author, committer, encoding, message and every other header are no longer than it.
+  - `parse_tag`: the name, the tagger and the message are no longer than the input.
+  - `parse_signature`: the name and the email together are no longer than the header.
+  - `parse_ref_file`: a symbolic ref's name is no longer than the file.
   - `parse_packed_refs`: at most one ref per byte.
   - `Oid::as_bytes`: 20 to 32 bytes; `HashKind::byte_len` and `hex_len` are in range.
 - **Tree entries stay sorted and unique.** `by_name` (the twin's private `walk.rs` helper:
@@ -78,7 +85,8 @@ or an axiom.
   parsers' contracts give totality and the bounds above, not a functional spec of each
   field (a spec of commit headers, signatures and trees as functions on lists would be the
   next step, as `exo_der_rt` did for DER). The differential tests compare every field and
-  every error text with the twin.
+  every error text with the twin (for `inflate_loose`, with `exo_inflate` and this crate's
+  two pinned texts; see "Deliberate differences").
 - **`by_name` keeps the last entry of each name and drops nothing else.** The contract says
   the result is sorted and unique, not that it is a permutation of the sound input entries
   with the last of each name kept. The differential tests compare it with the twin's
@@ -116,7 +124,12 @@ All of these give the same results on the same inputs; the differential tests ch
   digit; the twin ORs each digit into place. Same values.
 - **`inflate_loose`** is new as a function: the twin does the same steps inside the private
   `Odb::read_loose`, after reading the file, with `max_object_bytes + 64` as the limit. Its
-  error texts name no path, since it is given no file.
+  error texts name no path, since it is given no file: `TooLarge("loose object: more than
+  the limit")` when the stream inflates past the limit and `Corrupt("loose object: not a
+  zlib stream")` when it is not zlib; after that, `parse_loose`'s texts, which are the
+  twin's. The twin's own texts for those two steps start with the object's path, so the
+  tests compare the zlib step to `exo_inflate::decompress_to_vec` and check these two texts
+  exactly, and compare the header step to the twin's `parse_loose`, text and all.
 - **Missing**: `Display` for `Oid` (the twin prints the hex; here use `to_hex`), and the
   derived `Hash`, `PartialOrd` and `Ord` of `Oid`, `HashKind` and `Kind`, and `Ord` of
   `TreeEntry`. Nothing in this crate needs them, and its users depend on the twin.
@@ -155,19 +168,27 @@ All of these give the same results on the same inputs; the differential tests ch
   - refs: every cut of seven ref files and `packed-refs`, every byte changed to seven bytes,
     and 10,000 mutations, through `parse_ref_file` and `parse_packed_refs`;
   - ref names: every string of up to four of 14 characters (one of them two bytes long),
-    every string of up to four of 10 pieces (`.lock`, `..`, `@{`, `refs/`, ...), the 4096
-    bound, and 20,000 random names, through `is_safe_ref_name` and `ref_candidates`.
+    every bad character (`^:?*[\~`, space, tab, NUL, 0x1f, DEL) alone, first, last and
+    inside a path, every string of up to four of 11 pieces (`""`, `.lock`, `..`, `@{`,
+    `refs/`, ...), the 4096 bound, and 20,000 random names, through `is_safe_ref_name` and
+    `ref_candidates`.
 
 Planted bugs were checked: a wrong replace test in `by_name` and a wrong `@{` rule in
 `byte_ok` fail the proof, a false `PartsOk` fails `stays_inside`, and a sign dropped in
-`parse_zone` and two candidates swapped in `ref_candidates` fail five tests.
+`parse_zone` and two candidates swapped in `ref_candidates` fail five tests. For the
+bounds: `FieldsWithin (length data - 1)` in `parse_headers`, `name ≤ message` in
+`parse_tag` and `name + 5 ≤ length data` in `parse_ref_file` each fail the proof (and
+`name + 4`, which holds since `ref:` takes four bytes, passes).
 
 ## Proof layout
 
-- `specs/Lib.antt`: `name_cmp`, `Rising`, and the ref name rule (`bad_char`, `byte_ok`,
-  `scan`, `end_or_slash`, `lock_here`, `has_lock`, `safe_ref_name`, `PartsOk`).
-- `proofs/Invariants.antt`: an invariant for each of the 28 loops that needs one, in 25
+- `specs/Lib.antt`: `name_cmp`, `Rising`, the ref name rule (`bad_char`, `byte_ok`,
+  `scan`, `end_or_slash`, `lock_here`, `has_lock`, `safe_ref_name`, `PartsOk`), and
+  `FieldsWithin`.
+- `proofs/Invariants.antt`: an invariant for each of the 29 loops that needs one, in 26
   functions, and a measure for each `while`.
+- `proofs/Fields.antt`: `fields-snoc` (a header within the bound, pushed after others
+  within it), which the default tactic uses.
 - `proofs/Names.antt`: the order of names and `Rising` (see above).
 - `proofs/Refs.antt`: `scan-parts` and `safe-parts`, for `stays_inside`.
 - `proofs/Lib.antt`: the default tactic, and the three answers that it leaves:
@@ -182,8 +203,8 @@ from the loop invariants alone.
 - None blocked the port. Every std function used is in Rattle's library with a contract
   where one was needed: `Vec::insert` (`take k ++ x ∷ drop k`), `Vec::push`, indexing a
   `Vec` through `deref`/`deref_mut` (`has_elements` is list equality), `str::from_utf8`,
-  `checked_mul`/`checked_add`/`checked_sub`. Searched with
-  `grep -RnE "fn (insert|push|extend_from_slice|last_mut)\b" library/alloc/src library/core/src`
+  `std::mem::replace`, `checked_mul`/`checked_add`/`checked_sub`. Searched with
+  `grep -RnE "fn (insert|push|extend_from_slice|replace)\b" library/alloc/src library/core/src`
   and `grep -RnE -A8 "pub (const )?fn from_utf8\b" library/core/src`.
 - `as` is a reserved word in AnTT, so a spec cannot name a list `as`.
 - A loop keeps only what its invariant says, so the invariants repeat bounds the code
@@ -199,15 +220,25 @@ from the loop invariants alone.
 
 | | Lines |
 |---|---|
-| Code (`src/`, without tests) | 1,309 |
-| Tests (`tests.rt`, `differential.rt`, `fixtures.rt`) | 1,245 |
-| Specs (`specs/`) | 80 |
-| Proofs (`proofs/`) | 448 |
+| Code (`src/`, without tests) | 1,357 |
+| Tests (`tests.rt`, `differential.rt`, `fixtures.rt`) | 1,259 |
+| Specs (`specs/`) | 87 |
+| Proofs (`proofs/`) | 478 |
 
-The twin's ported files are 1,068 lines (`error.rs`, `id.rs`, `loose.rs`, `object.rs`,
-`refs.rs`) plus 20 of `walk.rs` for `by_name`. A proved build of this crate takes about
-15 seconds of Bazel time with the standard library's artifacts in the shared cache, and
-the tests about 1 second.
+The twin's ported files are 1,068 lines (`wc -l error.rs id.rs loose.rs object.rs
+refs.rs`) plus 21 of `walk.rs` for `by_name` (lines 120 to 140). A proved build of this
+crate takes about 17 seconds of Bazel time with the standard library's artifacts in the
+shared cache, and the tests under a second.
+
+### Where to split
+
+The code is past the thousand lines that a crate here should aim for. It splits along the
+twin's layers with no cycle: ids (`id.rs` with `error.rs`, about 310 lines, needed by
+everything else), objects (`loose.rs`, `codec.rs`, `object.rs`, `order.rs`, about 700
+lines, with `name_cmp`, `Rising` and `FieldsWithin` and their lemmas) and refs (`refs.rs`,
+about 300 lines, with the ref name rule and `proofs/Refs.antt`). Each part's tests and
+differential checks are already separate functions. It is one crate now because issue #10
+asks for one `exo_git_rt` target.
 
 ## Build
 
