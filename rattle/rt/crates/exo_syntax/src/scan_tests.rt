@@ -16,7 +16,7 @@ use crate::{extract, extract_capped, Error, Extracted, MAX_NESTING, MAX_PARSE_BY
 
 /// The fixtures of the twin's tests for the ported languages, copied from its
 /// `src/tests/fixtures`. Each is read as a file of every ported language.
-const FIXTURES: [&str; 11] = [
+const FIXTURES: [&str; 17] = [
     include_str!("fixtures/sample.py"),
     include_str!("fixtures/edge.py"),
     include_str!("fixtures/lex.py"),
@@ -28,13 +28,19 @@ const FIXTURES: [&str; 11] = [
     include_str!("fixtures/Sample.java"),
     include_str!("fixtures/Edge.java"),
     include_str!("fixtures/Patterns.java"),
+    include_str!("fixtures/Sample.cs"),
+    include_str!("fixtures/Edge.cs"),
+    include_str!("fixtures/Directives.cs"),
+    include_str!("fixtures/Probe.cs"),
+    include_str!("fixtures/Scoped.cs"),
+    include_str!("fixtures/Shapes.cs"),
 ];
 
 /// Languages that are ported, and so must agree with the twin.
-const PORTED: [&str; 3] = ["go", "java", "python"];
+const PORTED: [&str; 4] = ["c_sharp", "go", "java", "python"];
 
 /// Languages of the twin that are not ported yet: here they give `Unsupported`.
-const NOT_PORTED: [&str; 8] = ["c", "c_sharp", "cpp", "javascript", "ruby", "rust", "tsx", "typescript"];
+const NOT_PORTED: [&str; 7] = ["c", "cpp", "javascript", "ruby", "rust", "tsx", "typescript"];
 
 fn num(n: u64) -> String {
     let mut digits: Vec<u8> = Vec::new();
@@ -355,6 +361,30 @@ const JAVA_PIECES: &[&str] = &[
     "Type.super.name(", "Name<T>::new", "int.class", "x.<A, B<C>>m(",
 ];
 
+/// Pieces of C#, and of what is not C#, for token soup.
+const CS_PIECES: &[&str] = &[
+    "using System;\n", "using static System.Math;\n", "using X = A.B<C>;\n", "global using A.B;\n", "namespace N;\n",
+    "namespace A.B {\n", "class ", "struct ", "interface ", "enum ", "record ", "record struct ", "delegate ", "event ",
+    "class C<T> : B, I<T> where T : class, new() {\n", "public ", "private ", "protected ", "internal ", "static ",
+    "readonly ", "sealed ", "abstract ", "virtual ", "override ", "async ", "partial ", "required ", "file ", "unsafe ",
+    "extern ", "const ", "new ", "new()", "new[] {", "new int[3]", "new A<B>(", "new { A = 1 }", "stackalloc int[4]",
+    "this", "base", "return ", "if (", "else ", "for (", "foreach (", "while (", "do ", "try ", "catch (", "finally ",
+    "switch (", "switch {", "case ", "default:", "when ", "is ", "as ", "not ", "and ", "or ", "var ", "await ",
+    "yield ", "lock (", "using (", "fixed (", "checked", "typeof(", "sizeof(", "nameof(", "default(", "x", "y", "T",
+    "A", "List<string>", "Dictionary<K, V>", "int?", "int[]", "int[,]", "(int, string)", "(A a, B b)", "T*",
+    "delegate*<int, void>", "global::A.B", "a?.b", "a ?? b", "a!", "x => x", "(a, b) => {", "async () =>", "<", ">",
+    ">>", "(", ")", "[", "]", "{", "}", ",", ".", ";", ":", "::", "=", "==", "=>", "?", "+", "*", "&", "|", "!", "~",
+    "..", "\n", "\n    ", "\t", " ", "// c\n", "/// <summary>Doc.</summary>\n", "/* c */", "/*", "*/", "\"", "'",
+    "@\"a\"\"b\"", "$\"{x}\"", "$\"{x:N2}\"", "$@\"{x}\"", "\"\"\"\n raw\n\"\"\"", "$$\"\"\"{{x}}\"\"\"",
+    "\"text\"u8", "'x'", "'\\''", "1", "0x1F", "1_000L", "1e-5f", ".5m", "#if DEBUG\n", "#else\n", "#endif\n",
+    "#region R\n", "#endregion\n", "#nullable enable\n", "[Obsolete]\n", "[HttpGet(\"/v1/x\")]\n",
+    "[Route(\"api/[controller]\")]\n", "[assembly: A]\n", "[return: B]", "client.GetAsync(\"https://a.test/b\")",
+    "a.b.C(", "A.B<T>.C(", "F<T>(x)", "(T)x", "(A)(B)c", "o is { P: 1 }", "o switch { A a => 1, _ => 2 }",
+    "from x in xs select x", "int P { get; set; }", "int P => 1;", "this[int i]", "operator +(", "implicit operator A(",
+    "~C()", "void M(ref int a, out B b, params C[] c) {", "public C(int x) : base(x) {", "event EventHandler E;",
+    "int x = 1, y, z = 2;", "é", "\r\n", "\u{feff}", "label:", "goto ", "throw ", "where T : struct",
+];
+
 fn soup(rng: &mut Rng, pieces: &[&str], count: usize) -> Vec<u8> {
     let mut out = Vec::new();
     for _ in 0..count {
@@ -402,6 +432,14 @@ fn same_rows_as_the_twin_on_its_fixtures_and_cases() {
         java_nested.push_str(source);
         java_nested.push_str("\n    }\n    int after;\n}\n");
         t.all(java_nested.as_bytes());
+        let mut cs_wrapped = String::from("namespace N;\n\nclass Before { }\n");
+        cs_wrapped.push_str(source);
+        cs_wrapped.push_str("\nclass After { void M() { } }\n");
+        t.all(cs_wrapped.as_bytes());
+        let mut cs_nested = String::from("class Outer\n{\n    /// <summary>Doc.</summary>\n    [HttpGet(\"/m\")]\n    void M(int a)\n    {\n        ");
+        cs_nested.push_str(source);
+        cs_nested.push_str("\n    }\n    int After { get; }\n}\n");
+        t.all(cs_nested.as_bytes());
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
     assert!(t.rows > 10000);
@@ -431,7 +469,9 @@ fn same_rows_as_the_twin_on_cut_and_spliced_fixtures() {
     let mut t = Tally::new();
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
     for (index, source) in FIXTURES.iter().enumerate() {
-        let pieces = if index >= 8 {
+        let pieces = if index >= 11 {
+            CS_PIECES
+        } else if index >= 8 {
             JAVA_PIECES
         } else if index >= 6 {
             GO_PIECES
@@ -479,6 +519,11 @@ fn same_rows_as_the_twin_on_token_soup() {
         t.all(&source);
         if round % 10 == 0 {
             t.same("java", &source, rng.below(4), rng.below(8));
+        }
+        let source = soup(&mut rng, CS_PIECES, round % 80);
+        t.all(&source);
+        if round % 10 == 0 {
+            t.same("c_sharp", &source, rng.below(4), rng.below(8));
         }
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
@@ -734,8 +779,77 @@ fn same_rows_as_the_twin_at_the_name_and_signature_caps() {
         source.push_str(&repeated("}\n", depth));
         t.all(source.as_bytes());
     }
+    // And in C#: usings and aliases, a namespace, a class with a base, a constant, a
+    // field, a property, a method with a route, calls, `new`, a client URL; type
+    // parameters and parameters around the cut; classes nested past 1,000 bytes.
+    for n in [199usize, 200, 201, 202] {
+        let name = repeated("a", n);
+        let mut source = String::from("using ");
+        source.push_str(&name);
+        source.push_str(".B;\nusing X = b.");
+        source.push_str(&name);
+        source.push_str(";\nusing ");
+        source.push_str(&name);
+        source.push_str(" = C.D;\n\nnamespace ");
+        source.push_str(&name);
+        source.push_str(";\n\nclass ");
+        source.push_str(&name);
+        source.push_str(" : ");
+        source.push_str(&name);
+        source.push_str("\n{\n    const int ");
+        source.push_str(&name);
+        source.push_str(" = 1;\n    ");
+        source.push_str(&name);
+        source.push_str(" f;\n    int ");
+        source.push_str(&name);
+        source.push_str(" { get; set; }\n    [HttpGet(\"/");
+        source.push_str(&repeated("p", n - 1));
+        source.push_str("\")]\n    void ");
+        source.push_str(&name);
+        source.push_str("(");
+        source.push_str(&name);
+        source.push_str(" x)\n    {\n        ");
+        source.push_str(&name);
+        source.push_str("();\n        x.");
+        source.push_str(&name);
+        source.push_str("();\n        new ");
+        source.push_str(&name);
+        source.push_str("();\n        client.GetAsync(\"https://h/");
+        source.push_str(&repeated("u", n - 10));
+        source.push_str("\");\n    }\n}\n");
+        t.all(source.as_bytes());
+    }
+    for (piece, counts) in [
+        ("a, ", [130usize, 131, 132, 133, 134, 135]),
+        ("é, ", [96, 97, 98, 99, 100, 101]),
+        ("日, ", [76, 77, 78, 79, 80, 81]),
+        ("𝄞, ", [64, 65, 66, 67, 68, 69]),
+    ] {
+        for n in counts {
+            let mut source = String::from("class K<");
+            source.push_str(&repeated(piece, n));
+            source.push_str("T>\n{\n    void F(int ");
+            source.push_str(&repeated(piece, n));
+            source.push_str("x) { }\n    K(int ");
+            source.push_str(&repeated(piece, n));
+            source.push_str("x) { }\n}\nrecord R(int ");
+            source.push_str(&repeated(piece, n));
+            source.push_str("x);\n");
+            t.all(source.as_bytes());
+        }
+    }
+    for (width, depth) in [(99usize, 10usize), (100, 10), (90, 11), (199, 5), (200, 5), (49, 21)] {
+        let mut source = String::new();
+        for _ in 0..depth {
+            source.push_str("class ");
+            source.push_str(&repeated("c", width));
+            source.push_str("\n{\n    int x = F();\n");
+        }
+        source.push_str(&repeated("}\n", depth));
+        t.all(source.as_bytes());
+    }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    assert!(t.cases >= 148 + 4 + 24 + 6 && t.rows > t.cases);
+    assert!(t.cases >= 148 + 2 * (4 + 24 + 6) && t.rows > t.cases);
 }
 
 /// `n` copies of `piece`, with a line break after every 40th, so that no line is too
@@ -904,4 +1018,75 @@ fn same_rows_as_the_twin_on_deep_and_wide_java() {
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
     assert!(t.cases >= 3 * (30 + 14 * 6) && t.rows > t.cases);
+}
+
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_deep_and_wide_c_sharp() {
+    let mut t = Tally::new();
+    // The twin's own hostile C# inputs (`deep_nesting_and_long_lists_are_bounded`),
+    // with line breaks so that they are read.
+    let opens = [
+        "(", "[", "{", "new A<", "List<", "(Foo) (", "a.b(", "x => {", "new { A = ", "class A { class B {", "[A(",
+        "o is { P: ", "o switch { ", "if (x) {", "A<B<", "(A, ", "$\"{", "$\"{$\"", "delegate*<", "new A<B>(",
+        "(T)a.B<C>(", "namespace N {", "#if A\n", "x ? ", "a?.",
+    ];
+    // Some are refused by both (over the bracket limit, or lines too long); the
+    // others are read, and counted.
+    let mut read = 0;
+    for open in opens {
+        for rounds in [1500usize, 3000] {
+            let mut deep = String::from("class C { void M() { object v = ");
+            deep.push_str(&lines_of(open, rounds));
+            let deep = readable_or_not(deep);
+            if extract("c_sharp", deep.as_bytes()).is_ok() {
+                read += 1;
+            }
+            t.all(deep.as_bytes());
+        }
+    }
+    eprintln!("{read} of {} deep inputs read", 2 * opens.len());
+    assert!(read >= 47);
+    let mut wide = String::from("class Wide {\n");
+    for i in 0..5000 {
+        wide.push_str(&format!("  T{i} f{i} = G{i}();\n"));
+    }
+    wide.push_str("}\n");
+    t.all(readable("c_sharp", wide).as_bytes());
+    let mut params = String::from("class P {\n  void F(");
+    for i in 0..5000 {
+        params.push_str(&format!("ref T{i}<A> a{i},\n"));
+    }
+    params.push_str("int z) { }\n}\n");
+    t.all(readable("c_sharp", params).as_bytes());
+    // Types nested from just under to just over the type reader's depth (`MAX_DEPTH`,
+    // 40), in each place a type is read: bases, constraints, fields, properties,
+    // results, parameters, locals, casts, `new`, `is`, `as`, `typeof`, type arguments
+    // of a call, tuples, pointers and catch clauses.
+    let kinds: [(&str, &str); 7] = [
+        ("List<", ">"),
+        ("Dictionary<K, ", ">"),
+        ("A.B.G<", "?>"),
+        ("G<", "[]>"),
+        ("(int, ", " x)"),
+        ("delegate*<int, ", ">"),
+        ("global::N.G<", ">"),
+    ];
+    for depth in 34usize..48 {
+        for (open, close) in kinds {
+            let mut ty = repeated(open, depth);
+            ty.push_str("T");
+            ty.push_str(&repeated(close, depth));
+            let source = format!(
+                "class A<X> : {ty} where X : {ty}\n{{\n    {ty} f;\n    {ty} P {{ get; }}\n    \
+                 {ty} M({ty} a, params {ty}[] b)\n    {{\n        {ty} x = ({ty})a;\n        \
+                 var y = new {ty}();\n        if (x is {ty} z) {{ }}\n        var w = x as {ty};\n        \
+                 var u = typeof({ty});\n        F<{ty}>(x);\n        try {{ }} catch ({ty} e) {{ }}\n        \
+                 return x;\n    }}\n    int after;\n}}\n"
+            );
+            t.all(readable("c_sharp", source).as_bytes());
+        }
+    }
+    eprintln!("{} comparisons, {} rows", t.cases, t.rows);
+    assert!(t.cases >= 4 * (52 + 14 * 7) && t.rows > t.cases);
 }
