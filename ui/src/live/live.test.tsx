@@ -586,6 +586,9 @@ describe('the live trace drawer', () => {
       expect(screen.getByText(/2 waiting/)).toBeInTheDocument();
       await user.selectOptions(chooser, 'sess-bo');
       expect(screen.queryByText(/waiting/)).not.toBeInTheDocument();
+      send(ada(5, '2026-12-21T10:00:04Z'));
+      send(bo(6, '2026-12-21T10:00:05Z'));
+      expect(screen.getByText(/1 waiting/)).toBeInTheDocument();
     });
 
     it('says on the handle which session it holds once closed', async () => {
@@ -664,25 +667,72 @@ describe('the live trace drawer', () => {
       ]);
     });
 
-    it('follows the latest again once the chosen session’s steps are pruned, and keeps each option as it was', async () => {
+    it('keeps a chosen quiet session through a busy one, and each option as it was', async () => {
       const { source, sendMany } = liveSource();
       const { user, log, chooser } = await openDrawer(source);
       await user.selectOptions(chooser, 'sess-ada');
       const options = () => [...chooser.querySelectorAll('option')].map((o) => o.textContent);
-      const boOption = options()[1];
-      expect(boOption).toMatch(/^claude-bo · from /);
-      // The trace keeps the newest 1,000 calls: bo's push out ada's only step, and bo's
-      // own first one.
+      const before = options();
+      expect(before).toEqual([
+        'Follow the latest',
+        expect.stringMatching(/^claude-bo · from /),
+        expect.stringMatching(/^cursor-ada · from /),
+      ]);
+      // The trace keeps 1,000 calls: bo's own first step goes, ada's only one stays.
       const busy = Array.from({ length: 1000 }, (_, i) =>
         bo(10 + i, new Date(Date.UTC(2026, 11, 21, 10, 1, 0, i)).toISOString()),
       );
       sendMany(busy);
-      // The first option is selected (a value matching no option would also read '').
-      expect(chooser).toHaveDisplayValue('Follow the latest');
-      expect(screen.queryByText('No steps in this session.')).not.toBeInTheDocument();
-      expect(log.querySelectorAll('li')).toHaveLength(1000);
-      // bo's option still names the start it was listed with.
-      expect(options()).toEqual(['Follow the latest', boOption]);
+      expect(chooser).toHaveValue('sess-ada');
+      expect(log.querySelectorAll('li')).toHaveLength(1);
+      expect(log).toHaveTextContent('ada 1');
+      // Both options still name the start they were listed with.
+      expect(options()).toEqual(before);
+    });
+
+    it('keeps the list in place while paused when the choice is let go', async () => {
+      const { source } = liveSource();
+      const { user, log, chooser } = await openDrawer(source);
+      await user.selectOptions(chooser, 'sess-ada');
+      await user.click(screen.getByRole('button', { name: 'Pause the live trace' }));
+      await user.selectOptions(chooser, '');
+      expect(steps(log)).toEqual([expect.stringContaining('ada 1')]);
+      await user.click(screen.getByRole('button', { name: 'Resume the live trace' }));
+      expect(steps(screen.getByRole('log', { name: 'Live trace' }))).toEqual([
+        expect.stringContaining('bo 2'),
+      ]);
+    });
+
+    it('tells sessions apart that would read the same', async () => {
+      const at = '2026-12-21T10:00:00Z';
+      const source: LiveSource = {
+        start(handlers) {
+          handlers.onEvent(finishedCall({ seq: 1, t: at, session: 'run-aaaa', tool: 'search' }));
+          handlers.onEvent(finishedCall({ seq: 2, t: at, session: 'run-bbbb', tool: 'search' }));
+          handlers.onOpen();
+        },
+      };
+      const { chooser } = await openDrawer(source);
+      const options = [...chooser.querySelectorAll('option')].map((o) => o.textContent);
+      expect(options).toHaveLength(3);
+      expect(new Set(options).size).toBe(3);
+      expect(options.slice(1).sort()).toEqual([
+        expect.stringMatching(/ · …aaaa$/),
+        expect.stringMatching(/ · …bbbb$/),
+      ]);
+    });
+
+    it('keeps focus on the chooser when the trace starts over', async () => {
+      const { source, reset } = liveSource();
+      const { user, chooser } = await openDrawer(source);
+      await user.selectOptions(chooser, 'sess-ada');
+      chooser.focus();
+      reset();
+      const now = screen.getByRole('combobox', { name: 'Session' });
+      expect(now).toHaveFocus();
+      expect([...now.querySelectorAll('option')].map((o) => o.textContent)).toEqual([
+        'Follow the latest',
+      ]);
     });
 
     it('ends a replay when the trace starts over', async () => {

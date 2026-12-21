@@ -92,6 +92,23 @@ function sessionsOf(known: readonly TraceSession[], listed: readonly LiveEvent[]
     .sort((a, b) => (a.started === b.started ? 0 : a.started < b.started ? 1 : -1));
 }
 
+/**
+ * The newest MAX_EVENTS of `sorted` (oldest first). Over the cap, the oldest call of
+ * another session goes before any of `keep`'s, so a chosen quiet session is not pushed
+ * out by a busy one.
+ */
+function prune(sorted: LiveEvent[], keep: string | null): LiveEvent[] {
+  if (sorted.length <= MAX_EVENTS) return sorted;
+  const over = sorted.length - MAX_EVENTS;
+  if (keep === null) return sorted.slice(over);
+  const next = [...sorted];
+  for (let n = 0; n < over; n += 1) {
+    const other = next.findIndex((event) => event.session !== keep);
+    next.splice(other === -1 ? 0 : other, 1);
+  }
+  return next;
+}
+
 /** Whether `events` still hold a step of `session` the drawer can list. */
 function holds(events: readonly LiveEvent[], session: string | null, showOwn: boolean): boolean {
   return events.some((event) => event.session === session && (showOwn || event.via !== 'ui'));
@@ -131,12 +148,13 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
 
   /** Follows the latest session of `list` again, as before any choice. */
   const follow = useCallback((list: readonly LiveEvent[], own: boolean) => {
-    // A replay plays one session, and the waiting count is the list's: both start over.
+    // A replay plays one session: it ends.
     stopReplayRef.current();
-    setHeld(0);
     sessionLocked.current = false;
     chosenSession.current = null;
     setSessionChosen(false);
+    // Paused, the list stays where it is; resuming moves it to the latest (spec 8.6).
+    if (pausedRef.current) return;
     const latestEvent = [...list].reverse().find((event) => own || event.via !== 'ui');
     setSession(latestEvent ? latestEvent.session : null);
   }, []);
@@ -180,15 +198,10 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
             if (a.t !== b.t) return a.t < b.t ? -1 : 1;
             return a.seq - b.seq;
           });
-          const next =
-            sorted.length > MAX_EVENTS ? sorted.slice(sorted.length - MAX_EVENTS) : sorted;
+          const next = prune(sorted, sessionLocked.current ? chosenSession.current : null);
           eventsRef.current = next;
           if (remember(known.current, event, next)) setRegistry([...known.current.values()]);
           setEvents(next);
-          // The chosen session's last steps pruned: it left the list, so follow the latest.
-          if (sessionLocked.current && !holds(next, chosenSession.current, showOwnRef.current)) {
-            follow(next, showOwnRef.current);
-          }
           const hiddenOwn = event.via === 'ui' && !showOwnRef.current;
           if (!hiddenOwn) {
             if (!pausedRef.current && !sessionLocked.current && !replayingRef.current) {
@@ -218,6 +231,8 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
           // The file was made anew: a replay of it ends, and the chosen session is gone,
           // so follow the latest again.
           follow([], showOwnRef.current);
+          setSession(null);
+          setHeld(0);
           setEvents([]);
           setGap(false);
         },
@@ -288,6 +303,7 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
       // A chosen session of the viewer's own calls only leaves the list once they hide.
       if (!on && sessionLocked.current && !holds(eventsRef.current, chosenSession.current, false)) {
         follow(eventsRef.current, false);
+        setAnnouncement('Following the latest session: the chosen one has only your own calls.');
       }
     },
     [follow],
