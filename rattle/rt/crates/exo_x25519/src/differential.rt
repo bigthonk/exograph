@@ -1,0 +1,110 @@
+//! The native crate and the Rust-dialect twin `//rust/crates/exo_x25519` on the same inputs.
+
+use super::*;
+
+fn nibble(c: u8) -> u8
+    ensures { result < 16 }
+{
+    if c >= 48 && c <= 57 {
+        c - 48
+    } else if c >= 97 && c <= 102 {
+        c - 87
+    } else {
+        0
+    }
+}
+
+fn arr(s: &str) -> [u8; 32]
+    panics_only_if { ⊤ }
+{
+    let b = s.as_bytes();
+    assert_eq!(b.len(), 64);
+    let mut out = [0u8; 32];
+    let mut i = 0;
+    while i < 32 {
+        out[i] = nibble(b[2 * i]) * 16 + nibble(b[2 * i + 1]);
+        i += 1;
+    }
+    out
+}
+
+fn same_secret(
+    native: Result<[u8; 32], LowOrderPoint>,
+    twin: Result<[u8; 32], exo_x25519::LowOrderPoint>,
+) -> bool {
+    match (native, twin) {
+        (Ok(a), Ok(b)) => a == b,
+        (Err(_), Err(_)) => true,
+        _ => false,
+    }
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn twin_rfc7748_5_2_vectors()
+    panics_only_if { ⊤ }
+{
+    let k = arr("a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4");
+    let u = arr("e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c");
+    assert_eq!(x25519(&k, &u), exo_x25519::x25519(&k, &u));
+    let k = arr("4b66e9d4d1b4673c5ad22691957d6af5c11b6421e0ea01d42ca4169e7918ba0d");
+    let u = arr("e5210f12786811d3f4b7959d0538ae2c31dbe7106fc03c3efc4cd549c715a493");
+    assert_eq!(x25519(&k, &u), exo_x25519::x25519(&k, &u));
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn twin_rfc7748_6_1_and_public_key()
+    panics_only_if { ⊤ }
+{
+    let a = arr("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a");
+    let b = arr("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb");
+    assert_eq!(public_key(&a), exo_x25519::public_key(&a));
+    assert_eq!(public_key(&b), exo_x25519::public_key(&b));
+    let pa = public_key(&a);
+    let pb = public_key(&b);
+    assert!(same_secret(shared_secret(&a, &pb), exo_x25519::shared_secret(&a, &pb)));
+    assert!(same_secret(shared_secret(&b, &pa), exo_x25519::shared_secret(&b, &pa)));
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn twin_edge_inputs()
+    panics_only_if { ⊤ }
+{
+    let k = arr("a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4");
+    let mut u = arr("e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c");
+    u[31] |= 0x80;
+    assert_eq!(x25519(&k, &u), exo_x25519::x25519(&k, &u));
+
+    let mut p_plus_9 = [0xffu8; 32];
+    p_plus_9[0] = 0xf6;
+    p_plus_9[31] = 0x7f;
+    assert_eq!(x25519(&k, &p_plus_9), exo_x25519::x25519(&k, &p_plus_9));
+    assert_eq!(x25519(&k, &BASE_POINT), exo_x25519::x25519(&k, &BASE_POINT));
+
+    let zero = [0u8; 32];
+    assert_eq!(x25519(&k, &zero), exo_x25519::x25519(&k, &zero));
+    assert!(same_secret(shared_secret(&k, &zero), exo_x25519::shared_secret(&k, &zero)));
+
+    let mut k2 = k;
+    k2[0] |= 7;
+    k2[31] |= 0x80;
+    k2[31] &= !0x40;
+    assert_eq!(public_key(&k), exo_x25519::public_key(&k));
+    assert_eq!(public_key(&k2), exo_x25519::public_key(&k2));
+    assert_eq!(x25519(&k, &u), exo_x25519::x25519(&k2, &u));
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn twin_base_point_constant()
+    panics_only_if { ⊤ }
+{
+    assert_eq!(BASE_POINT, exo_x25519::BASE_POINT);
+    assert_eq!(X25519_LEN, exo_x25519::X25519_LEN);
+}

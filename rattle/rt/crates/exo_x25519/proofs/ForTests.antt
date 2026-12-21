@@ -1,0 +1,28 @@
+from RattleGenerated.Prelude use ThisTarget
+mod ForTests ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.exo_x25519_rt.crate.needs use
+    tests-inversion-mul-requires-goal, tests-inversion-to_bytes-one-requires-goal,
+    tests-inversion-assert_eq!to_bytes-then-eq-requires-goal
+from Rattle.exo_x25519_rt.crate.proofs.Lemmas use bounded51_bounded54, bounded52_bounded54
+
+pub tests-inversion-mul-requires {𝓁} : tests-inversion-mul-requires-goal {𝓁}
+tests-inversion-mul-requires known = record {
+  unnamed-1 = bounded51_bounded54 known.from_bytes-a.result known.from_bytes-a.ensures.unnamed-2;
+  unnamed-2 = bounded52_bounded54 known.invert.result known.invert.ensures.value;
+}
+
+pub tests-inversion-to_bytes-one-requires {𝓁} : tests-inversion-to_bytes-one-requires-goal {𝓁}
+tests-inversion-to_bytes-one-requires known =
+    bounded52_bounded54 known.mul.result known.mul.ensures.value
+
+pub tests-inversion-assert_eq!to_bytes-then-eq-requires {𝓁} :
+    tests-inversion-assert_eq!to_bytes-then-eq-requires-goal {𝓁}
+tests-inversion-assert_eq!to_bytes-then-eq-requires known =
+    bounded52_bounded54 known.assert_eq!invert-then-eq.result
+      known.assert_eq!invert-then-eq.ensures.value

@@ -1,0 +1,29 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from Rattle.exo_x25519_rt.specs.Field use canonical_bytes
+from Rattle.exo_x25519_rt.types use LowOrderPoint
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev pub clamp : List ℕ → List ℕ
+clamp k =
+    let a = set k 0 (bit_and (get_or k 0 0) 248) in
+    let b = set a 31 (bit_and (get_or a 31 0) 127) in
+    set b 31 (bit_or (get_or b 31 0) 64)
+
+abbrev pub any_nonzero : List ℕ → Type 0
+any_nonzero [] = ⊥
+any_nonzero (b ∷ rest) = (b ≢ 0) ⊎ any_nonzero rest
+
+abbrev pub shared_ok : Result (List ℕ) LowOrderPoint → Type 0
+shared_ok (Ok bytes) = canonical_bytes bytes × any_nonzero bytes
+shared_ok (Err _) = ⊤

@@ -1,0 +1,142 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev pub radix : ℕ
+radix = 2 ^ 51
+
+abbrev pub p : ℕ
+p = 2 ^ 255 - 19
+
+abbrev pub p_minus_2 : ℕ
+p_minus_2 = 2 ^ 255 - 21
+
+abbrev pub mask51 : ℕ
+mask51 = 2 ^ 51 - 1
+
+abbrev pub limb : List ℕ → ℕ → ℕ
+limb xs i = get_or xs i 0
+
+abbrev pub value : List ℕ → ℕ
+value xs =
+    limb xs 0
+        + limb xs 1 * radix
+        + limb xs 2 * radix ^ 2
+        + limb xs 3 * radix ^ 3
+        + limb xs 4 * radix ^ 4
+
+abbrev pub bounded : ℕ → List ℕ → Type 0
+bounded b xs =
+    (length xs ≡ 5)
+        × (limb xs 0 < b)
+        × (limb xs 1 < b)
+        × (limb xs 2 < b)
+        × (limb xs 3 < b)
+        × (limb xs 4 < b)
+
+abbrev pub bounded51 : List ℕ → Type 0
+bounded51 = bounded (2 ^ 51)
+
+abbrev pub bounded52 : List ℕ → Type 0
+bounded52 = bounded (2 ^ 52)
+
+abbrev pub bounded54 : List ℕ → Type 0
+bounded54 = bounded (2 ^ 54)
+
+abbrev pub wide_value : List ℕ → ℕ
+wide_value = value
+
+-- The limbs `carry_wide` writes, so a caller can read the shape of the result.
+abbrev pub carried_limbs : List ℕ → List ℕ
+carried_limbs r =
+    let mask : ℕ = 2251799813685247 in
+    let r0 = limb r 0 in
+    let r1 = limb r 1 in
+    let r2 = limb r 2 in
+    let r3 = limb r 3 in
+    let r4 = limb r 4 in
+    let s1 = r1 + r0 / 2 ^ 51 in
+    let t0 = bit_and r0 mask in
+    let s2 = r2 + s1 / 2 ^ 51 in
+    let t1 = bit_and s1 mask in
+    let s3 = r3 + s2 / 2 ^ 51 in
+    let t2 = bit_and s2 mask in
+    let s4 = r4 + s3 / 2 ^ 51 in
+    let t3 = bit_and s3 mask in
+    let u0 = t0 + s4 / 2 ^ 51 * 19 in
+    let t4 = bit_and s4 mask in
+    let u1 = t1 + u0 / 2 ^ 51 in
+    let u0b = bit_and u0 mask in
+    u0b ∷ u1 ∷ t2 ∷ t3 ∷ t4 ∷ []
+
+abbrev pub wide_fits : List ℕ → Type 0
+wide_fits xs =
+    (length xs ≡ 5)
+        × (limb xs 0 < 2 ^ 120)
+        × (limb xs 1 < 2 ^ 120)
+        × (limb xs 2 < 2 ^ 120)
+        × (limb xs 3 < 2 ^ 120)
+        × (limb xs 4 < 2 ^ 120)
+
+abbrev pub widen_limbs : List ℕ → List ℕ
+widen_limbs xs = xs
+
+abbrev pub load64_le : List ℕ → ℕ → ℕ
+load64_le bytes at = of_little_endian (take 8 (drop at bytes))
+
+abbrev pub from_bytes_limbs : List ℕ → List ℕ
+from_bytes_limbs bytes =
+    [ bit_and (load64_le bytes 0) mask51
+    , bit_and (load64_le bytes 6 / 2 ^ 3) mask51
+    , bit_and (load64_le bytes 12 / 2 ^ 6) mask51
+    , bit_and (load64_le bytes 19 / 2 ^ 1) mask51
+    , bit_and (load64_le bytes 24 / 2 ^ 12) mask51
+    ]
+
+abbrev pub decode_le : List ℕ → ℕ
+decode_le bytes = of_little_endian bytes
+
+-- The integer of the first `n` limbs, 51 bits each.
+abbrev pub limb_sum : List ℕ → ℕ → ℕ
+limb_sum _ zero = 0
+limb_sum h (suc i) = limb_sum h i + limb h i * 2 ^ (51 * i)
+
+-- Bytes already written, plus the bits still held in `acc`.
+abbrev pub packed : List ℕ → ℕ → ℕ → ℕ
+packed out next acc = of_little_endian (take next out) + acc * 256 ^ next
+
+abbrev pub canonical_bytes : List ℕ → Type 0
+canonical_bytes bytes = (length bytes ≡ 32) × (decode_le bytes < p)
+
+abbrev pub cswap_left : ℕ → List ℕ → List ℕ → List ℕ
+cswap_left bit a b = cond (eqb bit 0) a b
+
+abbrev pub cswap_right : ℕ → List ℕ → List ℕ → List ℕ
+cswap_right bit a b = cond (eqb bit 0) b a
+
+abbrev pub pow_mod : ℕ → ℕ → ℕ → ℕ
+pow_mod _ zero m = 1 % m
+pow_mod a (suc e) m = a * pow_mod a e m % m
+
+-- The bits of p - 2 above bit (255 - step), which invert has consumed after `step` turns.
+abbrev pub partial_exp : ℕ → ℕ
+partial_exp step = p_minus_2 / 2 ^ (255 - step)
+
+-- 4p in the same limbs `sub` adds, so that no limb goes below zero.
+abbrev pub four_p : List ℕ
+four_p = [ 9007199254740916, 9007199254740988, 9007199254740988, 9007199254740988, 9007199254740988 ]
+
+abbrev pub or_upto : List ℕ → ℕ → ℕ
+or_upto _ zero = 0
+or_upto xs (suc n) = bit_or (or_upto xs n) (get_or xs n 0)

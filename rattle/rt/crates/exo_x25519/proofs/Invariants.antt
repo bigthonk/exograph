@@ -1,0 +1,137 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.exo_x25519_rt.crate.given use
+    field-add-given, field-cswap-given, field-invert-given, field-load64-given, field-mul_small-given,
+    field-sub-given, field-to_bytes-given, shared_secret-given, x25519-given
+from Rattle.exo_x25519_rt.specs.Field use
+    bounded51, bounded52, bounded54, four_p, limb_sum, or_upto, p, packed, partial_exp, pow_mod, value
+from native.List use get_or, length
+from std.Path use ◌≡◌
+
+abbrev pub field-load64 {𝓁} : field-load64-given {𝓁, _}
+field-load64 = record {
+  loop-i = λ now.
+    (now.i ≤ 8)
+        × (length now.word ≡ 8)
+        × ((j : ℕ) → j < now.i → get_or now.word j 0 ≡ get_or now.bytes.now (now.at + j) 0);
+  loop-i-measure = λ now. 8 - now.i;
+}
+
+abbrev pub shared_secret {𝓁} : shared_secret-given {𝓁, _}
+shared_secret = record {
+  loop-i = λ now.
+    (now.i ≤ 32)
+        × (length now.secret ≡ 32)
+        × (now.any ≡ or_upto now.secret now.i);
+  loop-i-measure = λ now. 32 - now.i;
+}
+
+abbrev pub field-cswap {𝓁} : field-cswap-given {𝓁, _}
+field-cswap = record {
+  loop-i = λ now.
+    (now.i ≤ 5)
+        × (length now.fields_of-a.field-0 ≡ 5)
+        × (length now.fields_of-b.field-0 ≡ 5)
+        × ((j : ℕ) → j < now.i →
+            (get_or now.fields_of-a.field-0 j 0
+                ≡ cond (eqb (now.swap % 2) 0)
+                    (get_or now.fields_of-a-initial.field-0 j 0)
+                    (get_or now.fields_of-b-initial.field-0 j 0))
+                × (get_or now.fields_of-b.field-0 j 0
+                    ≡ cond (eqb (now.swap % 2) 0)
+                        (get_or now.fields_of-b-initial.field-0 j 0)
+                        (get_or now.fields_of-a-initial.field-0 j 0)))
+        × ((j : ℕ) → now.i ≤ j → j < 5 →
+            (get_or now.fields_of-a.field-0 j 0 ≡ get_or now.fields_of-a-initial.field-0 j 0)
+                × (get_or now.fields_of-b.field-0 j 0 ≡ get_or now.fields_of-b-initial.field-0 j 0));
+  loop-i-measure = λ now. 5 - now.i;
+}
+
+abbrev pub field-invert {𝓁} : field-invert-given {𝓁, _}
+field-invert = record {
+  loop-step = λ now.
+    (now.step ≤ 255)
+        × bounded52 now.result
+        × (value now.result % p ≡ pow_mod (value now.a.now) (partial_exp now.step) p);
+  loop-step-measure = λ now. 255 - now.step;
+}
+
+abbrev pub x25519 {𝓁} : x25519-given {𝓁, _}
+x25519 = record {
+  loop-step = λ now.
+    (now.step ≤ 255)
+        × (now.swap ≤ 1)
+        × bounded51 now.x1
+        × bounded52 now.x2
+        × bounded52 now.z2
+        × bounded52 now.x3
+        × bounded52 now.z3;
+  loop-step-measure = λ now. 255 - now.step;
+}
+
+abbrev pub field-add {𝓁} : field-add-given {𝓁, _}
+field-add = record {
+  loop-i = λ now.
+    (now.i ≤ 5)
+        × (length now.r ≡ 5)
+        × ((j : ℕ) → j < now.i →
+            get_or now.r j 0 ≡ get_or now.a.now j 0 + get_or now.b.now j 0)
+        × ((j : ℕ) → now.i ≤ j → j < 5 → get_or now.r j 0 ≡ get_or now.a.now j 0)
+        × ((j : ℕ) → j < 5 → get_or now.r j 0 < 2 ^ 55);
+  loop-i-measure = λ now. 5 - now.i;
+}
+
+abbrev pub field-sub {𝓁} : field-sub-given {𝓁, _}
+field-sub = record {
+  loop-i = λ now.
+    (now.i ≤ 5)
+        × (length now.r ≡ 5)
+        × ((j : ℕ) → j < now.i →
+            get_or now.r j 0 ≡ get_or now.a.now j 0 + get_or four_p j 0 - get_or now.b.now j 0)
+        × ((j : ℕ) → now.i ≤ j → j < 5 → get_or now.r j 0 ≡ get_or now.a.now j 0)
+        × ((j : ℕ) → j < 5 → get_or now.r j 0 < 2 ^ 56);
+  loop-i-measure = λ now. 5 - now.i;
+}
+
+abbrev pub field-mul_small {𝓁} : field-mul_small-given {𝓁, _}
+field-mul_small = record {
+  loop-i = λ now.
+    (now.i ≤ 5)
+        × (length now.r ≡ 5)
+        × ((j : ℕ) → j < now.i → get_or now.r j 0 ≡ get_or now.a.now j 0 * now.k)
+        × ((j : ℕ) → now.i ≤ j → j < 5 → get_or now.r j 0 ≡ get_or now.a.now j 0)
+        × ((j : ℕ) → j < 5 → get_or now.r j 0 < 2 ^ 74);
+  loop-i-measure = λ now. 5 - now.i;
+}
+
+abbrev pub field-to_bytes {𝓁} : field-to_bytes-given {𝓁, _}
+field-to_bytes = record {
+  loop-i = λ now.
+    (now.i ≤ 5)
+        × (now.next ≤ 32)
+        × (length now.out ≡ 32)
+        × (now.acc_bits < 8)
+        × (now.next * 8 + now.acc_bits ≡ 51 * now.i)
+        × (now.acc < 2 ^ now.acc_bits)
+        × (packed now.out now.next now.acc ≡ limb_sum now.h now.i)
+        × ((j : ℕ) → now.next ≤ j → j < 32 → get_or now.out j 0 ≡ 0)
+        × bounded51 now.h
+        × (value now.h ≡ value now.a.now % p)
+        × (value now.h < p);
+  loop-i-measure = λ now. 5 - now.i;
+  loop-acc_bits = λ now.
+    (now.next ≤ 32)
+        × (length now.out ≡ 32)
+        × (now.acc_bits < 128)
+        × (now.next * 8 + now.acc_bits ≡ 51 * (now.i + 1))
+        × (now.acc < 2 ^ now.acc_bits)
+        × (packed now.out now.next now.acc ≡ limb_sum now.h (now.i + 1))
+        × ((j : ℕ) → now.next ≤ j → j < 32 → get_or now.out j 0 ≡ 0);
+  loop-acc_bits-measure = λ now. now.acc_bits + (32 - now.next);
+}
