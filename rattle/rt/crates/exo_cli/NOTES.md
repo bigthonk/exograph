@@ -150,11 +150,13 @@ tests check it.
 `add_server` does no IO. It parses with `exo_json_rt`, inserts one key, and prints.
 The functions that still touch the process are the ones that read or write a client's
 config, look up a command, or start another program: `Env`, `find_on_path`,
-`stable_exe`, `register`, `register_in_json`, `write_replacing`, and `Launch::serve`.
-`json_error_text` stays `#[unconfined]` because `run.rt` still parses call arguments
-with the Rust-dialect `exo_json`. `init`, `run_main`, the servers, and `fit_answer`
-stay in the Rust dialect for the next slices. Those slices are the exit codes, the
-answer fit, the 256 KiB cap, and `init` on an existing root.
+`stable_exe`, `register`, `register_in_json`, and `write_replacing`.
+`Launch::serve` does no IO. It only builds the argument list, and it stays
+`#[unconfined]` because it calls `format!`. `json_error_text` stays `#[unconfined]`
+because `run.rt` still parses call arguments with the Rust-dialect `exo_json`.
+`init`, `run_main`, the servers, and `fit_answer` stay in the Rust dialect for the
+next slices. Those slices are the exit codes, the answer fit, the 256 KiB cap, and
+`init` on an existing root.
 
 ## Library gaps
 
