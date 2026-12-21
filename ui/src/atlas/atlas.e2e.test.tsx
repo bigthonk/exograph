@@ -12,6 +12,7 @@ import { useAtlasFiring } from '.';
 import { publishLiveEvent } from '../live/bus';
 import { finishedCall } from '../live/fixture';
 import { subscribeAtlas, type AtlasSignal } from './firing';
+import { TRACE_STEP_STATE } from './live/pulse';
 import { answerFromWorld, makeFixtureWorld } from './fixture';
 import { graphClient, quietCanvas, renderApp } from './test-helpers';
 import type { Graph, GraphQuery } from './types';
@@ -642,6 +643,58 @@ describe('the atlas', () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
     });
     expect(search(router)).toMatchObject({ vault: 'shared', note: sharedNote.path });
+  });
+
+  it('focuses a note of the vault in view while its notes are still loading', async () => {
+    const { router, arrive, firing } = await heldEng('/atlas?vault=eng');
+    act(() => {
+      firing.current.focus([{ vault: 'eng', note: target }]);
+    });
+    expect(search(router)).toMatchObject({ vault: 'eng', note: target });
+    await arrive();
+    expect(await screen.findByRole('heading', { name: secondNote.title })).toBeInTheDocument();
+  });
+
+  it('keeps the selection when a whole vault out of view lacks the note', async () => {
+    const { result } = renderHook(() => useAtlasFiring());
+    const { router } = await openAtlas(
+      `/atlas?vault=eng&note=${encodeURIComponent(firstNote.path)}`,
+    );
+    await screen.findByRole('heading', { name: firstNote.title });
+    // eng stays listed whole while another vault is in view.
+    await act(async () => {
+      await router.navigate(`/atlas?vault=shared&note=${encodeURIComponent(sharedNote.path)}`);
+    });
+    await screen.findByRole('heading', { name: sharedNote.title });
+    act(() => {
+      result.current.focus([{ vault: 'eng', note: 'not/there.md' }]);
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(search(router)).toMatchObject({ vault: 'shared', note: sharedNote.path });
+  });
+
+  it('opened by a step on another view, names its note in that entry: Back leaves the atlas', async () => {
+    const { result } = renderHook(() => useAtlasFiring());
+    const router = renderApp(graphClient({ world }), '/search');
+    await screen.findByRole('heading', { name: 'Search', level: 1 });
+    await act(async () => {
+      await router.navigate('/atlas', { state: TRACE_STEP_STATE });
+    });
+    await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+    await waitFor(() => {
+      expect(result.current.isListening()).toBe(true);
+    });
+    act(() => {
+      result.current.focus([{ vault: 'eng', note: target }]);
+    });
+    expect(await screen.findByRole('heading', { name: secondNote.title })).toBeInTheDocument();
+    expect(search(router)).toMatchObject({ vault: 'eng', note: target });
+    await act(async () => {
+      await router.navigate(-1);
+    });
+    expect(router.state.location.pathname).toBe('/search');
   });
 
   it('does not bring a note back after the person went Back', async () => {

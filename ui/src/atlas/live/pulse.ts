@@ -93,3 +93,15 @@ export function pulseFor(event: LiveEvent): AtlasPulse | null {
       return pulse('read', touched.length > 0 ? touched : distinct([subject]));
   }
 }
+
+/** The history state a trace step opens the atlas with, from another view. */
+export const TRACE_STEP_STATE = { traceStep: true } as const;
+
+/** Whether the current history entry was opened by a trace step (`TRACE_STEP_STATE`). */
+export function isTraceStepState(state: unknown): boolean {
+  return (
+    typeof state === 'object' &&
+    state !== null &&
+    (state as { traceStep?: unknown }).traceStep === true
+  );
+}

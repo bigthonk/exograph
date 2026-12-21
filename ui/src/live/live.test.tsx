@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { SessionProvider } from '../app/session';
 import { subscribeAtlas, type AtlasSignal } from '../atlas/firing';
+import { isTraceStepState } from '../atlas/live/pulse';
 import { KeyboardContext, useKeyboard } from '../keyboard/context';
 import { useCharacterKeys } from '../keyboard/useCharacterKeys';
 import { useOverlay } from '../keyboard/useOverlay';
@@ -90,9 +91,11 @@ function View({ onKey, onEscape }: { onKey: () => void; onEscape: () => void }) 
 /** Shows the router's path, to see a step open the atlas, and leaves for Search. */
 function Where() {
   const navigate = useNavigate();
+  const location = useLocation();
   return (
     <>
-      <p data-testid="where">{useLocation().pathname}</p>
+      <p data-testid="where">{location.pathname}</p>
+      <p data-testid="opened-for-step">{isTraceStepState(location.state) ? 'yes' : 'no'}</p>
       <button type="button" onClick={() => void navigate('/search')}>
         Go to Search
       </button>
@@ -358,6 +361,8 @@ describe('the live trace drawer', () => {
     const log = await screen.findByRole('log', { name: 'Live trace' });
     await user.click(await within(log).findByRole('button', { name: /handbook/ }));
     expect(screen.getByTestId('where')).toHaveTextContent('/atlas');
+    // The atlas replaces this entry when it names the note: one click, one entry.
+    expect(screen.getByTestId('opened-for-step')).toHaveTextContent('yes');
     // The atlas loads lazily: it starts listening a little later.
     const heard: AtlasSignal[] = [];
     const unsubscribe = subscribeAtlas((signal) => {

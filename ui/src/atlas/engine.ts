@@ -37,6 +37,11 @@ export interface EngineInputs {
   scene: Scene;
   selected: string | null;
   focusedVault: string | null;
+  /**
+   * The vaults whose listing is whole: ready, not limited to a folder, not cut and not
+   * past the memory cap. A note one of them lacks is not on its way.
+   */
+  completeVaults: ReadonlySet<string>;
   neighbourhood: ReadonlySet<string> | null;
   filters: Filters;
   asOf: string | null;
@@ -492,15 +497,17 @@ export class AtlasEngine {
       this.frameNotes(loaded.map((n) => n.key));
       return;
     }
-    // A focused vault has loaded what it holds: a note it lacks is not on its way, so
-    // the person's selection stays, and only the vault is framed below. While the map
-    // is still empty (the atlas just opened), the address can name any note: the page
-    // resolves it once the vaults are known, and drops a vault the viewer cannot read.
+    // A vault listed whole has loaded what it holds: a note it lacks is not on its way,
+    // so the person's selection stays, and only the vault is framed below. Any other
+    // vault the map knows (still loading, held in part, or not loaded) may hold it, and
+    // while the map is still empty (the atlas just opened) the address can name any
+    // note: the page resolves it once the vaults are known, and drops a vault the
+    // viewer cannot read.
     const world = this.inputs.scene.world;
     const wanted = notes.find(
       (n) =>
         (world.islands.length === 0 || world.byId.has(n.vault)) &&
-        n.vault !== this.inputs.focusedVault,
+        !this.inputs.completeVaults.has(n.vault),
     );
     if (wanted) {
       this.inputs.onFocusNote(wanted.vault, wanted.note);

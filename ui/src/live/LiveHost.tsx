@@ -8,7 +8,7 @@ import { useLocation, useNavigate } from 'react-router';
 import { readToken } from '../api/token';
 import { useSession } from '../app/session-context';
 import { useAtlasFiring, type FiringPlace } from '../atlas/firing';
-import { eventPlaces } from '../atlas/live/pulse';
+import { TRACE_STEP_STATE, eventPlaces } from '../atlas/live/pulse';
 import { useKeyboard } from '../keyboard/context';
 import { useCharacterKeys } from '../keyboard/useCharacterKeys';
 import { liveBackendServed } from './source';
@@ -101,7 +101,7 @@ export function LiveHost({
       pending.current = places;
       reachedAtlas.current = onAtlas;
       setPendingAt(performance.now());
-      if (!onAtlas) void navigate('/atlas');
+      if (!onAtlas) void navigate('/atlas', { state: TRACE_STEP_STATE });
     },
     [onSelect, onAtlas, isListening, focus, navigate],
   );
