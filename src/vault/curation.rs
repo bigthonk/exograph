@@ -23,8 +23,9 @@ use std::collections::{BTreeSet, HashMap};
 
 use serde_json::{Value, json};
 
+use super::anchor::format_anchor;
 use super::drift::DriftEngine;
-use super::index::{MAX_NOTE_BYTES, walk_notes};
+use super::index::{MAX_NOTE_BYTES, Resolver, walk_notes};
 use super::parse::{REVIEW_CATEGORIES, canonical_category, parse_line, split_lines};
 use super::{Layer, NewRelation, NewSource, default_extract, parse_note};
 use crate::access::VaultId;
@@ -368,13 +369,14 @@ pub fn endorse(
 /// `note_append`.
 pub fn triage(ctx: &mut Ctx, triage: &Triage) -> Result<AppendResult> {
     require_person(ctx)?;
+    // `read` first, so a vault the caller cannot read is `not_found`, as MCP answers.
+    let loaded = load_line(ctx, &triage.line)?;
     require_inbox_item(ctx, &triage.line)?;
     match triage.action {
         TriageAction::Accept => {
-            let loaded = load_line(ctx, &triage.line)?;
             let text = match &triage.text {
                 Some(text) => text.clone(),
-                None => default_review_text("Accepted", &loaded),
+                None => default_review_text(ctx, "Accepted", &loaded)?,
             };
             endorse(
                 ctx,
@@ -385,12 +387,11 @@ pub fn triage(ctx: &mut Ctx, triage: &Triage) -> Result<AppendResult> {
             )
         }
         TriageAction::Dismiss => {
-            let loaded = load_line(ctx, &triage.line)?;
             let drifted = line_has_open_drift(ctx, &loaded)?;
             if drifted {
                 let text = match &triage.text {
                     Some(text) => text.clone(),
-                    None => default_review_text("Dismissed", &loaded),
+                    None => default_review_text(ctx, "Dismissed", &loaded)?,
                 };
                 apply_correction(
                     ctx,
@@ -407,7 +408,7 @@ pub fn triage(ctx: &mut Ctx, triage: &Triage) -> Result<AppendResult> {
             } else {
                 let text = match &triage.text {
                     Some(text) => text.clone(),
-                    None => default_review_text("Dismissed", &loaded),
+                    None => default_review_text(ctx, "Dismissed", &loaded)?,
                 };
                 endorse(
                     ctx,
@@ -728,13 +729,39 @@ fn require_pointer(text: &str, title: &str, line_id: &str) -> Result<()> {
     }
 }
 
-fn default_review_text(verb: &str, loaded: &LoadedLine) -> String {
+fn default_review_text(ctx: &Ctx, verb: &str, loaded: &LoadedLine) -> Result<String> {
     let mut text = format!("{verb} [[{}#^{}]]", loaded.title, line_id_of(loaded));
-    for anchor in &loaded.anchors {
+    // Copy only anchors whose drift is `none`. A stale anchor would put a new drift
+    // item in the queue. When the same target is current at the indexed head, re-pin
+    // it so an endorsement can clear the original drift item (design spec 8.5).
+    for anchor in current_anchors(ctx, loaded)? {
         text.push(' ');
-        text.push_str(anchor);
+        text.push_str(&anchor);
     }
-    text
+    Ok(text)
+}
+
+fn current_anchors(ctx: &Ctx, loaded: &LoadedLine) -> Result<Vec<String>> {
+    let repo_ids = repo_ids(&ctx.root);
+    let parsed = parse_line(loaded.line, &loaded.raw, &repo_ids);
+    let mut engine = DriftEngine::new(&ctx.root, &default_extract);
+    let mut out = Vec::new();
+    for anchor in &parsed.anchors {
+        let checked = engine.check(anchor)?;
+        if checked.state == DriftState::None {
+            out.push(anchor.raw.clone());
+            continue;
+        }
+        let Some(head) = checked.head else {
+            continue;
+        };
+        let mut pinned = anchor.clone();
+        pinned.commit = head.to_hex();
+        if engine.check(&pinned)?.state == DriftState::None {
+            out.push(format_anchor(&pinned));
+        }
+    }
+    Ok(out)
 }
 
 fn line_id_of(loaded: &LoadedLine) -> String {
@@ -1035,41 +1062,45 @@ fn collect_inbox(ctx: &Ctx) -> Result<Vec<ReviewItem>> {
         notes.extend(scan_vault(ctx, vault, &repo_ids, &mut engine)?);
     }
 
-    // Pointers that review a line, from notes the caller may read.
-    let mut reviews_of: HashMap<(String, String), Vec<&ReviewPointer>> = HashMap::new();
-    let title_to_paths: HashMap<(String, String), Vec<String>> = {
-        let mut map: HashMap<(String, String), Vec<String>> = HashMap::new();
-        for note in &notes {
-            map.entry((note.vault.clone(), note.title.clone()))
-                .or_default()
-                .push(note.path.clone());
+    // Pointers that review a line, resolved as the index resolves them: path, path
+    // without `.md`, title, then file stem, and of those the first note that holds
+    // the line id.
+    let mut by_vault: HashMap<String, Vec<usize>> = HashMap::new();
+    for (i, note) in notes.iter().enumerate() {
+        by_vault.entry(note.vault.clone()).or_default().push(i);
+    }
+    let mut resolvers: HashMap<String, (Resolver, Vec<usize>)> = HashMap::new();
+    for (vault, ids) in &by_vault {
+        let mut order = ids.clone();
+        order.sort_by(|a, b| notes[*a].path.cmp(&notes[*b].path));
+        let mut resolver = Resolver::default();
+        for &i in &order {
+            resolver.add(&notes[i].path, &notes[i].title);
         }
-        map
-    };
+        resolvers.insert(vault.clone(), (resolver, order));
+    }
 
+    let mut reviews_of: HashMap<(String, String), Vec<&ReviewPointer>> = HashMap::new();
     for note in &notes {
+        let Some((resolver, order)) = resolvers.get(&note.vault) else {
+            continue;
+        };
         for review in &note.reviews {
-            let mut paths = Vec::new();
-            if review.target_title.ends_with(".md") {
-                paths.push(review.target_title.clone());
-            }
-            if let Some(found) =
-                title_to_paths.get(&(note.vault.clone(), review.target_title.clone()))
-            {
-                paths.extend(found.iter().cloned());
-            }
-            if paths.is_empty() {
-                paths.push(review.target_title.clone());
-            }
-            for path in paths {
-                reviews_of
-                    .entry((
-                        note.vault.clone(),
-                        format!("{path}#{}", review.target_line_id),
-                    ))
-                    .or_default()
-                    .push(review);
-            }
+            let Some(to) = resolver.resolve_line(&review.target_title, &|i| {
+                notes[order[i]]
+                    .observations
+                    .iter()
+                    .any(|obs| obs.line_id == review.target_line_id)
+            }) else {
+                continue;
+            };
+            reviews_of
+                .entry((
+                    note.vault.clone(),
+                    format!("{}#{}", resolver.path(to), review.target_line_id),
+                ))
+                .or_default()
+                .push(review);
         }
     }
 

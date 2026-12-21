@@ -562,6 +562,17 @@ fn a_drifted_anchor_enters_the_inbox_and_leaves_when_superseded() {
         "{:?}",
         after.items
     );
+    assert!(
+        after.total < inbox.total,
+        "dismiss must not replace one drift item with another: before {} after {:?}",
+        inbox.total,
+        after.items
+    );
+    assert!(
+        after.items.iter().all(|item| !item.text.contains(&anchor)),
+        "the replacement must not copy the stale anchor: {:?}",
+        after.items
+    );
 }
 
 #[test]
@@ -853,6 +864,79 @@ fn review_inbox_pages_with_a_cursor() {
     assert_eq!(second.items.len(), 1);
     assert_ne!(first.items[0].line_id, second.items[0].line_id);
     assert_eq!(first.total, second.total);
+}
+
+#[test]
+fn a_review_pointer_by_file_stem_clears_the_inbox() {
+    let fx = fixture();
+    let mut alex = holder(&fx.t, Some("alex"));
+    sync(&alex);
+    let raw = "- [fact] A hand-written line with no provenance tag (unsourced - owner fiat, import) (2026-11-02)";
+    let id = line_id(raw);
+    let checksum = checksum_of(&mut alex, PRICING);
+    call_tool(
+        &mut alex,
+        "note_append",
+        &json!({
+            "vault": VAULT,
+            "note": PRICING,
+            "expected_checksum": checksum,
+            "observations": [{
+                "category": "endorsed",
+                "text": format!("Kept [[pricing#^{id}]]"),
+                "provenance": "stated",
+                "unsourced": "review"
+            }]
+        }),
+    )
+    .unwrap();
+    let inbox = review_inbox(
+        &mut alex,
+        &ReviewQuery {
+            kind: Some(ReviewKind::Defect),
+            ..ReviewQuery::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        inbox.items.iter().all(|item| item.line_id != id),
+        "a stem pointer clears the defect the way the index resolves it: {:?}",
+        inbox.items
+    );
+}
+
+#[test]
+fn triage_of_an_unread_vault_is_not_found_as_mcp_read_is() {
+    let fx = fixture();
+    let mut alex = holder(&fx.t, Some("alex"));
+    sync(&alex);
+    let secret_line = SECRET_TEXT
+        .lines()
+        .find(|line| line.starts_with("- [fact]"))
+        .unwrap();
+    let curation = triage(
+        &mut alex,
+        &Triage {
+            line: LineRef {
+                vault: "person/pat".into(),
+                note: SECRET.into(),
+                line_id: line_id(secret_line),
+            },
+            action: TriageAction::Dismiss,
+            text: None,
+            evidence: unsourced_evidence(),
+            expected_checksum: None,
+        },
+    )
+    .unwrap_err();
+    let mcp = call_tool(
+        &mut alex,
+        "read",
+        &json!({ "note": SECRET, "vault": "person/pat" }),
+    )
+    .unwrap_err();
+    assert_eq!(curation.code(), mcp.code());
+    assert_eq!(curation.code(), "not_found");
 }
 
 #[test]
