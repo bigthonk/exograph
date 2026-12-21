@@ -220,13 +220,13 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
   differential tests also check it, comparing `match_text` with the twin's on the Rust
   engine. `terms_matching` (the path and name boost) still decides a regex term with
   `is_match_with` and proves only its bound.
-- **The search pipeline is proved safe, not correct.** `annotate`, `order`,
-  `score_share`, `hits`, `group_counts`, `validate`, `text_batch`, `memory_index` and
-  compiling (`Matcher::new`, `with_options`) are total: nothing panics,
-  overflows or reads out of bounds, and every loop ends. `collect`, `search` and the
-  `repo.rt` functions (but `RepoSource`'s three helpers and `RepoError`'s `Debug`) are plain but partial (see Layout), so their arithmetic and indexing are still proved in bounds,
-  but not that they end. None of them has a contract of what
-  it returns. A spec of `search` as a whole (candidates → verified lines → order →
+- **The search pipeline is proved safe, not correct.** `collect`, `search`,
+  `annotate`, `order`, `score_share`, `hits`, `group_counts`, `validate`,
+  `text_batch`, `memory_index` and compiling (`Matcher::new`, `with_options`) are
+  total: nothing panics, overflows or reads out of bounds, and every loop ends. The
+  `repo.rt` functions (but `RepoSource`'s three helpers and `RepoError`'s `Debug`) are
+  plain but partial (see Layout), so their arithmetic and indexing are still proved in
+  bounds, but not that they end. None of them has a contract of what it returns. A spec of `search` as a whole (candidates → verified lines → order →
   page) would need contracts on `exo_text_rt`'s index and on `exo_code_rt`'s indexing.
 - **`score_share`** divides on `MaybeNan` (no precondition, so a NaN share is allowed
   as in the twin) and rounds with `exo_text_rt`'s total `round4`. It has no contract;
