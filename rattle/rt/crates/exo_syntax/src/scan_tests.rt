@@ -16,7 +16,7 @@ use crate::{extract, extract_capped, Error, Extracted, MAX_NESTING, MAX_PARSE_BY
 
 /// The fixtures of the twin's tests for the ported languages, copied from its
 /// `src/tests/fixtures`. Each is read as a file of every ported language.
-const FIXTURES: [&str; 25] = [
+const FIXTURES: [&str; 29] = [
     include_str!("fixtures/sample.py"),
     include_str!("fixtures/edge.py"),
     include_str!("fixtures/lex.py"),
@@ -42,13 +42,17 @@ const FIXTURES: [&str; 25] = [
     include_str!("fixtures/edge.cpp"),
     include_str!("fixtures/exprs.cpp"),
     include_str!("fixtures/modern.hpp"),
+    include_str!("fixtures/sample.rb"),
+    include_str!("fixtures/edge.rb"),
+    include_str!("fixtures/calls.rb"),
+    include_str!("fixtures/strings.rb"),
 ];
 
 /// Languages that are ported, and so must agree with the twin.
-const PORTED: [&str; 6] = ["c", "c_sharp", "cpp", "go", "java", "python"];
+const PORTED: [&str; 7] = ["c", "c_sharp", "cpp", "go", "java", "python", "ruby"];
 
 /// Languages of the twin that are not ported yet: here they give `Unsupported`.
-const NOT_PORTED: [&str; 5] = ["javascript", "ruby", "rust", "tsx", "typescript"];
+const NOT_PORTED: [&str; 4] = ["javascript", "rust", "tsx", "typescript"];
 
 fn num(n: u64) -> String {
     let mut digits: Vec<u8> = Vec::new();
@@ -452,6 +456,34 @@ const CPP_PIECES: &[&str] = &[
     "T (*f)(int);\n", "void (C::*pm)(int);\n", "int C::*pd;\n", "MACRO(a) {", "FOREACH(a, b) {", "extern \"C\" {",
 ];
 
+/// Pieces of Ruby, and of what is not Ruby, for token soup.
+const RB_PIECES: &[&str] = &[
+    "require \"json\"\n", "require_relative \"lib/a\"\n", "load 'x.rb'\n", "module ", "module A::B\n", "class ",
+    "class A < B\n", "class A::B < C::D\n", "class << self\n", "def ", "def self.", "def a(b, c = 1, *d, e:, **f, &g)\n",
+    "def a = 1\n", "def a(x) = x + 1\n", "def ==(o)\n", "def []=(k, v)\n", "def a?\n", "def b!\n", "def c=(v)\n",
+    "def (x).y\n", "end", "end\n", "end.freeze\n", "attr_accessor :a, :b\n", "attr_reader :c\n", "include Comparable\n",
+    "extend A::B\n", "prepend M\n", "A = 1\n", "B ||= 2\n", "C, D = 1, 2\n", "if ", "unless ", "while ", "until ",
+    "for x in xs\n", "case x\n", "when 1\n", "in [a, b]\n", "in {a:}\n", "then ", "else\n", "elsif ", "begin\n",
+    "rescue => e\n", "rescue A, B\n", "ensure\n", "retry\n", "redo\n", "return ", "break ", "next ", "yield ",
+    "yield(1)", "super", "super(a)", "self", "self.a", "nil", "true", "false", "__END__\n", "BEGIN { ", "END { ",
+    "alias a b\n", "alias_method :a, :b\n", "undef a, b\n", "defined?(x)", "not ", "and ", "or ", " if x\n",
+    " unless y\n", " rescue nil\n", "do |a, b|\n", "do\n", "{ |x| ", "{ ", "}", "->(x) { ", "-> { ", "lambda { |a| ",
+    "proc do\n", "&block", "&:sym", "*args", "**opts", "foo", "bar", "Foo", "Foo::Bar", "::Top", "foo.bar", "foo&.bar",
+    "foo::bar", "a.b.c", "a.(1)", "a.+ b", "a&.[](1)", "puts ", "p ", "puts(", "x = ", "x += 1", "x ||= y", "a, b = c",
+    "a[0]", "a[1] = 2", "[1, 2]", "{a: 1, \"b\": 2, :c => 3}", "(", ")", "[", "]", ",", ";", ".", "..", "...", "::",
+    ":", "?", "!", "~", "=", "==", "===", "=~", "!=", "!~", "<=>", "<", "<<", "<=", ">", ">>", ">=", "+", "-", "*", "**",
+    "/", "%", "&", "&&", "|", "||", "^", "@a", "@@b", "$c", "$1", "$!", "$-w", ":sym", ":\"sym\"", ":a?", ":[]=",
+    ":+", ":@a", "?a", "?\\n", "?\\u{1F600}", "?\\C-a", "1", "1.5", "1e-3", "0x1F", "1_000", "\"s\"",
+    "\"a #{b} c\"", "\"#{", "'s'", "'a\\'b'", "`ls`", "/re/i", "/a#{b}/", "%w[a b]", "%i(a b)", "%q{x}",
+    "%Q(a #{b})", "%r{a/b}x", "%x(ls)", "%(s)", "%|s|", "%", "<<~EOS\n  body #{x}\nEOS\n", "<<-A\nx\n  A\n",
+    "<<'B'\nraw\nB\n", "<<A, <<B\na\nA\nb\nB\n", "<<~X", "\"key\": 1", "a: 1", "b?: 2", "get \"/v1/x\"",
+    "post '/users/:id'", "get(\"/a\") do\n", "HTTP.get(\"https://a.test/x\")", "Net::HTTP.post(\"https://h/p\")",
+    "Faraday.new(\"https://h\")", "client.call(\"/pkg.Svc/Method\")", "\"/pkg.Svc/Method\"", "# comment\n",
+    "# Doc.\n", "=begin\nx\n=end\n", "=begin\n", "=end\n", "\\\n", "\n", "\n  ", "\t", " ", "\r\n", "é", "\u{feff}",
+    "\x0c", "#{", "#", "\"", "'", "`", "foo bar, baz\n", "foo -1", "foo - 1", "foo [1]", "foo[1]", "foo (1)", "foo(1)",
+    "foo *a", "foo * a", "foo &b", "foo / 2", "foo /x/", "foo ?a", "foo :a", "foo ::A", "a ? b : c", "x.y z do\n",
+];
+
 fn soup(rng: &mut Rng, pieces: &[&str], count: usize) -> Vec<u8> {
     let mut out = Vec::new();
     for _ in 0..count {
@@ -463,8 +495,29 @@ fn soup(rng: &mut Rng, pieces: &[&str], count: usize) -> Vec<u8> {
 #[test]
 #[unconfined]
 fn same_rows_as_the_twin_on_its_fixtures_and_cases() {
+    let t = fixtures_and_cases(&FIXTURES, &CASES[..CASES.len() / 2]);
+    // Each fixture alone and under seven pairs of caps, each case alone and in
+    // fourteen wrappers, each read as the seven ported languages.
+    assert!(t.cases >= 7 * (FIXTURES.len() as u64 * 8 + (CASES.len() / 2) as u64 * 15));
+    assert!(t.rows > 900_000);
+}
+
+/// The second half of the cases, in a test of its own so that each stays within the
+/// harness's 60 s per test.
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_the_later_cases() {
+    let t = fixtures_and_cases(&[], &CASES[CASES.len() / 2..]);
+    assert!(t.cases >= 7 * (CASES.len() - CASES.len() / 2) as u64 * 15);
+    assert!(t.rows > 900_000);
+}
+
+/// Each fixture alone and under seven pairs of caps; each case alone and in fourteen
+/// wrappers (before and after, and nested in a body, in each ported language).
+#[unconfined]
+fn fixtures_and_cases(fixtures: &[&str], cases: &[&str]) -> Tally {
     let mut t = Tally::new();
-    for source in FIXTURES {
+    for source in fixtures {
         t.all(source.as_bytes());
         for (max_syms, max_refs) in [(0, 0), (1, 1), (2, 5), (5, 2), (10, 40), (3, 0), (0, 3)] {
             for language in PORTED {
@@ -472,7 +525,7 @@ fn same_rows_as_the_twin_on_its_fixtures_and_cases() {
             }
         }
     }
-    for source in CASES {
+    for source in cases {
         t.all(source.as_bytes());
         let mut wrapped = String::from("def before(): pass\n");
         wrapped.push_str(source);
@@ -523,26 +576,38 @@ fn same_rows_as_the_twin_on_its_fixtures_and_cases() {
         cpp_nested.push_str(source);
         cpp_nested.push_str("\n        return 0;\n    }\n    int after;\n};\n}\n");
         t.all(cpp_nested.as_bytes());
+        let mut rb_wrapped = String::from("require \"a\"\n\nclass Before\nend\n");
+        rb_wrapped.push_str(source);
+        rb_wrapped.push_str("\ndef after; end\n");
+        t.all(rb_wrapped.as_bytes());
+        let mut rb_nested = String::from("module M\n  # Doc.\n  class Outer < Base\n    def m(a)\n      ");
+        rb_nested.push_str(source);
+        rb_nested.push_str("\n    end\n    attr_reader :after\n  end\nend\n");
+        t.all(rb_nested.as_bytes());
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    // Each fixture alone and under seven pairs of caps, each case alone and in twelve
-    // wrappers, each read as the six ported languages.
-    assert!(t.cases >= 6 * (FIXTURES.len() as u64 * 8 + CASES.len() as u64 * 13));
-    assert!(t.rows > 1_000_000);
+    t
 }
 
 #[test]
 #[unconfined]
 fn same_rows_as_the_twin_on_every_prefix_of_the_fixtures() {
-    prefixes_and_suffixes(&FIXTURES[..13]);
+    prefixes_and_suffixes(&FIXTURES[..11]);
 }
 
-/// The second half of the fixtures, in a test of its own so that each stays within the
-/// harness's 60 s per test.
+/// The middle third of the fixtures, in a test of its own so that each stays within
+/// the harness's 60 s per test.
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_every_prefix_of_the_middle_fixtures() {
+    prefixes_and_suffixes(&FIXTURES[11..22]);
+}
+
+/// The last third of the fixtures.
 #[test]
 #[unconfined]
 fn same_rows_as_the_twin_on_every_prefix_of_the_later_fixtures() {
-    prefixes_and_suffixes(&FIXTURES[13..]);
+    prefixes_and_suffixes(&FIXTURES[22..]);
 }
 
 /// Every prefix and every suffix of each source (every fifth for those over 4,000
@@ -563,17 +628,35 @@ fn prefixes_and_suffixes(sources: &[&str]) {
         }
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    // Each input read as the six ported languages.
-    assert!(t.cases >= 6 * inputs && t.rows > t.cases);
+    // Each input read as the seven ported languages.
+    assert!(t.cases >= 7 * inputs && t.rows > t.cases);
 }
 
 #[test]
 #[unconfined]
 fn same_rows_as_the_twin_on_cut_and_spliced_fixtures() {
+    cut_and_splice(0, 15, 0x9E37_79B9_7F4A_7C15);
+}
+
+/// The later fixtures, in a test of its own so that each stays within the harness's
+/// 60 s per test.
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_cut_and_spliced_later_fixtures() {
+    cut_and_splice(15, FIXTURES.len(), 0x6A09_E667_F3BC_C908);
+}
+
+/// Each of `FIXTURES[from..to]` with a piece cut out, a piece repeated and a few
+/// pieces of its language put in, 300 times each.
+#[unconfined]
+fn cut_and_splice(from: usize, to: usize, seed: u64) {
     let mut t = Tally::new();
-    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
-    for (index, source) in FIXTURES.iter().enumerate() {
-        let pieces = if index >= 21 {
+    let mut rng = Rng(seed);
+    for index in from..to {
+        let source = FIXTURES[index];
+        let pieces = if index >= 25 {
+            RB_PIECES
+        } else if index >= 21 {
             CPP_PIECES
         } else if index >= 17 {
             C_PIECES
@@ -604,9 +687,9 @@ fn same_rows_as_the_twin_on_cut_and_spliced_fixtures() {
         }
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    // Three inputs per turn, 300 turns per fixture, each read as the six ported
+    // Three inputs per turn, 300 turns per fixture, each read as the seven ported
     // languages.
-    assert!(t.cases >= 6 * 3 * 300 * FIXTURES.len() as u64 && t.rows > t.cases);
+    assert!(t.cases >= 7 * 3 * 300 * (to - from) as u64 && t.rows > t.cases);
 }
 
 #[test]
@@ -645,11 +728,16 @@ fn same_rows_as_the_twin_on_token_soup() {
         if round % 10 == 0 {
             t.same("cpp", &source, rng.below(4), rng.below(8));
         }
+        let source = soup(&mut rng, RB_PIECES, round % 80);
+        t.all(&source);
+        if round % 10 == 0 {
+            t.same("ruby", &source, rng.below(4), rng.below(8));
+        }
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    // Six soups per round, each read as the six ported languages, and a tenth of
+    // Seven soups per round, each read as the seven ported languages, and a tenth of
     // them again with low caps.
-    assert!(t.cases >= 6 * 6 * 6000 + 6 * 600 && t.rows > t.cases);
+    assert!(t.cases >= 7 * 7 * 6000 + 7 * 600 && t.rows > t.cases);
 }
 
 #[test]
@@ -1049,9 +1137,61 @@ fn same_rows_as_the_twin_at_the_name_and_signature_caps() {
         }
         t.all(source.as_bytes());
     }
+    // The same caps in Ruby: a module, a class with a superclass and an include,
+    // fields, a constant, methods, calls on a receiver, an import, a route and a
+    // client URL.
+    for n in [199usize, 200, 201, 202] {
+        let name = repeated("a", n);
+        let source = format!(
+            "require \"{name}\"\nrequire_relative \"{name}\"\nmodule M{name}\n  # Doc.\n  class K{name} < B{name}\n    \
+             include I{name}\n    attr_reader :{name}\n    C{name} = 1\n    def {name}(x)\n      {name}(x)\n      \
+             x.{name}(1)\n      R{name}::Q.{name}\n      HTTP.get(\"https://h/{}\")\n    end\n    def self.{name}2 = 1\n  \
+             end\nend\nget \"/{}\" do\nend\n",
+            repeated("u", n - 10),
+            repeated("p", n - 1)
+        );
+        t.all(source.as_bytes());
+    }
+    // Signatures around the 400-byte cut: a method's parameters, a class's
+    // superclass and a constant's value.
+    for (piece, counts) in [
+        ("a, ", [130usize, 131, 132, 133, 134, 135]),
+        ("é, ", [96, 97, 98, 99, 100, 101]),
+        ("日, ", [76, 77, 78, 79, 80, 81]),
+        ("𝄞, ", [64, 65, 66, 67, 68, 69]),
+    ] {
+        for n in counts {
+            let list = repeated(piece, n);
+            let source = format!(
+                "class K < f({list}x)\n  def m({list}x)\n    1\n  end\n  def e({list}x) = 1\nend\nV = [{list}x]\n"
+            );
+            t.all(source.as_bytes());
+        }
+    }
+    // Qualified names around 1,000 bytes: classes nested in modules and classes, and
+    // `class A::B::C` paths.
+    for (width, depth) in [(99usize, 10usize), (100, 10), (90, 11), (199, 5), (200, 5), (49, 21)] {
+        let mut source = String::new();
+        for level in 0..depth {
+            source.push_str(if level % 2 == 0 { "module M" } else { "class K" });
+            source.push_str(&repeated("c", width));
+            source.push_str("\n  X = 1\n  def m; f; end\n");
+        }
+        source.push_str(&repeated("end\n", depth));
+        source.push_str("class ");
+        for level in 0..depth {
+            if level > 0 {
+                source.push_str("::");
+            }
+            source.push_str("P");
+            source.push_str(&repeated("c", width));
+        }
+        source.push_str("\n  def m; end\nend\n");
+        t.all(source.as_bytes());
+    }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    // 210 inputs, each read as the six ported languages.
-    assert!(t.cases >= 6 * 210 && t.rows > t.cases);
+    // 244 inputs, each read as the seven ported languages.
+    assert!(t.cases >= 7 * 244 && t.rows > t.cases);
 }
 
 /// `n` copies of `piece`, with a line break after every 40th, so that no line is too
@@ -1146,7 +1286,7 @@ fn same_rows_as_the_twin_on_deep_and_wide_go() {
         t.all(readable("go", probe).as_bytes());
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    assert!(t.cases >= 6 * (5 + 14 * 11) && t.rows > t.cases);
+    assert!(t.cases >= 7 * (5 + 14 * 11) && t.rows > t.cases);
 }
 
 /// `source` with blank lines after it, so that its lines average at most 150 bytes.
@@ -1219,7 +1359,7 @@ fn same_rows_as_the_twin_on_deep_and_wide_java() {
         }
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    assert!(t.cases >= 6 * (30 + 14 * 6) && t.rows > t.cases);
+    assert!(t.cases >= 7 * (30 + 14 * 6) && t.rows > t.cases);
 }
 
 #[test]
@@ -1290,7 +1430,7 @@ fn same_rows_as_the_twin_on_deep_and_wide_c_sharp() {
         }
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    assert!(t.cases >= 6 * (52 + 14 * 7) && t.rows > t.cases);
+    assert!(t.cases >= 7 * (52 + 14 * 7) && t.rows > t.cases);
 }
 
 #[test]
@@ -1369,7 +1509,7 @@ fn same_rows_as_the_twin_on_deep_and_wide_c() {
         t.all(readable("c", nested).as_bytes());
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    assert!(t.cases >= 6 * (52 + 14 * 7) && t.rows > t.cases);
+    assert!(t.cases >= 7 * (52 + 14 * 7) && t.rows > t.cases);
 }
 
 #[test]
@@ -1489,5 +1629,66 @@ fn same_rows_as_the_twin_on_deep_and_wide_cpp() {
         t.all(readable("cpp", nested).as_bytes());
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    assert!(t.cases >= 6 * (opens.len() as u64 + 7 + 14 * 9) && t.rows > t.cases);
+    assert!(t.cases >= 7 * (opens.len() as u64 + 7 + 14 * 9) && t.rows > t.cases);
+}
+
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_deep_and_wide_ruby() {
+    let mut t = Tally::new();
+    // The twin's own hostile Ruby inputs (`deep_nesting_and_long_lists_are_bounded`),
+    // 3,000 rounds with a line break after every tenth.
+    let opens = [
+        "(", "[", "{", "foo(", "foo[", "foo {", "foo do\n", "-> {", "if x\n", "unless x\n", "while x\n", "begin\n",
+        "case x\nwhen y\n", "class A\n", "module M\n", "def f\n", "def f(a = (", "\"#{", "\"#{\"", "%(", "%w[", "/#{",
+        "`#{", "<<~A\n#{", "<<A, <<B\n", "a ? ", "a = ", "foo ", "foo.bar ", "A::", "a.b.", "not ", "! ", "x rescue ",
+        "x if ", "|", "->(a = ", "foo(a: ", "{ a: ", "[*", "p(&", "class << self\n", "for i in ", "puts <<X\nX\n",
+        ":\"#{", "?a ", "def self.", "yield ", "return ", "begin; rescue; ", "elsif ", "when ", "then ", "else ", "do ",
+        "end ", "} ", " ) ",
+    ];
+    // Some are refused by both (over the nesting limit: `def f(a = (` by its brackets,
+    // the three with `<<` by the angle count); the others are read, and counted.
+    let mut read = 0;
+    for open in opens {
+        let mut deep = String::from("x = 1\n");
+        for round in 0..3000 {
+            deep.push_str(open);
+            if round % 10 == 9 {
+                deep.push('\n');
+            }
+        }
+        let deep = readable_or_not(deep);
+        if extract("ruby", deep.as_bytes()).is_ok() {
+            read += 1;
+        }
+        t.all(deep.as_bytes());
+    }
+    eprintln!("{read} of {} deep inputs read", opens.len());
+    assert!(read >= 54);
+    // Its wide inputs: a class of 5,000 constants, one-line methods and fields, and
+    // 2,000 pairs of here documents with interpolations.
+    let mut wide = String::from("class Wide\n");
+    for i in 0..5000 {
+        wide.push_str(&format!("  C{i} = v{i}(1)\n  def m{i}(a) = a.n{i}\n  attr_reader :f{i}\n"));
+    }
+    wide.push_str("end\n");
+    t.all(readable("ruby", wide).as_bytes());
+    let mut here = String::new();
+    for i in 0..2000 {
+        here.push_str(&format!("a{i}(<<~T{i}, <<-U{i})\n  x #{{b{i}(1)}}\nT{i}\n  y\n  U{i}\n"));
+    }
+    t.all(readable("ruby", here).as_bytes());
+    // Constructs that `end` closes, nested to just under and over the scanner's
+    // frame cap (`MAX_FRAMES`, 10,000), where it stops reading.
+    for (open, close) in [("begin\n", "end\n"), ("if x\n", "end\n"), ("foo do\n", "end\n"), ("def f\n", "end\n")] {
+        for depth in [9998usize, 9999, 10000, 10001, 10002] {
+            let mut source = repeated(open, depth);
+            source.push_str("def inner; end\n");
+            source.push_str(&repeated(close, depth));
+            source.push_str("def after; end\n");
+            t.all(readable("ruby", source).as_bytes());
+        }
+    }
+    eprintln!("{} comparisons, {} rows", t.cases, t.rows);
+    assert!(t.cases >= 7 * (opens.len() as u64 + 2 + 4 * 5) && t.rows > t.cases);
 }
