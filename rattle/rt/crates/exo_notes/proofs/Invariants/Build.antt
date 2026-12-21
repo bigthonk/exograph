@@ -1,12 +1,15 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Build {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.exo_notes_rt.crate.given {𝓁} as given
-from RattleGenerated.Prelude use ℕ, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
-from native.List use drop, length
+from RattleGenerated.Prelude use List, [], cond, true, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
+from native.List use drop, length, take
 from std.List use map
 from Rattle.exo_notes_rt.specs.Build use
     link_rows, link_shape, note_links, note_obs, note_rels, note_rows, obs_rows, obs_shape, oversize_rows,
-    rel_rows, rel_shape
+    rel_rows
+use Rattle.exo_notes_rt.specs.Writes as wr
+use Rattle.exo_notes_rt.specs.Resolve as rs
+from Rattle.exo_notes_rt.specs.Drift use lines_of
 
 abbrev pub build-note_rows : given.build-note_rows-given
 build-note_rows = record {
@@ -14,15 +17,6 @@ build-note_rows = record {
       (now.i ≤ length now.notes.now)
       × (now.out ++ note_rows now.vault.now (drop now.i now.notes.now) ≡ note_rows now.vault.now now.notes.now);
   loop-i-measure = λ now. length now.notes - now.i;
-}
-
--- A line is counted at a cut, and a cut is at a byte of the body or at its end, so the
--- count never passes the byte position; the bytes are at most 8 MiB.
-abbrev pub build-held_lines : given.build-held_lines-given
-build-held_lines = record {
-  loop-i = λ now. (now.k ≤ now.i) × (now.i ≤ now.end + 1) × (now.end ≤ length now.bytes.now)
-      × (length now.bytes.now ≤ 8388608);
-  loop-i-measure = λ now. now.end + 1 - now.i;
 }
 
 abbrev pub build-note_links : given.build-note_links-given
@@ -51,27 +45,241 @@ build-oversize_rows = record {
 abbrev pub build-note_obs : given.build-note_obs-given
 build-note_obs = record {
   loop-k = λ now. (now.k ≤ length now.observations.now)
-      × (map obs_shape now.out ++ note_obs now.note (drop now.k now.observations.now) ≡ note_obs now.note now.observations.now);
+      × (map obs_shape now.out ++ note_obs now.note (drop now.k now.observations.now) now.slots.now now.entries.now
+          ≡ note_obs now.note now.observations.now now.slots.now now.entries.now);
   loop-k-measure = λ now. length now.observations - now.k;
 }
 
 abbrev pub build-obs_rows : given.build-obs_rows-given
 build-obs_rows = record {
   loop-i = λ now. (now.i ≤ length now.notes.now)
-      × (map obs_shape now.out ++ obs_rows now.i (drop now.i now.notes.now) ≡ obs_rows 0 now.notes.now);
+      × (map obs_shape now.out ++ obs_rows now.i (drop now.i now.notes.now) now.written.now now.entries.now
+          ≡ obs_rows 0 now.notes.now now.written.now now.entries.now);
   loop-i-measure = λ now. length now.notes - now.i;
 }
 
 abbrev pub build-note_rels : given.build-note_rels-given
 build-note_rels = record {
   loop-k = λ now. (now.k ≤ length now.pointers.now)
-      × (map rel_shape now.out ++ note_rels now.note (drop now.k now.pointers.now) ≡ note_rels now.note now.pointers.now);
+      × (now.out ++ note_rels now.note now.k (drop now.k now.pointers.now) now.targets.now
+          ≡ note_rels now.note 0 now.pointers.now now.targets.now);
   loop-k-measure = λ now. length now.pointers - now.k;
 }
 
 abbrev pub build-rel_rows : given.build-rel_rows-given
 build-rel_rows = record {
   loop-i = λ now. (now.i ≤ length now.notes.now)
-      × (map rel_shape now.out ++ rel_rows now.i (drop now.i now.notes.now) ≡ rel_rows 0 now.notes.now);
+      × (now.out ++ rel_rows now.i (drop now.i now.notes.now) now.targets.now
+          ≡ rel_rows 0 now.notes.now now.targets.now);
+  loop-i-measure = λ now. length now.notes - now.i;
+}
+
+-- ---- Which writes land
+
+abbrev pub build-same_texts : given.build-same_texts-given
+build-same_texts = record {
+  loop-k = λ now. (now.k ≤ length now.a.now) × (length now.a.now ≡ length now.b.now)
+      × (wr.texts_eqb now.a.now now.b.now ≡ wr.texts_eqb (drop now.k now.a.now) (drop now.k now.b.now));
+  loop-k-measure = λ now. length now.a - now.k;
+}
+
+abbrev pub build-found_before : given.build-found_before-given
+build-found_before = record {
+  loop-i = λ now. (now.i ≤ length now.entries.now)
+      × (wr.found_before now.entries.now now.note.now now.sum.now
+          ≡ wr.found_before (drop now.i now.entries.now) now.note.now now.sum.now);
+  loop-i-measure = λ now. length now.entries - now.i;
+}
+
+abbrev pub build-witnessed_all : given.build-witnessed_all-given
+build-witnessed_all = record {
+  loop-i = λ now. (now.i ≤ length now.entries.now)
+      × (now.out ++ map (wr.witnessed now.entries.now now.resolver.now.paths now.sums.now) (drop now.i now.entries.now)
+          ≡ wr.seen now.entries.now now.resolver.now.paths now.sums.now);
+  loop-i-measure = λ now. length now.entries - now.i;
+}
+
+abbrev pub build-group_seen : given.build-group_seen-given
+build-group_seen = record {
+  loop-i = λ now. (now.i ≤ now.n)
+      × (wr.group_seen now.entry.now now.entries.now now.seen.now
+          ≡ wr.group_seen now.entry.now (drop now.i now.entries.now) (drop now.i now.seen.now));
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub build-candidates_of : given.build-candidates_of-given
+build-candidates_of = record {
+  loop-i = λ now. (now.i ≤ now.n)
+      × (now.out ++ wr.cands now.entries.now now.seen.now (drop now.i now.entries.now) (drop now.i now.seen.now)
+          ≡ wr.cands now.entries.now now.seen.now now.entries.now now.seen.now);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub build-retried : given.build-retried-given
+build-retried = record {
+  loop-j = λ now. (now.k + 1 ≤ now.j)
+      × (wr.retried now.entry.now (drop (now.k + 1) now.entries.now) (drop (now.k + 1) now.cands.now)
+          ≡ wr.retried now.entry.now (drop now.j now.entries.now) (drop now.j now.cands.now));
+  loop-j-measure = λ now. now.n - now.j;
+}
+
+abbrev pub build-possible_writes : given.build-possible_writes-given
+build-possible_writes = record {
+  loop-i = λ now. (now.i ≤ now.n)
+      × (now.out ++ wr.poss (drop now.i now.entries.now) (drop now.i now.cands)
+          ≡ wr.poss now.entries.now now.cands);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+-- The lines cut so far, read, and the line being cut: before `i`, from `start`.
+abbrev pub build-note_lines : given.build-note_lines-given
+build-note_lines = record {
+  loop-i = λ now. (now.start ≤ now.i) × (now.i ≤ length now.body.now)
+      × (lines_of now.bytes.now ≡ wr.split_nl now.body.now)
+      × ((f : List ℕ → List ℕ) → rs.TrimEndLaw f → wr.all_text (lines_of now.bytes.now) ≡ true
+          → (raw : List (List ℕ)) × (now.out ≡ map f raw)
+            × (raw ++ wr.prefix_head (drop now.start (take now.i now.body.now)) (wr.split_nl (drop now.i now.body.now))
+                ≡ wr.split_nl now.body.now));
+  loop-i-measure = λ now. length now.body - now.i;
+}
+
+abbrev pub build-names_note : given.build-names_note-given
+build-names_note = record {
+  loop-i = λ now. (now.i ≤ length now.entries.now)
+      × (wr.named now.entries.now now.path.now ≡ wr.named (drop now.i now.entries.now) now.path.now);
+  loop-i-measure = λ now. length now.entries - now.i;
+}
+
+abbrev pub build-notes_lines : given.build-notes_lines-given
+build-notes_lines = record {
+  loop-i = λ now. (now.i ≤ length now.notes.now)
+      × ((f : List ℕ → List ℕ) → rs.TrimEndLaw f → wr.lines_text now.entries.now now.notes.now ≡ true
+          → now.out ++ map (wr.read_lines f now.entries.now) (drop now.i now.notes.now)
+            ≡ wr.notes_lines f now.entries.now now.notes.now);
+  loop-i-measure = λ now. length now.notes - now.i;
+}
+
+abbrev pub build-holds_text : given.build-holds_text-given
+build-holds_text = record {
+  loop-i = λ now. (now.i ≤ length now.lines.now)
+      × (wr.mem now.text.now now.lines.now ≡ wr.mem now.text.now (drop now.i now.lines.now));
+  loop-i-measure = λ now. length now.lines - now.i;
+}
+
+abbrev pub build-some_line_in : given.build-some_line_in-given
+build-some_line_in = record {
+  loop-i = λ now. (now.i ≤ length now.entry.now.lines)
+      × ((f : List ℕ → List ℕ) → rs.TrimEndLaw f
+          → wr.some_line_in f now.entry.now.lines now.lines.now
+            ≡ wr.some_line_in f (drop now.i now.entry.now.lines) now.lines.now);
+  loop-i-measure = λ now. length now.entry.lines - now.i;
+}
+
+abbrev pub build-id_landed : given.build-id_landed-given
+build-id_landed = record {
+  loop-t = λ now. (now.t ≤ length now.landed.now)
+      × (wr.id_in now.entries.now now.landed.now now.id.now
+          ≡ wr.id_in now.entries.now (drop now.t now.landed.now) now.id.now);
+  loop-t-measure = λ now. length now.landed - now.t;
+}
+
+abbrev pub build-landed_writes : given.build-landed_writes-given
+build-landed_writes = record {
+  loop-i = λ now. (now.i ≤ length now.log.now.entries)
+      × ((f : List ℕ → List ℕ) → rs.TrimEndLaw f
+          → wr.land_from f now.log.now.entries now.notes.now now.resolver.now.paths now.lines.now
+              (wr.has_record now.log.now.records) now.possible.now 0 now.log.now.entries (now.log.now.damaged, [])
+            ≡ wr.land_from f now.log.now.entries now.notes.now now.resolver.now.paths now.lines.now
+              (wr.has_record now.log.now.records) now.possible.now now.i (drop now.i now.log.now.entries)
+              (now.ignored, now.landed));
+  loop-i-measure = λ now. length now.log.entries - now.i;
+}
+
+abbrev pub build-claim : given.build-claim-given
+build-claim = record {
+  loop-k = λ now. (now.k ≤ length now.slots.now)
+      × (cond now.done (now.out ++ drop now.k now.slots.now)
+            (now.out ++ wr.claim (drop now.k now.lines.now) (drop now.k now.slots.now) now.text.now now.j)
+          ≡ wr.claim now.lines.now now.slots.now now.text.now now.j);
+  loop-k-measure = λ now. length now.slots - now.k;
+}
+
+abbrev pub build-claim_entry : given.build-claim_entry-given
+build-claim_entry = record {
+  loop-q = λ now. (now.q ≤ length now.entry.now.lines)
+      × ((f : List ℕ → List ℕ) → rs.TrimEndLaw f
+          → wr.claim_lines f now.lines.now now.slots (drop now.q now.entry.now.lines) now.j
+            ≡ wr.claim_lines f now.lines.now now.args.slots now.entry.now.lines now.j);
+  loop-q-measure = λ now. length now.entry.lines - now.q;
+}
+
+abbrev pub build-no_claims : given.build-no_claims-given
+build-no_claims = record {
+  loop-k = λ now. (now.k ≤ now.n) × (now.slots ≡ wr.nones now.k);
+  loop-k-measure = λ now. now.n - now.k;
+}
+
+abbrev pub build-note_claims : given.build-note_claims-given
+build-note_claims = record {
+  loop-t = λ now. (now.t ≤ length now.landed.now)
+      × ((f : List ℕ → List ℕ) → rs.TrimEndLaw f
+          → wr.claims_from f now.entries.now now.lines.now now.n now.slots (drop now.t now.landed.now)
+            ≡ wr.note_claims f now.entries.now now.lines.now now.landed.now now.n);
+  loop-t-measure = λ now. length now.landed - now.t;
+}
+
+abbrev pub build-all_claims : given.build-all_claims-given
+build-all_claims = record {
+  loop-i = λ now. (now.i ≤ length now.lines.now)
+      × ((f : List ℕ → List ℕ) → rs.TrimEndLaw f
+          → now.out ++ wr.claims_of f now.entries.now now.landed.now now.i (drop now.i now.lines.now)
+            ≡ wr.claims_of f now.entries.now now.landed.now 0 now.lines.now);
+  loop-i-measure = λ now. length now.lines - now.i;
+}
+
+abbrev pub build-holds_line : given.build-holds_line-given
+build-holds_line = record {
+  loop-k = λ now. (now.k ≤ length now.observations.now)
+      × (wr.holds_line now.observations.now now.id.now ≡ wr.holds_line (drop now.k now.observations.now) now.id.now);
+  loop-k-measure = λ now. length now.observations - now.k;
+}
+
+abbrev pub build-holder_of : given.build-holder_of-given
+build-holder_of = record {
+  loop-k = λ now. (now.k ≤ length now.all.now)
+      × (wr.holder now.notes.now now.all.now now.id.now ≡ wr.holder now.notes.now (drop now.k now.all.now) now.id.now);
+  loop-k-measure = λ now. length now.all - now.k;
+}
+
+abbrev pub build-note_targets : given.build-note_targets-given
+build-note_targets = record {
+  loop-k = λ now. (now.k ≤ length now.pointers.now)
+      × ((f : List ℕ → List ℕ) → rs.TrimLaw f
+          → now.out ++ map (wr.target_of f now.notes.now now.resolver.now.paths now.resolver.now.titles) (drop now.k now.pointers.now)
+            ≡ map (wr.target_of f now.notes.now now.resolver.now.paths now.resolver.now.titles) now.pointers.now);
+  loop-k-measure = λ now. length now.pointers - now.k;
+}
+
+abbrev pub build-all_targets : given.build-all_targets-given
+build-all_targets = record {
+  loop-i = λ now. (now.i ≤ length now.notes.now)
+      × ((f : List ℕ → List ℕ) → rs.TrimLaw f
+          → now.out ++ wr.targets_in f now.notes.now now.resolver.now.paths now.resolver.now.titles (drop now.i now.notes.now)
+            ≡ wr.targets_in f now.notes.now now.resolver.now.paths now.resolver.now.titles now.notes.now);
+  loop-i-measure = λ now. length now.notes - now.i;
+}
+
+abbrev pub build-resolver_of : given.build-resolver_of-given
+build-resolver_of = record {
+  loop-i = λ now. (now.i ≤ length now.notes.now)
+      × (now.resolver.paths ++ wr.paths (drop now.i now.notes.now) ≡ wr.paths now.notes.now)
+      × (now.resolver.titles ++ wr.titles (drop now.i now.notes.now) ≡ wr.titles now.notes.now);
+  loop-i-measure = λ now. length now.notes - now.i;
+}
+
+abbrev pub build-sums_of : given.build-sums_of-given
+build-sums_of = record {
+  loop-i = λ now. (now.i ≤ length now.notes.now)
+      × (now.out ++ wr.sums (drop now.i now.notes.now) ≡ wr.sums now.notes.now);
   loop-i-measure = λ now. length now.notes - now.i;
 }

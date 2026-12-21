@@ -6,6 +6,8 @@ use crate::codes::Layer;
 use crate::rows::layer_of_path;
 use crate::strings::bytes_eq;
 
+ghost { use Rattle.exo_notes_rt.specs.Resolve as rs };
+
 /// The notes of one vault by path, title and file name. Notes are numbered in the
 /// order they are added, which must be path order.
 #[derive(Clone, Drop)]
@@ -15,7 +17,9 @@ pub struct Resolver {
 }
 
 #[total]
-fn copy_bytes(s: &[u8]) -> Vec<u8> {
+fn copy_bytes(s: &[u8]) -> Vec<u8>
+    ensures { result ≡ s.now }
+{
     let mut out: Vec<u8> = Vec::new();
     let mut i = 0usize;
     while i < s.len() {
@@ -35,58 +39,90 @@ fn lowercase_bytes(s: &[u8]) -> Vec<u8> {
     }
 }
 
+/// `text` without `front`, when it begins with it: `str::strip_prefix` of an ASCII
+/// prefix, on bytes.
+#[total]
+pub(crate) fn strip_front<'a>(front: &[u8], text: &'a [u8]) -> &'a [u8]
+    ensures { result.now ≡ rs.strip_front front.now text.now }
+{
+    if front.len() <= text.len() && bytes_eq(&text[..front.len()], front) {
+        &text[front.len()..]
+    } else {
+        text
+    }
+}
+
+/// `text` without `back`, when it ends with it.
+#[total]
+fn strip_back<'a>(back: &[u8], text: &'a [u8]) -> &'a [u8]
+    ensures { result.now ≡ rs.strip_back back.now text.now }
+{
+    if back.len() <= text.len() && bytes_eq(&text[text.len() - back.len()..], back) {
+        &text[..text.len() - back.len()]
+    } else {
+        text
+    }
+}
+
 /// Trim Unicode whitespace, then a leading `./`, then a leading `/`.
 #[total]
-fn strip_lead(target: &[u8]) -> &[u8] {
+fn strip_lead(target: &[u8]) -> &[u8]
+    ensures { (trim : _) → rs.TrimLaw trim → result.now ≡ rs.strip_lead trim target.now }
+{
     match core::str::from_utf8(target) {
-        Ok(text) => {
-            let trimmed = text.trim();
-            let rest = match trimmed.strip_prefix("./") {
-                Some(after) => after,
-                None => trimmed,
-            };
-            let rest = match rest.strip_prefix("/") {
-                Some(after) => after,
-                None => rest,
-            };
-            rest.as_bytes()
-        }
+        Ok(text) => strip_front(b"/", strip_front(b"./", text.trim().as_bytes())),
         Err(_) => target,
     }
 }
 
-/// The part of a target before its first `#`, trimmed, when there is a `#` and
-/// something before it.
+/// Where the first `#` of a target is.
 #[total]
-fn before_heading(target: &[u8]) -> Option<&[u8]> {
+fn hash_at(target: &[u8]) -> Option<usize>
+    ensures { result ≡ rs.hash_from 0 target.now }
+    ensures within { (cut : ℕ) → result ≡ Some cut → cut < length target.now }
+{
     let mut i = 0usize;
     while i < target.len() {
         if target[i] == b'#' {
-            let before = &target[..i];
-            match core::str::from_utf8(before) {
-                Ok(text) => {
-                    let trimmed = text.trim();
-                    if trimmed.len() == 0 {
-                        return None;
-                    }
-                    return Some(trimmed.as_bytes());
-                }
-                Err(_) => {
-                    if before.len() == 0 {
-                        return None;
-                    }
-                    return Some(before);
-                }
-            }
+            return Some(i);
         }
         i += 1;
     }
     None
 }
 
+/// The part of a target before its first `#`, trimmed, when there is a `#` and
+/// something before it.
+#[total]
+fn before_heading(target: &[u8]) -> Option<&[u8]>
+    ensures {
+        (trim : _) → rs.TrimLaw trim → elim result [
+          | Some before ↦ rs.before_heading trim target.now ≡ Some before.now
+          | None ↦ rs.before_heading trim target.now ≡ None
+        ]
+    }
+{
+    let cut = match hash_at(target) {
+        Some(cut) => cut,
+        None => return None,
+    };
+    let before = &target[..cut];
+    let kept = match core::str::from_utf8(before) {
+        Ok(text) => text.trim().as_bytes(),
+        Err(_) => before,
+    };
+    if kept.len() == 0 {
+        None
+    } else {
+        Some(kept)
+    }
+}
+
 /// The file name of a vault path without its `.md`.
 #[total]
-fn file_stem(path: &[u8]) -> &[u8] {
+fn file_stem(path: &[u8]) -> &[u8]
+    ensures { result.now ≡ rs.file_stem path.now }
+{
     let mut start = 0usize;
     let mut i = 0usize;
     while i < path.len() {
@@ -100,19 +136,13 @@ fn file_stem(path: &[u8]) -> &[u8] {
     } else {
         path
     };
-    if name.len() >= 3
-        && name[name.len() - 3] == b'.'
-        && name[name.len() - 2] == b'm'
-        && name[name.len() - 1] == b'd'
-    {
-        &name[..name.len() - 3]
-    } else {
-        name
-    }
+    strip_back(b".md", name)
 }
 
 #[total]
-fn with_md(target: &[u8]) -> Vec<u8> {
+fn with_md(target: &[u8]) -> Vec<u8>
+    ensures { result ≡ target.now ++ rs.md }
+{
     let mut out = copy_bytes(target);
     out.push(b'.');
     out.push(b'm');
@@ -122,7 +152,9 @@ fn with_md(target: &[u8]) -> Vec<u8> {
 
 impl Resolver {
     #[total]
-    pub fn new() -> Resolver {
+    pub fn new() -> Resolver
+        ensures { (result.paths ≡ []) × (result.titles ≡ []) }
+    {
         Resolver {
             paths: Vec::new(),
             titles: Vec::new(),
@@ -131,7 +163,9 @@ impl Resolver {
 
     /// Adds a note. Notes must be added in path order.
     #[total]
-    pub fn add(&mut self, path: &[u8], title: &[u8]) -> usize {
+    pub fn add(&mut self, path: &[u8], title: &[u8]) -> usize
+        ensures { (self.new.paths ≡ self.old.paths ++ [ path.now ]) × (self.new.titles ≡ self.old.titles ++ [ title.now ]) }
+    {
         let i = self.paths.len();
         self.paths.push(copy_bytes(path));
         self.titles.push(copy_bytes(title));
@@ -158,7 +192,9 @@ impl Resolver {
     }
 
     #[total]
-    pub fn layer(&self, i: usize) -> Layer {
+    pub fn layer(&self, i: usize) -> Layer
+        ensures { result ≡ rs.layer_at self.now.paths i }
+    {
         if i < self.paths.len() {
             layer_of_path(&self.paths[i])
         } else {
@@ -168,7 +204,9 @@ impl Resolver {
 
     /// The last note whose path is `path`, as a map that keeps the last insert.
     #[total]
-    pub fn by_path(&self, path: &[u8]) -> Option<usize> {
+    pub fn by_path(&self, path: &[u8]) -> Option<usize>
+        ensures { result ≡ rs.by_path self.now.paths path.now }
+    {
         let mut found: Option<usize> = None;
         let mut i = 0usize;
         while i < self.paths.len() {
@@ -182,7 +220,9 @@ impl Resolver {
 
     /// Every note with this title, in the order they were added.
     #[total]
-    pub fn titled(&self, title: &[u8]) -> Vec<usize> {
+    pub fn titled(&self, title: &[u8]) -> Vec<usize>
+        ensures { result ≡ rs.titled self.now.titles title.now }
+    {
         let mut found: Vec<usize> = Vec::new();
         let mut i = 0usize;
         while i < self.titles.len() {
@@ -211,7 +251,9 @@ impl Resolver {
     }
 
     #[total]
-    fn accepts(&self, i: usize, sources_only: bool) -> bool {
+    fn accepts(&self, i: usize, sources_only: bool) -> bool
+        ensures { result ≡ rs.accepts self.now.paths i sources_only }
+    {
         if !sources_only {
             return true;
         }
@@ -222,7 +264,9 @@ impl Resolver {
     }
 
     #[total]
-    fn first_of(&self, list: &[usize], sources_only: bool) -> Option<usize> {
+    fn first_of(&self, list: &[usize], sources_only: bool) -> Option<usize>
+        ensures { result ≡ rs.first_of self.now.paths list.now sources_only }
+    {
         let mut i = 0usize;
         while i < list.len() {
             if self.accepts(list[i], sources_only) {
@@ -234,7 +278,9 @@ impl Resolver {
     }
 
     #[total]
-    fn notes_with_stem(&self, stem: &[u8]) -> Vec<usize> {
+    fn notes_with_stem(&self, stem: &[u8]) -> Vec<usize>
+        ensures { result ≡ rs.stemmed self.now.paths stem.now }
+    {
         let mut found: Vec<usize> = Vec::new();
         let mut i = 0usize;
         while i < self.paths.len() {
@@ -247,7 +293,9 @@ impl Resolver {
     }
 
     #[total]
-    fn find(&self, target: &[u8], sources_only: bool) -> Option<usize> {
+    fn find(&self, target: &[u8], sources_only: bool) -> Option<usize>
+        ensures { result ≡ rs.find self.now.paths self.now.titles target.now sources_only }
+    {
         match self.by_path(target) {
             Some(i) => {
                 if self.accepts(i, sources_only) {
@@ -276,7 +324,9 @@ impl Resolver {
     }
 
     #[total]
-    fn attempt_all(&self, t: &[u8]) -> Vec<usize> {
+    fn attempt_all(&self, t: &[u8]) -> Vec<usize>
+        ensures { result ≡ rs.attempt_all self.now.paths self.now.titles t.now }
+    {
         match self.by_path(t) {
             Some(i) => {
                 let mut one: Vec<usize> = Vec::new();
@@ -306,7 +356,9 @@ impl Resolver {
 
     /// Every note a target could name, by the first of the four ways that names any.
     #[total]
-    pub fn candidates(&self, target: &[u8]) -> Vec<usize> {
+    pub fn candidates(&self, target: &[u8]) -> Vec<usize>
+        ensures { (trim : _) → rs.TrimLaw trim → result ≡ rs.candidates trim self.now.paths self.now.titles target.now }
+    {
         let target = strip_lead(target);
         let found = self.attempt_all(target);
         if found.len() > 0 {
@@ -319,7 +371,9 @@ impl Resolver {
     }
 
     #[total]
-    fn attempt(&self, t: &[u8], prefer_sources: bool) -> Option<usize> {
+    fn attempt(&self, t: &[u8], prefer_sources: bool) -> Option<usize>
+        ensures { result ≡ rs.attempt self.now.paths self.now.titles t.now prefer_sources }
+    {
         if prefer_sources {
             match self.find(t, true) {
                 Some(i) => return Some(i),
@@ -332,7 +386,9 @@ impl Resolver {
     /// The note a target names. With `prefer_sources`, a note under `sources/` is
     /// preferred over a derived note of the same name.
     #[total]
-    pub fn resolve(&self, target: &[u8], prefer_sources: bool) -> Option<usize> {
+    pub fn resolve(&self, target: &[u8], prefer_sources: bool) -> Option<usize>
+        ensures { (trim : _) → rs.TrimLaw trim → result ≡ rs.resolve trim self.now.paths self.now.titles target.now prefer_sources }
+    {
         let target = strip_lead(target);
         match self.attempt(target, prefer_sources) {
             Some(i) => Some(i),

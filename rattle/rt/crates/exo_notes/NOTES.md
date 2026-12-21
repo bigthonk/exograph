@@ -129,10 +129,24 @@ panic. The proofs show that each one is in bounds. Beyond that, the contracts sa
 - **Tables.** `Tables::seal`, `Index::tables` and `from_index` are total. The
   differential test checks the round trip: `tables` of a decoded index matches the
   twin's field by field, and sealing those tables encodes back to the same file.
-- **Resolve.** Every `Resolver` function is total. The differential test checks that
-  `resolve`, `candidates`, `titled`, `titled_ignoring_case`, `by_path`, `path` and
-  `layer` agree with the twin, including a title whose lowercase is not ASCII, the
-  final sigma of `ΟΔΟΣ`, and a path given twice, where both keep the last index.
+- **Resolve.** Every `Resolver` function is total. `specs/Resolve.antt` models the
+  resolver as functions of its paths and titles in the order they were added (`new`
+  and `add` state them). `resolve` is exactly `rs.resolve` and `candidates` is
+  exactly `rs.candidates`; `by_path`, `titled`, `layer` and the helpers below them
+  are exactly their models. `str::trim` is stated in the core specs only by a
+  relation (`Trims is_whitespace`), so the specs take `trim` as a parameter that keeps
+  to it (`TrimLaw`), and `proofs/Trim.antt` proves that the relation leaves one text
+  only (`trims_once`, `trims_start_once`, `trims_end_once`). Every such `trim` gives
+  the same answer, which is `str::trim`'s. The same holds for `trim_end`
+  (`TrimEndLaw`). That a `trim` keeping to `TrimLaw` exists rests on core's
+  `str::trim`, whose contract gives such a text for every UTF-8 input; no AnTT
+  function here is proved to keep to it, so if the core relation could not be met
+  the clauses that assume it would say nothing. `titled_ignoring_case`, which the
+  pass does not call, and `len`, `is_empty` and `path` have no contract. The
+  differential test checks that `resolve`, `candidates`, `titled`,
+  `titled_ignoring_case`, `by_path`, `path` and `layer` agree with the twin,
+  including a title whose lowercase is not ASCII, the final sigma of `ΟΔΟΣ`, and a
+  path given twice, where both keep the last index.
 - **Text.** Every function in `text.rt` is total. A count becomes an `f64` by the same
   rounding as Rust's `as f64`. Arithmetic that can make a NaN is done on `MaybeNan`,
   except `ln`, which returns a NaN for a negative ratio. A NaN takes the branch the
@@ -151,7 +165,7 @@ panic. The proofs show that each one is in bounds. Beyond that, the contracts sa
   `BadSum` and `BadIds` also name a section; this crate's errors do not, and the
   test compares the kind only.
 - **Build.** `build`, `load`, every `World` function, the vault pass
-  (`link_vault`, `vault_pass`, `possible_writes`, `Authors::place`), and the author
+  (`link_vault`, `vault_pass`, `possible_writes`, `landed_writes`, `Authors::place`), and the author
   helpers are `#[total]`: they end, and no index, cast or arithmetic step
   can panic. Indexes into the pass's per-note lists use `get`.
 - **The vault pass's contract.** `specs/Build.antt` models the pass as AnTT
@@ -165,17 +179,40 @@ panic. The proofs show that each one is in bounds. Beyond that, the contracts sa
     note, numbered by the note's place, with every field except the fragment's
     text. For the fragment the contract says only whether there is one, because
     `exo_vault_rt`'s `Fragment::as_text` has no contract.
-  - `obs` is `obs_rows 0 notes` up to `obs_shape`: one row per observation, note by
-    note, with the note number, line, line id, category, provenance code, the
-    unsourced text and `has_evidence`, and whether there is a stamp date and an
-    observation date. It leaves out the author and shadow from `Authors::place`,
-    the dates' text, `valid_from`, `valid_to` and `write_id`.
-  - `rels` is `rel_rows 0 notes` up to `rel_shape`: one row per pointer, with every
-    field except the resolution (`to_note`, `line_found`), which the `Resolver`
-    decides without a contract.
-  Each of these is proved by a loop invariant of the form
+  - `obs` is `obs_rows 0 notes written entries` up to `obs_shape`: one row per
+    observation, note by note, with the note number, line, line id, category,
+    provenance code, the unsourced text, `has_evidence`, whether there is a stamp
+    date and an observation date, and `write_id` exactly. It leaves out the author
+    and shadow from `Authors::place`, the dates' text, `valid_from` and `valid_to`.
+  - `ignored_writes` is exactly the count the model `wr.landing` gives, under the
+    UTF-8 assumption below.
+  - `rels` is exactly `rel_rows 0 notes (wr.targets trim notes)`: one row per
+    pointer, every field, with `to_note` and `line_found` as `specs/Writes.antt`
+    says a pointer resolves (`target_of`: `Resolver::resolve`, or for a pointer to
+    a line the first of `Resolver::candidates` whose note holds the line).
+  Each row clause is proved by a loop invariant of the form
   `out ++ rows (drop i xs) ≡ rows xs` (`proofs/Invariants/Build.antt`), with
   answers in `proofs/Build.antt`.
+  The `rels` clause holds for any `trim` that keeps to `TrimLaw`, and the `obs` and
+  `ignored_writes` clauses for any `trim_end` that keeps to `TrimEndLaw`. Those two
+  clauses also assume `wr.lines_text`: every line of each note the pass reads (a
+  derived note the log names) is UTF-8. A line that is not is read with
+  `String::from_utf8_lossy`, which has no contract in Rattle's std, and one such
+  line anywhere in those notes leaves both clauses saying nothing for the vault.
+- **Which writes land (`specs/Writes.antt`).** `possible_writes` is exactly
+  `wr.possible`: of each entry, whether the checksum chain leaves it possible
+  (the groups by note and `before`, the witnessed `after`, the retried writes).
+  `landed_writes` is exactly `wr.land_from`: an entry lands in the derived note it
+  writes when it is possible, a line of it is in the note, its author has a record,
+  and no entry that landed has its id; every other entry counts as ignored. Each
+  landed entry, in log order, then claims the first unclaimed line of the note with
+  the text of each of its lines (`wr.claims`), and an `obs` row's `write_id` is the
+  id of the entry that claimed its line (`wr.write_at`). `note_lines` is
+  `map trim_end (lines_of bytes)` when every line is UTF-8. The answers are in
+  `proofs/Writes.antt`. These checks are list scans: `possible_writes` and
+  `landed_writes` compare each entry with the log's other entries, and the claims
+  compare each landed line with the note's lines, where the twin looks them up in
+  `BTreeMap`s. The rows are the same; the time grows with the square of the log.
 - **Counts and numbers.** No counter saturates (goal 14). Where the twin's
   `+= 1` would panic (overflow checks are on in every profile), this crate returns
   `BuildError::Overflow` at the same step: `ignored_writes` and the read-set `ord`
@@ -191,16 +228,13 @@ panic. The proofs show that each one is in bounds. Beyond that, the contracts sa
   Where its `o.note += first` overflows, the twin panics. This crate's `tables`
   already returns the `Rows` error. All of this needs some 4 billion notes in
   memory.
-  `held_lines` numbers lines in a `u32` with no check: a `NoteDoc` holds at most
-  `MAX_NOTE_BYTES` bytes (a ghost invariant of the struct, set by `set_note`),
-  `held_lines` requires that, and its loop invariant keeps the line count at most
-  the byte position. It cuts the bytes at line feeds and reads each line with
+  `note_lines` cuts the bytes at line feeds and reads each line with
   `from_utf8_lossy` then `trim_end`. That gives the twin's lines because a line
   feed is one byte and is never inside a sequence that `from_utf8_lossy`
-  replaces. Only the bound is proved. That the lines are the twin's rests on that
-  argument and on `held_lines_are_the_twins`, which compares 15 byte strings
+  replaces. For UTF-8 lines this is proved (above). For other lines it rests on
+  that argument and on `note_lines_are_the_twins`, which compares 15 byte strings
   (invalid UTF-8, CR, empty and repeated lines, Unicode spaces) with the twin's
-  reading, once with every line wanted and once with every other line.
+  reading.
   `shadow_no` is `Ok (i + 1)` below 255. Shadow numbers stay in a `u8` by a
   check, not a proof: `Authors::place` refuses a 256th different shadow of an id
   with `TooManyShadows`, as the twin does, so the `TooManyShadows` that
@@ -436,23 +470,25 @@ a part not ported yet. No goal is closed by weakening a contract.
    There is no contract `decode (encode i) ≡ Some i`, and no contract that
    `parse_run (encode_run d)` returns `d`.
 
-10. **What the vault pass computes, beyond the row shapes.** `vault_pass` states
-    its `note`, `oversize`, `link`, `obs` and `rel` rows against
-    `specs/Build.antt` (see What is proved). These are not stated yet:
-    - which writes land: `possible_writes` (groups by note and `before`, the
-      witnessed `after`, the retried writes) and the checks after it that count
-      `ignored_writes`;
-    - the `author` and `write` rows, and the author, shadow and `write_id` of an
-      `obs` row;
-    - the `read` rows;
-    - the dates' text and `valid_from`/`valid_to`;
-    - the `Resolver`'s choice of `to_note` and `line_found`;
-    - the text of a link's fragment.
-    Nor does any clause say when `vault_pass` returns `Ok`: each clause is about
-    the rows of an `Ok`. The pass keeps these in `BTreeMap`s and `BTreeSet`s; a
-    contract for them needs the maps' specs carried through the loops. The
-    differential tests check every row against the twin. `link_vault`'s listing of
-    a `VaultState`'s maps into the note list is not stated either.
+10. **What the vault pass computes, beyond what is stated.** `vault_pass` states
+    its `note`, `oversize` and `rel` rows exactly, its `link` and `obs` rows up to
+    a shape, and `ignored_writes` exactly (see What is proved). These are not
+    stated yet:
+    - the `write` and `read` rows;
+    - the `author` rows, and the author and shadow of an `obs` row
+      (`Authors::place`);
+    - the dates' text and `valid_from`/`valid_to` of an `obs` row, which need
+      contracts on `exo_vault_rt`'s date text;
+    - the text of a link's fragment, which needs a contract on `exo_vault_rt`'s
+      `Fragment::as_text`.
+    The `obs` and `ignored_writes` clauses assume the lines the pass reads are
+    UTF-8, because `String::from_utf8_lossy` has no contract, and the clauses that
+    take `trim` or `trim_end` rest on core's `Trims`/`TrimsEnd` being met (no AnTT
+    witness is proved). The `vault` rows are made by `World::tables`, not by
+    `vault_pass`, and have no contract. Nor does any clause
+    say when `vault_pass` returns `Ok`: each clause is about the rows of an `Ok`.
+    The differential tests check every row against the twin. `link_vault`'s
+    listing of a `VaultState`'s maps into the note list is not stated either.
 11. **What the file-system edge reads.** `vaults_on_disk` and `load_root` state a
     bound on their reports. They do not state what they read: Rattle's `std::fs`
     contracts do not tie a directory listing or a read to the files on disk. Nor do
@@ -541,3 +577,9 @@ which is what reads them.
   and that would fit a library: `lex_lt` is a strict order (`proofs/Order.antt`),
   `value (le n v) ≡ v` for `v < 256^n`, a fold modulo 2^64 stays below 2^64
   (`fnv-small`), and the line count of a newline scan (`proofs/Drift.antt`).
+- Two library gaps shape the vault pass's contract. `String::from_utf8_lossy` has no
+  contract, so the clauses about lines assume UTF-8 notes. `str::trim` and
+  `str::trim_end` are stated by relations with no function beside them, so the specs
+  take `trim` as a parameter. That the relations leave one text
+  (`proofs/Trim.antt`, over any `Strips` whose matcher finds at most one cut) and a
+  function proved to meet them would fit core.

@@ -6,6 +6,7 @@ from std.List use append_assoc
 
 -- Lemmas that cite no goal.
 pub mod Order
+pub mod Trim
 -- The goals of each source file.
 pub mod Bytes
 pub mod Header
@@ -15,5 +16,7 @@ pub mod Rows
 pub mod Codec
 pub mod Run
 pub mod Build
+pub mod Resolve
+pub mod Writes
 
 pub ruleset default_tactic = (with_elements, append_assoc)
