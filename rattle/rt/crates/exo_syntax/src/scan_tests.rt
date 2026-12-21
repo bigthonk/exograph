@@ -16,7 +16,7 @@ use crate::{extract, extract_capped, Error, Extracted, MAX_NESTING, MAX_PARSE_BY
 
 /// The fixtures of the twin's tests for the ported languages, copied from its
 /// `src/tests/fixtures`. Each is read as a file of every ported language.
-const FIXTURES: [&str; 21] = [
+const FIXTURES: [&str; 25] = [
     include_str!("fixtures/sample.py"),
     include_str!("fixtures/edge.py"),
     include_str!("fixtures/lex.py"),
@@ -38,13 +38,17 @@ const FIXTURES: [&str; 21] = [
     include_str!("fixtures/edge.c"),
     include_str!("fixtures/exprs.c"),
     include_str!("fixtures/preproc.h"),
+    include_str!("fixtures/sample.cpp"),
+    include_str!("fixtures/edge.cpp"),
+    include_str!("fixtures/exprs.cpp"),
+    include_str!("fixtures/modern.hpp"),
 ];
 
 /// Languages that are ported, and so must agree with the twin.
-const PORTED: [&str; 5] = ["c", "c_sharp", "go", "java", "python"];
+const PORTED: [&str; 6] = ["c", "c_sharp", "cpp", "go", "java", "python"];
 
 /// Languages of the twin that are not ported yet: here they give `Unsupported`.
-const NOT_PORTED: [&str; 6] = ["cpp", "javascript", "ruby", "rust", "tsx", "typescript"];
+const NOT_PORTED: [&str; 5] = ["javascript", "ruby", "rust", "tsx", "typescript"];
 
 fn num(n: u64) -> String {
     let mut digits: Vec<u8> = Vec::new();
@@ -416,6 +420,38 @@ const C_PIECES: &[&str] = &[
     "va_arg(ap, char *)", "BIT(name);\n", "int flag UNUSED", "a * b;\n", "a(b);\n", "a b c;\n",
 ];
 
+/// Pieces of C++, and of what is not C++, for token soup.
+const CPP_PIECES: &[&str] = &[
+    "#include <vector>\n", "#include \"a/b.hpp\"\n", "#define N 10\n", "#define F(a, b) ((a) + (b))\n", "#if X\n", "#else\n",
+    "#endif\n", "#pragma once\n", "namespace ", "namespace a::b {", "namespace {", "inline namespace v1 {", "namespace x = y::z;\n",
+    "using namespace std;\n", "using T = int;\n", "using a::b;\n", "template <typename T>\n", "template <class T, int N = 3>\n",
+    "template <typename... Ts>\n", "template <>\n", "template <template <class> class C>\n", "class ", "struct ", "union ",
+    "enum ", "enum class E : int { A, B };\n", "class C : public B, private virtual D<int> {", "struct S final {",
+    "class C;\n", "public:", "private:", "protected:", "friend class F;\n", "friend void g(C &);\n", "virtual ", "override",
+    "final", "static ", "inline ", "constexpr ", "consteval ", "constinit ", "mutable ", "explicit ", "extern ", "const ",
+    "volatile ", "unsigned ", "long ", "int ", "char ", "void ", "bool ", "auto ", "decltype(auto) ", "decltype(x) ",
+    "typename ", "std::", "::", "std::vector<int> ", "std::map<K, std::vector<V>> ", "a<b<c>> ", "T<1 + 2> ", "T* ",
+    "T& ", "T&& ", "const T& ", "C::C(int x) : a(x), b{2} {", "C::~C() {", "~C();\n", "C() = default;\n",
+    "C(const C &) = delete;\n", "void f() const noexcept override;\n", "auto f() -> int {", "int C::f(int a) const {",
+    "operator bool() const;\n", "bool operator==(const C &) const = default;\n", "T &operator[](size_t i);\n",
+    "void operator()(int) {", "friend std::ostream &operator<<(std::ostream &, const C &);\n", "static_assert(N > 0, \"n\");\n",
+    "concept C = requires (T a) { a.f(); };\n", "requires std::integral<T>\n", "requires (T x) { { x } -> std::same_as<T>; }",
+    "[[nodiscard]] ", "[[deprecated(\"x\")]] ", "alignas(8) ", "noexcept(true) ", "throw ", "try {", "catch (const E &e) {",
+    "catch (...) {", "new T(1)", "new (p) T", "new T[3]", "new T{1, 2}", "delete p;\n", "delete[] p;\n",
+    "static_cast<int>(x)", "dynamic_cast<D *>(b)", "reinterpret_cast<char *>(p)", "const_cast<T &>(t)", "sizeof(T)",
+    "sizeof...(Ts)", "alignof(T)", "typeid(x)", "[&](int a) { return a; }", "[=, this]() mutable {", "[]<class T>(T t) {",
+    "[x = 1]() -> int {", "auto [a, b] = p;\n", "for (auto &x : xs) {", "if constexpr (N) {", "if (auto p = f(); p) {",
+    "switch (x) {", "case A::B:", "default:", "co_await ", "co_return ", "co_yield ", "return ", "break;", "x", "y", "T",
+    "a.b", "a->b", "a.template f<T>()", "p->~T()", "a::b::c(", "a<b>(c)", "a < b > c", "a<b>::c", "f(", "g(x)", "h<T>(",
+    "this->f(", "std::make_unique<T>(", "std::move(x)", "(", ")", "[", "]", "{", "}", "<", ">", ">>", ",", ";", ":", "?",
+    "=", "==", "!=", "+", "++", "-", "--", "*", "&", "&&", "|", "||", "!", "~", "<<", "->", "->*", ".*", ".", "...",
+    "\n", "\n    ", "\t", " ", "// c\n", "/// Doc.\n", "/** Doc. */\n", "/* c */", "/*", "*/", "\"", "'", "\"s\\\"\"",
+    "R\"(raw)\"", "R\"x(a)\")x\"", "u8\"utf\"", "L'c'", "'x'", "1", "0x1F", "1'000'000", "1.5f", "10ull", "1_km",
+    "\"a\"_s", "\\\n", "httplib::Client cli(\"https://a.test\");\n", "cli.Get(\"/v1/x\")", "client.post(\"https://h/p\")",
+    "\"/pkg.Svc/Method\"", "é", "\r\n", "\u{feff}", "\x0c", "a * b;\n", "a(b);\n", "a b c;\n", "T x(1);\n", "T x{1};\n",
+    "T (*f)(int);\n", "void (C::*pm)(int);\n", "int C::*pd;\n", "MACRO(a) {", "FOREACH(a, b) {", "extern \"C\" {",
+];
+
 fn soup(rng: &mut Rng, pieces: &[&str], count: usize) -> Vec<u8> {
     let mut out = Vec::new();
     for _ in 0..count {
@@ -479,27 +515,56 @@ fn same_rows_as_the_twin_on_its_fixtures_and_cases() {
         c_nested.push_str(source);
         c_nested.push_str("\n    return 0;\n}\nint after(void);\n");
         t.all(c_nested.as_bytes());
+        let mut cpp_wrapped = String::from("#include <vector>\n\nnamespace n {\nclass Before {};\n}\n");
+        cpp_wrapped.push_str(source);
+        cpp_wrapped.push_str("\nint after();\n");
+        t.all(cpp_wrapped.as_bytes());
+        let mut cpp_nested = String::from("namespace n {\ntemplate <typename T>\nclass Outer : public Base<T> {\npublic:\n    /// Doc.\n    int m(int a) {\n        ");
+        cpp_nested.push_str(source);
+        cpp_nested.push_str("\n        return 0;\n    }\n    int after;\n};\n}\n");
+        t.all(cpp_nested.as_bytes());
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    assert!(t.rows > 10000);
+    // Each fixture alone and under seven pairs of caps, each case alone and in twelve
+    // wrappers, each read as the six ported languages.
+    assert!(t.cases >= 6 * (FIXTURES.len() as u64 * 8 + CASES.len() as u64 * 13));
+    assert!(t.rows > 1_000_000);
 }
 
 #[test]
 #[unconfined]
 fn same_rows_as_the_twin_on_every_prefix_of_the_fixtures() {
+    prefixes_and_suffixes(&FIXTURES[..13]);
+}
+
+/// The second half of the fixtures, in a test of its own so that each stays within the
+/// harness's 60 s per test.
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_every_prefix_of_the_later_fixtures() {
+    prefixes_and_suffixes(&FIXTURES[13..]);
+}
+
+/// Every prefix and every suffix of each source (every fifth for those over 4,000
+/// bytes), read as every ported language.
+#[unconfined]
+fn prefixes_and_suffixes(sources: &[&str]) {
     let mut t = Tally::new();
-    for source in FIXTURES {
+    let mut inputs: u64 = 0;
+    for source in sources {
         let bytes = source.as_bytes();
         let step = if bytes.len() > 4000 { 5 } else { 1 };
         let mut end = 0;
         while end <= bytes.len() {
             t.all(&bytes[..end]);
             t.all(&bytes[end..]);
+            inputs += 2;
             end += step;
         }
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    assert!(t.cases > 1000 && t.rows > t.cases);
+    // Each input read as the six ported languages.
+    assert!(t.cases >= 6 * inputs && t.rows > t.cases);
 }
 
 #[test]
@@ -508,7 +573,9 @@ fn same_rows_as_the_twin_on_cut_and_spliced_fixtures() {
     let mut t = Tally::new();
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
     for (index, source) in FIXTURES.iter().enumerate() {
-        let pieces = if index >= 17 {
+        let pieces = if index >= 21 {
+            CPP_PIECES
+        } else if index >= 17 {
             C_PIECES
         } else if index >= 11 {
             CS_PIECES
@@ -537,7 +604,9 @@ fn same_rows_as_the_twin_on_cut_and_spliced_fixtures() {
         }
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    assert!(t.cases > 1000 && t.rows > t.cases);
+    // Three inputs per turn, 300 turns per fixture, each read as the six ported
+    // languages.
+    assert!(t.cases >= 6 * 3 * 300 * FIXTURES.len() as u64 && t.rows > t.cases);
 }
 
 #[test]
@@ -571,9 +640,16 @@ fn same_rows_as_the_twin_on_token_soup() {
         if round % 10 == 0 {
             t.same("c", &source, rng.below(4), rng.below(8));
         }
+        let source = soup(&mut rng, CPP_PIECES, round % 80);
+        t.all(&source);
+        if round % 10 == 0 {
+            t.same("cpp", &source, rng.below(4), rng.below(8));
+        }
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    assert!(t.cases > 1000 && t.rows > t.cases);
+    // Six soups per round, each read as the six ported languages, and a tenth of
+    // them again with low caps.
+    assert!(t.cases >= 6 * 6 * 6000 + 6 * 600 && t.rows > t.cases);
 }
 
 #[test]
@@ -931,8 +1007,51 @@ fn same_rows_as_the_twin_at_the_name_and_signature_caps() {
         source.push_str(&repeated("} y;\n", depth));
         t.all(source.as_bytes());
     }
+    // The same caps in C++: a namespace, a class with a base, a field and methods, a
+    // qualified definition, an enumerator, an alias, calls and a client URL.
+    for n in [199usize, 200, 201, 202] {
+        let name = repeated("a", n);
+        let source = format!(
+            "#include \"{name}.hpp\"\nnamespace {name} {{\nclass {name}2 : public {name}3<int> {{\npublic:\n    int {name}4;\n    \
+             /// Doc.\n    void {name}5(int x);\n}};\nenum class {name}6 {{ {name}7 }};\nusing {name}8 = int;\n}}\n\
+             void {name}::{name}2::{name}5(int x)\n{{\n    {name}();\n    p->{name}();\n    s.{name}<T>();\n    \
+             a::{name}(x);\n    cli.Get(\"https://h/{}\");\n}}\n",
+            repeated("u", n - 10)
+        );
+        t.all(source.as_bytes());
+    }
+    // Signatures around the 400-byte cut: a method's parameters, a template's, a
+    // constructor's initialisers and a variable's value.
+    for (piece, counts) in [
+        ("a, ", [130usize, 131, 132, 133, 134, 135]),
+        ("é, ", [96, 97, 98, 99, 100, 101]),
+        ("日, ", [76, 77, 78, 79, 80, 81]),
+        ("𝄞, ", [64, 65, 66, 67, 68, 69]),
+    ] {
+        for n in counts {
+            let list = repeated(piece, n);
+            let source = format!(
+                "class K {{\n    int f(int {list}x) {{ return 0; }}\n    K() : m({list}x) {{ }}\n}};\ntemplate <class {list}T> void g();\nauto v = h({list}x);\n"
+            );
+            t.all(source.as_bytes());
+        }
+    }
+    // Qualified names around 1,000 bytes: classes nested in namespaces and classes.
+    for (width, depth) in [(99usize, 10usize), (100, 10), (90, 11), (199, 5), (200, 5), (49, 21)] {
+        let mut source = String::new();
+        for level in 0..depth {
+            source.push_str(if level % 2 == 0 { "namespace " } else { "class " });
+            source.push_str(&repeated("c", width));
+            source.push_str(if level % 2 == 0 { " {\n" } else { " {\npublic:\n    int x;\n    void m() { f(); }\n" });
+        }
+        for level in (0..depth).rev() {
+            source.push_str(if level % 2 == 0 { "}\n" } else { "};\n" });
+        }
+        t.all(source.as_bytes());
+    }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    assert!(t.cases >= 148 + 3 * (4 + 24 + 6) && t.rows > t.cases);
+    // 210 inputs, each read as the six ported languages.
+    assert!(t.cases >= 6 * 210 && t.rows > t.cases);
 }
 
 /// `n` copies of `piece`, with a line break after every 40th, so that no line is too
@@ -1027,7 +1146,7 @@ fn same_rows_as_the_twin_on_deep_and_wide_go() {
         t.all(readable("go", probe).as_bytes());
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    assert!(t.cases >= 2 * (5 + 14 * 11) && t.rows > t.cases);
+    assert!(t.cases >= 6 * (5 + 14 * 11) && t.rows > t.cases);
 }
 
 /// `source` with blank lines after it, so that its lines average at most 150 bytes.
@@ -1100,7 +1219,7 @@ fn same_rows_as_the_twin_on_deep_and_wide_java() {
         }
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    assert!(t.cases >= 3 * (30 + 14 * 6) && t.rows > t.cases);
+    assert!(t.cases >= 6 * (30 + 14 * 6) && t.rows > t.cases);
 }
 
 #[test]
@@ -1171,7 +1290,7 @@ fn same_rows_as_the_twin_on_deep_and_wide_c_sharp() {
         }
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    assert!(t.cases >= 4 * (52 + 14 * 7) && t.rows > t.cases);
+    assert!(t.cases >= 6 * (52 + 14 * 7) && t.rows > t.cases);
 }
 
 #[test]
@@ -1250,5 +1369,125 @@ fn same_rows_as_the_twin_on_deep_and_wide_c() {
         t.all(readable("c", nested).as_bytes());
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    assert!(t.cases >= 5 * (52 + 14 * 7) && t.rows > t.cases);
+    assert!(t.cases >= 6 * (52 + 14 * 7) && t.rows > t.cases);
+}
+
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_deep_and_wide_cpp() {
+    let mut t = Tally::new();
+    // The twin's own hostile C++ inputs (`deep_nesting_and_long_lists_are_bounded`),
+    // 3,000 rounds with a line break after every tenth.
+    let opens = [
+        "(", "[", "{", "f(", "a[", "a<", "a<a<", "std::vector<", "template <", "template <class T, class U = a<",
+        "namespace n {", "class C {", "struct S : B<", "enum E {", "void f() {", "[](", "[]{", "[&](int a) { return ",
+        "if (x) {", "if (", "for (;;) {", "while (", "do {", "switch (x) { case 1:", "try {", "x = {", "x = (", "(T)",
+        "(T*)", "*", "&", "!", "-", "a::", "a.", "a->", "a ? ", "a = ", "a + ", "a, ", "new ", "new T(", "sizeof(",
+        "decltype(", "static_cast<T>(", "T<", "const ", "extern \"C\" {", "#if X\n", "#ifdef X\n", "#define A(",
+        "requires ", "requires (T a) {", "operator", "typename ", "int (*", "T (", "::", "~", "[[", "R\"(", "\"", "'",
+        "/*", "//", "\\\n", "#", "throw ", "co_await ", "friend ", "using a = ", "typedef ", "if (a < ", "a < b > ",
+        "noexcept(", "} ", ") ", "> ", "; ",
+    ];
+    // Some are refused by both (over the bracket limit); the others are read, and
+    // counted.
+    let mut read = 0;
+    for open in opens {
+        let mut deep = String::from("int x = 1;\n");
+        for round in 0..3000 {
+            deep.push_str(open);
+            if round % 10 == 9 {
+                deep.push('\n');
+            }
+        }
+        let deep = readable_or_not(deep);
+        if extract("cpp", deep.as_bytes()).is_ok() {
+            read += 1;
+        }
+        t.all(deep.as_bytes());
+    }
+    eprintln!("{read} of {} deep inputs read", opens.len());
+    assert!(read >= 76);
+    // The twin's wide input: a class of 3,000 fields and methods.
+    let mut wide = String::from("namespace wide {\nclass W {\npublic:\n");
+    for i in 0..3000 {
+        wide.push_str(&format!("  int f{i};\n  T{i} m{i}(const U{i}& a) {{ return g{i}(a); }}\n"));
+    }
+    wide.push_str("};\n}\n");
+    t.all(readable("cpp", wide).as_bytes());
+    // Its nested template arguments, comparisons and lambdas: as it writes them, on
+    // one line, which both refuse as too long; and with line breaks.
+    let mut nested = String::from("x<");
+    nested.push_str(&repeated("a<b, c<d>, ", 400));
+    nested.push_str(&repeated(">", 400));
+    nested.push_str("> y;\nint after;\n");
+    t.all(nested.as_bytes());
+    let mut compare = String::from("void f() { x = ");
+    for i in 0..4000 {
+        compare.push_str(&format!("a{i} < b{i} && c{i} > d{i} || "));
+    }
+    compare.push_str("1; }\n");
+    t.all(compare.as_bytes());
+    let mut lambdas = String::from("void f() { ");
+    lambdas.push_str(&repeated("g([&](T a) { return h(", 1500));
+    t.all(lambdas.as_bytes());
+    let mut nested = String::from("x<");
+    for round in 0..400 {
+        nested.push_str("a<b, c<d>, ");
+        if round % 10 == 9 {
+            nested.push('\n');
+        }
+    }
+    nested.push_str(&repeated(">", 400));
+    nested.push_str("> y;\nint after;\n");
+    t.all(readable_or_not(nested).as_bytes());
+    let mut compare = String::from("void f() { x = ");
+    for i in 0..4000 {
+        compare.push_str(&format!("a{i} < b{i} && c{i} > d{i} ||\n"));
+    }
+    compare.push_str("1; }\n");
+    t.all(readable("cpp", compare).as_bytes());
+    let mut lambdas = String::from("void f() { ");
+    for _ in 0..1500 {
+        lambdas.push_str("g([&](T a) { return h(\n");
+    }
+    t.all(readable_or_not(lambdas).as_bytes());
+    // Declarators, template arguments and parameter lists nested from just under to
+    // just over the look ahead's depth (`MAX_DEPTH`, 40), in each place one is read.
+    let kinds: [(&str, &str); 7] = [
+        ("(*", ")"),
+        ("(*", ")(int)"),
+        ("(&", ")[3]"),
+        ("(", ")"),
+        ("(C::*", ")"),
+        ("(* const ", ")(T, ...)"),
+        ("(**", ")() noexcept"),
+    ];
+    for depth in 34usize..48 {
+        for (open, close) in kinds {
+            let mut d = repeated(open, depth);
+            d.push_str("x");
+            d.push_str(&repeated(close, depth));
+            let mut a = repeated(open, depth);
+            a.push_str(&repeated(close, depth));
+            let source = format!(
+                "int {d};\nusing T = int {a};\nclass C {{\n    int {d};\n}};\nint f(int {d}, int (*g)(int {d}))\n{{\n    \
+                 int {d} = 0;\n    y = (int {a})p;\n    z = sizeof(int {a});\n    w = static_cast<int {a}>(q);\n    return 0;\n}}\n"
+            );
+            t.all(readable("cpp", source).as_bytes());
+        }
+        let mut targs = String::from("std::vector<");
+        targs.push_str(&repeated("std::map<int, ", depth));
+        targs.push_str("int");
+        targs.push_str(&repeated(">", depth));
+        targs.push_str("> v;\n");
+        t.all(readable("cpp", targs).as_bytes());
+        let mut nested = String::from("void f(");
+        nested.push_str(&repeated("void (*a)(", depth));
+        nested.push_str("int");
+        nested.push_str(&repeated(")", depth));
+        nested.push_str(");\n");
+        t.all(readable("cpp", nested).as_bytes());
+    }
+    eprintln!("{} comparisons, {} rows", t.cases, t.rows);
+    assert!(t.cases >= 6 * (opens.len() as u64 + 7 + 14 * 9) && t.rows > t.cases);
 }
