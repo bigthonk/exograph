@@ -1,0 +1,200 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Connect ⦃this_target : ThisTarget⦄ where
+
+-- The connectivity walk: the stack, the queued and read flags (`specs.Pending`).
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], false, length, true, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌++◌, ◌∷◌,
+    ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, inl, inr
+from native.List use get_elem?, set, take, length-set, length-append, length-take
+from std.Path use ap, refl, subst, sym, ◌∙◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_same, at_set_other, same_or_not
+from Rattle.std.contracts use string-String-read-Hidden
+from Rattle.exo_fetch_rt.specs use AllRead, Below, In, Pending, entry_has, name_cmp
+from Rattle.exo_fetch_rt.crate.proofs.Names use name_cmp-eq
+from Rattle.exo_fetch_rt.crate.needs use
+    connect-position-returns-then-c-eq1-goal, connect-queue-returns-goal,
+    connect-queue-returns-clause-pending-goal, connect-check-loop-i-preserved-goal,
+    connect-check-in_bounds-value-goal, connect-check-loop-link-init-goal
+
+-- ---- Lists
+
+pub get-some-lt : {A : Type 0} (s : List A) (i : ℕ) (x : A) → get_elem? s i ≡ Some x → i < length s
+get-some-lt [] i x e = absurd (grind only e)
+get-some-lt (y ∷ s) zero x e = grind
+get-some-lt (y ∷ s) (suc i) x e = grind (get-some-lt s i x e)
+
+pub get-append-l : {A : Type 0} (s t : List A) (i : ℕ) → i < length s → get_elem? (s ++ t) i ≡ get_elem? s i
+get-append-l [] t i lt = absurd (omega (lt))
+get-append-l (y ∷ s) t zero lt = refl
+get-append-l (y ∷ s) t (suc i) lt = get-append-l s t i (omega (lt))
+
+pub get-append-last : {A : Type 0} (s : List A) (k : A) → get_elem? (s ++ [ k ]) (length s) ≡ Some k
+get-append-last [] k = refl
+get-append-last (y ∷ s) k = get-append-last s k
+
+pub get-append-cases : {A : Type 0} (s : List A) (k : A) (i : ℕ) (x : A)
+  → get_elem? (s ++ [ k ]) i ≡ Some x → (get_elem? s i ≡ Some x) ⊎ (x ≡ k)
+get-append-cases [] k zero x e = inr (grind e)
+get-append-cases [] k (suc i) x e = absurd (grind only e)
+get-append-cases (y ∷ s) k zero x e = inl e
+get-append-cases (y ∷ s) k (suc i) x e = get-append-cases s k i x e
+
+pub get-take : {A : Type 0} (m : ℕ) (s : List A) (i : ℕ) → i < m → get_elem? (take m s) i ≡ get_elem? s i
+get-take zero s i lt = absurd (omega (lt))
+get-take (suc m) [] i lt = refl
+get-take (suc m) (y ∷ s) zero lt = refl
+get-take (suc m) (y ∷ s) (suc i) lt = get-take m s i (omega (lt))
+
+-- ---- The stack
+
+-- After a push.
+pub below-push : (n k : ℕ) (s : List ℕ) → Below n s → k < n → Below n (s ++ [ k ])
+below-push n k s b lt i x e =
+  elim (get-append-cases s k i x e) [ inl g ↦ b i x g | inr g ↦ grind (g, lt) ]
+
+pub in-push-old : (j k : ℕ) (s : List ℕ) → In j s → In j (s ++ [ k ])
+in-push-old j k s h =
+  (h.0, get-append-l s [ k ] h.0 (get-some-lt s h.0 j h.1) ∙ h.1)
+
+pub in-push-new : (k : ℕ) (s : List ℕ) → In k (s ++ [ k ])
+in-push-new k s = (length s, get-append-last s k)
+
+-- After a pop of `k`, the last of `s`: the rest is `take (length s - 1) s`.
+pub below-pop : (n k : ℕ) (s : List ℕ) → Below n s → Below n (take (length s - 1) s)
+below-pop n k s b i x e =
+  let lt : i < length (take (length s - 1) s) = get-some-lt (take (length s - 1) s) i x e in
+  let lt2 : i < length s - 1 = grind (lt, length-take (length s - 1) s) in
+  b i x (sym (get-take (length s - 1) s i lt2) ∙ e)
+
+pub in-pop : (j k : ℕ) (s : List ℕ) → get_elem? s (length s - 1) ≡ Some k → In j s
+  → (j ≡ k) ⊎ In j (take (length s - 1) s)
+in-pop j k s last h =
+  let lt : h.0 < length s = get-some-lt s h.0 j h.1 in
+  elim (same_or_not h.0 (length s - 1)) [
+    inl e ↦ inl (grind (e, last, h.1))
+  | inr ne ↦ inr (h.0, get-take (length s - 1) s h.0 (omega (lt, ne)) ∙ h.1)
+  ]
+
+-- ---- Goals
+
+pub connect-position-returns-then-c-eq1 {𝓁} : connect-position-returns-then-c-eq1-goal {𝓁}
+connect-position-returns-then-c-eq1 known k h =
+  let km : known.mid.result ≡ k = grind h in
+  let eq : known.as_bytes.result.now ≡ known.args.key.now =
+    name_cmp-eq _ _ (sym known.compare_names-c.ensures.value ∙ known.if-c-eq1.is) in
+  let de : known.deref.result.now ≡ known.args.entries.now = known.deref.ensures.value in
+  let at0 : get_elem? known.deref.result.now k ≡ Some known.element-value.value =
+    subst (λ m. get_elem? known.deref.result.now m ≡ Some known.element-value.value) km
+      known.element-value.is in
+  let at : get_elem? known.args.entries.now k ≡ Some known.element-value.value =
+    subst (λ l. get_elem? l k ≡ Some known.element-value.value) de at0 in
+  (known.element-value.value, at, sym known.as_bytes.ensures.same ∙ eq)
+
+pub connect-queue-returns {𝓁} : connect-queue-returns-goal {𝓁}
+connect-queue-returns known =
+  elim known.if-not-deref.branch [
+    inl w ↦ grind (w.end-value, at_set_same w.deref_mut.result.old known.args.k true
+                     (grind (known.requires.unnamed-1, w.deref_mut.ensures.before)),
+                   w.deref_mut.ensures.after)
+  | inr w ↦ grind (w.end-queued, known.element-value.is, w.if-not-deref.is, known.deref.ensures.value)
+  ]
+
+pub connect-queue-returns-clause-pending {𝓁} : connect-queue-returns-clause-pending-goal {𝓁}
+connect-queue-returns-clause-pending known =
+  let p = known.requires.pending in
+  elim known.if-not-deref.branch [
+    inl w ↦
+      let old = known.args.queued.old in
+      let k = known.args.k in
+      let qn : known.args.queued.new ≡ set old k true =
+        grind (w.end-value, w.deref_mut.ensures.before, w.deref_mut.ensures.after) in
+      let sn : known.args.stack.new ≡ known.args.stack.old ++ [ k ] = w.push.ensures.value in
+      let below : Below (length (set old k true)) (known.args.stack.old ++ [ k ]) =
+        below-push (length (set old k true)) k known.args.stack.old
+          (subst (λ m. Below m known.args.stack.old) (sym (length-set old k true)) p.0)
+          (grind (known.requires.unnamed-1, length-set old k true)) in
+      let each : (j : ℕ) → get_elem? (set old k true) j ≡ Some true
+          → (get_elem? known.args.done.now j ≡ Some true) ⊎ In j (known.args.stack.old ++ [ k ]) =
+        λ j g. elim (same_or_not j k) [
+          inl e ↦ inr (subst (λ m. In m (known.args.stack.old ++ [ k ])) (sym e)
+                         (in-push-new k known.args.stack.old))
+        | inr ne ↦
+            elim (p.1 j (sym (at_set_other old k j true ne) ∙ g)) [
+              inl d ↦ inl d
+            | inr s ↦ inr (in-push-old j k known.args.stack.old s)
+            ]
+        ] in
+      subst (λ q. Pending q known.args.done.now known.args.stack.new) (sym qn)
+        (subst (λ st. Pending (set old k true) known.args.done.now st) (sym sn) (below, each))
+  | inr w ↦ grind (w.end-queued, w.end-stack, p)
+  ]
+
+pub connect-check-loop-i-preserved {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → connect-check-loop-i-preserved-goal {𝓁}
+connect-check-loop-i-preserved generics known =
+  let inv = known.loop-i.invariant in
+  let q = known.push.ensures.value in
+  let d = known.push-2.ensures.value in
+  let lq : length known.borrow-push.new ≡ known.i.result =
+    grind (q, inv.0, known.i.is, length-append known.loop-i.queued [ false ]) in
+  let ld : length known.borrow-push-2.new ≡ known.i.result =
+    grind (d, inv.1, known.i.is, length-append known.loop-i.done [ false ]) in
+  let le : known.i.result ≤ known.len-n.result = omega (known.i.is, known.loop-i-test.is) in
+  let none : (j : ℕ) → get_elem? known.borrow-push.new j ≡ Some true → ⊥ =
+    λ j g. elim (get-append-cases known.loop-i.queued false j true
+                   (subst (λ l. get_elem? l j ≡ Some true) q g)) [
+      inl o ↦ inv.4 j o
+    | inr e ↦ grind only e
+    ] in
+  let noned : (j : ℕ) → get_elem? known.borrow-push-2.new j ≡ Some true → ⊥ =
+    λ j g. elim (get-append-cases known.loop-i.done false j true
+                   (subst (λ l. get_elem? l j ≡ Some true) d g)) [
+      inl o ↦ inv.5 j o
+    | inr e ↦ grind only e
+    ] in
+  (lq, ld, le, inv.3, none, noned)
+
+pub connect-check-in_bounds-value {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → connect-check-in_bounds-value-goal {𝓁}
+connect-check-in_bounds-value generics known =
+  let inv = known.loop-stack.invariant in
+  let s = known.loop-stack.stack in
+  let at : get_elem? s (length s - 1) ≡ Some known.in-Some-pop.field-0 =
+    sym known.pop.ensures.last ∙ known.in-Some-pop.is in
+  let lt = inv.0.0 (length s - 1) known.in-Some-pop.field-0 at in
+  grind (lt, inv.2, known.deref_mut.ensures.before)
+
+pub connect-check-loop-link-init {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → connect-check-loop-link-init-goal {𝓁}
+connect-check-loop-link-init generics known =
+  let inv = known.loop-stack.invariant in
+  let k = known.in-Some-pop.field-0 in
+  let s = known.loop-stack.stack in
+  let q = known.loop-stack.queued in
+  let d = known.loop-stack.done in
+  let at : get_elem? s (length s - 1) ≡ Some k = sym known.pop.ensures.last ∙ known.in-Some-pop.is in
+  let klt : k < length d = grind (inv.0.0 (length s - 1) k at, inv.2) in
+  let dn : known.borrow-deref_mut.new ≡ set d k true =
+    grind (known.end-value, known.deref_mut.ensures.before, known.deref_mut.ensures.after) in
+  let sn : known.borrow-pop.new ≡ take (length s - 1) s = known.pop.ensures.rest in
+  let set-true : get_elem? (set d k true) k ≡ Some true = at_set_same d k true klt in
+  let each : (j : ℕ) → get_elem? q j ≡ Some true
+      → (get_elem? (set d k true) j ≡ Some true) ⊎ In j (take (length s - 1) s) =
+    λ j g. elim (inv.0.1 j g) [
+      inl dj ↦ elim (same_or_not j k) [
+          inl e ↦ inl (subst (λ m. get_elem? (set d k true) m ≡ Some true) (sym e) set-true)
+        | inr ne ↦ inl (at_set_other d k j true ne ∙ dj)
+        ]
+    | inr h ↦ elim (in-pop j k s at h) [
+          inl e ↦ inl (subst (λ m. get_elem? (set d k true) m ≡ Some true) (sym e) set-true)
+        | inr r ↦ inr r
+        ]
+    ] in
+  let pend : Pending q (set d k true) (take (length s - 1) s) = (below-pop (length q) k s inv.0.0, each) in
+  let ld : length (set d k true) ≡ length q = length-set d k true ∙ inv.2 in
+  subst (λ dd. Pending q dd known.borrow-pop.new
+                 × (length q ≡ length known.args.indexed.now.entries) × (length dd ≡ length q))
+    (sym dn)
+    (subst (λ st. Pending q (set d k true) st
+                    × (length q ≡ length known.args.indexed.now.entries)
+                    × (length (set d k true) ≡ length q))
+       (sym sn) (pend, inv.1, ld))

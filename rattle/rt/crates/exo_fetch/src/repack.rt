@@ -6,7 +6,7 @@
 //! How many packs are merged is `merge_count`, total and proved: their sizes add up to
 //! at most half of `max_pack_bytes`, which bounds what is read into memory.
 
-use crate::{Error, Options, Result, io, write_pack};
+use crate::{Error, Options, Result, io, is_sealed, unsealed, write_pack};
 use exo_pack_rt::{concatenate, index_merged_pack};
 use std::path::Path;
 
@@ -167,6 +167,10 @@ pub fn merge_small_packs(git_dir: &Path, options: &Options) -> Result<usize> {
         Ok(i) => i,
         Err(e) => return Err(Error::Pack(e)),
     };
+    // `index_merged_pack` checked the trailer, but its contract does not say so.
+    if !is_sealed(&merged) {
+        return Err(unsealed());
+    }
     let name = indexed.name();
     write_pack(git_dir, &merged, &indexed, options.max_pack_bytes)?;
     for stem in &stems {

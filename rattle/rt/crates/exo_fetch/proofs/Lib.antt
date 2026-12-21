@@ -2,6 +2,8 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Names
+pub mod Seal
+pub mod Connect
 
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from RattleGenerated.Prelude use List, Option, Some, false, length, ◌≡◌, ◌⊎◌, inl, inr

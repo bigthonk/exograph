@@ -1047,15 +1047,18 @@ fn pack_merges_agree_with_the_twin() {
 
 /// A server made up for the test: it answers `info/refs` with the recorded capability
 /// advertisement, `ls-refs` with `listing` (one pkt-line each), and `fetch` with the
-/// recorded clone's pack, which holds every object of the recorded clone's refs. It
-/// logs each request, so that both crates can be checked to send the same ones.
+/// recorded clone's pack, which holds every object of the recorded clone's refs, or
+/// with `pack` when it is set. It logs each request, so that both crates can be checked
+/// to send the same ones.
 struct Scripted {
     listing: Vec<String>,
+    pack: Option<Vec<u8>>,
     log: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
 }
 
 struct ScriptedStream {
     listing: Vec<String>,
+    pack: Option<Vec<u8>>,
     log: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     written: Vec<u8>,
     response: Option<Vec<u8>>,
@@ -1068,6 +1071,7 @@ impl Scripted {
     fn stream(&mut self) -> ScriptedStream {
         ScriptedStream {
             listing: self.listing.clone(),
+            pack: self.pack.clone(),
             log: self.log.clone(),
             written: Vec::new(),
             response: None,
@@ -1114,7 +1118,7 @@ fn hex_bytes(s: &str) -> Vec<u8> {
 
 #[unconfined]
 #[partial]
-fn respond(request: &[u8], listing: &[String]) -> Vec<u8> {
+fn respond(request: &[u8], listing: &[String], pack: &Option<Vec<u8>>) -> Vec<u8> {
     let text = String::from_utf8_lossy(request);
     if text.starts_with("GET ") {
         return hex_bytes(CLONE[0].1);
@@ -1132,7 +1136,19 @@ fn respond(request: &[u8], listing: &[String]) -> Vec<u8> {
         .into_bytes();
     }
     if text.contains("command=fetch") {
-        return hex_bytes(CLONE[2].1);
+        return match pack {
+            None => hex_bytes(CLONE[2].1),
+            Some(pack) => {
+                let mut out = b"HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-result\r\nConnection: close\r\n\r\n000dpackfile\n".to_vec();
+                for chunk in pack.chunks(1000) {
+                    out.extend_from_slice(format!("{:04x}", chunk.len() + 5).as_bytes());
+                    out.push(1);
+                    out.extend_from_slice(chunk);
+                }
+                out.extend_from_slice(b"0000");
+                out
+            }
+        };
     }
     b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n".to_vec()
 }
@@ -1160,7 +1176,7 @@ impl std::io::Read for ScriptedStream {
                 .lock()
                 .unwrap()
                 .push(String::from_utf8_lossy(&self.written).into_owned());
-            self.response = Some(respond(&self.written, &self.listing));
+            self.response = Some(respond(&self.written, &self.listing, &self.pack));
         }
         let response = self.response.as_ref().unwrap();
         let n = std::cmp::min(buf.len(), response.len() - self.at);
@@ -1174,9 +1190,10 @@ type Log = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
 
 #[unconfined]
 #[partial]
-fn scripted(listing: &[&str], log: &Log) -> Scripted {
+fn scripted(listing: &[&str], pack: Option<&[u8]>, log: &Log) -> Scripted {
     Scripted {
         listing: listing.iter().map(|l| l.to_string()).collect(),
+        pack: pack.map(|p| p.to_vec()),
         log: log.clone(),
     }
 }
@@ -1187,23 +1204,30 @@ fn scripted(listing: &[&str], log: &Log) -> Scripted {
 #[unconfined]
 #[partial]
 fn both_sync(a: &Path, b: &Path, listing: &[&str], tracked: &[&str], cloning: bool) -> String {
+    both_sync_pack(a, b, listing, tracked, cloning, None)
+}
+
+/// `both_sync`, with the server sending `pack` when it is set.
+#[unconfined]
+#[partial]
+fn both_sync_pack(a: &Path, b: &Path, listing: &[&str], tracked: &[&str], cloning: bool, pack: Option<&[u8]>) -> String {
     let tracked: Vec<String> = tracked.iter().map(|t| t.to_string()).collect();
     let log_a: Log = Default::default();
     let log_b: Log = Default::default();
     let (theirs, ours) = if cloning {
-        let theirs = match exo_fetch::ensure(a, &url(), scripted(listing, &log_a), &tracked, &exo_fetch::Options::DEFAULT) {
+        let theirs = match exo_fetch::ensure(a, &url(), scripted(listing, pack, &log_a), &tracked, &exo_fetch::Options::DEFAULT) {
             Ok(v) => format!("{v}"),
             Err(e) => format!("error {e}"),
         };
-        let ours = match ensure(b, &url(), scripted(listing, &log_b), &tracked, &Options::DEFAULT) {
+        let ours = match ensure(b, &url(), scripted(listing, pack, &log_b), &tracked, &Options::DEFAULT) {
             Ok(v) => format!("{v}"),
             Err(e) => format!("error {e}"),
         };
         (theirs, ours)
     } else {
         (
-            theirs_unit(exo_fetch::fetch(a, &url(), scripted(listing, &log_a), &tracked, &exo_fetch::Options::DEFAULT)),
-            ours_unit(fetch(b, &url(), scripted(listing, &log_b), &tracked, &Options::DEFAULT)),
+            theirs_unit(exo_fetch::fetch(a, &url(), scripted(listing, pack, &log_a), &tracked, &exo_fetch::Options::DEFAULT)),
+            ours_unit(fetch(b, &url(), scripted(listing, pack, &log_b), &tracked, &Options::DEFAULT)),
         )
     };
     let ours = ours.replace(&b.display().to_string(), "MIRROR");
@@ -1308,4 +1332,211 @@ fn tracked_refs_and_head_cases_agree_with_the_twin() {
     let odd: Vec<&str> = odd.iter().map(|s| s.as_str()).collect();
     assert_eq!(both_sync(&a, &b, &odd, &[], true), "true");
     assert_eq!(std::fs::read(b.join("HEAD")).unwrap(), b"ref: refs/heads/master\n");
+}
+
+/// `is_sealed` agrees with the twin's `exo_hash::sha1` on random bytes (almost never
+/// sealed), holds on the same bytes sealed (every length from 20 to 299), and fails once
+/// one bit of a sealed pack is flipped; and
+/// `connect::position` finds each entry of the recorded clone pack at its place, and no
+/// id one bit away.
+#[unconfined]
+#[partial]
+#[test]
+fn pack_trailer_and_entry_lookup() {
+    let mut rng = Rng(0x5eed_1234_abcd_0001);
+    for len in 0..300usize {
+        let mut bytes = Vec::new();
+        for _ in 0..len {
+            bytes.push(rng.below(256) as u8);
+        }
+        let twin_sealed = |b: &[u8]| b.len() >= 20 && exo_hash::sha1(&b[..b.len() - 20])[..] == b[b.len() - 20..];
+        assert_eq!(is_sealed(&bytes), twin_sealed(&bytes), "random {len}");
+        if len >= 20 {
+            let sum = exo_hash::sha1(&bytes[..len - 20]);
+            bytes[len - 20..].copy_from_slice(&sum);
+            assert!(is_sealed(&bytes), "sealed {len}");
+            let at = rng.below(len);
+            bytes[at] ^= 1 << rng.below(8);
+            assert!(!is_sealed(&bytes), "changed {len} at {at}");
+            assert!(!twin_sealed(&bytes));
+        }
+    }
+    let response = super::unhex(CLONE[CLONE.len() - 1].1);
+    let mut pack = Vec::new();
+    for p in pack_bytes(&response) {
+        pack.push(response[p]);
+    }
+    assert!(is_sealed(&pack));
+    let indexed = exo_pack_rt::index_pack(&pack, &exo_pack_rt::Limits::DEFAULT).unwrap();
+    assert!(indexed.entries.len() > 5);
+    for (j, e) in indexed.entries.iter().enumerate() {
+        let key = e.oid.as_bytes().to_vec();
+        assert_eq!(crate::connect::position(&indexed.entries, &key), Some(j));
+        for bit in 0..160 {
+            let mut off = key.clone();
+            off[bit / 8] ^= 1 << (bit % 8);
+            if indexed.entries.iter().all(|x| x.oid.as_bytes() != &off[..]) {
+                assert_eq!(crate::connect::position(&indexed.entries, &off), None);
+            }
+        }
+    }
+    assert_eq!(crate::connect::position(&indexed.entries, &[0u8; 19]), None);
+}
+
+/// A git object made up for the walk test: its type code in a pack, its id and its bytes.
+struct Made {
+    code: u8,
+    id: [u8; 20],
+    data: Vec<u8>,
+}
+
+#[unconfined]
+#[partial]
+fn made(kind: &str, code: u8, data: Vec<u8>) -> Made {
+    let mut framed = format!("{kind} {}\0", data.len()).into_bytes();
+    framed.extend_from_slice(&data);
+    let mut id = [0u8; 20];
+    id.copy_from_slice(&exo_hash::sha1(&framed)[..]);
+    Made { code, id, data }
+}
+
+#[unconfined]
+#[partial]
+fn hex_of(id: &[u8]) -> String {
+    id.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A pack of `objects`, each stored whole and zlib-wrapped in one stored deflate block.
+#[unconfined]
+#[partial]
+fn made_pack(objects: &[&Made]) -> Vec<u8> {
+    let mut out = b"PACK\x00\x00\x00\x02".to_vec();
+    out.extend_from_slice(&(objects.len() as u32).to_be_bytes());
+    for o in objects {
+        let mut size = o.data.len() >> 4;
+        let mut first = (o.code << 4) | (o.data.len() & 15) as u8;
+        if size > 0 {
+            first |= 0x80;
+        }
+        out.push(first);
+        while size > 0 {
+            let mut b = (size & 0x7f) as u8;
+            size >>= 7;
+            if size > 0 {
+                b |= 0x80;
+            }
+            out.push(b);
+        }
+        let n = o.data.len() as u16;
+        out.extend_from_slice(&[0x78, 0x01, 0x01]);
+        out.extend_from_slice(&n.to_le_bytes());
+        out.extend_from_slice(&(!n).to_le_bytes());
+        out.extend_from_slice(&o.data);
+        let (mut a, mut b) = (1u32, 0u32);
+        for c in &o.data {
+            a = (a + *c as u32) % 65521;
+            b = (b + a) % 65521;
+        }
+        out.extend_from_slice(&((b << 16) | a).to_be_bytes());
+    }
+    let sum = exo_hash::sha1(&out);
+    out.extend_from_slice(&sum[..]);
+    out
+}
+
+/// The connectivity walk follows every kind of link the twin follows, and reads every
+/// object that links on. A made-up history: commit `one` has tree `top1` (blob `b1`);
+/// commit `two` has parent `one` and tree `top2`, which holds the subtree `sub` (blob
+/// `b2`), `b1` and a gitlink (to an object nowhere, which git skips); tag `t` points at
+/// `two`. Each object is reached by one link only (apart from `b1`), so each object that
+/// links on has an object only reading it reaches: `two` (through the tag) reaches
+/// `top2`, `top2` reaches `sub`, `sub` reaches `b2`, and `one`, reached only as a
+/// parent when `two` alone is listed, reaches `top1`. A clone whose pack has every
+/// object succeeds; a clone whose pack leaves out any one object a listed ref reaches
+/// fails in both crates with the same message, naming that object, and leaves the same
+/// files (leaving out the tag when only `two` is listed succeeds).
+#[unconfined]
+#[partial]
+#[test]
+fn the_walk_follows_every_link_the_twin_follows() {
+    let b1 = made("blob", 3, b"hello\n".to_vec());
+    let b2 = made("blob", 3, b"deep\n".to_vec());
+    let mut sub_data = b"100644 g\0".to_vec();
+    sub_data.extend_from_slice(&b2.id);
+    let sub = made("tree", 2, sub_data);
+    let mut top1_data = b"100644 f\0".to_vec();
+    top1_data.extend_from_slice(&b1.id);
+    let top1 = made("tree", 2, top1_data);
+    let mut top2_data = b"40000 d\0".to_vec();
+    top2_data.extend_from_slice(&sub.id);
+    top2_data.extend_from_slice(b"100644 f\0");
+    top2_data.extend_from_slice(&b1.id);
+    top2_data.extend_from_slice(b"160000 m\0");
+    top2_data.extend_from_slice(&[0x5au8; 20]);
+    let top2 = made("tree", 2, top2_data);
+    let who = "A U Thor <a@example.com> 1700000000 +0000";
+    let one = made("commit", 1, format!("tree {}\nauthor {who}\ncommitter {who}\n\none\n", hex_of(&top1.id)).into_bytes());
+    let two = made(
+        "commit",
+        1,
+        format!("tree {}\nparent {}\nauthor {who}\ncommitter {who}\n\ntwo\n", hex_of(&top2.id), hex_of(&one.id)).into_bytes(),
+    );
+    let tag = made("tag", 4, format!("object {}\ntype commit\ntag t\ntagger {who}\n\nt\n", hex_of(&two.id)).into_bytes());
+    let all = [&b1, &b2, &sub, &top1, &top2, &one, &two, &tag];
+    let tmp = TempDir::new("diff-walk");
+    // The wants are the branch's tip `one` and the tag; `two` is reached only through
+    // the tag.
+    let both = [
+        format!("{} HEAD symref-target:refs/heads/main", hex_of(&one.id)),
+        format!("{} refs/heads/main", hex_of(&one.id)),
+        format!("{} refs/tags/t peeled:{}", hex_of(&tag.id), hex_of(&two.id)),
+    ];
+    walk_case(&tmp.0, 0, &all, &both, None);
+    let mut case = 1;
+    for left_out in [&b1, &b2, &sub, &top1, &top2, &one, &two] {
+        walk_case(&tmp.0, case, &all, &both, Some(left_out));
+        case += 1;
+    }
+    // With only `two` listed, `one` is reached only as its parent, and `top1` only by
+    // reading `one`.
+    let only_two = [
+        format!("{} HEAD symref-target:refs/heads/main", hex_of(&two.id)),
+        format!("{} refs/heads/main", hex_of(&two.id)),
+    ];
+    walk_case(&tmp.0, case, &all, &only_two, Some(&tag));
+    case += 1;
+    for left_out in [&one, &top1] {
+        walk_case(&tmp.0, case, &all, &only_two, Some(left_out));
+        case += 1;
+    }
+}
+
+/// Clones `listing` into fresh mirrors under `dir` from a pack of `all` without
+/// `left_out`, with both crates; the clone must succeed when nothing is left out (or
+/// only an object nothing listed reaches, the tag), and otherwise fail naming it.
+#[unconfined]
+#[partial]
+fn walk_case(dir: &Path, case: usize, all: &[&Made], listing: &[String], left_out: Option<&Made>) {
+    let listing: Vec<&str> = listing.iter().map(|s| s.as_str()).collect();
+    let mut rest: Vec<&Made> = Vec::new();
+    for o in all {
+        let keep = match left_out {
+            Some(l) => o.id != l.id,
+            None => true,
+        };
+        if keep {
+            rest.push(o);
+        }
+    }
+    let pack = made_pack(&rest);
+    let a = dir.join(format!("a{case}/repo"));
+    let b = dir.join(format!("b{case}/repo"));
+    let out = both_sync_pack(&a, &b, &listing, &[], true, Some(&pack));
+    let unlisted_tag = left_out.map(|l| l.code == 4).unwrap_or(false);
+    if left_out.is_none() || unlisted_tag {
+        assert!(!out.starts_with("error"), "{case}: {out}");
+    } else {
+        let l = left_out.unwrap();
+        assert!(out.starts_with("error") && out.contains(&hex_of(&l.id)), "{case}: {out}");
+    }
 }
