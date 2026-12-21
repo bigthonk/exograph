@@ -461,6 +461,175 @@ fn a_cut_clone_fails_the_same_way() {
     }
 }
 
+/// A complete pack whose last byte is flipped fails while it is indexed. The HTTP
+/// response ends with the pkt-line flush, so the flipped byte is the last pack byte
+/// inside the sideband, not the last byte of the response. Both crates must print the
+/// same `Display`, and neither may leave a mirror behind.
+#[unconfined]
+#[partial]
+#[test]
+fn a_corrupt_pack_fails_with_the_same_message() {
+    let tmp = TempDir::new("diff-corrupt-pack");
+    let mirror = tmp.0.join("repo");
+    let mut exchanges = Vec::new();
+    for (sent, got) in CLONE.iter() {
+        exchanges.push((super::unhex(sent), super::unhex(got)));
+    }
+    let last = exchanges.last_mut().unwrap();
+    flip_last_pack_byte(&mut last.1);
+    let theirs = match exo_fetch::ensure(
+        &mirror,
+        &url(),
+        TwinReplay {
+            exchanges: exchanges.clone(),
+            next: 0,
+        },
+        &[],
+        &exo_fetch::Options::DEFAULT,
+    ) {
+        Ok(v) => format!("{v}"),
+        Err(e) => format!("error {e}"),
+    };
+    let ours = match ensure(
+        &mirror,
+        &url(),
+        Replay {
+            exchanges: exchanges.clone(),
+            next: 0,
+        },
+        &[],
+        &Options::DEFAULT,
+    ) {
+        Ok(v) => format!("{v}"),
+        Err(e) => format!("error {e}"),
+    };
+    assert!(ours.starts_with("error"), "{ours}");
+    assert!(
+        ours.contains("the pack is corrupt"),
+        "indexing should refuse the pack: {ours}"
+    );
+    assert_eq!(ours, theirs);
+    assert!(!mirror.exists());
+}
+
+/// Flip the last byte of the pack carried in a recorded upload-pack response. The
+/// response is HTTP, then pkt-lines; pack bytes are the payloads of sideband channel 1.
+#[unconfined]
+#[partial]
+fn flip_last_pack_byte(response: &mut Vec<u8>) {
+    let mut body = 0;
+    while body + 3 < response.len() {
+        if response[body] == b'\r'
+            && response[body + 1] == b'\n'
+            && response[body + 2] == b'\r'
+            && response[body + 3] == b'\n'
+        {
+            body += 4;
+            break;
+        }
+        body += 1;
+    }
+    let mut at = body;
+    let mut last_pack = None;
+    while at + 4 <= response.len() {
+        let n = pkt_len(&response[at..at + 4]);
+        if n == 0 {
+            break;
+        }
+        assert!(n >= 4 && at + n <= response.len(), "pkt-line in the recorded pack");
+        // Channel 1 is pack data; the first payload byte is the channel.
+        if n > 5 && response[at + 4] == 1 {
+            last_pack = Some(at + n - 1);
+        }
+        at += n;
+    }
+    let end = last_pack.expect("the recorded response carries a pack");
+    response[end] ^= 0xff;
+}
+
+#[unconfined]
+#[partial]
+fn pkt_len(digits: &[u8]) -> usize {
+    let mut n = 0;
+    for d in digits {
+        n = n * 16 + (*d as char).to_digit(16).unwrap() as usize;
+    }
+    n
+}
+
+/// The twin's `Replay` is private, so this serves the same recorded exchanges and
+/// checks each request, as the twin's connector does.
+struct TwinReplay {
+    exchanges: Vec<(Vec<u8>, Vec<u8>)>,
+    next: usize,
+}
+
+struct TwinReplayStream {
+    expected: Vec<u8>,
+    written: usize,
+    response: Vec<u8>,
+    at: usize,
+}
+
+impl std::io::Write for TwinReplayStream {
+    #[unconfined]
+    #[partial]
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        assert!(
+            self.written + buf.len() <= self.expected.len(),
+            "request too long"
+        );
+        assert_eq!(
+            &self.expected[self.written..self.written + buf.len()],
+            buf,
+            "request bytes"
+        );
+        self.written += buf.len();
+        Ok(buf.len())
+    }
+    #[unconfined]
+    #[partial]
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl std::io::Read for TwinReplayStream {
+    #[unconfined]
+    #[partial]
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        assert_eq!(
+            self.written,
+            self.expected.len(),
+            "read before the whole request"
+        );
+        let n = std::cmp::min(buf.len(), self.response.len() - self.at);
+        buf[..n].copy_from_slice(&self.response[self.at..self.at + n]);
+        self.at += n;
+        Ok(n)
+    }
+}
+
+impl exo_smart::Connector for TwinReplay {
+    type Stream = TwinReplayStream;
+    #[unconfined]
+    #[partial]
+    fn connect(&mut self, _url: &Url) -> core::result::Result<Self::Stream, exo_smart::FetchError> {
+        assert!(
+            self.next < self.exchanges.len(),
+            "a connection that was not recorded"
+        );
+        let (expected, response) = self.exchanges[self.next].clone();
+        self.next += 1;
+        Ok(TwinReplayStream {
+            expected,
+            written: 0,
+            response,
+            at: 0,
+        })
+    }
+}
+
 /// A connector that never connects: a fetch that passes the layout checks fails when
 /// it opens the remote, the same way for both crates.
 struct Offline;

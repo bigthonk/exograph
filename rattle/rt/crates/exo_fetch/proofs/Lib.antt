@@ -24,16 +24,15 @@ from Rattle.std.contracts use string-String-read-Hidden
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use [], ◌∷◌, Ok, None, ◌≢◌, ◌++◌
 from native.List use take, set
-from std.List use Perm, map, perm_append_singleton
+from std.List use Perm, map
 use std.List.Perm
-from native.List use get_elem?, get_elem?-eq-none
+from native.List use get_elem?
 from std.List use append-nil, append_assoc, Pairwise, mem-cons_self
 from RattleGenerated.Prelude use true, Err, ltb
 from std.Path use ap, refl, subst, sym, ◌∙◌
-from Rattle.core.specs.Traits.Calls use EachCall
 from Rattle.core.specs.Traits.Cmp use IsSorted
 from Rattle.exo_fetch_rt.crate.proofs.Names use
-    by_name-order, name_cmp-bound, name_cmp-eq, name_cmp-ne, name_cmp-not-after, name_cmp-self,
+    by_name-order, name_cmp-bound, name_cmp-eq, name_cmp-ne, name_cmp-self,
     name_cmp-short, ordered-apart-distinct, ordered-apart-rising, same-ne, sorted-ordered
 
 -- The sum of the first `i + 1` sizes adds the size at `i`.

@@ -157,9 +157,9 @@ the build fail.
   that `choose_listed` can be total. The `.lock` rule is "no part ends in `.lock`", read
   as a scan instead of `split('/')`; the differential tests compare it with
   `exo_git::is_safe_ref_name` on every string of up to four pieces.
-- Refs are sorted by `sort_by` on the name, instead of `sort_by` on the tuple's `Ord`.
-  The order is the same byte order, a prefix first. The differential tests compare
-  the chosen refs with the twin.
+- Refs are sorted by name with `sort_by`, as the twin sorts them. The order is the
+  same byte order, a prefix first. The differential tests compare the chosen refs
+  with the twin.
 - HEAD's text is checked on its bytes (`head_is_sound`), with Unicode's White_Space
   characters trimmed as `str::trim_end` and `trim_start` trim them, instead of through
   `String::from_utf8_lossy`. The differential tests cover non-ASCII whitespace, bytes that
@@ -177,10 +177,10 @@ the build fail.
 - `ensure` and `fetch` take `C: Connector + Drop`, where the twin takes `C: Connector`:
   type parameters are linear in Rattle, and the connector is dropped with the remote.
 - `connect::check` returns the `Connected` evidence instead of `()`.
-- A pack error's `Display` is `exo_pack_rt`'s text. The twin wraps a git `Corrupt` as
-  `corrupt: …`, so a fetch that fails while indexing can print `the pack is corrupt:
-  corrupt: …`. The differential tests compare `Display` and passed on the recorded cut
-  packs.
+- A pack error's `Display` is `exo_pack_rt`'s text. `a_corrupt_pack_fails_with_the_same_message`
+  flips the last byte of the recorded clone pack and checks that both crates print the
+  same `Display`. A git error from opening or reading the mirror is not reached by a
+  differential case: the layout checks refuse a broken mirror before `Repo::open`.
 
 ## Tests
 
@@ -189,12 +189,13 @@ the build fail.
 - 6 ported from the twin's `src/tests.rs` (recorded clone and fetch, cut packs, the choice
   of refs, `packed-refs`, foreign entries, links and deep refs), and 2 added: `merge_count`
   and the HEAD text and clone leftover checks.
-- 9 differential tests against `//rust/crates/exo_fetch` (`src/tests/differential.rt`):
+- 10 differential tests against `//rust/crates/exo_fetch` (`src/tests/differential.rt`):
   ref names (every string of up to four pieces over two alphabets, about 44,000) and
   4,000 generated ids against `exo_git`; 3,000 generated listings through both `choose`
   (more than 300 kept and more than 300 refused); 200 generated `packed-refs`; a recorded
   clone and fetch into two mirrors leaving the same files, with cut packs and a pack over
-  the limit failing with the same message; cut clones; 24 HEAD texts and 22 broken
+  the limit failing with the same message; cut clones; a complete pack whose last byte is
+  flipped, refused while it is indexed with the same `Display`; 24 HEAD texts and 22 broken
   layouts (foreign entries, alternates, links, deep refs, the mirror a link or a file)
   failing with the same message and leaving the same files; clone leftovers; and pack merges at six settings, with a
   `.keep` and at the budget's edge, leaving the same packs. A scripted server (the
@@ -214,17 +215,17 @@ The twin's cargo-only `tests/git.rs` (system git) is not ported: Rattle's rules 
 - Rattle's `std::fs` has no contracts on its effects, so the file steps are trusted.
 - `exo_pack_rt::Indexed::find` has no functional contract (see "Open").
 - `exo_smart` is still the Rust-dialect twin, so the protocol calls stay unconfined.
-- `exo_git_rt::compare_names` has the same body and the same numeric contract, but that
-  contract equals `exo_git_rt`'s `specs.name_cmp`, a different definition from this
-  crate's `specs.name_cmp`. `choose_listed` cites this crate's spec, so the comparison
-  and its lemmas stay here. Search: `rg 'fn compare_names' rattle/rt/crates`.
+- `exo_git_rt::compare_names` has the same body, and its `specs.name_cmp` has the same
+  four clauses as this crate's `specs.name_cmp`. They are separate symbols. A bridge
+  lemma that the two are equal was not written, so this crate keeps its own comparison
+  and the proofs that cite it. Search: `rg 'fn compare_names' rattle/rt/crates`.
 - Search run for a whitespace trim this crate could cite: `rg 'fn trim'` under `rattle/`
   finds helpers in other crates (`exo_git`'s `trim_end`, `exo_http`'s `trim_ows`) and no
   `str::trim` contract. `head_is_sound` stays without a functional twin.
 
 ## Size
 
-The crate is 1,971 lines of library `.rt` (1,600 without comments or blank lines), 292
-of spec, 744 of proof and 1,779 of tests. The library is above the thousand
+The crate is 1,971 lines of library `.rt` (1,510 without comments or blank lines), 292
+of spec, 686 of proof and 1,948 of tests. The library is above the thousand
 lines `CONVENTIONS.md` asks for. If it grows, split the total core (`names`, `choose`,
 `text`, `merge_count`) from the IO shell.
