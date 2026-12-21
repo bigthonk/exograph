@@ -6,9 +6,9 @@
 
 #![dialect(Rust)]
 
-use exo_regex::{Regex, escape};
-use exo_text::plan::{MAX_QUERY_BYTES, MAX_QUERY_WORDS, Pattern, SearchMode};
-use exo_text::verify::{LineMatch, LineMatcher, TextMatch, count_lines, match_by_line, terms_matching};
+use exo_regex_rt::{Regex, escape};
+use exo_text_rt::plan::{MAX_QUERY_BYTES, MAX_QUERY_WORDS, Pattern, SearchMode};
+use exo_text_rt::verify::{LineMatch, LineMatcher, TextMatch, count_lines, match_by_line, terms_matching};
 
 use crate::matcher::{Matcher, engine_config, regex_literal, required_literals};
 use crate::query::SearchError;
@@ -242,7 +242,7 @@ fn the_whole_text_pass_equals_the_line_by_line_definition() {
     for _ in 0..500 {
         let text: String = (0..rng.below(30)).map(|_| *rng.pick(&pieces)).collect();
         assert_eq!(
-            exo_text::verify::split_lines(&text).len() as u64,
+            exo_text_rt::verify::split_lines(&text).len() as u64,
             count_lines(text.as_bytes()),
             "the line rule is the one blob.lines uses: {text:?}"
         );

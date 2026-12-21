@@ -1,0 +1,117 @@
+-- Lemmas on line feeds and on the pairs the passes add (`specs/Lines.antt`).
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, length, min, take, true, ℕ, ◌+◌, ◌-◌,
+    ◌<◌, ◌≡◌, ◌≤◌, ◌∷◌, ◌++◌, ◌⊎◌, inl, inr
+from native.List use
+    get_elem?, get_elem?-eq-get_or, get_or, length-append, take-append-drop, take-append_of_le, take-suc,
+    take-take
+from native.Bool use eqb-eq-false_iff
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front
+from std.Path use ap, refl, subst, sym, ◌∙◌
+from Rattle.exo_search_rt.specs use AllPositive, FoundAt, FoundFrom, lf_count
+
+pub cond-le-one : (c : Bool) → cond c 1 0 ≤ 1
+cond-le-one true = omega
+cond-le-one false = omega
+
+pub lf-le-length : (xs : List ℕ) → lf_count xs ≤ length xs
+lf-le-length [] = omega
+lf-le-length (b ∷ bs) =
+    let r = lf-le-length bs in
+    let c = cond-le-one (eqb b 10) in
+    let goal : cond (eqb b 10) 1 0 + lf_count bs ≤ suc (length bs) = omega (r, c) in
+    goal
+
+pub lf-append : (xs ys : List ℕ) → lf_count (xs ++ ys) ≡ lf_count xs + lf_count ys
+lf-append [] ys = omega
+lf-append (x ∷ xs) ys =
+    let r = lf-append xs ys in
+    let goal : cond (eqb x 10) 1 0 + lf_count (xs ++ ys) ≡ (cond (eqb x 10) 1 0 + lf_count xs) + lf_count ys =
+        omega (r) in
+    goal
+
+-- The line feeds before `b` are those before `a` and those from `a` to `b`.
+pub lf-take-split : (a b : ℕ) (xs : List ℕ) → a ≤ b
+    → lf_count (take b xs) ≡ lf_count (take a xs) + lf_count (drop a (take b xs))
+lf-take-split a b xs le =
+    let whole : take a (take b xs) ++ drop a (take b xs) ≡ take b xs = take-append-drop a (take b xs) in
+    let m : min a b ≡ a = omega (le) in
+    let front : take a (take b xs) ≡ take a xs = take-take a b xs ∙ ap (λ k. take k xs) m in
+    let s1 : lf_count (take b xs) ≡ lf_count (take a (take b xs) ++ drop a (take b xs)) = ap lf_count (sym whole) in
+    let s2 = lf-append (take a (take b xs)) (drop a (take b xs)) in
+    let s3 : lf_count (take a (take b xs)) ≡ lf_count (take a xs) = ap lf_count front in
+    omega (s1, s2, s3)
+
+-- One more byte: a line feed adds one.
+pub lf-take-step : (xs : List ℕ) (k : ℕ) → k < length xs
+    → lf_count (take (suc k) xs) ≡ lf_count (take k xs) + cond (eqb (get_or xs k 0) 10) 1 0
+lf-take-step xs k lt =
+    let e : take (suc k) xs ≡ take k xs ++ [ get_or xs k 0 ] = take-suc xs k 0 lt in
+    let s1 : lf_count (take (suc k) xs) ≡ lf_count (take k xs ++ [ get_or xs k 0 ]) = ap lf_count e in
+    let s2 = lf-append (take k xs) [ get_or xs k 0 ] in
+    let one : lf_count [ get_or xs k 0 ] ≡ cond (eqb (get_or xs k 0) 10) 1 0 + 0 = refl in
+    omega (s1, s2, one)
+
+-- An element of a list grown by a push is an old one, or the one pushed, at the end.
+-- (The same lemma as exo_graph_rt's proofs/Derived.antt.)
+pub pushed : {A : Type 0} (xs ys : List A) (x : A) (i : ℕ) (v : A) → ys ≡ xs ++ [ x ] → get_elem? ys i ≡ Some v
+    → (get_elem? xs i ≡ Some v) ⊎ ((v ≡ x) × (i ≡ length xs))
+pushed xs ys x i v push hv =
+    let cases : (i < length xs) ⊎ (length xs ≤ i) = omega in
+    elim cases [
+    | inl lt ↦ inl (sym (at_front xs [ x ] i lt) ∙ subst (λ l. get_elem? l i ≡ Some v) push hv)
+    | inr ge ↦
+        let b = at_bound ys i hv in
+        let len : length ys ≡ length xs + 1 = rw push (length-append xs [ x ]) in
+        let ii : i ≡ length xs = omega (b, len, ge) in
+        let back : get_elem? (xs ++ [ x ]) i ≡ get_elem? [ x ] 0 = at_back xs [ x ] i 0 (omega ii) in
+        let both : Some x ≡ Some v = sym back ∙ subst (λ l. get_elem? l i ≡ Some v) push hv in
+        let e : x ≡ v = cc both in
+        inr (sym e, ii)
+    ]
+
+-- A push keeps the pairs a pass found, and adds one more.
+pub found-push : (At : ℕ → Type 0) (text : List ℕ) (bit from : ℕ) (xs ys : List (ℕ × ℕ)) (x : ℕ × ℕ)
+    → ys ≡ xs ++ [ x ] → FoundFrom At text bit from xs → FoundAt At text bit x → FoundFrom At text bit from ys
+found-push At text bit from xs ys x push all one i v le hv =
+    elim (pushed xs ys x i v push hv) [
+    | inl h ↦ all i v le h
+    | inr last ↦ subst (λ w. FoundAt At text bit w) (sym last.0) one
+    ]
+
+-- A push keeps a prefix.
+pub keeps-push : {A : Type 0} (o xs ys : List A) (x : A) → ys ≡ xs ++ [ x ] → length o ≤ length xs
+    → take (length o) xs ≡ o → take (length o) ys ≡ o
+keeps-push o xs ys x push le k = ap (take (length o)) push ∙ take-append_of_le (length o) xs [ x ] le ∙ k
+
+pub positive-push : (xs ys : List ℕ) (x : ℕ) → ys ≡ xs ++ [ x ] → AllPositive xs → 1 ≤ x → AllPositive ys
+positive-push xs ys x push all one i v hv =
+    elim (pushed xs ys x i v push hv) [
+    | inl h ↦ all i v h
+    | inr last ↦ omega (last.0, one)
+    ]
+
+-- Nothing is found from the end of a list on.
+pub found-from-length : (At : ℕ → Type 0) (text : List ℕ) (bit : ℕ) (xs : List (ℕ × ℕ))
+    → FoundFrom At text bit (length xs) xs
+found-from-length At text bit xs i v le hv = absurd (omega (le, at_bound xs i hv))
+
+-- The byte at `k`, by its value.
+pub lf-take-at : (xs : List ℕ) (k v : ℕ) → k < length xs → get_elem? xs k ≡ Some v
+    → lf_count (take (k + 1) xs) ≡ lf_count (take k xs) + cond (eqb v 10) 1 0
+lf-take-at xs k v lt hv =
+    let both : Some (get_or xs k 0) ≡ Some v = sym (get_elem?-eq-get_or xs 0 lt) ∙ hv in
+    let e : get_or xs k 0 ≡ v = cc both in
+    let sk : k + 1 ≡ suc k = omega in
+    let step = lf-take-step xs k lt in
+    let s1 : lf_count (take (k + 1) xs) ≡ lf_count (take (suc k) xs) = ap (λ j. lf_count (take j xs)) sk in
+    let s2 : ◌≡◌ {A = ℕ} (cond (eqb (get_or xs k 0) 10) 1 0) (cond (eqb v 10) 1 0) = ap (λ w. cond (eqb w 10) 1 0) e in
+    omega (s1, step, s2)
+
+pub lf-other : (v : ℕ) → ¬ (v ≡ 10) → ◌≡◌ {A = ℕ} (cond (eqb v 10) 1 0) 0
+lf-other v ne = rw ((eqb-eq-false_iff v 10).1 ne) refl
+
+pub lf-feed : (v : ℕ) → v ≡ 10 → ◌≡◌ {A = ℕ} (cond (eqb v 10) 1 0) 1
+lf-feed v e = subst (λ w. ◌≡◌ {A = ℕ} (cond (eqb w 10) 1 0) 1) (sym e) refl

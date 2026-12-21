@@ -1,26 +1,26 @@
-//! The compiled pattern: `exo_text`'s `LineMatcher` on top of `exo_regex`, and the
+//! The compiled pattern: `exo_text_rt`'s `LineMatcher` on top of `exo_regex_rt`, and the
 //! reference's `Matcher` (`src/text/verify.rs`).
 //!
-//! This module calls `exo_regex`, whose crate root is a `.rs` file, so it is unconfined.
-//! It is in the Rust dialect, as the twin is, and its functions are `#[partial]` and
-//! `#[unconfined]`: they are proved safe, and checked against the twin by the
-//! differential tests. What it builds on is plain Rattle and total: the query is read
-//! by `query::expressions`, a literal is searched for by `Needle`, and lines are found
-//! by `lines::next_line` and `lines::needle_pass`.
+//! Plain Rattle. Matching is total: `exo_regex_rt` is confined, and its
+//! `is_match_with` and `find_at_with` are total. A match `find_at_with` reports starts
+//! and ends on character boundaries inside the text, and the compiled program accepts
+//! the text from its start to its end (`specs.Accepts`): `whole_pass` reports the
+//! lines of such match starts, and says so in its contract. Compiling stays
+//! `#[partial]` only because a refused pattern is printed with the engine's
+//! `Display`, whose contract allows a panic. The query is read by
+//! `query::expressions`, a literal is searched for by `Needle`, and lines are found by
+//! `lines::next_line` and `lines::needle_pass`.
 
-#![dialect(Rust)]
-
-use exo_regex::{Config, Hir, Regex, Scratch, case_fold_partners, escape, lower_with};
-use exo_text::plan::{Pattern, SearchMode};
-use exo_text::verify::{LineMatch, LineMatcher, TextMatch};
+use exo_regex_rt::{Config, Hir, Regex, Scratch, case_fold_partners, escape, lower_with};
+use exo_text_rt::plan::{Pattern, SearchMode};
+use exo_text_rt::verify::{LineMatch, LineMatcher, TextMatch};
 
 use crate::lines::{count_line_feeds, line_start, needle_pass, next_line, saturating_u32, term_bit};
 use crate::needle::Needle;
 use crate::query::{Expr, Mode, SearchError, expressions};
 use crate::required::{keep_better, weakest};
 
-#[partial]
-#[derive(Clone)]
+#[derive(Clone, Drop)]
 struct Term {
     regex: Regex,
     needle: Option<Needle>,
@@ -33,15 +33,12 @@ struct Term {
 }
 
 /// A compiled pattern.
-#[partial]
-#[derive(Clone)]
+#[derive(Clone, Drop)]
 pub struct Matcher {
     terms: Vec<Term>,
 }
 
-/// The native mode of `exo_text`'s.
-#[partial]
-#[unconfined]
+/// The native mode of `exo_text_rt`'s.
 pub fn mode_of(mode: SearchMode) -> Mode {
     match mode {
         SearchMode::Words => Mode::Words,
@@ -51,25 +48,30 @@ pub fn mode_of(mode: SearchMode) -> Mode {
 }
 
 /// The flags the reference passes to the engine.
-#[partial]
-#[unconfined]
 pub fn engine_config(case_sensitive: bool) -> Config {
-    Config { case_insensitive: !case_sensitive, multi_line: true, ..Config::default() }
+    let mut config = Config::default();
+    config.case_insensitive = !case_sensitive;
+    config.multi_line = true;
+    config
 }
 
 /// The characters of a lowered pattern that is nothing but a run of characters.
-#[partial]
-#[unconfined]
 fn chars_of(hir: &Hir) -> Option<Vec<char>> {
     match hir {
-        Hir::Char(c) => Some(vec![*c]),
+        Hir::Char(c) => {
+            let mut out: Vec<char> = Vec::new();
+            out.push(*c);
+            Some(out)
+        }
         Hir::Concat(parts) => {
-            let mut out: Vec<char> = Vec::with_capacity(parts.len());
-            for part in parts {
-                match part {
-                    Hir::Char(c) => out.push(*c),
+            let mut out: Vec<char> = Vec::new();
+            let mut i = 0;
+            'parts: while i < parts.len() {
+                match parts.get(i) {
+                    Some(Hir::Char(c)) => out.push(*c),
                     _ => return None,
                 }
+                i += 1;
             }
             Some(out)
         }
@@ -86,8 +88,6 @@ fn chars_of(hir: &Hir) -> Option<Vec<char>> {
 /// each cased character replaced by exactly its simple case folding class: an inline
 /// `(?-i)`, `(?-u)` or anything else that changes what a character matches fails the
 /// comparison.
-#[partial]
-#[unconfined]
 pub fn regex_literal(source: &str, case_sensitive: bool) -> Option<String> {
     let plain = match lower_with(source, &engine_config(true)) {
         Ok(lowered) => lowered,
@@ -101,7 +101,7 @@ pub fn regex_literal(source: &str, case_sensitive: bool) -> Option<String> {
         };
         let single;
         let parts: &[Hir] = match &folded.hir {
-            Hir::Concat(parts) => parts,
+            Hir::Concat(parts) => parts.as_slice(),
             other => {
                 single = [other.clone()];
                 &single
@@ -111,30 +111,56 @@ pub fn regex_literal(source: &str, case_sensitive: bool) -> Option<String> {
             return None;
         }
         let mut k = 0;
-        while k < parts.len() {
-            let part = &parts[k];
-            let c = &chars[k];
+        'folded: while k < parts.len() {
+            let part = match parts.get(k) {
+                Some(part) => part,
+                None => return None,
+            };
+            let c = match chars.get(k) {
+                Some(c) => *c,
+                None => return None,
+            };
             k += 1;
-            let partners = case_fold_partners(*c);
+            let partners = case_fold_partners(c);
             match part {
                 Hir::Char(found) => {
-                    if found != c || !partners.is_empty() {
+                    if *found != c || !partners.is_empty() {
                         return None;
                     }
                 }
                 Hir::Class(index) => {
-                    let class = folded.classes.get(*index)?;
+                    let class = match folded.classes.get(*index) {
+                        Some(class) => class,
+                        None => return None,
+                    };
                     let mut members: Vec<char> = partners;
-                    members.push(*c);
+                    members.push(c);
                     let mut count: u64 = 0;
-                    for range in class.ranges() {
-                        count += (range.1 as u64) - (range.0 as u64) + 1;
+                    let ranges = class.ranges();
+                    let mut r = 0;
+                    'ranges: while r < ranges.len() {
+                        let range = match ranges.get(r) {
+                            Some(range) => *range,
+                            None => return None,
+                        };
+                        r += 1;
+                        if range.1 < range.0 {
+                            return None;
+                        }
+                        let width = (range.1 as u64) - (range.0 as u64);
+                        count = count.saturating_add(width.saturating_add(1));
                     }
                     if count != members.len() as u64 {
                         return None;
                     }
-                    for member in &members {
-                        if !class.contains(*member) {
+                    let mut m = 0;
+                    'members: while m < members.len() {
+                        let member = match members.get(m) {
+                            Some(member) => *member,
+                            None => return None,
+                        };
+                        m += 1;
+                        if !class.contains(member) {
                             return None;
                         }
                     }
@@ -144,8 +170,13 @@ pub fn regex_literal(source: &str, case_sensitive: bool) -> Option<String> {
         }
     }
     let mut text = String::new();
-    for c in chars {
-        text.push(c);
+    let mut i = 0;
+    'chars: while i < chars.len() {
+        match chars.get(i) {
+            Some(c) => text.push(*c),
+            None => return None,
+        }
+        i += 1;
     }
     Some(text)
 }
@@ -165,8 +196,6 @@ const REQUIRED_DEPTH: u32 = 32;
 /// required by the real one too, as itself or, where the search folds case, as one of
 /// its case partners, and a case-insensitive [`Needle`] finds all of those. A
 /// character under an inline `(?i)` is a class in that lowering and is not used.
-#[partial]
-#[unconfined]
 pub fn required_literals(source: &str) -> Vec<String> {
     let lowered = match lower_with(source, &engine_config(true)) {
         Ok(lowered) => lowered,
@@ -184,8 +213,6 @@ pub fn required_literals(source: &str) -> Vec<String> {
     }
 }
 
-#[partial]
-#[unconfined]
 fn required_in(hir: &Hir, depth: u32) -> Option<Vec<String>> {
     if depth == 0 {
         return None;
@@ -195,7 +222,9 @@ fn required_in(hir: &Hir, depth: u32) -> Option<Vec<String>> {
             if *c == '\n' || *c == '\r' {
                 return None;
             }
-            Some(vec![String::from(*c)])
+            let mut one: Vec<String> = Vec::new();
+            one.push(String::from(*c));
+            Some(one)
         }
         Hir::Capture { sub, .. } => required_in(sub, depth - 1),
         Hir::Repeat { min, sub, .. } => {
@@ -209,36 +238,62 @@ fn required_in(hir: &Hir, depth: u32) -> Option<Vec<String>> {
             // Every part is required: the best of them, a run of characters being one.
             let mut best: Option<Vec<String>> = None;
             let mut run = String::new();
-            for part in parts {
+            let mut i = 0;
+            'parts: while i < parts.len() {
+                let part = match parts.get(i) {
+                    Some(part) => part,
+                    None => return None,
+                };
+                i += 1;
                 let mut in_run = false;
-                if let Hir::Char(c) = part {
-                    if *c != '\n' && *c != '\r' {
-                        run.push(*c);
-                        in_run = true;
+                match part {
+                    Hir::Char(c) => {
+                        if *c != '\n' && *c != '\r' {
+                            run.push(*c);
+                            in_run = true;
+                        }
                     }
+                    _ => {}
                 }
                 if in_run {
                     continue;
                 }
                 if !run.is_empty() {
-                    keep_better(&mut best, vec![core::mem::take(&mut run)]);
+                    let taken = core::mem::replace(&mut run, String::new());
+                    let mut one: Vec<String> = Vec::new();
+                    one.push(taken);
+                    keep_better(&mut best, one);
                 }
                 if let Some(found) = required_in(part, depth - 1) {
                     keep_better(&mut best, found);
                 }
             }
             if !run.is_empty() {
-                keep_better(&mut best, vec![run]);
+                let mut one: Vec<String> = Vec::new();
+                one.push(run);
+                keep_better(&mut best, one);
             }
             best
         }
         Hir::Alt(branches) => {
             // One of the branches matches: each must require something.
             let mut all: Vec<String> = Vec::new();
-            for branch in branches {
+            let mut b = 0;
+            'branches: while b < branches.len() {
+                let branch = match branches.get(b) {
+                    Some(branch) => branch,
+                    None => return None,
+                };
+                b += 1;
                 let found = required_in(branch, depth - 1)?;
-                for literal in found {
-                    if !all.contains(&literal) {
+                let mut f = 0;
+                'found: while f < found.len() {
+                    let literal = match found.get(f) {
+                        Some(literal) => literal.clone(),
+                        None => return None,
+                    };
+                    f += 1;
+                    if !holds_literal(&all, &literal) {
                         all.push(literal);
                     }
                 }
@@ -252,12 +307,37 @@ fn required_in(hir: &Hir, depth: u32) -> Option<Vec<String>> {
     }
 }
 
+/// Whether `literals` already holds `literal`.
+fn holds_literal(literals: &[String], literal: &str) -> bool {
+    let mut i = 0;
+    'each: while i < literals.len() {
+        match literals.get(i) {
+            Some(held) => {
+                if held.as_str() == literal {
+                    return true;
+                }
+            }
+            None => return false,
+        }
+        i += 1;
+    }
+    false
+}
+
+/// The engine's error, as the reference prints it after `not a valid regular expression:`.
+/// `Error`'s `Display` is in `exo_regex_rt`'s Rust-dialect `error.rt` and is not marked
+/// total, so this is partial.
+#[partial]
+fn regex_error_text(error: &exo_regex_rt::Error) -> String {
+    format!("{error}")
+}
+
 impl Matcher {
     /// Compiles a pattern, with the literal fast path. `invalid_argument` on `query`
     /// when the query is empty, too long, has too many words, or is not a valid
     /// regular expression; the messages are the reference's.
+    /// Partial only because a refused pattern is printed with the engine's `Display`.
     #[partial]
-    #[unconfined]
     pub fn new(pattern: &Pattern) -> Result<Matcher, SearchError> {
         Matcher::with_options(pattern, true)
     }
@@ -265,7 +345,6 @@ impl Matcher {
     /// [`Matcher::new`]; with `literal_fast_path` false every expression goes through
     /// the regex VM, as in the reference.
     #[partial]
-    #[unconfined]
     pub fn with_options(pattern: &Pattern, literal_fast_path: bool) -> Result<Matcher, SearchError> {
         let expressions: Vec<Expr> =
             match expressions(&pattern.query, mode_of(pattern.mode), pattern.case_sensitive) {
@@ -276,17 +355,29 @@ impl Matcher {
         // An escaped literal matches only itself, and a word holds no whitespace. A
         // free-form expression may match across lines, so it is run line by line.
         let query_breaks = pattern.query.contains('\n') || pattern.query.contains('\r');
-        let mode_safe = pattern.mode != SearchMode::Regex && !query_breaks;
-        let mut terms: Vec<Term> = Vec::with_capacity(expressions.len());
-        for expression in &expressions {
-            let source = if expression.literal { escape(&expression.text) } else { expression.text.clone() };
+        let mode_safe = match pattern.mode {
+            SearchMode::Regex => false,
+            SearchMode::Words | SearchMode::Literal => !query_breaks,
+        };
+        let mut terms: Vec<Term> = Vec::new();
+        let mut e = 0;
+        'expressions: while e < expressions.len() {
+            let expression = match expressions.get(e) {
+                Some(expression) => expression,
+                None => break 'expressions,
+            };
+            e += 1;
+            let source = if expression.literal {
+                escape(&expression.text)
+            } else {
+                expression.text.clone()
+            };
             let regex = match Regex::with_config(&source, &config) {
                 Ok(regex) => regex,
                 Err(error) => {
-                    return Err(SearchError::invalid(
-                        "query",
-                        format!("not a valid regular expression: {error}"),
-                    ));
+                    let mut message = String::from("not a valid regular expression: ");
+                    message.push_str(&regex_error_text(&error));
+                    return Err(SearchError::invalid("query", message));
                 }
             };
             let mut needle: Option<Needle> = None;
@@ -303,8 +394,14 @@ impl Matcher {
             };
             let mut required: Vec<Needle> = Vec::new();
             if literal_fast_path && needle.is_none() && !line_safe {
-                for literal in required_literals(&source) {
-                    required.push(Needle::new(&literal, pattern.case_sensitive));
+                let literals = required_literals(&source);
+                let mut r = 0;
+                'required: while r < literals.len() {
+                    match literals.get(r) {
+                        Some(literal) => required.push(Needle::new(literal, pattern.case_sensitive)),
+                        None => {}
+                    }
+                    r += 1;
                 }
             }
             terms.push(Term { regex, needle, required, line_safe });
@@ -314,27 +411,35 @@ impl Matcher {
 
     /// The number of expressions: 1 for a literal or a regular expression, one per
     /// word otherwise.
-    #[partial]
-    #[unconfined]
-    pub fn terms(&self) -> usize {
+    pub fn terms(&self) -> usize
+        ensures { result ≡ length self.now.terms }
+    {
         self.terms.len()
     }
 
     /// How many expressions are searched for as substrings.
-    #[partial]
-    #[unconfined]
-    pub fn literal_terms(&self) -> usize {
+    pub fn literal_terms(&self) -> usize
+        ensures { result ≤ length self.now.terms }
+    {
         let mut n = 0;
-        for term in &self.terms {
-            if term.needle.is_some() {
-                n += 1;
+        let mut i = 0;
+        'terms: while i < self.terms.len() {
+            match self.terms.get(i) {
+                Some(term) => {
+                    if term.needle.is_some() {
+                        n += 1;
+                    }
+                }
+                None => {}
             }
+            i += 1;
         }
         n
     }
 
-    #[partial]
-    #[unconfined]
+    /// Whether `term` matches `line`: the needle when the expression is a literal,
+    /// otherwise `exo_regex_rt`'s `is_match_with`, which has no contract to carry. The
+    /// owed tests hold `terms_matching` against `is_match` on the same line.
     fn term_matches(term: &Term, scratch: &mut Scratch, line: &str) -> bool {
         match &term.needle {
             Some(needle) => needle.is_match(line),
@@ -343,29 +448,50 @@ impl Matcher {
     }
 
     /// How many expressions match `s`, taken as one line. Used for the path boost.
-    #[partial]
-    #[unconfined]
-    pub fn terms_matching(&self, s: &str) -> u32 {
+    /// A term with no needle matches exactly when `exo_regex_rt` says the line matches.
+    /// The count is at most the number of expressions.
+    pub fn terms_matching(&self, s: &str) -> u32
+        ensures { result ≤ length self.now.terms }
+    {
         let mut scratch = Scratch::new();
         let mut count = 0;
-        for term in &self.terms {
-            if Matcher::term_matches(term, &mut scratch, s) {
-                count += 1;
+        let mut i = 0;
+        'terms: while i < self.terms.len() {
+            match self.terms.get(i) {
+                Some(term) => {
+                    if Matcher::term_matches(term, &mut scratch, s) {
+                        count += 1;
+                    }
+                }
+                None => {}
             }
+            i += 1;
         }
         saturating_u32(count)
     }
 
     /// The matching lines of `text`, or `None` when the text does not match.
-    #[partial]
-    #[unconfined]
-    pub fn match_text(&self, text: &str) -> Option<TextMatch> {
+    /// On `Some`, there is one `term_lines` count per expression, and each is at least
+    /// 1: every expression matched at least one line. A regex term is decided by
+    /// `exo_regex_rt`: `is_match_with` on a line, or `find_at_with` over the whole text
+    /// (`whole_pass`, whose lines are proved to hold match starts the program accepts).
+    /// The contract says nothing of `lines`: what the passes prove of
+    /// their pairs is not carried through the sort and merge.
+    pub fn match_text(&self, text: &str) -> Option<TextMatch>
+        ensures some {
+            (matched : _) → result ≡ Some matched
+            → (length matched.term_lines ≡ length self.now.terms) × specs.AllPositive matched.term_lines
+        }
+    {
         let mut scratch = Scratch::new();
         let mut found: Vec<(u32, u32)> = Vec::new();
-        let mut term_lines: Vec<u32> = Vec::with_capacity(self.terms.len());
+        let mut term_lines: Vec<u32> = Vec::new();
         let mut i = 0;
-        while i < self.terms.len() {
-            let term = &self.terms[i];
+        'terms: while i < self.terms.len() {
+            let term = match self.terms.get(i) {
+                Some(term) => term,
+                None => break 'terms,
+            };
             let before = found.len();
             if term.line_safe {
                 match &term.needle {
@@ -388,8 +514,14 @@ impl Matcher {
         if self.terms.len() > 1 {
             found.sort_unstable();
         }
-        let mut lines: Vec<LineMatch> = Vec::with_capacity(found.len());
-        for (line, bit) in found {
+        let mut lines: Vec<LineMatch> = Vec::new();
+        let mut f = 0;
+        'found: while f < found.len() {
+            let (line, bit) = match found.get(f) {
+                Some(pair) => *pair,
+                None => break 'found,
+            };
+            f += 1;
             let same = match lines.last_mut() {
                 Some(last) => {
                     if last.line == line {
@@ -409,16 +541,23 @@ impl Matcher {
     }
 
     /// The definition, applied directly: the expression on every line.
-    #[partial]
-    #[unconfined]
-    fn line_pass(term: &Term, scratch: &mut Scratch, text: &str, bit: u32, found: &mut Vec<(u32, u32)>) {
+    fn line_pass(term: &Term, scratch: &mut Scratch, text: &str, bit: u32, found: &mut Vec<(u32, u32)>)
+        ensures { length found.old ≤ length found.new }
+    {
         let bytes = text.as_bytes();
         let mut start = 0;
         let mut number: usize = 0;
-        while let Some((end, next)) = next_line(bytes, start) {
-            number += 1;
+        'lines: while start < bytes.len() {
+            let (end, next) = match next_line(bytes, start) {
+                Some(pair) => pair,
+                None => break 'lines,
+            };
+            number = number.saturating_add(1);
             // Both ends are next to an ASCII byte or an end of the text.
-            let line = text.get(start..end).unwrap_or("");
+            let line = match text.get(start..end) {
+                Some(line) => line,
+                None => "",
+            };
             if Matcher::term_matches(term, scratch, line) {
                 found.push((saturating_u32(number), bit));
             }
@@ -429,99 +568,140 @@ impl Matcher {
     /// The same lines as [`Matcher::line_pass`], giving the VM only the lines that
     /// hold one of the literals every match holds. No such literal holds a line end,
     /// so each is found inside one line.
-    #[partial]
-    #[unconfined]
-    fn required_pass(term: &Term, scratch: &mut Scratch, text: &str, bit: u32, found: &mut Vec<(u32, u32)>) {
+    fn required_pass(term: &Term, scratch: &mut Scratch, text: &str, bit: u32, found: &mut Vec<(u32, u32)>)
+        ensures { length found.old ≤ length found.new }
+    {
         let bytes = text.as_bytes();
         // Where the lines to try start.
         let mut starts: Vec<usize> = Vec::new();
-        for needle in &term.required {
+        let mut n = 0;
+        'needles: while n < term.required.len() {
+            let needle = match term.required.get(n) {
+                Some(needle) => needle,
+                None => break 'needles,
+            };
+            n += 1;
             let mut at = 0;
-            while let Some(hit) = needle.find(bytes, at) {
+            'hits: while at <= bytes.len() {
+                let hit = match needle.find(bytes, at) {
+                    Some(hit) => hit,
+                    None => break 'hits,
+                };
                 let start = line_start(bytes, hit);
                 starts.push(start);
                 match next_line(bytes, start) {
                     Some((_, next)) => {
                         // A hit is before its line's end, so this moves forward.
                         if next <= hit {
-                            break;
+                            break 'hits;
                         }
                         at = next;
                     }
-                    None => break,
+                    None => break 'hits,
                 }
             }
         }
         if term.required.len() > 1 {
             starts.sort_unstable();
-            starts.dedup();
+            dedup_starts(&mut starts);
         }
         let mut counted = 0;
         let mut number: usize = 0;
-        for start in starts {
-            number += count_line_feeds(bytes.get(counted..start).unwrap_or(&[]));
+        let mut s = 0;
+        'starts: while s < starts.len() {
+            let start = match starts.get(s) {
+                Some(start) => *start,
+                None => break 'starts,
+            };
+            s += 1;
+            let span = match bytes.get(counted..start) {
+                Some(span) => span,
+                None => &[],
+            };
+            number = number.saturating_add(count_line_feeds(span));
             counted = start;
             let end = match next_line(bytes, start) {
                 Some((end, _)) => end,
                 None => continue,
             };
-            let line = text.get(start..end).unwrap_or("");
+            let line = match text.get(start..end) {
+                Some(line) => line,
+                None => "",
+            };
             if term.regex.is_match_with(scratch, line) {
-                found.push((saturating_u32(number + 1), bit));
+                found.push((saturating_u32(number.saturating_add(1)), bit));
             }
         }
     }
 
     /// The same lines for a regular expression that cannot match a line end: one pass
     /// over the text, jumping from each match to the start of the next line.
-    #[partial]
-    #[unconfined]
-    fn whole_pass(term: &Term, scratch: &mut Scratch, text: &str, bit: u32, found: &mut Vec<(u32, u32)>) {
+    ///
+    /// `lines`: every pair added carries `bit`, and its number is `specs.line_of text p`
+    /// (the 1-based line that holds byte `p`, capped at `u32::MAX`) for some `p` where a
+    /// match of the term's compiled program starts: a character boundary of the text
+    /// from which that program accepts the text up to some `e` (`specs.StartsMatch`,
+    /// from `find_at_with`'s `boundaries` and `accepts` contracts). Not proved: that
+    /// every line holding a match is reported (`find_at_with` is not proved leftmost).
+    fn whole_pass(term: &Term, scratch: &mut Scratch, text: &str, bit: u32, found: &mut Vec<(u32, u32)>)
+        ensures grows { length found.old ≤ length found.new }
+        ensures keeps { take (length found.old) found.new ≡ found.old }
+        ensures lines {
+            specs.FoundFrom (λ p. specs.StartsMatch term.now.regex.program text.now p) text.now bit
+              (length found.old) found.new
+        }
+    {
         let bytes = text.as_bytes();
-        // `counted` bytes of the text lie before the current position, holding `line`
-        // line feeds.
-        let mut at = 0;
-        let mut counted = 0;
+        // The text before `at` holds `line` line feeds.
+        let mut at: usize = 0;
         let mut line: usize = 0;
-        while at <= bytes.len() {
+        'matches: while at <= bytes.len() {
             let start = match term.regex.find_at_with(scratch, text, at) {
                 Some(m) => m.start(),
-                None => break,
+                None => break 'matches,
             };
-            line += count_line_feeds(bytes.get(counted..start).unwrap_or(&[]));
+            line += count_line_feeds(&bytes[at..start]);
             found.push((saturating_u32(line + 1), bit));
             // Continue after this line: more matches on it change nothing.
-            let rest = bytes.get(start..).unwrap_or(&[]);
-            let mut offset: Option<usize> = None;
-            let mut k = 0;
-            while k < rest.len() {
-                if rest[k] == b'\n' {
-                    offset = Some(k);
-                    break;
-                }
+            let mut k = start;
+            'eol: while k < bytes.len() && bytes[k] != b'\n' {
                 k += 1;
             }
-            match offset {
-                Some(offset) => {
-                    at = start + offset + 1;
-                    counted = at;
-                    line += 1;
-                }
-                None => break,
+            if k >= bytes.len() {
+                break 'matches;
             }
+            at = k + 1;
+            line += 1;
         }
     }
 }
 
+/// Drops later copies of a start, keeping the first of each run. `starts` is sorted.
+fn dedup_starts(starts: &mut Vec<usize>) {
+    let mut kept: Vec<usize> = Vec::new();
+    let mut i = 0;
+    'each: while i < starts.len() {
+        let start = match starts.get(i) {
+            Some(start) => *start,
+            None => break 'each,
+        };
+        i += 1;
+        let fresh = match kept.last() {
+            Some(last) => *last != start,
+            None => true,
+        };
+        if fresh {
+            kept.push(start);
+        }
+    }
+    *starts = kept;
+}
+
 impl LineMatcher for Matcher {
-    #[partial]
-    #[unconfined]
     fn terms(&self) -> usize {
         self.terms.len()
     }
 
-    #[partial]
-    #[unconfined]
     fn is_match(&self, term: usize, line: &str) -> bool {
         match self.terms.get(term) {
             Some(term) => match &term.needle {
@@ -530,32 +710,5 @@ impl LineMatcher for Matcher {
             },
             None => false,
         }
-    }
-}
-
-// Written out, as the derive would: the fields' `Debug` impls are in Rust-dialect crates
-// and may do IO, so this one is unconfined.
-impl std::fmt::Debug for Term {
-    #[partial]
-    #[unconfined]
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Term")
-            .field("regex", &self.regex)
-            .field("needle", &self.needle)
-            .field("required", &self.required)
-            .field("line_safe", &self.line_safe)
-            .finish()
-    }
-}
-
-// Written out, as the derive would: the fields' `Debug` impls are in Rust-dialect crates
-// and may do IO, so this one is unconfined.
-impl std::fmt::Debug for Matcher {
-    #[partial]
-    #[unconfined]
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Matcher")
-            .field("terms", &self.terms)
-            .finish()
     }
 }

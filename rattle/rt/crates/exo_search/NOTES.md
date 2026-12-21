@@ -9,21 +9,35 @@ beside it.
 
 ## Layout
 
-The pure parts are in plain Rattle, total and with contracts; the parts that drive the
-Rust-dialect crates (`exo_code`, `exo_git`, `exo_graph`, `exo_regex`, `exo_text`, whose
-roots are `.rs` files, so calling them is unconfined) are in the Rust dialect and are
-`#[partial]` and `#[unconfined]`.
+The pure parts are in plain Rattle, total and with contracts. Matching, the needle,
+and the text types come from `exo_regex_rt` and `exo_text_rt`, which are plain and
+confined. Indexing a commit comes from `exo_code_rt`, ids and repositories from
+`exo_git_rt`, and the facts and the graph from `exo_graph_rt`: every dependency is a
+native crate, and no Rust twin is left outside the tests. The parts that drive
+`exo_code_rt` and `exo_git_rt`'s repository reads are in the Rust dialect and are
+`#[partial]` and `#[unconfined]`: indexing calls the Rust `exo_syntax` inside
+`exo_code_rt`, and reading a repository does IO.
+
+`exo_git_rt::Oid` has no `Ord`, so `RepoSource`'s cache is keyed by the id's bytes.
+The twin's `exo_search` takes the Rust `exo_code`, `exo_git` and `exo_graph` types, so
+the tests keep each side on its own crates: `testkit::twin_inputs` builds the twin's
+inputs with the twin's own `update` over the same files, `MemBlobs` serves both crates'
+`BlobSource` from contents keyed by id bytes, ids are converted by hex (`twin_oid`,
+`rt_oid`), and `same_inputs` compares the two sides' inputs on everything the search
+reads (files, contents, every fact row through the twin's row types, and each
+content's size, lines, class and language; not the manifest and parse fields). The
+repository test compares the two graphs by their encodings.
 
 | File | Holds | Dialect |
 |---|---|---|
 | `query.rt` | query words, expressions, the argument rules, `SearchError`, `PatternError` | plain, total |
 | `glob.rt` | `PathGlob`, the `path` filter | plain, total |
-| `needle.rt` | `Needle`: substring search with simple case folding | plain, total (but `new`) |
+| `needle.rt` | `Needle`: substring search with simple case folding | plain, total |
 | `lines.rt` | lines of a text, the whole-text pass of a literal | plain, total |
 | `places.rt` | which symbol a line is in, membership, the definition line, file order | plain, total |
 | `order.rt` | paging, the served order of hits and groups | plain, total |
 | `required.rt` | the shortest required literal, and the better of two sets | plain, total |
-| `matcher.rt` | `Matcher`: the compiled pattern over `exo_regex` | Rust, unconfined |
+| `matcher.rt` | `Matcher`: the compiled pattern over `exo_regex_rt` | plain; matching total, compiling partial |
 | `index.rt` | `CodeIndex`, `text_batch`, `memory_index` | Rust, unconfined |
 | `collect.rt` | `collect`: candidates, verification, symbols | Rust, unconfined |
 | `hits.rt` | `search`: order, page, hits, groups | Rust, unconfined |
@@ -54,7 +68,7 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
   `specs.char_count` (the bytes that do not continue a UTF-8 character).
 - **Lookups stay in bounds.** `Needle::find` returns a position from `from` to the end of
   the text; `next_line` gives `start ≤ end ≤ next ≤ len` and `start < next`, or `None` at
-  the end; `line_start(bytes, at) ≤ at`; `count_line_feeds ≤ len`; `symbol_around` gives
+  the end; `line_start(bytes, at) ≤ at`; `count_line_feeds ≤ len` (and is `specs.lf_count`); `symbol_around` gives
   an index of the spans whose span holds the line; `position` gives an index below the
   length of its list; `definition_line_of` stays in the symbol's lines; `dense_ranks` and
   `path_order` give one entry per input and `group_order` at most one per key.
@@ -85,37 +99,78 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
   other are equal, by the antisymmetry of `key_le`). So the order cannot depend on the
   sort algorithm or on the order of the candidates, and the differential tests check
   that it is the twin's.
+- **Matching is total.** `match_text`, `terms_matching`, `line_pass`, `required_pass`,
+  `whole_pass`, `regex_literal`, `required_literals` and `Needle::new` are total.
+  `Matcher::terms` is the number of compiled expressions, and `literal_terms` is at
+  most that. `terms_matching` returns at most the number of expressions.
+- **Every expression of a match found a line.** On `Some`, `match_text` returns one
+  `term_lines` count per expression, and every count is at least 1
+  (`specs.AllPositive`): a text that some expression does not match gives `None`.
+- **`whole_pass` reports only lines where the regex's program accepts a match.**
+  `whole_pass` (a regular expression) and `needle_pass` (a literal) keep what `found`
+  held (`keeps`). Every pair they add (`lines`, `specs.FoundFrom`) carries the term's
+  bit and the number `specs.line_of text p`: one more than the line feeds before byte
+  `p` (`specs.lf_count`), capped at `u32::MAX` as the matcher stores it. For
+  `whole_pass`, `p` satisfies `specs.StartsMatch program text p`: it is a character
+  boundary, and the term's compiled program accepts the text from `p` to some `e`
+  (`exo_regex_rt`'s `specs.Accepts`: some run of the program from instruction 0 at `p`
+  reaches a `Match` at `e`). That is the `boundaries` and `accepts` contracts of
+  `find_at_with`, carried from the match start to the reported line. So a line on
+  which no match of the term's compiled program starts is never reported by
+  `whole_pass`. (An expression that matches the empty string can report, at
+  `p = length text` after a final line feed, the line one past the last that
+  `str::lines` gives, as the twin does.) For
+  `needle_pass`, `p ≤ length text` only, since `Needle::find` has bounds and no spec of
+  what it finds. The line count is carried exactly through both loops:
+  `count_line_feeds` is proved to be `specs.lf_count`, and the jump to the next line
+  adds exactly the one line feed it steps over (`proofs/Lines.antt`). A planted
+  off-by-one in either count fails the build.
 - **Smaller facts:** `byte_weight ≤ 200`, `saturating_u32` is `min n (2^32 - 1)`,
-  `Needle::len`/`is_empty`, `needle_pass` only adds, `settle` and `falses` keep the row
-  lengths that `PathGlob::matches` indexes with.
+  `Needle::len`/`is_empty`, `line_pass` and `required_pass` only add to `found`,
+  `settle` and `falses` keep the row lengths that `PathGlob::matches` indexes with.
 
 ## Not proved (open goals)
 
 - **Functional correctness of needle search and word breaks.** `Needle::find` is proved
   in bounds, not proved to find the first match; `query_words` has no spec of word
   breaks. The differential tests compare them with the twin.
-- **Matcher totality and bounds.** `Matcher::new`, `with_options`, `match_text`,
-  `terms_matching`, `regex_literal` and `required_literals` call `exo_regex`, and
-  `mode_of` reads `exo_text`'s `SearchMode`. Those crates are still the Rust dialect, so
-  a call is unconfined and the functions stay `#[partial]`. A `.rt` module in the Rust
-  dialect cannot carry `ensures`, so these functions have no contracts. `Matcher::terms`
-  and `literal_terms` only read the compiled terms, and they stay in that module with
-  the type. The two choices that do not call the engine, `weakest` and `keep_better`,
-  are plain and proved. Totality of the matcher waits for native `exo_regex` and
-  `exo_text`.
-- **The shell is proved safe only, not correct.** `matcher.rt`, `index.rt`, `collect.rt`,
+- **The compiled program against the expression.** `exo_regex_rt` does not prove that
+  the compiled program accepts exactly what the expression means (its NOTES list it
+  as open), so this crate's soundness is against the program, and inherits that gap.
+- **Completeness of the passes, and the per-line passes.** `whole_pass` is proved
+  sound against `exo_regex_rt` (every reported line holds a match start the program
+  accepts), not complete: `find_at_with` is not proved to return the leftmost match,
+  so nothing shows that every line holding a match is reported. `line_pass` and
+  `required_pass` decide each line with `is_match_with`, which has no contract, and
+  prove only that `found` grows; their line numbers are not tied to `specs.line_of`
+  (that would need a spec of `next_line`'s line ends). `needle_pass`'s lines hold
+  positions in the text, not proved to be occurrences of the literal.
+  `match_text` sorts and merges the pairs into `TextMatch::lines`; that every merged
+  line is one the passes reported is not carried through the sort and merge, and
+  that a pass adds its lines in ascending order is tested, not proved. That a regex
+  term matches the lines `exo_regex_rt` matches is checked by the owed tests: every
+  generated expression that compiles, on every line, against the twin's independent
+  Rust `exo_regex` engine (and both engines refuse the same expressions). The fast
+  path is checked against the engine through `terms_matching` on every line in the
+  noise test, and for single-literal expressions in the planner test. The differential tests also check it,
+  comparing `match_text` with the twin's on the Rust engine.
+- **Compiling stays partial.** `Matcher::new` and `with_options` print a refused
+  pattern with `exo_regex_rt::Error`'s `Display`. That impl is in `exo_regex_rt`'s
+  Rust-dialect `error.rt` and is not marked total, so it may panic as far as a proof
+  can see. The tests require the reference's message byte for
+  byte, so `regex_error_text`, `new` and `with_options` are `#[partial]`. Matching
+  does not print an error and is total.
+- **The shell is proved safe only, not correct.** `index.rt`, `collect.rt`,
   `hits.rt` and `repo.rt` are in the Rust dialect: their arithmetic and indexing are
   checked at run time, and they have no contracts. A spec of `search` as a whole
-  (candidates → verified lines → order → page) would need specs of `exo_text`,
-  `exo_regex`, `exo_code` and `exo_git`, which are Rust crates. `repo.rt` also opens
-  files and a git repository, which those twins still own.
+  (candidates → verified lines → order → page) would need contracts on `exo_code_rt`'s
+  indexing (which calls the Rust `exo_syntax`) and on `exo_git_rt`'s repository reads.
+  `repo.rt` also opens files and a git repository.
 - **`score_share`** is in the Rust dialect, since it is float arithmetic (`f64` division
   and rounding to four places) that the plain dialect does not model; the tests compare it
   with the twin bit for bit.
 - **`group_order` and `dense_ranks`** are proved in bounds and the right length, not
   proved sorted; the group order is checked against the twin.
-- **`Needle::new`** calls `exo_regex::case_fold_partners` and so is
-  `#[partial] #[unconfined]`; what it builds goes through `of_spellings`, which is total.
 
 ## Deliberate differences from the twin
 
@@ -134,7 +189,11 @@ All give the same results on the same inputs; the differential tests check it.
   twin's `sort_by` closure; `group_counts` uses `group_order` (count descending, then key
   by bytes, then index).
 - Types that hold Rust-crate values have hand-written `Debug` impls (see the gaps below);
-  `CodeIndex<S>` is `Debug` when `S` is. `RepoError` and `RepoSearch` do the same.
+  `CodeIndex<S>` is `Debug` when `S` is, and shows its inputs by their sizes and its
+  graph by whether there is one, since `exo_code_rt::Inputs` and `exo_graph_rt`'s
+  `Graph` have no `Debug`. `RepoError` and `RepoSearch` do the same.
+  `Matcher` has no `Debug` (the twin's derives one): `Regex::fmt` is not total, so a
+  derive is refused, and nothing prints a matcher.
 
 ## Tests
 
@@ -148,7 +207,9 @@ All give the same results on the same inputs; the differential tests check it.
   no `.git`. The differential test below writes its own repository instead.
 - 15 differential tests (`tests/differential.rt`) that run the same inputs through this
   crate and through `//rust/crates/exo_search` (`test_deps`) and compare every field of
-  every result and error:
+  every result and error. This crate's `Pattern`, `MemSource` and ranked rows are
+  `exo_text_rt`'s, and the twin's are the Rust `exo_text` types, so the differential
+  tests copy fields across that split before they compare:
   - `searches_of_the_corpus_agree`: every query of a generated corpus (literal, words,
     regex, case-sensitive or not), with and without the literal fast path, in pages of
     200 up to 2000 hits, detailed, and grouped by path, language, kind and repository
@@ -202,7 +263,7 @@ All give the same results on the same inputs; the differential tests check it.
     reached by a test: the sum in `checked_add` cannot overflow on contents that
     fit in memory; `sync_text_dir` fails its later `index`, `commit` or `merge`
     only if the directory changes under it; `open_search` sets `graph` to `None`
-    only when `exo_code::build` fails, which this fixture does not; and
+    only when `exo_code_rt::build` fails, which this fixture does not; and
     `BuildStats.failed` stays empty on the repository path, because every text
     content of the fixture can be read. Each test names its directories with the
     process id and removes only those.
@@ -219,7 +280,7 @@ All give the same results on the same inputs; the differential tests check it.
   `PathGlob::matches` keeps.
 - `specs/Required.antt`: `shortest`, `prefers` and `kept`.
 - `proofs/Invariants.antt`: invariants and measures of the loops of `glob`, `lines`,
-  `needle`, `query`, `order`, `places` and `required`.
+  `needle`, `query`, `order`, `places`, `required` and `matcher`.
 - `proofs/Order.antt`: `key_le-refl`, `key_le-antisym`, `sorted-tail`, `head-least`,
   `heads-equal`, `sorted-unique`.
 - `proofs/Glob.antt`: the flag row means the recursive glob, and a finished reading
@@ -249,6 +310,14 @@ All give the same results on the same inputs; the differential tests check it.
   `assert!` in a dialect test exits 132 with empty stderr.
 - `RepoSource` and `RepoError` hold values whose drop may do IO, so each is
   `#[partial] #[derive(Drop)]`.
+- A contract cannot name `Regex::is_match_with` or `find_at_with`, only what their
+  contracts give over the field `program`. `find_at_with` gained `accepts`
+  (`specs.Accepts`) on main during this work; `is_match_with` still has no contract.
+- `Error`'s `Display` (Rust-dialect, not marked total) may panic as far as a proof sees, so
+  `format!("{error}")` is not total. `Term` cannot derive `Debug` for the same
+  reason: `Regex::fmt` may panic or loop.
+- A loop invariant of a `MutValue` names the current list as `.old`. `.now` is the
+  field of a `RefValue`.
 
 ## Build
 
@@ -256,5 +325,5 @@ From `rattle/`: `bazel build //rt/crates/exo_search:exo_search_rt` proves the cr
 `bazel test //rt/crates/exo_search:exo_search_rt_test` runs the tests, and
 `bazel run //rt/crates/exo_search:exo_search_rt.dev` rechecks only what changed.
 
-The proved build after the required-literal move took 23 s with the disk cache warm.
-The test target took 45 s, and the 48 tests ran in 11 s.
+The proved build after the matcher move onto `exo_regex_rt` took 13 s with the disk
+cache warm. The test target took 37 s, and the tests ran in 11 s.

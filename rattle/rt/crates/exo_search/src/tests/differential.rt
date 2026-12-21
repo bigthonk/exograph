@@ -9,38 +9,355 @@
 //! random text from every start; the argument rules at each of their edges; and the
 //! compiled pattern, its literal and its required literals for every query of the corpus.
 //! The generator is the twin's xorshift with fixed seeds, so a failure repeats.
+//!
+//! This crate's `Pattern`, `MemSource` and ranked rows are `exo_text_rt`'s. The twin's
+//! are the Rust `exo_text` types. The helpers below copy fields across that split and
+//! compare the copies, so a search of one crate is judged against the other.
 
 #![dialect(Rust)]
 
 use std::collections::BTreeMap;
 
-use exo_code::{BlobSource, Inputs};
-use exo_git::{Kind, Oid, Repo, hash_object, loose_path};
-use exo_text::plan::{Pattern, SearchMode, query_words as twin_query_words};
-use exo_text::rank::{CodeSearch, FileLine, FileMatch, GroupBy, Ranked, SymSpan};
-use exo_text::store::MemSource;
+use exo_code::BlobSource as _;
+use exo_code_rt::{BlobSource, Inputs};
+use exo_git_rt::{Kind, Oid, Repo, hash_object, loose_path};
+use exo_text::plan::query_words as twin_query_words;
+use exo_text_rt::plan::{Pattern, SearchMode};
+use exo_text_rt::rank::{CodeSearch, FileLine, FileMatch, Group, GroupBy, Ranked, SymSpan};
+use exo_text_rt::store::MemSource;
+use exo_text_rt::verify::{LineMatch, TextMatch};
 
 use crate::tests::fixture::{code_fixture, corpus, queries, texts};
-use crate::tests::testkit::{MemBlobs, REPO, Rng, commit_of, pattern};
+use crate::tests::testkit::{MemBlobs, REPO, Rng, commit_of, pattern, rt_oid, twin_inputs, twin_oid};
 use crate::*;
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+/// The twin's mode of this crate's.
+#[partial]
+#[unconfined]
+fn twin_mode(mode: SearchMode) -> exo_text::plan::SearchMode {
+    match mode {
+        SearchMode::Words => exo_text::plan::SearchMode::Words,
+        SearchMode::Literal => exo_text::plan::SearchMode::Literal,
+        SearchMode::Regex => exo_text::plan::SearchMode::Regex,
+    }
+}
+
+/// The twin's pattern of this crate's.
+#[partial]
+#[unconfined]
+fn twin_pattern(p: &Pattern) -> exo_text::plan::Pattern {
+    exo_text::plan::Pattern {
+        query: p.query.clone(),
+        mode: twin_mode(p.mode),
+        case_sensitive: p.case_sensitive,
+    }
+}
+
+/// The twin's grouping of this crate's.
+#[partial]
+#[unconfined]
+fn twin_group(by: GroupBy) -> exo_text::rank::GroupBy {
+    match by {
+        GroupBy::Repo => exo_text::rank::GroupBy::Repo,
+        GroupBy::Path => exo_text::rank::GroupBy::Path,
+        GroupBy::Lang => exo_text::rank::GroupBy::Lang,
+        GroupBy::Kind => exo_text::rank::GroupBy::Kind,
+    }
+}
+
+/// The twin's symbol span of this crate's.
+#[partial]
+#[unconfined]
+fn twin_sym(sym: &SymSpan) -> exo_text::rank::SymSpan {
+    exo_text::rank::SymSpan {
+        local_id: sym.local_id,
+        kind: sym.kind.clone(),
+        name: sym.name.clone(),
+        qname: sym.qname.clone(),
+        start_line: sym.start_line,
+        end_line: sym.end_line,
+        signature: sym.signature.clone(),
+    }
+}
+
+/// The twin's matching line of this crate's.
+#[partial]
+#[unconfined]
+fn twin_line_match(m: &LineMatch) -> exo_text::verify::LineMatch {
+    exo_text::verify::LineMatch { line: m.line, terms: m.terms }
+}
+
+/// The twin's file line of this crate's.
+#[partial]
+#[unconfined]
+fn twin_file_line(line: &FileLine) -> exo_text::rank::FileLine {
+    exo_text::rank::FileLine {
+        line: line.line,
+        terms: line.terms,
+        def: line.def,
+        named: line.named,
+        symbol: line.symbol,
+    }
+}
+
+/// The twin's file match of this crate's.
+#[partial]
+#[unconfined]
+fn twin_file(file: &FileMatch) -> exo_text::rank::FileMatch {
+    let mut lines = Vec::new();
+    let mut i = 0;
+    while i < file.lines.len() {
+        lines.push(twin_file_line(&file.lines[i]));
+        i += 1;
+    }
+    let mut symbols = Vec::new();
+    let mut s = 0;
+    while s < file.symbols.len() {
+        symbols.push(twin_sym(&file.symbols[s]));
+        s += 1;
+    }
+    exo_text::rank::FileMatch {
+        path: file.path.clone(),
+        lang: file.lang.clone(),
+        total_lines: file.total_lines,
+        term_lines: file.term_lines.clone(),
+        lines,
+        symbols,
+        name_terms: file.name_terms,
+        path_terms: file.path_terms,
+    }
+}
+
+/// The twin's search of this crate's.
+#[partial]
+#[unconfined]
+fn twin_search_of(search: &CodeSearch) -> exo_text::rank::CodeSearch {
+    let mut files = Vec::new();
+    let mut i = 0;
+    while i < search.files.len() {
+        files.push(twin_file(&search.files[i]));
+        i += 1;
+    }
+    exo_text::rank::CodeSearch { repo: search.repo.clone(), terms: search.terms, files }
+}
+
+/// The twin's searches of this crate's.
+#[partial]
+#[unconfined]
+fn twin_searches(searches: &[CodeSearch]) -> Vec<exo_text::rank::CodeSearch> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < searches.len() {
+        out.push(twin_search_of(&searches[i]));
+        i += 1;
+    }
+    out
+}
+
+#[partial]
+#[unconfined]
+fn lang_name(lang: Option<exo_code_rt::Lang>) -> Option<&'static str> {
+    match lang {
+        Some(l) => Some(l.name()),
+        None => None,
+    }
+}
+
+#[partial]
+#[unconfined]
+fn twin_lang_name(lang: Option<exo_code::Lang>) -> Option<&'static str> {
+    match lang {
+        Some(l) => Some(l.name()),
+        None => None,
+    }
+}
+
+#[partial]
+#[unconfined]
+fn same_class(a: exo_code_rt::TextClass, b: exo_code::TextClass) -> bool {
+    matches!(
+        (a, b),
+        (exo_code_rt::TextClass::Text, exo_code::TextClass::Text)
+            | (exo_code_rt::TextClass::Oversize, exo_code::TextClass::Oversize)
+            | (exo_code_rt::TextClass::Binary, exo_code::TextClass::Binary)
+            | (exo_code_rt::TextClass::NotUtf8, exo_code::TextClass::NotUtf8)
+            | (exo_code_rt::TextClass::Unreadable, exo_code::TextClass::Unreadable)
+    )
+}
+
+// The rows of `exo_graph_rt` as the twin's Rust `exo_graph` rows (as exo_code_rt's
+// differential tests do), so that facts compare with the derived `==` of the twin's.
+#[partial]
+#[unconfined]
+fn twin_syms(rows: &[exo_graph_rt::facts::SymFact]) -> Vec<exo_graph::SymFact> {
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(exo_graph::SymFact {
+            local_id: row.local_id,
+            parent: row.parent,
+            kind: row.kind.clone(),
+            name: row.name.clone(),
+            qname: row.qname.clone(),
+            start_line: row.start_line,
+            end_line: row.end_line,
+            start_byte: row.start_byte,
+            end_byte: row.end_byte,
+            signature: row.signature.clone(),
+            doc_start: row.doc_start,
+            doc_end: row.doc_end,
+        });
+    }
+    out
+}
+
+#[partial]
+#[unconfined]
+fn twin_refs(rows: &[exo_graph_rt::facts::RefFact]) -> Vec<exo_graph::RefFact> {
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(exo_graph::RefFact {
+            local_id: row.local_id,
+            kind: row.kind.clone(),
+            name: row.name.clone(),
+            enclosing: row.enclosing,
+            line: row.line,
+            start_byte: row.start_byte,
+            end_byte: row.end_byte,
+        });
+    }
+    out
+}
+
+#[partial]
+#[unconfined]
+fn twin_deps(rows: &[exo_graph_rt::facts::DepFact]) -> Vec<exo_graph::DepFact> {
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(exo_graph::DepFact {
+            local_id: row.local_id,
+            ecosystem: row.ecosystem.clone(),
+            role: row.role.clone(),
+            package: row.package.clone(),
+            version: row.version.clone(),
+            scope: row.scope.clone(),
+            line: row.line,
+        });
+    }
+    out
+}
+
+#[partial]
+#[unconfined]
+fn twin_apis(rows: &[exo_graph_rt::facts::ApiFact]) -> Vec<exo_graph::ApiFact> {
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(exo_graph::ApiFact {
+            local_id: row.local_id,
+            kind: row.kind.clone(),
+            role: row.role.clone(),
+            name: row.name.clone(),
+            method: row.method.clone(),
+            source: row.source.clone(),
+            sym: row.sym,
+            line: row.line,
+        });
+    }
+    out
+}
+
+#[partial]
+#[unconfined]
+fn facts_agree(native: &exo_graph_rt::facts::BlobFacts, twin: &exo_graph::BlobFacts) -> bool {
+    native.blob == twin.blob
+        && twin_syms(&native.syms) == twin.syms
+        && twin_refs(&native.refs) == twin.refs
+        && twin_deps(&native.deps) == twin.deps
+        && twin_apis(&native.apis) == twin.apis
+}
+
+/// Ids by their hex text, to compare `exo_git_rt` ids with the twin's.
+#[partial]
+#[unconfined]
+fn hexes(oids: &[Oid]) -> Vec<String> {
+    let mut out = Vec::new();
+    for oid in oids {
+        out.push(oid.to_hex());
+    }
+    out
+}
+
+#[partial]
+#[unconfined]
+fn twin_hexes(oids: &[exo_git::Oid]) -> Vec<String> {
+    let mut out = Vec::new();
+    for oid in oids {
+        out.push(oid.to_hex());
+    }
+    out
+}
+
+/// `exo_code_rt`'s inputs of a commit against the twin's `exo_code`'s, which are
+/// another crate's types: the files, the contents, their facts, and what the search
+/// reads of each content's metadata (size, lines, class, language).
+#[partial]
+#[unconfined]
+fn same_inputs(a: &Inputs, b: &exo_code::Inputs) {
+    assert!(a.files.len() == b.files.len(), "input files");
+    let mut i = 0;
+    while i < a.files.len() {
+        assert!(a.files[i].path == b.files[i].path, "input file path");
+        assert!(a.files[i].oid.to_hex() == b.files[i].oid.to_hex(), "input file oid");
+        i += 1;
+    }
+    assert!(a.oids.len() == b.oids.len(), "input oids");
+    let mut o = 0;
+    while o < a.oids.len() {
+        assert!(a.oids[o].to_hex() == b.oids[o].to_hex(), "input oid");
+        o += 1;
+    }
+    assert!(a.facts.len() == b.facts.len(), "input facts");
+    let mut f = 0;
+    while f < a.facts.len() {
+        assert!(facts_agree(&a.facts[f], &b.facts[f]), "input facts of a content");
+        f += 1;
+    }
+    assert!(a.metas.len() == b.metas.len(), "input metas");
+    let mut m = 0;
+    while m < a.metas.len() {
+        let (x, y) = (&a.metas[m], &b.metas[m]);
+        assert!(x.size == y.size && x.lines == y.lines, "meta size and lines");
+        assert!(same_class(x.class, y.class), "meta class");
+        assert!(lang_name(x.lang) == twin_lang_name(y.lang), "meta lang");
+        assert!(lang_name(x.shebang) == twin_lang_name(y.shebang), "meta shebang");
+        m += 1;
+    }
+}
 
 /// Both indexes of one commit: ours and the twin's, over the same contents.
 #[partial]
 #[unconfined]
 fn both_indexes(
     files: &BTreeMap<String, Vec<u8>>,
-) -> (MemBlobs, CodeIndex<MemSource>, exo_search::CodeIndex<MemSource>) {
-    let (mut blobs, inputs) = commit_of(files, exo_code::DEFAULT_MAX_TEXT_BYTES);
+) -> (MemBlobs, CodeIndex<MemSource>, exo_search::CodeIndex<exo_text::store::MemSource>) {
+    let (mut blobs, inputs) = commit_of(files, exo_code_rt::DEFAULT_MAX_TEXT_BYTES);
+    let twin_in = twin_inputs(files, exo_code::DEFAULT_MAX_TEXT_BYTES);
+    same_inputs(&inputs, &twin_in);
     let (text, stats) = memory_index(&inputs, &mut blobs).unwrap();
-    let (twin_text, twin_stats) = exo_search::memory_index(&inputs, &mut blobs).unwrap();
+    let (twin_text, twin_stats) = exo_search::memory_index(&twin_in, &mut blobs).unwrap();
     same_build_stats(&stats, &twin_stats);
     let commit = Oid::from_hex(COMMIT).unwrap();
-    let graph = exo_code::build(&inputs).unwrap();
-    let twin_graph = exo_code::build(&inputs).unwrap();
-    let ours = CodeIndex { repo: REPO.to_string(), commit, inputs: inputs.clone(), graph: Some(graph), text };
-    let twin = exo_search::CodeIndex { repo: REPO.to_string(), commit, inputs, graph: Some(twin_graph), text: twin_text };
+    let graph = exo_code_rt::build(&inputs).unwrap();
+    let twin_graph = exo_code::build(&twin_in).unwrap();
+    let ours = CodeIndex { repo: REPO.to_string(), commit, inputs, graph: Some(graph), text };
+    let twin = exo_search::CodeIndex {
+        repo: REPO.to_string(),
+        commit: twin_oid(&commit),
+        inputs: twin_in,
+        graph: Some(twin_graph),
+        text: twin_text,
+    };
     (blobs, ours, twin)
 }
 
@@ -48,7 +365,12 @@ fn both_indexes(
 #[unconfined]
 fn same_build_stats(a: &BuildStats, b: &exo_search::BuildStats) {
     assert!(a.added == b.added && a.bytes == b.bytes && a.removed == b.removed && a.not_text == b.not_text);
-    assert!(a.failed == b.failed);
+    assert!(a.failed.len() == b.failed.len(), "failed contents");
+    let mut k = 0;
+    while k < a.failed.len() {
+        assert!(a.failed[k].0.to_hex() == b.failed[k].0.to_hex() && a.failed[k].1 == b.failed[k].1, "failed content");
+        k += 1;
+    }
 }
 
 #[partial]
@@ -75,7 +397,7 @@ fn same_stats(a: &SearchStats, b: &exo_search::SearchStats) {
 #[partial]
 #[unconfined]
 fn same_hit(a: &Hit, b: &exo_search::Hit, what: &str) {
-    assert!(a.repo == b.repo && a.path == b.path && a.commit == b.commit, "{what}: place");
+    assert!(a.repo == b.repo && a.path == b.path && a.commit.to_hex() == b.commit.to_hex(), "{what}: place");
     assert!(a.line == b.line, "{what}: line {} against {}", a.line, b.line);
     assert!(a.symbol == b.symbol, "{what}: symbol");
     assert!(a.score.to_bits() == b.score.to_bits(), "{what}: score {} against {}", a.score, b.score);
@@ -96,7 +418,7 @@ fn same_result(
             assert!(a.next_offset == b.next_offset, "{what}: next_offset");
             assert!(a.total == b.total, "{what}: total {} against {}", a.total, b.total);
             same_stats(&a.stats, &b.stats);
-            assert!(a.groups == b.groups, "{what}: groups");
+            same_groups(&a.groups, &b.groups, what);
             match (&a.hits, &b.hits) {
                 (Some(x), Some(y)) => {
                     assert!(x.len() == y.len(), "{what}: page length");
@@ -115,22 +437,94 @@ fn same_result(
     }
 }
 
+/// Groups of one page, field by field. The two crates' `Group` types differ.
+#[partial]
+#[unconfined]
+fn same_groups(a: &Option<Vec<Group>>, b: &Option<Vec<exo_text::rank::Group>>, what: &str) {
+    match (a, b) {
+        (Some(x), Some(y)) => {
+            assert!(x.len() == y.len(), "{what}: group length");
+            let mut k = 0;
+            while k < x.len() {
+                assert!(x[k].key == y[k].key && x[k].count == y[k].count, "{what}: group {k}");
+                k += 1;
+            }
+        }
+        (None, None) => {}
+        _ => panic!("{what}: groups against hits"),
+    }
+}
+
 /// The same call through both crates.
 #[partial]
 #[unconfined]
 fn twin_request(r: &Request) -> exo_search::Request {
     exo_search::Request {
         query: exo_search::CodeQuery {
-            pattern: r.query.pattern.clone(),
+            pattern: twin_pattern(&r.query.pattern),
             path: r.query.path.clone(),
             langs: r.query.langs.clone(),
             kinds: r.query.kinds.clone(),
         },
-        group_by: r.group_by,
+        group_by: match r.group_by {
+            Some(by) => Some(twin_group(by)),
+            None => None,
+        },
         limit: r.limit,
         offset: r.offset,
         detailed: r.detailed,
         literal_fast_path: r.literal_fast_path,
+    }
+}
+
+/// One text match of this crate against the twin's, field by field.
+#[partial]
+#[unconfined]
+fn same_text_match(a: &Option<TextMatch>, b: &Option<exo_text::verify::TextMatch>, what: &str) {
+    match (a, b) {
+        (Some(x), Some(y)) => {
+            assert!(x.term_lines == y.term_lines, "{what}: term_lines");
+            assert!(x.lines.len() == y.lines.len(), "{what}: line count");
+            let mut k = 0;
+            while k < x.lines.len() {
+                assert!(x.lines[k].line == y.lines[k].line && x.lines[k].terms == y.lines[k].terms, "{what}: line {k}");
+                k += 1;
+            }
+        }
+        (None, None) => {}
+        _ => panic!("{what}: one text matched and the other did not"),
+    }
+}
+
+/// One collected search of this crate against the twin's, field by field.
+#[partial]
+#[unconfined]
+fn same_code_search(a: &CodeSearch, b: &exo_text::rank::CodeSearch, what: &str) {
+    assert!(a.repo == b.repo && a.terms == b.terms, "{what}: search");
+    assert!(a.files.len() == b.files.len(), "{what}: files");
+    let mut f = 0;
+    while f < a.files.len() {
+        let x = &a.files[f];
+        let y = &b.files[f];
+        assert!(x.path == y.path && x.lang == y.lang && x.total_lines == y.total_lines, "{what}: file {f}");
+        assert!(x.term_lines == y.term_lines && x.name_terms == y.name_terms && x.path_terms == y.path_terms, "{what}: file terms {f}");
+        assert!(x.lines.len() == y.lines.len() && x.symbols.len() == y.symbols.len(), "{what}: file rows {f}");
+        let mut k = 0;
+        while k < x.lines.len() {
+            let p = &x.lines[k];
+            let q = &y.lines[k];
+            assert!(p.line == q.line && p.terms == q.terms && p.def == q.def && p.named == q.named && p.symbol == q.symbol, "{what}: file line {f}.{k}");
+            k += 1;
+        }
+        let mut s = 0;
+        while s < x.symbols.len() {
+            let p = &x.symbols[s];
+            let q = &y.symbols[s];
+            assert!(p.local_id == q.local_id && p.kind == q.kind && p.name == q.name && p.qname == q.qname, "{what}: symbol {f}.{s}");
+            assert!(p.start_line == q.start_line && p.end_line == q.end_line && p.signature == q.signature, "{what}: symbol span {f}.{s}");
+            s += 1;
+        }
+        f += 1;
     }
 }
 
@@ -139,7 +533,7 @@ fn twin_request(r: &Request) -> exo_search::Request {
 fn compare_search(
     blobs: &mut MemBlobs,
     ours: &mut CodeIndex<MemSource>,
-    twin: &mut exo_search::CodeIndex<MemSource>,
+    twin: &mut exo_search::CodeIndex<exo_text::store::MemSource>,
     request: &Request,
 ) -> usize {
     let a = search(ours, blobs, request);
@@ -284,12 +678,24 @@ fn tie_searches(rng: &mut Rng) -> Vec<CodeSearch> {
 
 #[partial]
 #[unconfined]
-fn same_ranked(a: &[Ranked], b: &[Ranked]) {
+fn same_ranked(a: &[Ranked], b: &[exo_text::rank::Ranked]) {
     assert!(a.len() == b.len());
     let mut k = 0;
     while k < a.len() {
         assert!(a[k].search == b[k].search && a[k].file == b[k].file && a[k].line == b[k].line, "at {k}");
         assert!(a[k].score.to_bits() == b[k].score.to_bits(), "score at {k}");
+        k += 1;
+    }
+}
+
+/// Group counts of this crate against the twin's, field by field.
+#[partial]
+#[unconfined]
+fn same_group_list(a: &[Group], b: &[exo_text::rank::Group]) {
+    assert!(a.len() == b.len());
+    let mut k = 0;
+    while k < a.len() {
+        assert!(a[k].key == b[k].key && a[k].count == b[k].count, "group {k}");
         k += 1;
     }
 }
@@ -302,12 +708,13 @@ fn the_order_and_the_groups_agree() {
     let mut rng = Rng(0x5EED);
     for _ in 0..400 {
         let searches = tie_searches(&mut rng);
-        same_ranked(&order(&searches), &exo_search::order(&searches));
+        let twin = twin_searches(&searches);
+        same_ranked(&order(&searches), &exo_search::order(&twin));
         for by in [GroupBy::Path, GroupBy::Lang, GroupBy::Kind, GroupBy::Repo] {
-            assert!(group_counts(&searches, by) == exo_search::group_counts(&searches, by));
+            same_group_list(&group_counts(&searches, by), &exo_search::group_counts(&twin, twin_group(by)));
         }
     }
-    same_ranked(&order(&[]), &exo_search::order(&[]));
+    same_ranked(&order(&[]), &exo_search::order(&[] as &[exo_text::rank::CodeSearch]));
     // The searches of the corpus.
     let files = corpus(&mut Rng(3));
     let (mut blobs, mut ours, mut twin) = both_indexes(&files);
@@ -316,16 +723,70 @@ fn the_order_and_the_groups_agree() {
             Ok(m) => m,
             Err(_) => continue,
         };
-        let twin_matcher = exo_search::Matcher::new(&p).unwrap();
+        let twin_matcher = exo_search::Matcher::new(&twin_pattern(&p)).unwrap();
         let query = CodeQuery { pattern: p.clone(), path: None, langs: Vec::new(), kinds: Vec::new() };
-        let twin_query = exo_search::CodeQuery { pattern: p.clone(), path: None, langs: Vec::new(), kinds: Vec::new() };
+        let twin_query = exo_search::CodeQuery { pattern: twin_pattern(&p), path: None, langs: Vec::new(), kinds: Vec::new() };
         let a = collect(&mut ours, &mut blobs, &query, &matcher).unwrap();
         let b = exo_search::collect(&mut twin, &mut blobs, &twin_query, &twin_matcher).unwrap();
-        assert!(a.search == b.search && a.blobs == b.blobs && a.commit == b.commit, "{p:?}");
+        same_code_search(&a.search, &b.search, &format!("{p:?}"));
+        assert!(hexes(&a.blobs) == twin_hexes(&b.blobs) && a.commit.to_hex() == b.commit.to_hex(), "{p:?}");
         same_stats(&a.stats, &b.stats);
-        let searches = [a.search.clone(), b.search.clone()];
-        same_ranked(&order(&searches), &exo_search::order(&searches));
+        let searches = [a.search.clone(), twin_search_of_as_ours(&b.search)];
+        let twin_pair = twin_searches(&searches);
+        same_ranked(&order(&searches), &exo_search::order(&twin_pair));
     }
+}
+
+/// A twin search copied back into this crate's type, so both collected searches can
+/// be ranked together the way the original test ranked them.
+#[partial]
+#[unconfined]
+fn twin_search_of_as_ours(search: &exo_text::rank::CodeSearch) -> CodeSearch {
+    let mut files = Vec::new();
+    let mut f = 0;
+    while f < search.files.len() {
+        let file = &search.files[f];
+        let mut lines = Vec::new();
+        let mut k = 0;
+        while k < file.lines.len() {
+            let line = &file.lines[k];
+            lines.push(FileLine {
+                line: line.line,
+                terms: line.terms,
+                def: line.def,
+                named: line.named,
+                symbol: line.symbol,
+            });
+            k += 1;
+        }
+        let mut symbols = Vec::new();
+        let mut s = 0;
+        while s < file.symbols.len() {
+            let sym = &file.symbols[s];
+            symbols.push(SymSpan {
+                local_id: sym.local_id,
+                kind: sym.kind.clone(),
+                name: sym.name.clone(),
+                qname: sym.qname.clone(),
+                start_line: sym.start_line,
+                end_line: sym.end_line,
+                signature: sym.signature.clone(),
+            });
+            s += 1;
+        }
+        files.push(FileMatch {
+            path: file.path.clone(),
+            lang: file.lang.clone(),
+            total_lines: file.total_lines,
+            term_lines: file.term_lines.clone(),
+            lines,
+            symbols,
+            name_terms: file.name_terms,
+            path_terms: file.path_terms,
+        });
+        f += 1;
+    }
+    CodeSearch { repo: search.repo.clone(), terms: search.terms, files }
 }
 
 /// Scores as shares, bit for bit, at the edges.
@@ -527,7 +988,7 @@ fn compiled_patterns_agree() {
     for p in &all {
         let words = query_words(&p.query);
         assert!(words == twin_query_words(&p.query), "{p:?}");
-        match (expressions(&p.query, mode_of(p.mode), p.case_sensitive), p.expressions()) {
+        match (expressions(&p.query, mode_of(p.mode), p.case_sensitive), twin_pattern(p).expressions()) {
             (Ok(a), Ok(b)) => {
                 assert!(a.len() == b.len());
                 let mut k = 0;
@@ -540,11 +1001,11 @@ fn compiled_patterns_agree() {
             _ => panic!("{p:?}: expressions"),
         }
         for fast in [true, false] {
-            match (Matcher::with_options(p, fast), exo_search::Matcher::with_options(p, fast)) {
+            match (Matcher::with_options(p, fast), exo_search::Matcher::with_options(&twin_pattern(p), fast)) {
                 (Ok(a), Ok(b)) => {
                     assert!(a.terms() == b.terms() && a.literal_terms() == b.literal_terms(), "{p:?}");
                     for (_, text) in texts(&files) {
-                        assert!(a.match_text(text) == b.match_text(text), "{p:?}");
+                        same_text_match(&a.match_text(text), &b.match_text(text), &format!("{p:?}"));
                     }
                     for s in ["src/price.rs", "price", "", "PRICE quote"] {
                         assert!(a.terms_matching(s) == b.terms_matching(s));
@@ -589,12 +1050,14 @@ fn pages_agree() {
 #[unconfined]
 fn text_batches_agree() {
     let files = corpus(&mut Rng(13));
-    let (mut blobs, inputs): (MemBlobs, Inputs) = commit_of(&files, exo_code::DEFAULT_MAX_TEXT_BYTES);
+    let (mut blobs, inputs): (MemBlobs, Inputs) = commit_of(&files, exo_code_rt::DEFAULT_MAX_TEXT_BYTES);
+    let twin_in = twin_inputs(&files, exo_code::DEFAULT_MAX_TEXT_BYTES);
+    same_inputs(&inputs, &twin_in);
     let mut present: Vec<u64> = Vec::new();
     let mut k = 0;
     for oid in &inputs.oids {
         if k % 3 == 0 {
-            present.push(exo_code::blob_id(oid));
+            present.push(exo_code_rt::blob_id(oid));
         }
         k += 1;
     }
@@ -602,7 +1065,7 @@ fn text_batches_agree() {
     present.sort_unstable();
     for p in [Vec::new(), present] {
         let (a, sa) = text_batch(&p, &inputs, &mut blobs);
-        let (b, sb) = exo_search::text_batch(&p, &inputs, &mut blobs);
+        let (b, sb) = exo_search::text_batch(&p, &twin_in, &mut blobs);
         same_build_stats(&sa, &sb);
         assert!(a.is_empty() == b.is_empty());
         if !a.is_empty() {
@@ -611,11 +1074,11 @@ fn text_batches_agree() {
     }
     // A content that cannot be read now.
     let missing = *inputs.oids.first().unwrap();
-    blobs.blobs.remove(&missing);
+    blobs.remove(&missing);
     let (_, sa) = text_batch(&[], &inputs, &mut blobs);
-    let (_, sb) = exo_search::text_batch(&[], &inputs, &mut blobs);
+    let (_, sb) = exo_search::text_batch(&[], &twin_in, &mut blobs);
     same_build_stats(&sa, &sb);
-    assert!(blobs.size(&missing).is_err());
+    assert!(BlobSource::size(&mut blobs, &missing).is_err());
 }
 
 /// A content that cannot be read when searched: each of several contents of the corpus
@@ -630,7 +1093,7 @@ fn unreadable_contents_fail_alike() {
     let mut failed = 0;
     let mut gone = 0;
     while gone < oids.len() && gone < 4 {
-        let kept = blobs.blobs.remove(&oids[gone]).unwrap();
+        let kept = blobs.remove(&oids[gone]).unwrap();
         for p in queries(0x0BAD_B10B + gone as u64, &files) {
             for fast in [true, false] {
                 let mut request = Request::new(p.clone());
@@ -642,7 +1105,7 @@ fn unreadable_contents_fail_alike() {
                 compare_search(&mut blobs, &mut ours, &mut twin, &request);
             }
         }
-        blobs.blobs.insert(oids[gone], kept);
+        blobs.insert(&oids[gone], kept);
         gone += 1;
     }
     assert!(failed > 0, "no search read a missing content");
@@ -675,22 +1138,49 @@ fn annotations_agree() {
                 });
             }
         }
-        let lines = exo_text::verify::split_lines(text);
+        let lines = exo_text_rt::verify::split_lines(text);
         for sym in &symbols {
-            assert!(definition_line(sym, &lines) == exo_search::definition_line(sym, &lines));
+            assert!(definition_line(sym, &lines) == exo_search::definition_line(&twin_sym(sym), &lines));
         }
         for q in ["price", "q", "Quote", "fn", "e"] {
             let p = pattern(q, SearchMode::Literal, false);
             let m = Matcher::new(&p).unwrap();
-            let tm = exo_search::Matcher::new(&p).unwrap();
+            let tm = exo_search::Matcher::new(&twin_pattern(&p)).unwrap();
             let found = match m.match_text(text) {
                 Some(found) => found.lines,
                 None => continue,
             };
+            let mut twin_found = Vec::new();
+            let mut n = 0;
+            while n < found.len() {
+                twin_found.push(twin_line_match(&found[n]));
+                n += 1;
+            }
+            let mut twin_symbols = Vec::new();
+            let mut s = 0;
+            while s < symbols.len() {
+                twin_symbols.push(twin_sym(&symbols[s]));
+                s += 1;
+            }
             for kinds in [vec![], vec!["function".to_string()], vec!["struct".to_string(), "field".to_string()]] {
                 let a = annotate(&found, symbols.clone(), text, &kinds, &m);
-                let b = exo_search::annotate(&found, symbols.clone(), text, &kinds, &tm);
-                assert!(a == b, "{path} {q}");
+                let b = exo_search::annotate(&twin_found, twin_symbols.clone(), text, &kinds, &tm);
+                assert!(a.0.len() == b.0.len() && a.1.len() == b.1.len(), "{path} {q}");
+                let mut k = 0;
+                while k < a.0.len() {
+                    let x = &a.0[k];
+                    let y = &b.0[k];
+                    assert!(x.line == y.line && x.terms == y.terms && x.def == y.def && x.named == y.named && x.symbol == y.symbol, "{path} {q} line {k}");
+                    k += 1;
+                }
+                let mut t = 0;
+                while t < a.1.len() {
+                    let x = &a.1[t];
+                    let y = &b.1[t];
+                    assert!(x.local_id == y.local_id && x.kind == y.kind && x.name == y.name && x.qname == y.qname, "{path} {q} symbol {t}");
+                    assert!(x.start_line == y.start_line && x.end_line == y.end_line && x.signature == y.signature, "{path} {q} span {t}");
+                    t += 1;
+                }
             }
         }
     }
@@ -709,9 +1199,11 @@ fn text_directories_agree() {
     let _ = std::fs::remove_dir_all(ours_dir.parent().unwrap());
     let _ = std::fs::remove_dir_all(twin_dir.parent().unwrap());
     let mut files = code_fixture();
-    let (mut blobs, inputs) = commit_of(&files, exo_code::DEFAULT_MAX_TEXT_BYTES);
+    let (mut blobs, inputs) = commit_of(&files, exo_code_rt::DEFAULT_MAX_TEXT_BYTES);
+    let twin_in = twin_inputs(&files, exo_code::DEFAULT_MAX_TEXT_BYTES);
+    same_inputs(&inputs, &twin_in);
     let (ours_opened, ours_stats) = sync_text_dir(&ours_dir, &inputs, &mut blobs, 8).unwrap();
-    let (twin_opened, twin_stats) = exo_search::sync_text_dir(&twin_dir, &inputs, &mut blobs, 8).unwrap();
+    let (twin_opened, twin_stats) = exo_search::sync_text_dir(&twin_dir, &twin_in, &mut blobs, 8).unwrap();
     same_build_stats(&ours_stats, &twin_stats);
     assert!(ours_opened.run_count() == twin_opened.run_count());
     let request = {
@@ -722,15 +1214,15 @@ fn text_directories_agree() {
     let mut ours_index = CodeIndex {
         repo: REPO.to_string(),
         commit: Oid::from_hex(COMMIT).unwrap(),
-        inputs: inputs.clone(),
-        graph: Some(exo_code::build(&inputs).unwrap()),
+        inputs: inputs.copy(),
+        graph: Some(exo_code_rt::build(&inputs).unwrap()),
         text: ours_opened.index().unwrap(),
     };
     let mut twin_index = exo_search::CodeIndex {
         repo: REPO.to_string(),
-        commit: Oid::from_hex(COMMIT).unwrap(),
-        inputs: inputs.clone(),
-        graph: Some(exo_code::build(&inputs).unwrap()),
+        commit: exo_git::Oid::from_hex(COMMIT).unwrap(),
+        inputs: twin_in.clone(),
+        graph: Some(exo_code::build(&twin_in).unwrap()),
         text: twin_opened.index().unwrap(),
     };
     same_result(
@@ -742,9 +1234,11 @@ fn text_directories_agree() {
     files.insert("src/extra.rs".to_string(), b"fn price_lookup_extra() {}\n".to_vec());
     files.remove("copy/README.md");
     files.remove("README.md");
-    let (mut blobs, inputs) = commit_of(&files, exo_code::DEFAULT_MAX_TEXT_BYTES);
+    let (mut blobs, inputs) = commit_of(&files, exo_code_rt::DEFAULT_MAX_TEXT_BYTES);
+    let twin_in = twin_inputs(&files, exo_code::DEFAULT_MAX_TEXT_BYTES);
+    same_inputs(&inputs, &twin_in);
     let (ours_opened, ours_stats) = sync_text_dir(&ours_dir, &inputs, &mut blobs, 2).unwrap();
-    let (twin_opened, twin_stats) = exo_search::sync_text_dir(&twin_dir, &inputs, &mut blobs, 2).unwrap();
+    let (twin_opened, twin_stats) = exo_search::sync_text_dir(&twin_dir, &twin_in, &mut blobs, 2).unwrap();
     same_build_stats(&ours_stats, &twin_stats);
     assert!(ours_stats.removed > 0, "the README content left with its last copy");
     assert!(ours_opened.run_count() == twin_opened.run_count());
@@ -752,15 +1246,15 @@ fn text_directories_agree() {
     let mut ours_index = CodeIndex {
         repo: REPO.to_string(),
         commit: Oid::from_hex(COMMIT).unwrap(),
-        inputs: inputs.clone(),
-        graph: Some(exo_code::build(&inputs).unwrap()),
+        inputs: inputs.copy(),
+        graph: Some(exo_code_rt::build(&inputs).unwrap()),
         text: ours_opened.index().unwrap(),
     };
     let mut twin_index = exo_search::CodeIndex {
         repo: REPO.to_string(),
-        commit: Oid::from_hex(COMMIT).unwrap(),
-        inputs: inputs.clone(),
-        graph: Some(exo_code::build(&inputs).unwrap()),
+        commit: exo_git::Oid::from_hex(COMMIT).unwrap(),
+        inputs: twin_in.clone(),
+        graph: Some(exo_code::build(&twin_in).unwrap()),
         text: twin_opened.index().unwrap(),
     };
     same_result(
@@ -771,23 +1265,25 @@ fn text_directories_agree() {
 
     // A third commit takes the run count past max_runs, so both sides merge.
     files.insert("src/extra2.rs".to_string(), b"fn price_lookup_again() {}\n".to_vec());
-    let (mut blobs, inputs) = commit_of(&files, exo_code::DEFAULT_MAX_TEXT_BYTES);
+    let (mut blobs, inputs) = commit_of(&files, exo_code_rt::DEFAULT_MAX_TEXT_BYTES);
+    let twin_in = twin_inputs(&files, exo_code::DEFAULT_MAX_TEXT_BYTES);
+    same_inputs(&inputs, &twin_in);
     let (ours_opened, ours_stats) = sync_text_dir(&ours_dir, &inputs, &mut blobs, 2).unwrap();
-    let (twin_opened, twin_stats) = exo_search::sync_text_dir(&twin_dir, &inputs, &mut blobs, 2).unwrap();
+    let (twin_opened, twin_stats) = exo_search::sync_text_dir(&twin_dir, &twin_in, &mut blobs, 2).unwrap();
     same_build_stats(&ours_stats, &twin_stats);
     assert!(ours_opened.run_count() == 1 && twin_opened.run_count() == 1, "runs past max_runs are merged");
     let mut ours_index = CodeIndex {
         repo: REPO.to_string(),
         commit: Oid::from_hex(COMMIT).unwrap(),
-        inputs: inputs.clone(),
-        graph: Some(exo_code::build(&inputs).unwrap()),
+        inputs: inputs.copy(),
+        graph: Some(exo_code_rt::build(&inputs).unwrap()),
         text: ours_opened.index().unwrap(),
     };
     let mut twin_index = exo_search::CodeIndex {
         repo: REPO.to_string(),
-        commit: Oid::from_hex(COMMIT).unwrap(),
-        inputs: inputs.clone(),
-        graph: Some(exo_code::build(&inputs).unwrap()),
+        commit: exo_git::Oid::from_hex(COMMIT).unwrap(),
+        inputs: twin_in.clone(),
+        graph: Some(exo_code::build(&twin_in).unwrap()),
         text: twin_opened.index().unwrap(),
     };
     same_result(
@@ -798,7 +1294,7 @@ fn text_directories_agree() {
 
     // The same commit again: nothing added, nothing removed, and the run count stays.
     let (ours_again, ours_stats) = sync_text_dir(&ours_dir, &inputs, &mut blobs, 2).unwrap();
-    let (twin_again, twin_stats) = exo_search::sync_text_dir(&twin_dir, &inputs, &mut blobs, 2).unwrap();
+    let (twin_again, twin_stats) = exo_search::sync_text_dir(&twin_dir, &twin_in, &mut blobs, 2).unwrap();
     same_build_stats(&ours_stats, &twin_stats);
     assert!(ours_stats.added == 0 && ours_stats.removed == 0, "an unchanged commit writes nothing");
     assert!(ours_again.run_count() == 1 && twin_again.run_count() == 1);
@@ -809,7 +1305,7 @@ fn text_directories_agree() {
     std::fs::write(&twin_file, b"x").unwrap();
     match (
         sync_text_dir(&file.join("under"), &inputs, &mut blobs, 8),
-        exo_search::sync_text_dir(&twin_file.join("under"), &inputs, &mut blobs, 8),
+        exo_search::sync_text_dir(&twin_file.join("under"), &twin_in, &mut blobs, 8),
     ) {
         (Err(a), Err(b)) => {
             // The two directories differ, and the IO message starts with the path.
@@ -940,7 +1436,7 @@ fn write_fixture_repo(root: &std::path::Path) -> (Oid, Oid, Oid) {
     let b = write_loose(&git, Kind::Blob, b"fn other() { price_lookup(); }\n");
     let nested = write_loose(&git, Kind::Blob, b"fn nested() { price_lookup(); }\n");
     let bin = write_loose(&git, Kind::Blob, &[0, 1, 2, 0]);
-    let big_body = vec![b'x'; (exo_code::DEFAULT_MAX_TEXT_BYTES as usize) + 1];
+    let big_body = vec![b'x'; (exo_code_rt::DEFAULT_MAX_TEXT_BYTES as usize) + 1];
     let big = write_loose(&git, Kind::Blob, &big_body);
     let src = write_loose(&git, Kind::Tree, &tree_bytes(&[(b"100644", "c.rs", nested)]));
     let tree = write_loose(
@@ -961,7 +1457,7 @@ fn write_fixture_repo(root: &std::path::Path) -> (Oid, Oid, Oid) {
     );
     let commit = write_loose(&git, Kind::Commit, commit_body.as_bytes());
     std::fs::write(git.join("HEAD"), "ref: refs/heads/main\n").unwrap();
-    std::fs::write(git.join("refs").join("heads").join("main"), format!("{commit}\n")).unwrap();
+    std::fs::write(git.join("refs").join("heads").join("main"), format!("{}\n", commit.to_hex())).unwrap();
     (a, b, big)
 }
 
@@ -996,10 +1492,16 @@ fn repo_search_of_a_checkout_agrees() {
     assert!(ours_debug.starts_with("RepoSearch"), "RepoSearch debug");
     assert!(ours_debug.contains(&format!("{:?}", ours.built)), "RepoSearch debug holds the build");
     assert!(format!("{:?}", ours.built) == format!("{:?}", twin.built), "build debug");
-    assert!(ours.index.commit == twin.index.commit);
+    assert!(ours.index.commit.to_hex() == twin.index.commit.to_hex());
     assert!(ours.index.repo == twin.index.repo);
-    assert!(ours.index.inputs == twin.index.inputs, "commit inputs");
-    assert!(ours.index.graph == twin.index.graph, "commit graph");
+    same_inputs(&ours.index.inputs, &twin.index.inputs);
+    match (&ours.index.graph, &twin.index.graph) {
+        (Some(g), Some(t)) => {
+            assert!(exo_graph_rt::codec::encode(g) == exo_graph::encode(t), "commit graph, as encoded");
+        }
+        (None, None) => {}
+        _ => panic!("commit graph on one side only"),
+    }
     assert!(ours.index.graph.is_some(), "the fixture builds a graph");
 
     let request = Request::new(pattern("price_lookup", SearchMode::Literal, false));
@@ -1008,8 +1510,8 @@ fn repo_search_of_a_checkout_agrees() {
     same_result(&answer, &twin_answer, "fixture search");
     assert!(answer.as_ref().unwrap().total >= 3, "the text files, including the nested one, hold the word");
     assert!(ours.source.cached_bytes() == twin.source.cached_bytes());
-    assert!(ours.source.size(&a).unwrap() == twin.source.size(&a).unwrap());
-    assert!(ours.source.read(&a).unwrap() == twin.source.read(&a).unwrap());
+    assert!(ours.source.size(&a).unwrap() == twin.source.size(&twin_oid(&a)).unwrap());
+    assert!(ours.source.read(&a).unwrap() == twin.source.read(&twin_oid(&a)).unwrap());
     ours.source.clear_cache();
     twin.source.clear_cache();
     assert!(ours.source.cached_bytes() == 0 && twin.source.cached_bytes() == 0);
@@ -1021,16 +1523,16 @@ fn repo_search_of_a_checkout_agrees() {
     // the next one. A content past the text limit is never kept. A later size of a
     // kept content comes from the cache.
     let mut none = RepoSource::new(Repo::open(&root).unwrap(), 0);
-    let mut twin_none = exo_search::RepoSource::new(Repo::open(&root).unwrap(), 0);
-    assert!(none.read(&a).unwrap() == twin_none.read(&a).unwrap());
+    let mut twin_none = exo_search::RepoSource::new(exo_git::Repo::open(&root).unwrap(), 0);
+    assert!(none.read(&a).unwrap() == twin_none.read(&twin_oid(&a)).unwrap());
     assert!(none.cached_bytes() == 0 && twin_none.cached_bytes() == 0);
 
     let a_len = b"fn price_lookup() {}\n".len() as u64;
     let repo = Repo::open(&root).unwrap();
-    let twin_repo = Repo::open(&root).unwrap();
+    let twin_repo = exo_git::Repo::open(&root).unwrap();
     let mut tight = RepoSource::new(repo, a_len);
     let mut twin_tight = exo_search::RepoSource::new(twin_repo, a_len);
-    assert!(tight.read(&a).unwrap() == twin_tight.read(&a).unwrap());
+    assert!(tight.read(&a).unwrap() == twin_tight.read(&twin_oid(&a)).unwrap());
     assert!(tight.cached_bytes() == a_len && twin_tight.cached_bytes() == a_len);
     // Take the object away: a size that still answers came from the cache, and a
     // fresh source cannot size the same id.
@@ -1038,33 +1540,33 @@ fn repo_search_of_a_checkout_agrees() {
     let object = root.join(".git").join("objects").join(&sub).join(&file);
     let saved = std::fs::read(&object).unwrap();
     std::fs::remove_file(&object).unwrap();
-    assert!(tight.size(&a).unwrap() == a_len && twin_tight.size(&a).unwrap() == a_len, "size from the cache");
+    assert!(tight.size(&a).unwrap() == a_len && twin_tight.size(&twin_oid(&a)).unwrap() == a_len, "size from the cache");
     assert!(tight.read(&a).unwrap() == b"fn price_lookup() {}\n", "read from the cache");
-    assert!(twin_tight.read(&a).unwrap() == b"fn price_lookup() {}\n", "twin read from the cache");
+    assert!(twin_tight.read(&twin_oid(&a)).unwrap() == b"fn price_lookup() {}\n", "twin read from the cache");
     let mut fresh = RepoSource::new(Repo::open(&root).unwrap(), 0);
-    let mut twin_fresh = exo_search::RepoSource::new(Repo::open(&root).unwrap(), 0);
-    match (fresh.size(&a), twin_fresh.size(&a)) {
+    let mut twin_fresh = exo_search::RepoSource::new(exo_git::Repo::open(&root).unwrap(), 0);
+    match (fresh.size(&a), twin_fresh.size(&twin_oid(&a))) {
         (Err(ours_err), Err(twin_err)) => {
             assert!(ours_err == twin_err, "size without the object: {ours_err} against {twin_err}");
         }
         _ => panic!("size of a missing object should fail on both"),
     }
-    match (fresh.read(&a), twin_fresh.read(&a)) {
+    match (fresh.read(&a), twin_fresh.read(&twin_oid(&a))) {
         (Err(ours_err), Err(twin_err)) => {
             assert!(ours_err == twin_err, "read without the object: {ours_err} against {twin_err}");
         }
         _ => panic!("read of a missing object should fail on both"),
     }
     std::fs::write(&object, &saved).unwrap();
-    assert!(tight.read(&b).unwrap() == twin_tight.read(&b).unwrap());
+    assert!(tight.read(&b).unwrap() == twin_tight.read(&twin_oid(&b)).unwrap());
     assert!(tight.cached_bytes() == a_len && twin_tight.cached_bytes() == a_len, "a full budget keeps nothing more");
 
     // A budget with room still does not keep a content past the text limit.
     let mut roomy = RepoSource::new(Repo::open(&root).unwrap(), DEFAULT_CACHE_BYTES);
-    let mut twin_roomy = exo_search::RepoSource::new(Repo::open(&root).unwrap(), exo_search::DEFAULT_CACHE_BYTES);
-    assert!(roomy.read(&big).unwrap().len() as u64 == exo_code::DEFAULT_MAX_TEXT_BYTES + 1);
+    let mut twin_roomy = exo_search::RepoSource::new(exo_git::Repo::open(&root).unwrap(), exo_search::DEFAULT_CACHE_BYTES);
+    assert!(roomy.read(&big).unwrap().len() as u64 == exo_code_rt::DEFAULT_MAX_TEXT_BYTES + 1);
     assert!(roomy.cached_bytes() == 0, "a content past the text limit is not kept");
-    assert!(twin_roomy.read(&big).unwrap().len() as u64 == exo_code::DEFAULT_MAX_TEXT_BYTES + 1);
+    assert!(twin_roomy.read(&twin_oid(&big)).unwrap().len() as u64 == exo_code_rt::DEFAULT_MAX_TEXT_BYTES + 1);
     assert!(twin_roomy.cached_bytes() == 0);
 
     // An unknown revision, and a commit the repository does not have.
@@ -1078,7 +1580,7 @@ fn repo_search_of_a_checkout_agrees() {
     let (mut source, _) = open_repo(&root, "HEAD").unwrap();
     let (mut twin_source, _) = exo_search::open_repo(&root, "HEAD").unwrap();
     let missing_commit = Oid::from_hex("ffffffffffffffffffffffffffffffffffffffff").unwrap();
-    match (commit_inputs(&mut source, &missing_commit), exo_search::commit_inputs(&mut twin_source, &missing_commit)) {
+    match (commit_inputs(&mut source, &missing_commit), exo_search::commit_inputs(&mut twin_source, &twin_oid(&missing_commit))) {
         (Err(ours_err), Err(twin_err)) => {
             assert!(format!("{ours_err}") == format!("{twin_err}"), "missing commit");
             assert!(format!("{ours_err:?}") == format!("{twin_err:?}"), "missing commit debug");
