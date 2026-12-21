@@ -505,8 +505,12 @@ fn keys_with_dots_and_white_space() {
         toml_answer("a . b = 1\na.\t\"c\" = 2\n[ x . 'y' ]\nz = { p . q = 3 }\n"),
         "ok {\"a\"={\"b\"=i1,\"c\"=i2,},\"x\"={\"y\"={\"z\"={\"p\"={\"q\"=i3,},},},},}"
     );
-    assert!(toml_answer("a. = 1\n").starts_with("err "));
-    assert!(toml_answer("a . . b = 1\n").starts_with("err "));
+    // A dot with no key after it reads an empty bare key, which is refused.
+    let empty = "unquoted keys cannot be empty";
+    let at_end = toml_answer("a. = 1\n");
+    assert!(at_end.starts_with("err TOML parse error at line 1, column 4") && at_end.contains(empty), "{at_end}");
+    let twice = toml_answer("a . . b = 1\n");
+    assert!(twice.starts_with("err TOML parse error at line 1, column 5") && twice.contains(empty), "{twice}");
     let c = Config::parse("schema = 2\n\"organisation\" = \"alex\"\n").unwrap();
     assert_eq!(c.principal, "alex");
     let missing = refusal("schema = 2\n");

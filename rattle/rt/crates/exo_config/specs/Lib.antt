@@ -481,7 +481,7 @@ item_string (make_item _ value) = value_string value
 abbrev pub entry_string : EntryM → Option (List ℕ)
 entry_string (make_entry _ item) = item_string item
 
--- The string under the root table's key `name`: `None` when the key is missing or
+-- The string under a table's key `name`: `None` when the key is missing or
 -- does not hold a string.
 abbrev pub table_string : List ℕ → TableM → Option (List ℕ)
 table_string name (make_table entries _ _ _) = last_of name entry_string None entries
