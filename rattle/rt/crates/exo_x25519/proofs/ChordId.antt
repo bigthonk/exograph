@@ -1,0 +1,266 @@
+-- The two chord u-coordinates multiply to the cleared difference identity.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from native.Nat use add_comm, mul-add, mul_assoc, mul_comm, one-mul
+from Rattle.exo_x25519_rt.crate.proofs.Chord use du, u-diff, u-sum
+from Rattle.exo_x25519_rt.crate.proofs.ChordU use diff-cleared, subm-ge, sum-cleared
+from Rattle.exo_x25519_rt.crate.proofs.Cong use C, cadd, ccancel, cmul, cmul-l, cmul-r, cof, to
+from Rattle.exo_x25519_rt.crate.proofs.Form use curve-c
+from Rattle.exo_x25519_rt.crate.proofs.Lemmas use p_pos
+from Rattle.exo_x25519_rt.crate.proofs.Mod use inv-c, sub-c
+from Rattle.exo_x25519_rt.specs.Curve use Inverts, curve_a, on_curve, subm
+from Rattle.exo_x25519_rt.specs.Field use p
+from Rattle.exo_x25519_rt.specs.Ladder use finv
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The modular difference squares like the forward gap when the second residue
+-- is at least the first and both are below p.
+pub du-sq-ge : (u2 u3 : ℕ) → u2 ≤ u3 → u2 < p → u3 < p →
+    C p (du u3 u2 * du u3 u2) ((u3 - u2) * (u3 - u2))
+unfolding du
+du-sq-ge u2 u3 ge l2 l3 =
+  cof (ap (λ t. t * t) (subm-ge u3 u2 ge l3 l2))
+
+abbrev pub curve-f : ℕ → ℕ
+curve-f u = u * (u * u + curve_a * u + 1)
+
+-- The curve equation, with the right side named.
+f-c : (cb u v : ℕ) → on_curve cb u v → C p (cb * (v * v)) (curve-f u)
+unfolding curve-f
+f-c cb u v curve = curve-c cb u v curve
+
+-- Cancel a nonzero factor from both sides.
+pub cancel-factor : Inverts → (x y w : ℕ) → ¬ (w % p ≡ 0) →
+    C p (x * w) (y * w) → C p x y
+cancel-factor inv x y w nw h =
+  let invw : C p (w * finv w) 1 = inv-c inv w nw in
+  let start : C p x (x * 1) =
+    to {p = p} (x * 1) (sym (one-mul x) ∙ mul_comm 1 x) in
+  let opened : C p (x * 1) (x * (w * finv w)) = cmul-l x (sym invw) in
+  let assoc : C p (x * (w * finv w)) (x * w * finv w) =
+    to {p = p} (x * w * finv w) (sym (mul_assoc x w (finv w))) in
+  let moved : C p (x * w * finv w) (y * w * finv w) = cmul-r h (finv w) in
+  let back : C p (y * w * finv w) (y * (w * finv w)) =
+    to {p = p} (y * (w * finv w)) (mul_assoc y w (finv w)) in
+  let closed : C p (y * (w * finv w)) (y * 1) = cmul-l y invw in
+  let done : C p (y * 1) y = to {p = p} y (mul_comm y 1 ∙ one-mul y) in
+  start ∙ opened ∙ assoc ∙ moved ∙ back ∙ closed ∙ done
+
+-- The two cleared slopes, multiplied.
+prod-cleared : Inverts → (cb u2 v2 u3 v3 : ℕ) →
+    u2 < p → u3 < p → ¬ (u2 ≡ u3) →
+    C p (((u-sum cb u2 v2 u3 v3 + (curve_a + (u2 + u3))) * (du u3 u2 * du u3 u2))
+        * ((u-diff cb u2 v2 u3 v3 + (curve_a + (u2 + u3))) * (du u3 u2 * du u3 u2)))
+      ((cb * (subm v3 v2 * subm v3 v2)) * (cb * ((v2 + v3) * (v2 + v3))))
+prod-cleared inv cb u2 v2 u3 v3 l2 l3 ne =
+  cmul (sum-cleared inv cb u2 v2 u3 v3 l2 l3 ne)
+    (diff-cleared inv cb u2 v2 u3 v3 l2 l3 ne)
+
+right-dist : (a b c : ℕ) → (a + b) * c ≡ a * c + b * c
+right-dist a b c =
+  mul_comm (a + b) c ∙ mul-add c a b ∙ ap (λ t. t + c * b) (mul_comm c a)
+    ∙ ap (λ t. a * c + t) (mul_comm c b)
+
+v-left : (dv v2 v3 : ℕ) →
+    dv * (v2 + v3) + v2 * v2 + v2 * v3 ≡ (dv + v2) * (v2 + v3)
+v-left dv v2 v3 =
+  let opened : v2 * (v2 + v3) ≡ v2 * v2 + v2 * v3 = mul-add v2 v2 v3 in
+  let split : (dv + v2) * (v2 + v3) ≡ dv * (v2 + v3) + v2 * (v2 + v3) =
+    right-dist dv v2 (v2 + v3) in
+  let assoc : dv * (v2 + v3) + v2 * v2 + v2 * v3
+      ≡ dv * (v2 + v3) + (v2 * v2 + v2 * v3) = omega in
+  let folded : dv * (v2 + v3) + (v2 * v2 + v2 * v3) ≡ dv * (v2 + v3) + v2 * (v2 + v3) =
+    ap (λ t. dv * (v2 + v3) + t) (sym opened) in
+  assoc ∙ folded ∙ sym split
+
+v-right : (v2 v3 : ℕ) →
+    v3 * (v2 + v3) + v2 * v2 ≡ v3 * v3 + v2 * v3 + v2 * v2
+v-right v2 v3 =
+  let opened : v3 * (v2 + v3) ≡ v3 * v2 + v3 * v3 = mul-add v3 v2 v3 in
+  let swapped : v3 * v2 ≡ v2 * v3 = mul_comm v3 v2 in
+  let reordered : v3 * v2 + v3 * v3 ≡ v3 * v3 + v2 * v3 =
+    ap (λ t. t + v3 * v3) swapped ∙ add_comm (v2 * v3) (v3 * v3) in
+  ap (λ t. t + v2 * v2) (opened ∙ reordered)
+    ∙ (omega)
+
+
+v-assoc-l : (a b c : ℕ) → a + b + c ≡ (a + b) + c
+v-assoc-l a b c = omega
+
+v-assoc-r : (a b c : ℕ) → a + b + c ≡ (a + c) + b
+v-assoc-r a b c = omega
+
+-- The product of the v-difference and the v-sum is the difference of the squares.
+pub v-prod : (v2 v3 : ℕ) →
+    C p (subm v3 v2 * (v2 + v3) + v2 * v2) (v3 * v3)
+v-prod v2 v3 =
+  let dv = subm v3 v2 in
+  let hit : C p (dv + v2) v3 = sub-c v3 v2 in
+  let scaled : C p ((dv + v2) * (v2 + v3)) (v3 * (v2 + v3)) = cmul-r hit (v2 + v3) in
+  let left : C p (dv * (v2 + v3) + v2 * v2 + v2 * v3) ((dv + v2) * (v2 + v3)) =
+    to {p = p} ((dv + v2) * (v2 + v3)) (v-left dv v2 v3) in
+  let reached : C p (dv * (v2 + v3) + v2 * v2 + v2 * v3) (v3 * (v2 + v3)) =
+    left ∙ scaled in
+  let opened : C p (v3 * (v2 + v3)) (v3 * v3 + v2 * v3) =
+    to {p = p} (v3 * v2 + v3 * v3) (mul-add v3 v2 v3)
+      ∙ to {p = p} (v2 * v3 + v3 * v3) (ap (λ t. t + v3 * v3) (mul_comm v3 v2))
+      ∙ to {p = p} (v3 * v3 + v2 * v3) (add_comm (v2 * v3) (v3 * v3)) in
+  let both : C p ((dv * (v2 + v3) + v2 * v2) + v2 * v3) (v3 * v3 + v2 * v3) =
+    (to {p = p} (dv * (v2 + v3) + v2 * v2 + v2 * v3)
+        (sym (v-assoc-l (dv * (v2 + v3)) (v2 * v2) (v2 * v3))))
+      ∙ reached ∙ opened in
+  ccancel p_pos both
+
+-- B times that v-product is the difference of the curve values.
+pub f-diff : (cb u2 v2 u3 v3 : ℕ) → on_curve cb u2 v2 → on_curve cb u3 v3 →
+    C p (cb * (subm v3 v2 * (v2 + v3)) + curve-f u2) (curve-f u3)
+f-diff cb u2 v2 u3 v3 c2 c3 =
+  let vp = v-prod v2 v3 in
+  let scaled : C p (cb * (subm v3 v2 * (v2 + v3) + v2 * v2)) (cb * (v3 * v3)) =
+    cmul-l cb vp in
+  let opened : C p (cb * (subm v3 v2 * (v2 + v3)) + cb * (v2 * v2))
+      (cb * (subm v3 v2 * (v2 + v3) + v2 * v2)) =
+    to {p = p} (cb * (subm v3 v2 * (v2 + v3) + v2 * v2))
+      (sym (mul-add cb (subm v3 v2 * (v2 + v3)) (v2 * v2))) in
+  let left : C p (cb * (subm v3 v2 * (v2 + v3)) + curve-f u2)
+      (cb * (subm v3 v2 * (v2 + v3)) + cb * (v2 * v2)) =
+    cadd (to {p = p} (cb * (subm v3 v2 * (v2 + v3))) refl) (sym (f-c cb u2 v2 c2)) in
+  left ∙ opened ∙ scaled ∙ f-c cb u3 v3 c3
+
+sq-shift : (x y : ℕ) → (x + y) * (x + y) ≡ x * x + (x * y + x * y) + y * y
+sq-shift x y =
+  let step : (x + y) * (x + y) ≡ x * (x + y) + y * (x + y) = right-dist x y (x + y) in
+  let hx : x * (x + y) ≡ x * x + x * y = mul-add x x y in
+  let hy : y * (x + y) ≡ y * x + y * y = mul-add y x y in
+  let hy2 : y * x + y * y ≡ x * y + y * y = ap (λ t. t + y * y) (mul_comm y x) in
+  let joined : (x * x + x * y) + (x * y + y * y) ≡ x * x + (x * y + x * y) + y * y = omega in
+  step ∙ ap (λ t. t + y * (x + y)) hx ∙ ap (λ t. (x * x + x * y) + t) (hy ∙ hy2) ∙ joined
+
+-- If x + F2 is F3, the square of x plus twice the product of the curve values
+-- is the sum of their squares.
+pub f-sq : (cb u2 v2 u3 v3 : ℕ) → on_curve cb u2 v2 → on_curve cb u3 v3 →
+    C p ((cb * (subm v3 v2 * (v2 + v3))) * (cb * (subm v3 v2 * (v2 + v3)))
+        + (curve-f u2 * curve-f u3 + curve-f u2 * curve-f u3))
+      (curve-f u3 * curve-f u3 + curve-f u2 * curve-f u2)
+f-sq cb u2 v2 u3 v3 c2 c3 =
+  let x = cb * (subm v3 v2 * (v2 + v3)) in
+  let f2 = curve-f u2 in
+  let f3 = curve-f u3 in
+  let hit : C p (x + f2) f3 = f-diff cb u2 v2 u3 v3 c2 c3 in
+  let squared : C p ((x + f2) * (x + f2)) (f3 * f3) = cmul hit hit in
+  let opened : C p (x * x + (x * f2 + x * f2) + f2 * f2) (f3 * f3) =
+    (to {p = p} ((x + f2) * (x + f2)) (sym (sq-shift x f2))) ∙ squared in
+  let cross : C p (x * f2 + f2 * f2) (f2 * f3) =
+    (to {p = p} ((x + f2) * f2) (sym (right-dist x f2 f2)))
+      ∙ cmul-r hit f2
+      ∙ to {p = p} (f2 * f3) (mul_comm f3 f2) in
+  let twice : C p ((x * f2 + f2 * f2) + (x * f2 + f2 * f2)) (f2 * f3 + f2 * f3) =
+    cadd {p = p} {a = x * f2 + f2 * f2} {b = f2 * f3} {c = x * f2 + f2 * f2} {d = f2 * f3}
+      cross cross in
+  let pair : (x * f2 + f2 * f2) + (x * f2 + f2 * f2)
+      ≡ (x * f2 + x * f2) + (f2 * f2 + f2 * f2) = omega in
+  let flat : x * x + ((x * f2 + x * f2) + (f2 * f2 + f2 * f2))
+      ≡ (x * x + (x * f2 + x * f2) + f2 * f2) + f2 * f2 = omega in
+  let start : C p (x * x + (f2 * f3 + f2 * f3))
+      (x * x + ((x * f2 + f2 * f2) + (x * f2 + f2 * f2))) =
+    cadd (to {p = p} (x * x) refl) (sym twice) in
+  let regrouped : C p (x * x + ((x * f2 + f2 * f2) + (x * f2 + f2 * f2)))
+      ((x * x + (x * f2 + x * f2) + f2 * f2) + f2 * f2) =
+    (to {p = p} (x * x + ((x * f2 + x * f2) + (f2 * f2 + f2 * f2)))
+        (ap (λ t. x * x + t) pair))
+      ∙ to {p = p} ((x * x + (x * f2 + x * f2) + f2 * f2) + f2 * f2) flat in
+  let finished : C p ((x * x + (x * f2 + x * f2) + f2 * f2) + f2 * f2) (f3 * f3 + f2 * f2) =
+    cadd opened (to {p = p} (f2 * f2) refl) in
+  start ∙ regrouped ∙ finished
+
+prod-regroup : (cb dv sv : ℕ) →
+    (cb * (dv * dv)) * (cb * (sv * sv)) ≡ (cb * (dv * sv)) * (cb * (dv * sv))
+prod-regroup cb dv sv = omega
+
+-- The cleared product is the square of B times the v-difference times the v-sum.
+pub prod-sq : Inverts → (cb u2 v2 u3 v3 : ℕ) →
+    u2 < p → u3 < p → ¬ (u2 ≡ u3) →
+    C p (((u-sum cb u2 v2 u3 v3 + (curve_a + (u2 + u3))) * (du u3 u2 * du u3 u2))
+        * ((u-diff cb u2 v2 u3 v3 + (curve_a + (u2 + u3))) * (du u3 u2 * du u3 u2)))
+      ((cb * (subm v3 v2 * (v2 + v3))) * (cb * (subm v3 v2 * (v2 + v3))))
+prod-sq inv cb u2 v2 u3 v3 l2 l3 ne =
+  prod-cleared inv cb u2 v2 u3 v3 l2 l3 ne
+    ∙ to {p = p}
+        ((cb * (subm v3 v2 * (v2 + v3))) * (cb * (subm v3 v2 * (v2 + v3))))
+        (prod-regroup cb (subm v3 v2) (v2 + v3))
+
+-- The cleared product, plus twice the product of the curve values, is the sum of their squares.
+pub prod-f : Inverts → (cb u2 v2 u3 v3 : ℕ) →
+    on_curve cb u2 v2 → on_curve cb u3 v3 →
+    u2 < p → u3 < p → ¬ (u2 ≡ u3) →
+    C p ((((u-sum cb u2 v2 u3 v3 + (curve_a + (u2 + u3))) * (du u3 u2 * du u3 u2))
+          * ((u-diff cb u2 v2 u3 v3 + (curve_a + (u2 + u3))) * (du u3 u2 * du u3 u2)))
+        + (curve-f u2 * curve-f u3 + curve-f u2 * curve-f u3))
+      (curve-f u3 * curve-f u3 + curve-f u2 * curve-f u2)
+prod-f inv cb u2 v2 u3 v3 c2 c3 l2 l3 ne =
+  cadd (prod-sq inv cb u2 v2 u3 v3 l2 l3 ne)
+      (to {p = p} (curve-f u2 * curve-f u3 + curve-f u2 * curve-f u3) refl)
+    ∙ f-sq cb u2 v2 u3 v3 c2 c3
+
+-- dv^2 + (v2 + v3)^2, with the cross terms of (dv + v2)^2 added back.
+left-shape : (dv v2 s : ℕ) →
+    (dv * dv + s) + ((dv * v2 + v2 * v2) + (dv * v2 + v2 * v2))
+    ≡ ((dv * dv + (dv * v2 + dv * v2) + v2 * v2) + s) + v2 * v2
+left-shape dv v2 s = omega
+
+-- The same sum after both squares are opened.
+right-shape : (v2 v3 : ℕ) →
+    (v3 * v3 + (v2 * v2 + (v2 * v3 + v2 * v3) + v3 * v3)) + v2 * v2
+    ≡ ((v2 * v2 + v2 * v2) + (v3 * v3 + v3 * v3)) + (v2 * v3 + v2 * v3)
+right-shape v2 v3 = omega
+
+-- (dv + v2)^2 is v3^2, so the squared difference plus the squared sum is twice each square.
+pub v-sq-sum : (v2 v3 : ℕ) →
+    C p (subm v3 v2 * subm v3 v2 + (v2 + v3) * (v2 + v3))
+      ((v2 * v2 + v2 * v2) + (v3 * v3 + v3 * v3))
+v-sq-sum v2 v3 =
+  let dv = subm v3 v2 in
+  let s = (v2 + v3) * (v2 + v3) in
+  let hit : C p (dv + v2) v3 = sub-c v3 v2 in
+  let left-sq : C p ((dv + v2) * (dv + v2)) (v3 * v3) = cmul hit hit in
+  let opened : C p (dv * dv + (dv * v2 + dv * v2) + v2 * v2) (v3 * v3) =
+    (to {p = p} ((dv + v2) * (dv + v2)) (sym (sq-shift dv v2))) ∙ left-sq in
+  let sum-sq : s ≡ v2 * v2 + (v2 * v3 + v2 * v3) + v3 * v3 = sq-shift v2 v3 in
+  let cross : C p (dv * v2 + v2 * v2) (v2 * v3) =
+    (to {p = p} ((dv + v2) * v2) (sym (right-dist dv v2 v2)))
+      ∙ cmul-r hit v2
+      ∙ to {p = p} (v2 * v3) (mul_comm v3 v2) in
+  let twice : C p ((dv * v2 + v2 * v2) + (dv * v2 + v2 * v2)) (v2 * v3 + v2 * v3) =
+    cadd {p = p} {a = dv * v2 + v2 * v2} {b = v2 * v3} {c = dv * v2 + v2 * v2} {d = v2 * v3}
+      cross cross in
+  let shaped :
+      C p ((dv * dv + s) + ((dv * v2 + v2 * v2) + (dv * v2 + v2 * v2)))
+        (((dv * dv + (dv * v2 + dv * v2) + v2 * v2) + s) + v2 * v2) =
+    to {p = p}
+      (((dv * dv + (dv * v2 + dv * v2) + v2 * v2) + s) + v2 * v2)
+      (left-shape dv v2 s) in
+  let replaced :
+      C p (((dv * dv + (dv * v2 + dv * v2) + v2 * v2) + s) + v2 * v2)
+        ((v3 * v3 + (v2 * v2 + (v2 * v3 + v2 * v3) + v3 * v3)) + v2 * v2) =
+    cadd (cadd opened (to {p = p} (v2 * v2 + (v2 * v3 + v2 * v3) + v3 * v3) sum-sq))
+      (to {p = p} (v2 * v2) refl) in
+  let regrouped :
+      C p ((v3 * v3 + (v2 * v2 + (v2 * v3 + v2 * v3) + v3 * v3)) + v2 * v2)
+        (((v2 * v2 + v2 * v2) + (v3 * v3 + v3 * v3)) + (v2 * v3 + v2 * v3)) =
+    to {p = p}
+      (((v2 * v2 + v2 * v2) + (v3 * v3 + v3 * v3)) + (v2 * v3 + v2 * v3))
+      (right-shape v2 v3) in
+  let matched :
+      C p ((dv * dv + s) + (v2 * v3 + v2 * v3))
+        (((v2 * v2 + v2 * v2) + (v3 * v3 + v3 * v3)) + (v2 * v3 + v2 * v3)) =
+    cadd (to {p = p} (dv * dv + s) refl) (sym twice)
+      ∙ shaped ∙ replaced ∙ regrouped in
+  ccancel p_pos matched
+
+
+
+
+
+
+
+

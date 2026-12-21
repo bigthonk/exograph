@@ -1,0 +1,148 @@
+-- Differential addition, written in the u-coordinates of the two inputs.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌
+from native.Nat use mul_assoc, mul_comm, zero-mul
+from Rattle.exo_x25519_rt.crate.proofs.Add use diff-c, sum-c
+from Rattle.exo_x25519_rt.crate.proofs.Dbl use subm-self
+from Rattle.exo_x25519_rt.crate.proofs.Cong use C, cadd, ccancel, cmul, cmul-l, cmul-r, cof, to
+from Rattle.exo_x25519_rt.crate.proofs.Lemmas use p_pos
+from Rattle.exo_x25519_rt.crate.proofs.Mod use
+    addm-c, below, mulm-c, mulm-lt, subm-lt, zero-of-mod
+from Rattle.exo_x25519_rt.specs.Curve use addm, mont, mulm, mx, mz, subm, xdadd
+from Rattle.exo_x25519_rt.specs.Field use p
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub da : ℕ → ℕ → ℕ → ℕ → ℕ
+da x2 z2 x3 z3 = mulm (subm x3 z3) (addm x2 z2)
+
+abbrev pub bc : ℕ → ℕ → ℕ → ℕ → ℕ
+bc x2 z2 x3 z3 = mulm (addm x3 z3) (subm x2 z2)
+
+pub xdadd-x : (x1 x2 z2 x3 z3 : ℕ) →
+    mx (xdadd x1 (mont x2 z2) (mont x3 z3))
+      ≡ mulm (addm (da x2 z2 x3 z3) (bc x2 z2 x3 z3))
+          (addm (da x2 z2 x3 z3) (bc x2 z2 x3 z3))
+unfolding xdadd mx da bc
+xdadd-x x1 x2 z2 x3 z3 = refl
+
+pub xdadd-z : (x1 x2 z2 x3 z3 : ℕ) →
+    mz (xdadd x1 (mont x2 z2) (mont x3 z3))
+      ≡ mulm x1
+          (mulm (subm (da x2 z2 x3 z3) (bc x2 z2 x3 z3))
+            (subm (da x2 z2 x3 z3) (bc x2 z2 x3 z3)))
+unfolding xdadd mz da bc
+xdadd-z x1 x2 z2 x3 z3 = refl
+
+pub xdadd-x-lt : (x1 x2 z2 x3 z3 : ℕ) → mx (xdadd x1 (mont x2 z2) (mont x3 z3)) < p
+xdadd-x-lt x1 x2 z2 x3 z3 =
+  rw (xdadd-x x1 x2 z2 x3 z3)
+    (mulm-lt (addm (da x2 z2 x3 z3) (bc x2 z2 x3 z3))
+      (addm (da x2 z2 x3 z3) (bc x2 z2 x3 z3)))
+
+pub xdadd-z-lt : (x1 x2 z2 x3 z3 : ℕ) → mz (xdadd x1 (mont x2 z2) (mont x3 z3)) < p
+xdadd-z-lt x1 x2 z2 x3 z3 =
+  rw (xdadd-z x1 x2 z2 x3 z3)
+    (mulm-lt x1
+      (mulm (subm (da x2 z2 x3 z3) (bc x2 z2 x3 z3))
+        (subm (da x2 z2 x3 z3) (bc x2 z2 x3 z3))))
+
+-- A represented X is the product of its u-coordinate and Z.
+x-c : (x z u : ℕ) → x ≡ mulm u z → C p x (u * z)
+x-c x z u hx = cof hx ∙ mulm-c u z
+
+zz-c : (z2 z3 u2 u3 : ℕ) → C p (u2 * z2 * (u3 * z3)) (u2 * u3 * (z2 * z3))
+zz-c z2 z3 u2 u3 =
+  to {p = p} (u2 * u3 * (z2 * z3))
+    (mul_assoc u2 z2 (u3 * z3)
+      ∙ ap (λ t. u2 * t) (sym (mul_assoc z2 u3 z3))
+      ∙ ap (λ t. u2 * (t * z3)) (mul_comm z2 u3)
+      ∙ ap (λ t. u2 * t) (mul_assoc u3 z2 z3)
+      ∙ sym (mul_assoc u2 u3 (z2 * z3)))
+
+-- da + bc + 2 z2 z3 is 2 u2 u3 z2 z3, once each X is u Z.
+pub sum-u : (x2 z2 x3 z3 u2 u3 : ℕ) →
+    x2 ≡ mulm u2 z2 → x3 ≡ mulm u3 z3 →
+    C p (da x2 z2 x3 z3 + bc x2 z2 x3 z3 + 2 * z2 * z3)
+      (2 * u2 * u3 * (z2 * z3))
+sum-u x2 z2 x3 z3 u2 u3 hx2 hx3 =
+  let prod : C p (x2 * x3) (u2 * z2 * (u3 * z3)) =
+    cmul (x-c x2 z2 u2 hx2) (x-c x3 z3 u3 hx3) in
+  let flat : C p (x2 * x3) (u2 * u3 * (z2 * z3)) = prod ∙ zz-c z2 z3 u2 u3 in
+  let twice : C p (2 * x2 * x3) (2 * (u2 * u3 * (z2 * z3))) =
+    cof {p = p} (mul_assoc 2 x2 x3) ∙ cmul-l 2 flat in
+  let assoc : 2 * (u2 * u3 * (z2 * z3)) ≡ 2 * u2 * u3 * (z2 * z3) =
+    sym (mul_assoc 2 (u2 * u3) (z2 * z3)) ∙ ap (λ t. t * (z2 * z3)) (sym (mul_assoc 2 u2 u3)) in
+  sum-c x2 z2 x3 z3 ∙ twice ∙ to {p = p} (2 * u2 * u3 * (z2 * z3)) assoc
+
+-- da + 2 u2 z2 z3 is bc + 2 u3 z2 z3.
+pub diff-u : (x2 z2 x3 z3 u2 u3 : ℕ) →
+    x2 ≡ mulm u2 z2 → x3 ≡ mulm u3 z3 →
+    C p (da x2 z2 x3 z3 + 2 * u2 * (z2 * z3))
+      (bc x2 z2 x3 z3 + 2 * u3 * (z2 * z3))
+diff-u x2 z2 x3 z3 u2 u3 hx2 hx3 =
+  let left : C p (2 * x2 * z3) (2 * u2 * (z2 * z3)) =
+    cof {p = p} (mul_assoc 2 x2 z3)
+      ∙ cmul-l 2
+          (cmul-r (x-c x2 z2 u2 hx2) z3
+            ∙ to {p = p} (u2 * (z2 * z3)) (mul_assoc u2 z2 z3))
+      ∙ cof {p = p} (sym (mul_assoc 2 u2 (z2 * z3))) in
+  let right : C p (2 * x3 * z2) (2 * u3 * (z2 * z3)) =
+    cof {p = p} (mul_assoc 2 x3 z2)
+      ∙ cmul-l 2
+          (cmul-r (x-c x3 z3 u3 hx3) z2
+            ∙ to {p = p} (u3 * (z3 * z2)) (mul_assoc u3 z3 z2)
+            ∙ to {p = p} (u3 * (z2 * z3)) (ap (λ t. u3 * t) (mul_comm z3 z2)))
+      ∙ cof {p = p} (sym (mul_assoc 2 u3 (z2 * z3))) in
+  cadd (to {p = p} (da x2 z2 x3 z3) refl) (sym left)
+    ∙ diff-c x2 z2 x3 z3
+    ∙ cadd (to {p = p} (bc x2 z2 x3 z3) refl) right
+
+-- Equal u-coordinates make the two differential terms agree.
+pub same-u : (x2 z2 x3 z3 u : ℕ) →
+    x2 ≡ mulm u z2 → x3 ≡ mulm u z3 →
+    C p (da x2 z2 x3 z3) (bc x2 z2 x3 z3)
+same-u x2 z2 x3 z3 u hx2 hx3 =
+  let hit = diff-u x2 z2 x3 z3 u u hx2 hx3 in
+  ccancel p_pos hit
+
+-- Those equal terms make the new Z zero, whatever the difference coordinate is.
+pub xdadd-same-z : (x1 x2 z2 x3 z3 u : ℕ) →
+    x2 ≡ mulm u z2 → x3 ≡ mulm u z3 →
+    mz (xdadd x1 (mont x2 z2) (mont x3 z3)) ≡ 0
+xdadd-same-z x1 x2 z2 x3 z3 u hx2 hx3 =
+  let same : C p (da x2 z2 x3 z3) (bc x2 z2 x3 z3) = same-u x2 z2 x3 z3 u hx2 hx3 in
+  let lda : da x2 z2 x3 z3 < p = mulm-lt (subm x3 z3) (addm x2 z2) in
+  let lbc : bc x2 z2 x3 z3 < p = mulm-lt (addm x3 z3) (subm x2 z2) in
+  let eq : da x2 z2 x3 z3 ≡ bc x2 z2 x3 z3 =
+    sym (below lda) ∙ same ∙ below lbc in
+  let gap : subm (da x2 z2 x3 z3) (bc x2 z2 x3 z3) ≡ 0 =
+    rw eq (subm-self (bc x2 z2 x3 z3) lbc) in
+  let sq : C p (subm (da x2 z2 x3 z3) (bc x2 z2 x3 z3)
+        * subm (da x2 z2 x3 z3) (bc x2 z2 x3 z3)) 0 =
+    to {p = p} (0 * 0) (ap (λ t. t * t) gap) ∙ to {p = p} 0 (zero-mul 0) in
+  let inner : C p (mulm (subm (da x2 z2 x3 z3) (bc x2 z2 x3 z3))
+        (subm (da x2 z2 x3 z3) (bc x2 z2 x3 z3))) 0 =
+    mulm-c (subm (da x2 z2 x3 z3) (bc x2 z2 x3 z3))
+      (subm (da x2 z2 x3 z3) (bc x2 z2 x3 z3)) ∙ sq in
+  let scaled : C p (x1 * mulm (subm (da x2 z2 x3 z3) (bc x2 z2 x3 z3))
+        (subm (da x2 z2 x3 z3) (bc x2 z2 x3 z3))) 0 =
+    cmul-l x1 inner ∙ to {p = p} 0 (mul_comm x1 0 ∙ zero-mul x1) in
+  let whole : C p (mz (xdadd x1 (mont x2 z2) (mont x3 z3))) 0 =
+    cof (xdadd-z x1 x2 z2 x3 z3)
+      ∙ mulm-c x1 (mulm (subm (da x2 z2 x3 z3) (bc x2 z2 x3 z3))
+          (subm (da x2 z2 x3 z3) (bc x2 z2 x3 z3)))
+      ∙ scaled in
+  zero-of-mod (mz (xdadd x1 (mont x2 z2) (mont x3 z3))) (xdadd-z-lt x1 x2 z2 x3 z3) whole
+
+-- A zero difference coordinate makes the new Z zero.
+pub xdadd-zero-z : (x2 z2 x3 z3 : ℕ) →
+    mz (xdadd 0 (mont x2 z2) (mont x3 z3)) ≡ 0
+xdadd-zero-z x2 z2 x3 z3 =
+  let whole : C p (mz (xdadd 0 (mont x2 z2) (mont x3 z3))) 0 =
+    cof (xdadd-z 0 x2 z2 x3 z3)
+      ∙ mulm-c 0 (mulm (subm (da x2 z2 x3 z3) (bc x2 z2 x3 z3))
+          (subm (da x2 z2 x3 z3) (bc x2 z2 x3 z3)))
+      ∙ to {p = p} 0
+          (zero-mul (mulm (subm (da x2 z2 x3 z3) (bc x2 z2 x3 z3))
+            (subm (da x2 z2 x3 z3) (bc x2 z2 x3 z3)))) in
+  zero-of-mod (mz (xdadd 0 (mont x2 z2) (mont x3 z3))) (xdadd-z-lt 0 x2 z2 x3 z3) whole

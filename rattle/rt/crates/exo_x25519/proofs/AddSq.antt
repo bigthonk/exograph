@@ -1,0 +1,320 @@
+-- The differential-addition squares recover the chord u-coordinate.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from native.Nat use mul_comm
+from Rattle.exo_x25519_rt.crate.proofs.AddU use bc, da, diff-u, sum-u
+from Rattle.exo_x25519_rt.crate.proofs.Chord use du, u-diff, u-sum
+from Rattle.exo_x25519_rt.crate.proofs.ChordEq use chord-eq, du-sq-lt
+from Rattle.exo_x25519_rt.crate.proofs.ChordId use du-sq-ge
+from Rattle.exo_x25519_rt.crate.proofs.Cong use C, cadd, cadd-r, ccancel, cmul, cmul-l, cmul-r, cof, to
+from native.Nat use mul-add
+from Rattle.exo_x25519_rt.crate.proofs.Lemmas use p_pos
+from Rattle.exo_x25519_rt.crate.proofs.Mod use addm-c, mulm-c, mulm-lt, sub-c, subm-lt
+from Rattle.exo_x25519_rt.specs.Curve use Inverts, addm, mulm, on_curve, subm
+from Rattle.exo_x25519_rt.specs.Field use p
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from RattleGenerated.Prelude use inl, inr, ◌⊎◌
+
+abbrev zz : ℕ → ℕ → ℕ
+zz z2 z3 = z2 * z3
+
+add-swap : (a b : ℕ) → a + b ≡ b + a
+add-swap a b = omega
+
+zero-add : (a : ℕ) → 0 + a ≡ a
+zero-add a = omega
+
+add-zero : (a : ℕ) → a + 0 ≡ a
+add-zero a = omega
+
+add-regroup : (a b c : ℕ) → (a + b) + c ≡ a + (b + c)
+add-regroup a b c = omega
+
+right-dist : (a b c : ℕ) → (a + b) * c ≡ a * c + b * c
+right-dist a b c = omega
+
+gap-add : (a b : ℕ) → a ≤ b → a + (b - a) ≡ b
+gap-add a b ge = omega ge
+
+grow-gap : (u2 d z : ℕ) → 2 * (u2 + d) * z ≡ 2 * u2 * z + 2 * d * z
+grow-gap u2 d z = omega
+
+sum-open : (s z2 z3 : ℕ) →
+    (s + 2 * z2 * z3) * (s + 2 * z2 * z3)
+      ≡ s * s + 4 * ((z2 * z3) * s) + 4 * ((z2 * z3) * (z2 * z3))
+sum-open s z2 z3 = omega
+
+prod-open : (u2 u3 z : ℕ) →
+    (2 * u2 * u3 * z) * (2 * u2 * u3 * z) ≡ 4 * ((u2 * u3) * (u2 * u3)) * (z * z)
+prod-open u2 u3 z = omega
+
+scale-sum : (z2 z3 s : ℕ) →
+    4 * ((z2 * z3) * (s + 2 * z2 * z3))
+      ≡ 4 * ((z2 * z3) * s) + 8 * ((z2 * z3) * (z2 * z3))
+scale-sum z2 z3 s = omega
+
+scale-a : (u2 u3 z : ℕ) → 4 * (z * (2 * u2 * u3 * z)) ≡ 8 * ((u2 * u3) * (z * z))
+scale-a u2 u3 z = omega
+
+four-assoc : (z : ℕ) → 4 * z * z ≡ 4 * (z * z)
+four-assoc z = omega
+
+join-four : (a z : ℕ) →
+    4 * (a * a) * (z * z) + 4 * (z * z) ≡ 4 * (z * z) * (a * a + 1)
+join-four a z = omega
+
+open-chord : (k prod u2 u3 : ℕ) →
+    k * (prod + 2 * u2 * u3) ≡ k * prod + k * (2 * u2 * u3)
+open-chord k prod u2 u3 = mul-add k prod (2 * u2 * u3)
+
+eight-a : (z u2 u3 : ℕ) → 4 * (z * z) * (2 * u2 * u3) ≡ 8 * ((u2 * u3) * (z * z))
+eight-a z u2 u3 = omega
+
+pack-left : (s z : ℕ) →
+    s * s + 4 * (z * s) + 4 * (z * z) + 4 * (z * z)
+      ≡ s * s + (4 * (z * s) + 8 * (z * z))
+pack-left s z = omega
+
+sq-gap : (d z : ℕ) → (2 * d * z) * (2 * d * z) ≡ 4 * (z * z) * (d * d)
+sq-gap d z = omega
+
+zz-swap : (z2 z3 : ℕ) → zz z3 z2 * zz z3 z2 ≡ zz z2 z3 * zz z2 z3
+zz-swap z2 z3 = omega
+
+-- da + bc, before reduction, squares against the doubled product.
+sum-sq : (x2 z2 x3 z3 u2 u3 : ℕ) →
+    x2 ≡ mulm u2 z2 → x3 ≡ mulm u3 z3 →
+    C p ((da x2 z2 x3 z3 + bc x2 z2 x3 z3) * (da x2 z2 x3 z3 + bc x2 z2 x3 z3)
+        + 4 * (zz z2 z3 * (da x2 z2 x3 z3 + bc x2 z2 x3 z3))
+        + 4 * (zz z2 z3 * zz z2 z3))
+      (4 * ((u2 * u3) * (u2 * u3)) * (zz z2 z3 * zz z2 z3))
+sum-sq x2 z2 x3 z3 u2 u3 hx2 hx3 =
+  let s = da x2 z2 x3 z3 + bc x2 z2 x3 z3 in
+  let z = zz z2 z3 in
+  let hit0 = sum-u x2 z2 x3 z3 u2 u3 hx2 hx3 in
+  let hit : C p (s + 2 * z2 * z3) (2 * u2 * u3 * z) = hit0 in
+  let sq : C p ((s + 2 * z2 * z3) * (s + 2 * z2 * z3))
+      ((2 * u2 * u3 * z) * (2 * u2 * u3 * z)) =
+    cmul hit hit in
+  to {p = p} ((s + 2 * z2 * z3) * (s + 2 * z2 * z3)) (sym (sum-open s z2 z3))
+    ∙ sq
+    ∙ to {p = p} (4 * ((u2 * u3) * (u2 * u3)) * (z * z)) (prod-open u2 u3 z)
+
+scaled-chord : Inverts → (cb u2 v2 u3 v3 z2 z3 : ℕ) →
+    on_curve cb u2 v2 → on_curve cb u3 v3 → ¬ (u2 ≡ u3) →
+    C p (4 * (zz z2 z3 * zz z2 z3) * ((u2 * u3) * (u2 * u3) + 1))
+      (4 * (zz z2 z3 * zz z2 z3)
+          * (u-sum cb u2 v2 u3 v3 * u-diff cb u2 v2 u3 v3 * (du u3 u2 * du u3 u2))
+        + 8 * ((u2 * u3) * (zz z2 z3 * zz z2 z3)))
+scaled-chord inv cb u2 v2 u3 v3 z2 z3 c2 c3 ne =
+  let z = zz z2 z3 in
+  let prod = u-sum cb u2 v2 u3 v3 * u-diff cb u2 v2 u3 v3 * (du u3 u2 * du u3 u2) in
+  let a = u2 * u3 in
+  cmul-l (4 * (z * z)) (chord-eq inv cb u2 v2 u3 v3 c2 c3 ne)
+    ∙ to {p = p} (4 * (z * z) * prod + 4 * (z * z) * (2 * u2 * u3))
+        (open-chord (4 * (z * z)) prod u2 u3)
+    ∙ to {p = p} (4 * (z * z) * prod + 8 * ((u2 * u3) * (z * z)))
+        (ap (λ t. 4 * (z * z) * prod + t) (eight-a z u2 u3))
+
+-- The unreduced sum square is the chord product.
+pub sum-chord : Inverts → (cb x2 z2 x3 z3 u2 v2 u3 v3 : ℕ) →
+    on_curve cb u2 v2 → on_curve cb u3 v3 → ¬ (u2 ≡ u3) →
+    x2 ≡ mulm u2 z2 → x3 ≡ mulm u3 z3 →
+    C p ((da x2 z2 x3 z3 + bc x2 z2 x3 z3) * (da x2 z2 x3 z3 + bc x2 z2 x3 z3))
+      (4 * (zz z2 z3 * zz z2 z3)
+        * (u-sum cb u2 v2 u3 v3 * u-diff cb u2 v2 u3 v3 * (du u3 u2 * du u3 u2)))
+sum-chord inv cb x2 z2 x3 z3 u2 v2 u3 v3 c2 c3 ne hx2 hx3 =
+  let s = da x2 z2 x3 z3 + bc x2 z2 x3 z3 in
+  let z = zz z2 z3 in
+  let a = u2 * u3 in
+  let us = u-sum cb u2 v2 u3 v3 in
+  let ud = u-diff cb u2 v2 u3 v3 in
+  let d = du u3 u2 in
+  let opened = sum-sq x2 z2 x3 z3 u2 u3 hx2 hx3 in
+  let with-four :
+      C p (s * s + 4 * (z * s) + 4 * (z * z) + 4 * (z * z))
+        (4 * (a * a) * (z * z) + 4 * (z * z)) =
+    cadd-r opened (4 * (z * z)) in
+  let joined :
+      C p (s * s + 4 * (z * s) + 4 * (z * z) + 4 * (z * z))
+        (4 * (z * z) * (a * a + 1)) =
+    with-four ∙ to {p = p} (4 * (z * z) * (a * a + 1)) (join-four a z) in
+  let chorded :
+      C p (s * s + 4 * (z * s) + 4 * (z * z) + 4 * (z * z))
+        (4 * (z * z) * (us * ud * (d * d)) + 8 * (a * (z * z))) =
+    joined ∙ scaled-chord inv cb u2 v2 u3 v3 z2 z3 c2 c3 ne in
+  let packed :
+      C p (s * s + (4 * (z * s) + 8 * (z * z)))
+        (4 * (z * z) * (us * ud * (d * d)) + 8 * (a * (z * z))) =
+    to {p = p} (s * s + 4 * (z * s) + 4 * (z * z) + 4 * (z * z)) (sym (pack-left s z))
+      ∙ chorded in
+  let hit : C p (s + 2 * z2 * z3) (2 * u2 * u3 * z) = sum-u x2 z2 x3 z3 u2 u3 hx2 hx3 in
+  let scaled : C p (4 * (z * (s + 2 * z2 * z3))) (4 * (z * (2 * u2 * u3 * z))) =
+    cmul-l 4 (cmul-l z hit) in
+  let common : C p (4 * (z * s) + 8 * (z * z)) (8 * (a * (z * z))) =
+    to {p = p} (4 * (z * (s + 2 * z2 * z3))) (sym (scale-sum z2 z3 s))
+      ∙ scaled
+      ∙ to {p = p} (8 * (a * (z * z))) (scale-a u2 u3 z) in
+  let lined :
+      C p (s * s + (4 * (z * s) + 8 * (z * z)))
+        (4 * (z * z) * (us * ud * (d * d)) + (4 * (z * s) + 8 * (z * z))) =
+    packed
+      ∙ cadd (to {p = p} (4 * (z * z) * (us * ud * (d * d))) refl) (sym common) in
+  ccancel p_pos lined
+
+-- When the second u is at least the first, da is bc plus twice the gap.
+da-ge : (x2 z2 x3 z3 u2 u3 : ℕ) →
+    u2 ≤ u3 →
+    x2 ≡ mulm u2 z2 → x3 ≡ mulm u3 z3 →
+    C p (da x2 z2 x3 z3) (bc x2 z2 x3 z3 + 2 * (u3 - u2) * zz z2 z3)
+da-ge x2 z2 x3 z3 u2 u3 ge hx2 hx3 =
+  let z = zz z2 z3 in
+  let d = u3 - u2 in
+  let hit = diff-u x2 z2 x3 z3 u2 u3 hx2 hx3 in
+  let grown : 2 * u3 * z ≡ 2 * u2 * z + 2 * d * z =
+    ap (λ t. 2 * t * z) (sym (gap-add u2 u3 ge)) ∙ grow-gap u2 d z in
+  let shifted :
+      C p (da x2 z2 x3 z3 + 2 * u2 * z) ((bc x2 z2 x3 z3 + 2 * d * z) + 2 * u2 * z) =
+    hit
+      ∙ to {p = p} (bc x2 z2 x3 z3 + (2 * u2 * z + 2 * d * z))
+          (ap (λ t. bc x2 z2 x3 z3 + t) grown)
+      ∙ to {p = p} ((bc x2 z2 x3 z3 + 2 * d * z) + 2 * u2 * z) (omega only) in
+  ccancel p_pos shifted
+
+-- The modular difference of da and bc is twice the u-gap times the Z product.
+diff-gap : (x2 z2 x3 z3 u2 u3 : ℕ) →
+    u2 ≤ u3 →
+    x2 ≡ mulm u2 z2 → x3 ≡ mulm u3 z3 →
+    C p (subm (da x2 z2 x3 z3) (bc x2 z2 x3 z3)) (2 * (u3 - u2) * zz z2 z3)
+diff-gap x2 z2 x3 z3 u2 u3 ge hx2 hx3 =
+  let delta = 2 * (u3 - u2) * zz z2 z3 in
+  let back : C p (subm (da x2 z2 x3 z3) (bc x2 z2 x3 z3) + bc x2 z2 x3 z3)
+      (da x2 z2 x3 z3) =
+    sub-c (da x2 z2 x3 z3) (bc x2 z2 x3 z3) in
+  let moved :
+      C p (subm (da x2 z2 x3 z3) (bc x2 z2 x3 z3) + bc x2 z2 x3 z3)
+        (delta + bc x2 z2 x3 z3) =
+    back
+      ∙ da-ge x2 z2 x3 z3 u2 u3 ge hx2 hx3
+      ∙ to {p = p} (delta + bc x2 z2 x3 z3)
+          (add-swap (bc x2 z2 x3 z3) delta) in
+  ccancel p_pos moved
+
+-- The squared modular difference, when the second u is at least the first.
+diff-sq-ge : (x2 z2 x3 z3 u2 u3 : ℕ) →
+    u2 ≤ u3 → u2 < p → u3 < p →
+    x2 ≡ mulm u2 z2 → x3 ≡ mulm u3 z3 →
+    C p (subm (da x2 z2 x3 z3) (bc x2 z2 x3 z3) * subm (da x2 z2 x3 z3) (bc x2 z2 x3 z3))
+      (4 * (zz z2 z3 * zz z2 z3) * (du u3 u2 * du u3 u2))
+diff-sq-ge x2 z2 x3 z3 u2 u3 ge l2 l3 hx2 hx3 =
+  let gap = diff-gap x2 z2 x3 z3 u2 u3 ge hx2 hx3 in
+  let sq = cmul gap gap in
+  let dsq : C p (du u3 u2 * du u3 u2) ((u3 - u2) * (u3 - u2)) = du-sq-ge u2 u3 ge l2 l3 in
+  sq
+    ∙ to {p = p} (4 * (zz z2 z3 * zz z2 z3) * ((u3 - u2) * (u3 - u2)))
+        (sq-gap (u3 - u2) (zz z2 z3))
+    ∙ cmul-l (4 * (zz z2 z3 * zz z2 z3)) (sym dsq)
+
+mulm-comm : (a b : ℕ) → mulm a b ≡ mulm b a
+unfolding mulm
+mulm-comm a b = ap (λ t. t % p) (mul_comm a b)
+
+da-swap : (x2 z2 x3 z3 : ℕ) → da x3 z3 x2 z2 ≡ bc x2 z2 x3 z3
+unfolding da bc
+da-swap x2 z2 x3 z3 = mulm-comm (subm x2 z2) (addm x3 z3)
+
+bc-swap : (x2 z2 x3 z3 : ℕ) → bc x3 z3 x2 z2 ≡ da x2 z2 x3 z3
+unfolding da bc
+bc-swap x2 z2 x3 z3 = mulm-comm (addm x2 z2) (subm x3 z3)
+
+-- Opposite modular differences have the same square.
+opp-sq : (a b : ℕ) → a < p → b < p →
+    C p (subm a b * subm a b) (subm b a * subm b a)
+opp-sq a b la lb =
+  let x = subm a b in
+  let y = subm b a in
+  let sx : C p (x + b) a = sub-c a b in
+  let sy : C p (y + a) b = sub-c b a in
+  let both : C p ((x + b) + (y + a)) (a + b) = cadd sx sy in
+  let flat : C p (x + y + (a + b)) (a + b) =
+    to {p = p} ((x + b) + (y + a)) (omega only) ∙ both in
+  let zeroed : C p (x + y + (a + b)) (0 + (a + b)) =
+    flat ∙ to {p = p} (0 + (a + b)) (omega only) in
+  let sum0 : C p (x + y) 0 = ccancel p_pos zeroed in
+  let prod0 : C p (x * y + y * y) 0 =
+    to {p = p} ((x + y) * y) (sym (right-dist x y y))
+      ∙ cmul-r {p = p} {a = x + y} {b = 0} sum0 y
+      ∙ to {p = p} {a = 0 * y} 0 (omega only) in
+  let paired : (x * y + y * y) + (x * y + y * y) ≡ (x * y + x * y) + (y * y + y * y) =
+    omega in
+  let twice0 : C p ((x * y + x * y) + (y * y + y * y)) 0 =
+    to {p = p} ((x * y + y * y) + (x * y + y * y)) (sym paired)
+      ∙ cadd {p = p} {a = x * y + y * y} {b = 0} {c = x * y + y * y} {d = 0} prod0 prod0
+      ∙ to {p = p} {a = 0 + 0} 0 (omega only) in
+  let opened : C p ((x + y) * (x + y)) 0 =
+    cmul {p = p} {a = x + y} {b = 0} {c = x + y} {d = 0} sum0 sum0 ∙ to {p = p} {a = 0 * 0} 0 (omega only) in
+  let expand : (x + y) * (x + y) ≡ x * x + y * y + (x * y + x * y) = omega in
+  let squares0 : C p (x * x + y * y + (x * y + x * y)) 0 =
+    to {p = p} ((x + y) * (x + y)) (sym expand) ∙ opened in
+  let grown :
+      C p ((x * x + y * y + (x * y + x * y)) + (y * y + y * y)) (y * y + y * y) =
+    cadd squares0 (to {p = p} (y * y + y * y) refl)
+      ∙ to {p = p} (y * y + y * y) (zero-add (y * y + y * y)) in
+  let regrouped :
+      C p ((x * x + y * y) + ((x * y + x * y) + (y * y + y * y))) (y * y + y * y) =
+    to {p = p} ((x * x + y * y + (x * y + x * y)) + (y * y + y * y))
+        (sym (add-regroup (x * x + y * y) (x * y + x * y) (y * y + y * y)))
+      ∙ grown in
+  let common = (x * y + x * y) + (y * y + y * y) in
+  let lined :
+      C p ((x * x + y * y) + common) ((y * y + y * y) + common) =
+    regrouped
+      ∙ to {p = p} ((y * y + y * y) + 0) (sym (add-zero (y * y + y * y)))
+      ∙ cadd (to {p = p} (y * y + y * y) refl) (sym twice0) in
+  let cancelled : C p (x * x + y * y) (y * y + y * y) = ccancel p_pos lined in
+  ccancel p_pos cancelled
+
+swap-terms : (x2 z2 x3 z3 : ℕ) →
+    C p (subm (da x3 z3 x2 z2) (bc x3 z3 x2 z2)
+        * subm (da x3 z3 x2 z2) (bc x3 z3 x2 z2))
+      (subm (bc x2 z2 x3 z3) (da x2 z2 x3 z3)
+        * subm (bc x2 z2 x3 z3) (da x2 z2 x3 z3))
+swap-terms x2 z2 x3 z3 =
+  cof {p = p}
+    (ap (λ t. subm t (bc x3 z3 x2 z2) * subm t (bc x3 z3 x2 z2)) (da-swap x2 z2 x3 z3)
+      ∙ ap (λ t. subm (bc x2 z2 x3 z3) t * subm (bc x2 z2 x3 z3) t) (bc-swap x2 z2 x3 z3))
+
+du-same : (u2 u3 : ℕ) → u2 < p → u3 < p →
+    C p (du u2 u3 * du u2 u3) (du u3 u2 * du u3 u2)
+unfolding du
+du-same u2 u3 l2 l3 = opp-sq u2 u3 l2 l3
+
+-- The same square when the first u is larger.
+diff-sq-lt : (x2 z2 x3 z3 u2 u3 : ℕ) →
+    u3 < u2 → u2 < p → u3 < p →
+    x2 ≡ mulm u2 z2 → x3 ≡ mulm u3 z3 →
+    C p (subm (da x2 z2 x3 z3) (bc x2 z2 x3 z3) * subm (da x2 z2 x3 z3) (bc x2 z2 x3 z3))
+      (4 * (zz z2 z3 * zz z2 z3) * (du u3 u2 * du u3 u2))
+diff-sq-lt x2 z2 x3 z3 u2 u3 lt l2 l3 hx2 hx3 =
+  let le : u3 ≤ u2 = omega lt in
+  let swapped = diff-sq-ge x3 z3 x2 z2 u3 u2 le l3 l2 hx3 hx2 in
+  let lda : da x2 z2 x3 z3 < p = mulm-lt (subm x3 z3) (addm x2 z2) in
+  let lbc : bc x2 z2 x3 z3 < p = mulm-lt (addm x3 z3) (subm x2 z2) in
+  opp-sq (da x2 z2 x3 z3) (bc x2 z2 x3 z3) lda lbc
+    ∙ sym (swap-terms x2 z2 x3 z3)
+    ∙ swapped
+    ∙ cmul-l (4 * (zz z3 z2 * zz z3 z2)) (du-same u2 u3 l2 l3)
+    ∙ to {p = p} (4 * (zz z2 z3 * zz z2 z3) * (du u3 u2 * du u3 u2))
+        (ap (λ t. 4 * t * (du u3 u2 * du u3 u2)) (zz-swap z2 z3))
+
+-- The squared difference, in either order of the u-coordinates.
+pub diff-sq : (x2 z2 x3 z3 u2 u3 : ℕ) →
+    u2 < p → u3 < p →
+    x2 ≡ mulm u2 z2 → x3 ≡ mulm u3 z3 →
+    C p (subm (da x2 z2 x3 z3) (bc x2 z2 x3 z3) * subm (da x2 z2 x3 z3) (bc x2 z2 x3 z3))
+      (4 * (zz z2 z3 * zz z2 z3) * (du u3 u2 * du u3 u2))
+diff-sq x2 z2 x3 z3 u2 u3 l2 l3 hx2 hx3 =
+  let order : (u2 ≤ u3) ⊎ (u3 < u2) = omega in
+  elim order
+    [ inl ge ↦ diff-sq-ge x2 z2 x3 z3 u2 u3 ge l2 l3 hx2 hx3
+    | inr lt ↦ diff-sq-lt x2 z2 x3 z3 u2 u3 lt l2 l3 hx2 hx3 ]

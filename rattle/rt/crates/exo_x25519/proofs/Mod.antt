@@ -1,0 +1,129 @@
+-- Residues modulo p = 2^255 - 19, and what `Inverts` gives.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from native.Nat use
+    add-mod_right, mod-add-mod, mod-eq-sub-mod, mod-eq_of_lt, mod-lt, mod_self, mul_assoc, mul_comm,
+    one-mul, zero-mod, zero-mul
+from Rattle.exo_x25519_rt.crate.proofs.Cong use C, cadd, cmod, cmul, cmul-l, cmul-r, cof, cplus, to
+from Rattle.exo_x25519_rt.crate.proofs.Lemmas use p_pos, residue_lt
+from Rattle.exo_x25519_rt.specs.Curve use Inverts, addm, mulm, subm
+from Rattle.exo_x25519_rt.specs.Field use p, p_minus_2, pow_mod
+from Rattle.exo_x25519_rt.specs.Ladder use finv
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub two-lt : 2 < p
+two-lt = omega
+
+pub one-lt : 1 < p
+one-lt = omega
+
+-- (a - b) + b is a, modulo p.
+pub sub-c : (a b : ℕ) → C p (subm a b + b) a
+unfolding subm
+sub-c a b =
+  let l : b % p < p = mod-lt b p_pos in
+  let e : a % p + p - b % p + b ≡ a % p + p * (b / p + 1) = omega in
+  mod-add-mod (a % p + p - b % p) p b ∙ cof e ∙ cplus p (a % p) (b / p + 1) ∙ cmod p a
+
+pub below : {x : ℕ} → x < p → x % p ≡ x
+below h = mod-eq_of_lt h
+
+pub red : (x : ℕ) → C p (x % p) x
+red x = cmod p x
+
+-- A residue is below p, and addm, mulm and subm return residues.
+pub addm-lt : (a b : ℕ) → addm a b < p
+unfolding addm
+addm-lt a b = residue_lt (a + b)
+
+pub mulm-lt : (a b : ℕ) → mulm a b < p
+unfolding mulm
+mulm-lt a b = residue_lt (a * b)
+
+pub subm-lt : (a b : ℕ) → subm a b < p
+unfolding subm
+subm-lt a b = residue_lt (a % p + p - b % p)
+
+pub addm-c : (a b : ℕ) → C p (addm a b) (a + b)
+unfolding addm
+addm-c a b = cmod p (a + b)
+
+pub mulm-c : (a b : ℕ) → C p (mulm a b) (a * b)
+unfolding mulm
+mulm-c a b = cmod p (a * b)
+
+pub subm-is : (a b : ℕ) → subm a b ≡ (a % p + p - b % p) % p
+unfolding subm
+subm-is a b = refl
+
+-- finv returns a residue, and finv 0 is 0.
+pub pow-lt : (a e : ℕ) → pow_mod a e p < p
+unfolding pow_mod
+pow-lt a zero = residue_lt 1
+pow-lt a (suc e) = residue_lt (a * pow_mod a e p)
+
+pub finv-lt : (a : ℕ) → finv a < p
+unfolding finv
+finv-lt a = pow-lt a p_minus_2
+
+-- 0 to a positive power is 0.
+pub pow-zero : (e : ℕ) → pow_mod 0 (suc e) p ≡ 0
+unfolding pow_mod
+pow-zero e = ap (λ t. t % p) (zero-mul (pow_mod 0 e p)) ∙ zero-mod p
+
+-- `pow_mod` is not unfolded here: the exponent 2^255 - 21 is too large to compute.
+pub finv-zero : finv 0 ≡ 0
+unfolding finv
+finv-zero =
+  let pred : p_minus_2 ≡ suc (p_minus_2 - 1) = omega only in
+  let same : pow_mod 0 p_minus_2 p ≡ pow_mod 0 (suc (p_minus_2 - 1)) p =
+    ap (λ e. pow_mod 0 e p) pred in
+  same ∙ pow-zero (p_minus_2 - 1)
+
+-- The inverse, under the hypothesis. The hypothesis speaks of mulm; this is the product.
+pub inv-c : Inverts → (a : ℕ) → ¬ (a % p ≡ 0) → C p (a * finv a) 1
+unfolding mulm
+inv-c inv a nz =
+  let h : mulm a (finv a) ≡ 1 = inv a nz in
+  let one : 1 % p ≡ 1 = mod-eq_of_lt one-lt in
+  h ∙ sym one
+
+-- No zero divisors.
+pub nz-mul : Inverts → (a b : ℕ) → ¬ (a % p ≡ 0) → ¬ (b % p ≡ 0) → ¬ (a * b % p ≡ 0)
+nz-mul inv a b na nb ab =
+  let i = finv a in
+  let ab0 : C p (a * b) 0 = ab ∙ sym (zero-mod p) in
+  let s1 : C p b (b * 1) = cof (sym (one-mul b) ∙ mul_comm 1 b) in
+  let s2 : C p (b * 1) (b * (a * i)) = cmul refl (sym (inv-c inv a na)) in
+  let s3 : C p (b * (a * i)) (a * b * i) =
+    cof (sym (mul_assoc b a i) ∙ ap (λ t. t * i) (mul_comm b a)) in
+  let s4 : C p (a * b * i) (0 * i) = cmul ab0 refl in
+  let s5 : C p (0 * i) 0 = cof (zero-mul i) in
+  let s : C p b 0 = s1 ∙ s2 ∙ s3 ∙ s4 ∙ s5 in
+  nb (s ∙ zero-mod p)
+
+pub nz-below : (z : ℕ) → z < p → ¬ (z ≡ 0) → ¬ (z % p ≡ 0)
+nz-below z l n e = n (sym (mod-eq_of_lt l) ∙ e)
+
+pub nz-two : ¬ (2 % p ≡ 0)
+nz-two = nz-below 2 two-lt omega
+
+pub nz-one : ¬ (1 % p ≡ 0)
+nz-one = nz-below 1 one-lt omega
+
+-- A residue that is 0 modulo p is 0.
+pub zero-of-mod : (z : ℕ) → z < p → z % p ≡ 0 → z ≡ 0
+zero-of-mod z l e = sym (mod-eq_of_lt l) ∙ e
+
+-- Cancel a nonzero factor.
+pub cancel-nz : Inverts → (d w : ℕ) → ¬ (w % p ≡ 0) → C p (d * w) 0 → C p d 0
+cancel-nz inv d w nw h =
+  to (d * 1) (sym (one-mul d) ∙ mul_comm 1 d)
+    ∙ cmul-l d (sym (inv-c inv w nw))
+    ∙ to (d * w * finv w) (sym (mul_assoc d w (finv w)))
+    ∙ cmul-r h (finv w)
+    ∙ to 0 (zero-mul (finv w))
+
+-- mulm of a nonzero residue and its inverse is 1.
+pub mulm-inv : Inverts → (a : ℕ) → ¬ (a % p ≡ 0) → mulm a (finv a) ≡ 1
+mulm-inv inv a nz = inv a nz

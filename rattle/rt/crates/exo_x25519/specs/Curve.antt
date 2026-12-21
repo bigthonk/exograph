@@ -1,0 +1,177 @@
+-- Curve25519 as mathematics: the Montgomery curve B v^2 = u^3 + A u^2 + u over the
+-- field of RFC 7748, its affine group law, and scalar multiplication. B = 1 is the
+-- curve itself; B = 2 is the quadratic twist (2 is not a square modulo p). Nothing
+-- here is the Montgomery ladder. The ladder is specs/Ladder.antt; proofs/Scalar.antt
+-- shows that the two agree.
+--
+-- Scalar multiplication is the textbook double-and-add on the bits of the clamped
+-- scalar, from bit 254 down to bit 0. In a group (that is, with `Assoc`) that is P added
+-- to itself k times; the proofs use only the double-and-add form. The contracts state
+-- the result under two hypotheses. `Inverts`: a^(p-2) is the inverse of every nonzero
+-- residue, Fermat's little theorem for the prime p. `Assoc`: the chord-tangent law is
+-- associative. The library proves neither (NOTES.md).
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, bit_and, bit_or, cond, eqb, false, length, true, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌,
+    ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ⊤
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+from Rattle.exo_x25519_rt.specs.Field use decode_le, p, p_minus_2, pow_mod
+from Rattle.exo_x25519_rt.specs.Ladder use clamp, finv, scalar_bit, u_coordinate, x25519_value
+from native.Bool use eqb as eqb
+from std.Bool use cond as cond
+from std.Path use ◌≡◌
+
+abbrev pub curve_a : ℕ
+curve_a = 486662
+
+abbrev pub curve_b : ℕ
+curve_b = 1
+
+abbrev pub twist_b : ℕ
+twist_b = 2
+
+abbrev pub addm : ℕ → ℕ → ℕ
+addm a b = (a + b) % p
+
+abbrev pub mulm : ℕ → ℕ → ℕ
+mulm a b = (a * b) % p
+
+abbrev pub subm : ℕ → ℕ → ℕ
+subm a b = (a % p + p - b % p) % p
+
+-- B v^2 = u^3 + A u^2 + u, with u and v reduced.
+abbrev pub on_curve : ℕ → ℕ → ℕ → Type 0
+on_curve b u v =
+    (u < p) × (v < p) × (mulm b (mulm v v) ≡ mulm u (addm (mulm u u) (addm (mulm curve_a u) 1)))
+
+-- a^(p-2) inverts every nonzero residue. Fermat, for the prime p.
+abbrev pub Inverts : Type 0
+Inverts = (a : ℕ) → ¬ (a % p ≡ 0) → mulm a (finv a) ≡ 1
+
+pub data Point : Type 0 where
+  infinity : Point
+  affine : ℕ → ℕ → Point
+
+-- The point is on the curve B v^2 = u^3 + A u^2 + u. Infinity always is.
+abbrev pub OnC : ℕ → Point → Type 0
+OnC _ infinity = ⊤
+OnC b (affine u v) = on_curve b u v
+
+abbrev pub neg : Point → Point
+neg infinity = infinity
+neg (affine u v) = affine u (subm 0 v)
+
+abbrev pub u_of : Point → ℕ
+u_of infinity = 0
+u_of (affine u _) = u % p
+
+-- The slope through two points, and the point that slope names. `through` is the
+-- textbook chord/tangent: u3 = B λ^2 - A - u1 - u2, v3 = λ (u1 - u3) - v1.
+abbrev pub slope_add : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+slope_add b u1 v1 u2 v2 =
+    cond (eqb (u1 % p) (u2 % p))
+      (mulm (addm (mulm 3 (mulm u1 u1)) (addm (mulm (mulm 2 curve_a) u1) 1))
+        (finv (mulm (mulm 2 b) v1)))
+      (mulm (subm v2 v1) (finv (subm u2 u1)))
+
+abbrev pub through : ℕ → ℕ → ℕ → ℕ → ℕ → Point
+through b lam u1 v1 u2 =
+    let u3 = subm (subm (mulm b (mulm lam lam)) curve_a) (addm u1 u2) in
+    affine u3 (subm (mulm lam (subm u1 u3)) v1)
+
+abbrev pub double : ℕ → Point → Point
+double _ infinity = infinity
+double b (affine u v) =
+    cond (eqb (v % p) 0) infinity (through b (slope_add b u v u v) u v u)
+
+abbrev pub add : ℕ → Point → Point → Point
+add _ infinity q = q
+add _ (affine u v) infinity = affine u v
+add b (affine u1 v1) (affine u2 v2) =
+    cond (eqb (u1 % p) (u2 % p))
+      (cond (eqb (v1 % p) (v2 % p)) (double b (affine u1 v1)) infinity)
+      (through b (slope_add b u1 v1 u2 v2) u1 v1 u2)
+
+-- Bits of `n` from bit 254 down to bit 0. `steps` counts how many of those bits have
+-- been consumed. After `steps` steps the value is [n >> (255 - steps)] P, and bit 255
+-- of a clamped scalar is clear, so after 255 steps the value is [n] P.
+unfoldable pub mul_steps : ℕ → Point → List ℕ → ℕ → Point
+mul_steps _ _ _ zero = infinity
+mul_steps b pt k (suc steps) =
+    let prev = mul_steps b pt k steps in
+    let doubled = double b prev in
+    cond (eqb (scalar_bit k (254 - steps)) 0) doubled (add b doubled pt)
+
+abbrev pub scalar_mul : ℕ → Point → List ℕ → Point
+scalar_mul b pt k = mul_steps b pt k 255
+
+-- The Montgomery ladder's view of a point: (X : Z), infinity when Z is 0.
+pub data Mont : Type 0 where
+  mont : ℕ → ℕ → Mont
+
+abbrev pub mx : Mont → ℕ
+mx (mont x _) = x
+
+abbrev pub mz : Mont → ℕ
+mz (mont _ z) = z
+
+-- (X : Z) stands for Q: both coordinates below p, and either Q is infinity, Z is 0 and
+-- X is not, or Q is (u, v) on the curve, Z is nonzero, and X = u Z modulo p. (0 : 0)
+-- stands for nothing: differential addition can't recover from it.
+abbrev pub Rep : ℕ → Mont → Point → Type 0
+Rep _ (mont x z) infinity = (x < p) × (z < p) × (z ≡ 0) × ¬ (x ≡ 0)
+Rep b (mont x z) (affine u v) =
+    (x < p) × (z < p) × (z ≢ 0) × on_curve b u v × (x ≡ mulm u z)
+
+-- Montgomery doubling, the same formulas as one ladder step on (X : Z).
+abbrev pub xdbl : Mont → Mont
+xdbl (mont x z) =
+    let aa = mulm (addm x z) (addm x z) in
+    let bb = mulm (subm x z) (subm x z) in
+    let e = subm aa bb in
+    mont (mulm aa bb) (mulm e (addm aa (mulm e 121665)))
+
+-- Differential addition of (X2 : Z2) and (X3 : Z3), whose difference has u-coordinate x1.
+abbrev pub xdadd : ℕ → Mont → Mont → Mont
+xdadd x1 (mont x2 z2) (mont x3 z3) =
+    let da = mulm (subm x3 z3) (addm x2 z2) in
+    let cb = mulm (addm x3 z3) (subm x2 z2) in
+    mont (mulm (addm da cb) (addm da cb)) (mulm x1 (mulm (subm da cb) (subm da cb)))
+
+-- The u-coordinate a projective point recovers, with the same Fermat inverse the
+-- ladder uses. Infinity recovers 0, which is what RFC 7748 writes for the identity.
+abbrev pub mont_u : Mont → ℕ
+mont_u (mont x z) = mulm x (finv z)
+
+abbrev pub decode_scalar : List ℕ → ℕ
+decode_scalar k = decode_le (clamp k)
+
+-- The u-coordinate of [k] (u, v) on the curve B v^2 = u^3 + A u^2 + u.
+abbrev pub scalar_u : ℕ → ℕ → ℕ → List ℕ → ℕ
+scalar_u b u v k = u_of (scalar_mul b (affine u v) k)
+
+-- The chord-tangent law is associative on the points of the curve. That is the
+-- classical theorem that makes these points a group. The library proves neither it nor
+-- the primality of p, so the theorem below takes both as hypotheses (NOTES.md).
+-- Closure, commutativity, the identity and inverses are proved in proofs/Group.antt.
+abbrev pub Assoc : ℕ → Type 0
+Assoc b =
+    (q r s : Point) → OnC b q → OnC b r → OnC b s → add b (add b q r) s ≡ add b q (add b r s)
+
+-- `r` is the u-coordinate of scalar multiplication by the clamped scalar, under
+-- `Inverts` and `Assoc`: on the curve when u lifts to it, and on the twist when u lifts
+-- to the twist. A u-coordinate of an order-2 point lifts to both. Every u lifts to one of
+-- the two, because 2 is not a square modulo p; the base point 9 lifts to the curve
+-- (`base-on-curve` in proofs/Scalar.antt).
+abbrev pub is_mul_result : List ℕ → List ℕ → ℕ → Type 0
+is_mul_result scalar u r =
+    Inverts →
+      (Assoc curve_b → (v : ℕ) → on_curve curve_b (u_coordinate u) v →
+        r ≡ scalar_u curve_b (u_coordinate u) v (clamp scalar))
+      × (Assoc twist_b → (v : ℕ) → on_curve twist_b (u_coordinate u) v →
+        r ≡ scalar_u twist_b (u_coordinate u) v (clamp scalar))
+
+-- The RFC ladder's output is that u-coordinate (proofs/Scalar.antt, `x25519-is-mul`).
+abbrev pub ladder_is_mul : List ℕ → List ℕ → Type 0
+ladder_is_mul scalar u = is_mul_result scalar u (x25519_value scalar u)

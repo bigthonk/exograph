@@ -1,0 +1,133 @@
+-- The chord through two points of the curve meets it again: the affine sum of two
+-- points with distinct u-coordinates is on the curve. The algebra is the usual one: the
+-- cubic minus the squared line vanishes at u1 and u2, and the third root is u3. Each
+-- step is a congruence that `omega` combines linearly from products of earlier ones.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌
+from Rattle.exo_x25519_rt.crate.proofs.ChordId use cancel-factor
+from Rattle.exo_x25519_rt.crate.proofs.Cong use C, cadd, cmul, cmul-l, cmul-r
+from Rattle.exo_x25519_rt.crate.proofs.Form use curve-c
+from Rattle.exo_x25519_rt.crate.proofs.Mod use addm-c, below, mulm-c, mulm-lt, sub-c, subm-lt
+from Rattle.exo_x25519_rt.specs.Curve use
+    Inverts, OnC, addm, affine, curve_a, mulm, on_curve, subm, through
+from Rattle.exo_x25519_rt.specs.Field use p
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+
+-- Two residues that are congruent are equal.
+pub eq-of-c : {x y : ℕ} → x < p → y < p → C p x y → x ≡ y
+eq-of-c lx ly h = sym (below lx) ∙ h ∙ below ly
+
+-- The curve's right side, f(u) = u (u^2 + A u + 1), respects congruence.
+pub f-c : {x y : ℕ} → C p x y →
+    C p (x * (x * x + 486662 * x + 1)) (y * (y * y + 486662 * y + 1))
+f-c h = cmul h (cadd (cadd (cmul h h) (cmul-l 486662 h)) refl)
+
+pub bsq-c : (b : ℕ) → {x y : ℕ} → C p x y → C p (b * (x * x)) (b * (y * y))
+bsq-c b h = cmul-l b (cmul h h)
+
+-- on_curve, as a congruence of unreduced products, and back.
+pub curve-of : (b u v : ℕ) → u < p → v < p →
+    C p (b * (v * v)) (u * (u * u + 486662 * u + 1)) → on_curve b u v
+unfolding on_curve curve_a
+curve-of b u v lu lv h =
+  let left : C p (mulm b (mulm v v)) (b * (v * v)) = mulm-c b (mulm v v) ∙ cmul-l b (mulm-c v v) in
+  let inner : C p (addm (mulm u u) (addm (mulm 486662 u) 1)) (u * u + 486662 * u + 1) =
+    let s1 : C p (addm (mulm u u) (addm (mulm 486662 u) 1))
+        (mulm u u + addm (mulm 486662 u) 1) = addm-c (mulm u u) (addm (mulm 486662 u) 1) in
+    let s2 : C p (mulm u u) (u * u) = mulm-c u u in
+    let s3 : C p (addm (mulm 486662 u) 1) (mulm 486662 u + 1) = addm-c (mulm 486662 u) 1 in
+    let s4 : C p (mulm 486662 u) (486662 * u) = mulm-c 486662 u in
+    omega (s1, s2, s3, s4) in
+  let right : C p (mulm u (addm (mulm u u) (addm (mulm 486662 u) 1)))
+      (u * (u * u + 486662 * u + 1)) =
+    mulm-c u (addm (mulm u u) (addm (mulm 486662 u) 1)) ∙ cmul-l u inner in
+  ( lu, lv
+  , eq-of-c (mulm-lt b (mulm v v)) (mulm-lt u (addm (mulm u u) (addm (mulm 486662 u) 1)))
+      (left ∙ h ∙ sym right) )
+
+-- The two curve equations, with u2 = u1 + d and v2 = v1 + l d, leave d times the
+-- condition that d is a root of the residual quadratic.
+pub root-d : Inverts → (b l u1 v1 u2 v2 d : ℕ) →
+    C p (b * (v1 * v1)) (u1 * (u1 * u1 + 486662 * u1 + 1)) →
+    C p (b * (v2 * v2)) (u2 * (u2 * u2 + 486662 * u2 + 1)) →
+    C p (d + u1) u2 → C p (l * d + v1) v2 → ¬ (d % p ≡ 0) →
+    C p (2 * b * l * v1 + b * l * l * d)
+      (3 * u1 * u1 + 2 * 486662 * u1 + 1 + (3 * u1 + 486662) * d + d * d)
+root-d inv b l u1 v1 u2 v2 d c1 c2 h1 h2 nd =
+  let c2s : C p (b * ((l * d + v1) * (l * d + v1)))
+      ((d + u1) * ((d + u1) * (d + u1) + 486662 * (d + u1) + 1)) =
+    bsq-c b h2 ∙ c2 ∙ sym (f-c h1) in
+  let times : C p ((2 * b * l * v1 + b * l * l * d) * d)
+      ((3 * u1 * u1 + 2 * 486662 * u1 + 1 + (3 * u1 + 486662) * d + d * d) * d) =
+    omega (c1, c2s) in
+  cancel-factor inv (2 * b * l * v1 + b * l * l * d)
+    (3 * u1 * u1 + 2 * 486662 * u1 + 1 + (3 * u1 + 486662) * d + d * d) d nd times
+
+-- The third root: with e = u1 - u3, the cubic minus the squared line vanishes at u3.
+pub third : (b l u1 v1 d e : ℕ) →
+    C p (2 * b * l * v1 + b * l * l * d)
+      (3 * u1 * u1 + 2 * 486662 * u1 + 1 + (3 * u1 + 486662) * d + d * d) →
+    C p (e + b * (l * l)) (3 * u1 + 486662 + d) →
+    C p (b * l * l * e * e + (3 * u1 * u1 + 2 * 486662 * u1 + 1) * e + e * e * e)
+      (2 * b * l * v1 * e + (3 * u1 + 486662) * e * e)
+third b l u1 v1 d e root g =
+  let re : C p ((2 * b * l * v1 + b * l * l * d) * e)
+      ((3 * u1 * u1 + 2 * 486662 * u1 + 1 + (3 * u1 + 486662) * d + d * d) * e) =
+    cmul-r root e in
+  let gee : C p ((e + b * (l * l)) * (e * e)) ((3 * u1 + 486662 + d) * (e * e)) = cmul-r g (e * e) in
+  let gde : C p ((e + b * (l * l)) * (d * e)) ((3 * u1 + 486662 + d) * (d * e)) = cmul-r g (d * e) in
+  omega (re, gee, gde)
+
+-- The chord sum, on the curve, from the relations that define it.
+pub chord-c : Inverts → (b l u1 v1 u2 v2 d u3 v3 e : ℕ) →
+    C p (b * (v1 * v1)) (u1 * (u1 * u1 + 486662 * u1 + 1)) →
+    C p (b * (v2 * v2)) (u2 * (u2 * u2 + 486662 * u2 + 1)) →
+    C p (d + u1) u2 → C p (l * d + v1) v2 → ¬ (d % p ≡ 0) →
+    C p (u3 + 486662 + u1 + u2) (b * (l * l)) →
+    C p (e + u3) u1 → C p (v3 + v1) (l * e) →
+    C p (b * (v3 * v3)) (u3 * (u3 * u3 + 486662 * u3 + 1))
+chord-c inv b l u1 v1 u2 v2 d u3 v3 e c1 c2 h1 h2 nd h3 h4 h5 =
+  let root = root-d inv b l u1 v1 u2 v2 d c1 c2 h1 h2 nd in
+  let g : C p (e + b * (l * l)) (3 * u1 + 486662 + d) = omega (h1, h3, h4) in
+  let t0 = third b l u1 v1 d e root g in
+  let b1 : C p (b * ((v3 + v1) * (v3 + v1))) (b * ((l * e) * (l * e))) = bsq-c b h5 in
+  let b2 : C p (b * ((v3 + v1) * v1)) (b * ((l * e) * v1)) = cmul-l b (cmul-r h5 v1) in
+  let vv : C p (b * (v3 * v3) + 2 * b * l * e * v1) (b * l * l * e * e + b * (v1 * v1)) =
+    omega (b1, b2) in
+  let p1e : C p ((e + u3) * e) (u1 * e) = cmul-r h4 e in
+  let p1ee : C p ((e + u3) * (e * e)) (u1 * (e * e)) = cmul-r h4 (e * e) in
+  let p2 : C p ((e + u3) * (e + u3)) (u1 * u1) = cmul h4 h4 in
+  let p2e : C p ((e + u3) * (e + u3) * e) (u1 * u1 * e) = cmul-r p2 e in
+  let p3 : C p ((e + u3) * (e + u3) * (e + u3)) (u1 * u1 * u1) = cmul p2 h4 in
+  let q2 : C p (u3 * u3 + 2 * u1 * e) (u1 * u1 + e * e) = omega (p2, p1e) in
+  let q3 : C p (u3 * u3 * u3 + 3 * u1 * u1 * e + e * e * e) (u1 * u1 * u1 + 3 * u1 * e * e) =
+    omega (p3, p2e, p1ee) in
+  let uu : C p (u3 * (u3 * u3 + 486662 * u3 + 1)
+        + (3 * u1 * u1 + 2 * 486662 * u1 + 1) * e + e * e * e)
+      (u1 * (u1 * u1 + 486662 * u1 + 1) + (3 * u1 + 486662) * e * e) =
+    omega (q2, q3, h4) in
+  omega (c1, t0, vv, uu)
+
+-- The point `through` names, for a slope l with l (u2 - u1) = v2 - v1, is on the curve.
+pub through-on : Inverts → (b l u1 v1 u2 v2 d : ℕ) →
+    on_curve b u1 v1 → on_curve b u2 v2 →
+    C p (d + u1) u2 → ¬ (d % p ≡ 0) → C p (l * d + v1) v2 →
+    OnC b (through b l u1 v1 u2)
+unfolding through curve_a
+through-on inv b l u1 v1 u2 v2 d on1 on2 h1 nd h2 =
+  let w = subm (mulm b (mulm l l)) 486662 in
+  let u3 = subm w (addm u1 u2) in
+  let e = subm u1 u3 in
+  let v3 = subm (mulm l e) v1 in
+  let c1 : C p (b * (v1 * v1)) (u1 * (u1 * u1 + 486662 * u1 + 1)) = curve-c b u1 v1 on1 in
+  let c2 : C p (b * (v2 * v2)) (u2 * (u2 * u2 + 486662 * u2 + 1)) = curve-c b u2 v2 on2 in
+  let s1 : C p (u3 + addm u1 u2) w = sub-c w (addm u1 u2) in
+  let s2 : C p (w + 486662) (mulm b (mulm l l)) = sub-c (mulm b (mulm l l)) 486662 in
+  let s3 : C p (addm u1 u2) (u1 + u2) = addm-c u1 u2 in
+  let s4 : C p (mulm b (mulm l l)) (b * (l * l)) = mulm-c b (mulm l l) ∙ cmul-l b (mulm-c l l) in
+  let h3 : C p (u3 + 486662 + u1 + u2) (b * (l * l)) = omega (s1, s2, s3, s4) in
+  let h4 : C p (e + u3) u1 = sub-c u1 u3 in
+  let s5 : C p (v3 + v1) (mulm l e) = sub-c (mulm l e) v1 in
+  let h5 : C p (v3 + v1) (l * e) = s5 ∙ mulm-c l e in
+  curve-of b u3 v3 (subm-lt w (addm u1 u2)) (subm-lt (mulm l e) v1)
+    (chord-c inv b l u1 v1 u2 v2 d u3 v3 e c1 c2 h1 h2 nd h3 h4 h5)

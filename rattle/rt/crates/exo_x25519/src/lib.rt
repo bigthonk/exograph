@@ -12,7 +12,7 @@
 
 ghost {
     from Rattle.exo_x25519_rt.specs use
-        base_point, canonical_bytes, clamp, decode_le, shared_secret_ok, x25519_value
+        base_point, canonical_bytes, clamp, decode_le, is_mul_result, shared_secret_ok, x25519_value
 };
 
 mod field;
@@ -48,10 +48,14 @@ fn clamp(scalar: &[u8; X25519_LEN]) -> [u8; X25519_LEN]
 /// The loop always runs 255 steps and `cswap` is a mask. Those are facts about the
 /// code, not a proved timing claim. The contract states that the result is the
 /// canonical encoding of the Montgomery ladder on the clamped scalar and the decoded
-/// u-coordinate, modulo p.
+/// u-coordinate, modulo p, and that this is the u-coordinate of scalar multiplication
+/// on Curve25519 or its twist (`specs.is_mul_result`, proved in proofs/Scalar.antt from
+/// Fermat's little theorem for p and associativity of the group law, which the library
+/// does not prove and the clause states as hypotheses).
 pub fn x25519(scalar: &[u8; X25519_LEN], u: &[u8; X25519_LEN]) -> [u8; X25519_LEN]
     ensures { specs.decode_le result ≡ specs.x25519_value scalar.now u.now }
     ensures { specs.canonical_bytes result }
+    ensures { specs.is_mul_result scalar.now u.now (specs.decode_le result) }
 {
     let k = clamp(scalar);
     let x1 = from_bytes(u);
@@ -94,6 +98,7 @@ pub fn x25519(scalar: &[u8; X25519_LEN], u: &[u8; X25519_LEN]) -> [u8; X25519_LE
 pub fn public_key(scalar: &[u8; X25519_LEN]) -> [u8; X25519_LEN]
     ensures { specs.decode_le result ≡ specs.x25519_value scalar.now specs.base_point }
     ensures { specs.canonical_bytes result }
+    ensures { specs.is_mul_result scalar.now specs.base_point (specs.decode_le result) }
 {
     x25519(scalar, &BASE_POINT)
 }

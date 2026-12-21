@@ -1,0 +1,79 @@
+-- Doubling infinity, or a point of order 2, gives (X : 0) with X nonzero.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌
+from native.Nat use zero-mod
+from Rattle.exo_x25519_rt.crate.proofs.ChordId use cancel-factor
+from Rattle.exo_x25519_rt.crate.proofs.Cong use C, cmul, cmul-l, cmul-r
+from Rattle.exo_x25519_rt.crate.proofs.Dbl use xdbl-x-c, xdbl-x-u
+from Rattle.exo_x25519_rt.crate.proofs.Form use curve-c
+from Rattle.exo_x25519_rt.crate.proofs.Mod use nz-below, nz-mul, sub-c
+from Rattle.exo_x25519_rt.specs.Curve use Inverts, curve_a, mont, mulm, mx, on_curve, subm, xdbl
+from Rattle.exo_x25519_rt.specs.Field use p
+from RattleGenerated.Prelude use inl, inr, ◌⊎◌
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+
+-- No nonzero residue squares to 0.
+pub nz-sq : Inverts → (w : ℕ) → C p (w * w) 0 → C p w 0
+nz-sq inv w h =
+  let cases : (w % p ≡ 0) ⊎ (0 < w % p) = omega in
+  elim cases
+    [ inl z ↦ z ∙ sym (zero-mod p)
+    | inr big ↦
+        let nz : ¬ (w % p ≡ 0) = λ e. absurd (omega (big, e)) in
+        absurd (nz-mul inv w w nz nz (h ∙ zero-mod p)) ]
+
+-- u^4 + 1 = 2 u^2 makes u^2 = 1.
+pub sq-one : Inverts → (u : ℕ) → C p (2 * (u * u)) ((u * u) * (u * u) + 1) → C p (u * u) 1
+sq-one inv u h =
+  let w = subm (u * u) 1 in
+  let sw : C p (w + 1) (u * u) = sub-c (u * u) 1 in
+  let sq : C p ((w + 1) * (w + 1)) ((u * u) * (u * u)) = cmul sw sw in
+  let ww : C p (w * w) 0 = omega (h, sw, sq) in
+  let w0 : C p w 0 = nz-sq inv w ww in
+  omega (sw, w0)
+
+-- Doubling (X : 0) with X nonzero keeps X nonzero.
+xdbl-inf-nz0 : Inverts → (x : ℕ) → x < p → ¬ (x ≡ 0) → ¬ (mx (xdbl (mont x 0)) ≡ 0)
+xdbl-inf-nz0 inv x lx nx e0 =
+  let xc : C p (mx (xdbl (mont x 0))) ((x + 0) * (x + 0) * (subm x 0 * subm x 0)) = xdbl-x-c x 0 in
+  let s0 : C p (subm x 0) x = omega (sub-c x 0) in
+  let sq : C p (subm x 0 * subm x 0) (x * x) = cmul s0 s0 in
+  let full : C p ((x + 0) * (x + 0) * (subm x 0 * subm x 0)) ((x + 0) * (x + 0) * (x * x)) =
+    cmul-l ((x + 0) * (x + 0)) sq in
+  let four : C p (x * x * (x * x)) 0 = omega (xc, full, e0) in
+  let nxm : ¬ (x % p ≡ 0) = nz-below x lx nx in
+  let nxx : ¬ (x * x % p ≡ 0) = nz-mul inv x x nxm nxm in
+  nz-mul inv (x * x) (x * x) nxx nxx (four ∙ zero-mod p)
+
+pub xdbl-inf-nz : Inverts → (x z : ℕ) → x < p → ¬ (x ≡ 0) → z ≡ 0 → ¬ (mx (xdbl (mont x z)) ≡ 0)
+xdbl-inf-nz inv x z lx nx zz = rw zz (xdbl-inf-nz0 inv x lx nx)
+
+-- A point of order 2 is (u, 0) with u (u^2 + A u + 1) = 0. Its u^2 is not 1: that would
+-- make A + 2 u = 0, so A^2 = 4, and A^2 - 4 is not 0 modulo p.
+pub ord2-not-one : Inverts → (cb u v : ℕ) → on_curve cb u v → v % p ≡ 0 → ¬ (C p (u * u) 1)
+unfolding curve_a
+ord2-not-one inv cb u v on vz one =
+  let c : C p (cb * (v * v)) (u * (u * u + 486662 * u + 1)) = curve-c cb u v on in
+  let v0 : C p v 0 = vz ∙ sym (zero-mod p) in
+  let cv : C p (cb * (v * v)) (cb * (0 * 0)) = cmul-l cb (cmul {p = p} {a = v} {b = 0} {c = v} {d = 0} v0 v0) in
+  let cube : C p (u * (u * u)) (u * 1) = cmul-l u one in
+  let w : C p (486662 + 2 * u) 0 = omega (c, cv, one, cube) in
+  let ww : C p ((486662 + 2 * u) * (486662 + 2 * u)) (0 * 0) =
+    cmul {p = p} {a = 486662 + 2 * u} {b = 0} {c = 486662 + 2 * u} {d = 0} w w in
+  let wu : C p ((486662 + 2 * u) * u) (0 * u) = cmul-r {p = p} {a = 486662 + 2 * u} {b = 0} w u in
+  absurd (omega (ww, wu, one))
+
+-- Doubling a represented point of order 2 gives a nonzero X.
+pub xdbl-ord2-nz : Inverts → (cb x z u v : ℕ) → on_curve cb u v → v % p ≡ 0 →
+    x ≡ mulm u z → z < p → ¬ (z ≡ 0) → ¬ (mx (xdbl (mont x z)) ≡ 0)
+xdbl-ord2-nz inv cb x z u v on vz hx lz nz e0 =
+  let h : C p (mx (xdbl (mont x z)) + 2 * (u * u) * ((z * z) * (z * z)))
+      ((u * u) * (u * u) * ((z * z) * (z * z)) + (z * z) * (z * z)) = xdbl-x-u x z u hx in
+  let moved : C p (2 * (u * u) * ((z * z) * (z * z)))
+      (((u * u) * (u * u) + 1) * ((z * z) * (z * z))) = omega (h, e0) in
+  let nzm : ¬ (z % p ≡ 0) = nz-below z lz nz in
+  let nzz : ¬ (z * z % p ≡ 0) = nz-mul inv z z nzm nzm in
+  let nz4 : ¬ ((z * z) * (z * z) % p ≡ 0) = nz-mul inv (z * z) (z * z) nzz nzz in
+  let back : C p (2 * (u * u)) ((u * u) * (u * u) + 1) =
+    cancel-factor inv (2 * (u * u)) ((u * u) * (u * u) + 1) ((z * z) * (z * z)) nz4 moved in
+  ord2-not-one inv cb u v on vz (sq-one inv u back)

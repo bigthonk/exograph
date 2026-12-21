@@ -1,0 +1,171 @@
+-- Differential addition, cleared of the projective scale.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌
+from native.Nat use mul_comm
+from Rattle.exo_x25519_rt.crate.proofs.Cong use C, cadd, ccancel, cmul-l, cmul-r, to
+from Rattle.exo_x25519_rt.crate.proofs.Lemmas use p_pos
+from Rattle.exo_x25519_rt.crate.proofs.Mod use addm-c, mulm-c, sub-c
+from Rattle.exo_x25519_rt.specs.Curve use addm, mulm, subm
+from Rattle.exo_x25519_rt.specs.Field use p
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev da : ℕ → ℕ → ℕ → ℕ → ℕ
+da x2 z2 x3 z3 = mulm (subm x3 z3) (addm x2 z2)
+
+abbrev bc : ℕ → ℕ → ℕ → ℕ → ℕ
+bc x2 z2 x3 z3 = mulm (addm x3 z3) (subm x2 z2)
+
+right-dist : (a b c : ℕ) → (a + b) * c ≡ a * c + b * c
+right-dist a b c = omega
+
+mul-both : (c d z : ℕ) → c * (d + z) ≡ c * d + c * z
+mul-both c d z = omega
+
+-- da + z3 (x2 + z2) ≡ x3 (x2 + z2)
+da-shift : (x2 z2 x3 z3 : ℕ) →
+    C p (da x2 z2 x3 z3 + z3 * addm x2 z2) (x3 * addm x2 z2)
+da-shift x2 z2 x3 z3 =
+  let a = subm x3 z3 in
+  let b = addm x2 z2 in
+  let s = x2 + z2 in
+  let ha : C p (a + z3) x3 = sub-c x3 z3 in
+  let da-is : C p (da x2 z2 x3 z3) (a * s) =
+    mulm-c a b ∙ cmul-l a (addm-c x2 z2) in
+  let left : C p (da x2 z2 x3 z3 + z3 * b) (a * s + z3 * s) =
+    cadd da-is (cmul-l z3 (addm-c x2 z2)) in
+  let dist : C p (a * s + z3 * s) ((a + z3) * s) =
+    to {p = p} ((a + z3) * s) (sym (right-dist a z3 s)) in
+  let hit : C p ((a + z3) * s) (x3 * s) = cmul-r ha s in
+  let back : C p (x3 * s) (x3 * b) = cmul-l x3 (sym (addm-c x2 z2)) in
+  left ∙ dist ∙ hit ∙ back
+
+-- bc + z2 (x3 + z3) ≡ x2 (x3 + z3)
+bc-shift : (x2 z2 x3 z3 : ℕ) →
+    C p (bc x2 z2 x3 z3 + z2 * addm x3 z3) (x2 * addm x3 z3)
+bc-shift x2 z2 x3 z3 =
+  let c = addm x3 z3 in
+  let d = subm x2 z2 in
+  let s = x3 + z3 in
+  let hd : C p (d + z2) x2 = sub-c x2 z2 in
+  let bc-is : C p (bc x2 z2 x3 z3) (s * d) =
+    mulm-c c d ∙ cmul-r (addm-c x3 z3) d in
+  let left : C p (bc x2 z2 x3 z3 + z2 * c) (s * d + z2 * s) =
+    cadd bc-is (cmul-l z2 (addm-c x3 z3)) in
+  let swapped : C p (s * d + z2 * s) (s * d + s * z2) =
+    to {p = p} (s * d + s * z2) (ap (λ t. s * d + t) (mul_comm z2 s)) in
+  let dist : C p (s * d + s * z2) (s * (d + z2)) =
+    to {p = p} (s * (d + z2)) (sym (mul-both s d z2)) in
+  let hit : C p (s * (d + z2)) (s * x2) = cmul-l s hd in
+  let comm : C p (s * x2) (x2 * s) = to {p = p} (x2 * s) (mul_comm s x2) in
+  let back : C p (x2 * s) (x2 * c) = cmul-l x2 (sym (addm-c x3 z3)) in
+  left ∙ swapped ∙ dist ∙ hit ∙ comm ∙ back
+
+da-open : (x2 z2 x3 z3 : ℕ) →
+    C p (da x2 z2 x3 z3 + z3 * (x2 + z2)) (x3 * (x2 + z2))
+da-open x2 z2 x3 z3 =
+  cadd refl (cmul-l z3 (sym (addm-c x2 z2)))
+    ∙ da-shift x2 z2 x3 z3
+    ∙ cmul-l x3 (addm-c x2 z2)
+
+bc-open : (x2 z2 x3 z3 : ℕ) →
+    C p (bc x2 z2 x3 z3 + z2 * (x3 + z3)) (x2 * (x3 + z3))
+bc-open x2 z2 x3 z3 =
+  cadd refl (cmul-l z2 (sym (addm-c x3 z3)))
+    ∙ bc-shift x2 z2 x3 z3
+    ∙ cmul-l x2 (addm-c x3 z3)
+
+sum-left : (da0 bc0 x2 z2 x3 z3 : ℕ) →
+    (da0 + z3 * (x2 + z2)) + (bc0 + z2 * (x3 + z3))
+      ≡ (da0 + bc0 + 2 * z2 * z3) + (x2 * z3 + x3 * z2)
+sum-left da0 bc0 x2 z2 x3 z3 = omega
+
+sum-right : (x2 z2 x3 z3 : ℕ) →
+    x3 * (x2 + z2) + x2 * (x3 + z3) ≡ 2 * x2 * x3 + (x2 * z3 + x3 * z2)
+sum-right x2 z2 x3 z3 = omega
+
+-- da + bc + 2 z2 z3 ≡ 2 x2 x3
+pub sum-c : (x2 z2 x3 z3 : ℕ) →
+    C p (da x2 z2 x3 z3 + bc x2 z2 x3 z3 + 2 * z2 * z3) (2 * x2 * x3)
+sum-c x2 z2 x3 z3 =
+  let opened :
+      C p ((da x2 z2 x3 z3 + z3 * (x2 + z2)) + (bc x2 z2 x3 z3 + z2 * (x3 + z3)))
+        (x3 * (x2 + z2) + x2 * (x3 + z3)) =
+    cadd (da-open x2 z2 x3 z3) (bc-open x2 z2 x3 z3) in
+  let left :
+      C p ((da x2 z2 x3 z3 + bc x2 z2 x3 z3 + 2 * z2 * z3) + (x2 * z3 + x3 * z2))
+        ((da x2 z2 x3 z3 + z3 * (x2 + z2)) + (bc x2 z2 x3 z3 + z2 * (x3 + z3))) =
+    to {p = p}
+      ((da x2 z2 x3 z3 + z3 * (x2 + z2)) + (bc x2 z2 x3 z3 + z2 * (x3 + z3)))
+      (sym (sum-left (da x2 z2 x3 z3) (bc x2 z2 x3 z3) x2 z2 x3 z3)) in
+  let right :
+      C p (x3 * (x2 + z2) + x2 * (x3 + z3)) (2 * x2 * x3 + (x2 * z3 + x3 * z2)) =
+    to {p = p} (2 * x2 * x3 + (x2 * z3 + x3 * z2)) (sum-right x2 z2 x3 z3) in
+  ccancel p_pos (left ∙ opened ∙ right)
+
+diff-left : (da0 x2 z2 z3 : ℕ) →
+    da0 + z3 * (x2 + z2) ≡ da0 + x2 * z3 + z2 * z3
+diff-left da0 x2 z2 z3 = omega
+
+diff-right : (x2 x3 z2 z3 : ℕ) →
+    x3 * (x2 + z2) ≡ x2 * x3 + x3 * z2
+diff-right x2 x3 z2 z3 = omega
+
+bc-left : (bc0 x3 z2 z3 : ℕ) →
+    bc0 + z2 * (x3 + z3) ≡ bc0 + x3 * z2 + z2 * z3
+bc-left bc0 x3 z2 z3 = omega
+
+bc-right : (x2 x3 z3 : ℕ) →
+    x2 * (x3 + z3) ≡ x2 * x3 + x2 * z3
+bc-right x2 x3 z3 = omega
+
+da-flat : (x2 z2 x3 z3 : ℕ) →
+    C p (da x2 z2 x3 z3 + x2 * z3 + z2 * z3) (x2 * x3 + x3 * z2)
+da-flat x2 z2 x3 z3 =
+  to {p = p} (da x2 z2 x3 z3 + z3 * (x2 + z2))
+      (sym (diff-left (da x2 z2 x3 z3) x2 z2 z3))
+    ∙ da-open x2 z2 x3 z3
+    ∙ to {p = p} (x2 * x3 + x3 * z2) (diff-right x2 x3 z2 z3)
+
+bc-flat : (x2 z2 x3 z3 : ℕ) →
+    C p (bc x2 z2 x3 z3 + x3 * z2 + z2 * z3) (x2 * x3 + x2 * z3)
+bc-flat x2 z2 x3 z3 =
+  to {p = p} (bc x2 z2 x3 z3 + z2 * (x3 + z3))
+      (sym (bc-left (bc x2 z2 x3 z3) x3 z2 z3))
+    ∙ bc-open x2 z2 x3 z3
+    ∙ to {p = p} (x2 * x3 + x2 * z3) (bc-right x2 x3 z3)
+
+da-twice : (da0 x2 x3 z2 z3 : ℕ) →
+    (da0 + x2 * z3 + z2 * z3) + x2 * z3 ≡ (da0 + 2 * x2 * z3) + z2 * z3
+da-twice da0 x2 x3 z2 z3 = omega
+
+bc-twice : (bc0 x2 x3 z2 z3 : ℕ) →
+    (bc0 + x3 * z2 + z2 * z3) + x3 * z2 ≡ (bc0 + 2 * x3 * z2) + z2 * z3
+bc-twice bc0 x2 x3 z2 z3 = omega
+
+cross-sum : (x2 x3 z2 z3 : ℕ) →
+    (x2 * x3 + x3 * z2) + x2 * z3 ≡ (x2 * x3 + x2 * z3) + x3 * z2
+cross-sum x2 x3 z2 z3 = omega
+
+-- da + 2 x2 z3 ≡ bc + 2 x3 z2, the cleared form of da - bc ≡ 2 (x3 z2 - x2 z3).
+pub diff-c : (x2 z2 x3 z3 : ℕ) →
+    C p (da x2 z2 x3 z3 + 2 * x2 * z3) (bc x2 z2 x3 z3 + 2 * x3 * z2)
+diff-c x2 z2 x3 z3 =
+  let da-side :
+      C p ((da x2 z2 x3 z3 + 2 * x2 * z3) + z2 * z3) ((x2 * x3 + x3 * z2) + x2 * z3) =
+    to {p = p}
+        ((da x2 z2 x3 z3 + x2 * z3 + z2 * z3) + x2 * z3)
+        (sym (da-twice (da x2 z2 x3 z3) x2 x3 z2 z3))
+      ∙ cadd (da-flat x2 z2 x3 z3) refl in
+  let bc-side :
+      C p ((bc x2 z2 x3 z3 + 2 * x3 * z2) + z2 * z3) ((x2 * x3 + x2 * z3) + x3 * z2) =
+    to {p = p}
+        ((bc x2 z2 x3 z3 + x3 * z2 + z2 * z3) + x3 * z2)
+        (sym (bc-twice (bc x2 z2 x3 z3) x2 x3 z2 z3))
+      ∙ cadd (bc-flat x2 z2 x3 z3) refl in
+  let same :
+      C p ((da x2 z2 x3 z3 + 2 * x2 * z3) + z2 * z3)
+        ((bc x2 z2 x3 z3 + 2 * x3 * z2) + z2 * z3) =
+    da-side
+      ∙ to {p = p} ((x2 * x3 + x2 * z3) + x3 * z2) (cross-sum x2 x3 z2 z3)
+      ∙ sym bc-side in
+  ccancel p_pos same
