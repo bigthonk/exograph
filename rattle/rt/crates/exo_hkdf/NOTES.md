@@ -33,6 +33,8 @@ SHA-256, hex and `ct_eq` come from `//rust/crates/exo_hash`. Differential tests 
 - `xor_block`: totality, and the bytewise xor. The length 64 follows from the return type.
 - `key_block`: for a short key the copy-and-zero pad, and for a long key a zero tail
   from byte 32. The length 64 follows from the return type.
+- `HmacSha256::new`: `outer_pad` is the padded key xor `0x5c`. For a short key that is
+  each key byte xor `0x5c`, then `0x5c`. For a long key, bytes 32 to 63 are `0x5c`.
 - `hmac_sha256` and `hkdf_extract`: the contracts state length 32, which follows from
   the return type `[u8; 32]`.
 - `hkdf_expand`: the RFC 5869 length bound. Over-long output is refused and `out` is
@@ -51,6 +53,9 @@ SHA-256, hex and `ct_eq` come from `//rust/crates/exo_hash`. Differential tests 
   code cannot call them. Those callers are `#[unconfined]` and cannot be `#[total]`.
 - `hmac_sha256_verify` returns true exactly when the tag equals the MAC. `ct_eq` has
   no contract in the dialect crate.
+- The inner pad is the padded key xor `0x36`. `HmacSha256::new` feeds that pad straight
+  into `Sha256`, whose state has no contract, so the inner pad is not named in an
+  `ensures`. The outer pad is a field of the result, and that one is proved.
 - An empty salt and a salt of 32 zero bytes give the same extract. Both pad to the
   same 64-byte HMAC key, but the MAC itself depends on SHA-256. The RFC 5869 case 3
   test checks the equality.

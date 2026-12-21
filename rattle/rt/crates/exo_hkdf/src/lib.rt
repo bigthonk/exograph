@@ -86,7 +86,23 @@ fn xor_block(block: &[u8; BLOCK], byte: u8) -> [u8; BLOCK]
 impl HmacSha256 {
     /// Starts a MAC under `key`. A key longer than a block is hashed first.
     #[unconfined]
-    pub fn new(key: &[u8]) -> HmacSha256 {
+    pub fn new(key: &[u8]) -> HmacSha256
+        ensures outer_short {
+            length key.now ≤ specs.block_len
+                → (i : ℕ) → i < length key.now
+                    → get_elem? result.outer_pad i ≡ Some (bit_xor (get_or key.now i 0) 92)
+        }
+        ensures outer_short_pad {
+            length key.now ≤ specs.block_len
+                → (i : ℕ) → length key.now ≤ i → i < specs.block_len
+                    → get_elem? result.outer_pad i ≡ Some 92
+        }
+        ensures outer_long_tail {
+            specs.block_len < length key.now
+                → (i : ℕ) → specs.digest_len ≤ i → i < specs.block_len
+                    → get_elem? result.outer_pad i ≡ Some 92
+        }
+    {
         let block = key_block(key);
         let inner_pad = xor_block(&block, 0x36);
         let outer_pad = xor_block(&block, 0x5c);
