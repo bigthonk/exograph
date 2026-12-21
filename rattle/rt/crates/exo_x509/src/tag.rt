@@ -1,0 +1,16 @@
+//! The tags this crate reads: exo_der_rt's universal ones, and the context-specific
+//! ones of RFC 5280.
+
+pub use exo_der_rt::tag::{
+    BIT_STRING, BOOLEAN, GENERALIZED_TIME, INTEGER, NULL, OCTET_STRING, OID, SEQUENCE, UTC_TIME,
+};
+
+/// `[0]` to `[3]` EXPLICIT, or constructed IMPLICIT.
+pub const CONTEXT_0: u8 = 0xa0;
+pub const CONTEXT_1: u8 = 0xa1;
+pub const CONTEXT_2: u8 = 0xa2;
+pub const CONTEXT_3: u8 = 0xa3;
+/// `[1]`, `[2]` and `[7]` IMPLICIT on a primitive type.
+pub const PRIMITIVE_1: u8 = 0x81;
+pub const PRIMITIVE_2: u8 = 0x82;
+pub const PRIMITIVE_7: u8 = 0x87;

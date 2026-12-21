@@ -1,15 +1,16 @@
 //! The signature algorithms accepted, read from an `AlgorithmIdentifier`, and checking a
 //! signature under a certificate's key.
 //!
-//! Reading the algorithm is total. Checking a signature calls the Rust-dialect crates
-//! `exo_hash`, `exo_sha512`, `exo_rsa` and `exo_ecdsa`, whose roots are `.rs` files, so
-//! `verify_signature` is `#[unconfined]` and `#[partial]`: it is proved free of undefined
-//! behaviour, and its answer is the one those crates give.
+//! Both are total. Checking a signature calls the native `exo_rsa_rt` and `exo_ecdsa_rt`,
+//! and its contract is stated over theirs (`specs/Sig.antt`).
 
 use crate::X509Error;
 use crate::cert::{Curve, PublicKeyInfo};
-use crate::der::{self, Reader, same, tag};
 use crate::oids;
+use crate::same;
+use crate::tag;
+use exo_der_rt::Reader;
+use exo_rsa_rt::Hash;
 
 /// A signature algorithm: the scheme and its hash.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,52 +27,26 @@ pub enum SignatureAlgorithm {
     EcdsaSha512,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum HashKind {
-    Sha256,
-    Sha384,
-    Sha512,
-}
-
 /// A hash, or why a field that names one was refused. exo_x509 keeps a
 /// `Result<HashKind, X509Error>` for this.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 enum HashField {
     Absent,
-    Hash(HashKind),
+    Found(Hash),
     Unsupported,
     Malformed,
 }
 
-fn hash_len(hash: HashKind) -> u64 {
-    match hash {
-        HashKind::Sha256 => 32,
-        HashKind::Sha384 => 48,
-        HashKind::Sha512 => 64,
-    }
-}
-
-fn hash_of(algorithm: SignatureAlgorithm) -> HashKind {
-    match algorithm {
-        SignatureAlgorithm::RsaPkcs1Sha256 => HashKind::Sha256,
-        SignatureAlgorithm::RsaPssSha256 => HashKind::Sha256,
-        SignatureAlgorithm::EcdsaSha256 => HashKind::Sha256,
-        SignatureAlgorithm::RsaPkcs1Sha384 => HashKind::Sha384,
-        SignatureAlgorithm::RsaPssSha384 => HashKind::Sha384,
-        SignatureAlgorithm::EcdsaSha384 => HashKind::Sha384,
-        SignatureAlgorithm::RsaPkcs1Sha512 => HashKind::Sha512,
-        SignatureAlgorithm::RsaPssSha512 => HashKind::Sha512,
-        SignatureAlgorithm::EcdsaSha512 => HashKind::Sha512,
-    }
-}
-
-fn hash_of_oid(oid: &[u8]) -> Option<HashKind> {
+/// The hash whose OID contents are `oid`.
+fn hash_of_oid(oid: &[u8]) -> Option<Hash>
+    ensures { (h : _) → result ≡ Some h → oid.now ≡ specs.hash_oid h }
+{
     if same(oid, &oids::SHA256) {
-        Some(HashKind::Sha256)
+        Some(Hash::Sha256)
     } else if same(oid, &oids::SHA384) {
-        Some(HashKind::Sha384)
+        Some(Hash::Sha384)
     } else if same(oid, &oids::SHA512) {
-        Some(HashKind::Sha512)
+        Some(Hash::Sha512)
     } else {
         None
     }
@@ -79,9 +54,11 @@ fn hash_of_oid(oid: &[u8]) -> Option<HashKind> {
 
 /// A hash `AlgorithmIdentifier` (contents of the SEQUENCE): one of the three hashes,
 /// with NULL or no parameters (both are in use).
-fn hash_algorithm(value: &[u8]) -> Result<HashKind, X509Error> {
+fn hash_algorithm(value: &[u8]) -> Result<Hash, X509Error>
+    ensures { (h : _) → result ≡ Ok h → specs.HashAlgIs value.now h }
+{
     let mut r = Reader::new(value);
-    let oid = der::oid(r.expect(tag::OID)?)?;
+    let oid = exo_der_rt::oid(r.expect(tag::OID)?)?;
     match r.optional(tag::NULL)? {
         Some(null) => {
             if !null.value.is_empty() {
@@ -97,12 +74,74 @@ fn hash_algorithm(value: &[u8]) -> Result<HashKind, X509Error> {
     }
 }
 
-fn hash_field(result: Result<HashKind, X509Error>) -> HashField {
-    match result {
-        Ok(h) => HashField::Hash(h),
+fn hash_field(outcome: Result<Hash, X509Error>) -> HashField
+    ensures { (h : _) → result ≡ types.Found h → outcome ≡ Ok h }
+{
+    match outcome {
+        Ok(h) => HashField::Found(h),
         Err(X509Error::Malformed) => HashField::Malformed,
         Err(_) => HashField::Unsupported,
     }
+}
+
+/// True for `HashField::Malformed`.
+fn is_malformed(field: HashField) -> bool {
+    match field {
+        HashField::Malformed => true,
+        _ => false,
+    }
+}
+
+/// True when `a` and `b` are the same hash.
+fn same_hash(a: Hash, b: Hash) -> bool
+    ensures { result ≡ true → a ≡ b }
+{
+    match (a, b) {
+        (Hash::Sha256, Hash::Sha256) => true,
+        (Hash::Sha384, Hash::Sha384) => true,
+        (Hash::Sha512, Hash::Sha512) => true,
+        _ => false,
+    }
+}
+
+/// `[0]` of RSASSA-PSS-params: the hash.
+fn pss_hash(w: &[u8]) -> Result<HashField, X509Error>
+    ensures { (h : _) → result ≡ Ok (types.Found h) → specs.HashWrapIs w.now h }
+{
+    let mut wrapper = Reader::new(w);
+    let hash = hash_field(hash_algorithm(wrapper.expect(tag::SEQUENCE)?));
+    wrapper.finish()?;
+    Ok(hash)
+}
+
+/// `[1]` of RSASSA-PSS-params: the mask generation function, which must be MGF1, and its
+/// hash.
+fn pss_mgf(w: &[u8]) -> Result<HashField, X509Error>
+    ensures { (h : _) → result ≡ Ok (types.Found h) → specs.MgfIs w.now h }
+{
+    let mut wrapper = Reader::new(w);
+    let mut mgf = Reader::new(wrapper.expect(tag::SEQUENCE)?);
+    wrapper.finish()?;
+    let is_mgf1 = same(exo_der_rt::oid(mgf.expect(tag::OID)?)?, &oids::MGF1);
+    let params = mgf.read()?;
+    mgf.finish()?;
+    if !is_mgf1 {
+        return Ok(HashField::Unsupported);
+    }
+    if params.tag != tag::SEQUENCE {
+        return Err(X509Error::Malformed);
+    }
+    Ok(hash_field(hash_algorithm(params.value)))
+}
+
+/// `[2]` of RSASSA-PSS-params: the salt length.
+fn pss_salt(w: &[u8]) -> Result<u64, X509Error>
+    ensures { (n : _) → result ≡ Ok n → specs.SaltIs w.now n }
+{
+    let mut wrapper = Reader::new(w);
+    let salt = exo_der_rt::small_unsigned(wrapper.expect(tag::INTEGER)?)?;
+    wrapper.finish()?;
+    Ok(salt)
 }
 
 /// RSASSA-PSS-params (RFC 4055, section 3.1), accepted only with an explicit hash, MGF1
@@ -110,71 +149,50 @@ fn hash_field(result: Result<HashKind, X509Error>) -> HashField {
 /// DEFAULT (SHA-1, MGF1 with SHA-1, a salt of 20), none of which is accepted, so the
 /// algorithm is unsupported rather than malformed. The trailer field must be absent (its
 /// only value is the default, which DER leaves out).
-fn pss_params(value: &[u8]) -> Result<SignatureAlgorithm, X509Error> {
+fn pss_params(value: &[u8]) -> Result<SignatureAlgorithm, X509Error>
+    ensures { (a : _) → result ≡ Ok a → specs.PssResult value.now a }
+{
     let mut r = Reader::new(value);
     // Each field is EXPLICIT: [n] holds one value.
     let hash = match r.optional(tag::CONTEXT_0)? {
-        Some(w) => {
-            let mut hash_wrapper = Reader::new(w.value);
-            let hash = hash_field(hash_algorithm(hash_wrapper.expect(tag::SEQUENCE)?));
-            hash_wrapper.finish()?;
-            hash
-        }
+        Some(w) => pss_hash(w.value)?,
         None => HashField::Absent,
     };
     let mgf_hash = match r.optional(tag::CONTEXT_1)? {
-        Some(w) => {
-            let mut mgf_wrapper = Reader::new(w.value);
-            let mut mgf = Reader::new(mgf_wrapper.expect(tag::SEQUENCE)?);
-            mgf_wrapper.finish()?;
-            let is_mgf1 = same(der::oid(mgf.expect(tag::OID)?)?, &oids::MGF1);
-            let params = mgf.read()?;
-            mgf.finish()?;
-            if is_mgf1 {
-                if params.tag != tag::SEQUENCE {
-                    return Err(X509Error::Malformed);
-                }
-                hash_field(hash_algorithm(params.value))
-            } else {
-                HashField::Unsupported
-            }
-        }
+        Some(w) => pss_mgf(w.value)?,
         None => HashField::Absent,
     };
     let salt = match r.optional(tag::CONTEXT_2)? {
-        Some(w) => {
-            let mut salt_wrapper = Reader::new(w.value);
-            let salt = der::small_unsigned(salt_wrapper.expect(tag::INTEGER)?)?;
-            salt_wrapper.finish()?;
-            salt
-        }
+        Some(w) => pss_salt(w.value)?,
         None => 20,
     };
     r.finish()?;
 
     // Malformed wins over unsupported, whichever field it is in.
-    if hash == HashField::Malformed || mgf_hash == HashField::Malformed {
+    if is_malformed(hash) || is_malformed(mgf_hash) {
         return Err(X509Error::Malformed);
     }
     let hash = match hash {
-        HashField::Hash(h) => h,
+        HashField::Found(h) => h,
         _ => return Err(X509Error::Unsupported),
     };
     let mgf_hash = match mgf_hash {
-        HashField::Hash(h) => h,
+        HashField::Found(h) => h,
         _ => return Err(X509Error::Unsupported),
     };
-    if mgf_hash != hash || salt != hash_len(hash) {
+    if !same_hash(mgf_hash, hash) || salt != hash.output_len() as u64 {
         return Err(X509Error::Unsupported);
     }
     Ok(match hash {
-        HashKind::Sha256 => SignatureAlgorithm::RsaPssSha256,
-        HashKind::Sha384 => SignatureAlgorithm::RsaPssSha384,
-        HashKind::Sha512 => SignatureAlgorithm::RsaPssSha512,
+        Hash::Sha256 => SignatureAlgorithm::RsaPssSha256,
+        Hash::Sha384 => SignatureAlgorithm::RsaPssSha384,
+        Hash::Sha512 => SignatureAlgorithm::RsaPssSha512,
     })
 }
 
-fn pkcs1_of_oid(oid: &[u8]) -> Option<SignatureAlgorithm> {
+fn pkcs1_of_oid(oid: &[u8]) -> Option<SignatureAlgorithm>
+    ensures { (a : _) → result ≡ Some a → (oid.now ≡ specs.alg_oid a) × (specs.scheme_of a ≡ types.Pkcs1) }
+{
     if same(oid, &oids::SHA256_WITH_RSA) {
         Some(SignatureAlgorithm::RsaPkcs1Sha256)
     } else if same(oid, &oids::SHA384_WITH_RSA) {
@@ -186,7 +204,9 @@ fn pkcs1_of_oid(oid: &[u8]) -> Option<SignatureAlgorithm> {
     }
 }
 
-fn ecdsa_of_oid(oid: &[u8]) -> Option<SignatureAlgorithm> {
+fn ecdsa_of_oid(oid: &[u8]) -> Option<SignatureAlgorithm>
+    ensures { (a : _) → result ≡ Some a → (oid.now ≡ specs.alg_oid a) × (specs.scheme_of a ≡ types.Ecdsa) }
+{
     if same(oid, &oids::ECDSA_SHA256) {
         Some(SignatureAlgorithm::EcdsaSha256)
     } else if same(oid, &oids::ECDSA_SHA384) {
@@ -200,9 +220,11 @@ fn ecdsa_of_oid(oid: &[u8]) -> Option<SignatureAlgorithm> {
 
 /// A signature `AlgorithmIdentifier` (contents of the SEQUENCE). PKCS #1 v1.5 takes NULL
 /// parameters (RFC 4055, section 5), ECDSA none (RFC 5758, section 3.2).
-pub fn parse_algorithm(value: &[u8]) -> Result<SignatureAlgorithm, X509Error> {
+pub fn parse_algorithm(value: &[u8]) -> Result<SignatureAlgorithm, X509Error>
+    ensures { (a : _) → result ≡ Ok a → specs.AlgIs value.now a }
+{
     let mut r = Reader::new(value);
-    let oid = der::oid(r.expect(tag::OID)?)?;
+    let oid = exo_der_rt::oid(r.expect(tag::OID)?)?;
     match pkcs1_of_oid(oid) {
         Some(alg) => {
             if !r.expect(tag::NULL)?.is_empty() {
@@ -228,66 +250,85 @@ pub fn parse_algorithm(value: &[u8]) -> Result<SignatureAlgorithm, X509Error> {
     Err(X509Error::Unsupported)
 }
 
-#[unconfined]
-#[partial]
-fn rsa_hash(hash: HashKind) -> exo_rsa::Hash {
-    match hash {
-        HashKind::Sha256 => exo_rsa::Hash::Sha256,
-        HashKind::Sha384 => exo_rsa::Hash::Sha384,
-        HashKind::Sha512 => exo_rsa::Hash::Sha512,
+/// The way an algorithm signs, without its hash.
+#[derive(Clone, Copy)]
+enum Scheme {
+    Pkcs1,
+    Pss,
+    Ecdsa,
+}
+
+/// The scheme of `algorithm` (`specs.scheme_of`).
+fn scheme_of(algorithm: SignatureAlgorithm) -> Scheme
+    ensures { result ≡ specs.scheme_of algorithm }
+{
+    match algorithm {
+        SignatureAlgorithm::RsaPkcs1Sha256 => Scheme::Pkcs1,
+        SignatureAlgorithm::RsaPkcs1Sha384 => Scheme::Pkcs1,
+        SignatureAlgorithm::RsaPkcs1Sha512 => Scheme::Pkcs1,
+        SignatureAlgorithm::RsaPssSha256 => Scheme::Pss,
+        SignatureAlgorithm::RsaPssSha384 => Scheme::Pss,
+        SignatureAlgorithm::RsaPssSha512 => Scheme::Pss,
+        SignatureAlgorithm::EcdsaSha256 => Scheme::Ecdsa,
+        SignatureAlgorithm::EcdsaSha384 => Scheme::Ecdsa,
+        SignatureAlgorithm::EcdsaSha512 => Scheme::Ecdsa,
     }
 }
 
-#[unconfined]
-#[partial]
-fn digest(hash: HashKind, message: &[u8]) -> Vec<u8> {
-    match hash {
-        HashKind::Sha256 => exo_hash::sha256(message).to_vec(),
-        HashKind::Sha384 => exo_sha512::sha384(message).to_vec(),
-        HashKind::Sha512 => exo_sha512::sha512(message).to_vec(),
+/// The hash of `algorithm`, as exo_rsa_rt names it (`specs.hash_of_alg`).
+fn hash_of_alg(algorithm: SignatureAlgorithm) -> Hash
+    ensures { result ≡ specs.hash_of_alg algorithm }
+{
+    match algorithm {
+        SignatureAlgorithm::RsaPkcs1Sha256 => Hash::Sha256,
+        SignatureAlgorithm::RsaPssSha256 => Hash::Sha256,
+        SignatureAlgorithm::EcdsaSha256 => Hash::Sha256,
+        SignatureAlgorithm::RsaPkcs1Sha384 => Hash::Sha384,
+        SignatureAlgorithm::RsaPssSha384 => Hash::Sha384,
+        SignatureAlgorithm::EcdsaSha384 => Hash::Sha384,
+        SignatureAlgorithm::RsaPkcs1Sha512 => Hash::Sha512,
+        SignatureAlgorithm::RsaPssSha512 => Hash::Sha512,
+        SignatureAlgorithm::EcdsaSha512 => Hash::Sha512,
     }
-}
-
-#[unconfined]
-#[partial]
-fn is_rsa_pkcs1(algorithm: SignatureAlgorithm) -> bool {
-    algorithm == SignatureAlgorithm::RsaPkcs1Sha256
-        || algorithm == SignatureAlgorithm::RsaPkcs1Sha384
-        || algorithm == SignatureAlgorithm::RsaPkcs1Sha512
-}
-
-#[unconfined]
-#[partial]
-fn is_rsa_pss(algorithm: SignatureAlgorithm) -> bool {
-    algorithm == SignatureAlgorithm::RsaPssSha256
-        || algorithm == SignatureAlgorithm::RsaPssSha384
-        || algorithm == SignatureAlgorithm::RsaPssSha512
 }
 
 /// Checks `signature` over `message` with `algorithm` under `key`. The key's type must
 /// fit the algorithm: an RSA key for the RSA schemes, an EC key for ECDSA.
-#[unconfined]
-#[partial]
+///
+/// Its contract (`specs/Sig.antt`): under an RSA key, `Ok` means that the key is one
+/// exo_rsa_rt accepts and RFC 8017's RSASSA-PKCS1-V1_5-VERIFY or RSASSA-PSS-VERIFY (with
+/// the algorithm's hash, FIPS 180-4) answers "valid signature"; `BadSignature` means it
+/// answers "invalid signature"; `Unsupported` means the key is not acceptable or the
+/// algorithm is not an RSA one. Under an EC key, `Ok` needs an ECDSA algorithm and a
+/// strict-DER signature (exo_ecdsa_rt's contract says no more of `verify`).
 pub fn verify_signature(
     algorithm: SignatureAlgorithm,
     key: &PublicKeyInfo,
     message: &[u8],
     signature: &[u8],
-) -> Result<(), X509Error> {
-    let hash = hash_of(algorithm);
+) -> Result<(), X509Error>
+    ensures ok { result ≡ Ok tt → specs.Verified algorithm key.now message.now signature.now }
+    ensures err {
+        (x : _) → result ≡ Err x → specs.Refused algorithm key.now message.now signature.now x
+    }
+{
+    let hash = hash_of_alg(algorithm);
+    let scheme = scheme_of(algorithm);
     match key {
         PublicKeyInfo::Rsa { n, e } => {
-            if !is_rsa_pkcs1(algorithm) && !is_rsa_pss(algorithm) {
-                return Err(X509Error::Unsupported);
-            }
-            let k = match exo_rsa::PublicKey::new(*n, *e) {
+            let pkcs1 = match scheme {
+                Scheme::Pkcs1 => true,
+                Scheme::Pss => false,
+                Scheme::Ecdsa => return Err(X509Error::Unsupported),
+            };
+            let k = match exo_rsa_rt::PublicKey::new(*n, *e) {
                 Ok(k) => k,
                 Err(_) => return Err(X509Error::Unsupported),
             };
-            let checked = if is_rsa_pkcs1(algorithm) {
-                exo_rsa::verify_pkcs1v15(&k, rsa_hash(hash), message, signature)
+            let checked = if pkcs1 {
+                exo_rsa_rt::verify_pkcs1v15(&k, hash, message, signature)
             } else {
-                exo_rsa::verify_pss(&k, rsa_hash(hash), message, signature)
+                exo_rsa_rt::verify_pss(&k, hash, message, signature)
             };
             match checked {
                 Ok(()) => Ok(()),
@@ -295,18 +336,22 @@ pub fn verify_signature(
             }
         }
         PublicKeyInfo::Ec { curve, point } => {
-            if is_rsa_pkcs1(algorithm) || is_rsa_pss(algorithm) {
-                return Err(X509Error::Unsupported);
+            match scheme {
+                Scheme::Ecdsa => {}
+                Scheme::Pkcs1 => return Err(X509Error::Unsupported),
+                Scheme::Pss => return Err(X509Error::Unsupported),
             }
             let c = match *curve {
-                Curve::P256 => exo_ecdsa::Curve::P256,
-                Curve::P384 => exo_ecdsa::Curve::P384,
+                Curve::P256 => exo_ecdsa_rt::Curve::P256,
+                Curve::P384 => exo_ecdsa_rt::Curve::P384,
             };
-            let k = match exo_ecdsa::PublicKey::from_sec1(c, *point) {
+            let k = match exo_ecdsa_rt::PublicKey::from_sec1(c, *point) {
                 Ok(k) => k,
                 Err(_) => return Err(X509Error::Unsupported),
             };
-            match exo_ecdsa::verify(&k, &digest(hash, message), signature) {
+            let parts: [&[u8]; 1] = [message];
+            let digest = hash.digest(&parts);
+            match exo_ecdsa_rt::verify(&k, &digest, signature) {
                 Ok(()) => Ok(()),
                 Err(_) => Err(X509Error::BadSignature),
             }

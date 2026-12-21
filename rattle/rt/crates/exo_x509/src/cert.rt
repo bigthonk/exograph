@@ -1,13 +1,21 @@
 //! Parsing a certificate (RFC 5280, section 4.1) into what server authentication needs.
 //!
-//! `parse` is total (the crate is `#![total]`), and its contract says that it fails
-//! closed: a certificate that it returns has no extension marked critical other than the
-//! five it processes (`specs/Extensions.antt`, `CertFailsClosed`).
+//! `parse` is total (the crate is `#![total]`), and reads DER with exo_der_rt, whose
+//! reader is proved to compute the strict-DER spec `Rattle.exo_der_rt.specs.read`. Its
+//! contracts say that it fails closed (a certificate that it returns has no extension
+//! marked critical other than the five it processes, `specs/Extensions.antt`), and that
+//! every field it returns is what RFC 5280's structure gives over that DER spec
+//! (`specs/Cert.antt`, `CertIs`).
 
 use crate::X509Error;
-use crate::der::{self, Reader, Tlv, same, tag};
 use crate::oids;
+use crate::same;
 use crate::sig::{SignatureAlgorithm, parse_algorithm};
+use crate::tag;
+use exo_der_rt::{Reader, Tlv};
+
+ghost { from std.Option use map as option_map };
+ghost { from std.List use map };
 
 /// The most names a subjectAltName (or purposes an extKeyUsage) may hold here; more is
 /// refused, to bound the work a hostile certificate can cause.
@@ -119,12 +127,16 @@ impl<'a> Certificate<'a> {
     }
 }
 
-fn public_key<'a>(spki: &'a [u8]) -> Result<PublicKeyInfo<'a>, X509Error> {
+/// The subjectPublicKeyInfo's contents: an RSA key, an EC key on a named curve, or a key
+/// that nothing here verifies with.
+fn public_key<'a>(spki: &'a [u8]) -> Result<PublicKeyInfo<'a>, X509Error>
+    ensures { (k : _) → result ≡ Ok k → specs.KeyIs spki.now k }
+{
     let mut r = Reader::new(spki);
     let mut alg = Reader::new(r.expect(tag::SEQUENCE)?);
-    let key_bits = der::bit_string_bytes(r.expect(tag::BIT_STRING)?)?;
+    let key_bits = exo_der_rt::bit_string_bytes(r.expect(tag::BIT_STRING)?)?;
     r.finish()?;
-    let alg_oid = der::oid(alg.expect(tag::OID)?)?;
+    let alg_oid = exo_der_rt::oid(alg.expect(tag::OID)?)?;
     if same(alg_oid, &oids::RSA_ENCRYPTION) {
         if !alg.expect(tag::NULL)?.is_empty() {
             return Err(X509Error::Malformed);
@@ -133,15 +145,15 @@ fn public_key<'a>(spki: &'a [u8]) -> Result<PublicKeyInfo<'a>, X509Error> {
         let mut key = Reader::new(key_bits);
         let mut seq = Reader::new(key.expect(tag::SEQUENCE)?);
         key.finish()?;
-        let n = der::unsigned_integer(seq.expect(tag::INTEGER)?)?;
-        let e = der::unsigned_integer(seq.expect(tag::INTEGER)?)?;
+        let n = exo_der_rt::unsigned_integer(seq.expect(tag::INTEGER)?)?;
+        let e = exo_der_rt::unsigned_integer(seq.expect(tag::INTEGER)?)?;
         seq.finish()?;
         return Ok(PublicKeyInfo::Rsa { n, e });
     }
     if same(alg_oid, &oids::EC_PUBLIC_KEY) {
         // Only a named curve; explicit parameters are refused (RFC 5480, section 2.1.1).
         let curve_oid = match alg.optional(tag::OID)? {
-            Some(t) => der::oid(t.value)?,
+            Some(t) => exo_der_rt::oid(t.value)?,
             None => return Ok(PublicKeyInfo::Unsupported),
         };
         alg.finish()?;
@@ -157,48 +169,66 @@ fn public_key<'a>(spki: &'a [u8]) -> Result<PublicKeyInfo<'a>, X509Error> {
     Ok(PublicKeyInfo::Unsupported)
 }
 
-fn basic_constraints(value: &[u8]) -> Result<BasicConstraints, X509Error> {
+fn basic_constraints(value: &[u8]) -> Result<BasicConstraints, X509Error>
+    ensures { (b : _) → result ≡ Ok b → specs.BcIs value.now b }
+{
     let mut outer = Reader::new(value);
     let mut r = Reader::new(outer.expect(tag::SEQUENCE)?);
     outer.finish()?;
     let ca = match r.optional(tag::BOOLEAN)? {
-        Some(t) => der::boolean(t.value)?,
+        Some(t) => exo_der_rt::boolean(t.value)?,
         None => false,
     };
     let path_len = match r.optional(tag::INTEGER)? {
-        Some(t) => Some(der::small_unsigned(t.value)?),
+        Some(t) => Some(exo_der_rt::small_unsigned(t.value)?),
         None => None,
     };
     r.finish()?;
     Ok(BasicConstraints { ca, path_len })
 }
 
-fn key_usage(value: &[u8]) -> Result<u16, X509Error> {
+/// keyUsage's flags as two bytes, big-endian. The twin writes `(a << 8) | b`, the same
+/// number for bytes.
+fn key_usage(value: &[u8]) -> Result<u16, X509Error>
+    ensures { (k : _) → result ≡ Ok k → specs.KuIs value.now k }
+{
     let mut r = Reader::new(value);
-    let bits = der::bit_string_flags(r.expect(tag::BIT_STRING)?)?;
+    let bits = exo_der_rt::bit_string_flags(r.expect(tag::BIT_STRING)?)?;
     r.finish()?;
     // Nine flags are defined; a value of more than two bytes is refused.
-    if bits.len() == 0 {
-        Ok(0)
-    } else if bits.len() == 1 {
-        Ok((bits[0] as u16) << 8)
-    } else if bits.len() == 2 {
-        Ok(((bits[0] as u16) << 8) | bits[1] as u16)
-    } else {
-        Err(X509Error::Malformed)
+    match bits.split_first() {
+        None => Ok(0),
+        Some((first, after)) => match after.split_first() {
+            None => Ok(*first as u16 * 256),
+            Some((second, after)) => {
+                if after.is_empty() {
+                    Ok(*first as u16 * 256 + *second as u16)
+                } else {
+                    Err(X509Error::Malformed)
+                }
+            }
+        },
     }
 }
 
-fn ext_key_usage<'a>(value: &'a [u8]) -> Result<Vec<&'a [u8]>, X509Error> {
+fn ext_key_usage<'a>(value: &'a [u8]) -> Result<Vec<&'a [u8]>, X509Error>
+    ensures { (v : _) → result ≡ Ok v → specs.EkuIs value.now v }
+{
     let mut outer = Reader::new(value);
-    let mut r = Reader::new(outer.expect(tag::SEQUENCE)?);
+    let list = outer.expect(tag::SEQUENCE)?;
     outer.finish()?;
+    let mut r = Reader::new(list);
     let mut out = Vec::new();
     'purposes: while !r.is_empty() {
         if out.len() >= MAX_NAMES {
             return Err(X509Error::Malformed);
         }
-        out.push(der::oid(r.expect(tag::OID)?)?);
+        // `read` and a tag check, as `expect(tag::OID)` does.
+        let t = r.read()?;
+        if t.tag != tag::OID {
+            return Err(X509Error::Malformed);
+        }
+        out.push(exo_der_rt::oid(t.value)?);
     }
     if out.is_empty() {
         return Err(X509Error::Malformed); // SIZE (1..MAX)
@@ -206,27 +236,36 @@ fn ext_key_usage<'a>(value: &'a [u8]) -> Result<Vec<&'a [u8]>, X509Error> {
     Ok(out)
 }
 
-fn subject_alt_names<'a>(value: &'a [u8]) -> Result<Vec<GeneralName<'a>>, X509Error> {
+/// One GeneralName: a dNSName, an iPAddress of 4 or 16 bytes, or another form.
+fn general_name<'a>(t: Tlv<'a>) -> Result<GeneralName<'a>, X509Error>
+    ensures { (g : _) → result ≡ Ok g → specs.NameIs t.tag t.value.now g }
+{
+    if t.tag == tag::PRIMITIVE_2 {
+        Ok(GeneralName::Dns(t.value))
+    } else if t.tag == tag::PRIMITIVE_7 {
+        if t.value.len() != 4 && t.value.len() != 16 {
+            return Err(X509Error::Malformed);
+        }
+        Ok(GeneralName::Ip(t.value))
+    } else {
+        Ok(GeneralName::Other)
+    }
+}
+
+fn subject_alt_names<'a>(value: &'a [u8]) -> Result<Vec<GeneralName<'a>>, X509Error>
+    ensures { (v : _) → result ≡ Ok v → specs.SanIs value.now v }
+{
     let mut outer = Reader::new(value);
-    let mut r = Reader::new(outer.expect(tag::SEQUENCE)?);
+    let list = outer.expect(tag::SEQUENCE)?;
     outer.finish()?;
+    let mut r = Reader::new(list);
     let mut out = Vec::new();
     'names: while !r.is_empty() {
         if out.len() >= MAX_NAMES {
             return Err(X509Error::Malformed);
         }
-        let t: Tlv = r.read()?;
-        let name = if t.tag == tag::PRIMITIVE_2 {
-            GeneralName::Dns(t.value)
-        } else if t.tag == tag::PRIMITIVE_7 {
-            if t.value.len() != 4 && t.value.len() != 16 {
-                return Err(X509Error::Malformed);
-            }
-            GeneralName::Ip(t.value)
-        } else {
-            GeneralName::Other
-        };
-        out.push(name);
+        let t = r.read()?;
+        out.push(general_name(t)?);
     }
     if out.is_empty() {
         return Err(X509Error::Malformed); // SIZE (1..MAX)
@@ -244,7 +283,12 @@ struct Extensions<'a> {
     has_name_constraints: bool,
 }
 
-fn no_extensions<'a>() -> Extensions<'a> {
+fn no_extensions<'a>() -> Extensions<'a>
+    ensures {
+        specs.NoExts result.basic_constraints result.key_usage result.ext_key_usage
+          result.subject_alt_names result.has_name_constraints
+    }
+{
     Extensions {
         basic_constraints: None,
         key_usage: None,
@@ -265,11 +309,32 @@ fn is_known(id: &[u8]) -> bool
         || same(id, &oids::NAME_CONSTRAINTS)
 }
 
+/// One Extension's contents: its extnID, whether it is marked critical, and its
+/// extnValue's contents.
+fn entry<'a>(value: &'a [u8]) -> Result<(&'a [u8], bool, &'a [u8]), X509Error>
+    ensures { (e : _) → result ≡ Ok e → specs.EntryIs value.now e.0.now e.1 e.2.now }
+{
+    let mut ext = Reader::new(value);
+    let id = exo_der_rt::oid(ext.expect(tag::OID)?)?;
+    let critical = match ext.optional(tag::BOOLEAN)? {
+        Some(t) => exo_der_rt::boolean(t.value)?,
+        None => false,
+    };
+    let body = ext.expect(tag::OCTET_STRING)?;
+    ext.finish()?;
+    Ok((id, critical, body))
+}
+
 /// The `[3]` field's contents: a SEQUENCE of at least one Extension. It fails closed: an
 /// extension marked critical that is not one of the five processed here is refused
-/// (RFC 5280, section 4.2), and so is an extension that appears twice.
+/// (RFC 5280, section 4.2), and so is an extension that appears twice. Each of the five
+/// gives its field (`specs.ExtsIs`).
 fn extensions<'a>(value: &'a [u8]) -> Result<Extensions<'a>, X509Error>
-    ensures { (e : _) → result ≡ Ok e → specs.ExtsOk value.now }
+    ensures {
+        (e : _) → result ≡ Ok e
+          → specs.ExtsIs value.now e.basic_constraints e.key_usage e.ext_key_usage
+              e.subject_alt_names e.has_name_constraints
+    }
 {
     let mut outer = Reader::new(value);
     let entries = outer.expect(tag::SEQUENCE)?;
@@ -280,46 +345,46 @@ fn extensions<'a>(value: &'a [u8]) -> Result<Extensions<'a>, X509Error>
     }
     let mut list = Reader::new(entries);
     let mut out = no_extensions();
-    let mut seen: Vec<&[u8]> = Vec::new();
+    // Each extension read so far: its extnID and extnValue.
+    let mut seen: Vec<(&[u8], &[u8])> = Vec::new();
     'entries: while !list.is_empty() {
         if seen.len() >= MAX_EXTENSIONS {
             return Err(X509Error::Malformed);
         }
-        let entry = list.expect(tag::SEQUENCE)?;
-        let mut ext = Reader::new(entry);
-        let id = der::oid(ext.expect(tag::OID)?)?;
-        let critical = match ext.optional(tag::BOOLEAN)? {
-            Some(t) => der::boolean(t.value)?,
-            None => false,
-        };
-        let body = ext.expect(tag::OCTET_STRING)?;
-        ext.finish()?;
+        // `read` and a tag check, as `expect(tag::SEQUENCE)` does.
+        let t = list.read()?;
+        if t.tag != tag::SEQUENCE {
+            return Err(X509Error::Malformed);
+        }
+        let (id, critical, body) = entry(t.value)?;
         for earlier in &seen {
-            if same(earlier, id) {
+            if same(earlier.0, id) {
                 return Err(X509Error::DuplicateExtension);
             }
         }
-        seen.push(id);
+        seen.push((id, body));
         // exo_x509 reaches this refusal only after the five known ids, so the order of
         // the checks gives the same answer.
         if critical && !is_known(id) {
             return Err(X509Error::UnknownCriticalExtension);
         }
-        prove! { specs.EntryOk entry.now };
+        // The five ids differ, so at most one of these applies (the twin chains them with
+        // `else`). Each sets only its own field.
         if same(id, &oids::BASIC_CONSTRAINTS) {
             out.basic_constraints = Some(basic_constraints(body)?);
-        } else if same(id, &oids::KEY_USAGE) {
+        }
+        if same(id, &oids::KEY_USAGE) {
             out.key_usage = Some(key_usage(body)?);
-        } else if same(id, &oids::EXT_KEY_USAGE) {
+        }
+        if same(id, &oids::EXT_KEY_USAGE) {
             out.ext_key_usage = Some(ext_key_usage(body)?);
-        } else if same(id, &oids::SUBJECT_ALT_NAME) {
+        }
+        if same(id, &oids::SUBJECT_ALT_NAME) {
             out.subject_alt_names = Some(subject_alt_names(body)?);
-        } else if same(id, &oids::NAME_CONSTRAINTS) {
+        }
+        if same(id, &oids::NAME_CONSTRAINTS) {
             out.has_name_constraints = true;
         }
-    }
-    if seen.is_empty() {
-        return Err(X509Error::Malformed); // SIZE (1..MAX)
     }
     Ok(out)
 }
@@ -327,7 +392,9 @@ fn extensions<'a>(value: &'a [u8]) -> Result<Extensions<'a>, X509Error>
 /// The serial must be a DER INTEGER: not empty, and without a needless leading 00 or FF.
 /// RFC 5280 also asks for a positive one of at most 20 bytes, but CAs have issued
 /// negative and longer ones, and nothing here uses the serial, so those are read.
-fn serial_is_der(serial: &[u8]) -> bool {
+fn serial_is_der(serial: &[u8]) -> bool
+    ensures { result ≡ specs.serial_ok serial.now }
+{
     match serial.split_first() {
         None => false,
         Some((first, rest)) => match rest.split_first() {
@@ -341,11 +408,13 @@ fn serial_is_der(serial: &[u8]) -> bool {
 }
 
 /// The version from the `[0]` field: 1 when it is absent.
-fn version_of(field: Option<Tlv>) -> Result<u8, X509Error> {
+fn version_of(field: Option<Tlv>) -> Result<u8, X509Error>
+    ensures { (v : _) → result ≡ Ok v → specs.VersionIs (option_map (λ t. t.value.now) field) v }
+{
     match field {
         Some(v) => {
             let mut vr = Reader::new(v.value);
-            let n = der::small_unsigned(vr.expect(tag::INTEGER)?)?;
+            let n = exo_der_rt::small_unsigned(vr.expect(tag::INTEGER)?)?;
             vr.finish()?;
             if n == 0 {
                 Ok(1)
@@ -361,9 +430,77 @@ fn version_of(field: Option<Tlv>) -> Result<u8, X509Error> {
     }
 }
 
+/// The fields of a TBSCertificate after the version, serial and signature algorithm.
+#[derive(Drop)]
+struct Tbs<'a> {
+    version: u8,
+    issuer: &'a [u8],
+    subject: &'a [u8],
+    not_before: i64,
+    not_after: i64,
+    public_key: PublicKeyInfo<'a>,
+    ext: Extensions<'a>,
+}
+
+/// The TBSCertificate's contents. `alg` is the whole encoding of the certificate's
+/// signatureAlgorithm, which the signature field inside must repeat (RFC 5280, 4.1.1.2).
+fn tbs_fields<'a>(tbs: &'a [u8], alg: &[u8]) -> Result<Tbs<'a>, X509Error>
+    ensures {
+        (t : _) → result ≡ Ok t
+          → specs.TbsIs tbs.now alg.now t.version t.issuer.now t.subject.now t.public_key
+              t.ext.basic_constraints t.ext.key_usage t.ext.ext_key_usage
+              t.ext.subject_alt_names t.ext.has_name_constraints
+    }
+{
+    let mut t = Reader::new(tbs);
+    let version_field = t.optional(tag::CONTEXT_0)?;
+    let version = version_of(version_field)?;
+    let serial = t.expect(tag::INTEGER)?;
+    if !serial_is_der(serial) {
+        return Err(X509Error::Malformed);
+    }
+    let inner_alg = t.read()?;
+    // The algorithm inside the signed part must be the one outside. Its tag check follows
+    // from it, since the outer one is a SEQUENCE; it is written out for the proof.
+    if !same(inner_alg.raw, alg) || inner_alg.tag != tag::SEQUENCE {
+        return Err(X509Error::Malformed);
+    }
+    let issuer = t.read()?;
+    if issuer.tag != tag::SEQUENCE {
+        return Err(X509Error::Malformed);
+    }
+    let mut validity = Reader::new(t.expect(tag::SEQUENCE)?);
+    let nb = validity.read()?;
+    let na = validity.read()?;
+    validity.finish()?;
+    let not_before = exo_der_rt::time(nb.tag, nb.value)?;
+    let not_after = exo_der_rt::time(na.tag, na.value)?;
+    let subject = t.read()?;
+    if subject.tag != tag::SEQUENCE {
+        return Err(X509Error::Malformed);
+    }
+    let public_key = public_key(t.expect(tag::SEQUENCE)?)?;
+    // issuerUniqueID and subjectUniqueID are read past; nothing uses them.
+    let _issuer_uid = t.optional(tag::PRIMITIVE_1)?;
+    let _subject_uid = t.optional(tag::PRIMITIVE_2)?;
+    let ext = match t.optional(tag::CONTEXT_3)? {
+        Some(e) => {
+            if version != 3 {
+                return Err(X509Error::Malformed);
+            }
+            extensions(e.value)?
+        }
+        None => no_extensions(),
+    };
+    t.finish()?;
+    Ok(Tbs { version, issuer: issuer.raw, subject: subject.raw, not_before, not_after, public_key, ext })
+}
+
 /// Parses one certificate. The whole input must be the certificate.
 pub fn parse<'a>(der: &'a [u8]) -> Result<Certificate<'a>, X509Error>
     ensures { (c : _) → result ≡ Ok c → specs.CertFailsClosed der.now }
+    ensures der { (c : _) → result ≡ Ok c → c.der.now ≡ der.now }
+    ensures fields { (c : _) → result ≡ Ok c → specs.CertIs der.now c }
 {
     let mut top = Reader::new(der);
     let cert = top.read()?;
@@ -380,74 +517,17 @@ pub fn parse<'a>(der: &'a [u8]) -> Result<Certificate<'a>, X509Error>
     if outer_alg.tag != tag::SEQUENCE {
         return Err(X509Error::Malformed);
     }
-    let signature = der::bit_string_bytes(c.expect(tag::BIT_STRING)?)?;
+    let signature = exo_der_rt::bit_string_bytes(c.expect(tag::BIT_STRING)?)?;
     c.finish()?;
-
-    // Each `prove!` below says that the fields still to read, if they are FieldsOk, make
-    // all of them FieldsOk: no field read so far is an unchecked `[3]`.
-    let mut t = Reader::new(tbs.value);
-    prove! { specs.FieldsOk t.rest.now → specs.FieldsOk tbs.value.now };
-    let version_field = t.optional(tag::CONTEXT_0)?;
-    prove! { specs.FieldsOk t.rest.now → specs.FieldsOk tbs.value.now };
-    let version = version_of(version_field)?;
-    let serial = t.expect(tag::INTEGER)?;
-    prove! { specs.FieldsOk t.rest.now → specs.FieldsOk tbs.value.now };
-    if !serial_is_der(serial) {
-        return Err(X509Error::Malformed);
-    }
-    let inner_alg = t.read()?;
-    // The algorithm inside the signed part must be the one outside (RFC 5280, 4.1.1.2).
-    // The tag check follows from it, since the outer one is a SEQUENCE; it is written out
-    // for the fail-closed proof.
-    if !same(inner_alg.raw, outer_alg.raw) || inner_alg.tag != tag::SEQUENCE {
-        return Err(X509Error::Malformed);
-    }
-    prove! { specs.FieldsOk t.rest.now → specs.FieldsOk tbs.value.now };
+    // The twin reads the algorithm after the TBSCertificate's first fields, whose errors
+    // are all Malformed, as are this call's, so reading it first gives the same answers.
     let signature_algorithm = match parse_algorithm(outer_alg.value) {
         Ok(alg) => Some(alg),
         Err(X509Error::Unsupported) => None,
         Err(e) => return Err(e),
     };
-    let issuer = t.read()?;
-    if issuer.tag != tag::SEQUENCE {
-        return Err(X509Error::Malformed);
-    }
-    prove! { specs.FieldsOk t.rest.now → specs.FieldsOk tbs.value.now };
-    let mut validity = Reader::new(t.expect(tag::SEQUENCE)?);
-    prove! { specs.FieldsOk t.rest.now → specs.FieldsOk tbs.value.now };
-    let nb = validity.read()?;
-    let na = validity.read()?;
-    validity.finish()?;
-    let not_before = der::time(nb.tag, nb.value)?;
-    let not_after = der::time(na.tag, na.value)?;
-    let subject = t.read()?;
-    if subject.tag != tag::SEQUENCE {
-        return Err(X509Error::Malformed);
-    }
-    prove! { specs.FieldsOk t.rest.now → specs.FieldsOk tbs.value.now };
-    let public_key = public_key(t.expect(tag::SEQUENCE)?)?;
-    prove! { specs.FieldsOk t.rest.now → specs.FieldsOk tbs.value.now };
-    // issuerUniqueID and subjectUniqueID are read past; nothing uses them.
-    let _issuer_uid = t.optional(tag::PRIMITIVE_1)?;
-    prove! { specs.FieldsOk t.rest.now → specs.FieldsOk tbs.value.now };
-    let _subject_uid = t.optional(tag::PRIMITIVE_2)?;
-    prove! { specs.FieldsOk t.rest.now → specs.FieldsOk tbs.value.now };
-    let ext = match t.optional(tag::CONTEXT_3)? {
-        Some(e) => {
-            if version != 3 {
-                return Err(X509Error::Malformed);
-            }
-            let ext = extensions(e.value)?;
-            prove! { specs.FieldsOk t.rest.now → specs.FieldsOk tbs.value.now };
-            ext
-        }
-        None => {
-            prove! { specs.FieldsOk t.rest.now → specs.FieldsOk tbs.value.now };
-            no_extensions()
-        }
-    };
-    t.finish()?;
-
+    let t = tbs_fields(tbs.value, outer_alg.raw)?;
+    let Tbs { version, issuer, subject, not_before, not_after, public_key, ext } = t;
     let Extensions { basic_constraints, key_usage, ext_key_usage, subject_alt_names, has_name_constraints } = ext;
     Ok(Certificate {
         der,
@@ -455,8 +535,8 @@ pub fn parse<'a>(der: &'a [u8]) -> Result<Certificate<'a>, X509Error>
         signature_algorithm,
         signature,
         version,
-        issuer: issuer.raw,
-        subject: subject.raw,
+        issuer,
+        subject,
         not_before,
         not_after,
         public_key,

@@ -1,8 +1,11 @@
--- The specs of exo_x509_rt: the strict DER reader (Der.antt) and failing closed on
--- extensions (Extensions.antt).
+-- The specs of exo_x509_rt: failing closed on extensions (Extensions.antt), the fields of
+-- a parsed certificate (Cert.antt), reading and verifying a signature (Sig.antt), all
+-- over exo_der_rt's spec of strict DER, and matching a host name (Name.antt).
 
-pub mod Der
 pub mod Extensions
+pub mod Sig
+pub mod Cert
 
-pub from Der use *
 pub from Extensions use *
+pub from Sig use *
+pub from Cert use *

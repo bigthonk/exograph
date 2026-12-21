@@ -2,19 +2,12 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.exo_x509_rt.crate.given use
-    der-long_length-given, name-label_end-given, name-labels-given, name-label_eq-given,
-    name-dns_matches-given, cert-ext_key_usage-given, cert-subject_alt_names-given,
-    cert-extensions-given
-from Rattle.exo_x509_rt.specs.Der use be_take
-from Rattle.exo_x509_rt.specs.Extensions use AllOk
-from RattleGenerated.Prelude use length, ℕ, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ⊤
-
--- The length bytes still to read, added to `acc`, give what all of them give from 0.
-abbrev pub der-long_length {𝓁} : der-long_length-given {𝓁, _}
-der-long_length = record {
-  loop-left = λ now. be_take now.left now.acc now.rest.now ≡ be_take now.count 0 now.bytes.now;
-  loop-left-measure = λ now. now.left;
-}
+    name-label_end-given, name-labels-given, name-label_eq-given, name-dns_matches-given,
+    cert-ext_key_usage-given, cert-subject_alt_names-given, cert-extensions-given
+from Rattle.exo_x509_rt.specs.Cert use ExtFieldsAre, Names, Oids
+from Rattle.exo_x509_rt.specs.Extensions use Entries
+from RattleGenerated.Prelude use drop, length, ℕ, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ⊤
+from std.List use List, map
 
 abbrev pub name-label_end {𝓁} : name-label_end-given {𝓁, _}
 name-label_end = record {
@@ -44,24 +37,35 @@ name-dns_matches = record {
   loop-label-measure = λ now. length now.label-iterator;
 }
 
+-- The purposes read so far, then those that the rest reads, are what the whole list
+-- reads.
 abbrev pub cert-ext_key_usage {𝓁} : cert-ext_key_usage-given {𝓁, _}
 cert-ext_key_usage = record {
-  purposes = λ now. ⊤;
-  purposes-measure = λ now. length now.r.rest.now;
+  purposes = λ now. (now.r.bytes.now ≡ now.list.now)
+    × ((ps : List (List ℕ)) → Oids (drop now.r.pos now.r.bytes.now) ps
+        → Oids now.list.now (map (λ p. p.now) now.out ++ ps));
+  purposes-measure = λ now. length (drop now.r.pos now.r.bytes.now);
 }
 
 abbrev pub cert-subject_alt_names {𝓁} : cert-subject_alt_names-given {𝓁, _}
 cert-subject_alt_names = record {
-  names = λ now. ⊤;
-  names-measure = λ now. length now.r.rest.now;
+  names = λ now. (now.r.bytes.now ≡ now.list.now)
+    × ((gs : _) → Names (drop now.r.pos now.r.bytes.now) gs → Names now.list.now (now.out ++ gs));
+  names-measure = λ now. length (drop now.r.pos now.r.bytes.now);
 }
 
--- What is still to read is AllOk only if all of the list is: each entry read so far
--- passed `EntryOk`.
+-- The extensions read so far (their extnIDs and extnValues in `seen`), then those that
+-- the rest reads, are what the whole list reads; and `out` holds what those read so far
+-- give.
 abbrev pub cert-extensions {𝓁} : cert-extensions-given {𝓁, _}
 cert-extensions = record {
-  entries = λ now. AllOk now.list.rest.now → AllOk now.entries.now;
-  entries-measure = λ now. length now.list.rest.now;
+  entries = λ now. (now.list.bytes.now ≡ now.entries.now)
+    × ((es : _) → Entries (drop now.list.pos now.list.bytes.now) es
+        → Entries now.entries.now (map (λ p. (p.0.now, p.1.now)) now.seen ++ es))
+    × ExtFieldsAre (map (λ p. (p.0.now, p.1.now)) now.seen) now.out.basic_constraints
+        now.out.key_usage now.out.ext_key_usage now.out.subject_alt_names
+        now.out.has_name_constraints;
+  entries-measure = λ now. length (drop now.list.pos now.list.bytes.now);
   loop-earlier = λ now. ⊤;
   loop-earlier-measure = λ now. length now.earlier-iterator;
 }

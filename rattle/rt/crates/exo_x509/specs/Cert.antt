@@ -1,0 +1,262 @@
+-- What a parsed certificate's fields are (RFC 5280, section 4.1), over exo_der_rt's specs
+-- of strict DER (`read`, `expect`, and the contents of primitive values). These are the
+-- twins that the contracts of src/cert.rt use. Each is stated as "there is a reading of
+-- the bytes such that", and since exo_der_rt's `read` is a function, that reading is the
+-- only one.
+
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, ltb, not, true, ℕ, ⊤,
+    ◌&&◌, ◌*◌, ◌+◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from std.List use map
+from RattleOwnership.References use RefValue
+from Rattle.exo_der_rt.specs use
+    bit_string_bytes, bit_string_flags, expect, first, oid, read, small_unsigned,
+    unsigned_integer
+from Rattle.exo_x509_rt.types use
+    Dns, Ec, Ip, Other, P256, P384, Rsa, Unsupported, cert-BasicConstraints, cert-Curve,
+    cert-GeneralName, cert-PublicKeyInfo, cert-Certificate, sig-SignatureAlgorithm
+from Rattle.exo_x509_rt.specs.Extensions use
+    Entries, FlagIs, OptIs, basic_constraints_id, ext_key_usage_id, key_usage_id,
+    name_constraints_id, subject_alt_name_id
+from Rattle.exo_x509_rt.specs.Sig use AlgIs
+
+-- ---- OIDs (the bytes of src/oids.rt)
+
+abbrev pub rsa_encryption : List ℕ
+rsa_encryption = [ 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01 ]
+
+abbrev pub ec_public_key : List ℕ
+ec_public_key = [ 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01 ]
+
+abbrev pub prime256v1 : List ℕ
+prime256v1 = [ 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07 ]
+
+abbrev pub secp384r1 : List ℕ
+secp384r1 = [ 0x2b, 0x81, 0x04, 0x00, 0x22 ]
+
+-- ---- subjectPublicKeyInfo (section 4.1.2.7; RFC 3279 for RSA, RFC 5480 for EC)
+
+-- An RSAPublicKey (RFC 3279, section 2.3.1) in the BIT STRING's bytes: one SEQUENCE of two
+-- non-negative INTEGERs, the modulus `n` and the exponent `e` as magnitudes.
+abbrev pub RsaKeyIs : List ℕ → List ℕ → List ℕ → Type 0
+RsaKeyIs kb n e =
+    (sv nv s1 ev : List ℕ) × (expect 48 kb ≡ Some (sv, [])) × (expect 2 sv ≡ Some (nv, s1))
+      × (unsigned_integer nv ≡ Some n) × (expect 2 s1 ≡ Some (ev, []))
+      × (unsigned_integer ev ≡ Some e)
+
+-- The named curves.
+abbrev pub CurveIs : List ℕ → cert-Curve → Type 0
+CurveIs cv P256 = cv ≡ prime256v1
+CurveIs cv P384 = cv ≡ secp384r1
+
+-- A key that nothing here verifies with: an algorithm other than rsaEncryption and
+-- id-ecPublicKey, or id-ecPublicKey without a named curve or with another curve.
+abbrev pub OtherKey : List ℕ → List ℕ → Type 0
+OtherKey ov params =
+    ((ov ≡ rsa_encryption → ⊥) × (ov ≡ ec_public_key → ⊥))
+    ⊎ ((ov ≡ ec_public_key)
+        × ((first params ≡ Some 6 → ⊥)
+           ⊎ ((cv craw : List ℕ) × (read params ≡ Some (6, cv, craw, [])) × (oid cv ≡ Some cv)
+               × (cv ≡ prime256v1 → ⊥) × (cv ≡ secp384r1 → ⊥))))
+
+-- The key for the algorithm `ov` with parameters `params` and the BIT STRING's bytes
+-- `kb`: rsaEncryption takes NULL parameters, id-ecPublicKey a named curve, and the EC
+-- point is the bytes as they are.
+abbrev pub KeyAlgIs : List ℕ → List ℕ → List ℕ → cert-PublicKeyInfo → Type 0
+KeyAlgIs ov params kb (Rsa n e) =
+    (ov ≡ rsa_encryption) × (expect 5 params ≡ Some ([], [])) × RsaKeyIs kb n.now e.now
+KeyAlgIs ov params kb (Ec c p) =
+    (ov ≡ ec_public_key) × (p.now ≡ kb)
+      × ((cv craw : List ℕ) × (read params ≡ Some (6, cv, craw, [])) × (oid cv ≡ Some cv) × CurveIs cv c)
+KeyAlgIs ov params kb Unsupported = OtherKey ov params
+
+-- SubjectPublicKeyInfo's contents: an AlgorithmIdentifier (an OID and its parameters)
+-- and a BIT STRING with no unused bits, nothing after them.
+abbrev pub KeyIs : List ℕ → cert-PublicKeyInfo → Type 0
+KeyIs spki k =
+    (algv r1 bits kb ov params : List ℕ) × (expect 48 spki ≡ Some (algv, r1))
+      × (expect 3 r1 ≡ Some (bits, [])) × (bit_string_bytes bits ≡ Some kb)
+      × (expect 6 algv ≡ Some (ov, params)) × (oid ov ≡ Some ov) × KeyAlgIs ov params kb k
+
+-- ---- The five extensions (section 4.2.1)
+
+-- basicConstraints (4.2.1.9): a SEQUENCE of `cA BOOLEAN DEFAULT FALSE` and an optional
+-- `pathLenConstraint INTEGER (0..MAX)` that fits in 64 bits.
+abbrev pub PathLenIs : Option (List ℕ) → Option ℕ → Type 0
+PathLenIs None pl = pl ≡ None
+PathLenIs (Some iv) pl = (n : ℕ) × (small_unsigned iv ≡ Some n) × (pl ≡ Some n)
+
+abbrev pub BcIs : List ℕ → cert-BasicConstraints → Type 0
+BcIs value b =
+    (sv s1 s2 : List ℕ) × (cab plb : Option (List ℕ)) × (expect 48 value ≡ Some (sv, []))
+      × OptIs 1 sv cab s1 × FlagIs cab b.ca × OptIs 2 s1 plb s2 × PathLenIs plb b.path_len
+      × (s2 ≡ [])
+
+-- keyUsage (4.2.1.3): a BIT STRING of at most two bytes of flags, as a number, the first
+-- byte high: digitalSignature is 0x8000 and keyCertSign 0x0400.
+abbrev pub flags_value : List ℕ → Option ℕ
+flags_value [] = Some 0
+flags_value (a ∷ []) = Some (a * 256)
+flags_value (a ∷ b ∷ []) = Some (a * 256 + b)
+flags_value (a ∷ b ∷ c ∷ rest) = None
+
+abbrev pub KuIs : List ℕ → ℕ → Type 0
+KuIs value k =
+    (bv fl : List ℕ) × (expect 3 value ≡ Some (bv, [])) × (bit_string_flags bv ≡ Some fl)
+      × (flags_value fl ≡ Some k)
+
+-- A run of OIDs to the end of the bytes, well formed (exo_der_rt's `oid`), read as their
+-- contents.
+pub data Oids : List ℕ → List (List ℕ) → Type 0 where
+  oids_end : Oids [] []
+  oids_next : (xs v raw ov rest : List ℕ) (ps : List (List ℕ)) → read xs ≡ Some (6, v, raw, rest)
+    → oid v ≡ Some ov → Oids rest ps → Oids xs (ov ∷ ps)
+
+-- extKeyUsage (4.2.1.12): a SEQUENCE SIZE (1..MAX) OF KeyPurposeId; the purposes are
+-- the OIDs' contents.
+abbrev pub EkuIs : List ℕ → List (RefValue (List ℕ)) → Type 0
+EkuIs value ps =
+    (sv : List ℕ) × (expect 48 value ≡ Some (sv, [])) × Oids sv (map (λ p. p.now) ps)
+      × (ps ≡ [] → ⊥)
+
+-- One GeneralName (4.2.1.6) with tag `t` and contents `v`: a dNSName ([2] IMPLICIT
+-- IA5String, its bytes), an iPAddress ([7] IMPLICIT OCTET STRING of 4 or 16 bytes), or
+-- any other form.
+abbrev pub NameIs : ℕ → List ℕ → cert-GeneralName → Type 0
+NameIs t v (Dns d) = (t ≡ 130) × (d.now ≡ v)
+NameIs t v (Ip a) = (t ≡ 135) × (a.now ≡ v) × ((length v ≡ 4) ⊎ (length v ≡ 16))
+NameIs t v Other = (t ≡ 130 → ⊥) × (t ≡ 135 → ⊥)
+
+-- A run of GeneralNames to the end of the bytes.
+pub data Names : List ℕ → List cert-GeneralName → Type 0 where
+  names_end : Names [] []
+  names_next : (xs v raw rest : List ℕ) (t : ℕ) (g : cert-GeneralName) (gs : List cert-GeneralName)
+    → read xs ≡ Some (t, v, raw, rest) → NameIs t v g → Names rest gs → Names xs (g ∷ gs)
+
+-- subjectAltName (4.2.1.6): a SEQUENCE SIZE (1..MAX) OF GeneralName.
+abbrev pub SanIs : List ℕ → List cert-GeneralName → Type 0
+SanIs value gs = (sv : List ℕ) × (expect 48 value ≡ Some (sv, [])) × Names sv gs × (gs ≡ [] → ⊥)
+
+-- ---- The extensions field
+
+-- Byte-for-byte equality, as a Bool.
+abbrev pub same_bytes : List ℕ → List ℕ → Bool
+same_bytes [] [] = true
+same_bytes [] (y ∷ ys) = false
+same_bytes (x ∷ xs) [] = false
+same_bytes (x ∷ xs) (y ∷ ys) = eqb x y && same_bytes xs ys
+
+abbrev pub or_else : Option (List ℕ) → Option (List ℕ) → Option (List ℕ)
+or_else (Some v) o = Some v
+or_else None o = o
+
+-- The extnValue of the last extension with extnID `id`, if there is one. (`parse`
+-- refuses a certificate that repeats an extension, so it is also the first.)
+abbrev pub lookup : List ℕ → List (List ℕ × List ℕ) → Option (List ℕ)
+lookup id [] = None
+lookup id (e ∷ es) = or_else (lookup id es) (cond (same_bytes e.0 id) (Some e.1) None)
+
+abbrev pub is_some : Option (List ℕ) → Bool
+is_some None = false
+is_some (Some v) = true
+
+-- A field read from an extension that may be absent: absent when there is no extnValue,
+-- else what `R` reads from it.
+abbrev pub OptDecodes : {A : Type 0} → (List ℕ → A → Type 0) → Option (List ℕ) → Option A → Type 0
+OptDecodes R None None = ⊤
+OptDecodes R None (Some a) = ⊥
+OptDecodes R (Some body) None = ⊥
+OptDecodes R (Some body) (Some a) = R body a
+
+-- The five fields that the extensions give, from the list of extnIDs and extnValues:
+-- each is absent when its extension is, else the decoding of its extnValue, and
+-- `has_name_constraints` says whether there is a nameConstraints extension.
+abbrev pub ExtFieldsAre : List (List ℕ × List ℕ) → Option cert-BasicConstraints → Option ℕ
+    → Option (List (RefValue (List ℕ))) → Option (List cert-GeneralName) → Bool → Type 0
+ExtFieldsAre es bc ku eku san nc =
+    OptDecodes BcIs (lookup basic_constraints_id es) bc
+      × OptDecodes KuIs (lookup key_usage_id es) ku
+      × OptDecodes EkuIs (lookup ext_key_usage_id es) eku
+      × OptDecodes SanIs (lookup subject_alt_name_id es) san
+      × (nc ≡ is_some (lookup name_constraints_id es))
+
+-- The five fields when there is no extensions field.
+abbrev pub NoExts : Option cert-BasicConstraints → Option ℕ
+    → Option (List (RefValue (List ℕ))) → Option (List cert-GeneralName) → Bool → Type 0
+NoExts bc ku eku san nc = (bc ≡ None) × (ku ≡ None) × (eku ≡ None) × (san ≡ None) × (nc ≡ false)
+
+-- The `[3]` field's contents: one SEQUENCE, with nothing after it, of a non-empty run of
+-- Extensions (no unknown critical one), and the five fields that they give.
+abbrev pub ExtsIs : List ℕ → Option cert-BasicConstraints → Option ℕ
+    → Option (List (RefValue (List ℕ))) → Option (List cert-GeneralName) → Bool → Type 0
+ExtsIs value bc ku eku san nc =
+    (inner : List ℕ) × (es : List (List ℕ × List ℕ)) × (expect 48 value ≡ Some (inner, []))
+      × Entries inner es × (inner ≡ [] → ⊥) × ExtFieldsAre es bc ku eku san nc
+
+-- ---- TBSCertificate (4.1.2)
+
+-- A DER INTEGER's contents: not empty, without a needless leading 00 or FF.
+abbrev pub serial_ok : List ℕ → Bool
+serial_ok [] = false
+serial_ok (x ∷ []) = true
+serial_ok (x ∷ y ∷ rest) = not ((eqb x 0 && ltb y 128) || (eqb x 255 && leb 128 y))
+
+-- The version from the `[0] EXPLICIT Version DEFAULT v1` field's contents: v1, v2 or v3
+-- (INTEGER 0, 1 or 2) as 1, 2 or 3, and 1 when it is absent.
+abbrev pub VersionIs : Option (List ℕ) → ℕ → Type 0
+VersionIs None ver = ver ≡ 1
+VersionIs (Some v) ver =
+    (iv : List ℕ) × (n : ℕ) × (expect 2 v ≡ Some (iv, [])) × (small_unsigned iv ≡ Some n)
+      × (n ≤ 2) × (ver ≡ n + 1)
+
+-- The extensions field: absent (no extension gives anything), or present in a v3
+-- certificate and read as above.
+abbrev pub ExtFieldIs : Option (List ℕ) → ℕ → Option cert-BasicConstraints → Option ℕ
+    → Option (List (RefValue (List ℕ))) → Option (List cert-GeneralName) → Bool → Type 0
+ExtFieldIs None ver bc ku eku san nc = NoExts bc ku eku san nc
+ExtFieldIs (Some ev) ver bc ku eku san nc = (ver ≡ 3) × ExtsIs ev bc ku eku san nc
+
+-- The TBSCertificate's contents: version, serialNumber (a DER INTEGER), signature (whose
+-- whole encoding is `alg`, the outer signatureAlgorithm's), issuer (a SEQUENCE, whole
+-- encoding `issuer`), validity (a SEQUENCE of two values; the times themselves are read
+-- by exo_der_rt's `time`, which has no contract), subject (whole encoding `subject`),
+-- subjectPublicKeyInfo, the optional issuerUniqueID and subjectUniqueID, and the
+-- optional extensions, then nothing.
+abbrev pub TbsIs : List ℕ → List ℕ → ℕ → List ℕ → List ℕ → cert-PublicKeyInfo
+    → Option cert-BasicConstraints → Option ℕ → Option (List (RefValue (List ℕ)))
+    → Option (List cert-GeneralName) → Bool → Type 0
+TbsIs tbs alg ver issuer subject pk bc ku eku san nc =
+    (vf : Option (List ℕ)) × (r0 sv r1 iv r2 isv r3 vv r4 nbv nbraw v1 nav naraw : List ℕ)
+      × (sjv r5 spki r6 r7 r8 : List ℕ) × (nbt nat : ℕ) × (u1 u2 ef : Option (List ℕ))
+      × OptIs 160 tbs vf r0 × VersionIs vf ver
+      × (expect 2 r0 ≡ Some (sv, r1)) × (serial_ok sv ≡ true)
+      × (read r1 ≡ Some (48, iv, alg, r2))
+      × (read r2 ≡ Some (48, isv, issuer, r3))
+      × (expect 48 r3 ≡ Some (vv, r4)) × (read vv ≡ Some (nbt, nbv, nbraw, v1))
+      × (read v1 ≡ Some (nat, nav, naraw, []))
+      × (read r4 ≡ Some (48, sjv, subject, r5))
+      × (expect 48 r5 ≡ Some (spki, r6)) × KeyIs spki pk
+      × OptIs 129 r6 u1 r7 × OptIs 130 r7 u2 r8 × OptIs 163 r8 ef []
+      × ExtFieldIs ef ver bc ku eku san nc
+
+-- ---- Certificate (4.1.1)
+
+-- The signatureAlgorithm, when `parse` gives one. (When it gives none, the algorithm is
+-- outside the supported list; that is not stated here.)
+abbrev pub SigAlgIs : List ℕ → Option sig-SignatureAlgorithm → Type 0
+SigAlgIs v None = ⊤
+SigAlgIs v (Some a) = AlgIs v a
+
+-- `c` is the certificate that `der` encodes: `der` is one SEQUENCE, with nothing after it,
+-- of the TBSCertificate (a SEQUENCE, whose whole encoding is `c.tbs`), the
+-- signatureAlgorithm (a SEQUENCE) and the signatureValue (a BIT STRING with no unused
+-- bits, whose bytes are `c.signature`); `c.der` is `der`; and every other field is what
+-- the TBSCertificate and the signatureAlgorithm say.
+abbrev pub CertIs : List ℕ → cert-Certificate → Type 0
+CertIs der c =
+    (cert craw tbs r1 algv algraw r2 sb : List ℕ) × (c.der.now ≡ der)
+      × (read der ≡ Some (48, cert, craw, [])) × (read cert ≡ Some (48, tbs, c.tbs.now, r1))
+      × (read r1 ≡ Some (48, algv, algraw, r2)) × (expect 3 r2 ≡ Some (sb, []))
+      × (bit_string_bytes sb ≡ Some c.signature.now) × SigAlgIs algv c.signature_algorithm
+      × TbsIs tbs algraw c.version c.issuer.now c.subject.now c.public_key c.basic_constraints
+          c.key_usage c.ext_key_usage c.subject_alt_names c.has_name_constraints

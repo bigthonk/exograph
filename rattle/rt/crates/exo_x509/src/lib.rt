@@ -20,10 +20,10 @@
 #![total]
 
 mod cert;
-mod der;
 mod name;
 mod oids;
 mod sig;
+mod tag;
 
 #[cfg(test)]
 mod tests;
@@ -64,3 +64,17 @@ impl std::fmt::Display for X509Error {
 }
 
 impl std::error::Error for X509Error {}
+
+/// Every DER error is `Malformed`, as in exo_x509.
+impl From<exo_der_rt::DerError> for X509Error {
+    fn from(_: exo_der_rt::DerError) -> X509Error {
+        X509Error::Malformed
+    }
+}
+
+/// Byte-for-byte equality.
+fn same(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ true ↔ a.now ≡ b.now }
+{
+    a == b
+}

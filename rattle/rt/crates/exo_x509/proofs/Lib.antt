@@ -1,179 +1,671 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    Bool, List, None, Some, [], eqb, false, length, true, ℕ, ◌∷◌, ◌≡◌, refl
-from Rattle.core.specs.Lemmas.Auto use with_elements
-from Rattle.exo_x509_rt.crate.needs use
-    cert-extensions-entries-preserved-goal, cert-extensions-returns-goal, cert-extensions-prove-goal,
-    cert-parse-prove-2-goal, cert-parse-prove-3-goal, cert-parse-prove-4-goal,
-    cert-parse-prove-5-goal, cert-parse-prove-6-goal, cert-parse-prove-7-goal,
-    cert-parse-prove-8-goal, cert-parse-prove-9-goal, cert-parse-prove-10-goal,
-    cert-parse-prove-in-Some-goal, cert-parse-returns-goal
-from Rattle.exo_x509_rt.specs.Der use Skips, boolean, starts_with, tlv
-from Rattle.exo_x509_rt.specs.Extensions use
-    AllOk, EntryOk, ExtsOk, FieldsOk, IsKnown, done, field, fields_end, marked, step, unmarked
+    Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, true, ℕ, ◌&&◌, ◌++◌, ◌∷◌,
+    ◌≡◌, refl
+from native.List use drop, drop_of_length-le
+from native.Bool use leb-eq-true_iff
+from std.List use append-nil, append_assoc, map
+from std.Option use map as option_map
 from std.Logic use inl, inr, ◌⊎◌
-from std.Path use subst, sym, ◌∙◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.exo_der_rt.specs use boolean, expect, expect_of, first, oid, read
+from Rattle.exo_der_rt.types use reader-Tlv
+from RattleOwnership.References use RefValue
+from Rattle.exo_x509_rt.types use cert-BasicConstraints, cert-GeneralName, cert-PublicKeyInfo
+from Rattle.exo_x509_rt.crate.needs use
+    cert-basic_constraints-returns-goal, cert-entry-returns-goal,
+    cert-subject_alt_names-names-preserved-goal, cert-subject_alt_names-returns-goal,
+    cert-ext_key_usage-purposes-preserved-goal, cert-ext_key_usage-returns-goal,
+    cert-extensions-entries-preserved-goal, cert-extensions-returns-goal, cert-parse-returns-goal,
+    cert-tbs_fields-returns-goal,
+    sig-hash_algorithm-returns-goal, sig-pss_params-returns-goal
+from Rattle.exo_x509_rt.specs.Extensions use
+    CertFailsClosed, EntryIs, Entries, ExtsOk, FieldsOk, FlagIs, IsKnown, OptIs, field, fields_end, basic_constraints_id, entries_end, entries_next,
+    ext_key_usage_id, key_usage_id, name_constraints_id, subject_alt_name_id
+from Rattle.exo_x509_rt.specs.Cert use
+    BcIs, EkuIs, ExtFieldIs, ExtFieldsAre, ExtsIs, NoExts, TbsIs, VersionIs, serial_ok, KuIs, Names, Oids, OptDecodes, PathLenIs, SanIs, is_some, lookup,
+    names_end, names_next, oids_end, oids_next, or_else, same_bytes
+from Rattle.exo_x509_rt.specs.Sig use
+    HashAlgIs, HashWrapIs, MgfIs, NullIs, PssIs, PssResult, SaltIs, hash_oid
+from Rattle.exo_rsa_rt.specs use hash_len
 
 pub ruleset default_tactic = (with_elements)
 
--- Bytes of length 0 are no bytes.
-pub nil_of_empty : (xs : List ℕ) → eqb (length xs) 0 ≡ true → xs ≡ []
-nil_of_empty [] _ = refl
-nil_of_empty (x ∷ xs) e = grind_qf (e)
+-- ---- Lists
 
--- The entry just read is `OID [BOOLEAN] OCTET STRING`, and if the BOOLEAN is FF, the
--- refusal before the `prove!` was passed, so the OID is known.
-pub cert-extensions-prove {𝓁} : cert-extensions-prove-goal {𝓁}
-cert-extensions-prove known =
-    let id_is : known.in_ok-id.field-0.now ≡ known.in_ok-expect.field-0.now =
-        known.oid-id.ensures.value _ known.in_ok-id.is in
-    let e_id : tlv known.in_ok-entry.field-0.now
-          ≡ Some (6, known.in_ok-id.field-0.now, known.borrow-expect-3.new.rest.now) =
-        grind_qf (known.expect.ensures.reads _ known.in_ok-expect.is, known.new-ext.ensures.value, id_is) in
-    let ended : known.borrow-expect-4.new.rest.now ≡ [] =
-        known.finish-2.ensures.value known.in_ok-finish-2.is in
-    let e_body : tlv known.borrow-optional.new.rest.now ≡ Some (4, known.in_ok-body.field-0.now, []) =
-        grind_qf (known.expect-body.ensures.reads _ known.in_ok-body.is, ended) in
-    let known_if : known.match-optional.critical ≡ true → IsKnown known.in_ok-id.field-0.now =
-        λ c. elim known.not-then-critical.branch [
-          inl way ↦ absurd (grind_qf (c, way.if-critical.is))
-        | inr way ↦ way.is_known.ensures.value way.if-not-is_known.is
+pub snoc-app : {A : Type 0} (xs : List A) (x : A) (ys : List A) → (xs ++ [ x ]) ++ ys ≡ xs ++ (x ∷ ys)
+snoc-app xs x ys = append_assoc xs [ x ] ys
+
+pub snoc-map : {A B : Type 0} (f : A → B) (xs : List A) (x : A) (ys : List B)
+    → map f (xs ++ [ x ]) ++ ys ≡ map f xs ++ (f x ∷ ys)
+snoc-map f [] x ys = refl
+snoc-map f (a ∷ rest) x ys = ap (λ l. f a ∷ l) (snoc-map f rest x ys)
+
+pub map-snoc : {A B : Type 0} (f : A → B) (xs : List A) (x : A) → map f (xs ++ [ x ]) ≡ map f xs ++ [ f x ]
+map-snoc f [] x = refl
+map-snoc f (a ∷ rest) x = ap (λ l. f a ∷ l) (map-snoc f rest x)
+
+-- A reader that `is_empty` says has read everything has nothing left.
+pub drop-end : (p : ℕ) (xs : List ℕ) → leb (length xs) p ≡ true → drop p xs ≡ []
+drop-end p xs e = drop_of_length-le xs ((leb-eq-true_iff (length xs) p).0 e)
+
+-- ---- What `optional` read, as OptIs
+
+pub opt-none : (want : ℕ) (xs ys : List ℕ) → (first xs ≡ Some want → ⊥) → ys ≡ xs → OptIs want xs None ys
+opt-none want xs ys f e = (f, e)
+
+pub opt-some : (want tag : ℕ) (xs v raw ys : List ℕ) → tag ≡ want → read xs ≡ Some (tag, v, raw, ys)
+    → OptIs want xs (Some v) ys
+opt-some want tag xs v raw ys e r = (raw, subst (λ k. read xs ≡ Some (k, v, raw, ys)) e r)
+
+-- What `optional` gave, whatever it was, as OptIs over the contents.
+pub opt-of : (want : ℕ) (xs ys : List ℕ) (o : Option reader-Tlv)
+    → (o ≡ None → (ys ≡ xs) × (first xs ≡ Some want → ⊥))
+    → ((t : reader-Tlv) → o ≡ Some t → (t.tag ≡ want) × (read xs ≡ Some (t.tag, t.value.now, t.raw.now, ys)))
+    → OptIs want xs (option_map (λ t. t.value.now) o) ys
+opt-of want xs ys None a p = let z = a refl in opt-none want xs ys z.1 z.0
+opt-of want xs ys (Some t) a p = let z = p t refl in opt-some want t.tag xs t.value.now t.raw.now ys z.0 z.1
+
+-- ---- basicConstraints
+
+pub cert-basic_constraints-returns {𝓁} : cert-basic_constraints-returns-goal {𝓁}
+cert-basic_constraints-returns known b got =
+    let sv = known.in_ok-expect.field-0.now in
+    let s1 = drop known.borrow-optional.new.pos known.borrow-optional.new.bytes.now in
+    let s2 = drop known.borrow-optional-2.new.pos known.borrow-optional-2.new.bytes.now in
+    let x = known.expect.ensures.ok _ known.in_ok-expect.is in
+    let outer : expect 48 known.args.value.now ≡ Some (sv, []) =
+        grind_qf (x.1, known.new-outer.ensures.value, known.finish.ensures.ok known.in_ok-finish.is) in
+    let at0 : drop known.new-r.result.pos known.new-r.result.bytes.now ≡ sv =
+        grind_qf (known.new-r.ensures.value) in
+    let fin : s2 ≡ [] = known.finish-2.ensures.ok known.in_ok-finish-2.is in
+    let first_part : (cab : Option (List ℕ)) × OptIs 1 sv cab s1 × FlagIs cab known.match-optional.ca =
+        elim known.match-optional.branch [
+          inl way ↦
+            let t = way.in-Some.field-0 in
+            let p = known.optional.ensures.present t (grind_qf (known.in_ok-optional.is, way.in-Some.is)) in
+            ( Some t.value.now
+            , opt-some 1 t.tag sv t.value.now t.raw.now s1 p.0 (grind_qf (p.2, at0))
+            , grind_qf (way.boolean-ca.ensures.ok _ way.in_ok-ca.is, way.ca-is) )
+        | inr way ↦
+            let a = known.optional.ensures.absent (grind_qf (known.in_ok-optional.is, way.in-None.is)) in
+            (None, opt-none 1 sv s1 (λ f. a.1 (grind_qf (f, at0))) (grind_qf (a.0, at0)), way.ca-is)
         ] in
-    elim known.match-optional.branch [
-      inl way ↦
-        let r = known.optional.ensures.reads way.in-Some.field-0
-            (grind_qf (known.in_ok-optional.is, way.in-Some.is)) in
-        let e_bool : tlv known.borrow-expect-3.new.rest.now
-              ≡ Some (1, way.in-Some.field-0.value.now, known.borrow-optional.new.rest.now) =
-            grind_qf (r.0, r.1) in
-        marked _ _ _ _ _ _ way.in_ok-critical.field-0 e_id e_bool
-          (way.boolean-critical.ensures.value _ way.in_ok-critical.is) e_body
-          (λ c. known_if (grind_qf (c, way.critical-is)))
-    | inr way ↦
-        let a = known.optional.ensures.absent (grind_qf (known.in_ok-optional.is, way.in-None.is)) in
-        let e_body2 : tlv known.borrow-expect-3.new.rest.now ≡ Some (4, known.in_ok-body.field-0.now, []) =
-            grind_qf (e_body, a.0) in
-        unmarked _ _ _ _ e_id a.1 e_body2
-    ]
+    let second_part : (plb : Option (List ℕ)) × OptIs 2 s1 plb s2
+          × PathLenIs plb known.match-optional-2.path_len =
+        elim known.match-optional-2.branch [
+          inl way ↦
+            let t = way.in-Some-optional.field-0 in
+            let p = known.optional-2.ensures.present t
+                (grind_qf (known.in_ok-optional-2.is, way.in-Some-optional.is)) in
+            ( Some t.value.now
+            , opt-some 2 t.tag s1 t.value.now t.raw.now s2 p.0 p.2
+            , ( way.in_ok-small_unsigned.field-0
+              , way.small_unsigned.ensures.ok _ way.in_ok-small_unsigned.is
+              , way.path_len-is ) )
+        | inr way ↦
+            let a = known.optional-2.ensures.absent
+                (grind_qf (known.in_ok-optional-2.is, way.in-None-optional.is)) in
+            (None, opt-none 2 s1 s2 a.1 (grind_qf (a.0)), way.path_len-is)
+        ] in
+    let eb : record { ca = known.match-optional.ca; path_len = known.match-optional-2.path_len } ≡ b =
+        cc got in
+    subst (BcIs known.args.value.now) eb
+      ( sv, s1, s2, first_part.0, second_part.0, outer, first_part.1, first_part.2
+      , second_part.1, second_part.2, fin )
 
--- The entry just read passed EntryOk, so AllOk after it gives AllOk before it.
+-- ---- One Extension
+
+pub cert-entry-returns {𝓁} : cert-entry-returns-goal {𝓁}
+cert-entry-returns known e got =
+    let ov = known.in_ok-expect.field-0.now in
+    let id = known.in_ok-id.field-0.now in
+    let r1 = drop known.borrow-expect.new.pos known.borrow-expect.new.bytes.now in
+    let r2 = drop known.borrow-optional.new.pos known.borrow-optional.new.bytes.now in
+    let body = known.in_ok-body.field-0.now in
+    let x = known.expect.ensures.ok _ known.in_ok-expect.is in
+    let e_id : expect 6 known.args.value.now ≡ Some (ov, r1) = grind_qf (x.1, known.new-ext.ensures.value) in
+    let o_id : oid ov ≡ Some id = known.oid-id.ensures.ok _ known.in_ok-id.is in
+    let y = known.expect-body.ensures.ok _ known.in_ok-body.is in
+    let e_body : expect 4 r2 ≡ Some (body, []) =
+        grind_qf (y.1, known.finish.ensures.ok known.in_ok-finish.is) in
+    let flag : (cb : Option (List ℕ)) × OptIs 1 r1 cb r2 × FlagIs cb known.match-optional.critical =
+        elim known.match-optional.branch [
+          inl way ↦
+            let t = way.in-Some.field-0 in
+            let p = known.optional.ensures.present t (grind_qf (known.in_ok-optional.is, way.in-Some.is)) in
+            ( Some t.value.now
+            , opt-some 1 t.tag r1 t.value.now t.raw.now r2 p.0 p.2
+            , grind_qf (way.boolean-critical.ensures.ok _ way.in_ok-critical.is, way.critical-is) )
+        | inr way ↦
+            let a = known.optional.ensures.absent (grind_qf (known.in_ok-optional.is, way.in-None.is)) in
+            (None, opt-none 1 r1 r2 a.1 (grind_qf (a.0)), way.critical-is)
+        ] in
+    let ee : (known.in_ok-id.field-0, known.match-optional.critical, known.in_ok-body.field-0) ≡ e = cc got in
+    subst (λ f. EntryIs known.args.value.now f.0.now f.1 f.2.now) ee
+      (ov, r1, r2, flag.0, e_id, o_id, flag.1, flag.2, e_body)
+
+-- ---- Hash AlgorithmIdentifier
+
+pub sig-hash_algorithm-returns {𝓁} : sig-hash_algorithm-returns-goal {𝓁}
+sig-hash_algorithm-returns known h got =
+    let ov = known.in_ok-expect.field-0.now in
+    let id = known.in_ok-oid.field-0.now in
+    let p1 = drop known.borrow-expect.new.pos known.borrow-expect.new.bytes.now in
+    let p2 = drop known.borrow-optional.new.pos known.borrow-optional.new.bytes.now in
+    let x = known.expect.ensures.ok _ known.in_ok-expect.is in
+    let e_oid : expect 6 known.args.value.now ≡ Some (ov, p1) = grind_qf (x.1, known.new-r.ensures.value) in
+    let o_id : oid ov ≡ Some id = known.oid-oid.ensures.ok _ known.in_ok-oid.is in
+    let fin : p2 ≡ [] = known.finish.ensures.ok known.in_ok-finish.is in
+    let null : (nb : Option (List ℕ)) × OptIs 5 p1 nb p2 × NullIs nb =
+        elim known.match-optional.branch [
+          inl way ↦
+            let t = way.in-Some.field-0 in
+            let p = known.optional.ensures.present t (grind_qf (known.in_ok-optional.is, way.in-Some.is)) in
+            ( Some t.value.now
+            , opt-some 5 t.tag p1 t.value.now t.raw.now p2 p.0 p.2
+            , grind_qf (way.is_empty.ensures.value, way.if-not-is_empty.is) )
+        | inr way ↦
+            let a = known.optional.ensures.absent (grind_qf (known.in_ok-optional.is, way.in-None.is)) in
+            (None, opt-none 5 p1 p2 a.1 (grind_qf (a.0)), tt)
+        ] in
+    let named : id ≡ hash_oid h =
+        elim known.match-hash_of_oid.branch [
+          inl way ↦
+            let eh : way.in-Some-hash_of_oid.field-0 ≡ h = grind_qf (got, way.value-is) in
+            subst (λ k. id ≡ hash_oid k) eh
+              (known.hash_of_oid.ensures.value _ way.in-Some-hash_of_oid.is)
+        | inr way ↦ absurd (grind_qf (got, way.value-is))
+        ] in
+    (ov, id, p1, p2, null.0, e_oid, o_id, named, null.1, null.2, fin)
+
+-- ---- subjectAltName: the names read so far, then those of the rest
+
+pub cert-subject_alt_names-names-preserved {𝓁} : cert-subject_alt_names-names-preserved-goal {𝓁}
+cert-subject_alt_names-names-preserved known =
+    let inv = known.names.invariant in
+    let rd = known.read-t.ensures.ok _ known.in_ok-t.is in
+    let t = known.in_ok-t.field-0 in
+    let g = known.in_ok-general_name.field-0 in
+    ( grind_qf (rd.0, inv.0)
+    , λ gs h.
+        let step : Names (drop known.names.r.pos known.names.r.bytes.now) (g ∷ gs) =
+            names_next _ t.value.now t.raw.now _ t.tag g gs rd.1
+              (known.general_name.ensures.value _ known.in_ok-general_name.is) h in
+        let moved : known.names.out ++ (g ∷ gs) ≡ known.borrow-push.new ++ gs =
+            sym (ap (λ l. l ++ gs) known.push.ensures.value ∙ snoc-app known.names.out g gs) in
+        subst (Names known.in_ok-list.field-0.now) moved (inv.1 (g ∷ gs) step) )
+
+pub cert-subject_alt_names-returns {𝓁} : cert-subject_alt_names-returns-goal {𝓁}
+cert-subject_alt_names-returns known v got =
+    let inv = known.names.invariant in
+    let ended : drop known.names.r.pos known.names.r.bytes.now ≡ [] =
+        drop-end _ _ (sym known.is_empty.ensures.value ∙ known.names-test.is) in
+    let all : Names known.in_ok-list.field-0.now (known.names.out ++ []) =
+        inv.1 [] (subst (λ l. Names l []) (sym ended) names_end) in
+    let x = known.expect-list.ensures.ok _ known.in_ok-list.is in
+    let outer : expect 48 known.args.value.now ≡ Some (known.in_ok-list.field-0.now, []) =
+        grind_qf (x.1, known.new-outer.ensures.value, known.finish.ensures.ok known.in_ok-finish.is) in
+    let ev : known.names.out ≡ v = cc got in
+    subst (SanIs known.args.value.now) ev
+      ( known.in_ok-list.field-0.now, outer
+      , subst (Names known.in_ok-list.field-0.now) (append-nil known.names.out) all
+      , λ e. grind_qf (e, known.is_empty-2.ensures.value, known.if-is_empty.is) )
+
+-- ---- extKeyUsage: the purposes read so far, then those of the rest
+
+pub cert-ext_key_usage-purposes-preserved {𝓁} : cert-ext_key_usage-purposes-preserved-goal {𝓁}
+cert-ext_key_usage-purposes-preserved known =
+    let inv = known.purposes.invariant in
+    let rd = known.read-t.ensures.ok _ known.in_ok-t.is in
+    let t = known.in_ok-t.field-0 in
+    let id = known.in_ok-oid.field-0 in
+    let tagged : read (drop known.purposes.r.pos known.purposes.r.bytes.now)
+          ≡ Some (6, t.value.now, t.raw.now, drop known.borrow-read.new.pos known.borrow-read.new.bytes.now) =
+        subst (λ k. read (drop known.purposes.r.pos known.purposes.r.bytes.now)
+                 ≡ Some (k, t.value.now, t.raw.now, drop known.borrow-read.new.pos known.borrow-read.new.bytes.now))
+          known.if-tag-ne6.is rd.1 in
+    ( grind_qf (rd.0, inv.0)
+    , λ ps h.
+        let step : Oids (drop known.purposes.r.pos known.purposes.r.bytes.now) (id.now ∷ ps) =
+            oids_next _ t.value.now t.raw.now id.now _ ps tagged
+              (known.oid.ensures.ok _ known.in_ok-oid.is) h in
+        let moved : map (λ p. p.now) known.purposes.out ++ (id.now ∷ ps)
+              ≡ map (λ p. p.now) known.borrow-push.new ++ ps =
+            sym (ap (λ l. map (λ p. p.now) l ++ ps) known.push.ensures.value
+                 ∙ snoc-map (λ p. p.now) known.purposes.out id ps) in
+        subst (Oids known.in_ok-list.field-0.now) moved (inv.1 (id.now ∷ ps) step) )
+
+pub cert-ext_key_usage-returns {𝓁} : cert-ext_key_usage-returns-goal {𝓁}
+cert-ext_key_usage-returns known v got =
+    let inv = known.purposes.invariant in
+    let ended : drop known.purposes.r.pos known.purposes.r.bytes.now ≡ [] =
+        drop-end _ _ (sym known.is_empty.ensures.value ∙ known.purposes-test.is) in
+    let all : Oids known.in_ok-list.field-0.now (map (λ p. p.now) known.purposes.out ++ []) =
+        inv.1 [] (subst (λ l. Oids l []) (sym ended) oids_end) in
+    let x = known.expect-list.ensures.ok _ known.in_ok-list.is in
+    let outer : expect 48 known.args.value.now ≡ Some (known.in_ok-list.field-0.now, []) =
+        grind_qf (x.1, known.new-outer.ensures.value, known.finish.ensures.ok known.in_ok-finish.is) in
+    let ev : known.purposes.out ≡ v = cc got in
+    subst (EkuIs known.args.value.now) ev
+      ( known.in_ok-list.field-0.now, outer
+      , subst (Oids known.in_ok-list.field-0.now) (append-nil (map (λ p. p.now) known.purposes.out)) all
+      , λ e. grind_qf (e, known.is_empty-2.ensures.value, known.if-is_empty.is) )
+
+-- ---- The extensions: `lookup` after one more extension
+
+pub not-true : (x : Bool) → (x ≡ true → ⊥) → x ≡ false
+not-true true f = absurd (f refl)
+not-true false f = refl
+
+pub and-true : (p q : Bool) → (p && q) ≡ true → (p ≡ true) × (q ≡ true)
+and-true true true e = (refl, refl)
+and-true true false e = absurd (grind_qf (e))
+and-true false q e = absurd (grind_qf (e))
+
+pub same_bytes-refl : (a : List ℕ) → same_bytes a a ≡ true
+same_bytes-refl [] = refl
+same_bytes-refl (x ∷ xs) = grind_qf (same_bytes-refl xs)
+
+pub same_bytes-eq : (a b : List ℕ) → same_bytes a b ≡ true → a ≡ b
+same_bytes-eq [] [] e = refl
+same_bytes-eq [] (y ∷ ys) e = absurd (grind_qf (e))
+same_bytes-eq (x ∷ xs) [] e = absurd (grind_qf (e))
+same_bytes-eq (x ∷ xs) (y ∷ ys) e =
+    let both = and-true (eqb x y) (same_bytes xs ys) e in
+    let rest : xs ≡ ys = same_bytes-eq xs ys both.1 in
+    let head : x ≡ y = grind_qf (both.0) in
+    grind_qf (rest, head)
+
+pub or_else-none : (o : Option (List ℕ)) → or_else o None ≡ o
+or_else-none (Some v) = refl
+or_else-none None = refl
+
+pub or_else-assoc : (a b c : Option (List ℕ)) → or_else (or_else a b) c ≡ or_else a (or_else b c)
+or_else-assoc (Some v) b c = refl
+or_else-assoc None b c = refl
+
+pub lookup-snoc : (k : List ℕ) (es : List (List ℕ × List ℕ)) (p : List ℕ × List ℕ)
+    → lookup k (es ++ [ p ]) ≡ or_else (cond (same_bytes p.0 k) (Some p.1) None) (lookup k es)
+lookup-snoc k [] p = sym (or_else-none (cond (same_bytes p.0 k) (Some p.1) None))
+lookup-snoc k (e ∷ es) p =
+    ap (λ o. or_else o (cond (same_bytes e.0 k) (Some e.1) None)) (lookup-snoc k es p)
+    ∙ or_else-assoc (cond (same_bytes p.0 k) (Some p.1) None) (lookup k es)
+        (cond (same_bytes e.0 k) (Some e.1) None)
+
+-- The extension just read has the id `k`: it gives the field.
+pub lookup-hit : (k i b : List ℕ) (es : List (List ℕ × List ℕ)) → i ≡ k
+    → lookup k (es ++ [ (i, b) ]) ≡ Some b
+lookup-hit k i b es e =
+    let sb : same_bytes i k ≡ true = subst (λ j. same_bytes i j ≡ true) e (same_bytes-refl i) in
+    lookup-snoc k es (i, b) ∙ grind_qf (sb)
+
+-- It has another id: the field is what it was.
+pub lookup-miss : (k i b : List ℕ) (es : List (List ℕ × List ℕ)) → (i ≡ k → ⊥)
+    → lookup k (es ++ [ (i, b) ]) ≡ lookup k es
+lookup-miss k i b es ne =
+    let sb : same_bytes i k ≡ false = not-true (same_bytes i k) (λ t. ne (same_bytes-eq i k t)) in
+    lookup-snoc k es (i, b) ∙ grind_qf (sb)
+
+pub field-hit : {A : Type 0} (R : List ℕ → A → Type 0) (k i b : List ℕ) (es : List (List ℕ × List ℕ))
+    (new : Option A) (a : A) → R b a → i ≡ k → new ≡ Some a
+    → OptDecodes R (lookup k (es ++ [ (i, b) ])) new
+field-hit R k i b es new a r e n =
+    subst (λ o. OptDecodes R o new) (sym (lookup-hit k i b es e)) (subst (OptDecodes R (Some b)) (sym n) r)
+
+pub field-miss : {A : Type 0} (R : List ℕ → A → Type 0) (k i b : List ℕ) (es : List (List ℕ × List ℕ))
+    (old new : Option A) → (i ≡ k → ⊥) → new ≡ old → OptDecodes R (lookup k es) old
+    → OptDecodes R (lookup k (es ++ [ (i, b) ])) new
+field-miss R k i b es old new ne n h =
+    subst (λ o. OptDecodes R o new) (sym (lookup-miss k i b es ne)) (subst (OptDecodes R (lookup k es)) (sym n) h)
+
+pub flag-hit : (k i b : List ℕ) (es : List (List ℕ × List ℕ)) (new : Bool) → i ≡ k → new ≡ true
+    → new ≡ is_some (lookup k (es ++ [ (i, b) ]))
+flag-hit k i b es new e n = n ∙ sym (ap is_some (lookup-hit k i b es e))
+
+pub flag-miss : (k i b : List ℕ) (es : List (List ℕ × List ℕ)) (old new : Bool) → (i ≡ k → ⊥)
+    → new ≡ old → old ≡ is_some (lookup k es) → new ≡ is_some (lookup k (es ++ [ (i, b) ]))
+flag-miss k i b es old new ne n h = n ∙ h ∙ sym (ap is_some (lookup-miss k i b es ne))
+
 pub cert-extensions-entries-preserved {𝓁} : cert-extensions-entries-preserved-goal {𝓁}
-cert-extensions-entries-preserved known h =
-    known.entries.invariant
-      (step _ _ _ (known.expect-entry.ensures.reads _ known.in_ok-entry.is) known.prove h)
+cert-extensions-entries-preserved known =
+    let inv = known.entries.invariant in
+    let rd = known.read-t.ensures.ok _ known.in_ok-t.is in
+    let t = known.in_ok-t.field-0 in
+    let ent = known.in_ok-id.field-0 in
+    let id = ent.0.now in
+    let body = ent.2.now in
+    let es0 = map (λ p. (p.0.now, p.1.now)) known.entries.seen in
+    let grown : map (λ p. (p.0.now, p.1.now)) known.borrow-push.new ≡ es0 ++ [ (id, body) ] =
+        ap (map (λ p. (p.0.now, p.1.now))) known.push.ensures.value
+        ∙ map-snoc (λ p. (p.0.now, p.1.now)) known.entries.seen (ent.0, ent.2) in
+    let tagged : read (drop known.entries.list.pos known.entries.list.bytes.now)
+          ≡ Some (48, t.value.now, t.raw.now, drop known.borrow-read.new.pos known.borrow-read.new.bytes.now) =
+        subst (λ k. read (drop known.entries.list.pos known.entries.list.bytes.now)
+                 ≡ Some (k, t.value.now, t.raw.now, drop known.borrow-read.new.pos known.borrow-read.new.bytes.now))
+          known.if-tag-ne48.is rd.1 in
+    let crit : ent.1 ≡ true → IsKnown id =
+        elim known.not-then-critical.branch [
+          inl way ↦ λ c. absurd (grind_qf (c, way.if-critical.is))
+        | inr way ↦ λ c. way.is_known.ensures.value way.if-not-is_known.is
+        ] in
+    let es1 = es0 ++ [ (id, body) ] in
+    let bc : OptDecodes BcIs (lookup basic_constraints_id es1) known.if-same-2.out-basic_constraints =
+        elim known.if-same-2.branch [
+          inl way ↦ field-hit BcIs basic_constraints_id id body es0 _ way.in_ok-basic_constraints.field-0
+              (way.basic_constraints.ensures.value _ way.in_ok-basic_constraints.is)
+              (known.same-2.ensures.value.0 way.if-same-2.is) way.out-basic_constraints-is
+        | inr way ↦ field-miss BcIs basic_constraints_id id body es0 _ _
+              (λ m. grind_qf (m, known.same-2.ensures.value, way.if-same-2.is)) way.out-basic_constraints-is
+              inv.2.0
+        ] in
+    let ku : OptDecodes KuIs (lookup key_usage_id es1) known.if-same-3.out-key_usage =
+        elim known.if-same-3.branch [
+          inl way ↦ field-hit KuIs key_usage_id id body es0 _ way.in_ok-key_usage.field-0
+              (way.key_usage.ensures.value _ way.in_ok-key_usage.is)
+              (known.same-3.ensures.value.0 way.if-same-3.is) way.out-key_usage-is
+        | inr way ↦ field-miss KuIs key_usage_id id body es0 _ _
+              (λ m. grind_qf (m, known.same-3.ensures.value, way.if-same-3.is)) way.out-key_usage-is
+              inv.2.1
+        ] in
+    let eku : OptDecodes EkuIs (lookup ext_key_usage_id es1) known.if-same-4.out-ext_key_usage =
+        elim known.if-same-4.branch [
+          inl way ↦ field-hit EkuIs ext_key_usage_id id body es0 _ way.in_ok-ext_key_usage.field-0
+              (way.ext_key_usage.ensures.value _ way.in_ok-ext_key_usage.is)
+              (known.same-4.ensures.value.0 way.if-same-4.is) way.out-ext_key_usage-is
+        | inr way ↦ field-miss EkuIs ext_key_usage_id id body es0 _ _
+              (λ m. grind_qf (m, known.same-4.ensures.value, way.if-same-4.is)) way.out-ext_key_usage-is
+              inv.2.2
+        ] in
+    let san : OptDecodes SanIs (lookup subject_alt_name_id es1) known.if-same-5.out-subject_alt_names =
+        elim known.if-same-5.branch [
+          inl way ↦ field-hit SanIs subject_alt_name_id id body es0 _ way.in_ok-subject_alt_names.field-0
+              (way.subject_alt_names.ensures.value _ way.in_ok-subject_alt_names.is)
+              (known.same-5.ensures.value.0 way.if-same-5.is) way.out-subject_alt_names-is
+        | inr way ↦ field-miss SanIs subject_alt_name_id id body es0 _ _
+              (λ m. grind_qf (m, known.same-5.ensures.value, way.if-same-5.is)) way.out-subject_alt_names-is
+              inv.2.3
+        ] in
+    let nc : known.if-same-6.out-has_name_constraints ≡ is_some (lookup name_constraints_id es1) =
+        elim known.if-same-6.branch [
+          inl way ↦ flag-hit name_constraints_id id body es0 _
+              (known.same-6.ensures.value.0 way.if-same-6.is) way.out-has_name_constraints-is
+        | inr way ↦ flag-miss name_constraints_id id body es0 _ _
+              (λ m. grind_qf (m, known.same-6.ensures.value, way.if-same-6.is)) way.out-has_name_constraints-is
+              inv.2.4
+        ] in
+    let fields : ExtFieldsAre (map (λ p. (p.0.now, p.1.now)) known.borrow-push.new)
+          known.if-same-2.out-basic_constraints known.if-same-3.out-key_usage
+          known.if-same-4.out-ext_key_usage known.if-same-5.out-subject_alt_names
+          known.if-same-6.out-has_name_constraints =
+        subst (λ l. ExtFieldsAre l known.if-same-2.out-basic_constraints known.if-same-3.out-key_usage
+                 known.if-same-4.out-ext_key_usage known.if-same-5.out-subject_alt_names
+                 known.if-same-6.out-has_name_constraints)
+          (sym grown) (bc, ku, eku, san, nc) in
+    ( grind_qf (rd.0, inv.0)
+    , λ es h.
+        let step : Entries (drop known.entries.list.pos known.entries.list.bytes.now) ((id, body) ∷ es) =
+            entries_next _ t.value.now t.raw.now _ id body ent.1 es tagged
+              (known.entry-id.ensures.value _ known.in_ok-id.is) crit h in
+        let moved : es0 ++ ((id, body) ∷ es) ≡ map (λ p. (p.0.now, p.1.now)) known.borrow-push.new ++ es =
+            sym (ap (λ l. l ++ es) grown ∙ snoc-app es0 (id, body) es) in
+        subst (Entries known.in_ok-entries.field-0.now) moved (inv.1 ((id, body) ∷ es) step)
+    , fields )
 
--- At the end of the loop nothing is left, so the whole list is AllOk; and the list is
--- the contents of the one SEQUENCE in `value`, with nothing after it.
 pub cert-extensions-returns {𝓁} : cert-extensions-returns-goal {𝓁}
-cert-extensions-returns known _ _ =
-    let empty : known.entries.list.rest.now ≡ [] =
-        nil_of_empty _ (sym known.is_empty-2.ensures.value ∙ known.entries-test.is) in
-    let all : AllOk known.in_ok-entries.field-0.now =
-        known.entries.invariant (subst AllOk (sym empty) done) in
-    let ended : known.borrow-expect.new.rest.now ≡ [] =
-        known.finish.ensures.value known.in_ok-finish.is in
-    let one : tlv known.args.value.now ≡ Some (48, known.in_ok-entries.field-0.now, []) =
-        grind_qf (known.expect-entries.ensures.reads _ known.in_ok-entries.is,
-                  known.new-outer.ensures.value, ended) in
-    ( known.in_ok-entries.field-0.now
-    , one
-    , all
-    , λ e. grind_qf (e, known.is_empty.ensures.value, known.if-is_empty.is)
-    )
+cert-extensions-returns known e got =
+    let inv = known.entries.invariant in
+    let entries = known.in_ok-entries.field-0.now in
+    let ended : drop known.entries.list.pos known.entries.list.bytes.now ≡ [] =
+        drop-end _ _ (sym known.is_empty-2.ensures.value ∙ known.entries-test.is) in
+    let es0 = map (λ p. (p.0.now, p.1.now)) known.entries.seen in
+    let all : Entries entries (es0 ++ []) = inv.1 [] (subst (λ l. Entries l []) (sym ended) entries_end) in
+    let x = known.expect-entries.ensures.ok _ known.in_ok-entries.is in
+    let outer : expect 48 known.args.value.now ≡ Some (entries, []) =
+        grind_qf (x.1, known.new-outer.ensures.value, known.finish.ensures.ok known.in_ok-finish.is) in
+    let ee : record {
+          basic_constraints = known.entries.out-basic_constraints; key_usage = known.entries.out-key_usage;
+          ext_key_usage = known.entries.out-ext_key_usage;
+          subject_alt_names = known.entries.out-subject_alt_names;
+          has_name_constraints = known.entries.out-has_name_constraints } ≡ e = cc got in
+    subst (λ r. ExtsIs known.args.value.now r.basic_constraints r.key_usage r.ext_key_usage
+             r.subject_alt_names r.has_name_constraints) ee
+      ( entries, es0, outer, subst (Entries entries) (append-nil es0) all
+      , λ z. grind_qf (z, known.is_empty.ensures.value, known.if-is_empty.is), inv.2 )
 
--- ---- parse: no field of the TBSCertificate is an unchecked `[3]`
+-- ---- TBSCertificate
 
--- A field read past that is not `[3]`.
-pub fields_read : (old v new tbs : List ℕ) (tag : ℕ) → tlv old ≡ Some (tag, v, new)
-    → (tag ≡ 163 → ⊥) → (FieldsOk old → FieldsOk tbs) → FieldsOk new → FieldsOk tbs
-fields_read old v new tbs tag e ne prev h = prev (field old tag v new e (λ p. absurd (ne p)) h)
+pub cert-tbs_fields-returns {𝓁} : cert-tbs_fields-returns-goal {𝓁}
+cert-tbs_fields-returns known t got =
+    let tbs = known.args.tbs.now in
+    let at0 : drop known.new-t.result.pos known.new-t.result.bytes.now ≡ tbs =
+        grind_qf (known.new-t.ensures.value) in
+    let r0 = drop known.borrow-optional.new.pos known.borrow-optional.new.bytes.now in
+    let r1 = drop known.borrow-expect.new.pos known.borrow-expect.new.bytes.now in
+    let r2 = drop known.borrow-read.new.pos known.borrow-read.new.bytes.now in
+    let r3 = drop known.borrow-read-2.new.pos known.borrow-read-2.new.bytes.now in
+    let r4 = drop known.borrow-expect-2.new.pos known.borrow-expect-2.new.bytes.now in
+    let v1 = drop known.borrow-read-3.new.pos known.borrow-read-3.new.bytes.now in
+    let r5 = drop known.borrow-read-5.new.pos known.borrow-read-5.new.bytes.now in
+    let r6 = drop known.borrow-expect-3.new.pos known.borrow-expect-3.new.bytes.now in
+    let r7 = drop known.borrow-optional-2.new.pos known.borrow-optional-2.new.bytes.now in
+    let r8 = drop known.borrow-optional-3.new.pos known.borrow-optional-3.new.bytes.now in
+    let vfield = known.in_ok-version_field.field-0 in
+    let opt0 : OptIs 160 tbs (option_map (λ t. t.value.now) vfield) r0 =
+        opt-of 160 tbs r0 vfield
+          (λ e. let a = known.optional-version_field.ensures.absent (grind_qf (known.in_ok-version_field.is, e)) in
+                (grind_qf (a.0, at0), λ f. a.1 (grind_qf (f, at0))))
+          (λ u e. let p = known.optional-version_field.ensures.present u (grind_qf (known.in_ok-version_field.is, e)) in
+                  (p.0, grind_qf (p.2, at0))) in
+    let ver : VersionIs (option_map (λ t. t.value.now) vfield) known.in_ok-version.field-0 =
+        known.version_of-version.ensures.value _ known.in_ok-version.is in
+    let sv = known.in_ok-serial.field-0.now in
+    let e_serial : expect 2 r0 ≡ Some (sv, r1) = (known.expect-serial.ensures.ok _ known.in_ok-serial.is).1 in
+    let ok_serial : serial_ok sv ≡ true =
+        grind_qf (known.serial_is_der.ensures.value, known.if-not-serial_is_der.is) in
+    let ia = known.in_ok-inner_alg.field-0 in
+    let r_alg : read r1 ≡ Some (48, ia.value.now, known.args.alg.now, r2) =
+        grind_qf ((known.read-inner_alg.ensures.ok _ known.in_ok-inner_alg.is).1, known.if-tag-ne48.is,
+                  known.same.ensures.value.0 known.if-not-same.is) in
+    let isr = known.in_ok-issuer.field-0 in
+    let r_issuer : read r2 ≡ Some (48, isr.value.now, isr.raw.now, r3) =
+        grind_qf ((known.read-issuer.ensures.ok _ known.in_ok-issuer.is).1, known.if-tag-ne48-2.is) in
+    let vv = known.in_ok-expect.field-0.now in
+    let e_val : expect 48 r3 ≡ Some (vv, r4) = (known.expect.ensures.ok _ known.in_ok-expect.is).1 in
+    let nb = known.in_ok-nb.field-0 in
+    let r_nb : read vv ≡ Some (nb.tag, nb.value.now, nb.raw.now, v1) =
+        grind_qf ((known.read-nb.ensures.ok _ known.in_ok-nb.is).1, known.new-validity.ensures.value) in
+    let na = known.in_ok-na.field-0 in
+    let r_na : read v1 ≡ Some (na.tag, na.value.now, na.raw.now, []) =
+        grind_qf ((known.read-na.ensures.ok _ known.in_ok-na.is).1, known.finish.ensures.ok known.in_ok-finish.is) in
+    let sj = known.in_ok-subject.field-0 in
+    let r_subject : read r4 ≡ Some (48, sj.value.now, sj.raw.now, r5) =
+        grind_qf ((known.read-subject.ensures.ok _ known.in_ok-subject.is).1, known.if-tag-ne48-3.is) in
+    let spki = known.in_ok-expect-2.field-0.now in
+    let e_spki : expect 48 r5 ≡ Some (spki, r6) = (known.expect-2.ensures.ok _ known.in_ok-expect-2.is).1 in
+    let key = known.public_key-public_key.ensures.value _ known.in_ok-public_key.is in
+    let iu = known.in_ok-_issuer_uid.field-0 in
+    let opt1 : OptIs 129 r6 (option_map (λ t. t.value.now) iu) r7 =
+        opt-of 129 r6 r7 iu
+          (λ e. let a = known.optional-_issuer_uid.ensures.absent (grind_qf (known.in_ok-_issuer_uid.is, e)) in
+                (grind_qf (a.0), a.1))
+          (λ u e. let p = known.optional-_issuer_uid.ensures.present u (grind_qf (known.in_ok-_issuer_uid.is, e)) in
+                  (p.0, p.2)) in
+    let su = known.in_ok-_subject_uid.field-0 in
+    let opt2 : OptIs 130 r7 (option_map (λ t. t.value.now) su) r8 =
+        opt-of 130 r7 r8 su
+          (λ e. let a = known.optional-_subject_uid.ensures.absent (grind_qf (known.in_ok-_subject_uid.is, e)) in
+                (grind_qf (a.0), a.1))
+          (λ u e. let p = known.optional-_subject_uid.ensures.present u (grind_qf (known.in_ok-_subject_uid.is, e)) in
+                  (p.0, p.2)) in
+    let fin = known.finish-2.ensures.ok known.in_ok-finish-2.is in
+    let ef = known.in_ok-optional.field-0 in
+    let opt3 : OptIs 163 r8 (option_map (λ t. t.value.now) ef) [] =
+        opt-of 163 r8 [] ef
+          (λ e. let a = known.optional.ensures.absent (grind_qf (known.in_ok-optional.is, e)) in
+                (grind_qf (a.0, fin), a.1))
+          (λ u e. let p = known.optional.ensures.present u (grind_qf (known.in_ok-optional.is, e)) in
+                  (p.0, grind_qf (p.2, fin))) in
+    let x = known.match-optional.ext in
+    let ext : ExtFieldIs (option_map (λ t. t.value.now) ef) known.in_ok-version.field-0
+          x.basic_constraints x.key_usage x.ext_key_usage x.subject_alt_names x.has_name_constraints =
+        elim known.match-optional.branch [
+          inl way ↦
+            let u = way.in-Some.field-0 in
+            let got_e = subst (λ r. ExtsIs u.value.now r.basic_constraints r.key_usage r.ext_key_usage
+                                 r.subject_alt_names r.has_name_constraints)
+                (sym way.ext-is) (way.extensions-ext.ensures.value _ way.in_ok-ext.is) in
+            subst (λ o. ExtFieldIs (option_map (λ t. t.value.now) o) known.in_ok-version.field-0
+                     x.basic_constraints x.key_usage x.ext_key_usage x.subject_alt_names x.has_name_constraints)
+              (sym way.in-Some.is) (way.if-version-ne3.is, got_e)
+        | inr way ↦
+            let none_e = subst (λ r. NoExts r.basic_constraints r.key_usage r.ext_key_usage
+                                  r.subject_alt_names r.has_name_constraints)
+                (sym way.ext-is) way.no_extensions-ext.ensures.value in
+            subst (λ o. ExtFieldIs (option_map (λ t. t.value.now) o) known.in_ok-version.field-0
+                     x.basic_constraints x.key_usage x.ext_key_usage x.subject_alt_names x.has_name_constraints)
+              (sym way.in-None.is) none_e
+        ] in
+    let et : record {
+          version = known.in_ok-version.field-0; issuer = isr.raw; subject = sj.raw;
+          not_before = known.in_ok-not_before.field-0; not_after = known.in_ok-not_after.field-0;
+          public_key = known.in_ok-public_key.field-0; ext = x } ≡ t = cc got in
+    subst (λ r. TbsIs tbs known.args.alg.now r.version r.issuer.now r.subject.now r.public_key
+             r.ext.basic_constraints r.ext.key_usage r.ext.ext_key_usage r.ext.subject_alt_names
+             r.ext.has_name_constraints) et
+      ( option_map (λ t. t.value.now) vfield, r0, sv, r1, ia.value.now, r2, isr.value.now, r3, vv, r4
+      , nb.value.now, nb.raw.now, v1, na.value.now, na.raw.now, sj.value.now, r5, spki, r6, r7, r8
+      , nb.tag, na.tag, option_map (λ t. t.value.now) iu, option_map (λ t. t.value.now) su
+      , option_map (λ t. t.value.now) ef
+      , opt0, ver, e_serial, ok_serial, r_alg, r_issuer, e_val, r_nb, r_na, r_subject, e_spki, key
+      , opt1, opt2, opt3, ext )
 
--- An optional field that is not `[3]`, read or absent.
-pub fields_opt : (want : ℕ) (old new tbs : List ℕ) → (want ≡ 163 → ⊥) → Skips want old new
-    → (FieldsOk old → FieldsOk tbs) → FieldsOk new → FieldsOk tbs
-fields_opt want old new tbs ne skips prev h =
-    elim skips [
-      inl same ↦ prev (subst FieldsOk same h)
-    | inr read ↦ fields_read old read.0 new tbs want read.1 ne prev h
-    ]
+-- ---- `parse` fails closed: the TBSCertificate's fields as a run of values
 
-pub cert-parse-prove-2 {𝓁} : cert-parse-prove-2-goal {𝓁}
-cert-parse-prove-2 known =
-    fields_opt 160 _ _ _ (λ p. grind_qf (p))
-      (known.optional-version_field.ensures.skips _ known.in_ok-version_field.is) known.prove
+pub cond-some : {A : Type 0} (c : Bool) (x y : A) → cond c (Some x) None ≡ Some y → (c ≡ true) × (x ≡ y)
+cond-some true x y e = (refl, cc e)
+cond-some false x y e = absurd (grind_qf (e))
 
-pub cert-parse-prove-3 {𝓁} : cert-parse-prove-3-goal {𝓁}
-cert-parse-prove-3 known =
-    fields_read _ _ _ _ 2 (known.expect-serial.ensures.reads _ known.in_ok-serial.is)
-      (λ p. grind_qf (p)) known.prove-2
+pub expect_of-some : (w : ℕ) (o : Option (ℕ × List ℕ × List ℕ × List ℕ)) (v r : List ℕ)
+    → expect_of w o ≡ Some (v, r) → (raw : List ℕ) × (o ≡ Some (w, v, raw, r))
+expect_of-some w None v r e = absurd (grind_qf (e))
+expect_of-some w (Some q) v r e =
+    let c = cond-some (eqb q.0 w) (q.1, q.3) (v, r) e in
+    let tag : q.0 ≡ w = grind_qf (c.0) in
+    let val : q.1 ≡ v = ap (λ p. p.0) c.1 in
+    let rest : q.3 ≡ r = ap (λ p. p.1) c.1 in
+    (q.2, grind_qf (tag, val, rest))
 
-pub cert-parse-prove-4 {𝓁} : cert-parse-prove-4-goal {𝓁}
-cert-parse-prove-4 known =
-    fields_read _ _ _ _ _ (known.read-inner_alg.ensures.reads _ known.in_ok-inner_alg.is)
-      (λ p. grind_qf (p, known.if-tag-ne48-else-not-same.is)) known.prove-3
+pub expect-read : (w : ℕ) (xs v r : List ℕ) → expect w xs ≡ Some (v, r)
+    → (raw : List ℕ) × (read xs ≡ Some (w, v, raw, r))
+expect-read w xs v r e = expect_of-some w (read xs) v r e
 
-pub cert-parse-prove-5 {𝓁} : cert-parse-prove-5-goal {𝓁}
-cert-parse-prove-5 known =
-    fields_read _ _ _ _ _ (known.read-issuer.ensures.reads _ known.in_ok-issuer.is)
-      (λ p. grind_qf (p, known.if-tag-ne48-4.is)) known.prove-4
+pub expect-step : (w : ℕ) (xs v ys : List ℕ) → (w ≡ 163 → ⊥) → expect w xs ≡ Some (v, ys)
+    → FieldsOk ys → FieldsOk xs
+expect-step w xs v ys ne e f =
+    let r = expect-read w xs v ys e in
+    field xs w v r.0 ys r.1 (λ t. absurd (ne t)) f
 
-pub cert-parse-prove-6 {𝓁} : cert-parse-prove-6-goal {𝓁}
-cert-parse-prove-6 known =
-    fields_read _ _ _ _ 48 (known.expect-2.ensures.reads _ known.in_ok-expect-2.is)
-      (λ p. grind_qf (p)) known.prove-5
+pub read-step : (w : ℕ) (xs v raw ys : List ℕ) → (w ≡ 163 → ⊥) → read xs ≡ Some (w, v, raw, ys)
+    → FieldsOk ys → FieldsOk xs
+read-step w xs v raw ys ne e f = field xs w v raw ys e (λ t. absurd (ne t)) f
 
-pub cert-parse-prove-7 {𝓁} : cert-parse-prove-7-goal {𝓁}
-cert-parse-prove-7 known =
-    fields_read _ _ _ _ _ (known.read-subject.ensures.reads _ known.in_ok-subject.is)
-      (λ p. grind_qf (p, known.if-tag-ne48-5.is)) known.prove-6
+pub opt-step : (want : ℕ) (xs ys : List ℕ) (o : Option (List ℕ)) → OptIs want xs o ys
+    → ((v : List ℕ) → o ≡ Some v → want ≡ 163 → ExtsOk v) → FieldsOk ys → FieldsOk xs
+opt-step want xs ys None h k f = subst FieldsOk h.1 f
+opt-step want xs ys (Some v) h k f = field xs want v h.0 ys h.1 (k v refl) f
 
-pub cert-parse-prove-8 {𝓁} : cert-parse-prove-8-goal {𝓁}
-cert-parse-prove-8 known =
-    fields_read _ _ _ _ 48 (known.expect-3.ensures.reads _ known.in_ok-expect-3.is)
-      (λ p. grind_qf (p)) known.prove-7
+pub tbs-fields : (tbs alg : List ℕ) (ver : ℕ) (issuer subject : List ℕ) (pk : cert-PublicKeyInfo)
+    (bc : Option cert-BasicConstraints) (ku : Option ℕ) (eku : Option (List (RefValue (List ℕ))))
+    (san : Option (List cert-GeneralName)) (nc : Bool)
+    → TbsIs tbs alg ver issuer subject pk bc ku eku san nc → FieldsOk tbs
+tbs-fields tbs alg ver issuer subject pk bc ku eku san nc h =
+    let exts : (v : List ℕ) → h.25 ≡ Some v → 163 ≡ 163 → ExtsOk v =
+        λ v e t.
+          let x = (subst (λ o. ExtFieldIs o ver bc ku eku san nc) e h.41).1 in
+          (x.0, x.1, x.2, x.3, x.4) in
+    let f8 : FieldsOk h.20 = opt-step 163 h.20 [] h.25 h.40 exts fields_end in
+    let f7 = opt-step 130 h.19 h.20 h.24 h.39 (λ v e t. absurd (grind_qf (t))) f8 in
+    let f6 = opt-step 129 h.18 h.19 h.23 h.38 (λ v e t. absurd (grind_qf (t))) f7 in
+    let f5 = expect-step 48 h.16 h.17 h.18 (λ t. grind_qf (t)) h.36 f6 in
+    let f4 = read-step 48 h.9 h.15 subject h.16 (λ t. grind_qf (t)) h.35 f5 in
+    let f3 = expect-step 48 h.7 h.8 h.9 (λ t. grind_qf (t)) h.32 f4 in
+    let f2 = read-step 48 h.5 h.6 issuer h.7 (λ t. grind_qf (t)) h.31 f3 in
+    let f1 = read-step 48 h.3 h.4 alg h.5 (λ t. grind_qf (t)) h.30 f2 in
+    let f0 = expect-step 2 h.1 h.2 h.3 (λ t. grind_qf (t)) h.28 f1 in
+    opt-step 160 tbs h.1 h.0 h.26 (λ v e t. absurd (grind_qf (t))) f0
 
-pub cert-parse-prove-9 {𝓁} : cert-parse-prove-9-goal {𝓁}
-cert-parse-prove-9 known =
-    fields_opt 129 _ _ _ (λ p. grind_qf (p))
-      (known.optional-_issuer_uid.ensures.skips _ known.in_ok-_issuer_uid.is) known.prove-8
-
-pub cert-parse-prove-10 {𝓁} : cert-parse-prove-10-goal {𝓁}
-cert-parse-prove-10 known =
-    fields_opt 130 _ _ _ (λ p. grind_qf (p))
-      (known.optional-_subject_uid.ensures.skips _ known.in_ok-_subject_uid.is) known.prove-9
-
--- The `[3]` field itself: `extensions` returned, so its contents are ExtsOk.
-pub cert-parse-prove-in-Some {𝓁} : cert-parse-prove-in-Some-goal {𝓁}
-cert-parse-prove-in-Some known h =
-    let r = known.optional.ensures.reads known.in-Some.field-0
-        (grind_qf (known.in_ok-optional.is, known.in-Some.is)) in
-    known.prove-10
-      (field _ _ _ _ r.1 (λ _. known.extensions-ext.ensures.value _ known.in_ok-ext.is) h)
-
--- Nothing is left after the fields, the TBSCertificate is the first TLV inside the
--- one TLV of the input, and both are SEQUENCEs.
 pub cert-parse-returns {𝓁} : cert-parse-returns-goal {𝓁}
-cert-parse-returns known _ _ =
-    let back : FieldsOk known.borrow-optional-4.new.rest.now → FieldsOk known.in_ok-tbs.field-0.value.now =
-        elim known.match-optional.branch [ inl way ↦ way.prove-in-Some | inr way ↦ way.prove-in-None ] in
-    let empty : known.borrow-optional-4.new.rest.now ≡ [] =
-        known.finish-4.ensures.value known.in_ok-finish-4.is in
-    let top_end : known.borrow-read.new.rest.now ≡ [] =
-        known.finish.ensures.value known.in_ok-finish.is in
-    let e1 : tlv known.args.der.now ≡ Some (48, known.in_ok-cert.field-0.value.now, []) =
-        grind_qf (known.read-cert.ensures.reads _ known.in_ok-cert.is, known.new-top.ensures.value,
-                  top_end, known.if-tag-ne48.is) in
-    let e2 : tlv known.in_ok-cert.field-0.value.now
-          ≡ Some (48, known.in_ok-tbs.field-0.value.now, known.borrow-read-2.new.rest.now) =
-        grind_qf (known.read-tbs.ensures.reads _ known.in_ok-tbs.is, known.new-c.ensures.value,
+cert-parse-returns known c got =
+    let ct = known.in_ok-cert.field-0 in
+    let tt0 = known.in_ok-tbs.field-0 in
+    let tb = known.in_ok-t.field-0 in
+    let r_cert : read known.args.der.now ≡ Some (48, ct.value.now, ct.raw.now, []) =
+        grind_qf ((known.read-cert.ensures.ok _ known.in_ok-cert.is).1, known.new-top.ensures.value,
+                  known.finish.ensures.ok known.in_ok-finish.is, known.if-tag-ne48.is) in
+    let rest = drop known.borrow-read-2.new.pos known.borrow-read-2.new.bytes.now in
+    let r_tbs : read ct.value.now ≡ Some (48, tt0.value.now, tt0.raw.now, rest) =
+        grind_qf ((known.read-tbs.ensures.ok _ known.in_ok-tbs.is).1, known.new-c.ensures.value,
                   known.if-tag-ne48-2.is) in
-    ( known.in_ok-cert.field-0.value.now
-    , known.in_ok-tbs.field-0.value.now
-    , known.borrow-read-2.new.rest.now
-    , e1
-    , e2
-    , back (subst FieldsOk (sym empty) fields_end)
-    )
+    let fields : FieldsOk tt0.value.now =
+        tbs-fields _ _ _ _ _ _ _ _ _ _ _ (known.tbs_fields-t.ensures.value _ known.in_ok-t.is) in
+    (ct.value.now, ct.raw.now, tt0.value.now, tt0.raw.now, rest, r_cert, r_tbs, fields)
+
+-- ---- RSASSA-PSS-params
+
+pub sig-pss_params-returns {𝓁} : sig-pss_params-returns-goal {𝓁}
+sig-pss_params-returns known a got =
+    let pv = known.args.value.now in
+    let at0 : drop known.new-r.result.pos known.new-r.result.bytes.now ≡ pv = grind_qf (known.new-r.ensures.value) in
+    let r1 = drop known.borrow-optional.new.pos known.borrow-optional.new.bytes.now in
+    let r2 = drop known.borrow-optional-2.new.pos known.borrow-optional-2.new.bytes.now in
+    let fin = known.finish.ensures.ok known.in_ok-finish.is in
+    let h = known.in-Found.field-0 in
+    let part0 : (w0 w0raw : List ℕ) × (read pv ≡ Some (160, w0, w0raw, r1)) × HashWrapIs w0 h =
+        elim known.match-optional.branch [
+          inl way ↦
+            let t = way.in-Some.field-0 in
+            let p = known.optional.ensures.present t (grind_qf (known.in_ok-optional.is, way.in-Some.is)) in
+            ( t.value.now, t.raw.now, grind_qf (p.0, p.2, at0)
+            , way.pss_hash-hash.ensures.value h (grind_qf (way.in_ok-hash.is, way.hash-is, known.in-Found.is)) )
+        | inr way ↦ absurd (grind_qf (way.hash-is, known.in-Found.is))
+        ] in
+    let same_h : known.in-Found-mgf_hash.field-0 ≡ h = known.same_hash.ensures.value known.if-not-same_hash.is in
+    let part1 : (w1 w1raw : List ℕ) × (read r1 ≡ Some (161, w1, w1raw, r2)) × MgfIs w1 h =
+        elim known.match-optional-2.branch [
+          inl way ↦
+            let t = way.in-Some-optional.field-0 in
+            let p = known.optional-2.ensures.present t
+                (grind_qf (known.in_ok-optional-2.is, way.in-Some-optional.is)) in
+            ( t.value.now, t.raw.now, grind_qf (p.0, p.2)
+            , subst (MgfIs t.value.now) same_h
+                (way.pss_mgf-mgf_hash.ensures.value known.in-Found-mgf_hash.field-0
+                  (grind_qf (way.in_ok-mgf_hash.is, way.mgf_hash-is, known.in-Found-mgf_hash.is))) )
+        | inr way ↦ absurd (grind_qf (way.mgf_hash-is, known.in-Found-mgf_hash.is))
+        ] in
+    let salt_len : known.match-optional-3.salt ≡ hash_len h =
+        known.if-salt-output_len.is ∙ known.output_len.ensures.value in
+    let part2 : (w2 w2raw : List ℕ) × (read r2 ≡ Some (162, w2, w2raw, [])) × SaltIs w2 (hash_len h) =
+        elim known.match-optional-3.branch [
+          inl way ↦
+            let t = way.in-Some-optional-2.field-0 in
+            let p = known.optional-3.ensures.present t
+                (grind_qf (known.in_ok-optional-3.is, way.in-Some-optional-2.is)) in
+            ( t.value.now, t.raw.now, grind_qf (p.0, p.2, fin)
+            , subst (SaltIs t.value.now) (sym way.salt-is ∙ salt_len)
+                (way.pss_salt-salt.ensures.value _ way.in_ok-salt.is) )
+        | inr way ↦
+            absurd (grind_qf (way.salt-is, known.if-salt-output_len.is, known.output_len.ensures.size))
+        ] in
+    let pss : PssIs pv h =
+        ( part0.0, part0.1, r1, part1.0, part1.1, r2, part2.0, part2.1
+        , part0.2, part0.3, part1.2, part1.3, part2.2, part2.3 ) in
+    let ea : known.match-hash-2.value ≡ a = cc got in
+    elim known.match-hash-2.branch [
+      inl way ↦ subst (PssResult pv) (sym way.value-is ∙ ea) (refl, refl, subst (PssIs pv) way.in-Sha256.is pss)
+    | inr (inl way) ↦ subst (PssResult pv) (sym way.value-is ∙ ea) (refl, refl, subst (PssIs pv) way.in-Sha384.is pss)
+    | inr (inr way) ↦ subst (PssResult pv) (sym way.value-is ∙ ea) (refl, refl, subst (PssIs pv) way.in-Sha512.is pss)
+    ]

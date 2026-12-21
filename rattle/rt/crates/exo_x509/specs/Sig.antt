@@ -1,0 +1,159 @@
+-- What `verify_signature` (src/sig.rt) answers, over exo_rsa_rt's and exo_ecdsa_rt's specs.
+-- Under an RSA key the answer is RFC 8017's verification operation with the algorithm's
+-- hash (FIPS 180-4), as exo_rsa_rt states it. Under an EC key it is what exo_ecdsa_rt's
+-- contract says of `verify`: a signature that is not strict DER is refused.
+
+from RattleGenerated.Prelude use List, None, Option, Some, [], ℕ, ⊤, ◌∷◌, ◌≡◌, ◌⊎◌
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.exo_der_rt.specs use expect, oid, read, small_unsigned
+from Rattle.exo_ecdsa_rt.specs use der_signature
+from Rattle.exo_rsa_rt.specs use Acceptable, IsKeyOf, Key, Pkcs1Verifies, PssVerifies, hash_len
+from Rattle.exo_x509_rt.specs.Extensions use OptIs
+from Rattle.exo_rsa_rt.types use Hash, Sha256, Sha384, Sha512
+from Rattle.exo_x509_rt.types use
+    BadSignature, Ec, Ecdsa, EcdsaSha256, EcdsaSha384, EcdsaSha512, Pkcs1, Pss, Rsa,
+    RsaPkcs1Sha256, RsaPkcs1Sha384, RsaPkcs1Sha512, RsaPssSha256, RsaPssSha384, RsaPssSha512,
+    Unsupported, X509Error, cert-PublicKeyInfo, sig-Scheme, sig-SignatureAlgorithm
+
+-- The scheme of each algorithm: RSASSA-PKCS1-v1_5, RSASSA-PSS or ECDSA.
+abbrev pub scheme_of : sig-SignatureAlgorithm → sig-Scheme
+scheme_of RsaPkcs1Sha256 = Pkcs1
+scheme_of RsaPkcs1Sha384 = Pkcs1
+scheme_of RsaPkcs1Sha512 = Pkcs1
+scheme_of RsaPssSha256 = Pss
+scheme_of RsaPssSha384 = Pss
+scheme_of RsaPssSha512 = Pss
+scheme_of EcdsaSha256 = Ecdsa
+scheme_of EcdsaSha384 = Ecdsa
+scheme_of EcdsaSha512 = Ecdsa
+
+-- The hash of each algorithm, as exo_rsa_rt names it.
+abbrev pub hash_of_alg : sig-SignatureAlgorithm → Hash
+hash_of_alg RsaPkcs1Sha256 = Sha256
+hash_of_alg RsaPkcs1Sha384 = Sha384
+hash_of_alg RsaPkcs1Sha512 = Sha512
+hash_of_alg RsaPssSha256 = Sha256
+hash_of_alg RsaPssSha384 = Sha384
+hash_of_alg RsaPssSha512 = Sha512
+hash_of_alg EcdsaSha256 = Sha256
+hash_of_alg EcdsaSha384 = Sha384
+hash_of_alg EcdsaSha512 = Sha512
+
+-- RFC 8017's answer "valid signature" for an RSA scheme: RSASSA-PKCS1-V1_5-VERIFY
+-- (section 8.2.2) or RSASSA-PSS-VERIFY (section 8.1.2, sLen = hLen, MGF1 over the same
+-- hash). ECDSA under an RSA key is never valid.
+abbrev pub RsaValid : sig-Scheme → Hash → Key → List ℕ → List ℕ → Type 0
+RsaValid Pkcs1 h key m s = Pkcs1Verifies key h m s
+RsaValid Pss h key m s = PssVerifies key h m s
+RsaValid Ecdsa h key m s = ⊥
+
+-- `key` is the RSA key that exo_rsa_rt makes of the modulus `n` and exponent `e` (both
+-- big-endian bytes): they are acceptable (an odd modulus of 2048 to 8192 bits, an odd
+-- exponent of at least 3 below it), and `key` is their key.
+abbrev pub RsaKeyOf : List ℕ → List ℕ → Key → Type 0
+RsaKeyOf n e key = IsKeyOf (of_big_endian n) e key
+
+-- What `Ok` means. RSA: the key is acceptable and the scheme answers "valid signature".
+-- EC: the algorithm is an ECDSA one and the signature is strict DER (exo_ecdsa_rt's
+-- `der_signature`). No other key verifies anything.
+abbrev pub Verified : sig-SignatureAlgorithm → cert-PublicKeyInfo → List ℕ → List ℕ → Type 0
+Verified alg (Rsa n e) m s =
+    (key : Key) × RsaKeyOf n.now e.now key × RsaValid (scheme_of alg) (hash_of_alg alg) key m s
+Verified alg (Ec c p) m s = (scheme_of alg ≡ Ecdsa) × (der_signature s ≡ None → ⊥)
+Verified alg Unsupported m s = ⊥
+
+-- What `Err x` means. RSA: `Unsupported` for an ECDSA algorithm or a key that is not
+-- acceptable, else `BadSignature`, and then the scheme answers "invalid signature". EC:
+-- `Unsupported` for an RSA algorithm (or a point that exo_ecdsa_rt refuses, which its
+-- contract does not describe), else `BadSignature`. Any other key: `Unsupported`.
+abbrev pub Refused : sig-SignatureAlgorithm → cert-PublicKeyInfo → List ℕ → List ℕ → X509Error → Type 0
+Refused alg (Rsa n e) m s x =
+    ((x ≡ Unsupported) × ((scheme_of alg ≡ Ecdsa) ⊎ (Acceptable (of_big_endian n.now) e.now → ⊥)))
+    ⊎ ((x ≡ BadSignature) × (key : Key) × RsaKeyOf n.now e.now key
+        × (RsaValid (scheme_of alg) (hash_of_alg alg) key m s → ⊥))
+Refused alg (Ec c p) m s x =
+    (x ≡ Unsupported) ⊎ ((x ≡ BadSignature) × (scheme_of alg ≡ Ecdsa))
+Refused alg Unsupported m s x = x ≡ Unsupported
+
+-- ---- Reading an AlgorithmIdentifier (src/sig.rt, `parse_algorithm`)
+
+abbrev pub rsa_pss_oid : List ℕ
+rsa_pss_oid = [ 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0a ]
+
+-- The OID contents of each algorithm (the bytes of src/oids.rt): sha256WithRSAEncryption
+-- and the others of RFC 4055, id-RSASSA-PSS for the three PSS ones, ecdsa-with-SHA256
+-- and the others of RFC 5758.
+abbrev pub alg_oid : sig-SignatureAlgorithm → List ℕ
+alg_oid RsaPkcs1Sha256 = [ 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b ]
+alg_oid RsaPkcs1Sha384 = [ 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0c ]
+alg_oid RsaPkcs1Sha512 = [ 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0d ]
+alg_oid RsaPssSha256 = rsa_pss_oid
+alg_oid RsaPssSha384 = rsa_pss_oid
+alg_oid RsaPssSha512 = rsa_pss_oid
+alg_oid EcdsaSha256 = [ 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02 ]
+alg_oid EcdsaSha384 = [ 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x03 ]
+alg_oid EcdsaSha512 = [ 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x04 ]
+
+abbrev pub mgf1_oid : List ℕ
+mgf1_oid = [ 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x08 ]
+
+-- id-sha256, id-sha384 and id-sha512 (RFC 4055).
+abbrev pub hash_oid : Hash → List ℕ
+hash_oid Sha256 = [ 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01 ]
+hash_oid Sha384 = [ 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x02 ]
+hash_oid Sha512 = [ 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03 ]
+
+-- NULL, if present, has no contents.
+abbrev pub NullIs : Option (List ℕ) → Type 0
+NullIs None = ⊤
+NullIs (Some v) = v ≡ []
+
+-- A hash AlgorithmIdentifier's contents: the hash's OID (`oid` checks it and gives its
+-- contents `id`), then NULL or nothing.
+abbrev pub HashAlgIs : List ℕ → Hash → Type 0
+HashAlgIs hv h =
+    (ov id p1 p2 : List ℕ) × (nb : Option (List ℕ)) × (expect 6 hv ≡ Some (ov, p1))
+      × (oid ov ≡ Some id) × (id ≡ hash_oid h) × OptIs 5 p1 nb p2 × NullIs nb × (p2 ≡ [])
+
+-- RSASSA-PSS-params (RFC 4055, section 3.1) as accepted: `[0]` the hash, `[1]` MGF1 over
+-- the same hash, `[2]` a salt length equal to the digest's, each EXPLICIT, and no
+-- trailerField.
+-- `[0]`'s contents: one SEQUENCE, a hash AlgorithmIdentifier naming `h`.
+abbrev pub HashWrapIs : List ℕ → Hash → Type 0
+HashWrapIs w h = (hv : List ℕ) × (expect 48 w ≡ Some (hv, [])) × HashAlgIs hv h
+
+-- `[1]`'s contents: one SEQUENCE, an AlgorithmIdentifier of MGF1 whose parameters are a
+-- hash AlgorithmIdentifier naming `h`.
+abbrev pub MgfIs : List ℕ → Hash → Type 0
+MgfIs w h =
+    (mv mo m1 mp mpraw : List ℕ) × (expect 48 w ≡ Some (mv, [])) × (expect 6 mv ≡ Some (mo, m1))
+      × (oid mo ≡ Some mo) × (mo ≡ mgf1_oid) × (read m1 ≡ Some (48, mp, mpraw, [])) × HashAlgIs mp h
+
+-- `[2]`'s contents: one INTEGER, the salt length `n`.
+abbrev pub SaltIs : List ℕ → ℕ → Type 0
+SaltIs w n = (sv : List ℕ) × (expect 2 w ≡ Some (sv, [])) × (small_unsigned sv ≡ Some n)
+
+abbrev pub PssIs : List ℕ → Hash → Type 0
+PssIs pv h =
+    (w0 w0raw r1 w1 w1raw r2 w2 w2raw : List ℕ)
+      × (read pv ≡ Some (160, w0, w0raw, r1)) × HashWrapIs w0 h
+      × (read r1 ≡ Some (161, w1, w1raw, r2)) × MgfIs w1 h
+      × (read r2 ≡ Some (162, w2, w2raw, [])) × SaltIs w2 (hash_len h)
+
+-- What `pss_params` returns: a PSS algorithm, whose hash the parameters name.
+abbrev pub PssResult : List ℕ → sig-SignatureAlgorithm → Type 0
+PssResult pv a = (scheme_of a ≡ Pss) × (alg_oid a ≡ rsa_pss_oid) × PssIs pv (hash_of_alg a)
+
+-- The parameters of each scheme: NULL for PKCS #1 v1.5 (RFC 4055, section 5), none for
+-- ECDSA (RFC 5758, section 3.2), a SEQUENCE of RSASSA-PSS-params for PSS.
+abbrev pub ParamsIs : sig-Scheme → Hash → List ℕ → Type 0
+ParamsIs Pkcs1 h p = expect 5 p ≡ Some ([], [])
+ParamsIs Ecdsa h p = p ≡ []
+ParamsIs Pss h p = (pv : List ℕ) × (expect 48 p ≡ Some (pv, [])) × PssIs pv h
+
+-- A signature AlgorithmIdentifier's contents that name `a`: its OID, well formed, and the
+-- parameters of its scheme.
+abbrev pub AlgIs : List ℕ → sig-SignatureAlgorithm → Type 0
+AlgIs v a =
+    (ov p : List ℕ) × (expect 6 v ≡ Some (ov, p)) × (oid ov ≡ Some ov) × (ov ≡ alg_oid a)
+      × ParamsIs (scheme_of a) (hash_of_alg a) p

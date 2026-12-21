@@ -7,7 +7,7 @@
 //! IDN not in its `xn--` form) matches nothing.
 
 use crate::cert::GeneralName;
-use crate::der::same;
+use crate::same;
 
 /// A byte that may stand in a label: a letter, a digit, `-`, `_` or `*`.
 fn is_label_byte(b: u8) -> bool {
