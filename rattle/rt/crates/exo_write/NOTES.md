@@ -25,7 +25,8 @@ of pull requests to main, each opened after the previous one merges.
 | 4 | `store`, `fsio` (`locate`), `writelog`, `append`: plain, with the IO in `#[unconfined]` functions | done (#165) |
 | 5 | `logjson`'s reader `#[total]` (and through it most of `logline`'s parsing); `locate` proves its path lies under the base (`inside`); `observation_line`, `plan`, the author comparisons and `in_write_order` `#[total]` after `exo_vault_rt`'s total derives (#176) | done (#188) |
 | 6 | `authors::parse_record`/`render_record`, `writelog::LineReader` and the users of `store`'s mutexes `#[total]`; author records read back what they write, field by field; `locate`'s base, with `canonicalize` and `symlink_metadata` behind contracts at the IO edge | done (#227) |
-| 7 | Functional contracts for `exo_notes_rt`: `author_id`, `implicit_author`, `owners_line`, `Author::actor_name`, `Config::agent`, `Config::legacy_kind` | this PR |
+| 7 | Functional contracts for `exo_notes_rt`: `author_id`, `implicit_author`, `owners_line`, `Author::actor_name`, `Config::agent`, `Config::legacy_kind` | done (#244) |
+| 8 | The author round trip past the text: H-id and H-decode discharged (`id_of_salted`, `decode_v2`, the owners line read byte by byte, and the map its pairs build) | this PR |
 
 After step 4 every module of the library is plain; only the tests (`src/tests/`,
 `src/chars/tests.rt`, `src/skeleton/tests.rt`, `src/testkit.rt`), which call the twin,
@@ -270,7 +271,7 @@ they are `#[total]` too.
 - `validate::split_path` cuts through the new `split_bytes` (any bytes, the same loop),
   which `validate::is_resolved` also uses.
 
-### Step 7 (this PR)
+### Step 7 (#244)
 
 `exo_notes_rt` builds its tables from these functions, and asked for contracts that
 say what they return (`specs/Config.antt`):
@@ -316,6 +317,88 @@ say what they return (`specs/Config.antt`):
   - `author_id` writing `harness-trust=`;
   - `implicit_author` defaulting to `mixed`;
   - `name_of` splitting on `>` (the build: the hand answer no longer checks).
+
+### Step 8 (this PR)
+
+`exo_access_rt` now states its round trips (#225): `Chain::parse` reads back the text
+of a chain (`texts.chain_text`), `to_strings` and `actor` say what they give, and
+`Identity::parse` and `IdentityTrust::parse` read back `text` and `as_str`. With them,
+and with the id of contract 7.5 given a contract here, two of step 6's three
+hypotheses are discharged. Only H-text, which waits on `exo_vault_rt`, is left.
+
+- `parse_record` is the text layer, then the new `read_record(stem, f)`. Its clause
+  `round_trip` says `read_record(a.id, f)` is `Ok(a)` for fields `f` with
+  `specs.FieldsOf f a salt`. `FieldsOf` now covers `chain`, `owners` and
+  `identity_trust` too. The conditions on `a`, all stated in `specs/`, none an axiom:
+  - `GoodId`, `GoodSalt` and `Plain`, as in step 6;
+  - `specs.ChainOf a`: the chain is the texts of identities that `exo_access`
+    accepts as a chain (`access.IsChain`, which takes in the name rule since #247), and
+    the actor is the text of the last one;
+  - `specs.OwnersOf a`: each entry is an agent and an owner that is not one, names
+    that keep the name rule; each agent is in the chain; the entries are in key order,
+    as in every `BTreeMap`;
+  - `a.id ≡ specs.v2_id a salt`: the id is the one `id_of_salted` gives. This was
+    H-id, a statement about code. It is now a condition on `a`, stated through a
+    spec.
+- **H-id**: `id_of_salted(a, salt)` is `specs.v2_id a salt`. That is the first 8 hex
+  digits of the SHA-256 of `specs.v2_block`: the nine lines of contract 7.5, then
+  `salt=<salt>` if there is a salt (`specs.salted`). `author_id_v2_salted` builds the
+  block with `push_str` where it used one `format!`; the bytes are the same.
+  `chain_line` joins the chain with ` > ` (`specs.chain_line`, `exo_access`'s
+  `joined arrow`), where `id_of_salted` and `fields_of` used `join`. `opt_str` takes
+  the place of `as_deref`. So `read_record`'s last check passes.
+- **H-decode**: `decode_v2(f)` is `Ok(d)` with `specs.DecodedOf d a`, in four parts:
+  - `read_chain` (new): `Chain::parse` of the chain line gives a chain whose texts are
+    `a.chain` and whose last identity is `a`'s actor (`specs.ChainIs`). That is
+    `Chain::parse`'s clause `round_trip`. `to_strings` and `actor().text()` then give
+    `a.chain` and `a.actor`.
+  - `read_identity_trust` (new): `IdentityTrust::parse`'s clause `round_trip`.
+  - `parse_owners` gives back `a.owners`. A line written as `owners_line` writes it
+    is read byte by byte. `owner_texts` (`specs.owner_pairs`, a state machine over the
+    bytes) cuts it into `agent=owner` pairs. `read_identity` reads each side, through
+    `from_utf8` and `Identity::parse`. `owners_of_pairs` inserts the pairs in turn
+    (`specs.inserts`). Any line the byte path does not take, because `owner_texts`
+    cannot cut it or `owners_of_pairs` refuses a pair, goes to `parse_owners_chars`,
+    the twin's reader (`trim`, `split(';')`, `split_once('=')`), as before. For a line
+    the byte path takes, the two agree: every part is then the text of an identity,
+    which has no space, `;` or `=`. The test `owners_lines_read_the_same_both_ways`
+    checks this on 26,880 lines. 24 of them take the byte path, among them 16 of two
+    pairs joined with `; ` (8 naming one agent twice, where the last pair wins on
+    both paths). 156 read as some map. It also checks every line `owners_line`
+    writes, for 53 distinct pairs of a chain and an owner map: every subset of the
+    three agents, each with or without an owner, with the chain forward or reversed.
+    The 38 lines with owners are cut by `owner_texts` and inserted back by
+    `owners_of_pairs` (the byte path itself). The 15 without owners are empty, and
+    `owner_texts` gives `None` for them. `parse_owners` reads every one of them back.
+  - `stray_owner` (new) finds an owner that is not in the chain; `in_chain` is
+    `contains` with the contract `has_text`. For such an author `stray_owner` finds none.
+- `proofs/Owners.antt` holds the lemmas, by induction:
+  - The map from inserts: inserting the pairs a chain names (`specs.pairs_of`, in
+    chain order) into an empty map gives back the map, when the map is in key order
+    and the chain names every key (`inserts_pairs`). Several steps lead there:
+    - `keep c m`, the entries whose key `c` names, in order;
+    - inserting the next pair adds its entry, which is `altered` on a sorted list
+      (`alter_keep`);
+    - an identity the map has no entry for changes nothing (`absent`, by
+      `text_total.trans`);
+    - `text_cmp x y ≡ Equal` gives `x ≡ y` (`same_text`).
+  - The text: the owners line is the pairs joined with `; ` (`owners_joined`). The
+    byte reader cuts that back into the pairs (`owner_pairs_joined`), since no agent
+    has `=` or `;` and no owner has `;` (`id_lacks`, from the name rule).
+  - An empty owners line is that of no owners (`owners_empty`). The chain line of a
+    chain is never empty (`chain_present`), so a version 2 record never reads as
+    version 1.
+  - The bytes of an identity are ASCII, so UTF-8 (`ascii_utf8`, copied from
+    `exo_access`'s proofs, which another crate cannot import).
+- Planted bugs, each failing the trial:
+  - `owners_of_pairs` inserting owner and agent the other way round;
+  - `chain_line` joining with `>`;
+  - the salt line written `salt:`;
+  - `read_record` checking the id without the salt;
+  - `parse_owners` answering `None` for an empty line;
+  - `decode_v2` taking the actor from `for_whom`;
+  - `in_chain` answering `false` on a match;
+  - `owners_of_pairs` refusing an agent rather than a non-agent.
 
 ## Proved
 
@@ -396,17 +479,24 @@ goal is closed with `proved = False`, and there is no axiom.
     `a`'s id, kind, model, trusts, harness and salt (`specs.HeadOf`). Every check
     passes: type, id format, id against the file name, kind, both trusts, salt format.
   - `v2_only(f)` is `Ok`.
+  - `decode_v2(f)` is `Ok` of the identities as `a` holds them (`specs.DecodedOf`),
+    for an `a` with `specs.ChainOf a` and `specs.OwnersOf a` (step 8).
   - `finish(head, f, d)` is `Ok(a)` for a head with `HeadOf`, fields with `FieldsOf`,
     and identities decoded as `a` holds them (`specs.DecodedOf`). The `actor` check
     passes.
+  - `id_of_salted(a, salt)` is `specs.v2_id a salt`.
+  - So `read_record(a.id, f)` is `Ok(a)` (clause `round_trip`), when also
+    `a.id ≡ specs.v2_id a salt`.
 
-  `parse_record` reads a record through exactly these steps, and `render_record` writes
-  exactly `fields_text(fields_of(...))`. So `parse_record(a.id, render_record(a, salt,
-  _))` is `Ok(a)` given the three hypotheses (H-text, H-decode, H-id) that the open
-  goals name, for an `a` whose text fields are each one line (H-text's condition) and
-  whose chain, actor and owners are as H-decode asks. Every author `session_author`
-  builds is one (`one_line`, a chain from `exo_access`, and a config that refuses a
-  model or harness that is not a non-empty single line). Also: `AuthorKind::parse(as_str k) ≡ Some k` and
+  `parse_record` is `read_record` of the fields its text layer reads, and
+  `render_record` writes exactly `fields_text(fields_of(...))`. So
+  `parse_record(a.id, render_record(a, salt, _))` is `Ok(a)` given H-text, the one
+  hypothesis left (open goals), for an `a` whose text fields are each one line (H-text's
+  condition) and that keeps the conditions above. Every author `session_author` builds
+  keeps them, though that is not proved: `one_line`, a chain from `exo_access`, a config
+  that refuses a model or harness that is not a non-empty single line, and the id from
+  `id_of` (or a salted one from `settle_id`; when `settle_id` reuses an existing record's
+  id, that id holds for the record's own salt, not for the salt `None` it returns). Also: `AuthorKind::parse(as_str k) ≡ Some k` and
   `Trust::parse(as_str t) ≡ Some t`.
 - **No waiting lock in total code**: `WriteGate`'s atomics, and the leveled `scans`
   mutex behind `total_if { MayLock }` (`RootState::new` gives it level 0 in
@@ -433,40 +523,23 @@ goal is closed with `proved = False`, and there is no axiom.
 
 - Every function of the library that does no IO is `#[total]`, or total when it may
   take its lock (`total_if { MayLock }`: `forget_order_scans`, `scan_of`, `put_scan`).
-- **Author records, the rest of the round trip.** The field-level steps are proved
-  (above). `parse_record(a.id, render_record(a, salt, _)) ≡ Ok(a)` also needs three
-  hypotheses, each named here and none an axiom.
+- **Author records, the text layer.** `read_record`'s round trip is proved (above;
+  H-id and H-decode were discharged in step 8). `parse_record(a.id, render_record(a,
+  salt, _)) ≡ Ok(a)` also needs one hypothesis, named here and not an axiom:
   - **H-text**: reading back the text gives the same fields:
     `frontmatter::parse(split_lines(fields_text(f)))` has `lines ≠ 0` (so
     `parse_record` does not refuse "it has no frontmatter"), and `read_fields` of it is
     `f`, for fields whose values are one line and not empty. `String::from_utf8_lossy` of the
     rendered (UTF-8) text is that text. This needs contracts from `exo_vault_rt` that it
-    does not state yet: `write_scalar` and `frontmatter::parse` read back a scalar, and
-    `split_lines` cuts at line ends (today `parse` ensures only `result.lines ≤ length
-    lines`, `split_lines` only a count, and `write_scalar` nothing).
-  - **H-decode**: `decode_v2(fields_of(a, ...))` is `Ok(d)` with `specs.DecodedOf d a`.
-    This needs contracts from `exo_access_rt`:
-    - `Chain::parse` of the chain joined with ` > ` gives back a chain whose
-      `to_strings` is `a.chain` and whose `actor().text()` is `a.actor`;
-    - `Identity::parse` of an identity's `text` gives it back (for `parse_owners` over
-      `owners_line`);
-    - `IdentityTrust::parse(as_str t) ≡ Some t`.
+    does not all state yet. `split_lines` cuts at line ends: it does since #243
+    (`specs.text_lines`). `write_scalar` and `frontmatter::parse` must read back a
+    scalar: today `parse` ensures only `result.lines ≤ length lines`, and
+    `write_scalar` ensures nothing.
 
-    It also needs, of `a`:
-    - `a.chain` is a chain `Chain::parse` accepts: not empty, each element the text
-      of an identity, none holding ` > `. With an empty chain, `fields_of` leaves out
-      `chain` and the record reads as version 1, which refuses it;
-    - `a.actor` is the text of the chain's last identity (else `finish` refuses it);
-    - every agent of `a.owners` is in `a.chain` and is an agent, and its owner is not.
-
-    So the `exo_access` contracts are conditional on a valid chain. `Chain::parse`,
-    `to_strings`, `actor`, `Identity::parse`/`text` and `IdentityTrust::parse`/`as_str`
-    state none of this today.
-  - **H-id**: `a.id ≡ id_of_salted(a, salt)`. That is how `settle_id` makes the id;
-    `id_of_salted` (SHA-256 over the text of contract 7.5) has no functional contract.
-
-  When those crates state them, the hypotheses become lemmas, and a follow-up
-  discharges them.
+  When `exo_vault_rt` states them, H-text becomes a lemma and a follow-up discharges
+  it. Not proved either: that the authors this crate builds (`session_author`,
+  `settle_id`) keep `ChainOf`, `OwnersOf` and the id condition. That needs contracts
+  on `exo_access`'s callers and chains that say which chain a caller gives.
 - The functions that do IO are `#[unconfined]` and have no contract and no `#[total]`:
   `read_record_file`, `read_records`, `settle_id` and `ensure_record` in `authors`, and
   the IO functions of `store`, `fsio`, `writelog` and `append` (the file system, the
@@ -542,11 +615,16 @@ note's is not among these (A1).
   above). `Metadata` and `FileType` tie nothing to the file system either.
 - A plain `Mutex::lock` is `#[partial]` (it may wait forever). Only a leveled mutex,
   under `total_if { MayLock }`, is total; atomics are total.
-- `exo_vault_rt`: `write_scalar` has no contract; `frontmatter::parse` ensures only
-  `result.lines ≤ length lines`; `split_lines` only `length result ≡ count_lines`
-  (H-text above).
-- `exo_access_rt`: `Chain::parse`, `to_strings`, `actor`, `Identity::parse`/`text` and
-  `IdentityTrust::parse`/`as_str` have no contracts that read back (H-decode above).
+- `exo_vault_rt`: `write_scalar` has no contract, and `frontmatter::parse` ensures only
+  `result.lines ≤ length lines` (H-text above). `split_lines` has read back
+  (`specs.text_lines`) since #243.
+- Closed by #225: `exo_access_rt`'s `Chain::parse`, `to_strings`, `actor`,
+  `Identity::parse`/`text` and `IdentityTrust::parse`/`as_str` had no contracts that
+  read back (H-decode, discharged in step 8). Its proofs are not importable from another
+  crate, so `proofs/Owners.antt` copies the six ASCII lemmas it needs.
+- `<[String]>::contains` states its answer through `T-PartialEq.eq`, and `String`'s
+  `eq` (`library/std/src/string.rt`) states no contract of its own, so
+  `authors::in_chain` compares `as_str()`s in a loop instead (contract: `has_text`).
 - A `PathBuf`'s `Deref` to `Path` gives only `lends`, which the tactic does not take
   to the bytes; `PathBuf::as_path` states `result.bytes.now ≡ self.now.bytes`.
 - `NoteDate`'s `Display` is `#[total]` but does not state that it never fails, so a

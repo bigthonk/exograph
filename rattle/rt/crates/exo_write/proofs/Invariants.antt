@@ -1,7 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use length, ℕ, ◌-◌, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌, ⊤
+from RattleGenerated.Prelude use List, [], true, length, ℕ, ◌-◌, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌, ⊤
 from std.Option use some
 from Rattle.std.contracts use string-String-read-Hidden
 from Rattle.exo_write_rt.crate.given use
@@ -9,14 +9,18 @@ from Rattle.exo_write_rt.crate.given use
     skeleton-looks_hidden-given, chars-any_unsafe_in_a_line-given, chars-any_unsafe_in_a_path-given,
     validate-split_bytes-given, validate-is_resolved-given, validate-check_note_path-given, validate-shown-given,
     validate-count_matches-given, insert-rendered-given, core-is_old_with_runs_inserted-given,
-    core-insert_block-given, authors-owners_line-given,
+    core-insert_block-given, authors-owners_line-given, authors-chain_line-given,
+    authors-owner_texts-given, authors-owners_of_pairs-given, authors-stray_owner-given, authors-in_chain-given,
     logline-grown-given, store-impl-RootState-new-given, writelog-impl-LineReader-R-fill-given,
     writelog-impl-LineReader-R-next_line-given, logjson-impl-Reader-a-after_space-given, logjson-impl-Reader-a-hex4-given, logjson-impl-Reader-a-ident-given, logjson-impl-Reader-a-skip_digits-given, logjson-impl-Reader-a-skip_string_body-given, logjson-impl-Reader-a-string_body-given, logjson-impl-Reader-a-strings-given, logjson-impl-Reader-a-tools-given, logjson-impl-Reader-a-u64-given, logjson-impl-Reader-a-list-given, logjson-impl-Reader-a-record-given, logjson-impl-Reader-a-skip_value-given
 from Rattle.exo_write_rt.specs use
     in_ranges, mapped_to, sources_from, hidden, any_unsafe_line, any_unsafe_path, characters_of, IsUtf8,
     split_slash, split_from, any_bad, any_dash, any_hidden, rendered, owners_text, owners_from,
-    map_entries
+    map_entries, owner_go, owner_pairs, inserts, OwnerEntry, chain_line
 from std.List use ◌++◌
+from Rattle.std.specs.Collections.BTree use Each
+from Rattle.exo_access_rt.specs.Access use has_text
+from Rattle.exo_access_rt.specs.Texts use joined_tail, arrow
 
 -- What is left of the table answers as all of it does: no range or key passed so far
 -- was the one.
@@ -72,6 +76,36 @@ validate-is_resolved = record {
 }
 
 -- What is left of the chain, after the line so far, gives the whole line.
+abbrev pub authors-chain_line {𝓁} : authors-chain_line-given {𝓁, _}
+authors-chain_line = record {
+  loop-id = λ now. now.out ++ joined_tail arrow now.id-iterator ≡ chain_line now.chain.now;
+}
+
+abbrev pub authors-owner_texts {𝓁} : authors-owner_texts-given {𝓁, _}
+authors-owner_texts = record {
+  loop-b = λ now.
+    owner_go now.pairs now.has now.agent now.cur now.space now.b-iterator ≡ owner_pairs now.text.now;
+}
+
+abbrev pub authors-owners_of_pairs {𝓁} : authors-owners_of_pairs-given {𝓁, _}
+authors-owners_of_pairs = record {
+  loop-pair = λ now. Each OwnerEntry now.pairs.now
+    → Each OwnerEntry now.pair-iterator
+      × (inserts (map_entries now.owners) now.pair-iterator ≡ inserts [] now.pairs.now);
+}
+
+abbrev pub authors-stray_owner {𝓁} : authors-stray_owner-given {𝓁, _}
+authors-stray_owner = record {
+  loop-agent = λ now.
+    Each (λ (e : List ℕ × List ℕ). has_text now.chain.now e.0 ≡ true) (map_entries now.owners.now)
+    → Each (λ (k : List ℕ). has_text now.chain.now k ≡ true) now.agent-iterator.left;
+}
+
+abbrev pub authors-in_chain {𝓁} : authors-in_chain-given {𝓁, _}
+authors-in_chain = record {
+  loop-id = λ now. has_text now.chain.now now.name.now ≡ has_text now.id-iterator now.name.now;
+}
+
 abbrev pub authors-owners_line {𝓁} : authors-owners_line-given {𝓁, _}
 authors-owners_line = record {
   loop-id = λ now.

@@ -1,0 +1,463 @@
+-- Lemmas for reading back a record's owners (specs/Owners.antt). They cite no goal.
+-- The main ones:
+-- - `inserts_pairs`: inserting the pairs an owners line names, in chain order, into an
+--   empty map gives back the map, when every key of the map is in the chain;
+-- - `owners_joined`: the owners line is those pairs joined with `; `;
+-- - `owner_pairs_joined`: the byte reader cuts that line back into those pairs.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, length, not, refl, true, ℕ, ⊤, ltb,
+    ◌&&◌, ◌++◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌
+from std.Option use none, some
+from std.List use append-nil, append_assoc, map
+from std.Path use ap, subst, sym, ◌∙◌
+from native.List use length-append
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, is_eq, nat_cmp, text_cmp, text_eq
+from Rattle.core.specs.Lemmas.Traits.CmpLists use same_if_list_cmp
+from Rattle.core.specs.Lemmas.Traits.Cmp use text_total
+from Rattle.std.specs.Collections.BTree use Ascends, Each, altered, lookup
+from Rattle.exo_access_rt.specs.Access use has_text
+from Rattle.core.specs.Lemmas.Text.Characters use utf8_of_ascii
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from native.List use get_elem?
+from Rattle.exo_access_rt.specs.Texts use all_ascii, all_rest, arrow, first_ok, id_text, joined, joined_tail, kind_text, name_ok, rest_ok
+from Rattle.exo_access_rt.types use identity-Identity as Identity, identity-IdentityKind as IdentityKind
+use Rattle.exo_access_rt.types as types
+from Rattle.exo_write_rt.specs use
+    OwnerEntry, chain_line, inserts, owner_go, owner_pairs, owners_from, pair_text, pairs_of, present, semi, text_lookup
+
+-- ---- Cases
+
+pub by_bool : {P : Type 0} (b : Bool) → (b ≡ true → P) → (b ≡ false → P) → P
+by_bool true t _ = t refl
+by_bool false _ f = f refl
+
+pub by_order : {P : Type 0} (o : Ordering) → (o ≡ Less → P) → (o ≡ Equal → P) → (o ≡ Greater → P) → P
+by_order Less l _ _ = l refl
+by_order Equal _ e _ = e refl
+by_order Greater _ _ g = g refl
+
+pub by_option : {A P : Type 0} (x : Option A) → ((a : A) → x ≡ some a → P) → (x ≡ none → P) → P
+by_option (some a) s _ = s a refl
+by_option none _ n = n refl
+
+pub by_list : {A P : Type 0} (l : List A) → (l ≡ [] → P) → ((x : A) (xs : List A) → l ≡ x ∷ xs → P) → P
+by_list [] n _ = n refl
+by_list (x ∷ xs) _ c = c x xs refl
+
+pub each_map : {A : Type 0} {P Q : A → Type 0} → ((x : A) → P x → Q x) → (l : List A) → Each P l → Each Q l
+each_map _ [] _ = tt
+each_map f (x ∷ xs) h = (f x h.0, each_map f xs h.1)
+
+-- ---- Texts compared as bytes
+
+pub same_text : (x y : List ℕ) → text_cmp x y ≡ Equal → x ≡ y
+same_text x y e = same_if_list_cmp nat_cmp x y e (λ a b h. grind (h))
+
+-- ---- Which keys a list of identities names
+
+pub has_snoc : (done : List (List ℕ)) (id k : List ℕ)
+    → has_text (done ++ (id ∷ [])) k ≡ (has_text done k || text_eq id k)
+has_snoc [] id k = grind
+has_snoc (d ∷ ds) id k = grind (has_snoc ds id k)
+
+-- The entries of `m` whose key `c` names, in order.
+abbrev pub keep : List (List ℕ) → List (List ℕ × List ℕ) → List (List ℕ × List ℕ)
+keep _ [] = []
+keep c (e ∷ es) = cond (has_text c e.0) (e ∷ keep c es) (keep c es)
+
+pub keep_in : (c : List (List ℕ)) (e : List ℕ × List ℕ) (es : List (List ℕ × List ℕ))
+    → has_text c e.0 ≡ true → keep c (e ∷ es) ≡ e ∷ keep c es
+keep_in c e es h = grind (h)
+
+pub keep_out : (c : List (List ℕ)) (e : List ℕ × List ℕ) (es : List (List ℕ × List ℕ))
+    → has_text c e.0 ≡ false → keep c (e ∷ es) ≡ keep c es
+keep_out c e es h = grind (h)
+
+pub keep_none : (m : List (List ℕ × List ℕ)) → keep [] m ≡ []
+keep_none [] = refl
+keep_none (e ∷ es) = keep_out [] e es refl ∙ keep_none es
+
+pub keep_all : (c : List (List ℕ)) (m : List (List ℕ × List ℕ))
+    → Each (λ (e : List ℕ × List ℕ). has_text c e.0 ≡ true) m → keep c m ≡ m
+keep_all c [] _ = refl
+keep_all c (e ∷ es) h = keep_in c e es h.0 ∙ ap (λ t. e ∷ t) (keep_all c es h.1)
+
+-- Naming one more identity that is no key keeps the same entries.
+pub keep_same : (done : List (List ℕ)) (id : List ℕ) (m : List (List ℕ × List ℕ))
+    → Each (λ (e : List ℕ × List ℕ). text_eq id e.0 ≡ false) m
+    → keep (done ++ (id ∷ [])) m ≡ keep done m
+keep_same done id [] _ = refl
+keep_same done id (e ∷ es) h =
+    let same : has_text (done ++ (id ∷ [])) e.0 ≡ has_text done e.0 =
+        has_snoc done id e.0 ∙ grind (h.0) in
+    let rest = keep_same done id es h.1 in
+    by_bool (has_text done e.0)
+      (λ w. keep_in (done ++ (id ∷ [])) e es (same ∙ w) ∙ ap (λ t. e ∷ t) rest ∙ sym (keep_in done e es w))
+      (λ w. keep_out (done ++ (id ∷ [])) e es (same ∙ w) ∙ rest ∙ sym (keep_out done e es w))
+
+pub each_keep : {Q : List ℕ × List ℕ → Type 0} (c : List (List ℕ)) (m : List (List ℕ × List ℕ))
+    → Each Q m → Each Q (keep c m)
+each_keep _ [] _ = tt
+each_keep {Q} c (e ∷ es) h =
+    by_bool (has_text c e.0)
+      (λ w. subst (λ l. Each Q l) (sym (keep_in c e es w)) (h.0, each_keep c es h.1))
+      (λ w. subst (λ l. Each Q l) (sym (keep_out c e es w)) (each_keep c es h.1))
+
+-- ---- Inserting one pair
+
+-- A pair whose key is below every key of the map goes first.
+pub alter_front : (q : List ℕ → Ordering) (p : List ℕ × List ℕ) (v : Option (List ℕ))
+    (m : List (List ℕ × List ℕ)) → Each (λ (e : List ℕ × List ℕ). q e.0 ≡ Less) m
+    → altered q (some p) v m ≡ p ∷ m
+alter_front q p v [] _ = refl
+alter_front q p v (e ∷ es) h = grind (h.0)
+
+-- A key that is below a map's first key is below all of them.
+pub below_all : (id k : List ℕ) (m : List (List ℕ × List ℕ))
+    → text_cmp id k ≡ Less → Each (λ (e : List ℕ × List ℕ). text_cmp k e.0 ≡ Less) m
+    → Each (λ (e : List ℕ × List ℕ). text_cmp id e.0 ≡ Less) m
+below_all id k m lt h = each_map (λ e k_lt. text_total.trans id k e.0 lt k_lt) m h
+
+pub not_tied : (id k : List ℕ) → text_cmp id k ≡ Less → text_eq id k ≡ false
+not_tied id k lt = grind (lt)
+
+-- No key of a map ties with one its lookup does not find.
+pub absent : (id : List ℕ) (m : List (List ℕ × List ℕ)) → Ascends text_cmp m
+    → text_lookup m id ≡ none → Each (λ (e : List ℕ × List ℕ). text_eq id e.0 ≡ false) m
+absent id [] _ _ = tt
+absent id (e ∷ es) asc nf =
+    by_order (text_cmp id e.0)
+      (λ lt. (not_tied id e.0 lt,
+        each_map (λ x l. not_tied id x.0 l) es (below_all id e.0 es lt asc.0)))
+      (λ eq. absurd (grind (nf, eq)))
+      (λ gt. (grind (gt), absent id es asc.1 (grind (nf, gt))))
+
+-- Inserting the pair the map has at `id` into the entries a list names adds that entry.
+pub alter_keep : (done : List (List ℕ)) (id o : List ℕ) (m : List (List ℕ × List ℕ))
+    → Ascends text_cmp m → text_lookup m id ≡ some o
+    → altered (text_cmp id) (some (id, o)) (some o) (keep done m) ≡ keep (done ++ (id ∷ [])) m
+alter_keep done id o [] _ found = absurd (grind (found))
+alter_keep done id o (e ∷ es) asc found =
+    by_order (text_cmp id e.0)
+      (λ lt. absurd (grind (found, lt)))
+      (λ eq.
+        let same : id ≡ e.0 = same_text id e.0 eq in
+        let value : e.1 ≡ o = grind (found, eq) in
+        let below : Each (λ (x : List ℕ × List ℕ). text_cmp id x.0 ≡ Less) es =
+            subst (λ k. Each (λ (x : List ℕ × List ℕ). text_cmp k x.0 ≡ Less) es) (sym same) asc.0 in
+        let kept : keep (done ++ (id ∷ [])) es ≡ keep done es =
+            keep_same done id es (each_map (λ x l. not_tied id x.0 l) es below) in
+        let named : has_text (done ++ (id ∷ [])) e.0 ≡ true = has_snoc done id e.0 ∙ grind (eq) in
+        let right : keep (done ++ (id ∷ [])) (e ∷ es) ≡ e ∷ keep done es =
+            keep_in (done ++ (id ∷ [])) e es named ∙ ap (λ t. e ∷ t) kept in
+        let pair : (id, o) ≡ e = grind (same, value) in
+        by_bool (has_text done e.0)
+          (λ w.
+            let swapped : altered (text_cmp id) (some (id, o)) (some o) (e ∷ keep done es)
+                  ≡ (e.0, o) ∷ keep done es = grind (eq) in
+            ap (λ l. altered (text_cmp id) (some (id, o)) (some o) l) (keep_in done e es w)
+              ∙ swapped ∙ ap (λ v. (e.0, v) ∷ keep done es) (sym value) ∙ sym right)
+          (λ w.
+            let front = alter_front (text_cmp id) (id, o) (some o) (keep done es)
+                (each_keep done es below) in
+            ap (λ l. altered (text_cmp id) (some (id, o)) (some o) l) (keep_out done e es w)
+              ∙ front ∙ ap (λ p. p ∷ keep done es) pair ∙ sym right))
+      (λ gt.
+        let later = alter_keep done id o es asc.1 (grind (found, gt)) in
+        let named : has_text (done ++ (id ∷ [])) e.0 ≡ has_text done e.0 =
+            has_snoc done id e.0 ∙ grind (gt) in
+        by_bool (has_text done e.0)
+          (λ w.
+            let passed : altered (text_cmp id) (some (id, o)) (some o) (e ∷ keep done es)
+                  ≡ e ∷ altered (text_cmp id) (some (id, o)) (some o) (keep done es) = grind (gt) in
+            ap (λ l. altered (text_cmp id) (some (id, o)) (some o) l) (keep_in done e es w)
+              ∙ passed ∙ ap (λ t. e ∷ t) later
+              ∙ sym (keep_in (done ++ (id ∷ [])) e es (named ∙ w)))
+          (λ w.
+            ap (λ l. altered (text_cmp id) (some (id, o)) (some o) l) (keep_out done e es w)
+              ∙ later ∙ sym (keep_out (done ++ (id ∷ [])) e es (named ∙ w))))
+
+-- ---- Inserting the pairs of a chain
+
+pub inserts_keep : (m : List (List ℕ × List ℕ)) (done rest : List (List ℕ)) → Ascends text_cmp m
+    → inserts (keep done m) (pairs_of rest m) ≡ keep (done ++ rest) m
+inserts_keep m done [] _ = ap (λ c. keep c m) (sym (append-nil done))
+inserts_keep m done (id ∷ rs) asc =
+    let joined_ids : (done ++ (id ∷ [])) ++ rs ≡ done ++ (id ∷ rs) = append_assoc done (id ∷ []) rs in
+    by_option (text_lookup m id)
+      (λ o found.
+        let named : pairs_of (id ∷ rs) m ≡ (id, o) ∷ pairs_of rs m = grind (found) in
+        ap (λ ps. inserts (keep done m) ps) named
+          ∙ ap (λ acc. inserts acc (pairs_of rs m)) (alter_keep done id o m asc found)
+          ∙ inserts_keep m (done ++ (id ∷ [])) rs asc
+          ∙ ap (λ c. keep c m) joined_ids)
+      (λ nf.
+        let skipped : pairs_of (id ∷ rs) m ≡ pairs_of rs m = grind (nf) in
+        let same = keep_same done id m (absent id m asc nf) in
+        ap (λ ps. inserts (keep done m) ps) skipped
+          ∙ ap (λ acc. inserts acc (pairs_of rs m)) (sym same)
+          ∙ inserts_keep m (done ++ (id ∷ [])) rs asc
+          ∙ ap (λ c. keep c m) joined_ids)
+
+-- The pairs a chain names, inserted into an empty map, give back the map, when the
+-- chain names every key of it.
+pub inserts_pairs : (chain : List (List ℕ)) (m : List (List ℕ × List ℕ)) → Ascends text_cmp m
+    → Each (λ (e : List ℕ × List ℕ). has_text chain e.0 ≡ true) m
+    → inserts [] (pairs_of chain m) ≡ m
+inserts_pairs chain m asc all =
+    ap (λ acc. inserts acc (pairs_of chain m)) (sym (keep_none m))
+      ∙ inserts_keep m [] chain asc ∙ keep_all chain m all
+
+-- ---- The pairs are entries of the map
+
+pub found_entry : {Q : List ℕ × List ℕ → Type 0} (m : List (List ℕ × List ℕ)) (id o : List ℕ)
+    → Each Q m → text_lookup m id ≡ some o → Q (id, o)
+found_entry [] id o _ found = absurd (grind (found))
+found_entry {Q} (e ∷ es) id o h found =
+    by_order (text_cmp id e.0)
+      (λ lt. absurd (grind (found, lt)))
+      (λ eq.
+        let pair : e ≡ (id, o) = grind (same_text id e.0 eq, found, eq) in
+        subst Q pair h.0)
+      (λ gt. found_entry es id o h.1 (grind (found, gt)))
+
+pub pairs_each : {Q : List ℕ × List ℕ → Type 0} (chain : List (List ℕ)) (m : List (List ℕ × List ℕ))
+    → Each Q m → Each Q (pairs_of chain m)
+pairs_each [] _ _ = tt
+pairs_each {Q} (id ∷ rs) m h =
+    by_option (text_lookup m id)
+      (λ o found.
+        let named : pairs_of (id ∷ rs) m ≡ (id, o) ∷ pairs_of rs m = grind (found) in
+        subst (λ l. Each Q l) (sym named) (found_entry m id o h found, pairs_each rs m h))
+      (λ nf.
+        let skipped : pairs_of (id ∷ rs) m ≡ pairs_of rs m = grind (nf) in
+        subst (λ l. Each Q l) (sym skipped) (pairs_each rs m h))
+
+-- ---- The owners line is the pairs joined with `; `
+
+pub owners_acc : (acc : List ℕ) (chain : List (List ℕ)) (m : List (List ℕ × List ℕ)) → 0 < length acc
+    → owners_from acc chain m ≡ acc ++ joined_tail semi (map pair_text (pairs_of chain m))
+owners_acc acc [] m _ = sym (append-nil acc)
+owners_acc acc (id ∷ rs) m lt =
+    by_option (text_lookup m id)
+      (λ o found.
+        let next = (((acc ++ semi) ++ id) ++ (61 ∷ [])) ++ o in
+        let step : owners_from acc (id ∷ rs) m ≡ owners_from next rs m = grind (found, lt) in
+        let named : pairs_of (id ∷ rs) m ≡ (id, o) ∷ pairs_of rs m = grind (found) in
+        let longer : 0 < length next = grind (lt, length-append) in
+        step ∙ owners_acc next rs m longer
+          ∙ grind (append_assoc)
+          ∙ ap (λ ps. acc ++ joined_tail semi (map pair_text ps)) (sym named))
+      (λ nf.
+        let step : owners_from acc (id ∷ rs) m ≡ owners_from acc rs m = grind (nf) in
+        let skipped : pairs_of (id ∷ rs) m ≡ pairs_of rs m = grind (nf) in
+        step ∙ owners_acc acc rs m lt
+          ∙ ap (λ ps. acc ++ joined_tail semi (map pair_text ps)) (sym skipped))
+
+pub owners_joined : (chain : List (List ℕ)) (m : List (List ℕ × List ℕ))
+    → owners_from [] chain m ≡ joined semi (map pair_text (pairs_of chain m))
+owners_joined [] _ = refl
+owners_joined (id ∷ rs) m =
+    by_option (text_lookup m id)
+      (λ o found.
+        let first = (id ++ (61 ∷ [])) ++ o in
+        let step : owners_from [] (id ∷ rs) m ≡ owners_from first rs m = grind (found) in
+        let named : pairs_of (id ∷ rs) m ≡ (id, o) ∷ pairs_of rs m = grind (found) in
+        let longer : 0 < length first = grind (length-append) in
+        step ∙ owners_acc first rs m longer
+          ∙ ap (λ ps. joined semi (map pair_text ps)) (sym named))
+      (λ nf.
+        let step : owners_from [] (id ∷ rs) m ≡ owners_from [] rs m = grind (nf) in
+        let skipped : pairs_of (id ∷ rs) m ≡ pairs_of rs m = grind (nf) in
+        step ∙ owners_joined rs m ∙ ap (λ ps. joined semi (map pair_text ps)) (sym skipped))
+
+
+-- ---- Reading the line back byte by byte
+
+-- No byte of the text is `b`.
+abbrev pub lacks : ℕ → List ℕ → Bool
+lacks _ [] = true
+lacks b (c ∷ cs) = not (eqb c b) && lacks b cs
+
+pub lacks_append : (b : ℕ) (xs ys : List ℕ) → lacks b xs ≡ true → lacks b ys ≡ true → lacks b (xs ++ ys) ≡ true
+lacks_append b [] ys _ h = h
+lacks_append b (x ∷ xs) ys hx hy = grind (hx, lacks_append b xs ys (grind (hx)) hy)
+
+-- Reading the bytes of an agent (no `=` and no `;`) adds them to the current part.
+pub go_agent : (pairs : List (List ℕ × List ℕ)) (a cur k r : List ℕ) → lacks 61 k ≡ true → lacks 59 k ≡ true
+    → owner_go pairs false a cur false (k ++ r) ≡ owner_go pairs false a (cur ++ k) false r
+go_agent pairs a cur [] r _ _ = ap (λ c. owner_go pairs false a c false r) (sym (append-nil cur))
+go_agent pairs a cur (b ∷ bs) r h61 h59 =
+    let step : owner_go pairs false a cur false ((b ∷ bs) ++ r)
+          ≡ owner_go pairs false a (cur ++ (b ∷ [])) false (bs ++ r) = grind (h61, h59) in
+    step ∙ go_agent pairs a (cur ++ (b ∷ [])) bs r (grind (h61)) (grind (h59))
+      ∙ ap (λ c. owner_go pairs false a c false r) (append_assoc cur (b ∷ []) bs)
+
+-- Reading the bytes of an owner (no `;`) adds them to the current part.
+pub go_owner : (pairs : List (List ℕ × List ℕ)) (a cur v r : List ℕ) → lacks 59 v ≡ true
+    → owner_go pairs true a cur false (v ++ r) ≡ owner_go pairs true a (cur ++ v) false r
+go_owner pairs a cur [] r _ = ap (λ c. owner_go pairs true a c false r) (sym (append-nil cur))
+go_owner pairs a cur (b ∷ bs) r h59 =
+    let step : owner_go pairs true a cur false ((b ∷ bs) ++ r)
+          ≡ owner_go pairs true a (cur ++ (b ∷ [])) false (bs ++ r) = grind (h59) in
+    step ∙ go_owner pairs a (cur ++ (b ∷ [])) bs r (grind (h59))
+      ∙ ap (λ c. owner_go pairs true a c false r) (append_assoc cur (b ∷ []) bs)
+
+-- A pair whose agent has no `=` or `;` and whose owner has no `;`.
+abbrev pub Clean : List ℕ × List ℕ → Type 0
+Clean p = (lacks 61 p.0 ≡ true) × (lacks 59 p.0 ≡ true) × (lacks 59 p.1 ≡ true)
+
+-- One pair `agent=owner`, read from the start of a part.
+pub go_pair : (pairs : List (List ℕ × List ℕ)) (p : List ℕ × List ℕ) (r : List ℕ) → Clean p
+    → owner_go pairs false [] [] false (pair_text p ++ r) ≡ owner_go pairs true p.0 p.1 false r
+go_pair pairs p r c =
+    let shape : pair_text p ++ r ≡ p.0 ++ (61 ∷ (p.1 ++ r)) =
+        grind (append_assoc) in
+    ap (λ t. owner_go pairs false [] [] false t) shape
+      ∙ go_agent pairs [] [] p.0 (61 ∷ (p.1 ++ r)) c.0 c.1
+      ∙ go_owner pairs p.0 [] p.1 r c.2
+
+pub go_joined : (pairs : List (List ℕ × List ℕ)) (p : List ℕ × List ℕ) (ps : List (List ℕ × List ℕ))
+    → Each Clean (p ∷ ps)
+    → owner_go pairs false [] [] false (pair_text p ++ joined_tail semi (map pair_text ps))
+      ≡ some (pairs ++ (p ∷ ps))
+go_joined pairs p [] c =
+    go_pair pairs p [] c.0 ∙ grind
+go_joined pairs p (q ∷ qs) c =
+    let after : owner_go pairs true p.0 p.1 false (semi ++ (pair_text q ++ joined_tail semi (map pair_text qs)))
+          ≡ owner_go (pairs ++ ((p.0, p.1) ∷ [])) false [] [] false (pair_text q ++ joined_tail semi (map pair_text qs)) =
+        grind in
+    go_pair pairs p (semi ++ (pair_text q ++ joined_tail semi (map pair_text qs))) c.0
+      ∙ after ∙ go_joined (pairs ++ ((p.0, p.1) ∷ [])) q qs c.1
+      ∙ grind (append_assoc)
+
+-- The byte reader cuts the pairs joined with `; ` back into the pairs.
+pub owner_pairs_joined : (ps : List (List ℕ × List ℕ)) → 0 < length ps → Each Clean ps
+    → owner_pairs (joined semi (map pair_text ps)) ≡ some ps
+owner_pairs_joined [] lt _ = absurd (grind (lt))
+owner_pairs_joined (p ∷ ps) _ c = go_joined [] p ps c
+
+-- ---- The text of an identity
+
+pub rest_lacks : (b : ℕ) → rest_ok b ≡ false → (cs : List ℕ) → all_rest cs ≡ true → lacks b cs ≡ true
+rest_lacks b nb [] _ = refl
+rest_lacks b nb (c ∷ cs) h =
+    let r : rest_ok c ≡ true = grind (h) in
+    let t : all_rest cs ≡ true = grind (h) in
+    let differ : eqb c b ≡ false = grind (r, nb) in
+    grind (differ, rest_lacks b nb cs t)
+
+pub name_lacks : (b : ℕ) → rest_ok b ≡ false → first_ok b ≡ false → (n : List ℕ) → name_ok n ≡ true
+    → lacks b n ≡ true
+name_lacks b nr nf [] h = absurd (grind (h))
+name_lacks b nr nf (c ∷ cs) h =
+    let f : first_ok c ≡ true = grind (h) in
+    let t : all_rest cs ≡ true = grind (h) in
+    let differ : eqb c b ≡ false = grind (f, nf) in
+    grind (differ, rest_lacks b nr cs t)
+
+pub kind_lacks : (b : ℕ) (k : IdentityKind) → lacks b (58 ∷ []) ≡ true
+    → lacks 59 (kind_text k) ≡ true × lacks 61 (kind_text k) ≡ true
+kind_lacks b types.identity-IdentityKind.Person _ = (refl, refl)
+kind_lacks b types.identity-IdentityKind.Agent _ = (refl, refl)
+kind_lacks b types.identity-IdentityKind.Team _ = (refl, refl)
+
+-- The text of an identity has no `;` and no `=`.
+pub id_lacks : (i : Identity) → name_ok i.name ≡ true
+    → lacks 59 (id_text i) ≡ true × lacks 61 (id_text i) ≡ true
+id_lacks i h =
+    let k = kind_lacks 59 i.kind refl in
+    (lacks_append 59 (kind_text i.kind) (58 ∷ i.name) k.0 (grind (name_lacks 59 refl refl i.name h)),
+     lacks_append 61 (kind_text i.kind) (58 ∷ i.name) k.1 (grind (name_lacks 61 refl refl i.name h)))
+
+pub entry_clean : (e : List ℕ × List ℕ) → OwnerEntry e → Clean e
+entry_clean e o =
+    let agent = id_lacks o.0 o.4 in
+    let owner = id_lacks o.1 o.5 in
+    (subst (λ t. lacks 61 t ≡ true) (sym o.2) agent.1,
+     subst (λ t. lacks 59 t ≡ true) (sym o.2) agent.0,
+     subst (λ t. lacks 59 t ≡ true) (sym o.3) owner.0)
+
+-- ---- Reading the owners line back
+
+pub pair_nonempty : (p : List ℕ × List ℕ) (r : List ℕ) → pair_text p ++ r ≡ [] → ⊥
+pair_nonempty p r e = grind (ap length e, length-append)
+
+-- An owners line is empty only when the map is.
+pub owners_empty : (chain : List (List ℕ)) (m : List (List ℕ × List ℕ)) → Ascends text_cmp m
+    → Each (λ (e : List ℕ × List ℕ). has_text chain e.0 ≡ true) m
+    → owners_from [] chain m ≡ [] → m ≡ []
+owners_empty chain m asc all blank =
+    by_list (pairs_of chain m)
+      (λ none_named. sym (inserts_pairs chain m asc all) ∙ ap (λ ps. inserts [] ps) none_named)
+      (λ p ps named. absurd (pair_nonempty p (joined_tail semi (map pair_text ps))
+        (ap (λ q. joined semi (map pair_text q)) (sym named) ∙ sym (owners_joined chain m) ∙ blank)))
+
+-- The byte reader reads a non-empty owners line back as the pairs it names.
+pub owners_read : (chain : List (List ℕ)) (m : List (List ℕ × List ℕ)) → Each OwnerEntry m
+    → 0 < length (owners_from [] chain m) → owner_pairs (owners_from [] chain m) ≡ some (pairs_of chain m)
+owners_read chain m own filled =
+    by_list (pairs_of chain m)
+      (λ none_named. absurd (grind (filled, owners_joined chain m, none_named)))
+      (λ p ps named.
+        let clean : Each Clean (pairs_of chain m) = pairs_each chain m (each_map entry_clean m own) in
+        ap owner_pairs (owners_joined chain m)
+          ∙ owner_pairs_joined (pairs_of chain m) (grind (named)) clean)
+
+-- ---- The chain line
+
+pub kind_present : (k : IdentityKind) (x y : List ℕ) → present ((kind_text k ++ x) ++ y) ≡ none → ⊥
+kind_present types.identity-IdentityKind.Person x y e = grind (e)
+kind_present types.identity-IdentityKind.Agent x y e = grind (e)
+kind_present types.identity-IdentityKind.Team x y e = grind (e)
+
+-- The chain line of a chain of one or more identities is a field that is there.
+pub chain_present : (ids : List Identity) → 0 < length ids → present (chain_line (map id_text ids)) ≡ none → ⊥
+chain_present [] lt _ = absurd (grind (lt))
+chain_present (i ∷ is) _ e = kind_present i.kind (58 ∷ i.name) (joined_tail arrow (map id_text is)) e
+
+-- The keys of the entries, when each entry's key passes.
+pub each_keys : (chain : List (List ℕ)) (m : List (List ℕ × List ℕ))
+    → Each (λ (e : List ℕ × List ℕ). has_text chain e.0 ≡ true) m
+    → Each (λ (k : List ℕ). has_text chain k ≡ true) (map (λ (it : List ℕ × List ℕ). it.0) m)
+each_keys chain [] _ = tt
+each_keys chain (e ∷ es) h = (h.0, each_keys chain es h.1)
+
+-- ---- The text of an identity is ASCII, so UTF-8 (as in exo_access's proofs/Texts.antt)
+
+pub rest_ascii : (cs : List ℕ) → all_rest cs ≡ true → all_ascii cs ≡ true
+rest_ascii [] _ = refl
+rest_ascii (c ∷ cs) h =
+    let r : rest_ok c ≡ true = grind (h) in
+    let t : all_rest cs ≡ true = grind (h) in
+    let small : ltb c 128 ≡ true = grind (r) in
+    grind (small, rest_ascii cs t)
+
+pub name_ascii : (n : List ℕ) → name_ok n ≡ true → all_ascii n ≡ true
+name_ascii [] h = absurd (grind (h))
+name_ascii (c ∷ cs) h =
+    let f : first_ok c ≡ true = grind (h) in
+    let t : all_rest cs ≡ true = grind (h) in
+    let small : ltb c 128 ≡ true = grind (f) in
+    grind (small, rest_ascii cs t)
+
+pub kind_ascii : (k : IdentityKind) (n : List ℕ) → all_ascii n ≡ true → all_ascii (kind_text k ++ (58 ∷ n)) ≡ true
+kind_ascii types.identity-IdentityKind.Person _ h = h
+kind_ascii types.identity-IdentityKind.Agent _ h = h
+kind_ascii types.identity-IdentityKind.Team _ h = h
+
+pub id_ascii : (i : Identity) → name_ok i.name ≡ true → all_ascii (id_text i) ≡ true
+id_ascii i h = kind_ascii i.kind i.name (name_ascii i.name h)
+
+pub ascii_at : (xs : List ℕ) (i b : ℕ) → all_ascii xs ≡ true → get_elem? xs i ≡ Some b → b < 128
+ascii_at [] _ _ _ g = absurd (grind (g))
+ascii_at (x ∷ xs) zero b h g =
+    let e : x ≡ b = grind (g) in
+    let l : ltb x 128 ≡ true = grind (h) in
+    grind (e, l)
+ascii_at (x ∷ xs) (suc i) b h g = ascii_at xs i b (grind (h)) g
+
+pub ascii_utf8 : (xs : List ℕ) → all_ascii xs ≡ true → IsUtf8 xs
+ascii_utf8 xs h = utf8_of_ascii xs (λ i b _ g. ascii_at xs i b h g)

@@ -1,26 +1,18 @@
 -- What the config says of a name (src/store.rt), the implicit author of a legacy name
--- and its id (contract 5.1, src/authors.rt), and the owners line of contract 7.5.
+-- and its id (contract 5.1, src/authors.rt).
 
 from RattleGenerated.Prelude use List, ℕ, ◌≡◌, ◌++◌, length
 from std.Bool use Bool, cond, true, false
-from std.List use [], ◌∷◌, take
+from std.List use [], ◌∷◌
 from std.Option use Option, none, some
 from native.Bool use eqb
-from Rattle.core.specs.Traits.Cmp use text_cmp
-from Rattle.std.specs.Collections.BTree use lookup, entries
-from Rattle.exo_hash_rt.specs.Hex use hex
-from Rattle.exo_hash_rt.specs.Sha256 use sha256
+from Rattle.std.specs.Collections.BTree use entries
 from Rattle.exo_access_rt.specs.Access use find_agent, has_person
 from Rattle.exo_access_rt.types use identity-IdentityKind as IdentityKind, identity-IdentityTrust as IdentityTrust
-from Rattle.exo_write_rt.specs.Records use kind_text
+from Rattle.exo_write_rt.specs.Records use id_text, kind_text, text_lookup
 from Rattle.exo_write_rt.types use
     types-Author as Author, types-AuthorKind as AuthorKind, types-AuthorOrigin as AuthorOrigin,
     store-Config as Config, store-AgentMeta as AgentMeta
-
--- The value of a map with text keys at `name`, as `BTreeMap::get` finds it in its
--- entries: the entries are in key order, compared as bytes.
-abbrev pub text_lookup : {V : Type 0} → List (List ℕ × V) → List ℕ → Option V
-text_lookup m name = lookup (λ key. text_cmp name key) m
 
 -- `Config::legacy_kind`: the `[legacy]` kind of a name.
 abbrev pub legacy_kind_of : Config → List ℕ → Option AuthorKind
@@ -84,10 +76,6 @@ v1_block kind principal agent model model_trust harness harness_trust =
       ++ harness_trust)
       ++ (10 ∷ [])
 
--- An author id: the first 8 hex digits of the SHA-256 of a block.
-abbrev pub id_text : List ℕ → List ℕ
-id_text block = take 8 (hex (sha256 block))
-
 -- The kind of the implicit author of a legacy name: `[legacy]`, else the agent's
 -- table, else `unknown`.
 abbrev pub implicit_kind : Config → List ℕ → AuthorKind
@@ -116,15 +104,3 @@ ImplicitAuthor a config name =
   × (a.model ≡ none) × (a.model_trust ≡ none)
   × (a.harness ≡ none) × (a.harness_trust ≡ none)
   × (a.origin ≡ AuthorOrigin.Implicit)
-
--- The owners line of contract 7.5: for each identity of the chain that the map has an
--- owner of, `id=owner`, joined with `; `, in chain order.
-abbrev pub owners_from : List ℕ → List (List ℕ) → List (List ℕ × List ℕ) → List ℕ
-owners_from acc [] m = acc
-owners_from acc (id ∷ rest) m = owners_from (elim (text_lookup m id) [
-    | some owner ↦ (((acc ++ cond (eqb (length acc) 0) [] (59 ∷ 32 ∷ [])) ++ id) ++ (61 ∷ [])) ++ owner
-    | none ↦ acc
-  ]) rest m
-
-abbrev pub owners_text : List (List ℕ) → List (List ℕ × List ℕ) → List ℕ
-owners_text chain m = owners_from [] chain m

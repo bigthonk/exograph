@@ -7,6 +7,7 @@ pub mod Paths
 pub mod Insert
 pub mod Records
 pub mod Config
+pub mod Owners
 pub from Chars use *
 pub from Skeleton use *
 pub from SkeletonTable use *
@@ -14,6 +15,7 @@ pub from Paths use *
 pub from Insert use *
 pub from Records use *
 pub from Config use *
+pub from Owners use *
 pub from Rattle.std.specs.Collections.BTree use entries as map_entries
 pub from Rattle.core.specs.Text.Characters use characters_of
 pub from Rattle.core.specs.Text.Utf8 use IsUtf8
