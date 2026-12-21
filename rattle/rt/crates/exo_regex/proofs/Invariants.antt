@@ -1,0 +1,58 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.exo_regex_rt.crate.given use
+    ranges-in_ranges-given, ranges-partition_id-given, utf8-decode_before-given,
+    utf8-next_boundary-given, vm-add_thread-given, vm-search-given
+from Rattle.exo_regex_rt.specs use AllIn, unmarked
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use None, Some, ℕ, ⊤, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, length
+
+abbrev pub ranges-in_ranges {𝓁} : ranges-in_ranges-given {𝓁, _}
+ranges-in_ranges = record {
+  loop-lo = λ now. now.lo ≤ now.hi × now.hi ≤ length now.table.now;
+  loop-lo-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub ranges-partition_id {𝓁} : ranges-partition_id-given {𝓁, _}
+ranges-partition_id = record {
+  loop-lo = λ now. now.lo ≤ now.hi × now.hi ≤ length now.table.now;
+  loop-lo-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub utf8-decode_before {𝓁} : utf8-decode_before-given {𝓁, _}
+utf8-decode_before = record {
+  loop-steps = λ now. now.steps ≤ 3;
+  loop-steps-measure = λ now. 3 - now.steps;
+}
+
+abbrev pub utf8-next_boundary {𝓁} : utf8-next_boundary-given {𝓁, _}
+utf8-next_boundary = record {
+  loop-next = λ now. now.at < now.next × now.next ≤ length now.bytes.now;
+  loop-next-measure = λ now. length now.bytes - now.next;
+}
+
+-- Each turn pops the stack, and either marks one more instruction (and pushes at most
+-- two) or pushes nothing: the closure ends after at most 2 × instructions + 1 turns.
+abbrev pub vm-add_thread {𝓁} : vm-add_thread-given {𝓁, _}
+vm-add_thread = record {
+  walk = λ now. (lo hi : ℕ) → AllIn lo hi now.args.threads.old.starts → lo ≤ now.start
+      → now.start ≤ hi → AllIn lo hi now.threads.old.starts;
+  walk-measure = λ now. 2 * unmarked now.threads.generation now.threads.marks + length now.stack;
+}
+
+-- The outer loop moves forward by at least one byte each time round, and the skip
+-- loop never moves backwards.
+abbrev pub vm-search {𝓁} : vm-search-given {𝓁, _}
+vm-search = record {
+  step = λ now. (now.at ≤ length now.bytes.now) × (now.start ≤ now.at)
+      × AllIn now.start now.at now.scratch.old.current.starts
+      × AllIn now.start now.at now.scratch.old.next.starts
+      × ((s e : ℕ) → now.matched ≡ Some (s, e) → (now.start ≤ s) × (s ≤ e) × (e ≤ now.at));
+  step-measure = λ now. length now.bytes - now.at;
+  skip = λ now. (now.from ≤ now.at) × (now.at ≤ length now.bytes.now);
+  skip-measure = λ now. length now.bytes - now.at;
+  threads = λ now. AllIn now.start now.at now.scratch.old.current.starts
+      × AllIn now.start now.next_at now.scratch.old.next.starts
+      × ((s e : ℕ) → now.matched ≡ Some (s, e) → (now.start ≤ s) × (s ≤ e) × (e ≤ now.at));
+}

@@ -1,0 +1,106 @@
+#![dialect(Rattle)]
+//! UTF-8 decoding at a byte offset, forwards and backwards, for the matcher.
+//!
+//! Plain Rattle: every function is total, and the contracts give the bounds the
+//! matcher's termination and offset proofs rest on. The text is a `&str`, so its bytes
+//! are valid UTF-8; the decoders still never index out of range on any bytes.
+
+/// Whether `byte` continues a UTF-8 sequence (`10xx_xxxx`).
+#[total]
+pub(crate) fn is_continuation(byte: u8) -> bool {
+    byte & 0xC0 == 0x80
+}
+
+/// The character that starts at byte `at`, with the number of bytes it takes.
+#[total]
+pub(crate) fn decode(bytes: &[u8], at: usize) -> Option<(char, usize)>
+    ensures width {
+        (c w : ℕ) → result ≡ Some (c, w) → (1 ≤ w) × (w ≤ 4) × (at + w ≤ length bytes.now)
+    }
+{
+    let b0 = match bytes.get(at) {
+        Some(b) => *b as u32,
+        None => return None,
+    };
+    if b0 < 0x80 {
+        return match char::from_u32(b0) {
+            Some(c) => Some((c, 1)),
+            None => None,
+        };
+    }
+    let b1 = match bytes.get(at + 1) {
+        Some(b) => (*b as u32) & 0x3F,
+        None => return None,
+    };
+    if b0 < 0xE0 {
+        return match char::from_u32(((b0 & 0x1F) << 6) | b1) {
+            Some(c) => Some((c, 2)),
+            None => None,
+        };
+    }
+    let b2 = match bytes.get(at + 2) {
+        Some(b) => (*b as u32) & 0x3F,
+        None => return None,
+    };
+    if b0 < 0xF0 {
+        return match char::from_u32(((b0 & 0x0F) << 12) | (b1 << 6) | b2) {
+            Some(c) => Some((c, 3)),
+            None => None,
+        };
+    }
+    let b3 = match bytes.get(at + 3) {
+        Some(b) => (*b as u32) & 0x3F,
+        None => return None,
+    };
+    match char::from_u32(((b0 & 0x07) << 18) | (b1 << 12) | (b2 << 6) | b3) {
+        Some(c) => Some((c, 4)),
+        None => None,
+    }
+}
+
+/// The character that ends just before byte `at`: back over at most three
+/// continuation bytes, then forwards.
+#[total]
+pub(crate) fn decode_before(bytes: &[u8], at: usize) -> Option<char> {
+    if at == 0 {
+        return None;
+    }
+    let mut start = at - 1;
+    let mut steps = 0usize;
+    while steps < 3 && start > 0 {
+        match bytes.get(start) {
+            Some(b) => {
+                if !is_continuation(*b) {
+                    break;
+                }
+            }
+            None => return None,
+        }
+        start -= 1;
+        steps += 1;
+    }
+    match decode(bytes, start) {
+        Some((c, _)) => Some(c),
+        None => None,
+    }
+}
+
+/// The offset of the character boundary after `at`, or one past the end: past every
+/// continuation byte that follows `at`.
+#[total]
+pub(crate) fn next_boundary(bytes: &[u8], at: usize) -> usize
+    ensures grows { at ≤ length bytes.now → at < result }
+    ensures bounded { at < length bytes.now → result ≤ length bytes.now }
+{
+    if at >= bytes.len() {
+        return at.saturating_add(1);
+    }
+    let mut next = at + 1;
+    while next < bytes.len() {
+        if !is_continuation(bytes[next]) {
+            break;
+        }
+        next += 1;
+    }
+    next
+}

@@ -1,0 +1,15 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Some, [], cond, eqb, false, length, true, ℕ, ◌+◌, ◌∷◌, ◌≡◌, ◌≤◌
+from native.List use get_elem?
+
+-- The number of instructions whose mark is not the current generation `g`: those not
+-- yet in a thread list. Adding a thread lowers it by one, so twice it plus the size of
+-- the stack is the measure of the closure in `vm::add_thread`.
+abbrev pub unmarked : ℕ → List ℕ → ℕ
+unmarked _ [] = 0
+unmarked g (x ∷ rest) = cond (eqb x g) 0 1 + unmarked g rest
+
+-- Every element of `xs` lies in `lo..=hi`: where the threads of a search started.
+abbrev pub AllIn : ℕ → ℕ → List ℕ → Type 0
+AllIn lo hi xs = (i v : ℕ) → get_elem? xs i ≡ Some v → (lo ≤ v) × (v ≤ hi)

@@ -1,0 +1,287 @@
+#![dialect(Rust)]
+//! Differential tests: this crate (`exo_regex_rt`) against its Rust-dialect twin
+//! (`//rust/crates/exo_regex`, linked as a test dependency) on the same inputs.
+//!
+//! The corpus: every pattern of the generated table (`cases.rs`, computed by the
+//! `regex` crate) under all four combinations of the server's flags, every error
+//! pattern, random expressions built from the syntax's pieces, random noise, and the
+//! public functions over code points. Compiling must agree (both accept, or both refuse
+//! with the same text, kind and span), and on every text the matches of `find_iter`,
+//! `is_match` and `find_at` at every offset must be the same.
+
+use super::Rng;
+use super::cases;
+
+fn ours(pattern: &str, i: bool, m: bool) -> Result<crate::Regex, crate::Error> {
+    crate::RegexBuilder::new(pattern)
+        .case_insensitive(i)
+        .multi_line(m)
+        .build()
+}
+
+fn twin(pattern: &str, i: bool, m: bool) -> Result<exo_regex::Regex, exo_regex::Error> {
+    exo_regex::RegexBuilder::new(pattern)
+        .case_insensitive(i)
+        .multi_line(m)
+        .build()
+}
+
+fn our_spans(regex: &crate::Regex, text: &str) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    for m in regex.find_iter(text) {
+        out.push((m.start(), m.end()));
+    }
+    out
+}
+
+fn twin_spans(regex: &exo_regex::Regex, text: &str) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    for m in regex.find_iter(text) {
+        out.push((m.start(), m.end()));
+    }
+    out
+}
+
+/// Compiles `pattern` both ways and compares everything on `texts`. Returns whether it
+/// compiled.
+fn agree(pattern: &str, i: bool, m: bool, texts: &[&str]) -> bool {
+    let (a, b) = match (ours(pattern, i, m), twin(pattern, i, m)) {
+        (Err(a), Err(b)) => {
+            assert_eq!(a.to_string(), b.to_string(), "{pattern:?} i={i} m={m}");
+            assert_eq!(format!("{:?}", a.kind()), format!("{:?}", b.kind()), "{pattern:?}");
+            assert_eq!(a.span(), b.span(), "{pattern:?}");
+            assert_eq!(a.message(), b.message(), "{pattern:?}");
+            return false;
+        }
+        (Ok(a), Ok(b)) => (a, b),
+        (Ok(_), Err(e)) => panic!("{pattern:?} i={i} m={m}: only the twin refuses it: {e}"),
+        (Err(e), Ok(_)) => panic!("{pattern:?} i={i} m={m}: only this crate refuses it: {e}"),
+    };
+    assert_eq!(a.as_str(), b.as_str());
+    assert_eq!(a.program_len(), b.program_len(), "{pattern:?}");
+    let mut scratch = crate::Scratch::new();
+    for text in texts {
+        assert_eq!(our_spans(&a, text), twin_spans(&b, text), "{pattern:?} i={i} m={m} on {text:?}");
+        assert_eq!(a.is_match(text), b.is_match(text), "{pattern:?} on {text:?}");
+        assert_eq!(a.is_match_with(&mut scratch, text), b.is_match(text), "{pattern:?} on {text:?}");
+        // Every offset, also inside a character and one past the end.
+        for at in 0..text.len() + 2 {
+            let x = a.find_at(text, at).map(|m| (m.start(), m.end()));
+            let y = b.find_at(text, at).map(|m| (m.start(), m.end()));
+            assert_eq!(x, y, "{pattern:?} i={i} m={m} on {text:?} at {at}");
+            let z = a.find_at_with(&mut scratch, text, at).map(|m| (m.start(), m.end()));
+            assert_eq!(z, y, "{pattern:?} with reused memory on {text:?} at {at}");
+        }
+    }
+    true
+}
+
+#[test]
+fn the_table_patterns_agree_with_the_twin() {
+    let mut compiled = 0usize;
+    let mut last: &str = "";
+    for (pattern, _, _, _) in cases::CASES {
+        // The table repeats a pattern once per text; each is checked on all texts.
+        if *pattern == last {
+            continue;
+        }
+        last = pattern;
+        for (i, m) in [(false, false), (true, false), (false, true), (true, true)] {
+            if agree(pattern, i, m, cases::HAYS) {
+                compiled += 1;
+            }
+        }
+    }
+    assert!(compiled > 1000, "{compiled}");
+}
+
+#[test]
+fn the_error_patterns_agree_with_the_twin() {
+    for (pattern, _) in cases::ERRORS {
+        for (i, m) in [(false, false), (true, true)] {
+            assert!(!agree(pattern, i, m, &[]), "{pattern:?} compiled");
+        }
+    }
+}
+
+const PIECES: &[&str] = &[
+    "abc", "abcd", "price", "Quote", "x", "ab", "_id", "é", "größe", "σοφός", "k", "s", r"\.",
+    r"\(", r"\)", r"\[", r"\\", r"\{", r"\}", r"\t", " ", "::", "->", r"\+", ".", r"\w", r"\d",
+    r"\s", r"\S", r"\W", r"\D", "[a-c]", "[^x]", r"[\]a]", "[]x]", r"\pL", r"\p{Lu}", r"\P{Ll}",
+    r"\p{Greek}", "^", "$", r"\b", r"\B", r"\A", r"\z", r"\<", r"\>", r"\b{start}", r"\b{end}",
+    r"\b{start-half}", r"\b{end-half}", "(?i)", "(?s)", "(?m)", "(?U)", "(?-i)", "(?R)", "(?x)",
+    "(?-u:a)", "[[:alpha:]]", "[a-z&&[^aeiou]]", "[\\w--\\d]", "[a-c~~b-d]", "a|b", "", "\n",
+    "\r", r"\n", r"\x41", r"\u{3c3}", "[α-ω]", "[^\\n]", "K", "S", "ſ", "\u{212A}", "ß", "ǆ",
+    "ǅ", "İ", "ı", "[k]", "[^k]", "[s-t]", r"[[:^digit:]]", r"[\d\s]", r"[\W]", r"\PL",
+    r"(?-u:\b)", r"(?-u:\B)", r"(?-u:\w)",
+];
+
+const REPS: &[&str] = &[
+    "", "", "", "", "", "*", "+", "?", "{2}", "{0,2}", "{1,}", "*?", "+?", "??", "{1}", "{0}",
+    "{2,3}?", "{,2}", "{ 1 }",
+];
+
+const OPENS: &[&str] = &[
+    "(", "(?:", "(?i:", "(?-i:", "(?s:", "(?m:", "(?U:", "(?x: ", "(?R:", "(?-u:", "(?P<n>",
+];
+
+const WORDS: &[&str] = &[
+    "abc", "abcd", "ABC", "price", "PRICE", "quote", "Quote", "x", "ab", "_id", "é", "É",
+    "GRÖSSE", "größe", "Größe", "σοφός", "ΣΟΦΌΣ", "σοφόσ", "k", "\u{212A}", "s", "ſ", ".", "(",
+    ")", "[", "\\", "{", "}", "\t", " ", "::", "->", "+", "7", "abcabc", "xx", "\n", "\r\n",
+    "\r", "a", "b", "c", "d", "A", "K", "S", "ß", "ǆ", "ǅ", "Ǆ", "İ", "ı", "e\u{301}", "٣", "語",
+    "\u{1F600}", "_", "-", "aa", "bb",
+];
+
+fn pick<'a>(rng: &mut Rng, items: &[&'a str]) -> &'a str {
+    items[rng.below(items.len())]
+}
+
+fn gen_concat(rng: &mut Rng, depth: usize, out: &mut String) {
+    let parts = 1 + rng.below(4);
+    for _ in 0..parts {
+        if depth < 3 && rng.below(5) == 0 {
+            out.push_str(pick(rng, OPENS));
+            gen_alt(rng, depth + 1, out);
+            out.push(')');
+        } else {
+            out.push_str(pick(rng, PIECES));
+        }
+        out.push_str(pick(rng, REPS));
+    }
+}
+
+fn gen_alt(rng: &mut Rng, depth: usize, out: &mut String) {
+    gen_concat(rng, depth, out);
+    while rng.below(4) == 0 {
+        out.push('|');
+        gen_concat(rng, depth, out);
+    }
+}
+
+#[test]
+fn random_expressions_agree_with_the_twin() {
+    let mut rng = Rng(0x1234_5678_9ABC_DEF1);
+    let mut lines: Vec<String> = Vec::new();
+    for _ in 0..60 {
+        let mut line = String::new();
+        for _ in 0..rng.below(8) {
+            line.push_str(pick(&mut rng, WORDS));
+        }
+        lines.push(line);
+    }
+    let mut compiled = 0usize;
+    for _ in 0..1500 {
+        let mut pattern = String::new();
+        gen_alt(&mut rng, 0, &mut pattern);
+        let i = rng.below(2) == 0;
+        let m = rng.below(2) == 0;
+        let mut texts: Vec<&str> = Vec::new();
+        for _ in 0..6 {
+            texts.push(lines[rng.below(lines.len())].as_str());
+        }
+        if agree(&pattern, i, m, &texts) {
+            compiled += 1;
+        }
+    }
+    assert!(compiled > 500, "{compiled}");
+}
+
+#[test]
+fn random_noise_agrees_with_the_twin() {
+    let alphabet: Vec<char> = r"aabbc(|)[]{}*+?\.^$-,:<>!=#&~ 0123PpxiUusmdwSbBAzté".chars().collect();
+    let texts = [
+        "", "a", "ab", "abc", "aabb", "abab", "a.b", "a(b)c", "[ab]", "a{2}", "a\\b", "ab c",
+        "aab bc", "abcabc", "xabcx", "é", "abé", "tab\tc", "a-b,c", "<a>", "a|b", "a*b+c?",
+        "0123", "p{L}", "P",
+    ];
+    let mut rng = Rng(0x0DDB_A11C_AFE5_EED5);
+    let mut both = (0usize, 0usize);
+    for _ in 0..4000 {
+        let mut pattern = String::new();
+        for _ in 0..1 + rng.below(10) {
+            pattern.push(alphabet[rng.below(alphabet.len())]);
+        }
+        let i = rng.below(2) == 0;
+        let m = rng.below(2) == 0;
+        if agree(&pattern, i, m, &texts) {
+            both.0 += 1;
+        } else {
+            both.1 += 1;
+        }
+    }
+    assert!(both.0 > 300 && both.1 > 300, "{both:?}");
+}
+
+#[test]
+fn syntax_trees_and_helpers_agree_with_the_twin() {
+    let mut last: &str = "";
+    for (pattern, _, _, _) in cases::CASES {
+        if *pattern == last {
+            continue;
+        }
+        last = pattern;
+        let a = format!("{:?}", crate::parse(pattern));
+        let b = format!("{:?}", exo_regex::parse(pattern));
+        assert_eq!(a, b, "parse {pattern:?}");
+        let a = format!("{:?}", crate::lower(pattern));
+        let b = format!("{:?}", exo_regex::lower(pattern));
+        assert_eq!(a, b, "lower {pattern:?}");
+    }
+    for text in cases::HAYS {
+        assert_eq!(crate::escape(text), exo_regex::escape(text));
+        let escaped = crate::escape(text);
+        let regex = crate::Regex::new(&escaped).unwrap();
+        assert_eq!(regex.find(text).map(|m| (m.start(), m.end())), Some((0, text.len())));
+    }
+    assert_eq!(crate::UNICODE_VERSION, exo_regex::UNICODE_VERSION);
+    assert_eq!(crate::MAX_CODE_POINT, exo_regex::MAX_CODE_POINT);
+    assert_eq!(crate::DEFAULT_NEST_LIMIT, exo_regex::DEFAULT_NEST_LIMIT);
+    assert_eq!(crate::DEFAULT_PATTERN_LIMIT, exo_regex::DEFAULT_PATTERN_LIMIT);
+    assert_eq!(crate::DEFAULT_PROGRAM_LIMIT, exo_regex::DEFAULT_PROGRAM_LIMIT);
+}
+
+/// The plain-Rattle word test (`word.rs`) and the table lookups, on every code point
+/// up to U+FFFF and every 7th one above.
+#[test]
+fn character_properties_agree_with_the_twin() {
+    let mut code = 0u32;
+    while code <= crate::MAX_CODE_POINT {
+        if let Some(c) = char::from_u32(code) {
+            assert_eq!(crate::is_word(c), exo_regex::is_word(c), "{code:#x}");
+            assert_eq!(crate::is_word_ascii(c), exo_regex::is_word_ascii(c), "{code:#x}");
+            assert_eq!(crate::is_alphabetic(c), exo_regex::is_alphabetic(c), "{code:#x}");
+            assert_eq!(crate::is_alphanumeric(c), exo_regex::is_alphanumeric(c), "{code:#x}");
+            assert_eq!(crate::is_whitespace(c), exo_regex::is_whitespace(c), "{code:#x}");
+            assert_eq!(crate::general_category(c), exo_regex::general_category(c), "{code:#x}");
+            assert_eq!(crate::is_meta_character(c), exo_regex::is_meta_character(c));
+            assert_eq!(
+                crate::is_escapeable_character(c),
+                exo_regex::is_escapeable_character(c)
+            );
+            if code % 61 == 0 {
+                assert_eq!(crate::case_fold_partners(c), exo_regex::case_fold_partners(c));
+            }
+        }
+        code += if code < 0x10000 { 1 } else { 7 };
+    }
+}
+
+/// Long texts and the pathological patterns: the same matches, and the matcher stays
+/// linear (both are Pike VMs).
+#[test]
+fn long_texts_agree_with_the_twin() {
+    let mut text = String::new();
+    for i in 0..3000 {
+        text.push(if i % 97 == 0 { '\n' } else if i % 13 == 0 { ' ' } else { 'a' });
+    }
+    text.push('b');
+    let texts = [text.as_str()];
+    for pattern in [r"(a+)+b", r"(a|aa)+$", r"(a*)*b", r"(?:a?){30}a{30}", r"\w+\s\w+", r"^a+$"] {
+        let a = ours(pattern, false, true).unwrap();
+        let b = twin(pattern, false, true).unwrap();
+        assert_eq!(our_spans(&a, &text), twin_spans(&b, &text), "{pattern:?}");
+        assert_eq!(a.is_match(&text), b.is_match(&text));
+        let _ = texts;
+    }
+}

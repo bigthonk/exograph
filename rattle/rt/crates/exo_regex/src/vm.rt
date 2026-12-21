@@ -1,0 +1,400 @@
+#![dialect(Rattle)]
+//! The matcher: a simulation of the program on all its threads at once (a Pike VM).
+//!
+//! The text is read once, left to right. At each position the matcher holds a list of
+//! threads, at most one per instruction, in order of priority. A step moves every
+//! thread over one character. Since a list never holds more threads than the program
+//! has instructions, a search takes at most (length of the text + 1) steps of
+//! (number of instructions) work each: time is linear in the text whatever the
+//! pattern, and nothing backtracks.
+//!
+//! The match reported is the leftmost one and, among those, the one a backtracking
+//! engine would find first: threads are kept in the order such an engine would try
+//! them, and when a thread matches, the threads after it are dropped.
+//!
+//! Plain Rattle. Every function here is `#[total]`: no panic and no index out of range
+//! on any program and any text, and every loop ends. The measures in
+//! `proofs/Invariants.antt` are the linear-time argument: the closure of one thread
+//! (`add_thread`) takes at most `2 × instructions + 1` turns, because each turn either
+//! pops the stack or marks one more instruction as present, and the outer loop moves
+//! forward by at least one byte each time round.
+
+use crate::compile::{Inst, Program};
+use crate::hir::Look;
+use crate::ranges::in_ranges;
+use crate::utf8::{decode, decode_before, is_continuation};
+use crate::word::is_word_char;
+
+/// Working memory of a search, reusable from one search to the next with the same
+/// or another pattern.
+#[derive(Clone, Debug, Default, Drop)]
+pub struct Scratch {
+    current: Threads,
+    next: Threads,
+    stack: Vec<usize>,
+}
+
+impl Scratch {
+    #[total]
+    pub fn new() -> Scratch {
+        Scratch {
+            current: Threads::new(),
+            next: Threads::new(),
+            stack: Vec::new(),
+        }
+    }
+}
+
+/// A set of threads in priority order.
+///
+/// Membership is a mark per instruction: an instruction is in the set when its mark is
+/// the current generation. Clearing the set moves to the next generation, so it costs
+/// nothing per instruction (the Rust twin uses a sparse set; the observable behaviour is
+/// the same, and a mark that only ever goes from "absent" to "present" gives the
+/// closure its measure).
+#[derive(Clone, Debug, Default, Drop)]
+struct Threads {
+    /// The instruction of each thread.
+    pcs: Vec<usize>,
+    /// Where each thread's match attempt started.
+    starts: Vec<usize>,
+    /// For each instruction, the generation in which it was last added.
+    marks: Vec<u32>,
+    /// The current generation; never 0 once the set has been reset.
+    generation: u32,
+}
+
+impl Threads {
+    #[total]
+    fn new() -> Threads {
+        Threads {
+            pcs: Vec::new(),
+            starts: Vec::new(),
+            marks: Vec::new(),
+            generation: 0,
+        }
+    }
+
+    /// Empties the set: the next generation, and every mark below it after a wrap.
+    #[total]
+    fn advance(&mut self)
+        ensures keeps { self.new.starts ≡ self.old.starts }
+    {
+        if self.generation == u32::MAX {
+            let size = self.marks.len();
+            self.marks.clear();
+            self.marks.resize(size, 0);
+            self.generation = 1;
+        } else {
+            self.generation += 1;
+        }
+    }
+
+    /// Empties the set and makes room for `size` instructions.
+    #[total]
+    fn reset(&mut self, size: usize)
+        ensures empty { self.new.starts ≡ [] }
+    {
+        self.pcs.clear();
+        self.starts.clear();
+        if self.marks.len() < size {
+            self.marks.resize(size, 0);
+        }
+        self.advance();
+    }
+
+    #[total]
+    fn clear(&mut self)
+        ensures empty { self.new.starts ≡ [] }
+    {
+        self.pcs.clear();
+        self.starts.clear();
+        self.advance();
+    }
+}
+
+/// What the assertions look at around one position.
+#[derive(Clone, Copy)]
+struct Context {
+    at: usize,
+    len: usize,
+    before: Option<char>,
+    after: Option<char>,
+}
+
+#[total]
+fn is_char(c: Option<char>, wanted: char) -> bool {
+    match c {
+        Some(c) => c == wanted,
+        None => false,
+    }
+}
+
+#[total]
+fn look_holds(look: Look, context: &Context) -> bool {
+    let before = context.before;
+    let after = context.after;
+    match look {
+        Look::Start => context.at == 0,
+        Look::End => context.at == context.len,
+        Look::StartLf => context.at == 0 || is_char(before, '\n'),
+        Look::EndLf => context.at == context.len || is_char(after, '\n'),
+        Look::StartCrlf => {
+            context.at == 0
+                || is_char(before, '\n')
+                || (is_char(before, '\r') && !is_char(after, '\n'))
+        }
+        Look::EndCrlf => {
+            context.at == context.len
+                || is_char(after, '\r')
+                || (is_char(after, '\n') && !is_char(before, '\r'))
+        }
+        Look::Word { unicode } => is_word_char(before, unicode) != is_word_char(after, unicode),
+        Look::NotWord { unicode } => {
+            is_word_char(before, unicode) == is_word_char(after, unicode)
+        }
+        Look::WordStart { unicode } => {
+            !is_word_char(before, unicode) && is_word_char(after, unicode)
+        }
+        Look::WordEnd { unicode } => is_word_char(before, unicode) && !is_word_char(after, unicode),
+        Look::WordStartHalf { unicode } => !is_word_char(before, unicode),
+        Look::WordEndHalf { unicode } => !is_word_char(after, unicode),
+    }
+}
+
+/// Whether `c` is in the class with this index.
+#[total]
+fn class_contains(program: &Program, index: usize, c: char) -> bool {
+    let code = c as u32;
+    if code < 128 {
+        let slot = match index.checked_mul(128) {
+            Some(base) => match base.checked_add(code as usize) {
+                Some(slot) => slot,
+                None => return false,
+            },
+            None => return false,
+        };
+        return match program.ascii.get(slot) {
+            Some(member) => *member,
+            None => false,
+        };
+    }
+    match program.classes.get(index) {
+        Some(set) => in_ranges(&set.ranges, code),
+        None => false,
+    }
+}
+
+/// Adds the thread at `pc` and every thread reachable from it without consuming a
+/// character, in priority order. `stack` is empty on entry and on return.
+#[total]
+fn add_thread(
+    insts: &[Inst],
+    threads: &mut Threads,
+    stack: &mut Vec<usize>,
+    pc: usize,
+    start: usize,
+    context: &Context,
+)
+    ensures starts {
+        (lo hi : ℕ) → specs.AllIn lo hi threads.old.starts → lo ≤ start → start ≤ hi
+        → specs.AllIn lo hi threads.new.starts
+    }
+{
+    stack.push(pc);
+    'walk: while let Some(pc) = stack.pop() {
+        let generation = threads.generation;
+        let mark = match threads.marks.get(pc) {
+            Some(mark) => *mark,
+            None => continue 'walk,
+        };
+        if mark == generation {
+            continue 'walk;
+        }
+        let inst = match insts.get(pc) {
+            Some(inst) => *inst,
+            None => continue 'walk,
+        };
+        threads.marks[pc] = generation;
+        threads.pcs.push(pc);
+        threads.starts.push(start);
+        match inst {
+            Inst::Jump(target) => stack.push(target),
+            Inst::Split(first, second) => {
+                // Popped in the opposite order: `first` and all it reaches come first.
+                stack.push(second);
+                stack.push(first);
+            }
+            Inst::Look(look) => {
+                if look_holds(look, context) {
+                    stack.push(pc + 1);
+                }
+            }
+            Inst::Char(_) => {}
+            Inst::Class(_) => {}
+            Inst::Match => {}
+            Inst::Fail => {}
+        }
+    }
+}
+
+#[total]
+fn context_at(bytes: &[u8], at: usize) -> Context {
+    let after = match decode(bytes, at) {
+        Some((c, _)) => Some(c),
+        None => None,
+    };
+    Context {
+        at,
+        len: bytes.len(),
+        before: decode_before(bytes, at),
+        after,
+    }
+}
+
+/// The leftmost-first match of `program` in `text` that starts at or after byte
+/// `start`, as `(start, end)`. With `earliest`, the search stops as soon as any match
+/// is known, and only the fact that there is one is meaningful.
+///
+/// `None` also when `start` is past the end of the text or inside a character.
+#[total]
+pub(crate) fn search(
+    program: &Program,
+    scratch: &mut Scratch,
+    text: &str,
+    start: usize,
+    earliest: bool,
+) -> Option<(usize, usize)>
+    ensures offsets {
+        (s e : ℕ) → result ≡ Some (s, e) → (start ≤ s) × (s ≤ e) × (e ≤ length text.now)
+    }
+{
+    let bytes = text.as_bytes();
+    if start > bytes.len() {
+        return None;
+    }
+    match bytes.get(start) {
+        Some(b) => {
+            if is_continuation(*b) {
+                return None;
+            }
+        }
+        None => {}
+    }
+    let insts = program.insts.as_slice();
+    let size = insts.len();
+    scratch.current.reset(size);
+    scratch.next.reset(size);
+    scratch.stack.clear();
+    let mut matched: Option<(usize, usize)> = None;
+    let mut at = start;
+    let mut context = context_at(bytes, at);
+    'step: loop {
+        let step_at = at;
+        if scratch.current.pcs.is_empty() {
+            if matched.is_some() {
+                break 'step;
+            }
+            if program.anchored_start && at > 0 {
+                break 'step;
+            }
+            if !program.first_bytes.is_empty() {
+                // No thread is alive: go to the next place a match can start.
+                let from = at;
+                'skip: while at < bytes.len() {
+                    let b = bytes[at];
+                    let candidate = match program.first_bytes.get(b as usize) {
+                        Some(flag) => *flag,
+                        None => true,
+                    };
+                    if candidate && !is_continuation(b) {
+                        break 'skip;
+                    }
+                    at += 1;
+                }
+                if at >= bytes.len() {
+                    break 'step;
+                }
+                if at != from {
+                    context = context_at(bytes, at);
+                }
+            }
+        }
+        prove! { (step_at ≤ at) × (at ≤ length bytes.now) };
+        if matched.is_none() {
+            // A new attempt starting here, after every attempt that started earlier.
+            add_thread(insts, &mut scratch.current, &mut scratch.stack, 0, at, &context);
+        }
+        let (c, width) = match decode(bytes, at) {
+            Some((c, width)) => (Some(c), width),
+            None => (None, 0),
+        };
+        let next_at = at + width;
+        let next_context = if width == 0 {
+            context
+        } else {
+            let after = match decode(bytes, next_at) {
+                Some((c, _)) => Some(c),
+                None => None,
+            };
+            Context {
+                at: next_at,
+                len: bytes.len(),
+                before: c,
+                after,
+            }
+        };
+        'threads: for i in 0..scratch.current.pcs.len() {
+            let pc = match scratch.current.pcs.get(i) {
+                Some(pc) => *pc,
+                None => continue 'threads,
+            };
+            let thread_start = match scratch.current.starts.get(i) {
+                Some(thread_start) => *thread_start,
+                None => continue 'threads,
+            };
+            prove! { (start ≤ thread_start) × (thread_start ≤ at) };
+            let inst = match insts.get(pc) {
+                Some(inst) => *inst,
+                None => continue 'threads,
+            };
+            let consumed = match inst {
+                Inst::Match => {
+                    matched = Some((thread_start, at));
+                    if earliest {
+                        return matched;
+                    }
+                    // Threads after this one are of lower priority.
+                    break 'threads;
+                }
+                Inst::Char(expected) => is_char(c, expected),
+                Inst::Class(index) => match c {
+                    Some(c) => class_contains(program, index, c),
+                    None => false,
+                },
+                Inst::Look(_) => false,
+                Inst::Split(_, _) => false,
+                Inst::Jump(_) => false,
+                Inst::Fail => false,
+            };
+            if consumed {
+                add_thread(
+                    insts,
+                    &mut scratch.next,
+                    &mut scratch.stack,
+                    pc + 1,
+                    thread_start,
+                    &next_context,
+                );
+            }
+        }
+        if width == 0 {
+            break 'step;
+        }
+        at = next_at;
+        context = next_context;
+        std::mem::swap(&mut scratch.current, &mut scratch.next);
+        scratch.next.clear();
+    }
+    matched
+}

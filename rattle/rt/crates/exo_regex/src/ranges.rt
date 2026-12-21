@@ -1,0 +1,45 @@
+#![dialect(Rattle)]
+//! Binary searches in the sorted tables: inclusive ranges and `(start, id)` partitions.
+//!
+//! Plain Rattle: both searches are total on any table, sorted or not.
+
+/// Whether `c` is in one of the inclusive ranges of `table`, which is sorted and
+/// disjoint.
+#[total]
+pub(crate) fn in_ranges(table: &[(u32, u32)], c: u32) -> bool {
+    let mut lo = 0usize;
+    let mut hi = table.len();
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        let (start, end) = table[mid];
+        if c < start {
+            hi = mid;
+        } else if c > end {
+            lo = mid + 1;
+        } else {
+            return true;
+        }
+    }
+    false
+}
+
+/// The id of the entry of a `(start, id)` partition, sorted by `start`, that covers `c`;
+/// 0 below the first entry.
+#[total]
+pub(crate) fn partition_id(table: &[(u32, u8)], c: u32) -> u8 {
+    let mut lo = 0usize;
+    let mut hi = table.len();
+    // The last entry with `start <= c`.
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if table[mid].0 <= c {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    if lo == 0 {
+        return 0;
+    }
+    table[lo - 1].1
+}
