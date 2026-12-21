@@ -32,12 +32,13 @@ key_bytes k = big_endian 8 k
 abbrev pub tri_bytes : ℕ → ℕ → ℕ → List ℕ
 tri_bytes a b c = key_bytes (tri_key a b c)
 
--- What a part of a query evaluates to promises: `None` narrows nothing, `Some ids` holds
--- `d`. And a list that comes back is ascending.
+-- `d` is a member of the list.
 abbrev pub In : ℕ → List ℕ → Type 0
 In _ [] = ⊥
 In d (x ∷ xs) = (d ≡ x) ⊎ In d xs
 
+-- What a part of a query evaluates to promises: `None` narrows nothing, `Some ids` holds
+-- `d`. And a list that comes back is ascending (`Sorted`).
 abbrev pub Has : ℕ → Option (List ℕ) → Type 0
 Has _ None = ⊤
 Has d (Some ids) = In d ids

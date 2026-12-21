@@ -123,8 +123,8 @@ impl Batch {
 /// What a query is evaluated against: the documents, and the documents posted under a key.
 ///
 /// `covers self d keys` says that document `d` is one of the documents and that a lookup
-/// of any of `keys` finds it: the keys are those of `d`'s text, so `d` is complete in the
-/// index. By default nothing is covered, and the contracts below promise nothing.
+/// of any of `keys` finds it. The evaluation asks it for the keys of `d`'s text
+/// (`chars_keys f`), so that `d` is complete in the index. By default nothing is covered, and the contracts below promise nothing.
 pub(crate) trait Postings {
     ghost covers: { Self → ℕ → List (List ℕ) → Type 0 } = { λ _ _ _. ⊥ };
 

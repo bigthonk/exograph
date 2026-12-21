@@ -256,8 +256,9 @@ covered, `posted key` gives an ascending list that holds `d` when `key` is in `k
 keeps `covers`. The ordering is promised only under `covers` too, which is all the
 evaluation needs.
 
-`candidates_of`'s `complete` clause: if `covers index d (chars_keys f)` holds for the
-folded characters `f` of a document (`AreScalars f`), and its UTF-8 bytes satisfy the
+`candidates_of`'s `complete` clause: if `covers index d (chars_keys f)` holds for
+characters `f` (`AreScalars f`; for a real index, the document's folded text), and
+their UTF-8 bytes satisfy the
 query (`ptwin.holds (encode_all f) query`, the planner's semantics), then the result
 has `d` (`None` means every document). So the trigram filter never drops a true hit.
 `chars_keys f` (`specs/Index.antt`) is the keys of the windows of three consecutive
@@ -480,7 +481,7 @@ These are properties the build does not check yet. The tests run each of these p
 |---|---|
 | Code (`src/*.rt` but the tests), all plain Rattle | 4,363 |
 | Tests (`*_tests.rt`, `differential.rt`) | 3,908 |
-| Specs (`specs/*.antt`) | 1,378 (of which 257 are `specs/Order.antt`, `TrigramQuery`'s order, and 578 `specs/Index.antt`, the completeness lemmas) |
+| Specs (`specs/*.antt`) | 1,372 (of which 250 are `specs/Order.antt`, `TrigramQuery`'s order, and 579 `specs/Index.antt`, the completeness lemmas) |
 | Proofs (`proofs/*.antt`) | 4,875 (of which about 1,400 are the `parse_run` answers, 814 the planner's, in `proofs/Plan.antt`, and 136 the index's, in `proofs/Index.antt`) |
 
 A full proved build and test (`bazel test //rt/crates/exo_text/...`) took 50 s after
