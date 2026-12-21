@@ -23,7 +23,7 @@ crate that is not marked total. Each such function names its callee in its modul
 | `collect` (`collect.rt`) | `exo_text_rt`'s `IndexError`'s derived `Debug`, which prints a `std::io::Error` (`StoreError::Io`) |
 | `search` (`hits.rt`) | `collect` |
 | the derives of `CodeQuery`, `Found`, `Request`, `SearchResult` | `exo_text_rt`'s derived `PartialEq` on `Pattern`, `CodeSearch`, `GroupBy` and `Group`, and `Pattern`'s `Default` |
-| `repo.rt`, the IO edge (but `RepoSource::new`, `cached_bytes`, `clear_cache`, which are total) | `exo_git_rt`'s `Repo::open`, `resolve_rev`, `blob`, `blob_size`; `exo_git_rt`'s `Error` `Display`; `exo_text_rt`'s `IndexError` `Debug`; `exo_code_rt::index_commit` (the Rust `exo_syntax`); `exo_text_rt`'s `TrigramDir`; `std::fs::create_dir_all`, `Path::display` and `std::io::Error`'s `Display`; `RepoSource` and `RepoSearch` are `#[partial]` types since dropping a `Repo` may do IO |
+| `repo.rt`, the IO edge (but `RepoSource::new`, `cached_bytes`, `clear_cache`, which are total) | `exo_git_rt`'s `Repo::open`, `resolve_rev`, `blob`, `blob_size`; `exo_git_rt`'s `Error` `Display`; `exo_text_rt`'s `IndexError` `Debug`; `exo_code_rt::index_commit` (the Rust `exo_syntax`); `exo_text_rt`'s `TrigramDir`; `std::fs::create_dir_all`, `Path::display` and `std::io::Error`'s `Display`; `exo_text_rt`'s derived `FileSource` `Debug` (a `std::fs::File`, printed by `RepoSearch`'s `Debug`); `RepoSource` and `RepoSearch` are `#[partial]` types since dropping a `Repo` may do IO |
 
 Functions that read contents through `BlobSource::read`, which may do IO, are
 `#[unconfined]`.
