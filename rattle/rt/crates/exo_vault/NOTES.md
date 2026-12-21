@@ -6,94 +6,125 @@ and proofs (issue #10). The Bazel target and crate are both named `exo_vault_rt`
 `//rust/crates/exo_vault` beside it. The modules, public names and behaviour match the
 twin's. The differences are listed below.
 
+SHA-256, line ids and hex come from the native `exo_hash_rt`
+(`//rt/crates/exo_hash:exo_hash_rt`), whose functions are total and carry contracts.
+So every function of this crate is `#[total]`, `parse_note` included, and the checksum
+contract is a statement about FIPS 180-4 SHA-256.
+
 | Module | Holds | Contracts |
 |---|---|---|
 | `model.rt` | `Provenance`, `Layer`, `Fragment`, `Anchor`, `CodeLoc`, `Stamp`, `Pointer`, `Observation`, `ParsedNote` | none (data) |
-| `date.rt` | `NoteDate`, the civil-day arithmetic | any date `parse` returns is valid; ranges of `days_from_civil`, `civil_from_days`, `first` |
-| `ids.rt` | `Oid`, lowercase hex | `hex_encode`, `hex_decode`, `hex_val`, `is_lower_hex` each equal their spec in `specs/Hex.antt` |
-| `text.rt` | line counting and splitting, character helpers | `count_lines` equals `specs/Lines.antt`; bounds of `find_bytes`, `has_at`, `next_char` |
+| `date.rt` | `NoteDate`, the civil-day arithmetic | a parsed date is valid; `days_from_civil` equals its spec; `civil_from_days` round-trips through it; ranges |
+| `ids.rt` | `Oid` | `from_hex` then `to_hex` gives the text back; `from_bytes`, `as_bytes`, `to_hex` equal their specs |
+| `text.rt` | line counting and splitting, character helpers | `count_lines` equals its spec; `split_lines` gives `count_lines` lines; bounds of `find_bytes`, `has_at`, `next_char` |
 | `word.rt` | the `\w` table, as a binary search | none |
-| `scan.rt` | the hand-written token matchers | every returned offset is inside the text, and after where the scan started |
+| `scan.rt` | the hand-written token matchers | DATE and the wiki-link match their pattern specs; every returned offset is inside the text and moves forward |
 | `frontmatter.rt` | the YAML subset | `parse` uses at most the lines it gets; the quoted-scalar readers stay inside their text and move forward |
-| `anchor.rt` | `code://` reader and writer, `LineAnchors` | `parse`: the commit is 7 to 64 bytes long, and a fragment comes with a non-empty path |
-| `parse.rt` | lines, notes, rendering | totality |
+| `anchor.rt` | `code://` reader and writer, `LineAnchors` | `parse`: the commit is 7 to 64 lowercase hex digits, a fragment comes with a non-empty path, a line span has `1 ≤ first ≤ last` |
+| `parse.rt` | lines, notes, rendering | the checksum is SHA-256 of the bytes; every line id has 12 characters; `lines` is `count_lines` |
 | `differential.rt`, `*/tests.rt`, `*_tests.rt`, `testkit.rt` | tests (Rust dialect, `#![dialect(Rust)]`) | none |
 
 ## What is proved
 
 `bazel build //rt/crates/exo_vault:exo_vault_rt` proves every function `#[total]`: no
-panic, no overflow, no index out of bounds, no division by zero, and it ends. The only
-exceptions are the three `#[unconfined]` wrappers described below. That includes the
-`Display` and `Debug` impls of `Provenance`, `NoteDate` and `Oid`. It also proves the
-contracts listed in this section. The crate uses no `proved = False`, no `unproved`
-module and no axiom.
+panic, no overflow, no index out of bounds, no division by zero, and it ends. There is
+no exception: the three `#[unconfined]` wrappers of the first version are gone. That
+includes the `Display` and `Debug` impls of `Provenance`, `NoteDate` and `Oid`. It also
+proves the contracts listed in this section. The crate uses no `proved = False`, no
+`unproved` module and no axiom.
 
 1. **Totality of the whole reader.** Every `while` and `loop` has an invariant and a
    measure in `proofs/Invariants.antt`. A `for` loop over a range or a slice ends
    because its iterator is finite, and it has an invariant there when a goal inside it
    needs one. So every scanner, the frontmatter reader, the anchor reader
-   (`parse`, `LineAnchors`, `Fragments`), `read_line` and `read_text` end on any input
-   and never index out of bounds. That holds for arbitrary bytes, which
-   `from_utf8_lossy` turns into text.
-2. **Lines.** `count_lines(bytes) ≡ specs.count_lines bytes`, and it is at most the
+   (`parse`, `LineAnchors`, `Fragments`), `parse_line`, `parse_text` and `parse_note`
+   end on any input and never index out of bounds. That holds for arbitrary bytes,
+   which `from_utf8_lossy` turns into text.
+2. **Checksum and line ids** (`parse.rt`, `lib.rt`). `parse_text` and `parse_note`
+   promise `checksum ≡ sha256 bytes`, with `sha256` the spec of `exo_hash_rt`
+   (`Rattle.exo_hash_rt.specs.Sha256`), which that crate proves equal to FIPS 180-4.
+   Every observation's `line_id` has 12 characters (`specs.Ids12`), and `parse_line`
+   promises that for the observation it reads, with `line ≡ line_no`. `parse_text`'s
+   `lines` is `count_lines bytes` whenever that fits a `u32`.
+3. **Lines.** `count_lines(bytes) ≡ specs.count_lines bytes`, and it is at most the
    number of bytes. The spec gives one line per `\n` plus one for a last line that no
-   `\n` ends, and none for empty content.
-3. **Hex.** `hex_encode ≡ specs.hex`, `hex_decode ≡ specs.unhex`, `hex_val ≡ specs.val`
-   and `is_lower_hex ≡ specs.is_lower_hex`. `proofs/Hex.antt` proves the round trip both
-   ways on the specs: `unhex (hex b) ≡ Some b` for bytes `b`, and `unhex t ≡ Some b →
-   hex b ≡ t`. Because each function equals its spec, `hex_decode(&hex_encode(b)) ==
-   Some(b)` holds, and `hex_decode` accepts only what `hex_encode` writes.
+   `\n` ends, and none for empty content. `split_lines(text).len() ≡ count_lines(text)`
+   (`proofs/Lines.antt`: the lines of a non-empty text are the line feeds of its body
+   plus one), which was the twin's property 9 and an open goal.
 4. **Dates.** `NoteDate::parse` returns only valid dates: a year below 10,000, a month
    of 1 to 12, a day of 1 to 31, and no day without a month (`specs.valid_date`).
-   `civil_from_days` returns a month of 1 to 12 and a day of 1 to 31 for any day count
-   within 2^47 of the epoch, which covers every `i64` Unix time divided by 86,400.
-   `days_from_civil` stays within 2^29 days for a year within 2^20 of 0 and a month
-   and day of at most 1,000, which are its `requires`. So `start_unix`, `end_unix` and
-   `day_after` cannot overflow, even for a `NoteDate` built by hand with out-of-range
-   fields, and neither can `from_unix`, through the 2^47-day range of
-   `civil_from_days`.
-5. **Anchors.** An anchor that `anchor::parse` returns has a commit 7 to 64 bytes
-   long, and it has a fragment only if its path is not empty. That the commit's bytes
-   are lowercase hex digits is open (see open goal 7).
-6. **Offsets.** Every scanner in `scan.rt` and `frontmatter.rt` that returns an offset
+   `days_from_civil` equals `specs.days_from_civil`, the same `i64` arithmetic (division
+   toward zero) over integers. `civil_from_days` returns a month of 1 to 12 and a day of
+   1 to 31 for any day count within 2^47 of the epoch, and its `round_trip` clause says
+   `specs.days_from_civil` of the date it returns is the day count again. It is built
+   from three helpers with range contracts: `era_of_days` (floor division by 146,097,
+   remainder 0 to 146,096), `year_of_era` (year 0 to 399, day 0 to 365) and `month_day`.
+   The default tactic proves the round trip from those, with no hand answer. So the
+   twin's `end_unix`, which goes through `civil_from_days(days_from_civil(..) + 1)`,
+   gives the same value as this crate's `days_from_civil(..) + 1`.
+   The ranges stay: `days_from_civil` stays within 2^29 days for a year within 2^20 of
+   0, and `start_unix`, `end_unix`, `day_after` and `from_unix` cannot overflow.
+5. **Anchors.** An anchor that `anchor::parse` returns has a commit of 7 to 64 bytes,
+   every one a lowercase hex digit (`specs.is_lower_hex`, exo_hash_rt's spec:
+   `commit_marker` promises that the run it counts is digits, and `proofs/Anchor.antt`
+   carries that through `get` and `String::from`). It has a fragment only if its path
+   is not empty, and a `Fragment::Lines(first, last)` fragment has
+   `1 ≤ first ≤ last` (`fragment_of` promises it; the clause names the constructor as
+   `types.Lines`).
+6. **Two scanners against their patterns** (`specs/Patterns.antt`). The specs say, by
+   byte position, which spans each regex can match when anchored at a position.
+   - `DATE` = `[0-9]{4}(?:-[0-9]{2}(?:-[0-9]{2})?)?` (`specs.DateAt`): `date_len`
+     returns a length that DATE matches (`matches`), and no match is longer
+     (`longest`). Every DATE in a stamp, an `@effective`, a citation or a closing
+     date is read through it.
+   - The wiki-link `\[\[([^\[\]]+)\]\]` (`specs.WikiAt`): `wiki_at` returns the end of
+     the match at a position (`matches`), and `None` only when there is none
+     (`complete`). `next_wiki` returns the leftmost match at or after `from`
+     (`matches`, `first`), and `None` only when there is none (`complete`). That is
+     what the reference's `captures_iter` gives, since the pattern has at most one
+     match per start.
+7. **Ids.** `Oid::from_hex(h)` returning `Some(o)` means `o.to_hex() == h`: `from_hex`
+   promises `hex (oid_bytes o) ≡ h` (from `exo_hash_rt::hex_decode`'s `round_trip`
+   clause and the copy loop of `from_bytes`), and `to_hex` equals
+   `hex (oid_bytes self)`.
+8. **Offsets.** Every scanner in `scan.rt` and `frontmatter.rt` that returns an offset
    is proved to return one inside its text, and the loops that call them always move
    forward.
 
-The proved contracts are not vacuous. Three bugs were planted, and each one left goals:
-accepting month 13 in `NoteDate::parse`, accepting `g` in `hex_val`, and dropping the
-last line in `count_lines` when no `\n` came before it.
+The proved contracts are not vacuous. Each one was checked by planting a bug or a false
+clause and watching the build fail:
 
-## The `exo_hash` boundary
-
-`exo_hash` is a Rust-dialect crate (`.rs` root), so its functions carry no contract and
-are unconfined. Anything that calls them must be `#[unconfined]` too. The crate keeps
-that to three thin wrappers:
-
-- `parse::parse_line` calls `parse::read_line` (total), then fills in `line_id` with
-  `exo_hash::line_id`.
-- `parse::parse_text` calls `parse::read_text` (total), then fills in the SHA-256
-  checksum and each observation's line id.
-- `parse_note` runs `from_utf8_lossy`, then `parse_text`.
-
-Everything else, including all the parsing those wrappers do, is total. Hex is needed
-for `Oid` and for link targets. The crate has its own copy of the hex functions (`ids.rt`), so
-the hex round trip can be proved, which it could not be through `exo_hash`.
+- first version: month 13 in `NoteDate::parse`, `g` in `hex_val` (now exo_hash_rt's),
+  the last line dropped in `count_lines`;
+- this version: `round_trip` against `days + 1`; a line id of 13; the checksum of the
+  text instead of the bytes; the commit taken from the `@`; `fragment_of` without its
+  `first > last` check; `date_len` taking `2026-06-1` as ten bytes; `date_len`
+  returning 4 where 7 matches; `wiki_at` with an empty inner text; `next_wiki`
+  skipping a position; `wiki_at` refusing a position; `split_lines` dropping a last
+  byte that is not a line feed; `as_bytes` returning 19 bytes; `from_bytes` copying
+  zeros.
 
 ## Deliberate differences from the twin
 
 Each one is behaviour-preserving, and the differential tests check that.
 
-- **Local hex** in `ids.rt` instead of `exo_hash::{hex_encode, hex_decode,
-  is_lower_hex}`, for the reason above.
-- **`read_line` / `read_text`** are total readers that leave `line_id` and `checksum`
-  empty. `parse_line` / `parse_text` are the twin's functions.
-- **`Frontmatter::empty()`** and **`ParsedLine::empty()`** stand in for the twin's
-  `Default`. `empty()` carries the contract `lines ≡ 0`, which the proof of
-  `frontmatter::parse` uses.
+- **`exo_hash_rt`** instead of `exo_hash`: the same functions, total and with
+  contracts. The tests still check checksums and line ids against the Rust-dialect
+  `exo_hash` (`test_deps`).
+- **`parse_text`** builds the observation, pointer and anchor lists as locals and moves
+  them into the note at the end, where the twin builds the note first and pushes into
+  it. The note is the same. The loop invariant then needs to speak only of the list.
+- **`civil_from_days`** is split into `era_of_days`, `year_of_era` and `month_day`,
+  with the twin's arithmetic in each.
 - **`NoteDate::end_unix`** computes `days_from_civil(y, m, d) + 1` instead of going
-  through `civil_from_days`. The two are inverses on the dates involved, and
-  `differential.rt` checks the inverse on a grid of about 4,000 day counts, and
-  compares every `end_unix` with the twin's.
+  through `civil_from_days`. The `round_trip` clause makes the two equal.
+- **`scan::next_wiki`** tries `wiki_at` at every position from `from`, where the twin
+  first looks for `[[`. `wiki_at` gives up at once without `[[`, so the matches and the
+  cost are the same. `wiki_at` checks `[[` and `]]` with `byte_at` instead of
+  `has_at`.
+- **`text::split_lines`** reads the bytes by index and stops before a last `\n`, where
+  the twin calls `strip_suffix('\n')`. The lines are the same.
+- **`Oid::from_bytes`** copies with a `while` loop.
 - **`text::next_char`** returns a character and the offset after it, and refuses an
   offset that would not move forward or would leave the text. Neither refusal can
   happen, because a character is one to four bytes. The quoted-scalar readers use it
@@ -114,8 +145,10 @@ Each one is behaviour-preserving, and the differential tests check that.
   allocating `to_ascii_lowercase()`.
 - **`==` on enums** (`LineKind`, `Layer`) became `match`. Derived `PartialEq` leaves
   `eq-ends` / `eq-allowed` goals in total code.
-- **Test helpers** carry `#[unconfined]` because they call the unconfined wrappers.
-  The two loops over day counts in the date tests first assert the contracts' input
+- **`Frontmatter::empty()`** and **`ParsedLine::empty()`** stand in for the twin's
+  `Default`, with the contracts `lines ≡ 0` and `observation ≡ None`.
+- **Test helpers** carry `#[unconfined]` because they call the Rust-dialect twin. The
+  two loops over day counts in the date tests first assert the contracts' input
   ranges. Every value in those tests is well inside them.
 
 ## Open goals
@@ -123,40 +156,46 @@ Each one is behaviour-preserving, and the differential tests check that.
 These are not stated as contracts. The differential tests check each one against the
 twin.
 
-1. **Scanner ≡ pattern.** The twin's matchers are hand-written versions of the
-   reference's regexes, and so are these. No contract says "this matches the
-   pattern", because no spec of the patterns exists to state it against.
-2. **`LineAnchors::at(pos) ≡ parse(&line[pos..])`.** The amortized reader is checked
-   against `parse` by `differential::anchors_read_and_write_the_same` at every offset
-   of a generated grid, and by the twin's `line_cost_tests`. It is not proved.
+1. **The other scanners against their patterns.** DATE and the wiki-link are proved
+   (item 6). Not yet: the stamp `\(by:([a-z0-9][A-Za-z0-9-]*)(?:@([0-9a-f]{8}))?
+   (DATE)\)`, `@effective`, the unsourced marker, the citation tail, the closing date
+   `\((DATE)\)$`, the relation head, and the `\b` of `date_then_boundary`, which needs
+   a spec of Unicode `\w`. The `last_*` scanners also pick the last match whose date
+   is real, among matches that do not overlap, so their specs need `NoteDate::parse`
+   as a spec as well. The same `byte`/`holds_at` style should carry over; it is a
+   matter of time, not of a missing tool.
+2. **`LineAnchors::at(pos) ≡ parse(&line[pos..])`.** Not proved. The reader keeps a
+   token's end, its commit marker, the next `#` and `//` and the decoded fragments
+   across calls, so the proof needs a struct invariant tying those fields to the line
+   and to the last position asked about, and a spec of `parse` itself (the decoding,
+   the repository id, the fragment). The properties `parse` promises (item 5) are not
+   yet stated for `at` either; the commit's would need the same struct invariant. It
+   is checked by `differential::anchors_read_and_write_the_same` at every offset of a
+   generated grid, and by the twin's `line_cost_tests`.
 3. **Write/read round trips**: `anchor::format_*` then `parse`, and
    `frontmatter::write_scalar` then `frontmatter::parse`. Both are covered by
-   generated differential and property tests. A proof would need a spec of the YAML
-   subset and of percent-encoding.
-4. **Line spans in a fragment** (`Fragment::Lines(first, last)` has `1 ≤ first ≤
-   last`). This holds in the code, but stating it needs an enum constructor inside a
-   contract. No crate or library contract to copy the form from turned up, so it is
-   left out.
-5. **`split_lines(text).len() ≡ count_lines`** (the twin's property 9). It is a
-   unit test here (`text::tests::split_lines_matches_the_line_count`).
-6. **`days_from_civil ∘ civil_from_days ≡ id`.** Only the ranges are proved. The
-   inverse is checked on about 4,000 day counts.
-7. **The commit's digits.** `commit_marker` counts only lowercase hex bytes, so the
-   commit `parse` returns is lowercase hex, but the contract states only its length.
-8. **Checksum and line ids.** These come from unconfined `exo_hash`. That they are the
-   SHA-256 of the bytes and the `line_id` of the line text holds by construction in
-   the wrappers, and is not a contract.
+   generated differential and property tests. A proof needs functional specs of the
+   readers: percent-decoding and UTF-8 for anchors, and the YAML subset (lines, keys,
+   quoting, escapes, `\u` codes) for the frontmatter. `Fragment::as_text` /
+   `from_text` would also need a spec of `u32::to_string`, which goes through
+   `Display`.
+4. **Line ids beyond their length.** That a line id is the first 12 hex digits of the
+   SHA-256 of the line's body holds by construction (`exo_hash_rt::line_id`), but
+   `exo_hash_rt::line_body` has no `ensures` and `line_id` promises only its length, so
+   no clause here can say more than `length ≡ 12` (see exo_hash_rt's NOTES, "Not
+   specified").
+5. **`civil_from_days ∘ days_from_civil ≡ id` on valid dates.** The other direction
+   of item 4 needs `day ≤ days_in_month`. It is checked on about 4,000 day counts.
 
 ## Library gaps met
 
 - **`ToString` for `&str` goes through `Display`.** That leaves `fmt-total_if` goals
   in total code. `String::from(&str)` has no such goal.
   (Search: `rg "fn to_string" library/std/src/string.rt`.)
-- **A `.rs` crate gives no contracts**, so `exo_hash` cannot be called from total
-  code. Hex was copied; SHA-256 was not.
-- **No pattern for enum constructors in `ensures`.** No crate or library contract to
-  copy turned up (`rg "ensures.*-make-"` over `library/` and `rt/crates/` found
-  nothing), so `Fragment::Lines` facts are not stated.
+- **`get_elem?` is not in scope in a clause.** `specs/Patterns.antt` names it `byte`
+  so that `scan::byte_at` can promise `result ≡ specs.byte bytes.now (at + k)`.
+- **`exo_hash_rt::line_body` has no contract** (another stream's crate), which caps
+  open goal 4.
 - **`String::from_utf8_lossy` returns `CowStr`**, so `parse_note` calls `.as_ref()`.
 - **`body.get(pos..)` and character boundaries.** The `str` contracts say what `get`
   gives, but a loop cannot easily carry "this offset is a character boundary". That is
@@ -167,7 +206,8 @@ twin.
 `bazel test //rt/crates/exo_vault:exo_vault_rt_test` runs 111 tests:
 
 - **The twin's 103 tests**, ported. Each `#[test]` also carries `#[unconfined]`.
-  `parse_note_impl` becomes `parse_note`, and `Default` becomes `empty()`.
+  `parse_note_impl` becomes `parse_note`, and `Default` becomes `empty()`. Checksums
+  and line ids are compared with the Rust-dialect `exo_hash`.
 - **8 differential tests** (`src/differential.rt`) compare the `Debug` output of this
   crate and of the twin `exo_vault::` on the same inputs:
   - the fixture vault, as notes and as lines, under four repository sets;
@@ -185,15 +225,14 @@ twin.
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without the tests; it includes the 792-range `\w` table) | 4,078 |
-| Contract clauses (`requires` / `ensures`) in that code | 78 |
-| Specs (`specs/*.antt`) | 105 |
-| Proofs (`proofs/*.antt`: invariants 300, hex lemmas 91, ruleset 15) | 406 |
+| Code (`src/*.rt` without the tests; it includes the 792-range `\w` table) | 4,055 |
+| Contract clauses (`requires` / `ensures`) in that code | 112 |
+| Specs (`specs/*.antt`) | 174 |
+| Proofs (`proofs/*.antt`: invariants 296, hand answers and ruleset 86, line counting 51, commit digits 26, positions 12, line ids 10) | 481 |
 | Tests (ported tests and `differential.rt`, which is 441) | 4,284 |
 
-The first build compiles and proves `core`, `alloc` and `std`, and that is most of its
-time. It took about 47 minutes on a loaded shared machine. After that, from `rattle/`:
+With Rattle std, `exo_hash_rt` and the twins in the shared disk cache, from `rattle/`:
 
-- `bazel build //rt/crates/exo_vault:exo_vault_rt` takes about 35 s.
-- `bazel test //rt/crates/exo_vault:exo_vault_rt_test` takes about 42 s, with 3 s
+- `bazel build //rt/crates/exo_vault:exo_vault_rt` takes about 30 s.
+- `bazel test //rt/crates/exo_vault:exo_vault_rt_test` takes about 40 s, with 2 to 3 s
   running the tests.
