@@ -1,0 +1,78 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Some, [], cond, eqb, false, inl, inr, length, true, ℕ, ◌+◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌,
+    ◌≤◌, ◌<◌
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from native.List use get_elem?, length-append, set, take, take-append_of_le, take-length
+from std.Path use ◌∙◌
+from Rattle.exo_regex_rt.specs use AllIn, unmarked
+from Rattle.exo_regex_rt.crate.needs use
+    vm-add_thread-walk-preserved-4-goal, vm-search-threads-init-goal, vm-search-threads-preserved-4-goal
+
+-- Marking an unmarked instruction leaves one fewer unmarked.
+pub unmarked-set : (g : ℕ) (xs : List ℕ) (i v : ℕ) → get_elem? xs i ≡ Some v → v ≢ g
+    → unmarked g (set xs i g) < unmarked g xs
+unmarked-set g [] i v found apart = absurd (grind_qf)
+unmarked-set g (x ∷ rest) zero v found apart = grind
+unmarked-set g (x ∷ rest) (suc i) v found apart = grind (unmarked-set g rest i v found apart)
+
+pub all_in-nil : (lo hi : ℕ) → AllIn lo hi []
+all_in-nil lo hi i v found = absurd (grind_qf)
+
+pub all_in-push : (lo hi x : ℕ) (xs : List ℕ) → AllIn lo hi xs → lo ≤ x → x ≤ hi
+    → (i v : ℕ) → get_elem? (xs ++ [ x ]) i ≡ Some v → (lo ≤ v) × (v ≤ hi)
+all_in-push lo hi x [] all low high zero v found = grind
+all_in-push lo hi x [] all low high (suc i) v found = absurd (grind_qf)
+all_in-push lo hi x (y ∷ ys) all low high zero v found = all zero v found
+all_in-push lo hi x (y ∷ ys) all low high (suc i) v found =
+  all_in-push lo hi x ys (λ j w at. all (suc j) w at) low high i v found
+
+pub all_in-widen : (lo hi top : ℕ) (xs : List ℕ) → AllIn lo hi xs → hi ≤ top → AllIn lo top xs
+all_in-widen lo hi top xs all le i v found = let inside = all i v found in (inside.0, omega)
+
+pub ruleset default_tactic =
+  (with_elements, unmarked-set, all_in-nil, all_in-push, all_in-widen, take-length)
+
+pub vm-add_thread-walk-preserved-4 {𝓁} : vm-add_thread-walk-preserved-4-goal {𝓁}
+vm-add_thread-walk-preserved-4 known =
+  let inv = known.walk.invariant in
+  let pushed = known.push-in-Some-2.ensures.value in
+  ( λ lo hi all low high i v found.
+      all_in-push lo hi known.args.start known.walk.threads-starts
+        (inv.0 lo hi all low high) low high i v (rw pushed at found)
+  , rw pushed (omega (inv.1, length-append known.walk.threads-starts [ known.args.start ]))
+  , rw pushed (take-append_of_le (length known.args.threads.old.starts) known.walk.threads-starts
+        [ known.args.start ] inv.1 ∙ inv.2) )
+
+-- Into the loop over the threads: the skip only moved forwards, the new attempt starts
+-- here, and the next list is still within the old position.
+pub vm-search-threads-init {𝓁} : vm-search-threads-init-goal {𝓁}
+vm-search-threads-init known =
+  let inv = known.step.invariant in
+  let moved = known.prove in
+  let current = all_in-widen known.args.start known.step.at known.if-is_empty.at
+      known.step.scratch-current.starts inv.2 moved.0 in
+  ( elim known.if-is_none.branch [
+      inl way ↦ rw way.scratch-current-is
+        (way.add_thread.ensures.starts known.args.start known.if-is_empty.at current
+          (omega (inv.1, moved.0)) (omega))
+    | inr way ↦ rw way.scratch-current-is current ]
+  , all_in-widen known.args.start known.step.at known.next_at.result known.step.scratch-next.starts
+      inv.3 (omega (moved.0, known.next_at.is))
+  , λ s e found. let m = inv.4 s e found in (m.0, m.1, omega (m.2, moved.0)) )
+
+-- A thread that moves on started between the start of the search and here.
+pub vm-search-threads-preserved-4 {𝓁} : vm-search-threads-preserved-4-goal {𝓁}
+vm-search-threads-preserved-4 known =
+  let inv = known.threads.invariant in
+  let inside = known.prove-2 in
+  ( inv.0
+  , elim known.if-consumed.branch [
+      inl way ↦ rw way.scratch-next-is
+        (way.add_thread-then-consumed.ensures.starts known.args.start known.next_at.result inv.1
+          inside.0 (omega (inside.1, known.next_at.is)))
+    | inr way ↦ rw way.scratch-next-is inv.1 ]
+  , inv.2 )
