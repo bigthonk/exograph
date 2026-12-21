@@ -4,8 +4,13 @@
 
 ghost { use Rattle.exo_text_rt.specs.Ids as twin };
 
+use std::fmt;
+
 /// Why bytes are not a run, or runs cannot be combined.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+// `#[total]`, so its derives are total; `Debug` is written out below, since a derived
+// `Debug` under a total type is refused.
+#[total]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum RunError {
     /// Fewer bytes than the header, or than a section says it has.
     Truncated,
@@ -35,12 +40,47 @@ pub enum RunError {
 }
 
 /// The sections of a run, for error reports.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[total]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Section {
     Removed,
     Ids,
     Table,
     Postings,
+}
+
+// The derived text, written out.
+impl fmt::Debug for RunError {
+    #[total]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            RunError::Truncated => f.write_str("Truncated"),
+            RunError::BadMagic => f.write_str("BadMagic"),
+            RunError::BadVersion => f.write_str("BadVersion"),
+            RunError::BadHeaderSum => f.write_str("BadHeaderSum"),
+            RunError::BadLength => f.write_str("BadLength"),
+            RunError::BadSum(section) => f.debug_tuple("BadSum").field(section).finish(),
+            RunError::BadVarint => f.write_str("BadVarint"),
+            RunError::BadIds(section) => f.debug_tuple("BadIds").field(section).finish(),
+            RunError::BadTable => f.write_str("BadTable"),
+            RunError::BadMembership => f.write_str("BadMembership"),
+            RunError::KindMismatch => f.write_str("KindMismatch"),
+            RunError::NotSorted => f.write_str("NotSorted"),
+            RunError::TooLarge => f.write_str("TooLarge"),
+        }
+    }
+}
+
+impl fmt::Debug for Section {
+    #[total]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Section::Removed => "Removed",
+            Section::Ids => "Ids",
+            Section::Table => "Table",
+            Section::Postings => "Postings",
+        })
+    }
 }
 
 /// FNV-1a, 64 bits, continued from `state`.

@@ -5,20 +5,20 @@ from Prim.Native.Nat use suc
 from Rattle.exo_http_rt.crate.proofs.Grammar use pow10, pow16, padded, padded16
 from Rattle.exo_http_rt.crate.given use
     parse-impl-Parser-head_step-given, parse-impl-Parser-body_step-given, parse-trim_ows-given,
-    parse-list_has-given, parse-authority_end-given, parse-find_byte-given,
+    parse-list_has-given, parse-path_start-given, policy-after_scheme-given, parse-find_byte-given,
     parse-is_token-given, parse-is_target-given, parse-parse_chunk_size-given,
     parse-parse_decimal-given, parse-parse_header_line-given, parse-impl-Headers-count-given,
-    parse-impl-Headers-one-given, parse-impl-Headers-get-given, parse-impl-Headers-lists-given, response-push_decimal-given, response-push_hex-given, response-push_padded-given, response-name_at-given,
+    parse-impl-Headers-one-given, parse-impl-Headers-get-given, parse-impl-Headers-lists-given, response-push_decimal-given, response-push_hex-given,
     response-encode_head-given, response-valid_name-given, response-valid_value-given,
-    policy-push_hex_u16-given, policy-parse_port-given, policy-hosts_served-given,
-    policy-all_ipv6-given, policy-all_host-given, policy-allows-given,
+    policy-parse_port-given, policy-hosts_served-given,
+    policy-all_ipv6-given, policy-all_host-given, policy-allows-given, parse-ascii_text-given,
     response-push_field-given, response-push_data-given, server-has_room-given
 from Rattle.exo_http_rt.types use
     Missing, Single, Multiple
 from Rattle.exo_http_rt.specs use
     body_from, body_measure, body_rank, head_from,
     all, count_name, decimal, decimal_acc, drop_ows, field_byte, fields_wire, find_byte, first_value, hex_acc, tchar,
-    trim_ows, visible_target_byte, data_body, data_label, sse_plain, port, port_acc, ipv6_byte, host_byte,
+    trim_ows, visible_target_byte, data_body, data_label, sse_plain, port, port_acc, ipv6_byte, host_byte, text_byte, path_start, after_sep,
     allowed_by, items_acc, any_item, lists_token, lists_in
 from std.List use reverse
 from RattleGenerated.Prelude use
@@ -160,10 +160,19 @@ parse-list_has = record {
   loop-i-measure = λ now. (length now.value + 1) - now.i;
 }
 
-abbrev pub parse-authority_end {𝓁} : parse-authority_end-given {𝓁, _}
-parse-authority_end = record {
-  loop-i = λ now. now.i ≤ length now.bytes.now;
-  loop-i-measure = λ now. length now.bytes - now.i;
+-- What is left of the bytes, and the count of bytes passed, make up the whole.
+abbrev pub parse-path_start {𝓁} : parse-path_start-given {𝓁, _}
+parse-path_start = record {
+  loop-rest = λ now.
+    (now.n + length now.rest.now ≡ length now.bytes.now)
+    × (path_start now.bytes.now ≡ now.n + path_start now.rest.now);
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub policy-after_scheme {𝓁} : policy-after_scheme-given {𝓁, _}
+policy-after_scheme = record {
+  loop-rest = λ now. after_sep now.bytes.now ≡ after_sep now.rest.now;
+  loop-rest-measure = λ now. length now.rest;
 }
 
 abbrev pub parse-find_byte {𝓁} : parse-find_byte-given {𝓁, _}
@@ -222,18 +231,6 @@ response-push_hex = record {
   loop-at-measure = λ now. now.at;
 }
 
-abbrev pub response-push_padded {𝓁} : response-push_padded-given {𝓁, _}
-response-push_padded = record {
-  loop-pad = λ now. ⊤;
-  loop-pad-measure = λ now. now.width - now.pad;
-}
-
-abbrev pub response-name_at {𝓁} : response-name_at-given {𝓁, _}
-response-name_at = record {
-  loop-i = λ now. now.i ≤ length now.names.now;
-  loop-i-measure = λ now. length now.names - now.i;
-}
-
 abbrev pub response-valid_name {𝓁} : response-valid_name-given {𝓁, _}
 response-valid_name = record {
   loop-b = λ now.
@@ -275,13 +272,6 @@ response-push_data = record {
       ≡ now.out.old ++ data_body now.after_cr now.b-iterator;
 }
 
-abbrev pub policy-push_hex_u16 {𝓁} : policy-push_hex_u16-given {𝓁, _}
-policy-push_hex_u16 = record {
-  loop-at = λ now. (now.at ≤ 4) × (length now.digits ≡ 4);
-  loop-at-measure = λ now. now.at;
-  loop-b = λ now. ⊤;
-}
-
 abbrev pub policy-parse_port {𝓁} : policy-parse_port-given {𝓁, _}
 policy-parse_port = record {
   loop-b = λ now.
@@ -294,6 +284,11 @@ policy-parse_port = record {
 abbrev pub policy-all_ipv6 {𝓁} : policy-all_ipv6-given {𝓁, _}
 policy-all_ipv6 = record {
   loop-b = λ now. all ipv6_byte now.text.now ≡ all ipv6_byte now.b-iterator;
+}
+
+abbrev pub parse-ascii_text {𝓁} : parse-ascii_text-given {𝓁, _}
+parse-ascii_text = record {
+  loop-b = λ now. all text_byte now.value.now ≡ all text_byte now.b-iterator;
 }
 
 abbrev pub policy-all_host {𝓁} : policy-all_host-given {𝓁, _}

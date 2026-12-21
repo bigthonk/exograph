@@ -9,8 +9,9 @@
 //! `Display`), `exo_text_rt`'s `IndexError` `Debug` (in `RepoError`'s `Display` and
 //! `Debug`), `exo_text_rt`'s `TrigramDir`, and `std::fs::create_dir_all` with
 //! `Path::display` and `std::io::Error`'s `Display` (the message when the directory
-//! cannot be made). `RepoSource`
-//! and `RepoSearch` are `#[partial]` types, since dropping a `Repo` may do IO;
+//! cannot be made). `RepoSearch`'s `Debug` prints its `CodeIndex<FileSource>`, whose
+//! `Debug` reaches `exo_text_rt`'s derived `FileSource` `Debug` (a `std::fs::File`).
+//! `RepoSource` and `RepoSearch` are `#[partial]` types, since dropping a `Repo` may do IO;
 //! `RepoSource::new`, `cached_bytes` and `clear_cache` are total. The batch
 //! it commits is the one `index::text_batch` makes.
 

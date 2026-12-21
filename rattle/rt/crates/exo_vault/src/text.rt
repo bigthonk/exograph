@@ -118,16 +118,67 @@ pub(crate) fn char_before(s: &str, pos: usize) -> Option<char> {
     }
 }
 
+/// The byte at `at + k` is from `low` to `high`.
+#[total]
+fn byte_in(bytes: &[u8], at: usize, k: usize, low: u8, high: u8) -> bool
+    ensures { result ≡ specs.in_range bytes.now (at + k) low high }
+{
+    match bytes.get(at.saturating_add(k)) {
+        Some(&b) => b >= low && b <= high,
+        None => false,
+    }
+}
+
+/// The byte at `at + k` is `b`.
+#[total]
+fn byte_is(bytes: &[u8], at: usize, k: usize, b: u8) -> bool
+    ensures { result ≡ specs.byte_is bytes.now (at + k) b }
+{
+    match bytes.get(at.saturating_add(k)) {
+        Some(&c) => c == b,
+        None => false,
+    }
+}
+
+/// A whitespace character (`char::is_whitespace`) starts at `i`, read from its UTF-8
+/// bytes (`specs.space_at`).
+#[total]
+fn space_at(bytes: &[u8], i: usize) -> bool
+    ensures { result ≡ specs.space_at bytes.now i }
+{
+    (byte_in(bytes, i, 0, 9, 13) || byte_is(bytes, i, 0, 32))
+        || (byte_is(bytes, i, 0, 0xc2) && (byte_is(bytes, i, 1, 0x85) || byte_is(bytes, i, 1, 0xa0)))
+        || (byte_is(bytes, i, 0, 0xe1) && byte_is(bytes, i, 1, 0x9a) && byte_is(bytes, i, 2, 0x80))
+        || (byte_is(bytes, i, 0, 0xe2)
+            && byte_is(bytes, i, 1, 0x80)
+            && (byte_in(bytes, i, 2, 0x80, 0x8a)
+                || byte_is(bytes, i, 2, 0xa8)
+                || byte_is(bytes, i, 2, 0xa9)
+                || byte_is(bytes, i, 2, 0xaf)))
+        || (byte_is(bytes, i, 0, 0xe2) && byte_is(bytes, i, 1, 0x81) && byte_is(bytes, i, 2, 0x9f))
+        || (byte_is(bytes, i, 0, 0xe3) && byte_is(bytes, i, 1, 0x80) && byte_is(bytes, i, 2, 0x80))
+}
+
+/// The offset of the first whitespace character of `bytes`, or their length when they
+/// have none (`specs.upto specs.is_space`).
+#[total]
+pub(crate) fn space_end(bytes: &[u8]) -> usize
+    ensures { result ≡ specs.upto specs.is_space bytes.now }
+    ensures bound { result ≤ length bytes.now }
+{
+    let mut i = 0;
+    while i < bytes.len() && !space_at(bytes, i) {
+        i += 1;
+    }
+    i
+}
+
 /// The offset of the first whitespace character of `s`.
 #[total]
 pub(crate) fn find_whitespace(s: &str) -> Option<usize>
 {
-    for (i, c) in s.char_indices() {
-        if c.is_whitespace() {
-            return Some(i);
-        }
-    }
-    None
+    let end = space_end(s.as_bytes());
+    if end < s.len() { Some(end) } else { None }
 }
 
 /// True when `needle` occurs in `hay` at `at` (`specs.MarkerAt`).

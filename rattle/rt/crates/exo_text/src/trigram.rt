@@ -19,6 +19,7 @@ use crate::fold::fold_str;
 
 ghost { use Rattle.exo_text_rt.specs.Plan as ptwin };
 ghost { use Rattle.exo_text_rt.specs.Text as ttwin };
+ghost { use Rattle.core.specs.Traits.Hash as hash };
 ghost { from Rattle.exo_text_rt.types use trigram-TrigramQuery-list-back as parts_ring };
 pub use crate::keys::{TriKey, key_bytes, key_chars, key_of_str, text_keys, tri_key};
 
@@ -133,9 +134,12 @@ fn cmp_parts(p: &Vec<TrigramQuery>, q: &Vec<TrigramQuery>) -> Ordering
     }
 }
 
-// The variant's number (one byte; the derive writes an `isize`), then the field.
+// The variant's number (one byte; the derive writes an `isize`), then the field: a list
+// of parts as its length and then each part, as `Vec`'s `Hash` writes it. The parts are
+// hashed by direct calls, so that each call is on a smaller query (`Vec`'s `Hash` would
+// ask that `hash` end on every query).
 impl Hash for TrigramQuery {
-    #[partial]
+    #[total]
     fn hash<H: Hasher>(&self, state: &mut H) {
         match self {
             TrigramQuery::All => state.write_u8(0),
@@ -145,26 +149,125 @@ impl Hash for TrigramQuery {
             }
             TrigramQuery::And(parts) => {
                 state.write_u8(2);
-                parts.hash(state);
+                hash_parts(parts, state);
             }
             TrigramQuery::Or(parts) => {
                 state.write_u8(3);
-                parts.hash(state);
+                hash_parts(parts, state);
             }
         }
     }
 }
 
-// The derived text.
-impl fmt::Debug for TrigramQuery {
-    #[partial]
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            TrigramQuery::All => f.write_str("All"),
-            TrigramQuery::Tri(text) => f.debug_tuple("Tri").field(text).finish(),
-            TrigramQuery::And(parts) => f.debug_tuple("And").field(parts).finish(),
-            TrigramQuery::Or(parts) => f.debug_tuple("Or").field(parts).finish(),
+/// The length of `parts`, then each part.
+#[total]
+fn hash_parts<H: Hasher>(parts: &Vec<TrigramQuery>, state: &mut H)
+    ensures {
+        H-Hasher.state state.new
+          ≡ ptwin.qhashes (parts_ring parts.now) (hash.unsigned 8 (length parts.now) (H-Hasher.state state.old))
+    }
+{
+    state.write_usize(parts.len());
+    let mut rest: &[TrigramQuery] = parts;
+    loop {
+        match rest.split_first() {
+            None => return,
+            Some((part, next)) => {
+                part.hash(state);
+                rest = next;
+            }
         }
+    }
+}
+
+// The derived text, for `{:?}` and for `{:#?}`. Each part is written by a direct call, so
+// that each call is on a smaller query: `debug_tuple().field` and `Vec`'s `Debug` would ask
+// that `fmt` end on every query. Under `{:#?}` the layout of the derive's `PadAdapter` is
+// written out: each level of nesting on its own lines, four spaces deeper.
+impl fmt::Debug for TrigramQuery {
+    #[total]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let pretty = f.alternate();
+        debug_query(self, f, pretty, 0)
+    }
+}
+
+/// A line break and `level` indents of four spaces.
+#[total]
+fn debug_break(f: &mut fmt::Formatter<'_>, level: usize) -> fmt::Result {
+    f.write_str("\n")?;
+    let mut i: usize = 0;
+    while i < level {
+        f.write_str("    ")?;
+        i += 1;
+    }
+    Ok(())
+}
+
+/// `query` as the derive writes it, its first line at indent `level` (under `{:#?}`).
+#[total]
+fn debug_query(query: &TrigramQuery, f: &mut fmt::Formatter<'_>, pretty: bool, level: usize) -> fmt::Result {
+    let (name, parts) = match query {
+        TrigramQuery::All => return f.write_str("All"),
+        TrigramQuery::Tri(text) => {
+            f.write_str("Tri(")?;
+            if pretty {
+                debug_break(f, level.saturating_add(1))?;
+                fmt::Debug::fmt(text, f)?;
+                f.write_str(",")?;
+                debug_break(f, level)?;
+            } else {
+                fmt::Debug::fmt(text, f)?;
+            }
+            return f.write_str(")");
+        }
+        TrigramQuery::And(parts) => ("And(", parts),
+        TrigramQuery::Or(parts) => ("Or(", parts),
+    };
+    f.write_str(name)?;
+    debug_parts(parts, f, pretty, level)?;
+    f.write_str(")")
+}
+
+/// The list of parts inside an `And(` or an `Or(`, under `{:#?}` with the comma and the
+/// line break the tuple writes after it.
+#[total]
+fn debug_parts(parts: &Vec<TrigramQuery>, f: &mut fmt::Formatter<'_>, pretty: bool, level: usize) -> fmt::Result {
+    let inner = level.saturating_add(1);
+    let item = level.saturating_add(2);
+    if pretty {
+        debug_break(f, inner)?;
+    }
+    f.write_str("[")?;
+    let mut rest: &[TrigramQuery] = parts;
+    let mut first = true;
+    loop {
+        match rest.split_first() {
+            None => break,
+            Some((part, next)) => {
+                if pretty {
+                    debug_break(f, item)?;
+                } else if !first {
+                    f.write_str(", ")?;
+                }
+                debug_query(part, f, pretty, item)?;
+                if pretty {
+                    f.write_str(",")?;
+                }
+                first = false;
+                rest = next;
+            }
+        }
+    }
+    if pretty {
+        if !first {
+            debug_break(f, inner)?;
+        }
+        f.write_str("],")?;
+        debug_break(f, level)?;
+        Ok(())
+    } else {
+        f.write_str("]")
     }
 }
 

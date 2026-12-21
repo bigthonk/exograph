@@ -34,7 +34,8 @@ from Rattle.exo_inflate_rt.crate.proofs.Parsing use Looping
 from Rattle.exo_inflate_rt.crate.proofs.Lengths use Short, triples
 from Rattle.exo_inflate_rt.specs.Huffman use bl_count, count, next_code, used, word
 from std.List use List, ◌++◌
-from native.List use get_or, length, replicate, take
+from native.List use drop, get_or, length, replicate, take
+from Rattle.exo_inflate_rt.specs.Encoder use stored_from, stored_stream
 from std.List use foldl
 from RattleGenerated.Prelude use
     ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌≡◌, ◌⊎◌, ◌^◌, ⊤
@@ -189,7 +190,9 @@ deflate-stored = record {
       (now.from ≤ length now.data.now)
       × (length now.out.old ≡ length now.args.out.old)
       × (now.from % 65535 ≡ 0)
-      × (now.to ≡ now.from + 5 * (now.from / 65535));
+      × (now.to ≡ now.from + 5 * (now.from / 65535))
+      × (take now.to now.out.old ++ stored_from (length now.data.now - now.from) (drop now.from now.data.now)
+          ≡ stored_stream now.data.now);
   loop-data-measure = λ now. length now.data - now.from + 1;
 }
 

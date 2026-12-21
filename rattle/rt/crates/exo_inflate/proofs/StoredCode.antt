@@ -1,0 +1,109 @@
+-- The goals of `stored` (src/deflate.rt): what it has written, followed by the blocks of the
+-- data that it has not reached, is `specs.stored_stream` of the data.
+
+from RattleGenerated.Prelude use Bool, ThisTarget, false, true
+mod StoredCode {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+use Rattle.exo_inflate_rt.crate.needs {𝓁} as needs
+from Rattle.exo_inflate_rt.crate.proofs.Stores use bytes-of, stored-deflates, stored-last, stored-more, two-lends
+from Rattle.exo_inflate_rt.specs.Encoder use stored_block, stored_from, stored_stream
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
+from native.List use drop, drop-drop, drop-take, length, length-drop, length-take_of_le, take, take-length
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub deflate-stored-loop-data-preserved : needs.deflate-stored-loop-data-preserved-goal
+deflate-stored-loop-data-preserved known =
+    let inv = known.loop-data.invariant in
+    let xs = known.args.data.now in
+    let n = length xs in
+    let from = known.loop-data.from in
+    let to = known.loop-data.to in
+    let len = known.min-len.result in
+    let out0 = known.loop-data.out in
+    let n2 : known.len-2.result ≡ n = known.len-2.ensures.value in
+    let n3 : known.len-3.result ≡ n = known.len-3.ensures.value in
+    let m : len ≡ min 65535 (known.len-2.result - from) = known.min-len.ensures.value in
+    let unequal : eqb (from + len) known.len-3.result ≡ false = sym known.last.is ∙ known.if-last-2.is in
+    let apart : from + len ≡ known.len-3.result → ⊥ = (eqb-eq-false_iff (from + len) known.len-3.result).0 unequal in
+    let full : len ≡ 65535 = omega (m, n2, n3, apart, known.if-len-from.is) in
+    let big : 65535 < n - from = omega (m, n2, n3, apart, known.if-len-from.is) in
+    let room : to + 5 + len ≤ length out0 =
+      omega (known.if-len-len.is, known.len-else-len-lt5.ensures.value, known.if-len-lt5.is) in
+    let hdr : known.index.result.new ≡ 0 ∷ len % 256 ∷ len / 256 ∷ known.nlen.result % 256 ∷ known.nlen.result / 256 ∷ [] =
+      elim known.if-last.branch [
+        | inl way ↦ absurd (cc (sym way.if-last.is ∙ known.if-last-2.is))
+        | inr way ↦ known.copy_from_slice.ensures.value ∙ ap (λ v. v ∷ len % 256 ∷ len / 256 ∷ known.nlen.result % 256 ∷ known.nlen.result / 256 ∷ []) way.value-is
+      ] in
+    let rest = drop from xs in
+    let rest_len : length rest ≡ n - from = length-drop from xs in
+    let width : from + len - from ≡ 65535 = omega full in
+    let chunk : known.index-2.result.new ≡ take 65535 rest =
+      known.copy_from_slice-2.ensures.value ∙ known.index-3.ensures.value
+        ∙ drop-take from (from + len) xs ∙ ap (λ k. take k rest) width in
+    let chunk_len : length (take 65535 rest) ≡ 65535 = length-take_of_le 65535 rest (omega (rest_len, big)) in
+    let w1 = rw hdr at known.index.ensures.value.1 in
+    let w2 = rw chunk at known.index-2.ensures.value.1 in
+    let written : take (to + 5 + len) known.borrow-index-2.new
+        ≡ take to out0 ++ stored_block 0 (take 65535 rest) =
+      two-lends out0 known.borrow-index.new known.borrow-index-2.new _ (take 65535 rest) to len room
+        known.borrow-index.length refl (omega (chunk_len, full)) w1 w2
+        ∙ ap (λ b. take to out0 ++ b) (rw (chunk_len, known.nlen.is, full) refl) in
+    let more = stored-more (n - from) rest (omega (rest_len, big)) (omega rest_len) in
+    let later : stored_from (n - known.from.result) (drop known.from.result xs)
+        ≡ stored_from (length rest - 65535) (drop 65535 rest) =
+      rw (known.from.is, full, rest_len, drop-drop 65535 from xs) (ap (λ k. stored_from k (drop (from + 65535) xs)) omega) in
+    let at_to : known.to.result ≡ to + 5 + len = omega known.to.is in
+    ( omega (m, n2, known.from.is, known.if-len-from.is)
+    , known.borrow-index-2.length ∙ known.borrow-index.length ∙ known.loop-data.out-keeps_length
+    , omega (inv.2, known.from.is, full)
+    , omega (inv.2, inv.3, known.from.is, known.to.is, full)
+    , rw (at_to, written, later) (append_assoc (take to out0) _ _ ∙ ap (λ s. take to out0 ++ s) (sym more) ∙ inv.4) )
+
+pub deflate-stored-returns-then-last-clause-writes : needs.deflate-stored-returns-then-last-clause-writes-goal
+deflate-stored-returns-then-last-clause-writes known enough =
+    let inv = known.loop-data.invariant in
+    let xs = known.args.data.now in
+    let n = length xs in
+    let from = known.loop-data.from in
+    let to = known.loop-data.to in
+    let len = known.min-len.result in
+    let out0 = known.loop-data.out in
+    let n2 : known.len-2.result ≡ n = known.len-2.ensures.value in
+    let n3 : known.len-3.result ≡ n = known.len-3.ensures.value in
+    let m : len ≡ min 65535 (known.len-2.result - from) = known.min-len.ensures.value in
+    let equal : eqb (from + len) known.len-3.result ≡ true = sym known.last.is ∙ known.if-last-2.is in
+    let ends : from + len ≡ known.len-3.result = (eqb-eq-true_iff (from + len) known.len-3.result).0 equal in
+    let small : len ≡ n - from = omega (m, n2, n3, ends, known.if-len-from.is) in
+    let room : to + 5 + len ≤ length out0 =
+      omega (known.if-len-len.is, known.len-else-len-lt5.ensures.value, known.if-len-lt5.is) in
+    let hdr : known.index.result.new ≡ 1 ∷ len % 256 ∷ len / 256 ∷ known.nlen.result % 256 ∷ known.nlen.result / 256 ∷ [] =
+      elim known.if-last.branch [
+        | inl way ↦ known.copy_from_slice.ensures.value ∙ ap (λ v. v ∷ len % 256 ∷ len / 256 ∷ known.nlen.result % 256 ∷ known.nlen.result / 256 ∷ []) way.value-is
+        | inr way ↦ absurd (cc (sym way.if-last.is ∙ known.if-last-2.is))
+      ] in
+    let rest = drop from xs in
+    let rest_len : length rest ≡ n - from = length-drop from xs in
+    let width : from + len - from ≡ length rest = omega (small, rest_len) in
+    let chunk : known.index-2.result.new ≡ rest =
+      known.copy_from_slice-2.ensures.value ∙ known.index-3.ensures.value
+        ∙ drop-take from (from + len) xs ∙ ap (λ k. take k rest) width ∙ take-length rest in
+    let w1 = rw hdr at known.index.ensures.value.1 in
+    let w2 = rw chunk at known.index-2.ensures.value.1 in
+    let written : take (to + 5 + len) known.borrow-index-2.new ≡ take to out0 ++ stored_block 1 rest =
+      two-lends out0 known.borrow-index.new known.borrow-index-2.new _ rest to len room
+        known.borrow-index.length refl (omega (rest_len, small)) w1 w2
+        ∙ ap (λ b. take to out0 ++ b) (rw (rest_len, known.nlen.is, small) refl) in
+    let last = stored-last (n - from) rest (omega (rest_len, small, m)) in
+    let at_to : known.to.result ≡ to + 5 + len = omega known.to.is in
+    rw (known.end-out, at_to, written) (ap (λ s. take to out0 ++ s) (sym last) ∙ inv.4)
+
+-- Level 0 only stores, so `deflate` then writes stored blocks, and they decode to the data.
+pub deflate-deflate-returns-clause-stored_decodes : needs.deflate-deflate-returns-clause-stored_decodes-goal
+deflate-deflate-returns-clause-stored_decodes known level0 two =
+    let xs = known.args.data.now in
+    let wrote : take known.stored.result known.args.out.new ≡ stored_stream xs =
+      ap (take known.stored.result) known.end-out ∙ known.stored.ensures.writes two in
+    rw wrote (stored-deflates xs (bytes-of xs known.ranges.data-items))

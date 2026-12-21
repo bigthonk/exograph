@@ -21,6 +21,7 @@ from Rattle.exo_x25519_rt.crate.proofs.Group use add-same, dec, step-add, step-d
 from Rattle.exo_x25519_rt.crate.proofs.Lemmas use residue_lt
 from Rattle.exo_x25519_rt.crate.proofs.Mod use below, finv-zero, mulm-c, nz-below, nz-mul, nz-one, nz-two, sub-c
 from Rattle.exo_x25519_rt.crate.proofs.Ord2 use nz-sq
+from Rattle.exo_x25519_rt.crate.proofs.Phi use assoc-curve, assoc-twist
 from Rattle.exo_x25519_rt.specs.Curve use
     Assoc, Inverts, Mont, OnC, Point, Rep, add, addm, affine, curve_a, curve_b, double, infinity, subm,
     ladder_is_mul, mont, mul_steps, mulm, mx, mz, on_curve, scalar_mul, scalar_u, twist_b, u_of,
@@ -435,8 +436,8 @@ ladder-mul inv b x1 v1 nb assoc onP k =
 pub x25519-is-mul : (scalar u : List ℕ) → ladder_is_mul scalar u
 x25519-is-mul scalar u =
   ( lifts (u_coordinate u) (residue_lt _)
-  , λ assoc v on. ladder-mul inverts curve_b (u_coordinate u) v nz-one assoc on (clamp scalar)
-  , λ assoc v on. ladder-mul inverts twist_b (u_coordinate u) v nz-two assoc on (clamp scalar) )
+  , λ v on. ladder-mul inverts curve_b (u_coordinate u) v nz-one assoc-curve on (clamp scalar)
+  , λ v on. ladder-mul inverts twist_b (u_coordinate u) v nz-two assoc-twist on (clamp scalar) )
 
 -- The base point u = 9 lifts to the curve (RFC 7748 section 4.1 gives its v).
 pub base-on-curve :

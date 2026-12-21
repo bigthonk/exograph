@@ -16,11 +16,11 @@ contract is a statement about FIPS 180-4 SHA-256.
 | `model.rt` | `Provenance`, `Layer`, `Fragment`, `Anchor`, `CodeLoc`, `Stamp`, `Pointer`, `Observation`, `ParsedNote` | none (data) |
 | `date.rt` | `NoteDate`, the civil-day arithmetic | `NoteDate::parse` equals its spec `parse_date` and returns real dates; `days_from_civil` equals its spec; `civil_from_days` round-trips through it both ways; ranges |
 | `ids.rt` | `Oid` | `from_hex` then `to_hex` gives the text back; `from_bytes`, `as_bytes`, `to_hex` equal their specs |
-| `text.rt` | line counting and splitting, character helpers | `count_lines` equals its spec; `split_lines` gives `count_lines` lines; `has_at` and `find_bytes` against `MarkerAt`; bounds of `next_char` |
+| `text.rt` | line counting and splitting, character helpers | `count_lines` equals its spec; `split_lines` gives `count_lines` lines; `has_at` and `find_bytes` against `MarkerAt`; `space_end` against `specs.upto specs.is_space`; bounds of `next_char` |
 | `word.rt` | the `\w` table, as two arrays of range ends | `is_word_char` equals `specs.is_word` (ASCII, then membership in the table) |
 | `scan.rt` | the hand-written token matchers | DATE, `\b`, the wiki-link, the stamp, `@effective`, the unsourced marker, the citation tail and the closing date match their pattern specs; every returned offset is inside the text and moves forward |
 | `frontmatter.rt` | the YAML subset | `parse` uses at most the lines it gets; the quoted-scalar readers stay inside their text and move forward |
-| `anchor.rt` | `code://` reader and writer, `LineAnchors` | `parse`: the commit is 7 to 64 lowercase hex digits, a fragment comes with a non-empty path, a line span has `1 ≤ first ≤ last` |
+| `anchor.rt` | `code://` reader and writer, `LineAnchors` | `parse` equals its spec `parse_anchor`, and so do its parts (`decode`, `place_of`, `fragment_of`, `commit_marker`); the commit is 7 to 64 lowercase hex digits, a fragment comes with a non-empty path, a line span has `1 ≤ first ≤ last` |
 | `parse.rt` | lines, notes, rendering | the checksum is SHA-256 of the bytes; every line id has 12 characters; `lines` is `count_lines` |
 | `differential.rt`, `*/tests.rt`, `*_tests.rt`, `testkit.rt` | tests (Rust dialect, `#![dialect(Rust)]`) | none |
 
@@ -79,13 +79,30 @@ proves the contracts listed in this section. The crate uses no `proved = False`,
    reference's steps: four, seven or ten bytes, a year of four digits, `-` and a month
    of 1 to 12, `-` and a day the month has (`specs.days_in_month`). So a date it returns
    is a real one (`real` clause), and its width (4, 7 or 10) is the length of its text.
-5. **Anchors.** An anchor that `anchor::parse` returns has a commit of 7 to 64 bytes,
-   every one a lowercase hex digit (`specs.is_lower_hex`, exo_hash_rt's spec:
-   `commit_marker` promises that the run it counts is digits, and `proofs/Anchor.antt`
-   carries that through `get` and `String::from`). It has a fragment only if its path
-   is not empty, and a `Fragment::Lines(first, last)` fragment has
-   `1 ≤ first ≤ last` (`fragment_of` promises it; the clause names the constructor as
-   `types.Lines`).
+5. **Anchors** (`specs/Anchors.antt`). `anchor::parse(text, repo_ids)` equals
+   `specs.parse_anchor (λ s. s.now) repo_ids text`, a function on bytes:
+   - `code://`, then the token up to the first whitespace character
+     (`specs.space_at` lists the UTF-8 forms of the 25 `char::is_whitespace` code
+     points; `differential::anchor_tokens_end_at_whitespace_at_every_code_point`
+     checks the list at every code point);
+   - the last `@` followed by at least 7 lowercase hex digits (`commit_marker`), and
+     `None` past 64 of them;
+   - the split at the first `#`; percent-decoding (`decode`, where an escape is `%` and
+     two hex digits of either case) and UTF-8 (`decoded`); the empty-segment rule
+     (`empty_segment`); the longest configured id that the place starts with on a
+     whole segment (`longest_id`, a left fold over `repo_ids` like the code's loop), or
+     else the first three segments (`segments_end`); the slashes after either;
+   - the fragment: `None` with an empty path, a line span when the raw text has the
+     form `L<digits>` or `L<digits>-L<digits>` (`line_span`, `number` with the `u32`
+     bound), else a decoded symbol.
+   `decode`, `decode_bytes`, `place_of`, `fragment_of`, `line_span`,
+   `looks_like_line_span`, `number` and `commit_marker` each carry their own exact
+   clause. Every `get` that `parse` makes is shown to succeed: the proofs in
+   `proofs/Anchor.antt` find a character boundary at each cut (after `code://`, at
+   whitespace, at the `@`, at the `#`, after the last digit). The clauses that came
+   before stay: the commit is 7 to 64 bytes, every one a lowercase hex digit
+   (`specs.is_lower_hex`, exo_hash_rt's spec); a fragment comes only with a non-empty
+   path; and a `Fragment::Lines(first, last)` has `1 ≤ first ≤ last`.
 6. **The scanners against their patterns** (`specs/Patterns.antt`, `specs/Scans.antt`).
    The specs say, by byte position, which spans each regex can match when anchored at
    a position, and for the `last_*` scanners which match `captures_iter` keeps.
@@ -211,6 +228,20 @@ Each one is behaviour-preserving, and the differential tests check that.
 - **`Frontmatter`'s `Debug`** is written out (`debug_struct` with the two fields)
   instead of derived, so that it can be `#[partial]` under `#![total(derives)]`. The
   text is the derived one; the differential tests compare it with the twin's.
+- **`text::find_whitespace`** goes through `text::space_end`, which looks the bytes up
+  in a table of the whitespace characters' UTF-8 forms (`space_at`), where the twin
+  loops over `char_indices` and asks `char::is_whitespace`. `LineAnchors::at` uses it
+  as before.
+- **`anchor::parse`** reads bytes where the twin calls `str` methods:
+  `starts_with_bytes` and `get(7..)` for `strip_prefix(SCHEME)`, `space_end` for
+  `find_whitespace`, `hash_at` for `split_once('#')`, and `get(..end)` then
+  `get(at + 1..)` for the raw text and the commit. `place_of` finds the id with
+  `longest_id`, an index loop with `starts_with_bytes`, and trims slashes with
+  `slashes_end`, where the twin uses `strip_prefix` and `trim_start_matches('/')`. The
+  fragment readers (`all_digits`, `number`, `line_span`, `dash_l`) work on bytes.
+- **The twin's comment on `escape_at` is wrong**: it says an escape that ends the text
+  stands for itself, but its code, like this crate's, checks only `i + 2 < len` and
+  decodes it (`%41` is `A`). This crate's comment says what the code does.
 - **`reads_as_another_type`** compares words with `eq_ignore_ascii_case` instead of
   allocating `to_ascii_lowercase()`.
 - **`word::WORD_RANGES`**, a table of pairs, became two arrays, `WORD_FIRST` and
@@ -247,18 +278,9 @@ Each one is behaviour-preserving, and the differential tests check that.
 These are not stated as contracts. The differential tests check each one against the
 twin. They are being closed in this order, one pull request each.
 
-1. **A functional spec of `anchor::parse`.** Today `parse` promises only the commit's
-   form, a path under a fragment and a line span's order (item 5). The equations
-   below need `specs.parse_anchor text repo_ids : Option Anchor`: the token up to the
-   first whitespace (`find_whitespace`), the last `@` with 7 to 64 lowercase hex digits
-   after it (`commit_marker`), the split at the first `#`, percent-decoding
-   (`escape_at`, `decode_bytes`) and UTF-8 (`String::from_utf8`), the empty-segment
-   rule, the longest configured repository id on whole segments or else the first
-   three segments (`place_of`, `third_segment_end`, `trim_start_matches('/')`), and
-   the fragment (`looks_like_line_span`, `line_span`, `number` with `u32` overflow).
-2. **`LineAnchors::at(pos) ≡ parse(&line[pos..])`.** It needs the spec of item 1, and
-   an invariant of the reader's fields that holds between calls: `token_end` and
-   `marker` are those of the token that the last asked position starts, `hash` and
+1. **`LineAnchors::at(pos) ≡ parse(&line[pos..])`.** `parse` now has its spec
+   (`specs.parse_anchor`). What is left is an invariant of the reader's fields that
+   holds between calls: `token_end` and `marker` are those of the token that the last asked position starts, `hash` and
    `slashes` are the first `#` and `//` at or after it, and `fragments` (`plain_from`,
    the hashes and their decoded offsets, `utf8_suffixes`) describe the fragments that
    end at the marker. `at`'s precondition then has to say that each position comes
@@ -266,19 +288,19 @@ twin. They are being closed in this order, one pull request each.
    bytes, and `is_utf8_after` a binary-search argument over sorted hashes. It is
    checked by `differential::anchors_read_and_write_the_same` at every offset of a
    generated grid, and by the twin's `line_cost_tests`.
-3. **The anchor round trip**: `anchor::format_*` then `parse`. It needs item 1, a spec
+2. **The anchor round trip**: `anchor::format_*` then `parse`. It needs a spec
    of `encode_into` (whitespace, `%` and, in the place, `#`, as UTF-8 bytes in
    uppercase hex) and its inverse under `decode_bytes`, and for line spans a spec of
    `u32::to_string`, which goes through `Display`. `Fragment::as_text` / `from_text`
    need the same.
-4. **The frontmatter round trip**: `frontmatter::write_scalar` then
+3. **The frontmatter round trip**: `frontmatter::write_scalar` then
    `frontmatter::parse`. It needs a functional spec of the YAML subset that `parse`
    reads (lines, keys, indentation, plain, quoted and block scalars, escapes, `\u`
    codes, flow lists), and of `write_scalar`'s quoting choice.
-5. **The relation head** `^([a-z][A-Za-z0-9_]*) \[\[[^\[\]]+\]\]`
+4. **The relation head** `^([a-z][A-Za-z0-9_]*) \[\[[^\[\]]+\]\]`
    (`scan::relation_type`) has no pattern spec yet. It is one anchored match, so it
    should take a clause like `wiki_at`'s.
-6. **Line ids beyond their length.** That a line id is the first 12 hex digits of the
+5. **Line ids beyond their length.** That a line id is the first 12 hex digits of the
    SHA-256 of the line's body holds by construction (`exo_hash_rt::line_id`), but
    `exo_hash_rt::line_body` has no `ensures` and `line_id` promises only its length, so
    no clause here can say more than `length ≡ 12` (see exo_hash_rt's NOTES, "Not
@@ -292,7 +314,7 @@ twin. They are being closed in this order, one pull request each.
 - **`get_elem?` is not in scope in a clause.** `specs/Patterns.antt` names it `byte`
   so that `scan::byte_at` can promise `result ≡ specs.byte bytes.now (at + k)`.
 - **`exo_hash_rt::line_body` has no contract** (another stream's crate), which caps
-  open goal 6.
+  open goal 5.
 - **An array of tuples cannot be imported into a spec**, only arrays of integers, so
   the `\w` table became two arrays (see the differences).
 - **`grind` unfolds `ranges_below 792`** and runs out of steps, so the `\w` proofs move
@@ -307,7 +329,7 @@ twin. They are being closed in this order, one pull request each.
 
 ## Tests
 
-`bazel test //rt/crates/exo_vault:exo_vault_rt_test` runs 114 tests:
+`bazel test //rt/crates/exo_vault:exo_vault_rt_test` runs 115 tests:
 
 - **The twin's 103 tests**, ported. Each `#[test]` also carries `#[unconfined]`.
   `parse_note_impl` becomes `parse_note`, and `Default` becomes `empty()`. Checksums
@@ -317,7 +339,7 @@ twin. They are being closed in this order, one pull request each.
   end), on every text of up to 10 bytes over `1`, `-`, `x` and of up to 8 bytes over
   `[`, `]`, `a`, at every position up to one past the end. The twin's `scan` module is
   private, so these compare with the regexes' definitions rather than with the twin.
-- **9 differential tests** (`src/differential.rt`) compare the `Debug` output of this
+- **10 differential tests** (`src/differential.rt`) compare the `Debug` output of this
   crate and of the twin `exo_vault::` on the same inputs:
   - the fixture vault, as notes and as lines, under four repository sets;
   - 1,500 generated lines per repository set, built from 64 pieces;
@@ -330,17 +352,19 @@ twin. They are being closed in this order, one pull request each.
   - ids, `count_lines`, `split_lines`, `file_stem`, `Layer::of_path`, and observation
     and relation rendering;
   - `\w` at every code point (U+0000 to U+10FFFF), as the `\b` after
-    `@effective:2026` decides it. It makes the tests take about 4 s instead of 2 s.
+    `@effective:2026` decides it. It makes the tests take about 4 s instead of 2 s;
+  - the end of an anchor's token at every code point: `code://r/a/b/p{c}q@4f2a9c0d`
+    is an anchor exactly when `c` is not whitespace.
 
 ## Size and build
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without the tests; it includes the 792-range `\w` table) | 4,254 |
-| Contract clauses (`requires` / `ensures`) in that code | 187 |
-| Specs (`specs/*.antt`: scans 219, patterns 163, dates 149, the rest 49) | 580 |
-| Proofs (`proofs/*.antt`: hand answers and ruleset 623, invariants 328, the `FindLast` walk and runs 146, dates 58, words 51, line counting 51, commit digits 26, line ids 10) | 1,293 |
-| Tests (ported tests, the pattern tests and `differential.rt`) | 4,447 |
+| Code (`src/*.rt` without the tests; it includes the 792-range `\w` table) | 4,419 |
+| Contract clauses (`requires` / `ensures`) in that code | 216 |
+| Specs (`specs/*.antt`: anchors 268, scans 219, patterns 163, dates 149, the rest 51) | 850 |
+| Proofs (`proofs/*.antt`: hand answers and ruleset 965, invariants 401, anchors 357, the `FindLast` walk and runs 146, dates 58, words 51, line counting 51, line ids 10) | 2,039 |
+| Tests (ported tests, the pattern tests and `differential.rt`) | 4,469 |
 
 With Rattle std, `exo_hash_rt` and the twins in the shared disk cache, from `rattle/`:
 

@@ -8,8 +8,7 @@
 //! Plain Rattle. Reading a content goes through `BlobSource::read`, which may do IO,
 //! so `text_batch` and `memory_index` are `#[unconfined]`; both are total, over
 //! `exo_text_rt`'s total `Batch` and `TrigramIndex::from_files`. The membership test is
-//! the total `places::holds`. `CodeIndex`'s hand-written `Debug` is `#[partial]`: it
-//! writes through `std::fmt`, which is not marked total.
+//! the total `places::holds`. `CodeIndex`'s hand-written `Debug` is total too.
 
 use exo_code_rt::{BlobSource, Inputs, TextClass, blob_id};
 use exo_git_rt::Oid;
@@ -130,13 +129,12 @@ pub struct CodeIndex<S: Source> {
     pub text: TrigramIndex<S>,
 }
 
-// Written out, as the derive would but for `inputs` and `graph`: the fields' `Debug`
-// impls may do IO, so this one is unconfined. `exo_code_rt::Inputs` and
-// `exo_graph_rt`'s `Graph` have no `Debug`, so the inputs are shown by their sizes and
-// the graph by whether there is one (the twin prints both whole).
+// Written out, as the derive would but for `inputs` and `graph`, and total (relative
+// to `S`'s `Debug`). `exo_code_rt::Inputs` and `exo_graph_rt`'s `Graph` have no
+// `Debug`, so the inputs are shown by their sizes and the graph by whether there is
+// one (the twin prints both whole).
 impl<S: Source + std::fmt::Debug> std::fmt::Debug for CodeIndex<S> {
-    #[partial]
-    #[unconfined]
+    #[total]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CodeIndex")
             .field("repo", &self.repo)

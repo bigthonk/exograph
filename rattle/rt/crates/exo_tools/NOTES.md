@@ -34,6 +34,10 @@ Also native, because they are pure and shared by the tools:
 - the plan of a search: which scopes a filter rules out (`plan.rt`),
 - the error answer (`error.rt`).
 
+`Source` (`source.rt`, Rust dialect) puts the tools behind `exo_cli_rt`'s tool seam,
+which is written in the native types; `exograph_rt` runs with it. See "The tools behind
+exo_cli_rt's seam".
+
 JSON is held in an arena, `doc::Doc`: a `Vec` of nodes that refer to their children
 by index. It is not a recursive type, so it is `Drop` and every walk over it is a
 depth-bounded recursion with a size. The end of `lib.rt` converts between the arena
@@ -43,12 +47,47 @@ too.
 
 ## Dependencies
 
-The library's direct deps are the native `exo_json_rt`, `exo_hash_rt` and
-`exo_mcp_rt`, all plain `#![total]` crates, so no `//rust/crates` crate is linked
-into the library. (`exo_mcp_rt` stands on `exo_http_rt`, `exo_access_rt`,
-`exo_json_rt` and `exo_regex_rt`.) The twins `//rust/crates/exo_json`, `exo_mcp`,
-`exo_cli`, `exo_config`, `exo_tools` and the rest are `test_deps` only: they are the
-references of the differential tests, and the executor the tests plug in.
+The three stages and everything else outside `source.rt` use only the native
+`exo_json_rt`, `exo_hash_rt` and `exo_mcp_rt`, all plain `#![total]` crates. (`exo_mcp_rt`
+stands on `exo_http_rt`, `exo_access_rt`, `exo_json_rt` and `exo_regex_rt`.)
+
+`source.rt`, the IO shell, also needs `exo_cli_rt` (the seam), `exo_config_rt` and
+`exo_access_rt` (its types), and the Rust-dialect crates that are the tools themselves:
+`exo_tools`, the dialect `exo_cli` (the seam `exo_tools` implements, through which its
+`Source` opens sessions, syncs and serves), `exo_config` (the config the tools run on)
+and `exo_access` (its errors). Nothing else in the crate names them.
+
+The twins `//rust/crates/exo_json`, `exo_mcp` and the rest are `test_deps`: they are
+the references of the differential tests, and the executor the tests plug in.
+
+## The tools behind exo_cli_rt's seam
+
+`exo_cli_rt`'s `ToolSet` and `ToolSource` take native values; the tools are the twin's.
+`source::Source` wraps `exo_tools::Source`, and the `Set` it opens wraps the
+`exo_tools::Tools` that source opens:
+
+- `call` converts the arguments, what the caller gave and the caller to the twin's
+  values (`exo_cli_rt::tools`), gives the client as its harness string, runs the
+  twin's whole `Tools::run` (the tool, the sort and cut, and the read set, which records
+  what was served after the cut), and converts the answer or error back. That is what
+  the dialect seam's `call` runs, so a program serves what the Rust binary serves. A
+  caller that does not convert is answered `internal`, never dropped.
+- `role`, `sync`, `start_serving` and `stop_serving` hand on to the twin's source;
+  `sync`'s report and errors are converted back.
+- The config cannot be converted: `exo_config::Config` is only made by parsing. So the
+  shell reads `exograph.toml` again (`twin_config`) when a session opens, a `sync`
+  runs or a server starts, and uses it only if it says what the native config says
+  (`same_config`: the organisation, the limits, the repositories with their URLs and
+  refs, the people and their teams, the agents' owner, kind, teams, ceiling, model and
+  harness, and the legacy names). Otherwise, as when the file changed in between, the
+  session answers every call `internal` with the reason, `sync` fails with it, and the
+  server serves as a reader without the indexer. A session whose own read fails is
+  still the twin's set (`exo_tools`'s `open` ignores the config): the running server's,
+  through the config that server started on, or a set of no server when none runs.
+
+The three stages above are the native port of the same call; they are tested against
+the same twin but are not what `Source` runs, because the read set lives inside the
+twin's `run`.
 
 `catalog.rt` is generated from `docs/contract/tools-v2.json`, with its `$ref`s
 inlined. Each regex `pattern` of the contract is matched by hand in
@@ -132,7 +171,7 @@ The recursions have sizes in `proofs/Invariants.antt`:
 
 ## Tests
 
-`bazel test //rt/crates/exo_tools:exo_tools_rt_test` runs 19 tests.
+`bazel test //rt/crates/exo_tools:exo_tools_rt_test` runs 21 tests.
 
 Unit tests (`src/tests.rt`):
 
@@ -227,6 +266,20 @@ through their JSON text, which both JSON crates print alike. The tests are:
   both sides are wrong in the same way. Dropping C1 from the native word breaks
   failed it.
 - **`the_catalog_is_the_contract`.** See above.
+- **`the_source_answers_through_the_native_seam_as_the_twin`.** Every corpus call the
+  twin's validation accepts (but `note_append`, whose answer holds a random id) goes
+  through `Source`'s `Set` behind `exo_cli_rt`'s seam, with no caller, a local one and
+  a credential's two-step chain (each built on both sides by hand), and must print as
+  the twin's `Tools::run` prints on the same root.
+- **`a_config_that_changed_while_opening_is_not_used`.** `same_config` holds for one
+  file (with an agent and without) and fails for a changed organisation, list of refs
+  or agent ceiling. A set opened on a changed file answers `internal` with the reason;
+  it is the indexer while a server this source started runs, and a reader otherwise.
+  `sync` fails with the same reason.
+
+Planted in `source.rt`: dropping the caller failed
+`the_source_answers_through_the_native_seam_as_the_twin`, and a `same_config` that
+always held failed `a_config_that_changed_while_opening_is_not_used`.
 
 A one-character change to one rules message failed both corpus tests, so the corpus
 reaches the rules.
@@ -240,7 +293,10 @@ reaches the rules.
   compared on real indexes; the twin's own tests cover that.
 - **The executor is the only code that may do IO, panic or loop.** An impl that reads
   the index marks its method `#[unconfined]` and `#[partial]`. Whenever `run` returns,
-  its text is bounded.
+  its text is bounded. `source.rt` is the other such code: it runs the twin's tools,
+  and is tested, not proved.
+- **`source.rt` reads the config twice.** See "The tools behind exo_cli_rt's seam":
+  a file that changes between the two reads is refused, not served.
 - **The search plan has no functional contract.** It is compared with the twin only
   on the 198 corpus calls that the twin answers, because the twin's `Plan` is
   private.

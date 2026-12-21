@@ -1,0 +1,210 @@
+-- Stored blocks decode to their bytes (RFC 1951, 3.2.4): `stored-deflates` says that
+-- `specs.stored_stream xs` is a deflate stream for `xs`, whatever bytes follow it.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.exo_inflate_rt.specs.Bits use bits, lsb, number
+from Rattle.exo_inflate_rt.specs.Deflate use block, blocks, inflate, next_block, stored
+from Rattle.exo_inflate_rt.specs.Checksum use Bytes
+from Rattle.exo_inflate_rt.specs.Encoder use Deflates, stored_block, stored_from, stored_stream
+from Rattle.exo_inflate_rt.specs.Parser use
+    Turn, again, and_then, done, loop, pure, times, if◌then◌else◌, ◌==◌, ◌leaving◌, ◌≤?◌
+from Rattle.exo_inflate_rt.crate.proofs.Blocks use if-last, if-more, next-block
+from Rattle.exo_inflate_rt.crate.proofs.Kraft use lt_or_ge
+from Rattle.exo_inflate_rt.crate.proofs.Parsing use Looping, loop-ends, loop-starts, loop-turns, no, yes
+from Rattle.exo_inflate_rt.crate.proofs.Reader use bits-append, length-bits, length-lsb, lsb-append, number-lsb
+from Rattle.exo_inflate_rt.crate.proofs.Stored use stored-go
+from Rattle.exo_inflate_rt.crate.proofs.Takes use takes-next_block
+from native.Bool use leb-eq-false_iff, leb-eq-true_iff
+from native.List use
+    drop, drop_left, get_elem?, get_or, get_or-drop, get_or-eq_default, get_or-take, length, length-append,
+    length-drop, length-take, length-take_of_le, take, take-append-drop, take-append_of_le, take-take,
+    take_of_length-le
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Bool use false, true
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- bytes
+
+pub bytes-drop : (k : ℕ) (s : List ℕ) → Bytes s → Bytes (drop k s)
+unfolding Bytes
+bytes-drop zero s ok = ok
+bytes-drop (suc k) [] ok = ok
+bytes-drop (suc k) (x ∷ s) ok = bytes-drop k s ok.1
+
+pub bytes-take : (k : ℕ) (s : List ℕ) → Bytes s → Bytes (take k s)
+unfolding Bytes
+bytes-take zero s ok = tt
+bytes-take (suc k) [] ok = tt
+bytes-take (suc k) (x ∷ s) ok = (ok.0, bytes-take k s ok.1)
+
+-- The items of a byte slice are bytes.
+pub bytes-of : (xs : List ℕ) → ((i x : ℕ) → get_elem? xs i ≡ some x → x < 2 ^ 8) → Bytes xs
+unfolding Bytes
+bytes-of [] h = tt
+bytes-of (x ∷ xs) h = (h zero x refl, bytes-of xs λ i. h (suc i))
+
+-- Eight-bit numbers read the bytes back.
+pub times-bytes : (bs t : List ℕ) → Bytes bs → times (length bs) (number 8) (bits bs ++ t) ≡ some (bs, t)
+unfolding times and_then Bytes
+times-bytes [] t ok = refl
+times-bytes (b ∷ bs) t ok =
+    let small : b % 2 ^ 8 ≡ b = omega ok.0 in
+    let one : number 8 (lsb 8 b ++ (bits bs ++ t)) ≡ some (b, bits bs ++ t) =
+      number-lsb 8 8 b (bits bs ++ t) omega ∙ ap (λ v. some (v, bits bs ++ t)) small in
+    let whole : bits (b ∷ bs) ++ t ≡ lsb 8 b ++ (bits bs ++ t) = append_assoc (lsb 8 b) (bits bs) t in
+    rw (whole, one, times-bytes bs t ok.1) refl
+
+-- ---- one block
+
+-- Two bytes, the low one first, read as a 16-bit number.
+sixteen : (v : ℕ) (rest : List ℕ) → v ≤ 65535
+    → number 16 (bits (v % 256 ∷ v / 256 ∷ rest)) ≡ some (v, bits rest)
+sixteen v rest small =
+    let lo = v % 256 in
+    let hi = v / 256 in
+    let sum : lo + hi * 2 ^ 8 ≡ v = omega in
+    let pair : lsb 8 lo ++ lsb 8 hi ≡ lsb 16 v = sym (lsb-append 8 8 lo hi omega) ∙ ap (λ x. lsb 16 x) sum in
+    let shape : bits (lo ∷ hi ∷ rest) ≡ lsb 16 v ++ bits rest =
+      sym (append_assoc (lsb 8 lo) (lsb 8 hi) (bits rest)) ∙ ap (λ l. l ++ bits rest) pair in
+    let whole : v % 2 ^ 16 ≡ v = omega in
+    rw shape (number-lsb 16 16 v (bits rest) omega ∙ ap (λ x. some (x, bits rest)) whole)
+
+-- A stored block, read by the blocks' loop: one turn, which adds its bytes and leaves the
+-- bits after it.
+pub stored-step : (final : ℕ) (chunk before more : List ℕ)
+    → final ≤ 1 → length chunk ≤ 65535 → Bytes chunk
+    → next_block before (bits (stored_block final chunk ++ more))
+      ≡ some (if final == 1 then done (before ++ chunk) else again (before ++ chunk), bits more)
+unfolding block and_then stored if◌then◌else◌
+stored-step final chunk before more one short ok =
+    let n = length chunk in
+    let W2 = (65535 - n) % 256 ∷ (65535 - n) / 256 ∷ (chunk ++ more) in
+    let W = n % 256 ∷ n / 256 ∷ W2 in
+    let low : final % 2 ^ 1 ≡ final = omega in
+    let high : final / 2 ^ 1 ≡ 0 = omega in
+    let e1 : number 1 (lsb 8 final ++ bits W) ≡ some (final, lsb 7 0 ++ bits W) =
+      number-lsb 1 8 final (bits W) omega
+        ∙ ap (λ x. some (final % 2 ^ 1, lsb 7 x ++ bits W)) high
+        ∙ ap (λ x. some (x, lsb 7 0 ++ bits W)) low in
+    let e2 : number 2 (lsb 7 0 ++ bits W) ≡ some (0, lsb 5 0 ++ bits W) = number-lsb 2 7 0 (bits W) omega in
+    let U2 = lsb 5 0 ++ bits W in
+    let skip : length U2 % 8 ≡ 5 = rw (length-append (lsb 5 0) (bits W), length-lsb 5 0, length-bits W) omega in
+    let first : number 16 (drop (length U2 % 8) U2) ≡ some (n, bits W2) = rw skip (sixteen n W2 short) in
+    let second : number 16 (bits W2) ≡ some (65535 - n, bits (chunk ++ more)) =
+      sixteen (65535 - n) (chunk ++ more) omega in
+    let go = stored-go first second omega in
+    let bytes : times n (number 8) (bits (chunk ++ more)) ≡ some (chunk, bits more) =
+      rw (bits-append chunk more) (times-bytes chunk (bits more) ok) in
+    let read : block 0 before U2 ≡ some (before ++ chunk, bits more) = go ∙ rw bytes refl in
+    next-block e1 e2 read
+
+-- ---- the blocks
+
+pub stored-loop : (k : ℕ) (xs before more : List ℕ) {answer : Option (List ℕ × List ℕ)}
+    → length xs ≤ k → Bytes xs
+    → Looping next_block before (bits (stored_from k xs ++ more)) answer
+    → some (before ++ xs) leaving bits more ≡ answer
+unfolding stored_from
+stored-loop zero xs before more le ok it =
+    loop-ends next_block it (stored-step 1 xs before more omega omega ok ∙ ap (λ t. some (t, bits more)) (if-last refl))
+stored-loop (suc k) xs before more le ok it = elim (lt_or_ge 65535 (length xs)) [
+  | inr small ↦
+      let c : (length xs ≤? 65535) ≡ true = (leb-eq-true_iff (length xs) 65535).1 small in
+      let shape : stored_from (suc k) xs ≡ stored_block 1 xs = yes c in
+      loop-ends next_block (rw shape at it)
+        (stored-step 1 xs before more omega small ok ∙ ap (λ t. some (t, bits more)) (if-last refl))
+  | inl big ↦
+      let c : (length xs ≤? 65535) ≡ false = (leb-eq-false_iff (length xs) 65535).1 big in
+      let c0 = take 65535 xs in
+      let d0 = drop 65535 xs in
+      let shape : stored_from (suc k) xs ≡ stored_block 0 c0 ++ stored_from k d0 = no c in
+      let moved : stored_from (suc k) xs ++ more ≡ stored_block 0 c0 ++ (stored_from k d0 ++ more) =
+        ap (λ s. s ++ more) shape ∙ append_assoc (stored_block 0 c0) (stored_from k d0) more in
+      let it1 = rw moved at it in
+      let full : length c0 ≡ 65535 = length-take_of_le 65535 xs (omega big) in
+      let step = stored-step 0 c0 before (stored_from k d0 ++ more) omega (omega full) (bytes-take 65535 xs ok)
+          ∙ ap (λ t. some (t, bits (stored_from k d0 ++ more))) (if-more {last = 0} (λ e. absurd (omega e))) in
+      let (it2, _) = loop-turns next_block it1 (takes-next_block before) step in
+      let later = stored-loop k d0 (before ++ c0) more (omega (length-drop 65535 xs, le)) (bytes-drop 65535 xs ok) it2 in
+      rw (append_assoc before c0 d0, take-append-drop 65535 xs) at later
+]
+
+-- ---- the stream
+
+-- The stored blocks of `xs` are a deflate stream for it.
+pub stored-deflates : (xs : List ℕ) → Bytes xs → Deflates xs (stored_stream xs)
+unfolding inflate and_then ◌leaving◌
+stored-deflates xs ok rest =
+    let S = stored_stream xs in
+    let whole_input = bits (S ++ rest) in
+    let got = stored-loop (length xs) xs [] rest omega ok (loop-starts next_block [] whole_input) in
+    let whole : length (S ++ rest) - length (bits rest) / 8 ≡ length S =
+      rw (length-append S rest, length-bits rest) omega in
+    rw (sym got, whole, drop_left S rest) refl
+
+-- ---- the blocks one at a time, as `stored` writes them
+
+-- Any fuel of at least the length gives the same blocks.
+pub stored-fuel : (k j : ℕ) (xs : List ℕ) → length xs ≤ k → length xs ≤ j → stored_from k xs ≡ stored_from j xs
+unfolding stored_from
+stored-fuel zero zero xs a b = refl
+stored-fuel zero (suc j) xs a b =
+    sym (yes ((leb-eq-true_iff (length xs) 65535).1 (omega a)))
+stored-fuel (suc k) zero xs a b =
+    yes ((leb-eq-true_iff (length xs) 65535).1 (omega b))
+stored-fuel (suc k) (suc j) xs a b = elim (lt_or_ge 65535 (length xs)) [
+  | inr small ↦
+      let c = (leb-eq-true_iff (length xs) 65535).1 small in
+      yes c ∙ sym (yes c)
+  | inl big ↦
+      let c = (leb-eq-false_iff (length xs) 65535).1 big in
+      let rest = drop 65535 xs in
+      let fewer : length rest ≡ length xs - 65535 = length-drop 65535 xs in
+      no c ∙ ap (λ s. stored_block 0 (take 65535 xs) ++ s) (stored-fuel k j rest (omega fewer) (omega fewer))
+        ∙ sym (no c)
+]
+
+-- The rest fits in one block: it is the last.
+pub stored-last : (k : ℕ) (xs : List ℕ) → length xs ≤ 65535 → stored_from k xs ≡ stored_block 1 xs
+unfolding stored_from
+stored-last zero xs small = refl
+stored-last (suc k) xs small = yes ((leb-eq-true_iff (length xs) 65535).1 small)
+
+-- More than a block is left: a full block that is not the last, then the rest.
+pub stored-more : (k : ℕ) (xs : List ℕ) → 65535 < length xs → length xs ≤ k
+    → stored_from k xs ≡ stored_block 0 (take 65535 xs) ++ stored_from (length xs - 65535) (drop 65535 xs)
+unfolding stored_from
+stored-more zero xs big le = absurd (omega (big, le))
+stored-more (suc k) xs big le =
+    let rest = drop 65535 xs in
+    let fewer : length rest ≡ length xs - 65535 = length-drop 65535 xs in
+    no ((leb-eq-false_iff (length xs) 65535).1 big)
+      ∙ ap (λ s. stored_block 0 (take 65535 xs) ++ s) (stored-fuel k (length xs - 65535) rest (omega (fewer, le)) (omega fewer))
+
+-- What a slice that was lent from `start` to `end` and given back as `part` leaves before `end`.
+pub lent-take : (whole part : List ℕ) (start end : ℕ) → start ≤ end → end ≤ length whole
+    → length part ≡ end - start
+    → take end ((take start (take end whole) ++ part) ++ drop end whole) ≡ take start whole ++ part
+lent-take whole part start end le inside size =
+    let front : take start (take end whole) ≡ take start whole =
+      take-take start end whole ∙ ap (λ k. take k whole) (omega) in
+    let long : length (take start whole ++ part) ≡ end =
+      rw (length-append (take start whole) part, length-take_of_le start whole (omega)) (omega size) in
+    rw front (take-append_of_le end (take start whole ++ part) (drop end whole) (omega long)
+      ∙ take_of_length-le (take start whole ++ part) (omega long))
+
+-- `stored`'s two writes, the header and then the bytes, each through a lent slice.
+pub two-lends : (out0 out1 out2 hdr chunk : List ℕ) (to len : ℕ)
+    → to + 5 + len ≤ length out0 → length out1 ≡ length out0 → length hdr ≡ 5 → length chunk ≡ len
+    → out1 ≡ (take to (take (to + 5) out0) ++ hdr) ++ drop (to + 5) out0
+    → out2 ≡ (take (to + 5) (take (to + 5 + len) out1) ++ chunk) ++ drop (to + 5 + len) out1
+    → take (to + 5 + len) out2 ≡ take to out0 ++ (hdr ++ chunk)
+two-lends out0 out1 out2 hdr chunk to len room same five size w1 w2 =
+    let first : take (to + 5) out1 ≡ take to out0 ++ hdr =
+      ap (take (to + 5)) w1 ∙ lent-take out0 hdr to (to + 5) omega (omega room) (omega five) in
+    ap (take (to + 5 + len)) w2
+      ∙ lent-take out1 chunk (to + 5) (to + 5 + len) omega (omega (room, same)) (omega size)
+      ∙ ap (λ x. x ++ chunk) first
+      ∙ append_assoc (take to out0) hdr chunk

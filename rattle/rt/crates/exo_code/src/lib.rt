@@ -1,14 +1,16 @@
 //! exo_code_rt: the native Rattle rewrite of `//rust/crates/exo_code` (issue #10).
 //! The files of one commit become the linked graph of `exo_graph`, through `exo_git`
-//! (the files and their contents) and `exo_syntax` (the rows of each content).
+//! (the files and their contents) and `exo_syntax_rt` (the rows of each content).
 //!
 //! Ids, trees and repositories come from `exo_git_rt`, and the facts and the graph from
 //! `exo_graph_rt`, both native. Detection, classification, line counts, the facts-cache
-//! codec, the in-memory pipeline's steps, the snapshot and the graph build, the report
-//! and the per-repository facts are total: they end and do not panic on any input.
-//! Extraction (`analyze`, and so `update`) and the cross-repository links call the Rust
-//! twin of `exo_syntax`, whose root is a `.rs` file, so they are unconfined; the
-//! repository edge and the cache directory do IO. See `NOTES.md`.
+//! codec, the in-memory pipeline's steps, the snapshot and the graph build, the report,
+//! the per-repository facts and the cross-repository links are total: they end and do
+//! not panic on any input. The interface and manifest rows come from `exo_syntax_rt`.
+//! Extraction (`analyze`, and so `update`) still calls the Rust twin of `exo_syntax`'s
+//! `extract`, whose root is a `.rs` file, so it is unconfined, until `exo_syntax_rt`
+//! reads JavaScript and TypeScript; the repository edge and the cache directory do IO.
+//! See `NOTES.md`.
 
 #![targets("x86_64-linux")]
 

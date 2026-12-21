@@ -487,6 +487,7 @@ fn random_searches(rng: &mut Rng) -> (Vec<crate::rank::CodeSearch>, Vec<twin::ra
                 let name = format!("sym{s}");
                 let start_line = 1 + 10 * s;
                 let end_line = start_line + rng.below(12) as u32;
+                let signature = [None, Some("fn sym()".to_string()), Some("a \"q\"\n".to_string())][rng.below(3)].clone();
                 symbols_ours.push(crate::rank::SymSpan {
                     local_id: s,
                     kind: kind.clone(),
@@ -494,7 +495,7 @@ fn random_searches(rng: &mut Rng) -> (Vec<crate::rank::CodeSearch>, Vec<twin::ra
                     qname: name.clone(),
                     start_line,
                     end_line,
-                    signature: None,
+                    signature: signature.clone(),
                 });
                 symbols_theirs.push(twin::rank::SymSpan {
                     local_id: s,
@@ -503,7 +504,7 @@ fn random_searches(rng: &mut Rng) -> (Vec<crate::rank::CodeSearch>, Vec<twin::ra
                     qname: name,
                     start_line,
                     end_line,
-                    signature: None,
+                    signature,
                 });
             }
             let symbol_count = symbols_ours.len();
@@ -759,6 +760,221 @@ fn query_orders_agree() {
         assert_eq!(a_ours.partial_cmp(&b_ours), a_theirs.partial_cmp(&b_theirs));
         assert_eq!(a_ours == b_ours, a_theirs == b_theirs);
         assert_eq!(b_ours.cmp(&a_ours), b_theirs.cmp(&a_theirs));
+    }
+}
+
+/// Any query tree, built with the variants themselves (so also the shapes the
+/// constructors never give: empty and nested lists, `All` inside), for both crates.
+#[unconfined]
+fn raw_query(rng: &mut Rng, depth: usize) -> (crate::trigram::TrigramQuery, twin::trigram::TrigramQuery) {
+    use crate::trigram::TrigramQuery as Q;
+    use twin::trigram::TrigramQuery as T;
+    let choice = if depth == 0 { rng.below(2) } else { rng.below(4) };
+    match choice {
+        0 => (Q::All, T::All),
+        1 => {
+            let text = rng.text(&['a', 'b', '"', '\\', '\n', 'é', ' '], 4);
+            (Q::Tri(text.clone()), T::Tri(text))
+        }
+        _ => {
+            let mut ours = Vec::new();
+            let mut theirs = Vec::new();
+            for _ in 0..rng.below(4) {
+                let (a, b) = raw_query(rng, depth - 1);
+                ours.push(a);
+                theirs.push(b);
+            }
+            if choice == 2 { (Q::And(ours), T::And(theirs)) } else { (Q::Or(ours), T::Or(theirs)) }
+        }
+    }
+}
+
+/// A hasher that keeps every byte written to it.
+struct Written(Vec<u8>);
+
+impl std::hash::Hasher for Written {
+    fn finish(&self) -> u64 {
+        0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        self.0.extend_from_slice(bytes);
+    }
+}
+
+/// The bytes `TrigramQuery::hash` is to write for a query, from the twin's tree: the
+/// variant as one byte, a text as its bytes and `0xff` (as `str` hashes), a list of
+/// parts as its length as a `usize` (`write_usize`, native byte order), and then each
+/// part.
+#[unconfined]
+fn hash_bytes(query: &twin::trigram::TrigramQuery, out: &mut Vec<u8>) {
+    use twin::trigram::TrigramQuery as T;
+    match query {
+        T::All => out.push(0),
+        T::Tri(text) => {
+            out.push(1);
+            out.extend_from_slice(text.as_bytes());
+            out.push(0xff);
+        }
+        T::And(parts) | T::Or(parts) => {
+            out.push(if matches!(query, T::And(_)) { 2 } else { 3 });
+            out.extend_from_slice(&parts.len().to_ne_bytes());
+            for part in parts {
+                hash_bytes(part, out);
+            }
+        }
+    }
+}
+
+/// A writer that takes `room` bytes and then fails, to check that a formatting error
+/// comes back at the same point.
+struct Cramped {
+    text: String,
+    room: usize,
+}
+
+impl std::fmt::Write for Cramped {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        for c in s.chars() {
+            if self.room < c.len_utf8() {
+                return Err(std::fmt::Error);
+            }
+            self.room -= c.len_utf8();
+            self.text.push(c);
+        }
+        Ok(())
+    }
+}
+
+#[test]
+#[unconfined]
+fn query_text_and_hash_agree() {
+    use std::fmt::Write;
+    use std::hash::Hash;
+    // `Debug` and `Hash` are written out here and derived in the twin.
+    let mut rng = Rng(47);
+    let mut failed = 0;
+    for round in 0..3000 {
+        let (ours, theirs) = raw_query(&mut rng, 1 + round % 5);
+        assert_eq!(format!("{:?}", ours), format!("{:?}", theirs));
+        assert_eq!(format!("{:#?}", ours), format!("{:#?}", theirs));
+        assert_eq!(format!("{:?}", vec![ours.clone()]), format!("{:?}", vec![theirs.clone()]));
+        assert_eq!(format!("{:#?}", Some(vec![ours.clone()])), format!("{:#?}", Some(vec![theirs.clone()])));
+        // Flags are passed through to the text as the derive passes them.
+        assert_eq!(format!("{:>12?}", ours), format!("{:>12?}", theirs));
+        assert_eq!(format!("{:<9.2?}", ours), format!("{:<9.2?}", theirs));
+        assert_eq!(format!("{:#>12?}", ours), format!("{:#>12?}", theirs));
+        // A writer that fails part way: the same error at the same point.
+        let room = rng.below(40);
+        let mut a = Cramped { text: String::new(), room };
+        let mut b = Cramped { text: String::new(), room };
+        // Inside an outer list and option too, where the pretty text passes through the
+        // outer item's indentation.
+        let (ra, rb) = match round % 4 {
+            0 => (write!(a, "{:#?}", ours), write!(b, "{:#?}", theirs)),
+            1 => (write!(a, "{:?}", ours), write!(b, "{:?}", theirs)),
+            2 => (write!(a, "{:#?}", Some(vec![&ours])), write!(b, "{:#?}", Some(vec![&theirs]))),
+            _ => (write!(a, "{:?}", Some(vec![&ours])), write!(b, "{:?}", Some(vec![&theirs]))),
+        };
+        assert_eq!(ra, rb);
+        if ra.is_err() {
+            failed += 1;
+        }
+        assert_eq!(a.text, b.text);
+        let mut written = Written(Vec::new());
+        ours.hash(&mut written);
+        let mut expected = Vec::new();
+        hash_bytes(&theirs, &mut expected);
+        assert_eq!(written.0, expected);
+    }
+    // The failing writer did cut most texts short.
+    assert!(failed > 1000, "{failed}");
+}
+
+/// The errors of both crates for one `std::io::Error` of each kind the tests can make.
+#[unconfined]
+fn io_errors(which: usize) -> std::io::Error {
+    match which {
+        0 => std::io::Error::from(std::io::ErrorKind::NotFound),
+        1 => std::io::Error::from_raw_os_error(2),
+        2 => std::io::Error::new(std::io::ErrorKind::Other, "a \"quoted\" reason"),
+        _ => std::fs::read("/nonexistent/exo_text_rt/run").unwrap_err(),
+    }
+}
+
+#[test]
+#[unconfined]
+fn written_out_debugs_agree() {
+    // `Debug` of the types `exo_search` derives over, written out here and derived in
+    // the twin: the same text under `{:?}` and `{:#?}`.
+    fn both<A: std::fmt::Debug, B: std::fmt::Debug>(ours: &A, theirs: &B) {
+        assert_eq!(format!("{ours:?}"), format!("{theirs:?}"));
+        assert_eq!(format!("{ours:#?}"), format!("{theirs:#?}"));
+    }
+    let mut rng = Rng(53);
+    for _ in 0..200 {
+        let (ours, theirs) = random_searches(&mut rng);
+        both(&ours, &theirs);
+    }
+    let modes = [
+        (crate::plan::SearchMode::Words, twin::plan::SearchMode::Words),
+        (crate::plan::SearchMode::Literal, twin::plan::SearchMode::Literal),
+        (crate::plan::SearchMode::Regex, twin::plan::SearchMode::Regex),
+    ];
+    for (mode, their_mode) in modes {
+        both(&mode, &their_mode);
+        for query in ["", "fn main", "a\"b\\c\n\té"] {
+            for case_sensitive in [false, true] {
+                let ours = crate::plan::Pattern { query: query.to_string(), mode, case_sensitive };
+                let theirs = twin::plan::Pattern { query: query.to_string(), mode: their_mode, case_sensitive };
+                both(&ours, &theirs);
+                both(&Some(vec![ours]), &Some(vec![theirs]));
+            }
+        }
+    }
+    both(&crate::plan::Pattern::default(), &twin::plan::Pattern::default());
+    for name in ["repo", "path", "lang", "kind"] {
+        both(&crate::rank::GroupBy::parse(name), &twin::rank::GroupBy::parse(name));
+        let ours = crate::rank::Group { key: name.to_string(), count: name.len() as u64 };
+        let theirs = twin::rank::Group { key: name.to_string(), count: name.len() as u64 };
+        both(&vec![ours], &vec![theirs]);
+    }
+    use crate::run::{RunError as E, Section as S};
+    use twin::run::{RunError as TE, Section as TS};
+    let sections = [(S::Removed, TS::Removed), (S::Ids, TS::Ids), (S::Table, TS::Table), (S::Postings, TS::Postings)];
+    let mut errors = vec![
+        (E::Truncated, TE::Truncated),
+        (E::BadMagic, TE::BadMagic),
+        (E::BadVersion, TE::BadVersion),
+        (E::BadHeaderSum, TE::BadHeaderSum),
+        (E::BadLength, TE::BadLength),
+        (E::BadVarint, TE::BadVarint),
+        (E::BadTable, TE::BadTable),
+        (E::BadMembership, TE::BadMembership),
+        (E::KindMismatch, TE::KindMismatch),
+        (E::NotSorted, TE::NotSorted),
+        (E::TooLarge, TE::TooLarge),
+    ];
+    for (s, t) in sections {
+        both(&s, &t);
+        errors.push((E::BadSum(s), TE::BadSum(t)));
+        errors.push((E::BadIds(s), TE::BadIds(t)));
+    }
+    for (ours, theirs) in errors {
+        both(&ours, &theirs);
+        let ours = crate::index::IndexError::from(ours);
+        let theirs = twin::index::IndexError::from(theirs);
+        both(&ours, &theirs);
+    }
+    both(&crate::store::StoreError::BadCurrent, &twin::store::StoreError::BadCurrent);
+    both(&crate::index::IndexError::NotUtf8(u64::MAX), &twin::index::IndexError::NotUtf8(u64::MAX));
+    // An `Io` error keeps the `{:?}` text of the operating system's error, so `{:?}`
+    // agrees; under `{:#?}` that text stays on one line.
+    for which in 0..4 {
+        let ours = crate::index::IndexError::Store(crate::store::StoreError::from(io_errors(which)));
+        let theirs = twin::index::IndexError::Store(twin::store::StoreError::from(io_errors(which)));
+        assert_eq!(format!("{ours:?}"), format!("{theirs:?}"));
+        let inner = format!("{:?}", io_errors(which));
+        assert_eq!(format!("{ours:#?}"), format!("Store(\n    Io(\n        {inner},\n    ),\n)"));
     }
 }
 

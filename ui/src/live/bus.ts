@@ -7,16 +7,23 @@
 
 import type { LiveEvent } from './types';
 
-const listeners = new Set<(event: LiveEvent) => void>();
+/** How an event reached the bus: `replayed` for a step the drawer's Replay redraws. */
+export interface LiveEventMeta {
+  replayed: boolean;
+}
+
+type Listener = (event: LiveEvent, meta: LiveEventMeta) => void;
+
+const listeners = new Set<Listener>();
 
 /** Hears each new live event until the returned call. */
-export function subscribeLiveEvents(listener: (event: LiveEvent) => void): () => void {
+export function subscribeLiveEvents(listener: Listener): () => void {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
   };
 }
 
-export function publishLiveEvent(event: LiveEvent) {
-  for (const listener of listeners) listener(event);
+export function publishLiveEvent(event: LiveEvent, meta: LiveEventMeta = { replayed: false }) {
+  for (const listener of listeners) listener(event, meta);
 }

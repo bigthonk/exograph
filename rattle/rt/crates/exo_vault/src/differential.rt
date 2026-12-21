@@ -211,6 +211,28 @@ fn mutated_fixture_bytes_read_the_same() {
     }
 }
 
+/// An anchor's token ends at its first whitespace character: `specs.space_at` lists the
+/// UTF-8 forms of the `char::is_whitespace` code points, and `anchor::parse` is proved
+/// to stop there. This reads an anchor with each code point inside its path.
+#[test]
+#[unconfined]
+fn anchor_tokens_end_at_whitespace_at_every_code_point() {
+    let mut spaces = 0;
+    for code in 0..=0x10ffffu32 {
+        if let Some(c) = char::from_u32(code) {
+            let text = format!("code://r/a/b/p{c}q@4f2a9c0d");
+            let ours = crate::anchor::parse(&text, &[]);
+            let theirs = exo_vault::anchor::parse(&text, &[]);
+            assert_eq!(debug(&ours), debug(&theirs), "U+{code:04X}");
+            assert_eq!(ours.is_none(), c.is_whitespace(), "U+{code:04X}");
+            if c.is_whitespace() {
+                spaces += 1;
+            }
+        }
+    }
+    assert_eq!(spaces, 25);
+}
+
 #[test]
 #[unconfined]
 fn anchors_read_and_write_the_same() {

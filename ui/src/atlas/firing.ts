@@ -16,14 +16,15 @@ export interface FiringPlace {
 /**
  * What the atlas paints for one event (spec 8.6): `hit` pulses search hits, `read` makes a
  * note or reef glow, `traverse` runs along edges from `from` to each place, `write` grows
- * a line in its note with trails back to `from`, and `refused` marks the caller briefly.
+ * a line in its note, `evidence` runs a write's trails from its note (`from`) back to
+ * each evidence node, and `refused` marks the caller briefly.
  */
-export type PulseKind = 'hit' | 'read' | 'traverse' | 'write' | 'refused';
+export type PulseKind = 'hit' | 'read' | 'traverse' | 'write' | 'evidence' | 'refused';
 
 export interface AtlasPulse {
   kind: PulseKind;
   places: readonly FiringPlace[];
-  /** The subject a traversal or a write's evidence trails start from. */
+  /** Where a traversal or a write's evidence trails start from. */
   from?: FiringPlace;
 }
 

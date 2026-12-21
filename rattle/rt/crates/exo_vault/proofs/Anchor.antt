@@ -4,6 +4,26 @@ from RattleGenerated.Prelude use List, ℕ, true, [], ◌∷◌, ◌≡◌, ◌+
 from Rattle.exo_vault_rt.specs use all_digits, is_lower_hex
 from native.List use drop-take, length-take_of_le, length-drop
 from std.Path use ap, ◌∙◌
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Option, inl, inr, ◌<◌
+from std.Option use none, some
+from std.Path use sym, subst, refl
+from native.List use drop-drop
+from native.List use get_elem?
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.exo_vault_rt.specs use escape, decode_n, decode, starts, prefixes, longest_id, segments_end, is_slash,
+    run_end, run_len, byte_is, holds_at, upto, dash_l, run_digits, dec_digits, digits_value, number, is_dec,
+    space_at, is_space, in_range, marker_below, is_digit
+from Rattle.exo_vault_rt.crate.proofs.Scan use get-drop-at
+from native.List use drop_of_length-le
+from Rattle.exo_vault_rt.crate.proofs.Dates use bool-cases
+from Rattle.exo_vault_rt.crate.proofs.Scan use run_end-passes, run_end-fails
+from native.List use get_elem?-eq-none
+from Rattle.core.specs.Text.Str use IsBoundary, is_utf8
+from Rattle.core.specs.Lemmas.Text.Str use after_ascii, before_ascii
+from Rattle.core.specs.Text.Str use IsRange
+from RattleGenerated.Prelude use Bool, cond, eqb, ltb, leb, ◌&&◌, ◌||◌, None, Some, ◌⊎◌, ◌*◌
+from Rattle.exo_vault_rt.crate.proofs.Scan use opt-cases, inside-some
 
 -- A run of at least one lowercase digit is lowercase hex.
 pub all_digits-lower_hex : (l : List ℕ) → 1 ≤ length l → all_digits l ≡ true → is_lower_hex l ≡ true
@@ -24,3 +44,314 @@ commit-digits token at digits seven fits h =
   let len : length (take digits (drop (at + 1) token)) ≡ digits =
     length-take_of_le digits (drop (at + 1) token) room in
   rw e (all_digits-lower_hex (take digits (drop (at + 1) token)) (omega len) h)
+
+-- ---- Percent-decoding
+
+-- One more step of fuel than the bytes need changes nothing.
+pub decode-more : (n : ℕ) (zs : List ℕ) → length zs ≤ n → decode_n (suc n) zs ≡ decode_n n zs
+decode-more zero [] _ = refl
+decode-more (suc m) [] _ = refl
+decode-more zero (x ∷ rest) le = absurd (omega le)
+decode-more (suc m) (x ∷ rest) le = elim (opt-cases (escape (x ∷ rest))) [
+    inl gone ↦
+      let ih = decode-more m rest (omega le) in
+      grind (gone, ih)
+  | inr found ↦
+      let short : length (drop 2 rest) ≤ m = let d = length-drop 2 rest in omega (d, le) in
+      let ih = decode-more m (drop 2 rest) short in
+      grind (found.1, ih)
+  ]
+
+pub decode-up : (k : ℕ) (zs : List ℕ) → decode_n (length zs + k) zs ≡ decode_n (length zs) zs
+decode-up zero zs = let e : length zs + 0 ≡ length zs = omega in ap (λ n. decode_n n zs) e
+decode-up (suc k) zs =
+  let e : length zs + suc k ≡ suc (length zs + k) = omega in
+  ap (λ n. decode_n n zs) e ∙ decode-more (length zs + k) zs (omega) ∙ decode-up k zs
+
+-- Any fuel at least the length gives `decode`.
+pub decode-fuel : (n : ℕ) (zs : List ℕ) → length zs ≤ n → decode_n n zs ≡ decode zs
+decode-fuel n zs le =
+  let e : n ≡ length zs + (n - length zs) = omega le in
+  ap (λ m. decode_n m zs) e ∙ decode-up (n - length zs) zs
+
+-- A byte that starts no escape stands for itself.
+pub decode-byte : (xs : List ℕ) (i x : ℕ) → get_elem? xs i ≡ some x → escape (drop i xs) ≡ none
+  → decode (drop i xs) ≡ x ∷ decode (drop (i + 1) xs)
+decode-byte xs i x at gone =
+  let split : drop i xs ≡ x ∷ drop (i + 1) xs = drop_next xs i at in
+  subst (λ ys. escape ys ≡ none → decode ys ≡ x ∷ decode (drop (i + 1) xs)) (sym split)
+    (λ g. grind (g)) gone
+
+-- An escape stands for its byte, and the decoding goes on after its three bytes.
+pub decode-escape : (xs : List ℕ) (i v : ℕ) → i < length xs → escape (drop i xs) ≡ some v
+  → decode (drop i xs) ≡ v ∷ decode (drop (i + 3) xs)
+decode-escape xs i v inside found = elim (opt-cases (get_elem? xs i)) [
+    inl gone ↦ absurd (inside-some xs i inside gone)
+  | inr got ↦
+      let split : drop i xs ≡ got.0 ∷ drop (i + 1) xs = drop_next xs i got.1 in
+      let rest = drop (i + 1) xs in
+      let later : drop 2 rest ≡ drop (i + 3) xs =
+        let k : i + 1 + 2 ≡ i + 3 = omega in drop-drop 2 (i + 1) xs ∙ ap (λ n. drop n xs) k in
+      let fuel : decode_n (length rest) (drop 2 rest) ≡ decode (drop 2 rest) =
+        decode-fuel (length rest) (drop 2 rest) (let d = length-drop 2 rest in omega d) in
+      subst (λ ys. escape ys ≡ some v → decode ys ≡ v ∷ decode (drop (i + 3) xs)) (sym split)
+        (λ f. grind (f, fuel, later)) found
+  ]
+
+-- ---- The place
+
+pub starts-length : (ys xs : List ℕ) → starts ys xs ≡ true → length ys ≤ length xs
+starts-length [] xs _ = omega
+starts-length (y ∷ ys) [] h = absurd (grind (h))
+starts-length (y ∷ ys) (x ∷ xs) h = let ih = starts-length ys xs (grind (h)) in omega ih
+
+-- What a whole-segment prefix says of the byte after it.
+pub prefix-ends : (id location : List ℕ) → prefixes id location ≡ true
+  → (length id ≤ length location) × ((length id ≡ length location) ⊎ (byte_is location (length id) 47 ≡ true))
+prefix-ends id location h =
+  let fits = starts-length id location (grind (h)) in
+  elim (bool-cases (eqb (length location) (length id))) [
+    inl same ↦ (fits, inl (grind (same)))
+  | inr other ↦ (fits, inr (grind (h, other)))
+  ]
+
+-- The id `longest_id` picks is a whole-segment prefix, when the one it started with was.
+pub longest-prefixes : {S : Type 0} (txt : S → List ℕ) (ids : List S) (location : List ℕ) (best : Option S) (s : S)
+  → ((b : S) → best ≡ Some b → prefixes (txt b) location ≡ true)
+  → longest_id txt ids location best ≡ Some s → prefixes (txt s) location ≡ true
+longest-prefixes txt [] location best s good h = good s h
+longest-prefixes txt (t ∷ rest) location best s good h =
+  let pick = (ltb 0 (length (txt t)) && prefixes (txt t) location)
+      && elim best [ None ↦ true | Some b ↦ leb (length (txt b)) (length (txt t)) ] in
+  elim (bool-cases pick) [
+    inl taken ↦
+      longest-prefixes txt rest location (Some t) s
+        (λ b e. let same : t ≡ b = cc in subst (λ c. prefixes (txt c) location ≡ true) same (grind (taken)))
+        (grind (h, taken))
+  | inr kept ↦ longest-prefixes txt rest location best s good (grind (h, kept))
+  ]
+
+-- The third segment ends at a `/`, or at the end.
+pub segments-end-at : (k : ℕ) (xs : List ℕ)
+  → (segments_end k xs ≡ length xs) ⊎ (byte_is xs (segments_end k xs) 47 ≡ true)
+segments-end-at k [] = inl refl
+segments-end-at k (x ∷ xs) = elim (bool-cases (eqb x 47)) [
+    inl slash ↦ elim (bool-cases (eqb k 1)) [
+        inl last ↦ inr (grind (slash, last))
+      | inr more ↦ elim (segments-end-at (k - 1) xs) [
+            inl at_end ↦ inl (grind (slash, more, at_end))
+          | inr at_slash ↦ inr (grind (slash, more, at_slash))
+          ]
+      ]
+  | inr other ↦ elim (segments-end-at k xs) [
+        inl at_end ↦ inl (grind (other, at_end))
+      | inr at_slash ↦ inr (grind (other, at_slash))
+      ]
+  ]
+
+-- A run of `/` from `a`, where `a` holds a `/` or is the end, ends at a character
+-- boundary: after a `/`, or at the end.
+pub slashes-boundary : (xs : List ℕ) (a : ℕ) → is_utf8 xs ≡ true → a ≤ length xs
+  → (a ≡ length xs) ⊎ (byte_is xs a 47 ≡ true) → IsBoundary xs (run_end is_slash xs a)
+slashes-boundary xs a utf8 fits at = elim (bool-cases (ltb a (run_end is_slash xs a))) [
+    inl moved ↦
+      let p = run_end is_slash xs a in
+      let lt : a < p = grind (moved) in
+      let last = run_end-passes is_slash xs a (p - 1) (omega lt) (omega lt) in
+      elim (opt-cases (get_elem? xs (p - 1))) [
+        inl gone ↦ absurd (grind (last, gone))
+      | inr got ↦
+          let slash : got.0 ≡ 47 = grind (last, got.1) in
+          let found : get_elem? xs (p - 1) ≡ some 47 = got.1 ∙ ap some slash in
+          subst (λ q. IsBoundary xs q) (omega lt) (after_ascii xs (p - 1) 47 utf8 found (omega))
+      ]
+  | inr still ↦
+      let same : run_end is_slash xs a ≡ a = grind (still) in
+      elim at [
+        inl at_end ↦
+          let e : run_end is_slash xs a ≡ length xs = same ∙ at_end in
+          subst (λ q. IsBoundary xs q) (sym e)
+            (omega, λ byte _ got. absurd (grind (got, get_elem?-eq-none)))
+      | inr slash ↦
+          let runs = run_end-fails is_slash xs a in
+          absurd (grind (runs, same, slash))
+      ]
+  ]
+
+-- A `/`, or the end, is a character boundary.
+pub slash-boundary : (xs : List ℕ) (a : ℕ) → a ≤ length xs
+  → (a ≡ length xs) ⊎ (byte_is xs a 47 ≡ true) → IsBoundary xs a
+slash-boundary xs a fits at = elim at [
+    inl at_end ↦ (fits, λ byte _ got. absurd (grind (got, get_elem?-eq-none, at_end)))
+  | inr slash ↦ elim (opt-cases (get_elem? xs a)) [
+        inl gone ↦ absurd (grind (slash, gone))
+      | inr got ↦
+          let is : got.0 ≡ 47 = grind (slash, got.1) in
+          before_ascii xs a 47 (got.1 ∙ ap some is) (omega)
+      ]
+  ]
+
+-- ---- The fragment
+
+-- The last byte, or none, holds no `-L`.
+pub upto-tail : (xs : List ℕ) (i : ℕ) → i ≤ length xs → length xs ≤ i + 1
+  → upto (starts (45 ∷ 76 ∷ [])) (drop i xs) ≡ length xs - i
+upto-tail xs i fits short = elim (bool-cases (ltb i (length xs))) [
+    inl inside ↦ elim (opt-cases (get_elem? xs i)) [
+        inl gone ↦ absurd (inside-some xs i (grind (inside)) gone)
+      | inr got ↦
+          let split : drop i xs ≡ got.0 ∷ drop (i + 1) xs = drop_next xs i got.1 in
+          let rest : drop (i + 1) xs ≡ [] = drop_of_length-le xs (omega short) in
+          let one : length xs - i ≡ 1 = grind (inside, short) in
+          grind (split, rest, one)
+      ]
+  | inr outside ↦
+      let none_left : drop i xs ≡ [] = drop_of_length-le xs (grind (outside)) in
+      grind (none_left, outside, fits)
+  ]
+
+-- Every byte of a run of digits is a digit.
+pub digits-at : (xs : List ℕ) (i c : ℕ) → run_digits xs ≡ true → get_elem? xs i ≡ some c → is_dec c ≡ true
+digits-at [] i c _ got = absurd (grind (got))
+digits-at (x ∷ rest) zero c h got = grind (h, got)
+digits-at (x ∷ rest) (suc i) c h got = digits-at rest i c (grind (h)) got
+
+-- The number only grows as digits are read.
+pub digits-grow : (acc : ℕ) (ys : List ℕ) → acc ≤ digits_value acc ys
+digits-grow acc [] = omega
+digits-grow acc (y ∷ ys) = let ih = digits-grow (acc * 10 + (y - 48)) ys in omega ih
+
+-- Past `u32::MAX` on the way, past it at the end.
+pub number-over : (xs : List ℕ) (i value c : ℕ) → get_elem? xs i ≡ some c
+  → digits_value 0 xs ≡ digits_value value (drop i xs)
+  → 4294967296 ≤ value * 10 + (c - 48) → number xs ≡ none
+number-over xs i value c got same big =
+  let split : drop i xs ≡ c ∷ drop (i + 1) xs = drop_next xs i got in
+  let grows = digits-grow (value * 10 + (c - 48)) (drop (i + 1) xs) in
+  let total : digits_value 0 xs ≡ digits_value (value * 10 + (c - 48)) (drop (i + 1) xs) =
+    same ∙ ap (λ ys. digits_value value ys) split in
+  grind (total, grows, big)
+
+-- ---- The token
+
+-- Whether a whitespace character starts the rest at `i` is `space_at` at `i`.
+pub space-drop : (xs : List ℕ) (i : ℕ) → is_space (drop i xs) ≡ space_at xs i
+space-drop xs i =
+  let b0 = get-drop-at xs i 0 in
+  let b1 = get-drop-at xs i 1 in
+  let b2 = get-drop-at xs i 2 in
+  grind (b0, b1, b2)
+
+-- ---- `anchor::parse`
+
+-- A text that starts with `ys` holds the bytes of `ys` where `ys` does.
+pub starts-get : (ys xs : List ℕ) (i c : ℕ) → starts ys xs ≡ true → get_elem? ys i ≡ some c
+  → get_elem? xs i ≡ some c
+starts-get [] xs i c _ g = absurd (grind (g))
+starts-get (y ∷ ys) [] i c h _ = absurd (grind (h))
+starts-get (y ∷ ys) (x ∷ xs) zero c h g = grind (h, g)
+starts-get (y ∷ ys) (x ∷ xs) (suc i) c h g = starts-get ys xs i c (grind (h)) g
+
+-- `byte_is` says which byte is there.
+pub byte-at : (xs : List ℕ) (i b : ℕ) → byte_is xs i b ≡ true → get_elem? xs i ≡ some b
+byte-at xs i b h = elim (opt-cases (get_elem? xs i)) [
+    inl gone ↦ absurd (grind (h, gone))
+  | inr got ↦ grind (h, got.1)
+  ]
+
+-- An ASCII byte `b`, or the end, is a character boundary.
+pub ascii-boundary : (xs : List ℕ) (a b : ℕ) → b < 128 → a ≤ length xs
+  → (a ≡ length xs) ⊎ (byte_is xs a b ≡ true) → IsBoundary xs a
+ascii-boundary xs a b small fits at = elim at [
+    inl at_end ↦ (fits, λ byte _ got. absurd (grind (got, get_elem?-eq-none, at_end)))
+  | inr here ↦ before_ascii xs a b (byte-at xs a b here) small
+  ]
+
+-- The first position whose suffix passes `p` is at most the length.
+pub upto-le : (p : List ℕ → Bool) (xs : List ℕ) → upto p xs ≤ length xs
+upto-le p [] = omega
+upto-le p (x ∷ xs) =
+  let ih = upto-le p xs in
+  elim (bool-cases (p (x ∷ xs))) [ inl hit ↦ grind (hit) | inr miss ↦ grind (miss, ih) ]
+
+-- Inside the text, the suffix at the first position whose suffix passes `p` passes.
+pub upto-found : (p : List ℕ → Bool) (xs : List ℕ) → upto p xs < length xs → p (drop (upto p xs) xs) ≡ true
+upto-found p [] lt = absurd (grind (lt))
+upto-found p (x ∷ xs) lt = elim (bool-cases (p (x ∷ xs))) [
+    inl hit ↦ grind (hit)
+  | inr miss ↦ let ih = upto-found p xs (grind (lt, miss)) in grind (ih, miss)
+  ]
+
+-- The first `b`, when there is one, is a `b`.
+pub upto-byte : (xs : List ℕ) (b : ℕ) → upto (starts (b ∷ [])) xs < length xs
+  → byte_is xs (upto (starts (b ∷ [])) xs) b ≡ true
+upto-byte xs b lt =
+  let u = upto (starts (b ∷ [])) xs in
+  let found : starts (b ∷ []) (drop u xs) ≡ true = upto-found (starts (b ∷ [])) xs lt in
+  let at : get_elem? (drop u xs) 0 ≡ some b = starts-get (b ∷ []) (drop u xs) 0 b found refl in
+  let shift = get-drop-at xs u 0 in
+  grind (at, shift)
+
+-- The first ASCII byte `b`, or the end, is a character boundary.
+pub first-byte-boundary : (xs : List ℕ) (b : ℕ) → b < 128 → IsBoundary xs (upto (starts (b ∷ [])) xs)
+first-byte-boundary xs b small =
+  let u = upto (starts (b ∷ [])) xs in
+  let le = upto-le (starts (b ∷ [])) xs in
+  elim (bool-cases (ltb u (length xs))) [
+    inl inside ↦ ascii-boundary xs u b small le (inr (upto-byte xs b (grind (inside))))
+  | inr outside ↦ ascii-boundary xs u b small le (inl (grind (outside, le)))
+  ]
+
+-- A whitespace character starts with a lead byte, so it is at a character boundary.
+pub space-lead : (xs : List ℕ) (i : ℕ) → space_at xs i ≡ true → IsBoundary xs i
+space-lead xs i h = elim (opt-cases (get_elem? xs i)) [
+    inl gone ↦ absurd (grind (h, gone))
+  | inr got ↦ (grind (got.1, get_elem?-eq-none), λ byte _ e. grind (h, got.1, e))
+  ]
+
+-- The token ends at a character boundary: at whitespace, or at the end.
+pub space-boundary : (xs : List ℕ) → IsBoundary xs (upto is_space xs)
+space-boundary xs =
+  let u = upto is_space xs in
+  let le = upto-le is_space xs in
+  elim (bool-cases (ltb u (length xs))) [
+    inl inside ↦
+      let found : is_space (drop u xs) ≡ true = upto-found is_space xs (grind (inside)) in
+      space-lead xs u (sym (space-drop xs u) ∙ found)
+  | inr outside ↦
+      let e : u ≡ length xs = grind (outside, le) in
+      (le, λ byte _ got. absurd (grind (got, get_elem?-eq-none, e)))
+  ]
+
+-- The commit's marker is an `@`, and its digits are the run of digits after it.
+pub marker-facts : (xs : List ℕ) (n : ℕ) (m : ℕ × ℕ) → marker_below xs n ≡ some m
+  → (byte_is xs m.0 64 ≡ true) × (m.1 ≡ run_len is_digit (drop (m.0 + 1) xs))
+marker-facts xs zero m h = absurd (grind (h))
+marker-facts xs (suc k) m h =
+  elim (bool-cases (byte_is xs k 64 && leb 7 (run_len is_digit (drop (k + 1) xs)))) [
+    inl hit ↦ grind (h, hit)
+  | inr miss ↦ marker-facts xs k m (grind (h, miss))
+  ]
+
+-- The commit's last digit is ASCII, so the anchor ends at a character boundary.
+pub digits-boundary : (xs : List ℕ) (at d : ℕ) → is_utf8 xs ≡ true → 1 ≤ d
+  → d ≡ run_len is_digit (drop (at + 1) xs) → IsBoundary xs (at + 1 + d)
+digits-boundary xs at d utf8 one run =
+  let q = at + d in
+  let pass = run_end-passes is_digit xs (at + 1) q (omega one) (grind (run, one)) in
+  elim (opt-cases (get_elem? xs q)) [
+    inl gone ↦ absurd (grind (pass, gone))
+  | inr got ↦
+      let small : got.0 < 128 = grind (pass, got.1) in
+      let e : suc q ≡ at + 1 + d = omega in
+      subst (λ p. IsBoundary xs p) e (after_ascii xs q got.0 utf8 got.1 small)
+  ]
+
+-- The commit runs from just after its `@` to the end of its digits.
+pub commit-range : (xs : List ℕ) (n : ℕ) (m : ℕ × ℕ) → is_utf8 xs ≡ true → 1 ≤ m.1
+  → marker_below xs n ≡ some m → IsRange xs (m.0 + 1) (m.0 + 1 + m.1)
+commit-range xs n m utf8 one found =
+  let facts = marker-facts xs n m found in
+  ( omega
+  , subst (λ p. IsBoundary xs p) (omega) (after_ascii xs m.0 64 utf8 (byte-at xs m.0 64 facts.0) (omega))
+  , digits-boundary xs m.0 m.1 utf8 one facts.1 )

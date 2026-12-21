@@ -1,0 +1,707 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Hosts ⦃this_target : ThisTarget⦄ where
+
+-- The bearer token, the `Host` and `Origin` refusal, and the connection source, against
+-- specs/Policy.antt.
+
+from Prim.Native.Nat use suc, zero, ◌/◌, ◌%◌, ◌^◌
+from Rattle.core.specs.Lemmas.Traits.Cmp use by_bool
+from Rattle.core.specs.Lemmas.Text.Characters use utf8_of_ascii
+from Rattle.core.specs.Text.Str use IsAscii, in_lowercase
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.exo_http_rt.crate.needs use
+    parse-ascii_text-returns-goal, policy-bearer-returns-goal,
+    parse-path_start-returns-then-b-eq63-goal, parse-path_start-returns-in-None-goal,
+    parse-path_start-loop-rest-preserved-goal,
+    policy-after_scheme-returns-in-None-goal, policy-after_scheme-returns-then-slashes-goal,
+    policy-after_scheme-loop-rest-preserved-goal, policy-target_authority-returns-goal,
+    policy-split_bracketed-returns-in_err-host-goal, policy-split_bracketed-returns-in_err-after-goal,
+    policy-split_bracketed-returns-then-not-all_ipv6-goal, policy-split_bracketed-returns-goal,
+    policy-split_plain-returns-in_err-digits-goal, policy-name_host-returns-in-Err-goal,
+    policy-source_of-returns-goal, policy-impl-Source-name-returns-goal
+from Rattle.exo_http_rt.crate.proofs.Grammar use ci_bool, find_some, empty_of_length
+from Rattle.exo_http_rt.specs use
+    all, text_byte, drop_ows, trim_ows, find_byte, count_name, first_value, same_ci, list_eq,
+    authorization_name, bearer_scheme, bearer_of, bearer_t,
+    host_byte, ipv6_byte, has_byte, port, host_pair, name_host, port_then, split_plain, bracket_rest,
+    split_bracketed, split_t, after_sep, slashes, path_start, target_authority,
+    octets_of, source_t, v4_name, v6_name, decimal_digits, decimal_digits_fuel, hex_digits, hex_digits_fuel
+from Rattle.std.specs.System.Net use of_octets, segments_of
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
+from Rattle.core.specs.Sequences.Slice use Gets
+from Rattle.core.specs.Text.Char use is_ascii_alphanumeric
+from std.Option use none, some
+from native.List use length-take_of_le
+from std.List use append_assoc, reverse, reverse-cons
+from native.List use get_elem?, get_or
+from std.Path use ap, refl, sym, subst, ◌∙◌
+from RattleGenerated.Prelude use
+    ℕ, Bool, List, Option, None, Some, [], cond, drop, eqb, leb, length, ltb, not, take, true, false,
+    inl, inr, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌++◌, ◌∷◌, ◌&&◌, ◌||◌
+
+-- ---- Bytes that all pass a test
+
+pub all_app : (p : ℕ → Bool) (a b : List ℕ) → all p a ≡ true → all p b ≡ true → all p (a ++ b) ≡ true
+all_app p [] b _ hb = hb
+all_app p (x ∷ xs) b ha hb =
+  let hx : p x ≡ true = grind only ha in
+  let hxs : all p xs ≡ true = grind only ha in
+  let tail : all p (xs ++ b) ≡ true = all_app p xs b hxs hb in
+  grind only (hx, tail)
+
+pub all_reverse : (p : ℕ → Bool) (a : List ℕ) → all p a ≡ true → all p (reverse a) ≡ true
+all_reverse p [] _ = refl
+all_reverse p (x ∷ xs) ha =
+  let hx : p x ≡ true = grind only ha in
+  let hxs : all p xs ≡ true = grind only ha in
+  let last : all p [ x ] ≡ true = grind only hx in
+  subst (λ l. all p l ≡ true) (sym (reverse-cons x xs))
+    (all_app p (reverse xs) [ x ] (all_reverse p xs hxs) last)
+
+pub all_drop_ows : (p : ℕ → Bool) (a : List ℕ) → all p a ≡ true → all p (drop_ows a) ≡ true
+all_drop_ows p [] _ = refl
+all_drop_ows p (x ∷ xs) ha =
+  let hxs : all p xs ≡ true = grind only ha in
+  by_bool (eqb x 32 || eqb x 9)
+    (λ blank. rw blank (all_drop_ows p xs hxs))
+    (λ kept. rw kept ha)
+
+pub all_trim : (p : ℕ → Bool) (a : List ℕ) → all p a ≡ true → all p (trim_ows a) ≡ true
+all_trim p a ha =
+  all_reverse p (drop_ows (reverse (drop_ows a)))
+    (all_drop_ows p (reverse (drop_ows a)) (all_reverse p (drop_ows a) (all_drop_ows p a ha)))
+
+pub all_drop : (p : ℕ → Bool) (n : ℕ) (a : List ℕ) → all p a ≡ true → all p (drop n a) ≡ true
+all_drop p zero a ha = ha
+all_drop p (suc n) [] ha = refl
+all_drop p (suc n) (x ∷ xs) ha =
+  let hxs : all p xs ≡ true = grind only ha in
+  all_drop p n xs hxs
+
+-- A test that only ASCII bytes pass.
+pub ascii_of_all : (p : ℕ → Bool) → ((b : ℕ) → p b ≡ true → b < 128)
+    → (bytes : List ℕ) → all p bytes ≡ true → IsAscii bytes
+ascii_of_all p small [] _ i _ below _ = absurd (grind only below)
+ascii_of_all p small (b ∷ bs) holds zero byte _ found =
+  let head : b ≡ byte = grind only found in
+  let yes_b : p b ≡ true = grind only holds in
+  subst (λ k. k < 128) head (small b yes_b)
+ascii_of_all p small (b ∷ bs) holds (suc i) byte below found =
+  let rest : all p bs ≡ true = grind only holds in
+  let later : get_elem? bs i ≡ Some byte = grind only found in
+  ascii_of_all p small bs rest i byte (omega only below) later
+
+pub text_small : (b : ℕ) → text_byte b ≡ true → b < 128
+text_small b ok = grind only ok
+
+pub text_utf8 : (bytes : List ℕ) → all text_byte bytes ≡ true → IsUtf8 bytes
+text_utf8 bytes ok = utf8_of_ascii bytes (ascii_of_all text_byte text_small bytes ok)
+
+-- ---- `ascii_text`
+
+pub parse-ascii_text-returns {𝓁} : parse-ascii_text-returns-goal {𝓁}
+parse-ascii_text-returns known =
+  let ended : known.loop-b.b-iterator ≡ [] = grind (known.next.ensures.value, known.in-None.is) in
+  let ok : all text_byte known.args.value.now ≡ true =
+    known.loop-b.invariant ∙ ap (all text_byte) ended in
+  elim known.match-from_utf8.branch [
+    | inl way ↦
+        let text : way.in-Ok.field-0.now ≡ known.args.value.now =
+          grind (known.from_utf8.ensures.value, way.in-Ok.is) in
+        rw way.value-is (ok, text)
+    | inr way ↦
+        let refused : ¬ (IsUtf8 known.args.value.now) =
+          grind (known.from_utf8.ensures.value, way.in-Err.is) in
+        absurd (refused (text_utf8 known.args.value.now ok))
+  ]
+
+-- ---- `bearer`
+
+-- `ascii_text` gives back text it is sure to take.
+text_some : {S : Type 0} (get : S → List ℕ) (r : Option S) (w : List ℕ) (spec : Option (List ℕ))
+    → elim r [ None ↦ all text_byte w ≡ false | Some t ↦ (all text_byte w ≡ true) × (get t ≡ w) ]
+    → all text_byte w ≡ true
+    → spec ≡ Some w
+    → elim r [ None ↦ spec ≡ None | Some t ↦ spec ≡ Some (get t) ]
+text_some get None w spec gave ok picked = absurd (grind only (gave, ok))
+text_some get (Some t) w spec gave ok picked = picked ∙ ap Some (sym gave.1)
+
+-- `bearer_t` on one `Authorization` field of text with a space in it.
+bearer_at : (fields : List (List ℕ × List ℕ)) (v : List ℕ) (sp : ℕ)
+    → count_name fields authorization_name ≡ 1
+    → first_value fields authorization_name ≡ Some v
+    → all text_byte v ≡ true
+    → find_byte v 32 ≡ Some sp
+    → bearer_t fields ≡
+        cond (same_ci (take sp v) bearer_scheme && not (eqb (length (trim_ows (drop (sp + 1) v))) 0))
+          (Some (trim_ows (drop (sp + 1) v))) None
+bearer_at fields v sp one first text found = rw (one, first, text, found) refl
+
+pub policy-bearer-returns {𝓁} : policy-bearer-returns-goal {𝓁}
+policy-bearer-returns known =
+  let fields = known.args.head.now.headers.entries in
+  let v = known.in-Single.field-0.now in
+  let single : (count_name fields authorization_name ≡ 1) × (first_value fields authorization_name ≡ Some v) =
+    grind (known.one.ensures.value, known.in-Single.is) in
+  let texted : (all text_byte v ≡ true) × (known.in_ok-ascii_text.field-0.now ≡ v) =
+    grind (known.ascii_text.ensures.value, known.in_ok-ascii_text.is) in
+  let bytes_v : known.as_bytes-text.result.now ≡ v = known.as_bytes-text.ensures.same ∙ texted.1 in
+  let sp = known.in_ok-space.field-0 in
+  let found : find_byte v 32 ≡ Some sp =
+    subst (λ b. find_byte b 32 ≡ Some sp) bytes_v
+      (sym known.find_byte-space.ensures.value ∙ known.in_ok-space.is) in
+  let inside : sp < length v = (find_some v 32 sp found).0 in
+  let scheme : known.in_ok-scheme.field-0.now ≡ take sp v =
+    grind (known.get-scheme.ensures.value, known.in_ok-scheme.is, bytes_v) in
+  let wide : sp + 1 < 18446744073709551616 =
+    omega (inside, known.ranges-value.value-length, known.wide_words.address_space) in
+  let start : known.saturating_add.result ≡ sp + 1 = grind (known.saturating_add.ensures.value, wide) in
+  let rest : known.in_ok-get.field-0.now ≡ drop (sp + 1) v =
+    grind (known.get.ensures.value, known.in_ok-get.is, bytes_v, start) in
+  let token : known.trim_ows-token.result.now ≡ trim_ows (drop (sp + 1) v) =
+    known.trim_ows-token.ensures.value ∙ ap trim_ows rest in
+  let spec = bearer_at fields v sp single.0 single.1 texted.0 found in
+  let ci : known.eq_ignore_ascii_case.result ≡ same_ci (take sp v) bearer_scheme =
+    rw (sym scheme) (ci_bool known.in_ok-scheme.field-0.now bearer_scheme known.eq_ignore_ascii_case.result
+      known.eq_ignore_ascii_case.ensures.value.0 known.eq_ignore_ascii_case.ensures.value.1) in
+  let tok_text : all text_byte known.trim_ows-token.result.now ≡ true =
+    subst (λ l. all text_byte l ≡ true) (sym token)
+      (all_trim text_byte (drop (sp + 1) v) (all_drop text_byte (sp + 1) v texted.0)) in
+  elim known.after-if-eq_ignore_ascii_case.branch [
+    | inl way ↦
+        let named : same_ci (take sp v) bearer_scheme ≡ true = sym ci ∙ way.if-eq_ignore_ascii_case.is in
+        let full : eqb (length (trim_ows (drop (sp + 1) v))) 0 ≡ false =
+          sym (way.is_empty.ensures.value ∙ ap (λ l. eqb (length l) 0) token) ∙ way.if-not-is_empty.is in
+        let picked : bearer_t fields ≡ Some known.trim_ows-token.result.now =
+          spec ∙ rw (named, full) (ap Some (sym token)) in
+        rw way.value-is (text_some (λ t. t.now) way.ascii_text-then-not-is_empty.result
+          known.trim_ows-token.result.now (bearer_t fields)
+          way.ascii_text-then-not-is_empty.ensures.value tok_text picked)
+    | inr way ↦
+        rw way.value-is (elim way.not-then-eq_ignore_ascii_case.branch [
+          | inl w ↦
+              let other : same_ci (take sp v) bearer_scheme ≡ false = sym ci ∙ w.if-eq_ignore_ascii_case.is in
+              spec ∙ rw other refl
+          | inr w ↦
+              let named : same_ci (take sp v) bearer_scheme ≡ true = sym ci ∙ w.if-eq_ignore_ascii_case.is in
+              let blank : eqb (length (trim_ows (drop (sp + 1) v))) 0 ≡ true =
+                sym (w.is_empty.ensures.value ∙ ap (λ l. eqb (length l) 0) token) ∙ w.if-not-is_empty.is in
+              spec ∙ rw (named, blank) refl
+        ])
+  ]
+
+-- ---- Slices that cannot miss
+
+missed_get : {A : Type 0} {Fits : Type 0} {Picks : A → Type 0} {result : Option A}
+    → Gets Fits Picks result → result ≡ none → Fits → ⊥
+missed_get {Fits = Fits} {Picks = Picks} got is = subst (λ it. Gets Fits Picks it) is got
+
+-- A range that fits gives the part it picks.
+slice_some : {A : Type 0} {Fits : Type 0} (now : A → List ℕ) (want : List ℕ) (spec : Option (List ℕ))
+    (r : Option A)
+    → Gets Fits (λ part. now part ≡ want) r → Fits → spec ≡ Some want
+    → elim r [ None ↦ spec ≡ None | Some part ↦ spec ≡ Some (now part) ]
+slice_some now want spec (some part) got fits picked = picked ∙ ap Some (sym got.1)
+slice_some now want spec none got fits picked = absurd (got fits)
+
+-- ---- `path_start`
+
+pub parse-path_start-returns-then-b-eq63 {𝓁} : parse-path_start-returns-then-b-eq63-goal {𝓁}
+unfolding path_start
+parse-path_start-returns-then-b-eq63 known =
+  let inv = known.loop-rest.invariant in
+  let b = known.in-Some.field-0.0.now in
+  let tail = known.in-Some.field-0.1.now in
+  let step : known.loop-rest.rest.now ≡ b ∷ tail = grind (known.split_first.ensures.value, known.in-Some.is) in
+  let stop : path_start (b ∷ tail) ≡ 0 =
+    elim known.after-if-b-eq47-in-Some.branch [
+      | inl way ↦ rw way.if-b-eq47.is refl
+      | inr way ↦
+          let no47 : eqb b 47 ≡ false = grind only way.if-b-eq47.is in
+          rw (no47, way.if-b-eq63.is) refl
+    ] in
+  omega only (inv.1, ap path_start step, stop)
+
+pub parse-path_start-returns-in-None {𝓁} : parse-path_start-returns-in-None-goal {𝓁}
+unfolding path_start
+parse-path_start-returns-in-None known =
+  let inv = known.loop-rest.invariant in
+  let size : length known.loop-rest.rest.now ≡ 0 =
+    grind (known.split_first.ensures.value, known.in-None.is) in
+  let ended : known.loop-rest.rest.now ≡ [] = empty_of_length known.loop-rest.rest.now size in
+  let stop : path_start known.loop-rest.rest.now ≡ 0 = ap path_start ended in
+  omega only (inv.1, stop)
+
+pub parse-path_start-loop-rest-preserved {𝓁} : parse-path_start-loop-rest-preserved-goal {𝓁}
+unfolding path_start
+parse-path_start-loop-rest-preserved known =
+  let inv = known.loop-rest.invariant in
+  let b = known.in-Some.field-0.0.now in
+  let tail = known.in-Some.field-0.1.now in
+  let step : known.loop-rest.rest.now ≡ b ∷ tail = grind (known.split_first.ensures.value, known.in-Some.is) in
+  let no47 : eqb b 47 ≡ false = grind only known.if-b-eq47.is in
+  let no63 : eqb b 63 ≡ false = grind only known.if-b-eq63.is in
+  let more : path_start (b ∷ tail) ≡ suc (path_start tail) = rw (no47, no63) refl in
+  let sized : length known.loop-rest.rest.now ≡ suc (length tail) = ap length step in
+  (omega only (inv.0, sized, known.n.is), omega only (inv.1, ap path_start step, more, known.n.is))
+
+-- ---- `after_scheme`
+
+pub slashes_long : (l : List ℕ) → slashes l ≡ true → 2 ≤ length l
+slashes_long [] h = absurd (grind only h)
+slashes_long (a ∷ []) h = absurd (grind only h)
+slashes_long (a ∷ b ∷ r) h = grind
+
+pub policy-after_scheme-returns-in-None {𝓁} : policy-after_scheme-returns-in-None-goal {𝓁}
+unfolding after_sep
+policy-after_scheme-returns-in-None known =
+  let size : length known.loop-rest.rest.now ≡ 0 =
+    grind (known.split_first.ensures.value, known.in-None.is) in
+  let ended : known.loop-rest.rest.now ≡ [] = empty_of_length known.loop-rest.rest.now size in
+  known.loop-rest.invariant ∙ ap after_sep ended
+
+pub policy-after_scheme-returns-then-slashes {𝓁} : policy-after_scheme-returns-then-slashes-goal {𝓁}
+unfolding after_sep
+policy-after_scheme-returns-then-slashes known =
+  let first = known.in-Some.field-0.0.now in
+  let tail = known.in-Some.field-0.1.now in
+  let step : known.loop-rest.rest.now ≡ first ∷ tail = grind (known.split_first.ensures.value, known.in-Some.is) in
+  let sl : slashes tail ≡ true = sym known.slashes.ensures.value ∙ known.if-slashes.is in
+  let colon : eqb first 58 ≡ true = grind only known.if-first-eq58.is in
+  let hit : after_sep (first ∷ tail) ≡ Some (drop 2 tail) = rw (colon, sl) refl in
+  slice_some (λ part. part.now) (drop 2 tail) (after_sep known.args.bytes.now) known.get.result
+    known.get.ensures.value (slashes_long tail sl)
+    (known.loop-rest.invariant ∙ ap after_sep step ∙ hit)
+
+pub policy-after_scheme-loop-rest-preserved {𝓁} : policy-after_scheme-loop-rest-preserved-goal {𝓁}
+unfolding after_sep
+policy-after_scheme-loop-rest-preserved known =
+  let first = known.in-Some.field-0.0.now in
+  let tail = known.in-Some.field-0.1.now in
+  let step : known.loop-rest.rest.now ≡ first ∷ tail = grind (known.split_first.ensures.value, known.in-Some.is) in
+  let passed : (eqb first 58 && slashes tail) ≡ false =
+    elim known.not-then-first-eq58.branch [
+      | inl way ↦
+          let other : eqb first 58 ≡ false = grind only way.if-first-eq58.is in
+          rw other refl
+      | inr way ↦
+          let colon : eqb first 58 ≡ true = grind only way.if-first-eq58.is in
+          let none_sl : slashes tail ≡ false = sym way.slashes.ensures.value ∙ way.if-slashes.is in
+          rw (colon, none_sl) refl
+    ] in
+  let skip : after_sep (first ∷ tail) ≡ after_sep tail = rw passed refl in
+  known.loop-rest.invariant ∙ ap after_sep step ∙ skip
+
+-- ---- `target_authority`
+
+target_at : (b : ℕ) (rest after : List ℕ)
+    → (eqb b 47 || (eqb b 42 && eqb (length rest) 0)) ≡ false
+    → after_sep (b ∷ rest) ≡ Some after
+    → target_authority (b ∷ rest) ≡ Some (take (path_start after) after)
+target_at b rest after plain found = rw (plain, found) refl
+
+pub policy-target_authority-returns {𝓁} : policy-target_authority-returns-goal {𝓁}
+unfolding after_sep
+policy-target_authority-returns known =
+  let after = known.in_ok-after.field-0.now in
+  let found : after_sep known.args.target.now ≡ Some after =
+    grind (known.after_scheme-after.ensures.value, known.in_ok-after.is) in
+  let spec : target_authority known.args.target.now ≡ Some (take (path_start after) after) =
+    elim known.after-match-split_first.branch [
+      | inl way ↦
+          let b = way.in-Some.field-0.0.now in
+          let tail = way.in-Some.field-0.1.now in
+          let step : known.args.target.now ≡ b ∷ tail = grind (known.split_first.ensures.value, way.in-Some.is) in
+          let star : eqb b 42 ≡ true = grind only way.in_42.is in
+          let slash : eqb b 47 ≡ false = grind only way.in_42.is in
+          let long : eqb (length tail) 0 ≡ false = sym way.is_empty.ensures.value ∙ way.if-is_empty.is in
+          let plain : (eqb b 47 || (eqb b 42 && eqb (length tail) 0)) ≡ false = rw (slash, star, long) refl in
+          subst (λ t. target_authority t ≡ Some (take (path_start after) after)) (sym step)
+            (target_at b tail after plain (subst (λ t. after_sep t ≡ Some after) step found))
+      | inr way ↦ elim way.match-split_first.branch [
+          | inl w ↦
+              let b = w.in-Some.field-0.0.now in
+              let tail = w.in-Some.field-0.1.now in
+              let step : known.args.target.now ≡ b ∷ tail = grind (known.split_first.ensures.value, w.in-Some.is) in
+              let other : (eqb b 47 ≡ false) × (eqb b 42 ≡ false) = grind (w.in_default.is) in
+              let plain : (eqb b 47 || (eqb b 42 && eqb (length tail) 0)) ≡ false = rw (other.0, other.1) refl in
+              subst (λ t. target_authority t ≡ Some (take (path_start after) after)) (sym step)
+                (target_at b tail after plain (subst (λ t. after_sep t ≡ Some after) step found))
+          | inr w ↦
+              let size : length known.args.target.now ≡ 0 =
+                grind (known.split_first.ensures.value, w.in-None.is) in
+              let ended : known.args.target.now ≡ [] = empty_of_length known.args.target.now size in
+              let gone : after_sep [] ≡ Some after = subst (λ t. after_sep t ≡ Some after) ended found in
+              absurd (grind only gone)
+        ]
+    ] in
+  slice_some (λ part. part.now) (take known.path_start.result after) (target_authority known.args.target.now)
+    known.get.result known.get.ensures.value known.path_start.ensures.fits
+    (spec ∙ ap (λ n. Some (take n after)) (sym known.path_start.ensures.value))
+
+-- ---- `name_host`, `split_plain` and `split_bracketed`
+
+pub host_small : (b : ℕ) → host_byte b ≡ true → b < 128
+host_small b ok = grind only ok
+
+pub policy-name_host-returns-in-Err {𝓁} : policy-name_host-returns-in-Err-goal {𝓁}
+policy-name_host-returns-in-Err known =
+  let hosty : all host_byte known.args.host.now ≡ true =
+    sym known.all_host.ensures.value ∙ known.if-not-all_host.is in
+  let refused : ¬ (IsUtf8 known.args.host.now) = grind (known.from_utf8.ensures.value, known.in-Err.is) in
+  absurd (refused (utf8_of_ascii known.args.host.now (ascii_of_all host_byte host_small known.args.host.now hosty)))
+
+pub policy-split_plain-returns-in_err-digits {𝓁} : policy-split_plain-returns-in_err-digits-goal {𝓁}
+policy-split_plain-returns-in_err-digits known =
+  let colon = known.in-Some.field-0 in
+  let found : find_byte known.args.authority.now 58 ≡ Some colon =
+    sym known.find_byte.ensures.value ∙ known.in-Some.is in
+  let inside : colon < length known.args.authority.now = (find_some known.args.authority.now 58 colon found).0 in
+  let wide : colon + 1 < 18446744073709551616 =
+    omega (inside, known.ranges.authority-length, known.wide_words.address_space) in
+  let start : known.saturating_add.result ≡ colon + 1 = grind (known.saturating_add.ensures.value, wide) in
+  let fits : known.saturating_add.result ≤ length known.args.authority.now = omega only (start, inside) in
+  absurd (missed_get known.get-digits.ensures.value known.in_err-digits.is fits)
+
+-- What `find_byte(..).is_none()` says of `has_byte`.
+has_of : (host : List ℕ) (o : Option ℕ) (r : Bool)
+    → o ≡ find_byte host 58 → r ≡ elim o [ Some _ ↦ false | None ↦ true ] → has_byte host 58 ≡ not r
+unfolding has_byte
+has_of host none r fo rr = rw (sym fo) (rw rr refl)
+has_of host (some i) r fo rr = rw (sym fo) (rw rr refl)
+
+bracket_refused : (rest : List ℕ) (close : ℕ) → find_byte rest 93 ≡ Some close
+    → (eqb close 0 || not (has_byte (take close rest) 58) || not (all ipv6_byte (take close rest))) ≡ true
+    → split_bracketed rest ≡ None
+bracket_refused rest close found bad = rw (found, bad) refl
+
+bracket_kept : (rest : List ℕ) (close : ℕ) → find_byte rest 93 ≡ Some close
+    → (eqb close 0 || not (has_byte (take close rest) 58) || not (all ipv6_byte (take close rest))) ≡ false
+    → split_bracketed rest ≡ bracket_rest (take close rest) (drop (close + 1) rest)
+bracket_kept rest close found good = rw (found, good) refl
+
+pub policy-split_bracketed-returns-in_err-host {𝓁} : policy-split_bracketed-returns-in_err-host-goal {𝓁}
+policy-split_bracketed-returns-in_err-host known =
+  let rest = known.args.rest.now in
+  let close = known.in_ok-close.field-0 in
+  let found : find_byte rest 93 ≡ Some close = sym known.find_byte-close.ensures.value ∙ known.in_ok-close.is in
+  let inside : close < length rest = (find_some rest 93 close found).0 in
+  let fits : close ≤ length rest = omega only inside in
+  absurd (missed_get known.get-host.ensures.value known.in_err-host.is fits)
+
+pub policy-split_bracketed-returns-in_err-after {𝓁} : policy-split_bracketed-returns-in_err-after-goal {𝓁}
+policy-split_bracketed-returns-in_err-after known =
+  let rest = known.args.rest.now in
+  let close = known.in_ok-close.field-0 in
+  let found : find_byte rest 93 ≡ Some close = sym known.find_byte-close.ensures.value ∙ known.in_ok-close.is in
+  let inside : close < length rest = (find_some rest 93 close found).0 in
+  let wide : close + 1 < 18446744073709551616 =
+    omega (inside, known.ranges.rest-length, known.wide_words.address_space) in
+  let start : known.saturating_add.result ≡ close + 1 = grind (known.saturating_add.ensures.value, wide) in
+  let fits : known.saturating_add.result ≤ length rest = omega only (start, inside) in
+  absurd (missed_get known.get-after.ensures.value known.in_err-after.is fits)
+
+pub policy-split_bracketed-returns-then-not-all_ipv6 {𝓁} : policy-split_bracketed-returns-then-not-all_ipv6-goal {𝓁}
+policy-split_bracketed-returns-then-not-all_ipv6 known =
+  let rest = known.args.rest.now in
+  let close = known.in_ok-close.field-0 in
+  let found : find_byte rest 93 ≡ Some close = sym known.find_byte-close.ensures.value ∙ known.in_ok-close.is in
+  let inside : close < length rest = (find_some rest 93 close found).0 in
+  let host_is : known.in_ok-host.field-0.now ≡ take close rest =
+    grind (known.get-host.ensures.value, known.in_ok-host.is) in
+  let host_len : length known.in_ok-host.field-0.now ≡ close =
+    ap length host_is ∙ length-take_of_le close rest (omega only inside) in
+  let bad : (eqb close 0 || not (has_byte (take close rest) 58) || not (all ipv6_byte (take close rest))) ≡ true =
+    elim known.after-if-is_empty-2.branch [
+      | inl way ↦ elim way.after-if-is_empty-3.branch [
+          | inl w ↦
+              let e : eqb close 0 ≡ true =
+                ap (λ n. eqb n 0) (sym host_len) ∙ sym known.is_empty.ensures.value ∙ w.if-is_empty.is in
+              rw e refl
+          | inr w ↦
+              let fo : w.find_byte.result ≡ find_byte (take close rest) 58 =
+                w.find_byte.ensures.value ∙ ap (λ h. find_byte h 58) host_is in
+              let lacks : has_byte (take close rest) 58 ≡ false =
+                has_of (take close rest) w.find_byte.result w.is_none.result fo w.is_none.ensures.value
+                ∙ ap not w.if-is_none.is in
+              grind only lacks
+        ]
+      | inr way ↦
+          let ip : all ipv6_byte (take close rest) ≡ false =
+            ap (all ipv6_byte) (sym host_is) ∙ sym way.all_ipv6.ensures.value ∙ way.if-not-all_ipv6.is in
+          grind only ip
+    ] in
+  sym (bracket_refused rest close found bad)
+
+pub policy-split_bracketed-returns {𝓁} : policy-split_bracketed-returns-goal {𝓁}
+policy-split_bracketed-returns known =
+  let rest = known.args.rest.now in
+  let close = known.in_ok-close.field-0 in
+  let found : find_byte rest 93 ≡ Some close = sym known.find_byte-close.ensures.value ∙ known.in_ok-close.is in
+  let inside : close < length rest = (find_some rest 93 close found).0 in
+  let host_is : known.in_ok-host.field-0.now ≡ take close rest =
+    grind (known.get-host.ensures.value, known.in_ok-host.is) in
+  let host_len : length known.in_ok-host.field-0.now ≡ close =
+    ap length host_is ∙ length-take_of_le close rest (omega only inside) in
+  let e0 : eqb close 0 ≡ false =
+    ap (λ n. eqb n 0) (sym host_len) ∙ sym known.is_empty.ensures.value ∙ known.if-is_empty.is in
+  let fo : known.find_byte.result ≡ find_byte (take close rest) 58 =
+    known.find_byte.ensures.value ∙ ap (λ h. find_byte h 58) host_is in
+  let has : has_byte (take close rest) 58 ≡ true =
+    has_of (take close rest) known.find_byte.result known.is_none.result fo known.is_none.ensures.value
+    ∙ ap not known.if-is_none.is in
+  let ip : all ipv6_byte (take close rest) ≡ true =
+    ap (all ipv6_byte) (sym host_is) ∙ sym known.all_ipv6.ensures.value ∙ known.if-not-all_ipv6.is in
+  let good : (eqb close 0 || not (has_byte (take close rest) 58) || not (all ipv6_byte (take close rest))) ≡ false =
+    rw (e0, has, ip) refl in
+  let spec = bracket_kept rest close found good in
+  let wide : close + 1 < 18446744073709551616 =
+    omega (inside, known.ranges.rest-length, known.wide_words.address_space) in
+  let start : known.saturating_add.result ≡ close + 1 = grind (known.saturating_add.ensures.value, wide) in
+  let after_is : known.in_ok-after.field-0.now ≡ drop (close + 1) rest =
+    grind (known.get-after.ensures.value, known.in_ok-after.is, start) in
+  elim known.match-split_first.branch [
+    | inl way ↦
+        let size : length known.in_ok-after.field-0.now ≡ 0 =
+          grind (known.split_first.ensures.value, way.in-None.is) in
+        let ended : known.in_ok-after.field-0.now ≡ [] = empty_of_length known.in_ok-after.field-0.now size in
+        rw way.value-is (way.name_host.ensures.value ∙ ap (λ h. name_host h None) host_is
+          ∙ sym (spec ∙ ap (bracket_rest (take close rest)) (sym after_is ∙ ended)))
+    | inr way ↦
+        let c = way.in-Some.field-0.0.now in
+        let digits = way.in-Some.field-0.1.now in
+        let split : known.in_ok-after.field-0.now ≡ c ∷ digits =
+          grind (known.split_first.ensures.value, way.in-Some.is) in
+        let spec2 : split_bracketed rest ≡ bracket_rest (take close rest) (c ∷ digits) =
+          spec ∙ ap (bracket_rest (take close rest)) (sym after_is ∙ split) in
+        rw way.value-is (elim way.match-split_first-in-Some.branch [
+          | inl w ↦
+              let colon : eqb c 58 ≡ true = grind only w.in_58.is in
+              let p = w.in_ok-parse_port.field-0 in
+              let ported : port digits ≡ Some p = sym w.parse_port.ensures.value ∙ w.in_ok-parse_port.is in
+              let tail : bracket_rest (take close rest) (c ∷ digits) ≡ name_host (take close rest) (Some p) =
+                rw (colon, ported) refl in
+              rw w.value-is (w.name_host-in_58.ensures.value ∙ ap (λ h. name_host h (Some p)) host_is
+                ∙ sym (spec2 ∙ tail))
+          | inr w ↦
+              let other : eqb c 58 ≡ false = grind (w.in_default.is) in
+              let tail : bracket_rest (take close rest) (c ∷ digits) ≡ None = rw other refl in
+              rw w.value-is (sym (spec2 ∙ tail))
+        ])
+  ]
+
+-- ---- `source_of`
+
+-- Four bytes that spell `a`, high first, are its octets.
+octets_fixed : (o : List ℕ) (a : ℕ) → length o ≡ 4
+    → ((i x : ℕ) → get_elem? o i ≡ some x → x < 2 ^ 8)
+    → of_octets o ≡ a → o ≡ octets_of a
+octets_fixed [] a len _ _ = absurd (grind only len)
+octets_fixed (_ ∷ []) a len _ _ = absurd (grind only len)
+octets_fixed (_ ∷ _ ∷ []) a len _ _ = absurd (grind only len)
+octets_fixed (_ ∷ _ ∷ _ ∷ []) a len _ _ = absurd (grind only len)
+octets_fixed (w ∷ x ∷ y ∷ z ∷ []) a _ each spelled =
+  let size : 2 ^ 8 ≡ 256 = grind in
+  let bw : w < 2 ^ 8 = each 0 w refl in
+  let bx : x < 2 ^ 8 = each 1 x refl in
+  let b2 : y < 2 ^ 8 = each 2 y refl in
+  let bz : z < 2 ^ 8 = each 3 z refl in
+  let value : ((w * 256 + x) * 256 + y) * 256 + z ≡ a = grind only (spelled, size) in
+  let ew : w ≡ a / 16777216 % 256 = omega only (value, bw, bx, b2, bz, size) in
+  let ex : x ≡ a / 65536 % 256 = omega only (value, bw, bx, b2, bz, size) in
+  let ey : y ≡ a / 256 % 256 = omega only (value, bw, bx, b2, bz, size) in
+  let ez : z ≡ a % 256 = omega only (value, bw, bx, b2, bz, size) in
+  rw ew (rw ex (rw ey (rw ez refl)))
+octets_fixed (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _) a len _ _ = absurd (grind only len)
+
+pub policy-source_of-returns {𝓁} : policy-source_of-returns-goal {𝓁}
+policy-source_of-returns known =
+  elim known.match-peer.branch [
+    | inl way ↦
+        let a = way.in-V4.field-0 in
+        let fixed : way.octets.result ≡ octets_of a =
+          octets_fixed way.octets.result a way.octets.range-length way.octets.range-items
+            way.octets.ensures.value in
+        rw way.value-is (rw way.in-V4.is (ap inl (sym fixed)))
+    | inr way ↦
+        let a = way.in-V6.field-0 in
+        rw way.value-is (rw way.in-V6.is (elim way.match-to_ipv4_mapped.branch [
+          | inl w ↦
+              let hit : eqb (a / 2 ^ 32) 0xffff ≡ true =
+                by_bool (eqb (a / 2 ^ 32) 0xffff) (λ t. t)
+                  (λ f. absurd (grind (way.to_ipv4_mapped.ensures.value, w.in-Some.is, f))) in
+              let field : w.in-Some.field-0 ≡ a % 2 ^ 32 =
+                grind (way.to_ipv4_mapped.ensures.value, w.in-Some.is, hit) in
+              let fixed : w.octets-in-Some.result ≡ octets_of w.in-Some.field-0 =
+                octets_fixed w.octets-in-Some.result w.in-Some.field-0 w.octets-in-Some.range-length
+                  w.octets-in-Some.range-items w.octets-in-Some.ensures.value in
+              rw w.value-is (rw hit (ap inl (sym (fixed ∙ ap octets_of field))))
+          | inr w ↦
+              let miss : eqb (a / 2 ^ 32) 0xffff ≡ false =
+                by_bool (eqb (a / 2 ^ 32) 0xffff)
+                  (λ t. absurd (grind (way.to_ipv4_mapped.ensures.value, w.in-None.is, t))) (λ f. f) in
+              let segs : w.segments-s.result ≡ segments_of a = w.segments-s.ensures.value in
+              let e0 : w.element-s.value ≡ a / 2 ^ 112 % 2 ^ 16 = grind (w.element-s.is, segs) in
+              let e1 : w.element-s-2.value ≡ a / 2 ^ 96 % 2 ^ 16 = grind (w.element-s-2.is, segs) in
+              let e2 : w.element-s-3.value ≡ a / 2 ^ 80 % 2 ^ 16 = grind (w.element-s-3.is, segs) in
+              let e3 : w.element-s-4.value ≡ a / 2 ^ 64 % 2 ^ 16 = grind (w.element-s-4.is, segs) in
+              rw w.value-is (rw miss (rw (e0, e1, e2, e3) refl))
+        ]))
+  ]
+
+-- ---- `Source::name`
+
+abbrev small_byte : ℕ → Bool
+small_byte b = ltb b 128
+
+small_lt : (b : ℕ) → small_byte b ≡ true → b < 128
+small_lt b ok = grind only ok
+
+one_small : (b : ℕ) → b < 128 → all small_byte [ b ] ≡ true
+one_small b under = grind only under
+
+dec_small : (fuel n : ℕ) → all small_byte (decimal_digits_fuel fuel n) ≡ true
+unfolding decimal_digits_fuel
+dec_small zero n = one_small (0x30 + n % 10) (omega)
+dec_small (suc fuel) n =
+  by_bool (ltb n 10)
+    (λ few.
+      let under : n < 10 = grind only few in
+      rw few (one_small (0x30 + n) (omega only under)))
+    (λ many.
+      rw many (all_app small_byte (decimal_digits_fuel fuel (n / 10)) [ 0x30 + n % 10 ]
+        (dec_small fuel (n / 10)) (one_small (0x30 + n % 10) (omega))))
+
+hex_digit_small : (d : ℕ) → d < 16 → cond (ltb d 10) (0x30 + d) (0x61 + (d - 10)) < 128
+hex_digit_small d under =
+  by_bool (ltb d 10)
+    (λ few. rw few (omega only under))
+    (λ many. rw many (omega only under))
+
+hex_small_all : (fuel n : ℕ) → all small_byte (hex_digits_fuel fuel n) ≡ true
+unfolding hex_digits_fuel
+hex_small_all zero n = one_small _ (hex_digit_small (n % 16) (omega))
+hex_small_all (suc fuel) n =
+  by_bool (ltb n 16)
+    (λ few.
+      let under : n < 16 = grind only few in
+      rw few (one_small _ (hex_digit_small n under)))
+    (λ many.
+      rw many (all_app small_byte (hex_digits_fuel fuel (n / 16)) _
+        (hex_small_all fuel (n / 16)) (one_small _ (hex_digit_small (n % 16) (omega)))))
+
+decimal_all_small : (n : ℕ) → all small_byte (decimal_digits n) ≡ true
+unfolding decimal_digits
+decimal_all_small n = dec_small n n
+
+hex_all_small : (n : ℕ) → all small_byte (hex_digits n) ≡ true
+unfolding hex_digits
+hex_all_small n = hex_small_all n n
+
+-- A list's entry, when it is there.
+get_or_some : (l : List ℕ) (i v d : ℕ) → get_elem? l i ≡ some v → get_or l i d ≡ v
+get_or_some [] i v d h = absurd (grind only h)
+get_or_some (x ∷ xs) zero v d h = grind only h
+get_or_some (x ∷ xs) (suc i) v d h = get_or_some xs i v d (grind only h)
+
+v4_small : (o : List ℕ) → all small_byte (v4_name o) ≡ true
+v4_small o =
+  let q1 : all small_byte (decimal_digits (get_or o 0 0) ++ (46 ∷ [])) ≡ true =
+    all_app small_byte (decimal_digits (get_or o 0 0)) ((46 ∷ [])) (decimal_all_small (get_or o 0 0)) refl in
+  let q2 : all small_byte (decimal_digits (get_or o 0 0) ++ (46 ∷ []) ++ decimal_digits (get_or o 1 0)) ≡ true =
+    all_app small_byte (decimal_digits (get_or o 0 0) ++ (46 ∷ [])) (decimal_digits (get_or o 1 0)) q1 (decimal_all_small (get_or o 1 0)) in
+  let q3 : all small_byte (decimal_digits (get_or o 0 0) ++ (46 ∷ []) ++ decimal_digits (get_or o 1 0) ++ (46 ∷ [])) ≡ true =
+    all_app small_byte (decimal_digits (get_or o 0 0) ++ (46 ∷ []) ++ decimal_digits (get_or o 1 0)) ((46 ∷ [])) q2 (refl) in
+  let q4 : all small_byte (decimal_digits (get_or o 0 0) ++ (46 ∷ []) ++ decimal_digits (get_or o 1 0) ++ (46 ∷ []) ++ decimal_digits (get_or o 2 0)) ≡ true =
+    all_app small_byte (decimal_digits (get_or o 0 0) ++ (46 ∷ []) ++ decimal_digits (get_or o 1 0) ++ (46 ∷ [])) (decimal_digits (get_or o 2 0)) q3 (decimal_all_small (get_or o 2 0)) in
+  let q5 : all small_byte (decimal_digits (get_or o 0 0) ++ (46 ∷ []) ++ decimal_digits (get_or o 1 0) ++ (46 ∷ []) ++ decimal_digits (get_or o 2 0) ++ (46 ∷ [])) ≡ true =
+    all_app small_byte (decimal_digits (get_or o 0 0) ++ (46 ∷ []) ++ decimal_digits (get_or o 1 0) ++ (46 ∷ []) ++ decimal_digits (get_or o 2 0)) ((46 ∷ [])) q4 (refl) in
+  let q6 : all small_byte (decimal_digits (get_or o 0 0) ++ (46 ∷ []) ++ decimal_digits (get_or o 1 0) ++ (46 ∷ []) ++ decimal_digits (get_or o 2 0) ++ (46 ∷ []) ++ decimal_digits (get_or o 3 0)) ≡ true =
+    all_app small_byte (decimal_digits (get_or o 0 0) ++ (46 ∷ []) ++ decimal_digits (get_or o 1 0) ++ (46 ∷ []) ++ decimal_digits (get_or o 2 0) ++ (46 ∷ [])) (decimal_digits (get_or o 3 0)) q5 (decimal_all_small (get_or o 3 0)) in
+  q6
+
+v6_small : (s : List ℕ) → all small_byte (v6_name s) ≡ true
+v6_small s =
+  let q1 : all small_byte (hex_digits (get_or s 0 0) ++ (58 ∷ [])) ≡ true =
+    all_app small_byte (hex_digits (get_or s 0 0)) ((58 ∷ [])) (hex_all_small (get_or s 0 0)) refl in
+  let q2 : all small_byte (hex_digits (get_or s 0 0) ++ (58 ∷ []) ++ hex_digits (get_or s 1 0)) ≡ true =
+    all_app small_byte (hex_digits (get_or s 0 0) ++ (58 ∷ [])) (hex_digits (get_or s 1 0)) q1 (hex_all_small (get_or s 1 0)) in
+  let q3 : all small_byte (hex_digits (get_or s 0 0) ++ (58 ∷ []) ++ hex_digits (get_or s 1 0) ++ (58 ∷ [])) ≡ true =
+    all_app small_byte (hex_digits (get_or s 0 0) ++ (58 ∷ []) ++ hex_digits (get_or s 1 0)) ((58 ∷ [])) q2 (refl) in
+  let q4 : all small_byte (hex_digits (get_or s 0 0) ++ (58 ∷ []) ++ hex_digits (get_or s 1 0) ++ (58 ∷ []) ++ hex_digits (get_or s 2 0)) ≡ true =
+    all_app small_byte (hex_digits (get_or s 0 0) ++ (58 ∷ []) ++ hex_digits (get_or s 1 0) ++ (58 ∷ [])) (hex_digits (get_or s 2 0)) q3 (hex_all_small (get_or s 2 0)) in
+  let q5 : all small_byte (hex_digits (get_or s 0 0) ++ (58 ∷ []) ++ hex_digits (get_or s 1 0) ++ (58 ∷ []) ++ hex_digits (get_or s 2 0) ++ (58 ∷ [])) ≡ true =
+    all_app small_byte (hex_digits (get_or s 0 0) ++ (58 ∷ []) ++ hex_digits (get_or s 1 0) ++ (58 ∷ []) ++ hex_digits (get_or s 2 0)) ((58 ∷ [])) q4 (refl) in
+  let q6 : all small_byte (hex_digits (get_or s 0 0) ++ (58 ∷ []) ++ hex_digits (get_or s 1 0) ++ (58 ∷ []) ++ hex_digits (get_or s 2 0) ++ (58 ∷ []) ++ hex_digits (get_or s 3 0)) ≡ true =
+    all_app small_byte (hex_digits (get_or s 0 0) ++ (58 ∷ []) ++ hex_digits (get_or s 1 0) ++ (58 ∷ []) ++ hex_digits (get_or s 2 0) ++ (58 ∷ [])) (hex_digits (get_or s 3 0)) q5 (hex_all_small (get_or s 3 0)) in
+  let q7 : all small_byte (hex_digits (get_or s 0 0) ++ (58 ∷ []) ++ hex_digits (get_or s 1 0) ++ (58 ∷ []) ++ hex_digits (get_or s 2 0) ++ (58 ∷ []) ++ hex_digits (get_or s 3 0) ++ (58 ∷ 58 ∷ 47 ∷ 54 ∷ 52 ∷ [])) ≡ true =
+    all_app small_byte (hex_digits (get_or s 0 0) ++ (58 ∷ []) ++ hex_digits (get_or s 1 0) ++ (58 ∷ []) ++ hex_digits (get_or s 2 0) ++ (58 ∷ []) ++ hex_digits (get_or s 3 0)) ((58 ∷ 58 ∷ 47 ∷ 54 ∷ 52 ∷ [])) q6 (refl) in
+  q7
+
+pub policy-impl-Source-name-returns {𝓁} : policy-impl-Source-name-returns-goal {𝓁}
+policy-impl-Source-name-returns known =
+  let bytes = known.match-self.out in
+  let ascii : all small_byte bytes ≡ true =
+    elim known.match-self.branch [
+      | inl s ↦
+          let o = s.in-V4.field-0 in
+          let g0 = get_or_some o 0 s.element-o.value 0 s.element-o.is in
+          let g1 = get_or_some o 1 s.element-o-2.value 0 s.element-o-2.is in
+          let g2 = get_or_some o 2 s.element-o-3.value 0 s.element-o-3.is in
+          let g3 = get_or_some o 3 s.element-o-4.value 0 s.element-o-4.is in
+          let wrote : known.match-self.out ≡ v4_name o =
+            s.out-is ∙ grind (known.new-out.ensures.value, s.push_decimal.ensures.value, s.push.ensures.value,
+              s.push_decimal-in-V4.ensures.value, s.push-in-V4.ensures.value,
+              s.push_decimal-in-V4-2.ensures.value, s.push-in-V4-2.ensures.value,
+              s.push_decimal-in-V4-3.ensures.value, g0, g1, g2, g3) in
+          subst (λ b. all small_byte b ≡ true) (sym wrote) (v4_small o)
+      | inr s ↦
+          let sg = s.in-V6.field-0 in
+          let g0 = get_or_some sg 0 s.element-s.value 0 s.element-s.is in
+          let g1 = get_or_some sg 1 s.element-s-2.value 0 s.element-s-2.is in
+          let g2 = get_or_some sg 2 s.element-s-3.value 0 s.element-s-3.is in
+          let g3 = get_or_some sg 3 s.element-s-4.value 0 s.element-s-4.is in
+          let tail : s.borrow-extend_from_slice.new ≡ s.borrow-push_hex-in-V6-3.new ++ (58 ∷ 58 ∷ 47 ∷ 54 ∷ 52 ∷ []) =
+            equal_appends s.extend_from_slice.ensures.value in
+          let wrote : known.match-self.out ≡ v6_name sg =
+            s.out-is ∙ grind (known.new-out.ensures.value, s.push_hex.ensures.value, s.push-in-V6.ensures.value,
+              s.push_hex-in-V6.ensures.value, s.push-in-V6-2.ensures.value,
+              s.push_hex-in-V6-2.ensures.value, s.push-in-V6-3.ensures.value,
+              s.push_hex-in-V6-3.ensures.value, tail, g0, g1, g2, g3) in
+          subst (λ b. all small_byte b ≡ true) (sym wrote) (v6_small sg)
+    ] in
+  elim known.match-from_utf8.branch [
+    | inl way ↦
+        let text : way.in-Ok.field-0 ≡ bytes = grind (known.from_utf8.ensures.value, way.in-Ok.is) in
+        rw (way.value-2-is ∙ text) (elim known.match-self.branch [
+          | inl s ↦
+              let o = s.in-V4.field-0 in
+              let g0 = get_or_some o 0 s.element-o.value 0 s.element-o.is in
+              let g1 = get_or_some o 1 s.element-o-2.value 0 s.element-o-2.is in
+              let g2 = get_or_some o 2 s.element-o-3.value 0 s.element-o-3.is in
+              let g3 = get_or_some o 3 s.element-o-4.value 0 s.element-o-4.is in
+              let wrote : known.match-self.out ≡ v4_name o =
+                s.out-is ∙ grind (known.new-out.ensures.value, s.push_decimal.ensures.value, s.push.ensures.value,
+                  s.push_decimal-in-V4.ensures.value, s.push-in-V4.ensures.value,
+                  s.push_decimal-in-V4-2.ensures.value, s.push-in-V4-2.ensures.value,
+                  s.push_decimal-in-V4-3.ensures.value, g0, g1, g2, g3) in
+              rw s.in-V4.is wrote
+          | inr s ↦
+              let sg = s.in-V6.field-0 in
+              let g0 = get_or_some sg 0 s.element-s.value 0 s.element-s.is in
+              let g1 = get_or_some sg 1 s.element-s-2.value 0 s.element-s-2.is in
+              let g2 = get_or_some sg 2 s.element-s-3.value 0 s.element-s-3.is in
+              let g3 = get_or_some sg 3 s.element-s-4.value 0 s.element-s-4.is in
+              let tail : s.borrow-extend_from_slice.new ≡ s.borrow-push_hex-in-V6-3.new ++ (58 ∷ 58 ∷ 47 ∷ 54 ∷ 52 ∷ []) =
+                equal_appends s.extend_from_slice.ensures.value in
+              let wrote : known.match-self.out ≡ v6_name sg =
+                s.out-is ∙ grind (known.new-out.ensures.value, s.push_hex.ensures.value, s.push-in-V6.ensures.value,
+                  s.push_hex-in-V6.ensures.value, s.push-in-V6-2.ensures.value,
+                  s.push_hex-in-V6-2.ensures.value, s.push-in-V6-3.ensures.value,
+                  s.push_hex-in-V6-3.ensures.value, tail, g0, g1, g2, g3) in
+              rw s.in-V6.is wrote
+        ])
+    | inr way ↦
+        let refused : ¬ (IsUtf8 bytes) = grind (known.from_utf8.ensures.value, way.in-Err.is) in
+        absurd (refused (utf8_of_ascii bytes (ascii_of_all small_byte small_lt bytes ascii)))
+  ]

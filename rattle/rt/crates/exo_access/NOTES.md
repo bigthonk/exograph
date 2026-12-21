@@ -10,8 +10,8 @@ Rust twin `//rust/crates/exo_access` beside it.
 | Module | Holds | Contracts |
 |---|---|---|
 | `error.rt` | `Error` with the twin's six variants, `code`, `message` (the reference's `Display`) | none |
-| `identity.rt` | `is_name`, `IdentityKind`, `Identity`, `Chain`, `IdentityTrust`, `Caller` | accessors, `same_identity`, `copy`, `Chain::new`/`then` keep the identities; `Chain` carries the invariant `access.IsChain ids` (1 to 8 identities, no team first, agents after, none twice) |
-| `vault_id.rt` | `VaultKind`, `VaultId`, `same_vault`, `vault_lt` | accessors, `same_vault`, `org`, `unchecked`, `copy` |
+| `identity.rt` | `is_name`, `IdentityKind`, `Identity`, `Chain`, `IdentityTrust`, `Caller`; `split_at_byte`, `pieces`, `read_part` (the parsers' byte-level steps) | accessors, `same_identity`, `copy`, `Chain::new`/`then` keep the identities; `Chain` carries the invariant `access.IsChain ids` (1 to 8 identities, no team first, agents after, none twice); `is_name`, `as_str`, the kind and trust parsers, `text` and `to_strings` are their twins in `specs/Texts.antt`; `Identity::parse`, `Chain::parse` and `IdentityTrust::parse` read back what `text`/`as_str` write (point 10) |
+| `vault_id.rt` | `VaultKind`, `VaultId`, `same_vault`, `vault_lt` | accessors, `same_vault`, `org`, `unchecked`, `copy`; `as_str`, `parse_kind`, `text` are their twins, and `VaultId::parse` reads back what `text` writes (point 10) |
 | `org.rt` | `Ceiling`, `PersonEntry`, `AgentEntry`, `Org`, `OrgBuilder` with the reference's checks and messages | every lookup the decision uses: `has_person`, `has_agent`, `person`, `agent`, `teams_of`, `is_member`, `contains`; `ceiling_all`/`ceiling_none` |
 | `reach.rt` | `Reach`, `owner_of`, `may_act_for`, `reach`, `may_read`, `may_write`, `default_write_vault`, `caller_from_flags`, `caller_from_agent_flag`, and the theorems `reach_never_grows`, `reach_after`, `write_within_read` | each tied to its twin in `specs/Access.antt` |
 | `token.rt` | the token format, `is_id`, `token_id`, `token_hash`, `same_hash`, `format_token`, `RandomSource`, `OsRandom`, `new_token` | `is_id` is its twin; `token_id` returns only an id that `is_id` accepts, cut from a text of the token's shape; `same_hash` is true exactly when the hashes are equal; `format_token` gives `exg_` ++ `hex id` ++ `_` ++ `hex secret` |
@@ -131,6 +131,31 @@ it.
    seeded source is proved to do no IO, and only a caller that names `DirStore` or
    `OsRandom` may.
 
+10. **Texts read back** (`identity.rt`, `vault_id.rt`, `specs/Texts.antt`,
+   `proofs/Texts.antt`). What the crate writes, it reads back:
+   - `Identity::text` is `texts.id_text i` (`<kind>:<name>`), `Chain::to_strings` is
+     `map id_text ids`, and `Chain::text` is `texts.chain_text ids`, the `" > "` join
+     of `to_strings` (`joined arrow`). `Chain::actor` is the last identity
+     (`last`: `get_elem? ids (length ids - 1) ≡ Some result`).
+   - `Identity::parse`, clause `round_trip`: for every identity `i` whose name keeps the
+     name rule (`texts.name_ok`, the twin of `is_name`), a text equal to `id_text i`
+     gives `Ok i`.
+   - `Chain::parse`, clause `round_trip`: for every list `ids` with `access.IsChain ids`
+     (what every `Chain` keeps) whose names keep the rule (`texts.names_ok`), a text
+     equal to `chain_text ids` gives a chain of exactly `ids` (`texts.ok_ids result ≡
+     Some ids`). So `to_strings` of what it gives is `map id_text ids` and its `actor`
+     is the last of `ids`. `Chain::new`'s clause `accepts` (a list with `IsChain` is
+     accepted) is the last step.
+   - `IdentityTrust::parse` is `texts.trust_of` and, clause `round_trip`,
+     `parse(as_str t) ≡ Some t` for both trusts. `IdentityKind::parse` and `parse_kind`
+     are `texts.kind_of` and `texts.vault_kind_of`.
+   - `VaultId::parse`, clause `round_trip`: for every well-formed vault id `v` (the org
+     vault with no name, any other with a name that keeps the rule: `texts.vault_ok`), a
+     text equal to `texts.vault_text v` (`org` or `<kind>/<name>`) gives `Ok v`.
+   The main lemma is `pieces_chain` (`proofs/Texts.antt`): cutting `chain_text ids` at
+   its `>`s and trimming each part gives `map id_text ids`, as the text of an identity
+   is not empty and has no whitespace and no `>` (`Words`, `solid`).
+
 Planted bugs were refused, so these contracts are not vacuous: adding the teams' vaults
 read-only in `base`, keeping every kind in `keep`, skipping an agent's ceiling in
 `narrow`, letting `may_read` answer `true` for a refused chain, and not comparing the
@@ -142,7 +167,10 @@ credential with a missing parent `live`, `state` allowing a line of nine, `line_
 returning a top when a parent is missing, `exchange` building the chain from a prefix,
 `revoke` not setting the time, `is_prunable` not asking for a parent,
 `duration_seconds` allowing 0, `from_json` not checking the parent's id, and
-`token_id` not checking the `_` after the id.
+`token_id` not checking the `_` after the id. For the texts (point 10): `Chain::text`
+joining with `" >"`, and `pieces` keeping the whitespace before a `>`, each left
+goals; false clauses (`split_at_byte` giving the name as the kind, `Identity::parse`
+giving a team, `VaultId::parse` giving the org vault) were refused.
 
 ## How the proof is built
 
@@ -162,6 +190,17 @@ returning a top when a parent is missing, `exchange` building the chain from a p
   `append_assoc`. Nine goals are answered by hand in `proofs/Lib.antt`: the five
   clauses of `reach_never_grows`, the two of `reach_after`, `Chain::new`'s invariant at
   its end, and `insert_sorted`'s early return.
+- The parsers of point 10 are written so that the default tactic proves most of them:
+  each byte-level step is a loop whose state is the arguments of a recursive twin
+  (`pieces_go`, `find_from`, `all_ascii`, `all_rest`), with the invariant "the twin of
+  the whole is the twin of the state and what is left". The loops of `text`,
+  `to_strings`, `is_name`, `byte_at`, `pieces` and `all_ascii`, and the round trips of
+  `split_at_byte`, `Identity::parse`, `IdentityTrust::parse`, `Chain::new`'s
+  `accepts` and the texts themselves took no hand answer. Eight goals are answered by
+  hand: `read_part`'s two (an identity's text is ASCII, so UTF-8), `Chain::parse`'s
+  four (the loop over the parts, with the invariant "if the parts are the texts of
+  `ids`, the identities read so far are the first `i` of `ids`"), and
+  `VaultId::parse`'s two (a case split on the kind, `vault_cases`).
 - Runs: about a dozen `.dev` checks from the first compile to "passes its trial" for
   the access half, and about fifteen for the credential half. Most of its goals fell to
   the default tactic once the loops had invariants (`proofs/Invariants.antt`); the two
@@ -181,9 +220,17 @@ No goal is open. What the contracts leave unsaid:
   They follow from the twin by unfolding, but are not stated as contracts here. The
   reference's `what_a_chain_reaches` and `a_chain_that_is_refused_stays_refused_when_it_grows`
   are ported as tests over this crate's own chains (the latter up to length 4).
-- **Parsing.** `is_name`, `Identity::parse`, `VaultId::parse`, `Chain::parse` and
-  `OrgBuilder` are proved total and free of undefined behaviour, with no functional
-  contract. They are differential-tested.
+- **Parsing.** `is_name`, `IdentityKind::parse`, `parse_kind` and `IdentityTrust::parse`
+  are their twins. `Identity::parse`, `Chain::parse` and `VaultId::parse` are proved to
+  read back every well-formed text the crate writes (point 10), not what they make of
+  any other text: that they refuse what the twin refuses, accept the spacing variants
+  (`a>b`, tabs) and give the twin's error messages is differential-tested only.
+  `OrgBuilder` has no functional contract.
+- **Names of identities.** An `Identity` does not carry `name_ok` as an invariant:
+  `Identity::unchecked` takes names out of an `Org`, whose builder checks them, but no
+  contract says so. So `names_ok ids` is a hypothesis of `Chain::parse`'s round trip,
+  not a fact of every `Chain`. Closing it needs ghost invariants on `PersonEntry`,
+  `AgentEntry` (names and teams) and a `requires` on `unchecked`.
 - **Error messages** carry no contract; they are compared with the Rust twin's.
 
 - **The credential half: what is left unsaid.** That `token_hash` and `log_ref` compute
@@ -216,6 +263,15 @@ length from 0 to 299 bytes and on 100,000 bytes.
 
 Behaviour is the Rust twin's unless listed here; the differential tests check it.
 
+- `Chain::parse` cuts the text at each byte `>` and trims each part of ASCII
+  whitespace byte by byte (`pieces`); `>` is one byte in UTF-8, so the parts are those
+  of `text.split('>')`, and on ASCII `char::is_whitespace` is tab, line feed, vertical
+  tab, form feed, carriage return and space, so the trimmed parts are those of `trim`.
+  A part that is not ASCII after trimming might start or end with a non-ASCII space
+  that `trim` would take off, so then the whole text is read again the reference's
+  way (`parse_chars`). `Identity::parse` and `VaultId::parse` cut at the first byte `:`
+  or `/` (`split_at_byte`), with `split_once` again if a slice is refused, which a
+  text in UTF-8 never makes it do. `text` is built with `push_str`, not `format!`.
 - `Display` and `FromStr` are not implemented: `Identity::text`, `Chain::text`,
   `VaultId::text` and `Error::message` give the same text as the Rust `to_string()`.
 - `Error::Io` keeps the system's message as text (`{ context, message }`) where the
@@ -262,6 +318,19 @@ Each builds the same input in both crates and compares the answers as text:
   field (names, teams, owners, the ceiling for each kind) and the lookups `has_person`,
   `person`, `agent`, `teams_of` and `is_member`.
 
+- the parsers' byte-level steps (`separators_and_spaces_parse_as_in_the_rust_twin`):
+  2,842 texts that put each of 21 spacings (every ASCII whitespace byte, Unicode
+  spaces that `trim` takes off, characters that are not spaces, `é`, NUL) before,
+  after and inside identities and vault ids, around `>`, and as whole parts, through
+  `Identity::parse`, `VaultId::parse` and `Chain::parse` (value, `to_strings` and
+  `actor`, or the error's code and message). A planted `is_space` without the vertical
+  tab failed this test and no other;
+- the round trips of point 10 (`texts_read_back_as_in_the_rust_twin`): every identity
+  and vault id of the test texts, and every chain the 1,884 chain texts of up to three
+  identities and the long ones give, read back from its `text`, compared with the twin's `to_strings`,
+  `actor` and text, and `to_strings` joined with `" > "` is `text`; `IdentityTrust`
+  through both crates.
+
 For the credential half (`credential_tests.rt`):
 
 - `format_rfc3339` on 3,024 times (every calendar edge, both ends of `i64`, and a fixed
@@ -306,9 +375,9 @@ For the credential half (`credential_tests.rt`):
   may not act, revoked or not, at five times around its expiry: the same credential or
   the same refusal.
 
-There are 57 tests. 27 for the access half: 18 for the reference's 19 access tests
+There are 59 tests. 29 for the access half: 18 for the reference's 19 access tests
 (some merged or condensed; what a condensed test drops is covered by the differential
-and property tests), the 2 of its `properties.rs`, and 7 differential ones. 30 for the credential half: the twin's
+and property tests), the 2 of its `properties.rs`, and 9 differential ones. 30 for the credential half: the twin's
 16 tests of `tests/credentials.rs` as 8 (its 10 store bodies run in one test over
 `MemStore` and one over `DirStore`, which is also its disk test of the bodies, and its 6
 others), its 5 other disk tests, its 3 time tests, its 6 hostile tests of tokens and
@@ -341,10 +410,10 @@ None blocked the port. Worth knowing:
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without tests) | 3,891 (`error`, `identity`, `lib`, `org`, `reach`, `vault_id` 1,775; the credential modules 2,116) |
-| Tests (`src/tests.rt`, `src/credential_tests.rt`) | 3,154 (1,029 and 2,125) |
-| Specs (`specs/*.antt`) | 408 |
-| Proofs (`proofs/*.antt`) | 620 |
+| Code (`src/*.rt` without tests) | 4,108 (`error`, `identity`, `lib`, `org`, `reach`, `vault_id` 1,992; the credential modules 2,116) |
+| Tests (`src/tests.rt`, `src/credential_tests.rt`) | 3,275 (1,150 and 2,125) |
+| Specs (`specs/*.antt`) | 596 (`Texts.antt` 187) |
+| Proofs (`proofs/*.antt`) | 989 (`Texts.antt` 205, answers in `Lib.antt`) |
 
 The twin's credential half is 1,544 lines with its unit tests (`credential.rs` 497,
 `store.rs` 304, `stored.rs` 404, `time.rs` 209, `token.rs` 130); the native one is
@@ -355,7 +424,9 @@ written as functions of a position.
 Rattle library already proved (from the disk cache), 16 to 24 s after later edits, and
 `bazel test //rt/crates/exo_access:exo_access_rt_test` 19 to 35 s; `.dev` checks take about
 20 s. With the credential half, on a shared machine: a proved build 95 s, the proved test
-45 s (the tests run in under 2 s), a `.dev` check about a minute. The
+45 s (the tests run in under 2 s), a `.dev` check about a minute. With the texts of
+point 10, from the shared disk cache: a proved build 15 to 34 s, the proved test 23 s,
+a `.dev` check 8 to 20 s. The
 crate is well over the conventions' thousand lines. The clean split is the one the
 twin's NOTES plan: the credential half (`token`, `hex`, `ct`, `sha256`, `time`,
 `stored`, `store`, `credential`) as its own crate, depending on this one for `Chain`,

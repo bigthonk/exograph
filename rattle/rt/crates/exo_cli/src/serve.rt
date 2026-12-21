@@ -96,6 +96,7 @@ impl<W: Write> Write for Prefixed<'_, W> {
 pub fn serve_stdio<S: ToolSource, R: Read, W: Write, L: Write>(
     root_dir: &Path,
     config: Config,
+    native: Arc<exo_config_rt::Config>,
     caller: Option<Caller>,
     source: &S,
     input: R,
@@ -103,11 +104,11 @@ pub fn serve_stdio<S: ToolSource, R: Read, W: Write, L: Write>(
     log: &mut L,
 ) -> Result<()> {
     let catalog = contract_catalog()?;
-    source.start_serving(root_dir, &config);
-    let set = source.open(root_dir, &config);
+    source.start_serving(root_dir, &native);
+    let set = source.open(root_dir, &native);
     let mut log = Prefixed::new(log);
     let _ = log.write_all(crate::seam::serving_line(&root_dir.display().to_string(), set.role()).as_bytes());
-    let mut tools = SessionTools::new(catalog, root_dir, config, set);
+    let mut tools = SessionTools::new(catalog, root_dir, config, native, set);
     let ended = stdio::serve(input, output, &mut log, server_info(), caller.as_ref(), &mut tools);
     source.stop_serving();
     match ended {
@@ -253,10 +254,10 @@ impl<S: ToolSource, L: Log> Host for CliHost<S, L> {
 
     #[unconfined]
     fn open(&self) -> SessionTools<S::Set> {
-        match Config::load(&self.root_dir) {
-            Ok(config) => {
-                let set = self.source.open(&self.root_dir, &config);
-                SessionTools::new(self.catalog.clone(), &self.root_dir, config, set)
+        match crate::init::load_config(&self.root_dir) {
+            Ok((config, native)) => {
+                let set = self.source.open(&self.root_dir, &native);
+                SessionTools::new(self.catalog.clone(), &self.root_dir, config, native, set)
             }
             Err(e) => SessionTools::broken(self.catalog.clone(), &self.root_dir, &e.to_string()),
         }
@@ -313,7 +314,8 @@ pub struct HttpServer<S: ToolSource, L: Log> {
     hosted: Arc<Hosted<CliHost<S, L>>>,
     allow_remote: bool,
     root_dir: PathBuf,
-    config: Config,
+    /// `exograph.toml` as `exo_config_rt` read it when the server was bound.
+    config: Arc<exo_config_rt::Config>,
 }
 
 impl<S: ToolSource, L: Log> HttpServer<S, L> {
@@ -322,7 +324,7 @@ impl<S: ToolSource, L: Log> HttpServer<S, L> {
     #[unconfined]
     pub fn bind(
         root_dir: &Path,
-        config: &Config,
+        config: &Arc<exo_config_rt::Config>,
         addr: &str,
         allow_remote: bool,
         allowed: &[String],
@@ -360,7 +362,13 @@ impl<S: ToolSource, L: Log> HttpServer<S, L> {
         if removed > 0 {
             hosted.host().log.line(&crate::seam::removed_line(removed));
         }
-        Ok(HttpServer { server, hosted, allow_remote, root_dir: root_dir.to_path_buf(), config: config.clone() })
+        Ok(HttpServer {
+            server,
+            hosted,
+            allow_remote,
+            root_dir: root_dir.to_path_buf(),
+            config: config.clone(),
+        })
     }
 
     /// The address bound, with the port the system chose for port 0.
@@ -438,7 +446,7 @@ impl<S: ToolSource, L: Log> HttpStopper<S, L> {
 #[unconfined]
 pub fn serve_http<S: ToolSource, L: Log, D: Shutdown>(
     root_dir: &Path,
-    config: &Config,
+    config: &Arc<exo_config_rt::Config>,
     addr: &str,
     allow_remote: bool,
     allowed: &[String],

@@ -9,8 +9,7 @@
 //!
 //! This module holds what each repository contributes (`RepoFacts::from_inputs`), the
 //! edge type and the package spelling, all total. The edges themselves are derived in
-//! `xlink.rt`, which calls `exo_syntax`'s route helpers and stays in the Rust dialect
-//! until `exo_syntax_rt` lands.
+//! `xlink.rt` (also total), which calls `exo_syntax_rt`'s route helpers.
 
 use exo_graph_rt::facts::{ApiFact, DepFact, RefFact};
 

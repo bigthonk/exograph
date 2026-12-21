@@ -13,9 +13,9 @@
 //! hash's length are zero, and a SHA-1 id sorts before a SHA-256 id with the same first
 //! 20 bytes in both).
 //!
-//! Everything here is total except [`update`] and the two traits' methods: `update`
-//! calls [`analyze`], which calls `exo_syntax`, and the traits stand for a repository
-//! and a cache directory, which do IO.
+//! Everything here is total except `extract`, [`update`] and the two traits' methods:
+//! `extract` calls [`analyze`], which calls the twin's `extract`, `update` calls
+//! `extract`, and the traits stand for a repository and a cache directory, which do IO.
 
 use core::cmp::Ordering;
 

@@ -403,7 +403,7 @@ fn commands_are_handed_to_exo_cli_rt_with_the_tools() {
     }
 }
 
-/// The tools run through `crate::tools` as they run behind exo_cli: in a new root,
+/// The tools run through `exo_tools_rt::Source` and exo_cli_rt as they run behind exo_cli: in a new root,
 /// `init`, `sync` (all repositories, and one that is not there), and `call`s of
 /// `status` (which `exo_tools` answers itself, with its own role), of a tool that
 /// refuses its arguments and of one that is not there print the same and exit the same. Both runs
@@ -443,8 +443,8 @@ fn the_tools_answer_through_exo_cli_rt_as_through_exo_cli() {
     assert!(String::from_utf8_lossy(&runs[0][3].out).contains("\"role\""));
 }
 
-/// `role`, `start_serving` and `stop_serving` go through `crate::tools` as they go
-/// through exo_cli's seam: a set opened before the server starts is a reader, one
+/// `role`, `start_serving` and `stop_serving` go through `exo_tools_rt::Source` and
+/// exo_cli_rt's seam as they go through exo_cli's: a set opened before the server starts is a reader, one
 /// opened while it serves is the indexer (the process takes the root's lease), and one
 /// opened after it stops is a reader again. Each seam serves a root of its own, so the
 /// one lease does not depend on the other being given back in time.
@@ -458,12 +458,12 @@ fn the_role_and_the_serving_hooks_are_handed_on() {
         let root = dir.join(name);
         let shown = root.to_string_lossy().into_owned();
         assert_eq!(native(argv(&["init", "--root", &shown, "--no-clients"])).code, EXIT_OK);
-        let config = exo_config::Config::load(&root).unwrap();
-        roots.push((root, config));
+        roots.push(root);
     }
-    let (root, config) = &roots[0];
-    let ours = crate::tools::Source::new();
-    let ours_role = |source: &crate::tools::Source| {
+    let root = &roots[0];
+    let config = &exo_config_rt::Config::load(root).ok().unwrap();
+    let ours = exo_tools_rt::Source::new();
+    let ours_role = |source: &exo_tools_rt::Source| {
         exo_cli_rt::ToolSet::role(&exo_cli_rt::ToolSource::open(source, root, config))
     };
     let before = ours_role(&ours);
@@ -472,7 +472,8 @@ fn the_role_and_the_serving_hooks_are_handed_on() {
     exo_cli_rt::ToolSource::stop_serving(&ours);
     let native_roles = [before, during, ours_role(&ours)];
 
-    let (root, config) = &roots[1];
+    let root = &roots[1];
+    let config = &exo_config::Config::load(root).unwrap();
     let twin = exo_tools::Source::new();
     let twin_role =
         |source: &exo_tools::Source| exo_cli::ToolSet::role(&exo_cli::ToolSource::open(source, root, config));

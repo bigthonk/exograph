@@ -22,7 +22,7 @@ use crate::error::{Error, Result};
 use crate::resolver::{Resolver, Titles, other_in, source_in};
 use crate::skeleton::{looks_hidden, looks_like_sources};
 use crate::store::Root;
-use crate::validate::{MAX_NOTE_BYTES, check_note_path};
+use crate::validate::{MAX_NOTE_BYTES, check_note_path, is_resolved};
 
 // ---------------------------------------------------------------------------
 // Randomness
@@ -114,7 +114,9 @@ pub fn is_link(path: &Path) -> bool {
 }
 
 #[total]
-fn not_found(e: &std::io::Error) -> bool {
+fn not_found(e: &std::io::Error) -> bool
+    ensures { (result ≡ true) ↔ specs.IsNotFound e.now }
+{
     e.kind() == std::io::ErrorKind::NotFound
 }
 
@@ -448,6 +450,90 @@ impl WriteLock {
 }
 
 // ---------------------------------------------------------------------------
+// The file system's answers about paths
+// ---------------------------------------------------------------------------
+//
+// `locate` asks the OS two things: what is at a path, and where a path really is.
+// std gives `symlink_metadata` and `canonicalize` no contract, so each is wrapped here
+// with the narrowest one its body proves; the rest is assumed of the OS, as NOTES.md
+// ("Assumed of the OS") states.
+
+/// What is at a path itself, as `lstat(2)` tells it: a final symbolic link is not
+/// followed.
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Entry {
+    /// Nothing: the OS said `NotFound`.
+    Missing,
+    /// A symbolic link.
+    Link,
+    /// A directory (not a link to one).
+    Dir,
+    /// A regular file (not a link to one).
+    File,
+    /// Anything else: a socket, a FIFO, a device.
+    Other,
+}
+
+/// The [`Entry`] at `path`, from std's `symlink_metadata` (`lstat(2)`).
+///
+/// Proved: a path the OS says is not there comes back as `Ok(Entry::Missing)`, so an
+/// `Err` is never `NotFound`. Assumed (A2): the kind is that of the entry at `path` at
+/// the time of the call, with a final link reported as `Link`, not followed.
+#[unconfined]
+pub(crate) fn entry_at(path: &Path) -> std::io::Result<Entry>
+    ensures { elim result [ Ok _ ↦ ⊤ | Err e ↦ specs.IsNotFound e → ⊥ ] }
+{
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => {
+            let kind = meta.file_type();
+            if kind.is_symlink() {
+                Ok(Entry::Link)
+            } else if kind.is_dir() {
+                Ok(Entry::Dir)
+            } else if kind.is_file() {
+                Ok(Entry::File)
+            } else {
+                Ok(Entry::Other)
+            }
+        }
+        Err(e) => {
+            if not_found(&e) {
+                Ok(Entry::Missing)
+            } else {
+                Err(e)
+            }
+        }
+    }
+}
+
+/// Where `path` really is, from std's `canonicalize` (`realpath(3)`), refused unless
+/// its text is that of a resolved path.
+///
+/// Proved: an `Ok` path is [`specs.Resolved`], checked here: absolute, with no empty,
+/// `.` or `..` segment. Assumed (A1): it names the same file as `path` at the time of
+/// the call, and no segment of it is a symbolic link. Not given: the spelling a
+/// directory stores. std builds `canonicalize` from `lstat` and `readlink` and keeps
+/// each name as written, so a file system that folds case answers with the caller's
+/// spelling.
+#[unconfined]
+pub(crate) fn resolve(path: &Path) -> Result<PathBuf>
+    ensures { elim result [ Ok r ↦ specs.Resolved r.bytes | Err _ ↦ ⊤ ] }
+{
+    let real = match std::fs::canonicalize(path) {
+        Ok(real) => real,
+        Err(e) => return Err(Error::io(format!("resolve {}", path.display()), e)),
+    };
+    if !is_resolved(real.as_path().as_os_str().as_bytes()) {
+        return Err(Error::refused(format!(
+            "{} resolves to {}, which is not an absolute path of plain names",
+            path.display(),
+            real.display()
+        )));
+    }
+    Ok(real)
+}
+
+// ---------------------------------------------------------------------------
 // The target
 // ---------------------------------------------------------------------------
 
@@ -459,10 +545,7 @@ pub fn same_dir_as_sources(vault: &Path, first: &str) -> bool {
     if first == "sources" {
         return false;
     }
-    match (
-        std::fs::canonicalize(vault.join(first)),
-        std::fs::canonicalize(vault.join("sources")),
-    ) {
+    match (resolve(&vault.join(first)), resolve(&vault.join("sources"))) {
         (Ok(a), Ok(b)) => a == b,
         _ => false,
     }
@@ -495,9 +578,14 @@ fn refuse_note(note: &str, why: String) -> Error {
 /// `inside` is what is proved of the path: some directory `base`, then a `/` unless
 /// `base` is empty or ends with one (`specs.sep_after`), then the note, which has no
 /// empty, `.` or `..` segment (so it is relative). As text, the path names something
-/// below `base`. That `base` is the vault's directory, and that no link or other
-/// spelling on the way leads out of it, rest on what the file system answers, which no
-/// contract states (`NOTES.md`).
+/// below `base`.
+///
+/// `base` says which directory that is: the vault's directory as the root names it
+/// (`specs.vault_dir_of`) when the vault does not exist yet, and otherwise a
+/// [`specs.Resolved`] path, the one [`resolve`] gave for that directory. That the
+/// resolved path is the vault's directory, and that no link or other spelling on the
+/// way leads out of it, rest on what the OS answers [`entry_at`] and [`resolve`]
+/// (A1 to A3 in `NOTES.md`).
 #[unconfined]
 pub fn locate(root: &Root<'_>, note: &str) -> Result<PathBuf>
     ensures joins_note {
@@ -514,52 +602,47 @@ pub fn locate(root: &Root<'_>, note: &str) -> Result<PathBuf>
         | Err _ ↦ ⊤
         ]
     }
+    ensures base {
+        elim result [
+          Ok p ↦ (base : List ℕ) × (p.bytes ≡ specs.path_joined base note.now)
+            × (specs.Resolved base ⊎ (base ≡ specs.vault_dir_of root.now))
+        | Err _ ↦ ⊤
+        ]
+    }
 {
     // `append` has checked the note already; checked again here, it is what `inside`
     // stands on.
     check_note_path(note)?;
     let vault = root.vault_dir();
     // A vault under `vaults/` is a directory of its own, never a link to one.
-    match std::fs::symlink_metadata(&vault) {
-        Ok(meta) => {
-            if !meta.is_dir() {
-                return Err(Error::refused(format!(
-                    "vault {} is not a directory",
-                    root.vault_id().text()
-                )));
-            }
+    match entry_at(&vault) {
+        Ok(Entry::Dir) => {}
+        // A vault that does not exist yet holds nothing on the way to the note. It is
+        // created only once the write is known to land.
+        Ok(Entry::Missing) => return Ok(vault.as_path().join(note)),
+        Ok(_) => {
+            return Err(Error::refused(format!(
+                "vault {} is not a directory",
+                root.vault_id().text()
+            )));
         }
-        Err(e) => {
-            // A vault that does not exist yet holds nothing on the way to the note. It
-            // is created only once the write is known to land.
-            if not_found(&e) {
-                return Ok(vault.join(note));
-            }
-            return Err(Error::io(format!("look at {}", vault.display()), e));
-        }
+        Err(e) => return Err(Error::io(format!("look at {}", vault.display()), e)),
     }
     if let Err(e) = create_private_dir_all(&vault) {
         return Err(Error::io(format!("create {}", vault.display()), e));
     }
-    let vault = match std::fs::canonicalize(&vault) {
-        Ok(real) => real,
-        Err(e) => return Err(Error::io(format!("resolve {}", vault.display()), e)),
-    };
+    let vault = resolve(&vault)?;
     let mut current = vault.clone();
     let segments: Vec<&str> = note.split('/').collect();
     for (i, segment) in segments.iter().enumerate() {
         current.push(segment);
         let last = i.saturating_add(1) == segments.len();
-        let meta = match std::fs::symlink_metadata(&current) {
-            Ok(meta) => meta,
-            Err(e) => {
-                if not_found(&e) {
-                    break;
-                }
-                return Err(Error::io(format!("look at {}", current.display()), e));
-            }
+        let entry = match entry_at(&current) {
+            Ok(Entry::Missing) => break,
+            Ok(entry) => entry,
+            Err(e) => return Err(Error::io(format!("look at {}", current.display()), e)),
         };
-        if meta.file_type().is_symlink() {
+        if entry == Entry::Link {
             return Err(refuse_note(
                 note,
                 format!(
@@ -569,16 +652,14 @@ pub fn locate(root: &Root<'_>, note: &str) -> Result<PathBuf>
             ));
         }
         if last {
-            if !meta.is_file() {
+            if entry != Entry::File {
                 return Err(refuse_note(note, "it is not a file".to_string()));
             }
             // On a file system that ignores case the file may be spelled another way
             // than the caller wrote it. The log and the index name a note by its one
-            // true path.
-            let real = match std::fs::canonicalize(&current) {
-                Ok(real) => real,
-                Err(e) => return Err(Error::io(format!("resolve {}", current.display()), e)),
-            };
+            // true path. (std's `canonicalize` keeps names as written, so this catches
+            // a respelling only where the resolved path itself differs: NOTES.md, A1.)
+            let real = resolve(&current)?;
             let spelled = match real.strip_prefix(&vault) {
                 Ok(inside) => Some(
                     inside
@@ -598,17 +679,14 @@ pub fn locate(root: &Root<'_>, note: &str) -> Result<PathBuf>
             }
             continue;
         }
-        if !meta.is_dir() {
+        if entry != Entry::Dir {
             return Err(refuse_note(
                 note,
                 format!("{} is not a directory", joined(&segments, i)),
             ));
         }
         // The directory as the file system spells it.
-        let real = match std::fs::canonicalize(&current) {
-            Ok(real) => real,
-            Err(e) => return Err(Error::io(format!("resolve {}", current.display()), e)),
-        };
+        let real = resolve(&current)?;
         let inside = match real.strip_prefix(&vault) {
             Ok(inside) => inside,
             Err(_) => return Err(refuse_note(note, "it is outside the vault".to_string())),
@@ -654,7 +732,7 @@ pub fn locate(root: &Root<'_>, note: &str) -> Result<PathBuf>
             ));
         }
     }
-    Ok(vault.join(note))
+    Ok(vault.as_path().join(note))
 }
 
 /// What is at a located note path: the note's bytes, or `None` when there is no file.

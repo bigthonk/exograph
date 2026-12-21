@@ -1,6 +1,6 @@
 -- The chord-tangent law on the curve: how `add` evaluates, closure, commutativity, the
--- identity and inverses. Associativity is the hypothesis `Assoc` (specs/Curve.antt);
--- the consequences of it that the ladder needs are at the end.
+-- identity and inverses. Associativity (`Assoc`, specs/Curve.antt) is proved in
+-- proofs/Phi.antt; the consequences of it that the ladder needs are at the end.
 
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌
 from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff

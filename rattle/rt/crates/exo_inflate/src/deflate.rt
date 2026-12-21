@@ -45,6 +45,8 @@ pub fn deflate(data: &[u8], level: u8, out: &mut [u8]) -> usize
         specs.deflate_bound (length data.now) < 18446744073709551616
             → length out.old < specs.deflate_bound (length data.now) → result ≡ 0
     }
+    ensures stores { level ≡ 0 → 2 ≤ result → take result out.new ≡ specs.stored_stream data.now }
+    ensures stored_decodes { level ≡ 0 → 2 ≤ result → specs.Deflates data.now (take result out.new) }
 {
     let bound = deflate_bound(data.len());
     if out.len() < bound {
@@ -80,6 +82,7 @@ fn stored(data: &[u8], out: &mut [u8]) -> usize
     ensures { result ≤ length out.old × result ≤ specs.deflate_bound (length data.now) }
     ensures zero_or_stream { result ≡ 0 ⊎ 2 ≤ result }
     ensures fits { specs.deflate_bound (length data.now) ≤ length out.old → 2 ≤ result }
+    ensures writes { 2 ≤ result → take result out.new ≡ specs.stored_stream data.now }
 {
     let mut from = 0;
     let mut to = 0;
@@ -92,11 +95,16 @@ fn stored(data: &[u8], out: &mut [u8]) -> usize
         if out.len() < to || out.len() - to < 5 || out.len() - to - 5 < len {
             return 0;
         }
-        out[to] = if last { 1 } else { 0 };
-        out[to + 1] = (len & 0xff) as u8;
-        out[to + 2] = (len >> 8) as u8;
-        out[to + 3] = (!len & 0xff) as u8;
-        out[to + 4] = ((!len >> 8) & 0xff) as u8;
+        // BFINAL and BTYPE 00, then LEN and NLEN with the low byte first.
+        let nlen = STORED_MAX - len;
+        let header = [
+            if last { 1 } else { 0 },
+            (len % 256) as u8,
+            (len / 256) as u8,
+            (nlen % 256) as u8,
+            (nlen / 256) as u8,
+        ];
+        out[to..to + 5].copy_from_slice(&header);
         out[to + 5..to + 5 + len].copy_from_slice(&data[from..from + len]);
         from += len;
         to += 5 + len;

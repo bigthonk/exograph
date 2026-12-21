@@ -9,8 +9,9 @@ from RattleGenerated.Prelude use Option
 from Rattle.exo_vault_rt.types use model-Stamp as Stamp, date-NoteDate as NoteDate
 from RattleGenerated.Prelude use
     Bool, List, None, Some, length, pos, true, false, ℕ, ℤ, ⊤, ◌*◌, ◌+◌, ◌+ℤ◌, ◌-◌, ◌/◌, ◌<◌,
-    ◌<ℤ◌, ◌≡◌, ◌≤◌, ◌≤ℤ◌, ◌⊎◌, ◌++◌, ◌%◌, cond, drop, take
-from Rattle.exo_vault_rt.specs use lines_after, newlines, Ids12, all_digits, NoBracket, WikiAt, ranges_below, dec_at, MarkerAt, UnsourcedFrom, LastUnsourced, run_end, not_close, is_name_byte, is_digit, StampsFrom, LastStamp, is_blank, EffectivesFrom, LastEffective
+    ◌<ℤ◌, ◌≡◌, ◌≤◌, ◌≤ℤ◌, ◌⊎◌, ◌++◌, ◌%◌, cond, drop, take, ◌∷◌, []
+from Rattle.exo_vault_rt.specs use lines_after, newlines, Ids12, all_digits, NoBracket, WikiAt, ranges_below, dec_at, MarkerAt, UnsourcedFrom, LastUnsourced, run_end, not_close, is_name_byte, is_digit, StampsFrom, LastStamp, is_blank, EffectivesFrom, LastEffective, decode, segments_end, empty_segment,
+    is_slash, longest_id, starts, run_digits, dec_digits, digits_value, dash_l, upto, marker_below, run_len, is_space
 from Rattle.exo_vault_rt.crate.given use
     text-count_lines-given, text-split_lines-given, text-char_before-given, text-has_at-given, text-find_bytes-given,
     word-is_word_char-given, ids-impl-Oid-from_bytes-given,
@@ -23,7 +24,9 @@ from Rattle.exo_vault_rt.crate.given use
     frontmatter-single_quoted-given, frontmatter-skip_blanks-given,
     frontmatter-separator_from-given, frontmatter-flow_list-given,
     anchor-decode_bytes-given, anchor-decode_with_hashes-given, anchor-commit_marker-given,
-    anchor-third_segment_end-given, anchor-plain_start-given, anchor-utf8_suffixes-given,
+    anchor-third_segment_end-given, anchor-has_empty_segment-given, anchor-slashes_end-given,
+    anchor-longest_id-given, anchor-starts_with_bytes-given, anchor-all_digits-given, anchor-number-given,
+    anchor-dash_l-given, anchor-hash_at-given, text-space_end-given, anchor-plain_start-given, anchor-utf8_suffixes-given,
     anchor-impl-Fragments-is_utf8_after-given,
     parse-run_of-given, parse-title_of-given, parse-read_anchors-given, parse-read_links-given,
     parse-first_not_before-given, parse-blank_spans-given, parse-parse_text-given
@@ -236,7 +239,9 @@ frontmatter-flow_list = record {
 
 abbrev pub anchor-decode_bytes {𝓁} : anchor-decode_bytes-given {𝓁, _}
 anchor-decode_bytes = record {
-  loop-i = λ now. (now.i ≤ length now.bytes.now) × (length now.out ≤ now.i);
+  loop-i = λ now. (now.i ≤ length now.bytes.now) × (length now.out ≤ now.i)
+    × (now.bytes.now ≡ now.text.now)
+    × (now.out ++ decode (drop now.i now.bytes.now) ≡ decode now.bytes.now);
   loop-i-measure = λ now. length now.bytes - now.i;
 }
 
@@ -252,13 +257,81 @@ abbrev pub anchor-commit_marker {𝓁} : anchor-commit_marker-given {𝓁, _}
 anchor-commit_marker = record {
   loop-at = λ now.
     (now.at + now.digits ≤ length now.bytes.now) × (length now.bytes.now ≡ length now.token.now)
-    × (now.bytes.now ≡ now.token.now) × (all_digits (take now.digits (drop now.at now.bytes.now)) ≡ true);
+    × (now.bytes.now ≡ now.token.now) × (all_digits (take now.digits (drop now.at now.bytes.now)) ≡ true)
+    × (now.digits ≡ run_len is_digit (drop now.at now.bytes.now))
+    × (marker_below now.bytes.now (length now.bytes.now) ≡ marker_below now.bytes.now now.at);
   loop-at-measure = λ now. now.at;
 }
 
 abbrev pub anchor-third_segment_end {𝓁} : anchor-third_segment_end-given {𝓁, _}
 anchor-third_segment_end = record {
-  loop-i = λ now. now.slashes ≤ 2;
+  loop-i = λ now. (now.slashes ≤ 2) × (now.i ≤ length now.bytes.now)
+    × (segments_end 3 now.bytes.now ≡ now.i + segments_end (3 - now.slashes) (drop now.i now.bytes.now));
+  loop-i-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub anchor-has_empty_segment {𝓁} : anchor-has_empty_segment-given {𝓁, _}
+anchor-has_empty_segment = record {
+  loop-i = λ now. (now.i ≤ length now.bytes.now) × (now.bytes.now ≡ now.location.now)
+    × (empty_segment true now.bytes.now ≡ empty_segment now.segment_start (drop now.i now.bytes.now));
+  loop-i-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub anchor-slashes_end {𝓁} : anchor-slashes_end-given {𝓁, _}
+anchor-slashes_end = record {
+  loop-end = λ now. (now.at ≤ now.end) × (now.end ≤ length now.bytes.now)
+    × (run_end is_slash now.bytes.now now.at ≡ run_end is_slash now.bytes.now now.end);
+  loop-end-measure = λ now. length now.bytes - now.end;
+}
+
+abbrev pub anchor-starts_with_bytes {𝓁} : anchor-starts_with_bytes-given {𝓁, _}
+anchor-starts_with_bytes = record {
+  loop-i = λ now. (now.i ≤ length now.needle.now)
+    × (starts now.needle.now now.hay.now ≡ starts (drop now.i now.needle.now) (drop now.i now.hay.now));
+  loop-i-measure = λ now. length now.needle - now.i;
+}
+
+abbrev pub text-space_end {𝓁} : text-space_end-given {𝓁, _}
+text-space_end = record {
+  loop-i = λ now. (now.i ≤ length now.bytes.now)
+    × (upto is_space now.bytes.now ≡ now.i + upto is_space (drop now.i now.bytes.now));
+  loop-i-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub anchor-all_digits {𝓁} : anchor-all_digits-given {𝓁, _}
+anchor-all_digits = record {
+  loop-i = λ now. (now.i ≤ length now.bytes.now) × (0 < length now.bytes.now)
+    × (run_digits now.bytes.now ≡ run_digits (drop now.i now.bytes.now));
+  loop-i-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub anchor-number {𝓁} : anchor-number-given {𝓁, _}
+anchor-number = record {
+  loop-i = λ now. (now.i ≤ length now.digits.now) × (dec_digits now.digits.now ≡ true)
+    × (digits_value 0 now.digits.now ≡ digits_value now.value (drop now.i now.digits.now));
+  loop-i-measure = λ now. length now.digits - now.i;
+}
+
+abbrev pub anchor-dash_l {𝓁} : anchor-dash_l-given {𝓁, _}
+anchor-dash_l = record {
+  loop-i = λ now. (now.i ≤ length now.bytes.now)
+    × (dash_l now.bytes.now ≡ now.i + upto (starts (45 ∷ 76 ∷ [])) (drop now.i now.bytes.now));
+  loop-i-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub anchor-hash_at {𝓁} : anchor-hash_at-given {𝓁, _}
+anchor-hash_at = record {
+  loop-i = λ now. (now.i ≤ length now.bytes.now)
+    × (upto (starts (35 ∷ [])) now.bytes.now ≡ now.i + upto (starts (35 ∷ [])) (drop now.i now.bytes.now));
+  loop-i-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub anchor-longest_id {𝓁} : anchor-longest_id-given {𝓁, _}
+anchor-longest_id = record {
+  loop-k = λ now. (now.k ≤ length now.repo_ids.now) × (now.bytes.now ≡ now.location.now)
+    × (longest_id (λ s. s.now) now.repo_ids.now now.location.now None
+      ≡ longest_id (λ s. s.now) (drop now.k now.repo_ids.now) now.location.now now.best);
+  loop-k-measure = λ now. length now.repo_ids - now.k;
 }
 
 abbrev pub anchor-plain_start {𝓁} : anchor-plain_start-given {𝓁, _}

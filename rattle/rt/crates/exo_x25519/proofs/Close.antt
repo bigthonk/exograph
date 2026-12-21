@@ -31,7 +31,7 @@ dlt-sum cb u v lu = sub-c u (u3 cb u v)
 den-c : (cb v : ℕ) → C p (den cb v) (2 * cb * v)
 den-c cb v = mulm-c (mulm 2 cb) v ∙ cmul-r (mulm-c 2 cb) v
 
-two-bv : Inverts → (cb u v : ℕ) → ¬ (cb % p ≡ 0) → ¬ (v % p ≡ 0) →
+pub two-bv : Inverts → (cb u v : ℕ) → ¬ (cb % p ≡ 0) → ¬ (v % p ≡ 0) →
     C p (2 * cb * v * lam cb u v) (3 * (u * u) + 2 * curve_a * u + 1)
 two-bv inv cb u v nb nv =
   cmul-r (sym (den-c cb v)) (lam cb u v)

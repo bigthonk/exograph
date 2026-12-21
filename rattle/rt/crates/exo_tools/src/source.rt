@@ -1,0 +1,266 @@
+#![dialect(Rust)]
+
+//! The eight tools behind `exo_cli_rt`'s seam: the IO shell of this crate.
+//!
+//! The tools themselves, the index and `sync` are still `//rust/crates/exo_tools`, a
+//! Rust-dialect crate written against the dialect `exo_cli`'s copy of the seam.
+//! [`Source`] and [`Set`] put them behind `exo_cli_rt`'s seam ([`exo_cli_rt::ToolSource`],
+//! [`exo_cli_rt::ToolSet`]), which is written in the native types, so that a program
+//! (`exograph_rt`) plugs the tools in without naming a dialect crate.
+//!
+//! A call comes in native values and goes to `exo_tools::Tools::run`, the function the
+//! dialect seam's `call` runs, in the twin's values: the arguments, what the caller
+//! gave and the caller are converted (`exo_cli_rt::tools`), and the answer or the error
+//! back. The client is its harness string, as the dialect seam gives it.
+//!
+//! The one thing that does not convert is the config: `exo_config`'s `Config` can only
+//! be made by parsing. So the shell reads `exograph.toml` again with `exo_config` when
+//! a session opens, when `sync` runs and when a server starts, and checks that it says
+//! what the native config it was handed says ([`same_config`]). A file that changed in
+//! between (or cannot be read now) is not used: the session answers every call
+//! `internal` with why, `sync` fails, and the server serves without the indexer.
+//!
+//! Everything here calls `exo_tools`, so it is `#[unconfined]` and `#[partial]`;
+//! nothing is proved. The
+//! tests (`src/tests.rt`, and `exograph_rt`'s, which run the binary against the Rust
+//! twin) check that it hands every call on unchanged.
+
+use std::path::Path;
+use std::sync::Mutex;
+
+use exo_cli::ToolSource as _;
+use exo_cli_rt::tools::{caller_from_rt, map_from_rt, tool_error_to_rt, value_to_rt};
+
+/// The message of a session, a `sync` or a server whose `exograph.toml` no longer says
+/// what it said when the native config was read.
+pub const CONFIG_CHANGED: &str = "exograph.toml changed while it was being opened; try again";
+
+/// `exo_tools::Source` behind `exo_cli_rt`'s seam: what `exograph_rt` runs with.
+pub struct Source {
+    inner: exo_tools::Source,
+    /// The config the last server started on ([`exo_cli_rt::ToolSource::start_serving`]),
+    /// so that a session whose own read of the config fails still opens the twin's
+    /// set, which knows the server's role.
+    serving: Mutex<Option<exo_config::Config>>,
+}
+
+impl Source {
+    /// The tools as the Rust binary opens them: `exo_tools::Source::new()`.
+    #[unconfined]
+    #[partial]
+    pub fn new() -> Source {
+        Source { inner: exo_tools::Source::new(), serving: Mutex::new(None) }
+    }
+
+    /// The config the running server started on, if one did.
+    #[unconfined]
+    #[partial]
+    fn serving_config(&self) -> Option<exo_config::Config> {
+        match self.serving.lock() {
+            Ok(guard) => guard.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        }
+    }
+
+    #[unconfined]
+    #[partial]
+    fn set_serving_config(&self, config: Option<exo_config::Config>) {
+        match self.serving.lock() {
+            Ok(mut guard) => *guard = config,
+            Err(poisoned) => *poisoned.into_inner() = config,
+        }
+    }
+}
+
+/// The tools of one session: `exo_tools`'s, as its source opens them, and the config
+/// they run on, or why there is none.
+pub struct Set {
+    tools: exo_tools::Tools,
+    config: Result<exo_config::Config, String>,
+}
+
+/// `exograph.toml` as `exo_config` reads it now, when it says what `native` says.
+#[unconfined]
+#[partial]
+pub fn twin_config(root_dir: &Path, native: &exo_config_rt::Config) -> Result<exo_config::Config, exo_access::Error> {
+    let config = exo_config::Config::load(root_dir)?;
+    if same_config(native, &config) {
+        Ok(config)
+    } else {
+        Err(exo_access::Error::config(CONFIG_CHANGED.to_string()))
+    }
+}
+
+/// Whether the two configs say the same: the organisation, the limits, the
+/// repositories (ids, URLs and refs, in order), the people and their teams, the agents
+/// (owner, kind, teams, ceiling, model and harness) and the legacy names.
+#[unconfined]
+#[partial]
+pub fn same_config(native: &exo_config_rt::Config, twin: &exo_config::Config) -> bool {
+    if native.principal != twin.principal
+        || native.max_text_bytes != twin.max_text_bytes
+        || native.poll_seconds != twin.poll_seconds
+        || native.commit_seconds != twin.commit_seconds
+        || native.repos.len() != twin.repos.len()
+        || native.people.len() != twin.people.len()
+        || native.agents.len() != twin.agents.len()
+        || native.legacy.len() != twin.legacy.len()
+    {
+        return false;
+    }
+    for (ours, theirs) in native.repos.iter().zip(twin.repos.iter()) {
+        if ours.id != theirs.id || ours.url != theirs.url || ours.refs != theirs.refs {
+            return false;
+        }
+    }
+    for (name, person) in native.people.iter() {
+        match twin.people.get(name) {
+            Some(theirs) if theirs.teams == person.teams => {}
+            _ => return false,
+        }
+    }
+    for (name, agent) in native.agents.iter() {
+        match twin.agents.get(name) {
+            Some(theirs) => {
+                if theirs.kind.as_str() != agent.kind.as_str()
+                    || theirs.owner.to_string() != agent.owner.text()
+                    || theirs.teams != agent.teams
+                    || theirs.ceiling.allows(exo_access::VaultKind::Org) != agent.ceiling.allows(exo_access_rt::VaultKind::Org)
+                    || theirs.ceiling.allows(exo_access::VaultKind::Team) != agent.ceiling.allows(exo_access_rt::VaultKind::Team)
+                    || theirs.ceiling.allows(exo_access::VaultKind::Person)
+                        != agent.ceiling.allows(exo_access_rt::VaultKind::Person)
+                    || theirs.ceiling.allows(exo_access::VaultKind::Agent) != agent.ceiling.allows(exo_access_rt::VaultKind::Agent)
+                    || theirs.model != agent.model
+                    || theirs.harness != agent.harness
+                {
+                    return false;
+                }
+            }
+            None => return false,
+        }
+    }
+    for (name, kind) in native.legacy.iter() {
+        match twin.legacy.get(name) {
+            Some(theirs) if theirs.as_str() == kind.as_str() => {}
+            _ => return false,
+        }
+    }
+    true
+}
+
+impl exo_cli_rt::ToolSet for Set {
+    #[unconfined]
+    #[partial]
+    fn call(
+        &mut self,
+        name: &str,
+        args: &exo_json_rt::Map,
+        caller: Option<&exo_access_rt::Caller>,
+        context: &exo_mcp_rt::CallContext<'_>,
+        session: &exo_cli_rt::SessionInfo<'_>,
+    ) -> Option<exo_mcp_rt::ToolResult> {
+        let config = match &self.config {
+            Ok(config) => config,
+            Err(why) => return Some(Err(exo_mcp_rt::ToolError::new("internal", why))),
+        };
+        let twin_caller = match caller {
+            Some(caller) => match caller_from_rt(caller) {
+                Some(twin) => Some(twin),
+                None => return Some(Err(exo_mcp_rt::ToolError::new("internal", exo_cli_rt::seam::CALLER_NOT_PASSED))),
+            },
+            None => None,
+        };
+        let client = match context.client {
+            Some(client) => client.harness(),
+            None => None,
+        };
+        let args = map_from_rt(args);
+        let given = map_from_rt(context.given);
+        match self.tools.run(name, &args, &given, twin_caller.as_ref(), client, session.root_dir, config) {
+            None => None,
+            Some(Ok(answer)) => Some(Ok(value_to_rt(&answer))),
+            Some(Err(e)) => Some(Err(tool_error_to_rt(&e))),
+        }
+    }
+
+    #[unconfined]
+    #[partial]
+    fn role(&self) -> &'static str {
+        self.tools.role()
+    }
+}
+
+impl exo_cli_rt::ToolSource for Source {
+    type Set = Set;
+
+    #[unconfined]
+    #[partial]
+    fn open(&self, root_dir: &Path, config: &exo_config_rt::Config) -> Set {
+        match twin_config(root_dir, config) {
+            Ok(twin) => Set { tools: self.inner.open(root_dir, &twin), config: Ok(twin) },
+            // `exo_tools` opens a session without reading the config (its `open` takes
+            // one and ignores it), so the set is still the twin's: the one of the
+            // running server, opened with the config that server started on, or, when
+            // no server runs, a set of no server, which is what the twin's `open`
+            // gives then.
+            Err(e) => {
+                let tools = match self.serving_config() {
+                    Some(started) => self.inner.open(root_dir, &started),
+                    None => exo_tools::Tools::new(),
+                };
+                Set { tools, config: Err(e.to_string()) }
+            }
+        }
+    }
+
+    #[unconfined]
+    #[partial]
+    fn sync(
+        &self,
+        root_dir: &Path,
+        config: &exo_config_rt::Config,
+        fetch: bool,
+        repo: Option<&str>,
+    ) -> Option<Result<exo_cli_rt::SyncDone, exo_mcp_rt::ToolError>> {
+        let twin = match twin_config(root_dir, config) {
+            Ok(twin) => twin,
+            Err(e) => return Some(Err(exo_mcp_rt::ToolError::new(e.code(), &e.to_string()))),
+        };
+        match self.inner.sync(root_dir, &twin, fetch, repo) {
+            None => None,
+            Some(Err(e)) => Some(Err(tool_error_to_rt(&e))),
+            Some(Ok(done)) => Some(Ok(exo_cli_rt::SyncDone { report: value_to_rt(&done.report), notes: done.notes })),
+        }
+    }
+
+    #[unconfined]
+    #[partial]
+    fn start_serving(&self, root_dir: &Path, config: &exo_config_rt::Config) {
+        match twin_config(root_dir, config) {
+            Ok(twin) => {
+                self.inner.start_serving(root_dir, &twin);
+                self.set_serving_config(Some(twin));
+            }
+            Err(e) => eprintln!("exograph: could not start the indexer: {e}"),
+        }
+    }
+
+    #[unconfined]
+    #[partial]
+    fn stop_serving(&self) {
+        self.inner.stop_serving();
+        self.set_serving_config(None);
+    }
+}
+
+impl Drop for Source {
+    #[unconfined]
+    #[partial]
+    fn drop(&mut self);
+}
+
+impl Drop for Set {
+    #[unconfined]
+    #[partial]
+    fn drop(&mut self);
+}

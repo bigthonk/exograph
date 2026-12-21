@@ -1,0 +1,136 @@
+-- `eval` (src/index.rt) is complete: a covered document whose text has what a query
+-- demands is in what the query evaluates to. The steps are in specs/Index.antt.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Index ⦃this_target : ThisTarget⦄ where
+
+from Rattle.exo_text_rt.crate.needs use
+    index-eval-loop-rest-init-goal, index-eval-loop-rest-preserved-goal, index-eval-loop-rest-in-Or-init-goal,
+    index-eval-loop-rest-in-Or-preserved-goal, index-eval-returns-clause-complete-goal
+from Rattle.std.contracts use string-String-read-Hidden
+from RattleGenerated.Prelude use inl, inr, List, Option, None, Some, Ok, Result, ℕ, ⊤, [], true, length, ◌∷◌
+from Rattle.exo_text_rt.specs.Plan use holds, every, some_of
+from Rattle.exo_text_rt.specs.Ids use ascending
+from Rattle.exo_text_rt.specs.Index use Has, Sorted, In, InKeys, chars_keys, and_step, or_step, gets_some, gets_none,
+    every_parts, some_parts, tri_found, key_bytes
+from Rattle.exo_text_rt.specs.Text use tri_key
+from Rattle.core.specs.Text.Utf8 use encode_all
+from std.Path use ap, sym, subst, refl, ◌∙◌, ◌≡◌
+from Prim.Native.Nat use ◌<◌
+
+-- What comes back is what the result holds.
+ok_same : {A E : Type 0} (v : Result A E) (x r : A) → v ≡ Ok x → v ≡ Ok r → r ≡ x
+ok_same v x r a b = let k : Ok r ≡ Ok x = sym b ∙ a in cc k
+
+-- `None` promises nothing, and is sorted.
+ok_none : {E : Type 0} (d : ℕ) (H : Type 0) (v : Result (Option (List ℕ)) E) (r : Option (List ℕ))
+    → v ≡ Ok None → v ≡ Ok r → Sorted r × (H → Has d r)
+ok_none d H v r a b = subst (λ x. Sorted x × (H → Has d x)) (sym (ok_same v None r a b)) (tt, λ _. tt)
+
+empty_of : {A : Type 0} (l : List A) → (0 < length l → ⊥) → l ≡ []
+empty_of [] _ = refl
+empty_of (_ ∷ _) never = absurd (never (omega))
+
+pub index-eval-loop-rest-init {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → index-eval-loop-rest-init-goal {𝓁}
+index-eval-loop-rest-init generics known d f cov sc =
+  let parts : known.deref-rest.result.now ≡ known.in-And.field-0 = known.deref-rest.ensures.value in
+  (cov, tt, λ hold.
+    let h = subst (holds (encode_all f)) known.in-And.is hold in
+    (subst (every (encode_all f)) (sym parts) (every_parts (encode_all f) known.in-And.field-0 h), tt))
+
+pub index-eval-loop-rest-preserved {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → index-eval-loop-rest-preserved-goal {𝓁}
+index-eval-loop-rest-preserved generics known d f cov sc =
+  let inv = known.loop-rest.invariant d f cov sc in
+  let ev = known.eval-found.ensures.complete d f inv.0 sc in
+  let fr = ev.1 known.in_ok-found.field-0 known.in_ok-found.is in
+  let st = and_step d known.loop-rest.result known.in_ok-found.field-0 inv.1 fr.0 in
+  let ae = known.and_found-result.ensures.value in
+  let rest = gets_some _ _ known.split_first.result known.in-Some-split_first.field-0 known.split_first.ensures.value known.in-Some-split_first.is in
+  (ev.0, subst Sorted (sym ae) st.0, λ hold.
+    let left = inv.2 hold in
+    let all = subst (every (encode_all f)) rest left.0 in
+    (all.1, subst (Has d) (sym ae) (st.1 left.1 (fr.1 all.0))))
+
+pub index-eval-loop-rest-in-Or-init {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → index-eval-loop-rest-in-Or-init-goal {𝓁}
+index-eval-loop-rest-in-Or-init generics known d f cov sc =
+  let parts : known.deref-rest-in-Or.result.now ≡ known.in-Or.field-0 = known.deref-rest-in-Or.ensures.value in
+  let none : known.new.result ≡ [] = known.new.ensures.value in
+  (cov, subst (λ l. ascending l ≡ true) (sym none) refl, λ hold.
+    let h = subst (holds (encode_all f)) known.in-Or.is hold in
+    inl (subst (some_of (encode_all f)) (sym parts) (some_parts (encode_all f) known.in-Or.field-0 h)))
+
+pub index-eval-loop-rest-in-Or-preserved {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → index-eval-loop-rest-in-Or-preserved-goal {𝓁}
+index-eval-loop-rest-in-Or-preserved generics known d f cov sc =
+  let inv = known.loop-rest-in-Or.invariant d f cov sc in
+  let ev = known.eval.ensures.complete d f inv.0 sc in
+  let fr = ev.1 known.in_ok-eval.field-0 known.in_ok-eval.is in
+  let st = or_step d known.loop-rest-in-Or.all known.in_ok-eval.field-0 inv.1 fr.0 in
+  let oe = known.or_found-all.ensures.value in
+  let rest = gets_some _ _ known.split_first-in-Or.result known.in-Some-split_first-2.field-0 known.split_first-in-Or.ensures.value known.in-Some-split_first-2.is in
+  (ev.0, subst Sorted (sym oe) st.0, λ hold.
+    elim (inv.2 hold) [
+      inl s ↦
+        let s2 = subst (some_of (encode_all f)) rest s in
+        elim s2 [
+          inl here ↦ inr (subst (Has d) (sym oe) (st.1 (inr (fr.1 here))))
+        | inr later ↦ inl later
+        ]
+    | inr h ↦ inr (subst (Has d) (sym oe) (st.1 (inl h)))
+    ])
+
+pub index-eval-returns-clause-complete {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → index-eval-returns-clause-complete-goal {𝓁}
+index-eval-returns-clause-complete generics known d f cov sc =
+  elim known.match-query.branch [
+    inl way ↦ (subst (λ v. generics.P-Postings.covers v d (chars_keys f)) (sym way.end-index) cov, λ r e. ok_none d _ known.match-query.value r way.value-is e)
+  | inr (inl way) ↦ elim way.match-key_of_str.branch [
+      inl w ↦
+        let pe = w.posted.ensures.covered d (chars_keys f) cov in
+        let pr = pe.1 w.in_ok-posted.field-0 w.in_ok-posted.is in
+        (pe.0, λ r e.
+          let k = ok_same known.match-query.value (Some w.in_ok-posted.field-0) r (way.value-is ∙ w.value-is) e in
+          subst (λ x. Sorted x × (holds (encode_all f) known.args.query.now → Has d x)) (sym k) (pr.0, λ hold.
+            let occ = subst (holds (encode_all f)) way.in-Tri.is hold in
+            let three = way.key_of_str.ensures.three w.in-Some.field-0 w.in-Some.is in
+            let text : way.in-Tri.field-0 ≡ encode_all [ three.0, three.1, three.2 ] =
+                sym way.deref.ensures.value ∙ three.6 in
+            let found = tri_found f way.in-Tri.field-0 three.0 three.1 three.2 sc three.3 three.4 three.5 text occ in
+            let kb : w.key_bytes.result ≡ key_bytes (tri_key three.0 three.1 three.2) = w.key_bytes.ensures.value ∙ ap key_bytes three.7 in
+            pr.1 (subst (λ x. InKeys x (chars_keys f)) (sym kb) found)))
+    | inr w ↦ (subst (λ v. generics.P-Postings.covers v d (chars_keys f)) (sym w.end-index) cov, λ r e. ok_none d _ known.match-query.value r (way.value-is ∙ w.value-is) e)
+    ]
+  | inr (inr (inl way)) ↦
+      let inv = way.loop-rest.invariant d f cov sc in
+      elim way.after-loop-rest.branch [
+        inl w ↦
+          let cov2 = subst (λ v. generics.P-Postings.covers v d (chars_keys f)) (sym w.index-is ∙ sym way.end-index) inv.0 in
+          (cov2, λ r e.
+            let k = ok_same known.match-query.value way.after-loop-rest.result r way.value-is e ∙ w.result-is in
+            subst (λ x. Sorted x × (holds (encode_all f) known.args.query.now → Has d x)) (sym k)
+              (inv.1, λ hold. (inv.2 hold).1))
+      | inr w ↦
+          let ev = w.eval-found.ensures.complete d f inv.0 sc in
+          let fr = ev.1 w.in_ok-found.field-0 w.in_ok-found.is in
+          let st = and_step d way.loop-rest.result w.in_ok-found.field-0 inv.1 fr.0 in
+          let ae = w.and_found-result.ensures.value in
+          let rest = gets_some _ _ way.split_first.result w.in-Some-split_first.field-0 way.split_first.ensures.value w.in-Some-split_first.is in
+          let cov2 = subst (λ v. generics.P-Postings.covers v d (chars_keys f)) (sym w.index-is ∙ sym way.end-index) ev.0 in
+          (cov2, λ r e.
+            let k = ok_same known.match-query.value way.after-loop-rest.result r way.value-is e ∙ w.result-is ∙ ae in
+            subst (λ x. Sorted x × (holds (encode_all f) known.args.query.now → Has d x)) (sym k)
+              (st.0, λ hold.
+                let left = inv.2 hold in
+                let all = subst (every (encode_all f)) rest left.0 in
+                st.1 left.1 (fr.1 all.0)))
+      ]
+  | inr (inr (inr way)) ↦
+      let inv = way.loop-rest-in-Or.invariant d f cov sc in
+      let none = gets_none _ _ way.split_first-in-Or.result way.split_first-in-Or.ensures.value way.in-None-split_first-2.is in
+      let empty = empty_of way.loop-rest-in-Or.rest.now none in
+      (subst (λ v. generics.P-Postings.covers v d (chars_keys f)) (sym way.end-index) inv.0, λ r e.
+        let k = ok_same known.match-query.value way.loop-rest-in-Or.all r way.value-is e in
+        subst (λ x. Sorted x × (holds (encode_all f) known.args.query.now → Has d x)) (sym k)
+          (inv.1, λ hold. elim (inv.2 hold) [
+              inl s ↦ absurd (subst (some_of (encode_all f)) empty s)
+            | inr h ↦ h
+            ]))
+  ]

@@ -3,23 +3,29 @@
 
 use std::net::IpAddr;
 
-use crate::parse::{Head, One, ascii_text};
+use crate::parse::{Head, One, ascii_text, find_byte, path_start, trim_ows};
+use crate::response::{push_decimal, push_hex};
 
 /// The token of `Authorization: Bearer <token>`. `None` when there is no such header,
 /// more than one, or it is not a bearer token.
 #[total]
-pub fn bearer(head: &Head) -> Option<&str> {
+pub fn bearer(head: &Head) -> Option<&str>
+    ensures {
+        elim result [
+          None ↦ specs.bearer_t head.now.headers.entries ≡ None
+        | Some token ↦ specs.bearer_t head.now.headers.entries ≡ Some token.now
+        ]
+    }
+{
     let value = match head.headers.one("authorization") {
-        One::Single(value) => match ascii_text(value) {
-            Some(text) => text,
-            None => return None,
-        },
+        One::Single(value) => value,
         _ => return None,
     };
-    let space = value.find(' ')?;
-    let scheme = value.get(..space)?;
-    let token = value.get(space.saturating_add(1)..)?.trim();
-    if scheme.eq_ignore_ascii_case("bearer") && !token.is_empty() { Some(token) } else { None }
+    let text = ascii_text(value)?.as_bytes();
+    let space = find_byte(text, b' ')?;
+    let scheme = text.get(..space)?;
+    let token = trim_ows(text.get(space.saturating_add(1)..)?);
+    if scheme.eq_ignore_ascii_case(b"bearer") && !token.is_empty() { ascii_text(token) } else { None }
 }
 
 /// The loopback names every hosted server answers to, whatever its flags.
@@ -74,47 +80,75 @@ impl AllowedHost {
 /// else: an empty name or port, a port that is not a number up to 65535, user
 /// information, a path, or any character a host name or IP address does not hold.
 #[total]
-pub fn split_authority(authority: &str) -> Option<AllowedHost> {
-    let bracketed = authority.starts_with('[');
-    let (host, port) = if bracketed {
-        let rest = authority.get(1..)?;
-        let close = rest.find(']')?;
-        let host = rest.get(..close)?;
-        let after = rest.get(close.saturating_add(1)..)?;
-        if host.is_empty() || !host.contains(':') || !all_ipv6(host) {
-            return None;
-        }
-        if after.is_empty() {
-            (host, None)
-        } else if after.starts_with(':') {
-            (host, Some(after.get(1..)?))
-        } else {
-            return None;
-        }
-    } else {
-        match authority.find(':') {
-            Some(colon) => (authority.get(..colon)?, Some(authority.get(colon.saturating_add(1)..)?)),
-            None => (authority, None),
-        }
-    };
-    if host.is_empty() || !all_host(host) {
-        return None;
-    }
-    if host.contains(':') && !bracketed {
-        return None;
-    }
-    let port = match port {
-        None => None,
-        Some(digits) => Some(parse_port(digits)?),
-    };
-    Some(AllowedHost { host: host.to_ascii_lowercase(), port })
+pub fn split_authority(authority: &str) -> Option<AllowedHost>
+    ensures { specs.host_pair result ≡ specs.split_t authority.now }
+{
+    split_bytes(authority.as_bytes())
 }
 
 #[total]
-fn all_ipv6(text: &str) -> bool
+fn split_bytes(authority: &[u8]) -> Option<AllowedHost>
+    ensures { specs.host_pair result ≡ specs.split_t authority.now }
+{
+    match authority.split_first() {
+        Some((&b'[', rest)) => split_bracketed(rest),
+        _ => split_plain(authority),
+    }
+}
+
+/// What follows the `[` of `[ipv6]` or `[ipv6]:port`.
+#[total]
+fn split_bracketed(rest: &[u8]) -> Option<AllowedHost>
+    ensures { specs.host_pair result ≡ specs.split_bracketed rest.now }
+{
+    let close = find_byte(rest, b']')?;
+    let host = rest.get(..close)?;
+    let after = rest.get(close.saturating_add(1)..)?;
+    if host.is_empty() || find_byte(host, b':').is_none() || !all_ipv6(host) {
+        return None;
+    }
+    match after.split_first() {
+        None => name_host(host, None),
+        Some((&b':', digits)) => name_host(host, Some(parse_port(digits)?)),
+        Some(_) => None,
+    }
+}
+
+/// `name` or `name:port`, split at the first colon.
+#[total]
+fn split_plain(authority: &[u8]) -> Option<AllowedHost>
+    ensures { specs.host_pair result ≡ specs.split_plain authority.now }
+{
+    match find_byte(authority, b':') {
+        Some(colon) => {
+            let host = authority.get(..colon)?;
+            let digits = authority.get(colon.saturating_add(1)..)?;
+            name_host(host, Some(parse_port(digits)?))
+        }
+        None => name_host(authority, None),
+    }
+}
+
+/// `host`, lower-cased, with `port`, when it is a host name or IP address.
+#[total]
+fn name_host(host: &[u8], port: Option<u16>) -> Option<AllowedHost>
+    ensures { specs.host_pair result ≡ specs.name_host host.now port }
+{
+    if host.is_empty() || !all_host(host) {
+        return None;
+    }
+    let text = match std::str::from_utf8(host) {
+        Ok(text) => text,
+        Err(_) => return None,
+    };
+    Some(AllowedHost { host: text.to_ascii_lowercase(), port })
+}
+
+#[total]
+fn all_ipv6(text: &[u8]) -> bool
     ensures { result ≡ specs.all specs.ipv6_byte text.now }
 {
-    for &b in text.as_bytes() {
+    for &b in text {
         if !(b.is_ascii_hexdigit() || b == b':' || b == b'.') {
             return false;
         }
@@ -123,10 +157,10 @@ fn all_ipv6(text: &str) -> bool
 }
 
 #[total]
-fn all_host(text: &str) -> bool
+fn all_host(text: &[u8]) -> bool
     ensures { result ≡ specs.all specs.host_byte text.now }
 {
-    for &b in text.as_bytes() {
+    for &b in text {
         if !(b.is_ascii_alphanumeric() || b == b'-' || b == b'.' || b == b':') {
             return false;
         }
@@ -137,14 +171,14 @@ fn all_host(text: &str) -> bool
 /// One or more ASCII digits as a port, leading zeros allowed, at most 65535. A leading
 /// `+` is refused.
 #[total]
-fn parse_port(digits: &str) -> Option<u16>
+fn parse_port(digits: &[u8]) -> Option<u16>
     ensures { result ≡ specs.port digits.now }
 {
     if digits.is_empty() {
         return None;
     }
     let mut n = 0u32;
-    for &b in digits.as_bytes() {
+    for &b in digits {
         if !b.is_ascii_digit() {
             return None;
         }
@@ -190,8 +224,17 @@ pub fn hosts_served(local: IpAddr, extra: &[AllowedHost]) -> Vec<AllowedHost> {
 /// Whether `authority` (a `Host` value, or the authority of an absolute-form target)
 /// names one of `hosts`.
 #[total]
-pub fn names_allowed_host(authority: &str, hosts: &[AllowedHost]) -> bool {
-    match split_authority(authority) {
+pub fn names_allowed_host(authority: &str, hosts: &[AllowedHost]) -> bool
+    ensures { result ≡ specs.names_allowed authority.now hosts.now }
+{
+    names_allowed(authority.as_bytes(), hosts)
+}
+
+#[total]
+fn names_allowed(authority: &[u8], hosts: &[AllowedHost]) -> bool
+    ensures { result ≡ specs.names_allowed authority.now hosts.now }
+{
+    match split_bytes(authority) {
         Some(named) => allows(hosts, &named.host, named.port),
         None => false,
     }
@@ -249,33 +292,85 @@ impl Refusal {
 /// target, if there is one, must each name one of `hosts`.
 #[total]
 pub fn refused_host_or_origin(head: &Head, hosts: &[AllowedHost]) -> Option<Refusal>
-    ensures {
-        elim result [
-          None ↦
-            (specs.count_name head.now.headers.entries specs.origin_name ≡ 0)
-            × (specs.count_name head.now.headers.entries specs.host_name ≡ 1)
-        | Some refusal ↦ elim refusal [
-              types.Origin ↦ 0 < specs.count_name head.now.headers.entries specs.origin_name
-            | types.Host ↦ specs.count_name head.now.headers.entries specs.origin_name ≡ 0
-            ]
-        ]
-    }
+    ensures { result ≡ specs.refusal_t head.now.headers.entries head.now.target hosts.now }
 {
     if head.headers.count("origin") > 0 {
         return Some(Refusal::Origin);
     }
     let host_ok = match head.headers.one("host") {
         One::Single(value) => match ascii_text(value) {
-            Some(host) => names_allowed_host(host, hosts),
+            Some(_) => names_allowed(value, hosts),
             None => false,
         },
         _ => false,
     };
-    let target_ok = match head.authority() {
-        Some(authority) => names_allowed_host(authority, hosts),
+    let target_ok = match target_authority(head.target.as_bytes()) {
+        Some(authority) => names_allowed(authority, hosts),
         None => true,
     };
     if host_ok && target_ok { None } else { Some(Refusal::Host) }
+}
+
+/// The authority of an absolute-form target, as `Head::authority` reads it: after the
+/// first `://`, up to the first `/` or `?`. `None` for an origin-form target (one that
+/// starts with `/`), for `*`, and for a target with no `://`.
+#[total]
+fn target_authority(target: &[u8]) -> Option<&[u8]>
+    ensures {
+        elim result [
+          None ↦ specs.target_authority target.now ≡ None
+        | Some authority ↦ specs.target_authority target.now ≡ Some authority.now
+        ]
+    }
+{
+    match target.split_first() {
+        Some((&b'/', _)) => return None,
+        Some((&b'*', tail)) => {
+            if tail.is_empty() {
+                return None;
+            }
+        }
+        _ => {}
+    }
+    let after = after_scheme(target)?;
+    after.get(..path_start(after))
+}
+
+/// What follows the first `://`.
+#[total]
+fn after_scheme(bytes: &[u8]) -> Option<&[u8]>
+    ensures {
+        elim result [
+          None ↦ specs.after_sep bytes.now ≡ None
+        | Some after ↦ specs.after_sep bytes.now ≡ Some after.now
+        ]
+    }
+{
+    let mut rest = bytes;
+    loop {
+        let (first, tail) = match rest.split_first() {
+            Some(parts) => parts,
+            None => return None,
+        };
+        if *first == b':' && slashes(tail) {
+            return tail.get(2..);
+        }
+        rest = tail;
+    }
+}
+
+/// Whether `bytes` starts with `//`.
+#[total]
+fn slashes(bytes: &[u8]) -> bool
+    ensures { result ≡ specs.slashes bytes.now }
+{
+    match bytes.split_first() {
+        Some((&b'/', tail)) => match tail.split_first() {
+            Some((&b'/', _)) => true,
+            _ => false,
+        },
+        _ => false,
+    }
 }
 
 /// Where a connection comes from, as the limits count it: the peer's address, an
@@ -287,7 +382,14 @@ pub enum Source {
 }
 
 #[total]
-pub fn source_of(peer: IpAddr) -> Source {
+pub fn source_of(peer: IpAddr) -> Source
+    ensures {
+        elim result [
+          types.V4 octets ↦ specs.source_t peer ≡ inl octets
+        | types.V6 segments ↦ specs.source_t peer ≡ inr segments
+        ]
+    }
+{
     match peer {
         IpAddr::V4(v4) => Source::V4(v4.octets()),
         IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
@@ -303,68 +405,39 @@ pub fn source_of(peer: IpAddr) -> Source {
 impl Source {
     /// As the reference names a source: `192.0.2.7`, or `2001:db8:0:1::/64`.
     #[total]
-    pub fn name(&self) -> String {
+    pub fn name(&self) -> String
+        ensures {
+            elim self.now [
+              types.V4 octets ↦ result ≡ specs.v4_name octets
+            | types.V6 segments ↦ result ≡ specs.v6_name segments
+            ]
+        }
+    {
+        let mut out = Vec::new();
         match self {
             Source::V4(o) => {
-                let mut out = String::new();
-                push_dec_u8(o[0], &mut out);
-                out.push('.');
-                push_dec_u8(o[1], &mut out);
-                out.push('.');
-                push_dec_u8(o[2], &mut out);
-                out.push('.');
-                push_dec_u8(o[3], &mut out);
-                out
+                push_decimal(o[0] as u64, &mut out);
+                out.push(b'.');
+                push_decimal(o[1] as u64, &mut out);
+                out.push(b'.');
+                push_decimal(o[2] as u64, &mut out);
+                out.push(b'.');
+                push_decimal(o[3] as u64, &mut out);
             }
             Source::V6(s) => {
-                let mut out = String::new();
-                push_hex_u16(s[0], &mut out);
-                out.push(':');
-                push_hex_u16(s[1], &mut out);
-                out.push(':');
-                push_hex_u16(s[2], &mut out);
-                out.push(':');
-                push_hex_u16(s[3], &mut out);
-                out.push_str("::/64");
-                out
+                push_hex(s[0] as usize, &mut out);
+                out.push(b':');
+                push_hex(s[1] as usize, &mut out);
+                out.push(b':');
+                push_hex(s[2] as usize, &mut out);
+                out.push(b':');
+                push_hex(s[3] as usize, &mut out);
+                out.extend_from_slice(b"::/64");
             }
         }
-    }
-}
-
-#[total]
-fn push_dec_u8(n: u8, out: &mut String) {
-    let mut digits = Vec::new();
-    crate::response::push_decimal(n as u64, &mut digits);
-    for &b in &digits {
-        out.push(b as char);
-    }
-}
-
-#[total]
-fn push_hex_u16(n: u16, out: &mut String) {
-    let mut digits = [0u8; 4];
-    let mut at = digits.len();
-    let mut rest = n;
-    loop {
-        if at == 0 {
-            break;
+        match String::from_utf8(out) {
+            Ok(text) => text,
+            Err(_) => String::new(),
         }
-        at -= 1;
-        let digit = (rest % 16) as u8;
-        if let Some(slot) = digits.get_mut(at) {
-            *slot = if digit < 10 { b'0' + digit } else { b'a' + (digit - 10) };
-        }
-        rest /= 16;
-        if rest == 0 {
-            break;
-        }
-    }
-    let part = match digits.get(at..) {
-        Some(part) => part,
-        None => &[],
-    };
-    for &b in part {
-        out.push(b as char);
     }
 }

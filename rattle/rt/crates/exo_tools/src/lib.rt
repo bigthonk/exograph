@@ -24,6 +24,14 @@
 //! (`page.rt`) and the plan of a search (`plan.rt`). The end of this file converts
 //! between `exo_json_rt` values and this crate's arena, and reads a cursor with
 //! `exo_json_rt` and `exo_hash_rt`; all of it is total.
+//!
+//! [`Source`] (`source.rt`, in the Rust dialect) is how a program plugs the tools into
+//! `exo_cli_rt`'s seam, which is written in the native types: it converts each call to
+//! the twin's values and hands it to the twin's whole `exo_tools::Tools::run` (the
+//! tool, the sort and cut, and the session's read set, which records what was served
+//! after the cut), then converts the answer back, so a program serves exactly what the
+//! Rust binary serves. It is `#[unconfined]`, as the tools are; the stages above are
+//! the native port of that call, tested against the same twin.
 
 #![targets("x86_64-linux")]
 #![total]
@@ -38,6 +46,9 @@ pub mod plan;
 pub mod request;
 pub mod rules;
 pub mod schema;
+pub mod source;
+
+pub use source::Source;
 
 #[cfg(test)]
 mod tests;

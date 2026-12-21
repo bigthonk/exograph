@@ -2,9 +2,8 @@
 //! and by a `#!` line last (the reference's `src/syntax/detect.rs`); and which manifest
 //! reader, by file name.
 //!
-//! Every function here is total. `manifest_name` is a copy of `exo_syntax`'s
-//! `manifest_kind` (the twin's crate root is a `.rs` file, so total code cannot call it);
-//! the differential tests compare the two on every path they try.
+//! Every function here is total. `manifest_name` is `exo_syntax_rt`'s `manifest_kind`;
+//! the differential tests compare it with the twin's on every path they try.
 
 /// Parser names of the reference (`blob.lang`). A language's code is its place here
 /// plus one; the codes are written into cache records, so the order never changes.
@@ -191,78 +190,11 @@ impl ManifestKind {
     }
 }
 
-/// The last `/`-separated segment of `path`, as bytes.
-#[total]
-fn last_segment(path: &[u8]) -> &[u8]
-    ensures { length result.now ≤ length path.now }
-{
-    let mut i = path.len();
-    while i > 0 && path[i - 1] != b'/' {
-        i -= 1;
-    }
-    match path.get(i..) {
-        Some(name) => name,
-        None => path,
-    }
-}
-
-/// Everything before the last `/` of `path`; empty without one.
-#[total]
-fn parent_dir(path: &[u8]) -> &[u8] {
-    let mut i = path.len();
-    while i > 0 && path[i - 1] != b'/' {
-        i -= 1;
-    }
-    if i == 0 {
-        return &[];
-    }
-    match path.get(..i - 1) {
-        Some(dir) => dir,
-        None => &[],
-    }
-}
-
-/// `exo_syntax::manifest_kind`: the manifest format of the file at `path`, by its name.
+/// The manifest format of the file at `path`, by its name: `exo_syntax_rt`'s
+/// `manifest_kind`, whose contract is the twin's ten rules.
 #[total]
 pub fn manifest_name(path: &str) -> Option<&'static str> {
-    let bytes = path.as_bytes();
-    let name = last_segment(bytes);
-    if name == b"Cargo.toml" {
-        return Some("cargo");
-    }
-    if name == b"package.json" {
-        return Some("npm");
-    }
-    if name == b"pyproject.toml" {
-        return Some("pyproject");
-    }
-    if name == b"setup.cfg" {
-        return Some("setup.cfg");
-    }
-    if name == b"go.mod" {
-        return Some("go.mod");
-    }
-    if name == b"pom.xml" {
-        return Some("pom");
-    }
-    if name == b"Gemfile" {
-        return Some("gemfile");
-    }
-    if name.ends_with(b".csproj") {
-        return Some("csproj");
-    }
-    if name.ends_with(b".gemspec") {
-        return Some("gemspec");
-    }
-    if name.ends_with(b".txt")
-        && (name.starts_with(b"requirements")
-            || name.ends_with(b"-requirements.txt")
-            || name.ends_with(b"_requirements.txt")
-            || last_segment(parent_dir(bytes)) == b"requirements")
-    {
-        return Some("requirements");
-    }
-    None
+    exo_syntax_rt::manifest_kind(path)
 }
 
 /// The last path segment.
