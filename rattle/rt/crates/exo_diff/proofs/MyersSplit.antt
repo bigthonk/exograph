@@ -1,0 +1,1011 @@
+-- `split`'s goals: the two searches' layers through each round (`MyersRound`), so every
+-- step reads bounded cells, a step that meets the other search meets it inside the box,
+-- and `best_position` reads layers that started at their corners.
+
+from RattleGenerated.Prelude use ThisTarget
+mod MyersSplit ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use
+    Bool, List, Option, Some, None, ℕ, ℤ, pos, true, false, length, ◌+ℤ◌, ◌-ℤ◌, ◌<ℤ◌, ◌≤ℤ◌, ◌≡◌, ◌⊎◌,
+    inl, inr, ◌<◌, ◌≤◌, ◌+◌, ◌-◌, refl
+from RattleIntegers.Integer use ◌%ℤ◌
+from RattleIntegers.Proofs.Integer use integers
+from std.Path use ap, subst, sym, ◌∙◌
+from std.Option use some-injective, none-ne-some
+from Rattle.exo_diff_rt.specs use
+    span, sized, slot, widened, layer_stepped, layer_at, hot_at, beside, apart, search_ok, started, put_cell, stepped, cell
+from RattleGenerated.Prelude use not, eqb, ◌%◌, Ok
+from Rattle.exo_diff_rt.crate.proofs.MyersRound use
+    slot_in, beside_fwd, beside_bwd, found_fwd, found_bwd, head_fwd, head_bwd, init_fwd, init_bwd,
+    after_round, checked, odd_round, even_round, step_layer_fwd
+from Rattle.exo_diff_rt.crate.needs use
+    myers-split-round-init-goal, myers-split-step-requires-goal, myers-split-step-2-requires-goal,
+    myers-split-exact_split-requires-goal, myers-split-returns-in-Found-clause-inside-goal,
+    myers-split-exact_split-in-Found-requires-goal, myers-split-returns-in-Found-2-clause-inside-goal,
+    myers-split-round-preserved-goal, myers-split-round-preserved-2-goal,
+    myers-split-best_position-distance_forward-requires-goal, myers-split-best_position-distance_backward-requires-goal
+
+-- ---- The box's sizes, as the searches count them
+
+pub sizes_of :
+    (lo1 hi1 lo2 hi2 b : ℕ) → sized lo1 hi1 lo2 hi2 → (hi2 - lo2) + 1 ≤ b →
+    (pos 1 ≤ℤ span lo1 hi1) × (pos 1 ≤ℤ span lo2 hi2) × ((span lo1 hi1 +ℤ pos 2) ≤ℤ pos 2147483647)
+    × ((span lo2 hi2 +ℤ pos 1) ≤ℤ pos b)
+sizes_of lo1 hi1 lo2 hi2 b sz bm =
+  let a = sz.0 in
+  let c = sz.1 in
+  let d = sz.2 in
+  (grind only (integers, a), grind only (integers, c), grind only (integers, a, c, d), grind only (integers, bm, c))
+
+pub room_of :
+    (lo1 hi1 b l l0 : ℕ) → (b + (hi1 - lo1)) + 2 ≤ l0 → l ≡ l0 → ((pos b +ℤ span lo1 hi1) +ℤ pos 2) ≤ℤ pos l
+room_of lo1 hi1 b l l0 h e = grind only (integers, h, e)
+
+-- `split`'s `is_odd`: the parity of `n + m`, so of `n - m`.
+pub parity_of :
+    (lo1 hi1 lo2 hi2 : ℕ) (odd : Bool) → sized lo1 hi1 lo2 hi2 →
+    odd ≡ not (eqb (((hi1 - lo1) + (hi2 - lo2)) % 2) 0) →
+    ((odd ≡ true) × ((((span lo1 hi1 -ℤ span lo2 hi2) -ℤ pos 1) %ℤ pos 2) ≡ pos 0))
+    ⊎ ((odd ≡ false) × (((span lo1 hi1 -ℤ span lo2 hi2) %ℤ pos 2) ≡ pos 0))
+parity_of lo1 hi1 lo2 hi2 odd sz is =
+  let x = (hi1 - lo1) + (hi2 - lo2) in
+  let a = sz.0 in
+  let c = sz.1 in
+  let cases : (x % 2 ≡ 0) ⊎ (x % 2 ≡ 1) = omega in
+  elim cases [
+  | inl h ↦
+      let t : eqb (x % 2) 0 ≡ true = subst (λ q. eqb q 0 ≡ true) (sym h) refl in
+      inr (is ∙ ap not t, grind only (integers, h, a, c))
+  | inr h ↦
+      let t : eqb (x % 2) 0 ≡ false = subst (λ q. eqb q 0 ≡ false) (sym h) refl in
+      inl (is ∙ ap not t, grind only (integers, h, a, c))
+  ]
+
+-- A slot of a vector `diff` sized, for a diagonal of the box or one past it.
+pub slot_at :
+    (kv : List ℤ) (b : ℕ) (lo1 hi1 lo2 hi2 l0 : ℕ) (k : ℤ) → sized lo1 hi1 lo2 hi2 → (hi2 - lo2) + 1 ≤ b →
+    (b + (hi1 - lo1)) + 2 ≤ l0 → length kv ≡ l0 → b < 2147483648 → l0 ≤ 4294967296 →
+    ((pos 0 -ℤ span lo2 hi2) -ℤ pos 1) ≤ℤ k → k ≤ℤ span lo1 hi1 +ℤ pos 1 → slot kv b k
+slot_at kv b lo1 hi1 lo2 hi2 l0 k sz bm room e bb ll lo hi =
+  let z = sizes_of lo1 hi1 lo2 hi2 b sz bm in
+  slot_in kv b (span lo1 hi1) (span lo2 hi2) k z.3 (room_of lo1 hi1 b (length kv) l0 room e) bb
+    (subst (λ q. q ≤ 4294967296) (sym e) ll) lo hi
+
+-- ---- Before the first round
+
+pub myers-split-round-init {𝓁} : myers-split-round-init-goal {𝓁}
+myers-split-round-init known =
+  let A = known.args in
+  let S = A.s.now in
+  let n = span S.lo1 S.hi1 in
+  let m = span S.lo2 S.hi2 in
+  let b = A.base in
+  let Rq = known.requires in
+  let z = sizes_of S.lo1 S.hi1 S.lo2 S.hi2 b Rq.unnamed-1 Rq.unnamed-4 in
+  let F = known.new_search-forward.result in
+  let B = known.new_search-backward.result in
+  let sf = known.new_search-forward.ensures.started in
+  let sb = known.new_search-backward.ensures.started in
+  let kf' = known.borrow-new_search.new in
+  let kb' = known.borrow-new_search-2.new in
+  let s0 : slot A.kf.old b (pos 0) =
+    slot_at A.kf.old b S.lo1 S.hi1 S.lo2 S.hi2 (length A.kf.old) (pos 0) Rq.unnamed-1 Rq.unnamed-4 Rq.unnamed-5 refl
+      Rq.unnamed-9 Rq.unnamed-7 (grind only (integers, z.1)) (grind only (integers, z.0)) in
+  let s1 : slot A.kb.old b ((n -ℤ m) -ℤ pos 0) =
+    slot_at A.kb.old b S.lo1 S.hi1 S.lo2 S.hi2 (length A.kb.old) ((n -ℤ m) -ℤ pos 0) Rq.unnamed-1 Rq.unnamed-4
+      Rq.unnamed-6 refl Rq.unnamed-9 Rq.unnamed-8 (grind only (integers, z.0, z.1)) (grind only (integers, z.0, z.1)) in
+  let i0 = init_fwd n m A.kf.old b z.0 z.1 s0 in
+  let i1 = init_bwd n m A.kb.old b z.0 z.1 s1 in
+  let fk : F.kmin ≡ pos 0 = sf.3 in
+  let fx : F.kmax ≡ pos 0 = sf.4 ∙ sf.3 in
+  let fv : kf' ≡ put_cell A.kf.old b (pos 0) (pos 0) = sf.5 ∙ ap (λ q. put_cell A.kf.old b q (pos 0)) fk in
+  let bk : B.kmin ≡ (n -ℤ m) -ℤ pos 0 = sb.3 in
+  let bxk : B.kmax ≡ (n -ℤ m) -ℤ pos 0 = sb.4 ∙ sb.3 in
+  let bv : kb' ≡ put_cell A.kb.old b ((n -ℤ m) -ℤ pos 0) (n -ℤ pos 0) =
+    sb.5 ∙ ap (λ q. put_cell A.kb.old b q (n -ℤ pos 0)) bk in
+  let LF : layer_at false n m kf' b F.kmin F.kmax (pos 0) =
+    subst (λ q. layer_at false n m q b F.kmin F.kmax (pos 0)) (sym fv)
+      (subst (λ q. layer_at false n m (put_cell A.kf.old b (pos 0) (pos 0)) b q F.kmax (pos 0)) (sym fk)
+        (subst (λ q. layer_at false n m (put_cell A.kf.old b (pos 0) (pos 0)) b (pos 0) q (pos 0)) (sym fx) i0.0)) in
+  let HF : hot_at false n m kf' b F.kmin F.kmax (pos 0) =
+    subst (λ q. hot_at false n m q b F.kmin F.kmax (pos 0)) (sym fv)
+      (subst (λ q. hot_at false n m (put_cell A.kf.old b (pos 0) (pos 0)) b q F.kmax (pos 0)) (sym fk)
+        (subst (λ q. hot_at false n m (put_cell A.kf.old b (pos 0) (pos 0)) b (pos 0) q (pos 0)) (sym fx) i0.1)) in
+  let kb0 = put_cell A.kb.old b ((n -ℤ m) -ℤ pos 0) (n -ℤ pos 0) in
+  let k0 = (n -ℤ m) -ℤ pos 0 in
+  let LB : layer_at true n m kb' b B.kmin B.kmax (pos 0) =
+    subst (λ q. layer_at true n m q b B.kmin B.kmax (pos 0)) (sym bv)
+      (subst (λ q. layer_at true n m kb0 b q B.kmax (pos 0)) (sym bk)
+        (subst (λ q. layer_at true n m kb0 b k0 q (pos 0)) (sym bxk) i1.0)) in
+  let HB : hot_at true n m kb' b B.kmin B.kmax (pos 0) =
+    subst (λ q. hot_at true n m q b B.kmin B.kmax (pos 0)) (sym bv)
+      (subst (λ q. hot_at true n m kb0 b q B.kmax (pos 0)) (sym bk)
+        (subst (λ q. hot_at true n m kb0 b k0 q (pos 0)) (sym bxk) i1.1)) in
+  let par = parity_of S.lo1 S.hi1 S.lo2 S.hi2 known.is_odd.result Rq.unnamed-1 known.is_odd.is in
+  (sf.0, sb.0, sf.1, sf.2, sb.1, sb.2, LF, LB, HF, (λ _. HB), par, omega, (λ _. inl refl))
+
+pub myers-split-round-preserved {𝓁} : myers-split-round-preserved-goal {𝓁}
+myers-split-round-preserved known =
+  let A = known.args in
+  let S = A.s.now in
+  let n = span S.lo1 S.hi1 in
+  let m = span S.lo2 S.hi2 in
+  let b = A.base in
+  let Rq = known.requires in
+  let z = sizes_of S.lo1 S.hi1 S.lo2 S.hi2 b Rq.unnamed-1 Rq.unnamed-4 in
+  let inv = known.round.invariant in
+  let r = pos known.round.ec in
+  let r0 : pos 0 ≤ℤ r = grind only (integers) in
+  let F0 = known.round.forward in
+  let F1 = known.borrow-next_d.new in
+  let B0 = known.round.backward in
+  let kf0 = known.round.kf in
+  let kf1 = known.borrow-next_d-2.new in
+  let kb0 = known.round.kb in
+  let lkf0 : length kf0 ≡ length A.kf.old = known.round.kf-keeps_length ∙ known.borrow-new_search.length in
+  let lkf1 : length kf1 ≡ length A.kf.old = known.borrow-next_d-2.length ∙ lkf0 in
+  let lkb0 : length kb0 ≡ length A.kb.old = known.round.kb-keeps_length ∙ known.borrow-new_search-2.length in
+  let WF0 = known.next_d.ensures.widened in
+  let bF : F1.back ≡ false = WF0.0 ∙ inv.0 in
+  let WF : widened false F0.dmin F0.kmin F0.kmax F0.dmax F1.back F1.dmin F1.kmin F1.kmax F1.dmax kf0 kf1 b =
+    subst (λ q. widened q F0.dmin F0.kmin F0.kmax F0.dmax F1.back F1.dmin F1.kmin F1.kmax F1.dmax kf0 kf1 b) inv.0 WF0 in
+  let bx = known.next_d.ensures.boxed in
+  let fdm : F1.dmin ≡ pos 0 -ℤ m = WF0.1 ∙ inv.2 in
+  let fdx : F1.dmax ≡ n = WF0.2 ∙ inv.3 in
+  let hb = head_bwd n m r kb0 b B0.dmin B0.dmax B0.kmin B0.kmax z.0 z.1 inv.4 inv.5 inv.7 in
+  let kf2 = known.borrow-step-2.new in
+  let lkf2 : length kf2 ≡ length A.kf.old = known.borrow-step-2.length ∙ lkf1 in
+  let FF = known.step.ensures.framed in
+  let B1 = known.borrow-next_d-3.new in
+  let kb1 = known.borrow-next_d-4.new in
+  let lkb1 : length kb1 ≡ length A.kb.old = known.borrow-next_d-4.length ∙ lkb0 in
+  let WB0 = known.next_d-2.ensures.widened in
+  let bB : B1.back ≡ true = WB0.0 ∙ inv.1 in
+  let WB : widened true B0.dmin B0.kmin B0.kmax B0.dmax B1.back B1.dmin B1.kmin B1.kmax B1.dmax kb0 kb1 b =
+    subst (λ q. widened q B0.dmin B0.kmin B0.kmax B0.dmax B1.back B1.dmin B1.kmin B1.kmax B1.dmax kb0 kb1 b) inv.1 WB0 in
+  let bx2 = known.next_d-2.ensures.boxed in
+  let bdm : B1.dmin ≡ pos 0 -ℤ m = WB0.1 ∙ inv.4 in
+  let bdx : B1.dmax ≡ n = WB0.2 ∙ inv.5 in
+  let kb2 = known.borrow-step-4.new in
+  let lkb2 : length kb2 ≡ length A.kb.old = known.borrow-step-4.length ∙ lkb1 in
+  let FB = known.step-2.ensures.framed in
+  let SF : layer_stepped false n m kf2 b F1.kmin F1.kmax =
+    subst (λ q. layer_stepped q n m kf2 b F1.kmin F1.kmax) bF
+      (known.step.ensures.layer known.in_ok-step.field-0 known.in_ok-step.is
+        (λ a c e.
+        elim known.match-step.branch [
+        | inl w ↦ let never : ⊥ = grind only (w.in-Nothing.is, e) in never
+        | inr w ↦ let never : ⊥ = grind only (w.in-Snake.is, e) in never
+        ])) in
+  let SB : layer_stepped true n m kb2 b B1.kmin B1.kmax =
+    subst (λ q. layer_stepped q n m kb2 b B1.kmin B1.kmax) bB
+      (known.step-2.ensures.layer known.in_ok-step-2.field-0 known.in_ok-step-2.is
+        (λ a c e.
+        elim known.match-step-2.branch [
+        | inl w ↦ let never : ⊥ = grind only (w.in-Nothing-step.is, e) in never
+        | inr w ↦ let never : ⊥ = grind only (w.in-Snake-step.is, e) in never
+        ])) in
+  let ck : checked known.is_odd.result n m r kf2 kb0 kb2 b F1.kmin F1.kmax B0.kmin B0.kmax B1.kmin B1.kmax =
+    elim inv.10 [
+    | inl o ↦
+        let meet : known.if-is_odd.meet ≡ Some (record { now = B0 }) =
+          elim known.if-is_odd.branch [
+          | inl w ↦ w.meet-is
+          | inr w ↦ let never : ⊥ = grind only (w.if-is_odd.is, o.0) in absurd never
+          ] in
+        let ap0 = known.step.ensures.apart known.in_ok-step.field-0 known.in_ok-step.is
+        (λ a c e.
+        elim known.match-step.branch [
+        | inl w ↦ let never : ⊥ = grind only (w.in-Nothing.is, e) in never
+        | inr w ↦ let never : ⊥ = grind only (w.in-Snake.is, e) in never
+        ]) (record { now = B0 }) meet in
+        inl (o.0, o.1, subst (λ q. apart q kf2 kb0 b F1.kmin F1.kmax B0.kmin B0.kmax) bF ap0)
+    | inr e ↦
+        let meet : known.if-is_odd-2.meet ≡ Some (record { now = F1 }) =
+          elim known.if-is_odd-2.branch [
+          | inl w ↦ let never : ⊥ = grind only (w.if-is_odd-2.is, e.0) in absurd never
+          | inr w ↦ w.meet-is
+          ] in
+        let ap0 = known.step-2.ensures.apart known.in_ok-step-2.field-0 known.in_ok-step-2.is
+        (λ a c e.
+        elim known.match-step-2.branch [
+        | inl w ↦ let never : ⊥ = grind only (w.in-Nothing-step.is, e) in never
+        | inr w ↦ let never : ⊥ = grind only (w.in-Snake-step.is, e) in never
+        ]) (record { now = F1 }) meet in
+        inr (e.0, e.1, inv.9 e.0, subst (λ q. apart q kb2 kf2 b B1.kmin B1.kmax F1.kmin F1.kmax) bB ap0)
+    ] in
+  let res = after_round n m r known.is_odd.result kf0 kf1 kf2 kb0 kb1 kb2 b
+    F0.dmin F0.dmax F0.kmin F0.kmax F1.back F1.dmin F1.kmin F1.kmax F1.dmax
+    B0.dmin B0.dmax B0.kmin B0.kmax B1.back B1.dmin B1.kmin B1.kmax B1.dmax
+    z.0 z.1 r0 z.3 z.2 inv.2 inv.3 inv.4 inv.5 inv.6 inv.7 inv.8 WF FF SF WB FB SB ck in
+  let e1 : r +ℤ pos 1 ≡ pos known.ec.result = grind only (integers, known.ec.is) in
+  let sp1 = known.step.ensures.spent known.in_ok-step.field-0 known.in_ok-step.is in
+  let sp2 = known.step-2.ensures.spent known.in_ok-step-2.field-0 known.in_ok-step-2.is in
+  let bud = inv.11 in
+  (WF0.0 ∙ inv.0, WB0.0 ∙ inv.1, fdm, fdx, bdm, bdx,
+   subst (λ q. layer_at false n m kf2 b F1.kmin F1.kmax q) e1 res.0,
+   subst (λ q. layer_at true n m kb2 b B1.kmin B1.kmax q) e1 res.1,
+   subst (λ q. hot_at false n m kf2 b F1.kmin F1.kmax q) e1 res.2,
+   (λ ev. subst (λ q. hot_at true n m kb2 b B1.kmin B1.kmax q) e1 (res.3 ev)),
+   inv.10,
+   omega (bud, sp1, sp2, known.ec.is),
+   λ e. let never : ⊥ = grind only (e, known.if-need_min.is) in absurd never)
+
+pub myers-split-round-preserved-2 {𝓁} : myers-split-round-preserved-2-goal {𝓁}
+myers-split-round-preserved-2 known =
+  let A = known.args in
+  let S = A.s.now in
+  let n = span S.lo1 S.hi1 in
+  let m = span S.lo2 S.hi2 in
+  let b = A.base in
+  let Rq = known.requires in
+  let z = sizes_of S.lo1 S.hi1 S.lo2 S.hi2 b Rq.unnamed-1 Rq.unnamed-4 in
+  let inv = known.round.invariant in
+  let r = pos known.round.ec in
+  let r0 : pos 0 ≤ℤ r = grind only (integers) in
+  let F0 = known.round.forward in
+  let F1 = known.borrow-next_d.new in
+  let B0 = known.round.backward in
+  let kf0 = known.round.kf in
+  let kf1 = known.borrow-next_d-2.new in
+  let kb0 = known.round.kb in
+  let lkf0 : length kf0 ≡ length A.kf.old = known.round.kf-keeps_length ∙ known.borrow-new_search.length in
+  let lkf1 : length kf1 ≡ length A.kf.old = known.borrow-next_d-2.length ∙ lkf0 in
+  let lkb0 : length kb0 ≡ length A.kb.old = known.round.kb-keeps_length ∙ known.borrow-new_search-2.length in
+  let WF0 = known.next_d.ensures.widened in
+  let bF : F1.back ≡ false = WF0.0 ∙ inv.0 in
+  let WF : widened false F0.dmin F0.kmin F0.kmax F0.dmax F1.back F1.dmin F1.kmin F1.kmax F1.dmax kf0 kf1 b =
+    subst (λ q. widened q F0.dmin F0.kmin F0.kmax F0.dmax F1.back F1.dmin F1.kmin F1.kmax F1.dmax kf0 kf1 b) inv.0 WF0 in
+  let bx = known.next_d.ensures.boxed in
+  let fdm : F1.dmin ≡ pos 0 -ℤ m = WF0.1 ∙ inv.2 in
+  let fdx : F1.dmax ≡ n = WF0.2 ∙ inv.3 in
+  let hb = head_bwd n m r kb0 b B0.dmin B0.dmax B0.kmin B0.kmax z.0 z.1 inv.4 inv.5 inv.7 in
+  let kf2 = known.borrow-step-2.new in
+  let lkf2 : length kf2 ≡ length A.kf.old = known.borrow-step-2.length ∙ lkf1 in
+  let FF = known.step.ensures.framed in
+  let B1 = known.borrow-next_d-3.new in
+  let kb1 = known.borrow-next_d-4.new in
+  let lkb1 : length kb1 ≡ length A.kb.old = known.borrow-next_d-4.length ∙ lkb0 in
+  let WB0 = known.next_d-2.ensures.widened in
+  let bB : B1.back ≡ true = WB0.0 ∙ inv.1 in
+  let WB : widened true B0.dmin B0.kmin B0.kmax B0.dmax B1.back B1.dmin B1.kmin B1.kmax B1.dmax kb0 kb1 b =
+    subst (λ q. widened q B0.dmin B0.kmin B0.kmax B0.dmax B1.back B1.dmin B1.kmin B1.kmax B1.dmax kb0 kb1 b) inv.1 WB0 in
+  let bx2 = known.next_d-2.ensures.boxed in
+  let bdm : B1.dmin ≡ pos 0 -ℤ m = WB0.1 ∙ inv.4 in
+  let bdx : B1.dmax ≡ n = WB0.2 ∙ inv.5 in
+  let kb2 = known.borrow-step-4.new in
+  let lkb2 : length kb2 ≡ length A.kb.old = known.borrow-step-4.length ∙ lkb1 in
+  let FB = known.step-2.ensures.framed in
+  let SF : layer_stepped false n m kf2 b F1.kmin F1.kmax =
+    subst (λ q. layer_stepped q n m kf2 b F1.kmin F1.kmax) bF
+      (known.step.ensures.layer known.in_ok-step.field-0 known.in_ok-step.is
+        (λ a c e.
+        elim known.match-step.branch [
+        | inl w ↦ let never : ⊥ = grind only (w.in-Nothing.is, e) in never
+        | inr w ↦ let never : ⊥ = grind only (w.in-Snake.is, e) in never
+        ])) in
+  let SB : layer_stepped true n m kb2 b B1.kmin B1.kmax =
+    subst (λ q. layer_stepped q n m kb2 b B1.kmin B1.kmax) bB
+      (known.step-2.ensures.layer known.in_ok-step-2.field-0 known.in_ok-step-2.is
+        (λ a c e.
+        elim known.match-step-2.branch [
+        | inl w ↦ let never : ⊥ = grind only (w.in-Nothing-step.is, e) in never
+        | inr w ↦ let never : ⊥ = grind only (w.in-Snake-step.is, e) in never
+        ])) in
+  let ck : checked known.is_odd.result n m r kf2 kb0 kb2 b F1.kmin F1.kmax B0.kmin B0.kmax B1.kmin B1.kmax =
+    elim inv.10 [
+    | inl o ↦
+        let meet : known.if-is_odd.meet ≡ Some (record { now = B0 }) =
+          elim known.if-is_odd.branch [
+          | inl w ↦ w.meet-is
+          | inr w ↦ let never : ⊥ = grind only (w.if-is_odd.is, o.0) in absurd never
+          ] in
+        let ap0 = known.step.ensures.apart known.in_ok-step.field-0 known.in_ok-step.is
+        (λ a c e.
+        elim known.match-step.branch [
+        | inl w ↦ let never : ⊥ = grind only (w.in-Nothing.is, e) in never
+        | inr w ↦ let never : ⊥ = grind only (w.in-Snake.is, e) in never
+        ]) (record { now = B0 }) meet in
+        inl (o.0, o.1, subst (λ q. apart q kf2 kb0 b F1.kmin F1.kmax B0.kmin B0.kmax) bF ap0)
+    | inr e ↦
+        let meet : known.if-is_odd-2.meet ≡ Some (record { now = F1 }) =
+          elim known.if-is_odd-2.branch [
+          | inl w ↦ let never : ⊥ = grind only (w.if-is_odd-2.is, e.0) in absurd never
+          | inr w ↦ w.meet-is
+          ] in
+        let ap0 = known.step-2.ensures.apart known.in_ok-step-2.field-0 known.in_ok-step-2.is
+        (λ a c e.
+        elim known.match-step-2.branch [
+        | inl w ↦ let never : ⊥ = grind only (w.in-Nothing-step.is, e) in never
+        | inr w ↦ let never : ⊥ = grind only (w.in-Snake-step.is, e) in never
+        ]) (record { now = F1 }) meet in
+        inr (e.0, e.1, inv.9 e.0, subst (λ q. apart q kb2 kf2 b B1.kmin B1.kmax F1.kmin F1.kmax) bB ap0)
+    ] in
+  let res = after_round n m r known.is_odd.result kf0 kf1 kf2 kb0 kb1 kb2 b
+    F0.dmin F0.dmax F0.kmin F0.kmax F1.back F1.dmin F1.kmin F1.kmax F1.dmax
+    B0.dmin B0.dmax B0.kmin B0.kmax B1.back B1.dmin B1.kmin B1.kmax B1.dmax
+    z.0 z.1 r0 z.3 z.2 inv.2 inv.3 inv.4 inv.5 inv.6 inv.7 inv.8 WF FF SF WB FB SB ck in
+  let e1 : r +ℤ pos 1 ≡ pos known.ec.result = grind only (integers, known.ec.is) in
+  let sp1 = known.step.ensures.spent known.in_ok-step.field-0 known.in_ok-step.is in
+  let sp2 = known.step-2.ensures.spent known.in_ok-step-2.field-0 known.in_ok-step-2.is in
+  let bud = inv.11 in
+  (WF0.0 ∙ inv.0, WB0.0 ∙ inv.1, fdm, fdx, bdm, bdx,
+   subst (λ q. layer_at false n m kf2 b F1.kmin F1.kmax q) e1 res.0,
+   subst (λ q. layer_at true n m kb2 b B1.kmin B1.kmax q) e1 res.1,
+   subst (λ q. hot_at false n m kf2 b F1.kmin F1.kmax q) e1 res.2,
+   (λ ev. subst (λ q. hot_at true n m kb2 b B1.kmin B1.kmax q) e1 (res.3 ev)),
+   inv.10,
+   omega (bud, sp1, sp2, known.ec.is),
+   λ _. inr known.if-ec-max_cost.is)
+
+-- ---- The forward step reads bounded cells
+
+pub myers-split-step-requires {𝓁} : myers-split-step-requires-goal {𝓁}
+myers-split-step-requires known =
+  let A = known.args in
+  let S = A.s.now in
+  let n = span S.lo1 S.hi1 in
+  let m = span S.lo2 S.hi2 in
+  let b = A.base in
+  let Rq = known.requires in
+  let z = sizes_of S.lo1 S.hi1 S.lo2 S.hi2 b Rq.unnamed-1 Rq.unnamed-4 in
+  let inv = known.round.invariant in
+  let r = pos known.round.ec in
+  let r0 : pos 0 ≤ℤ r = grind only (integers) in
+  let F0 = known.round.forward in
+  let F1 = known.borrow-next_d.new in
+  let B0 = known.round.backward in
+  let kf0 = known.round.kf in
+  let kf1 = known.borrow-next_d-2.new in
+  let kb0 = known.round.kb in
+  let lkf0 : length kf0 ≡ length A.kf.old = known.round.kf-keeps_length ∙ known.borrow-new_search.length in
+  let lkf1 : length kf1 ≡ length A.kf.old = known.borrow-next_d-2.length ∙ lkf0 in
+  let lkb0 : length kb0 ≡ length A.kb.old = known.round.kb-keeps_length ∙ known.borrow-new_search-2.length in
+  let WF0 = known.next_d.ensures.widened in
+  let bF : F1.back ≡ false = WF0.0 ∙ inv.0 in
+  let WF : widened false F0.dmin F0.kmin F0.kmax F0.dmax F1.back F1.dmin F1.kmin F1.kmax F1.dmax kf0 kf1 b =
+    subst (λ q. widened q F0.dmin F0.kmin F0.kmax F0.dmax F1.back F1.dmin F1.kmin F1.kmax F1.dmax kf0 kf1 b) inv.0 WF0 in
+  let bx = known.next_d.ensures.boxed in
+  let fdm : F1.dmin ≡ pos 0 -ℤ m = WF0.1 ∙ inv.2 in
+  let fdx : F1.dmax ≡ n = WF0.2 ∙ inv.3 in
+  let hb = head_bwd n m r kb0 b B0.dmin B0.dmax B0.kmin B0.kmax z.0 z.1 inv.4 inv.5 inv.7 in
+  let ob0 = hb.0 in
+  record {
+    unnamed-1 = bx.1;
+    unnamed-2 = Rq.unnamed-1;
+    unnamed-3 = Rq.unnamed-2;
+    unnamed-4 = Rq.unnamed-3;
+    unnamed-5 = slot_at kf1 b S.lo1 S.hi1 S.lo2 S.hi2 (length A.kf.old) (F1.kmin -ℤ pos 1) Rq.unnamed-1 Rq.unnamed-4 Rq.unnamed-5 lkf1 Rq.unnamed-9 Rq.unnamed-7
+      (grind only (integers, bx.0, fdm))
+      (grind only (integers, bx.1, bx.2, fdx));
+    unnamed-6 = slot_at kf1 b S.lo1 S.hi1 S.lo2 S.hi2 (length A.kf.old) (F1.kmax +ℤ pos 1) Rq.unnamed-1 Rq.unnamed-4 Rq.unnamed-5 lkf1 Rq.unnamed-9 Rq.unnamed-7
+      (grind only (integers, bx.0, bx.1, fdm))
+      (grind only (integers, bx.2, fdx));
+    unnamed-7 = λ o eo.
+      elim known.if-is_odd.branch [
+      | inl w ↦
+          let same : record { now = B0 } ≡ o = some-injective _ _ (sym w.meet-is ∙ eo) in
+          subst (λ q. slot kb0 b q.now.kmin × slot kb0 b q.now.kmax) same
+            (slot_at kb0 b S.lo1 S.hi1 S.lo2 S.hi2 (length A.kb.old) (B0.kmin) Rq.unnamed-1 Rq.unnamed-4 Rq.unnamed-6 lkb0 Rq.unnamed-9 Rq.unnamed-8
+      (grind only (integers, ob0.0, inv.4))
+      (grind only (integers, ob0.1, ob0.2, inv.5)),
+             slot_at kb0 b S.lo1 S.hi1 S.lo2 S.hi2 (length A.kb.old) (B0.kmax) Rq.unnamed-1 Rq.unnamed-4 Rq.unnamed-6 lkb0 Rq.unnamed-9 Rq.unnamed-8
+      (grind only (integers, ob0.0, ob0.1, inv.4))
+      (grind only (integers, ob0.2, inv.5)))
+      | inr w ↦ absurd (none-ne-some _ (sym w.meet-is ∙ eo))
+      ];
+    unnamed-8 = subst (λ q. beside q n m kf1 b F1.kmin F1.kmax) (sym bF)
+      (beside_fwd n m r kf0 kf1 b F0.dmin F0.dmax F0.kmin F0.kmax F1.back F1.dmin F1.kmin F1.kmax F1.dmax
+        z.0 z.1 r0 z.3 inv.2 inv.3 inv.6 WF);
+  }
+
+-- ---- The backward step reads bounded cells
+
+pub myers-split-step-2-requires {𝓁} : myers-split-step-2-requires-goal {𝓁}
+myers-split-step-2-requires known =
+  let A = known.args in
+  let S = A.s.now in
+  let n = span S.lo1 S.hi1 in
+  let m = span S.lo2 S.hi2 in
+  let b = A.base in
+  let Rq = known.requires in
+  let z = sizes_of S.lo1 S.hi1 S.lo2 S.hi2 b Rq.unnamed-1 Rq.unnamed-4 in
+  let inv = known.round.invariant in
+  let r = pos known.round.ec in
+  let r0 : pos 0 ≤ℤ r = grind only (integers) in
+  let F0 = known.round.forward in
+  let F1 = known.borrow-next_d.new in
+  let B0 = known.round.backward in
+  let kf0 = known.round.kf in
+  let kf1 = known.borrow-next_d-2.new in
+  let kb0 = known.round.kb in
+  let lkf0 : length kf0 ≡ length A.kf.old = known.round.kf-keeps_length ∙ known.borrow-new_search.length in
+  let lkf1 : length kf1 ≡ length A.kf.old = known.borrow-next_d-2.length ∙ lkf0 in
+  let lkb0 : length kb0 ≡ length A.kb.old = known.round.kb-keeps_length ∙ known.borrow-new_search-2.length in
+  let WF0 = known.next_d.ensures.widened in
+  let bF : F1.back ≡ false = WF0.0 ∙ inv.0 in
+  let WF : widened false F0.dmin F0.kmin F0.kmax F0.dmax F1.back F1.dmin F1.kmin F1.kmax F1.dmax kf0 kf1 b =
+    subst (λ q. widened q F0.dmin F0.kmin F0.kmax F0.dmax F1.back F1.dmin F1.kmin F1.kmax F1.dmax kf0 kf1 b) inv.0 WF0 in
+  let bx = known.next_d.ensures.boxed in
+  let fdm : F1.dmin ≡ pos 0 -ℤ m = WF0.1 ∙ inv.2 in
+  let fdx : F1.dmax ≡ n = WF0.2 ∙ inv.3 in
+  let hb = head_bwd n m r kb0 b B0.dmin B0.dmax B0.kmin B0.kmax z.0 z.1 inv.4 inv.5 inv.7 in
+  let kf2 = known.borrow-step-2.new in
+  let lkf2 : length kf2 ≡ length A.kf.old = known.borrow-step-2.length ∙ lkf1 in
+  let FF = known.step.ensures.framed in
+  let B1 = known.borrow-next_d-3.new in
+  let kb1 = known.borrow-next_d-4.new in
+  let lkb1 : length kb1 ≡ length A.kb.old = known.borrow-next_d-4.length ∙ lkb0 in
+  let WB0 = known.next_d-2.ensures.widened in
+  let bB : B1.back ≡ true = WB0.0 ∙ inv.1 in
+  let WB : widened true B0.dmin B0.kmin B0.kmax B0.dmax B1.back B1.dmin B1.kmin B1.kmax B1.dmax kb0 kb1 b =
+    subst (λ q. widened q B0.dmin B0.kmin B0.kmax B0.dmax B1.back B1.dmin B1.kmin B1.kmax B1.dmax kb0 kb1 b) inv.1 WB0 in
+  let bx2 = known.next_d-2.ensures.boxed in
+  let bdm : B1.dmin ≡ pos 0 -ℤ m = WB0.1 ∙ inv.4 in
+  let bdx : B1.dmax ≡ n = WB0.2 ∙ inv.5 in
+  record {
+    unnamed-1 = bx2.1;
+    unnamed-2 = Rq.unnamed-1;
+    unnamed-3 = Rq.unnamed-2;
+    unnamed-4 = Rq.unnamed-3;
+    unnamed-5 = slot_at kb1 b S.lo1 S.hi1 S.lo2 S.hi2 (length A.kb.old) (B1.kmin -ℤ pos 1) Rq.unnamed-1 Rq.unnamed-4 Rq.unnamed-6 lkb1 Rq.unnamed-9 Rq.unnamed-8
+      (grind only (integers, bx2.0, bdm))
+      (grind only (integers, bx2.1, bx2.2, bdx));
+    unnamed-6 = slot_at kb1 b S.lo1 S.hi1 S.lo2 S.hi2 (length A.kb.old) (B1.kmax +ℤ pos 1) Rq.unnamed-1 Rq.unnamed-4 Rq.unnamed-6 lkb1 Rq.unnamed-9 Rq.unnamed-8
+      (grind only (integers, bx2.0, bx2.1, bdm))
+      (grind only (integers, bx2.2, bdx));
+    unnamed-7 = λ o eo.
+      elim known.if-is_odd-2.branch [
+      | inl w ↦ absurd (none-ne-some _ (sym w.meet-is ∙ eo))
+      | inr w ↦
+          let same : record { now = F1 } ≡ o = some-injective _ _ (sym w.meet-is ∙ eo) in
+          subst (λ q. slot kf2 b q.now.kmin × slot kf2 b q.now.kmax) same
+            (slot_at kf2 b S.lo1 S.hi1 S.lo2 S.hi2 (length A.kf.old) (F1.kmin) Rq.unnamed-1 Rq.unnamed-4 Rq.unnamed-5 lkf2 Rq.unnamed-9 Rq.unnamed-7
+      (grind only (integers, bx.0, fdm))
+      (grind only (integers, bx.1, bx.2, fdx)),
+             slot_at kf2 b S.lo1 S.hi1 S.lo2 S.hi2 (length A.kf.old) (F1.kmax) Rq.unnamed-1 Rq.unnamed-4 Rq.unnamed-5 lkf2 Rq.unnamed-9 Rq.unnamed-7
+      (grind only (integers, bx.0, bx.1, fdm))
+      (grind only (integers, bx.2, fdx)))
+      ];
+    unnamed-8 = subst (λ q. beside q n m kb1 b B1.kmin B1.kmax) (sym bB)
+      (beside_bwd n m r kb0 kb1 b B0.dmin B0.dmax B0.kmin B0.kmax B1.back B1.dmin B1.kmin B1.kmax B1.dmax
+        z.0 z.1 r0 z.3 z.2 inv.4 inv.5 inv.7 WB);
+  }
+
+-- ---- Where the forward step meets the backward search: inside the box
+
+pub myers-split-exact_split-requires {𝓁} : myers-split-exact_split-requires-goal {𝓁}
+myers-split-exact_split-requires known =
+  let A = known.args in
+  let S = A.s.now in
+  let n = span S.lo1 S.hi1 in
+  let m = span S.lo2 S.hi2 in
+  let b = A.base in
+  let Rq = known.requires in
+  let z = sizes_of S.lo1 S.hi1 S.lo2 S.hi2 b Rq.unnamed-1 Rq.unnamed-4 in
+  let inv = known.round.invariant in
+  let r = pos known.round.ec in
+  let r0 : pos 0 ≤ℤ r = grind only (integers) in
+  let F0 = known.round.forward in
+  let F1 = known.borrow-next_d.new in
+  let B0 = known.round.backward in
+  let kf0 = known.round.kf in
+  let kf1 = known.borrow-next_d-2.new in
+  let kb0 = known.round.kb in
+  let lkf0 : length kf0 ≡ length A.kf.old = known.round.kf-keeps_length ∙ known.borrow-new_search.length in
+  let lkf1 : length kf1 ≡ length A.kf.old = known.borrow-next_d-2.length ∙ lkf0 in
+  let lkb0 : length kb0 ≡ length A.kb.old = known.round.kb-keeps_length ∙ known.borrow-new_search-2.length in
+  let WF0 = known.next_d.ensures.widened in
+  let bF : F1.back ≡ false = WF0.0 ∙ inv.0 in
+  let WF : widened false F0.dmin F0.kmin F0.kmax F0.dmax F1.back F1.dmin F1.kmin F1.kmax F1.dmax kf0 kf1 b =
+    subst (λ q. widened q F0.dmin F0.kmin F0.kmax F0.dmax F1.back F1.dmin F1.kmin F1.kmax F1.dmax kf0 kf1 b) inv.0 WF0 in
+  let bx = known.next_d.ensures.boxed in
+  let fdm : F1.dmin ≡ pos 0 -ℤ m = WF0.1 ∙ inv.2 in
+  let fdx : F1.dmax ≡ n = WF0.2 ∙ inv.3 in
+  let hb = head_bwd n m r kb0 b B0.dmin B0.dmax B0.kmin B0.kmax z.0 z.1 inv.4 inv.5 inv.7 in
+  let kf2 = known.borrow-step-2.new in
+  let lkf2 : length kf2 ≡ length A.kf.old = known.borrow-step-2.length ∙ lkf1 in
+  let FF = known.step.ensures.framed in
+  let a = known.in-Found.field-0 in
+  let c = known.in-Found.field-1 in
+  let got = known.in_ok-step.is ∙ ap (λ q. Ok q) known.in-Found.is in
+  let fd = known.step.ensures.found a c got in
+  let k = fd.0 in
+  let box : (pos 0 ≤ℤ a) × (a ≤ℤ n) × (pos 0 ≤ℤ c) × (c ≤ℤ m) =
+    elim inv.10 [
+    | inl o ↦
+        let meet : known.if-is_odd.meet ≡ Some (record { now = B0 }) =
+          elim known.if-is_odd.branch [
+          | inl w ↦ w.meet-is
+          | inr w ↦ let never : ⊥ = grind only (w.if-is_odd.is, o.0) in absurd never
+          ] in
+        let th = fd.5 (record { now = B0 }) meet in
+        let st = subst (λ q. stepped q n m k (cell kf2 b (k -ℤ pos 1)) (cell kf2 b (k +ℤ pos 1)) (cell kf2 b k)) bF fd.2 in
+        let bb = found_fwd n m r r kf0 kf1 kf2 b F0.dmin F0.dmax F0.kmin F0.kmax F1.back F1.dmin F1.kmin F1.kmax F1.dmax
+          B0.kmin B0.kmax k z.0 z.1 r0 z.3 inv.2 inv.3 (grind only (integers)) (odd_round (n -ℤ m) r o.1)
+          inv.6 inv.8 WF FF inv.7.0 fd.1 st th.0 th.1 in
+        let ea = fd.3 in
+        let ec = fd.4 in
+        (grind only (integers, ea, bb.0), grind only (integers, ea, bb.1), grind only (integers, ea, ec, bb.2),
+         grind only (integers, ea, ec, bb.3))
+    | inr e ↦
+        let none : known.if-is_odd.meet ≡ None =
+          elim known.if-is_odd.branch [
+          | inl w ↦ let never : ⊥ = grind only (w.if-is_odd.is, e.0) in absurd never
+          | inr w ↦ w.meet-is
+          ] in
+        absurd (fd.6 none)
+    ] in
+  record { unnamed-1 = box.0; unnamed-2 = box.2; }
+
+pub myers-split-returns-in-Found-clause-inside {𝓁} : myers-split-returns-in-Found-clause-inside-goal {𝓁}
+myers-split-returns-in-Found-clause-inside known =
+  λ sp e.
+  let A = known.args in
+  let S = A.s.now in
+  let n = span S.lo1 S.hi1 in
+  let m = span S.lo2 S.hi2 in
+  let b = A.base in
+  let Rq = known.requires in
+  let z = sizes_of S.lo1 S.hi1 S.lo2 S.hi2 b Rq.unnamed-1 Rq.unnamed-4 in
+  let inv = known.round.invariant in
+  let r = pos known.round.ec in
+  let r0 : pos 0 ≤ℤ r = grind only (integers) in
+  let F0 = known.round.forward in
+  let F1 = known.borrow-next_d.new in
+  let B0 = known.round.backward in
+  let kf0 = known.round.kf in
+  let kf1 = known.borrow-next_d-2.new in
+  let kb0 = known.round.kb in
+  let lkf0 : length kf0 ≡ length A.kf.old = known.round.kf-keeps_length ∙ known.borrow-new_search.length in
+  let lkf1 : length kf1 ≡ length A.kf.old = known.borrow-next_d-2.length ∙ lkf0 in
+  let lkb0 : length kb0 ≡ length A.kb.old = known.round.kb-keeps_length ∙ known.borrow-new_search-2.length in
+  let WF0 = known.next_d.ensures.widened in
+  let bF : F1.back ≡ false = WF0.0 ∙ inv.0 in
+  let WF : widened false F0.dmin F0.kmin F0.kmax F0.dmax F1.back F1.dmin F1.kmin F1.kmax F1.dmax kf0 kf1 b =
+    subst (λ q. widened q F0.dmin F0.kmin F0.kmax F0.dmax F1.back F1.dmin F1.kmin F1.kmax F1.dmax kf0 kf1 b) inv.0 WF0 in
+  let bx = known.next_d.ensures.boxed in
+  let fdm : F1.dmin ≡ pos 0 -ℤ m = WF0.1 ∙ inv.2 in
+  let fdx : F1.dmax ≡ n = WF0.2 ∙ inv.3 in
+  let hb = head_bwd n m r kb0 b B0.dmin B0.dmax B0.kmin B0.kmax z.0 z.1 inv.4 inv.5 inv.7 in
+  let kf2 = known.borrow-step-2.new in
+  let lkf2 : length kf2 ≡ length A.kf.old = known.borrow-step-2.length ∙ lkf1 in
+  let FF = known.step.ensures.framed in
+  let a = known.in-Found.field-0 in
+  let c = known.in-Found.field-1 in
+  let got = known.in_ok-step.is ∙ ap (λ q. Ok q) known.in-Found.is in
+  let fd = known.step.ensures.found a c got in
+  let k = fd.0 in
+  let box : (pos 0 ≤ℤ a) × (a ≤ℤ n) × (pos 0 ≤ℤ c) × (c ≤ℤ m) =
+    elim inv.10 [
+    | inl o ↦
+        let meet : known.if-is_odd.meet ≡ Some (record { now = B0 }) =
+          elim known.if-is_odd.branch [
+          | inl w ↦ w.meet-is
+          | inr w ↦ let never : ⊥ = grind only (w.if-is_odd.is, o.0) in absurd never
+          ] in
+        let th = fd.5 (record { now = B0 }) meet in
+        let st = subst (λ q. stepped q n m k (cell kf2 b (k -ℤ pos 1)) (cell kf2 b (k +ℤ pos 1)) (cell kf2 b k)) bF fd.2 in
+        let bb = found_fwd n m r r kf0 kf1 kf2 b F0.dmin F0.dmax F0.kmin F0.kmax F1.back F1.dmin F1.kmin F1.kmax F1.dmax
+          B0.kmin B0.kmax k z.0 z.1 r0 z.3 inv.2 inv.3 (grind only (integers)) (odd_round (n -ℤ m) r o.1)
+          inv.6 inv.8 WF FF inv.7.0 fd.1 st th.0 th.1 in
+        let ea = fd.3 in
+        let ec = fd.4 in
+        (grind only (integers, ea, bb.0), grind only (integers, ea, bb.1), grind only (integers, ea, ec, bb.2),
+         grind only (integers, ea, ec, bb.3))
+    | inr e ↦
+        let none : known.if-is_odd.meet ≡ None =
+          elim known.if-is_odd.branch [
+          | inl w ↦ let never : ⊥ = grind only (w.if-is_odd.is, e.0) in absurd never
+          | inr w ↦ w.meet-is
+          ] in
+        absurd (fd.6 none)
+    ] in
+  let same : known.exact_split.result ≡ sp = cc e in
+  let v = known.exact_split.ensures.value in
+  let v0 : pos sp.idx1 ≡ a = ap (λ q. pos q.idx1) (sym same) ∙ v.0 in
+  let v1 : pos sp.idx2 ≡ c = ap (λ q. pos q.idx2) (sym same) ∙ v.1 in
+  (grind only (integers, v0, box.1), grind only (integers, v1, box.3))
+
+-- ---- Where the backward step meets the forward search: inside the box
+
+pub myers-split-exact_split-in-Found-requires {𝓁} : myers-split-exact_split-in-Found-requires-goal {𝓁}
+myers-split-exact_split-in-Found-requires known =
+  let A = known.args in
+  let S = A.s.now in
+  let n = span S.lo1 S.hi1 in
+  let m = span S.lo2 S.hi2 in
+  let b = A.base in
+  let Rq = known.requires in
+  let z = sizes_of S.lo1 S.hi1 S.lo2 S.hi2 b Rq.unnamed-1 Rq.unnamed-4 in
+  let inv = known.round.invariant in
+  let r = pos known.round.ec in
+  let r0 : pos 0 ≤ℤ r = grind only (integers) in
+  let F0 = known.round.forward in
+  let F1 = known.borrow-next_d.new in
+  let B0 = known.round.backward in
+  let kf0 = known.round.kf in
+  let kf1 = known.borrow-next_d-2.new in
+  let kb0 = known.round.kb in
+  let lkf0 : length kf0 ≡ length A.kf.old = known.round.kf-keeps_length ∙ known.borrow-new_search.length in
+  let lkf1 : length kf1 ≡ length A.kf.old = known.borrow-next_d-2.length ∙ lkf0 in
+  let lkb0 : length kb0 ≡ length A.kb.old = known.round.kb-keeps_length ∙ known.borrow-new_search-2.length in
+  let WF0 = known.next_d.ensures.widened in
+  let bF : F1.back ≡ false = WF0.0 ∙ inv.0 in
+  let WF : widened false F0.dmin F0.kmin F0.kmax F0.dmax F1.back F1.dmin F1.kmin F1.kmax F1.dmax kf0 kf1 b =
+    subst (λ q. widened q F0.dmin F0.kmin F0.kmax F0.dmax F1.back F1.dmin F1.kmin F1.kmax F1.dmax kf0 kf1 b) inv.0 WF0 in
+  let bx = known.next_d.ensures.boxed in
+  let fdm : F1.dmin ≡ pos 0 -ℤ m = WF0.1 ∙ inv.2 in
+  let fdx : F1.dmax ≡ n = WF0.2 ∙ inv.3 in
+  let hb = head_bwd n m r kb0 b B0.dmin B0.dmax B0.kmin B0.kmax z.0 z.1 inv.4 inv.5 inv.7 in
+  let kf2 = known.borrow-step-2.new in
+  let lkf2 : length kf2 ≡ length A.kf.old = known.borrow-step-2.length ∙ lkf1 in
+  let FF = known.step.ensures.framed in
+  let B1 = known.borrow-next_d-3.new in
+  let kb1 = known.borrow-next_d-4.new in
+  let lkb1 : length kb1 ≡ length A.kb.old = known.borrow-next_d-4.length ∙ lkb0 in
+  let WB0 = known.next_d-2.ensures.widened in
+  let bB : B1.back ≡ true = WB0.0 ∙ inv.1 in
+  let WB : widened true B0.dmin B0.kmin B0.kmax B0.dmax B1.back B1.dmin B1.kmin B1.kmax B1.dmax kb0 kb1 b =
+    subst (λ q. widened q B0.dmin B0.kmin B0.kmax B0.dmax B1.back B1.dmin B1.kmin B1.kmax B1.dmax kb0 kb1 b) inv.1 WB0 in
+  let bx2 = known.next_d-2.ensures.boxed in
+  let bdm : B1.dmin ≡ pos 0 -ℤ m = WB0.1 ∙ inv.4 in
+  let bdx : B1.dmax ≡ n = WB0.2 ∙ inv.5 in
+  let kb2 = known.borrow-step-4.new in
+  let lkb2 : length kb2 ≡ length A.kb.old = known.borrow-step-4.length ∙ lkb1 in
+  let FB = known.step-2.ensures.framed in
+  let SF : layer_stepped false n m kf2 b F1.kmin F1.kmax =
+    subst (λ q. layer_stepped q n m kf2 b F1.kmin F1.kmax) bF
+      (known.step.ensures.layer known.in_ok-step.field-0 known.in_ok-step.is
+        (λ a c e.
+        elim known.match-step.branch [
+        | inl w ↦ let never : ⊥ = grind only (w.in-Nothing.is, e) in never
+        | inr w ↦ let never : ⊥ = grind only (w.in-Snake.is, e) in never
+        ])) in
+  let LF' = step_layer_fwd n m r kf0 kf1 kf2 b F0.dmin F0.dmax F0.kmin F0.kmax F1.back F1.dmin F1.kmin F1.kmax F1.dmax
+    z.0 z.1 r0 z.3 inv.2 inv.3 inv.6 inv.8 WF FF SF in
+  let a = known.in-Found-step.field-0 in
+  let c = known.in-Found-step.field-1 in
+  let got = known.in_ok-step-2.is ∙ ap (λ q. Ok q) known.in-Found-step.is in
+  let fd = known.step-2.ensures.found a c got in
+  let k = fd.0 in
+  let box : (pos 0 ≤ℤ a) × (a ≤ℤ n) × (pos 0 ≤ℤ c) × (c ≤ℤ m) =
+    elim inv.10 [
+    | inl o ↦
+        let none : known.if-is_odd-2.meet ≡ None =
+          elim known.if-is_odd-2.branch [
+          | inl w ↦ w.meet-is
+          | inr w ↦ let never : ⊥ = grind only (w.if-is_odd-2.is, o.0) in absurd never
+          ] in
+        absurd (fd.6 none)
+    | inr e ↦
+        let meet : known.if-is_odd-2.meet ≡ Some (record { now = F1 }) =
+          elim known.if-is_odd-2.branch [
+          | inl w ↦ let never : ⊥ = grind only (w.if-is_odd-2.is, e.0) in absurd never
+          | inr w ↦ w.meet-is
+          ] in
+        let th = fd.5 (record { now = F1 }) meet in
+        let st = subst (λ q. stepped q n m k (cell kb2 b (k -ℤ pos 1)) (cell kb2 b (k +ℤ pos 1)) (cell kb2 b k)) bB fd.2 in
+        let bb = found_bwd n m r (r +ℤ pos 1) kb0 kb1 kb2 b B0.dmin B0.dmax B0.kmin B0.kmax B1.back B1.dmin B1.kmin B1.kmax B1.dmax
+          F1.kmin F1.kmax k z.0 z.1 r0 z.3 z.2 inv.4 inv.5 (grind only (integers)) (even_round (n -ℤ m) r e.1)
+          inv.7 (inv.9 e.0) WB FB LF'.0 fd.1 st th.0 th.1 in
+        let ea = fd.3 in
+        let ec = fd.4 in
+        (grind only (integers, ea, bb.0), grind only (integers, ea, bb.1), grind only (integers, ea, ec, bb.2),
+         grind only (integers, ea, ec, bb.3))
+    ] in
+  record { unnamed-1 = box.0; unnamed-2 = box.2; }
+
+pub myers-split-returns-in-Found-2-clause-inside {𝓁} : myers-split-returns-in-Found-2-clause-inside-goal {𝓁}
+myers-split-returns-in-Found-2-clause-inside known =
+  λ sp e.
+  let A = known.args in
+  let S = A.s.now in
+  let n = span S.lo1 S.hi1 in
+  let m = span S.lo2 S.hi2 in
+  let b = A.base in
+  let Rq = known.requires in
+  let z = sizes_of S.lo1 S.hi1 S.lo2 S.hi2 b Rq.unnamed-1 Rq.unnamed-4 in
+  let inv = known.round.invariant in
+  let r = pos known.round.ec in
+  let r0 : pos 0 ≤ℤ r = grind only (integers) in
+  let F0 = known.round.forward in
+  let F1 = known.borrow-next_d.new in
+  let B0 = known.round.backward in
+  let kf0 = known.round.kf in
+  let kf1 = known.borrow-next_d-2.new in
+  let kb0 = known.round.kb in
+  let lkf0 : length kf0 ≡ length A.kf.old = known.round.kf-keeps_length ∙ known.borrow-new_search.length in
+  let lkf1 : length kf1 ≡ length A.kf.old = known.borrow-next_d-2.length ∙ lkf0 in
+  let lkb0 : length kb0 ≡ length A.kb.old = known.round.kb-keeps_length ∙ known.borrow-new_search-2.length in
+  let WF0 = known.next_d.ensures.widened in
+  let bF : F1.back ≡ false = WF0.0 ∙ inv.0 in
+  let WF : widened false F0.dmin F0.kmin F0.kmax F0.dmax F1.back F1.dmin F1.kmin F1.kmax F1.dmax kf0 kf1 b =
+    subst (λ q. widened q F0.dmin F0.kmin F0.kmax F0.dmax F1.back F1.dmin F1.kmin F1.kmax F1.dmax kf0 kf1 b) inv.0 WF0 in
+  let bx = known.next_d.ensures.boxed in
+  let fdm : F1.dmin ≡ pos 0 -ℤ m = WF0.1 ∙ inv.2 in
+  let fdx : F1.dmax ≡ n = WF0.2 ∙ inv.3 in
+  let hb = head_bwd n m r kb0 b B0.dmin B0.dmax B0.kmin B0.kmax z.0 z.1 inv.4 inv.5 inv.7 in
+  let kf2 = known.borrow-step-2.new in
+  let lkf2 : length kf2 ≡ length A.kf.old = known.borrow-step-2.length ∙ lkf1 in
+  let FF = known.step.ensures.framed in
+  let B1 = known.borrow-next_d-3.new in
+  let kb1 = known.borrow-next_d-4.new in
+  let lkb1 : length kb1 ≡ length A.kb.old = known.borrow-next_d-4.length ∙ lkb0 in
+  let WB0 = known.next_d-2.ensures.widened in
+  let bB : B1.back ≡ true = WB0.0 ∙ inv.1 in
+  let WB : widened true B0.dmin B0.kmin B0.kmax B0.dmax B1.back B1.dmin B1.kmin B1.kmax B1.dmax kb0 kb1 b =
+    subst (λ q. widened q B0.dmin B0.kmin B0.kmax B0.dmax B1.back B1.dmin B1.kmin B1.kmax B1.dmax kb0 kb1 b) inv.1 WB0 in
+  let bx2 = known.next_d-2.ensures.boxed in
+  let bdm : B1.dmin ≡ pos 0 -ℤ m = WB0.1 ∙ inv.4 in
+  let bdx : B1.dmax ≡ n = WB0.2 ∙ inv.5 in
+  let kb2 = known.borrow-step-4.new in
+  let lkb2 : length kb2 ≡ length A.kb.old = known.borrow-step-4.length ∙ lkb1 in
+  let FB = known.step-2.ensures.framed in
+  let SF : layer_stepped false n m kf2 b F1.kmin F1.kmax =
+    subst (λ q. layer_stepped q n m kf2 b F1.kmin F1.kmax) bF
+      (known.step.ensures.layer known.in_ok-step.field-0 known.in_ok-step.is
+        (λ a c e.
+        elim known.match-step.branch [
+        | inl w ↦ let never : ⊥ = grind only (w.in-Nothing.is, e) in never
+        | inr w ↦ let never : ⊥ = grind only (w.in-Snake.is, e) in never
+        ])) in
+  let LF' = step_layer_fwd n m r kf0 kf1 kf2 b F0.dmin F0.dmax F0.kmin F0.kmax F1.back F1.dmin F1.kmin F1.kmax F1.dmax
+    z.0 z.1 r0 z.3 inv.2 inv.3 inv.6 inv.8 WF FF SF in
+  let a = known.in-Found-step.field-0 in
+  let c = known.in-Found-step.field-1 in
+  let got = known.in_ok-step-2.is ∙ ap (λ q. Ok q) known.in-Found-step.is in
+  let fd = known.step-2.ensures.found a c got in
+  let k = fd.0 in
+  let box : (pos 0 ≤ℤ a) × (a ≤ℤ n) × (pos 0 ≤ℤ c) × (c ≤ℤ m) =
+    elim inv.10 [
+    | inl o ↦
+        let none : known.if-is_odd-2.meet ≡ None =
+          elim known.if-is_odd-2.branch [
+          | inl w ↦ w.meet-is
+          | inr w ↦ let never : ⊥ = grind only (w.if-is_odd-2.is, o.0) in absurd never
+          ] in
+        absurd (fd.6 none)
+    | inr e ↦
+        let meet : known.if-is_odd-2.meet ≡ Some (record { now = F1 }) =
+          elim known.if-is_odd-2.branch [
+          | inl w ↦ let never : ⊥ = grind only (w.if-is_odd-2.is, e.0) in absurd never
+          | inr w ↦ w.meet-is
+          ] in
+        let th = fd.5 (record { now = F1 }) meet in
+        let st = subst (λ q. stepped q n m k (cell kb2 b (k -ℤ pos 1)) (cell kb2 b (k +ℤ pos 1)) (cell kb2 b k)) bB fd.2 in
+        let bb = found_bwd n m r (r +ℤ pos 1) kb0 kb1 kb2 b B0.dmin B0.dmax B0.kmin B0.kmax B1.back B1.dmin B1.kmin B1.kmax B1.dmax
+          F1.kmin F1.kmax k z.0 z.1 r0 z.3 z.2 inv.4 inv.5 (grind only (integers)) (even_round (n -ℤ m) r e.1)
+          inv.7 (inv.9 e.0) WB FB LF'.0 fd.1 st th.0 th.1 in
+        let ea = fd.3 in
+        let ec = fd.4 in
+        (grind only (integers, ea, bb.0), grind only (integers, ea, bb.1), grind only (integers, ea, ec, bb.2),
+         grind only (integers, ea, ec, bb.3))
+    ] in
+  let same : known.exact_split-in-Found.result ≡ sp = cc e in
+  let v = known.exact_split-in-Found.ensures.value in
+  let v0 : pos sp.idx1 ≡ a = ap (λ q. pos q.idx1) (sym same) ∙ v.0 in
+  let v1 : pos sp.idx2 ≡ c = ap (λ q. pos q.idx2) (sym same) ∙ v.1 in
+  (grind only (integers, v0, box.1), grind only (integers, v1, box.3))
+
+-- ---- After the last round, each layer started at its corner
+
+pub myers-split-best_position-distance_forward-requires {𝓁} : myers-split-best_position-distance_forward-requires-goal {𝓁}
+myers-split-best_position-distance_forward-requires known =
+  let A = known.args in
+  let S = A.s.now in
+  let n = span S.lo1 S.hi1 in
+  let m = span S.lo2 S.hi2 in
+  let b = A.base in
+  let Rq = known.requires in
+  let z = sizes_of S.lo1 S.hi1 S.lo2 S.hi2 b Rq.unnamed-1 Rq.unnamed-4 in
+  let inv = known.round.invariant in
+  let r = pos known.round.ec in
+  let r0 : pos 0 ≤ℤ r = grind only (integers) in
+  let F0 = known.round.forward in
+  let F1 = known.borrow-next_d.new in
+  let B0 = known.round.backward in
+  let kf0 = known.round.kf in
+  let kf1 = known.borrow-next_d-2.new in
+  let kb0 = known.round.kb in
+  let lkf0 : length kf0 ≡ length A.kf.old = known.round.kf-keeps_length ∙ known.borrow-new_search.length in
+  let lkf1 : length kf1 ≡ length A.kf.old = known.borrow-next_d-2.length ∙ lkf0 in
+  let lkb0 : length kb0 ≡ length A.kb.old = known.round.kb-keeps_length ∙ known.borrow-new_search-2.length in
+  let WF0 = known.next_d.ensures.widened in
+  let bF : F1.back ≡ false = WF0.0 ∙ inv.0 in
+  let WF : widened false F0.dmin F0.kmin F0.kmax F0.dmax F1.back F1.dmin F1.kmin F1.kmax F1.dmax kf0 kf1 b =
+    subst (λ q. widened q F0.dmin F0.kmin F0.kmax F0.dmax F1.back F1.dmin F1.kmin F1.kmax F1.dmax kf0 kf1 b) inv.0 WF0 in
+  let bx = known.next_d.ensures.boxed in
+  let fdm : F1.dmin ≡ pos 0 -ℤ m = WF0.1 ∙ inv.2 in
+  let fdx : F1.dmax ≡ n = WF0.2 ∙ inv.3 in
+  let hb = head_bwd n m r kb0 b B0.dmin B0.dmax B0.kmin B0.kmax z.0 z.1 inv.4 inv.5 inv.7 in
+  let kf2 = known.borrow-step-2.new in
+  let lkf2 : length kf2 ≡ length A.kf.old = known.borrow-step-2.length ∙ lkf1 in
+  let FF = known.step.ensures.framed in
+  let B1 = known.borrow-next_d-3.new in
+  let kb1 = known.borrow-next_d-4.new in
+  let lkb1 : length kb1 ≡ length A.kb.old = known.borrow-next_d-4.length ∙ lkb0 in
+  let WB0 = known.next_d-2.ensures.widened in
+  let bB : B1.back ≡ true = WB0.0 ∙ inv.1 in
+  let WB : widened true B0.dmin B0.kmin B0.kmax B0.dmax B1.back B1.dmin B1.kmin B1.kmax B1.dmax kb0 kb1 b =
+    subst (λ q. widened q B0.dmin B0.kmin B0.kmax B0.dmax B1.back B1.dmin B1.kmin B1.kmax B1.dmax kb0 kb1 b) inv.1 WB0 in
+  let bx2 = known.next_d-2.ensures.boxed in
+  let bdm : B1.dmin ≡ pos 0 -ℤ m = WB0.1 ∙ inv.4 in
+  let bdx : B1.dmax ≡ n = WB0.2 ∙ inv.5 in
+  let kb2 = known.borrow-step-4.new in
+  let lkb2 : length kb2 ≡ length A.kb.old = known.borrow-step-4.length ∙ lkb1 in
+  let FB = known.step-2.ensures.framed in
+  let SF : layer_stepped false n m kf2 b F1.kmin F1.kmax =
+    subst (λ q. layer_stepped q n m kf2 b F1.kmin F1.kmax) bF
+      (known.step.ensures.layer known.in_ok-step.field-0 known.in_ok-step.is
+        (λ a c e.
+        elim known.match-step.branch [
+        | inl w ↦ let never : ⊥ = grind only (w.in-Nothing.is, e) in never
+        | inr w ↦ let never : ⊥ = grind only (w.in-Snake.is, e) in never
+        ])) in
+  let SB : layer_stepped true n m kb2 b B1.kmin B1.kmax =
+    subst (λ q. layer_stepped q n m kb2 b B1.kmin B1.kmax) bB
+      (known.step-2.ensures.layer known.in_ok-step-2.field-0 known.in_ok-step-2.is
+        (λ a c e.
+        elim known.match-step-2.branch [
+        | inl w ↦ let never : ⊥ = grind only (w.in-Nothing-step.is, e) in never
+        | inr w ↦ let never : ⊥ = grind only (w.in-Snake-step.is, e) in never
+        ])) in
+  let ck : checked known.is_odd.result n m r kf2 kb0 kb2 b F1.kmin F1.kmax B0.kmin B0.kmax B1.kmin B1.kmax =
+    elim inv.10 [
+    | inl o ↦
+        let meet : known.if-is_odd.meet ≡ Some (record { now = B0 }) =
+          elim known.if-is_odd.branch [
+          | inl w ↦ w.meet-is
+          | inr w ↦ let never : ⊥ = grind only (w.if-is_odd.is, o.0) in absurd never
+          ] in
+        let ap0 = known.step.ensures.apart known.in_ok-step.field-0 known.in_ok-step.is
+        (λ a c e.
+        elim known.match-step.branch [
+        | inl w ↦ let never : ⊥ = grind only (w.in-Nothing.is, e) in never
+        | inr w ↦ let never : ⊥ = grind only (w.in-Snake.is, e) in never
+        ]) (record { now = B0 }) meet in
+        inl (o.0, o.1, subst (λ q. apart q kf2 kb0 b F1.kmin F1.kmax B0.kmin B0.kmax) bF ap0)
+    | inr e ↦
+        let meet : known.if-is_odd-2.meet ≡ Some (record { now = F1 }) =
+          elim known.if-is_odd-2.branch [
+          | inl w ↦ let never : ⊥ = grind only (w.if-is_odd-2.is, e.0) in absurd never
+          | inr w ↦ w.meet-is
+          ] in
+        let ap0 = known.step-2.ensures.apart known.in_ok-step-2.field-0 known.in_ok-step-2.is
+        (λ a c e.
+        elim known.match-step-2.branch [
+        | inl w ↦ let never : ⊥ = grind only (w.in-Nothing-step.is, e) in never
+        | inr w ↦ let never : ⊥ = grind only (w.in-Snake-step.is, e) in never
+        ]) (record { now = F1 }) meet in
+        inr (e.0, e.1, inv.9 e.0, subst (λ q. apart q kb2 kf2 b B1.kmin B1.kmax F1.kmin F1.kmax) bB ap0)
+    ] in
+  let res = after_round n m r known.is_odd.result kf0 kf1 kf2 kb0 kb1 kb2 b
+    F0.dmin F0.dmax F0.kmin F0.kmax F1.back F1.dmin F1.kmin F1.kmax F1.dmax
+    B0.dmin B0.dmax B0.kmin B0.kmax B1.back B1.dmin B1.kmin B1.kmax B1.dmax
+    z.0 z.1 r0 z.3 z.2 inv.2 inv.3 inv.4 inv.5 inv.6 inv.7 inv.8 WF FF SF WB FB SB ck in
+  let hf = head_fwd n m (r +ℤ pos 1) kf2 b F1.dmin F1.dmax F1.kmin F1.kmax z.0 z.1 fdm fdx res.0 in
+  record {
+    unnamed-1 = Rq.unnamed-1;
+    unnamed-2 = bx.1;
+    unnamed-3 = slot_at kf2 b S.lo1 S.hi1 S.lo2 S.hi2 (length A.kf.old) (F1.kmin) Rq.unnamed-1 Rq.unnamed-4 Rq.unnamed-5 lkf2 Rq.unnamed-9 Rq.unnamed-7
+      (grind only (integers, bx.0, fdm))
+      (grind only (integers, bx.1, bx.2, fdx));
+    unnamed-4 = slot_at kf2 b S.lo1 S.hi1 S.lo2 S.hi2 (length A.kf.old) (F1.kmax) Rq.unnamed-1 Rq.unnamed-4 Rq.unnamed-5 lkf2 Rq.unnamed-9 Rq.unnamed-7
+      (grind only (integers, bx.0, bx.1, fdm))
+      (grind only (integers, bx.2, fdx));
+    unnamed-5 = fdm;
+    unnamed-6 = fdx;
+    unnamed-7 = hf.0;
+    unnamed-8 = subst (λ q. started q n m kf2 b F1.kmin F1.kmax) (sym bF) hf.1;
+  }
+
+pub myers-split-best_position-distance_backward-requires {𝓁} : myers-split-best_position-distance_backward-requires-goal {𝓁}
+myers-split-best_position-distance_backward-requires known =
+  let A = known.args in
+  let S = A.s.now in
+  let n = span S.lo1 S.hi1 in
+  let m = span S.lo2 S.hi2 in
+  let b = A.base in
+  let Rq = known.requires in
+  let z = sizes_of S.lo1 S.hi1 S.lo2 S.hi2 b Rq.unnamed-1 Rq.unnamed-4 in
+  let inv = known.round.invariant in
+  let r = pos known.round.ec in
+  let r0 : pos 0 ≤ℤ r = grind only (integers) in
+  let F0 = known.round.forward in
+  let F1 = known.borrow-next_d.new in
+  let B0 = known.round.backward in
+  let kf0 = known.round.kf in
+  let kf1 = known.borrow-next_d-2.new in
+  let kb0 = known.round.kb in
+  let lkf0 : length kf0 ≡ length A.kf.old = known.round.kf-keeps_length ∙ known.borrow-new_search.length in
+  let lkf1 : length kf1 ≡ length A.kf.old = known.borrow-next_d-2.length ∙ lkf0 in
+  let lkb0 : length kb0 ≡ length A.kb.old = known.round.kb-keeps_length ∙ known.borrow-new_search-2.length in
+  let WF0 = known.next_d.ensures.widened in
+  let bF : F1.back ≡ false = WF0.0 ∙ inv.0 in
+  let WF : widened false F0.dmin F0.kmin F0.kmax F0.dmax F1.back F1.dmin F1.kmin F1.kmax F1.dmax kf0 kf1 b =
+    subst (λ q. widened q F0.dmin F0.kmin F0.kmax F0.dmax F1.back F1.dmin F1.kmin F1.kmax F1.dmax kf0 kf1 b) inv.0 WF0 in
+  let bx = known.next_d.ensures.boxed in
+  let fdm : F1.dmin ≡ pos 0 -ℤ m = WF0.1 ∙ inv.2 in
+  let fdx : F1.dmax ≡ n = WF0.2 ∙ inv.3 in
+  let hb = head_bwd n m r kb0 b B0.dmin B0.dmax B0.kmin B0.kmax z.0 z.1 inv.4 inv.5 inv.7 in
+  let kf2 = known.borrow-step-2.new in
+  let lkf2 : length kf2 ≡ length A.kf.old = known.borrow-step-2.length ∙ lkf1 in
+  let FF = known.step.ensures.framed in
+  let B1 = known.borrow-next_d-3.new in
+  let kb1 = known.borrow-next_d-4.new in
+  let lkb1 : length kb1 ≡ length A.kb.old = known.borrow-next_d-4.length ∙ lkb0 in
+  let WB0 = known.next_d-2.ensures.widened in
+  let bB : B1.back ≡ true = WB0.0 ∙ inv.1 in
+  let WB : widened true B0.dmin B0.kmin B0.kmax B0.dmax B1.back B1.dmin B1.kmin B1.kmax B1.dmax kb0 kb1 b =
+    subst (λ q. widened q B0.dmin B0.kmin B0.kmax B0.dmax B1.back B1.dmin B1.kmin B1.kmax B1.dmax kb0 kb1 b) inv.1 WB0 in
+  let bx2 = known.next_d-2.ensures.boxed in
+  let bdm : B1.dmin ≡ pos 0 -ℤ m = WB0.1 ∙ inv.4 in
+  let bdx : B1.dmax ≡ n = WB0.2 ∙ inv.5 in
+  let kb2 = known.borrow-step-4.new in
+  let lkb2 : length kb2 ≡ length A.kb.old = known.borrow-step-4.length ∙ lkb1 in
+  let FB = known.step-2.ensures.framed in
+  let SF : layer_stepped false n m kf2 b F1.kmin F1.kmax =
+    subst (λ q. layer_stepped q n m kf2 b F1.kmin F1.kmax) bF
+      (known.step.ensures.layer known.in_ok-step.field-0 known.in_ok-step.is
+        (λ a c e.
+        elim known.match-step.branch [
+        | inl w ↦ let never : ⊥ = grind only (w.in-Nothing.is, e) in never
+        | inr w ↦ let never : ⊥ = grind only (w.in-Snake.is, e) in never
+        ])) in
+  let SB : layer_stepped true n m kb2 b B1.kmin B1.kmax =
+    subst (λ q. layer_stepped q n m kb2 b B1.kmin B1.kmax) bB
+      (known.step-2.ensures.layer known.in_ok-step-2.field-0 known.in_ok-step-2.is
+        (λ a c e.
+        elim known.match-step-2.branch [
+        | inl w ↦ let never : ⊥ = grind only (w.in-Nothing-step.is, e) in never
+        | inr w ↦ let never : ⊥ = grind only (w.in-Snake-step.is, e) in never
+        ])) in
+  let ck : checked known.is_odd.result n m r kf2 kb0 kb2 b F1.kmin F1.kmax B0.kmin B0.kmax B1.kmin B1.kmax =
+    elim inv.10 [
+    | inl o ↦
+        let meet : known.if-is_odd.meet ≡ Some (record { now = B0 }) =
+          elim known.if-is_odd.branch [
+          | inl w ↦ w.meet-is
+          | inr w ↦ let never : ⊥ = grind only (w.if-is_odd.is, o.0) in absurd never
+          ] in
+        let ap0 = known.step.ensures.apart known.in_ok-step.field-0 known.in_ok-step.is
+        (λ a c e.
+        elim known.match-step.branch [
+        | inl w ↦ let never : ⊥ = grind only (w.in-Nothing.is, e) in never
+        | inr w ↦ let never : ⊥ = grind only (w.in-Snake.is, e) in never
+        ]) (record { now = B0 }) meet in
+        inl (o.0, o.1, subst (λ q. apart q kf2 kb0 b F1.kmin F1.kmax B0.kmin B0.kmax) bF ap0)
+    | inr e ↦
+        let meet : known.if-is_odd-2.meet ≡ Some (record { now = F1 }) =
+          elim known.if-is_odd-2.branch [
+          | inl w ↦ let never : ⊥ = grind only (w.if-is_odd-2.is, e.0) in absurd never
+          | inr w ↦ w.meet-is
+          ] in
+        let ap0 = known.step-2.ensures.apart known.in_ok-step-2.field-0 known.in_ok-step-2.is
+        (λ a c e.
+        elim known.match-step-2.branch [
+        | inl w ↦ let never : ⊥ = grind only (w.in-Nothing-step.is, e) in never
+        | inr w ↦ let never : ⊥ = grind only (w.in-Snake-step.is, e) in never
+        ]) (record { now = F1 }) meet in
+        inr (e.0, e.1, inv.9 e.0, subst (λ q. apart q kb2 kf2 b B1.kmin B1.kmax F1.kmin F1.kmax) bB ap0)
+    ] in
+  let res = after_round n m r known.is_odd.result kf0 kf1 kf2 kb0 kb1 kb2 b
+    F0.dmin F0.dmax F0.kmin F0.kmax F1.back F1.dmin F1.kmin F1.kmax F1.dmax
+    B0.dmin B0.dmax B0.kmin B0.kmax B1.back B1.dmin B1.kmin B1.kmax B1.dmax
+    z.0 z.1 r0 z.3 z.2 inv.2 inv.3 inv.4 inv.5 inv.6 inv.7 inv.8 WF FF SF WB FB SB ck in
+  let hb2 = head_bwd n m (r +ℤ pos 1) kb2 b B1.dmin B1.dmax B1.kmin B1.kmax z.0 z.1 bdm bdx res.1 in
+  record {
+    unnamed-1 = Rq.unnamed-1;
+    unnamed-2 = bx2.1;
+    unnamed-3 = slot_at kb2 b S.lo1 S.hi1 S.lo2 S.hi2 (length A.kb.old) (B1.kmin) Rq.unnamed-1 Rq.unnamed-4 Rq.unnamed-6 lkb2 Rq.unnamed-9 Rq.unnamed-8
+      (grind only (integers, bx2.0, bdm))
+      (grind only (integers, bx2.1, bx2.2, bdx));
+    unnamed-4 = slot_at kb2 b S.lo1 S.hi1 S.lo2 S.hi2 (length A.kb.old) (B1.kmax) Rq.unnamed-1 Rq.unnamed-4 Rq.unnamed-6 lkb2 Rq.unnamed-9 Rq.unnamed-8
+      (grind only (integers, bx2.0, bx2.1, bdm))
+      (grind only (integers, bx2.2, bdx));
+    unnamed-5 = bdm;
+    unnamed-6 = bdx;
+    unnamed-7 = hb2.0;
+    unnamed-8 = subst (λ q. started q n m kb2 b B1.kmin B1.kmax) (sym bB) hb2.1;
+  }

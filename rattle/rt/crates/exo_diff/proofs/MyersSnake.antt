@@ -1,0 +1,567 @@
+-- The middle snake, seen from a search's own corner: what one round of a search keeps
+-- true of its layer, and what the other search's checks add. Pure integer facts.
+
+from RattleGenerated.Prelude use ThisTarget
+mod MyersSnake ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use
+    Bool, ℤ, pos, true, false, ◌+ℤ◌, ◌-ℤ◌, ◌<ℤ◌, ◌≤ℤ◌, ◌≡◌, ◌⊎◌, inl, inr, refl
+from RattleIntegers.Integer use ◌%ℤ◌
+from RattleIntegers.Proofs.Integer use integers
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.exo_diff_rt.specs use on, moved, ranged, good, hot, layer_fn, hot_fn
+
+-- ---- One cell
+
+-- A new cell from its two neighbours of the round before, each a real cell or a sentinel.
+pub cell_good :
+    (n m r kk below above x : ℤ) → pos 1 ≤ℤ n → pos 1 ≤ℤ m → pos 0 ≤ℤ r →
+    moved n m kk below above x →
+    (below ≤ℤ pos 0 -ℤ pos 2) ⊎ (good n m r (kk -ℤ pos 1) below × hot n m r (kk -ℤ pos 1) below) →
+    (above ≤ℤ pos 0 -ℤ pos 2) ⊎ (good n m r (kk +ℤ pos 1) above × hot n m r (kk +ℤ pos 1) above) →
+    ((below ≤ℤ pos 0 -ℤ pos 2) → (above ≤ℤ pos 0 -ℤ pos 2) → ⊥) →
+    ((n <ℤ above) → (above -ℤ pos 1) ≤ℤ below) →
+    ((m <ℤ (below -ℤ (kk -ℤ pos 1))) → ((below -ℤ (kk -ℤ pos 1)) -ℤ pos 1) ≤ℤ (above -ℤ (kk +ℤ pos 1))) →
+    good n m (r +ℤ pos 1) kk x
+cell_good n m r kk below above x n1 m1 r0 mv lb la notboth a1 a2 =
+  let ge1 = mv.0 in
+  let ge2 = mv.1 in
+  elim lb [
+  | inl sb ↦
+      elim la [
+      | inl sa ↦ absurd (notboth sb sa)
+      | inr ra ↦
+          let g = ra.0 in
+          let h = ra.1 in
+          elim mv.2 [
+          | inl box ↦ grind (integers)
+          | inr way ↦ elim way [ | inl e ↦ grind (integers) | inr e ↦ grind (integers) ]
+          ]
+      ]
+  | inr rb ↦
+      let gb = rb.0 in
+      let hb = rb.1 in
+      elim la [
+      | inl sa ↦
+          elim mv.2 [
+          | inl box ↦ grind (integers)
+          | inr way ↦ elim way [ | inl e ↦ grind (integers) | inr e ↦ grind (integers) ]
+          ]
+      | inr ra ↦
+          let g = ra.0 in
+          let h = ra.1 in
+          elim mv.2 [
+          | inl box ↦ grind (integers)
+          | inr way ↦ elim way [ | inl e ↦ grind (integers) | inr e ↦ grind (integers) ]
+          ]
+      ]
+  ]
+
+-- Two new cells two apart stay at most one apart where they leave the box.
+pub pair_core :
+    (n m kk g1 gm gm' g3 x0 x2 : ℤ) → gm' ≡ gm →
+    moved n m kk g1 gm x0 → moved n m (kk +ℤ pos 2) gm' g3 x2 →
+    ((n <ℤ g3) → (g3 -ℤ pos 1) ≤ℤ gm') →
+    ((m <ℤ (g1 -ℤ (kk -ℤ pos 1))) → ((g1 -ℤ (kk -ℤ pos 1)) -ℤ pos 1) ≤ℤ (gm -ℤ (kk +ℤ pos 1))) →
+    ((n <ℤ x2) → (x2 -ℤ pos 1) ≤ℤ x0) × ((m <ℤ (x0 -ℤ kk)) → ((x0 -ℤ kk) -ℤ pos 1) ≤ℤ (x2 -ℤ (kk +ℤ pos 2)))
+pair_core n m kk g1 gm gm' g3 x0 x2 same m0 m2 a1 a2 =
+  let p0 = m0.0 in
+  let q0 = m0.1 in
+  let p2 = m2.0 in
+  let q2 = m2.1 in
+  let left : (n <ℤ x2) → (x2 -ℤ pos 1) ≤ℤ x0 =
+    λ big.
+      elim m2.2 [
+      | inl box ↦ let never : ⊥ = grind only (integers, big, box.0) in absurd never
+      | inr way ↦
+          elim way [
+          | inl e ↦ grind only (integers, e, same, q0)
+          | inr e ↦ let c = a1 (grind only (integers, e, big)) in grind only (integers, e, same, q0, c)
+          ]
+      ] in
+  let right : (m <ℤ (x0 -ℤ kk)) → ((x0 -ℤ kk) -ℤ pos 1) ≤ℤ (x2 -ℤ (kk +ℤ pos 2)) =
+    λ big.
+      elim m0.2 [
+      | inl box ↦ let never : ⊥ = grind only (integers, big, box.1) in absurd never
+      | inr way ↦
+          elim way [
+          | inl e ↦ let c = a2 (grind only (integers, e, big)) in grind only (integers, e, same, p2, c)
+          | inr e ↦ grind only (integers, e, same, p2)
+          ]
+      ] in
+  (left, right)
+
+pub pair_adj :
+    (n m kk : ℤ) (g : ℤ → ℤ) →
+    moved n m kk (g (kk -ℤ pos 1)) (g (kk +ℤ pos 1)) (g kk) →
+    moved n m (kk +ℤ pos 2) (g ((kk +ℤ pos 2) -ℤ pos 1)) (g ((kk +ℤ pos 2) +ℤ pos 1)) (g (kk +ℤ pos 2)) →
+    ((n <ℤ g ((kk +ℤ pos 2) +ℤ pos 1)) → (g ((kk +ℤ pos 2) +ℤ pos 1) -ℤ pos 1) ≤ℤ g ((kk +ℤ pos 2) -ℤ pos 1)) →
+    ((m <ℤ (g (kk -ℤ pos 1) -ℤ (kk -ℤ pos 1))) →
+        ((g (kk -ℤ pos 1) -ℤ (kk -ℤ pos 1)) -ℤ pos 1) ≤ℤ (g (kk +ℤ pos 1) -ℤ (kk +ℤ pos 1))) →
+    ((n <ℤ g (kk +ℤ pos 2)) → (g (kk +ℤ pos 2) -ℤ pos 1) ≤ℤ g kk)
+    × ((m <ℤ (g kk -ℤ kk)) → ((g kk -ℤ kk) -ℤ pos 1) ≤ℤ (g (kk +ℤ pos 2) -ℤ (kk +ℤ pos 2)))
+pair_adj n m kk g m0 m2 a1 a2 =
+  pair_core n m kk (g (kk -ℤ pos 1)) (g (kk +ℤ pos 1)) (g ((kk +ℤ pos 2) -ℤ pos 1)) (g ((kk +ℤ pos 2) +ℤ pos 1))
+    (g kk) (g (kk +ℤ pos 2)) (ap g (grind (integers))) m0 m2 a1 a2
+
+-- The new low end stays inside the box on its own side.
+pub edge_lo :
+    (n m kk below above x : ℤ) → moved n m kk below above x → (below +ℤ pos 1) ≤ℤ n →
+    ((n <ℤ above) → (above -ℤ pos 1) ≤ℤ below) → x ≤ℤ n
+edge_lo n m kk below above x mv lb a1 =
+  let p = mv.0 in
+  let q = mv.1 in
+  elim mv.2 [
+  | inl box ↦ grind (integers)
+  | inr way ↦ elim way [ | inl e ↦ grind (integers) | inr e ↦ grind (integers) ]
+  ]
+
+pub edge_hi :
+    (n m kk below above x : ℤ) → moved n m kk below above x → ((above -ℤ (kk +ℤ pos 1)) +ℤ pos 1) ≤ℤ m →
+    ((m <ℤ (below -ℤ (kk -ℤ pos 1))) → ((below -ℤ (kk -ℤ pos 1)) -ℤ pos 1) ≤ℤ (above -ℤ (kk +ℤ pos 1))) →
+    (x -ℤ kk) ≤ℤ m
+edge_hi n m kk below above x mv la a2 =
+  let p = mv.0 in
+  let q = mv.1 in
+  elim mv.2 [
+  | inl box ↦ grind (integers)
+  | inr way ↦ elim way [ | inl e ↦ grind (integers) | inr e ↦ grind (integers) ]
+  ]
+
+-- ---- One layer
+
+-- How `next_d` moves a layer's ends, seen from the search's corner.
+abbrev pub low_moved : ℤ → ℤ → ℤ → Type 0
+low_moved m lo lo' =
+    (((pos 0 -ℤ m) <ℤ lo) × (lo' ≡ lo -ℤ pos 1)) ⊎ ((lo ≤ℤ (pos 0 -ℤ m)) × (lo' ≡ lo +ℤ pos 1))
+
+abbrev pub high_moved : ℤ → ℤ → ℤ → Type 0
+high_moved n hi hi' = ((hi <ℤ n) × (hi' ≡ hi +ℤ pos 1)) ⊎ ((n ≤ℤ hi) × (hi' ≡ hi -ℤ pos 1))
+
+pub ranged_next :
+    (n m r lo hi lo' hi' : ℤ) → pos 1 ≤ℤ n → pos 1 ≤ℤ m → pos 0 ≤ℤ r → ranged n m r lo hi →
+    low_moved m lo lo' → high_moved n hi hi' → ranged n m (r +ℤ pos 1) lo' hi'
+ranged_next n m r lo hi lo' hi' n1 m1 r0 rg lm hm =
+  let a0 = rg.0 in
+  let a1 = rg.1 in
+  let a2 = rg.2 in
+  let a3 = rg.3 in
+  let a4 = rg.4 in
+  let a5 = rg.5 in
+  let a6 = rg.6 in
+  elim lm [
+  | inl l ↦
+      elim hm [
+      | inl h ↦
+          (grind (integers), grind (integers), grind (integers), grind (integers), grind (integers),
+           grind (integers), grind (integers),
+           elim rg.7 [ | inl c ↦ inl (grind (integers)) | inr c ↦ inr (grind (integers)) ],
+           elim rg.8 [ | inl c ↦ inl (grind (integers)) | inr c ↦ inr (grind (integers)) ])
+      | inr h ↦
+          (grind (integers), grind (integers), grind (integers), grind (integers), grind (integers),
+           grind (integers), grind (integers),
+           elim rg.7 [ | inl c ↦ inl (grind (integers)) | inr c ↦ inr (grind (integers)) ],
+           inr (grind (integers)))
+      ]
+  | inr l ↦
+      elim hm [
+      | inl h ↦
+          (grind (integers), grind (integers), grind (integers), grind (integers), grind (integers),
+           grind (integers), grind (integers),
+           inr (grind (integers)),
+           elim rg.8 [ | inl c ↦ inl (grind (integers)) | inr c ↦ inr (grind (integers)) ])
+      | inr h ↦
+          (grind (integers), grind (integers), grind (integers), grind (integers), grind (integers),
+           grind (integers), grind (integers), inr (grind (integers)), inr (grind (integers)))
+      ]
+  ]
+
+-- A neighbour of a new cell is on the old layer, or the sentinel just past a widened end.
+pub below_status :
+    (n m r lo hi lo' hi' kk : ℤ) → ranged n m r lo hi → ranged n m (r +ℤ pos 1) lo' hi' →
+    low_moved m lo lo' → high_moved n hi hi' → on lo' hi' kk →
+    on lo hi (kk -ℤ pos 1) ⊎ ((lo' ≡ lo -ℤ pos 1) × (kk ≡ lo'))
+below_status n m r lo hi lo' hi' kk rg rg' lm hm onk =
+  let a0 = rg.0 in
+  let a1 = rg.1 in
+  let a2 = rg.2 in
+  let b1 = rg'.1 in
+  let b2 = rg'.2 in
+  let k0 = onk.0 in
+  let k1 = onk.1 in
+  let k2 = onk.2 in
+  elim lm [
+  | inl l ↦
+      elim hm [
+      | inl h ↦
+          let c : (lo ≤ℤ kk -ℤ pos 1) ⊎ (kk ≡ lo') = grind (integers) in
+          elim c [ | inl c1 ↦ inl (c1, grind (integers), grind (integers)) | inr c2 ↦ inr (l.1, c2) ]
+      | inr h ↦
+          let c : (lo ≤ℤ kk -ℤ pos 1) ⊎ (kk ≡ lo') = grind (integers) in
+          elim c [ | inl c1 ↦ inl (c1, grind (integers), grind (integers)) | inr c2 ↦ inr (l.1, c2) ]
+      ]
+  | inr l ↦
+      elim hm [
+      | inl h ↦ inl (grind (integers), grind (integers), grind (integers))
+      | inr h ↦ inl (grind (integers), grind (integers), grind (integers))
+      ]
+  ]
+
+pub above_status :
+    (n m r lo hi lo' hi' kk : ℤ) → ranged n m r lo hi → ranged n m (r +ℤ pos 1) lo' hi' →
+    low_moved m lo lo' → high_moved n hi hi' → on lo' hi' kk →
+    on lo hi (kk +ℤ pos 1) ⊎ ((hi' ≡ hi +ℤ pos 1) × (kk ≡ hi'))
+above_status n m r lo hi lo' hi' kk rg rg' lm hm onk =
+  let a0 = rg.0 in
+  let a1 = rg.1 in
+  let a2 = rg.2 in
+  let b1 = rg'.1 in
+  let b2 = rg'.2 in
+  let k0 = onk.0 in
+  let k1 = onk.1 in
+  let k2 = onk.2 in
+  elim hm [
+  | inl h ↦
+      let c : (kk +ℤ pos 1 ≤ℤ hi) ⊎ (kk ≡ hi') = grind (integers) in
+      elim c [ | inl c1 ↦ inl (grind (integers), c1, grind (integers)) | inr c2 ↦ inr (h.1, c2) ]
+  | inr h ↦ inl (grind (integers), grind (integers), grind (integers))
+  ]
+
+-- What a new cell needs of one neighbour: a sentinel, or a good and hot old cell.
+abbrev pub side : ℤ → ℤ → ℤ → ℤ → ℤ → Type 0
+side n m r kk v = (v ≤ℤ pos 0 -ℤ pos 2) ⊎ (good n m r kk v × hot n m r kk v)
+
+-- What a new cell on diagonal `kk` needs of its two neighbours, from the old layer.
+pub nbrs :
+    (n m r : ℤ) (g0 g2 : ℤ → ℤ) (lo hi lo' hi' kk : ℤ) →
+    pos 1 ≤ℤ n → pos 1 ≤ℤ m → pos 0 ≤ℤ r →
+    layer_fn n m g0 lo hi r → hot_fn n m g0 lo hi r →
+    low_moved m lo lo' → high_moved n hi hi' →
+    ((kk : ℤ) → on lo hi kk → g2 kk ≡ g0 kk) →
+    (lo' ≡ lo -ℤ pos 1 → g2 (lo -ℤ pos 2) ≤ℤ pos 0 -ℤ pos 2) →
+    (hi' ≡ hi +ℤ pos 1 → g2 (hi +ℤ pos 2) ≤ℤ pos 0 -ℤ pos 2) →
+    on lo' hi' kk →
+    side n m r (kk -ℤ pos 1) (g2 (kk -ℤ pos 1)) × side n m r (kk +ℤ pos 1) (g2 (kk +ℤ pos 1))
+    × ((g2 (kk -ℤ pos 1) ≤ℤ pos 0 -ℤ pos 2) → (g2 (kk +ℤ pos 1) ≤ℤ pos 0 -ℤ pos 2) → ⊥)
+    × ((n <ℤ g2 (kk +ℤ pos 1)) → (g2 (kk +ℤ pos 1) -ℤ pos 1) ≤ℤ g2 (kk -ℤ pos 1))
+    × ((m <ℤ (g2 (kk -ℤ pos 1) -ℤ (kk -ℤ pos 1))) →
+        ((g2 (kk -ℤ pos 1) -ℤ (kk -ℤ pos 1)) -ℤ pos 1) ≤ℤ (g2 (kk +ℤ pos 1) -ℤ (kk +ℤ pos 1)))
+nbrs n m r g0 g2 lo hi lo' hi' kk0 n1 m1 r0 L H lm hm fr sl sh onk0 =
+  let rg = L.0 in
+  let gd = L.1 in
+  let ad = L.2 in
+  let rg' = ranged_next n m r lo hi lo' hi' n1 m1 r0 rg lm hm in
+  let lb : (kk : ℤ) → on lo' hi' kk → side n m r (kk -ℤ pos 1) (g2 (kk -ℤ pos 1)) =
+    λ kk onk.
+      elim (below_status n m r lo hi lo' hi' kk rg rg' lm hm onk) [
+      | inl o ↦
+          let e = fr (kk -ℤ pos 1) o in
+          inr (subst (λ z. good n m r (kk -ℤ pos 1) z) (sym e) (gd (kk -ℤ pos 1) o),
+               subst (λ z. hot n m r (kk -ℤ pos 1) z) (sym e) (H (kk -ℤ pos 1) o))
+      | inr st ↦
+          let e : g2 (kk -ℤ pos 1) ≡ g2 (lo -ℤ pos 2) = ap g2 (grind only (integers, st.0, st.1)) in
+          inl (subst (λ z. z ≤ℤ pos 0 -ℤ pos 2) (sym e) (sl st.0))
+      ] in
+  let la : (kk : ℤ) → on lo' hi' kk → side n m r (kk +ℤ pos 1) (g2 (kk +ℤ pos 1)) =
+    λ kk onk.
+      elim (above_status n m r lo hi lo' hi' kk rg rg' lm hm onk) [
+      | inl o ↦
+          let e = fr (kk +ℤ pos 1) o in
+          inr (subst (λ z. good n m r (kk +ℤ pos 1) z) (sym e) (gd (kk +ℤ pos 1) o),
+               subst (λ z. hot n m r (kk +ℤ pos 1) z) (sym e) (H (kk +ℤ pos 1) o))
+      | inr st ↦
+          let e : g2 (kk +ℤ pos 1) ≡ g2 (hi +ℤ pos 2) = ap g2 (grind only (integers, st.0, st.1)) in
+          inl (subst (λ z. z ≤ℤ pos 0 -ℤ pos 2) (sym e) (sh st.0))
+      ] in
+  let notboth : (kk : ℤ) → on lo' hi' kk →
+                (g2 (kk -ℤ pos 1) ≤ℤ pos 0 -ℤ pos 2) → (g2 (kk +ℤ pos 1) ≤ℤ pos 0 -ℤ pos 2) → ⊥ =
+    λ kk onk s1 s2.
+      elim (below_status n m r lo hi lo' hi' kk rg rg' lm hm onk) [
+      | inl o ↦ let gg = (gd (kk -ℤ pos 1) o).0 in let e = fr (kk -ℤ pos 1) o in grind only (integers, gg, e, s1)
+      | inr st ↦
+          elim (above_status n m r lo hi lo' hi' kk rg rg' lm hm onk) [
+          | inl o ↦ let gg = (gd (kk +ℤ pos 1) o).0 in let e = fr (kk +ℤ pos 1) o in grind only (integers, gg, e, s2)
+          | inr st2 ↦ grind only (integers, st.0, st.1, st2.0, st2.1, rg.0)
+          ]
+      ] in
+  -- The neighbours of a new cell, at most one apart where they leave the box.
+  let a1 : (kk : ℤ) → on lo' hi' kk →
+           (n <ℤ g2 (kk +ℤ pos 1)) → (g2 (kk +ℤ pos 1) -ℤ pos 1) ≤ℤ g2 (kk -ℤ pos 1) =
+    λ kk onk big.
+      elim (above_status n m r lo hi lo' hi' kk rg rg' lm hm onk) [
+      | inr st ↦
+          let e : g2 (kk +ℤ pos 1) ≡ g2 (hi +ℤ pos 2) = ap g2 (grind only (integers, st.0, st.1)) in
+          let s = sh st.0 in
+          let never : ⊥ = grind only (integers, e, s, big, n1) in absurd never
+      | inl oa ↦
+          let ea = fr (kk +ℤ pos 1) oa in
+          elim (below_status n m r lo hi lo' hi' kk rg rg' lm hm onk) [
+          | inl ob ↦
+              let eb = fr (kk -ℤ pos 1) ob in
+              let on2 : on lo (hi -ℤ pos 2) (kk -ℤ pos 1) =
+                (ob.0, grind only (integers, oa.1, ob.1, ob.2, oa.2), grind only (integers, oa.1, ob.1, ob.2, oa.2)) in
+              let q : g0 ((kk -ℤ pos 1) +ℤ pos 2) ≡ g0 (kk +ℤ pos 1) = ap g0 (grind only (integers)) in
+              let c = (ad (kk -ℤ pos 1) on2).0 in
+              grind only (integers, ea, eb, q, c, big)
+          | inr st ↦
+              let q : g0 (kk +ℤ pos 1) ≡ g0 lo = ap g0 (grind only (integers, st.0, st.1)) in
+              let edge = L.3 in
+              let never : ⊥ = grind only (integers, ea, q, edge, big) in absurd never
+          ]
+      ] in
+  let a2 : (kk : ℤ) → on lo' hi' kk →
+           (m <ℤ (g2 (kk -ℤ pos 1) -ℤ (kk -ℤ pos 1))) →
+           ((g2 (kk -ℤ pos 1) -ℤ (kk -ℤ pos 1)) -ℤ pos 1) ≤ℤ (g2 (kk +ℤ pos 1) -ℤ (kk +ℤ pos 1)) =
+    λ kk onk big.
+      elim (below_status n m r lo hi lo' hi' kk rg rg' lm hm onk) [
+      | inr st ↦
+          let e : g2 (kk -ℤ pos 1) ≡ g2 (lo -ℤ pos 2) = ap g2 (grind only (integers, st.0, st.1)) in
+          let s = sl st.0 in
+          let low = rg'.5 in
+          let never : ⊥ = grind only (integers, e, s, big, st.1, low) in absurd never
+      | inl ob ↦
+          let eb = fr (kk -ℤ pos 1) ob in
+          elim (above_status n m r lo hi lo' hi' kk rg rg' lm hm onk) [
+          | inl oa ↦
+              let ea = fr (kk +ℤ pos 1) oa in
+              let on2 : on lo (hi -ℤ pos 2) (kk -ℤ pos 1) =
+                (ob.0, grind only (integers, oa.1, ob.1, ob.2, oa.2), grind only (integers, oa.1, ob.1, ob.2, oa.2)) in
+              let q : g0 ((kk -ℤ pos 1) +ℤ pos 2) ≡ g0 (kk +ℤ pos 1) = ap g0 (grind only (integers)) in
+              let c = (ad (kk -ℤ pos 1) on2).1 in
+              grind only (integers, ea, eb, q, c, big)
+          | inr st ↦
+              let q : g0 (kk -ℤ pos 1) ≡ g0 hi = ap g0 (grind only (integers, st.0, st.1)) in
+              let edge = L.4 in
+              let never : ⊥ = grind only (integers, eb, q, edge, big, st.0, st.1) in absurd never
+          ]
+      ] in
+  (lb kk0 onk0, la kk0 onk0, notboth kk0 onk0, a1 kk0 onk0, a2 kk0 onk0)
+
+-- One new cell, one step from the old layer: good at the next round.
+pub cell_next :
+    (n m r : ℤ) (g0 g2 : ℤ → ℤ) (lo hi lo' hi' kk : ℤ) →
+    pos 1 ≤ℤ n → pos 1 ≤ℤ m → pos 0 ≤ℤ r →
+    layer_fn n m g0 lo hi r → hot_fn n m g0 lo hi r →
+    low_moved m lo lo' → high_moved n hi hi' →
+    ((kk : ℤ) → on lo hi kk → g2 kk ≡ g0 kk) →
+    (lo' ≡ lo -ℤ pos 1 → g2 (lo -ℤ pos 2) ≤ℤ pos 0 -ℤ pos 2) →
+    (hi' ≡ hi +ℤ pos 1 → g2 (hi +ℤ pos 2) ≤ℤ pos 0 -ℤ pos 2) →
+    on lo' hi' kk → moved n m kk (g2 (kk -ℤ pos 1)) (g2 (kk +ℤ pos 1)) (g2 kk) →
+    good n m (r +ℤ pos 1) kk (g2 kk)
+cell_next n m r g0 g2 lo hi lo' hi' kk n1 m1 r0 L H lm hm fr sl sh onk mv =
+  let nb = nbrs n m r g0 g2 lo hi lo' hi' kk n1 m1 r0 L H lm hm fr sl sh onk in
+  cell_good n m r kk (g2 (kk -ℤ pos 1)) (g2 (kk +ℤ pos 1)) (g2 kk) n1 m1 r0 mv nb.0 nb.1 nb.2 nb.3 nb.4
+
+-- One round of a search: the layer of round `r` (good, hot) and `next_d`'s moves of its
+-- ends give the layer of round `r + 1` (good), once every new cell is one step.
+pub layer_next :
+    (n m r : ℤ) (g0 g2 : ℤ → ℤ) (lo hi lo' hi' : ℤ) →
+    pos 1 ≤ℤ n → pos 1 ≤ℤ m → pos 0 ≤ℤ r →
+    layer_fn n m g0 lo hi r → hot_fn n m g0 lo hi r →
+    low_moved m lo lo' → high_moved n hi hi' →
+    ((kk : ℤ) → on lo hi kk → g2 kk ≡ g0 kk) →
+    (lo' ≡ lo -ℤ pos 1 → g2 (lo -ℤ pos 2) ≤ℤ pos 0 -ℤ pos 2) →
+    (hi' ≡ hi +ℤ pos 1 → g2 (hi +ℤ pos 2) ≤ℤ pos 0 -ℤ pos 2) →
+    ((kk : ℤ) → on lo' hi' kk → moved n m kk (g2 (kk -ℤ pos 1)) (g2 (kk +ℤ pos 1)) (g2 kk)) →
+    layer_fn n m g2 lo' hi' (r +ℤ pos 1)
+layer_next n m r g0 g2 lo hi lo' hi' n1 m1 r0 L H lm hm fr sl sh mv =
+  let rg = L.0 in
+  let rg' = ranged_next n m r lo hi lo' hi' n1 m1 r0 rg lm hm in
+  let a1 : (kk : ℤ) → on lo' hi' kk →
+           (n <ℤ g2 (kk +ℤ pos 1)) → (g2 (kk +ℤ pos 1) -ℤ pos 1) ≤ℤ g2 (kk -ℤ pos 1) =
+    λ kk onk. (nbrs n m r g0 g2 lo hi lo' hi' kk n1 m1 r0 L H lm hm fr sl sh onk).3 in
+  let a2 : (kk : ℤ) → on lo' hi' kk →
+           (m <ℤ (g2 (kk -ℤ pos 1) -ℤ (kk -ℤ pos 1))) →
+           ((g2 (kk -ℤ pos 1) -ℤ (kk -ℤ pos 1)) -ℤ pos 1) ≤ℤ (g2 (kk +ℤ pos 1) -ℤ (kk +ℤ pos 1)) =
+    λ kk onk. (nbrs n m r g0 g2 lo hi lo' hi' kk n1 m1 r0 L H lm hm fr sl sh onk).4 in
+  let gd' : (kk : ℤ) → on lo' hi' kk → good n m (r +ℤ pos 1) kk (g2 kk) =
+    λ kk onk. cell_next n m r g0 g2 lo hi lo' hi' kk n1 m1 r0 L H lm hm fr sl sh onk (mv kk onk) in
+  let ad' : (kk : ℤ) → on lo' (hi' -ℤ pos 2) kk →
+      ((n <ℤ g2 (kk +ℤ pos 2)) → (g2 (kk +ℤ pos 2) -ℤ pos 1) ≤ℤ g2 kk)
+      × ((m <ℤ (g2 kk -ℤ kk)) → ((g2 kk -ℤ kk) -ℤ pos 1) ≤ℤ (g2 (kk +ℤ pos 2) -ℤ (kk +ℤ pos 2))) =
+    λ kk onk.
+      let o0 : on lo' hi' kk = (onk.0, grind only (integers, onk.1), grind only (integers, onk.2)) in
+      let o2 : on lo' hi' (kk +ℤ pos 2) = (grind only (integers, onk.0), grind only (integers, onk.1), grind only (integers, onk.2)) in
+      pair_adj n m kk g2 (mv kk o0) (mv (kk +ℤ pos 2) o2) (a1 (kk +ℤ pos 2) o2) (a2 kk o0) in
+  let olo : on lo' hi' lo' = (grind only (integers, rg'.0), rg'.0, grind only (integers, rg'.1, rg'.2)) in
+  let ohi : on lo' hi' hi' = (rg'.0, grind only (integers, rg'.0), grind only (integers)) in
+  let below_lo : (g2 (lo' -ℤ pos 1) +ℤ pos 1) ≤ℤ n =
+    elim lm [
+    | inl l ↦
+        let e : g2 (lo' -ℤ pos 1) ≡ g2 (lo -ℤ pos 2) = ap g2 (grind only (integers, l.1)) in
+        let s = sl l.1 in
+        grind only (integers, e, s, n1)
+    | inr l ↦
+        let olo0 : on lo hi lo = (grind only (integers, rg.0), rg.0, grind only (integers, rg.1, rg.2)) in
+        let e : g2 (lo' -ℤ pos 1) ≡ g2 lo = ap g2 (grind only (integers, l.1)) in
+        let e0 = fr lo olo0 in
+        let h = (H lo olo0).0 in
+        let lo_at = l.0 in
+        let low = rg.5 in
+        let c : g0 lo ≤ℤ n -ℤ pos 1 =
+          let d : (g0 lo ≤ℤ n -ℤ pos 1) ⊎ (n ≤ℤ g0 lo) = grind only (integers) in
+          elim d [ | inl x ↦ x | inr x ↦ let k = h x in let never : ⊥ = grind only (integers, k, lo_at, low, r0, n1) in absurd never ] in
+        grind only (integers, e, e0, c)
+    ] in
+  let above_hi : ((g2 (hi' +ℤ pos 1) -ℤ (hi' +ℤ pos 1)) +ℤ pos 1) ≤ℤ m =
+    elim hm [
+    | inl h ↦
+        let e : g2 (hi' +ℤ pos 1) ≡ g2 (hi +ℤ pos 2) = ap g2 (grind only (integers, h.1)) in
+        let s = sh h.1 in
+        let low = rg'.5 in
+        let top = rg'.0 in
+        grind only (integers, e, s, h.1, low, top)
+    | inr h ↦
+        let ohi0 : on lo hi hi = (rg.0, grind only (integers, rg.0), grind only (integers)) in
+        let e : g2 (hi' +ℤ pos 1) ≡ g2 hi = ap g2 (grind only (integers, h.1)) in
+        let e0 = fr hi ohi0 in
+        let hh = (H hi ohi0).1 in
+        let hi_at = h.0 in
+        let high = rg.6 in
+        let c : (g0 hi -ℤ hi) ≤ℤ m -ℤ pos 1 =
+          let d : ((g0 hi -ℤ hi) ≤ℤ m -ℤ pos 1) ⊎ (m ≤ℤ (g0 hi -ℤ hi)) = grind only (integers) in
+          elim d [ | inl x ↦ x | inr x ↦ let k = hh x in let never : ⊥ = grind only (integers, k, hi_at, high, r0, m1) in absurd never ] in
+        grind only (integers, e, e0, c, h.1)
+    ] in
+  (rg', gd', ad',
+   edge_lo n m lo' (g2 (lo' -ℤ pos 1)) (g2 (lo' +ℤ pos 1)) (g2 lo') (mv lo' olo) below_lo (a1 lo' olo),
+   edge_hi n m hi' (g2 (hi' -ℤ pos 1)) (g2 (hi' +ℤ pos 1)) (g2 hi') (mv hi' ohi) above_hi (a2 hi' ohi))
+
+-- ---- Facts of one layer
+
+-- A diagonal of the right parity within `r` of the middle and inside the box is on the layer.
+pub in_range :
+    (n m r lo hi j : ℤ) → ranged n m r lo hi → (((j -ℤ r) %ℤ pos 2) ≡ pos 0) →
+    ((pos 0 -ℤ r) ≤ℤ j) → (j ≤ℤ r) → ((pos 0 -ℤ m) ≤ℤ j) → (j ≤ℤ n) → on lo hi j
+in_range n m r lo hi j rg pj l1 u1 l2 u2 =
+  let p1 = rg.1 in
+  let p2 = rg.2 in
+  let lo_ok : lo ≤ℤ j =
+    elim rg.7 [ | inl c ↦ grind only (integers, c, l1) | inr c ↦ grind only (integers, c, l2, pj, p1, rg.5) ] in
+  let hi_ok : j ≤ℤ hi =
+    elim rg.8 [ | inl c ↦ grind only (integers, c, u1) | inr c ↦ grind only (integers, c, u2, pj, p2, rg.6) ] in
+  (lo_ok, hi_ok, grind only (integers, pj, p2))
+
+-- A cell's values: past its corner and short of `n + m`.
+pub within :
+    (n m r lo hi kk x : ℤ) → pos 1 ≤ℤ m → ranged n m r lo hi → on lo hi kk → good n m r kk x →
+    (pos 0 ≤ℤ x) × (x ≤ℤ (n +ℤ m) -ℤ pos 1)
+within n m r lo hi kk x m1 rg onk gd =
+  let top = rg.6 in
+  let k1 = onk.1 in
+  let g0 = gd.0 in
+  let g2 = gd.2 in
+  let g3 = gd.3 in
+  (g0, grind only (integers, top, k1, g2, g3, m1))
+
+-- Where a cell is checked against the other search's cell on its diagonal and missed it,
+-- it is hot: the other search's rounds are within one of its own.
+pub hot_cell :
+    (n m rs rp kk x : ℤ) (gp : ℤ → ℤ) (lop hip : ℤ) →
+    pos 1 ≤ℤ n → pos 1 ≤ℤ m → pos 0 ≤ℤ rp → rs ≤ℤ rp +ℤ pos 1 → rp ≤ℤ rs +ℤ pos 1 →
+    ((((n -ℤ m) -ℤ (rs +ℤ rp)) %ℤ pos 2) ≡ pos 0) → (((kk -ℤ rs) %ℤ pos 2) ≡ pos 0) →
+    ((pos 0 -ℤ m) ≤ℤ kk) → (kk ≤ℤ n) → good n m rs kk x → ranged n m rp lop hip →
+    (on lop hip ((n -ℤ m) -ℤ kk) → (x +ℤ gp ((n -ℤ m) -ℤ kk)) <ℤ n) →
+    (on lop hip ((n -ℤ m) -ℤ kk) → good n m rp ((n -ℤ m) -ℤ kk) (gp ((n -ℤ m) -ℤ kk))) →
+    hot n m rs kk x
+hot_cell n m rs rp kk x gp lop hip n1 m1 rp0 d1 d2 par pk lk uk gd rg chk gdp =
+  let j = (n -ℤ m) -ℤ kk in
+  let y = gp j in
+  let g0 = gd.0 in
+  let g1 = gd.1 in
+  let g2 = gd.2 in
+  let g3 = gd.3 in
+  let g4 = gd.4 in
+  let pj : ((j -ℤ rp) %ℤ pos 2) ≡ pos 0 = grind only (integers, par, pk) in
+  let lj : (pos 0 -ℤ m) ≤ℤ j = grind only (integers, uk) in
+  let uj : j ≤ℤ n = grind only (integers, lk) in
+  let left : (n ≤ℤ x) → (((n -ℤ m) +ℤ rs) +ℤ pos 1) ≤ℤ kk =
+    λ ge.
+      let d : ((((n -ℤ m) +ℤ rs) +ℤ pos 1) ≤ℤ kk) ⊎ ((n <ℤ x) ⊎ ((x ≡ n) × (kk ≤ℤ (n -ℤ m) +ℤ rs))) =
+        grind only (integers, ge) in
+      elim d [
+      | inl c ↦ c
+      | inr c ↦
+          elim c [
+          | inl big ↦ g3 big
+          | inr eq ↦
+              let a : (pos 0 -ℤ rp) ≤ℤ j = grind only (integers, eq.1, pj, d1, par, pk) in
+              let b : j ≤ℤ rp = grind only (integers, eq.0, g2, pj, d1, d2, par, pk) in
+              let onj = in_range n m rp lop hip j rg pj a b lj uj in
+              let miss = chk onj in
+              let pg = (gdp onj).0 in
+              let never : ⊥ = grind only (integers, miss, pg, eq.0) in absurd never
+          ]
+      ] in
+  let right : (m ≤ℤ (x -ℤ kk)) → (kk +ℤ pos 1) ≤ℤ ((n -ℤ m) -ℤ rs) =
+    λ ge.
+      let d : ((kk +ℤ pos 1) ≤ℤ ((n -ℤ m) -ℤ rs)) ⊎ ((m <ℤ (x -ℤ kk)) ⊎ (((x -ℤ kk) ≡ m) × (((n -ℤ m) -ℤ rs) ≤ℤ kk))) =
+        grind only (integers, ge) in
+      elim d [
+      | inl c ↦ c
+      | inr c ↦
+          elim c [
+          | inl big ↦ g4 big
+          | inr eq ↦
+              let a : (pos 0 -ℤ rp) ≤ℤ j = grind only (integers, eq.0, g2, pj, d1, d2, par, pk) in
+              let b : j ≤ℤ rp = grind only (integers, eq.1, pj, d1, par, pk) in
+              let onj = in_range n m rp lop hip j rg pj a b lj uj in
+              let miss = chk onj in
+              let pg = (gdp onj).1 in
+              let never : ⊥ = grind only (integers, miss, pg, eq.0) in absurd never
+          ]
+      ] in
+  (left, right)
+
+-- The two searches' checks on the diagonals they share make both layers hot.
+pub hot_pair :
+    (n m rh ro : ℤ) (gh go : ℤ → ℤ) (loh hih loo hio : ℤ) →
+    pos 1 ≤ℤ n → pos 1 ≤ℤ m → pos 0 ≤ℤ ro → ro ≤ℤ rh → rh ≤ℤ ro +ℤ pos 1 →
+    ((((n -ℤ m) -ℤ (rh +ℤ ro)) %ℤ pos 2) ≡ pos 0) →
+    layer_fn n m gh loh hih rh → layer_fn n m go loo hio ro →
+    ((kk : ℤ) → on loh hih kk → on loo hio ((n -ℤ m) -ℤ kk) → (gh kk +ℤ go ((n -ℤ m) -ℤ kk)) <ℤ n) →
+    hot_fn n m gh loh hih rh × hot_fn n m go loo hio ro
+hot_pair n m rh ro gh go loh hih loo hio n1 m1 ro0 d1 d2 par Lh Lo chk =
+  let rh0 : pos 0 ≤ℤ rh = grind only (integers, ro0, d1) in
+  let hh : hot_fn n m gh loh hih rh =
+    λ kk onk.
+      let pk : ((kk -ℤ rh) %ℤ pos 2) ≡ pos 0 = grind only (integers, onk.2, Lh.0.2) in
+      hot_cell n m rh ro kk (gh kk) go loo hio n1 m1 ro0 (grind only (integers, d2)) (grind only (integers, d1))
+        par pk (grind only (integers, onk.0, Lh.0.5)) (grind only (integers, onk.1, Lh.0.6))
+        (Lh.1 kk onk) Lo.0 (chk kk onk) (λ onj. Lo.1 ((n -ℤ m) -ℤ kk) onj) in
+  let ho : hot_fn n m go loo hio ro =
+    λ j onj.
+      let pj : ((j -ℤ ro) %ℤ pos 2) ≡ pos 0 = grind only (integers, onj.2, Lo.0.2) in
+      let par2 : (((n -ℤ m) -ℤ (ro +ℤ rh)) %ℤ pos 2) ≡ pos 0 = grind only (integers, par) in
+      let back : (n -ℤ m) -ℤ ((n -ℤ m) -ℤ j) ≡ j = grind only (integers) in
+      hot_cell n m ro rh j (go j) gh loh hih n1 m1 rh0 (grind only (integers, d1)) (grind only (integers, d2))
+        par2 pj (grind only (integers, onj.0, Lo.0.5)) (grind only (integers, onj.1, Lo.0.6))
+        (Lo.1 j onj) Lh.0
+        (λ onk.
+           let c = chk ((n -ℤ m) -ℤ j) onk (subst (λ z. on loo hio z) (sym back) onj) in
+           let e : go ((n -ℤ m) -ℤ ((n -ℤ m) -ℤ j)) ≡ go j = ap go back in
+           grind only (integers, c, e))
+        (λ onk. Lh.1 ((n -ℤ m) -ℤ j) onk) in
+  (hh, ho)
+
+-- A cell that met the other search on a diagonal the other has is inside the box.
+pub found_box :
+    (n m rh ro kk x lo hi : ℤ) → ro ≤ℤ rh → good n m rh kk x → ranged n m ro lo hi →
+    on lo hi ((n -ℤ m) -ℤ kk) →
+    (pos 0 ≤ℤ x) × (x ≤ℤ n) × (pos 0 ≤ℤ (x -ℤ kk)) × ((x -ℤ kk) ≤ℤ m)
+found_box n m rh ro kk x lo hi d gd rg onj =
+  let g0 = gd.0 in
+  let g1 = gd.1 in
+  let g3 = gd.3 in
+  let g4 = gd.4 in
+  let a = rg.3 in
+  let b = rg.4 in
+  let j0 = onj.0 in
+  let j1 = onj.1 in
+  let xn : x ≤ℤ n =
+    let c : (x ≤ℤ n) ⊎ (n <ℤ x) = grind only (integers) in
+    elim c [ | inl ok ↦ ok | inr big ↦ let k = g3 big in let never : ⊥ = grind only (integers, k, d, j0, a) in absurd never ] in
+  let ym : (x -ℤ kk) ≤ℤ m =
+    let c : ((x -ℤ kk) ≤ℤ m) ⊎ (m <ℤ (x -ℤ kk)) = grind only (integers) in
+    elim c [ | inl ok ↦ ok | inr big ↦ let k = g4 big in let never : ⊥ = grind only (integers, k, d, j1, b) in absurd never ] in
+  (g0, xn, grind only (integers, g1), ym)

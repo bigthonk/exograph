@@ -1,0 +1,555 @@
+-- A round of the Myers search on its vectors: the facts of `MyersSnake`, for the forward
+-- search (seen as it is) and the backward one (seen from the far corner).
+
+from RattleGenerated.Prelude use ThisTarget
+mod MyersRound ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use
+    Bool, List, ℕ, ℤ, pos, true, false, ◌+ℤ◌, ◌-ℤ◌, ◌<ℤ◌, ◌≤ℤ◌, ◌≡◌, ◌⊎◌, inl, inr, refl
+from RattleIntegers.Integer use ◌%ℤ◌
+from RattleIntegers.Proofs.Integer use integers
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.exo_diff_rt.specs use
+    on, cell, view, widened, framed, layer_stepped, moved, ranged, good, hot, layer_fn, hot_fn, sentinel
+from Rattle.exo_diff_rt.specs use layer_at, hot_at, stepped, beside, bounded, nlo, nhi, apart, missed, search_ok, started, slot, nk, nv, put_cell
+from RattleGenerated.Prelude use length, ◌<◌, ◌≤◌, ◌+◌
+from Rattle.exo_diff_rt.crate.proofs.MyersSearch use cell_put_same
+from Rattle.exo_diff_rt.crate.proofs.MyersSnake use
+    low_moved, high_moved, layer_next, cell_next, ranged_next, found_box, within, below_status, above_status, hot_pair
+
+-- Three even numbers make an even one.
+pub even_by :
+    (w x y z : ℤ) → w ≡ (x +ℤ y) -ℤ z → (x %ℤ pos 2 ≡ pos 0) → (y %ℤ pos 2 ≡ pos 0) → (z %ℤ pos 2 ≡ pos 0) →
+    w %ℤ pos 2 ≡ pos 0
+even_by w x y z e px py pz =
+  let c : ((x +ℤ y) -ℤ z) %ℤ pos 2 ≡ pos 0 = grind only (integers, px, py, pz) in
+  ap (λ v. v %ℤ pos 2) e ∙ c
+
+-- The sums behind the parities where a step meets the other search.
+pub sum_fwd : (km omin k r ro : ℤ) →
+    ((km -ℤ omin) -ℤ (km -ℤ k)) ≡ ((k -ℤ (r +ℤ pos 1)) +ℤ ((km -ℤ omin) -ℤ ro)) -ℤ (km -ℤ ((r +ℤ pos 1) +ℤ ro))
+sum_fwd km omin k r ro = omega (integers)
+
+pub sum_bwd : (km omax kk r ro : ℤ) →
+    (omax -ℤ (km -ℤ kk)) ≡ ((kk -ℤ (r +ℤ pos 1)) +ℤ (omax -ℤ ro)) -ℤ (km -ℤ ((r +ℤ pos 1) +ℤ ro))
+sum_bwd km omax kk r ro = omega (integers)
+
+-- ---- What `next_d` and a step leave of the old layer
+
+pub frame_fwd :
+    (n m r : ℤ) (kv0 kv1 kv2 : List ℤ) (b : ℕ) (dmin dmax kmin kmax : ℤ) (back' : Bool) (dmin' kmin' kmax' dmax' : ℤ) →
+    pos 1 ≤ℤ n → pos 1 ≤ℤ m → (m +ℤ pos 1) ≤ℤ pos b → dmin ≡ pos 0 -ℤ m → dmax ≡ n →
+    ranged n m r kmin kmax →
+    widened false dmin kmin kmax dmax back' dmin' kmin' kmax' dmax' kv0 kv1 b →
+    framed kv1 kv2 b kmax' →
+    low_moved m kmin kmin' × high_moved n kmax kmax'
+    × ((kk : ℤ) → on kmin kmax kk → cell kv2 b kk ≡ cell kv0 b kk)
+    × (kmin' ≡ kmin -ℤ pos 1 → cell kv2 b (kmin -ℤ pos 2) ≡ sentinel false)
+    × (kmax' ≡ kmax +ℤ pos 1 → cell kv2 b (kmax +ℤ pos 2) ≡ sentinel false)
+frame_fwd n m r kv0 kv1 kv2 b dmin dmax kmin kmax back' dmin' kmin' kmax' dmax' n1 m1 bm dm dx rg W F =
+  let lm : low_moved m kmin kmin' =
+    elim W.4 [ | inl w ↦ inl (grind only (integers, w.0, dm), w.1) | inr w ↦ inr (grind only (integers, w.0, dm), w.1) ] in
+  let hm : high_moved n kmax kmax' =
+    elim W.5 [ | inl w ↦ inl (grind only (integers, w.0, dx), w.1) | inr w ↦ inr (grind only (integers, w.0, dx), w.1) ] in
+  let kx : (kmax' ≡ kmax +ℤ pos 1) ⊎ (kmax' ≡ kmax -ℤ pos 1) = elim hm [ | inl h ↦ inl h.1 | inr h ↦ inr h.1 ] in
+  let lo_m = rg.5 in
+  let pl = rg.1 in
+  let ph = rg.2 in
+  let fr : (kk : ℤ) → on kmin kmax kk → cell kv2 b kk ≡ cell kv0 b kk =
+    λ kk onk.
+      let par : ((kmax' +ℤ pos 1) -ℤ kk) %ℤ pos 2 ≡ pos 0 =
+        elim kx [ | inl e ↦ grind only (integers, e, onk.2) | inr e ↦ grind only (integers, e, onk.2) ] in
+      let nn : pos 0 ≤ℤ pos b +ℤ kk = grind only (integers, onk.0, lo_m, bm) in
+      F kk par nn ∙ W.6 kk nn (λ e. let never : ⊥ = grind only (integers, e, onk.0) in never)
+        (λ e. let never : ⊥ = grind only (integers, e, onk.1) in never) in
+  let sl : kmin' ≡ kmin -ℤ pos 1 → cell kv2 b (kmin -ℤ pos 2) ≡ sentinel false =
+    λ e.
+      elim W.4 [
+      | inl w ↦
+          let par : ((kmax' +ℤ pos 1) -ℤ (kmin -ℤ pos 2)) %ℤ pos 2 ≡ pos 0 =
+            elim kx [ | inl x ↦ grind only (integers, x, pl, ph) | inr x ↦ grind only (integers, x, pl, ph) ] in
+          let nn : pos 0 ≤ℤ pos b +ℤ (kmin -ℤ pos 2) = grind only (integers, w.0, dm, bm) in
+          let at : cell kv1 b (kmin -ℤ pos 2) ≡ cell kv1 b (kmin' -ℤ pos 1) = ap (λ z. cell kv1 b z) (grind only (integers, w.1)) in
+          F (kmin -ℤ pos 2) par nn ∙ at ∙ w.2
+      | inr w ↦ let never : ⊥ = grind only (integers, e, w.1) in absurd never
+      ] in
+  let sh : kmax' ≡ kmax +ℤ pos 1 → cell kv2 b (kmax +ℤ pos 2) ≡ sentinel false =
+    λ e.
+      elim W.5 [
+      | inl w ↦
+          let par : ((kmax' +ℤ pos 1) -ℤ (kmax +ℤ pos 2)) %ℤ pos 2 ≡ pos 0 = grind only (integers, w.1) in
+          let nn : pos 0 ≤ℤ pos b +ℤ (kmax +ℤ pos 2) = grind only (integers, rg.0, lo_m, bm) in
+          let at : cell kv1 b (kmax +ℤ pos 2) ≡ cell kv1 b (kmax' +ℤ pos 1) = ap (λ z. cell kv1 b z) (grind only (integers, w.1)) in
+          F (kmax +ℤ pos 2) par nn ∙ at ∙ w.2
+      | inr w ↦ let never : ⊥ = grind only (integers, e, w.1) in absurd never
+      ] in
+  (lm, hm, fr, sl, sh)
+
+pub frame_bwd :
+    (n m r : ℤ) (kv0 kv1 kv2 : List ℤ) (b : ℕ) (dmin dmax kmin kmax : ℤ) (back' : Bool) (dmin' kmin' kmax' dmax' : ℤ) →
+    pos 1 ≤ℤ n → pos 1 ≤ℤ m → (m +ℤ pos 1) ≤ℤ pos b → (n +ℤ pos 2) ≤ℤ pos 2147483647 →
+    dmin ≡ pos 0 -ℤ m → dmax ≡ n →
+    ranged n m r ((n -ℤ m) -ℤ kmax) ((n -ℤ m) -ℤ kmin) →
+    widened true dmin kmin kmax dmax back' dmin' kmin' kmax' dmax' kv0 kv1 b →
+    framed kv1 kv2 b kmax' →
+    low_moved m ((n -ℤ m) -ℤ kmax) ((n -ℤ m) -ℤ kmax') × high_moved n ((n -ℤ m) -ℤ kmin) ((n -ℤ m) -ℤ kmin')
+    × ((kk : ℤ) → on ((n -ℤ m) -ℤ kmax) ((n -ℤ m) -ℤ kmin) kk → view true n m kv2 b kk ≡ view true n m kv0 b kk)
+    × (((n -ℤ m) -ℤ kmax') ≡ ((n -ℤ m) -ℤ kmax) -ℤ pos 1 →
+        view true n m kv2 b (((n -ℤ m) -ℤ kmax) -ℤ pos 2) ≡ n -ℤ sentinel true)
+    × (((n -ℤ m) -ℤ kmin') ≡ ((n -ℤ m) -ℤ kmin) +ℤ pos 1 →
+        view true n m kv2 b (((n -ℤ m) -ℤ kmin) +ℤ pos 2) ≡ n -ℤ sentinel true)
+frame_bwd n m r kv0 kv1 kv2 b dmin dmax kmin kmax back' dmin' kmin' kmax' dmax' n1 m1 bm nb dm dx rg W F =
+  let km = n -ℤ m in
+  let lm : low_moved m (km -ℤ kmax) (km -ℤ kmax') =
+    elim W.5 [ | inl w ↦ inl (grind only (integers, w.0, dx), grind only (integers, w.1))
+             | inr w ↦ inr (grind only (integers, w.0, dx), grind only (integers, w.1)) ] in
+  let hm : high_moved n (km -ℤ kmin) (km -ℤ kmin') =
+    elim W.4 [ | inl w ↦ inl (grind only (integers, w.0, dm), grind only (integers, w.1))
+             | inr w ↦ inr (grind only (integers, w.0, dm), grind only (integers, w.1)) ] in
+  let kx : (kmax' ≡ kmax +ℤ pos 1) ⊎ (kmax' ≡ kmax -ℤ pos 1) = elim W.5 [ | inl h ↦ inl h.1 | inr h ↦ inr h.1 ] in
+  let hi_n = rg.6 in
+  let lo_m = rg.5 in
+  let pl = rg.1 in
+  let ph = rg.2 in
+  let kp : ((kmax -ℤ kmin) %ℤ pos 2) ≡ pos 0 = grind only (integers, pl, ph) in
+  let fr : (kk : ℤ) → on (km -ℤ kmax) (km -ℤ kmin) kk → view true n m kv2 b kk ≡ view true n m kv0 b kk =
+    λ kk onk.
+      let k = km -ℤ kk in
+      let par : ((kmax' +ℤ pos 1) -ℤ k) %ℤ pos 2 ≡ pos 0 =
+        elim kx [ | inl e ↦ grind only (integers, e, onk.2, kp) | inr e ↦ grind only (integers, e, onk.2, kp) ] in
+      let nn : pos 0 ≤ℤ pos b +ℤ k = grind only (integers, onk.1, hi_n, bm) in
+      let c : cell kv2 b k ≡ cell kv0 b k =
+        F k par nn ∙ W.6 k nn (λ e. let never : ⊥ = grind only (integers, e, onk.1) in never)
+          (λ e. let never : ⊥ = grind only (integers, e, onk.0) in never) in
+      ap (λ v. n -ℤ v) c in
+  let sl : (km -ℤ kmax') ≡ (km -ℤ kmax) -ℤ pos 1 → view true n m kv2 b ((km -ℤ kmax) -ℤ pos 2) ≡ n -ℤ sentinel true =
+    λ e.
+      elim W.5 [
+      | inl w ↦
+          let par : ((kmax' +ℤ pos 1) -ℤ (kmax +ℤ pos 2)) %ℤ pos 2 ≡ pos 0 = grind only (integers, w.1) in
+          let nn : pos 0 ≤ℤ pos b +ℤ (kmax +ℤ pos 2) = grind only (integers, rg.0, hi_n, bm) in
+          let at : cell kv1 b (kmax +ℤ pos 2) ≡ cell kv1 b (kmax' +ℤ pos 1) = ap (λ z. cell kv1 b z) (grind only (integers, w.1)) in
+          let v : cell kv2 b (kmax +ℤ pos 2) ≡ sentinel true = F (kmax +ℤ pos 2) par nn ∙ at ∙ w.2 in
+          let spot : km -ℤ ((km -ℤ kmax) -ℤ pos 2) ≡ kmax +ℤ pos 2 = grind only (integers) in
+          let v2 : cell kv2 b (km -ℤ ((km -ℤ kmax) -ℤ pos 2)) ≡ sentinel true = ap (λ z. cell kv2 b z) spot ∙ v in
+          ap (λ v. n -ℤ v) v2
+      | inr w ↦ let never : ⊥ = grind only (integers, e, w.1) in absurd never
+      ] in
+  let sh : (km -ℤ kmin') ≡ (km -ℤ kmin) +ℤ pos 1 → view true n m kv2 b ((km -ℤ kmin) +ℤ pos 2) ≡ n -ℤ sentinel true =
+    λ e.
+      elim W.4 [
+      | inl w ↦
+          let par : ((kmax' +ℤ pos 1) -ℤ (kmin -ℤ pos 2)) %ℤ pos 2 ≡ pos 0 =
+            elim kx [ | inl x ↦ grind only (integers, x, kp) | inr x ↦ grind only (integers, x, kp) ] in
+          let nn : pos 0 ≤ℤ pos b +ℤ (kmin -ℤ pos 2) = grind only (integers, w.0, dm, bm) in
+          let at : cell kv1 b (kmin -ℤ pos 2) ≡ cell kv1 b (kmin' -ℤ pos 1) = ap (λ z. cell kv1 b z) (grind only (integers, w.1)) in
+          let v : cell kv2 b (kmin -ℤ pos 2) ≡ sentinel true = F (kmin -ℤ pos 2) par nn ∙ at ∙ w.2 in
+          let spot : km -ℤ ((km -ℤ kmin) +ℤ pos 2) ≡ kmin -ℤ pos 2 = grind only (integers) in
+          let v2 : cell kv2 b (km -ℤ ((km -ℤ kmin) +ℤ pos 2)) ≡ sentinel true = ap (λ z. cell kv2 b z) spot ∙ v in
+          ap (λ v. n -ℤ v) v2
+      | inr w ↦ let never : ⊥ = grind only (integers, e, w.1) in absurd never
+      ] in
+  (lm, hm, fr, sl, sh)
+
+-- ---- The steps, seen from the search's corner
+
+pub moved_cong :
+    (n m k k' a a' c c' x x' : ℤ) → k ≡ k' → a ≡ a' → c ≡ c' → x ≡ x' → moved n m k a c x → moved n m k' a' c' x'
+moved_cong n m k k' a a' c c' x x' ek ea ec ex h =
+  subst (λ z. moved n m k' a' c' z) ex
+    (subst (λ z. moved n m k' a' z x) ec
+      (subst (λ z. moved n m k' z c x) ea (subst (λ z. moved n m z a c x) ek h)))
+
+pub moves_bwd :
+    (n m : ℤ) (kv : List ℤ) (b : ℕ) (kmin kmax : ℤ) →
+    (((kmax -ℤ kmin) %ℤ pos 2) ≡ pos 0) →
+    layer_stepped true n m kv b kmin kmax →
+    (kk : ℤ) → on ((n -ℤ m) -ℤ kmax) ((n -ℤ m) -ℤ kmin) kk →
+    moved n m kk (view true n m kv b (kk -ℤ pos 1)) (view true n m kv b (kk +ℤ pos 1)) (view true n m kv b kk)
+moves_bwd n m kv b kmin kmax par ls kk onk =
+  let km = n -ℤ m in
+  let k = km -ℤ kk in
+  let onr : on kmin kmax k = (grind only (integers, onk.1), grind only (integers, onk.0), grind only (integers, onk.2, par)) in
+  let st = ls k onr in
+  moved_cong n m (km -ℤ k) kk _ _ _ _ _ _ (grind only (integers))
+    (ap (λ z. n -ℤ cell kv b z) (grind only (integers)))
+    (ap (λ z. n -ℤ cell kv b z) (grind only (integers)))
+    refl st
+
+-- ---- A whole round of one search
+
+pub step_layer_fwd :
+    (n m r : ℤ) (kv0 kv1 kv2 : List ℤ) (b : ℕ) (dmin dmax kmin kmax : ℤ) (back' : Bool) (dmin' kmin' kmax' dmax' : ℤ) →
+    pos 1 ≤ℤ n → pos 1 ≤ℤ m → pos 0 ≤ℤ r → (m +ℤ pos 1) ≤ℤ pos b → dmin ≡ pos 0 -ℤ m → dmax ≡ n →
+    layer_at false n m kv0 b kmin kmax r → hot_at false n m kv0 b kmin kmax r →
+    widened false dmin kmin kmax dmax back' dmin' kmin' kmax' dmax' kv0 kv1 b →
+    framed kv1 kv2 b kmax' → layer_stepped false n m kv2 b kmin' kmax' →
+    layer_at false n m kv2 b kmin' kmax' (r +ℤ pos 1)
+step_layer_fwd n m r kv0 kv1 kv2 b dmin dmax kmin kmax back' dmin' kmin' kmax' dmax' n1 m1 r0 bm dm dx L H W F ls =
+  let fb = frame_fwd n m r kv0 kv1 kv2 b dmin dmax kmin kmax back' dmin' kmin' kmax' dmax' n1 m1 bm dm dx L.0 W F in
+  layer_next n m r (λ kk. view false n m kv0 b kk) (λ kk. view false n m kv2 b kk) kmin kmax kmin' kmax'
+    n1 m1 r0 L H fb.0 fb.1 fb.2
+    (λ e. let v = fb.3 e in grind only (integers, v))
+    (λ e. let v = fb.4 e in grind only (integers, v))
+    (λ kk onk. ls kk onk)
+
+pub step_layer_bwd :
+    (n m r : ℤ) (kv0 kv1 kv2 : List ℤ) (b : ℕ) (dmin dmax kmin kmax : ℤ) (back' : Bool) (dmin' kmin' kmax' dmax' : ℤ) →
+    pos 1 ≤ℤ n → pos 1 ≤ℤ m → pos 0 ≤ℤ r → (m +ℤ pos 1) ≤ℤ pos b → (n +ℤ pos 2) ≤ℤ pos 2147483647 →
+    dmin ≡ pos 0 -ℤ m → dmax ≡ n →
+    layer_at true n m kv0 b kmin kmax r → hot_at true n m kv0 b kmin kmax r →
+    widened true dmin kmin kmax dmax back' dmin' kmin' kmax' dmax' kv0 kv1 b →
+    framed kv1 kv2 b kmax' → layer_stepped true n m kv2 b kmin' kmax' →
+    layer_at true n m kv2 b kmin' kmax' (r +ℤ pos 1)
+step_layer_bwd n m r kv0 kv1 kv2 b dmin dmax kmin kmax back' dmin' kmin' kmax' dmax' n1 m1 r0 bm nb dm dx L H W F ls =
+  let km = n -ℤ m in
+  let fb = frame_bwd n m r kv0 kv1 kv2 b dmin dmax kmin kmax back' dmin' kmin' kmax' dmax' n1 m1 bm nb dm dx L.0 W F in
+  let rg' = ranged_next n m r (km -ℤ kmax) (km -ℤ kmin) (km -ℤ kmax') (km -ℤ kmin') n1 m1 r0 L.0 fb.0 fb.1 in
+  let kp : ((kmax' -ℤ kmin') %ℤ pos 2) ≡ pos 0 = grind only (integers, rg'.1, rg'.2) in
+  layer_next n m r (λ kk. view true n m kv0 b kk) (λ kk. view true n m kv2 b kk)
+    (km -ℤ kmax) (km -ℤ kmin) (km -ℤ kmax') (km -ℤ kmin')
+    n1 m1 r0 L H fb.0 fb.1 fb.2
+    (λ e. let v = fb.3 e in grind only (integers, v, nb))
+    (λ e. let v = fb.4 e in grind only (integers, v, nb))
+    (λ kk onk. moves_bwd n m kv2 b kmin' kmax' kp ls kk onk)
+
+-- ---- Where a step meets the other search: inside the box
+
+pub found_fwd :
+    (n m r ro : ℤ) (kv0 kv1 kv2 : List ℤ) (b : ℕ) (dmin dmax kmin kmax : ℤ) (back' : Bool) (dmin' kmin' kmax' dmax' : ℤ)
+    (omin omax k : ℤ) →
+    pos 1 ≤ℤ n → pos 1 ≤ℤ m → pos 0 ≤ℤ r → (m +ℤ pos 1) ≤ℤ pos b → dmin ≡ pos 0 -ℤ m → dmax ≡ n →
+    ro ≤ℤ r +ℤ pos 1 → ((((n -ℤ m) -ℤ ((r +ℤ pos 1) +ℤ ro)) %ℤ pos 2) ≡ pos 0) →
+    layer_at false n m kv0 b kmin kmax r → hot_at false n m kv0 b kmin kmax r →
+    widened false dmin kmin kmax dmax back' dmin' kmin' kmax' dmax' kv0 kv1 b →
+    framed kv1 kv2 b kmax' →
+    ranged n m ro ((n -ℤ m) -ℤ omax) ((n -ℤ m) -ℤ omin) →
+    on kmin' kmax' k →
+    stepped false n m k (cell kv2 b (k -ℤ pos 1)) (cell kv2 b (k +ℤ pos 1)) (cell kv2 b k) →
+    omin ≤ℤ k → k ≤ℤ omax →
+    (pos 0 ≤ℤ cell kv2 b k) × (cell kv2 b k ≤ℤ n) × (pos 0 ≤ℤ (cell kv2 b k -ℤ k)) × ((cell kv2 b k -ℤ k) ≤ℤ m)
+found_fwd n m r ro kv0 kv1 kv2 b dmin dmax kmin kmax back' dmin' kmin' kmax' dmax' omin omax k
+    n1 m1 r0 bm dm dx dr par L H W F rgo onk st lo hi =
+  let km = n -ℤ m in
+  let fb = frame_fwd n m r kv0 kv1 kv2 b dmin dmax kmin kmax back' dmin' kmin' kmax' dmax' n1 m1 bm dm dx L.0 W F in
+  let rg' = ranged_next n m r kmin kmax kmin' kmax' n1 m1 r0 L.0 fb.0 fb.1 in
+  let gd = cell_next n m r (λ kk. view false n m kv0 b kk) (λ kk. view false n m kv2 b kk) kmin kmax kmin' kmax' k
+    n1 m1 r0 L H fb.0 fb.1 fb.2
+    (λ e. let v = fb.3 e in grind only (integers, v))
+    (λ e. let v = fb.4 e in grind only (integers, v))
+    onk st in
+  let pk : ((k -ℤ (r +ℤ pos 1)) %ℤ pos 2) ≡ pos 0 = grind only (integers, onk.2, rg'.2) in
+  let onj : on (km -ℤ omax) (km -ℤ omin) (km -ℤ k) =
+    (grind only (integers, hi), grind only (integers, lo),
+     even_by ((km -ℤ omin) -ℤ (km -ℤ k)) (k -ℤ (r +ℤ pos 1)) ((km -ℤ omin) -ℤ ro) (km -ℤ ((r +ℤ pos 1) +ℤ ro))
+       (sum_fwd km omin k r ro) pk rgo.2 par) in
+  found_box n m (r +ℤ pos 1) ro k (cell kv2 b k) (km -ℤ omax) (km -ℤ omin) dr gd rgo onj
+
+pub found_bwd :
+    (n m r ro : ℤ) (kv0 kv1 kv2 : List ℤ) (b : ℕ) (dmin dmax kmin kmax : ℤ) (back' : Bool) (dmin' kmin' kmax' dmax' : ℤ)
+    (omin omax k : ℤ) →
+    pos 1 ≤ℤ n → pos 1 ≤ℤ m → pos 0 ≤ℤ r → (m +ℤ pos 1) ≤ℤ pos b → (n +ℤ pos 2) ≤ℤ pos 2147483647 →
+    dmin ≡ pos 0 -ℤ m → dmax ≡ n →
+    ro ≤ℤ r +ℤ pos 1 → ((((n -ℤ m) -ℤ ((r +ℤ pos 1) +ℤ ro)) %ℤ pos 2) ≡ pos 0) →
+    layer_at true n m kv0 b kmin kmax r → hot_at true n m kv0 b kmin kmax r →
+    widened true dmin kmin kmax dmax back' dmin' kmin' kmax' dmax' kv0 kv1 b →
+    framed kv1 kv2 b kmax' →
+    ranged n m ro omin omax →
+    on kmin' kmax' k →
+    stepped true n m k (cell kv2 b (k -ℤ pos 1)) (cell kv2 b (k +ℤ pos 1)) (cell kv2 b k) →
+    omin ≤ℤ k → k ≤ℤ omax →
+    (pos 0 ≤ℤ cell kv2 b k) × (cell kv2 b k ≤ℤ n) × (pos 0 ≤ℤ (cell kv2 b k -ℤ k)) × ((cell kv2 b k -ℤ k) ≤ℤ m)
+found_bwd n m r ro kv0 kv1 kv2 b dmin dmax kmin kmax back' dmin' kmin' kmax' dmax' omin omax k
+    n1 m1 r0 bm nb dm dx dr par L H W F rgo onk st lo hi =
+  let km = n -ℤ m in
+  let fb = frame_bwd n m r kv0 kv1 kv2 b dmin dmax kmin kmax back' dmin' kmin' kmax' dmax' n1 m1 bm nb dm dx L.0 W F in
+  let rg' = ranged_next n m r (km -ℤ kmax) (km -ℤ kmin) (km -ℤ kmax') (km -ℤ kmin') n1 m1 r0 L.0 fb.0 fb.1 in
+  let kk = km -ℤ k in
+  let kp : ((kmax' -ℤ kmin') %ℤ pos 2) ≡ pos 0 = grind only (integers, rg'.1, rg'.2) in
+  let onn : on (km -ℤ kmax') (km -ℤ kmin') kk =
+    (grind only (integers, onk.1), grind only (integers, onk.0), grind only (integers, onk.2, kp)) in
+  let mv : moved n m kk (view true n m kv2 b (kk -ℤ pos 1)) (view true n m kv2 b (kk +ℤ pos 1)) (view true n m kv2 b kk) =
+    moved_cong n m (km -ℤ k) kk _ _ _ _ _ _ refl
+      (ap (λ z. n -ℤ cell kv2 b z) (grind only (integers)))
+      (ap (λ z. n -ℤ cell kv2 b z) (grind only (integers)))
+      (ap (λ z. n -ℤ cell kv2 b z) (grind only (integers))) st in
+  let gd = cell_next n m r (λ z. view true n m kv0 b z) (λ z. view true n m kv2 b z)
+    (km -ℤ kmax) (km -ℤ kmin) (km -ℤ kmax') (km -ℤ kmin') kk
+    n1 m1 r0 L H fb.0 fb.1 fb.2
+    (λ e. let v = fb.3 e in grind only (integers, v, nb))
+    (λ e. let v = fb.4 e in grind only (integers, v, nb))
+    onn mv in
+  let pk : ((kk -ℤ (r +ℤ pos 1)) %ℤ pos 2) ≡ pos 0 = grind only (integers, onn.2, rg'.2) in
+  let onj : on omin omax (km -ℤ kk) =
+    (grind only (integers, lo), grind only (integers, hi),
+     even_by (omax -ℤ (km -ℤ kk)) (kk -ℤ (r +ℤ pos 1)) (omax -ℤ ro) (km -ℤ ((r +ℤ pos 1) +ℤ ro))
+       (sum_bwd km omax kk r ro) pk rgo.2 par) in
+  let bx = found_box n m (r +ℤ pos 1) ro kk (view true n m kv2 b kk) omin omax dr gd rgo onj in
+  let v : view true n m kv2 b kk ≡ n -ℤ cell kv2 b k = ap (λ z. n -ℤ cell kv2 b z) (grind only (integers)) in
+  (grind only (integers, bx.1, v), grind only (integers, bx.0, v), grind only (integers, bx.3, v),
+   grind only (integers, bx.2, v))
+
+-- ---- What a step reads: bounded cells
+
+pub beside_fwd :
+    (n m r : ℤ) (kv0 kv1 : List ℤ) (b : ℕ) (dmin dmax kmin kmax : ℤ) (back' : Bool) (dmin' kmin' kmax' dmax' : ℤ) →
+    pos 1 ≤ℤ n → pos 1 ≤ℤ m → pos 0 ≤ℤ r → (m +ℤ pos 1) ≤ℤ pos b → dmin ≡ pos 0 -ℤ m → dmax ≡ n →
+    layer_at false n m kv0 b kmin kmax r →
+    widened false dmin kmin kmax dmax back' dmin' kmin' kmax' dmax' kv0 kv1 b →
+    beside false n m kv1 b kmin' kmax'
+beside_fwd n m r kv0 kv1 b dmin dmax kmin kmax back' dmin' kmin' kmax' dmax' n1 m1 r0 bm dm dx L W =
+  let fb = frame_fwd n m r kv0 kv1 kv1 b dmin dmax kmin kmax back' dmin' kmin' kmax' dmax' n1 m1 bm dm dx L.0 W
+    (λ k _ _. refl) in
+  let rg' = ranged_next n m r kmin kmax kmin' kmax' n1 m1 r0 L.0 fb.0 fb.1 in
+  λ k onk.
+    let lowv : bounded false n m (cell kv1 b (k -ℤ pos 1)) =
+      elim (below_status n m r kmin kmax kmin' kmax' k L.0 rg' fb.0 fb.1 onk) [
+      | inl o ↦
+          let e = fb.2 (k -ℤ pos 1) o in
+          let w = within n m r kmin kmax (k -ℤ pos 1) (cell kv0 b (k -ℤ pos 1)) m1 L.0 o (L.1 (k -ℤ pos 1) o) in
+          (grind only (integers, e, w.0), grind only (integers, e, w.1))
+      | inr st ↦
+          let e : cell kv1 b (k -ℤ pos 1) ≡ cell kv1 b (kmin -ℤ pos 2) = ap (λ z. cell kv1 b z) (grind only (integers, st.0, st.1)) in
+          let v = fb.3 st.0 in
+          (grind only (integers, e, v), grind only (integers, e, v, n1, m1))
+      ] in
+    let highv : bounded false n m (cell kv1 b (k +ℤ pos 1)) =
+      elim (above_status n m r kmin kmax kmin' kmax' k L.0 rg' fb.0 fb.1 onk) [
+      | inl o ↦
+          let e = fb.2 (k +ℤ pos 1) o in
+          let w = within n m r kmin kmax (k +ℤ pos 1) (cell kv0 b (k +ℤ pos 1)) m1 L.0 o (L.1 (k +ℤ pos 1) o) in
+          (grind only (integers, e, w.0), grind only (integers, e, w.1))
+      | inr st ↦
+          let e : cell kv1 b (k +ℤ pos 1) ≡ cell kv1 b (kmax +ℤ pos 2) = ap (λ z. cell kv1 b z) (grind only (integers, st.0, st.1)) in
+          let v = fb.4 st.0 in
+          (grind only (integers, e, v), grind only (integers, e, v, n1, m1))
+      ] in
+    (lowv, highv)
+
+pub beside_bwd :
+    (n m r : ℤ) (kv0 kv1 : List ℤ) (b : ℕ) (dmin dmax kmin kmax : ℤ) (back' : Bool) (dmin' kmin' kmax' dmax' : ℤ) →
+    pos 1 ≤ℤ n → pos 1 ≤ℤ m → pos 0 ≤ℤ r → (m +ℤ pos 1) ≤ℤ pos b → (n +ℤ pos 2) ≤ℤ pos 2147483647 →
+    dmin ≡ pos 0 -ℤ m → dmax ≡ n →
+    layer_at true n m kv0 b kmin kmax r →
+    widened true dmin kmin kmax dmax back' dmin' kmin' kmax' dmax' kv0 kv1 b →
+    beside true n m kv1 b kmin' kmax'
+beside_bwd n m r kv0 kv1 b dmin dmax kmin kmax back' dmin' kmin' kmax' dmax' n1 m1 r0 bm nb dm dx L W =
+  let km = n -ℤ m in
+  let fb = frame_bwd n m r kv0 kv1 kv1 b dmin dmax kmin kmax back' dmin' kmin' kmax' dmax' n1 m1 bm nb dm dx L.0 W
+    (λ k _ _. refl) in
+  let rg' = ranged_next n m r (km -ℤ kmax) (km -ℤ kmin) (km -ℤ kmax') (km -ℤ kmin') n1 m1 r0 L.0 fb.0 fb.1 in
+  let kp : ((kmax' -ℤ kmin') %ℤ pos 2) ≡ pos 0 = grind only (integers, rg'.1, rg'.2) in
+  λ k onk.
+    let kk = km -ℤ k in
+    let onn : on (km -ℤ kmax') (km -ℤ kmin') kk =
+      (grind only (integers, onk.1), grind only (integers, onk.0), grind only (integers, onk.2, kp)) in
+    -- raw `k - 1` is `kk + 1` seen from the far corner
+    let lowv : bounded true n m (cell kv1 b (k -ℤ pos 1)) =
+      let at : view true n m kv1 b (kk +ℤ pos 1) ≡ n -ℤ cell kv1 b (k -ℤ pos 1) =
+        ap (λ z. n -ℤ cell kv1 b z) (grind only (integers)) in
+      elim (above_status n m r (km -ℤ kmax) (km -ℤ kmin) (km -ℤ kmax') (km -ℤ kmin') kk L.0 rg' fb.0 fb.1 onn) [
+      | inl o ↦
+          let e = fb.2 (kk +ℤ pos 1) o in
+          let w = within n m r (km -ℤ kmax) (km -ℤ kmin) (kk +ℤ pos 1) (view true n m kv0 b (kk +ℤ pos 1)) m1 L.0 o
+            (L.1 (kk +ℤ pos 1) o) in
+          (grind only (integers, at, e, w.1), grind only (integers, at, e, w.0, nb))
+      | inr st ↦
+          let e : view true n m kv1 b (kk +ℤ pos 1) ≡ view true n m kv1 b ((km -ℤ kmin) +ℤ pos 2) =
+            ap (λ z. view true n m kv1 b z) (grind only (integers, st.0, st.1)) in
+          let v = fb.4 st.0 in
+          (grind only (integers, at, e, v, m1), grind only (integers, at, e, v))
+      ] in
+    let highv : bounded true n m (cell kv1 b (k +ℤ pos 1)) =
+      let at : view true n m kv1 b (kk -ℤ pos 1) ≡ n -ℤ cell kv1 b (k +ℤ pos 1) =
+        ap (λ z. n -ℤ cell kv1 b z) (grind only (integers)) in
+      elim (below_status n m r (km -ℤ kmax) (km -ℤ kmin) (km -ℤ kmax') (km -ℤ kmin') kk L.0 rg' fb.0 fb.1 onn) [
+      | inl o ↦
+          let e = fb.2 (kk -ℤ pos 1) o in
+          let w = within n m r (km -ℤ kmax) (km -ℤ kmin) (kk -ℤ pos 1) (view true n m kv0 b (kk -ℤ pos 1)) m1 L.0 o
+            (L.1 (kk -ℤ pos 1) o) in
+          (grind only (integers, at, e, w.1), grind only (integers, at, e, w.0, nb))
+      | inr st ↦
+          let e : view true n m kv1 b (kk -ℤ pos 1) ≡ view true n m kv1 b ((km -ℤ kmax) -ℤ pos 2) =
+            ap (λ z. view true n m kv1 b z) (grind only (integers, st.0, st.1)) in
+          let v = fb.3 st.0 in
+          (grind only (integers, at, e, v, m1), grind only (integers, at, e, v))
+      ] in
+    (lowv, highv)
+
+-- ---- The checks of one search against the other: both layers hot
+
+pub hot_fb :
+    (n m rh ro : ℤ) (kvh kvo : List ℤ) (b : ℕ) (hmin hmax omin omax : ℤ) →
+    pos 1 ≤ℤ n → pos 1 ≤ℤ m → pos 0 ≤ℤ ro → ro ≤ℤ rh → rh ≤ℤ ro +ℤ pos 1 →
+    ((((n -ℤ m) -ℤ (rh +ℤ ro)) %ℤ pos 2) ≡ pos 0) →
+    layer_at false n m kvh b hmin hmax rh → layer_at true n m kvo b omin omax ro →
+    apart false kvh kvo b hmin hmax omin omax →
+    hot_at false n m kvh b hmin hmax rh × hot_at true n m kvo b omin omax ro
+hot_fb n m rh ro kvh kvo b hmin hmax omin omax n1 m1 ro0 d1 d2 par Lh Lo ap0 =
+  let km = n -ℤ m in
+  hot_pair n m rh ro (λ kk. view false n m kvh b kk) (λ kk. view true n m kvo b kk) hmin hmax (km -ℤ omax) (km -ℤ omin)
+    n1 m1 ro0 d1 d2 par Lh Lo
+    (λ kk onk onj.
+       let miss = ap0 kk onk (grind only (integers, onj.1)) (grind only (integers, onj.0)) in
+       let e : cell kvo b (km -ℤ (km -ℤ kk)) ≡ cell kvo b kk = ap (λ z. cell kvo b z) (grind only (integers)) in
+       grind only (integers, miss, e))
+
+pub hot_bf :
+    (n m rh ro : ℤ) (kvh kvo : List ℤ) (b : ℕ) (hmin hmax omin omax : ℤ) →
+    pos 1 ≤ℤ n → pos 1 ≤ℤ m → pos 0 ≤ℤ ro → ro ≤ℤ rh → rh ≤ℤ ro +ℤ pos 1 →
+    ((((n -ℤ m) -ℤ (rh +ℤ ro)) %ℤ pos 2) ≡ pos 0) →
+    layer_at true n m kvh b hmin hmax rh → layer_at false n m kvo b omin omax ro →
+    apart true kvh kvo b hmin hmax omin omax →
+    hot_at true n m kvh b hmin hmax rh × hot_at false n m kvo b omin omax ro
+hot_bf n m rh ro kvh kvo b hmin hmax omin omax n1 m1 ro0 d1 d2 par Lh Lo ap0 =
+  let km = n -ℤ m in
+  let kp : ((hmax -ℤ hmin) %ℤ pos 2) ≡ pos 0 = grind only (integers, Lh.0.1, Lh.0.2) in
+  hot_pair n m rh ro (λ kk. view true n m kvh b kk) (λ kk. view false n m kvo b kk) (km -ℤ hmax) (km -ℤ hmin) omin omax
+    n1 m1 ro0 d1 d2 par Lh Lo
+    (λ kk onk onj.
+       let k = km -ℤ kk in
+       let onr : on hmin hmax k = (grind only (integers, onk.1), grind only (integers, onk.0), grind only (integers, onk.2, kp)) in
+       let miss = ap0 k onr onj.0 onj.1 in
+       grind only (integers, miss))
+
+-- ---- A layer's facts that the search's other calls need
+
+pub head_fwd :
+    (n m r : ℤ) (kv : List ℤ) (b : ℕ) (dmin dmax kmin kmax : ℤ) → pos 1 ≤ℤ n → pos 1 ≤ℤ m →
+    dmin ≡ pos 0 -ℤ m → dmax ≡ n → layer_at false n m kv b kmin kmax r →
+    search_ok dmin kmin kmax dmax × started false n m kv b kmin kmax
+head_fwd n m r kv b dmin dmax kmin kmax n1 m1 dm dx L =
+  ((grind only (integers, dm, L.0.5), L.0.0, grind only (integers, dx, L.0.6), grind only (integers, dm, dx, n1, m1)),
+   λ k onk. let g = L.1 k onk in (g.0, g.1))
+
+pub head_bwd :
+    (n m r : ℤ) (kv : List ℤ) (b : ℕ) (dmin dmax kmin kmax : ℤ) → pos 1 ≤ℤ n → pos 1 ≤ℤ m →
+    dmin ≡ pos 0 -ℤ m → dmax ≡ n → layer_at true n m kv b kmin kmax r →
+    search_ok dmin kmin kmax dmax × started true n m kv b kmin kmax
+head_bwd n m r kv b dmin dmax kmin kmax n1 m1 dm dx L =
+  let km = n -ℤ m in
+  let kp : ((kmax -ℤ kmin) %ℤ pos 2) ≡ pos 0 = grind only (integers, L.0.1, L.0.2) in
+  ((grind only (integers, dm, L.0.6), grind only (integers, L.0.0), grind only (integers, dx, L.0.5),
+    grind only (integers, dm, dx, n1, m1)),
+   λ k onk.
+     let kk = km -ℤ k in
+     let onn : on (km -ℤ kmax) (km -ℤ kmin) kk = (grind only (integers, onk.1), grind only (integers, onk.0), grind only (integers, onk.2, kp)) in
+     let g = L.1 kk onn in
+     let e : view true n m kv b kk ≡ n -ℤ cell kv b k = ap (λ z. n -ℤ cell kv b z) (grind only (integers)) in
+     (grind only (integers, g.0, e), grind only (integers, g.1, e)))
+
+-- A diagonal of the box, or one past it, has a cell in a vector `diff` sized.
+pub slot_in :
+    (kv : List ℤ) (b : ℕ) (n m k : ℤ) → (m +ℤ pos 1) ≤ℤ pos b → ((pos b +ℤ n) +ℤ pos 2) ≤ℤ pos (length kv) →
+    b < 2147483648 → length kv ≤ 4294967296 → ((pos 0 -ℤ m) -ℤ pos 1) ≤ℤ k → k ≤ℤ n +ℤ pos 1 → slot kv b k
+slot_in kv b n m k bm bl bb ll lo hi = (grind only (integers, bm, lo), grind only (integers, bl, hi), bb, ll)
+
+-- ---- Round 0: one cell, at the search's corner
+
+pub init_fwd :
+    (n m : ℤ) (kv : List ℤ) (b : ℕ) → pos 1 ≤ℤ n → pos 1 ≤ℤ m → slot kv b (pos 0) →
+    layer_at false n m (put_cell kv b (pos 0) (pos 0)) b (pos 0) (pos 0) (pos 0)
+    × hot_at false n m (put_cell kv b (pos 0) (pos 0)) b (pos 0) (pos 0) (pos 0)
+init_fwd n m kv b n1 m1 sl =
+  let kv' = put_cell kv b (pos 0) (pos 0) in
+  let at : (kk : ℤ) → on (pos 0) (pos 0) kk → cell kv' b kk ≡ pos 0 =
+    λ kk onk.
+      let e : kk ≡ pos 0 = grind only (integers, onk.0, onk.1) in
+      ap (λ z. cell kv' b z) e ∙ cell_put_same kv b (pos 0) (pos 0) sl in
+  let z0 : on (pos 0) (pos 0) (pos 0) = (grind only (integers), grind only (integers), grind only (integers)) in
+  let e0 = at (pos 0) z0 in
+  ((grind only (integers, n1, m1),
+    λ kk onk. let e = at kk onk in let a = onk.0 in let c = onk.1 in
+      (grind only (integers, e), grind only (integers, e, a, c), grind only (integers, e, a, c, n1, m1),
+       λ big. let never : ⊥ = grind only (integers, e, big, n1) in absurd never,
+       λ big. let never : ⊥ = grind only (integers, e, big, a, c, m1) in absurd never),
+    λ kk onk. let never : ⊥ = grind only (integers, onk.0, onk.1) in absurd never,
+    grind only (integers, e0, n1),
+    grind only (integers, e0, m1)),
+   λ kk onk. let e = at kk onk in let a = onk.0 in let c = onk.1 in
+     (λ big. let never : ⊥ = grind only (integers, e, big, n1) in absurd never,
+      λ big. let never : ⊥ = grind only (integers, e, big, a, c, m1) in absurd never))
+
+pub init_bwd :
+    (n m : ℤ) (kv : List ℤ) (b : ℕ) → pos 1 ≤ℤ n → pos 1 ≤ℤ m → slot kv b ((n -ℤ m) -ℤ pos 0) →
+    layer_at true n m (put_cell kv b ((n -ℤ m) -ℤ pos 0) (n -ℤ pos 0)) b ((n -ℤ m) -ℤ pos 0) ((n -ℤ m) -ℤ pos 0) (pos 0)
+    × hot_at true n m (put_cell kv b ((n -ℤ m) -ℤ pos 0) (n -ℤ pos 0)) b ((n -ℤ m) -ℤ pos 0) ((n -ℤ m) -ℤ pos 0) (pos 0)
+init_bwd n m kv b n1 m1 sl =
+  let km = n -ℤ m in
+  let k0 = km -ℤ pos 0 in
+  let kv' = put_cell kv b k0 (n -ℤ pos 0) in
+  let lo = km -ℤ k0 in
+  let at : (kk : ℤ) → on lo lo kk → view true n m kv' b kk ≡ pos 0 =
+    λ kk onk.
+      let e : km -ℤ kk ≡ k0 = grind only (integers, onk.0, onk.1) in
+      let c : cell kv' b (km -ℤ kk) ≡ n -ℤ pos 0 = ap (λ z. cell kv' b z) e ∙ cell_put_same kv b k0 (n -ℤ pos 0) sl in
+      let z : n -ℤ (n -ℤ pos 0) ≡ pos 0 = grind only (integers) in
+      ap (λ v. n -ℤ v) c ∙ z in
+  let z0 : on lo lo lo = (grind only (integers), grind only (integers), grind only (integers)) in
+  let e0 = at lo z0 in
+  let l0 : lo ≡ pos 0 = grind only (integers) in
+  ((grind only (integers, n1, m1),
+    λ kk onk. let e = at kk onk in let a = onk.0 in let c = onk.1 in
+      (grind only (integers, e), grind only (integers, e, a, c, l0), grind only (integers, e, a, c, l0, n1, m1),
+       λ big. let never : ⊥ = grind only (integers, e, big, n1) in absurd never,
+       λ big. let never : ⊥ = grind only (integers, e, big, a, c, l0, m1) in absurd never),
+    λ kk onk. let never : ⊥ = grind only (integers, onk.0, onk.1) in absurd never,
+    grind only (integers, e0, n1),
+    grind only (integers, e0, l0, m1)),
+   λ kk onk. let e = at kk onk in let a = onk.0 in let c = onk.1 in
+     (λ big. let never : ⊥ = grind only (integers, e, big, n1) in absurd never,
+      λ big. let never : ⊥ = grind only (integers, e, big, a, c, l0, m1) in absurd never))
+
+-- ---- One round of both searches
+
+-- The parities of the two searches' rounds when they check: `n + m` odd, the forward
+-- search at `r + 1` against the backward one at `r`; even, both at `r + 1`.
+pub odd_round : (km r : ℤ) → (((km -ℤ pos 1) %ℤ pos 2) ≡ pos 0) → (((km -ℤ ((r +ℤ pos 1) +ℤ r)) %ℤ pos 2) ≡ pos 0)
+odd_round km r h = grind only (integers, h)
+
+pub even_round : (km r : ℤ) → ((km %ℤ pos 2) ≡ pos 0) → (((km -ℤ ((r +ℤ pos 1) +ℤ (r +ℤ pos 1))) %ℤ pos 2) ≡ pos 0)
+even_round km r h = grind only (integers, h)
+
+-- The check that each round makes, by the parity of `n + m`.
+abbrev pub checked :
+    Bool → ℤ → ℤ → ℤ → List ℤ → List ℤ → List ℤ → ℕ → ℤ → ℤ → ℤ → ℤ → ℤ → ℤ → Type 0
+checked odd n m r kf2 kb0 kb2 b fkmin' fkmax' bkmin bkmax bkmin' bkmax' =
+    ((odd ≡ true) × ((((n -ℤ m) -ℤ pos 1) %ℤ pos 2) ≡ pos 0) × apart false kf2 kb0 b fkmin' fkmax' bkmin bkmax)
+    ⊎ ((odd ≡ false) × (((n -ℤ m) %ℤ pos 2) ≡ pos 0) × hot_at true n m kb0 b bkmin bkmax r
+        × apart true kb2 kf2 b bkmin' bkmax' fkmin' fkmax')
+
+pub after_round :
+    (n m r : ℤ) (odd : Bool) (kf0 kf1 kf2 kb0 kb1 kb2 : List ℤ) (b : ℕ)
+    (fdmin fdmax fkmin fkmax : ℤ) (fback' : Bool) (fdmin' fkmin' fkmax' fdmax' : ℤ)
+    (bdmin bdmax bkmin bkmax : ℤ) (bback' : Bool) (bdmin' bkmin' bkmax' bdmax' : ℤ) →
+    pos 1 ≤ℤ n → pos 1 ≤ℤ m → pos 0 ≤ℤ r → (m +ℤ pos 1) ≤ℤ pos b → (n +ℤ pos 2) ≤ℤ pos 2147483647 →
+    fdmin ≡ pos 0 -ℤ m → fdmax ≡ n → bdmin ≡ pos 0 -ℤ m → bdmax ≡ n →
+    layer_at false n m kf0 b fkmin fkmax r → layer_at true n m kb0 b bkmin bkmax r → hot_at false n m kf0 b fkmin fkmax r →
+    widened false fdmin fkmin fkmax fdmax fback' fdmin' fkmin' fkmax' fdmax' kf0 kf1 b →
+    framed kf1 kf2 b fkmax' → layer_stepped false n m kf2 b fkmin' fkmax' →
+    widened true bdmin bkmin bkmax bdmax bback' bdmin' bkmin' bkmax' bdmax' kb0 kb1 b →
+    framed kb1 kb2 b bkmax' → layer_stepped true n m kb2 b bkmin' bkmax' →
+    checked odd n m r kf2 kb0 kb2 b fkmin' fkmax' bkmin bkmax bkmin' bkmax' →
+    layer_at false n m kf2 b fkmin' fkmax' (r +ℤ pos 1) × layer_at true n m kb2 b bkmin' bkmax' (r +ℤ pos 1)
+    × hot_at false n m kf2 b fkmin' fkmax' (r +ℤ pos 1)
+    × ((odd ≡ false) → hot_at true n m kb2 b bkmin' bkmax' (r +ℤ pos 1))
+after_round n m r odd kf0 kf1 kf2 kb0 kb1 kb2 b fdmin fdmax fkmin fkmax fback' fdmin' fkmin' fkmax' fdmax'
+    bdmin bdmax bkmin bkmax bback' bdmin' bkmin' bkmax' bdmax'
+    n1 m1 r0 bm nb fdm fdx bdm bdx LF LB HF WF FF SF WB FB SB ck =
+  let LF' = step_layer_fwd n m r kf0 kf1 kf2 b fdmin fdmax fkmin fkmax fback' fdmin' fkmin' fkmax' fdmax'
+    n1 m1 r0 bm fdm fdx LF HF WF FF SF in
+  let r1 : pos 0 ≤ℤ r +ℤ pos 1 = grind only (integers, r0) in
+  elim ck [
+  | inl c ↦
+      let hs = hot_fb n m (r +ℤ pos 1) r kf2 kb0 b fkmin' fkmax' bkmin bkmax n1 m1 r0
+        (grind only (integers)) (grind only (integers)) (odd_round (n -ℤ m) r c.1) LF' LB c.2 in
+      let LB' = step_layer_bwd n m r kb0 kb1 kb2 b bdmin bdmax bkmin bkmax bback' bdmin' bkmin' bkmax' bdmax'
+        n1 m1 r0 bm nb bdm bdx LB hs.1 WB FB SB in
+      (LF', LB', hs.0, λ e. let never : ⊥ = grind only (e, c.0) in absurd never)
+  | inr c ↦
+      let LB' = step_layer_bwd n m r kb0 kb1 kb2 b bdmin bdmax bkmin bkmax bback' bdmin' bkmin' bkmax' bdmax'
+        n1 m1 r0 bm nb bdm bdx LB c.2 WB FB SB in
+      let hs = hot_bf n m (r +ℤ pos 1) (r +ℤ pos 1) kb2 kf2 b bkmin' bkmax' fkmin' fkmax' n1 m1 r1
+        (grind only (integers)) (grind only (integers)) (even_round (n -ℤ m) r c.1) LB' LF' c.3 in
+      (LF', LB', hs.1, λ _. hs.0)
+  ]

@@ -1,0 +1,392 @@
+-- The Myers search's own goals: its loops over a layer of diagonals.
+
+from RattleGenerated.Prelude use ThisTarget
+mod MyersSearch ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use
+    Bool, List, Option, Some, None, ℕ, ℤ, pos, true, false, length, ◌+ℤ◌, ◌-ℤ◌, ◌<ℤ◌, ◌≤ℤ◌, ◌≡◌, ◌⊎◌,
+    inl, inr, ◌<◌, ◌≤◌, ◌+◌, refl, ◌*◌, ◌%◌, ◌^◌
+from RattleIntegers.Integer use ◌%ℤ◌, positive_part
+from RattleIntegers.Proofs.Integer use integers
+from Rattle.core.specs.Lemmas.Auto use auto
+from native.List use get_or, set, get_or-set_same, get_or-set-ne, length-set
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.exo_diff_rt.specs use
+    on, cell, put_cell, place, slot, widened, sentinel, search_ok, framed, layer_stepped, apart, stepped, missed, met, bounded, beside, small, span
+from Rattle.exo_diff_rt.crate.needs use
+    myers-step-step_cell-idx1-requires-goal, myers-step-loop-k-preserved-goal,
+    myers-step-returns-then-met-clause-framed-goal, myers-step-returns-then-met-clause-found-goal,
+    myers-next_d-returns-clause-widened-goal, myers-bogo_sqrt-returns-goal
+from native.Bits use two-pow-le-two-pow
+from native.Nat use mod-eq_of_lt
+from std.Option use some-injective, none-ne-some
+
+-- ---- Cells
+
+pub cell_put_same : (kv : List ℤ) (b : ℕ) (k x : ℤ) → slot kv b k → cell (put_cell kv b k x) b k ≡ x
+cell_put_same kv b k x sl =
+  let lt : positive_part (pos b +ℤ k) < length kv = grind (integers) in
+  get_or-set_same kv (positive_part (pos b +ℤ k)) x (pos 0) lt
+
+pub cell_put_other :
+    (kv : List ℤ) (b : ℕ) (k j x : ℤ) → (pos 0 ≤ℤ pos b +ℤ k) → (pos 0 ≤ℤ pos b +ℤ j) → (j ≡ k → ⊥) →
+    cell (put_cell kv b k x) b j ≡ cell kv b j
+cell_put_other kv b k j x nk nj ne =
+  get_or-set-ne kv (positive_part (pos b +ℤ k)) (positive_part (pos b +ℤ j)) x (pos 0)
+    (λ e. let same : j ≡ k = grind (integers) in ne same)
+
+pub stepped_cong :
+    (back : Bool) (n m k a a' c c' x x' : ℤ) → a ≡ a' → c ≡ c' → x ≡ x' →
+    stepped back n m k a c x → stepped back n m k a' c' x'
+stepped_cong back n m k a a' c c' x x' ea ec ex h =
+  subst (λ z. stepped back n m k a' c' z) ex
+    (subst (λ z. stepped back n m k a' z x) ec (subst (λ z. stepped back n m k z c x) ea h))
+
+-- What a step reads beside diagonal `k` of its layer: bounded, as the vector had them.
+pub beside_at :
+    (back : Bool) (n m : ℤ) (kv0 kv : List ℤ) (b : ℕ) (kmin kmax k : ℤ) →
+    beside back n m kv0 b kmin kmax → framed kv0 kv b kmax →
+    slot kv0 b (kmin -ℤ pos 1) → slot kv0 b (kmax +ℤ pos 1) →
+    kmin ≤ℤ k → k ≤ℤ kmax → ((kmax -ℤ k) %ℤ pos 2 ≡ pos 0) →
+    bounded back n m (cell kv b (k -ℤ pos 1)) × bounded back n m (cell kv b (k +ℤ pos 1)) × small k
+beside_at back n m kv0 kv b kmin kmax k bs fr s1 s2 l u par =
+  let onk : on kmin kmax k = (l, u, par) in
+  let both = bs k onk in
+  let p1 : ((kmax +ℤ pos 1) -ℤ (k -ℤ pos 1)) %ℤ pos 2 ≡ pos 0 = grind (integers) in
+  let p2 : ((kmax +ℤ pos 1) -ℤ (k +ℤ pos 1)) %ℤ pos 2 ≡ pos 0 = grind (integers) in
+  let n1 : pos 0 ≤ℤ pos b +ℤ (k -ℤ pos 1) = grind (integers) in
+  let n2 : pos 0 ≤ℤ pos b +ℤ (k +ℤ pos 1) = grind (integers) in
+  let e1 : cell kv b (k -ℤ pos 1) ≡ cell kv0 b (k -ℤ pos 1) = fr (k -ℤ pos 1) p1 n1 in
+  let e2 : cell kv b (k +ℤ pos 1) ≡ cell kv0 b (k +ℤ pos 1) = fr (k +ℤ pos 1) p2 n2 in
+  let sm : small k = grind (integers) in
+  (subst (λ v. bounded back n m v) (sym e1) both.0, subst (λ v. bounded back n m v) (sym e2) both.1, sm)
+
+-- A step's write keeps every cell off its own diagonal.
+pub framed_step :
+    (kv0 kv : List ℤ) (b : ℕ) (kmax k x : ℤ) → framed kv0 kv b kmax →
+    ((kmax -ℤ k) %ℤ pos 2 ≡ pos 0) → (pos 0 ≤ℤ pos b +ℤ k) → framed kv0 (put_cell kv b k x) b kmax
+framed_step kv0 kv b kmax k x fr par nk =
+  λ j pj nj.
+    let ne : j ≡ k → ⊥ = λ e. let never : ⊥ = grind (integers) in never in
+    cell_put_other kv b k j x nk nj ne ∙ fr j pj nj
+
+-- A step that writes diagonal `k` extends the stepped part of its layer down to `k`.
+pub stepped_step :
+    (back : Bool) (n m : ℤ) (kv : List ℤ) (b : ℕ) (k kmax x : ℤ) →
+    layer_stepped back n m kv b (k +ℤ pos 2) kmax →
+    stepped back n m k (cell kv b (k -ℤ pos 1)) (cell kv b (k +ℤ pos 1)) x →
+    slot kv b k → (pos 0 ≤ℤ pos b +ℤ (k -ℤ pos 1)) → ((kmax -ℤ k) %ℤ pos 2 ≡ pos 0) →
+    layer_stepped back n m (put_cell kv b k x) b k kmax
+stepped_step back n m kv b k kmax x ls st sl nb par =
+  λ j onj.
+    let l = onj.0 in
+    let u = onj.1 in
+    let pj = onj.2 in
+    let nk : pos 0 ≤ℤ pos b +ℤ k = grind (integers) in
+    let cases : (j ≡ k) ⊎ (k +ℤ pos 2 ≤ℤ j) = grind (integers) in
+    elim cases [
+    | inl e ↦
+        let lo : cell (put_cell kv b k x) b (k -ℤ pos 1) ≡ cell kv b (k -ℤ pos 1) =
+          cell_put_other kv b k (k -ℤ pos 1) x nk nb (λ e2. let never : ⊥ = grind (integers) in never) in
+        let hi : cell (put_cell kv b k x) b (k +ℤ pos 1) ≡ cell kv b (k +ℤ pos 1) =
+          cell_put_other kv b k (k +ℤ pos 1) x nk (grind (integers)) (λ e2. let never : ⊥ = grind (integers) in never) in
+        let at : stepped back n m k (cell (put_cell kv b k x) b (k -ℤ pos 1)) (cell (put_cell kv b k x) b (k +ℤ pos 1))
+                   (cell (put_cell kv b k x) b k) =
+          stepped_cong back n m k _ _ _ _ _ _ (sym lo) (sym hi) (sym (cell_put_same kv b k x sl)) st in
+        subst (λ z. stepped back n m z (cell (put_cell kv b k x) b (z -ℤ pos 1)) (cell (put_cell kv b k x) b (z +ℤ pos 1))
+                  (cell (put_cell kv b k x) b z)) (sym e) at
+    | inr up ↦
+        let on2 : on (k +ℤ pos 2) kmax j = (up, onj.1, onj.2) in
+        let n1 : pos 0 ≤ℤ pos b +ℤ (j -ℤ pos 1) = grind (integers) in
+        let n2 : pos 0 ≤ℤ pos b +ℤ (j +ℤ pos 1) = grind (integers) in
+        let n3 : pos 0 ≤ℤ pos b +ℤ j = grind (integers) in
+        let e1 = cell_put_other kv b k (j -ℤ pos 1) x nk n1 (λ e2. let never : ⊥ = grind (integers) in never) in
+        let e2 = cell_put_other kv b k (j +ℤ pos 1) x nk n2 (λ e3. let never : ⊥ = grind (integers) in never) in
+        let e3 = cell_put_other kv b k j x nk n3 (λ e4. let never : ⊥ = grind (integers) in never) in
+        stepped_cong back n m j _ _ _ _ _ _ (sym e1) (sym e2) (sym e3) (ls j on2)
+    ]
+
+-- Likewise for the diagonals the step has checked against the other search.
+pub apart_step :
+    (back : Bool) (kv okv : List ℤ) (b : ℕ) (k kmax omin omax x : ℤ) →
+    apart back kv okv b (k +ℤ pos 2) kmax omin omax →
+    (omin ≤ℤ k → k ≤ℤ omax → missed back x (cell okv b k)) →
+    slot kv b k → ((kmax -ℤ k) %ℤ pos 2 ≡ pos 0) →
+    apart back (put_cell kv b k x) okv b k kmax omin omax
+apart_step back kv okv b k kmax omin omax x ap0 here sl par =
+  λ j onj l u.
+    let lj = onj.0 in
+    let uj = onj.1 in
+    let pj = onj.2 in
+    let nk : pos 0 ≤ℤ pos b +ℤ k = grind (integers) in
+    let cases : (j ≡ k) ⊎ (k +ℤ pos 2 ≤ℤ j) = grind (integers) in
+    elim cases [
+    | inl e ↦
+        let at : missed back (cell (put_cell kv b k x) b k) (cell okv b k) =
+          subst (λ z. missed back z (cell okv b k)) (sym (cell_put_same kv b k x sl))
+            (here (subst (λ z. omin ≤ℤ z) e l) (subst (λ z. z ≤ℤ omax) e u)) in
+        subst (λ z. missed back (cell (put_cell kv b k x) b z) (cell okv b z)) (sym e) at
+    | inr up ↦
+        let n3 : pos 0 ≤ℤ pos b +ℤ j = grind (integers) in
+        let e3 = cell_put_other kv b k j x nk n3 (λ e4. let never : ⊥ = grind (integers) in never) in
+        subst (λ z. missed back z (cell okv b j)) (sym e3) (ap0 j (up, onj.1, onj.2) l u)
+    ]
+
+-- ---- `step`
+
+pub myers-step-step_cell-idx1-requires {𝓁} : myers-step-step_cell-idx1-requires-goal {𝓁}
+myers-step-step_cell-idx1-requires known =
+  let inv = known.loop-k.invariant in
+  let S = known.args.s.now in
+  let r = beside_at known.args.search.now.back (span S.lo1 S.hi1) (span S.lo2 S.hi2) known.args.kv.old
+    known.loop-k.kv known.args.base known.args.search.now.kmin known.args.search.now.kmax known.loop-k.k
+    known.requires.unnamed-8 inv.6 known.requires.unnamed-5 known.requires.unnamed-6 known.loop-k-test.is
+    inv.3 inv.4 in
+  grind (auto)
+
+-- The facts each pass of the loop over `k` shares.
+pub myers-step-loop-k-preserved {𝓁} : myers-step-loop-k-preserved-goal {𝓁}
+myers-step-loop-k-preserved known =
+  let inv = known.loop-k.invariant in
+  let A = known.args in
+  let b = A.base in
+  let back = A.search.now.back in
+  let n = span A.s.now.lo1 A.s.now.hi1 in
+  let m = span A.s.now.lo2 A.s.now.hi2 in
+  let k = known.loop-k.k in
+  let kv = known.loop-k.kv in
+  let x = known.step_cell-idx1.result.0 in
+  let kmax = A.search.now.kmax in
+  let wr : known.borrow-write.new ≡ put_cell kv b k x = known.write.ensures.value in
+  let kk : known.k.result +ℤ pos 2 ≡ k = grind (integers, known.k.is) in
+  let s1 : slot A.kv.old b (A.search.now.kmin -ℤ pos 1) = known.requires.unnamed-5 in
+  let s2 : slot A.kv.old b (kmax +ℤ pos 1) = known.requires.unnamed-6 in
+  let len : length kv ≡ length A.kv.old = known.loop-k.kv-keeps_length in
+  let lo = known.loop-k-test.is in
+  let hi = inv.3 in
+  let par : (kmax -ℤ k) %ℤ pos 2 ≡ pos 0 = inv.4 in
+  let sl : slot kv b k = grind (auto) in
+  let nk : pos 0 ≤ℤ pos b +ℤ k = sl.0 in
+  let nb : pos 0 ≤ℤ pos b +ℤ (k -ℤ pos 1) = grind (integers, s1.0, lo) in
+  let st0 = known.step_cell-idx1.ensures.stepped in
+  let st : stepped back n m k (cell kv b (k -ℤ pos 1)) (cell kv b (k +ℤ pos 1)) x =
+    stepped_cong back n m k _ _ _ _ _ _ known.read-below.ensures.value known.read-above.ensures.value refl st0 in
+  let fr : framed A.kv.old known.borrow-write.new b kmax =
+    subst (λ z. framed A.kv.old z b kmax) (sym wr) (framed_step A.kv.old kv b kmax k x inv.6 par nk) in
+  let ls0 = stepped_step back n m kv b k kmax x inv.7 st sl nb par in
+  let ls : layer_stepped back n m known.borrow-write.new b (known.k.result +ℤ pos 2) kmax =
+    subst (λ z. layer_stepped back n m known.borrow-write.new b z kmax) (sym kk)
+      (subst (λ z. layer_stepped back n m z b k kmax) (sym wr) ls0) in
+  let okv = A.okv.now in
+  let apt : (o : _) → A.other ≡ Some o →
+              apart back known.borrow-write.new okv b (known.k.result +ℤ pos 2) kmax o.now.kmin o.now.kmax =
+    λ o eo.
+      let here : o.now.kmin ≤ℤ k → k ≤ℤ o.now.kmax → missed back x (cell okv b k) =
+        λ l u.
+          elim known.after-match-other.branch [
+          | inl w ↦
+              let same : w.in-Some.field-0 ≡ o = some-injective _ _ (sym w.in-Some.is ∙ eo) in
+              let l2 : w.in-Some.field-0.now.kmin ≤ℤ k = subst (λ z. z.now.kmin ≤ℤ k) (sym same) l in
+              let u2 : k ≤ℤ w.in-Some.field-0.now.kmax = subst (λ z. k ≤ℤ z.now.kmax) (sym same) u in
+              elim w.after-if-k-kmin.branch [
+              | inl v ↦
+                  let th = v.read-theirs.ensures.value in
+                  let nm = v.if-met.is in
+                  elim v.if-back.branch [
+                  | inl bb ↦
+                      let r : cell okv b k <ℤ x = grind (integers, th, nm, bb.met-is, bb.met.is) in
+                      subst (λ z. missed z x (cell okv b k)) (sym bb.if-back.is) r
+                  | inr bb ↦
+                      let r : x <ℤ cell okv b k = grind (integers, th, nm, bb.met-is, bb.met.is) in
+                      subst (λ z. missed z x (cell okv b k)) (sym bb.if-back.is) r
+                  ]
+              | inr v ↦
+                  elim v.not-then-k-kmin.branch [
+                  | inl c ↦ let never : ⊥ = grind (integers, c.if-k-kmin.is, l2) in absurd never
+                  | inr c ↦ let never : ⊥ = grind (integers, c.if-k-kmax.is, u2) in absurd never
+                  ]
+              ]
+          | inr w ↦ absurd (none-ne-some _ (sym w.in-None.is ∙ eo))
+          ] in
+      let ap1 = apart_step back kv okv b k kmax o.now.kmin o.now.kmax x (inv.8 o eo) here sl par in
+      subst (λ z. apart back known.borrow-write.new okv b z kmax o.now.kmin o.now.kmax) (sym kk)
+        (subst (λ z. apart back z okv b k kmax o.now.kmin o.now.kmax) (sym wr) ap1) in
+  let ok = known.spend.ensures.ok known.in_ok-spend.is in
+  let kept = known.spend.ensures.kept in
+  let g0 : known.borrow-spend.new.left ≤ A.budget.old.left = omega (kept, inv.0) in
+  let g1 : known.k.result <ℤ kmax → known.borrow-spend.new.left < A.budget.old.left =
+    λ _. omega (ok.0, inv.0) in
+  let g2 : (A.search.now.kmin -ℤ pos 2) ≤ℤ known.k.result = grind (integers, known.k.is, lo) in
+  let g3 : known.k.result ≤ℤ kmax = grind (integers, known.k.is, hi) in
+  let g4 : ((kmax -ℤ known.k.result) %ℤ pos 2) ≡ pos 0 = grind (integers, known.k.is, par) in
+  let g5 : length known.borrow-write.new ≡ length A.kv.old = known.borrow-write.length ∙ len in
+  let g9 : (known.if-off-gt20.snaked ≡ true) ⊎ (known.if-off-gt20.snaked ≡ false) = grind in
+  (g0, g1, g2, g3, g4, g5, fr, ls, apt, g9)
+
+-- The step that meets the other search returns there, after its write.
+pub myers-step-returns-then-met-clause-framed {𝓁} : myers-step-returns-then-met-clause-framed-goal {𝓁}
+myers-step-returns-then-met-clause-framed known =
+  let inv = known.loop-k.invariant in
+  let A = known.args in
+  let b = A.base in
+  let k = known.loop-k.k in
+  let kv = known.loop-k.kv in
+  let x = known.step_cell-idx1.result.0 in
+  let kmax = A.search.now.kmax in
+  let wr : A.kv.new ≡ put_cell kv b k x = known.end-kv ∙ known.write.ensures.value in
+  let s1 : slot A.kv.old b (A.search.now.kmin -ℤ pos 1) = known.requires.unnamed-5 in
+  let lo = known.loop-k-test.is in
+  let nk : pos 0 ≤ℤ pos b +ℤ k = grind (integers, s1.0, lo) in
+  subst (λ z. framed A.kv.old z b kmax) (sym wr) (framed_step A.kv.old kv b kmax k x inv.6 inv.4 nk)
+
+pub myers-step-returns-then-met-clause-found {𝓁} : myers-step-returns-then-met-clause-found-goal {𝓁}
+myers-step-returns-then-met-clause-found known =
+  λ a bb got.
+  let inv = known.loop-k.invariant in
+  let A = known.args in
+  let b = A.base in
+  let back = A.search.now.back in
+  let n = span A.s.now.lo1 A.s.now.hi1 in
+  let m = span A.s.now.lo2 A.s.now.hi2 in
+  let k = known.loop-k.k in
+  let kv = known.loop-k.kv in
+  let x = known.step_cell-idx1.result.0 in
+  let kmax = A.search.now.kmax in
+  let okv = A.okv.now in
+  let wr : A.kv.new ≡ put_cell kv b k x = known.end-kv ∙ known.write.ensures.value in
+  let s1 : slot A.kv.old b (A.search.now.kmin -ℤ pos 1) = known.requires.unnamed-5 in
+  let s2 : slot A.kv.old b (kmax +ℤ pos 1) = known.requires.unnamed-6 in
+  let len : length kv ≡ length A.kv.old = known.loop-k.kv-keeps_length in
+  let lo = known.loop-k-test.is in
+  let hi = inv.3 in
+  let par : (kmax -ℤ k) %ℤ pos 2 ≡ pos 0 = inv.4 in
+  let sl : slot kv b k = grind (auto) in
+  let nb : pos 0 ≤ℤ pos b +ℤ (k -ℤ pos 1) = grind (integers, s1.0, lo) in
+  let st : stepped back n m k (cell kv b (k -ℤ pos 1)) (cell kv b (k +ℤ pos 1)) x =
+    stepped_cong back n m k _ _ _ _ _ _ known.read-below.ensures.value known.read-above.ensures.value refl
+      known.step_cell-idx1.ensures.stepped in
+  let ls0 = stepped_step back n m kv b k kmax x inv.7 st sl nb par in
+  let onk : on A.search.now.kmin kmax k = (lo, hi, par) in
+  let self : on k kmax k = (grind (integers), hi, par) in
+  let st1 = subst (λ z. stepped back n m k (cell z b (k -ℤ pos 1)) (cell z b (k +ℤ pos 1)) (cell z b k)) (sym wr)
+    (ls0 k self) in
+  let ea : a ≡ x = cc got in
+  let eb : bb ≡ known.idx2.result = cc got in
+  let xa : x ≡ cell A.kv.new b k = sym (cell_put_same kv b k x sl) ∙ ap (λ z. cell z b k) (sym wr) in
+  let ga : a ≡ cell A.kv.new b k = ea ∙ xa in
+  let gb : bb ≡ a -ℤ k = grind (integers, eb, ea, known.idx2.is) in
+  let gm : (o : _) → A.other ≡ Some o →
+             (o.now.kmin ≤ℤ k) × (k ≤ℤ o.now.kmax) × met back a (cell okv b k) =
+    λ o eo.
+      let same : known.in-Some.field-0 ≡ o = some-injective _ _ (sym known.in-Some.is ∙ eo) in
+      let l : o.now.kmin ≤ℤ k = subst (λ z. z.now.kmin ≤ℤ k) same known.if-k-kmin.is in
+      let u : k ≤ℤ o.now.kmax = subst (λ z. k ≤ℤ z.now.kmax) same known.if-k-kmax.is in
+      let th = known.read-theirs.ensures.value in
+      let mt = known.if-met.is in
+      let r : met back x (cell okv b k) =
+        elim known.if-back.branch [
+        | inl w ↦
+            let r0 : x ≤ℤ cell okv b k = grind (integers, th, mt, w.met-is, w.met.is) in
+            subst (λ z. met z x (cell okv b k)) (sym w.if-back.is) r0
+        | inr w ↦
+            let r0 : cell okv b k ≤ℤ x = grind (integers, th, mt, w.met-is, w.met.is) in
+            subst (λ z. met z x (cell okv b k)) (sym w.if-back.is) r0
+        ] in
+      (l, u, subst (λ z. met back z (cell okv b k)) (sym ea) r) in
+  (k, onk, st1, ga, gb, gm, λ e. none-ne-some _ (sym e ∙ known.in-Some.is))
+
+-- ---- `next_d`
+
+pub myers-next_d-returns-clause-widened {𝓁} : myers-next_d-returns-clause-widened-goal {𝓁}
+myers-next_d-returns-clause-widened known =
+  let S = known.args.search.old in
+  let kv0 = known.args.kv.old in
+  let b = known.args.base in
+  let ok : search_ok S.dmin S.kmin S.kmax S.dmax = known.requires.unnamed-1 in
+  let s1 : slot kv0 b (S.dmin -ℤ pos 1) = known.requires.unnamed-2 in
+  let s2 : slot kv0 b (S.dmax +ℤ pos 1) = known.requires.unnamed-3 in
+  let init = known.if-back.init in
+  let sent : init ≡ sentinel S.back =
+    elim known.if-back.branch [
+    | inl w ↦
+        let v : init ≡ pos 2147483647 = grind (auto, w.init-is, w.from-init-1.ensures.value) in
+        v ∙ subst (λ z. pos 2147483647 ≡ sentinel z) (sym w.if-back.is) refl
+    | inr w ↦
+        let v : init ≡ pos 0 -ℤ pos 2147483648 = grind (auto, w.init-is, w.from-init-else-back.ensures.value) in
+        v ∙ subst (λ z. pos 0 -ℤ pos 2147483648 ≡ sentinel z) (sym w.if-back.is) refl
+    ] in
+  let L = known.if-kmin-dmin in
+  let kv1 = L.kv in
+  let kmin1 = L.search-kmin in
+  let low : (((S.dmin <ℤ S.kmin) × (kmin1 ≡ S.kmin -ℤ pos 1) × (cell kv1 b (kmin1 -ℤ pos 1) ≡ init))
+              ⊎ ((S.kmin ≤ℤ S.dmin) × (kmin1 ≡ S.kmin +ℤ pos 1)))
+          × ((k : ℤ) → (pos 0 ≤ℤ pos b +ℤ k) → (k ≡ S.kmin -ℤ pos 2 → ⊥) → cell kv1 b k ≡ cell kv0 b k) =
+    elim L.branch [
+    | inl w ↦
+        let kk = (S.kmin -ℤ pos 1) -ℤ pos 1 in
+        let e : kv1 ≡ put_cell kv0 b kk init = w.kv-is ∙ w.write.ensures.value in
+        let sl : slot kv0 b kk = grind (integers, s1, ok, w.if-kmin-dmin.is) in
+        let at : kmin1 -ℤ pos 1 ≡ kk = grind (integers, w.search-kmin-is) in
+        let c : cell kv1 b (kmin1 -ℤ pos 1) ≡ init =
+          ap (λ z. cell z b (kmin1 -ℤ pos 1)) e ∙ ap (λ z. cell (put_cell kv0 b kk init) b z) at
+            ∙ cell_put_same kv0 b kk init sl in
+        (inl (w.if-kmin-dmin.is, w.search-kmin-is, c),
+         λ k nk ne. ap (λ z. cell z b k) e
+           ∙ cell_put_other kv0 b kk k init sl.0 nk (λ h. ne (h ∙ grind (integers))))
+    | inr w ↦
+        (inr (w.if-kmin-dmin.is, w.search-kmin-is), λ k nk ne. ap (λ z. cell z b k) w.kv-is)
+    ] in
+  let H = known.if-kmax-dmax in
+  let kv2 = H.kv in
+  let kmax2 = H.search-kmax in
+  let high : (((S.kmax <ℤ S.dmax) × (kmax2 ≡ S.kmax +ℤ pos 1) × (cell kv2 b (kmax2 +ℤ pos 1) ≡ init))
+              ⊎ ((S.dmax ≤ℤ S.kmax) × (kmax2 ≡ S.kmax -ℤ pos 1)))
+          × ((k : ℤ) → (pos 0 ≤ℤ pos b +ℤ k) → (k ≡ S.kmax +ℤ pos 2 → ⊥) → cell kv2 b k ≡ cell kv1 b k) =
+    elim H.branch [
+    | inl w ↦
+        let kk = (S.kmax +ℤ pos 1) +ℤ pos 1 in
+        let e : kv2 ≡ put_cell kv1 b kk init = w.kv-is ∙ w.write-then-kmax-dmax.ensures.value in
+        let len1 : length kv1 ≡ length kv0 = L.kv-keeps_length in
+        let sl : slot kv1 b kk = grind (integers, s1, s2, len1, ok, w.if-kmax-dmax.is) in
+        let at : kmax2 +ℤ pos 1 ≡ kk = grind (integers, w.search-kmax-is) in
+        let c : cell kv2 b (kmax2 +ℤ pos 1) ≡ init =
+          ap (λ z. cell z b (kmax2 +ℤ pos 1)) e ∙ ap (λ z. cell (put_cell kv1 b kk init) b z) at
+            ∙ cell_put_same kv1 b kk init sl in
+        (inl (w.if-kmax-dmax.is, w.search-kmax-is, c),
+         λ k nk ne. ap (λ z. cell z b k) e
+           ∙ cell_put_other kv1 b kk k init sl.0 nk (λ h. ne (h ∙ grind (integers))))
+    | inr w ↦
+        (inr (w.if-kmax-dmax.is, w.search-kmax-is), λ k nk ne. ap (λ z. cell z b k) w.kv-is)
+    ] in
+  let lowk : kmin1 -ℤ pos 1 ≤ℤ S.kmin = elim low.0 [ | inl h ↦ grind (integers, h.1) | inr h ↦ grind (integers, h.1) ] in
+  let highk : S.kmax ≤ℤ kmax2 +ℤ pos 1 = elim high.0 [ | inl h ↦ grind (integers, h.1) | inr h ↦ grind (integers, h.1) ] in
+  let lown : pos 0 ≤ℤ pos b +ℤ (kmin1 -ℤ pos 1) =
+    elim low.0 [ | inl h ↦ grind (integers, h.0, h.1, s1, ok) | inr h ↦ grind (integers, h.1, s1, ok) ] in
+  let lowpart : ((S.dmin <ℤ S.kmin) × (kmin1 ≡ S.kmin -ℤ pos 1) × (cell kv2 b (kmin1 -ℤ pos 1) ≡ sentinel S.back))
+              ⊎ ((S.kmin ≤ℤ S.dmin) × (kmin1 ≡ S.kmin +ℤ pos 1)) =
+    elim low.0 [
+    | inl h ↦
+        let apart : kmin1 -ℤ pos 1 ≡ S.kmax +ℤ pos 2 → ⊥ = λ e. let never : ⊥ = grind (integers, e, h.1, ok) in never in
+        inl (h.0, h.1, high.1 (kmin1 -ℤ pos 1) lown apart ∙ h.2 ∙ sent)
+    | inr h ↦ inr h
+    ] in
+  let highpart : ((S.kmax <ℤ S.dmax) × (kmax2 ≡ S.kmax +ℤ pos 1) × (cell kv2 b (kmax2 +ℤ pos 1) ≡ sentinel S.back))
+              ⊎ ((S.dmax ≤ℤ S.kmax) × (kmax2 ≡ S.kmax -ℤ pos 1)) =
+    elim high.0 [ | inl h ↦ inl (h.0, h.1, h.2 ∙ sent) | inr h ↦ inr h ] in
+  let len : length kv2 ≡ length kv0 = H.kv-keeps_length ∙ L.kv-keeps_length in
+  let W : widened S.back S.dmin S.kmin S.kmax S.dmax S.back S.dmin kmin1 kmax2 S.dmax kv0 kv2 b =
+    (refl, refl, refl, len, lowpart, highpart, λ k nk n1 n2. high.1 k nk n2 ∙ low.1 k nk n1) in
+  let W2 = subst (λ z. widened S.back S.dmin S.kmin S.kmax S.dmax S.back S.dmin kmin1 kmax2 S.dmax kv0 z b)
+    (sym known.end-kv) W in
+  subst (λ z. widened S.back S.dmin S.kmin S.kmax S.dmax z.back z.dmin z.kmin z.kmax z.dmax kv0 known.args.kv.new b)
+    (sym known.end-search) W2
+
+-- ---- `bogo_sqrt`: a power of two of at most 32 bits.
+
+pub myers-bogo_sqrt-returns {𝓁} : myers-bogo_sqrt-returns-goal {𝓁}
+myers-bogo_sqrt-returns known =
+  let d = known.div_ceil-nbits.result in
+  let dle : d ≤ 32 = grind (auto, known.div_ceil-nbits.ensures.value) in
+  let p : 2 ^ d ≤ 2 ^ 32 = two-pow-le-two-pow d 32 dle in
+  let r : (1 * 2 ^ d) % 2 ^ 64 ≡ 1 * 2 ^ d = mod-eq_of_lt (omega (p)) in
+  omega (r, p)

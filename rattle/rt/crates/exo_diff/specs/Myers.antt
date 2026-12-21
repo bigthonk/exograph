@@ -1,0 +1,216 @@
+-- The Myers search, as its contracts see it.
+--
+-- Each search keeps, for each diagonal `k` of the box (`x - y = k`), the furthest `x` it
+-- reached, in the cell `base + k` of its own vector. A search's diagonals in use at round
+-- `r` are `kmin..kmax`, every second one: a layer. The step from round `r` to `r + 1`
+-- writes the layer of the other parity from the cells beside each diagonal.
+--
+-- The backward search is the forward one seen from the far corner: with `x' = N - x` and
+-- `k' = (N - M) - k`, its moves, snakes and sentinels are the forward ones. So the facts
+-- are stated once, for a search "seen from its own corner" (`view`), and hold for both.
+
+from RattleGenerated.Prelude use
+    Bool, List, false, length, pos, true, ℕ, ℤ, ◌+◌, ◌-◌, ◌+ℤ◌, ◌-ℤ◌, ◌<ℤ◌, ◌≡◌, ◌≤ℤ◌, ◌⊎◌, ◌<◌, ◌≤◌
+from RattleIntegers.Integer use positive_part, ◌%ℤ◌
+from native.List use get_or, set
+
+-- The place of diagonal `k` in a vector kept from `b`.
+abbrev pub place : ℕ → ℤ → ℕ
+place b k = positive_part (pos b +ℤ k)
+
+-- Diagonal `k`'s cell.
+abbrev pub cell : List ℤ → ℕ → ℤ → ℤ
+cell kv b k = get_or kv (place b k) (pos 0)
+
+-- The vector after diagonal `k`'s cell is set to `x`.
+abbrev pub put_cell : List ℤ → ℕ → ℤ → ℤ → List ℤ
+put_cell kv b k x = set kv (place b k) x
+
+-- Diagonal `k` has a cell, and `b` and the vector are small enough for `i64` sums.
+abbrev pub slot : List ℤ → ℕ → ℤ → Type 0
+slot kv b k =
+    (pos 0 ≤ℤ (pos b +ℤ k)) × ((pos b +ℤ k) <ℤ pos (length kv)) × (b < 2147483648) × (length kv ≤ 4294967296)
+
+-- A value of `i32`.
+abbrev pub fits32 : ℤ → Type 0
+fits32 x = ((pos 0 -ℤ pos 2147483648) ≤ℤ x) × (x ≤ℤ pos 2147483647)
+
+-- Far inside `i64`: sums of a few of these do not overflow.
+abbrev pub small : ℤ → Type 0
+small x = ((pos 0 -ℤ pos 1099511627776) ≤ℤ x) × (x ≤ℤ pos 1099511627776)
+
+-- `k` is `hi`, or below it by an even step, and not below `lo`: on the layer `lo..hi`.
+abbrev pub on : ℤ → ℤ → ℤ → Type 0
+on lo hi k = (lo ≤ℤ k) × (k ≤ℤ hi) × (((hi -ℤ k) %ℤ pos 2) ≡ pos 0)
+
+-- ---- Seen from the search's own corner
+
+-- The diagonal `k` of a search as it sees it (`kmid` is `N - M`).
+abbrev pub nk : Bool → ℤ → ℤ → ℤ
+nk true kmid k = kmid -ℤ k
+nk false kmid k = k
+
+-- A cell's value as the search sees it.
+abbrev pub nv : Bool → ℤ → ℤ → ℤ
+nv true n v = n -ℤ v
+nv false n v = v
+
+-- The search's cell on its own diagonal `k`.
+abbrev pub view : Bool → ℤ → ℤ → List ℤ → ℕ → ℤ → ℤ
+view back n m kv b k = nv back n (cell kv b (nk back (n -ℤ m) k))
+
+-- One step on diagonal `k`, seen from the search's corner: `x` is the cell after it,
+-- `below` and `above` the cells on `k - 1` and `k + 1` before. The move takes the
+-- better of the two (`x` is at least each); a snake then only runs inside the box.
+abbrev pub moved : ℤ → ℤ → ℤ → ℤ → ℤ → ℤ → Type 0
+moved n m k below above x =
+    ((below +ℤ pos 1) ≤ℤ x) × (above ≤ℤ x)
+    × (((x ≤ℤ n) × ((x -ℤ k) ≤ℤ m)) ⊎ ((x ≡ (below +ℤ pos 1)) ⊎ (x ≡ above)))
+
+-- The same step, on the search's own diagonals and values.
+abbrev pub stepped : Bool → ℤ → ℤ → ℤ → ℤ → ℤ → ℤ → Type 0
+stepped false n m k below above x = moved n m k below above x
+stepped true n m k below above x = moved n m ((n -ℤ m) -ℤ k) (n -ℤ above) (n -ℤ below) (n -ℤ x)
+
+-- A cell beside a layer that the next step may read: within reach of `i32` and not past
+-- the far corner (`N + M` as the search sees it).
+abbrev pub bounded : Bool → ℤ → ℤ → ℤ → Type 0
+bounded false n m v = ((pos 0 -ℤ pos 2147483648) ≤ℤ v) × (v ≤ℤ (n +ℤ m))
+bounded true n m v = ((pos 0 -ℤ m) ≤ℤ v) × (v ≤ℤ pos 2147483647)
+
+-- The two searches have not met on diagonal `k`: the forward cell is short of the
+-- backward one. `mine` is the search that stepped, `theirs` the other.
+abbrev pub missed : Bool → ℤ → ℤ → Type 0
+missed false mine theirs = mine <ℤ theirs
+missed true mine theirs = theirs <ℤ mine
+
+-- They met: the forward cell reached the backward one.
+abbrev pub met : Bool → ℤ → ℤ → Type 0
+met false mine theirs = theirs ≤ℤ mine
+met true mine theirs = mine ≤ℤ theirs
+
+-- ---- The searches' arguments
+
+-- The length of `lo..hi`, signed.
+abbrev pub span : ℕ → ℕ → ℤ
+span lo hi = pos (hi - lo)
+
+-- A box with lines on both sides, small enough for the diagonals' `i32` cells.
+abbrev pub sized : ℕ → ℕ → ℕ → ℕ → Type 0
+sized lo1 hi1 lo2 hi2 = (lo1 < hi1) × (lo2 < hi2) × (((hi1 - lo1) + (hi2 - lo2)) < 2147483647)
+
+-- The search state `diff` sets up for two pruned sides.
+abbrev pub shaped : List ℕ → List ℕ → List ℤ → List ℤ → ℕ → ℕ → Type 0
+shaped t1 t2 kf kb b max_cost =
+    (b ≡ length t2 + 1) × (length kf ≡ (length t1 + length t2) + 3)
+    × (length kb ≡ (length t1 + length t2) + 3) × ((length t1 + length t2) < 2147483647)
+    × (max_cost < 2305843009213693952)
+
+-- What `next_d` writes past a widened edge: a value no step takes over a real cell.
+abbrev pub sentinel : Bool → ℤ
+sentinel true = pos 2147483647
+sentinel false = pos 0 -ℤ pos 2147483648
+
+-- `next_d`: each edge moves out by one, or back in at the box's edge, and a widened edge
+-- gets a sentinel just past it (two past the old edge). Nothing else changes.
+abbrev pub widened : Bool → ℤ → ℤ → ℤ → ℤ → Bool → ℤ → ℤ → ℤ → ℤ → List ℤ → List ℤ → ℕ → Type 0
+widened back dmin kmin kmax dmax back' dmin' kmin' kmax' dmax' kv kv' b =
+    (back' ≡ back) × (dmin' ≡ dmin) × (dmax' ≡ dmax) × (length kv' ≡ length kv)
+    × (((dmin <ℤ kmin) × (kmin' ≡ kmin -ℤ pos 1) × (cell kv' b (kmin' -ℤ pos 1) ≡ sentinel back))
+        ⊎ ((kmin ≤ℤ dmin) × (kmin' ≡ kmin +ℤ pos 1)))
+    × (((kmax <ℤ dmax) × (kmax' ≡ kmax +ℤ pos 1) × (cell kv' b (kmax' +ℤ pos 1) ≡ sentinel back))
+        ⊎ ((dmax ≤ℤ kmax) × (kmax' ≡ kmax -ℤ pos 1)))
+    × ((k : ℤ) → (pos 0 ≤ℤ pos b +ℤ k) → (k ≡ kmin -ℤ pos 2 → ⊥) → (k ≡ kmax +ℤ pos 2 → ⊥) →
+        cell kv' b k ≡ cell kv b k)
+
+-- The cells a step reads beside the layer `kmin..kmax` are bounded.
+abbrev pub beside : Bool → ℤ → ℤ → List ℤ → ℕ → ℤ → ℤ → Type 0
+beside back n m kv b kmin kmax =
+    (k : ℤ) → on kmin kmax k →
+        bounded back n m (cell kv b (k -ℤ pos 1)) × bounded back n m (cell kv b (k +ℤ pos 1))
+
+-- A step writes only on its layer: the cells of the other parity stay.
+abbrev pub framed : List ℤ → List ℤ → ℕ → ℤ → Type 0
+framed kv kv' b kmax =
+    (k : ℤ) → (((kmax +ℤ pos 1) -ℤ k) %ℤ pos 2 ≡ pos 0) → (pos 0 ≤ℤ pos b +ℤ k) → cell kv' b k ≡ cell kv b k
+
+-- Each cell of the layer `kmin..kmax` is one step from the cells beside it.
+abbrev pub layer_stepped : Bool → ℤ → ℤ → List ℤ → ℕ → ℤ → ℤ → Type 0
+layer_stepped back n m kv b kmin kmax =
+    (k : ℤ) → on kmin kmax k →
+        stepped back n m k (cell kv b (k -ℤ pos 1)) (cell kv b (k +ℤ pos 1)) (cell kv b k)
+
+-- On the diagonals of the layer that the other search also has, they have not met.
+abbrev pub apart : Bool → List ℤ → List ℤ → ℕ → ℤ → ℤ → ℤ → ℤ → Type 0
+apart back kv okv b kmin kmax omin omax =
+    (k : ℤ) → on kmin kmax k → omin ≤ℤ k → k ≤ℤ omax → missed back (cell kv b k) (cell okv b k)
+
+-- Every cell of the layer lies past the search's corner on both sides.
+abbrev pub started : Bool → ℤ → ℤ → List ℤ → ℕ → ℤ → ℤ → Type 0
+started back n m kv b kmin kmax =
+    (k : ℤ) → on kmin kmax k →
+        (pos 0 ≤ℤ nv back n (cell kv b k)) × (nk back (n -ℤ m) k ≤ℤ nv back n (cell kv b k))
+
+-- `best_position`'s start, before any diagonal: worse than every real one.
+abbrev pub best_init : Bool → ℤ → ℤ → Type 0
+best_init false d i = (d ≡ pos 0 -ℤ pos 1) × (i ≡ pos 0 -ℤ pos 1)
+best_init true d i = (d ≡ pos 9223372036854775807) × (i ≡ pos 2147483647)
+
+-- ---- The middle snake: what a layer holds at each round
+--
+-- Seen from its own corner, a search at round `r` has a layer `lo..hi` around its own
+-- middle diagonal 0 and a cell `g kk` on each of its diagonals. `n - m` is the far
+-- corner's diagonal in either frame.
+
+-- The layer `lo..hi` of round `r`: one wider each way per round, turned back at the edges.
+abbrev pub ranged : ℤ → ℤ → ℤ → ℤ → ℤ → Type 0
+ranged n m r lo hi =
+    (lo ≤ℤ hi) × (((lo -ℤ r) %ℤ pos 2) ≡ pos 0) × (((hi -ℤ r) %ℤ pos 2) ≡ pos 0)
+    × ((pos 0 -ℤ r) ≤ℤ lo) × (hi ≤ℤ r) × ((pos 0 -ℤ m) ≤ℤ lo) × (hi ≤ℤ n)
+    × ((lo ≤ℤ (pos 0 -ℤ r)) ⊎ (lo ≤ℤ (pos 1 -ℤ m))) × ((r ≤ℤ hi) ⊎ ((n -ℤ pos 1) ≤ℤ hi))
+
+-- A cell `x` on diagonal `kk` at round `r`: past the corner, at most `r` moves outside the
+-- box, and outside the box only on diagonals more than `r` away from the far corner's.
+abbrev pub good : ℤ → ℤ → ℤ → ℤ → ℤ → Type 0
+good n m r kk x =
+    (pos 0 ≤ℤ x) × (kk ≤ℤ x) × (((x +ℤ x) -ℤ kk) ≤ℤ ((n +ℤ m) +ℤ r))
+    × ((n <ℤ x) → (((n -ℤ m) +ℤ r) +ℤ pos 1) ≤ℤ kk)
+    × ((m <ℤ (x -ℤ kk)) → (kk +ℤ pos 1) ≤ℤ ((n -ℤ m) -ℤ r))
+
+-- The same, on the box's far edges too: what the other search's checks give.
+abbrev pub hot : ℤ → ℤ → ℤ → ℤ → ℤ → Type 0
+hot n m r kk x =
+    ((n ≤ℤ x) → (((n -ℤ m) +ℤ r) +ℤ pos 1) ≤ℤ kk)
+    × ((m ≤ℤ (x -ℤ kk)) → (kk +ℤ pos 1) ≤ℤ ((n -ℤ m) -ℤ r))
+
+-- A layer of round `r` with cells `g`: good cells, neighbours at most one apart where
+-- they leave the box, and its end cells inside the box on their own side.
+abbrev pub layer_fn : ℤ → ℤ → (ℤ → ℤ) → ℤ → ℤ → ℤ → Type 0
+layer_fn n m g lo hi r =
+    ranged n m r lo hi
+    × ((kk : ℤ) → on lo hi kk → good n m r kk (g kk))
+    × ((kk : ℤ) → on lo (hi -ℤ pos 2) kk →
+        ((n <ℤ g (kk +ℤ pos 2)) → (g (kk +ℤ pos 2) -ℤ pos 1) ≤ℤ g kk)
+        × ((m <ℤ (g kk -ℤ kk)) → ((g kk -ℤ kk) -ℤ pos 1) ≤ℤ (g (kk +ℤ pos 2) -ℤ (kk +ℤ pos 2))))
+    × (g lo ≤ℤ n) × ((g hi -ℤ hi) ≤ℤ m)
+
+abbrev pub hot_fn : ℤ → ℤ → (ℤ → ℤ) → ℤ → ℤ → ℤ → Type 0
+hot_fn n m g lo hi r = (kk : ℤ) → on lo hi kk → hot n m r kk (g kk)
+
+-- A search's diagonals `kmin..kmax`, seen from its corner.
+abbrev pub nlo : Bool → ℤ → ℤ → ℤ → ℤ
+nlo false km kmin kmax = kmin
+nlo true km kmin kmax = km -ℤ kmax
+
+abbrev pub nhi : Bool → ℤ → ℤ → ℤ → ℤ
+nhi false km kmin kmax = kmax
+nhi true km kmin kmax = km -ℤ kmin
+
+-- A search's vector holds the layer `kmin..kmax` of round `r`.
+abbrev pub layer_at : Bool → ℤ → ℤ → List ℤ → ℕ → ℤ → ℤ → ℤ → Type 0
+layer_at back n m kv b kmin kmax r =
+    layer_fn n m (λ kk. view back n m kv b kk) (nlo back (n -ℤ m) kmin kmax) (nhi back (n -ℤ m) kmin kmax) r
+
+abbrev pub hot_at : Bool → ℤ → ℤ → List ℤ → ℕ → ℤ → ℤ → ℤ → Type 0
+hot_at back n m kv b kmin kmax r =
+    hot_fn n m (λ kk. view back n m kv b kk) (nlo back (n -ℤ m) kmin kmax) (nhi back (n -ℤ m) kmin kmax) r

@@ -5,14 +5,14 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Myers ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use suc, zero
+from Prim.Native.Nat use suc, zero, ◌^◌
 from RattleLanguage.Target use address_space
 from RattleGenerated.Prelude use
-    Bool, List, None, Some, [], cond, drop, eqb, false, length, refl, take, true, ℕ, ⊤,
+    Bool, List, None, Some, [], cond, drop, eqb, false, length, refl, take, true, ℕ, ⊤, pos,
     ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, inl, inr, Ok, Err, Result, ◌%◌
 from native.List use
     drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right,
-    get_or-eq_default, get_or_irrel, length-append, length-eq-zero_iff, length-set, replicate, set, take
+    get_or-eq_default, get_or_irrel, length-append, length-eq-zero_iff, length-set, length-replicate, replicate, set, take
 from native.Bool use eqb-eq-false_iff
 from std.List use append-nil
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
@@ -36,7 +36,8 @@ from Rattle.exo_diff_rt.crate.needs use
     myers-prune-loop-i-2-init-goal,
     myers-impl-Myers-run-loop-s-preserved-goal, myers-impl-Myers-run-loop-stack-preserved-goal,
     myers-impl-Myers-run-returns-clause-paired-goal, myers-prune-loop-i-2-preserved-goal,
-    myers-diff-run-requires-goal, myers-diff-loop-i-5-init-goal, myers-diff-loop-i-5-preserved-goal,
+    myers-impl-Myers-run-split-split-requires-goal,
+    myers-diff-run-requires-goal, myers-diff-overflow_add-ndiags-2-goal, myers-diff-loop-i-5-init-goal, myers-diff-loop-i-5-preserved-goal,
     myers-diff-loop-i-6-init-goal, myers-diff-loop-i-6-preserved-goal, myers-diff-returns-clause-paired-goal,
     myers-diff-returns-then-b0-b1-clause-paired-goal, myers-diff-returns-then-a0-a1-clause-paired-goal
 
@@ -98,7 +99,7 @@ myers-impl-Myers-run-loop-stack-init known =
     let B = known.args.self.old.t1.now in
     let A = known.args.self.old.t2.now in
     let R = known.args.whole in
-    let req = known.requires in
+    let req = known.requires.unnamed-1 in
     let bb : R.lo1 ≤ R.hi1 = req.2 in
     let aa : R.lo2 ≤ R.hi2 = req.3 in
     let e0 : R.lo1 ≡ R.lo2 = req.1 in
@@ -122,7 +123,7 @@ myers-impl-Myers-run-loop-stack-init known =
     let ch2 = subst (λ l. chain l (λ q. q.lo1) (λ q. q.hi1) (λ q. q.lo2) (λ q. q.hi2) B A 0 0 R.hi1 R.hi2)
       (sym known.vec!from_array-stack.ensures.value) ch in
     let bud : known.args.budget.old.left ≤ known.args.budget.old.left = omega in
-    (bud, (R.hi1, R.hi2, req.0, ch2))
+    (bud, refl, refl, (R.hi1, R.hi2, req.0, ch2))
 
 pub myers-impl-Myers-run-loop-s-in-Some-2-preserved {𝓁} : myers-impl-Myers-run-loop-s-in-Some-2-preserved-goal {𝓁}
 myers-impl-Myers-run-loop-s-in-Some-2-preserved known =
@@ -135,17 +136,11 @@ myers-impl-Myers-run-loop-s-in-Some-2-preserved known =
     let hi2 = known.loop-s-in-Some-2.s-hi2 in
     let lt1 : lo1 < hi1 = known.if-lo1-hi1-in-Some.is in
     let lt2 : lo2 < hi2 = known.if-lo2-hi2-then-lo1-hi1.is in
-    let o1 : known.in_ok-old_at.field-0 ≡ hi1 - 1 =
-      grind (known.checked_sub.ensures.value, known.ok_or-old_at.ensures.value, known.in_ok-old_at.is) in
-    let o2 : known.in_ok-new_at.field-0 ≡ hi2 - 1 =
-      grind (known.checked_sub-then-lo2-hi2.ensures.value, known.ok_or-new_at.ensures.value, known.in_ok-new_at.is) in
-    let x1 : get_or T1 (hi1 - 1) 0 ≡ known.in_ok-elem-3.field-0 =
-      ap (λ k. get_or T1 k 0) (sym o1)
-        ∙ get_or_some T1 _ _ (known.elem-then-lo2-hi2-2.ensures.got _ known.in_ok-elem-3.is) in
-    let x2 : get_or T2 (hi2 - 1) 0 ≡ known.in_ok-elem-4.field-0 =
-      ap (λ k. get_or T2 k 0) (sym o2)
-        ∙ get_or_some T2 _ _ (known.elem-then-lo2-hi2-3.ensures.got _ known.in_ok-elem-4.is) in
-    let same : get_or T1 (hi1 - 1) 0 ≡ get_or T2 (hi2 - 1) 0 = x1 ∙ known.if-elem-elem-then-lo2-hi2.is ∙ sym x2 in
+    let x1 : get_or T1 (hi1 - 1) 0 ≡ known.tok-then-lo2-hi2-2.result =
+      get_or_some T1 _ _ known.tok-then-lo2-hi2-2.ensures.value in
+    let x2 : get_or T2 (hi2 - 1) 0 ≡ known.tok-then-lo2-hi2-3.result =
+      get_or_some T2 _ _ known.tok-then-lo2-hi2-3.ensures.value in
+    let same : get_or T1 (hi1 - 1) 0 ≡ get_or T2 (hi2 - 1) 0 = x1 ∙ known.if-tok-tok-then-lo2-hi2.is ∙ sym x2 in
     (inv.0, inv.1, inv.2, inv.3, box_shrink lo1 hi1 lo2 hi2 T1 T2 inv.0 inv.1 lt1 lt2 same inv.4)
 
 -- ---- `Myers::run`
@@ -159,13 +154,13 @@ myers-impl-Myers-run-loop-s-init known =
     let q = known.in-Some.field-0 in
     let got : get_elem? S (length S - 1) ≡ Some q = sym known.pop.ensures.last ∙ known.in-Some.is in
     let rest : known.borrow-pop.new ≡ take (length S - 1) S = known.pop.ensures.rest in
-    let fb = inv.1.0 in
-    let fa = inv.1.1 in
-    let ch = subst (λ l. chain l (λ x. x.lo1) (λ x. x.hi1) (λ x. x.lo2) (λ x. x.hi2) T1 T2 0 0 fb fa) (pop_split S q got) inv.1.3 in
+    let fb = inv.3.0 in
+    let fa = inv.3.1 in
+    let ch = subst (λ l. chain l (λ x. x.lo1) (λ x. x.hi1) (λ x. x.lo2) (λ x. x.hi2) T1 T2 0 0 fb fa) (pop_split S q got) inv.3.3 in
     let un = chain_unsnoc (take (length S - 1) S) q (λ x. x.lo1) (λ x. x.hi1) (λ x. x.lo2) (λ x. x.hi2) T1 T2 0 0 fb fa ch in
     let ch2 = subst (λ l. chain l (λ x. x.lo1) (λ x. x.hi1) (λ x. x.lo2) (λ x. x.hi2) T1 T2 0 0 q.lo1 q.lo2) (sym rest) un.0 in
     let same : known.loop-stack.budget.left ≤ known.loop-stack.budget.left = omega in
-    (same, (fb, fa, inv.1.2, ch2, un.1))
+    (same, inv.1, inv.2, (fb, fa, inv.3.2, ch2, un.1))
 
 pub myers-impl-Myers-run-loop-s-in-Some-preserved {𝓁} : myers-impl-Myers-run-loop-s-in-Some-preserved-goal {𝓁}
 myers-impl-Myers-run-loop-s-in-Some-preserved known =
@@ -176,27 +171,20 @@ myers-impl-Myers-run-loop-s-in-Some-preserved known =
     let lo2 = known.loop-s-in-Some.s-lo2 in
     let hi1 = known.loop-s.s.hi1 in
     let hi2 = known.loop-s.s.hi2 in
-    let n1 : known.in_ok-lo1.field-0 ≡ lo1 + 1 =
-      grind (known.checked_add.ensures.value, known.ok_or-lo1.ensures.value, known.in_ok-lo1.is) in
-    let n2 : known.in_ok-lo2.field-0 ≡ lo2 + 1 =
-      grind (known.checked_add-then-elem-elem.ensures.value, known.ok_or-lo2.ensures.value, known.in_ok-lo2.is) in
     let t1 : lo1 < hi1 = known.if-lo1-hi1.is in
     let t2 : lo2 < hi2 = known.if-lo2-hi2.is in
     let fb = inv.0 in
     let fa = inv.1 in
     let bx = inv.4 in
-    let e1 : known.in_ok-lo1.field-0 ≤ hi1 = omega in
-    let e2 : known.in_ok-lo2.field-0 ≤ hi2 = omega in
-    let box : in_box known.in_ok-lo1.field-0 hi1 known.in_ok-lo2.field-0 hi2 T1 T2 fb fa = (e1, e2, bx.2, bx.3, bx.4, bx.5) in
-    let x1 : get_or T1 lo1 0 ≡ known.in_ok-elem.field-0 =
-      get_or_some T1 lo1 _ (known.elem.ensures.got _ known.in_ok-elem.is) in
-    let x2 : get_or T2 lo2 0 ≡ known.in_ok-elem-2.field-0 =
-      get_or_some T2 lo2 _ (known.elem-then-lo2-hi2.ensures.got _ known.in_ok-elem-2.is) in
-    let same : get_or T1 lo1 0 ≡ get_or T2 lo2 0 = x1 ∙ known.if-elem-elem.is ∙ sym x2 in
+    let e1 : lo1 + 1 ≤ hi1 = omega in
+    let e2 : lo2 + 1 ≤ hi2 = omega in
+    let box : in_box (lo1 + 1) hi1 (lo2 + 1) hi2 T1 T2 fb fa = (e1, e2, bx.2, bx.3, bx.4, bx.5) in
+    let x1 : get_or T1 lo1 0 ≡ known.tok.result = get_or_some T1 lo1 _ known.tok.ensures.value in
+    let x2 : get_or T2 lo2 0 ≡ known.tok-then-lo2-hi2.result =
+      get_or_some T2 lo2 _ known.tok-then-lo2-hi2.ensures.value in
+    let same : get_or T1 lo1 0 ≡ get_or T2 lo2 0 = x1 ∙ known.if-tok-tok.is ∙ sym x2 in
     let wide = chain_extend known.loop-s.stack (λ x. x.lo1) (λ x. x.hi1) (λ x. x.lo2) (λ x. x.hi2) T1 T2 0 0 lo1 lo2 same inv.3 in
-    let ch1 = subst (λ m. chain known.loop-s.stack (λ x. x.lo1) (λ x. x.hi1) (λ x. x.lo2) (λ x. x.hi2) T1 T2 0 0 m (lo2 + 1)) (sym n1) wide in
-    let ch2 = subst (λ m. chain known.loop-s.stack (λ x. x.lo1) (λ x. x.hi1) (λ x. x.lo2) (λ x. x.hi2) T1 T2 0 0 known.in_ok-lo1.field-0 m) (sym n2) ch1 in
-    (fb, fa, inv.2, ch2, box)
+    (fb, fa, inv.2, wide, box)
 
 pub myers-impl-Myers-run-loop-s-preserved {𝓁} : myers-impl-Myers-run-loop-s-preserved-goal {𝓁}
 unfolding seg
@@ -211,18 +199,19 @@ myers-impl-Myers-run-loop-s-preserved known =
     let hi1 = known.loop-s-in-Some-2.s-hi1 in
     let hi2 = known.loop-s-in-Some-2.s-hi2 in
     let sp = known.in_ok-split.field-0 in
-    let m1 = known.in_ok-mid1.field-0 in
-    let m2 = known.in_ok-mid2.field-0 in
-    let m1_is : m1 ≡ lo1 + sp.idx1 =
-      grind (known.checked_add-in-Some.ensures.value, known.ok_or-mid1.ensures.value, known.in_ok-mid1.is) in
-    let m2_is : m2 ≡ lo2 + sp.idx2 =
-      grind (known.checked_add-in-Some-2.ensures.value, known.ok_or-mid2.ensures.value, known.in_ok-mid2.is) in
-    let s1_is : known.in_ok-span1.field-0 ≡ hi1 - lo1 =
-      grind (known.checked_sub-in-Some.ensures.value, known.ok_or-span1.ensures.value, known.in_ok-span1.is) in
-    let s2_is : known.in_ok-span2.field-0 ≡ hi2 - lo2 =
-      grind (known.checked_sub-in-Some-2.ensures.value, known.ok_or-span2.ensures.value, known.in_ok-span2.is) in
-    let i1 : sp.idx1 ≤ known.in_ok-span1.field-0 = known.if-idx1-span1.is in
-    let i2 : sp.idx2 ≤ known.in_ok-span2.field-0 = known.if-idx2-span2.is in
+    let KF : length known.borrow-deref_mut.new ≡ length known.args.self.old.kfwd =
+      sym (ap length known.deref_mut.ensures.after) ∙ known.deref_mut.range-last_length
+        ∙ ap length known.deref_mut.ensures.before ∙ inv0.1 in
+    let KB : length known.borrow-deref_mut-in-Some.new ≡ length known.args.self.old.kbwd =
+      sym (ap length known.deref_mut-in-Some.ensures.after) ∙ known.deref_mut-in-Some.range-last_length
+        ∙ ap length known.deref_mut-in-Some.ensures.before ∙ inv0.2 in
+    let m1 = known.mid1.result in
+    let m2 = known.mid2.result in
+    let m1_is : m1 ≡ lo1 + sp.idx1 = known.mid1.is in
+    let m2_is : m2 ≡ lo2 + sp.idx2 = known.mid2.is in
+    let ins = known.split-split.ensures.inside sp known.in_ok-split.is in
+    let i1 : sp.idx1 ≤ hi1 - lo1 = ins.0 in
+    let i2 : sp.idx2 ≤ hi2 - lo2 = ins.1 in
     let fb = inv.0 in
     let fa = inv.1 in
     let bx = inv.4 in
@@ -247,7 +236,54 @@ myers-impl-Myers-run-loop-s-preserved known =
     let b1 : m1 ≤ hi1 = omega in
     let b2 : m2 ≤ hi2 = omega in
     let right_box : in_box m1 hi1 m2 hi2 T1 T2 fb fa = (b1, b2, bx.2, bx.3, bx.4, bx.5) in
-    (bud, (fb, fa, inv.2, ch, right_box))
+    (bud, KF, KB, (fb, fa, inv.2, ch, right_box))
+
+-- The room `split` needs in a box `run` hands it: the box sits inside both sides, so the
+-- vectors `diff` sized for the whole sides hold all of its diagonals.
+pub split_room :
+    (lo1 hi1 lo2 hi2 n1 n2 b lf lb mc : ℕ) → lo1 ≤ hi1 → lo1 ≢ hi1 → lo2 ≤ hi2 → lo2 ≢ hi2 →
+    hi1 ≤ n1 → hi2 ≤ n2 → b ≡ n2 + 1 → lf ≡ (n1 + n2) + 3 → lb ≡ (n1 + n2) + 3 → (n1 + n2) < 2147483647 →
+    ((lo1 < hi1) × (lo2 < hi2) × (((hi1 - lo1) + (hi2 - lo2)) < 2147483647))
+    × ((hi2 - lo2) + 1 ≤ b) × ((b + (hi1 - lo1)) + 2 ≤ lf) × ((b + (hi1 - lo1)) + 2 ≤ lb)
+    × (lf ≤ 4294967296) × (lb ≤ 4294967296) × (b < 2147483648)
+split_room lo1 hi1 lo2 hi2 n1 n2 b lf lb mc l1 d1 l2 d2 h1 h2 be fe ke sm =
+    let x1 : lo1 < hi1 = omega in
+    let x2 : lo2 < hi2 = omega in
+    ((x1, x2, omega), omega, omega, omega, omega, omega, omega)
+
+pub myers-impl-Myers-run-split-split-requires {𝓁} : myers-impl-Myers-run-split-split-requires-goal {𝓁}
+myers-impl-Myers-run-split-split-requires known =
+    let T1 = known.args.self.old.t1.now in
+    let T2 = known.args.self.old.t2.now in
+    let inv0 = known.loop-s.invariant in
+    let inv = known.loop-s-in-Some-2.invariant in
+    let sh = known.requires.unnamed-4 in
+    let lo1 = known.loop-s-in-Some.s-lo1 in
+    let lo2 = known.loop-s-in-Some.s-lo2 in
+    let hi1 = known.loop-s-in-Some-2.s-hi1 in
+    let hi2 = known.loop-s-in-Some-2.s-hi2 in
+    let fb = inv.0 in
+    let fa = inv.1 in
+    let bx = inv.4 in
+    let n1 : length known.loop-stack.mark1 ≡ length T1 = known.loop-stack.mark1-keeps_length ∙ known.requires.unnamed-2 in
+    let n2 : length known.loop-stack.mark2 ≡ length T2 = known.loop-stack.mark2-keeps_length ∙ known.requires.unnamed-3 in
+    let f1 : fb ≤ length known.loop-stack.mark1 = inv.2.0 in
+    let f2 : fa ≤ length known.loop-stack.mark2 = inv.2.1 in
+    let b1 : hi1 ≤ fb = bx.2 in
+    let b2 : hi2 ≤ fa = bx.3 in
+    let h1 : hi1 ≤ length T1 = omega only (n1, f1, b1) in
+    let h2 : hi2 ≤ length T2 = omega only (n2, f2, b2) in
+    let LF : length known.deref_mut.result.old ≡ (length T1 + length T2) + 3 =
+      ap length known.deref_mut.ensures.before ∙ inv0.1 ∙ sh.1 in
+    let LB : length known.deref_mut-in-Some.result.old ≡ (length T1 + length T2) + 3 =
+      ap length known.deref_mut-in-Some.ensures.before ∙ inv0.2 ∙ sh.2 in
+    let r = split_room lo1 hi1 lo2 hi2 (length T1) (length T2) known.args.self.old.base
+      (length known.deref_mut.result.old) (length known.deref_mut-in-Some.result.old) known.args.self.old.max_cost
+      bx.0 known.if-lo1-hi1-in-Some-2.is bx.1 known.if-lo2-hi2-in-Some.is h1 h2 sh.0 LF LB sh.3 in
+    record {
+      unnamed-1 = r.0; unnamed-2 = h1; unnamed-3 = h2; unnamed-4 = r.1; unnamed-5 = r.2; unnamed-6 = r.3;
+      unnamed-7 = r.4; unnamed-8 = r.5; unnamed-9 = r.6; unnamed-10 = sh.4;
+    }
 
 pub myers-impl-Myers-run-loop-stack-preserved {𝓁} : myers-impl-Myers-run-loop-stack-preserved-goal {𝓁}
 myers-impl-Myers-run-loop-stack-preserved known =
@@ -290,7 +326,7 @@ myers-impl-Myers-run-loop-stack-preserved known =
       ] in
     let moved : frontier after.mark1 after.mark2 T1 T2 lo1 lo2 =
       frontier_leaf m1 after.mark1 m2 after.mark2 T1 T2 lo1 hi1 lo2 hi2 fb fa inv.2 bx done in
-    (bud, (lo1, lo2, moved, inv.3))
+    (bud, inv0.1, inv0.2, (lo1, lo2, moved, inv.3))
 
 pub myers-impl-Myers-run-returns-clause-paired {𝓁} : myers-impl-Myers-run-returns-clause-paired-goal {𝓁}
 myers-impl-Myers-run-returns-clause-paired known _ =
@@ -300,10 +336,10 @@ myers-impl-Myers-run-returns-clause-paired known _ =
     let S = known.loop-stack.stack in
     let none : length S ≡ 0 = known.pop.ensures.some known.in-None.is in
     let empty : S ≡ [] = (length-eq-zero_iff S).0 none in
-    let fb = inv.1.0 in
-    let fa = inv.1.1 in
-    let ch = subst (λ l. chain l (λ x. x.lo1) (λ x. x.hi1) (λ x. x.lo2) (λ x. x.hi2) T1 T2 0 0 fb fa) empty inv.1.3 in
-    let both = frontier_done known.loop-stack.mark1 known.loop-stack.mark2 T1 T2 fb fa inv.1.2 ch.3 in
+    let fb = inv.3.0 in
+    let fa = inv.3.1 in
+    let ch = subst (λ l. chain l (λ x. x.lo1) (λ x. x.hi1) (λ x. x.lo2) (λ x. x.hi2) T1 T2 0 0 fb fa) empty inv.3.3 in
+    let both = frontier_done known.loop-stack.mark1 known.loop-stack.mark2 T1 T2 fb fa inv.3.2 ch.3 in
     ap (λ m. kept m T1 0) known.end-mark1 ∙ both ∙ sym (ap (λ m. kept m T2 0) known.end-mark2)
 
 -- ---- `prune`
@@ -622,7 +658,7 @@ myers-diff-loop-r-init known =
     let B = known.args.before.now in
     let A = known.args.after.now in
     let R = known.args.region in
-    let f = known.requires in
+    let f = known.requires.unnamed-1 in
     let b : R.b0 ≤ R.b1 = f.0 in
     let a : R.a0 ≤ R.a1 = f.1 in
     let x0 : R.b0 ≤ R.b0 = omega in
@@ -876,6 +912,66 @@ leaf_trim rem rem2 add add2 B A b0 b1 a0 a1 c0 c1 d0 d1 f t l =
       sr ∙ glue3 _ _ _ _ _ _ h0 l.6 h2 ∙ sym sa in
     (l.0, l.1, below_r, from_r, below_a, from_a, pairs)
 
+-- Places in increasing order in `lo..hi` are no more than `hi - lo`.
+rise : (xs : List ℕ) (lo hi : ℕ) → increasing xs → indices_in xs lo hi → (j : ℕ) → j < length xs →
+    lo + j ≤ get_or xs j 0
+rise xs lo hi inc ins zero lt =
+    let a : lo ≤ get_or xs 0 0 = (ins 0 lt).0 in
+    omega only (a)
+rise xs lo hi inc ins (suc j) lt =
+    let lt2 : j < length xs = omega only (lt) in
+    let ih : lo + j ≤ get_or xs j 0 = rise xs lo hi inc ins j lt2 in
+    let jj : j < suc j = omega in
+    let up : get_or xs j 0 < get_or xs (suc j) 0 = inc j (suc j) jj lt in
+    omega only (ih, up)
+
+pub count_le : (xs : List ℕ) (lo hi : ℕ) → increasing xs → indices_in xs lo hi → length xs ≤ hi - lo
+count_le xs lo hi inc ins =
+    let n = length xs in
+    let cases : (n ≡ 0) ⊎ (0 < n) = omega in
+    elim cases [
+    | inl z ↦ omega only (z)
+    | inr p ↦
+        let lt : n - 1 < n = omega only (p) in
+        let r : lo + (n - 1) ≤ get_or xs (n - 1) 0 = rise xs lo hi inc ins (n - 1) lt in
+        let b : get_or xs (n - 1) 0 < hi = (ins (n - 1) lt).1 in
+        omega only (r, b, p)
+    ]
+
+-- The two pruned sides keep no more tokens than the whole sides hold.
+pub pruned_fit :
+    (t1 i1 t2 i2 : List ℕ) (c0 c1 d0 d1 b1 a1 L1 L2 R1 R2 : ℕ) →
+    length t1 ≡ length i1 → increasing i1 → indices_in i1 c0 c1 →
+    length t2 ≡ length i2 → increasing i2 → indices_in i2 d0 d1 →
+    c1 ≤ b1 → d1 ≤ a1 → b1 ≤ R1 → a1 ≤ R2 → R1 ≡ L1 → R2 ≡ L2 → L1 + L2 < 2147483647 →
+    length t1 + length t2 < 2147483647
+pruned_fit t1 i1 t2 i2 c0 c1 d0 d1 b1 a1 L1 L2 R1 R2 e1 inc1 in1 e2 inc2 in2 h1 h2 r1 r2 q1 q2 sm =
+    let x1 : length i1 ≤ c1 - c0 = count_le i1 c0 c1 inc1 in1 in
+    let x2 : length i2 ≤ d1 - d0 = count_le i2 d0 d1 inc2 in2 in
+    omega only (e1, e2, x1, x2, h1, h2, r1, r2, q1, q2, sm)
+
+pub myers-diff-overflow_add-ndiags-2 {𝓁} : myers-diff-overflow_add-ndiags-2-goal {𝓁}
+myers-diff-overflow_add-ndiags-2 known =
+    let f1 = known.in_ok-file1.field-0 in
+    let f2 = known.in_ok-file2.field-0 in
+    let k1 = known.prune-file1.ensures.kept f1 known.in_ok-file1.is in
+    let k2 = known.prune-file2.ensures.kept f2 known.in_ok-file2.is in
+    let t = known.loop-r-2.invariant in
+    let fr = known.requires.unnamed-1 in
+    let ls = known.requires.unnamed-2 in
+    let fit : length f1.tokens + length f2.tokens < 2147483647 =
+      pruned_fit f1.tokens f1.indices f2.tokens f2.indices known.loop-r.r-b0 known.loop-r-2.r-b1
+        known.loop-r.r-a0 known.loop-r-2.r-a1 known.args.region.b1 known.args.region.a1
+        (length known.args.before.now) (length known.args.after.now)
+        (length known.args.removed.old) (length known.args.added.old)
+        k1.0 k1.5 k1.4 k2.0 k2.5 k2.4 t.4 t.5 fr.2 fr.3 ls.0 ls.1 known.requires.unnamed-3 in
+    let w : address_space known.target ≡ 2 ^ 64 = known.wide_words.address_space in
+    let big : 2147483647 + 3 < 2 ^ 64 = omega in
+    let e1 : known.len.result ≡ length f1.tokens = known.len.ensures.value in
+    let e2 : known.len-2.result ≡ length f2.tokens = known.len-2.ensures.value in
+    let lt : (known.len.result + known.len-2.result) + 3 < 2 ^ 64 = omega only (fit, e1, e2, big) in
+    subst (λ m. (known.len.result + known.len-2.result) + 3 < m) (sym w) lt
+
 pub myers-diff-run-requires {𝓁} : myers-diff-run-requires-goal {𝓁}
 myers-diff-run-requires known =
     let f1 = known.in_ok-file1.field-0 in
@@ -906,7 +1002,35 @@ myers-diff-run-requires known =
     let r1 = subst (λ x. diff_ready x (replicate n2 false) B A 0 (n1 - 0) 0 (n2 - 0)) v1 r0 in
     let r2 = subst (λ x. diff_ready dm1 x B A 0 (n1 - 0) 0 (n2 - 0)) v2 r1 in
     let r3 = subst (λ m. diff_ready dm1 dm2 B A 0 m 0 (n2 - 0)) e1 r2 in
-    subst (λ m. diff_ready dm1 dm2 B A 0 n1 0 m) e2 r3
+    let ready = subst (λ m. diff_ready dm1 dm2 B A 0 n1 0 m) e2 r3 in
+    let k1 = known.prune-file1.ensures.kept f1 known.in_ok-file1.is in
+    let k2 = known.prune-file2.ensures.kept f2 known.in_ok-file2.is in
+    let t = known.loop-r-2.invariant in
+    let fr = known.requires.unnamed-1 in
+    let ls = known.requires.unnamed-2 in
+    let fit : length f1.tokens + length f2.tokens < 2147483647 =
+      pruned_fit f1.tokens f1.indices f2.tokens f2.indices known.loop-r.r-b0 known.loop-r-2.r-b1
+        known.loop-r.r-a0 known.loop-r-2.r-a1 known.args.region.b1 known.args.region.a1
+        (length known.args.before.now) (length known.args.after.now)
+        (length known.args.removed.old) (length known.args.added.old)
+        k1.0 k1.5 k1.4 k2.0 k2.5 k2.4 t.4 t.5 fr.2 fr.3 ls.0 ls.1 known.requires.unnamed-3 in
+    let tB : length B ≡ length f1.tokens = ap length d3 in
+    let tA : length A ≡ length f2.tokens = ap length d4 in
+    let lm1 : length dm1 ≡ length B = ap length (sym v1) ∙ length-replicate n1 false ∙ sym lB in
+    let lm2 : length dm2 ≡ length A = ap length (sym v2) ∙ length-replicate n2 false ∙ sym lA in
+    let nd = known.ndiags.result in
+    let lf0 : length known.vec!from_zero.result ≡ nd =
+      ap length known.vec!from_zero.ensures.elements ∙ length-replicate nd (pos 0) in
+    let lb0 : length known.vec!from_zero-2.result ≡ nd =
+      ap length known.vec!from_zero-2.ensures.elements ∙ length-replicate nd (pos 0) in
+    let ndi : nd ≡ (n1 + n2) + 3 = known.ndiags.is in
+    let lf : length known.vec!from_zero.result ≡ (length B + length A) + 3 = omega only (lf0, ndi, lB, lA) in
+    let lb : length known.vec!from_zero-2.result ≡ (length B + length A) + 3 = omega only (lb0, ndi, lB, lA) in
+    let bs : n2 + 1 ≡ length A + 1 = omega only (lA) in
+    let sum : (length B + length A) < 2147483647 = omega only (fit, tB, tA) in
+    let mx : known.max.result < 2305843009213693952 =
+      omega only (known.max.ensures.value, known.bogo_sqrt.ensures.value) in
+    record { unnamed-1 = ready; unnamed-2 = lm1; unnamed-3 = lm2; unnamed-4 = (bs, lf, lb, sum, mx); }
 
 pub myers-diff-loop-i-5-init {𝓁} : myers-diff-loop-i-5-init-goal {𝓁}
 myers-diff-loop-i-5-init known =
@@ -1056,7 +1180,7 @@ myers-diff-returns-then-b0-b1-clause-paired known ok =
     let sa = side_fill add add2 A d0 d1 dd (known.fill.ensures.filled known.in_ok-fill.is) in
     let sr = side_keep rem B c0 c1 known.if-b0-b1-3.is in
     let inner = leaf_of_sides rem rem add add2 B A c0 c1 d0 d1 sr sa in
-    let whole = leaf_trim rem rem add add2 B A R.b0 R.b1 R.a0 R.a1 c0 c1 d0 d1 known.requires t inner in
+    let whole = leaf_trim rem rem add add2 B A R.b0 R.b1 R.a0 R.a1 c0 c1 d0 d1 known.requires.unnamed-1 t inner in
     let w2 = subst (λ l. leaf rem l add add2 B A R.b0 R.b1 R.a0 R.a1) (sym known.end-removed) whole in
     subst (λ l. leaf rem known.args.removed.new add l B A R.b0 R.b1 R.a0 R.a1) (sym known.end-added) w2
 
@@ -1078,7 +1202,7 @@ myers-diff-returns-then-a0-a1-clause-paired known ok =
     let sr = side_fill rem rem2 B c0 c1 cc (known.fill-then-a0-a1.ensures.filled known.in_ok-fill-2.is) in
     let sa = side_keep add A d0 d1 known.if-a0-a1-2.is in
     let inner = leaf_of_sides rem rem2 add add B A c0 c1 d0 d1 sr sa in
-    let whole = leaf_trim rem rem2 add add B A R.b0 R.b1 R.a0 R.a1 c0 c1 d0 d1 known.requires t inner in
+    let whole = leaf_trim rem rem2 add add B A R.b0 R.b1 R.a0 R.a1 c0 c1 d0 d1 known.requires.unnamed-1 t inner in
     let w2 = subst (λ l. leaf rem l add add B A R.b0 R.b1 R.a0 R.a1) (sym known.end-removed) whole in
     subst (λ l. leaf rem known.args.removed.new add l B A R.b0 R.b1 R.a0 R.a1) (sym known.end-added) w2
 
@@ -1123,6 +1247,6 @@ myers-diff-returns-clause-paired known ok =
       (k1.1, k1.2, k1.3) (k2.1, k2.2, k2.3)
       known.loop-i-5.invariant e1 known.loop-i-6.invariant e2 bal in
     let whole = leaf_trim rem known.loop-i-5.removed add known.loop-i-6.added B A R.b0 R.b1 R.a0 R.a1 c0 c1 d0 d1
-      known.requires t inner in
+      known.requires.unnamed-1 t inner in
     let w2 = subst (λ l. leaf rem l add known.loop-i-6.added B A R.b0 R.b1 R.a0 R.a1) (sym known.end-removed) whole in
     subst (λ l. leaf rem known.args.removed.new add l B A R.b0 R.b1 R.a0 R.a1) (sym known.end-added) w2

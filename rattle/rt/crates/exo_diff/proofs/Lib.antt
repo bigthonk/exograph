@@ -7,6 +7,10 @@ pub mod Intern
 pub mod Post
 pub mod Histogram
 pub mod Myers
+pub mod MyersSnake
+pub mod MyersSearch
+pub mod MyersRound
+pub mod MyersSplit
 pub mod Raw
 pub mod Anchors
 

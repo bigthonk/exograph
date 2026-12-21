@@ -195,6 +195,50 @@ bazel run   //rt/crates/exo_diff:exo_diff_rt.dev
 input to be shorter than 4294967295 bytes. Line counts are stored as `u32`, and a slice
 of that length has at most that many lines.
 
+## Myers pass
+
+The Myers search in `src/myers.rt` (`Myers::run`, `split`, `step`, `next_d`,
+`best_position` and their helpers) indexes its diagonals and adds plainly, as the twin
+does. Its index and `Stop::Internal` fallbacks are proved unreachable and are gone.
+`specs/Myers.antt` states the search, and `proofs/MyersSearch.antt`,
+`proofs/MyersSnake.antt`, `proofs/MyersRound.antt` and `proofs/MyersSplit.antt` prove it.
+
+- Each search keeps its diagonals in its own vector, `kfwd` and `kbwd`, with diagonal
+  `k` at `base + k`. `diff` sizes both at `len1 + len2 + 3` with `base = len2 + 1`
+  (`specs.shaped`). The twin keeps both in one `kvec` of `2 * ndiags + 2` cells with two
+  offsets. The cells read and written are the same, at the same diagonals.
+- `read` and `write` require `specs.slot`: the cell is inside the vector. `split`
+  requires a box with lines on both sides that fits the vectors and `i32`
+  (`specs.sized`). `Myers::run` proves it from `shaped` and its loop invariants. Those
+  invariants also carry the vectors' lengths through `split`.
+- The middle snake. The backward search is the forward one seen from the far corner
+  (`x' = N - x`, `k' = (N - M) - k`), so its facts are stated once, for a search seen from
+  its own corner (`specs.view`). After round `r`, each search's layer is
+  `specs.layer_at`. The layer `lo..hi` grows by one each way per round and turns back at
+  the box's edges (`ranged`). Each cell is past the corner and at most `r` moves outside
+  the box (`good`). Neighbouring cells outside the box are at most one apart. The end
+  cells are inside the box on their own side. The forward layer is also `hot_at`: the
+  other search's checks show it is short of the far edges. `split`'s loop invariant
+  carries both layers, both `hot_at` facts and the parity of `N - M`. So a step that
+  meets the other search meets it inside the box. `Found` and the heuristics'
+  `exact_split` points then lie within `0..=N` and `0..=M`. `split` ensures that, so
+  `Myers::run` adds `mid1 = lo1 + idx1` plainly and the old `idx > span` check is gone.
+- `next_d` ensures `widened`: each edge of the layer moves out by one, or back in at
+  the box's edge. A widened edge gets a sentinel (`i32::MIN` forward, `i32::MAX`
+  backward) two past the old edge. No step takes a sentinel over a real cell.
+- `step` keeps every cell it reads or writes `bounded`: within `i32` and not past the
+  far corner. Its `i64` arithmetic therefore stays far inside range (`specs.small`).
+- `bogo_sqrt` ensures `result ≤ 2^32`, so `max_cost < 2^61` and the cost sums in
+  `split` and `best_position` do not overflow.
+- `myers::diff` requires `length removed ≡ length before` and `length added ≡ length
+  after`, as `histogram::diff` already does. With `prune`'s increasing indices inside the
+  trimmed box, the pruned sides together are shorter than `2147483647`, so
+  `ndiags = len1 + len2 + 3` is a plain sum.
+
+Still checked in `myers.rt`: `myers::diff`'s scans of the common ends, counts and mark
+copies, `prune`, and `should_prune_common_line` keep their `elem`, `put`, `bump`, `fill`
+and `checked_*` fallbacks.
+
 ## Public API
 
 - `diff_lines(old, new)` returns the hunks. `diff_lines_limited` also returns the cut and

@@ -1,24 +1,27 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from RattleIntegers.Integer use positive_part
+from RattleIntegers.Integer use positive_part, ◌%ℤ◌
 from Rattle.exo_diff_rt.crate.given use
     apply-hunks_apply-given, apply-same_bytes-given, hunks-count_lines-given, lines-split_lines-given,
     blame-process_changes-given, ordmap-merge-given, blame-walk-given, ordmap-impl-OrdMap-K-V-insert-given,
     blame-impl-Heap-K-V-sift_down_to_bottom-given, ordmap-impl-OrdMap-K-V-get-given,
     blame-impl-Heap-K-V-sift_up-given, post-impl-Post-run-given, post-impl-Post-next_hunk-given,
     blame-blame_since-given, hunks-raw_diff-given, hunks-diff_work-given, hunks-map_line-given, myers-diff-given,
-    lines-intern_hashed-given, myers-impl-Myers-found_snake-given, myers-impl-Myers-run-given,
+    lines-intern_hashed-given,
     post-find_hunk_start-given, histogram-diff-given, histogram-find_lcs-given,
-    myers-impl-Myers-best_position-given, post-split_score-given, myers-should_prune_common_line-given,
-    myers-impl-Myers-step-given, myers-impl-Myers-split-given, hunks-hunks_of-given,
+    post-split_score-given, myers-should_prune_common_line-given,
+    hunks-hunks_of-given,
     post-best_slider_end-given, post-find_hunk_end-given, histogram-impl-Occurrences-populate-given,
     histogram-update_lcs-given, lines-intern-given, lines-intern_sorted-given, post-find_next_change-given, histogram-fill-given, histogram-fill_in-given,
-    myers-prune-given, hunks-diff_lines_limited-given, histogram-impl-Occurrences-clear-given
+    myers-prune-given, hunks-diff_lines_limited-given, histogram-impl-Occurrences-clear-given,
+    myers-impl-Myers-run-given, myers-step-given, myers-best_position-given, myers-found_snake-given,
+    myers-split-given, myers-step_cell-given
 from Rattle.exo_diff_rt.specs use
     below_upto, numbered, fresh_after, firsts_sound, identity, search_ok, check_hunks_go, line_start, lines_eq, lines_now, nl_count,
     all_none, raw_bounded, occ_fit, within_z, firsts_in, nexts_in, stretch_ok, chain, frontier, in_box, gaps_marked, toks_at, kept, seg, win, hunks_walk, line_hunk, same_below, same_from, trimmed, mapped, indices_in, increasing, unmarked_at,
-    falses, no_nl, post_strong, post_weak, run_false, run_true, scanned, sound_upto, split_lines, starts_at
+    falses, no_nl, post_strong, post_weak, run_false, run_true, scanned, sound_upto, split_lines, starts_at,
+    span, framed, layer_stepped, apart, on, best_init, layer_at, hot_at
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
     inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
@@ -313,35 +316,6 @@ lines-intern_hashed = record {
   loop-probes_left-measure = λ now. now.probes_left;
 }
 
-abbrev pub myers-impl-Myers-found_snake {𝓁} : myers-impl-Myers-found_snake-given {𝓁, _}
-myers-impl-Myers-found_snake = record {
-  loop-k = λ now. ⊤;
-  loop-k-measure = λ now. positive_part ((now.k -ℤ now.search.kmin) +ℤ pos 2);
-}
-
-abbrev pub myers-impl-Myers-run {𝓁} : myers-impl-Myers-run-given {𝓁, _}
-myers-impl-Myers-run = record {
-  loop-stack = λ now. (now.budget.old.left ≤ now.budget-initial.old.left)
-      × ((fb fa : ℕ) × frontier now.mark1.old now.mark2.old now.args.self.old.t1.now now.args.self.old.t2.now fb fa
-          × chain now.stack (λ q. q.lo1) (λ q. q.hi1) (λ q. q.lo2) (λ q. q.hi2) now.args.self.old.t1.now now.args.self.old.t2.now 0 0 fb fa);
-  loop-stack-measure = λ now. now.budget.left;
-  loop-s = λ now. (now.budget.old.left ≤ now.budget-initial.old.left)
-      × ((fb fa : ℕ) × frontier now.mark1.old now.mark2.old now.args.self.old.t1.now now.args.self.old.t2.now fb fa
-          × chain now.stack (λ q. q.lo1) (λ q. q.hi1) (λ q. q.lo2) (λ q. q.hi2) now.args.self.old.t1.now now.args.self.old.t2.now 0 0 now.s.lo1 now.s.lo2
-          × in_box now.s.lo1 now.s.hi1 now.s.lo2 now.s.hi2 now.args.self.old.t1.now now.args.self.old.t2.now fb fa);
-  loop-s-measure = λ now. now.budget.left;
-  loop-s-in-Some = λ now.
-      (fb fa : ℕ) × frontier now.mark1.old now.mark2.old now.args.self.old.t1.now now.args.self.old.t2.now fb fa
-          × chain now.stack (λ q. q.lo1) (λ q. q.hi1) (λ q. q.lo2) (λ q. q.hi2) now.args.self.old.t1.now now.args.self.old.t2.now 0 0 now.s.lo1 now.s.lo2
-          × in_box now.s.lo1 now.s.hi1 now.s.lo2 now.s.hi2 now.args.self.old.t1.now now.args.self.old.t2.now fb fa;
-  loop-s-in-Some-measure = λ now. now.s.hi1 - now.s.lo1;
-  loop-s-in-Some-2 = λ now.
-      (fb fa : ℕ) × frontier now.mark1.old now.mark2.old now.args.self.old.t1.now now.args.self.old.t2.now fb fa
-          × chain now.stack (λ q. q.lo1) (λ q. q.hi1) (λ q. q.lo2) (λ q. q.hi2) now.args.self.old.t1.now now.args.self.old.t2.now 0 0 now.s.lo1 now.s.lo2
-          × in_box now.s.lo1 now.s.hi1 now.s.lo2 now.s.hi2 now.args.self.old.t1.now now.args.self.old.t2.now fb fa;
-  loop-s-in-Some-2-measure = λ now. now.s.hi1 - now.s.lo1;
-}
-
 abbrev pub post-find_hunk_start {𝓁} : post-find_hunk_start-given {𝓁, _}
 post-find_hunk_start = record {
   loop-start = λ now. (now.start ≤ now.pos) × (now.pos ≤ length now.changes.now)
@@ -396,12 +370,6 @@ histogram-find_lcs = record {
   loop-pos-measure = λ now. now.r.a1 - now.pos;
 }
 
-abbrev pub myers-impl-Myers-best_position {𝓁} : myers-impl-Myers-best_position-given {𝓁, _}
-myers-impl-Myers-best_position = record {
-  loop-k = λ now. ⊤;
-  loop-k-measure = λ now. positive_part ((now.k -ℤ now.search.kmin) +ℤ pos 2);
-}
-
 abbrev pub post-split_score {𝓁} : post-split_score-given {𝓁, _}
 post-split_score = record {
   loop-i = λ now. ⊤;
@@ -415,27 +383,6 @@ myers-should_prune_common_line = record {
   loop-i = λ now. ⊤;
   loop-i-measure = λ now. now.i;
   loop-j = λ now. ⊤;
-}
-
-abbrev pub myers-impl-Myers-step {𝓁} : myers-impl-Myers-step-given {𝓁, _}
-myers-impl-Myers-step = record {
-  loop-k = λ now.
-      (now.budget.old.left ≤ now.budget-initial.old.left)
-      × ((now.k <ℤ now.search.now.kmax) → (now.budget.old.left < now.budget-initial.old.left));
-  loop-k-measure = λ now. positive_part ((now.k -ℤ now.search.kmin) +ℤ pos 2);
-  loop-i = λ now. ⊤;
-  loop-i-measure = λ now. now.i;
-  loop-i-then-idx2-len2 = λ now. ⊤;
-  loop-i-then-idx2-len2-measure = λ now. now.s.hi1 - now.i;
-}
-
-abbrev pub myers-impl-Myers-split {𝓁} : myers-impl-Myers-split-given {𝓁, _}
-myers-impl-Myers-split = record {
-  loop-self = λ now.
-      (now.budget.old.left ≤ now.budget-initial.old.left)
-      × search_ok now.forward.dmin now.forward.kmin now.forward.kmax now.forward.dmax
-      × search_ok now.backward.dmin now.backward.kmin now.backward.kmax now.backward.dmax;
-  loop-self-measure = λ now. now.budget.left;
 }
 
 abbrev pub hunks-hunks_of {𝓁} : hunks-hunks_of-given {𝓁, _}
@@ -548,4 +495,113 @@ histogram-impl-Occurrences-clear = record {
   loop-i = λ now. firsts_in now.self.old.first now.before.now now.i now.b1
       × (length now.self.old.first ≡ length now.args.self.old.first)
       × (length now.self.old.count ≡ length now.args.self.old.first);
+}
+
+abbrev pub myers-impl-Myers-run {𝓁} : myers-impl-Myers-run-given {𝓁, _}
+myers-impl-Myers-run = record {
+  loop-stack = λ now. (now.budget.old.left ≤ now.budget-initial.old.left)
+      × (length now.self.old.kfwd ≡ length now.args.self.old.kfwd)
+      × (length now.self.old.kbwd ≡ length now.args.self.old.kbwd)
+      × ((fb fa : ℕ) × frontier now.mark1.old now.mark2.old now.args.self.old.t1.now now.args.self.old.t2.now fb fa
+          × chain now.stack (λ q. q.lo1) (λ q. q.hi1) (λ q. q.lo2) (λ q. q.hi2) now.args.self.old.t1.now now.args.self.old.t2.now 0 0 fb fa);
+  loop-stack-measure = λ now. now.budget.left;
+  loop-s = λ now. (now.budget.old.left ≤ now.budget-initial.old.left)
+      × (length now.self.old.kfwd ≡ length now.args.self.old.kfwd)
+      × (length now.self.old.kbwd ≡ length now.args.self.old.kbwd)
+      × ((fb fa : ℕ) × frontier now.mark1.old now.mark2.old now.args.self.old.t1.now now.args.self.old.t2.now fb fa
+          × chain now.stack (λ q. q.lo1) (λ q. q.hi1) (λ q. q.lo2) (λ q. q.hi2) now.args.self.old.t1.now now.args.self.old.t2.now 0 0 now.s.lo1 now.s.lo2
+          × in_box now.s.lo1 now.s.hi1 now.s.lo2 now.s.hi2 now.args.self.old.t1.now now.args.self.old.t2.now fb fa);
+  loop-s-measure = λ now. now.budget.left;
+  loop-s-in-Some = λ now.
+      (fb fa : ℕ) × frontier now.mark1.old now.mark2.old now.args.self.old.t1.now now.args.self.old.t2.now fb fa
+          × chain now.stack (λ q. q.lo1) (λ q. q.hi1) (λ q. q.lo2) (λ q. q.hi2) now.args.self.old.t1.now now.args.self.old.t2.now 0 0 now.s.lo1 now.s.lo2
+          × in_box now.s.lo1 now.s.hi1 now.s.lo2 now.s.hi2 now.args.self.old.t1.now now.args.self.old.t2.now fb fa;
+  loop-s-in-Some-measure = λ now. now.s.hi1 - now.s.lo1;
+  loop-s-in-Some-2 = λ now.
+      (fb fa : ℕ) × frontier now.mark1.old now.mark2.old now.args.self.old.t1.now now.args.self.old.t2.now fb fa
+          × chain now.stack (λ q. q.lo1) (λ q. q.hi1) (λ q. q.lo2) (λ q. q.hi2) now.args.self.old.t1.now now.args.self.old.t2.now 0 0 now.s.lo1 now.s.lo2
+          × in_box now.s.lo1 now.s.hi1 now.s.lo2 now.s.hi2 now.args.self.old.t1.now now.args.self.old.t2.now fb fa;
+  loop-s-in-Some-2-measure = λ now. now.s.hi1 - now.s.lo1;
+}
+
+abbrev pub myers-step {𝓁} : myers-step-given {𝓁, _}
+myers-step = record {
+  loop-k = λ now.
+      (now.budget.old.left ≤ now.budget-initial.old.left)
+      × ((now.k <ℤ now.search.now.kmax) → (now.budget.old.left < now.budget-initial.old.left))
+      × ((now.search.now.kmin -ℤ pos 2) ≤ℤ now.k) × (now.k ≤ℤ now.search.now.kmax)
+      × (((now.search.now.kmax -ℤ now.k) %ℤ pos 2) ≡ pos 0)
+      × (length now.kv.old ≡ length now.kv-initial.old)
+      × framed now.kv-initial.old now.kv.old now.base now.search.now.kmax
+      × layer_stepped now.search.now.back (span now.s.now.lo1 now.s.now.hi1) (span now.s.now.lo2 now.s.now.hi2)
+          now.kv.old now.base (now.k +ℤ pos 2) now.search.now.kmax
+      × ((o : _) → now.other ≡ Some o →
+          apart now.search.now.back now.kv.old now.okv.now now.base (now.k +ℤ pos 2) now.search.now.kmax
+              o.now.kmin o.now.kmax)
+      × ((now.snaked ≡ true) ⊎ (now.snaked ≡ false));
+  loop-k-measure = λ now. positive_part ((now.k -ℤ now.search.kmin) +ℤ pos 2);
+}
+
+abbrev pub myers-step_cell {𝓁} : myers-step_cell-given {𝓁, _}
+myers-step_cell = record {
+  loop-i = λ now.
+      (pos now.i ≡ pos now.s.now.lo1 +ℤ (now.idx1 -ℤ now.off))
+      × (pos now.j ≡ pos now.s.now.lo2 +ℤ (now.idx2 -ℤ now.off))
+      × (pos 0 ≤ℤ now.off) × (now.s.now.lo1 ≤ now.i) × (now.s.now.lo2 ≤ now.j)
+      × (now.idx1 ≤ℤ now.len1) × (now.idx2 ≤ℤ now.len2)
+      × (now.len1 ≡ span now.s.now.lo1 now.s.now.hi1) × (now.len2 ≡ span now.s.now.lo2 now.s.now.hi2);
+  loop-i-measure = λ now. now.i;
+  loop-i-then-idx2-len2 = λ now.
+      (pos now.i ≡ pos now.s.now.lo1 +ℤ (now.idx1 +ℤ now.off))
+      × (pos now.j ≡ pos now.s.now.lo2 +ℤ (now.idx2 +ℤ now.off))
+      × (pos 0 ≤ℤ now.off) × (now.i ≤ now.s.now.hi1) × (now.j ≤ now.s.now.hi2)
+      × (pos 0 ≤ℤ now.idx1) × (pos 0 ≤ℤ now.idx2);
+  loop-i-then-idx2-len2-measure = λ now. now.s.hi1 - now.i;
+}
+
+abbrev pub myers-best_position {𝓁} : myers-best_position-given {𝓁, _}
+myers-best_position = record {
+  loop-k = λ now.
+      ((now.search.now.kmin -ℤ pos 2) ≤ℤ now.k) × (now.k ≤ℤ now.search.now.kmax)
+      × (((now.search.now.kmax -ℤ now.k) %ℤ pos 2) ≡ pos 0)
+      × (((now.k ≡ now.search.now.kmax) × best_init now.search.now.back now.best_distance now.best_idx1)
+          ⊎ ((now.k <ℤ now.search.now.kmax)
+              × (pos 0 ≤ℤ now.best_idx1) × (now.best_idx1 ≤ℤ span now.s.now.lo1 now.s.now.hi1)
+              × (pos 0 ≤ℤ (now.best_distance -ℤ now.best_idx1)) × ((now.best_distance -ℤ now.best_idx1) ≤ℤ span now.s.now.lo2 now.s.now.hi2)));
+  loop-k-measure = λ now. positive_part ((now.k -ℤ now.search.kmin) +ℤ pos 2);
+}
+
+abbrev pub myers-found_snake {𝓁} : myers-found_snake-given {𝓁, _}
+myers-found_snake = record {
+  loop-k = λ now.
+      (now.len1 ≡ span now.s.now.lo1 now.s.now.hi1) × (now.len2 ≡ span now.s.now.lo2 now.s.now.hi2)
+      × ((now.search.now.kmin -ℤ pos 2) ≤ℤ now.k) × (now.k ≤ℤ now.search.now.kmax)
+      × (((now.search.now.kmax -ℤ now.k) %ℤ pos 2) ≡ pos 0)
+      × ((0 < now.best_score) →
+          (pos 0 ≤ℤ now.best.0) × (now.best.0 ≤ℤ now.len1) × (pos 0 ≤ℤ now.best.1) × (now.best.1 ≤ℤ now.len2));
+  loop-k-measure = λ now. positive_part ((now.k -ℤ now.search.kmin) +ℤ pos 2);
+}
+
+abbrev pub myers-split {𝓁} : myers-split-given {𝓁, _}
+myers-split = record {
+  round = λ now.
+      (now.forward.back ≡ false) × (now.backward.back ≡ true)
+      × (now.forward.dmin ≡ pos 0 -ℤ span now.s.now.lo2 now.s.now.hi2) × (now.forward.dmax ≡ span now.s.now.lo1 now.s.now.hi1)
+      × (now.backward.dmin ≡ pos 0 -ℤ span now.s.now.lo2 now.s.now.hi2) × (now.backward.dmax ≡ span now.s.now.lo1 now.s.now.hi1)
+      × layer_at false (span now.s.now.lo1 now.s.now.hi1) (span now.s.now.lo2 now.s.now.hi2) now.kf.old now.base
+          now.forward.kmin now.forward.kmax (pos now.ec)
+      × layer_at true (span now.s.now.lo1 now.s.now.hi1) (span now.s.now.lo2 now.s.now.hi2) now.kb.old now.base
+          now.backward.kmin now.backward.kmax (pos now.ec)
+      × hot_at false (span now.s.now.lo1 now.s.now.hi1) (span now.s.now.lo2 now.s.now.hi2) now.kf.old now.base
+          now.forward.kmin now.forward.kmax (pos now.ec)
+      × ((now.is_odd ≡ false) →
+          hot_at true (span now.s.now.lo1 now.s.now.hi1) (span now.s.now.lo2 now.s.now.hi2) now.kb.old now.base
+            now.backward.kmin now.backward.kmax (pos now.ec))
+      × (((now.is_odd ≡ true)
+            × ((((span now.s.now.lo1 now.s.now.hi1 -ℤ span now.s.now.lo2 now.s.now.hi2) -ℤ pos 1) %ℤ pos 2) ≡ pos 0))
+          ⊎ ((now.is_odd ≡ false)
+            × (((span now.s.now.lo1 now.s.now.hi1 -ℤ span now.s.now.lo2 now.s.now.hi2) %ℤ pos 2) ≡ pos 0)))
+      × (((now.ec + now.ec) + now.budget.old.left) ≤ now.budget-initial.old.left)
+      × ((now.s.now.need_min ≡ false) → (now.ec ≡ 0) ⊎ (now.ec < now.max_cost));
+  round-measure = λ now. now.budget.left;
 }
