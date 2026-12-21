@@ -12,7 +12,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::fold::{fold_char, fold_str};
+use crate::fold::fold_str;
 
 ghost { use Rattle.exo_text_rt.specs.Plan as ptwin };
 pub use crate::keys::{TriKey, key_bytes, key_chars, key_of_str, text_keys, tri_key};
@@ -73,17 +73,26 @@ impl TrigramQuery {
     /// The requirement for a text that contains `literal`, compared case-insensitively:
     /// each of its three-character windows. Shorter than three characters gives `All`.
     pub fn literal(literal: &str) -> TrigramQuery {
-        let mut folded: Vec<char> = Vec::new();
-        for c in literal.chars() {
-            folded.push(fold_char(c));
+        TrigramQuery::literal_folded(&fold_str(literal))
+    }
+
+    /// The requirement for a folded text ([`fold_str`]) that contains `folded`, an
+    /// already folded literal: each of its three-character windows. Shorter than three
+    /// characters gives `All`.
+    pub fn literal_folded(folded: &str) -> TrigramQuery
+        ensures sound { (text : List ℕ) → ptwin.Occurs text folded.now → ptwin.holds text result }
+    {
+        let mut chars: Vec<char> = Vec::new();
+        for c in folded.chars() {
+            chars.push(c);
         }
         let mut parts: Vec<TrigramQuery> = Vec::new();
-        let mut i = 0;
-        while i + 3 <= folded.len() {
+        let mut i: usize = 0;
+        while i + 3 <= chars.len() {
             let mut tri = String::new();
-            tri.push(folded[i]);
-            tri.push(folded[i + 1]);
-            tri.push(folded[i + 2]);
+            tri.push(chars[i]);
+            tri.push(chars[i + 1]);
+            tri.push(chars[i + 2]);
             parts.push(TrigramQuery::Tri(tri));
             i += 1;
         }
@@ -193,7 +202,9 @@ impl TrigramQuery {
     /// The same requirement or a weaker one, with at most `max` trigrams. Parts of an
     /// `And` are dropped, evenly, until it fits; an `Or` cannot lose a branch, so one
     /// that does not fit becomes `All`.
-    pub fn limited(self, max: usize) -> TrigramQuery {
+    pub fn limited(self, max: usize) -> TrigramQuery
+        ensures sound { (text : List ℕ) → ptwin.holds text self → ptwin.holds text result }
+    {
         if self.terms() <= max {
             return self;
         }

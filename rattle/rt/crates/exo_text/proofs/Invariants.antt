@@ -8,13 +8,14 @@ from Rattle.exo_text_rt.crate.given use
     run-impl-Table-find-given, run-check_data-given, run-encode_run-given, run-parse_run-given, run-merge_runs-given,
     verify-split_lines-given, verify-count_lines-given, verify-terms_matching-given,
     verify-match_by_line-given, current-parse_current-given, current-run_file_digits-given,
-    digits-read_number-given, trigram-impl-TrigramQuery-literal-given, trigram-impl-TrigramQuery-limited-given,
+    digits-read_number-given, trigram-impl-TrigramQuery-literal_folded-given, trigram-impl-TrigramQuery-limited-given,
     trigram-impl-TrigramQuery-terms_at-size-type, trigram-impl-TrigramQuery-well_formed_at-size-type,
     trigram-impl-TrigramQuery-accepts_at-size-type, trigram-impl-TrigramQuery-accepts_at-given, trigram-from_set-given, trigram-impl-TrigramQuery-and-given, trigram-impl-TrigramQuery-or-given, rank-corpus_of-given, rank-file_weight-given, rank-rank-given,
     plan-impl-Parser-class-given, plan-impl-Parser-repetition-given, plan-impl-Parser-escape-given,
     store-impl-Stack-S-new-given, store-run_file_name-given
 from Rattle.exo_text_rt.specs.Text use newlines, last_from
 use Rattle.exo_text_rt.specs.Plan as ptwin
+from Rattle.core.specs.Text.Utf8 use encode_all
 from Rattle.exo_text_rt.specs.Store use decimal, ascii
 from Rattle.exo_text_rt.types use current-CURRENT_MAGIC
 from Rattle.exo_text_rt.specs.Digits use run_value, run_len
@@ -218,10 +219,13 @@ digits-read_number = record {
   loop-at-measure = λ now. length now.chars - now.at;
 }
 
-abbrev pub trigram-impl-TrigramQuery-literal {𝓁} : trigram-impl-TrigramQuery-literal-given {𝓁, _}
-trigram-impl-TrigramQuery-literal = record {
-  loop-c = λ now. ⊤;
-  loop-i = λ now. now.i ≤ length now.folded;
+-- The characters read so far spell what the text has given; then every window so far
+-- lies in any text that holds the literal.
+abbrev pub trigram-impl-TrigramQuery-literal_folded {𝓁} : trigram-impl-TrigramQuery-literal_folded-given {𝓁, _}
+trigram-impl-TrigramQuery-literal_folded = record {
+  loop-c = λ now. encode_all now.chars ++ now.c-iterator ≡ now.args.folded.now;
+  loop-i = λ now. (now.i ≤ length now.chars) × (encode_all now.chars ≡ now.args.folded.now)
+    × ((text : List ℕ) → ptwin.Occurs text now.args.folded.now → ptwin.every text now.parts);
 }
 
 -- Every recursive reading of a query stops at depth 80 (`MAX_QUERY_DEPTH`).
@@ -269,10 +273,14 @@ trigram-impl-TrigramQuery-accepts_at = record {
 
 abbrev pub trigram-impl-TrigramQuery-limited {𝓁} : trigram-impl-TrigramQuery-limited-given {𝓁, _}
 trigram-impl-TrigramQuery-limited = record {
-  loop-part = λ now. ⊤;
+  loop-part = λ now. (text : List ℕ) → ptwin.holds text now.args.self
+    → ptwin.every text now.part-iterator × ptwin.every text now.tris × ptwin.every text now.rest;
   loop-i = λ now. (length now.picked ≡ now.n) × (now.count ≤ now.i);
-  loop-tri = λ now. now.i + length now.tri-iterator ≡ length now.picked;
-  loop-part-2 = λ now. ⊤;
+  loop-tri = λ now. (now.i + length now.tri-iterator ≡ length now.picked)
+    × ((text : List ℕ) → ptwin.holds text now.args.self
+        → ptwin.every text now.tri-iterator × ptwin.every text now.kept × ptwin.every text now.rest);
+  loop-part-2 = λ now. (text : List ℕ) → ptwin.holds text now.args.self
+    → ptwin.every text now.part-iterator × ptwin.every text now.kept;
 }
 
 -- Ranking's loops need no invariant beyond the facts of their types; each walks a list
