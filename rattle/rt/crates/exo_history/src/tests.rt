@@ -9,7 +9,14 @@ use crate::*;
 
 const REPO: &str = "example.test/acme/shop";
 
+/// A source of these commits; none of the tests holds 2^32 of them.
+#[partial]
+pub(crate) fn source_of(commits: Vec<SourceCommit>) -> Source {
+    Source::new(commits).unwrap()
+}
+
 /// An id whose first byte is `n`, so that ids sort by `n`.
+#[partial]
 pub(crate) fn id(n: u8) -> Oid {
     let mut raw = [0u8; 20];
     raw[0] = n;
@@ -17,18 +24,22 @@ pub(crate) fn id(n: u8) -> Oid {
     Oid::from_raw(&raw).unwrap()
 }
 
+#[partial]
 pub(crate) fn commit(oid: Oid, time: i64, parents: &[Oid]) -> SourceCommit {
     SourceCommit { oid, time, parents: parents.to_vec() }
 }
 
+#[partial]
 fn hexes(oids: &[Oid]) -> Vec<String> {
     oids.iter().map(|o| o.to_hex()).collect()
 }
 
+#[partial]
 fn order_of(graph: &Graph) -> Vec<String> {
     graph.commits().iter().map(|row| row.oid.to_hex()).collect()
 }
 
+#[partial]
 fn walk_all(graph: &Graph, lookup: &Lookup, source: &Source, range: &Range) -> core::result::Result<Vec<String>, String> {
     let mut walk = match Walk::new(graph, lookup, source, REPO, range) {
         Ok(walk) => walk,
@@ -63,6 +74,7 @@ struct Story {
     c5: Oid,
 }
 
+#[partial]
 fn story() -> (Story, Vec<SourceCommit>) {
     let s = Story { c1: id(70), c2: id(10), b1: id(90), b2: id(30), c3: id(50), c4: id(20), c5: id(60) };
     let commits = vec![
@@ -78,9 +90,10 @@ fn story() -> (Story, Vec<SourceCommit>) {
 }
 
 #[test]
+#[partial]
 fn the_rows_of_a_small_history() {
     let (s, commits) = story();
-    let source = Source::new(commits);
+    let source = source_of(commits);
     let (graph, stats) = build(&source, &s.c5).unwrap();
     assert_eq!(stats.commits, 7);
     assert!(!stats.rewritten);
@@ -106,9 +119,10 @@ fn the_rows_of_a_small_history() {
 }
 
 #[test]
+#[partial]
 fn log_in_both_orders_with_paging() {
     let (s, commits) = story();
-    let source = Source::new(commits);
+    let source = source_of(commits);
     let (graph, _) = build(&source, &s.c5).unwrap();
     let lookup = Lookup::new(&graph);
     let chain = Range::all(true);
@@ -153,9 +167,10 @@ fn log_in_both_orders_with_paging() {
 }
 
 #[test]
+#[partial]
 fn ranges_by_since_and_until() {
     let (s, commits) = story();
-    let source = Source::new(commits);
+    let source = source_of(commits);
     let (graph, _) = build(&source, &s.c5).unwrap();
     let lookup = Lookup::new(&graph);
     // Off the chain: `until` b2 walks its own first-parent chain.
@@ -177,7 +192,7 @@ fn ranges_by_since_and_until() {
     assert_eq!(walk_all(&graph, &lookup, &source, &range).unwrap_err(), "not_found");
     let mut more = story().1;
     more.push(commit(id(200), 1_800_000_000, &[s.c5]));
-    let wider = Source::new(more);
+    let wider = source_of(more);
     let range = Range { until: Some(id(200)), ..Range::all(true) };
     assert_eq!(walk_all(&graph, &lookup, &wider, &range).unwrap_err(), "not_indexed");
     // A `since` the graph lacks but the source has: what it reaches is read from there.
@@ -189,10 +204,11 @@ fn ranges_by_since_and_until() {
 }
 
 #[test]
+#[partial]
 fn a_history_that_starts_at_a_missing_parent() {
     let (s, commits) = story();
     let without_b1: Vec<SourceCommit> = commits.into_iter().filter(|c| c.oid.to_hex() != s.b1.to_hex()).collect();
-    let source = Source::new(without_b1);
+    let source = source_of(without_b1);
     let (graph, _) = build(&source, &s.c5).unwrap();
     assert_eq!(order_of(&graph), hexes(&[s.c1, s.c2, s.b2, s.c3, s.c4, s.c5]));
     assert_eq!(hexes(graph.parents_of(2)), hexes(&[s.b1]));
@@ -202,9 +218,10 @@ fn a_history_that_starts_at_a_missing_parent() {
 }
 
 #[test]
+#[partial]
 fn extending_follows_the_chain_and_rebuilds_when_it_moves_away() {
     let (s, commits) = story();
-    let source = Source::new(commits);
+    let source = source_of(commits);
     let (graph, _) = build(&source, &s.c2).unwrap();
     assert_eq!(order_of(&graph), hexes(&[s.c1, s.c2]));
     let (graph, stats) = extend(graph, &source, &s.c5).unwrap();
@@ -226,6 +243,7 @@ fn extending_follows_the_chain_and_rebuilds_when_it_moves_away() {
 }
 
 #[test]
+#[partial]
 fn ids_and_hex() {
     let raw: Vec<u8> = (0..32).collect();
     let long = Oid::from_raw(&raw).unwrap();
@@ -247,10 +265,11 @@ fn ids_and_hex() {
 // ---------------------------------------------------------------------------
 
 #[test]
+#[partial]
 fn a_first_parent_cycle_is_named() {
     // a <- b <- c <- a along first parents.
     let (a, b, c) = (id(1), id(2), id(3));
-    let source = Source::new(vec![commit(a, 3, &[c]), commit(b, 2, &[a]), commit(c, 1, &[b])]);
+    let source = source_of(vec![commit(a, 3, &[c]), commit(b, 2, &[a]), commit(c, 1, &[b])]);
     let error = build(&source, &a).err().unwrap();
     assert_eq!(error.code(), "internal");
     assert_eq!(error.message(), format!("commit {} is its own ancestor", a.to_hex()));
@@ -258,17 +277,18 @@ fn a_first_parent_cycle_is_named() {
     assert_eq!(error.code(), "internal");
     // A commit that is its own first parent.
     let me = id(9);
-    let source = Source::new(vec![commit(me, 1, &[me])]);
+    let source = source_of(vec![commit(me, 1, &[me])]);
     assert_eq!(build(&source, &me).err().unwrap().code(), "internal");
     let flags = ancestors(&source, &me).unwrap();
     assert_eq!(flags, vec![true]);
 }
 
 #[test]
+#[partial]
 fn a_cycle_through_a_second_parent_ends() {
     // root <- x <- y (merge of x and z), z's first parent is y: a cycle y -> z -> y.
     let (root, x, y, z) = (id(1), id(2), id(3), id(4));
-    let source = Source::new(vec![
+    let source = source_of(vec![
         commit(root, 10, &[]),
         commit(x, 20, &[root]),
         commit(y, 30, &[x, z]),
@@ -299,9 +319,10 @@ fn a_cycle_through_a_second_parent_ends() {
 }
 
 #[test]
+#[partial]
 fn ids_given_twice_keep_the_first() {
     let (a, b) = (id(1), id(2));
-    let source = Source::new(vec![commit(b, 5, &[a]), commit(a, 1, &[]), commit(b, 9, &[]), commit(a, 7, &[b])]);
+    let source = source_of(vec![commit(b, 5, &[a]), commit(a, 1, &[]), commit(b, 9, &[]), commit(a, 7, &[b])]);
     assert_eq!(source.len(), 2);
     assert_eq!(source.commits()[0].time, 1);
     assert_eq!(source.commits()[1].time, 5);
@@ -310,9 +331,10 @@ fn ids_given_twice_keep_the_first() {
 }
 
 #[test]
+#[partial]
 fn duplicate_and_missing_parents() {
     let (a, b, absent) = (id(1), id(2), id(3));
-    let source = Source::new(vec![commit(a, 1, &[absent, absent]), commit(b, 2, &[a, a, absent, b])]);
+    let source = source_of(vec![commit(a, 1, &[absent, absent]), commit(b, 2, &[a, a, absent, b])]);
     let (graph, _) = build(&source, &b).unwrap();
     assert_eq!(order_of(&graph), hexes(&[a, b]));
     assert_eq!(graph.parents().len(), 6);
@@ -330,8 +352,9 @@ fn duplicate_and_missing_parents() {
 }
 
 #[test]
+#[partial]
 fn an_empty_source_and_an_empty_graph() {
-    let source = Source::new(Vec::new());
+    let source = source_of(Vec::new());
     assert_eq!(build(&source, &id(1)).err().unwrap().code(), "not_found");
     let graph = Graph::new();
     assert!(graph.head().is_none());
@@ -346,6 +369,7 @@ fn an_empty_source_and_an_empty_graph() {
 pub(crate) struct Rng(pub(crate) u64);
 
 impl Rng {
+    #[partial]
     pub(crate) fn next(&mut self) -> u64 {
         self.0 ^= self.0 >> 12;
         self.0 ^= self.0 << 25;
@@ -353,6 +377,7 @@ impl Rng {
         self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
     }
 
+    #[partial]
     pub(crate) fn below(&mut self, n: usize) -> usize {
         (self.next() % n as u64) as usize
     }
@@ -360,6 +385,7 @@ impl Rng {
 
 /// Random commits with random parents among all the others: cycles, self-parents,
 /// repeated and missing parents, and times that tie.
+#[partial]
 pub(crate) fn hostile_commits(seed: u64, count: usize) -> Vec<SourceCommit> {
     let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let mut commits = Vec::new();
@@ -375,11 +401,12 @@ pub(crate) fn hostile_commits(seed: u64, count: usize) -> Vec<SourceCommit> {
 }
 
 #[test]
+#[partial]
 fn random_hostile_graphs_end() {
     for seed in 1..=60u64 {
         let commits = hostile_commits(seed, 12);
         let heads: Vec<Oid> = commits.iter().map(|c| c.oid).collect();
-        let source = Source::new(commits);
+        let source = source_of(commits);
         for head in &heads {
             match build(&source, head) {
                 Ok((graph, _)) => {

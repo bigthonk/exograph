@@ -22,7 +22,6 @@ pub struct Oid {
 
 impl Oid {
     /// From 20 or 32 raw bytes; `None` for any other length.
-    #[total]
     pub fn from_raw(raw: &[u8]) -> Option<Oid> {
         let kind = if raw.len() == 20 {
             0
@@ -42,7 +41,6 @@ impl Oid {
     }
 
     /// The id whose bytes are all zero (a SHA-1 id). No commit has it in practice.
-    #[total]
     pub fn zero() -> Oid
         ensures { result ≡ zero_oid }
     {
@@ -50,7 +48,6 @@ impl Oid {
     }
 
     /// 20 for SHA-1, 32 for SHA-256.
-    #[total]
     pub fn len(&self) -> usize
         ensures { result ≤ 32 }
     {
@@ -58,13 +55,11 @@ impl Oid {
     }
 
     /// The 20 or 32 bytes of the hash.
-    #[total]
     pub fn as_bytes(&self) -> &[u8] {
         &self.bytes[..self.len()]
     }
 
     /// The bytes as they are compared: the hash padded to 32 bytes, then the kind.
-    #[total]
     pub fn bytes(&self) -> &[u8]
         ensures { result.now ≡ self.now.bytes }
     {
@@ -72,7 +67,6 @@ impl Oid {
     }
 
     /// 40 or 64 lowercase hex digits, which is how git writes ids.
-    #[total]
     pub fn to_hex(&self) -> String {
         let mut out = String::with_capacity(64);
         for &byte in self.as_bytes() {
@@ -83,14 +77,12 @@ impl Oid {
     }
 }
 
-#[total]
 fn hex_digit(n: u8) -> char {
     let n = n % 16;
     if n < 10 { (b'0' + n) as char } else { (b'a' + (n - 10)) as char }
 }
 
 /// How two ids order: the order of `exo_git::Oid`.
-#[total]
 pub fn oid_cmp(a: &Oid, b: &Oid) -> Ordering
     ensures { result ≡ text_cmp a.now.bytes b.now.bytes }
 {
@@ -98,7 +90,6 @@ pub fn oid_cmp(a: &Oid, b: &Oid) -> Ordering
 }
 
 /// Whether two ids are the same.
-#[total]
 pub fn same_oid(a: &Oid, b: &Oid) -> bool
     ensures { result ≡ true → a.now ≡ b.now }
 {

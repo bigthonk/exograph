@@ -19,7 +19,6 @@ pub struct Lookup {
 
 impl Lookup {
     /// `by_time` holds every commit number once, sorted by `NewestFirst`.
-    #[total]
     pub fn new(graph: &Graph) -> Lookup
         ensures sorted {
             sorting.Sorted (sorting.compare (rows.stamps_of graph.now.commits) types.order-Order.NewestFirst)
@@ -49,7 +48,6 @@ impl Lookup {
     }
 
     /// The chain position of a commit.
-    #[total]
     pub fn ord_of(&self, seq: u32) -> Option<u32> {
         let seq = seq as usize;
         if seq < self.chain_ord.len() && self.chain_ord[seq] != NONE {
@@ -59,12 +57,10 @@ impl Lookup {
         }
     }
 
-    #[total]
     pub fn chain_ord(&self) -> &[u32] {
         self.chain_ord.as_slice()
     }
 
-    #[total]
     pub fn by_time(&self) -> &[u32]
         ensures { result.now ≡ self.now.by_time }
     {

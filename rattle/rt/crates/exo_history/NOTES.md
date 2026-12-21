@@ -15,7 +15,7 @@ Rattle (`.rt`) with contracts, AnTT specs and proofs. Its crate and Bazel target
 | `lookup.rt`: `Lookup` | `lookup.rs` | `chain_ord` and `by_time` |
 | `walk.rt`: `Range`, `Walk`, `reached` | `query.rs` | The walks of a range, with cursors |
 | `order.rt`, `oid.rt` | `Vec::sort_by`, `exo_git::Oid` | The three orders, binary insertion, ids |
-| `gitload.rt`: `load`, `from_git`, `to_git` | `gitsource.rs` (commits) | Reading the commits from a repository on disk with `exo_git` |
+| `gitload.rt`: `load`, `load_from`, `from_git`, `to_git` | `gitsource.rs` (commits) | Reading the commits from a repository on disk with `exo_git` |
 
 Not ported: the rows that are not about the commit graph (strings, authors, subjects,
 changes, symbols, touches, contribution signals, notes), the codec, and the queries
@@ -24,12 +24,14 @@ fields the walks read.
 
 ## What is proved
 
-`bazel build //rt/crates/exo_history:exo_history_rt` proves all of the following. No
-goal is left open, and nothing uses `proved = False`, `unproved` or an axiom.
+`bazel build //rt/crates/exo_history:exo_history_rt` proves all of the following, with
+no goal left open and no `proved = False`, `unproved` or axiom. That covers every
+function but those of `gitload`, which are `#[unconfined] #[partial]` and outside the
+proofs (see Not proved).
 
-- **Every walk ends, on any input.** Every function in `oid`, `order`, `source`,
-  `graph`, `ingest`, `lookup` and `walk` is `#[total]`: no panic, and every loop has a
-  measure (`proofs/Invariants.antt`) that the proof shows falls on each pass. Nothing
+- **Every walk ends, on any input.** The crate is `#![total]`, so every function in
+  `oid`, `order`, `source`, `graph`, `ingest`, `lookup` and `walk` is total: no panic,
+  and every loop has a measure (`proofs/Invariants.antt`) that the proof shows falls on each pass. Nothing
   assumes the graph is a DAG: the source can hold cycles, commits that are their own
   parents, repeated or missing parents and repeated ids, and the graph's fields can
   hold anything. The measures:
@@ -42,8 +44,10 @@ goal is left open, and nothing uses `proved = False`, `unproved` or an axiom.
     does; `Walk::next` moves one position along a list each pass
     (`next + (length seqs + length by_time - at)`); the binary searches halve `hi - lo`.
   Plain Rattle makes every `+`, `-`, cast and index a proof obligation, so nothing
-  overflows or reads out of bounds either. Commit numbers are `u32`, as in the twin:
-  past 2^32 commits `build` says so (`too_many`).
+  overflows or reads out of bounds either. Commit numbers are `u32`, as in the twin,
+  and stop below `NONE`: `build` and `extend` promise (`bounded`) a graph of at most
+  2^32 - 1 commits, and say `too_many` past that; `Source::new` refuses more than
+  2^32 - 1 commits rather than dropping any.
 - **The orders are total and leave no ties.** `order::compare` is proved equal to
   `specs.Order.compare`: `NewestFirst` is committer time descending, `OldestFirst`
   time ascending, `ById` neither; then id ascending (bytes, so that the order is
@@ -55,15 +59,23 @@ goal is left open, and nothing uses `proved = False`, `unproved` or an axiom.
   binary insertion (`place`, `insert_sorted`, `insert_new`, each with a functional
   contract). `build` and `extend` promise that `by_oid` is strictly sorted `ById` and
   holds exactly the numbers of the graph's commits; `Lookup::new` promises the same of
-  `by_time` and `NewestFirst`.
-- **The order is determined by the rows alone.** `proofs/Facts.antt` proves
+  `by_time` and `NewestFirst` for any graph of at most 2^32 - 1 commits, which every
+  graph from `build` or `extend` is (their `bounded` clause).
+- **`Source::find` is sound:** a position it returns is in bounds and holds a commit
+  with the id asked for (`found`). That a `None` means the id is absent rests on the
+  source being sorted by id, which is not a contract (see Not proved).
+- **The visiting orders are fixed by the rows.** `proofs/Facts.antt` proves
   `sorted_unique` (two lists strictly sorted by a total order, with the same members,
   are equal) and its instance `determined`: two lists that meet those `sorted` and
-  `members` clauses for the same rows are one list. So `by_oid` and `by_time` do not
-  depend on how the commits came in, on hash order, or on which pushes built the graph;
-  the twin's stable `sort_by` gives the same list, since its ties go by number too.
-  Rattle functions have no hidden state, so every walk, which reads only the graph, the
-  lookup and the source, is a function of them.
+  `members` clauses for the same rows are one list. So `by_oid` and `by_time` are
+  functions of the commit rows (ids, times, numbers) alone: not of the order the
+  commits came in, of hash order, or of which pushes built the graph. The twin's stable
+  `sort_by` gives that same list, since its ties go by number too.
+- **Determinism, and what it does not cover.** Every function here is a function of
+  its arguments: there is no hash iteration, randomness, clock or global state. With
+  the above, a walk's output is fixed by the graph (rows, parents, chain), the source
+  and the range. That this output is the twin's (the numbering, and each walk's order)
+  is tested, not proved: there is no functional spec of either (see Not proved).
 - **The walks keep their bookkeeping consistent:** `push_parents`, `push_missing` and
   `mark_parents` keep the flags' length and do not raise the measure; `insert_commit`
   and `ensure` only add rows; `extend`'s chain loop keeps `i ≤ length chain`.
@@ -78,12 +90,20 @@ goal is left open, and nothing uses `proved = False`, `unproved` or an axiom.
   be the next step; the walks' invariants would then say "the flags are what the
   stack's commits reach, plus what is marked".
 - **`extend` equals `build`** is the twin's documented promise. It is checked by the
-  tests (after every build, to every other head), not proved.
-- **`Walk` yields each commit at most once** is not a contract. Tested.
+  tests (from every build to every head), not proved.
+- **`Source::new` sorts by id with each id once**, and so **`find` finds every id the
+  source holds**, are not contracts: `find`'s `found` clause covers what it returns,
+  not what it misses. A missed id would read as a missing commit (where history
+  starts); the differential tests would see it.
+- **A walk need not yield distinct commits.** Off the chain, a first-parent cycle in
+  the graph's rows makes `own_chain` repeat commits until it has as many as the graph,
+  as the twin's does. The tests check that no walk is longer than the graph.
 - **`gitload`** reads a repository through `exo_git`, a crate whose root is a `.rs` file,
-  so its functions are `#[unconfined]` and promise memory safety only. Its loop ends
-  in practice (each id is visited once, and there are at most `limit`), but that is not
-  proved. Everything it hands on is checked by the `#[total]` code.
+  so its functions are `#[unconfined] #[partial]` and promise memory safety only. Its
+  loop ends in practice (each id is visited once, and at most `limit` commits are
+  read), but that is not proved. Everything it hands on is checked by the total code.
+  An id `exo_git` refuses (none should be: every `Oid` is 20 or 32 bytes) is an
+  `internal` error, not skipped.
 - **The tests are proved safe only.** `src/tests.rt` and `src/differential.rt` are in the
   Rust dialect, and the differential tests are `#[unconfined]` because they call the
   twin.
@@ -95,7 +115,10 @@ The differential tests check that these give the same results on the same inputs
 - **`Source` is a list, not a trait.** The twin reads commits on demand through its
   `Source` trait (git on disk, or `MemRepo`). Here a `Source` holds the commits up front,
   sorted by id, and finds them by binary search; `gitload::load` reads the commits a
-  head reaches from disk into one. A repeated id keeps its first commit.
+  head reaches from disk into one, and `load_from` those several heads reach. So a range
+  that names a commit outside the source (a `since` on a branch the head does not
+  reach) is `not_found` here where `RepoSource` would read it from git: load the source
+  from those commits too. A repeated id keeps its first commit.
   Missing commits read as `not_found` with the message `no commit {oid}`, as `MemRepo`
   words it (`RepoSource` passes on `exo_git`'s message).
 - **No hash sets.** The twin's `HashSet<Oid>` and `HashMap<Oid, u32>` are flags by
@@ -106,6 +129,8 @@ The differential tests check that these give the same results on the same inputs
   sorted at each step, which is what the proofs reason about. That is O(n log n)
   comparisons but O(n²) element moves; `std` has no verified O(n log n) sort yet (see
   Library gaps). `extend` re-sorts all of `by_oid` rather than merging the new numbers in.
+- **2^32 - 1 commits, not 2^32.** The twin numbers a commit 0xffff_ffff, which is also
+  its `NONE`; here numbering stops one short, and a source of more commits is refused.
 - **Ids are 33 bytes.** `Oid` is the 32 bytes padded with zeros and then the kind (0 for
   SHA-1, 1 for SHA-256), so that byte order is `exo_git::Oid`'s derived `Ord`.
 - **`Walk` is one struct** with a mode and the fields of all three of the twin's
@@ -115,7 +140,7 @@ The differential tests check that these give the same results on the same inputs
 
 ## Tests
 
-`bazel test //rt/crates/exo_history:exo_history_rt_test` runs 17 tests:
+`bazel test //rt/crates/exo_history:exo_history_rt_test` runs 18 tests:
 
 - `src/tests.rt` (12): the twin's story graph (`tests_mem.rs`) with its rows, chain,
   `by_oid`, `chain_ord` and `by_time` spelled out; the log in both orders, with pages of
@@ -127,7 +152,7 @@ The differential tests check that these give the same results on the same inputs
   `reached` from every commit), repeated ids, repeated and missing parents, empty
   sources and graphs, and 60 random graphs of 12 commits with random parents among all
   of them (cycles, self-parents, ties) built from every head.
-- `src/differential.rt` (5): one list of commits through this crate and through
+- `src/differential.rt` (6): one list of commits through this crate and through
   `//rust/crates/exo_history` (`test_deps`), the twin reading it with `TwinSource`, an
   implementation of its `Source` trait. For each history, from every id (every commit,
   every parent, and two ids that are nowhere): `first_parent_chain` with three stops
@@ -135,16 +160,25 @@ The differential tests check that these give the same results on the same inputs
   `chain_ord`, `by_time`, `ord_of`, `commit_seq`, `parents_of` and `reached` from every
   number, and errors by code and message; then the walks of 27 ranges (3 fixed, 24
   random `since`/`until`/`after`/`at`/`first_parent`/`merges`) and every commit as an
-  `after` and an `at` cursor both ways, results and errors; then `extend` from six
-  builds to eight heads, against the twin and against `build`. The corpus: the story
-  with and without `b1`, 40 random DAGs of 3 to 32 commits grown as the twin's
-  `random_history` grows them (branches, merges, a skewed clock), 40 random hostile
-  graphs, a history where every commit has the same time, a first-parent cycle, a
-  cycle through merges, self-parents, repeated ids and the empty history. Also ids to
-  `exo_git` and back, and `oid_cmp` against `exo_git::Oid`'s `Ord`.
+  `after` and an `at` cursor both ways, results and errors, and no walk longer than the
+  graph; then `extend` from every build to every id, against the twin and against
+  `build`. The corpus: the story with and without `b1`, 40 random DAGs of 3 to 32
+  commits (branches, merges, a skewed clock; half of them mix SHA-1 and SHA-256 ids),
+  40 random hostile graphs, a history where every commit has the same time, a
+  first-parent cycle, a cycle through merges, self-parents, repeated ids and the empty
+  history. Also ids to `exo_git` and back, and `oid_cmp` and `same_oid` against
+  `exo_git::Oid`'s `Ord` and `==` on 4,000 random pairs of either kind that share
+  prefixes.
+  - On disk: a bare repository written by the test (loose objects in stored-block zlib,
+    named by `exo_git::hash_object`) holding the story, a root whose parent is missing
+    (a shallow clone) and a side branch. `gitload::load` and `load_from` against the
+    twin's `RepoSource` over the same repository: what a head reaches, the `limit`, a
+    head that is not there (the same `not_found` and message), and from every head the
+    same graph and the walks of 75 ranges (each id as `since`, `until`, `after` and `at`,
+    both ways).
 
-Planting a bug in the walk (`> 1` parents for a merge made `> 2`) fails 8 of the 17,
-4 of them differential.
+Planting a bug in the walk (`> 1` parents for a merge made `> 2`) failed 8 of the 17
+tests of the first version, 4 of them differential.
 
 ## Library gaps
 
@@ -174,12 +208,12 @@ Planting a bug in the walk (`> 1` parents for a merge made `> 2`) fails 8 of the
 
 | Part | Files | Lines | Without blanks and comments |
 | --- | --- | ---: | ---: |
-| Code | `src/` (9 files, tests aside) | 1,500 | 1,192 |
+| Code | `src/` (9 files, tests aside) | 1,479 | 1,162 |
 | Specs | `specs/*.antt` | 70 | 46 |
 | Proofs | `proofs/*.antt` | 546 | 456 |
-| Tests | `src/tests.rt`, `src/differential.rt` | 911 | 781 |
+| Tests | `src/tests.rt`, `src/differential.rt` | 1,106 | 954 |
 
 On a warm Bazel cache, with `--local_resources=cpu=4`, a change to one module re-checks
 the crate in 6 to 9 s (`bazel build`, critical path), and `bazel test` builds and checks
-the test harness in about 40 to 50 s and runs the 17 tests in 0.3 s. A `.dev` run takes
+the test harness in about 40 to 50 s and runs the 18 tests in 0.5 s. A `.dev` run takes
 2 to 9 s.

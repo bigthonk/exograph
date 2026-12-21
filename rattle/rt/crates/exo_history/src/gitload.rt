@@ -10,6 +10,7 @@ use crate::source::{Error, Result, Source, SourceCommit};
 
 /// An `exo_git` id in this crate's form.
 #[unconfined]
+#[partial]
 pub fn from_git(oid: &exo_git::Oid) -> Oid {
     match Oid::from_raw(oid.as_bytes()) {
         Some(oid) => oid,
@@ -19,12 +20,22 @@ pub fn from_git(oid: &exo_git::Oid) -> Oid {
 
 /// This crate's id as an `exo_git` id.
 #[unconfined]
+#[partial]
 pub fn to_git(oid: &Oid) -> Option<exo_git::Oid> {
     exo_git::Oid::from_bytes(oid.as_bytes())
 }
 
+/// Ids as hex, joined by commas.
+#[unconfined]
+#[partial]
+fn oid_list(oids: &[Oid]) -> String {
+    let hex: Vec<String> = oids.iter().map(|o| o.to_hex()).collect();
+    hex.join(", ")
+}
+
 /// Where `oid` is or goes in `seen`, kept sorted by id: `Ok` when it is there.
 #[unconfined]
+#[partial]
 fn find_in(seen: &[Oid], oid: &Oid) -> core::result::Result<usize, usize> {
     let mut lo = 0;
     let mut hi = seen.len();
@@ -46,26 +57,36 @@ fn find_in(seen: &[Oid], oid: &Oid) -> core::result::Result<usize, usize> {
 /// repository lacks (a shallow clone) is where history starts; `head` itself must be
 /// there. Errors are mapped as the twin's `RepoSource` maps them.
 #[unconfined]
+#[partial]
 pub fn load(repo: &mut exo_git::Repo, head: &exo_git::Oid, limit: usize) -> Result<Source> {
-    let tip = from_git(head);
+    load_from(repo, core::slice::from_ref(head), limit)
+}
+
+/// The commits any of `heads` reaches, as [`load`]. A walk whose range names a commit
+/// the indexed head does not reach (a `since` on another branch) needs a source that
+/// holds it too, as the twin's `RepoSource`, which reads any commit of the repository.
+#[unconfined]
+#[partial]
+pub fn load_from(repo: &mut exo_git::Repo, heads: &[exo_git::Oid], limit: usize) -> Result<Source> {
+    let tips: Vec<Oid> = heads.iter().map(from_git).collect();
+    let mut stack: Vec<Oid> = tips.iter().rev().copied().collect();
     let mut seen: Vec<Oid> = Vec::new();
-    let mut stack: Vec<Oid> = vec![tip];
     let mut commits: Vec<SourceCommit> = Vec::new();
     while let Some(oid) = stack.pop() {
         let slot = match find_in(&seen, &oid) {
             Ok(_) => continue,
             Err(slot) => slot,
         };
-        if commits.len() >= limit {
-            return Err(Error::Internal(format!("more than {limit} commits reach {}", tip.to_hex())));
-        }
         seen.insert(slot, oid);
         let id = match to_git(&oid) {
             Some(id) => id,
-            None => continue,
+            None => return Err(Error::Internal(format!("commit {} has no exo_git id", oid.to_hex()))),
         };
         match repo.commit(&id) {
             Ok(commit) => {
+                if commits.len() >= limit {
+                    return Err(Error::Internal(format!("more than {limit} commits reach {}", oid_list(&tips))));
+                }
                 let mut parents: Vec<Oid> = Vec::with_capacity(commit.parents.len());
                 for parent in &commit.parents {
                     let parent = from_git(parent);
@@ -77,7 +98,7 @@ pub fn load(repo: &mut exo_git::Repo, head: &exo_git::Oid, limit: usize) -> Resu
                 commits.push(SourceCommit { oid, time: commit.time(), parents });
             }
             Err(exo_git::Error::NotFound(m)) => {
-                if same_oid(&oid, &tip) {
+                if tips.iter().any(|tip| same_oid(tip, &oid)) {
                     return Err(Error::NotFound(m));
                 }
             }
@@ -86,5 +107,5 @@ pub fn load(repo: &mut exo_git::Repo, head: &exo_git::Oid, limit: usize) -> Resu
             Err(other) => return Err(Error::Internal(format!("{other}"))),
         }
     }
-    Ok(Source::new(commits))
+    Source::new(commits)
 }

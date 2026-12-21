@@ -26,7 +26,6 @@ pub struct RefStats {
     pub rewritten: bool,
 }
 
-#[total]
 fn too_many(what: &str) -> Error {
     let mut text = String::from("the history index cannot number more than 2^32 ");
     text.push_str(what);
@@ -35,7 +34,6 @@ fn too_many(what: &str) -> Error {
 
 /// Like `source::push_parents`, for the walk of `ensure`: a parent that already has a
 /// number is flagged and not pushed, since the graph holds its ancestors too.
-#[total]
 fn push_missing(parents: &[Oid], source: &Source, known: &[u32], seen: &mut Vec<bool>, stack: &mut Vec<usize>)
     ensures shrinks { length stack.new + walks.unseen seen.new ≤ length stack.old + walks.unseen seen.old }
     ensures same_length { length seen.new ≡ length seen.old }
@@ -56,7 +54,6 @@ fn push_missing(parents: &[Oid], source: &Source, known: &[u32], seen: &mut Vec<
 }
 
 /// Adds the row of the commit at position `at` of the source, and returns its number.
-#[total]
 fn insert_commit(graph: &mut Graph, known: &mut Vec<u32>, source: &Source, at: usize) -> Result<u32>
     ensures grows { length graph.old.commits ≤ length graph.new.commits }
 {
@@ -64,8 +61,10 @@ fn insert_commit(graph: &mut Graph, known: &mut Vec<u32>, source: &Source, at: u
     if at >= commits.len() {
         return Err(Error::Internal(String::from("a commit position past the source")));
     }
+    // Numbers stop below `NONE` (0xffff_ffff), which `Lookup::chain_ord` uses for "off
+    // the chain", so a graph holds at most 2^32 - 1 commits.
     let seq = graph.commits.len();
-    if seq > 0xffff_ffff {
+    if seq >= 0xffff_ffff {
         return Err(too_many("commits"));
     }
     let commit = &commits[at];
@@ -87,7 +86,6 @@ fn insert_commit(graph: &mut Graph, known: &mut Vec<u32>, source: &Source, at: u
 /// its number. The graph is closed under ancestry, so the walk stops at each commit that
 /// has a number. What is missing is added by committer time, then id (`OldestFirst`),
 /// and the commit itself last.
-#[total]
 fn ensure(graph: &mut Graph, known: &mut Vec<u32>, source: &Source, stamps: &[Stamp], at: usize) -> Result<u32>
     ensures grows { length graph.old.commits ≤ length graph.new.commits }
 {
@@ -118,7 +116,6 @@ fn ensure(graph: &mut Graph, known: &mut Vec<u32>, source: &Source, stamps: &[St
 }
 
 /// Builds the graph of the ref whose head is `head`.
-#[total]
 pub fn build(source: &Source, head: &Oid) -> Result<(Graph, RefStats)>
     ensures sorted {
         (g : types.graph-Graph) (s : types.ingest-RefStats) → result ≡ Ok (g, s)
@@ -128,6 +125,10 @@ pub fn build(source: &Source, head: &Oid) -> Result<(Graph, RefStats)>
         (g : types.graph-Graph) (s : types.ingest-RefStats) → result ≡ Ok (g, s)
         → (y : ℕ) → sorting.mem y g.by_oid ≡ ltb y (length g.commits)
     }
+    ensures bounded {
+        (g : types.graph-Graph) (s : types.ingest-RefStats) → result ≡ Ok (g, s)
+        → length g.commits ≤ 4294967295
+    }
 {
     extend(Graph::new(), source, head)
 }
@@ -135,7 +136,6 @@ pub fn build(source: &Source, head: &Oid) -> Result<(Graph, RefStats)>
 /// Brings a graph up to `new_head`: the commits the new head reaches and the graph lacks
 /// are added, and the chain is extended. The result is the graph [`build`] gives for
 /// `new_head`. `by_oid` lists every commit number once, sorted by id.
-#[total]
 pub fn extend(graph: Graph, source: &Source, new_head: &Oid) -> Result<(Graph, RefStats)>
     ensures sorted {
         (g : types.graph-Graph) (s : types.ingest-RefStats) → result ≡ Ok (g, s)
@@ -144,6 +144,10 @@ pub fn extend(graph: Graph, source: &Source, new_head: &Oid) -> Result<(Graph, R
     ensures members {
         (g : types.graph-Graph) (s : types.ingest-RefStats) → result ≡ Ok (g, s)
         → (y : ℕ) → sorting.mem y g.by_oid ≡ ltb y (length g.commits)
+    }
+    ensures bounded {
+        (g : types.graph-Graph) (s : types.ingest-RefStats) → result ≡ Ok (g, s)
+        → length g.commits ≤ 4294967295
     }
 {
     let tip = graph.head();

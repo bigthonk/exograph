@@ -33,7 +33,6 @@ pub struct Range {
 
 impl Range {
     /// The whole history, along the chain or not.
-    #[total]
     pub fn all(first_parent: bool) -> Range {
         Range { since: None, until: None, first_parent, after: None, at: None, merges: false }
     }
@@ -69,14 +68,12 @@ pub struct Walk {
     found: bool,
 }
 
-#[total]
 fn expired(mark: &Oid, repo_id: &str) -> Error {
     let mut tail = String::from(" is no longer in this range of ");
     tail.push_str(repo_id);
     Error::CursorExpired(about("commit ", mark, tail.as_str()))
 }
 
-#[total]
 fn in_repo(first: &str, oid: &Oid, middle: &str, repo_id: &str, last: &str) -> String {
     let mut tail = String::from(middle);
     tail.push_str(repo_id);
@@ -90,7 +87,6 @@ impl Walk {
     ///
     /// `not_found` when a bound is not a commit of the source, `not_indexed` when `until`
     /// has no row, `cursor_expired` when the cursor is not on the chain range.
-    #[total]
     pub fn new(graph: &Graph, lookup: &Lookup, source: &Source, repo_id: &str, range: &Range) -> Result<Walk> {
         let head = match graph.head() {
             Some(head) => head,
@@ -250,7 +246,6 @@ impl Walk {
     }
 
     /// The next commit of the range, by number.
-    #[total]
     pub fn next(&mut self, graph: &Graph, lookup: &Lookup) -> Option<u32> {
         'visit: loop {
             let seq = match self.mode {
@@ -320,7 +315,6 @@ impl Walk {
     }
 
     /// After the walk: `cursor_expired` when the cursor's commit never came by.
-    #[total]
     pub fn finish(&self, repo_id: &str) -> Result<()> {
         match &self.begin {
             Some(mark) => {
@@ -338,7 +332,6 @@ impl Walk {
 /// The first-parent chain of `seq`, read from the parents the graph holds, up to a hidden
 /// commit or a parent with no row. A chain is no longer than the graph, so bytes that
 /// claim a cycle end here.
-#[total]
 fn own_chain(graph: &Graph, seq: u32, hidden: &Option<Vec<bool>>) -> Vec<u32> {
     let mut seqs: Vec<u32> = Vec::new();
     let mut next = Some(seq);
@@ -366,7 +359,6 @@ fn own_chain(graph: &Graph, seq: u32, hidden: &Option<Vec<bool>>) -> Vec<u32> {
 
 /// The chain position (plus one) that `since` excludes up to and including; 0 when it
 /// excludes nothing.
-#[total]
 fn since_stop(graph: &Graph, lookup: &Lookup, source: &Source, until_ord: u32, since: &Option<Oid>) -> Result<usize> {
     let since = match since {
         Some(since) => since,
@@ -402,7 +394,6 @@ fn since_stop(graph: &Graph, lookup: &Lookup, source: &Source, until_ord: u32, s
 
 /// A flag per commit of the graph: `seq` reaches it (itself included). Read from the
 /// parents the graph holds; a parent without a row is where history starts.
-#[total]
 pub fn reached(graph: &Graph, seq: u32) -> Vec<bool> {
     let mut flags = vec![false; graph.len()];
     let mut stack: Vec<u32> = Vec::new();
@@ -418,7 +409,6 @@ pub fn reached(graph: &Graph, seq: u32) -> Vec<bool> {
 }
 
 /// Sets the flag of each parent of `at` that has a row and was clear, and pushes it.
-#[total]
 fn mark_parents(graph: &Graph, at: u32, flags: &mut Vec<bool>, stack: &mut Vec<u32>)
     ensures shrinks { length stack.new + walks.unseen flags.new ≤ length stack.old + walks.unseen flags.old }
     ensures same_length { length flags.new ≡ length flags.old }
@@ -439,7 +429,6 @@ fn mark_parents(graph: &Graph, at: u32, flags: &mut Vec<bool>, stack: &mut Vec<u
 
 /// A flag per commit of the graph: `since` reaches it, so a range that starts after
 /// `since` leaves it out. `since` need not have a row itself; then the source is asked.
-#[total]
 fn hidden_by(graph: &Graph, source: &Source, since: &Oid) -> Result<Vec<bool>> {
     match graph.commit_seq(since) {
         Some(seq) => return Ok(reached(graph, seq)),

@@ -39,7 +39,6 @@ pub enum Order {
 }
 
 /// The stamp of commit `at`; a zero stamp past the end, which sorted code never asks for.
-#[total]
 fn stamp_at(stamps: &[Stamp], at: u32) -> Stamp
     ensures { result ≡ sorting.stamp_at stamps.now at }
 {
@@ -48,7 +47,6 @@ fn stamp_at(stamps: &[Stamp], at: u32) -> Stamp
 }
 
 /// How commits `a` and `b` order.
-#[total]
 pub fn compare(stamps: &[Stamp], order: Order, a: u32, b: u32) -> Ordering
     ensures { result ≡ sorting.compare stamps.now order a b }
 {
@@ -64,7 +62,6 @@ pub fn compare(stamps: &[Stamp], order: Order, a: u32, b: u32) -> Ordering
 
 /// Where `x` goes in the strictly sorted `list`: every number before it orders before
 /// `x`, and `x` orders before none from it on.
-#[total]
 pub fn place(list: &[u32], stamps: &[Stamp], order: Order, x: u32) -> usize
     requires { sorting.Sorted (sorting.compare stamps.now order) list.now }
     ensures bound { result ≤ length list.now }
@@ -91,7 +88,6 @@ pub fn place(list: &[u32], stamps: &[Stamp], order: Order, x: u32) -> usize
 
 /// Inserts `x` into the strictly sorted `list`, which keeps it strictly sorted. `x`
 /// must not be in the list yet.
-#[total]
 pub fn insert_sorted(list: &mut Vec<u32>, stamps: &[Stamp], order: Order, x: u32)
     requires sorted { sorting.Sorted (sorting.compare stamps.now order) list.old }
     requires fresh { sorting.mem x list.old ≡ false }
@@ -104,7 +100,6 @@ pub fn insert_sorted(list: &mut Vec<u32>, stamps: &[Stamp], order: Order, x: u32
 }
 
 /// Inserts `x` into the strictly sorted `list` unless it is there already.
-#[total]
 pub fn insert_new(list: &mut Vec<u32>, stamps: &[Stamp], order: Order, x: u32)
     requires { sorting.Sorted (sorting.compare stamps.now order) list.old }
     ensures sorted { sorting.Sorted (sorting.compare stamps.now order) list.new }
@@ -118,7 +113,6 @@ pub fn insert_new(list: &mut Vec<u32>, stamps: &[Stamp], order: Order, x: u32)
 }
 
 /// Whether `list[at]` is `x`.
-#[total]
 fn holds_at(list: &[u32], at: usize, x: u32) -> bool
     ensures found { result ≡ true → get_elem? list.now at ≡ Some x }
     ensures missing { result ≡ false → (v : ℕ) → get_elem? list.now at ≡ Some v → v ≢ x }
@@ -127,7 +121,6 @@ fn holds_at(list: &[u32], at: usize, x: u32) -> bool
 }
 
 /// The numbers `0..count`, sorted.
-#[total]
 pub fn sorted_range(stamps: &[Stamp], order: Order, count: u32) -> Vec<u32>
     ensures sorted { sorting.Sorted (sorting.compare stamps.now order) result }
     ensures members { (y : ℕ) → sorting.mem y result ≡ ltb y count }

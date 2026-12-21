@@ -38,38 +38,32 @@ pub struct Graph {
 
 impl Graph {
     /// A graph of no commits.
-    #[total]
     pub fn new() -> Graph {
         Graph { commits: Vec::new(), parents: Vec::new(), by_oid: Vec::new(), chain: Vec::new() }
     }
 
-    #[total]
     pub fn len(&self) -> usize
         ensures { result ≡ length self.now.commits }
     {
         self.commits.len()
     }
 
-    #[total]
     pub fn commits(&self) -> &[CommitRow]
         ensures { result.now ≡ self.now.commits }
     {
         self.commits.as_slice()
     }
 
-    #[total]
     pub fn parents(&self) -> &[Oid] {
         self.parents.as_slice()
     }
 
-    #[total]
     pub fn by_oid(&self) -> &[u32]
         ensures { result.now ≡ self.now.by_oid }
     {
         self.by_oid.as_slice()
     }
 
-    #[total]
     pub fn chain(&self) -> &[u32]
         ensures { result.now ≡ self.now.chain }
     {
@@ -77,7 +71,6 @@ impl Graph {
     }
 
     /// The indexed head: the newest commit of the chain.
-    #[total]
     pub fn head(&self) -> Option<Oid> {
         let seq = match self.chain.last() {
             Some(seq) => *seq as usize,
@@ -87,14 +80,12 @@ impl Graph {
     }
 
     /// The id of commit `seq`, if there is one.
-    #[total]
     pub fn oid_of(&self, seq: u32) -> Option<Oid> {
         let seq = seq as usize;
         if seq < self.commits.len() { Some(self.commits[seq].oid) } else { None }
     }
 
     /// The number of the commit with this id.
-    #[total]
     pub fn commit_seq(&self, oid: &Oid) -> Option<u32> {
         let mut lo = 0;
         let mut hi = self.by_oid.len();
@@ -114,7 +105,6 @@ impl Graph {
     }
 
     /// The parents of a commit, first parent first; none for a number with no row.
-    #[total]
     pub fn parents_of(&self, seq: u32) -> &[Oid] {
         let i = seq as usize;
         if i >= self.commits.len() {
@@ -126,7 +116,6 @@ impl Graph {
     }
 
     /// The stamps the orders of `crate::order` read: each commit's id and time.
-    #[total]
     pub fn stamps(&self) -> Vec<Stamp>
         ensures { result ≡ rows.stamps_of self.now.commits }
     {
@@ -134,7 +123,6 @@ impl Graph {
     }
 }
 
-#[total]
 pub(crate) fn stamps_of(commits: &[CommitRow]) -> Vec<Stamp>
     ensures { result ≡ rows.stamps_of commits.now }
 {

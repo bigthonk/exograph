@@ -12,6 +12,7 @@ use crate::order::{Order, Stamp, sorted_range};
 use std::cmp::Ordering;
 
 ghost { use Rattle.exo_history_rt.specs.Walks as walks };
+ghost { from native.List use get_elem? };
 
 /// Why a call failed, with the twin's error codes (contract 3.3).
 #[derive(Drop, Debug)]
@@ -28,7 +29,6 @@ pub enum Error {
 
 impl Error {
     /// The contract's error code.
-    #[total]
     pub fn code(&self) -> &'static str {
         match self {
             Error::NotFound(_) => "not_found",
@@ -38,7 +38,6 @@ impl Error {
         }
     }
 
-    #[total]
     pub fn message(&self) -> &str {
         match self {
             Error::NotFound(m) => m.as_str(),
@@ -52,7 +51,6 @@ impl Error {
 pub type Result<T> = core::result::Result<T, Error>;
 
 /// `first` followed by the id in hex and then `last`.
-#[total]
 pub fn about(first: &str, oid: &Oid, last: &str) -> String {
     let mut text = String::from(first);
     text.push_str(oid.to_hex().as_str());
@@ -61,7 +59,6 @@ pub fn about(first: &str, oid: &Oid, last: &str) -> String {
 }
 
 /// `NotFound`, worded as the twin's in-memory repository words it.
-#[total]
 pub fn no_commit(oid: &Oid) -> Error {
     Error::NotFound(about("no commit ", oid, ""))
 }
@@ -83,14 +80,17 @@ pub struct Source {
 }
 
 impl Source {
-    /// Keeps the first of the commits that share an id.
-    #[total]
-    pub fn new(commits: Vec<SourceCommit>) -> Source {
+    /// Keeps the first of the commits that share an id. `internal` past 2^32 - 1
+    /// commits, which no graph could number.
+    pub fn new(commits: Vec<SourceCommit>) -> Result<Source> {
+        if commits.len() > 0xffff_ffff {
+            return Err(Error::Internal(String::from("a source cannot hold more than 2^32 - 1 commits")));
+        }
         let mut stamps: Vec<Stamp> = Vec::with_capacity(commits.len());
         for commit in commits.as_slice() {
             stamps.push(Stamp { oid: commit.oid, time: commit.time });
         }
-        let count = if commits.len() > 0xffff_ffff { 0xffff_ffff } else { commits.len() as u32 };
+        let count = commits.len() as u32;
         let order = sorted_range(stamps.as_slice(), Order::ById, count);
         let mut sorted: Vec<SourceCommit> = Vec::with_capacity(order.len());
         for &at in order.as_slice() {
@@ -106,17 +106,15 @@ impl Source {
                 }
             }
         }
-        Source { commits: sorted }
+        Ok(Source { commits: sorted })
     }
 
-    #[total]
     pub fn len(&self) -> usize
         ensures { result ≡ length self.now.commits }
     {
         self.commits.len()
     }
 
-    #[total]
     pub fn commits(&self) -> &[SourceCommit]
         ensures { result.now ≡ self.now.commits }
     {
@@ -124,9 +122,12 @@ impl Source {
     }
 
     /// The position of the commit with this id.
-    #[total]
     pub fn find(&self, oid: &Oid) -> Option<usize>
-        ensures { (p : ℕ) → result ≡ Some p → p < length self.now.commits }
+        ensures bound { (p : ℕ) → result ≡ Some p → p < length self.now.commits }
+        ensures found {
+            (p : ℕ) (c : types.source-SourceCommit) → result ≡ Some p → get_elem? self.now.commits p ≡ Some c
+            → c.oid.bytes ≡ oid.now.bytes
+        }
     {
         let mut lo = 0;
         let mut hi = self.commits.len();
@@ -141,7 +142,6 @@ impl Source {
         None
     }
 
-    #[total]
     pub fn has_commit(&self, oid: &Oid) -> bool {
         match self.find(oid) {
             Some(_) => true,
@@ -150,7 +150,6 @@ impl Source {
     }
 
     /// The parents of the commit at a position; none past the end.
-    #[total]
     pub fn parents_at(&self, at: usize) -> &[Oid] {
         if at < self.commits.len() { self.commits[at].parents.as_slice() } else { &[] }
     }
@@ -158,7 +157,6 @@ impl Source {
 
 /// Sets the flag of each parent's position that was clear and pushes the position on
 /// `stack`. A parent the source lacks is where history starts.
-#[total]
 pub fn push_parents(parents: &[Oid], source: &Source, seen: &mut Vec<bool>, stack: &mut Vec<usize>)
     ensures shrinks { length stack.new + walks.unseen seen.new ≤ length stack.old + walks.unseen seen.old }
     ensures same_length { length seen.new ≡ length seen.old }
@@ -179,7 +177,6 @@ pub fn push_parents(parents: &[Oid], source: &Source, seen: &mut Vec<bool>, stac
 /// The first-parent history of `head`, head first, back to the root or to `stop` (left
 /// out). The flag says whether `stop` was reached. `not_found` when `head` is not in the
 /// source, `internal` when a commit is its own first-parent ancestor.
-#[total]
 pub fn first_parent_chain(source: &Source, head: &Oid, stop: Option<&Oid>) -> Result<(Vec<Oid>, bool)> {
     let mut commits: Vec<Oid> = Vec::new();
     let mut seen = vec![false; source.len()];
@@ -220,7 +217,6 @@ pub fn first_parent_chain(source: &Source, head: &Oid, stop: Option<&Oid>) -> Re
 
 /// A flag per position of the source: `tip` reaches it, itself included. `not_found`
 /// when `tip` is not in the source.
-#[total]
 pub fn ancestors(source: &Source, tip: &Oid) -> Result<Vec<bool>> {
     let start = match source.find(tip) {
         Some(at) => at,

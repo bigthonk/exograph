@@ -12,7 +12,7 @@ rattle_library(
         # #[unconfined].
         "//rust/crates/exo_git",
     ],
-    # The differential tests (src/tests/differential.rt) run the twin on the same inputs.
+    # The differential tests (src/differential.rt) run the twin on the same inputs.
     test_deps = ["//rust/crates/exo_history"],
     # The tests name their repository with a &str const.
     const_eval = True,
