@@ -728,7 +728,7 @@ reads. Nothing needed was missing (searched with `grep -RnE 'fn NAME\b'` over
 | of which the fourth (`cs_lex`, `cs_scan`, and `run_until` in `brace`) | 3,802 |
 | of which the fifth (`c_lex`, `c_scan`, and `extract`'s dispatch) | 2,763 |
 | of which the sixth (`cpp_scan`, and `extract`'s dispatch) | 4,681 |
-| Tests (`tests.rt`, `scan_tests.rt`, `cases.rt`) | 4,846 |
+| Tests (`tests.rt`, `scan_tests.rt`, `cases.rt`) | 4,853 |
 | Specs (`specs/*.antt`) | 372 |
 | Proofs (`proofs/*.antt`) | 2,260 |
 
