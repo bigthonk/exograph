@@ -10,8 +10,8 @@ Dependencies: the native `//rt/crates/exo_access:exo_access_rt` and
 `exo_vault_rt`. No Rust crate is a dependency of the library. The differential tests
 use `test_deps` on `//rust/crates/exo_config` and the Rust crates its arguments need.
 
-The crate is 6,341 lines of code besides the tests (1,134), the differential tests
-(839) and the corpus (1,287). The specs are 515 lines and the proofs 2,601. A later
+The crate is 6,462 lines of code besides the tests (1,151), the differential tests
+(839) and the corpus (1,287). The specs are 629 lines and the proofs 2,905. A later
 split that keeps each piece near a thousand lines is the TOML reader (`lexer`,
 `strings`, `scalar`, `datetime`, `events`, `document`, `value`, `error`) apart from
 the typed config (`raw`, `plain`, `config`, `init`).
@@ -21,7 +21,7 @@ the typed config (`raw`, `plain`, `config`, `init`).
 `bazel build //rt/crates/exo_config:exo_config_rt` proves the library theorem and
 the tests theorem. No goal uses `proved = False`.
 
-- **Totality.** The crate is `#![total]`, and 225 of its 230 functions outside
+- **Totality.** The crate is `#![total]`, and 226 of its 231 functions outside
   the tests are total: they end, do no IO, and discharge every index, slice, cast
   and overflow. The five `#[partial]` ones do IO (see "Not total"). Loops have
   invariants and measures in `proofs/Invariants.antt`. Recursion of `on_array` and
@@ -150,7 +150,7 @@ the tests theorem. No goal uses `proved = False`.
   (below), and `differential_defaults` checks the three settings tables absent,
   empty and set, in all 27 combinations.
   `empty_settings_tables` in `src/tests.rt` checks the empty tables on their own.
-  `bazel test //rt/crates/exo_config:exo_config_rt_test` passed, 49 tests.
+  `bazel test //rt/crates/exo_config:exo_config_rt_test` passed, 53 tests.
 
 `Value`, `Item`, `Array`, `Entry` and `Table` recur through `BTreeMap`, so they
 have hand-written `Drop`, `Clone`, `Debug` and `Default`, and models in
@@ -324,4 +324,4 @@ From `rattle/`:
 /home/ubuntu/.cache/prove-slot.sh bazel --output_base=$HOME/.cache/bz-exo_config_rt --host_jvm_args=-Xmx2g test --override_module=rattle=/home/ubuntu/rattle/rattle --disk_cache=/home/ubuntu/.cache/bazel-disk-cache --experimental_disk_cache_gc_max_size=100G --local_resources=cpu=4 --local_resources=memory=8192 --nocache_test_results //rt/crates/exo_config:exo_config_rt_test
 ```
 
-The proved build completed successfully. The test run passed: 52 passed, 0 failed.
+The proved build completed successfully. The test run passed: 53 passed, 0 failed.
