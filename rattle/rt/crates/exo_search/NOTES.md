@@ -24,7 +24,6 @@ crate that is not marked total. Each such function names its callee in its modul
 | `search` (`hits.rt`) | `collect` |
 | the derives of `CodeQuery`, `Found`, `Request`, `SearchResult` | `exo_text_rt`'s derived `PartialEq` on `Pattern`, `CodeSearch`, `GroupBy` and `Group`, and `Pattern`'s `Default` |
 | `repo.rt`, the IO edge (but `RepoSource::new`, `cached_bytes`, `clear_cache`, which are total) | `exo_git_rt`'s `Repo::open`, `resolve_rev`, `blob`, `blob_size`; `exo_git_rt`'s `Error` `Display`; `exo_text_rt`'s `IndexError` `Debug`; `exo_code_rt::index_commit` (the Rust `exo_syntax`); `exo_text_rt`'s `TrigramDir`; `std::fs::create_dir_all`, `Path::display` and `std::io::Error`'s `Display`; `RepoSource` and `RepoSearch` are `#[partial]` types since dropping a `Repo` may do IO |
-| hand-written `Debug` impls | `std::fmt` |
 
 Functions that read contents through `BlobSource::read`, which may do IO, are
 `#[unconfined]`.
@@ -49,7 +48,7 @@ repository test compares the two graphs by their encodings.
 | `order.rt` | paging, the served order of hits and groups | plain, total |
 | `required.rt` | the shortest required literal, and the better of two sets | plain, total |
 | `matcher.rt` | `Matcher`: the compiled pattern over `exo_regex_rt` | plain; total |
-| `index.rt` | `CodeIndex`, `text_batch`, `memory_index` | plain; total but `CodeIndex`'s hand-written `Debug` |
+| `index.rt` | `CodeIndex`, `text_batch`, `memory_index` | plain; total |
 | `collect.rt` | `collect`: candidates, verification, symbols | plain; `annotate`, `definition_line` total, `collect` and the `CodeQuery`/`Found` derives partial |
 | `hits.rt` | `search`: order, page, hits, groups | plain; `order`, `score_share`, `hits`, `group_counts`, `validate`, `Request::new` total; `search` and the `Request`/`SearchResult` derives partial |
 | `repo.rt` | `open_search`, `sync_text_dir`, `RepoSource` | plain; the IO edge, partial but for `RepoSource::new`, `cached_bytes`, `clear_cache` |
@@ -363,8 +362,11 @@ All give the same results on the same inputs; the differential tests check it.
   derived impls but was refused on a generic struct with no derives (`CodeIndex<S>`,
   which now derives `Drop` and needs no mark), and
   `#[unconfined]` is not accepted on a type at all (on a `Copy` type it gave an
-  unrelated `false ≡ true` error). Hand-written `Debug` impls marked
-  `#[partial] #[unconfined]` work; `core::fmt` is not in scope there, `std::fmt` is.
+  unrelated `false ≡ true` error). Hand-written `Debug` impls work; `core::fmt` is not
+  in scope there, `std::fmt` is. `CodeIndex`'s is `#[total]` (relative to `S`'s
+  `Debug`): `debug_struct` over its fields, `exo_git_rt`'s derived `Oid` `Debug` and
+  `exo_text_rt`'s derived `TrigramIndex<S>` `Debug` all pass; a planted loop in it fails
+  the build.
 - `.rt` files reject invisible characters such as U+200D even inside string literals;
   the ported test uses `\u{200D}`.
 - `ghost { … }` imports are per file, not per crate.
