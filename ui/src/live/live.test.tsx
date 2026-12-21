@@ -3,10 +3,11 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { SessionProvider } from '../app/session';
+import { subscribeAtlas, type AtlasSignal } from '../atlas/firing';
 import { KeyboardContext, useKeyboard } from '../keyboard/context';
 import { useCharacterKeys } from '../keyboard/useCharacterKeys';
 import { useOverlay } from '../keyboard/useOverlay';
@@ -83,6 +84,27 @@ function View({ onKey, onEscape }: { onKey: () => void; onEscape: () => void }) 
       {dialog ? <div role="dialog" aria-modal="true" aria-label="A view dialog" /> : null}
     </>
   );
+}
+
+/** Shows the router's path, to see a step open the atlas. */
+function Where() {
+  return <p data-testid="where">{useLocation().pathname}</p>;
+}
+
+/** A source with one read of a note, for click-to-focus. */
+function readSource() {
+  return createFixtureSource({
+    events: [
+      finishedCall({
+        seq: 1,
+        tool: 'read',
+        args_summary: 'handbook.md',
+        subject: { kind: 'note', vault: 'org', note: 'handbook.md' },
+      }),
+    ],
+    delayMs: 0,
+    gapMs: 0,
+  });
 }
 
 function renderHost(
@@ -297,6 +319,45 @@ describe('the live trace drawer', () => {
     expect(await screen.findByRole('dialog', { name: 'A view dialog' })).toBeInTheDocument();
     await user.keyboard('{Escape}');
     expect(screen.getByRole('log', { name: 'Live trace' })).toBeInTheDocument();
+  });
+
+  it('focuses a step’s places on the open atlas when the step is clicked', async () => {
+    const heard: AtlasSignal[] = [];
+    const unsubscribe = subscribeAtlas((signal) => {
+      heard.push(signal);
+    });
+    try {
+      const user = userEvent.setup();
+      renderHost(readSource(), '/atlas', <Where />);
+      await user.click(await screen.findByRole('button', { name: /trace/i }));
+      const log = await screen.findByRole('log', { name: 'Live trace' });
+      await user.click(await within(log).findByRole('button', { name: /handbook/ }));
+      expect(heard).toEqual([{ type: 'focus', places: [{ vault: 'org', note: 'handbook.md' }] }]);
+      expect(screen.getByTestId('where')).toHaveTextContent('/atlas');
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('opens the atlas from another view, then focuses the step once it listens', async () => {
+    const user = userEvent.setup();
+    renderHost(readSource(), '/search', <Where />);
+    await user.click(await screen.findByRole('button', { name: /trace/i }));
+    const log = await screen.findByRole('log', { name: 'Live trace' });
+    await user.click(await within(log).findByRole('button', { name: /handbook/ }));
+    expect(screen.getByTestId('where')).toHaveTextContent('/atlas');
+    // The atlas loads lazily: it starts listening a little later.
+    const heard: AtlasSignal[] = [];
+    const unsubscribe = subscribeAtlas((signal) => {
+      heard.push(signal);
+    });
+    try {
+      await waitFor(() => {
+        expect(heard).toEqual([{ type: 'focus', places: [{ vault: 'org', note: 'handbook.md' }] }]);
+      });
+    } finally {
+      unsubscribe();
+    }
   });
 
   it('keeps the latest session when older calls belong to another one', async () => {

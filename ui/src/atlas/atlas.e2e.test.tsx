@@ -4,7 +4,7 @@
 
 import { act, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../api/client';
 import { SESSION } from '../test/fixtures';
@@ -43,6 +43,10 @@ const search = (router: Awaited<ReturnType<typeof openAtlas>>['router']) =>
 
 beforeEach(() => {
   quietCanvas();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 describe('the atlas', () => {
@@ -452,6 +456,64 @@ describe('the atlas', () => {
       result.current.fire({ kind: 'hit', places: [{ vault: 'eng', note: firstNote.path }] });
       result.current.focus([{ vault: 'eng', note: firstNote.path }]);
     }).not.toThrow();
+  });
+
+  it('turns live firing on and off with its toggle and with l, off by default (spec 8.6)', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(() => new Promise<Response>(() => undefined));
+    vi.stubGlobal('fetch', fetch);
+    const user = userEvent.setup();
+    const { router } = await openAtlas();
+    const toggle = screen.getByRole('button', { name: 'Live firing' });
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    expect(toggle).toHaveAttribute('aria-keyshortcuts', 'l');
+    const events = () =>
+      fetch.mock.calls.filter(([url]) => typeof url === 'string' && url.startsWith('/api/events'));
+    const before = events().length;
+
+    // l is an atlas key: it needs focus in the tree or the toolbar (spec 6).
+    screen.getByRole('heading', { name: 'Atlas', level: 1 }).focus();
+    await user.keyboard('l');
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+
+    within(tree()).getAllByRole('treeitem')[0]?.focus();
+    await user.keyboard('l');
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    expect(search(router).live).toBe('1');
+    // While on, the atlas reads GET /api/events from now on (no from=oldest).
+    await waitFor(() => {
+      expect(events().length).toBe(before + 1);
+    });
+    expect(events().at(-1)?.[0]).toBe('/api/events');
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    expect(search(router).live).toBeUndefined();
+    expect(events().at(-1)?.[1]?.signal?.aborted).toBe(true);
+  });
+
+  it('opens with live firing on from the address', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => new Promise<Response>(() => undefined)),
+    );
+    await openAtlas('/atlas?live=1');
+    expect(screen.getByRole('button', { name: 'Live firing' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+  });
+
+  it('focuses a note through the live door once its vault has loaded', async () => {
+    const { result } = renderHook(() => useAtlasFiring());
+    const { router } = await openAtlas();
+    const target = secondNote;
+    act(() => {
+      result.current.focus([{ vault: 'eng', note: target.path }]);
+    });
+    await waitFor(() => {
+      expect(search(router).note).toBe(target.path);
+    });
+    expect(search(router).vault).toBe('eng');
   });
 
   it('lists its keys in the keyboard map', async () => {

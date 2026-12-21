@@ -2,17 +2,22 @@
 // `t` toggles the drawer when character keys are on and nothing is being typed.
 // The host renders once GET /api/trace is in the contract.
 
-import { useCallback, useEffect, useState } from 'react';
-import { useLocation } from 'react-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router';
 
 import { readToken } from '../api/token';
 import { useSession } from '../app/session-context';
+import { useAtlasFiring, type FiringPlace } from '../atlas/firing';
+import { eventPlaces } from '../atlas/live/pulse';
 import { useKeyboard } from '../keyboard/context';
 import { useCharacterKeys } from '../keyboard/useCharacterKeys';
 import { liveBackendServed } from './source';
 import { TraceDrawer } from './TraceDrawer';
 import type { LiveEvent, LiveSource } from './types';
 import { useLiveTrace } from './useLiveTrace';
+
+/** How long a step clicked away from the atlas waits for the atlas to open. */
+const PENDING_FOCUS_MS = 10_000;
 
 export function LiveHost({
   source,
@@ -77,12 +82,50 @@ export function LiveHost({
     signOut();
   }, [trace.status, trace.deniedToken, signOut]);
 
+  // Clicking a step focuses its places on the atlas (spec 8.6). Away from the atlas, the
+  // step opens it first, and the places are focused once the atlas is listening.
+  const navigate = useNavigate();
+  const { focus, isListening } = useAtlasFiring();
+  const pending = useRef<readonly FiringPlace[] | null>(null);
+  const [pendingAt, setPendingAt] = useState(0);
   const select = useCallback(
     (event: LiveEvent) => {
       onSelect?.(event);
+      const places = eventPlaces(event);
+      if (places.length === 0) return;
+      if (onAtlas && isListening()) {
+        focus(places);
+        return;
+      }
+      pending.current = places;
+      setPendingAt(performance.now());
+      if (!onAtlas) void navigate('/atlas');
     },
-    [onSelect],
+    [onSelect, onAtlas, isListening, focus, navigate],
   );
+  useEffect(() => {
+    if (!onAtlas || pendingAt === 0) return;
+    let frame = 0;
+    const attempt = () => {
+      const places = pending.current;
+      if (!places) return;
+      if (isListening()) {
+        pending.current = null;
+        focus(places);
+        return;
+      }
+      // The atlas loads lazily; give up after a while rather than focus much later.
+      if (performance.now() - pendingAt > PENDING_FOCUS_MS) {
+        pending.current = null;
+        return;
+      }
+      frame = requestAnimationFrame(attempt);
+    };
+    attempt();
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  }, [onAtlas, pendingAt, isListening, focus]);
 
   if (!served) return null;
 

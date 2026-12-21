@@ -44,6 +44,7 @@ import {
   type Filters,
   type LoadedVault,
 } from './model';
+import { useLiveFiring } from './live/useLiveFiring';
 import { AsOfBanner, Scrubber } from './Scrubber';
 import { folderRowId, noteRowId, pathTo, treeRows, vaultRowId, type TreeRow } from './tree';
 import { atlasSearch, inspectorHref, readAtlasLocation, type AtlasLocation } from './url';
@@ -341,6 +342,14 @@ export default function AtlasPage() {
     canvas.current?.frameNotes(set);
   }, [hood, selectedKey, scene]);
 
+  // Live firing (spec 8.6): off by default, and in the address as live=1 (spec 2).
+  // While on, events paint on the map.
+  const live = loc.live;
+  const liveStatus = useLiveFiring(live);
+  const toggleLive = useCallback(() => {
+    update({ live: !locRef.current.live }, 'replace');
+  }, [update]);
+
   const step = useCallback(
     (delta: number) => {
       if (!selectedKey) return;
@@ -383,6 +392,9 @@ export default function AtlasPage() {
     },
     ']': () => {
       if (inAtlasControls()) step(1);
+    },
+    l: () => {
+      if (inAtlasControls()) toggleLive();
     },
   });
   // Escape always works, even with character key shortcuts off (spec 6); an open
@@ -795,6 +807,8 @@ export default function AtlasPage() {
             onZoom={(f) => canvas.current?.zoomBy(f)}
             onFit={() => canvas.current?.fit()}
             onNeighbourhood={toggleHood}
+            live={live}
+            onToggleLive={toggleLive}
           />
         </div>
       }
@@ -803,6 +817,7 @@ export default function AtlasPage() {
         ref={frameRef}
         style={height ? { height } : undefined}
         data-atlas-held={snapshot.held}
+        data-live-firing={liveStatus}
         className="flex min-h-[420px] flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-sm"
       >
         <AsOfBanner asOf={asOf} resolved={resolved} />

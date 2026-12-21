@@ -51,6 +51,8 @@ export interface EngineInputs {
   onView: (view: ViewInfo) => void;
 }
 
+/** How long a focus request waits for its note to load. */
+const PENDING_FOCUS_MS = 10_000;
 /** A crisp frame is reused, moved and scaled, for at most this long while moving (spec 8.1). */
 const REUSE_MS = 200;
 /** After this long at rest, a crisp frame is always drawn. */
@@ -94,6 +96,12 @@ export class AtlasEngine {
   private snapshot: { canvas: HTMLCanvasElement; camera: Camera; at: number } | null = null;
   private restTimer = 0;
   private pulses: Array<{ pulse: LivePulse; start: number; duration: number }> = [];
+  /** A focus request whose note the scene does not have yet. */
+  private pendingFocus: {
+    places: readonly FiringPlace[];
+    until: number;
+    framed: boolean;
+  } | null = null;
   private readonly pulseLog = new Map<string, number[]>();
   private lastView = { lod: -1, zoom: 0, vaults: '' };
   private readonly cleanups: Array<() => void> = [];
@@ -156,6 +164,11 @@ export class AtlasEngine {
       this.camera = fitBounds(inputs.scene.world.bounds, this.viewport);
     }
     this.snapshot = null;
+    const pending = this.pendingFocus;
+    if (pending) {
+      if (performance.now() > pending.until) this.pendingFocus = null;
+      else this.focusPlaces(pending.places, pending);
+    }
     this.schedule();
   }
 
@@ -448,7 +461,12 @@ export class AtlasEngine {
     return this.pulses.map((p) => p.pulse);
   }
 
-  private focusPlaces(places: readonly FiringPlace[]) {
+  /**
+   * Flies to the places and selects the first note among them. A note the map has not
+   * loaded yet (the atlas just opened, or its vault loads on focus) is focused when a
+   * later scene has it, for up to PENDING_FOCUS_MS; meanwhile its vault is focused once.
+   */
+  private focusPlaces(places: readonly FiringPlace[], pending = this.pendingFocus) {
     const notes = places.flatMap((place) =>
       place.vault !== undefined && place.note !== undefined
         ? [noteKey(place.vault, place.note)]
@@ -456,12 +474,25 @@ export class AtlasEngine {
     );
     const first = notes.find((k) => this.inputs.scene.notes.has(k));
     if (first) {
+      this.pendingFocus = null;
       this.inputs.onSelectNote(first);
       this.frameNotes(notes);
       return;
     }
     const vault = places.find((p) => p.vault !== undefined)?.vault;
-    if (vault !== undefined) this.frameVault(vault);
+    const next =
+      pending?.places === places
+        ? pending
+        : { places, until: performance.now() + PENDING_FOCUS_MS, framed: false };
+    if (!next.framed && vault !== undefined && this.inputs.scene.world.byId.has(vault)) {
+      // Focusing the vault frames it and loads its notes; the note is selected when the
+      // scene that has it arrives.
+      this.inputs.onFocusVault(vault);
+      this.frameVault(vault);
+      next.framed = true;
+    }
+    const waiting = notes.length > 0 || !next.framed;
+    this.pendingFocus = waiting ? next : null;
   }
 
   // ---- pointer ----
@@ -492,6 +523,8 @@ export class AtlasEngine {
       const at = local(event);
       pointers.set(event.pointerId, at);
       this.flight = null;
+      // The user takes the map: a focus still waiting for its note is dropped.
+      this.pendingFocus = null;
       if (pointers.size === 2) {
         const [a, b] = [...pointers.values()];
         if (a && b)

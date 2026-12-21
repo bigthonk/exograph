@@ -37,6 +37,8 @@ export const atlas: Feature = {
     { keys: ['[', ']'], action: 'Atlas: previous or next note in the folder' },
     { keys: ['Enter'], action: 'Atlas: open the selected note in the Inspector' },
     { keys: ['Esc'], action: 'Atlas: clear the selection, then leave the neighbourhood' },
+    { keys: ['l'], action: 'Atlas: turn live firing on or off' },
+    { keys: ['t'], action: 'Atlas: open or close the trace drawer' },
     { keys: ['←', '→'], action: 'Scrubber: step one tick' },
     { keys: ['Home', 'End'], action: 'Scrubber: oldest tick, or now' },
   ],
