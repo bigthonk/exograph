@@ -196,7 +196,8 @@ fn to_listed(listed: &[RemoteRef]) -> Vec<Listed>
 
 /// What `Remote::ls_refs` promises of its listing (its `bounded` and `shaped` contracts),
 /// as the fetch reads it: at most 1,000,000 refs (`exo_smart_rt`'s `MAX_REFS`), and each
-/// id absent or 40 lower-case hex digits. A checkpoint: its requires are the proof that
+/// id absent or `specs.is_oid` (40 or 64 hex digits; `shaped` gives 40 lower-case ones,
+/// and only this weaker fact is required). A checkpoint: its requires are the proof that
 /// `update` gets these from `ls_refs`. `choose_listed` still checks each id, since
 /// [`choose`] takes any listing.
 #[total]

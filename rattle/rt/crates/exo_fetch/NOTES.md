@@ -245,9 +245,9 @@ the build fail.
   `space_at` and `space_before` carry bounds only.
 - **What `exo_smart_rt` returns.** `Remote::ls_refs` ensures a bound and each ref's
   shape (used above), and that it posted the `ls-refs` request; nothing yet ties the
-  refs to the bytes the server sent (`exo_smart_rt`'s NOTES.md, and item 4 below). `Remote::fetch` ensures that
-  the length it returns is at most the limit, but not that this is how many bytes went
-  into the sink; `fetch_objects` ignores that length, and its own check of the pack's
+  refs to the bytes the server sent (`exo_smart_rt`'s NOTES.md, and item 4 below).
+  `Remote::fetch` ensures that the length it returns is at most the limit, but not
+  that this is how many bytes went into the sink; `fetch_objects` ignores that length, and its own check of the pack's
   length is what bounds the write.
 - **The pack's objects.** `is_sealed` proves the trailer. Each object the walk reads
   is checked against its entry's id (`names_object`); the blobs it does not read are
@@ -307,9 +307,8 @@ the build fail.
   neither check, and would parse a corrupt copy instead. The second costs one more
   SHA-1 over each new object the walk reads, and a framed copy of it: commits, trees,
   tags, and blobs that are wants or a tag's target (a tag of a large blob doubles that
-  blob in memory while it is checked).
-  No contract of `check` says that the two refusals are made (the guards' results are
-  not carried into a clause); the test
+  blob in memory while it is checked). No contract of `check` says that the two
+  refusals are made (the guards' results are not carried into a clause); the test
   `the_walk_refuses_an_unsorted_index_or_an_object_that_is_not_its_id` checks both.
 - The walk turns a pack entry's id into a git id with `Oid::from_bytes`, and fails with
   "a pack id that is not 20 bytes" if that gives none. It cannot happen (`exo_pack_rt`'s
@@ -456,7 +455,7 @@ bytes.
 
 ## Size
 
-The crate is 2,169 lines of library `.rt` (1,752 that are neither blank nor comments),
+The crate is 2,170 lines of library `.rt` (1,752 that are neither blank nor comments),
 375 of spec, 1,135 of proof and 2,392 of tests. The library is above the thousand
 lines `CONVENTIONS.md` asks for. If it grows, split the total core (`names`, `choose`,
 `text`, `merge_count`) from the IO shell.
