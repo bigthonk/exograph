@@ -1,0 +1,146 @@
+-- The meaning of a stack of runs read through a `Source` (src/store.rt): what a lookup
+-- gives, and which documents are live.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, [], ℕ, Option, Some, drop, take, length, refl, cond, eqb, ◌+◌, ◌*◌, ◌∷◌, ◌≡◌, ◌≤◌
+from std.Path use ap, sym
+from Rattle.exo_text_rt.specs.Ids use id_list, uni, diff, ascending, skip, starts_with
+from Rattle.exo_text_rt.specs.Index use In, InKeys, bcase, asc_tail, asc_cons, asc_lt, uni_asc
+from RattleGenerated.Prelude use true, inl, inr
+from std.Path use subst
+from native.List use get_elem?
+from Rattle.exo_text_rt.specs.Run use RunData, Entry, Valid, Fits, TableOf, run_bytes, keys_of, bytes_lt
+
+take_nil : (n : ℕ) (l : List ℕ) → l ≡ [] → take n l ≡ l
+take_nil zero l e = sym e
+take_nil (suc n) [] e = refl
+take_nil (suc n) (x ∷ xs) e = absurd (cc e)
+
+-- The slice `start..start + n` of a list, as the library's `between` writes it.
+pub between_is : (l : List ℕ) (s n e : ℕ) → e ≡ s + n → drop s (take e l) ≡ take n (drop s l)
+between_is l zero n e h = let k : e ≡ n = omega (h) in ap (λ m. take m l) k
+between_is [] (suc s) n zero h = absurd (omega (h))
+between_is [] (suc s) n (suc e) h = sym (take_nil n [] refl)
+between_is (x ∷ xs) (suc s) n zero h = absurd (omega (h))
+between_is (x ∷ xs) (suc s) n (suc e) h = between_is xs s n e (omega (h))
+
+-- Where the postings section of the bytes of a run starts.
+abbrev pub postings_at : RunData → ℕ
+postings_at d = 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries + length (keys_of d.entries)
+
+-- What an open run holds, field by field, when it was opened from the bytes of `d`: its
+-- documents, its tombstones, its table and keys, where its postings start, its kind, and
+-- a limit the whole file fits in (so every section does). `d` keeps the rules of a run.
+abbrev pub Opened : (ids removed table keys : List ℕ) (count postings kind limit : ℕ) → RunData → Type 0
+Opened ids removed table keys count postings kind limit d =
+  (ids ≡ d.ids) × (removed ≡ d.removed) × TableOf table keys count d.entries × (postings ≡ postings_at d)
+  × (kind ≡ d.kind) × (length (run_bytes d) ≤ limit) × Valid d × Fits d
+
+-- The documents filed under `key` among the entries: the list of the entry with that key,
+-- or none.
+abbrev pub posted_of : List ℕ → List Entry → List ℕ
+posted_of _ [] = []
+posted_of key (e ∷ es) = cond (bytes_lt e.0 key) (posted_of key es) (cond (bytes_lt key e.0) (posted_of key es) e.1)
+
+-- ---- A stack of runs, oldest first
+
+-- Every document that the runs name, in `ids` or in `removed`: what they shadow in the
+-- runs before them.
+abbrev pub cover : List RunData → List ℕ
+cover [] = []
+cover (d ∷ ds) = uni (cover ds) (uni d.ids d.removed)
+
+-- The documents of the stack: those of each run that no newer run names.
+abbrev pub live_of : List RunData → List ℕ
+live_of [] = []
+live_of (d ∷ ds) = uni (live_of ds) (diff d.ids (cover ds))
+
+-- Per run, the documents newer runs shadow in it: `cover` of the runs after it.
+abbrev pub ShadowsOf : List (List ℕ) → List RunData → Type 0
+ShadowsOf shadows datas =
+  (length shadows ≡ length datas) × ((i : ℕ) (x : List ℕ) → get_elem? shadows i ≡ Some x → x ≡ cover (drop (i + 1) datas))
+
+-- What a lookup of `key` gives, oldest run first, from what was found so far: each run's
+-- list less what newer runs shadow in it, merged in.
+abbrev pub look : List ℕ → List ℕ → List RunData → List ℕ
+look _ found [] = found
+look key found (d ∷ ds) =
+  look key (cond (eqb (length (posted_of key d.entries)) 0) found (uni found (diff (posted_of key d.entries) (cover ds)))) ds
+
+-- Runs that stand for `datas`, one for one: `opened r d` says what run `r` holds of `d`.
+abbrev pub RunsOf {ℓ} : {R : Type ℓ} → (R → RunData → Type ℓ) → List R → List RunData → Type ℓ
+RunsOf opened runs datas =
+  (length runs ≡ length datas) × ((i : ℕ) (r : _) (d : RunData) → get_elem? runs i ≡ Some r → get_elem? datas i ≡ Some d → opened r d)
+
+-- A stack whose runs stand for `datas`, with the shadows and documents of `datas`.
+abbrev pub StackOf {ℓ} : {R : Type ℓ} → (R → RunData → Type ℓ) → List R → List (List ℕ) → List ℕ → List RunData → Type ℓ
+StackOf opened runs shadows live datas =
+  RunsOf opened runs datas × ShadowsOf shadows datas × (live ≡ live_of datas)
+
+-- Document `d` is one of the stack of `datas`, and a lookup of each of `keys` finds it.
+abbrev pub Covered : ℕ → List (List ℕ) → List RunData → Type 0
+Covered d keys datas = In d (live_of datas) × ((key : List ℕ) → InKeys key keys → In d (look key [] datas))
+
+-- ---- Lookups come back ascending.
+
+pub diff_in_left : (d : ℕ) (xs bs : List ℕ) → In d (diff xs bs) → In d xs
+diff_in_left d [] bs h = absurd h
+diff_in_left d (x ∷ xs) bs h = elim (bcase (starts_with x (skip x bs))) [
+    inl e ↦
+      let z : diff (x ∷ xs) bs ≡ diff xs (skip x bs) = grind (e) in
+      inr (diff_in_left d xs (skip x bs) (subst (λ l. In d l) z h))
+  | inr e ↦
+      let z : diff (x ∷ xs) bs ≡ x ∷ diff xs (skip x bs) = grind (e) in
+      elim (subst (λ l. In d l) z h) [
+        inl same ↦ inl same
+      | inr later ↦ inr (diff_in_left d xs (skip x bs) later)
+      ]
+  ]
+
+pub diff_asc : (xs bs : List ℕ) → ascending xs ≡ true → ascending (diff xs bs) ≡ true
+diff_asc [] bs h = refl
+diff_asc (x ∷ xs) bs h = elim (bcase (starts_with x (skip x bs))) [
+    inl e ↦
+      let z : diff (x ∷ xs) bs ≡ diff xs (skip x bs) = grind (e) in
+      subst (λ l. ascending l ≡ true) (sym z) (diff_asc xs (skip x bs) (asc_tail x xs h))
+  | inr e ↦
+      let z : diff (x ∷ xs) bs ≡ x ∷ diff xs (skip x bs) = grind (e) in
+      let k = asc_cons x (diff xs (skip x bs)) (diff_asc xs (skip x bs) (asc_tail x xs h))
+          (λ d m. asc_lt x d xs h (diff_in_left d xs (skip x bs) m)) in
+      subst (λ l. ascending l ≡ true) (sym z) k
+  ]
+
+pub posted_asc : (key : List ℕ) (es : List Entry)
+    → ((j : ℕ) (e : Entry) → get_elem? es j ≡ Some e → ascending e.1 ≡ true) → ascending (posted_of key es) ≡ true
+posted_asc key [] h = refl
+posted_asc key (e ∷ es) h =
+  let rest = posted_asc key es (λ j x g. h (suc j) x g) in
+  elim (bcase (bytes_lt e.0 key)) [
+    inl a ↦
+      let z : posted_of key (e ∷ es) ≡ posted_of key es = grind (a) in
+      subst (λ l. ascending l ≡ true) (sym z) rest
+  | inr a ↦ elim (bcase (bytes_lt key e.0)) [
+      inl b ↦
+        let z : posted_of key (e ∷ es) ≡ posted_of key es = grind (a, b) in
+        subst (λ l. ascending l ≡ true) (sym z) rest
+    | inr b ↦
+        let z : posted_of key (e ∷ es) ≡ e.1 = grind (a, b) in
+        subst (λ l. ascending l ≡ true) (sym z) (h 0 e refl)
+    ]
+  ]
+
+pub look_asc : (key found : List ℕ) (datas : List RunData) → ascending found ≡ true
+    → ((i : ℕ) (d : RunData) → get_elem? datas i ≡ Some d → Valid d) → ascending (look key found datas) ≡ true
+look_asc key found [] a h = a
+look_asc key found (d ∷ ds) a h =
+  let pa : ascending (posted_of key d.entries) ≡ true =
+      posted_asc key d.entries (λ j e g. ((h 0 d refl).4 j e g).1) in
+  let na : ascending (cond (eqb (length (posted_of key d.entries)) 0) found
+        (uni found (diff (posted_of key d.entries) (cover ds)))) ≡ true =
+      elim (bcase (eqb (length (posted_of key d.entries)) 0)) [
+        inl e ↦ subst (λ b. ascending (cond b found (uni found (diff (posted_of key d.entries) (cover ds)))) ≡ true) (sym e) a
+      | inr e ↦ subst (λ b. ascending (cond b found (uni found (diff (posted_of key d.entries) (cover ds)))) ≡ true) (sym e)
+          (uni_asc found (diff (posted_of key d.entries) (cover ds)) a (diff_asc (posted_of key d.entries) (cover ds) pa))
+      ] in
+  look_asc key (cond (eqb (length (posted_of key d.entries)) 0) found
+      (uni found (diff (posted_of key d.entries) (cover ds)))) ds na (λ i x g. h (suc i) x g)

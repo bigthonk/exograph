@@ -17,6 +17,11 @@ from Rattle.exo_text_rt.specs.Text use tri_key
 from Rattle.core.specs.Text.Utf8 use encode_all
 from std.Path use ap, sym, subst, refl, ◌∙◌, ◌≡◌
 from Prim.Native.Nat use ◌<◌
+from Rattle.exo_text_rt.crate.needs use index-impl-Postings-for-Stack-S-posted-returns-goal
+from Rattle.exo_text_rt.specs.Stack use look, look_asc, ShadowsOf
+from Rattle.exo_text_rt.specs.Run use RunData
+from Rattle.exo_text_rt.crate.proofs.Run use get-lt, get-some
+from native.List use get_elem?
 
 -- What comes back is what the result holds.
 ok_same : {A E : Type 0} (v : Result A E) (x r : A) → v ≡ Ok x → v ≡ Ok r → r ≡ x
@@ -134,3 +139,26 @@ index-eval-returns-clause-complete generics known d f cov sc =
             | inr h ↦ h
             ]))
   ]
+
+-- ---- A stack of runs as postings: a lookup keeps the stack, and comes back ascending
+-- with the document when a covered key is looked up.
+
+pub index-impl-Postings-for-Stack-S-posted-returns {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → index-impl-Postings-for-Stack-S-posted-returns-goal {𝓁}
+index-impl-Postings-for-Stack-S-posted-returns generics known = record { covered = λ d keys c.
+  let datas = c.0 in
+  let st = c.1 in
+  let m = known.lookup.ensures.model datas st.0 st.1 in
+  let key = known.args.key.now in
+  let v : known.in_ok-lookup.field-0 ≡ look key [] datas = cc (sym known.in_ok-lookup.is ∙ m.4) in
+  let valid = λ (i : ℕ) (x : RunData) (g : get_elem? datas i ≡ Some x).
+      let gr = get-some known.args.self.old.runs i (omega (get-lt datas i x g, st.0.0)) in
+      (st.0.1 i gr.0 x gr.1 g).0.6 in
+  let asc : ascending (look key [] datas) ≡ true = look_asc key [] datas refl valid in
+  ( ( datas
+    , (m.0, subst (λ x. ShadowsOf x datas) (sym m.1) st.1, m.2 ∙ st.2)
+    , c.2 )
+  , λ ids e.
+      let iv : known.in_ok-lookup.field-0 ≡ ids = cc e in
+      let lv : look key [] datas ≡ ids = sym v ∙ iv in
+      ( subst (λ l. ascending l ≡ true) lv asc
+      , λ k. subst (λ l. In d l) lv (c.2.1 key k) ) ) }

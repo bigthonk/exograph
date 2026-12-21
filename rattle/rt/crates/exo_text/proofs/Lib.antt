@@ -8,6 +8,7 @@ pub mod Current
 pub mod Plan
 pub mod Derives
 pub mod Index
+pub mod Store
 
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next

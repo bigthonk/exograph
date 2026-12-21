@@ -30,6 +30,8 @@ ghost { use Rattle.exo_text_rt.specs.Index as itwin };
 ghost { use Rattle.exo_text_rt.specs.Plan as ptwin };
 ghost { use Rattle.exo_text_rt.specs.Ids as idtwin };
 ghost { from Rattle.core.specs.Text.Utf8 use AreScalars, encode_all };
+ghost { use Rattle.exo_text_rt.specs.Stack as skt };
+ghost { use Rattle.exo_text_rt.specs.Run as rtwin };
 
 /// The `kind` of a trigram run: `TR` and the version of the fold. A run written under
 /// another fold is refused, since its keys would not be the keys queries ask for.
@@ -157,7 +159,18 @@ pub(crate) trait Postings {
         };
 }
 
+/// A stack covers document `d` with `keys` when its runs were opened from the bytes of
+/// some `datas`, one for one, with the shadows and documents of `datas`, and `d` is one of
+/// those documents that a lookup of each of `keys` finds ([`skt.Covered`]).
 impl<S: Source> Postings for Stack<S> {
+    ghost covers = {
+        λ s d keys. (datas : List rtwin.RunData)
+        × skt.StackOf (λ r e. skt.Opened r.ids r.removed r.table.table r.table.keys r.table.count
+            r.layout.postings_at r.header.kind r.limit e × S-Source.holds r.source (rtwin.run_bytes e))
+            s.runs s.shadows s.live datas
+        × skt.Covered d keys datas
+    };
+
     #[total]
     fn every_doc(&self) -> &[u64] {
         self.ids()
@@ -268,8 +281,22 @@ pub struct TrigramIndex<S: Source> {
 
 impl TrigramIndex<MemSource> {
     /// An index over run files held in memory, oldest first.
+    ///
+    /// `model`: for files that are the bytes of `datas`, one for one, each a trigram run
+    /// that keeps the rules and fits the limit, the index's stack stands for `datas`
+    /// ([`skt.StackOf`]): its documents are `skt.live_of datas`.
     #[total]
-    pub fn from_files(files: &[Vec<u8>]) -> Result<TrigramIndex<MemSource>, IndexError> {
+    pub fn from_files(files: &[Vec<u8>]) -> Result<TrigramIndex<MemSource>, IndexError>
+        ensures model {
+            (datas : List rtwin.RunData)
+            → skt.RunsOf (λ f d. (f ≡ rtwin.run_bytes d) × rtwin.Valid d × rtwin.Fits d × (length f ≤ 2 ^ 30)
+                × (d.kind ≡ types.index-TRIGRAM_KIND)) files.now datas
+            → (t : _) × (result ≡ Ok t)
+              × skt.StackOf (λ r d. skt.Opened r.ids r.removed r.table.table r.table.keys r.table.count
+                  r.layout.postings_at r.header.kind r.limit d × (r.source.bytes ≡ rtwin.run_bytes d))
+                  t.stack.runs t.stack.shadows t.stack.live datas
+        }
+    {
         Ok(TrigramIndex {
             stack: mem_stack(files, TRIGRAM_KIND)?,
         })
@@ -285,7 +312,9 @@ impl<S: Source> TrigramIndex<S> {
 
     /// Every document of the index, ascending.
     #[total]
-    pub fn docs(&self) -> &[u64] {
+    pub fn docs(&self) -> &[u64]
+        ensures { result.now ≡ self.now.stack.live }
+    {
         self.stack.ids()
     }
 
@@ -296,8 +325,24 @@ impl<S: Source> TrigramIndex<S> {
     /// the documents whose text [`TrigramQuery::accepts`]. A trigram that is not three
     /// characters, or a part nested past [`MAX_QUERY_DEPTH`], cannot be looked up and
     /// counts as satisfied by every document.
+    ///
+    /// `complete`: in an index whose stack stands for `datas` ([`skt.StackOf`]), a document
+    /// of `datas` that a lookup of each key of its folded text finds ([`skt.Covered`]), and
+    /// whose text, the UTF-8 of the characters `f`, has what the query demands
+    /// ([`ptwin.holds`]), is a candidate. The trigram filter never drops a true hit.
+    /// For a `FileSource`, whose `holds` is `⊥`, this promises nothing.
     #[total]
-    pub fn candidates(&mut self, query: &TrigramQuery) -> Result<Option<Vec<u64>>, IndexError> {
+    pub fn candidates(&mut self, query: &TrigramQuery) -> Result<Option<Vec<u64>>, IndexError>
+        ensures complete {
+            (datas : List rtwin.RunData) (d : ℕ) (f : List ℕ)
+            → skt.StackOf (λ r e. skt.Opened r.ids r.removed r.table.table r.table.keys r.table.count
+                r.layout.postings_at r.header.kind r.limit e × S-Source.holds r.source (rtwin.run_bytes e))
+                self.old.stack.runs self.old.stack.shadows self.old.stack.live datas
+            → skt.Covered d (itwin.chars_keys f) datas → AreScalars f
+            → ptwin.holds (encode_all f) query.now
+            → (r : Option (List ℕ)) → result ≡ Ok r → itwin.Has d r
+        }
+    {
         candidates_of(&mut self.stack, query)
     }
 

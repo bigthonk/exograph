@@ -18,6 +18,8 @@
 
 ghost { use Rattle.exo_text_rt.specs.Store as stwin };
 ghost { use Rattle.exo_text_rt.specs.Run as rtwin };
+ghost { use Rattle.exo_text_rt.specs.Stack as skt };
+ghost { from native.List use get_elem? };
 
 use std::fmt;
 use std::fs::File;
@@ -87,11 +89,23 @@ impl fmt::Debug for StoreError {
 /// Bytes that can be read at a position. The methods are confined here; an impl that
 /// reads a file ([`FileSource`]) marks its own `#[unconfined]`, so code that uses it
 /// through a generic function is unconfined.
+///
+/// `holds self b` says that the source reads as the bytes `b`. By default nothing is
+/// known of what a source holds, and the contracts below promise nothing; a
+/// [`MemSource`] holds its `bytes`.
 pub trait Source: Drop {
+    ghost holds: { Self → List ℕ → Type 0 } = { λ _ _. ⊥ };
+
     /// The total length.
-    fn size(&mut self) -> Result<u64, StoreError>;
+    fn size(&mut self) -> Result<u64, StoreError>
+        ensures model { (b : List ℕ) → holds self.old b → holds self.new b × (result ≡ Ok (length b)) };
     /// Fills `buf` from `offset`. An error when the bytes are not all there.
-    fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> Result<(), StoreError>;
+    fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> Result<(), StoreError>
+        ensures model {
+            (b : List ℕ) → holds self.old b
+              → holds self.new b × (length buf.new ≡ length buf.old)
+                × (offset + length buf.old ≤ length b → (result ≡ Ok tt) × (buf.new ≡ take (length buf.old) (drop offset b)))
+        };
 }
 
 /// A run held in memory. Counts what is read from it, for tests of how much a lookup
@@ -107,7 +121,9 @@ pub struct MemSource {
 
 impl MemSource {
     #[total]
-    pub fn new(bytes: Vec<u8>) -> MemSource {
+    pub fn new(bytes: Vec<u8>) -> MemSource
+        ensures { result.bytes ≡ bytes }
+    {
         MemSource {
             bytes,
             reads: 0,
@@ -117,6 +133,8 @@ impl MemSource {
 }
 
 impl Source for MemSource {
+    ghost holds = { λ it b. it.bytes ≡ b };
+
     #[total]
     fn size(&mut self) -> Result<u64, StoreError> {
         Ok(self.bytes.len() as u64)
@@ -177,13 +195,25 @@ impl Source for FileSource {
 }
 
 /// Reads `len` bytes at `offset`, refusing a length past `limit`.
+///
+/// `model`: from a source that holds `b`, the bytes there, when they are within `b` and
+/// the limit.
+///
+/// `refused`: a length past `limit` is an error, and the source is not touched.
 #[total]
 fn read_section<S: Source>(
     source: &mut S,
     offset: u64,
     len: u64,
     limit: u64,
-) -> Result<Vec<u8>, StoreError> {
+) -> Result<Vec<u8>, StoreError>
+    ensures model {
+        (b : List ℕ) → S-Source.holds source.old b
+          → S-Source.holds source.new b
+            × (len ≤ limit → offset + len ≤ length b → result ≡ Ok (take len (drop offset b)))
+    }
+    ensures refused { limit < len → (source.new ≡ source.old) × ((v : List ℕ) → result ≡ Ok v → ⊥) }
+{
     if len > limit {
         return Err(StoreError::Run(RunError::TooLarge));
     }
@@ -211,15 +241,37 @@ pub struct Run<S: Source> {
 
 impl<S: Source> Run<S> {
     /// Opens a run with [`DEFAULT_SECTION_LIMIT`].
+    ///
+    /// `round_trip`: as [`Run::open_with_limit`]'s.
     #[total]
-    pub fn open(source: S) -> Result<Run<S>, StoreError> {
+    pub fn open(source: S) -> Result<Run<S>, StoreError>
+        ensures round_trip {
+            (d : rtwin.RunData) → rtwin.Valid d → rtwin.Fits d → length (rtwin.run_bytes d) ≤ 2 ^ 30
+            → S-Source.holds source (rtwin.run_bytes d)
+            → (r : _) × (result ≡ Ok r)
+              × skt.Opened r.ids r.removed r.table.table r.table.keys r.table.count r.layout.postings_at r.header.kind r.limit d
+              × S-Source.holds r.source (rtwin.run_bytes d)
+        }
+    {
         Run::open_with_limit(source, DEFAULT_SECTION_LIMIT)
     }
 
     /// Opens a run: reads and checks everything but the postings. No section longer
     /// than `limit` bytes is read, now or later.
+    ///
+    /// `round_trip`: a source that holds the bytes of a valid run ([`rtwin.run_bytes`],
+    /// as [`run::encode_run`] writes them) no longer than `limit` opens, as that run
+    /// ([`skt.Opened`]), and still holds those bytes.
     #[total]
-    pub fn open_with_limit(mut source: S, limit: u64) -> Result<Run<S>, StoreError> {
+    pub fn open_with_limit(mut source: S, limit: u64) -> Result<Run<S>, StoreError>
+        ensures round_trip {
+            (d : rtwin.RunData) → rtwin.Valid d → rtwin.Fits d → length (rtwin.run_bytes d) ≤ limit
+            → S-Source.holds source (rtwin.run_bytes d)
+            → (r : _) × (result ≡ Ok r)
+              × skt.Opened r.ids r.removed r.table.table r.table.keys r.table.count r.layout.postings_at r.header.kind r.limit d
+              × S-Source.holds r.source (rtwin.run_bytes d)
+        }
+    {
         let size = source.size()?;
         if size < HEADER_LEN as u64 {
             return Err(StoreError::Run(RunError::Truncated));
@@ -264,19 +316,25 @@ impl<S: Source> Run<S> {
 
     /// The caller's tag of the run.
     #[total]
-    pub fn kind(&self) -> u32 {
+    pub fn kind(&self) -> u32
+        ensures { result ≡ self.now.header.kind }
+    {
         self.header.kind
     }
 
     /// The documents the run describes, ascending.
     #[total]
-    pub fn ids(&self) -> &[u64] {
+    pub fn ids(&self) -> &[u64]
+        ensures { result.now ≡ self.now.ids }
+    {
         &self.ids
     }
 
     /// The documents the run deletes, ascending.
     #[total]
-    pub fn removed(&self) -> &[u64] {
+    pub fn removed(&self) -> &[u64]
+        ensures { result.now ≡ self.now.removed }
+    {
         &self.removed
     }
 
@@ -289,8 +347,22 @@ impl<S: Source> Run<S> {
     /// The documents posted under `key` in this run alone, ascending; empty when the
     /// key is absent. Reads that one postings list. A document outside the run's `ids`
     /// in the list is an error.
+    ///
+    /// `model`: in a run opened from the bytes of `d`, the list `d` files under `key`
+    /// ([`skt.posted_of`]); the run stays as it was.
     #[total]
-    pub fn postings(&mut self, key: &[u8]) -> Result<Vec<u64>, StoreError> {
+    pub fn postings(&mut self, key: &[u8]) -> Result<Vec<u64>, StoreError>
+        ensures model {
+            (d : rtwin.RunData)
+            → skt.Opened self.old.ids self.old.removed self.old.table.table self.old.table.keys self.old.table.count
+                self.old.layout.postings_at self.old.header.kind self.old.limit d
+            → S-Source.holds self.old.source (rtwin.run_bytes d)
+            → skt.Opened self.new.ids self.new.removed self.new.table.table self.new.table.keys self.new.table.count
+                self.new.layout.postings_at self.new.header.kind self.new.limit d
+              × S-Source.holds self.new.source (rtwin.run_bytes d)
+              × (result ≡ Ok (skt.posted_of key.now d.entries))
+        }
+    {
         let at = match self.table.find(key) {
             Some(at) => at,
             None => return Ok(Vec::new()),
@@ -338,8 +410,21 @@ pub struct Stack<S: Source> {
 
 impl<S: Source> Stack<S> {
     /// A stack of the given runs, oldest first, all of kind `kind`.
+    ///
+    /// `model`: for runs that hold the documents and tombstones of `datas`, all of kind
+    /// `kind`, the stack keeps the runs, and its shadows and documents are those of
+    /// `datas` ([`skt.ShadowsOf`], [`skt.live_of`]).
     #[total]
-    pub fn new(runs: Vec<Run<S>>, kind: u32) -> Result<Stack<S>, StoreError> {
+    pub fn new(runs: Vec<Run<S>>, kind: u32) -> Result<Stack<S>, StoreError>
+        ensures model {
+            (datas : List rtwin.RunData) → length runs ≡ length datas
+            → ((i : ℕ) (r : _) (d : rtwin.RunData) → get_elem? runs i ≡ Some r → get_elem? datas i ≡ Some d
+                → (r.ids ≡ d.ids) × (r.removed ≡ d.removed) × (r.header.kind ≡ d.kind))
+            → ((i : ℕ) (d : rtwin.RunData) → get_elem? datas i ≡ Some d → d.kind ≡ kind)
+            → (s : _) × (result ≡ Ok s) × (s.runs ≡ runs) × (s.kind ≡ kind) × skt.ShadowsOf s.shadows datas
+              × (s.live ≡ skt.live_of datas)
+        }
+    {
         let mut shadows: Vec<Vec<u64>> = Vec::with_capacity(runs.len());
         for _ in 0..runs.len() {
             shadows.push(Vec::new());
@@ -379,14 +464,31 @@ impl<S: Source> Stack<S> {
 
     /// Every document of the index, ascending.
     #[total]
-    pub fn ids(&self) -> &[u64] {
+    pub fn ids(&self) -> &[u64]
+        ensures { result.now ≡ self.now.live }
+    {
         &self.live
     }
 
     /// The documents posted under `key`, ascending: each run's list less the documents
     /// that newer runs replaced or removed.
+    ///
+    /// `model`: in a stack whose runs were opened from the bytes of `datas`, one for one,
+    /// with the shadows of `datas`, the lookup of `datas` ([`skt.look`]); the stack stays
+    /// as it was.
     #[total]
-    pub fn lookup(&mut self, key: &[u8]) -> Result<Vec<u64>, StoreError> {
+    pub fn lookup(&mut self, key: &[u8]) -> Result<Vec<u64>, StoreError>
+        ensures model {
+            (datas : List rtwin.RunData)
+            → skt.RunsOf (λ r d. skt.Opened r.ids r.removed r.table.table r.table.keys r.table.count
+                r.layout.postings_at r.header.kind r.limit d × S-Source.holds r.source (rtwin.run_bytes d)) self.old.runs datas
+            → skt.ShadowsOf self.old.shadows datas
+            → skt.RunsOf (λ r d. skt.Opened r.ids r.removed r.table.table r.table.keys r.table.count
+                r.layout.postings_at r.header.kind r.limit d × S-Source.holds r.source (rtwin.run_bytes d)) self.new.runs datas
+              × (self.new.shadows ≡ self.old.shadows) × (self.new.live ≡ self.old.live) × (self.new.kind ≡ self.old.kind)
+              × (result ≡ Ok (skt.look key.now [] datas))
+        }
+    {
         let mut found: Vec<u64> = Vec::new();
         let mut i = 0;
         // `shadows` has an entry per run.
@@ -415,11 +517,27 @@ impl<S: Source> Stack<S> {
 }
 
 /// A stack of runs held in memory, oldest first.
+///
+/// `model`: for files that are the bytes of `datas`, one for one, each a run of kind `kind`
+/// that keeps the rules and fits the limit, the stack's runs are opened from them, and its
+/// shadows and documents are those of `datas`.
 #[total]
-pub fn mem_stack(files: &[Vec<u8>], kind: u32) -> Result<Stack<MemSource>, StoreError> {
+pub fn mem_stack(files: &[Vec<u8>], kind: u32) -> Result<Stack<MemSource>, StoreError>
+    ensures model {
+        (datas : List rtwin.RunData)
+        → skt.RunsOf (λ f d. (f ≡ rtwin.run_bytes d) × rtwin.Valid d × rtwin.Fits d × (length f ≤ 2 ^ 30) × (d.kind ≡ kind))
+            files.now datas
+        → (s : _) × (result ≡ Ok s)
+          × skt.RunsOf (λ r d. skt.Opened r.ids r.removed r.table.table r.table.keys r.table.count
+              r.layout.postings_at r.header.kind r.limit d × (r.source.bytes ≡ rtwin.run_bytes d)) s.runs datas
+          × skt.ShadowsOf s.shadows datas × (s.live ≡ skt.live_of datas) × (s.kind ≡ kind)
+    }
+{
     let mut runs: Vec<Run<MemSource>> = Vec::with_capacity(files.len());
-    for bytes in files {
-        runs.push(Run::open(MemSource::new(bytes.clone()))?);
+    let mut i = 0;
+    while i < files.len() {
+        runs.push(Run::open(MemSource::new(files[i].clone()))?);
+        i += 1;
     }
     Stack::new(runs, kind)
 }

@@ -19,8 +19,8 @@ reference: `src/differential.rt` runs both on the same inputs and compares the r
 | `trigram` | plain Rattle | no overflow or bad index; every function `#[total]`, the written-out `Hash` and `Debug` included; `Ord` is a total order; the constructors never lose what holds |
 | `plan` | plain Rattle | no overflow or bad index; every function `#[total]`; `query_words` exactly; `plan` never under-selects in literal and words mode |
 | `rank` | plain Rattle | every function `#[total]`, no NaN precondition left on the scores |
-| `store` | plain Rattle | no overflow or bad index, `Stack`'s shadow per run, the run file name and its order; `#[total]` and confined but for the file system |
-| `index` | plain Rattle | no overflow or bad index; `Batch` and `TrigramIndex` `#[total]` and confined; the generic query evaluation never drops a document whose postings cover it (no real index has such postings yet: `Stack`'s `covers` is `⊥`) |
+| `store` | plain Rattle | no overflow or bad index; `Run::open`'s round trip from the bytes of a valid run, `Table::find`, `Run::postings`, and `Stack::new`/`lookup` against the model of `specs/Stack.antt`, for in-memory sources; the run file name and its order; `#[total]` and confined but for the file system |
+| `index` | plain Rattle | no overflow or bad index; `Batch` and `TrigramIndex` `#[total]` and confined; the generic query evaluation never drops a document whose postings cover it; `TrigramIndex::candidates` is complete for documents the stack's lookups find (`skt.Covered`), for in-memory sources (a `FileSource`'s `holds` is `⊥`) |
 
 Every module is plain Rattle. Only the tests are in the Rust dialect: each module's
 tests are in `src/<module>_tests.rt` (where a failed assertion panics), and
@@ -300,11 +300,65 @@ The steps, in `specs/Index.antt` and `proofs/Index.antt`:
 A key flipped in `Tri`'s lookup and an empty result for `All` were planted, and each
 failed the build.
 
-This is a statement about any `Postings` whose `covers` holds. `Stack`'s `covers` is
-the default `⊥` for now, so it says nothing yet about a `TrigramIndex` built from runs:
-the byte level (what `Run::open`, `Table::find`, `Run::postings` and `Stack::lookup`
-return, and what `from_files` and `docs` reflect) and the `Batch` model come next, and
-with them `Stack`'s `covers`.
+This is a statement about any `Postings` whose `covers` holds. The next section gives
+`Stack`'s `covers`, and with it a `complete` clause on `TrigramIndex::candidates` itself.
+
+### The byte level: what a stack of runs returns
+
+`specs/Stack.antt` holds the model, `proofs/Store.antt` the proofs. A run is described
+by the `RunData` it was encoded from (`rtwin.run_bytes d`, the twin of `encode_run`).
+
+- **`Source`** has a ghost relation `holds source b`: the source reads as the bytes `b`.
+  `size` and `read_at` keep it, and in bounds `read_at` fills the buffer with
+  `take n (drop offset b)`. `MemSource`'s `holds` is `bytes ≡ b`, and its `read_at` is
+  proved. `FileSource` keeps the default `⊥`, so nothing is claimed about files.
+- **`Run::open`** (`round_trip`): for `d` that keeps the rules (`Valid`), fits its types
+  (`Fits`) and the limit, a source that holds `run_bytes d` opens to a run that is
+  `skt.Opened … d`: its ids, tombstones, table, keys, postings offset and kind are those
+  of `d`, and the source still holds the bytes. Each section read (`read_section`) is
+  `take len (drop offset b)` when it is within `b` and the limit, and the checks of the
+  header, the sections and the membership pass on such bytes. `Run::kind`, `ids` and
+  `removed` return those fields.
+- **`Table::find`** (`of_entries`): over a table of entries whose keys ascend, a hit is
+  the index of the entry with that key, and a miss means no entry has it. The binary
+  search keeps "every entry below `low` is less than the key, every entry from `high` is
+  greater" (`bytes_lt` is a strict total order: `lt_irrefl`, `lt_trans`, `lt_total`).
+- **`Run::postings`**: in a run opened from `d`, the list `d` files under the key, or
+  none (`skt.posted_of key d.entries`); the run stays opened from `d`.
+- **`Stack::new`**: for runs whose ids, tombstones and kind are those of `datas`, all of
+  the stack's kind, each run's shadow is `skt.cover` of the newer runs (every id and
+  tombstone they name), and the documents are `skt.live_of datas`: each run's ids less
+  what newer runs name.
+- **`Stack::lookup`**: in a stack that stands for `datas` (`skt.RunsOf` and
+  `skt.ShadowsOf`), the lookup is `skt.look key [] datas`: each run's list less its
+  shadow, merged oldest first. It is ascending (`look_asc`, from `diff_asc`, `uni_asc` and
+  the runs' `PostingsOk`). By the definition of `look` (each run's list less `cover` of
+  the newer runs), a document that a newer run replaces or tombstones does not come back
+  from an older run; no separate lemma states this.
+- **`mem_stack`, `TrigramIndex::from_files`, `docs`**: for files that are `run_bytes` of
+  `datas`, one for one (`Valid`, `Fits`, at most `2^30` bytes, the trigram kind), the
+  stack stands for `datas` (`skt.StackOf`), and `docs` is `skt.live_of datas`.
+  `mem_stack` now opens the files with an index loop; the behaviour is the same.
+- **`Stack`'s `covers`**: some `datas` that the stack stands for, with `d` among
+  `live_of datas` and found by `look key [] datas` for every key in `keys`
+  (`skt.Covered`). `every_doc` and `posted` keep their promises under it.
+- **`TrigramIndex::candidates`** (`complete`): in an index that stands for `datas`, a
+  document `d` with `skt.Covered d (chars_keys f) datas` whose text satisfies the query
+  is a candidate. This is for in-memory sources: a `FileSource`'s `holds` is `⊥`, so
+  for an index read from a `RunDir` the clause promises nothing.
+
+A swapped `difference(&shadow, run.ids())` in `Stack::new`, and a shadow off by one run in
+`skt.ShadowsOf` (`cover (drop i datas)`), were planted; the first failed at the `live_of`
+step, the second in both `Stack::new` and `Stack::lookup`.
+
+What is left between this and "every document added is a candidate" is that a stack
+built from batches covers the documents added to it: that the `Batch` encodes a run
+whose `look` finds each key of each document added, and that newer runs keep that. That
+is the `Batch` model, next.
+
+The differential test `stacks_match_the_model` checks `skt.live_of` and `skt.look`,
+transcribed over sets, against both crates' `mem_stack` (documents and lookups of every
+key the runs file, plus probes) and against `from_files`'s `docs`, on random stacks.
 
 ### The planner never under-selects
 
@@ -409,7 +463,8 @@ helpers with their own contracts would shorten them.
 ## Open goals
 
 These are properties the build does not check yet. The tests run each of these paths
-(66 ported from the twin, 20 differential against it), but a test only samples inputs.
+(66 ported from the twin, 21 differential against it or the spec model), but a test
+only samples inputs.
 
 - **The planner in regex mode, and `needs_query`**: literal and words mode are proved
   (see "The planner never under-selects" above). Regex mode is conditional on a
@@ -427,17 +482,20 @@ These are properties the build does not check yet. The tests run each of these p
   `queries_and_plans_agree`, `combined_queries_and_needs_agree` and `plain_ports_agree`
   compare `regex_query` and `needs_query` with the twin.
 - **`accepts` on unfolded text**: see the limits of the planner above.
-- **`index`**: the query evaluation is complete against postings that cover a document
-  (see above), but `Stack`'s `covers` is `⊥`, so the lookups themselves are not proved:
-  that a stack's postings cover the documents added to it, that a tombstoned document
-  never comes back, that a merge keeps the latest posting, that `docs` and `from_files`
-  reflect the files added, and that `Batch`'s `add`, `remove` and `encode` match a model.
+- **`index`**: `candidates` is complete for a document that the stack's lookups find
+  (`skt.Covered`, see "The byte level" above). Not proved yet: that a stack built from
+  batches covers the documents added to it, that `Batch`'s `add`, `remove` and `encode`
+  match a model, and that a merge keeps the latest posting. Nothing is proved of an
+  index read from files (`FileSource`'s `holds` is `⊥`).
 - **`rank`**: the order is total and stable. Paging is proved (`paging::page`); the
   scores have no functional contract (they are floating point, now free of NaN
   preconditions).
-- **`store`**: `Stack`'s shadowing as a whole, `RunDir`'s rename protocol, and the section
-  limit. `first ≤ next` in `RunDir` is kept by the code but not stated as a type
-  invariant.
+- **`store`**: `RunDir`'s rename protocol, and anything about `FileSource` (its
+  `holds` is `⊥`). The section limit is proved where it is checked (`read_section`'s
+  `refused`: a length past the limit is an error and the source is not touched); that
+  every section is read through `read_section` is by reading the code (the header's
+  112 bytes are read directly). `Run::read_all` and `Stack::merged` have no functional
+  contract. `first ≤ next` in `RunDir` is kept by the code but not stated as a type invariant.
 - **The run round trip needs `Fits`**: `parse_run`'s `round_trip` asks that the numbers
   of the run fit their types. `encode_run`'s `encodes` gives that, so the composition is
   closed, but a `RunData` built in a spec with ids past `2^64` is outside it.
@@ -495,14 +553,15 @@ These are properties the build does not check yet. The tests run each of these p
 
 | Part | Lines (`wc -l`) |
 |---|---|
-| Code (`src/*.rt` but the tests), all plain Rattle | 4,560 |
-| Tests (`*_tests.rt`, `differential.rt`) | 3,997 |
-| Specs (`specs/*.antt`) | 1,372 (of which 250 are `specs/Order.antt`, `TrigramQuery`'s order, and 579 `specs/Index.antt`, the completeness lemmas) |
-| Proofs (`proofs/*.antt`) | 4,875 (of which about 1,400 are the `parse_run` answers, 814 the planner's, in `proofs/Plan.antt`, and 136 the index's, in `proofs/Index.antt`) |
+| Code (`src/*.rt` but the tests), all plain Rattle | 4,732 |
+| Tests (`*_tests.rt`, `differential.rt`) | 4,073 |
+| Specs (`specs/*.antt`) | 1,519 (of which 250 are `specs/Order.antt`, `TrigramQuery`'s order, 579 `specs/Index.antt`, the completeness lemmas, and 146 `specs/Stack.antt`, the model of a stack of runs) |
+| Proofs (`proofs/*.antt`) | 6,297 (of which about 1,400 are the `parse_run` answers, 814 the planner's, in `proofs/Plan.antt`, 164 the index's, in `proofs/Index.antt`, and 1,362 the byte level's, in `proofs/Store.antt`) |
 
-A full proved build and test (`bazel test //rt/crates/exo_text/...`) took 50 s after
-the last change to `index` (with the dependencies in the disk cache) on the build
-machine.
+A full proved build (`bazel build //rt/crates/exo_text:exo_text_rt`) took 5 min 24 s
+after the last change to `store` and `index`, and the tests of `exo_text` and
+`exo_search` 6 min 22 s with the prover rerun (dependencies in the disk cache), on the
+build machine.
 
 ## Checking
 

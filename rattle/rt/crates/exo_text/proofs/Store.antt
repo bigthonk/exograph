@@ -1,0 +1,1362 @@
+-- The byte level of the index (src/store.rt): a source reads as its bytes, a run opened
+-- from the bytes of a valid run holds that run, and a stack's lookups give what the
+-- model in specs/Stack.antt says.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Store ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use inl, inr, List, ℕ, length, take, drop, ◌+◌, ◌≤◌
+from Rattle.exo_text_rt.crate.needs use store-impl-Source-for-MemSource-read_at-returns-goal,
+    store-impl-Run-S-open_with_limit-returns-in_err-header-clause-round_trip-goal, store-impl-Run-S-open_with_limit-returns-in_err-layout-clause-round_trip-goal, store-impl-Run-S-open_with_limit-returns-then-file_len-size-clause-round_trip-goal, store-impl-Run-S-open_with_limit-returns-in_err-read_section-clause-round_trip-goal, store-impl-Run-S-open_with_limit-returns-in_err-removed-clause-round_trip-goal, store-impl-Run-S-open_with_limit-returns-in_err-read_section-2-clause-round_trip-goal, store-impl-Run-S-open_with_limit-returns-in_err-ids-clause-round_trip-goal, store-impl-Run-S-open_with_limit-returns-then-not-is_empty-clause-round_trip-goal, store-impl-Run-S-open_with_limit-returns-in_err-read_section-3-clause-round_trip-goal, store-impl-Run-S-open_with_limit-returns-in_err-read_section-4-clause-round_trip-goal, store-impl-Run-S-open_with_limit-returns-in_err-table-clause-round_trip-goal, store-impl-Run-S-open_with_limit-returns-clause-round_trip-goal
+from Rattle.std.contracts use string-String-read-Hidden
+from Rattle.exo_text_rt.crate.needs use run-impl-Table-find-returns-in_err-here-clause-of_entries-goal,
+    run-impl-Table-find-returns-else-bytes_lt-clause-of_entries-goal, run-impl-Table-find-loop-low-preserved-goal,
+    run-impl-Table-find-returns-clause-of_entries-goal
+from Rattle.exo_text_rt.crate.proofs.Run use get-lt, get-some, postings_of-take-suc, postings_of-take-le, postings-slice
+from Rattle.exo_text_rt.crate.needs use store-impl-Run-S-postings-returns-in-None-clause-model-goal, store-impl-Run-S-postings-returns-in-None-3-clause-model-goal, store-impl-Run-S-postings-returns-in_err-bytes-clause-model-goal, store-impl-Run-S-postings-returns-in_err-posted-clause-model-goal, store-impl-Run-S-postings-returns-then-not-is_subset-clause-model-goal, store-impl-Run-S-postings-returns-clause-model-goal
+from Rattle.exo_text_rt.specs.Stack use posted_of, postings_at, cover, live_of, look
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.exo_text_rt.crate.needs use store-mem_stack-returns-in_err-open-clause-model-goal,
+    store-mem_stack-loop-i-preserved-goal, store-mem_stack-returns-clause-model-goal
+from Rattle.exo_text_rt.crate.needs use store-impl-Stack-S-lookup-returns-in_err-posted-clause-model-goal,
+    store-impl-Stack-S-lookup-loop-i-preserved-goal
+from Rattle.exo_text_rt.crate.needs use store-impl-Stack-S-new-returns-then-kind-kind-clause-model-goal,
+    store-impl-Stack-S-new-loop-i-preserved-goal
+from native.List use set, length-set
+from native.List use length-append, length-drop, take_of_length-le, drop-drop
+from Rattle.exo_text_rt.specs.Run use bytes_lt, Entry, KeysAscend
+from Rattle.exo_text_rt.specs.Index use bcase
+from native.Bool use ltb, eqb-eq-true_iff, eqb-eq-false_iff, ltb-eq-true_iff, ltb-eq-false_iff
+from native.List use get_elem?
+from RattleGenerated.Prelude use Bool, true, false, cond, Some, None, ◌-◌, ◌/◌, ◌∷◌, ◌⊎◌
+from Rattle.exo_text_rt.crate.proofs.Run use run-sections, run-header-fits, header_bytes-length
+from Rattle.exo_text_rt.specs.Ids use FNV_OFFSET, fnv, id_list, inter, uni, diff
+from Rattle.exo_text_rt.specs.Run use RunData, run_header, run_bytes, header_bytes, table_from, keys_of, postings_of, TableOf
+from RattleGenerated.Prelude use [], Ok, eqb, refl, ◌++◌, ◌*◌, ◌<◌, ◌^◌
+from native.List use replicate, length-replicate, take_left
+from std.List use append-nil
+from Rattle.exo_text_rt.specs.Stack use between_is
+from std.Path use ap, sym, subst, refl, ◌∙◌, ◌≡◌
+
+pub store-impl-Source-for-MemSource-read_at-returns {𝓁} : store-impl-Source-for-MemSource-read_at-returns-goal {𝓁}
+store-impl-Source-for-MemSource-read_at-returns known = record { model = λ b hb.
+  let keep : known.args.self.new.bytes ≡ b = ap (λ s. s.bytes) known.end-self ∙ hb in
+  let off : known.in-Ok.field-0 ≡ known.args.offset = grind (known.try_from.ensures.value, known.in-Ok.is) in
+  let ln : known.len.result ≡ length known.args.buf.old = known.len.ensures.value in
+  let en : known.in-Some.field-0 ≡ known.in-Ok.field-0 + known.len.result =
+      grind (known.checked_add.ensures.value, known.in-Some.is) in
+  let dr : known.deref.result.now ≡ b = grind (known.deref.ensures.value) ∙ hb in
+  elim known.match-get.branch [
+  | inl way ↦
+      let bl : length known.args.buf.new ≡ length known.args.buf.old =
+          ap length (known.end-buf ∙ way.buf-is) ∙ way.borrow-copy_from_slice.length in
+      let part : way.in-Some-get.field-0.now ≡ drop known.in-Ok.field-0 (take known.in-Some.field-0 known.deref.result.now) =
+          grind (known.get.ensures.value, way.in-Some-get.is) in
+      let nb : known.args.buf.new ≡ way.in-Some-get.field-0.now =
+          known.end-buf ∙ way.buf-is ∙ way.copy_from_slice.ensures.value in
+      let e2 : known.in-Some.field-0 ≡ known.args.offset + length known.args.buf.old = omega (en, off, ln) in
+      let sl : drop known.args.offset (take known.in-Some.field-0 b) ≡ take (length known.args.buf.old) (drop known.args.offset b) =
+          between_is b known.args.offset (length known.args.buf.old) known.in-Some.field-0 e2 in
+      (keep, bl, λ fits. (way.value-is, nb ∙ part
+        ∙ ap (λ x. drop known.in-Ok.field-0 (take known.in-Some.field-0 x)) dr
+        ∙ ap (λ o. drop o (take known.in-Some.field-0 b)) off ∙ sl))
+  | inr way ↦ (keep, ap length (known.end-buf ∙ way.buf-is), λ fits. absurd (grind (known.get.ensures.value, way.in-None-get.is, en, off, ln, dr, fits)))
+  ] }
+
+-- The first 112 bytes of a run, read into a buffer of 112 zeros, are its header.
+head-of : (d : RunData) → take (length {A = ℕ} (replicate 112 0)) (drop 0 (run_bytes d)) ≡ header_bytes (run_header d) ++ []
+head-of d =
+  let hl : length (header_bytes (run_header d)) ≡ 112 = header_bytes-length (run_header d) in
+  ap (λ n. take n (run_bytes d)) (length-replicate {A = ℕ} 112 0 ∙ sym hl)
+  ∙ take_left (header_bytes (run_header d))
+      (id_list d.removed ++ (id_list d.ids ++ (table_from 0 0 d.entries ++ (keys_of d.entries ++ postings_of d.entries))))
+  ∙ sym (append-nil (header_bytes (run_header d)))
+
+-- `Run::open_with_limit` on a source that holds the bytes of a valid run: each step reads
+-- the section `run-sections` places, and the readers' round trips give the run back.
+pub store-impl-Run-S-open_with_limit-returns-in_err-header-clause-round_trip {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → store-impl-Run-S-open_with_limit-returns-in_err-header-clause-round_trip-goal {𝓁}
+store-impl-Run-S-open_with_limit-returns-in_err-header-clause-round_trip generics known d valid fits lim hs =
+  let rs = run-sections d in
+  let small : length (run_bytes d) < 2 ^ 64 = omega (lim, known.ranges.limit) in
+  let hf = run-header-fits d fits small in
+  let sz = known.size-size.ensures.model (run_bytes d) hs in
+  let szv : known.in_ok-size.field-0 ≡ length (run_bytes d) = cc (sym known.in_ok-size.is ∙ sz.1) in
+  let ra = known.read_at.ensures.model (run_bytes d) sz.0 in
+  let rd = ra.2 (omega (rs.0, length-replicate {A = ℕ} 112 0)) in
+  let hd : known.borrow-read_at.new ≡ header_bytes (run_header d) ++ [] = rd.1 ∙ head-of d in
+  let hdr : known.parse_header-header.result ≡ Ok (run_header d) =
+      known.parse_header-header.ensures.round_trip (run_header d) [] hf hd in
+  absurd (cc (sym known.in_err-header.is ∙ hdr))
+
+pub store-impl-Run-S-open_with_limit-returns-in_err-layout-clause-round_trip {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → store-impl-Run-S-open_with_limit-returns-in_err-layout-clause-round_trip-goal {𝓁}
+store-impl-Run-S-open_with_limit-returns-in_err-layout-clause-round_trip generics known d valid fits lim hs =
+  let rs = run-sections d in
+  let small : length (run_bytes d) < 2 ^ 64 = omega (lim, known.ranges.limit) in
+  let hf = run-header-fits d fits small in
+  let sz = known.size-size.ensures.model (run_bytes d) hs in
+  let szv : known.in_ok-size.field-0 ≡ length (run_bytes d) = cc (sym known.in_ok-size.is ∙ sz.1) in
+  let ra = known.read_at.ensures.model (run_bytes d) sz.0 in
+  let rd = ra.2 (omega (rs.0, length-replicate {A = ℕ} 112 0)) in
+  let hd : known.borrow-read_at.new ≡ header_bytes (run_header d) ++ [] = rd.1 ∙ head-of d in
+  let hdr : known.parse_header-header.result ≡ Ok (run_header d) =
+      known.parse_header-header.ensures.round_trip (run_header d) [] hf hd in
+  let h : known.in_ok-header.field-0 ≡ run_header d = cc (sym known.in_ok-header.is ∙ hdr) in
+  let hkind : known.in_ok-header.field-0.kind ≡ d.kind = ap (λ x. x.kind) h in
+  let hic : known.in_ok-header.field-0.id_count ≡ length d.ids = ap (λ x. x.id_count) h in
+  let hil : known.in_ok-header.field-0.ids_len ≡ length (id_list d.ids) = ap (λ x. x.ids_len) h in
+  let hrc : known.in_ok-header.field-0.removed_count ≡ length d.removed = ap (λ x. x.removed_count) h in
+  let hrl : known.in_ok-header.field-0.removed_len ≡ length (id_list d.removed) = ap (λ x. x.removed_len) h in
+  let hkc : known.in_ok-header.field-0.key_count ≡ length d.entries = ap (λ x. x.key_count) h in
+  let hkl : known.in_ok-header.field-0.keys_len ≡ length (keys_of d.entries) = ap (λ x. x.keys_len) h in
+  let hpl : known.in_ok-header.field-0.postings_len ≡ length (postings_of d.entries) = ap (λ x. x.postings_len) h in
+  let lay = known.layout-layout.ensures.fits (omega (small, rs.0, hrl, hil, hkc, hkl, hpl)) in
+  absurd (cc (sym known.in_err-layout.is ∙ lay.1))
+
+pub store-impl-Run-S-open_with_limit-returns-then-file_len-size-clause-round_trip {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → store-impl-Run-S-open_with_limit-returns-then-file_len-size-clause-round_trip-goal {𝓁}
+store-impl-Run-S-open_with_limit-returns-then-file_len-size-clause-round_trip generics known d valid fits lim hs =
+  let rs = run-sections d in
+  let small : length (run_bytes d) < 2 ^ 64 = omega (lim, known.ranges.limit) in
+  let hf = run-header-fits d fits small in
+  let sz = known.size-size.ensures.model (run_bytes d) hs in
+  let szv : known.in_ok-size.field-0 ≡ length (run_bytes d) = cc (sym known.in_ok-size.is ∙ sz.1) in
+  let ra = known.read_at.ensures.model (run_bytes d) sz.0 in
+  let rd = ra.2 (omega (rs.0, length-replicate {A = ℕ} 112 0)) in
+  let hd : known.borrow-read_at.new ≡ header_bytes (run_header d) ++ [] = rd.1 ∙ head-of d in
+  let hdr : known.parse_header-header.result ≡ Ok (run_header d) =
+      known.parse_header-header.ensures.round_trip (run_header d) [] hf hd in
+  let h : known.in_ok-header.field-0 ≡ run_header d = cc (sym known.in_ok-header.is ∙ hdr) in
+  let hkind : known.in_ok-header.field-0.kind ≡ d.kind = ap (λ x. x.kind) h in
+  let hic : known.in_ok-header.field-0.id_count ≡ length d.ids = ap (λ x. x.id_count) h in
+  let hil : known.in_ok-header.field-0.ids_len ≡ length (id_list d.ids) = ap (λ x. x.ids_len) h in
+  let hrc : known.in_ok-header.field-0.removed_count ≡ length d.removed = ap (λ x. x.removed_count) h in
+  let hrl : known.in_ok-header.field-0.removed_len ≡ length (id_list d.removed) = ap (λ x. x.removed_len) h in
+  let hkc : known.in_ok-header.field-0.key_count ≡ length d.entries = ap (λ x. x.key_count) h in
+  let hkl : known.in_ok-header.field-0.keys_len ≡ length (keys_of d.entries) = ap (λ x. x.keys_len) h in
+  let hpl : known.in_ok-header.field-0.postings_len ≡ length (postings_of d.entries) = ap (λ x. x.postings_len) h in
+  let lay = known.layout-layout.ensures.fits (omega (small, rs.0, hrl, hil, hkc, hkl, hpl)) in
+  let a : known.in_ok-layout.field-0 ≡ lay.0 = cc (sym known.in_ok-layout.is ∙ lay.1) in
+  let a_rem : known.in_ok-layout.field-0.removed_at ≡ 112 = ap (λ x. x.removed_at) a ∙ lay.2 in
+  let a_ids : known.in_ok-layout.field-0.ids_at ≡ 112 + length (id_list d.removed) =
+      let e = ap (λ x. x.ids_at) a in omega (e, lay.3, hrl) in
+  let a_tab : known.in_ok-layout.field-0.table_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) =
+      let e = ap (λ x. x.table_at) a in omega (e, lay.4, hrl, hil) in
+  let a_tlen : known.in_ok-layout.field-0.table_len ≡ 16 * length d.entries =
+      let e = ap (λ x. x.table_len) a in omega (e, lay.5, hkc) in
+  let a_keys : known.in_ok-layout.field-0.keys_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries =
+      let e = ap (λ x. x.keys_at) a in omega (e, lay.6, hrl, hil, hkc) in
+  let a_post : known.in_ok-layout.field-0.postings_at
+        ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries + length (keys_of d.entries) =
+      let e = ap (λ x. x.postings_at) a in omega (e, lay.7, hrl, hil, hkc, hkl) in
+  let a_file : known.in_ok-layout.field-0.file_len ≡ length (run_bytes d) =
+      let e = ap (λ x. x.file_len) a in omega (e, lay.8, hrl, hil, hkc, hkl, hpl, rs.0) in
+  absurd (known.if-file_len-size.is (a_file ∙ sym szv))
+
+pub store-impl-Run-S-open_with_limit-returns-in_err-read_section-clause-round_trip {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → store-impl-Run-S-open_with_limit-returns-in_err-read_section-clause-round_trip-goal {𝓁}
+store-impl-Run-S-open_with_limit-returns-in_err-read_section-clause-round_trip generics known d valid fits lim hs =
+  let rs = run-sections d in
+  let small : length (run_bytes d) < 2 ^ 64 = omega (lim, known.ranges.limit) in
+  let hf = run-header-fits d fits small in
+  let sz = known.size-size.ensures.model (run_bytes d) hs in
+  let szv : known.in_ok-size.field-0 ≡ length (run_bytes d) = cc (sym known.in_ok-size.is ∙ sz.1) in
+  let ra = known.read_at.ensures.model (run_bytes d) sz.0 in
+  let rd = ra.2 (omega (rs.0, length-replicate {A = ℕ} 112 0)) in
+  let hd : known.borrow-read_at.new ≡ header_bytes (run_header d) ++ [] = rd.1 ∙ head-of d in
+  let hdr : known.parse_header-header.result ≡ Ok (run_header d) =
+      known.parse_header-header.ensures.round_trip (run_header d) [] hf hd in
+  let h : known.in_ok-header.field-0 ≡ run_header d = cc (sym known.in_ok-header.is ∙ hdr) in
+  let hkind : known.in_ok-header.field-0.kind ≡ d.kind = ap (λ x. x.kind) h in
+  let hic : known.in_ok-header.field-0.id_count ≡ length d.ids = ap (λ x. x.id_count) h in
+  let hil : known.in_ok-header.field-0.ids_len ≡ length (id_list d.ids) = ap (λ x. x.ids_len) h in
+  let hrc : known.in_ok-header.field-0.removed_count ≡ length d.removed = ap (λ x. x.removed_count) h in
+  let hrl : known.in_ok-header.field-0.removed_len ≡ length (id_list d.removed) = ap (λ x. x.removed_len) h in
+  let hkc : known.in_ok-header.field-0.key_count ≡ length d.entries = ap (λ x. x.key_count) h in
+  let hkl : known.in_ok-header.field-0.keys_len ≡ length (keys_of d.entries) = ap (λ x. x.keys_len) h in
+  let hpl : known.in_ok-header.field-0.postings_len ≡ length (postings_of d.entries) = ap (λ x. x.postings_len) h in
+  let lay = known.layout-layout.ensures.fits (omega (small, rs.0, hrl, hil, hkc, hkl, hpl)) in
+  let a : known.in_ok-layout.field-0 ≡ lay.0 = cc (sym known.in_ok-layout.is ∙ lay.1) in
+  let a_rem : known.in_ok-layout.field-0.removed_at ≡ 112 = ap (λ x. x.removed_at) a ∙ lay.2 in
+  let a_ids : known.in_ok-layout.field-0.ids_at ≡ 112 + length (id_list d.removed) =
+      let e = ap (λ x. x.ids_at) a in omega (e, lay.3, hrl) in
+  let a_tab : known.in_ok-layout.field-0.table_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) =
+      let e = ap (λ x. x.table_at) a in omega (e, lay.4, hrl, hil) in
+  let a_tlen : known.in_ok-layout.field-0.table_len ≡ 16 * length d.entries =
+      let e = ap (λ x. x.table_len) a in omega (e, lay.5, hkc) in
+  let a_keys : known.in_ok-layout.field-0.keys_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries =
+      let e = ap (λ x. x.keys_at) a in omega (e, lay.6, hrl, hil, hkc) in
+  let a_post : known.in_ok-layout.field-0.postings_at
+        ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries + length (keys_of d.entries) =
+      let e = ap (λ x. x.postings_at) a in omega (e, lay.7, hrl, hil, hkc, hkl) in
+  let a_file : known.in_ok-layout.field-0.file_len ≡ length (run_bytes d) =
+      let e = ap (λ x. x.file_len) a in omega (e, lay.8, hrl, hil, hkc, hkl, hpl, rs.0) in
+  let r1 = known.read_section.ensures.model (run_bytes d) ra.0 in
+  let v1 = r1.1 (omega (hrl, rs.0, lim)) (omega (a_rem, hrl, rs.0)) in
+  absurd (cc (sym known.in_err-read_section.is ∙ v1))
+
+pub store-impl-Run-S-open_with_limit-returns-in_err-removed-clause-round_trip {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → store-impl-Run-S-open_with_limit-returns-in_err-removed-clause-round_trip-goal {𝓁}
+store-impl-Run-S-open_with_limit-returns-in_err-removed-clause-round_trip generics known d valid fits lim hs =
+  let rs = run-sections d in
+  let small : length (run_bytes d) < 2 ^ 64 = omega (lim, known.ranges.limit) in
+  let hf = run-header-fits d fits small in
+  let sz = known.size-size.ensures.model (run_bytes d) hs in
+  let szv : known.in_ok-size.field-0 ≡ length (run_bytes d) = cc (sym known.in_ok-size.is ∙ sz.1) in
+  let ra = known.read_at.ensures.model (run_bytes d) sz.0 in
+  let rd = ra.2 (omega (rs.0, length-replicate {A = ℕ} 112 0)) in
+  let hd : known.borrow-read_at.new ≡ header_bytes (run_header d) ++ [] = rd.1 ∙ head-of d in
+  let hdr : known.parse_header-header.result ≡ Ok (run_header d) =
+      known.parse_header-header.ensures.round_trip (run_header d) [] hf hd in
+  let h : known.in_ok-header.field-0 ≡ run_header d = cc (sym known.in_ok-header.is ∙ hdr) in
+  let hkind : known.in_ok-header.field-0.kind ≡ d.kind = ap (λ x. x.kind) h in
+  let hic : known.in_ok-header.field-0.id_count ≡ length d.ids = ap (λ x. x.id_count) h in
+  let hil : known.in_ok-header.field-0.ids_len ≡ length (id_list d.ids) = ap (λ x. x.ids_len) h in
+  let hrc : known.in_ok-header.field-0.removed_count ≡ length d.removed = ap (λ x. x.removed_count) h in
+  let hrl : known.in_ok-header.field-0.removed_len ≡ length (id_list d.removed) = ap (λ x. x.removed_len) h in
+  let hkc : known.in_ok-header.field-0.key_count ≡ length d.entries = ap (λ x. x.key_count) h in
+  let hkl : known.in_ok-header.field-0.keys_len ≡ length (keys_of d.entries) = ap (λ x. x.keys_len) h in
+  let hpl : known.in_ok-header.field-0.postings_len ≡ length (postings_of d.entries) = ap (λ x. x.postings_len) h in
+  let lay = known.layout-layout.ensures.fits (omega (small, rs.0, hrl, hil, hkc, hkl, hpl)) in
+  let a : known.in_ok-layout.field-0 ≡ lay.0 = cc (sym known.in_ok-layout.is ∙ lay.1) in
+  let a_rem : known.in_ok-layout.field-0.removed_at ≡ 112 = ap (λ x. x.removed_at) a ∙ lay.2 in
+  let a_ids : known.in_ok-layout.field-0.ids_at ≡ 112 + length (id_list d.removed) =
+      let e = ap (λ x. x.ids_at) a in omega (e, lay.3, hrl) in
+  let a_tab : known.in_ok-layout.field-0.table_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) =
+      let e = ap (λ x. x.table_at) a in omega (e, lay.4, hrl, hil) in
+  let a_tlen : known.in_ok-layout.field-0.table_len ≡ 16 * length d.entries =
+      let e = ap (λ x. x.table_len) a in omega (e, lay.5, hkc) in
+  let a_keys : known.in_ok-layout.field-0.keys_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries =
+      let e = ap (λ x. x.keys_at) a in omega (e, lay.6, hrl, hil, hkc) in
+  let a_post : known.in_ok-layout.field-0.postings_at
+        ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries + length (keys_of d.entries) =
+      let e = ap (λ x. x.postings_at) a in omega (e, lay.7, hrl, hil, hkc, hkl) in
+  let a_file : known.in_ok-layout.field-0.file_len ≡ length (run_bytes d) =
+      let e = ap (λ x. x.file_len) a in omega (e, lay.8, hrl, hil, hkc, hkl, hpl, rs.0) in
+  let r1 = known.read_section.ensures.model (run_bytes d) ra.0 in
+  let v1 = r1.1 (omega (hrl, rs.0, lim)) (omega (a_rem, hrl, rs.0)) in
+  let s1 : known.in_ok-read_section.field-0 ≡ take known.in_ok-header.field-0.removed_len (drop known.in_ok-layout.field-0.removed_at (run_bytes d)) =
+      cc (sym known.in_ok-read_section.is ∙ v1) in
+  let c1 : take known.in_ok-header.field-0.removed_len (drop known.in_ok-layout.field-0.removed_at (run_bytes d)) ≡ id_list d.removed = rw (a_rem, hrl) rs.1 in
+  let b1 : known.deref.result.now ≡ id_list d.removed = grind (known.deref.ensures.value) ∙ s1 ∙ c1 in
+  let rm = known.parse_id_section-removed.ensures.round_trip d.removed valid.0 fits.1 b1 hrc
+      (ap (λ x. x.removed_sum) h ∙ ap (fnv FNV_OFFSET) (sym b1)) in
+  absurd (cc (sym known.in_err-removed.is ∙ rm))
+
+pub store-impl-Run-S-open_with_limit-returns-in_err-read_section-2-clause-round_trip {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → store-impl-Run-S-open_with_limit-returns-in_err-read_section-2-clause-round_trip-goal {𝓁}
+store-impl-Run-S-open_with_limit-returns-in_err-read_section-2-clause-round_trip generics known d valid fits lim hs =
+  let rs = run-sections d in
+  let small : length (run_bytes d) < 2 ^ 64 = omega (lim, known.ranges.limit) in
+  let hf = run-header-fits d fits small in
+  let sz = known.size-size.ensures.model (run_bytes d) hs in
+  let szv : known.in_ok-size.field-0 ≡ length (run_bytes d) = cc (sym known.in_ok-size.is ∙ sz.1) in
+  let ra = known.read_at.ensures.model (run_bytes d) sz.0 in
+  let rd = ra.2 (omega (rs.0, length-replicate {A = ℕ} 112 0)) in
+  let hd : known.borrow-read_at.new ≡ header_bytes (run_header d) ++ [] = rd.1 ∙ head-of d in
+  let hdr : known.parse_header-header.result ≡ Ok (run_header d) =
+      known.parse_header-header.ensures.round_trip (run_header d) [] hf hd in
+  let h : known.in_ok-header.field-0 ≡ run_header d = cc (sym known.in_ok-header.is ∙ hdr) in
+  let hkind : known.in_ok-header.field-0.kind ≡ d.kind = ap (λ x. x.kind) h in
+  let hic : known.in_ok-header.field-0.id_count ≡ length d.ids = ap (λ x. x.id_count) h in
+  let hil : known.in_ok-header.field-0.ids_len ≡ length (id_list d.ids) = ap (λ x. x.ids_len) h in
+  let hrc : known.in_ok-header.field-0.removed_count ≡ length d.removed = ap (λ x. x.removed_count) h in
+  let hrl : known.in_ok-header.field-0.removed_len ≡ length (id_list d.removed) = ap (λ x. x.removed_len) h in
+  let hkc : known.in_ok-header.field-0.key_count ≡ length d.entries = ap (λ x. x.key_count) h in
+  let hkl : known.in_ok-header.field-0.keys_len ≡ length (keys_of d.entries) = ap (λ x. x.keys_len) h in
+  let hpl : known.in_ok-header.field-0.postings_len ≡ length (postings_of d.entries) = ap (λ x. x.postings_len) h in
+  let lay = known.layout-layout.ensures.fits (omega (small, rs.0, hrl, hil, hkc, hkl, hpl)) in
+  let a : known.in_ok-layout.field-0 ≡ lay.0 = cc (sym known.in_ok-layout.is ∙ lay.1) in
+  let a_rem : known.in_ok-layout.field-0.removed_at ≡ 112 = ap (λ x. x.removed_at) a ∙ lay.2 in
+  let a_ids : known.in_ok-layout.field-0.ids_at ≡ 112 + length (id_list d.removed) =
+      let e = ap (λ x. x.ids_at) a in omega (e, lay.3, hrl) in
+  let a_tab : known.in_ok-layout.field-0.table_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) =
+      let e = ap (λ x. x.table_at) a in omega (e, lay.4, hrl, hil) in
+  let a_tlen : known.in_ok-layout.field-0.table_len ≡ 16 * length d.entries =
+      let e = ap (λ x. x.table_len) a in omega (e, lay.5, hkc) in
+  let a_keys : known.in_ok-layout.field-0.keys_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries =
+      let e = ap (λ x. x.keys_at) a in omega (e, lay.6, hrl, hil, hkc) in
+  let a_post : known.in_ok-layout.field-0.postings_at
+        ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries + length (keys_of d.entries) =
+      let e = ap (λ x. x.postings_at) a in omega (e, lay.7, hrl, hil, hkc, hkl) in
+  let a_file : known.in_ok-layout.field-0.file_len ≡ length (run_bytes d) =
+      let e = ap (λ x. x.file_len) a in omega (e, lay.8, hrl, hil, hkc, hkl, hpl, rs.0) in
+  let r1 = known.read_section.ensures.model (run_bytes d) ra.0 in
+  let v1 = r1.1 (omega (hrl, rs.0, lim)) (omega (a_rem, hrl, rs.0)) in
+  let s1 : known.in_ok-read_section.field-0 ≡ take known.in_ok-header.field-0.removed_len (drop known.in_ok-layout.field-0.removed_at (run_bytes d)) =
+      cc (sym known.in_ok-read_section.is ∙ v1) in
+  let c1 : take known.in_ok-header.field-0.removed_len (drop known.in_ok-layout.field-0.removed_at (run_bytes d)) ≡ id_list d.removed = rw (a_rem, hrl) rs.1 in
+  let b1 : known.deref.result.now ≡ id_list d.removed = grind (known.deref.ensures.value) ∙ s1 ∙ c1 in
+  let rm = known.parse_id_section-removed.ensures.round_trip d.removed valid.0 fits.1 b1 hrc
+      (ap (λ x. x.removed_sum) h ∙ ap (fnv FNV_OFFSET) (sym b1)) in
+  let rv : known.in_ok-removed.field-0 ≡ d.removed = cc (sym known.in_ok-removed.is ∙ rm) in
+  let r2 = known.read_section-2.ensures.model (run_bytes d) r1.0 in
+  let v2 = r2.1 (omega (hil, rs.0, lim)) (omega (a_ids, hil, rs.0)) in
+  absurd (cc (sym known.in_err-read_section-2.is ∙ v2))
+
+pub store-impl-Run-S-open_with_limit-returns-in_err-ids-clause-round_trip {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → store-impl-Run-S-open_with_limit-returns-in_err-ids-clause-round_trip-goal {𝓁}
+store-impl-Run-S-open_with_limit-returns-in_err-ids-clause-round_trip generics known d valid fits lim hs =
+  let rs = run-sections d in
+  let small : length (run_bytes d) < 2 ^ 64 = omega (lim, known.ranges.limit) in
+  let hf = run-header-fits d fits small in
+  let sz = known.size-size.ensures.model (run_bytes d) hs in
+  let szv : known.in_ok-size.field-0 ≡ length (run_bytes d) = cc (sym known.in_ok-size.is ∙ sz.1) in
+  let ra = known.read_at.ensures.model (run_bytes d) sz.0 in
+  let rd = ra.2 (omega (rs.0, length-replicate {A = ℕ} 112 0)) in
+  let hd : known.borrow-read_at.new ≡ header_bytes (run_header d) ++ [] = rd.1 ∙ head-of d in
+  let hdr : known.parse_header-header.result ≡ Ok (run_header d) =
+      known.parse_header-header.ensures.round_trip (run_header d) [] hf hd in
+  let h : known.in_ok-header.field-0 ≡ run_header d = cc (sym known.in_ok-header.is ∙ hdr) in
+  let hkind : known.in_ok-header.field-0.kind ≡ d.kind = ap (λ x. x.kind) h in
+  let hic : known.in_ok-header.field-0.id_count ≡ length d.ids = ap (λ x. x.id_count) h in
+  let hil : known.in_ok-header.field-0.ids_len ≡ length (id_list d.ids) = ap (λ x. x.ids_len) h in
+  let hrc : known.in_ok-header.field-0.removed_count ≡ length d.removed = ap (λ x. x.removed_count) h in
+  let hrl : known.in_ok-header.field-0.removed_len ≡ length (id_list d.removed) = ap (λ x. x.removed_len) h in
+  let hkc : known.in_ok-header.field-0.key_count ≡ length d.entries = ap (λ x. x.key_count) h in
+  let hkl : known.in_ok-header.field-0.keys_len ≡ length (keys_of d.entries) = ap (λ x. x.keys_len) h in
+  let hpl : known.in_ok-header.field-0.postings_len ≡ length (postings_of d.entries) = ap (λ x. x.postings_len) h in
+  let lay = known.layout-layout.ensures.fits (omega (small, rs.0, hrl, hil, hkc, hkl, hpl)) in
+  let a : known.in_ok-layout.field-0 ≡ lay.0 = cc (sym known.in_ok-layout.is ∙ lay.1) in
+  let a_rem : known.in_ok-layout.field-0.removed_at ≡ 112 = ap (λ x. x.removed_at) a ∙ lay.2 in
+  let a_ids : known.in_ok-layout.field-0.ids_at ≡ 112 + length (id_list d.removed) =
+      let e = ap (λ x. x.ids_at) a in omega (e, lay.3, hrl) in
+  let a_tab : known.in_ok-layout.field-0.table_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) =
+      let e = ap (λ x. x.table_at) a in omega (e, lay.4, hrl, hil) in
+  let a_tlen : known.in_ok-layout.field-0.table_len ≡ 16 * length d.entries =
+      let e = ap (λ x. x.table_len) a in omega (e, lay.5, hkc) in
+  let a_keys : known.in_ok-layout.field-0.keys_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries =
+      let e = ap (λ x. x.keys_at) a in omega (e, lay.6, hrl, hil, hkc) in
+  let a_post : known.in_ok-layout.field-0.postings_at
+        ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries + length (keys_of d.entries) =
+      let e = ap (λ x. x.postings_at) a in omega (e, lay.7, hrl, hil, hkc, hkl) in
+  let a_file : known.in_ok-layout.field-0.file_len ≡ length (run_bytes d) =
+      let e = ap (λ x. x.file_len) a in omega (e, lay.8, hrl, hil, hkc, hkl, hpl, rs.0) in
+  let r1 = known.read_section.ensures.model (run_bytes d) ra.0 in
+  let v1 = r1.1 (omega (hrl, rs.0, lim)) (omega (a_rem, hrl, rs.0)) in
+  let s1 : known.in_ok-read_section.field-0 ≡ take known.in_ok-header.field-0.removed_len (drop known.in_ok-layout.field-0.removed_at (run_bytes d)) =
+      cc (sym known.in_ok-read_section.is ∙ v1) in
+  let c1 : take known.in_ok-header.field-0.removed_len (drop known.in_ok-layout.field-0.removed_at (run_bytes d)) ≡ id_list d.removed = rw (a_rem, hrl) rs.1 in
+  let b1 : known.deref.result.now ≡ id_list d.removed = grind (known.deref.ensures.value) ∙ s1 ∙ c1 in
+  let rm = known.parse_id_section-removed.ensures.round_trip d.removed valid.0 fits.1 b1 hrc
+      (ap (λ x. x.removed_sum) h ∙ ap (fnv FNV_OFFSET) (sym b1)) in
+  let rv : known.in_ok-removed.field-0 ≡ d.removed = cc (sym known.in_ok-removed.is ∙ rm) in
+  let r2 = known.read_section-2.ensures.model (run_bytes d) r1.0 in
+  let v2 = r2.1 (omega (hil, rs.0, lim)) (omega (a_ids, hil, rs.0)) in
+  let s2 : known.in_ok-read_section-2.field-0 ≡ take known.in_ok-header.field-0.ids_len (drop known.in_ok-layout.field-0.ids_at (run_bytes d)) =
+      cc (sym known.in_ok-read_section-2.is ∙ v2) in
+  let c2 : take known.in_ok-header.field-0.ids_len (drop known.in_ok-layout.field-0.ids_at (run_bytes d)) ≡ id_list d.ids = rw (a_ids, hil) rs.2 in
+  let b2 : known.deref-2.result.now ≡ id_list d.ids = grind (known.deref-2.ensures.value) ∙ s2 ∙ c2 in
+  let im = known.parse_id_section-ids.ensures.round_trip d.ids valid.1 fits.2 b2 hic
+      (ap (λ x. x.ids_sum) h ∙ ap (fnv FNV_OFFSET) (sym b2)) in
+  absurd (cc (sym known.in_err-ids.is ∙ im))
+
+pub store-impl-Run-S-open_with_limit-returns-then-not-is_empty-clause-round_trip {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → store-impl-Run-S-open_with_limit-returns-then-not-is_empty-clause-round_trip-goal {𝓁}
+store-impl-Run-S-open_with_limit-returns-then-not-is_empty-clause-round_trip generics known d valid fits lim hs =
+  let rs = run-sections d in
+  let small : length (run_bytes d) < 2 ^ 64 = omega (lim, known.ranges.limit) in
+  let hf = run-header-fits d fits small in
+  let sz = known.size-size.ensures.model (run_bytes d) hs in
+  let szv : known.in_ok-size.field-0 ≡ length (run_bytes d) = cc (sym known.in_ok-size.is ∙ sz.1) in
+  let ra = known.read_at.ensures.model (run_bytes d) sz.0 in
+  let rd = ra.2 (omega (rs.0, length-replicate {A = ℕ} 112 0)) in
+  let hd : known.borrow-read_at.new ≡ header_bytes (run_header d) ++ [] = rd.1 ∙ head-of d in
+  let hdr : known.parse_header-header.result ≡ Ok (run_header d) =
+      known.parse_header-header.ensures.round_trip (run_header d) [] hf hd in
+  let h : known.in_ok-header.field-0 ≡ run_header d = cc (sym known.in_ok-header.is ∙ hdr) in
+  let hkind : known.in_ok-header.field-0.kind ≡ d.kind = ap (λ x. x.kind) h in
+  let hic : known.in_ok-header.field-0.id_count ≡ length d.ids = ap (λ x. x.id_count) h in
+  let hil : known.in_ok-header.field-0.ids_len ≡ length (id_list d.ids) = ap (λ x. x.ids_len) h in
+  let hrc : known.in_ok-header.field-0.removed_count ≡ length d.removed = ap (λ x. x.removed_count) h in
+  let hrl : known.in_ok-header.field-0.removed_len ≡ length (id_list d.removed) = ap (λ x. x.removed_len) h in
+  let hkc : known.in_ok-header.field-0.key_count ≡ length d.entries = ap (λ x. x.key_count) h in
+  let hkl : known.in_ok-header.field-0.keys_len ≡ length (keys_of d.entries) = ap (λ x. x.keys_len) h in
+  let hpl : known.in_ok-header.field-0.postings_len ≡ length (postings_of d.entries) = ap (λ x. x.postings_len) h in
+  let lay = known.layout-layout.ensures.fits (omega (small, rs.0, hrl, hil, hkc, hkl, hpl)) in
+  let a : known.in_ok-layout.field-0 ≡ lay.0 = cc (sym known.in_ok-layout.is ∙ lay.1) in
+  let a_rem : known.in_ok-layout.field-0.removed_at ≡ 112 = ap (λ x. x.removed_at) a ∙ lay.2 in
+  let a_ids : known.in_ok-layout.field-0.ids_at ≡ 112 + length (id_list d.removed) =
+      let e = ap (λ x. x.ids_at) a in omega (e, lay.3, hrl) in
+  let a_tab : known.in_ok-layout.field-0.table_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) =
+      let e = ap (λ x. x.table_at) a in omega (e, lay.4, hrl, hil) in
+  let a_tlen : known.in_ok-layout.field-0.table_len ≡ 16 * length d.entries =
+      let e = ap (λ x. x.table_len) a in omega (e, lay.5, hkc) in
+  let a_keys : known.in_ok-layout.field-0.keys_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries =
+      let e = ap (λ x. x.keys_at) a in omega (e, lay.6, hrl, hil, hkc) in
+  let a_post : known.in_ok-layout.field-0.postings_at
+        ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries + length (keys_of d.entries) =
+      let e = ap (λ x. x.postings_at) a in omega (e, lay.7, hrl, hil, hkc, hkl) in
+  let a_file : known.in_ok-layout.field-0.file_len ≡ length (run_bytes d) =
+      let e = ap (λ x. x.file_len) a in omega (e, lay.8, hrl, hil, hkc, hkl, hpl, rs.0) in
+  let r1 = known.read_section.ensures.model (run_bytes d) ra.0 in
+  let v1 = r1.1 (omega (hrl, rs.0, lim)) (omega (a_rem, hrl, rs.0)) in
+  let s1 : known.in_ok-read_section.field-0 ≡ take known.in_ok-header.field-0.removed_len (drop known.in_ok-layout.field-0.removed_at (run_bytes d)) =
+      cc (sym known.in_ok-read_section.is ∙ v1) in
+  let c1 : take known.in_ok-header.field-0.removed_len (drop known.in_ok-layout.field-0.removed_at (run_bytes d)) ≡ id_list d.removed = rw (a_rem, hrl) rs.1 in
+  let b1 : known.deref.result.now ≡ id_list d.removed = grind (known.deref.ensures.value) ∙ s1 ∙ c1 in
+  let rm = known.parse_id_section-removed.ensures.round_trip d.removed valid.0 fits.1 b1 hrc
+      (ap (λ x. x.removed_sum) h ∙ ap (fnv FNV_OFFSET) (sym b1)) in
+  let rv : known.in_ok-removed.field-0 ≡ d.removed = cc (sym known.in_ok-removed.is ∙ rm) in
+  let r2 = known.read_section-2.ensures.model (run_bytes d) r1.0 in
+  let v2 = r2.1 (omega (hil, rs.0, lim)) (omega (a_ids, hil, rs.0)) in
+  let s2 : known.in_ok-read_section-2.field-0 ≡ take known.in_ok-header.field-0.ids_len (drop known.in_ok-layout.field-0.ids_at (run_bytes d)) =
+      cc (sym known.in_ok-read_section-2.is ∙ v2) in
+  let c2 : take known.in_ok-header.field-0.ids_len (drop known.in_ok-layout.field-0.ids_at (run_bytes d)) ≡ id_list d.ids = rw (a_ids, hil) rs.2 in
+  let b2 : known.deref-2.result.now ≡ id_list d.ids = grind (known.deref-2.ensures.value) ∙ s2 ∙ c2 in
+  let im = known.parse_id_section-ids.ensures.round_trip d.ids valid.1 fits.2 b2 hic
+      (ap (λ x. x.ids_sum) h ∙ ap (fnv FNV_OFFSET) (sym b2)) in
+  let iv : known.in_ok-ids.field-0 ≡ d.ids = cc (sym known.in_ok-ids.is ∙ im) in
+  let dr1 : known.deref-3.result.now ≡ known.in_ok-removed.field-0 = grind (known.deref-3.ensures.value) in
+  let dr2 : known.deref-4.result.now ≡ known.in_ok-ids.field-0 = grind (known.deref-4.ensures.value) in
+  let nx : inter known.deref-3.result.now known.deref-4.result.now ≡ [] = rw (dr1, dr2, rv, iv) valid.2 in
+  let x : known.intersect.result ≡ [] = known.intersect.ensures.value ∙ nx in
+  absurd (cc (sym known.if-not-is_empty.is ∙ known.is_empty.ensures.value ∙ ap (λ l. eqb (length l) 0) x))
+
+pub store-impl-Run-S-open_with_limit-returns-in_err-read_section-3-clause-round_trip {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → store-impl-Run-S-open_with_limit-returns-in_err-read_section-3-clause-round_trip-goal {𝓁}
+store-impl-Run-S-open_with_limit-returns-in_err-read_section-3-clause-round_trip generics known d valid fits lim hs =
+  let rs = run-sections d in
+  let small : length (run_bytes d) < 2 ^ 64 = omega (lim, known.ranges.limit) in
+  let hf = run-header-fits d fits small in
+  let sz = known.size-size.ensures.model (run_bytes d) hs in
+  let szv : known.in_ok-size.field-0 ≡ length (run_bytes d) = cc (sym known.in_ok-size.is ∙ sz.1) in
+  let ra = known.read_at.ensures.model (run_bytes d) sz.0 in
+  let rd = ra.2 (omega (rs.0, length-replicate {A = ℕ} 112 0)) in
+  let hd : known.borrow-read_at.new ≡ header_bytes (run_header d) ++ [] = rd.1 ∙ head-of d in
+  let hdr : known.parse_header-header.result ≡ Ok (run_header d) =
+      known.parse_header-header.ensures.round_trip (run_header d) [] hf hd in
+  let h : known.in_ok-header.field-0 ≡ run_header d = cc (sym known.in_ok-header.is ∙ hdr) in
+  let hkind : known.in_ok-header.field-0.kind ≡ d.kind = ap (λ x. x.kind) h in
+  let hic : known.in_ok-header.field-0.id_count ≡ length d.ids = ap (λ x. x.id_count) h in
+  let hil : known.in_ok-header.field-0.ids_len ≡ length (id_list d.ids) = ap (λ x. x.ids_len) h in
+  let hrc : known.in_ok-header.field-0.removed_count ≡ length d.removed = ap (λ x. x.removed_count) h in
+  let hrl : known.in_ok-header.field-0.removed_len ≡ length (id_list d.removed) = ap (λ x. x.removed_len) h in
+  let hkc : known.in_ok-header.field-0.key_count ≡ length d.entries = ap (λ x. x.key_count) h in
+  let hkl : known.in_ok-header.field-0.keys_len ≡ length (keys_of d.entries) = ap (λ x. x.keys_len) h in
+  let hpl : known.in_ok-header.field-0.postings_len ≡ length (postings_of d.entries) = ap (λ x. x.postings_len) h in
+  let lay = known.layout-layout.ensures.fits (omega (small, rs.0, hrl, hil, hkc, hkl, hpl)) in
+  let a : known.in_ok-layout.field-0 ≡ lay.0 = cc (sym known.in_ok-layout.is ∙ lay.1) in
+  let a_rem : known.in_ok-layout.field-0.removed_at ≡ 112 = ap (λ x. x.removed_at) a ∙ lay.2 in
+  let a_ids : known.in_ok-layout.field-0.ids_at ≡ 112 + length (id_list d.removed) =
+      let e = ap (λ x. x.ids_at) a in omega (e, lay.3, hrl) in
+  let a_tab : known.in_ok-layout.field-0.table_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) =
+      let e = ap (λ x. x.table_at) a in omega (e, lay.4, hrl, hil) in
+  let a_tlen : known.in_ok-layout.field-0.table_len ≡ 16 * length d.entries =
+      let e = ap (λ x. x.table_len) a in omega (e, lay.5, hkc) in
+  let a_keys : known.in_ok-layout.field-0.keys_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries =
+      let e = ap (λ x. x.keys_at) a in omega (e, lay.6, hrl, hil, hkc) in
+  let a_post : known.in_ok-layout.field-0.postings_at
+        ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries + length (keys_of d.entries) =
+      let e = ap (λ x. x.postings_at) a in omega (e, lay.7, hrl, hil, hkc, hkl) in
+  let a_file : known.in_ok-layout.field-0.file_len ≡ length (run_bytes d) =
+      let e = ap (λ x. x.file_len) a in omega (e, lay.8, hrl, hil, hkc, hkl, hpl, rs.0) in
+  let r1 = known.read_section.ensures.model (run_bytes d) ra.0 in
+  let v1 = r1.1 (omega (hrl, rs.0, lim)) (omega (a_rem, hrl, rs.0)) in
+  let s1 : known.in_ok-read_section.field-0 ≡ take known.in_ok-header.field-0.removed_len (drop known.in_ok-layout.field-0.removed_at (run_bytes d)) =
+      cc (sym known.in_ok-read_section.is ∙ v1) in
+  let c1 : take known.in_ok-header.field-0.removed_len (drop known.in_ok-layout.field-0.removed_at (run_bytes d)) ≡ id_list d.removed = rw (a_rem, hrl) rs.1 in
+  let b1 : known.deref.result.now ≡ id_list d.removed = grind (known.deref.ensures.value) ∙ s1 ∙ c1 in
+  let rm = known.parse_id_section-removed.ensures.round_trip d.removed valid.0 fits.1 b1 hrc
+      (ap (λ x. x.removed_sum) h ∙ ap (fnv FNV_OFFSET) (sym b1)) in
+  let rv : known.in_ok-removed.field-0 ≡ d.removed = cc (sym known.in_ok-removed.is ∙ rm) in
+  let r2 = known.read_section-2.ensures.model (run_bytes d) r1.0 in
+  let v2 = r2.1 (omega (hil, rs.0, lim)) (omega (a_ids, hil, rs.0)) in
+  let s2 : known.in_ok-read_section-2.field-0 ≡ take known.in_ok-header.field-0.ids_len (drop known.in_ok-layout.field-0.ids_at (run_bytes d)) =
+      cc (sym known.in_ok-read_section-2.is ∙ v2) in
+  let c2 : take known.in_ok-header.field-0.ids_len (drop known.in_ok-layout.field-0.ids_at (run_bytes d)) ≡ id_list d.ids = rw (a_ids, hil) rs.2 in
+  let b2 : known.deref-2.result.now ≡ id_list d.ids = grind (known.deref-2.ensures.value) ∙ s2 ∙ c2 in
+  let im = known.parse_id_section-ids.ensures.round_trip d.ids valid.1 fits.2 b2 hic
+      (ap (λ x. x.ids_sum) h ∙ ap (fnv FNV_OFFSET) (sym b2)) in
+  let iv : known.in_ok-ids.field-0 ≡ d.ids = cc (sym known.in_ok-ids.is ∙ im) in
+  let dr1 : known.deref-3.result.now ≡ known.in_ok-removed.field-0 = grind (known.deref-3.ensures.value) in
+  let dr2 : known.deref-4.result.now ≡ known.in_ok-ids.field-0 = grind (known.deref-4.ensures.value) in
+  let nx : inter known.deref-3.result.now known.deref-4.result.now ≡ [] = rw (dr1, dr2, rv, iv) valid.2 in
+  let x : known.intersect.result ≡ [] = known.intersect.ensures.value ∙ nx in
+  let r3 = known.read_section-3.ensures.model (run_bytes d) r2.0 in
+  let v3 = r3.1 (omega (a_tlen, rs.0, lim)) (omega (a_tab, a_tlen, rs.0)) in
+  absurd (cc (sym known.in_err-read_section-3.is ∙ v3))
+
+pub store-impl-Run-S-open_with_limit-returns-in_err-read_section-4-clause-round_trip {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → store-impl-Run-S-open_with_limit-returns-in_err-read_section-4-clause-round_trip-goal {𝓁}
+store-impl-Run-S-open_with_limit-returns-in_err-read_section-4-clause-round_trip generics known d valid fits lim hs =
+  let rs = run-sections d in
+  let small : length (run_bytes d) < 2 ^ 64 = omega (lim, known.ranges.limit) in
+  let hf = run-header-fits d fits small in
+  let sz = known.size-size.ensures.model (run_bytes d) hs in
+  let szv : known.in_ok-size.field-0 ≡ length (run_bytes d) = cc (sym known.in_ok-size.is ∙ sz.1) in
+  let ra = known.read_at.ensures.model (run_bytes d) sz.0 in
+  let rd = ra.2 (omega (rs.0, length-replicate {A = ℕ} 112 0)) in
+  let hd : known.borrow-read_at.new ≡ header_bytes (run_header d) ++ [] = rd.1 ∙ head-of d in
+  let hdr : known.parse_header-header.result ≡ Ok (run_header d) =
+      known.parse_header-header.ensures.round_trip (run_header d) [] hf hd in
+  let h : known.in_ok-header.field-0 ≡ run_header d = cc (sym known.in_ok-header.is ∙ hdr) in
+  let hkind : known.in_ok-header.field-0.kind ≡ d.kind = ap (λ x. x.kind) h in
+  let hic : known.in_ok-header.field-0.id_count ≡ length d.ids = ap (λ x. x.id_count) h in
+  let hil : known.in_ok-header.field-0.ids_len ≡ length (id_list d.ids) = ap (λ x. x.ids_len) h in
+  let hrc : known.in_ok-header.field-0.removed_count ≡ length d.removed = ap (λ x. x.removed_count) h in
+  let hrl : known.in_ok-header.field-0.removed_len ≡ length (id_list d.removed) = ap (λ x. x.removed_len) h in
+  let hkc : known.in_ok-header.field-0.key_count ≡ length d.entries = ap (λ x. x.key_count) h in
+  let hkl : known.in_ok-header.field-0.keys_len ≡ length (keys_of d.entries) = ap (λ x. x.keys_len) h in
+  let hpl : known.in_ok-header.field-0.postings_len ≡ length (postings_of d.entries) = ap (λ x. x.postings_len) h in
+  let lay = known.layout-layout.ensures.fits (omega (small, rs.0, hrl, hil, hkc, hkl, hpl)) in
+  let a : known.in_ok-layout.field-0 ≡ lay.0 = cc (sym known.in_ok-layout.is ∙ lay.1) in
+  let a_rem : known.in_ok-layout.field-0.removed_at ≡ 112 = ap (λ x. x.removed_at) a ∙ lay.2 in
+  let a_ids : known.in_ok-layout.field-0.ids_at ≡ 112 + length (id_list d.removed) =
+      let e = ap (λ x. x.ids_at) a in omega (e, lay.3, hrl) in
+  let a_tab : known.in_ok-layout.field-0.table_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) =
+      let e = ap (λ x. x.table_at) a in omega (e, lay.4, hrl, hil) in
+  let a_tlen : known.in_ok-layout.field-0.table_len ≡ 16 * length d.entries =
+      let e = ap (λ x. x.table_len) a in omega (e, lay.5, hkc) in
+  let a_keys : known.in_ok-layout.field-0.keys_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries =
+      let e = ap (λ x. x.keys_at) a in omega (e, lay.6, hrl, hil, hkc) in
+  let a_post : known.in_ok-layout.field-0.postings_at
+        ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries + length (keys_of d.entries) =
+      let e = ap (λ x. x.postings_at) a in omega (e, lay.7, hrl, hil, hkc, hkl) in
+  let a_file : known.in_ok-layout.field-0.file_len ≡ length (run_bytes d) =
+      let e = ap (λ x. x.file_len) a in omega (e, lay.8, hrl, hil, hkc, hkl, hpl, rs.0) in
+  let r1 = known.read_section.ensures.model (run_bytes d) ra.0 in
+  let v1 = r1.1 (omega (hrl, rs.0, lim)) (omega (a_rem, hrl, rs.0)) in
+  let s1 : known.in_ok-read_section.field-0 ≡ take known.in_ok-header.field-0.removed_len (drop known.in_ok-layout.field-0.removed_at (run_bytes d)) =
+      cc (sym known.in_ok-read_section.is ∙ v1) in
+  let c1 : take known.in_ok-header.field-0.removed_len (drop known.in_ok-layout.field-0.removed_at (run_bytes d)) ≡ id_list d.removed = rw (a_rem, hrl) rs.1 in
+  let b1 : known.deref.result.now ≡ id_list d.removed = grind (known.deref.ensures.value) ∙ s1 ∙ c1 in
+  let rm = known.parse_id_section-removed.ensures.round_trip d.removed valid.0 fits.1 b1 hrc
+      (ap (λ x. x.removed_sum) h ∙ ap (fnv FNV_OFFSET) (sym b1)) in
+  let rv : known.in_ok-removed.field-0 ≡ d.removed = cc (sym known.in_ok-removed.is ∙ rm) in
+  let r2 = known.read_section-2.ensures.model (run_bytes d) r1.0 in
+  let v2 = r2.1 (omega (hil, rs.0, lim)) (omega (a_ids, hil, rs.0)) in
+  let s2 : known.in_ok-read_section-2.field-0 ≡ take known.in_ok-header.field-0.ids_len (drop known.in_ok-layout.field-0.ids_at (run_bytes d)) =
+      cc (sym known.in_ok-read_section-2.is ∙ v2) in
+  let c2 : take known.in_ok-header.field-0.ids_len (drop known.in_ok-layout.field-0.ids_at (run_bytes d)) ≡ id_list d.ids = rw (a_ids, hil) rs.2 in
+  let b2 : known.deref-2.result.now ≡ id_list d.ids = grind (known.deref-2.ensures.value) ∙ s2 ∙ c2 in
+  let im = known.parse_id_section-ids.ensures.round_trip d.ids valid.1 fits.2 b2 hic
+      (ap (λ x. x.ids_sum) h ∙ ap (fnv FNV_OFFSET) (sym b2)) in
+  let iv : known.in_ok-ids.field-0 ≡ d.ids = cc (sym known.in_ok-ids.is ∙ im) in
+  let dr1 : known.deref-3.result.now ≡ known.in_ok-removed.field-0 = grind (known.deref-3.ensures.value) in
+  let dr2 : known.deref-4.result.now ≡ known.in_ok-ids.field-0 = grind (known.deref-4.ensures.value) in
+  let nx : inter known.deref-3.result.now known.deref-4.result.now ≡ [] = rw (dr1, dr2, rv, iv) valid.2 in
+  let x : known.intersect.result ≡ [] = known.intersect.ensures.value ∙ nx in
+  let r3 = known.read_section-3.ensures.model (run_bytes d) r2.0 in
+  let v3 = r3.1 (omega (a_tlen, rs.0, lim)) (omega (a_tab, a_tlen, rs.0)) in
+  let s3 : known.in_ok-read_section-3.field-0 ≡ take known.in_ok-layout.field-0.table_len (drop known.in_ok-layout.field-0.table_at (run_bytes d)) =
+      cc (sym known.in_ok-read_section-3.is ∙ v3) in
+  let b3 : known.in_ok-read_section-3.field-0 ≡ table_from 0 0 d.entries = s3 ∙ rw (a_tab, a_tlen) rs.3 in
+  let r4 = known.read_section-4.ensures.model (run_bytes d) r3.0 in
+  let v4 = r4.1 (omega (hkl, rs.0, lim)) (omega (a_keys, hkl, rs.0)) in
+  absurd (cc (sym known.in_err-read_section-4.is ∙ v4))
+
+pub store-impl-Run-S-open_with_limit-returns-in_err-table-clause-round_trip {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → store-impl-Run-S-open_with_limit-returns-in_err-table-clause-round_trip-goal {𝓁}
+store-impl-Run-S-open_with_limit-returns-in_err-table-clause-round_trip generics known d valid fits lim hs =
+  let rs = run-sections d in
+  let small : length (run_bytes d) < 2 ^ 64 = omega (lim, known.ranges.limit) in
+  let hf = run-header-fits d fits small in
+  let sz = known.size-size.ensures.model (run_bytes d) hs in
+  let szv : known.in_ok-size.field-0 ≡ length (run_bytes d) = cc (sym known.in_ok-size.is ∙ sz.1) in
+  let ra = known.read_at.ensures.model (run_bytes d) sz.0 in
+  let rd = ra.2 (omega (rs.0, length-replicate {A = ℕ} 112 0)) in
+  let hd : known.borrow-read_at.new ≡ header_bytes (run_header d) ++ [] = rd.1 ∙ head-of d in
+  let hdr : known.parse_header-header.result ≡ Ok (run_header d) =
+      known.parse_header-header.ensures.round_trip (run_header d) [] hf hd in
+  let h : known.in_ok-header.field-0 ≡ run_header d = cc (sym known.in_ok-header.is ∙ hdr) in
+  let hkind : known.in_ok-header.field-0.kind ≡ d.kind = ap (λ x. x.kind) h in
+  let hic : known.in_ok-header.field-0.id_count ≡ length d.ids = ap (λ x. x.id_count) h in
+  let hil : known.in_ok-header.field-0.ids_len ≡ length (id_list d.ids) = ap (λ x. x.ids_len) h in
+  let hrc : known.in_ok-header.field-0.removed_count ≡ length d.removed = ap (λ x. x.removed_count) h in
+  let hrl : known.in_ok-header.field-0.removed_len ≡ length (id_list d.removed) = ap (λ x. x.removed_len) h in
+  let hkc : known.in_ok-header.field-0.key_count ≡ length d.entries = ap (λ x. x.key_count) h in
+  let hkl : known.in_ok-header.field-0.keys_len ≡ length (keys_of d.entries) = ap (λ x. x.keys_len) h in
+  let hpl : known.in_ok-header.field-0.postings_len ≡ length (postings_of d.entries) = ap (λ x. x.postings_len) h in
+  let lay = known.layout-layout.ensures.fits (omega (small, rs.0, hrl, hil, hkc, hkl, hpl)) in
+  let a : known.in_ok-layout.field-0 ≡ lay.0 = cc (sym known.in_ok-layout.is ∙ lay.1) in
+  let a_rem : known.in_ok-layout.field-0.removed_at ≡ 112 = ap (λ x. x.removed_at) a ∙ lay.2 in
+  let a_ids : known.in_ok-layout.field-0.ids_at ≡ 112 + length (id_list d.removed) =
+      let e = ap (λ x. x.ids_at) a in omega (e, lay.3, hrl) in
+  let a_tab : known.in_ok-layout.field-0.table_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) =
+      let e = ap (λ x. x.table_at) a in omega (e, lay.4, hrl, hil) in
+  let a_tlen : known.in_ok-layout.field-0.table_len ≡ 16 * length d.entries =
+      let e = ap (λ x. x.table_len) a in omega (e, lay.5, hkc) in
+  let a_keys : known.in_ok-layout.field-0.keys_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries =
+      let e = ap (λ x. x.keys_at) a in omega (e, lay.6, hrl, hil, hkc) in
+  let a_post : known.in_ok-layout.field-0.postings_at
+        ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries + length (keys_of d.entries) =
+      let e = ap (λ x. x.postings_at) a in omega (e, lay.7, hrl, hil, hkc, hkl) in
+  let a_file : known.in_ok-layout.field-0.file_len ≡ length (run_bytes d) =
+      let e = ap (λ x. x.file_len) a in omega (e, lay.8, hrl, hil, hkc, hkl, hpl, rs.0) in
+  let r1 = known.read_section.ensures.model (run_bytes d) ra.0 in
+  let v1 = r1.1 (omega (hrl, rs.0, lim)) (omega (a_rem, hrl, rs.0)) in
+  let s1 : known.in_ok-read_section.field-0 ≡ take known.in_ok-header.field-0.removed_len (drop known.in_ok-layout.field-0.removed_at (run_bytes d)) =
+      cc (sym known.in_ok-read_section.is ∙ v1) in
+  let c1 : take known.in_ok-header.field-0.removed_len (drop known.in_ok-layout.field-0.removed_at (run_bytes d)) ≡ id_list d.removed = rw (a_rem, hrl) rs.1 in
+  let b1 : known.deref.result.now ≡ id_list d.removed = grind (known.deref.ensures.value) ∙ s1 ∙ c1 in
+  let rm = known.parse_id_section-removed.ensures.round_trip d.removed valid.0 fits.1 b1 hrc
+      (ap (λ x. x.removed_sum) h ∙ ap (fnv FNV_OFFSET) (sym b1)) in
+  let rv : known.in_ok-removed.field-0 ≡ d.removed = cc (sym known.in_ok-removed.is ∙ rm) in
+  let r2 = known.read_section-2.ensures.model (run_bytes d) r1.0 in
+  let v2 = r2.1 (omega (hil, rs.0, lim)) (omega (a_ids, hil, rs.0)) in
+  let s2 : known.in_ok-read_section-2.field-0 ≡ take known.in_ok-header.field-0.ids_len (drop known.in_ok-layout.field-0.ids_at (run_bytes d)) =
+      cc (sym known.in_ok-read_section-2.is ∙ v2) in
+  let c2 : take known.in_ok-header.field-0.ids_len (drop known.in_ok-layout.field-0.ids_at (run_bytes d)) ≡ id_list d.ids = rw (a_ids, hil) rs.2 in
+  let b2 : known.deref-2.result.now ≡ id_list d.ids = grind (known.deref-2.ensures.value) ∙ s2 ∙ c2 in
+  let im = known.parse_id_section-ids.ensures.round_trip d.ids valid.1 fits.2 b2 hic
+      (ap (λ x. x.ids_sum) h ∙ ap (fnv FNV_OFFSET) (sym b2)) in
+  let iv : known.in_ok-ids.field-0 ≡ d.ids = cc (sym known.in_ok-ids.is ∙ im) in
+  let dr1 : known.deref-3.result.now ≡ known.in_ok-removed.field-0 = grind (known.deref-3.ensures.value) in
+  let dr2 : known.deref-4.result.now ≡ known.in_ok-ids.field-0 = grind (known.deref-4.ensures.value) in
+  let nx : inter known.deref-3.result.now known.deref-4.result.now ≡ [] = rw (dr1, dr2, rv, iv) valid.2 in
+  let x : known.intersect.result ≡ [] = known.intersect.ensures.value ∙ nx in
+  let r3 = known.read_section-3.ensures.model (run_bytes d) r2.0 in
+  let v3 = r3.1 (omega (a_tlen, rs.0, lim)) (omega (a_tab, a_tlen, rs.0)) in
+  let s3 : known.in_ok-read_section-3.field-0 ≡ take known.in_ok-layout.field-0.table_len (drop known.in_ok-layout.field-0.table_at (run_bytes d)) =
+      cc (sym known.in_ok-read_section-3.is ∙ v3) in
+  let b3 : known.in_ok-read_section-3.field-0 ≡ table_from 0 0 d.entries = s3 ∙ rw (a_tab, a_tlen) rs.3 in
+  let r4 = known.read_section-4.ensures.model (run_bytes d) r3.0 in
+  let v4 = r4.1 (omega (hkl, rs.0, lim)) (omega (a_keys, hkl, rs.0)) in
+  let s4 : known.in_ok-read_section-4.field-0 ≡ take known.in_ok-header.field-0.keys_len (drop known.in_ok-layout.field-0.keys_at (run_bytes d)) =
+      cc (sym known.in_ok-read_section-4.is ∙ v4) in
+  let b4 : known.in_ok-read_section-4.field-0 ≡ keys_of d.entries = s4 ∙ rw (a_keys, hkl) rs.4 in
+  let tab : TableOf known.in_ok-read_section-3.field-0 known.in_ok-read_section-4.field-0 known.in_ok-header.field-0.key_count d.entries =
+      (b3, b4, hkc, omega (small, rs.0), omega (small, rs.0)) in
+  let tsum : known.in_ok-header.field-0.table_sum ≡ fnv (fnv FNV_OFFSET known.in_ok-read_section-3.field-0) known.in_ok-read_section-4.field-0 =
+      let e : fnv (fnv FNV_OFFSET (table_from 0 0 d.entries)) (keys_of d.entries)
+            ≡ fnv (fnv FNV_OFFSET known.in_ok-read_section-3.field-0) known.in_ok-read_section-4.field-0 =
+          rw (b3, b4) refl in
+      ap (λ y. y.table_sum) h ∙ e in
+  let pt = known.parse-table.ensures.round_trip d.entries tab hkl hpl tsum (λ j e f. (valid.4 j e f).0) valid.3 in
+  absurd (cc (sym known.in_err-table.is ∙ pt.1))
+
+pub store-impl-Run-S-open_with_limit-returns-clause-round_trip {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → store-impl-Run-S-open_with_limit-returns-clause-round_trip-goal {𝓁}
+store-impl-Run-S-open_with_limit-returns-clause-round_trip generics known d valid fits lim hs =
+  let rs = run-sections d in
+  let small : length (run_bytes d) < 2 ^ 64 = omega (lim, known.ranges.limit) in
+  let hf = run-header-fits d fits small in
+  let sz = known.size-size.ensures.model (run_bytes d) hs in
+  let szv : known.in_ok-size.field-0 ≡ length (run_bytes d) = cc (sym known.in_ok-size.is ∙ sz.1) in
+  let ra = known.read_at.ensures.model (run_bytes d) sz.0 in
+  let rd = ra.2 (omega (rs.0, length-replicate {A = ℕ} 112 0)) in
+  let hd : known.borrow-read_at.new ≡ header_bytes (run_header d) ++ [] = rd.1 ∙ head-of d in
+  let hdr : known.parse_header-header.result ≡ Ok (run_header d) =
+      known.parse_header-header.ensures.round_trip (run_header d) [] hf hd in
+  let h : known.in_ok-header.field-0 ≡ run_header d = cc (sym known.in_ok-header.is ∙ hdr) in
+  let hkind : known.in_ok-header.field-0.kind ≡ d.kind = ap (λ x. x.kind) h in
+  let hic : known.in_ok-header.field-0.id_count ≡ length d.ids = ap (λ x. x.id_count) h in
+  let hil : known.in_ok-header.field-0.ids_len ≡ length (id_list d.ids) = ap (λ x. x.ids_len) h in
+  let hrc : known.in_ok-header.field-0.removed_count ≡ length d.removed = ap (λ x. x.removed_count) h in
+  let hrl : known.in_ok-header.field-0.removed_len ≡ length (id_list d.removed) = ap (λ x. x.removed_len) h in
+  let hkc : known.in_ok-header.field-0.key_count ≡ length d.entries = ap (λ x. x.key_count) h in
+  let hkl : known.in_ok-header.field-0.keys_len ≡ length (keys_of d.entries) = ap (λ x. x.keys_len) h in
+  let hpl : known.in_ok-header.field-0.postings_len ≡ length (postings_of d.entries) = ap (λ x. x.postings_len) h in
+  let lay = known.layout-layout.ensures.fits (omega (small, rs.0, hrl, hil, hkc, hkl, hpl)) in
+  let a : known.in_ok-layout.field-0 ≡ lay.0 = cc (sym known.in_ok-layout.is ∙ lay.1) in
+  let a_rem : known.in_ok-layout.field-0.removed_at ≡ 112 = ap (λ x. x.removed_at) a ∙ lay.2 in
+  let a_ids : known.in_ok-layout.field-0.ids_at ≡ 112 + length (id_list d.removed) =
+      let e = ap (λ x. x.ids_at) a in omega (e, lay.3, hrl) in
+  let a_tab : known.in_ok-layout.field-0.table_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) =
+      let e = ap (λ x. x.table_at) a in omega (e, lay.4, hrl, hil) in
+  let a_tlen : known.in_ok-layout.field-0.table_len ≡ 16 * length d.entries =
+      let e = ap (λ x. x.table_len) a in omega (e, lay.5, hkc) in
+  let a_keys : known.in_ok-layout.field-0.keys_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries =
+      let e = ap (λ x. x.keys_at) a in omega (e, lay.6, hrl, hil, hkc) in
+  let a_post : known.in_ok-layout.field-0.postings_at
+        ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries + length (keys_of d.entries) =
+      let e = ap (λ x. x.postings_at) a in omega (e, lay.7, hrl, hil, hkc, hkl) in
+  let a_file : known.in_ok-layout.field-0.file_len ≡ length (run_bytes d) =
+      let e = ap (λ x. x.file_len) a in omega (e, lay.8, hrl, hil, hkc, hkl, hpl, rs.0) in
+  let r1 = known.read_section.ensures.model (run_bytes d) ra.0 in
+  let v1 = r1.1 (omega (hrl, rs.0, lim)) (omega (a_rem, hrl, rs.0)) in
+  let s1 : known.in_ok-read_section.field-0 ≡ take known.in_ok-header.field-0.removed_len (drop known.in_ok-layout.field-0.removed_at (run_bytes d)) =
+      cc (sym known.in_ok-read_section.is ∙ v1) in
+  let c1 : take known.in_ok-header.field-0.removed_len (drop known.in_ok-layout.field-0.removed_at (run_bytes d)) ≡ id_list d.removed = rw (a_rem, hrl) rs.1 in
+  let b1 : known.deref.result.now ≡ id_list d.removed = grind (known.deref.ensures.value) ∙ s1 ∙ c1 in
+  let rm = known.parse_id_section-removed.ensures.round_trip d.removed valid.0 fits.1 b1 hrc
+      (ap (λ x. x.removed_sum) h ∙ ap (fnv FNV_OFFSET) (sym b1)) in
+  let rv : known.in_ok-removed.field-0 ≡ d.removed = cc (sym known.in_ok-removed.is ∙ rm) in
+  let r2 = known.read_section-2.ensures.model (run_bytes d) r1.0 in
+  let v2 = r2.1 (omega (hil, rs.0, lim)) (omega (a_ids, hil, rs.0)) in
+  let s2 : known.in_ok-read_section-2.field-0 ≡ take known.in_ok-header.field-0.ids_len (drop known.in_ok-layout.field-0.ids_at (run_bytes d)) =
+      cc (sym known.in_ok-read_section-2.is ∙ v2) in
+  let c2 : take known.in_ok-header.field-0.ids_len (drop known.in_ok-layout.field-0.ids_at (run_bytes d)) ≡ id_list d.ids = rw (a_ids, hil) rs.2 in
+  let b2 : known.deref-2.result.now ≡ id_list d.ids = grind (known.deref-2.ensures.value) ∙ s2 ∙ c2 in
+  let im = known.parse_id_section-ids.ensures.round_trip d.ids valid.1 fits.2 b2 hic
+      (ap (λ x. x.ids_sum) h ∙ ap (fnv FNV_OFFSET) (sym b2)) in
+  let iv : known.in_ok-ids.field-0 ≡ d.ids = cc (sym known.in_ok-ids.is ∙ im) in
+  let dr1 : known.deref-3.result.now ≡ known.in_ok-removed.field-0 = grind (known.deref-3.ensures.value) in
+  let dr2 : known.deref-4.result.now ≡ known.in_ok-ids.field-0 = grind (known.deref-4.ensures.value) in
+  let nx : inter known.deref-3.result.now known.deref-4.result.now ≡ [] = rw (dr1, dr2, rv, iv) valid.2 in
+  let x : known.intersect.result ≡ [] = known.intersect.ensures.value ∙ nx in
+  let r3 = known.read_section-3.ensures.model (run_bytes d) r2.0 in
+  let v3 = r3.1 (omega (a_tlen, rs.0, lim)) (omega (a_tab, a_tlen, rs.0)) in
+  let s3 : known.in_ok-read_section-3.field-0 ≡ take known.in_ok-layout.field-0.table_len (drop known.in_ok-layout.field-0.table_at (run_bytes d)) =
+      cc (sym known.in_ok-read_section-3.is ∙ v3) in
+  let b3 : known.in_ok-read_section-3.field-0 ≡ table_from 0 0 d.entries = s3 ∙ rw (a_tab, a_tlen) rs.3 in
+  let r4 = known.read_section-4.ensures.model (run_bytes d) r3.0 in
+  let v4 = r4.1 (omega (hkl, rs.0, lim)) (omega (a_keys, hkl, rs.0)) in
+  let s4 : known.in_ok-read_section-4.field-0 ≡ take known.in_ok-header.field-0.keys_len (drop known.in_ok-layout.field-0.keys_at (run_bytes d)) =
+      cc (sym known.in_ok-read_section-4.is ∙ v4) in
+  let b4 : known.in_ok-read_section-4.field-0 ≡ keys_of d.entries = s4 ∙ rw (a_keys, hkl) rs.4 in
+  let tab : TableOf known.in_ok-read_section-3.field-0 known.in_ok-read_section-4.field-0 known.in_ok-header.field-0.key_count d.entries =
+      (b3, b4, hkc, omega (small, rs.0), omega (small, rs.0)) in
+  let tsum : known.in_ok-header.field-0.table_sum ≡ fnv (fnv FNV_OFFSET known.in_ok-read_section-3.field-0) known.in_ok-read_section-4.field-0 =
+      let e : fnv (fnv FNV_OFFSET (table_from 0 0 d.entries)) (keys_of d.entries)
+            ≡ fnv (fnv FNV_OFFSET known.in_ok-read_section-3.field-0) known.in_ok-read_section-4.field-0 =
+          rw (b3, b4) refl in
+      ap (λ y. y.table_sum) h ∙ e in
+  let pt = known.parse-table.ensures.round_trip d.entries tab hkl hpl tsum (λ j e f. (valid.4 j e f).0) valid.3 in
+  let t : known.in_ok-table.field-0 ≡ pt.0 = cc (sym known.in_ok-table.is ∙ pt.1) in
+  let tt' : TableOf known.in_ok-table.field-0.table known.in_ok-table.field-0.keys known.in_ok-table.field-0.count d.entries =
+      subst (λ x. TableOf x.table x.keys x.count d.entries) (sym t) pt.2 in
+  (_, refl, (iv, rv, tt', a_post, hkind, lim, valid, fits), r4.0)
+
+-- ---- The order of keys
+
+pub lt_irrefl : (a : List ℕ) → bytes_lt a a ≡ false
+lt_irrefl [] = refl
+lt_irrefl (x ∷ xs) = let e : eqb x x ≡ true = (eqb-eq-true_iff x x).1 refl in grind (e, lt_irrefl xs)
+
+pub lt_trans : (a b c : List ℕ) → bytes_lt a b ≡ true → bytes_lt b c ≡ true → bytes_lt a c ≡ true
+lt_trans [] [] c h _ = absurd (cc h)
+lt_trans [] (y ∷ ys) [] _ k = absurd (cc k)
+lt_trans [] (y ∷ ys) (z ∷ zs) _ _ = refl
+lt_trans (x ∷ xs) [] c h _ = absurd (cc h)
+lt_trans (x ∷ xs) (y ∷ ys) [] _ k = absurd (cc k)
+lt_trans (x ∷ xs) (y ∷ ys) (z ∷ zs) h k = elim (bcase (eqb x y)) [
+    inl exy ↦ elim (bcase (eqb y z)) [
+        inl eyz ↦
+          let xy : x ≡ y = (eqb-eq-true_iff x y).0 exy in
+          let yz : y ≡ z = (eqb-eq-true_iff y z).0 eyz in
+          let exz : eqb x z ≡ true = (eqb-eq-true_iff x z).1 (xy ∙ yz) in
+          let h' : bytes_lt xs ys ≡ true = grind (exy, h) in
+          let k' : bytes_lt ys zs ≡ true = grind (eyz, k) in
+          grind (exz, lt_trans xs ys zs h' k')
+      | inr eyz ↦
+          let xy : x ≡ y = (eqb-eq-true_iff x y).0 exy in
+          let lyz : y < z = (ltb-eq-true_iff y z).0 (grind (eyz, k)) in
+          let exz : eqb x z ≡ false = (eqb-eq-false_iff x z).1 (λ q. absurd (omega (xy, q, lyz))) in
+          let lxz : ltb x z ≡ true = (ltb-eq-true_iff x z).1 (omega (xy, lyz)) in
+          grind (exz, lxz)
+      ]
+  | inr exy ↦
+      let lxy : x < y = (ltb-eq-true_iff x y).0 (grind (exy, h)) in
+      elim (bcase (eqb y z)) [
+        inl eyz ↦
+          let yz : y ≡ z = (eqb-eq-true_iff y z).0 eyz in
+          let exz : eqb x z ≡ false = (eqb-eq-false_iff x z).1 (λ q. absurd (omega (yz, q, lxy))) in
+          let lxz : ltb x z ≡ true = (ltb-eq-true_iff x z).1 (omega (yz, lxy)) in
+          grind (exz, lxz)
+      | inr eyz ↦
+          let lyz : y < z = (ltb-eq-true_iff y z).0 (grind (eyz, k)) in
+          let exz : eqb x z ≡ false = (eqb-eq-false_iff x z).1 (λ q. absurd (omega (q, lxy, lyz))) in
+          let lxz : ltb x z ≡ true = (ltb-eq-true_iff x z).1 (omega (lxy, lyz)) in
+          grind (exz, lxz)
+      ]
+  ]
+
+pub lt_total : (a b : List ℕ) → bytes_lt a b ≡ false → bytes_lt b a ≡ false → a ≡ b
+lt_total [] [] _ _ = refl
+lt_total [] (y ∷ ys) h _ = absurd (cc h)
+lt_total (x ∷ xs) [] _ k = absurd (cc k)
+lt_total (x ∷ xs) (y ∷ ys) h k = elim (bcase (eqb x y)) [
+    inl exy ↦
+      let xy : x ≡ y = (eqb-eq-true_iff x y).0 exy in
+      let eyx : eqb y x ≡ true = (eqb-eq-true_iff y x).1 (sym xy) in
+      let h' : bytes_lt xs ys ≡ false = grind (exy, h) in
+      let k' : bytes_lt ys xs ≡ false = grind (eyx, k) in
+      let r : xs ≡ ys = lt_total xs ys h' k' in
+      grind (xy, r)
+  | inr exy ↦
+      let nxy : (x ≡ y → ⊥) = (eqb-eq-false_iff x y).0 exy in
+      let eyx : eqb y x ≡ false = (eqb-eq-false_iff y x).1 (λ q. nxy (sym q)) in
+      let a : y ≤ x = (ltb-eq-false_iff x y).0 (grind (exy, h)) in
+      let b : x ≤ y = (ltb-eq-false_iff y x).0 (grind (eyx, k)) in
+      absurd (nxy (omega (a, b)))
+  ]
+
+-- Keys that ascend from each to the next ascend between any two.
+pub keys-sorted : (es : List Entry) → KeysAscend es → (n i : ℕ) (p q : Entry)
+    → get_elem? es i ≡ Some p → get_elem? es (i + suc n) ≡ Some q → bytes_lt p.0 q.0 ≡ true
+keys-sorted es asc zero i p q gp gq =
+  let e1 : i ≡ i + 1 - 1 = omega in
+  let e2 : i + suc zero ≡ i + 1 = omega in
+  let gp' : get_elem? es (i + 1 - 1) ≡ Some p = subst (λ k. get_elem? es k ≡ Some p) e1 gp in
+  let gq' : get_elem? es (i + 1) ≡ Some q = subst (λ k. get_elem? es k ≡ Some q) e2 gq in
+  asc (i + 1) p q omega gp' gq'
+keys-sorted es asc (suc n) i p q gp gq =
+  let lq = get-lt es (i + suc (suc n)) q gq in
+  let mid = get-some es (i + suc n) (omega (lq)) in
+  let left = keys-sorted es asc n i p mid.0 gp mid.1 in
+  let e1 : i + suc n ≡ i + suc n + 1 - 1 = omega in
+  let e2 : i + suc (suc n) ≡ i + suc n + 1 = omega in
+  let gm : get_elem? es (i + suc n + 1 - 1) ≡ Some mid.0 = subst (λ k. get_elem? es k ≡ Some mid.0) e1 mid.1 in
+  let gq' : get_elem? es (i + suc n + 1) ≡ Some q = subst (λ k. get_elem? es k ≡ Some q) e2 gq in
+  lt_trans p.0 mid.0.0 q.0 left (asc (i + suc n + 1) mid.0 q omega gm gq')
+
+pub keys-lt : (es : List Entry) → KeysAscend es → (i j : ℕ) (p q : Entry) → i < j
+    → get_elem? es i ≡ Some p → get_elem? es j ≡ Some q → bytes_lt p.0 q.0 ≡ true
+keys-lt es asc i j p q l gp gq =
+  let e : j ≡ i + suc (j - i - 1) = omega (l) in
+  keys-sorted es asc (j - i - 1) i p q gp (subst (λ k. get_elem? es k ≡ Some q) e gq)
+
+-- ---- `Table::find`: a binary search over the keys, which ascend.
+
+pub run-impl-Table-find-returns-in_err-here-clause-of_entries {𝓁} : run-impl-Table-find-returns-in_err-here-clause-of_entries-goal {𝓁}
+run-impl-Table-find-returns-in_err-here-clause-of_entries known es tab asc =
+  let inv = known.loop-low.invariant in
+  let m : known.mid.result < length es = omega (known.mid.is, known.loop-low-test.is, inv.1, tab.2) in
+  let at = get-some es known.mid.result m in
+  let ks = known.key-here.ensures.of_entries es at.0 tab at.1 in
+  (λ i h. absurd (cc h), λ _ j e g k. absurd (cc (sym known.in_err-here.is ∙ ks.1)))
+
+pub run-impl-Table-find-returns-else-bytes_lt-clause-of_entries {𝓁} : run-impl-Table-find-returns-else-bytes_lt-clause-of_entries-goal {𝓁}
+run-impl-Table-find-returns-else-bytes_lt-clause-of_entries known es tab asc =
+  let inv = known.loop-low.invariant in
+  let m : known.mid.result < length es = omega (known.mid.is, known.loop-low-test.is, inv.1, tab.2) in
+  let at = get-some es known.mid.result m in
+  let ks = known.key-here.ensures.of_entries es at.0 tab at.1 in
+  let here : known.in_ok-here.field-0.now ≡ at.0.0 =
+      let s : known.in_ok-here.field-0 ≡ ks.0 = cc (sym known.in_ok-here.is ∙ ks.1) in ap (λ x. x.now) s ∙ ks.2 in
+  let a : bytes_lt at.0.0 known.args.key.now ≡ false =
+      ap (λ x. bytes_lt x known.args.key.now) (sym here) ∙ sym known.bytes_lt.ensures.value ∙ known.if-bytes_lt.is in
+  let b : bytes_lt known.args.key.now at.0.0 ≡ false =
+      ap (λ x. bytes_lt known.args.key.now x) (sym here) ∙ sym known.bytes_lt-else-bytes_lt.ensures.value
+      ∙ known.if-bytes_lt-else-bytes_lt.is in
+  let same : at.0.0 ≡ known.args.key.now = lt_total at.0.0 known.args.key.now a b in
+  (λ i h. let ie : known.mid.result ≡ i = cc h in (at.0, subst (λ k. get_elem? es k ≡ Some at.0) ie at.1, same),
+   λ h. absurd (cc h))
+
+pub run-impl-Table-find-loop-low-preserved {𝓁} : run-impl-Table-find-loop-low-preserved-goal {𝓁}
+run-impl-Table-find-loop-low-preserved known =
+  let inv = known.loop-low.invariant in
+  let key = known.args.key.now in
+  let here-of : (es : List Entry) → TableOf known.args.self.now.table known.args.self.now.keys known.args.self.now.count es
+      → (e : Entry) × (get_elem? es known.mid.result ≡ Some e) × (known.in_ok-here.field-0.now ≡ e.0) =
+      λ es tab.
+        let m : known.mid.result < length es = omega (known.mid.is, known.loop-low-test.is, inv.1, tab.2) in
+        let at = get-some es known.mid.result m in
+        let ks = known.key-here.ensures.of_entries es at.0 tab at.1 in
+        let s : known.in_ok-here.field-0 ≡ ks.0 = cc (sym known.in_ok-here.is ∙ ks.1) in
+        (at.0, at.1, ap (λ x. x.now) s ∙ ks.2) in
+  elim known.if-bytes_lt.branch [
+  | inl way ↦
+      let lo : known.if-bytes_lt.low ≡ known.mid.result + 1 = way.low-is ∙ way.low.is in
+      let hi : known.if-bytes_lt.high ≡ known.loop-low.high = way.high-is in
+      ( omega (lo, hi, known.mid.is, known.loop-low-test.is)
+      , omega (hi, inv.1)
+      , λ es tab asc.
+          let old = inv.2 es tab asc in
+          let h = here-of es tab in
+          let lt : bytes_lt h.0.0 key ≡ true =
+              ap (λ x. bytes_lt x key) (sym h.2) ∙ sym known.bytes_lt.ensures.value ∙ way.if-bytes_lt.is in
+          ( λ j e g l. elim (bcase (ltb j known.loop-low.low)) [
+                inl below ↦ old.0 j e g ((ltb-eq-true_iff j known.loop-low.low).0 below)
+              | inr above ↦ elim (bcase (ltb j known.mid.result)) [
+                    inl before ↦
+                      let jm : j < known.mid.result = (ltb-eq-true_iff j known.mid.result).0 before in
+                      lt_trans e.0 h.0.0 key (keys-lt es asc j known.mid.result e h.0 jm g h.1) lt
+                  | inr at ↦
+                      let jm : j ≡ known.mid.result = omega ((ltb-eq-false_iff j known.mid.result).0 at, l, lo) in
+                      let eh : e ≡ h.0 = cc (sym (subst (λ k. get_elem? es k ≡ Some e) jm g) ∙ h.1) in
+                      subst (λ x. bytes_lt x.0 key ≡ true) (sym eh) lt
+                  ]
+              ]
+          , λ j e g l. old.1 j e g (subst (λ x. x ≤ j) hi l)))
+  | inr way ↦
+      let lo : known.if-bytes_lt.low ≡ known.loop-low.low = way.low-is in
+      let hi : known.if-bytes_lt.high ≡ known.mid.result = way.high-is in
+      ( omega (lo, hi, known.mid.is, known.loop-low-test.is)
+      , omega (hi, inv.1, known.mid.is, known.loop-low-test.is)
+      , λ es tab asc.
+          let old = inv.2 es tab asc in
+          let h = here-of es tab in
+          let gt : bytes_lt key h.0.0 ≡ true =
+              ap (λ x. bytes_lt key x) (sym h.2) ∙ sym way.bytes_lt-else-bytes_lt.ensures.value ∙ way.if-bytes_lt-else-bytes_lt.is in
+          ( λ j e g l. old.0 j e g (subst (λ x. j < x) lo l)
+          , λ j e g l. elim (bcase (ltb known.mid.result j)) [
+                inl after ↦
+                  let mj : known.mid.result < j = (ltb-eq-true_iff known.mid.result j).0 after in
+                  lt_trans key h.0.0 e.0 gt (keys-lt es asc known.mid.result j h.0 e mj h.1 g)
+              | inr at ↦
+                  let jm : j ≡ known.mid.result = omega ((ltb-eq-false_iff known.mid.result j).0 at, l, hi) in
+                  let eh : e ≡ h.0 = cc (sym (subst (λ k. get_elem? es k ≡ Some e) jm g) ∙ h.1) in
+                  subst (λ x. bytes_lt key x.0 ≡ true) (sym eh) gt
+              ]))
+  ]
+
+pub run-impl-Table-find-returns-clause-of_entries {𝓁} : run-impl-Table-find-returns-clause-of_entries-goal {𝓁}
+run-impl-Table-find-returns-clause-of_entries known es tab asc =
+  let inv = known.loop-low.invariant in
+  let old = inv.2 es tab asc in
+  let key = known.args.key.now in
+  (λ i h. absurd (cc h),
+   λ _ j e g same.
+     let lj = get-lt es j e g in
+     elim (bcase (ltb j known.loop-low.low)) [
+       inl below ↦
+         let lt = old.0 j e g ((ltb-eq-true_iff j known.loop-low.low).0 below) in
+         let z : bytes_lt key key ≡ true = subst (λ x. bytes_lt x key ≡ true) same lt in
+         absurd (cc (sym z ∙ lt_irrefl key))
+     | inr above ↦
+         let ge : known.loop-low.high ≤ j = omega ((ltb-eq-false_iff j known.loop-low.low).0 above, known.loop-low-test.is) in
+         let gt = old.1 j e g ge in
+         let z : bytes_lt key key ≡ true = subst (λ x. bytes_lt key x ≡ true) same gt in
+         absurd (cc (sym z ∙ lt_irrefl key))
+     ])
+
+-- ---- `Run::postings`: the list of the entry with the key, read where the table says.
+
+-- The entry at `i` has the key, and every entry before it has a smaller key.
+pub posted-at : (key : List ℕ) (es : List Entry) (i : ℕ) (e : Entry) → get_elem? es i ≡ Some e → e.0 ≡ key
+    → ((j : ℕ) (p : Entry) → j < i → get_elem? es j ≡ Some p → bytes_lt p.0 key ≡ true)
+    → posted_of key es ≡ e.1
+posted-at key [] i e g _ _ = absurd (cc g)
+posted-at key (x ∷ xs) zero e g same _ =
+  let xe : x ≡ e = cc g in
+  let xk : x.0 ≡ key = ap (λ y. y.0) xe ∙ same in
+  let a : bytes_lt x.0 key ≡ false = ap (λ y. bytes_lt y key) xk ∙ lt_irrefl key in
+  let b : bytes_lt key x.0 ≡ false = ap (λ y. bytes_lt key y) xk ∙ lt_irrefl key in
+  let r : posted_of key (x ∷ xs) ≡ x.1 = grind (a, b) in
+  r ∙ ap (λ y. y.1) xe
+posted-at key (x ∷ xs) (suc i) e g same before =
+  let a : bytes_lt x.0 key ≡ true = before 0 x omega refl in
+  let r : posted_of key (x ∷ xs) ≡ posted_of key xs = grind (a) in
+  r ∙ posted-at key xs i e g same (λ j p l g'. before (suc j) p (omega (l)) g')
+
+-- No entry has the key.
+pub posted-absent : (key : List ℕ) (es : List Entry)
+    → ((j : ℕ) (e : Entry) → get_elem? es j ≡ Some e → e.0 ≡ key → ⊥) → posted_of key es ≡ []
+posted-absent key [] _ = refl
+posted-absent key (x ∷ xs) none =
+  let rest : posted_of key xs ≡ [] = posted-absent key xs (λ j e g s. none (suc j) e g s) in
+  elim (bcase (bytes_lt x.0 key)) [
+    inl a ↦ let r : posted_of key (x ∷ xs) ≡ posted_of key xs = grind (a) in r ∙ rest
+  | inr a ↦ elim (bcase (bytes_lt key x.0)) [
+        inl b ↦ let r : posted_of key (x ∷ xs) ≡ posted_of key xs = grind (a, b) in r ∙ rest
+      | inr b ↦ absurd (none 0 x refl (lt_total x.0 key a b))
+      ]
+  ]
+
+-- The bytes of entry `i`'s postings, where the table and the layout place them in the file.
+pub postings-bytes : (d : RunData) (i : ℕ) (e : Entry) → get_elem? d.entries i ≡ Some e
+    → take (length (id_list e.1)) (drop (postings_at d + length (postings_of (take i d.entries))) (run_bytes d)) ≡ id_list e.1
+postings-bytes d i e g =
+  let rs = run-sections d in
+  let p = postings_of d.entries in
+  let dl : length (drop (postings_at d) (run_bytes d)) ≤ length p = omega (length-drop (postings_at d) (run_bytes d), rs.0) in
+  let whole : drop (postings_at d) (run_bytes d) ≡ p =
+      sym (take_of_length-le (drop (postings_at d) (run_bytes d)) dl) ∙ rs.5 in
+  let dd : drop (postings_at d + length (postings_of (take i d.entries))) (run_bytes d)
+        ≡ drop (length (postings_of (take i d.entries))) p =
+      sym (drop-drop (length (postings_of (take i d.entries))) (postings_at d) (run_bytes d))
+      ∙ ap (drop (length (postings_of (take i d.entries)))) whole in
+  ap (take (length (id_list e.1))) dd ∙ postings-slice d.entries i e g
+
+-- `Run::postings` in a run opened from the bytes of `d`.
+pub store-impl-Run-S-postings-returns-in-None-clause-model {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → store-impl-Run-S-postings-returns-in-None-clause-model-goal {𝓁}
+store-impl-Run-S-postings-returns-in-None-clause-model generics known d op hs =
+  let fd = known.find.ensures.of_entries d.entries op.2 op.6.3 in
+  let none : posted_of known.args.key.now d.entries ≡ [] = posted-absent known.args.key.now d.entries (fd.1 known.in-None.is) in
+  (rw known.end-self op, rw known.end-self hs, ap Ok (known.new.ensures.value ∙ sym none))
+
+pub store-impl-Run-S-postings-returns-in-None-3-clause-model {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → store-impl-Run-S-postings-returns-in-None-3-clause-model-goal {𝓁}
+store-impl-Run-S-postings-returns-in-None-3-clause-model generics known d op hs =
+  let fd = known.find.ensures.of_entries d.entries op.2 op.6.3 in
+  let at = fd.0 known.in-Some.field-0 known.in-Some.is in
+  let pr = known.postings_range.ensures.of_entries d.entries at.0 op.2 at.1 in
+  let rng : known.in-Some-postings_range.field-0 ≡ (length (postings_of (take known.in-Some.field-0 d.entries)), length (id_list at.0.1)) =
+      cc (sym known.in-Some-postings_range.is ∙ pr) in
+  let st : known.in-Some-postings_range.field-0.0 ≡ length (postings_of (take known.in-Some.field-0 d.entries)) = ap (λ p. p.0) rng in
+  let ln : known.in-Some-postings_range.field-0.1 ≡ length (id_list at.0.1) = ap (λ p. p.1) rng in
+  let rs = run-sections d in
+  let pin = postings_of-take-le d.entries (known.in-Some.field-0 + 1) in
+  let ps : length (postings_of (take (known.in-Some.field-0 + 1) d.entries))
+        ≡ length (postings_of (take known.in-Some.field-0 d.entries)) + length (id_list at.0.1) =
+      ap length (postings_of-take-suc d.entries known.in-Some.field-0 at.0 at.1)
+      ∙ length-append (postings_of (take known.in-Some.field-0 d.entries)) (id_list at.0.1) in
+  let small : length (run_bytes d) < 2 ^ 64 = omega (op.5, known.ranges.self-limit) in
+  let end : known.args.self.old.layout.postings_at + known.in-Some-postings_range.field-0.0 + known.in-Some-postings_range.field-0.1 ≤ length (run_bytes d) =
+      omega (op.3, st, ln, ps, pin, rs.0) in
+  let ca : known.checked_add.result ≡ Some (known.args.self.old.layout.postings_at + known.in-Some-postings_range.field-0.0) =
+      grind (known.checked_add.ensures.value, end, small) in
+  absurd (cc (sym known.in-None-checked_add.is ∙ ca))
+
+pub store-impl-Run-S-postings-returns-in_err-bytes-clause-model {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → store-impl-Run-S-postings-returns-in_err-bytes-clause-model-goal {𝓁}
+store-impl-Run-S-postings-returns-in_err-bytes-clause-model generics known d op hs =
+  let fd = known.find.ensures.of_entries d.entries op.2 op.6.3 in
+  let at = fd.0 known.in-Some.field-0 known.in-Some.is in
+  let pr = known.postings_range.ensures.of_entries d.entries at.0 op.2 at.1 in
+  let rng : known.in-Some-postings_range.field-0 ≡ (length (postings_of (take known.in-Some.field-0 d.entries)), length (id_list at.0.1)) =
+      cc (sym known.in-Some-postings_range.is ∙ pr) in
+  let st : known.in-Some-postings_range.field-0.0 ≡ length (postings_of (take known.in-Some.field-0 d.entries)) = ap (λ p. p.0) rng in
+  let ln : known.in-Some-postings_range.field-0.1 ≡ length (id_list at.0.1) = ap (λ p. p.1) rng in
+  let rs = run-sections d in
+  let pin = postings_of-take-le d.entries (known.in-Some.field-0 + 1) in
+  let ps : length (postings_of (take (known.in-Some.field-0 + 1) d.entries))
+        ≡ length (postings_of (take known.in-Some.field-0 d.entries)) + length (id_list at.0.1) =
+      ap length (postings_of-take-suc d.entries known.in-Some.field-0 at.0 at.1)
+      ∙ length-append (postings_of (take known.in-Some.field-0 d.entries)) (id_list at.0.1) in
+  let small : length (run_bytes d) < 2 ^ 64 = omega (op.5, known.ranges.self-limit) in
+  let end : known.args.self.old.layout.postings_at + known.in-Some-postings_range.field-0.0 + known.in-Some-postings_range.field-0.1 ≤ length (run_bytes d) =
+      omega (op.3, st, ln, ps, pin, rs.0) in
+  let ca : known.checked_add.result ≡ Some (known.args.self.old.layout.postings_at + known.in-Some-postings_range.field-0.0) =
+      grind (known.checked_add.ensures.value, end, small) in
+  let off : known.in-Some-checked_add.field-0 ≡ known.args.self.old.layout.postings_at + known.in-Some-postings_range.field-0.0 =
+      cc (sym known.in-Some-checked_add.is ∙ ca) in
+  let rsb = known.read_section-bytes.ensures.model (run_bytes d) hs in
+  let v = rsb.1 (omega (end, op.5)) (omega (end, off)) in
+  absurd (cc (sym known.in_err-bytes.is ∙ v))
+
+pub store-impl-Run-S-postings-returns-in_err-posted-clause-model {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → store-impl-Run-S-postings-returns-in_err-posted-clause-model-goal {𝓁}
+store-impl-Run-S-postings-returns-in_err-posted-clause-model generics known d op hs =
+  let fd = known.find.ensures.of_entries d.entries op.2 op.6.3 in
+  let at = fd.0 known.in-Some.field-0 known.in-Some.is in
+  let pr = known.postings_range.ensures.of_entries d.entries at.0 op.2 at.1 in
+  let rng : known.in-Some-postings_range.field-0 ≡ (length (postings_of (take known.in-Some.field-0 d.entries)), length (id_list at.0.1)) =
+      cc (sym known.in-Some-postings_range.is ∙ pr) in
+  let st : known.in-Some-postings_range.field-0.0 ≡ length (postings_of (take known.in-Some.field-0 d.entries)) = ap (λ p. p.0) rng in
+  let ln : known.in-Some-postings_range.field-0.1 ≡ length (id_list at.0.1) = ap (λ p. p.1) rng in
+  let rs = run-sections d in
+  let pin = postings_of-take-le d.entries (known.in-Some.field-0 + 1) in
+  let ps : length (postings_of (take (known.in-Some.field-0 + 1) d.entries))
+        ≡ length (postings_of (take known.in-Some.field-0 d.entries)) + length (id_list at.0.1) =
+      ap length (postings_of-take-suc d.entries known.in-Some.field-0 at.0 at.1)
+      ∙ length-append (postings_of (take known.in-Some.field-0 d.entries)) (id_list at.0.1) in
+  let small : length (run_bytes d) < 2 ^ 64 = omega (op.5, known.ranges.self-limit) in
+  let end : known.args.self.old.layout.postings_at + known.in-Some-postings_range.field-0.0 + known.in-Some-postings_range.field-0.1 ≤ length (run_bytes d) =
+      omega (op.3, st, ln, ps, pin, rs.0) in
+  let ca : known.checked_add.result ≡ Some (known.args.self.old.layout.postings_at + known.in-Some-postings_range.field-0.0) =
+      grind (known.checked_add.ensures.value, end, small) in
+  let off : known.in-Some-checked_add.field-0 ≡ known.args.self.old.layout.postings_at + known.in-Some-postings_range.field-0.0 =
+      cc (sym known.in-Some-checked_add.is ∙ ca) in
+  let rsb = known.read_section-bytes.ensures.model (run_bytes d) hs in
+  let v = rsb.1 (omega (end, op.5)) (omega (end, off)) in
+  let bv : known.in_ok-bytes.field-0 ≡ take known.in-Some-postings_range.field-0.1 (drop known.in-Some-checked_add.field-0 (run_bytes d)) =
+      cc (sym known.in_ok-bytes.is ∙ v) in
+  let slice : take known.in-Some-postings_range.field-0.1 (drop known.in-Some-checked_add.field-0 (run_bytes d)) ≡ id_list at.0.1 =
+      rw (ln, off, op.3, st) (postings-bytes d known.in-Some.field-0 at.0 at.1) in
+  let b : known.deref.result.now ≡ id_list at.0.1 = grind (known.deref.ensures.value) ∙ bv ∙ slice in
+  let pok = op.6.4 known.in-Some.field-0 at.0 at.1 in
+  let pp = known.parse_postings-posted.ensures.round_trip at.0.1 pok.1 (op.7.3 known.in-Some.field-0 at.0 at.1) pok.0 b in
+  absurd (cc (sym known.in_err-posted.is ∙ pp))
+
+pub store-impl-Run-S-postings-returns-then-not-is_subset-clause-model {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → store-impl-Run-S-postings-returns-then-not-is_subset-clause-model-goal {𝓁}
+store-impl-Run-S-postings-returns-then-not-is_subset-clause-model generics known d op hs =
+  let fd = known.find.ensures.of_entries d.entries op.2 op.6.3 in
+  let at = fd.0 known.in-Some.field-0 known.in-Some.is in
+  let pr = known.postings_range.ensures.of_entries d.entries at.0 op.2 at.1 in
+  let rng : known.in-Some-postings_range.field-0 ≡ (length (postings_of (take known.in-Some.field-0 d.entries)), length (id_list at.0.1)) =
+      cc (sym known.in-Some-postings_range.is ∙ pr) in
+  let st : known.in-Some-postings_range.field-0.0 ≡ length (postings_of (take known.in-Some.field-0 d.entries)) = ap (λ p. p.0) rng in
+  let ln : known.in-Some-postings_range.field-0.1 ≡ length (id_list at.0.1) = ap (λ p. p.1) rng in
+  let rs = run-sections d in
+  let pin = postings_of-take-le d.entries (known.in-Some.field-0 + 1) in
+  let ps : length (postings_of (take (known.in-Some.field-0 + 1) d.entries))
+        ≡ length (postings_of (take known.in-Some.field-0 d.entries)) + length (id_list at.0.1) =
+      ap length (postings_of-take-suc d.entries known.in-Some.field-0 at.0 at.1)
+      ∙ length-append (postings_of (take known.in-Some.field-0 d.entries)) (id_list at.0.1) in
+  let small : length (run_bytes d) < 2 ^ 64 = omega (op.5, known.ranges.self-limit) in
+  let end : known.args.self.old.layout.postings_at + known.in-Some-postings_range.field-0.0 + known.in-Some-postings_range.field-0.1 ≤ length (run_bytes d) =
+      omega (op.3, st, ln, ps, pin, rs.0) in
+  let ca : known.checked_add.result ≡ Some (known.args.self.old.layout.postings_at + known.in-Some-postings_range.field-0.0) =
+      grind (known.checked_add.ensures.value, end, small) in
+  let off : known.in-Some-checked_add.field-0 ≡ known.args.self.old.layout.postings_at + known.in-Some-postings_range.field-0.0 =
+      cc (sym known.in-Some-checked_add.is ∙ ca) in
+  let rsb = known.read_section-bytes.ensures.model (run_bytes d) hs in
+  let v = rsb.1 (omega (end, op.5)) (omega (end, off)) in
+  let bv : known.in_ok-bytes.field-0 ≡ take known.in-Some-postings_range.field-0.1 (drop known.in-Some-checked_add.field-0 (run_bytes d)) =
+      cc (sym known.in_ok-bytes.is ∙ v) in
+  let slice : take known.in-Some-postings_range.field-0.1 (drop known.in-Some-checked_add.field-0 (run_bytes d)) ≡ id_list at.0.1 =
+      rw (ln, off, op.3, st) (postings-bytes d known.in-Some.field-0 at.0 at.1) in
+  let b : known.deref.result.now ≡ id_list at.0.1 = grind (known.deref.ensures.value) ∙ bv ∙ slice in
+  let pok = op.6.4 known.in-Some.field-0 at.0 at.1 in
+  let pp = known.parse_postings-posted.ensures.round_trip at.0.1 pok.1 (op.7.3 known.in-Some.field-0 at.0 at.1) pok.0 b in
+  let pv : known.in_ok-posted.field-0 ≡ at.0.1 = cc (sym known.in_ok-posted.is ∙ pp) in
+  let d2 : known.deref-2.result.now ≡ at.0.1 = grind (known.deref-2.ensures.value) ∙ pv in
+  let d3 : known.deref-3.result.now ≡ d.ids = grind (known.deref-3.ensures.value) ∙ op.0 in
+  let sub : known.is_subset.result ≡ true = known.is_subset.ensures.value ∙ rw (d2, d3) pok.2 in
+  absurd (cc (sym known.if-not-is_subset.is ∙ sub))
+
+pub store-impl-Run-S-postings-returns-clause-model {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → store-impl-Run-S-postings-returns-clause-model-goal {𝓁}
+store-impl-Run-S-postings-returns-clause-model generics known d op hs =
+  let fd = known.find.ensures.of_entries d.entries op.2 op.6.3 in
+  let at = fd.0 known.in-Some.field-0 known.in-Some.is in
+  let pr = known.postings_range.ensures.of_entries d.entries at.0 op.2 at.1 in
+  let rng : known.in-Some-postings_range.field-0 ≡ (length (postings_of (take known.in-Some.field-0 d.entries)), length (id_list at.0.1)) =
+      cc (sym known.in-Some-postings_range.is ∙ pr) in
+  let st : known.in-Some-postings_range.field-0.0 ≡ length (postings_of (take known.in-Some.field-0 d.entries)) = ap (λ p. p.0) rng in
+  let ln : known.in-Some-postings_range.field-0.1 ≡ length (id_list at.0.1) = ap (λ p. p.1) rng in
+  let rs = run-sections d in
+  let pin = postings_of-take-le d.entries (known.in-Some.field-0 + 1) in
+  let ps : length (postings_of (take (known.in-Some.field-0 + 1) d.entries))
+        ≡ length (postings_of (take known.in-Some.field-0 d.entries)) + length (id_list at.0.1) =
+      ap length (postings_of-take-suc d.entries known.in-Some.field-0 at.0 at.1)
+      ∙ length-append (postings_of (take known.in-Some.field-0 d.entries)) (id_list at.0.1) in
+  let small : length (run_bytes d) < 2 ^ 64 = omega (op.5, known.ranges.self-limit) in
+  let end : known.args.self.old.layout.postings_at + known.in-Some-postings_range.field-0.0 + known.in-Some-postings_range.field-0.1 ≤ length (run_bytes d) =
+      omega (op.3, st, ln, ps, pin, rs.0) in
+  let ca : known.checked_add.result ≡ Some (known.args.self.old.layout.postings_at + known.in-Some-postings_range.field-0.0) =
+      grind (known.checked_add.ensures.value, end, small) in
+  let off : known.in-Some-checked_add.field-0 ≡ known.args.self.old.layout.postings_at + known.in-Some-postings_range.field-0.0 =
+      cc (sym known.in-Some-checked_add.is ∙ ca) in
+  let rsb = known.read_section-bytes.ensures.model (run_bytes d) hs in
+  let v = rsb.1 (omega (end, op.5)) (omega (end, off)) in
+  let bv : known.in_ok-bytes.field-0 ≡ take known.in-Some-postings_range.field-0.1 (drop known.in-Some-checked_add.field-0 (run_bytes d)) =
+      cc (sym known.in_ok-bytes.is ∙ v) in
+  let slice : take known.in-Some-postings_range.field-0.1 (drop known.in-Some-checked_add.field-0 (run_bytes d)) ≡ id_list at.0.1 =
+      rw (ln, off, op.3, st) (postings-bytes d known.in-Some.field-0 at.0 at.1) in
+  let b : known.deref.result.now ≡ id_list at.0.1 = grind (known.deref.ensures.value) ∙ bv ∙ slice in
+  let pok = op.6.4 known.in-Some.field-0 at.0 at.1 in
+  let pp = known.parse_postings-posted.ensures.round_trip at.0.1 pok.1 (op.7.3 known.in-Some.field-0 at.0 at.1) pok.0 b in
+  let pv : known.in_ok-posted.field-0 ≡ at.0.1 = cc (sym known.in_ok-posted.is ∙ pp) in
+  let d2 : known.deref-2.result.now ≡ at.0.1 = grind (known.deref-2.ensures.value) ∙ pv in
+  let d3 : known.deref-3.result.now ≡ d.ids = grind (known.deref-3.ensures.value) ∙ op.0 in
+  let sub : known.is_subset.result ≡ true = known.is_subset.ensures.value ∙ rw (d2, d3) pok.2 in
+  let got : posted_of known.args.key.now d.entries ≡ at.0.1 =
+      posted-at known.args.key.now d.entries known.in-Some.field-0 at.0 at.1 at.2
+        (λ j p l g. subst (λ k. bytes_lt p.0 k ≡ true) at.2 (keys-lt d.entries op.6.3 j known.in-Some.field-0 p at.0 l g at.1)) in
+  (rw known.end-self op, rw known.end-self rsb.0, ap Ok (pv ∙ sym got))
+
+-- ---- `Stack::new`: from the newest run back, each run's shadow, and the live documents.
+
+-- A list is its element at `i`, then what follows.
+pub drop-get : {A : Type 0} (xs : List A) (i : ℕ) (x : A) → get_elem? xs i ≡ Some x → drop i xs ≡ x ∷ drop (i + 1) xs
+drop-get [] i x g = absurd (cc g)
+drop-get (y ∷ ys) zero x g =
+  let e : y ≡ x = cc g in
+  let n : zero + 1 ≡ suc zero = omega in
+  ap (λ z. z ∷ ys) e ∙ ap (λ m. x ∷ drop m (y ∷ ys)) (sym n)
+drop-get (y ∷ ys) (suc i) x g =
+  let n : suc i + 1 ≡ suc (i + 1) = omega in
+  drop-get ys i x g ∙ ap (λ m. x ∷ drop m (y ∷ ys)) (sym n)
+
+pub get-set-same : {A : Type 0} (xs : List A) (i : ℕ) (v : A) → i < length xs → get_elem? (set xs i v) i ≡ Some v
+get-set-same [] i v l = absurd (omega (l))
+get-set-same (y ∷ ys) zero v l = refl
+get-set-same (y ∷ ys) (suc i) v l = get-set-same ys i v (omega (l))
+
+pub get-set-other : {A : Type 0} (xs : List A) (i j : ℕ) (v : A) → (j ≡ i → ⊥) → get_elem? (set xs i v) j ≡ get_elem? xs j
+get-set-other [] i j v ne = refl
+get-set-other (y ∷ ys) zero zero v ne = absurd (ne refl)
+get-set-other (y ∷ ys) zero (suc j) v ne = refl
+get-set-other (y ∷ ys) (suc i) zero v ne = refl
+get-set-other (y ∷ ys) (suc i) (suc j) v ne = get-set-other ys i j v (λ e. ne (ap suc e))
+
+pub store-impl-Stack-S-new-returns-then-kind-kind-clause-model {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → store-impl-Stack-S-new-returns-then-kind-kind-clause-model-goal {𝓁}
+store-impl-Stack-S-new-returns-then-kind-kind-clause-model generics known datas len match kinds =
+  let inv = known.loop-i.invariant in
+  let rn : known.deref-run.result.now ≡ known.args.runs = grind (known.deref-run.ensures.value) in
+  let gr : get_elem? known.args.runs known.i.result ≡ Some known.element-value.value =
+      ap (λ l. get_elem? l known.i.result) (sym rn) ∙ known.element-value.is in
+  let lt : known.i.result < length datas = omega (known.i.is, known.loop-i-test.is, inv.0, len) in
+  let gd = get-some datas known.i.result lt in
+  let m = match known.i.result known.element-value.value gd.0 gr gd.1 in
+  let k : known.kind.result ≡ known.args.kind = known.kind.ensures.value ∙ m.2 ∙ kinds known.i.result gd.0 gd.1 in
+  absurd (known.if-kind-kind.is k)
+
+pub store-impl-Stack-S-new-loop-i-preserved {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → store-impl-Stack-S-new-loop-i-preserved-goal {𝓁}
+store-impl-Stack-S-new-loop-i-preserved generics known =
+  let inv = known.loop-i.invariant in
+  let i = known.i.result in
+  let sh : known.borrow-deref_mut.new ≡ set known.loop-i.shadows i known.loop-i.shadow =
+      grind (known.deref_mut.ensures.before, known.deref_mut.ensures.after, known.end-value) in
+  ( omega (known.i.is, inv.0, known.loop-i-test.is)
+  , ap length sh ∙ length-set known.loop-i.shadows i known.loop-i.shadow ∙ inv.1
+  , λ datas len match.
+      let old = inv.2 datas len match in
+      let rn : known.deref-run.result.now ≡ known.args.runs = grind (known.deref-run.ensures.value) in
+      let gr : get_elem? known.args.runs i ≡ Some known.element-value.value =
+          ap (λ l. get_elem? l i) (sym rn) ∙ known.element-value.is in
+      let lt : i < length datas = omega (known.i.is, known.loop-i-test.is, inv.0, len) in
+      let gd = get-some datas i lt in
+      let m = match i known.element-value.value gd.0 gr gd.1 in
+      let i1 : i + 1 ≡ known.loop-i.i = omega (known.i.is, known.loop-i-test.is) in
+      let dg : drop i datas ≡ gd.0 ∷ drop known.loop-i.i datas =
+          drop-get datas i gd.0 gd.1 ∙ ap (λ k. gd.0 ∷ drop k datas) i1 in
+      let idv : known.ids.result.now ≡ gd.0.ids = known.ids.ensures.value ∙ m.0 in
+      let idv2 : known.ids-2.result.now ≡ gd.0.ids = known.ids-2.ensures.value ∙ m.0 in
+      let rmv : known.removed.result.now ≡ gd.0.removed = known.removed.ensures.value ∙ m.1 in
+      let d1 : known.deref.result.now ≡ known.loop-i.live = grind (known.deref.ensures.value) in
+      let d2 : known.deref-2.result.now ≡ known.loop-i.shadow = grind (known.deref-2.ensures.value) in
+      let d3 : known.deref-3.result.now ≡ known.difference.result = grind (known.deref-3.ensures.value) in
+      let d4 : known.deref-4.result.now ≡ known.loop-i.shadow = grind (known.deref-4.ensures.value) in
+      let d5 : known.deref-5.result.now ≡ known.union.result = grind (known.deref-5.ensures.value) in
+      let s1 : uni known.deref-4.result.now known.deref-5.result.now
+            ≡ uni (cover (drop known.loop-i.i datas)) (uni gd.0.ids gd.0.removed) =
+          rw (d4, d5, known.union.ensures.value, idv2, rmv, old.0) refl in
+      let l1 : uni known.deref.result.now known.deref-3.result.now
+            ≡ uni (live_of (drop known.loop-i.i datas)) (diff gd.0.ids (cover (drop known.loop-i.i datas))) =
+          rw (d1, d3, known.difference.ensures.value, idv, d2, old.0, old.1) refl in
+      ( known.union-next.ensures.value ∙ s1 ∙ sym (ap cover dg)
+      , known.union-live.ensures.value ∙ l1 ∙ sym (ap live_of dg)
+      , λ j x l g.
+          let g1 : get_elem? (set known.loop-i.shadows i known.loop-i.shadow) j ≡ Some x =
+              subst (λ v. get_elem? v j ≡ Some x) sh g in
+          elim (bcase (eqb j i)) [
+            inl e ↦
+              let je : j ≡ i = (eqb-eq-true_iff j i).0 e in
+              let g2 : get_elem? (set known.loop-i.shadows i known.loop-i.shadow) i ≡ Some x =
+                  subst (λ k. get_elem? (set known.loop-i.shadows i known.loop-i.shadow) k ≡ Some x) je g1 in
+              let xv : x ≡ known.loop-i.shadow =
+                  cc (sym g2 ∙ get-set-same known.loop-i.shadows i known.loop-i.shadow (omega (inv.1, inv.0, lt, len))) in
+              xv ∙ old.0 ∙ ap (λ k. cover (drop k datas)) (sym i1 ∙ ap (λ k. k + 1) (sym je))
+          | inr e ↦
+              let ne : (j ≡ i → ⊥) = (eqb-eq-false_iff j i).0 e in
+              let g2 : get_elem? known.loop-i.shadows j ≡ Some x =
+                  sym (get-set-other known.loop-i.shadows i j known.loop-i.shadow ne) ∙ g1 in
+              old.2 j x (omega (l, known.i.is, known.loop-i-test.is, ne)) g2
+          ])
+  )
+
+-- ---- `Stack::lookup`: each run in turn, oldest first, as `look` reads `datas`.
+
+pub store-impl-Stack-S-lookup-returns-in_err-posted-clause-model {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → store-impl-Stack-S-lookup-returns-in_err-posted-clause-model-goal {𝓁}
+store-impl-Stack-S-lookup-returns-in_err-posted-clause-model generics known datas h1 h2 =
+  let o = known.loop-i.invariant.1 datas h1 h2 in
+  let i = known.loop-i.i in
+  let rs : known.deref_mut.result.old ≡ known.loop-i.self-runs = grind (known.deref_mut.ensures.before) in
+  let gr : get_elem? known.loop-i.self-runs i ≡ Some known.element-value.value =
+      ap (λ l. get_elem? l i) (sym rs) ∙ known.element-value.is in
+  let lt : i < length datas = omega (known.if-i-len.is, known.len.ensures.value, o.0.0) in
+  let gd = get-some datas i lt in
+  let op = o.0.1 i known.element-value.value gd.0 gr gd.1 in
+  let m = known.postings-posted.ensures.model gd.0 op.0 op.1 in
+  absurd (cc (sym known.in_err-posted.is ∙ m.2))
+
+pub store-impl-Stack-S-lookup-loop-i-preserved {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → store-impl-Stack-S-lookup-loop-i-preserved-goal {𝓁}
+store-impl-Stack-S-lookup-loop-i-preserved generics known =
+  let inv = known.loop-i.invariant in
+  let i = known.loop-i.i in
+  let rs : known.deref_mut.result.old ≡ known.loop-i.self-runs = grind (known.deref_mut.ensures.before) in
+  let rn : known.borrow-deref_mut.new ≡ set known.loop-i.self-runs i known.borrow-postings.new =
+      grind (known.deref_mut.ensures.before, known.deref_mut.ensures.after, known.end-value) in
+  let ln : length known.borrow-deref_mut.new ≡ length known.loop-i.self-runs =
+      ap length rn ∙ length-set known.loop-i.self-runs i known.borrow-postings.new in
+  let gr : get_elem? known.loop-i.self-runs i ≡ Some known.element-value.value =
+      ap (λ l. get_elem? l i) (sym rs) ∙ known.element-value.is in
+  let ltr : i < length known.loop-i.self-runs = omega (known.if-i-len.is, known.len.ensures.value) in
+  ( ln ∙ inv.0
+  , λ datas h1 h2.
+      let o = inv.1 datas h1 h2 in
+      let lt : i < length datas = omega (ltr, o.0.0) in
+      let gd = get-some datas i lt in
+      let op = o.0.1 i known.element-value.value gd.0 gr gd.1 in
+      let m = known.postings-posted.ensures.model gd.0 op.0 op.1 in
+      let key = known.args.key.now in
+      let ps : known.in_ok-posted.field-0 ≡ posted_of key gd.0.entries = cc (sym known.in_ok-posted.is ∙ m.2) in
+      let rest = drop (i + 1) datas in
+      let next = cond (eqb (length (posted_of key gd.0.entries)) 0) known.loop-i.found
+          (uni known.loop-i.found (diff (posted_of key gd.0.entries) (cover rest))) in
+      let fe : known.if-not-is_empty.found ≡ next =
+          elim known.if-not-is_empty.branch [
+            inl w ↦
+              let e : eqb (length (posted_of key gd.0.entries)) 0 ≡ false =
+                  sym (known.is_empty.ensures.value ∙ ap (λ l. eqb (length l) 0) ps) ∙ w.if-not-is_empty.is in
+              let sh : w.deref-then-not-is_empty-2.result.now ≡ known.args.self.old.shadows =
+                  grind (w.deref-then-not-is_empty-2.ensures.value) in
+              let gv : get_elem? known.args.self.old.shadows i ≡ Some w.element-value-2.value =
+                  ap (λ l. get_elem? l i) (sym sh) ∙ w.element-value-2.is in
+              let cv : w.element-value-2.value ≡ cover rest = h2.1 i w.element-value-2.value gv in
+              let d1 : w.deref.result.now ≡ known.loop-i.found = grind (w.deref.ensures.value) in
+              let d2 : w.deref-then-not-is_empty.result.now ≡ known.in_ok-posted.field-0 =
+                  grind (w.deref-then-not-is_empty.ensures.value) in
+              let d3 : w.deref-then-not-is_empty-3.result.now ≡ w.element-value-2.value =
+                  grind (w.deref-then-not-is_empty-3.ensures.value) in
+              let d4 : w.deref-then-not-is_empty-4.result.now ≡ w.difference.result =
+                  grind (w.deref-then-not-is_empty-4.ensures.value) in
+              w.found-is ∙ w.union-found.ensures.value
+                ∙ rw (d1, d4, w.difference.ensures.value, d2, d3, ps, cv) refl
+                ∙ sym (ap (λ b. cond b known.loop-i.found (uni known.loop-i.found (diff (posted_of key gd.0.entries) (cover rest)))) e)
+          | inr w ↦
+              let e : eqb (length (posted_of key gd.0.entries)) 0 ≡ true =
+                  sym (known.is_empty.ensures.value ∙ ap (λ l. eqb (length l) 0) ps) ∙ w.if-not-is_empty.is in
+              w.found-is
+                ∙ sym (ap (λ b. cond b known.loop-i.found (uni known.loop-i.found (diff (posted_of key gd.0.entries) (cover rest)))) e)
+          ] in
+      let dg : drop i datas ≡ gd.0 ∷ rest = drop-get datas i gd.0 gd.1 in
+      ( ( ln ∙ o.0.0
+        , λ j r d gj gdj.
+            let g1 : get_elem? (set known.loop-i.self-runs i known.borrow-postings.new) j ≡ Some r =
+                subst (λ v. get_elem? v j ≡ Some r) rn gj in
+            elim (bcase (eqb j i)) [
+              inl e ↦
+                let je : j ≡ i = (eqb-eq-true_iff j i).0 e in
+                let g2 : get_elem? (set known.loop-i.self-runs i known.borrow-postings.new) i ≡ Some r =
+                    subst (λ k. get_elem? (set known.loop-i.self-runs i known.borrow-postings.new) k ≡ Some r) je g1 in
+                let rv : known.borrow-postings.new ≡ r =
+                    cc (sym (get-set-same known.loop-i.self-runs i known.borrow-postings.new ltr) ∙ g2) in
+                let gdi : get_elem? datas i ≡ Some d = subst (λ k. get_elem? datas k ≡ Some d) je gdj in
+                let dv : gd.0 ≡ d = cc (sym gd.1 ∙ gdi) in
+                rw (sym rv, sym dv) (m.0, m.1)
+            | inr e ↦
+                let ne : (j ≡ i → ⊥) = (eqb-eq-false_iff j i).0 e in
+                o.0.1 j r d (sym (get-set-other known.loop-i.self-runs i j known.borrow-postings.new ne) ∙ g1) gdj
+            ] )
+      , refl, refl, refl
+      , omega (lt, known.i.is)
+      , o.5 ∙ ap (look key known.loop-i.found) dg ∙ ap (λ f. look key f rest) (sym fe)
+        ∙ ap (λ k. look key known.if-not-is_empty.found (drop k datas)) (sym known.i.is) )
+  )
+
+-- ---- `mem_stack`: a run opened per file, then the stack of them.
+
+pub get-append-lt : {A : Type 0} (xs : List A) (y : A) (j : ℕ) → j < length xs → get_elem? (xs ++ [ y ]) j ≡ get_elem? xs j
+get-append-lt [] y j l = absurd (omega (l))
+get-append-lt (x ∷ xs) y zero l = refl
+get-append-lt (x ∷ xs) y (suc j) l = get-append-lt xs y j (omega (l))
+
+pub get-append-at : {A : Type 0} (xs : List A) (y : A) (j : ℕ) → j ≡ length xs → get_elem? (xs ++ [ y ]) j ≡ Some y
+get-append-at [] y zero e = refl
+get-append-at [] y (suc j) e = absurd (omega (e))
+get-append-at (x ∷ xs) y zero e = absurd (omega (e))
+get-append-at (x ∷ xs) y (suc j) e = get-append-at xs y j (omega (e))
+
+pub store-mem_stack-returns-in_err-open-clause-model {𝓁} : store-mem_stack-returns-in_err-open-clause-model-goal {𝓁}
+store-mem_stack-returns-in_err-open-clause-model known datas h =
+  let i = known.loop-i.i in
+  let lt : i < length datas = omega (known.loop-i-test.is, known.len-2.ensures.value, h.0) in
+  let gd = get-some datas i lt in
+  let fd = h.1 i known.element-files.value gd.0 known.element-files.is gd.1 in
+  let ce : known.clone.result ≡ known.element-files.value = equal_clones known.element-files.value known.clone.result known.clone.ensures.value in
+  let hs : known.new.result.bytes ≡ run_bytes gd.0 = known.new.ensures.value ∙ ce ∙ fd.0 in
+  let ln : length (run_bytes gd.0) ≤ 2 ^ 30 = subst (λ f. length f ≤ 2 ^ 30) fd.0 fd.3 in
+  let o = known.open.ensures.round_trip gd.0 fd.1 fd.2 ln hs in
+  absurd (cc (sym known.in_err-open.is ∙ o.1))
+
+pub store-mem_stack-loop-i-preserved {𝓁} : store-mem_stack-loop-i-preserved-goal {𝓁}
+store-mem_stack-loop-i-preserved known =
+  let inv = known.loop-i.invariant in
+  let i = known.loop-i.i in
+  let ls : i < length known.args.files.now = omega (known.loop-i-test.is, known.len-2.ensures.value) in
+  let pe : known.borrow-push.new ≡ known.loop-i.runs ++ [ known.in_ok-open.field-0 ] = known.push.ensures.value in
+  ( ap length pe ∙ length-append known.loop-i.runs [ known.in_ok-open.field-0 ] ∙ omega (inv.0, known.i.is)
+  , omega (ls, known.i.is)
+  , λ datas h j r d gj gdj.
+      let g1 : get_elem? (known.loop-i.runs ++ [ known.in_ok-open.field-0 ]) j ≡ Some r =
+          subst (λ v. get_elem? v j ≡ Some r) pe gj in
+      elim (bcase (ltb j i)) [
+        inl e ↦
+          let jl : j < length known.loop-i.runs = omega ((ltb-eq-true_iff j i).0 e, inv.0) in
+          inv.2 datas h j r d (sym (get-append-lt known.loop-i.runs known.in_ok-open.field-0 j jl) ∙ g1) gdj
+      | inr e ↦
+          let jl : length known.loop-i.runs ≤ j = omega ((ltb-eq-false_iff j i).0 e, inv.0) in
+          let lt2 : j < length (known.loop-i.runs ++ [ known.in_ok-open.field-0 ]) = get-lt _ j r g1 in
+          let je : j ≡ length known.loop-i.runs =
+              omega (jl, lt2, length-append known.loop-i.runs [ known.in_ok-open.field-0 ]) in
+          let rv : known.in_ok-open.field-0 ≡ r =
+              cc (sym (get-append-at known.loop-i.runs known.in_ok-open.field-0 j je) ∙ g1) in
+          let ji : j ≡ i = je ∙ inv.0 in
+          let gdi : get_elem? datas i ≡ Some d = subst (λ k. get_elem? datas k ≡ Some d) ji gdj in
+          let fd = h.1 i known.element-files.value d known.element-files.is gdi in
+          let ce : known.clone.result ≡ known.element-files.value = equal_clones known.element-files.value known.clone.result known.clone.ensures.value in
+          let hs : known.new.result.bytes ≡ run_bytes d = known.new.ensures.value ∙ ce ∙ fd.0 in
+          let ln : length (run_bytes d) ≤ 2 ^ 30 = subst (λ f. length f ≤ 2 ^ 30) fd.0 fd.3 in
+          let o = known.open.ensures.round_trip d fd.1 fd.2 ln hs in
+          let ov : known.in_ok-open.field-0 ≡ o.0 = cc (sym known.in_ok-open.is ∙ o.1) in
+          rw (sym rv, ov) (o.2, o.3)
+      ] )
+
+pub store-mem_stack-returns-clause-model {𝓁} : store-mem_stack-returns-clause-model-goal {𝓁}
+store-mem_stack-returns-clause-model known datas h =
+  let inv = known.loop-i.invariant in
+  let le : length known.loop-i.runs ≡ length datas =
+      omega (inv.0, inv.1, known.loop-i-test.is, known.len-2.ensures.value, h.0) in
+  let opened = inv.2 datas h in
+  let n = known.new-2.ensures.model datas le
+      (λ j r d g gd. let op = opened j r d g gd in (op.0.0, op.0.1, op.0.4))
+      (λ j d gd.
+        let gf = get-some known.args.files.now j (omega (get-lt datas j d gd, h.0)) in
+        (h.1 j gf.0 d gf.1 gd).4) in
+  ( n.0, n.1
+  , ( ap length n.2 ∙ le
+    , λ j r d g gd. opened j r d (subst (λ v. get_elem? v j ≡ Some r) n.2 g) gd )
+  , n.4, n.5, n.3 )

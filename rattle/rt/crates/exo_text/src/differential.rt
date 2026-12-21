@@ -1277,6 +1277,82 @@ fn stores_agree() {
     }
 }
 
+/// `skt.cover` of specs/Stack.antt, read as a set: every id and tombstone of the runs.
+#[unconfined]
+fn model_cover(datas: &[crate::run::RunData]) -> std::collections::BTreeSet<u64> {
+    let mut out = std::collections::BTreeSet::new();
+    for d in datas {
+        out.extend(d.ids.iter().copied());
+        out.extend(d.removed.iter().copied());
+    }
+    out
+}
+
+/// `skt.live_of`: each run's ids that no newer run names.
+#[unconfined]
+fn model_live(datas: &[crate::run::RunData]) -> Vec<u64> {
+    let mut out = std::collections::BTreeSet::new();
+    for (i, d) in datas.iter().enumerate() {
+        let newer = model_cover(&datas[i + 1..]);
+        out.extend(d.ids.iter().copied().filter(|id| !newer.contains(id)));
+    }
+    out.into_iter().collect()
+}
+
+/// `skt.look key [] datas`: each run's list under `key`, less what newer runs name.
+#[unconfined]
+fn model_look(key: &[u8], datas: &[crate::run::RunData]) -> Vec<u64> {
+    let mut out = std::collections::BTreeSet::new();
+    for (i, d) in datas.iter().enumerate() {
+        let newer = model_cover(&datas[i + 1..]);
+        if let Some((_, posted)) = d.entries.iter().find(|(k, _)| k.as_slice() == key) {
+            out.extend(posted.iter().copied().filter(|id| !newer.contains(id)));
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// The stack contracts of src/store.rt and src/index.rt against their spec model:
+/// `mem_stack` and `from_files` give `live_of datas` as documents, and a lookup gives
+/// `look key [] datas`, in both crates.
+#[test]
+#[unconfined]
+fn stacks_match_the_model() {
+    let mut rng = Rng(2718);
+    for round in 0..300 {
+        let mut files = Vec::new();
+        let mut datas = Vec::new();
+        for _ in 0..rng.below(5) {
+            let (a, _) = random_runs(&mut rng, crate::index::TRIGRAM_KIND);
+            files.push(crate::run::encode_run(&a).unwrap());
+            datas.push(a);
+        }
+        let live = model_live(&datas);
+        let mut ours = crate::store::mem_stack(&files, crate::index::TRIGRAM_KIND).unwrap();
+        let mut theirs = twin::store::mem_stack(&files, crate::index::TRIGRAM_KIND).unwrap();
+        assert_eq!(ours.ids(), live.as_slice(), "round {round}");
+        assert_eq!(theirs.ids(), live.as_slice(), "round {round}");
+        let index = crate::index::TrigramIndex::from_files(&files).unwrap();
+        assert_eq!(index.docs(), live.as_slice(), "round {round}");
+        // Every key the runs file, the probes, and three-byte keys like the trigrams'.
+        let mut keys = probe_keys();
+        for d in &datas {
+            keys.extend(d.entries.iter().map(|(k, _)| k.clone()));
+        }
+        for _ in 0..20 {
+            keys.push((0..3).map(|_| [b'a', b'b', 0, 0xFF][rng.below(4)]).collect());
+        }
+        for key in keys {
+            let want = model_look(&key, &datas);
+            assert_eq!(ours.lookup(&key).unwrap(), want, "round {round}");
+            assert_eq!(theirs.lookup(&key).unwrap(), want, "round {round}");
+        }
+        // A lookup keeps the documents.
+        assert_eq!(ours.ids(), live.as_slice(), "round {round}");
+        assert_eq!(theirs.ids(), live.as_slice(), "round {round}");
+    }
+}
+
 /// The plain halves split out of the Rust-dialect modules (`current`, `paging`,
 /// `found`, `digits`, and the set operations their contracts rest on), at the edges:
 /// numbers near `u64::MAX`, unsorted lists, pages past the end, counts past `u32::MAX`.
