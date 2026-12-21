@@ -317,7 +317,8 @@ by the `RunData` it was encoded from (`rtwin.run_bytes d`, the twin of `encode_r
   `skt.Opened … d`: its ids, tombstones, table, keys, postings offset and kind are those
   of `d`, and the source still holds the bytes. Each section read (`read_section`) is
   `take len (drop offset b)` when it is within `b` and the limit, and the checks of the
-  header, the sections and the membership pass on such bytes. `Run::kind`, `ids` and `removed` return those fields.
+  header, the sections and the membership pass on such bytes. `Run::kind`, `ids` and
+  `removed` return those fields.
 - **`Table::find`** (`of_entries`): over a table of entries whose keys ascend, a hit is
   the index of the entry with that key, and a miss means no entry has it. The binary
   search keeps "every entry below `low` is less than the key, every entry from `high` is
@@ -493,8 +494,8 @@ only samples inputs.
   `holds` is `⊥`). The section limit is proved where it is checked (`read_section`'s
   `refused`: a length past the limit is an error and the source is not touched); that
   every section is read through `read_section` is by reading the code (the header's
-  112 bytes are read directly). `Run::read_all` and `Stack::merged` have no functional contract.
-  `first ≤ next` in `RunDir` is kept by the code but not stated as a type invariant.
+  112 bytes are read directly). `Run::read_all` and `Stack::merged` have no functional
+  contract. `first ≤ next` in `RunDir` is kept by the code but not stated as a type invariant.
 - **The run round trip needs `Fits`**: `parse_run`'s `round_trip` asks that the numbers
   of the run fit their types. `encode_run`'s `encodes` gives that, so the composition is
   closed, but a `RunData` built in a spec with ids past `2^64` is outside it.
@@ -553,7 +554,7 @@ only samples inputs.
 | Part | Lines (`wc -l`) |
 |---|---|
 | Code (`src/*.rt` but the tests), all plain Rattle | 4,732 |
-| Tests (`*_tests.rt`, `differential.rt`) | 4,072 |
+| Tests (`*_tests.rt`, `differential.rt`) | 4,073 |
 | Specs (`specs/*.antt`) | 1,519 (of which 250 are `specs/Order.antt`, `TrigramQuery`'s order, 579 `specs/Index.antt`, the completeness lemmas, and 146 `specs/Stack.antt`, the model of a stack of runs) |
 | Proofs (`proofs/*.antt`) | 6,297 (of which about 1,400 are the `parse_run` answers, 814 the planner's, in `proofs/Plan.antt`, 164 the index's, in `proofs/Index.antt`, and 1,362 the byte level's, in `proofs/Store.antt`) |
 

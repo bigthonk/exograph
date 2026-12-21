@@ -30,7 +30,7 @@ postings_at d = 112 + length (id_list d.removed) + length (id_list d.ids) + 16 *
 
 -- What an open run holds, field by field, when it was opened from the bytes of `d`: its
 -- documents, its tombstones, its table and keys, where its postings start, its kind, and
--- a limit that every section of the file fits in. `d` keeps the rules of a run.
+-- a limit the whole file fits in (so every section does). `d` keeps the rules of a run.
 abbrev pub Opened : (ids removed table keys : List ℕ) (count postings kind limit : ℕ) → RunData → Type 0
 Opened ids removed table keys count postings kind limit d =
   (ids ≡ d.ids) × (removed ≡ d.removed) × TableOf table keys count d.entries × (postings ≡ postings_at d)

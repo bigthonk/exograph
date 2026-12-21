@@ -1349,6 +1349,7 @@ fn stacks_match_the_model() {
         }
         // A lookup keeps the documents.
         assert_eq!(ours.ids(), live.as_slice(), "round {round}");
+        assert_eq!(theirs.ids(), live.as_slice(), "round {round}");
     }
 }
 
