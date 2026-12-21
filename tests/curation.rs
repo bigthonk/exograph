@@ -622,7 +622,10 @@ fn a_drifted_anchor_enters_the_inbox_and_leaves_when_dismissed_with_a_current_an
     .unwrap();
     assert_eq!(dismissed.author.kind, AuthorKind::Human);
     let written_dismiss = dismissed.text.unwrap();
-    assert!(written_dismiss[0].contains("#stated"), "{written_dismiss:?}");
+    assert!(
+        written_dismiss[0].contains("#stated"),
+        "{written_dismiss:?}"
+    );
     assert!(
         written_dismiss[0].contains("Dismissed"),
         "dismiss must record the action in the text: {written_dismiss:?}"
