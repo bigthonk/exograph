@@ -44,7 +44,7 @@ pub enum State {
 pub enum Check {
     /// The chain is trusted for the host at the current time (`exo_trust`).
     Chain,
-    /// The CertificateVerify signature verifies under the leaf's key (`exo_x509`).
+    /// The CertificateVerify signature verifies under the leaf's key (`exo_x509_rt`).
     Signature,
     /// The server's Finished MAC equals the expected one.
     FinishedMac,

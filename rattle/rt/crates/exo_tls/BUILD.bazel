@@ -11,12 +11,12 @@ rattle_library(
         "//rt/crates/exo_hash:exo_hash_rt",
         "//rt/crates/exo_trust:exo_trust_rt",
         "//rt/crates/exo_x25519:exo_x25519_rt",
-        # No native crate yet (exo_chacha), or the types that exo_trust_rt's API uses
-        # (exo_x509's certificate and error, exo_ecdsa's curve). Confined code cannot
-        # call a crate whose root is a .rs file, so their callers are #[unconfined].
+        # The leaf certificate and the CertificateVerify check, with the same types as
+        # exo_trust_rt's API (TrustError::BadCertificate holds exo_x509_rt's X509Error).
+        "//rt/crates/exo_x509:exo_x509_rt",
+        # No native crate yet. Confined code cannot call a crate whose root is a .rs
+        # file, so its callers are #[unconfined].
         "//rust/crates/exo_chacha",
-        "//rust/crates/exo_ecdsa",
-        "//rust/crates/exo_x509",
     ],
     # The differential tests in src/differential.rt run the twin on the same inputs, and
     # check src/keys.rt's HMAC and HKDF against exo_hkdf.

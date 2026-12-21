@@ -18,15 +18,14 @@ Native crates with contracts, where one is merged and its API fits:
 - `//rt/crates/exo_trust:exo_trust_rt`: `verify_server`, `parse_host`, `TrustStore`.
   It is re-exported as `exo_trust`, the twin's name.
 
+- `//rt/crates/exo_x509:exo_x509_rt`: the leaf is parsed with its `parse` (total,
+  fails closed), so a parse error is the `X509Error` that `exo_trust_rt`'s
+  `TrustError::BadCertificate` holds. `verify_signature` checks the CertificateVerify;
+  it calls the dialect RSA and ECDSA crates and has no functional contract.
+
 Rust-dialect crates that are still needed:
 
 - `//rust/crates/exo_chacha`: no native crate is merged yet.
-- `//rust/crates/exo_x509` and `//rust/crates/exo_ecdsa`: `exo_trust_rt`'s API is
-  written with their types (`TrustError::BadCertificate(exo_x509::X509Error)`,
-  `PublicKeyInfo::Ec { curve: exo_ecdsa::Curve }`). The leaf is parsed with the same
-  `exo_x509` so that its error fits `TrustError`. `exo_x509_rt::verify_signature` has
-  no contract either (it calls the dialect RSA and ECDSA crates), so switching would
-  prove nothing more about the signature verdict.
 
 Not used: `exo_hkdf_rt`. It calls the Rust-dialect `exo_hash`, so its functions are
 unconfined and have no functional contract (its NOTES say so). `src/keys.rt` writes
@@ -161,9 +160,9 @@ It carries to `handshake` (`alpn_offered`), `connect_with` (`alpn_offered`: the 
   `open`'s bounds are stated. The RFC 8448 records and the differential tests check them.
 - The meaning of the chain and signature verdicts. `Verdict(Chain, ..)` is
   `exo_trust_rt::verify_server(..).is_ok()`, whose contract gives only that `Ok` needs a
-  chain of 1 to 16 certificates and a non-empty store. Its path checks, and
-  `exo_x509::verify_signature` for `Verdict(Signature, ..)`, call Rust-dialect crates
-  with no contracts. The proofs show that `Connected` needs three passing verdicts, not
+  chain of 1 to 16 certificates and a non-empty store. Its signature checks, and
+  `exo_x509_rt::verify_signature` for `Verdict(Signature, ..)`, have no functional
+  contract (they call the dialect RSA and ECDSA crates). The proofs show that `Connected` needs three passing verdicts, not
   that the chain and signature checks are right.
 - The Finished MAC in a contract. `finished_mac` equals `specs.verify_data`, `ct_eq`
   returning true implies equal bytes, and `keyed` names the server handshake secret, but
@@ -212,13 +211,10 @@ It carries to `handshake` (`alpn_offered`), `connect_with` (`alpn_offered`: the 
 
 ## Library gaps
 
-- Dialect crates (`exo_x509`, `exo_ecdsa`) have types without Rattle `PartialEq`
-  (`SignatureAlgorithm`), and `exo_trust_rt::TrustError`'s equality is the loose one.
-  Tests compare them with `match`.
+- `exo_trust_rt::TrustError`'s equality is the loose one. Tests compare errors and
+  `SignatureAlgorithm` with `match`.
 - `exo_hkdf_rt` has no functional contract (see Dependencies). Once it is built on
   `exo_hash_rt`, `src/keys.rt`'s HMAC and HKDF and their specs could move there.
-- `exo_trust_rt`'s API carries Rust-dialect types (`exo_x509::X509Error`), so a client
-  that uses it can't switch to `exo_x509_rt` for the leaf without converting errors.
 - A trait impl cannot add `ensures`, so the fail-closed contracts sit on `recv`/`send`
   and the `Read`/`Write` impls call those.
 - In `#[total]` tests, `assert!` becomes a proof goal. Tests that assert runtime values

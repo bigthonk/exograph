@@ -2,7 +2,7 @@
 //!
 //! Same behaviour as `rattle/rust/crates/exo_tls`. One cipher suite
 //! (TLS_CHACHA20_POLY1305_SHA256) and one group (X25519). The server is authenticated with
-//! `exo_trust_rt` (chain and host name) and its CertificateVerify with `exo_x509`. No
+//! `exo_trust_rt` (chain and host name) and its CertificateVerify with `exo_x509_rt`. No
 //! resumption, no 0-RTT, no client certificate (a CertificateRequest is answered with an
 //! empty Certificate), no HelloRetryRequest.
 //!
@@ -19,9 +19,10 @@
 //!   X25519 output (`exo_x25519_rt`) and the transcript up to the server's Finished.
 //! - The ALPN protocol that the server chooses is one that the client offered.
 //!
-//! ChaCha20-Poly1305 (`exo_chacha`) and the signature check (`exo_x509`) are still
-//! Rust-dialect crates, and the chain check (`exo_trust_rt`) calls them, so the functions
-//! that call those are `#[unconfined]`. The parsers, the state machine and the key
+//! ChaCha20-Poly1305 (`exo_chacha`) is still a Rust-dialect crate, and the signature
+//! checks (`exo_x509_rt::verify_signature`, also inside `exo_trust_rt`'s chain check) call
+//! the dialect RSA and ECDSA crates, so the functions that call those are
+//! `#[unconfined]`. The parsers, the state machine and the key
 //! schedule call none of them and are `#[total]`.
 
 #![targets("x86_64-linux")]
@@ -34,9 +35,9 @@ mod record;
 mod state;
 mod wire;
 
-use exo_ecdsa::Curve;
+use exo_x509_rt::Curve;
 use exo_trust::{TrustError, TrustStore};
-use exo_x509::{PublicKeyInfo, SignatureAlgorithm};
+use exo_x509_rt::{PublicKeyInfo, SignatureAlgorithm};
 use keys::{Schedule, Transcript};
 use record::{
     ALERT, APPLICATION_DATA, CHANGE_CIPHER_SPEC, HANDSHAKE, Keys, MAX_PLAINTEXT, Record,
@@ -725,7 +726,7 @@ fn handshake<S: Read + Write + Drop>(
             Ok(()) => Err(TlsError::Protocol("unexpected chain verdict")),
         };
     }
-    let leaf = match exo_x509::parse(chain[0]) {
+    let leaf = match exo_x509_rt::parse(chain[0]) {
         Ok(c) => c,
         Err(e) => return Err(TlsError::Certificate(TrustError::BadCertificate(e))),
     };
@@ -741,7 +742,7 @@ fn handshake<S: Read + Write + Drop>(
     let algorithm = lift(verify_algorithm(scheme, &leaf.public_key))?;
     let content = wire::verify_content(&signed_hash);
     let signed =
-        exo_x509::verify_signature(algorithm, &leaf.public_key, &content, signature).is_ok();
+        exo_x509_rt::verify_signature(algorithm, &leaf.public_key, &content, signature).is_ok();
     if !advance(&mut state, &mut trace, Event::Verdict(Check::Signature, signed)) {
         return Err(TlsError::BadSignature);
     }
