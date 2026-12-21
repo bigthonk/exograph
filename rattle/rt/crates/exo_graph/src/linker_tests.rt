@@ -32,9 +32,18 @@ const PYTHON: Lang = Lang {
 
 const JS: Lang = Lang {
     lang: "typescript",
-    paths: &["a.ts", "b.ts", "lib/index.ts", "lib/x.tsx", "lib/y.js", "packages/ui/src/index.ts", "packages/ui/button.ts", "c.d.ts", "m.mts", "package.json"],
-    imports: &["./b#f", "./b#*", "./lib#run", "./lib/x.js#X", "./lib/y#default as Y", "../a#f", "@acme/ui#Button", "@acme/ui/button#Button", "react#useState", "./m.mjs#g", ".#run", "./nope#q", "./c#*"],
-    calls: &["f", "run", "X", "Y.go", "Button", "useState", "g", "ns.f", "this.step", "q"],
+    paths: &[
+        "a.ts", "b.ts", "lib/index.ts", "lib/x.tsx", "lib/y.js", "lib/q.ts", "lib/w.tsx", "lib/z.cts", "lib/k.jsx", "lib/v.cjs",
+        "packages/ui/src/index.ts", "packages/ui/button.ts", "packages/ui/src/widgets.ts", "packages/core/lib/index.js",
+        "packages/base/index.mjs", "c.d.ts", "m.mts", "index.ts", "package.json",
+    ],
+    imports: &[
+        "./b#f", "./b#*", "./lib#run", "./lib/x.js#X", "./lib/y#default as Y", "../a#f", "@acme/ui#Button", "@acme/ui/button#Button",
+        "react#useState", "./m.mjs#g", ".#run", "./nope#q", "./c#*", "./lib/q.js#Q", "./lib/w.jsx#W", "./lib/z.cjs#Z", "./lib/k#K",
+        "./lib/v#V", "..#run", "@acme/ui/widgets#W", "@acme/core#run", "@acme/base#run", "./b#f as *", "./b#f as default",
+        "./b#default", "./lib/y#*", "./b",
+    ],
+    calls: &["f", "run", "X", "Y.go", "Button", "useState", "g", "ns.f", "this.step", "q", "Q", "W", "Z", "K", "V"],
 };
 
 const GO: Lang = Lang {
@@ -46,8 +55,8 @@ const GO: Lang = Lang {
 
 const JAVA: Lang = Lang {
     lang: "java",
-    paths: &["src/main/java/com/acme/App.java", "src/main/java/com/acme/util/Strings.java", "src/main/java/com/acme/util/Lists.java", "B.java"],
-    imports: &["com.acme.util.Strings", "com.acme.util.*", "com.acme.util.Strings.trim", "java.util.List", "B"],
+    paths: &["src/main/java/com/acme/App.java", "src/main/java/com/acme/util/Strings.java", "src/main/java/com/acme/util/Lists.java", "B.java", "com/acme/Top.java", "com/acme/util/Strings.java"],
+    imports: &["com.acme.util.Strings", "com.acme.util.*", "com.acme.util.Strings.trim", "java.util.List", "B", "com.acme.*", "util.*"],
     calls: &["Strings.trim", "trim", "step", "this.step", "List.of", "Lists.empty", "new"],
 };
 
@@ -67,8 +76,8 @@ const CSHARP: Lang = Lang {
 
 const RUBY: Lang = Lang {
     lang: "ruby",
-    paths: &["app.rb", "lib/helper.rb", "lib/acme/thing.rb", "vendor/thing.rb"],
-    imports: &["helper", "./lib/helper", "acme/thing", "thing", "json", "../x"],
+    paths: &["app.rb", "lib/helper.rb", "lib/acme/thing.rb", "vendor/thing.rb", "util.rb", "x/y.rb"],
+    imports: &["helper", "./lib/helper", "acme/thing", "thing", "json", "../x", "helper.rb", "util", "./util.rb", "./x/y", "y.rb"],
     calls: &["Helper.round", "round", "Thing.new", "step", "self.step"],
 };
 
@@ -86,7 +95,7 @@ fn lang_of(k: usize) -> &'static Lang {
     }
 }
 
-const KINDS: [&str; 9] = ["function", "method", "class", "struct", "module", "const", "macro", "trait", "var"];
+const KINDS: [&str; 13] = ["function", "method", "class", "struct", "module", "const", "macro", "trait", "var", "type", "enum", "interface", "field"];
 const QNAMES: [&str; 18] = [
     "run", "helper", "Parser", "Parser.new", "Client.price", "A.step", "B.step", "step", "round", "util", "store",
     "Strings.trim", "Acme.Util", "Acme.Util.Strings.Trim", "f", "Button", "Open", "Helper.round",
@@ -138,14 +147,23 @@ fn generated_in(rng: &mut Rng, lang: &Lang) -> (exo_graph::Snapshot, Vec<exo_gra
     }
     // Manifests that name packages of the tree, and some that name nothing in it.
     if lang.lang == "rust" {
-        files.push(manifest("Cargo.toml", "cargo", "app"));
+        // Without a manifest, a crate's root is the outermost `src` on the path.
+        if rng.below(3) > 0 {
+            files.push(manifest("Cargo.toml", "cargo", "app"));
+        }
         if rng.below(2) == 0 {
             files.push(manifest("crates/my-util/Cargo.toml", "cargo", "my-util"));
         }
     } else if lang.lang == "go" && rng.below(2) == 0 {
         files.push(manifest("go.mod", "go", "example.test/acme"));
-    } else if lang.lang == "typescript" && rng.below(2) == 0 {
-        files.push(manifest("packages/ui/package.json", "npm", "@acme/ui"));
+    } else if lang.lang == "typescript" {
+        if rng.below(2) == 0 {
+            files.push(manifest("packages/ui/package.json", "npm", "@acme/ui"));
+        }
+        if rng.below(2) == 0 {
+            files.push(manifest("packages/core/package.json", "npm", "@acme/core"));
+            files.push(manifest("packages/base/package.json", "npm", "@acme/base"));
+        }
     }
     by_hand(&files)
 }
@@ -329,6 +347,98 @@ fn twin_linker_inputs() -> Vec<Vec<Hand>> {
     }
     all.push(c);
     all.push(ruby);
+    // Re-exports through more files than one lookup reads (64): only the last defines `f`.
+    let mut wide = vec![
+        hand("a.ts", "typescript", &[("function", "run")], &[("import", "./hub#f", None), ("call", "f", Some(0))]),
+    ];
+    let mut hub_refs: Vec<(&'static str, &'static str, Option<u32>)> = Vec::new();
+    let mut specifiers: Vec<&'static str> = Vec::new();
+    let mut k = 0;
+    while k < 70 {
+        specifiers.push(String::leak(format!("./s{k:02}#*")));
+        k += 1;
+    }
+    for specifier in &specifiers {
+        hub_refs.push(("import", specifier, None));
+    }
+    wide.push(hand("hub.ts", "typescript", &[], &hub_refs));
+    let mut k = 0;
+    while k < 70 {
+        let next: &'static str = String::leak(format!("./d{k:02}#*"));
+        wide.push(hand(&format!("s{k:02}.ts"), "typescript", &[], &[("import", next, None)]));
+        let syms: &[(&str, &str)] = if k == 69 { &[("function", "f")] } else { &[] };
+        wide.push(hand(&format!("d{k:02}.ts"), "typescript", syms, &[]));
+        k += 1;
+    }
+    all.push(wide);
+    // Every way a JavaScript or TypeScript specifier reaches a file, each to a file that
+    // defines what is imported.
+    all.push(vec![
+        manifest("packages/ui/package.json", "npm", "@acme/ui"),
+        manifest("packages/core/package.json", "npm", "@acme/core"),
+        hand(
+            "app/main.ts",
+            "typescript",
+            &[("function", "main")],
+            &[
+                ("import", "../lib/q.js#Q", None),
+                ("import", "../lib/w.jsx#W", None),
+                ("import", "../lib/z.cjs#Z", None),
+                ("import", "../lib/m.mjs#M", None),
+                ("import", "../lib/k#K", None),
+                ("import", "../lib/v#V", None),
+                ("import", "../lib/c#C", None),
+                ("import", "../lib/x.js#X", None),
+                ("import", "..#R", None),
+                ("import", "@acme/ui#U", None),
+                ("import", "@acme/core#Cr", None),
+                ("import", "@acme/ui/widgets#Wd", None),
+                ("import", "../lib/d#default as D", None),
+                ("import", "../lib/d#* as NS", None),
+                ("import", "../../out#O", None),
+                ("call", "Q", Some(0)),
+                ("call", "W", Some(0)),
+                ("call", "Z", Some(0)),
+                ("call", "M", Some(0)),
+                ("call", "K", Some(0)),
+                ("call", "V", Some(0)),
+                ("call", "C", Some(0)),
+                ("call", "X", Some(0)),
+                ("call", "R", Some(0)),
+                ("call", "U", Some(0)),
+                ("call", "Cr", Some(0)),
+                ("call", "Wd", Some(0)),
+                ("call", "D.go", Some(0)),
+                ("call", "NS.f", Some(0)),
+                ("call", "O", Some(0)),
+            ],
+        ),
+        hand("lib/q.ts", "typescript", &[("function", "Q")], &[]),
+        hand("lib/w.tsx", "typescript", &[("function", "W")], &[]),
+        hand("lib/z.cts", "typescript", &[("function", "Z")], &[]),
+        hand("lib/m.mts", "typescript", &[("function", "M")], &[]),
+        hand("lib/k.jsx", "javascript", &[("function", "K")], &[]),
+        hand("lib/v.cjs", "javascript", &[("function", "V")], &[]),
+        hand("lib/c/index.mts", "typescript", &[("function", "C")], &[]),
+        hand("lib/x.tsx", "typescript", &[("function", "X")], &[]),
+        hand("lib/d.ts", "typescript", &[("function", "go"), ("function", "f")], &[]),
+        hand("index.ts", "typescript", &[("function", "R")], &[]),
+        hand("packages/ui/index.ts", "typescript", &[("function", "U")], &[]),
+        hand("packages/ui/src/widgets.ts", "typescript", &[("function", "Wd")], &[]),
+        hand("packages/core/lib/index.js", "javascript", &[("function", "Cr")], &[]),
+        hand("O.ts", "typescript", &[("function", "O")], &[]),
+    ]);
+    // A Java package at the top of the tree, a Ruby file required from the root, and a
+    // Rust crate without a manifest.
+    all.push(vec![
+        hand("B.java", "java", &[("class", "B"), ("method", "B.run")], &[("import", "com.acme.*", None), ("call", "Top.make", Some(1)), ("call", "make", Some(1))]),
+        hand("com/acme/Top.java", "java", &[("class", "Top"), ("method", "Top.make")], &[]),
+        hand("app.rb", "ruby", &[("function", "main")], &[("import", "util", None), ("import", "x/y.rb", None), ("call", "helper2", Some(0)), ("call", "deep", Some(0))]),
+        hand("util.rb", "ruby", &[("function", "helper2")], &[]),
+        hand("vendor/x/y.rb", "ruby", &[("function", "deep")], &[]),
+        hand("work/src/lib.rs", "rust", &[("function", "main")], &[("import", "crate::util::helper", None), ("call", "helper", Some(0)), ("call", "crate::util::helper", Some(0))]),
+        hand("work/src/util.rs", "rust", &[("function", "helper")], &[]),
+    ]);
     // A Python package under `src/`, imported from the top of the tree.
     all.push(vec![
         hand(

@@ -124,7 +124,8 @@ length (see Differences).
   - functional contracts for `normalise` and `assemble`, which today have only safety contracts.
 
   `the_same_input_in_any_order_builds_the_same_bytes` shuffles 200 generated inputs and checks
-  that the bytes stay the same.
+  that the bytes stay the same. `links_in_every_language_do_not_depend_on_input_order` does the same for
+  the linker's edges and the bytes in all eight language families.
 - **The derived rows other than `rev`.** The ghost invariant does not state `enc_off`/`enc_site`,
   `dep_off`/`dep_dst`, `use_off`/`use_src`, `by_name` or `file_dir`/`dir_file`. `rows_of` and
   `offsets` count with saturating guards and have no contract. The differential tests compare
@@ -198,7 +199,7 @@ from every node at once.
 | `hand_written_inputs_build_the_twins_graph` | 6 hand-written snapshots, with all queries. One uses hostile names and paths: non-ASCII, NUL, empty names, `..` and `//`. |
 | `generated_inputs_build_the_twins_graph` | 200 generated Python and Rust snapshots (xorshift), with all queries. |
 | `generated_inputs_in_every_language_link_as_the_twin_does` | 320 generated trees across the eight language families, with manifests (`Cargo.toml`, `go.mod`, `package.json`) and imports of each shape the rules read, with all queries. |
-| `the_twins_hand_written_linker_inputs_link_as_the_twin_does` | The inputs of the twin's own linker and query tests (kinds, qualified names, `self` calls, crates by package name, Go paths without `go.mod`, re-exports followed and not followed, files without a language). |
+| `the_twins_hand_written_linker_inputs_link_as_the_twin_does` | The inputs of the twin's own linker and query tests (kinds, qualified names, `self` calls, crates by package name, Go paths without `go.mod`, re-exports followed and not followed, files without a language), and inputs added to reach every rule the generated trees miss: a JS tree of rewrites (`.js`, `.cjs`, `.mjs`), extensions, `index` files, npm packages (`src/index`, `lib/index`) and path aliases; Java top-level and `com.acme.*` imports; Ruby root files; Rust `src` without a manifest; Python `src` roots; C headers with six definitions; and a re-export hub of 70 files past `FOLLOW_FILES`. Each added input was checked by planting the bug it targets and seeing this test fail. |
 | `hostile_names_and_paths_link_as_the_twin_does` | The twin's hostile-names input: 50 odd names as symbols, references and packages in 12 languages and paths. |
 | `a_wide_hop_walks_as_the_twin_does` | More callers than `MAX_FRONTIER`: walks and neighbours at every interesting limit. |
 | `counterparts_are_capped_as_the_twin_caps_them` | More definitions of one C prototype than `MAX_COUNTERPARTS`. |
