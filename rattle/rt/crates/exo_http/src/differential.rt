@@ -553,6 +553,8 @@ fn policy_agrees_with_the_twin() {
     same_hosts(ip("0.0.0.0"), &[]);
     same_hosts(ip("::"), &[]);
     same_hosts(ip("::1"), &[]);
+    same_hosts(ip("2001:db8::1"), &[]);
+    same_hosts(ip("fe80::1:0:0:1"), &[]);
     let extra = match AllowedHost::parse("memory.example.org:8443") {
         Some(host) => host,
         None => {

@@ -45,7 +45,8 @@ and every header. Response bytes cover version, keep-alive, each delimiter and a
 plus chunk encoding and event lines. Event comparisons cover an `event` name, and an
 `event` or `id` that holds CR, LF or NUL, which the encoder leaves out. Policy checks
 cover allowed hosts, the bearer token and its refusals, `hosts_served` for loopback, the
-unspecified address, an IPv6 bound address and a repeated `--allowed-host`,
+unspecified address, the IPv6 bound addresses `2001:db8::1` and `fe80::1:0:0:1`, and a
+repeated `--allowed-host`,
 `AllowedHost::authority`, a host allowed on one port only, the host and origin refusals,
 and sources.
 
