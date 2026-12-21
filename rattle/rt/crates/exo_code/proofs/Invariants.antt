@@ -88,33 +88,10 @@ from Rattle.exo_code_rt.crate.given use
 from native.List use get_elem?
 use Rattle.exo_code_rt.types as types
 from Rattle.exo_git_rt.types use id-Oid as Oid
+from Rattle.exo_code_rt.specs use Holders, Kept
 from RattleGenerated.Prelude use true
-from Rattle.exo_code_rt.specs use fits_text, opt_map, cargo_key, has_nul_in, lower_key, newlines, open_after, pypi_go, same_bytes, eq_ignore_case, base_start, dot_start
+from Rattle.exo_code_rt.specs use cargo_key, has_nul_in, lower_key, newlines, open_after, pypi_go, same_bytes, eq_ignore_case, base_start, dot_start
 from RattleGenerated.Prelude use Option, Some, List, cond, drop, false, length, ◌++◌, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌⊎◌, ⊤
-
--- Each `(oid, at)` names a file that holds `oid`.
-abbrev Holders : List (Oid × ℕ) → List types.index-Listed → Type 0
-Holders distinct files =
-    (i : ℕ) (d : Oid × ℕ) → get_elem? distinct i ≡ Some d
-      → (f : types.index-Listed) × (get_elem? files d.1 ≡ Some f) × (f.oid ≡ d.0)
-
--- `fits` of a record for the content at `path`, as `update`'s `kept` clause states it.
-abbrev FitsAt : types.record-BlobMeta → List ℕ → ℕ → Type 0
-FitsAt m path max =
-    ((m.class ≡ types.record-TextClass.Text)
-      × (fits_text m.size max (opt_map (λ l. l.code) m.lang) (opt_map (λ l. l.code) m.shebang)
-           (opt_map (λ k. k.code) m.manifest) path ≡ true))
-    ⊎ ((m.class ≡ types.record-TextClass.Oversize) × (max < m.size))
-    ⊎ ((m.class ≡ types.record-TextClass.Binary) × (m.size ≤ max))
-    ⊎ ((m.class ≡ types.record-TextClass.NotUtf8) × (m.size ≤ max))
-
--- Each record so far fits a file that holds its content, or could not be read.
-abbrev Kept : List Oid → List types.record-BlobMeta → List types.index-Listed → ℕ → Type 0
-Kept oids metas files max =
-    (k : ℕ) (o : Oid) (m : types.record-BlobMeta)
-      → get_elem? oids k ≡ Some o → get_elem? metas k ≡ Some m
-      → (m.class ≡ types.record-TextClass.Unreadable)
-        ⊎ ((j : ℕ) × (f : types.index-Listed) × (get_elem? files j ≡ Some f) × (f.oid ≡ o) × FitsAt m f.path max)
 
 abbrev pub codec-fnv1a {𝓁} : codec-fnv1a-given {𝓁, _}
 codec-fnv1a = record {

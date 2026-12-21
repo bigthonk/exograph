@@ -691,15 +691,7 @@ pub fn analyze(path: &str, bytes: &[u8], options: &Options) -> Record
               × (specs.opt_map (λ k. k.code) result.meta.manifest ≡ specs.recipe_manifest path.now)
     }
     ensures fits {
-        ((result.meta.class ≡ types.record-TextClass.Text)
-              × (specs.fits_text result.meta.size options.now.max_text_bytes
-                    (specs.opt_map (λ l. l.code) result.meta.lang)
-                    (specs.opt_map (λ l. l.code) result.meta.shebang)
-                    (specs.opt_map (λ k. k.code) result.meta.manifest)
-                    path.now ≡ true))
-            ⊎ ((result.meta.class ≡ types.record-TextClass.Oversize) × (options.now.max_text_bytes < result.meta.size))
-            ⊎ ((result.meta.class ≡ types.record-TextClass.Binary) × (result.meta.size ≤ options.now.max_text_bytes))
-            ⊎ ((result.meta.class ≡ types.record-TextClass.NotUtf8) × (result.meta.size ≤ options.now.max_text_bytes))
+        specs.FitsMeta result.meta path.now options.now.max_text_bytes
     }
 {
     let size = bytes.len() as u64;

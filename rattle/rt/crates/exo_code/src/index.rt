@@ -455,15 +455,7 @@ pub fn fits(meta: &BlobMeta, path: &str, options: &Options) -> bool
     }
     ensures sound {
         result ≡ true
-            → ((meta.now.class ≡ types.record-TextClass.Text)
-              × (specs.fits_text meta.now.size options.now.max_text_bytes
-                    (specs.opt_map (λ l. l.code) meta.now.lang)
-                    (specs.opt_map (λ l. l.code) meta.now.shebang)
-                    (specs.opt_map (λ k. k.code) meta.now.manifest)
-                    path.now ≡ true))
-            ⊎ ((meta.now.class ≡ types.record-TextClass.Oversize) × (options.now.max_text_bytes < meta.now.size))
-            ⊎ ((meta.now.class ≡ types.record-TextClass.Binary) × (meta.now.size ≤ options.now.max_text_bytes))
-            ⊎ ((meta.now.class ≡ types.record-TextClass.NotUtf8) × (meta.now.size ≤ options.now.max_text_bytes))
+            → specs.FitsMeta meta.now path.now options.now.max_text_bytes
     }
 {
     match meta.class {
@@ -478,17 +470,6 @@ pub fn fits(meta: &BlobMeta, path: &str, options: &Options) -> bool
                 && same_manifest(how.manifest, meta.manifest)
         }
     }
-}
-
-/// What [`update`] relies on when it keeps a record that fits: the record that
-/// [`analyze`] makes of any content at `path` fits `path`. A theorem, stated as a
-/// function whose result is proved to be `true`.
-#[total]
-pub fn analyzed_fits(path: &str, bytes: &[u8], options: &Options) -> bool
-    ensures { result ≡ true }
-{
-    let record = analyze(path, bytes, options);
-    fits(&record.meta, path, options)
 }
 
 /// The files in path order, each path once (the smaller id is kept, as in the
@@ -524,10 +505,7 @@ pub fn unique_paths(files: &[Listed]) -> (Vec<Listed>, u64)
 #[total]
 pub fn distinct_contents(files: &[Listed]) -> Vec<(Oid, usize)>
     ensures { length result ≤ length files.now }
-    ensures holders {
-        (i : ℕ) (d : _) → specs.at result i ≡ Some d
-            → (f : _) × (specs.at files.now d.1 ≡ Some f) × (f.oid ≡ d.0)
-    }
+    ensures holders { specs.Holders result files.now }
 {
     let mut keyed: Vec<(&[u8], usize)> = Vec::with_capacity(files.len());
     let mut i = 0;
@@ -608,15 +586,7 @@ fn extract<S: BlobSource + Drop>(
 ) -> Result<Record, String>
     ensures fits {
         (made : _) → result ≡ Ok made
-            → ((made.meta.class ≡ types.record-TextClass.Text)
-              × (specs.fits_text made.meta.size options.now.max_text_bytes
-                    (specs.opt_map (λ l. l.code) made.meta.lang)
-                    (specs.opt_map (λ l. l.code) made.meta.shebang)
-                    (specs.opt_map (λ k. k.code) made.meta.manifest)
-                    path.now ≡ true))
-            ⊎ ((made.meta.class ≡ types.record-TextClass.Oversize) × (options.now.max_text_bytes < made.meta.size))
-            ⊎ ((made.meta.class ≡ types.record-TextClass.Binary) × (made.meta.size ≤ options.now.max_text_bytes))
-            ⊎ ((made.meta.class ≡ types.record-TextClass.NotUtf8) × (made.meta.size ≤ options.now.max_text_bytes))
+            → specs.FitsMeta made.meta path.now options.now.max_text_bytes
     }
 {
     // The size comes first, so that a content over the limit is never loaded.
@@ -669,15 +639,7 @@ fn reuse_previous(
 ) -> Option<(BlobMeta, BlobFacts)>
     ensures fits {
         (found : _) → result ≡ Some found
-            → ((found.0.class ≡ types.record-TextClass.Text)
-              × (specs.fits_text found.0.size options.now.max_text_bytes
-                    (specs.opt_map (λ l. l.code) found.0.lang)
-                    (specs.opt_map (λ l. l.code) found.0.shebang)
-                    (specs.opt_map (λ k. k.code) found.0.manifest)
-                    path.now ≡ true))
-            ⊎ ((found.0.class ≡ types.record-TextClass.Oversize) × (options.now.max_text_bytes < found.0.size))
-            ⊎ ((found.0.class ≡ types.record-TextClass.Binary) × (found.0.size ≤ options.now.max_text_bytes))
-            ⊎ ((found.0.class ≡ types.record-TextClass.NotUtf8) × (found.0.size ≤ options.now.max_text_bytes))
+            → specs.FitsMeta found.0 path.now options.now.max_text_bytes
     }
 {
     let at = previous.blob_index(oid)?;
@@ -714,15 +676,7 @@ fn content_of<S: BlobSource + Drop, C: RecordCache + Drop>(
 ) -> (BlobMeta, BlobFacts)
     ensures fits {
         (result.0.class ≡ types.record-TextClass.Unreadable)
-            ⊎ ((result.0.class ≡ types.record-TextClass.Text)
-              × (specs.fits_text result.0.size options.now.max_text_bytes
-                    (specs.opt_map (λ l. l.code) result.0.lang)
-                    (specs.opt_map (λ l. l.code) result.0.shebang)
-                    (specs.opt_map (λ k. k.code) result.0.manifest)
-                    path.now ≡ true))
-            ⊎ ((result.0.class ≡ types.record-TextClass.Oversize) × (options.now.max_text_bytes < result.0.size))
-            ⊎ ((result.0.class ≡ types.record-TextClass.Binary) × (result.0.size ≤ options.now.max_text_bytes))
-            ⊎ ((result.0.class ≡ types.record-TextClass.NotUtf8) × (result.0.size ≤ options.now.max_text_bytes))
+            ⊎ specs.FitsMeta result.0 path.now options.now.max_text_bytes
     }
 {
     let mut found = reuse_previous(previous, oid, path, options);
@@ -773,20 +727,7 @@ pub fn update<S: BlobSource + Drop, C: RecordCache + Drop>(
     ensures files { length result.inputs.files ≤ length files.now }
     ensures contents { length result.inputs.oids ≤ length result.inputs.files }
     ensures kept {
-        (k : ℕ) (o : _) (m : _)
-            → specs.at result.inputs.oids k ≡ Some o
-            → specs.at result.inputs.metas k ≡ Some m
-            → (m.class ≡ types.record-TextClass.Unreadable)
-              ⊎ ((j : ℕ) × (f : _) × (specs.at result.inputs.files j ≡ Some f) × (f.oid ≡ o)
-                  × (((m.class ≡ types.record-TextClass.Text)
-                    × (specs.fits_text m.size options.now.max_text_bytes
-                          (specs.opt_map (λ l. l.code) m.lang)
-                          (specs.opt_map (λ l. l.code) m.shebang)
-                          (specs.opt_map (λ k. k.code) m.manifest)
-                          f.path ≡ true))
-                  ⊎ ((m.class ≡ types.record-TextClass.Oversize) × (options.now.max_text_bytes < m.size))
-                  ⊎ ((m.class ≡ types.record-TextClass.Binary) × (m.size ≤ options.now.max_text_bytes))
-                  ⊎ ((m.class ≡ types.record-TextClass.NotUtf8) × (m.size ≤ options.now.max_text_bytes))))
+        specs.Kept result.inputs.oids result.inputs.metas result.inputs.files options.now.max_text_bytes
     }
 {
     let mut previous = previous;

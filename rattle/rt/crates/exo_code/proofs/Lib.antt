@@ -4,7 +4,7 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Keys
 pub mod Lines
 pub mod Nul
-pub mod Holders
+pub mod Pushes
 
 from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other, at_set_same, drop_next
@@ -32,7 +32,8 @@ from Rattle.exo_code_rt.crate.needs use
     record-is_binary-loop-i-preserved-goal,
     record-is_binary-returns-goal,
     record-is_binary-returns-then-bytes-eq0-goal
-from Rattle.exo_code_rt.crate.proofs.Holders use FitsAt, FromMatches, Holds, KeptOne, from-push, gets-none, holds-push, keeps-push, pushed-length
+from Rattle.exo_code_rt.crate.proofs.Pushes use FromMatches, from-push, gets-none, holders-push, kept-push, pushed-length
+from Rattle.exo_code_rt.specs use FitsMeta, Holders, KeptOne
 from Rattle.std.contracts use string-String-read-Hidden
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from Rattle.exo_code_rt.crate.proofs.Nul use nul_found, nul_shorter, nul_step, nul_whole
@@ -402,7 +403,7 @@ index-distinct_contents-loop-n-preserved known =
     let files = known.args.files.now in
     let old = known.loop-n.distinct in
     let n = known.loop-n.n in
-    let next : (length known.after-if-n-gt0.distinct ≤ n + 1) × Holds known.after-if-n-gt0.distinct files =
+    let next : (length known.after-if-n-gt0.distinct ≤ n + 1) × Holders known.after-if-n-gt0.distinct files =
       elim known.after-if-n-gt0.branch [
       | inl way ↦
           elim way.after-match-get.branch [
@@ -415,14 +416,14 @@ index-distinct_contents-loop-n-preserved known =
                   gets-some _ _ way.get.result w.in-Some.field-0 way.get.ensures.value w.in-Some.is in
               let is : known.after-if-n-gt0.distinct ≡ new = way.distinct-is ∙ w.distinct-is in
               let len = pushed-length old new (file.oid, at) push in
-              subst (λ d. (length d ≤ n + 1) × Holds d files) (sym is)
-                (omega (len, inv.1), holds-push old new files file at push found inv.3)
+              subst (λ d. (length d ≤ n + 1) × Holders d files) (sym is)
+                (omega (len, inv.1), holders-push old new files file at push found inv.3)
           | inr w ↦
               let is : known.after-if-n-gt0.distinct ≡ old = way.distinct-is ∙ w.distinct-is in
-              subst (λ d. (length d ≤ n + 1) × Holds d files) (sym is) (omega (inv.1), inv.3)
+              subst (λ d. (length d ≤ n + 1) × Holders d files) (sym is) (omega (inv.1), inv.3)
           ]
       | inr way ↦
-          subst (λ d. (length d ≤ n + 1) × Holds d files) (sym way.distinct-is) (omega (inv.1), inv.3)
+          subst (λ d. (length d ≤ n + 1) × Holders d files) (sym way.distinct-is) (omega (inv.1), inv.3)
       ] in
     ( omega (known.loop-n-test.is, known.len-4.ensures.value, known.n.is)
     , omega (next.0, known.n.is)
@@ -461,7 +462,7 @@ index-update-loop-e-preserved generics known =
     let one : KeptOne row.0 meta files max =
       elim known.content_of-meta.ensures.fits [
       | inl u ↦ inl u
-      | inr r ↦ inr (row.1, file, found, holder.2, subst (λ p. FitsAt meta p max) path_is r)
+      | inr r ↦ inr (row.1, file, found, holder.2, subst (λ p. FitsMeta meta p max) path_is r)
       ] in
     let po = known.push.ensures.value in
     let pm = known.push-2.ensures.value in
@@ -474,7 +475,7 @@ index-update-loop-e-preserved generics known =
     , omega (lm, inv.2, known.e.is)
     , omega (lf, inv.3, known.e.is)
     , inv.4
-    , keeps-push known.loop-e.inputs-oids known.borrow-push.new known.loop-e.inputs-metas known.borrow-push-2.new
+    , kept-push known.loop-e.inputs-oids known.borrow-push.new known.loop-e.inputs-metas known.borrow-push-2.new
         files max row.0 meta po pm (inv.1 ∙ sym inv.2) one inv.5 )
 
 -- A repository is pushed only while fewer than 8 are kept, and only from a match.

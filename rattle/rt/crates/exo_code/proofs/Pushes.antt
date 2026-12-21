@@ -3,7 +3,7 @@
 -- and to "every record so far fits a file that holds its content".
 
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front
-from Rattle.exo_code_rt.specs use fits_text, opt_map
+from Rattle.exo_code_rt.specs use Holders, Kept, KeptOne
 from Rattle.exo_git_rt.types use id-Oid as Oid
 use Rattle.exo_code_rt.types as types
 from native.List use get_elem?, length-append
@@ -38,15 +38,9 @@ pub gets-none : {A : Type 0} (F : Type 0) (P : A → Type 0) (o : Option A) → 
 gets-none F P None g e f = g f
 gets-none F P (Some b) g e f = absurd (grind_qf (e))
 
--- Every row `(oid, at)` names a file at `at` that holds `oid` (as Invariants.antt states it).
-abbrev pub Holds : List (Oid × ℕ) → List types.index-Listed → Type 0
-Holds distinct files =
-    (i : ℕ) (d : Oid × ℕ) → get_elem? distinct i ≡ Some d
-      → (f : types.index-Listed) × (get_elem? files d.1 ≡ Some f) × (f.oid ≡ d.0)
-
-pub holds-push : (xs ys : List (Oid × ℕ)) (files : List types.index-Listed) (f : types.index-Listed) (at : ℕ)
-    → ys ≡ xs ++ [ (f.oid, at) ] → get_elem? files at ≡ Some f → Holds xs files → Holds ys files
-holds-push xs ys files f at push found h i d hd =
+pub holders-push : (xs ys : List (Oid × ℕ)) (files : List types.index-Listed) (f : types.index-Listed) (at : ℕ)
+    → ys ≡ xs ++ [ (f.oid, at) ] → get_elem? files at ≡ Some f → Holders xs files → Holders ys files
+holders-push xs ys files f at push found h i d hd =
     elim (pushed xs ys (f.oid, at) i d push hd) [
     | inl old ↦ h i d old
     | inr last ↦
@@ -56,32 +50,11 @@ holds-push xs ys files f at push found h i d hd =
         (f, place, named)
     ]
 
--- `fits` of a record for the content at `path` (as Invariants.antt states it).
-abbrev pub FitsAt : types.record-BlobMeta → List ℕ → ℕ → Type 0
-FitsAt m path max =
-    ((m.class ≡ types.record-TextClass.Text)
-      × (fits_text m.size max (opt_map (λ l. l.code) m.lang) (opt_map (λ l. l.code) m.shebang)
-           (opt_map (λ k. k.code) m.manifest) path ≡ true))
-    ⊎ ((m.class ≡ types.record-TextClass.Oversize) × (max < m.size))
-    ⊎ ((m.class ≡ types.record-TextClass.Binary) × (m.size ≤ max))
-    ⊎ ((m.class ≡ types.record-TextClass.NotUtf8) × (m.size ≤ max))
-
--- What `update` keeps of one content: unreadable, or it fits a file that holds it.
-abbrev pub KeptOne : Oid → types.record-BlobMeta → List types.index-Listed → ℕ → Type 0
-KeptOne o m files max =
-    (m.class ≡ types.record-TextClass.Unreadable)
-      ⊎ ((j : ℕ) × (f : types.index-Listed) × (get_elem? files j ≡ Some f) × (f.oid ≡ o) × FitsAt m f.path max)
-
-abbrev pub Keeps : List Oid → List types.record-BlobMeta → List types.index-Listed → ℕ → Type 0
-Keeps oids metas files max =
-    (k : ℕ) (o : Oid) (m : types.record-BlobMeta)
-      → get_elem? oids k ≡ Some o → get_elem? metas k ≡ Some m → KeptOne o m files max
-
-pub keeps-push : (oids oids2 : List Oid) (metas metas2 : List types.record-BlobMeta)
+pub kept-push : (oids oids2 : List Oid) (metas metas2 : List types.record-BlobMeta)
     (files : List types.index-Listed) (max : ℕ) (o : Oid) (m : types.record-BlobMeta)
     → oids2 ≡ oids ++ [ o ] → metas2 ≡ metas ++ [ m ] → length oids ≡ length metas
-    → KeptOne o m files max → Keeps oids metas files max → Keeps oids2 metas2 files max
-keeps-push oids oids2 metas metas2 files max o m po pm same one h k o2 m2 ho hm =
+    → KeptOne o m files max → Kept oids metas files max → Kept oids2 metas2 files max
+kept-push oids oids2 metas metas2 files max o m po pm same one h k o2 m2 ho hm =
     elim (pushed oids oids2 o k o2 po ho) [
     | inl oldo ↦
         elim (pushed metas metas2 m k m2 pm hm) [

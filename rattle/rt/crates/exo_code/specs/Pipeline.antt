@@ -1,0 +1,39 @@
+-- What the pipeline promises about the records it keeps, in one place: `fits`, and
+-- the rows and records of `distinct_contents` and `update`.
+
+from RattleGenerated.Prelude use List, Option, Some, true, ℕ, ◌≡◌, ◌<◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?
+from Rattle.exo_code_rt.specs.Recipe use fits_text, opt_map
+from Rattle.exo_git_rt.types use id-Oid as Oid
+use Rattle.exo_code_rt.types as types
+
+-- A record `m` fits the content at `path` under the size limit `max`, as `fits`
+-- decides: text read with the parser and manifest reader the path and shebang choose,
+-- or a non-text class that the size still gives.
+abbrev pub FitsMeta : types.record-BlobMeta → List ℕ → ℕ → Type 0
+FitsMeta m path max =
+    ((m.class ≡ types.record-TextClass.Text)
+      × (fits_text m.size max (opt_map (λ l. l.code) m.lang) (opt_map (λ l. l.code) m.shebang)
+           (opt_map (λ k. k.code) m.manifest) path ≡ true))
+    ⊎ ((m.class ≡ types.record-TextClass.Oversize) × (max < m.size))
+    ⊎ ((m.class ≡ types.record-TextClass.Binary) × (m.size ≤ max))
+    ⊎ ((m.class ≡ types.record-TextClass.NotUtf8) × (m.size ≤ max))
+
+-- Every row `(oid, at)` of `distinct` names a file at `at` that holds `oid`.
+abbrev pub Holders : List (Oid × ℕ) → List types.index-Listed → Type 0
+Holders distinct files =
+    (i : ℕ) (d : Oid × ℕ) → get_elem? distinct i ≡ Some d
+      → (f : types.index-Listed) × (get_elem? files d.1 ≡ Some f) × (f.oid ≡ d.0)
+
+-- What `update` keeps for the content `o`: an unreadable record, or one that fits a
+-- file that holds `o`.
+abbrev pub KeptOne : Oid → types.record-BlobMeta → List types.index-Listed → ℕ → Type 0
+KeptOne o m files max =
+    (m.class ≡ types.record-TextClass.Unreadable)
+      ⊎ ((j : ℕ) × (f : types.index-Listed) × (get_elem? files j ≡ Some f) × (f.oid ≡ o) × FitsMeta m f.path max)
+
+-- `KeptOne` for every id and record at the same place of `oids` and `metas`.
+abbrev pub Kept : List Oid → List types.record-BlobMeta → List types.index-Listed → ℕ → Type 0
+Kept oids metas files max =
+    (k : ℕ) (o : Oid) (m : types.record-BlobMeta)
+      → get_elem? oids k ≡ Some o → get_elem? metas k ≡ Some m → KeptOne o m files max

@@ -271,7 +271,8 @@ fn differential_detect_and_classify_match_the_twin() {
 }
 
 /// Every extension of the twin's table (`EXTENSIONS`, 31 rows), the four Ruby file
-/// names and every manifest name, in several cases and places, with near misses:
+/// names and a path of each manifest kind, in several cases and places, with near
+/// misses:
 /// `extension_lang`, `recipe` and `ManifestKind::of_path` agree with the twin's. The
 /// native detection is a chain of comparisons whose contracts are the spec model
 /// (`specs/Recipe.antt`); this test ties the model to the twin's tables.
@@ -341,8 +342,10 @@ fn differential_every_extension_and_name_matches_the_twin() {
         }
     }
     eprintln!("extensions and names: {checked} paths, {with_lang} with a language by path");
-    // Every row of the table is reached in each of three cases, twice per directory.
-    assert!(with_lang >= 31 * 3 * 2 * dirs.len());
+    // Per directory: each of the 31 rows of the table in three cases, as `file.x` and
+    // `a.b.x` (186), the four Ruby names, `a.b.rs`, `..rs` and `x.gemspec`. A row
+    // missing from the native chain would also fail the comparison above.
+    assert_eq!(with_lang, (31 * 3 * 2 + 7) * dirs.len());
 }
 
 #[test]
@@ -1323,25 +1326,56 @@ fn differential_generated_analyze_matches_the_twin() {
     assert!(rows[0] >= 2000 && rows[1] >= 3000 && rows[2] >= 200, "rows");
 }
 
-/// The twin keeps a record whose path changed from `.proto` to `.txt` as the native
-/// pipeline does: both list the proto's interface rows where a fresh run finds none
-/// (`tests::a_kept_record_keeps_the_interface_rows_of_its_first_path`).
-#[test]
+/// The native and twin runs of `first` then `second` (one content, moved from the
+/// first path to the second), and the twin's fresh run of `second`.
 #[unconfined]
 #[partial]
-fn differential_a_kept_record_keeps_its_interface_rows_in_the_twin_too() {
-    let proto: &[u8] = b"syntax = \"proto3\";\npackage acme.v1;\nservice Pricing {\n  rpc Get (A) returns (B);\n}\n";
+fn moved_content_runs(
+    first: &str,
+    second: &str,
+    bytes: &[u8],
+) -> (index::Indexed, exo_code::Indexed, exo_code::Indexed) {
     let mut native_src = NativeSource::default();
     let mut twin_src = TwinSource::default();
-    let (native_a, twin_a) = both_trees(&[("api/pricing.proto", proto)], &mut native_src, &mut twin_src);
-    let (native_b, twin_b) = both_trees(&[("notes/pricing.txt", proto)], &mut native_src, &mut twin_src);
+    let (native_a, twin_a) = both_trees(&[(first, bytes)], &mut native_src, &mut twin_src);
+    let (native_b, twin_b) = both_trees(&[(second, bytes)], &mut native_src, &mut twin_src);
     let small = Options { max_text_bytes: 4096 };
     let twin_small = exo_code::Options { max_text_bytes: 4096 };
     let na = update(index::Inputs::default(), &native_a, &mut native_src, &mut index::NoCache, &small);
     let ta = exo_code::update(exo_code::Inputs::default(), &twin_a, &mut twin_src, &mut exo_code::NoCache, &twin_small);
     let nb = update(na.inputs.copy(), &native_b, &mut native_src, &mut index::NoCache, &small);
     let tb = exo_code::update(ta.inputs.clone(), &twin_b, &mut twin_src, &mut exo_code::NoCache, &twin_small);
+    let fresh = exo_code::update(exo_code::Inputs::default(), &twin_b, &mut twin_src, &mut exo_code::NoCache, &twin_small);
+    (nb, tb, fresh)
+}
+
+/// The twin keeps a record whose path changed from `.proto` to `.txt` as the native
+/// pipeline does: both list the proto's interface rows, where the twin's fresh run of
+/// the `.txt` path finds none (`tests::a_kept_record_keeps_the_interface_rows_of_its_first_path`).
+#[test]
+#[unconfined]
+#[partial]
+fn differential_a_kept_record_keeps_its_interface_rows_in_the_twin_too() {
+    let proto: &[u8] = b"syntax = \"proto3\";\npackage acme.v1;\nservice Pricing {\n  rpc Get (A) returns (B);\n}\n";
+    let (nb, tb, fresh) = moved_content_runs("api/pricing.proto", "notes/pricing.txt", proto);
     indexed_agree(&nb, &tb);
     assert_eq!(nb.inputs.facts[0].apis.len(), 1);
     assert_eq!(tb.run.reused_previous, 1);
+    assert_eq!(tb.inputs.facts[0].apis.len(), 1);
+    assert!(fresh.inputs.facts[0].apis.is_empty());
+}
+
+/// The same for a requirements file renamed from `requirements.txt` to
+/// `requirements-dev.txt`: both keep the `runtime` scope, where the twin's fresh run
+/// gives `dev` (`tests::a_kept_record_keeps_the_dependency_scope_of_its_first_name`).
+#[test]
+#[unconfined]
+#[partial]
+fn differential_a_kept_record_keeps_its_dependency_scope_in_the_twin_too() {
+    let (nb, tb, fresh) = moved_content_runs("requirements.txt", "requirements-dev.txt", b"flask==2.0\n");
+    indexed_agree(&nb, &tb);
+    assert_eq!(nb.inputs.facts[0].deps[0].scope.as_deref(), Some("runtime"));
+    assert_eq!(tb.run.reused_previous, 1);
+    assert_eq!(tb.inputs.facts[0].deps[0].scope.as_deref(), Some("runtime"));
+    assert_eq!(fresh.inputs.facts[0].deps[0].scope.as_deref(), Some("dev"));
 }

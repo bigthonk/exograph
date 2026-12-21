@@ -14,7 +14,7 @@ use crate::codec::{CacheError, decode_record, encode_record};
 use crate::codec::RULES_VERSION;
 use crate::detect::{Lang, ManifestKind, basename, detect_lang, extension_lang, recipe, shebang_lang};
 use crate::index::{
-    BlobSource, Indexed, Inputs, Listed, MemCache, NoCache, RecordCache, analyzed_fits, blob_id, build,
+    BlobSource, Indexed, Inputs, Listed, MemCache, NoCache, RecordCache, blob_id, build,
     fits, snapshot, update,
 };
 use crate::record::{Options, Parse, Record, TextClass, analyze, classify, count_lines};
@@ -1768,7 +1768,6 @@ fn a_kept_record_keeps_the_interface_rows_of_its_first_path() {
     let at_proto = analyze("api/pricing.proto", PRICING_PROTO, &SMALL);
     let at_txt = analyze("notes/pricing.txt", PRICING_PROTO, &SMALL);
     assert!(fits(&at_proto.meta, "notes/pricing.txt", &SMALL));
-    assert!(analyzed_fits("notes/pricing.txt", PRICING_PROTO, &SMALL));
     assert!(at_proto.apis.len() == 1 && at_txt.apis.is_empty());
     let mut source = MemSource::default();
     let before = tree(&mut source, &[("api/pricing.proto", PRICING_PROTO)]);
@@ -1781,10 +1780,37 @@ fn a_kept_record_keeps_the_interface_rows_of_its_first_path() {
     assert!(!kept.inputs.same(&fresh.inputs));
 }
 
+/// The same for the scope of a requirements file, which follows its name: a record made
+/// at `requirements.txt` (runtime) fits `requirements-dev.txt` (dev), so a run that keeps
+/// it lists runtime dependencies where a fresh run lists dev ones. The twin does the
+/// same (`differential_a_kept_record_keeps_its_dependency_scope_in_the_twin_too`).
+#[test]
+#[unconfined]
+#[partial]
+fn a_kept_record_keeps_the_dependency_scope_of_its_first_name() {
+    let reqs: &[u8] = b"flask==2.0\n";
+    let runtime = analyze("requirements.txt", reqs, &SMALL);
+    let dev = analyze("requirements-dev.txt", reqs, &SMALL);
+    assert!(fits(&runtime.meta, "requirements-dev.txt", &SMALL));
+    assert!(runtime.deps[0].scope.as_deref() == Some("runtime"));
+    assert!(dev.deps[0].scope.as_deref() == Some("dev"));
+    let mut source = MemSource::default();
+    let before = tree(&mut source, &[("requirements.txt", reqs)]);
+    let first = scratch(&mut source, &before, &SMALL);
+    let after = tree(&mut source, &[("requirements-dev.txt", reqs)]);
+    let kept = update(first.inputs.copy(), &after, &mut source, &mut NoCache, &SMALL);
+    let fresh = scratch(&mut source, &after, &SMALL);
+    assert!(kept.run.reused_previous == 1);
+    assert!(kept.inputs.facts[0].deps[0].scope.as_deref() == Some("runtime"));
+    assert!(fresh.inputs.facts[0].deps[0].scope.as_deref() == Some("dev"));
+    assert!(!kept.inputs.same(&fresh.inputs));
+}
+
 /// Random histories of commits, each run on the inputs and the cache of the runs
 /// before it, against a fresh run of the same files. Contents move between paths,
 /// directories and extensions freely, except that the proto and OpenAPI documents stay
-/// at their extensions (see the test above).
+/// at their extensions, and the only requirements path is `requirements.txt` (the two
+/// tests above).
 #[test]
 #[unconfined]
 #[partial]

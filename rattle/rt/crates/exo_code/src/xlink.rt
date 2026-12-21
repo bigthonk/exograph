@@ -188,7 +188,8 @@ fn contains_usize(items: &Vec<usize>, want: usize) -> bool {
 }
 
 /// The repositories a route's edges may go to: the first `ROUTE_PROVIDER_CAP` (8)
-/// distinct ones of `matches`, in its order. Each is the repository of some match.
+/// distinct ones of `matches`, in its order. The contract says only that there are at
+/// most 8 and that each is the repository of some match.
 #[total]
 fn allowed_repos(matches: &Vec<Provider>) -> Vec<usize>
     ensures cap { length result ≤ 8 }
