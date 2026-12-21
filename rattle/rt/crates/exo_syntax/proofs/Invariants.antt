@@ -2875,3 +2875,327 @@ iface-proto = record {
   tokens = λ now. ⊤;
   tokens-measure = λ now. length now.tokens - now.i;
 }
+
+-- The manifest readers. Loops walk forward over bytes, lines, entries or parts, or pop
+-- a list; the TOML reader's loops around calls that move it count their turns (every
+-- turn moves past a byte or ends the loop), and so does the XML reader's.
+
+abbrev pub manifest-manifest {𝓁} : given.manifest-manifest-given {𝓁, _}
+manifest-manifest = record {
+  rows = λ now. ⊤;
+  rows-measure = λ now. length now.found - now.i;
+  kept = λ now. ⊤;
+  kept-measure = λ now. length now.order - now.k;
+}
+
+abbrev pub manifest-impl-Toml-a-skip {𝓁} : given.manifest-impl-Toml-a-skip-given {𝓁, _}
+manifest-impl-Toml-a-skip = record {
+  blanks = λ now. ⊤;
+  blanks-measure = λ now. length now.src - now.i;
+  comment = λ now. now.i-initial ≤ now.i;
+  comment-measure = λ now. length now.src - now.i;
+}
+
+abbrev pub manifest-impl-Toml-a-skip_line {𝓁} : given.manifest-impl-Toml-a-skip_line-given {𝓁, _}
+manifest-impl-Toml-a-skip_line = record {
+  rest = λ now. ⊤;
+  rest-measure = λ now. length now.src - now.i;
+}
+
+abbrev pub manifest-impl-Toml-a-cut {𝓁} : given.manifest-impl-Toml-a-cut-given {𝓁, _}
+manifest-impl-Toml-a-cut = record {
+  path = λ now. ⊤;
+  path-measure = λ now. length now.self.path;
+  lines = λ now. ⊤;
+  lines-measure = λ now. length now.self.lines;
+}
+
+abbrev pub manifest-impl-Toml-a-emit {𝓁} : given.manifest-impl-Toml-a-emit-given {𝓁, _}
+manifest-impl-Toml-a-emit = record {
+  parts = λ now. ⊤;
+  parts-measure = λ now. 8 - now.k;
+}
+
+abbrev pub manifest-impl-Toml-a-run {𝓁} : given.manifest-impl-Toml-a-run-given {𝓁, _}
+manifest-impl-Toml-a-run = record {
+  turns = λ now. ⊤;
+  turns-measure = λ now. length now.whole + 1 - now.turns;
+  unkeyed = λ now. ⊤;
+  unkeyed-measure = λ now. length now.src - now.i;
+  word = λ now. ⊤;
+  word-measure = λ now. length now.src - now.i;
+}
+
+abbrev pub manifest-impl-Toml-a-close {𝓁} : given.manifest-impl-Toml-a-close-given {𝓁, _}
+manifest-impl-Toml-a-close = record {
+  drop = λ now. ⊤;
+  drop-measure = λ now. length now.self.entries;
+}
+
+abbrev pub manifest-impl-Toml-a-skip_inline {𝓁} : given.manifest-impl-Toml-a-skip_inline-given {𝓁, _}
+manifest-impl-Toml-a-skip_inline = record {
+  turns = λ now. ⊤;
+  turns-measure = λ now. length now.whole + 1 - now.turns;
+}
+
+abbrev pub manifest-impl-Toml-a-header {𝓁} : given.manifest-impl-Toml-a-header-given {𝓁, _}
+manifest-impl-Toml-a-header = record {
+  parts = λ now. ⊤;
+  parts-measure = λ now. length now.self.path - now.k;
+}
+
+abbrev pub manifest-impl-Toml-a-keys {𝓁} : given.manifest-impl-Toml-a-keys-given {𝓁, _}
+manifest-impl-Toml-a-keys = record {
+  parts = λ now. ⊤;
+  parts-measure = λ now. length now.whole + 1 - now.turns;
+  bare = λ now. ⊤;
+  bare-measure = λ now. length now.src - now.i;
+}
+
+abbrev pub manifest-impl-Toml-a-string {𝓁} : given.manifest-impl-Toml-a-string-given {𝓁, _}
+manifest-impl-Toml-a-string = record {
+  chars = λ now. ⊤;
+  chars-measure = λ now. length now.src + 1 - now.turns;
+  extra = λ now. ⊤;
+  extra-measure = λ now. 2 - now.extra;
+}
+
+abbrev pub manifest-impl-Toml-a-escape {𝓁} : given.manifest-impl-Toml-a-escape-given {𝓁, _}
+manifest-impl-Toml-a-escape = record {
+  digits = λ now. ⊤;
+  digits-measure = λ now. now.digits - now.k;
+  join = λ now. ⊤;
+  join-measure = λ now. length now.src - now.i;
+}
+
+abbrev pub manifest-impl-Toml-a-array {𝓁} : given.manifest-impl-Toml-a-array-given {𝓁, _}
+manifest-impl-Toml-a-array = record {
+  turns = λ now. ⊤;
+  turns-measure = λ now. length now.whole + 1 - now.turns;
+}
+
+abbrev pub manifest-keyed_order {𝓁} : given.manifest-keyed_order-given {𝓁, _}
+manifest-keyed_order = record {
+  parts = λ now. ⊤;
+  parts-measure = λ now. 8 - now.i;
+}
+
+abbrev pub manifest-same_dependency {𝓁} : given.manifest-same_dependency-given {𝓁, _}
+manifest-same_dependency = record {
+  parts = λ now. ⊤;
+  parts-measure = λ now. 8 - now.i;
+}
+
+abbrev pub manifest-cargo {𝓁} : given.manifest-cargo-given {𝓁, _}
+manifest-cargo = record {
+  own = λ now. ⊤;
+  own-measure = λ now. length now.entries - now.i;
+  keys = λ now. ⊤;
+  keys-measure = λ now. length now.entries - now.i;
+  dependencies = λ now. ⊤;
+  dependencies-measure = λ now. length now.keyed - now.k;
+  keys-2 = λ now. now.k ≤ now.end;
+  keys-2-measure = λ now. length now.keyed - now.end;
+}
+
+abbrev pub npm-npm {𝓁} : given.npm-npm-given {𝓁, _}
+npm-npm = record {
+  sections = λ now. ⊤;
+  sections-measure = λ now. 4 - now.s;
+  packages = λ now. ⊤;
+  packages-measure = λ now. length now.packages - now.i;
+  runs = λ now. ⊤;
+  runs-measure = λ now. length now.by_key - now.k;
+  same = λ now. (now.k ≤ now.run) × (now.run < length now.by_key);
+  same-measure = λ now. length now.by_key - now.run;
+}
+
+abbrev pub gomod-word {𝓁} : given.gomod-word-given {𝓁, _}
+gomod-word = record {
+  blank = λ now. ⊤;
+  blank-measure = λ now. length now.line - now.start;
+  word = λ now. ⊤;
+  word-measure = λ now. length now.line - now.end;
+}
+
+abbrev pub gomod-unquote {𝓁} : given.gomod-unquote-given {𝓁, _}
+gomod-unquote = record {
+  lead = λ now. ⊤;
+  lead-measure = λ now. length now.text - now.start;
+  tail = λ now. now.end ≤ length now.text.now;
+  tail-measure = λ now. now.end;
+}
+
+abbrev pub gomod-go_mod {𝓁} : given.gomod-go_mod-given {𝓁, _}
+gomod-go_mod = record {
+  lines = λ now. ⊤;
+  lines-measure = λ now. length now.text - now.pos;
+  line = λ now. (now.pos ≤ now.end) × (now.end ≤ length now.text.now);
+  line-measure = λ now. length now.text - now.end;
+  comment = λ now. ⊤;
+  comment-measure = λ now. length now.raw - now.k;
+}
+
+abbrev pub pypi-parse_requirement {𝓁} : given.pypi-parse_requirement-given {𝓁, _}
+pypi-parse_requirement = record {
+  name = λ now. ⊤;
+  name-measure = λ now. length now.line - now.name_end;
+  lparen = λ now. ⊤;
+  lparen-measure = λ now. length now.version - now.start;
+  rparen = λ now. now.end ≤ length now.version.now;
+  rparen-measure = λ now. now.end;
+}
+
+abbrev pub pypi-requirements {𝓁} : given.pypi-requirements-given {𝓁, _}
+pypi-requirements = record {
+  name = λ now. ⊤;
+  lines = λ now. ⊤;
+  lines-measure = λ now. length now.lines - now.k;
+  continued = λ now. now.end ≤ length now.line.now;
+  continued-measure = λ now. now.end;
+}
+
+abbrev pub pypi-setup_cfg {𝓁} : given.pypi-setup_cfg-given {𝓁, _}
+pypi-setup_cfg = record {
+  lines = λ now. ⊤;
+  lines-measure = λ now. length now.lines - now.k;
+  brackets = λ now. now.end ≤ length now.header.now;
+  brackets-measure = λ now. now.end;
+  split = λ now. ⊤;
+  split-measure = λ now. length now.trimmed - now.j;
+  needs = λ now. ⊤;
+}
+
+abbrev pub pypi-starts_with_path {𝓁} : given.pypi-starts_with_path-given {𝓁, _}
+pypi-starts_with_path = record {
+  parts = λ now. ⊤;
+  parts-measure = λ now. length now.prefix - now.i;
+}
+
+abbrev pub pypi-string_at {𝓁} : given.pypi-string_at-given {𝓁, _}
+pypi-string_at = record {
+  entries = λ now. ⊤;
+  entries-measure = λ now. length now.entries - now.i;
+}
+
+abbrev pub pypi-has_table {𝓁} : given.pypi-has_table-given {𝓁, _}
+pypi-has_table = record {
+  entries = λ now. ⊤;
+  entries-measure = λ now. length now.entries - now.i;
+}
+
+abbrev pub pypi-requirement_array {𝓁} : given.pypi-requirement_array-given {𝓁, _}
+pypi-requirement_array = record {
+  entries = λ now. ⊤;
+  entries-measure = λ now. length now.entries - now.i;
+  items = λ now. ⊤;
+  items-measure = λ now. length now.items - now.k;
+}
+
+abbrev pub pypi-keys_under {𝓁} : given.pypi-keys_under-given {𝓁, _}
+pypi-keys_under = record {
+  entries = λ now. ⊤;
+  entries-measure = λ now. length now.entries - now.i;
+  seen = λ now. ⊤;
+  seen-measure = λ now. length now.names - now.k;
+}
+
+abbrev pub pypi-poetry_table {𝓁} : given.pypi-poetry_table-given {𝓁, _}
+pypi-poetry_table = record {
+  names = λ now. ⊤;
+  names-measure = λ now. length now.names - now.n;
+  entries = λ now. ⊤;
+  entries-measure = λ now. length now.entries - now.i;
+}
+
+abbrev pub pypi-pyproject {𝓁} : given.pypi-pyproject-given {𝓁, _}
+pypi-pyproject = record {
+  extras = λ now. ⊤;
+  extras-measure = λ now. length now.extras - now.k;
+  groups = λ now. ⊤;
+  groups-measure = λ now. length now.groups - now.k;
+  poetry = λ now. ⊤;
+  poetry-measure = λ now. length now.groups - now.k;
+}
+
+abbrev pub xmlman-replace_all {𝓁} : given.xmlman-replace_all-given {𝓁, _}
+xmlman-replace_all = record {
+  bytes = λ now. ⊤;
+  bytes-measure = λ now. length now.current - now.i;
+}
+
+abbrev pub xmlman-local_name {𝓁} : given.xmlman-local_name-given {𝓁, _}
+xmlman-local_name = record {
+  back = λ now. now.i ≤ length now.name.now;
+  back-measure = λ now. now.i;
+}
+
+abbrev pub xmlman-count_lines {𝓁} : given.xmlman-count_lines-given {𝓁, _}
+xmlman-count_lines = record {
+  bytes = λ now. now.to ≤ length now.bytes.now;
+  bytes-measure = λ now. now.to - now.i;
+}
+
+abbrev pub xmlman-trim_end_slashes {𝓁} : given.xmlman-trim_end_slashes-given {𝓁, _}
+xmlman-trim_end_slashes = record {
+  slashes = λ now. now.end ≤ length now.inner.now;
+  slashes-measure = λ now. now.end;
+}
+
+abbrev pub xmlman-events {𝓁} : given.xmlman-events-given {𝓁, _}
+xmlman-events = record {
+  turns = λ now. ⊤;
+  turns-measure = λ now. length now.text + 1 - now.turns;
+  text = λ now. ⊤;
+  text-measure = λ now. length now.text - now.end;
+  name = λ now. ⊤;
+  name-measure = λ now. length now.inner - now.name_end;
+}
+
+abbrev pub xmlman-attributes {𝓁} : given.xmlman-attributes-given {𝓁, _}
+xmlman-attributes = record {
+  pairs = λ now. ⊤;
+  pairs-measure = λ now. 64 - length now.found;
+}
+
+abbrev pub xmlman-close_to {𝓁} : given.xmlman-close_to-given {𝓁, _}
+xmlman-close_to = record {
+  back = λ now. ⊤;
+  back-measure = λ now. now.i;
+  pop = λ now. ⊤;
+  pop-measure = λ now. length now.stack;
+}
+
+abbrev pub xmlman-path_is {𝓁} : given.xmlman-path_is-given {𝓁, _}
+xmlman-path_is = record {
+  parts = λ now. ⊤;
+  parts-measure = λ now. length now.path - now.i;
+}
+
+abbrev pub xmlman-attribute {𝓁} : given.xmlman-attribute-given {𝓁, _}
+xmlman-attribute = record {
+  pairs = λ now. ⊤;
+  pairs-measure = λ now. length now.attributes - now.i;
+}
+
+abbrev pub gem-leading_strings {𝓁} : given.gem-leading_strings-given {𝓁, _}
+gem-leading_strings = record {
+  parens = λ now. ⊤;
+  parens-measure = λ now. length now.rest - now.start;
+  strings = λ now. ⊤;
+  strings-measure = λ now. 8 - length now.found;
+}
+
+abbrev pub gem-gem_version {𝓁} : given.gem-gem_version-given {𝓁, _}
+gem-gem_version = record {
+  strings = λ now. ⊤;
+  strings-measure = λ now. length now.strings - now.i;
+}
+
+abbrev pub gem-gemspec {𝓁} : given.gem-gemspec-given {𝓁, _}
+gem-gemspec = record {
+  lines = λ now. ⊤;
+  markers = λ now. ⊤;
+  markers-measure = λ now. 3 - now.k;
+  needs = λ now. ⊤;
+}

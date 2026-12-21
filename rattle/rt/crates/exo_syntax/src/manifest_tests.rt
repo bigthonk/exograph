@@ -1,0 +1,831 @@
+//! Differential tests of `manifest`: on the same path and content, this crate gives the
+//! same `dep` rows, field for field, as the Rust-dialect twin
+//! (`//rust/crates/exo_syntax`), and the same `manifest_kind`. The inputs are every
+//! string literal of the twin's manifest tests read under the name of every kind of
+//! manifest; every prefix of them; damaged copies; generated manifests of every kind;
+//! every string literal of the twin's other tests and every fixture, read as manifests;
+//! and the limits (row and field caps, nesting, the XML reader's caps, `do` blocks).
+//!
+//! The twin's root is a `.rs` file, so its functions are unconfined, and so are these
+//! tests. This file is in the Rust dialect: it is test code, whose arithmetic and
+//! indexing are checked at run time.
+
+#![dialect(Rust)]
+
+use crate::cases::CASES;
+use crate::iface_tests::{damage, num, Rng, FIXTURES};
+use crate::manifest_cases::MANIFEST_CASES;
+use crate::{manifest, manifest_kind, Dep, Error, MAX_DEPS_PER_FILE, MAX_FIELD_BYTES, MAX_MANIFEST_NESTING};
+
+/// One name for every kind `manifest` reads, as `KINDS` order them.
+const KINDS: [&str; 10] = [
+    "Cargo.toml",
+    "package.json",
+    "pyproject.toml",
+    "requirements.txt",
+    "setup.cfg",
+    "go.mod",
+    "pom.xml",
+    "App.csproj",
+    "Gemfile",
+    "a.gemspec",
+];
+
+/// More names: under directories, the scopes a requirements file name gives, and names
+/// that are no manifest.
+const PATHS: [&str; 24] = [
+    "crates/a/Cargo.toml",
+    "web/package.json",
+    "tools/pyproject.toml",
+    "requirements-dev.txt",
+    "dev-requirements.txt",
+    "requirements/test.txt",
+    "requirements-lint.txt",
+    "requirements_docs.txt",
+    "REQUIREMENTS.txt",
+    "requirements.in",
+    "a/setup.cfg",
+    "x/go.mod",
+    "m/pom.xml",
+    "src/Web.Api.csproj",
+    "x/Gemfile",
+    "lib/b.gemspec",
+    "cargo.toml",
+    "Cargo.lock",
+    "package-lock.json",
+    "notes.txt",
+    "go.sum",
+    "",
+    "a.csproj/",
+    "Gemfile.lock",
+];
+
+fn str_or_dash(t: Option<&str>) -> String {
+    match t {
+        Some(t) => String::from(t),
+        None => String::from("-"),
+    }
+}
+
+fn line_or_dash(n: Option<u32>) -> String {
+    match n {
+        Some(n) => num(n as u64),
+        None => String::from("-"),
+    }
+}
+
+fn row(local_id: u32, fields: [&str; 3], version: Option<&str>, scope: Option<&str>, line: Option<u32>) -> String {
+    let mut out = num(local_id as u64);
+    for f in fields {
+        out.push('|');
+        out.push_str(f);
+    }
+    out.push('|');
+    out.push_str(&str_or_dash(version));
+    out.push('|');
+    out.push_str(&str_or_dash(scope));
+    out.push('|');
+    out.push_str(&line_or_dash(line));
+    out
+}
+
+/// One line per row, every field, for ours.
+fn our_rows(deps: &[Dep]) -> Vec<String> {
+    let mut out = Vec::new();
+    for d in deps {
+        out.push(row(
+            d.local_id,
+            [d.ecosystem.as_str(), d.role.as_str(), d.package.as_str()],
+            d.version.as_deref(),
+            d.scope.as_deref(),
+            d.line,
+        ));
+    }
+    out
+}
+
+/// The same lines for the twin's rows.
+#[unconfined]
+fn twin_rows(deps: &[exo_syntax::Dep]) -> Vec<String> {
+    let mut out = Vec::new();
+    for d in deps {
+        out.push(row(
+            d.local_id,
+            [d.ecosystem.as_str(), d.role.as_str(), d.package.as_str()],
+            d.version.as_deref(),
+            d.scope.as_deref(),
+            d.line,
+        ));
+    }
+    out
+}
+
+/// The ecosystems, in the order `Tally::needs` counts them.
+const ECOSYSTEMS: [&str; 7] = ["cargo", "npm", "pypi", "go", "maven", "nuget", "gem"];
+
+/// Counts of what was compared, so that a test that compares nothing fails.
+struct Tally {
+    inputs: usize,
+    rows: usize,
+    provides: usize,
+    /// Rows with a version, and rows with a scope other than `runtime`.
+    versions: usize,
+    scoped: usize,
+    /// `requires` rows of each ecosystem.
+    needs: [usize; 7],
+}
+
+impl Tally {
+    fn new() -> Tally {
+        Tally { inputs: 0, rows: 0, provides: 0, versions: 0, scoped: 0, needs: [0; 7] }
+    }
+
+    /// Both crates on one file; panics, with the input, when they differ.
+    #[unconfined]
+    fn same(&mut self, path: &str, bytes: &[u8]) {
+        let kind = manifest_kind(path);
+        let twin_kind = exo_syntax::manifest_kind(path);
+        if kind != twin_kind {
+            eprintln!("path {path:?}: kind {kind:?}, twin {twin_kind:?}");
+            panic!("kind differs from the twin");
+        }
+        let (ours, errors) = match manifest(path, bytes) {
+            Ok(deps) => {
+                for d in &deps {
+                    if d.role.as_str() == "provides" {
+                        self.provides += 1;
+                    } else if let Some(k) = ECOSYSTEMS.iter().position(|e| *e == d.ecosystem.as_str()) {
+                        self.needs[k] += 1;
+                    }
+                    if d.version.is_some() {
+                        self.versions += 1;
+                    }
+                    if d.scope.is_some() && d.scope.as_deref() != Some("runtime") {
+                        self.scoped += 1;
+                    }
+                }
+                (our_rows(&deps), String::new())
+            }
+            Err(error) => (Vec::new(), error.to_string()),
+        };
+        let (twin, twin_errors) = match exo_syntax::manifest(path, bytes) {
+            Ok(deps) => (twin_rows(&deps), String::new()),
+            Err(error) => (Vec::new(), error.to_string()),
+        };
+        self.inputs += 1;
+        self.rows += ours.len();
+        if ours != twin || errors != twin_errors {
+            eprintln!("path {path:?}, content:\n{}", String::from_utf8_lossy(bytes));
+            eprintln!("error: ours {errors:?}, twin {twin_errors:?}");
+            let mut k = 0;
+            while k < ours.len().max(twin.len()) {
+                let a = ours.get(k).map(|s| s.as_str()).unwrap_or("(none)");
+                let b = twin.get(k).map(|s| s.as_str()).unwrap_or("(none)");
+                if a != b {
+                    eprintln!("row {k}:\n  ours: {a}\n  twin: {b}");
+                }
+                k += 1;
+            }
+            panic!("differs from the twin");
+        }
+    }
+
+    /// One content under every kind's name.
+    #[unconfined]
+    fn kinds(&mut self, bytes: &[u8]) {
+        for path in KINDS {
+            self.same(path, bytes);
+        }
+    }
+
+    #[unconfined]
+    fn report(&self, name: &str) {
+        eprintln!(
+            "{name}: {} inputs, {} rows ({} provides, {} with a version, {} not runtime); requires {:?} of {:?}",
+            self.inputs, self.rows, self.provides, self.versions, self.scoped, self.needs, ECOSYSTEMS
+        );
+    }
+}
+
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_manifest_cases() {
+    let mut t = Tally::new();
+    for case in MANIFEST_CASES {
+        t.kinds(case.as_bytes());
+        for path in PATHS {
+            t.same(path, case.as_bytes());
+        }
+    }
+    // Not UTF-8, a byte order mark, and the size cap.
+    for case in ["[dependencies]\na = \"1\"\n", "gem 'a'\n", "<project><artifactId>a</artifactId></project>"] {
+        let mut bytes = case.as_bytes().to_vec();
+        bytes.push(0xFF);
+        t.kinds(&bytes);
+        let mut bytes = b"\xef\xbb\xbf".to_vec();
+        bytes.extend_from_slice(case.as_bytes());
+        t.kinds(&bytes);
+    }
+    let mut big = String::from("flask==1\n");
+    while big.len() <= crate::MAX_PARSE_BYTES {
+        big.push_str("# padding padding padding padding padding padding padding\n");
+    }
+    t.same("requirements.txt", big.as_bytes());
+    t.same("requirements.txt", &big.as_bytes()[..crate::MAX_PARSE_BYTES]);
+    // `manifest` gives no error today; `Error`'s texts, every variant.
+    let ours = [
+        Error::UnknownLanguage,
+        Error::Unsupported("javascript"),
+        Error::Unsupported(""),
+        Error::NotUtf8,
+        Error::TooLarge,
+        Error::NestsTooDeep,
+        Error::LongLines,
+    ];
+    let twins = [
+        exo_syntax::Error::UnknownLanguage,
+        exo_syntax::Error::Unsupported("javascript"),
+        exo_syntax::Error::Unsupported(""),
+        exo_syntax::Error::NotUtf8,
+        exo_syntax::Error::TooLarge,
+        exo_syntax::Error::NestsTooDeep,
+        exo_syntax::Error::LongLines,
+    ];
+    let mut k = 0;
+    while k < ours.len() {
+        assert_eq!(ours[k].to_string(), twins[k].to_string());
+        k += 1;
+    }
+    t.report("manifests");
+    assert_eq!(t.inputs, MANIFEST_CASES.len() * (KINDS.len() + PATHS.len()) + 60 + 2);
+    assert!(t.rows >= 1850 && t.provides >= 45 && t.versions >= 1000 && t.scoped >= 1400, "too few rows");
+}
+
+/// Every prefix of every case, under the name of every kind.
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_every_prefix() {
+    let mut t = Tally::new();
+    for case in MANIFEST_CASES {
+        for (cut, _) in case.char_indices() {
+            t.kinds(case[..cut].as_bytes());
+        }
+    }
+    t.report("prefixes");
+    assert!(t.inputs >= 76_000 && t.rows >= 32_500 && t.provides >= 3800 && t.scoped >= 3200, "too few rows");
+}
+
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_damaged_manifests() {
+    let mut t = Tally::new();
+    let mut rng = Rng(0x5eed_0f_d3b5_2026);
+    for case in MANIFEST_CASES {
+        if case.len() < 16 {
+            continue;
+        }
+        for _ in 0..200 {
+            let damaged = damage(case, &mut rng);
+            t.kinds(damaged.as_bytes());
+        }
+    }
+    t.report("damaged");
+    assert!(t.inputs >= 135_000 && t.rows >= 52_000 && t.provides >= 2600 && t.scoped >= 3300, "too few rows");
+}
+
+const NAMES: &[&str] = &[
+    "a", "serde", "acme-tools", "x_y", "Foo.Bar", "é", "日本", "a b", "", "org.example", "@scope/pkg", "python",
+    "-x", "1a", "tokio", "requests", "Newtonsoft.Json", "github.com/a/b", "rails", "dependencies", "version",
+    "package", "name", "x:y", "a\"b", "a'b", "a&amp;b", "a#b", "a=b",
+];
+
+const VERSIONS: &[&str] = &[
+    "1", "0.1.0", ">=1.0", "==2", "^1.2", "~=3", "~> 7.1", "", " ", "(>=1)", "@ file:///x", "*", "1.0-beta",
+    "é", "v1.2.3", "[1.0,2.0)", ">= 1, < 2", "1.0 # c", "x::VERSION", "${x}", "1\"2", "a'b",
+];
+
+/// `parts` with `{n}` and `{v}` filled with names and versions, each on its own line
+/// or run together.
+fn soup(rng: &mut Rng, parts: &[&str], count: usize) -> String {
+    const SEPS: &[&str] = &["\n", "\n", "\n", "\n", "\r\n", " ", "", "\n\n", "\n  ", "\n\t"];
+    let mut out = String::new();
+    let mut k = 0;
+    while k < count {
+        let mut piece = String::from(rng.pick(parts));
+        while let Some(at) = piece.find("{n}") {
+            let name = rng.pick(NAMES);
+            piece.replace_range(at..at + 3, name);
+        }
+        while let Some(at) = piece.find("{v}") {
+            let version = rng.pick(VERSIONS);
+            piece.replace_range(at..at + 3, version);
+        }
+        out.push_str(&piece);
+        out.push_str(rng.pick(SEPS));
+        k += 1;
+    }
+    out
+}
+
+const CARGO: &[&str] = &[
+    "[package]", "name = \"{n}\"", "version = \"{v}\"", "[dependencies]", "[dev-dependencies]",
+    "[build-dependencies]", "[workspace]", "[workspace.dependencies]", "[target.'cfg(unix)'.dependencies]",
+    "[target.x.dev-dependencies]", "{n} = \"{v}\"", "{n} = \"{v}\"", "{n} = \"{v}\"",
+    "{n} = { version = \"{v}\", optional = true }", "{n} = { package = \"{n}\", version = \"{v}\" }",
+    "{n} = { path = \"../x\" }", "{n}.workspace = true", "[dependencies.{n}]", "version = \"{v}\"",
+    "optional = true", "package = \"{n}\"", "features = [\"a\", \"b\"]", "# comment", "\"{n}\" = \"{v}\"",
+    "'{n}' = '{v}'", "{n} = \"\"\"{v}\"\"\"", "{n} = '''\n{v}'''", "[[bin]]", "{n} = 1", "{n} = [\"{v}\",", "]",
+    "{n} = {", "}", "a.b.c.d.e.f.g.h.i = \"1\"", "{n} = \"\\u00e9{v}\"", "{n} = \"a\\\nb\"",
+    "x = { a = 1 b = 2 }", "{n} = { version = \"{v}\" } # c", "[dependencies] # c", "{n} = true",
+    "version.workspace = true", "{n} = \"\\U0001F600\\x41\\e\"", "[ dependencies ]", "[dependencies.{n}.x]",
+    "{n} = { version = \"{v}\", features = [\"a\"], optional = false }", "\"a.b\".c = \"1\"", "[[dependencies]]",
+    "{n} = \"\"\"\"{v}\"\"\"\"\"", "=", "{n} = 'x", "{n} = \"x", "{n} = [[1], \"x\", {a = \"b\"}]",
+];
+
+const PYPROJECT: &[&str] = &[
+    "[project]", "name = \"{n}\"", "version = \"{v}\"", "dependencies = [", "\"{n}{v}\",",
+    "\"{n}[extra] ({v}) ; python_version > '3'\",", "]", "[project.optional-dependencies]", "{n} = [\"{n}{v}\"]",
+    "[dependency-groups]", "{n} = [\"{n}{v}\", {include-group = \"x\"}]", "[build-system]",
+    "requires = [\"{n}{v}\", \"{n}\"]", "[tool.poetry]", "[tool.poetry.dependencies]", "[tool.poetry.dev-dependencies]",
+    "[tool.poetry.group.{n}.dependencies]", "python = \"^3\"", "{n} = \"{v}\"",
+    "{n} = { version = \"{v}\", optional = true }", "{n} = { git = \"x\" }", "dependencies = []", "# c",
+    "{n} = [", "dependencies = [\"{n}\"]", "[project.dependencies]", "[tool.poetry.dependencies.{n}]",
+    "version = \"{v}\"", "optional = true", "[[tool.poetry.source]]", "{n} = [\"./local\", \"https://x\"]",
+    "project.name = \"{n}\"", "project.version = \"{v}\"", "tool.poetry.dependencies.{n} = \"{v}\"",
+    "project = { name = \"{n}\", dependencies = [\"{n}{v}\"] }", "[tool]", "poetry.dependencies.{n} = \"{v}\"",
+    "poetry.name = \"{n}\"", "[tool.poetry.dependencies]\n{n} = { version = \"{v}\" }",
+];
+
+const REQUIREMENTS: &[&str] = &[
+    "{n}{v}", "{n}{v}", "{n}=={v}", "{n}[a,b]{v}", "# c", "-r base.txt", "--index-url x", "{n} ; python_version > '3'",
+    "{n}{v}  # pinned", "{n} \\", "https://x/y.whl", "./local", "{n} @ https://x", "  {n}", "{n}(>=1)", ".{n}",
+    "{n}:x", "{n}>=1;{n}", "{n}[", "{n}] x", "-e .", "{n} >= 1 , < 2", "\\", "#{n}",
+];
+
+const SETUP_CFG: &[&str] = &[
+    "[metadata]", "name = {n}", "version = {v}", "version = attr: x", "[options]", "install_requires =",
+    "    {n}{v}", "\t{n}", "setup_requires = {n}", "tests_require =", "[options.extras_require]", "{n} = {n}{v}",
+    "; c", "# c", "name: {n}", "[options]]", "key", "  # c", "install_requires = {n}{v}", "[ metadata ]",
+    "version: {v}", "    -r x", "=", "[]",
+];
+
+const GO_MOD: &[&str] = &[
+    "module {n}", "module \"{n}\"", "go 1.22", "require {n} v{v}", "require (", ")", "\t{n} v1.2.3",
+    "\t{n} v1.0.0 // indirect", "// c", "replace {n} => ../x", "exclude {n} v1", "require(", "require {n}",
+    "{n} v1 // x", "require {n} v1 //c", "module", "require ( {n} v1 )", ")x", "  require  {n}  v2  ",
+    "module {n} // c", "require \"{n}\" v1", "toolchain go1.22",
+];
+
+const POM: &[&str] = &[
+    "<project>", "</project>", "<groupId>{n}</groupId>", "<artifactId>{n}</artifactId>", "<version>{v}</version>",
+    "<parent>", "</parent>", "<dependencies>", "</dependencies>", "<dependency>", "</dependency>", "<scope>test</scope>",
+    "<scope>provided</scope>", "<optional>true</optional>", "<!-- c -->", "<![CDATA[{n}]]>", "<?xml version=\"1.0\"?>",
+    "<!DOCTYPE x>", "<m:project xmlns:m=\"x\">", "</m:project>", "<dependencyManagement>", "</dependencyManagement>",
+    "<x/>", "&amp;lt;", "<a b='1' c=\"&quot;\">", "</a>", "<", ">", "<dependency/>", "<version/>", "<!--", "-->",
+    "<groupId >{n}</ groupId>", "<m:groupId>{n}</m:groupId>", "<dependencies/>", "<build>", "</build>",
+    "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">", "<optional>false</optional>", "<![CDATA[", "]]>",
+    "<artifactId>{n}&apos;&quot;&gt;&lt;&amp;amp;</artifactId>", "<groupId>&{n};</groupId>", "<version>&amp;lt;{v}</version>",
+];
+
+const CSPROJ: &[&str] = &[
+    "<Project Sdk=\"x\">", "</Project>", "<PropertyGroup>", "</PropertyGroup>", "<PackageId>{n}</PackageId>",
+    "<Version>{v}</Version>", "<ItemGroup>", "</ItemGroup>", "<PackageReference Include=\"{n}\" Version=\"{v}\" />",
+    "<PackageReference Include=\"{n}\">", "</PackageReference>", "<PackageReference Include='{n}'/>",
+    "<PackageReference Version=\"{v}\" Include=\"{n}\"></PackageReference>", "<!-- c -->",
+    "<PackageReference Include=\"{n}\" Version=\"{v}\">", "<PackageReference Include=\"{n}\" Version = \"{v}\"/>",
+    "<PackageReference Include=\"{n}\" Version=\"{v}", "<PackageReference Update=\"{n}\" />",
+    "<PackageReference Include=\"&lt;{n}&gt;\" />", "<PackageReference  Include  =  \"{n}\"  />", "<Version/>",
+    "<a:PackageReference Include=\"{n}\" />", "<PackageReference Include=\"{n}\" Version=\"{v}\"//>",
+    "<PackageReference Include=\"{n}&apos;&quot;\" Version='{v}&amp;' />", "<PackageId>&lt;{n}&gt;</PackageId>",
+];
+
+const GEMFILE: &[&str] = &[
+    "source 'https://rubygems.org'", "gem '{n}'", "gem \"{n}\", \"{v}\"", "gem '{n}', '{v}', '{v}'", "gem('{n}')",
+    "gem '{n}', group: :test", "gem '{n}', group: [:development, :test]", "group :development, :test do",
+    "group :test do", "group :production do", "end", "end", "platforms :jruby do", "x.each do |y|", "# c",
+    "gem '{n}' # c", "gem {n}", "gemspec", "gem '{n}', require: false", "gem '{n}', :group => :development",
+    "gem  '{n}'", "gem '{n}', \"{v}\", group: :x, groups: :test", "gem '{n}' if x", "gem \"{n}", "gem( '{n}' , '{v}' )",
+];
+
+const GEMSPEC: &[&str] = &[
+    "Gem::Specification.new do |spec|", "spec.name = \"{n}\"", "s.name = '{n}'", "spec.version = \"{v}\"",
+    "spec.version = X::VERSION", "spec.add_dependency \"{n}\", \"{v}\"", "spec.add_runtime_dependency '{n}'",
+    "spec.add_development_dependency \"{n}\", \"{v}\", \"{v}\"", "s.add_dependency(\"{n}\")",
+    "# spec.add_dependency 'x'", "end", "spec.name = NAME", "spec.name=\"{n}\"", "spec.add_dependency",
+    "spec.metadata[\"x\"] = \"y\"", "spec.add_dependency \"{n}\" # .add_development_dependency 'z'",
+];
+
+const JSON_KEYS: &[&str] = &[
+    "name", "version", "dependencies", "devDependencies", "peerDependencies", "optionalDependencies", "scripts",
+    "x", "name", "dependencies",
+];
+
+/// A JSON value: a version string most of the time.
+fn json_value(rng: &mut Rng, depth: usize, out: &mut String) {
+    match rng.below(if depth > 3 { 4 } else { 8 }) {
+        0 | 1 | 2 => {
+            out.push('"');
+            out.push_str(&rng.pick(VERSIONS).replace('"', "\\\""));
+            out.push('"');
+        }
+        3 => out.push_str(rng.pick(&["1", "null", "true", "-2.5e3", "\"\\u00e9\\n\""])),
+        4 | 5 => json_object(rng, depth + 1, out),
+        6 => {
+            out.push('[');
+            json_value(rng, depth + 1, out);
+            out.push(']');
+        }
+        _ => out.push_str("{}"),
+    }
+}
+
+/// A key, quoted; now and then with escapes, so that its text in the file is not the
+/// key (`\u0061` for `a`, `\/` for `/`, `\"` for `"`).
+fn json_key(rng: &mut Rng, key: &str, out: &mut String) {
+    out.push('"');
+    let escape = rng.below(5) == 0;
+    for (k, c) in key.chars().enumerate() {
+        if c == '"' || c == '\\' {
+            out.push('\\');
+            out.push(c);
+        } else if escape && c == '/' {
+            out.push_str("\\/");
+        } else if escape && k == 0 && c.is_ascii() {
+            out.push_str(&format!("\\u{:04x}", c as u32));
+        } else if escape && rng.below(4) == 0 && (c as u32) < 0x10000 {
+            out.push_str(&format!("\\u{:04X}", c as u32));
+        } else {
+            out.push(c);
+        }
+    }
+    out.push('"');
+}
+
+fn json_object(rng: &mut Rng, depth: usize, out: &mut String) {
+    out.push('{');
+    let count = rng.below(5);
+    let mut k = 0;
+    while k < count {
+        if k > 0 {
+            out.push(',');
+        }
+        out.push_str(rng.pick(&["", "\n  ", " ", "\n"]));
+        let name = rng.pick(NAMES);
+        json_key(rng, name, out);
+        out.push_str(": ");
+        json_value(rng, depth, out);
+        k += 1;
+    }
+    out.push('}');
+}
+
+fn package_json(rng: &mut Rng) -> String {
+    let mut out = String::from("{");
+    let count = 1 + rng.below(6);
+    let mut k = 0;
+    while k < count {
+        if k > 0 {
+            out.push(',');
+        }
+        out.push_str("\n  ");
+        let key = rng.pick(JSON_KEYS);
+        json_key(rng, key, &mut out);
+        out.push_str(": ");
+        if key.ends_with("ependencies") && rng.below(4) > 0 {
+            json_object(rng, 1, &mut out);
+        } else if key == "name" || key == "version" {
+            out.push('"');
+            out.push_str(&rng.pick(if key == "name" { NAMES } else { VERSIONS }).replace('"', "\\\""));
+            out.push('"');
+        } else {
+            json_value(rng, 1, &mut out);
+        }
+        k += 1;
+    }
+    out.push_str("\n}\n");
+    out
+}
+
+/// A text for XML: a name or a version, now and then in CDATA or with an entity.
+fn xml_text(rng: &mut Rng, items: &[&str], out: &mut String) {
+    let text = rng.pick(items);
+    match rng.below(8) {
+        0 => {
+            out.push_str("<![CDATA[");
+            out.push_str(text);
+            out.push_str("]]>");
+        }
+        1 => {
+            out.push_str(text);
+            out.push_str("&amp;&lt;&apos;");
+        }
+        2 => {
+            out.push_str(" \n ");
+            out.push_str(text);
+            out.push_str("<!-- c -->");
+        }
+        _ => out.push_str(text),
+    }
+}
+
+/// A `pom.xml`: the project's coordinates, perhaps a parent, and dependencies whose
+/// fields come in any order, some left out, among noise.
+fn pom_doc(rng: &mut Rng) -> String {
+    const NOISE: &[&str] = &[
+        "", "", "", "<!-- c -->", "<x/>", "<packaging>jar</packaging>", "<properties><a>1</a></properties>",
+        "<dependencyManagement><dependencies><dependency><groupId>m</groupId><artifactId>m</artifactId></dependency></dependencies></dependencyManagement>",
+        "<build><plugins><plugin><artifactId>p</artifactId></plugin></plugins></build>", "<exclusions><exclusion><groupId>e</groupId></exclusion></exclusions>",
+        "<type>pom</type>", "</stray>", "<", "<?pi x?>",
+    ];
+    let mut out = String::new();
+    if rng.below(2) == 0 {
+        out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+    }
+    let prefix = rng.pick(&["", "", "", "m:"]);
+    out.push_str(&format!("<{prefix}project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n"));
+    let fields = ["groupId", "artifactId", "version"];
+    if rng.below(3) == 0 {
+        out.push_str("  <parent>\n");
+        for field in fields {
+            if rng.below(4) > 0 {
+                out.push_str(&format!("    <{field}>"));
+                xml_text(rng, if field == "version" { VERSIONS } else { NAMES }, &mut out);
+                out.push_str(&format!("</{field}>\n"));
+            }
+        }
+        out.push_str("  </parent>\n");
+    }
+    for field in fields {
+        if rng.below(4) > 0 {
+            out.push_str(&format!("  <{prefix}{field}>"));
+            xml_text(rng, if field == "version" { VERSIONS } else { NAMES }, &mut out);
+            out.push_str(&format!("</{prefix}{field}>\n"));
+        }
+        out.push_str(rng.pick(NOISE));
+    }
+    let blocks = rng.below(3);
+    let mut b = 0;
+    while b < blocks {
+        out.push_str("  <dependencies>\n");
+        let count = rng.below(6);
+        let mut k = 0;
+        while k < count {
+            out.push_str(if rng.below(10) == 0 { "    <dependency/>\n" } else { "    <dependency>\n" });
+            let mut order = ["groupId", "artifactId", "version", "scope", "optional"];
+            let mut swaps = rng.below(5);
+            while swaps > 0 {
+                let i = rng.below(5);
+                let j = rng.below(5);
+                order.swap(i, j);
+                swaps -= 1;
+            }
+            for field in order {
+                if rng.below(5) == 0 {
+                    continue;
+                }
+                out.push_str(&format!("      <{field}>"));
+                match field {
+                    "scope" => out.push_str(rng.pick(&["test", "provided", "runtime", "compile", "Test", ""])),
+                    "optional" => out.push_str(rng.pick(&["true", "false", " true", "TRUE"])),
+                    "version" => xml_text(rng, VERSIONS, &mut out),
+                    _ => xml_text(rng, NAMES, &mut out),
+                }
+                out.push_str(&format!("</{field}>\n"));
+                out.push_str(rng.pick(NOISE));
+            }
+            out.push_str("    </dependency>\n");
+            k += 1;
+        }
+        out.push_str("  </dependencies>\n");
+        out.push_str(rng.pick(NOISE));
+        b += 1;
+    }
+    out.push_str(&format!("</{prefix}project>\n"));
+    out
+}
+
+/// A `*.csproj`: a package id and version, and references with their version as an
+/// attribute or a child element.
+fn csproj_doc(rng: &mut Rng) -> String {
+    let mut out = String::from("<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n");
+    if rng.below(2) == 0 {
+        out.push_str("    <PackageId>");
+        xml_text(rng, NAMES, &mut out);
+        out.push_str("</PackageId>\n");
+    }
+    if rng.below(2) == 0 {
+        out.push_str("    <Version>");
+        xml_text(rng, VERSIONS, &mut out);
+        out.push_str("</Version>\n");
+    }
+    out.push_str("  </PropertyGroup>\n");
+    let groups = 1 + rng.below(2);
+    let mut g = 0;
+    while g < groups {
+        out.push_str("  <ItemGroup>\n");
+        let count = rng.below(6);
+        let mut k = 0;
+        while k < count {
+            let quote = rng.pick(&["\"", "\"", "'"]);
+            let name = rng.pick(NAMES).replace(quote, "&quot;");
+            let version = rng.pick(VERSIONS).replace(quote, "&apos;");
+            let key = rng.pick(&["Include", "Include", "Include", "Update"]);
+            let include = format!(" {key}={quote}{name}{quote}");
+            let with_version = format!(" Version={quote}{version}{quote}");
+            let attrs = match rng.below(3) {
+                0 => format!("{include}{with_version}"),
+                1 => format!("{with_version}{include}"),
+                _ => include,
+            };
+            if rng.below(2) == 0 {
+                out.push_str(&format!("    <PackageReference{attrs} />\n"));
+            } else {
+                out.push_str(&format!("    <PackageReference{attrs}>\n"));
+                if rng.below(2) == 0 {
+                    out.push_str("      <Version>");
+                    xml_text(rng, VERSIONS, &mut out);
+                    out.push_str("</Version>\n");
+                }
+                if rng.below(4) == 0 {
+                    out.push_str("      <PrivateAssets>all</PrivateAssets>\n");
+                }
+                out.push_str("    </PackageReference>\n");
+            }
+            k += 1;
+        }
+        out.push_str("  </ItemGroup>\n");
+        g += 1;
+    }
+    out.push_str("</Project>\n");
+    out
+}
+
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_generated_manifests() {
+    let mut t = Tally::new();
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    let kinds: [(&str, &[&str]); 10] = [
+        ("Cargo.toml", CARGO),
+        ("pyproject.toml", PYPROJECT),
+        ("requirements.txt", REQUIREMENTS),
+        ("requirements-dev.txt", REQUIREMENTS),
+        ("setup.cfg", SETUP_CFG),
+        ("go.mod", GO_MOD),
+        ("pom.xml", POM),
+        ("App.csproj", CSPROJ),
+        ("Gemfile", GEMFILE),
+        ("x.gemspec", GEMSPEC),
+    ];
+    let mut round = 0;
+    while round < 4000 {
+        for (path, parts) in kinds {
+            let count = 1 + rng.below(30);
+            let text = soup(&mut rng, parts, count);
+            t.same(path, text.as_bytes());
+            if round % 8 == 0 {
+                t.kinds(damage(&text, &mut rng).as_bytes());
+            }
+        }
+        let structured = [
+            ("package.json", package_json(&mut rng)),
+            ("pom.xml", pom_doc(&mut rng)),
+            ("App.csproj", csproj_doc(&mut rng)),
+        ];
+        for (path, text) in structured {
+            t.same(path, text.as_bytes());
+            if round % 8 == 0 {
+                t.kinds(damage(&text, &mut rng).as_bytes());
+            }
+        }
+        round += 1;
+    }
+    t.report("generated");
+    assert_eq!(t.inputs, 4000 * 13 + 500 * 13 * 10);
+    assert!(t.rows >= 220_000 && t.provides >= 16_500 && t.versions >= 130_000 && t.scoped >= 53_000, "too few rows");
+    assert!(t.needs.iter().all(|n| *n >= 3500), "too few rows of an ecosystem");
+}
+
+/// Every string literal of the twin's other tests and every fixture of the ported
+/// languages, read as every kind of manifest.
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_cases_and_fixtures() {
+    let mut t = Tally::new();
+    for case in CASES {
+        t.kinds(case.as_bytes());
+    }
+    for fixture in FIXTURES {
+        t.kinds(fixture.as_bytes());
+    }
+    t.report("cases");
+    assert_eq!(t.inputs, KINDS.len() * (CASES.len() + FIXTURES.len()));
+    assert!(t.rows >= 6400 && t.provides >= 95, "too few rows");
+}
+
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_at_the_limits() {
+    let mut t = Tally::new();
+    // The row cap: one under, at and past it, in every reader.
+    for n in [MAX_DEPS_PER_FILE - 1, MAX_DEPS_PER_FILE, MAX_DEPS_PER_FILE + 1] {
+        let mut cargo = String::from("[dependencies]\n");
+        let mut json = String::from("{\"dependencies\":{");
+        let mut reqs = String::new();
+        let mut gomod = String::from("module m\nrequire (\n");
+        let mut pom = String::from("<project><dependencies>\n");
+        let mut csproj = String::from("<Project><ItemGroup>\n");
+        let mut gemfile = String::new();
+        let mut k = 0;
+        while k < n {
+            cargo.push_str(&format!("p{k} = \"1\"\n"));
+            if k > 0 {
+                json.push(',');
+            }
+            json.push_str(&format!("\n\"p{k}\":\"1\""));
+            reqs.push_str(&format!("p{k}==1\n"));
+            gomod.push_str(&format!("\tp{k} v1\n"));
+            pom.push_str(&format!("<dependency><groupId>g</groupId><artifactId>p{k}</artifactId></dependency>\n"));
+            csproj.push_str(&format!("<PackageReference Include=\"p{k}\" Version=\"1\" />\n"));
+            gemfile.push_str(&format!("gem 'p{k}', '1'\n"));
+            k += 1;
+        }
+        json.push_str("}}");
+        gomod.push_str(")\n");
+        pom.push_str("</dependencies></project>");
+        csproj.push_str("</ItemGroup></Project>");
+        t.same("Cargo.toml", cargo.as_bytes());
+        t.same("package.json", json.as_bytes());
+        t.same("requirements.txt", reqs.as_bytes());
+        t.same("go.mod", gomod.as_bytes());
+        t.same("pom.xml", pom.as_bytes());
+        t.same("a.csproj", csproj.as_bytes());
+        t.same("Gemfile", gemfile.as_bytes());
+    }
+    // Names and versions at the field cap and one past it, in characters of one, two
+    // and three bytes.
+    for n in [MAX_FIELD_BYTES - 1, MAX_FIELD_BYTES, MAX_FIELD_BYTES + 1] {
+        for c in ["x", "é", "日"] {
+            let long = c.repeat(n / c.len());
+            let longer = c.repeat(n / c.len() + 1);
+            for name in [long.as_str(), longer.as_str(), "ok"] {
+                for version in [long.as_str(), longer.as_str(), "1"] {
+                    t.same("Cargo.toml", format!("[dependencies]\n{name} = \"{version}\"\nok = \"1\"\n").as_bytes());
+                    t.same("requirements.txt", format!("{name}=={version}\nok\n").as_bytes());
+                    t.same("Gemfile", format!("gem '{name}', '{version}'\ngem 'ok'\n").as_bytes());
+                    t.same("go.mod", format!("module {name}\nrequire {name} {version}\n").as_bytes());
+                    t.same(
+                        "package.json",
+                        format!("{{\"name\":\"{name}\",\"version\":\"{version}\",\"dependencies\":{{\"{name}\":\"{version}\"}}}}")
+                            .as_bytes(),
+                    );
+                }
+            }
+        }
+    }
+    // Brackets nested around the TOML readers' cap, and JSON around the reader's.
+    for depth in [1usize, MAX_MANIFEST_NESTING - 1, MAX_MANIFEST_NESTING, MAX_MANIFEST_NESTING + 1, 126, 127, 128, 129, 5000] {
+        let open = "[".repeat(depth);
+        let close = "]".repeat(depth);
+        let toml = format!("[dependencies]\na = \"1\"\nx = {open}1{close}\nb = \"2\"\n");
+        t.same("Cargo.toml", toml.as_bytes());
+        t.same("pyproject.toml", format!("[project]\nname = \"p\"\ndependencies = {open}\"a\"{close}\n").as_bytes());
+        let tables = "{ a = ".repeat(depth.min(200));
+        let closers = " }".repeat(depth.min(200));
+        t.same("Cargo.toml", format!("[dependencies]\nx = {tables}1{closers}\nb = \"2\"\n").as_bytes());
+        t.same("package.json", format!("{{\"name\":\"a\",\"x\":{open}1{close},\"dependencies\":{{\"b\":\"1\"}}}}").as_bytes());
+        let objects = "{\"k\":".repeat(depth.min(200));
+        let closers = "}".repeat(depth.min(200));
+        t.same("package.json", format!("{{\"dependencies\":{{\"b\":{objects}1{closers}}}}}").as_bytes());
+        // XML deeper than the stack keeps.
+        let tags = "<a>".repeat(depth);
+        let ends = "</a>".repeat(depth);
+        t.same("pom.xml", format!("<project>{tags}{ends}<artifactId>p</artifactId><groupId>g</groupId></project>").as_bytes());
+        t.same("pom.xml", format!("<project><dependencies>{tags}<dependency><groupId>g</groupId><artifactId>q</artifactId></dependency>{ends}</dependencies></project>").as_bytes());
+        // `do` blocks in a Gemfile, around their cap.
+        let blocks = "group :test do\n".repeat(depth);
+        t.same("Gemfile", format!("{blocks}gem 'a'\n{}gem 'b'\n", "end\n".repeat(depth)).as_bytes());
+        // Long dotted keys.
+        let key = vec!["k"; depth.min(40)].join(".");
+        t.same("Cargo.toml", format!("[dependencies.{key}]\nversion = \"1\"\n[dependencies]\n{key} = \"1\"\n").as_bytes());
+    }
+    // Attributes around the reader's cap.
+    for n in [63usize, 64, 65, 200] {
+        let mut attrs = String::new();
+        let mut k = 0;
+        while k < n {
+            attrs.push_str(&format!(" a{k}=\"{k}\""));
+            k += 1;
+        }
+        t.same("a.csproj", format!("<Project><PackageReference{attrs} Include=\"p\" Version=\"1\" /></Project>").as_bytes());
+        t.same("a.csproj", format!("<Project><PackageReference Include=\"p\"{attrs} Version=\"1\" /></Project>").as_bytes());
+    }
+    // More tags than the XML reader reads.
+    let many = format!("<project><groupId>g</groupId>{}<artifactId>a</artifactId></project>", "<x/>".repeat(400_100));
+    t.same("pom.xml", many.as_bytes());
+    let many = format!("<Project><ItemGroup>{}<PackageReference Include=\"p\" /></ItemGroup></Project>", "<x/>".repeat(399_997));
+    t.same("a.csproj", many.as_bytes());
+    t.report("limits");
+    assert_eq!(t.inputs, 21 + 3 * 3 * 3 * 3 * 5 + 9 * 9 + 4 * 2 + 2);
+    assert!(t.rows >= 420_000 && t.provides >= 110, "too few rows");
+}

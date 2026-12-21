@@ -12,13 +12,20 @@ from Rattle.exo_text_rt.crate.given use
     trigram-impl-TrigramQuery-terms_at-size-type, trigram-impl-TrigramQuery-well_formed_at-size-type,
     trigram-impl-TrigramQuery-accepts_at-size-type, trigram-impl-TrigramQuery-accepts_at-given, trigram-from_set-given, trigram-impl-TrigramQuery-and-given, trigram-impl-TrigramQuery-or-given, rank-corpus_of-given, rank-file_weight-given, rank-rank-given,
     plan-impl-Parser-class-given, plan-impl-Parser-repetition-given, plan-impl-Parser-escape-given,
-    store-impl-Stack-S-new-given, store-run_file_name-given
+    plan-impl-Parser-alternation-size-type, plan-impl-Parser-concat-size-type, plan-impl-Parser-group-size-type,
+    plan-impl-Parser-alternation-given, plan-impl-Parser-concat-given, plan-impl-Parser-group-given,
+    store-impl-Stack-S-new-given, store-run_file_name-given, store-impl-Stack-S-lookup-given,
+    store-impl-Stack-S-merged-given, index-impl-TrigramIndex-S-eval-size-type,
+    trigram-TrigramQuery-impl-Clone-clone-size-type, trigram-TrigramQuery-impl-Drop-drop-size-type,
+    trigram-impl-Ord-for-TrigramQuery-cmp-size-type, trigram-cmp_parts-size-type, trigram-cmp_parts-given,
+    plan-needs_at-size-type
+from Rattle.core.specs.Traits.Cmp use list_cmp
 from Rattle.exo_text_rt.specs.Text use newlines, last_from, FoldsChars
 use Rattle.exo_text_rt.specs.Plan as ptwin
 from Rattle.core.specs.Text.Utf8 use encode_all
 from std.List use map
 from Rattle.exo_text_rt.specs.Store use decimal, ascii
-from Rattle.exo_text_rt.types use current-CURRENT_MAGIC
+from Rattle.exo_text_rt.types use current-CURRENT_MAGIC, trigram-TrigramQuery-list-back
 from Rattle.exo_text_rt.specs.Digits use run_value, run_len
 from Rattle.exo_text_rt.specs.Ids use fnv, varint, ascending, gaps, id_list, rd, last_id, fits64, inter, subset, uni, diff
 from Rattle.exo_text_rt.specs.Run use bytes_lt, Entry, TableOf, keys_of, postings_of, RunData, Valid, Fits, run_bytes, table_from
@@ -253,6 +260,7 @@ trigram-impl-TrigramQuery-literal_folded = record {
   loop-c = λ now. encode_all now.chars ++ now.c-iterator ≡ now.args.folded.now;
   loop-i = λ now. (now.i ≤ length now.chars) × (encode_all now.chars ≡ now.args.folded.now)
     × ((text : List ℕ) → ptwin.Occurs text now.args.folded.now → ptwin.every text now.parts);
+  loop-i-measure = λ now. length now.chars - now.i;
 }
 
 -- Every recursive reading of a query stops at depth 80 (`MAX_QUERY_DEPTH`).
@@ -264,6 +272,30 @@ trigram-impl-TrigramQuery-well_formed_at-size _ depth = 80 - depth
 
 abbrev pub trigram-impl-TrigramQuery-accepts_at-size {𝓁} : trigram-impl-TrigramQuery-accepts_at-size-type {𝓁}
 trigram-impl-TrigramQuery-accepts_at-size _ _ depth = 80 - depth
+
+-- The derived `Clone` and `Drop` of `TrigramQuery` and its comparison recurse into the
+-- parts, which have fewer nodes. A comparison of two lists of parts counts as one more
+-- than the nodes of the first list, so that each part's comparison is smaller.
+abbrev pub trigram-TrigramQuery-impl-Clone-clone-size {𝓁} : trigram-TrigramQuery-impl-Clone-clone-size-type {𝓁}
+trigram-TrigramQuery-impl-Clone-clone-size = λ q. ptwin.qsize q.now
+
+abbrev pub trigram-TrigramQuery-impl-Drop-drop-size {𝓁} : trigram-TrigramQuery-impl-Drop-drop-size-type {𝓁}
+trigram-TrigramQuery-impl-Drop-drop-size = λ q. ptwin.qsize q
+
+abbrev pub trigram-impl-Ord-for-TrigramQuery-cmp-size {𝓁} : trigram-impl-Ord-for-TrigramQuery-cmp-size-type {𝓁}
+trigram-impl-Ord-for-TrigramQuery-cmp-size = λ q _. 2 * ptwin.qsize q.now
+
+abbrev pub trigram-cmp_parts-size {𝓁} : trigram-cmp_parts-size-type {𝓁}
+trigram-cmp_parts-size = λ p _. 2 * ptwin.qsum p.now + 1
+
+-- What is left of the two lists decides as the whole lists do, and has no more nodes.
+abbrev pub trigram-cmp_parts {𝓁} : trigram-cmp_parts-given {𝓁, _}
+trigram-cmp_parts = record {
+  loop-a = λ now. (ptwin.qcmps (trigram-TrigramQuery-list-back now.args.p.now) (trigram-TrigramQuery-list-back now.args.q.now)
+      ≡ list_cmp ptwin.qcmp now.a.now now.b.now)
+    × (ptwin.qsum now.a.now ≤ ptwin.qsum now.args.p.now);
+  loop-a-measure = λ now. length now.a;
+}
 
 -- The members of the set, in order: those taken, then those left.
 abbrev pub trigram-from_set {𝓁} : trigram-from_set-given {𝓁, _}
@@ -342,21 +374,66 @@ rank-rank = record {
 -- A bracketed class reads one character a turn, up to the end of the pattern.
 abbrev pub plan-impl-Parser-class {𝓁} : plan-impl-Parser-class-given {𝓁, _}
 plan-impl-Parser-class = record {
-  loop-self = λ now. now.self.old.chars ≡ now.args.self.old.chars;
+  loop-self = λ now. (now.self.old.chars ≡ now.args.self.old.chars) × (now.self.old.depth ≡ now.args.self.old.depth)
+    × (now.args.self.old.pos ≤ now.self.old.pos);
   loop-self-measure = λ now. length now.self.chars.now - now.self.pos;
 }
 
 -- The repetition operators after an item: each turn reads at least one character.
 abbrev pub plan-impl-Parser-repetition {𝓁} : plan-impl-Parser-repetition-given {𝓁, _}
 plan-impl-Parser-repetition = record {
-  loop-self = λ now. now.self.old.chars ≡ now.args.self.old.chars;
+  loop-self = λ now. (now.self.old.chars ≡ now.args.self.old.chars) × (now.self.old.depth ≡ now.args.self.old.depth)
+    × (now.args.self.old.pos ≤ now.self.old.pos);
   loop-self-measure = λ now. length now.self.chars.now - now.self.pos;
 }
 
 -- The braces of `\p{..}`, read one character a turn.
 abbrev pub plan-impl-Parser-escape {𝓁} : plan-impl-Parser-escape-given {𝓁, _}
 plan-impl-Parser-escape = record {
-  loop-self = λ now. now.self.old.chars ≡ now.args.self.old.chars;
+  loop-self = λ now. (now.self.old.chars ≡ now.args.self.old.chars) × (now.self.old.depth ≡ now.args.self.old.depth)
+    × (now.args.self.old.pos ≤ now.self.old.pos);
+  loop-self-measure = λ now. length now.self.chars.now - now.self.pos;
+}
+
+-- The reader's recursion: a group's content is read one level deeper, and at a level
+-- an alternation reads concatenations, which read groups. Groups go no deeper than
+-- `MAX_DEPTH` (32).
+abbrev pub plan-impl-Parser-alternation-size {𝓁} : plan-impl-Parser-alternation-size-type {𝓁}
+plan-impl-Parser-alternation-size = λ self. 3 * (32 - self.old.depth) + 2
+
+abbrev pub plan-impl-Parser-concat-size {𝓁} : plan-impl-Parser-concat-size-type {𝓁}
+plan-impl-Parser-concat-size = λ self. 3 * (32 - self.old.depth) + 1
+
+abbrev pub plan-impl-Parser-group-size {𝓁} : plan-impl-Parser-group-size-type {𝓁}
+plan-impl-Parser-group-size = λ self. 3 * (32 - self.old.depth)
+
+-- `needs_at` goes one level deeper at each call, and stops at `MAX_DEPTH` (32).
+abbrev pub plan-needs_at-size {𝓁} : plan-needs_at-size-type {𝓁}
+plan-needs_at-size = λ _ depth. 32 - depth
+
+-- Each turn of these loops reads at least one character, and keeps the pattern and
+-- the depth.
+abbrev pub plan-impl-Parser-alternation {𝓁} : plan-impl-Parser-alternation-given {𝓁, _}
+plan-impl-Parser-alternation = record {
+  loop-self = λ now. (now.self.old.chars ≡ now.args.self.old.chars) × (now.self.old.depth ≡ now.args.self.old.depth)
+    × (now.args.self.old.pos ≤ now.self.old.pos);
+  loop-self-measure = λ now. length now.self.chars.now - now.self.pos;
+}
+
+abbrev pub plan-impl-Parser-concat {𝓁} : plan-impl-Parser-concat-given {𝓁, _}
+plan-impl-Parser-concat = record {
+  loop-self = λ now. (now.self.old.chars ≡ now.args.self.old.chars) × (now.self.old.depth ≡ now.args.self.old.depth)
+    × (now.args.self.old.pos ≤ now.self.old.pos);
+  loop-self-measure = λ now. length now.self.chars.now - now.self.pos;
+}
+
+abbrev pub plan-impl-Parser-group {𝓁} : plan-impl-Parser-group-given {𝓁, _}
+plan-impl-Parser-group = record {
+  loop-c = λ now. (now.self.old.chars ≡ now.args.self.old.chars) × (now.self.old.depth ≡ now.args.self.old.depth)
+    × (now.args.self.old.pos < now.self.old.pos);
+  loop-c-measure = λ now. length now.self.chars.now - now.self.pos;
+  loop-self = λ now. (now.self.old.chars ≡ now.args.self.old.chars) × (now.self.old.depth ≡ now.args.self.old.depth)
+    × (now.args.self.old.pos < now.self.old.pos);
   loop-self-measure = λ now. length now.self.chars.now - now.self.pos;
 }
 
@@ -365,6 +442,24 @@ abbrev pub store-impl-Stack-S-new {𝓁} : (generics : _) → store-impl-Stack-S
 store-impl-Stack-S-new generics = record {
   loop-shadows = λ now. length now.shadows ≡ now.for-counter;
   loop-i = λ now. (now.i ≤ length now.runs) × (length now.shadows ≡ length now.runs);
+  loop-i-measure = λ now. now.i;
+}
+
+-- The index's evaluation of a query stops at depth 80 (`MAX_QUERY_DEPTH`).
+abbrev pub index-impl-TrigramIndex-S-eval-size {𝓁} : index-impl-TrigramIndex-S-eval-size-type {𝓁}
+index-impl-TrigramIndex-S-eval-size _ _ _ _ _ depth = 80 - depth
+
+-- A lookup and a merge read the runs in turn; reading one keeps their number.
+abbrev pub store-impl-Stack-S-lookup {𝓁} : (generics : _) → store-impl-Stack-S-lookup-given {𝓁, _} generics
+store-impl-Stack-S-lookup generics = record {
+  loop-i = λ now. length now.self.old.runs ≡ length now.args.self.old.runs;
+  loop-i-measure = λ now. length now.self.runs - now.i;
+}
+
+abbrev pub store-impl-Stack-S-merged {𝓁} : (generics : _) → store-impl-Stack-S-merged-given {𝓁, _} generics
+store-impl-Stack-S-merged generics = record {
+  loop-i = λ now. length now.self.old.runs ≡ length now.args.self.old.runs;
+  loop-i-measure = λ now. length now.self.runs - now.i;
 }
 
 -- A run file's name: the digits so far, then the ASCII digits still to come.

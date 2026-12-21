@@ -259,19 +259,20 @@ body_from (suc fuel) lim limit f buf pos Trailer got =
       ]
   ]
 
--- ---- A whole request from the start of `input`
+-- ---- A whole request
 
--- The request, and how many bytes of `input` it took.
-unfoldable pub request :
-    List ℕ → parse-Limits → ℕ → Result (Option (parse-Request × ℕ)) parse-ParseError
-request input lim limit =
-  elim (head_from (suc (length input)) lim input 0 0 RequestLine [] [] Http11 []) [
+-- The request that starts at `pos` in `buf`, from the parser's start state, and the
+-- position in `buf` just after it.
+unfoldable pub request_at :
+    List ℕ → ℕ → parse-Limits → ℕ → Result (Option (parse-Request × ℕ)) parse-ParseError
+request_at buf pos lim limit =
+  elim (head_from (suc (length buf - pos)) lim buf pos 0 RequestLine [] [] Http11 []) [
     Err e ↦ Err e
   | Ok found ↦
       elim found [
         None ↦ Ok None
       | Some hp ↦
-          elim (body_from (suc (body_measure input hp.1 BodyStart)) lim limit hp.0.framing input hp.1
+          elim (body_from (suc (body_measure buf hp.1 BodyStart)) lim limit hp.0.framing buf hp.1
                   BodyStart []) [
             Err e ↦ Err e
           | Ok got ↦
@@ -282,3 +283,41 @@ request input lim limit =
           ]
       ]
   ]
+
+-- The request at the start of `input`, and how many bytes of `input` it took.
+unfoldable pub request :
+    List ℕ → parse-Limits → ℕ → Result (Option (parse-Request × ℕ)) parse-ParseError
+request input lim limit = request_at input 0 lim limit
+
+-- A found value's position moved `by` bytes on.
+abbrev pub shift : {A : Type 0} → ℕ → Result (Option (A × ℕ)) parse-ParseError
+    → Result (Option (A × ℕ)) parse-ParseError
+shift by (Err e) = Err e
+shift by (Ok None) = Ok None
+shift by (Ok (Some found)) = Ok (Some (found.0, by + found.1))
+
+-- ---- Writing a request: the twins the round-trip lemmas of proofs/RoundTrip.antt read back
+
+abbrev pub version_wire : parse-Version → List ℕ
+version_wire Http10 = 0x48 ∷ 0x54 ∷ 0x54 ∷ 0x50 ∷ 0x2f ∷ 0x31 ∷ 0x2e ∷ 0x30 ∷ []
+version_wire Http11 = 0x48 ∷ 0x54 ∷ 0x54 ∷ 0x50 ∷ 0x2f ∷ 0x31 ∷ 0x2e ∷ 0x31 ∷ []
+
+-- `method SP target SP version`, without its CRLF.
+abbrev pub request_line_wire : List ℕ → List ℕ → parse-Version → List ℕ
+request_line_wire m t v = m ++ (0x20 ∷ (t ++ (0x20 ∷ version_wire v)))
+
+-- `name: value`, without its CRLF.
+abbrev pub field_line_wire : List ℕ → List ℕ → List ℕ
+field_line_wire name value = name ++ (0x3a ∷ (0x20 ∷ value))
+
+-- Each field line and its CRLF.
+abbrev pub fields_lines : List (List ℕ × List ℕ) → List ℕ
+fields_lines [] = []
+fields_lines (nv ∷ rest) = field_line_wire nv.0 nv.1 ++ (13 ∷ (10 ∷ fields_lines rest))
+
+-- A request: its request line, its field lines, an empty line, then the body as it is.
+-- The fields must frame the body themselves (a `content-length` of its length, or no
+-- framing field and no body).
+abbrev pub request_wire : List ℕ → List ℕ → parse-Version → List (List ℕ × List ℕ) → List ℕ → List ℕ
+request_wire m t v fields body =
+  request_line_wire m t v ++ (13 ∷ (10 ∷ (fields_lines fields ++ (13 ∷ (10 ∷ body)))))

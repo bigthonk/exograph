@@ -1,10 +1,13 @@
 -- The definitions that the contracts of src/ use. Each file has one module's twins.
 
+pub mod Constants
+pub mod Code
 pub mod Hex
 pub mod Words
 pub mod Stream
 pub mod Sha256
 pub mod Sha1
+pub from Constants use *
 pub from Hex use *
 pub from Words use *
 pub from Stream use *

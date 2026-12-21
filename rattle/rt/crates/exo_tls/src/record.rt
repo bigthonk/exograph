@@ -96,11 +96,17 @@ pub fn inner_plaintext(body: &[u8]) -> Result<(u8, usize), Fault>
     Ok((body[end - 1], end - 1))
 }
 
-/// Reads up to `buffer.len()` bytes, retrying on `Interrupted`. A reader that claims
-/// more bytes than it was lent is an error.
+/// Most `Interrupted` errors retried in a row by one read, so that reading ends whatever
+/// the stream does (as `exo_smart_rt`'s `MAX_INTERRUPTS`).
+pub const MAX_INTERRUPTS: u32 = 1 << 20;
+
+/// Reads up to `buffer.len()` bytes, retrying on `Interrupted` at most `MAX_INTERRUPTS`
+/// times. A reader that claims more bytes than it was lent is an error.
+#[total]
 fn read_some<R: Read>(stream: &mut R, buffer: &mut [u8]) -> Result<usize, TlsError>
     ensures { (n : ℕ) → result ≡ Ok n → n ≤ length buffer.old }
 {
+    let mut interrupts: u32 = 0;
     loop {
         match stream.read(buffer) {
             Ok(n) => {
@@ -112,9 +118,10 @@ fn read_some<R: Read>(stream: &mut R, buffer: &mut [u8]) -> Result<usize, TlsErr
                 return Ok(n);
             }
             Err(e) => {
-                if e.kind() != std::io::ErrorKind::Interrupted {
+                if e.kind() != std::io::ErrorKind::Interrupted || interrupts >= MAX_INTERRUPTS {
                     return Err(TlsError::Io(e));
                 }
+                interrupts += 1;
             }
         }
     }
@@ -122,6 +129,7 @@ fn read_some<R: Read>(stream: &mut R, buffer: &mut [u8]) -> Result<usize, TlsErr
 
 /// Reads one record. `Ok(None)` is a clean end of stream between records; an end inside a
 /// record is an error. The body is never longer than `MAX_CIPHERTEXT`.
+#[total]
 pub fn read_record<R: Read>(stream: &mut R) -> Result<Option<Record>, TlsError>
     ensures bounded { (r : _) → result ≡ Ok (Some r) → length r.body ≤ specs.max_ciphertext }
 {
@@ -157,6 +165,7 @@ pub fn read_record<R: Read>(stream: &mut R) -> Result<Option<Record>, TlsError>
 /// A plaintext record (before keys are set), with the given legacy version. Data of
 /// 65536 bytes or more wraps its length, as the twin's `as u16` does; every record made
 /// here holds a ClientHello, a ChangeCipherSpec or an alert.
+#[total]
 pub fn plain_record(content_type: u8, version: u16, data: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     out.push(content_type);

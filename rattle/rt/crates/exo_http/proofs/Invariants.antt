@@ -8,25 +8,26 @@ from Rattle.exo_http_rt.crate.given use
     parse-list_has-given, parse-authority_end-given, parse-find_byte-given,
     parse-is_token-given, parse-is_target-given, parse-parse_chunk_size-given,
     parse-parse_decimal-given, parse-parse_header_line-given, parse-impl-Headers-count-given,
-    parse-impl-Headers-one-given, response-push_decimal-given, response-push_hex-given, response-push_padded-given, response-name_at-given,
+    parse-impl-Headers-one-given, parse-impl-Headers-get-given, parse-impl-Headers-lists-given, response-push_decimal-given, response-push_hex-given, response-push_padded-given, response-name_at-given,
     response-encode_head-given, response-valid_name-given, response-valid_value-given,
     policy-push_hex_u16-given, policy-parse_port-given, policy-hosts_served-given,
-    server-has_room-given
+    policy-all_ipv6-given, policy-all_host-given, policy-allows-given,
+    response-push_field-given, response-push_data-given, server-has_room-given
 from Rattle.exo_http_rt.types use
     Missing, Single, Multiple
 from Rattle.exo_http_rt.specs use
     body_from, body_measure, body_rank, head_from,
     all, count_name, decimal, decimal_acc, drop_ows, field_byte, fields_wire, find_byte, first_value, hex_acc, tchar,
-    trim_ows, visible_target_byte
+    trim_ows, visible_target_byte, data_body, data_label, sse_plain, port, port_acc, ipv6_byte, host_byte,
+    allowed_by, items_acc, any_item, lists_token, lists_in
 from std.List use reverse
 from RattleGenerated.Prelude use
-    Err, List, None, Ok, Result, Some, drop, length, take, ℕ, ⊤,
+    Err, List, None, Ok, Result, Some, cond, drop, false, length, ltb, take, ℕ, ⊤,
     ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌∷◌, ◌⊎◌
 
 -- The head loop keeps the buffer, the limits and the failure, and never moves back.
--- When it starts with no partial scan, each turn starts with none either, and the head
--- rule from where the loop is, with fuel `f` that is more than the bytes left, gives
--- what it gives from where the loop started.
+-- The head rule from where the loop is, with fuel `f` that is more than the bytes left,
+-- gives what it gives from where the loop started.
 abbrev pub parse-impl-Parser-head_step {𝓁} : parse-impl-Parser-head_step-given {𝓁, _}
 parse-impl-Parser-head_step = record {
   loop-self = λ now.
@@ -35,20 +36,18 @@ parse-impl-Parser-head_step = record {
     × (now.self-initial.old.input.pos ≤ now.self.old.input.pos)
     × (now.self.old.limits ≡ now.self-initial.old.limits)
     × (now.self.old.failed ≡ now.self-initial.old.failed)
-    × ((now.self-initial.old.input.scanned ≡ 0)
-        → (now.self.old.input.scanned ≡ 0)
-          × ((f : ℕ)
-             × (length now.self.old.input.buf - now.self.old.input.pos < f)
-             × (head_from f now.self.old.limits now.self.old.input.buf now.self.old.input.pos
-                  now.self.old.head_bytes now.self.old.state now.self.old.method now.self.old.target
-                  now.self.old.version now.self.old.headers.entries
-                ≡ head_from
-                    (suc (length now.self-initial.old.input.buf - now.self-initial.old.input.pos))
-                    now.self-initial.old.limits now.self-initial.old.input.buf
-                    now.self-initial.old.input.pos now.self-initial.old.head_bytes
-                    now.self-initial.old.state now.self-initial.old.method
-                    now.self-initial.old.target now.self-initial.old.version
-                    now.self-initial.old.headers.entries)));
+    × ((f : ℕ)
+         × (length now.self.old.input.buf - now.self.old.input.pos < f)
+         × (head_from f now.self.old.limits now.self.old.input.buf now.self.old.input.pos
+              now.self.old.head_bytes now.self.old.state now.self.old.method now.self.old.target
+              now.self.old.version now.self.old.headers.entries
+            ≡ head_from
+                (suc (length now.self-initial.old.input.buf - now.self-initial.old.input.pos))
+                now.self-initial.old.limits now.self-initial.old.input.buf
+                now.self-initial.old.input.pos now.self-initial.old.head_bytes
+                now.self-initial.old.state now.self-initial.old.method
+                now.self-initial.old.target now.self-initial.old.version
+                now.self-initial.old.headers.entries));
   loop-self-measure = λ now. length now.self.input.buf - now.self.input.pos;
 }
 
@@ -60,18 +59,16 @@ parse-impl-Parser-body_step = record {
     × (now.self.old.input.buf ≡ now.self-initial.old.input.buf)
     × (now.self-initial.old.input.pos ≤ now.self.old.input.pos)
     × (now.self.old.limits ≡ now.self-initial.old.limits)
-    × ((now.self-initial.old.input.scanned ≡ 0)
-        → (now.self.old.input.scanned ≡ 0)
-          × ((f : ℕ)
-             × (body_measure now.self.old.input.buf now.self.old.input.pos now.self.old.state < f)
-             × (body_from f now.self.old.limits now.limit now.self.old.framing now.self.old.input.buf
-                  now.self.old.input.pos now.self.old.state now.self.old.body
-                ≡ body_from
-                    (suc (body_measure now.self-initial.old.input.buf now.self-initial.old.input.pos
-                           now.self-initial.old.state))
-                    now.self-initial.old.limits now.limit now.self-initial.old.framing
-                    now.self-initial.old.input.buf now.self-initial.old.input.pos
-                    now.self-initial.old.state now.self-initial.old.body)));
+    × ((f : ℕ)
+         × (body_measure now.self.old.input.buf now.self.old.input.pos now.self.old.state < f)
+         × (body_from f now.self.old.limits now.limit now.self.old.framing now.self.old.input.buf
+              now.self.old.input.pos now.self.old.state now.self.old.body
+            ≡ body_from
+                (suc (body_measure now.self-initial.old.input.buf now.self-initial.old.input.pos
+                       now.self-initial.old.state))
+                now.self-initial.old.limits now.limit now.self-initial.old.framing
+                now.self-initial.old.input.buf now.self-initial.old.input.pos
+                now.self-initial.old.state now.self-initial.old.body));
   loop-self-measure = λ now. (length now.self.input.buf - now.self.input.pos) * 8 + body_rank now.self.state;
 }
 
@@ -138,9 +135,28 @@ parse-parse_decimal = record {
     × (length now.b-iterator ≤ length now.digits.now);
 }
 
+-- Nothing seen so far has the name, so the first value is the first among the lines left.
+abbrev pub parse-impl-Headers-get {𝓁} : parse-impl-Headers-get-given {𝓁, _}
+parse-impl-Headers-get = record {
+  loop-key = λ now. first_value now.self.now.entries now.name.now ≡ first_value now.key-iterator now.name.now;
+}
+
+-- No line seen so far has the name and lists the token.
+abbrev pub parse-impl-Headers-lists {𝓁} : parse-impl-Headers-lists-given {𝓁, _}
+parse-impl-Headers-lists = record {
+  loop-key = λ now.
+    lists_in now.self.now.entries now.name.now now.token.now
+      ≡ lists_in now.key-iterator now.name.now now.token.now;
+}
+
 abbrev pub parse-list_has {𝓁} : parse-list_has-given {𝓁, _}
 parse-list_has = record {
-  loop-i = λ now. now.i ≤ length now.value.now + 1;
+  loop-i = λ now.
+    (now.i ≤ length now.value.now + 1) × (now.start ≤ now.i)
+    × (lists_token now.value.now now.token.now
+        ≡ cond (ltb (length now.value.now) now.i) false
+            (any_item now.token.now (items_acc (reverse (drop now.start (take now.i now.value.now)))
+              (drop now.i now.value.now))));
   loop-i-measure = λ now. (length now.value + 1) - now.i;
 }
 
@@ -244,6 +260,21 @@ response-encode_head = record {
   loop-name-measure = λ now. length now.name-iterator;
 }
 
+-- The bytes still to check are the unread suffix: the value has no CR, LF or NUL just
+-- when that suffix has none.
+abbrev pub response-push_field {𝓁} : response-push_field-given {𝓁, _}
+response-push_field = record {
+  loop-b = λ now. all sse_plain now.value.now ≡ all sse_plain now.b-iterator;
+}
+
+-- What is written so far, then what the unread bytes write from here, is the whole data.
+abbrev pub response-push_data {𝓁} : response-push_data-given {𝓁, _}
+response-push_data = record {
+  loop-b = λ now.
+    now.args.out.old ++ data_label ++ data_body false now.args.bytes.now
+      ≡ now.out.old ++ data_body now.after_cr now.b-iterator;
+}
+
 abbrev pub policy-push_hex_u16 {𝓁} : policy-push_hex_u16-given {𝓁, _}
 policy-push_hex_u16 = record {
   loop-at = λ now. (now.at ≤ 4) × (length now.digits ≡ 4);
@@ -253,7 +284,28 @@ policy-push_hex_u16 = record {
 
 abbrev pub policy-parse_port {𝓁} : policy-parse_port-given {𝓁, _}
 policy-parse_port = record {
-  loop-b = λ now. now.n ≤ 65535;
+  loop-b = λ now.
+    (now.n ≤ 65535)
+    × (port now.digits.now ≡ port_acc now.n now.b-iterator)
+    × (length now.b-iterator ≤ length now.digits.now);
+}
+
+-- As in `valid_value`: the whole text passes just when its unread suffix does.
+abbrev pub policy-all_ipv6 {𝓁} : policy-all_ipv6-given {𝓁, _}
+policy-all_ipv6 = record {
+  loop-b = λ now. all ipv6_byte now.text.now ≡ all ipv6_byte now.b-iterator;
+}
+
+abbrev pub policy-all_host {𝓁} : policy-all_host-given {𝓁, _}
+policy-all_host = record {
+  loop-b = λ now. all host_byte now.text.now ≡ all host_byte now.b-iterator;
+}
+
+-- No host already passed matches, so the answer is the answer for the hosts left.
+abbrev pub policy-allows {𝓁} : policy-allows-given {𝓁, _}
+policy-allows = record {
+  loop-allowed-1 = λ now.
+    allowed_by now.hosts.now now.host.now now.port ≡ allowed_by now.allowed-iterator now.host.now now.port;
 }
 
 abbrev pub policy-hosts_served {𝓁} : policy-hosts_served-given {𝓁, _}

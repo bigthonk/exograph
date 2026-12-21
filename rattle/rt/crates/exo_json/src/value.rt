@@ -256,15 +256,13 @@ impl Value {
     /// Looks up an RFC 6901 JSON pointer, such as `/params/arguments/0`. The empty
     /// pointer is the value itself. In a token `~1` stands for `/` and `~0` for `~`.
     /// An array index is decimal digits with no sign and no leading zero.
-    pub fn pointer(&self, pointer: &str) -> Option<&Value> {
+    pub fn pointer(&self, pointer: &str) -> Option<&Value>
+        ensures { specs.seen result ≡ specs.at_pointer (2 ^ usize_bits) self.now pointer.now }
+    {
         let tokens = pointer_tokens(pointer)?;
         let mut current = self;
         for token in tokens.as_slice() {
-            current = match current {
-                Value::Object(map) => map.get(token.as_str())?,
-                Value::Array(items) => items.get(parse_index(token.as_str())?)?,
-                _ => return None,
-            };
+            current = step(current, token.as_str())?;
         }
         Some(current)
     }
@@ -350,47 +348,71 @@ fn items_equal(whole: &Value, a: &[Value], b: &[Value]) -> bool
 
 /// The tokens of a pointer, with their escapes undone, or `None` if it isn't empty and
 /// doesn't start with `/`.
-fn pointer_tokens(pointer: &str) -> Option<Vec<String>> {
-    let bytes = pointer.as_bytes();
+fn pointer_tokens(pointer: &str) -> Option<Vec<String>>
+    ensures { result ≡ specs.pointer_path pointer.now }
+{
+    let mut chars = pointer.chars();
     let mut tokens: Vec<String> = Vec::new();
-    if bytes.len() == 0 {
-        return Some(tokens);
-    }
-    if bytes[0] != b'/' {
-        return None;
-    }
-    let mut token: Vec<u8> = Vec::new();
-    let mut index = 1;
-    while index < bytes.len() {
-        let byte = bytes[index];
-        if byte == b'/' {
-            tokens.push(text_of(std::mem::take(&mut token))?);
-        } else if byte == b'~' && index + 1 < bytes.len() && bytes[index + 1] == b'1' {
-            token.push(b'/');
-            index += 1;
-        } else if byte == b'~' && index + 1 < bytes.len() && bytes[index + 1] == b'0' {
-            token.push(b'~');
-            index += 1;
-        } else {
-            token.push(byte);
+    match chars.next() {
+        None => return Some(tokens),
+        Some(first) => {
+            if first != '/' {
+                return None;
+            }
         }
-        index += 1;
     }
-    tokens.push(text_of(token)?);
+    // A token is built a character at a time, so it stays UTF-8. `tilde` says the last
+    // character was a `~` not yet written.
+    let mut token = String::new();
+    let mut tilde = false;
+    for c in chars {
+        if tilde && c == '1' {
+            token.push('/');
+            tilde = false;
+        } else if tilde && c == '0' {
+            token.push('~');
+            tilde = false;
+        } else {
+            if tilde {
+                token.push('~');
+                tilde = false;
+            }
+            if c == '/' {
+                tokens.push(std::mem::take(&mut token));
+            } else if c == '~' {
+                tilde = true;
+            } else {
+                token.push(c);
+            }
+        }
+    }
+    if tilde {
+        token.push('~');
+    }
+    tokens.push(token);
     Some(tokens)
 }
 
-/// Bytes cut from a `&str` at ASCII bytes, and so still UTF-8.
-fn text_of(bytes: Vec<u8>) -> Option<String> {
-    match String::from_utf8(bytes) {
-        Ok(text) => Some(text),
-        Err(_) => None,
+/// One step of a pointer: an object's member, or an array's element.
+#[total]
+fn step<'a>(value: &'a Value, token: &str) -> Option<&'a Value>
+    ensures { specs.seen result ≡ specs.step (2 ^ usize_bits) value.now token.now }
+{
+    match value {
+        Value::Object(map) => map.get(token),
+        Value::Array(_) => match parse_index(token) {
+            Some(index) => value.at(index),
+            None => None,
+        },
+        _ => None,
     }
 }
 
 /// An array index as a pointer writes it: digits, with no sign and no leading zero.
 #[total]
-fn parse_index(token: &str) -> Option<usize> {
+fn parse_index(token: &str) -> Option<usize>
+    ensures { result ≡ specs.index_value (2 ^ usize_bits) token.now }
+{
     let bytes = token.as_bytes();
     if bytes.len() == 0 {
         return None;

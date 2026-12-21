@@ -101,10 +101,22 @@ planted in `proofs/Prefix.antt`, and a false `ensures` planted on
   written length is at most the output length, and a prefix read is at most the input
   length. `decompress_to_vec` and `decompress_prefix_to_vec` also stay within `limit`.
 - `deflate` and `compress` return 0 or a length that fits in `out` and is at most
-  `deflate_bound` / `compress_bound` of the input. A nonzero result is a stream of at
-  least 2 bytes (`deflate`) or 8 bytes (`compress`).
-- `deflate_bound` is at least 5 and at most the spec bound. `compress_bound` is at
-  least 8 and at most the spec bound.
+  `deflate_bound` / `compress_bound` of the input. A nonzero result is at least 2 bytes
+  (`deflate`) or 8 bytes (`compress`).
+- Given the room they ask for, they never return 0 (`fits`): an `out` of at least
+  `specs.deflate_bound` / `specs.compress_bound` bytes gives a result of at least 2 / 8.
+  With less room they return 0 (`short`), so, whenever the spec bound fits in a
+  `usize`, the room condition is an "if and only if". Before `fits`, a function that
+  always returned 0 met every clause. A function that returned 2 or 8 without writing
+  anything still would: no clause says what the bytes are (see Open goals). The proof
+  is `stored`'s: its loop invariant says that every block before the last holds 65535
+  bytes (`from % 65535 ≡ 0`) and that `to ≡ from + 5 (from / 65535)`, so the room
+  check never fails when `out` has `n + 5 (n / 65535 + 1)` bytes. `compress_to_vec`
+  gets the same (`nonempty`: at least 8 bytes) whenever `specs.compress_bound` fits in
+  a `usize`, which holds for any real slice.
+- `deflate_bound` is at least 5 and at most the spec bound, and equal to it when the spec
+  bound fits in a `usize` (`exact`). `compress_bound` is at least 8 and at most the spec
+  bound, and likewise `exact`.
 - `is_header` is the RFC 1950 header check named in `specs.is_header`.
 
 ### Where the spec departs from the RFC text
@@ -126,8 +138,11 @@ from a literal reading of the RFCs:
 ## Open goals
 
 - The encoder: `deflate`, `compress` and `compress_to_vec` are proved total and within
-  their bounds. A round trip, `inflate (deflate data) ≡ data`, is not proved. The
-  differential tests and the round-trip unit tests check it at levels 0 to 9.
+  their bounds. `deflate` and `compress` are proved to return a nonzero length exactly
+  when given the room (when the spec bound fits in a `usize`), and `compress_to_vec` a
+  vector of at least 8 bytes. Nothing is proved about the bytes they write. A round
+  trip, `inflate (deflate data) ≡ data`, is not proved. The differential tests and the
+  round-trip unit tests check it at levels 0 to 9.
 - `inflate` is not proved equal to the verified decoder in `examples/zlib` itself. The
   spec here is adapted from that example's spec, but this crate does not depend on the
   example (see Library gaps).

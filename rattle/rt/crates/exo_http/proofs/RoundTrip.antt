@@ -1,0 +1,614 @@
+from RattleGenerated.Prelude use ThisTarget
+mod RoundTrip ⦃this_target : ThisTarget⦄ where
+
+-- Serialize, then parse: the parse twins give back what the serialize twins wrote. These
+-- check the twins apart from the code, so a mistake the code and a twin share is caught.
+
+from Prim.Native.Nat use suc, zero, ◌%◌, ◌/◌
+from Rattle.core.specs.Lemmas.Traits.Cmp use by_bool
+from Rattle.core.specs.Text.Char use is_ascii_digit
+from Rattle.exo_http_rt.crate.proofs.Grammar use
+    decimal_small, decimal_step, hex_small, hex_step, hex_digit, hex_acc_step, hex_acc_done, find_cons,
+    find_miss_snoc, pow16, drops_ows
+from Rattle.exo_http_rt.specs use
+    all, chunk_size, line_of, scan_line, decimal, decimal_acc, request_line, request_line_t, field_line,
+    field_line_t, token, tchar, request_target, visible_target_byte, field_byte, trim_ows, ows_byte,
+    http_version, version_of, version_wire, request_line_wire, field_line_wire, fields_lines, request_wire,
+    head_from, head_line_of, head_record, framing_t, framing, count_name, first_value, transfer_encoding_name,
+    content_length_name, body_from, body_measure, request, request_at, fits, shift, decimal_digits, find_byte, has_byte, hex_acc, hex_digits, hex_value
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, ⊤, Option, Result, Some, [], cond, eqb, false, leb, length, ltb, not, true, ℕ, ◌≢◌,
+    ◌++◌, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌∷◌, ◌≡◌, ◌&&◌, ◌||◌
+from native.List use drop, drop-drop, get_or, length-append, take
+from Rattle.core.specs.Text.Str use in_lowercase
+from Rattle.exo_http_rt.contracts use parse-ParseError-Value, parse-Version-Value, parse-Limits-Value, parse-Framing-Value
+from Rattle.exo_http_rt.types use
+    Http10, Http11, Headers, RequestLine, BodyStart, HeaderLineTooLong, RequestLineTooLong, Length, Chunked
+use Rattle.exo_http_rt.types as types
+from Rattle.exo_http_rt.crate.proofs.Request use request_shift
+from std.List use append-nil, append_assoc
+from std.Path use ap, refl, sym, subst, ◌∙◌
+
+-- ---- Numbers
+
+on_opt_nat : {P : Type 0} (o : Option ℕ) → (o ≡ None → P) → ((a : ℕ) → o ≡ Some a → P) → P
+on_opt_nat None k1 k2 = k1 refl
+on_opt_nat (Some a) k1 k2 = k2 a refl
+
+abbrev then_acc : Option ℕ → List ℕ → Option ℕ
+then_acc None ys = None
+then_acc (Some m) ys = decimal_acc m ys
+
+-- Reading `xs ++ ys` reads `xs`, then goes on from its value.
+acc_append : (a : ℕ) (xs ys : List ℕ) → decimal_acc a (xs ++ ys) ≡ then_acc (decimal_acc a xs) ys
+acc_append a [] ys = refl
+acc_append a (b ∷ bs) ys =
+  by_bool (is_ascii_digit b)
+    (λ d. by_bool (ltb 18446744073709551615 (a * 10 + (b - 0x30)))
+       (λ over. rw d (rw over refl))
+       (λ ok. rw d (rw ok (acc_append (a * 10 + (b - 0x30)) bs ys))))
+    (λ nd. rw nd refl)
+
+-- One more digit `r` after the value `q`.
+dec_last : (q r : ℕ) → r < 10 → q * 10 + r < 18446744073709551616
+    → decimal_acc q [ 0x30 + r ] ≡ Some (q * 10 + r)
+dec_last q r digit fits =
+  let d : is_ascii_digit (0x30 + r) ≡ true = grind only digit in
+  let v : 0x30 + r - 0x30 ≡ r = omega in
+  let ok : ltb 18446744073709551615 (q * 10 + r) ≡ false = grind only fits in
+  rw d (rw v (rw ok refl))
+
+dec_small : (n : ℕ) → n < 10 → decimal_acc 0 (decimal_digits n) ≡ Some n
+dec_small n under =
+  let spelled : decimal_digits n ≡ [ 0x30 + (n % 10) ] = decimal_small n under in
+  let same : 0 * 10 + n % 10 ≡ n = omega only under in
+  ap (decimal_acc 0) spelled ∙ dec_last 0 (n % 10) (omega only under) (omega only under) ∙ ap Some same
+
+-- `n` is read back from its decimal spelling, for every `n` up to the fuel.
+dec_back : (f n : ℕ) → n ≤ f → n < 18446744073709551616 → decimal_acc 0 (decimal_digits n) ≡ Some n
+dec_back zero n room fits = dec_small n (omega only room)
+dec_back (suc g) n room fits =
+  by_bool (ltb n 10)
+    (λ small. dec_small n (grind only small))
+    (λ big.
+      let wide : 10 ≤ n = grind only big in
+      let spelled : decimal_digits n ≡ decimal_digits (n / 10) ++ [ 0x30 + (n % 10) ] =
+        decimal_step n wide (omega only wide) in
+      let front : decimal_acc 0 (decimal_digits (n / 10)) ≡ Some (n / 10) =
+        dec_back g (n / 10) (omega only (room, wide)) (omega only fits) in
+      let whole : (n / 10) * 10 + n % 10 ≡ n = omega in
+      ap (decimal_acc 0) spelled
+        ∙ acc_append 0 (decimal_digits (n / 10)) [ 0x30 + (n % 10) ]
+        ∙ ap (λ o. then_acc o [ 0x30 + (n % 10) ]) front
+        ∙ dec_last (n / 10) (n % 10) omega (omega only (whole, fits))
+        ∙ ap Some whole)
+
+dec_nonempty : (xs : List ℕ) → 0 < length xs → decimal xs ≡ decimal_acc 0 xs
+dec_nonempty [] long = absurd (grind only long)
+dec_nonempty (x ∷ xs) long = refl
+
+dec_ne : (f n : ℕ) → n ≤ f → 0 < length (decimal_digits n)
+dec_ne zero n room = rw (decimal_small n (omega only room)) omega
+dec_ne (suc g) n room =
+  by_bool (ltb n 10)
+    (λ small. rw (decimal_small n (grind only small)) omega)
+    (λ big.
+      let wide : 10 ≤ n = grind only big in
+      rw (decimal_step n wide (omega only wide))
+        (rw (length-append (decimal_digits (n / 10)) [ 0x30 + (n % 10) ]) omega))
+
+-- RFC 9112's Content-Length reads back what `decimal_digits` writes.
+pub decimal_round_trip : (n : ℕ) → n < 18446744073709551616 → decimal (decimal_digits n) ≡ Some n
+decimal_round_trip n fits = dec_nonempty (decimal_digits n) (dec_ne n n omega) ∙ dec_back n n omega fits
+
+-- ---- Chunk sizes
+
+hex_value_digit : (r : ℕ) → r < 16 → hex_value (hex_digit r) ≡ Some r
+hex_value_digit r under =
+  by_bool (ltb r 10)
+    (λ low. grind only (low, under))
+    (λ high. grind only (high, under))
+
+hex_not_semi : (r : ℕ) → r < 16 → hex_digit r ≢ 59
+hex_not_semi r under = λ same. by_bool (ltb r 10) (λ low. grind only (low, same)) (λ high. grind only (high, same, under))
+
+abbrev then_hex : Option ℕ → List ℕ → Option ℕ
+then_hex None ys = None
+then_hex (Some m) ys = hex_acc m ys
+
+hex_append : (a : ℕ) (xs ys : List ℕ) → hex_acc a (xs ++ ys) ≡ then_hex (hex_acc a xs) ys
+hex_append a [] ys = refl
+hex_append a (b ∷ bs) ys =
+  on_opt_nat (hex_value b)
+    (λ none. rw none refl)
+    (λ d some. by_bool (ltb 18446744073709551615 (a * 16 + d))
+       (λ over. rw some (rw over refl))
+       (λ ok. rw some (rw ok (hex_append (a * 16 + d) bs ys))))
+
+hex_last : (q r : ℕ) → r < 16 → q * 16 + r < 18446744073709551616
+    → hex_acc q [ hex_digit r ] ≡ Some (q * 16 + r)
+hex_last q r digit fits =
+  hex_acc_step q (hex_digit r) r [] (hex_value_digit r digit) (omega only fits) ∙ hex_acc_done (q * 16 + r)
+
+hex_one_back : (n : ℕ) → n < 16 → hex_acc 0 (hex_digits n) ≡ Some n
+hex_one_back n under =
+  let same : 0 * 16 + n % 16 ≡ n = omega only under in
+  ap (hex_acc 0) (hex_small n under) ∙ hex_last 0 (n % 16) (omega only under) (omega only under) ∙ ap Some same
+
+hex_back : (f n : ℕ) → n ≤ f → n < 18446744073709551616 → hex_acc 0 (hex_digits n) ≡ Some n
+hex_back zero n room fits = hex_one_back n (omega only room)
+hex_back (suc g) n room fits =
+  by_bool (ltb n 16)
+    (λ small. hex_one_back n (grind only small))
+    (λ big.
+      let wide : 16 ≤ n = grind only big in
+      let front : hex_acc 0 (hex_digits (n / 16)) ≡ Some (n / 16) =
+        hex_back g (n / 16) (omega only (room, wide)) (omega only fits) in
+      let whole : (n / 16) * 16 + n % 16 ≡ n = omega in
+      ap (hex_acc 0) (hex_step n wide (omega only wide))
+        ∙ hex_append 0 (hex_digits (n / 16)) [ hex_digit (n % 16) ]
+        ∙ ap (λ o. then_hex o [ hex_digit (n % 16) ]) front
+        ∙ hex_last (n / 16) (n % 16) omega (omega only (whole, fits))
+        ∙ ap Some whole)
+
+-- No hex digit is `;`, so a chunk-size line written by `hex_digits` has no extension.
+hex_no_semi : (f n : ℕ) → n ≤ f → find_byte (hex_digits n) 59 ≡ None
+hex_no_semi zero n room =
+  let d : eqb (hex_digit (n % 16)) 59 ≡ false = grind only (hex_not_semi (n % 16) omega) in
+  rw (hex_small n (omega only room)) (rw (find_cons (hex_digit (n % 16)) [] 59) (rw d refl))
+hex_no_semi (suc g) n room =
+  by_bool (ltb n 16)
+    (λ small.
+      let d : eqb (hex_digit (n % 16)) 59 ≡ false = grind only (hex_not_semi (n % 16) omega) in
+      rw (hex_small n (grind only small)) (rw (find_cons (hex_digit (n % 16)) [] 59) (rw d refl)))
+    (λ big.
+      let wide : 16 ≤ n = grind only big in
+      rw (hex_step n wide (omega only wide))
+        (find_miss_snoc (hex_digits (n / 16)) (hex_digit (n % 16)) 59
+          (hex_no_semi g (n / 16) (omega only (room, wide))) (hex_not_semi (n % 16) omega)))
+
+-- A number below `16^k` has between one and `k` hex digits.
+hex_len : (f n k : ℕ) → n ≤ f → n < pow16 k → 1 ≤ k
+    → (1 ≤ length (hex_digits n)) × (length (hex_digits n) ≤ k)
+hex_len zero n k room below one_k =
+  let one : length (hex_digits n) ≡ 1 = rw (hex_small n (omega only room)) refl in
+  (omega only one, omega only (one, one_k))
+hex_len (suc g) n zero room below one_k = absurd (omega only one_k)
+hex_len (suc g) n (suc k) room below one_k =
+  by_bool (ltb n 16)
+    (λ small.
+      let one : length (hex_digits n) ≡ 1 = rw (hex_small n (grind only small)) refl in
+      (omega only one, omega only one))
+    (λ big.
+      let wide : 16 ≤ n = grind only big in
+      let step : pow16 (suc k) ≡ 16 * pow16 k = refl in
+      let k_pos : 1 ≤ k =
+        by_bool (eqb k 0)
+          (λ z. let kz : k ≡ 0 = grind only z in
+                let p1 : pow16 (suc k) ≡ 16 = rw kz refl in
+                absurd (omega only (p1, below, wide)))
+          (λ nz. grind only nz) in
+      let rest = hex_len g (n / 16) k (omega only (room, wide)) (omega only (below, step)) k_pos in
+      let grown : length (hex_digits n) ≡ length (hex_digits (n / 16)) + 1 =
+        rw (hex_step n wide (omega only wide)) (length-append (hex_digits (n / 16)) [ hex_digit (n % 16) ]) in
+      (omega only (grown, rest.0), omega only (grown, rest.1)))
+
+-- RFC 9112's chunk-size reads back what `hex_digits` writes, for any `u64` size.
+pub chunk_size_round_trip : (n : ℕ) → n < 18446744073709551616 → chunk_size (hex_digits n) ≡ Ok n
+unfolding chunk_size has_byte
+chunk_size_round_trip n fits =
+  let sixteen : pow16 16 ≡ 18446744073709551616 = grind in
+  let len = hex_len n n 16 omega (omega only (fits, sixteen)) omega in
+  let semi : find_byte (hex_digits n) 59 ≡ None = hex_no_semi n n omega in
+  let empty : eqb (length (hex_digits n)) 0 ≡ false = grind only len.0 in
+  let long : ltb 16 (length (hex_digits n)) ≡ false = grind only len.1 in
+  rw semi (rw empty (rw long (rw (hex_back n n omega fits) refl)))
+
+-- ---- Lines
+
+abbrev shift_once : Option ℕ → Option ℕ
+shift_once None = None
+shift_once (Some k) = Some (k + 1)
+
+abbrev shift_by : ℕ → Option ℕ → Option ℕ
+shift_by k None = None
+shift_by k (Some j) = Some (k + j)
+
+-- Past a prefix without the needle, a search finds what it finds after the prefix.
+find_after : (xs rest : List ℕ) (needle : ℕ)
+    → find_byte xs needle ≡ None → find_byte (xs ++ rest) needle ≡ shift_by (length xs) (find_byte rest needle)
+find_after [] rest needle miss = on_opt_nat (find_byte rest needle) (λ n. rw n refl) (λ j s. rw s (ap Some omega))
+find_after (x ∷ xs) rest needle miss =
+  let head : eqb x needle ≡ false = grind only (miss, find_cons x xs needle) in
+  let tail : find_byte xs needle ≡ None = grind only (miss, find_cons x xs needle, head) in
+  let later = find_after xs rest needle tail in
+  find_cons x (xs ++ rest) needle
+    ∙ rw head (ap shift_once later ∙ on_opt_nat (find_byte rest needle)
+        (λ n. rw n refl) (λ j s. rw s (ap Some omega)))
+
+-- No byte that passes `p` is the needle, so a list that passes `p` has no needle.
+pub all_miss : (p : ℕ → Bool) (xs : List ℕ) (needle : ℕ)
+    → all p xs ≡ true → p needle ≡ false → find_byte xs needle ≡ None
+all_miss p [] needle _ _ = refl
+all_miss p (x ∷ xs) needle good bad =
+  let px : p x ≡ true = grind only good in
+  let rest : all p xs ≡ true = grind only (good, px) in
+  let differs : eqb x needle ≡ false = by_bool (eqb x needle) (λ same. absurd (grind only (same, px, bad))) (λ d. d) in
+  find_cons x xs needle ∙ rw differs (ap shift_once (all_miss p xs needle rest bad))
+
+get_after : (xs ys : List ℕ) (i d : ℕ) → get_or (xs ++ ys) (length xs + i) d ≡ get_or ys i d
+get_after [] ys i d = ap (λ k. get_or ys k d) omega
+get_after (x ∷ xs) ys i d =
+  let k : length (x ∷ xs) + i ≡ suc (length xs + i) = omega in
+  ap (λ j. get_or (x ∷ (xs ++ ys)) j d) k ∙ get_after xs ys i d
+
+take_front : (xs ys : List ℕ) → take (length xs) (xs ++ ys) ≡ xs
+take_front [] ys = refl
+take_front (x ∷ xs) ys = ap (λ t. x ∷ t) (take_front xs ys)
+
+-- A line with no CR or LF, at most `max` long, then CRLF: the scan finds it whole.
+pub scan_round_trip : (line rest : List ℕ) (max : ℕ)
+    → find_byte line 10 ≡ None → find_byte line 13 ≡ None → length line ≤ max
+    → scan_line (line ++ 13 ∷ 10 ∷ rest) max ≡ (1, length line)
+unfolding scan_line has_byte
+scan_round_trip line rest max no_lf no_cr short =
+  let bytes = line ++ 13 ∷ 10 ∷ rest in
+  let end : find_byte (13 ∷ 10 ∷ rest) 10 ≡ Some 1 =
+    find_cons 13 (10 ∷ rest) 10 ∙ ap shift_once (find_cons 10 rest 10) in
+  let lf : find_byte bytes 10 ≡ Some (length line + 1) =
+    find_after line (13 ∷ 10 ∷ rest) 10 no_lf ∙ ap (shift_by (length line)) end in
+  let cr : get_or bytes (length line + 1 - 1) 0 ≡ 13 =
+    ap (λ k. get_or bytes k 0) (omega) ∙ get_after line (13 ∷ 10 ∷ rest) 0 0 in
+  let has_cr : (ltb 0 (length line + 1) && eqb (get_or bytes (length line + 1 - 1) 0) 13) ≡ true =
+    rw cr (grind) in
+  let len : length line + 1 - 1 ≡ length line = omega in
+  let fits : ltb max (length line) ≡ false = grind only short in
+  let kept : take (length line) bytes ≡ line = take_front line (13 ∷ 10 ∷ rest) in
+  rw lf (rw has_cr (rw len (rw fits (rw kept (rw no_cr refl)))))
+
+-- So the line comes back whole, whatever error a longer line would get.
+pub line_round_trip : (line rest : List ℕ) (max : ℕ) (too_long : parse-ParseError-Value)
+    → find_byte line 10 ≡ None → find_byte line 13 ≡ None → length line ≤ max
+    → line_of (line ++ 13 ∷ 10 ∷ rest) max too_long ≡ Ok (Some line)
+unfolding line_of
+line_round_trip line rest max too_long no_lf no_cr short =
+  rw (scan_round_trip line rest max no_lf no_cr short) (rw (take_front line (13 ∷ 10 ∷ rest)) refl)
+
+-- ---- The request line and field lines
+
+find_at : (xs ys : List ℕ) (needle : ℕ)
+    → find_byte xs needle ≡ None → find_byte (xs ++ (needle ∷ ys)) needle ≡ Some (length xs)
+find_at xs ys needle miss =
+  let here : eqb needle needle ≡ true = grind in
+  let first : find_byte (needle ∷ ys) needle ≡ Some 0 = find_cons needle ys needle ∙ rw here refl in
+  find_after xs (needle ∷ ys) needle miss ∙ ap (shift_by (length xs)) first ∙ ap Some omega
+
+drop_front : (xs ys : List ℕ) (y : ℕ) → drop (length xs + 1) (xs ++ (y ∷ ys)) ≡ ys
+drop_front [] ys y = refl
+drop_front (x ∷ xs) ys y =
+  let k : length (x ∷ xs) + 1 ≡ suc (length xs + 1) = omega in
+  ap (λ j. drop j (x ∷ (xs ++ (y ∷ ys)))) k ∙ drop_front xs ys y
+
+version_has_no_sp : (v : parse-Version-Value) → has_byte (version_wire v) 32 ≡ false
+unfolding has_byte
+version_has_no_sp Http10 = refl
+version_has_no_sp Http11 = refl
+
+version_reads : (v : parse-Version-Value) → (c : ℕ) × (http_version (version_wire v) ≡ Some c) × (version_of c ≡ v)
+unfolding http_version
+version_reads Http10 = (0, refl, refl)
+version_reads Http11 = (1, refl, refl)
+
+-- A token method and a request target, as `request_line_wire` writes them, read back.
+pub request_line_round_trip : (m t : List ℕ) (v : parse-Version-Value)
+    → token m ≡ true → request_target t ≡ true
+    → request_line_t (request_line_wire m t v) ≡ Ok (m, t, v)
+unfolding request_line_t request_line
+request_line_round_trip m t v good_m good_t =
+  let m_sp : find_byte m 32 ≡ None = all_miss tchar m 32 (grind only good_m) refl in
+  let t_sp : find_byte t 32 ≡ None = all_miss visible_target_byte t 32 (grind only good_t) refl in
+  let tail = t ++ (32 ∷ version_wire v) in
+  let line = m ++ (32 ∷ tail) in
+  let first : find_byte line 32 ≡ Some (length m) = find_at m tail 32 m_sp in
+  let method : take (length m) line ≡ m = take_front m (32 ∷ tail) in
+  let rest : drop (length m + 1) line ≡ tail = drop_front m tail 32 in
+  let second : find_byte tail 32 ≡ Some (length t) = find_at t (version_wire v) 32 t_sp in
+  let target : take (length t) tail ≡ t = take_front t (32 ∷ version_wire v) in
+  let version : drop (length t + 1) tail ≡ version_wire v = drop_front t (version_wire v) 32 in
+  let vr = version_reads v in
+  let not_m : not (token m) ≡ false = rw good_m refl in
+  let not_t : not (request_target t) ≡ false = rw good_t refl in
+  rw first (rw method (rw rest (rw second (rw target (rw version
+    (rw (version_has_no_sp v) (rw not_m (rw not_t (rw vr.1 (rw vr.2 refl))))))))))
+
+-- No tchar is a space or a tab, so a token's first byte is not OWS.
+first_not_ows : (name ys : List ℕ) → token name ≡ true → ows_byte (get_or (name ++ ys) 0 0) ≡ false
+first_not_ows [] ys bad = absurd (grind only bad)
+first_not_ows (x ∷ xs) ys good = grind only good
+
+-- A token name and a value with no OWS at either end, all field bytes, read back with the
+-- name in lower case.
+pub field_line_round_trip : (name value : List ℕ)
+    → token name ≡ true → all field_byte value ≡ true → trim_ows value ≡ value
+    → field_line_t (field_line_wire name value) ≡ Ok (in_lowercase name, value)
+unfolding field_line_t field_line
+field_line_round_trip name value good_name good_value trimmed =
+  let line = name ++ (58 ∷ (32 ∷ value)) in
+  let no_fold : (leb 1 (length line) && ows_byte (get_or line 0 0)) ≡ false =
+    rw (first_not_ows name (58 ∷ (32 ∷ value)) good_name) (grind) in
+  let colon_free : find_byte name 58 ≡ None = all_miss tchar name 58 (grind only good_name) refl in
+  let colon : find_byte line 58 ≡ Some (length name) = find_at name (32 ∷ value) 58 colon_free in
+  let named : take (length name) line ≡ name = take_front name (58 ∷ (32 ∷ value)) in
+  let raw : drop (length name + 1) line ≡ 32 ∷ value = drop_front name (32 ∷ value) 58 in
+  let trim : trim_ows (32 ∷ value) ≡ value = rw (drops_ows 32 value refl) trimmed in
+  let not_name : not (token name) ≡ false = rw good_name refl in
+  let not_value : not (all field_byte value) ≡ false = rw good_value refl in
+  rw no_fold (rw colon (rw named (rw raw (rw not_name (rw trim (rw not_value refl))))))
+
+-- ---- A whole request
+
+-- The fields a request may carry for the round trip: token names already in lower case,
+-- values of field bytes with no OWS at the ends, each line at most `max` long.
+abbrev FieldsOk : ℕ → List (List ℕ × List ℕ) → Type 0
+FieldsOk max [] = ⊤
+FieldsOk max (nv ∷ rest) =
+  (token nv.0 ≡ true) × (in_lowercase nv.0 ≡ nv.0) × (all field_byte nv.1 ≡ true)
+  × (trim_ows nv.1 ≡ nv.1) × (length (field_line_wire nv.0 nv.1) ≤ max) × FieldsOk max rest
+
+as_suc : (k : ℕ) → 1 ≤ k → suc (k - 1) ≡ k
+as_suc k pos = omega
+
+drop_line : (line z : List ℕ) → drop (length line + 2) (line ++ (13 ∷ (10 ∷ z))) ≡ z
+drop_line [] z = refl
+drop_line (x ∷ xs) z =
+  let k : length (x ∷ xs) + 2 ≡ suc (length xs + 2) = omega in
+  ap (λ j. drop j (x ∷ (xs ++ (13 ∷ (10 ∷ z))))) k ∙ drop_line xs z
+
+miss_both : (xs ys : List ℕ) (needle : ℕ)
+    → find_byte xs needle ≡ None → find_byte ys needle ≡ None → find_byte (xs ++ ys) needle ≡ None
+miss_both xs ys needle a b = find_after xs ys needle a ∙ rw b refl
+
+-- Two bytes that are not the needle, then a list without it.
+miss_two : (a b : ℕ) (ys : List ℕ) (needle : ℕ) → eqb a needle ≡ false → eqb b needle ≡ false
+    → find_byte ys needle ≡ None → find_byte (a ∷ (b ∷ ys)) needle ≡ None
+miss_two a b ys needle na nb rest =
+  let inner : find_byte (b ∷ ys) needle ≡ None =
+    find_cons b ys needle ∙ rw nb (rw rest refl) in
+  find_cons a (b ∷ ys) needle ∙ rw na (rw inner refl)
+
+field_no_break : (name value : List ℕ) (needle : ℕ)
+    → token name ≡ true → all field_byte value ≡ true → tchar needle ≡ false → field_byte needle ≡ false
+    → eqb 58 needle ≡ false → eqb 32 needle ≡ false
+    → find_byte (field_line_wire name value) needle ≡ None
+field_no_break name value needle gn gv tn fn n58 n32 =
+  miss_both name (58 ∷ (32 ∷ value)) needle (all_miss tchar name needle (grind only gn) tn)
+    (miss_two 58 32 value needle n58 n32 (all_miss field_byte value needle gv fn))
+
+name_nonempty : (name ys : List ℕ) → token name ≡ true → eqb (length (name ++ ys)) 0 ≡ false
+name_nonempty [] ys bad = absurd (grind only bad)
+name_nonempty (x ∷ xs) ys good = grind
+
+-- The field lines, then the empty line: the head ends after the empty line.
+head_fields : (fs acc : List (List ℕ × List ℕ)) (g : ℕ) (lim : parse-Limits-Value) (buf tail : List ℕ)
+    (pos counted : ℕ) (m t : List ℕ) (v : parse-Version-Value) (f : parse-Framing-Value)
+    → FieldsOk lim.max_header_line fs
+    → length fs ≤ g
+    → length acc + length fs ≤ lim.max_headers
+    → counted + length (fields_lines fs) + 2 ≤ lim.max_head_bytes
+    → drop pos buf ≡ fields_lines fs ++ (13 ∷ (10 ∷ tail))
+    → framing_t (acc ++ fs) v ≡ Ok f
+    → head_from (suc g) lim buf pos counted Headers m t v acc
+      ≡ Ok (Some (head_record m t v (acc ++ fs) f, pos + length (fields_lines fs) + 2))
+unfolding head_from head_line_of
+head_fields [] acc g lim buf tail pos counted m t v f ok short room fit at framed =
+  let line : line_of (drop pos buf) lim.max_header_line HeaderLineTooLong ≡ Ok (Some []) =
+    rw at (line_round_trip [] tail lim.max_header_line HeaderLineTooLong refl refl omega) in
+  let size : ltb (lim.max_head_bytes - counted) (0 + 2) ≡ false = grind only fit in
+  let whole : acc ++ [] ≡ acc = append-nil acc in
+  let framed0 : framing_t acc v ≡ Ok f = ap (λ fs. framing_t fs v) (sym whole) ∙ framed in
+  rw line (rw size (rw framed0 (rw whole refl)))
+head_fields (nv ∷ rest) acc g lim buf tail pos counted m t v f ok short room fit at framed =
+  let name = nv.0 in
+  let value = nv.1 in
+  let line = field_line_wire name value in
+  let after = fields_lines rest ++ (13 ∷ (10 ∷ tail)) in
+  let at1 : drop pos buf ≡ line ++ (13 ∷ (10 ∷ after)) =
+    at ∙ append_assoc line (13 ∷ (10 ∷ fields_lines rest)) (13 ∷ (10 ∷ tail)) in
+  let no_lf : find_byte line 10 ≡ None = field_no_break name value 10 ok.0 ok.2 refl refl refl refl in
+  let no_cr : find_byte line 13 ≡ None = field_no_break name value 13 ok.0 ok.2 refl refl refl refl in
+  let got : line_of (drop pos buf) lim.max_header_line HeaderLineTooLong ≡ Ok (Some line) =
+    rw at1 (line_round_trip line after lim.max_header_line HeaderLineTooLong no_lf no_cr ok.4) in
+  let grown : length (fields_lines (nv ∷ rest)) ≡ length line + 2 + length (fields_lines rest) =
+    length-append line (13 ∷ (10 ∷ fields_lines rest)) ∙ omega in
+  let size : ltb (lim.max_head_bytes - counted) (length line + 2) ≡ false = grind only (fit, grown) in
+  let some_line : eqb (length line) 0 ≡ false = name_nonempty name (58 ∷ (32 ∷ value)) ok.0 in
+  let under : leb lim.max_headers (length acc) ≡ false = grind only room in
+  let parsed : field_line_t line ≡ Ok (name, value) =
+    field_line_round_trip name value ok.0 ok.2 ok.3 ∙ ap (λ n. Ok (n, value)) ok.1 in
+  let next_at : drop (pos + length line + 2) buf ≡ after =
+    ap (λ k. drop k buf) (omega) ∙ sym (drop-drop (length line + 2) pos buf) ∙ ap (drop (length line + 2)) at1
+      ∙ drop_line line after in
+  let framed1 : framing_t ((acc ++ (nv ∷ [])) ++ rest) v ≡ Ok f =
+    ap (λ fs. framing_t fs v) (append_assoc acc (nv ∷ []) rest) ∙ framed in
+  let more : head_from (suc (g - 1)) lim buf (pos + length line + 2) (counted + length line + 2) Headers m t v
+        (acc ++ (nv ∷ []))
+      ≡ Ok (Some (head_record m t v ((acc ++ (nv ∷ [])) ++ rest) f,
+           pos + length line + 2 + length (fields_lines rest) + 2)) =
+    head_fields rest (acc ++ (nv ∷ [])) (g - 1) lim buf tail (pos + length line + 2) (counted + length line + 2)
+      m t v f ok.5 (omega only short) (rw (length-append acc (nv ∷ [])) (omega only room)) (omega only (fit, grown))
+      next_at framed1 in
+  let fuel : suc (g - 1) ≡ g = as_suc g (omega only short) in
+  let joined : (acc ++ (nv ∷ [])) ++ rest ≡ acc ++ (nv ∷ rest) = append_assoc acc (nv ∷ []) rest in
+  let ended : pos + length line + 2 + length (fields_lines rest) + 2 ≡ pos + length (fields_lines (nv ∷ rest)) + 2 =
+    omega only grown in
+  rw got (rw size (rw some_line (rw under (rw parsed (rw (sym fuel)
+    (more ∙ rw joined (rw ended refl)))))))
+
+
+version_no_break : (v : parse-Version-Value) (needle : ℕ) → eqb needle 13 || eqb needle 10 ≡ true
+    → find_byte (version_wire v) needle ≡ None
+version_no_break Http10 needle is = grind only is
+version_no_break Http11 needle is = grind only is
+
+line_no_break : (m t : List ℕ) (v : parse-Version-Value) (needle : ℕ)
+    → token m ≡ true → request_target t ≡ true → (eqb needle 13 || eqb needle 10) ≡ true
+    → find_byte (request_line_wire m t v) needle ≡ None
+line_no_break m t v needle good_m good_t is =
+  let sp : eqb 32 needle ≡ false = grind only is in
+  let after_t : find_byte (32 ∷ version_wire v) needle ≡ None =
+    find_cons 32 (version_wire v) needle ∙ rw sp (rw (version_no_break v needle is) refl) in
+  let t_part : find_byte (t ++ (32 ∷ version_wire v)) needle ≡ None =
+    miss_both t (32 ∷ version_wire v) needle
+      (all_miss visible_target_byte t needle (grind only good_t) (grind only is)) after_t in
+  let after_m : find_byte (32 ∷ (t ++ (32 ∷ version_wire v))) needle ≡ None =
+    find_cons 32 (t ++ (32 ∷ version_wire v)) needle ∙ rw sp (rw t_part refl) in
+  miss_both m (32 ∷ (t ++ (32 ∷ version_wire v))) needle
+    (all_miss tchar m needle (grind only good_m) (grind only is)) after_m
+
+-- The request line, then the fields: the whole head.
+head_request : (g : ℕ) (lim : parse-Limits-Value) (buf tail : List ℕ) (pos : ℕ) (m t : List ℕ)
+    (v : parse-Version-Value) (fields : List (List ℕ × List ℕ)) (f : parse-Framing-Value)
+    → token m ≡ true → request_target t ≡ true
+    → length (request_line_wire m t v) ≤ lim.max_request_line
+    → FieldsOk lim.max_header_line fields
+    → length fields < g
+    → length fields ≤ lim.max_headers
+    → length (request_line_wire m t v) + 2 + length (fields_lines fields) + 2 ≤ lim.max_head_bytes
+    → drop pos buf ≡ request_line_wire m t v ++ (13 ∷ (10 ∷ (fields_lines fields ++ (13 ∷ (10 ∷ tail)))))
+    → framing_t fields v ≡ Ok f
+    → head_from (suc g) lim buf pos 0 RequestLine [] [] Http11 []
+      ≡ Ok (Some (head_record m t v fields f,
+           pos + length (request_line_wire m t v) + 2 + length (fields_lines fields) + 2))
+unfolding head_from head_line_of
+head_request g lim buf tail pos m t v fields f good_m good_t rl_short ok short room fit at framed =
+  let line = request_line_wire m t v in
+  let after = fields_lines fields ++ (13 ∷ (10 ∷ tail)) in
+  let got : line_of (drop pos buf) lim.max_request_line RequestLineTooLong ≡ Ok (Some line) =
+    rw at (line_round_trip line after lim.max_request_line RequestLineTooLong
+      (line_no_break m t v 10 good_m good_t refl) (line_no_break m t v 13 good_m good_t refl) rl_short) in
+  let size : ltb (lim.max_head_bytes - 0) (length line + 2) ≡ false = grind only fit in
+  let some_line : eqb (length line) 0 ≡ false = name_nonempty m (32 ∷ (t ++ (32 ∷ version_wire v))) good_m in
+  let parsed : request_line_t line ≡ Ok (m, t, v) = request_line_round_trip m t v good_m good_t in
+  let next_at : drop (pos + length line + 2) buf ≡ after =
+    ap (λ k. drop k buf) (omega) ∙ sym (drop-drop (length line + 2) pos buf) ∙ ap (drop (length line + 2)) at
+      ∙ drop_line line after in
+  let fuel : suc (g - 1) ≡ g = as_suc g (omega only short) in
+  let more : head_from (suc (g - 1)) lim buf (pos + length line + 2) (0 + length line + 2) Headers m t v []
+      ≡ Ok (Some (head_record m t v ([] ++ fields) f, pos + length line + 2 + length (fields_lines fields) + 2)) =
+    head_fields fields [] (g - 1) lim buf tail (pos + length line + 2) (0 + length line + 2) m t v f ok
+      (omega only short) (omega only room) (omega only fit) next_at framed in
+  rw got (rw size (rw some_line (rw parsed (rw (sym fuel) more))))
+
+-- How the fields frame the body, for the round trip: no framing field and no body, or a
+-- `content-length` of the body's length within the limit. A chunked body is not covered.
+abbrev BodyFits : ℕ → parse-Framing-Value → List ℕ → Type 0
+BodyFits limit types.None body = body ≡ []
+BodyFits limit (Length n) body = (length body ≡ n) × (n ≤ limit)
+BodyFits limit Chunked body = ⊥
+
+body_back : (k limit : ℕ) (lim : parse-Limits-Value) (f : parse-Framing-Value) (buf body rest : List ℕ) (p : ℕ)
+    → 1 ≤ k → BodyFits limit f body → drop p buf ≡ body ++ rest
+    → body_from (suc k) lim limit f buf p BodyStart [] ≡ Ok (Some (body, p + length body))
+unfolding body_from
+body_back k limit lim types.None buf body rest p one fits at =
+  rw fits (ap (λ e. Ok (Some ([], e))) omega)
+body_back k limit lim (Length n) buf body rest p one fits at =
+  let ok : ltb limit (0 + n) ≡ false = grind only fits.1 in
+  let fuel : suc (k - 1) ≡ k = as_suc k one in
+  let long : ltb (length (drop p buf)) n ≡ false =
+    rw at (rw (length-append body rest) (grind only fits.0)) in
+  let taken : take n (drop p buf) ≡ body = rw at (rw (sym fits.0) (take_front body rest)) in
+  rw ok (rw (sym fuel) (rw long (rw taken (ap (λ e. Ok (Some (body, e))) (rw fits.0 refl)))))
+body_back k limit lim Chunked buf body rest p one fits at = absurd fits
+
+fl_len : (fields : List (List ℕ × List ℕ)) → length fields ≤ length (fields_lines fields)
+fl_len [] = omega
+fl_len (nv ∷ rest) =
+  let grown : length (fields_lines (nv ∷ rest)) ≡ length (field_line_wire nv.0 nv.1) + 2 + length (fields_lines rest) =
+    length-append (field_line_wire nv.0 nv.1) (13 ∷ (10 ∷ fields_lines rest)) ∙ omega in
+  omega only (grown, fl_len rest)
+
+-- Serialize, then parse: a request whose parts are valid and within the limits reads back
+-- as itself, and the parser takes exactly its bytes, whatever follows.
+pub request_round_trip : (m t : List ℕ) (v : parse-Version-Value) (fields : List (List ℕ × List ℕ))
+    (body rest : List ℕ) (lim : parse-Limits-Value) (limit : ℕ) (f : parse-Framing-Value)
+    → token m ≡ true → request_target t ≡ true
+    → length (request_line_wire m t v) ≤ lim.max_request_line
+    → FieldsOk lim.max_header_line fields
+    → length fields ≤ lim.max_headers
+    → length (request_line_wire m t v) + 2 + length (fields_lines fields) + 2 ≤ lim.max_head_bytes
+    → framing_t fields v ≡ Ok f
+    → BodyFits limit f body
+    → request (request_wire m t v fields body ++ rest) lim limit
+      ≡ Ok (Some (record { head = head_record m t v fields f; body = body }, length (request_wire m t v fields body)))
+unfolding request request_at
+request_round_trip m t v fields body rest lim limit f good_m good_t rl_short ok room fit framed fits =
+  let line = request_line_wire m t v in
+  let lines = fields_lines fields in
+  let input = request_wire m t v fields body ++ rest in
+  let tail = body ++ rest in
+  let shape : input ≡ line ++ (13 ∷ (10 ∷ (lines ++ (13 ∷ (10 ∷ tail))))) =
+    append_assoc line (13 ∷ (10 ∷ (lines ++ (13 ∷ (10 ∷ body))))) rest
+      ∙ ap (λ z. line ++ (13 ∷ (10 ∷ z))) (append_assoc lines (13 ∷ (10 ∷ body)) rest) in
+  let wire_len : length (request_wire m t v fields body) ≡ length line + 2 + length lines + 2 + length body =
+    length-append line (13 ∷ (10 ∷ (lines ++ (13 ∷ (10 ∷ body)))))
+      ∙ ap (λ k. length line + suc (suc k)) (length-append lines (13 ∷ (10 ∷ body))) ∙ omega in
+  let in_len : length input ≡ length (request_wire m t v fields body) + length rest =
+    length-append (request_wire m t v fields body) rest in
+  let head_end = 0 + length line + 2 + length lines + 2 in
+  let head : head_from (suc (length input - 0)) lim input 0 0 RequestLine [] [] Http11 []
+      ≡ Ok (Some (head_record m t v fields f, head_end)) =
+    head_request (length input - 0) lim input tail 0 m t v fields f good_m good_t rl_short ok
+      (omega only (in_len, wire_len, fl_len fields)) room fit shape framed in
+  let body_at : drop head_end input ≡ body ++ rest =
+    ap (λ k. drop k input) (omega) ∙ sym (drop-drop (length lines + 2) (length line + 2) input)
+      ∙ ap (λ z. drop (length lines + 2) (drop (length line + 2) z)) shape
+      ∙ ap (drop (length lines + 2)) (drop_line line (lines ++ (13 ∷ (10 ∷ tail))))
+      ∙ drop_line lines tail in
+  let measure_pos : 1 ≤ body_measure input head_end BodyStart = omega in
+  let got : body_from (suc (body_measure input head_end BodyStart)) lim limit f input head_end BodyStart []
+      ≡ Ok (Some (body, head_end + length body)) =
+    body_back (body_measure input head_end BodyStart) limit lim f input body rest head_end measure_pos fits body_at in
+  let ends : head_end + length body ≡ length (request_wire m t v fields body) = omega only wire_len in
+  rw head (rw got (ap (λ e. Ok (Some (record { head = head_record m t v fields f; body = body }, e))) ends))
+
+-- The same request anywhere in a buffer, such as after an earlier pipelined request.
+pub request_at_round_trip : (buf : List ℕ) (p : ℕ) (m t : List ℕ) (v : parse-Version-Value)
+    (fields : List (List ℕ × List ℕ)) (body rest : List ℕ) (lim : parse-Limits-Value) (limit : ℕ)
+    (f : parse-Framing-Value)
+    → drop p buf ≡ request_wire m t v fields body ++ rest
+    → token m ≡ true → request_target t ≡ true
+    → length (request_line_wire m t v) ≤ lim.max_request_line
+    → FieldsOk lim.max_header_line fields
+    → length fields ≤ lim.max_headers
+    → length (request_line_wire m t v) + 2 + length (fields_lines fields) + 2 ≤ lim.max_head_bytes
+    → framing_t fields v ≡ Ok f
+    → BodyFits limit f body
+    → request_at buf p lim limit
+      ≡ Ok (Some (record { head = head_record m t v fields f; body = body }, p + length (request_wire m t v fields body)))
+request_at_round_trip buf p m t v fields body rest lim limit f at good_m good_t rl_short ok room fit framed fits =
+  request_shift buf p lim limit
+    ∙ ap (λ b. shift p (request b lim limit)) at
+    ∙ ap (shift p) (request_round_trip m t v fields body rest lim limit f good_m good_t rl_short ok room fit framed fits)
+
+-- ---- The framing premise
+
+-- One `content-length` field holding `decimal_digits n` and no `transfer-encoding`
+-- frames a body of `n` bytes, for either version.
+pub content_length_frames : (fields : List (List ℕ × List ℕ)) (v : parse-Version-Value) (n : ℕ)
+    → count_name fields transfer_encoding_name ≡ 0
+    → count_name fields content_length_name ≡ 1
+    → first_value fields content_length_name ≡ Some (decimal_digits n)
+    → n < 18446744073709551616
+    → framing_t fields v ≡ Ok (Length n)
+unfolding framing_t framing
+content_length_frames fields v n no_te one_cl value fits =
+  rw no_te (rw one_cl (rw value (rw (decimal_round_trip n fits) refl)))
+
+-- No framing field frames no body.
+pub no_framing : (fields : List (List ℕ × List ℕ)) (v : parse-Version-Value)
+    → count_name fields transfer_encoding_name ≡ 0
+    → count_name fields content_length_name ≡ 0
+    → framing_t fields v ≡ Ok types.None
+unfolding framing_t framing
+no_framing fields v no_te no_cl = rw no_te (rw no_cl refl)

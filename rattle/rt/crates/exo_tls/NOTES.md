@@ -22,17 +22,21 @@ Native crates with contracts, where one is merged and its API fits:
 - `//rt/crates/exo_x25519:exo_x25519_rt`: `public_key` and `shared_secret` with the
   RFC 7748 ladder as their contract.
 - `//rt/crates/exo_trust:exo_trust_rt`: `verify_server`, `parse_host`, `TrustStore`.
-  It is re-exported as `exo_trust`, the twin's name.
+  It is re-exported as `exo_trust`, the twin's name. `verify_server` is total, and its
+  `trusted` clause says that `Ok` means `specs.chain_trusted`: a path from the leaf to a
+  store anchor with every signature verified (over `exo_rsa_rt` and `exo_ecdsa_rt`), the
+  leaf valid at `now` and naming the host.
 
 - `//rt/crates/exo_x509:exo_x509_rt`: the leaf is parsed with its `parse` (total,
-  fails closed), so a parse error is the `X509Error` that `exo_trust_rt`'s
-  `TrustError::BadCertificate` holds. `verify_signature` checks the CertificateVerify;
-  it calls the dialect RSA and ECDSA crates and has no functional contract.
+  fails closed, `CertIs der leaf`), so a parse error is the `X509Error` that
+  `exo_trust_rt`'s `TrustError::BadCertificate` holds. `verify_signature` (total) checks
+  the CertificateVerify; its `ok` clause is `specs.Verified alg key message signature`,
+  over `exo_rsa_rt`'s RSASSA-PSS and `exo_ecdsa_rt`'s ECDSA.
 
-No Rust-dialect crate is a library dependency any more. `exo_x509_rt` and
-`exo_trust_rt` still call the dialect RSA and ECDSA crates inside, so their callers here
-stay `#[unconfined]` (see Open goals). When the `exo_rsa`/`exo_ecdsa` follow-ups give
-`verify_signature` a contract, those callers can be revisited.
+No Rust-dialect crate is a library dependency, and every function is `#[total]` except
+the OS edge (`Entropy::from_os`, `unix_now`, `TlsStream::connect`). In the tests, only
+the 13 functions of `src/differential.rt` that call the Rust-dialect twin (or
+`//rust/crates/exo_hkdf`) are `#[unconfined]`; the rest are confined.
 
 `test_deps`: `//rust/crates/exo_tls` (the twin) and `//rust/crates/exo_hkdf`.
 
@@ -48,6 +52,13 @@ stay `#[unconfined]` (see Open goals). When the `exo_rsa`/`exo_ecdsa` follow-ups
 - `specs/Keys.antt`: HKDF-Expand-Label, Derive-Secret and the secrets of RFC 8446
   section 7, over `exo_hkdf_rt`'s `hmac_sha256`, `hkdf_extract` and `hkdf_expand`;
   `ecdhe`, over `exo_x25519_rt`'s `x25519_value`.
+- `specs/Wire.antt`: the bytes of the parsed messages: `be16`, `be24`, the Certificate
+  body (`certificate_body`), the CertificateVerify body, an extension list
+  (`extensions_of`), the ServerHello with its key share (`server_hello_key`), and what
+  CertificateVerify signs (`verify_content`).
+- `specs/Auth.antt`: which SignatureScheme fits which key (`scheme_fits`), the leaf's
+  signature (`leaf_signed`) and the server's authentication (`server_authenticated`),
+  over `exo_x509_rt`'s `CertIs` and `Verified` and `exo_trust_rt`'s `chain_trusted`.
 - `specs/Record.antt`: the record nonce, the protected record's header, the sealed
   record, and what an accepted record holds, over `exo_chacha_rt`'s `xor_stream`,
   `chacha20_block` and `aead_tag`.
@@ -56,6 +67,9 @@ stay `#[unconfined]` (see Open goals). When the `exo_rsa`/`exo_ecdsa` follow-ups
   `decrypted` clauses.
 - `proofs/Alpn.antt`: the ALPN choice is offered.
 - `proofs/Handshake.antt`: `handshake`'s `keyed` and `finished` clauses.
+- `proofs/Auth.antt`: `handshake`'s `authentic` and `key_share` clauses.
+- `proofs/Wire.antt`: what the `Reader` reads, and the encodings of the Certificate,
+  CertificateVerify, extension list and ServerHello; `verify_content`.
 - `proofs/Invariants.antt`, `proofs/Lib.antt`: loop invariants and answers.
 - `src/tests.rt`, `src/tests/*.rt`: the twin's tests and new ones.
 - `src/differential.rt`: differential tests against the twin.
@@ -143,12 +157,74 @@ is `#[total]` and equals its spec in `specs/Keys.antt`:
   fails `record_nonce`; the empty header in place of the record's in `specs.authentic`
   fails `open`'s `authentic`; and the client's handshake secret in place of the
   server's in `finished` fails `handshake` (each at its grind, on the proof).
+  Part 4: group 30 for 29 in `specs.server_hello_key` fails `server_hello`'s proof;
+  dropping the zero byte from `specs.verify_content` fails `verify_content`; 1283 for
+  1027 in `ec_scheme` fails `verify_algorithm`; `!trusted.is_ok()` for the chain
+  verdict fails `authentic` (the verdict step); the CertificateVerify inside the signed
+  transcript fails `authentic`; length 31 for the random fails `server_hello`;
+  swapping `AlertReceived` and `Broken` in `record_failure` fails it; and swapping the
+  stream's read and write secrets fails `connect_with`'s `keyed`.
 
 **The ALPN protocol chosen was offered.** `wire::offered` returning true implies
 `specs.Offered offered name` (one of the offered `&str`s has exactly those bytes).
 `encrypted_extensions`' `offered` clause: `Ok (Some p)` only if `specs.Offered alpn p`.
 It carries to `handshake` (`alpn_offered`), `connect_with` (`alpn_offered`: the stream's
 `alpn` was in `config.alpn`), and `TlsStream::alpn` returns that field.
+
+**The server is authenticated (sections 4.4.2, 4.4.3).** `handshake`'s `authentic`
+clause, on `Ok d`: `specs.server_authenticated anchors d.certificate.1
+d.certificate_verify.1 (transcript_hash (ClientHello ++ ServerHello ++
+EncryptedExtensions ++ CertificateRequest ++ Certificate)) host now`. That is, there is
+a chain such that
+- the Certificate message's body (after its 4-byte header) is `certificate_body chain`,
+  the bytes that encode it (`wire::certificate`'s `encodes`);
+- `exo_trust_rt`'s `chain_trusted` holds for that chain, the store's anchors, the host
+  and `now` (the `Chain` verdict passed, so `verify_server` returned `Ok`: `advance`'s
+  `rejected` and `verify_server`'s `trusted`);
+- the chain's first entry is the DER of a certificate `leaf` (`exo_x509_rt::parse`'s
+  `fields`: `CertIs der leaf`), and the CertificateVerify body is
+  `certificate_verify_body scheme signature`, where `scheme` names an algorithm that fits
+  the leaf's key (`specs.scheme_fits`: 0x0403 with P-256, 0x0503 with P-384, 0x0804 to
+  0x0806 with RSA; `verify_algorithm`'s `fits`), and `exo_x509_rt`'s `Verified` holds
+  for that algorithm, the leaf's key, `verify_content hash` (64 spaces, the context
+  string, a zero byte, the hash; `wire::verify_content`) and the signature (the
+  `Signature` verdict passed, so `verify_signature` returned `Ok`).
+
+**The key share is the ServerHello's.** `handshake`'s `key_share` clause, on `Ok d`:
+`specs.server_hello_key (drop 4 d.server_hello.1) entropy.session_id d.server_share.1`.
+The ServerHello body is legacy_version 0x0303, a 32-byte random, the session id echoed,
+cipher suite 0x1303, compression 0 and an extension list, and one of its extensions is
+key_share (51) with group x25519 (29) and `d.server_share.1` as its 32-byte
+key_exchange. With `keyed`, the shared secret is X25519 of our key and that key.
+`wire::Reader`'s reads say what they consumed (`take pos bytes` grows by the bytes
+read), so each parser's result is tied to the bytes: `certificate`, `certificate_verify`,
+`extensions` and `server_hello` have `encodes` / `key_share` clauses.
+
+**The public `connect_with` carries all of it.** `TlsStream` keeps a ghost
+`HandshakeLog` (`Seen` copies, no runtime cost) of the trace, the X25519 secret and key
+share, the handshake traffic secrets and each handshake message. On `Ok t`,
+`connect_with` ensures `authenticated` (the trace runs to `Connected` and passed the
+chain, signature and Finished MAC checks), `keyed` (`ecdhe`, the handshake secrets, and
+`t.write_secret` / `t.read_secret` as the client / server application traffic
+secrets), `finished`, `key_share` and `authentic`, all over `t.log`, as well as `live`
+and `alpn_offered`. `run_handshake` passes `handshake`'s clauses through.
+
+**A failed handshake is in the trace.** `connect_with` runs the handshake through
+`run_handshake`, which owns nothing but passes a fresh state and trace to `handshake`
+and, on `Err`, records the failure with `record_failure`: `AlertReceived` when the
+error is the server's alert (`TlsError::Alert`, from a well-formed two-byte alert
+record), `Broken` otherwise (a malformed alert record is `Protocol("malformed alert")`,
+so `Broken`). Its contract: the
+state is always `specs.run WaitServerHello trace`; on `Err e` the state is `Failed`
+and the trace ends with `AlertReceived` (if `e` is `Alert c`) or `Broken` (if not); on
+`Ok` the state is `Connected`.
+
+**The driver is total.** `handshake`, `run_handshake`, `connect_with`, `recv`, `send`,
+`close`, the record and message readers, the `Read`/`Write` impls and the error
+formatters are `#[total]`: every loop has a measure. Retries on `Interrupted` are
+bounded (`MAX_INTERRUPTS`), `next_message` drops at most 8 ChangeCipherSpec records
+and the buffer only grows to its bound, and `fill` reads at most
+`MAX_RECORDS_WITHOUT_DATA` records without application data.
 
 **Record parsing is bounded.**
 - `record::check_header` accepts every header that `specs.header_ok` accepts, and it
@@ -188,28 +264,21 @@ It carries to `handshake` (`alpn_offered`), `connect_with` (`alpn_offered`: the 
 
 ## Open goals
 
-- The meaning of the chain and signature verdicts. `Verdict(Chain, ..)` is
-  `exo_trust_rt::verify_server(..).is_ok()`. Its contract says that `Ok` needs a chain
-  of 1 to 16 certificates, a non-empty store, a leaf that `exo_x509_rt::parse` accepts
-  (fails closed) and a store anchor that does too. It does not say that the path
-  checks are right: host matching (`matches_dns_name`, `matches_ip`) has no functional
-  contract, and the signature checks, like `exo_x509_rt::verify_signature` for
-  `Verdict(Signature, ..)`, call the dialect RSA and ECDSA crates. The proofs show that
-  `Connected` needs three passing verdicts, not that those checks are right.
-- That the server's key share in `keyed` is the one in the ServerHello bytes:
-  `wire::server_hello` has no contract on the key it returns.
-- Totality of the driver (`handshake`, `connect_with`, `recv`, `send`, the record
-  reader): they do IO through the stream, or call `exo_trust_rt`/`exo_x509_rt`, whose
-  signature checks call the dialect RSA and ECDSA crates.
-  `Handshake::next_message`, `read_more`, `read_message`, `send_alert`,
-  `post_handshake_messages` and `fill` were `#[unconfined]` only because the record
-  layer called the dialect `exo_chacha`; they are confined now. `close`, `fail` and
-  `io_error` stay unconfined, since they box a `TlsError` into an `io::Error`, whose
-  formatter calls `TrustError`'s.
-- The received alert is not recorded in the trace. A handshake alert stops the driver
-  through `handshake_record`'s error before the next `advance`, so no `Done` is ever
-  built. `AlertReceived` and `Broken` exist so that the model states the rule.
 - Constant time (`ct_eq`, X25519) is not a property Rattle can state.
+- The validity check of `chain_trusted` is about the notBefore and notAfter that
+  `exo_x509_rt::parse` returned; exo_x509_rt does not specify how it reads those times
+  from the DER (see exo_trust_rt's notes). Every other field is tied to the DER by
+  `CertIs`.
+- `server_hello_key` says that one of the ServerHello's extensions is the key share with
+  that key. That no extension repeats (`wire::extensions` refuses repeats), that
+  supported_versions is TLS 1.3, and that the random is not the HelloRetryRequest value
+  are checked by the code but not stated in the clause.
+- The clauses over the logged messages (`key_share`, `authentic`) constrain the bytes
+  after each message's 4-byte header. That the header holds the right type (2, 11, 15)
+  and length follows from `read_message`'s `whole` clause and the `Got(kind)` events,
+  but no public clause states it, though those bytes are in the transcript hash.
+- On `Err`, the failure trace (`run_handshake`'s `alert` / `broken`) is a local of
+  `connect_with` and is dropped there; only a connected `TlsStream` keeps its trace.
 
 ## Deliberate differences from the twin
 
@@ -217,9 +286,22 @@ It carries to `handshake` (`alpn_offered`), `connect_with` (`alpn_offered`: the 
   leaves it usable. Failing closed is what the `fails_closed` clause states.
 - `read_some` treats a reader that claims more bytes than the buffer as an error
   (`Protocol`). The twin would panic on the slice.
-- `TlsError`'s `Debug` is written by hand (`#[unconfined]`), because the derived one
-  would call `TrustError`'s unconfined formatter from confined code. It prints the
-  same text.
+- `TlsError`'s `Debug` is written by hand (`#[total]`), as the twin's derived one. It
+  prints the same text.
+- `TlsError`'s `Display` text is made by `error_text`, which writes out exo_trust_rt's
+  and exo_x509_rt's `Display` texts (`push_trust_text`, `x509_text`) so that the
+  formatter is total. The differential tests compare the texts with the twin's.
+- `io_error` builds the `io::Error` from that text (a `String`), where the twin boxes
+  the `TlsError`. The `Display` is the same; the `io::Error`'s `Debug` shows the text
+  rather than the variant, and `get_ref` gives a `String`, not a `TlsError`.
+- `read_some` retries on `Interrupted` at most `MAX_INTERRUPTS` (2^20) times in a row,
+  then returns the error. The twin retries forever. After the handshake the error goes
+  through `recv`, so the connection is failed for good, where the twin's caller could
+  have retried.
+- `fill` reads at most `MAX_RECORDS_WITHOUT_DATA` (4096) records (handshake messages
+  after the handshake, empty records) before application data, then fails with
+  `Protocol("too many records without application data")`: the connection is failed for
+  good and an unexpected_message alert is sent. The twin has no bound.
 - `TlsStream<S>` needs `S: Read + Write + Drop`, because Rattle types are linear unless
   they derive `Drop`.
 - `wire::put_vec16` and `wire::message` keep the twin's truncating `as` casts, written

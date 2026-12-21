@@ -34,7 +34,9 @@ pub const PING: &[u8] = b":\n\n";
 /// cannot end the event or add a field. An `event` or `id` that holds CR, LF or NUL is
 /// left out, as it cannot be written.
 #[total]
-pub fn encode_event(event: &Event, out: &mut Vec<u8>) {
+pub fn encode_event(event: &Event, out: &mut Vec<u8>)
+    ensures { out.new ≡ out.old ++ specs.event_wire event.now }
+{
     if let Some(name) = &event.event {
         push_field(b"event: ", name, out);
     }
@@ -53,7 +55,9 @@ pub fn encode_event(event: &Event, out: &mut Vec<u8>) {
 }
 
 #[total]
-fn push_field(label: &[u8], value: &str, out: &mut Vec<u8>) {
+fn push_field(label: &[u8], value: &str, out: &mut Vec<u8>)
+    ensures { out.new ≡ out.old ++ specs.event_field label.now value.now }
+{
     for &b in value.as_bytes() {
         if b == b'\r' || b == b'\n' || b == 0 {
             return;
@@ -65,10 +69,12 @@ fn push_field(label: &[u8], value: &str, out: &mut Vec<u8>) {
 }
 
 #[total]
-fn push_data(data: &[u8], out: &mut Vec<u8>) {
+fn push_data(bytes: &[u8], out: &mut Vec<u8>)
+    ensures { out.new ≡ out.old ++ specs.data_lines bytes.now }
+{
     out.extend_from_slice(b"data: ");
     let mut after_cr = false;
-    for &b in data {
+    for &b in bytes {
         if b == b'\n' && after_cr {
             after_cr = false;
             continue;

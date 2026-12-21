@@ -210,7 +210,14 @@ impl Headers {
 
     /// The first value of this name (given in lower case).
     #[total]
-    pub fn get(&self, name: &str) -> Option<&[u8]> {
+    pub fn get(&self, name: &str) -> Option<&[u8]>
+        ensures {
+            elim result [
+              None ↦ specs.first_value self.now.entries name.now ≡ None
+            | Some value ↦ specs.first_value self.now.entries name.now ≡ Some value.now
+            ]
+        }
+    {
         for (key, value) in &self.entries {
             if key.as_str() == name {
                 return Some(value);
@@ -231,7 +238,9 @@ impl Headers {
     /// Whether any line of this name lists `token` among its comma-separated items,
     /// whatever its case.
     #[total]
-    pub fn lists(&self, name: &str, token: &str) -> bool {
+    pub fn lists(&self, name: &str, token: &str) -> bool
+        ensures { result ≡ specs.lists_in self.now.entries name.now token.now }
+    {
         for (key, value) in &self.entries {
             if key.as_str() == name && list_has(value, token.as_bytes()) {
                 return true;
@@ -256,7 +265,9 @@ pub fn ascii_text(value: &[u8]) -> Option<&str> {
 }
 
 #[total]
-fn list_has(value: &[u8], token: &[u8]) -> bool {
+fn list_has(value: &[u8], token: &[u8]) -> bool
+    ensures { result ≡ specs.lists_token value.now token.now }
+{
     let mut start = 0usize;
     let mut i = 0usize;
     while i <= value.len() {
@@ -412,7 +423,9 @@ impl Head {
     /// Whether the client lets the connection be used again: HTTP/1.1 without
     /// `Connection: close`, or HTTP/1.0 with `Connection: keep-alive`.
     #[total]
-    pub fn keep_alive(&self) -> bool {
+    pub fn keep_alive(&self) -> bool
+        ensures { result ≡ specs.keeps_alive self.now.version self.now.headers.entries }
+    {
         if self.headers.lists("connection", "close") {
             return false;
         }
@@ -424,7 +437,9 @@ impl Head {
 
     /// Whether the client waits for `100 Continue` before it sends the body.
     #[total]
-    pub fn expects_continue(&self) -> bool {
+    pub fn expects_continue(&self) -> bool
+        ensures { result ≡ specs.expects_100 self.now.version self.now.headers.entries }
+    {
         match self.version {
             Version::Http11 => match self.headers.get("expect") {
                 Some(value) => value.eq_ignore_ascii_case(b"100-continue"),
@@ -928,6 +943,9 @@ struct Input {
     /// Bytes after `pos` known to hold no LF.
     scanned: usize,
     ghost cursor: { pos ≤ length buf },
+    ghost fresh: {
+        (scanned + pos ≤ length buf) × (specs.find_byte (take scanned (drop pos buf)) specs.LF ≡ None)
+    },
 }
 
 impl Input {
@@ -937,15 +955,12 @@ impl Input {
         ensures {
             (self.new.pos ≡ 0)
             × (self.new.scanned ≡ self.old.scanned)
-            × ((self.old.pos ≡ 0) → self.new.buf ≡ self.old.buf ++ bytes.now)
+            × (self.new.buf ≡ drop self.old.pos self.old.buf ++ bytes.now)
         }
     {
         if self.pos > 0 {
-            if self.pos >= self.buf.len() {
-                self.buf.clear();
-            } else {
-                self.buf.drain(..self.pos);
-            }
+            let kept = self.rest().to_vec();
+            self.buf = kept;
             self.pos = 0;
         }
         self.buf.extend_from_slice(bytes);
@@ -991,8 +1006,7 @@ impl Input {
             × (self.old.pos ≤ self.new.pos)
             × ((line : List ℕ) → result ≡ Ok (Some line)
                 → (self.new.pos ≡ self.old.pos + length line + 2) × (self.new.scanned ≡ 0))
-            × ((self.old.scanned ≡ 0)
-                → result ≡ specs.line_of (drop self.old.pos self.old.buf) max too_long)
+            × (result ≡ specs.line_of (drop self.old.pos self.old.buf) max too_long)
         }
     {
         match scan_line(self.rest(), self.scanned, max) {
@@ -1030,8 +1044,7 @@ fn take_head_line(
         × ((line : List ℕ) → result ≡ Ok (Some line)
             → (input.new.pos ≡ input.old.pos + length line + 2) × (input.new.scanned ≡ 0)
               × (counted.new ≡ specs.head_count counted.old line))
-        × ((input.old.scanned ≡ 0)
-            → result ≡ specs.head_line_of (drop input.old.pos input.old.buf) max too_long counted.old max_head)
+        × (result ≡ specs.head_line_of (drop input.old.pos input.old.buf) max too_long counted.old max_head)
     }
 {
     let line = match input.take_line(max, too_long)? {
@@ -1147,9 +1160,19 @@ impl Parser {
     pub fn feed(&mut self, bytes: &[u8])
         ensures {
             (self.new.input.pos ≤ length self.new.input.buf)
-            × ((self.old.failed ≡ None × self.old.input.pos ≡ 0) → self.new.input.pos ≡ 0)
-            × ((self.old.failed ≡ None × self.old.input.pos ≡ 0 × length self.old.input.buf ≡ 0)
-                → length self.new.input.buf ≡ length bytes.now)
+            × ((self.old.failed ≡ None)
+                → (self.new.input.pos ≡ 0)
+                  × (self.new.input.buf ≡ drop self.old.input.pos self.old.input.buf ++ bytes.now))
+            × (self.new.limits ≡ self.old.limits)
+            × (self.new.state ≡ self.old.state)
+            × (self.new.head_bytes ≡ self.old.head_bytes)
+            × (self.new.method ≡ self.old.method)
+            × (self.new.target ≡ self.old.target)
+            × (self.new.version ≡ self.old.version)
+            × (self.new.headers ≡ self.old.headers)
+            × (self.new.framing ≡ self.old.framing)
+            × (self.new.body ≡ self.old.body)
+            × (self.new.failed ≡ self.old.failed)
         }
     {
         if self.failed.is_some() {
@@ -1183,6 +1206,53 @@ impl Parser {
         self.state == State::RequestLine && self.buffered() == 0 && self.head_bytes == 0
     }
 
+    /// The next whole request, from a parser at its start state: no partial head, and
+    /// nothing failed. A whole request leaves the parser at its start state again.
+    /// `Ok(None)` after the head is out drops that head and leaves the parser in a body
+    /// state, so this is for a parser that already holds all the bytes it will get, as
+    /// in `parse_request`. A caller that feeds more bytes polls `poll_head` and
+    /// `poll_body` itself.
+    #[total]
+    fn poll_request(&mut self, max_body: usize) -> Result<Option<Request>, ParseError>
+        ensures {
+            (self.new.input.buf ≡ self.old.input.buf)
+            × (self.old.input.pos ≤ self.new.input.pos)
+            × ((self.old.failed ≡ None) × (self.old.state ≡ types.RequestLine) × (self.old.head_bytes ≡ 0)
+                × (self.old.method ≡ []) × (self.old.target ≡ []) × (self.old.version ≡ types.Http11)
+                × (self.old.headers.entries ≡ [])
+                → elim result [
+                    Ok found ↦
+                      elim found [
+                        None ↦
+                          specs.request_at self.old.input.buf self.old.input.pos self.old.limits max_body
+                          ≡ Ok None
+                      | Some request ↦
+                          specs.request_at self.old.input.buf self.old.input.pos self.old.limits max_body
+                          ≡ Ok (Some (request, self.new.input.pos))
+                      ]
+                  | Err e ↦
+                      specs.request_at self.old.input.buf self.old.input.pos self.old.limits max_body
+                      ≡ Err e
+                  ])
+        }
+        ensures {
+            (request : _) → result ≡ Ok (Some request)
+            → (self.new.failed ≡ None) × (self.new.state ≡ types.RequestLine) × (self.new.head_bytes ≡ 0)
+              × (self.new.method ≡ []) × (self.new.target ≡ []) × (self.new.version ≡ types.Http11)
+              × (self.new.headers.entries ≡ []) × (self.new.limits ≡ self.old.limits)
+        }
+    {
+        let head = match self.poll_head()? {
+            Some(head) => head,
+            None => return Ok(None),
+        };
+        let body = match self.poll_body(max_body)? {
+            Some(body) => body,
+            None => return Ok(None),
+        };
+        Ok(Some(Request { head, body }))
+    }
+
     /// The next request's head, once, when it is all there.
     #[total]
     pub fn poll_head(&mut self) -> Result<Option<Head>, ParseError>
@@ -1190,7 +1260,7 @@ impl Parser {
             (self.new.input.buf ≡ self.old.input.buf)
             × (self.old.input.pos ≤ self.new.input.pos)
             × (self.new.limits ≡ self.old.limits)
-            × ((self.old.failed ≡ None) × (self.old.input.scanned ≡ 0)
+            × ((self.old.failed ≡ None)
                 → elim result [
                     Ok found ↦
                       elim found [
@@ -1221,6 +1291,11 @@ impl Parser {
                   ])
         }
         ensures { (e : _) → result ≡ Err e → self.new.failed ≡ Some e }
+        ensures {
+            (head : _) → result ≡ Ok (Some head)
+            → (self.new.head_bytes ≡ 0) × (self.new.method ≡ []) × (self.new.target ≡ [])
+              × (self.new.headers.entries ≡ []) × (self.new.failed ≡ None)
+        }
     {
         if let Some(error) = self.failed {
             return Err(error);
@@ -1241,8 +1316,7 @@ impl Parser {
             × (self.old.input.pos ≤ self.new.input.pos)
             × (self.new.limits ≡ self.old.limits)
             × (self.new.failed ≡ self.old.failed)
-            × ((self.old.input.scanned ≡ 0)
-                → elim result [
+            × (elim result [
                     Ok found ↦
                       elim found [
                         None ↦
@@ -1269,6 +1343,11 @@ impl Parser {
                         self.old.headers.entries
                       ≡ Err e
                   ])
+        }
+        ensures {
+            (head : _) → result ≡ Ok (Some head)
+            → (self.new.head_bytes ≡ 0) × (self.new.method ≡ []) × (self.new.target ≡ [])
+              × (self.new.headers.entries ≡ [])
         }
     {
         loop {
@@ -1338,7 +1417,7 @@ impl Parser {
         ensures {
             (self.new.input.buf ≡ self.old.input.buf)
             × (self.old.input.pos ≤ self.new.input.pos)
-            × ((self.old.failed ≡ None) × (self.old.input.scanned ≡ 0)
+            × ((self.old.failed ≡ None)
                 → elim result [
                     Ok found ↦
                       elim found [
@@ -1367,6 +1446,10 @@ impl Parser {
         ensures {
             (body : _) → result ≡ Ok (Some body)
             → (self.new.state ≡ types.RequestLine) × (self.new.framing ≡ types.None)
+              × (self.new.version ≡ types.Http11) × (self.new.body ≡ [])
+              × (self.new.head_bytes ≡ self.old.head_bytes) × (self.new.method ≡ self.old.method)
+              × (self.new.target ≡ self.old.target) × (self.new.headers ≡ self.old.headers)
+              × (self.new.failed ≡ self.old.failed) × (self.new.limits ≡ self.old.limits)
         }
     {
         if let Some(error) = self.failed {
@@ -1386,8 +1469,7 @@ impl Parser {
         ensures {
             (self.new.input.buf ≡ self.old.input.buf)
             × (self.old.input.pos ≤ self.new.input.pos)
-            × ((self.old.input.scanned ≡ 0)
-                → elim result [
+            × (elim result [
                     Ok found ↦
                       elim found [
                         None ↦
@@ -1414,6 +1496,10 @@ impl Parser {
         ensures {
             (body : _) → result ≡ Ok (Some body)
             → (self.new.state ≡ types.RequestLine) × (self.new.framing ≡ types.None)
+              × (self.new.version ≡ types.Http11) × (self.new.body ≡ [])
+              × (self.new.head_bytes ≡ self.old.head_bytes) × (self.new.method ≡ self.old.method)
+              × (self.new.target ≡ self.old.target) × (self.new.headers ≡ self.old.headers)
+              × (self.new.failed ≡ self.old.failed) × (self.new.limits ≡ self.old.limits)
         }
     {
         loop {
@@ -1423,6 +1509,7 @@ impl Parser {
                     Framing::None => {
                         self.state = State::RequestLine;
                         self.framing = Framing::None;
+                        self.version = Version::Http11;
                         return Ok(Some(std::mem::take(&mut self.body)));
                     }
                     Framing::Chunked => self.state = State::ChunkSize,
@@ -1439,6 +1526,7 @@ impl Parser {
                     }
                     self.state = State::RequestLine;
                     self.framing = Framing::None;
+                    self.version = Version::Http11;
                     return Ok(Some(std::mem::take(&mut self.body)));
                 }
                 State::ChunkSize => {
@@ -1484,6 +1572,7 @@ impl Parser {
                     }
                     self.state = State::RequestLine;
                     self.framing = Framing::None;
+                    self.version = Version::Http11;
                     return Ok(Some(std::mem::take(&mut self.body)));
                 }
             }
@@ -1554,17 +1643,13 @@ pub fn parse_request(
     }
 {
     let mut parser = Parser::fed(limits, input);
-    let head = match parser.poll_head()? {
-        Some(head) => head,
-        None => return Ok(None),
-    };
-    let body = match parser.poll_body(max_body)? {
-        Some(body) => body,
+    let request = match parser.poll_request(max_body)? {
+        Some(request) => request,
         None => return Ok(None),
     };
     // One feed into an empty parser leaves `buf` as `input`. The polls leave `buf`
     // alone and only advance `pos`, so the bytes still buffered are the suffix, and
     // the count consumed is the prefix. The subtraction is that prefix.
     let used = input.len() - parser.buffered();
-    Ok(Some((Request { head, body }, used)))
+    Ok(Some((request, used)))
 }

@@ -1,0 +1,202 @@
+-- JSON pointers: splitting into tokens, and following them.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Pointer ⦃this_target : ThisTarget⦄ where
+
+use Rattle.exo_json_rt.crate.needs as needs
+from Rattle.exo_json_rt.crate.proofs.Text use High, encode-high
+from Rattle.core.specs.Lemmas.Text.Utf8 use encode_ascii, encode_length
+from Rattle.core.specs.Text.Utf8 use IsFirst, Takes, encode
+from Rattle.exo_json_rt.specs use pointer_path, tokens_from, step, element, seen, index_value, follow, at_pointer
+from native.List use length
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, true
+from RattleGenerated.Prelude use Option, Some, None, inl, inr, ◌⊎◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use usize_bits, ◌^◌
+
+-- ---- Splitting
+
+-- After a `~`, a byte other than `0` or `1` reads as if the `~` were a plain byte.
+pub tilde-plain : (token : List ℕ) (b : ℕ) (rest : List ℕ) → (b ≡ 49 → ⊥) → (b ≡ 48 → ⊥)
+    → tokens_from token true (b ∷ rest) ≡ tokens_from (token ++ [ 126 ]) false (b ∷ rest)
+tilde-plain token b rest n49 n48 =
+    let e49 : eqb b 49 ≡ false = grind only n49 in
+    let e48 : eqb b 48 ≡ false = grind only n48 in
+    rw e49 (rw e48 refl)
+
+-- Bytes of a character past ASCII are plain bytes of the token.
+pub high-plain : (token high rest : List ℕ) → High high
+    → tokens_from token false (high ++ rest) ≡ tokens_from (token ++ high) false rest
+high-plain token [] rest _ = ap (λ t. tokens_from t false rest) (sym (append-nil token))
+high-plain token (b ∷ more) rest high =
+    let e47 : eqb b 47 ≡ false = grind only high.0 in
+    let e126 : eqb b 126 ≡ false = grind only high.0 in
+    let first : tokens_from token false (b ∷ (more ++ rest)) ≡ tokens_from (token ++ [ b ]) false (more ++ rest) =
+      rw e47 (rw e126 refl) in
+    first ∙ high-plain (token ++ [ b ]) more rest high.1
+      ∙ ap (λ t. tokens_from t false rest) (append_assoc token [ b ] more)
+
+pub tilde-high : (token high rest : List ℕ) → High high → 1 ≤ length high
+    → tokens_from token true (high ++ rest) ≡ tokens_from (token ++ [ 126 ]) false (high ++ rest)
+tilde-high _ [] _ _ long = absurd (omega only long)
+tilde-high token (b ∷ more) rest high _ =
+    tilde-plain token b (more ++ rest) (λ e. absurd (omega only (e, high.0))) (λ e. absurd (omega only (e, high.0)))
+
+-- A character other than `/` and `~` joins the token.
+pub plain-char : (token : List ℕ) (c : ℕ) (rest : List ℕ) → (c ≡ 47 → ⊥) → (c ≡ 126 → ⊥)
+    → tokens_from token false (encode c ++ rest) ≡ tokens_from (token ++ encode c) false rest
+plain-char token c rest n47 n126 = split (ltb c 128) refl
+  where
+    split : (small : Bool) → ltb c 128 ≡ small
+        → tokens_from token false (encode c ++ rest) ≡ tokens_from (token ++ encode c) false rest
+    split true is =
+      let one : encode c ≡ [ c ] = encode_ascii (grind only is) in
+      let e47 : eqb c 47 ≡ false = grind only n47 in
+      let e126 : eqb c 126 ≡ false = grind only n126 in
+      rw one (rw e47 (rw e126 refl))
+    split false is = high-plain token (encode c) rest (encode-high c (grind only is))
+
+-- After a `~`, a character other than `0` and `1` leaves the `~` in the token.
+pub tilde-char : (token : List ℕ) (c : ℕ) (rest : List ℕ) → (c ≡ 49 → ⊥) → (c ≡ 48 → ⊥)
+    → tokens_from token true (encode c ++ rest) ≡ tokens_from (token ++ [ 126 ]) false (encode c ++ rest)
+tilde-char token c rest n49 n48 = split (ltb c 128) refl
+  where
+    split : (small : Bool) → ltb c 128 ≡ small
+        → tokens_from token true (encode c ++ rest) ≡ tokens_from (token ++ [ 126 ]) false (encode c ++ rest)
+    split true is =
+      let one : encode c ≡ [ c ] = encode_ascii (grind only is) in
+      rw one (tilde-plain token c rest n49 n48)
+    split false is = tilde-high token (encode c) rest (encode-high c (grind only is)) (encode_length c).0
+
+-- The steps of the loop, each from what the branch knows.
+pub step-49 : (K K' L after : List ℕ) (t : Bool) (c : ℕ) → t ≡ true → c ≡ 49 → L ≡ encode c ++ after
+    → K' ≡ K ++ encode 47 → tokens_from K t L ≡ tokens_from K' false after
+step-49 K K' L after t c tt c49 split pushed =
+    rw tt (rw split (rw c49 (rw pushed refl)))
+
+pub step-48 : (K K' L after : List ℕ) (t : Bool) (c : ℕ) → t ≡ true → c ≡ 48 → L ≡ encode c ++ after
+    → K' ≡ K ++ encode 126 → tokens_from K t L ≡ tokens_from K' false after
+step-48 K K' L after t c tt c48 split pushed =
+    rw tt (rw split (rw c48 (rw pushed refl)))
+
+pub step-slash : (K L after : List ℕ) (c : ℕ) → c ≡ 47 → L ≡ encode c ++ after
+    → tokens_from K false L ≡ K ∷ tokens_from [] false after
+step-slash K L after c c47 split = rw split (rw c47 refl)
+
+pub step-tilde : (K L after : List ℕ) (c : ℕ) → c ≡ 126 → L ≡ encode c ++ after
+    → tokens_from K false L ≡ tokens_from K true after
+step-tilde K L after c c126 split = rw split (rw c126 refl)
+
+pub step-plain : (K K' L after : List ℕ) (c : ℕ) → (c ≡ 47 → ⊥) → (c ≡ 126 → ⊥) → L ≡ encode c ++ after
+    → K' ≡ K ++ encode c → tokens_from K false L ≡ tokens_from K' false after
+step-plain K K' L after c n47 n126 split pushed = rw split (rw pushed (plain-char K c after n47 n126))
+
+pub value-pointer_tokens-loop-c-preserved {𝓁} : needs.value-pointer_tokens-loop-c-preserved-goal {𝓁}
+value-pointer_tokens-loop-c-preserved known =
+    let T = known.loop-c.tokens in
+    let K = known.loop-c.token in
+    let t = known.loop-c.tilde in
+    let L = known.loop-c.c-iterator in
+    let after = known.borrow-next-2.new in
+    let c = known.in-Some-next.field-0 in
+    let took = subst (λ r. Takes IsFirst L r after) known.in-Some-next.is known.next-2.ensures.value.lower in
+    let split : L ≡ encode c ++ after = took.1 in
+    let moved : T ++ tokens_from K t L ≡ known.after-if-tilde.tokens ++ tokens_from known.after-if-tilde.token known.after-if-tilde.tilde after =
+      elim known.after-if-tilde.branch [
+        inl w ↦ rw w.tokens-is (rw w.token-is (rw w.tilde-is
+          (ap (λ x. T ++ x) (step-49 K w.borrow-push.new L after t c w.if-tilde.is w.if-c-eq49.is split w.push.ensures.value))))
+      | inr w ↦ rw w.tokens-is (rw w.token-is (rw w.tilde-is (elim w.after-if-tilde-else-tilde.branch [
+          inl v ↦ rw v.tokens-is (rw v.token-is (rw v.tilde-is
+            (ap (λ x. T ++ x) (step-48 K v.borrow-push-then-c-eq48.new L after t c v.if-tilde-else-tilde.is v.if-c-eq48.is split v.push-then-c-eq48.ensures.value))))
+        | inr v ↦
+            let K2 = v.if-tilde-else-tilde-2.token in
+            let before : (tokens_from K t L ≡ tokens_from K2 false L) × (v.if-tilde-else-tilde-2.tilde ≡ false) =
+              elim v.if-tilde-else-tilde-2.branch [
+                inl x ↦
+                  let n49 : c ≡ 49 → ⊥ = elim w.not-then-tilde.branch [
+                      inl y ↦ absurd (cc)
+                    | inr y ↦ y.if-c-eq49.is ] in
+                  let n48 : c ≡ 48 → ⊥ = elim v.not-then-tilde-else-tilde.branch [
+                      inl y ↦ absurd (cc)
+                    | inr y ↦ y.if-c-eq48.is ] in
+                  let e126 : encode 126 ≡ [ 126 ] = encode_ascii (omega) in
+                  (rw x.if-tilde-else-tilde-2.is (rw split (rw x.token-is (rw x.push-then-tilde.ensures.value
+                     (rw e126 (tilde-char K c after n49 n48))))),
+                   x.tilde-is)
+              | inr x ↦ (rw x.if-tilde-else-tilde-2.is (rw x.token-is refl), x.tilde-is ∙ x.if-tilde-else-tilde-2.is) ] in
+            rw v.tokens-is (rw v.token-is (rw v.tilde-is (elim v.if-c-eq47.branch [
+                inl y ↦
+                  let empty : y.borrow-take.new ≡ [] = y.take.ensures.left in
+                  rw y.tokens-is (rw y.token-is (rw y.tilde-is (rw y.push-then-c-eq47.ensures.value (rw y.take.ensures.taken (rw empty (rw before.1
+                    (ap (λ x. T ++ x) (before.0 ∙ step-slash K2 L after c y.if-c-eq47.is split) ∙ sym (append_assoc T [ K2 ] (tokens_from [] false after)))))))))
+              | inr y ↦ rw y.tokens-is (rw y.token-is (rw y.tilde-is (elim y.if-c-eq126.branch [
+                    inl z ↦ rw z.token-is (rw z.tilde-is
+                      (ap (λ x. T ++ x) (before.0 ∙ step-tilde K2 L after c z.if-c-eq126.is split)))
+                  | inr z ↦ rw z.token-is (rw z.tilde-is (rw before.1
+                      (ap (λ x. T ++ x) (before.0 ∙ step-plain K2 z.borrow-push-else-c-eq126.new L after c y.if-c-eq47.is z.if-c-eq126.is split z.push-else-c-eq126.ensures.value)))) ]))) ])))
+        ]))) ] in
+    known.loop-c.invariant ∙ ap Some moved
+
+-- ---- Following
+
+pub value-step-returns {𝓁} : needs.value-step-returns-goal {𝓁}
+unfolding std.Option.Option-elim
+value-step-returns known =
+    elim known.match-value.branch [
+      inl w ↦ rw w.value-is (rw w.in-Object.is w.get.ensures.value)
+    | inr (inl w) ↦ rw w.value-is (elim w.match-parse_index.branch [
+          inl v ↦
+            let found : index_value (2 ^ usize_bits) known.args.token.now ≡ Some v.in-Some.field-0 =
+              sym w.parse_index.ensures.value ∙ v.in-Some.is in
+            let got = rw w.in-Array.is at v.at.ensures.value in
+            rw v.value-is (rw w.in-Array.is (rw found got))
+        | inr v ↦
+            let missing : index_value (2 ^ usize_bits) known.args.token.now ≡ None =
+              sym w.parse_index.ensures.value ∙ v.in-None.is in
+            rw v.value-is (rw w.in-Array.is (rw missing refl)) ])
+    | inr (inr w) ↦ rw w.value-is (elim w.in_default.is [
+          inl x ↦ rw x.is refl
+        | inr (inl x) ↦ rw x.is refl
+        | inr (inr (inl x)) ↦ rw x.is refl
+        | inr (inr (inr x)) ↦ rw x.is refl ]) ]
+
+pub value-impl-Value-pointer-returns-in_err-tokens {𝓁} : needs.value-impl-Value-pointer-returns-in_err-tokens-goal {𝓁}
+unfolding std.Option.Option-elim
+value-impl-Value-pointer-returns-in_err-tokens known =
+    let missing : pointer_path known.args.pointer.now ≡ None =
+      sym known.pointer_tokens-tokens.ensures.value ∙ known.in_err-tokens.is in
+    rw missing refl
+
+pub value-impl-Value-pointer-loop-token-init {𝓁} : needs.value-impl-Value-pointer-loop-token-init-goal {𝓁}
+unfolding std.Option.Option-elim
+value-impl-Value-pointer-loop-token-init known =
+    let path : pointer_path known.args.pointer.now ≡ Some known.in_ok-tokens.field-0 =
+      sym known.pointer_tokens-tokens.ensures.value ∙ known.in_ok-tokens.is in
+    let it : known.into_iter.result ≡ known.in_ok-tokens.field-0 =
+      known.into_iter.ensures.value ∙ known.as_slice.ensures.value in
+    rw path (rw it refl)
+
+pub value-impl-Value-pointer-returns-in_err-current {𝓁} : needs.value-impl-Value-pointer-returns-in_err-current-goal {𝓁}
+unfolding std.Option.Option-elim
+value-impl-Value-pointer-returns-in_err-current known =
+    let took = rw known.in-Some.is at known.next.ensures.value in
+    let split : known.loop-token.token-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new = took.lower in
+    let token : known.as_str.result.now ≡ known.in-Some.field-0.now = known.as_str.ensures.value in
+    let stuck : step (2 ^ usize_bits) known.loop-token.current.now known.in-Some.field-0.now ≡ None =
+      let none : seen known.step-current.result ≡ None = rw known.in_err-current.is refl in
+      rw token at (sym known.step-current.ensures.value ∙ none) in
+    sym (known.loop-token.invariant ∙ rw split (rw stuck refl))
+
+pub value-impl-Value-pointer-loop-token-preserved {𝓁} : needs.value-impl-Value-pointer-loop-token-preserved-goal {𝓁}
+unfolding std.Option.Option-elim
+value-impl-Value-pointer-loop-token-preserved known =
+    let took = rw known.in-Some.is at known.next.ensures.value in
+    let split : known.loop-token.token-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new = took.lower in
+    let token : known.as_str.result.now ≡ known.in-Some.field-0.now = known.as_str.ensures.value in
+    let moved : step (2 ^ usize_bits) known.loop-token.current.now known.in-Some.field-0.now ≡ Some known.in_ok-current.field-0.now =
+      let some : seen known.step-current.result ≡ Some known.in_ok-current.field-0.now = rw known.in_ok-current.is refl in
+      rw token at (sym known.step-current.ensures.value ∙ some) in
+    known.loop-token.invariant ∙ rw split (rw moved refl)

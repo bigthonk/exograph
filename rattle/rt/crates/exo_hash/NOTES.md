@@ -76,9 +76,17 @@ These are total, but no contract says more than the table above:
   `C`: `push` (one byte into the block, compressing a full one), `feed`, `absorb`
   (`update`), the padding and `finish` (`finalize`), and `pad`, `blocks` and `fips`
   (the standard's view: pad, split into blocks, compress each).
-- `specs/Sha256.antt` and `specs/Sha1.antt` are FIPS 180-4 sections 4.1, 5.3 and 6:
-  the functions, the schedule, the rounds and the compression, over `ℕ` words with the
-  constants read from the code (`types.sha256-K`, `types.sha256-INIT`).
+- `specs/Sha256.antt` and `specs/Sha1.antt` are FIPS 180-4 sections 4.1 and 6 (and
+  SHA-1's K, 4.2.1): the functions, the schedule, the rounds and the compression, over
+  `ℕ` words.
+- `specs/Constants.antt` holds the constants as FIPS 180-4 writes them: SHA-256's round
+  constants K (section 4.2.2) and H(0) (5.3.3), and SHA-1's H(0) (5.3.1). The specs use
+  these, not the code's arrays. `specs/Code.antt` proves by computation (`refl`) that
+  `types.sha256-K`, `types.sha256-INIT` and `types.sha1-INIT` are these lists, so a
+  mistyped constant in `src/` fails the build, not only the test vectors. They are in
+  `specs/` because this crate's own `proofs/` could not name the constants: the proved
+  build refused `from Rattle.exo_hash_rt.types use sha256-K` there. SHA-1's four round
+  constants are written in `specs.sha1_k` itself.
 - A hasher's model is `(state, buf[..filled], total)`: the chaining words, the message
   bytes of the block being filled, and the byte count modulo 2^64 (`impl Model`). The
   ghost invariant `filled < 64` is on the struct.

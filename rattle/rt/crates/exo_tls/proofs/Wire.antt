@@ -1,0 +1,255 @@
+-- src/wire.rt: what the parsers read is what the bytes encode.
+
+from RattleGenerated.Prelude use Err, Ok, Result, ThisTarget
+mod Wire ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, min
+from RattleGenerated.Prelude use List, ◌+◌, ◌≤◌, ◌≡◌, ◌++◌
+from Rattle.exo_tls_rt.crate.needs use
+    wire-impl-Reader-a-bytes-returns-clause-read-goal, wire-certificate-loop-_pass-init-goal,
+    wire-certificate-loop-_pass-preserved-goal, wire-certificate-returns-clause-encodes-goal,
+    wire-certificate_verify-returns-clause-encodes-goal, wire-verify_content-returns-goal,
+    wire-extensions-loop-_pass-init-goal, wire-extensions-loop-_pass-preserved-goal,
+    wire-extensions-returns-clause-encodes-goal, wire-server_hello-loop-i-init-goal,
+    wire-server_hello-loop-i-preserved-goal, wire-server_hello-returns-clause-key_share-goal
+from Rattle.exo_tls_rt.specs.Wire use be16, extensions_of
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use None, Option, Some, inl, inr, ⊤
+from std.List use map
+from std.Option use none-ne-some, some-injective
+from std.Path use subst
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
+from Rattle.exo_tls_rt.specs.Wire use be24, entries, verify_context
+from RattleOwnership.References use RefValue
+from RattleGenerated.Prelude use [], ◌∷◌
+from native.List use get_elem?, replicate, drop, length, length-append, length-eq-zero_iff, take, take-append-drop, take-length, take-take
+from std.List use append-nil, append_assoc
+from std.Path use ap, refl, sym, ◌∙◌
+
+-- Taking a Result apart.
+abbrev unok : {A E : Type 0} → A → Result A E → A
+unok d (Ok a) = a
+unok d (Err _) = d
+
+-- The bytes up to `e` are those up to `p`, then those from `p` to `e`.
+pub take_split : (b : List ℕ) (p e : ℕ) → p ≤ e → take e b ≡ take p b ++ drop p (take e b)
+take_split b p e le =
+    let front : take p (take e b) ≡ take p b =
+        take-take p e b ∙ ap (λ k. take k b) (omega le) in
+    sym (take-append-drop p (take e b)) ∙ ap (λ t. t ++ drop p (take e b)) front
+
+pub wire-impl-Reader-a-bytes-returns-clause-read {𝓁} : wire-impl-Reader-a-bytes-returns-clause-read-goal {𝓁}
+wire-impl-Reader-a-bytes-returns-clause-read known s ok =
+    let b : List ℕ = known.args.self.old.bytes.now in
+    let p : ℕ = known.args.self.old.pos in
+    let e : ℕ = known.end.result in
+    let same : known.index-out.result ≡ s = ap (unok s) ok in
+    let part : known.index-out.result.now ≡ drop p (take e b) = known.index-out.ensures.value in
+    let split = take_split b p e (omega (known.end.is)) in
+    grind (known.end-self, split, part, same)
+
+-- Appending one entry to the chain appends its encoding.
+pub entries_snoc : (ds : List (RefValue (List ℕ))) (d : RefValue (List ℕ))
+    → entries (ds ++ [ d ]) ≡ entries ds ++ be24 (length d.now) ++ d.now ++ [ 0, 0 ]
+unfolding entries
+entries_snoc [] d = append-nil (be24 (length d.now) ++ d.now ++ [ 0, 0 ])
+entries_snoc (x ∷ xs) d =
+    ap (λ t. be24 (length x.now) ++ x.now ++ [ 0, 0 ] ++ t) (entries_snoc xs d)
+    ∙ grind (append_assoc)
+
+pub wire-certificate-loop-_pass-init {𝓁} : wire-certificate-loop-_pass-init-goal {𝓁}
+unfolding entries
+wire-certificate-loop-_pass-init known =
+    ( grind (known.new-out.ensures.value)
+    , grind (known.new-list.ensures.value)
+    , grind (known.new-list.ensures.value, known.new-out.ensures.value)
+    )
+
+pub wire-certificate-loop-_pass-preserved {𝓁} : wire-certificate-loop-_pass-preserved-goal {𝓁}
+wire-certificate-loop-_pass-preserved known =
+    let inv = known.loop-_pass.invariant in
+    let der = known.in_ok-der.field-0 in
+    let ext = known.in_ok-vec16.field-0 in
+    let r1 = known.vec24-der.ensures.read der known.in_ok-der.is in
+    let o1 = known.vec24-der.ensures.ok der known.in_ok-der.is in
+    let r2 = known.vec16.ensures.read ext known.in_ok-vec16.is in
+    let o2 = known.vec16.ensures.ok ext known.in_ok-vec16.is in
+    let none : length ext.now ≡ 0 = grind (known.is_empty-4.ensures.value, known.if-not-is_empty-2.is) in
+    let empty : ext.now ≡ [] = (length-eq-zero_iff ext.now).0 none in
+    let grown : length known.borrow-push.new ≡ length known.loop-_pass.out + length [ der ] =
+        ap length known.push.ensures.value ∙ length-append known.loop-_pass.out [ der ] in
+    ( omega (inv.0, known.len-2.ensures.value, known.if-len-eq16.is, grown)
+    , grind (inv.1, o1, o2)
+    , grind (r1, r2, o1, o2, inv.2, empty, known.push.ensures.value,
+             entries_snoc known.loop-_pass.out der, append_assoc)
+    )
+
+pub wire-certificate-returns-clause-encodes {𝓁} : wire-certificate-returns-clause-encodes-goal {𝓁}
+wire-certificate-returns-clause-encodes known chain ok =
+    let c : known.loop-_pass.out ≡ chain = ap (unok chain) ok in
+    let inv = known.loop-_pass.invariant in
+    let e = known.in_ok-entries.field-0 in
+    let s8 = known.in_ok-vec8.field-0 in
+    let none : length s8.now ≡ 0 = grind (known.is_empty.ensures.value, known.if-not-is_empty.is) in
+    let empty : s8.now ≡ [] = (length-eq-zero_iff s8.now).0 none in
+    let r8 = known.vec8.ensures.read s8 known.in_ok-vec8.is in
+    let o8 = known.vec8.ensures.ok s8 known.in_ok-vec8.is in
+    let r24 = known.vec24-entries.ensures.read e known.in_ok-entries.is in
+    let o24 = known.vec24-entries.ensures.ok e known.in_ok-entries.is in
+    let fin = known.finish.ensures.value known.in_ok-finish.is in
+    let fin2 = known.finish-2.ensures.value known.in_ok-finish-2.is in
+    let whole : take (length known.args.body.now) known.args.body.now ≡ known.args.body.now =
+        take-length known.args.body.now in
+    let listed : take (length e.now) e.now ≡ e.now = take-length e.now in
+    let enc : e.now ≡ entries chain = grind (inv.1, inv.2, fin2, listed, c) in
+    grind (whole, fin, r8, o8, r24, o24, known.new-r.ensures.value, empty, enc)
+
+pub wire-certificate_verify-returns-clause-encodes {𝓁} : wire-certificate_verify-returns-clause-encodes-goal {𝓁}
+wire-certificate_verify-returns-clause-encodes known v ok =
+    let whole : take (length known.args.body.now) known.args.body.now ≡ known.args.body.now =
+        take-length known.args.body.now in
+    grind (ap (unok v) ok, whole)
+
+pub wire-verify_content-returns {𝓁} : wire-verify_content-returns-goal {𝓁}
+unfolding replicate
+wire-verify_content-returns known =
+    let a1 = equal_appends {originals = replicate 64 32} known.extend_from_slice.ensures.value in
+    let a2 = equal_appends {originals = verify_context} known.extend_from_slice-2.ensures.value in
+    let a3 = equal_appends {originals = known.args.transcript_hash.now} known.extend_from_slice-3.ensures.value in
+    grind (a1, a2, a3, known.push.ensures.value, known.new-out.ensures.value, append_assoc)
+
+-- Appending one extension to the list appends its encoding.
+pub extensions_snoc : {A : Type 0} (xs : List A) (x : A) (f : A → ℕ) (g : A → List ℕ)
+    → extensions_of (map f (xs ++ [ x ])) (map g (xs ++ [ x ]))
+      ≡ extensions_of (map f xs) (map g xs) ++ be16 (f x) ++ be16 (length (g x)) ++ g x
+unfolding extensions_of
+extensions_snoc [] x f g = append-nil (be16 (f x) ++ be16 (length (g x)) ++ g x)
+extensions_snoc (y ∷ ys) x f g =
+    ap (λ t. be16 (f y) ++ be16 (length (g y)) ++ g y ++ t) (extensions_snoc ys x f g)
+    ∙ grind (append_assoc)
+
+pub wire-extensions-loop-_pass-init {𝓁} : wire-extensions-loop-_pass-init-goal {𝓁}
+unfolding extensions_of
+wire-extensions-loop-_pass-init known =
+    ( grind (known.new-r.ensures.value)
+    , grind (known.new-r.ensures.value, known.new-out.ensures.value)
+    )
+
+pub wire-extensions-loop-_pass-preserved {𝓁} : wire-extensions-loop-_pass-preserved-goal {𝓁}
+wire-extensions-loop-_pass-preserved known =
+    let inv = known.loop-_pass.invariant in
+    let kind = known.in_ok-kind.field-0 in
+    let body = known.in_ok-body.field-0 in
+    let r1 = known.u16-kind.ensures.read kind known.in_ok-kind.is in
+    let o1 = known.u16-kind.ensures.ok kind known.in_ok-kind.is in
+    let r2 = known.vec16-body.ensures.read body known.in_ok-body.is in
+    let o2 = known.vec16-body.ensures.ok body known.in_ok-body.is in
+    let snoc = extensions_snoc known.loop-_pass.out (kind, body) (λ e. e.0) (λ e. e.1.now) in
+    ( grind (inv.0, o1, o2)
+    , grind (r1, r2, o1, o2, inv.1, known.push.ensures.value, snoc, append_assoc)
+    )
+
+pub wire-extensions-returns-clause-encodes {𝓁} : wire-extensions-returns-clause-encodes-goal {𝓁}
+wire-extensions-returns-clause-encodes known found ok =
+    let c : known.loop-_pass.out ≡ found = ap (unok found) ok in
+    let inv = known.loop-_pass.invariant in
+    let fin = known.finish.ensures.value known.in_ok-finish.is in
+    let whole : take (length known.args.data.now) known.args.data.now ≡ known.args.data.now =
+        take-length known.args.data.now in
+    grind (inv.0, inv.1, fin, whole, c)
+
+-- What a function makes of an optional value.
+abbrev opt_map : {A B : Type 0} → (A → B) → Option A → Option B
+opt_map f None = None
+opt_map f (Some a) = Some (f a)
+
+pub get_map : {A B : Type 0} (l : List A) (f : A → B) (n : ℕ)
+    → get_elem? (map f l) n ≡ opt_map f (get_elem? l n)
+get_map [] f n = refl
+get_map (x ∷ xs) f zero = refl
+get_map (x ∷ xs) f (suc n) = get_map xs f n
+
+pub elem_map : {A B : Type 0} (l : List A) (f : A → B) (n : ℕ) (a : A)
+    → get_elem? l n ≡ Some a → get_elem? (map f l) n ≡ Some (f a)
+elem_map l f n a h = get_map l f n ∙ ap (opt_map f) h
+
+-- An Ok is not an Err.
+abbrev is_ok : {A E : Type 0} → Result A E → Type 0
+is_ok (Ok _) = ⊤
+is_ok (Err _) = ⊥
+
+pub wire-server_hello-loop-i-init {𝓁} : wire-server_hello-loop-i-init-goal {𝓁}
+wire-server_hello-loop-i-init known = (omega, λ k h. absurd (none-ne-some k h))
+
+pub wire-server_hello-loop-i-preserved {𝓁} : wire-server_hello-loop-i-preserved-goal {𝓁}
+wire-server_hello-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let found = known.in_ok-found.field-0 in
+    let el = known.element-value.value in
+    let at : get_elem? found known.loop-i.i ≡ Some el =
+        ap (λ l. get_elem? l known.loop-i.i) (sym known.deref-kind.ensures.value)
+        ∙ known.element-value.is in
+    ( omega (known.i.is, known.loop-i-test.is, known.len.ensures.value)
+    , λ k h. elim known.if-kind-eq43.branch
+        [ inl way ↦ inv.1 k (sym way.key-is ∙ h)
+        | inr way ↦
+            let kk = way.in_ok-k.field-0 in
+            let copied : way.borrow-copy_from_slice.new ≡ k = some-injective _ _ (sym way.key-is ∙ h) in
+            let src : way.borrow-copy_from_slice.new ≡ kk.now = way.copy_from_slice.ensures.value in
+            let v = way.in_ok-u16-4.field-0 in
+            let r1 = way.u16-then-kind-eq51.ensures.read v way.in_ok-u16-4.is in
+            let o1 = way.u16-then-kind-eq51.ensures.ok v way.in_ok-u16-4.is in
+            let r2 = way.vec16-k.ensures.read kk way.in_ok-k.is in
+            let o2 = way.vec16-k.ensures.ok kk way.in_ok-k.is in
+            let fin = known.finish-2.ensures.value known.in_ok-finish-2.is in
+            let len32 : length kk.now ≡ 32 =
+                sym way.len-then-kind-eq51.ensures.value ∙ way.if-len-ne32.is in
+            let whole : take (length el.1.now) el.1.now ≡ el.1.now = take-length el.1.now in
+            let body : el.1.now ≡ [ 0, 29, 0, 32 ] ++ kk.now =
+                grind (whole, fin, way.e-is, r1, r2, o1, o2, known.new-e.ensures.value,
+                       way.if-u16-ne29.is, len32) in
+            ( known.loop-i.i
+            , elem_map found (λ e. e.0) known.loop-i.i el at ∙ ap Some way.if-kind-eq51.is
+            , elem_map found (λ e. e.1.now) known.loop-i.i el at
+                ∙ ap Some (body ∙ ap (λ t. [ 0, 29, 0, 32 ] ++ t) (sym src ∙ copied))
+            )
+        ]
+    )
+
+pub wire-server_hello-returns-clause-key_share {𝓁} : wire-server_hello-returns-clause-key_share-goal {𝓁}
+wire-server_hello-returns-clause-key_share known k h =
+    elim known.match-key.branch
+      [ inl way ↦
+          let same_k : way.in-Some.field-0 ≡ k = ap (unok k) (sym way.value-is ∙ h) in
+          let found = known.in_ok-found.field-0 in
+          let at = known.loop-i.invariant.1 k (way.in-Some.is ∙ ap Some same_k) in
+          let rnd = known.in_ok-random.field-0 in
+          let s8 = known.in_ok-vec8.field-0 in
+          let l = known.in_ok-list.field-0 in
+          let r1 = known.u16.ensures.read known.in_ok-u16.field-0 known.in_ok-u16.is in
+          let o1 = known.u16.ensures.ok known.in_ok-u16.field-0 known.in_ok-u16.is in
+          let r2 = known.bytes-random.ensures.read rnd known.in_ok-random.is in
+          let o2 = known.bytes-random.ensures.ok rnd known.in_ok-random.is in
+          let r3 = known.vec8.ensures.read s8 known.in_ok-vec8.is in
+          let o3 = known.vec8.ensures.ok s8 known.in_ok-vec8.is in
+          let r4 = known.u16-2.ensures.read known.in_ok-u16-2.field-0 known.in_ok-u16-2.is in
+          let o4 = known.u16-2.ensures.ok known.in_ok-u16-2.field-0 known.in_ok-u16-2.is in
+          let r5 = known.u8.ensures.read known.in_ok-u8.field-0 known.in_ok-u8.is in
+          let o5 = known.u8.ensures.ok known.in_ok-u8.field-0 known.in_ok-u8.is in
+          let r6 = known.vec16-list.ensures.read l known.in_ok-list.is in
+          let o6 = known.vec16-list.ensures.ok l known.in_ok-list.is in
+          let fin = known.finish.ensures.value known.in_ok-finish.is in
+          let sid : s8.now ≡ known.args.session_id.now = known.same-2.ensures.value known.if-not-same.is in
+          let enc = known.extensions-found.ensures.encodes found known.in_ok-found.is in
+          let whole : take (length known.args.body.now) known.args.body.now ≡ known.args.body.now =
+              take-length known.args.body.now in
+          ( rnd.now, map (λ e. e.0) found, map (λ e. e.1.now) found, at.0
+          , grind (whole, fin, r1, o1, r2, o2, r3, o3, r4, o4, r5, o5, r6, o6,
+                   known.new-r.ensures.value, known.if-u16-ne771.is, known.if-u16-ne4867.is,
+                   known.if-u8-ne0.is, sid, enc, append_assoc)
+          , grind (o2)
+          , at.1
+          , at.2
+          )
+      | inr way ↦ absurd (subst is_ok (sym (sym way.value-is ∙ h)) tt)
+      ]

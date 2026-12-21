@@ -50,7 +50,7 @@ impl Sha1 {
     /// The state before any input.
     #[total]
     pub fn new() -> Sha1
-        ensures { result ≡ (types.sha1-INIT, [], 0) }
+        ensures { result ≡ (specs.sha1_init, [], 0) }
     {
         Sha1 { state: INIT, buf: [0u8; 64], filled: 0, total: 0 }
     }

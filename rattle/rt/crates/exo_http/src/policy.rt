@@ -111,7 +111,9 @@ pub fn split_authority(authority: &str) -> Option<AllowedHost> {
 }
 
 #[total]
-fn all_ipv6(text: &str) -> bool {
+fn all_ipv6(text: &str) -> bool
+    ensures { result ≡ specs.all specs.ipv6_byte text.now }
+{
     for &b in text.as_bytes() {
         if !(b.is_ascii_hexdigit() || b == b':' || b == b'.') {
             return false;
@@ -121,7 +123,9 @@ fn all_ipv6(text: &str) -> bool {
 }
 
 #[total]
-fn all_host(text: &str) -> bool {
+fn all_host(text: &str) -> bool
+    ensures { result ≡ specs.all specs.host_byte text.now }
+{
     for &b in text.as_bytes() {
         if !(b.is_ascii_alphanumeric() || b == b'-' || b == b'.' || b == b':') {
             return false;
@@ -133,7 +137,9 @@ fn all_host(text: &str) -> bool {
 /// One or more ASCII digits as a port, leading zeros allowed, at most 65535. A leading
 /// `+` is refused.
 #[total]
-fn parse_port(digits: &str) -> Option<u16> {
+fn parse_port(digits: &str) -> Option<u16>
+    ensures { result ≡ specs.port digits.now }
+{
     if digits.is_empty() {
         return None;
     }
@@ -185,19 +191,29 @@ pub fn hosts_served(local: IpAddr, extra: &[AllowedHost]) -> Vec<AllowedHost> {
 /// names one of `hosts`.
 #[total]
 pub fn names_allowed_host(authority: &str, hosts: &[AllowedHost]) -> bool {
-    let named = match split_authority(authority) {
-        Some(named) => named,
-        None => return false,
-    };
+    match split_authority(authority) {
+        Some(named) => allows(hosts, &named.host, named.port),
+        None => false,
+    }
+}
+
+/// Whether one of `hosts` has this host, and either no port or this port.
+#[total]
+fn allows(hosts: &[AllowedHost], host: &str, port: Option<u16>) -> bool
+    ensures { result ≡ specs.allowed_by hosts.now host.now port }
+{
     for allowed in hosts {
-        if allowed.host == named.host {
+        if allowed.host.as_str() == host {
             match allowed.port {
                 None => return true,
-                Some(port) => {
-                    if named.port == Some(port) {
-                        return true;
+                Some(wanted) => match port {
+                    Some(given) => {
+                        if given == wanted {
+                            return true;
+                        }
                     }
-                }
+                    None => {}
+                },
             }
         }
     }
@@ -232,7 +248,19 @@ impl Refusal {
 /// carry exactly one `Host` header, and it and the authority of an absolute-form
 /// target, if there is one, must each name one of `hosts`.
 #[total]
-pub fn refused_host_or_origin(head: &Head, hosts: &[AllowedHost]) -> Option<Refusal> {
+pub fn refused_host_or_origin(head: &Head, hosts: &[AllowedHost]) -> Option<Refusal>
+    ensures {
+        elim result [
+          None ↦
+            (specs.count_name head.now.headers.entries specs.origin_name ≡ 0)
+            × (specs.count_name head.now.headers.entries specs.host_name ≡ 1)
+        | Some refusal ↦ elim refusal [
+              types.Origin ↦ 0 < specs.count_name head.now.headers.entries specs.origin_name
+            | types.Host ↦ specs.count_name head.now.headers.entries specs.origin_name ≡ 0
+            ]
+        ]
+    }
+{
     if head.headers.count("origin") > 0 {
         return Some(Refusal::Origin);
     }

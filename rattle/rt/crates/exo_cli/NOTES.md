@@ -18,9 +18,10 @@ depend on the proved crate `exo_json_rt`.
 | `init_plan.rt` | `RootStep`, `root_step`, `choose_person`, `people_names`, `selected_clients`, `ClientRow`, `rows_fail`, `InitReport`, `report` | plain Rattle; every function `#[total]`; `root_step` is `Make` exactly when the root has no `exograph.toml`; `choose_person` ensures `specs.choose_person`; `report` ensures `failed ≡ specs.rows_fail` |
 | `status_plan.rt` | `VERSION`, `INDEX_SCHEMA`, `segment_match`, `segments`, `repo_glob_match`, `has_star`, `expand_repos`, `write_vault_order`, `RepoRefs`, `CallerFacts`, `ServerFacts`, `AuthorFacts`, `author_json`, `status_json`, `status_args` | plain Rattle; every function `#[total]`; `segment_match`'s loops keep every index in bounds |
 | `seam.rt` | `ROOT_MARK`, `LOG_PREFIX`, `trim_separators`, `root_order`, `replace_root`, `without_root`, `take_line`, `log_line`, `serving_line`, `not_built_message`, `too_big_message`, `not_an_address`, `names_no_address`, `not_loopback`, `not_a_host` | plain Rattle; every function `#[total]`; the trim and the sort keep their cursors in bounds |
+| `run_plan.rt` | `SYNC_NOT_BUILT`, `TOKEN_SHOWN_ONCE`, `NO_CALLER`, `NOT_AN_OBJECT`, `CallerFlags`, `joined_for`, `caller_flags`, `CredentialFacts`, `credential_json`, `with_token`, `expires_at`, and the lines `run.rt` prints | plain Rattle; every function `#[total]`; `caller_flags` ensures that `--as` wins, `--agent` counts only without it, and with neither flag the result is `Nobody` |
 | `init.rt`, `run.rt`, `serve.rt`, `status.rt`, `tools.rt` | the IO of `init`, dispatch, the servers, `status`, the tool seam | `#![dialect(Rust)]`, every function `#[unconfined]` |
 | `tests.rt` | the twin's tests | Rust dialect, each test `#[unconfined]` |
-| `differential.rt` | parser, `run_main`, `add_server`, `fit_answer`, `init` on an existing root, the repository globs, `status`, `without_root`, `root_texts`, the log writer and the server refusals compared with `//rust/crates/exo_cli` | Rust dialect, each test `#[unconfined]` |
+| `differential.rt` | parser, `run_main`, `add_server`, `fit_answer`, `init` on an existing root, the repository globs, `status`, `without_root`, `root_texts`, the log writer, the server refusals, `caller_of` and `credential_json` compared with `//rust/crates/exo_cli` | Rust dialect, each test `#[unconfined]` |
 
 ## What is proved
 
@@ -62,7 +63,7 @@ depend on the proved crate `exo_json_rt`.
    through both `run_main` functions. `differential_command_output_matches_the_rust_twin`
    runs `init --no-clients`, `call status`, `credential list` and `sync` on a fresh root
    in each crate, replaces that root's path with `<root>`, and requires the same exit
-   code and streams. `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 55 passed,
+   code and streams. `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 58 passed,
    0 failed. `quote_debug_writes_the_twin_escapes` pins the quoted text for `"`, `\`,
    tab, newline, return, `\0`, ESC, a combining mark, U+E0001, an emoji and `é`.
    `debug_escaped_matches_is_escaped_for_every_scalar` checks every Unicode scalar:
@@ -200,6 +201,35 @@ depend on the proved crate `exo_json_rt`.
    that put the root back, and a sort that swapped equal lengths, each failed a test.
    These tests are the evidence that the texts equal the twin's; the contracts only
    prove that the functions return.
+10. **Which flags name the caller is decided in one total function, and `--as` wins.**
+   `run_plan.rt` holds the decisions and texts of `run.rt`, and every function there is
+   `#[total]`. `caller_flags` ensures: with `--as a`, the result is `As(a, _)`
+   (`specs.as_of result ≡ Some a`); without `--as`, `Agent(name)` for `--agent name`,
+   and `Nobody` when neither flag is given. The contract does not state the `--for`
+   half of `As`: that `joined_for` joins the identities as the twin's `join(" > ")` is
+   checked by the tests, not proved. `caller_of` in `run.rt` matches on that
+   result and only asks `exo_access` whether the chain may act. `joined_for` joins the
+   `--for` identities with ` > `. `credential_json` builds what `exograph credential`
+   prints with `exo_json_rt`, in the twin's member order (`id`, `ref`, `chain`,
+   `state`, `created`, `expires`, `revoked`, `parent`); `run.rt` writes the times as
+   RFC 3339 text first, because the clock format is `exo_access`'s, and converts the
+   value with `value_from_rt`. `with_token` adds the token to `credential issue`'s
+   answer. `expires_at` is `checked_add`, so an `--expires` past the last second a clock
+   holds is refused. The usage error, the error, `skipped` and output-failure lines,
+   `--version`, `cannot start as`, and the `--expires` and `call` argument refusals are
+   built with `push_str`; `run.rt` no longer calls `format!`.
+   `differential_caller_of_matches_the_twin` compares `caller_of` with the twin's on 13
+   flag sets on one root (7 callers, with the same chain and trust; 5 refusals, with the
+   same code and text; and no caller). `differential_credential_json_matches_the_twin`
+   issues a credential that never expires and one that expires into a real store,
+   revokes the second, exchanges a third for one that names its parent, and compares
+   the printed JSON of each, in the states `live`, `revoked` and `expired`, and the
+   `issue` answer with its token.
+   `the_run_lines_are_the_twins` compares each line with the twin's `format!`, copied
+   into the test, on four texts, and checks `expires_at` at `i64::MAX`. A
+   `caller_flags` that let `--agent` win failed its contract, and with the contract
+   removed failed the `caller_of` differential; a `credential_json` that swapped
+   `expires` and `revoked` failed the differential and the ported credential test.
 
 ## Open goals
 
@@ -249,6 +279,10 @@ which this crate does not state as contracts:
   members and their order are checked by `differential_status_matches_the_twin` and
   the ported status test, not by a contract. `status` and `run` in `status.rt` are
   unconfined, so that the whole command returns is shown by those tests, not proved.
+- `credential_json` is the twin's. It is `#[total]`, so it returns; the members and
+  their order are checked by `differential_credential_json_matches_the_twin`, not by a
+  contract. `caller_of` is unconfined: that it refuses every chain `exo_access` refuses
+  is the differential test, and `caller_flags` proves only which flags it reads.
 - The matcher is now in three crates (exo_search_rt, exo_history_rt, and here). A
   shared glob crate would bring exo_search_rt's proof against `seg_match` along.
 
@@ -267,8 +301,8 @@ Plain Rattle also rejected `Hosted<CliHost<S, L>>` ("no bound in scope") and `==
 those crates' types. Those modules are therefore `#![dialect(Rust)]`, and every
 function in them is `#[unconfined]`. The parser, `add_server`, the serde scan,
 `fit_answer`, the exit-code decision, the decisions and report of `init`, the
-matching and answer of `status`, and the texts of the tool seam and the servers stay
-plain Rattle. `tools.rt` converts
+matching and answer of `status`, the texts of the tool seam and the servers, and the
+caller decision, credential JSON and lines of `run.rt` stay plain Rattle. `tools.rt` converts
 between `exo_json::Value` and `exo_json_rt::Value` because a confined function
 cannot name the dialect type.
 
@@ -301,6 +335,9 @@ tests check it.
   string: `\0`, `\t`, `\n`, `\r`, `\"`, `\\`, and `\u{…}` for a control or for a
   non-ASCII character that `char::is_escaped` names.
 - `format!` remains in the unconfined client-registration code, as in the twin.
+- `run.rt` prints the twin's lines through `run_plan.rt`'s `push_str` builders, and
+  `credential_json` builds an `exo_json_rt` value that `run.rt` converts, where the
+  twin uses `format!` and `exo_json` directly.
 - `init`'s report is built with `push_str` in `init_plan::report`. Each client's label
   is written out padded to 15 columns, which is what the twin's `{:<15}` prints for the
   four labels, and the repository count is printed by a total `push_decimal`. The
@@ -331,7 +368,11 @@ repository checks that `exo_config` owns, `write_config`, `open_root`, the acces
 of crates whose roots are `.rs` files. Nothing in `seam.rt` does IO. `tools.rt` keeps
 the session over `exo_mcp`'s `Tools`, the value conversions, and `canonicalize`;
 `serve.rt` keeps the transports, the threads, the clock, name lookup and the writes.
-`run_main` and the commands stay in the Rust dialect for the next slice.
+Nothing in `run_plan.rt` does IO. `run.rt` keeps `run_main`, `run_process`, the
+arguments and streams of the process, `open_root`, the clock, the credential store,
+`exo_access`'s access check and time format, `exo_json`'s parse of call arguments, the
+tool session, and `exo_write`'s sync. Those are the process and IO edge, or types of
+crates whose roots are `.rs` files.
 
 ## Library gaps
 
@@ -349,9 +390,9 @@ the session over `exo_mcp`'s `Tools`, the value conversions, and `canonicalize`;
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without tests) | 5,071 |
-| Tests (`tests.rt` and `differential.rt`) | 2,807 |
-| Specs (`specs/*.antt`) | 1,775 |
+| Code (`src/*.rt` without tests) | 5,286 |
+| Tests (`tests.rt` and `differential.rt`) | 2,950 |
+| Specs (`specs/*.antt`) | 1,787 |
 | Proofs (`proofs/*.antt`) | 10,927 |
 
 The crate is over the conventions' thousand lines. The clean split is the total parser
@@ -360,8 +401,8 @@ The crate is over the conventions' thousand lines. The clean split is the total 
 From `rattle/`, with a private output base, the shared disk cache, and
 `--override_module=rattle=/home/ubuntu/rattle/rattle`:
 
-- `bazel build //rt/crates/exo_cli:exo_cli_rt` completed successfully in 19.0 s, with
+- `bazel build //rt/crates/exo_cli:exo_cli_rt` completed successfully in 18.9 s, with
   Rattle's library already in the disk cache.
-- `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 55 passed, 0 failed.
+- `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 58 passed, 0 failed.
 - `bazel run //rt/crates/exo_cli:exo_cli_rt.dev` and `exo_cli_rt.tests.dev` each printed
   `exo_cli_rt passes its trial.`

@@ -161,7 +161,7 @@ export function TraceDrawer({
           ref={panelRef}
           id={panelId}
           tabIndex={-1}
-          data-trace-drawer=""
+          data-trace-panel=""
           className="flex h-80 flex-col outline-none"
           onKeyDown={(event) => {
             if (event.key === 'Escape') {

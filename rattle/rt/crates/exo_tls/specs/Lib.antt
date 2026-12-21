@@ -9,8 +9,12 @@ from RattleOwnership.References use RefValue
 
 pub mod Keys
 pub mod Record
+pub mod Wire
+pub mod Auth
 pub from Keys use *
 pub from Record use *
+pub from Wire use *
+pub from Auth use *
 
 -- Record content types (RFC 8446, section 5.1).
 abbrev pub alert : ℕ

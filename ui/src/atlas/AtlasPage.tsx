@@ -44,6 +44,9 @@ import {
   type Filters,
   type LoadedVault,
 } from './model';
+import { liveBackendServed } from '../live/source';
+import { isTraceStepState } from './live/pulse';
+import { useLiveFiring } from './live/useLiveFiring';
 import { AsOfBanner, Scrubber } from './Scrubber';
 import { folderRowId, noteRowId, pathTo, treeRows, vaultRowId, type TreeRow } from './tree';
 import { atlasSearch, inspectorHref, readAtlasLocation, type AtlasLocation } from './url';
@@ -86,6 +89,12 @@ export default function AtlasPage() {
   useEffect(() => {
     locRef.current = loc;
   }, [loc]);
+  // A trace step clicked on another view opens the atlas with this state; naming its
+  // note then replaces that entry, so one click is one history entry.
+  const openedForStep = useRef(false);
+  useEffect(() => {
+    openedForStep.current = isTraceStepState(location.state);
+  }, [location.state]);
 
   const readable = session.vaults.read;
   const source = useMemo(() => sourceFor(api), [api]);
@@ -228,6 +237,15 @@ export default function AtlasPage() {
     () => (focusedVault ? [...view.visibleVaults, focusedVault] : view.visibleVaults),
     [focusedVault, view.visibleVaults],
   );
+  const completeVaults = useMemo(
+    () =>
+      new Set(
+        [...snapshot.vaults.entries()]
+          .filter(([, v]) => v.status === 'ready' && v.folder === null && !v.partial && !v.cut)
+          .map(([id]) => id),
+      ),
+    [snapshot.vaults],
+  );
   // The focused vault (the selection's) is always loaded, and loaded again if dropped.
   const focusedHeld = focusedVault !== null && snapshot.vaults.has(focusedVault);
   useEffect(() => {
@@ -341,6 +359,15 @@ export default function AtlasPage() {
     canvas.current?.frameNotes(set);
   }, [hood, selectedKey, scene]);
 
+  // Live firing (spec 8.6): off by default, and in the address as live=1 (spec 2).
+  // While on, events paint on the map. Until M4's routes are served, Live is hidden.
+  const liveServed = liveBackendServed();
+  const live = liveServed && loc.live;
+  useLiveFiring(live);
+  const toggleLive = useCallback(() => {
+    update({ live: !locRef.current.live });
+  }, [update]);
+
   const step = useCallback(
     (delta: number) => {
       if (!selectedKey) return;
@@ -383,6 +410,9 @@ export default function AtlasPage() {
     },
     ']': () => {
       if (inAtlasControls()) step(1);
+    },
+    l: () => {
+      if (inAtlasControls()) toggleLive();
     },
   });
   // Escape always works, even with character key shortcuts off (spec 6); an open
@@ -795,6 +825,7 @@ export default function AtlasPage() {
             onZoom={(f) => canvas.current?.zoomBy(f)}
             onFit={() => canvas.current?.fit()}
             onNeighbourhood={toggleHood}
+            {...(liveServed ? { live, onToggleLive: toggleLive } : {})}
           />
         </div>
       }
@@ -834,6 +865,7 @@ export default function AtlasPage() {
               scene={scene}
               selected={selected ? selected.key : null}
               focusedVault={focusedVault}
+              completeVaults={completeVaults}
               neighbourhood={hood}
               filters={filters}
               asOf={asOf}
@@ -845,6 +877,17 @@ export default function AtlasPage() {
               onFocusVault={(id) => {
                 setFocusId(vaultRowId(id));
                 update({ vault: id, note: null, line: null });
+              }}
+              onFocusNote={(vault, path) => {
+                // A note not loaded yet, from a trace step: the address names it, its
+                // vault loads, and it is selected once there (one history entry).
+                const folder = path.includes('/') ? (path.split('/')[0] ?? '') : '';
+                setExpanded((open) => new Set([...open, ...pathTo(vault, folder)]));
+                setFocusId(noteRowId(noteKey(vault, path)));
+                update(
+                  { vault, folder: folder || null, note: path, line: null },
+                  openedForStep.current ? 'replace' : 'push',
+                );
               }}
               onOpenNote={open}
               onView={onView}

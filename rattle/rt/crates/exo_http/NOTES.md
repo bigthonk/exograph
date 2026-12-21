@@ -35,7 +35,10 @@ the `#[test]` functions.
   or 2, and `encode_full` returns that same refusal.
 - `scan_line` resumes at `scanned`. When that prefix holds no LF, the result is the RFC
   9112 line. A finished `Whole` line also keeps `len + 2` inside the slice, for every
-  `scanned`.
+  `scanned`. `Input` carries a second ghost field, `fresh`: its first `scanned` bytes past
+  `pos` hold no LF. `Input::feed` keeps it (it moves the unread bytes to the front, then
+  appends), and so does `take_line` on every path. So a parser fed in pieces, which stops
+  mid-line with `scanned > 0`, still reads the RFC line after the next `feed`.
 - The parser is bounded. Its `Input` has the ghost invariant `pos ≤ length buf`.
   `Input::rest` and `Parser::buffered` say how that cursor relates to the buffer. A
   finished line advances `pos`.
@@ -48,19 +51,56 @@ the `#[test]` functions.
   the body more than its measure, so the fuel never runs out first.
 - `parse_request` is proved equal to `specs.request input limits max_body`, for every
   input: the same refusal, the same "not yet" (`Ok None`), and the same request and
-  `used` count. It also promises `used ≤ length input`.
+  `used` count. It also promises `used ≤ length input`. It runs one private
+  `Parser::poll_request` (head, then body), which is proved against
+  `specs.request_at buf pos` from the parser's start state.
 - `Parser::poll_head` and `Parser::poll_body` are proved against `head_from` and
-  `body_from` from the parser's state, when the parser has not failed and holds no
-  partial line scan (`scanned = 0`). `poll_head` also says a finished head leaves the
-  parser at `BodyStart` with the head's framing and an empty body, and `poll_body` that a
-  finished body leaves it at `RequestLine` with no framing. Both promise that a refusal
-  is kept in `failed`. The loops `head_step`
+  `body_from` from the parser's state whenever the parser has not failed, whatever
+  partial line scan it holds. `poll_head` also says a finished head leaves the
+  parser at `BodyStart` with the head's framing and an empty body, and the head counters,
+  method, target and header list cleared. `poll_body` says a finished body leaves it at
+  `RequestLine` with no framing, version `Http11`, an empty body and the rest as it was:
+  the start state again. Both promise that a refusal is kept in `failed`.
+- Pipelining: `Parser::feed` keeps every field but the buffer, and its new buffer is the
+  unread bytes then the new ones. `request_shift` proves
+  `request_at buf p ≡ shift p (request (drop p buf))`, so the next request in a buffer is
+  parsed as if it came alone, with positions moved by `p`. Each poll's contract starts
+  from the parser's state and ends in the start state, so by chaining them, each request
+  after a whole one is `request` of the bytes left. No single lemma states that sequence
+  over several `feed` calls. `poll_request` drops a head when its body is not all there
+  yet, which is why only `parse_request`, with all its bytes, uses it.
+- The loops `head_step`
   and `body_step` carry the spec through each turn with a fuel-carrying invariant in
   `proofs/Invariants.antt`; the hand answers are in `proofs/Request.antt`.
+- The accessors that decide how a connection goes on have contracts against RFC twins in
+  `specs/Policy.antt`: `Headers::get` (`first_value`), `Headers::lists` and `list_has`
+  (the comma-separated items of RFC 9110 section 5.6.1, `items_acc` and `any_item`),
+  `Head::keep_alive` (RFC 9112 section 9.3, `keeps_alive`) and `Head::expects_continue`
+  (RFC 9110 section 10.1.1, `expects_100`). Content-Length against Transfer-Encoding is
+  `framing_of` against `framing` (error 17 when both are present).
+- Server-sent events: `encode_event` (with `push_field` and `push_data`) is proved equal to
+  `event_wire`. A line break in the data (CRLF, CR or LF) starts a new `data: ` line, and
+  an `event` or `id` value holding CR, LF or NUL is left out.
+- Policy: `parse_port`, `all_host` and `all_ipv6` are proved against `port`, `host_byte`
+  and `ipv6_byte`. The host match of `names_allowed_host` is a private `allows`, proved
+  against `allowed_by`. `refused_host_or_origin` promises `Some Origin` only when an
+  `Origin` field is present, and `None` only with no `Origin` and exactly one `Host`.
+- Round trips in `proofs/RoundTrip.antt` check the parse twins against the serialize
+  twins, apart from the code: `decimal (decimal_digits n) ≡ Some n` and
+  `chunk_size (hex_digits n) ≡ Ok n` for every `u64`; `scan_line` and `line_of` on a line
+  then CRLF; `request_line_t` and `field_line_t` on what `request_line_wire` and
+  `field_line_wire` write; and `request_round_trip`: `request (request_wire m t v fields
+  body ++ rest)` gives the request back with its length used, for a token method, a
+  request target, lower-case token field names with trimmed values of field bytes, a body
+  framed by no field or by `content-length`, within every limit. `request_at_round_trip`
+  states it at any position of a buffer. The framing is a premise of these two
+  (`framing_t fields v ≡ Ok f`); `content_length_frames` discharges it for one
+  `content-length` field holding `decimal_digits n` and no `transfer-encoding`, through
+  the decimal round trip, and `no_framing` for neither field.
 - The buffer and cursor live in a private `Input` (`buf`, `pos`, `scanned`, with the ghost
   invariant `pos ≤ length buf`). `Input::take_line` is proved equal to `line_of` on the
-  rest of the buffer when `scanned = 0`. `take_head_line` adds the head-size limit and is
-  proved equal to `head_line_of`. `take_data` takes a fixed run of body bytes.
+  rest of the buffer, whatever `scanned` is (the `fresh` invariant above). `take_head_line`
+  adds the head-size limit and is proved equal to `head_line_of`. `take_data` takes a fixed run of body bytes.
 - How the rest of the buffer ends a chunk is `crlf_end` (0 for CRLF, 1 for a strict prefix
   of CRLF, 2 otherwise), proved equal to `specs.crlf_end` by structural matching with
   `split_first`.
@@ -153,6 +193,24 @@ the ways its header lists, and looser in these, which the differential tests pin
 
 ## Differences from the twin
 
+- `expects_continue` (`expects_100`) is the twin's rule, narrower than RFC 9110 section
+  10.1.1 on lists: it compares the whole value of the first `Expect` field with
+  `100-continue`, so `100-continue, foo` and a later `Expect` field are not read as
+  expecting 100 Continue.
+- `Input::feed` with a consumed prefix copies the unread bytes into a new buffer
+  (`rest().to_vec()`) where the twin drains the prefix in place. The buffer that results
+  is the same, and the copy is what `feed`'s contract is proved on, but each such feed
+  allocates afresh, so a long stream of small feeds reallocates more than the twin.
+- `parse_port` (`port`) refuses an empty port, so `host:` is not an allowed host. RFC 3986
+  section 3.2.3 and RFC 9110 section 4.2.3 read an empty port as the default one. The twin
+  refuses it too; it is the safer reading for the `Host` check.
+- A finished body resets the parser's `version` to `Http11`, so the parser is back in its
+  start state. The twin keeps the last request's version. The version is set from the
+  next request line before anything reads it, so only `Parser`'s `Debug` output can tell
+  them apart.
+- `names_allowed_host` matches through a private `allows(hosts, host, port)`, which
+  compares the port with a `match` where the twin compares `Option`s. The answers are
+  the same.
 - `Handler`, `Ticket` and `Stream` require `Drop`, because a native type is linear unless
   it can be dropped. The twin's dialect drops every type.
 - `scan_line` resumes at `scanned`, clamped to the end of the slice. The twin starts at
@@ -170,33 +228,28 @@ the ways its header lists, and looser in these, which the differential tests pin
 
 ## Open goals
 
-- `scan_line` equals the RFC 9112 line only when its first `scanned` bytes hold no LF.
-  `take_line`, `poll_head` and `poll_body` state the spec equality only when
-  `scanned = 0`. A parser fed in pieces stops mid-line with `scanned > 0`, and the poll
-  after the next `feed` is not yet tied to the spec. That incremental parsing gives the
-  same heads and bodies as one whole feed is checked by the differential tests (every
-  two-piece cut and byte at a time), not proved.
+- `request_round_trip` covers no chunked body. A chunked round trip would need a
+  chunk serializer twin for the request side, and `chunk_size_round_trip` is its leaf.
 - The constant `LAST_CHUNK` is not tied to a spec. It is the five bytes `0\r\n\r\n`,
   and the server tests check the chunked bodies that end with it.
-- `encode_event`, `http_date`, and the `policy` functions are total, and the differential
-  tests compare them with the twin. They do not yet have functional contracts against an
-  AnTT twin.
-- The twins are not yet checked apart from the code. Round-trip lemmas between the
-  parse and serialize twins, such as `decimal (decimal_digits n) ≡ Some n` and
-  `chunk_size (hex_digits n) ≡ Ok n`, would catch a mistake that the code, the AnTT
-  twin and the Rust twin share.
+- `refused_host_or_origin`'s `None` does not yet promise that the `Host` value, and the
+  authority of an absolute-form target, name one of `hosts`. That is the check against
+  DNS rebinding; it needs a contract on `split_authority`, so it rests on the
+  differential and server tests for now.
+- `http_date`, `bearer`, `split_authority`, `hosts_served`, `AllowedHost::authority`,
+  `source_of` and `Source::name` are total and compared with the twin by the
+  differential tests, without functional contracts. `bearer` and `split_authority` use
+  the library's `str` search and trim, whose specs are stated over UTF-8 patterns; tying
+  them to byte twins is left. `names_allowed_host` is proved only through `allows`: its
+  contract does not restate `split_authority`.
 - `specs/Message.antt` joins the leaf twins with the parser's own state machine (its
-  `State`, the `body_rank` measure, `crlf_end`'s codes). The leaves follow RFC 9112, but
-  the joining is checked against RFC 9112 sections 2.1 and 6.3 only by the differential
-  tests. A round trip, such as `request` of a serialized request giving it back with
-  `used` its length, would check it apart from the code.
-- After a whole request, `poll_body` says the parser is at `RequestLine` with no framing,
-  but no contract says `head_bytes` is back to 0, so the next request on the same
-  parser (pipelining) is tied to `head_from` from that state, not to `request` of the
-  remaining bytes. The differential tests feed pipelined requests.
-- `Headers::get`, `get_str`, `lists`, `Head` accessors, and the small `Response`
-  constructors are total. Their results are checked by the unit tests and the differential
-  tests, not by functional contracts.
+  `State`, the `body_rank` measure, `crlf_end`'s codes). The round trips check that
+  joining for requests written by `request_wire`; inputs the round trips do not reach
+  (bad framing, chunked bodies, limits exceeded) are checked against RFC 9112 sections
+  2.1 and 6.3 only by the differential tests.
+- `Headers::get_str`, `Head::path`, `query`, `authority`, `header`, and the small
+  `Response` constructors are total. Their results are checked by the unit tests and the
+  differential tests, not by functional contracts.
 
 ## Split
 

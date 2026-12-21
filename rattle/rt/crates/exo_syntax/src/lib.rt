@@ -4,12 +4,12 @@
 //! It holds the crate's pure core: the content limits that decide whether a file is
 //! read at all ([`nests_too_deep`], [`has_very_long_lines`]), the byte helpers every
 //! scanner uses (`text.rt`), the route vocabulary (`route.rt`), signature text
-//! (`signature.rt`), the rows and their kinds (`model.rt`) and the manifest names
-//! (`manifest.rt`); the scanning: [`extract`], what every language shares (`out.rt`)
-//! and, so far, the Python, Go, Java, C#, C, C++, Ruby and Rust scanners, with what the
-//! languages with brackets share (`brace.rt`); and [`iface`], the interfaces of OpenAPI
-//! documents and `.proto` files. The other scanners and the manifest readers are not
-//! ported yet (`NOTES.md`).
+//! (`signature.rt`) and the rows and their kinds (`model.rt`); the scanning: [`extract`],
+//! what every language shares (`out.rt`) and, so far, the Python, Go, Java, C#, C, C++,
+//! Ruby and Rust scanners, with what the languages with brackets share (`brace.rt`);
+//! [`iface`], the interfaces of OpenAPI documents and `.proto` files; and [`manifest`],
+//! the dependency manifests. The JavaScript and TypeScript scanners are not ported yet
+//! (`NOTES.md`).
 //!
 //! | File | Holds |
 //! |---|---|
@@ -17,11 +17,14 @@
 //! | `text.rt` | bytes, white space, case, names, binary search, string literals |
 //! | `signature.rt` | [`signature_text`] |
 //! | `route.rt` | routes, HTTP methods, gRPC names, client calls, router names |
-//! | `model.rt` | [`SymKind`], [`RefKind`], the rows [`Sym`], [`Ref`], [`Api`], [`Extracted`], [`Error`] |
-//! | `manifest.rt` | [`manifest_kind`], two escape helpers of the JSON reader |
+//! | `model.rt` | [`SymKind`], [`RefKind`], the rows [`Sym`], [`Ref`], [`Api`], [`Dep`], [`Extracted`], [`Error`] |
+//! | `manifest.rt` | [`manifest_kind`], [`manifest`], the TOML reader, `Cargo.toml` |
 //! | `iface.rt` | [`iface`]: OpenAPI in YAML and JSON, `.proto` services and imports |
-//! | `npm.rt` | the JSON reader `iface.rt` uses |
-//! | `pypi.rt` | lines, `trim_start`, byte search |
+//! | `npm.rt` | the JSON reader, `package.json` |
+//! | `pypi.rt` | lines and byte search; `requirements*.txt`, `setup.cfg`, `pyproject.toml` |
+//! | `gomod.rt` | `go.mod` |
+//! | `xmlman.rt` | `pom.xml`, `*.csproj` |
+//! | `gem.rt` | `Gemfile`, `*.gemspec` |
 //! | `out.rt` | scopes, qualified names, docs, caps and the order of the rows |
 //! | `py_lex.rt`, `py_scan.rt`, `py_stmt.rt` | Python |
 //! | `brace.rt` | tokens, bracket pairs and comment lookups for the brace languages |
@@ -41,8 +44,10 @@ mod c_scan;
 mod cpp_scan;
 mod cs_lex;
 mod cs_scan;
+mod gem;
 mod go_lex;
 mod go_scan;
+mod gomod;
 mod iface;
 mod java_lex;
 mod java_scan;
@@ -63,19 +68,26 @@ mod rust_scan;
 mod rust_type;
 mod signature;
 mod text;
+mod xmlman;
 
 #[cfg(test)]
 mod cases;
 #[cfg(test)]
 mod iface_tests;
 #[cfg(test)]
+mod manifest_cases;
+#[cfg(test)]
+mod manifest_tests;
+#[cfg(test)]
 mod scan_tests;
 #[cfg(test)]
 mod tests;
 
 pub use iface::iface;
-pub use manifest::manifest_kind;
-pub use model::{Api, Error, Extracted, Ref, RefKind, Sym, SymKind};
+pub use manifest::{
+    manifest, manifest_kind, MAX_DEPS_PER_FILE, MAX_FIELD_BYTES, MAX_MANIFEST_NESTING,
+};
+pub use model::{Api, Dep, Error, Extracted, Ref, RefKind, Sym, SymKind};
 pub use out::{MAX_NAME_BYTES, MAX_QNAME_BYTES, MAX_REFS_PER_FILE, MAX_SYMS_PER_FILE};
 pub use route::{grpc_method, normalized_route, route_is_specific, routes_match};
 pub use signature::signature_text;

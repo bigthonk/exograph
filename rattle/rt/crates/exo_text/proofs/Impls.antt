@@ -1,0 +1,45 @@
+-- The laws that `TrigramQuery`'s written-out comparisons and hash owe
+-- (specs/Impls.antt). The order is total (specs/Order.antt); equality and the partial
+-- order follow from it as in the library.
+
+use Rattle.core.specs.Traits.Cmp as cmp
+use Rattle.core.specs.Lemmas.Traits.Cmp as laws
+use Rattle.core.specs.Lemmas.Traits.PartialCmp as partial_laws
+from Rattle.core.specs.Lemmas.Traits.Hash use by_value
+use Rattle.core.specs.Traits.Hash as hash
+from Rattle.exo_text_rt.crate.impls use
+    trigram-impl-Ord-for-TrigramQuery-cmp, trigram-impl-PartialEq-for-TrigramQuery-eq,
+    trigram-impl-PartialOrd-for-TrigramQuery-partial_cmp, trigram-impl-Hash-for-TrigramQuery-hash
+from Rattle.exo_text_rt.types use trigram-TrigramQuery
+from Rattle.exo_text_rt.specs.Plan use qcmp, qhash
+from Rattle.exo_text_rt.specs.Order use qtotal, same_query, equal_of_is_eq
+from std.Bool use true
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+pub trigram-impl-Ord-for-TrigramQuery-total : cmp.IsTotalOrder trigram-impl-Ord-for-TrigramQuery-cmp
+trigram-impl-Ord-for-TrigramQuery-total = qtotal
+
+pub trigram-impl-Ord-for-TrigramQuery-matches_partial_cmp : (x y : trigram-TrigramQuery)
+    → trigram-impl-PartialOrd-for-TrigramQuery-partial_cmp x y ≡ some (trigram-impl-Ord-for-TrigramQuery-cmp x y)
+trigram-impl-Ord-for-TrigramQuery-matches_partial_cmp _ _ = refl
+
+pub trigram-impl-Ord-for-TrigramQuery-matches_eq : (x y : trigram-TrigramQuery)
+    → trigram-impl-PartialEq-for-TrigramQuery-eq x y ≡ cmp.is_eq (trigram-impl-Ord-for-TrigramQuery-cmp x y)
+trigram-impl-Ord-for-TrigramQuery-matches_eq _ _ = refl
+
+pub trigram-impl-PartialEq-for-TrigramQuery-laws : cmp.IsPartialEquivalence trigram-impl-PartialEq-for-TrigramQuery-eq
+trigram-impl-PartialEq-for-TrigramQuery-laws = partial_laws.of_ties qtotal
+
+pub trigram-impl-Eq-for-TrigramQuery-laws : cmp.IsEquivalence trigram-impl-PartialEq-for-TrigramQuery-eq
+trigram-impl-Eq-for-TrigramQuery-laws = laws.ties qtotal
+
+pub trigram-impl-PartialOrd-for-TrigramQuery-laws :
+    cmp.IsPartialOrder trigram-impl-PartialEq-for-TrigramQuery-eq trigram-impl-PartialOrd-for-TrigramQuery-partial_cmp
+trigram-impl-PartialOrd-for-TrigramQuery-laws = partial_laws.of_total qtotal
+
+-- Equal queries are the same query, so they hash alike.
+pub trigram-impl-Hash-for-TrigramQuery-respects_eq : (x y : trigram-TrigramQuery)
+    → trigram-impl-PartialEq-for-TrigramQuery-eq x y ≡ true
+    → (state : hash.State) → trigram-impl-Hash-for-TrigramQuery-hash x state ≡ trigram-impl-Hash-for-TrigramQuery-hash y state
+trigram-impl-Hash-for-TrigramQuery-respects_eq x y e = by_value qhash (same_query x y (equal_of_is_eq (qcmp x y) e))

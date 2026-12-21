@@ -1,0 +1,203 @@
+-- handshake's `key_share` clause: the server's key is the key_exchange of its ServerHello's
+-- key_share. Its `authentic` clause: the chain verdict passed only on exo_trust_rt's
+-- `chain_trusted`, and the signature verdict only on exo_x509_rt's `Verified`, over the
+-- CertificateVerify content of the transcript up to the Certificate. connect_with
+-- restates them, and `keyed`, over the stream's HandshakeLog.
+
+from RattleGenerated.Prelude use Err, Ok, Result, ThisTarget
+mod Auth ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use List, Some, [], inl, inr, true, false, ℕ, ⊤, ◌≡◌, ◌++◌
+from native.List use drop, get_elem?
+from Rattle.exo_tls_rt.crate.needs use
+    handshake-returns-2-clause-authentic-goal, handshake-returns-2-clause-key_share-goal,
+    impl-TlsStream-S-connect_with-returns-clause-authentic-goal,
+    impl-TlsStream-S-connect_with-returns-clause-keyed-goal,
+    impl-TlsStream-S-connect_with-returns-clause-key_share-goal
+from Rattle.exo_tls_rt.types use state-Check
+from Rattle.exo_tls_rt.specs use
+    certificate_verify_body, leaf_signed, server_authenticated, server_hello_key, transcript_hash,
+    verify_content
+from Rattle.exo_trust_rt.specs use chain_trusted
+from Rattle.exo_x509_rt.specs use Verified
+from Rattle.std.contracts use string-String-read-Hidden
+from std.Bool use false≢true
+from std.List use append-nil
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- Taking a Result apart.
+abbrev unok : {A E : Type 0} → A → Result A E → A
+unok d (Ok a) = a
+unok d (Err _) = d
+
+-- An Ok is not an Err.
+abbrev is_ok : {A E : Type 0} → Result A E → Type 0
+is_ok (Ok _) = ⊤
+is_ok (Err _) = ⊥
+
+-- `is_ok` said true.
+pub ok_of_true : {E : Type 0} (r : Result ⊤ E) → elim r [ Ok _ ↦ true | Err _ ↦ false ] ≡ true → r ≡ Ok tt
+ok_of_true (Ok tt) h = refl
+ok_of_true (Err e) h = absurd (false≢true h)
+
+pub handshake-returns-2-clause-key_share {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → handshake-returns-2-clause-key_share-goal {𝓁}
+handshake-returns-2-clause-key_share _ known d ok =
+    let done = ap (unok d) ok in
+    let sh : List ℕ = known.in_ok-kind.field-0.1 in
+    let key : List ℕ = known.in_ok-server_key.field-0 in
+    let sid : List ℕ = known.args.entropy.now.session_id in
+    let d_sh : d.server_hello.1 ≡ sh =
+        sym (ap (λ x. x.server_hello.1) done) ∙ known.of-server_hello_seen.ensures.value in
+    let d_share : d.server_share.1 ≡ key =
+        sym (ap (λ x. x.server_share.1) done) ∙ known.of-2.ensures.value in
+    let body : known.index.result.now ≡ drop 4 sh =
+        grind (known.index.ensures.value, known.deref-4.ensures.value) in
+    let read = known.server_hello.ensures.key_share key
+        (known.lift-server_key.ensures.ok key known.in_ok-server_key.is) in
+    let at_sh : server_hello_key (drop 4 sh) sid key = subst (λ b. server_hello_key b sid key) body read in
+    subst (λ k. server_hello_key (drop 4 d.server_hello.1) sid k) (sym d_share)
+        (subst (λ m. server_hello_key (drop 4 m) sid key) (sym d_sh) at_sh)
+
+pub handshake-returns-2-clause-authentic {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → handshake-returns-2-clause-authentic-goal {𝓁}
+handshake-returns-2-clause-authentic _ known d ok =
+    let done = ap (unok d) ok in
+    -- The transcript up to the Certificate, message by message.
+    let hello : List ℕ = known.client_hello-hello.result in
+    let sh : List ℕ = known.in_ok-kind.field-0.1 in
+    let ee : List ℕ = known.in_ok-kind-2.field-0.1 in
+    let third : List ℕ = known.in_ok-kind-3.field-0.1 in
+    let cr : List ℕ = known.if-kind-eq13.certificate_request.1 in
+    let cert : List ℕ = known.if-kind-eq13.message in
+    let cv : List ℕ = known.in_ok-kind-4.field-0.1 in
+    let m0 : known.borrow-add.new.messages ≡ hello =
+        grind (known.add.ensures.value, known.new-transcript.ensures.value, known.deref-3.ensures.value) in
+    let m1 : known.borrow-read_message.new.messages ≡ hello ++ sh =
+        known.read_message-kind.ensures.added _ known.in_ok-kind.is ∙ ap (λ t. t ++ sh) m0 in
+    let m2 : known.borrow-read_message-3.new.messages ≡ hello ++ sh ++ ee =
+        known.read_message-kind-2.ensures.added _ known.in_ok-kind-2.is ∙ ap (λ t. t ++ ee) m1 in
+    let m3 : known.borrow-read_message-5.new.messages ≡ hello ++ sh ++ ee ++ third =
+        known.read_message-kind-3.ensures.added _ known.in_ok-kind-3.is ∙ ap (λ t. t ++ third) m2 in
+    let m4 : known.if-kind-eq13.transcript.messages ≡ hello ++ sh ++ ee ++ cr ++ cert = elim known.if-kind-eq13.branch
+      [ inl way ↦
+          ap (λ t. t.messages) way.transcript-is
+          ∙ way.read_message-next.ensures.added _ way.in_ok-next.is
+          ∙ ap (λ t. t ++ way.in_ok-next.field-0.1) m3
+          ∙ grind (way.certificate_request-is, way.of-certificate_request-then-kind-eq13.ensures.value,
+                   way.message-is)
+      | inr way ↦
+          ap (λ t. t.messages) way.transcript-is
+          ∙ m3
+          ∙ ap (λ t. t ++ third) (sym (append-nil (hello ++ sh ++ ee)))
+          ∙ grind (way.certificate_request-is, known.of-certificate_request.ensures.value,
+                   known.new-no_request.ensures.value, way.message-is)
+      ] in
+    -- What `d` holds.
+    let d_hello : d.client_hello.1 ≡ hello =
+        sym (ap (λ x. x.client_hello.1) done) ∙ known.of-client_hello.ensures.value in
+    let d_sh : d.server_hello.1 ≡ sh =
+        sym (ap (λ x. x.server_hello.1) done) ∙ known.of-server_hello_seen.ensures.value in
+    let d_ee : d.encrypted_extensions.1 ≡ ee =
+        sym (ap (λ x. x.encrypted_extensions.1) done) ∙ known.of-encrypted_extensions.ensures.value in
+    let d_cr : d.certificate_request.1 ≡ cr = sym (ap (λ x. x.certificate_request.1) done) in
+    let d_cert : d.certificate.1 ≡ cert =
+        sym (ap (λ x. x.certificate.1) done) ∙ known.of-certificate.ensures.value in
+    let d_cv : d.certificate_verify.1 ≡ cv =
+        sym (ap (λ x. x.certificate_verify.1) done) ∙ known.of-certificate_verify.ensures.value in
+    let hash : List ℕ =
+        transcript_hash (d.client_hello.1 ++ d.server_hello.1 ++ d.encrypted_extensions.1
+                          ++ d.certificate_request.1 ++ d.certificate.1) in
+    let upto : hello ++ sh ++ ee ++ cr ++ cert
+               ≡ d.client_hello.1 ++ d.server_hello.1 ++ d.encrypted_extensions.1
+                   ++ d.certificate_request.1 ++ d.certificate.1 =
+        grind (d_hello, d_sh, d_ee, d_cr, d_cert) in
+    let signed_hash : known.current-signed_hash.result ≡ hash =
+        known.current-signed_hash.ensures.value ∙ ap transcript_hash (m4 ∙ upto) in
+    -- The chain is what the Certificate message carries.
+    let chain = known.in_ok-chain.field-0 in
+    let encoded = known.certificate.ensures.encodes chain
+        (known.lift-chain.ensures.ok chain known.in_ok-chain.is) in
+    let carried : drop 4 d.certificate.1 ≡ _ =
+        ap (drop 4) d_cert
+        ∙ sym (grind (known.index-3.ensures.value, known.deref-6.ensures.value))
+        ∙ encoded in
+    -- The chain verdict passed, so verify_server returned Ok.
+    let passed : known.is_ok-passed.result ≡ true =
+        grind (known.advance-4.ensures.rejected state-Check.Chain, known.if-not-advance-4.is) in
+    let trusted_ok = ok_of_true known.verify_server-trusted.result
+        (sym known.is_ok-passed.ensures.value ∙ passed) in
+    let trusted = known.verify_server-trusted.ensures.trusted trusted_ok in
+    let trusted_chain = subst (λ c. chain_trusted (λ x. x.now) known.args.config.now.store.now.anchors c
+                                        known.args.host.now known.args.now)
+        known.deref-7.ensures.value trusted in
+    -- The signature verdict passed, so verify_signature returned Ok.
+    let signed : known.is_ok-signed.result ≡ true =
+        grind (known.advance-6.ensures.rejected state-Check.Signature, known.if-not-advance-6.is) in
+    let signed_ok = ok_of_true known.verify_signature.result
+        (sym known.is_ok-signed.ensures.value ∙ signed) in
+    let verified = known.verify_signature.ensures.ok signed_ok in
+    let content : known.deref-10.result.now ≡ verify_content hash =
+        known.deref-10.ensures.value ∙ known.verify_content-content.ensures.value
+        ∙ ap verify_content signed_hash in
+    let leaf = known.in-Ok-parse.field-0 in
+    let scheme = known.in_ok-scheme.field-0 in
+    let alg = known.in_ok-algorithm.field-0 in
+    let cv_body : drop 4 d.certificate_verify.1 ≡ certificate_verify_body scheme.0 scheme.1.now =
+        ap (drop 4) d_cv
+        ∙ sym (grind (known.index-4.ensures.value, known.deref-9.ensures.value))
+        ∙ known.certificate_verify.ensures.encodes scheme
+            (known.lift-scheme.ensures.ok scheme known.in_ok-scheme.is) in
+    let first : get_elem? chain 0 ≡ Some known.element-value.value =
+        ap (λ l. get_elem? l 0) (sym known.deref-8.ensures.value) ∙ known.element-value.is in
+    ( chain
+    , carried
+    , trusted_chain
+    , ( known.element-value.value
+      , first
+      , leaf
+      , known.parse.ensures.fields leaf known.in-Ok-parse.is
+      , scheme.0
+      , scheme.1.now
+      , cv_body
+      , alg
+      , known.verify_algorithm.ensures.fits alg
+          (known.lift-algorithm.ensures.ok alg known.in_ok-algorithm.is)
+      , subst (λ m. Verified alg leaf.public_key m scheme.1.now) content verified
+      )
+    )
+
+pub impl-TlsStream-S-connect_with-returns-clause-keyed {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → impl-TlsStream-S-connect_with-returns-clause-keyed-goal {𝓁}
+impl-TlsStream-S-connect_with-returns-clause-keyed _ known t h =
+    elim known.match-run_handshake.branch
+      [ inl way ↦
+          rw (sym (ap (unok t) (sym way.value-is ∙ h)))
+            (known.run_handshake.ensures.keyed way.in-Ok.field-0 way.in-Ok.is)
+      | inr way ↦ absurd (subst is_ok (sym (sym way.value-is ∙ h)) tt)
+      ]
+
+pub impl-TlsStream-S-connect_with-returns-clause-key_share {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → impl-TlsStream-S-connect_with-returns-clause-key_share-goal {𝓁}
+impl-TlsStream-S-connect_with-returns-clause-key_share _ known t h =
+    elim known.match-run_handshake.branch
+      [ inl way ↦
+          rw (sym (ap (unok t) (sym way.value-is ∙ h)))
+            (known.run_handshake.ensures.key_share way.in-Ok.field-0 way.in-Ok.is)
+      | inr way ↦ absurd (subst is_ok (sym (sym way.value-is ∙ h)) tt)
+      ]
+
+pub impl-TlsStream-S-connect_with-returns-clause-authentic {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → impl-TlsStream-S-connect_with-returns-clause-authentic-goal {𝓁}
+impl-TlsStream-S-connect_with-returns-clause-authentic _ known t h =
+    elim known.match-run_handshake.branch
+      [ inl way ↦
+          rw (sym (ap (unok t) (sym way.value-is ∙ h)))
+            (known.run_handshake.ensures.authentic way.in-Ok.field-0 way.in-Ok.is)
+      | inr way ↦ absurd (subst is_ok (sym (sym way.value-is ∙ h)) tt)
+      ]

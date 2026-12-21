@@ -33,7 +33,6 @@ fn twin_entropy(e: &Entropy) -> exo_tls::Entropy {
 }
 
 /// Reads to the end of the stream; the response, or the error.
-#[unconfined]
 fn read_all<R: Read>(r: &mut R) -> Result<Vec<u8>, std::io::Error> {
     let mut response = Vec::new();
     let mut buf = [0u8; 1000];
@@ -50,7 +49,6 @@ fn read_all<R: Read>(r: &mut R) -> Result<Vec<u8>, std::io::Error> {
 }
 
 /// Writes the request and reads the response; the response, or the error as text.
-#[unconfined]
 fn exchange<T: Read + Write>(tls: &mut T, request: &[u8]) -> Result<Vec<u8>, String> {
     if let Err(err) = tls.write_all(request) {
         return Err(format!("{}", err));
@@ -62,7 +60,6 @@ fn exchange<T: Read + Write>(tls: &mut T, request: &[u8]) -> Result<Vec<u8>, Str
 }
 
 /// What one more read gives, as text.
-#[unconfined]
 fn read_again<T: Read>(tls: &mut T) -> String {
     let mut buf = [0u8; 16];
     match tls.read(&mut buf) {
@@ -72,7 +69,6 @@ fn read_again<T: Read>(tls: &mut T) -> String {
 }
 
 /// What one more read and one more write give, as text.
-#[unconfined]
 fn again<T: Read + Write>(tls: &mut T) -> String {
     let read = read_again(tls);
     match tls.write(b"x") {
@@ -90,20 +86,16 @@ struct Tap<'a> {
 }
 
 impl Read for Tap<'_> {
-    #[unconfined]
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         self.inner.read(buf)
     }
 }
 
 impl Write for Tap<'_> {
-    #[unconfined]
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         self.copy.extend_from_slice(buf);
         self.inner.write(buf)
     }
-
-    #[unconfined]
     fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
     }
@@ -130,7 +122,6 @@ fn owned(alpn: Option<&[u8]>) -> Option<Vec<u8>> {
 }
 
 /// This crate on a recording: the handshake, a request, the response, the close.
-#[unconfined]
 fn ours(c: Case<'_>, e: &Entropy) -> Outcome {
     let store = if c.empty_store { exo_trust::TrustStore::from_pem(b"") } else { store() };
     let alpn = ["http/1.1"];
@@ -350,14 +341,24 @@ fn differential_hostile_servers() {
 
 /// The recording `server_hex` up to the end of the server's handshake, and the server's
 /// application traffic secret, which this crate's own handshake finds.
-#[unconfined]
 fn handshake_part(server_hex: &str) -> (Vec<u8>, keys::Secret) {
     let store = store();
     let alpn = ["http/1.1"];
     let config = Config { store: &store, alpn: &alpn };
     let mut mock = Mock::new(unhex(server_hex), usize::MAX);
     let mut write_keys: Option<Keys> = None;
-    let secret = match handshake(&mut mock, "tls.test", &config, NOW, &entropy(), &mut write_keys) {
+    let mut state = State::WaitServerHello;
+    let mut trace: Vec<Event> = Vec::new();
+    let secret = match handshake(
+        &mut mock,
+        "tls.test",
+        &config,
+        NOW,
+        &entropy(),
+        &mut write_keys,
+        &mut state,
+        &mut trace,
+    ) {
         Ok(done) => done.server_secret,
         Err(_) => panic!("the recording does not connect"),
     };
@@ -368,7 +369,6 @@ fn handshake_part(server_hex: &str) -> (Vec<u8>, keys::Secret) {
 
 /// The server's handshake, then `first` sealed under its application keys and `then`
 /// under the next ones (after a KeyUpdate).
-#[unconfined]
 fn after(hello: &[u8], secret: &keys::Secret, first: &[(u8, &[u8])], then: &[(u8, &[u8])]) -> Vec<u8> {
     let mut input = hello.to_vec();
     let mut k = Keys::new(secret);
@@ -469,7 +469,6 @@ fn differential_after_the_handshake() {
 }
 
 /// `n` bytes from `seed`, for keys and messages.
-#[unconfined]
 fn pattern(n: usize, seed: u8) -> Vec<u8> {
     let mut out = Vec::new();
     let mut b = seed;

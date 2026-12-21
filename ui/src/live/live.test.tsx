@@ -3,18 +3,21 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { SessionProvider } from '../app/session';
+import { subscribeAtlas, type AtlasSignal } from '../atlas/firing';
+import { isTraceStepState } from '../atlas/live/pulse';
 import { KeyboardContext, useKeyboard } from '../keyboard/context';
 import { useCharacterKeys } from '../keyboard/useCharacterKeys';
 import { useOverlay } from '../keyboard/useOverlay';
 import { fakeClient } from '../test/fixtures';
 import { ThemeProvider } from '../theme/theme';
 import { createFixtureSource, finishedCall, FIXTURE_EVENTS } from './fixture';
+import { subscribeLiveEvents } from './bus';
 import { LiveHost } from './LiveHost';
-import type { LiveSource } from './types';
+import type { LiveEvent, LiveSource } from './types';
 
 /** The frame quiets character keys while a registered overlay is open. */
 function FrameKeyboard({ children }: { children: ReactNode }) {
@@ -83,6 +86,40 @@ function View({ onKey, onEscape }: { onKey: () => void; onEscape: () => void }) 
       {dialog ? <div role="dialog" aria-modal="true" aria-label="A view dialog" /> : null}
     </>
   );
+}
+
+/** Shows the router's path, to see a step open the atlas, and leaves for Search. */
+function Where() {
+  const navigate = useNavigate();
+  const location = useLocation();
+  return (
+    <>
+      <p data-testid="where">{location.pathname}</p>
+      <p data-testid="opened-for-step">{isTraceStepState(location.state) ? 'yes' : 'no'}</p>
+      <button type="button" onClick={() => void navigate('/search')}>
+        Go to Search
+      </button>
+      <button type="button" onClick={() => void navigate('/atlas')}>
+        Go to Atlas
+      </button>
+    </>
+  );
+}
+
+/** A source with one read of a note, for click-to-focus. */
+function readSource() {
+  return createFixtureSource({
+    events: [
+      finishedCall({
+        seq: 1,
+        tool: 'read',
+        args_summary: 'handbook.md',
+        subject: { kind: 'note', vault: 'org', note: 'handbook.md' },
+      }),
+    ],
+    delayMs: 0,
+    gapMs: 0,
+  });
 }
 
 function renderHost(
@@ -254,8 +291,10 @@ describe('the live trace drawer', () => {
     renderHost();
     await user.click(await screen.findByRole('button', { name: /trace/i }));
     await screen.findByRole('log', { name: 'Live trace' });
-    const panel = document.querySelector('[data-trace-drawer]');
+    const panel = document.querySelector('[data-trace-panel]');
     expect(panel).not.toBeNull();
+    // The e2e journeys find the drawer by this marker: it names one element.
+    expect(document.querySelectorAll('[data-trace-drawer]')).toHaveLength(1);
     expect(panel?.closest('[role="dialog"]')).toBeNull();
     expect(panel?.querySelector('[role="dialog"]')).toBeNull();
     expect(panel).toContainElement(document.activeElement as HTMLElement);
@@ -297,6 +336,121 @@ describe('the live trace drawer', () => {
     expect(await screen.findByRole('dialog', { name: 'A view dialog' })).toBeInTheDocument();
     await user.keyboard('{Escape}');
     expect(screen.getByRole('log', { name: 'Live trace' })).toBeInTheDocument();
+  });
+
+  it('focuses a step’s places on the open atlas when the step is clicked', async () => {
+    const heard: AtlasSignal[] = [];
+    const unsubscribe = subscribeAtlas((signal) => {
+      heard.push(signal);
+    });
+    try {
+      const user = userEvent.setup();
+      renderHost(readSource(), '/atlas', <Where />);
+      await user.click(await screen.findByRole('button', { name: /trace/i }));
+      const log = await screen.findByRole('log', { name: 'Live trace' });
+      await user.click(await within(log).findByRole('button', { name: /handbook/ }));
+      expect(heard).toEqual([{ type: 'focus', places: [{ vault: 'org', note: 'handbook.md' }] }]);
+      expect(screen.getByTestId('where')).toHaveTextContent('/atlas');
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('opens the atlas from another view, then focuses the step once it listens', async () => {
+    const user = userEvent.setup();
+    renderHost(readSource(), '/search', <Where />);
+    await user.click(await screen.findByRole('button', { name: /trace/i }));
+    const log = await screen.findByRole('log', { name: 'Live trace' });
+    await user.click(await within(log).findByRole('button', { name: /handbook/ }));
+    expect(screen.getByTestId('where')).toHaveTextContent('/atlas');
+    // The atlas replaces this entry when it names the note: one click, one entry.
+    expect(screen.getByTestId('opened-for-step')).toHaveTextContent('yes');
+    // The atlas loads lazily: it starts listening a little later.
+    const heard: AtlasSignal[] = [];
+    const unsubscribe = subscribeAtlas((signal) => {
+      heard.push(signal);
+    });
+    try {
+      await waitFor(() => {
+        expect(heard).toEqual([{ type: 'focus', places: [{ vault: 'org', note: 'handbook.md' }] }]);
+      });
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('hands the atlas its live calls: not the history, nor hidden calls of the viewer', async () => {
+    const published: LiveEvent[] = [];
+    const unsubscribe = subscribeLiveEvents((event) => {
+      published.push(event);
+    });
+    try {
+      const history = finishedCall({ seq: 1, tool: 'search', args_summary: 'history' });
+      const live = finishedCall({ seq: 2, tool: 'read', args_summary: 'live call' });
+      const own = finishedCall({ seq: 3, tool: 'search', args_summary: 'mine', via: 'ui' });
+      const source: LiveSource = {
+        start(handlers) {
+          handlers.onEvent(history);
+          handlers.onOpen();
+          handlers.onEvent(live);
+          handlers.onEvent(own);
+          // A retry loads the same history again; nothing is handed over twice.
+          handlers.onEvent(live);
+        },
+      };
+      renderHost(source);
+      await screen.findByRole('button', { name: /trace/i });
+      await waitFor(() => {
+        expect(published).toEqual([live]);
+      });
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('redraws replayed steps on the atlas too', async () => {
+    const published: LiveEvent[] = [];
+    const unsubscribe = subscribeLiveEvents((event) => {
+      published.push(event);
+    });
+    try {
+      const user = userEvent.setup();
+      renderHost(createFixtureSource({ delayMs: 0, gapMs: 0 }));
+      await user.click(await screen.findByRole('button', { name: /trace/i }));
+      const log = await screen.findByRole('log', { name: 'Live trace' });
+      await waitFor(() => {
+        expect(within(log).getAllByRole('listitem')).toHaveLength(FIXTURE_EVENTS.length);
+      });
+      const before = published.length;
+      await user.click(screen.getByRole('button', { name: 'Replay this session' }));
+      await waitFor(() => {
+        expect(published.length).toBeGreaterThan(before);
+      });
+      expect(published[before]).toEqual(FIXTURE_EVENTS[0]);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('drops the step when the person leaves the atlas before it listened', async () => {
+    const user = userEvent.setup();
+    renderHost(readSource(), '/search', <Where />);
+    await user.click(await screen.findByRole('button', { name: /trace/i }));
+    const log = await screen.findByRole('log', { name: 'Live trace' });
+    await user.click(await within(log).findByRole('button', { name: /handbook/ }));
+    expect(screen.getByTestId('where')).toHaveTextContent('/atlas');
+    await user.click(screen.getByRole('button', { name: 'Go to Search' }));
+    await user.click(screen.getByRole('button', { name: 'Go to Atlas' }));
+    const heard: AtlasSignal[] = [];
+    const unsubscribe = subscribeAtlas((signal) => {
+      heard.push(signal);
+    });
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(heard).toEqual([]);
+    } finally {
+      unsubscribe();
+    }
   });
 
   it('keeps the latest session when older calls belong to another one', async () => {

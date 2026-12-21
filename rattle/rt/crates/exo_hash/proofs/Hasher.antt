@@ -14,7 +14,7 @@ from Rattle.exo_hash_rt.crate.proofs.Stream use feed-snoc
 from Rattle.exo_hash_rt.specs.Stream use absorb, feed, finish, push, step, zeros
 from Rattle.exo_hash_rt.crate.proofs.Fips use stream-is-fips
 from Rattle.exo_hash_rt.specs use sha1_compress, sha256_compress
-from Rattle.exo_hash_rt.types use sha1-INIT, sha256-INIT
+from Rattle.exo_hash_rt.specs.Constants use sha1_init, sha256_init
 from Rattle.core.specs.Lemmas.Unsafe.Elements use written_next
 from native.List use length-set, length-take_of_le, replicate, replicate-append-replicate, set, take, take_of_length-le
 from std.Path use ap, sym, ◌∙◌
@@ -79,21 +79,21 @@ sha1-impl-Sha1-push_byte-returns known =
 
 pub sha256-sha256-returns-clause-fips {𝓁} : sha256-sha256-returns-clause-fips-goal {𝓁}
 sha256-sha256-returns-clause-fips known =
-    let made : known.new-h.result ≡ (sha256-INIT, [], 0) = known.new-h.ensures.value in
+    let made : known.new-h.result ≡ (sha256_init, [], 0) = known.new-h.ensures.value in
     let fed : known.borrow-update.new ≡ absorb sha256_compress known.new-h.result known.args.bytes.now =
         known.update.ensures.value in
     known.finalize.ensures.value
       ∙ ap (λ h. finish sha256_compress h) (fed ∙ ap (λ h. absorb sha256_compress h known.args.bytes.now) made)
-      ∙ stream-is-fips sha256_compress sha256-INIT known.args.bytes.now
+      ∙ stream-is-fips sha256_compress sha256_init known.args.bytes.now
 
 pub sha1-sha1-returns-clause-fips {𝓁} : sha1-sha1-returns-clause-fips-goal {𝓁}
 sha1-sha1-returns-clause-fips known =
-    let made : known.new-h.result ≡ (sha1-INIT, [], 0) = known.new-h.ensures.value in
+    let made : known.new-h.result ≡ (sha1_init, [], 0) = known.new-h.ensures.value in
     let fed : known.borrow-update.new ≡ absorb sha1_compress known.new-h.result known.args.bytes.now =
         known.update.ensures.value in
     known.finalize.ensures.value
       ∙ ap (λ h. finish sha1_compress h) (fed ∙ ap (λ h. absorb sha1_compress h known.args.bytes.now) made)
-      ∙ stream-is-fips sha1_compress sha1-INIT known.args.bytes.now
+      ∙ stream-is-fips sha1_compress sha1_init known.args.bytes.now
 
 pub sha256-impl-Sha256-finalize-loop-j-init {𝓁} : sha256-impl-Sha256-finalize-loop-j-init-goal {𝓁}
 sha256-impl-Sha256-finalize-loop-j-init known =

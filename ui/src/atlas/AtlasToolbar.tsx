@@ -4,7 +4,7 @@
 import type { KeyboardEvent, ReactNode } from 'react';
 
 import { PAN_STEP } from './camera';
-import { ArrowIcon, FilterIcon, FitIcon, FocusIcon, MinusIcon, PlusIcon } from './icons';
+import { ArrowIcon, FilterIcon, FitIcon, FocusIcon, LiveIcon, MinusIcon, PlusIcon } from './icons';
 
 export interface AtlasToolbarProps {
   zoom: number;
@@ -17,6 +17,9 @@ export interface AtlasToolbarProps {
   onZoom: (factor: number) => void;
   onFit: () => void;
   onNeighbourhood: () => void;
+  /** Live firing (spec 8.6): off by default, `l`. Absent until M4's routes are served. */
+  live?: boolean;
+  onToggleLive?: () => void;
 }
 
 function ToolButton({
@@ -140,6 +143,19 @@ export function AtlasToolbar(props: AtlasToolbarProps) {
       >
         <FocusIcon />
       </ToolButton>
+      {props.onToggleLive ? (
+        <>
+          {divider}
+          <ToolButton
+            label="Live firing"
+            keys="l"
+            pressed={props.live ?? false}
+            onClick={props.onToggleLive}
+          >
+            <LiveIcon />
+          </ToolButton>
+        </>
+      ) : null}
     </div>
   );
 }

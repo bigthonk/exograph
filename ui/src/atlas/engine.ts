@@ -37,6 +37,11 @@ export interface EngineInputs {
   scene: Scene;
   selected: string | null;
   focusedVault: string | null;
+  /**
+   * The vaults whose listing is whole: ready, not limited to a folder, not cut and not
+   * past the memory cap. A note one of them lacks is not on its way.
+   */
+  completeVaults: ReadonlySet<string>;
   neighbourhood: ReadonlySet<string> | null;
   filters: Filters;
   asOf: string | null;
@@ -47,10 +52,14 @@ export interface EngineInputs {
   counts: ReadonlyMap<string, number>;
   onSelectNote: (key: string | null) => void;
   onFocusVault: (id: string) => void;
+  /** Names a note in the address that the map has not loaded, so its vault loads. */
+  onFocusNote: (vault: string, path: string) => void;
   onOpenNote: (key: string) => void;
   onView: (view: ViewInfo) => void;
 }
 
+/** How long a focus request waits for its note to load. */
+const PENDING_FOCUS_MS = 10_000;
 /** A crisp frame is reused, moved and scaled, for at most this long while moving (spec 8.1). */
 const REUSE_MS = 200;
 /** After this long at rest, a crisp frame is always drawn. */
@@ -94,6 +103,11 @@ export class AtlasEngine {
   private snapshot: { canvas: HTMLCanvasElement; camera: Camera; at: number } | null = null;
   private restTimer = 0;
   private pulses: Array<{ pulse: LivePulse; start: number; duration: number }> = [];
+  /**
+   * A note the address now names but the map has not loaded: framed when it arrives,
+   * unless the person moves first.
+   */
+  private pendingFrame: { key: string; until: number; named: boolean } | null = null;
   private readonly pulseLog = new Map<string, number[]>();
   private lastView = { lod: -1, zoom: 0, vaults: '' };
   private readonly cleanups: Array<() => void> = [];
@@ -156,6 +170,18 @@ export class AtlasEngine {
       this.camera = fitBounds(inputs.scene.world.bounds, this.viewport);
     }
     this.snapshot = null;
+    const pending = this.pendingFrame;
+    if (pending) {
+      // The address names the note a render or two after it was asked for. Once it has,
+      // another note or none (Back, a click elsewhere) means the person moved on.
+      if (inputs.selected === pending.key) pending.named = true;
+      const moved = pending.named && inputs.selected !== pending.key;
+      if (moved || performance.now() > pending.until) this.pendingFrame = null;
+      else if (inputs.scene.notes.has(pending.key)) {
+        this.pendingFrame = null;
+        this.frameNotes([pending.key]);
+      }
+    }
     this.schedule();
   }
 
@@ -187,14 +213,17 @@ export class AtlasEngine {
   }
 
   fit() {
+    this.pendingFrame = null;
     this.setCamera(fitBounds(this.inputs.scene.world.bounds, this.viewport), true);
   }
 
   zoomBy(factor: number) {
+    this.pendingFrame = null;
     this.setCamera(zoomAt(this.camera, this.viewport, factor), true);
   }
 
   pan(dx: number, dy: number) {
+    this.pendingFrame = null;
     this.setCamera(panBy(this.camera, dx, dy), true);
   }
 
@@ -448,20 +477,71 @@ export class AtlasEngine {
     return this.pulses.map((p) => p.pulse);
   }
 
+  /**
+   * Flies to the places and selects the first note among them. A note the map has not
+   * loaded yet (its vault loads on focus) is put in the address, which loads its vault
+   * and selects it; the camera frames it when it arrives, for up to PENDING_FOCUS_MS.
+   * Any camera move of the person's, or another note chosen, drops that wait.
+   */
   private focusPlaces(places: readonly FiringPlace[]) {
+    this.pendingFrame = null;
     const notes = places.flatMap((place) =>
       place.vault !== undefined && place.note !== undefined
-        ? [noteKey(place.vault, place.note)]
+        ? [{ vault: place.vault, note: place.note, key: noteKey(place.vault, place.note) }]
         : [],
     );
-    const first = notes.find((k) => this.inputs.scene.notes.has(k));
+    const loaded = notes.filter((n) => this.inputs.scene.notes.has(n.key));
+    const first = loaded[0];
     if (first) {
-      this.inputs.onSelectNote(first);
-      this.frameNotes(notes);
+      this.inputs.onSelectNote(first.key);
+      this.frameNotes(loaded.map((n) => n.key));
       return;
     }
-    const vault = places.find((p) => p.vault !== undefined)?.vault;
-    if (vault !== undefined) this.frameVault(vault);
+    // A vault listed whole has loaded what it holds: a note it lacks is not on its way,
+    // so the person's selection stays, and only the vault is framed below. Any other
+    // vault the map knows (still loading, held in part, or not loaded) may hold it, and
+    // while the map is still empty (the atlas just opened) the address can name any
+    // note: the page resolves it once the vaults are known, and drops a vault the
+    // viewer cannot read.
+    const world = this.inputs.scene.world;
+    const wanted = notes.find(
+      (n) =>
+        (world.islands.length === 0 || world.byId.has(n.vault)) &&
+        !this.inputs.completeVaults.has(n.vault),
+    );
+    if (wanted) {
+      this.inputs.onFocusNote(wanted.vault, wanted.note);
+      this.frameVault(wanted.vault);
+      this.pendingFrame = {
+        key: wanted.key,
+        until: performance.now() + PENDING_FOCUS_MS,
+        named: false,
+      };
+      return;
+    }
+    const vault = places.find(
+      (p) => p.vault !== undefined && this.inputs.scene.world.byId.has(p.vault),
+    )?.vault;
+    if (vault !== undefined) {
+      this.frameVault(vault);
+      return;
+    }
+    // Only code: frame the first reef the map has.
+    const reef = places
+      .flatMap((p) =>
+        p.repo === undefined ? [] : [this.inputs.scene.world.reefByRepo.get(p.repo)],
+      )
+      .find((r) => r !== undefined);
+    if (reef) {
+      const r = Math.max(reef.r, 24);
+      this.setCamera(
+        fitBounds(
+          { minX: reef.x - r, minY: reef.y - r, maxX: reef.x + r, maxY: reef.y + r },
+          this.viewport,
+        ),
+        true,
+      );
+    }
   }
 
   // ---- pointer ----
@@ -492,6 +572,8 @@ export class AtlasEngine {
       const at = local(event);
       pointers.set(event.pointerId, at);
       this.flight = null;
+      // The user takes the map: a focus still waiting for its note is dropped.
+      this.pendingFrame = null;
       if (pointers.size === 2) {
         const [a, b] = [...pointers.values()];
         if (a && b)
@@ -573,6 +655,7 @@ export class AtlasEngine {
     };
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
+      this.pendingFrame = null;
       const at = local(event);
       const scale = event.deltaMode === 1 ? 33 : event.deltaMode === 2 ? 400 : 1;
       // A trackpad pinch arrives as a wheel with Ctrl held, in finer steps.

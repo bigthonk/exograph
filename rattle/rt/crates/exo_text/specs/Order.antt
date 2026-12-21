@@ -1,0 +1,257 @@
+-- The order of queries (`qcmp`, specs/Plan.antt) is a total order, and `Equal` only for
+-- the same query. The library proves the same of `list_cmp` for an element type that is
+-- totally ordered as a whole; here the parts are compared by the order being proved, so
+-- the proofs go by induction over the query. A pair of different variants is ordered
+-- by the variants' places.
+
+from Rattle.exo_text_rt.types use trigram-TrigramQuery, trigram-TrigramQuery-list, trigram-TrigramQuery-list-cons,
+    trigram-TrigramQuery-list-nil, trigram-TrigramQuery-list-back, All, Tri, And, Or
+from Rattle.exo_text_rt.specs.Plan use qcmp, qcmps, qsize, qsizes, qsum, qhash, qhashes
+use Rattle.core.specs.Traits.Hash as hash
+from native.List use get_elem?
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from Rattle.core.specs.Traits.Cmp use Ordering, Less, Equal, Greater, and_then, is_eq, list_cmp, nat_cmp, reversed, IsTotalOrder
+from Rattle.core.specs.Lemmas.Traits.Cmp use Chains, chains, from_chains, text_total
+from Rattle.core.specs.Lemmas.Traits.CmpLists use same_if_list_cmp
+from Rattle.core.specs.Lemmas.Traits.Hash use same_nat
+from std.Path use refl, sym, ap, subst, ◌≡◌, ◌∙◌
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌≤◌
+from std.Bool use true
+
+-- ---- Chains of two comparisons (as in the library's Lemmas/Traits/Cmp.antt, where
+-- these are private)
+
+less_first : (r : Ordering) → Chains Less r Less
+less_first Less = refl
+less_first Equal = refl
+less_first Greater = tt
+
+less_second : (r : Ordering) → Chains r Less Less
+less_second Less = refl
+less_second Equal = refl
+less_second Greater = tt
+
+greater_first : (r : Ordering) → Chains Greater r Greater
+greater_first Less = tt
+greater_first Equal = refl
+greater_first Greater = refl
+
+greater_second : (r : Ordering) → Chains r Greater Greater
+greater_second Less = tt
+greater_second Equal = refl
+greater_second Greater = refl
+
+then_reversed : (r s a b : Ordering)
+    → a ≡ reversed r
+    → b ≡ reversed s
+    → and_then a b ≡ reversed (and_then r s)
+then_reversed Less _ a b e _ = ap (λ it. and_then it b) e
+then_reversed Equal _ a b e rest = ap (λ it. and_then it b) e ∙ rest
+then_reversed Greater _ a b e _ = ap (λ it. and_then it b) e
+
+then_chains : (r s t a b c : Ordering)
+    → Chains r s t
+    → Chains a b c
+    → Chains (and_then r a) (and_then s b) (and_then t c)
+then_chains Less Less Less _ _ _ _ _ = refl
+then_chains Less Less Equal _ _ _ e _ = absurd (grind only e)
+then_chains Less Less Greater _ _ _ e _ = absurd (grind only e)
+then_chains Less Equal Less _ b _ _ _ = less_first (and_then Equal b)
+then_chains Less Equal Equal _ _ _ e _ = absurd (grind only e)
+then_chains Less Equal Greater _ _ _ e _ = absurd (grind only e)
+then_chains Less Greater _ _ _ _ _ _ = tt
+then_chains Equal Less Less a _ _ _ _ = less_second (and_then Equal a)
+then_chains Equal Less Equal _ _ _ e _ = absurd (grind only e)
+then_chains Equal Less Greater _ _ _ e _ = absurd (grind only e)
+then_chains Equal Equal Equal _ _ _ _ rest = rest
+then_chains Equal Equal Less _ _ _ e _ = absurd (grind only e)
+then_chains Equal Equal Greater _ _ _ e _ = absurd (grind only e)
+then_chains Equal Greater Greater a _ _ _ _ = greater_second (and_then Equal a)
+then_chains Equal Greater Less _ _ _ e _ = absurd (grind only e)
+then_chains Equal Greater Equal _ _ _ e _ = absurd (grind only e)
+then_chains Greater Less _ _ _ _ _ _ = tt
+then_chains Greater Equal Greater _ b _ _ _ = greater_first (and_then Equal b)
+then_chains Greater Equal Less _ _ _ e _ = absurd (grind only e)
+then_chains Greater Equal Equal _ _ _ e _ = absurd (grind only e)
+then_chains Greater Greater Greater _ _ _ _ _ = refl
+then_chains Greater Greater Less _ _ _ e _ = absurd (grind only e)
+then_chains Greater Greater Equal _ _ _ e _ = absurd (grind only e)
+
+-- ---- Flipping a comparison reverses it
+
+mutual
+  pub qflips : (x y : trigram-TrigramQuery) → qcmp x y ≡ reversed (qcmp y x)
+  qflips All All = refl
+  qflips All (Tri _) = refl
+  qflips All (And _) = refl
+  qflips All (Or _) = refl
+  qflips (Tri _) All = refl
+  qflips (Tri s) (Tri t) = text_total.antisymm s t
+  qflips (Tri _) (And _) = refl
+  qflips (Tri _) (Or _) = refl
+  qflips (And _) All = refl
+  qflips (And _) (Tri _) = refl
+  qflips (And ps) (And qs) = qsflips ps qs
+  qflips (And _) (Or _) = refl
+  qflips (Or _) All = refl
+  qflips (Or _) (Tri _) = refl
+  qflips (Or _) (And _) = refl
+  qflips (Or ps) (Or qs) = qsflips ps qs
+
+  pub qsflips : (xs ys : trigram-TrigramQuery-list) → qcmps xs ys ≡ reversed (qcmps ys xs)
+  qsflips trigram-TrigramQuery-list-nil trigram-TrigramQuery-list-nil = refl
+  qsflips trigram-TrigramQuery-list-nil (trigram-TrigramQuery-list-cons _ _) = refl
+  qsflips (trigram-TrigramQuery-list-cons _ _) trigram-TrigramQuery-list-nil = refl
+  qsflips (trigram-TrigramQuery-list-cons x xs) (trigram-TrigramQuery-list-cons y ys) =
+      then_reversed (qcmp y x) (qcmps ys xs) (qcmp x y) (qcmps xs ys) (qflips x y) (qsflips xs ys)
+
+-- ---- Two comparisons in a row
+mutual
+  pub qchains : (x y z : trigram-TrigramQuery) → Chains (qcmp x y) (qcmp y z) (qcmp x z)
+  qchains All All All = refl
+  qchains All All (Tri _) = less_second (qcmp All All)
+  qchains All All (And _) = less_second (qcmp All All)
+  qchains All All (Or _) = less_second (qcmp All All)
+  qchains All (Tri _) All = tt
+  qchains All (Tri v) (Tri w) = less_first (qcmp (Tri v) (Tri w))
+  qchains All (Tri v) (And w) = less_first (qcmp (Tri v) (And w))
+  qchains All (Tri v) (Or w) = less_first (qcmp (Tri v) (Or w))
+  qchains All (And _) All = tt
+  qchains All (And v) (Tri w) = less_first (qcmp (And v) (Tri w))
+  qchains All (And v) (And w) = less_first (qcmp (And v) (And w))
+  qchains All (And v) (Or w) = less_first (qcmp (And v) (Or w))
+  qchains All (Or _) All = tt
+  qchains All (Or v) (Tri w) = less_first (qcmp (Or v) (Tri w))
+  qchains All (Or v) (And w) = less_first (qcmp (Or v) (And w))
+  qchains All (Or v) (Or w) = less_first (qcmp (Or v) (Or w))
+  qchains (Tri _) All All = greater_first (qcmp All All)
+  qchains (Tri _) All (Tri _) = tt
+  qchains (Tri _) All (And _) = tt
+  qchains (Tri _) All (Or _) = tt
+  qchains (Tri u) (Tri v) All = greater_second (qcmp (Tri u) (Tri v))
+  qchains (Tri u) (Tri v) (Tri w) = chains text_total u v w
+  qchains (Tri u) (Tri v) (And _) = less_second (qcmp (Tri u) (Tri v))
+  qchains (Tri u) (Tri v) (Or _) = less_second (qcmp (Tri u) (Tri v))
+  qchains (Tri _) (And _) All = tt
+  qchains (Tri _) (And _) (Tri _) = tt
+  qchains (Tri _) (And v) (And w) = less_first (qcmp (And v) (And w))
+  qchains (Tri _) (And v) (Or w) = less_first (qcmp (And v) (Or w))
+  qchains (Tri _) (Or _) All = tt
+  qchains (Tri _) (Or _) (Tri _) = tt
+  qchains (Tri _) (Or v) (And w) = less_first (qcmp (Or v) (And w))
+  qchains (Tri _) (Or v) (Or w) = less_first (qcmp (Or v) (Or w))
+  qchains (And _) All All = greater_first (qcmp All All)
+  qchains (And _) All (Tri _) = tt
+  qchains (And _) All (And _) = tt
+  qchains (And _) All (Or _) = tt
+  qchains (And _) (Tri _) All = refl
+  qchains (And _) (Tri v) (Tri w) = greater_first (qcmp (Tri v) (Tri w))
+  qchains (And _) (Tri _) (And _) = tt
+  qchains (And _) (Tri _) (Or _) = tt
+  qchains (And u) (And v) All = greater_second (qcmp (And u) (And v))
+  qchains (And u) (And v) (Tri _) = greater_second (qcmp (And u) (And v))
+  qchains (And u) (And v) (And w) = qschains u v w
+  qchains (And u) (And v) (Or _) = less_second (qcmp (And u) (And v))
+  qchains (And _) (Or _) All = tt
+  qchains (And _) (Or _) (Tri _) = tt
+  qchains (And _) (Or _) (And _) = tt
+  qchains (And _) (Or v) (Or w) = less_first (qcmp (Or v) (Or w))
+  qchains (Or _) All All = greater_first (qcmp All All)
+  qchains (Or _) All (Tri _) = tt
+  qchains (Or _) All (And _) = tt
+  qchains (Or _) All (Or _) = tt
+  qchains (Or _) (Tri _) All = refl
+  qchains (Or _) (Tri v) (Tri w) = greater_first (qcmp (Tri v) (Tri w))
+  qchains (Or _) (Tri _) (And _) = tt
+  qchains (Or _) (Tri _) (Or _) = tt
+  qchains (Or _) (And _) All = refl
+  qchains (Or _) (And _) (Tri _) = refl
+  qchains (Or _) (And v) (And w) = greater_first (qcmp (And v) (And w))
+  qchains (Or _) (And _) (Or _) = tt
+  qchains (Or u) (Or v) All = greater_second (qcmp (Or u) (Or v))
+  qchains (Or u) (Or v) (Tri _) = greater_second (qcmp (Or u) (Or v))
+  qchains (Or u) (Or v) (And _) = greater_second (qcmp (Or u) (Or v))
+  qchains (Or u) (Or v) (Or w) = qschains u v w
+
+  pub qschains : (xs ys zs : trigram-TrigramQuery-list) → Chains (qcmps xs ys) (qcmps ys zs) (qcmps xs zs)
+  qschains trigram-TrigramQuery-list-nil trigram-TrigramQuery-list-nil _ = refl
+  qschains trigram-TrigramQuery-list-nil (trigram-TrigramQuery-list-cons _ _) trigram-TrigramQuery-list-nil = tt
+  qschains trigram-TrigramQuery-list-nil (trigram-TrigramQuery-list-cons y ys) (trigram-TrigramQuery-list-cons z zs) = less_first (qcmps (trigram-TrigramQuery-list-cons y ys) (trigram-TrigramQuery-list-cons z zs))
+  qschains (trigram-TrigramQuery-list-cons _ _) trigram-TrigramQuery-list-nil trigram-TrigramQuery-list-nil = refl
+  qschains (trigram-TrigramQuery-list-cons _ _) trigram-TrigramQuery-list-nil (trigram-TrigramQuery-list-cons _ _) = tt
+  qschains (trigram-TrigramQuery-list-cons x xs) (trigram-TrigramQuery-list-cons y ys) trigram-TrigramQuery-list-nil = greater_second (qcmps (trigram-TrigramQuery-list-cons x xs) (trigram-TrigramQuery-list-cons y ys))
+  qschains (trigram-TrigramQuery-list-cons x xs) (trigram-TrigramQuery-list-cons y ys) (trigram-TrigramQuery-list-cons z zs) =
+      then_chains (qcmp x y) (qcmp y z) (qcmp x z) (qcmps xs ys) (qcmps ys zs) (qcmps xs zs)
+        (qchains x y z) (qschains xs ys zs)
+
+pub qtotal : IsTotalOrder qcmp
+qtotal = from_chains qflips qchains
+
+-- ---- `Equal` only for the same query
+
+then_equal : (r s : Ordering) → and_then r s ≡ Equal → (r ≡ Equal) × (s ≡ Equal)
+then_equal Less _ e = absurd (grind only e)
+then_equal Equal _ e = (refl, e)
+then_equal Greater _ e = absurd (grind only e)
+
+same_byte : (x y : ℕ) → nat_cmp x y ≡ Equal → x ≡ y
+same_byte x y e = same_nat x y (ap is_eq e)
+
+pub equal_of_is_eq : (r : Ordering) → is_eq r ≡ true → r ≡ Equal
+equal_of_is_eq Less e = absurd (grind only e)
+equal_of_is_eq Equal _ = refl
+equal_of_is_eq Greater e = absurd (grind only e)
+
+mutual
+  pub same_query : (x y : trigram-TrigramQuery) → qcmp x y ≡ Equal → x ≡ y
+  same_query All All _ = refl
+  same_query All (Tri _) e = absurd (grind only e)
+  same_query All (And _) e = absurd (grind only e)
+  same_query All (Or _) e = absurd (grind only e)
+  same_query (Tri _) All e = absurd (grind only e)
+  same_query (Tri s) (Tri t) e = ap Tri (same_if_list_cmp nat_cmp s t e same_byte)
+  same_query (Tri _) (And _) e = absurd (grind only e)
+  same_query (Tri _) (Or _) e = absurd (grind only e)
+  same_query (And _) All e = absurd (grind only e)
+  same_query (And _) (Tri _) e = absurd (grind only e)
+  same_query (And ps) (And qs) e = ap And (same_parts ps qs e)
+  same_query (And _) (Or _) e = absurd (grind only e)
+  same_query (Or _) All e = absurd (grind only e)
+  same_query (Or _) (Tri _) e = absurd (grind only e)
+  same_query (Or _) (And _) e = absurd (grind only e)
+  same_query (Or ps) (Or qs) e = ap Or (same_parts ps qs e)
+
+  pub same_parts : (ps qs : trigram-TrigramQuery-list) → qcmps ps qs ≡ Equal → ps ≡ qs
+  same_parts trigram-TrigramQuery-list-nil trigram-TrigramQuery-list-nil _ = refl
+  same_parts trigram-TrigramQuery-list-nil (trigram-TrigramQuery-list-cons _ _) e = absurd (grind only e)
+  same_parts (trigram-TrigramQuery-list-cons _ _) trigram-TrigramQuery-list-nil e = absurd (grind only e)
+  same_parts (trigram-TrigramQuery-list-cons p ps) (trigram-TrigramQuery-list-cons q qs) e =
+      let tied = then_equal _ _ e in
+      λ i. trigram-TrigramQuery-list-cons (same_query p q tied.0 i) (same_parts ps qs tied.1 i)
+
+-- ---- The parts a `Vec` holds, and the ring's list of them
+
+pub qcmps_back : (v w : List trigram-TrigramQuery)
+    → qcmps (trigram-TrigramQuery-list-back v) (trigram-TrigramQuery-list-back w) ≡ list_cmp qcmp v w
+qcmps_back [] [] = refl
+qcmps_back [] (_ ∷ _) = refl
+qcmps_back (_ ∷ _) [] = refl
+qcmps_back (x ∷ xs) (y ∷ ys) = ap (and_then (qcmp x y)) (qcmps_back xs ys)
+
+pub qsizes_back : (v : List trigram-TrigramQuery) → qsizes (trigram-TrigramQuery-list-back v) ≡ qsum v
+qsizes_back [] = refl
+qsizes_back (x ∷ xs) = ap (λ n. qsize x + n) (qsizes_back xs)
+
+-- A part has no more nodes than the list it is in.
+pub qsize_at : (v : List trigram-TrigramQuery) (i : ℕ) (x : trigram-TrigramQuery)
+    → get_elem? v i ≡ some x → qsize x ≤ qsum v
+qsize_at [] _ _ e = absurd (grind only e)
+qsize_at (y ∷ ys) zero x e = let same : y ≡ x = grind only e in omega only (ap qsize same)
+qsize_at (y ∷ ys) (suc i) x e = let inner = qsize_at ys i x e in omega only (inner)
+
+-- A `Vec` of parts hashes each part in turn, as the ring's list does.
+pub qhashes_back : (v : List trigram-TrigramQuery) (state : hash.State)
+    → hash.each qhash v state ≡ qhashes (trigram-TrigramQuery-list-back v) state
+qhashes_back [] _ = refl
+qhashes_back (x ∷ xs) state = qhashes_back xs (qhash x state)

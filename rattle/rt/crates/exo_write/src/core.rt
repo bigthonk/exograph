@@ -272,6 +272,7 @@ pub struct Plan {
 /// a new note against the titles of the vault, each line (observations first), the
 /// checksum guard, the size of the result, and whether every new line is read where it
 /// was put.
+#[total]
 pub fn plan<T: Titles>(
     request: &AppendRequest,
     checked: &Checked,

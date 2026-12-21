@@ -77,7 +77,9 @@ impl<'a> Raw<'a> {
         false
     }
 
-    fn symbol(&self, symbol: &'static str, description: &str, value: Value) -> Decoded {
+    fn symbol(&self, symbol: &'static str, description: &str, value: Value) -> Decoded
+        ensures same { (v : _) → result ≡ Ok v → v ≡ value }
+    {
         if self.text != symbol {
             return Err(self.fail(
                 description,
@@ -90,7 +92,9 @@ impl<'a> Raw<'a> {
     }
 
     /// `inf` or `nan` after a sign, which is at 0; the word starts at 1.
-    fn signed_symbol(&self, symbol: &'static str) -> Decoded {
+    fn signed_symbol(&self, symbol: &'static str) -> Decoded
+        ensures scalar { (v : _) → result ≡ Ok v → specs.Scalar v }
+    {
         if self.text.get(1..) != Some(symbol) {
             return Err(self.fail(
                 "invalid float",
@@ -102,7 +106,9 @@ impl<'a> Raw<'a> {
         Ok(Value::Float(self.text.to_string()))
     }
 
-    fn sign_prefix(&self) -> Decoded {
+    fn sign_prefix(&self) -> Decoded
+        ensures scalar { (v : _) → result ≡ Ok v → specs.Scalar v }
+    {
         let first = match self.at(1) {
             Some(b) => b,
             None => return Err(self.invalid()),
@@ -122,7 +128,9 @@ impl<'a> Raw<'a> {
     }
 
     /// A value whose digits start at `off` with `0`.
-    fn zero_prefix(&self, off: usize, signed: bool) -> Decoded {
+    fn zero_prefix(&self, off: usize, signed: bool) -> Decoded
+        ensures scalar { (v : _) → result ≡ Ok v → specs.Scalar v }
+    {
         let rest = match self.len().checked_sub(off) {
             Some(rest) => rest,
             None => return Err(self.invalid()),
@@ -167,7 +175,9 @@ impl<'a> Raw<'a> {
     }
 
     /// A value whose digits start at `off`.
-    fn datetime_or_number(&self, off: usize) -> Decoded {
+    fn datetime_or_number(&self, off: usize) -> Decoded
+        ensures scalar { (v : _) → result ≡ Ok v → specs.Scalar v }
+    {
         let bytes = self.bytes();
         let mut digit_end = off;
         while digit_end < bytes.len() && bytes[digit_end].is_ascii_digit() {
@@ -294,7 +304,9 @@ impl<'a> Raw<'a> {
 
     /// The number text from `start` with its `_` removed, each of which must stand
     /// between two digits.
-    fn number(&self, start: usize, kind: Kind) -> Decoded {
+    fn number(&self, start: usize, kind: Kind) -> Decoded
+        ensures scalar { (v : _) → result ≡ Ok v → specs.Scalar v }
+    {
         let bytes = self.bytes();
         let is_digit = |b: u8| -> bool {
             if kind == Kind::Float {
@@ -334,7 +346,9 @@ impl<'a> Raw<'a> {
         }
     }
 
-    fn unquoted(&self) -> Decoded {
+    fn unquoted(&self) -> Decoded
+        ensures scalar { (v : _) → result ≡ Ok v → specs.Scalar v }
+    {
         let first = match self.at(0) {
             Some(b) => b,
             None => return Err(self.invalid()),
@@ -360,7 +374,9 @@ impl<'a> Raw<'a> {
 }
 
 /// The value written as `raw`, which starts at `base`.
-pub fn decode_scalar(raw: &str, encoding: Encoding, base: usize) -> Decoded {
+pub fn decode_scalar(raw: &str, encoding: Encoding, base: usize) -> Decoded
+    ensures scalar { (v : _) → result ≡ Ok v → specs.Scalar v }
+{
     match encoding {
         Encoding::LiteralString => Ok(Value::String(strings::decode_literal_string(raw, base)?)),
         Encoding::BasicString => Ok(Value::String(strings::decode_basic_string(raw, base)?)),

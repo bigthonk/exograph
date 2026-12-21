@@ -1,0 +1,379 @@
+-- Why the builder stays within `table_depth_limit`: lemmas about `TableShape` and
+-- `TableWithin` that the answers in proofs/Builder.antt put together. A `BTreeMap` is
+-- the list of its entries, and `insert`, `remove` and `get_mut` give the new list as
+-- `altered` of the old; a fact about every entry's value lasts through `altered` when
+-- it holds of what goes in.
+from RattleGenerated.Prelude use ThisTarget
+mod Shape ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use Bool, false, true
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering
+from Rattle.std.specs.Collections.BTree use Each, Lends, altered, keyed, lookup, pick, put
+from Rattle.core.specs.Sequences.Slice use Gets, GetsOr
+from Rattle.exo_config_rt.types use error-Span
+from RattleOwnership.References use MutValue
+from Rattle.exo_config_rt.specs use
+    ArrayM, ArraySlot, ArrayWithin, EntriesShape, EntriesWithin, Entries, EntryM, ItemM, ItemShape,
+    Items, ItemsShape, ItemsWithin, SlotShape, TableM, TableShape, TableSlot, TableWithin, ValueM,
+    ValueWithin, VArray, VBoolean, VDatetime, VFloat, VInteger, VString, VTable, entries_cons,
+    entries_nil, entries_of, items_cons, items_nil, items_of, make_array, make_entry, make_item,
+    make_table, entry_value, Written, ItemWritten
+from native.List use get_elem?, set
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌≡◌
+
+-- ---- Facts about every value of a list of entries or items
+
+abbrev pub EntryHolds : (ValueM → Type 0) → EntryM → Type 0
+EntryHolds P (make_entry _ (make_item _ value)) = P value
+
+abbrev pub ItemHolds : (ValueM → Type 0) → ItemM → Type 0
+ItemHolds P (make_item _ value) = P value
+
+abbrev pub OnEntries : (ValueM → Type 0) → List (List ℕ × EntryM) → Type 0
+OnEntries P entries = Each (λ (it : List ℕ × EntryM). EntryHolds P it.1) entries
+
+abbrev pub OnItems : (ValueM → Type 0) → List ItemM → Type 0
+OnItems P items = Each (λ (it : ItemM). ItemHolds P it) items
+
+pub pick_holds : {A : Type 0} (P : A → Type 0) (o : Ordering) (x y z : A)
+    → P x → P y → P z → P (pick o x y z)
+pick_holds _ Less _ _ _ hx _ _ = hx
+pick_holds _ Equal _ _ _ _ hy _ = hy
+pick_holds _ Greater _ _ _ _ _ hz = hz
+
+-- What `lookup` finds holds what every value holds.
+pub each_lookup : {K V : Type 0} (Q : V → Type 0) (query : K → Ordering) (xs : List (K × V)) (v : V)
+    → Each (λ (it : K × V). Q it.1) xs → lookup query xs ≡ some v → Q v
+each_lookup _ _ [] v _ found = absurd (none-ne-some v found)
+each_lookup Q query (first ∷ rest) v all found =
+    pick_holds (λ (o : Option _). o ≡ some v → Q v) (query first.0) none (some first.1) (lookup query rest)
+      (λ e. absurd (none-ne-some v e))
+      (λ e. subst Q (some-injective first.1 v e) all.0)
+      (λ e. each_lookup Q query rest v all.1 e)
+      found
+
+pub each_put : {K V : Type 0} (Q : V → Type 0) (added : Option (K × V)) (xs : List (K × V))
+    → ((a : K × V) → added ≡ some a → Q a.1)
+    → Each (λ (it : K × V). Q it.1) xs → Each (λ (it : K × V). Q it.1) (put added xs)
+each_put _ none _ _ all = all
+each_put _ (some a) _ fits all = (fits a refl, all)
+
+pub each_keyed : {K V : Type 0} (Q : V → Type 0) (key : K) (value : Option V) (xs : List (K × V))
+    → ((v : V) → value ≡ some v → Q v)
+    → Each (λ (it : K × V). Q it.1) xs → Each (λ (it : K × V). Q it.1) (put (keyed key value) xs)
+each_keyed _ _ none _ _ all = all
+each_keyed _ _ (some v) _ fits all = (fits v refl, all)
+
+-- `insert`, `remove` and `get_mut` keep a fact about every value that what they put in holds.
+pub each_altered : {K V : Type 0} (Q : V → Type 0) (query : K → Ordering) (added : Option (K × V))
+    (value : Option V) (xs : List (K × V))
+    → ((a : K × V) → added ≡ some a → Q a.1)
+    → ((v : V) → value ≡ some v → Q v)
+    → Each (λ (it : K × V). Q it.1) xs
+    → Each (λ (it : K × V). Q it.1) (altered query added value xs)
+each_altered Q _ added _ [] fits _ _ = each_put Q added [] fits tt
+each_altered Q query added value (first ∷ rest) fits fits_value all =
+    pick_holds (λ ys. Each (λ (it : _). Q it.1) ys) (query first.0)
+      (put added (first ∷ rest)) (put (keyed first.0 value) rest) (first ∷ altered query added value rest)
+      (each_put Q added (first ∷ rest) fits all)
+      (each_keyed Q first.0 value rest fits_value all.1)
+      (all.0, each_altered Q query added value rest fits fits_value all.1)
+
+pub each_at : {A : Type 0} (Q : A → Type 0) (xs : List A) (i : ℕ) (x : A)
+    → Each Q xs → get_elem? xs i ≡ some x → Q x
+each_at _ [] _ x _ found = absurd (none-ne-some x found)
+each_at Q (first ∷ _) zero x all found = subst Q (some-injective first x found) all.0
+each_at Q (_ ∷ rest) (suc i) x all found = each_at Q rest i x all.1 found
+
+pub each_set : {A : Type 0} (Q : A → Type 0) (xs : List A) (i : ℕ) (x : A)
+    → Each Q xs → Q x → Each Q (set xs i x)
+each_set _ [] _ _ _ _ = tt
+each_set _ (_ ∷ _) zero _ all fits = (fits, all.1)
+each_set Q (first ∷ rest) (suc i) x all fits = (all.0, each_set Q rest i x all.1 fits)
+
+pub each_append : {A : Type 0} (Q : A → Type 0) (xs ys : List A)
+    → Each Q xs → Each Q ys → Each Q (xs ++ ys)
+each_append _ [] _ _ later = later
+each_append Q (_ ∷ rest) ys all later = (all.0, each_append Q rest ys all.1 later)
+
+-- ---- The models' lists, as lists
+
+pub within_entries : (n : ℕ) (xs : List (List ℕ × EntryM))
+    → EntriesWithin n (entries_of xs) → OnEntries (ValueWithin n) xs
+within_entries _ [] _ = tt
+within_entries n ((_, make_entry _ (make_item _ _)) ∷ rest) h = (h.0, within_entries n rest h.1)
+
+pub entries_within : (n : ℕ) (xs : List (List ℕ × EntryM))
+    → OnEntries (ValueWithin n) xs → EntriesWithin n (entries_of xs)
+entries_within _ [] _ = tt
+entries_within n ((_, make_entry _ (make_item _ _)) ∷ rest) h = (h.0, entries_within n rest h.1)
+
+pub within_items : (n : ℕ) (xs : List ItemM)
+    → ItemsWithin n (items_of xs) → OnItems (ValueWithin n) xs
+within_items _ [] _ = tt
+within_items n (make_item _ _ ∷ rest) h = (h.0, within_items n rest h.1)
+
+pub items_within : (n : ℕ) (xs : List ItemM)
+    → OnItems (ValueWithin n) xs → ItemsWithin n (items_of xs)
+items_within _ [] _ = tt
+items_within n (make_item _ _ ∷ rest) h = (h.0, items_within n rest h.1)
+
+pub shape_entries : (p : ℕ) (xs : List (List ℕ × EntryM))
+    → EntriesShape p (entries_of xs) → OnEntries (SlotShape p) xs
+shape_entries _ [] _ = tt
+shape_entries p ((_, make_entry _ (make_item _ _)) ∷ rest) h = (h.0, shape_entries p rest h.1)
+
+pub entries_shape : (p : ℕ) (xs : List (List ℕ × EntryM))
+    → OnEntries (SlotShape p) xs → EntriesShape p (entries_of xs)
+entries_shape _ [] _ = tt
+entries_shape p ((_, make_entry _ (make_item _ _)) ∷ rest) h = (h.0, entries_shape p rest h.1)
+
+pub shape_items : (p : ℕ) (xs : List ItemM)
+    → ItemsShape p (items_of xs) → OnItems (ItemShape p) xs
+shape_items _ [] _ = tt
+shape_items p (make_item _ _ ∷ rest) h = (h.0, shape_items p rest h.1)
+
+pub items_shape : (p : ℕ) (xs : List ItemM)
+    → OnItems (ItemShape p) xs → ItemsShape p (items_of xs)
+items_shape _ [] _ = tt
+items_shape p (make_item _ _ ∷ rest) h = (h.0, items_shape p rest h.1)
+
+-- ---- A bound of `n` holds of any bound above it
+
+mutual
+  pub value_mono : (n m : ℕ) (v : ValueM) → n ≤ m → ValueWithin n v → ValueWithin m v
+  value_mono n m (VArray a) le h = array_mono n m a le h
+  value_mono n m (VTable t) le h = table_mono n m t le h
+  value_mono _ _ (VString _) _ h = h
+  value_mono _ _ (VInteger _) _ h = h
+  value_mono _ _ (VFloat _) _ h = h
+  value_mono _ _ (VBoolean _) _ h = h
+  value_mono _ _ (VDatetime _) _ h = h
+
+  pub array_mono : (n m : ℕ) (a : ArrayM) → n ≤ m → ArrayWithin n a → ArrayWithin m a
+  array_mono zero _ _ _ h = absurd h
+  array_mono (suc _) zero _ le _ = absurd (omega only le)
+  array_mono (suc n) (suc m) (make_array items _) le h = items_mono n m items (omega only le) h
+
+  pub table_mono : (n m : ℕ) (t : TableM) → n ≤ m → TableWithin n t → TableWithin m t
+  table_mono zero _ _ _ h = absurd h
+  table_mono (suc _) zero _ le _ = absurd (omega only le)
+  table_mono (suc n) (suc m) (make_table entries _ _ _) le h = entries_mono n m entries (omega only le) h
+
+  pub items_mono : (n m : ℕ) (items : Items) → n ≤ m → ItemsWithin n items → ItemsWithin m items
+  items_mono _ _ items_nil _ _ = tt
+  items_mono n m (items_cons (make_item _ v) rest) le h = (value_mono n m v le h.0, items_mono n m rest le h.1)
+
+  pub entries_mono : (n m : ℕ) (entries : Entries) → n ≤ m → EntriesWithin n entries → EntriesWithin m entries
+  entries_mono _ _ entries_nil _ _ = tt
+  entries_mono n m (entries_cons _ (make_entry _ (make_item _ v)) rest) le h =
+      (value_mono n m v le h.0, entries_mono n m rest le h.1)
+
+-- A table or an array is within `n > 0` when its values are within `n - 1`, and back.
+pub table_within_of : (n : ℕ) (entries : Entries) (implicit dotted inline : Bool)
+    → 0 < n → EntriesWithin (n - 1) entries → TableWithin n (make_table entries implicit dotted inline)
+table_within_of zero _ _ _ _ lt _ = absurd (omega only lt)
+table_within_of (suc n) entries _ _ _ _ h =
+    let e : suc n - 1 ≡ n = omega in
+    subst (λ k. EntriesWithin k entries) e h
+
+pub entries_of_within : (n : ℕ) (entries : Entries) (implicit dotted inline : Bool)
+    → TableWithin n (make_table entries implicit dotted inline) → EntriesWithin (n - 1) entries × (0 < n)
+entries_of_within zero _ _ _ _ h = absurd h
+entries_of_within (suc n) entries _ _ _ h =
+    let e : n ≡ suc n - 1 = omega in
+    (subst (λ k. EntriesWithin k entries) e h, omega)
+
+pub array_within_of : (n : ℕ) (items : Items) (of_tables : Bool)
+    → 0 < n → ItemsWithin (n - 1) items → ArrayWithin n (make_array items of_tables)
+array_within_of zero _ _ lt _ = absurd (omega only lt)
+array_within_of (suc n) items _ _ h =
+    let e : suc n - 1 ≡ n = omega in
+    subst (λ k. ItemsWithin k items) e h
+
+-- ---- A table of shape `p` is within `shape_budget p`
+
+-- One more than the deepest value, one for each key a table can still be under, and
+-- one for each array of tables it can still be in.
+abbrev pub shape_budget : ℕ → ℕ
+shape_budget p = 6401 + (159 - p) + (80 - p)
+
+mutual
+  pub table_shape_within : (p : ℕ) (t : TableM) → TableShape p t → TableWithin (shape_budget p) t
+  table_shape_within p (make_table entries implicit dotted inline) h =
+      table_within_of (6401 + (159 - p) + (80 - p)) entries implicit dotted inline (omega)
+        (entries_mono (6400 + (159 - p) + (80 - p)) (6401 + (159 - p) + (80 - p) - 1) entries (omega)
+          (entries_shape_within p entries h.1 h.2))
+
+  pub entries_shape_within : (p : ℕ) (entries : Entries) → p ≤ 159 → EntriesShape p entries
+      → EntriesWithin (6400 + (159 - p) + (80 - p)) entries
+  entries_shape_within _ entries_nil _ _ = tt
+  entries_shape_within p (entries_cons _ (make_entry _ (make_item _ v)) rest) le h =
+      (slot_within p v le h.0, entries_shape_within p rest le h.1)
+
+  pub slot_within : (p : ℕ) (v : ValueM) → p ≤ 159 → SlotShape p v
+      → ValueWithin (6400 + (159 - p) + (80 - p)) v
+  slot_within p (VArray a) le h = array_slot_within p a le h
+  slot_within p (VTable t) le h = table_slot_within p t le h
+  slot_within _ (VString _) _ h = h
+  slot_within _ (VInteger _) _ h = h
+  slot_within _ (VFloat _) _ h = h
+  slot_within _ (VBoolean _) _ h = h
+  slot_within _ (VDatetime _) _ h = h
+
+  pub array_slot_within : (p : ℕ) (a : ArrayM) → p ≤ 159 → ArraySlot p a
+      → ArrayWithin (6400 + (159 - p) + (80 - p)) a
+  array_slot_within p (make_array items true) _ h =
+      array_within_of (6400 + (159 - p) + (80 - p)) items true (omega)
+        (items_mono (6401 + (159 - suc p) + (80 - suc p)) (6400 + (159 - p) + (80 - p) - 1) items (omega only h.0)
+          (items_shape_within (suc p) items h.1))
+  array_slot_within p (make_array items false) _ h =
+      array_mono 6400 (6400 + (159 - p) + (80 - p)) (make_array items false) (omega) h
+
+  pub table_slot_within : (p : ℕ) (t : TableM) → p ≤ 159 → TableSlot p t
+      → TableWithin (6400 + (159 - p) + (80 - p)) t
+  table_slot_within p (make_table entries implicit dotted false) _ h =
+      table_within_of (6400 + (159 - p) + (80 - p)) entries implicit dotted false (omega)
+        (entries_mono (6400 + (159 - suc p) + (80 - suc p)) (6400 + (159 - p) + (80 - p) - 1) entries
+          (omega only h.0)
+          (entries_shape_within (suc p) entries h.0 h.1))
+  table_slot_within p (make_table entries implicit dotted true) _ h =
+      table_mono 6400 (6400 + (159 - p) + (80 - p)) (make_table entries implicit dotted true) (omega) h.1
+
+  pub items_shape_within : (q : ℕ) (items : Items) → ItemsShape q items → ItemsWithin (shape_budget q) items
+  items_shape_within _ items_nil _ = tt
+  items_shape_within q (items_cons (make_item _ v) rest) h =
+      (item_shape_within q v h.0, items_shape_within q rest h.1)
+
+  pub item_shape_within : (q : ℕ) (v : ValueM) → ItemShape q v → ValueWithin (shape_budget q) v
+  item_shape_within q (VTable t) h = table_shape_within q t h
+  item_shape_within _ (VArray _) h = absurd h
+  item_shape_within _ (VString _) h = absurd h
+  item_shape_within _ (VInteger _) h = absurd h
+  item_shape_within _ (VFloat _) h = absurd h
+  item_shape_within _ (VBoolean _) h = absurd h
+  item_shape_within _ (VDatetime _) h = absurd h
+
+-- The root table: `shape_budget 0` is the limit that `parse` promises.
+pub root_within : (t : TableM) → TableShape 0 t → TableWithin 6640 t
+root_within t h = table_shape_within 0 t h
+
+-- ---- Reading the facts that calls give
+
+pub gets_some : {A : Type 0} (F : Type 0) (P : A → Type 0) (o : Option A) (a : A)
+    → Gets F P o → o ≡ some a → P a
+gets_some F P _ _ g e = (subst (λ (o : Option _). Gets F P o) e g).1
+
+pub gets_or_some : {A : Type 0} (F : Type 0) (P : A → Type 0) (E : Type 0) (o : Option A) (a : A)
+    → GetsOr F P E o → o ≡ some a → F × P a
+gets_or_some F P E _ _ g e = subst (λ (o : Option _). GetsOr F P E o) e g
+
+pub lends_some : {K V : Type 0} (cmp : K → K → Ordering) (old new : List (K × V))
+    (query : K → Ordering) (o : Option (MutValue V)) (v : MutValue V)
+    → Lends cmp old new query o → o ≡ some v
+    → (lookup query old ≡ some v.old) × (new ≡ altered query none (some v.new) old)
+lends_some cmp old new query _ v lends e =
+    let lent = subst (λ (o : Option _). Lends cmp old new query o) e lends in
+    (lent.0, lent.1.1)
+
+-- ---- Tables, entries and items of the models
+
+pub table_on : (b : ℕ) (t : TableM) (es : List (List ℕ × EntryM)) (implicit dotted inline : Bool)
+    → t ≡ make_table (entries_of es) implicit dotted inline → TableWithin b t
+    → OnEntries (ValueWithin (b - 1)) es × (0 < b)
+table_on b t es implicit dotted inline e h =
+    let parts = entries_of_within b (entries_of es) implicit dotted inline (subst (λ x. TableWithin b x) e h) in
+    (within_entries (b - 1) es parts.0, parts.1)
+
+pub on_table : (b : ℕ) (t : TableM) (es : List (List ℕ × EntryM)) (implicit dotted inline : Bool)
+    → t ≡ make_table (entries_of es) implicit dotted inline → 0 < b
+    → OnEntries (ValueWithin (b - 1)) es → TableWithin b t
+on_table b t es implicit dotted inline e lt h =
+    subst (λ x. TableWithin b x) (sym e)
+      (table_within_of b (entries_of es) implicit dotted inline lt (entries_within (b - 1) es h))
+
+pub shape_on : (p : ℕ) (t : TableM) (es : List (List ℕ × EntryM)) (implicit dotted inline : Bool)
+    → t ≡ make_table (entries_of es) implicit dotted inline → TableShape p t
+    → OnEntries (SlotShape p) es × (inline ≡ false) × (p ≤ 159)
+shape_on p t es implicit dotted inline e h =
+    let parts : TableShape p (make_table (entries_of es) implicit dotted inline) =
+        subst (λ x. TableShape p x) e h in
+    (shape_entries p es parts.2, parts.0, parts.1)
+
+pub on_shape : (p : ℕ) (t : TableM) (es : List (List ℕ × EntryM)) (implicit dotted inline : Bool)
+    → t ≡ make_table (entries_of es) implicit dotted inline → inline ≡ false → p ≤ 159
+    → OnEntries (SlotShape p) es → TableShape p t
+on_shape p t es implicit dotted inline e flat le h =
+    subst (λ x. TableShape p x) (sym e) (flat, le, entries_shape p es h)
+
+pub entry_holds : (P : ValueM → Type 0) (e : EntryM) (key_span span : error-Span) (v : ValueM)
+    → e ≡ make_entry key_span (make_item span v) → P v → EntryHolds P e
+entry_holds P _ key_span span v same h = subst (λ x. EntryHolds P x) (sym same) h
+
+pub holds_entry : (P : ValueM → Type 0) (e : EntryM) (key_span span : error-Span) (v : ValueM)
+    → e ≡ make_entry key_span (make_item span v) → EntryHolds P e → P v
+holds_entry P _ key_span span v same h = subst (λ x. EntryHolds P x) same h
+
+pub holds_of_value : (P : ValueM → Type 0) (e : EntryM) (v : ValueM)
+    → entry_value e ≡ v → P v → EntryHolds P e
+holds_of_value P (make_entry _ (make_item _ _)) _ same h = subst P (sym same) h
+
+pub item_holds : (P : ValueM → Type 0) (it : ItemM) (span : error-Span) (v : ValueM)
+    → it ≡ make_item span v → P v → ItemHolds P it
+item_holds P _ span v same h = subst (λ x. ItemHolds P x) (sym same) h
+
+pub holds_item : (P : ValueM → Type 0) (it : ItemM) (span : error-Span) (v : ValueM)
+    → it ≡ make_item span v → ItemHolds P it → P v
+holds_item P _ span v same h = subst (λ x. ItemHolds P x) same h
+
+-- A table that is not inline fits a key's slot when it has the shape one key further.
+pub slot_of_shape : (p : ℕ) (t : TableM) → TableShape (suc p) t → TableSlot p t
+slot_of_shape _ (make_table _ _ _ false) h = (h.1, h.2)
+slot_of_shape _ (make_table _ _ _ true) h = absurd (cc only h.0)
+
+-- ---- Written values
+
+pub written_within : (n : ℕ) (v : ValueM) → Written n v → ValueWithin n v
+written_within _ (VArray _) h = h.1
+written_within _ (VTable _) h = h.2
+written_within _ (VString _) _ = tt
+written_within _ (VInteger _) _ = tt
+written_within _ (VFloat _) _ = tt
+written_within _ (VBoolean _) _ = tt
+written_within _ (VDatetime _) _ = tt
+
+pub item_written_within : (n : ℕ) (it : ItemM) → ItemWritten n it → ItemHolds (ValueWithin n) it
+item_written_within n (make_item _ v) h = written_within n v h
+
+pub item_mono : (n m : ℕ) (it : ItemM) → n ≤ m → ItemHolds (ValueWithin n) it → ItemHolds (ValueWithin m) it
+item_mono n m (make_item _ v) le h = value_mono n m v le h
+
+pub entry_of_item : (P : ValueM → Type 0) (key_span : error-Span) (it : ItemM)
+    → ItemHolds P it → EntryHolds P (make_entry key_span it)
+entry_of_item _ _ (make_item _ _) h = h
+
+-- A written value fits any key's slot: it is never an array of tables or a table that a
+-- header may write.
+pub slot_of_written : (q : ℕ) (v : ValueM) → Written 6400 v → SlotShape q v
+slot_of_written _ (VArray (make_array _ false)) h = h.1
+slot_of_written _ (VArray (make_array _ true)) h = absurd (cc only h.0)
+slot_of_written _ (VTable (make_table _ _ _ true)) h = (h.1, h.2)
+slot_of_written _ (VTable (make_table _ _ _ false)) h = absurd (cc only h.0)
+slot_of_written _ (VString _) _ = tt
+slot_of_written _ (VInteger _) _ = tt
+slot_of_written _ (VFloat _) _ = tt
+slot_of_written _ (VBoolean _) _ = tt
+slot_of_written _ (VDatetime _) _ = tt
+
+pub entry_slot_of_written : (q : ℕ) (key_span : error-Span) (it : ItemM)
+    → ItemWritten 6400 it → EntryHolds (SlotShape q) (make_entry key_span it)
+entry_slot_of_written q _ (make_item _ v) h = slot_of_written q v h
+
+-- An implicit table that a header takes: it fits the key's slot, so it is not inline.
+pub taken_shape : (p : ℕ) (es : Entries) (dotted inline : Bool)
+    → TableSlot p (make_table es true dotted inline) → TableShape (suc p) (make_table es false dotted inline)
+taken_shape _ _ _ false h = (refl, h.0, h.1)
+taken_shape _ _ _ true h = absurd (cc only h.0)

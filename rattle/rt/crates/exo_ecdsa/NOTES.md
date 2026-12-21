@@ -34,8 +34,8 @@ verify                 ensures verdict { der_signature sig ≡ Some (r, s) → t
                                           → (result ≡ Err BadSignature ↔ verifies_rep c P digest (be r) (be s) ≡ false) }
 ```
 
-`sec1` is the contract before this change, which exo_x509_rt applies; `verdict` is
-`sec1` with `inverts` (`proofs/Verdict.antt`). `verifies_rep` (`specs/Multiples.antt`) is
+`sec1` is the contract before this change. exo_x509_rt applied it until #193 and now
+applies `verdict`, which is `sec1` with `inverts` (`proofs/Verdict.antt`). `verifies_rep` (`specs/Multiples.antt`) is
 `verifies` with `rep c k P = P + ... + P` (k times) for `mul`, and `AssocOn c P` is
 associativity of adding P to a sum of multiples of P: iP + (jP + P) = (iP + jP) + P for
 all i and j (a special case of associativity).

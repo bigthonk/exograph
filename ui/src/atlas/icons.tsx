@@ -70,6 +70,13 @@ export const FocusIcon = (p: IconProps) => (
   </Icon>
 );
 
+/** Live firing: a pulse line. */
+export const LiveIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M2.5 10h3.25l2-4.5 4.5 9 2-4.5h3.25" />
+  </Icon>
+);
+
 export const CloseIcon = (p: IconProps) => (
   <Icon {...p}>
     <path d="m5.5 5.5 9 9M14.5 5.5l-9 9" />

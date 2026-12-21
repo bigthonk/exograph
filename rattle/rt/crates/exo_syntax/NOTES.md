@@ -13,14 +13,16 @@ signatures, kinds) and, since the first follow-up, the rows (`Sym`, `Ref`, `Api`
 `brace.rs` (what the languages with brackets share) and the Go scanner, since the third
 the Java scanner, since the fourth the C# scanner, since the fifth the C scanner,
 since the sixth the C++ scanner, since the seventh the Ruby scanner, since the eighth
-the Rust scanner, and since the ninth `iface` (OpenAPI documents and `.proto` files),
-with the JSON reader of `npm.rs` and the line helpers of `pypi.rs`. The scanners of the
-other three languages (JavaScript, TypeScript and TSX) and the manifest readers are not
-(see "Not ported"): `extract` gives `Error::Unsupported` for a language whose scanner
-is not ported yet. `bazel build
+the Rust scanner, since the ninth `iface` (OpenAPI documents and `.proto` files),
+with the JSON reader of `npm.rs` and the line helpers of `pypi.rs`, and since the tenth
+the manifest readers (`manifest`, `Dep`: `Cargo.toml` with its TOML reader,
+`package.json`, `go.mod`, `pyproject.toml`, `requirements*.txt`, `setup.cfg`,
+`pom.xml`, `*.csproj`, `Gemfile`, `*.gemspec`) and `Error`'s `Display`. The scanners of
+the other three languages (JavaScript, TypeScript and TSX) are not (see "Not ported"):
+`extract` gives `Error::Unsupported` for a language whose scanner is not ported yet. `bazel build
 //rt/crates/exo_syntax:exo_syntax_rt` proves every function, with no `proved = False`,
 no `unproved` module and no axiom, and `bazel test
-//rt/crates/exo_syntax:exo_syntax_rt_test` passes 41 tests, 31 of them differential.
+//rt/crates/exo_syntax:exo_syntax_rt_test` passes 47 tests, 37 of them differential.
 
 ## Public API
 
@@ -43,6 +45,9 @@ pub fn route_is_specific(route: &str) -> bool;
 pub fn routes_match(a: &str, b: &str) -> bool;
 pub fn grpc_method(literal: &str) -> bool;
 pub fn manifest_kind(path: &str) -> Option<&'static str>;
+pub fn manifest(path: &str, source: &[u8]) -> Result<Vec<Dep>, Error>;
+pub struct Dep { .. }   // the twin's fields
+pub const MAX_DEPS_PER_FILE, MAX_FIELD_BYTES, MAX_MANIFEST_NESTING;
 pub fn iface(path: &str, bytes: &[u8]) -> (Vec<Api>, Vec<Ref>);
 pub enum SymKind { .. }   // as_str, is_container
 pub enum RefKind { .. }   // as_str
@@ -51,7 +56,7 @@ pub const MAX_PARSE_BYTES, MAX_NESTING, MAX_LINE_BYTES, MAX_MEAN_LINE_BYTES,
 ```
 
 Each has the twin's name, signature and behaviour, but for `SUPPORTED` (see "Deliberate
-differences"). The twin's `Error` also implements `Display`; not ported yet. Crate-internal helpers ported with
+differences"), and `Error` implements `Display` with the twin's texts. Crate-internal helpers ported with
 them: `text.rt` (`at`, `sub`, `char_len`, `ws_len`, `lower`, `eq_ignore_case`,
 `is_name_byte`, `is_name_start`, `count_le`, `trim`, and for the scanners `string_of`,
 `push_bytes`, `push_compact`, `string_literal`, `replace_interpolations`), `route.rt`
@@ -69,8 +74,8 @@ manifest readers) and
 | `src/signature.rt` | `signature_text` | `text.rs` (`signature_of`) |
 | `src/route.rt` | routes, HTTP methods, gRPC names | `route.rs` |
 | `src/model.rt` | `SymKind`, `RefKind` | `model.rs` |
-| `src/manifest.rt` | `manifest_kind`, and `hex_digit` and `push_code` for the JSON reader | `manifest.rs` |
-| `src/model.rt` | also the rows `Sym`, `Ref`, `Api`, `Extracted`, `Error` | `model.rs` |
+| `src/manifest.rt` | `manifest_kind`, `manifest`, the TOML reader, `Cargo.toml`, and `hex_digit` and `push_code` for the JSON reader | `manifest.rs` |
+| `src/model.rt` | also the rows `Sym`, `Ref`, `Api`, `Dep`, `Extracted`, `Error` and its `Display` | `model.rs` |
 | `src/out.rt` | `Out`: scopes, qualified names, docs, caps, the order of the rows | `out.rs` |
 | `src/py_lex.rt` | the Python lexer: tokens, logical lines, comments | `py_lex.rs` |
 | `src/py_scan.rt` | the Python scanner: blocks, definitions, extents, docs | `py_scan.rs` |
@@ -92,12 +97,17 @@ manifest readers) and
 | `src/rust_type.rt` | Rust paths, types and patterns, read ahead | `rust_type.rs` |
 | `src/rust_item.rt` | Rust declarations: functions, data, traits, modules, `impl`, `use` | `rust_item.rs` |
 | `src/iface.rt` | `iface`: OpenAPI in block YAML and in JSON, `.proto` services and imports | `iface.rs` |
-| `src/npm.rt` | the JSON reader: members three levels deep, where each key stands | `npm.rs` (but `npm`) |
-| `src/pypi.rt` | lines, `trim_start`, byte search | `pypi.rs` (the helpers) |
+| `src/npm.rt` | the JSON reader: members three levels deep, where each key stands; `package.json` | `npm.rs` |
+| `src/pypi.rt` | lines, `trim_start`, byte search; PEP 508, `requirements*.txt`, `setup.cfg`, `pyproject.toml` | `pypi.rs` |
+| `src/gomod.rt` | `go.mod` | `gomod.rs` |
+| `src/xmlman.rt` | a flat XML reader; `pom.xml`, `*.csproj` | `xmlman.rs` |
+| `src/gem.rt` | `Gemfile`, `*.gemspec` | `gem.rs` |
 | `src/tests.rt` | the twin's cases, and differential tests of the core | `src/tests/*.rs` |
 | `src/scan_tests.rt` | differential tests of `extract` (Rust dialect) | |
 | `src/iface_tests.rt` | differential tests of `iface` (Rust dialect) | |
+| `src/manifest_tests.rt` | differential tests of `manifest` (Rust dialect) | |
 | `src/cases.rt` | every string literal of twelve of the twin's test files (Rust dialect) | |
+| `src/manifest_cases.rt` | every string literal of the twin's two manifest test files (Rust dialect) | |
 | `src/fixtures/*.py`, `*.go`, `*.java`, `*.cs`, `*.c`, `*.h`, `*.cpp`, `*.hpp`, `*.rb`, `*.rs.txt` | the twin's six Python, two Go, three Java, six C#, four C, four C++, four Ruby and five Rust fixtures | `src/tests/fixtures` |
 | `specs/*.antt` | the twins that contracts name, one file per source file | |
 | `proofs/Invariants.antt` | the loop invariants, measures and recursion sizes | |
@@ -336,6 +346,28 @@ Every function of `iface.rt`, `npm.rt` and `pypi.rt` is `#[total]` too:
   binary search keeps `lo ≤ hi ≤ len`.
 - Not claimed: that `key_order` sorts, or that `key_line` finds the first use at or
   after `from` (the differential tests check the lines).
+
+### The manifest readers
+
+Every function of `manifest.rt`, `npm.rt`, `pypi.rt`, `gomod.rt`, `xmlman.rt` and
+`gem.rt` is `#[total]`, and nothing in them recurses:
+
+- The line readers (`requirements`, `setup_cfg`, `go_mod`, `gemfile`, `gemspec`) walk
+  forward over lines and bytes; `go_mod`'s inner loop keeps `pos ≤ end ≤ len`, so the
+  next line starts past the last. `leading_strings` takes at most 8 strings and
+  `attributes` at most 64 pairs, the twin's caps, which are their measures.
+- The TOML reader's loops around calls that move it (`run`, `skip_inline`, `keys`,
+  `string`, `array`) count their turns and give up after one more than the text has
+  bytes. Each turn moves past a byte or ends the loop, as in the twin, so the cut-off
+  is never reached; the proof does not show that. So does the XML reader's loop
+  (`events`). `MAX_MANIFEST_NESTING`, `MAX_KEY_PARTS`, `MAX_EVENTS`, `MAX_STACK` and
+  `MAX_BLOCKS` are kept as the twin keeps them; the proof uses none of them but
+  `MAX_KEY_PARTS`, whose 8 is the measure of `emit`'s loop.
+- `skip`'s inner loop over a comment keeps `i-initial ≤ i`, so the loop around it moves
+  forward; the run of keys of one dependency in `cargo` keeps `k ≤ end`, and that of
+  one package in `npm` keeps `k ≤ run < len`.
+- Not claimed: which rows come out, that the order is sorted, or that the caps are
+  kept (the differential tests check them).
 
 ### Not claimed, for any scanner
 
@@ -604,6 +636,27 @@ tests check the rest. In the code of the scanners:
   turn count, the index checks in `distinct`, `later_first` and `openapi_json`, and
   `hex_char`'s branch for a value past 15 (the twin indexes a table).
 
+- The manifest readers keep indexes where the twin keeps references: `cargo`'s
+  `Keyed` holds an entry's index (the twin the entry too), `cargo` and `pyproject`
+  read a string or a line through `text_at`, `line_of` and `last_line_at`, which give
+  nothing (or line 0 or 1) for an index past the end, and `string_at` gives an index.
+  `go_mod`'s words and `lines_of`'s lines are spans; `leading_strings` gives copies.
+  The TOML reader's loops that only scan bytes copy `src`, `i` and `line` into locals
+  and write them back; `cut` and `close` pop where the twin truncates; `string` pushes
+  the quote as code 34 or 39 (every caller is at a `"` or a `'`) where the twin casts
+  it; offsets the twin adds with `+ 1`, `+ 3` or `+ len` are `saturating_add`.
+  `keyed_order` compares at most 8 parts of two paths, where the twin goes on until
+  both have run out: a dependency's name stands at index 3 at most, so both have by
+  index 4. `npm`'s order is a `Vec<usize>` (the twin: `u32`). `unescape` calls
+  `replace_all` once for each entity, where the twin loops over the five pairs;
+  `Coordinates` are made by `coordinates(line)` (the twin derives `Default`), the open
+  `PackageReference` is a struct, `OpenRef` (the twin: a tuple), and `close_to` pops
+  where the twin truncates. `gemspec` takes its three markers from `marker(k)` (the
+  twin loops over an array). Guards that never fire: the turn counts, the index checks
+  of `text_at`, `last_line_at` and `cargo` (an entry's index, a name's part), and
+  `cargo`'s step to `k + 1` should the keys of a dependency not include its first
+  (they do: an entry is the same dependency as itself).
+
 ### The core
 
 None in behaviour; the differential tests check it. In the code:
@@ -627,19 +680,15 @@ None in behaviour; the differential tests check it. In the code:
 
 ## Not ported
 
-About 6,800 of the twin's 32,600 library lines: the scanners of three languages
-(`js_*` and `ts_scan`: JavaScript, TypeScript and TSX), the manifest readers
-(`manifest.rs` with its TOML reader, `npm` in `npm.rs`, `gomod.rs`, the readers of
-`pypi.rs`, `xmlman.rs`, `gem.rs`), `Dep`, so `manifest`, and `Error`'s `Display`.
-
-They come next, each in its own pull request: the other scanners (on `brace.rt`, which
-is ported) and the manifest readers.
+About 4,600 of the twin's 32,600 library lines: the scanners of three languages
+(`js_*` and `ts_scan`: JavaScript, TypeScript and TSX). They come next, in their own
+pull request, on `brace.rt`, which is ported.
 The twin's own NOTES.md ("Where to split") would split the crate into
 `exo_syntax_core` (`model`, `text`, `route`, `out`), one crate per language and
 `exo_manifest`. Issue #10's streams keep each port in its own crate's folder, so this
 crate grows in place; the split is still the right one once the ports are done (a
 proved build and test run reproves the whole crate after any edit: about 350 s for
-the 28,439 lines of code here, with the standard library cached).
+the 31,055 lines of code here, with the standard library cached).
 
 ## Differential tests
 
@@ -903,6 +952,50 @@ is always the byte after a key's closing quote, where no key starts.
   and under a path, and objects up to 200 deep under a method; 20,000 paths in YAML, 5,000 (with repeats) in JSON, 20,000 rpcs and 20,000 imports in a
   proto file; and package, service, import and path names around the 200-byte cap.
 
+`src/manifest_tests.rt` compares `manifest` and `manifest_kind` with the twin's: every
+field of every `dep` row of the same path and content, about 378,000 inputs and
+741,000 rows in all (`manifest` gives no error, in either crate; `Error`'s texts are
+compared variant by variant). Planted bugs: `:test` no longer a development group in a
+`Gemfile` failed five of its six tests; the TOML escape `\e` read as code 26 failed two
+(`..._damaged_manifests`, `..._generated_manifests`); a `//` at the start of a `go.mod`
+line no longer a comment failed `..._generated_manifests`; `&apos;` unescaped to a
+backquote failed none until pieces with entities joined the generated XML, then
+`..._generated_manifests`; a Maven `<optional>` ignored failed four; a `package.json`
+package whose key is not found in the text (it has escapes) put on line 1 instead of
+its section's failed `..._generated_manifests`.
+
+- `same_rows_as_the_twin_on_manifest_cases`: each of the 222 string literals of the
+  twin's `manifest.rs` and `manifest_more.rs` (manifests, names and expected rows
+  alike, in `src/manifest_cases.rt`, written by the script of `cases.rt`), under the
+  ten kinds' names and 24 more (under directories, the scopes a requirements file's
+  name gives, names that are no manifest); text that is not UTF-8, a byte order mark,
+  and a requirements file at `MAX_PARSE_BYTES` and just past it; and the text of every
+  `Error`.
+- `same_rows_as_the_twin_on_every_prefix`: every prefix, at each character, of every
+  case, as each kind.
+- `same_rows_as_the_twin_on_damaged_manifests`: 200 damaged copies (the `damage` of
+  `iface_tests.rt`) of each case of 16 bytes or more, as each kind.
+- `same_rows_as_the_twin_on_generated_manifests`: 4,000 rounds of a manifest of each of
+  the nine line formats (requirements under a runtime and a dev name), made of 1 to 30
+  pieces from 16 to 52 per format (headers, keys, dotted keys, inline tables, strings
+  of every TOML kind, PEP 508 lines, `require` blocks, tags, attributes, comments, CDATA
+  and entities, `group ... do` blocks, `spec.` lines), filled with names and versions
+  from lists of 29 and 22 that carry quotes, entities, `#`, `=`, Unicode and empty
+  text; and of a `package.json` (the four sections, duplicate keys, nested values, keys
+  written with `\u` and `\/` escapes), a `pom.xml` (coordinates, a parent,
+  dependencies with their fields in any order and some left out, CDATA, entities,
+  noise) and a `*.csproj` (a package id and version, references with `Include` or
+  `Update`, the version as an attribute or a child); every eighth round also damaged,
+  as each kind. Each ecosystem gives at least 3,500 `requires` rows.
+- `same_rows_as_the_twin_on_cases_and_fixtures`: each of the 3,992 string literals of
+  `cases.rt` and each fixture of the scanner tests, as each kind.
+- `same_rows_as_the_twin_at_the_limits`: one row under, at and past `MAX_DEPS_PER_FILE`
+  in seven readers; names and versions of one to three byte characters around
+  `MAX_FIELD_BYTES` in five; arrays, inline tables, JSON arrays and objects, XML
+  elements, `Gemfile` blocks and dotted keys nested around `MAX_MANIFEST_NESTING`, the
+  JSON reader's 127, the XML stack's 64 and `MAX_BLOCKS`, and 5,000 deep; 63 to 200
+  attributes around `MAX_ATTRIBUTES`; XML of more tags than `MAX_EVENTS` reads.
+
 The root Rust has counterparts of most of these functions (`src/syntax/walk.rs`:
 `nests_too_deep`, `has_very_long_lines`, the signature text; `src/syntax/iface.rs`:
 the route functions and the gRPC test; `src/syntax/manifest.rs`: the manifest kind).
@@ -963,6 +1056,14 @@ Found while porting the scanners:
   keeps its offsets as `usize`. `char::from_u32`, `str::parse::<f64>`, `f64::is_infinite`
   and `sort_by` with a closure over a `#[total]` comparison are total as they are.
 - A `for` that takes a `Vec` by value (`for api in found`) needs only `⊤` in its record.
+- `requires` is a keyword in a `.rt` file, so no local or function is named so (the
+  manifest readers' `needs`, `go_mod`'s `require_row`). A loop's label names a field of
+  its record, so a label may not be a reserved word of AnTT either: `'package` and
+  `'open` are `'own` and `'lparen`.
+- A `u8` that a call returns, cast `as u32`, leaves the goal that it is below `2^32`;
+  the TOML reader writes the quote's code instead (`quote_code`).
+- A measure on the length of a `&mut Vec` argument that a loop pops is
+  `length now.stack` (`close_to`).
 - `--test_arg` on the `rattle_test` goes to its runner, whose first argument is the time
   limit, so every test fails with status 125. To run some tests, build the test target
   and run `exo_syntax_rt_test_harness <id>` with an id from
@@ -1000,7 +1101,7 @@ reads. Nothing needed was missing (searched with `grep -RnE 'fn NAME\b'` over
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` but tests) | 28,439 |
+| Code (`src/*.rt` but tests) | 31,055 |
 | of which the first scanner follow-up (`out`, `py_*`, rows, helpers, `extract`) | 2,849 |
 | of which the second (`brace`, `go_lex`, `go_scan`) | 2,557 |
 | of which the third (`java_lex`, `java_scan`, and `ensures` in `brace`) | 2,215 |
@@ -1010,9 +1111,10 @@ reads. Nothing needed was missing (searched with `grep -RnE 'fn NAME\b'` over
 | of which the seventh (`rb_lex`, `rb_scan`, and `extract`'s dispatch) | 3,496 |
 | of which the eighth (`rust_lex`, `rust_scan`, `rust_type`, `rust_item`, and `extract`'s dispatch) | 3,605 |
 | of which the ninth (`iface`, `npm`, `pypi`, and helpers in `manifest`) | 1,418 |
-| Tests (`tests.rt`, `scan_tests.rt`, `iface_tests.rt`, `cases.rt`) | 7,367 |
+| of which the tenth (`manifest`, `Dep`, the TOML reader, `npm`, `pypi`, `gomod`, `xmlman`, `gem`) | 2,616 |
+| Tests (`tests.rt`, `scan_tests.rt`, `iface_tests.rt`, `manifest_tests.rt`, `cases.rt`, `manifest_cases.rt`) | 8,430 |
 | Specs (`specs/*.antt`) | 372 |
-| Proofs (`proofs/*.antt`) | 3,006 |
+| Proofs (`proofs/*.antt`) | 3,330 |
 
 A proved build and test run of the crate takes about 350 s once the Rattle standard
 library is in the cache (the test binary alone about 250 s), and `exo_syntax_rt.dev`

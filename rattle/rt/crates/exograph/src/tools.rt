@@ -1,0 +1,88 @@
+#![dialect(Rust)]
+
+//! The tools behind `exo_cli_rt`'s seam: the program's IO shell.
+//!
+//! The eight tools, the index and `sync` are `//rust/crates/exo_tools`, a Rust-dialect
+//! crate written against the seam of the dialect `exo_cli` ([`exo_cli::ToolSource`]).
+//! `exo_cli_rt` has the same seam ([`exo_cli_rt::ToolSource`]), over the same dialect
+//! types (`exo_config::Config`, `exo_json::Map`, `exo_mcp::ToolResult` and the rest).
+//! [`Source`] and [`Set`] wrap `exo_tools`'s values and hand every call on unchanged:
+//! the only change is the two structs that each seam names for itself
+//! (`SessionInfo` and `SyncDone`), whose members are copied across.
+//!
+//! Everything here calls `exo_tools`, so it is `#[unconfined]`; there is nothing to
+//! prove. That it hands on what it is given is checked by the tests (`src/tests.rt`)
+//! and by the `exograph_rt_vs_rust` test, which runs both binaries.
+
+use std::path::Path;
+
+use exo_cli::{ToolSet as _, ToolSource as _};
+
+/// `exo_tools::Source` behind `exo_cli_rt`'s seam.
+pub struct Source(exo_tools::Source);
+
+impl Source {
+    /// The tools as the Rust binary opens them: `exo_tools::Source::new()`.
+    #[unconfined]
+    pub fn new() -> Source {
+        Source(exo_tools::Source::new())
+    }
+}
+
+/// The tools of one session: `exo_tools`'s, as its [`exo_cli::ToolSource::open`] gives
+/// them.
+pub struct Set(<exo_tools::Source as exo_cli::ToolSource>::Set);
+
+impl exo_cli_rt::ToolSet for Set {
+    #[unconfined]
+    fn call(
+        &mut self,
+        name: &str,
+        args: &exo_json::Map,
+        caller: Option<&exo_access::Caller>,
+        context: &exo_mcp::CallContext<'_>,
+        session: &exo_cli_rt::SessionInfo<'_>,
+    ) -> Option<exo_mcp::ToolResult> {
+        let session = exo_cli::SessionInfo { root_dir: session.root_dir, config: session.config };
+        self.0.call(name, args, caller, context, &session)
+    }
+
+    #[unconfined]
+    fn role(&self) -> &'static str {
+        self.0.role()
+    }
+}
+
+impl exo_cli_rt::ToolSource for Source {
+    type Set = Set;
+
+    #[unconfined]
+    fn open(&self, root_dir: &Path, config: &exo_config::Config) -> Set {
+        Set(self.0.open(root_dir, config))
+    }
+
+    #[unconfined]
+    fn sync(
+        &self,
+        root_dir: &Path,
+        config: &exo_config::Config,
+        fetch: bool,
+        repo: Option<&str>,
+    ) -> Option<Result<exo_cli_rt::SyncDone, exo_mcp::ToolError>> {
+        match self.0.sync(root_dir, config, fetch, repo) {
+            None => None,
+            Some(Err(e)) => Some(Err(e)),
+            Some(Ok(done)) => Some(Ok(exo_cli_rt::SyncDone { report: done.report, notes: done.notes })),
+        }
+    }
+
+    #[unconfined]
+    fn start_serving(&self, root_dir: &Path, config: &exo_config::Config) {
+        self.0.start_serving(root_dir, config)
+    }
+
+    #[unconfined]
+    fn stop_serving(&self) {
+        self.0.stop_serving()
+    }
+}

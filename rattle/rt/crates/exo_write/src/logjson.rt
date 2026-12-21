@@ -39,7 +39,7 @@ type Res<T> = Result<T, Refused>;
 
 /// A log line as read back, before it is checked (`RawLine`). Every field may be
 /// missing.
-#[derive(Drop, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
 pub struct RawLine {
     pub v: u32,
     pub id: String,
@@ -57,21 +57,72 @@ pub struct RawLine {
     pub notes: Vec<RawReadNote>,
 }
 
+// Written out, not derived, so that the reader's generic `record` can make one in total
+// code.
+impl Default for RawLine {
+    #[total]
+    fn default() -> RawLine {
+        RawLine {
+            v: 0,
+            id: String::new(),
+            order: None,
+            time: String::new(),
+            session: String::new(),
+            author: String::new(),
+            note: String::new(),
+            before: None,
+            after: None,
+            lines: Vec::new(),
+            served: RawReadSet::default(),
+            write: None,
+            vault: String::new(),
+            notes: Vec::new(),
+        }
+    }
+}
+
 /// A note of a read line, before it is checked.
-#[derive(Drop, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
 pub struct RawReadNote {
     pub path: String,
     pub checksum: String,
     pub at: Option<u64>,
 }
 
+// Written out, not derived, so that the reader's generic `record` can make one in total
+// code.
+impl Default for RawReadNote {
+    #[total]
+    fn default() -> RawReadNote {
+        RawReadNote {
+            path: String::new(),
+            checksum: String::new(),
+            at: None,
+        }
+    }
+}
+
 /// The read-set of an entry.
-#[derive(Drop, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
 pub struct RawReadSet {
     pub code: Vec<String>,
     pub commits: Vec<String>,
     pub notes: Vec<NoteRead>,
     pub tools: BTreeMap<String, u64>,
+}
+
+// Written out, not derived, so that the reader's generic `record` can make one in total
+// code.
+impl Default for RawReadSet {
+    #[total]
+    fn default() -> RawReadSet {
+        RawReadSet {
+            code: Vec::new(),
+            commits: Vec::new(),
+            notes: Vec::new(),
+            tools: BTreeMap::new(),
+        }
+    }
 }
 
 #[derive(Drop)]
@@ -81,18 +132,30 @@ struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
+    /// The byte at the reading position, if any.
     #[total]
-    fn peek(&self) -> Option<u8> {
+    fn peek(&self) -> Option<u8>
+        ensures within { elim result [ Some _ ↦ self.now.at < length self.now.bytes.now | None ↦ ⊤ ] }
+    {
         self.bytes.get(self.at).copied()
     }
 
+    /// Moves past one byte.
     #[total]
-    fn eat(&mut self) {
+    fn eat(&mut self)
+        requires { self.old.at < length self.old.bytes.now }
+        ensures keeps { self.new.bytes ≡ self.old.bytes }
+        ensures moves { self.new.at ≡ self.old.at + 1 }
+    {
         self.at = self.at.saturating_add(1);
     }
 
+    /// The byte at the reading position, moving past it.
     #[total]
-    fn next(&mut self) -> Option<u8> {
+    fn next(&mut self) -> Option<u8>
+        ensures keeps { self.new.bytes ≡ self.old.bytes }
+        ensures moves { elim result [ Some _ ↦ (self.new.at ≡ self.old.at + 1) × (self.old.at < length self.old.bytes.now) | None ↦ self.new.at ≡ self.old.at ] }
+    {
         let b = self.peek();
         if b.is_some() {
             self.eat();
@@ -101,7 +164,11 @@ impl<'a> Reader<'a> {
     }
 
     /// Skips white space and returns the byte after it.
-    fn after_space(&mut self) -> Option<u8> {
+    #[total]
+    fn after_space(&mut self) -> Option<u8>
+        ensures keeps { self.new.bytes ≡ self.old.bytes × self.old.at ≤ self.new.at }
+        ensures within { elim result [ Some _ ↦ self.new.at < length self.new.bytes.now | None ↦ ⊤ ] }
+    {
         loop {
             match self.peek() {
                 Some(b' ') | Some(b'\n') | Some(b'\t') | Some(b'\r') => self.eat(),
@@ -112,7 +179,9 @@ impl<'a> Reader<'a> {
 
     /// The rest of a word whose first byte was eaten: `ull`, `rue`, `alse`.
     #[total]
-    fn ident(&mut self, rest: &[u8]) -> Res<()> {
+    fn ident(&mut self, rest: &[u8]) -> Res<()>
+        ensures keeps { self.new.bytes ≡ self.old.bytes × self.old.at ≤ self.new.at }
+    {
         for expected in rest {
             if self.next() != Some(*expected) {
                 return Err(Refused);
@@ -122,7 +191,9 @@ impl<'a> Reader<'a> {
     }
 
     #[total]
-    fn hex4(&mut self) -> Res<u32> {
+    fn hex4(&mut self) -> Res<u32>
+        ensures keeps { self.new.bytes ≡ self.old.bytes × self.old.at ≤ self.new.at }
+    {
         let mut n = 0u32;
         for _ in 0..4 {
             let digit = match self.next() {
@@ -138,7 +209,10 @@ impl<'a> Reader<'a> {
     }
 
     /// A string whose opening quote was eaten, as text.
-    fn string_body(&mut self) -> Res<String> {
+    #[total]
+    fn string_body(&mut self) -> Res<String>
+        ensures keeps { self.new.bytes ≡ self.old.bytes × self.old.at ≤ self.new.at }
+    {
         let mut out: Vec<u8> = Vec::new();
         loop {
             let b = match self.next() {
@@ -204,7 +278,10 @@ impl<'a> Reader<'a> {
     }
 
     /// A string whose opening quote was eaten, skipped.
-    fn skip_string_body(&mut self) -> Res<()> {
+    #[total]
+    fn skip_string_body(&mut self) -> Res<()>
+        ensures keeps { self.new.bytes ≡ self.old.bytes × self.old.at ≤ self.new.at }
+    {
         loop {
             let b = match self.next() {
                 Some(b) => b,
@@ -230,7 +307,10 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn skip_digits(&mut self) -> bool {
+    #[total]
+    fn skip_digits(&mut self) -> bool
+        ensures keeps { self.new.bytes ≡ self.old.bytes × self.old.at ≤ self.new.at }
+    {
         let mut any = false;
         while let Some(b'0'..=b'9') = self.peek() {
             self.eat();
@@ -240,7 +320,11 @@ impl<'a> Reader<'a> {
     }
 
     /// A number without its sign, skipped.
-    fn skip_number(&mut self) -> Res<()> {
+    #[total]
+    fn skip_number(&mut self) -> Res<()>
+        ensures keeps { self.new.bytes ≡ self.old.bytes × self.old.at ≤ self.new.at }
+        ensures shrinks { elim result [ Ok _ ↦ length self.new.bytes.now - self.new.at < length self.old.bytes.now - self.old.at | Err _ ↦ ⊤ ] }
+    {
         match self.next() {
             Some(b'0') => {
                 if let Some(b'0'..=b'9') = self.peek() {
@@ -274,10 +358,15 @@ impl<'a> Reader<'a> {
 
     /// Skips one value of any shape. `open` holds the brackets and braces not yet
     /// closed, so nothing here recurses.
-    fn skip_value(&mut self) -> Res<()> {
+    #[total]
+    fn skip_value(&mut self) -> Res<()>
+        ensures keeps { self.new.bytes ≡ self.old.bytes × self.old.at ≤ self.new.at }
+    {
         let mut open: Vec<u8> = Vec::new();
         let mut enclosing: Option<u8> = None;
         loop {
+            // Each round eats at least one byte from here.
+            let mark = self.at;
             let peek = match self.after_space() {
                 Some(b) => b,
                 None => return Err(Refused),
@@ -377,7 +466,11 @@ impl<'a> Reader<'a> {
 
     // --- typed values ---
 
-    fn string(&mut self) -> Res<String> {
+    #[total]
+    fn string(&mut self) -> Res<String>
+        ensures keeps { self.new.bytes ≡ self.old.bytes × self.old.at ≤ self.new.at }
+        ensures shrinks { elim result [ Ok _ ↦ length self.new.bytes.now - self.new.at < length self.old.bytes.now - self.old.at | Err _ ↦ ⊤ ] }
+    {
         match self.after_space() {
             Some(b'"') => {
                 self.eat();
@@ -388,7 +481,10 @@ impl<'a> Reader<'a> {
     }
 
     /// True when the value is `null`, which is then eaten.
-    fn null(&mut self) -> Res<bool> {
+    #[total]
+    fn null(&mut self) -> Res<bool>
+        ensures keeps { self.new.bytes ≡ self.old.bytes × self.old.at ≤ self.new.at }
+    {
         match self.after_space() {
             Some(b'n') => {
                 self.eat();
@@ -399,14 +495,20 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn opt_string(&mut self) -> Res<Option<String>> {
+    #[total]
+    fn opt_string(&mut self) -> Res<Option<String>>
+        ensures keeps { self.new.bytes ≡ self.old.bytes × self.old.at ≤ self.new.at }
+    {
         if self.null()? {
             return Ok(None);
         }
         Ok(Some(self.string()?))
     }
 
-    fn u64(&mut self) -> Res<u64> {
+    #[total]
+    fn u64(&mut self) -> Res<u64>
+        ensures keeps { self.new.bytes ≡ self.old.bytes × self.old.at ≤ self.new.at }
+    {
         let first = match self.after_space() {
             Some(b) => b,
             None => return Err(Refused),
@@ -444,14 +546,20 @@ impl<'a> Reader<'a> {
         Ok(n)
     }
 
-    fn opt_u64(&mut self) -> Res<Option<u64>> {
+    #[total]
+    fn opt_u64(&mut self) -> Res<Option<u64>>
+        ensures keeps { self.new.bytes ≡ self.old.bytes × self.old.at ≤ self.new.at }
+    {
         if self.null()? {
             return Ok(None);
         }
         Ok(Some(self.u64()?))
     }
 
-    fn u32(&mut self) -> Res<u32> {
+    #[total]
+    fn u32(&mut self) -> Res<u32>
+        ensures keeps { self.new.bytes ≡ self.old.bytes × self.old.at ≤ self.new.at }
+    {
         match u32::try_from(self.u64()?) {
             Ok(n) => Ok(n),
             Err(_) => Err(Refused),
@@ -461,7 +569,10 @@ impl<'a> Reader<'a> {
     // --- arrays and objects ---
 
     /// Whether an array has another element; eats the comma before it.
-    fn next_element(&mut self, first: bool) -> Res<bool> {
+    #[total]
+    fn next_element(&mut self, first: bool) -> Res<bool>
+        ensures keeps { self.new.bytes ≡ self.old.bytes × self.old.at ≤ self.new.at }
+    {
         match self.after_space() {
             Some(b']') => Ok(false),
             Some(b',') => {
@@ -488,7 +599,10 @@ impl<'a> Reader<'a> {
     }
 
     /// The end of an array whose elements were read: `]`.
-    fn end_seq(&mut self) -> Res<()> {
+    #[total]
+    fn end_seq(&mut self) -> Res<()>
+        ensures keeps { self.new.bytes ≡ self.old.bytes × self.old.at ≤ self.new.at }
+    {
         match self.after_space() {
             Some(b']') => {
                 self.eat();
@@ -500,7 +614,11 @@ impl<'a> Reader<'a> {
 
     /// The next key of an object and its colon; `None` at the closing brace, which is
     /// eaten.
-    fn next_key(&mut self, first: bool) -> Res<Option<String>> {
+    #[total]
+    fn next_key(&mut self, first: bool) -> Res<Option<String>>
+        ensures keeps { self.new.bytes ≡ self.old.bytes × self.old.at ≤ self.new.at }
+        ensures shrinks { elim result [ Ok key ↦ elim key [ Some _ ↦ length self.new.bytes.now - self.new.at < length self.old.bytes.now - self.old.at | None ↦ ⊤ ] | Err _ ↦ ⊤ ] }
+    {
         let peek = match self.after_space() {
             Some(b) => b,
             None => return Err(Refused),
@@ -536,7 +654,10 @@ impl<'a> Reader<'a> {
         Ok(Some(key))
     }
 
-    fn strings(&mut self) -> Res<Vec<String>> {
+    #[total]
+    fn strings(&mut self) -> Res<Vec<String>>
+        ensures keeps { self.new.bytes ≡ self.old.bytes × self.old.at ≤ self.new.at }
+    {
         match self.after_space() {
             Some(b'[') => self.eat(),
             _ => return Err(Refused),
@@ -551,7 +672,10 @@ impl<'a> Reader<'a> {
         Ok(out)
     }
 
-    fn tools(&mut self) -> Res<BTreeMap<String, u64>> {
+    #[total]
+    fn tools(&mut self) -> Res<BTreeMap<String, u64>>
+        ensures keeps { self.new.bytes ≡ self.old.bytes × self.old.at ≤ self.new.at }
+    {
         match self.after_space() {
             Some(b'{') => self.eat(),
             _ => return Err(Refused),
@@ -570,7 +694,10 @@ impl<'a> Reader<'a> {
         Ok(out)
     }
 
-    fn list<T: Fields>(&mut self) -> Res<Vec<T>> {
+    #[total]
+    fn list<T: Fields>(&mut self) -> Res<Vec<T>>
+        ensures keeps { self.new.bytes ≡ self.old.bytes × self.old.at ≤ self.new.at }
+    {
         match self.after_space() {
             Some(b'[') => self.eat(),
             _ => return Err(Refused),
@@ -586,7 +713,11 @@ impl<'a> Reader<'a> {
     }
 
     /// A struct: an object by field name, or an array by field position.
-    fn record<T: Fields>(&mut self) -> Res<T> {
+    #[total]
+    fn record<T: Fields>(&mut self) -> Res<T>
+        ensures keeps { self.new.bytes ≡ self.old.bytes × self.old.at ≤ self.new.at }
+        ensures shrinks { elim result [ Ok _ ↦ length self.new.bytes.now - self.new.at < length self.old.bytes.now - self.old.at | Err _ ↦ ⊤ ] }
+    {
         let mut out = T::default();
         let mut seen = [false; MAX_FIELDS];
         match self.after_space() {
@@ -653,7 +784,8 @@ trait Fields: Default + Drop {
     /// True for a field with no default.
     fn required(index: usize) -> bool;
     /// Reads the value of field `index`.
-    fn read(&mut self, index: usize, reader: &mut Reader<'_>) -> Res<()>;
+    fn read(&mut self, index: usize, reader: &mut Reader<'_>) -> Res<()>
+        ensures { reader.new.bytes ≡ reader.old.bytes × reader.old.at ≤ reader.new.at };
 }
 
 impl Fields for RawLine {
@@ -685,6 +817,7 @@ impl Fields for RawLine {
         false
     }
 
+    #[total]
     fn read(&mut self, index: usize, r: &mut Reader<'_>) -> Res<()> {
         match index {
             0 => self.v = r.u32()?,
@@ -726,6 +859,7 @@ impl Fields for RawReadSet {
         false
     }
 
+    #[total]
     fn read(&mut self, index: usize, r: &mut Reader<'_>) -> Res<()> {
         match index {
             0 => self.code = r.strings()?,
@@ -756,6 +890,7 @@ impl Fields for NoteRead {
         index != 0
     }
 
+    #[total]
     fn read(&mut self, index: usize, r: &mut Reader<'_>) -> Res<()> {
         match index {
             0 => self.vault = r.string()?,
@@ -785,6 +920,7 @@ impl Fields for RawReadNote {
         false
     }
 
+    #[total]
     fn read(&mut self, index: usize, r: &mut Reader<'_>) -> Res<()> {
         match index {
             0 => self.path = r.string()?,
@@ -797,6 +933,7 @@ impl Fields for RawReadNote {
 }
 
 /// Reads one line of the log from its bytes, which need not be UTF-8 (`from_slice`).
+#[total]
 pub fn read_raw_line(bytes: &[u8]) -> Result<RawLine, Refused> {
     let mut reader = Reader { bytes, at: 0 };
     let line = reader.record::<RawLine>()?;

@@ -3,6 +3,8 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Grammar
 pub mod Request
+pub mod Policy
+pub mod RoundTrip
 
 from Prim.Native.Nat use suc, zero, ◌^◌
 from RattleTyping.Ranges use length_in
@@ -36,6 +38,10 @@ from Rattle.exo_http_rt.crate.needs use
     parse-parse_chunk_size-returns-else-b-ge65-goal, parse-parse_chunk_size-returns-in-None-5-goal,
     parse-parse_chunk_size-returns-goal,
     parse-impl-Headers-count-loop-key-preserved-goal, parse-impl-Headers-count-returns-goal,
+    parse-impl-Headers-get-returns-then-eq-goal, parse-impl-Headers-get-loop-key-preserved-goal,
+    parse-impl-Head-expects_continue-returns-goal, parse-impl-Headers-lists-returns-then-list_has-goal,
+    parse-impl-Headers-lists-loop-key-preserved-goal, parse-list_has-returns-then-eq_ignore_ascii_case-goal,
+    parse-list_has-loop-i-preserved-goal,
     parse-impl-Headers-one-loop-key-preserved-goal,
     parse-framing_of-returns-then-lengths-gt0-goal, parse-framing_of-returns-then-eq-goal,
     parse-framing_of-returns-then-eq_ignore_ascii_case-goal,
@@ -70,7 +76,7 @@ from Rattle.exo_http_rt.crate.proofs.Grammar use
     hex_high, hex_low, hex_of_digit, hex_of_lower, hex_of_upper, keeps_ows, length_lower, list_eq_lengths,
     lower_agrees, not_hex, padded,
     padded_cons, padded_is_digits, padded16, padded16_cons, padded16_is_digits, pow10, pow16, rfc_diff, rfc_eq,
-    same_lower, take_all, trim_empty, trim_is_window, trailing_step, whole_fits, window_kept,
+    same_lower, take_all, window_snoc, reverse_snoc, trim_empty, trim_is_window, trailing_step, whole_fits, window_kept,
     count_hit, count_miss, count_bound, first_hit, first_miss,
     fields_skip, fields_bad, fields_keep, fields_after_bad, fields_after_ok, take_lines, split_lines, drop_step, take_step
 from Rattle.core.specs.Lemmas.Text.Characters use utf8_of_ascii
@@ -112,6 +118,7 @@ from Rattle.exo_http_rt.crate.needs use
 from Rattle.exo_http_rt.crate.src use parse-framing_of-string-2
 from Rattle.core.contracts use
     result-Result-make-Err, result-Result-make-Ok, option-Option-Value, str-RefStr-Value
+from RattleOwnership.References use RefValue
 from Rattle.alloc.contracts use vec-Vec-Value, alloc-Global-Value
 from Rattle.exo_http_rt.types use
     Missing, Single, Multiple, Http10, Http11, None, Length, Chunked,
@@ -125,7 +132,8 @@ from Rattle.exo_http_rt.specs use
     ows_byte, prefix_ignore_case, reason, reason_lookup, request_line, request_target, scan_line,
     tchar, token, trim_ows, unknown_reason, managed,
     encode_head, encode_full, fields_wire, field_wire, status_line, bodiless, delimit_wire, connection_wire, date_wire,
-    content_length_line, chunked_line, close_line, keep_alive_line, date_prefix
+    content_length_line, chunked_line, close_line, keep_alive_line, date_prefix, continue_token, expects_100,
+    lists_in, lists_token, any_item, items_acc, same_ci
 from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, take, true, ℕ,
@@ -4094,3 +4102,252 @@ response-encode_head-returns-else-status-ge100 known =
     ] in
   bad_status_shown {𝓁} known known.args.options.version known.args.delimit known.args.options.date bad
 
+
+-- ---- Headers::get and Expect
+
+pub parse-impl-Headers-get-returns-then-eq {𝓁} : parse-impl-Headers-get-returns-then-eq-goal {𝓁}
+parse-impl-Headers-get-returns-then-eq known =
+  let inv = known.loop-key.invariant in
+  let name = known.args.name.now in
+  let item = known.in-Some.field-0.now in
+  let step : known.loop-key.key-iterator ≡ item ∷ known.borrow-next.new =
+    grind (known.next.ensures.value, known.in-Some.is) in
+  let hit : list_eq item.0 name ≡ true =
+    same_name item.0 name
+      (ap (λ bytes. text_eq bytes name) (sym known.as_str.ensures.value) ∙ sym known.eq.ensures.value ∙ known.if-eq.is) in
+  let value : known.deref.result.now ≡ item.1 = known.deref.ensures.value in
+  inv ∙ ap (λ lines. first_value lines name) step ∙ first_hit item.0 item.1 name known.borrow-next.new hit
+    ∙ ap Some (sym value)
+
+pub parse-impl-Headers-get-loop-key-preserved {𝓁} : parse-impl-Headers-get-loop-key-preserved-goal {𝓁}
+parse-impl-Headers-get-loop-key-preserved known =
+  let inv = known.loop-key.invariant in
+  let name = known.args.name.now in
+  let item = known.in-Some.field-0.now in
+  let step : known.loop-key.key-iterator ≡ item ∷ known.borrow-next.new =
+    grind (known.next.ensures.value, known.in-Some.is) in
+  let miss : list_eq item.0 name ≡ false =
+    other_name item.0 name
+      (ap (λ bytes. text_eq bytes name) (sym known.as_str.ensures.value) ∙ sym known.eq.ensures.value ∙ known.if-eq.is) in
+  inv ∙ ap (λ lines. first_value lines name) step ∙ first_miss item.0 item.1 name known.borrow-next.new miss
+
+-- A decided case-insensitive comparison is the twin's lower-case equality.
+pub ci_bool : (a b : List ℕ) (r : Bool)
+    → (r ≡ true → SameButCase a b) → (SameButCase a b → r ≡ true)
+    → r ≡ list_eq (in_lowercase a) (in_lowercase b)
+ci_bool a b r fw bw =
+  by_bool r
+    (λ yes. rw yes (sym (same_lower a b (fw yes))))
+    (λ no.
+      by_bool (list_eq (in_lowercase a) (in_lowercase b))
+        (λ eq.
+          let lens : length a ≡ length b =
+            sym (length_lower a) ∙ list_eq_lengths (in_lowercase a) (in_lowercase b) eq ∙ length_lower b in
+          absurd (grind only (no, bw (lower_agrees a b lens eq))))
+        (λ ne. no ∙ sym ne))
+
+pub parse-impl-Head-expects_continue-returns {𝓁} : parse-impl-Head-expects_continue-returns-goal {𝓁}
+parse-impl-Head-expects_continue-returns known =
+  elim known.match-version.branch [
+    | inl way ↦
+        rw way.in-Http11.is (
+          way.value-is ∙ elim way.match-get.branch [
+            | inl w ↦
+                let found = rw w.in-Some.is at way.get.ensures.value in
+                let ci = ci_bool w.in-Some.field-0.now continue_token w.eq_ignore_ascii_case.result
+                  w.eq_ignore_ascii_case.ensures.value.0 w.eq_ignore_ascii_case.ensures.value.1 in
+                rw found (w.value-is ∙ ci)
+            | inr w ↦
+                let missing = rw w.in-None.is at way.get.ensures.value in
+                rw missing w.value-is
+          ])
+    | inr way ↦ rw way.in-Http10.is way.value-is
+  ]
+
+-- ---- Headers::lists and list_has
+
+pub parse-impl-Headers-lists-returns-then-list_has {𝓁} : parse-impl-Headers-lists-returns-then-list_has-goal {𝓁}
+parse-impl-Headers-lists-returns-then-list_has known =
+  let name = known.args.name.now in
+  let token = known.args.token.now in
+  let item = known.in-Some.field-0.now in
+  let step : known.loop-key.key-iterator ≡ item ∷ known.borrow-next.new =
+    grind (known.next.ensures.value, known.in-Some.is) in
+  let hit : list_eq item.0 name ≡ true =
+    same_name item.0 name
+      (ap (λ bytes. text_eq bytes name) (sym known.as_str.ensures.value) ∙ sym known.eq.ensures.value ∙ known.if-eq.is) in
+  let listed : lists_token item.1 token ≡ true =
+    ap (λ v. lists_token v token) (sym known.deref.ensures.value)
+      ∙ ap (λ t. lists_token known.deref.result.now t) (sym known.as_bytes.ensures.same)
+      ∙ sym known.list_has.ensures.value ∙ known.if-list_has.is in
+  let here : lists_in (item ∷ known.borrow-next.new) name token ≡ true = rw hit (rw listed refl) in
+  sym (known.loop-key.invariant ∙ ap (λ lines. lists_in lines name token) step ∙ here)
+
+pub parse-impl-Headers-lists-loop-key-preserved {𝓁} : parse-impl-Headers-lists-loop-key-preserved-goal {𝓁}
+parse-impl-Headers-lists-loop-key-preserved known =
+  let name = known.args.name.now in
+  let token = known.args.token.now in
+  let item = known.in-Some.field-0.now in
+  let step : known.loop-key.key-iterator ≡ item ∷ known.borrow-next.new =
+    grind (known.next.ensures.value, known.in-Some.is) in
+  let skip : (list_eq item.0 name && lists_token item.1 token) ≡ false =
+    elim known.not-then-eq.branch [
+      | inl way ↦
+          let miss : list_eq item.0 name ≡ false =
+            other_name item.0 name
+              (ap (λ bytes. text_eq bytes name) (sym known.as_str.ensures.value) ∙ sym known.eq.ensures.value ∙ way.if-eq.is) in
+          rw miss refl
+      | inr way ↦
+          let unlisted : lists_token item.1 token ≡ false =
+            ap (λ v. lists_token v token) (sym way.deref.ensures.value)
+              ∙ ap (λ t. lists_token way.deref.result.now t) (sym way.as_bytes.ensures.same)
+              ∙ sym way.list_has.ensures.value ∙ way.if-list_has.is in
+          rw unlisted (grind)
+    ] in
+  let past : lists_in (item ∷ known.borrow-next.new) name token ≡ lists_in known.borrow-next.new name token =
+    rw skip refl in
+  known.loop-key.invariant ∙ ap (λ lines. lists_in lines name token) step ∙ past
+
+-- What is left to decide when the scan is at `i` with the item begun at `s`.
+abbrev lh_rest : List ℕ → List ℕ → ℕ → ℕ → Bool
+lh_rest v token s i =
+  cond (ltb (length v) i) false (any_item token (items_acc (reverse (drop s (take i v))) (drop i v)))
+
+-- A byte that is not a comma joins the item.
+lh_plain : (v token : List ℕ) (s i b : ℕ) → s ≤ i → i < length v → get_elem? v i ≡ Some b → eqb b 44 ≡ false
+    → lh_rest v token s i ≡ lh_rest v token s (i + 1)
+unfolding items_acc
+lh_plain v token s i b before inside at plain =
+  let l1 : ltb (length v) i ≡ false = grind only inside in
+  let l2 : ltb (length v) (i + 1) ≡ false = grind only inside in
+  let grown : reverse (drop s (take (i + 1) v)) ≡ b ∷ reverse (drop s (take i v)) =
+    ap reverse (window_snoc v s i b before at) ∙ reverse_snoc (drop s (take i v)) b in
+  let rest : drop i v ≡ b ∷ drop (i + 1) v = drop_next v i at in
+  rw l1 (rw l2 (rw rest (rw grown (rw plain refl))))
+
+-- A comma ends the item.
+lh_comma : (v token : List ℕ) (s i : ℕ) → s ≤ i → i < length v → get_elem? v i ≡ Some 44
+    → lh_rest v token s i ≡ (same_ci (trim_ows (drop s (take i v))) token || lh_rest v token (i + 1) (i + 1))
+unfolding items_acc
+lh_comma v token s i before inside at =
+  let l1 : ltb (length v) i ≡ false = grind only inside in
+  let l2 : ltb (length v) (i + 1) ≡ false = grind only inside in
+  let rest : drop i v ≡ 44 ∷ drop (i + 1) v = drop_next v i at in
+  let fresh : drop (i + 1) (take (i + 1) v) ≡ [] = drop_take_same (i + 1) v in
+  rw l1 (rw l2 (rw rest (rw fresh (rw (reverse-reverse (drop s (take i v))) refl))))
+
+-- The end of the value ends the last item, and then nothing is left.
+lh_end : (v token : List ℕ) (s : ℕ) → s ≤ length v
+    → lh_rest v token s (length v) ≡ (same_ci (trim_ows (drop s (take (length v) v))) token || lh_rest v token (length v + 1) (length v + 1))
+unfolding items_acc
+lh_end v token s before =
+  let l1 : ltb (length v) (length v) ≡ false = grind in
+  let l2 : ltb (length v) (length v + 1) ≡ true = grind in
+  let gone : drop (length v) v ≡ [] = drop-length v in
+  rw l1 (rw l2 (rw gone (rw (reverse-reverse (drop s (take (length v) v))) refl)))
+
+-- At the end of the value, or at a comma, the item is decided.
+lh_cut : (v token : List ℕ) (s i : ℕ) → s ≤ i
+    → ((i ≡ length v) ⊎ ((i < length v) × (get_elem? v i ≡ Some 44)))
+    → lh_rest v token s i ≡ (same_ci (trim_ows (drop s (take i v))) token || lh_rest v token (i + 1) (i + 1))
+lh_cut v token s i before (inl e) =
+  subst (λ k. lh_rest v token s k ≡ (same_ci (trim_ows (drop s (take k v))) token || lh_rest v token (k + 1) (k + 1)))
+    (sym e) (lh_end v token s (omega only (before, e)))
+lh_cut v token s i before (inr c) = lh_comma v token s i before c.0 c.1
+
+-- The byte at `i`, which `get` found.
+got_byte : (v : List ℕ) (i : ℕ) (r : option-Option-Value (RefValue ℕ)) (b : RefValue ℕ)
+    → Gets (i < length v) (λ slot. HasAt v i slot.now) r → r ≡ Some b → get_elem? v i ≡ Some b.now
+got_byte v i r b got is = (subst (λ it. Gets (i < length v) (λ slot. HasAt v i slot.now) it) is got).1
+
+pub parse-list_has-returns-then-eq_ignore_ascii_case {𝓁} : parse-list_has-returns-then-eq_ignore_ascii_case-goal {𝓁}
+parse-list_has-returns-then-eq_ignore_ascii_case known =
+  let inv = known.loop-i.invariant in
+  let v = known.args.value.now in
+  let token = known.args.token.now in
+  let s = known.loop-i.start in
+  let i = known.loop-i.i in
+  let within : i ≤ length v = grind (known.loop-i-test.is, known.len.ensures.value) in
+  let item : known.in-Some-get.field-0.now ≡ drop s (take i v) =
+    (rw known.in-Some-get.is at known.get-then-comma.ensures.value).1 in
+  let trimmed : known.trim_ows.result.now ≡ trim_ows (drop s (take i v)) =
+    known.trim_ows.ensures.value ∙ ap trim_ows item in
+  let same : same_ci (trim_ows (drop s (take i v))) token ≡ true =
+    rw (sym trimmed) (sym (ci_bool known.trim_ows.result.now token known.eq_ignore_ascii_case.result
+      known.eq_ignore_ascii_case.ensures.value.0 known.eq_ignore_ascii_case.ensures.value.1)
+      ∙ known.if-eq_ignore_ascii_case.is) in
+  let cut : (i ≡ length v) ⊎ ((i < length v) × (get_elem? v i ≡ Some 44)) =
+    elim known.after-if-at_end-2.branch [
+      | inl way ↦ inl (grind (way.if-at_end.is, known.at_end.is, known.len-2.ensures.value))
+      | inr way ↦
+          elim known.after-match-get.branch [
+            | inl w ↦
+                let at : get_elem? v i ≡ Some w.in-Some.field-0.now =
+                  got_byte v i known.get.result w.in-Some.field-0 known.get.ensures.value w.in-Some.is in
+                inr (grind (way.if-at_end.is, known.at_end.is, known.len-2.ensures.value, within),
+                     rw w.if-get-eq44.is at at)
+            | inr w ↦ absurd (grind only (w.comma-is, way.if-comma.is))
+          ]
+    ] in
+  sym (inv.2 ∙ lh_cut v token s i inv.1 cut ∙ rw same refl)
+
+pub parse-list_has-loop-i-preserved {𝓁} : parse-list_has-loop-i-preserved-goal {𝓁}
+parse-list_has-loop-i-preserved known =
+  let inv = known.loop-i.invariant in
+  let v = known.args.value.now in
+  let token = known.args.token.now in
+  let s = known.loop-i.start in
+  let i = known.loop-i.i in
+  let within : i ≤ length v = grind (known.loop-i-test.is, known.len.ensures.value) in
+  let next : known.saturating_add-i.result ≡ i + 1 =
+    grind (known.saturating_add-i.ensures.value, known.ranges, known.wide_words.address_space, within) in
+  elim known.after-if-at_end.branch [
+    | inl way ↦
+        let start : known.after-if-at_end.start ≡ i + 1 =
+          way.start-is ∙ grind (way.saturating_add-start.ensures.value, known.ranges, known.wide_words.address_space, within) in
+        let cut : (i ≡ length v) ⊎ ((i < length v) × (get_elem? v i ≡ Some 44)) =
+          elim way.after-if-at_end-2.branch [
+            | inl w ↦ inl (grind (w.if-at_end.is, known.at_end.is, known.len-2.ensures.value))
+            | inr w ↦
+                elim known.after-match-get.branch [
+                  | inl g ↦
+                      let at : get_elem? v i ≡ Some g.in-Some.field-0.now =
+                        got_byte v i known.get.result g.in-Some.field-0 known.get.ensures.value g.in-Some.is in
+                      inr (grind (w.if-at_end.is, known.at_end.is, known.len-2.ensures.value, within),
+                           rw g.if-get-eq44.is at at)
+                  | inr g ↦ absurd (grind only (g.comma-is, w.if-comma.is))
+                ]
+          ] in
+        let unlike : same_ci (trim_ows (drop s (take i v))) token ≡ false =
+          elim way.after-match-get-then-comma.branch [
+            | inl w ↦
+                let item : w.in-Some-get.field-0.now ≡ drop s (take i v) =
+                  (rw w.in-Some-get.is at way.get-then-comma.ensures.value).1 in
+                let trimmed : w.trim_ows.result.now ≡ trim_ows (drop s (take i v)) =
+                  w.trim_ows.ensures.value ∙ ap trim_ows item in
+                rw (sym trimmed) (sym (ci_bool w.trim_ows.result.now token w.eq_ignore_ascii_case.result
+                  w.eq_ignore_ascii_case.ensures.value.0 w.eq_ignore_ascii_case.ensures.value.1)
+                  ∙ w.if-eq_ignore_ascii_case.is)
+            | inr w ↦
+                let fits : IsRange v s i = (inv.1, within) in
+                absurd (missed way.get-then-comma.ensures.value w.in-None-get.is fits)
+          ] in
+        let decided : lists_token v token ≡ lh_rest v token (i + 1) (i + 1) =
+          inv.2 ∙ lh_cut v token s i inv.1 cut ∙ rw unlike refl in
+        rw start (rw next (omega only within, omega, decided))
+    | inr way ↦
+        let inside : i < length v = grind (way.if-at_end.is, known.at_end.is, known.len-2.ensures.value, within) in
+        let step : lh_rest v token s i ≡ lh_rest v token s (i + 1) =
+          elim known.after-match-get.branch [
+            | inl g ↦ absurd (grind only (g.comma-is, way.if-comma.is))
+            | inr g ↦
+                elim g.not-in-Some.branch [
+                  | inl n ↦ absurd (missed known.get.ensures.value n.in-None.is inside)
+                  | inr n ↦
+                      let at : get_elem? v i ≡ Some n.in-Some.field-0.now =
+                        got_byte v i known.get.result n.in-Some.field-0 known.get.ensures.value n.in-Some.is in
+                      lh_plain v token s i n.in-Some.field-0.now inv.1 inside at (grind only n.if-get-eq44.is)
+                ]
+          ] in
+        rw way.start-is (rw next (omega only inside, omega only inv.1, inv.2 ∙ step))
+  ]

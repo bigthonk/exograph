@@ -170,7 +170,6 @@ impl TomlError {
 
     /// The error as `toml` prints it for the document `input`: the line and column,
     /// the line itself with the place marked, and the message. Ends with a line break.
-    #[partial]
     pub fn render(&self, input: &str) -> String {
         let mut out = String::new();
         if let Some(span) = self.span {

@@ -7,7 +7,8 @@ from Rattle.exo_write_rt.crate.given use
     skeleton-looks_hidden-given, chars-any_unsafe_in_a_line-given, chars-any_unsafe_in_a_path-given,
     validate-split_path-given, validate-check_note_path-given, validate-shown-given,
     validate-count_matches-given, insert-rendered-given, core-is_old_with_runs_inserted-given,
-    core-insert_block-given
+    core-insert_block-given,
+    logline-grown-given, logjson-impl-Reader-a-after_space-given, logjson-impl-Reader-a-hex4-given, logjson-impl-Reader-a-ident-given, logjson-impl-Reader-a-skip_digits-given, logjson-impl-Reader-a-skip_string_body-given, logjson-impl-Reader-a-string_body-given, logjson-impl-Reader-a-strings-given, logjson-impl-Reader-a-tools-given, logjson-impl-Reader-a-u64-given, logjson-impl-Reader-a-list-given, logjson-impl-Reader-a-record-given, logjson-impl-Reader-a-skip_value-given
 from Rattle.exo_write_rt.specs use
     in_ranges, mapped_to, sources_from, hidden, any_unsafe_line, any_unsafe_path, characters_of, IsUtf8,
     split_slash, split_from, any_bad, any_dash, any_hidden, rendered
@@ -107,4 +108,91 @@ core-insert_block = record {
   loop-i-in-Some = λ now. ⊤;
   loop-i-in-Some-2 = λ now. now.head ≤ now.i;
   loop-i-in-Some-2-measure = λ now. now.i;
+}
+
+-- The reader keeps its bytes and only moves forward; the measure is what is left.
+abbrev pub logjson-impl-Reader-a-after_space {𝓁} : logjson-impl-Reader-a-after_space-given {𝓁, _}
+logjson-impl-Reader-a-after_space = record {
+  loop-self = λ now. now.self.old.bytes ≡ now.self-initial.old.bytes × now.self-initial.old.at ≤ now.self.old.at;
+  loop-self-measure = λ now. length now.self.bytes.now - now.self.at;
+}
+
+-- The reader's other loops: each keeps the bytes and only moves forward, and the
+-- measure is what is left to read.
+abbrev pub logjson-impl-Reader-a-hex4 {𝓁} : logjson-impl-Reader-a-hex4-given {𝓁, _}
+logjson-impl-Reader-a-hex4 = record {
+  loop-self = λ now. now.self.old.bytes ≡ now.self-initial.old.bytes × now.self-initial.old.at ≤ now.self.old.at;
+}
+
+abbrev pub logjson-impl-Reader-a-ident {𝓁} : logjson-impl-Reader-a-ident-given {𝓁, _}
+logjson-impl-Reader-a-ident = record {
+  loop-expected = λ now. now.self.old.bytes ≡ now.self-initial.old.bytes × now.self-initial.old.at ≤ now.self.old.at;
+}
+
+abbrev pub logjson-impl-Reader-a-skip_digits {𝓁} : logjson-impl-Reader-a-skip_digits-given {𝓁, _}
+logjson-impl-Reader-a-skip_digits = record {
+  loop-self = λ now. now.self.old.bytes ≡ now.self-initial.old.bytes × now.self-initial.old.at ≤ now.self.old.at;
+  loop-self-measure = λ now. length now.self.bytes.now - now.self.at;
+}
+
+abbrev pub logjson-impl-Reader-a-skip_string_body {𝓁} : logjson-impl-Reader-a-skip_string_body-given {𝓁, _}
+logjson-impl-Reader-a-skip_string_body = record {
+  loop-self = λ now. now.self.old.bytes ≡ now.self-initial.old.bytes × now.self-initial.old.at ≤ now.self.old.at;
+  loop-self-measure = λ now. length now.self.bytes.now - now.self.at;
+}
+
+abbrev pub logjson-impl-Reader-a-string_body {𝓁} : logjson-impl-Reader-a-string_body-given {𝓁, _}
+logjson-impl-Reader-a-string_body = record {
+  loop-self = λ now. now.self.old.bytes ≡ now.self-initial.old.bytes × now.self-initial.old.at ≤ now.self.old.at;
+  loop-self-measure = λ now. length now.self.bytes.now - now.self.at;
+}
+
+abbrev pub logjson-impl-Reader-a-strings {𝓁} : logjson-impl-Reader-a-strings-given {𝓁, _}
+logjson-impl-Reader-a-strings = record {
+  loop-self = λ now. now.self.old.bytes ≡ now.self-initial.old.bytes × now.self-initial.old.at ≤ now.self.old.at;
+  loop-self-measure = λ now. length now.self.bytes.now - now.self.at;
+}
+
+abbrev pub logjson-impl-Reader-a-tools {𝓁} : logjson-impl-Reader-a-tools-given {𝓁, _}
+logjson-impl-Reader-a-tools = record {
+  loop-self = λ now. now.self.old.bytes ≡ now.self-initial.old.bytes × now.self-initial.old.at ≤ now.self.old.at;
+  loop-self-measure = λ now. length now.self.bytes.now - now.self.at;
+}
+
+abbrev pub logjson-impl-Reader-a-u64 {𝓁} : logjson-impl-Reader-a-u64-given {𝓁, _}
+logjson-impl-Reader-a-u64 = record {
+  loop-self = λ now. now.self.old.bytes ≡ now.self-initial.old.bytes × now.self-initial.old.at ≤ now.self.old.at;
+  loop-self-measure = λ now. length now.self.bytes.now - now.self.at;
+}
+
+abbrev pub logjson-impl-Reader-a-list {𝓁} : (generics : _) → logjson-impl-Reader-a-list-given {𝓁, _} generics
+logjson-impl-Reader-a-list _ = record {
+  loop-self = λ now. now.self.old.bytes ≡ now.self-initial.old.bytes × now.self-initial.old.at ≤ now.self.old.at;
+  loop-self-measure = λ now. length now.self.bytes.now - now.self.at;
+}
+
+abbrev pub logjson-impl-Reader-a-record {𝓁} : (generics : _) → logjson-impl-Reader-a-record-given {𝓁, _} generics
+logjson-impl-Reader-a-record _ = record {
+  loop-index = λ now. now.self.old.bytes ≡ now.self-initial.old.bytes × now.self-initial.old.at ≤ now.self.old.at;
+  loop-index-2 = λ now. ⊤;
+  loop-self = λ now. now.self.old.bytes ≡ now.self-initial.old.bytes × now.self-initial.old.at ≤ now.self.old.at;
+  loop-self-measure = λ now. length now.self.bytes.now - now.self.at;
+}
+
+-- Each round of the outer loop eats at least one byte past `mark`, where it began;
+-- the inner loop starts past it and keeps so.
+abbrev pub logjson-impl-Reader-a-skip_value {𝓁} : logjson-impl-Reader-a-skip_value-given {𝓁, _}
+logjson-impl-Reader-a-skip_value = record {
+  loop-self = λ now. now.self.old.bytes ≡ now.self-initial.old.bytes × now.self-initial.old.at ≤ now.self.old.at;
+  loop-self-measure = λ now. length now.self.bytes.now - now.self.at;
+  loop-self-2 = λ now. now.self.old.bytes ≡ now.self-initial.old.bytes × now.self-initial.old.at ≤ now.self.old.at
+    × (length now.self.old.bytes.now - now.self.old.at < length now.self.old.bytes.now - now.mark);
+  loop-self-2-measure = λ now. length now.self.bytes.now - now.self.at;
+}
+
+-- The capacity doubles from 4 while it is below what is wanted.
+abbrev pub logline-grown {𝓁} : logline-grown-given {𝓁, _}
+logline-grown = record {
+  loop-cap = λ now. 4 ≤ now.cap;
+  loop-cap-measure = λ now. now.want - now.cap;
 }

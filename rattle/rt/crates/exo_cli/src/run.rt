@@ -6,6 +6,11 @@
 //! Nothing here panics on what a user can type, and every failure ends as a message
 //! on standard error and an exit code: 2 for a command line that cannot be read (with
 //! the usage after it), 1 for a command that failed, 0 otherwise.
+//!
+//! The exit code is decided in [`crate::exit`], and the caller decision, the
+//! credential JSON and every line printed here in [`crate::run_plan`]; both are total.
+//! This module parses, opens the root, calls the crates that check access and keep
+//! credentials, and prints.
 
 use std::ffi::OsString;
 use std::io::{Read, Write};
@@ -13,17 +18,17 @@ use std::path::Path;
 
 use exo_access::{Caller, DirStore, Error, OsRandom, caller_from_agent_flag, caller_from_flags, credential};
 use exo_access::{Credential, format_rfc3339};
-use exo_json::{Map, ObjectBuilder, Value};
+use exo_json::{Map, Value};
 use exo_mcp::jsonrpc::RequestId;
 use exo_mcp::{CallContext, ToolError};
 
 use crate::args::{Command, USAGE, Who, parse_args, utf8_args};
 use crate::clients::Runner;
 use crate::exit;
+use crate::run_plan::{self, CallerFlags, CredentialFacts};
 use crate::init::{InitEnv, InitOptions, OpenRoot, init, open_root};
 use crate::serve::{Shutdown, StderrLog, contract_catalog, now_unix, serve_http, serve_stdio};
-use crate::status::VERSION;
-use crate::tools::{SessionTools, ToolSource, tool_error};
+use crate::tools::{SessionTools, ToolSource, tool_error, value_from_rt};
 
 pub use crate::exit::{EXIT_FAILED, EXIT_OK, EXIT_USAGE};
 
@@ -94,55 +99,49 @@ fn print_json<O: Write>(out: &mut O, value: &Value) -> Result<(), Failure> {
 /// and the server does not start. `--agent <name>` is `--as agent:<name>`.
 #[unconfined]
 pub fn caller_of(who: &Who, root: &OpenRoot) -> Result<Option<Caller>, Error> {
-    if let Some(as_) = &who.as_ {
-        let for_ = if who.for_.is_empty() { None } else { Some(who.for_.join(" > ")) };
-        return match caller_from_flags(&root.config.org, as_, for_.as_deref()) {
+    match run_plan::caller_flags(who) {
+        CallerFlags::As(as_, for_) => match caller_from_flags(&root.config.org, &as_, for_.as_deref()) {
             Ok(caller) => Ok(Some(caller)),
-            Err(e) => Err(Error::refused(format!("cannot start as {as_}: {e}"))),
-        };
-    }
-    match &who.agent {
-        None => Ok(None),
-        Some(name) => match caller_from_agent_flag(&root.config.org, name) {
-            Ok(caller) => Ok(Some(caller)),
-            Err(e) => Err(Error::refused(format!("cannot start as agent:{name}: {e}"))),
+            Err(e) => Err(Error::refused(run_plan::cannot_start(&as_, &e.to_string()))),
         },
+        CallerFlags::Agent(name) => match caller_from_agent_flag(&root.config.org, &name) {
+            Ok(caller) => Ok(Some(caller)),
+            Err(e) => Err(Error::refused(run_plan::cannot_start(&run_plan::agent_identity(&name), &e.to_string()))),
+        },
+        CallerFlags::Nobody => Ok(None),
     }
 }
 
 #[unconfined]
-fn time_or_null(time: Option<i64>) -> Value {
+fn time_text(time: Option<i64>) -> Option<String> {
     match time {
-        Some(time) => Value::String(format_rfc3339(time)),
-        None => Value::Null,
+        Some(time) => Some(format_rfc3339(time)),
+        None => None,
+    }
+}
+
+/// What [`run_plan::credential_json`] prints of a credential: its times written as
+/// RFC 3339, its chain as text, and the reference logs use for it.
+#[unconfined]
+pub fn credential_facts(c: &Credential) -> CredentialFacts {
+    CredentialFacts {
+        id: c.id.clone(),
+        log_ref: c.log_ref(),
+        chain: c.chain.to_strings(),
+        created: format_rfc3339(c.created),
+        expires: time_text(c.expires),
+        revoked: time_text(c.revoked),
+        parent: c.parent.clone(),
     }
 }
 
 /// A credential as `exograph credential` prints it. Never the token.
 #[unconfined]
 pub fn credential_json(c: &Credential, state: &str) -> Value {
-    let mut chain = Vec::new();
-    for identity in c.chain.to_strings() {
-        chain.push(Value::String(identity));
-    }
-    let parent = match &c.parent {
-        Some(parent) => Value::String(parent.clone()),
-        None => Value::Null,
-    };
-    ObjectBuilder::new()
-        .field("id", c.id.as_str())
-        .field("ref", c.log_ref())
-        .field("chain", Value::Array(chain))
-        .field("state", state)
-        .field("created", format_rfc3339(c.created))
-        .field("expires", time_or_null(c.expires))
-        .field("revoked", time_or_null(c.revoked))
-        .field("parent", parent)
-        .build()
+    value_from_rt(&run_plan::credential_json(&credential_facts(c), state))
 }
 
-/// What `exograph sync` answers in a build that has no indexer.
-pub const SYNC_NOT_BUILT: &str = "`exograph sync` is not built into this exograph binary yet: nothing in this build fetches or indexes a repository";
+pub use crate::run_plan::SYNC_NOT_BUILT;
 
 /// `exograph call`: one tool, through the same validation and the same tools as a
 /// server session.
@@ -157,7 +156,7 @@ fn call<S: ToolSource>(root: &OpenRoot, caller: Option<Caller>, tool: &str, args
         Value::Object(given) => given,
         _ => {
             if known {
-                return Err(Failure::Command(ToolError::invalid("arguments", "tool arguments must be a JSON object")));
+                return Err(Failure::Command(ToolError::invalid("arguments", run_plan::NOT_AN_OBJECT)));
             }
             // The unknown name is answered first, as the reference answers it.
             &empty
@@ -189,7 +188,7 @@ fn run<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Write>(
             Ok(exit::command_exit(report.failed))
         }
         Command::Version => {
-            print_out(out, &format!("exograph {VERSION}\n"))?;
+            print_out(out, &run_plan::version_line())?;
             Ok(exit::EXIT_OK)
         }
         Command::Help => {
@@ -223,25 +222,22 @@ fn run<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Write>(
                 None => None,
                 Some(text) => {
                     let seconds = credential::parse_duration(&text)?;
-                    match now.checked_add(seconds) {
+                    match run_plan::expires_at(now, seconds) {
                         Some(at) => Some(at),
-                        None => return Err(Error::invalid("expires", format!("{text:?} is too far away")).into()),
+                        None => return Err(Error::invalid("expires", run_plan::too_far(&text)).into()),
                     }
                 }
             };
             let caller = match caller_of(&who, &root)? {
                 Some(caller) => caller,
-                None => return Err(Error::invalid("as", "--as names no caller".to_string()).into()),
+                None => return Err(Error::invalid("as", run_plan::NO_CALLER.to_string()).into()),
             };
             let mut store = DirStore::new(&root.dir);
             let mut random = OsRandom;
             let issued = credential::issue(&mut store, &mut random, &root.config.org, caller.chain, expires, now)?;
-            let mut shown = credential_json(&issued.credential, "live");
-            if let Some(map) = shown.as_object_mut() {
-                map.insert("token", Value::String(issued.token.clone()));
-            }
-            print_json(out, &shown)?;
-            print_err(err, "exograph: the token is shown once; the root keeps only its SHA-256\n");
+            let shown = run_plan::with_token(run_plan::credential_json(&credential_facts(&issued.credential), "live"), &issued.token);
+            print_json(out, &value_from_rt(&shown))?;
+            print_err(err, run_plan::TOKEN_SHOWN_ONCE);
             Ok(exit::EXIT_OK)
         }
         Command::CredentialRevoke { root, id } => {
@@ -255,7 +251,7 @@ fn run<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Write>(
             let root = open_root(&root)?;
             let listing = credential::list_all(&DirStore::new(&root.dir))?;
             for skipped in &listing.unreadable {
-                print_err(err, &format!("exograph: skipped: {skipped}\n"));
+                print_err(err, &run_plan::skipped_line(&skipped.to_string()));
             }
             let all = listing.credentials;
             let now = now_unix();
@@ -276,7 +272,7 @@ fn run<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Write>(
                 }
             };
             for note in &done.notes {
-                print_err(err, &format!("exograph: {note}\n"));
+                print_err(err, &run_plan::error_line(note));
             }
             print_json(out, &done.report)?;
             let ok = match done.report.get("ok") {
@@ -288,7 +284,7 @@ fn run<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Write>(
         Command::Call { root, who, tool, args } => {
             let args = match exo_json::parse(&args) {
                 Ok(args) => args,
-                Err(e) => return Err(Error::invalid("arguments", format!("not valid JSON: {}", crate::clients::json_error_text(&args, &e))).into()),
+                Err(e) => return Err(Error::invalid("arguments", run_plan::not_json(&crate::clients::json_error_text(&args, &e))).into()),
             };
             let root = open_root(&root)?;
             let caller = caller_of(&who, &root)?;
@@ -318,7 +314,7 @@ pub fn run_main<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Wri
     let command = match parsed {
         Ok(command) => command,
         Err(message) => {
-            print_err(err, &format!("exograph: {message}\n\n{USAGE}"));
+            print_err(err, &run_plan::usage_error(&message));
             return exit::exit_code(true, false);
         }
     };
@@ -332,11 +328,11 @@ pub fn run_main<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Wri
                     // that fails too, the message below still says what went wrong.
                     let _ = print_json(out, &e.to_json());
                 }
-                print_err(err, &format!("exograph: {}\n", e.message));
+                print_err(err, &run_plan::error_line(&e.message));
                 exit::exit_code(false, true)
             }
             Failure::Output(e) => {
-                print_err(err, &format!("exograph: could not write the output: {e}\n"));
+                print_err(err, &run_plan::output_failed_line(&e.to_string()));
                 exit::exit_code(false, true)
             }
         },

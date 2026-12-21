@@ -214,6 +214,7 @@ pub fn present_v1(principal: &str, agent: &str) -> (String, Vec<String>, BTreeMa
 /// The implicit author of a legacy name (contract 5.1): the kind from `[legacy]`, else
 /// from `[agents.<name>]`, else `unknown`; no model, no harness. Its id is the version
 /// 1 id of the name under the config's principal.
+#[total]
 pub fn implicit_author(config: &Config, name: &str) -> Author {
     let kind = match config.legacy.get(name) {
         Some(kind) => *kind,
@@ -253,16 +254,17 @@ pub fn implicit_author(config: &Config, name: &str) -> Author {
 }
 
 /// True when two authors have the same fields, whatever their ids and origins.
+#[total]
 pub fn same_fields(a: &Author, b: &Author) -> bool {
-    a.kind == b.kind
+    crate::types::same_kind(a.kind, b.kind)
         && a.actor == b.actor
         && a.chain == b.chain
         && a.owners == b.owners
         && crate::types::same_trust(a.identity_trust, b.identity_trust)
         && a.model == b.model
-        && a.model_trust == b.model_trust
+        && crate::types::same_opt_trust(a.model_trust, b.model_trust)
         && a.harness == b.harness
-        && a.harness_trust == b.harness_trust
+        && crate::types::same_opt_trust(a.harness_trust, b.harness_trust)
 }
 
 /// The agent names of the config, in name order.
@@ -279,6 +281,7 @@ fn agent_names(config: &Config) -> Vec<String> {
 /// The authors the config itself defines: the implicit author of every legacy name and
 /// of every agent, and the author each agent writes as when it calls as itself with
 /// nothing reported. A record must not take the id of one of these with other fields.
+#[total]
 pub fn config_identities(config: &Config) -> Vec<Author> {
     let mut found: Vec<Author> = Vec::new();
     let agents = agent_names(config);
@@ -301,6 +304,7 @@ pub fn config_identities(config: &Config) -> Vec<Author> {
 }
 
 /// The first of `known` that has `candidate`'s id and other fields.
+#[total]
 pub fn collision<'a>(known: &'a [Author], candidate: &Author) -> Option<&'a Author> {
     for k in known {
         if k.id == candidate.id && !same_fields(k, candidate) {
@@ -577,6 +581,7 @@ fn pinned_or_reported(
 /// The author a call by `caller` writes as, with the id its fields give
 /// ([`settle_id`] may change it). `model` is the tool call's `model` argument and
 /// `client` the MCP client's reported name and version. Reads no file.
+#[total]
 pub fn session_author(
     config: &Config,
     caller: Option<&Caller>,
