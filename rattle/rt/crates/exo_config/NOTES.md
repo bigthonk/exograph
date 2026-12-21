@@ -10,8 +10,8 @@ Dependencies: the native `//rt/crates/exo_access:exo_access_rt` and
 `exo_vault_rt`. No Rust crate is a dependency of the library. The differential tests
 use `test_deps` on `//rust/crates/exo_config` and the Rust crates its arguments need.
 
-The crate is 6,329 lines of code besides the tests (1,094), the differential tests
-(838) and the corpus (1,287). The specs are 511 lines and the proofs 2,505. A later
+The crate is 6,341 lines of code besides the tests (1,134), the differential tests
+(839) and the corpus (1,287). The specs are 515 lines and the proofs 2,601. A later
 split that keeps each piece near a thousand lines is the TOML reader (`lexer`,
 `strings`, `scalar`, `datetime`, `events`, `document`, `value`, `error`) apart from
 the typed config (`raw`, `plain`, `config`, `init`).
@@ -78,9 +78,14 @@ the tests theorem. No goal uses `proved = False`.
   for `-0` only, and then at least one digit of the radix, read as
   `char::to_digit` reads them. `Integer::to_natural` (`src/value.rt`) reads it
   digit by digit with `checked_mul`/`checked_add`, in place of `toml`'s
-  `i64::from_str_radix` and then `u64::from_str_radix`, and ensures
-  `Some v → natural_of radix digits ≡ Some v`. `read_unsigned` and `read_u64`
-  ensure `Ok v → item_natural item ≡ Some v`, `read_one_u64` ensures
+  `i64::from_str_radix` and then `u64::from_str_radix`. It ensures both ways:
+  `Some v → natural_of radix digits ≡ Some v` (`value`), and a number that
+  `natural_of` gives below 2^64 is read (`complete`); `proofs/Digits.antt` shows
+  that a `checked_mul` or `checked_add` that overflows part way means the whole
+  number is past `u64::MAX` (`digits_ge`). `natural_of` is none for a radix
+  outside 2–36. `read_unsigned` ensures `Ok v → item_natural item ≡ Some v` and
+  `v ≤ max`, and that an item whose number is at most `max` is read;
+  `read_u64` the same for `u64::MAX`. `read_one_u64` ensures
   `Ok r → r ≡ item_setting field item`, and `read_config` ensures each raw
   setting is `table_setting` of the root. Their loops carry the fold over the
   entries still to read (`last_of … whole ≡ last_of … value left`) and that the
@@ -254,9 +259,15 @@ No goal uses `proved = False`. These are things the contracts do not say:
 
 - **`natural_of` is `from_str_radix` by reading, not by proof.** The library's
   `from_str_radix` has no contract, so nothing proves that `to_natural` gives what
-  `toml` gives. `differential_integer_settings` checks them against each other.
-  `schema` goes through the same reader, but no contract states its value beyond
-  `schema = 2` being required.
+  `toml` gives. `to_natural_is_from_str_radix` (`src/tests.rt`) compares them on
+  47 texts in every radix from 2 to 36, and `differential_integer_settings` compares
+  the settings with the twin.
+- **When a setting is accepted is not stated above the readers.** `read_unsigned`
+  and `read_u64` say that a number in range is read, but `read_one_u64`,
+  `read_config` and `Config::parse` say only what a configuration they return
+  holds, not that a file with good settings is returned. `schema` goes through
+  the same reader; no contract of `Config::parse` names it beyond `schema = 2`
+  being required.
 - **The table is not tied to the text by a spec.** `config.document` is the
   table `document::parse` returned for the text, but no spec says which table a
   text parses to (there is no TOML grammar in `specs/`). The differential tests
@@ -303,4 +314,4 @@ From `rattle/`:
 /home/ubuntu/.cache/prove-slot.sh bazel --output_base=$HOME/.cache/bz-exo_config_rt --host_jvm_args=-Xmx2g test --override_module=rattle=/home/ubuntu/rattle/rattle --disk_cache=/home/ubuntu/.cache/bazel-disk-cache --experimental_disk_cache_gc_max_size=100G --local_resources=cpu=4 --local_resources=memory=8192 --nocache_test_results //rt/crates/exo_config:exo_config_rt_test
 ```
 
-The proved build completed successfully. The test run passed: 51 passed, 0 failed.
+The proved build completed successfully. The test run passed: 52 passed, 0 failed.

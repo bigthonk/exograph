@@ -33,6 +33,10 @@ impl Integer {
         ensures value {
             (v : _) → result ≡ Some v → specs.natural_of self.now.radix self.now.digits ≡ Some v
         }
+        ensures complete {
+            (v : _) → specs.natural_of self.now.radix self.now.digits ≡ Some v → v < 18446744073709551616
+                → result ≡ Some v
+        }
     {
         if !self.radix_ok() {
             return None;
@@ -118,6 +122,9 @@ fn digit_value(byte: u8) -> u64
 /// no digit of the radix or the number does not fit a `u64`. No digits are 0.
 fn digits_value(digits: &[u8], radix: u64) -> Option<u64>
     ensures value { (v : _) → result ≡ Some v → specs.digits_value radix 0 digits.now ≡ Some v }
+    ensures complete {
+        (v : _) → specs.digits_value radix 0 digits.now ≡ Some v → v < 18446744073709551616 → result ≡ Some v
+    }
 {
     let mut value: u64 = 0;
     let mut rest = digits;
@@ -146,6 +153,9 @@ fn digits_value(digits: &[u8], radix: u64) -> Option<u64>
 /// The number after a sign: at least one digit, as `from_str_radix` wants.
 fn magnitude(digits: &[u8], radix: u64) -> Option<u64>
     ensures value { (v : _) → result ≡ Some v → specs.magnitude radix digits.now ≡ Some v }
+    ensures complete {
+        (v : _) → specs.magnitude radix digits.now ≡ Some v → v < 18446744073709551616 → result ≡ Some v
+    }
 {
     if digits.is_empty() {
         return None;

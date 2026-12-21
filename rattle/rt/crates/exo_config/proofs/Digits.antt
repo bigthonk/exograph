@@ -1,0 +1,93 @@
+-- How `digits_value` reads digits (src/value.rt): reading on never makes the number
+-- smaller, so a number that overflows a `u64` part way is too big at the end too.
+from RattleGenerated.Prelude use ThisTarget
+mod Digits {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, cond, false, ltb, true, [], ◌∷◌
+from Rattle.exo_config_rt.crate.needs use
+    value-digits_value-returns-in-None-2-clause-complete-goal,
+    value-digits_value-returns-in-None-3-clause-complete-goal
+from Rattle.exo_config_rt.crate.proofs.Shape use gets_some
+from Rattle.exo_config_rt.specs use digit_value, digits_value
+from native.Bool use ltb-eq-true_iff
+from native.Nat use mul-suc
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none-ne-some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+bool_split : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+bool_split true = inl refl
+bool_split false = inr refl
+
+-- A digit more never gives less, in a radix of at least 1.
+grows : (acc radix : ℕ) → 1 ≤ radix → acc ≤ acc * radix
+grows acc radix one =
+    let e : radix ≡ suc (radix - 1) = omega only one in
+    let m : acc * radix ≡ acc * (radix - 1) + acc = ap (λ r. acc * r) e ∙ mul-suc acc (radix - 1) in
+    omega only m
+
+-- What the digits read to is at least what was read before them.
+pub digits_ge : (radix acc v : ℕ) (xs : List ℕ) → digits_value radix acc xs ≡ Some v → acc ≤ v
+digits_ge radix acc v [] h = let e : acc ≡ v = cc h in omega only e
+digits_ge radix acc v (c ∷ rest) h = elim (bool_split (ltb (digit_value c) radix)) [
+  | inl taken ↦
+      let next : digits_value radix (acc * radix + digit_value c) rest ≡ Some v =
+          subst (λ b. cond b (digits_value radix (acc * radix + digit_value c) rest) None ≡ Some v) taken h in
+      let ge = digits_ge radix (acc * radix + digit_value c) v rest next in
+      let below : digit_value c < radix = (ltb-eq-true_iff (digit_value c) radix).0 taken in
+      let up = grows acc radix (omega only below) in
+      omega only (ge, up)
+  | inr refused ↦
+      let never : None ≡ Some v =
+          subst (λ b. cond b (digits_value radix (acc * radix + digit_value c) rest) None ≡ Some v) refused h in
+      absurd (none-ne-some v never)
+]
+
+-- The digit read now is the radix's, and the number goes on from `value * radix + digit`.
+read_on : (radix value digit byte v : ℕ) (rest tail : List ℕ)
+    → digits_value radix value rest ≡ Some v
+    → rest ≡ byte ∷ tail
+    → digit ≡ digit_value byte
+    → digit < radix
+    → value * radix + digit ≤ v
+read_on radix value digit byte v rest tail whole parts digit_is below =
+    let read : digits_value radix value (byte ∷ tail) ≡ Some v =
+        subst (λ xs. digits_value radix value xs ≡ Some v) parts whole in
+    let below_byte : digit_value byte < radix = subst (λ d. d < radix) digit_is below in
+    let fits : ltb (digit_value byte) radix ≡ true = (ltb-eq-true_iff (digit_value byte) radix).1 below_byte in
+    let next : digits_value radix (value * radix + digit_value byte) tail ≡ Some v =
+        subst (λ b. cond b (digits_value radix (value * radix + digit_value byte) tail) None ≡ Some v) fits read in
+    let ge = digits_ge radix (value * radix + digit_value byte) v tail next in
+    subst (λ d. value * radix + d ≤ v) (sym digit_is) ge
+
+-- `value * radix` overflowed, so the whole number does not fit.
+pub value-digits_value-returns-in-None-2-clause-complete :
+    value-digits_value-returns-in-None-2-clause-complete-goal {𝓁}
+value-digits_value-returns-in-None-2-clause-complete known v whole small =
+    let parts : known.digits.rest.now ≡ known.in-Some.field-0.0.now ∷ known.in-Some.field-0.1.now =
+        gets_some _ _ known.split_first.result known.in-Some.field-0 known.split_first.ensures.value known.in-Some.is in
+    let at : digits_value known.args.radix known.digits.value known.digits.rest.now ≡ Some v =
+        sym known.digits.invariant ∙ whole in
+    let ge = read_on known.args.radix known.digits.value known.digit_value-digit.result known.in-Some.field-0.0.now v
+        known.digits.rest.now known.in-Some.field-0.1.now at parts known.digit_value-digit.ensures.value
+        known.if-digit-radix.is in
+    let fits : known.digits.value * known.args.radix < 18446744073709551616 = omega only (ge, small) in
+    let never : ⊥ = grind (known.checked_mul.ensures.value, known.in-None-checked_mul.is, known.wide_words, fits) in
+    absurd never
+
+-- `value * radix + digit` overflowed, so the whole number does not fit.
+pub value-digits_value-returns-in-None-3-clause-complete :
+    value-digits_value-returns-in-None-3-clause-complete-goal {𝓁}
+value-digits_value-returns-in-None-3-clause-complete known v whole small =
+    let parts : known.digits.rest.now ≡ known.in-Some.field-0.0.now ∷ known.in-Some.field-0.1.now =
+        gets_some _ _ known.split_first.result known.in-Some.field-0 known.split_first.ensures.value known.in-Some.is in
+    let at : digits_value known.args.radix known.digits.value known.digits.rest.now ≡ Some v =
+        sym known.digits.invariant ∙ whole in
+    let ge = read_on known.args.radix known.digits.value known.digit_value-digit.result known.in-Some.field-0.0.now v
+        known.digits.rest.now known.in-Some.field-0.1.now at parts known.digit_value-digit.ensures.value
+        known.if-digit-radix.is in
+    let fits : known.in-Some-checked_mul.field-0 + known.digit_value-digit.result < 18446744073709551616 =
+        grind (known.checked_mul.ensures.value, known.in-Some-checked_mul.is, known.wide_words, ge, small) in
+    let never : ⊥ = grind (known.checked_add.ensures.value, known.in-None-checked_add.is, known.wide_words, fits) in
+    absurd never

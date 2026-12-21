@@ -49,8 +49,11 @@ from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 pub mod Shape
 pub mod Builder
 pub mod Repos
+pub mod Digits
 pub mod Nest
 pub mod Read
+pub from Rattle.exo_config_rt.crate.proofs.Digits use
+    value-digits_value-returns-in-None-2-clause-complete, value-digits_value-returns-in-None-3-clause-complete
 pub from Rattle.exo_config_rt.crate.proofs.Nest use
     document-impl-Builder-a-next-returns-clause-nest, events-impl-Parser-a-push-returns-clause-nest
 pub from Rattle.exo_config_rt.crate.proofs.Read use

@@ -139,7 +139,8 @@ fn read_string(item: &Item) -> Read<String>
 /// An integer for an unsigned type whose largest value is `max`, called `name`.
 /// `toml` reads it as an `i64` and then as a `u64`, which `to_natural` does at once.
 fn read_unsigned(item: &Item, max: u64, name: &str) -> Read<u64>
-    ensures value { (v : _) → result ≡ Ok v → specs.item_natural item.now ≡ Some v }
+    ensures value { (v : _) → result ≡ Ok v → (specs.item_natural item.now ≡ Some v) × (v ≤ max) }
+    ensures complete { (v : _) → specs.item_natural item.now ≡ Some v → v ≤ max → result ≡ Ok v }
 {
     let integer = match &item.value {
         Value::Integer(integer) => integer,
@@ -154,8 +155,8 @@ fn read_unsigned(item: &Item, max: u64, name: &str) -> Read<u64>
             item.span,
         ));
     }
-    // Not a natural number up to `u64::MAX`: a negative `i64` is named, and any other
-    // integer is too big for every type `toml` tries.
+    // Not a natural number up to `u64::MAX`: a negative `i64` is named, and anything
+    // else is no integer of the type.
     match integer.to_i64() {
         Some(v) => Err(at(
             format!("invalid value: integer `{v}`, expected {name}"),
@@ -167,6 +168,7 @@ fn read_unsigned(item: &Item, max: u64, name: &str) -> Read<u64>
 
 fn read_u64(item: &Item) -> Read<u64>
     ensures value { (v : _) → result ≡ Ok v → specs.item_natural item.now ≡ Some v }
+    ensures complete { (v : _) → specs.item_natural item.now ≡ Some v → v < 18446744073709551616 → result ≡ Ok v }
 {
     read_unsigned(item, u64::MAX, "u64")
 }

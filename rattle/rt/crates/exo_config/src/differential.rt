@@ -453,8 +453,9 @@ fn differential_defaults()
 }
 
 /// Integer settings written every way TOML allows, and some it does not: the same
-/// value or the same refusal from both crates. These go through `Integer::to_natural`,
-/// the digit reader whose contract names the number.
+/// value or the same refusal from both crates. The integers the grammar takes go
+/// through `Integer::to_natural`, the digit reader whose contract names the number;
+/// the rest (`007`, `0XFF`, `-0x1`, `0o8`, ...) check that both refuse them first.
 #[test]
 #[partial]
 #[unconfined]

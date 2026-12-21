@@ -400,14 +400,18 @@ abbrev pub only_zero : Option ℕ → Option ℕ
 only_zero None = None
 only_zero (Some n) = cond (eqb n 0) (Some 0) None
 
--- The natural number that the digits of an integer (sign kept, `_` and the radix
--- prefix removed) write in `radix`: `+` (43) or `-` (45) and then at least one
--- digit, or digits alone. `-0` is 0; any other negative number is none.
-abbrev pub natural_of : ℕ → List ℕ → Option ℕ
-natural_of _ [] = None
-natural_of radix (c ∷ rest) =
+-- The digits with their sign: `+` (43) or `-` (45) and then at least one digit, or
+-- digits alone. `-0` is 0; any other negative number is none.
+abbrev pub signed_natural : ℕ → List ℕ → Option ℕ
+signed_natural _ [] = None
+signed_natural radix (c ∷ rest) =
     cond (eqb c 43) (magnitude radix rest)
       (cond (eqb c 45) (only_zero (magnitude radix rest)) (digits_value radix 0 (c ∷ rest)))
+
+-- The natural number that the digits of an integer (sign kept, `_` and the radix
+-- prefix removed) write in `radix`, a radix from 2 to 36 as `from_str_radix` takes.
+abbrev pub natural_of : ℕ → List ℕ → Option ℕ
+natural_of radix digits = cond (leb 2 radix && leb radix 36) (signed_natural radix digits) None
 
 -- The natural number a value is, if it is an integer that writes one.
 abbrev pub natural_value : ValueM → Option ℕ
