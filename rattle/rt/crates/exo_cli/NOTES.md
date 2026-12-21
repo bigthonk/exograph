@@ -1,0 +1,158 @@
+# exo_cli (native): `exo_cli_rt`
+
+The `exograph` command line of `rattle/rust/crates/exo_cli`, written again in Rattle
+(issue #10). Bazel target and crate name `exo_cli_rt` (`//rt/crates/exo_cli:exo_cli_rt`),
+so the differential tests can link the Rust twin `//rust/crates/exo_cli` beside it.
+Dependencies stay on the Rust-dialect crates: `exo_access`, `exo_config`, `exo_http`,
+`exo_json`, `exo_mcp` and `exo_write`. No other stream's `rt` crate is used.
+
+| Module | Holds | Proof |
+|---|---|---|
+| `args.rt` | usage text, `Who`, `Command`, `parse_args`, `utf8_args`, and the message helpers | plain Rattle; every function `#[total]` |
+| `clients.rt` | `Client`, `shell_quote`, and the client registration that talks to the file system | `Client::{name,label,parse}` and `shell_quote` are `#[total]`; the rest is `#[unconfined]` |
+| `fit.rt`, `init.rt`, `run.rt`, `serve.rt`, `status.rt`, `tools.rt` | answer fitting, `init`, dispatch, the servers, `status`, the tool seam | `#![dialect(Rust)]`, every function `#[unconfined]` |
+| `tests.rt` | the twin's 30 tests | Rust dialect, each test `#[unconfined]` |
+| `differential.rt` | parser and `run_main` compared with `//rust/crates/exo_cli` | Rust dialect, each test `#[unconfined]` |
+
+## What is proved
+
+`bazel build //rt/crates/exo_cli:exo_cli_rt` checks the crate. No `proved = False`, no
+`unproved` module, no axiom.
+
+1. **Argument parsing is total.** `parse_args`, `utf8_args`, `looks_like_option`,
+   `unknown_option_message`, `unexpected_argument_message`, `quote_debug`, `value_of`,
+   `Who::is_empty`, `Client::{name,label,parse}` and `shell_quote` are `#[total]`: each
+   returns for every input, with no panic, no out-of-bounds index, and no IO. Loop
+   invariants in `proofs/Invariants.antt` keep every index inside its slice. `value_of`
+   ensures that the cursor `at` only moves forward, by at most one, and stays within
+   `args` when it started there.
+2. **An unknown flag is rejected deterministically.** `looks_like_option` ensures
+   `result ≡ specs.looks_like_option arg.now`: true exactly when the first byte is `-`
+   (byte 45), and false for the empty argument. `kept_as_positional` ensures
+   `result ≡ specs.kept_as_positional command.now arg.now have_positional`. The spec
+   says when an unrecognised argument is kept: `call` keeps an argument that does not
+   start with `--`, and every argument after the first positional; `credential-revoke`
+   keeps one argument that does not start with `-`; every other command keeps none.
+   `parse_args` asks `kept_as_positional` before it refuses. When the argument is not
+   kept and `looks_like_option` is true, it returns `Err(unknown_option_message(arg))`.
+   That message is `"unknown option "` followed by `quote_debug` of the whole argument,
+   so `--verbose=1` is quoted as `"--verbose=1"`. The same argument always produces the
+   same text. The proof of `kept_as_positional` is in `proofs/Lib.antt`.
+   `call --root /r -x` is kept as the tool name, as in the twin; `serve --root /r -x`
+   is refused. `parse_args` itself has no `ensures` that names this result. That
+   obligation is open: the refusal is the code path above, and the differential corpus
+   checks the text against the twin.
+3. **The differential corpus matches the Rust twin.** `differential_parser_matches_the_rust_twin`
+   parses 71 argument lists, each with and without the default root `/home/a/exograph`,
+   and requires the same `Ok` command or the same error text as `exo_cli::parse_args`.
+   The lists include control characters, a combining mark, `init` flags, `--allowed-host`,
+   flags that take no value, `--for` without `--as`, and `--as` with `--agent`.
+   `differential_utf8_args_match_the_rust_twin` compares `utf8_args` on valid and invalid
+   bytes. `differential_output_matches_the_rust_twin` runs usage and error command lines
+   through both `run_main` functions. `differential_command_output_matches_the_rust_twin`
+   runs `init --no-clients`, `call status`, `credential list` and `sync` on a fresh root
+   in each crate, replaces that root's path with `<root>`, and requires the same exit
+   code and streams. `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 36 passed,
+   0 failed. `quote_debug_writes_the_twin_escapes` pins the quoted text for `"`, `\`,
+   tab, newline, return, `\0`, ESC, a combining mark, U+E0001, an emoji and `é`.
+
+## Open goals
+
+The stream asked for the three properties above. The twin's NOTES also lists these,
+which this crate does not state as contracts:
+
+- The exit code is 0, 1 or 2, and 2 exactly when `parse_args` or `utf8_args` failed.
+  `run_main` is unconfined, so that claim is checked by the ported tests and by the
+  differential output test, not by a contract.
+- `add_server` only adds keys.
+- `shell_quote` round-trips through a POSIX shell. `shell_quote` is `#[total]`; the
+  round-trip is the ported test `the_launch_line_and_its_quoting`.
+- `fit_answer` never grows an answer past its marks and never touches a location.
+- `SessionTools::call` serves at most 256 KiB, and no error names the root.
+- `init` on an existing root writes nothing under it.
+
+`parse_args` itself has no `ensures` that names the returned command or the unknown
+option message. The helpers `looks_like_option` and `kept_as_positional` are proved
+against their specs. The command and the error text are compared with the twin on
+the corpus, and the ported tests `commands_parse_as_the_reference_parses_them`,
+`usage_errors_have_the_reference_text` and `no_argument_list_makes_the_parser_panic`
+cover the twin's cases.
+
+`quote_debug` has no `ensures` against `specs.debug.text`. The pin test and the
+differential corpus check the escapes.
+
+## Why the command modules are the Rust dialect
+
+A confined plain-Rattle function cannot call a crate whose root is a `.rs` file.
+`exo_access`, `exo_config`, `exo_http`, `exo_json`, `exo_mcp` and `exo_write` are such
+crates, and `serve`, `init`, `call`, `sync` and the credential commands all call them.
+Plain Rattle also rejected `Hosted<CliHost<S, L>>` ("no bound in scope") and `==` on
+those crates' types. Those modules are therefore `#![dialect(Rust)]`, and every
+function in them is `#[unconfined]`. The parser, which is the part this stream proves
+total, stays plain Rattle.
+
+`Debug` stays off `OpenRoot`, `Session`, `SessionInfo`, `Failure` and `SyncDone`.
+`OpenRoot` and `SessionInfo` hold a `Config`, `Session` holds a `Caller`, and
+`Failure` holds a `ToolError`; those derived `Debug` impls may do IO, or their
+contracts allow a panic. `SyncDone` holds a `Value`, whose derived `Debug`, `Clone`
+and `PartialEq` may panic or run forever. `InitOptions`, `InitEnv`, `InitReport`,
+`StderrLog`, `NoSignals` and `NoTools` keep the twin's `Debug`. A derived `Drop` of a
+dialect type may panic, so `Failure`, `CliHost`, `HttpServer`, `HttpStopper`,
+`SyncDone` and `SessionTools` have a written `Drop` with no body: the fields still
+drop, and a pattern may name them. `HttpServer::run` destructures every field.
+`run_main` matches `&failure`. `Runner` has no `Drop` supertrait, as in the twin.
+
+`args` also exports `quote_debug`, `looks_like_option`, `unknown_option_message`,
+`unexpected_argument_message` and `kept_as_positional`, which the twin keeps private.
+The contracts and the pin test name them.
+
+## Differences from the Rust twin
+
+Behaviour is the twin's unless listed here. The differential tests and the ported
+tests check it.
+
+- `ROOT_ENV` is the string `"EXOGRAPH_ROOT"`, written in `args.rt`, so the parser does
+  not call `exo_config`. The twin reads `exo_config::init::ROOT_ENV`, which holds the
+  same name.
+- Parser messages are built with `push_str`, not `format!`, because `format!` is not
+  known to be total. `quote_debug` writes the same escapes as the twin's `Debug` for a
+  string: `\0`, `\t`, `\n`, `\r`, `\"`, `\\`, and `\u{…}` for a control or for a
+  non-ASCII character that `char::is_escaped` names.
+- `format!` remains in the unconfined client-registration code, as in the twin.
+- The skeleton binary `exograph-skeleton` is not part of this crate. The twin builds it
+  from `skeleton/`, a separate package.
+
+## Library gaps
+
+- `format!` and `Display` are not accepted inside a `#[total]` function. Search:
+  the `.dev` check refused `format!` in `args.rt` until the messages used `push_str`.
+- A plain-Rattle module cannot name a type from a crate whose root is `.rs`, and cannot
+  use `==` on that crate's types. The command modules are the dialect for that reason.
+- A dialect trait bound cannot say `Drop`.
+- `Ok(())` cannot be written in a clause; this crate's parser contracts do not need it.
+- In a loop invariant a reference is written `.now`; in a measure the reference stands
+  for what it points to, with no `.now`.
+- The empty list in a spec is `[]` from the prelude.
+
+## Size and build
+
+| | Lines |
+|---|---|
+| Code (`src/*.rt` without tests) | 3,448 |
+| Tests (`tests.rt` and `differential.rt`) | 1,903 |
+| Specs (`specs/*.antt`) | 37 |
+| Proofs (`proofs/*.antt`) | 89 |
+
+The crate is over the conventions' thousand lines. The clean split is the total parser
+(`args`, `Client`, `shell_quote`) and the command shell that calls the dialect crates.
+
+From `rattle/`, with a private output base, the shared disk cache, and
+`--override_module=rattle=/home/ubuntu/rattle/rattle`:
+
+- `bazel build //rt/crates/exo_cli:exo_cli_rt` completed successfully in 16.1 s after
+  the rebase onto main, with Rattle's library already in the disk cache. The first
+  proved build of this crate took 56.8 s.
+- `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 36 passed, 0 failed. The
+  test itself took 0.7 s. After the rebase the test result was cached.
+- `bazel run //rt/crates/exo_cli:exo_cli_rt.dev` and `exo_cli_rt.tests.dev` each printed
+  `exo_cli_rt passes its trial.`

@@ -1,0 +1,707 @@
+//! The command line: the usage text and the parser. Native twin of
+//! `rust/crates/exo_cli/src/args.rs`. Every message is the twin's.
+//!
+//! `parse_args` is total: it returns for every argument list. An unknown flag is
+//! refused by `unknown_option_message`, whose text depends only on that flag.
+
+use std::ffi::OsString;
+use std::path::PathBuf;
+
+use crate::clients::Client;
+
+/// The environment variable a command without `--root` reads, the same name
+/// `exo_config::init::ROOT_ENV` holds. Named here so the parser stays total.
+pub const ROOT_ENV: &str = "EXOGRAPH_ROOT";
+
+/// What `exograph --help` prints, and what follows a usage error.
+pub const USAGE: &str = "\
+exograph: an MCP-first, code-aware memory engine
+
+Usage:
+  exograph init [--root <dir>] [--name <name>] [--org <name>] [--repo <url or path>]...
+                [--client <name>]... [--no-clients]
+      Make a root, then register it with the MCP clients on this machine. The root
+      has you as its one person (--name, else your login name), an organisation
+      (--org, else your name), an agent for each client, and the repositories given
+      with --repo: a clone URL, or the path of a local repository, such as `.`.
+      Clients: claude-code, claude-desktop, cursor, codex. Without --client, every one
+      that is installed; --no-clients registers none. Run again on an existing root,
+      it leaves exograph.toml as it is and registers the clients only.
+  exograph serve --root <dir> [--as <identity> [--for <identity>]... | --agent <name>]
+      Serve the eight tools to one MCP client over stdio.
+  exograph serve --root <dir> --http <addr> [--allow-remote] [--allowed-host <name>]...
+      Preview. Serve the eight tools over streamable HTTP at http://<addr>/mcp. Every request
+      carries Authorization: Bearer <token>, and the token alone says who is calling.
+      Only a loopback address is served unless --allow-remote is given; TLS must then
+      be terminated in front of the server. A request's Host must be localhost,
+      127.0.0.1, [::1], the bound address, or a name given with --allowed-host
+      (name for any port, name:port for one; repeat the flag for more), with or
+      without --allow-remote; behind a proxy, pass its public name. A request with an
+      Origin header is refused. Writes are committed to each vault's git every
+      [hosted] commit_seconds (default 30).
+  exograph credential issue --root <dir> --as <identity> [--for <identity>]... [--expires <duration>]
+      Issue a credential for the chain and print its token, once. The duration is
+      like 90s, 45m, 12h or 30d; without one the credential does not expire.
+  exograph credential revoke --root <dir> <id>
+      Revoke a credential, and with it every credential exchanged from it.
+  exograph credential list --root <dir>
+      List the credentials, without tokens.
+  exograph sync --root <dir> [--no-fetch] [--repo <id>]
+      Fetch the configured repositories and bring the index up to date.
+      Prints a JSON report. --no-fetch indexes what the mirrors already hold.
+  exograph call --root <dir> [--as <identity> [--for <identity>]... | --agent <name>] <tool> ['<json arguments>']
+      Run one tool and print its JSON result.
+  exograph --version
+  exograph --help
+
+<dir> is a root: a directory with an exograph.toml (docs/CONTRACT.md, sections 1 and 7).
+Without --root a command uses $EXOGRAPH_ROOT, or ~/exograph when that is unset.
+--as names who is calling: person:<name> or agent:<name>. --for names who the work is
+for, and is given once for each earlier identity of the chain, in order:
+  --as agent:review-bot --for person:alice --for agent:alice-assistant
+A --for value may also hold several identities, 'person:alice > agent:alice-assistant'.
+The server refuses to start when the chain may not act (docs/CONTRACT.md, section 7.3).
+--agent <name> means --as agent:<name>.
+";
+
+/// Who the command runs as, as the flags give it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Drop)]
+pub struct Who {
+    /// `--agent <name>`: `--as agent:<name>` (contract 7.4, row 30).
+    pub agent: Option<String>,
+    /// `--as <identity>`.
+    pub as_: Option<String>,
+    /// `--for <identity>`, once per identity before `--as`, in chain order.
+    pub for_: Vec<String>,
+}
+
+impl Who {
+    /// True when no flag named a caller.
+    #[total]
+    pub fn is_empty(&self) -> bool {
+        self.agent.is_none() && self.as_.is_none() && self.for_.is_empty()
+    }
+}
+
+/// A parsed command line.
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub enum Command {
+    Serve {
+        root: PathBuf,
+        who: Who,
+    },
+    Sync {
+        root: PathBuf,
+        fetch: bool,
+        repo: Option<String>,
+    },
+    Call {
+        root: PathBuf,
+        who: Who,
+        tool: String,
+        args: String,
+    },
+    ServeHttp {
+        root: PathBuf,
+        addr: String,
+        allow_remote: bool,
+        allowed_hosts: Vec<String>,
+    },
+    CredentialIssue {
+        root: PathBuf,
+        who: Who,
+        expires: Option<String>,
+    },
+    CredentialRevoke {
+        root: PathBuf,
+        id: String,
+    },
+    CredentialList {
+        root: PathBuf,
+    },
+    Init {
+        root: PathBuf,
+        name: Option<String>,
+        org: Option<String>,
+        repos: Vec<String>,
+        clients: Vec<String>,
+        no_clients: bool,
+    },
+    Version,
+    Help,
+}
+
+/// A copy of `text`.
+#[total]
+fn copy_str(text: &str) -> String {
+    let mut out = String::new();
+    out.push_str(text);
+    out
+}
+
+/// `head`, then `tail`.
+#[total]
+fn cat(head: &str, tail: &str) -> String {
+    let mut out = String::new();
+    out.push_str(head);
+    out.push_str(tail);
+    out
+}
+
+/// `head`, `mid`, then `tail`.
+#[total]
+fn cat3(head: &str, mid: &str, tail: &str) -> String {
+    let mut out = String::new();
+    out.push_str(head);
+    out.push_str(mid);
+    out.push_str(tail);
+    out
+}
+
+/// The `Debug` text of a string, the same escapes `format!("{text:?}")` writes.
+/// A character is escaped when it is a quote, a backslash, a control, or a
+/// non-ASCII character that `char::is_escaped` names.
+#[total]
+pub fn quote_debug(text: &str) -> String {
+    let mut out = String::new();
+    out.push('"');
+    let mut chars = text.chars();
+    loop {
+        match chars.next() {
+            Some(ch) => push_debug_char(&mut out, ch),
+            None => break,
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// One character of a `Debug` string.
+#[total]
+fn push_debug_char(out: &mut String, ch: char) {
+    if ch == '\0' {
+        out.push_str("\\0");
+    } else if ch == '\t' {
+        out.push_str("\\t");
+    } else if ch == '\n' {
+        out.push_str("\\n");
+    } else if ch == '\r' {
+        out.push_str("\\r");
+    } else if ch == '"' || ch == '\\' {
+        out.push('\\');
+        out.push(ch);
+    } else if ch.is_ascii_control() || (!ch.is_ascii() && std::char::is_escaped(ch)) {
+        push_unicode_escape(out, ch);
+    } else {
+        out.push(ch);
+    }
+}
+
+/// `\u{` , the lowercase hex of `ch`, and `}`.
+#[total]
+fn push_unicode_escape(out: &mut String, ch: char) {
+    out.push_str("\\u{");
+    let code = ch as u32;
+    let mut shift: u32 = 20;
+    let mut started = false;
+    while shift >= 4 {
+        let digit = ((code >> shift) & 15) as u8;
+        if digit != 0 || started {
+            started = true;
+            push_hex_digit(out, digit);
+        }
+        shift = shift - 4;
+    }
+    push_hex_digit(out, (code & 15) as u8);
+    out.push('}');
+}
+
+/// One lowercase hex digit.
+#[total]
+fn push_hex_digit(out: &mut String, digit: u8) {
+    let ch = match digit {
+        0 => '0',
+        1 => '1',
+        2 => '2',
+        3 => '3',
+        4 => '4',
+        5 => '5',
+        6 => '6',
+        7 => '7',
+        8 => '8',
+        9 => '9',
+        10 => 'a',
+        11 => 'b',
+        12 => 'c',
+        13 => 'd',
+        14 => 'e',
+        15 => 'f',
+        _ => '?',
+    };
+    out.push(ch);
+}
+
+/// True when `arg` is spelled as an option: its first byte is `-`.
+#[total]
+pub fn looks_like_option(arg: &str) -> bool
+    ensures { result ≡ specs.looks_like_option arg.now }
+{
+    let bytes = arg.as_bytes();
+    if bytes.len() == 0 {
+        false
+    } else {
+        bytes[0] == b'-'
+    }
+}
+
+/// The message for an unknown option. The same flag always gives the same text.
+#[total]
+pub fn unknown_option_message(arg: &str) -> String {
+    cat("unknown option ", &quote_debug(arg))
+}
+
+/// The message for an argument that is not an option and is not accepted here.
+#[total]
+pub fn unexpected_argument_message(arg: &str) -> String {
+    cat("unexpected argument ", &quote_debug(arg))
+}
+
+/// The value of a flag: what follows `=`, else the next argument.
+/// `at` only moves forward, and by at most one, so a caller that keeps `at` within
+/// `args` still has that bound afterwards.
+#[total]
+fn value_of(name: &str, inline: &Option<String>, args: &[String], at: &mut usize) -> Result<String, String>
+    ensures {
+        (at.old ≤ at.new)
+            × (at.new ≤ at.old + 1)
+            × ((at.old ≤ length args.now) → (at.new ≤ length args.now))
+    }
+{
+    match inline {
+        Some(value) => Ok(value.clone()),
+        None => match args.get(*at) {
+            Some(next) => {
+                *at = *at + 1;
+                Ok(next.clone())
+            }
+            None => Err(cat(name, " needs a value")),
+        },
+    }
+}
+
+/// `Ok` when `command` is one of `commands`; else the flag does not apply.
+#[total]
+fn allowed(flag: &str, command: &str, commands: &[&str]) -> Result<(), String> {
+    let mut i = 0;
+    while i < commands.len() {
+        if commands[i] == command {
+            return Ok(());
+        }
+        i += 1;
+    }
+    Err(cat3(flag, " does not apply to `", &cat(command, "`")))
+}
+
+/// A flag that is only a switch was written `--flag=value`.
+#[total]
+fn no_value(flag: &str, inline: &Option<String>) -> Result<(), String> {
+    match inline {
+        Some(_) => Err(cat(flag, " takes no value")),
+        None => Ok(()),
+    }
+}
+
+#[total]
+fn client_names() -> String {
+    let mut names = String::new();
+    let mut i = 0;
+    while i < 4 {
+        if i > 0 {
+            names.push_str(", ");
+        }
+        names.push_str(Client::ALL[i].name());
+        i += 1;
+    }
+    names
+}
+
+#[total]
+fn contains_name(names: &[String], want: &str) -> bool {
+    let mut i = 0;
+    while i < names.len() {
+        if names[i] == want {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+#[total]
+fn starts_with_dashdash(arg: &str) -> bool
+    ensures { result ≡ specs.starts_with_dashdash arg.now }
+{
+    let bytes = arg.as_bytes();
+    bytes.len() >= 2 && bytes[0] == b'-' && bytes[1] == b'-'
+}
+
+/// True when this command keeps `arg` as a positional instead of refusing it.
+/// `call` keeps an argument that does not start with `--`, and every later argument
+/// once a positional has been kept. `credential revoke` keeps one argument that does
+/// not start with `-`. Every other command keeps none.
+#[total]
+pub fn kept_as_positional(command: &str, arg: &str, have_positional: bool) -> bool
+    ensures {
+        result ≡ specs.kept_as_positional command.now arg.now have_positional
+    }
+{
+    if command == "call" {
+        !starts_with_dashdash(arg) || have_positional
+    } else if command == "credential-revoke" {
+        let bytes = arg.as_bytes();
+        let dashed = bytes.len() >= 1 && bytes[0] == b'-';
+        !dashed && !have_positional
+    } else {
+        false
+    }
+}
+
+/// `credential-issue` shown as `credential issue`.
+#[total]
+fn dash_to_space(text: &str) -> String {
+    let mut out = String::new();
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'-' {
+            out.push(' ');
+        } else {
+            out.push(bytes[i] as char);
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Parses the arguments after the program name. A command without `--root` gets
+/// `default_root`. The error is a message for the user.
+///
+/// Total: every argument list returns. An unknown flag is refused with
+/// `unknown_option_message`, so the same flag is always refused the same way.
+#[total]
+pub fn parse_args(args: &[String], default_root: Option<PathBuf>) -> Result<Command, String> {
+    let first = match args.first() {
+        Some(first) => first.as_str(),
+        None => return Err("no command given".to_string()),
+    };
+    // `credential issue` is parsed as the command `credential-issue`.
+    let mut start = 1usize;
+    let command_owned: String = match first {
+        "--version" | "-V" => return Ok(Command::Version),
+        "--help" | "-h" | "help" => return Ok(Command::Help),
+        "init" | "serve" | "sync" | "call" => first.to_string(),
+        "credential" => match args.get(1) {
+            Some(sub) => match sub.as_str() {
+                "issue" | "revoke" | "list" => {
+                    start = 2;
+                    cat("credential-", sub)
+                }
+                "--help" | "-h" => return Ok(Command::Help),
+                _ => return Err(cat("unknown credential command ", &quote_debug(sub))),
+            },
+            None => return Err("`credential` needs issue, revoke or list".to_string()),
+        },
+        other => return Err(cat("unknown command ", &quote_debug(other))),
+    };
+    let command = command_owned.as_str();
+
+    let mut root: Option<PathBuf> = None;
+    let mut who = Who::default();
+    let mut repo: Option<String> = None;
+    let mut fetch = true;
+    let mut http: Option<String> = None;
+    let mut allow_remote = false;
+    let mut allowed_hosts: Vec<String> = Vec::new();
+    let mut expires: Option<String> = None;
+    let mut name: Option<String> = None;
+    let mut org: Option<String> = None;
+    let mut init_repos: Vec<String> = Vec::new();
+    let mut clients: Vec<String> = Vec::new();
+    let mut no_clients = false;
+    let mut positional: Vec<String> = Vec::new();
+
+    let mut at = start;
+    while at < args.len() {
+        let arg = args[at].as_str();
+        at = at + 1;
+        // `--name value` and `--name=value` are both accepted.
+        let mut flag = arg;
+        let mut inline: Option<String> = None;
+        if let Some((before, after)) = arg.split_once('=') {
+            if before.starts_with("--") {
+                flag = before;
+                inline = Some(after.to_string());
+            }
+        }
+        match flag {
+            "--root" => match value_of("--root", &inline, args, &mut at) {
+                Ok(value) => root = Some(PathBuf::from(value)),
+                Err(message) => return Err(message),
+            },
+            "--agent" => {
+                match allowed(flag, command, &["serve", "call"]) {
+                    Ok(()) => {}
+                    Err(message) => return Err(message),
+                }
+                match value_of("--agent", &inline, args, &mut at) {
+                    Ok(value) => who.agent = Some(value),
+                    Err(message) => return Err(message),
+                }
+            }
+            "--as" => {
+                match allowed(flag, command, &["serve", "call", "credential-issue"]) {
+                    Ok(()) => {}
+                    Err(message) => return Err(message),
+                }
+                match value_of("--as", &inline, args, &mut at) {
+                    Ok(value) => who.as_ = Some(value),
+                    Err(message) => return Err(message),
+                }
+            }
+            "--for" => {
+                match allowed(flag, command, &["serve", "call", "credential-issue"]) {
+                    Ok(()) => {}
+                    Err(message) => return Err(message),
+                }
+                match value_of("--for", &inline, args, &mut at) {
+                    Ok(value) => who.for_.push(value),
+                    Err(message) => return Err(message),
+                }
+            }
+            "--repo" => {
+                if command == "init" {
+                    match value_of("--repo", &inline, args, &mut at) {
+                        Ok(value) => init_repos.push(value),
+                        Err(message) => return Err(message),
+                    }
+                } else {
+                    match allowed(flag, command, &["sync"]) {
+                        Ok(()) => {}
+                        Err(message) => return Err(message),
+                    }
+                    match value_of("--repo", &inline, args, &mut at) {
+                        Ok(value) => repo = Some(value),
+                        Err(message) => return Err(message),
+                    }
+                }
+            }
+            "--name" => {
+                match allowed(flag, command, &["init"]) {
+                    Ok(()) => {}
+                    Err(message) => return Err(message),
+                }
+                match value_of("--name", &inline, args, &mut at) {
+                    Ok(value) => name = Some(value),
+                    Err(message) => return Err(message),
+                }
+            }
+            "--org" => {
+                match allowed(flag, command, &["init"]) {
+                    Ok(()) => {}
+                    Err(message) => return Err(message),
+                }
+                match value_of("--org", &inline, args, &mut at) {
+                    Ok(value) => org = Some(value),
+                    Err(message) => return Err(message),
+                }
+            }
+            "--client" => {
+                match allowed(flag, command, &["init"]) {
+                    Ok(()) => {}
+                    Err(message) => return Err(message),
+                }
+                let client = match value_of("--client", &inline, args, &mut at) {
+                    Ok(value) => value,
+                    Err(message) => return Err(message),
+                };
+                if Client::parse(&client).is_none() {
+                    return Err(cat3(
+                        "unknown client ",
+                        &cat(&quote_debug(&client), "; the clients are "),
+                        &client_names(),
+                    ));
+                }
+                if !contains_name(&clients, &client) {
+                    clients.push(client);
+                }
+            }
+            "--no-clients" => {
+                match allowed(flag, command, &["init"]) {
+                    Ok(()) => {}
+                    Err(message) => return Err(message),
+                }
+                match no_value("--no-clients", &inline) {
+                    Ok(()) => {}
+                    Err(message) => return Err(message),
+                }
+                no_clients = true;
+            }
+            "--http" => {
+                match allowed(flag, command, &["serve"]) {
+                    Ok(()) => {}
+                    Err(message) => return Err(message),
+                }
+                match value_of("--http", &inline, args, &mut at) {
+                    Ok(value) => http = Some(value),
+                    Err(message) => return Err(message),
+                }
+            }
+            "--allow-remote" => {
+                match allowed(flag, command, &["serve"]) {
+                    Ok(()) => {}
+                    Err(message) => return Err(message),
+                }
+                match no_value("--allow-remote", &inline) {
+                    Ok(()) => {}
+                    Err(message) => return Err(message),
+                }
+                allow_remote = true;
+            }
+            "--allowed-host" => {
+                match allowed(flag, command, &["serve"]) {
+                    Ok(()) => {}
+                    Err(message) => return Err(message),
+                }
+                match value_of("--allowed-host", &inline, args, &mut at) {
+                    Ok(value) => allowed_hosts.push(value),
+                    Err(message) => return Err(message),
+                }
+            }
+            "--expires" => {
+                match allowed(flag, command, &["credential-issue"]) {
+                    Ok(()) => {}
+                    Err(message) => return Err(message),
+                }
+                match value_of("--expires", &inline, args, &mut at) {
+                    Ok(value) => expires = Some(value),
+                    Err(message) => return Err(message),
+                }
+            }
+            "--no-fetch" => {
+                match allowed(flag, command, &["sync"]) {
+                    Ok(()) => {}
+                    Err(message) => return Err(message),
+                }
+                match no_value("--no-fetch", &inline) {
+                    Ok(()) => {}
+                    Err(message) => return Err(message),
+                }
+                fetch = false;
+            }
+            "--help" | "-h" => return Ok(Command::Help),
+            // A JSON argument may start with anything but is never a flag we know; a
+            // lone "--" ends the flags.
+            "--" => {
+                while at < args.len() {
+                    positional.push(args[at].clone());
+                    at = at + 1;
+                }
+            }
+            _ => {
+                if kept_as_positional(command, arg, !positional.is_empty()) {
+                    positional.push(arg.to_string());
+                } else if looks_like_option(arg) {
+                    return Err(unknown_option_message(arg));
+                } else {
+                    return Err(unexpected_argument_message(arg));
+                }
+            }
+        }
+    }
+
+    let root = match root {
+        Some(root) => root,
+        None => match default_root {
+            Some(root) => root,
+            None => {
+                let shown = dash_to_space(command);
+                return Err(cat3(
+                    "`",
+                    &shown,
+                    "` needs --root <dir>: no home directory was found, and EXOGRAPH_ROOT is not set",
+                ));
+            }
+        },
+    };
+    if no_clients && !clients.is_empty() {
+        return Err("give --client or --no-clients, not both".to_string());
+    }
+    if who.agent.is_some() && who.as_.is_some() {
+        return Err("give --as or --agent, not both".to_string());
+    }
+    if !who.for_.is_empty() && who.as_.is_none() {
+        return Err("--for needs --as".to_string());
+    }
+    if allow_remote && http.is_none() {
+        return Err("--allow-remote needs --http".to_string());
+    }
+    if !allowed_hosts.is_empty() && http.is_none() {
+        return Err("--allowed-host needs --http".to_string());
+    }
+    match command {
+        "serve" => match http {
+            Some(addr) => {
+                if !who.is_empty() {
+                    return Err(
+                        "--http takes no --as, --for or --agent: over HTTP each credential names the caller".to_string(),
+                    );
+                }
+                Ok(Command::ServeHttp { root, addr, allow_remote, allowed_hosts })
+            }
+            None => Ok(Command::Serve { root, who }),
+        },
+        "sync" => Ok(Command::Sync { root, fetch, repo }),
+        "init" => Ok(Command::Init { root, name, org, repos: init_repos, clients, no_clients }),
+        "credential-issue" => {
+            if who.as_.is_none() {
+                return Err("`credential issue` needs --as <identity>".to_string());
+            }
+            Ok(Command::CredentialIssue { root, who, expires })
+        }
+        "credential-revoke" => match positional.pop() {
+            Some(id) => Ok(Command::CredentialRevoke { root, id }),
+            None => Err("`credential revoke` needs the credential's id".to_string()),
+        },
+        "credential-list" => Ok(Command::CredentialList { root }),
+        _ => {
+            if positional.is_empty() {
+                return Err("`call` needs a tool name".to_string());
+            }
+            if let Some(extra) = positional.get(2) {
+                return Err(unexpected_argument_message(extra));
+            }
+            let tool = positional[0].clone();
+            let call_args = match positional.get(1) {
+                Some(text) => text.clone(),
+                None => "{}".to_string(),
+            };
+            Ok(Command::Call { root, who, tool, args: call_args })
+        }
+    }
+}
+
+/// The arguments as text. An argument that is not valid UTF-8 is a usage error.
+#[total]
+pub fn utf8_args(args: Vec<OsString>) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    for arg in args {
+        match arg.into_string() {
+            Ok(text) => out.push(text),
+            Err(bad) => {
+                let shown = bad.to_string_lossy();
+                return Err(cat(&quote_debug(&shown), " is not valid UTF-8"));
+            }
+        }
+    }
+    Ok(out)
+}

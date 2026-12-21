@@ -1,0 +1,33 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+# The native Rattle rewrite of //rust/crates/exo_cli (issue #10). The crate is called
+# exo_cli_rt so that its differential tests can link the Rust-dialect twin beside it.
+# Dependencies stay on the Rust-dialect crates: other streams' rt crates are not used.
+rattle_library(
+    name = "exo_cli_rt",
+    # Duration::from_secs in serve, and AtomicU32::new in tests, need const_eval
+    # (Rattle's docs/REFERENCE.md).
+    const_eval = True,
+    deps = [
+        "@rattle//library/std",
+        "//rust/crates/exo_access",
+        "//rust/crates/exo_config",
+        "//rust/crates/exo_http",
+        "//rust/crates/exo_json",
+        "//rust/crates/exo_mcp",
+        "//rust/crates/exo_write",
+    ],
+    # The differential tests call the twin on the same inputs.
+    test_deps = ["//rust/crates/exo_cli"],
+    visibility = ["//visibility:public"],
+)
+
+# Runs the #[test] functions in src/, including the differential tests against the
+# Rust twin (Rattle's tests/runner/README.md). Loopback tests carry the same tag as
+# the twin.
+rattle_test(
+    name = "exo_cli_rt_test",
+    size = "medium",
+    crate = ":exo_cli_rt",
+    tags = ["needs_loopback"],
+)
