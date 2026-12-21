@@ -206,7 +206,7 @@ The differential tests check that these give the same results on the same inputs
 
 ## Tests
 
-`bazel test //rt/crates/exo_history:exo_history_rt_test` runs 55 tests:
+`bazel test //rt/crates/exo_history:exo_history_rt_test` runs 56 tests:
 
 - `src/tests.rt` (12): the twin's story graph (`tests_mem.rs`) with its rows, chain,
   `by_oid`, `chain_ord` and `by_time` spelled out; the log in both orders, with pages of
@@ -252,11 +252,12 @@ tests of the first version, 4 of them differential.
   `i64`, saturating bounds, and `lines` against `str::lines`. The twin's test of 50,000
   and 200,000 trailer lines is cut to 5,000 and 20,000 (the same cap and the same
   repeats, under the harness's time limit).
-- `src/differential_text.rt` (7), against the twin: every day of the years 0000-0003,
+- `src/differential_text.rt` (8), against the twin: every day of the years 0000-0003,
   1968-1971 and 9996-9999 (formatted, parsed back, and as a date), 40,000 random times and
   the ends of `i64`, 5,000 mangled times and 5,000 random strings, through
   `format_rfc3339`, `month_key`, `parse_rfc3339`, `WhenDate` and its bounds; 4,000 random
-  globs and paths through every function of `glob.rt`; 3,000 random strings (built from
+  globs and paths (with newlines, tabs, backslashes, `#` and spaces among the bytes)
+  through every function of `glob.rt`, each compiled `PathGlob` against five paths; 3,000 random strings (built from
   the characters and words the parsers treat specially: Unicode spaces, `İ`, `Σ`,
   brackets, `@`, `:`, `*`), the exact kind and signal names, and every word and address
   of the AI and bot lists in nine forms each (alone, beside a name, as each part of an
@@ -268,7 +269,9 @@ tests of the first version, 4 of them differential.
   through `combine_kinds`; the values of the twin's trailer unit tests under five keys,
   a block of 1,100 distinct trailers (past the cap) and one of 3,000 repeats, and 8,000
   random messages, through `trailer_block` and `parse_trailers`, with `signal_cmp`
-  against the twin's `Ord` on every pair of their signals; 1,500 random `.mailmap` files
+  against the twin's `Ord` on every pair of their signals; `signal_cmp` and `opt_cmp`
+  against the twin's derived `Ord` on every pair of 300 random signals (every kind,
+  signal name and tier, absent and present texts); 1,500 random `.mailmap` files
   (rows, `resolve` for 70 fixed name/address pairs and for every piece of each line) and
   1,500 random `CODEOWNERS` files (rules, rows, and `owning_rule` and `owners_of` for 16
   fixed paths and one random one each).
@@ -284,7 +287,10 @@ Planting a bug in `?` of a `CODEOWNERS` pattern, and dropping the `//` test of
   proofs could not use), so the code indexes after an explicit bound check.
 - **`==` on `core::cmp::Ordering` is opaque**, so comparisons are `match`es.
 - **`str::lines` is an iterator whose `for` loop needs a measure** that the library
-  doesn't give (`Lines` has no `remaining` bound), so `text::lines` splits by bytes.
+  doesn't give: the proved build asks for `remaining.at_most lines.result < endless` of
+  `str-split-impl-Iterator-for-Lines-a-members`, which no lemma in `library/core`
+  answers (`grep -RnE 'Lines' library/core/src/str/split.rt` and the core specs), so
+  `text::lines` splits by bytes.
 - **Signed literals in clauses**: a clause reads an `i64` as `ℤ`, and a numeral there is
   a `ℕ` (`neg_of_nat` is needed for a negative bound), so `when.rt` keeps its arithmetic
   in `u64` where a range has to be stated.
@@ -318,11 +324,15 @@ Planting a bug in `?` of a `CODEOWNERS` pattern, and dropping the `//` test of
 | Proofs | `proofs/*.antt` | 810 | 671 |
 | Tests | `src/tests*.rt`, `src/differential*.rt` | 2,109 | 1,855 |
 
-Of these, the text parsers are 1,994 lines of code, 76 of specs, 264 of proofs (nearly
+The crate is past the thousand lines `CONVENTIONS.md` asks for. The clean split is
+along the twin's modules: the text parsers (`when`, `glob`, `contrib`, `trailers`,
+`mailmap`, `owners`, `text`) need nothing from the commit graph and can be their own
+crate, `exo_history_text_rt`, once the queries that read them are ported here and the
+dependency can be named. Of these, the text parsers are 1,994 lines of code, 76 of specs, 264 of proofs (nearly
 all loop invariants) and 996 of tests.
 
 On a warm Bazel cache, with `--local_resources=cpu=4`, a change to one module re-checks
 the crate in 6 to 9 s (`bazel build`, critical path), and `bazel test` builds and checks
-the test harness in about 40 to 55 s and runs the 55 tests in about a second. A `.dev` run
+the test harness in about 40 to 55 s and runs the 56 tests in about a second. A `.dev` run
 takes 2 to 10 s. The proved build of the whole crate, from the shared disk cache, takes 30
 to 50 s.

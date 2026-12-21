@@ -144,7 +144,7 @@ fn mutate(rng: &mut Rng, text: &str) -> String {
 #[partial]
 #[unconfined]
 fn twin_agrees_on_globs() {
-    let parts = ["a", "b", "ab", "*", "**", "?", ".", "", "a*b", "*.rs", "x.rs", "src", "\u{e9}"];
+    let parts = ["a", "b", "ab", "*", "**", "?", ".", "", "a*b", "*.rs", "x.rs", "src", "\u{e9}", "\n", "\t", "\\", "#", " "];
     let mut rng = Rng(0x61_0b);
     for _ in 0..4_000 {
         let mut pattern = String::new();
@@ -173,6 +173,12 @@ fn twin_agrees_on_globs() {
         );
         let (p, t) = (pattern.as_bytes(), path.as_bytes());
         assert_eq!(crate::glob::segment_match(p, t), exo_history::glob::segment_match(p, t));
+        // One compiled glob against several paths.
+        let ours = crate::glob::PathGlob::new(&pattern);
+        let theirs = exo_history::glob::PathGlob::new(&pattern);
+        for other in [path.as_str(), "src/a.rs", "a/b/x.rs", "", "\u{e9}/ab"] {
+            assert_eq!(ours.matches(other), theirs.matches(other));
+        }
     }
 }
 
@@ -305,6 +311,50 @@ fn twin_agrees_on_attribution() {
                 crate::contrib::combine_kinds(&ours).code(),
                 exo_history::contrib::combine_kinds(&theirs).code()
             );
+        }
+    }
+}
+
+/// A random signal of any kind, signal and tier, the twin's and ours.
+#[unconfined]
+#[partial]
+fn random_signal(rng: &mut Rng) -> (crate::contrib::Signal, exo_history::contrib::Signal) {
+    let texts = [None, Some("a"), Some("b"), Some(""), Some("ab"), Some("\u{e9}"), Some("B")];
+    let names = ["co-authored-by", "assisted-by", "ai-assisted-by", "git-ai-note"];
+    let code = rng.below(4) as u8;
+    let pick = |rng: &mut Rng| texts[rng.below(texts.len())].map(String::from);
+    let (name, email, tool, model) = (pick(rng), pick(rng), pick(rng), pick(rng));
+    let signal = names[rng.below(4)];
+    let tier = rng.below(4) as u8;
+    let ours = crate::contrib::Signal {
+        kind: kind_of_code(code),
+        name: name.clone(),
+        email: email.clone(),
+        tool: tool.clone(),
+        model: model.clone(),
+        signal,
+        tier,
+    };
+    let theirs = exo_history::contrib::Signal { kind: twin_kind(code), name, email, tool, model, signal, tier };
+    (ours, theirs)
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn twin_agrees_on_the_order_of_signals() {
+    let mut rng = Rng(0x0bd_e125);
+    let mut ours = Vec::new();
+    let mut theirs = Vec::new();
+    for _ in 0..300 {
+        let (a, b) = random_signal(&mut rng);
+        ours.push(a);
+        theirs.push(b);
+    }
+    for i in 0..ours.len() {
+        for j in 0..ours.len() {
+            assert_eq!(crate::contrib::signal_cmp(&ours[i], &ours[j]), theirs[i].cmp(&theirs[j]));
+            assert_eq!(crate::contrib::opt_cmp(&ours[i].name, &ours[j].tool), theirs[i].name.cmp(&theirs[j].tool));
         }
     }
 }
