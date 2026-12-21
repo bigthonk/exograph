@@ -58,7 +58,11 @@ impl<'a> Reader<'a> {
             (e : _) → result ≡ Err e
             → (self.new.bytes ≡ self.old.bytes) × (specs.read (drop self.old.pos self.old.bytes.now) ≡ None)
         }
-        ensures canonical { (t : _) → result ≡ Ok t → t.raw.now ≡ specs.encode t.tag t.value.now }
+        ensures canonical {
+            (t : _) → result ≡ Ok t
+            → (t.raw.now ≡ specs.encode t.tag t.value.now)
+              × (drop self.old.pos self.old.bytes.now ≡ t.raw.now ++ drop self.new.pos self.new.bytes.now)
+        }
     {
         let start = self.pos;
         let tag = self.byte()?;

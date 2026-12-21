@@ -26,8 +26,9 @@ open, no contract was weakened to close one, and nothing uses `proved = False`,
   and contents that fit in what is left. The reader's bytes never change.
 - **Canonical form: what `read` accepts is what `encode` writes.** `read`'s `canonical`
   clause says `t.raw ≡ specs.encode t.tag t.value`: a value that the reader accepts has
-  exactly one encoding, the one `encode` writes. `proofs/RoundTrip.antt` proves the spec
-  theorem `canonical`, which also says that the input is that encoding and then the rest.
+  exactly one encoding, the one `encode` writes. It also says that the unread bytes were
+  `t.raw` and then the bytes still unread after it (the spec theorem `canonical` in
+  `proofs/RoundTrip.antt`).
 - **Round trip: `encode` then `read` gives the value back.** `encode` (new here; the Rust
   twin has no writer) is proved equal to `specs.encode` and refuses exactly what is not
   `specs.Encodable` (a tag number of 31, or 2^32 or more bytes). Its `round_trip` clause
@@ -46,9 +47,17 @@ open, no contract was weakened to close one, and nothing uses `proved = False`,
 
 ## Not proved
 
+- **Where the reader stands after an error.** The `err` clauses of `read`, `expect`,
+  `optional` and `long_length` say that the bytes are unchanged and that the spec refuses
+  them, but not where `pos` is. As in the twin, each byte read before the error is
+  consumed; the differential tests check this against the twin by reading on after every
+  error (see Tests).
+
 - **`time` has no functional contract.** It is proved total and free of overflow, and the
   differential tests check it against the twin on every UTCTime date from 00 to 99 (months
-  00 to 13, days 00 to 32), leap-year edges and 100,000 random strings. A calendar spec
+  00 to 13, days 00 to 32, at midnight and at a clock that moves with the date, past the
+  top of each field), leap-year edges with the clock at its edges, and 100,000 random
+  strings. A calendar spec
   (Howard Hinnant's `days_from_civil` in AnTT) would be the next step.
 - **The tag constants** have no contract beyond their values; `context_constructed` and
   `context_primitive` are checked against the twin for every byte.
@@ -69,7 +78,9 @@ All of these give the same results on the same inputs; the differential tests ch
   (865,565 days) so that nothing is negative until the last subtraction. The twin's `era`
   is one less than this one's `y / 400`, and `yoe` is the same.
 - The reader's state after an error is the twin's: each byte read before the error is
-  consumed. The differential tests compare `is_empty` and `peek_tag` after every error.
+  consumed. Neither reader shows its position, so the differential tests check it by what
+  the readers do next: after every error, and after every `expect` and `optional`, both
+  read on to the end, comparing `is_empty`, `peek_tag`, `finish` and each read.
 - New: `encode`, for the round trip. Missing: `Tlv` derives only `Clone` and `Copy`
   (the twin's also derives `Debug`, `PartialEq`, `Eq`), `Reader` is `Clone + Copy` (the
   twin's is `Clone + Debug`), and `DerError` has no `Display` or `Error` impl. Nothing in
@@ -83,13 +94,13 @@ All of these give the same results on the same inputs; the differential tests ch
   confined crate's `assert_eq!` shows no values), and one for `encode`. They are in plain
   Rattle and proved.
 - `src/differential.rt`: the same inputs through this crate and through
-  `//rust/crates/exo_der` (`test_deps`), comparing every result, every error and the
-  reader's state after it:
+  `//rust/crates/exo_der` (`test_deps`), comparing every result and every error, and
+  reading on to the end after each one, so that the readers' positions are compared too:
   - every byte string of up to two bytes, and every three-byte string whose last byte is
     00, 01, 7F, 80 or FF, through `read` (to the end of the input), `expect`, `optional`
     and every decoder of contents;
   - each long-form count from 0 to 5 with lengths at and around each boundary, the
-    contents one short, exact and one over;
+    contents one short, exact and one over, through `read`, `expect` and `optional`;
   - `encode`'s output for every tag and lengths up to 2^24, read back by the twin;
   - 200,000 pseudo-random strings (fixed seed) biased to DER's edge bytes;
   - times, as above; the tag constants and context tags.

@@ -82,7 +82,7 @@ reader-impl-Reader-a-read-returns-clause-canonical known t found =
   let ok = reader-impl-Reader-a-read-returns-clause-ok known t found in
   (canonical (drop known.args.self.old.pos known.args.self.old.bytes.now) t.tag t.value.now t.raw.now
      (drop known.args.self.new.pos known.args.self.new.bytes.now)
-     (bytes-drop known.args.self.old.bytes.now known.args.self.old.pos known.ranges.self-bytes-items) ok.1).0
+     (bytes-drop known.args.self.old.bytes.now known.args.self.old.pos known.ranges.self-bytes-items) ok.1)
 
 pub encode-encode-returns-clause-round_trip {𝓁} : needs.encode-encode-returns-clause-round_trip-goal {𝓁}
 encode-encode-returns-clause-round_trip known out found rest =

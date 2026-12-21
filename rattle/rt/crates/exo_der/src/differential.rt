@@ -53,34 +53,46 @@ impl Rng {
     }
 }
 
-/// Reads `bytes` to its end with both readers, and checks that each step agrees: each
-/// value's tag, contents and encoding, each error, and where each reader is after it.
+/// Reads on with both readers until both are at the end, and checks that each step
+/// agrees: each value's tag, contents and encoding, and each error. Neither reader shows
+/// its position, so where each one stands is checked by what it does next: a read goes on
+/// after an error, from wherever that error left the reader, and each step compares
+/// `is_empty`, `peek_tag` and `finish` first. Each step reads at least one byte unless the
+/// reader is at the end, so `limit` steps are enough.
 #[partial]
 #[unconfined]
-fn same_reads(bytes: &[u8])
+fn same_rest(ours: &mut Reader, theirs: &mut exo_der::Reader, limit: usize)
 {
-    let mut ours = Reader::new(bytes);
-    let mut theirs = exo_der::Reader::new(bytes);
     let mut steps = 0;
-    while steps <= bytes.len() {
+    while steps <= limit {
         assert!(ours.is_empty() == theirs.is_empty());
         assert!(ours.peek_tag() == theirs.peek_tag());
+        assert!(ours.finish().is_ok() == theirs.finish().is_ok());
+        if ours.is_empty() {
+            return;
+        }
         match (ours.read(), theirs.read()) {
             (Ok(a), Ok(b)) => {
                 assert!(a.tag == b.tag);
                 assert!(a.value == b.value);
                 assert!(a.raw == b.raw);
             }
-            (Err(_), Err(_)) => {
-                assert!(ours.is_empty() == theirs.is_empty());
-                assert!(ours.peek_tag() == theirs.peek_tag());
-                return;
-            }
+            (Err(_), Err(_)) => {}
             _ => assert!(false, "one reader refused what the other read"),
         }
-        assert!(ours.finish().is_ok() == theirs.finish().is_ok());
         steps += 1;
     }
+    assert!(false, "a reader stopped moving");
+}
+
+/// Reads `bytes` to its end with both readers; see `same_rest`.
+#[partial]
+#[unconfined]
+fn same_reads(bytes: &[u8])
+{
+    let mut ours = Reader::new(bytes);
+    let mut theirs = exo_der::Reader::new(bytes);
+    same_rest(&mut ours, &mut theirs, bytes.len());
 }
 
 /// `expect` and `optional` for each tag that `bytes` might start with, and a few others.
@@ -105,7 +117,7 @@ fn same_expects(bytes: &[u8])
             (Err(_), Err(_)) => {}
             _ => assert!(false, "expect differs"),
         }
-        assert!(ours.peek_tag() == theirs.peek_tag());
+        same_rest(&mut ours, &mut theirs, bytes.len());
         let mut ours = Reader::new(bytes);
         let mut theirs = exo_der::Reader::new(bytes);
         match (ours.optional(want), theirs.optional(want)) {
@@ -114,7 +126,7 @@ fn same_expects(bytes: &[u8])
             (Err(_), Err(_)) => {}
             _ => assert!(false, "optional differs"),
         }
-        assert!(ours.peek_tag() == theirs.peek_tag());
+        same_rest(&mut ours, &mut theirs, bytes.len());
         i += 1;
     }
 }
@@ -183,8 +195,7 @@ fn twin_agrees_on_every_short_input()
             same_everything(&[a as u8, b as u8]);
             let lasts: [u8; 5] = [0x00, 0x01, 0x7f, 0x80, 0xff];
             for c in lasts {
-                same_reads(&[a as u8, b as u8, c]);
-                same_values(&[a as u8, b as u8, c]);
+                same_everything(&[a as u8, b as u8, c]);
             }
             b += 1;
         }
@@ -287,7 +298,8 @@ fn twin_agrees_on_random_inputs()
 #[unconfined]
 fn twin_agrees_on_times()
 {
-    // Every UTCTime date from 00 to 99, months 00 to 13 and days 00 to 32, at two times of day.
+    // Every UTCTime date from 00 to 99, months 00 to 13 and days 00 to 32, at midnight and
+    // at a clock that moves with the date.
     let mut text = *b"000000000000Z";
     let mut yy = 0;
     while yy < 100 {
@@ -305,9 +317,21 @@ fn twin_agrees_on_times()
                 text[7] = b'0';
                 same_time(tag::UTC_TIME, &text);
                 same_time(tag::GENERALIZED_TIME, &text);
-                text[6] = b'2';
-                text[7] = b'3';
+                // And at a clock that moves with the date, past each field's top.
+                let hour = (yy + day) % 26;
+                let minute = (month * 7 + day * 3) % 62;
+                let second = (yy * 3 + day * 5) % 62;
+                text[6] = b'0' + (hour / 10) as u8;
+                text[7] = b'0' + (hour % 10) as u8;
+                text[8] = b'0' + (minute / 10) as u8;
+                text[9] = b'0' + (minute % 10) as u8;
+                text[10] = b'0' + (second / 10) as u8;
+                text[11] = b'0' + (second % 10) as u8;
                 same_time(tag::UTC_TIME, &text);
+                text[8] = b'0';
+                text[9] = b'0';
+                text[10] = b'0';
+                text[11] = b'0';
                 day += 1;
             }
             month += 1;
