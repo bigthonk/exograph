@@ -61,9 +61,9 @@ decide the phase or the answer count.
 closed with `proved = False` or by weakening a contract. Planting a bug makes the build
 fail on exactly the clause it breaks: `handle` passing `false` as the bit fails
 `follows` and `opens_exactly`, `classify` skipping the capabilities check fails
-`opens_bit`, `classify` reading an `initialize` that also carries `_meta` as inline
-fails `class` and `opens_bit`, and `is_string_list` testing for objects fails its contract and loop
-invariant.
+`opens_bit`, `classify` reading `_meta` before an `initialize` that also carries
+it fails `class` and `opens_bit`, and `is_string_list` testing for objects fails its
+contract and loop invariant.
 
 - **Decoding is total.** `jsonrpc::decode` is `#[total]`: for every byte slice it ends,
   does not panic and does no IO. So are `from_value`, `split_params`, `object_keys`,
@@ -87,11 +87,12 @@ invariant.
   a contract that names its spec twin (`capabilities_ok`, `client_info`,
   `initialize_params`, `initialize_version`, `meta_version`, `meta_capabilities`,
   `meta_client`, `is_discover`, `is_repeated`, `supported` and the field helpers),
-  except the list of keys `missing_meta` names, and all are `#[total]`. The loops
+  except `missing_meta`, whose list of keys only the tests check, and all are
+  `#[total]`. The loops
   over lists, map values and icons carry the invariant "the answer for the whole list
   is the answer for what is left" (`proofs/Invariants.antt`).
   `opening::classify`'s contract: `specs.class_tag result ≡ specs.request_tag
-  request`, so the class is exactly the one the twin's `start` picks, in its order
+  request`, so the class is exactly the one `request_tag` names, in the twin's order
   (`ping`, a readable `initialize`, missing or malformed `_meta`, `server/discover`
   with empty params, an unsupported version, inline); `specs.class_opens result ≡
   specs.request_opens request` (the class opens exactly when the request does);
@@ -135,7 +136,7 @@ invariant.
 ## Open goals
 
 - **The spec of the opening decision is checked against the twin, not derived from
-  it.** `request_opens` and its readers are written from the twin's `start`,
+  it.** `request_opens`, `request_tag` and their readers are written from the twin's `start`,
   `initialize_params`, `missing_meta`, `capabilities_ok` and `client_info`; that the
   Rust twin decides the same is what `opening_matches_the_rust_twin` and the session
   tests check.

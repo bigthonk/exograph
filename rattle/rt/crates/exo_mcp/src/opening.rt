@@ -9,8 +9,8 @@
 //! `#[total]`, and so is every reading of the JSON here: the values are `exo_json_rt`'s.
 //!
 //! Every reading has a contract that names its spec twin in `specs/Lib.antt`, over
-//! `exo_json_rt`'s model of a map (`lookup`), except the list of keys [`missing_meta`]
-//! names, which only the tests check. So [`classify`]'s contract says exactly which
+//! `exo_json_rt`'s model of a map (`lookup`), except [`missing_meta`], whose list of
+//! keys only the tests check. So [`classify`]'s contract says exactly which
 //! class a request is in (`specs.request_tag`) and when it opens a session
 //! (`specs.request_opens`), and that the version an `Inline` or `Unsupported` class
 //! carries is the string under `io.modelcontextprotocol/protocolVersion` in the
