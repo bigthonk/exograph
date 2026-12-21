@@ -1,0 +1,345 @@
+//! What a document holds, each value with its place.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::marker::Model;
+
+use crate::datetime::Datetime;
+use crate::error::Span;
+
+/// An integer as written, signs kept and `_` and the radix prefix removed. Whether it
+/// fits a type is asked when it is used, as `toml` does: a document with an integer
+/// too big for any type is still TOML to the grammar.
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub struct Integer {
+    pub digits: String,
+    pub radix: u32,
+}
+
+impl Integer {
+    /// `from_str_radix` panics unless the radix is from 2 to 36. Every integer this
+    /// crate builds has such a radix; any other radix is not a number.
+    fn radix_ok(&self) -> bool
+        ensures { (result ≡ true) ↔ ((2 ≤ self.now.radix) × (self.now.radix ≤ 36)) }
+    {
+        2 <= self.radix && self.radix <= 36
+    }
+
+    pub fn to_i64(&self) -> Option<i64> {
+        if !self.radix_ok() {
+            return None;
+        }
+        match i64::from_str_radix(&self.digits, self.radix) {
+            Ok(v) => Some(v),
+            Err(_) => None,
+        }
+    }
+
+    pub fn to_u64(&self) -> Option<u64> {
+        if !self.radix_ok() {
+            return None;
+        }
+        match u64::from_str_radix(&self.digits, self.radix) {
+            Ok(v) => Some(v),
+            Err(_) => None,
+        }
+    }
+
+    pub fn to_i128(&self) -> Option<i128> {
+        if !self.radix_ok() {
+            return None;
+        }
+        match i128::from_str_radix(&self.digits, self.radix) {
+            Ok(v) => Some(v),
+            Err(_) => None,
+        }
+    }
+
+    pub fn to_u128(&self) -> Option<u128> {
+        if !self.radix_ok() {
+            return None;
+        }
+        match u128::from_str_radix(&self.digits, self.radix) {
+            Ok(v) => Some(v),
+            Err(_) => None,
+        }
+    }
+}
+
+/// The number a float's text stands for. `None` when it is too big for an `f64`.
+pub fn float_value(text: &str) -> Option<f64> {
+    let value: f64 = match text.parse() {
+        Ok(v) => v,
+        Err(_) => return None,
+    };
+    if value.is_infinite() && !text.contains("inf") {
+        return None;
+    }
+    Some(value)
+}
+
+/// Recurs through `Table`'s `BTreeMap`, so `Clone`, `Debug` and `Drop` are written
+/// below rather than derived.
+pub enum Value {
+    String(String),
+    Integer(Integer),
+    /// The text, `_` removed.
+    Float(String),
+    Boolean(bool),
+    Datetime(Datetime),
+    Array(Array),
+    Table(Table),
+}
+
+impl Value {
+    /// The name `toml` uses for the type in its messages.
+    pub fn type_str(&self) -> &'static str {
+        match self {
+            Value::String(_) => "string",
+            Value::Integer(_) => "integer",
+            Value::Float(_) => "float",
+            Value::Boolean(_) => "boolean",
+            Value::Datetime(_) => "datetime",
+            Value::Array(_) => "array",
+            Value::Table(_) => "table",
+        }
+    }
+}
+
+impl Model for Value {
+    ghost Value = { specs.ValueM };
+    ghost String = { λ text. specs.VString text };
+    ghost Integer = { λ integer. specs.VInteger integer };
+    ghost Float = { λ text. specs.VFloat text };
+    ghost Boolean = { λ bit. specs.VBoolean bit };
+    ghost Datetime = { λ when. specs.VDatetime when };
+    ghost Array = { λ array. specs.VArray array };
+    ghost Table = { λ table. specs.VTable table };
+}
+
+/// A value and where it is written.
+pub struct Item {
+    pub span: Span,
+    pub value: Value,
+}
+
+impl Model for Item {
+    ghost Value = { specs.ItemM };
+    ghost Item = { λ span value. specs.make_item span value };
+    ghost any = {
+        specs.make_item (record { start = 0; end = 0 }) (specs.VBoolean false)
+    };
+}
+
+pub struct Array {
+    pub items: Vec<Item>,
+    /// Made by `[[name]]` headers.
+    pub of_tables: bool,
+}
+
+impl Model for Array {
+    ghost Value = { specs.ArrayM };
+    ghost Array = { λ items of_tables. specs.make_array (specs.items_of items) of_tables };
+    ghost any = { specs.make_array specs.items_nil false };
+}
+
+/// One key of a table: where the key is written, and its value.
+pub struct Entry {
+    pub key_span: Span,
+    pub item: Item,
+}
+
+impl Model for Entry {
+    ghost Value = { specs.EntryM };
+    ghost Entry = { λ key_span item. specs.make_entry key_span item };
+    ghost any = {
+        specs.make_entry
+            (record { start = 0; end = 0 })
+            (specs.make_item (record { start = 0; end = 0 }) (specs.VBoolean false))
+    };
+}
+
+/// A table. The keys are kept in order of their bytes, the order in which `toml`
+/// hands them on, so the first error found in a table is the same one.
+pub struct Table {
+    pub entries: BTreeMap<String, Entry>,
+    /// Made by a longer header or a dotted key, not written itself.
+    pub implicit: bool,
+    /// Made by a dotted key.
+    pub dotted: bool,
+    /// Written as `{ ... }`.
+    pub inline: bool,
+}
+
+impl Model for Table {
+    ghost Value = { specs.TableM };
+    ghost Table = {
+        λ entries implicit dotted inline.
+            specs.make_table (specs.entries_of entries) implicit dotted inline
+    };
+    ghost any = { specs.make_table specs.entries_nil false false false };
+}
+
+impl Drop for Value {
+    fn drop(&mut self) {}
+}
+
+impl Drop for Item {
+    fn drop(&mut self) {}
+}
+
+impl Drop for Array {
+    fn drop(&mut self) {}
+}
+
+impl Drop for Entry {
+    fn drop(&mut self) {}
+}
+
+impl Drop for Table {
+    fn drop(&mut self) {}
+}
+
+impl Clone for Value {
+    fn clone(&self) -> Value {
+        match self {
+            Value::String(s) => Value::String(s.clone()),
+            Value::Integer(i) => Value::Integer(i.clone()),
+            Value::Float(s) => Value::Float(s.clone()),
+            Value::Boolean(b) => Value::Boolean(*b),
+            Value::Datetime(d) => Value::Datetime(*d),
+            Value::Array(a) => Value::Array(a.clone()),
+            Value::Table(t) => Value::Table(t.clone()),
+        }
+    }
+}
+
+impl Clone for Item {
+    fn clone(&self) -> Item {
+        Item {
+            span: self.span,
+            value: self.value.clone(),
+        }
+    }
+}
+
+impl Clone for Array {
+    fn clone(&self) -> Array {
+        Array {
+            items: self.items.clone(),
+            of_tables: self.of_tables,
+        }
+    }
+}
+
+impl Clone for Entry {
+    fn clone(&self) -> Entry {
+        Entry {
+            key_span: self.key_span,
+            item: self.item.clone(),
+        }
+    }
+}
+
+impl Clone for Table {
+    fn clone(&self) -> Table {
+        // Clone each entry on its own. `BTreeMap::clone` asks that every `Entry`
+        // end, and a recursive entry ends only below this table's size.
+        let mut entries = BTreeMap::new();
+        for (key, entry) in self.entries.iter() {
+            entries.insert(key.clone(), entry.clone());
+        }
+        Table {
+            entries,
+            implicit: self.implicit,
+            dotted: self.dotted,
+            inline: self.inline,
+        }
+    }
+}
+
+impl fmt::Debug for Value {
+    #[partial]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Value::String(s) => f.debug_tuple("String").field(s).finish(),
+            Value::Integer(i) => f.debug_tuple("Integer").field(i).finish(),
+            Value::Float(s) => f.debug_tuple("Float").field(s).finish(),
+            Value::Boolean(b) => f.debug_tuple("Boolean").field(b).finish(),
+            Value::Datetime(d) => f.debug_tuple("Datetime").field(d).finish(),
+            Value::Array(a) => f.debug_tuple("Array").field(a).finish(),
+            Value::Table(t) => f.debug_tuple("Table").field(t).finish(),
+        }
+    }
+}
+
+impl fmt::Debug for Item {
+    #[partial]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Item")
+            .field("span", &self.span)
+            .field("value", &self.value)
+            .finish()
+    }
+}
+
+impl fmt::Debug for Array {
+    #[partial]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Array")
+            .field("items", &self.items)
+            .field("of_tables", &self.of_tables)
+            .finish()
+    }
+}
+
+impl fmt::Debug for Entry {
+    #[partial]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Entry")
+            .field("key_span", &self.key_span)
+            .field("item", &self.item)
+            .finish()
+    }
+}
+
+impl fmt::Debug for Table {
+    #[partial]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Table")
+            .field("entries", &self.entries)
+            .field("implicit", &self.implicit)
+            .field("dotted", &self.dotted)
+            .field("inline", &self.inline)
+            .finish()
+    }
+}
+
+impl Default for Array {
+    fn default() -> Array {
+        Array {
+            items: Vec::new(),
+            of_tables: false,
+        }
+    }
+}
+
+impl Default for Table {
+    fn default() -> Table {
+        Table {
+            entries: BTreeMap::new(),
+            implicit: false,
+            dotted: false,
+            inline: false,
+        }
+    }
+}
+
+impl Table {
+    pub fn get(&self, key: &str) -> Option<&Value> {
+        match self.entries.get(key) {
+            Some(entry) => Some(&entry.item.value),
+            None => None,
+        }
+    }
+}

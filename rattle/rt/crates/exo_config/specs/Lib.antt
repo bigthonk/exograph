@@ -1,0 +1,133 @@
+-- Specs for exo_config_rt. Contracts cannot call Rattle functions, so the
+-- bounds and defaults that they name live here. Value, Item, Array, Entry and
+-- Table recur through `BTreeMap`, so each has a model that a clause can match.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Rattle.exo_config_rt.types use datetime-Datetime, error-Span, value-Integer
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+
+-- Defaults of a schema-2 file that omits the optional tables.
+abbrev pub default_max_text_bytes : ℕ
+default_max_text_bytes = 2097152
+
+abbrev pub default_poll_seconds : ℕ
+default_poll_seconds = 90
+
+abbrev pub default_commit_seconds : ℕ
+default_commit_seconds = 30
+
+-- Models. Lists are copied so the recursion does not sit inside `List`.
+mutual
+  pub data ValueM : Type 0 where
+    VString : List ℕ → ValueM
+    VInteger : value-Integer → ValueM
+    VFloat : List ℕ → ValueM
+    VBoolean : Bool → ValueM
+    VDatetime : datetime-Datetime → ValueM
+    VArray : ArrayM → ValueM
+    VTable : TableM → ValueM
+
+  pub data ItemM : Type 0 where
+    make_item : error-Span → ValueM → ItemM
+
+  pub data ArrayM : Type 0 where
+    make_array : Items → Bool → ArrayM
+
+  pub data EntryM : Type 0 where
+    make_entry : error-Span → ItemM → EntryM
+
+  pub data TableM : Type 0 where
+    make_table : Entries → Bool → Bool → Bool → TableM
+
+  pub data Items : Type 0 where
+    items_nil : Items
+    items_cons : ItemM → Items → Items
+
+  pub data Entries : Type 0 where
+    entries_nil : Entries
+    entries_cons : List ℕ → EntryM → Entries → Entries
+
+abbrev pub items_of : List ItemM → Items
+items_of [] = items_nil
+items_of (item ∷ rest) = items_cons item (items_of rest)
+
+abbrev pub items_list : Items → List ItemM
+items_list items_nil = []
+items_list (items_cons item rest) = item ∷ items_list rest
+
+abbrev pub entries_of : List (List ℕ × EntryM) → Entries
+entries_of [] = entries_nil
+entries_of ((key, entry) ∷ rest) = entries_cons key entry (entries_of rest)
+
+abbrev pub entries_list : Entries → List (List ℕ × EntryM)
+entries_list entries_nil = []
+entries_list (entries_cons key entry rest) = (key, entry) ∷ entries_list rest
+
+abbrev mutual
+  pub size_value : ValueM → ℕ
+  size_value (VString _) = 1
+  size_value (VInteger _) = 1
+  size_value (VFloat _) = 1
+  size_value (VBoolean _) = 1
+  size_value (VDatetime _) = 1
+  size_value (VArray array) = suc (size_array array)
+  size_value (VTable table) = suc (size_table table)
+
+  pub size_item : ItemM → ℕ
+  size_item (make_item _ value) = suc (size_value value)
+
+  pub size_array : ArrayM → ℕ
+  size_array (make_array items _) = suc (size_items items)
+
+  pub size_entry : EntryM → ℕ
+  size_entry (make_entry _ item) = suc (size_item item)
+
+  pub size_table : TableM → ℕ
+  size_table (make_table entries _ _ _) = suc (size_entries entries)
+
+  pub size_items : Items → ℕ
+  size_items items_nil = 0
+  size_items (items_cons item rest) = size_item item + size_items rest
+
+  pub size_entries : Entries → ℕ
+  size_entries entries_nil = 0
+  size_entries (entries_cons _ entry rest) = size_entry entry + size_entries rest
+
+abbrev pub size_item_list : List ItemM → ℕ
+size_item_list items = size_items (items_of items)
+
+abbrev pub size_entry_list : List (List ℕ × EntryM) → ℕ
+size_entry_list entries = size_entries (entries_of entries)
+
+-- Read each model's fields back, in the order the struct or enum declares them.
+abbrev pub Value-fields : ValueM →
+    ((List ℕ × Unit {0}) ⊎
+    ((value-Integer × Unit {0}) ⊎
+    ((List ℕ × Unit {0}) ⊎
+    ((Bool × Unit {0}) ⊎
+    ((datetime-Datetime × Unit {0}) ⊎
+    ((ArrayM × Unit {0}) ⊎
+    ((TableM × Unit {0}) ⊎ ⊥)))))))
+Value-fields (VString text) = inl (text, tt)
+Value-fields (VInteger integer) = inr (inl (integer, tt))
+Value-fields (VFloat text) = inr (inr (inl (text, tt)))
+Value-fields (VBoolean bit) = inr (inr (inr (inl (bit, tt))))
+Value-fields (VDatetime when) = inr (inr (inr (inr (inl (when, tt)))))
+Value-fields (VArray array) = inr (inr (inr (inr (inr (inl (array, tt))))))
+Value-fields (VTable table) = inr (inr (inr (inr (inr (inr (inl (table, tt)))))))
+
+abbrev pub Item-fields : ItemM → (error-Span × (ValueM × Unit {0})) ⊎ ⊥
+Item-fields (make_item span value) = inl (span, (value, tt))
+
+abbrev pub Array-fields : ArrayM → (List ItemM × (Bool × Unit {0})) ⊎ ⊥
+Array-fields (make_array items of_tables) = inl (items_list items, (of_tables, tt))
+
+abbrev pub Entry-fields : EntryM → (error-Span × (ItemM × Unit {0})) ⊎ ⊥
+Entry-fields (make_entry key_span item) = inl (key_span, (item, tt))
+
+abbrev pub Table-fields : TableM →
+    (List (List ℕ × EntryM) × (Bool × (Bool × (Bool × Unit {0})))) ⊎ ⊥
+Table-fields (make_table entries implicit dotted inline) =
+    inl (entries_list entries, (implicit, (dotted, (inline, tt))))

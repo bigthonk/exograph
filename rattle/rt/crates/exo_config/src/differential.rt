@@ -1,0 +1,606 @@
+//! Differential tests: this crate and its Rust twin, `//rust/crates/exo_config`, give
+//! the same answers on the same inputs. The twin's crate root is a `.rs` file, so it
+//! is unconfined, and so are these tests.
+
+#![dialect(Rust)]
+
+use exo_access::VaultKind;
+
+use crate::cases::cases;
+use crate::config::*;
+use crate::init::*;
+use crate::value::Value;
+use crate::{document, parse_toml, plain};
+
+/// Undoes the harness's escaping: `\\`, `\n`, `\r`, `\t` and `\u{hex}`.
+#[partial]
+fn unescape(text: &str) -> String {
+    let mut out = String::new();
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('r') => out.push('\r'),
+            Some('t') => out.push('\t'),
+            Some('\\') => out.push('\\'),
+            Some('u') => {
+                let mut hex = String::new();
+                while let Some(h) = chars.next() {
+                    if h == '}' {
+                        break;
+                    }
+                    if h != '{' {
+                        hex.push(h);
+                    }
+                }
+                let code = u32::from_str_radix(&hex, 16).unwrap_or(0);
+                if let Some(ch) = char::from_u32(code) {
+                    out.push(ch);
+                }
+            }
+            Some(other) => out.push(other),
+            None => {}
+        }
+    }
+    out
+}
+
+#[partial]
+fn dump_native(value: &Value, out: &mut String) {
+    match value {
+        Value::String(s) => out.push_str(&format!("s{s:?}")),
+        Value::Integer(i) => out.push_str(&format!("i{}:{}", i.radix, i.digits)),
+        Value::Float(f) => out.push_str(&format!("f{f:?}")),
+        Value::Boolean(b) => out.push_str(&format!("b{b}")),
+        Value::Datetime(d) => out.push_str(&format!("d{d}")),
+        Value::Array(a) => {
+            out.push_str(if a.of_tables { "[[" } else { "[" });
+            for item in &a.items {
+                out.push_str(&format!("{}..{}:", item.span.start, item.span.end));
+                dump_native(&item.value, out);
+                out.push(',');
+            }
+            out.push(']');
+        }
+        Value::Table(t) => {
+            out.push_str(&format!("{{{}{}{}:", t.implicit, t.dotted, t.inline));
+            for (key, entry) in &t.entries {
+                out.push_str(&format!(
+                    "{}..{}:{key:?}={}..{}:",
+                    entry.key_span.start,
+                    entry.key_span.end,
+                    entry.item.span.start,
+                    entry.item.span.end
+                ));
+                dump_native(&entry.item.value, out);
+                out.push(',');
+            }
+            out.push('}');
+        }
+    }
+}
+
+#[partial]
+#[unconfined]
+fn dump_twin(value: &exo_config::Value, out: &mut String) {
+    match value {
+        exo_config::Value::String(s) => out.push_str(&format!("s{s:?}")),
+        exo_config::Value::Integer(i) => out.push_str(&format!("i{}:{}", i.radix, i.digits)),
+        exo_config::Value::Float(f) => out.push_str(&format!("f{f:?}")),
+        exo_config::Value::Boolean(b) => out.push_str(&format!("b{b}")),
+        exo_config::Value::Datetime(d) => out.push_str(&format!("d{d}")),
+        exo_config::Value::Array(a) => {
+            out.push_str(if a.of_tables { "[[" } else { "[" });
+            for item in &a.items {
+                out.push_str(&format!("{}..{}:", item.span.start, item.span.end));
+                dump_twin(&item.value, out);
+                out.push(',');
+            }
+            out.push(']');
+        }
+        exo_config::Value::Table(t) => {
+            out.push_str(&format!("{{{}{}{}:", t.implicit, t.dotted, t.inline));
+            for (key, entry) in &t.entries {
+                out.push_str(&format!(
+                    "{}..{}:{key:?}={}..{}:",
+                    entry.key_span.start,
+                    entry.key_span.end,
+                    entry.item.span.start,
+                    entry.item.span.end
+                ));
+                dump_twin(&entry.item.value, out);
+                out.push(',');
+            }
+            out.push('}');
+        }
+    }
+}
+
+#[partial]
+fn toml_native(doc: &str) -> String {
+    let table = match document::parse(doc) {
+        Ok(table) => table,
+        Err(e) => return format!("err {}", e.render(doc)),
+    };
+    let mut out = String::new();
+    dump_native(&Value::Table(table.clone()), &mut out);
+    if let Err(e) = plain::check_plain(&table) {
+        return format!("err {} tree {out}", e.render(doc));
+    }
+    format!("ok {out}")
+}
+
+#[partial]
+#[unconfined]
+fn toml_twin(doc: &str) -> String {
+    let table = match exo_config::document::parse(doc) {
+        Ok(table) => table,
+        Err(e) => return format!("err {}", e.render(doc)),
+    };
+    let mut out = String::new();
+    dump_twin(&exo_config::Value::Table(table.clone()), &mut out);
+    if let Err(e) = exo_config::plain::check_plain(&table) {
+        return format!("err {} tree {out}", e.render(doc));
+    }
+    format!("ok {out}")
+}
+
+#[partial]
+#[unconfined]
+fn config_native(doc: &str) -> String {
+    match Config::parse(doc) {
+        Ok(c) => format!("ok {}", config_dump_native(&c)),
+        Err(e) => format!("err {e}"),
+    }
+}
+
+/// Every typed field the two crates must agree on, not only the counts.
+#[partial]
+#[unconfined]
+fn config_dump_native(c: &Config) -> String {
+    let mut s = format!(
+        "principal={:?} max={} poll={} commit={}\n",
+        c.principal, c.max_text_bytes, c.poll_seconds, c.commit_seconds
+    );
+    for r in &c.repos {
+        s.push_str(&format!("repo {:?} {:?} {:?}\n", r.id, r.url, r.refs));
+    }
+    for (n, p) in &c.people {
+        s.push_str(&format!("person {:?} {:?}\n", n, p.teams));
+    }
+    for (n, a) in &c.agents {
+        let mut ceiling: Vec<String> = Vec::new();
+        for kind in VaultKind::ALL {
+            if a.ceiling.allows(kind) {
+                ceiling.push(kind.as_str().to_string());
+            }
+        }
+        ceiling.sort();
+        s.push_str(&format!(
+            "agent {:?} {:?} {} {:?} {:?} {:?} {:?}\n",
+            n, a.kind, a.owner, a.teams, ceiling, a.model, a.harness
+        ));
+    }
+    for (n, k) in &c.legacy {
+        s.push_str(&format!("legacy {n:?} {k:?}\n"));
+    }
+    for (team, members) in c.teams() {
+        let names: Vec<String> = members.iter().map(|m| m.to_string()).collect();
+        s.push_str(&format!("team {team:?} {names:?}\n"));
+    }
+    s
+}
+
+#[partial]
+#[unconfined]
+fn config_twin(doc: &str) -> String {
+    match exo_config::Config::parse(doc) {
+        Ok(c) => format!("ok {}", config_dump_twin(&c)),
+        Err(e) => format!("err {e}"),
+    }
+}
+
+#[partial]
+#[unconfined]
+fn config_dump_twin(c: &exo_config::Config) -> String {
+    let mut s = format!(
+        "principal={:?} max={} poll={} commit={}\n",
+        c.principal, c.max_text_bytes, c.poll_seconds, c.commit_seconds
+    );
+    for r in &c.repos {
+        s.push_str(&format!("repo {:?} {:?} {:?}\n", r.id, r.url, r.refs));
+    }
+    for (n, p) in &c.people {
+        s.push_str(&format!("person {:?} {:?}\n", n, p.teams));
+    }
+    for (n, a) in &c.agents {
+        let mut ceiling: Vec<String> = Vec::new();
+        for kind in VaultKind::ALL {
+            if a.ceiling.allows(kind) {
+                ceiling.push(kind.as_str().to_string());
+            }
+        }
+        ceiling.sort();
+        s.push_str(&format!(
+            "agent {:?} {:?} {} {:?} {:?} {:?} {:?}\n",
+            n, a.kind, a.owner, a.teams, ceiling, a.model, a.harness
+        ));
+    }
+    for (n, k) in &c.legacy {
+        s.push_str(&format!("legacy {n:?} {k:?}\n"));
+    }
+    for (team, members) in c.teams() {
+        let names: Vec<String> = members.iter().map(|m| m.to_string()).collect();
+        s.push_str(&format!("team {team:?} {names:?}\n"));
+    }
+    s
+}
+
+/// How many tables and arrays sit under `value`. A scalar is 0.
+#[partial]
+fn value_depth(value: &Value) -> usize {
+    match value {
+        Value::Array(array) => {
+            let mut deepest = 0;
+            for item in &array.items {
+                let depth = value_depth(&item.value);
+                if depth > deepest {
+                    deepest = depth;
+                }
+            }
+            deepest + 1
+        }
+        Value::Table(table) => table_depth(table) + 1,
+        _ => 0,
+    }
+}
+
+#[partial]
+fn table_depth(table: &crate::value::Table) -> usize {
+    let mut deepest = 0;
+    for (_, entry) in &table.entries {
+        let depth = value_depth(&entry.item.value);
+        if depth > deepest {
+            deepest = depth;
+        }
+    }
+    deepest
+}
+
+/// The document parses, and the finished table is deeper than the limit of 80.
+#[partial]
+fn assert_deeper_than_limit(doc: &str) {
+    match parse_toml(doc) {
+        Ok(table) => assert!(table_depth(&table) > 80),
+        Err(_) => assert!(false),
+    }
+}
+
+#[partial]
+#[unconfined]
+fn same_doc(doc: &str) {
+    assert!(toml_native(doc) == toml_twin(doc), "TOML layer");
+    assert!(config_native(doc) == config_twin(doc), "typed layer");
+    assert!(parse_toml(doc).is_ok() == exo_config::parse_toml(doc).is_ok());
+    match (Config::parse(doc), exo_config::Config::parse(doc)) {
+        (Ok(native), Ok(twin)) => {
+            assert!(native.org == twin.org, "org");
+            assert!(native.write_config() == twin.write_config(), "write_config");
+        }
+        (Err(_), Err(_)) => {}
+        _ => assert!(false, "typed layer disagreed"),
+    }
+}
+
+/// The twin's recorded corpus: both layers, same accept/refuse and same dump.
+#[test]
+#[partial]
+#[unconfined]
+fn differential_reference_corpus()
+    panics_only_if { ⊤ }
+{
+    let mut doc = String::new();
+    let mut n = 0;
+    let corpus = cases();
+    for line in corpus.lines() {
+        if let Some(rest) = line.strip_prefix("D ") {
+            doc = unescape(rest);
+        } else if line == "D" {
+            doc = String::new();
+        } else if line.starts_with("T ") || line.starts_with("C ") {
+            same_doc(&doc);
+            n += 1;
+        }
+    }
+    assert!(n > 500);
+}
+
+/// Defaults of a minimal schema-2 file, and the same defaults on the twin.
+#[test]
+#[partial]
+#[unconfined]
+fn differential_defaults()
+    panics_only_if { ⊤ }
+{
+    let doc = "schema = 2\norganisation = \"alex\"\n";
+    same_doc(doc);
+    match Config::parse(doc) {
+        Ok(c) => {
+            assert!(c.max_text_bytes == DEFAULT_MAX_TEXT_BYTES);
+            assert!(c.poll_seconds == DEFAULT_POLL_SECONDS);
+            assert!(c.commit_seconds == DEFAULT_COMMIT_SECONDS);
+        }
+        Err(_) => assert!(false),
+    }
+    match exo_config::Config::parse(doc) {
+        Ok(c) => {
+            assert!(c.max_text_bytes == exo_config::DEFAULT_MAX_TEXT_BYTES);
+            assert!(c.poll_seconds == exo_config::DEFAULT_POLL_SECONDS);
+            assert!(c.commit_seconds == exo_config::DEFAULT_COMMIT_SECONDS);
+        }
+        Err(_) => assert!(false),
+    }
+}
+
+/// Hostile mutations of a few seeds: both crates accept or refuse together.
+#[test]
+#[partial]
+#[unconfined]
+fn differential_hostile_mutations()
+    panics_only_if { ⊤ }
+{
+    let seeds = [
+        "schema = 2\norganisation = \"larkspur\"\n",
+        "a = [1, {b = \"x\"}, 1979-05-27, 0x1F, -1.5e3]\n",
+        "schema = 1\nprincipal = \"alex\"\n",
+        "schema = 2\norganisation = \"larkspur\"\n\n[[repo]]\nurl = \"git@github.com:acme/payments.git\"\nrefs = [\"HEAD\"]\n\n[people.alice]\nteams = [\"platform\"]\n\n[agents.juno]\nkind = \"ai\"\nowner = \"team:platform\"\nteams = [\"platform\"]\n\n[legacy]\nalex = \"human\"\n",
+    ];
+    let pieces = ["", "\"", "'", "[", "]", "{", "}", "=", ".", ",", "\n", "#", "\\", "é"];
+    for seed in seeds {
+        for (at, _) in seed.char_indices() {
+            for piece in pieces {
+                let mut doc = String::from(&seed[..at]);
+                doc.push_str(piece);
+                doc.push_str(&seed[at..]);
+                same_doc(&doc);
+            }
+        }
+    }
+}
+
+/// Nesting at and past the limit of 80: arrays, inline tables, dotted keys, headers,
+/// and those limits combined. The limits are independent, so a combination can nest
+/// deeper than 80 in the finished table and still parse.
+#[test]
+#[partial]
+#[unconfined]
+fn differential_nesting_limit()
+    panics_only_if { ⊤ }
+{
+    for n in [0, 1, 79, 80, 81, 82, 200] {
+        let mut arrays = String::from("a = ");
+        let mut i = 0;
+        while i < n {
+            arrays.push('[');
+            i += 1;
+        }
+        arrays.push('1');
+        i = 0;
+        while i < n {
+            arrays.push(']');
+            i += 1;
+        }
+        arrays.push('\n');
+        same_doc(&arrays);
+
+        let mut inline = String::from("a = ");
+        i = 0;
+        while i < n {
+            inline.push_str("{b=");
+            i += 1;
+        }
+        inline.push('1');
+        i = 0;
+        while i < n {
+            inline.push('}');
+            i += 1;
+        }
+        inline.push('\n');
+        same_doc(&inline);
+
+        let mut dotted = String::new();
+        i = 0;
+        while i < n {
+            dotted.push_str("a.");
+            i += 1;
+        }
+        dotted.push_str("x = 1\n");
+        same_doc(&dotted);
+
+        let mut header = String::from("[");
+        i = 0;
+        while i < n {
+            if i > 0 {
+                header.push('.');
+            }
+            header.push('a');
+            i += 1;
+        }
+        header.push_str("]\nx = 1\n");
+        same_doc(&header);
+
+        // Dotted keys inside nested inline tables. Each limit is checked on its own.
+        let mut mixed = String::from("a = ");
+        if n == 0 {
+            mixed.push_str("1\n");
+        } else {
+            // n inline tables. The innermost holds the dotted key, so the last
+            // opener is `{` and not `{b=`: `b=` would make the dotted key a value.
+            i = 1;
+            while i < n {
+                mixed.push_str("{b=");
+                i += 1;
+            }
+            mixed.push('{');
+            i = 0;
+            while i < n {
+                if i > 0 {
+                    mixed.push('.');
+                }
+                mixed.push('c');
+                i += 1;
+            }
+            mixed.push_str(" = 1");
+            i = 0;
+            while i < n {
+                mixed.push('}');
+                i += 1;
+            }
+            mixed.push('\n');
+        }
+        same_doc(&mixed);
+        if n == 79 || n == 80 {
+            assert_deeper_than_limit(&mixed);
+        }
+
+        // A header, a dotted key, and nested arrays in one document.
+        let mut combo = String::new();
+        if n == 0 {
+            combo.push_str("x = 1\n");
+        } else {
+            combo.push('[');
+            i = 0;
+            while i < n {
+                if i > 0 {
+                    combo.push('.');
+                }
+                combo.push('h');
+                i += 1;
+            }
+            combo.push_str("]\n");
+            i = 0;
+            while i < n {
+                if i > 0 {
+                    combo.push('.');
+                }
+                combo.push('k');
+                i += 1;
+            }
+            combo.push_str(" = ");
+            i = 0;
+            while i < n {
+                combo.push('[');
+                i += 1;
+            }
+            combo.push('1');
+            i = 0;
+            while i < n {
+                combo.push(']');
+                i += 1;
+            }
+            combo.push('\n');
+        }
+        same_doc(&combo);
+
+        // Array-of-tables header.
+        let mut aot = String::new();
+        if n == 0 {
+            aot.push_str("[t]\nx = 1\n");
+        } else {
+            aot.push_str("[[");
+            i = 0;
+            while i < n {
+                if i > 0 {
+                    aot.push('.');
+                }
+                aot.push('t');
+                i += 1;
+            }
+            aot.push_str("]]\nx = 1\n");
+        }
+        same_doc(&aot);
+    }
+
+    // 50 inline tables, then a 40-segment dotted key. Both limits allow it.
+    // The innermost inline table is 50 deep, and the dotted key adds 39 more
+    // tables, so the finished table is deeper than 80.
+    let mut deep = String::from("a = ");
+    let mut level = 1;
+    while level < 50 {
+        deep.push_str("{b=");
+        level += 1;
+    }
+    deep.push('{');
+    let mut seg = 0;
+    while seg < 40 {
+        if seg > 0 {
+            deep.push('.');
+        }
+        deep.push('c');
+        seg += 1;
+    }
+    deep.push_str(" = 1");
+    level = 0;
+    while level < 50 {
+        deep.push('}');
+        level += 1;
+    }
+    deep.push('\n');
+    same_doc(&deep);
+    assert_deeper_than_limit(&deep);
+}
+
+/// The writer quotes strings the same way, and the quoted text parses back.
+#[test]
+#[partial]
+#[unconfined]
+fn differential_toml_string()
+    panics_only_if { ⊤ }
+{
+    let samples = [
+        "",
+        "acme corp",
+        "it's",
+        "say \"hi\"",
+        "a\\b",
+        "a\nb",
+        "tab\there",
+        "é",
+    ];
+    for text in samples {
+        assert!(toml_string(text) == exo_config::toml_string(text));
+        let doc = format!("a = {}\n", toml_string(text));
+        same_doc(&doc);
+    }
+}
+
+/// Repository ids from URLs.
+#[test]
+#[partial]
+#[unconfined]
+fn differential_repo_ids()
+    panics_only_if { ⊤ }
+{
+    let urls = [
+        "git@github.com:acme/payments.git",
+        "https://github.com/acme/payments.git",
+        "file:///srv/git/payments.git",
+        "/srv/git/payments.git",
+        "../fixtures/payments",
+        "",
+        "https://github.com",
+    ];
+    for url in urls {
+        match (repo_id_from_url(url), exo_config::repo_id_from_url(url)) {
+            (Ok(a), Ok(b)) => assert!(a == b),
+            (Err(a), Err(b)) => assert!(a.to_string() == b.to_string()),
+            _ => assert!(false),
+        }
+        assert!(is_local_path(url) == exo_config::is_local_path(url));
+        assert!(is_agent_name(url) == exo_config::is_agent_name(url));
+    }
+}

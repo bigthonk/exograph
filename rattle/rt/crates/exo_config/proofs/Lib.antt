@@ -1,0 +1,192 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+
+-- Default tactic. Open goals that it leaves are answered below or recorded in NOTES.md.
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_powers
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other, at_set_same
+from native.List use get_elem?, get_elem?-eq-get_or as get_elem_get_or, length-set
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from RattleDescriptions.Calls use ThisCall
+from RattleGenerated.Prelude use Bool
+from Rattle.alloc.contracts {𝓁} use alloc-impl-Allocator-for-Global-members
+from Rattle.core.specs.Traits.Iterator use YieldsFirstBy
+from Rattle.std.specs.Collections.BTree use both_now
+from Rattle.std.specs.Collections.Walking use Reads
+from Rattle.exo_config_rt.contracts use
+    value-Array-make-Array, value-Entry-Value, value-Item-Value, value-Table-make-Table
+from Rattle.exo_config_rt.crate.needs use
+    value-impl-Clone-for-Array-clone-clone-ends-goal,
+    value-impl-Clone-for-Table-clone-clone-2-smaller-goal,
+    value-impl-Clone-for-Table-clone-loop-key-preserved-goal,
+    value-impl-Drop-for-Array-drop-drop-value-items-ends-goal,
+    value-impl-Drop-for-Table-drop-drop-value-entries-ends-goal
+from Rattle.exo_config_rt.specs use
+    entries_of, items_of, make_array, make_table, size_entries, size_entry, size_item, size_items,
+    size_array, size_table
+from std.List use IsSuffix, IsSuffix-trans, List, suffix-cons, [], ◌++◌, ◌∷◌
+from std.Option use none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (
+    auto,
+    with_powers,
+    with_elements,
+    at_set_other,
+    at_set_same,
+    get_elem_get_or,
+    length-set,
+)
+
+-- `Global` ends every allocation, whatever the size and alignment.
+global_ends : (call : ThisCall) →
+    ((a : _) (size align : ℕ) → alloc-impl-Allocator-for-Global-members.allocate-total_if call a size align)
+    × (((a : _) (p : _) (size align : ℕ) → alloc-impl-Allocator-for-Global-members.deallocate-total_if call a p size align)
+      × (((a : _) (size align : ℕ) → alloc-impl-Allocator-for-Global-members.allocate_zeroed-total_if call a size align)
+        × (((a : _) (p : _) (size new align : ℕ) → alloc-impl-Allocator-for-Global-members.reallocate-total_if call a p size new align)
+          × Unit {𝓁})))
+global_ends _ = (λ _ _ _. cc, (λ _ _ _ _. cc, (λ _ _ _. cc, (λ _ _ _ _ _. cc, tt))))
+
+-- An item in the list is no larger than the list's size.
+item_within : (items : List value-Item-Value) (index : ℕ) (item : value-Item-Value)
+    → get_elem? items index ≡ some item
+    → size_item item ≤ size_items (items_of items)
+item_within [] _ item found = absurd (none-ne-some item found)
+item_within (first ∷ rest) zero item found =
+    let same : size_item item ≡ size_item first = ap size_item (sym (some-injective first item found)) in
+    omega only same
+item_within (_ ∷ rest) (suc index) item found =
+    let later = item_within rest index item found in
+    omega only later
+
+-- An entry in the map is no larger than the map's size.
+entry_within : (entries : List (List ℕ × value-Entry-Value)) (index : ℕ)
+    (pair : List ℕ × value-Entry-Value)
+    → get_elem? entries index ≡ some pair
+    → size_entry pair.1 ≤ size_entries (entries_of entries)
+entry_within [] _ pair found = absurd (none-ne-some pair found)
+entry_within ((key, entry) ∷ rest) zero pair found =
+    let same : size_entry pair.1 ≡ size_entry entry =
+        ap (λ it. size_entry it.1) (sym (some-injective (key, entry) pair found)) in
+    omega only same
+entry_within (_ ∷ rest) (suc index) pair found =
+    let later = entry_within rest index pair found in
+    omega only later
+
+item_below_array : (items : List value-Item-Value) (flag : Bool) (index : ℕ) (item : value-Item-Value)
+    → get_elem? items index ≡ some item
+    → size_item item < size_array (make_array (items_of items) flag)
+item_below_array items _ index item found =
+    let within = item_within items index item found in
+    omega only within
+
+entry_below_table : (entries : List (List ℕ × value-Entry-Value))
+    (implicit dotted inline : Bool) (index : ℕ) (pair : List ℕ × value-Entry-Value)
+    → get_elem? entries index ≡ some pair
+    → size_entry pair.1 < size_table (make_table (entries_of entries) implicit dotted inline)
+entry_below_table entries _ _ _ index pair found =
+    let within = entry_within entries index pair found in
+    omega only within
+
+pub value-impl-Drop-for-Array-drop-drop-value-items-ends :
+    value-impl-Drop-for-Array-drop-drop-value-items-ends-goal {𝓁}
+value-impl-Drop-for-Array-drop-drop-value-items-ends known ends limit within =
+    let fields = known.fields_of-value in
+    let same : known.args.self ≡ value-Array-make-Array {𝓁} fields.items fields.of_tables =
+        sym known.end-self ∙ fields.is in
+    let sized : size_array known.args.self ≡ size_array (make_array (items_of fields.items) fields.of_tables) =
+        ap size_array same in
+    (λ index item found.
+        let smaller = item_below_array fields.items fields.of_tables index item found in
+        let below : size_item item < limit = omega only (smaller, sized, within) in
+        (cc, below),
+      global_ends known.this-call,
+      cc)
+
+pub value-impl-Clone-for-Array-clone-clone-ends :
+    value-impl-Clone-for-Array-clone-clone-ends-goal {𝓁}
+value-impl-Clone-for-Array-clone-clone-ends known ends limit within =
+    let fields = known.fields_of-self in
+    let same : known.args.self.now ≡ value-Array-make-Array {𝓁} fields.items fields.of_tables = fields.is in
+    let sized : size_array known.args.self.now ≡ size_array (make_array (items_of fields.items) fields.of_tables) =
+        ap size_array same in
+    (λ index item found.
+        let smaller = item_below_array fields.items fields.of_tables index item found in
+        let below : size_item item < limit = omega only (smaller, sized, within) in
+        (cc, below),
+      global_ends known.this-call)
+
+pub value-impl-Drop-for-Table-drop-drop-value-entries-ends :
+    value-impl-Drop-for-Table-drop-drop-value-entries-ends-goal {𝓁}
+value-impl-Drop-for-Table-drop-drop-value-entries-ends known ends limit within =
+    let fields = known.fields_of-value in
+    let same : known.args.self ≡ value-Table-make-Table {𝓁} fields.entries fields.implicit fields.dotted fields.inline =
+        sym known.end-self ∙ fields.is in
+    let sized : size_table known.args.self
+          ≡ size_table (make_table (entries_of fields.entries) fields.implicit fields.dotted fields.inline) =
+        ap size_table same in
+    λ index pair found.
+        let smaller = entry_below_table fields.entries fields.implicit fields.dotted fields.inline index pair found in
+        let below : size_entry pair.1 < limit = omega only (smaller, sized, within) in
+        (cc, (cc, below))
+
+-- A pair at the head of a suffix is smaller than the whole table.
+suffix_entry_smaller-front : (front all left : List (List ℕ × value-Entry-Value))
+    (pair : List ℕ × value-Entry-Value) (rest : List (List ℕ × value-Entry-Value))
+    → front ++ left ≡ all
+    → left ≡ pair ∷ rest
+    → size_entry pair.1 < suc (size_entries (entries_of all))
+suffix_entry_smaller-front [] all left pair rest joined head =
+    let same : all ≡ pair ∷ rest = sym joined ∙ head in
+    let sized : size_entries (entries_of all) ≡ size_entry pair.1 + size_entries (entries_of rest) =
+        ap (λ entries. size_entries (entries_of entries)) same in
+    omega only sized
+suffix_entry_smaller-front (first ∷ front) all left pair rest joined head =
+    let tail : front ++ left ≡ _ = refl in
+    let later = suffix_entry_smaller-front front (front ++ left) left pair rest refl head in
+    let split : all ≡ first ∷ (front ++ left) = sym joined in
+    let sized : size_entries (entries_of all)
+          ≡ size_entry first.1 + size_entries (entries_of (front ++ left)) =
+        ap (λ entries. size_entries (entries_of entries)) split in
+    omega only (later, sized)
+
+suffix_entry_smaller : (all left : List (List ℕ × value-Entry-Value))
+    (pair : List ℕ × value-Entry-Value) (rest : List (List ℕ × value-Entry-Value))
+    → IsSuffix left all
+    → left ≡ pair ∷ rest
+    → size_entry pair.1 < suc (size_entries (entries_of all))
+suffix_entry_smaller all left pair rest (front, joined) head =
+    suffix_entry_smaller-front front all left pair rest joined head
+
+pub value-impl-Clone-for-Table-clone-clone-2-smaller :
+    value-impl-Clone-for-Table-clone-clone-2-smaller-goal {𝓁}
+value-impl-Clone-for-Table-clone-clone-2-smaller known ends =
+    let fields = known.fields_of-self in
+    let stepped = subst
+        (λ result. Reads (YieldsFirstBy both_now) known.loop-key.key-iterator result known.borrow-next.new)
+        known.in-Some.is known.next.ensures.value.lower in
+    let yielded : known.loop-key.key-iterator.left
+          ≡ (known.in-Some.field-0.0.now, known.in-Some.field-0.1.now) ∷ known.borrow-next.new.left =
+        stepped.0 in
+    let smaller = suffix_entry_smaller fields.entries known.loop-key.key-iterator.left
+        (known.in-Some.field-0.0.now, known.in-Some.field-0.1.now) known.borrow-next.new.left
+        known.loop-key.invariant yielded in
+    let same : known.args.self.now ≡ value-Table-make-Table {𝓁} fields.entries fields.implicit fields.dotted fields.inline =
+        fields.is in
+    let sized : size_table known.args.self.now
+          ≡ suc (size_entries (entries_of fields.entries)) =
+        ap size_table same in
+    omega only (smaller, sized)
+
+pub value-impl-Clone-for-Table-clone-loop-key-preserved :
+    value-impl-Clone-for-Table-clone-loop-key-preserved-goal {𝓁}
+value-impl-Clone-for-Table-clone-loop-key-preserved known =
+    let stepped = subst
+        (λ result. Reads (YieldsFirstBy both_now) known.loop-key.key-iterator result known.borrow-next.new)
+        known.in-Some.is known.next.ensures.value.lower in
+    let yielded : known.loop-key.key-iterator.left
+          ≡ (known.in-Some.field-0.0.now, known.in-Some.field-0.1.now) ∷ known.borrow-next.new.left =
+        stepped.0 in
+    let tail : IsSuffix known.borrow-next.new.left known.loop-key.key-iterator.left =
+        subst (λ left. IsSuffix known.borrow-next.new.left left) (sym yielded)
+          (suffix-cons (known.in-Some.field-0.0.now, known.in-Some.field-0.1.now) known.borrow-next.new.left) in
+    IsSuffix-trans tail known.loop-key.invariant

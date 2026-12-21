@@ -1,0 +1,53 @@
+//! exo_config_rt: `exograph.toml` in native Rattle. A TOML 1.1 reader, the typed
+//! configuration, and the text `exograph init` writes. Native twin of
+//! `//rust/crates/exo_config` (issue #10). Same answers on the same inputs.
+//!
+//! The TOML layer (`parse_toml` and the modules it uses) is total: every function
+//! ends, and plain Rattle makes overflow, indices and slices proof obligations.
+//! `DEPTH_LIMIT` (80) bounds each array or inline table the builder opens, and each
+//! dotted key. It does not bound the depth of the finished table: dotted keys inside
+//! inline tables can nest deeper, as the twin's `plain` walk already allows for.
+//! Defaults of a successful `Config::parse` are the constants
+//! `DEFAULT_MAX_TEXT_BYTES`, `DEFAULT_POLL_SECONDS` and `DEFAULT_COMMIT_SECONDS`
+//! when the keys are absent.
+//!
+//! `Config::parse` and the writer call `//rust/crates/exo_access` and
+//! `//rust/crates/exo_write`. Those crates have `.rs` roots, so their functions are
+//! unconfined, and callers cannot be `#[total]`. `Config::load` and `init` also do IO.
+
+#![targets("x86_64-linux")]
+#![total]
+
+pub mod config;
+pub mod datetime;
+pub mod document;
+pub mod error;
+pub mod events;
+pub mod init;
+pub mod lexer;
+pub mod plain;
+pub mod raw;
+pub mod scalar;
+pub mod strings;
+pub mod value;
+
+pub use config::{
+    AgentConfig, Config, DEFAULT_COMMIT_SECONDS, DEFAULT_MAX_TEXT_BYTES, DEFAULT_POLL_SECONDS,
+    FILE_NAME, PersonConfig, RepoConfig, SCHEMA_VERSION, is_agent_name, is_local_path,
+    repo_id_from_url, validate_repo_id,
+};
+pub use document::parse as parse_toml;
+pub use error::{Span, TomlError};
+pub use init::{
+    NewRoot, default_root, login_name, name_from_login, repo_url, toml_string, write_config,
+};
+pub use value::{Array, Entry, Integer, Item, Table, Value};
+
+#[cfg(test)]
+mod cases;
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+mod differential;

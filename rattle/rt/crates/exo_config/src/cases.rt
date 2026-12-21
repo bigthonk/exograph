@@ -1,0 +1,1287 @@
+//! The reference corpus from the Rust twin's testdata/reference_cases.txt.
+//! 507 documents with the twin's TOML and typed answers.
+//!
+//! Rattle proves a string constant only up to 65,536 scalars, so the corpus is
+//! stored in chunks and joined by `cases`.
+
+const CHUNK_0: &str = r#"D 
+T ok {}
+C err config: exograph.toml: TOML parse error at line 1, column 1\n  |\n1 | \n  | ^\nmissing field `schema`\n
+D \n
+T ok {}
+C err config: exograph.toml: TOML parse error at line 1, column 1\n  |\n1 | \n  | ^\nmissing field `schema`\n
+D # only a comment
+T ok {}
+D a = 1
+T ok {"a"=i1,}
+C err config: exograph.toml: TOML parse error at line 1, column 1\n  |\n1 | a = 1\n  | ^\nunknown field `a`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D a = 1\n
+T ok {"a"=i1,}
+C err config: exograph.toml: TOML parse error at line 1, column 1\n  |\n1 | a = 1\n  | ^\nunknown field `a`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D a=1\r\nb=2\r\n
+T ok {"a"=i1,"b"=i2,}
+D a = 1\rb = 2
+T err TOML parse error at line 1, column 7\n  |\n1 | a = 1\rb = 2\n  |       ^\ncarriage return must be followed by newline, expected newline\n
+D \u{feff}a = 1\n
+T ok {"a"=i1,}
+D a = "x"\n
+T ok {"a"=s"x",}
+C err config: exograph.toml: TOML parse error at line 1, column 1\n  |\n1 | a = "x"\n  | ^\nunknown field `a`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D a = 'x'\n
+T ok {"a"=s"x",}
+C err config: exograph.toml: TOML parse error at line 1, column 1\n  |\n1 | a = 'x'\n  | ^\nunknown field `a`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D a = """x\ny"""\n
+T ok {"a"=s"x\\ny",}
+D a = '''x\ny'''\n
+T ok {"a"=s"x\\ny",}
+D a = "\\b\\t\\n\\f\\r\\"\\\\\\u00e9\\U0001F600\\e\\x41"\n
+T ok {"a"=s"\\u{8}\\t\\n\\u{c}\\r\\"\\\\\u{e9}\u{1f600}\\u{1b}A",}
+D a = "\\q"\n
+T err TOML parse error at line 1, column 7\n  |\n1 | a = "\\q"\n  |       ^\nmissing escaped value, expected `b`, `e`, `f`, `n`, `r`, `\\`, `"`, `x`, `u`, `U`\n
+D a = "\\u12"\n
+T err TOML parse error at line 1, column 10\n  |\n1 | a = "\\u12"\n  |          ^\ntoo few unicode value digits, expected unicode hexadecimal value\n
+D a = "\\uD800"\n
+T err TOML parse error at line 1, column 8\n  |\n1 | a = "\\uD800"\n  |        ^\ninvalid value, expected unicode hexadecimal value\n
+D a = "unterminated\n
+T err TOML parse error at line 1, column 18\n  |\n1 | a = "unterminated\n  |                  ^\ninvalid basic string, expected `"`\n
+D a = 'unterminated\n
+T err TOML parse error at line 1, column 18\n  |\n1 | a = 'unterminated\n  |                  ^\ninvalid literal string, expected `'`\n
+D a = """unterminated\n
+T err TOML parse error at line 1, column 21\n  |\n1 | a = """unterminated\n  |                     ^\ninvalid multi-line basic string, expected `"`\n
+D a = '''unterminated\n
+T err TOML parse error at line 1, column 21\n  |\n1 | a = '''unterminated\n  |                     ^\ninvalid multi-line literal string, expected `'`\n
+D a = """\\\n   x \\  \n\n  y"""\n
+T ok {"a"=s"x y",}
+D a = """x"""""\n
+T ok {"a"=s"x\\"\\"",}
+D a = '''x'''''\n
+T ok {"a"=s"x''",}
+D a = """"""\n
+T ok {"a"=s"",}
+D a = ''''''\n
+T ok {"a"=s"",}
+D a = "tab\there"\n
+T ok {"a"=s"tab\\there",}
+D a = "ctl\u{1}"\n
+T err TOML parse error at line 1, column 9\n  |\n1 | a = "ctl\u{1}"\n  |         ^\ninvalid basic string, expected non-double-quote visible characters, `\\`\n
+D a = 'ctl\u{1}'\n
+T err TOML parse error at line 1, column 9\n  |\n1 | a = 'ctl\u{1}'\n  |         ^\ninvalid literal string, expected non-single-quote visible characters\n
+D a = "del\u{7f}"\n
+T err TOML parse error at line 1, column 9\n  |\n1 | a = "del\u{7f}"\n  |         ^\ninvalid basic string, expected non-double-quote visible characters, `\\`\n
+D a = "\u{e9} \u{fc} \u{65e5}\u{672c}"\n
+T ok {"a"=s"\u{e9} \u{fc} \u{65e5}\u{672c}",}
+D 'quoted key' = 1\n
+T ok {"quoted key"=i1,}
+D "quoted\\tkey" = 1\n
+T ok {"quoted\\tkey"=i1,}
+D "" = 1\n
+T ok {""=i1,}
+C err config: exograph.toml: TOML parse error at line 1, column 1\n  |\n1 | "" = 1\n  | ^^\nunknown field ``, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D '' = 1\n
+T ok {""=i1,}
+C err config: exograph.toml: TOML parse error at line 1, column 1\n  |\n1 | '' = 1\n  | ^^\nunknown field ``, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D a.b.c = 1\n
+T ok {"a"={"b"={"c"=i1,},},}
+D a . b . c = 1\n
+T ok {"a"={"b"={"c"=i1,},},}
+D a."b c".'d' = 1\n
+T ok {"a"={"b c"={"d"=i1,},},}
+D a..b = 1\n
+T err TOML parse error at line 1, column 3\n  |\n1 | a..b = 1\n  |   ^\nunquoted keys cannot be empty, expected letters, numbers, `-`, `_`\n
+D .a = 1\n
+T err TOML parse error at line 1, column 1\n  |\n1 | .a = 1\n  | ^\nunquoted keys cannot be empty, expected letters, numbers, `-`, `_`\n
+C err config: exograph.toml: TOML parse error at line 1, column 1\n  |\n1 | .a = 1\n  | ^\nunquoted keys cannot be empty, expected letters, numbers, `-`, `_`\n
+D a. = 1\n
+T err TOML parse error at line 1, column 4\n  |\n1 | a. = 1\n  |    ^\nunquoted keys cannot be empty, expected letters, numbers, `-`, `_`\n
+C err config: exograph.toml: TOML parse error at line 1, column 4\n  |\n1 | a. = 1\n  |    ^\nunquoted keys cannot be empty, expected letters, numbers, `-`, `_`\n
+D a = 1\na = 2\n
+T err TOML parse error at line 2, column 1\n  |\n2 | a = 2\n  | ^\nduplicate key\n
+D a.b = 1\na.b = 2\n
+T err TOML parse error at line 2, column 3\n  |\n2 | a.b = 2\n  |   ^\nduplicate key\n
+D a.b = 1\na = 2\n
+T err TOML parse error at line 2, column 1\n  |\n2 | a = 2\n  | ^\nduplicate key\n
+D a = 1\na.b = 2\n
+T err TOML parse error at line 2, column 1\n  |\n2 | a.b = 2\n  | ^\ncannot extend value of type integer with a dotted key\n
+D = 1\n
+T err TOML parse error at line 1, column 1\n  |\n1 | = 1\n  | ^\nunquoted keys cannot be empty, expected letters, numbers, `-`, `_`\n
+C err config: exograph.toml: TOML parse error at line 1, column 1\n  |\n1 | = 1\n  | ^\nunquoted keys cannot be empty, expected letters, numbers, `-`, `_`\n
+D a =\n
+T err TOML parse error at line 1, column 4\n  |\n1 | a =\n  |    ^\nstring values must be quoted, expected literal string\n
+C err config: exograph.toml: TOML parse error at line 1, column 4\n  |\n1 | a =\n  |    ^\nstring values must be quoted, expected literal string\n
+D a = = 1\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = = 1\n  |     ^\nextra `=`, expected nothing\n
+C err config: exograph.toml: TOML parse error at line 1, column 5\n  |\n1 | a = = 1\n  |     ^\nextra `=`, expected nothing\n
+D a\n
+T err TOML parse error at line 1, column 2\n  |\n1 | a\n  |  ^\nkey with no value, expected `=`\n
+C err config: exograph.toml: TOML parse error at line 1, column 2\n  |\n1 | a\n  |  ^\nkey with no value, expected `=`\n
+D a b = 1\n
+T err TOML parse error at line 1, column 3\n  |\n1 | a b = 1\n  |   ^\nkey with no value, expected `=`\n
+C err config: exograph.toml: TOML parse error at line 1, column 3\n  |\n1 | a b = 1\n  |   ^\nkey with no value, expected `=`\n
+D a = 1 b = 2\n
+T err TOML parse error at line 1, column 9\n  |\n1 | a = 1 b = 2\n  |         ^\nunexpected key or value, expected newline, `#`\n
+D a = 1 # c\n
+T ok {"a"=i1,}
+D a = 1 #c\u{1}\n
+T err TOML parse error at line 1, column 9\n  |\n1 | a = 1 #c\u{1}\n  |         ^\ninvalid comment character, expected printable characters\n
+D #c\u{0}\n
+T err TOML parse error at line 1, column 3\n  |\n1 | #c\u{0}\n  |   ^\ninvalid comment character, expected printable characters\n
+C err config: exograph.toml: TOML parse error at line 1, column 3\n  |\n1 | #c\u{0}\n  |   ^\ninvalid comment character, expected printable characters\n
+D a = 0\n
+T ok {"a"=i0,}
+C err config: exograph.toml: TOML parse error at line 1, column 1\n  |\n1 | a = 0\n  | ^\nunknown field `a`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D a = +0\n
+T ok {"a"=i0,}
+C err config: exograph.toml: TOML parse error at line 1, column 1\n  |\n1 | a = +0\n  | ^\nunknown field `a`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D a = -0\n
+T ok {"a"=i0,}
+C err config: exograph.toml: TOML parse error at line 1, column 1\n  |\n1 | a = -0\n  | ^\nunknown field `a`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D a = 42\n
+T ok {"a"=i42,}
+C err config: exograph.toml: TOML parse error at line 1, column 1\n  |\n1 | a = 42\n  | ^\nunknown field `a`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D a = -17\n
+T ok {"a"=i-17,}
+C err config: exograph.toml: TOML parse error at line 1, column 1\n  |\n1 | a = -17\n  | ^\nunknown field `a`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D a = 1_000\n
+T ok {"a"=i1000,}
+D a = 1__0\n
+T err TOML parse error at line 1, column 6\n  |\n1 | a = 1__0\n  |      ^\n`_` may only go between digits, expected nothing\n
+D a = _1\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = _1\n  |     ^\n`_` may only go between digits, expected nothing\n
+C err config: exograph.toml: TOML parse error at line 1, column 5\n  |\n1 | a = _1\n  |     ^\n`_` may only go between digits, expected nothing\n
+D a = 1_\n
+T err TOML parse error at line 1, column 6\n  |\n1 | a = 1_\n  |      ^\n`_` may only go between digits, expected nothing\n
+C err config: exograph.toml: TOML parse error at line 1, column 6\n  |\n1 | a = 1_\n  |      ^\n`_` may only go between digits, expected nothing\n
+D a = 01\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 01\n  |     ^\nunexpected leading zero, expected nothing\n
+C err config: exograph.toml: TOML parse error at line 1, column 5\n  |\n1 | a = 01\n  |     ^\nunexpected leading zero, expected nothing\n
+D a = 0x1F\n
+T ok {"a"=i31,}
+D a = 0X1F\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 0X1F\n  |     ^^\nradix must be lowercase, expected `0x`\n
+D a = 0o17\n
+T ok {"a"=i15,}
+D a = 0b101\n
+T ok {"a"=i5,}
+D a = 0b102\n
+T err TOML parse error at line 1, column 9\n  |\n1 | a = 0b102\n  |         ^\ninvalid binary number\n
+D a = 0xG\n
+T err TOML parse error at line 1, column 7\n  |\n1 | a = 0xG\n  |       ^\ninvalid hexadecimal number\n
+C err config: exograph.toml: TOML parse error at line 1, column 7\n  |\n1 | a = 0xG\n  |       ^\ninvalid hexadecimal number\n
+D a = +0x1\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = +0x1\n  |     ^\nintegers with a radix cannot be signed, expected nothing\n
+D a = 0d9\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 0d9\n  |     ^^\nredundant integer number prefix, expected nothing\n
+C err config: exograph.toml: TOML parse error at line 1, column 5\n  |\n1 | a = 0d9\n  |     ^^\nredundant integer number prefix, expected nothing\n
+D a = 9223372036854775807\n
+T ok {"a"=i9223372036854775807,}
+D a = 9223372036854775808\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 9223372036854775808\n  |     ^^^^^^^^^^^^^^^^^^^\nu64 value was too large\n
+D a = -9223372036854775808\n
+T ok {"a"=i-9223372036854775808,}
+D a = -9223372036854775809\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = -9223372036854775809\n  |     ^^^^^^^^^^^^^^^^^^^^\ninvalid type: integer `-9223372036854775809` as i128, expected any valid TOML value\n
+D a = 18446744073709551615\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 18446744073709551615\n  |     ^^^^^^^^^^^^^^^^^^^^\nu64 value was too large\n
+D a = 18446744073709551616\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 18446744073709551616\n  |     ^^^^^^^^^^^^^^^^^^^^\ninvalid type: integer `18446744073709551616` as i128, expected any valid TOML value\n
+D a = 340282366920938463463374607431768211455\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 340282366920938463463374607431768211455\n  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ninvalid type: integer `340282366920938463463374607431768211455` as u128, expected any valid TOML value\n
+D a = 340282366920938463463374607431768211456\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 340282366920938463463374607431768211456\n  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ninteger number overflowed\n
+D a = 0xFFFFFFFFFFFFFFFF\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 0xFFFFFFFFFFFFFFFF\n  |     ^^^^^^^^^^^^^^^^^^\nu64 value was too large\n
+D a = 0x\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 0x\n  |     ^^\ninteger number overflowed\n
+C err config: exograph.toml: TOML parse error at line 1, column 1\n  |\n1 | a = 0x\n  | ^\nunknown field `a`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D a = 0x_1\n
+T err TOML parse error at line 1, column 7\n  |\n1 | a = 0x_1\n  |       ^\n`_` may only go between digits, expected nothing\n
+D a = 1_a\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 1_a\n  |     ^^^\ninteger number overflowed\n
+C err config: exograph.toml: TOML parse error at line 1, column 1\n  |\n1 | a = 1_a\n  | ^\nunknown field `a`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D a = 1.5\n
+T ok {"a"=f3ff8000000000000,}
+C err config: exograph.toml: TOML parse error at line 1, column 1\n  |\n1 | a = 1.5\n  | ^\nunknown field `a`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D a = -1.5e10\n
+T ok {"a"=fc20bf08eb0000000,}
+D a = 1e400\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 1e400\n  |     ^^^^^\nfloating-point number overflowed\n
+D a = 1.\n
+T err TOML parse error at line 1, column 7\n  |\n1 | a = 1.\n  |       ^\ninvalid fraction, expected digits\n
+C err config: exograph.toml: TOML parse error at line 1, column 7\n  |\n1 | a = 1.\n  |       ^\ninvalid fraction, expected digits\n
+D a = .5\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = .5\n  |     ^\ninvalid mantissa, expected digits\n
+C err config: exograph.toml: TOML parse error at line 1, column 5\n  |\n1 | a = .5\n  |     ^\ninvalid mantissa, expected digits\n
+D a = 1e\n
+T err TOML parse error at line 1, column 7\n  |\n1 | a = 1e\n  |       ^\ninvalid exponent, expected digits\n
+C err config: exograph.toml: TOML parse error at line 1, column 7\n  |\n1 | a = 1e\n  |       ^\ninvalid exponent, expected digits\n
+D a = 1.5.5\n
+T err TOML parse error at line 1, column 8\n  |\n1 | a = 1.5.5\n  |        ^^\ninvalid float, expected nothing\n
+D a = 6E+2\n
+T ok {"a"=f4082c00000000000,}
+D a = 1_0.0_1\n
+T ok {"a"=f4024051eb851eb85,}
+D a = 1._5\n
+T err TOML parse error at line 1, column 7\n  |\n1 | a = 1._5\n  |       ^\n`_` may only go between digits, expected nothing\n
+D a = inf\n
+T ok {"a"=f7ff0000000000000,}
+C err config: exograph.toml: TOML parse error at line 1, column 1\n  |\n1 | a = inf\n  | ^\nunknown field `a`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D a = +inf\n
+T ok {"a"=f7ff0000000000000,}
+D a = -inf\n
+T ok {"a"=ffff0000000000000,}
+D a = nan\n
+T ok {"a"=f7ff8000000000000,}
+C err config: exograph.toml: TOML parse error at line 1, column 1\n  |\n1 | a = nan\n  | ^\nunknown field `a`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D a = -nan\n
+T ok {"a"=ffff8000000000000,}
+D a = +nan\n
+T ok {"a"=f7ff8000000000000,}
+D a = Inf\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = Inf\n  |     ^^^\ninvalid float, expected `inf`\n
+C err config: exograph.toml: TOML parse error at line 1, column 5\n  |\n1 | a = Inf\n  |     ^^^\ninvalid float, expected `inf`\n
+D a = NaN\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = NaN\n  |     ^^^\ninvalid float, expected `nan`\n
+C err config: exograph.toml: TOML parse error at line 1, column 5\n  |\n1 | a = NaN\n  |     ^^^\ninvalid float, expected `nan`\n
+D a = infinity\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = infinity\n  |     ^^^^^^^^\ninvalid float, expected `inf`\n
+D a = true\n
+T ok {"a"=btrue,}
+D a = false\n
+T ok {"a"=bfalse,}
+D a = True\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = True\n  |     ^^^^\ninvalid boolean, expected `true`\n
+D a = FALSE\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = FALSE\n  |     ^^^^^\ninvalid boolean, expected `false`\n
+D a = t\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = t\n  |     ^\ninvalid boolean, expected `true`\n
+C err config: exograph.toml: TOML parse error at line 1, column 5\n  |\n1 | a = t\n  |     ^\ninvalid boolean, expected `true`\n
+D a = yes\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = yes\n  |     ^^^\nstring values must be quoted, expected literal string\n
+C err config: exograph.toml: TOML parse error at line 1, column 5\n  |\n1 | a = yes\n  |     ^^^\nstring values must be quoted, expected literal string\n
+D a = 1979-05-27\n
+T ok {"a"=d1979-05-27,}
+D a = 1979-05-27T07:32:00Z\n
+T ok {"a"=d1979-05-27T07:32:00Z,}
+D a = 1979-05-27 07:32:00\n
+T ok {"a"=d1979-05-27T07:32:00,}
+D a = 1979-05-27T07:32:00.999999-07:00\n
+T ok {"a"=d1979-05-27T07:32:00.999999-07:00,}
+D a = 07:32:00\n
+T ok {"a"=d07:32:00,}
+D a = 07:32\n
+T ok {"a"=d07:32,}
+D a = 1979-05-27T07:32\n
+T ok {"a"=d1979-05-27T07:32,}
+D a = 1979-5-27\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 1979-5-27\n  |     ^^^^^^^^^\ninvalid date, expected a two-digit month (MM)\n
+D a = 1979-02-30\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 1979-02-30\n  |     ^^^^^^^^^^\ninvalid date, expected day between 01 and 28\n
+D a = 25:00:00\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 25:00:00\n  |     ^^^^^^^^\ninvalid time, expected hour between 00 and 23\n
+D a = 1979-05-27T07:32:00+24:00\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 1979-05-27T07:32:00+24:00\n  |     ^^^^^^^^^^^^^^^^^^^^^^^^^\ninvalid offset, expected hours between 00 and 23\n
+D a = 1979-05-27 07:32:00 Z\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 1979-05-27 07:32:00 Z\n  |     ^^^^^^^^^^^^^^^^^^^^^\ninvalid offset, expected `Z`, +OFFSET, -OFFSET\n
+D a = 1979-05-27t07:32:00z\n
+T ok {"a"=d1979-05-27T07:32:00Z,}
+D a = 1 2\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 1 2\n  |     ^^^\nstring values must be quoted, expected literal string\n
+C err config: exograph.toml: TOML parse error at line 1, column 5\n  |\n1 | a = 1 2\n  |     ^^^\nstring values must be quoted, expected literal string\n
+D a = 1979-05-27 x\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 1979-05-27 x\n  |     ^^^^^^^^^^^^\ninvalid time, expected hour\n
+D a = []\n
+T ok {"a"=[],}
+C err config: exograph.toml: TOML parse error at line 1, column 1\n  |\n1 | a = []\n  | ^\nunknown field `a`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D a = [1, 2, 3]\n
+T ok {"a"=[i1,i2,i3,],}
+D a = [1, 2, 3,]\n
+T ok {"a"=[i1,i2,i3,],}
+D a = [1,, 2]\n
+T err TOML parse error at line 1, column 8\n  |\n1 | a = [1,, 2]\n  |        ^\nextra comma in array, expected value\n
+D a = [,]\n
+T err TOML parse error at line 1, column 6\n  |\n1 | a = [,]\n  |      ^\nextra comma in array, expected value\n
+C err config: exograph.toml: TOML parse error at line 1, column 6\n  |\n1 | a = [,]\n  |      ^\nextra comma in array, expected value\n
+D a = [1 2]\n
+T err TOML parse error at line 1, column 6\n  |\n1 | a = [1 2]\n  |      ^^^\nstring values must be quoted, expected literal string\n
+D a = [1, "x", [true], {b = 1}]\n
+T ok {"a"=[i1,s"x",[btrue,],{"b"=i1,},],}
+D a = [\n 1, # c\n 2\n]\n
+T ok {"a"=[i1,i2,],}
+D a = [1\n
+T err TOML parse error at line 1, column 7\n  |\n1 | a = [1\n  |       ^\nunclosed array, expected `]`\n
+C err config: exograph.toml: TOML parse error at line 1, column 7\n  |\n1 | a = [1\n  |       ^\nunclosed array, expected `]`\n
+D a = ]\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = ]\n  |     ^\nmissing array opening, expected `[`\n
+C err config: exograph.toml: TOML parse error at line 1, column 5\n  |\n1 | a = ]\n  |     ^\nmissing array opening, expected `[`\n
+D a = [1, = 2]\n
+T err TOML parse error at line 1, column 9\n  |\n1 | a = [1, = 2]\n  |         ^\nunexpected `=` in array, expected value, `]`\n
+D a = {}\n
+T ok {"a"={},}
+C err config: exograph.toml: TOML parse error at line 1, column 1\n  |\n1 | a = {}\n  | ^\nunknown field `a`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D a = {b = 1}\n
+T ok {"a"={"b"=i1,},}
+D a = { b = 1, c = 2 }\n
+T ok {"a"={"b"=i1,"c"=i2,},}
+D a = { b = 1, }\n
+T ok {"a"={"b"=i1,},}
+D a = {b = 1,, c = 2}\n
+T err TOML parse error at line 1, column 12\n  |\n1 | a = {b = 1,, c = 2}\n  |            ^\nextra comma in inline table, expected key\n
+D a = {b}\n
+T err TOML parse error at line 1, column 7\n  |\n1 | a = {b}\n  |       ^\ninvalid literal string, expected `'`\n
+C err config: exograph.toml: TOML parse error at line 1, column 7\n  |\n1 | a = {b}\n  |       ^\ninvalid literal string, expected `'`\n
+D a = {b = }\n
+T err TOML parse error at line 1, column 10\n  |\n1 | a = {b = }\n  |          ^\ninvalid literal string, expected `'`\n
+D a = {b = 1 c = 2}\n
+T err TOML parse error at line 1, column 14\n  |\n1 | a = {b = 1 c = 2}\n  |              ^\nextra assignment between key-value pairs, expected `,`\n
+D a = {b = 1\n
+T err TOML parse error at line 1, column 11\n  |\n1 | a = {b = 1\n  |           ^\nunclosed inline table, expected `}`\n
+D a = }\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = }\n  |     ^\nmissing inline table opening, expected `{`\n
+C err config: exograph.toml: TOML parse error at line 1, column 5\n  |\n1 | a = }\n  |     ^\nmissing inline table opening, expected `{`\n
+D a = {b.c = 1, b.d = 2}\n
+T ok {"a"={"b"={"c"=i1,"d"=i2,},},}
+D a = {b = 1, b = 2}\n
+T err TOML parse error at line 1, column 13\n  |\n1 | a = {b = 1, b = 2}\n  |             ^\nduplicate key\n
+D a = {b = {}, b.c = 1}\n
+T err TOML parse error at line 1, column 14\n  |\n1 | a = {b = {}, b.c = 1}\n  |              ^\nduplicate key\n
+D a = {b.c = 1, b = 2}\n
+T err TOML parse error at line 1, column 15\n  |\n1 | a = {b.c = 1, b = 2}\n  |               ^\nduplicate key\n
+D a = {\n b = 1,\n c = 2\n}\n
+T ok {"a"={"b"=i1,"c"=i2,},}
+D a = { = 1}\n
+T err TOML parse error at line 1, column 7\n  |\n1 | a = { = 1}\n  |       ^\nunquoted keys cannot be empty, expected letters, numbers, `-`, `_`\n
+D a = {b = [1, {c = 2}]}\n
+T ok {"a"={"b"=[i1,{"c"=i2,},],},}
+D a = {b = 1}\na.c = 2\n
+T err TOML parse error at line 2, column 1\n  |\n2 | a.c = 2\n  | ^\ncannot extend value of type inline table with a dotted key\n
+D a = {b = 1}\n[a]\n
+T err TOML parse error at line 2, column 2\n  |\n2 | [a]\n  |  ^\nduplicate key\n
+D a = {b = 1}\n[a.c]\n
+T err TOML parse error at line 2, column 2\n  |\n2 | [a.c]\n  |  ^\ncannot extend value of type inline table with a dotted key\n
+D [a]\n
+T ok {"a"={},}
+C err config: exograph.toml: TOML parse error at line 1, column 2\n  |\n1 | [a]\n  |  ^\nunknown field `a`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D [a]\nb = 1\n
+T ok {"a"={"b"=i1,},}
+D [a.b]\nc = 1\n[a]\nd = 2\n
+T ok {"a"={"b"={"c"=i1,},"d"=i2,},}
+D [a]\n[a]\n
+T err TOML parse error at line 2, column 2\n  |\n2 | [a]\n  |  ^\nduplicate key\n
+C err config: exograph.toml: TOML parse error at line 2, column 2\n  |\n2 | [a]\n  |  ^\nduplicate key\n
+D [a]\nb = 1\n[a.b]\n
+T err TOML parse error at line 3, column 4\n  |\n3 | [a.b]\n  |    ^\nduplicate key\n
+D [a]\nb.c = 1\n[a.b]\n
+T err TOML parse error at line 3, column 4\n  |\n3 | [a.b]\n  |    ^\nduplicate key\n
+D [a.b]\n[a.b.c]\n[a]\n
+T ok {"a"={"b"={"c"={},},},}
+D []\n
+T err TOML parse error at line 1, column 2\n  |\n1 | []\n  |  ^\nunquoted keys cannot be empty, expected letters, numbers, `-`, `_`\n
+C err config: exograph.toml: TOML parse error at line 1, column 2\n  |\n1 | []\n  |  ^\nunquoted keys cannot be empty, expected letters, numbers, `-`, `_`\n
+D [a.]\n
+T err TOML parse error at line 1, column 4\n  |\n1 | [a.]\n  |    ^\nunquoted keys cannot be empty, expected letters, numbers, `-`, `_`\n
+C err config: exograph.toml: TOML parse error at line 1, column 4\n  |\n1 | [a.]\n  |    ^\nunquoted keys cannot be empty, expected letters, numbers, `-`, `_`\n
+D [.a]\n
+T err TOML parse error at line 1, column 2\n  |\n1 | [.a]\n  |  ^\nunquoted keys cannot be empty, expected letters, numbers, `-`, `_`\n
+C err config: exograph.toml: TOML parse error at line 1, column 2\n  |\n1 | [.a]\n  |  ^\nunquoted keys cannot be empty, expected letters, numbers, `-`, `_`\n
+D [a\n
+T err TOML parse error at line 1, column 3\n  |\n1 | [a\n  |   ^\nunclosed table, expected `]`\n
+C err config: exograph.toml: TOML parse error at line 1, column 3\n  |\n1 | [a\n  |   ^\nunclosed table, expected `]`\n
+D [a] b = 1\n
+T err TOML parse error at line 1, column 5\n  |\n1 | [a] b = 1\n  |     ^\nunexpected key or value, expected newline, `#`\n
+D [a] # c\n
+T ok {"a"={},}
+C err config: exograph.toml: TOML parse error at line 1, column 2\n  |\n1 | [a] # c\n  |  ^\nunknown field `a`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D [ a . b ]\n
+T ok {"a"={"b"={},},}
+D ["a b".'c']\n
+T ok {"a b"={"c"={},},}
+D [a]]\n
+T err TOML parse error at line 1, column 4\n  |\n1 | [a]]\n  |    ^\nunexpected key or value, expected newline, `#`\n
+C err config: exograph.toml: TOML parse error at line 1, column 4\n  |\n1 | [a]]\n  |    ^\nunexpected key or value, expected newline, `#`\n
+D [[a]]\n
+T ok {"a"=[{},],}
+C err config: exograph.toml: TOML parse error at line 1, column 3\n  |\n1 | [[a]]\n  |   ^\nunknown field `a`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D [[a]]\nb = 1\n[[a]]\nb = 2\n
+T ok {"a"=[{"b"=i1,},{"b"=i2,},],}
+D [[a]]\n[a.b]\nc = 1\n[[a]]\n[a.b]\nc = 2\n
+T ok {"a"=[{"b"={"c"=i1,},},{"b"={"c"=i2,},},],}
+D [[a]]\n[[a.b]]\n[[a.b]]\n[[a]]\n
+T ok {"a"=[{"b"=[{},{},],},{},],}
+D [a]\n[[a]]\n
+T err TOML parse error at line 2, column 3\n  |\n2 | [[a]]\n  |   ^\nduplicate key\n
+D [[a]]\n[a]\n
+T err TOML parse error at line 2, column 2\n  |\n2 | [a]\n  |  ^\nduplicate key\n
+D a = []\n[[a]]\n
+T err TOML parse error at line 2, column 3\n  |\n2 | [[a]]\n  |   ^\nduplicate key\n
+D a = [1]\n[a.b]\n
+T err TOML parse error at line 2, column 2\n  |\n2 | [a.b]\n  |  ^\ncannot extend value of type array with a dotted key\n
+D [[a]\n
+T err TOML parse error at line 1, column 5\n  |\n1 | [[a]\n  |     ^\nunclosed array table, expected `]`\n
+C err config: exograph.toml: TOML parse error at line 1, column 5\n  |\n1 | [[a]\n  |     ^\nunclosed array table, expected `]`\n
+D [[a]] x\n
+T err TOML parse error at line 1, column 7\n  |\n1 | [[a]] x\n  |       ^\nunexpected key or value, expected newline, `#`\n
+C err config: exograph.toml: TOML parse error at line 1, column 7\n  |\n1 | [[a]] x\n  |       ^\nunexpected key or value, expected newline, `#`\n
+D [[]]\n
+T err TOML parse error at line 1, column 3\n  |\n1 | [[]]\n  |   ^\nunquoted keys cannot be empty, expected letters, numbers, `-`, `_`\n
+C err config: exograph.toml: TOML parse error at line 1, column 3\n  |\n1 | [[]]\n  |   ^\nunquoted keys cannot be empty, expected letters, numbers, `-`, `_`\n
+D [[a.]]\n
+T err TOML parse error at line 1, column 5\n  |\n1 | [[a.]]\n  |     ^\nunquoted keys cannot be empty, expected letters, numbers, `-`, `_`\n
+C err config: exograph.toml: TOML parse error at line 1, column 5\n  |\n1 | [[a.]]\n  |     ^\nunquoted keys cannot be empty, expected letters, numbers, `-`, `_`\n
+D [ [a] ]\n
+T err TOML parse error at line 1, column 3\n  |\n1 | [ [a] ]\n  |   ^\nunquoted keys cannot be empty, expected letters, numbers, `-`, `_`\n
+C err config: exograph.toml: TOML parse error at line 1, column 3\n  |\n1 | [ [a] ]\n  |   ^\nunquoted keys cannot be empty, expected letters, numbers, `-`, `_`\n
+D [[a] ]\n
+T err TOML parse error at line 1, column 5\n  |\n1 | [[a] ]\n  |     ^\nunclosed array table, expected `]`\n
+C err config: exograph.toml: TOML parse error at line 1, column 5\n  |\n1 | [[a] ]\n  |     ^\nunclosed array table, expected `]`\n
+D [a]\nb = 1\n[a]\nc = 2\n
+T err TOML parse error at line 3, column 2\n  |\n3 | [a]\n  |  ^\nduplicate key\n
+D a.b = 1\n[a]\n
+T err TOML parse error at line 2, column 2\n  |\n2 | [a]\n  |  ^\nduplicate key\n
+D a.b = 1\n[a.c]\n
+T ok {"a"={"b"=i1,"c"={},},}
+D [a]\nb.c = 1\n[a.b.d]\n
+T ok {"a"={"b"={"c"=i1,"d"={},},},}
+D [a.b]\n[a]\nb.c = 1\n
+T err TOML parse error at line 3, column 1\n  |\n3 | b.c = 1\n  | ^\nduplicate key\n
+D [a]\nb = 1\n[c]\na = 2\n
+T ok {"a"={"b"=i1,},"c"={"a"=i2,},}
+D a = "x""y"\n
+T err TOML parse error at line 1, column 8\n  |\n1 | a = "x""y"\n  |        ^\nunexpected key or value, expected newline, `#`\n
+D a = 'x''y'\n
+T err TOML parse error at line 1, column 8\n  |\n1 | a = 'x''y'\n  |        ^\nunexpected key or value, expected newline, `#`\n
+D a = x'\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = x'\n  |     ^\nmissing opening quote, expected `'`\n
+C err config: exograph.toml: TOML parse error at line 1, column 5\n  |\n1 | a = x'\n  |     ^\nmissing opening quote, expected `'`\n
+D a = x"\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = x"\n  |     ^\nmissing opening quote, expected `"`\n
+C err config: exograph.toml: TOML parse error at line 1, column 5\n  |\n1 | a = x"\n  |     ^\nmissing opening quote, expected `"`\n
+D a = x'''\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = x'''\n  |     ^\nmissing opening quote, expected `'''`\n
+D a = x"""\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = x"""\n  |     ^\nmissing opening quote, expected `"""`\n
+D a = """x\\ y"""\n
+T err TOML parse error at line 1, column 11\n  |\n1 | a = """x\\ y"""\n  |           ^\ninvalid multi-line basic string, expected newline\n
+D a = "x\ry"\n
+T err TOML parse error at line 1, column 7\n  |\n1 | a = "x\ry"\n  |       ^\ninvalid basic string, expected non-double-quote visible characters, `\\`\n
+D a = '''x\ry'''\n
+T err TOML parse error at line 1, column 10\n  |\n1 | a = '''x\ry'''\n  |          ^\ncarriage return must be followed by newline, expected newline\n
+D a = """x\ry"""\n
+T err TOML parse error at line 1, column 10\n  |\n1 | a = """x\ry"""\n  |          ^\ncarriage return must be followed by newline, expected newline\n
+D a = 1\r
+T err TOML parse error at line 1, column 7\n  |\n1 | a = 1\r\n  |       ^\ncarriage return must be followed by newline, expected newline\n
+C err config: exograph.toml: TOML parse error at line 1, column 7\n  |\n1 | a = 1\r\n  |       ^\ncarriage return must be followed by newline, expected newline\n
+D a = '''\nx'''\n
+T ok {"a"=s"x",}
+D a = '''\r\nx'''\n
+T ok {"a"=s"x",}
+D '''a''' = 1\n
+T err TOML parse error at line 1, column 1\n  |\n1 | '''a''' = 1\n  | ^^^^^^^\nkeys cannot be multi-line literal strings, expected basic string, literal string\n
+D """a""" = 1\n
+T err TOML parse error at line 1, column 1\n  |\n1 | """a""" = 1\n  | ^^^^^^^\nkeys cannot be multi-line basic strings, expected basic string, literal string\n
+D a+b = 1\n
+T err TOML parse error at line 1, column 2\n  |\n1 | a+b = 1\n  |  ^\ninvalid unquoted key, expected letters, numbers, `-`, `_`\n
+C err config: exograph.toml: TOML parse error at line 1, column 2\n  |\n1 | a+b = 1\n  |  ^\ninvalid unquoted key, expected letters, numbers, `-`, `_`\n
+D \u{e9} = 1\n
+T err TOML parse error at line 1, column 1\n  |\n1 | \u{e9} = 1\n  | ^^\ninvalid unquoted key, expected letters, numbers, `-`, `_`\n
+C err config: exograph.toml: TOML parse error at line 1, column 1\n  |\n1 | \u{e9} = 1\n  | ^^\ninvalid unquoted key, expected letters, numbers, `-`, `_`\n
+D a = \u{e9}\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = \u{e9}\n  |     ^^\nstring values must be quoted, expected literal string\n
+C err config: exograph.toml: TOML parse error at line 1, column 5\n  |\n1 | a = \u{e9}\n  |     ^^\nstring values must be quoted, expected literal string\n
+D {\n
+T err TOML parse error at line 1, column 1\n  |\n1 | {\n  | ^\ninvalid key-value pair, expected key\n
+C err config: exograph.toml: TOML parse error at line 1, column 1\n  |\n1 | {\n  | ^\ninvalid key-value pair, expected key\n
+D }\n
+T err TOML parse error at line 1, column 1\n  |\n1 | }\n  | ^\ninvalid key-value pair, expected key\n
+C err config: exograph.toml: TOML parse error at line 1, column 1\n  |\n1 | }\n  | ^\ninvalid key-value pair, expected key\n
+D ]\n
+T err TOML parse error at line 1, column 1\n  |\n1 | ]\n  | ^\nmissing table open, expected `[`\n
+C err config: exograph.toml: TOML parse error at line 1, column 1\n  |\n1 | ]\n  | ^\nmissing table open, expected `[`\n
+D ,\n
+T err TOML parse error at line 1, column 1\n  |\n1 | ,\n  | ^\ninvalid key-value pair, expected key\n
+C err config: exograph.toml: TOML parse error at line 1, column 1\n  |\n1 | ,\n  | ^\ninvalid key-value pair, expected key\n
+D .\n
+T err TOML parse error at line 1, column 2\n  |\n1 | .\n  |  ^\nmissing value for key, expected `=`\n
+C err config: exograph.toml: TOML parse error at line 1, column 2\n  |\n1 | .\n  |  ^\nmissing value for key, expected `=`\n
+D a = .\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = .\n  |     ^\ninvalid mantissa, expected digits\n
+C err config: exograph.toml: TOML parse error at line 1, column 5\n  |\n1 | a = .\n  |     ^\ninvalid mantissa, expected digits\n
+D a = +\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = +\n  |     ^\nstring values must be quoted, expected literal string\n
+C err config: exograph.toml: TOML parse error at line 1, column 5\n  |\n1 | a = +\n  |     ^\nstring values must be quoted, expected literal string\n
+D a = -\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = -\n  |     ^\nstring values must be quoted, expected literal string\n
+C err config: exograph.toml: TOML parse error at line 1, column 5\n  |\n1 | a = -\n  |     ^\nstring values must be quoted, expected literal string\n
+D a = ++1\n
+T err TOML parse error at line 1, column 6\n  |\n1 | a = ++1\n  |      ^\nredundant numeric sign, expected nothing\n
+C err config: exograph.toml: TOML parse error at line 1, column 6\n  |\n1 | a = ++1\n  |      ^\nredundant numeric sign, expected nothing\n
+D a = +-1\n
+T err TOML parse error at line 1, column 6\n  |\n1 | a = +-1\n  |      ^\nredundant numeric sign, expected nothing\n
+C err config: exograph.toml: TOML parse error at line 1, column 6\n  |\n1 | a = +-1\n  |      ^\nredundant numeric sign, expected nothing\n
+D a = 1e_5\n
+T err TOML parse error at line 1, column 7\n  |\n1 | a = 1e_5\n  |       ^\n`_` may only go between digits, expected nothing\n
+D a = 1e+_5\n
+T err TOML parse error at line 1, column 8\n  |\n1 | a = 1e+_5\n  |        ^\n`_` may only go between digits, expected nothing\n
+D a = 0e0\n
+T ok {"a"=f0000000000000000,}
+C err config: exograph.toml: TOML parse error at line 1, column 1\n  |\n1 | a = 0e0\n  | ^\nunknown field `a`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D a = 0.0\n
+T ok {"a"=f0000000000000000,}
+C err config: exograph.toml: TOML parse error at line 1, column 1\n  |\n1 | a = 0.0\n  | ^\nunknown field `a`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D a = -0.0\n
+T ok {"a"=f8000000000000000,}
+D a = 00\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 00\n  |     ^\nunexpected leading zero, expected nothing\n
+C err config: exograph.toml: TOML parse error at line 1, column 5\n  |\n1 | a = 00\n  |     ^\nunexpected leading zero, expected nothing\n
+D a = 0_0\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 0_0\n  |     ^\nunexpected leading zero, expected nothing\n
+C err config: exograph.toml: TOML parse error at line 1, column 5\n  |\n1 | a = 0_0\n  |     ^\nunexpected leading zero, expected nothing\n
+D a = +00.5\n
+T err TOML parse error at line 1, column 6\n  |\n1 | a = +00.5\n  |      ^\nunexpected leading zero, expected nothing\n
+D a = 1.e5\n
+T err TOML parse error at line 1, column 7\n  |\n1 | a = 1.e5\n  |       ^\ninvalid fraction, expected digits\n
+D a = 0x1.8\n
+T err TOML parse error at line 1, column 8\n  |\n1 | a = 0x1.8\n  |        ^\ninvalid hexadecimal number\n
+D a = 0b\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 0b\n  |     ^^\ninteger number overflowed\n
+C err config: exograph.toml: TOML parse error at line 1, column 1\n  |\n1 | a = 0b\n  | ^\nunknown field `a`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D a = 0o\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 0o\n  |     ^^\ninteger number overflowed\n
+C err config: exograph.toml: TOML parse error at line 1, column 1\n  |\n1 | a = 0o\n  | ^\nunknown field `a`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D a = 0o_7\n
+T err TOML parse error at line 1, column 7\n  |\n1 | a = 0o_7\n  |       ^\n`_` may only go between digits, expected nothing\n
+D a = 0b1_\n
+T err TOML parse error at line 1, column 8\n  |\n1 | a = 0b1_\n  |        ^\n`_` may only go between digits, expected nothing\n
+D a = 1e5_0\n
+T ok {"a"=f4a511b0ec57e649a,}
+D a = 12:\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 12:\n  |     ^^^\ninvalid time, expected minute\n
+C err config: exograph.toml: TOML parse error at line 1, column 5\n  |\n1 | a = 12:\n  |     ^^^\ninvalid time, expected minute\n
+D a = 12:3\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 12:3\n  |     ^^^^\ninvalid time, expected a two-digit minute (MM)\n
+D a = 1979-05-27T\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 1979-05-27T\n  |     ^^^^^^^^^^^\ninvalid time, expected hour\n
+D a = 1979-05-27T07\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 1979-05-27T07\n  |     ^^^^^^^^^^^^^\ninvalid time, expected `:` (HH:MM)\n
+D a = 1979-05-27T07:32:60\n
+T ok {"a"=d1979-05-27T07:32:60,}
+D a = 1979-05-27T07:32:61\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 1979-05-27T07:32:61\n  |     ^^^^^^^^^^^^^^^^^^^\ninvalid time, expected second between 00 and 60\n
+D a = 2000-02-29\n
+T ok {"a"=d2000-02-29,}
+D a = 1900-02-29\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 1900-02-29\n  |     ^^^^^^^^^^\ninvalid date, expected day between 01 and 28\n
+D a = 0000-01-01\n
+T ok {"a"=d0000-01-01,}
+D a = 99999-01-01\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 99999-01-01\n  |     ^^^^^^^^^^^\ninvalid date, expected a four-digit year (YYYY)\n
+D a = 1979-05-27T07:32:00.\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 1979-05-27T07:32:00.\n  |     ^^^^^^^^^^^^^^^^^^^^\ninvalid time, expected nanosecond\n
+D a = 1979-05-27T07:32.5\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 1979-05-27T07:32.5\n  |     ^^^^^^^^^^^^^^^^^^\ninvalid offset, expected `Z`, +OFFSET, -OFFSET\n
+D a = 1979-05-27T07:32:00.1234567890123\n
+T ok {"a"=d1979-05-27T07:32:00.123456789,}
+D a = 1979-05-27T07:32:00-00:00\n
+T ok {"a"=d1979-05-27T07:32:00+00:00,}
+D a = 1979-05-27T07:32:00+1:00\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 1979-05-27T07:32:00+1:00\n  |     ^^^^^^^^^^^^^^^^^^^^^^^^\ninvalid offset, expected a two-digit hour (HH)\n
+D a = [[[[[[[[[[1]]]]]]]]]]\n
+T ok {"a"=[[[[[[[[[[i1,],],],],],],],],],],}
+D a = {b = {c = {d = {e = 1}}}}\n
+T ok {"a"={"b"={"c"={"d"={"e"=i1,},},},},}
+D a.b.c.d.e.f.g.h = 1\n
+T ok {"a"={"b"={"c"={"d"={"e"={"f"={"g"={"h"=i1,},},},},},},},}
+D schema = 2\norganisation = "acme"\n
+T ok {"organisation"=s"acme","schema"=i2,}
+C ok principal="acme" max=2097152 poll=90 commit=30\n
+D schema = 2\norganisation = "acme"\n[index]\nmax_text_bytes = 10\n[fetch]\npoll_seconds = 5\n[hosted]\ncommit_seconds = 7\n
+T ok {"fetch"={"poll_seconds"=i5,},"hosted"={"commit_seconds"=i7,},"index"={"max_text_bytes"=i10,},"organisation"=s"acme","schema"=i2,}
+C ok principal="acme" max=10 poll=5 commit=7\n
+D schema = 2\norganisation = "acme"\n[hosted]\ncommit_seconds = 0\n
+T ok {"hosted"={"commit_seconds"=i0,},"organisation"=s"acme","schema"=i2,}
+C err config: [hosted] commit_seconds must be at least 1
+D schema = 2\norganisation = "acme"\n[hosted]\n
+T ok {"hosted"={},"organisation"=s"acme","schema"=i2,}
+C ok principal="acme" max=2097152 poll=90 commit=30\n
+D schema = 2\norganisation = "acme"\nindex = [5]\nfetch = [6, 7]\nhosted = [8]\n
+T ok {"fetch"=[i6,i7,],"hosted"=[i8,],"index"=[i5,],"organisation"=s"acme","schema"=i2,}
+C ok principal="acme" max=5 poll=6 commit=8\n
+D schema = 2\norganisation = "acme"\nindex = []\n
+T ok {"index"=[],"organisation"=s"acme","schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 3, column 9\n  |\n3 | index = []\n  |         ^^\ninvalid length 0, expected struct RawIndex with 1 element\n
+D schema = 2\norganisation = "acme"\nindex = ["x"]\n
+T ok {"index"=[s"x",],"organisation"=s"acme","schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 3, column 10\n  |\n3 | index = ["x"]\n  |          ^^^\ninvalid type: string "x", expected u64\n
+D schema = 2\norganisation = "acme"\nindex = 5\n
+T ok {"index"=i5,"organisation"=s"acme","schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 3, column 9\n  |\n3 | index = 5\n  |         ^\ninvalid type: integer `5`, expected struct RawIndex\n
+D schema = 2\norganisation = "acme"\nindex = 1979-05-27\n
+T ok {"index"=d1979-05-27,"organisation"=s"acme","schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 3, column 9\n  |\n3 | index = 1979-05-27\n  |         ^^^^^^^^^^\nunknown field `$__toml_private_datetime`, expected `max_text_bytes`\n
+D schema = 2\norganisation = "acme"\nlegacy = 1979-05-27\n
+T ok {"legacy"=d1979-05-27,"organisation"=s"acme","schema"=i2,}
+C err config: [legacy] $__toml_private_datetime: kind must be human, ai, mixed or unknown, not "1979-05-27"
+D schema = 2\norganisation = "acme"\npeople = 1979-05-27\n
+T ok {"organisation"=s"acme","people"=d1979-05-27,"schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 3, column 10\n  |\n3 | people = 1979-05-27\n  |          ^^^^^^^^^^\ninvalid type: string "1979-05-27", expected struct RawPerson\n
+D schema = 2\norganisation = "acme"\nagents = 07:32:00\n
+T ok {"agents"=d07:32:00,"organisation"=s"acme","schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 3, column 10\n  |\n3 | agents = 07:32:00\n  |          ^^^^^^^^\ninvalid type: string "07:32:00", expected struct RawAgent\n
+D schema = 2\norganisation = "acme"\nrepo = 1979-05-27\n
+T ok {"organisation"=s"acme","repo"=d1979-05-27,"schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 3, column 8\n  |\n3 | repo = 1979-05-27\n  |        ^^^^^^^^^^\ninvalid type: map, expected a sequence\n
+D schema = 2\norganisation = "acme"\nrepo = [1979-05-27]\n
+T ok {"organisation"=s"acme","repo"=[d1979-05-27,],"schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 3, column 9\n  |\n3 | repo = [1979-05-27]\n  |         ^^^^^^^^^^\nunknown field `$__toml_private_datetime`, expected one of `url`, `refs`, `id`\n
+D schema = 2\norganisation = 1979-05-27\n
+T ok {"organisation"=d1979-05-27,"schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 2, column 16\n  |\n2 | organisation = 1979-05-27\n  |                ^^^^^^^^^^\ninvalid type: map, expected a string\n
+D schema = 1979-05-27\n
+T ok {"schema"=d1979-05-27,}
+C err config: exograph.toml: TOML parse error at line 1, column 10\n  |\n1 | schema = 1979-05-27\n  |          ^^^^^^^^^^\ninvalid type: map, expected u32\n
+D schema = 2\norganisation = "acme"\nvault = 1979-05-27\n
+T ok {"organisation"=s"acme","schema"=i2,"vault"=d1979-05-27,}
+C err config: [vault] is not a key of schema = 2: vaults live under vaults/ (contract 7.2)
+D schema = 2\norganisation = "acme"\nvault = 99999999999999999999\n
+T err TOML parse error at line 3, column 9\n  |\n3 | vault = 99999999999999999999\n  |         ^^^^^^^^^^^^^^^^^^^^\ninvalid type: integer `99999999999999999999` as i128, expected any valid TOML value\n
+C err config: exograph.toml: TOML parse error at line 3, column 9\n  |\n3 | vault = 99999999999999999999\n  |         ^^^^^^^^^^^^^^^^^^^^\ninvalid type: integer `99999999999999999999` as i128, expected any valid TOML value\n
+D schema = 2\norganisation = "acme"\nvault = { a = [1, 9223372036854775808] }\n
+T err TOML parse error at line 3, column 19\n  |\n3 | vault = { a = [1, 9223372036854775808] }\n  |                   ^^^^^^^^^^^^^^^^^^^\nu64 value was too large\n
+C err config: exograph.toml: TOML parse error at line 3, column 19\n  |\n3 | vault = { a = [1, 9223372036854775808] }\n  |                   ^^^^^^^^^^^^^^^^^^^\nu64 value was too large\n
+D schema = 2\norganisation = "acme"\nvault = 1e999\n
+T err TOML parse error at line 3, column 9\n  |\n3 | vault = 1e999\n  |         ^^^^^\nfloating-point number overflowed\n
+C err config: exograph.toml: TOML parse error at line 3, column 9\n  |\n3 | vault = 1e999\n  |         ^^^^^\nfloating-point number overflowed\n
+D schema = 2\norganisation = "acme"\n[vault]\npath = "x"\n
+T ok {"organisation"=s"acme","schema"=i2,"vault"={"path"=s"x",},}
+C err config: [vault] is not a key of schema = 2: vaults live under vaults/ (contract 7.2)
+D schema = 2\nprincipal = "dan"\n
+T ok {"principal"=s"dan","schema"=i2,}
+C err config: principal is not a key of schema = 2: organisation replaces it
+D schema = 2\nprincipal = 5\n
+T ok {"principal"=i5,"schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 2, column 13\n  |\n2 | principal = 5\n  |             ^\ninvalid type: integer `5`, expected a string\n
+D schema = 1\nprincipal = "dan"\n[vault]\npath = "notes"\n
+T ok {"principal"=s"dan","schema"=i1,"vault"={"path"=s"notes",},}
+C err config: schema = 1 was withdrawn before the first release; this binary reads schema = 2. docs/decisions/2026-12-11-schema-1-withdrawn.md says how to convert a root
+D schema = 1\nwhatever = 1979-05-27\n
+T ok {"schema"=i1,"whatever"=d1979-05-27,}
+C err config: schema = 1 was withdrawn before the first release; this binary reads schema = 2. docs/decisions/2026-12-11-schema-1-withdrawn.md says how to convert a root
+D schema = 1\nwhatever = 99999999999999999999\n
+T err TOML parse error at line 2, column 12\n  |\n2 | whatever = 99999999999999999999\n  |            ^^^^^^^^^^^^^^^^^^^^\ninvalid type: integer `99999999999999999999` as i128, expected any valid TOML value\n
+C err config: exograph.toml: TOML parse error at line 2, column 1\n  |\n2 | whatever = 99999999999999999999\n  | ^^^^^^^^\nunknown field `whatever`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D schema = 1\nwhatever = 1e999\n
+T err TOML parse error at line 2, column 12\n  |\n2 | whatever = 1e999\n  |            ^^^^^\nfloating-point number overflowed\n
+C err config: exograph.toml: TOML parse error at line 2, column 1\n  |\n2 | whatever = 1e999\n  | ^^^^^^^^\nunknown field `whatever`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D schema = 3\n
+T ok {"schema"=i3,}
+C err config: schema = 3 is not supported; this binary reads schema = 2
+D schema = 0\n
+T ok {"schema"=i0,}
+C err config: schema = 0 is not supported; this binary reads schema = 2
+D schema = -1\n
+T ok {"schema"=i-1,}
+C err config: schema = -1 is not supported; this binary reads schema = 2
+D schema = 4294967296\n
+T ok {"schema"=i4294967296,}
+C err config: schema = 4294967296 is not supported; this binary reads schema = 2
+D schema = 9223372036854775808\n
+T err TOML parse error at line 1, column 10\n  |\n1 | schema = 9223372036854775808\n  |          ^^^^^^^^^^^^^^^^^^^\nu64 value was too large\n
+C err config: exograph.toml: TOML parse error at line 1, column 10\n  |\n1 | schema = 9223372036854775808\n  |          ^^^^^^^^^^^^^^^^^^^\ninvalid value: integer `9223372036854775808`, expected u32\n
+D schema = 18446744073709551616\n
+T err TOML parse error at line 1, column 10\n  |\n1 | schema = 18446744073709551616\n  |          ^^^^^^^^^^^^^^^^^^^^\ninvalid type: integer `18446744073709551616` as i128, expected any valid TOML value\n
+C err config: exograph.toml: TOML parse error at line 1, column 10\n  |\n1 | schema = 18446744073709551616\n  |          ^^^^^^^^^^^^^^^^^^^^\ninvalid type: integer `18446744073709551616` as i128, expected u32\n
+D schema = 340282366920938463463374607431768211456\n
+T err TOML parse error at line 1, column 10\n  |\n1 | schema = 340282366920938463463374607431768211456\n  |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ninteger number overflowed\n
+C err config: exograph.toml: TOML parse error at line 1, column 10\n  |\n1 | schema = 340282366920938463463374607431768211456\n  |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ninteger number overflowed\n
+D schema = "2"\n
+T ok {"schema"=s"2",}
+C err config: exograph.toml: TOML parse error at line 1, column 10\n  |\n1 | schema = "2"\n  |          ^^^\ninvalid type: string "2", expected u32\n
+D schema = 2.0\n
+T ok {"schema"=f4000000000000000,}
+C err config: exograph.toml: TOML parse error at line 1, column 10\n  |\n1 | schema = 2.0\n  |          ^^^\ninvalid type: floating point `2.0`, expected u32\n
+D schema = 2.5\n
+"#;
+
+const CHUNK_1: &str = r#"T ok {"schema"=f4004000000000000,}
+C err config: exograph.toml: TOML parse error at line 1, column 10\n  |\n1 | schema = 2.5\n  |          ^^^\ninvalid type: floating point `2.5`, expected u32\n
+D schema = 1e5\n
+T ok {"schema"=f40f86a0000000000,}
+C err config: exograph.toml: TOML parse error at line 1, column 10\n  |\n1 | schema = 1e5\n  |          ^^^\ninvalid type: floating point `100000.0`, expected u32\n
+D schema = inf\n
+T ok {"schema"=f7ff0000000000000,}
+C err config: exograph.toml: TOML parse error at line 1, column 10\n  |\n1 | schema = inf\n  |          ^^^\ninvalid type: floating point `inf`, expected u32\n
+D schema = nan\n
+T ok {"schema"=f7ff8000000000000,}
+C err config: exograph.toml: TOML parse error at line 1, column 10\n  |\n1 | schema = nan\n  |          ^^^\ninvalid type: floating point `NaN`, expected u32\n
+D schema = -nan\n
+T ok {"schema"=ffff8000000000000,}
+C err config: exograph.toml: TOML parse error at line 1, column 10\n  |\n1 | schema = -nan\n  |          ^^^^\ninvalid type: floating point `NaN`, expected u32\n
+D schema = 1e999\n
+T err TOML parse error at line 1, column 10\n  |\n1 | schema = 1e999\n  |          ^^^^^\nfloating-point number overflowed\n
+C err config: exograph.toml: TOML parse error at line 1, column 10\n  |\n1 | schema = 1e999\n  |          ^^^^^\nfloating-point number overflowed\n
+D schema = true\n
+T ok {"schema"=btrue,}
+C err config: exograph.toml: TOML parse error at line 1, column 10\n  |\n1 | schema = true\n  |          ^^^^\ninvalid type: boolean `true`, expected u32\n
+D schema = [2]\n
+T ok {"schema"=[i2,],}
+C err config: exograph.toml: TOML parse error at line 1, column 10\n  |\n1 | schema = [2]\n  |          ^^^\ninvalid type: sequence, expected u32\n
+D schema = {a = 1}\n
+T ok {"schema"={"a"=i1,},}
+C err config: exograph.toml: TOML parse error at line 1, column 10\n  |\n1 | schema = {a = 1}\n  |          ^^^^^^^\ninvalid type: map, expected u32\n
+D schema = 0x2\norganisation = "a"\n
+T ok {"organisation"=s"a","schema"=i2,}
+C ok principal="a" max=2097152 poll=90 commit=30\n
+D schema = 0x\n
+T err TOML parse error at line 1, column 10\n  |\n1 | schema = 0x\n  |          ^^\ninteger number overflowed\n
+C err config: exograph.toml: TOML parse error at line 1, column 10\n  |\n1 | schema = 0x\n  |          ^^\ninteger number overflowed\n
+D schema = 1_a\n
+T err TOML parse error at line 1, column 10\n  |\n1 | schema = 1_a\n  |          ^^^\ninteger number overflowed\n
+C err config: exograph.toml: TOML parse error at line 1, column 10\n  |\n1 | schema = 1_a\n  |          ^^^\ninteger number overflowed\n
+D organisation = "acme"\n
+T ok {"organisation"=s"acme",}
+D 
+T ok {}
+C err config: exograph.toml: TOML parse error at line 1, column 1\n  |\n1 | \n  | ^\nmissing field `schema`\n
+D colour = 1\nschema = 2\n
+T ok {"colour"=i1,"schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 1, column 1\n  |\n1 | colour = 1\n  | ^^^^^^\nunknown field `colour`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D schema = 2\nzebra = 1\n
+T ok {"schema"=i2,"zebra"=i1,}
+C err config: exograph.toml: TOML parse error at line 2, column 1\n  |\n2 | zebra = 1\n  | ^^^^^\nunknown field `zebra`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D schema = 2\norganisation = ""\n
+T ok {"organisation"=s"","schema"=i2,}
+C err config: organisation must be a non-empty single line
+D schema = 2\norganisation = "  "\n
+T ok {"organisation"=s"  ","schema"=i2,}
+C err config: organisation must be a non-empty single line
+D schema = 2\norganisation = "a\\nb"\n
+T ok {"organisation"=s"a\\nb","schema"=i2,}
+C err config: organisation must be a non-empty single line
+D schema = 2\n
+T ok {"schema"=i2,}
+C err config: organisation must be a non-empty single line
+D schema = 2\norganisation = "acme"\n[[repo]]\nurl = "git@github.com:acme/payments.git"\n
+T ok {"organisation"=s"acme","repo"=[{"url"=s"git@github.com:acme/payments.git",},],"schema"=i2,}
+C ok principal="acme" max=2097152 poll=90 commit=30\nrepo "github.com/acme/payments" "git@github.com:acme/payments.git" ["HEAD"]\n
+D schema = 2\norganisation = "acme"\n[[repo]]\nurl = "https://github.com/acme/payments"\nrefs = ["main", "dev"]\nid = "pay"\n
+T ok {"organisation"=s"acme","repo"=[{"id"=s"pay","refs"=[s"main",s"dev",],"url"=s"https://github.com/acme/payments",},],"schema"=i2,}
+C ok principal="acme" max=2097152 poll=90 commit=30\nrepo "pay" "https://github.com/acme/payments" ["main", "dev"]\n
+D schema = 2\norganisation = "acme"\n[[repo]]\nurl = "a"\n[[repo]]\nurl = "a"\n
+T ok {"organisation"=s"acme","repo"=[{"url"=s"a",},{"url"=s"a",},],"schema"=i2,}
+C err config: repository id "localhost/a" is configured twice
+D schema = 2\norganisation = "acme"\n[[repo]]\nurl = ""\n
+T ok {"organisation"=s"acme","repo"=[{"url"=s"",},],"schema"=i2,}
+C err config: cannot derive a repository id from "": the url is empty
+D schema = 2\norganisation = "acme"\n[[repo]]\nurl = "https://"\n
+T ok {"organisation"=s"acme","repo"=[{"url"=s"https://",},],"schema"=i2,}
+C err config: cannot derive a repository id from "https://": it has no host
+D schema = 2\norganisation = "acme"\n[[repo]]\nurl = "https://host"\n
+T ok {"organisation"=s"acme","repo"=[{"url"=s"https://host",},],"schema"=i2,}
+C err config: cannot derive a repository id from "https://host": it has no path
+D schema = 2\norganisation = "acme"\n[[repo]]\nurl = "ssh://git@[::1]:22/a/b.git"\n
+T ok {"organisation"=s"acme","repo"=[{"url"=s"ssh://git@[::1]:22/a/b.git",},],"schema"=i2,}
+C ok principal="acme" max=2097152 poll=90 commit=30\nrepo "::1/a/b" "ssh://git@[::1]:22/a/b.git" ["HEAD"]\n
+D schema = 2\norganisation = "acme"\n[[repo]]\nurl = "file:///srv/git/p.git"\n
+T ok {"organisation"=s"acme","repo"=[{"url"=s"file:///srv/git/p.git",},],"schema"=i2,}
+C ok principal="acme" max=2097152 poll=90 commit=30\nrepo "localhost/srv/git/p" "file:///srv/git/p.git" ["HEAD"]\n
+D schema = 2\norganisation = "acme"\n[[repo]]\nurl = "file://localhost/srv/git/p.git/"\n
+T ok {"organisation"=s"acme","repo"=[{"url"=s"file://localhost/srv/git/p.git/",},],"schema"=i2,}
+C ok principal="acme" max=2097152 poll=90 commit=30\nrepo "localhost/srv/git/p" "file://localhost/srv/git/p.git/" ["HEAD"]\n
+D schema = 2\norganisation = "acme"\n[[repo]]\nurl = "/srv/git/p.git"\n
+T ok {"organisation"=s"acme","repo"=[{"url"=s"/srv/git/p.git",},],"schema"=i2,}
+C ok principal="acme" max=2097152 poll=90 commit=30\nrepo "localhost/srv/git/p" "/srv/git/p.git" ["HEAD"]\n
+D schema = 2\norganisation = "acme"\n[[repo]]\nurl = "../x/./y"\n
+T ok {"organisation"=s"acme","repo"=[{"url"=s"../x/./y",},],"schema"=i2,}
+C ok principal="acme" max=2097152 poll=90 commit=30\nrepo "localhost/x/y" "../x/./y" ["HEAD"]\n
+D schema = 2\norganisation = "acme"\n[[repo]]\nurl = "HOST:p"\n
+T ok {"organisation"=s"acme","repo"=[{"url"=s"HOST:p",},],"schema"=i2,}
+C ok principal="acme" max=2097152 poll=90 commit=30\nrepo "host/p" "HOST:p" ["HEAD"]\n
+D schema = 2\norganisation = "acme"\n[[repo]]\nurl = "x"\nid = ""\n
+T ok {"organisation"=s"acme","repo"=[{"id"=s"","url"=s"x",},],"schema"=i2,}
+C err config: repository id "" is not usable: it is empty
+D schema = 2\norganisation = "acme"\n[[repo]]\nurl = "x"\nid = "a/../b"\n
+T ok {"organisation"=s"acme","repo"=[{"id"=s"a/../b","url"=s"x",},],"schema"=i2,}
+C err config: repository id "a/../b" is not usable: it has an empty, '.' or '..' segment
+D schema = 2\norganisation = "acme"\n[[repo]]\nurl = "x"\nid = "a/-b"\n
+T ok {"organisation"=s"acme","repo"=[{"id"=s"a/-b","url"=s"x",},],"schema"=i2,}
+C err config: repository id "a/-b" is not usable: a segment starts with '-'
+D schema = 2\norganisation = "acme"\n[[repo]]\nurl = "x"\nid = "a\\\\b"\n
+T ok {"organisation"=s"acme","repo"=[{"id"=s"a\\\\b","url"=s"x",},],"schema"=i2,}
+C err config: repository id "a\\\\b" is not usable: it holds a control character or a backslash
+D schema = 2\norganisation = "acme"\n[[repo]]\nurl = "x"\nrefs = []\n
+T ok {"organisation"=s"acme","repo"=[{"refs"=[],"url"=s"x",},],"schema"=i2,}
+C err config: repository "localhost/x": refs must name at least one ref
+D schema = 2\norganisation = "acme"\n[[repo]]\nurl = "x"\nrefs = [" "]\n
+T ok {"organisation"=s"acme","repo"=[{"refs"=[s" ",],"url"=s"x",},],"schema"=i2,}
+C err config: repository "localhost/x": refs must name at least one ref
+D schema = 2\norganisation = "acme"\n[[repo]]\nurl = "x"\nrefs = ["a", "a"]\n
+T ok {"organisation"=s"acme","repo"=[{"refs"=[s"a",s"a",],"url"=s"x",},],"schema"=i2,}
+C err config: repository "localhost/x": ref "a" is listed twice
+D schema = 2\norganisation = "acme"\n[[repo]]\nrefs = ["a"]\n
+T ok {"organisation"=s"acme","repo"=[{"refs"=[s"a",],},],"schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 3, column 1\n  |\n3 | [[repo]]\n  | ^^^^^^^^\nmissing field `url`\n
+D schema = 2\norganisation = "acme"\n[[repo]]\nurl = "x"\ncolour = 1\n
+T ok {"organisation"=s"acme","repo"=[{"colour"=i1,"url"=s"x",},],"schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 5, column 1\n  |\n5 | colour = 1\n  | ^^^^^^\nunknown field `colour`, expected one of `url`, `refs`, `id`\n
+D schema = 2\norganisation = "acme"\nrepo = [["u", ["HEAD"], "id"], ["v", ["a"], "w", 99999999999999999999999999999999999999999]]\n
+T err TOML parse error at line 3, column 50\n  |\n3 | repo = [["u", ["HEAD"], "id"], ["v", ["a"], "w", 99999999999999999999999999999999999999999]]\n  |                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ninteger number overflowed\n
+C ok principal="acme" max=2097152 poll=90 commit=30\nrepo "id" "u" ["HEAD"]\nrepo "w" "v" ["a"]\n
+D schema = 2\norganisation = "acme"\nrepo = [["u", ["HEAD"]]]\n
+T ok {"organisation"=s"acme","repo"=[[s"u",[s"HEAD",],],],"schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 3, column 9\n  |\n3 | repo = [["u", ["HEAD"]]]\n  |         ^^^^^^^^^^^^^^^\ninvalid length 2, expected struct RawRepo with 3 elements\n
+D schema = 2\norganisation = "acme"\nrepo = [["u"]]\n
+T ok {"organisation"=s"acme","repo"=[[s"u",],],"schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 3, column 9\n  |\n3 | repo = [["u"]]\n  |         ^^^^^\ninvalid length 1, expected struct RawRepo with 3 elements\n
+D schema = 2\norganisation = "acme"\nrepo = [[]]\n
+T ok {"organisation"=s"acme","repo"=[[],],"schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 3, column 9\n  |\n3 | repo = [[]]\n  |         ^^\ninvalid length 0, expected struct RawRepo with 3 elements\n
+D schema = 2\norganisation = "acme"\nrepo = ["u"]\n
+T ok {"organisation"=s"acme","repo"=[s"u",],"schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 3, column 9\n  |\n3 | repo = ["u"]\n  |         ^^^\ninvalid type: string "u", expected struct RawRepo\n
+D schema = 2\norganisation = "acme"\nrepo = "u"\n
+T ok {"organisation"=s"acme","repo"=s"u","schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 3, column 8\n  |\n3 | repo = "u"\n  |        ^^^\ninvalid type: string "u", expected a sequence\n
+D schema = 2\norganisation = "acme"\n[repo]\nurl = "u"\n
+T ok {"organisation"=s"acme","repo"={"url"=s"u",},"schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 3, column 1\n  |\n3 | [repo]\n  | ^^^^^^\ninvalid type: map, expected a sequence\n
+D schema = 2\norganisation = "acme"\n[people.alice]\nteams = ["eng", "ops"]\n[people.bob]\n[agents.bot]\nowner = "person:alice"\nteams = ["eng"]\nceiling = ["org", "team"]\nkind = "ai"\nmodel = "m"\nharness = "h"\n[legacy]\nold = "human"\nx = "unknown"\n
+T ok {"agents"={"bot"={"ceiling"=[s"org",s"team",],"harness"=s"h","kind"=s"ai","model"=s"m","owner"=s"person:alice","teams"=[s"eng",],},},"legacy"={"old"=s"human","x"=s"unknown",},"organisation"=s"acme","people"={"alice"={"teams"=[s"eng",s"ops",],},"bob"={},},"schema"=i2,}
+C ok principal="acme" max=2097152 poll=90 commit=30\nperson "alice" ["eng", "ops"]\nperson "bob" []\nagent "bot" Ai person:alice ["eng"] ["org", "team"] Some("m") Some("h")\nlegacy "old" Human\nlegacy "x" Unknown\nteam "eng" ["person:alice", "agent:bot"]\nteam "ops" ["person:alice"]\n
+D schema = 2\norganisation = "acme"\n[people.Alice]\n
+T ok {"organisation"=s"acme","people"={"Alice"={},},"schema"=i2,}
+C err config: [people.Alice]: a name is a lowercase letter or digit, then letters, digits or '-'
+D schema = 2\norganisation = "acme"\n[people.alice]\nteams = ["Eng"]\n
+T ok {"organisation"=s"acme","people"={"alice"={"teams"=[s"Eng",],},},"schema"=i2,}
+C err config: [people.alice]: team "Eng" is not a name: a lowercase letter or digit, then letters, digits or '-'
+D schema = 2\norganisation = "acme"\n[people.alice]\nteams = ["eng", "eng"]\n
+T ok {"organisation"=s"acme","people"={"alice"={"teams"=[s"eng",s"eng",],},},"schema"=i2,}
+C err config: [people.alice]: team "eng" is listed twice
+D schema = 2\norganisation = "acme"\n[people.alice]\nteams = "eng"\n
+T ok {"organisation"=s"acme","people"={"alice"={"teams"=s"eng",},},"schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 4, column 9\n  |\n4 | teams = "eng"\n  |         ^^^^^\ninvalid type: string "eng", expected a sequence\n
+D schema = 2\norganisation = "acme"\n[people.alice]\nteams = [1]\n
+T ok {"organisation"=s"acme","people"={"alice"={"teams"=[i1,],},},"schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 4, column 10\n  |\n4 | teams = [1]\n  |          ^\ninvalid type: integer `1`, expected a string\n
+D schema = 2\norganisation = "acme"\n[people.alice]\nage = 3\n
+T ok {"organisation"=s"acme","people"={"alice"={"age"=i3,},},"schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 4, column 1\n  |\n4 | age = 3\n  | ^^^\nunknown field `age`, expected `teams`\n
+D schema = 2\norganisation = "acme"\npeople = { alice = [], bob = [["eng"]], carol = [["x"], 5] }\n
+T ok {"organisation"=s"acme","people"={"alice"=[],"bob"=[[s"eng",],],"carol"=[[s"x",],i5,],},"schema"=i2,}
+C ok principal="acme" max=2097152 poll=90 commit=30\nperson "alice" []\nperson "bob" ["eng"]\nperson "carol" ["x"]\nteam "eng" ["person:bob"]\nteam "x" ["person:carol"]\n
+D schema = 2\norganisation = "acme"\npeople = [1]\n
+T ok {"organisation"=s"acme","people"=[i1,],"schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 3, column 10\n  |\n3 | people = [1]\n  |          ^^^\ninvalid type: sequence, expected a map\n
+D schema = 2\norganisation = "acme"\n[people]\nalice = 5\n
+T ok {"organisation"=s"acme","people"={"alice"=i5,},"schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 4, column 9\n  |\n4 | alice = 5\n  |         ^\ninvalid type: integer `5`, expected struct RawPerson\n
+D schema = 2\norganisation = "acme"\n[people]\n
+T ok {"organisation"=s"acme","people"={},"schema"=i2,}
+C ok principal="acme" max=2097152 poll=90 commit=30\n
+D schema = 2\norganisation = "acme"\n[agents.bot]\n
+T ok {"agents"={"bot"={},},"organisation"=s"acme","schema"=i2,}
+C err config: [agents.bot]: owner is required: a person or a team, such as owner = "person:alice"
+D schema = 2\norganisation = "acme"\n[agents.bot]\nowner = "alice"\n
+T ok {"agents"={"bot"={"owner"=s"alice",},},"organisation"=s"acme","schema"=i2,}
+C err config: [agents.bot]: owner: identity: "alice" is not an identity: write person:<name>, agent:<name> or team:<name>
+D schema = 2\norganisation = "acme"\n[agents.bot]\nowner = "robot:alice"\n
+T ok {"agents"={"bot"={"owner"=s"robot:alice",},},"organisation"=s"acme","schema"=i2,}
+C err config: [agents.bot]: owner: identity: "robot:alice" is not an identity: the kind is person, agent or team
+D schema = 2\norganisation = "acme"\n[agents.bot]\nowner = "person:Alice"\n
+T ok {"agents"={"bot"={"owner"=s"person:Alice",},},"organisation"=s"acme","schema"=i2,}
+C err config: [agents.bot]: owner: identity: person:Alice is not an identity: a name is a lowercase letter or digit, then letters, digits or '-'
+D schema = 2\norganisation = "acme"\n[agents.bot]\nowner = "agent:other"\n
+T ok {"agents"={"bot"={"owner"=s"agent:other",},},"organisation"=s"acme","schema"=i2,}
+C err config: [agents.bot]: owner agent:other is an agent; an owner is a person or a team
+D schema = 2\norganisation = "acme"\n[agents.bot]\nowner = "team:eng"\n
+T ok {"agents"={"bot"={"owner"=s"team:eng",},},"organisation"=s"acme","schema"=i2,}
+C err config: [agents.bot]: owner team:eng is a team that no person or agent names
+D schema = 2\norganisation = "acme"\n[agents.bot]\nowner = "team:eng"\nteams = ["eng"]\n
+T ok {"agents"={"bot"={"owner"=s"team:eng","teams"=[s"eng",],},},"organisation"=s"acme","schema"=i2,}
+C ok principal="acme" max=2097152 poll=90 commit=30\nagent "bot" Ai team:eng ["eng"] ["agent", "org", "person", "team"] None None\nteam "eng" ["agent:bot"]\n
+D schema = 2\norganisation = "acme"\n[agents.bot]\nowner = "person:gone"\n
+T ok {"agents"={"bot"={"owner"=s"person:gone",},},"organisation"=s"acme","schema"=i2,}
+C ok principal="acme" max=2097152 poll=90 commit=30\nagent "bot" Ai person:gone [] ["agent", "org", "person", "team"] None None\n
+D schema = 2\norganisation = "acme"\n[agents.bot]\nowner = "person:bot"\n
+T ok {"agents"={"bot"={"owner"=s"person:bot",},},"organisation"=s"acme","schema"=i2,}
+C err config: [agents.bot]: owner person:bot is not a person; bot is an agent or a team
+D schema = 2\norganisation = "acme"\n[agents.bot]\nowner = "person:alice"\nkind = "mixed"\n
+T ok {"agents"={"bot"={"kind"=s"mixed","owner"=s"person:alice",},},"organisation"=s"acme","schema"=i2,}
+C err config: [agents.bot]: kind must be human or ai; a person working through this agent is the chain person:<name> > agent:bot, not a kind
+D schema = 2\norganisation = "acme"\n[agents.bot]\nowner = "person:alice"\nkind = "unknown"\n
+T ok {"agents"={"bot"={"kind"=s"unknown","owner"=s"person:alice",},},"organisation"=s"acme","schema"=i2,}
+C err config: [agents.bot]: kind must be human or ai, not "unknown"
+D schema = 2\norganisation = "acme"\n[agents.bot]\nowner = "person:alice"\nkind = "robot"\n
+T ok {"agents"={"bot"={"kind"=s"robot","owner"=s"person:alice",},},"organisation"=s"acme","schema"=i2,}
+C err config: [agents.bot]: kind must be human or ai, not "robot"
+D schema = 2\norganisation = "acme"\n[agents.bot]\nowner = "person:alice"\nkind = "human"\n
+T ok {"agents"={"bot"={"kind"=s"human","owner"=s"person:alice",},},"organisation"=s"acme","schema"=i2,}
+C ok principal="acme" max=2097152 poll=90 commit=30\nagent "bot" Human person:alice [] ["agent", "org", "person", "team"] None None\n
+D schema = 2\norganisation = "acme"\n[agents.bot]\nowner = "person:alice"\nmodel = ""\n
+T ok {"agents"={"bot"={"model"=s"","owner"=s"person:alice",},},"organisation"=s"acme","schema"=i2,}
+C err config: [agents.bot]: model must be a non-empty single line
+D schema = 2\norganisation = "acme"\n[agents.bot]\nowner = "person:alice"\nharness = "a\\nb"\n
+T ok {"agents"={"bot"={"harness"=s"a\\nb","owner"=s"person:alice",},},"organisation"=s"acme","schema"=i2,}
+C err config: [agents.bot]: harness must be a non-empty single line
+D schema = 2\norganisation = "acme"\n[agents.bot]\nowner = "person:alice"\nceiling = ["vault"]\n
+T ok {"agents"={"bot"={"ceiling"=[s"vault",],"owner"=s"person:alice",},},"organisation"=s"acme","schema"=i2,}
+C err config: [agents.bot]: ceiling holds "vault"; the vault kinds are org, team, person and agent
+D schema = 2\norganisation = "acme"\n[agents.bot]\nowner = "person:alice"\nceiling = ["org", "org"]\n
+T ok {"agents"={"bot"={"ceiling"=[s"org",s"org",],"owner"=s"person:alice",},},"organisation"=s"acme","schema"=i2,}
+C err config: [agents.bot]: ceiling lists "org" twice
+D schema = 2\norganisation = "acme"\n[agents.bot]\nowner = "person:alice"\nceiling = []\n
+T ok {"agents"={"bot"={"ceiling"=[],"owner"=s"person:alice",},},"organisation"=s"acme","schema"=i2,}
+C ok principal="acme" max=2097152 poll=90 commit=30\nagent "bot" Ai person:alice [] [] None None\n
+D schema = 2\norganisation = "acme"\n[agents.Bot]\nowner = "person:alice"\n
+T ok {"agents"={"Bot"={"owner"=s"person:alice",},},"organisation"=s"acme","schema"=i2,}
+C err config: [agents.Bot]: a name is a lowercase letter or digit, then letters, digits or '-'
+D schema = 2\norganisation = "acme"\n[agents.bot]\nowner = "person:alice"\ncolour = 1\n
+T ok {"agents"={"bot"={"colour"=i1,"owner"=s"person:alice",},},"organisation"=s"acme","schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 5, column 1\n  |\n5 | colour = 1\n  | ^^^^^^\nunknown field `colour`, expected one of `kind`, `owner`, `teams`, `ceiling`, `model`, `harness`\n
+D schema = 2\norganisation = "acme"\nagents = { bot = ["ai", "person:alice", [], ["org"], "m", "h"] }\n
+T ok {"agents"={"bot"=[s"ai",s"person:alice",[],[s"org",],s"m",s"h",],},"organisation"=s"acme","schema"=i2,}
+C ok principal="acme" max=2097152 poll=90 commit=30\nagent "bot" Ai person:alice [] ["org"] Some("m") Some("h")\n
+D schema = 2\norganisation = "acme"\nagents = { bot = ["ai", "person:alice", [], ["org"], "m"] }\n
+T ok {"agents"={"bot"=[s"ai",s"person:alice",[],[s"org",],s"m",],},"organisation"=s"acme","schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 3, column 18\n  |\n3 | agents = { bot = ["ai", "person:alice", [], ["org"], "m"] }\n  |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ninvalid length 5, expected struct RawAgent with 6 elements\n
+D schema = 2\norganisation = "acme"\nagents = { bot = ["ai", 5] }\n
+T ok {"agents"={"bot"=[s"ai",i5,],},"organisation"=s"acme","schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 3, column 25\n  |\n3 | agents = { bot = ["ai", 5] }\n  |                         ^\ninvalid type: integer `5`, expected a string\n
+D schema = 2\norganisation = "acme"\nagents = { bot = [] }\n
+T ok {"agents"={"bot"=[],},"organisation"=s"acme","schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 3, column 18\n  |\n3 | agents = { bot = [] }\n  |                  ^^\ninvalid length 0, expected struct RawAgent with 6 elements\n
+D schema = 2\norganisation = "acme"\nagents = { bot = 5 }\n
+T ok {"agents"={"bot"=i5,},"organisation"=s"acme","schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 3, column 18\n  |\n3 | agents = { bot = 5 }\n  |                  ^\ninvalid type: integer `5`, expected struct RawAgent\n
+D schema = 2\norganisation = "acme"\n[people.alice]\n[agents.alice]\nowner = "person:alice"\n
+T ok {"agents"={"alice"={"owner"=s"person:alice",},},"organisation"=s"acme","people"={"alice"={},},"schema"=i2,}
+C err config: alice is both a person and an agent; names are unique across people, agents and teams
+D schema = 2\norganisation = "acme"\n[people.alice]\nteams = ["bob"]\n[people.bob]\n
+T ok {"organisation"=s"acme","people"={"alice"={"teams"=[s"bob",],},"bob"={},},"schema"=i2,}
+C err config: bob is both a team and a person; names are unique across people, agents and teams
+D schema = 2\norganisation = "acme"\n[people.alice]\nteams = ["bot"]\n[agents.bot]\nowner = "person:alice"\n
+T ok {"agents"={"bot"={"owner"=s"person:alice",},},"organisation"=s"acme","people"={"alice"={"teams"=[s"bot",],},},"schema"=i2,}
+C err config: bot is both a team and an agent; names are unique across people, agents and teams
+D schema = 2\norganisation = "acme"\n[people.alice]\nteams = ["eNg"]\n[people.bob]\nteams = ["eng"]\n
+T ok {"organisation"=s"acme","people"={"alice"={"teams"=[s"eNg",],},"bob"={"teams"=[s"eng",],},},"schema"=i2,}
+C err config: team:eNg and team:eng differ only in case; names are unique across people, agents and teams with case ignored, since a file system that ignores case would give them one vault directory
+D schema = 2\norganisation = "acme"\n[people.alice]\nteams = ["eng"]\n[agents.bot]\nowner = "person:eng"\n
+T ok {"agents"={"bot"={"owner"=s"person:eng",},},"organisation"=s"acme","people"={"alice"={"teams"=[s"eng",],},},"schema"=i2,}
+C err config: [agents.bot]: owner person:eng is not a person; eng is an agent or a team
+D schema = 2\norganisation = "acme"\n[people.a1]\nteams = ["aB"]\n[agents.ab]\nowner = "person:a1"\n
+T ok {"agents"={"ab"={"owner"=s"person:a1",},},"organisation"=s"acme","people"={"a1"={"teams"=[s"aB",],},},"schema"=i2,}
+C err config: agent:ab and team:aB differ only in case; names are unique across people, agents and teams with case ignored, since a file system that ignores case would give them one vault directory
+D schema = 2\norganisation = "acme"\n[legacy]\nold = "robot"\n
+T ok {"legacy"={"old"=s"robot",},"organisation"=s"acme","schema"=i2,}
+C err config: [legacy] old: kind must be human, ai, mixed or unknown, not "robot"
+D schema = 2\norganisation = "acme"\n[legacy]\nold = 5\n
+T ok {"legacy"={"old"=i5,},"organisation"=s"acme","schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 4, column 7\n  |\n4 | old = 5\n  |       ^\ninvalid type: integer `5`, expected a string\n
+D schema = 2\norganisation = "acme"\nlegacy = [1]\n
+T ok {"legacy"=[i1,],"organisation"=s"acme","schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 3, column 10\n  |\n3 | legacy = [1]\n  |          ^^^\ninvalid type: sequence, expected a map\n
+D schema = 2\norganisation = "acme"\n[index]\nmax_text_bytes = -1\n
+T ok {"index"={"max_text_bytes"=i-1,},"organisation"=s"acme","schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 4, column 18\n  |\n4 | max_text_bytes = -1\n  |                  ^^\ninvalid value: integer `-1`, expected u64\n
+D schema = 2\norganisation = "acme"\n[index]\nmax_text_bytes = 18446744073709551615\n
+T err TOML parse error at line 4, column 18\n  |\n4 | max_text_bytes = 18446744073709551615\n  |                  ^^^^^^^^^^^^^^^^^^^^\nu64 value was too large\n
+C ok principal="acme" max=18446744073709551615 poll=90 commit=30\n
+D schema = 2\norganisation = "acme"\n[index]\nmax_text_bytes = 18446744073709551616\n
+T err TOML parse error at line 4, column 18\n  |\n4 | max_text_bytes = 18446744073709551616\n  |                  ^^^^^^^^^^^^^^^^^^^^\ninvalid type: integer `18446744073709551616` as i128, expected any valid TOML value\n
+C err config: exograph.toml: TOML parse error at line 4, column 18\n  |\n4 | max_text_bytes = 18446744073709551616\n  |                  ^^^^^^^^^^^^^^^^^^^^\ninvalid type: integer `18446744073709551616` as i128, expected u64\n
+D schema = 2\norganisation = "acme"\n[index]\nmax_text_bytes = "5"\n
+T ok {"index"={"max_text_bytes"=s"5",},"organisation"=s"acme","schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 4, column 18\n  |\n4 | max_text_bytes = "5"\n  |                  ^^^\ninvalid type: string "5", expected u64\n
+D schema = 2\norganisation = "acme"\n[index]\nmax_text_bytes = 5.0\n
+T ok {"index"={"max_text_bytes"=f4014000000000000,},"organisation"=s"acme","schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 4, column 18\n  |\n4 | max_text_bytes = 5.0\n  |                  ^^^\ninvalid type: floating point `5.0`, expected u64\n
+D schema = 2\norganisation = "acme"\n[index]\nother = 5\n
+T ok {"index"={"other"=i5,},"organisation"=s"acme","schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 4, column 1\n  |\n4 | other = 5\n  | ^^^^^\nunknown field `other`, expected `max_text_bytes`\n
+D schema = 2\norganisation = "acme"\n[fetch]\npoll_seconds = 0\n
+T ok {"fetch"={"poll_seconds"=i0,},"organisation"=s"acme","schema"=i2,}
+C ok principal="acme" max=2097152 poll=0 commit=30\n
+D schema = 2\norganisation = "acme"\n[fetch]\npoll_seconds = true\n
+T ok {"fetch"={"poll_seconds"=btrue,},"organisation"=s"acme","schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 4, column 16\n  |\n4 | poll_seconds = true\n  |                ^^^^\ninvalid type: boolean `true`, expected u64\n
+D schema = 2\norganisation = "acme"\n[hosted]\ncommit_seconds = [1]\n
+T ok {"hosted"={"commit_seconds"=[i1,],},"organisation"=s"acme","schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 4, column 18\n  |\n4 | commit_seconds = [1]\n  |                  ^^^\ninvalid type: sequence, expected u64\n
+D schema = 2\norganisation = "acme"\n[hosted]\ncommit_seconds = {a = 1}\n
+T ok {"hosted"={"commit_seconds"={"a"=i1,},},"organisation"=s"acme","schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 4, column 18\n  |\n4 | commit_seconds = {a = 1}\n  |                  ^^^^^^^\ninvalid type: map, expected u64\n
+D schema = 2\norganisation = 5\n
+T ok {"organisation"=i5,"schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 2, column 16\n  |\n2 | organisation = 5\n  |                ^\ninvalid type: integer `5`, expected a string\n
+D schema = 2\norganisation = ["a"]\n
+T ok {"organisation"=[s"a",],"schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 2, column 16\n  |\n2 | organisation = ["a"]\n  |                ^^^^^\ninvalid type: sequence, expected a string\n
+D schema = 2\norganisation = "acme"\norganisation = "b"\n
+T err TOML parse error at line 3, column 1\n  |\n3 | organisation = "b"\n  | ^^^^^^^^^^^^\nduplicate key\n
+C err config: exograph.toml: TOML parse error at line 3, column 1\n  |\n3 | organisation = "b"\n  | ^^^^^^^^^^^^\nduplicate key\n
+D schema = 2\norganisation = "acme"\n[index\n
+T err TOML parse error at line 3, column 7\n  |\n3 | [index\n  |       ^\nunclosed table, expected `]`\n
+C err config: exograph.toml: TOML parse error at line 3, column 7\n  |\n3 | [index\n  |       ^\nunclosed table, expected `]`\n
+D a = [1]\n
+T ok {"a"=[i1,],}
+C err config: exograph.toml: TOML parse error at line 1, column 1\n  |\n1 | a = [1]\n  | ^\nunknown field `a`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D a = {b=1}\n
+T ok {"a"={"b"=i1,},}
+D a.x = 1\n
+T ok {"a"={"x"=i1,},}
+C err config: exograph.toml: TOML parse error at line 1, column 1\n  |\n1 | a.x = 1\n  | ^\nunknown field `a`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D [a.x]\n
+T ok {"a"={"x"={},},}
+C err config: exograph.toml: TOML parse error at line 1, column 2\n  |\n1 | [a.x]\n  |  ^\nunknown field `a`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D [[a.x]]\ny = 1\n
+T ok {"a"={"x"=[{"y"=i1,},],},}
+D a = { b.x = 1 }\n
+T ok {"a"={"b"={"x"=i1,},},}
+D a = [
+T err TOML parse error at line 1, column 6\n  |\n1 | a = [\n  |      ^\nunclosed array, expected `]`\n
+C err config: exograph.toml: TOML parse error at line 1, column 6\n  |\n1 | a = [\n  |      ^\nunclosed array, expected `]`\n
+D a = {b=[
+T err TOML parse error at line 1, column 9\n  |\n1 | a = {b=[\n  |         ^\nunclosed array, expected `]`\n
+C err config: exograph.toml: TOML parse error at line 1, column 9\n  |\n1 | a = {b=[\n  |         ^\nunclosed array, expected `]`\n
+D a = -1\n
+T ok {"a"=i-1,}
+C err config: exograph.toml: TOML parse error at line 1, column 1\n  |\n1 | a = -1\n  | ^\nunknown field `a`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D a = "\\\\"\n
+T ok {"a"=s"\\\\",}
+D [a]\n\n
+T ok {"a"={},}
+C err config: exograph.toml: TOML parse error at line 1, column 2\n  |\n1 | [a]\n  |  ^\nunknown field `a`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D [[a]]\nb = 1\n\n
+T ok {"a"=[{"b"=i1,},],}
+D a = [1,]\n
+T ok {"a"=[i1,],}
+D a = 1_0\n
+T ok {"a"=i10,}
+C err config: exograph.toml: TOML parse error at line 1, column 1\n  |\n1 | a = 1_0\n  | ^\nunknown field `a`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D a = 0.9\n
+T ok {"a"=f3feccccccccccccd,}
+C err config: exograph.toml: TOML parse error at line 1, column 1\n  |\n1 | a = 0.9\n  | ^\nunknown field `a`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D a = 9\n
+T ok {"a"=i9,}
+C err config: exograph.toml: TOML parse error at line 1, column 1\n  |\n1 | a = 9\n  | ^\nunknown field `a`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D a = 1e9\n
+T ok {"a"=f41cdcd6500000000,}
+C err config: exograph.toml: TOML parse error at line 1, column 1\n  |\n1 | a = 1e9\n  | ^\nunknown field `a`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D schema = 1\na = 9\n
+T ok {"a"=i9,"schema"=i1,}
+C err config: schema = 1 was withdrawn before the first release; this binary reads schema = 2. docs/decisions/2026-12-11-schema-1-withdrawn.md says how to convert a root
+D #\u{e9}\n\n\n\nschema = 2\norganisation = "x"\nbad = 1\n
+T ok {"bad"=i1,"organisation"=s"x","schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 7, column 1\n  |\n7 | bad = 1\n  | ^^^\nunknown field `bad`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D a = [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]\n
+T ok {"a"=[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[i1,],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],}
+D a = {b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b=1}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}\n
+T ok {"a"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"=i1,},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},}
+D a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.x = 1\n
+T ok {"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"x"=i1,},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},}
+D [a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.x]\n
+T ok {"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"x"={},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},}
+D [[a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.x]]\ny = 1\n
+T ok {"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"a"={"x"=[{"y"=i1,},],},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},}
+D a = { b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.x = 1 }\n
+T ok {"a"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"x"=i1,},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},}
+D a = [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[
+T err TOML parse error at line 1, column 84\n  |\n1 | a = [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[\n  |                                                                                    ^\nunclosed array, expected `]`\n
+D a = {b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[
+T err TOML parse error at line 1, column 165\n  |\n1 | a = {b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[\n  |                                                                                                                                                                     ^\ncannot recurse further; max recursion depth met\n
+D a = -------------------------------------------------------------------------------1\n
+T err TOML parse error at line 1, column 6\n  |\n1 | a = -------------------------------------------------------------------------------1\n  |      ^\nredundant numeric sign, expected nothing\n
+D a = "\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\"\n
+T ok {"a"=s"\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\",}
+D [a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n\n
+T err TOML parse error at line 2, column 2\n  |\n2 | [a]\n  |  ^\nduplicate key\n
+D [[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n\n
+T ok {"a"=[{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},],}
+D a = [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,]\n
+T ok {"a"=[i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,],}
+D a = 1_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 1_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0\n  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ninteger number overflowed\n
+D a = 0.9999999999999999999999999999999999999999999999999999999999999999999999999999999\n
+T ok {"a"=f3ff0000000000000,}
+D a = 9999999999999999999999999999999999999999999999999999999999999999999999999999999\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 9999999999999999999999999999999999999999999999999999999999999999999999999999999\n  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ninteger number overflowed\n
+D a = 1e9999999999999999999999999999999999999999999999999999999999999999999999999999999\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 1e9999999999999999999999999999999999999999999999999999999999999999999999999999999\n  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nfloating-point number overflowed\n
+D schema = 1\na = 9999999999999999999999999999999999999999999999999999999999999999999999999999999\n
+T err TOML parse error at line 2, column 5\n  |\n2 | a = 9999999999999999999999999999999999999999999999999999999999999999999999999999999\n  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ninteger number overflowed\n
+C err config: exograph.toml: TOML parse error at line 2, column 1\n  |\n2 | a = 9999999999999999999999999999999999999999999999999999999999999999999999999999999\n  | ^\nunknown field `a`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D #\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nschema = 2\norganisation = "x"\nbad = 1\n
+T ok {"bad"=i1,"organisation"=s"x","schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 85, column 1\n   |\n85 | bad = 1\n   | ^^^\nunknown field `bad`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D a = [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]\n
+T ok {"a"=[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[i1,],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],],}
+D a = {b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b=1}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}\n
+T ok {"a"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"={"b"=i1,},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},},}
+D a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.x = 1\n
+T err recursion limit\n
+D [a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.x]\n
+T err recursion limit\n
+D [[a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.x]]\ny = 1\n
+T err recursion limit\n
+D a = { b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.x = 1 }\n
+T err recursion limit\n
+D a = [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[
+T err TOML parse error at line 1, column 85\n  |\n1 | a = [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[\n  |                                                                                     ^\nunclosed array, expected `]`\n
+D a = {b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[
+T err TOML parse error at line 1, column 165\n  |\n1 | a = {b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[\n  |                                                                                                                                                                     ^\ncannot recurse further; max recursion depth met\n
+D a = --------------------------------------------------------------------------------1\n
+T err TOML parse error at line 1, column 6\n  |\n1 | a = --------------------------------------------------------------------------------1\n  |      ^\nredundant numeric sign, expected nothing\n
+D a = "\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\"\n
+T ok {"a"=s"\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\",}
+"#;
+
+const CHUNK_2: &str = r#"D [a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n\n
+T err TOML parse error at line 2, column 2\n  |\n2 | [a]\n  |  ^\nduplicate key\n
+D [[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n\n
+T ok {"a"=[{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},],}
+D a = [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,]\n
+T ok {"a"=[i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,],}
+D a = 1_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 1_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0\n  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ninteger number overflowed\n
+D a = 0.99999999999999999999999999999999999999999999999999999999999999999999999999999999\n
+T ok {"a"=f3ff0000000000000,}
+D a = 99999999999999999999999999999999999999999999999999999999999999999999999999999999\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 99999999999999999999999999999999999999999999999999999999999999999999999999999999\n  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ninteger number overflowed\n
+D a = 1e99999999999999999999999999999999999999999999999999999999999999999999999999999999\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 1e99999999999999999999999999999999999999999999999999999999999999999999999999999999\n  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nfloating-point number overflowed\n
+D schema = 1\na = 99999999999999999999999999999999999999999999999999999999999999999999999999999999\n
+T err TOML parse error at line 2, column 5\n  |\n2 | a = 99999999999999999999999999999999999999999999999999999999999999999999999999999999\n  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ninteger number overflowed\n
+C err config: exograph.toml: TOML parse error at line 2, column 1\n  |\n2 | a = 99999999999999999999999999999999999999999999999999999999999999999999999999999999\n  | ^\nunknown field `a`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D #\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nschema = 2\norganisation = "x"\nbad = 1\n
+T ok {"bad"=i1,"organisation"=s"x","schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 86, column 1\n   |\n86 | bad = 1\n   | ^^^\nunknown field `bad`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D a = [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]\n
+T err TOML parse error at line 1, column 85\n  |\n1 | a = [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]\n  |                                                                                     ^\ncannot recurse further; max recursion depth met\n
+D a = {b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b=1}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}\n
+T err TOML parse error at line 1, column 245\n  |\n1 | a = {b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b=1}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}\n  |                                                                                                                                                                                                                                                     ^\ncannot recurse further; max recursion depth met\n
+D a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.x = 1\n
+T err TOML parse error at line 1, column 163\n  |\n1 | a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.x = 1\n  |                                                                                                                                                                   ^\ncannot recurse further; max recursion depth met\n
+D [a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.x]\n
+T err TOML parse error at line 1, column 164\n  |\n1 | [a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.x]\n  |                                                                                                                                                                    ^\ncannot recurse further; max recursion depth met\n
+D [[a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.x]]\ny = 1\n
+T err TOML parse error at line 1, column 165\n  |\n1 | [[a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.x]]\n  |                                                                                                                                                                     ^\ncannot recurse further; max recursion depth met\n
+D a = { b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.x = 1 }\n
+T err TOML parse error at line 1, column 169\n  |\n1 | a = { b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.x = 1 }\n  |                                                                                                                                                                         ^\ncannot recurse further; max recursion depth met\n
+D a = [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[
+T err TOML parse error at line 1, column 85\n  |\n1 | a = [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[\n  |                                                                                     ^\ncannot recurse further; max recursion depth met\n
+D a = {b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[
+T err TOML parse error at line 1, column 165\n  |\n1 | a = {b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[\n  |                                                                                                                                                                     ^\ncannot recurse further; max recursion depth met\n
+D a = ---------------------------------------------------------------------------------1\n
+T err TOML parse error at line 1, column 6\n  |\n1 | a = ---------------------------------------------------------------------------------1\n  |      ^\nredundant numeric sign, expected nothing\n
+D a = "\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\"\n
+T ok {"a"=s"\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\",}
+D [a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n\n
+T err TOML parse error at line 2, column 2\n  |\n2 | [a]\n  |  ^\nduplicate key\n
+D [[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n\n
+T ok {"a"=[{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},],}
+D a = [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,]\n
+T ok {"a"=[i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,],}
+D a = 1_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 1_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0\n  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ninteger number overflowed\n
+D a = 0.999999999999999999999999999999999999999999999999999999999999999999999999999999999\n
+T ok {"a"=f3ff0000000000000,}
+D a = 999999999999999999999999999999999999999999999999999999999999999999999999999999999\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 999999999999999999999999999999999999999999999999999999999999999999999999999999999\n  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ninteger number overflowed\n
+D a = 1e999999999999999999999999999999999999999999999999999999999999999999999999999999999\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 1e999999999999999999999999999999999999999999999999999999999999999999999999999999999\n  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nfloating-point number overflowed\n
+D schema = 1\na = 999999999999999999999999999999999999999999999999999999999999999999999999999999999\n
+T err TOML parse error at line 2, column 5\n  |\n2 | a = 999999999999999999999999999999999999999999999999999999999999999999999999999999999\n  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ninteger number overflowed\n
+C err config: exograph.toml: TOML parse error at line 2, column 1\n  |\n2 | a = 999999999999999999999999999999999999999999999999999999999999999999999999999999999\n  | ^\nunknown field `a`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D #\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nschema = 2\norganisation = "x"\nbad = 1\n
+T ok {"bad"=i1,"organisation"=s"x","schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 87, column 1\n   |\n87 | bad = 1\n   | ^^^\nunknown field `bad`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D a = [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]\n
+T err TOML parse error at line 1, column 85\n  |\n1 | a = [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]\n  |                                                                                     ^\ncannot recurse further; max recursion depth met\n
+D a = {b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b=1}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}\n
+T err TOML parse error at line 1, column 245\n  |\n1 | a = {b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b=1}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}\n  |                                                                                                                                                                                                                                                     ^\ncannot recurse further; max recursion depth met\n
+D a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.x = 1\n
+T err TOML parse error at line 1, column 163\n  |\n1 | a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.x = 1\n  |                                                                                                                                                                   ^\ncannot recurse further; max recursion depth met\n
+D [a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.x]\n
+T err TOML parse error at line 1, column 164\n  |\n1 | [a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.x]\n  |                                                                                                                                                                    ^\ncannot recurse further; max recursion depth met\n
+D [[a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.x]]\ny = 1\n
+T err TOML parse error at line 1, column 165\n  |\n1 | [[a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.x]]\n  |                                                                                                                                                                     ^\ncannot recurse further; max recursion depth met\n
+D a = { b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.x = 1 }\n
+T err TOML parse error at line 1, column 169\n  |\n1 | a = { b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.x = 1 }\n  |                                                                                                                                                                         ^\ncannot recurse further; max recursion depth met\n
+D a = [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[
+T err TOML parse error at line 1, column 85\n  |\n1 | a = [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[\n  |                                                                                     ^\ncannot recurse further; max recursion depth met\n
+D a = {b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[
+T err TOML parse error at line 1, column 165\n  |\n1 | a = {b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[\n  |                                                                                                                                                                     ^\ncannot recurse further; max recursion depth met\n
+D a = ----------------------------------------------------------------------------------1\n
+T err TOML parse error at line 1, column 6\n  |\n1 | a = ----------------------------------------------------------------------------------1\n  |      ^\nredundant numeric sign, expected nothing\n
+D a = "\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\"\n
+T ok {"a"=s"\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\",}
+D [a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n\n
+T err TOML parse error at line 2, column 2\n  |\n2 | [a]\n  |  ^\nduplicate key\n
+D [[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n[[a]]\nb = 1\n\n
+T ok {"a"=[{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},{"b"=i1,},],}
+D a = [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,]\n
+T ok {"a"=[i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,],}
+D a = 1_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 1_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0\n  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ninteger number overflowed\n
+D a = 0.9999999999999999999999999999999999999999999999999999999999999999999999999999999999\n
+T ok {"a"=f3ff0000000000000,}
+D a = 9999999999999999999999999999999999999999999999999999999999999999999999999999999999\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 9999999999999999999999999999999999999999999999999999999999999999999999999999999999\n  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ninteger number overflowed\n
+D a = 1e9999999999999999999999999999999999999999999999999999999999999999999999999999999999\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 1e9999999999999999999999999999999999999999999999999999999999999999999999999999999999\n  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nfloating-point number overflowed\n
+D schema = 1\na = 9999999999999999999999999999999999999999999999999999999999999999999999999999999999\n
+T err TOML parse error at line 2, column 5\n  |\n2 | a = 9999999999999999999999999999999999999999999999999999999999999999999999999999999999\n  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ninteger number overflowed\n
+C err config: exograph.toml: TOML parse error at line 2, column 1\n  |\n2 | a = 9999999999999999999999999999999999999999999999999999999999999999999999999999999999\n  | ^\nunknown field `a`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D #\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nschema = 2\norganisation = "x"\nbad = 1\n
+T ok {"bad"=i1,"organisation"=s"x","schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 88, column 1\n   |\n88 | bad = 1\n   | ^^^\nunknown field `bad`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+D a = [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]\n
+T err TOML parse error at line 1, column 85\n  |\n1 | a = [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]\n  |                                                                                     ^\ncannot recurse further; max recursion depth met\n
+D a = {b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b=1}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}\n
+T err TOML parse error at line 1, column 245\n  |\n1 | a = {b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b={b=1}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}\n  |                                                                                                                                                                                                                                                     ^\ncannot recurse further; max recursion depth met\n
+D a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.x = 1\n
+T err TOML parse error at line 1, column 163\n  |\n1 | a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.x = 1\n  |                                                                                                                                                                   ^\ncannot recurse further; max recursion depth met\n
+D [a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.x]\n
+T err TOML parse error at line 1, column 164\n  |\n1 | [a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.x]\n  |                                                                                                                                                                    ^\ncannot recurse further; max recursion depth met\n
+D [[a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.x]]\ny = 1\n
+T err TOML parse error at line 1, column 165\n  |\n1 | [[a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.x]]\n  |                                                                                                                                                                     ^\ncannot recurse further; max recursion depth met\n
+D a = { b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.x = 1 }\n
+T err TOML parse error at line 1, column 169\n  |\n1 | a = { b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.x = 1 }\n  |                                                                                                                                                                         ^\ncannot recurse further; max recursion depth met\n
+D a = [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[
+T err TOML parse error at line 1, column 85\n  |\n1 | a = [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[\n  |                                                                                     ^\ncannot recurse further; max recursion depth met\n
+D a = {b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[
+T err TOML parse error at line 1, column 165\n  |\n1 | a = {b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[{b=[\n  |                                                                                                                                                                     ^\ncannot recurse further; max recursion depth met\n
+D a = --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------1\n
+T err TOML parse error at line 1, column 6\n  |\n1 | a = --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------1\n  |      ^\nredundant numeric sign, expected nothing\n
+D a = "\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\"\n
+T ok {"a"=s"\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\",}
+D [a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n[a]\n\n
+T err TOML parse error at line 2, column 2\n  |\n2 | [a]\n  |  ^\nduplicate key\n
+D a = [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,]\n
+T ok {"a"=[i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,i1,],}
+D a = 1_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 1_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0\n  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ninteger number overflowed\n
+D a = 0.99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999\n
+T ok {"a"=f3ff0000000000000,}
+D a = 99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999\n  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ninteger number overflowed\n
+D a = 1e99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999\n
+T err TOML parse error at line 1, column 5\n  |\n1 | a = 1e99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999\n  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nfloating-point number overflowed\n
+D schema = 1\na = 99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999\n
+T err TOML parse error at line 2, column 5\n  |\n2 | a = 99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999\n  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ninteger number overflowed\n
+C err config: exograph.toml: TOML parse error at line 2, column 1\n  |\n2 | a = 99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999\n  | ^\nunknown field `a`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+"#;
+
+const CHUNK_3: &str = r#"D #\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nschema = 2\norganisation = "x"\nbad = 1\n
+T ok {"bad"=i1,"organisation"=s"x","schema"=i2,}
+C err config: exograph.toml: TOML parse error at line 206, column 1\n    |\n206 | bad = 1\n    | ^^^\nunknown field `bad`, expected one of `schema`, `principal`, `organisation`, `vault`, `index`, `fetch`, `hosted`, `repo`, `people`, `agents`, `legacy`\n
+"#;
+
+/// The whole corpus, the chunks joined in order.
+#[partial]
+pub fn cases() -> String {
+    let mut out = String::new();
+    out.push_str(CHUNK_0);
+    out.push_str(CHUNK_1);
+    out.push_str(CHUNK_2);
+    out.push_str(CHUNK_3);
+    out
+}
