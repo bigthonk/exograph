@@ -76,10 +76,10 @@ sha512 msg = finish sha512_compress (absorb sha512_compress (init_512, [], 0) ms
 abbrev pub sha384 : List ℕ → List ℕ
 sha384 msg = finish384 sha512_compress (absorb sha512_compress (init_384, [], 0) msg)
 
--- SHA-512 as FIPS 180-4 writes it.
+-- SHA-512 as FIPS 180-4 writes it. The standard defines the hash for `WithinLimit msg`.
 abbrev pub sha512_fips : List ℕ → List ℕ
 sha512_fips msg = fips sha512_compress init_512 msg
 
--- SHA-384 as FIPS 180-4 writes it.
+-- SHA-384 as FIPS 180-4 writes it. The same input limit as SHA-512.
 abbrev pub sha384_fips : List ℕ → List ℕ
 sha384_fips msg = take 48 (fips sha512_compress init_384 msg)

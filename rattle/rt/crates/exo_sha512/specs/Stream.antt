@@ -4,12 +4,21 @@
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    List, [], cond, eqb, length, ltb, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌++◌, ◌-◌, ◌/◌, ◌^◌, ◌∷◌
+    List, [], cond, eqb, length, ltb, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌++◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌
 from Rattle.core.specs.Numbers.Bits use big_endian
 from native.List use drop, replicate, take
 
+-- FIPS 180-4 section 1: SHA-512 and SHA-384 take a message of fewer than 2^128 bits,
+-- so fewer than 2^125 octets. Past that the 128-bit length field cannot hold the bit count.
+abbrev pub max_octets : ℕ
+max_octets = 2 ^ 125
+
+abbrev pub WithinLimit : List ℕ → Type 0
+WithinLimit msg = length msg < max_octets
+
 -- What a contract sees of a hash in progress: the chaining words, the message bytes of
--- the block being filled (always fewer than 128), and the message's length modulo 2^64.
+-- the block being filled (always fewer than 128), and the message's length modulo 2^128.
+-- FIPS 180-4 counts bits modulo 2^128, which is this byte count times 8, modulo 2^128.
 abbrev pub Hashing : Type 0
 Hashing = List ℕ × List ℕ × ℕ
 
@@ -27,9 +36,9 @@ abbrev pub feed : Compress → Hashing → List ℕ → Hashing
 feed _ h [] = h
 feed compress h (b ∷ rest) = feed compress (push compress h b) rest
 
--- `update`: count the bytes, then feed them.
+-- `update`: count the bytes, then feed them. The count is a 128-bit wrapping counter.
 abbrev pub absorb : Compress → Hashing → List ℕ → Hashing
-absorb compress h bytes = feed compress (h.0, h.1, (h.2 + length bytes) % 2 ^ 64) bytes
+absorb compress h bytes = feed compress (h.0, h.1, (h.2 + length bytes) % 2 ^ 128) bytes
 
 -- How many zero bytes follow 0x80, after `filled` bytes of the last block, so that the
 -- 16 bytes of the length end a block: the least `k` with `filled + 1 + k + 16 ≡ 0`
@@ -37,11 +46,11 @@ absorb compress h bytes = feed compress (h.0, h.1, (h.2 + length bytes) % 2 ^ 64
 abbrev pub zeros : ℕ → ℕ
 zeros filled = cond (ltb filled 112) (111 - filled) (239 - filled)
 
--- The padding after a message of `count` bytes modulo 2^64, of which `filled` are in the
+-- The padding after a message of `count` bytes modulo 2^128, of which `filled` are in the
 -- last block: 0x80, `zeros filled` zeros, and the length in bits as a 128-bit big-endian
--- number. The count is below 2^64, so `count * 8` is below 2^67 and fits in 16 bytes.
+-- number, which is `(count * 8) % 2^128`.
 abbrev pub pad_tail : ℕ → ℕ → List ℕ
-pad_tail filled count = 128 ∷ (replicate (zeros filled) 0 ++ big_endian 16 (count * 8))
+pad_tail filled count = 128 ∷ (replicate (zeros filled) 0 ++ big_endian 16 ((count * 8) % 2 ^ 128))
 
 -- The words, each as 8 big-endian bytes.
 abbrev pub words_be : List ℕ → List ℕ
@@ -63,6 +72,8 @@ finish384_words state = take 48 (words_be state)
 -- ---- FIPS 180-4 as it is written, with no block buffer
 
 -- Section 5.1.2: the message, a 1 bit, zeros, and the length in bits as a 128-bit number.
+-- The standard defines this padding for a message within `WithinLimit`. `big_endian 16`
+-- writes the low 128 bits of the bit count, which is the whole count on that range.
 abbrev pub pad : List ℕ → List ℕ
 pad msg = msg ++ 128 ∷ replicate (zeros (length msg % 128)) 0 ++ big_endian 16 (8 * length msg)
 

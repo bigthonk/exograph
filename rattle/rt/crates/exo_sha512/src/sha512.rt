@@ -121,7 +121,7 @@ const K: [u64; 80] = [
 /// the length of the output.
 ///
 /// A contract sees `(state, pending, total)`: the eight chaining words, the message bytes
-/// of the block being filled, and the count of message bytes modulo 2^64.
+/// of the block being filled, and the count of message bytes modulo 2^128.
 #[derive(Debug, Drop)]
 struct Engine {
     state: [u64; 8],
@@ -129,9 +129,9 @@ struct Engine {
     buf: [u8; BLOCK],
     /// Always below `BLOCK` between calls.
     filled: usize,
-    /// Message bytes taken so far, modulo 2^64. FIPS 180-4 counts bits modulo 2^128;
+    /// Message bytes taken so far, modulo 2^128. FIPS 180-4 counts bits modulo 2^128;
     /// the count written at the end is this number times 8, as a 128-bit number.
-    total: u64,
+    total: u128,
     ghost within: { filled < 128 },
 }
 
@@ -141,6 +141,9 @@ impl Model for Engine {
 }
 
 impl Clone for Engine {
+    /// A clone is the same computation.
+    ghost is_clone = { λ original copy. copy ≡ original };
+
     #[total]
     fn clone(&self) -> Engine {
         Engine {
@@ -174,7 +177,7 @@ impl Engine {
                     ≡ specs.absorb specs.sha512_compress self.old (bytes.now ++ rest)
         }
     {
-        self.total = self.total.wrapping_add(bytes.len() as u64);
+        self.total = self.total.wrapping_add(bytes.len() as u128);
         let mut i = 0;
         while i < bytes.len() {
             self.push_byte(bytes[i]);
@@ -187,9 +190,9 @@ impl Engine {
     fn finish(mut self) -> [u64; 8]
         ensures { specs.words_be result ≡ specs.finish specs.sha512_compress self }
     {
-        // The length in bits as a 128-bit big-endian number (FIPS 180-4, 5.1.2). A u64
-        // times 8 is below 2^67, so the product does not wrap.
-        let bits = (self.total as u128) * 8;
+        // The length in bits as a 128-bit big-endian number (FIPS 180-4, 5.1.2). The
+        // product wraps at 2^128, which is the width of the length field.
+        let bits = self.total.wrapping_mul(8);
         let zeros = if self.filled < 112 { 111 - self.filled } else { 239 - self.filled };
         self.push_byte(0x80);
         let mut j = 0;
@@ -281,6 +284,9 @@ impl Model for Sha512 {
 }
 
 impl Clone for Sha512 {
+    /// A clone is the same computation.
+    ghost is_clone = { λ original copy. copy ≡ original };
+
     #[total]
     fn clone(&self) -> Sha512 {
         Sha512 { engine: self.engine.clone() }
@@ -288,6 +294,9 @@ impl Clone for Sha512 {
 }
 
 impl Default for Sha512 {
+    /// The default is the state before any input.
+    ghost is_default = { λ it. it ≡ (specs.init_512, [], 0) };
+
     #[total]
     fn default() -> Sha512 {
         Sha512::new()
@@ -339,6 +348,9 @@ impl Model for Sha384 {
 }
 
 impl Clone for Sha384 {
+    /// A clone is the same computation.
+    ghost is_clone = { λ original copy. copy ≡ original };
+
     #[total]
     fn clone(&self) -> Sha384 {
         Sha384 { engine: self.engine.clone() }
@@ -346,6 +358,9 @@ impl Clone for Sha384 {
 }
 
 impl Default for Sha384 {
+    /// The default is the state before any input.
+    ghost is_default = { λ it. it ≡ (specs.init_384, [], 0) };
+
     #[total]
     fn default() -> Sha384 {
         Sha384::new()
@@ -385,22 +400,25 @@ impl Sha384 {
     }
 }
 
-/// SHA-512 of `bytes`.
+/// SHA-512 of `bytes`. A slice on this target is shorter than 2^64 octets, so it is
+/// within FIPS 180-4's limit of 2^125 octets (2^128 bits).
 #[total]
 pub fn sha512(bytes: &[u8]) -> [u8; SHA512_LEN]
     ensures { result ≡ specs.sha512 bytes.now }
     ensures { result ≡ specs.sha512_fips bytes.now }
+    ensures within_limit { specs.WithinLimit bytes.now }
 {
     let mut h = Sha512::new();
     h.update(bytes);
     h.finalize()
 }
 
-/// SHA-384 of `bytes`.
+/// SHA-384 of `bytes`. The same FIPS 180-4 input limit as SHA-512.
 #[total]
 pub fn sha384(bytes: &[u8]) -> [u8; SHA384_LEN]
     ensures { result ≡ specs.sha384 bytes.now }
     ensures { result ≡ specs.sha384_fips bytes.now }
+    ensures within_limit { specs.WithinLimit bytes.now }
 {
     let mut h = Sha384::new();
     h.update(bytes);
