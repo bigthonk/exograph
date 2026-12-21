@@ -21,6 +21,7 @@ use crate::word::is_word_char;
 #[total]
 fn byte_at(bytes: &[u8], at: usize, k: usize) -> Option<u8>
     ensures { (b : ℕ) → result ≡ Some b → at + k < length bytes.now }
+    ensures byte { result ≡ specs.byte bytes.now (at + k) }
 {
     match bytes.get(at.saturating_add(k)) {
         Some(&b) => Some(b),
@@ -31,6 +32,7 @@ fn byte_at(bytes: &[u8], at: usize, k: usize) -> Option<u8>
 #[total]
 fn is_digit_at(bytes: &[u8], at: usize, k: usize) -> bool
     ensures { result ≡ true → at + k < length bytes.now }
+    ensures digit { result ≡ specs.dec_at bytes.now (at + k) }
 {
     match byte_at(bytes, at, k) {
         Some(b) => b >= b'0' && b <= b'9',
@@ -41,6 +43,7 @@ fn is_digit_at(bytes: &[u8], at: usize, k: usize) -> bool
 #[total]
 fn two_digits_at(bytes: &[u8], at: usize, k: usize) -> bool
     ensures { result ≡ true → at + k + 1 < length bytes.now }
+    ensures digits { result ≡ (specs.dec_at bytes.now (at + k) && specs.dec_at bytes.now (at + k + 1)) }
 {
     is_digit_at(bytes, at, k) && is_digit_at(bytes, at, k + 1)
 }
@@ -68,6 +71,8 @@ fn is_ascii_alphanumeric(b: u8) -> bool {
 fn date_len(bytes: &[u8], at: usize) -> usize
     ensures { (result ≡ 0) ⊎ (result ≡ 4) ⊎ (result ≡ 7) ⊎ (result ≡ 10) }
     ensures { 1 ≤ result → at + result ≤ length bytes.now }
+    ensures matches { 1 ≤ result → specs.DateAt bytes.now at result }
+    ensures longest { (n : ℕ) → specs.DateAt bytes.now at n → n ≤ result }
 {
     if !(two_digits_at(bytes, at, 0) && two_digits_at(bytes, at, 2)) {
         return 0;
@@ -410,6 +415,8 @@ pub(crate) fn closing_date(text: &str) -> Option<NoteDate> {
 fn bracket_from(bytes: &[u8], at: usize) -> usize
     requires { at ≤ length bytes.now }
     ensures { (at ≤ result) × (result ≤ length bytes.now) }
+    ensures plain { specs.NoBracket bytes.now at result }
+    ensures stops { result < length bytes.now → specs.holds_at specs.is_bracket (specs.byte bytes.now result) ≡ true }
 {
     let mut end = at;
     loop {
@@ -427,16 +434,19 @@ fn bracket_from(bytes: &[u8], at: usize) -> usize
 }
 
 /// `\[\[([^\[\]]+)\]\]` at `start`: the end of the match. The text inside is
-/// `text[start + 2..end - 2]`.
+/// `text[start + 2..end - 2]`. The pattern can match at most one span at a position,
+/// since the text inside holds no `]`; `None` when it matches none.
 #[total]
 pub(crate) fn wiki_at(bytes: &[u8], start: usize) -> Option<usize>
     ensures { (end : ℕ) → result ≡ Some end → (start + 5 ≤ end) × (end ≤ length bytes.now) }
+    ensures matches { (end : ℕ) → result ≡ Some end → specs.WikiAt bytes.now start end }
+    ensures complete { result ≡ None → (end : ℕ) → specs.WikiAt bytes.now start end → ⊥ }
 {
-    if !has_at(bytes, start, b"[[") {
+    if !(byte_at(bytes, start, 0) == Some(b'[') && byte_at(bytes, start, 1) == Some(b'[')) {
         return None;
     }
     let end = bracket_from(bytes, start + 2);
-    if end == start + 2 || !has_at(bytes, end, b"]]") {
+    if end == start + 2 || !(byte_at(bytes, end, 0) == Some(b']') && byte_at(bytes, end, 1) == Some(b']')) {
         return None;
     }
     Some(end + 2)
@@ -446,21 +456,25 @@ pub(crate) fn wiki_at(bytes: &[u8], start: usize) -> Option<usize>
 /// and its end. Calling this again with `from` set to the end it returned gives the
 /// matches of the pattern in the order, and with the gaps, that the reference's
 /// `captures_iter` gives them.
+///
+/// The match is the leftmost one at or after `from` (`first`), and `None` means there
+/// is none (`complete`).
 #[total]
 pub(crate) fn next_wiki(bytes: &[u8], from: usize) -> Option<(usize, usize)>
     ensures { (m : _) → result ≡ Some m → (from ≤ m.0) × (m.0 + 5 ≤ m.1) × (m.1 ≤ length bytes.now) }
+    ensures matches { (m : _) → result ≡ Some m → specs.WikiAt bytes.now m.0 m.1 }
+    ensures first { (m : _) → result ≡ Some m → (p e : ℕ) → from ≤ p → p < m.0 → specs.WikiAt bytes.now p e → ⊥ }
+    ensures complete { result ≡ None → (p e : ℕ) → from ≤ p → specs.WikiAt bytes.now p e → ⊥ }
 {
+    // Every position is tried; `wiki_at` gives up after one byte unless it sees `[[`.
     let mut pos = from;
-    loop {
-        let start = match find_bytes(bytes, b"[[", pos) {
-            Some(start) => start,
-            None => return None,
-        };
-        match wiki_at(bytes, start) {
-            Some(end) => return Some((start, end)),
-            None => pos = start + 1,
+    while pos < bytes.len() {
+        match wiki_at(bytes, pos) {
+            Some(end) => return Some((pos, end)),
+            None => pos += 1,
         }
     }
+    None
 }
 
 // ---------------------------------------------------------------------------

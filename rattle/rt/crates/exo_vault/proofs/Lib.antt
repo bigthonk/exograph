@@ -1,14 +1,16 @@
-from RattleGenerated.Prelude use ThisTarget
+from RattleGenerated.Prelude use ThisTarget, inl, inr
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Note
 pub mod Anchor
+pub mod Scan
 
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
 from Rattle.exo_vault_rt.crate.proofs.Note use ids12-snoc
 from Rattle.exo_vault_rt.crate.proofs.Anchor use commit-digits
-from Rattle.exo_vault_rt.crate.needs use anchor-parse-returns-clause-commit-goal
+from Rattle.exo_vault_rt.crate.proofs.Scan use inside-some
+from Rattle.exo_vault_rt.crate.needs use anchor-parse-returns-clause-commit-goal, scan-bracket_from-returns-clause-stops-goal
 from native.List use drop_of_length-le
 from std.List use append-nil, append_assoc
 
@@ -21,3 +23,15 @@ anchor-parse-returns-clause-commit known =
   let marker = known.commit_marker-at.ensures.value m known.in_ok-at.is in
   let digits = known.commit_marker-at.ensures.digits m known.in_ok-at.is in
   grind (commit-digits known.in_ok-token.field-0.now m.0 m.1 marker.0 marker.1 digits)
+
+-- The scan stops at a `[`, at a `]`, or at the end, where there is no byte.
+pub scan-bracket_from-returns-clause-stops {𝓁} : scan-bracket_from-returns-clause-stops-goal {𝓁}
+scan-bracket_from-returns-clause-stops known lt =
+  let byte = known.byte_at.ensures.byte in
+  elim known.after-loop-bytes.branch [
+    inl way ↦ elim way.after-if-b-eq91-in-Some.branch [
+        inl w ↦ grind (byte, way.in-Some.is, w.if-b-eq91.is)
+      | inr w ↦ grind (byte, way.in-Some.is, w.if-b-eq93.is)
+      ]
+  | inr way ↦ absurd (inside-some known.args.bytes.now known.loop-bytes.end lt (grind (byte, way.in-None.is)))
+  ]

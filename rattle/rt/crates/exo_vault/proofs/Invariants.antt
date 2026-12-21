@@ -7,7 +7,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from RattleGenerated.Prelude use
     Bool, List, None, Some, length, pos, true, false, ℕ, ℤ, ⊤, ◌*◌, ◌+◌, ◌+ℤ◌, ◌-◌, ◌/◌, ◌<◌,
     ◌<ℤ◌, ◌≡◌, ◌≤◌, ◌≤ℤ◌, ◌⊎◌, ◌++◌, ◌%◌, cond, drop, take
-from Rattle.exo_vault_rt.specs use lines_after, Ids12, all_digits
+from Rattle.exo_vault_rt.specs use lines_after, Ids12, all_digits, NoBracket, WikiAt
 from Rattle.exo_vault_rt.crate.given use
     text-count_lines-given, text-char_before-given, text-find_bytes-given,
     word-is_word_char-given,
@@ -96,14 +96,14 @@ scan-last_effective = record {
 
 abbrev pub scan-bracket_from {𝓁} : scan-bracket_from-given {𝓁, _}
 scan-bracket_from = record {
-  loop-bytes = λ now. (now.at ≤ now.end) × (now.end ≤ length now.bytes.now);
+  loop-bytes = λ now. (now.at ≤ now.end) × (now.end ≤ length now.bytes.now) × NoBracket now.bytes.now now.at now.end;
   loop-bytes-measure = λ now. length now.bytes - now.end;
 }
 
 abbrev pub scan-next_wiki {𝓁} : scan-next_wiki-given {𝓁, _}
 scan-next_wiki = record {
-  loop-bytes = λ now. (now.from ≤ now.pos) × (now.pos ≤ length now.bytes.now + now.from);
-  loop-bytes-measure = λ now. length now.bytes + 1 - now.pos;
+  loop-pos = λ now. (now.from ≤ now.pos) × ((p e : ℕ) → now.from ≤ p → p < now.pos → WikiAt now.bytes.now p e → ⊥);
+  loop-pos-measure = λ now. length now.bytes - now.pos;
 }
 
 abbrev pub scan-word_end_from {𝓁} : scan-word_end_from-given {𝓁, _}
