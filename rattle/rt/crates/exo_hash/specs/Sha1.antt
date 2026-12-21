@@ -1,9 +1,9 @@
 -- SHA-1 as FIPS 180-4 sections 4.1.1, 4.2.1, 5.3.1 and 6.1 define it, over ℕ modulo
--- 2^32. The twins of src/sha1.rt.
+-- 2^32, with H(0) from specs/Constants.antt. The twins of src/sha1.rt.
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use List, [], bit_xor, cond, ltb, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌∷◌, ◌++◌
-from Rattle.exo_hash_rt.types use sha1-INIT
+from Rattle.exo_hash_rt.specs.Constants use sha1_init
 from Rattle.exo_hash_rt.specs.Stream use absorb, finish, fips
 from Rattle.exo_hash_rt.specs.Words use add32, ch, maj, parity, rotl
 from Rattle.exo_hash_rt.specs.Sha256 use block_word
@@ -54,8 +54,8 @@ sha1_compress st block =
 
 -- What `sha1` returns: a fresh state, the message, then the padding.
 abbrev pub sha1 : List ℕ → List ℕ
-sha1 msg = finish sha1_compress (absorb sha1_compress (sha1-INIT, [], 0) msg)
+sha1 msg = finish sha1_compress (absorb sha1_compress (sha1_init, [], 0) msg)
 
 -- SHA-1 as FIPS 180-4 writes it.
 abbrev pub sha1_fips : List ℕ → List ℕ
-sha1_fips msg = fips sha1_compress sha1-INIT msg
+sha1_fips msg = fips sha1_compress sha1_init msg

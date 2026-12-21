@@ -12,6 +12,7 @@ pub mod Fips
 pub mod Digest
 
 from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.exo_hash_rt.specs.Code use sha1-INIT-is-fips, sha256-INIT-is-fips, sha256-K-is-fips
 from Rattle.exo_hash_rt.crate.proofs.Rounds use
     got, sha1_rounds-next, sha1_rounds-zero, sha1_schedule-next, sha1_schedule-zero, sha256_rounds-next,
     sha256_rounds-zero, sha256_schedule-next, sha256_schedule-zero
@@ -20,6 +21,7 @@ from Rattle.exo_hash_rt.crate.proofs.Hex use encode-digit-of
 from std.List use append-nil, append_assoc
 
 pub ruleset default_tactic = (
-    auto, got, sha256_schedule-zero, sha256_schedule-next, sha256_rounds-zero, sha256_rounds-next,
+    auto, got, sha256-K-is-fips, sha256-INIT-is-fips, sha1-INIT-is-fips, sha256_schedule-zero,
+    sha256_schedule-next, sha256_rounds-zero, sha256_rounds-next,
     sha1_schedule-zero, sha1_schedule-next, sha1_rounds-zero, sha1_rounds-next, feed-append, feed-snoc,
     encode-digit-of, append-nil, append_assoc)
