@@ -103,7 +103,8 @@ impl Integer {
 }
 
 /// The value of a byte as a digit, as `char::to_digit` reads it: `0`-`9` are 0 to 9,
-/// and `a`-`z` and `A`-`Z` are 10 to 35. Any other byte is 36, a digit of no radix.
+/// and `a`-`z` and `A`-`Z` are 10 to 35. Any other byte is 36, a digit of no radix
+/// up to 36.
 fn digit_value(byte: u8) -> u64
     ensures { result ≡ specs.digit_value byte }
 {

@@ -89,8 +89,8 @@ the tests theorem. No goal uses `proved = False`.
   `Ok r → r ≡ item_setting field item`, and `read_config` ensures each raw
   setting is `table_setting` of the root. Their loops carry the fold over the
   entries still to read (`last_of … whole ≡ last_of … value left`) and that the
-  iterator counts them, so the loop ends with every entry read. The only hand
-  answer is `read_config`'s loop step (`proofs/Lib.antt`, `step_setting`,
+  iterator counts them, so the loop ends with every entry read. Besides
+  `proofs/Digits.antt`, the only hand answer is `read_config`'s loop step (`proofs/Lib.antt`, `step_setting`,
   `skip_cond`, `hit_cond`, `other_key`): each arm's key is one literal, which is
   or is not the setting's key. `differential_integer_settings` compares the value
   or the refusal with the twin for 48 integer texts (every radix, signs, `_`,
