@@ -161,8 +161,8 @@ invariants in `proofs/Invariants.antt` and the lemmas in `proofs/Signals.antt` a
   seen so far sorted, but the sortedness is not a clause), that a rule's owners are
   each named once, and that a `.mailmap` lookup that fails means the address is absent
   (the entries' order is not a clause, as with `Source::find`).
-- **The tests are proved safe only.** `src/tests.rt` and `src/differential.rt` are in the
-  Rust dialect, and the differential tests are `#[unconfined]` because they call the
+- **The tests are proved safe only.** `src/tests.rt`, `src/differential.rt`,
+  `src/tests_text.rt` and `src/differential_text.rt` are in the Rust dialect, and the differential tests are `#[unconfined]` because they call the
   twin.
 
 ## Deliberate differences from the twin
@@ -206,7 +206,7 @@ The differential tests check that these give the same results on the same inputs
 
 ## Tests
 
-`bazel test //rt/crates/exo_history:exo_history_rt_test` runs 54 tests:
+`bazel test //rt/crates/exo_history:exo_history_rt_test` runs 55 tests:
 
 - `src/tests.rt` (12): the twin's story graph (`tests_mem.rs`) with its rows, chain,
   `by_oid`, `chain_ord` and `by_time` spelled out; the log in both orders, with pages of
@@ -252,19 +252,23 @@ tests of the first version, 4 of them differential.
   `i64`, saturating bounds, and `lines` against `str::lines`. The twin's test of 50,000
   and 200,000 trailer lines is cut to 5,000 and 20,000 (the same cap and the same
   repeats, under the harness's time limit).
-- `src/differential_text.rt` (6), against the twin: every day of the years 0000-0003,
+- `src/differential_text.rt` (7), against the twin: every day of the years 0000-0003,
   1968-1971 and 9996-9999 (formatted, parsed back, and as a date), 40,000 random times and
   the ends of `i64`, 5,000 mangled times and 5,000 random strings, through
   `format_rfc3339`, `month_key`, `parse_rfc3339`, `WhenDate` and its bounds; 4,000 random
   globs and paths through every function of `glob.rt`; 3,000 random strings (built from
-  the characters the parsers treat specially: Unicode spaces, `İ`, `Σ`, brackets, `@`,
-  `:`, `*`, ...) through every function of `contrib.rs`, 6,000 random pairs through
-  `names_an_ai`, `person_kind`, `tool_matches` and `model_matches`, every code, and every
-  list of up to three kinds through `combine_kinds`; 8,000 messages through
-  `trailer_block` and `parse_trailers`, and `signal_cmp` against the twin's `Ord` on every
-  pair of their signals; 1,500 random `.mailmap` files (rows, and `resolve` for 70
-  name/address pairs each, Unicode case included) and 1,500 random `CODEOWNERS` files
-  (rules, rows, `owning_rule` and `owners_of` for 17 paths each).
+  the characters and words the parsers treat specially: Unicode spaces, `İ`, `Σ`,
+  brackets, `@`, `:`, `*`, the AI names and addresses, and the exact kind and signal
+  names) through every function of `contrib.rs`, 6,000 random pairs through
+  `names_an_ai`, `person_kind`, `tool_matches` and `model_matches`, every code, every
+  pair of kinds through `kind_cmp` and `same_kind`, and every list of up to three kinds
+  through `combine_kinds`; every value of the twin's trailer unit tests under five keys,
+  a block of 1,100 distinct trailers (past the cap) and one of 3,000 repeats, and 8,000
+  random messages, through `trailer_block` and `parse_trailers`, with `signal_cmp`
+  against the twin's `Ord` on every pair of their signals; 1,500 random `.mailmap` files
+  (rows, `resolve` for 70 fixed name/address pairs and for every piece of each line) and
+  1,500 random `CODEOWNERS` files (rules, rows, and `owning_rule` and `owners_of` for 16
+  fixed paths and one random one each).
 
 Planting a bug in `?` of a `CODEOWNERS` pattern, and dropping the `//` test of
 `Assisted-by`, failed 3 tests, 2 of them differential.
@@ -316,6 +320,6 @@ all loop invariants) and 996 of tests.
 
 On a warm Bazel cache, with `--local_resources=cpu=4`, a change to one module re-checks
 the crate in 6 to 9 s (`bazel build`, critical path), and `bazel test` builds and checks
-the test harness in about 40 to 55 s and runs the 54 tests in about a second. A `.dev` run
+the test harness in about 40 to 55 s and runs the 55 tests in about a second. A `.dev` run
 takes 2 to 10 s. The proved build of the whole crate, from the shared disk cache, takes 30
 to 50 s.

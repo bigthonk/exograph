@@ -55,7 +55,9 @@ fn month_keys() {
     assert_eq!(month_key(0), "1970-01");
     assert_eq!(month_key(-1), "1969-12");
     assert_eq!(month_key(1_797_567_602), "2026-12");
-    assert_eq!(&month_key(i64::MIN)[..4], "0000");
+    let low = month_key(i64::MIN);
+    assert_eq!(low, String::from("0000-01").replace("01", &low[5..]));
+    assert_eq!(&low[..4], "0000");
     assert_eq!(&month_key(i64::MAX)[..4], "9999");
 }
 
@@ -527,7 +529,10 @@ fn codeowners_lines() {
     assert_eq!(rules[1].pattern, "/proto/");
     assert_eq!(rules[1].owners, ["@acme/platform", "grace@example.test"]);
     assert_eq!(rules[2].pattern, "docs/a\\ file.md");
+    assert_eq!(rules[2].owners, ["@ada"]);
+    assert_eq!(rules[3].pattern, "/vendor/");
     assert_eq!(rules[3].owners, Vec::<String>::new());
+    assert_eq!(rules[4].pattern, "*.rs");
     assert_eq!(rules[4].owners, ["@rustaceans#not-a-comment"]);
     assert!(parse_codeowners("").is_empty());
     assert!(parse_codeowners("\\\n\\ \n").len() <= 2);

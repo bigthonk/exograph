@@ -9,12 +9,20 @@
 use crate::tests::Rng;
 
 /// Pieces random text is made of: what the parsers split, trim, match or lowercase.
-const PIECES: [&str; 48] = [
+const PIECES: [&str; 60] = [
     "a", "B", "z", "0", "7", " ", "  ", "\t", "\n", "\r\n", "\r", "<", ">", "@", ":", "-", "/", "*",
     "?", "\\", "#", "[", "]", "^", "\"", "+", ".", "\u{e9}", "\u{a0}", "\u{2003}", "\u{130}", "\u{3a3}",
     "claude", "Claude Code", "copilot", "[bot]", "bot", "noreply@anthropic.com", "Co-authored-by: ",
     "Assisted-by: ", "ai-assisted-by: ", "Signed-off-by: ", "(cherry picked from commit ", "**",
-    "gpt-4o", "anthropic/", "devin", "Grace <grace@example.test>",
+    "gpt-4o", "anthropic/", "devin", "Grace <grace@example.test>", "jules", "windsurf", "codewhisperer",
+    "Jules", "j", "w", "AI", "5", "opus", "cursoragent@cursor.com", "+Copilot@users.noreply.github.com",
+    "dependabot",
+];
+
+/// Exact names of kinds and signals, so that their `Some` branches are compared too.
+const NAMES_OF: [&str; 10] = [
+    "human", "ai", "mixed", "unknown", "Human", "co-authored-by", "assisted-by", "ai-assisted-by", "git-ai-note",
+    "signed-off-by",
 ];
 
 #[partial]
@@ -192,6 +200,9 @@ fn twin_agrees_on_attribution() {
     for piece in PIECES {
         texts.push(String::from(piece));
     }
+    for name in NAMES_OF {
+        texts.push(String::from(name));
+    }
     for _ in 0..3_000 {
         texts.push(random_text(&mut rng, 5));
     }
@@ -227,6 +238,16 @@ fn twin_agrees_on_attribution() {
     }
     for code in 0..4u8 {
         assert_eq!(kind_of_code(code).as_str(), twin_kind(code).as_str());
+        for other in 0..4u8 {
+            assert_eq!(
+                crate::contrib::kind_cmp(kind_of_code(code), kind_of_code(other)),
+                twin_kind(code).cmp(&twin_kind(other))
+            );
+            assert_eq!(
+                crate::contrib::same_kind(kind_of_code(code), kind_of_code(other)),
+                twin_kind(code) == twin_kind(other)
+            );
+        }
     }
     // Every list of up to three kinds.
     for n in 0..4usize {
@@ -281,6 +302,52 @@ const LINES: [&str; 24] = [
     ":value", "Co-authored-by:", "Assisted-by: :", "Co-authored-by: dependabot[bot] <1+dependabot[bot]@users.noreply.github.com>",
     "Co-authored-by: \u{e9} <\u{e9}@\u{e9}>", "Assisted-by:\u{a0}x:y",
 ];
+
+/// The values of the twin's trailer unit tests, each as a co-author and as an assistant.
+const TRAILER_VALUES: [&str; 26] = [
+    "Grace Fixture <grace@example.test>", "Grace", "Claude <noreply@anthropic.com>",
+    "Claude Fable 5.2 <noreply@anthropic.com>", "Claude Code <claude-code@example.test>",
+    "Someone <noreply@anthropic.com>", "Copilot <198982749+Copilot@users.noreply.github.com>",
+    "GitHub Copilot <copilot@github.com>", "Cursor Agent <cursoragent@cursor.com>", "Codex <codex@openai.com>",
+    "Gemini <gemini@example.test>",
+    "devin-ai-integration[bot] <158243242+devin-ai-integration[bot]@users.noreply.github.com>",
+    "Devin AI <devin@example.test>", "aider (gpt-4o) <noreply@aider.chat>",
+    "google-labs-jules[bot] <161369871+google-labs-jules[bot]@users.noreply.github.com>", "Claude",
+    "Claude Monet <claude@example.test>", "Devin Smith <devin.smith@example.test>", "Jules Verne <jules@example.test>",
+    "Jane Doe <jane@anthropic.example>", "Curtis Sor <curtis@example.test>", "Example Bot <bot@example.test>",
+    "dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>", "Claude:claude-3-opus coccinelle sparse",
+    "Claude Code:anthropic/claude-fable-5-2 [sparse]", "Windsurf <w@windsurf.example>",
+];
+
+#[test]
+#[partial]
+#[unconfined]
+fn twin_agrees_on_the_trailer_fixtures() {
+    for value in TRAILER_VALUES {
+        for key in ["Co-authored-by: ", "CO-AUTHORED-BY: ", "Assisted-by: ", "ai-assisted-by: ", "Reviewed-by: "] {
+            let mut message = String::from("Fix\n\n");
+            message.push_str(key);
+            message.push_str(value);
+            message.push('\n');
+            same_trailers(&message);
+        }
+    }
+    // Past the cap: 1,100 distinct trailers, and repeats that never reach it.
+    let mut message = String::from("subject\n\n");
+    for i in 0..1_100 {
+        message.push_str("Co-authored-by: n");
+        message.push_str(&i.to_string());
+        message.push_str(" <e@x.test>\n");
+    }
+    same_trailers(&message);
+    let mut message = String::from("subject\n\n");
+    for i in 0..3_000 {
+        message.push_str("Assisted-by: tool");
+        message.push_str(&(i % 300).to_string());
+        message.push_str(":model\n");
+    }
+    same_trailers(&message);
+}
 
 #[test]
 #[partial]
@@ -351,6 +418,16 @@ fn twin_agrees_on_mailmaps() {
                 assert_eq!(ours.resolve(name, email), theirs.resolve(name, email));
             }
         }
+        // The addresses and names the file itself names, whatever they are.
+        for line in text.lines() {
+            for outer in line.split('<') {
+                for part in outer.split('>') {
+                    let name = random_text(&mut rng, 2);
+                    assert_eq!(ours.resolve(part.trim(), part), theirs.resolve(part.trim(), part));
+                    assert_eq!(ours.resolve(&name, part.trim()), theirs.resolve(&name, part.trim()));
+                }
+            }
+        }
     }
 }
 
@@ -411,5 +488,9 @@ fn twin_agrees_on_codeowners() {
         }
         let path = random_text(&mut rng, 4);
         assert_eq!(crate::owners::owners_of(&ours, &path), exo_history::owners::owners_of(&theirs, &path));
+        assert_eq!(
+            crate::owners::owning_rule(&ours, &path).map(|r| r.line),
+            exo_history::owners::owning_rule(&theirs, &path).map(|r| r.line)
+        );
     }
 }
