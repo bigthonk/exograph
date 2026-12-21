@@ -201,7 +201,7 @@ fn token(src: &[u8], i: usize, nl: bool, lexed: &mut Lexed) -> usize {
 
 /// The end of a number: digits, letters and `_`, a `.`, and the sign of an exponent.
 #[total]
-fn number(src: &[u8], start: usize) -> usize {
+pub(crate) fn number(src: &[u8], start: usize) -> usize {
     let second = at(src, start.saturating_add(1));
     let hex = at(src, start) == b'0' && (second == b'x' || second == b'X');
     let mut i = start;

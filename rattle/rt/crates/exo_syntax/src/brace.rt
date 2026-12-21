@@ -187,7 +187,10 @@ pub(crate) fn block_comment(src: &[u8], start: usize, line_start: bool, lexed: &
 }
 
 /// A token list and the questions scanners ask of it. Every lookup past the end
-/// answers "no" or the end, so no caller can index out of bounds.
+/// answers "no" or the end, so no caller can index out of bounds; the tests
+/// (`is_punct`, `is_ident`, ...) promise in their `ensures` that a "yes" is for a token
+/// in the list, which is what a scanner's loop over "while the next token is ..."
+/// measures by.
 #[derive(Drop)]
 pub(crate) struct Toks<'a> {
     pub src: &'a [u8],
@@ -212,7 +215,9 @@ impl<'a> Toks<'a> {
 
     /// The kind of token `i`, or [`NO_KIND`] past the end.
     #[total]
-    pub fn kind(&self, i: usize) -> u8 {
+    pub fn kind(&self, i: usize) -> u8
+        ensures { length self.now.toks ≤ i → result ≡ 255 }
+    {
         if i < self.toks.len() {
             self.toks[i].kind
         } else {
@@ -270,32 +275,44 @@ impl<'a> Toks<'a> {
     }
 
     #[total]
-    pub fn is_punct(&self, i: usize, byte: u8) -> bool {
+    pub fn is_punct(&self, i: usize, byte: u8) -> bool
+        ensures { result ≡ true → i < length self.now.toks }
+    {
         self.kind(i) == PUNCT && self.byte(i) == byte
     }
 
     #[total]
-    pub fn is_open(&self, i: usize, byte: u8) -> bool {
+    pub fn is_open(&self, i: usize, byte: u8) -> bool
+        ensures { result ≡ true → i < length self.now.toks }
+    {
         self.kind(i) == OPEN && self.byte(i) == byte
     }
 
     #[total]
-    pub fn is_close(&self, i: usize, byte: u8) -> bool {
+    pub fn is_close(&self, i: usize, byte: u8) -> bool
+        ensures { result ≡ true → i < length self.now.toks }
+    {
         self.kind(i) == CLOSE && self.byte(i) == byte
     }
 
     #[total]
-    pub fn is_ident(&self, i: usize) -> bool {
+    pub fn is_ident(&self, i: usize) -> bool
+        ensures { result ≡ true → i < length self.now.toks }
+    {
         self.kind(i) == IDENT
     }
 
     #[total]
-    pub fn is_word(&self, i: usize, word: &[u8]) -> bool {
+    pub fn is_word(&self, i: usize, word: &[u8]) -> bool
+        ensures { result ≡ true → i < length self.now.toks }
+    {
         self.is_ident(i) && self.text(i) == word
     }
 
     #[total]
-    pub fn is_semi(&self, i: usize) -> bool {
+    pub fn is_semi(&self, i: usize) -> bool
+        ensures { result ≡ true → i < length self.now.toks }
+    {
         self.kind(i) == SEMI
     }
 
@@ -312,7 +329,9 @@ impl<'a> Toks<'a> {
 
     /// Two punctuation bytes written together at `i`: `:=`, `=>`, `<-`.
     #[total]
-    pub fn is_pair(&self, i: usize, first: u8, second: u8) -> bool {
+    pub fn is_pair(&self, i: usize, first: u8, second: u8) -> bool
+        ensures { result ≡ true → i < length self.now.toks }
+    {
         self.is_punct(i, first) && self.is_punct(i.saturating_add(1), second) && self.adjacent(i)
     }
 
@@ -398,6 +417,7 @@ impl<'a> Toks<'a> {
     #[total]
     pub fn after_group(&self, i: usize) -> usize
         ensures { i < length self.now.toks → i < result }
+        ensures { result ≤ length self.now.toks + 1 }
     {
         let m = self.mate_of(i);
         if self.is_closed(i) {
