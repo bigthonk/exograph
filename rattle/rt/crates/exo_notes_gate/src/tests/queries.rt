@@ -108,6 +108,10 @@ fn fragment_lines_is_the_twins() {
         };
         assert_eq!(crate::citing::fragment_lines(f.as_bytes()), twin, "{f:?}");
     }
+    // Bytes that are not UTF-8 (the twin's fragments are `&str`): never a span.
+    for f in [&b"L1\xff"[..], b"\xffL1", b"L1-L\xff2", b"L\xc3", b"L1-L2\x80"] {
+        assert_eq!(crate::citing::fragment_lines(f), None, "{f:?}");
+    }
 }
 
 /// The names `named` is asked: each note's path, with and without `.md`, its title, in
