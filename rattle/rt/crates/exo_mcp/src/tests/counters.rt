@@ -1,0 +1,295 @@
+//! Differential tests for the counters, the line reader and the parse-error words:
+//! this crate and the Rust twin `exo_mcp`, fed the same random steps.
+
+use std::io::Read;
+use std::time::{Duration, Instant};
+
+/// xorshift64, so a failing case can be found again.
+struct Dice(u64);
+
+impl Dice {
+    fn roll(&mut self, below: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0 % below.max(1)
+    }
+}
+
+const KEYS: [&str; 6] = ["a", "b", "c", "d", "é", ""];
+
+#[test]
+fn attempts_match_the_rust_twin() {
+    let mut dice = Dice(0x9e37_79b9_7f4a_7c15);
+    let start = Instant::now();
+    let mut steps = 0;
+    for _ in 0..400 {
+        let limit = dice.roll(4) as u32;
+        let window = Duration::from_millis(500 + 500 * dice.roll(6));
+        let capacity = dice.roll(5) as usize;
+        let mut ours = crate::limits::Attempts::with(limit, window, capacity);
+        let mut twin = exo_mcp::limits::Attempts::with(limit, window, capacity);
+        let mut now = start;
+        for _ in 0..60 {
+            now += Duration::from_millis(250 * dice.roll(5));
+            let key = KEYS[dice.roll(KEYS.len() as u64) as usize];
+            match dice.roll(4) {
+                0 | 1 => assert_eq!(ours.failed(key, now), twin.failed(key, now), "failed {key:?}"),
+                2 => assert_eq!(ours.blocked(key, now), twin.blocked(key, now), "blocked {key:?}"),
+                _ => {
+                    ours.succeeded(key);
+                    twin.succeeded(key);
+                }
+            }
+            assert_eq!(ours.len(), twin.len());
+            assert_eq!(ours.is_empty(), twin.is_empty());
+            for key in KEYS {
+                assert_eq!(ours.blocked(key, now), twin.blocked(key, now), "blocked {key:?} after");
+            }
+            if ours.len() > capacity {
+                panic!("{} keys counted, capacity {capacity}", ours.len());
+            }
+            steps += 1;
+        }
+    }
+    assert_eq!(steps, 24_000);
+}
+
+#[test]
+fn lines_match_the_rust_twin() {
+    let mut dice = Dice(0x2545_f491_4f6c_dd1d);
+    let mut steps = 0;
+    for _ in 0..400 {
+        let limit = dice.roll(4) as usize;
+        let mut ours = crate::limits::Lines::with_limit(limit);
+        let mut twin = exo_mcp::limits::Lines::with_limit(limit);
+        let mut now = 1000i64;
+        let mut reserved: Vec<(&str, i64)> = Vec::new();
+        for _ in 0..60 {
+            now += dice.roll(4) as i64;
+            let top = KEYS[dice.roll(3) as usize];
+            match dice.roll(7) {
+                0 | 1 | 2 => {
+                    let until = now + dice.roll(8) as i64;
+                    let answer = ours.reserve(top, now, until);
+                    assert_eq!(answer, twin.reserve(top, now, until), "reserve {top:?}");
+                    if answer.is_ok() {
+                        reserved.push((top, until));
+                    }
+                    if answer.is_ok() && ours.count(top) > limit {
+                        panic!("{} live for {top:?}, limit {limit}", ours.count(top));
+                    }
+                }
+                3 | 4 => {
+                    let (top, until) = if reserved.is_empty() || dice.roll(4) == 0 {
+                        (top, now + dice.roll(8) as i64)
+                    } else {
+                        reserved.swap_remove(dice.roll(reserved.len() as u64) as usize)
+                    };
+                    let made = if dice.roll(2) == 0 { None } else { Some(now + dice.roll(9) as i64) };
+                    ours.settle(top, until, made);
+                    twin.settle(top, until, made);
+                }
+                5 => {
+                    let expires = now + dice.roll(8) as i64 - 2;
+                    ours.note(top, expires);
+                    twin.note(top, expires);
+                }
+                _ => {
+                    if dice.roll(8) == 0 {
+                        ours.clear();
+                        twin.clear();
+                        reserved.clear();
+                    }
+                }
+            }
+            for key in KEYS {
+                assert_eq!(ours.count(key), twin.count(key), "count {key:?}");
+            }
+            steps += 1;
+        }
+    }
+    assert_eq!(steps, 24_000);
+    let mut odd = crate::limits::Lines::with_limit(1);
+    let mut odd_twin = exo_mcp::limits::Lines::with_limit(1);
+    for (now, until) in [(i64::MAX, i64::MIN), (i64::MIN, i64::MAX), (0, 0), (-5, -1)] {
+        assert_eq!(odd.reserve("t", now, until), odd_twin.reserve("t", now, until));
+    }
+}
+
+#[test]
+fn session_caps_match_the_rust_twin() {
+    let mut frees: Vec<usize> = (0..600).collect();
+    frees.extend([usize::MAX, usize::MAX - 1, usize::MAX / 2, 1 << 20]);
+    for free in frees {
+        let ours = crate::limits::SessionCaps::for_free_descriptors(free);
+        let twin = exo_mcp::limits::SessionCaps::for_free_descriptors(free);
+        assert_eq!((ours.total, ours.per_line), (twin.total, twin.per_line), "{free}");
+    }
+    let contract = crate::limits::SessionCaps::contract();
+    let twin = exo_mcp::limits::SessionCaps::contract();
+    assert_eq!((contract.total, contract.per_line), (twin.total, twin.per_line));
+    for total in 0..6 {
+        for per_line in 0..6 {
+            let ours_caps = crate::limits::SessionCaps { total, per_line };
+            let twin_caps = exo_mcp::limits::SessionCaps { total, per_line };
+            for mine in 0..7 {
+                for all in 0..7 {
+                    let ours = crate::limits::no_room(mine, all, ours_caps)
+                        .map(|room| (room.status(), room.message()));
+                    let twin = exo_mcp::limits::no_room(mine, all, twin_caps)
+                        .map(|room| (room.status(), room.message()));
+                    assert_eq!(ours, twin, "{mine} {all} {total} {per_line}");
+                }
+            }
+        }
+    }
+    for nanos in [0, 1, 999_999_999, 1_000_000_000, 59_000_000_001, u64::MAX] {
+        let wait = Duration::from_nanos(nanos);
+        assert_eq!(crate::limits::whole_seconds(wait), exo_mcp::limits::whole_seconds(wait), "{nanos}");
+    }
+    assert_eq!(crate::limits::whole_seconds(Duration::MAX), exo_mcp::limits::whole_seconds(Duration::MAX));
+}
+
+/// A reader that hands out its bytes in pieces of the sizes it is given. A size of
+/// 0 is a read that is interrupted, 1000 a read that fails.
+struct Pieces<'a> {
+    bytes: &'a [u8],
+    sizes: Vec<usize>,
+}
+
+impl Read for Pieces<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self.sizes.last() {
+            Some(0) => {
+                self.sizes.pop();
+                return Err(std::io::Error::from(std::io::ErrorKind::Interrupted));
+            }
+            Some(1000) => {
+                self.sizes.pop();
+                return Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe));
+            }
+            _ => {}
+        }
+        let size = self.sizes.pop().unwrap_or(1).max(1).min(buf.len()).min(self.bytes.len());
+        let (head, rest) = self.bytes.split_at(size);
+        buf[..size].copy_from_slice(head);
+        self.bytes = rest;
+        Ok(size)
+    }
+}
+
+#[test]
+fn lines_in_pieces_match_the_rust_twin() {
+    let mut dice = Dice(0x1234_5678_9abc_def1);
+    let mut lines = 0;
+    let mut failures = 0;
+    for _ in 0..3000 {
+        let len = dice.roll(40) as usize;
+        let input: Vec<u8> = (0..len).map(|_| [b'a', b'b', b'\n', 0xff][dice.roll(4) as usize]).collect();
+        let max = dice.roll(9) as usize;
+        let failing = dice.roll(4) == 0;
+        let sizes: Vec<usize> = (0..len + 1)
+            .map(|_| match dice.roll(12) {
+                0 => 0,
+                1 if failing => 1000,
+                roll => roll as usize % 7 + 1,
+            })
+            .collect();
+        let mut ours = crate::stdio::LineReader::new(Pieces { bytes: &input, sizes: sizes.clone() }, max);
+        let mut twin = exo_mcp::stdio::LineReader::new(Pieces { bytes: &input, sizes }, max);
+        loop {
+            let (seen, done) = match ours.next() {
+                crate::stdio::Line::Whole(line) => {
+                    assert!(line.len() <= max && line.ends_with(b"\n"));
+                    assert_eq!(line.iter().filter(|byte| **byte == b'\n').count(), 1);
+                    lines += 1;
+                    (format!("whole {line:?}"), false)
+                }
+                crate::stdio::Line::TooLong => ("too-long".to_string(), false),
+                crate::stdio::Line::End => ("end".to_string(), true),
+                crate::stdio::Line::Failed(error) => {
+                    failures += 1;
+                    (format!("failed {error}"), false)
+                }
+            };
+            let twin_seen = match twin.next() {
+                exo_mcp::stdio::Line::Whole(line) => format!("whole {line:?}"),
+                exo_mcp::stdio::Line::TooLong => "too-long".to_string(),
+                exo_mcp::stdio::Line::End => "end".to_string(),
+                exo_mcp::stdio::Line::Failed(error) => format!("failed {error}"),
+            };
+            assert_eq!(seen, twin_seen, "{input:?} max {max}");
+            if done {
+                // Asked again after the end, both say the same.
+                for _ in 0..2 {
+                    let again = match ours.next() {
+                        crate::stdio::Line::End => "end".to_string(),
+                        crate::stdio::Line::Failed(error) => format!("failed {error}"),
+                        _ => "line".to_string(),
+                    };
+                    let twin_again = match twin.next() {
+                        exo_mcp::stdio::Line::End => "end".to_string(),
+                        exo_mcp::stdio::Line::Failed(error) => format!("failed {error}"),
+                        _ => "line".to_string(),
+                    };
+                    assert_eq!(again, twin_again);
+                }
+                break;
+            }
+        }
+    }
+    assert!(lines > 2000, "{lines}");
+    assert!(failures > 100, "{failures}");
+}
+
+#[test]
+fn parse_words_match_the_rust_twin() {
+    let seeds: &[&[u8]] = &[
+        b"{\"a\":[1,2.5e3,\"x\\u00e9\",null,true],\"b\":{}}",
+        b"[\"\\ud83d\\ude00\",-0,1e5,{\"k\":false}]",
+        b" [ ] ",
+        b"{\"s\":\"\\ud800\\u0041\",\"t\":\"\xc3\xa9\"}",
+        b"1e999",
+    ];
+    let noise = b"{}[]\",:\\u0123456789eE+-.ntf \n\r\t\x00\x1f\xff\xc3";
+    let mut dice = Dice(0x0dd_ba11_cafe_f00d);
+    let mut checked = 0;
+    for seed in seeds {
+        for _ in 0..2000 {
+            let mut text = seed.to_vec();
+            for _ in 0..1 + dice.roll(4) {
+                let at = dice.roll(text.len() as u64 + 1) as usize;
+                let byte = noise[dice.roll(noise.len() as u64) as usize];
+                match dice.roll(3) {
+                    0 => text.insert(at, byte),
+                    1 => {
+                        if at < text.len() {
+                            text.remove(at);
+                        }
+                    }
+                    _ => {
+                        if at < text.len() {
+                            text[at] = byte;
+                        }
+                    }
+                }
+            }
+            assert_eq!(
+                crate::serde_text::error_text(&text),
+                exo_mcp::serde_text::error_text(&text),
+                "{:?}",
+                String::from_utf8_lossy(&text)
+            );
+            let upto = dice.roll(text.len() as u64 + 3) as usize;
+            assert_eq!(
+                crate::serde_text::located(&text, "x", upto),
+                exo_mcp::serde_text::located(&text, "x", upto)
+            );
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 10_000);
+    let deep = "[".repeat(200);
+    assert_eq!(crate::serde_text::error_text(deep.as_bytes()), exo_mcp::serde_text::error_text(deep.as_bytes()));
+}

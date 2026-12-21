@@ -3,20 +3,23 @@
 //! JSON-RPC messages, the tool schemas and their validator, the session state machine,
 //! and the stdio and streamable-HTTP transports. The tools sit behind [`Tools`].
 //!
-//! Plain Rattle, with contracts: [`frame`] (stdio and JSON-RPC framing), [`phase`]
-//! (the decision table), [`jsonrpc`] (reading a message), [`opening`] (whether a
-//! request opens a session) and [`machine`] ([`session::handle`], whose contract says
-//! that it answers and moves the phase as [`phase::answers`] and [`phase::next`] say,
-//! with the bit [`opening::opens`] gives). Plain Rattle, `#[total]` with no functional
-//! contract yet: [`error`], [`schema`] (the tool catalog and its validator, on
-//! `exo_regex_rt`), [`rules`], [`reply`] and [`session`] (whose tool-running functions
-//! are `#[unconfined]`, as [`Tools::call`] is). All of these read and write
-//! `exo_json_rt` values and take `exo_access_rt`'s [`exo_access_rt::Caller`].
+//! Plain Rattle, with contracts: [`frame`] (JSON-RPC framing), [`phase`] (the
+//! decision table), [`jsonrpc`] (reading a message), [`opening`] (whether a request
+//! opens a session), [`machine`] ([`session::handle`], whose contract says that it
+//! answers and moves the phase as [`phase::answers`] and [`phase::next`] say, with the
+//! bit [`opening::opens`] gives), [`stdio`] (a request gets exactly one line, any line
+//! read at most one, and `LineReader` gives out only framed lines) and [`limits`] (the
+//! HTTP counters and caps, `#[total]`, with their bounds proved). Plain Rattle,
+//! `#[total]` with no functional contract yet: [`error`], [`schema`] (the tool catalog
+//! and its validator, on `exo_regex_rt`), [`rules`], [`reply`], [`serde_text`] and
+//! [`session`] (whose tool-running functions are `#[unconfined]`, as [`Tools::call`]
+//! is). All of these read and write `exo_json_rt` values and take `exo_access_rt`'s
+//! [`exo_access_rt::Caller`].
 //!
-//! Still the twin's, in the Rust dialect: [`stdio`], [`limits`], [`serde_text`],
-//! [`http`] and [`http_checks`], which run on `//rust/crates/exo_http`, whose `.rs`
-//! root makes its functions unconfined; and [`contract`] (one constant) and `show`
-//! (`Debug` and `PartialEq` for the types that hold JSON values, for the tests).
+//! Still the twin's, in the Rust dialect: [`http`] and [`http_checks`], which run on
+//! `//rust/crates/exo_http`, whose `.rs` root makes its functions unconfined; and
+//! [`contract`] (one constant) and `show` (`Debug` and `PartialEq` for the types that
+//! hold JSON values, for the tests).
 //!
 //! See `NOTES.md`.
 

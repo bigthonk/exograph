@@ -26,15 +26,19 @@ not depend on `exo_tools`: the twin does not, and `exo_tools` depends on `exo_mc
 | `rules.rt` | plain Rattle, `#[total]` | the rules a schema cannot state |
 | `reply.rt` | plain Rattle, `#[total]` | `Outgoing`, `RpcError`, `RequestId::to_value` |
 | `session.rt` | plain Rattle | `Session`, `Tools`, `start`, `dispatch`, `run_tool` (`#[unconfined]`, as `Tools::call` is), the rest `#[total]` |
+| `stdio.rt` | plain Rattle | `LineReader`, `on_message`, `on_line`, `serve`: `content`, `refuse` and `LineReader::new` are `#[total]`, the rest `#[unconfined]` (they read, write or run a tool), with contracts |
+| `limits.rt` | plain Rattle, `#[total]` | `Attempts`, `Lines`, `SessionCaps`, `no_room`, `whole_seconds`, the HTTP limits |
+| `serde_text.rt` | plain Rattle, `#[total]` | `serde_json`'s words for text that is not JSON, and `located` |
 | `show.rt` | Rust dialect | `Debug` and `PartialEq` for the types that hold JSON values, for the tests |
-| `stdio.rt`, `limits.rt`, `serde_text.rt`, `http.rt`, `http_checks.rt`, `contract.rt` | Rust dialect | the twin's modules, on `exo_json_rt`, `exo_access_rt` and the twin's `exo_http` |
-| `src/tests.rt` and `src/tests/` | Rust dialect | the twin's tests, plus `differential.rt` and `validation.rt` |
+| `http.rt`, `http_checks.rt`, `contract.rt` | Rust dialect | the twin's modules, on `exo_json_rt`, `exo_access_rt` and the twin's `exo_http` |
+| `src/tests.rt` and `src/tests/` | Rust dialect | the twin's tests, plus `differential.rt`, `validation.rt` and `counters.rt` |
 
 `jsonrpc` calls the proved scanners. Its wrappers keep the twin's answers on the two
 edges the proved scanners refuse: `skip_space` past the end returns `at`, and
 `skip_value` on a delimiter returns `at`. `stdio::content` calls `frame::content_range`.
-`stdio::LineReader::next` asks `frame::take_line` for each buffer, and uses
-`phase::fits` only while a line has no newline yet.
+`stdio::LineReader::next` reads a byte at a time from its buffer and keeps the line
+only while it fits, so its own contract states the framing; `frame::take_line` and
+`phase::fits` are no longer called by the library, and stay proved and tested.
 
 `handle` matches the message. For a request it asks `phase::answers`; if the session
 has failed it answers nothing. Otherwise it classifies the request
@@ -80,6 +84,34 @@ fail on exactly the clause it breaks: `handle` passing `false` as the bit fails
 it fails `class` and `opens_bit`, and `is_string_list` testing for objects fails its
 contract and loop invariant.
 
+- **One line read gives at most one line written, and a request exactly one.**
+  `stdio::on_message` ensures `one_answer` (a request to a session that has not
+  failed gets exactly one line), `no_answer` (anything else gets none),
+  `failed_answers_nothing`, and `follows` (the phase moves as `specs.next_phase`),
+  from `session::handle`'s contract and a loop invariant that every answer is
+  printed once. `stdio::on_line` ensures `at_most_one`: an empty line, text that is
+  not JSON and an ignorable shape give none, `refuse` gives exactly one.
+- **LineReader framing.** `LineReader::next` ensures `framed`: a `Whole` line is at
+  most `max` bytes (the reader's `max` when called), ends with `\n`, and has no
+  other `\n` (`specs.framed`, `specs.clear`, with the lemma `clear-snoc` in
+  `proofs/Lines.antt`). Its loop keeps the line read so far clear of newlines and
+  within `max`.
+- **The HTTP limits.** All of `limits.rt` is `#[total]`. `Attempts::failed` ensures
+  `bounded`: a counter that holds at most its capacity of keys still does after a
+  failure, whatever the key and the time (windows that are over are dropped, then
+  the oldest key that is not refused, and if every key is refused the failure is not
+  counted). `grant`, the decision inside `Lines::reserve`, ensures `room` (a place is
+  given only when the line, its expired credentials dropped, then holds at most the
+  limit), `fewer` (a refusal never adds to the line) and `waits` (a refusal says at
+  least one second). `SessionCaps::for_free_descriptors` ensures `2 ≤ total ≤ 128`
+  and `1 ≤ per_line ≤ 32`, `per_line ≤ total`; `contract` is 128 and 32. `no_room`
+  ensures `fits` (no refusal only when both counts are under their caps) and
+  `line_first`.
+- **The parse-error words are total.** All of `serde_text.rt` is `#[total]`: every
+  reader method moves forward over the same text (`moves`), each scanning loop reads
+  a byte a pass, the stack of open containers shrinks on each close, and the main
+  loop, which reads at least one byte a pass, has one pass more than the text has
+  bytes.
 - **The JSON layer is total.** Every function of `error.rt`, `schema.rt`,
   `rules.rt` and `reply.rt`, and every function of `session.rt` but the three that
   run a tool, is `#[total]`: it ends, does not panic and does no IO, on any value.
@@ -176,14 +208,24 @@ contract and loop invariant.
 - **The JSON layer has no functional contract.** The schema walk is not proved to
   follow JSON Schema, nor the rules their wording, nor the error cut its bound; all
   are total, and `validation.rt` compares them with the twin.
-- **`stdio::on_line`, `LineReader::next` and `serve` have no contract.** They are
-  dialect code that does IO. `on_line` is outside the one-response rule, as in the
-  twin: a line that is JSON but not a message is answered with `-32600` without
-  reading the phase, and a syntax error or an over-long line is dropped. Each
-  `take_line` call is proved; that the budgets add up across fills is tested, by the
-  trickle differential test.
-- **HTTP session limits and the lockout are tested, not proved.** `http`,
-  `http_checks`, `limits` and `serde_text` are the twin's dialect modules.
+- **`serve` has no contract.** It writes what `on_line` gives and logs an over-long
+  line; that it writes nothing else is tested. `on_line` is outside the one-response
+  rule, as in the twin: a line that is JSON but not a message is answered with
+  `-32600` without reading the phase, and a syntax error or an over-long line is
+  dropped. `LineReader::next` is not proved to give every line: that a line within
+  `max` is given whole, and a longer one as `TooLong`, is tested against the twin.
+  Nor is it proved that a `Whole` line is the next bytes of the input, in order:
+  `framed` is about the shape of a line only, and the order is what the differential
+  test checks.
+- **The lockout and the line cap are proved on their decisions, not on the tables.**
+  `Lines::reserve` stores what `grant` decides at the line it found; that it finds
+  the right line, and that `Attempts::failed` counts and locks as the twin does, is
+  tested (`counters.rt`). `Lines::note` counts credentials that already exist, so a
+  line may hold more than the limit after a restart, as in the twin.
+- **`serde_text` has no functional contract.** Its words and positions are compared
+  with the twin and the reference binary.
+- **The HTTP transport is tested, not proved.** `http` and `http_checks` are the
+  twin's dialect modules.
 
 ## Differential tests
 
@@ -250,6 +292,17 @@ All of these compare with `//rust/crates/exo_mcp`:
   tests.
 - `http_helpers_match_the_rust_twin`: `exchange_agent`, `parse_event_id`, `MAX_LINE`
   and the embedded contract text.
+- `counters.rt`: `attempts_match_the_rust_twin` and `lines_match_the_rust_twin`
+  run 24,000 random steps each (failures, lookups and successes on six keys, with
+  capacities 0 to 4, limits 0 to 3 and moving time; reservations, settlements,
+  notes and clears with limits 0 to 3), comparing every answer and every count, and
+  check the proved caps at run time. `session_caps_match_the_rust_twin` covers the
+  caps for 604 descriptor counts, `no_room` with its status and message on a grid,
+  and `whole_seconds` at the edges. `lines_in_pieces_match_the_rust_twin` reads
+  3,000 random inputs of `a`, `b`, `\n` and `0xff` with random `max` (0 to 8) from a
+  reader that hands out random piece sizes, interrupted reads and, in a quarter of
+  the inputs, failed reads, and asks again after the end. `parse_words_match_the_rust_twin`
+  compares `error_text` and `located` on 10,000 mutated texts.
 - `framing_stays_inside_the_line` and
   `a_request_gets_one_response_and_the_phase_stays_valid` check the proved bounds and
   the session rules at run time.
@@ -258,7 +311,11 @@ Planting a sign error in `exact_integer` fails `decode_matches_the_rust_twin` an
 `ids_match_the_rust_twin`; dropping `2024-11-05` from `supported` fails
 `opening_matches_the_rust_twin`; cutting an error text one byte short fails
 `error_bodies_match_the_rust_twin`; refusing `lines` whose first equals its last
-fails `validation_matches_the_rust_twin`.
+fails `validation_matches_the_rust_twin`. In the transport and the limits: letting
+`LineReader::next` keep a line of `max` bytes before its newline fails `framed`;
+evicting only when the counter is over its capacity fails `bounded`; granting a
+place when the line already holds the limit fails `room`; and no longer skipping
+`\r` as space in `serde_text` fails `parse_words_match_the_rust_twin`.
 
 The twin's own unit tests are ported as well, including the reference tables and
 the HTTP cases against the reference binary.
@@ -269,8 +326,9 @@ the HTTP cases against the reference binary.
   `rattle/tests/dialect/README.md`, and the `.rs` roots under
   `rattle/rust/crates/exo_json`, `exo_http`, `exo_regex` and `exo_access`.
 - The crate root stays `#![dialect(Rust)]` until the HTTP transport runs on
-  `exo_http_rt` and the stdio transport is plain; the plain modules opt in one by
-  one.
+  `exo_http_rt`; the plain modules opt in one by one.
+- `Vec::retain` needs an `Unconditional` closure and its contract is `Retains`, so
+  the limits filter into a new vector with a loop whose invariant bounds its length.
 - `exo_json_rt::Value`'s `Display` and `exo_json_rt::Error`'s `Display` leave a goal
   that the formatter may fail (`format!format-allowed`), so total code prints a
   value with `exo_json_rt::to_string` and an error from its `kind` and `offset`.
@@ -287,7 +345,7 @@ the HTTP cases against the reference binary.
 
 ## Split
 
-The library is about 6,600 lines, past the thousand-line mark in
+The library is about 6,900 lines, past the thousand-line mark in
 `rattle/CONVENTIONS.md`. A clean split, each part depending only on the ones above
 it: `frame`, `phase`, `jsonrpc` and `opening` (plain Rattle, proved, depending only on
 `exo_json_rt`); `reply`, `schema`, `rules`, `error` and `contract` (plain Rattle,
@@ -298,7 +356,7 @@ alone is over a thousand lines. Inside it the cut is `exchange_agent`, `uuid_v4`
 
 ## Lines
 
-Library sources 6587 (of which the plain Rattle modules `frame`, `phase`, `jsonrpc`,
-`opening`, `machine`, `error`, `schema`, `rules`, `reply` and `session` are 3592),
-tests 4796, specs 338, proofs 163. The test root is
-`src/tests.rt`.
+Library sources 6896 (of which the plain Rattle modules `frame`, `phase`, `jsonrpc`,
+`opening`, `machine`, `error`, `schema`, `rules`, `reply`, `session`, `stdio`,
+`limits` and `serde_text` are 4832), tests 5092, specs 349, proofs 287. The test
+root is `src/tests.rt`; it is not counted as a library source.

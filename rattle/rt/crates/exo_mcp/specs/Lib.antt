@@ -2,7 +2,8 @@
 -- bounds; these names are here so a later clause can cite them.
 
 from RattleGenerated.Prelude use
-    ℕ, List, Bool, true, false, not, cond, eqb, None, Option, Some, [], ◌∷◌, ◌⊎◌, ◌≤◌, ◌<◌, ◌≡◌, ◌≢◌, ◌||◌, ◌&&◌
+    ℕ, List, Bool, true, false, not, cond, eqb, None, Option, Some, [], ◌∷◌, ◌⊎◌, ◌≤◌, ◌<◌, ◌≡◌, ◌≢◌, ◌||◌, ◌&&◌,
+    ⊤, ◌++◌
 from Rattle.core.specs.Traits.Cmp use text_eq
 from Rattle.exo_mcp_rt.types use
     Request, jsonrpc-Request, jsonrpc-Incoming as Incoming, opening-Opening as Opening, Ping, Initialize, MissingMeta, Discover, Unsupported, Inline,
@@ -18,6 +19,16 @@ max_line = 16777216
 -- No newline in bs from at up to, but not including, upto.
 abbrev pub no_nl : List ℕ → ℕ → ℕ → Type 0
 no_nl bs at upto = (i : ℕ) → at ≤ i → i < upto → get_elem? bs i ≢ Some 10
+
+-- No newline among the bytes.
+abbrev pub clear : List ℕ → Type 0
+clear [] = ⊤
+clear (b ∷ rest) = (b ≢ 10) × clear rest
+
+-- A line as `stdio::LineReader::next` gives it out: at most `max` bytes, its last byte
+-- a newline and no other.
+abbrev pub framed : ℕ → List ℕ → Type 0
+framed max line = length line ≤ max × ((body : List ℕ) × (line ≡ body ++ 10 ∷ []) × clear body)
 
 -- The newline that ends the line at at is at i, and nowhere earlier.
 abbrev pub first_nl : List ℕ → ℕ → ℕ → Type 0

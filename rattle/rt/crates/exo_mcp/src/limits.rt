@@ -1,11 +1,20 @@
-#![dialect(Rust)]
+#![dialect(Rattle)]
 
 //! The counters the hosted server limits callers with (contract 7.4), without their
 //! locks: refused tokens in a window, live exchanged credentials for each issued one,
 //! and how many sessions fit. Ported from `src/mcp/http.rs` of the Rust reference; the
 //! caller passes the time in, so every rule here is a function of its arguments.
+//!
+//! Plain Rattle, every function `#[total]`. Proved: a counter of failures never holds
+//! more keys than its capacity ([`Attempts::failed`]); a place for an exchange is given
+//! only while the line, its expired credentials dropped, has fewer than its limit
+//! ([`grant`]); the session caps stay within the contract's 128 and 32
+//! ([`SessionCaps::for_free_descriptors`]); and [`no_room`] lets a session in only
+//! under both caps.
 
 use std::time::{Duration, Instant};
+
+ghost { from Rattle.exo_mcp_rt.types use Line };
 
 /// Refused tokens for one source and credential id before both are refused unread.
 pub const MAX_FAILED_ATTEMPTS: u32 = 10;
@@ -36,7 +45,7 @@ pub const EXCHANGE_BODY_LIMIT: usize = 16 * 1024;
 /// How long a stopping server waits for the calls it has.
 pub const CALLS_GRACE: Duration = Duration::from_secs(35);
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Drop)]
 struct Window {
     key: String,
     start: Instant,
@@ -44,6 +53,7 @@ struct Window {
 }
 
 impl Window {
+    #[total]
     fn end(&self, length: Duration) -> Instant {
         match self.start.checked_add(length) {
             Some(end) => end,
@@ -53,7 +63,7 @@ impl Window {
 }
 
 /// Failures counted by key in windows of fixed length.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Drop)]
 pub struct Attempts {
     windows: Vec<Window>,
     limit: u32,
@@ -62,31 +72,86 @@ pub struct Attempts {
 }
 
 impl Attempts {
+    #[total]
     pub fn new(limit: u32) -> Attempts {
         Attempts::with(limit, FAILED_ATTEMPT_WINDOW, MAX_COUNTED_IDS)
     }
 
+    #[total]
     pub fn with(limit: u32, window: Duration, capacity: usize) -> Attempts {
         Attempts { windows: Vec::new(), limit, window, capacity }
     }
 
+    #[total]
     pub fn len(&self) -> usize {
         self.windows.len()
     }
 
+    #[total]
     pub fn is_empty(&self) -> bool {
         self.windows.is_empty()
     }
 
-    fn find(&self, key: &str) -> Option<usize> {
-        self.windows.iter().position(|w| w.key == key)
+    #[total]
+    fn find(&self, key: &str) -> Option<usize>
+        ensures within { (i : ℕ) → result ≡ Some i → i < length self.now.windows }
+    {
+        let mut i = 0;
+        while i < self.windows.len() {
+            if let Some(window) = self.windows.get(i) {
+                if window.key.as_str() == key {
+                    return Some(i);
+                }
+            }
+            i += 1;
+        }
+        None
+    }
+
+    /// The oldest key that is not refused, if any.
+    #[total]
+    fn oldest_open(&self) -> Option<usize>
+        ensures within { (i : ℕ) → result ≡ Some i → i < length self.now.windows }
+    {
+        let mut oldest: Option<usize> = None;
+        let mut since: Option<Instant> = None;
+        let mut i = 0;
+        while i < self.windows.len() {
+            if let Some(window) = self.windows.get(i) {
+                if window.failures < self.limit {
+                    let older = match since {
+                        Some(start) => window.start < start,
+                        None => true,
+                    };
+                    if older {
+                        oldest = Some(i);
+                        since = Some(window.start);
+                    }
+                }
+            }
+            i += 1;
+        }
+        oldest
     }
 
     /// How long `key` is still refused, when it is.
+    #[total]
     pub fn blocked(&self, key: &str, now: Instant) -> Option<Duration> {
-        let window = self.windows.get(self.find(key)?)?;
-        let end = window.end(self.window);
-        if window.failures >= self.limit && now < end { Some(end.saturating_duration_since(now)) } else { None }
+        let window = match self.find(key) {
+            Some(at) => self.windows.get(at),
+            None => None,
+        };
+        match window {
+            Some(window) => {
+                let end = window.end(self.window);
+                if window.failures >= self.limit && now < end {
+                    Some(end.saturating_duration_since(now))
+                } else {
+                    None
+                }
+            }
+            None => None,
+        }
     }
 
     /// Counts one failure. True when this one reached the limit.
@@ -94,45 +159,36 @@ impl Attempts {
     /// When the counter is full, windows that are over go first, then the oldest key
     /// that is not refused; if every key is refused the failure is not counted, so
     /// that a flood of new keys cannot unlock an old one.
-    pub fn failed(&mut self, key: &str, now: Instant) -> bool {
-        if self.windows.len() >= self.capacity && self.find(key).is_none() {
-            let length = self.window;
-            self.windows.retain(|w| now < w.end(length));
-            if self.windows.len() >= self.capacity {
-                let mut oldest: Option<usize> = None;
-                for (i, window) in self.windows.iter().enumerate() {
-                    if window.failures >= self.limit {
-                        continue;
-                    }
-                    let older = match oldest.and_then(|at| self.windows.get(at)) {
-                        Some(best) => window.start < best.start,
-                        None => true,
-                    };
-                    if older {
-                        oldest = Some(i);
-                    }
-                }
-                match oldest {
-                    Some(at) => {
-                        self.windows.swap_remove(at);
-                    }
-                    None => return false,
-                }
-            }
+    #[total]
+    pub fn failed(&mut self, key: &str, now: Instant) -> bool
+        ensures bounded {
+            length self.old.windows ≤ self.old.capacity → length self.new.windows ≤ self.old.capacity
         }
+    {
         let at = match self.find(key) {
             Some(at) => at,
             None => {
-                self.windows.push(Window { key: key.to_string(), start: now, failures: 0 });
+                if self.windows.len() >= self.capacity {
+                    self.windows = open_windows(self.windows.as_slice(), now, self.window);
+                    if self.windows.len() >= self.capacity {
+                        match self.oldest_open() {
+                            Some(at) => {
+                                self.windows.swap_remove(at);
+                            }
+                            None => return false,
+                        }
+                    }
+                }
+                self.windows.push(Window { key: String::from(key), start: now, failures: 0 });
                 self.windows.len().saturating_sub(1)
             }
         };
-        let length = self.window;
+        let span = self.window;
         let limit = self.limit;
         let Some(window) = self.windows.get_mut(at) else {
             return false;
         };
-        if now >= window.end(length) {
+        if now >= window.end(span) {
             window.start = now;
             window.failures = 0;
         }
@@ -141,6 +197,7 @@ impl Attempts {
     }
 
     /// Forgets `key`: a token that was accepted clears its count.
+    #[total]
     pub fn succeeded(&mut self, key: &str) {
         if let Some(at) = self.find(key) {
             self.windows.swap_remove(at);
@@ -148,104 +205,143 @@ impl Attempts {
     }
 }
 
+/// The windows that are not over at `now`, in their order.
+#[total]
+fn open_windows(windows: &[Window], now: Instant, span: Duration) -> Vec<Window>
+    ensures fewer { length result ≤ length windows.now }
+{
+    let mut open = Vec::new();
+    for window in windows {
+        if now < window.end(span) {
+            open.push(window.clone());
+        }
+    }
+    open
+}
+
 /// A wait in whole seconds, rounded up, for `Retry-After`.
+#[total]
 pub fn whole_seconds(wait: Duration) -> u64 {
-    wait.as_secs().saturating_add(u64::from(wait.subsec_nanos() > 0))
+    let part = if wait.subsec_nanos() > 0 { 1 } else { 0 };
+    wait.as_secs().saturating_add(part)
+}
+
+/// One issued credential and when its live exchanged credentials expire.
+#[derive(Clone, Debug, Drop)]
+struct Line {
+    top: String,
+    expires: Vec<i64>,
 }
 
 /// For each issued credential, when its live exchanged credentials expire.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Drop)]
 pub struct Lines {
-    live: Vec<(String, Vec<i64>)>,
+    live: Vec<Line>,
     limit: usize,
 }
 
 impl Lines {
+    #[total]
     pub fn new() -> Lines {
         Lines::with_limit(MAX_LIVE_EXCHANGED)
     }
 
+    #[total]
     pub fn with_limit(limit: usize) -> Lines {
         Lines { live: Vec::new(), limit }
     }
 
+    #[total]
     fn find(&self, top: &str) -> Option<usize> {
-        self.live.iter().position(|(key, _)| key == top)
+        let mut i = 0;
+        while i < self.live.len() {
+            if let Some(line) = self.live.get(i) {
+                if line.top.as_str() == top {
+                    return Some(i);
+                }
+            }
+            i += 1;
+        }
+        None
     }
 
     /// Counts a credential that already exists (at start, or after a prune).
+    #[total]
     pub fn note(&mut self, top: &str, expires: i64) {
         match self.find(top) {
             Some(at) => {
-                if let Some((_, line)) = self.live.get_mut(at) {
-                    line.push(expires);
+                if let Some(line) = self.live.get_mut(at) {
+                    line.expires.push(expires);
                 }
             }
-            None => self.live.push((top.to_string(), vec![expires])),
+            None => {
+                let mut line = Vec::new();
+                line.push(expires);
+                self.live.push(Line { top: String::from(top), expires: line });
+            }
         }
     }
 
+    #[total]
     pub fn clear(&mut self) {
         self.live.clear();
     }
 
     /// How many are counted for `top`.
+    #[total]
     pub fn count(&self, top: &str) -> usize {
-        match self.find(top).and_then(|at| self.live.get(at)) {
-            Some((_, line)) => line.len(),
+        let line = match self.find(top) {
+            Some(at) => self.live.get(at),
+            None => None,
+        };
+        match line {
+            Some(line) => line.expires.len(),
             None => 0,
         }
     }
 
     /// Takes a place for an exchange about to be made, which would expire at `until`.
     /// `Err` is the seconds until a place frees, at least one.
+    #[total]
     pub fn reserve(&mut self, top: &str, now: i64, until: i64) -> Result<(), u64> {
         let at = match self.find(top) {
             Some(at) => at,
             None => {
-                self.live.push((top.to_string(), Vec::new()));
+                self.live.push(Line { top: String::from(top), expires: Vec::new() });
                 self.live.len().saturating_sub(1)
             }
         };
         let limit = self.limit;
-        let Some((_, line)) = self.live.get_mut(at) else {
+        let Some(line) = self.live.get_mut(at) else {
             return Err(1);
         };
-        line.retain(|expires| *expires > now);
-        if line.len() >= limit {
-            let mut soonest = now;
-            if let Some(min) = line.iter().copied().min() {
-                soonest = min;
-            }
-            let wait = soonest.saturating_sub(now);
-            let seconds = if wait > 0 { wait as u64 } else { 0 };
-            return Err(seconds.max(1));
-        }
-        line.push(until);
-        Ok(())
+        let (expires, answer) = grant(line.expires.as_slice(), limit, now, until);
+        line.expires = expires;
+        answer
     }
 
     /// Settles a reserved place: the made credential's expiry replaces the reserved
     /// one, or the place is given back when nothing was made.
+    #[total]
     pub fn settle(&mut self, top: &str, until: i64, made: Option<i64>) {
         let Some(at) = self.find(top) else {
             return;
         };
         let mut empty = false;
-        if let Some((_, line)) = self.live.get_mut(at) {
-            if let Some(i) = line.iter().position(|expires| *expires == until) {
+        if let Some(line) = self.live.get_mut(at) {
+            if let Some(i) = index_of(line.expires.as_slice(), until) {
                 match made {
                     Some(expires) => {
-                        if let Some(slot) = line.get_mut(i) {
+                        if let Some(slot) = line.expires.get_mut(i) {
                             *slot = expires;
                         }
                     }
                     None => {
-                        line.swap_remove(i);
+                        line.expires.swap_remove(i);
                     }
                 }
             }
-            empty = line.is_empty();
+            empty = line.expires.is_empty();
         }
         if empty {
             self.live.swap_remove(at);
@@ -253,8 +349,66 @@ impl Lines {
     }
 }
 
+/// Where `value` first is in `items`.
+#[total]
+fn index_of(items: &[i64], value: i64) -> Option<usize>
+    ensures within { (i : ℕ) → result ≡ Some i → i < length items.now }
+{
+    let mut i = 0;
+    while i < items.len() {
+        if let Some(item) = items.get(i) {
+            if *item == value {
+                return Some(i);
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The expiries after `now`, in their order.
+#[total]
+fn unexpired(line: &[i64], now: i64) -> Vec<i64>
+    ensures fewer { length result ≤ length line.now }
+{
+    let mut kept = Vec::new();
+    for expires in line {
+        if *expires > now {
+            kept.push(*expires);
+        }
+    }
+    kept
+}
+
+/// What [`Lines::reserve`] decides for one line: its expired credentials dropped, and
+/// `until` added when there is room. The line it gives back holds no more than `limit`
+/// when the place is given, and never more than it held before, but for the new place.
+#[total]
+fn grant(line: &[i64], limit: usize, now: i64, until: i64) -> (Vec<i64>, Result<(), u64>)
+    ensures room { result.1 ≡ Ok tt → length result.0 ≤ limit }
+    ensures fewer { length result.0 ≤ length line.now ⊎ result.1 ≡ Ok tt }
+    ensures waits { (seconds : ℕ) → result.1 ≡ Err seconds → 1 ≤ seconds }
+{
+    let mut kept = unexpired(line, now);
+    if kept.len() >= limit {
+        let mut soonest = now;
+        let mut first = true;
+        for expires in kept.as_slice() {
+            if first || *expires < soonest {
+                soonest = *expires;
+                first = false;
+            }
+        }
+        let wait = soonest.saturating_sub(now);
+        let seconds = if wait > 1 { wait as u64 } else { 1 };
+        return (kept, Err(seconds));
+    }
+    kept.push(until);
+    (kept, Ok(()))
+}
+
 /// How many sessions the server holds at once.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Drop)]
 pub struct SessionCaps {
     pub total: usize,
     pub per_line: usize,
@@ -263,25 +417,42 @@ pub struct SessionCaps {
 impl SessionCaps {
     /// The caps for a process with `free` file descriptors to spare: half of them go
     /// to sessions, and one line may hold half of those.
-    pub fn for_free_descriptors(free: usize) -> SessionCaps {
-        let total = (free / 2 / DESCRIPTORS_PER_SESSION).clamp(2, MAX_SESSIONS);
-        SessionCaps { total, per_line: (total / 2).min(MAX_SESSIONS_PER_LINE) }
+    #[total]
+    pub fn for_free_descriptors(free: usize) -> SessionCaps
+        ensures total { 2 ≤ result.total × result.total ≤ 128 }
+        ensures per_line { 1 ≤ result.per_line × result.per_line ≤ 32 × result.per_line ≤ result.total }
+    {
+        let fit = free / 2 / DESCRIPTORS_PER_SESSION;
+        let total = if fit < 2 {
+            2
+        } else if fit > MAX_SESSIONS {
+            MAX_SESSIONS
+        } else {
+            fit
+        };
+        let half = total / 2;
+        let per_line = if half > MAX_SESSIONS_PER_LINE { MAX_SESSIONS_PER_LINE } else { half };
+        SessionCaps { total, per_line }
     }
 
     /// The contract's caps: 128 sessions, 32 for a line.
-    pub fn contract() -> SessionCaps {
+    #[total]
+    pub fn contract() -> SessionCaps
+        ensures { result.total ≡ 128 × result.per_line ≡ 32 }
+    {
         SessionCaps { total: MAX_SESSIONS, per_line: MAX_SESSIONS_PER_LINE }
     }
 }
 
 /// Why a new session is refused, when it is: the line's cap first, then the server's.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Drop)]
 pub enum NoRoom {
     Line(usize),
     Server(usize),
 }
 
 impl NoRoom {
+    #[total]
     pub fn status(self) -> u16 {
         match self {
             NoRoom::Line(_) => 429,
@@ -289,6 +460,7 @@ impl NoRoom {
         }
     }
 
+    #[total]
     pub fn message(self) -> String {
         match self {
             NoRoom::Line(cap) => format!(
@@ -302,7 +474,11 @@ impl NoRoom {
 }
 
 /// Whether one more session fits, given how many the line and the server have.
-pub fn no_room(mine: usize, all: usize, caps: SessionCaps) -> Option<NoRoom> {
+#[total]
+pub fn no_room(mine: usize, all: usize, caps: SessionCaps) -> Option<NoRoom>
+    ensures fits { result ≡ None → mine < caps.per_line × all < caps.total }
+    ensures line_first { caps.per_line ≤ mine → result ≡ Some (Line caps.per_line) }
+{
     if mine >= caps.per_line {
         return Some(NoRoom::Line(caps.per_line));
     }
