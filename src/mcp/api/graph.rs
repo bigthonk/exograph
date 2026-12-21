@@ -39,7 +39,12 @@
 //!
 //! **Pages.** Notes are in path order, at most [`PAGE_NOTES`] to a page, and fewer when
 //! the answer would pass [`super::READ_ANSWER_LIMIT`] bytes. Sources come with the first
-//! page. The cursor is the tools' ([`crate::mcp::cursor`]): it belongs to one `vault`,
+//! page, and so does `folder_index`: every top folder of the whole vault (whatever
+//! `folder` says) with its count of derived notes, `""` for the vault's top, in path
+//! order, so a client that holds only part of a vault can still name all its folders.
+//! It is small beside a page's notes and edges; like them, it is shortened only in an
+//! answer marked `cut: true`.
+//! The cursor is the tools' ([`crate::mcp::cursor`]): it belongs to one `vault`,
 //! `folder` and `as_of`, and expires (`cursor_expired`) when a note of a readable vault
 //! changed in the index or a sync moved a repository's indexed head
 //! ([`super::index_heads`]). A single note too large for a page is sent with its edges
@@ -367,6 +372,8 @@ fn one_vault(
     let mut notes = Vec::new();
     let mut sources = Vec::new();
     let mut paths: HashMap<i64, (String, String)> = HashMap::new();
+    // Every top folder of the vault with its count of derived notes, before `folder`.
+    let mut folder_index: BTreeMap<String, u64> = BTreeMap::new();
     {
         let mut stmt = catalog
             .prepare("SELECT id, vault, path, title, layer FROM note ORDER BY vault, path")?;
@@ -386,7 +393,12 @@ fn one_vault(
             let layer: String = row.get(4)?;
             if layer == "source" {
                 sources.push(json!({ "path": path, "title": title }));
-            } else if folder.is_none_or(|prefix| path.starts_with(prefix)) {
+                continue;
+            }
+            *folder_index
+                .entry(top_folder(&path).to_string())
+                .or_default() += 1;
+            if folder.is_none_or(|prefix| path.starts_with(prefix)) {
                 notes.push(NoteRow { id, path, title });
             }
         }
@@ -607,6 +619,12 @@ fn one_vault(
             "ticks": ticks,
             "more": more,
         });
+        if first_page {
+            answer["vaults"][0]["folder_index"] = folder_index
+                .iter()
+                .map(|(path, notes)| json!({ "path": path, "notes": notes }))
+                .collect::<Value>();
+        }
         if more {
             answer["cursor"] = json!(scope.encode(&Position::at(end as u64)));
         }
