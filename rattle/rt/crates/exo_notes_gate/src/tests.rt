@@ -1,14 +1,14 @@
 //! The tests, in the Rust dialect. Differential throughout: the Rust twin
 //! `//rust/crates/exo_notes` builds and encodes an index of the reference's fixture
-//! vault, this crate decodes it and encodes it again, and both gates answer the same
-//! questions for the same reaches.
+//! vault, `exo_notes_rt` decodes and seals it, this crate binds it to the notes' bytes,
+//! and both gates answer the same questions for the same reaches.
 #![dialect(Rust)]
 
 mod fixture;
 
 use crate::*;
-use crate::codec::HEADER_LEN;
-use crate::rows::READ_NOTE;
+use exo_notes_rt::rows::{AuthorRow, ObsRow, ReadRow, RelRow};
+use exo_notes_rt::strings::NONE;
 use std::path::PathBuf;
 
 use exo_notes::gate::Gate as RsGate;
@@ -40,7 +40,21 @@ const CHAINS: [&str; 11] = [
     "person:bob > agent:claude-code",
 ];
 
+/// The configured repository ids, and the repositories `links_into` and `code_reads`
+/// are asked about: the configured one, a prefix of it, another, and none.
+const REPO: &str = "example.test/acme/payments";
+const REPOS: [&str; 7] = [
+    "example.test/acme/payments",
+    "example.test/acme",
+    "example.test/acme/fraud",
+    "example.test/acme/payments/src",
+    "",
+    "zzz",
+    "example.test/acme/paymentsX",
+];
+
 #[unconfined]
+#[partial]
 fn org_rs() -> exo_access::Org {
     let mut b = exo_access::OrgBuilder::new();
     for (name, teams) in PEOPLE {
@@ -52,6 +66,7 @@ fn org_rs() -> exo_access::Org {
     b.finish().unwrap()
 }
 
+#[partial]
 fn org_rt() -> exo_access_rt::Org {
     let mut b = exo_access_rt::OrgBuilder::new();
     for (name, teams) in PEOPLE {
@@ -64,28 +79,40 @@ fn org_rt() -> exo_access_rt::Org {
 }
 
 #[unconfined]
+#[partial]
 fn config() -> exo_write::Config {
     let mut config = exo_write::Config::new("alex", org_rs());
-    config.repo_ids = vec![String::from("example.test/acme/payments")];
+    config.repo_ids = vec![String::from(REPO)];
     config.legacy.insert(String::from("claude"), exo_write::AuthorKind::Ai);
     config.legacy.insert(String::from("alex"), exo_write::AuthorKind::Human);
     config
 }
 
-/// Writes the fixture into each vault of a root at `dir`: the whole fixture into
-/// `person/alex`, and every second or third file into the others, so that the vaults
-/// differ.
-#[unconfined]
-fn write_root(dir: &PathBuf) {
+/// The files of the test root, as `(vault, path in the vault, content)`: the whole
+/// fixture in `person/alex`, and every second or third file in the others, so that the
+/// vaults differ.
+#[partial]
+fn files() -> Vec<(&'static str, &'static str, &'static str)> {
+    let mut out = Vec::new();
     for (n, vault) in VAULTS.iter().enumerate() {
         for (i, (rel, content)) in fixture::FILES.iter().enumerate() {
             if *vault != "person/alex" && i % (n + 2) != 0 && !rel.starts_with(".exograph/authors") {
                 continue;
             }
-            let path = dir.join("vaults").join(vault).join(rel);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, *content).unwrap();
+            out.push((*vault, *rel, *content));
         }
+    }
+    out
+}
+
+/// Writes the test root at `dir`.
+#[unconfined]
+#[partial]
+fn write_root(dir: &PathBuf) {
+    for (vault, rel, content) in files() {
+        let path = dir.join("vaults").join(vault).join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
     }
     // One note over the size limit, which the index lists as oversize. The file is
     // sparse: its length is past the limit, and it takes no room.
@@ -93,9 +120,10 @@ fn write_root(dir: &PathBuf) {
     big.set_len(exo_notes::build::MAX_NOTE_BYTES + 1).unwrap();
 }
 
-/// The index of the test root, built by the twin, and its file.
+/// The file of the test root's index, built and encoded by the twin.
 #[unconfined]
-fn twin_index() -> (exo_notes::rows::Index, Vec<u8>) {
+#[partial]
+fn twin_file() -> Vec<u8> {
     let dir = std::env::temp_dir().join(format!("exo_notes_gate_rt_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -107,261 +135,67 @@ fn twin_index() -> (exo_notes::rows::Index, Vec<u8>) {
     exo_notes::load::load_root(&root, &mut world).unwrap();
     let index = world.index().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
-    let bytes = exo_notes::codec::encode(&index);
-    (index, bytes)
+    exo_notes::codec::encode(&index)
 }
 
+/// A note of `person/alex` and its content.
+#[partial]
+fn a_note() -> (&'static str, &'static str, &'static str) {
+    for (vault, rel, content) in files() {
+        if vault == "person/alex" && rel.starts_with("decisions/") {
+            return (vault, rel, content);
+        }
+    }
+    panic!("no note")
+}
+
+/// The documents both snapshots bind: every file of the root, then some that must not
+/// bind (other bytes, a vault or a path the index does not hold), then a note's right
+/// bytes after wrong ones.
+#[partial]
+fn documents() -> Vec<(String, String, Vec<u8>)> {
+    let mut out = Vec::new();
+    for (vault, rel, content) in files() {
+        out.push((String::from(vault), String::from(rel), content.as_bytes().to_vec()));
+    }
+    let (vault, rel, content) = a_note();
+    out.push((String::from("org"), String::from(rel), b"tampered".to_vec()));
+    out.push((String::from("team/nobody"), String::from(rel), content.as_bytes().to_vec()));
+    out.push((String::from(vault), String::from("missing.md"), content.as_bytes().to_vec()));
+    out.push((String::from("person/alex"), String::from(rel), b"wrong".to_vec()));
+    out.push((String::from("person/alex"), String::from(rel), content.as_bytes().to_vec()));
+    out
+}
+
+/// This crate's snapshot of a file, with the documents or with none.
+#[partial]
+fn snapshot_of(bytes: &[u8], with_texts: bool) -> Snapshot {
+    let index = exo_notes_rt::codec::decode(bytes).unwrap();
+    let mut docs: Vec<Document> = Vec::new();
+    if with_texts {
+        for (vault, path, bytes) in documents() {
+            docs.push(Document { vault: vault.into_bytes(), path: path.into_bytes(), bytes });
+        }
+    }
+    Snapshot::bind(index, &docs, vec![REPO.as_bytes().to_vec()])
+}
+
+/// The twin's snapshot of the same file, with the same documents or with none.
+#[unconfined]
+#[partial]
+fn twin_snapshot<'a>(bytes: &[u8], docs: &'a [(String, String, Vec<u8>)]) -> exo_notes::gate::Snapshot<'a> {
+    let index = exo_notes::codec::decode(bytes).unwrap();
+    let mut refs: Vec<(&str, &str, &'a [u8])> = Vec::new();
+    for (vault, path, bytes) in docs {
+        refs.push((vault.as_str(), path.as_str(), bytes.as_slice()));
+    }
+    exo_notes::gate::Snapshot::bind(index, &refs, &[REPO])
+}
+
+#[partial]
 fn text(bytes: &[u8]) -> String {
     String::from_utf8(bytes.to_vec()).unwrap()
 }
-
-/// The twin's error as this crate's, or `None` for `Ok` and `BadRows` (the rules of
-/// `Index::seal`, which this crate does not check).
-#[unconfined]
-fn structural(e: &Result<exo_notes::rows::Index, exo_notes::codec::DecodeError>) -> Option<String> {
-    use exo_notes::codec::DecodeError as E;
-    match e {
-        Ok(_) | Err(E::BadRows(_)) => None,
-        Err(E::Short) => Some(String::from("Short")),
-        Err(E::BadMagic) => Some(String::from("BadMagic")),
-        Err(E::BadVersion(v)) => Some(format!("BadVersion({v})")),
-        Err(E::BadChecksum) => Some(String::from("BadChecksum")),
-        Err(E::BadLength) => Some(String::from("BadLength")),
-        Err(E::BadStrings) => Some(String::from("BadStrings")),
-        Err(E::BadFlag) => Some(String::from("BadFlag")),
-    }
-}
-
-fn name_of(e: &DecodeError) -> String {
-    match e {
-        DecodeError::Short => String::from("Short"),
-        DecodeError::BadMagic => String::from("BadMagic"),
-        DecodeError::BadVersion(v) => format!("BadVersion({v})"),
-        DecodeError::BadChecksum => String::from("BadChecksum"),
-        DecodeError::BadLength => String::from("BadLength"),
-        DecodeError::BadStrings => String::from("BadStrings"),
-        DecodeError::BadFlag => String::from("BadFlag"),
-    }
-}
-
-/// Both decoders on the same bytes: the same structural error, or this crate's parts
-/// encode back to the bytes.
-#[unconfined]
-fn same_decode(bytes: &[u8], what: &str) -> bool {
-    let rs = exo_notes::codec::decode(bytes);
-    let rt = decode_parts(bytes);
-    match (structural(&rs), rt) {
-        (None, Ok(parts)) => {
-            assert_eq!(encode_parts(&parts), bytes, "{what}: decoded parts encode back");
-            rs.is_ok()
-        }
-        (Some(want), Err(e)) => {
-            assert_eq!(name_of(&e), want, "{what}");
-            false
-        }
-        (None, Err(e)) => panic!("{what}: only this crate refuses: {}", name_of(&e)),
-        (Some(want), Ok(_)) => panic!("{what}: only the twin refuses: {want}"),
-    }
-}
-
-/// Recomputes both checksums of a file whose body was changed.
-fn reseal(bytes: &mut Vec<u8>) {
-    let body = fnv1a(&bytes[HEADER_LEN..]);
-    bytes[56..64].copy_from_slice(&body.to_le_bytes());
-    let head = fnv1a(&bytes[..64]);
-    bytes[64..72].copy_from_slice(&head.to_le_bytes());
-}
-
-// ---------------------------------------------------------------------------
-// The codec
-// ---------------------------------------------------------------------------
-
-#[test]
-#[unconfined]
-fn the_twins_file_decodes_to_its_parts_and_encodes_back_byte_for_byte() {
-    let (index, bytes) = twin_index();
-    let parts = decode_parts(&bytes).unwrap();
-    assert_eq!(encode_parts(&parts), bytes);
-    let again = round_trip(&parts).unwrap();
-    assert_eq!(encode_parts(&again), bytes);
-    let p = index.parts();
-    assert_eq!(parts.strings.text(), p.strings.text().as_bytes());
-    assert_eq!(parts.strings.ends(), p.strings.ends());
-    for id in 0..p.strings.len() as u32 + 2 {
-        assert_eq!(parts.strings.get(id), p.strings.get(id).as_bytes());
-        assert_eq!(parts.strings.opt(id), p.strings.opt(id).map(str::as_bytes));
-        assert_eq!(parts.strings.find(p.strings.get(id).as_bytes()), p.strings.find(p.strings.get(id)));
-    }
-    assert_eq!(parts.strings.opt(NONE), p.strings.opt(NONE).map(str::as_bytes));
-    for probe in ["", "a", "org", "person/alex", "zzz", "\u{10ffff}"] {
-        assert_eq!(parts.strings.lower_bound(probe.as_bytes()), p.strings.lower_bound(probe), "{probe}");
-    }
-    assert_eq!(parts.vaults.len(), p.vaults.len());
-    assert_eq!(parts.notes.len(), p.notes.len());
-    assert_eq!(parts.obs.len(), p.obs.len());
-    assert_eq!(parts.rels.len(), p.rels.len());
-    assert_eq!(parts.links.len(), p.links.len());
-    assert_eq!(parts.authors.len(), p.authors.len());
-    assert_eq!(parts.writes.len(), p.writes.len());
-    assert_eq!(parts.reads.len(), p.reads.len());
-    assert_eq!(parts.oversize.len(), p.oversize.len());
-    // Every column of every row.
-    for (a, b) in parts.vaults.iter().zip(&p.vaults) {
-        assert_eq!(
-            (a.name, a.rejected_authors, a.ignored_writes, a.unreadable, a.skipped),
-            (b.name, b.rejected_authors, b.ignored_writes, b.unreadable, b.skipped)
-        );
-    }
-    for (a, b) in parts.notes.iter().zip(&p.notes) {
-        assert_eq!(
-            (a.vault, a.path, a.title, a.type_, a.layer, a.author, a.checksum, a.lines, a.front),
-            (b.vault, b.path, b.title, b.type_, b.layer, b.author, b.checksum, b.lines, b.front)
-        );
-    }
-    for (a, b) in parts.obs.iter().zip(&p.obs) {
-        assert_eq!(obs_text(a), obs_text_rs(b));
-    }
-    for (a, b) in parts.rels.iter().zip(&p.rels) {
-        assert_eq!(
-            (a.note, a.line, a.ord, a.type_, a.target, a.to_note, a.to_line_id, a.at, a.line_found),
-            (b.note, b.line, b.ord, b.type_, b.target, b.to_note, b.to_line_id, b.at, b.line_found)
-        );
-    }
-    for (a, b) in parts.links.iter().zip(&p.links) {
-        assert_eq!(
-            (a.note, a.line, a.ord, a.repo, a.repo_known, a.path, a.fragment, a.commit, a.raw),
-            (b.note, b.line, b.ord, b.repo, b.repo_known, b.path, b.fragment, b.commit, b.raw)
-        );
-    }
-    for (a, b) in parts.authors.iter().zip(&p.authors) {
-        assert_eq!(author_text(a), author_text_rs(b));
-    }
-    for (a, b) in parts.writes.iter().zip(&p.writes) {
-        assert_eq!(
-            (a.vault, a.id, a.author_id, a.session, a.time, a.note_path, a.n_lines),
-            (b.vault, b.id, b.author_id, b.session, b.time as u64, b.note_path, b.n_lines)
-        );
-    }
-    for (a, b) in parts.reads.iter().zip(&p.reads) {
-        assert_eq!(
-            (a.write, a.ord, a.kind, a.target, a.pin, a.note_vault),
-            (b.write, b.ord, b.kind, b.target, b.pin, b.note_vault)
-        );
-    }
-    for (a, b) in parts.oversize.iter().zip(&p.oversize) {
-        assert_eq!((a.vault, a.path), (b.vault, b.path));
-    }
-    // The test root has every kind of row.
-    assert!(p.vaults.len() == VAULTS.len() && !p.obs.is_empty() && !p.rels.is_empty());
-    assert!(!p.links.is_empty() && !p.writes.is_empty() && !p.reads.is_empty() && !p.authors.is_empty());
-    assert_eq!(fnv1a(&bytes[HEADER_LEN..]), u64::from_le_bytes(bytes[56..64].try_into().unwrap()));
-}
-
-#[test]
-#[unconfined]
-fn damaged_files_are_refused_as_the_twin_refuses_them() {
-    let (_, bytes) = twin_index();
-    assert!(same_decode(&bytes, "the file"));
-    // Every truncation, one byte longer, and every header byte changed.
-    for len in 0..bytes.len() {
-        same_decode(&bytes[..len], &format!("first {len} bytes"));
-        if len >= HEADER_LEN {
-            let mut cut = bytes[..len].to_vec();
-            reseal(&mut cut);
-            same_decode(&cut, &format!("first {len} bytes, resealed"));
-        }
-    }
-    // Junk, alone and after the file's magic and version (a fixed pseudo-random
-    // sequence, as the twin's property tests use).
-    let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
-    for n in [0usize, 1, 12, 71, 72, 73, 200, 1000, bytes.len()] {
-        for round in 0..4 {
-            let mut junk: Vec<u8> = Vec::new();
-            for _ in 0..n {
-                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-                junk.push((seed >> 56) as u8);
-            }
-            same_decode(&junk, &format!("{n} bytes of junk ({round})"));
-            if n >= 12 {
-                junk[..12].copy_from_slice(&bytes[..12]);
-                same_decode(&junk, &format!("magic, version and {n} bytes of junk ({round})"));
-                if n >= HEADER_LEN {
-                    reseal(&mut junk);
-                    same_decode(&junk, &format!("magic, version and {n} bytes of junk, resealed ({round})"));
-                }
-            }
-        }
-    }
-    let mut longer = bytes.clone();
-    longer.push(0);
-    same_decode(&longer, "one byte more");
-    reseal(&mut longer);
-    same_decode(&longer, "one byte more, resealed");
-    for at in 0..HEADER_LEN {
-        let mut b = bytes.clone();
-        b[at] ^= 0x01;
-        same_decode(&b, &format!("header byte {at}"));
-        // The same with both checksums put right again: the counts and the version
-        // are then what is checked.
-        reseal(&mut b);
-        same_decode(&b, &format!("header byte {at}, resealed"));
-    }
-    // Body bytes changed, with the checksums put right: the string table's rules, the
-    // flags, and the twin's row rules (which this crate leaves to the gate).
-    let mut refused = 0;
-    let mut checked = 0;
-    for at in HEADER_LEN..bytes.len() {
-        if (at - HEADER_LEN) % 7 != 0 && at - HEADER_LEN > 600 {
-            continue;
-        }
-        for flip in [0x01u8, 0x80, 0xff] {
-            let mut b = bytes.clone();
-            b[at] ^= flip;
-            same_decode(&b, &format!("body byte {at}, unsealed"));
-            reseal(&mut b);
-            checked += 1;
-            if !same_decode(&b, &format!("body byte {at} ^ {flip}")) {
-                refused += 1;
-            }
-        }
-    }
-    assert!(checked > 100 && refused > 10, "{checked} {refused}");
-}
-
-#[test]
-fn string_tables_are_checked_as_the_twin_checks_them() {
-    let table = |text: &str, ends: &[u32]| Strings::from_parts(text.as_bytes().to_vec(), ends.to_vec());
-    assert!(table("aé", &[1, 3]).is_some());
-    assert!(table("aé", &[1, 2]).is_none(), "an end inside a character");
-    assert!(table("ab", &[1]).is_none(), "a short table");
-    assert!(table("ab", &[2, 1]).is_none(), "ends that go back");
-    assert!(table("aa", &[1, 2]).is_none(), "a repeat");
-    assert!(table("ba", &[1, 2]).is_none(), "out of order");
-    assert!(table("", &[]).is_some());
-    assert!(table("", &[0]).is_some());
-    assert!(table("", &[0, 0]).is_none());
-    assert!(Strings::from_parts(vec![0xff], vec![1]).is_none(), "not UTF-8");
-    let t = table("aaab", &[1, 2, 4]);
-    assert!(t.is_none(), "a then a");
-    let t = table("abcc", &[1, 2, 4]).unwrap();
-    assert_eq!(t.len(), 3);
-    assert_eq!(t.get(0), b"a");
-    assert_eq!(t.get(2), b"cc");
-    assert_eq!(t.get(3), b"");
-    assert_eq!(t.get(NONE), b"");
-    assert_eq!(t.opt(NONE), None);
-    assert_eq!(t.opt(1), Some(&b"b"[..]));
-    assert_eq!(t.find(b"b"), Some(1));
-    assert_eq!(t.find(b"ab"), None);
-    assert_eq!(t.lower_bound(b"bb"), 2);
-    assert_eq!(t.lower_bound(b"d"), 3);
-    let e = Strings::empty();
-    assert!(e.is_empty() && e.len() == 0 && e.get(0).is_empty());
-}
-
-// ---------------------------------------------------------------------------
-// The gate
-// ---------------------------------------------------------------------------
 
 /// The names the gates are asked about: every vault of the index, and some that are
 /// not vaults or not in the index.
@@ -372,17 +206,18 @@ const NAMES: [&str; 14] = [
 ];
 
 /// This crate's gate on a file for a reach, or for a refused chain.
-#[unconfined]
+#[partial]
 fn gate_of(bytes: &[u8], reach: &Option<exo_access_rt::Reach>) -> Gate {
     match reach {
-        Some(r) => Gate::new(decode_parts(bytes).unwrap(), r),
-        None => Gate::refused(decode_parts(bytes).unwrap()),
+        Some(r) => Gate::new(snapshot_of(bytes, true), r),
+        None => Gate::refused(snapshot_of(bytes, true)),
     }
 }
 
 /// Both crates' reaches of a chain; `None` for this crate's when both refuse it (the
 /// twin's is then `Reach::default()`).
 #[unconfined]
+#[partial]
 fn reaches(chain: &str) -> (exo_access::Reach, Option<exo_access_rt::Reach>) {
     let rs = exo_access::reach(&org_rs(), &exo_access::Chain::parse(chain).unwrap());
     let rt = exo_access_rt::reach(&org_rt(), &exo_access_rt::Chain::parse(chain).unwrap());
@@ -393,6 +228,7 @@ fn reaches(chain: &str) -> (exo_access::Reach, Option<exo_access_rt::Reach>) {
     }
 }
 
+#[partial]
 fn author_text(a: &AuthorRow) -> String {
     format!(
         "{} {} {} {} {} {} {} {} {} {} {} {} {}",
@@ -401,6 +237,8 @@ fn author_text(a: &AuthorRow) -> String {
     )
 }
 
+#[unconfined]
+#[partial]
 fn author_text_rs(a: &exo_notes::rows::AuthorRow) -> String {
     format!(
         "{} {} {} {} {} {} {} {} {} {} {} {} {}",
@@ -409,6 +247,7 @@ fn author_text_rs(a: &exo_notes::rows::AuthorRow) -> String {
     )
 }
 
+#[partial]
 fn obs_text(o: &ObsRow) -> String {
     format!(
         "{} {} {} {} {} {} {} {} {} {} {} {} {}",
@@ -417,6 +256,8 @@ fn obs_text(o: &ObsRow) -> String {
     )
 }
 
+#[unconfined]
+#[partial]
 fn obs_text_rs(o: &exo_notes::rows::ObsRow) -> String {
     format!(
         "{} {} {} {} {} {} {} {} {} {} {} {} {}",
@@ -425,6 +266,7 @@ fn obs_text_rs(o: &exo_notes::rows::ObsRow) -> String {
     )
 }
 
+#[partial]
 fn rel_text(r: &RelRow) -> String {
     format!(
         "{} {} {} {} {} {} {} {} {}",
@@ -432,6 +274,8 @@ fn rel_text(r: &RelRow) -> String {
     )
 }
 
+#[unconfined]
+#[partial]
 fn rel_text_rs(r: &exo_notes::rows::RelRow) -> String {
     format!(
         "{} {} {} {} {} {} {} {} {}",
@@ -439,7 +283,19 @@ fn rel_text_rs(r: &exo_notes::rows::RelRow) -> String {
     )
 }
 
+#[partial]
+fn read_text(r: &ReadRow) -> String {
+    format!("{} {} {} {} {} {}", r.write, r.ord, r.kind, r.target, r.pin, r.note_vault)
+}
+
 #[unconfined]
+#[partial]
+fn read_text_rs(r: &exo_notes::rows::ReadRow) -> String {
+    format!("{} {} {} {} {} {}", r.write, r.ord, r.kind, r.target, r.pin, r.note_vault)
+}
+
+#[unconfined]
+#[partial]
 fn same_loc(a: &NoteLoc, b: &exo_notes::gate::NoteLoc, what: &str) {
     assert_eq!(text(&a.vault), b.vault(), "{what}");
     assert_eq!(text(&a.note), b.note(), "{what}");
@@ -448,8 +304,59 @@ fn same_loc(a: &NoteLoc, b: &exo_notes::gate::NoteLoc, what: &str) {
     assert_eq!(a.line_id.as_ref().map(|t| text(t)), b.line_id().map(String::from), "{what}");
 }
 
+/// A note of this crate's gate by vault and path: the fixture's paths repeat across
+/// vaults.
+#[partial]
+fn place(gate: &Gate, n: VNote) -> String {
+    format!("{} {}", text(gate.vault_name(gate.vault_of(n).unwrap())), text(gate.path(n)))
+}
+
+#[unconfined]
+#[partial]
+fn place_rs(n: &exo_notes::gate::VNote) -> String {
+    format!("{} {}", n.vault_name(), n.path())
+}
+
+/// `(note, line, read-set row)` triples of both gates, as text.
+#[partial]
+fn lines_text(gate: &Gate, found: &[(VNote, ObsRow, ReadRow)]) -> Vec<String> {
+    let mut out = Vec::new();
+    for (n, o, r) in found {
+        out.push(format!("{} {} {}", place(gate, *n), obs_text(o), read_text(r)));
+    }
+    out
+}
+
+#[unconfined]
+#[partial]
+fn lines_text_rs(found: &[(exo_notes::gate::VNote, &exo_notes::rows::ObsRow, &exo_notes::rows::ReadRow)]) -> Vec<String> {
+    let mut out = Vec::new();
+    for (n, o, r) in found {
+        out.push(format!("{} {} {}", place_rs(n), obs_text_rs(o), read_text_rs(r)));
+    }
+    out
+}
+
+#[unconfined]
+#[partial]
+fn counts_text_rs(c: &exo_notes::gate::VaultCounts) -> String {
+    format!(
+        "{} {} {} {} {} {} {}",
+        c.notes, c.lines, c.defects, c.anchors, c.rejected_authors, c.oversize, c.unreadable
+    )
+}
+
+#[partial]
+fn counts_text(c: &VaultCounts) -> String {
+    format!(
+        "{} {} {} {} {} {} {}",
+        c.notes, c.lines, c.defects, c.anchors, c.rejected_authors, c.oversize, c.unreadable
+    )
+}
+
 #[test]
 #[unconfined]
+#[partial]
 fn the_decision_is_the_twins() {
     for chain in CHAINS {
         let (rs, rt) = reaches(chain);
@@ -463,18 +370,80 @@ fn the_decision_is_the_twins() {
 
 #[test]
 #[unconfined]
+#[partial]
+fn the_snapshot_binds_what_the_twin_binds() {
+    let bytes = twin_file();
+    let docs = documents();
+    for with_texts in [true, false] {
+        let mine = snapshot_of(&bytes, with_texts);
+        let none: Vec<(String, String, Vec<u8>)> = Vec::new();
+        let twin = twin_snapshot(&bytes, if with_texts { &docs } else { &none });
+        assert_eq!(mine.bound(), twin.bound(), "{with_texts}");
+        assert_eq!(mine.words_key(), twin.words_key(), "{with_texts}");
+        assert_eq!(mine.index().notes().len(), twin.index().notes().len());
+        if with_texts {
+            // Some notes are bound and some are not: the oversize note has no row, and
+            // the vaults hold only part of the fixture.
+            assert!(mine.bound() > 10, "{}", mine.bound());
+        } else {
+            assert_eq!(mine.bound(), 0);
+        }
+    }
+    // The tampered document alone binds nothing; the right bytes after it bind.
+    let index = exo_notes_rt::codec::decode(&bytes).unwrap();
+    let (vault, rel, content) = a_note();
+    let wrong = vec![Document { vault: vault.as_bytes().to_vec(), path: rel.as_bytes().to_vec(), bytes: b"tampered".to_vec() }];
+    let snap = Snapshot::bind(index, &wrong, Vec::new());
+    assert_eq!(snap.bound(), 0);
+    let index = exo_notes_rt::codec::decode(&bytes).unwrap();
+    let right = vec![Document { vault: vault.as_bytes().to_vec(), path: rel.as_bytes().to_vec(), bytes: content.as_bytes().to_vec() }];
+    let snap = Snapshot::bind(index, &right, Vec::new());
+    assert_eq!(snap.bound(), 1);
+}
+
+#[test]
+#[unconfined]
+#[partial]
 fn both_gates_show_the_same_rows() {
-    let (index, bytes) = twin_index();
-    let snapshot = exo_notes::gate::Snapshot::bind(index, &[], &[]);
+    let bytes = twin_file();
+    let docs = documents();
+    let snapshot = twin_snapshot(&bytes, &docs);
     let mut shown = 0;
     let mut served = 0;
     let mut oversize = 0;
     let mut followed = 0;
     let mut refused_ptr = 0;
+    let mut with_bytes = 0;
+    let mut by_id = 0;
+    let mut served_to = 0;
+    let mut code_reads = 0;
+    let mut links_into = 0;
     for chain in CHAINS {
         let (reach_rs, reach_rt) = reaches(chain);
         let rs = RsGate::new(&snapshot, &reach_rs);
         let gate = gate_of(&bytes, &reach_rt);
+        let ids: Vec<String> = gate.repo_ids().iter().map(|r| text(r)).collect();
+        let ids_rs: Vec<String> = rs.repo_ids().iter().map(|r| String::from(*r)).collect();
+        assert_eq!(ids, ids_rs, "{chain}");
+        assert_eq!(counts_text(&gate.counts()), counts_text_rs(&rs.counts()), "{chain}");
+        for repo in REPOS {
+            let into: Vec<String> = gate
+                .links_into(repo.as_bytes())
+                .iter()
+                .map(|(n, l)| format!("{} {} {} {} {}", place(&gate, *n), l.line, l.ord, l.path, l.raw))
+                .collect();
+            let into_rs: Vec<String> = rs
+                .links_into(repo)
+                .iter()
+                .map(|(n, l)| format!("{} {} {} {} {}", place_rs(n), l.line, l.ord, l.path, l.raw))
+                .collect();
+            links_into += into.len();
+            assert_eq!(into, into_rs, "{chain} {repo}");
+            let reads = lines_text(&gate, &gate.code_reads(repo.as_bytes()));
+            let reads_rs = lines_text_rs(&rs.code_reads(repo));
+            code_reads += reads.len();
+            assert_eq!(reads, reads_rs, "{chain} {repo}");
+        }
         let vaults = gate.vaults();
         let vaults_rs = rs.vaults();
         let names: Vec<String> = vaults.iter().map(|v| text(gate.vault_name(*v))).collect();
@@ -503,6 +472,10 @@ fn both_gates_show_the_same_rows() {
                 let what = format!("{chain} {}", n_rs.path());
                 assert_eq!(text(gate.path(*n)), n_rs.path(), "{what}");
                 assert_eq!(text(gate.title(*n)), n_rs.title(), "{what}");
+                assert_eq!(gate.bytes(*n), n_rs.bytes(), "{what}");
+                if n_rs.bytes().is_some() {
+                    with_bytes += 1;
+                }
                 for path in [n_rs.path(), "missing.md", "", "big.md"] {
                     let at = gate.note_at(*v, path.as_bytes()).map(|x| text(gate.path(x)));
                     let at_rs = v_rs.note_at(path).map(|x| String::from(x.path()));
@@ -516,22 +489,16 @@ fn both_gates_show_the_same_rows() {
                     &what,
                 );
                 same_loc(&gate.line_loc(*n, 0, None).unwrap(), &n_rs.line_loc(0, None), &what);
-                // The pointing note by vault and path (the fixture's paths repeat across
-                // vaults), and every column of the relation.
-                let incoming: Vec<String> = gate
-                    .incoming(*n)
-                    .iter()
-                    .map(|(f, r)| {
-                        let vault = text(gate.vault_name(gate.vault_of(*f).unwrap()));
-                        format!("{vault} {} {}", text(gate.path(*f)), rel_text(r))
-                    })
-                    .collect();
-                let incoming_rs: Vec<String> = n_rs
-                    .incoming()
-                    .iter()
-                    .map(|(f, r)| format!("{} {} {}", f.vault_name(), f.path(), rel_text_rs(r)))
-                    .collect();
+                // The pointing note by vault and path, and every column of the relation.
+                let incoming: Vec<String> =
+                    gate.incoming(*n).iter().map(|(f, r)| format!("{} {}", place(&gate, *f), rel_text(r))).collect();
+                let incoming_rs: Vec<String> =
+                    n_rs.incoming().iter().map(|(f, r)| format!("{} {}", place_rs(f), rel_text_rs(r))).collect();
                 assert_eq!(incoming, incoming_rs, "{what}");
+                let to = lines_text(&gate, &gate.served_to(*n));
+                let to_rs = lines_text_rs(&n_rs.served_to());
+                served_to += to.len();
+                assert_eq!(to, to_rs, "{what}");
                 let obs = gate.obs(*n);
                 assert_eq!(obs.len(), n_rs.obs().len(), "{what}");
                 let last = n_rs.obs().iter().map(|o| o.line).max().unwrap_or(0);
@@ -544,6 +511,9 @@ fn both_gates_show_the_same_rows() {
                     assert_eq!(obs_text(o), obs_text_rs(o_rs), "{what}");
                     let author = gate.author(*n, o).map(|a| author_text(&a));
                     let author_rs = n_rs.author(o_rs).map(author_text_rs);
+                    assert_eq!(author, author_rs, "{what}");
+                    let author = gate.author_by_id(*n, o).map(|a| author_text(&a));
+                    let author_rs = n_rs.author_by_id(o_rs).map(author_text_rs);
                     assert_eq!(author, author_rs, "{what}");
                     // The line's author and write moved to every row of the index (of
                     // every vault), one past the end, and "none": the gate follows only
@@ -563,6 +533,12 @@ fn both_gates_show_the_same_rows() {
                         let a = gate.author(*n, &moved).map(|a| author_text(&a));
                         let a_rs = n_rs.author(&moved_rs).map(author_text_rs);
                         assert_eq!(a, a_rs, "{what} author {k}");
+                        let b = gate.author_by_id(*n, &moved).map(|a| author_text(&a));
+                        let b_rs = n_rs.author_by_id(&moved_rs).map(author_text_rs);
+                        assert_eq!(b, b_rs, "{what} author by id {k}");
+                        if b_rs.is_some() && b_rs != a_rs {
+                            by_id += 1;
+                        }
                         let w = gate.write(*n, &moved).map(|w| text(gate.write_id(w)));
                         let w_rs = n_rs.write(&moved_rs).map(|w| String::from(w.id()));
                         assert_eq!(w, w_rs, "{what} write {k}");
@@ -586,11 +562,7 @@ fn both_gates_show_the_same_rows() {
                             let reads = gate.reads(w);
                             assert_eq!(reads.len(), w_rs.reads().len(), "{what}");
                             for (r, r_rs) in reads.iter().zip(w_rs.reads()) {
-                                assert_eq!(
-                                    (r.write, r.ord, r.kind, r.target, r.pin, r.note_vault),
-                                    (r_rs.write, r_rs.ord, r_rs.kind, r_rs.target, r_rs.pin, r_rs.note_vault),
-                                    "{what}"
-                                );
+                                assert_eq!(read_text(r), read_text_rs(r_rs), "{what}");
                                 match (gate.served(r), rs.served(r_rs)) {
                                     (Some(a), Some(b)) => {
                                         served += 1;
@@ -609,12 +581,8 @@ fn both_gates_show_the_same_rows() {
                 assert_eq!(rels.len(), n_rs.rels().len(), "{what}");
                 for (r, r_rs) in rels.iter().zip(n_rs.rels()) {
                     assert_eq!(rel_text(r), rel_text_rs(r_rs), "{what}");
-                    // The target by vault and path: the fixture's paths repeat across vaults.
-                    let place = |t: VNote| {
-                        format!("{} {}", text(gate.vault_name(gate.vault_of(t).unwrap())), text(gate.path(t)))
-                    };
-                    let to = gate.target(*n, r).map(place);
-                    let to_rs = n_rs.target(r_rs).map(|t| format!("{} {}", t.vault_name(), t.path()));
+                    let to = gate.target(*n, r).map(|t| place(&gate, t));
+                    let to_rs = n_rs.target(r_rs).map(|t| place_rs(&t));
                     assert_eq!(to, to_rs, "{what}");
                     // The relation moved to every note of the index, one past the end,
                     // and "none".
@@ -628,8 +596,8 @@ fn both_gates_show_the_same_rows() {
                     for k in far {
                         moved.to_note = k;
                         moved_rs.to_note = k;
-                        let t = gate.target(*n, &moved).map(place);
-                        let t_rs = n_rs.target(&moved_rs).map(|t| format!("{} {}", t.vault_name(), t.path()));
+                        let t = gate.target(*n, &moved).map(|t| place(&gate, t));
+                        let t_rs = n_rs.target(&moved_rs).map(|t| place_rs(&t));
                         assert_eq!(t, t_rs, "{what} target {k}");
                         if t_rs.is_some() {
                             followed += 1;
@@ -651,10 +619,10 @@ fn both_gates_show_the_same_rows() {
         }
         // Every read-set row of the index, also of writes the caller cannot see: this
         // gate serves a row only of a write it shows, where the twin serves any row.
-        let all = decode_parts(&bytes).unwrap();
-        for (r, r_rs) in all.reads.iter().zip(snapshot.index().reads()) {
-            let write_vault = all.vaults[all.writes[r.write as usize].vault as usize].name;
-            let shown = exo_notes::gate::decide(&reach_rs, text(all.strings.get(write_vault)).as_str());
+        let all = exo_notes_rt::codec::decode(&bytes).unwrap();
+        for (r, r_rs) in all.reads().iter().zip(snapshot.index().reads()) {
+            let write_vault = all.vaults()[all.writes()[r.write as usize].vault as usize].name;
+            let shown = exo_notes::gate::decide(&reach_rs, text(all.str(write_vault)).as_str());
             match (gate.served(r), rs.served(r_rs)) {
                 (Some(a), Some(b)) => {
                     assert!(shown, "{chain}");
@@ -668,12 +636,89 @@ fn both_gates_show_the_same_rows() {
     }
     assert!(shown > 20 && served > 0 && oversize > 0, "{shown} {served} {oversize}");
     assert!(followed > 0 && refused_ptr > 0, "{followed} {refused_ptr}");
+    // The fixture has no two authors with one id, so `author_by_id` is the line's
+    // author on every row here (`by_id` stays 0); the next test has such a pair.
+    assert!(with_bytes > 0 && by_id == 0, "{with_bytes} {by_id}");
+    assert!(served_to > 0 && code_reads > 0 && links_into > 0, "{served_to} {code_reads} {links_into}");
+}
+
+/// An index of one note in `org` whose lines are by `old-bot`, where the log holds a
+/// record of `claude-code` under `old-bot`'s implicit id: the lines' author is then a
+/// shadow (1) of that record (0). The twin's own test of `author_by_id`, built here.
+#[unconfined]
+#[partial]
+fn shadow_file() -> (Vec<u8>, Vec<u8>) {
+    let config = config();
+    let implicit = exo_write::authors::implicit_author(&config, "old-bot");
+    let mut record = exo_write::authors::implicit_author(&config, "claude-code");
+    record.id = implicit.id.clone();
+    let note = b"# A\n\n- [fact] one #stated (by:old-bot 2026-03-02) (unsourced - owner fiat, x)\n- [fact] two #stated (by:old-bot 2026-03-03) (unsourced - owner fiat, x)\n".to_vec();
+    let mut input = exo_notes::build::VaultInput {
+        vault: String::from("org"),
+        notes: vec![(String::from("notes/a.md"), note.clone())],
+        ..exo_notes::build::VaultInput::default()
+    };
+    input.log.records.insert(record.id.clone(), record);
+    let index = exo_notes::build::build(&config, std::slice::from_ref(&input)).unwrap();
+    (exo_notes::codec::encode(&index), note)
 }
 
 #[test]
 #[unconfined]
+#[partial]
+fn author_by_id_finds_the_record_that_shares_the_id() {
+    let (bytes, note) = shadow_file();
+    let docs = vec![(String::from("org"), String::from("notes/a.md"), note)];
+    let snapshot = twin_snapshot(&bytes, &docs);
+    let mut by_id = 0;
+    for chain in ["person:alex", "person:bob", "person:carol > agent:ops-bot"] {
+        let (reach_rs, reach_rt) = reaches(chain);
+        let rs = RsGate::new(&snapshot, &reach_rs);
+        let gate = match &reach_rt {
+            Some(r) => Gate::new(Snapshot::bind(exo_notes_rt::codec::decode(&bytes).unwrap(), &[], Vec::new()), r),
+            None => Gate::refused(Snapshot::bind(exo_notes_rt::codec::decode(&bytes).unwrap(), &[], Vec::new())),
+        };
+        assert_eq!(counts_text(&gate.counts()), counts_text_rs(&rs.counts()), "{chain}");
+        let vaults = gate.vaults();
+        let vaults_rs = rs.vaults();
+        assert_eq!(vaults.len(), vaults_rs.len(), "{chain}");
+        for (v, v_rs) in vaults.iter().zip(&vaults_rs) {
+            let notes = gate.notes(*v);
+            let notes_rs = v_rs.notes();
+            assert_eq!(notes.len(), notes_rs.len(), "{chain}");
+            for (n, n_rs) in notes.iter().zip(&notes_rs) {
+                for (o, o_rs) in gate.obs(*n).iter().zip(n_rs.obs()) {
+                    let own = gate.author(*n, o).map(|a| author_text(&a));
+                    let own_rs = n_rs.author(o_rs).map(author_text_rs);
+                    assert_eq!(own, own_rs, "{chain}");
+                    let found = gate.author_by_id(*n, o).map(|a| author_text(&a));
+                    let found_rs = n_rs.author_by_id(o_rs).map(author_text_rs);
+                    assert_eq!(found, found_rs, "{chain}");
+                    if found.is_some() && found != own {
+                        by_id += 1;
+                    }
+                    // The line's author moved to every author row, and past them.
+                    let mut moved = *o;
+                    let mut moved_rs = *o_rs;
+                    for k in 0..snapshot.index().authors().len() as u32 + 2 {
+                        moved.author = k;
+                        moved_rs.author = k;
+                        let a = gate.author_by_id(*n, &moved).map(|a| author_text(&a));
+                        let a_rs = n_rs.author_by_id(&moved_rs).map(author_text_rs);
+                        assert_eq!(a, a_rs, "{chain} {k}");
+                    }
+                }
+            }
+        }
+    }
+    assert!(by_id >= 2, "{by_id}");
+}
+
+#[test]
+#[unconfined]
+#[partial]
 fn a_refused_chain_sees_nothing() {
-    let (_, bytes) = twin_index();
+    let bytes = twin_file();
     let (_, reach) = reaches("person:carol > agent:ops-bot");
     assert!(reach.is_none());
     let gate = gate_of(&bytes, &reach);
@@ -681,27 +726,35 @@ fn a_refused_chain_sees_nothing() {
     for name in NAMES {
         assert!(gate.vault(name.as_bytes()).is_none());
     }
-    let all = decode_parts(&bytes).unwrap();
-    for r in &all.reads {
+    for repo in REPOS {
+        assert!(gate.links_into(repo.as_bytes()).is_empty() && gate.code_reads(repo.as_bytes()).is_empty());
+    }
+    assert_eq!(counts_text(&gate.counts()), "0 0 0 0 0 0 0");
+    let all = exo_notes_rt::codec::decode(&bytes).unwrap();
+    for r in all.reads() {
         assert!(gate.served(r).is_none());
     }
+    // The snapshot comes back whole.
+    let snap = gate.into_snapshot();
+    assert!(snap.bound() > 0);
 }
 
 #[test]
 #[unconfined]
+#[partial]
 fn views_of_vaults_a_gate_does_not_show_give_nothing() {
     // Views made for every place of the index, handed to the gate of each chain: what
     // comes back is empty unless the twin's decision shows the vault.
-    let (_, bytes) = twin_index();
-    let all = decode_parts(&bytes).unwrap();
-    let name_of = |v: u32| text(all.strings.get(all.vaults[v as usize].name));
+    let bytes = twin_file();
+    let all = exo_notes_rt::codec::decode(&bytes).unwrap();
+    let name_of = |v: u32| text(all.str(all.vaults()[v as usize].name));
     let mut hidden = 0;
     for chain in CHAINS {
         let (reach_rs, reach_rt) = reaches(chain);
         let gate = gate_of(&bytes, &reach_rt);
         let shows = |v: u32| exo_notes::gate::decide(&reach_rs, name_of(v).as_str());
-        for v in 0..all.vaults.len() as u32 + 2 {
-            let seen = (v as usize) < all.vaults.len() && shows(v);
+        for v in 0..all.vaults().len() as u32 + 2 {
+            let seen = (v as usize) < all.vaults().len() && shows(v);
             let view = VVault::at(v);
             assert_eq!(gate.vault_name(view).is_empty(), !seen, "{chain} vault {v}");
             if !seen {
@@ -709,16 +762,16 @@ fn views_of_vaults_a_gate_does_not_show_give_nothing() {
                 assert!(gate.notes(view).is_empty(), "{chain} vault {v}");
                 assert!(gate.authors(view).is_empty(), "{chain} vault {v}");
                 assert!(!gate.is_oversize(view, b"big.md"), "{chain} vault {v}");
-                for n in &all.notes {
-                    assert!(gate.note_at(view, all.strings.get(n.path)).is_none(), "{chain} vault {v}");
+                for n in all.notes() {
+                    assert!(gate.note_at(view, all.str(n.path)).is_none(), "{chain} vault {v}");
                 }
-                for w in &all.writes {
-                    assert!(gate.write_at(view, all.strings.get(w.id)).is_none(), "{chain} vault {v}");
+                for w in all.writes() {
+                    assert!(gate.write_at(view, all.str(w.id)).is_none(), "{chain} vault {v}");
                 }
             }
         }
-        for id in 0..all.notes.len() as u32 + 2 {
-            let seen = (id as usize) < all.notes.len() && shows(all.notes[id as usize].vault);
+        for id in 0..all.notes().len() as u32 + 2 {
+            let seen = (id as usize) < all.notes().len() && shows(all.notes()[id as usize].vault);
             let view = VNote::at(id);
             assert_eq!(gate.loc(view).is_some(), seen, "{chain} note {id}");
             assert_eq!(gate.vault_of(view).is_some(), seen, "{chain} note {id}");
@@ -726,18 +779,20 @@ fn views_of_vaults_a_gate_does_not_show_give_nothing() {
                 assert!(gate.path(view).is_empty() && gate.title(view).is_empty(), "{chain} note {id}");
                 assert!(gate.obs(view).is_empty() && gate.rels(view).is_empty(), "{chain} note {id}");
                 assert!(gate.links(view).is_empty() && gate.incoming(view).is_empty(), "{chain} note {id}");
+                assert!(gate.bytes(view).is_none() && gate.served_to(view).is_empty(), "{chain} note {id}");
                 assert!(gate.line_loc(view, 1, None).is_none(), "{chain} note {id}");
-                for o in &all.obs {
+                for o in all.obs() {
                     assert!(gate.obs_at(view, o.line).is_none(), "{chain} note {id}");
                     assert!(gate.author(view, o).is_none() && gate.write(view, o).is_none(), "{chain} note {id}");
+                    assert!(gate.author_by_id(view, o).is_none(), "{chain} note {id}");
                 }
-                for r in &all.rels {
+                for r in all.rels() {
                     assert!(gate.target(view, r).is_none(), "{chain} note {id}");
                 }
             }
         }
-        for w in 0..all.writes.len() as u32 + 2 {
-            let seen = (w as usize) < all.writes.len() && shows(all.writes[w as usize].vault);
+        for w in 0..all.writes().len() as u32 + 2 {
+            let seen = (w as usize) < all.writes().len() && shows(all.writes()[w as usize].vault);
             let view = VWrite::at(w);
             assert_eq!(gate.write_id(view).is_empty(), !seen, "{chain} write {w}");
             if !seen {
@@ -746,9 +801,9 @@ fn views_of_vaults_a_gate_does_not_show_give_nothing() {
         }
         // A read-set row made up by the caller names strings by id: it gets nothing,
         // even when it names a vault the caller reads.
-        for target in 0..all.strings.len() as u32 {
-            for note_vault in 0..all.strings.len() as u32 {
-                let forged = ReadRow { write: 0, ord: 9999, kind: READ_NOTE, target, pin: NONE, note_vault };
+        for target in 0..all.strings().len() as u32 {
+            for note_vault in 0..all.strings().len() as u32 {
+                let forged = ReadRow { write: 0, ord: 9999, kind: 2, target, pin: NONE, note_vault };
                 assert!(gate.served(&forged).is_none(), "{chain}");
             }
         }

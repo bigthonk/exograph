@@ -1,0 +1,329 @@
+//! What the gate finds across rows: anchors into a repository, the lines whose writer
+//! had been served code of a repository or a note, and the counts of the vaults a caller
+//! reads. The twin's `Gate::links_into`, `code_reads`, `counts` and `VNote::served_to`.
+//! Each says, as the views of `gate.rt` do, that what it returns belongs to vaults the
+//! caller reads, and which rows it is.
+
+use exo_notes_rt::rows::{LinkRow, ObsRow, ReadKind, ReadRow};
+use exo_notes_rt::strings::{bytes_eq, bytes_lt};
+
+use crate::gate::{Gate, READ_NOTE, VNote, admits, copy_bytes, put_bytes};
+
+ghost { use Rattle.core.specs.Sequences.Slice as slice };
+
+/// The read-set kinds of code, as `exo_notes_rt::codes` writes them.
+const READ_CODE: u8 = 0;
+const READ_COMMIT: u8 = 1;
+
+/// `a + b`, or `u64::MAX` when that does not fit.
+fn sat_add(a: u64, b: u64) -> u64
+    ensures { result ≡ specs.sat (a + b) }
+{
+    if a > u64::MAX - b { u64::MAX } else { a + b }
+}
+
+/// `n + 1`, or `n` at `u64::MAX`.
+fn inc(n: u64) -> u64
+    ensures { result ≡ specs.inc n }
+{
+    if n < u64::MAX { n + 1 } else { n }
+}
+
+/// The counts of the vaults a caller reads: the vault part of `status`.
+#[derive(Clone, Copy, Drop, Debug)]
+pub struct VaultCounts {
+    pub notes: u64,
+    /// Observation lines.
+    pub lines: u64,
+    /// Observation lines with no provenance tag or no evidence.
+    pub defects: u64,
+    /// `code://` anchors.
+    pub anchors: u64,
+    pub rejected_authors: u64,
+    pub oversize: u64,
+    pub unreadable: u64,
+}
+
+/// A line found by `code_reads` or `served_to`, in the order the twin sorts them.
+#[derive(Clone, Copy, Drop)]
+struct Found {
+    note: u32,
+    line: u32,
+    ord: u64,
+    r: u32,
+}
+
+fn found_lt(a: Found, b: Found) -> bool {
+    if a.note != b.note {
+        return a.note < b.note;
+    }
+    if a.line != b.line {
+        return a.line < b.line;
+    }
+    if a.ord != b.ord {
+        return a.ord < b.ord;
+    }
+    a.r < b.r
+}
+
+/// Puts `x` after every item of a sorted list that is not after it.
+fn insert_found(list: &mut Vec<Found>, x: Found) {
+    let mut at = list.len();
+    while at > 0 && found_lt(x, list[at - 1]) {
+        at -= 1;
+    }
+    list.push(x);
+    let mut i = list.len() - 1;
+    while i > at {
+        let prev = list[i - 1];
+        list[i] = prev;
+        i -= 1;
+    }
+    list[at] = x;
+}
+
+impl Gate {
+    /// The decision for the vault at place `v` of the index, asked again.
+    fn admit_v(&self, v: u32) -> bool
+        ensures { result ≡ specs.vis_at self.now v }
+    {
+        let p = self.snap.index.parts();
+        let i = v as usize;
+        if i >= p.vaults.len() {
+            return false;
+        }
+        admits(self.read.as_slice(), p.strings.get(p.vaults[i].name))
+    }
+
+    /// The decision for the vault of the note `id`, asked again.
+    fn admit_note(&self, id: u32) -> bool
+        ensures { result ≡ specs.note_vis self.now id }
+    {
+        let p = self.snap.index.parts();
+        let i = id as usize;
+        if i >= p.notes.len() {
+            return false;
+        }
+        self.admit_v(p.notes[i].vault)
+    }
+
+    /// Every anchor into a repository in notes the caller may read, in (vault, path,
+    /// line, position) order.
+    pub fn links_into(&self, repo: &[u8]) -> Vec<(VNote, LinkRow)>
+        ensures {
+            specs.all
+              (λ x. (x.1.note ≡ x.0.id) × specs.In (specs.parts self.now).links x.1 × specs.NoteSeen self.now x.0.id
+                    × (specs.string (specs.parts self.now) x.1.repo ≡ repo.now))
+              result
+        }
+    {
+        let p = self.snap.index.parts();
+        let mut out: Vec<(VNote, LinkRow)> = Vec::new();
+        for k in self.snap.index.links_into(repo) {
+            let i = *k as usize;
+            if i >= p.links.len() {
+                continue;
+            }
+            let row = p.links[i];
+            if !bytes_eq(p.strings.get(row.repo), repo) {
+                continue;
+            }
+            if let Some(note) = self.note(row.note) {
+                out.push((note, row));
+            }
+        }
+        out
+    }
+
+    /// The rows the index finds for a kind and a range of targets, each with every line
+    /// its write wrote, into `found`.
+    fn collect(&self, found: &mut Vec<Found>, kind: ReadKind, from: u32, to: u32, vault_name: Option<u32>) {
+        // `code_reads` orders by the row's place in its read-set, `served_to` does not.
+        let by_ord = match vault_name {
+            Some(_) => false,
+            None => true,
+        };
+        let p = self.snap.index.parts();
+        for r in self.snap.index.reads_with_target(kind, from, to) {
+            let ri = *r as usize;
+            if ri >= p.reads.len() {
+                continue;
+            }
+            let read = p.reads[ri];
+            match vault_name {
+                Some(name) => {
+                    if read.note_vault != name {
+                        continue;
+                    }
+                }
+                None => {}
+            }
+            for o in self.snap.index.obs_of_write(read.write) {
+                let oi = *o as usize;
+                if oi < p.obs.len() {
+                    let obs = p.obs[oi];
+                    let ord = if by_ord { read.ord } else { 0 };
+                    insert_found(found, Found { note: obs.note, line: obs.line, ord, r: *r });
+                }
+            }
+        }
+    }
+
+    /// The line, its note and the read-set row of a found line, when the caller may read
+    /// the note and the line's write is of the note's vault and wrote the row.
+    fn found_line(&self, f: Found) -> Option<(VNote, ObsRow, ReadRow)>
+        ensures {
+            (x : _) → result ≡ Some x
+            → (x.1.note ≡ x.0.id) × specs.In (specs.parts self.now).obs x.1 × specs.NoteSeen self.now x.0.id
+              × specs.WriteSeen self.now x.1.write × (x.2.write ≡ x.1.write)
+              × slice.HasAt (specs.parts self.now).reads f.r x.2
+        }
+    {
+        let p = self.snap.index.parts();
+        let note = self.note(f.note)?;
+        let obs = self.obs_at(note, f.line)?;
+        self.write(note, &obs)?;
+        let ri = f.r as usize;
+        if ri >= p.reads.len() {
+            return None;
+        }
+        let read = p.reads[ri];
+        if read.write != obs.write {
+            return None;
+        }
+        Some((note, obs, read))
+    }
+
+    /// The lines whose writer had been served code of a repository: every read-set row
+    /// of kind `code` or `commit` whose target is in `code://<repo>` up to
+    /// `code://<repo>\u{10ffff}`, with each line its write wrote, for writes of vaults
+    /// the caller may read. In (note, line, place in the read-set) order.
+    pub fn code_reads(&self, repo: &[u8]) -> Vec<(VNote, ObsRow, ReadRow)>
+        ensures {
+            specs.all
+              (λ x. (x.1.note ≡ x.0.id) × specs.In (specs.parts self.now).obs x.1 × specs.NoteSeen self.now x.0.id
+                    × specs.WriteSeen self.now x.1.write × (x.2.write ≡ x.1.write)
+                    × specs.In (specs.parts self.now).reads x.2
+                    × specs.CodeRead (specs.parts self.now) repo.now x.2)
+              result
+        }
+    {
+        let p = self.snap.index.parts();
+        let mut lower = copy_bytes(&[0x63, 0x6f, 0x64, 0x65, 0x3a, 0x2f, 0x2f]);
+        put_bytes(&mut lower, repo);
+        let mut upper = copy_bytes(lower.as_slice());
+        put_bytes(&mut upper, &[0xf4, 0x8f, 0xbf, 0xbf]);
+        let from = p.strings.lower_bound(lower.as_slice());
+        let to = p.strings.lower_bound(upper.as_slice());
+        let mut found: Vec<Found> = Vec::new();
+        self.collect(&mut found, ReadKind::Code, from, to, None);
+        self.collect(&mut found, ReadKind::Commit, from, to, None);
+        let mut out: Vec<(VNote, ObsRow, ReadRow)> = Vec::new();
+        for f in &found {
+            let x = match self.found_line(*f) {
+                Some(x) => x,
+                None => continue,
+            };
+            if x.2.kind != READ_CODE && x.2.kind != READ_COMMIT {
+                continue;
+            }
+            let t = p.strings.get(x.2.target);
+            if bytes_lt(t, lower.as_slice()) || !bytes_lt(t, upper.as_slice()) {
+                continue;
+            }
+            out.push(x);
+        }
+        out
+    }
+
+    /// The lines whose writer had been served this note before writing them, in any
+    /// vault the caller may read, with the read-set row that says so. In (note, line)
+    /// order.
+    pub fn served_to(&self, note: VNote) -> Vec<(VNote, ObsRow, ReadRow)>
+        ensures {
+            specs.all
+              (λ x. (x.1.note ≡ x.0.id) × specs.In (specs.parts self.now).obs x.1 × specs.NoteSeen self.now x.0.id
+                    × specs.WriteSeen self.now x.1.write × (x.2.write ≡ x.1.write)
+                    × specs.In (specs.parts self.now).reads x.2
+                    × specs.NamesNote self.now note.id x.2)
+              result
+        }
+    {
+        let p = self.snap.index.parts();
+        let mut out: Vec<(VNote, ObsRow, ReadRow)> = Vec::new();
+        let row = match self.row(note) {
+            Some(row) => *row,
+            None => return out,
+        };
+        let v = row.vault as usize;
+        if v >= p.vaults.len() || row.path == u32::MAX {
+            return out;
+        }
+        let vault_name = p.vaults[v].name;
+        let mut found: Vec<Found> = Vec::new();
+        self.collect(&mut found, ReadKind::Note, row.path, row.path + 1, Some(vault_name));
+        for f in &found {
+            let x = match self.found_line(*f) {
+                Some(x) => x,
+                None => continue,
+            };
+            if x.2.kind != READ_NOTE || x.2.target != row.path || x.2.note_vault != vault_name {
+                continue;
+            }
+            out.push(x);
+        }
+        out
+    }
+
+    /// The counts of the vaults the caller may read.
+    pub fn counts(&self) -> VaultCounts
+        ensures {
+            (result.rejected_authors ≡ specs.sum_vaults self.now (λ r. r.rejected_authors) 0 (specs.parts self.now).vaults)
+            × (result.unreadable ≡ specs.sum_vaults self.now (λ r. r.unreadable) 0 (specs.parts self.now).vaults)
+            × (result.oversize ≡ specs.count_oversize self.now 0 (specs.parts self.now).oversize)
+            × (result.notes ≡ specs.count_notes self.now 0 (specs.parts self.now).notes)
+            × (result.anchors ≡ specs.count_links self.now 0 (specs.parts self.now).links)
+            × (result.lines ≡ specs.count_obs self.now 0 (specs.parts self.now).obs)
+            × (result.defects ≡ specs.count_defects self.now 0 (specs.parts self.now).obs)
+        }
+    {
+        let p = self.snap.index.parts();
+        let mut rejected_authors: u64 = 0;
+        let mut unreadable: u64 = 0;
+        for row in &p.vaults {
+            if admits(self.read.as_slice(), p.strings.get(row.name)) {
+                rejected_authors = sat_add(rejected_authors, row.rejected_authors);
+                unreadable = sat_add(unreadable, row.unreadable);
+            }
+        }
+        let mut oversize: u64 = 0;
+        for row in &p.oversize {
+            if self.admit_v(row.vault) {
+                oversize = inc(oversize);
+            }
+        }
+        let mut notes: u64 = 0;
+        for row in &p.notes {
+            if self.admit_v(row.vault) {
+                notes = inc(notes);
+            }
+        }
+        let mut anchors: u64 = 0;
+        for row in &p.links {
+            if self.admit_note(row.note) {
+                anchors = inc(anchors);
+            }
+        }
+        let mut lines: u64 = 0;
+        let mut defects: u64 = 0;
+        for row in &p.obs {
+            if self.admit_note(row.note) {
+                lines = inc(lines);
+                if row.provenance == 0 || !row.has_evidence {
+                    defects = inc(defects);
+                }
+            }
+        }
+        VaultCounts { notes, lines, defects, anchors, rejected_authors, oversize, unreadable }
+    }
+}

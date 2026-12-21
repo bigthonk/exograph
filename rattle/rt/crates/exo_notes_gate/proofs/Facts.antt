@@ -1,25 +1,18 @@
--- Lemmas about lists and the readers of specs/. They cite no goal.
+-- Lemmas about lists and the specs of the gate. They cite no goal.
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    Bool, Err, List, None, Ok, Some, [], drop, false, leb, length, ltb, take, true, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌
-from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
-use Rattle.exo_notes_gate_rt.types as types
+    Bool, List, None, Option, Some, [], drop, false, length, true, ℕ, ◌++◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
 from Rattle.core.specs.Sequences.Slice use HasAt
-from Rattle.exo_notes_gate_rt.specs use all, eq_bytes, nth0, Read, chunk, le4, le8, sum32, lt_bytes, many, prepend, then, word
-from Rattle.core.specs.Text.Str use is_utf8
-from Rattle.core.specs.Text.Utf8 use IsUtf8
-from Rattle.core.specs.Lemmas.Text.Str use test_in, test_out
-from native.List use drop-drop, get_elem?
+from Rattle.exo_notes_gate_rt.specs use all, eq_bytes, Bound, Bound_none, sha256, key_bytes, slot_bytes
+from Rattle.exo_notes_rt.types use rows-NoteRow as NoteRow
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set
+from native.List use set, length-set, length-append
+from std.Logic use inl, inr
+from std.Path use ◌∙◌
+from native.List use get_elem?
 from std.List use map
-from std.List use append_assoc
 from std.Path use refl
-
--- A slice cut by its two ends is what follows the start.
-pub slice-take : {A : Type 0} (p n : ℕ) (l : List A) → drop p (take (p + n) l) ≡ take n (drop p l)
-slice-take zero _ _ = grind
-slice-take (suc _) _ [] = grind
-slice-take (suc p) n (_ ∷ xs) = grind (slice-take p n xs)
 
 -- What follows an element.
 pub drop-elem : {A : Type 0} (l : List A) (p : ℕ) (b : A) → get_elem? l p ≡ Some b → drop p l ≡ b ∷ drop (p + 1) l
@@ -27,114 +20,11 @@ drop-elem [] _ _ e = absurd (grind only e)
 drop-elem (x ∷ xs) zero b e = grind only e
 drop-elem (x ∷ xs) (suc p) b e = grind (drop-elem xs p b e)
 
--- A list of four elements, from its elements.
-pub four : (l : List ℕ) (a b c d : ℕ) → length l ≡ 4
-    → get_elem? l 0 ≡ Some a → get_elem? l 1 ≡ Some b → get_elem? l 2 ≡ Some c → get_elem? l 3 ≡ Some d
-    → l ≡ a ∷ b ∷ c ∷ d ∷ []
-four (a' ∷ b' ∷ c' ∷ d' ∷ []) _ _ _ _ _ ea eb ec ed = grind only (ea, eb, ec, ed)
-four [] _ _ _ _ n _ _ _ _ = absurd (grind only n)
-four (_ ∷ []) _ _ _ _ n _ _ _ _ = absurd (grind only n)
-four (_ ∷ _ ∷ []) _ _ _ _ n _ _ _ _ = absurd (grind only n)
-four (_ ∷ _ ∷ _ ∷ []) _ _ _ _ n _ _ _ _ = absurd (grind only n)
-four (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _) _ _ _ _ n _ _ _ _ = absurd (grind only n)
-
--- And of eight.
-pub eight : (l : List ℕ) (a b c d e f g h : ℕ) → length l ≡ 8
-    → get_elem? l 0 ≡ Some a → get_elem? l 1 ≡ Some b → get_elem? l 2 ≡ Some c → get_elem? l 3 ≡ Some d
-    → get_elem? l 4 ≡ Some e → get_elem? l 5 ≡ Some f → get_elem? l 6 ≡ Some g → get_elem? l 7 ≡ Some h
-    → l ≡ a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ h ∷ []
-eight (a' ∷ b' ∷ c' ∷ d' ∷ e' ∷ f' ∷ g' ∷ h' ∷ []) _ _ _ _ _ _ _ _ _ ea eb ec ed ee ef eg eh =
-    grind only (ea, eb, ec, ed, ee, ef, eg, eh)
-eight [] _ _ _ _ _ _ _ _ n _ _ _ _ _ _ _ _ = absurd (grind only n)
-eight (_ ∷ []) _ _ _ _ _ _ _ _ n _ _ _ _ _ _ _ _ = absurd (grind only n)
-eight (_ ∷ _ ∷ []) _ _ _ _ _ _ _ _ n _ _ _ _ _ _ _ _ = absurd (grind only n)
-eight (_ ∷ _ ∷ _ ∷ []) _ _ _ _ _ _ _ _ n _ _ _ _ _ _ _ _ = absurd (grind only n)
-eight (_ ∷ _ ∷ _ ∷ _ ∷ []) _ _ _ _ _ _ _ _ n _ _ _ _ _ _ _ _ = absurd (grind only n)
-eight (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ []) _ _ _ _ _ _ _ _ n _ _ _ _ _ _ _ _ = absurd (grind only n)
-eight (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ []) _ _ _ _ _ _ _ _ n _ _ _ _ _ _ _ _ = absurd (grind only n)
-eight (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ []) _ _ _ _ _ _ _ _ n _ _ _ _ _ _ _ _ = absurd (grind only n)
-eight (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _) _ _ _ _ _ _ _ _ n _ _ _ _ _ _ _ _ = absurd (grind only n)
-
--- A take of full length is from a list at least that long.
-pub take-long : {A : Type 0} (n : ℕ) (l : List A) → length (take n l) ≡ n → leb n (length l) ≡ true
-take-long zero _ _ = grind
-take-long (suc _) [] e = absurd (grind only e)
-take-long (suc n) (_ ∷ xs) e = grind (take-long n xs (grind only e))
-
--- A chunk that was cut from what is left.
-pub chunk-of : (n p : ℕ) (l s : List ℕ) → s ≡ take n (drop p l) → length s ≡ n
-    → chunk n (drop p l) ≡ Ok (s, drop (p + n) l)
-chunk-of n p l s es ls =
-    let long : leb n (length (drop p l)) ≡ true = take-long n (drop p l) (grind only (es, ls)) in
-    grind (es, long, drop-drop n p l)
-
-pub word-of : (n p : ℕ) (l s : List ℕ) → s ≡ take n (drop p l) → length s ≡ n
-    → word n (drop p l) ≡ Ok (of_little_endian s, drop (p + n) l)
-unfolding word
-word-of n p l s es ls = grind (chunk-of n p l s es ls)
-
--- One more item read, moved in front.
-pub prepend-cons : {A : Type 0} (out : List A) (x : A) (r : Read (List A))
-    → prepend out (then r (λ xs l2. Ok (x ∷ xs, l2))) ≡ prepend (out ++ [ x ]) r
-prepend-cons _ _ (Err _) = refl
-prepend-cons out x (Ok got) = grind (append_assoc out [ x ] got.0)
-
-pub many-step : {A : Type 0} (one : List ℕ → Read A) (k : ℕ) (out : List A) (l l1 : List ℕ) (x : A)
-    → 0 < k → one l ≡ Ok (x, l1) → prepend out (many one k l) ≡ prepend (out ++ [ x ]) (many one (k - 1) l1)
-many-step _ zero _ _ _ _ lt _ = absurd (omega only lt)
-many-step one (suc k) out l l1 x _ e =
-    let k1 : suc k - 1 ≡ k = omega in
-    rw (e, k1) (prepend-cons out x (many one k l1))
-
-pub many-err : {A : Type 0} (one : List ℕ → Read A) (k : ℕ) (out : List A) (l : List ℕ) (e : _)
-    → 0 < k → one l ≡ Err e → prepend out (many one k l) ≡ Err e
-many-err _ zero _ _ _ lt _ = absurd (omega only lt)
-many-err one (suc k) out l e _ h = rw h refl
-
-pub many-done : {A : Type 0} (one : List ℕ → Read A) (out : List A) (l : List ℕ)
-    → prepend out (many one 0 l) ≡ Ok (out ++ [], l)
-many-done _ _ _ = refl
-
 -- Nothing is left past the end.
 pub drop-end : {A : Type 0} (i : ℕ) (l : List A) → length l ≤ i → drop i l ≡ []
 drop-end _ [] _ = grind
 drop-end zero (_ ∷ _) h = absurd (omega only h)
 drop-end (suc i) (_ ∷ xs) h = grind (drop-end i xs (omega only h))
-
--- Comparing with nothing left on one side.
-pub lt-nil-l : (ys : List ℕ) → lt_bytes [] ys ≡ ltb 0 (length ys)
-lt-nil-l [] = refl
-lt-nil-l (_ ∷ _) = grind
-
-pub lt-nil-r : (xs : List ℕ) → lt_bytes xs [] ≡ false
-lt-nil-r [] = refl
-lt-nil-r (_ ∷ _) = refl
-
-pub utf8-yes : (b : List ℕ) → IsUtf8 b → is_utf8 b ≡ true
-utf8-yes _ h = test_in h
-
-pub not-true : (x : Bool) → (x ≡ true → ⊥) → x ≡ false
-not-true true k = absurd (k refl)
-not-true false _ = refl
-
-pub utf8-no : (b : List ℕ) → ¬ (IsUtf8 b) → is_utf8 b ≡ false
-utf8-no b h = not-true (is_utf8 b) (λ t. h (test_out b t))
-
-pub sum32-chunk : (l : List ℕ) → sum32 l ≡ chunk 32 l
-unfolding sum32
-sum32-chunk _ = refl
-
-pub le4-bytes : (n : ℕ) → le4 n ≡ little_endian 4 n
-unfolding le4
-le4-bytes _ = refl
-
-pub le8-bytes : (n : ℕ) → le8 n ≡ little_endian 8 n
-unfolding le8
-le8-bytes _ = refl
-
-pub word-short : (n : ℕ) (l : List ℕ) → length l < n → word n l ≡ Err types.codec-DecodeError.BadLength
-unfolding word
-word-short n l h = grind (h)
 
 -- What holds at every index holds of every item.
 pub all-at : {A : Type 0} (f : A → Type 0) (xs : List A) → ((i : ℕ) (x : A) → HasAt xs i x → f x) → all f xs
@@ -160,7 +50,33 @@ eq-len [] (_ ∷ _) _ = refl
 eq-len (_ ∷ _) [] _ = refl
 eq-len (_ ∷ xs) (_ ∷ ys) h = grind (eq-len xs ys (λ e. h (grind only e)))
 
-pub nth0-at : (xs : List ℕ) (i x : ℕ) → HasAt xs i x → nth0 xs i ≡ x
-nth0-at [] _ _ h = absurd (grind only h)
-nth0-at (y ∷ _) zero x h = grind only h
-nth0-at (_ ∷ ys) (suc i) x h = nth0-at ys i x h
+-- An item of a list with one more at its end.
+pub at-snoc : {A : Type 0} (xs : List A) (y : A) (i : ℕ) (x : A) → get_elem? (xs ++ [ y ]) i ≡ Some x → (get_elem? xs i ≡ Some x) ⊎ (y ≡ x)
+at-snoc [] y zero x e = inr (grind only e)
+at-snoc [] y (suc i) x e = absurd (grind only e)
+at-snoc (z ∷ zs) y zero x e = inl e
+at-snoc (z ∷ zs) y (suc i) x e = at-snoc zs y i x e
+
+-- One more empty slot.
+pub none-snoc : (n : ℕ) (xs : List (Option (List ℕ))) → Bound_none n xs → Bound_none (n + 1) (xs ++ [ None ])
+none-snoc n xs b =
+    (grind (length-append xs [ None ], b.0), λ i t e. elim (at-snoc xs None i (Some t) e) [ | inl h ↦ b.1 i t h | inr h ↦ absurd (grind only h) ])
+
+-- No slot holds bytes.
+pub none-bound : (notes : List NoteRow) (ts : List (Option (List ℕ))) → Bound_none (length notes) ts → Bound notes ts
+none-bound _ _ b = (b.0, λ i t e. absurd (b.1 i t e))
+
+-- A slot set to bytes whose SHA-256 is its note's checksum.
+pub bound-set : (notes : List NoteRow) (ts : List (Option (List ℕ))) (i : ℕ) (t : List ℕ) (r : NoteRow)
+    → Bound notes ts → HasAt notes i r → sha256 t ≡ r.checksum → Bound notes (set ts i (Some t))
+bound-set notes ts i t r b h s =
+    (length-set ts i (Some t) ∙ b.0,
+     λ j u e. elim (at_set ts i j (Some t) e) [
+       | inl same ↦ (r, grind (same.0, h), grind (same.0, same.1, s))
+       | inr other ↦ b.1 j u other.1 ])
+
+-- The key's bytes from note `i` on.
+pub key-step : (notes : List NoteRow) (texts : List (Option (List ℕ))) (i : ℕ) (r : NoteRow) (t : Option (List ℕ))
+    → get_elem? notes i ≡ Some r → get_elem? texts i ≡ Some t
+    → key_bytes (drop i notes) (drop i texts) ≡ slot_bytes r t ++ key_bytes (drop (i + 1) notes) (drop (i + 1) texts)
+key-step notes texts i r t a b = grind (drop-elem notes i r a, drop-elem texts i t b)

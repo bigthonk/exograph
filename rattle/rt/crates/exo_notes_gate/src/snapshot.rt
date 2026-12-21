@@ -1,0 +1,122 @@
+//! A sealed index with the bytes of the notes it was built from, and the configured
+//! repository ids: the twin's `Snapshot`. The index is `exo_notes_rt`'s `Index`, which
+//! only `Index::seal` makes (`exo_notes_rt::codec::decode` calls it), so every rule of
+//! the twin's rows holds of the rows a gate shows.
+
+use exo_hash_rt::sha256;
+use exo_notes_rt::bytes::fnv1a;
+use exo_notes_rt::rows::Index;
+use exo_notes_rt::strings::bytes_eq;
+
+use crate::gate::{copy_bytes, put_bytes};
+
+/// A note's bytes, named by its vault and its path in the vault, for `Snapshot::bind`.
+#[derive(Drop)]
+pub struct Document {
+    pub vault: Vec<u8>,
+    pub path: Vec<u8>,
+    pub bytes: Vec<u8>,
+}
+
+/// An index with the bytes of the notes it was built from.
+#[derive(Drop)]
+pub struct Snapshot {
+    pub(crate) index: Index,
+    /// By note id: the note's bytes, when they are the bytes the index was built from.
+    pub(crate) texts: Vec<Option<Vec<u8>>>,
+    /// The repository ids that split a `code://` anchor into repository and path.
+    pub(crate) repo_ids: Vec<Vec<u8>>,
+    /// One slot per note, and a note holds only bytes whose SHA-256 is its checksum.
+    ghost bound_ok: { specs.Bound index.parts.notes texts },
+}
+
+/// `n` empty slots.
+fn no_texts(n: usize) -> Vec<Option<Vec<u8>>>
+    ensures { specs.Bound_none n result }
+{
+    let mut out: Vec<Option<Vec<u8>>> = Vec::new();
+    let mut k = 0;
+    while k < n {
+        out.push(None);
+        k += 1;
+    }
+    out
+}
+
+impl Snapshot {
+    /// Binds a sealed index to note contents, given as documents in any order. A note
+    /// is bound only to bytes whose SHA-256 is the checksum the index holds; the others
+    /// have no text. Of two documents for one note, the later one that matches is kept.
+    /// `repo_ids` are the configured repository ids (`Config::repo_id_refs`).
+    pub fn bind(index: Index, documents: &[Document], repo_ids: Vec<Vec<u8>>) -> Snapshot
+        ensures { (result.index ≡ index) × (result.repo_ids ≡ repo_ids) }
+    {
+        let p = index.parts();
+        let mut texts = no_texts(p.notes.len());
+        for doc in documents {
+            let v = match index.vault_named(doc.vault.as_slice()) {
+                Some(v) => v,
+                None => continue,
+            };
+            let id = match index.note_at(v, doc.path.as_slice()) {
+                Some(id) => id,
+                None => continue,
+            };
+            let i = id as usize;
+            if i >= p.notes.len() || i >= texts.len() {
+                continue;
+            }
+            let sum = sha256(doc.bytes.as_slice());
+            if bytes_eq(&sum, &p.notes[i].checksum) {
+                texts[i] = Some(copy_bytes(doc.bytes.as_slice()));
+            }
+        }
+        Snapshot { index, texts, repo_ids }
+    }
+
+    /// The index, for the side that builds and stores it.
+    pub fn index(&self) -> &Index
+        ensures { result.now ≡ self.now.index }
+    {
+        &self.index
+    }
+
+    /// How many notes have their text bound.
+    pub fn bound(&self) -> usize
+        ensures { result ≡ specs.bound_count 0 self.now.texts }
+    {
+        let mut n: usize = 0;
+        for t in &self.texts {
+            match t {
+                Some(_) => {
+                    if n < usize::MAX {
+                        n += 1;
+                    }
+                }
+                None => {}
+            }
+        }
+        n
+    }
+
+    /// The key a word index over this snapshot has: FNV-1a over the checksum of each
+    /// note whose text is bound, and 32 zero bytes for each of the others, in id order
+    /// (the twin's `documents_key`).
+    pub fn words_key(&self) -> u64
+        ensures { result ≡ specs.fnv (specs.key_bytes self.now.index.parts.notes self.now.texts) }
+    {
+        let p = self.index.parts();
+        let mut all: Vec<u8> = Vec::new();
+        let mut i = 0;
+        while i < p.notes.len() {
+            // `bound_ok` gives as many slots as notes.
+            let row = p.notes[i];
+            match &self.texts[i] {
+                Some(_) => put_bytes(&mut all, &row.checksum),
+                None => put_bytes(&mut all, &[0u8; 32]),
+            }
+            i += 1;
+        }
+        fnv1a(all.as_slice())
+    }
+}
