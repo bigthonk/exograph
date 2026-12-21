@@ -1,0 +1,1963 @@
+-- Decoding the tables that `idx_tables` writes recovers the rows and the pack checksum.
+
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front, drop_at
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+from Rattle.exo_pack_rt.crate.proofs.Idx use
+    bucket-cons, bucket-nil,     crc-cons, first-of-byte, ids-cons, large-append, large-bytes-cons, large-cons,
+    large-count-cons-big, large-count-cons-small, length-be4, length-be8, offset-cons,
+    running-suc
+from Rattle.exo_pack_rt.specs.Idx use
+    Row, be4, be8, bucket, bytes_below, crc_bytes, dword_at, entries_ok, entry_ok, fanout_bytes,
+    first_of, ids_bytes, ids_ok,     decode_counted, decode_fanout, decode_version, decode_wide, idx_decode_tables, idx_header,
+    idx_tables, large_bytes, large_count, large_offsets, magic_ok, offset_bytes, read_fanout,
+    read_offset, read_rows, row, row_of, rows_of, running, wide_ok, word_at
+from Rattle.exo_pack_rt.types use Entry
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, bit_and, bit_or, cond, eqb, false, length, ltb, not, true, ℕ,
+    ◌%◌, ◌*◌, ◌+◌, ◌++◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌^◌, ◌||◌, refl
+from native.Bits use
+    bit_and-two-pow, bit_and-two-pow-sub-one, mul-two-pow-bit_or, test_bit, test_bit-bit_or,
+    test_bit-two-pow, test_bit_of_lt-two-pow, two-pow-pos
+from native.Bool use eqb-eq-false_iff, eqb-eq-true_iff, ltb-eq-false_iff, ltb-eq-true_iff
+from native.List use
+    drop, drop-append, drop-append_of_le, drop-drop, drop-nil, drop_left, drop_of_length-le,
+    get_elem?, length-append, length-drop, length-take_of_le, take, take-append-drop,
+    take-append_of_le, take-length, take-nil, take_of_length-le
+from native.Nat use
+    add-mod_left, add-mul, add-mul-mod_self_left, add-suc, add-zero, add_comm, div-add-mod',
+    div-one, eq-or-lt_of_le, mod-eq_of_lt, mod-lt, mul-div_left, mul-le-mul_left, mul-mod_left,
+    mul-suc,
+    mul_assoc, mul_comm,
+    pow-add, pow-suc, sub-zero, suc-add, zero-add
+from std.List use [], append-nil, append_assoc, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌
+
+ltb-cases : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+ltb-cases true = inl refl
+ltb-cases false = inr refl
+
+-- ---- lengths
+
+pub length-header : length idx_header ≡ 8
+length-header = refl
+
+pub length-fanout : (es : List Entry) (k : ℕ) → length (fanout_bytes es k) ≡ 4 * k
+length-fanout es zero = refl
+length-fanout es (suc k) =
+  length-append (fanout_bytes es k) (be4 (running es (suc k)))
+    ∙ ap (λ n. length (fanout_bytes es k) + n) (length-be4 (running es (suc k)))
+    ∙ ap (λ n. n + 4) (length-fanout es k)
+    ∙ sym (mul-suc 4 k)
+
+pub length-ids : (es : List Entry) → ids_ok es → length (ids_bytes es) ≡ 20 * length es
+length-ids [] _ = refl
+length-ids (e ∷ es) ok =
+  length-append e.oid.bytes (ids_bytes es)
+    ∙ ap (λ n. n + length (ids_bytes es)) ok.0
+    ∙ ap (λ n. 20 + n) (length-ids es ok.1)
+    ∙ add_comm 20 (20 * length es)
+    ∙ sym (mul-suc 20 (length es))
+
+pub length-crc : (es : List Entry) → length (crc_bytes es) ≡ 4 * length es
+length-crc [] = refl
+length-crc (e ∷ es) =
+  length-append (be4 e.crc32) (crc_bytes es)
+    ∙ ap (λ n. n + length (crc_bytes es)) (length-be4 e.crc32)
+    ∙ ap (λ n. 4 + n) (length-crc es)
+    ∙ add_comm 4 (4 * length es)
+    ∙ sym (mul-suc 4 (length es))
+
+pub length-offset : (es : List Entry) (slot : ℕ) → length (offset_bytes es slot) ≡ 4 * length es
+length-offset [] slot = refl
+length-offset (e ∷ es) slot =
+  elim (ltb-cases (ltb e.offset 2147483648)) [
+    inl hit ↦
+      let opened : offset_bytes (e ∷ es) slot ≡ be4 e.offset ++ offset_bytes es slot =
+        grind hit in
+      ap length opened
+        ∙ length-append (be4 e.offset) (offset_bytes es slot)
+        ∙ ap (λ n. n + length (offset_bytes es slot)) (length-be4 e.offset)
+        ∙ ap (λ n. 4 + n) (length-offset es slot)
+        ∙ add_comm 4 (4 * length es)
+        ∙ sym (mul-suc 4 (length es))
+  | inr miss ↦
+      let opened : offset_bytes (e ∷ es) slot
+          ≡ be4 (bit_or 2147483648 slot) ++ offset_bytes es (suc slot) =
+        grind miss in
+      ap length opened
+        ∙ length-append (be4 (bit_or 2147483648 slot)) (offset_bytes es (suc slot))
+        ∙ ap (λ n. n + length (offset_bytes es (suc slot)))
+            (length-be4 (bit_or 2147483648 slot))
+        ∙ ap (λ n. 4 + n) (length-offset es (suc slot))
+        ∙ add_comm 4 (4 * length es)
+        ∙ sym (mul-suc 4 (length es))
+  ]
+
+pub length-large : (os : List ℕ) → length (large_bytes os) ≡ 8 * length os
+length-large [] = refl
+length-large (o ∷ os) =
+  length-append (be8 o) (large_bytes os)
+    ∙ ap (λ n. n + length (large_bytes os)) (length-be8 o)
+    ∙ ap (λ n. 8 + n) (length-large os)
+    ∙ add_comm 8 (8 * length os)
+    ∙ sym (mul-suc 8 (length os))
+
+pub ids-of-entries : (es : List Entry) → entries_ok es → ids_ok es
+ids-of-entries [] _ = tt
+ids-of-entries (e ∷ es) ok = (ok.0.0, ids-of-entries es ok.1)
+
+-- ---- powers and big-endian values
+
+pub pow-256-add : (m n : ℕ) → 256 ^ (m + n) ≡ 256 ^ m * 256 ^ n
+pow-256-add m zero = ap (λ k. 256 ^ k) (add-zero m) ∙ omega
+pow-256-add m (suc n) =
+  ap (λ k. 256 ^ k) (add-suc m n)
+    ∙ pow-suc 256 (m + n)
+    ∙ ap (λ k. k * 256) (pow-256-add m n)
+    ∙ omega
+
+pub two-pow-eight : (c : ℕ) → 2 ^ (8 * c) ≡ 256 ^ c
+two-pow-eight zero = refl
+two-pow-eight (suc c) =
+  ap (λ k. 2 ^ k) (mul-suc 8 c)
+    ∙ pow-add 2 (8 * c) 8
+    ∙ ap (λ k. k * 256) (two-pow-eight c)
+    ∙ omega
+
+length-big : (count n : ℕ) → length (big_endian count n) ≡ count
+length-big zero _ = refl
+length-big (suc count) n = ap suc (length-big count n)
+
+-- n % (p * 256) splits into the low digit and the next digit.
+mod-split : (n p : ℕ) → 0 < p → n % (p * 256) ≡ n % p + p * (n / p % 256)
+mod-split n p pos =
+  let lo = n % p in
+  let mid = n / p % 256 in
+  let hi = n / p / 256 in
+  let first : n ≡ n / p * p + n % p = sym (div-add-mod' n p) in
+  let second : n / p ≡ hi * 256 + mid = sym (div-add-mod' (n / p) 256) in
+  let whole : n ≡ lo + p * mid + (p * 256) * hi =
+    first
+      ∙ ap (λ k. k * p + lo) second
+      ∙ ap (λ k. k + lo) (add-mul (hi * 256) mid p)
+      ∙ ap (λ k. (k + mid * p) + lo) (mul_assoc hi 256 p)
+      ∙ ap (λ k. (hi * k + mid * p) + lo) (mul_comm 256 p)
+      ∙ ap (λ k. (hi * (p * 256) + k) + lo) (mul_comm mid p)
+      ∙ omega in
+  let lo-small : lo < p = mod-lt n {m = p} pos in
+  let mid-small : mid < 256 = mod-lt (n / p) {m = 256} (omega) in
+  let small : lo + p * mid < p * 256 =
+    let mid-le : mid ≤ 255 = omega only mid-small in
+    let grown : p * mid ≤ p * 255 = mul-le-mul_left p mid-le in
+    omega only (lo-small, grown) in
+  ap (λ k. k % (p * 256)) whole
+    ∙ add-mul-mod_self_left (lo + p * mid) (p * 256) hi
+    ∙ mod-eq_of_lt small
+
+pub of-big : (count n : ℕ) → of_big_endian (big_endian count n) ≡ n % 256 ^ count
+of-big zero n = omega
+of-big (suc count) n =
+  let p = 256 ^ count in
+  let wide : 0 < p =
+    subst (λ k. 0 < k) (two-pow-eight count) (two-pow-pos (8 * count)) in
+  let head : n / 2 ^ (8 * count) % 256 ≡ n / p % 256 =
+    ap (λ k. n / k % 256) (two-pow-eight count) in
+  let opened : of_big_endian (big_endian (suc count) n)
+      ≡ (n / 2 ^ (8 * count) % 256) * 256 ^ length (big_endian count n)
+        + of_big_endian (big_endian count n) =
+    refl in
+  opened
+    ∙ ap (λ b. b * 256 ^ length (big_endian count n) + of_big_endian (big_endian count n)) head
+    ∙ ap (λ k. (n / p % 256) * 256 ^ k + of_big_endian (big_endian count n))
+        (length-big count n)
+    ∙ ap (λ v. (n / p % 256) * p + v) (of-big count n)
+    ∙ ap (λ k. k + n % p) (mul_comm (n / p % 256) p)
+    ∙ add_comm (p * (n / p % 256)) (n % p)
+    ∙ sym (mod-split n p wide)
+    ∙ ap (λ k. n % k) (sym (pow-suc 256 count))
+
+-- ---- reading a word out of a concatenation
+
+word-open : (bs : List ℕ) (at : ℕ)
+    → word_at bs at
+      ≡ elim (get_elem? bs at) [
+          None ↦ None
+        | Some b0 ↦
+            elim (get_elem? bs (at + 1)) [
+              None ↦ None
+            | Some b1 ↦
+                elim (get_elem? bs (at + 2)) [
+                  None ↦ None
+                | Some b2 ↦
+                    elim (get_elem? bs (at + 3)) [
+                      None ↦ None
+                    | Some b3 ↦ Some (b0 * 16777216 + b1 * 65536 + b2 * 256 + b3)
+                    ]
+                ]
+            ]
+        ]
+unfolding word_at
+word-open _ _ = refl
+
+at-piece : (front piece rest : List ℕ) (j : ℕ)
+    → j < length piece
+    → get_elem? ((front ++ piece) ++ rest) (length front + j) ≡ get_elem? piece j
+at-piece front piece rest j below =
+  ap (λ bs. get_elem? bs (length front + j))
+      (append_assoc front piece rest)
+    ∙ at_back front (piece ++ rest) (length front + j) j refl
+    ∙ at_front piece rest j below
+
+-- The same four reads give the same word.
+word-by-gets : (bs piece : List ℕ) (at j : ℕ)
+    → get_elem? bs at ≡ get_elem? piece j
+    → get_elem? bs (at + 1) ≡ get_elem? piece (j + 1)
+    → get_elem? bs (at + 2) ≡ get_elem? piece (j + 2)
+    → get_elem? bs (at + 3) ≡ get_elem? piece (j + 3)
+    → word_at bs at ≡ word_at piece j
+word-by-gets bs piece at j g0 g1 g2 g3 =
+  word-open bs at
+    ∙ subst (λ o. elim o [
+          None ↦ None
+        | Some b0 ↦
+            elim (get_elem? bs (at + 1)) [
+              None ↦ None
+            | Some b1 ↦
+                elim (get_elem? bs (at + 2)) [
+                  None ↦ None
+                | Some b2 ↦
+                    elim (get_elem? bs (at + 3)) [
+                      None ↦ None
+                    | Some b3 ↦ Some (b0 * 16777216 + b1 * 65536 + b2 * 256 + b3)
+                    ]
+                ]
+            ]
+        ] ≡ word_at piece j) (sym g0)
+      (subst (λ o. elim (get_elem? piece j) [
+            None ↦ None
+          | Some b0 ↦
+              elim o [
+                None ↦ None
+              | Some b1 ↦
+                  elim (get_elem? bs (at + 2)) [
+                    None ↦ None
+                  | Some b2 ↦
+                      elim (get_elem? bs (at + 3)) [
+                        None ↦ None
+                      | Some b3 ↦ Some (b0 * 16777216 + b1 * 65536 + b2 * 256 + b3)
+                      ]
+                  ]
+              ]
+          ] ≡ word_at piece j) (sym g1)
+        (subst (λ o. elim (get_elem? piece j) [
+              None ↦ None
+            | Some b0 ↦
+                elim (get_elem? piece (j + 1)) [
+                  None ↦ None
+                | Some b1 ↦
+                    elim o [
+                      None ↦ None
+                    | Some b2 ↦
+                        elim (get_elem? bs (at + 3)) [
+                          None ↦ None
+                        | Some b3 ↦ Some (b0 * 16777216 + b1 * 65536 + b2 * 256 + b3)
+                        ]
+                    ]
+                ]
+            ] ≡ word_at piece j) (sym g2)
+          (subst (λ o. elim (get_elem? piece j) [
+                None ↦ None
+              | Some b0 ↦
+                  elim (get_elem? piece (j + 1)) [
+                    None ↦ None
+                  | Some b1 ↦
+                      elim (get_elem? piece (j + 2)) [
+                        None ↦ None
+                      | Some b2 ↦
+                          elim o [
+                            None ↦ None
+                          | Some b3 ↦ Some (b0 * 16777216 + b1 * 65536 + b2 * 256 + b3)
+                          ]
+                      ]
+                  ]
+              ] ≡ word_at piece j) (sym g3)
+            (sym (word-open piece j)))))
+
+-- Four bytes inside `piece` read as the same word as they do in `piece` alone.
+pub word-in : (front piece rest : List ℕ) (j : ℕ)
+    → j + 4 ≤ length piece
+    → word_at ((front ++ piece) ++ rest) (length front + j) ≡ word_at piece j
+word-in front piece rest j room =
+  let at = length front + j in
+  let g0 = at-piece front piece rest j (omega only room) in
+  let g1 : get_elem? ((front ++ piece) ++ rest) (at + 1) ≡ get_elem? piece (j + 1) =
+    ap (λ k. get_elem? ((front ++ piece) ++ rest) k) (omega)
+      ∙ at-piece front piece rest (j + 1) (omega only room) in
+  let g2 : get_elem? ((front ++ piece) ++ rest) (at + 2) ≡ get_elem? piece (j + 2) =
+    ap (λ k. get_elem? ((front ++ piece) ++ rest) k) (omega)
+      ∙ at-piece front piece rest (j + 2) (omega only room) in
+  let g3 : get_elem? ((front ++ piece) ++ rest) (at + 3) ≡ get_elem? piece (j + 3) =
+    ap (λ k. get_elem? ((front ++ piece) ++ rest) k) (omega)
+      ∙ at-piece front piece rest (j + 3) (omega only room) in
+  word-by-gets ((front ++ piece) ++ rest) piece at j g0 g1 g2 g3
+
+-- The four bytes of `be4 n`, read as a number.
+be4-value : (n : ℕ) → word_at (be4 n) 0 ≡ Some (n % 4294967296)
+be4-value n =
+  let b0 = n / 16777216 % 256 in
+  let b1 = n / 65536 % 256 in
+  let b2 = n / 256 % 256 in
+  let b3 = n / 1 % 256 in
+  let shaped : be4 n ≡ b0 ∷ b1 ∷ b2 ∷ b3 ∷ [] = refl in
+  let read : word_at (be4 n) 0 ≡ Some (b0 * 16777216 + b1 * 65536 + b2 * 256 + b3) =
+    ap (λ bs. word_at bs 0) shaped ∙ refl in
+  let packed : of_big_endian (be4 n)
+      ≡ b0 * 16777216 + (b1 * 65536 + (b2 * 256 + (b3 * 1 + 0))) = refl in
+  let flat : b0 * 16777216 + (b1 * 65536 + (b2 * 256 + (b3 * 1 + 0)))
+      ≡ b0 * 16777216 + b1 * 65536 + b2 * 256 + b3 = omega in
+  let value : b0 * 16777216 + b1 * 65536 + b2 * 256 + b3 ≡ n % 4294967296 =
+    sym flat
+      ∙ sym packed
+      ∙ of-big 4 n
+      ∙ omega in
+  read ∙ ap Some value
+
+-- A written 32-bit word is recovered when it fits in 32 bits.
+pub word-be4 : (front rest : List ℕ) (n : ℕ)
+    → n < 4294967296
+    → word_at ((front ++ be4 n) ++ rest) (length front) ≡ Some n
+word-be4 front rest n small =
+  let room : 0 + 4 ≤ length (be4 n) = omega only (length-be4 n) in
+  let placed : word_at ((front ++ be4 n) ++ rest) (length front + 0) ≡ word_at (be4 n) 0 =
+    word-in front (be4 n) rest 0 room in
+  let at : length front + 0 ≡ length front = add-zero (length front) in
+  subst (λ k. word_at ((front ++ be4 n) ++ rest) k ≡ Some n) at
+    (placed ∙ be4-value n ∙ ap Some (mod-eq_of_lt small))
+
+-- ---- 64-bit words
+
+dword-open : (bs : List ℕ) (at : ℕ)
+    → dword_at bs at
+      ≡ elim (word_at bs at) [
+          None ↦ None
+        | Some hi ↦
+            elim (word_at bs (at + 4)) [
+              None ↦ None
+            | Some lo ↦ Some (hi * 4294967296 + lo)
+            ]
+        ]
+unfolding dword_at
+dword-open _ _ = refl
+
+be8-hi : (n : ℕ) → word_at (be8 n) 0 ≡ Some ((n / 4294967296) % 4294967296)
+be8-hi n =
+  let b0 = n / 72057594037927936 % 256 in
+  let b1 = n / 281474976710656 % 256 in
+  let b2 = n / 1099511627776 % 256 in
+  let b3 = n / 4294967296 % 256 in
+  let shaped : word_at (be8 n) 0 ≡ Some (b0 * 16777216 + b1 * 65536 + b2 * 256 + b3) = refl in
+  shaped ∙ ap Some (omega)
+
+be8-lo : (n : ℕ) → word_at (be8 n) 4 ≡ Some (n % 4294967296)
+unfolding word_at
+be8-lo n =
+  let b4 = n / 16777216 % 256 in
+  let b5 = n / 65536 % 256 in
+  let b6 = n / 256 % 256 in
+  let b7 = n / 1 % 256 in
+  let shaped : word_at (be8 n) 4 ≡ Some (b4 * 16777216 + b5 * 65536 + b6 * 256 + b7) = refl in
+  let packed : of_big_endian (be4 n)
+      ≡ b4 * 16777216 + (b5 * 65536 + (b6 * 256 + (b7 * 1 + 0))) = refl in
+  let flat : b4 * 16777216 + (b5 * 65536 + (b6 * 256 + (b7 * 1 + 0)))
+      ≡ b4 * 16777216 + b5 * 65536 + b6 * 256 + b7 = omega in
+  shaped ∙ ap Some (sym flat ∙ sym packed ∙ of-big 4 n ∙ omega)
+
+pub dword-in : (front piece rest : List ℕ) (j : ℕ)
+    → j + 8 ≤ length piece
+    → dword_at ((front ++ piece) ++ rest) (length front + j) ≡ dword_at piece j
+dword-in front piece rest j room =
+  let hi = word-in front piece rest j (omega only room) in
+  let lo-at : length front + j + 4 ≡ length front + (j + 4) = omega in
+  let lo : word_at ((front ++ piece) ++ rest) (length front + j + 4) ≡ word_at piece (j + 4) =
+    ap (λ k. word_at ((front ++ piece) ++ rest) k) lo-at
+      ∙ word-in front piece rest (j + 4) (omega only room) in
+  dword-open ((front ++ piece) ++ rest) (length front + j)
+    ∙ subst (λ o. elim o [
+          None ↦ None
+        | Some high ↦
+            elim (word_at ((front ++ piece) ++ rest) (length front + j + 4)) [
+              None ↦ None
+            | Some low ↦ Some (high * 4294967296 + low)
+            ]
+        ] ≡ dword_at piece j) (sym hi)
+      (subst (λ o. elim (word_at piece j) [
+            None ↦ None
+          | Some high ↦
+              elim o [
+                None ↦ None
+              | Some low ↦ Some (high * 4294967296 + low)
+              ]
+          ] ≡ dword_at piece j) (sym lo)
+        (sym (dword-open piece j)))
+
+be8-join : (n : ℕ)
+    → ((n / 4294967296) % 4294967296) * 4294967296 + n % 4294967296 ≡ n % 18446744073709551616
+be8-join n =
+  let hi = (n / 4294967296) % 4294967296 in
+  let lo = n % 4294967296 in
+  let packed : of_big_endian (be8 n)
+      ≡ n / 72057594037927936 % 256 * 72057594037927936
+        + (n / 281474976710656 % 256 * 281474976710656
+        + (n / 1099511627776 % 256 * 1099511627776
+        + (n / 4294967296 % 256 * 4294967296
+        + (n / 16777216 % 256 * 16777216
+        + (n / 65536 % 256 * 65536
+        + (n / 256 % 256 * 256
+        + (n / 1 % 256 * 1 + 0))))))) = refl in
+  let low : n / 1 % 256 ≡ n % 256 = ap (λ k. k % 256) (div-one n) in
+  let hi-poly : hi
+      ≡ n / 72057594037927936 % 256 * 16777216
+        + n / 281474976710656 % 256 * 65536
+        + n / 1099511627776 % 256 * 256
+        + n / 4294967296 % 256 = omega in
+  let lo-poly : lo
+      ≡ n / 16777216 % 256 * 16777216
+        + n / 65536 % 256 * 65536
+        + n / 256 % 256 * 256
+        + n % 256 = omega in
+  ap (λ h. h * 4294967296 + lo) hi-poly
+    ∙ ap (λ l. (n / 72057594037927936 % 256 * 16777216
+        + n / 281474976710656 % 256 * 65536
+        + n / 1099511627776 % 256 * 256
+        + n / 4294967296 % 256) * 4294967296 + l) lo-poly
+    ∙ omega
+    ∙ ap (λ b. n / 72057594037927936 % 256 * 72057594037927936
+        + (n / 281474976710656 % 256 * 281474976710656
+        + (n / 1099511627776 % 256 * 1099511627776
+        + (n / 4294967296 % 256 * 4294967296
+        + (n / 16777216 % 256 * 16777216
+        + (n / 65536 % 256 * 65536
+        + (n / 256 % 256 * 256 + (b * 1 + 0)))))))) (sym low)
+    ∙ sym packed
+    ∙ of-big 8 n
+    ∙ omega
+
+-- A written 64-bit word is recovered when it fits in 64 bits.
+pub dword-be8 : (front rest : List ℕ) (n : ℕ)
+    → n < 18446744073709551616
+    → dword_at ((front ++ be8 n) ++ rest) (length front) ≡ Some n
+dword-be8 front rest n small =
+  let room : 0 + 8 ≤ length (be8 n) = omega only (length-be8 n) in
+  let placed : dword_at ((front ++ be8 n) ++ rest) (length front + 0) ≡ dword_at (be8 n) 0 =
+    dword-in front (be8 n) rest 0 room in
+  let at : length front + 0 ≡ length front = add-zero (length front) in
+  let read : dword_at (be8 n) 0
+      ≡ Some (((n / 4294967296) % 4294967296) * 4294967296 + n % 4294967296) =
+    dword-open (be8 n) 0
+      ∙ subst (λ o. elim o [
+            None ↦ None
+          | Some hi ↦
+              elim (word_at (be8 n) 4) [
+                None ↦ None
+              | Some lo ↦ Some (hi * 4294967296 + lo)
+              ]
+          ] ≡ Some (((n / 4294967296) % 4294967296) * 4294967296 + n % 4294967296))
+          (sym (be8-hi n))
+          (subst (λ o. elim o [
+                None ↦ None
+              | Some lo ↦
+                  Some (((n / 4294967296) % 4294967296) * 4294967296 + lo)
+              ] ≡ Some (((n / 4294967296) % 4294967296) * 4294967296 + n % 4294967296))
+              (sym (be8-lo n))
+              refl) in
+  subst (λ k. dword_at ((front ++ be8 n) ++ rest) k ≡ Some n) at
+    (placed ∙ read ∙ ap Some (be8-join n ∙ mod-eq_of_lt small))
+
+-- ---- slices of the written tables
+
+step-20 : (i : ℕ) → suc i * 20 ≡ 20 + i * 20
+step-20 i =
+  mul_comm (suc i) 20 ∙ mul-suc 20 i ∙ add_comm (20 * i) 20 ∙ ap (λ k. 20 + k) (mul_comm 20 i)
+
+step-4 : (i : ℕ) → suc i * 4 ≡ 4 + i * 4
+step-4 i =
+  mul_comm (suc i) 4 ∙ mul-suc 4 i ∙ add_comm (4 * i) 4 ∙ ap (λ k. 4 + k) (mul_comm 4 i)
+
+step-8 : (i : ℕ) → suc i * 8 ≡ 8 + i * 8
+step-8 i =
+  mul_comm (suc i) 8 ∙ mul-suc 8 i ∙ add_comm (8 * i) 8 ∙ ap (λ k. 8 + k) (mul_comm 8 i)
+
+drop-zero : {A : Type 0} → (xs : List A) → drop 0 xs ≡ xs
+drop-zero _ = refl
+
+-- Dropping the first `i` ids leaves the ids of the rest.
+pub ids-drop : (es : List Entry) (i : ℕ) → ids_ok es → i ≤ length es
+    → drop (i * 20) (ids_bytes es) ≡ ids_bytes (drop i es)
+ids-drop es zero _ _ = drop-zero (ids_bytes es) ∙ ap ids_bytes (sym (drop-zero es))
+ids-drop [] (suc i) _ within = absurd (omega only within)
+ids-drop (e ∷ es) (suc i) ok within =
+  let sized : length e.oid.bytes ≡ 20 = ok.0 in
+  let rest-ok : ids_ok es = ok.1 in
+  let past : 20 ≤ suc i * 20 = omega only (step-20 i) in
+  ap (λ bs. drop (suc i * 20) bs) (ids-cons e es)
+    ∙ ap (λ k. drop k (e.oid.bytes ++ ids_bytes es)) (step-20 i)
+    ∙ drop-append (20 + i * 20) e.oid.bytes (ids_bytes es)
+    ∙ ap (λ piece. piece ++ drop ((20 + i * 20) - length e.oid.bytes) (ids_bytes es))
+        (drop_of_length-le e.oid.bytes (omega only sized))
+    ∙ ap (λ k. [] ++ drop k (ids_bytes es))
+        (ap (λ n. (20 + i * 20) - n) sized ∙ omega)
+    ∙ ids-drop es i rest-ok (omega only within)
+
+ids-length : (es : List Entry) (i : ℕ) (e : Entry)
+    → ids_ok es → get_elem? es i ≡ Some e → length e.oid.bytes ≡ 20
+ids-length [] _ _ _ found = absurd (grind found)
+ids-length (x ∷ es) zero e ok found =
+  let same : x ≡ e = grind found in
+  sym (ap (λ y. length y.oid.bytes) same) ∙ ok.0
+ids-length (x ∷ es) (suc i) e ok found = ids-length es i e ok.1 found
+
+-- The id at `i` is the twenty bytes written for that entry.
+pub id-at : (es : List Entry) (i : ℕ) (e : Entry)
+    → ids_ok es
+    → get_elem? es i ≡ Some e
+    → take 20 (drop (i * 20) (ids_bytes es)) ≡ e.oid.bytes
+id-at es i e ok found =
+  let within : i < length es = at_bound es i found in
+  let opened : drop i es ≡ e ∷ drop (suc i) es = drop_at es i found in
+  let sized : length e.oid.bytes ≡ 20 = ids-length es i e ok found in
+  ap (take 20) (ids-drop es i ok (omega only within))
+    ∙ ap (λ bs. take 20 (ids_bytes bs)) opened
+    ∙ ap (take 20) (ids-cons e (drop (suc i) es))
+    ∙ take-append_of_le 20 e.oid.bytes (ids_bytes (drop (suc i) es)) (omega only sized)
+    ∙ take_of_length-le e.oid.bytes {i = 20} (omega only sized)
+
+at-drop : (bs : List ℕ) (start i : ℕ)
+    → get_elem? (drop start bs) i ≡ get_elem? bs (start + i)
+at-drop bs zero i = ap (get_elem? bs) (sym (zero-add i))
+at-drop [] (suc _) _ = refl
+at-drop (x ∷ rest) (suc start) i =
+  at-drop rest start i
+    ∙ sym (ap (λ k. get_elem? (x ∷ rest) k) (suc-add start i))
+
+word-drop : (bs : List ℕ) (at n : ℕ)
+    → word_at (drop at bs) 0 ≡ Some n
+    → word_at bs at ≡ Some n
+word-drop bs at n read =
+  let g0 : get_elem? bs at ≡ get_elem? (drop at bs) 0 =
+    sym (at-drop bs at 0 ∙ ap (get_elem? bs) (add-zero at)) in
+  let g1 : get_elem? bs (at + 1) ≡ get_elem? (drop at bs) 1 = sym (at-drop bs at 1) in
+  let g2 : get_elem? bs (at + 2) ≡ get_elem? (drop at bs) 2 = sym (at-drop bs at 2) in
+  let g3 : get_elem? bs (at + 3) ≡ get_elem? (drop at bs) 3 = sym (at-drop bs at 3) in
+  word-by-gets bs (drop at bs) at 0 g0 g1 g2 g3 ∙ read
+
+-- Dropping the first `i` CRC words leaves the CRCs of the rest.
+pub crc-drop : (es : List Entry) (i : ℕ) → i ≤ length es
+    → drop (i * 4) (crc_bytes es) ≡ crc_bytes (drop i es)
+crc-drop es zero _ = drop-zero (crc_bytes es) ∙ ap crc_bytes (sym (drop-zero es))
+crc-drop [] (suc i) within = absurd (omega only within)
+crc-drop (e ∷ es) (suc i) within =
+  ap (λ bs. drop (suc i * 4) bs) (crc-cons e es)
+    ∙ ap (λ k. drop k (be4 e.crc32 ++ crc_bytes es)) (step-4 i)
+    ∙ drop-append (4 + i * 4) (be4 e.crc32) (crc_bytes es)
+    ∙ ap (λ piece. piece ++ drop ((4 + i * 4) - length (be4 e.crc32)) (crc_bytes es))
+        (drop_of_length-le (be4 e.crc32) {i = 4 + i * 4} (omega only (length-be4 e.crc32)))
+    ∙ ap (λ k. [] ++ drop k (crc_bytes es))
+        (ap (λ n. (4 + i * 4) - n) (length-be4 e.crc32) ∙ omega)
+    ∙ crc-drop es i (omega only within)
+
+entry-at : (es : List Entry) (i : ℕ) (e : Entry)
+    → get_elem? es i ≡ Some e → drop i es ≡ e ∷ drop (suc i) es
+entry-at es i e found = drop_at es i found
+
+-- The CRC word at `i` is the CRC written for that entry.
+pub crc-at : (es : List Entry) (i : ℕ) (e : Entry)
+    → e.crc32 < 4294967296
+    → get_elem? es i ≡ Some e
+    → word_at (crc_bytes es) (i * 4) ≡ Some e.crc32
+crc-at es i e small found =
+  let within : i ≤ length es = omega only (at_bound es i found) in
+  let opened : drop i es ≡ e ∷ drop (suc i) es = entry-at es i e found in
+  let rest = crc_bytes (drop (suc i) es) in
+  let shaped : drop (i * 4) (crc_bytes es) ≡ be4 e.crc32 ++ rest =
+    crc-drop es i within
+      ∙ ap crc_bytes opened
+      ∙ crc-cons e (drop (suc i) es) in
+  let front : List ℕ = [] in
+  let read : word_at ((front ++ be4 e.crc32) ++ rest) (length front) ≡ Some e.crc32 =
+    word-be4 front rest e.crc32 small in
+  let same : drop (i * 4) (crc_bytes es) ≡ (front ++ be4 e.crc32) ++ rest =
+    shaped ∙ refl in
+  word-drop (crc_bytes es) (i * 4) e.crc32
+    (subst (λ bs. word_at bs 0 ≡ Some e.crc32) (sym same) read)
+
+-- ---- bits of an offset word
+
+pow-31 : 2 ^ 31 ≡ 2147483648
+pow-31 = refl
+
+pow-32 : 2 ^ 32 ≡ 4294967296
+pow-32 = refl
+
+-- An offset below 2^31 has the high bit clear.
+pub high-clear : (n : ℕ) → n < 2147483648 → bit_and n 2147483648 ≡ 0
+high-clear n small =
+  let below : n < 2 ^ 31 = subst (λ k. n < k) (sym pow-31) small in
+  let bit : test_bit n 31 ≡ false = test_bit_of_lt-two-pow 31 n 31 below (omega) in
+  ap (λ k. bit_and n k) (sym pow-31)
+    ∙ bit_and-two-pow 31 n
+    ∙ grind bit
+
+-- A slot below 2^31 sits in the low bits of `0x80000000 | slot`.
+pub slot-word : (slot : ℕ) → slot < 2147483648 → bit_or 2147483648 slot ≡ 2147483648 + slot
+slot-word slot small =
+  let below : slot < 2 ^ 31 = subst (λ k. slot < k) (sym pow-31) small in
+  let scaled : 1 * 2 ^ 31 ≡ 2147483648 = omega in
+  ap (λ k. bit_or k slot) (sym scaled)
+    ∙ mul-two-pow-bit_or 31 1 slot below
+    ∙ ap (λ k. k + slot) scaled
+
+pub slot-fits : (slot : ℕ) → slot < 2147483648 → bit_or 2147483648 slot < 4294967296
+slot-fits slot small = subst (λ k. k < 4294967296) (sym (slot-word slot small)) (omega only small)
+
+pub slot-low : (slot : ℕ) → slot < 2147483648
+    → bit_and (bit_or 2147483648 slot) 2147483647 ≡ slot
+slot-low slot small =
+  let mask : 2 ^ 31 - 1 ≡ 2147483647 = refl in
+  ap (λ w. bit_and w 2147483647) (slot-word slot small)
+    ∙ ap (λ m. bit_and (2147483648 + slot) m) (sym mask)
+    ∙ bit_and-two-pow-sub-one 31 (2147483648 + slot)
+    ∙ ap (λ k. (2147483648 + slot) % k) pow-31
+    ∙ add-mod_left 2147483648 slot
+    ∙ mod-eq_of_lt small
+
+pub slot-high : (slot : ℕ) → bit_and (bit_or 2147483648 slot) 2147483648 ≢ 0
+slot-high slot same =
+  let bit : test_bit (bit_or 2147483648 slot) 31 ≡ true =
+    test_bit-bit_or 2147483648 slot 31
+      ∙ ap (λ b. b || test_bit slot 31)
+          (ap (λ k. test_bit k 31) (sym pow-31) ∙ test_bit-two-pow 31 31 ∙ refl)
+      ∙ refl in
+  let high : bit_and (bit_or 2147483648 slot) 2147483648 ≡ 2147483648 =
+    ap (λ k. bit_and (bit_or 2147483648 slot) k) (sym pow-31)
+      ∙ bit_and-two-pow 31 (bit_or 2147483648 slot)
+      ∙ grind bit
+      ∙ pow-31 in
+  absurd (omega only (same, high))
+
+-- ---- large-offset counts
+
+large-count-nil : large_count [] ≡ 0
+large-count-nil = refl
+
+pub large-count-take-zero : (es : List Entry) → large_count (take 0 es) ≡ 0
+large-count-take-zero es = refl
+
+take-cons : (e : Entry) (es : List Entry) (i : ℕ)
+    → take (suc i) (e ∷ es) ≡ e ∷ take i es
+take-cons e es i = refl
+
+drop-cons : (e : Entry) (es : List Entry) (i : ℕ) → drop (suc i) (e ∷ es) ≡ drop i es
+drop-cons e es i = refl
+
+-- ---- dropping into the offset table
+
+pub offset-drop : (es : List Entry) (i slot : ℕ) → i ≤ length es
+    → drop (i * 4) (offset_bytes es slot)
+      ≡ offset_bytes (drop i es) (slot + large_count (take i es))
+offset-drop es zero slot _ =
+  drop-zero (offset_bytes es slot)
+    ∙ ap (λ n. offset_bytes es n) (sym (add-zero slot))
+    ∙ ap (λ rest. offset_bytes rest (slot + 0)) (sym (drop-zero es))
+offset-drop [] (suc i) slot within = absurd (omega only within)
+offset-drop (e ∷ es) (suc i) slot within =
+  elim (ltb-cases (ltb e.offset 2147483648)) [
+    inl hit ↦
+      let opened : offset_bytes (e ∷ es) slot ≡ be4 e.offset ++ offset_bytes es slot =
+        offset-cons e es slot ∙ grind hit in
+      let kept : large_count (e ∷ take i es) ≡ large_count (take i es) =
+        large-count-cons-small e (take i es) hit in
+      ap (λ bs. drop (suc i * 4) bs) opened
+        ∙ ap (λ k. drop k (be4 e.offset ++ offset_bytes es slot)) (step-4 i)
+        ∙ drop-append (4 + i * 4) (be4 e.offset) (offset_bytes es slot)
+        ∙ ap (λ piece. piece ++ drop ((4 + i * 4) - length (be4 e.offset)) (offset_bytes es slot))
+            (drop_of_length-le (be4 e.offset) {i = 4 + i * 4} (omega only (length-be4 e.offset)))
+        ∙ ap (λ k. [] ++ drop k (offset_bytes es slot))
+            (ap (λ n. (4 + i * 4) - n) (length-be4 e.offset) ∙ omega)
+        ∙ offset-drop es i slot (omega only within)
+        ∙ ap (λ n. offset_bytes (drop i es) n)
+            (ap (λ c. slot + c) (sym kept) ∙ ap (λ c. slot + c) (sym (ap large_count (take-cons e es i))))
+        ∙ ap (λ rest. offset_bytes rest (slot + large_count (take (suc i) (e ∷ es))))
+            (sym (drop-cons e es i))
+  | inr miss ↦
+      let opened : offset_bytes (e ∷ es) slot
+          ≡ be4 (bit_or 2147483648 slot) ++ offset_bytes es (suc slot) =
+        offset-cons e es slot ∙ grind miss in
+      let grown : large_count (e ∷ take i es) ≡ suc (large_count (take i es)) =
+        large-count-cons-big e (take i es) miss in
+      let slot-next : suc slot + large_count (take i es)
+          ≡ slot + suc (large_count (take i es)) =
+        suc-add slot (large_count (take i es))
+          ∙ sym (add-suc slot (large_count (take i es))) in
+      ap (λ bs. drop (suc i * 4) bs) opened
+        ∙ ap (λ k. drop k (be4 (bit_or 2147483648 slot) ++ offset_bytes es (suc slot))) (step-4 i)
+        ∙ drop-append (4 + i * 4) (be4 (bit_or 2147483648 slot)) (offset_bytes es (suc slot))
+        ∙ ap (λ piece. piece
+              ++ drop ((4 + i * 4) - length (be4 (bit_or 2147483648 slot)))
+                  (offset_bytes es (suc slot)))
+            (drop_of_length-le (be4 (bit_or 2147483648 slot)) {i = 4 + i * 4}
+              (omega only (length-be4 (bit_or 2147483648 slot))))
+        ∙ ap (λ k. [] ++ drop k (offset_bytes es (suc slot)))
+            (ap (λ n. (4 + i * 4) - n) (length-be4 (bit_or 2147483648 slot)) ∙ omega)
+        ∙ offset-drop es i (suc slot) (omega only within)
+        ∙ ap (λ n. offset_bytes (drop i es) n)
+            (slot-next
+              ∙ ap (λ c. slot + c) (sym grown)
+              ∙ ap (λ c. slot + c) (sym (ap large_count (take-cons e es i))))
+        ∙ ap (λ rest. offset_bytes rest (slot + large_count (take (suc i) (e ∷ es))))
+            (sym (drop-cons e es i))
+  ]
+
+-- The word the writer stores for one entry, at the slot already used.
+abbrev pub written-offset : Entry → ℕ → ℕ
+written-offset e slot = cond (ltb e.offset 2147483648) e.offset (bit_or 2147483648 slot)
+
+offset-head : (e : Entry) (es : List Entry) (slot : ℕ)
+    → word_at (offset_bytes (e ∷ es) slot) 0 ≡ word_at (be4 (written-offset e slot)) 0
+offset-head e es slot =
+  elim (ltb-cases (ltb e.offset 2147483648)) [
+    inl hit ↦
+      let opened : offset_bytes (e ∷ es) slot ≡ be4 e.offset ++ offset_bytes es slot =
+        offset-cons e es slot ∙ grind hit in
+      let word : written-offset e slot ≡ e.offset = grind hit in
+      ap (λ bs. word_at bs 0) opened
+        ∙ word-in [] (be4 e.offset) (offset_bytes es slot) 0 (omega only (length-be4 e.offset))
+        ∙ ap (λ n. word_at (be4 n) 0) (sym word)
+  | inr miss ↦
+      let opened : offset_bytes (e ∷ es) slot
+          ≡ be4 (bit_or 2147483648 slot) ++ offset_bytes es (suc slot) =
+        offset-cons e es slot ∙ grind miss in
+      let word : written-offset e slot ≡ bit_or 2147483648 slot = grind miss in
+      ap (λ bs. word_at bs 0) opened
+        ∙ word-in [] (be4 (bit_or 2147483648 slot)) (offset_bytes es (suc slot)) 0
+            (omega only (length-be4 (bit_or 2147483648 slot)))
+        ∙ ap (λ n. word_at (be4 n) 0) (sym word)
+  ]
+
+-- The offset word at `i` is the word written for that entry.
+pub offset-at : (es : List Entry) (i : ℕ) (e : Entry)
+    → get_elem? es i ≡ Some e
+    → (e.offset < 2147483648) ⊎ (large_count (take i es) < 2147483648)
+    → word_at (offset_bytes es 0) (i * 4) ≡ Some (written-offset e (large_count (take i es)))
+offset-at es i e found room =
+  let within : i ≤ length es = omega only (at_bound es i found) in
+  let opened : drop i es ≡ e ∷ drop (suc i) es = entry-at es i e found in
+  let slot = large_count (take i es) in
+  let shaped : drop (i * 4) (offset_bytes es 0) ≡ offset_bytes (e ∷ drop (suc i) es) slot =
+    offset-drop es i 0 within
+      ∙ ap (λ n. offset_bytes (drop i es) n) (zero-add slot)
+      ∙ ap (λ rest. offset_bytes rest slot) opened in
+  let small-word : e.offset < 2147483648 → written-offset e slot < 4294967296 =
+    λ small.
+      let hit : ltb e.offset 2147483648 ≡ true =
+        (ltb-eq-true_iff e.offset 2147483648).1 small in
+      let word : written-offset e slot ≡ e.offset = grind hit in
+      subst (λ n. n < 4294967296) (sym word) (omega only small) in
+  let fits : written-offset e slot < 4294967296 =
+    elim room [
+      inl small ↦ small-word small
+    | inr slot-small ↦
+        elim (ltb-cases (ltb e.offset 2147483648)) [
+          inl hit ↦ small-word ((ltb-eq-true_iff e.offset 2147483648).0 hit)
+        | inr miss ↦
+            let word : written-offset e slot ≡ bit_or 2147483648 slot = grind miss in
+            subst (λ n. n < 4294967296) (sym word) (slot-fits slot slot-small)
+        ]
+    ] in
+  let read : word_at (drop (i * 4) (offset_bytes es 0)) 0 ≡ Some (written-offset e slot) =
+    subst (λ bs. word_at bs 0 ≡ Some (written-offset e slot)) (sym shaped)
+      (offset-head e (drop (suc i) es) slot
+        ∙ be4-value (written-offset e slot)
+        ∙ ap Some (mod-eq_of_lt fits)) in
+  word-drop (offset_bytes es 0) (i * 4) (written-offset e slot) read
+
+-- ---- the 64-bit table
+
+pub large-drop : (os : List ℕ) (i : ℕ) → i ≤ length os
+    → drop (i * 8) (large_bytes os) ≡ large_bytes (drop i os)
+large-drop os zero _ = drop-zero (large_bytes os) ∙ ap large_bytes (sym (drop-zero os))
+large-drop [] (suc i) within = absurd (omega only within)
+large-drop (o ∷ os) (suc i) within =
+  ap (λ bs. drop (suc i * 8) bs) (large-bytes-cons o os)
+    ∙ ap (λ k. drop k (be8 o ++ large_bytes os)) (step-8 i)
+    ∙ drop-append (8 + i * 8) (be8 o) (large_bytes os)
+    ∙ ap (λ piece. piece ++ drop ((8 + i * 8) - length (be8 o)) (large_bytes os))
+        (drop_of_length-le (be8 o) {i = 8 + i * 8} (omega only (length-be8 o)))
+    ∙ ap (λ k. [] ++ drop k (large_bytes os))
+        (ap (λ n. (8 + i * 8) - n) (length-be8 o) ∙ omega)
+    ∙ large-drop os i (omega only within)
+
+word-shift : (bs : List ℕ) (start j : ℕ)
+    → word_at (drop start bs) j ≡ word_at bs (start + j)
+word-shift bs start j =
+  let g0 = sym (at-drop bs start j) in
+  let g1 : get_elem? bs (start + j + 1) ≡ get_elem? (drop start bs) (j + 1) =
+    ap (get_elem? bs) (omega) ∙ sym (at-drop bs start (j + 1)) in
+  let g2 : get_elem? bs (start + j + 2) ≡ get_elem? (drop start bs) (j + 2) =
+    ap (get_elem? bs) (omega) ∙ sym (at-drop bs start (j + 2)) in
+  let g3 : get_elem? bs (start + j + 3) ≡ get_elem? (drop start bs) (j + 3) =
+    ap (get_elem? bs) (omega) ∙ sym (at-drop bs start (j + 3)) in
+  sym (word-by-gets bs (drop start bs) (start + j) j g0 g1 g2 g3)
+
+dword-shift : (bs : List ℕ) (start j : ℕ)
+    → dword_at (drop start bs) j ≡ dword_at bs (start + j)
+dword-shift bs start j =
+  let moved : start + (j + 4) ≡ start + j + 4 = omega in
+  let lo-same : word_at (drop start bs) (j + 4) ≡ word_at bs (start + j + 4) =
+    word-shift bs start (j + 4) ∙ ap (word_at bs) moved in
+  let bs-form : elim (word_at bs (start + j)) as (λ _. Option ℕ) [
+        None ↦ None
+      | Some hi ↦
+          elim (word_at bs (start + j + 4)) as (λ _. Option ℕ) [
+            None ↦ None
+          | Some lo ↦ Some (hi * 4294967296 + lo)
+          ]
+      ] ≡ dword_at bs (start + j) =
+    sym (dword-open bs (start + j)) in
+  let half : elim (word_at bs (start + j)) as (λ _. Option ℕ) [
+        None ↦ None
+      | Some hi ↦
+          elim (word_at (drop start bs) (j + 4)) as (λ _. Option ℕ) [
+            None ↦ None
+          | Some lo ↦ Some (hi * 4294967296 + lo)
+          ]
+      ] ≡ dword_at bs (start + j) =
+    subst (λ o. elim (word_at bs (start + j)) as (λ _. Option ℕ) [
+          None ↦ None
+        | Some hi ↦
+            elim o as (λ _. Option ℕ) [
+              None ↦ None
+            | Some lo ↦ Some (hi * 4294967296 + lo)
+            ]
+        ] ≡ dword_at bs (start + j)) (sym lo-same) bs-form in
+  let drop-form : elim (word_at (drop start bs) j) as (λ _. Option ℕ) [
+        None ↦ None
+      | Some hi ↦
+          elim (word_at (drop start bs) (j + 4)) as (λ _. Option ℕ) [
+            None ↦ None
+          | Some lo ↦ Some (hi * 4294967296 + lo)
+          ]
+      ] ≡ dword_at bs (start + j) =
+    subst (λ o. elim o as (λ _. Option ℕ) [
+          None ↦ None
+        | Some hi ↦
+            elim (word_at (drop start bs) (j + 4)) [
+              None ↦ None
+            | Some lo ↦ Some (hi * 4294967296 + lo)
+            ]
+        ] ≡ dword_at bs (start + j)) (sym (word-shift bs start j)) half in
+  dword-open (drop start bs) j ∙ drop-form
+
+-- The 64-bit word at `i` is the offset written for that slot.
+pub large-at : (os : List ℕ) (i : ℕ) (o : ℕ)
+    → o < 18446744073709551616
+    → get_elem? os i ≡ Some o
+    → dword_at (large_bytes os) (i * 8) ≡ Some o
+large-at os i o small found =
+  let within : i ≤ length os = omega only (at_bound os i found) in
+  let opened : drop i os ≡ o ∷ drop (suc i) os = drop_at os i found in
+  let rest = large_bytes (drop (suc i) os) in
+  let shaped : drop (i * 8) (large_bytes os) ≡ be8 o ++ rest =
+    large-drop os i within
+      ∙ ap large_bytes opened
+      ∙ large-bytes-cons o (drop (suc i) os) in
+  let front : List ℕ = [] in
+  let read : dword_at ((front ++ be8 o) ++ rest) (length front) ≡ Some o =
+    dword-be8 front rest o small in
+  let same : drop (i * 8) (large_bytes os) ≡ (front ++ be8 o) ++ rest = shaped ∙ refl in
+  sym (dword-shift (large_bytes os) (i * 8) 0 ∙ ap (dword_at (large_bytes os)) (add-zero (i * 8)))
+    ∙ subst (λ bs. dword_at bs 0 ≡ Some o) (sym same) read
+
+-- The large offset stored for entry `i` sits at slot `large_count (take i es)`.
+pub large-slot : (es : List Entry) (i : ℕ) (e : Entry)
+    → get_elem? es i ≡ Some e
+    → 2147483648 ≤ e.offset
+    → get_elem? (large_offsets es) (large_count (take i es)) ≡ Some e.offset
+large-slot [] i e found _ = absurd (grind found)
+large-slot (x ∷ es) zero e found big =
+  let same : x ≡ e = grind found in
+  let miss : ltb e.offset 2147483648 ≡ false = (ltb-eq-false_iff e.offset 2147483648).1 big in
+  let miss-x : ltb x.offset 2147483648 ≡ false =
+    subst (λ y. ltb y.offset 2147483648 ≡ false) (sym same) miss in
+  let opened : large_offsets (x ∷ es) ≡ x.offset ∷ large_offsets es =
+    large-cons x es ∙ grind miss-x in
+  ap (λ rest. get_elem? rest 0) opened
+    ∙ ap (λ y. get_elem? (y.offset ∷ large_offsets es) 0) same
+large-slot (x ∷ es) (suc i) e found big =
+  let found-rest : get_elem? es i ≡ Some e = found in
+  elim (ltb-cases (ltb x.offset 2147483648)) [
+    inl hit ↦
+      let kept : large_count (take (suc i) (x ∷ es)) ≡ large_count (take i es) =
+        ap large_count (take-cons x es i) ∙ large-count-cons-small x (take i es) hit in
+      let opened : large_offsets (x ∷ es) ≡ large_offsets es =
+        large-cons x es ∙ grind hit in
+      ap (λ rest. get_elem? rest (large_count (take (suc i) (x ∷ es)))) opened
+        ∙ ap (λ k. get_elem? (large_offsets es) k) kept
+        ∙ large-slot es i e found-rest big
+  | inr miss ↦
+      let grown : large_count (take (suc i) (x ∷ es)) ≡ suc (large_count (take i es)) =
+        ap large_count (take-cons x es i) ∙ large-count-cons-big x (take i es) miss in
+      let opened : large_offsets (x ∷ es) ≡ x.offset ∷ large_offsets es =
+        large-cons x es ∙ grind miss in
+      ap (λ rest. get_elem? rest (large_count (take (suc i) (x ∷ es)))) opened
+        ∙ ap (λ k. get_elem? (x.offset ∷ large_offsets es) k) grown
+        ∙ large-slot es i e found-rest big
+  ]
+
+-- ---- lengths of the written tables
+
+large-count-le-length : (es : List Entry) → large_count es ≤ length es
+large-count-le-length [] = omega
+large-count-le-length (e ∷ es) =
+  elim (ltb-cases (ltb e.offset 2147483648)) [
+    inl hit ↦
+      let kept : large_count (e ∷ es) ≡ large_count es =
+        large-count-cons-small e es hit in
+      omega only (kept, large-count-le-length es)
+  | inr miss ↦
+      let grown : large_count (e ∷ es) ≡ suc (large_count es) =
+        large-count-cons-big e es miss in
+      omega only (grown, large-count-le-length es)
+  ]
+
+pub large-count-take-le : (es : List Entry) (i : ℕ)
+    → large_count (take i es) ≤ large_count es
+large-count-take-le [] i =
+  subst (λ xs. large_count xs ≤ large_count []) (sym (take-nil i))
+    (omega only (large-count-nil))
+large-count-take-le (e ∷ es) zero = omega only (large-count-nil, large-count-le-length (e ∷ es))
+large-count-take-le (e ∷ es) (suc i) =
+  elim (ltb-cases (ltb e.offset 2147483648)) [
+    inl hit ↦
+      let left : large_count (take (suc i) (e ∷ es)) ≡ large_count (take i es) =
+        ap large_count (take-cons e es i) ∙ large-count-cons-small e (take i es) hit in
+      let right : large_count (e ∷ es) ≡ large_count es =
+        large-count-cons-small e es hit in
+      omega only (left, right, large-count-take-le es i)
+  | inr miss ↦
+      let left : large_count (take (suc i) (e ∷ es)) ≡ suc (large_count (take i es)) =
+        ap large_count (take-cons e es i) ∙ large-count-cons-big e (take i es) miss in
+      let right : large_count (e ∷ es) ≡ suc (large_count es) =
+        large-count-cons-big e es miss in
+      omega only (left, right, large-count-take-le es i)
+  ]
+
+pub length-tables : (es : List Entry) (checksum : List ℕ)
+    → ids_ok es
+    → length checksum ≡ 20
+    → length (idx_tables es checksum)
+      ≡ 1032 + length es * 28 + large_count es * 8 + 20
+length-tables es checksum ok twenty =
+  let n = length es in
+  let wide = large_count es in
+  length-append
+      (((((idx_header ++ fanout_bytes es 256) ++ ids_bytes es) ++ crc_bytes es)
+        ++ offset_bytes es 0) ++ large_bytes (large_offsets es))
+      checksum
+    ∙ ap (λ k. length
+          (((((idx_header ++ fanout_bytes es 256) ++ ids_bytes es) ++ crc_bytes es)
+            ++ offset_bytes es 0) ++ large_bytes (large_offsets es)) + k) twenty
+    ∙ ap (λ k. k + 20)
+        (length-append
+            ((((idx_header ++ fanout_bytes es 256) ++ ids_bytes es) ++ crc_bytes es)
+              ++ offset_bytes es 0)
+            (large_bytes (large_offsets es))
+          ∙ ap (λ k. length
+                ((((idx_header ++ fanout_bytes es 256) ++ ids_bytes es) ++ crc_bytes es)
+                  ++ offset_bytes es 0) + k)
+              (length-large (large_offsets es))
+          ∙ ap (λ k. k + 8 * wide)
+              (length-append
+                  (((idx_header ++ fanout_bytes es 256) ++ ids_bytes es) ++ crc_bytes es)
+                  (offset_bytes es 0)
+                ∙ ap (λ k. length
+                      (((idx_header ++ fanout_bytes es 256) ++ ids_bytes es) ++ crc_bytes es) + k)
+                    (length-offset es 0)
+                ∙ ap (λ k. k + 4 * n)
+                    (length-append
+                        ((idx_header ++ fanout_bytes es 256) ++ ids_bytes es)
+                        (crc_bytes es)
+                      ∙ ap (λ k. length ((idx_header ++ fanout_bytes es 256) ++ ids_bytes es) + k)
+                          (length-crc es)
+                      ∙ ap (λ k. k + 4 * n)
+                          (length-append (idx_header ++ fanout_bytes es 256) (ids_bytes es)
+                            ∙ ap (λ k. length (idx_header ++ fanout_bytes es 256) + k)
+                                (length-ids es ok)
+                            ∙ ap (λ k. k + 20 * n)
+                                (length-append idx_header (fanout_bytes es 256)
+                                  ∙ ap (λ k. length idx_header + k) (length-fanout es 256)
+                                  ∙ ap (λ k. k + 4 * 256) length-header)))))
+    ∙ omega
+
+-- ---- fan-out counts
+
+first-below : (e : Entry) → entry_ok e → first_of e < 256
+first-below e ok =
+  let sized : length e.oid.bytes ≡ 20 = ok.0 in
+  elim e.oid.bytes as (λ bs. e.oid.bytes ≡ bs → length bs ≡ 20 → bytes_below bs → first_of e < 256) [
+    [] ↦ λ _ empty _. absurd (omega only (empty, sized))
+  | b ∷ bs ↦ λ same _ below.
+      let got : get_elem? e.oid.bytes 0 ≡ Some b = ap (λ bytes. get_elem? bytes 0) same ∙ refl in
+      subst (λ n. n < 256) (sym (first-of-byte e b got)) below.0
+  ] refl sized ok.1
+
+entries-first : (es : List Entry) → entries_ok es → (i : ℕ) (e : Entry)
+    → get_elem? es i ≡ Some e → first_of e < 256
+entries-first [] _ _ _ found = absurd (grind found)
+entries-first (x ∷ es) ok zero e found =
+  let same : x ≡ e = grind found in
+  subst (λ y. first_of y < 256) same (first-below x ok.0)
+entries-first (x ∷ es) ok (suc i) e found = entries-first es ok.1 i e found
+
+bucket-zero : (es : List Entry) (b : ℕ) → bucket es b ≤ length es
+bucket-zero [] b = omega
+bucket-zero (e ∷ es) b =
+  let opened : bucket (e ∷ es) b ≡ cond (eqb (first_of e) b) 1 0 + bucket es b =
+    bucket-cons e es b in
+  elim (ltb-cases (eqb (first_of e) b)) [
+    inl hit ↦
+      let reduced : bucket (e ∷ es) b ≡ 1 + bucket es b = opened ∙ grind hit in
+      omega only (reduced, bucket-zero es b)
+  | inr miss ↦
+      let reduced : bucket (e ∷ es) b ≡ 0 + bucket es b = opened ∙ grind miss in
+      omega only (reduced, bucket-zero es b)
+  ]
+
+-- Each entry whose first byte is below `k` adds one to the running total.
+running-cons : (e : Entry) (es : List Entry) (k : ℕ)
+    → running (e ∷ es) k ≡ running es k + cond (ltb (first_of e) k) 1 0
+running-cons e es zero = grind
+running-cons e es (suc k) =
+  let prev : running (e ∷ es) k ≡ running es k + cond (ltb (first_of e) k) 1 0 =
+    running-cons e es k in
+  let opened : running (e ∷ es) (suc k)
+      ≡ running es k + cond (ltb (first_of e) k) 1 0
+        + (cond (eqb (first_of e) k) 1 0 + bucket es k) =
+    running-suc (e ∷ es) k
+      ∙ ap (λ n. running (e ∷ es) k + n) (bucket-cons e es k)
+      ∙ ap (λ n. n + (cond (eqb (first_of e) k) 1 0 + bucket es k)) prev in
+  let closed : running es (suc k) + cond (ltb (first_of e) (suc k)) 1 0
+      ≡ running es k + bucket es k + cond (ltb (first_of e) (suc k)) 1 0 =
+    ap (λ n. n + cond (ltb (first_of e) (suc k)) 1 0) (running-suc es k) in
+  let step : cond (ltb (first_of e) k) 1 0 + cond (eqb (first_of e) k) 1 0
+      ≡ cond (ltb (first_of e) (suc k)) 1 0 =
+    elim (ltb-cases (ltb (first_of e) k)) [
+      inl under ↦
+        let same : eqb (first_of e) k ≡ false =
+          (eqb-eq-false_iff (first_of e) k).1
+            (λ eq. absurd (omega only ((ltb-eq-true_iff (first_of e) k).0 under, eq))) in
+        let over : ltb (first_of e) (suc k) ≡ true =
+          (ltb-eq-true_iff (first_of e) (suc k)).1
+            (omega only ((ltb-eq-true_iff (first_of e) k).0 under)) in
+        grind (under, same, over)
+    | inr not-under ↦
+        elim (ltb-cases (eqb (first_of e) k)) [
+          inl same ↦
+            let eq : first_of e ≡ k = (eqb-eq-true_iff (first_of e) k).0 same in
+            let over : ltb (first_of e) (suc k) ≡ true =
+              (ltb-eq-true_iff (first_of e) (suc k)).1 (omega only eq) in
+            grind (not-under, same, over)
+        | inr differs ↦
+            let ne : first_of e ≢ k = (eqb-eq-false_iff (first_of e) k).0 differs in
+            let above : k < first_of e =
+              omega only ((ltb-eq-false_iff (first_of e) k).0 not-under, ne) in
+            let over : ltb (first_of e) (suc k) ≡ false =
+              (ltb-eq-false_iff (first_of e) (suc k)).1 (omega only above) in
+            grind (not-under, differs, over)
+        ]
+    ] in
+  opened
+    ∙ omega only step
+    ∙ sym closed
+
+running-le : (es : List Entry) (k : ℕ) → running es k ≤ length es
+running-le [] zero = omega
+running-le [] (suc k) =
+  let stepped : running [] (suc k) ≡ running [] k + bucket [] k = running-suc [] k in
+  let empty : bucket [] k ≡ 0 = bucket-nil k in
+  omega only (stepped, empty, running-le [] k)
+running-le (e ∷ es) k =
+  let counted : running (e ∷ es) k ≡ running es k + cond (ltb (first_of e) k) 1 0 =
+    running-cons e es k in
+  elim (ltb-cases (ltb (first_of e) k)) [
+    inl hit ↦
+      let reduced : running (e ∷ es) k ≡ running es k + 1 = counted ∙ grind hit in
+      omega only (reduced, running-le es k)
+  | inr miss ↦
+      let reduced : running (e ∷ es) k ≡ running es k + 0 = counted ∙ grind miss in
+      omega only (reduced, running-le es k)
+  ]
+
+running-mono : (es : List Entry) (k : ℕ) → running es k ≤ running es (suc k)
+running-mono es k =
+  subst (λ n. running es k ≤ n) (sym (running-suc es k)) (omega)
+
+pub running-length : (es : List Entry) → entries_ok es → running es 256 ≡ length es
+running-length [] _ = refl
+running-length (e ∷ es) ok =
+  let below : first_of e < 256 = first-below e ok.0 in
+  let counted : ltb (first_of e) 256 ≡ true = (ltb-eq-true_iff (first_of e) 256).1 below in
+  running-cons e es 256
+    ∙ ap (λ n. running es 256 + n) (grind counted)
+    ∙ ap (λ n. n + 1) (running-length es ok.1)
+    ∙ omega
+
+-- ---- fan-out words
+
+fanout-step : (es : List Entry) (k : ℕ)
+    → fanout_bytes es (suc k) ≡ fanout_bytes es k ++ be4 (running es (suc k))
+fanout-step es k = refl
+
+-- The first `k` fan-out words are the prefix of a longer fan-out.
+fanout-take : (es : List Entry) (m k : ℕ) → k ≤ m
+    → take (k * 4) (fanout_bytes es m) ≡ fanout_bytes es k
+fanout-take es m zero _ = refl
+fanout-take es zero (suc k) within = absurd (omega only within)
+fanout-take es (suc m) (suc k) within =
+  elim (eq-or-lt_of_le within) [
+    inl same ↦
+      let sized : length (fanout_bytes es (suc m)) ≡ suc k * 4 =
+        length-fanout es (suc m) ∙ sym (ap (λ n. 4 * n) same) ∙ mul_comm 4 (suc k) in
+      ap (λ n. take n (fanout_bytes es (suc m))) (sym sized)
+        ∙ take-length (fanout_bytes es (suc m))
+        ∙ ap (fanout_bytes es) (sym same)
+  | inr less ↦
+      let room : suc k ≤ m = omega only less in
+      let inside : suc k * 4 ≤ length (fanout_bytes es m) =
+        omega only (length-fanout es m, room) in
+      ap (λ bs. take (suc k * 4) bs) (fanout-step es m)
+        ∙ take-append_of_le (suc k * 4) (fanout_bytes es m) (be4 (running es (suc m))) inside
+        ∙ fanout-take es m (suc k) room
+  ]
+
+-- Dropping `k` fan-out words leaves the next word and the rest.
+fanout-drop : (es : List Entry) (k : ℕ) → k < 256
+    → drop (k * 4) (fanout_bytes es 256)
+      ≡ be4 (running es (suc k)) ++ drop (suc k * 4) (fanout_bytes es 256)
+fanout-drop es k below =
+  let whole : take (suc k * 4) (fanout_bytes es 256) ++ drop (suc k * 4) (fanout_bytes es 256)
+      ≡ fanout_bytes es 256 =
+    take-append-drop (suc k * 4) (fanout_bytes es 256) in
+  let prefix : take (suc k * 4) (fanout_bytes es 256) ≡ fanout_bytes es (suc k) =
+    fanout-take es 256 (suc k) (omega only below) in
+  let opened : fanout_bytes es (suc k) ≡ fanout_bytes es k ++ be4 (running es (suc k)) =
+    fanout-step es k in
+  let sized : length (fanout_bytes es k) ≡ k * 4 =
+    length-fanout es k ∙ mul_comm 4 k in
+  ap (drop (k * 4)) (sym whole)
+    ∙ ap (λ bs. drop (k * 4) (bs ++ drop (suc k * 4) (fanout_bytes es 256))) prefix
+    ∙ ap (λ bs. drop (k * 4) (bs ++ drop (suc k * 4) (fanout_bytes es 256))) opened
+    ∙ ap (drop (k * 4))
+        (append_assoc (fanout_bytes es k) (be4 (running es (suc k)))
+          (drop (suc k * 4) (fanout_bytes es 256)))
+    ∙ drop-append (k * 4) (fanout_bytes es k)
+        (be4 (running es (suc k)) ++ drop (suc k * 4) (fanout_bytes es 256))
+    ∙ ap (λ piece. piece
+          ++ drop (k * 4 - length (fanout_bytes es k))
+              (be4 (running es (suc k)) ++ drop (suc k * 4) (fanout_bytes es 256)))
+        (drop_of_length-le (fanout_bytes es k) {i = k * 4} (omega only sized))
+    ∙ ap (λ n. [] ++ drop n (be4 (running es (suc k)) ++ drop (suc k * 4) (fanout_bytes es 256)))
+        (let gone : k * 4 - length (fanout_bytes es k) ≡ 0 =
+           ap (λ len. k * 4 - len) sized ∙ omega in
+         gone)
+    ∙ drop-zero (be4 (running es (suc k)) ++ drop (suc k * 4) (fanout_bytes es 256))
+
+pub fanout-at : (es : List Entry) (k : ℕ)
+    → k < 256
+    → running es (suc k) < 4294967296
+    → word_at (fanout_bytes es 256) (k * 4) ≡ Some (running es (suc k))
+fanout-at es k below small =
+  let rest = drop (suc k * 4) (fanout_bytes es 256) in
+  let shaped : drop (k * 4) (fanout_bytes es 256) ≡ be4 (running es (suc k)) ++ rest =
+    fanout-drop es k below in
+  let front : List ℕ = [] in
+  let read : word_at ((front ++ be4 (running es (suc k))) ++ rest) (length front)
+      ≡ Some (running es (suc k)) =
+    word-be4 front rest (running es (suc k)) small in
+  let same : drop (k * 4) (fanout_bytes es 256) ≡ (front ++ be4 (running es (suc k))) ++ rest =
+    shaped ∙ refl in
+  word-drop (fanout_bytes es 256) (k * 4) (running es (suc k))
+    (subst (λ bs. word_at bs 0 ≡ Some (running es (suc k))) (sym same) read)
+
+-- ---- the written tables, opened at each section
+
+abbrev after-fan : List Entry → List ℕ → List ℕ
+after-fan es checksum =
+  ids_bytes es
+    ++ (crc_bytes es
+      ++ (offset_bytes es 0 ++ (large_bytes (large_offsets es) ++ checksum)))
+
+abbrev after-ids : List Entry → List ℕ → List ℕ
+after-ids es checksum =
+  crc_bytes es ++ (offset_bytes es 0 ++ (large_bytes (large_offsets es) ++ checksum))
+
+abbrev after-crc : List Entry → List ℕ → List ℕ
+after-crc es checksum = offset_bytes es 0 ++ (large_bytes (large_offsets es) ++ checksum)
+
+abbrev after-off : List Entry → List ℕ → List ℕ
+after-off es checksum = large_bytes (large_offsets es) ++ checksum
+
+tables-fan : (es : List Entry) (checksum : List ℕ)
+    → idx_tables es checksum
+      ≡ (idx_header ++ fanout_bytes es 256) ++ after-fan es checksum
+tables-fan es checksum =
+  let h = idx_header in
+  let f = fanout_bytes es 256 in
+  let ids = ids_bytes es in
+  let crc = crc_bytes es in
+  let off = offset_bytes es 0 in
+  let wide = large_bytes (large_offsets es) in
+  append_assoc ((((h ++ f) ++ ids) ++ crc) ++ off) wide checksum
+    ∙ append_assoc (((h ++ f) ++ ids) ++ crc) off (wide ++ checksum)
+    ∙ append_assoc ((h ++ f) ++ ids) crc (off ++ (wide ++ checksum))
+    ∙ append_assoc (h ++ f) ids (crc ++ (off ++ (wide ++ checksum)))
+
+-- A fan-out word inside the written tables.
+pub tables-fanout-at : (es : List Entry) (checksum : List ℕ) (k : ℕ)
+    → k < 256
+    → running es (suc k) < 4294967296
+    → word_at (idx_tables es checksum) (8 + k * 4) ≡ Some (running es (suc k))
+tables-fanout-at es checksum k below small =
+  let rest = after-fan es checksum in
+  let placed : word_at ((idx_header ++ fanout_bytes es 256) ++ rest) (length idx_header + k * 4)
+      ≡ word_at (fanout_bytes es 256) (k * 4) =
+    word-in idx_header (fanout_bytes es 256) rest (k * 4)
+      (omega only (length-fanout es 256, below)) in
+  let at : length idx_header + k * 4 ≡ 8 + k * 4 = ap (λ n. n + k * 4) length-header in
+  subst (λ bs. word_at bs (8 + k * 4) ≡ Some (running es (suc k))) (sym (tables-fan es checksum))
+    (subst (λ n. word_at ((idx_header ++ fanout_bytes es 256) ++ rest) n
+        ≡ Some (running es (suc k))) at
+      (placed ∙ fanout-at es k below small))
+
+fanout-open : (bs : List ℕ) (i fuel prev : ℕ)
+    → read_fanout bs i (suc fuel) prev
+      ≡ elim (word_at bs (8 + i * 4)) [
+          None ↦ None
+        | Some v ↦ cond (ltb v prev) None (read_fanout bs (suc i) fuel v)
+        ]
+unfolding read_fanout
+fanout-open _ _ _ _ = refl
+
+fanout-zero : (bs : List ℕ) (i prev : ℕ) → read_fanout bs i zero prev ≡ Some prev
+unfolding read_fanout
+fanout-zero _ _ _ = refl
+
+-- One more nondecreasing fan-out word extends a successful read.
+fanout-extend : (bs : List ℕ) (start fuel prev last v : ℕ)
+    → read_fanout bs start fuel prev ≡ Some last
+    → word_at bs (8 + (start + fuel) * 4) ≡ Some v
+    → last ≤ v
+    → read_fanout bs start (suc fuel) prev ≡ Some v
+fanout-extend bs start zero prev last v read got above =
+  let same : prev ≡ last = grind (read, fanout-zero bs start prev) in
+  let ok : ltb v prev ≡ false =
+    (ltb-eq-false_iff v prev).1 (subst (λ n. n ≤ v) (sym same) above) in
+  let at : word_at bs (8 + start * 4) ≡ Some v =
+    subst (λ n. word_at bs (8 + n * 4) ≡ Some v) (add-zero start) got in
+  fanout-open bs start zero prev
+    ∙ subst (λ o. elim o [
+          None ↦ None
+        | Some w ↦ cond (ltb w prev) None (read_fanout bs (suc start) zero w)
+        ] ≡ Some v) (sym at) (grind (ok, fanout-zero bs (suc start) v))
+fanout-extend bs start (suc fuel) prev last v read got above =
+  let held : elim (word_at bs (8 + start * 4)) [
+        None ↦ None
+      | Some w ↦ cond (ltb w prev) None (read_fanout bs (suc start) fuel w)
+      ] ≡ Some last =
+    sym (fanout-open bs start fuel prev) ∙ read in
+  elim (word_at bs (8 + start * 4)) as (λ o.
+      o ≡ word_at bs (8 + start * 4)
+      → elim o [
+          None ↦ None
+        | Some w ↦ cond (ltb w prev) None (read_fanout bs (suc start) fuel w)
+        ] ≡ Some last
+      → read_fanout bs start (suc (suc fuel)) prev ≡ Some v) [
+    None ↦ λ _ bad. absurd (grind bad)
+  | Some w ↦ λ at step.
+      elim (ltb-cases (ltb w prev)) as (λ _. read_fanout bs start (suc (suc fuel)) prev ≡ Some v) [
+        inl small ↦ absurd (grind (step, small))
+      | inr ok ↦
+          let rest : read_fanout bs (suc start) fuel w ≡ Some last = grind (step, ok) in
+          let next : word_at bs (8 + (suc start + fuel) * 4) ≡ Some v =
+            subst (λ n. word_at bs (8 + n * 4) ≡ Some v) (omega) got in
+          let grown : read_fanout bs (suc start) (suc fuel) w ≡ Some v =
+            fanout-extend bs (suc start) fuel w last v rest next above in
+          fanout-open bs start (suc fuel) prev
+            ∙ subst (λ o. elim o [
+                  None ↦ None
+                | Some u ↦ cond (ltb u prev) None (read_fanout bs (suc start) (suc fuel) u)
+                ] ≡ Some v) at (grind ok ∙ grown)
+      ]
+  ] refl held
+
+-- The fan-out of the written tables reads back as the entry count.
+fan-read : (es : List Entry) (checksum : List ℕ) (fuel : ℕ)
+    → fuel ≤ 256
+    → length es ≤ 4294967295
+    → read_fanout (idx_tables es checksum) 0 fuel 0 ≡ Some (running es fuel)
+fan-read es checksum zero _ _ = refl
+fan-read es checksum (suc fuel) within bound =
+  let prev : read_fanout (idx_tables es checksum) 0 fuel 0 ≡ Some (running es fuel) =
+    fan-read es checksum fuel (omega only within) bound in
+  let small : running es (suc fuel) < 4294967296 =
+    omega only (running-le es (suc fuel), bound) in
+  let got : word_at (idx_tables es checksum) (8 + (0 + fuel) * 4)
+      ≡ Some (running es (suc fuel)) =
+    subst (λ n. word_at (idx_tables es checksum) (8 + n * 4) ≡ Some (running es (suc fuel)))
+      (sym (zero-add fuel))
+      (tables-fanout-at es checksum fuel (omega only within) small) in
+  fanout-extend (idx_tables es checksum) 0 fuel 0 (running es fuel) (running es (suc fuel))
+    prev got (running-mono es fuel)
+
+pub tables-fanout : (es : List Entry) (checksum : List ℕ)
+    → entries_ok es
+    → length es ≤ 4294967295
+    → read_fanout (idx_tables es checksum) 0 256 0 ≡ Some (length es)
+tables-fanout es checksum ok bound =
+  fan-read es checksum 256 (omega) bound ∙ ap Some (running-length es ok)
+
+tables-ids : (es : List Entry) (checksum : List ℕ)
+    → idx_tables es checksum
+      ≡ ((idx_header ++ fanout_bytes es 256) ++ ids_bytes es) ++ after-ids es checksum
+tables-ids es checksum =
+  tables-fan es checksum
+    ∙ sym (append_assoc (idx_header ++ fanout_bytes es 256) (ids_bytes es) (after-ids es checksum))
+
+tables-crc : (es : List Entry) (checksum : List ℕ)
+    → idx_tables es checksum
+      ≡ (((idx_header ++ fanout_bytes es 256) ++ ids_bytes es) ++ crc_bytes es)
+        ++ after-crc es checksum
+tables-crc es checksum =
+  tables-ids es checksum
+    ∙ sym (append_assoc ((idx_header ++ fanout_bytes es 256) ++ ids_bytes es)
+        (crc_bytes es) (after-crc es checksum))
+
+tables-off : (es : List Entry) (checksum : List ℕ)
+    → idx_tables es checksum
+      ≡ ((((idx_header ++ fanout_bytes es 256) ++ ids_bytes es) ++ crc_bytes es)
+          ++ offset_bytes es 0)
+        ++ after-off es checksum
+tables-off es checksum =
+  tables-crc es checksum
+    ∙ sym (append_assoc
+        (((idx_header ++ fanout_bytes es 256) ++ ids_bytes es) ++ crc_bytes es)
+        (offset_bytes es 0) (after-off es checksum))
+
+tables-wide : (es : List Entry) (checksum : List ℕ)
+    → idx_tables es checksum
+      ≡ (((((idx_header ++ fanout_bytes es 256) ++ ids_bytes es) ++ crc_bytes es)
+            ++ offset_bytes es 0) ++ large_bytes (large_offsets es))
+        ++ checksum
+tables-wide es checksum =
+  tables-off es checksum
+    ∙ sym (append_assoc
+        ((((idx_header ++ fanout_bytes es 256) ++ ids_bytes es) ++ crc_bytes es)
+          ++ offset_bytes es 0)
+        (large_bytes (large_offsets es)) checksum)
+
+length-front : (es : List Entry) → ids_ok es
+    → length ((idx_header ++ fanout_bytes es 256) ++ ids_bytes es) ≡ 1032 + length es * 20
+length-front es ok =
+  length-append (idx_header ++ fanout_bytes es 256) (ids_bytes es)
+    ∙ ap (λ n. length (idx_header ++ fanout_bytes es 256) + n) (length-ids es ok)
+    ∙ ap (λ n. n + 20 * length es)
+        (length-append idx_header (fanout_bytes es 256)
+          ∙ ap (λ n. length idx_header + n) (length-fanout es 256)
+          ∙ ap (λ n. n + 1024) length-header)
+    ∙ omega
+
+-- The id bytes of entry `i` sit at `1032 + i * 20`.
+pub tables-id : (es : List Entry) (checksum : List ℕ) (i : ℕ) (e : Entry)
+    → ids_ok es
+    → get_elem? es i ≡ Some e
+    → take 20 (drop (1032 + i * 20) (idx_tables es checksum)) ≡ e.oid.bytes
+tables-id es checksum i e ok found =
+  let head = idx_header ++ fanout_bytes es 256 in
+  let front = head ++ ids_bytes es in
+  let rest = after-ids es checksum in
+  let head-len : length head ≡ 1032 =
+    length-append idx_header (fanout_bytes es 256)
+      ∙ ap (λ n. length idx_header + n) (length-fanout es 256)
+      ∙ ap (λ n. n + 1024) length-header
+      ∙ omega in
+  let within : i < length es = at_bound es i found in
+  let ids-len : length (ids_bytes es) ≡ 20 * length es = length-ids es ok in
+  let past : 1032 + i * 20 ≤ length front =
+    omega only (length-append head (ids_bytes es), head-len, ids-len, within) in
+  let dropped : drop (1032 + i * 20) (idx_tables es checksum)
+      ≡ drop (1032 + i * 20) front ++ rest =
+    ap (drop (1032 + i * 20)) (tables-ids es checksum)
+      ∙ drop-append_of_le (1032 + i * 20) front rest past in
+  let into-ids : drop (1032 + i * 20) front ≡ drop (i * 20) (ids_bytes es) =
+    drop-append (1032 + i * 20) head (ids_bytes es)
+      ∙ ap (λ piece. piece ++ drop ((1032 + i * 20) - length head) (ids_bytes es))
+          (drop_of_length-le head {i = 1032 + i * 20} (omega only head-len))
+      ∙ ap (λ n. [] ++ drop n (ids_bytes es))
+          (let shifted : (1032 + i * 20) - length head ≡ i * 20 =
+             ap (λ n. (1032 + i * 20) - n) head-len ∙ omega in
+           shifted)
+      ∙ drop-zero (drop (i * 20) (ids_bytes es)) in
+  let tail : length (drop (i * 20) (ids_bytes es)) ≡ 20 * length es - i * 20 =
+    length-drop (i * 20) (ids_bytes es) ∙ ap (λ n. n - i * 20) ids-len in
+  let wide-enough : 20 ≤ length (drop (i * 20) (ids_bytes es)) =
+    omega only (tail, within) in
+  ap (take 20) dropped
+    ∙ ap (take 20) (ap (λ bs. bs ++ rest) into-ids)
+    ∙ take-append_of_le 20 (drop (i * 20) (ids_bytes es)) rest wide-enough
+    ∙ id-at es i e ok found
+
+pub entry-ok-at : (es : List Entry) (i : ℕ) (e : Entry)
+    → entries_ok es → get_elem? es i ≡ Some e → entry_ok e
+entry-ok-at [] _ _ _ found = absurd (grind found)
+entry-ok-at (x ∷ es) zero e ok found =
+  let same : x ≡ e = grind found in
+  subst entry_ok same ok.0
+entry-ok-at (x ∷ es) (suc i) e ok found = entry-ok-at es i e ok.1 found
+
+-- The CRC word of entry `i` sits at `1032 + n * 20 + i * 4`.
+pub tables-crc-at : (es : List Entry) (checksum : List ℕ) (i : ℕ) (e : Entry)
+    → ids_ok es
+    → e.crc32 < 4294967296
+    → get_elem? es i ≡ Some e
+    → word_at (idx_tables es checksum) (1032 + length es * 20 + i * 4) ≡ Some e.crc32
+tables-crc-at es checksum i e ok small found =
+  let front = ((idx_header ++ fanout_bytes es 256) ++ ids_bytes es) in
+  let rest = after-crc es checksum in
+  let front-len : length front ≡ 1032 + length es * 20 = length-front es ok in
+  let within : i < length es = at_bound es i found in
+  let room : i * 4 + 4 ≤ length (crc_bytes es) =
+    omega only (length-crc es, within) in
+  let placed : word_at ((front ++ crc_bytes es) ++ rest) (length front + i * 4)
+      ≡ word_at (crc_bytes es) (i * 4) =
+    word-in front (crc_bytes es) rest (i * 4) room in
+  let at : length front + i * 4 ≡ 1032 + length es * 20 + i * 4 =
+    ap (λ n. n + i * 4) front-len in
+  subst (λ bs. word_at bs (1032 + length es * 20 + i * 4) ≡ Some e.crc32)
+    (sym (tables-crc es checksum))
+    (subst (λ n. word_at ((front ++ crc_bytes es) ++ rest) n ≡ Some e.crc32) at
+      (placed ∙ crc-at es i e small found))
+
+length-crc-front : (es : List Entry) → ids_ok es
+    → length (((idx_header ++ fanout_bytes es 256) ++ ids_bytes es) ++ crc_bytes es)
+      ≡ 1032 + length es * 24
+length-crc-front es ok =
+  length-append ((idx_header ++ fanout_bytes es 256) ++ ids_bytes es) (crc_bytes es)
+    ∙ ap (λ n. length ((idx_header ++ fanout_bytes es 256) ++ ids_bytes es) + n) (length-crc es)
+    ∙ ap (λ n. n + 4 * length es) (length-front es ok)
+    ∙ omega
+
+-- The offset word of entry `i` sits at `1032 + n * 24 + i * 4`.
+pub tables-offset-at : (es : List Entry) (checksum : List ℕ) (i : ℕ) (e : Entry)
+    → ids_ok es
+    → get_elem? es i ≡ Some e
+    → (e.offset < 2147483648) ⊎ (large_count (take i es) < 2147483648)
+    → word_at (idx_tables es checksum) (1032 + length es * 24 + i * 4)
+      ≡ Some (written-offset e (large_count (take i es)))
+tables-offset-at es checksum i e ok found room =
+  let front = (((idx_header ++ fanout_bytes es 256) ++ ids_bytes es) ++ crc_bytes es) in
+  let rest = after-off es checksum in
+  let front-len : length front ≡ 1032 + length es * 24 = length-crc-front es ok in
+  let within : i < length es = at_bound es i found in
+  let space : i * 4 + 4 ≤ length (offset_bytes es 0) =
+    omega only (length-offset es 0, within) in
+  let placed : word_at ((front ++ offset_bytes es 0) ++ rest) (length front + i * 4)
+      ≡ word_at (offset_bytes es 0) (i * 4) =
+    word-in front (offset_bytes es 0) rest (i * 4) space in
+  let at : length front + i * 4 ≡ 1032 + length es * 24 + i * 4 =
+    ap (λ n. n + i * 4) front-len in
+  subst (λ bs. word_at bs (1032 + length es * 24 + i * 4)
+      ≡ Some (written-offset e (large_count (take i es))))
+    (sym (tables-off es checksum))
+    (subst (λ n. word_at ((front ++ offset_bytes es 0) ++ rest) n
+        ≡ Some (written-offset e (large_count (take i es)))) at
+      (placed ∙ offset-at es i e found room))
+
+length-off-front : (es : List Entry) → ids_ok es
+    → length ((((idx_header ++ fanout_bytes es 256) ++ ids_bytes es) ++ crc_bytes es)
+        ++ offset_bytes es 0)
+      ≡ 1032 + length es * 28
+length-off-front es ok =
+  length-append (((idx_header ++ fanout_bytes es 256) ++ ids_bytes es) ++ crc_bytes es)
+      (offset_bytes es 0)
+    ∙ ap (λ n. length (((idx_header ++ fanout_bytes es 256) ++ ids_bytes es) ++ crc_bytes es) + n)
+        (length-offset es 0)
+    ∙ ap (λ n. n + 4 * length es) (length-crc-front es ok)
+    ∙ omega
+
+-- The 64-bit word of slot `slot` sits at `1032 + n * 28 + slot * 8`.
+pub tables-large-at : (es : List Entry) (checksum : List ℕ) (slot : ℕ) (o : ℕ)
+    → ids_ok es
+    → o < 18446744073709551616
+    → get_elem? (large_offsets es) slot ≡ Some o
+    → dword_at (idx_tables es checksum) (1032 + length es * 28 + slot * 8) ≡ Some o
+tables-large-at es checksum slot o ok small found =
+  let front = ((((idx_header ++ fanout_bytes es 256) ++ ids_bytes es) ++ crc_bytes es)
+      ++ offset_bytes es 0) in
+  let rest = checksum in
+  let front-len : length front ≡ 1032 + length es * 28 = length-off-front es ok in
+  let within : slot < large_count es = at_bound (large_offsets es) slot found in
+  let space : slot * 8 + 8 ≤ length (large_bytes (large_offsets es)) =
+    omega only (length-large (large_offsets es), within) in
+  let placed : dword_at ((front ++ large_bytes (large_offsets es)) ++ rest) (length front + slot * 8)
+      ≡ dword_at (large_bytes (large_offsets es)) (slot * 8) =
+    dword-in front (large_bytes (large_offsets es)) rest (slot * 8) space in
+  let at : length front + slot * 8 ≡ 1032 + length es * 28 + slot * 8 =
+    ap (λ n. n + slot * 8) front-len in
+  subst (λ bs. dword_at bs (1032 + length es * 28 + slot * 8) ≡ Some o)
+    (sym (tables-wide es checksum))
+    (subst (λ n. dword_at ((front ++ large_bytes (large_offsets es)) ++ rest) n ≡ Some o) at
+      (placed ∙ large-at (large_offsets es) slot o small found))
+
+tables-head : (es : List Entry) (checksum : List ℕ)
+    → idx_tables es checksum ≡ idx_header ++ (fanout_bytes es 256 ++ after-fan es checksum)
+tables-head es checksum =
+  tables-fan es checksum
+    ∙ sym (append_assoc idx_header (fanout_bytes es 256) (after-fan es checksum))
+
+head-byte : (es : List Entry) (checksum : List ℕ) (i b : ℕ)
+    → i < 8
+    → get_elem? idx_header i ≡ Some b
+    → get_elem? (idx_tables es checksum) i ≡ Some b
+head-byte es checksum i b below found =
+  ap (λ bs. get_elem? bs i) (tables-head es checksum)
+    ∙ at_front idx_header (fanout_bytes es 256 ++ after-fan es checksum) i
+        (omega only (below, length-header))
+    ∙ found
+
+pub tables-magic : (es : List Entry) (checksum : List ℕ)
+    → magic_ok (idx_tables es checksum) ≡ true
+unfolding magic_ok
+tables-magic es checksum =
+  let b0 = head-byte es checksum 0 255 (omega) refl in
+  let b1 = head-byte es checksum 1 116 (omega) refl in
+  let b2 = head-byte es checksum 2 79 (omega) refl in
+  let b3 = head-byte es checksum 3 99 (omega) refl in
+  grind (b0, b1, b2, b3)
+
+pub tables-version : (es : List Entry) (checksum : List ℕ)
+    → word_at (idx_tables es checksum) 4 ≡ Some 2
+tables-version es checksum =
+  let rest = fanout_bytes es 256 ++ after-fan es checksum in
+  let version : word_at idx_header 4 ≡ Some 2 = refl in
+  let at4 : word_at (idx_tables es checksum) 4 ≡ word_at idx_header 4 =
+    ap (λ bs. word_at bs 4) (tables-head es checksum)
+      ∙ subst (λ n. word_at (idx_header ++ rest) n ≡ word_at idx_header 4)
+          (add-zero 4)
+          (word-in [] idx_header rest 4 (omega only length-header)) in
+  at4 ∙ version
+
+pub tables-checksum : (es : List Entry) (checksum : List ℕ)
+    → ids_ok es
+    → length checksum ≡ 20
+    → take 20 (drop (1032 + length es * 28 + large_count es * 8) (idx_tables es checksum))
+      ≡ checksum
+tables-checksum es checksum ok twenty =
+  let front =
+    ((((idx_header ++ fanout_bytes es 256) ++ ids_bytes es) ++ crc_bytes es)
+      ++ offset_bytes es 0) ++ large_bytes (large_offsets es) in
+  let front-len : length front ≡ 1032 + length es * 28 + large_count es * 8 =
+    length-append
+        ((((idx_header ++ fanout_bytes es 256) ++ ids_bytes es) ++ crc_bytes es)
+          ++ offset_bytes es 0)
+        (large_bytes (large_offsets es))
+      ∙ ap (λ n. length
+            ((((idx_header ++ fanout_bytes es 256) ++ ids_bytes es) ++ crc_bytes es)
+              ++ offset_bytes es 0) + n)
+          (length-large (large_offsets es))
+      ∙ ap (λ n. n + 8 * large_count es) (length-off-front es ok)
+      ∙ omega in
+  let dropped : drop (length front) (idx_tables es checksum) ≡ checksum =
+    ap (drop (length front)) (tables-wide es checksum)
+      ∙ drop-append_of_le (length front) front checksum (omega)
+      ∙ ap (λ bs. bs ++ checksum) (drop_of_length-le front {i = length front} (omega))
+      ∙ drop-zero checksum in
+  ap (take 20) (ap (drop (1032 + length es * 28 + large_count es * 8)) (refl)
+      ∙ ap (λ n. drop n (idx_tables es checksum)) (sym front-len)
+      ∙ dropped)
+    ∙ take_of_length-le checksum {i = 20} (omega only twenty)
+
+-- ---- reading an offset back
+
+read-offset-open : (bs : List ℕ) (off_at large_at wide i : ℕ)
+    → read_offset bs off_at large_at wide i
+      ≡ elim (word_at bs (off_at + i * 4)) [
+          None ↦ None
+        | Some small ↦
+            cond (eqb (bit_and small 2147483648) 0) (Some small)
+              (cond (ltb (bit_and small 2147483647) wide)
+                (dword_at bs (large_at + bit_and small 2147483647 * 8))
+                None)
+        ]
+unfolding read_offset
+read-offset-open _ _ _ _ _ = refl
+
+slot-room : (es : List Entry) (i : ℕ) (e : Entry)
+    → get_elem? es i ≡ Some e
+    → 2147483648 ≤ e.offset
+    → large_count (take i es) < large_count es
+slot-room es i e found big =
+  let within : i < length es = at_bound es i found in
+  let opened : drop i es ≡ e ∷ drop (suc i) es = drop_at es i found in
+  let split : large_offsets es ≡ large_offsets (take i es) ++ large_offsets (drop i es) =
+    ap large_offsets (sym (take-append-drop i es))
+      ∙ large-append (take i es) (drop i es) in
+  let grown : large_count (drop i es) ≡ suc (large_count (drop (suc i) es)) =
+    let miss : ltb e.offset 2147483648 ≡ false =
+      (ltb-eq-false_iff e.offset 2147483648).1 big in
+    let opened-large : large_offsets (drop i es) ≡ e.offset ∷ large_offsets (drop (suc i) es) =
+      ap large_offsets opened ∙ large-cons e (drop (suc i) es) ∙ grind miss in
+    ap length opened-large ∙ omega in
+  let total : large_count es ≡ large_count (take i es) + large_count (drop i es) =
+    ap length split ∙ length-append (large_offsets (take i es)) (large_offsets (drop i es)) in
+  omega only (total, grown)
+
+pub tables-offset : (es : List Entry) (checksum : List ℕ) (i : ℕ) (e : Entry)
+    → ids_ok es
+    → entries_ok es
+    → wide_ok es
+    → get_elem? es i ≡ Some e
+    → read_offset (idx_tables es checksum)
+        (1032 + length es * 24) (1032 + length es * 28) (large_count es) i
+      ≡ Some e.offset
+tables-offset es checksum i e ids ok wide found =
+  let slot = large_count (take i es) in
+  let room : (e.offset < 2147483648) ⊎ (slot < 2147483648) =
+    elim (ltb-cases (ltb e.offset 2147483648)) [
+      inl hit ↦ inl ((ltb-eq-true_iff e.offset 2147483648).0 hit)
+    | inr _ ↦ inr (omega only (large-count-take-le es i, wide))
+    ] in
+  let word : word_at (idx_tables es checksum) (1032 + length es * 24 + i * 4)
+      ≡ Some (written-offset e slot) =
+    tables-offset-at es checksum i e ids found room in
+  read-offset-open (idx_tables es checksum)
+      (1032 + length es * 24) (1032 + length es * 28) (large_count es) i
+    ∙ subst (λ o. elim o [
+          None ↦ None
+        | Some small ↦
+            cond (eqb (bit_and small 2147483648) 0) (Some small)
+              (cond (ltb (bit_and small 2147483647) (large_count es))
+                (dword_at (idx_tables es checksum)
+                  (1032 + length es * 28 + bit_and small 2147483647 * 8))
+                None)
+        ] ≡ Some e.offset) (sym word)
+      (elim (ltb-cases (ltb e.offset 2147483648)) [
+        inl hit ↦
+          let small : e.offset < 2147483648 = (ltb-eq-true_iff e.offset 2147483648).0 hit in
+          let written : written-offset e slot ≡ e.offset = grind hit in
+          let clear : bit_and e.offset 2147483648 ≡ 0 = high-clear e.offset small in
+          let zero : eqb (bit_and e.offset 2147483648) 0 ≡ true =
+            (eqb-eq-true_iff _ 0).1 clear in
+          subst (λ n. elim (Some n) [
+                None ↦ None
+              | Some small ↦
+                  cond (eqb (bit_and small 2147483648) 0) (Some small)
+                    (cond (ltb (bit_and small 2147483647) (large_count es))
+                      (dword_at (idx_tables es checksum)
+                        (1032 + length es * 28 + bit_and small 2147483647 * 8))
+                      None)
+              ] ≡ Some e.offset) (sym written)
+            (grind zero)
+      | inr miss ↦
+          let big : 2147483648 ≤ e.offset = (ltb-eq-false_iff e.offset 2147483648).0 miss in
+          let written : written-offset e slot ≡ bit_or 2147483648 slot = grind miss in
+          let slot-small : slot < 2147483648 =
+            omega only (large-count-take-le es i, wide) in
+          let high : bit_and (bit_or 2147483648 slot) 2147483648 ≢ 0 = slot-high slot in
+          let nonzero : eqb (bit_and (bit_or 2147483648 slot) 2147483648) 0 ≡ false =
+            (eqb-eq-false_iff _ 0).1 high in
+          let low : bit_and (bit_or 2147483648 slot) 2147483647 ≡ slot = slot-low slot slot-small in
+          let inside : slot < large_count es = slot-room es i e found big in
+          let fits : ltb slot (large_count es) ≡ true = (ltb-eq-true_iff _ _).1 inside in
+          let stored : get_elem? (large_offsets es) slot ≡ Some e.offset =
+            large-slot es i e found big in
+          let bound : e.offset < 18446744073709551616 = (entry-ok-at es i e ok found).3 in
+          let read : dword_at (idx_tables es checksum) (1032 + length es * 28 + slot * 8)
+              ≡ Some e.offset =
+            tables-large-at es checksum slot e.offset ids bound stored in
+          subst (λ n. elim (Some n) [
+                None ↦ None
+              | Some small ↦
+                  cond (eqb (bit_and small 2147483648) 0) (Some small)
+                    (cond (ltb (bit_and small 2147483647) (large_count es))
+                      (dword_at (idx_tables es checksum)
+                        (1032 + length es * 28 + bit_and small 2147483647 * 8))
+                      None)
+              ] ≡ Some e.offset) (sym written)
+            (grind (nonzero, low, fits, read))
+      ])
+
+-- ---- rows
+
+pick : (es : List Entry) (i : ℕ) → i < length es → Entry
+pick [] i below = absurd (omega only below)
+pick (e ∷ _) zero _ = e
+pick (_ ∷ es) (suc i) below = pick es i (omega only below)
+
+pick-is : (es : List Entry) (i : ℕ) (below : i < length es)
+    → get_elem? es i ≡ Some (pick es i below)
+unfolding pick
+pick-is [] i below = absurd (omega only below)
+pick-is (_ ∷ _) zero _ = refl
+pick-is (_ ∷ es) (suc i) below = pick-is es i (omega only below)
+
+rows-open : (bs : List ℕ) (n left crc_at off_at large_at wide : ℕ)
+    → read_rows bs n (suc left) crc_at off_at large_at wide
+      ≡ elim (word_at bs (crc_at + (n - suc left) * 4)) [
+          None ↦ None
+        | Some crc ↦
+            elim (read_offset bs off_at large_at wide (n - suc left)) [
+              None ↦ None
+            | Some offset ↦
+                elim (read_rows bs n left crc_at off_at large_at wide) [
+                  None ↦ None
+                | Some rest ↦
+                    Some (row (take 20 (drop (1032 + (n - suc left) * 20) bs)) offset crc ∷ rest)
+                ]
+            ]
+        ]
+unfolding read_rows
+rows-open _ _ _ _ _ _ _ = refl
+
+rows-zero : (bs : List ℕ) (n crc_at off_at large_at wide : ℕ)
+    → read_rows bs n zero crc_at off_at large_at wide ≡ Some []
+unfolding read_rows
+rows-zero _ _ _ _ _ _ = refl
+
+drop-all : (es : List Entry) → drop (length es) es ≡ []
+drop-all es = drop_of_length-le es {i = length es} (omega)
+
+-- Reading `left` rows from the end recovers those entries.
+rows-read : (es : List Entry) (checksum : List ℕ) (left : ℕ)
+    → left ≤ length es
+    → ids_ok es
+    → entries_ok es
+    → wide_ok es
+    → read_rows (idx_tables es checksum) (length es) left
+        (1032 + length es * 20) (1032 + length es * 24) (1032 + length es * 28)
+        (large_count es)
+      ≡ Some (rows_of (drop (length es - left) es))
+unfolding pick
+rows-read es checksum zero _ _ _ _ =
+  let past : length es - zero ≡ length es = sub-zero (length es) in
+  rows-zero (idx_tables es checksum) (length es)
+      (1032 + length es * 20) (1032 + length es * 24) (1032 + length es * 28)
+      (large_count es)
+    ∙ ap (λ rest. Some (rows_of rest)) (sym (ap (λ n. drop n es) past ∙ drop-all es))
+    ∙ refl
+rows-read es checksum (suc left) within ids ok wide =
+  let n = length es in
+  let i = n - suc left in
+  let below : i < n = omega only within in
+  let e = pick es i below in
+  let found : get_elem? es i ≡ Some e = pick-is es i below in
+  let fields : entry_ok e = entry-ok-at es i e ok found in
+  let crc : word_at (idx_tables es checksum) (1032 + n * 20 + i * 4) ≡ Some e.crc32 =
+    tables-crc-at es checksum i e ids fields.2 found in
+  let offset : read_offset (idx_tables es checksum)
+      (1032 + n * 24) (1032 + n * 28) (large_count es) i ≡ Some e.offset =
+    tables-offset es checksum i e ids ok wide found in
+  let ident : take 20 (drop (1032 + i * 20) (idx_tables es checksum)) ≡ e.oid.bytes =
+    tables-id es checksum i e ids found in
+  let rest-within : left ≤ n = omega only within in
+  let rest : read_rows (idx_tables es checksum) n left
+      (1032 + n * 20) (1032 + n * 24) (1032 + n * 28) (large_count es)
+      ≡ Some (rows_of (drop (n - left) es)) =
+    rows-read es checksum left rest-within ids ok wide in
+  let next : n - left ≡ suc i = omega only within in
+  let opened : drop i es ≡ e ∷ drop (suc i) es = drop_at es i found in
+  let later : rows_of (drop (suc i) es) ≡ rows_of (drop (n - left) es) =
+    ap (λ k. rows_of (drop k es)) (sym next) in
+  let rows : rows_of (drop i es) ≡ row_of e ∷ rows_of (drop (n - left) es) =
+    ap rows_of opened ∙ ap (λ more. row_of e ∷ more) later in
+  rows-open (idx_tables es checksum) n left
+      (1032 + n * 20) (1032 + n * 24) (1032 + n * 28) (large_count es)
+    ∙ subst (λ o. elim o [
+          None ↦ None
+        | Some c ↦
+            elim (read_offset (idx_tables es checksum) (1032 + n * 24) (1032 + n * 28)
+                (large_count es) i) [
+              None ↦ None
+            | Some off ↦
+                elim (read_rows (idx_tables es checksum) n left
+                    (1032 + n * 20) (1032 + n * 24) (1032 + n * 28) (large_count es)) [
+                  None ↦ None
+                | Some more ↦
+                    Some (row (take 20 (drop (1032 + i * 20) (idx_tables es checksum))) off c
+                      ∷ more)
+                ]
+            ]
+        ] ≡ Some (rows_of (drop i es))) (sym crc)
+      (subst (λ o. elim o [
+            None ↦ None
+          | Some off ↦
+              elim (read_rows (idx_tables es checksum) n left
+                  (1032 + n * 20) (1032 + n * 24) (1032 + n * 28) (large_count es)) [
+                None ↦ None
+              | Some more ↦
+                  Some (row (take 20 (drop (1032 + i * 20) (idx_tables es checksum))) off e.crc32
+                    ∷ more)
+              ]
+          ] ≡ Some (rows_of (drop i es))) (sym offset)
+        (subst (λ o. elim o [
+              None ↦ None
+            | Some more ↦
+                Some (row (take 20 (drop (1032 + i * 20) (idx_tables es checksum))) e.offset e.crc32
+                  ∷ more)
+            ] ≡ Some (rows_of (drop i es))) (sym rest)
+          (ap (λ id. Some (row id e.offset e.crc32 ∷ rows_of (drop (n - left) es))) ident
+            ∙ ap Some (sym rows))))
+
+decode-open : (bs : List ℕ)
+    → idx_decode_tables bs
+      ≡ cond (ltb (length bs) 8) None
+          (cond (not (magic_ok bs)) None (decode_version bs))
+unfolding idx_decode_tables
+decode-open _ = refl
+
+version-open : (bs : List ℕ)
+    → decode_version bs
+      ≡ elim (word_at bs 4) [
+          None ↦ None
+        | Some version ↦
+            cond (not (eqb version 2)) None
+              (cond (ltb (length bs) 1032) None (decode_fanout bs))
+        ]
+unfolding decode_version
+version-open _ = refl
+
+counted-open : (bs : List ℕ) (n : ℕ)
+    → decode_counted bs n
+      ≡ cond (ltb (length bs) (1032 + n * 28 + 20)) None
+          (cond (not (eqb ((length bs - (1032 + n * 28 + 20)) % 8) 0)) None
+            (cond (ltb n ((length bs - (1032 + n * 28 + 20)) / 8)) None
+              (decode_wide bs n ((length bs - (1032 + n * 28 + 20)) / 8))))
+unfolding decode_counted
+counted-open _ _ = refl
+
+wide-open : (bs : List ℕ) (n wide : ℕ)
+    → decode_wide bs n wide
+      ≡ cond (not (eqb (1032 + n * 28 + wide * 8 + 20) (length bs))) None
+          (elim (read_rows bs n n (1032 + n * 20) (1032 + n * 24) (1032 + n * 28) wide) [
+            None ↦ None
+          | Some rows ↦ Some (rows, take 20 (drop (1032 + n * 28 + wide * 8) bs))
+          ])
+unfolding decode_wide
+wide-open _ _ _ = refl
+
+decode-rows : (bs : List ℕ) (n wide : ℕ)
+    → 1032 ≤ length bs
+    → magic_ok bs ≡ true
+    → word_at bs 4 ≡ Some 2
+    → read_fanout bs 0 256 0 ≡ Some n
+    → 1032 + n * 28 + 20 ≤ length bs
+    → (length bs - (1032 + n * 28 + 20)) % 8 ≡ 0
+    → (length bs - (1032 + n * 28 + 20)) / 8 ≡ wide
+    → wide ≤ n
+    → 1032 + n * 28 + wide * 8 + 20 ≡ length bs
+    → idx_decode_tables bs
+      ≡ elim (read_rows bs n n (1032 + n * 20) (1032 + n * 24) (1032 + n * 28) wide) [
+          None ↦ None
+        | Some rows ↦ Some (rows, take 20 (drop (1032 + n * 28 + wide * 8) bs))
+        ]
+unfolding decode_fanout
+decode-rows bs n wide long magic version fan room aligned sized within exact =
+  let short : ltb (length bs) 8 ≡ false = (ltb-eq-false_iff (length bs) 8).1 (omega only long) in
+  let opened : idx_decode_tables bs ≡ cond (not (magic_ok bs)) None (decode_version bs) =
+    decode-open bs ∙ grind short in
+  let headed : idx_decode_tables bs ≡ decode_version bs = opened ∙ grind magic in
+  let wide-enough : ltb (length bs) 1032 ≡ false = (ltb-eq-false_iff (length bs) 1032).1 long in
+  let fanout : decode_fanout bs ≡ decode_counted bs n =
+    subst (λ o. elim o [ None ↦ None | Some got ↦ decode_counted bs got ] ≡ decode_counted bs n)
+      (sym fan) refl in
+  let versioned : idx_decode_tables bs ≡ decode_fanout bs =
+    headed ∙ version-open bs
+      ∙ subst (λ o. elim o [
+            None ↦ None
+          | Some got ↦
+              cond (not (eqb got 2)) None
+                (cond (ltb (length bs) 1032) None (decode_fanout bs))
+          ] ≡ decode_fanout bs) (sym version) (grind wide-enough) in
+  let fixed : ltb (length bs) (1032 + n * 28 + 20) ≡ false =
+    (ltb-eq-false_iff (length bs) (1032 + n * 28 + 20)).1 room in
+  let rem : eqb ((length bs - (1032 + n * 28 + 20)) % 8) 0 ≡ true =
+    (eqb-eq-true_iff _ 0).1 aligned in
+  let fits : ltb n ((length bs - (1032 + n * 28 + 20)) / 8) ≡ false =
+    ap (λ w. ltb n w) sized ∙ (ltb-eq-false_iff n wide).1 within in
+  let after-fixed : decode_counted bs n
+      ≡ cond (not (eqb ((length bs - (1032 + n * 28 + 20)) % 8) 0)) None
+          (cond (ltb n ((length bs - (1032 + n * 28 + 20)) / 8)) None
+            (decode_wide bs n ((length bs - (1032 + n * 28 + 20)) / 8))) =
+    counted-open bs n ∙ grind fixed in
+  let after-rem : decode_counted bs n
+      ≡ cond (ltb n ((length bs - (1032 + n * 28 + 20)) / 8)) None
+          (decode_wide bs n ((length bs - (1032 + n * 28 + 20)) / 8)) =
+    after-fixed ∙ grind rem in
+  let counted : decode_counted bs n ≡ decode_wide bs n wide =
+    after-rem ∙ grind fits ∙ ap (decode_wide bs n) sized in
+  let same : eqb (1032 + n * 28 + wide * 8 + 20) (length bs) ≡ true =
+    (eqb-eq-true_iff _ _).1 exact in
+  let wide-read : decode_wide bs n wide
+      ≡ elim (read_rows bs n n (1032 + n * 20) (1032 + n * 24) (1032 + n * 28) wide) [
+          None ↦ None
+        | Some got ↦ Some (got, take 20 (drop (1032 + n * 28 + wide * 8) bs))
+        ] =
+    wide-open bs n wide ∙ grind same in
+  versioned ∙ fanout ∙ counted ∙ wide-read
+
+-- Decoding the tables that the writer emits recovers the rows and the pack checksum.
+pub tables-decode : (es : List Entry) (checksum : List ℕ)
+    → entries_ok es
+    → length es ≤ 4294967295
+    → wide_ok es
+    → length checksum ≡ 20
+    → idx_decode_tables (idx_tables es checksum) ≡ Some (rows_of es, checksum)
+tables-decode es checksum ok bound wide twenty =
+  let ids : ids_ok es = ids-of-entries es ok in
+  let n = length es in
+  let w = large_count es in
+  let sized : length (idx_tables es checksum) ≡ 1032 + n * 28 + w * 8 + 20 =
+    length-tables es checksum ids twenty in
+  let long : 1032 ≤ length (idx_tables es checksum) = omega only sized in
+  let room : 1032 + n * 28 + 20 ≤ length (idx_tables es checksum) = omega only sized in
+  let extra : length (idx_tables es checksum) - (1032 + n * 28 + 20) ≡ w * 8 =
+    ap (λ len. len - (1032 + n * 28 + 20)) sized ∙ omega in
+  let aligned : (length (idx_tables es checksum) - (1032 + n * 28 + 20)) % 8 ≡ 0 =
+    ap (λ k. k % 8) extra ∙ mul-mod_left w 8 in
+  let divided : (length (idx_tables es checksum) - (1032 + n * 28 + 20)) / 8 ≡ w =
+    ap (λ k. k / 8) extra ∙ mul-div_left w {n = 8} (omega) in
+  let within : w ≤ n = large-count-le-length es in
+  let exact : 1032 + n * 28 + w * 8 + 20 ≡ length (idx_tables es checksum) = sym sized in
+  let rows : read_rows (idx_tables es checksum) n n
+      (1032 + n * 20) (1032 + n * 24) (1032 + n * 28) w
+      ≡ Some (rows_of es) =
+    rows-read es checksum n (omega) ids ok wide
+      ∙ ap (λ k. Some (rows_of (drop k es))) (let gone : n - n ≡ 0 = omega in gone)
+      ∙ ap (λ rest. Some (rows_of rest)) (drop-zero es) in
+  let decoded : idx_decode_tables (idx_tables es checksum)
+      ≡ elim (read_rows (idx_tables es checksum) n n
+            (1032 + n * 20) (1032 + n * 24) (1032 + n * 28) w)
+          as (λ _. Option (List Row × List ℕ)) [
+          None ↦ None
+        | Some got ↦ Some (got, take 20 (drop (1032 + n * 28 + w * 8) (idx_tables es checksum)))
+        ] =
+    decode-rows (idx_tables es checksum) n w long (tables-magic es checksum)
+      (tables-version es checksum) (tables-fanout es checksum ok bound) room aligned divided
+      within exact in
+  decoded
+    ∙ subst (λ o. elim o as (λ _. Option (List Row × List ℕ)) [
+          None ↦ None
+        | Some got ↦ Some (got, take 20 (drop (1032 + n * 28 + w * 8) (idx_tables es checksum)))
+        ] ≡ Some (rows_of es, checksum))
+      (sym rows)
+      (ap (λ sum. Some (rows_of es, sum)) (tables-checksum es checksum ids twenty))

@@ -1,0 +1,358 @@
+-- Layout lemmas for the version 2 index tables.
+
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Numbers.Bits use big_endian
+from Rattle.exo_pack_rt.crate.proofs.Fan use
+    nth-replicate, nth-set-other, nth-set-same, nth-some
+from Rattle.exo_pack_rt.specs use nth_or_zero, sum_prefix
+from Rattle.exo_pack_rt.specs.Idx use
+    be4, be8, bucket, crc_bytes, fanout_bytes, first_of, ids_bytes, large_bytes,
+    large_count, large_offsets, offset_bytes, running
+from Rattle.exo_pack_rt.types use Entry
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, bit_or, cond, eqb, false, length, ltb, true, ℕ,
+    ◌+◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, refl
+from native.Bool use eqb-eq-false_iff, eqb-eq-true_iff, ltb-eq-false_iff, ltb-eq-true_iff
+from native.List use
+    get_elem?, get_elem?-eq-get_or, get_or, length-append, replicate, set, take,
+    take-length, take-suc
+from native.Nat use zero-add
+from std.List use [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, sym, ◌∙◌
+
+pub take-zero : {A : Type 0} → (xs : List A) → take 0 xs ≡ []
+take-zero [] = refl
+take-zero (_ ∷ _) = refl
+
+pub get-or-some : {A : Type 0} → (xs : List A) (i : ℕ) (d x : A)
+    → get_elem? xs i ≡ Some x → get_or xs i d ≡ x
+get-or-some xs i d x found =
+  let below : i < length xs = at_bound xs i found in
+  let same : get_elem? xs i ≡ Some (get_or xs i d) = get_elem?-eq-get_or xs d below in
+  grind (found, same)
+
+pub take-step : {A : Type 0} → (xs : List A) (i : ℕ) (d x : A)
+    → i < length xs
+    → get_elem? xs i ≡ Some x
+    → take (suc i) xs ≡ take i xs ++ [ x ]
+take-step xs i d x below found =
+  take-suc xs i d below ∙ ap (λ y. take i xs ++ [ y ]) (get-or-some xs i d x found)
+
+pub take-all : {A : Type 0} → (xs : List A) (i : ℕ) → i ≡ length xs → take i xs ≡ xs
+take-all xs i same = ap (λ n. take n xs) same ∙ take-length xs
+
+pub length-be4 : (n : ℕ) → length (be4 n) ≡ 4
+length-be4 n = refl
+
+pub length-be8 : (n : ℕ) → length (be8 n) ≡ 8
+length-be8 n = refl
+
+pub bucket-nil : (b : ℕ) → bucket [] b ≡ 0
+bucket-nil b = refl
+
+pub bucket-cons : (e : Entry) (es : List Entry) (b : ℕ)
+    → bucket (e ∷ es) b ≡ cond (eqb (first_of e) b) 1 0 + bucket es b
+bucket-cons e es b = refl
+
+pub bucket-append : (xs ys : List Entry) (b : ℕ)
+    → bucket (xs ++ ys) b ≡ bucket xs b + bucket ys b
+bucket-append [] ys b = omega
+bucket-append (e ∷ xs) ys b =
+  bucket-cons e (xs ++ ys) b
+    ∙ ap (λ n. cond (eqb (first_of e) b) 1 0 + n) (bucket-append xs ys b)
+    ∙ omega
+    ∙ ap (λ n. n + bucket ys b) (sym (bucket-cons e xs b))
+
+pub bucket-snoc : (xs : List Entry) (e : Entry) (b : ℕ)
+    → bucket (xs ++ [ e ]) b ≡ bucket xs b + cond (eqb (first_of e) b) 1 0
+bucket-snoc xs e b =
+  let one : bucket [ e ] b ≡ cond (eqb (first_of e) b) 1 0 =
+    bucket-cons e [] b ∙ ap (λ n. cond (eqb (first_of e) b) 1 0 + n) (bucket-nil b) ∙ omega in
+  bucket-append xs [ e ] b ∙ ap (λ n. bucket xs b + n) one
+
+pub first-of-byte : (e : Entry) (b : ℕ)
+    → get_elem? e.oid.bytes 0 ≡ Some b → first_of e ≡ b
+first-of-byte e b found = grind found
+
+pub counts-init : (es : List Entry) (b : ℕ) → b < 256
+    → nth_or_zero (replicate 256 0) b ≡ bucket (take 0 es) b
+counts-init es b below =
+  nth-replicate 256 b below
+    ∙ sym (ap (λ xs. bucket xs b) (take-zero es) ∙ bucket-nil b)
+
+pub counts-bump : (fanout : List ℕ) (es : List Entry) (i b : ℕ) (e : Entry) (c : ℕ)
+    → i < length es
+    → get_elem? es i ≡ Some e
+    → b < 256
+    → get_elem? fanout b ≡ Some c
+    → first_of e ≡ b
+    → ((k : ℕ) → k < 256 → nth_or_zero fanout k ≡ bucket (take i es) k)
+    → nth_or_zero (set fanout b (c + 1)) b ≡ bucket (take (suc i) es) b
+counts-bump fanout es i b e c inside found below got first counted =
+  let stepped : take (suc i) es ≡ take i es ++ [ e ] = take-step es i e e inside found in
+  let bumped : nth_or_zero (set fanout b (c + 1)) b ≡ c + 1 =
+    nth-set-same fanout b (c + 1) (at_bound fanout b got) in
+  let old : nth_or_zero fanout b ≡ c = nth-some fanout b c got in
+  let was : c ≡ bucket (take i es) b = sym old ∙ counted b below in
+  let hit : eqb (first_of e) b ≡ true = (eqb-eq-true_iff (first_of e) b).1 first in
+  let one : cond (eqb (first_of e) b) 1 0 ≡ 1 = grind hit in
+  bumped
+    ∙ ap (λ n. n + 1) was
+    ∙ sym (ap (λ xs. bucket xs b) stepped
+        ∙ bucket-snoc (take i es) e b
+        ∙ ap (λ t. bucket (take i es) b + t) one
+        ∙ omega)
+
+pub counts-keep : (fanout : List ℕ) (es : List Entry) (i b k : ℕ) (e : Entry) (c : ℕ)
+    → i < length es
+    → get_elem? es i ≡ Some e
+    → k < 256
+    → k ≢ b
+    → first_of e ≡ b
+    → ((j : ℕ) → j < 256 → nth_or_zero fanout j ≡ bucket (take i es) j)
+    → nth_or_zero (set fanout b (c + 1)) k ≡ bucket (take (suc i) es) k
+counts-keep fanout es i b k e c inside found below differs first counted =
+  let stepped : take (suc i) es ≡ take i es ++ [ e ] = take-step es i e e inside found in
+  let kept : nth_or_zero (set fanout b (c + 1)) k ≡ nth_or_zero fanout k =
+    nth-set-other fanout b k (c + 1) differs in
+  let miss : eqb (first_of e) k ≡ false =
+    (eqb-eq-false_iff (first_of e) k).1 (λ same. differs (sym same ∙ first)) in
+  let zeroed : cond (eqb (first_of e) k) 1 0 ≡ 0 = grind miss in
+  kept
+    ∙ counted k below
+    ∙ sym (ap (λ xs. bucket xs k) stepped
+        ∙ bucket-snoc (take i es) e k
+        ∙ ap (λ t. bucket (take i es) k + t) zeroed
+        ∙ omega)
+
+pub running-zero : (es : List Entry) → running es 0 ≡ 0
+running-zero es = refl
+
+pub running-suc : (es : List Entry) (k : ℕ) → running es (suc k) ≡ running es k + bucket es k
+running-suc es k = refl
+
+pub fanout-bytes-suc : (es : List Entry) (k : ℕ)
+    → fanout_bytes es (suc k) ≡ fanout_bytes es k ++ be4 (running es (suc k))
+fanout-bytes-suc es k = refl
+
+pub fanout-bytes-zero : (es : List Entry) → fanout_bytes es 0 ≡ []
+fanout-bytes-zero es = refl
+
+pub ids-nil : ids_bytes [] ≡ []
+ids-nil = refl
+
+pub ids-cons : (e : Entry) (es : List Entry) → ids_bytes (e ∷ es) ≡ e.oid.bytes ++ ids_bytes es
+ids-cons e es = refl
+
+pub ids-append : (xs ys : List Entry) → ids_bytes (xs ++ ys) ≡ ids_bytes xs ++ ids_bytes ys
+ids-append [] ys = refl
+ids-append (e ∷ xs) ys =
+  ids-cons e (xs ++ ys)
+    ∙ ap (λ rest. e.oid.bytes ++ rest) (ids-append xs ys)
+    ∙ sym (append_assoc e.oid.bytes (ids_bytes xs) (ids_bytes ys))
+    ∙ ap (λ front. front ++ ids_bytes ys) (sym (ids-cons e xs))
+
+pub ids-snoc : (xs : List Entry) (e : Entry) → ids_bytes (xs ++ [ e ]) ≡ ids_bytes xs ++ e.oid.bytes
+ids-snoc xs e =
+  ids-append xs [ e ]
+    ∙ ap (λ rest. ids_bytes xs ++ rest) (ids-cons e [] ∙ append-nil e.oid.bytes)
+
+pub crc-nil : crc_bytes [] ≡ []
+crc-nil = refl
+
+pub crc-cons : (e : Entry) (es : List Entry) → crc_bytes (e ∷ es) ≡ be4 e.crc32 ++ crc_bytes es
+crc-cons e es = refl
+
+pub crc-append : (xs ys : List Entry) → crc_bytes (xs ++ ys) ≡ crc_bytes xs ++ crc_bytes ys
+crc-append [] ys = refl
+crc-append (e ∷ xs) ys =
+  crc-cons e (xs ++ ys)
+    ∙ ap (λ rest. be4 e.crc32 ++ rest) (crc-append xs ys)
+    ∙ sym (append_assoc (be4 e.crc32) (crc_bytes xs) (crc_bytes ys))
+    ∙ ap (λ front. front ++ crc_bytes ys) (sym (crc-cons e xs))
+
+pub crc-snoc : (xs : List Entry) (e : Entry) → crc_bytes (xs ++ [ e ]) ≡ crc_bytes xs ++ be4 e.crc32
+crc-snoc xs e =
+  crc-append xs [ e ]
+    ∙ ap (λ rest. crc_bytes xs ++ rest) (crc-cons e [] ∙ append-nil (be4 e.crc32))
+
+ltb-cases : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+ltb-cases true = inl refl
+ltb-cases false = inr refl
+
+pub large-nil : large_offsets [] ≡ []
+large-nil = refl
+
+pub large-cons : (e : Entry) (es : List Entry)
+    → large_offsets (e ∷ es)
+      ≡ cond (ltb e.offset 2147483648) (large_offsets es) (e.offset ∷ large_offsets es)
+large-cons e es = refl
+
+pub large-append : (xs ys : List Entry)
+    → large_offsets (xs ++ ys) ≡ large_offsets xs ++ large_offsets ys
+large-append [] ys = refl
+large-append (e ∷ xs) ys =
+  large-cons e (xs ++ ys)
+    ∙ elim (ltb-cases (ltb e.offset 2147483648)) [
+        inl hit ↦
+          grind hit
+            ∙ large-append xs ys
+            ∙ sym (ap (λ rest. rest ++ large_offsets ys) (large-cons e xs ∙ grind hit))
+      | inr miss ↦
+          let opened : large_offsets (e ∷ (xs ++ ys)) ≡ e.offset ∷ large_offsets (xs ++ ys) =
+            grind miss in
+          let closed : large_offsets (e ∷ xs) ≡ e.offset ∷ large_offsets xs =
+            large-cons e xs ∙ grind miss in
+          opened
+            ∙ ap (λ rest. e.offset ∷ rest) (large-append xs ys)
+            ∙ sym (ap (λ rest. rest ++ large_offsets ys) closed)
+      ]
+
+pub large-snoc-small : (xs : List Entry) (e : Entry)
+    → e.offset < 2147483648
+    → large_offsets (xs ++ [ e ]) ≡ large_offsets xs
+large-snoc-small xs e small =
+  large-append xs [ e ]
+    ∙ ap (λ rest. large_offsets xs ++ rest)
+        (large-cons e [] ∙ grind ((ltb-eq-true_iff e.offset 2147483648).1 small) ∙ large-nil)
+    ∙ append-nil (large_offsets xs)
+
+pub large-snoc-big : (xs : List Entry) (e : Entry)
+    → 2147483648 ≤ e.offset
+    → large_offsets (xs ++ [ e ]) ≡ large_offsets xs ++ [ e.offset ]
+large-snoc-big xs e big =
+  let not_lt : ltb e.offset 2147483648 ≡ false =
+    (ltb-eq-false_iff e.offset 2147483648).1 big in
+  large-append xs [ e ]
+    ∙ ap (λ rest. large_offsets xs ++ rest)
+        (large-cons e [] ∙ grind not_lt ∙ ap (λ rest. e.offset ∷ rest) large-nil)
+
+pub large-count-nil : large_count [] ≡ 0
+large-count-nil = ap length large-nil
+
+pub large-count-cons-small : (e : Entry) (es : List Entry)
+    → ltb e.offset 2147483648 ≡ true → large_count (e ∷ es) ≡ large_count es
+large-count-cons-small e es hit = ap length (large-cons e es ∙ grind hit)
+
+pub large-count-cons-big : (e : Entry) (es : List Entry)
+    → ltb e.offset 2147483648 ≡ false → large_count (e ∷ es) ≡ suc (large_count es)
+large-count-cons-big e es miss =
+  let opened : large_offsets (e ∷ es) ≡ e.offset ∷ large_offsets es =
+    large-cons e es ∙ grind miss in
+  ap length opened ∙ omega
+
+pub large-count-snoc-small : (xs : List Entry) (e : Entry)
+    → e.offset < 2147483648 → large_count (xs ++ [ e ]) ≡ large_count xs
+large-count-snoc-small xs e small = ap length (large-snoc-small xs e small)
+
+pub large-count-snoc-big : (xs : List Entry) (e : Entry)
+    → 2147483648 ≤ e.offset → large_count (xs ++ [ e ]) ≡ suc (large_count xs)
+large-count-snoc-big xs e big =
+  ap length (large-snoc-big xs e big) ∙ length-append (large_offsets xs) [ e.offset ] ∙ omega
+
+pub offset-nil : (slot : ℕ) → offset_bytes [] slot ≡ []
+offset-nil slot = refl
+
+pub offset-cons : (e : Entry) (es : List Entry) (slot : ℕ)
+    → offset_bytes (e ∷ es) slot
+      ≡ cond (ltb e.offset 2147483648)
+          (be4 e.offset ++ offset_bytes es slot)
+          (be4 (bit_or 2147483648 slot) ++ offset_bytes es (suc slot))
+offset-cons e es slot = refl
+
+pub offset-append : (xs ys : List Entry) (slot : ℕ)
+    → offset_bytes (xs ++ ys) slot
+      ≡ offset_bytes xs slot ++ offset_bytes ys (slot + large_count xs)
+offset-append [] ys slot =
+  ap (λ n. offset_bytes ys n) (sym (omega only large-count-nil))
+offset-append (e ∷ xs) ys slot =
+  offset-cons e (xs ++ ys) slot
+    ∙ elim (ltb-cases (ltb e.offset 2147483648)) [
+        inl hit ↦
+          let opened : offset_bytes (e ∷ (xs ++ ys)) slot
+              ≡ be4 e.offset ++ offset_bytes (xs ++ ys) slot = grind hit in
+          let closed : offset_bytes (e ∷ xs) slot
+              ≡ be4 e.offset ++ offset_bytes xs slot =
+            offset-cons e xs slot ∙ grind hit in
+          let same : large_count (e ∷ xs) ≡ large_count xs =
+            large-count-cons-small e xs hit in
+          opened
+            ∙ ap (λ rest. be4 e.offset ++ rest) (offset-append xs ys slot)
+            ∙ sym (append_assoc (be4 e.offset) (offset_bytes xs slot)
+                (offset_bytes ys (slot + large_count xs)))
+            ∙ ap (λ front. front ++ offset_bytes ys (slot + large_count xs)) (sym closed)
+            ∙ ap (λ n. offset_bytes (e ∷ xs) slot ++ offset_bytes ys n)
+                (ap (λ c. slot + c) (sym same))
+      | inr miss ↦
+          let opened : offset_bytes (e ∷ (xs ++ ys)) slot
+              ≡ be4 (bit_or 2147483648 slot) ++ offset_bytes (xs ++ ys) (suc slot) =
+            grind miss in
+          let closed : offset_bytes (e ∷ xs) slot
+              ≡ be4 (bit_or 2147483648 slot) ++ offset_bytes xs (suc slot) =
+            offset-cons e xs slot ∙ grind miss in
+          let grown : large_count (e ∷ xs) ≡ suc (large_count xs) =
+            large-count-cons-big e xs miss in
+          opened
+            ∙ ap (λ rest. be4 (bit_or 2147483648 slot) ++ rest)
+                (offset-append xs ys (suc slot))
+            ∙ sym (append_assoc (be4 (bit_or 2147483648 slot)) (offset_bytes xs (suc slot))
+                (offset_bytes ys (suc slot + large_count xs)))
+            ∙ ap (λ front. front ++ offset_bytes ys (suc slot + large_count xs)) (sym closed)
+            ∙ ap (λ n. offset_bytes (e ∷ xs) slot ++ offset_bytes ys n)
+                (omega only grown)
+      ]
+
+pub offset-snoc : (xs : List Entry) (e : Entry)
+    → offset_bytes (xs ++ [ e ]) 0
+      ≡ offset_bytes xs 0 ++ offset_bytes [ e ] (large_count xs)
+offset-snoc xs e =
+  offset-append xs [ e ] 0
+    ∙ ap (λ n. offset_bytes xs 0 ++ offset_bytes [ e ] n) (zero-add (large_count xs))
+
+pub offset-one-small : (e : Entry) (slot : ℕ)
+    → e.offset < 2147483648 → offset_bytes [ e ] slot ≡ be4 e.offset
+offset-one-small e slot small =
+  offset-cons e [] slot
+    ∙ grind ((ltb-eq-true_iff e.offset 2147483648).1 small)
+    ∙ ap (λ rest. be4 e.offset ++ rest) (offset-nil slot)
+    ∙ append-nil (be4 e.offset)
+
+pub offset-one-big : (e : Entry) (slot : ℕ)
+    → 2147483648 ≤ e.offset → offset_bytes [ e ] slot ≡ be4 (bit_or 2147483648 slot)
+offset-one-big e slot big =
+  offset-cons e [] slot
+    ∙ grind ((ltb-eq-false_iff e.offset 2147483648).1 big)
+    ∙ ap (λ rest. be4 (bit_or 2147483648 slot) ++ rest) (offset-nil (suc slot))
+    ∙ append-nil (be4 (bit_or 2147483648 slot))
+
+pub large-bytes-nil : large_bytes [] ≡ []
+large-bytes-nil = refl
+
+pub large-bytes-cons : (o : ℕ) (os : List ℕ) → large_bytes (o ∷ os) ≡ be8 o ++ large_bytes os
+large-bytes-cons o os = refl
+
+pub large-bytes-append : (xs ys : List ℕ) → large_bytes (xs ++ ys) ≡ large_bytes xs ++ large_bytes ys
+large-bytes-append [] ys = refl
+large-bytes-append (o ∷ xs) ys =
+  large-bytes-cons o (xs ++ ys)
+    ∙ ap (λ rest. be8 o ++ rest) (large-bytes-append xs ys)
+    ∙ sym (append_assoc (be8 o) (large_bytes xs) (large_bytes ys))
+    ∙ ap (λ front. front ++ large_bytes ys) (sym (large-bytes-cons o xs))
+
+pub large-bytes-snoc : (xs : List ℕ) (o : ℕ) → large_bytes (xs ++ [ o ]) ≡ large_bytes xs ++ be8 o
+large-bytes-snoc xs o =
+  large-bytes-append xs [ o ]
+    ∙ ap (λ rest. large_bytes xs ++ rest) (large-bytes-cons o [] ∙ append-nil (be8 o))
+
+pub running-counts : (fanout : List ℕ) (es : List Entry) (k : ℕ)
+    → k ≤ 256
+    → ((b : ℕ) → b < 256 → nth_or_zero fanout b ≡ bucket es b)
+    → sum_prefix fanout k ≡ running es k
+running-counts fanout es zero _ _ = sym (running-zero es)
+running-counts fanout es (suc k) below counted =
+  Rattle.exo_pack_rt.crate.proofs.Fan.sum-step fanout k
+    ∙ ap (λ n. sum_prefix fanout k + n) (counted k (omega only below))
+    ∙ ap (λ n. n + bucket es k) (running-counts fanout es k (omega only below) counted)
+    ∙ sym (running-suc es k)

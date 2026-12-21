@@ -4,9 +4,10 @@
 //! parsing and delta application are total and stay in bounds. The tests check that
 //! the index encoder and decoder recover ids, offsets, CRCs and the pack checksum.
 //!
-//! SHA-1, CRC-32 and zlib come from the Rust-dialect crates `exo_hash` and
-//! `exo_inflate`. Those crates' roots are `.rs` files, so their functions are
-//! unconfined, and every function here that calls them is `#[unconfined]`.
+//! SHA-1 comes from the proved crate `exo_hash_rt`. CRC-32 and zlib come from
+//! the Rust-dialect crate `exo_inflate`, whose root is a `.rs` file, so those
+//! functions are unconfined, and every function here that calls them is
+//! `#[unconfined]`.
 
 #![targets("x86_64-linux")]
 #![total(derives)]
@@ -22,7 +23,7 @@ pub use parse::{
     EntryKind,
 };
 
-use exo_hash::Sha1;
+use exo_hash_rt::Sha1;
 use exo_inflate::{crc32, decompress_prefix_to_vec};
 use parse::{apply_delta as apply, parse_entry_header as parse_header, parse_pack_header as parse_header_pack};
 
@@ -34,7 +35,9 @@ pub struct Oid {
 
 impl Oid {
     #[total]
-    pub fn from_sha1(raw: [u8; 20]) -> Oid {
+    pub fn from_sha1(raw: [u8; 20]) -> Oid
+        ensures { result.bytes ≡ raw }
+    {
         Oid { bytes: raw }
     }
 
@@ -55,12 +58,15 @@ impl Oid {
     #[total]
     pub fn as_bytes(&self) -> &[u8]
         ensures { length result.now ≡ 20 }
+        ensures same { result.now ≡ self.now.bytes }
     {
         &self.bytes
     }
 
     #[total]
-    pub fn first_byte(&self) -> u8 {
+    pub fn first_byte(&self) -> u8
+        ensures { get_elem? self.now.bytes 0 ≡ Some result }
+    {
         self.bytes[0]
     }
 }
@@ -208,7 +214,7 @@ impl Indexed {
     }
 
     /// The pack index, version 2.
-    #[unconfined]
+    #[total]
     pub fn idx_bytes(&self) -> Vec<u8>
         requires { length self.now.entries ≤ 4294967295 }
     {
@@ -216,7 +222,7 @@ impl Indexed {
     }
 
     /// Reads an index written by [`Indexed::idx_bytes`].
-    #[unconfined]
+    #[total]
     pub fn idx_decode(bytes: &[u8]) -> Result<Indexed, PackError> {
         idx::decode(bytes)
     }
@@ -829,13 +835,13 @@ pub fn concatenate(packs: &[&[u8]]) -> Result<Vec<u8>, PackError> {
 }
 
 /// Decode an index written by this crate.
-#[unconfined]
+#[total]
 pub fn idx_decode(bytes: &[u8]) -> Result<Indexed, PackError> {
     idx::decode(bytes)
 }
 
 /// True when encoding then decoding recovers ids, offsets, CRCs and the pack checksum.
-#[unconfined]
+#[total]
 pub fn idx_round_trip(entries: &[Entry], checksum: &[u8; 20]) -> bool {
     idx::round_trip(entries, checksum)
 }
