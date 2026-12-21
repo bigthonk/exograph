@@ -1,0 +1,183 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Match ⦃this_target : ThisTarget⦄ where
+
+-- What the matcher reports is a run of the program over the text.
+
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], false, inl, inr, length, true, ℕ, ◌+◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌<◌
+from Prim.Native.Nat use suc, zero
+from native.List use drop, get_elem?, take, take-add, take-append_of_le, take-length
+from native.Nat use le_refl
+from native.Bool use eqb-eq-true_iff
+from Rattle.core.specs.Text.Str use IsBoundary, is_utf8
+from Rattle.core.specs.Text.Utf8 use IsFirst, IsLast, encode
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from std.Path use ap, refl, subst, sym, ◌∙◌
+from Rattle.exo_regex_rt.specs use Consumes, Decoded, InClass, Moves, Reaches, ThreadsReach, WordIs, ascii_word
+from Rattle.exo_regex_rt.types use compile-Inst, compile-Program, vm-Threads
+from Rattle.exo_regex_rt.crate.needs use
+    vm-context_at-returns-clause-context-goal, vm-look_holds-returns-clause-holds-goal,
+    ranges-in_ranges-returns-else-c-end-clause-found-goal
+
+-- The context holds the characters on either side of `at`.
+pub vm-context_at-returns-clause-context {𝓁} : vm-context_at-returns-clause-context-goal {𝓁}
+vm-context_at-returns-clause-context known utf8 here =
+  let same = known.as_bytes-bytes.ensures.same in
+  let decoded = known.decode.ensures in
+  let at = known.args.at in
+  let bytes = known.as_bytes-bytes.result.now in
+  ( refl
+  , known.len.ensures.value ∙ ap length same
+  , ( known.char_before.ensures.last
+    , known.char_before.ensures.start here
+    , λ c found. elim known.match-decode.branch [
+          inl way ↦
+            let both : Some c ≡ Some way.in-Some.field-0.0 = sym found ∙ way.after-is in
+            let same_c : c ≡ way.in-Some.field-0.0 = cc both in
+            let first = decoded.first way.in-Some.field-0.0 way.in-Some.field-0.1 way.in-Some.is in
+            let moved : IsFirst (drop at known.args.text.now) way.in-Some.field-0.0 (drop (at + way.in-Some.field-0.1) bytes) =
+              subst (λ t. IsFirst (drop at t) way.in-Some.field-0.0 (drop (at + way.in-Some.field-0.1) bytes)) same first.0 in
+            (drop (at + way.in-Some.field-0.1) bytes, rw same_c moved)
+        | inr way ↦ absurd (grind (way.after-is, found)) ]
+    , λ none. elim known.match-decode.branch [
+          inl way ↦ absurd (grind (way.after-is, none))
+        | inr way ↦
+            subst (λ t. length t ≤ at) same
+              (decoded.end (subst (λ t. is_utf8 t ≡ true) (sym same) utf8)
+                (subst (λ t. IsBoundary t at) (sym same) here) way.in-None.is) ] ) )
+
+-- Whether a character is a word character, as the spec pins it: ASCII `[0-9A-Za-z_]`.
+abbrev default_word : Option ℕ → Bool
+default_word None = false
+default_word (Some c) = ascii_word c
+
+-- That agrees with the spec under any flag: the witness for an assertion that does not
+-- look at word characters, and for the side a half assertion ignores.
+word-default : (unicode : Bool) (x : Option ℕ) → WordIs unicode x (default_word x)
+word-default unicode None = refl
+word-default unicode (Some c) = λ _. refl
+
+-- `look_holds` answers as `specs.look_ok`, with `is_word_char` for the word characters.
+pub vm-look_holds-returns-clause-holds {𝓁} : vm-look_holds-returns-clause-holds-goal {𝓁}
+vm-look_holds-returns-clause-holds known holds =
+  let before = known.args.context.now.before in
+  let after = known.args.context.now.after in
+  elim known.match-look.branch [
+  inl way ↦
+      rw way.in-Start.is (default_word before, default_word after, word-default false before, word-default false after, grind (way.value-is, holds))
+  | inr (inl way) ↦
+      rw way.in-End.is (default_word before, default_word after, word-default false before, word-default false after, grind (way.value-is, holds))
+  | inr (inr (inl way)) ↦
+      rw way.in-StartLf.is (default_word before, default_word after, word-default false before, word-default false after, grind (way.value-is, holds))
+  | inr (inr (inr (inl way))) ↦
+      rw way.in-EndLf.is (default_word before, default_word after, word-default false before, word-default false after, grind (way.value-is, holds))
+  | inr (inr (inr (inr (inl way)))) ↦
+      rw way.in-StartCrlf.is (default_word before, default_word after, word-default false before, word-default false after, grind (way.value-is, holds))
+  | inr (inr (inr (inr (inr (inl way))))) ↦
+      rw way.in-EndCrlf.is (default_word before, default_word after, word-default false before, word-default false after, grind (way.value-is, holds))
+  | inr (inr (inr (inr (inr (inr (inl way)))))) ↦
+      rw way.in-Word.is (way.is_word_char.result, way.is_word_char-in-Word.result, way.is_word_char.ensures.word, way.is_word_char-in-Word.ensures.word, grind (way.value-is, holds))
+  | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦
+      rw way.in-NotWord.is (way.is_word_char-in-NotWord.result, way.is_word_char-in-NotWord-2.result, way.is_word_char-in-NotWord.ensures.word, way.is_word_char-in-NotWord-2.ensures.word, grind (way.value-is, holds))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))) ↦
+      rw way.in-WordStart.is (way.is_word_char-in-WordStart.result, way.is_word_char-in-WordStart-2.result, way.is_word_char-in-WordStart.ensures.word, way.is_word_char-in-WordStart-2.ensures.word, grind (way.value-is, holds))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))) ↦
+      rw way.in-WordEnd.is (way.is_word_char-in-WordEnd.result, way.is_word_char-in-WordEnd-2.result, way.is_word_char-in-WordEnd.ensures.word, way.is_word_char-in-WordEnd-2.ensures.word, grind (way.value-is, holds))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))))) ↦
+      rw way.in-WordStartHalf.is (way.is_word_char-in-WordStartHalf.result, default_word after, way.is_word_char-in-WordStartHalf.ensures.word, word-default way.in-WordStartHalf.unicode after, grind (way.value-is, holds))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr way)))))))))) ↦
+      rw way.in-WordEndHalf.is (default_word before, way.is_word_char-in-WordEndHalf.result, word-default way.in-WordEndHalf.unicode before, way.is_word_char-in-WordEndHalf.ensures.word, grind (way.value-is, holds)) ]
+
+-- The binary search says yes only at a range that holds `c`.
+pub ranges-in_ranges-returns-else-c-end-clause-found {𝓁} : ranges-in_ranges-returns-else-c-end-clause-found-goal {𝓁}
+ranges-in_ranges-returns-else-c-end-clause-found known _ =
+  ( known.mid.result, known.element-table.value.0, known.element-table.value.1, known.element-table.is
+  , known.if-c-start.is, known.if-c-end.is )
+
+-- An element of a prefix is an element of the list.
+pub taken-some : (xs : List ℕ) (n k q : ℕ) → get_elem? (take n xs) k ≡ Some q → get_elem? xs k ≡ Some q
+taken-some [] n k q found = absurd (grind found)
+taken-some (x ∷ xs) zero k q found = absurd (grind found)
+taken-some (x ∷ xs) (suc n) zero q found = grind found
+taken-some (x ∷ xs) (suc n) (suc k) q found = taken-some xs n k q (grind found)
+
+-- A run that reaches `q` at `a` and moves on reaches where it moves to.
+pub reaches-step : (p : compile-Program) (text : List ℕ) (s q a q' a' : ℕ) → Reaches p text s q a
+    → Moves p text q a q' a' → Reaches p text s q' a'
+reaches-step p text s q a q' a' reached moved = ((q, a) ∷ reached.0, (reached.1, moved))
+
+-- Every element of a list has the property.
+abbrev pub Every : (ℕ → Type 0) → List ℕ → Type 0
+Every P xs = (k q : ℕ) → get_elem? xs k ≡ Some q → P q
+
+pub every-push : (P : ℕ → Type 0) (xs : List ℕ) (x : ℕ) → Every P xs → P x → Every P (xs ++ [ x ])
+every-push P [] x all this zero q found = let same : x ≡ q = cc found in subst P same this
+every-push P [] x all this (suc k) q found = absurd (grind_qf)
+every-push P (y ∷ ys) x all this zero q found = all zero q found
+every-push P (y ∷ ys) x all this (suc k) q found =
+  every-push P ys x (λ j w at. all (suc j) w at) this k q found
+
+pub every-take : (P : ℕ → Type 0) (xs : List ℕ) (n : ℕ) → Every P xs → Every P (take n xs)
+every-take P xs n all k q found = all k q (taken-some xs n k q found)
+
+-- Two lists that grow side by side: a pair found at the same index of both.
+pub paired-push : (P : ℕ → ℕ → Type 0) (pcs starts : List ℕ) (pc s : ℕ) → length pcs ≡ length starts
+    → ((i q t : ℕ) → get_elem? pcs i ≡ Some q → get_elem? starts i ≡ Some t → P t q) → P s pc
+    → (i q t : ℕ) → get_elem? (pcs ++ [ pc ]) i ≡ Some q → get_elem? (starts ++ [ s ]) i ≡ Some t → P t q
+paired-push P [] [] pc s same all this zero q t at_pc at_s =
+  let one : pc ≡ q = cc at_pc in
+  let two : s ≡ t = cc at_s in
+  subst (λ u. P u q) two (subst (P s) one this)
+paired-push P [] [] pc s same all this (suc i) q t at_pc at_s = absurd (grind_qf)
+paired-push P [] (y ∷ ys) pc s same all this i q t at_pc at_s = absurd (grind (same))
+paired-push P (x ∷ xs) [] pc s same all this i q t at_pc at_s = absurd (grind (same))
+paired-push P (x ∷ xs) (y ∷ ys) pc s same all this zero q t at_pc at_s = all zero q t at_pc at_s
+paired-push P (x ∷ xs) (y ∷ ys) pc s same all this (suc i) q t at_pc at_s =
+  paired-push P xs ys pc s (grind (same)) (λ j u v a b. all (suc j) u v a b) this i q t at_pc at_s
+
+-- A run that has not moved yet: every attempt of a search starts at instruction 0.
+pub reaches-start : (p : compile-Program) (text : List ℕ) (at : ℕ) → Reaches p text at 0 at
+reaches-start p text at = ([], (refl, refl))
+
+-- An empty thread list is reached wherever the search is.
+pub threads-reach-empty : (p : compile-Program) (text : List ℕ) (at : ℕ) (t : vm-Threads)
+    → t.pcs ≡ [] → t.starts ≡ [] → ThreadsReach p text at t
+threads-reach-empty p text at t pcs starts =
+  ( grind (pcs, starts)
+  , λ i pc s found _. absurd (grind_qf (rw pcs at found)) )
+
+-- A list with no thread is reached wherever the search moves it.
+pub threads-reach-moved : (p : compile-Program) (text : List ℕ) (a b : ℕ) (t : vm-Threads)
+    → ThreadsReach p text a t → length t.pcs ≡ 0 → ThreadsReach p text b t
+threads-reach-moved p text a b t reach none =
+  (reach.0, λ i pc s found _. absurd (omega (at_bound t.pcs i found, none)))
+
+-- The character that starts at `at` is the last one of the text up to where it ends.
+pub first-last : (text : List ℕ) (at c : ℕ) (rest : List ℕ) → IsFirst (drop at text) c rest
+    → IsLast (take (at + length (encode c)) text) c (take at text)
+first-last text at c rest first =
+  let n = length (encode c) in
+  let head : take n (drop at text) ≡ encode c =
+    ap (take n) first.1 ∙ take-append_of_le n (encode c) rest (le_refl n) ∙ take-length (encode c) in
+  (first.0, take-add at n text ∙ ap (λ (r : List ℕ). take at text ++ r) head)
+
+-- A thread at an instruction that reads the character decoded at `at` moves past it.
+pub consumes-moves : (p : compile-Program) (text : List ℕ) (inst : compile-Inst) (c : Option ℕ)
+    (pc at next : ℕ) → get_elem? p.insts pc ≡ Some inst → Consumes p inst c → Decoded text at c next
+    → Moves p text pc at (pc + 1) next
+consumes-moves p text (compile-Inst.Char w) None pc at next read takes decoded = absurd (grind_qf takes)
+consumes-moves p text (compile-Inst.Char w) (Some x) pc at next read takes decoded =
+  let same : x ≡ w = (eqb-eq-true_iff x w).0 takes in
+  ( compile-Inst.Char w, read
+  , subst (λ (y : ℕ). (pc + 1 ≡ pc + 1) × (rest : List ℕ) × IsFirst (drop at text) y rest
+        × (next ≡ at + length (encode y)))
+      same (refl, decoded.0, decoded.1, decoded.2) )
+consumes-moves p text (compile-Inst.Class i) None pc at next read takes decoded = absurd (grind_qf takes.1)
+consumes-moves p text (compile-Inst.Class i) (Some y) pc at next read takes decoded =
+  let same : y ≡ takes.0 = cc takes.1 in
+  ( compile-Inst.Class i, read
+  , (refl, y, decoded.0, decoded.1, subst (λ (z : ℕ). InClass p i z) (sym same) takes.2, decoded.2) )
+consumes-moves p text (compile-Inst.Look l) c pc at next read takes decoded = absurd takes
+consumes-moves p text (compile-Inst.Split a b) c pc at next read takes decoded = absurd takes
+consumes-moves p text (compile-Inst.Jump a) c pc at next read takes decoded = absurd takes
+consumes-moves p text compile-Inst.Match c pc at next read takes decoded = absurd takes
+consumes-moves p text compile-Inst.Fail c pc at next read takes decoded = absurd takes

@@ -5,7 +5,7 @@
 //! matcher's termination and offset proofs rest on. The text is a `&str`, so its bytes
 //! are valid UTF-8; the decoders still never index out of range on any bytes.
 
-ghost { from native.List use get_elem? };
+ghost { from native.List use drop, get_elem?, take };
 
 /// Whether `byte` continues a UTF-8 sequence (`10xx_xxxx`), as a range so that the
 /// proofs can compare it with `specs.IsBoundary`.
@@ -25,7 +25,9 @@ pub(crate) fn text_is_utf8(text: &str)
     let _chars = text.chars();
 }
 
-/// The character that starts at byte `at`, with the number of bytes it takes.
+/// The character that starts at byte `at`, with the number of bytes it takes: the
+/// library's decoder (`str::first_char`) on the bytes from `at`. `None` at the end, and
+/// where the bytes from `at` do not start with a character (inside one, say).
 #[total]
 pub(crate) fn decode(bytes: &[u8], at: usize) -> Option<(char, usize)>
     ensures width {
@@ -34,44 +36,22 @@ pub(crate) fn decode(bytes: &[u8], at: usize) -> Option<(char, usize)>
     ensures lead {
         (c w b : ℕ) → result ≡ Some (c, w) → get_elem? bytes.now at ≡ Some b → w ≡ specs.lead_width b
     }
+    ensures first {
+        (c w : ℕ) → result ≡ Some (c, w)
+        → specs.IsFirst (drop at bytes.now) c (drop (at + w) bytes.now) × (w ≡ length (specs.encode c))
+    }
+    ensures end {
+        specs.is_utf8 bytes.now ≡ true → specs.IsBoundary bytes.now at → result ≡ None
+        → length bytes.now ≤ at
+    }
 {
-    let b0 = match bytes.get(at) {
-        Some(b) => *b as u32,
+    let rest = match bytes.get(at..) {
+        Some(rest) => rest,
         None => return None,
     };
-    if b0 < 0x80 {
-        return match char::from_u32(b0) {
-            Some(c) => Some((c, 1)),
-            None => None,
-        };
-    }
-    let b1 = match bytes.get(at + 1) {
-        Some(b) => (*b as u32) & 0x3F,
-        None => return None,
-    };
-    if b0 < 0xE0 {
-        return match char::from_u32(((b0 & 0x1F) << 6) | b1) {
-            Some(c) => Some((c, 2)),
-            None => None,
-        };
-    }
-    let b2 = match bytes.get(at + 2) {
-        Some(b) => (*b as u32) & 0x3F,
-        None => return None,
-    };
-    if b0 < 0xF0 {
-        return match char::from_u32(((b0 & 0x0F) << 12) | (b1 << 6) | b2) {
-            Some(c) => Some((c, 3)),
-            None => None,
-        };
-    }
-    let b3 = match bytes.get(at + 3) {
-        Some(b) => (*b as u32) & 0x3F,
-        None => return None,
-    };
-    match char::from_u32(((b0 & 0x07) << 18) | (b1 << 12) | (b2 << 6) | b3) {
-        Some(c) => Some((c, 4)),
-        None => None,
+    match std::str::first_char(rest) {
+        Ok(c) => Some((c, c.len_utf8())),
+        Err(_) => None,
     }
 }
 
@@ -86,33 +66,28 @@ pub(crate) fn decode_next(bytes: &[u8], at: usize) -> Option<(char, usize)>
         specs.is_utf8 bytes.now ≡ true → specs.IsBoundary bytes.now at
         → (c w : ℕ) → result ≡ Some (c, w) → specs.IsBoundary bytes.now (at + w)
     }
+    ensures first {
+        (c w : ℕ) → result ≡ Some (c, w)
+        → specs.IsFirst (drop at bytes.now) c (drop (at + w) bytes.now) × (w ≡ length (specs.encode c))
+    }
 {
     decode(bytes, at)
 }
 
-/// The character that ends just before byte `at`: back over at most three
-/// continuation bytes, then forwards.
+/// The character that ends just before byte `at`: the library's last character of the
+/// text up to `at`. `None` at the start, and where `at` is not a boundary.
 #[total]
-pub(crate) fn decode_before(bytes: &[u8], at: usize) -> Option<char> {
-    if at == 0 {
-        return None;
+pub(crate) fn char_before(text: &str, at: usize) -> Option<char>
+    ensures last {
+        (c : ℕ) → result ≡ Some c → (rest : List ℕ) × specs.IsLast (take at text.now) c rest
     }
-    let mut start = at - 1;
-    let mut steps = 0usize;
-    while steps < 3 && start > 0 {
-        match bytes.get(start) {
-            Some(b) => {
-                if !is_continuation(*b) {
-                    break;
-                }
-            }
-            None => return None,
+    ensures start { specs.IsBoundary text.now at → result ≡ None → at ≡ 0 }
+{
+    match text.get(..at) {
+        Some(head) => {
+            let mut chars = head.chars();
+            chars.next_back()
         }
-        start -= 1;
-        steps += 1;
-    }
-    match decode(bytes, start) {
-        Some((c, _)) => Some(c),
         None => None,
     }
 }

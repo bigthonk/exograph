@@ -6,7 +6,9 @@
 /// Whether `c` is in one of the inclusive ranges of `table`, which is sorted and
 /// disjoint.
 #[total]
-pub(crate) fn in_ranges(table: &[(u32, u32)], c: u32) -> bool {
+pub(crate) fn in_ranges(table: &[(u32, u32)], c: u32) -> bool
+    ensures found { result ≡ true → specs.InRanges table.now c }
+{
     let mut lo = 0usize;
     let mut hi = table.len();
     while lo < hi {

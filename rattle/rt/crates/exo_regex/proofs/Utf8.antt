@@ -2,16 +2,18 @@ from RattleGenerated.Prelude use ThisTarget
 mod Utf8 ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use suc, zero
-from RattleGenerated.Prelude use List, None, Some, [], length, true, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌<◌
+from RattleGenerated.Prelude use List, None, Some, [], inl, inr, length, true, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌<◌, ◌⊎◌
 from native.List use drop, drop-drop, drop_left, get_elem?, length-append, length-drop
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_drop
 from Rattle.core.specs.Lemmas.Text.Str use before_suffix, test_cut, test_in, test_out
 from Rattle.core.specs.Lemmas.Text.Utf8 use encode_length
 from Rattle.core.specs.Text.Str use IsBoundary, is_utf8
-from Rattle.core.specs.Text.Utf8 use AreScalars, IsScalar, encode, encode_all
+from Rattle.core.specs.Text.Utf8 use AreScalars, IsFirst, IsScalar, encode, encode_all
 from std.Path use ap, refl, subst, sym, ◌∙◌
 from Rattle.exo_regex_rt.specs use AllBoundaries, lead_width
-from Rattle.exo_regex_rt.crate.needs use utf8-text_is_utf8-returns-clause-utf8-goal, utf8-decode_next-returns-clause-boundary-goal
+from Rattle.exo_regex_rt.crate.needs use
+    utf8-text_is_utf8-returns-clause-utf8-goal, utf8-decode_next-returns-clause-boundary-goal,
+    utf8-decode-returns-clause-first-goal, utf8-decode-returns-clause-lead-goal, utf8-decode-returns-clause-end-goal
 
 -- The first byte of a character's encoding gives the length of the encoding, as
 -- `utf8::decode` reads it.
@@ -74,3 +76,57 @@ utf8-decode_next-returns-clause-boundary known utf8 here c w found =
   let wide = known.decode.ensures.width c w found in
   boundary-after known.args.bytes.now known.args.at w utf8 here (omega (wide.0, wide.2))
     (λ b at. known.decode.ensures.lead c w b found at)
+
+-- `decode` is the library's decoder on the bytes from `at`: what it reads is the
+-- encoding of the character it returns.
+pub utf8-decode-returns-clause-first {𝓁} : utf8-decode-returns-clause-first-goal {𝓁}
+utf8-decode-returns-clause-first known c w found = elim known.match-decode.branch [
+    inl way ↦
+      let picked = (rw known.in-Some.is at known.get.ensures.value).1 in
+      let first = rw way.in-Ok.is at known.decode.ensures.value in
+      let both : Some (c, w) ≡ Some (way.in-Ok.field-0, way.len_utf8.result) = sym found ∙ way.value-is in
+      let same_c : c ≡ way.in-Ok.field-0 = cc both in
+      let same_w : w ≡ way.len_utf8.result = cc both in
+      let wide : w ≡ length (encode way.in-Ok.field-0) = same_w ∙ way.len_utf8.ensures.value in
+      let rest : drop known.args.at known.args.bytes.now
+          ≡ encode way.in-Ok.field-0 ++ drop (known.args.at + w) known.args.bytes.now =
+        grind (picked, first.1, wide, drop-drop (length (encode way.in-Ok.field-0)) known.args.at known.args.bytes.now) in
+      rw same_c ((first.0, rest), wide)
+  | inr way ↦ absurd (grind (way.value-is, found)) ]
+
+-- The first byte of a character announces its length.
+pub utf8-decode-returns-clause-lead {𝓁} : utf8-decode-returns-clause-lead-goal {𝓁}
+utf8-decode-returns-clause-lead known c w b found here =
+  let first = utf8-decode-returns-clause-first known c w found in
+  let start : get_elem? (encode c ++ drop (known.args.at + w) known.args.bytes.now) 0 ≡ Some b =
+    sym (ap (λ l. get_elem? l 0) first.0.1) ∙ at_drop known.args.bytes.now known.args.at ∙ here in
+  first.1 ∙ sym (lead-encode c (drop (known.args.at + w) known.args.bytes.now) b first.0.0 start)
+
+-- Bytes that spell characters, if any, start with one.
+first-of : (t cs : List ℕ) → AreScalars cs → t ≡ encode_all cs → 0 < length t
+    → (c : ℕ) × (rest : List ℕ) × IsFirst t c rest
+first-of t [] scalars spelled some = absurd (grind (spelled, some))
+first-of t (c ∷ cs) scalars spelled some = (c, encode_all cs, (scalars.0, spelled))
+
+-- In UTF-8 text, a character starts at every boundary before the end.
+pub has-first : (text : List ℕ) (at : ℕ) → is_utf8 text ≡ true → IsBoundary text at → at < length text
+    → (c : ℕ) × (rest : List ℕ) × IsFirst (drop at text) c rest
+has-first text at utf8 here inside =
+  let whole = test_out (drop at text) (test_cut at text utf8 here).1 in
+  first-of (drop at text) whole.0 whole.1 whole.2 (omega (length-drop at text, inside))
+
+-- `decode` gives `None` at a boundary of UTF-8 text only at the end.
+pub utf8-decode-returns-clause-end {𝓁} : utf8-decode-returns-clause-end-goal {𝓁}
+utf8-decode-returns-clause-end known utf8 here none = elim known.match-decode.branch [
+    inl way ↦ absurd (grind (way.value-is, none))
+  | inr way ↦
+      let picked = (rw known.in-Some.is at known.get.ensures.value).1 in
+      let wrong = rw way.in-Err.is at known.decode.ensures.value in
+      let cases : (known.args.at < length known.args.bytes.now) ⊎ (length known.args.bytes.now ≤ known.args.at) = omega in
+      elim cases [
+        inl inside ↦
+          let first = has-first known.args.bytes.now known.args.at utf8 here inside in
+          let moved : IsFirst known.in-Some.field-0.now first.0 first.1 =
+            grind (picked, first.2) in
+          absurd (wrong.0 first.0 first.1 moved)
+      | inr past ↦ past ] ]

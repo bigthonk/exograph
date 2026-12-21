@@ -20,11 +20,16 @@
 //! instruction was marked when it was added), one closure takes at most one turn more
 //! than twice the marks it sets, and the outer loop moves forward by at least one byte
 //! each time round.
+//!
+//! So is soundness: `search_counted` and `search` ensure `specs.Accepts` of the match
+//! they report, a run of the program from instruction 0 at its start to a `Match` at its
+//! end, each move one that its instruction allows on the text (`specs.MovesBy`). The
+//! loops carry that every thread is such a run so far (`specs.ThreadsReach`).
 
 use crate::compile::{Inst, Program};
 use crate::hir::Look;
 use crate::ranges::in_ranges;
-use crate::utf8::{decode, decode_before, decode_next, is_continuation, text_is_utf8};
+use crate::utf8::{char_before, decode, decode_next, is_continuation, text_is_utf8};
 use crate::word::is_word_char;
 
 /// Working memory of a search, reusable from one search to the next with the same
@@ -144,7 +149,9 @@ struct Context {
 }
 
 #[total]
-fn is_char(c: Option<char>, wanted: char) -> bool {
+fn is_char(c: Option<char>, wanted: char) -> bool
+    ensures is { result ≡ specs.is_char_at c wanted }
+{
     match c {
         Some(c) => c == wanted,
         None => false,
@@ -152,32 +159,39 @@ fn is_char(c: Option<char>, wanted: char) -> bool {
 }
 
 #[total]
-fn look_holds(look: Look, context: &Context) -> bool {
+fn look_holds(look: Look, context: &Context) -> bool
+    ensures holds {
+        result ≡ true
+        → specs.LookHolds look context.now.before context.now.after context.now.at context.now.len
+    }
+{
     let before = context.before;
     let after = context.after;
+    // `|` and `&` rather than `||` and `&&`: the same answer, and one expression per
+    // assertion for the proof.
     match look {
         Look::Start => context.at == 0,
         Look::End => context.at == context.len,
-        Look::StartLf => context.at == 0 || is_char(before, '\n'),
-        Look::EndLf => context.at == context.len || is_char(after, '\n'),
+        Look::StartLf => (context.at == 0) | is_char(before, '\n'),
+        Look::EndLf => (context.at == context.len) | is_char(after, '\n'),
         Look::StartCrlf => {
-            context.at == 0
-                || is_char(before, '\n')
-                || (is_char(before, '\r') && !is_char(after, '\n'))
+            (context.at == 0)
+                | is_char(before, '\n')
+                | (is_char(before, '\r') & !is_char(after, '\n'))
         }
         Look::EndCrlf => {
-            context.at == context.len
-                || is_char(after, '\r')
-                || (is_char(after, '\n') && !is_char(before, '\r'))
+            (context.at == context.len)
+                | is_char(after, '\r')
+                | (is_char(after, '\n') & !is_char(before, '\r'))
         }
         Look::Word { unicode } => is_word_char(before, unicode) != is_word_char(after, unicode),
         Look::NotWord { unicode } => {
             is_word_char(before, unicode) == is_word_char(after, unicode)
         }
         Look::WordStart { unicode } => {
-            !is_word_char(before, unicode) && is_word_char(after, unicode)
+            !is_word_char(before, unicode) & is_word_char(after, unicode)
         }
-        Look::WordEnd { unicode } => is_word_char(before, unicode) && !is_word_char(after, unicode),
+        Look::WordEnd { unicode } => is_word_char(before, unicode) & !is_word_char(after, unicode),
         Look::WordStartHalf { unicode } => !is_word_char(before, unicode),
         Look::WordEndHalf { unicode } => !is_word_char(after, unicode),
     }
@@ -185,7 +199,9 @@ fn look_holds(look: Look, context: &Context) -> bool {
 
 /// Whether `c` is in the class with this index.
 #[total]
-fn class_contains(program: &Program, index: usize, c: char) -> bool {
+fn class_contains(program: &Program, index: usize, c: char) -> bool
+    ensures member { result ≡ true → specs.InClass program.now index c }
+{
     let code = c as u32;
     if code < 128 {
         let slot = match index.checked_mul(128) {
@@ -203,6 +219,22 @@ fn class_contains(program: &Program, index: usize, c: char) -> bool {
     match program.classes.get(index) {
         Some(set) => in_ranges(&set.ranges, code),
         None => false,
+    }
+}
+
+/// Whether a thread at `inst` moves over the character `c`: only the instructions that
+/// read a character do, and only over one they accept.
+#[total]
+fn steps_over(program: &Program, inst: Inst, c: Option<char>) -> bool
+    ensures moves { result ≡ true → specs.Consumes program.now inst c }
+{
+    match inst {
+        Inst::Char(expected) => is_char(c, expected),
+        Inst::Class(index) => match c {
+            Some(c) => class_contains(program, index, c),
+            None => false,
+        },
+        _ => false,
     }
 }
 
@@ -242,6 +274,7 @@ fn add_thread(
             ≤ 2 * specs.unmarked threads.old.generation threads.old.marks + length stack.old + 1)
         × (stack.new ≡ [])
     }
+    ensures reach { specs.AddsReached insts.now context.now stack.old start pc threads.old threads.new }
 {
     let mut turns: usize = 0;
     stack.push(pc);
@@ -283,8 +316,14 @@ fn add_thread(
     turns
 }
 
+/// The characters on either side of byte `at` of the text.
 #[total]
-fn context_at(bytes: &[u8], at: usize) -> Context {
+fn context_at(text: &str, at: usize) -> Context
+    ensures context {
+        specs.is_utf8 text.now ≡ true → specs.IsBoundary text.now at → specs.ContextOk text.now at result
+    }
+{
+    let bytes = text.as_bytes();
     let after = match decode(bytes, at) {
         Some((c, _)) => Some(c),
         None => None,
@@ -292,7 +331,7 @@ fn context_at(bytes: &[u8], at: usize) -> Context {
     Context {
         at,
         len: bytes.len(),
-        before: decode_before(bytes, at),
+        before: char_before(text, at),
         after,
     }
 }
@@ -316,6 +355,7 @@ pub(crate) fn search(
     ensures boundaries {
         (s e : ℕ) → result ≡ Some (s, e) → specs.IsBoundary text.now s × specs.IsBoundary text.now e
     }
+    ensures accepts { (s e : ℕ) → result ≡ Some (s, e) → specs.Accepts program.now text.now s e }
 {
     let (found, _work) = search_counted(program, scratch, text, start, earliest);
     found
@@ -347,6 +387,7 @@ pub(crate) fn search_counted(
         → specs.IsBoundary text.now s × specs.IsBoundary text.now e
     }
     ensures work { result.1 ≤ (length text.now + 1) * (6 * length program.now.insts + 3) }
+    ensures accepts { (s e : ℕ) → result.0 ≡ Some (s, e) → specs.Accepts program.now text.now s e }
 {
     text_is_utf8(text);
     let bytes = text.as_bytes();
@@ -371,7 +412,7 @@ pub(crate) fn search_counted(
     let mut matched: Option<(usize, usize)> = None;
     let mut work: usize = 0;
     let mut at = start;
-    let mut context = context_at(bytes, at);
+    let mut context = context_at(text, at);
     'step: loop {
         let step_at = at;
         work = work.saturating_add(1);
@@ -402,7 +443,7 @@ pub(crate) fn search_counted(
                     break 'step;
                 }
                 if at != from {
-                    context = context_at(bytes, at);
+                    context = context_at(text, at);
                 }
             }
         }
@@ -415,6 +456,7 @@ pub(crate) fn search_counted(
             (work ≤ at * (6 * size + 3) + 2)
             × (at * (6 * size + 3) + (6 * size + 3) ≤ (length bytes.now + 1) * (6 * size + 3))
         };
+        prove! { specs.ContextOk bytes.now at context };
         if matched.is_none() {
             // A new attempt starting here, after every attempt that started earlier.
             let turns = add_thread(insts, &mut scratch.current, &mut scratch.stack, 0, at, &context);
@@ -425,6 +467,7 @@ pub(crate) fn search_counted(
             None => (None, 0),
         };
         let next_at = at + width;
+        prove! { specs.Decoded bytes.now at c next_at };
         let next_context = if width == 0 {
             context
         } else {
@@ -439,6 +482,8 @@ pub(crate) fn search_counted(
                 after,
             }
         };
+        // The context of the next position, for the threads that move there.
+        prove! { specs.ContextOk bytes.now next_at next_context };
         'threads: for i in 0..scratch.current.pcs.len() {
             work = work.saturating_add(1);
             let pc = match scratch.current.pcs.get(i) {
@@ -454,8 +499,10 @@ pub(crate) fn search_counted(
                 Some(inst) => *inst,
                 None => continue 'threads,
             };
-            let consumed = match inst {
+            match inst {
                 Inst::Match => {
+                    // The thread is a run of the program from where it started to here.
+                    prove! { specs.Accepts program.now bytes.now thread_start at };
                     matched = Some((thread_start, at));
                     if earliest {
                         return (matched, work);
@@ -463,17 +510,9 @@ pub(crate) fn search_counted(
                     // Threads after this one are of lower priority.
                     break 'threads;
                 }
-                Inst::Char(expected) => is_char(c, expected),
-                Inst::Class(index) => match c {
-                    Some(c) => class_contains(program, index, c),
-                    None => false,
-                },
-                Inst::Look(_) => false,
-                Inst::Split(_, _) => false,
-                Inst::Jump(_) => false,
-                Inst::Fail => false,
-            };
-            if consumed {
+                _ => {}
+            }
+            if steps_over(program, inst, c) {
                 let turns = add_thread(
                     insts,
                     &mut scratch.next,

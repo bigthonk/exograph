@@ -17,14 +17,15 @@ from Rattle.exo_regex_rt.crate.given use
     compile-impl-Compiler-emit_hir-size-type, compile-impl-Compiler-emit_concat-size-type,
     compile-impl-Compiler-emit_alt-size-type, compile-impl-Compiler-emit_plus-size-type,
     compile-impl-Compiler-emit_repeat-size-type, compile-impl-Compiler-emit_at_least-size-type,
-    ranges-in_ranges-given, ranges-partition_id-given, utf8-decode_before-given,
-    utf8-next_boundary-given, vm-add_thread-given, vm-search_counted-given
+    ranges-in_ranges-given, ranges-partition_id-given, utf8-next_boundary-given, vm-add_thread-given, vm-search_counted-given
 from Rattle.exo_regex_rt.specs use
     ast_size, ast_sizes, bracketed_size, group_size, item_size, item_sizes, node_size, repetition_size,
-    AllBoundaries, AllIn, Fits, Fitted, IsBoundary, ListBelow, Moved, is_utf8, Step, Within, left, hir_size, sizes, unmarked, unseen
+    Accepts, AllBoundaries, AllIn, ContextOk, Fits, Fitted, IsBoundary, Reaches, ThreadsReach, ListBelow, Moved, is_utf8, Step, Within, left, hir_size, sizes, unmarked, unseen
 from Prim.Native.Nat use suc, zero
+from Rattle.exo_regex_rt.types use compile-Inst, compile-Program, vm-Context, vm-Threads
+from native.List use get_elem?
 from native.List use take
-from RattleGenerated.Prelude use List, None, Some, true, ℕ, ⊤, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, length
+from RattleGenerated.Prelude use List, None, Some, [], true, ℕ, ⊤, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, length
 
 abbrev pub ranges-in_ranges {𝓁} : ranges-in_ranges-given {𝓁, _}
 ranges-in_ranges = record {
@@ -38,17 +39,22 @@ ranges-partition_id = record {
   loop-lo-measure = λ now. now.hi - now.lo;
 }
 
-abbrev pub utf8-decode_before {𝓁} : utf8-decode_before-given {𝓁, _}
-utf8-decode_before = record {
-  loop-steps = λ now. now.steps ≤ 3;
-  loop-steps-measure = λ now. 3 - now.steps;
-}
-
 abbrev pub utf8-next_boundary {𝓁} : utf8-next_boundary-given {𝓁, _}
 utf8-next_boundary = record {
   loop-next = λ now. now.at < now.next × now.next ≤ length now.bytes.now;
   loop-next-measure = λ now. length now.bytes - now.next;
 }
+
+-- The closure so far: of any program with these instructions, on any text the context
+-- is of, if the threads before were reached and so is `pc`, then so are the threads now
+-- and every instruction on the stack.
+abbrev Walked :
+    List compile-Inst → vm-Context → List ℕ → (start pc : ℕ) → vm-Threads → vm-Threads → List ℕ → Type 0
+Walked insts context stack start pc old now pending =
+    (p : compile-Program) (text : List ℕ) → p.insts ≡ insts → ContextOk text context.at context
+    → stack ≡ [] → ThreadsReach p text context.at old → Reaches p text start pc context.at
+    → ThreadsReach p text context.at now
+      × ((k q : ℕ) → get_elem? pending k ≡ Some q → Reaches p text start q context.at)
 
 -- Each turn pops the stack, and either marks one more instruction (and pushes at most
 -- two) or pushes nothing: the closure ends after at most 2 × instructions + 1 turns.
@@ -66,7 +72,9 @@ vm-add_thread = record {
     × (Fits now.args.threads.old → Fits now.threads.old)
     × (now.turns + 2 * unmarked now.threads.old.generation now.threads.old.marks + length now.stack.old
         ≤ 2 * unmarked now.args.threads.old.generation now.args.threads.old.marks
-          + length now.args.stack.old + 1);
+          + length now.args.stack.old + 1)
+    × Walked now.args.insts.now now.args.context.now now.args.stack.old now.start now.args.pc
+        now.args.threads.old now.threads.old now.stack.old;
   walk-measure = λ now. 2 * unmarked now.threads.generation now.threads.marks + length now.stack;
 }
 
@@ -84,7 +92,11 @@ vm-search_counted = record {
       × ((s e : ℕ) → now.matched ≡ Some (s, e) → IsBoundary now.bytes.now s × IsBoundary now.bytes.now e)
       × Fitted now.size now.scratch.old
       × (now.work ≤ now.at * (6 * now.size + 3))
-      × (now.at * (6 * now.size + 3) + (6 * now.size + 3) ≤ (length now.bytes.now + 1) * (6 * now.size + 3));
+      × (now.at * (6 * now.size + 3) + (6 * now.size + 3) ≤ (length now.bytes.now + 1) * (6 * now.size + 3))
+      × ThreadsReach now.program.now now.bytes.now now.at now.scratch.old.current
+      × (now.scratch.old.next.pcs ≡ []) × (now.scratch.old.next.starts ≡ [])
+      × ContextOk now.bytes.now now.at now.context
+      × ((s e : ℕ) → now.matched ≡ Some (s, e) → Accepts now.program.now now.bytes.now s e);
   step-measure = λ now. length now.bytes - now.at;
   skip = λ now. (now.from ≤ now.at) × (now.at ≤ length now.bytes.now)
       × (now.work ≤ now.from * (6 * now.size + 3) + 1 + (now.at - now.from));
@@ -99,7 +111,10 @@ vm-search_counted = record {
       × Fitted now.size now.scratch.old
       × (now.work + 2 * unmarked now.scratch.old.next.generation now.scratch.old.next.marks
           ≤ now.at * (6 * now.size + 3) + 4 * now.size + 3 + 2 * now.i)
-      × (now.at * (6 * now.size + 3) + (6 * now.size + 3) ≤ (length now.bytes.now + 1) * (6 * now.size + 3));
+      × (now.at * (6 * now.size + 3) + (6 * now.size + 3) ≤ (length now.bytes.now + 1) * (6 * now.size + 3))
+      × ThreadsReach now.program.now now.bytes.now now.at now.scratch.old.current
+      × ThreadsReach now.program.now now.bytes.now now.next_at now.scratch.old.next
+      × ((s e : ℕ) → now.matched ≡ Some (s, e) → Accepts now.program.now now.bytes.now s e);
 }
 
 -- The compiler's recursion takes the tree apart: each call is on a smaller part, and
