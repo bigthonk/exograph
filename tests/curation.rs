@@ -13,8 +13,8 @@ use exograph::util::line_id;
 use exograph::vault::NewSource;
 use exograph::vault::curation::{
     Evidence, LineRef, ReplaceLabel, ReviewKind, ReviewQuery, StatedAppend, StatedObservation,
-    Triage, TriageAction, append_stated, apply_correction, draft_correction, endorse, review_inbox,
-    triage,
+    Triage, TriageAction, append_stated, apply_correction, collect_inbox, draft_correction,
+    endorse, review_inbox, triage,
 };
 use serde_json::json;
 
@@ -396,6 +396,17 @@ fn review_inbox_lists_defects_and_unreviewed_inferences_and_hides_unread_vaults(
         "Pat's vault is outside Alex's reach: {:?}",
         inbox.items
     );
+    let queue = collect_inbox(&alex).unwrap();
+    let whole = review_inbox(
+        &mut alex,
+        &ReviewQuery {
+            limit: Some(200),
+            ..ReviewQuery::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(queue, whole.items);
+    assert_eq!(whole.total, queue.len());
     drop(alex);
 
     let mut pat = holder_as(&fx.t, Caller::local(Chain::parse("person:pat").unwrap()));

@@ -12,6 +12,7 @@
 //! | [`draft_correction`] | Draft a `[supersedes]` line for one existing observation |
 //! | [`apply_correction`] | Validate that draft and append it |
 //! | [`endorse`] | Append an `[endorsed]` line that points at one observation |
+//! | [`collect_inbox`] | The whole review queue, in queue order, for a handler that pages it |
 //! | [`review_inbox`] | Defects, drifted anchors and unreviewed inferences the caller may read |
 //! | [`triage`] | Accept, correct or dismiss one inbox item, with human provenance |
 //!
@@ -204,8 +205,8 @@ pub struct ReviewQuery {
     pub limit: Option<usize>,
 }
 
-/// A page of the review inbox. `total` is the length of the whole queue, which
-/// the sidebar badge uses.
+/// A page of the review inbox. `total` is the length of the queue the query
+/// names (the whole queue, or one kind), which the sidebar badge uses.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReviewInbox {
     pub total: usize,
@@ -221,9 +222,10 @@ pub enum TriageAction {
     Accept,
     /// Replace the line with a `[supersedes]` line.
     Correct,
-    /// Record that the person sets the item aside. Defects and inferences are
-    /// endorsed; a drifted line is superseded so the queue rule can clear it
-    /// even when the old anchor is still stale.
+    /// Record that the person sets the item aside. The line is endorsed and the
+    /// text says so. A drifted line is endorsed with its anchors re-pinned to
+    /// the indexed head; if a drifted target cannot be re-pinned, dismiss is
+    /// refused and the line is corrected instead.
     Dismiss,
 }
 
@@ -1129,7 +1131,11 @@ enum ReviewKindOfPointer {
     Supersedes,
 }
 
-fn collect_inbox(ctx: &Ctx) -> Result<Vec<ReviewItem>> {
+/// The whole review queue of the vaults the caller reads, in queue order:
+/// defects, then drift, then inferences, each by vault, note and line.
+/// [`review_inbox`] pages this list. A handler of `GET /api/review` pages and
+/// caps the same list, so the route and the library apply one queue rule.
+pub fn collect_inbox(ctx: &Ctx) -> Result<Vec<ReviewItem>> {
     let readable = readable_vaults(&ctx.root, ctx.caller.as_ref());
     let writable: BTreeSet<String> = crate::mcp::writable_vaults(&ctx.root, ctx.caller.as_ref())
         .into_iter()
