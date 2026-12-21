@@ -21,8 +21,12 @@ of pull requests to main, each opened after the previous one merges.
 |---|---|---|
 | 1 | root, deps on the `_rt` crates, `chars`, `skeleton`, `skeleton_table`, `error`, `validate` (path rules) | done (#114) |
 | 2 | `core` plain, `insert` (new), the inserted slice of `insert_block` | done (#137) |
-| 3 | `types` with the modules that share its maps: `resolver`, `logjson`, `logline`, `authors` (`observation_line` and `plan` stay partial: see the open goals) | this PR |
-| 4 | `store`, `fsio` (`locate`), `writelog`, `append`: plain, with the IO in a few `#[unconfined]` functions | to do |
+| 3 | `types` with the modules that share its maps: `resolver`, `logjson`, `logline`, `authors` (`observation_line` and `plan` stay partial: see the open goals) | done (#156) |
+| 4 | `store`, `fsio` (`locate`), `writelog`, `append`: plain, with the IO in `#[unconfined]` functions | this PR |
+
+After step 4 every module of the library is plain; only the tests (`src/tests/`,
+`src/chars/tests.rt`, `src/skeleton/tests.rt`, `src/testkit.rt`), which call the twin,
+stay in the dialect.
 
 Why `types` moves with its users (found in step 2): a dialect module's `BTreeMap` is
 `std::lang::rust::collections::BTreeMap`, not the plain `std::collections::BTreeMap`,
@@ -34,9 +38,8 @@ a plain struct cannot derive `PartialEq` over a dialect one (`core::Plan` over
 the boundary, as `core` does.
 
 With a plain root the crate is confined: a function may do IO only if it says
-`#[unconfined]`. The modules still in the dialect carry `#[unconfined]` on each function
-that does IO (and on each test that calls the twin or touches files); a plain module
-cannot be `#![unconfined]` as a whole.
+`#[unconfined]`. Each function that does IO carries it (and so does each test that calls
+the twin or touches files); a module cannot be `#![unconfined]` as a whole.
 `writelog::LineReader` is generic over `R: Read`: its `fill` and `next_line` read only
 through `R`, so they are as confined as the reader given them, and the trial accepts
 them unmarked; the callers that hand it a `File` are the ones marked.
@@ -94,7 +97,7 @@ them unmarked; the callers that hand it a `File` are the ones marked.
   `*end > 0 && … *end - 1` became `checked_sub`: the same values, without an overflow
   goal.
 
-### Step 3 (this PR)
+### Step 3 (#156)
 
 - `types`, `resolver`, `logjson`, `logline` and `authors` are plain, together, as step 2
   found they must be. `types` re-exports the plain `std::collections::BTreeMap` as
@@ -117,6 +120,26 @@ them unmarked; the callers that hand it a `File` are the ones marked.
   values, without an overflow goal.
 - `logjson`'s `Fields` trait asks for `Drop`, and `settle_id`/`ensure_record` ask for
   `R: RandomSource + Drop`.
+
+### Step 4 (this PR)
+
+- `store`, `fsio`, `writelog` and `append` are plain. The IO stays in the functions
+  marked `#[unconfined]` (the file system, the clock, the lock file, `git init`); the
+  rest of each module is plain code, and 31 more functions are `#[total]`.
+- The plain `Mutex` does not poison, so `lock()` gives the guard; the twin's
+  `Err(poisoned) => poisoned.into_inner()` arms are gone, with the same result.
+- The plain `Condvar` has no timed wait (`wait_timeout`). `WriteGate::close` waits for
+  the writes under way by letting go of the state, sleeping at most 5 ms
+  (`CLOSE_POLL`), and looking again, until they end or the time is up. It returns the
+  same count as the twin; it may notice the last write ending up to 5 ms later.
+- `LineReader` asks for `R: Read + Drop`, and `random_hex`, `write_atomically`,
+  `create_vault`, `append` and `append_within` for `R: RandomSource + Drop`.
+- Counters of the log scan and the walk, and a few index sums, add with
+  `saturating_add`: the same values, without an overflow goal.
+- `locate` states `joins_note`: an `Ok` path is some base joined with the note exactly as
+  given (`specs.path_joined base note`, std's `Path::join`). Every way out that answers
+  `Ok` joins the note itself, never a respelled one; a plant that joins another name
+  fails the trial. The base is left open: the clause does not say it is the vault.
 
 ## Proved
 
@@ -160,35 +183,45 @@ goal is closed with `proved = False`, and there is no axiom.
   `insert::assemble` is proved equal to `specs.assembled` of its arguments, and
   `proofs/Lib.antt` (`splice_middle`) shows that the slice read back from the result is
   the run spliced in.
+- **`locate` joins the note** (`fsio::locate`, clause `joins_note`): an `Ok` path is
+  `specs.path_joined base note` for some `base`, so the file named is the note as the
+  caller gave it under some directory, never another spelling. It does not say which
+  directory: the base is the vault directory or what `canonicalize` made of it, and no
+  contract names the latter (see the open goals).
 - Planted bugs: a false clause on `check_note_path` (every segment, the file included,
-  not hidden), a wrong byte for `.` in `skeleton::hidden_step`, and `# ` for `## ` in
-  `insert::header` all fail the build.
+  not hidden), a wrong byte for `.` in `skeleton::hidden_step`, `# ` for `## ` in
+  `insert::header`, and `locate` joining `"x"` instead of the note all fail the build.
 
 ## Open goals
 
-- The rest of the port (step 4 above). Until then the dialect modules have no
-  contracts and are not `#[total]`.
 - Not yet `#[total]`: `types::same_author` (it compares maps and options with `==`),
   `validate::observation_line` and so `core::plan` (they compare
   `exo_vault_rt` values with `==`; see the library gaps), `logjson`'s reader (its
   `while` loops need measures over the position), `logline::parse_any`/`parse_entry`
   (through the reader), `order_of`, `in_write_order`, `grown`, `entry_charge`, and in
   `authors` `implicit_author`, `same_fields`, `config_identities`, `collision`,
-  `parse_record`, `render_record` and `session_author`. The functions that do IO
-  (`#[unconfined]`: in `authors`, `read_record_file`, `read_records`, `settle_id` and
-  `ensure_record`) are not `#[total]` either.
+  `parse_record`, `render_record` and `session_author`; in `store`
+  `WriteGate::enter`/`is_closed`/`state`, `WriteTurn::drop`, `RootState::new` and
+  `forget_order_scans` (they lock a `Mutex` or use the derived `Default`, which the
+  trial does not take as total), and in `writelog`
+  `LineReader::fill`/`next_line` (they read through `R`, whose `read` promises nothing).
+- The functions that do IO are `#[unconfined]` and have no contract and no `#[total]`:
+  `read_record_file`, `read_records`, `settle_id` and `ensure_record` in `authors`, and
+  the IO functions of `store`, `fsio`, `writelog` and `append` (the file system, the
+  clock, the lock file, `git init`, the log's files).
 - `InsertedSlice` says what the run is made of, not which flags `insert_block` picks
   (for example that the heading is there exactly when the note has no such section);
   the differential tests check those choices against the twin.
-- `locate` keeps the resolved file inside the vault and refuses a symbolic link on the
-  way (step 4). `canonicalize` and `symlink_metadata` have no contracts that name the
-  resolved path, so the proof will be about the checks `locate` makes on what they
-  return, not about the file system.
+- That `locate` keeps the resolved file inside the vault and refuses a symbolic link on
+  the way. `canonicalize` and `symlink_metadata` have no contracts that name the resolved
+  path or tie their answers to the file system, so no contract can say it; step 4
+  proves only `joins_note`, and the checks stay in the body (tested by
+  `refused_paths_do_not_escape`, the hostile tests and the differential tests).
 - Writes of a note are atomic: `write_atomically` creates a temporary file, writes every
   byte, calls `sync_all`, and only then `rename`s onto the note. That order is in the
-  body. It will stay a minimal IO edge: `std::fs::rename` states only `panics_only_if`
-  and `File::rename` states `IsRename` (the syscall), not POSIX replacement, and
-  `File::sync_all` has no durability `ensures`.
+  body. It stays a minimal IO edge, `#[unconfined]` with no contract: `std::fs::rename`
+  states only `panics_only_if` and `File::rename` states `IsRename` (the syscall), not
+  POSIX replacement, and `File::sync_all` has no durability `ensures`.
 - The write log is not atomic. `writelog` appends in place with `write_all`. A cut-short
   append can leave a torn line; the next append ends that fragment, and readers count it
   as damaged and skip it.

@@ -1,4 +1,3 @@
-#![dialect(Rust)]
 //! The layout of a root as a write needs it (`src/store/mod.rs`): where the vaults, the
 //! write lock, the author records and the write log are, the part of the config a write
 //! reads, and the gate a closing server shuts.
@@ -18,7 +17,7 @@ pub const VAULTS_DIR: &str = "vaults";
 
 /// What an `[agents.<name>]` table says besides who owns the agent and where it reaches
 /// (those are in the [`Org`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
 pub struct AgentMeta {
     /// `human` or `ai`; `ai` when the key is absent.
     pub kind: AuthorKind,
@@ -28,6 +27,7 @@ pub struct AgentMeta {
 }
 
 impl Default for AgentMeta {
+    #[total]
     fn default() -> AgentMeta {
         AgentMeta {
             kind: AuthorKind::Ai,
@@ -39,7 +39,7 @@ impl Default for AgentMeta {
 
 /// The part of `exograph.toml` a write reads. The config crate fills it; nothing here
 /// parses TOML.
-#[derive(Debug)]
+#[derive(Drop, Debug)]
 pub struct Config {
     /// `organisation`: implicit authors (contract 5.1) are hashed under this name.
     pub principal: String,
@@ -57,6 +57,7 @@ pub struct Config {
 
 impl Config {
     /// A config with no repository, no legacy name and nothing pinned.
+    #[total]
     pub fn new(principal: &str, org: Org) -> Config {
         Config {
             principal: principal.to_string(),
@@ -68,6 +69,7 @@ impl Config {
     }
 
     /// The `[agents.<name>]` table of `name`, when the config lists that agent.
+    #[total]
     pub fn agent(&self, name: &str) -> Option<AgentMeta> {
         match self.org.agent(name) {
             None => None,
@@ -79,6 +81,7 @@ impl Config {
     }
 
     /// The repository ids as the note parser takes them.
+    #[total]
     pub fn repo_id_refs(&self) -> Vec<&str> {
         let mut out = Vec::with_capacity(self.repo_ids.len());
         for id in &self.repo_ids {
@@ -92,7 +95,7 @@ impl Config {
 /// A closing server closes it once it stops waiting for its tool calls: a write that
 /// takes the root's write lock after that refuses before it writes anything, and one
 /// already under way is waited for.
-#[derive(Debug, Default)]
+#[derive(Drop, Debug, Default)]
 pub struct WriteGate {
     /// (closed, writes under way)
     state: Mutex<(bool, usize)>,
@@ -106,12 +109,12 @@ pub struct WriteTurn<'a> {
     gate: &'a WriteGate,
 }
 
+/// How often [`WriteGate::close`] looks at the writes under way while it waits.
+const CLOSE_POLL: Duration = Duration::from_millis(5);
+
 impl WriteGate {
     fn state(&self) -> MutexGuard<'_, (bool, usize)> {
-        match self.state.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        }
+        self.state.lock()
     }
 
     /// Starts a write: `None` once the gate is closed.
@@ -136,11 +139,12 @@ impl WriteGate {
             if waited >= within {
                 break;
             }
+            // The plain `Condvar` has no timed wait: let go of the state, sleep a
+            // little, and look again.
             let left = within.saturating_sub(waited);
-            state = match self.changed.wait_timeout(state, left) {
-                Ok((guard, _)) => guard,
-                Err(poisoned) => poisoned.into_inner().0,
-            };
+            drop(state);
+            std::thread::sleep(left.min(CLOSE_POLL));
+            state = self.state();
         }
         state.1
     }
@@ -162,7 +166,7 @@ impl Drop for WriteTurn<'_> {
 /// How far the write log of one vault was read for [`crate::writelog::last_order`]: for
 /// each file the bytes read, up to the end of its last ended line, and the highest
 /// order seen.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Drop, Clone, Debug, Default, PartialEq, Eq)]
 pub struct OrderScan {
     pub read: BTreeMap<PathBuf, u64>,
     pub last: u64,
@@ -170,7 +174,7 @@ pub struct OrderScan {
 
 /// What every [`Root`] of one opening shares: the write gate, and how far the write
 /// log of each vault was read for the write order ([`crate::writelog::last_order`]).
-#[derive(Debug, Default)]
+#[derive(Drop, Debug, Default)]
 pub struct RootState {
     pub(crate) gate: WriteGate,
     pub(crate) scans: Mutex<BTreeMap<PathBuf, OrderScan>>,
@@ -183,10 +187,7 @@ impl RootState {
 
     /// Forgets what was read of every write log, as a new process has read nothing.
     pub fn forget_order_scans(&self) {
-        let mut scans = match self.scans.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        };
+        let mut scans = self.scans.lock();
         scans.clear();
     }
 }
@@ -201,7 +202,7 @@ pub fn is_plain_dir(path: &Path) -> bool {
 }
 
 /// A root on disk (contract section 1), as far as a write goes.
-#[derive(Debug)]
+#[derive(Drop, Debug)]
 pub struct Root<'a> {
     dir: PathBuf,
     /// The config, read once when the root was opened.
@@ -229,27 +230,32 @@ impl<'a> Root<'a> {
     }
 
     /// Whether writes through this root, and its clones, may still start.
+    #[total]
     pub fn writes(&self) -> &'a WriteGate {
         &self.state.gate
     }
 
     /// What this root shares with its clones.
+    #[total]
     pub fn state(&self) -> &'a RootState {
         self.state
     }
 
     /// The root directory, absolute.
+    #[total]
     pub fn dir(&self) -> &Path {
         &self.dir
     }
 
     /// `<root>/vaults`.
+    #[total]
     pub fn vaults_dir(&self) -> PathBuf {
         self.dir.join(VAULTS_DIR)
     }
 
     /// The vault the single-vault code paths read and write: `<root>/vaults/org`, or,
     /// for a root narrowed by [`Root::for_vault`], that vault.
+    #[total]
     pub fn vault_dir(&self) -> PathBuf {
         match &self.vault {
             Some((_, dir)) => dir.clone(),
@@ -258,6 +264,7 @@ impl<'a> Root<'a> {
     }
 
     /// The id of the vault at [`Root::vault_dir`].
+    #[total]
     pub fn vault_id(&self) -> VaultId {
         match &self.vault {
             Some((id, _)) => id.copy(),
@@ -307,7 +314,7 @@ impl<'a> Root<'a> {
             if std::fs::symlink_metadata(&dir).is_err() {
                 continue;
             }
-            if i + 1 == parts.len() && !is_plain_dir(&dir) {
+            if i.saturating_add(1) == parts.len() && !is_plain_dir(&dir) {
                 return Err(Error::refused(format!(
                     "the directory of vault {} is a symbolic link or not a directory: a \
                      vault is a directory of its own, so it is not used",
@@ -353,16 +360,19 @@ impl<'a> Root<'a> {
     }
 
     /// `<vault>/.exograph/authors`: author records (contract 5.1).
+    #[total]
     pub fn authors_dir(&self) -> PathBuf {
         self.vault_dir().join(".exograph").join("authors")
     }
 
     /// `<vault>/.exograph/writes`: the write log (contract 5.2).
+    #[total]
     pub fn writes_dir(&self) -> PathBuf {
         self.vault_dir().join(".exograph").join("writes")
     }
 
     /// `<root>/index`. Deleting it is always safe; a write keeps nothing there.
+    #[total]
     pub fn index_dir(&self) -> PathBuf {
         self.dir.join("index")
     }
@@ -370,6 +380,7 @@ impl<'a> Root<'a> {
     /// `<root>/.lock`: the lock every vault write holds. It is outside `index/`, so
     /// `rm -rf index/` during a write cannot let a second writer in, and outside the
     /// vault, so it never shows in the owner's git status.
+    #[total]
     pub fn write_lock_path(&self) -> PathBuf {
         self.dir.join(".lock")
     }

@@ -1,4 +1,3 @@
-#![dialect(Rust)]
 //! The file-system edge of a write: private files and directories, the atomic write of
 //! a note, the root's write lock, the way from a note path to a file with no link on
 //! it, the titles of a vault, and the creation of a vault (`src/vault/append.rs`
@@ -30,7 +29,8 @@ use crate::validate::MAX_NOTE_BYTES;
 // ---------------------------------------------------------------------------
 
 /// `n` random bytes from `random`, as lowercase hex.
-pub fn random_hex<R: RandomSource>(random: &mut R, n: usize) -> Result<String> {
+#[total]
+pub fn random_hex<R: RandomSource + Drop>(random: &mut R, n: usize) -> Result<String> {
     let mut bytes = vec![0u8; n];
     match random.fill(&mut bytes) {
         Ok(()) => Ok(hex_encode(&bytes)),
@@ -113,6 +113,7 @@ pub fn is_link(path: &Path) -> bool {
     }
 }
 
+#[total]
 fn not_found(e: &std::io::Error) -> bool {
     e.kind() == std::io::ErrorKind::NotFound
 }
@@ -142,7 +143,7 @@ pub fn internal_dir_in(vault: PathBuf, parts: &[&str], create: bool) -> Result<P
         Err(_) => vault,
     };
     let mut shown = String::from("vault");
-    let mut all: Vec<&str> = Vec::with_capacity(parts.len() + 1);
+    let mut all: Vec<&str> = Vec::with_capacity(parts.len().saturating_add(1));
     all.push(".exograph");
     for part in parts {
         all.push(part);
@@ -197,6 +198,7 @@ pub const LONG_NAME_MARKER: &str = "exograph-";
 
 /// True when `tag` may be the tag of a temporary name: a session (12 lowercase hex
 /// digits) or `author`.
+#[total]
 pub fn is_temp_tag(tag: &str) -> bool {
     tag == "author" || (tag.len() == 12 && is_lower_hex(tag))
 }
@@ -204,6 +206,7 @@ pub fn is_temp_tag(tag: &str) -> bool {
 /// The stem of the temporary names of a file called `name`: `name` itself, or, when
 /// that would make a temporary name longer than a file name may be, the marker and 16
 /// hex digits of the name's SHA-256.
+#[total]
 pub fn temp_stem(name: &str) -> String {
     if name.len() + TEMP_NAME_EXTRA <= MAX_FILE_NAME_BYTES {
         return name.to_string();
@@ -218,6 +221,7 @@ pub fn temp_stem(name: &str) -> String {
 
 /// True when `candidate` is a temporary name the server gives a write of a file whose
 /// [`temp_stem`] is `stem`: exactly `.<stem>.<tag>-<16 lowercase hex digits>.tmp`.
+#[total]
 pub fn is_temp_name_of(candidate: &str, stem: &str) -> bool {
     let rest = match candidate.strip_prefix('.') {
         Some(rest) => rest,
@@ -246,6 +250,7 @@ pub fn is_temp_name_of(candidate: &str, stem: &str) -> bool {
 /// Git pathspecs that leave out every name of the shape [`write_atomically`] gives a
 /// temporary file, in any directory of a vault. A hosted commit stages the vault with
 /// these, so a file a killed writer left behind never enters the vault's history.
+#[total]
 pub fn temp_name_excludes() -> [String; 2] {
     let random = "[0-9a-f]".repeat(TEMP_RANDOM_HEX);
     let session = "[0-9a-f]".repeat(12);
@@ -266,7 +271,7 @@ pub fn temp_name_excludes() -> [String; 2] {
 /// by its owner only. Temporary files of the same target that an earlier, killed
 /// writer left are removed first.
 #[unconfined]
-pub fn write_atomically<R: RandomSource>(
+pub fn write_atomically<R: RandomSource + Drop>(
     path: &Path,
     bytes: &[u8],
     tag: &str,
@@ -394,7 +399,7 @@ pub const LOCK_WAIT: Duration = Duration::from_secs(30);
 /// in `index/`, which may be deleted at any time: a lock on a deleted file excludes
 /// nobody. The operating system releases it when the file closes, and so when the
 /// process ends, however it ends.
-#[derive(Debug)]
+#[derive(Drop, Debug)]
 pub struct WriteLock {
     _file: File,
 }
@@ -463,6 +468,7 @@ pub fn same_dir_as_sources(vault: &Path, first: &str) -> bool {
     }
 }
 
+#[total]
 fn joined(segments: &[&str], through: usize) -> String {
     let mut out = String::new();
     for (i, segment) in segments.iter().enumerate() {
@@ -477,6 +483,7 @@ fn joined(segments: &[&str], through: usize) -> String {
     out
 }
 
+#[total]
 fn refuse_note(note: &str, why: String) -> Error {
     Error::refused(format!("note {note:?}: {why}"))
 }
@@ -485,7 +492,14 @@ fn refuse_note(note: &str, why: String) -> Error {
 /// making sure that no part of it is a symbolic link and that the directories that
 /// exist are inside the vault and spelled as the caller wrote them.
 #[unconfined]
-pub fn locate(root: &Root<'_>, note: &str) -> Result<PathBuf> {
+pub fn locate(root: &Root<'_>, note: &str) -> Result<PathBuf>
+    ensures joins_note {
+        elim result [
+          Ok p ↦ (base : List ℕ) × (p.bytes ≡ specs.path_joined base note.now)
+        | Err _ ↦ ⊤
+        ]
+    }
+{
     let vault = root.vault_dir();
     // A vault under `vaults/` is a directory of its own, never a link to one.
     match std::fs::symlink_metadata(&vault) {
@@ -517,7 +531,7 @@ pub fn locate(root: &Root<'_>, note: &str) -> Result<PathBuf> {
     let segments: Vec<&str> = note.split('/').collect();
     for (i, segment) in segments.iter().enumerate() {
         current.push(segment);
-        let last = i + 1 == segments.len();
+        let last = i.saturating_add(1) == segments.len();
         let meta = match std::fs::symlink_metadata(&current) {
             Ok(meta) => meta,
             Err(e) => {
@@ -603,7 +617,7 @@ pub fn locate(root: &Root<'_>, note: &str) -> Result<PathBuf> {
                 "notes under sources/ are immutable".to_string(),
             ));
         }
-        let mut same = spelled.len() == i + 1;
+        let mut same = spelled.len() == i.saturating_add(1);
         if same {
             for (k, s) in spelled.iter().enumerate() {
                 if segments.get(k).copied() != Some(s.as_str()) {
@@ -656,7 +670,7 @@ pub fn read_note(path: &Path, note: &str) -> Result<Option<Vec<u8>>> {
 // ---------------------------------------------------------------------------
 
 /// A Markdown file of the vault.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
 pub struct NoteFile {
     /// Path relative to the vault, `/`-separated.
     pub rel: String,
@@ -664,7 +678,7 @@ pub struct NoteFile {
 }
 
 /// What a walk of a vault found.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Drop, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Walk {
     /// The notes, in path order.
     pub files: Vec<NoteFile>,
@@ -724,7 +738,7 @@ fn walk_from(start: PathBuf, prefix: String) -> Walk {
             Ok(entries) => entries,
             Err(e) => {
                 if !not_found(&e) {
-                    walk.unreadable += 1;
+                    walk.unreadable = walk.unreadable.saturating_add(1);
                 }
                 continue;
             }
@@ -733,21 +747,21 @@ fn walk_from(start: PathBuf, prefix: String) -> Walk {
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(_) => {
-                    walk.unreadable += 1;
+                    walk.unreadable = walk.unreadable.saturating_add(1);
                     continue;
                 }
             };
             let kind = match entry.file_type() {
                 Ok(kind) => kind,
                 Err(_) => {
-                    walk.unreadable += 1;
+                    walk.unreadable = walk.unreadable.saturating_add(1);
                     continue;
                 }
             };
             let name = match entry.file_name().into_string() {
                 Ok(name) => name,
                 Err(_) => {
-                    walk.skipped += 1;
+                    walk.skipped = walk.skipped.saturating_add(1);
                     continue;
                 }
             };
@@ -757,7 +771,7 @@ fn walk_from(start: PathBuf, prefix: String) -> Walk {
                 }
             } else if kind.is_symlink() {
                 if !name.starts_with('.') {
-                    walk.skipped += 1;
+                    walk.skipped = walk.skipped.saturating_add(1);
                 }
             } else if kind.is_file() && name.ends_with(".md") {
                 walk.files.push(NoteFile {
@@ -797,7 +811,7 @@ pub fn titles_of(files: &[NoteFile]) -> Resolver {
 /// The titles of a vault on disk, read once per call and only when asked: first those
 /// of the notes under `sources/`, which is all a valid citation needs, and the rest
 /// only to say why one is refused, or to check a new note's title.
-#[derive(Clone, Debug)]
+#[derive(Drop, Clone, Debug)]
 pub struct FsTitles {
     vault: PathBuf,
     sources: Option<Resolver>,
@@ -806,6 +820,7 @@ pub struct FsTitles {
 
 impl FsTitles {
     /// The titles of the vault at `vault`. Reads nothing yet.
+    #[total]
     pub fn new(vault: PathBuf) -> FsTitles {
         FsTitles {
             vault,
@@ -866,10 +881,11 @@ pub trait VaultInit {
 
 /// Leaves a new vault a plain directory. For tests, and for a server that runs
 /// `git init` itself before the first write.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Drop, Clone, Copy, Debug, Default)]
 pub struct NoGit;
 
 impl VaultInit for NoGit {
+    #[total]
     fn init_working_tree(&mut self, _dir: &Path) -> Result<()> {
         Ok(())
     }
@@ -881,7 +897,7 @@ impl VaultInit for NoGit {
 /// `info/exclude`, the empty `objects/` and `refs/` directories) and no hook samples;
 /// a file or directory that is already there is left as it is, as `git init` does.
 /// Unlike system git it reads no configuration (`init.defaultBranch`, templates).
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Drop, Clone, Copy, Debug, Default)]
 pub struct GitSkeleton;
 
 /// The files [`GitSkeleton`] writes under `.git`, with their contents.
@@ -947,7 +963,7 @@ pub const NEW_VAULT_PREFIX: &str = ".new-vault.";
 /// repository. What such a kill leaves under a temporary name is removed by the next
 /// creation of a vault in the same directory.
 #[unconfined]
-pub fn create_vault<G: VaultInit, R: RandomSource>(
+pub fn create_vault<G: VaultInit, R: RandomSource + Drop>(
     root: &Root<'_>,
     git: &mut G,
     random: &mut R,

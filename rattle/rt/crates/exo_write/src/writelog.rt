@@ -1,4 +1,3 @@
-#![dialect(Rust)]
 //! The write log on disk (contract 5.2): one JSON object per `note_append` call, one
 //! file per session, under `.exograph/writes/<YYYY-MM>/<session>.jsonl`. The log is
 //! truth and is only ever appended to (`O_APPEND`, then `fsync`). The lines themselves
@@ -43,7 +42,7 @@ pub const MAX_LOG_READ_CHARGE: u64 = 128 * 1024 * 1024;
 pub const MAX_ORDER_LINE: u64 = 16 << 20;
 
 /// The whole log of a vault.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Drop, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Log {
     /// In the order they were written, as far as the log says ([`in_write_order`]).
     pub entries: Vec<Entry>,
@@ -62,12 +61,13 @@ pub struct Log {
 }
 
 /// What one vault pass may still charge the read lines it keeps, over every vault.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
 pub struct ReadBudget {
     pub left: u64,
 }
 
 impl Default for ReadBudget {
+    #[total]
     fn default() -> ReadBudget {
         ReadBudget {
             left: MAX_LOG_READ_CHARGE,
@@ -102,7 +102,7 @@ fn log_files(root: &Root<'_>) -> Result<(Vec<PathBuf>, u64)> {
         let month = match month {
             Ok(month) => month,
             Err(_) => {
-                unreadable += 1;
+                unreadable = unreadable.saturating_add(1);
                 continue;
             }
         };
@@ -118,7 +118,7 @@ fn log_files(root: &Root<'_>) -> Result<(Vec<PathBuf>, u64)> {
             Ok(listing) => listing,
             Err(e) => {
                 if e.kind() != std::io::ErrorKind::NotFound {
-                    unreadable += 1;
+                    unreadable = unreadable.saturating_add(1);
                 }
                 continue;
             }
@@ -127,7 +127,7 @@ fn log_files(root: &Root<'_>) -> Result<(Vec<PathBuf>, u64)> {
             let file = match file {
                 Ok(file) => file,
                 Err(_) => {
-                    unreadable += 1;
+                    unreadable = unreadable.saturating_add(1);
                     continue;
                 }
             };
@@ -150,7 +150,7 @@ fn log_files(root: &Root<'_>) -> Result<(Vec<PathBuf>, u64)> {
 }
 
 /// What [`LineReader::next_line`] found.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Drop, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NextLine {
     /// The end of the file.
     End,
@@ -161,7 +161,7 @@ pub enum NextLine {
 }
 
 /// One line as [`LineReader::next_line`] read it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Drop, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LineRead {
     pub what: NextLine,
     /// The bytes taken from the reader, the line end included.
@@ -174,7 +174,8 @@ const BLOCK: usize = 64 * 1024;
 
 /// Reads lines from `reader` a block at a time, never holding more than the limit of
 /// one line, and never reading past `left` bytes.
-pub struct LineReader<R: Read> {
+#[derive(Drop)]
+pub struct LineReader<R: Read + Drop> {
     reader: R,
     block: Vec<u8>,
     start: usize,
@@ -182,8 +183,9 @@ pub struct LineReader<R: Read> {
     left: u64,
 }
 
-impl<R: Read> LineReader<R> {
+impl<R: Read + Drop> LineReader<R> {
     /// A reader of at most `left` bytes of `reader`.
+    #[total]
     pub fn new(reader: R, left: u64) -> LineReader<R> {
         LineReader {
             reader,
@@ -255,7 +257,7 @@ impl<R: Read> LineReader<R> {
                 None => unread.len(),
             };
             if !too_long {
-                if buf.len() + part_len > limit {
+                if buf.len().saturating_add(part_len) > limit {
                     too_long = true;
                     buf.clear();
                 } else if let Some(part) = unread.get(..part_len) {
@@ -263,11 +265,11 @@ impl<R: Read> LineReader<R> {
                 }
             }
             let used = match newline {
-                Some(i) => i + 1,
+                Some(i) => i.saturating_add(1),
                 None => unread.len(),
             };
-            self.start += used;
-            taken += used as u64;
+            self.start = self.start.saturating_add(used);
+            taken = taken.saturating_add(used as u64);
             if newline.is_some() {
                 ended = true;
                 break;
@@ -307,7 +309,7 @@ pub fn read_log_within(root: &Root<'_>, entry_budget: u64, reads: &mut ReadBudge
             Ok(file) => file,
             Err(e) => {
                 if e.kind() != std::io::ErrorKind::NotFound {
-                    log.unreadable += 1;
+                    log.unreadable = log.unreadable.saturating_add(1);
                 }
                 continue;
             }
@@ -319,14 +321,14 @@ pub fn read_log_within(root: &Root<'_>, entry_budget: u64, reads: &mut ReadBudge
                 Ok(line) => line,
                 Err(_) => {
                     // What was read of the file stands; the rest is left out.
-                    log.unreadable += 1;
+                    log.unreadable = log.unreadable.saturating_add(1);
                     break;
                 }
             };
             match line.what {
                 NextLine::End => break,
                 NextLine::TooLong => {
-                    log.damaged += 1;
+                    log.damaged = log.damaged.saturating_add(1);
                     continue;
                 }
                 NextLine::Line => {}
@@ -334,7 +336,7 @@ pub fn read_log_within(root: &Root<'_>, entry_budget: u64, reads: &mut ReadBudge
             let text = match std::str::from_utf8(&buf) {
                 Ok(text) => text,
                 Err(_) => {
-                    log.damaged += 1;
+                    log.damaged = log.damaged.saturating_add(1);
                     continue;
                 }
             };
@@ -343,30 +345,30 @@ pub fn read_log_within(root: &Root<'_>, entry_budget: u64, reads: &mut ReadBudge
                 continue;
             }
             if pieces(text) > MAX_LOG_LINE_PIECES {
-                log.damaged += 1;
+                log.damaged = log.damaged.saturating_add(1);
                 continue;
             }
             match parse_any(text) {
                 Some(Parsed::Entry(entry)) => {
                     let charge = entry_charge(&entry);
                     if log.entries_charged.saturating_add(charge) > entry_budget {
-                        log.damaged += 1;
+                        log.damaged = log.damaged.saturating_add(1);
                         continue;
                     }
-                    log.entries_charged += charge;
+                    log.entries_charged = log.entries_charged.saturating_add(charge);
                     entries.push(*entry);
                 }
                 Some(Parsed::Read(read)) => {
                     let charge = read_charge(&read);
                     if charge > reads.left {
-                        log.damaged += 1;
+                        log.damaged = log.damaged.saturating_add(1);
                         continue;
                     }
                     reads.left -= charge;
-                    log.reads_charged += charge;
+                    log.reads_charged = log.reads_charged.saturating_add(charge);
                     log.reads.push(read);
                 }
-                None => log.damaged += 1,
+                None => log.damaged = log.damaged.saturating_add(1),
             }
         }
     }
@@ -392,10 +394,7 @@ pub fn last_order(root: &Root<'_>) -> Result<u64> {
              next write's order is not known"
         )));
     }
-    let mut scans = match root.state().scans.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    };
+    let mut scans = root.state().scans.lock();
     let key = root.writes_dir();
     if !scans.contains_key(&key) {
         scans.insert(key.clone(), OrderScan::default());
@@ -461,7 +460,7 @@ pub fn last_order(root: &Root<'_>) -> Result<u64> {
             if !read.ended {
                 break;
             }
-            at += read.taken;
+            at = at.saturating_add(read.taken);
         }
         scan.read.insert(path, at);
     }
@@ -470,6 +469,7 @@ pub fn last_order(root: &Root<'_>) -> Result<u64> {
 
 /// The log file of a session: `<writes>/<YYYY-MM>/<session>.jsonl`, with the month the
 /// session started in, in UTC.
+#[total]
 pub fn session_file(root: &Root<'_>, session: &str, session_started: i64) -> Result<PathBuf> {
     if session.len() != 12 || !is_lower_hex(session) {
         return Err(Error::internal(format!(
