@@ -1,0 +1,2413 @@
+//! The C scanner, from `c_scan.rs` of the Rust twin: tokens to symbols and
+//! references, as `lang_c.rs` of the reference does over the tree of its C grammar.
+//!
+//! One loop over the tokens with a stack of frames (file, block, the body of a
+//! struct or an enum, a group in an expression). Where a statement may start, a look
+//! ahead decides whether it is a declaration, adds its symbols, and marks its tokens
+//! with roles (a type to reference, a declared name, the body of a function); the
+//! loop then meets each token with its role. Tokens without a role are read as an
+//! expression: a name before `(` is a call, a parenthesis that holds a type is a cast.
+//!
+//! C cannot be parsed without knowing which names are types, and the reference
+//! grammar does not know either: it resolves each ambiguity by fixed preferences
+//! (`a * b;` declares, `a(b);` calls, `(a)*b` multiplies, `(a)b` casts). Those
+//! preferences are followed here, as in the twin.
+//!
+//! Every function is total. The look ahead recurses (`specifiers`, `mark_type`,
+//! `type_class`, `declarator`, `declarator_in`, `params`, `params_in`, `params_ok`):
+//! every call goes to a later token, or at the same token to a function lower in the
+//! order `mark_type`/`type_class`, `declarator`, `declarator_in`, `params`,
+//! `params_in`/`params_ok`, `specifiers`, so the recursion ends; its sizes are
+//! `8 * (usize::MAX - p) + rank`. (The twin also cuts the depth at [`MAX_DEPTH`],
+//! which this port keeps.) Every other loop walks forward to a bound, counts its
+//! steps to a bound, or pops a list.
+//!
+//! As in the other bracket scanners, the scanner owns the [`Out`] while it runs.
+
+use crate::brace::{Toks, CHAR, CLOSE, IDENT, NONE, NUM, OPEN, PUNCT, SEMI, STR, TAG};
+use crate::c_lex::lex;
+use crate::model::{RefKind, SymKind};
+use crate::out::{u32_of, Decl, Out, ScopeKind, MAX_NAME_BYTES};
+use crate::route::{is_client_call, is_grpc_method};
+use crate::text::{at, is_name_byte, is_name_start, push_bytes, string_literal, sub};
+
+/// How deep declarators and parameter lists are followed.
+const MAX_DEPTH: u32 = 40;
+
+// Roles of a token, set by the look ahead.
+const R_NONE: u8 = 0;
+/// A type name: a `type` reference.
+const R_TYPE: u8 = 1;
+/// A declared name, a label, a macro's name: no row.
+const R_SKIP: u8 = 2;
+/// `struct`, `union` or `enum` with a name and a body: a symbol.
+const R_DEF: u8 = 3;
+/// `{` of a compound statement.
+const R_BLOCK: u8 = 4;
+/// `{` of the body of a struct or union.
+const R_FIELDS: u8 = 5;
+/// `{` of the body of an enum.
+const R_ENUM: u8 = 6;
+/// `{` after `extern "C"`.
+const R_FILE: u8 = 7;
+/// `(` that the look ahead has read: neither call nor cast.
+const R_PLAIN: u8 = 8;
+/// `(` of a cast.
+const R_CAST: u8 = 9;
+const ROLE: u8 = 15;
+/// The bits of a role byte that are flags (the twin's `!ROLE`).
+const FLAGS: u8 = 240;
+/// A statement or a declaration starts at this token.
+const F_DECL: u8 = 64;
+/// A statement that is no declaration starts at this token.
+const F_STMT: u8 = 128;
+
+// Classes of words.
+const W_NONE: u8 = 0;
+const W_STORAGE: u8 = 1;
+const W_QUAL: u8 = 2;
+const W_SIZED: u8 = 3;
+const W_PRIM: u8 = 4;
+const W_TAG: u8 = 5;
+/// A word that takes a parenthesis and stands among the specifiers.
+const W_ATTR: u8 = 6;
+const W_TYPEDEF: u8 = 7;
+const W_CALLMOD: u8 = 8;
+const W_PTRMOD: u8 = 9;
+const W_STMT: u8 = 10;
+const W_EXPR: u8 = 11;
+const W_LIT: u8 = 12;
+
+// Frame kinds: the twin's `FrameKind` enum, as numbers.
+/// The file, or the braces after `extern "C"`.
+const K_FILE: u8 = 0;
+/// A compound statement.
+const K_BLOCK: u8 = 1;
+/// The body of a struct or union.
+const K_FIELDS: u8 = 2;
+/// The body of an enum.
+const K_ENUM: u8 = 3;
+/// Parentheses or square brackets.
+const K_GROUP: u8 = 4;
+/// The braces of an initialiser.
+const K_INIT: u8 = 5;
+/// No frame was popped.
+const K_NONE: u8 = 255;
+
+/// The kind of a token past the end (`Toks::kind`).
+const NO_KIND: u8 = 255;
+
+#[total]
+fn word_class(text: &[u8]) -> u8 {
+    match text {
+        b"extern" | b"static" | b"auto" | b"register" | b"inline" | b"__inline" | b"__inline__" | b"__forceinline" | b"thread_local" | b"__thread" => W_STORAGE,
+        b"const" | b"constexpr" | b"volatile" | b"restrict" | b"__restrict__" | b"__extension__" | b"_Atomic" | b"_Noreturn" | b"noreturn" | b"_Nonnull" => W_QUAL,
+        b"signed" | b"unsigned" | b"long" | b"short" => W_SIZED,
+        b"bool" | b"char" | b"int" | b"float" | b"double" | b"void" | b"size_t" | b"ssize_t" | b"ptrdiff_t" | b"intptr_t" | b"uintptr_t" | b"charptr_t" | b"nullptr_t" | b"max_align_t" => W_PRIM,
+        b"int8_t" | b"int16_t" | b"int32_t" | b"int64_t" | b"uint8_t" | b"uint16_t" | b"uint32_t" | b"uint64_t" | b"char8_t" | b"char16_t" | b"char32_t" | b"char64_t" => W_PRIM,
+        b"struct" | b"union" | b"enum" => W_TAG,
+        b"__attribute__" | b"__attribute" | b"__declspec" | b"alignas" | b"_Alignas" | b"__based" => W_ATTR,
+        b"typedef" => W_TYPEDEF,
+        b"__cdecl" | b"__clrcall" | b"__stdcall" | b"__fastcall" | b"__thiscall" | b"__vectorcall" => W_CALLMOD,
+        b"__restrict" | b"__uptr" | b"__sptr" | b"_unaligned" | b"__unaligned" => W_PTRMOD,
+        b"if" | b"else" | b"while" | b"do" | b"for" | b"switch" | b"case" | b"default" | b"return" | b"break" | b"continue" | b"goto" | b"__try" | b"__except" | b"__finally" | b"__leave" => W_STMT,
+        b"sizeof" | b"offsetof" | b"_Generic" | b"__alignof__" | b"__alignof" | b"_alignof" | b"alignof" | b"_Alignof" | b"asm" | b"__asm__" | b"__asm" | b"defined" => W_EXPR,
+        b"NULL" | b"nullptr" | b"true" | b"false" | b"TRUE" | b"FALSE" => W_LIT,
+        _ => W_NONE,
+    }
+}
+
+#[total]
+pub(crate) fn scan<'a>(out: Out<'a>) -> Out<'a> {
+    let src = out.src;
+    let lexed = lex(src);
+    let broken = lexed.broken;
+    let t = Toks::new(src, lexed);
+    let n = t.n();
+    let mut role: Vec<u8> = Vec::new();
+    let mut k: usize = 0;
+    'roles: while k <= n {
+        role.push(R_NONE);
+        k += 1;
+    }
+    let mut c = Cc {
+        out,
+        t,
+        role,
+        frames: Vec::new(),
+        pops: Vec::new(),
+        conds: Vec::new(),
+        carry: None,
+        carry_until: 0,
+        depth: 0,
+        skip_names: false,
+        of_param: false,
+        spec_block: false,
+        spec_fields: false,
+    };
+    if broken {
+        c.out.partial = true;
+    }
+    c.run();
+    let Cc {
+        out,
+        t: _,
+        role: _,
+        frames: _,
+        pops: _,
+        conds: _,
+        carry: _,
+        carry_until: _,
+        depth: _,
+        skip_names: _,
+        of_param: _,
+        spec_block: _,
+        spec_fields: _,
+    } = c;
+    out
+}
+
+#[derive(Clone, Copy)]
+struct Frame {
+    kind: u8,
+    /// A statement, a field or an enumerator may start at the next token.
+    start: bool,
+    /// The token that closes the frame.
+    close: usize,
+    /// How many `#if` are open in the body of a struct.
+    conds: u32,
+    /// The parentheses of a call's arguments.
+    args: bool,
+}
+
+/// What the specifiers of a declaration were found to be.
+#[derive(Clone, Copy)]
+struct Spec {
+    /// The first token after them.
+    end: usize,
+    has_type: bool,
+    /// A keyword among them says that this is a declaration.
+    definite: bool,
+    /// The type is a lone name: this token.
+    type_tok: Option<usize>,
+    typedef: bool,
+    /// Something the grammar takes as an error.
+    bad: bool,
+}
+
+/// What a declarator was found to be.
+#[derive(Clone, Copy)]
+struct Declarator {
+    /// The first token after it.
+    end: usize,
+    /// The token of the declared name.
+    name: Option<usize>,
+    /// It declares a function.
+    func: bool,
+    /// The name is one of the grammar's primitive types (`typedef int size_t`).
+    prim: bool,
+    /// The name stands for nothing: `f(a)(b)`.
+    lost: bool,
+    /// `*` seen, at any level.
+    ptrs: u32,
+    /// Parentheses around a declarator, at any level.
+    parens: u32,
+    /// The parameter list directly after the name.
+    params: Option<usize>,
+    /// A parameter list that cannot be the arguments of a call: `(const char *)`.
+    typed: bool,
+}
+
+#[derive(Drop)]
+struct Cc<'a> {
+    out: Out<'a>,
+    t: Toks<'a>,
+    role: Vec<u8>,
+    frames: Vec<Frame>,
+    /// Tokens at which a scope ends, innermost last.
+    pops: Vec<usize>,
+    /// For each open `#if`: how many frames were open at it, and where the
+    /// innermost closes.
+    conds: Vec<(usize, usize)>,
+    /// The comment above a declaration that gave no symbol itself: the first symbol
+    /// inside it takes it.
+    carry: Option<(u32, u32)>,
+    carry_until: usize,
+    /// How deep the look ahead is in declarators, parameters and types.
+    depth: u32,
+    /// A declarator may have macro names before its name: `void *CDECL name(..)`.
+    skip_names: bool,
+    /// The declarator read next is a parameter's: `(name)` in it is a parameter
+    /// list, not a name in parentheses.
+    of_param: bool,
+    /// The specifiers read next are a statement's in a block, or a field's.
+    spec_block: bool,
+    spec_fields: bool,
+}
+
+impl<'a> Cc<'a> {
+    #[total]
+    fn run(&mut self) {
+        let n = self.t.n();
+        self.frames.push(Frame { kind: K_FILE, start: true, close: n, conds: 0, args: false });
+        let mut i: usize = 0;
+        'tokens: while i < n {
+            self.leave_scopes(i);
+            let kind = self.t.kind(i);
+            if kind == NO_KIND {
+                break 'tokens;
+            }
+            if kind == TAG {
+                // What was to start here starts after the line.
+                let flags = self.role_of(i) & (F_DECL | F_STMT);
+                if flags & F_STMT != 0 {
+                    // `else` or `if (x)` and then a line of the preprocessor: the
+                    // grammar wants the statement first.
+                    self.out.partial = true;
+                }
+                self.directive(i, flags != 0);
+                if flags != 0 {
+                    self.flag(i + 1, flags);
+                }
+                i += 1;
+                continue 'tokens;
+            }
+            let flags = self.role_of(i) & (F_DECL | F_STMT);
+            let top = self.top();
+            let mut begins = false;
+            let mut declares = false;
+            if flags & F_DECL != 0 {
+                begins = true;
+                declares = true;
+            } else if flags & F_STMT != 0 {
+                begins = true;
+            } else if top.start {
+                begins = true;
+                declares = true;
+            }
+            if begins {
+                self.set_start(false);
+                if top.kind == K_ENUM && flags == 0 {
+                    self.enumerator(i);
+                } else if top.kind != K_INIT || flags != 0 {
+                    self.statement(i, declares);
+                }
+            }
+            if kind == OPEN {
+                self.open(i);
+            } else if kind == CLOSE {
+                self.close(i);
+            } else if kind == SEMI {
+                let skipped = self.role_of(i) & ROLE == R_SKIP;
+                if !skipped && (top.kind == K_FILE || top.kind == K_BLOCK || top.kind == K_FIELDS) {
+                    self.set_start(true);
+                }
+            } else if kind == PUNCT {
+                if self.t.byte(i) == b',' {
+                    if top.kind == K_ENUM {
+                        self.set_start(true);
+                    }
+                    let args = match self.frames.last() {
+                        Some(frame) => frame.args,
+                        None => false,
+                    };
+                    if args {
+                        self.check_argument(i);
+                        let class = self.class(i + 1);
+                        if class == W_QUAL || class == W_STORAGE {
+                            self.out.partial = true;
+                        }
+                    }
+                }
+            } else if kind == IDENT {
+                self.ident(i);
+            } else if kind == STR {
+                self.see_string(i);
+            }
+            i += 1;
+        }
+        if self.conds.len() > 0 {
+            // An `#if` without its `#endif`.
+            self.out.partial = true;
+        }
+        self.leave_scopes(n);
+    }
+
+    #[total]
+    fn role_of(&self, i: usize) -> u8 {
+        if i < self.role.len() {
+            self.role[i]
+        } else {
+            R_NONE
+        }
+    }
+
+    #[total]
+    fn set_role(&mut self, i: usize, role: u8) {
+        if i < self.role.len() {
+            self.role[i] = (self.role[i] & FLAGS) | role;
+        }
+    }
+
+    #[total]
+    fn flag(&mut self, i: usize, flag: u8) {
+        if i < self.role.len() {
+            self.role[i] = self.role[i] | flag;
+        }
+    }
+
+    /// A copy of the innermost frame (the twin's `top` gives its kind and `start`).
+    #[total]
+    fn top(&self) -> Frame {
+        match self.frames.last() {
+            Some(frame) => *frame,
+            None => Frame { kind: K_FILE, start: false, close: 0, conds: 0, args: false },
+        }
+    }
+
+    #[total]
+    fn set_start(&mut self, start: bool) {
+        let len = self.frames.len();
+        if len > 0 {
+            self.frames[len - 1].start = start;
+        }
+    }
+
+    #[total]
+    fn leave_scopes(&mut self, i: usize) {
+        'scopes: while let Some(end) = self.pops.last().copied() {
+            if i < end {
+                break 'scopes;
+            }
+            self.pops.pop();
+            self.out.pop_scope();
+        }
+        if self.carry.is_some() && i > self.carry_until {
+            self.carry = None;
+        }
+    }
+
+    /// The doc of a symbol: its own comment, else the one carried from the
+    /// declaration around it.
+    #[total]
+    fn take_doc(&mut self, own: Option<(u32, u32)>) -> Option<(u32, u32)> {
+        if own.is_some() {
+            self.carry = None;
+            return own;
+        }
+        let carried = self.carry;
+        self.carry = None;
+        carried
+    }
+
+    #[total]
+    fn class(&self, i: usize) -> u8 {
+        if self.t.is_ident(i) { word_class(self.t.text(i)) } else { W_NONE }
+    }
+
+    /// A name that is no keyword.
+    #[total]
+    fn is_name(&self, i: usize) -> bool
+        ensures { result ≡ true → i < length self.now.t.toks }
+    {
+        self.t.is_ident(i) && word_class(self.t.text(i)) == W_NONE
+    }
+
+    /// `->` at `i`.
+    #[total]
+    fn is_arrow(&self, i: usize) -> bool {
+        self.t.is_pair(i, b'-', b'>')
+    }
+
+    // ---- preprocessor lines ----
+
+    #[total]
+    fn directive(&mut self, i: usize, starts: bool) {
+        let text = self.t.text(i);
+        let base = self.t.start(i) as usize;
+        let mut w: usize = 1;
+        'blank: while w < text.len() && (text[w] == b' ' || text[w] == b'\t') {
+            w += 1;
+        }
+        let mut e = w;
+        'word: while e < text.len() && is_name_byte(text[e]) {
+            e += 1;
+        }
+        let word = sub(text, w, e);
+        let top = self.top();
+        // The grammar has preprocessor lines between statements, fields and
+        // enumerators only.
+        let between = if top.kind == K_FILE || top.kind == K_BLOCK || top.kind == K_FIELDS {
+            top.start || starts
+        } else {
+            top.kind == K_ENUM
+        };
+        if !between {
+            self.out.partial = true;
+        }
+        if top.kind == K_ENUM {
+            // An enumerator may follow the line without a comma before it.
+            self.set_start(true);
+        }
+        if word == b"define" {
+            // In an enum the grammar has no node for a definition.
+            if top.kind != K_ENUM {
+                self.define(i, e);
+            }
+        } else if word == b"include" {
+            let mut p = e;
+            'gap: while p < text.len() && (text[p] == b' ' || text[p] == b'\t') {
+                p += 1;
+            }
+            let first = at(text, p);
+            if first == b'"' {
+                let mut q = p.saturating_add(1);
+                'quoted: while q < text.len() && text[q] != b'"' && text[q] != b'\n' {
+                    if text[q] == b'\\' {
+                        q += 1;
+                    }
+                    q = q.saturating_add(1);
+                }
+                if at(text, q) == b'"' {
+                    let close = q.saturating_add(1);
+                    if let Some(name) = string_literal(sub(text, p, close)) {
+                        self.out.add_ref(RefKind::Import, name.as_bytes(), u32_of(base.saturating_add(p)), u32_of(base.saturating_add(close)));
+                    }
+                }
+            } else if first == b'<' {
+                let mut q = p.saturating_add(1);
+                'angled: while q < text.len() && text[q] != b'>' && text[q] != b'\n' {
+                    q += 1;
+                }
+                if at(text, q) == b'>' {
+                    let close = q.saturating_add(1);
+                    self.out.add_ref(RefKind::Import, sub(text, p, close), u32_of(base.saturating_add(p)), u32_of(base.saturating_add(close)));
+                }
+            } else {
+                self.condition(i, p);
+            }
+        } else if word == b"if" {
+            self.condition(i, e);
+            self.open_cond();
+        } else if word == b"ifdef" || word == b"ifndef" {
+            self.open_cond();
+        } else if word == b"elif" {
+            self.condition(i, e);
+            self.check_cond();
+        } else if word == b"else" || word == b"elifdef" || word == b"elifndef" {
+            self.check_cond();
+        } else if word == b"endif" {
+            self.check_cond();
+            self.conds.pop();
+            let len = self.frames.len();
+            if len > 0 {
+                self.frames[len - 1].conds = self.frames[len - 1].conds.saturating_sub(1);
+            }
+        }
+    }
+
+    #[total]
+    fn open_cond(&mut self) {
+        let entry = (self.frames.len(), self.limit());
+        self.conds.push(entry);
+        let len = self.frames.len();
+        if len > 0 {
+            self.frames[len - 1].conds = self.frames[len - 1].conds.saturating_add(1);
+        }
+    }
+
+    /// A branch that opens or closes a bracket for the other branches is an error
+    /// to the grammar.
+    #[total]
+    fn check_cond(&mut self) {
+        // `#endif` alone is a line like `#pragma` to the grammar.
+        if let Some(entry) = self.conds.last().copied() {
+            let (depth, close) = entry;
+            if depth != self.frames.len() || close != self.limit() {
+                self.out.partial = true;
+            }
+        }
+    }
+
+    /// The calls in the condition of an `#if`: `NAME(..)`, but not `defined(..)`.
+    #[total]
+    fn condition(&mut self, i: usize, from: usize) {
+        let text = self.t.text(i);
+        let base = self.t.start(i) as usize;
+        let mut p = from;
+        'bytes: while p < text.len() {
+            let b = text[p];
+            if b == b'/' && at(text, p + 1) == b'*' {
+                p += 2;
+                'comment: while p < text.len() && !(text[p] == b'*' && at(text, p + 1) == b'/') {
+                    p += 1;
+                }
+                p = p.saturating_add(2);
+            } else if b == b'/' && at(text, p + 1) == b'/' {
+                break 'bytes;
+            } else if is_name_start(b) {
+                let start = p;
+                // A name start is a name byte.
+                p += 1;
+                'name: while p < text.len() && is_name_byte(text[p]) {
+                    p += 1;
+                }
+                let mut q = p;
+                'gap: while q < text.len() && (text[q] == b' ' || text[q] == b'\t') {
+                    q += 1;
+                }
+                if at(text, q) == b'(' && sub(text, start, p) != b"defined" {
+                    self.out.add_ref(RefKind::Call, sub(text, start, p), u32_of(base.saturating_add(start)), u32_of(base.saturating_add(p)));
+                }
+            } else if b.is_ascii_digit() {
+                // A digit is a name byte.
+                p += 1;
+                'digits: while p < text.len() && is_name_byte(text[p]) {
+                    p += 1;
+                }
+            } else {
+                p += 1;
+            }
+        }
+    }
+
+    /// `#define NAME` or `#define NAME(params)`: a macro. `name_from` is where the
+    /// word `define` ends in the token.
+    #[total]
+    fn define(&mut self, i: usize, name_from: usize) {
+        let text = self.t.text(i);
+        let base = self.t.start(i);
+        let mut p = name_from;
+        'gap: while p < text.len() && (text[p] == b' ' || text[p] == b'\t') {
+            p += 1;
+        }
+        if !is_name_start(at(text, p)) {
+            return;
+        }
+        let name_start = p;
+        'name: while p < text.len() && (is_name_byte(text[p]) || text[p] == b'$') {
+            p += 1;
+        }
+        let name_end = p;
+        let mut sig_end = name_end;
+        if at(text, p) == b'(' {
+            'params: while p < text.len() && text[p] != b')' && (text[p] != b'\n' || continued(text, p)) {
+                p += 1;
+            }
+            if at(text, p) != b')' {
+                self.out.partial = true;
+                return;
+            }
+            p = p.saturating_add(1);
+            sig_end = p;
+        }
+        // The value may be followed by a comment, and nothing may follow that.
+        let mut value = false;
+        let mut after_comment = false;
+        'value: while p < text.len() {
+            let b = text[p];
+            if b == b'\\' {
+                p = p.saturating_add(2);
+            } else if b == b'/' && at(text, p + 1) == b'*' {
+                p += 2;
+                'comment: while p < text.len() && !(text[p] == b'*' && at(text, p + 1) == b'/') {
+                    p += 1;
+                }
+                p = p.saturating_add(2);
+                if value {
+                    after_comment = true;
+                }
+            } else if b == b' ' || b == b'\t' || b == b'\r' || b == b'\n' {
+                p += 1;
+            } else {
+                if after_comment {
+                    self.out.partial = true;
+                    return;
+                }
+                value = true;
+                p += 1;
+            }
+        }
+        let own = self.t.doc_for(&self.out, i);
+        let doc = self.take_doc(own);
+        let end = self.t.end(i);
+        self.out.add_sym(Decl {
+            kind: SymKind::Macro,
+            name: sub(text, name_start, name_end),
+            start: base,
+            end,
+            sig_start: base,
+            sig_end: base.saturating_add(u32_of(sig_end)),
+            doc,
+            scope: None,
+        });
+    }
+
+    // ---- statements ----
+
+    /// A statement may start at token `i`: marks what the look ahead finds.
+    #[total]
+    fn statement(&mut self, i: usize, declares: bool) {
+        let top_kind = self.top().kind;
+        let kind = self.t.kind(i);
+        if kind == OPEN {
+            if self.role_of(i) & ROLE != R_NONE {
+                return;
+            }
+            if self.t.byte(i) == b'{' {
+                if top_kind != K_FIELDS {
+                    self.set_role(i, R_BLOCK);
+                }
+            } else if self.t.byte(i) == b'(' {
+                self.cast(i);
+                if self.role_of(i) & ROLE == R_NONE {
+                    self.set_role(i, R_PLAIN);
+                }
+            }
+            return;
+        }
+        if kind != IDENT || i >= self.t.n() {
+            return;
+        }
+        if self.role_of(i) & ROLE != R_NONE {
+            return;
+        }
+        let text = self.t.text(i);
+        let class = word_class(text);
+        if class == W_STMT && top_kind != K_FIELDS {
+            self.control(i, text);
+            return;
+        }
+        if class == W_STORAGE && text == b"extern" && self.t.kind(i + 1) == STR {
+            // `extern "C" { .. }` or `extern "C" declaration`.
+            if self.t.is_open(i + 2, b'{') {
+                self.set_role(i + 2, R_FILE);
+            } else {
+                self.flag(i + 2, F_DECL);
+            }
+            return;
+        }
+        if class == W_NONE && self.t.is_punct(i + 1, b':') && !self.t.is_punct(i + 2, b':') && (top_kind == K_BLOCK || top_kind == K_GROUP || top_kind == K_FILE) {
+            // A label.
+            self.set_role(i, R_SKIP);
+            self.flag(i + 2, F_DECL);
+            return;
+        }
+        if class == W_EXPR || class == W_LIT {
+            return;
+        }
+        if declares || top_kind == K_FILE || top_kind == K_FIELDS {
+            self.declaration(i, top_kind);
+        }
+    }
+
+    /// A statement keyword at `i` (the twin's `match` on it in `statement`).
+    #[total]
+    fn control(&mut self, i: usize, text: &[u8])
+        requires { i < length self.old.t.toks }
+    {
+        if text == b"if" || text == b"while" || text == b"switch" || text == b"__except" {
+            if self.t.is_open(i + 1, b'(') {
+                self.set_role(i + 1, R_PLAIN);
+                let after = self.t.after_group(i + 1);
+                self.flag(after, F_STMT);
+            }
+        } else if text == b"for" {
+            if self.t.is_open(i + 1, b'(') {
+                self.set_role(i + 1, R_PLAIN);
+                self.flag(i + 2, F_DECL);
+                let after = self.t.after_group(i + 1);
+                self.flag(after, F_STMT);
+            }
+        } else if text == b"else" || text == b"do" || text == b"__try" || text == b"__finally" {
+            let named = self.is_name(i + 1) || (self.t.is_word(i + 1, b"if") && self.t.is_open(i + 2, b'(') && self.t.is_open(self.t.after_group(i + 2), b'{'));
+            if text == b"else" && i > 0 && self.t.kind(i - 1) == TAG && named {
+                // `#if X` then `else name = 1;`: no `if` stands before it in the
+                // branch, and the grammar reads a declaration of type `else`;
+                // `else if (x) { .. }` is to it the definition of a function `if`.
+                self.set_role(i, R_TYPE);
+                self.set_role(i + 1, R_SKIP);
+                if self.t.is_open(i + 2, b'(') {
+                    self.params(i + 2, false, 0);
+                    let body = self.t.after_group(i + 2);
+                    if self.t.is_open(body, b'{') {
+                        self.set_role(body, R_BLOCK);
+                        let start = self.t.start(i);
+                        let decl = Decl {
+                            kind: SymKind::Function,
+                            name: self.t.text(i + 1),
+                            start,
+                            end: self.t.group_end(body),
+                            sig_start: start,
+                            sig_end: self.t.start(body),
+                            doc: None,
+                            scope: Some(ScopeKind::Func),
+                        };
+                        let id = self.out.add_sym(decl);
+                        if id.is_some() {
+                            let end = self.t.after_group(body);
+                            self.pops.push(end);
+                        }
+                    }
+                }
+            } else {
+                self.flag(i + 1, F_STMT);
+            }
+        } else if text == b"case" {
+            // The colon that ends the value.
+            let mut k = i + 1;
+            let mut ternaries: u32 = 0;
+            let limit = self.limit();
+            'value: while k < limit {
+                let kind = self.t.kind(k);
+                if kind == OPEN {
+                    k = self.t.after_group(k);
+                    continue 'value;
+                }
+                if kind == CLOSE || kind == SEMI || kind == TAG {
+                    break 'value;
+                }
+                if kind == PUNCT {
+                    let b = self.t.byte(k);
+                    if b == b'?' {
+                        ternaries = ternaries.saturating_add(1);
+                    } else if b == b':' {
+                        if ternaries == 0 {
+                            self.flag(k + 1, F_DECL);
+                            break 'value;
+                        }
+                        ternaries -= 1;
+                    }
+                }
+                k += 1;
+            }
+        } else if text == b"default" {
+            if self.t.is_punct(i + 1, b':') {
+                self.flag(i + 2, F_DECL);
+            }
+        } else if text == b"goto" {
+            if self.is_name(i + 1) {
+                self.set_role(i + 1, R_SKIP);
+            }
+        }
+    }
+
+    /// The token at which the innermost frame closes: no look ahead passes it.
+    #[total]
+    fn limit(&self) -> usize
+        ensures { result ≤ length self.now.t.toks }
+    {
+        let n = self.t.n();
+        match self.frames.last() {
+            Some(frame) => {
+                if frame.close < n {
+                    frame.close
+                } else {
+                    n
+                }
+            }
+            None => n,
+        }
+    }
+
+    /// Tries to read a declaration at `i`; adds its symbols and marks its tokens.
+    #[total]
+    fn declaration(&mut self, i: usize, ctx: u8) {
+        let limit = self.limit();
+        let in_block = ctx == K_BLOCK || ctx == K_GROUP || ctx == K_INIT;
+        self.spec_block = in_block;
+        self.spec_fields = ctx == K_FIELDS;
+        let spec = self.specifiers(i, limit, false, false);
+        self.spec_block = false;
+        self.spec_fields = false;
+        if !spec.has_type {
+            return;
+        }
+        let j = spec.end;
+        if spec.type_tok.is_some() && !self.lone_type_declares(j, limit, spec.definite, ctx, in_block) {
+            return;
+        }
+        // It is a declaration.
+        self.spec_block = in_block;
+        self.spec_fields = ctx == K_FIELDS;
+        let spec = self.specifiers(i, limit, true, false);
+        self.spec_block = false;
+        self.spec_fields = false;
+        if spec.bad {
+            self.out.partial = true;
+        }
+        let statement = ctx == K_FILE || ctx == K_BLOCK || ctx == K_FIELDS;
+        let own = if statement { self.t.doc_for(&self.out, i) } else { None };
+        let mut names: Vec<(usize, bool, bool)> = Vec::new();
+        let mut k = j;
+        let mut first = true;
+        let mut body: Option<usize> = None;
+        let mut end_tok = k;
+        let mut closed = false;
+        'declarators: loop {
+            if k >= limit {
+                end_tok = k;
+                break 'declarators;
+            }
+            if self.t.is_semi(k) {
+                end_tok = k;
+                closed = true;
+                break 'declarators;
+            }
+            // Where this turn starts: the proof shows the turn ends past it.
+            let from = k;
+            let probe = self.declarator(k, limit, false, false, false, 0);
+            // An old-style definition: `int f(a, b) int a; char *b; { .. }`.
+            let mut old_style = false;
+            let mut old_body: usize = 0;
+            if first && probe.func && probe.name.is_some() && ctx == K_FILE && self.t.is_ident(probe.end) {
+                let mut s = probe.end;
+                let mut semis: u32 = 0;
+                'old: while s < limit && semis < 64 {
+                    let kind = self.t.kind(s);
+                    if kind == OPEN {
+                        if self.t.byte(s) == b'{' {
+                            break 'old;
+                        }
+                        s = self.t.after_group(s);
+                        continue 'old;
+                    }
+                    if kind == CLOSE || kind == TAG {
+                        break 'old;
+                    }
+                    if kind == SEMI {
+                        semis += 1;
+                    }
+                    s += 1;
+                }
+                if semis > 0 && self.t.is_open(s, b'{') && s > 0 && self.t.is_semi(s - 1) {
+                    old_style = true;
+                    old_body = s;
+                }
+            }
+            self.skip_names = spec.type_tok.is_none();
+            let d = self.declarator(k, limit, true, false, old_style, 0);
+            self.skip_names = false;
+            if first && spec.type_tok.is_some() && d.name == Some(k) && d.end == k.saturating_add(1) && self.t.is_ident(k + 1) && k + 1 < limit && self.class(k + 1) != W_ATTR && self.class(k + 1) != W_EXPR {
+                // `A B C ..`: the grammar ends a declaration `A B` here.
+                names.push((k, false, false));
+                self.flag(k + 1, F_DECL);
+                end_tok = k + 1;
+                break 'declarators;
+            }
+            if d.end <= k {
+                // Nothing that declares.
+                self.out.partial = true;
+                end_tok = self.skip_to_semi(k, limit);
+                closed = self.t.is_semi(end_tok);
+                break 'declarators;
+            }
+            k = d.end;
+            if let Some(name) = d.name {
+                if !d.lost {
+                    names.push((name, d.func, d.prim));
+                }
+            }
+            if old_style {
+                self.flag(k, F_DECL);
+                body = Some(old_body);
+                break 'declarators;
+            }
+            // What may follow a declarator: attributes, `asm(..)`, and after a
+            // function's parameters names and calls of macros.
+            let mut steps: u32 = 0;
+            let mut cut = false;
+            'trailing: while k < limit && steps < 64 {
+                steps += 1;
+                let class = self.class(k);
+                if class == W_ATTR && !d.func && !in_block && ctx == K_FILE && !spec.typedef && self.t.is_open(k + 1, b'(') && self.t.is_semi(self.t.after_group(k + 1)) && (self.t.text(k) == b"__attribute__" || self.t.text(k) == b"__attribute") {
+                    // `int x __attribute__((..));`: the grammar has no attribute
+                    // there; the declaration ends and the next begins at it.
+                    cut = true;
+                    break 'trailing;
+                } else if (class == W_ATTR || class == W_EXPR) && self.t.is_open(k + 1, b'(') {
+                    k = self.t.after_group(k + 1);
+                } else if class == W_EXPR && self.t.is_ident(k + 1) && self.t.is_open(k + 2, b'(') {
+                    // `asm volatile (..)`
+                    k = self.t.after_group(k + 2);
+                } else if self.t.is_ident(k) && class != W_ATTR && d.func && d.params.is_some() && first && ctx == K_FILE && self.trailing_ok(k, limit, d.ptrs > 0 || d.parens > 0) {
+                    if self.t.is_open(k + 1, b'(') {
+                        // A call to the grammar; what follows it is no error.
+                        let close = self.t.mate_of(k + 1);
+                        let after = self.t.after_group(k + 1);
+                        self.set_role(close, R_SKIP);
+                        k = after;
+                    } else {
+                        self.set_role(k, R_SKIP);
+                        k += 1;
+                    }
+                } else {
+                    break 'trailing;
+                }
+            }
+            if cut {
+                let semi = self.t.after_group(k.saturating_add(1));
+                self.set_role(semi, R_SKIP);
+                self.flag(k, F_DECL);
+                end_tok = k;
+                break 'declarators;
+            }
+            if ctx == K_FIELDS && self.t.is_punct(k, b':') {
+                k = self.skip_value(k + 1, limit);
+            }
+            if self.t.is_punct(k, b'=') {
+                k = self.skip_value(k + 1, limit);
+            }
+            if first && self.t.is_open(k, b'{') && k < limit && ctx != K_FIELDS {
+                body = Some(k);
+                break 'declarators;
+            }
+            first = false;
+            if self.t.is_punct(k, b',') && k < limit {
+                k += 1;
+                continue 'declarators;
+            }
+            if self.t.is_semi(k) && k < limit {
+                end_tok = k;
+                closed = true;
+                break 'declarators;
+            }
+            self.out.partial = true;
+            end_tok = self.skip_to_semi(k, limit);
+            closed = self.t.is_semi(end_tok) && end_tok < limit;
+            break 'declarators;
+        }
+        let start = self.t.start(i);
+        if let Some(body) = body {
+            // A function definition.
+            self.set_role(body, R_BLOCK);
+            if names.len() > 0 {
+                let (name, func, _) = names[0];
+                if func {
+                    let kind = if self.out.in_type() { SymKind::Method } else { SymKind::Function };
+                    let doc = self.take_doc(own);
+                    let decl = Decl {
+                        kind,
+                        name: self.t.text(name),
+                        start,
+                        end: self.t.group_end(body),
+                        sig_start: start,
+                        sig_end: self.t.start(body),
+                        doc,
+                        scope: Some(ScopeKind::Func),
+                    };
+                    let id = self.out.add_sym(decl);
+                    if id.is_some() {
+                        let end = self.t.after_group(body);
+                        self.pops.push(end);
+                    }
+                }
+            }
+            return;
+        }
+        let end = if closed {
+            self.t.end(end_tok)
+        } else if end_tok > i {
+            self.t.end(end_tok - 1)
+        } else {
+            self.t.end(i)
+        };
+        if !closed {
+            self.out.partial = true;
+        }
+        let in_func = self.out.in_func();
+        let in_type = self.out.in_type();
+        let in_class = in_type && ctx == K_FIELDS && self.field_conds() == 0;
+        let mut doc = own;
+        let mut any = false;
+        let mut at_name: usize = 0;
+        'names: while at_name < names.len() {
+            let (name, func, prim) = names[at_name];
+            at_name += 1;
+            let mut kind = SymKind::Var;
+            if spec.typedef {
+                if prim {
+                    continue 'names;
+                }
+                if name > 0 && self.t.is_open(name - 1, b'(') && self.t.is_close(name.saturating_add(1), b')') {
+                    // `typedef void (name)(int)`: the reference takes the name in
+                    // parentheses as a use of the type as well.
+                    self.set_role(name, R_TYPE);
+                }
+                kind = SymKind::Type;
+            } else if func {
+                if in_func {
+                    continue 'names;
+                }
+                kind = if in_class { SymKind::Method } else { SymKind::Function };
+            } else if in_class {
+                kind = SymKind::Field;
+            } else if !in_func && !in_type {
+                kind = SymKind::Var;
+            } else {
+                continue 'names;
+            }
+            if prim {
+                continue 'names;
+            }
+            let taken = self.take_doc(doc);
+            doc = None;
+            any = true;
+            self.out.add_sym(Decl {
+                kind,
+                name: self.t.text(name),
+                start,
+                end,
+                sig_start: start,
+                sig_end: end,
+                doc: taken,
+                scope: None,
+            });
+        }
+        if !any && doc.is_some() && ctx != K_FIELDS {
+            if j > i && (self.t.is_semi(j) || j >= limit) {
+                // A struct, union or enum alone: the comment is its own, and is
+                // lost when it has no name.
+                if self.role_of(i) & ROLE == R_DEF {
+                    self.carry = doc;
+                    self.carry_until = i;
+                }
+            } else {
+                self.carry = doc;
+                self.carry_until = end_tok;
+            }
+        }
+    }
+
+    /// After specifiers whose type is a lone name, which end at `j`: true when the
+    /// token there makes them a declaration (the twin's first test in
+    /// `declaration`).
+    #[total]
+    fn lone_type_declares(&mut self, j: usize, limit: usize, definite: bool, ctx: u8, in_block: bool) -> bool {
+        if j >= limit {
+            return ctx == K_FIELDS && self.t.is_punct(j, b':');
+        }
+        if self.t.is_ident(j) {
+            // `a b`: a declaration.
+            return true;
+        }
+        if self.t.is_punct(j, b'*') {
+            if in_block && !definite {
+                let d = self.declarator(j, limit, false, false, false, 0);
+                let ends = self.t.is_semi(d.end) || self.t.is_punct(d.end, b',') || self.t.is_punct(d.end, b'=');
+                if d.name.is_none() || !ends || d.ptrs <= d.parens.saturating_mul(10) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if self.t.is_open(j, b'(') {
+            if definite {
+                // `static T (x);`
+            } else if ctx == K_FIELDS {
+                // A field.
+            } else if in_block {
+                // `a (*b)(c);` calls `a`, unless the parameters can only be types;
+                // `NAME(x) { .. }` defines a function.
+                let d = self.declarator(j, limit, false, false, false, 0);
+                let ends = self.t.is_semi(d.end) || self.t.is_punct(d.end, b',') || self.t.is_punct(d.end, b'=');
+                let after = self.t.after_group(j);
+                let defines = d.end == after && self.t.is_open(after, b'{');
+                if d.name.is_none() || !((ends && d.typed) || defines) {
+                    return false;
+                }
+            } else {
+                // At the top: `NAME(x) { .. }` is a function definition to the
+                // grammar, with `NAME` as its type; anything else is a call.
+                let d = self.declarator(j, limit, false, false, false, 0);
+                let after = self.t.after_group(j);
+                if !(d.name.is_some() && d.end == after && self.t.is_open(after, b'{')) {
+                    if self.t.is_ident(after) || self.t.is_open(after, b'{') {
+                        self.out.partial = true;
+                    }
+                    return false;
+                }
+            }
+            return true;
+        }
+        if self.t.kind(j) == SEMI {
+            return definite || ctx == K_FIELDS;
+        }
+        ctx == K_FIELDS && self.t.is_punct(j, b':')
+    }
+
+    #[total]
+    fn field_conds(&self) -> u32 {
+        match self.frames.last() {
+            Some(frame) => frame.conds,
+            None => 0,
+        }
+    }
+
+    /// True when the names and calls from `k`, after the parameters of a function,
+    /// lead to its body: `void f(void) MACRO NAME(x) {`.
+    #[total]
+    fn trailing_ok(&self, k: usize, limit: usize, nested: bool) -> bool {
+        let mut k = k;
+        let mut steps: u32 = 0;
+        'names: while k < limit && steps < 64 {
+            steps += 1;
+            if self.t.is_open(k, b'{') {
+                return true;
+            }
+            // Behind `*` or in parentheses the grammar takes them in a declaration
+            // without a body too.
+            if nested && (self.t.is_semi(k) || self.t.is_punct(k, b',') || self.t.is_punct(k, b'=')) {
+                return true;
+            }
+            if !self.t.is_ident(k) {
+                return false;
+            }
+            k += 1;
+            if self.t.is_open(k, b'(') {
+                k = self.t.after_group(k);
+            }
+        }
+        false
+    }
+
+    /// The token after an initialiser or a bit width that starts at `k`: the next
+    /// `,` or `;` outside brackets.
+    #[total]
+    fn skip_value(&self, k: usize, limit: usize) -> usize
+        ensures { k ≤ result }
+    {
+        let mut q = k;
+        'value: while q < limit {
+            let kind = self.t.kind(q);
+            if kind == OPEN {
+                q = self.t.after_group(q);
+                continue 'value;
+            }
+            if kind == CLOSE || kind == SEMI || kind == TAG {
+                break 'value;
+            }
+            if kind == PUNCT && self.t.byte(q) == b',' {
+                break 'value;
+            }
+            q += 1;
+        }
+        q
+    }
+
+    #[total]
+    fn skip_to_semi(&self, k: usize, limit: usize) -> usize {
+        let mut q = k;
+        'value: while q < limit {
+            let kind = self.t.kind(q);
+            if kind == OPEN {
+                if self.t.byte(q) == b'{' {
+                    break 'value;
+                }
+                q = self.t.after_group(q);
+                continue 'value;
+            }
+            if kind == CLOSE || kind == SEMI || kind == TAG {
+                break 'value;
+            }
+            q += 1;
+        }
+        q
+    }
+
+    /// Reads declaration specifiers from `i`. With `mark`, sets the roles of their
+    /// tokens. `abstract_` says that no declared name can follow (a cast, `sizeof`).
+    #[total]
+    fn specifiers(&mut self, i: usize, limit: usize, mark: bool, abstract_: bool) -> Spec
+        ensures { i ≤ result.end }
+    {
+        let in_block = self.spec_block;
+        let in_fields = self.spec_fields;
+        self.spec_block = false;
+        self.spec_fields = false;
+        let mut spec = Spec { end: i, has_type: false, definite: false, type_tok: None, typedef: false, bad: false };
+        // The type so far is made of `unsigned`, `long` and their kin only.
+        let mut sized_only = false;
+        let mut j = i;
+        let mut steps: u32 = 0;
+        'specs: while j < limit && steps < 256 {
+            steps += 1;
+            if self.t.is_open(j, b'[') && self.t.is_open(j + 1, b'[') && self.t.adjacent(j) {
+                // `[[attribute]]`
+                j = self.t.after_group(j);
+                spec.definite = true;
+                continue 'specs;
+            }
+            if !self.t.is_ident(j) {
+                break 'specs;
+            }
+            let class = word_class(self.t.text(j));
+            if class == W_STORAGE || class == W_QUAL {
+                spec.definite = true;
+                if self.t.text(j) == b"_Atomic" && self.t.is_open(j + 1, b'(') && self.t.is_closed(j + 1) && !spec.has_type {
+                    // `_Atomic(type)`: read, though an error to the grammar.
+                    spec.bad = true;
+                    let close = self.t.mate_of(j + 1);
+                    if mark {
+                        self.set_role(j + 1, R_PLAIN);
+                        self.mark_type(j + 2, close);
+                    }
+                    spec.has_type = true;
+                    j = close.saturating_add(1);
+                } else {
+                    j += 1;
+                }
+            } else if class == W_TYPEDEF {
+                spec.definite = true;
+                spec.typedef = true;
+                j += 1;
+            } else if class == W_ATTR {
+                if self.t.is_open(j + 1, b'(') {
+                    j = self.t.after_group(j + 1);
+                } else {
+                    j += 1;
+                }
+                spec.definite = true;
+                // An attribute cut off from the declaration before it takes the
+                // `;` and the next declaration with it.
+                if self.t.is_semi(j) && self.role_of(j) & ROLE == R_SKIP {
+                    j += 1;
+                }
+            } else if class == W_TAG {
+                if spec.has_type {
+                    break 'specs;
+                }
+                j = self.tag(j, limit, mark);
+                spec.has_type = true;
+                spec.definite = true;
+                spec.type_tok = None;
+                sized_only = false;
+            } else if class == W_SIZED {
+                if !spec.has_type {
+                    sized_only = true;
+                }
+                spec.has_type = true;
+                spec.definite = true;
+                j += 1;
+            } else if class == W_PRIM {
+                if spec.has_type && !sized_only {
+                    let names = self.t.is_open(j + 1, b'(') || self.t.is_semi(j + 1) || self.t.is_punct(j + 1, b',') || self.t.is_punct(j + 1, b'=') || self.t.is_open(j + 1, b'[') || j + 1 >= limit;
+                    if spec.type_tok.is_some() && !abstract_ && names {
+                        // `API int (name)(int x);`: where no type can stand, `int`
+                        // is a name to the grammar, here the declared one.
+                        break 'specs;
+                    }
+                    if spec.type_tok.is_some() && !abstract_ {
+                        // `EXPORT int f(void)`: an error to the grammar, which keeps
+                        // the name as the type.
+                        spec.bad = true;
+                        spec.definite = true;
+                        j += 1;
+                        continue 'specs;
+                    }
+                    break 'specs;
+                }
+                if sized_only && !abstract_ {
+                    // `typedef unsigned long size_t;` declares a name that is a
+                    // primitive type to the grammar.
+                    let next = j + 1;
+                    if self.t.is_semi(next) || self.t.is_punct(next, b',') || self.t.is_punct(next, b'=') || self.t.is_open(next, b'[') {
+                        break 'specs;
+                    }
+                }
+                spec.has_type = true;
+                spec.definite = true;
+                sized_only = false;
+                j += 1;
+            } else if class == W_NONE {
+                if spec.has_type {
+                    if sized_only {
+                        let next = j + 1;
+                        let more = next < limit && (self.t.is_ident(next) || self.t.is_punct(next, b'*'));
+                        if abstract_ || more {
+                            if mark {
+                                self.set_role(j, R_TYPE);
+                            }
+                            sized_only = false;
+                            j += 1;
+                            continue 'specs;
+                        }
+                    }
+                    if spec.type_tok.is_some() && !abstract_ && self.extra_name(j, limit) {
+                        // `EXPORT type name ..`: an error to the grammar, which
+                        // keeps both names as types.
+                        spec.bad = true;
+                        spec.type_tok = Some(j);
+                        if mark {
+                            self.set_role(j, R_TYPE);
+                        }
+                        j += 1;
+                        continue 'specs;
+                    }
+                    break 'specs;
+                }
+                if self.t.is_open(j + 1, b'(') && self.t.is_closed(j + 1) && !abstract_ {
+                    // `NAME(type) declarator`: a type written with a macro.
+                    let close = self.t.mate_of(j + 1);
+                    let after = close.saturating_add(1);
+                    let mut follows = after < limit && (self.t.is_ident(after) || (self.t.is_punct(after, b'*') && !in_block)) && self.class(after) != W_STMT && self.class(after) != W_EXPR && self.class(after) != W_LIT;
+                    if in_fields && self.t.is_semi(after) {
+                        // `BIT(name);` in a struct is a type and no field.
+                        follows = true;
+                    }
+                    if follows && close > j + 2 && !self.has_comma(j + 1) && (spec.definite || self.type_class(j + 2, close) > 0) {
+                        if mark {
+                            self.set_role(j, R_SKIP);
+                            self.set_role(j + 1, R_PLAIN);
+                            self.mark_type(j + 2, close);
+                        }
+                        spec.has_type = true;
+                        spec.definite = true;
+                        j = after;
+                        continue 'specs;
+                    }
+                }
+                spec.has_type = true;
+                spec.type_tok = Some(j);
+                if mark {
+                    self.set_role(j, R_TYPE);
+                }
+                j += 1;
+            } else {
+                break 'specs;
+            }
+        }
+        if spec.type_tok.is_some() && spec.definite && !abstract_ {
+            // `__extension__ x = 1`: the name is a value unless a declarator follows.
+            let next = j;
+            let declarator = next >= limit || self.t.is_ident(next) || self.t.is_punct(next, b'*') || self.t.is_open(next, b'(') || self.t.is_semi(next) || self.t.is_punct(next, b':');
+            if !declarator {
+                spec.has_type = false;
+            }
+        }
+        spec.end = j;
+        spec
+    }
+
+    /// True when the name at `j`, which follows a name taken as the type, is the
+    /// type itself: `MACRO type name (`, `MACRO type *name;`.
+    #[total]
+    fn extra_name(&self, j: usize, limit: usize) -> bool {
+        let mut k = j.saturating_add(1);
+        let mut stars = false;
+        'stars: while k < limit && (self.t.is_punct(k, b'*') || self.class(k) == W_QUAL) {
+            if self.t.is_punct(k, b'*') {
+                stars = true;
+            }
+            k += 1;
+        }
+        if k >= limit || !self.is_name(k) {
+            return false;
+        }
+        let after = k + 1;
+        if stars {
+            return self.t.is_open(after, b'(') || self.t.is_open(after, b'[') || self.t.is_semi(after) || self.t.is_punct(after, b'=') || self.t.is_punct(after, b',');
+        }
+        // `A B C D` is `A B` and then `C D`.
+        !(self.t.is_ident(after) || self.t.is_punct(after, b'*'))
+    }
+
+    /// True when a comma stands directly in the group opened at `open`.
+    #[total]
+    fn has_comma(&self, open: usize) -> bool {
+        let close = self.t.mate_of(open);
+        let mut k = open.saturating_add(1);
+        'parts: while k < close {
+            let kind = self.t.kind(k);
+            if kind == OPEN {
+                k = self.t.after_group(k);
+                continue 'parts;
+            }
+            if kind == PUNCT && self.t.byte(k) == b',' {
+                return true;
+            }
+            k += 1;
+        }
+        false
+    }
+
+    /// `struct`, `union` or `enum` at `j`: the token after the specifier. With
+    /// `mark`, sets the roles of its name and body.
+    #[total]
+    fn tag(&mut self, j: usize, limit: usize, mark: bool) -> usize
+        ensures { j < limit → j < result }
+    {
+        let is_enum = self.t.text(j) == b"enum";
+        let mut k = j.saturating_add(1);
+        let mut steps: u32 = 0;
+        'attributes: while steps < 8 && k < limit && self.class(k) == W_ATTR && self.t.is_open(k + 1, b'(') {
+            k = self.t.after_group(k + 1);
+            steps += 1;
+        }
+        let mut name: Option<usize> = None;
+        if k < limit && self.is_name(k) {
+            name = Some(k);
+            k += 1;
+        }
+        if is_enum && name.is_some() && self.t.is_punct(k, b':') {
+            // The underlying type.
+            let mut m = k + 1;
+            'underlying: while m < limit && self.t.is_ident(m) {
+                m += 1;
+            }
+            if self.t.is_open(m, b'{') {
+                k = m;
+            }
+        }
+        if k < limit && self.t.is_open(k, b'{') {
+            let mut end = self.t.after_group(k);
+            if mark {
+                self.set_role(k, if is_enum { R_ENUM } else { R_FIELDS });
+                if let Some(name) = name {
+                    self.set_role(name, R_SKIP);
+                    self.set_role(j, R_DEF);
+                }
+            }
+            if end < limit && (self.t.is_word(end, b"__attribute__") || self.t.is_word(end, b"__attribute")) && self.t.is_open(end + 1, b'(') {
+                end = self.t.after_group(end + 1);
+            }
+            return if end > limit { limit } else { end };
+        }
+        if mark {
+            if let Some(name) = name {
+                self.set_role(name, R_TYPE);
+            }
+        }
+        k
+    }
+
+    /// The symbol of a struct, union or enum with a name and a body, whose keyword
+    /// is at `j`.
+    #[total]
+    fn tag_def(&mut self, j: usize) {
+        let n = self.t.n();
+        let is_enum = self.t.text(j) == b"enum";
+        let mut k = j.saturating_add(1);
+        let mut name: usize = 0;
+        let mut found = false;
+        'name: while k < n {
+            if self.role_of(k) & ROLE == R_SKIP && self.t.is_ident(k) {
+                name = k;
+                found = true;
+                break 'name;
+            }
+            if self.t.is_open(k, b'{') || self.t.is_semi(k) {
+                break 'name;
+            }
+            if self.t.is_open(k, b'(') {
+                k = self.t.after_group(k);
+            } else {
+                k += 1;
+            }
+        }
+        if !found {
+            return;
+        }
+        let mut body = name.saturating_add(1);
+        'body: while body < n && !self.t.is_open(body, b'{') {
+            body += 1;
+        }
+        if body >= n {
+            return;
+        }
+        let mut end_tok = self.t.after_group(body);
+        let mut end = self.t.group_end(body);
+        let paren = end_tok.saturating_add(1);
+        if (self.t.is_word(end_tok, b"__attribute__") || self.t.is_word(end_tok, b"__attribute")) && self.t.is_open(paren, b'(') {
+            end = self.t.group_end(paren);
+            end_tok = self.t.after_group(paren);
+        }
+        let limit = self.limit();
+        if end_tok > limit {
+            end_tok = limit;
+        }
+        let doc = self.take_doc(None);
+        let start = self.t.start(j);
+        let decl = Decl {
+            kind: if is_enum { SymKind::Enum } else { SymKind::Struct },
+            name: self.t.text(name),
+            start,
+            end,
+            sig_start: start,
+            sig_end: self.t.start(body),
+            doc,
+            scope: Some(ScopeKind::Type),
+        };
+        let id = self.out.add_sym(decl);
+        if id.is_some() {
+            self.pops.push(end_tok);
+        }
+    }
+
+    /// Reads a declarator from `k`. With `mark`, sets the roles of its tokens.
+    /// `abstract_` says it has no name; `old_style` that the parameters directly
+    /// after its name are names, not types.
+    #[total]
+    fn declarator(&mut self, k: usize, limit: usize, mark: bool, abstract_: bool, old_style: bool, depth: u32) -> Declarator {
+        let d = Declarator { end: k, name: None, func: false, prim: false, lost: false, ptrs: 0, parens: 0, params: None, typed: false };
+        if self.depth >= MAX_DEPTH {
+            return d;
+        }
+        // The twin adds one and takes it off again; every call in between does the
+        // same, so setting it back is the same.
+        let saved = self.depth;
+        self.depth = saved + 1;
+        let got = self.declarator_in(d, limit, mark, abstract_, old_style, depth);
+        self.depth = saved;
+        got
+    }
+
+    #[total]
+    fn declarator_in(&mut self, start: Declarator, limit: usize, mark: bool, abstract_: bool, old_style: bool, depth: u32) -> Declarator {
+        let mut d = start;
+        let k = d.end;
+        let of_param = self.of_param;
+        self.of_param = false;
+        let mut j = k;
+        // Pointers and what qualifies them.
+        let mut steps: u32 = 0;
+        'pointers: while j < limit && steps < 256 {
+            steps += 1;
+            if self.t.is_punct(j, b'*') {
+                d.ptrs = d.ptrs.saturating_add(1);
+                j += 1;
+            } else if self.t.is_ident(j) {
+                let class = word_class(self.t.text(j));
+                if class == W_QUAL || class == W_PTRMOD || class == W_CALLMOD {
+                    j += 1;
+                } else if class == W_ATTR && self.t.is_open(j + 1, b'(') {
+                    j = self.t.after_group(j + 1);
+                } else {
+                    break 'pointers;
+                }
+            } else {
+                break 'pointers;
+            }
+        }
+        // The name, or a declarator in parentheses.
+        let mut inner: Option<Declarator> = None;
+        let mut direct_name = false;
+        if j < limit && self.t.is_ident(j) && !abstract_ {
+            let class = word_class(self.t.text(j));
+            if class == W_NONE || class == W_PRIM || class == W_SIZED {
+                d.name = Some(j);
+                d.prim = class != W_NONE;
+                direct_name = true;
+                if mark {
+                    self.set_role(j, R_SKIP);
+                }
+                j += 1;
+                let mut more: u32 = 0;
+                'names: while self.skip_names && depth == 0 && more < 4 && j < limit && self.is_name(j) {
+                    // An error to the grammar, which goes on at the last name.
+                    d.name = Some(j);
+                    d.prim = false;
+                    if mark {
+                        self.set_role(j, R_SKIP);
+                        self.out.partial = true;
+                    }
+                    j += 1;
+                    more += 1;
+                }
+            }
+        } else if j < limit && self.t.is_open(j, b'(') && self.t.is_closed(j) {
+            let close = self.t.mate_of(j);
+            let first = j + 1;
+            let modified = self.class(first) == W_CALLMOD;
+            let wraps = if self.t.is_punct(first, b'*') || self.t.is_open(first, b'(') || modified {
+                first < close
+            } else if abstract_ || of_param {
+                false
+            } else {
+                self.is_name(first) && (first.saturating_add(1) == close || self.t.is_open(first.saturating_add(1), b'[') || self.t.is_open(first.saturating_add(1), b'('))
+            };
+            if wraps && depth < MAX_DEPTH {
+                let got = self.declarator(first, close, mark, abstract_, old_style, depth + 1);
+                if got.end == close {
+                    if mark {
+                        self.set_role(j, R_PLAIN);
+                    }
+                    d.typed = got.typed;
+                    // `(__cdecl *name)`: the reference loses the name behind the
+                    // modifier.
+                    d.lost = modified;
+                    d.parens = d.parens.saturating_add(1).saturating_add(got.parens);
+                    d.ptrs = d.ptrs.saturating_add(got.ptrs);
+                    inner = Some(got);
+                    j = close.saturating_add(1);
+                }
+            }
+        }
+        // Parameter lists and array sizes, innermost first.
+        let mut suffixes: u32 = 0;
+        let mut first_is_func = false;
+        let mut func_at: u32 = 0;
+        'suffixes: while j < limit && suffixes < 64 {
+            if self.t.is_open(j, b'(') {
+                // The token list does not change in the calls below.
+                let after = self.t.after_group(j);
+                if !mark && abstract_ && !self.params_ok(j, depth) {
+                    // An expression in parentheses, not parameters.
+                    break 'suffixes;
+                }
+                suffixes += 1;
+                if !mark && self.params_typed(j) {
+                    d.typed = true;
+                }
+                if suffixes == 1 {
+                    first_is_func = true;
+                    if direct_name {
+                        d.params = Some(j);
+                    }
+                }
+                if mark {
+                    self.params(j, old_style && suffixes == 1 && direct_name, depth);
+                }
+                func_at = suffixes;
+                j = after;
+            } else if self.t.is_open(j, b'[') {
+                suffixes += 1;
+                j = self.t.after_group(j);
+            } else {
+                break 'suffixes;
+            }
+        }
+        if j > limit {
+            j = limit;
+        }
+        // What is declared, read from the outside in as the reference does: the
+        // outermost parameter list makes a function when the name stands directly
+        // before it.
+        if func_at > 1 {
+            d.lost = true;
+        } else if func_at == 1 && first_is_func {
+            if direct_name {
+                d.func = true;
+            } else if let Some(got) = inner {
+                d.name = got.name;
+                d.func = got.func;
+                d.prim = got.prim;
+                d.lost = d.lost || got.lost;
+            }
+        } else if let Some(got) = inner {
+            d.name = got.name;
+            d.func = got.func;
+            d.prim = got.prim;
+            d.lost = d.lost || got.lost;
+            if d.params.is_none() {
+                d.params = got.params;
+            }
+        }
+        d.end = j;
+        d
+    }
+
+    /// Marks the parameters in the group opened at `open`.
+    #[total]
+    fn params(&mut self, open: usize, old_style: bool, depth: u32) {
+        self.set_role(open, R_PLAIN);
+        if depth >= MAX_DEPTH || self.depth >= MAX_DEPTH {
+            return;
+        }
+        let saved = self.depth;
+        self.depth = saved + 1;
+        self.params_in(open, old_style, depth);
+        self.depth = saved;
+    }
+
+    #[total]
+    fn params_in(&mut self, open: usize, old_style: bool, depth: u32) {
+        let close = self.t.mate_of(open);
+        if open >= self.t.n() {
+            // The twin's loop does not start: `close` is the end.
+            return;
+        }
+        let mut a = open + 1;
+        'parts: while a < close {
+            // The end of this parameter.
+            let mut b = a;
+            'part: while b < close {
+                let kind = self.t.kind(b);
+                if kind == OPEN {
+                    b = self.t.after_group(b);
+                    continue 'part;
+                }
+                if kind == PUNCT && self.t.byte(b) == b',' {
+                    break 'part;
+                }
+                b += 1;
+            }
+            if b > close {
+                b = close;
+            }
+            if old_style {
+                if self.is_name(a) {
+                    self.set_role(a, R_SKIP);
+                }
+            } else if b > a {
+                let spec = self.specifiers(a, b, true, false);
+                let mut end = spec.end;
+                if spec.has_type && spec.end < b {
+                    self.of_param = true;
+                    let d = self.declarator(spec.end, b, true, false, false, depth.saturating_add(1));
+                    self.of_param = false;
+                    end = d.end;
+                }
+                let variadic = self.t.is_punct(a, b'.');
+                if !variadic && (spec.bad || !spec.has_type || end != b) {
+                    // `int flag UNUSED`, `__unused char *tty`: errors to the grammar.
+                    self.out.partial = true;
+                }
+            }
+            a = b.saturating_add(1);
+        }
+    }
+
+    /// True when a part of the group opened at `open` starts with a word that only a
+    /// type can start with, or is a type and nothing else (`T *`, `T name`).
+    #[total]
+    fn params_typed(&self, open: usize) -> bool {
+        let close = self.t.mate_of(open);
+        let mut a = open.saturating_add(1);
+        let mut parts: u32 = 0;
+        'parts: while a < close && parts < 64 {
+            parts += 1;
+            let b = self.skip_value(a, close);
+            // `int` and `void` alone are names to the grammar where no type is due.
+            let class = self.class(a);
+            if class == W_QUAL || class == W_TAG || class == W_STORAGE {
+                return true;
+            }
+            let word = class == W_NONE || class == W_PRIM || class == W_SIZED;
+            if self.t.is_ident(a) && word && b > a + 1 {
+                let next = self.class(a + 1);
+                let second = self.t.is_ident(a + 1) && (next == W_NONE || next == W_PRIM || next == W_SIZED || next == W_QUAL);
+                if second || self.t.is_punct(b - 1, b'*') {
+                    return true;
+                }
+            }
+            a = b.saturating_add(1);
+        }
+        false
+    }
+
+    /// True when the group opened at `open` can be a parameter list: each part is a
+    /// type with or without a declarator.
+    #[total]
+    fn params_ok(&mut self, open: usize, depth: u32) -> bool {
+        if depth >= MAX_DEPTH || self.depth >= MAX_DEPTH || !self.t.is_closed(open) || open >= self.t.n() {
+            return false;
+        }
+        let saved = self.depth;
+        self.depth = saved + 1;
+        let close = self.t.mate_of(open);
+        let mut ok = true;
+        let mut a = open + 1;
+        let mut parts: u32 = 0;
+        'parts: while a < close && ok && parts < 64 {
+            parts += 1;
+            let b = self.skip_value(a, close);
+            if b == a {
+                ok = false;
+            } else if b == a.saturating_add(3) && self.t.is_punct(a, b'.') && self.t.is_punct(a + 1, b'.') && self.t.is_punct(a + 2, b'.') {
+                // `...`
+            } else {
+                let spec = self.specifiers(a, b, false, false);
+                if !spec.has_type {
+                    ok = false;
+                } else if spec.end < b {
+                    self.of_param = true;
+                    let d = self.declarator(spec.end, b, false, false, false, depth + 1);
+                    self.of_param = false;
+                    if d.end != b {
+                        ok = false;
+                    }
+                }
+            }
+            if b < close && !self.t.is_punct(b, b',') {
+                ok = false;
+            }
+            a = b.saturating_add(1);
+        }
+        self.depth = saved;
+        ok
+    }
+
+    /// What the tokens `a..b` are as a type without a name: 0 no type, 1 a type or
+    /// an expression (`a`, `a[3]`, `a(b)`), 2 a type.
+    #[total]
+    fn type_class(&mut self, a: usize, b: usize) -> u8 {
+        if a >= b {
+            return 0;
+        }
+        let spec = self.specifiers(a, b, false, true);
+        if !spec.has_type {
+            return 0;
+        }
+        if spec.end >= b {
+            return if spec.definite { 2 } else { 1 };
+        }
+        let d = self.declarator(spec.end, b, false, true, false, 0);
+        if d.end != b || d.name.is_some() {
+            return 0;
+        }
+        if spec.definite || d.ptrs > 0 {
+            return 2;
+        }
+        if self.t.is_open(spec.end, b'[') && self.t.is_close(spec.end + 1, b']') {
+            return 2;
+        }
+        1
+    }
+
+    /// Marks the tokens `a..b` as a type without a name.
+    #[total]
+    fn mark_type(&mut self, a: usize, b: usize) {
+        if a >= b {
+            return;
+        }
+        let spec = self.specifiers(a, b, true, true);
+        if spec.has_type && spec.end < b {
+            let _ = self.declarator(spec.end, b, true, true, false, 0);
+        }
+    }
+
+    /// Decides whether the parenthesis at `i` is a cast, and marks it if so.
+    #[total]
+    fn cast(&mut self, i: usize) {
+        if self.role_of(i) & ROLE != R_NONE {
+            return;
+        }
+        // `(a)(b)c`: each parenthesis casts when the last one does.
+        let mut chain: Vec<usize> = Vec::new();
+        let mut cur = i;
+        let mut is_cast = false;
+        'chain: loop {
+            if !self.t.is_open(cur, b'(') || !self.t.is_closed(cur) {
+                break 'chain;
+            }
+            let close = self.t.mate_of(cur);
+            let class = self.type_class(cur + 1, close);
+            if class == 0 {
+                break 'chain;
+            }
+            chain.push(cur);
+            if class == 2 {
+                is_cast = true;
+                break 'chain;
+            }
+            let after = close.saturating_add(1);
+            if self.t.is_open(after, b'(') && chain.len() == 1 {
+                if let Some(inner) = self.signed_cast(after) {
+                    // `(T)(sizeof(a)-1)`: the grammar's lexer takes `-1` as a number
+                    // where it can, which makes `(a)-1` a cast, and that reading
+                    // wins with `(T)` as a cast too.
+                    let inner_close = self.t.mate_of(inner);
+                    self.mark_type(inner.saturating_add(1), inner_close);
+                    self.set_role(inner, R_CAST);
+                    is_cast = true;
+                    break 'chain;
+                }
+            }
+            if self.t.is_open(after, b'(') && chain.len() < 16 {
+                cur = after;
+                continue 'chain;
+            }
+            is_cast = self.casts_before(after);
+            break 'chain;
+        }
+        if !is_cast {
+            return;
+        }
+        let mut k: usize = 0;
+        'mark: while k < chain.len() {
+            let open = chain[k];
+            k += 1;
+            let close = self.t.mate_of(open);
+            self.mark_type(open.saturating_add(1), close);
+            self.set_role(open, R_CAST);
+        }
+    }
+
+    /// True when the token at `after`, after the parentheses of what may be a cast,
+    /// makes them one (the twin's last `match` in `cast`).
+    #[total]
+    fn casts_before(&self, after: usize) -> bool {
+        let kind = self.t.kind(after);
+        if kind == IDENT || kind == NUM || kind == STR || kind == CHAR {
+            return true;
+        }
+        if kind == OPEN {
+            return self.t.byte(after) == b'{';
+        }
+        if kind != PUNCT {
+            return false;
+        }
+        let b = self.t.byte(after);
+        // `(a)++b` casts; `(a)++;` does not.
+        let second = after.saturating_add(2);
+        let next = self.t.kind(second);
+        let operand = if next == IDENT || next == NUM || next == STR || next == CHAR || next == OPEN {
+            true
+        } else if next == PUNCT {
+            let c = self.t.byte(second);
+            c == b'*' || c == b'&' || c == b'-' || c == b'+' || c == b'!' || c == b'~'
+        } else {
+            false
+        };
+        let unequal = b == b'!' && self.t.is_punct(after.saturating_add(1), b'=') && self.t.adjacent(after);
+        b == b'~' || (b == b'!' && !unequal) || ((b == b'+' || b == b'-') && self.t.is_punct(after.saturating_add(1), b) && self.t.adjacent(after) && operand)
+    }
+
+    /// In the group opened at `open`: a parenthesis that may hold a type, followed
+    /// by a sign and a number written together (`(a)-1`, `sizeof(a) +1`).
+    #[total]
+    fn signed_cast(&mut self, open: usize) -> Option<usize> {
+        if !self.t.is_closed(open) {
+            return None;
+        }
+        let close = self.t.mate_of(open);
+        let mut k = open.saturating_add(1);
+        let mut steps: u32 = 0;
+        'parts: while k < close && steps < 4096 {
+            steps += 1;
+            if self.t.kind(k) == OPEN {
+                let end = self.t.after_group(k);
+                let sign = self.t.is_punct(end, b'-') || self.t.is_punct(end, b'+');
+                if self.t.byte(k) == b'(' && self.t.is_closed(k) && sign && self.t.kind(end.saturating_add(1)) == NUM && self.t.adjacent(end) {
+                    let called = k > 0 && (self.is_name(k - 1) || self.t.kind(k - 1) == CLOSE);
+                    if !called && end > 0 && self.type_class(k.saturating_add(1), end - 1) == 1 {
+                        return Some(k);
+                    }
+                }
+                k = end;
+            } else {
+                k += 1;
+            }
+        }
+        None
+    }
+
+    // ---- tokens ----
+
+    #[total]
+    fn push(&mut self, kind: u8, i: usize, args: bool) {
+        let start = kind == K_FILE || kind == K_BLOCK || kind == K_FIELDS || kind == K_ENUM;
+        let close = self.t.mate_of(i);
+        self.frames.push(Frame { kind, start, close, conds: 0, args });
+    }
+
+    /// The opener that the closer at `i` closes (the twin's `mate.get(i)`).
+    #[total]
+    fn mate_at(&self, i: usize) -> usize {
+        if i < self.t.mate.len() {
+            self.t.mate[i] as usize
+        } else {
+            self.t.n()
+        }
+    }
+
+    #[total]
+    fn open(&mut self, i: usize) {
+        let byte = self.t.byte(i);
+        let role = self.role_of(i) & ROLE;
+        if byte == b'{' {
+            let kind = if role == R_BLOCK {
+                K_BLOCK
+            } else if role == R_FIELDS {
+                K_FIELDS
+            } else if role == R_ENUM {
+                K_ENUM
+            } else if role == R_FILE {
+                K_FILE
+            } else {
+                // `({ .. })` and `MACRO(a, { .. })` hold statements.
+                let in_args = match self.frames.last() {
+                    Some(frame) => frame.kind == K_GROUP && frame.args,
+                    None => false,
+                };
+                let after_paren = i > 0 && self.t.is_open(i - 1, b'(');
+                let after_comma = i > 0 && self.t.is_punct(i - 1, b',');
+                let top_kind = self.top().kind;
+                let statements = top_kind == K_FILE || top_kind == K_BLOCK;
+                // After `=` an initialiser, after a cast a compound literal.
+                let mut value = i > 0 && self.t.is_punct(i - 1, b'=');
+                if i > 0 && self.t.is_close(i - 1, b')') {
+                    let before = self.mate_at(i - 1);
+                    if self.role_of(before) & ROLE == R_CAST {
+                        value = true;
+                    }
+                }
+                if after_paren || (in_args && after_comma) || (statements && !value) { K_BLOCK } else { K_INIT }
+            };
+            self.push(kind, i, false);
+            return;
+        }
+        if byte == b'[' {
+            self.push(K_GROUP, i, false);
+            return;
+        }
+        if role != R_NONE {
+            self.push(K_GROUP, i, false);
+            return;
+        }
+        let mut args = false;
+        if i > 0 {
+            let p = i - 1;
+            let kind = self.t.kind(p);
+            if kind == IDENT {
+                let class = word_class(self.t.text(p));
+                let prole = self.role_of(p) & ROLE;
+                if class == W_NONE && prole == R_NONE {
+                    self.call(p);
+                    args = true;
+                } else if class == W_STMT || self.t.text(p) == b"__extension__" {
+                    self.cast(i);
+                }
+            } else if kind == CLOSE {
+                // After a cast another cast may stand: `(int)(T)x`.
+                let before = self.mate_at(p);
+                if self.t.is_close(p, b')') && self.role_of(before) & ROLE == R_CAST {
+                    self.cast(i);
+                } else {
+                    args = true;
+                }
+            } else if kind == NUM || kind == STR || kind == CHAR {
+            } else {
+                self.cast(i);
+            }
+        } else {
+            self.cast(i);
+        }
+        self.push(K_GROUP, i, args);
+    }
+
+    /// What the grammar takes as an error at the end of a call's arguments (`i` is
+    /// a comma in them or their closer): an argument that ends in an operator, as
+    /// a type does (`va_arg(ap, char *)`), or that starts like a declaration.
+    #[total]
+    fn check_argument(&mut self, i: usize) {
+        if i == 0 {
+            return;
+        }
+        let p = i - 1;
+        if self.t.kind(p) == PUNCT {
+            let b = self.t.byte(p);
+            let doubled = (b == b'+' || b == b'-') && p > 0 && self.t.is_punct(p - 1, b) && self.t.adjacent(p - 1);
+            if !doubled {
+                self.out.partial = true;
+            }
+        }
+    }
+
+    #[total]
+    fn close(&mut self, i: usize) {
+        let stray = if i < self.t.mate.len() { self.t.mate[i] == NONE } else { true };
+        if stray {
+            // A closer that closes nothing: at the top the next declaration is read.
+            if self.top().kind == K_FILE {
+                self.set_start(true);
+            }
+            return;
+        }
+        let mut popped = K_NONE;
+        let mut was_args = false;
+        'frames: while self.frames.len() > 1 {
+            let (close, args) = match self.frames.last() {
+                Some(frame) => (frame.close, frame.args),
+                None => break 'frames,
+            };
+            if close > i {
+                break 'frames;
+            }
+            was_args = args && close == i;
+            popped = match self.frames.pop() {
+                Some(frame) => frame.kind,
+                None => K_NONE,
+            };
+        }
+        if was_args {
+            self.check_argument(i);
+            // `FOREACH(a, b) statement`: the grammar misses a `;`.
+            if (self.t.is_ident(i.saturating_add(1)) || self.t.is_open(i.saturating_add(1), b'{')) && self.role_of(i) & ROLE != R_SKIP {
+                let kind = self.top().kind;
+                if kind == K_BLOCK || kind == K_FILE {
+                    self.out.partial = true;
+                }
+            }
+        }
+        if popped == K_BLOCK && i > 0 && self.t.is_close(i, b'}') {
+            // `{ a = 1 }`: a statement without its `;`.
+            let before = self.t.kind(i - 1);
+            let ended = if before == SEMI || before == OPEN || before == TAG {
+                true
+            } else if before == CLOSE {
+                self.t.byte(i - 1) == b'}'
+            } else if before == PUNCT {
+                self.t.byte(i - 1) == b':'
+            } else {
+                false
+            };
+            if !ended {
+                self.out.partial = true;
+            }
+        }
+        if popped == K_BLOCK || popped == K_FILE {
+            let kind = self.top().kind;
+            if kind == K_FILE || kind == K_BLOCK {
+                self.set_start(true);
+            }
+        }
+    }
+
+    /// A call whose name is the token `p`, before `(`.
+    #[total]
+    fn call(&mut self, p: usize) {
+        let dot = p >= 1 && self.t.is_punct(p - 1, b'.');
+        let arrow = p >= 2 && self.is_arrow(p - 2);
+        let open = p.saturating_add(1);
+        if !dot && !arrow {
+            // `"text" NAME (x)`: the name is part of a string to the grammar.
+            if p >= 1 && self.t.kind(p - 1) == STR {
+                return;
+            }
+            self.out.add_ref(RefKind::Call, self.t.text(p), self.t.start(p), self.t.end(p));
+            self.client_url(self.t.text(p), open);
+            return;
+        }
+        let op = if arrow { p - 2 } else { p - 1 };
+        let mut whole = false;
+        if op >= 1 {
+            let q = op - 1;
+            if self.t.is_ident(q) && word_class(self.t.text(q)) == W_NONE {
+                let chained = (q >= 1 && self.t.is_punct(q - 1, b'.')) || (q >= 2 && self.is_arrow(q - 2));
+                whole = !chained;
+            }
+        }
+        let mut name = String::new();
+        if whole {
+            push_bytes(&mut name, self.t.text(op - 1));
+            name.push_str(if arrow { "->" } else { "." });
+            push_bytes(&mut name, self.t.text(p));
+            self.out.add_ref(RefKind::Call, name.as_bytes(), self.t.start(op - 1), self.t.end(p));
+        } else {
+            name.push_str(".");
+            push_bytes(&mut name, self.t.text(p));
+            self.out.add_ref(RefKind::Call, name.as_bytes(), self.t.start(p), self.t.end(p));
+        }
+        self.client_url(name.as_bytes(), open);
+    }
+
+    /// The URL that the first argument of a call is, when the call is named like one
+    /// of an HTTP client. `open` is the parenthesis of the arguments.
+    #[total]
+    fn client_url(&mut self, name: &[u8], open: usize) {
+        if !self.t.is_open(open, b'(') {
+            return;
+        }
+        let close = self.t.mate_of(open);
+        let first = open + 1;
+        let last = first.saturating_add(64);
+        let mut k = first;
+        let mut strings: u32 = 0;
+        'parts: while k < close && k < last {
+            let kind = self.t.kind(k);
+            if kind == STR {
+                strings = strings.saturating_add(1);
+            } else if kind == IDENT {
+                if !self.is_name(k) {
+                    return;
+                }
+            } else {
+                break 'parts;
+            }
+            k += 1;
+        }
+        if strings == 0 || !(k == close || self.t.is_punct(k, b',')) {
+            return;
+        }
+        if k == first + 1 && self.t.kind(first) != STR {
+            return;
+        }
+        if k == 0 {
+            return;
+        }
+        let start = self.t.start(first);
+        let end = self.t.end(k - 1);
+        if let Some(literal) = string_literal(self.out.text(start, end)) {
+            if is_client_call(name, literal.as_bytes()) {
+                self.out.add_ref(RefKind::ClientUrl, literal.as_bytes(), start, end);
+            }
+        }
+    }
+
+    /// A string that is a full gRPC method name is a call of that service wherever it
+    /// stands.
+    #[total]
+    fn see_string(&mut self, i: usize) {
+        let text = self.t.text(i);
+        if text.len() < 8 || text.len() > MAX_NAME_BYTES {
+            return;
+        }
+        if let Some(literal) = string_literal(text) {
+            if is_grpc_method(literal.as_bytes()) {
+                self.out.add_ref(RefKind::ClientUrl, literal.as_bytes(), self.t.start(i), self.t.end(i));
+            }
+        }
+    }
+
+    #[total]
+    fn ident(&mut self, i: usize) {
+        let role = self.role_of(i) & ROLE;
+        if role == R_TYPE {
+            self.out.add_ref(RefKind::Type, self.t.text(i), self.t.start(i), self.t.end(i));
+            return;
+        }
+        if role == R_DEF {
+            self.tag_def(i);
+            return;
+        }
+        if role != R_NONE {
+            return;
+        }
+        let text = self.t.text(i);
+        let class = word_class(text);
+        if class == W_TAG {
+            // In an expression or a place the look ahead did not read.
+            let limit = self.limit();
+            let _ = self.tag(i, limit, true);
+            if self.role_of(i) & ROLE == R_DEF {
+                self.tag_def(i);
+            }
+            return;
+        }
+        if class == W_EXPR && (text == b"asm" || text == b"__asm__" || text == b"__asm") {
+            // `asm volatile (..)`
+            let mut k = i.saturating_add(1);
+            let last = i.saturating_add(4);
+            'words: while k < last && self.t.is_ident(k) {
+                self.set_role(k, R_SKIP);
+                k += 1;
+            }
+            return;
+        }
+        let open = i.saturating_add(1);
+        if class != W_EXPR || !self.t.is_open(open, b'(') || !self.t.is_closed(open) {
+            return;
+        }
+        let close = self.t.mate_of(open);
+        let inside = open + 1;
+        if text == b"sizeof" {
+            let class = self.type_class(inside, close);
+            let after = close.saturating_add(1);
+            let is_type = class == 2 || (class == 1 && (self.t.is_open(after, b'(') || self.t.is_open(after, b'{')));
+            if is_type {
+                self.mark_type(inside, close);
+                self.set_role(open, R_CAST);
+            } else {
+                self.set_role(open, R_PLAIN);
+            }
+        } else if text == b"__alignof__" || text == b"__alignof" || text == b"_alignof" || text == b"alignof" || text == b"_Alignof" {
+            self.mark_type(inside, close);
+            self.set_role(open, R_PLAIN);
+        } else if text == b"offsetof" {
+            let comma = self.skip_value(inside, close);
+            self.mark_type(inside, comma);
+            self.set_role(open, R_PLAIN);
+        } else if text == b"_Generic" {
+            // `_Generic(value, type: value, ..)`
+            self.set_role(open, R_PLAIN);
+            let mut a = self.skip_value(inside, close).saturating_add(1);
+            'assocs: while a < close {
+                let b = self.skip_value(a, close);
+                let mut colon = a;
+                'colon: while colon < b && !self.t.is_punct(colon, b':') {
+                    if self.t.kind(colon) == OPEN {
+                        colon = self.t.after_group(colon);
+                    } else {
+                        colon += 1;
+                    }
+                }
+                if colon == a.saturating_add(1) && self.t.is_word(a, b"default") {
+                    // A name like any other to the grammar.
+                    self.set_role(a, R_TYPE);
+                    self.out.add_ref(RefKind::Type, self.t.text(a), self.t.start(a), self.t.end(a));
+                    self.set_role(a, R_SKIP);
+                } else if colon < b {
+                    self.mark_type(a, colon);
+                }
+                a = b.saturating_add(1);
+            }
+        }
+    }
+
+    /// An enumerator at `i`: a constant, with its value.
+    #[total]
+    fn enumerator(&mut self, i: usize) {
+        if !self.is_name(i) {
+            return;
+        }
+        let limit = self.limit();
+        let next = i + 1;
+        let mut end_tok = next;
+        if self.t.is_punct(next, b'=') {
+            end_tok = self.skip_value(next, limit);
+        } else if self.t.is_open(next, b'(') && self.t.is_closed(next) {
+            // `MACRO(A, B, 1),`: an error to the grammar, which takes each name in
+            // the parentheses as an enumerator.
+            self.out.partial = true;
+            self.set_role(i, R_SKIP);
+            self.set_role(next, R_PLAIN);
+            let close = self.t.mate_of(next);
+            let mut a = next + 1;
+            'names: while a < close {
+                let b = self.skip_value(a, close);
+                if b == a.saturating_add(1) && self.is_name(a) {
+                    self.set_role(a, R_SKIP);
+                    self.out.add_sym(Decl {
+                        kind: SymKind::Const,
+                        name: self.t.text(a),
+                        start: self.t.start(a),
+                        end: self.t.end(a),
+                        sig_start: self.t.start(a),
+                        sig_end: self.t.end(a),
+                        doc: None,
+                        scope: None,
+                    });
+                }
+                a = b.saturating_add(1);
+            }
+            return;
+        } else if !(self.t.is_punct(next, b',') || self.t.kind(next) == CLOSE || self.t.kind(next) == TAG) {
+            // `NAME MACRO(..) = 1`: the grammar's enumerator ends at the name.
+            self.out.partial = true;
+        }
+        self.set_role(i, R_SKIP);
+        let start = self.t.start(i);
+        let end = if end_tok > next { self.t.end(end_tok - 1) } else { self.t.end(i) };
+        let own = self.t.doc_for(&self.out, i);
+        let doc = self.take_doc(own);
+        self.out.add_sym(Decl {
+            kind: SymKind::Const,
+            name: self.t.text(i),
+            start,
+            end,
+            sig_start: start,
+            sig_end: end,
+            doc,
+            scope: None,
+        });
+    }
+}
+
+/// True when the line end at `p` in a preprocessor line is escaped: a backslash, or
+/// a backslash and `\r`, stands before it (the twin's test in `define`).
+#[total]
+fn continued(text: &[u8], p: usize) -> bool {
+    p > 0 && p - 1 < text.len() && (text[p - 1] == b'\\' || (text[p - 1] == b'\r' && p > 1 && text[p - 2] == b'\\'))
+}

@@ -1369,3 +1369,306 @@ cs_scan-impl-Cs-a-enum_member = record {
   value = λ now. ⊤;
   value-measure = λ now. now.limit - now.e;
 }
+
+-- The C lexer (`c_lex.rt`). Every loop goes forward over the bytes, or back over a
+-- comment's line end.
+
+abbrev pub c_lex-lex_with {𝓁} : given.c_lex-lex_with-given {𝓁, _}
+c_lex-lex_with = record {
+  bytes = λ now. ⊤;
+  bytes-measure = λ now. length now.src - now.i;
+  trim = λ now. ⊤;
+  trim-measure = λ now. now.trimmed;
+}
+
+abbrev pub c_lex-name {𝓁} : given.c_lex-name-given {𝓁, _}
+c_lex-name = record {
+  name = λ now. ⊤;
+  name-measure = λ now. length now.src - now.end;
+}
+
+abbrev pub c_lex-comment_closes {𝓁} : given.c_lex-comment_closes-given {𝓁, _}
+c_lex-comment_closes = record {
+  find = λ now. ⊤;
+  find-measure = λ now. length now.src - now.i;
+}
+
+abbrev pub c_lex-raw_string {𝓁} : given.c_lex-raw_string-given {𝓁, _}
+c_lex-raw_string = record {
+  delimiter = λ now. ⊤;
+  delimiter-measure = λ now. length now.src - now.open;
+  body = λ now. ⊤;
+  body-measure = λ now. length now.src - now.i;
+}
+
+abbrev pub c_lex-line_comment {𝓁} : given.c_lex-line_comment-given {𝓁, _}
+c_lex-line_comment = record {
+  line = λ now. ⊤;
+  line-measure = λ now. length now.src - now.i;
+}
+
+abbrev pub c_lex-directive {𝓁} : given.c_lex-directive-given {𝓁, _}
+c_lex-directive = record {
+  blanks = λ now. ⊤;
+  blanks-measure = λ now. length now.src - now.w;
+  word = λ now. ⊤;
+  word-measure = λ now. length now.src - now.e;
+  gap = λ now. ⊤;
+  gap-measure = λ now. length now.src - now.p;
+  macro = λ now. ⊤;
+  macro-measure = λ now. length now.src - now.p;
+  params = λ now. ⊤;
+  params-measure = λ now. length now.src - now.p;
+  trailing = λ now. ⊤;
+  trailing-measure = λ now. length now.src - now.q;
+  empty = λ now. ⊤;
+  empty-measure = λ now. length now.src - now.q;
+  line = λ now. ⊤;
+  line-measure = λ now. length now.src - now.i;
+  comment = λ now. ⊤;
+  comment-measure = λ now. length now.src - now.k;
+}
+
+abbrev pub c_lex-quoted {𝓁} : given.c_lex-quoted-given {𝓁, _}
+c_lex-quoted = record {
+  chars = λ now. ⊤;
+  chars-measure = λ now. length now.src - now.i;
+}
+
+abbrev pub c_lex-number {𝓁} : given.c_lex-number-given {𝓁, _}
+c_lex-number = record {
+  digits = λ now. ⊤;
+  digits-measure = λ now. length now.src - now.i;
+}
+
+-- The C scanner (`c_scan.rt`). The look ahead's eight functions recurse: every call
+-- goes to a later token, or at the same token to a function of a lower rank, so the
+-- sizes `8 * (usize::MAX - p) + rank` go down on every call. Its loops count their
+-- steps to a bound or walk forward to a bound; the declaration loop moves on by at
+-- least one token on every turn that goes on.
+
+abbrev pub c_scan-impl-Cc-a-mark_type-size {𝓁} : given.c_scan-impl-Cc-a-mark_type-size-type {𝓁}
+c_scan-impl-Cc-a-mark_type-size _ a _ = 8 * (18446744073709551615 - a) + 7
+
+abbrev pub c_scan-impl-Cc-a-type_class-size {𝓁} : given.c_scan-impl-Cc-a-type_class-size-type {𝓁}
+c_scan-impl-Cc-a-type_class-size _ a _ = 8 * (18446744073709551615 - a) + 7
+
+abbrev pub c_scan-impl-Cc-a-declarator-size {𝓁} : given.c_scan-impl-Cc-a-declarator-size-type {𝓁}
+c_scan-impl-Cc-a-declarator-size _ k _ _ _ _ _ = 8 * (18446744073709551615 - k) + 6
+
+abbrev pub c_scan-impl-Cc-a-declarator_in-size {𝓁} : given.c_scan-impl-Cc-a-declarator_in-size-type {𝓁}
+c_scan-impl-Cc-a-declarator_in-size _ start _ _ _ _ _ = 8 * (18446744073709551615 - start.end) + 5
+
+abbrev pub c_scan-impl-Cc-a-params-size {𝓁} : given.c_scan-impl-Cc-a-params-size-type {𝓁}
+c_scan-impl-Cc-a-params-size _ o _ _ = 8 * (18446744073709551615 - o) + 4
+
+abbrev pub c_scan-impl-Cc-a-params_in-size {𝓁} : given.c_scan-impl-Cc-a-params_in-size-type {𝓁}
+c_scan-impl-Cc-a-params_in-size _ o _ _ = 8 * (18446744073709551615 - o) + 3
+
+abbrev pub c_scan-impl-Cc-a-params_ok-size {𝓁} : given.c_scan-impl-Cc-a-params_ok-size-type {𝓁}
+c_scan-impl-Cc-a-params_ok-size _ o _ = 8 * (18446744073709551615 - o) + 3
+
+abbrev pub c_scan-impl-Cc-a-specifiers-size {𝓁} : given.c_scan-impl-Cc-a-specifiers-size-type {𝓁}
+c_scan-impl-Cc-a-specifiers-size _ i _ _ _ = 8 * (18446744073709551615 - i) + 2
+
+abbrev pub c_scan-scan {𝓁} : given.c_scan-scan-given {𝓁, _}
+c_scan-scan = record {
+  roles = λ now. ⊤;
+  roles-measure = λ now. now.n + 1 - now.k;
+}
+
+abbrev pub c_scan-impl-Cc-a-run {𝓁} : given.c_scan-impl-Cc-a-run-given {𝓁, _}
+c_scan-impl-Cc-a-run = record {
+  tokens = λ now. ⊤;
+  tokens-measure = λ now. now.n - now.i;
+}
+
+abbrev pub c_scan-impl-Cc-a-leave_scopes {𝓁} : given.c_scan-impl-Cc-a-leave_scopes-given {𝓁, _}
+c_scan-impl-Cc-a-leave_scopes = record {
+  scopes = λ now. ⊤;
+  scopes-measure = λ now. length now.self.pops;
+}
+
+abbrev pub c_scan-impl-Cc-a-directive {𝓁} : given.c_scan-impl-Cc-a-directive-given {𝓁, _}
+c_scan-impl-Cc-a-directive = record {
+  blank = λ now. ⊤;
+  blank-measure = λ now. length now.text - now.w;
+  word = λ now. ⊤;
+  word-measure = λ now. length now.text - now.e;
+  gap = λ now. ⊤;
+  gap-measure = λ now. length now.text - now.p;
+  quoted = λ now. ⊤;
+  quoted-measure = λ now. length now.text - now.q;
+  angled = λ now. ⊤;
+  angled-measure = λ now. length now.text - now.q;
+}
+
+abbrev pub c_scan-impl-Cc-a-condition {𝓁} : given.c_scan-impl-Cc-a-condition-given {𝓁, _}
+c_scan-impl-Cc-a-condition = record {
+  bytes = λ now. ⊤;
+  bytes-measure = λ now. length now.text - now.p;
+  comment = λ now. now.p-initial ≤ now.p;
+  comment-measure = λ now. length now.text - now.p;
+  name = λ now. now.p-initial ≤ now.p;
+  name-measure = λ now. length now.text - now.p;
+  gap = λ now. ⊤;
+  gap-measure = λ now. length now.text - now.q;
+  digits = λ now. now.p-initial ≤ now.p;
+  digits-measure = λ now. length now.text - now.p;
+}
+
+abbrev pub c_scan-impl-Cc-a-define {𝓁} : given.c_scan-impl-Cc-a-define-given {𝓁, _}
+c_scan-impl-Cc-a-define = record {
+  gap = λ now. ⊤;
+  gap-measure = λ now. length now.text - now.p;
+  name = λ now. ⊤;
+  name-measure = λ now. length now.text - now.p;
+  params = λ now. ⊤;
+  params-measure = λ now. length now.text - now.p;
+  value = λ now. ⊤;
+  value-measure = λ now. length now.text - now.p;
+  comment = λ now. now.p-initial ≤ now.p;
+  comment-measure = λ now. length now.text - now.p;
+}
+
+abbrev pub c_scan-impl-Cc-a-control {𝓁} : given.c_scan-impl-Cc-a-control-given {𝓁, _}
+c_scan-impl-Cc-a-control = record {
+  value = λ now. ⊤;
+  value-measure = λ now. now.limit - now.k;
+}
+
+abbrev pub c_scan-impl-Cc-a-declaration {𝓁} : given.c_scan-impl-Cc-a-declaration-given {𝓁, _}
+c_scan-impl-Cc-a-declaration = record {
+  declarators = λ now. ⊤;
+  declarators-measure = λ now. now.limit - now.k;
+  old = λ now. ⊤;
+  old-measure = λ now. now.limit - now.s;
+  trailing = λ now. now.from < now.k;
+  trailing-measure = λ now. 64 - now.steps;
+  names = λ now. ⊤;
+  names-measure = λ now. length now.names - now.at_name;
+}
+
+abbrev pub c_scan-impl-Cc-a-trailing_ok {𝓁} : given.c_scan-impl-Cc-a-trailing_ok-given {𝓁, _}
+c_scan-impl-Cc-a-trailing_ok = record {
+  names = λ now. ⊤;
+  names-measure = λ now. 64 - now.steps;
+}
+
+abbrev pub c_scan-impl-Cc-a-skip_value {𝓁} : given.c_scan-impl-Cc-a-skip_value-given {𝓁, _}
+c_scan-impl-Cc-a-skip_value = record {
+  value = λ now. now.k ≤ now.q;
+  value-measure = λ now. now.limit - now.q;
+}
+
+abbrev pub c_scan-impl-Cc-a-skip_to_semi {𝓁} : given.c_scan-impl-Cc-a-skip_to_semi-given {𝓁, _}
+c_scan-impl-Cc-a-skip_to_semi = record {
+  value = λ now. ⊤;
+  value-measure = λ now. now.limit - now.q;
+}
+
+abbrev pub c_scan-impl-Cc-a-specifiers {𝓁} : given.c_scan-impl-Cc-a-specifiers-given {𝓁, _}
+c_scan-impl-Cc-a-specifiers = record {
+  specs = λ now. now.i ≤ now.j;
+  specs-measure = λ now. 256 - now.steps;
+}
+
+abbrev pub c_scan-impl-Cc-a-extra_name {𝓁} : given.c_scan-impl-Cc-a-extra_name-given {𝓁, _}
+c_scan-impl-Cc-a-extra_name = record {
+  stars = λ now. ⊤;
+  stars-measure = λ now. now.limit - now.k;
+}
+
+abbrev pub c_scan-impl-Cc-a-has_comma {𝓁} : given.c_scan-impl-Cc-a-has_comma-given {𝓁, _}
+c_scan-impl-Cc-a-has_comma = record {
+  parts = λ now. ⊤;
+  parts-measure = λ now. now.close - now.k;
+}
+
+abbrev pub c_scan-impl-Cc-a-tag {𝓁} : given.c_scan-impl-Cc-a-tag-given {𝓁, _}
+c_scan-impl-Cc-a-tag = record {
+  attributes = λ now. now.j < now.limit → now.j < now.k;
+  attributes-measure = λ now. 8 - now.steps;
+  underlying = λ now. (now.j < now.limit → now.j < now.k) × (now.k < now.m);
+  underlying-measure = λ now. now.limit - now.m;
+}
+
+abbrev pub c_scan-impl-Cc-a-tag_def {𝓁} : given.c_scan-impl-Cc-a-tag_def-given {𝓁, _}
+c_scan-impl-Cc-a-tag_def = record {
+  name = λ now. ⊤;
+  name-measure = λ now. now.n - now.k;
+  body = λ now. ⊤;
+  body-measure = λ now. now.n - now.body;
+}
+
+abbrev pub c_scan-impl-Cc-a-declarator_in {𝓁} : given.c_scan-impl-Cc-a-declarator_in-given {𝓁, _}
+c_scan-impl-Cc-a-declarator_in = record {
+  pointers = λ now. now.k ≤ now.j;
+  pointers-measure = λ now. 256 - now.steps;
+  names = λ now. now.k ≤ now.j;
+  names-measure = λ now. 4 - now.more;
+  suffixes = λ now. now.k ≤ now.j;
+  suffixes-measure = λ now. 64 - now.suffixes;
+}
+
+abbrev pub c_scan-impl-Cc-a-params_in {𝓁} : given.c_scan-impl-Cc-a-params_in-given {𝓁, _}
+c_scan-impl-Cc-a-params_in = record {
+  parts = λ now. now.open < now.a;
+  parts-measure = λ now. now.close - now.a;
+  part = λ now. (now.open < now.a) × (now.a ≤ now.b);
+  part-measure = λ now. now.close - now.b;
+}
+
+abbrev pub c_scan-impl-Cc-a-params_typed {𝓁} : given.c_scan-impl-Cc-a-params_typed-given {𝓁, _}
+c_scan-impl-Cc-a-params_typed = record {
+  parts = λ now. ⊤;
+  parts-measure = λ now. 64 - now.parts;
+}
+
+abbrev pub c_scan-impl-Cc-a-params_ok {𝓁} : given.c_scan-impl-Cc-a-params_ok-given {𝓁, _}
+c_scan-impl-Cc-a-params_ok = record {
+  parts = λ now. now.open < now.a;
+  parts-measure = λ now. 64 - now.parts;
+}
+
+abbrev pub c_scan-impl-Cc-a-cast {𝓁} : given.c_scan-impl-Cc-a-cast-given {𝓁, _}
+c_scan-impl-Cc-a-cast = record {
+  chain = λ now. length now.chain < 16;
+  chain-measure = λ now. 16 - length now.chain;
+  mark = λ now. ⊤;
+  mark-measure = λ now. length now.chain - now.k;
+}
+
+abbrev pub c_scan-impl-Cc-a-signed_cast {𝓁} : given.c_scan-impl-Cc-a-signed_cast-given {𝓁, _}
+c_scan-impl-Cc-a-signed_cast = record {
+  parts = λ now. ⊤;
+  parts-measure = λ now. 4096 - now.steps;
+}
+
+abbrev pub c_scan-impl-Cc-a-close {𝓁} : given.c_scan-impl-Cc-a-close-given {𝓁, _}
+c_scan-impl-Cc-a-close = record {
+  frames = λ now. ⊤;
+  frames-measure = λ now. length now.self.frames;
+}
+
+abbrev pub c_scan-impl-Cc-a-client_url {𝓁} : given.c_scan-impl-Cc-a-client_url-given {𝓁, _}
+c_scan-impl-Cc-a-client_url = record {
+  parts = λ now. now.first ≤ now.k;
+  parts-measure = λ now. now.close - now.k;
+}
+
+abbrev pub c_scan-impl-Cc-a-ident {𝓁} : given.c_scan-impl-Cc-a-ident-given {𝓁, _}
+c_scan-impl-Cc-a-ident = record {
+  words = λ now. ⊤;
+  words-measure = λ now. now.last - now.k;
+  assocs = λ now. ⊤;
+  assocs-measure = λ now. now.close - now.a;
+  colon = λ now. ⊤;
+  colon-measure = λ now. now.b - now.colon;
+}
+
+abbrev pub c_scan-impl-Cc-a-enumerator {𝓁} : given.c_scan-impl-Cc-a-enumerator-given {𝓁, _}
+c_scan-impl-Cc-a-enumerator = record {
+  names = λ now. ⊤;
+  names-measure = λ now. now.close - now.a;
+}
