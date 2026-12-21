@@ -1,0 +1,16 @@
+//! One page of a list: the twin's `support::page`.
+
+/// The items of `items` from `offset` on, at most `limit` of them, and whether more
+/// follow. Pages that follow each other (`offset`, then `offset + limit`) are
+/// consecutive slices of the list (`take limit (drop offset items)`).
+pub fn page<T: Drop>(items: Vec<T>, offset: usize, limit: usize) -> (Vec<T>, bool)
+    ensures items { result.0 ≡ take limit (drop offset items) }
+    ensures more { result.1 ≡ ltb (offset + limit) (length items) }
+{
+    let more = items.len() > offset.saturating_add(limit);
+    let mut front = items;
+    let start = if offset < front.len() { offset } else { front.len() };
+    let mut rest = front.split_off(start);
+    rest.truncate(limit);
+    (rest, more)
+}

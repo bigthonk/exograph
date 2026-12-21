@@ -1,0 +1,319 @@
+//! The opaque `cursor` of a paged tool: the twin's `cursor.rs`, byte for byte, so
+//! that a cursor either server issued reads the same in the other.
+//!
+//! A cursor is base64url (no padding) of `{"v":1,"t":tool,"a":digest of the
+//! arguments,"h":digest of the indexed heads,"o":offset,"s":state?}`. The digests are
+//! the first 16 hex digits of SHA-256, which the shell computes (`exo_hash`) from the
+//! texts [`arguments_text`] and [`heads_text`] give; parsing the JSON of a presented
+//! cursor is the shell's too. Everything else here is total.
+
+use crate::doc::{Doc, Node, push_u64, sort_members, write_escaped};
+use crate::error::ToolError;
+
+/// Arguments a caller may change between pages without starting a new call.
+pub const FREE_ARGUMENTS: [&str; 3] = ["cursor", "limit", "verbosity"];
+
+/// One indexed head a page was computed against: a repository, a ref and the commit's
+/// 20 raw bytes.
+#[derive(Drop, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct HeadKey {
+    pub repo: String,
+    pub ref_name: String,
+    pub commit: Vec<u8>,
+}
+
+/// What a cursor is valid for: the tool, and the digests of its arguments and heads.
+#[derive(Drop, Clone, PartialEq)]
+pub struct CursorScope {
+    pub tool: String,
+    pub arguments: String,
+    pub heads: String,
+}
+
+/// Where the next page starts, and whatever else the tool needs to continue (the
+/// node `state` of `doc`, which comes back unchanged).
+#[derive(Drop, Clone)]
+pub struct Position {
+    pub offset: u64,
+    pub state: Option<usize>,
+    pub doc: Doc,
+}
+
+fn is_free(key: &str) -> bool {
+    key == "cursor" || key == "limit" || key == "verbosity"
+}
+
+/// The canonical JSON of the validated arguments (the node `at` of `doc`) without
+/// the free ones: what the arguments digest is taken of.
+pub fn arguments_text(doc: &Doc, at: usize) -> String {
+    let mut compared = Doc::new();
+    let mut members: Vec<(String, usize)> = Vec::new();
+    match doc.node(at) {
+        Some(Node::Obj(entries)) => {
+            for entry in entries.iter() {
+                if !is_free(entry.0.as_str()) {
+                    let copied = doc.copy_into(entry.1, &mut compared);
+                    members.push((entry.0.clone(), copied));
+                }
+            }
+        }
+        _ => {}
+    }
+    sort_members(&mut members);
+    let root = compared.push(Node::Obj(members));
+    compared.canonical_text(root)
+}
+
+/// The bytes the heads digest is taken of: each distinct head once, sorted, as
+/// `repo NUL ref NUL commit LF`. The same for any order of `heads`.
+pub fn heads_text(heads: &Vec<HeadKey>) -> Vec<u8> {
+    let mut sorted: Vec<HeadKey> = heads.clone();
+    sorted.sort_unstable();
+    let mut text: Vec<u8> = Vec::new();
+    let mut previous: Option<HeadKey> = None;
+    for head in sorted.iter() {
+        let repeated = match &previous {
+            Some(earlier) => *earlier == *head,
+            None => false,
+        };
+        if repeated {
+            continue;
+        }
+        text.extend_from_slice(head.repo.as_bytes());
+        text.push(0);
+        text.extend_from_slice(head.ref_name.as_bytes());
+        text.push(0);
+        text.extend_from_slice(head.commit.as_slice());
+        text.push(b'\n');
+        previous = Some(head.clone());
+    }
+    text
+}
+
+impl CursorScope {
+    /// The cursor for `offset` and `state` (the node `state` of `doc`) in this scope.
+    pub fn encode(&self, offset: u64, doc: &Doc, state: Option<usize>) -> String {
+        let mut text = String::from("{\"v\":1,\"t\":");
+        write_escaped(&mut text, self.tool.as_str());
+        text.push_str(",\"a\":");
+        write_escaped(&mut text, self.arguments.as_str());
+        text.push_str(",\"h\":");
+        write_escaped(&mut text, self.heads.as_str());
+        text.push_str(",\"o\":");
+        push_u64(&mut text, offset);
+        match state {
+            Some(at) => {
+                text.push_str(",\"s\":");
+                text.push_str(doc.canonical_text(at).as_str());
+            }
+            None => {}
+        }
+        text.push('}');
+        base64url_encode(text.as_bytes())
+    }
+
+    /// Checks a presented cursor, whose JSON the shell parsed into `doc` (the node
+    /// `at`; `None` when it was no base64url or no JSON): `invalid_argument` on
+    /// `cursor` when it is not a cursor or belongs to another call, `cursor_expired`
+    /// when a head moved.
+    pub fn check(&self, parsed: Option<(Doc, usize)>) -> Result<Position, ToolError> {
+        let (doc, at) = match parsed {
+            Some(parsed) => parsed,
+            None => return Err(not_issued()),
+        };
+        let wire = match read_wire(&doc, at) {
+            Some(wire) => wire,
+            None => return Err(not_issued()),
+        };
+        if wire.tool.as_str() != self.tool.as_str() || wire.arguments.as_str() != self.arguments.as_str() {
+            return Err(ToolError::invalid(
+                "cursor",
+                "belongs to another call: a cursor continues the call that returned it, with the same arguments",
+            ));
+        }
+        if wire.heads.as_str() != self.heads.as_str() {
+            return Err(ToolError::new(
+                "cursor_expired",
+                "an indexed head moved since this cursor was issued; make the call again without cursor",
+            ));
+        }
+        Ok(Position { offset: wire.offset, state: wire.state, doc })
+    }
+}
+
+fn not_issued() -> ToolError {
+    ToolError::invalid("cursor", "is not a cursor this server issued")
+}
+
+/// What a cursor says.
+#[derive(Drop, Clone)]
+pub struct Wire {
+    pub tool: String,
+    pub arguments: String,
+    pub heads: String,
+    pub offset: u64,
+    pub state: Option<usize>,
+}
+
+/// An unsigned integer member: an integer literal, not a float such as `1.0`.
+fn wire_integer(doc: &Doc, at: usize, key: &str) -> Option<u64> {
+    match doc.get(at, key) {
+        Some(value) => match doc.node(value) {
+            Some(Node::Pos(n)) => Some(*n),
+            _ => None,
+        },
+        None => None,
+    }
+}
+
+fn wire_text(doc: &Doc, at: usize, key: &str) -> Option<String> {
+    match doc.str_of(at, key) {
+        Some(text) => Some(String::from(text)),
+        None => None,
+    }
+}
+
+/// The parts of a parsed cursor (the node `at` of `doc`), or `None` when it is no
+/// object of version 1 with string `t`, `a` and `h` and an integer offset.
+pub fn read_wire(doc: &Doc, at: usize) -> Option<Wire> {
+    match doc.node(at) {
+        Some(Node::Obj(_)) => {}
+        _ => return None,
+    }
+    let version = wire_integer(doc, at, "v")?;
+    if version != 1 {
+        return None;
+    }
+    let offset = wire_integer(doc, at, "o")?;
+    let state = match doc.get(at, "s") {
+        Some(value) => match doc.node(value) {
+            Some(Node::Null) => None,
+            _ => Some(value),
+        },
+        None => None,
+    };
+    let tool = wire_text(doc, at, "t")?;
+    let arguments = wire_text(doc, at, "a")?;
+    let heads = wire_text(doc, at, "h")?;
+    Some(Wire { tool, arguments, heads, offset, state })
+}
+
+/// The character of a sextet (its low six bits) in the URL-safe alphabet.
+fn sextet_char(sextet: u8) -> char {
+    let s = sextet & 0x3f;
+    if s < 26 {
+        char_of(b'A' + s)
+    } else if s < 52 {
+        char_of(b'a' + (s - 26))
+    } else if s < 62 {
+        char_of(b'0' + (s - 52))
+    } else if s == 62 {
+        '-'
+    } else {
+        '_'
+    }
+}
+
+fn char_of(byte: u8) -> char {
+    byte as char
+}
+
+/// Base64 with the URL-safe alphabet and no padding (RFC 4648, section 5).
+pub fn base64url_encode(bytes: &[u8]) -> String {
+    let mut out = String::new();
+    let groups = bytes.len() / 3 + 1;
+    for g in 0..groups {
+        let at = match g.checked_mul(3) {
+            Some(at) => at,
+            None => break,
+        };
+        if at >= bytes.len() {
+            break;
+        }
+        let left = bytes.len() - at;
+        let b0 = byte_at(bytes, at);
+        let b1 = if left > 1 { byte_at(bytes, at + 1) } else { 0 };
+        let b2 = if left > 2 { byte_at(bytes, at + 2) } else { 0 };
+        out.push(sextet_char(b0 >> 2));
+        out.push(sextet_char(((b0 & 0x03) << 4) | (b1 >> 4)));
+        if left > 1 {
+            out.push(sextet_char(((b1 & 0x0f) << 2) | (b2 >> 6)));
+        }
+        if left > 2 {
+            out.push(sextet_char(b2 & 0x3f));
+        }
+    }
+    out
+}
+
+fn byte_at(bytes: &[u8], i: usize) -> u8 {
+    match bytes.get(i) {
+        Some(b) => *b,
+        None => 0,
+    }
+}
+
+/// The sextet of a character of the URL-safe alphabet.
+pub fn sextet_of(c: u8) -> Option<u8>
+    ensures { (s : ℕ) → result ≡ Some s → s < 64 }
+{
+    if c >= b'A' && c <= b'Z' {
+        Some(c - b'A')
+    } else if c >= b'a' && c <= b'z' {
+        Some(c - b'a' + 26)
+    } else if c >= b'0' && c <= b'9' {
+        Some(c - b'0' + 52)
+    } else if c == b'-' {
+        Some(62)
+    } else if c == b'_' {
+        Some(63)
+    } else {
+        None
+    }
+}
+
+/// Reverses [`base64url_encode`]. `None` for a character outside the alphabet, a
+/// length no encoding has (empty, or one more than a multiple of four), or spare bits
+/// that are not zero.
+pub fn base64url_decode(text: &str) -> Option<Vec<u8>>
+    ensures empty { length text.now ≡ 0 → result ≡ None }
+    ensures one_over { length text.now % 4 ≡ 1 → result ≡ None }
+{
+    let bytes = text.as_bytes();
+    if bytes.is_empty() || bytes.len() % 4 == 1 {
+        return None;
+    }
+    let mut out: Vec<u8> = Vec::new();
+    let groups = bytes.len() / 4 + 1;
+    for g in 0..groups {
+        let at = match g.checked_mul(4) {
+            Some(at) => at,
+            None => break,
+        };
+        if at >= bytes.len() {
+            break;
+        }
+        let left = bytes.len() - at;
+        let take = if left < 4 { left } else { 4 };
+        let s0 = sextet_of(byte_at(bytes, at))?;
+        let s1 = sextet_of(byte_at(bytes, at + 1))?;
+        out.push((s0 << 2) | (s1 >> 4));
+        if take == 2 {
+            if s1 & 0x0f != 0 {
+                return None;
+            }
+        } else {
+            let s2 = sextet_of(byte_at(bytes, at + 2))?;
+            out.push((s1 << 4) | (s2 >> 2));
+            if take == 3 {
+                if s2 & 0x03 != 0 {
+                    return None;
+                }
+            } else {
+                let s3 = sextet_of(byte_at(bytes, at + 3))?;
+                out.push((s2 << 6) | s3);
+            }
+        }
+    }
+    Some(out)
+}

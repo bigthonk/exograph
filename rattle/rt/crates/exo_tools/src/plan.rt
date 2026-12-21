@@ -1,0 +1,173 @@
+//! Which scopes a `search` searches: the twin's `search::Plan::of`, given what only
+//! the shell can tell (whether each `When` argument is a date, which `exo_history`'s
+//! `WhenDate::parse` says).
+
+use crate::request::{Author, Scope, SearchRequest};
+
+/// Whether `since`, `until` and `as_of` are dates. Read only for an argument that was
+/// given.
+#[derive(Drop, Clone, Copy)]
+pub struct Dates {
+    pub since: bool,
+    pub until: bool,
+    pub as_of: bool,
+}
+
+/// The scopes searched, and each scope skipped with the filter it has nothing to
+/// match against, in the contract's order of scopes.
+#[derive(Drop, Clone)]
+pub struct Plan {
+    pub code: bool,
+    pub notes: bool,
+    pub commits: bool,
+    pub diffs: bool,
+    pub skipped: Vec<(Scope, &'static str)>,
+}
+
+const SCOPES: [Scope; 4] = [Scope::Code, Scope::Notes, Scope::Commits, Scope::Diffs];
+
+/// Whether hits of `scope` have the key `group_by` at all.
+pub fn grouping_applies(group_by: &str, scope: Scope) -> bool {
+    if group_by == "path" {
+        true
+    } else if group_by == "repo" {
+        scope != Scope::Notes
+    } else if group_by == "lang" {
+        scope == Scope::Code
+    } else if group_by == "kind" {
+        scope == Scope::Code || scope == Scope::Notes
+    } else if group_by == "author" {
+        scope != Scope::Code
+    } else {
+        // No grouping the twin knows: it parses to none, which applies everywhere.
+        true
+    }
+}
+
+fn is_some<T>(value: &Option<T>) -> bool {
+    match value {
+        Some(_) => true,
+        None => false,
+    }
+}
+
+/// The member of `author` no commit can match.
+fn unsupported_for_commits(author: &Author) -> Option<&'static str> {
+    if is_some(&author.id) {
+        Some("author.id")
+    } else if is_some(&author.principal) {
+        Some("author.principal")
+    } else {
+        None
+    }
+}
+
+/// The filters and the grouping of the call that `scope` cannot match. A scope with
+/// any is not searched.
+pub fn unmatched(request: &SearchRequest, dates: Dates, scope: Scope) -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = Vec::new();
+    match scope {
+        Scope::Code => {
+            if is_some(&request.vaults) {
+                out.push("vault");
+            }
+            if is_some(&request.author) {
+                out.push("author");
+            }
+            if is_some(&request.since) {
+                out.push("since");
+            }
+            if is_some(&request.until) {
+                out.push("until");
+            }
+        }
+        Scope::Notes => {
+            if is_some(&request.repos) {
+                out.push("repo");
+            }
+            if is_some(&request.ref_name) {
+                out.push("ref");
+            }
+            if !request.langs.is_empty() {
+                out.push("lang");
+            }
+            match &request.author {
+                Some(author) => {
+                    if is_some(&author.person) {
+                        out.push("author.person");
+                    }
+                }
+                None => {}
+            }
+            if is_some(&request.since) && !dates.since {
+                out.push("since");
+            }
+            if is_some(&request.until) && !dates.until {
+                out.push("until");
+            }
+            if is_some(&request.as_of) && !dates.as_of {
+                out.push("as_of");
+            }
+        }
+        _ => {
+            if is_some(&request.vaults) {
+                out.push("vault");
+            }
+            if !request.langs.is_empty() {
+                out.push("lang");
+            }
+            if !request.kinds.is_empty() {
+                out.push("kind");
+            }
+            match &request.author {
+                Some(author) => match unsupported_for_commits(author) {
+                    Some(field) => out.push(field),
+                    None => {}
+                },
+                None => {}
+            }
+            if is_some(&request.as_of) {
+                out.push("as_of");
+            }
+        }
+    }
+    match &request.group_by {
+        Some(by) => {
+            if !grouping_applies(by.as_str(), scope) {
+                out.push("group_by");
+            }
+        }
+        None => {}
+    }
+    out
+}
+
+/// The plan of a search: the scopes asked for, in the contract's order, each searched
+/// when no filter rules it out and skipped otherwise.
+pub fn plan(request: &SearchRequest, dates: Dates) -> Plan {
+    let mut plan = Plan { code: false, notes: false, commits: false, diffs: false, skipped: Vec::new() };
+    for scope in SCOPES.iter() {
+        let mut asked = false;
+        for name in request.scopes.iter() {
+            if name.as_str() == scope.name() {
+                asked = true;
+            }
+        }
+        if !asked {
+            continue;
+        }
+        let unmatched = unmatched(request, dates, *scope);
+        if unmatched.is_empty() {
+            match scope {
+                Scope::Code => plan.code = true,
+                Scope::Notes => plan.notes = true,
+                Scope::Commits => plan.commits = true,
+                Scope::Diffs => plan.diffs = true,
+            }
+        }
+        for filter in unmatched.iter() {
+            plan.skipped.push((*scope, *filter));
+        }
+    }
+    plan
+}

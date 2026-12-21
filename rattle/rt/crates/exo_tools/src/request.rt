@@ -1,0 +1,1090 @@
+//! A validated call as a typed request: what each tool of the twin reads from its
+//! arguments before it opens anything (each tool's `Request::read`, `Plan::of` or
+//! `read_request`), with the twin's checks on the arguments alone, in its order and
+//! with its messages.
+//!
+//! The types carry their ranges as invariants (`ghost` fields), so a request that
+//! exists is well formed: a limit is 1 to 200, a depth 1 to 5, `max_lines` 1 to 2000,
+//! a budget 200 to 20,000 tokens, and a line span starts at 1 and does not end before
+//! it starts. Every builder is total and reads only the two documents it is given:
+//! `args`, the arguments as the schema walk returned them (defaults filled in), and
+//! `given`, the arguments as the caller wrote them.
+
+use crate::doc::Doc;
+use crate::error::ToolError;
+
+/// `limit` and `cursor` of a paged tool.
+#[derive(Drop, Clone)]
+pub struct Page {
+    pub limit: u64,
+    pub cursor: Option<String>,
+    ghost in_range: { (1 ≤ limit) × (limit ≤ 200) },
+}
+
+/// A `Lines` argument: `[first, last]`, 1-based and inclusive.
+#[derive(Drop, Clone, Copy)]
+pub struct Span {
+    pub first: u32,
+    pub last: u32,
+    ghost ordered: { (1 ≤ first) × (first ≤ last) },
+}
+
+/// An `AuthorFilter` argument, as written.
+#[derive(Drop, Clone, PartialEq)]
+pub struct Author {
+    pub id: Option<String>,
+    pub kind: Option<String>,
+    pub principal: Option<String>,
+    pub agent: Option<String>,
+    pub model: Option<String>,
+    pub person: Option<String>,
+}
+
+#[derive(Drop, Clone)]
+pub struct StatusRequest {
+    pub repos: Option<Vec<String>>,
+    pub detailed: bool,
+}
+
+/// What `read` reads: exactly one target (the rules see to that).
+#[derive(Drop, Clone)]
+pub enum ReadTarget {
+    /// A `code://` anchor, as written.
+    Anchor(String),
+    /// A file of a repository at a ref, or at `as_of`.
+    File { repo: String, path: String, symbol: Option<String>, ref_name: Option<String>, as_of: Option<String> },
+    /// The diff of a commit, narrowed to `path` when given.
+    Diff { repo: String, commit: String, path: Option<String> },
+    /// A note, of `vault` when given.
+    Note { note: String, vault: Option<String> },
+}
+
+#[derive(Drop, Clone)]
+pub struct ReadRequest {
+    pub target: ReadTarget,
+    pub lines: Option<Span>,
+    pub max_lines: u32,
+    pub detailed: bool,
+    ghost in_range: { (1 ≤ max_lines) × (max_lines ≤ 2000) },
+}
+
+#[derive(Drop, Clone, Copy, PartialEq)]
+pub enum SymbolOp {
+    Definitions,
+    References,
+    Callers,
+    Callees,
+    Outline,
+}
+
+#[derive(Drop, Clone)]
+pub struct SymbolRequest {
+    pub op: SymbolOp,
+    /// Empty for `outline`.
+    pub name: String,
+    pub repos: Option<Vec<String>>,
+    pub ref_name: Option<String>,
+    pub path: Option<String>,
+    /// Each one of the symbol kinds (`KINDS`).
+    pub kinds: Vec<String>,
+    pub depth: u32,
+    pub page: Page,
+    pub detailed: bool,
+    ghost in_range: { (1 ≤ depth) × (depth ≤ 5) },
+}
+
+#[derive(Drop, Clone)]
+pub struct MapRequest {
+    pub node: String,
+    pub ref_name: Option<String>,
+    pub budget_tokens: u64,
+    pub detailed: bool,
+    ghost in_range: { (200 ≤ budget_tokens) × (budget_tokens ≤ 20000) },
+}
+
+#[derive(Drop, Clone, Copy, PartialEq)]
+pub enum HistoryOp {
+    Log,
+    Blame,
+    Pickaxe,
+    Activity,
+}
+
+#[derive(Drop, Clone)]
+pub struct HistoryRequest {
+    pub op: HistoryOp,
+    pub repos: Option<Vec<String>>,
+    pub ref_name: Option<String>,
+    pub path: Option<String>,
+    pub symbol: Option<String>,
+    pub lines: Option<Span>,
+    /// The pickaxe's query; `Some` exactly for `pickaxe`.
+    pub query: Option<String>,
+    /// The pickaxe's query is a regular expression (compiled by the executor).
+    pub regex: bool,
+    pub since: Option<String>,
+    pub until: Option<String>,
+    pub first_parent: bool,
+    pub author: Option<Author>,
+    /// `Some` exactly for `activity`.
+    pub group_by: Option<String>,
+    pub page: Page,
+    pub detailed: bool,
+}
+
+#[derive(Drop, Clone)]
+pub enum LinksSubject {
+    Code { repo: String, path: Option<String>, symbol: Option<String> },
+    Note { note: String, vault: Option<String>, line_id: Option<String> },
+}
+
+#[derive(Drop, Clone)]
+pub struct LinksRequest {
+    pub subject: LinksSubject,
+    pub outgoing: bool,
+    pub incoming: bool,
+    /// The kinds of edge to follow, sorted, each once.
+    pub kinds: Vec<String>,
+    pub depth: u32,
+    pub group_by: Option<String>,
+    pub page: Page,
+    pub detailed: bool,
+    ghost in_range: { (1 ≤ depth) × (depth ≤ 5) },
+}
+
+#[derive(Drop, Clone)]
+pub struct Source {
+    pub title: String,
+    pub at: Option<String>,
+}
+
+#[derive(Drop, Clone)]
+pub struct Observation {
+    pub category: String,
+    pub text: String,
+    /// `stated`, `inferred` or `hunch`.
+    pub provenance: String,
+    pub sources: Vec<Source>,
+    pub unsourced: Option<String>,
+    pub date: Option<String>,
+    pub effective_from: Option<String>,
+    pub effective_to: Option<String>,
+}
+
+#[derive(Drop, Clone)]
+pub struct Relation {
+    pub type_name: String,
+    pub target: String,
+}
+
+#[derive(Drop, Clone)]
+pub struct NoteAppendRequest {
+    pub vault: Option<String>,
+    pub note: String,
+    pub expected_checksum: Option<String>,
+    pub type_name: Option<String>,
+    pub title: Option<String>,
+    pub observations: Vec<Observation>,
+    pub relations: Vec<Relation>,
+    pub model: Option<String>,
+    pub detailed: bool,
+}
+
+/// The scopes of `search`, in the contract's order.
+#[derive(Drop, Clone, Copy, PartialEq)]
+pub enum Scope {
+    Code,
+    Notes,
+    Commits,
+    Diffs,
+}
+
+impl Scope {
+    pub fn name(self) -> &'static str {
+        match self {
+            Scope::Code => "code",
+            Scope::Notes => "notes",
+            Scope::Commits => "commits",
+            Scope::Diffs => "diffs",
+        }
+    }
+}
+
+#[derive(Drop, Clone)]
+pub struct SearchRequest {
+    pub query: String,
+    /// `words`, `literal` or `regex`.
+    pub mode: String,
+    pub case_sensitive: bool,
+    /// The scopes asked for, as written.
+    pub scopes: Vec<String>,
+    pub repos: Option<Vec<String>>,
+    pub vaults: Option<Vec<String>>,
+    pub ref_name: Option<String>,
+    pub path: Option<String>,
+    pub langs: Vec<String>,
+    pub kinds: Vec<String>,
+    pub author: Option<Author>,
+    pub since: Option<String>,
+    pub until: Option<String>,
+    pub as_of: Option<String>,
+    pub group_by: Option<String>,
+    pub page: Page,
+    pub detailed: bool,
+}
+
+/// A validated call of one of the eight tools.
+#[derive(Drop, Clone)]
+pub enum Request {
+    Status(StatusRequest),
+    Read(ReadRequest),
+    Symbol(SymbolRequest),
+    Map(MapRequest),
+    History(HistoryRequest),
+    Links(LinksRequest),
+    Search(SearchRequest),
+    NoteAppend(NoteAppendRequest),
+}
+
+/// The symbol kinds `symbol` takes in `kind`.
+pub const KINDS: [&str; 13] =
+    ["function", "method", "class", "struct", "enum", "interface", "trait", "module", "type", "const", "var", "field", "macro"];
+
+/// The edge kinds of `links`.
+pub const EDGE_KINDS: [&str; 6] = ["package", "schema", "route", "anchor", "relation", "evidence"];
+/// The edge kinds that run between repositories.
+pub const REPO_KINDS: [&str; 3] = ["package", "schema", "route"];
+
+fn text(doc: &Doc, at: usize, key: &str) -> Option<String> {
+    match doc.str_of(at, key) {
+        Some(text) => Some(String::from(text)),
+        None => None,
+    }
+}
+
+/// The most bytes of a query that are searched for (`exo_text`'s `MAX_QUERY_BYTES`).
+pub const MAX_QUERY_BYTES: usize = 4096;
+/// The most different words of a `words` query (`exo_text`'s `MAX_QUERY_WORDS`).
+pub const MAX_QUERY_WORDS: usize = 64;
+
+/// The twin's rules for a query, in `exo_text`'s `Pattern::expressions` order, which
+/// `exo_search`'s `Matcher::new` applies before it compiles a regex: the length, then
+/// (in `words` mode) the number of different words, then emptiness.
+fn query_rules(query: &str, words_mode: bool, case_sensitive: bool) -> Result<(), ToolError> {
+    if query.len() > MAX_QUERY_BYTES {
+        let why = crate::error::with_number(
+            "the query is ",
+            query.len() as u64,
+            " bytes long; at most 4096 are searched for (a query is matched within single lines)",
+        );
+        return Err(ToolError::invalid("query", why.as_str()));
+    }
+    let mut words: usize = 0;
+    if words_mode {
+        let keys = query_word_keys(query, case_sensitive);
+        words = keys.len();
+        if words > MAX_QUERY_WORDS {
+            let why = crate::error::with_number(
+                "the query has ",
+                words as u64,
+                " different words; at most 64 are searched for in one call",
+            );
+            return Err(ToolError::invalid("query", why.as_str()));
+        }
+    }
+    if query.is_empty() || (words_mode && words == 0) {
+        return Err(ToolError::invalid("query", "the query is empty"));
+    }
+    Ok(())
+}
+
+/// `exo_text`'s word breaks: whitespace and the C0 and C1 control characters.
+fn is_word_break(c: char) -> bool {
+    let code = c as u32;
+    c.is_whitespace() || code < 0x20 || (code >= 0x7f && code <= 0x9f)
+}
+
+/// The different words of a `words` query (`exo_text`'s `query_words`), each folded
+/// to lower case unless the search is case-sensitive, sorted, without repeats.
+fn query_word_keys(query: &str, case_sensitive: bool) -> Vec<String> {
+    let mut keys: Vec<String> = Vec::new();
+    let mut word = String::new();
+    for c in query.chars() {
+        if is_word_break(c) {
+            if !word.is_empty() {
+                keys.push(word_key(word.as_str(), case_sensitive));
+                word = String::new();
+            }
+        } else {
+            word.push(c);
+        }
+    }
+    if !word.is_empty() {
+        keys.push(word_key(word.as_str(), case_sensitive));
+    }
+    crate::doc::sort_strings(&mut keys);
+    let mut different: Vec<String> = Vec::new();
+    for key in keys.iter() {
+        let repeat = match different.last() {
+            Some(last) => last.as_str() == key.as_str(),
+            None => false,
+        };
+        if !repeat {
+            different.push(key.clone());
+        }
+    }
+    different
+}
+
+fn word_key(word: &str, case_sensitive: bool) -> String {
+    if case_sensitive {
+        String::from(word)
+    } else {
+        word.to_lowercase()
+    }
+}
+
+/// A directory argument as the twin's `links` reads it: `"src/"` and `"/src"` name
+/// `"src"`, and a text of slashes alone (`"/"`) names the whole repository: `None`.
+fn directory(doc: &Doc, at: usize, key: &str) -> Option<String> {
+    let given = match doc.str_of(at, key) {
+        Some(given) => given,
+        None => return None,
+    };
+    let bytes = given.as_bytes();
+    let mut first = bytes.len();
+    let mut end = 0usize;
+    for (i, byte) in bytes.iter().enumerate() {
+        if *byte != b'/' {
+            if first == bytes.len() {
+                first = i;
+            }
+            end = i.saturating_add(1);
+        }
+    }
+    if first >= end {
+        return None;
+    }
+    // `/` is one byte that no longer character holds, so both ends are boundaries.
+    match given.get(first..end) {
+        Some(kept) => Some(String::from(kept)),
+        None => None,
+    }
+}
+
+/// An array-of-strings argument, in the caller's order; items that are no string are
+/// left out (the twin's `Call::strings`).
+fn strings(doc: &Doc, at: usize, key: &str) -> Option<Vec<String>> {
+    let items = match doc.get(at, key) {
+        Some(list) => match doc.items(list) {
+            Some(items) => items,
+            None => return None,
+        },
+        None => return None,
+    };
+    let mut out: Vec<String> = Vec::new();
+    for item in items.iter() {
+        match doc.as_str(*item) {
+            Some(text) => out.push(String::from(text)),
+            None => {}
+        }
+    }
+    Some(out)
+}
+
+fn strings_or_empty(doc: &Doc, at: usize, key: &str) -> Vec<String> {
+    match strings(doc, at, key) {
+        Some(items) => items,
+        None => Vec::new(),
+    }
+}
+
+fn detailed(doc: &Doc, at: usize) -> bool {
+    match doc.str_of(at, "verbosity") {
+        Some(text) => text == "detailed",
+        None => false,
+    }
+}
+
+fn integer(doc: &Doc, at: usize, key: &str) -> Option<u64> {
+    match doc.get(at, key) {
+        Some(value) => doc.as_u64(value),
+        None => None,
+    }
+}
+
+fn inconsistent(key: &str) -> ToolError {
+    let mut why = String::from("the validated arguments do not carry ");
+    why.push_str(key);
+    why.push_str(" in the schema's range");
+    ToolError::internal(why.as_str())
+}
+
+/// `limit` (1 to 200; the schema fills in 20) and `cursor`.
+pub fn page(doc: &Doc, at: usize) -> Result<Page, ToolError> {
+    let limit = match integer(doc, at, "limit") {
+        Some(n) => n,
+        None => 20,
+    };
+    if limit < 1 || limit > 200 {
+        return Err(inconsistent("limit"));
+    }
+    Ok(Page { limit, cursor: text(doc, at, "cursor") })
+}
+
+/// A `Lines` argument: two line numbers that fit `u32`, the first not after the last.
+fn span(doc: &Doc, at: usize, key: &str) -> Result<Option<Span>, ToolError> {
+    let items = match doc.get(at, key) {
+        Some(list) => match doc.items(list) {
+            Some(items) => items,
+            None => return Ok(None),
+        },
+        None => return Ok(None),
+    };
+    let first = match items.get(0) {
+        Some(item) => doc.as_u64(*item),
+        None => None,
+    };
+    let last = match items.get(1) {
+        Some(item) => doc.as_u64(*item),
+        None => None,
+    };
+    match (first, last) {
+        (Some(first), Some(last)) => {
+            if first < 1 || first > last || last > 0xffff_ffff {
+                return Err(inconsistent(key));
+            }
+            Ok(Some(Span { first: first as u32, last: last as u32 }))
+        }
+        _ => Ok(None),
+    }
+}
+
+fn author(doc: &Doc, at: usize) -> Option<Author> {
+    let filter = match doc.get(at, "author") {
+        Some(filter) => filter,
+        None => return None,
+    };
+    Some(Author {
+        id: text(doc, filter, "id"),
+        kind: text(doc, filter, "kind"),
+        principal: text(doc, filter, "principal"),
+        agent: text(doc, filter, "agent"),
+        model: text(doc, filter, "model"),
+        person: text(doc, filter, "person"),
+    })
+}
+
+/// The kinds of `author` a commit can be by.
+fn author_kind_known(kind: &str) -> bool {
+    kind == "human" || kind == "ai" || kind == "mixed" || kind == "unknown"
+}
+
+/// The request of `tool` from its validated arguments (`args`, the node `at` of
+/// `doc`) and the arguments as written (the node `given_at` of `given`). `None` for a
+/// tool that is not one of the eight.
+pub fn request(tool: &str, doc: &Doc, at: usize, given: &Doc, given_at: usize) -> Option<Result<Request, ToolError>> {
+    if tool == "status" {
+        return Some(Ok(Request::Status(StatusRequest { repos: strings(doc, at, "repo"), detailed: detailed(doc, at) })));
+    }
+    if tool == "read" {
+        return Some(read(doc, at));
+    }
+    if tool == "symbol" {
+        return Some(symbol(doc, at));
+    }
+    if tool == "map" {
+        return Some(map(doc, at));
+    }
+    if tool == "history" {
+        return Some(history(doc, at, given, given_at));
+    }
+    if tool == "links" {
+        return Some(links(doc, at));
+    }
+    if tool == "search" {
+        return Some(search(doc, at));
+    }
+    if tool == "note_append" {
+        return Some(note_append(doc, at));
+    }
+    None
+}
+
+/// `read`: the note target first, then an anchor, then a repository, as the twin
+/// tries them.
+pub fn read(doc: &Doc, at: usize) -> Result<Request, ToolError> {
+    let lines = span(doc, at, "lines")?;
+    // The schema bounds max_lines to 1..=2000; the twin reads 0 as 1.
+    let max_lines: u64 = match integer(doc, at, "max_lines") {
+        Some(0) => 1,
+        Some(n) => n,
+        None => 400,
+    };
+    if max_lines < 1 || max_lines > 2000 {
+        return Err(inconsistent("max_lines"));
+    }
+    let target = match text(doc, at, "note") {
+        Some(note) => ReadTarget::Note { note, vault: text(doc, at, "vault") },
+        None => match text(doc, at, "anchor") {
+            Some(anchor) => ReadTarget::Anchor(anchor),
+            None => {
+                let repo = match text(doc, at, "repo") {
+                    Some(repo) => repo,
+                    None => {
+                        return Err(ToolError::invalid(
+                            "anchor|repo|note",
+                            "give exactly one target: anchor; repo with path; repo with commit; or note",
+                        ));
+                    }
+                };
+                match text(doc, at, "commit") {
+                    Some(commit) => ReadTarget::Diff { repo, commit, path: text(doc, at, "path") },
+                    None => match text(doc, at, "path") {
+                        Some(path) => ReadTarget::File {
+                            repo,
+                            path,
+                            symbol: text(doc, at, "symbol"),
+                            ref_name: text(doc, at, "ref"),
+                            as_of: text(doc, at, "as_of"),
+                        },
+                        None => {
+                            return Err(ToolError::invalid(
+                                "path|commit",
+                                "with repo, give path to read a file or commit to read a diff",
+                            ));
+                        }
+                    },
+                }
+            }
+        },
+    };
+    Ok(Request::Read(ReadRequest { target, lines, max_lines: max_lines as u32, detailed: detailed(doc, at) }))
+}
+
+fn symbol_op(text: &str) -> Option<SymbolOp> {
+    if text == "definitions" {
+        Some(SymbolOp::Definitions)
+    } else if text == "references" {
+        Some(SymbolOp::References)
+    } else if text == "callers" {
+        Some(SymbolOp::Callers)
+    } else if text == "callees" {
+        Some(SymbolOp::Callees)
+    } else if text == "outline" {
+        Some(SymbolOp::Outline)
+    } else {
+        None
+    }
+}
+
+fn is_symbol_kind(kind: &str) -> bool {
+    for known in KINDS.iter() {
+        if *known == kind {
+            return true;
+        }
+    }
+    false
+}
+
+/// `symbol`: the op, and every `kind` one of [`KINDS`].
+pub fn symbol(doc: &Doc, at: usize) -> Result<Request, ToolError> {
+    let op = match doc.str_of(at, "op") {
+        Some(text) => symbol_op(text),
+        None => None,
+    };
+    let op = match op {
+        Some(op) => op,
+        None => return Err(ToolError::invalid("op", "is not an op of symbol")),
+    };
+    let kinds = strings_or_empty(doc, at, "kind");
+    for kind in kinds.iter() {
+        if !is_symbol_kind(kind.as_str()) {
+            let mut why = format!("{:?}", kind.as_str());
+            why.push_str(" is not a symbol kind; the kinds are ");
+            let mut first = true;
+            for known in KINDS.iter() {
+                if !first {
+                    why.push_str(", ");
+                }
+                first = false;
+                why.push_str(*known);
+            }
+            return Err(ToolError::invalid("kind", why.as_str()));
+        }
+    }
+    let depth: u64 = match integer(doc, at, "depth") {
+        Some(n) => n,
+        None => 1,
+    };
+    if depth < 1 || depth > 5 {
+        return Err(inconsistent("depth"));
+    }
+    let name = match text(doc, at, "name") {
+        Some(name) => name,
+        None => String::new(),
+    };
+    Ok(Request::Symbol(SymbolRequest {
+        op,
+        name,
+        repos: strings(doc, at, "repo"),
+        ref_name: text(doc, at, "ref"),
+        path: text(doc, at, "path"),
+        kinds,
+        depth: depth as u32,
+        page: page(doc, at)?,
+        detailed: detailed(doc, at),
+    }))
+}
+
+/// `map`: the node (empty for the root), a ref and the budget.
+pub fn map(doc: &Doc, at: usize) -> Result<Request, ToolError> {
+    let budget: u64 = match integer(doc, at, "budget_tokens") {
+        Some(n) => n,
+        None => 2000,
+    };
+    if budget < 200 || budget > 20000 {
+        return Err(inconsistent("budget_tokens"));
+    }
+    let node = match text(doc, at, "node") {
+        Some(node) => node,
+        None => String::new(),
+    };
+    Ok(Request::Map(MapRequest { node, ref_name: text(doc, at, "ref"), budget_tokens: budget, detailed: detailed(doc, at) }))
+}
+
+fn history_op(text: &str) -> Option<HistoryOp> {
+    if text == "log" {
+        Some(HistoryOp::Log)
+    } else if text == "blame" {
+        Some(HistoryOp::Blame)
+    } else if text == "pickaxe" {
+        Some(HistoryOp::Pickaxe)
+    } else if text == "activity" {
+        Some(HistoryOp::Activity)
+    } else {
+        None
+    }
+}
+
+/// `history`: the op and what belongs to it. `first_parent` defaults to true unless
+/// a log or pickaxe scans paths; `blame` reads one file at one revision, so it takes
+/// no `since`, `author` or `first_parent: false`; an author filter names what a
+/// commit has.
+pub fn history(doc: &Doc, at: usize, given: &Doc, given_at: usize) -> Result<Request, ToolError> {
+    let op = match doc.str_of(at, "op") {
+        Some(text) => history_op(text),
+        None => None,
+    };
+    let op = match op {
+        Some(op) => op,
+        None => {
+            let shown = match doc.str_of(at, "op") {
+                Some(text) => {
+                    let mut shown = String::from("Some(");
+                    shown.push_str(format!("{:?}", text).as_str());
+                    shown.push(')');
+                    shown
+                }
+                None => String::from("None"),
+            };
+            let mut why = shown;
+            why.push_str(" is not one of log, blame, pickaxe, activity");
+            return Err(ToolError::invalid("op", why.as_str()));
+        }
+    };
+    let scans_paths = (op == HistoryOp::Log || op == HistoryOp::Pickaxe) && given.has(given_at, "path");
+    let first_parent = match doc.get(at, "first_parent") {
+        Some(value) => match doc.as_bool(value) {
+            Some(flag) => flag,
+            None => !scans_paths,
+        },
+        None => !scans_paths,
+    };
+    if op == HistoryOp::Blame {
+        let why = "does not apply to op blame, which reads one file at one revision";
+        if given.has(given_at, "since") {
+            return Err(ToolError::invalid("since", why));
+        }
+        if given.has(given_at, "author") {
+            return Err(ToolError::invalid("author", why));
+        }
+        if !first_parent {
+            return Err(ToolError::invalid("first_parent", why));
+        }
+    }
+    let author = author(doc, at);
+    match &author {
+        Some(filter) => {
+            match &filter.kind {
+                Some(kind) => {
+                    if !author_kind_known(kind.as_str()) {
+                        let mut why = String::from("unknown variant `");
+                        why.push_str(kind.as_str());
+                        why.push_str("`, expected one of `human`, `ai`, `mixed`, `unknown`");
+                        return Err(ToolError::invalid("author", why.as_str()));
+                    }
+                }
+                None => {}
+            }
+            let unsupported = match (&filter.id, &filter.principal) {
+                (Some(_), _) => Some("author.id"),
+                (None, Some(_)) => Some("author.principal"),
+                (None, None) => None,
+            };
+            match unsupported {
+                Some(field) => {
+                    return Err(ToolError::invalid(
+                        field,
+                        "this describes the author of a note line; commits have author.person, author.kind, author.agent and author.model",
+                    ));
+                }
+                None => {}
+            }
+        }
+        None => {}
+    }
+    let mut regex = false;
+    let query = if op == HistoryOp::Pickaxe {
+        let query = match text(doc, at, "query") {
+            Some(query) => query,
+            None => return Err(ToolError::invalid("query", "is required for op pickaxe")),
+        };
+        // Pickaxe matches the query as written: regex or literal, never words.
+        query_rules(query.as_str(), false, true)?;
+        regex = match doc.str_of(at, "mode") {
+            Some(mode) => mode == "regex",
+            None => false,
+        };
+        Some(query)
+    } else {
+        None
+    };
+    let group_by = text(doc, at, "group_by");
+    let activity_without_group = op == HistoryOp::Activity && match &group_by {
+        Some(_) => false,
+        None => true,
+    };
+    if activity_without_group {
+        return Err(ToolError::invalid("group_by", "is required for op activity"));
+    }
+    Ok(Request::History(HistoryRequest {
+        op,
+        repos: strings(doc, at, "repo"),
+        ref_name: text(doc, at, "ref"),
+        path: text(doc, at, "path"),
+        symbol: text(doc, at, "symbol"),
+        lines: span(doc, at, "lines")?,
+        query,
+        regex,
+        since: text(doc, at, "since"),
+        until: text(doc, at, "until"),
+        first_parent,
+        author,
+        group_by,
+        page: page(doc, at)?,
+        detailed: detailed(doc, at),
+    }))
+}
+
+fn is_edge_kind(kind: &str) -> bool {
+    for known in EDGE_KINDS.iter() {
+        if *known == kind {
+            return true;
+        }
+    }
+    false
+}
+
+fn holds(items: &Vec<String>, wanted: &str) -> bool {
+    for item in items.iter() {
+        if item.as_str() == wanted {
+            return true;
+        }
+    }
+    false
+}
+
+/// `links`: one subject, the directions, the kinds of edge, depth and grouping. A
+/// subject no walk can take to a repository edge refuses the kinds that run between
+/// repositories when they are named, and leaves them out when no kind is named.
+pub fn links(doc: &Doc, at: usize) -> Result<Request, ToolError> {
+    let subject = match (text(doc, at, "repo"), text(doc, at, "note")) {
+        (Some(repo), _) => LinksSubject::Code { repo, path: directory(doc, at, "path"), symbol: text(doc, at, "symbol") },
+        (None, Some(note)) => LinksSubject::Note { note, vault: text(doc, at, "vault"), line_id: text(doc, at, "line_id") },
+        (None, None) => return Err(ToolError::invalid("repo|note", "give exactly one subject: repo, or note")),
+    };
+    let (outgoing, incoming) = match doc.str_of(at, "direction") {
+        Some(direction) => {
+            if direction == "out" {
+                (true, false)
+            } else if direction == "in" {
+                (false, true)
+            } else {
+                (true, true)
+            }
+        }
+        None => (true, true),
+    };
+    let named = strings(doc, at, "kind");
+    let mut kinds: Vec<String> = Vec::new();
+    match &named {
+        Some(list) => {
+            for kind in list.iter() {
+                if is_edge_kind(kind.as_str()) && !holds(&kinds, kind.as_str()) {
+                    kinds.push(kind.clone());
+                }
+            }
+        }
+        None => {
+            for kind in EDGE_KINDS.iter() {
+                kinds.push(String::from(*kind));
+            }
+        }
+    }
+    let no_repo_edges: Option<&str> = match &subject {
+        LinksSubject::Note { .. } => Some(
+            "run between repositories, and the subject is a note: give repo, or ask for kind anchor, relation and evidence",
+        ),
+        LinksSubject::Code { symbol: Some(_), .. } => {
+            Some("are recorded for files, not symbols: leave symbol out, or ask for kind anchor and evidence")
+        }
+        LinksSubject::Code { symbol: None, .. } => None,
+    };
+    match no_repo_edges {
+        Some(why) => {
+            let was_named = match &named {
+                Some(_) => true,
+                None => false,
+            };
+            for kind in REPO_KINDS.iter() {
+                if was_named && holds(&kinds, *kind) {
+                    let mut message = String::from(*kind);
+                    message.push_str(" edges ");
+                    message.push_str(why);
+                    return Err(ToolError::invalid("kind", message.as_str()));
+                }
+            }
+            let mut kept: Vec<String> = Vec::new();
+            for kind in kinds.iter() {
+                let between = kind.as_str() == "package" || kind.as_str() == "schema" || kind.as_str() == "route";
+                if !between {
+                    kept.push(kind.clone());
+                }
+            }
+            kinds = kept;
+        }
+        None => {}
+    }
+    crate::doc::sort_strings(&mut kinds);
+    let depth: u64 = match integer(doc, at, "depth") {
+        Some(n) => {
+            if n < 1 {
+                1
+            } else if n > 5 {
+                5
+            } else {
+                n
+            }
+        }
+        None => 1,
+    };
+    if depth < 1 || depth > 5 {
+        return Err(inconsistent("depth"));
+    }
+    let group_by = text(doc, at, "group_by");
+    match &group_by {
+        Some(by) => {
+            let known = by.as_str() == "repo"
+                || by.as_str() == "kind"
+                || by.as_str() == "tier"
+                || by.as_str() == "drift"
+                || by.as_str() == "author";
+            if !known {
+                let mut why = String::from("links are grouped by kind, repo, tier, drift or author, not by ");
+                why.push_str(format!("{:?}", by.as_str()).as_str());
+                return Err(ToolError::invalid("group_by", why.as_str()));
+            }
+        }
+        None => {}
+    }
+    Ok(Request::Links(LinksRequest {
+        subject,
+        outgoing,
+        incoming,
+        kinds,
+        depth: depth as u32,
+        group_by,
+        page: page(doc, at)?,
+        detailed: detailed(doc, at),
+    }))
+}
+
+/// `search`: the pattern and its filters as written. Which scopes are searched, and
+/// which are skipped for a filter they cannot match, is `plan::plan`.
+pub fn search(doc: &Doc, at: usize) -> Result<Request, ToolError> {
+    let query = match text(doc, at, "query") {
+        Some(query) => query,
+        None => String::new(),
+    };
+    let mode = match doc.str_of(at, "mode") {
+        Some(mode) => {
+            if mode == "literal" || mode == "regex" || mode == "words" {
+                String::from(mode)
+            } else {
+                String::from("words")
+            }
+        }
+        None => String::from("words"),
+    };
+    let case_sensitive = match doc.get(at, "case_sensitive") {
+        Some(value) => match doc.as_bool(value) {
+            Some(flag) => flag,
+            None => false,
+        },
+        None => false,
+    };
+    // The twin checks the query as it builds the matcher, before anything else.
+    query_rules(query.as_str(), mode.as_str() == "words", case_sensitive)?;
+    let scopes = match strings(doc, at, "scope") {
+        Some(named) => named,
+        None => {
+            let mut named = Vec::new();
+            named.push(String::from("code"));
+            named.push(String::from("notes"));
+            named
+        }
+    };
+    let author = author(doc, at);
+    match &author {
+        Some(filter) => match &filter.kind {
+            Some(kind) => {
+                if !author_kind_known(kind.as_str()) {
+                    let mut why = String::from("unknown variant `");
+                    why.push_str(kind.as_str());
+                    why.push_str("`, expected one of `human`, `ai`, `mixed`, `unknown`");
+                    return Err(ToolError::invalid("author", why.as_str()));
+                }
+            }
+            None => {}
+        },
+        None => {}
+    }
+    Ok(Request::Search(SearchRequest {
+        query,
+        mode,
+        case_sensitive,
+        scopes,
+        repos: strings(doc, at, "repo"),
+        vaults: strings(doc, at, "vault"),
+        ref_name: text(doc, at, "ref"),
+        path: text(doc, at, "path"),
+        langs: strings_or_empty(doc, at, "lang"),
+        kinds: strings_or_empty(doc, at, "kind"),
+        author,
+        since: text(doc, at, "since"),
+        until: text(doc, at, "until"),
+        as_of: text(doc, at, "as_of"),
+        group_by: text(doc, at, "group_by"),
+        page: page(doc, at)?,
+        detailed: detailed(doc, at),
+    }))
+}
+
+/// A member that must be a string; the schema already said so.
+fn required(doc: &Doc, at: usize, key: &str, what: &str) -> Result<String, ToolError> {
+    match text(doc, at, key) {
+        Some(text) => Ok(text),
+        None => {
+            let mut why = String::from(what);
+            why.push_str(" needs a string `");
+            why.push_str(key);
+            why.push('`');
+            Err(ToolError::invalid("arguments", why.as_str()))
+        }
+    }
+}
+
+/// `note_append`: the note, the observations and relations, as `exo_write` takes them.
+pub fn note_append(doc: &Doc, at: usize) -> Result<Request, ToolError> {
+    let mut observations: Vec<Observation> = Vec::new();
+    let listed: Vec<usize> = match doc.get(at, "observations") {
+        Some(list) => match doc.items(list) {
+            Some(items) => items.clone(),
+            None => Vec::new(),
+        },
+        None => Vec::new(),
+    };
+    for item in listed.iter() {
+        let one = *item;
+        match doc.node(one) {
+            Some(crate::doc::Node::Obj(_)) => {}
+            _ => return Err(ToolError::invalid("arguments", "an observation is not an object")),
+        }
+        let provenance = required(doc, one, "provenance", "an observation")?;
+        let known = provenance.as_str() == "stated" || provenance.as_str() == "inferred" || provenance.as_str() == "hunch";
+        if !known {
+            return Err(ToolError::invalid("arguments", "provenance is stated, inferred or hunch"));
+        }
+        let mut sources: Vec<Source> = Vec::new();
+        let source_items: Vec<usize> = match doc.get(one, "sources") {
+            Some(list) => match doc.items(list) {
+                Some(items) => items.clone(),
+                None => Vec::new(),
+            },
+            None => Vec::new(),
+        };
+        for source in source_items.iter() {
+            match doc.node(*source) {
+                Some(crate::doc::Node::Obj(_)) => {}
+                _ => return Err(ToolError::invalid("arguments", "a source is not an object")),
+            }
+            let title = required(doc, *source, "title", "a source")?;
+            sources.push(Source { title, at: text(doc, *source, "at") });
+        }
+        let category = required(doc, one, "category", "an observation")?;
+        let body = required(doc, one, "text", "an observation")?;
+        observations.push(Observation {
+            category,
+            text: body,
+            provenance,
+            sources,
+            unsourced: text(doc, one, "unsourced"),
+            date: text(doc, one, "date"),
+            effective_from: text(doc, one, "effective_from"),
+            effective_to: text(doc, one, "effective_to"),
+        });
+    }
+    let mut relations: Vec<Relation> = Vec::new();
+    let relation_items: Vec<usize> = match doc.get(at, "relations") {
+        Some(list) => match doc.items(list) {
+            Some(items) => items.clone(),
+            None => Vec::new(),
+        },
+        None => Vec::new(),
+    };
+    for item in relation_items.iter() {
+        match doc.node(*item) {
+            Some(crate::doc::Node::Obj(_)) => {}
+            _ => return Err(ToolError::invalid("arguments", "a relation is not an object")),
+        }
+        let type_name = required(doc, *item, "type", "a relation")?;
+        let target = required(doc, *item, "target", "a relation")?;
+        relations.push(Relation { type_name, target });
+    }
+    let note = match text(doc, at, "note") {
+        Some(note) => note,
+        None => String::new(),
+    };
+    Ok(Request::NoteAppend(NoteAppendRequest {
+        vault: text(doc, at, "vault"),
+        note,
+        expected_checksum: text(doc, at, "expected_checksum"),
+        type_name: text(doc, at, "type"),
+        title: text(doc, at, "title"),
+        observations,
+        relations,
+        model: text(doc, at, "model"),
+        detailed: detailed(doc, at),
+    }))
+}
