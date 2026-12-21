@@ -24,7 +24,7 @@ manifest tables) through `test_deps`.
 ## Layout
 
 Every module except the two test modules (`tests.rt`, `differential.rt`, in the
-dialect) is plain Rattle, and no module calls a Rust twin. `xlink.rt` (635 lines), the cross-repository join `derive`,
+dialect) is plain Rattle, and no module calls a Rust twin. `xlink.rt` (651 lines), the cross-repository join `derive`,
 moved to plain Rattle on `exo_syntax_rt`'s route helpers (`grpc_method`,
 `normalized_route`, `route_is_specific`, `routes_match`), and is total, as are the
 facts it reads (`RepoFacts::from_inputs`, `package_key`, `is_proto_path` and
@@ -32,12 +32,12 @@ facts it reads (`RepoFacts::from_inputs`, `package_key`, `is_proto_path` and
 
 Audit of `src/` without `tests.rt` and `differential.rt` (the audit used for issue #10):
 
-| | before (PR 46) | before PR 230 | PR 230 | now |
-|---|---|---|---|---|
-| lines in the dialect | 1797 of 3695 | 579 of 4387 (`xlink.rt`) | 0 of 4426 | 0 of 4371 |
-| `#[total]` fns | 73 | 146 | 172 | 180 |
-| `#[unconfined]` fns | 41 | 22 | 20 | 10 |
-| fns with neither `#[total]` nor `#[partial]` | 54 | 0 | 0 | 0 |
+| | before (PR 46) | before PR 230 | PR 230 | PR 237 | now |
+|---|---|---|---|---|---|
+| lines in the dialect | 1797 of 3695 | 579 of 4387 (`xlink.rt`) | 0 of 4426 | 0 of 4371 | 0 of 4752 |
+| `#[total]` fns | 73 | 146 | 172 | 180 | 189 |
+| `#[unconfined]` fns | 41 | 22 | 20 | 10 | 10 |
+| fns with neither `#[total]` nor `#[partial]` | 54 | 0 | 0 | 0 | 0 |
 
 The 10 unconfined fns are the IO edges. `repo.rt` has `size`, `read`, `index_commit`,
 `update_repo` and `index_repo`, which open and read git objects. `store.rt` has `new`,
@@ -62,23 +62,27 @@ practice that happens only on IO.
 
 Every plain fn outside the groups above is `#[total]`:
 
-- Detection: `detect_lang`, `shebang_lang`, `basename`, `extension_lang`,
-  `ManifestKind::of_path`, `recipe` and `manifest_name`.
+- Detection: `detect_lang`, `shebang_lang`, `basename`, `base_name`, `extension`,
+  `by_extension`, `extension_lang`, `ManifestKind::of_path`, `ManifestKind::named`,
+  `recipe` and `manifest_name`, with the byte helpers `lower`, `same_bytes`,
+  `eq_ignore_case`, `base_start` and `dot_start`.
 - The codec reader and writer. `decode_record` is now total, because the fact rows of
   `exo_graph_rt` have a total drop.
 - The pipeline: `update`, which is generic over `BlobSource` and `RecordCache`, its
   step `extract`, and `analyze` on `exo_syntax_rt::extract` with its converter
   `sym_fact`.
 - In `index.rt`: `build`, `snapshot`, `unique_paths`, `distinct_contents`,
-  `colliding`, `without_losers`, `reuse_previous`, `facts_of`, `fits`, `blob_id`, the
+  `colliding`, `without_losers`, `reuse_previous`, `content_of`, `facts_of`, `fits`,
+  `blob_id`, the
   byte orders `bytes_cmp` and `oid_cmp`, and the in-memory caches `NoCache` and
   `MemCache`.
 - `report::summary`.
 - `repo::listing_of`.
 - `RepoFacts::from_inputs` and the `xedge` key and path helpers.
 - `xlink::derive` (exported as `derive_xedges`) and its helpers: the package, rpc,
-  route and import edges, the hand-written orders `key_cmp`, `provider_cmp` and
-  `repo_cmp`, and the groups that stand for the twin's maps.
+  route and import edges, the route cap `allowed_repos`, the hand-written orders
+  `key_cmp`, `provider_cmp` and `repo_cmp`, and the groups that stand for the twin's
+  maps.
 - In `record.rt`: `interface_rows` and `manifest_rows`, which read a content with
   `exo_syntax_rt`'s `iface` and `manifest`, and their converters `api_fact`, `ref_fact`
   and `dep_fact`. Both keep `meta.size`, so `analyze`'s `size` contract still holds.
@@ -128,6 +132,84 @@ twin's code.
     bytes (`specs.text.IsAscii`), and each row list is no longer than the input.
 - `analyze` records `meta.size ≡ length bytes`.
 
+### The spec model: what `analyze`, `extract`, `update` and `xlink` compute
+
+`specs/Recipe.antt` models how a path and a shebang choose a record's language and
+manifest kind, as the twin's code does:
+
+- `extension path`: the bytes after the last `.` of the base name, if any. A name that
+  starts with its only dot (`.bashrc`) or ends with a dot has none.
+- `ext_code`: the 31 extensions of the twin's table, compared ignoring ASCII case, to
+  language codes (`c` 1, `c_sharp` 2, `cpp` 3, `go` 4, `java` 5, `javascript` 6,
+  `python` 7, `ruby` 8, `rust` 9, `tsx` 10, `typescript` 11). `ruby_name` gives
+  `Gemfile`, `Rakefile`, `Guardfile` and `Vagrantfile`.
+- `recipe_lang path shebang`: with an extension, its language (none for an unknown
+  one, and final); with no extension, a Ruby name gives Ruby; otherwise the shebang's
+  language.
+- `recipe_manifest path`: the code of `exo_syntax_rt`'s `manifest_kind` of the path.
+- `fits_text size max lang shebang manifest path`: `size ≤ max`, and the language and
+  manifest kind are the ones the recipe gives for the path and shebang.
+
+The detection code is the model, clause by clause, for every path:
+
+- `extension(path)` is `specs.extension`, `by_extension(ext)` is `specs.ext_code`,
+  `extension_lang(path)` is `specs.path_lang`.
+- `ManifestKind::of_path` is `specs.recipe_manifest`, and `ManifestKind::named` is
+  `specs.manifest_code`.
+- `recipe(path, shebang)` gives `recipe_lang` and `recipe_manifest`.
+- `same_lang` and `same_manifest` are `specs.same_code` on the codes.
+
+`analyze(path, bytes, options)` is stated per class. Every clause is proved:
+
+- `size`: `meta.size ≡ length bytes`.
+- The class: `Oversize` exactly when `max < length bytes`, otherwise `Binary`,
+  `Text` or `NotUtf8` as `classify` says (above). Never `Unreadable`.
+- `not_text`: a record that is not `Text` has no lines, shebang, language, manifest
+  or parse, `manifest_read` false, and no rows of any kind.
+- `lines`: a `Text` record has `lines ≡ specs.line_count bytes`.
+- `recipe`: a `Text` record's language and manifest kind are the recipe's for its path
+  and its shebang.
+- `no_parser`: no language means parse `None` and no symbols. `no_manifest`: no
+  manifest kind means `manifest_read` false and no dependency rows.
+- `fits`: the record fits the path it was made at (`specs.FitsMeta`, below).
+
+`specs/Pipeline.antt` defines what the pipeline's clauses share. `FitsMeta m path max`
+is: `Text` and `specs.fits_text` holds, or `Oversize` with `max < size`, or `Binary` or
+`NotUtf8` with `size ≤ max`. `fits(meta, path, options)` is that test, exactly:
+
+- `unreadable`: `Unreadable` never fits.
+- `oversize`: an `Oversize` record fits exactly when `max < size`.
+- `not_text`: a `Binary` or `NotUtf8` record fits exactly when `size ≤ max`.
+- `text`: a `Text` record fits exactly when `specs.fits_text` holds.
+- `sound`: `fits` true gives `FitsMeta`. The four clauses above give the converse, so
+  `fits` is true of every record `analyze` makes, at its path.
+
+The pipeline:
+
+- `extract` (`Ok made` gives `FitsMeta made.meta path max`) and `reuse_previous`
+  (`Some found` gives `FitsMeta found.0 path max`).
+- `content_of`, one step of `update`'s loop: the record it keeps is `Unreadable`, or
+  it fits the path it was asked about.
+- `distinct_contents`: no longer than its input, and (`holders`, `specs.Holders`)
+  each row `(oid, at)` names a file at `at` whose id is `oid`.
+- `unique_paths` and `without_losers` never grow the list. With no losers,
+  `without_losers` gives the list back.
+- `update` (`aligned`): one meta and one facts row per id. `files`: no more files than
+  were given. `contents`: no more ids than files. `kept` (`specs.Kept`): each record of
+  the result is `Unreadable`, or there is a file `j` of the result that holds that
+  record's id, and the record fits `j`'s path. The loop answers for `holders` and
+  `kept` are in `proofs/Lib.antt`, with the push lemmas in `proofs/Pushes.antt`.
+
+`xlink`:
+
+- `allowed_repos(matches)` is the route cap. Proved: it keeps at most 8
+  (`ROUTE_PROVIDER_CAP`) repositories (`cap`), each the repository of one of the
+  matches (`from_matches`). Not proved: that they are distinct, that they are the
+  first 8 distinct ones in the order of `matches`, and that there are 8 when 8 or
+  more match (an empty list meets both clauses). `client_edges` (no contract) puts a
+  route row only for a provider whose repository is in that list.
+- `find_group` returns an index in range.
+
 ## Open goals
 
 - **No theorem names the twin.** The twin has no contracts to cite, so the specs
@@ -139,8 +221,67 @@ twin's code.
   - That `package_key` keeps a UTF-8 name UTF-8. It does: each step maps ASCII to
     ASCII. When the key is not UTF-8, the fn falls back to `name`, and the fallback is
     proved.
-  - Contracts for `unique_paths`, `colliding` and `without_losers` beyond totality.
-    The tests check that they agree with the twin.
+  - Contracts for `unique_paths`, `colliding` and `without_losers` beyond the length
+    bounds above. The tests check that they agree with the twin.
+- **`update` equals `analyze` of the changed tree: false in two corners.** `fits` reads
+  the class, the size, and the language and manifest kind that the path and the
+  record's shebang choose. Two readers look at more of the path than that:
+  - `interface_rows` follows the extension: proto rows for `.proto`, OpenAPI rows for
+    `.yaml`, `.yml` and `.json` (not `package.json`). A record made at
+    `api/pricing.proto` fits `notes/pricing.txt` (both have no language and no
+    manifest), so a later run that finds the content only at the `.txt` path reuses
+    the record with its proto rows, where a fresh `analyze` gives no API rows. The
+    same holds between any two of the three readers (proto, YAML OpenAPI, JSON
+    OpenAPI) and between any of them and a path with no interface reader, whenever
+    both paths have no language and no manifest kind.
+  - `manifest_rows` gives the dependencies of a file of the `requirements` kind
+    (`requirements*.txt`, `*-requirements.txt`, `*_requirements.txt`, and any `.txt`
+    under a `requirements/` directory) the scope `dev` when its base name contains,
+    ignoring ASCII case, `dev`, `test`, `lint` or `doc`, and `runtime` otherwise. A
+    record made at `requirements.txt` fits `requirements-dev.txt` (same kind, no
+    language), so a run that keeps it lists `runtime` rows where a fresh run lists
+    `dev` ones. The common layout `requirements/base.txt` and `requirements/dev.txt`
+    meets it too.
+
+  The twin does the same in both, so this port keeps it. Closing it needs what the
+  rows read in the record (a cache format change) or a `fits` that compares it. Tests
+  pin both corners: `a_kept_record_keeps_the_interface_rows_of_its_first_path`,
+  `a_kept_record_keeps_the_dependency_scope_of_its_first_name`, and their differential
+  twins.
+- **`update` equals `analyze` of the changed tree elsewhere: tested, not proved.**
+  What is open, precisely:
+  - `analyze` has no full model, because `exo_syntax_rt`'s `extract`, `iface` and
+    `manifest` have no functional contracts. So the rows of a record, and the
+    `local_id` numbering of extracted rows, are not specified here. `lines`, the class,
+    the recipe and the empty cases are (above).
+  - That every id of the result has the content's own record: for `reuse_previous` and
+    the caches, a record found by id is the one `analyze` would make only if the id
+    names the bytes (a hash property, outside the prover) and the record fits (proved).
+  - `facts[i].blob ≡ blob_id(oids[i])`: `Oid::as_bytes` has no contract tying it to
+    `blob_id`'s input.
+  - That `oids` is ascending and has no duplicates, and that every file's content has
+    an id (the converse of `kept`).
+  - That the file `kept` names is the first holder of the id in path order, the one
+    whose path a fresh run analyzes the content at. `kept` says only that some file
+    of the result holds the id and the record fits its path; with the two corners
+    above, that is weaker.
+  - The run counters (`extracted`, `reused_previous`, `reused_cache`, `bytes_read`).
+  - The test `a_run_on_earlier_runs_gives_what_a_fresh_run_gives` checks the
+    statement itself, away from the two corners: 200 rounds of random histories,
+    with each run compared to a fresh one (below).
+- **`xlink::derive` exactness: tested, not proved.** The statement: for every pair of
+  distinct repositories `s` and `d` (by name), `derive` has a `package` edge for each
+  dependency row of `s` whose package key `d` provides, a `schema` edge for each gRPC
+  method literal of `s` whose method `d`'s proto declares and for each proto import of
+  `s` that `d` holds, and a `route` edge for each client URL of `s` that matches a
+  route of `d`, when `d` is among the first 8 such repositories in id order; none
+  when `s` provides the same name itself; one row per key, the first found; sorted by
+  key. Proved so far: the two `allowed_repos` clauses (at most 8, each from a match).
+  Not proved: which repositories the cap keeps, the joins, the
+  own-provider rule, the one-row-per-key rule (`put`) and the order. `key_cmp` and
+  `provider_cmp` have no contracts, and `exo_syntax_rt`'s `routes_match` and
+  `normalized_route` have none. The `xedges` and `generated_xedges` differential tests
+  check the whole statement against the twin.
 - **Library gaps:**
   - `exo_graph_rt`'s rows (`SymFact`, `RefFact`, `DepFact`, `ApiFact`, `BlobFacts`)
     derive only `Drop`. Record and inputs comparison and copying are therefore
@@ -177,11 +318,11 @@ twin's code.
 
 ## Tests
 
-`bazel test //rt/crates/exo_code:exo_code_rt_test` runs 43 tests.
+`bazel test //rt/crates/exo_code:exo_code_rt_test` runs 49 tests.
 
-30 tests are ported from the twin's `tests.rs`. Two more are native only: one is
-`resealed_damage_reaches_the_payload_reader`, and the other is described below. These
-32 tests cover:
+30 tests are ported from the twin's `tests.rs`. Five more are native only:
+`resealed_damage_reaches_the_payload_reader`, the three described below, and
+`same_tells_records_and_inputs_apart` (further below). These 35 tests cover:
 
 - Detection, classification and extraction.
 - The codec, including resealed hostile payloads.
@@ -194,14 +335,37 @@ twin's code.
   suppression, for `.PROTO` and for the order of repositories is therefore also a
   differential test.
 
+`a_run_on_earlier_runs_gives_what_a_fresh_run_gives` is the tested form of "`update`
+of a changed tree equals `analyze` of that tree". It runs 200 rounds. Each round makes a
+random history of trees over 12 contents and one of 5000 bytes (oversize under the
+4096-byte limit, read as Rust text in the rounds with a 1 MiB limit), with random
+directories, names and extensions (the proto stays `.proto`, the OpenAPI document
+`.yaml`, and the only requirements file name is `requirements.txt`, which avoids the
+two corners in the open goals). It runs each tree after the previous one,
+alternately from nothing with a cache, from the previous run with a cache, and from
+the previous run with no cache, and compares each with a fresh run of the same tree
+(`Inputs::same`, and `check_inputs`). The run gave 475 extracted, 76 reused from the
+previous run and 189 from the cache.
+
+`a_kept_record_keeps_the_interface_rows_of_its_first_path` and
+`a_kept_record_keeps_the_dependency_scope_of_its_first_name` pin the two corners where
+it does not hold (see the open goals).
+
 `same_tells_records_and_inputs_apart` checks that the hand-written equality notices a
 change in any single field of a record. It also checks a change to the files, ids,
 metas or facts of an inputs value, including its interface rows, and to its run.
 
-The 11 differential tests run the native code and the twin on the same inputs and
+The 14 differential tests run the native code and the twin on the same inputs and
 compare the results:
 
 - `detect_and_classify`: per path and per content.
+- `every_extension_and_name`: each of the 31 extensions of the twin's table and 24
+  near misses, in lower, upper and mixed case, as `file.x`, `a.b.x` and `.x`, plus the
+  Ruby file names, the manifest names and dotted edge cases (`x.`, `..`, `..rs`), under
+  six directories: 3132 paths, with `extension_lang`, `ManifestKind::of_path` and
+  `recipe` (three shebangs) compared. 1158 of them get a language from the path. The
+  native detection is the chain of comparisons that `specs/Recipe.antt` models, so this
+  is what ties the model to the twin's tables.
 - `analyze_and_codec`: records field by field, encoded bytes, and hostile payloads.
 - `generated_analyze`: a file in each of the eleven languages, a proto and an OpenAPI
   document, each whole, cut at 30 places, with 30 single bytes replaced (brackets,
@@ -222,6 +386,9 @@ compare the results:
 - `manifests`: `manifest_name` against `exo_syntax::manifest_kind`.
 - `xedges`: three repositories in all six orders, and every ordered pair of them.
   Between them they reach all three edge kinds.
+- `a_kept_record_keeps_its_interface_rows_in_the_twin_too` and
+  `a_kept_record_keeps_its_dependency_scope_in_the_twin_too`: the two corners in the
+  twin, which agrees with the native run and whose own fresh run differs from it.
 - `generated_xedges`: 150 rounds of 2 to 5 generated repositories (in every tenth
   round 10 to 12, all but one serving a route the first calls, which reaches the route
   cap) from 14 file templates: manifests of seven formats, protos with services and
@@ -242,5 +409,5 @@ bazel run //rt/crates/exo_code:exo_code_rt.dev
 
 On a warm output base, with the dependencies already built:
 
-- The proved build of the crate and the test target took about 21 seconds together,
-  and the tests passed all 43.
+- The proved build of the crate and the test target took about 40 to 60 seconds
+  together, and the tests passed all 49.

@@ -435,7 +435,29 @@ pub fn same_run(a: &RunStats, b: &RunStats) -> bool {
 /// True when a record made earlier is what [`analyze`] would make now for the content
 /// at `path`, as far as that can be told without the content.
 #[total]
-pub fn fits(meta: &BlobMeta, path: &str, options: &Options) -> bool {
+pub fn fits(meta: &BlobMeta, path: &str, options: &Options) -> bool
+    ensures unreadable { meta.now.class ≡ types.record-TextClass.Unreadable → result ≡ false }
+    ensures oversize {
+        meta.now.class ≡ types.record-TextClass.Oversize
+            → result ≡ ltb options.now.max_text_bytes meta.now.size
+    }
+    ensures not_text {
+        (meta.now.class ≡ types.record-TextClass.Binary ⊎ meta.now.class ≡ types.record-TextClass.NotUtf8)
+            → result ≡ leb meta.now.size options.now.max_text_bytes
+    }
+    ensures text {
+        meta.now.class ≡ types.record-TextClass.Text
+            → result ≡ specs.fits_text meta.now.size options.now.max_text_bytes
+                (specs.opt_map (λ l. l.code) meta.now.lang)
+                (specs.opt_map (λ l. l.code) meta.now.shebang)
+                (specs.opt_map (λ k. k.code) meta.now.manifest)
+                path.now
+    }
+    ensures sound {
+        result ≡ true
+            → specs.FitsMeta meta.now path.now options.now.max_text_bytes
+    }
+{
     match meta.class {
         TextClass::Unreadable => false,
         TextClass::Oversize => meta.size > options.max_text_bytes,
@@ -453,7 +475,9 @@ pub fn fits(meta: &BlobMeta, path: &str, options: &Options) -> bool {
 /// The files in path order, each path once (the smaller id is kept, as in the
 /// reference's listing). Returns how many were dropped.
 #[total]
-pub fn unique_paths(files: &[Listed]) -> (Vec<Listed>, u64) {
+pub fn unique_paths(files: &[Listed]) -> (Vec<Listed>, u64)
+    ensures { length result.0 ≤ length files.now }
+{
     // Sorted as the twin sorts `Listed`: by path, then by id.
     let mut keyed: Vec<(&[u8], &[u8], usize)> = Vec::with_capacity(files.len());
     let mut i = 0;
@@ -479,7 +503,10 @@ pub fn unique_paths(files: &[Listed]) -> (Vec<Listed>, u64) {
 /// The distinct contents of `files` (in path order), each with the index of the first
 /// file that holds it, ascending by id.
 #[total]
-pub fn distinct_contents(files: &[Listed]) -> Vec<(Oid, usize)> {
+pub fn distinct_contents(files: &[Listed]) -> Vec<(Oid, usize)>
+    ensures { length result ≤ length files.now }
+    ensures holders { specs.Holders result files.now }
+{
     let mut keyed: Vec<(&[u8], usize)> = Vec::with_capacity(files.len());
     let mut i = 0;
     while i < files.len() {
@@ -491,8 +518,9 @@ pub fn distinct_contents(files: &[Listed]) -> Vec<(Oid, usize)> {
     let mut n = 0;
     while n < keyed.len() {
         if !(n > 0 && keyed[n - 1].0 == keyed[n].0) {
-            if let Some(file) = files.get(keyed[n].1) {
-                distinct.push((file.oid, keyed[n].1));
+            let at = keyed[n].1;
+            if let Some(file) = files.get(at) {
+                distinct.push((file.oid, at));
             }
         }
         n += 1;
@@ -540,7 +568,9 @@ pub fn colliding(distinct: &[(Oid, usize)]) -> Vec<Oid> {
 }
 
 #[total]
-fn facts_of(oid: &Oid, record: Record) -> (BlobMeta, BlobFacts) {
+fn facts_of(oid: &Oid, record: Record) -> (BlobMeta, BlobFacts)
+    ensures { result.0 ≡ record.meta }
+{
     let Record { meta, syms, refs, deps, apis } = record;
     (meta, BlobFacts { blob: blob_id(oid), syms, refs, deps, apis })
 }
@@ -553,7 +583,12 @@ fn extract<S: BlobSource + Drop>(
     source: &mut S,
     options: &Options,
     run: &mut RunStats,
-) -> Result<Record, String> {
+) -> Result<Record, String>
+    ensures fits {
+        (made : _) → result ≡ Ok made
+            → specs.FitsMeta made.meta path.now options.now.max_text_bytes
+    }
+{
     // The size comes first, so that a content over the limit is never loaded.
     let size = source.size(oid)?;
     if size > options.max_text_bytes {
@@ -567,7 +602,10 @@ fn extract<S: BlobSource + Drop>(
 /// The files of `files` whose ids are not in `losers` (ascending), and an error for
 /// each one left out.
 #[total]
-fn without_losers(files: Vec<Listed>, losers: &[Oid], run: &mut RunStats) -> Vec<Listed> {
+fn without_losers(files: Vec<Listed>, losers: &[Oid], run: &mut RunStats) -> Vec<Listed>
+    ensures { length result ≤ length files }
+    ensures kept { length losers.now ≡ 0 → result ≡ files }
+{
     if losers.is_empty() {
         return files;
     }
@@ -598,7 +636,12 @@ fn reuse_previous(
     oid: &Oid,
     path: &str,
     options: &Options,
-) -> Option<(BlobMeta, BlobFacts)> {
+) -> Option<(BlobMeta, BlobFacts)>
+    ensures fits {
+        (found : _) → result ≡ Some found
+            → specs.FitsMeta found.0 path.now options.now.max_text_bytes
+    }
+{
     let at = previous.blob_index(oid)?;
     let meta = match previous.metas.get(at) {
         Some(meta) => *meta,
@@ -618,6 +661,49 @@ fn reuse_previous(
     Some((meta, facts))
 }
 
+/// The record of one content and the facts it adds: those of `previous` or of the
+/// cache when they fit `path`, else what reading and extracting it gives (and the cache
+/// keeps); a content that cannot be read gets an `Unreadable` record and an error.
+#[total]
+fn content_of<S: BlobSource + Drop, C: RecordCache + Drop>(
+    previous: &mut Inputs,
+    oid: &Oid,
+    path: &str,
+    source: &mut S,
+    cache: &mut C,
+    options: &Options,
+    run: &mut RunStats,
+) -> (BlobMeta, BlobFacts)
+    ensures fits {
+        (result.0.class ≡ types.record-TextClass.Unreadable)
+            ⊎ specs.FitsMeta result.0 path.now options.now.max_text_bytes
+    }
+{
+    let mut found = reuse_previous(previous, oid, path, options);
+    if found.is_some() {
+        run.reused_previous = run.reused_previous.saturating_add(1);
+    } else if let Some(record) = cache.load(oid) {
+        if fits(&record.meta, path, options) {
+            run.reused_cache = run.reused_cache.saturating_add(1);
+            found = Some(facts_of(oid, record));
+        }
+    }
+    match found {
+        Some(found) => found,
+        None => match extract(oid, path, source, options, run) {
+            Ok(record) => {
+                run.extracted = run.extracted.saturating_add(1);
+                cache.save(oid, &record);
+                facts_of(oid, record)
+            }
+            Err(message) => {
+                run.errors.push(RunError { path: String::from(path), oid: *oid, message });
+                facts_of(oid, Record::not_text(0, TextClass::Unreadable))
+            }
+        },
+    }
+}
+
 /// The inputs for the commit whose files are `files`, reusing what `previous` (the
 /// inputs of any other commit, or `Inputs::default()`) and `cache` already hold.
 ///
@@ -633,7 +719,17 @@ pub fn update<S: BlobSource + Drop, C: RecordCache + Drop>(
     source: &mut S,
     cache: &mut C,
     options: &Options,
-) -> Indexed {
+) -> Indexed
+    ensures aligned {
+        length result.inputs.metas ≡ length result.inputs.oids
+            × length result.inputs.facts ≡ length result.inputs.oids
+    }
+    ensures files { length result.inputs.files ≤ length files.now }
+    ensures contents { length result.inputs.oids ≤ length result.inputs.files }
+    ensures kept {
+        specs.Kept result.inputs.oids result.inputs.metas result.inputs.files options.now.max_text_bytes
+    }
+{
     let mut previous = previous;
     let mut run = RunStats {
         extracted: 0,
@@ -660,37 +756,18 @@ pub fn update<S: BlobSource + Drop, C: RecordCache + Drop>(
         metas: Vec::with_capacity(distinct.len()),
         facts: Vec::with_capacity(distinct.len()),
     };
-    'distinct: for (oid, at) in distinct {
+    let mut e = 0;
+    while e < distinct.len() {
+        let (oid, at) = distinct[e];
         let path: &str = match files.get(at) {
             Some(file) => file.path.as_str(),
             None => "",
         };
-        let mut found = reuse_previous(&mut previous, &oid, path, options);
-        if found.is_some() {
-            run.reused_previous = run.reused_previous.saturating_add(1);
-        } else if let Some(record) = cache.load(&oid) {
-            if fits(&record.meta, path, options) {
-                run.reused_cache = run.reused_cache.saturating_add(1);
-                found = Some(facts_of(&oid, record));
-            }
-        }
-        let (meta, facts) = match found {
-            Some(found) => found,
-            None => match extract(&oid, path, source, options, &mut run) {
-                Ok(record) => {
-                    run.extracted = run.extracted.saturating_add(1);
-                    cache.save(&oid, &record);
-                    facts_of(&oid, record)
-                }
-                Err(message) => {
-                    run.errors.push(RunError { path: String::from(path), oid, message });
-                    facts_of(&oid, Record::not_text(0, TextClass::Unreadable))
-                }
-            },
-        };
+        let (meta, facts) = content_of(&mut previous, &oid, path, source, cache, options, &mut run);
         inputs.oids.push(oid);
         inputs.metas.push(meta);
         inputs.facts.push(facts);
+        e += 1;
     }
     inputs.files = files;
     Indexed { inputs, run }

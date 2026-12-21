@@ -1,0 +1,87 @@
+-- Lemmas for the two push loops behind `distinct_contents`'s `holders` clause and
+-- `update`'s `kept` clause: what a push adds to "every row so far is held by a file"
+-- and to "every record so far fits a file that holds its content".
+
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front
+from Rattle.exo_code_rt.specs use Holders, Kept, KeptOne
+from Rattle.exo_git_rt.types use id-Oid as Oid
+use Rattle.exo_code_rt.types as types
+from native.List use get_elem?, length-append
+from RattleGenerated.Prelude use List, None, Option, Some, [], length, true, ℕ, ◌++◌, ◌+◌, ◌∷◌, ◌≡◌, ◌<◌, ◌≤◌, ◌⊎◌
+from std.Logic use inl, inr
+from Rattle.core.specs.Sequences.Slice use Gets
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- An element of a list grown by a push is an old one, or the one pushed, at the end.
+pub pushed : {A : Type 0} (xs ys : List A) (x : A) (i : ℕ) (v : A) → ys ≡ xs ++ [ x ] → get_elem? ys i ≡ Some v
+    → (get_elem? xs i ≡ Some v) ⊎ ((v ≡ x) × (i ≡ length xs))
+pushed xs ys x i v push hv =
+    let cases : (i < length xs) ⊎ (length xs ≤ i) = omega in
+    elim cases [
+    | inl lt ↦ inl (sym (at_front xs [ x ] i lt) ∙ subst (λ l. get_elem? l i ≡ Some v) push hv)
+    | inr ge ↦
+        let b = at_bound ys i hv in
+        let len : length ys ≡ length xs + 1 = rw push (length-append xs [ x ]) in
+        let ii : i ≡ length xs = omega (b, len, ge) in
+        let back : get_elem? (xs ++ [ x ]) i ≡ get_elem? [ x ] 0 = at_back xs [ x ] i 0 (omega ii) in
+        let both : Some x ≡ Some v = sym back ∙ subst (λ l. get_elem? l i ≡ Some v) push hv in
+        let e : x ≡ v = cc both in
+        inr (sym e, ii)
+    ]
+
+-- A push adds one to the length.
+pub pushed-length : {A : Type 0} (xs ys : List A) (x : A) → ys ≡ xs ++ [ x ] → length ys ≡ length xs + 1
+pushed-length xs ys x push = rw push (length-append xs [ x ])
+
+-- What a slice's `get` gave, when it gave nothing: the index did not fit.
+pub gets-none : {A : Type 0} (F : Type 0) (P : A → Type 0) (o : Option A) → Gets F P o → o ≡ None → F → ⊥
+gets-none F P None g e f = g f
+gets-none F P (Some b) g e f = absurd (grind_qf (e))
+
+pub holders-push : (xs ys : List (Oid × ℕ)) (files : List types.index-Listed) (f : types.index-Listed) (at : ℕ)
+    → ys ≡ xs ++ [ (f.oid, at) ] → get_elem? files at ≡ Some f → Holders xs files → Holders ys files
+holders-push xs ys files f at push found h i d hd =
+    elim (pushed xs ys (f.oid, at) i d push hd) [
+    | inl old ↦ h i d old
+    | inr last ↦
+        let e : d ≡ (f.oid, at) = last.0 in
+        let place : get_elem? files d.1 ≡ Some f = subst (λ (p : Oid × ℕ). get_elem? files p.1 ≡ Some f) (sym e) found in
+        let named : f.oid ≡ d.0 = sym (ap (λ (p : Oid × ℕ). p.0) e) in
+        (f, place, named)
+    ]
+
+pub kept-push : (oids oids2 : List Oid) (metas metas2 : List types.record-BlobMeta)
+    (files : List types.index-Listed) (max : ℕ) (o : Oid) (m : types.record-BlobMeta)
+    → oids2 ≡ oids ++ [ o ] → metas2 ≡ metas ++ [ m ] → length oids ≡ length metas
+    → KeptOne o m files max → Kept oids metas files max → Kept oids2 metas2 files max
+kept-push oids oids2 metas metas2 files max o m po pm same one h k o2 m2 ho hm =
+    elim (pushed oids oids2 o k o2 po ho) [
+    | inl oldo ↦
+        elim (pushed metas metas2 m k m2 pm hm) [
+        | inl oldm ↦ h k o2 m2 oldo oldm
+        | inr lastm ↦ absurd (omega (at_bound oids k oldo, lastm.1, same))
+        ]
+    | inr lasto ↦
+        elim (pushed metas metas2 m k m2 pm hm) [
+        | inl oldm ↦ absurd (omega (at_bound metas k oldm, lasto.1, same))
+        | inr lastm ↦
+            subst (λ (mm : types.record-BlobMeta). KeptOne o2 mm files max) (sym lastm.0)
+              (subst (λ (oo : Oid). KeptOne oo m files max) (sym lasto.0) one)
+        ]
+    ]
+
+-- ---- xlink: the repositories a route keeps
+
+-- Every allowed repository is the repository of some match.
+abbrev pub FromMatches : List ℕ → List types.xlink-Provider → Type 0
+FromMatches allowed matches =
+    (k r : ℕ) → get_elem? allowed k ≡ Some r
+      → (m : ℕ) × (p : types.xlink-Provider) × (get_elem? matches m ≡ Some p) × (p.repo ≡ r)
+
+pub from-push : (xs ys : List ℕ) (matches : List types.xlink-Provider) (p : types.xlink-Provider) (at : ℕ)
+    → ys ≡ xs ++ [ p.repo ] → get_elem? matches at ≡ Some p → FromMatches xs matches → FromMatches ys matches
+from-push xs ys matches p at push found h k r hr =
+    elim (pushed xs ys p.repo k r push hr) [
+    | inl old ↦ h k r old
+    | inr last ↦ (at, p, found, sym last.0)
+    ]

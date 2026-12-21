@@ -1,5 +1,11 @@
 -- Specs that the contracts of exo_code_rt name. A clause writes `specs.NAME`.
 
+pub mod Recipe
+pub from Recipe use *
+pub mod Pipeline
+pub from Pipeline use *
+pub from Rattle.exo_syntax_rt.specs use base_start, base_name, eq_ignore_case, lower, manifest_kind, same_bytes
+
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, drop, eqb, false, leb, length, ltb,
@@ -112,3 +118,7 @@ package_key_bytes ecosystem name =
       (cond (text_eq ecosystem (99 ∷ 97 ∷ 114 ∷ 103 ∷ 111 ∷ [])) (cargo_key name)
         (cond (text_eq ecosystem (110 ∷ 117 ∷ 103 ∷ 101 ∷ 116 ∷ [])) (lower_key name)
           name))
+
+-- Element `i` of a list, as a clause can name it.
+abbrev pub at : {A : Type 0} → List A → ℕ → Option A
+at xs i = get_elem? xs i

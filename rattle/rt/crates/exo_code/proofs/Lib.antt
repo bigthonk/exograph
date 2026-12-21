@@ -4,10 +4,11 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Keys
 pub mod Lines
 pub mod Nul
+pub mod Pushes
 
 from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other, at_set_same
-from native.List use drop, get_elem?, get_elem?-eq-get_or as get_elem_get_or, length, length-drop, length-set
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other, at_set_same, drop_next
+from native.List use drop, drop_of_length-le, elements, lengths, get_elem?, get_elem?-eq-get_or as get_elem_get_or, length, length-drop, length-set
 from native.Numerals use add-one
 from Prim.Native.Nat use suc
 from Rattle.exo_code_rt.crate.needs use
@@ -16,6 +17,11 @@ from Rattle.exo_code_rt.crate.needs use
     record-count_lines-walk-preserved-goal,
     record-count_lines-returns-goal,
     xedge-cargo_key-returns-goal,
+    detect-same_bytes-returns-then-len-len-goal,
+    detect-eq_ignore_case-returns-then-len-len-goal,
+    index-distinct_contents-loop-n-preserved-goal,
+    index-update-loop-e-preserved-goal,
+    xlink-allowed_repos-cap-preserved-goal,
     xedge-cargo_key-walk-preserved-goal,
     xedge-lower_key-returns-goal,
     xedge-lower_key-walk-preserved-goal,
@@ -26,18 +32,27 @@ from Rattle.exo_code_rt.crate.needs use
     record-is_binary-loop-i-preserved-goal,
     record-is_binary-returns-goal,
     record-is_binary-returns-then-bytes-eq0-goal
+from Rattle.exo_code_rt.crate.proofs.Pushes use FromMatches, from-push, gets-none, holders-push, kept-push, pushed-length
+from Rattle.exo_code_rt.specs use FitsMeta, Holders, KeptOne
+from Rattle.std.contracts use string-String-read-Hidden
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from Rattle.exo_code_rt.crate.proofs.Nul use nul_found, nul_shorter, nul_step, nul_whole
-from Rattle.exo_code_rt.specs use binary_prefix, cargo_key, has_nul_in, is_separator, lower_key, newlines, open_after, pypi_go
+from Rattle.exo_code_rt.specs use same_code, same_bytes, eq_ignore_case, binary_prefix, cargo_key, has_nul_in, is_separator, lower_key, newlines, open_after, pypi_go
 from Rattle.exo_code_rt.crate.proofs.Keys use
     cargo-cons, cargo-nil, lower-cons, lower-nil, pypi-dash, pypi-nil, pypi-plain, pypi-sep, walk-end, walk-push, walk-push2
 from Rattle.core.specs.Text.Char use to_ascii_lowercase
 from Rattle.exo_code_rt.crate.proofs.Lines use gets-some, newlines-cons, newlines-nil, open-cons, open-nil
 from native.List use get_elem?-eq-none
 from Rattle.core.specs.Sequences.Slice use Gets
-from RattleGenerated.Prelude use None, Some, [], cond, eqb, false, not, true, ℕ, ◌∷◌, ◌++◌, ◌+◌, ◌-◌, ◌≡◌, ◌≢◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use List, None, Option, Some, [], cond, eqb, false, not, true, ℕ, ◌∷◌, ◌++◌, ◌+◌, ◌-◌, ◌≡◌, ◌≢◌, ◌<◌, ◌≤◌
 from std.Logic use inl, inr
 from std.Option use some-injective
 from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- `same_lang` and `same_manifest` say yes to a code and itself.
+pub same_code-refl : (o : Option ℕ) → same_code o o ≡ true
+same_code-refl None = refl
+same_code-refl (Some c) = grind
 
 pub ruleset default_tactic = (
     auto,
@@ -52,6 +67,11 @@ pub ruleset default_tactic = (
     nul_step,
     nul_shorter,
     nul_whole,
+    drop_next,
+    drop_of_length-le,
+    elements,
+    lengths,
+    same_code-refl,
 )
 
 -- A successful decode reads its rows from the payload, which is the input after the header.
@@ -344,3 +364,144 @@ xedge-pypi_key-returns known =
     (ap (λ t. known.walk.key ++ t) (sym (pypi-nil known.walk.separator known.walk.started))
       ∙ ap (λ r. known.walk.key ++ pypi_go known.walk.separator known.walk.started r) (sym empty)
       ∙ known.walk.invariant)
+
+-- Byte strings of different lengths are never the same, with or without case.
+pub sb-false : (a b : List ℕ) → length a ≢ length b → same_bytes a b ≡ false
+sb-false [] [] ne = absurd (ne refl)
+sb-false [] (_ ∷ _) _ = refl
+sb-false (_ ∷ _) [] _ = refl
+sb-false (x ∷ xs) (y ∷ ys) ne =
+    let rest : same_bytes xs ys ≡ false = sb-false xs ys (λ e. ne (grind (e))) in
+    grind (rest)
+
+pub eic-false : (a b : List ℕ) → length a ≢ length b → eq_ignore_case a b ≡ false
+eic-false [] [] ne = absurd (ne refl)
+eic-false [] (_ ∷ _) _ = refl
+eic-false (_ ∷ _) [] _ = refl
+eic-false (x ∷ xs) (y ∷ ys) ne =
+    let rest : eq_ignore_case xs ys ≡ false = eic-false xs ys (λ e. ne (grind (e))) in
+    grind (rest)
+
+pub detect-same_bytes-returns-then-len-len {𝓁} : detect-same_bytes-returns-then-len-len-goal {𝓁}
+detect-same_bytes-returns-then-len-len known =
+    let ne : length known.args.a.now ≢ length known.args.b.now =
+        λ e. known.if-len-len.is (grind (e, known.len.ensures.value, known.len-2.ensures.value)) in
+    sym (sb-false known.args.a.now known.args.b.now ne)
+
+pub detect-eq_ignore_case-returns-then-len-len {𝓁} : detect-eq_ignore_case-returns-then-len-len-goal {𝓁}
+detect-eq_ignore_case-returns-then-len-len known =
+    let ne : length known.args.a.now ≢ length known.args.b.now =
+        λ e. known.if-len-len.is (grind (e, known.len.ensures.value, known.len-2.ensures.value)) in
+    sym (eic-false known.args.a.now known.args.b.now ne)
+
+-- ---- distinct_contents, update: the rows and records the push loops keep
+
+-- Each row pushed is `(file.oid, at)` for the file `files.get(at)` gave.
+pub index-distinct_contents-loop-n-preserved {𝓁} : index-distinct_contents-loop-n-preserved-goal {𝓁}
+index-distinct_contents-loop-n-preserved known =
+    let inv = known.loop-n.invariant in
+    let files = known.args.files.now in
+    let old = known.loop-n.distinct in
+    let n = known.loop-n.n in
+    let next : (length known.after-if-n-gt0.distinct ≤ n + 1) × Holders known.after-if-n-gt0.distinct files =
+      elim known.after-if-n-gt0.branch [
+      | inl way ↦
+          elim way.after-match-get.branch [
+          | inl w ↦
+              let file = w.in-Some.field-0.now in
+              let at = way.element-value.value.1 in
+              let new = w.borrow-push-in-Some.new in
+              let push : new ≡ old ++ [ (file.oid, at) ] = w.push-in-Some.ensures.value in
+              let found : get_elem? files at ≡ Some file =
+                  gets-some _ _ way.get.result w.in-Some.field-0 way.get.ensures.value w.in-Some.is in
+              let is : known.after-if-n-gt0.distinct ≡ new = way.distinct-is ∙ w.distinct-is in
+              let len = pushed-length old new (file.oid, at) push in
+              subst (λ d. (length d ≤ n + 1) × Holders d files) (sym is)
+                (omega (len, inv.1), holders-push old new files file at push found inv.3)
+          | inr w ↦
+              let is : known.after-if-n-gt0.distinct ≡ old = way.distinct-is ∙ w.distinct-is in
+              subst (λ d. (length d ≤ n + 1) × Holders d files) (sym is) (omega (inv.1), inv.3)
+          ]
+      | inr way ↦
+          subst (λ d. (length d ≤ n + 1) × Holders d files) (sym way.distinct-is) (omega (inv.1), inv.3)
+      ] in
+    ( omega (known.loop-n-test.is, known.len-4.ensures.value, known.n.is)
+    , omega (next.0, known.n.is)
+    , inv.2
+    , next.1 )
+
+-- Each record pushed is `content_of`'s for the file at the row's index, which holds the row's id.
+pub index-update-loop-e-preserved {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → index-update-loop-e-preserved-goal {𝓁}
+index-update-loop-e-preserved generics known =
+    let inv = known.loop-e.invariant in
+    let files = known.without_losers-files.result in
+    let distinct = known.if-not-is_empty.distinct in
+    let e = known.loop-e.e in
+    let row = known.element-value.value in
+    let max = known.args.options.now.max_text_bytes in
+    let at_row : get_elem? distinct e ≡ Some row =
+        subst (λ l. get_elem? l e ≡ Some row) known.deref-oid.ensures.value known.element-value.is in
+    let holder = inv.4 e row at_row in
+    let file = holder.0 in
+    let found : get_elem? files row.1 ≡ Some file = holder.1 in
+    let meta = known.content_of-meta.result.0 in
+    let path_is : known.match-get.path.now ≡ file.path =
+      elim known.match-get.branch [
+      | inl way ↦
+          let got : get_elem? known.deref-4.result.now row.1 ≡ Some way.in-Some.field-0.now =
+              gets-some _ _ known.get.result way.in-Some.field-0 known.get.ensures.value way.in-Some.is in
+          let got2 : get_elem? files row.1 ≡ Some way.in-Some.field-0.now =
+              subst (λ l. get_elem? l row.1 ≡ Some way.in-Some.field-0.now) known.deref-4.ensures.value got in
+          let same : way.in-Some.field-0.now ≡ file = cc (sym got2 ∙ found) in
+          ap (λ p. p.now) way.path-is ∙ way.as_str-path.ensures.value ∙ ap (λ x. x.path) same
+      | inr way ↦
+          let fits : row.1 < length known.deref-4.result.now =
+              rw known.deref-4.ensures.value (at_bound files row.1 found) in
+          absurd (gets-none _ _ known.get.result known.get.ensures.value way.in-None.is fits)
+      ] in
+    let one : KeptOne row.0 meta files max =
+      elim known.content_of-meta.ensures.fits [
+      | inl u ↦ inl u
+      | inr r ↦ inr (row.1, file, found, holder.2, subst (λ p. FitsMeta meta p max) path_is r)
+      ] in
+    let po = known.push.ensures.value in
+    let pm = known.push-2.ensures.value in
+    let pf = known.push-3.ensures.value in
+    let lo = pushed-length known.loop-e.inputs-oids known.borrow-push.new row.0 po in
+    let lm = pushed-length known.loop-e.inputs-metas known.borrow-push-2.new meta pm in
+    let lf = pushed-length known.loop-e.inputs-facts known.borrow-push-3.new known.content_of-meta.result.1 pf in
+    ( omega (known.loop-e-test.is, known.len-4.ensures.value, known.e.is)
+    , omega (lo, inv.1, known.e.is)
+    , omega (lm, inv.2, known.e.is)
+    , omega (lf, inv.3, known.e.is)
+    , inv.4
+    , kept-push known.loop-e.inputs-oids known.borrow-push.new known.loop-e.inputs-metas known.borrow-push-2.new
+        files max row.0 meta po pm (inv.1 ∙ sym inv.2) one inv.5 )
+
+-- A repository is pushed only while fewer than 8 are kept, and only from a match.
+pub xlink-allowed_repos-cap-preserved {𝓁} : xlink-allowed_repos-cap-preserved-goal {𝓁}
+xlink-allowed_repos-cap-preserved known =
+    let inv = known.cap.invariant in
+    let matches = known.args.matches.now in
+    let old = known.cap.allowed in
+    let p = known.element-value.value in
+    let at_p : get_elem? matches known.cap.m ≡ Some p =
+        subst (λ l. get_elem? l known.cap.m ≡ Some p) known.deref-repo.ensures.value known.element-value.is in
+    let next : (length known.if-not-known-2.allowed ≤ 8) × FromMatches known.if-not-known-2.allowed matches =
+      elim known.if-not-known-2.branch [
+      | inl way ↦
+          let push = way.push.ensures.value in
+          let small : length old < 8 =
+            elim known.not-then-len-ge8.branch [
+            | inl w ↦ omega (w.if-len-ge8.is, known.len-2.ensures.value)
+            | inr w ↦ absurd (grind_qf (w.if-not-known.is, way.if-not-known-2.is))
+            ] in
+          let len = pushed-length old way.borrow-push.new p.repo push in
+          subst (λ a. (length a ≤ 8) × FromMatches a matches) (sym way.allowed-is)
+            (omega (len, small), from-push old way.borrow-push.new matches p known.cap.m push at_p inv.2)
+      | inr way ↦
+          subst (λ a. (length a ≤ 8) × FromMatches a matches) (sym way.allowed-is) (inv.1, inv.2)
+      ] in
+    ( omega (known.cap-test.is, known.len.ensures.value, known.m.is)
+    , next.0
+    , next.1 )

@@ -14,8 +14,8 @@ use crate::codec::{CacheError, decode_record, encode_record};
 use crate::codec::RULES_VERSION;
 use crate::detect::{Lang, ManifestKind, basename, detect_lang, extension_lang, recipe, shebang_lang};
 use crate::index::{
-    BlobSource, Indexed, Inputs, Listed, MemCache, NoCache, RecordCache, blob_id, build, snapshot,
-    update,
+    BlobSource, Indexed, Inputs, Listed, MemCache, NoCache, RecordCache, blob_id, build,
+    fits, snapshot, update,
 };
 use crate::record::{Options, Parse, Record, TextClass, analyze, classify, count_lines};
 use crate::repo::listing_of;
@@ -1750,4 +1750,138 @@ fn same_tells_records_and_inputs_apart() {
     run.extracted += 1;
     let moved = Indexed { inputs: full.inputs.copy(), run };
     assert!(!full.same(&moved));
+}
+
+const PRICING_PROTO: &[u8] = b"syntax = \"proto3\";\npackage acme.v1;\nservice Pricing {\n  rpc Get (A) returns (B);\n}\nmessage A { int64 n = 1; }\n";
+const OPENAPI: &[u8] = b"openapi: 3.0.0\npaths:\n  /v1/users/{id}:\n    get: {}\n";
+
+/// `fits` asks for the class, the size and the same parser and manifest reader, but the
+/// interface rows also follow the path's extension (`.proto`, `.yaml`, `.json`). So a
+/// record made at `api/pricing.proto` fits `notes/pricing.txt`, and a run that keeps it
+/// lists the proto's rows for a path that a fresh run reads without any. The twin does
+/// the same
+/// (`differential_a_kept_record_keeps_its_interface_rows_in_the_twin_too`); NOTES.md
+/// records it among the open goals.
+#[test]
+#[unconfined]
+#[partial]
+fn a_kept_record_keeps_the_interface_rows_of_its_first_path() {
+    let at_proto = analyze("api/pricing.proto", PRICING_PROTO, &SMALL);
+    let at_txt = analyze("notes/pricing.txt", PRICING_PROTO, &SMALL);
+    assert!(fits(&at_proto.meta, "notes/pricing.txt", &SMALL));
+    assert!(at_proto.apis.len() == 1 && at_txt.apis.is_empty());
+    let mut source = MemSource::default();
+    let before = tree(&mut source, &[("api/pricing.proto", PRICING_PROTO)]);
+    let first = scratch(&mut source, &before, &SMALL);
+    let after = tree(&mut source, &[("notes/pricing.txt", PRICING_PROTO)]);
+    let kept = update(first.inputs.copy(), &after, &mut source, &mut NoCache, &SMALL);
+    let fresh = scratch(&mut source, &after, &SMALL);
+    assert!(kept.run.reused_previous == 1);
+    assert!(kept.inputs.facts[0].apis.len() == 1 && fresh.inputs.facts[0].apis.is_empty());
+    assert!(!kept.inputs.same(&fresh.inputs));
+}
+
+/// The same for the scope of a requirements file, which follows its name: a record made
+/// at `requirements.txt` (runtime) fits `requirements-dev.txt` (dev), so a run that keeps
+/// it lists runtime dependencies where a fresh run lists dev ones. The twin does the
+/// same (`differential_a_kept_record_keeps_its_dependency_scope_in_the_twin_too`).
+#[test]
+#[unconfined]
+#[partial]
+fn a_kept_record_keeps_the_dependency_scope_of_its_first_name() {
+    let reqs: &[u8] = b"flask==2.0\n";
+    let runtime = analyze("requirements.txt", reqs, &SMALL);
+    let dev = analyze("requirements-dev.txt", reqs, &SMALL);
+    assert!(fits(&runtime.meta, "requirements-dev.txt", &SMALL));
+    assert!(runtime.deps[0].scope.as_deref() == Some("runtime"));
+    assert!(dev.deps[0].scope.as_deref() == Some("dev"));
+    let mut source = MemSource::default();
+    let before = tree(&mut source, &[("requirements.txt", reqs)]);
+    let first = scratch(&mut source, &before, &SMALL);
+    let after = tree(&mut source, &[("requirements-dev.txt", reqs)]);
+    let kept = update(first.inputs.copy(), &after, &mut source, &mut NoCache, &SMALL);
+    let fresh = scratch(&mut source, &after, &SMALL);
+    assert!(kept.run.reused_previous == 1);
+    assert!(kept.inputs.facts[0].deps[0].scope.as_deref() == Some("runtime"));
+    assert!(fresh.inputs.facts[0].deps[0].scope.as_deref() == Some("dev"));
+    assert!(!kept.inputs.same(&fresh.inputs));
+}
+
+/// Random histories of commits, each run on the inputs and the cache of the runs
+/// before it, against a fresh run of the same files. Contents move between paths,
+/// directories and extensions freely, except that the proto and OpenAPI documents stay
+/// at their extensions, and the only requirements file name is `requirements.txt` (the
+/// two tests above).
+#[test]
+#[unconfined]
+#[partial]
+fn a_run_on_earlier_runs_gives_what_a_fresh_run_gives() {
+    let script: &[u8] = b"#!/usr/bin/env python3\ndef main():\n    pass\n";
+    let contents: [&[u8]; 12] = [
+        MAIN_RS.as_bytes(),
+        UTIL_RS.as_bytes(),
+        APP_PY.as_bytes(),
+        HELPERS_PY.as_bytes(),
+        RUN.as_bytes(),
+        MINI_CARGO.as_bytes(),
+        script,
+        b"{\"name\": \"web\", \"dependencies\": {\"left-pad\": \"1\"}}\n",
+        b"\x89PNG\x00\x00binary",
+        b"caf\xe9\n",
+        PRICING_PROTO,
+        OPENAPI,
+    ];
+    let dirs = ["", "src/", "a/b/", "bin/"];
+    let names = ["main", "util", "run", "Cargo", "package", "Gemfile", "x", "requirements"];
+    let exts = ["", ".rs", ".py", ".toml", ".json", ".txt", ".js", ".yaml", ".rb"];
+    let mut big = Vec::new();
+    while big.len() < 5000 {
+        big.extend_from_slice(b"fn f() {}\n");
+    }
+    let mut rng = Rng(0x0c0d_e5ee_d202_6122);
+    let mut source = MemSource::default();
+    let mut cache = MemCache::default();
+    let mut previous = Inputs::default();
+    let mut counts = [0u64; 3];
+    let mut round = 0;
+    while round < 200 {
+        let wide = Options { max_text_bytes: 1 << 20 };
+        let options = if round % 7 == 3 { wide } else { SMALL };
+        let count = 1 + rng.below(8);
+        let mut spec: Vec<(String, Vec<u8>)> = Vec::new();
+        let mut f = 0;
+        while f < count {
+            let pick = rng.below(contents.len() + 1);
+            let bytes: Vec<u8> = if pick == contents.len() { big.clone() } else { contents[pick].to_vec() };
+            let ext = if pick == 10 {
+                ".proto"
+            } else if pick == 11 {
+                ".yaml"
+            } else {
+                exts[rng.below(exts.len())]
+            };
+            let path = format!("{}{}{}", dirs[rng.below(dirs.len())], names[rng.below(names.len())], ext);
+            spec.push((path, bytes));
+            f += 1;
+        }
+        let borrowed: Vec<(&str, &[u8])> = spec.iter().map(|(p, b)| (p.as_str(), b.as_slice())).collect();
+        let files = tree(&mut source, &borrowed);
+        let run = if round % 3 == 0 {
+            update(Inputs::default(), &files, &mut source, &mut cache, &options)
+        } else if round % 3 == 1 {
+            update(previous.copy(), &files, &mut source, &mut cache, &options)
+        } else {
+            update(previous.copy(), &files, &mut source, &mut NoCache, &options)
+        };
+        let fresh = scratch(&mut source, &files, &options);
+        assert!(run.inputs.same(&fresh.inputs), "round {round}");
+        check_inputs(&run.inputs);
+        counts[0] += run.run.extracted;
+        counts[1] += run.run.reused_previous;
+        counts[2] += run.run.reused_cache;
+        previous = run.inputs;
+        round += 1;
+    }
+    eprintln!("histories: {counts:?} (extracted, reused previous, reused cache)");
+    assert!(counts[0] >= 400 && counts[1] >= 50 && counts[2] >= 150);
 }
