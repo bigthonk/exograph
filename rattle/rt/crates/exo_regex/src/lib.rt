@@ -216,7 +216,10 @@ impl Regex {
 
     /// The matches in `text` that do not overlap, from left to right. An empty match
     /// directly after another match is not reported.
-    pub fn find_iter<'r, 'h>(&'r self, text: &'h str) -> Matches<'r, 'h> {
+    #[total]
+    pub fn find_iter<'r, 'h>(&'r self, text: &'h str) -> Matches<'r, 'h>
+        ensures starts { (result.at ≡ 0) × (result.text ≡ text) }
+    {
         Matches {
             regex: self,
             text,
@@ -225,6 +228,17 @@ impl Regex {
             scratch: Scratch::new(),
         }
     }
+}
+
+/// The number of matches of `regex` in `text`: a loop over [`Regex::find_iter`] that the
+/// proof shows ends.
+#[total]
+pub fn count_matches(regex: &Regex, text: &str) -> usize {
+    let mut count = 0usize;
+    for _found in regex.find_iter(text) {
+        count = count.saturating_add(1);
+    }
+    count
 }
 
 /// The iterator of [`Regex::find_iter`].
@@ -241,6 +255,11 @@ pub struct Matches<'r, 'h> {
 impl<'r, 'h> Iterator for Matches<'r, 'h> {
     type Item = Match<'h>;
 
+    /// Each match lowers `specs.matches_left`, so the iterator ends.
+    ghost next_gives = { specs.matches_gives };
+    ghost remaining = { specs.matches_remaining };
+
+    #[total]
     fn next(&mut self) -> Option<Match<'h>> {
         if self.at > self.text.len() {
             return None;

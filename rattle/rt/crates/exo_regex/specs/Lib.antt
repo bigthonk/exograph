@@ -1,11 +1,13 @@
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    Bool, List, None, Some, [], cond, eqb, false, length, take, true, ℕ, ⊤, ◌+◌, ◌-◌, ◌*◌, ◌∷◌, ◌≡◌, ◌≤◌,
+    Bool, List, None, Option, Some, [], cond, eqb, false, length, take, true, ℕ, ⊤, ◌+◌, ◌-◌, ◌*◌, ◌∷◌, ◌≡◌, ◌≤◌,
     ◌<◌
 from native.List use get_elem?
+from Rattle.core.specs.Traits.Iterator use Lifted
+from Rattle.core.specs.Traits.Iterator.Ending use Remaining
 from Rattle.exo_regex_rt.types use
-    Alt, Capture, Concat, Jump, Match, Repeat, Split, compile-Inst, hir-Hir, hir-Hir-list, hir-Hir-list-cons,
-    hir-Hir-list-nil, compile-Compiler
+    Alt, Capture, Concat, Jump, Repeat, Split, compile-Inst, hir-Hir, hir-Hir-list, hir-Hir-list-cons,
+    hir-Hir-list-nil, compile-Compiler, Match, Match-Type, Matches
 
 -- The number of instructions whose mark is not the current generation `g`: those not
 -- yet in a thread list. Adding a thread lowers it by one, so twice it plus the size of
@@ -78,3 +80,24 @@ unseen (x ∷ rest) = cond x 0 1 + unseen rest
 abbrev pub Within : ℕ → ℕ → List ℕ → Type 0
 Within _ _ [] = ⊤
 Within lo hi (x ∷ rest) = (lo ≤ x) × (x < hi) × Within lo hi rest
+
+-- Whether the last match ended at `at`.
+abbrev pub ended_at : Option ℕ → ℕ → Bool
+ended_at (Some e) at = eqb e at
+ended_at None _ = false
+
+-- A bound on the matches that `find_iter` has left: each moves `at` forward, or is the
+-- one empty match allowed where the last match ended.
+abbrev pub matches_left : Matches → ℕ
+matches_left it = 2 * (length it.text.now + 1 - it.at) + cond (ended_at it.last_end it.at) 0 1
+
+abbrev pub MatchesStep : Matches → Option Match-Type → Matches → Type 0
+MatchesStep before (Some _) after = matches_left after < matches_left before
+MatchesStep _ None _ = ⊤
+
+mod _ {ℓ} where
+  abbrev pub matches_gives : Matches → Option Match-Type → Matches → Type ℓ
+  matches_gives = Lifted {ℓ} MatchesStep
+
+  abbrev pub matches_remaining : Remaining (Lifted {ℓ} MatchesStep)
+  matches_remaining = record { at_most = matches_left; shrinks = λ before x after step _. step.lower }

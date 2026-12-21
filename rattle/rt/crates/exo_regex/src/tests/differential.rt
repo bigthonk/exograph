@@ -78,7 +78,9 @@ fn agree_built(
     assert_eq!(a.as_str(), b.as_str());
     assert_eq!(a.program_len(), b.program_len(), "{pattern:?}");
     for text in texts {
-        assert_eq!(our_spans(&a, text), twin_spans(&b, text), "{pattern:?} on {text:?}");
+        let spans = twin_spans(&b, text);
+        assert_eq!(our_spans(&a, text), spans, "{pattern:?} on {text:?}");
+        assert_eq!(crate::count_matches(&a, text), spans.len(), "{pattern:?} on {text:?}");
         assert_eq!(a.is_match(text), b.is_match(text), "{pattern:?} on {text:?}");
         assert_eq!(a.is_match_with(scratch, text), b.is_match(text), "{pattern:?} on {text:?}");
         // Every offset, also inside a character and one past the end.
