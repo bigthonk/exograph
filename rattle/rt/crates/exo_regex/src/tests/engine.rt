@@ -710,3 +710,63 @@ fn ascii_table_scan_agrees_with_search() {
         assert_eq!(crate::ranges::in_ranges_scan(&table, c), inside, "{c}");
     }
 }
+
+/// The matcher's class lookup (`vm::class_contains`: the ASCII table, then the binary
+/// search `in_ranges` above ASCII) finds exactly the members of each class, as the scan
+/// `in_ranges_scan` does, for the classes of every table pattern and a few more: every
+/// character below U+0800 and every 61st above. Every class `compile` keeps is sorted
+/// (`ranges_sorted`), and `ranges_sorted` tells sorted tables from the rest.
+#[test]
+fn class_lookup_finds_every_member() {
+    let mut patterns: Vec<&str> = super::cases::CASES.iter().map(|case| case.0).collect();
+    patterns.extend([r"\w+", r"(?i)[a-zé]", r"[^\d\s]", r"\p{L}\p{Nd}", r"(?i)\p{Greek}", r"[^\x00-\x7f]"]);
+    let mut classes_seen = 0;
+    for pattern in patterns {
+        let lowered = match crate::lower(pattern) {
+            Ok(lowered) => lowered,
+            Err(_) => continue,
+        };
+        let program = match crate::compile::compile(&lowered.hir, lowered.classes, crate::DEFAULT_PROGRAM_LIMIT) {
+            Ok(program) => program,
+            Err(_) => continue,
+        };
+        for (index, class) in program.classes.iter().enumerate() {
+            classes_seen += 1;
+            assert!(crate::ranges::ranges_sorted(&class.ranges), "{pattern:?}: class {index}");
+            let mut code = 0u32;
+            while code <= 0x10FFFF {
+                if let Some(c) = char::from_u32(code) {
+                    assert_eq!(
+                        crate::vm::class_contains(&program, index, c),
+                        crate::ranges::in_ranges_scan(&class.ranges, code),
+                        "{pattern:?}: class {index}, character {code:#x}"
+                    );
+                }
+                code += if code < 0x800 { 1 } else { 61 };
+            }
+        }
+    }
+    assert!(classes_seen > 50, "only {classes_seen} classes");
+
+    assert!(crate::ranges::ranges_sorted(&[]));
+    assert!(crate::ranges::ranges_sorted(&[(5, 5), (6, 9), (20, 30)]), "touching ranges are sorted");
+    assert!(!crate::ranges::ranges_sorted(&[(5, 4)]), "an empty range");
+    assert!(!crate::ranges::ranges_sorted(&[(5, 9), (9, 12)]), "overlapping ranges");
+    assert!(!crate::ranges::ranges_sorted(&[(20, 30), (5, 9)]), "out of order");
+    let mut rng = super::Rng(0x50f7_ed5e_7);
+    for _ in 0..2000 {
+        let mut table = Vec::new();
+        let mut next = rng.below(40) as u32;
+        for _ in 0..rng.below(12) {
+            let end = next + rng.below(30) as u32;
+            table.push((next, end));
+            next = end + 1 + rng.below(30) as u32;
+        }
+        assert!(crate::ranges::ranges_sorted(&table), "{table:?}");
+        if table.len() >= 2 {
+            let i = rng.below(table.len() - 1);
+            table.swap(i, i + 1);
+            assert!(!crate::ranges::ranges_sorted(&table), "{table:?}");
+        }
+    }
+}

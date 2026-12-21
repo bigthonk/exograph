@@ -5,10 +5,11 @@
 //! Plain Rattle: the searches are total on any table, sorted or not.
 
 /// Whether `c` is in one of the inclusive ranges of `table`, which is sorted and
-/// disjoint.
+/// disjoint: on such a table it finds every range that holds `c`.
 #[total]
 pub(crate) fn in_ranges(table: &[(u32, u32)], c: u32) -> bool
     ensures found { result ≡ true → specs.InRanges table.now c }
+    ensures every { specs.SortedRanges table.now → specs.InRanges table.now c → result ≡ true }
 {
     let mut lo = 0usize;
     let mut hi = table.len();
@@ -41,6 +42,24 @@ pub(crate) fn in_ranges_scan(table: &[(u32, u32)], c: u32) -> bool
         }
     }
     false
+}
+
+/// Whether each range of `table` is non-empty and lies wholly below the next: the tables
+/// that `in_ranges` searches correctly.
+#[total]
+pub(crate) fn ranges_sorted(table: &[(u32, u32)]) -> bool
+    ensures sorted { result ≡ true → specs.SortedRanges table.now }
+{
+    'ranges: for k in 0..table.len() {
+        let (lo, hi) = table[k];
+        if lo > hi {
+            return false;
+        }
+        if k + 1 < table.len() && hi >= table[k + 1].0 {
+            return false;
+        }
+    }
+    true
 }
 
 /// The id of the entry of a `(start, id)` partition, sorted by `start`, that covers `c`;

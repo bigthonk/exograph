@@ -199,8 +199,9 @@ fn look_holds(look: Look, context: &Context) -> bool
 
 /// Whether `c` is in the class with this index.
 #[total]
-fn class_contains(program: &Program, index: usize, c: char) -> bool
+pub(crate) fn class_contains(program: &Program, index: usize, c: char) -> bool
     ensures member { result ≡ true → specs.InClass program.now index c }
+    ensures every { specs.ClassesSorted program.now.classes → specs.InClass program.now index c → result ≡ true }
 {
     let code = c as u32;
     if code < 128 {
