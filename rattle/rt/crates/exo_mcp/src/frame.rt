@@ -1,0 +1,253 @@
+#![dialect(Rattle)]
+
+//! Stdio and JSON-RPC framing on bytes. No JSON values and no IO.
+//!
+//! Every function here is `#[total]`. A position that comes back is inside the slice,
+//! a successful scan moves forward, and a line kept by [`take_line`] is at most `max`
+//! bytes, counting its `\n`.
+
+ghost { from Rattle.exo_mcp_rt.types use Kept, Over };
+
+/// The UTF-8 byte order mark a stdio line may start with.
+pub const BOM: [u8; 3] = [0xEF, 0xBB, 0xBF];
+
+/// The content of one stdio line: `[start, end)` after dropping a trailing `\n`, then
+/// one trailing `\r`, then a leading byte order mark. The range is inside `line`.
+#[total]
+pub fn content_range(line: &[u8]) -> (usize, usize)
+    ensures inside {
+        (start : ℕ) (end : ℕ) → result ≡ (start , end) → start ≤ end × end ≤ length line.now
+    }
+{
+    let mut end = line.len();
+    if end > 0 {
+        if let Some(byte) = line.get(end - 1) {
+            if *byte == b'\n' {
+                end = end - 1;
+            }
+        }
+    }
+    if end > 0 {
+        if let Some(byte) = line.get(end - 1) {
+            if *byte == b'\r' {
+                end = end - 1;
+            }
+        }
+    }
+    let mut start = 0;
+    if end >= 3 {
+        let bom = line.get(0) == Some(&BOM[0])
+            && line.get(1) == Some(&BOM[1])
+            && line.get(2) == Some(&BOM[2]);
+        if bom {
+            start = 3;
+        }
+    }
+    if start > end {
+        start = end;
+    }
+    (start, end)
+}
+
+/// The first index at or after `at` whose byte is not JSON white space, or `text.len()`.
+/// `at` past the end stays past the end only when it equals the length; callers pass
+/// `at <= text.len()`.
+#[total]
+pub fn skip_space(text: &[u8], at: usize) -> usize
+    requires { at ≤ length text.now }
+    ensures stays { at ≤ result × result ≤ length text.now }
+{
+    let mut i = at;
+    while i < text.len() {
+        let space = match text.get(i) {
+            Some(byte) => *byte == b' ' || *byte == b'\t' || *byte == b'\n' || *byte == b'\r',
+            None => false,
+        };
+        if !space {
+            return i;
+        }
+        i = match i.checked_add(1) {
+            Some(next) => next,
+            None => return i,
+        };
+    }
+    i
+}
+
+/// The index just past the JSON string that opens at `at`. `None` when `at` is not a
+/// quote or the string does not close. A backslash skips the next byte, as the twin's
+/// scanner does: the text is already known to be JSON when this is used to find keys.
+#[total]
+pub fn skip_string(text: &[u8], at: usize) -> Option<usize>
+    requires { at ≤ length text.now }
+    ensures closed {
+        (end : ℕ) → result ≡ Some end → at < end × end ≤ length text.now
+    }
+{
+    match text.get(at) {
+        Some(byte) if *byte == b'"' => {}
+        _ => return None,
+    }
+    let mut i = match at.checked_add(1) {
+        Some(next) => next,
+        None => return None,
+    };
+    while i < text.len() {
+        match text.get(i) {
+            None => return None,
+            Some(byte) if *byte == b'"' => {
+                return i.checked_add(1);
+            }
+            Some(byte) if *byte == b'\\' => {
+                i = match i.checked_add(2) {
+                    Some(next) => next,
+                    None => return None,
+                };
+            }
+            Some(_) => {
+                i = match i.checked_add(1) {
+                    Some(next) => next,
+                    None => return None,
+                };
+            }
+        }
+    }
+    None
+}
+
+/// The index just past the JSON value that starts at `at`. Brackets are counted, not
+/// matched by kind: the caller uses this on text that is already JSON.
+#[total]
+pub fn skip_value(text: &[u8], at: usize) -> Option<usize>
+    requires { at ≤ length text.now }
+    ensures closed {
+        (end : ℕ) → result ≡ Some end → at < end × end ≤ length text.now
+    }
+{
+    match text.get(at) {
+        None => None,
+        Some(byte) if *byte == b'"' => skip_string(text, at),
+        Some(byte) if *byte == b'{' || *byte == b'[' => {
+            let mut depth = 0usize;
+            let mut i = at;
+            while i < text.len() {
+                match text.get(i) {
+                    None => return None,
+                    Some(byte) if *byte == b'"' => {
+                        i = match skip_string(text, i) {
+                            Some(end) => end,
+                            None => return None,
+                        };
+                    }
+                    Some(byte) if *byte == b'{' || *byte == b'[' => {
+                        depth = match depth.checked_add(1) {
+                            Some(next) => next,
+                            None => return None,
+                        };
+                        i = match i.checked_add(1) {
+                            Some(next) => next,
+                            None => return None,
+                        };
+                    }
+                    Some(byte) if *byte == b'}' || *byte == b']' => {
+                        depth = match depth.checked_sub(1) {
+                            Some(next) => next,
+                            None => return None,
+                        };
+                        i = match i.checked_add(1) {
+                            Some(next) => next,
+                            None => return None,
+                        };
+                        if depth == 0 {
+                            return Some(i);
+                        }
+                    }
+                    Some(_) => {
+                        i = match i.checked_add(1) {
+                            Some(next) => next,
+                            None => return None,
+                        };
+                    }
+                }
+            }
+            None
+        }
+        Some(_) => {
+            let mut i = at;
+            while i < text.len() {
+                let stop = match text.get(i) {
+                    Some(byte) => {
+                        *byte == b','
+                            || *byte == b'}'
+                            || *byte == b']'
+                            || *byte == b' '
+                            || *byte == b'\t'
+                            || *byte == b'\n'
+                            || *byte == b'\r'
+                    }
+                    None => true,
+                };
+                if stop {
+                    break;
+                }
+                i = match i.checked_add(1) {
+                    Some(next) => next,
+                    None => return None,
+                };
+            }
+            if i > at && i <= text.len() { Some(i) } else { None }
+        }
+    }
+}
+
+/// What [`take_line`] found in a buffer.
+#[derive(Clone, Copy, Drop, Debug, PartialEq, Eq)]
+pub enum Taken {
+    /// A whole line, `[start, end)`, `end` just past its `\n`. `end - start <= max`.
+    Kept { start: usize, end: usize },
+    /// The line that ends at `end` is longer than `max`. The bytes are not kept.
+    Over { end: usize },
+    /// No `\n` in `buf[at..]`. A last line without `\n` is not a message.
+    Open,
+}
+
+/// The next newline-delimited line in `buf` at or after `at`.
+///
+/// A kept line is at most `max` bytes, its `\n` included. A longer line is reported
+/// as [`Taken::Over`] and the scan still stops at its `\n`, so the reader never
+/// has to hold more than `max` bytes of one line.
+#[total]
+pub fn take_line(buf: &[u8], at: usize, max: usize) -> Taken
+    requires { at ≤ length buf.now }
+    ensures bounded {
+        (start : ℕ) (end : ℕ) → result ≡ Kept start end
+            → start ≡ at × start < end × end ≤ length buf.now × end - start ≤ max
+    }
+    ensures over {
+        (end : ℕ) → result ≡ Over end → at < end × end ≤ length buf.now
+    }
+{
+    let mut i = at;
+    while i < buf.len() {
+        let newline = match buf.get(i) {
+            Some(byte) => *byte == b'\n',
+            None => false,
+        };
+        if newline {
+            let end = match i.checked_add(1) {
+                Some(next) => next,
+                None => return Taken::Open,
+            };
+            let len = end - at;
+            if len > max {
+                return Taken::Over { end };
+            }
+            return Taken::Kept { start: at, end };
+        }
+        i = match i.checked_add(1) {
+            Some(next) => next,
+            None => return Taken::Open,
+        };
+    }
+    Taken::Open
+}

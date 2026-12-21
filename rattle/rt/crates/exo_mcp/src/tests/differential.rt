@@ -1,0 +1,360 @@
+//! Differential tests: this crate and `//rust/crates/exo_mcp` on the same inputs.
+//! The twin is the Rust-dialect crate `exo_mcp`. Both sides use a stub that echoes
+//! the call, so a difference is the server layer and not a tool.
+
+use crate::jsonrpc::{DecodeError, Incoming, decode};
+use crate::session::Session;
+use crate::stdio::{serve, End};
+
+use super::{say, server, stub, INIT};
+
+fn kind_ours(bytes: &[u8]) -> &'static str {
+    match decode(bytes) {
+        Ok(Incoming::Request(_)) => "request",
+        Ok(Incoming::Notification(_)) => "notification",
+        Ok(Incoming::Response { .. }) => "response",
+        Ok(Incoming::Error { .. }) => "error",
+        Err(DecodeError::Syntax(_)) => "syntax",
+        Err(DecodeError::Shape { ignorable: true, .. }) => "ignored",
+        Err(DecodeError::Shape { ignorable: false, .. }) => "shape",
+        Err(DecodeError::ShapeThenMore) => "shape-then-more",
+    }
+}
+
+fn kind_twin(bytes: &[u8]) -> &'static str {
+    match exo_mcp::jsonrpc::decode(bytes) {
+        Ok(exo_mcp::jsonrpc::Incoming::Request(_)) => "request",
+        Ok(exo_mcp::jsonrpc::Incoming::Notification(_)) => "notification",
+        Ok(exo_mcp::jsonrpc::Incoming::Response { .. }) => "response",
+        Ok(exo_mcp::jsonrpc::Incoming::Error { .. }) => "error",
+        Err(exo_mcp::jsonrpc::DecodeError::Syntax(_)) => "syntax",
+        Err(exo_mcp::jsonrpc::DecodeError::Shape { ignorable: true, .. }) => "ignored",
+        Err(exo_mcp::jsonrpc::DecodeError::Shape { ignorable: false, .. }) => "shape",
+        Err(exo_mcp::jsonrpc::DecodeError::ShapeThenMore) => "shape-then-more",
+    }
+}
+
+/// The JSON-RPC corpus: shapes, ids, repeats, and text that is not a message.
+fn corpus() -> Vec<&'static [u8]> {
+    vec![
+        br#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#,
+        br#"{"method":"ping","id":"a","jsonrpc":"2.0","extra":[1]}"#,
+        br#"{"jsonrpc":"2.0","id":1,"method":""}"#,
+        br#"{"jsonrpc":"2.0","id":1,"method":"ping","params":null}"#,
+        br#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        br#"{"jsonrpc":"2.0","id":1,"result":{}}"#,
+        br#"{"jsonrpc":"2.0","error":{"code":-1,"message":"m"}}"#,
+        br#"{"jsonrpc":"2.0","id":null,"error":{"code":-1,"message":"m"}}"#,
+        b"",
+        b"nope",
+        br#"{"jsonrpc":"2.0","id":1,"method":"ping""#,
+        br#"{"jsonrpc":"2.0","id":1,"method":"ping"} x"#,
+        br#"{"a":1}x"#,
+        b"1 2",
+        b"{}",
+        b"[]",
+        b"null",
+        br#"[{"jsonrpc":"2.0","id":1,"method":"ping"}]"#,
+        br#"{"id":1,"method":"ping"}"#,
+        br#"{"jsonrpc":"1.0","id":1,"method":"ping"}"#,
+        br#"{"jsonrpc":"2.0","id":1,"method":"ping","params":[1]}"#,
+        br#"{"jsonrpc":"2.0","id":1,"id":1,"method":"ping"}"#,
+        br#"{"jsonrpc":"2.0","id":1,"method":"ping","x":1,"x":2}"#,
+        br#"{"jsonrpc":"1.0","method":"foo/bar"}"#,
+        br#"{"method":"foo/bar"}"#,
+        br#"{"jsonrpc":"2.0","method":"notifications/initialized","params":7}"#,
+        br#"{"jsonrpc":"2.0","id":1.0,"method":"ping"}"#,
+        br#"{"jsonrpc":"2.0","id":1.5,"method":"ping"}"#,
+        b"\n\t {\"jsonrpc\":\"2.0\",\"id\":1,\"id\":2,\"method\":\"ping\"}",
+        br#"{"jsonrpc":"2.0","id":1,"\u0069d":2,"method":"ping"}"#,
+    ]
+}
+
+#[test]
+#[unconfined]
+fn decode_matches_the_rust_twin() {
+    for bytes in corpus() {
+        assert_eq!(kind_ours(bytes), kind_twin(bytes), "{}", String::from_utf8_lossy(bytes));
+        match (decode(bytes), exo_mcp::jsonrpc::decode(bytes)) {
+            (Ok(Incoming::Request(ours)), Ok(exo_mcp::jsonrpc::Incoming::Request(theirs))) => {
+                assert_eq!(ours.method, theirs.method);
+                assert_eq!(ours.id.to_value_text(), theirs_id(&theirs.id));
+                assert_eq!(ours.repeated, theirs.repeated);
+            }
+            (Ok(Incoming::Notification(ours)), Ok(exo_mcp::jsonrpc::Incoming::Notification(theirs))) => {
+                assert_eq!(ours.method, theirs.method);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn theirs_id(id: &exo_mcp::jsonrpc::RequestId) -> String {
+    match id {
+        exo_mcp::jsonrpc::RequestId::Number(n) => n.to_string(),
+        exo_mcp::jsonrpc::RequestId::String(text) => text.clone(),
+    }
+}
+
+trait IdText {
+    fn to_value_text(&self) -> String;
+}
+
+impl IdText for crate::jsonrpc::RequestId {
+    fn to_value_text(&self) -> String {
+        match self {
+            crate::jsonrpc::RequestId::Number(n) => n.to_string(),
+            crate::jsonrpc::RequestId::String(text) => text.clone(),
+        }
+    }
+}
+
+/// A twin stub with the same echo behaviour as [`super::Stub`].
+struct TwinStub {
+    catalog: exo_mcp::Catalog,
+}
+
+impl exo_mcp::Tools for TwinStub {
+    fn catalog(&self) -> &exo_mcp::Catalog {
+        &self.catalog
+    }
+
+    fn call(
+        &mut self,
+        name: &str,
+        args: &exo_json::Map,
+        caller: Option<&exo_access::Caller>,
+        context: &exo_mcp::CallContext<'_>,
+    ) -> exo_mcp::ToolResult {
+        let who = match caller {
+            Some(caller) => exo_json::Value::from(caller.chain.to_string()),
+            None => exo_json::Value::Null,
+        };
+        let client = match context.client.and_then(|client| client.harness()) {
+            Some(harness) => exo_json::Value::from(harness),
+            None => exo_json::Value::Null,
+        };
+        Ok(exo_json::ObjectBuilder::new()
+            .field("tool", name)
+            .field("args", exo_json::Value::Object(args.clone()))
+            .field("given", exo_json::Value::Object(context.given.clone()))
+            .field("caller", who)
+            .field("client", client)
+            .build())
+    }
+}
+
+fn twin_stub() -> TwinStub {
+    TwinStub { catalog: exo_mcp::Catalog::contract().unwrap() }
+}
+
+fn run_ours(input: &[u8]) -> (String, String, bool) {
+    let mut out = Vec::new();
+    let mut log = Vec::new();
+    let mut tools = stub();
+    let end = serve(input, &mut out, &mut log, server(), None, &mut tools);
+    let closed = matches!(end, End::Closed);
+    (String::from_utf8(out).unwrap(), String::from_utf8(log).unwrap(), closed)
+}
+
+fn run_twin(input: &[u8]) -> (String, String, bool) {
+    let mut out = Vec::new();
+    let mut log = Vec::new();
+    let mut tools = twin_stub();
+    let end = exo_mcp::stdio::serve(
+        input,
+        &mut out,
+        &mut log,
+        exo_mcp::ServerInfo::new("exograph", "0.1.0"),
+        None,
+        &mut tools,
+    );
+    let closed = matches!(end, exo_mcp::stdio::End::Closed);
+    (String::from_utf8(out).unwrap(), String::from_utf8(log).unwrap(), closed)
+}
+
+fn conversations() -> Vec<Vec<u8>> {
+    let mut all = Vec::new();
+    all.push(format!("{INIT}\n").into_bytes());
+    all.push(
+        format!(
+            "{INIT}\n{}\n{}\n",
+            r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#
+        )
+        .into_bytes(),
+    );
+    all.push(
+        format!(
+            "{INIT}\n{}\n",
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"status","arguments":{}}}"#
+        )
+        .into_bytes(),
+    );
+    all.push(
+        format!(
+            "{INIT}\n{}\n{}\n{}\n",
+            "not json",
+            "[]",
+            r#"{"jsonrpc":"2.0","id":4,"method":"ping"}"#
+        )
+        .into_bytes(),
+    );
+    all.push(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}".to_vec());
+    all.push(b"\n\n".to_vec());
+    let mut bom = Vec::new();
+    bom.extend_from_slice(b"\xef\xbb\xbf");
+    bom.extend_from_slice(INIT.as_bytes());
+    bom.extend_from_slice(b"\r\n");
+    all.push(bom);
+    all.push(
+        format!(
+            "{}\n{}\n",
+            r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#,
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#
+        )
+        .into_bytes(),
+    );
+    all.push(
+        format!(
+            "{INIT}\n{}\n",
+            r#"{"jsonrpc":"2.0","id":3,"method":"no/such"}"#
+        )
+        .into_bytes(),
+    );
+    all.push(
+        format!(
+            "{}\n{}\n",
+            r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+            r#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#
+        )
+        .into_bytes(),
+    );
+    all.push(
+        format!(
+            "{INIT}\n{}\n{}\n",
+            r#"{"jsonrpc":"2.0","id":5,"method":"tools/list"}"#,
+            r#"{"jsonrpc":"2.0","method":"notifications/cancelled"}"#
+        )
+        .into_bytes(),
+    );
+    let meta = r#""_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}"#;
+    all.push(
+        format!(
+            "{}\n{}\n",
+            format!(r#"{{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{{{meta}}}}}"#),
+            r#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#
+        )
+        .into_bytes(),
+    );
+    all
+}
+
+#[test]
+#[unconfined]
+fn stdio_matches_the_rust_twin() {
+    for input in conversations() {
+        let ours = run_ours(&input);
+        let theirs = run_twin(&input);
+        assert_eq!(ours, theirs, "{}", String::from_utf8_lossy(&input));
+    }
+}
+
+#[test]
+#[unconfined]
+fn framing_stays_inside_the_line() {
+    let lines: &[&[u8]] = &[
+        b"",
+        b"\n",
+        b"\r\n",
+        b"abc\n",
+        b"abc\r\n",
+        b"\xef\xbb\xbfabc\n",
+        b"\xef\xbb\xbf",
+        b"no-end",
+    ];
+    for line in lines {
+        let (start, end) = crate::frame::content_range(line);
+        assert!(start <= end && end <= line.len());
+        match crate::frame::take_line(line, 0, 16) {
+            crate::frame::Taken::Kept { start, end } => {
+                assert_eq!(start, 0);
+                assert!(end <= line.len());
+                assert!(end - start <= 16);
+            }
+            crate::frame::Taken::Over { end } => assert!(end <= line.len()),
+            crate::frame::Taken::Open => {}
+        }
+    }
+    let long = vec![b'a'; 20];
+    let mut with_nl = long.clone();
+    with_nl.push(b'\n');
+    assert_eq!(
+        crate::frame::take_line(&with_nl, 0, 16),
+        crate::frame::Taken::Over { end: 21 }
+    );
+}
+
+#[test]
+fn a_new_session_is_not_open() {
+    let state = Session::new(server());
+    assert!(!state.is_open());
+    assert!(!state.has_failed());
+}
+
+#[test]
+#[unconfined]
+fn a_request_gets_one_response_and_the_phase_stays_valid() {
+    let mut tools = stub();
+    let mut state = Session::new(server());
+    assert!(!crate::phase::answers(crate::phase::Phase::Start, false));
+    assert!(crate::phase::answers(crate::phase::Phase::Start, true));
+    let lines = [
+        r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#,
+        INIT,
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#,
+    ];
+    for line in lines {
+        let before_open = state.is_open();
+        let before_failed = state.has_failed();
+        let (next, out, fatal) = say(state, line, &mut tools);
+        let request = line.contains("\"id\"");
+        if before_failed {
+            assert!(out.is_empty(), "{line}");
+            assert!(next.has_failed());
+        } else if request {
+            assert_eq!(out.len(), 1, "{line}");
+        } else {
+            assert!(out.is_empty(), "{line}");
+        }
+        if before_open {
+            assert!(next.is_open());
+            assert!(!next.has_failed());
+        }
+        if before_failed {
+            assert!(next.has_failed());
+        }
+        if fatal.is_some() {
+            assert!(next.has_failed());
+            assert!(out.is_empty());
+        }
+        state = next;
+    }
+    assert!(state.is_open());
+
+    let mut tools = stub();
+    let (failed, out, fatal) = say(
+        Session::new(server()),
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        &mut tools,
+    );
+    assert!(out.is_empty());
+    assert!(fatal.is_some());
+    assert!(failed.has_failed());
+    let (still, out, _) = say(failed, r#"{"jsonrpc":"2.0","id":9,"method":"ping"}"#, &mut tools);
+    assert!(out.is_empty());
+    assert!(still.has_failed());
+    assert!(!still.is_open());
+}

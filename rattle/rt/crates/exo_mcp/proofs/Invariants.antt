@@ -1,0 +1,36 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.exo_mcp_rt.crate.given use
+    frame-skip_space-given,
+    frame-skip_string-given,
+    frame-skip_value-given,
+    frame-take_line-given
+from native.List use length
+from RattleGenerated.Prelude use ℕ, ◌-◌, ◌≤◌, ◌<◌, ◌≡◌, ⊤
+
+abbrev pub frame-skip_space {𝓁} : frame-skip_space-given {𝓁, _}
+frame-skip_space = record {
+  loop-i = λ now. now.at ≤ now.i × now.i ≤ length now.text.now;
+  loop-i-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub frame-skip_string {𝓁} : frame-skip_string-given {𝓁, _}
+frame-skip_string = record {
+  loop-i = λ now. now.at < now.i;
+  loop-i-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub frame-skip_value {𝓁} : frame-skip_value-given {𝓁, _}
+frame-skip_value = record {
+  loop-i = λ now. now.at ≤ now.i;
+  loop-i-measure = λ now. length now.text - now.i;
+  loop-i-else-get-eq91 = λ now. now.at ≤ now.i;
+  loop-i-else-get-eq91-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub frame-take_line {𝓁} : frame-take_line-given {𝓁, _}
+frame-take_line = record {
+  loop-i = λ now. now.at ≤ now.i × now.i ≤ length now.buf.now;
+  loop-i-measure = λ now. length now.buf - now.i;
+}

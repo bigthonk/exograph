@@ -1,0 +1,101 @@
+#![dialect(Rattle)]
+
+//! The session phase, and the two decisions [`crate::session::handle`] makes from it.
+//!
+//! Plain Rattle. A request is answered exactly once unless the session has already
+//! failed. A notification, a response or an error response is never answered. The
+//! phase moves only along the edges the contracts name: a failed session stays
+//! failed, an open session stays open, and a session that has not opened fails when
+//! the first message is not a request.
+
+ghost { from Rattle.exo_mcp_rt.types use Start, Open, Failed };
+
+/// Where a session is. The same three phases as the twin's private `Phase`.
+#[derive(Clone, Copy, Drop, Debug, PartialEq, Eq)]
+pub enum Phase {
+    /// Nothing but `ping` and `server/discover` has been answered yet.
+    Start,
+    /// The session is open.
+    Open,
+    /// The first message was not a request. The session is over.
+    Failed,
+}
+
+/// Whether this message gets exactly one response.
+///
+/// A failed session answers nothing, including a later request. Any other session
+/// answers a request once and answers nothing else.
+#[total]
+pub fn answers(phase: Phase, request: bool) -> bool
+    ensures exactly {
+        (result ≡ true) ↔ (request ≡ true × ¬ (phase ≡ Failed))
+    }
+{
+    match phase {
+        Phase::Failed => false,
+        Phase::Start | Phase::Open => request,
+    }
+}
+
+/// The phase after one message.
+///
+/// `opens` is read only when the session is still in [`Phase::Start`] and the message
+/// is a request: true when that request opened the session (`initialize`, or a
+/// request that carried the metadata of a version the server speaks).
+#[total]
+pub fn next(phase: Phase, request: bool, opens: bool) -> Phase
+    ensures failed_stays {
+        phase ≡ Failed → result ≡ Failed
+    }
+    ensures open_stays {
+        phase ≡ Open → result ≡ Open
+    }
+    ensures start_fails {
+        phase ≡ Start → request ≡ false → result ≡ Failed
+    }
+    ensures start_opens {
+        phase ≡ Start → request ≡ true → opens ≡ true → result ≡ Open
+    }
+    ensures start_waits {
+        phase ≡ Start → request ≡ true → opens ≡ false → result ≡ Start
+    }
+    ensures never_returns {
+        result ≡ Start → phase ≡ Start
+    }
+    ensures open_only_from_start {
+        result ≡ Open → phase ≡ Open ⊎ phase ≡ Start
+    }
+{
+    match phase {
+        Phase::Failed => Phase::Failed,
+        Phase::Open => Phase::Open,
+        Phase::Start => {
+            if !request {
+                Phase::Failed
+            } else if opens {
+                Phase::Open
+            } else {
+                Phase::Start
+            }
+        }
+    }
+}
+
+/// Whether adding `add` bytes to a line of `len` bytes stays within `max`.
+///
+/// The stdio reader keeps a line only while this stays true, so a line it gives out
+/// is at most `max` bytes. An overflow of `len + add` is over the limit.
+#[total]
+pub fn fits(len: usize, add: usize, max: usize) -> bool
+    ensures kept {
+        result ≡ true → len ≤ max × add ≤ max
+    }
+    ensures exact {
+        (sum : ℕ) → len + add ≡ sum → ((result ≡ true) ↔ (sum ≤ max))
+    }
+{
+    match len.checked_add(add) {
+        Some(sum) => sum <= max,
+        None => false,
+    }
+}

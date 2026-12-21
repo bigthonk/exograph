@@ -1,0 +1,7 @@
+-- Framing facts the contracts of exo_mcp_rt name. The contracts themselves state the
+-- bounds; these names are here so a later clause can cite them.
+
+from RattleGenerated.Prelude use ℕ
+
+abbrev pub max_line : ℕ
+max_line = 16777216
