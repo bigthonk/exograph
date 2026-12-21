@@ -110,3 +110,35 @@ within-trans s x y h k = (h.0 ++ k.0, k.1 ++ h.1, grind (h.2, k.2, append_assoc)
 pub all-in : {A : Type 0} (f : A → Type 0) (xs ys : List A) → all f xs → all (λ q. In xs q) ys → all f ys
 all-in _ _ [] _ _ = tt
 all-in f xs (y ∷ ys) h k = (all-at f xs k.0.0 y h k.0.1, all-in f xs ys h k.1)
+
+-- ---- Lists all of whose items hold
+
+-- Every item of a prefix holds.
+pub all-take : {A : Type 0} (f : A → Type 0) (n : ℕ) (xs : List A) → all f xs → all f (take n xs)
+all-take _ zero _ _ = tt
+all-take _ (suc _) [] _ = tt
+all-take f (suc n) (x ∷ xs) h = (h.0, all-take f n xs h.1)
+
+-- Every item past a prefix holds.
+pub all-drop : {A : Type 0} (f : A → Type 0) (n : ℕ) (xs : List A) → all f xs → all f (drop n xs)
+all-drop _ zero _ h = h
+all-drop _ (suc _) [] _ = tt
+all-drop f (suc n) (x ∷ xs) h = all-drop f n xs h.1
+
+-- Every item of two lists holds.
+pub all-append : {A : Type 0} (f : A → Type 0) (xs ys : List A) → all f xs → all f ys → all f (xs ++ ys)
+all-append _ [] _ _ k = k
+all-append f (x ∷ xs) ys h k = (h.0, all-append f xs ys h.1 k)
+
+-- One more item that holds, put at `i`.
+pub all-insert : {A : Type 0} (f : A → Type 0) (i : ℕ) (xs : List A) (v : A)
+    → all f xs → f v → all f (take i xs ++ v ∷ drop i xs)
+all-insert f i xs v h fv = all-append f (take i xs) (v ∷ drop i xs) (all-take f i xs h) (fv, all-drop f i xs h)
+
+-- What holds of every item of `xs` holds of `h y` for every `y` of `ys` whose `h y` is
+-- one of `xs`.
+pub all-in-at : {A B : Type 0} (f : A → Type 0) (h : B → A) (xs : List A) (ys : List B)
+    → all f xs → all (λ y. In xs (h y)) ys → all (λ y. f (h y)) ys
+all-in-at _ _ _ [] _ _ = tt
+all-in-at f h xs (y ∷ ys) a k = (all-at f xs k.0.0 (h y) a k.0.1, all-in-at f h xs ys a k.1)
+

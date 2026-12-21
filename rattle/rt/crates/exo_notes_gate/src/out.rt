@@ -26,7 +26,9 @@ pub struct AuthorOut {
 }
 
 /// What follows the first `:` of an identity (`person:alex` is `alex`), or all of it.
-pub(crate) fn name_of(identity: &[u8]) -> &[u8] {
+pub(crate) fn name_of(identity: &[u8]) -> &[u8]
+    ensures { specs.Within identity.now result.now }
+{
     let mut i = 0usize;
     while i < identity.len() {
         if identity[i] == b':' {
@@ -153,4 +155,76 @@ pub struct ReadResult {
     pub superseded: Vec<Superseded>,
     /// At `detailed`, for a derived note: every observation line in the span.
     pub lines: Option<Vec<ObsLine>>,
+}
+
+/// The kind of a link.
+#[derive(Clone, Copy)]
+pub enum LinkKind {
+    Anchor,
+    Relation,
+    Evidence,
+}
+
+impl LinkKind {
+    pub fn as_str(&self) -> &'static [u8] {
+        match self {
+            LinkKind::Anchor => b"anchor",
+            LinkKind::Relation => b"relation",
+            LinkKind::Evidence => b"evidence",
+        }
+    }
+
+    /// A number for each kind, to compare kinds by.
+    pub fn code(&self) -> u8 {
+        match self {
+            LinkKind::Anchor => 0,
+            LinkKind::Relation => 1,
+            LinkKind::Evidence => 2,
+        }
+    }
+}
+
+/// A location in code, as one end of a link.
+#[derive(Drop, Debug)]
+pub struct CodeLoc {
+    pub repo: Vec<u8>,
+    pub path: Vec<u8>,
+    /// Full lowercase hex.
+    pub commit: Vec<u8>,
+    pub lines: Option<(u32, u32)>,
+    pub symbol: Option<Vec<u8>>,
+}
+
+/// One end of a link.
+#[derive(Drop)]
+pub enum LinkEnd {
+    Note(NoteLoc),
+    Code(CodeLoc),
+    Commit { repo: Vec<u8>, commit: Vec<u8> },
+    /// An anchor whose commit is not known in full has no location, only its
+    /// repository.
+    Repo(Vec<u8>),
+}
+
+/// An edge of kind `anchor`, `relation` or `evidence`. It starts at a line of a note.
+#[derive(Drop)]
+pub struct Link {
+    pub kind: LinkKind,
+    pub from: NoteLoc,
+    pub to: LinkEnd,
+    pub depth: u32,
+    /// The relation's type.
+    pub name: Option<Vec<u8>>,
+    /// For an anchor: the anchor as written.
+    pub anchor: Option<AnchorAt>,
+    pub by: Option<By>,
+    /// At `detailed`: the text of the line the link starts at.
+    pub text: Option<Vec<u8>>,
+}
+
+/// A group of links and how many it has.
+#[derive(Drop, Debug)]
+pub struct Group {
+    pub key: Vec<u8>,
+    pub count: u64,
 }

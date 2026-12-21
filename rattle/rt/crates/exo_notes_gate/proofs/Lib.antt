@@ -10,11 +10,11 @@ use Rattle.exo_notes_gate_rt.crate.needs as needs
 from Rattle.core.specs.Sequences.Slice use HasAt
 from native.List use get_elem?
 from std.Path use ◌∙◌, subst, sym
-from Rattle.exo_notes_gate_rt.specs use admits, opens, string, parts, sha256, AuthorOf, AuthorCols, Visible
-from Rattle.exo_notes_gate_rt.crate.proofs.Facts use all-snoc, all-at, within-slice, within-drop, within-take, within-nil, within-trans, all-in, eq-len, map-at, drop-elem, drop-end, none-snoc, none-bound, bound-set, key-step
+from Rattle.exo_notes_gate_rt.specs use admits, opens, string, parts, sha256, AuthorOf, AuthorCols, Visible, Shown, AuthorKey, all, In
+from Rattle.exo_notes_gate_rt.crate.proofs.Facts use all-snoc, all-at, within-slice, within-drop, within-take, within-nil, within-trans, all-in, eq-len, map-at, drop-elem, drop-end, none-snoc, none-bound, bound-set, key-step, all-take, all-drop, all-append, all-insert, all-in-at
 from RattleGenerated.Prelude use Some, inl, inr, [], drop, length, true, ◌≤◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌
 
-pub ruleset default_tactic = (auto, append_assoc, append-nil, drop-elem, drop-end, all-snoc, all-at, within-slice, within-drop, within-take, within-nil, within-trans, all-in, eq-len, none-snoc, none-bound)
+pub ruleset default_tactic = (auto, append_assoc, append-nil, drop-elem, drop-end, all-snoc, all-at, within-slice, within-drop, within-take, within-nil, within-trans, all-in, eq-len, none-snoc, none-bound, all-take, all-insert)
 
 -- The decision kept for a place is the decision for the vault at that place.
 pub gate-impl-Gate-admit_at-returns {𝓁} : needs.gate-impl-Gate-admit_at-returns-goal {𝓁}
@@ -93,3 +93,27 @@ lines-line_author-returns known a is =
          subst (λ x. AuthorCols (parts known.args.gate.now) row x) same way.author_out.ensures.value)
     | inr way ↦ absurd (grind (way.value-is, is))
     ]
+
+-- A link starts at the place `indexed_line` gave.
+pub links-link_parts-returns-clause-start {𝓁} : needs.links-link_parts-returns-clause-start-goal {𝓁}
+links-link_parts-returns-clause-start known l is =
+    let same : known.in-Some.field-0 ≡ l.from = cc is in
+    subst (λ x. Shown known.args.gate.now x) same (known.indexed_line.ensures.value known.in-Some.field-0 known.in-Some.is)
+
+-- Grouped by author, every key is an author key: the keys are `author_of_line`'s, and
+-- the groups' keys are among them.
+pub links-link_groups-returns {𝓁} : needs.links-link_groups-returns-goal {𝓁}
+links-link_groups-returns known gs is author =
+    let g = known.args.gate.now in
+    let keys-ok : all (λ k. AuthorKey g k) known.if-by_author.keys =
+        elim known.if-by_author.branch [
+        | inl way ↦ subst (λ ks. all (λ k. AuthorKey g k) ks) (sym way.keys-is) way.loop-i.invariant
+        | inr way ↦ absurd (grind (way.if-by_author.is, known.bytes_eq-by_author.ensures.value.1 author))
+        ] in
+    let in-keys : all (λ x. In known.if-by_author.keys x.key) known.group_keys.result =
+        subst (λ ks. all (λ x. In ks x.key) known.group_keys.result) known.as_slice-2.ensures.value
+          known.group_keys.ensures.value in
+    let same : known.group_keys.result ≡ gs = cc is in
+    subst (λ r. all (λ x. AuthorKey g x.key) r) same
+      (all-in-at (λ k. AuthorKey g k) (λ x. x.key) known.if-by_author.keys known.group_keys.result keys-ok in-keys)
+

@@ -15,6 +15,7 @@ from Rattle.exo_notes_rt.types use
     text-WordDoc as WordDoc
 from Rattle.exo_notes_gate_rt.types use gate-NoteLoc as NoteLoc, readset-AnchorAt as AnchorAt, readset-ReadSet as ReadSet
 from Rattle.exo_notes_gate_rt.types use out-AuthorOut as AuthorOut, out-ObsLine as ObsLine, out-ReadResult as ReadResult
+from Rattle.exo_notes_gate_rt.types use out-LinkEnd as LinkEnd, out-CodeLoc as CodeLoc, out-Link as Link, out-By as By
 from Rattle.core.specs.Text.Utf8 use IsUtf8
 from Rattle.exo_notes_rt.specs.Strings use at, lex_lt
 from Rattle.exo_notes_rt.specs.Bytes use fnv
@@ -378,3 +379,60 @@ TextOf g id t = (b : List ℕ) × HasAt g.snap.texts id (Some b) × (IsUtf8 b �
 -- The bytes are UTF-8.
 abbrev pub Utf8 : List ℕ → Type 0
 Utf8 b = IsUtf8 b
+
+-- ---- Links
+
+-- An end of a link the gate may give: a note's place it shows, or no note.
+abbrev pub EndShown : Gate → LinkEnd → Type 0
+EndShown g e = (n : NoteLoc) → e ≡ types.Note n → Shown g n
+
+-- An end in code: no note.
+abbrev pub CodeEnd : LinkEnd → Type 0
+CodeEnd e = (n : NoteLoc) → e ≡ types.Note n → ⊥
+
+-- An end in the repository `r` (and in code, at the path `p`).
+abbrev pub EndCols : List ℕ → List ℕ → LinkEnd → Type 0
+EndCols r p e =
+    ((c : CodeLoc) → e ≡ types.Code c → (c.repo ≡ r) × (c.path ≡ p))
+    × ((x y : List ℕ) → e ≡ types.Commit x y → x ≡ r)
+    × ((x : List ℕ) → e ≡ types.Repo x → x ≡ r)
+
+-- An anchor link ends in its anchor's repository and at its path.
+abbrev pub AnchorEnd : Option AnchorAt → LinkEnd → Type 0
+AnchorEnd a e = (x : AnchorAt) → a ≡ Some x → EndCols x.repo x.path e
+
+-- A link's name: the type of a relation row of a note the gate shows.
+abbrev pub NameOf : Gate → Option (List ℕ) → Type 0
+NameOf g name = (n : List ℕ) → name ≡ Some n → (k : RelRow) × RelSeen g k × (n ≡ string (parts g) k.type_)
+
+-- A link's anchor: the columns of a link row of a note the gate shows.
+abbrev pub AnchorOpt : Gate → Option AnchorAt → Type 0
+AnchorOpt g a = (x : AnchorAt) → a ≡ Some x → AnchorOf g x
+
+-- A link's author: the actor of an author row of a vault the gate shows.
+abbrev pub ByOf : Gate → Option By → Type 0
+ByOf g b =
+    (x : By) → b ≡ Some x
+    → (r : AuthorRow) × In (parts g).authors r × Visible g r.vault × (x.actor ≡ string (parts g) r.actor)
+
+-- A link a query answers with: it starts at a place the gate shows, of a note; ends at
+-- one or in code (an anchor's in its repository and at its path); and its name,
+-- anchor, author and text are of rows and notes the gate shows.
+abbrev pub LinkOf : Gate → Link → Type 0
+LinkOf g l =
+    Shown g l.from × ((id : ℕ) × NoteAt g id l.from) × EndShown g l.to × AnchorEnd l.anchor l.to
+    × NameOf g l.name × AnchorOpt g l.anchor × ByOf g l.by
+    × ((t : List ℕ) → l.text ≡ Some t → (id : ℕ) × NoteSeen g id × NoteAt g id l.from × TextOf g id t)
+
+-- `author`.
+abbrev pub author_text : List ℕ
+author_text = 97 ∷ 117 ∷ 116 ∷ 104 ∷ 111 ∷ 114 ∷ []
+
+-- A group key by author: empty, or the name in an author row's actor, `@`, and the
+-- row's id, of a row of a vault the gate shows.
+abbrev pub AuthorKey : Gate → List ℕ → Type 0
+AuthorKey g k =
+    (k ≡ [])
+    ⊎ ((r : AuthorRow) × In (parts g).authors r × Visible g r.vault
+       × ((a : List ℕ) × Within (string (parts g) r.actor) a × (k ≡ a ++ [ 64 ] ++ string (parts g) r.id)))
+
