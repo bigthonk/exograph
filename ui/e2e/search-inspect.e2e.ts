@@ -2,7 +2,7 @@
 // 8.2 and 8.3), against the real server's search, read and links.
 
 import { expect, open, test } from './support/test.ts';
-import { AI_LINES, HANDBOOK } from './support/vaults.ts';
+import { AI_LINES, DEFECT, HANDBOOK } from './support/vaults.ts';
 
 test.describe('Cmd+K, Search and the Inspector', () => {
   test('Cmd+K finds a note line as it is typed, and Enter opens it in the Inspector', async ({
@@ -53,6 +53,39 @@ test.describe('Cmd+K, Search and the Inspector', () => {
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(/\/inspect\?vault=person%2Falice&note=vendor-shortlist\.md/);
     await expect(page.getByRole('listbox').first()).toContainText(AI_LINES.vendor);
+  });
+
+  test('Search facets narrow the server’s hits: by agent, by kind, by vault, to defects', async ({
+    page,
+    world,
+  }) => {
+    const main = page.getByRole('main');
+    const ai = main.getByText(AI_LINES.vendor);
+    const stated = main.getByText('The kestrelquill contract renews in March');
+    // With no facet, both lines: the agent's, and alice's own (written in the file, so
+    // its author is not known).
+    await open(page, world.alice, '/search?q=Kestrelquill');
+    await expect(ai.first()).toBeVisible();
+    await expect(stated.first()).toBeVisible();
+    // The agent's line alone, by its name and by its kind.
+    for (const facet of ['agent=alice-assistant', 'kind=ai']) {
+      await page.goto(world.alice.link(`/search?q=Kestrelquill&${facet}`));
+      await expect(ai.first()).toBeVisible();
+      await expect(stated).toHaveCount(0);
+    }
+    // Neither line is in org.
+    await page.goto(world.alice.link('/search?q=Kestrelquill&vault=org'));
+    await expect(main.getByText('No hits for Kestrelquill.')).toBeVisible();
+    // Typed in the field, a facet goes to the address and narrows the same way.
+    await page.goto(world.alice.link('/search'));
+    const field = main.getByLabel('Search notes, code and history');
+    await field.fill('Kestrelquill by:agent:alice-assistant');
+    await expect(page).toHaveURL(/agent=alice-assistant/);
+    await expect(ai.first()).toBeVisible();
+    await expect(stated).toHaveCount(0);
+    // The root's one defect: a line with no provenance tag.
+    await page.goto(world.alice.link('/search?q=staging+cluster&defect=1'));
+    await expect(main.getByText(DEFECT.line).first()).toBeVisible();
   });
 
   test('the Inspector shows the lineage of an AI line: who, for whom, on what evidence, when', async ({

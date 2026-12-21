@@ -308,6 +308,12 @@ test.describe('the atlas at 1,200 notes', () => {
       'Viewing lines valid on 2026-11-01. Edges are current. Writes are off.',
     );
     await expect(page).toHaveURL(/as_of=2026-11-01/);
+    // Right steps one tick, to the next date, not to Now (spec 6), and Left comes back.
+    await page.keyboard.press('ArrowRight');
+    await expect(slider).toHaveAttribute('aria-valuetext', /^2026-1\d-\d\d$/);
+    await expect(slider).not.toHaveAttribute('aria-valuetext', '2026-11-01');
+    await page.keyboard.press('ArrowLeft');
+    await expect(slider).toHaveAttribute('aria-valuetext', '2026-11-01');
     await page.keyboard.press('End');
     await expect(slider).toHaveAttribute('aria-valuetext', 'Now');
     await expect(banner).toHaveCount(0);

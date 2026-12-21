@@ -82,6 +82,8 @@ export interface PerfStats {
   frames: number[];
   /** Crisp frames' cost in ms. */
   crisp: number[];
+  /** When each frame finished (performance.now()), as `frames`. */
+  ends: number[];
 }
 
 declare global {
@@ -119,7 +121,7 @@ export class AtlasEngine {
   ) {
     this.inputs = inputs;
     if (new URLSearchParams(window.location.search).has('perf')) {
-      window.__exographAtlasPerf = { frames: [], crisp: [] };
+      window.__exographAtlasPerf = { frames: [], crisp: [], ends: [] };
     }
     this.resize();
     if (typeof ResizeObserver !== 'undefined') {
@@ -414,8 +416,13 @@ export class AtlasEngine {
     }
     const stats = window.__exographAtlasPerf;
     if (stats) {
-      stats.frames.push(performance.now() - started);
-      if (stats.frames.length > 4000) stats.frames.shift();
+      const end = performance.now();
+      stats.frames.push(end - started);
+      stats.ends.push(end);
+      if (stats.frames.length > 4000) {
+        stats.frames.shift();
+        stats.ends.shift();
+      }
     }
     if (again) this.schedule();
     // Once the camera rests, a crisp frame (spec 8.1: after 130ms of rest).

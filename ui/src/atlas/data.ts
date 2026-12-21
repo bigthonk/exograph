@@ -203,6 +203,13 @@ export class AtlasStore {
   private readonly readable: ReadonlySet<string>;
   /** Bumped by each as_of change: answers for an older one are dropped. */
   private generation = 0;
+  /**
+   * Every date of the lines in reach, from the overview at Now. At a past date the
+   * server's ticks are only those of lines valid then, so the scrubber keeps these and
+   * can still step one tick either way (spec 6, 8.1).
+   */
+  private allTicks: readonly string[] | null = null;
+  private askingTicks = false;
   /** Vaults by last use, most recent last, for making room. */
   private readonly recent: string[] = [];
   /** Vaults dropped to stay under the cap. */
@@ -352,13 +359,14 @@ export class AtlasStore {
         () => generation !== this.generation,
       );
       if (generation !== this.generation) return false;
+      if (asOf === null) this.allTicks = graph.ticks;
       const overview: Overview = {
         // Only vaults the session reads, even if an answer named another (spec 8.1).
         vaults: graph.vaults
           .filter((v) => this.readable.has(v.id))
           .map((v) => ({ id: v.id, notes: v.notes })),
         reefs: graph.reefs.map((r) => r.repo),
-        ticks: graph.ticks,
+        ticks: this.allTicks ?? mergeTicks(this.snapshot.overview?.ticks ?? [], graph.ticks),
         resolved: graph.resolved ?? null,
         cut: graph.cut === true,
       };
@@ -371,6 +379,8 @@ export class AtlasStore {
         pendingAsOf: undefined,
         asOfError: keepError ? this.snapshot.asOfError : null,
       });
+      // Opened at a past date: the dates of every line come from the overview at Now.
+      if (this.allTicks === null) void this.loadTicks();
       // The vaults already drawn are drawn again at the new date; the old notes stay
       // on screen until their answer arrives.
       for (const [id, state] of reload) {
@@ -393,6 +403,23 @@ export class AtlasStore {
         });
       }
       return false;
+    }
+  }
+
+  /** The ticks of the overview at Now, for a map opened at a past date. */
+  private async loadTicks() {
+    if (this.askingTicks) return;
+    this.askingTicks = true;
+    try {
+      const graph = await this.fetch({}, () => this.allTicks !== null);
+      if (this.allTicks !== null) return;
+      this.allTicks = graph.ticks;
+      const overview = this.snapshot.overview;
+      if (overview) this.set({ overview: { ...overview, ticks: graph.ticks } });
+    } catch {
+      // The scrubber keeps the ticks it has; the next load at Now brings them all.
+    } finally {
+      this.askingTicks = false;
     }
   }
 
@@ -599,6 +626,11 @@ export class AtlasStore {
       });
     }
   }
+}
+
+/** The dates of both lists, once each, oldest first. */
+function mergeTicks(a: readonly string[], b: readonly string[]): string[] {
+  return [...new Set([...a, ...b])].sort();
 }
 
 /** One store for the atlas page's lifetime; it loads the overview at the given date. */
