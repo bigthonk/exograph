@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use exo_code::{BlobSource, Inputs, NoCache, Options, RepoIndex, index_commit};
+use exo_code_rt::{BlobSource, Inputs, NoCache, Options, RepoIndex, index_commit};
 use exo_git::{Oid, Repo};
 use exo_text_rt::index::{IndexError, TrigramDir};
 use exo_text_rt::store::FileSource;
@@ -83,7 +83,7 @@ impl BlobSource for RepoSource {
         };
         let size = bytes.len() as u64;
         // Only what a search can ask for again: larger contents are never text.
-        if size <= exo_code::DEFAULT_MAX_TEXT_BYTES {
+        if size <= exo_code_rt::DEFAULT_MAX_TEXT_BYTES {
             if let Some(total) = self.cached_bytes.checked_add(size) {
                 if total <= self.cache_budget {
                     self.cache.insert(*oid, bytes.clone());
@@ -149,7 +149,7 @@ pub fn open_repo(path: &Path, rev: &str) -> Result<(RepoSource, Oid), RepoError>
 pub fn commit_inputs(source: &mut RepoSource, commit: &Oid) -> Result<RepoIndex, RepoError> {
     match index_commit(&mut source.repo, commit, Inputs::default(), &mut NoCache, &Options::DEFAULT) {
         Ok(indexed) => Ok(indexed),
-        Err(exo_code::Error::Git(error)) => Err(RepoError::Git(error)),
+        Err(exo_code_rt::Error::Git(error)) => Err(RepoError::Git(error)),
     }
 }
 
@@ -218,7 +218,7 @@ pub fn open_search(path: &Path, rev: &str, repo_id: &str, text_dir: &Path) -> Re
     let (mut source, commit) = open_repo(path, rev)?;
     let indexed = commit_inputs(&mut source, &commit)?;
     let inputs = indexed.indexed.inputs;
-    let graph = match exo_code::build(&inputs) {
+    let graph = match exo_code_rt::build(&inputs) {
         Ok(graph) => Some(graph),
         Err(_) => None,
     };

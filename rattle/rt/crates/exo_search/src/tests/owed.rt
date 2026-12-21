@@ -24,6 +24,15 @@ fn engine(p: &Pattern) -> Option<Regex> {
     Regex::with_config(&p.query, &engine_config(p.case_sensitive)).ok()
 }
 
+/// The same expression in the twin's engine, the Rust `exo_regex`, with the twin's
+/// flags: an engine independent of `exo_regex_rt`, so that a term the matcher hands to
+/// `exo_regex_rt` is also held against another implementation.
+#[partial]
+#[unconfined]
+fn twin_engine(p: &Pattern) -> Option<exo_regex::Regex> {
+    exo_regex::Regex::with_config(&p.query, &exo_search::engine_config(p.case_sensitive)).ok()
+}
+
 /// Random expressions over random lines: whenever the engine finds a match in a line,
 /// the planned requirement accepts that line. This is the property that makes the
 /// index safe to use for regex search.
@@ -91,8 +100,10 @@ fn a_planned_requirement_never_rejects_a_matching_line() {
         for case_sensitive in [true, false] {
             let p = Pattern { query: source.clone(), mode: SearchMode::Regex, case_sensitive };
             let Some(regex) = engine(&p) else {
+                assert!(twin_engine(&p).is_none(), "{source:?} compiles only in the twin's engine");
                 continue;
             };
+            let twin = twin_engine(&p).expect("compiles in the twin's engine too");
             compiled += 1;
             let query = plan(&p);
             if !query.is_all() {
@@ -103,6 +114,7 @@ fn a_planned_requirement_never_rejects_a_matching_line() {
             let mut scratch = exo_regex_rt::Scratch::new();
             for line in &lines {
                 let is_match = regex.is_match_with(&mut scratch, line);
+                assert_eq!(twin.is_match(line), is_match, "{source:?} on {line:?}, against the twin's engine");
                 if fast.literal_terms() == 1 && !line.contains(['\n', '\r']) {
                     assert_eq!(fast.terms_matching(line) == 1, is_match, "{source:?} on {line:?}");
                 }
@@ -141,13 +153,16 @@ fn noise_is_read_without_panic_and_without_a_wrong_requirement() {
         let p = Pattern { query: source.clone(), mode: SearchMode::Regex, case_sensitive: rng.below(2) == 0 };
         let Some(regex) = engine(&p) else {
             assert!(Matcher::new(&p).is_err(), "{source:?}");
+            assert!(twin_engine(&p).is_none(), "{source:?} compiles only in the twin's engine");
             continue;
         };
+        let twin = twin_engine(&p).expect("compiles in the twin's engine too");
         compiled += 1;
         selective += usize::from(!query.is_all());
         let fast = Matcher::new(&p).unwrap();
         for line in lines {
             let is_match = regex.is_match(line);
+            assert_eq!(twin.is_match(line), is_match, "{source:?} on {line:?}, against the twin's engine");
             assert_eq!(fast.terms_matching(line) == 1, is_match, "{source:?} on {line:?}");
             if is_match {
                 assert!(

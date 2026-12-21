@@ -7,7 +7,7 @@
 //! descending, then repository, path and line: two hits whose shares round to the same
 //! number are in path order even when their raw scores differ.
 //!
-//! This module calls `exo_code` and `exo_graph`, whose crate roots are `.rs` files,
+//! This module calls `exo_code_rt` and `exo_graph`, which are not confined,
 //! and ranks with `exo_text_rt`, so it is unconfined, in the Rust dialect, and
 //! `#[partial]`. The decisions are
 //! the total functions of plain Rattle: `query::validate_args` reads the arguments,
@@ -18,7 +18,7 @@
 
 use std::collections::BTreeMap;
 
-use exo_code::BlobSource;
+use exo_code_rt::BlobSource;
 use exo_git::Oid;
 use exo_text_rt::plan::Pattern;
 use exo_text_rt::rank::{CodeSearch, Group, GroupBy, NO_GROUP, Ranked, groups, rank};

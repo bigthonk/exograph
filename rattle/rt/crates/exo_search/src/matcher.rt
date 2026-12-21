@@ -324,7 +324,8 @@ fn holds_literal(literals: &[String], literal: &str) -> bool {
 }
 
 /// The engine's error, as the reference prints it after `not a valid regular expression:`.
-/// `Error`'s `Display` is dialect code whose contract allows a panic, so this is partial.
+/// `Error`'s `Display` is in `exo_regex_rt`'s Rust-dialect `error.rt` and is not marked
+/// total, so this is partial.
 #[partial]
 fn regex_error_text(error: &exo_regex_rt::Error) -> String {
     format!("{error}")
@@ -448,8 +449,9 @@ impl Matcher {
 
     /// How many expressions match `s`, taken as one line. Used for the path boost.
     /// A term with no needle matches exactly when `exo_regex_rt` says the line matches.
+    /// The count is at most the number of expressions.
     pub fn terms_matching(&self, s: &str) -> u32
-        ensures { result ≤ 4294967295 }
+        ensures { result ≤ length self.now.terms }
     {
         let mut scratch = Scratch::new();
         let mut count = 0;
@@ -472,8 +474,8 @@ impl Matcher {
     /// On `Some`, there is one `term_lines` count per expression, and each is at least
     /// 1: every expression matched at least one line. A regex term is decided by
     /// `exo_regex_rt`: `is_match_with` on a line, or `find_at_with` over the whole text
-    /// (`whole_pass`, whose lines are proved to be the lines where the engine's matches
-    /// start).
+    /// (`whole_pass`). The contract says nothing of `lines`: what the passes prove of
+    /// their pairs is not carried through the sort and merge.
     pub fn match_text(&self, text: &str) -> Option<TextMatch>
         ensures some {
             (matched : _) → result ≡ Some matched
@@ -634,11 +636,12 @@ impl Matcher {
     /// The same lines for a regular expression that cannot match a line end: one pass
     /// over the text, jumping from each match to the start of the next line.
     ///
-    /// `lines`: every pair added carries `bit`, and its number is `specs.line_of` a
-    /// position where `exo_regex_rt`'s `find_at_with` reported a match starting: the
-    /// 1-based line of the text that holds it, capped at `u32::MAX`. That method's
-    /// contract puts the start on a character boundary inside the text (`IsBoundary`),
-    /// at or after the position the search was asked to start from.
+    /// `lines`: every pair added carries `bit`, and its number is `specs.line_of text p`
+    /// (the 1-based line that holds byte `p`, capped at `u32::MAX`) for some character
+    /// boundary `p` of the text: so it is the exact number of a line the text has. The
+    /// clause cannot name the match (the spec of `Regex` says nothing of what a pattern
+    /// matches), so this is all it states; the proof takes `p` from the start of the
+    /// match `find_at_with` returned, a boundary by that method's contract.
     fn whole_pass(term: &Term, scratch: &mut Scratch, text: &str, bit: u32, found: &mut Vec<(u32, u32)>)
         ensures grows { length found.old ≤ length found.new }
         ensures keeps { take (length found.old) found.new ≡ found.old }

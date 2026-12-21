@@ -73,13 +73,14 @@ pub fn line_start(bytes: &[u8], at: usize) -> usize
 }
 
 /// The lines of `text` that hold the literal of `needle`, each as `(line number, bit)`,
-/// added to `found` in ascending order: one pass over the whole text, jumping from each
-/// match to the start of the next line. This is the twin's `whole_pass` for a literal,
+/// added to `found` in ascending order (tested, not proved): one pass over the whole
+/// text, jumping from each match to the start of the next line. This is the twin's `whole_pass` for a literal,
 /// which may only be used when the literal holds no line break.
 ///
-/// `lines`: every pair added carries `bit`, and its number is `specs.line_of` a
-/// position of the text where `Needle::find` reported a match: the 1-based line that
-/// holds it, capped at `u32::MAX`.
+/// `lines`: every pair added carries `bit`, and its number is `specs.line_of text p`
+/// (the 1-based line that holds byte `p`, capped at `u32::MAX`) for some `p` up to the
+/// end of the text: the exact number of a line the text has. The proof takes `p` from
+/// `Needle::find`, whose contract gives only bounds, so the clause cannot say more.
 pub fn needle_pass(needle: &Needle, text: &[u8], bit: u32, found: &mut Vec<(u32, u32)>)
     ensures grows { length found.old ≤ length found.new }
     ensures keeps { take (length found.old) found.new ≡ found.old }

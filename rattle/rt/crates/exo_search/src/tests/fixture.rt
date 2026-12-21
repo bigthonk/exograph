@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 
-use exo_code::{BlobSource, TextClass, blob_id};
+use exo_code_rt::{BlobSource, TextClass, blob_id};
 use exo_regex_rt::{Regex, escape};
 use exo_text_rt::index::TrigramIndex;
 use exo_text_rt::plan::{Pattern, SearchMode};
@@ -1095,12 +1095,12 @@ fn the_index_directory_follows_commits() {
     assert_eq!((stats.added, stats.removed, blobs.reads - reads, opened_dir.run_count()), (0, 0, 0, 1));
 
     let request = words("price_lookup");
-    let on_disk = |inputs: &exo_code::Inputs, blobs: &mut MemBlobs, dir: &exo_text_rt::index::TrigramDir| {
+    let on_disk = |inputs: &exo_code_rt::Inputs, blobs: &mut MemBlobs, dir: &exo_text_rt::index::TrigramDir| {
         let mut index = CodeIndex {
             repo: REPO.to_string(),
             commit: exo_git::Oid::from_hex("0123456789abcdef0123456789abcdef01234567").unwrap(),
             inputs: inputs.clone(),
-            graph: Some(exo_code::build(inputs).unwrap()),
+            graph: Some(exo_code_rt::build(inputs).unwrap()),
             text: dir.index().unwrap(),
         };
         search(&mut index, blobs, &request).unwrap()

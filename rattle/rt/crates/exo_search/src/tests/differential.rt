@@ -18,7 +18,8 @@
 
 use std::collections::BTreeMap;
 
-use exo_code::{BlobSource, Inputs};
+use exo_code::BlobSource as _;
+use exo_code_rt::{BlobSource, Inputs};
 use exo_git::{Kind, Oid, Repo, hash_object, loose_path};
 use exo_text::plan::query_words as twin_query_words;
 use exo_text_rt::plan::{Pattern, SearchMode};
@@ -27,7 +28,7 @@ use exo_text_rt::store::MemSource;
 use exo_text_rt::verify::{LineMatch, TextMatch};
 
 use crate::tests::fixture::{code_fixture, corpus, queries, texts};
-use crate::tests::testkit::{MemBlobs, REPO, Rng, commit_of, pattern};
+use crate::tests::testkit::{MemBlobs, REPO, Rng, commit_of, pattern, twin_inputs};
 use crate::*;
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -155,21 +156,81 @@ fn twin_searches(searches: &[CodeSearch]) -> Vec<exo_text::rank::CodeSearch> {
     out
 }
 
+#[partial]
+#[unconfined]
+fn lang_name(lang: Option<exo_code_rt::Lang>) -> Option<&'static str> {
+    match lang {
+        Some(l) => Some(l.name()),
+        None => None,
+    }
+}
+
+#[partial]
+#[unconfined]
+fn twin_lang_name(lang: Option<exo_code::Lang>) -> Option<&'static str> {
+    match lang {
+        Some(l) => Some(l.name()),
+        None => None,
+    }
+}
+
+#[partial]
+#[unconfined]
+fn same_class(a: exo_code_rt::TextClass, b: exo_code::TextClass) -> bool {
+    matches!(
+        (a, b),
+        (exo_code_rt::TextClass::Text, exo_code::TextClass::Text)
+            | (exo_code_rt::TextClass::Oversize, exo_code::TextClass::Oversize)
+            | (exo_code_rt::TextClass::Binary, exo_code::TextClass::Binary)
+            | (exo_code_rt::TextClass::NotUtf8, exo_code::TextClass::NotUtf8)
+            | (exo_code_rt::TextClass::Unreadable, exo_code::TextClass::Unreadable)
+    )
+}
+
+/// `exo_code_rt`'s inputs of a commit against the twin's `exo_code`'s, which are
+/// another crate's types: the files, the contents, their facts, and what the search
+/// reads of each content's metadata (size, lines, class, language).
+#[partial]
+#[unconfined]
+fn same_inputs(a: &Inputs, b: &exo_code::Inputs) {
+    assert!(a.files.len() == b.files.len(), "input files");
+    let mut i = 0;
+    while i < a.files.len() {
+        assert!(a.files[i].path == b.files[i].path, "input file path");
+        assert!(a.files[i].oid == b.files[i].oid, "input file oid");
+        i += 1;
+    }
+    assert!(a.oids == b.oids, "input oids");
+    assert!(a.facts == b.facts, "input facts");
+    assert!(a.metas.len() == b.metas.len(), "input metas");
+    let mut m = 0;
+    while m < a.metas.len() {
+        let (x, y) = (&a.metas[m], &b.metas[m]);
+        assert!(x.size == y.size && x.lines == y.lines, "meta size and lines");
+        assert!(same_class(x.class, y.class), "meta class");
+        assert!(lang_name(x.lang) == twin_lang_name(y.lang), "meta lang");
+        assert!(lang_name(x.shebang) == twin_lang_name(y.shebang), "meta shebang");
+        m += 1;
+    }
+}
+
 /// Both indexes of one commit: ours and the twin's, over the same contents.
 #[partial]
 #[unconfined]
 fn both_indexes(
     files: &BTreeMap<String, Vec<u8>>,
 ) -> (MemBlobs, CodeIndex<MemSource>, exo_search::CodeIndex<exo_text::store::MemSource>) {
-    let (mut blobs, inputs) = commit_of(files, exo_code::DEFAULT_MAX_TEXT_BYTES);
+    let (mut blobs, inputs) = commit_of(files, exo_code_rt::DEFAULT_MAX_TEXT_BYTES);
+    let twin_in = twin_inputs(files, exo_code::DEFAULT_MAX_TEXT_BYTES);
+    same_inputs(&inputs, &twin_in);
     let (text, stats) = memory_index(&inputs, &mut blobs).unwrap();
-    let (twin_text, twin_stats) = exo_search::memory_index(&inputs, &mut blobs).unwrap();
+    let (twin_text, twin_stats) = exo_search::memory_index(&twin_in, &mut blobs).unwrap();
     same_build_stats(&stats, &twin_stats);
     let commit = Oid::from_hex(COMMIT).unwrap();
-    let graph = exo_code::build(&inputs).unwrap();
-    let twin_graph = exo_code::build(&inputs).unwrap();
-    let ours = CodeIndex { repo: REPO.to_string(), commit, inputs: inputs.clone(), graph: Some(graph), text };
-    let twin = exo_search::CodeIndex { repo: REPO.to_string(), commit, inputs, graph: Some(twin_graph), text: twin_text };
+    let graph = exo_code_rt::build(&inputs).unwrap();
+    let twin_graph = exo_code::build(&twin_in).unwrap();
+    let ours = CodeIndex { repo: REPO.to_string(), commit, inputs, graph: Some(graph), text };
+    let twin = exo_search::CodeIndex { repo: REPO.to_string(), commit, inputs: twin_in, graph: Some(twin_graph), text: twin_text };
     (blobs, ours, twin)
 }
 
@@ -857,12 +918,13 @@ fn pages_agree() {
 #[unconfined]
 fn text_batches_agree() {
     let files = corpus(&mut Rng(13));
-    let (mut blobs, inputs): (MemBlobs, Inputs) = commit_of(&files, exo_code::DEFAULT_MAX_TEXT_BYTES);
+    let (mut blobs, inputs): (MemBlobs, Inputs) = commit_of(&files, exo_code_rt::DEFAULT_MAX_TEXT_BYTES);
+    let twin_in = twin_inputs(&files, exo_code::DEFAULT_MAX_TEXT_BYTES);
     let mut present: Vec<u64> = Vec::new();
     let mut k = 0;
     for oid in &inputs.oids {
         if k % 3 == 0 {
-            present.push(exo_code::blob_id(oid));
+            present.push(exo_code_rt::blob_id(oid));
         }
         k += 1;
     }
@@ -870,7 +932,7 @@ fn text_batches_agree() {
     present.sort_unstable();
     for p in [Vec::new(), present] {
         let (a, sa) = text_batch(&p, &inputs, &mut blobs);
-        let (b, sb) = exo_search::text_batch(&p, &inputs, &mut blobs);
+        let (b, sb) = exo_search::text_batch(&p, &twin_in, &mut blobs);
         same_build_stats(&sa, &sb);
         assert!(a.is_empty() == b.is_empty());
         if !a.is_empty() {
@@ -881,9 +943,9 @@ fn text_batches_agree() {
     let missing = *inputs.oids.first().unwrap();
     blobs.blobs.remove(&missing);
     let (_, sa) = text_batch(&[], &inputs, &mut blobs);
-    let (_, sb) = exo_search::text_batch(&[], &inputs, &mut blobs);
+    let (_, sb) = exo_search::text_batch(&[], &twin_in, &mut blobs);
     same_build_stats(&sa, &sb);
-    assert!(blobs.size(&missing).is_err());
+    assert!(BlobSource::size(&mut blobs, &missing).is_err());
 }
 
 /// A content that cannot be read when searched: each of several contents of the corpus
@@ -1004,9 +1066,10 @@ fn text_directories_agree() {
     let _ = std::fs::remove_dir_all(ours_dir.parent().unwrap());
     let _ = std::fs::remove_dir_all(twin_dir.parent().unwrap());
     let mut files = code_fixture();
-    let (mut blobs, inputs) = commit_of(&files, exo_code::DEFAULT_MAX_TEXT_BYTES);
+    let (mut blobs, inputs) = commit_of(&files, exo_code_rt::DEFAULT_MAX_TEXT_BYTES);
+    let twin_in = twin_inputs(&files, exo_code::DEFAULT_MAX_TEXT_BYTES);
     let (ours_opened, ours_stats) = sync_text_dir(&ours_dir, &inputs, &mut blobs, 8).unwrap();
-    let (twin_opened, twin_stats) = exo_search::sync_text_dir(&twin_dir, &inputs, &mut blobs, 8).unwrap();
+    let (twin_opened, twin_stats) = exo_search::sync_text_dir(&twin_dir, &twin_in, &mut blobs, 8).unwrap();
     same_build_stats(&ours_stats, &twin_stats);
     assert!(ours_opened.run_count() == twin_opened.run_count());
     let request = {
@@ -1018,14 +1081,14 @@ fn text_directories_agree() {
         repo: REPO.to_string(),
         commit: Oid::from_hex(COMMIT).unwrap(),
         inputs: inputs.clone(),
-        graph: Some(exo_code::build(&inputs).unwrap()),
+        graph: Some(exo_code_rt::build(&inputs).unwrap()),
         text: ours_opened.index().unwrap(),
     };
     let mut twin_index = exo_search::CodeIndex {
         repo: REPO.to_string(),
         commit: Oid::from_hex(COMMIT).unwrap(),
-        inputs: inputs.clone(),
-        graph: Some(exo_code::build(&inputs).unwrap()),
+        inputs: twin_in.clone(),
+        graph: Some(exo_code::build(&twin_in).unwrap()),
         text: twin_opened.index().unwrap(),
     };
     same_result(
@@ -1037,9 +1100,10 @@ fn text_directories_agree() {
     files.insert("src/extra.rs".to_string(), b"fn price_lookup_extra() {}\n".to_vec());
     files.remove("copy/README.md");
     files.remove("README.md");
-    let (mut blobs, inputs) = commit_of(&files, exo_code::DEFAULT_MAX_TEXT_BYTES);
+    let (mut blobs, inputs) = commit_of(&files, exo_code_rt::DEFAULT_MAX_TEXT_BYTES);
+    let twin_in = twin_inputs(&files, exo_code::DEFAULT_MAX_TEXT_BYTES);
     let (ours_opened, ours_stats) = sync_text_dir(&ours_dir, &inputs, &mut blobs, 2).unwrap();
-    let (twin_opened, twin_stats) = exo_search::sync_text_dir(&twin_dir, &inputs, &mut blobs, 2).unwrap();
+    let (twin_opened, twin_stats) = exo_search::sync_text_dir(&twin_dir, &twin_in, &mut blobs, 2).unwrap();
     same_build_stats(&ours_stats, &twin_stats);
     assert!(ours_stats.removed > 0, "the README content left with its last copy");
     assert!(ours_opened.run_count() == twin_opened.run_count());
@@ -1048,14 +1112,14 @@ fn text_directories_agree() {
         repo: REPO.to_string(),
         commit: Oid::from_hex(COMMIT).unwrap(),
         inputs: inputs.clone(),
-        graph: Some(exo_code::build(&inputs).unwrap()),
+        graph: Some(exo_code_rt::build(&inputs).unwrap()),
         text: ours_opened.index().unwrap(),
     };
     let mut twin_index = exo_search::CodeIndex {
         repo: REPO.to_string(),
         commit: Oid::from_hex(COMMIT).unwrap(),
-        inputs: inputs.clone(),
-        graph: Some(exo_code::build(&inputs).unwrap()),
+        inputs: twin_in.clone(),
+        graph: Some(exo_code::build(&twin_in).unwrap()),
         text: twin_opened.index().unwrap(),
     };
     same_result(
@@ -1066,23 +1130,24 @@ fn text_directories_agree() {
 
     // A third commit takes the run count past max_runs, so both sides merge.
     files.insert("src/extra2.rs".to_string(), b"fn price_lookup_again() {}\n".to_vec());
-    let (mut blobs, inputs) = commit_of(&files, exo_code::DEFAULT_MAX_TEXT_BYTES);
+    let (mut blobs, inputs) = commit_of(&files, exo_code_rt::DEFAULT_MAX_TEXT_BYTES);
+    let twin_in = twin_inputs(&files, exo_code::DEFAULT_MAX_TEXT_BYTES);
     let (ours_opened, ours_stats) = sync_text_dir(&ours_dir, &inputs, &mut blobs, 2).unwrap();
-    let (twin_opened, twin_stats) = exo_search::sync_text_dir(&twin_dir, &inputs, &mut blobs, 2).unwrap();
+    let (twin_opened, twin_stats) = exo_search::sync_text_dir(&twin_dir, &twin_in, &mut blobs, 2).unwrap();
     same_build_stats(&ours_stats, &twin_stats);
     assert!(ours_opened.run_count() == 1 && twin_opened.run_count() == 1, "runs past max_runs are merged");
     let mut ours_index = CodeIndex {
         repo: REPO.to_string(),
         commit: Oid::from_hex(COMMIT).unwrap(),
         inputs: inputs.clone(),
-        graph: Some(exo_code::build(&inputs).unwrap()),
+        graph: Some(exo_code_rt::build(&inputs).unwrap()),
         text: ours_opened.index().unwrap(),
     };
     let mut twin_index = exo_search::CodeIndex {
         repo: REPO.to_string(),
         commit: Oid::from_hex(COMMIT).unwrap(),
-        inputs: inputs.clone(),
-        graph: Some(exo_code::build(&inputs).unwrap()),
+        inputs: twin_in.clone(),
+        graph: Some(exo_code::build(&twin_in).unwrap()),
         text: twin_opened.index().unwrap(),
     };
     same_result(
@@ -1093,7 +1158,7 @@ fn text_directories_agree() {
 
     // The same commit again: nothing added, nothing removed, and the run count stays.
     let (ours_again, ours_stats) = sync_text_dir(&ours_dir, &inputs, &mut blobs, 2).unwrap();
-    let (twin_again, twin_stats) = exo_search::sync_text_dir(&twin_dir, &inputs, &mut blobs, 2).unwrap();
+    let (twin_again, twin_stats) = exo_search::sync_text_dir(&twin_dir, &twin_in, &mut blobs, 2).unwrap();
     same_build_stats(&ours_stats, &twin_stats);
     assert!(ours_stats.added == 0 && ours_stats.removed == 0, "an unchanged commit writes nothing");
     assert!(ours_again.run_count() == 1 && twin_again.run_count() == 1);
@@ -1104,7 +1169,7 @@ fn text_directories_agree() {
     std::fs::write(&twin_file, b"x").unwrap();
     match (
         sync_text_dir(&file.join("under"), &inputs, &mut blobs, 8),
-        exo_search::sync_text_dir(&twin_file.join("under"), &inputs, &mut blobs, 8),
+        exo_search::sync_text_dir(&twin_file.join("under"), &twin_in, &mut blobs, 8),
     ) {
         (Err(a), Err(b)) => {
             // The two directories differ, and the IO message starts with the path.
@@ -1235,7 +1300,7 @@ fn write_fixture_repo(root: &std::path::Path) -> (Oid, Oid, Oid) {
     let b = write_loose(&git, Kind::Blob, b"fn other() { price_lookup(); }\n");
     let nested = write_loose(&git, Kind::Blob, b"fn nested() { price_lookup(); }\n");
     let bin = write_loose(&git, Kind::Blob, &[0, 1, 2, 0]);
-    let big_body = vec![b'x'; (exo_code::DEFAULT_MAX_TEXT_BYTES as usize) + 1];
+    let big_body = vec![b'x'; (exo_code_rt::DEFAULT_MAX_TEXT_BYTES as usize) + 1];
     let big = write_loose(&git, Kind::Blob, &big_body);
     let src = write_loose(&git, Kind::Tree, &tree_bytes(&[(b"100644", "c.rs", nested)]));
     let tree = write_loose(
@@ -1293,7 +1358,7 @@ fn repo_search_of_a_checkout_agrees() {
     assert!(format!("{:?}", ours.built) == format!("{:?}", twin.built), "build debug");
     assert!(ours.index.commit == twin.index.commit);
     assert!(ours.index.repo == twin.index.repo);
-    assert!(ours.index.inputs == twin.index.inputs, "commit inputs");
+    same_inputs(&ours.index.inputs, &twin.index.inputs);
     assert!(ours.index.graph == twin.index.graph, "commit graph");
     assert!(ours.index.graph.is_some(), "the fixture builds a graph");
 
@@ -1357,9 +1422,9 @@ fn repo_search_of_a_checkout_agrees() {
     // A budget with room still does not keep a content past the text limit.
     let mut roomy = RepoSource::new(Repo::open(&root).unwrap(), DEFAULT_CACHE_BYTES);
     let mut twin_roomy = exo_search::RepoSource::new(Repo::open(&root).unwrap(), exo_search::DEFAULT_CACHE_BYTES);
-    assert!(roomy.read(&big).unwrap().len() as u64 == exo_code::DEFAULT_MAX_TEXT_BYTES + 1);
+    assert!(roomy.read(&big).unwrap().len() as u64 == exo_code_rt::DEFAULT_MAX_TEXT_BYTES + 1);
     assert!(roomy.cached_bytes() == 0, "a content past the text limit is not kept");
-    assert!(twin_roomy.read(&big).unwrap().len() as u64 == exo_code::DEFAULT_MAX_TEXT_BYTES + 1);
+    assert!(twin_roomy.read(&big).unwrap().len() as u64 == exo_code_rt::DEFAULT_MAX_TEXT_BYTES + 1);
     assert!(twin_roomy.cached_bytes() == 0);
 
     // An unknown revision, and a commit the repository does not have.

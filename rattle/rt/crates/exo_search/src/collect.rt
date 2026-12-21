@@ -1,13 +1,13 @@
 //! Code search in one commit: candidates from the trigram index, every one of them
 //! verified against the text. The reference's `collect` (`src/text/search.rs`) over
-//! `exo_code`'s inputs in place of the shard's `tree`, `blob` and `sym` tables.
+//! `exo_code_rt`'s inputs in place of the shard's `tree`, `blob` and `sym` tables.
 //!
 //! When the pattern requires no trigram (a query shorter than three characters, or a
 //! regular expression with no literal run), every text file in scope is read and
 //! checked. [`SearchStats::fallback`] says so.
 //!
-//! This module reads `exo_code` and `exo_graph` values and calls their functions,
-//! whose crate roots are `.rs` files, so it is unconfined, in the Rust dialect, and
+//! This module reads `exo_code_rt` and `exo_graph` values and calls their functions,
+//! which are not confined, so it is unconfined, in the Rust dialect, and
 //! `#[partial]`. Ranking rows and verification types are `exo_text_rt`. The lookups
 //! it makes go through the total functions of `places.rt`.
 
@@ -15,7 +15,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use exo_code::{BlobSource, TextClass, blob_id};
+use exo_code_rt::{BlobSource, TextClass, blob_id};
 use exo_git::Oid;
 use exo_graph::SymFact;
 use exo_text_rt::plan::{Pattern, plan};

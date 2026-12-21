@@ -6,19 +6,21 @@ rattle_library(
     name = "exo_search_rt",
     deps = [
         "@rattle//library/std",
-        # exo_code still reads repositories with the Rust exo_git (its BlobSource and
-        # index_commit take that crate's Oid and Repo), and exo_code_rt does the same.
-        # exo_git_rt's Oid is a different type, so this crate keeps the Rust twins of
-        # exo_code, exo_git and exo_graph until exo_code_rt moves onto exo_git_rt.
-        "//rust/crates/exo_code",
+        # exo_code_rt still reads repositories with the Rust exo_git (its BlobSource and
+        # index_commit take that crate's Oid and Repo) and returns the Rust exo_graph's
+        # Graph. exo_git_rt's Oid is a different type, so this crate keeps the Rust
+        # exo_git and exo_graph until exo_code_rt moves onto exo_git_rt and exo_graph_rt.
+        "//rt/crates/exo_code:exo_code_rt",
         "//rust/crates/exo_git",
         "//rust/crates/exo_graph",
         "//rt/crates/exo_regex:exo_regex_rt",
         "//rt/crates/exo_text:exo_text_rt",
     ],
-    # The differential tests run the twin on the same inputs. The twin's Pattern,
-    # MemSource and ranked rows are the Rust exo_text types.
+    # The differential tests run the twin on the same contents. The twin's Pattern,
+    # MemSource and ranked rows are the Rust exo_text types, and its Inputs and
+    # BlobSource the Rust exo_code's (testkit::twin_inputs builds them with the twin).
     test_deps = [
+        "//rust/crates/exo_code",
         "//rust/crates/exo_search",
         "//rust/crates/exo_text",
         "//rust/crates/exo_regex",

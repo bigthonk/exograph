@@ -2,7 +2,7 @@
 //! the code path of the `search` tool. A query becomes a requirement on trigrams
 //! (`exo_text_rt`), the trigram index gives candidate contents, each candidate is read
 //! (`exo_git`) and checked line by line (`exo_regex_rt`, or a substring search for
-//! literals), and the verified lines are tied to symbols (`exo_code`, `exo_graph`),
+//! literals), and the verified lines are tied to symbols (`exo_code_rt`, `exo_graph`),
 //! ordered and paged as the Rust reference does. It gives the same answers as the twin
 //! on the same inputs.
 //!
