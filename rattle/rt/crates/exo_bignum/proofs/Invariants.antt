@@ -1,0 +1,159 @@
+-- What each loop keeps true, and the measure that it brings down.
+--
+-- The modules below hold the arithmetic: the value of limbs (Values), big-endian bytes
+-- (Bytes, Reading), one turn of each loop over limbs (Steps), Newton's iteration (Newton)
+-- and Montgomery form (Math). The proofs in proofs/ import them from here.
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+pub mod Values
+pub mod Bytes
+pub mod Math
+pub mod Steps
+pub mod Newton
+pub mod Reading
+pub mod Loops
+pub mod Facts
+pub mod Elems
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌, ◌<◌, ◌≤◌, min
+from Rattle.exo_bignum_rt.crate.given use
+    limbs-limbs_of-given, limbs-bit_length-given, limbs-compare-given, limbs-sub_in_place-given,
+    limbs-add_in_place-given, modulus-mul_add_row-given, modulus-reduce_row-given,
+    modulus-neg_inverse-given, modulus-double-given, modulus-r_squared-given, modulus-pad-given,
+    modulus-impl-Modulus-mont_mul-given, modulus-impl-Modulus-elem_reduced-given,
+    modulus-impl-Modulus-to_be_bytes-given, modulus-impl-Modulus-is_zero-given,
+    modulus-impl-Modulus-pow-given, modulus-impl-Modulus-inverse_prime-given
+from Rattle.exo_bignum_rt.crate.invariants.Steps use
+    IsAddingIn, IsSubtractingIn, IsMulAdding, IsReducing, IsDoubling
+from Rattle.exo_bignum_rt.crate.invariants.Newton use newton_bits
+from Rattle.exo_bignum_rt.crate.invariants.Loops use
+    IsReadingAt, IsMontLoopAt, IsCopying, IsPowerAt, IsBitAt, IsHornerAt, IsGatheringAt, IsWritingAt
+from Rattle.core.specs.Numbers.Limbs use AreLimbs, limb_weight, number, value_below
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from native.List use drop, get_or, length
+from std.Path use ◌≡◌
+
+abbrev pub limbs-limbs_of {𝓁} : limbs-limbs_of-given {𝓁, _}
+limbs-limbs_of = record {
+  loop-start = λ now.
+    (now.start ≤ length now.be.now) × (of_big_endian (drop now.start now.be.now) ≡ of_big_endian now.be.now);
+  loop-start-measure = λ now. length now.be - now.start;
+  loop-i = λ now. IsReadingAt now.be.now now.max now.start now.bytes now.count now.out now.i;
+  loop-i-measure = λ now. now.bytes - now.i;
+}
+
+abbrev pub limbs-bit_length {𝓁} : limbs-bit_length-given {𝓁, _}
+limbs-bit_length = record {
+  loop-i = λ now.
+    (now.i ≤ length now.limbs.now) × ((k : ℕ) → now.i ≤ k → get_or now.limbs.now k 0 ≡ 0);
+  loop-i-measure = λ now. now.i;
+}
+
+abbrev pub limbs-compare {𝓁} : limbs-compare-given {𝓁, _}
+limbs-compare = record {
+  loop-i = λ now.
+    (now.i ≤ min (length now.a.now) (length now.b.now))
+    × ((k : ℕ) → now.i ≤ k → k < min (length now.a.now) (length now.b.now) → get_or now.a.now k 0 ≡ get_or now.b.now k 0);
+  loop-i-measure = λ now. now.i;
+}
+
+abbrev pub limbs-sub_in_place {𝓁} : limbs-sub_in_place-given {𝓁, _}
+limbs-sub_in_place = record {
+  loop-i = λ now. IsSubtractingIn now.args.a.old now.a.old now.b.now now.i now.borrow;
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub limbs-add_in_place {𝓁} : limbs-add_in_place-given {𝓁, _}
+limbs-add_in_place = record {
+  loop-i = λ now. IsAddingIn now.args.a.old now.a.old now.b.now now.i now.carry;
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub modulus-mul_add_row {𝓁} : modulus-mul_add_row-given {𝓁, _}
+modulus-mul_add_row = record {
+  loop-j = λ now.
+    (now.j ≤ now.n) × (now.wide_bi ≡ now.bi)
+    × IsMulAdding now.args.t.old now.t.old now.a.now now.bi now.j now.carry;
+  loop-j-measure = λ now. now.n - now.j;
+}
+
+abbrev pub modulus-reduce_row {𝓁} : modulus-reduce_row-given {𝓁, _}
+modulus-reduce_row = record {
+  loop-j = λ now.
+    (1 ≤ now.j) × (now.j ≤ now.n) × (now.n ≡ length now.m.now) × (now.q < 2 ^ 64)
+    × IsReducing now.args.t.old now.t.old now.m.now now.q (now.j - 1) now.carry;
+  loop-j-measure = λ now. now.n - now.j;
+}
+
+abbrev pub modulus-neg_inverse {𝓁} : modulus-neg_inverse-given {𝓁, _}
+modulus-neg_inverse = record {
+  loop-step = λ now. (now.step ≤ 5) × (now.m0 * now.x % 2 ^ newton_bits now.step ≡ 1);
+  loop-step-measure = λ now. 5 - now.step;
+}
+
+abbrev pub modulus-double {𝓁} : modulus-double-given {𝓁, _}
+modulus-double = record {
+  loop-i = λ now. (now.i ≤ length now.x.old) × IsDoubling now.args.x.old now.x.old now.i now.carry;
+  loop-i-measure = λ now. length now.x - now.i;
+}
+
+abbrev pub modulus-r_squared {𝓁} : modulus-r_squared-given {𝓁, _}
+modulus-r_squared = record {
+  loop-step = λ now.
+    AreLimbs now.x × (length now.x ≡ length now.m.now) × (now.n ≡ length now.m.now)
+    × (now.doublings ≡ 128 * now.n) × (now.step ≤ now.doublings)
+    × (number now.x ≡ 2 ^ now.step % number now.m.now);
+  loop-step-measure = λ now. now.doublings - now.step;
+}
+
+abbrev pub modulus-pad {𝓁} : modulus-pad-given {𝓁, _}
+modulus-pad = record {
+  loop-v = λ now.
+    AreLimbs now.v.old × (length now.v.old ≤ now.n) × (number now.v.old ≡ number now.args.v.old);
+  loop-v-measure = λ now. now.n - length now.v;
+}
+
+abbrev pub modulus-impl-Modulus-mont_mul {𝓁} : modulus-impl-Modulus-mont_mul-given {𝓁, _}
+modulus-impl-Modulus-mont_mul = record {
+  loop-i = λ now. IsMontLoopAt now.fields_of-self.m now.a.now now.b.now now.n now.t now.i;
+  loop-i-measure = λ now. now.n - now.i;
+  loop-k = λ now.
+    IsMontLoopAt now.fields_of-self.m now.a.now now.b.now now.n now.t now.n
+    × IsCopying now.t now.out now.n now.k;
+  loop-k-measure = λ now. now.n - now.k;
+}
+
+abbrev pub modulus-impl-Modulus-is_zero {𝓁} : modulus-impl-Modulus-is_zero-given {𝓁, _}
+modulus-impl-Modulus-is_zero = record {
+  loop-i = λ now.
+    (now.i ≤ length now.fields_of-a.limbs) × ((k : ℕ) → k < now.i → get_or now.fields_of-a.limbs k 0 ≡ 0);
+  loop-i-measure = λ now. length now.fields_of-a.limbs - now.i;
+}
+
+abbrev pub modulus-impl-Modulus-pow {𝓁} : modulus-impl-Modulus-pow-given {𝓁, _}
+modulus-impl-Modulus-pow = record {
+  loop-i = λ now. IsPowerAt now.self.now now.base.now now.exp.now now.acc now.i;
+  loop-i-measure = λ now. length now.exp - now.i;
+  loop-bit = λ now. IsBitAt now.self.now now.base.now now.exp.now now.acc now.i now.bit;
+  loop-bit-measure = λ now. now.bit;
+}
+
+abbrev pub modulus-impl-Modulus-elem_reduced {𝓁} : modulus-impl-Modulus-elem_reduced-given {𝓁, _}
+modulus-impl-Modulus-elem_reduced = record {
+  loop-i = λ now. IsHornerAt now.self.now now.be.now now.base now.acc now.i;
+  loop-i-measure = λ now. length now.be - now.i;
+}
+
+abbrev pub modulus-impl-Modulus-inverse_prime {𝓁} : modulus-impl-Modulus-inverse_prime-given {𝓁, _}
+modulus-impl-Modulus-inverse_prime = record {
+  loop-i = λ now. IsGatheringAt now.fields_of-self.m now.exp now.be now.i;
+  loop-i-measure = λ now. now.i;
+}
+
+abbrev pub modulus-impl-Modulus-to_be_bytes {𝓁} : modulus-impl-Modulus-to_be_bytes-given {𝓁, _}
+modulus-impl-Modulus-to_be_bytes = record {
+  loop-i = λ now. IsWritingAt now.self.now now.a.now now.plain now.len now.out now.i;
+  loop-i-measure = λ now. now.len - now.i;
+}

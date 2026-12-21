@@ -1,0 +1,271 @@
+-- The goals of limbs.rt that the default tactic leaves.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Limbs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌, min
+from Rattle.exo_bignum_rt.crate.needs use
+    limbs-bit_length-returns-goal, limbs-bit_length-returns-then-top-ne0-goal,
+    limbs-compare-returns-goal, limbs-compare-returns-then-a-b-goal,
+    limbs-sub_in_place-loop-i-init-goal, limbs-sub_in_place-loop-i-preserved-goal,
+    limbs-add_in_place-loop-i-init-goal, limbs-add_in_place-loop-i-preserved-goal,
+    limbs-limbs_of-loop-start-preserved-goal, limbs-limbs_of-returns-then-count-max-clause-none-goal,
+    limbs-limbs_of-loop-i-init-goal, limbs-limbs_of-overflow_add-deref_mut-goal,
+    limbs-limbs_of-loop-i-preserved-goal, limbs-limbs_of-returns-clause-some-goal
+from Rattle.exo_bignum_rt.crate.invariants.Reading use
+    div-ceil-eight, drop-zero-step, lead-weight, nothing-read, read-bound, reading-step,
+    reading-value-step, slot-free, slot-sum, too-many, top-limb, zeros-fit, zeros-number
+from Rattle.exo_bignum_rt.crate.invariants.Values use set-fits
+from Rattle.exo_bignum_rt.specs use IsLimbsOf
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.core.specs.Numbers.Limbs use number
+from native.List use drop, length-set, set
+from native.Nat use mod-eq_of_lt
+from std.Option use some_inj
+from std.Path use ap
+from Rattle.exo_bignum_rt.crate.invariants.Facts use
+    adding-start, add-word, all-agree, bit-cond, bits-none, bits-top, or-false, or-second, or-true,
+    subtracting-start, sub-word, top-differs
+from Rattle.exo_bignum_rt.crate.invariants.Steps use adding-step, subtracting-step
+from Rattle.exo_bignum_rt.crate.invariants.Values use found
+from Rattle.exo_bignum_rt.specs use bit, order_of
+from Rattle.core.specs.Numbers.Limbs use limb_weight, value_below
+from std.Bool use ◌||◌
+from std.Logic use inl, inr
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering
+from native.Bool use ltb, ltb-eq-false_iff, ltb-eq-true_iff
+from native.List use get_or, get_or-eq_default, length
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+
+order-same : (x : ℕ) → order_of x x ≡ Equal
+order-same x = rw ((ltb-eq-false_iff x x).1 (omega only)) refl
+
+order-less : (x y : ℕ) → x < y → order_of x y ≡ Less
+order-less x y lt = rw ((ltb-eq-true_iff x y).1 lt) refl
+
+order-greater : (x y : ℕ) → y < x → order_of x y ≡ Greater
+order-greater x y gt = rw ((ltb-eq-false_iff x y).1 (omega only gt), (ltb-eq-true_iff y x).1 gt) refl
+
+pub limbs-bit_length-returns {𝓁} : limbs-bit_length-returns-goal {𝓁}
+limbs-bit_length-returns known =
+    let inv = known.loop-i.invariant in
+    bits-none known.args.limbs.now known.loop-i.i known.loop-i-test.is inv.1
+
+pub limbs-bit_length-returns-then-top-ne0 {𝓁} : limbs-bit_length-returns-then-top-ne0-goal {𝓁}
+limbs-bit_length-returns-then-top-ne0 known =
+    let inv = known.loop-i.invariant in
+    let top = known.element-limbs.value in
+    let nz : 0 < top = omega only known.if-top-ne0.is in
+    bits-top known.args.limbs.now known.loop-i.i top known.leading_zeros.result known.requires.0
+      known.loop-i-test.is inv.0 inv.1
+      (found known.args.limbs.now (known.loop-i.i - 1) known.element-limbs.is) nz
+      (known.leading_zeros.ensures.value.above_one nz)
+
+pub limbs-compare-returns {𝓁} : limbs-compare-returns-goal {𝓁}
+limbs-compare-returns known =
+    let inv = known.loop-i.invariant in
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let m = min (length a) (length b) in
+    rw (all-agree a b known.loop-i.i m known.loop-i-test.is inv.1) (sym (order-same (value_below b m)))
+
+pub limbs-compare-returns-then-a-b {𝓁} : limbs-compare-returns-then-a-b-goal {𝓁}
+limbs-compare-returns-then-a-b known =
+    let inv = known.loop-i.invariant in
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let m = min (length a) (length b) in
+    let i = known.loop-i.i in
+    let pos = known.loop-i-test.is in
+    let ai = found a (i - 1) known.element-a.is in
+    let bi = found b (i - 1) known.element-b.is in
+    elim known.if-a-b-then-a-b.branch [
+        inl w ↦
+          let lt : get_or b (i - 1) 0 < get_or a (i - 1) 0 = rw (ai, bi) w.if-a-b-then-a-b.is in
+          w.value-is ∙ sym (order-greater (value_below a m) (value_below b m)
+            (top-differs b a i m known.requires.1 pos inv.0 (λ j low high. sym (inv.1 j low high)) lt))
+      | inr w ↦
+          let lt : get_or a (i - 1) 0 < get_or b (i - 1) 0 =
+            rw (ai, bi) (omega only (w.if-a-b-then-a-b.is, known.if-a-b.is)) in
+          w.value-is ∙ sym (order-less (value_below a m) (value_below b m)
+            (top-differs a b i m known.requires.0 pos inv.0 inv.1 lt)) ]
+
+pub limbs-sub_in_place-loop-i-init {𝓁} : limbs-sub_in_place-loop-i-init-goal {𝓁}
+limbs-sub_in_place-loop-i-init known = subtracting-start known.args.a.old known.args.b.now known.requires.0
+
+pub limbs-sub_in_place-loop-i-preserved {𝓁} : limbs-sub_in_place-loop-i-preserved-goal {𝓁}
+limbs-sub_in_place-loop-i-preserved known =
+    let L = known.loop-i in
+    let i = L.i in
+    let b = known.args.b.now in
+    let x = known.element-a.value in
+    let y = known.if-i-len.bi in
+    let xi : get_or L.a i 0 ≡ x = found L.a i known.element-a.is in
+    let yi : get_or b i 0 ≡ y = elim known.if-i-len.branch [
+        inl w ↦ found b i w.element-b.is ∙ sym w.bi-is
+      | inr w ↦ get_or-eq_default b 0 {n = i} (omega only (w.if-i-len.is, known.len-2.ensures.value)) ∙ sym w.bi-is ] in
+    let d1 = known.overflowing_sub-d1 in
+    let d2 = known.overflowing_sub-d2 in
+    let b2e : known.after-if-o1.value ≡ (d1.result.1 || d2.result.1) = elim known.after-if-o1.branch [
+        inl w ↦ w.value-is ∙ elim w.after-if-o1-2.branch [
+            inl v ↦ or-true d1.result.1 d2.result.1 v.if-o1.is
+          | inr v ↦ or-second d1.result.1 d2.result.1 v.if-o1.is v.if-o2.is ]
+      | inr w ↦ w.value-is ∙ or-false d1.result.1 d2.result.1 w.if-o1.is w.if-o2.is ] in
+    let word = sub-word x y _ d1.result.0 d2.result.0 d1.result.1 d2.result.1 L.borrow known.after-if-o1.value
+      known.ranges-a.value known.ranges-if-i-len.bi (bit-cond L.borrow)
+      d1.ensures.value d1.ensures.overflow d2.ensures.value d2.ensures.overflow b2e in
+    let diff : d2.result.0 + get_or b i 0 + bit L.borrow ≡ get_or L.a i 0 + bit known.after-if-o1.value * 2 ^ 64 =
+      rw (xi, yi) word in
+    let inside : i < length L.a = omega only (known.loop-i-test.is, known.len.ensures.value) in
+    rw known.i.is
+      (subtracting-step known.args.a.old L.a b i d2.result.0 L.borrow known.after-if-o1.value inside
+        d2.range-field-0 diff L.invariant)
+
+pub limbs-add_in_place-loop-i-init {𝓁} : limbs-add_in_place-loop-i-init-goal {𝓁}
+limbs-add_in_place-loop-i-init known = adding-start known.args.a.old known.args.b.now known.requires.0
+
+pub limbs-add_in_place-loop-i-preserved {𝓁} : limbs-add_in_place-loop-i-preserved-goal {𝓁}
+limbs-add_in_place-loop-i-preserved known =
+    let L = known.loop-i in
+    let i = L.i in
+    let b = known.args.b.now in
+    let x = known.element-a.value in
+    let y = known.if-i-len.bi in
+    let xi : get_or L.a i 0 ≡ x = found L.a i known.element-a.is in
+    let yi : get_or b i 0 ≡ y = elim known.if-i-len.branch [
+        inl w ↦ found b i w.element-b.is ∙ sym w.bi-is
+      | inr w ↦ get_or-eq_default b 0 {n = i} (omega only (w.if-i-len.is, known.len-2.ensures.value)) ∙ sym w.bi-is ] in
+    let s1 = known.overflowing_add-s1 in
+    let s2 = known.overflowing_add-s2 in
+    let c2e : known.after-if-o1.value ≡ (s1.result.1 || s2.result.1) = elim known.after-if-o1.branch [
+        inl w ↦ w.value-is ∙ elim w.after-if-o1-2.branch [
+            inl v ↦ or-true s1.result.1 s2.result.1 v.if-o1.is
+          | inr v ↦ or-second s1.result.1 s2.result.1 v.if-o1.is v.if-o2.is ]
+      | inr w ↦ w.value-is ∙ or-false s1.result.1 s2.result.1 w.if-o1.is w.if-o2.is ] in
+    let word = add-word x y _ s1.result.0 s2.result.0 s1.result.1 s2.result.1 L.carry known.after-if-o1.value
+      known.ranges-a.value known.ranges-if-i-len.bi (bit-cond L.carry)
+      s1.ensures.value s1.ensures.overflow s2.ensures.value s2.ensures.overflow c2e in
+    let sum : s2.result.0 + bit known.after-if-o1.value * 2 ^ 64 ≡ get_or L.a i 0 + get_or b i 0 + bit L.carry =
+      rw (xi, yi) word in
+    let inside : i < length L.a = omega only (known.loop-i-test.is, known.len.ensures.value) in
+    rw known.i.is
+      (adding-step known.args.a.old L.a b i s2.result.0 L.carry known.after-if-o1.value inside
+        s2.range-field-0 sum L.invariant)
+
+-- ---- limbs_of
+
+pub limbs-limbs_of-loop-start-preserved {𝓁} : limbs-limbs_of-loop-start-preserved-goal {𝓁}
+limbs-limbs_of-loop-start-preserved known =
+    let be = known.args.be.now in
+    let s = known.loop-start.start in
+    let inv = known.loop-start.invariant in
+    let lt : s < length be = omega only (known.if-start-len.is, known.len.ensures.value) in
+    let z : get_or be s 0 ≡ 0 = found be s known.element-be.is ∙ known.if-be-eq0.is in
+    rw known.start.is (omega only lt, drop-zero-step be s lt z ∙ inv.1)
+
+pub limbs-limbs_of-returns-then-count-max-clause-none {𝓁} : limbs-limbs_of-returns-then-count-max-clause-none-goal {𝓁}
+limbs-limbs_of-returns-then-count-max-clause-none known _ =
+    let be = known.args.be.now in
+    let s = known.loop-start.start in
+    let inv = known.loop-start.invariant in
+    let bytes = known.bytes.result in
+    let bl : bytes + s ≡ length be = omega only (known.bytes.is, known.len-2.ensures.value, inv.0) in
+    let dc : known.div_ceil-count.result ≡ (bytes + 7) / 8 = known.div_ceil-count.ensures.value ∙ div-ceil-eight bytes in
+    let many : 8 * known.args.max < bytes = omega only (dc, known.if-count-max.is) in
+    elim known.not-then-start-len.branch [
+        inl w ↦ omega only (w.if-start-len.is, known.len.ensures.value, bl, many)
+      | inr w ↦
+          let lt : s < length be = omega only (w.if-start-len.is, known.len.ensures.value) in
+          let top : 1 ≤ get_or be s 0 = rw (found be s w.element-be.is) (omega only w.if-be-eq0.is) in
+          let lead = lead-weight be s lt top in
+          let e : 256 ^ (length be - s - 1) ≡ 256 ^ (bytes - 1) = ap (λ k. 256 ^ k) (omega only bl) in
+          too-many known.args.max bytes (of_big_endian be) many (omega only (lead, e, inv.1)) ]
+
+pub limbs-limbs_of-loop-i-init {𝓁} : limbs-limbs_of-loop-i-init-goal {𝓁}
+limbs-limbs_of-loop-i-init known =
+    let be = known.args.be.now in
+    let s = known.loop-start.start in
+    let inv = known.loop-start.invariant in
+    let bytes = known.bytes.result in
+    let count = known.div_ceil-count.result in
+    let out = known.vec!from_zero-out in
+    let bl : s + bytes ≡ length be = omega only (known.bytes.is, known.len-2.ensures.value, inv.0) in
+    let dc : count ≡ (bytes + 7) / 8 = known.div_ceil-count.ensures.value ∙ div-ceil-eight bytes in
+    let top : s < length be → 1 ≤ get_or be s 0 = λ lt. elim known.not-then-start-len.branch [
+        inl w ↦ omega only (w.if-start-len.is, known.len.ensures.value, lt)
+      | inr w ↦ rw (found be s w.element-be.is) (omega only w.if-be-eq0.is) ] in
+    (bl, dc, known.if-count-max.is, inv.1, top,
+      rw out.ensures.elements (zeros-fit count), out.ensures.len, omega only,
+      rw out.ensures.elements (zeros-number count ∙ sym (nothing-read be)),
+      rw out.ensures.elements (omega only (zeros-number count)))
+
+pub limbs-limbs_of-overflow_add-deref_mut {𝓁} : limbs-limbs_of-overflow_add-deref_mut-goal {𝓁}
+limbs-limbs_of-overflow_add-deref_mut known =
+    let inv = known.loop-i.invariant in
+    let out = known.loop-i.out in
+    let i = known.loop-i.i in
+    let byte = known.byte.result in
+    let ev : get_or out (i / 8) 0 ≡ known.element-value.value =
+      sym (ap (λ l. get_or l (i / 8) 0) known.deref_mut.ensures.before)
+        ∙ found known.deref_mut.result.old (i / 8) known.element-value.is in
+    let inside : i / 8 < length out = omega only (inv.6, inv.1, known.loop-i-test.is) in
+    let free = slot-free out i inv.5 inside inv.9 in
+    let b : byte < 256 = omega only (known.byte.is, known.ranges-be.value) in
+    let sum = slot-sum (get_or out (i / 8) 0) byte (i % 8) (omega only) free b in
+    let m : byte * 2 ^ (8 * (i % 8)) % 2 ^ 64 ≡ byte * 2 ^ (8 * (i % 8)) = mod-eq_of_lt (omega only sum) in
+    omega only (sum, m, ev)
+
+pub limbs-limbs_of-loop-i-preserved {𝓁} : limbs-limbs_of-loop-i-preserved-goal {𝓁}
+limbs-limbs_of-loop-i-preserved known =
+    let be = known.args.be.now in
+    let inv = known.loop-i.invariant in
+    let out = known.loop-i.out in
+    let i = known.loop-i.i in
+    let byte = known.byte.result in
+    let old = get_or out (i / 8) 0 in
+    let piece = byte * 2 ^ (8 * (i % 8)) in
+    let before = known.deref_mut.ensures.before in
+    let ev : old ≡ known.element-value.value =
+      sym (ap (λ l. get_or l (i / 8) 0) before) ∙ found known.deref_mut.result.old (i / 8) known.element-value.is in
+    let inside : i / 8 < length out = omega only (inv.6, inv.1, known.loop-i-test.is) in
+    let free = slot-free out i inv.5 inside inv.9 in
+    let b : byte < 256 = omega only (known.byte.is, known.ranges-be.value) in
+    let sum = slot-sum old byte (i % 8) (omega only) free b in
+    let m : piece % 2 ^ 64 ≡ piece = mod-eq_of_lt (omega only sum) in
+    let nw : known.borrow-deref_mut.new ≡ set out (i / 8) (old + piece) =
+      sym known.deref_mut.ensures.after ∙ known.end-value
+        ∙ ap (λ l. set l (i / 8) (known.element-value.value + piece % 2 ^ 64)) before
+        ∙ ap (λ v. set out (i / 8) (v + piece % 2 ^ 64)) (sym ev)
+        ∙ ap (λ p. set out (i / 8) (old + p)) m in
+    let lt : i < length be = omega only (inv.0, inv.7, known.loop-i-test.is) in
+    let g : get_or be (length be - 1 - i) 0 ≡ byte =
+      sym (ap (λ k. get_or be (k - 1 - i) 0) known.len-3.ensures.value) ∙ found be _ known.element-be.is ∙ sym known.byte.is in
+    let step = reading-step out i byte inside in
+    let value = reading-value-step be i lt in
+    let gw : get_or be (length be - 1 - i) 0 * 256 ^ i ≡ byte * 256 ^ i = ap (λ x. x * 256 ^ i) g in
+    rw known.i.is (rw nw
+      (inv.0, inv.1, inv.2, inv.3, inv.4,
+        set-fits out (i / 8) (old + piece) inv.5 sum,
+        length-set out (i / 8) (old + piece) ∙ inv.6,
+        omega only known.loop-i-test.is,
+        omega only (step, value, gw, inv.8),
+        omega only (step, read-bound (number out) byte i inv.9 b)))
+
+pub limbs-limbs_of-returns-clause-some {𝓁} : limbs-limbs_of-returns-clause-some-goal {𝓁}
+limbs-limbs_of-returns-clause-some known other e =
+    let be = known.args.be.now in
+    let inv = known.loop-i.invariant in
+    let out = known.loop-i.out in
+    let bytes = known.bytes.result in
+    let done : known.loop-i.i ≡ bytes = omega only (known.loop-i-test.is, inv.7) in
+    let s = known.loop-start.start in
+    let start : drop (length be - known.loop-i.i) be ≡ drop s be = ap (λ k. drop k be) (omega only (done, inv.0)) in
+    let value : number out ≡ of_big_endian be = inv.8 ∙ ap of_big_endian start ∙ inv.3 in
+    let top : 0 < length out → limb_weight (length out - 1) ≤ of_big_endian be = λ pos.
+      let lt : s < length be = omega only (pos, inv.6, inv.1, inv.0) in
+      let lead = lead-weight be s lt (inv.4 lt) in
+      let ex : 256 ^ (length be - s - 1) ≡ 256 ^ (bytes - 1) = ap (λ k. 256 ^ k) (omega only inv.0) in
+      let w : limb_weight (length out - 1) ≡ limb_weight ((bytes + 7) / 8 - 1) = ap (λ k. limb_weight (k - 1)) (inv.6 ∙ inv.1) in
+      rw w (top-limb bytes (of_big_endian be) (omega only (pos, inv.6, inv.1)) (omega only (lead, ex, inv.3))) in
+    rw (← (some_inj.0 e))
+      (record { fit = inv.5; same = value; few = omega only (inv.6, inv.2); top = top })

@@ -1,0 +1,138 @@
+//! Numbers as little-endian 64-bit limbs: reading big-endian bytes, the bit length, the
+//! comparison, and adding or subtracting in place. Each says what it computes in terms of
+//! `number` (the value of a list of limbs) and `of_big_endian` (the value of bytes).
+
+use std::cmp::Ordering;
+
+ghost { from Rattle.core.specs.Numbers.Limbs use AreLimbs, limb_weight, number, value_below };
+ghost { from Rattle.core.specs.Numbers.Bits use of_big_endian };
+
+/// The limbs of a big-endian number, with leading zeros dropped, or None when it needs
+/// more than `max` limbs.
+#[total]
+pub fn limbs_of(be: &[u8], max: usize) -> Option<Vec<u64>>
+    ensures some { (out : List ℕ) → result ≡ Some out → specs.IsLimbsOf (of_big_endian be.now) max out }
+    ensures none { result ≡ None → limb_weight max ≤ of_big_endian be.now }
+{
+    let mut start = 0;
+    while start < be.len() && be[start] == 0 {
+        start += 1;
+    }
+    let bytes = be.len() - start;
+    let count = bytes.div_ceil(8);
+    if count > max {
+        return None;
+    }
+    let mut out = vec![0u64; count];
+    let mut i = 0;
+    while i < bytes {
+        // Byte i from the end goes to limb i / 8, at bit 8 × (i % 8). The bits there are
+        // still 0, so adding is the twin's `|=`.
+        let byte = be[be.len() - 1 - i] as u64;
+        out[i / 8] += byte << (8 * (i % 8));
+        i += 1;
+    }
+    Some(out)
+}
+
+/// The number of bits of a number: the least b with value < 2^b.
+#[total]
+pub fn bit_length(limbs: &[u64]) -> usize
+    requires { AreLimbs limbs.now × (length limbs.now ≤ 128) }
+    ensures { specs.IsBitLength (number limbs.now) result }
+    ensures small { result ≤ 64 * length limbs.now }
+{
+    let mut i = limbs.len();
+    while i > 0 {
+        let top = limbs[i - 1];
+        if top != 0 {
+            return (i - 1) * 64 + (64 - top.leading_zeros() as usize);
+        }
+        i -= 1;
+    }
+    0
+}
+
+/// Compares two numbers over the shorter length (the callers' are equally long).
+#[total]
+pub fn compare(a: &[u64], b: &[u64]) -> Ordering
+    requires { AreLimbs a.now × AreLimbs b.now }
+    ensures {
+        result ≡ specs.order_of (value_below a.now (min (length a.now) (length b.now)))
+            (value_below b.now (min (length a.now) (length b.now)))
+    }
+{
+    let mut i = if a.len() < b.len() { a.len() } else { b.len() };
+    while i > 0 {
+        if a[i - 1] != b[i - 1] {
+            return if a[i - 1] > b[i - 1] {
+                Ordering::Greater
+            } else {
+                Ordering::Less
+            };
+        }
+        i -= 1;
+    }
+    Ordering::Equal
+}
+
+/// Whether a is below b, over the shorter length: the twin's `compare(a, b) == Ordering::Less`.
+#[total]
+pub fn below(a: &[u64], b: &[u64]) -> bool
+    requires { AreLimbs a.now × AreLimbs b.now }
+    ensures {
+        result ≡ ltb (value_below a.now (min (length a.now) (length b.now)))
+            (value_below b.now (min (length a.now) (length b.now)))
+    }
+{
+    match compare(a, b) {
+        Ordering::Less => true,
+        _ => false,
+    }
+}
+
+/// a -= b over the length of `a` (limbs of b past it are ignored); returns the borrow out.
+#[total]
+pub fn sub_in_place(a: &mut [u64], b: &[u64]) -> bool
+    requires { AreLimbs a.old × AreLimbs b.now }
+    ensures room { AreLimbs a.new }
+    ensures value {
+        number a.new + value_below b.now (length a.old)
+        ≡ number a.old + specs.bit result * limb_weight (length a.old)
+    }
+{
+    let mut borrow = false;
+    let mut i = 0;
+    while i < a.len() {
+        let bi = if i < b.len() { b[i] } else { 0 };
+        let (d1, o1) = a[i].overflowing_sub(bi);
+        let (d2, o2) = d1.overflowing_sub(borrow as u64);
+        a[i] = d2;
+        borrow = o1 || o2;
+        i += 1;
+    }
+    borrow
+}
+
+/// a += b over the length of `a` (limbs of b past it are ignored); returns the carry out.
+#[total]
+pub fn add_in_place(a: &mut [u64], b: &[u64]) -> bool
+    requires { AreLimbs a.old × AreLimbs b.now }
+    ensures room { AreLimbs a.new }
+    ensures value {
+        number a.new + specs.bit result * limb_weight (length a.old)
+        ≡ number a.old + value_below b.now (length a.old)
+    }
+{
+    let mut carry = false;
+    let mut i = 0;
+    while i < a.len() {
+        let bi = if i < b.len() { b[i] } else { 0 };
+        let (s1, o1) = a[i].overflowing_add(bi);
+        let (s2, o2) = s1.overflowing_add(carry as u64);
+        a[i] = s2;
+        carry = o1 || o2;
+        i += 1;
+    }
+    carry
+}

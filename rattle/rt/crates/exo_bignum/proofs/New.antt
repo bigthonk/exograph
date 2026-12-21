@@ -1,0 +1,145 @@
+-- The goals of Modulus::new: what it refuses, and the invariant of what it makes.
+
+from RattleGenerated.Prelude use Err, Ok, Result, ThisTarget
+mod New ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌*◌, ◌^◌, ◌<◌, ◌≤◌
+from Rattle.exo_bignum_rt.crate.needs use
+    modulus-impl-Modulus-new-returns-in-None-clause-err-goal, modulus-impl-Modulus-new-returns-then-bits-lt2-clause-err-goal,
+    modulus-impl-Modulus-new-r_squared-r2-requires-goal, modulus-impl-Modulus-new-invariant_of-result-goal,
+    modulus-impl-Modulus-new-returns-clause-ok-goal
+from Rattle.exo_bignum_rt.crate.proofs.Mont use pos
+from Rattle.exo_bignum_rt.crate.invariants.Values use found, number-parity, value_below-zero, value_fits, weight_in_bits
+from Rattle.exo_bignum_rt.specs use IsBitLength, IsLimbsOf, IsModulus, IsModulusOf, IsValid, mod_of
+from Rattle.core.specs.Numbers.Limbs use AreLimbs, limb_weight, number, value_below
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from native.Bits use two-pow-le-two-pow
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
+from native.List use get_or, length
+from native.Nat use mod-lt
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.List use List
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Taking a Result apart.
+abbrev unerr : {A E : Type 0} → E → Result A E → E
+unerr d (Ok _) = d
+unerr d (Err e) = e
+
+abbrev unok : {A E : Type 0} → A → Result A E → A
+unok d (Ok a) = a
+unok d (Err _) = d
+
+-- A number that is not even is odd.
+odd-of : (v : ℕ) → v % 2 ≢ 0 → v % 2 ≡ 1
+odd-of v h =
+    let small = mod-lt v {m = 2} (omega only) in
+    let cases : (v % 2 ≡ 0) ⊎ (v % 2 ≡ 1) = omega only small in
+    elim cases [ inl z ↦ absurd (h z) | inr o ↦ o ]
+
+-- Limbs of no more than 128 hold less than 2^8192.
+under-max : (m : List ℕ) → AreLimbs m → length m ≤ 128 → number m < 2 ^ 8192
+under-max m fit few =
+    let w : limb_weight (length m) ≤ limb_weight 128 =
+      rw (weight_in_bits (length m), weight_in_bits 128) (two-pow-le-two-pow (64 * length m) (64 * 128) (omega only few)) in
+    omega only (value_fits m (length m) fit, w, weight_in_bits 128)
+
+-- 2 bits or more: at least 2.
+two-up : (n bits : ℕ) → IsBitLength n bits → 2 ≤ bits → 2 ≤ n
+two-up n bits width two =
+    let low : 2 ^ 1 ≤ 2 ^ (bits - 1) = two-pow-le-two-pow 1 (bits - 1) (omega only two) in
+    omega only (low, width.1 (omega only two))
+
+-- What new's checks show of m, and the modulus they make.
+modulus-of : (V : ℕ) (m : List ℕ) (bits : ℕ) → IsLimbsOf V 128 m → 1 ≤ length m → number m % 2 ≡ 1
+    → IsBitLength (number m) bits → 2 ≤ bits → IsModulusOf V (mod_of m bits)
+modulus-of V m bits lo some odd width two =
+    let big : 2 ≤ number m = two-up (number m) bits width two in
+    record {
+      value = lo.same;
+      valid = (rw lo.same at odd, omega only (lo.same, odd, big), omega only (lo.same, under-max m lo.fit lo.few));
+      width = rw lo.same at width;
+      limbs = (lo.top (omega only some), omega only (lo.same, value_fits m (length m) lo.fit), some);
+    }
+
+pub modulus-impl-Modulus-new-returns-in-None-clause-err {𝓁} : modulus-impl-Modulus-new-returns-in-None-clause-err-goal {𝓁}
+modulus-impl-Modulus-new-returns-in-None-clause-err known e h =
+    let over = known.limbs_of.ensures.none known.in-None.is in
+    (sym (ap (unerr e) h), λ valid. omega only (over, valid.2, weight_in_bits 128))
+
+pub modulus-impl-Modulus-new-returns-then-bits-lt2-clause-err {𝓁} : modulus-impl-Modulus-new-returns-then-bits-lt2-clause-err-goal {𝓁}
+modulus-impl-Modulus-new-returns-then-bits-lt2-clause-err known e h =
+    let m = known.in-Some.field-0 in
+    let lo = known.limbs_of.ensures.some m known.in-Some.is in
+    let V = of_big_endian known.args.be.now in
+    let width = rw known.deref.ensures.value at known.bit_length-bits.ensures.value in
+    (sym (ap (unerr e) h), λ valid. elim known.after-if-is_empty-2.branch [
+        inl w ↦ elim w.after-if-is_empty-3.branch [
+            inl v ↦
+              let empty : length m ≡ 0 = (eqb-eq-true_iff (length m) 0).0 (sym known.is_empty.ensures.value ∙ v.if-is_empty.is) in
+              let none : number m ≡ 0 = ap (value_below m) empty ∙ value_below-zero m in
+              omega only (none, lo.same, valid.1)
+          | inr v ↦
+              let first : get_or m 0 0 ≡ v.element-value.value =
+                rw v.deref-else-is_empty.ensures.value at (found v.deref-else-is_empty.result.now 0 v.element-value.is) in
+              omega only (number-parity m, first, v.if-deref-eq0.is, lo.same, valid.0) ]
+      | inr w ↦
+          let few : 2 ^ known.bit_length-bits.result ≤ 2 ^ 1 =
+            two-pow-le-two-pow known.bit_length-bits.result 1 (omega only w.if-bits-lt2.is) in
+          omega only (few, width.0, lo.same, valid.1) ])
+
+pub modulus-impl-Modulus-new-r_squared-r2-requires {𝓁} : modulus-impl-Modulus-new-r_squared-r2-requires-goal {𝓁}
+modulus-impl-Modulus-new-r_squared-r2-requires known =
+    let m = known.in-Some.field-0 in
+    let lo = known.limbs_of.ensures.some m known.in-Some.is in
+    let width = rw known.deref.ensures.value at known.bit_length-bits.ensures.value in
+    let some : 1 ≤ length m =
+      pos (length m) ((eqb-eq-false_iff (length m) 0).0 (sym known.is_empty.ensures.value ∙ known.if-is_empty.is)) in
+    rw known.deref-3.ensures.value
+      (lo.fit, some, lo.few, two-up (number m) known.bit_length-bits.result width (omega only known.if-bits-lt2.is))
+
+pub modulus-impl-Modulus-new-invariant_of-result {𝓁} : modulus-impl-Modulus-new-invariant_of-result-goal {𝓁}
+modulus-impl-Modulus-new-invariant_of-result known =
+    let m = known.in-Some.field-0 in
+    let lo = known.limbs_of.ensures.some m known.in-Some.is in
+    let width = rw known.deref.ensures.value at known.bit_length-bits.ensures.value in
+    let some : 1 ≤ length m =
+      pos (length m) ((eqb-eq-false_iff (length m) 0).0 (sym known.is_empty.ensures.value ∙ known.if-is_empty.is)) in
+    let first : get_or m 0 0 ≡ known.element-value.value =
+      rw known.deref-else-is_empty.ensures.value at (found known.deref-else-is_empty.result.now 0 known.element-value.is) in
+    let first2 : get_or m 0 0 ≡ known.element-value-2.value =
+      rw known.deref-2.ensures.value at (found known.deref-2.result.now 0 known.element-value-2.is) in
+    let odd : number m % 2 ≡ 1 =
+      omega only (number-parity m, first, odd-of known.element-value.value known.if-deref-eq0.is) in
+    let two = two-up (number m) known.bit_length-bits.result width (omega only known.if-bits-lt2.is) in
+    let r2 = known.r_squared-r2 in
+    let room = rw known.deref-3.ensures.value at r2.ensures.room in
+    let r2v = rw known.deref-3.ensures.value at r2.ensures.value in
+    record { valid = record {
+      fit = lo.fit;
+      some = some;
+      few = lo.few;
+      odd = odd;
+      big = omega only (odd, two);
+      top = omega only (lo.top (omega only some), lo.same);
+      inverse = rw first2 known.neg_inverse-m_inv.ensures.value;
+      r2_fit = room.0;
+      r2_length = room.1;
+      r2_value = r2v;
+      width = width;
+    } }
+
+pub modulus-impl-Modulus-new-returns-clause-ok {𝓁} : modulus-impl-Modulus-new-returns-clause-ok-goal {𝓁}
+modulus-impl-Modulus-new-returns-clause-ok known md h =
+    let m = known.in-Some.field-0 in
+    let lo = known.limbs_of.ensures.some m known.in-Some.is in
+    let width = rw known.deref.ensures.value at known.bit_length-bits.ensures.value in
+    let some : 1 ≤ length m =
+      pos (length m) ((eqb-eq-false_iff (length m) 0).0 (sym known.is_empty.ensures.value ∙ known.if-is_empty.is)) in
+    let first : get_or m 0 0 ≡ known.element-value.value =
+      rw known.deref-else-is_empty.ensures.value at (found known.deref-else-is_empty.result.now 0 known.element-value.is) in
+    let odd : number m % 2 ≡ 1 =
+      omega only (number-parity m, first, odd-of known.element-value.value known.if-deref-eq0.is) in
+    subst (IsModulusOf (of_big_endian known.args.be.now)) (ap (unok md) h)
+      (modulus-of (of_big_endian known.args.be.now) m known.bit_length-bits.result lo some odd width
+        (omega only known.if-bits-lt2.is))

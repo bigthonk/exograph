@@ -1,0 +1,127 @@
+-- The goals of elem and small: numbers into Montgomery form.
+
+from RattleGenerated.Prelude use Err, Ok, Result, ThisTarget
+mod Forms ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌*◌, ◌^◌, ◌<◌, ◌≤◌
+from Rattle.exo_bignum_rt.crate.needs use
+    modulus-impl-Modulus-elem-returns-in-None-clause-err-goal, modulus-impl-Modulus-elem-returns-clause-ok-goal,
+    modulus-impl-Modulus-small-returns-goal
+from Rattle.exo_bignum_rt.crate.proofs.Elems use modulus-ok
+from Rattle.exo_bignum_rt.crate.invariants.Elems use into-mont, mont-use
+from Rattle.exo_bignum_rt.crate.invariants.Facts use below-value, one-limb, set-low
+from Rattle.exo_bignum_rt.crate.invariants.Values use changed, found, limb_weight-zero, value_fits, weight_in_bits
+from Rattle.exo_bignum_rt.specs use Fits, IsOk, Mod, plain
+from Rattle.core.specs.Numbers.Limbs use AreLimbs, limb_weight, number, value_below
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from native.Bits use two-pow-le-two-pow
+from native.List use get_or, length, length-set, replicate, set
+from native.Nat use mod-eq_of_lt, mod-lt
+from std.Logic use inl, inr, ◌⊎◌
+from std.List use List
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev unerr : {A E : Type 0} → E → Result A E → E
+unerr d (Ok _) = d
+unerr d (Err e) = e
+
+abbrev unok : {A E : Type 0} → A → Result A E → A
+unok d (Ok a) = a
+unok d (Err _) = d
+
+-- R^2 modulo M, in the terms of the model.
+r2-value : (md : Mod) (m r2 : List ℕ) (bits : ℕ) → md ≡ record { value = number m; limbs = length m; bits = bits }
+    → number r2 ≡ limb_weight (2 * length m) % number m
+    → number r2 ≡ limb_weight (2 * md.limbs) % md.value
+r2-value md m r2 bits e v = subst (λ d. number r2 ≡ limb_weight (2 * d.limbs) % d.value) (sym e) v
+
+pub modulus-impl-Modulus-elem-returns-in-None-clause-err {𝓁} : modulus-impl-Modulus-elem-returns-in-None-clause-err-goal {𝓁}
+modulus-impl-Modulus-elem-returns-in-None-clause-err known e h =
+    let fs = known.fields_of-self in
+    let inv = known.invariant_of-self.valid in
+    let mv : known.args.self.now.value ≡ number fs.m = ap (λ d. d.value) fs.is in
+    let over = known.limbs_of.ensures.none known.in-None.is in
+    (sym (ap (unerr e) h),
+      omega only (mv, over, known.len.ensures.value, value_fits fs.m (length fs.m) inv.fit,
+        ap limb_weight known.len.ensures.value))
+
+pub modulus-impl-Modulus-elem-returns-clause-ok {𝓁} : modulus-impl-Modulus-elem-returns-clause-ok-goal {𝓁}
+modulus-impl-Modulus-elem-returns-clause-ok known e h =
+    let fs = known.fields_of-self in
+    let m = fs.m in
+    let inv = known.invariant_of-self.valid in
+    let md = known.args.self.now in
+    let ok : IsOk md = subst IsOk (sym fs.is) (modulus-ok m fs.m_inv fs.r2 fs.bits inv) in
+    let mv : md.value ≡ number m = ap (λ d. d.value) fs.is in
+    let ml : md.limbs ≡ length m = ap (λ d. d.limbs) fs.is in
+    let lo = known.limbs_of.ensures.some known.in-Some.field-0 known.in-Some.is in
+    let L = known.borrow-pad.new in
+    let pd = known.pad.ensures.value in
+    let lenL : length L ≡ length m = pd.1 ∙ known.len-2.ensures.value in
+    let be = rw (known.deref.ensures.value, known.deref-2.ensures.value) at known.below.ensures.value in
+    let small : number L < number m = (below-value L m known.below.result (lenL) be).1 known.if-not-below.is in
+    let fL : Fits md L = (lenL ∙ sym ml, omega only (small, mv)) in
+    let fR : Fits md fs.r2 = (inv.r2_length ∙ sym ml, omega only (mv, inv.r2_value, mod-lt (limb_weight (2 * length m)) {m = number m} (omega only inv.big))) in
+    let mm = known.mont_mul in
+    let prod = mont-use md known.deref-3.result.now known.deref-4.result.now L fs.r2 mm.result
+      known.deref-3.ensures.value known.deref-4.ensures.value fL fR mm.ensures.value in
+    let done = into-mont md L fs.r2 mm.result ok (r2-value md m fs.r2 fs.bits fs.is inv.r2_value) fL.1 mm.ensures.room.1 prod in
+    let same : number L ≡ of_big_endian known.args.be.now = pd.2 ∙ lo.same in
+    subst (λ x. Fits md x × (plain md x ≡ of_big_endian known.args.be.now)) (ap (unok e) h) (done.0, done.1 ∙ same)
+
+pub modulus-impl-Modulus-small-returns {𝓁} : modulus-impl-Modulus-small-returns-goal {𝓁}
+modulus-impl-Modulus-small-returns known =
+    let fs = known.fields_of-self in
+    let m = fs.m in
+    let inv = known.invariant_of-self.valid in
+    let md = known.args.self.now in
+    let ok : IsOk md = subst IsOk (sym fs.is) (modulus-ok m fs.m_inv fs.r2 fs.bits inv) in
+    let mv : md.value ≡ number m = ap (λ d. d.value) fs.is in
+    let ml : md.limbs ≡ length m = ap (λ d. d.limbs) fs.is in
+    let v = known.args.v in
+    let n = known.len-n.result in
+    let nm : n ≡ length m = known.len-n.ensures.value in
+    let z = known.vec!from_zero-limbs in
+    let d = known.deref_mut in
+    let X1 = known.borrow-deref_mut.new in
+    let x1e : X1 ≡ set (replicate n 0) 0 v =
+      sym d.ensures.after ∙ known.end-value ∙ ap (λ l. set l 0 v) (d.ensures.before ∙ z.ensures.elements) in
+    let x1v : number X1 ≡ v = ap number x1e ∙ set-low n v (omega only (inv.some, nm)) in
+    let lenX1 : length X1 ≡ length m = ap length x1e ∙ length-set (replicate n 0) 0 v ∙ sym (ap length z.ensures.elements) ∙ z.ensures.len ∙ nm in
+    let mpos : 0 < number m = omega only inv.big in
+    let lenL_val : (length known.if-not-below.limbs ≡ length m) × (number known.if-not-below.limbs ≡ v % number m) =
+      elim known.if-not-below.branch [
+        inl w ↦
+          let be = rw (known.deref.ensures.value, known.deref-2.ensures.value) at known.below.ensures.value in
+          let big : number m ≤ v = rw x1v at ((below-value X1 m known.below.result lenX1 be).0 w.if-not-below.is) in
+          let cases : (length m ≡ 1) ⊎ (2 ≤ length m) = omega only inv.some in
+          let one : length m ≡ 1 = elim cases [
+              inl o ↦ o
+            | inr two ↦
+                let w1 : limb_weight 1 ≤ limb_weight (length m - 1) =
+                  rw (weight_in_bits 1, weight_in_bits (length m - 1)) (two-pow-le-two-pow (64 * 1) (64 * (length m - 1)) (omega only two)) in
+                absurd (omega only (w1, inv.top, big, known.ranges.v, weight_in_bits 1)) ] in
+          let m0 : get_or m 0 0 ≡ w.element-value-2.value =
+            rw w.deref-m0.ensures.value at (found w.deref-m0.result.now 0 w.element-value-2.is) in
+          let mval : number m ≡ w.element-value-2.value = one-limb m one ∙ m0 in
+          let dt = w.deref_mut-then-not-below in
+          let x = v % w.element-value-2.value in
+          let le : known.if-not-below.limbs ≡ set X1 0 x =
+            w.limbs-is ∙ sym dt.ensures.after ∙ w.end-value-2 ∙ ap (λ l. set l 0 x) dt.ensures.before in
+          let x1g : get_or X1 0 0 ≡ v = sym (one-limb X1 (lenX1 ∙ one)) ∙ x1v in
+          let ch = changed X1 0 x (omega only (lenX1, one)) in
+          let val : number (set X1 0 x) ≡ x =
+            omega only (ch, ap (λ y. y * limb_weight 0) x1g, x1v, ap (λ y. x * y) limb_weight-zero, ap (λ y. v * y) limb_weight-zero) in
+          (ap length le ∙ length-set X1 0 x ∙ lenX1, ap number le ∙ val ∙ ap (λ k. v % k) (sym mval))
+      | inr w ↦
+          let be = rw (known.deref.ensures.value, known.deref-2.ensures.value) at known.below.ensures.value in
+          let small : v < number m = rw x1v at ((below-value X1 m known.below.result lenX1 be).1 w.if-not-below.is) in
+          (ap length w.limbs-is ∙ lenX1, ap number w.limbs-is ∙ x1v ∙ sym (mod-eq_of_lt small)) ] in
+    let L = known.if-not-below.limbs in
+    let fL : Fits md L = (lenL_val.0 ∙ sym ml, omega only (lenL_val.1, mv, mod-lt v {m = number m} mpos)) in
+    let fR : Fits md fs.r2 = (inv.r2_length ∙ sym ml, omega only (mv, inv.r2_value, mod-lt (limb_weight (2 * length m)) {m = number m} mpos)) in
+    let mm = known.mont_mul in
+    let prod = mont-use md known.deref-3.result.now known.deref-4.result.now L fs.r2 mm.result
+      known.deref-3.ensures.value known.deref-4.ensures.value fL fR mm.ensures.value in
+    let done = into-mont md L fs.r2 mm.result ok (r2-value md m fs.r2 fs.bits fs.is inv.r2_value) fL.1 mm.ensures.room.1 prod in
+    (done.0, done.1 ∙ lenL_val.1 ∙ ap (λ k. v % k) (sym mv))

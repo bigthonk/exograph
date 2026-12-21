@@ -1,0 +1,64 @@
+-- The answers to the goals that the default tactic leaves, by source file.
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Limbs
+pub mod Modulus
+pub mod Elems
+pub mod Mont
+pub mod Square
+pub mod New
+pub mod Forms
+pub mod Horner
+pub mod Bytes
+pub mod Power
+
+from Rattle.core.specs.Lemmas.Auto use with_elements
+pub from Rattle.exo_bignum_rt.crate.proofs.Limbs use
+    limbs-bit_length-returns, limbs-bit_length-returns-then-top-ne0,
+    limbs-compare-returns, limbs-compare-returns-then-a-b,
+    limbs-sub_in_place-loop-i-init, limbs-sub_in_place-loop-i-preserved,
+    limbs-add_in_place-loop-i-init, limbs-add_in_place-loop-i-preserved,
+    limbs-limbs_of-loop-start-preserved, limbs-limbs_of-returns-then-count-max-clause-none,
+    limbs-limbs_of-loop-i-init, limbs-limbs_of-overflow_add-deref_mut,
+    limbs-limbs_of-loop-i-preserved, limbs-limbs_of-returns-clause-some
+pub from Rattle.exo_bignum_rt.crate.proofs.Modulus use
+    modulus-mul_add_row-loop-j-init, modulus-mul_add_row-loop-j-preserved,
+    modulus-mul_add_row-returns-clause-room, modulus-mul_add_row-returns,
+    modulus-reduce_row-loop-j-init, modulus-reduce_row-loop-j-preserved,
+    modulus-reduce_row-returns-clause-room, modulus-reduce_row-returns,
+    modulus-neg_inverse-loop-step-init, modulus-neg_inverse-loop-step-preserved,
+    modulus-neg_inverse-returns,
+    modulus-double-loop-i-init, modulus-double-loop-i-preserved,
+    modulus-pad-loop-v-preserved
+pub from Rattle.exo_bignum_rt.crate.proofs.Elems use
+    modulus-impl-Modulus-mul-returns, modulus-impl-Modulus-add-returns,
+    modulus-impl-Modulus-sub-returns, modulus-impl-Modulus-is_zero-returns,
+    modulus-impl-Modulus-is_zero-returns-then-deref-ne0
+pub from Rattle.exo_bignum_rt.crate.proofs.Mont use
+    modulus-impl-Modulus-mont_mul-loop-i-init, modulus-impl-Modulus-mont_mul-loop-i-preserved,
+    modulus-impl-Modulus-mont_mul-loop-k-init, modulus-impl-Modulus-mont_mul-loop-k-preserved,
+    modulus-impl-Modulus-mont_mul-returns-clause-valid, modulus-impl-Modulus-mont_mul-returns
+pub from Rattle.exo_bignum_rt.crate.proofs.Square use
+    modulus-r_squared-loop-step-init, modulus-r_squared-loop-step-preserved, modulus-r_squared-returns
+pub from Rattle.exo_bignum_rt.crate.proofs.New use
+    modulus-impl-Modulus-new-returns-in-None-clause-err, modulus-impl-Modulus-new-returns-then-bits-lt2-clause-err,
+    modulus-impl-Modulus-new-r_squared-r2-requires, modulus-impl-Modulus-new-invariant_of-result,
+    modulus-impl-Modulus-new-returns-clause-ok
+pub from Rattle.exo_bignum_rt.crate.proofs.Forms use
+    modulus-impl-Modulus-elem-returns-in-None-clause-err, modulus-impl-Modulus-elem-returns-clause-ok,
+    modulus-impl-Modulus-small-returns
+pub from Rattle.exo_bignum_rt.crate.proofs.Horner use
+    modulus-impl-Modulus-elem_reduced-loop-i-init, modulus-impl-Modulus-elem_reduced-loop-i-preserved,
+    modulus-impl-Modulus-elem_reduced-returns
+pub from Rattle.exo_bignum_rt.crate.proofs.Bytes use
+    modulus-impl-Modulus-to_be_bytes-loop-i-init, modulus-impl-Modulus-to_be_bytes-loop-i-preserved,
+    modulus-impl-Modulus-to_be_bytes-returns-clause-size
+pub from Rattle.exo_bignum_rt.crate.proofs.Power use
+    modulus-impl-Modulus-pow-loop-bit-preserved, modulus-impl-Modulus-pow-loop-i-preserved,
+    modulus-impl-Modulus-pow-returns,
+    modulus-impl-Modulus-inverse_prime-loop-i-init, modulus-impl-Modulus-inverse_prime-loop-i-preserved,
+    modulus-impl-Modulus-inverse_prime-returns
+
+pub ruleset default_tactic = (with_elements)

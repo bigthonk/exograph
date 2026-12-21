@@ -1,0 +1,369 @@
+//! The Rust twin's tests, ported, and differential tests against the twin,
+//! `//rust/crates/exo_bignum`: on the same inputs both must give the same bytes.
+//!
+//! In the Rust dialect, so that a test's indices and arithmetic are checked at run time
+//! rather than proved. A test that calls the twin is `#[unconfined]`, since the twin is
+//! a Rust-dialect crate.
+
+#![dialect(Rust)]
+
+use super::*;
+
+mod vectors;
+
+fn digit(c: u8) -> u8 {
+    match c {
+        b'0'..=b'9' => c - b'0',
+        b'a'..=b'f' => c - b'a' + 10,
+        b'A'..=b'F' => c - b'A' + 10,
+        _ => panic!("bad hex digit in a test"),
+    }
+}
+
+fn h(s: &str) -> Vec<u8> {
+    let b = s.as_bytes();
+    assert!(b.len() % 2 == 0, "odd hex in a test");
+    let mut out = Vec::with_capacity(b.len() / 2);
+    let mut i = 0;
+    while i + 1 < b.len() {
+        out.push(digit(b[i]) * 16 + digit(b[i + 1]));
+        i += 2;
+    }
+    out
+}
+
+fn modulus(s: &str) -> Modulus {
+    match Modulus::new(&h(s)) {
+        Ok(m) => m,
+        Err(_) => panic!("modulus refused"),
+    }
+}
+
+fn elem(m: &Modulus, s: &str) -> Elem {
+    match m.elem(&h(s)) {
+        Ok(e) => e,
+        Err(_) => panic!("elem refused"),
+    }
+}
+
+/// A result as a number, so that the two crates' errors compare: 0 is Ok, 1 BadModulus,
+/// 2 OutOfRange.
+fn code(e: BigError) -> u8 {
+    match e {
+        BigError::BadModulus => 1,
+        BigError::OutOfRange => 2,
+    }
+}
+
+fn twin_code(e: exo_bignum::BigError) -> u8 {
+    match e {
+        exo_bignum::BigError::BadModulus => 1,
+        exo_bignum::BigError::OutOfRange => 2,
+    }
+}
+
+/// A small deterministic generator of test inputs (xorshift64).
+struct Bytes(u64);
+
+impl Bytes {
+    fn next(&mut self) -> u8 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 24) as u8
+    }
+
+    fn word(&mut self) -> u64 {
+        let mut w = 0u64;
+        for _ in 0..8 {
+            w = (w << 8) | (self.next() as u64);
+        }
+        w
+    }
+
+    fn fill(&mut self, len: usize) -> Vec<u8> {
+        let mut out = Vec::with_capacity(len);
+        for _ in 0..len {
+            out.push(self.next());
+        }
+        out
+    }
+}
+
+// ---- The twin's tests
+
+#[test]
+fn arithmetic_agrees_with_python() {
+    for k in 0..vectors::CASES.len() {
+        let (ms, a, b, prod, sum, diff, power, e) = vectors::CASES[k];
+        let m = modulus(ms);
+        let x = elem(&m, a);
+        let y = elem(&m, b);
+        assert_eq!(m.to_be_bytes(&m.mul(&x, &y)), h(prod), "a*b");
+        assert_eq!(m.to_be_bytes(&m.add(&x, &y)), h(sum), "a+b");
+        assert_eq!(m.to_be_bytes(&m.sub(&x, &y)), h(diff), "a-b");
+        assert_eq!(m.to_be_bytes(&m.pow(&x, &h(e))), h(power), "a^e");
+        // In and out of Montgomery form gives the number back, padded to the length.
+        let back = m.to_be_bytes(&x);
+        assert_eq!(back.len(), m.byte_len());
+        let mut padded = h(a);
+        while padded.len() < back.len() {
+            padded.insert(0, 0);
+        }
+        assert_eq!(back, padded, "round trip of a");
+    }
+}
+
+#[test]
+fn inverse_modulo_primes() {
+    let primes = [
+        "03",
+        "7fffffffffffffffffffffffffffffff",
+        "7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffed",
+        "ffffffff00000001000000000000000000000000ffffffffffffffffffffffff",
+        "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551",
+        "ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973",
+    ];
+    for k in 0..primes.len() {
+        let m = modulus(primes[k]);
+        let one = m.small(1);
+        let values = [1u64, 2, 0xdead_beef, u64::MAX];
+        for j in 0..values.len() {
+            let x = m.small(values[j]);
+            if m.is_zero(&x) {
+                continue;
+            }
+            assert_eq!(m.mul(&x, &m.inverse_prime(&x)), one, "x * 1/x");
+        }
+        assert!(m.is_zero(&m.inverse_prime(&m.small(0))));
+    }
+}
+
+#[test]
+fn bad_moduli_are_refused() {
+    let cases = [
+        Vec::new(),
+        vec![0u8],
+        vec![1u8],
+        vec![2u8],
+        h("ffffffffffffffffffffffffffffff00"),
+        vec![0xffu8; MAX_BITS / 8 + 1],
+    ];
+    for k in 0..cases.len() {
+        match Modulus::new(&cases[k]) {
+            Ok(_) => panic!("a bad modulus was accepted"),
+            Err(e) => assert_eq!(e, BigError::BadModulus),
+        }
+    }
+    let mut longest = vec![0xffu8; MAX_BITS / 8];
+    longest.insert(0, 0);
+    match Modulus::new(&longest) {
+        Ok(m) => assert_eq!(m.bits(), MAX_BITS, "leading zeros are dropped"),
+        Err(_) => panic!("the longest modulus was refused"),
+    }
+}
+
+#[test]
+fn numbers_not_below_the_modulus_are_refused() {
+    let m = modulus("ffffffff00000001000000000000000000000000ffffffffffffffffffffffff");
+    assert_eq!(
+        m.elem(&h("ffffffff00000001000000000000000000000000ffffffffffffffffffffffff")),
+        Err(BigError::OutOfRange)
+    );
+    assert_eq!(
+        m.elem(&h("ffffffff00000001000000000000000000000001000000000000000000000000")),
+        Err(BigError::OutOfRange)
+    );
+    assert_eq!(m.elem(&[0xffu8; 33]), Err(BigError::OutOfRange));
+    assert!(m.elem(&h("ffffffff00000001000000000000000000000000fffffffffffffffffffffffe")).is_ok());
+    let mut long_zeros = vec![0u8; 100];
+    long_zeros.push(5);
+    assert_eq!(m.elem(&long_zeros), Ok(m.small(5)), "leading zeros are allowed");
+    assert_eq!(m.elem(&[]), Ok(m.small(0)));
+}
+
+#[test]
+fn reduced_elements_wrap_around_the_modulus() {
+    let m = modulus("0b"); // 11
+    assert_eq!(m.to_be_bytes(&m.elem_reduced(&[0x01, 0x00])), vec![(256 % 11) as u8]);
+    // 40 bytes of 0xff is 2^320 - 1; 2^10 = 1 mod 11, so 2^320 = 1 and the value is 0.
+    assert_eq!(m.to_be_bytes(&m.elem_reduced(&[0xffu8; 40])), vec![0u8]);
+    // 41 bytes: 2^328 - 1 = 2^8 - 1 = 255 = 2 mod 11.
+    assert_eq!(m.to_be_bytes(&m.elem_reduced(&[0xffu8; 41])), vec![2u8]);
+    assert_eq!(m.to_be_bytes(&m.elem_reduced(&[])), vec![0u8]);
+    let n = modulus("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551");
+    let n_plus_5 = h("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632556");
+    assert_eq!(n.elem_reduced(&n_plus_5), n.small(5));
+}
+
+#[test]
+fn small_values_of_a_one_limb_modulus_are_reduced() {
+    let m = modulus("0b");
+    assert_eq!(m.small(23), m.small(1));
+    assert_eq!(m.to_be_bytes(&m.small(u64::MAX)), vec![(u64::MAX % 11) as u8]);
+}
+
+#[test]
+fn power_edge_cases() {
+    let m = modulus("7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffed");
+    let x = m.small(12345);
+    assert_eq!(m.pow(&x, &[]), m.small(1));
+    assert_eq!(m.pow(&x, &[0u8, 0, 0]), m.small(1));
+    assert_eq!(m.pow(&x, &[1u8]), x);
+    assert_eq!(m.pow(&m.small(0), &[5u8]), m.small(0));
+}
+
+// ---- Differential tests: the same inputs through both crates
+
+/// Both crates' verdict on a modulus; checks that they agree on it, its bits and byte length.
+#[unconfined]
+fn both_moduli(be: &[u8]) -> Option<(Modulus, exo_bignum::Modulus)> {
+    let mine = Modulus::new(be);
+    let theirs = exo_bignum::Modulus::new(be);
+    match (mine, theirs) {
+        (Ok(m), Ok(t)) => {
+            assert_eq!(m.bits(), t.bits(), "bits");
+            assert_eq!(m.byte_len(), t.byte_len(), "byte_len");
+            Some((m, t))
+        }
+        (Err(e), Err(f)) => {
+            assert_eq!(code(e), twin_code(f), "the twin refuses a modulus otherwise");
+            None
+        }
+        _ => panic!("the twin disagrees on whether a modulus is accepted"),
+    }
+}
+
+/// Both crates' elem of the same bytes; checks that they agree on the verdict and value.
+#[unconfined]
+fn both_elems(m: &Modulus, t: &exo_bignum::Modulus, be: &[u8]) -> Option<(Elem, exo_bignum::Elem)> {
+    match (m.elem(be), t.elem(be)) {
+        (Ok(x), Ok(y)) => {
+            assert_eq!(m.to_be_bytes(&x), t.to_be_bytes(&y), "elem");
+            Some((x, y))
+        }
+        (Err(e), Err(f)) => {
+            assert_eq!(code(e), twin_code(f), "elem error");
+            None
+        }
+        _ => panic!("the twin disagrees on whether a number is below the modulus"),
+    }
+}
+
+/// Every operation on a pair of elements, through both crates.
+#[unconfined]
+fn compare_ops(m: &Modulus, t: &exo_bignum::Modulus, x: &Elem, tx: &exo_bignum::Elem, y: &Elem, ty: &exo_bignum::Elem, exp: &[u8]) {
+    assert_eq!(m.to_be_bytes(&m.mul(x, y)), t.to_be_bytes(&t.mul(tx, ty)), "mul");
+    assert_eq!(m.to_be_bytes(&m.add(x, y)), t.to_be_bytes(&t.add(tx, ty)), "add");
+    assert_eq!(m.to_be_bytes(&m.sub(x, y)), t.to_be_bytes(&t.sub(tx, ty)), "sub");
+    assert_eq!(m.to_be_bytes(&m.sub(y, x)), t.to_be_bytes(&t.sub(ty, tx)), "sub, swapped");
+    assert_eq!(m.to_be_bytes(&m.pow(x, exp)), t.to_be_bytes(&t.pow(tx, exp)), "pow");
+    assert_eq!(m.is_zero(x), t.is_zero(tx), "is_zero");
+}
+
+#[test]
+#[unconfined]
+fn vectors_match_the_twin() {
+    for k in 0..vectors::CASES.len() {
+        let (ms, a, b, _, _, _, _, e) = vectors::CASES[k];
+        let pair = both_moduli(&h(ms));
+        assert!(pair.is_some(), "a vector's modulus was refused");
+        let (m, t) = pair.unwrap();
+        let (x, tx) = both_elems(&m, &t, &h(a)).unwrap();
+        let (y, ty) = both_elems(&m, &t, &h(b)).unwrap();
+        compare_ops(&m, &t, &x, &tx, &y, &ty, &h(e));
+        // The inputs again, read as any-length numbers and reduced.
+        let mut ab = h(a);
+        ab.extend_from_slice(&h(b));
+        assert_eq!(m.to_be_bytes(&m.elem_reduced(&ab)), t.to_be_bytes(&t.elem_reduced(&ab)), "elem_reduced");
+        // Fermat's inverse is a^(m - 2) for any odd m; the moduli up to 1024 bits keep the
+        // test quick.
+        if m.bits() <= 1024 {
+            assert_eq!(m.to_be_bytes(&m.inverse_prime(&x)), t.to_be_bytes(&t.inverse_prime(&tx)), "inverse_prime");
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+fn random_inputs_match_the_twin() {
+    let mut r = Bytes(0x9e37_79b9_7f4a_7c15);
+    for round in 0..120 {
+        // Moduli of 1 to 72 bytes, some with leading zero bytes; most odd.
+        let len = 1 + (r.next() as usize) % 72;
+        let mut be = r.fill(len);
+        if round % 7 != 0 {
+            be[len - 1] |= 1;
+        }
+        if round % 5 == 0 {
+            be.insert(0, 0);
+        }
+        let pair = both_moduli(&be);
+        if pair.is_none() {
+            continue;
+        }
+        let (m, t) = pair.unwrap();
+        // Numbers of up to two bytes more than the modulus: some below it, some not.
+        let la = (r.next() as usize) % (m.byte_len() + 3);
+        let lb = (r.next() as usize) % (m.byte_len() + 1);
+        let a = r.fill(la);
+        let b = r.fill(lb);
+        let ea = both_elems(&m, &t, &a);
+        let eb = both_elems(&m, &t, &b);
+        assert_eq!(m.to_be_bytes(&m.elem_reduced(&a)), t.to_be_bytes(&t.elem_reduced(&a)), "elem_reduced");
+        let v = r.word();
+        assert_eq!(m.to_be_bytes(&m.small(v)), t.to_be_bytes(&t.small(v)), "small");
+        let el = (r.next() as usize) % 12;
+        let exp = r.fill(el);
+        let (x, tx) = match ea {
+            Some(p) => p,
+            None => (m.elem_reduced(&a), t.elem_reduced(&a)),
+        };
+        let (y, ty) = match eb {
+            Some(p) => p,
+            None => (m.small(v), t.small(v)),
+        };
+        compare_ops(&m, &t, &x, &tx, &y, &ty, &exp);
+        if m.bits() <= 256 {
+            assert_eq!(m.to_be_bytes(&m.inverse_prime(&x)), t.to_be_bytes(&t.inverse_prime(&tx)), "inverse_prime");
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+fn edge_moduli_match_the_twin() {
+    let cases = [
+        Vec::new(),
+        vec![0u8],
+        vec![1u8],
+        vec![2u8],
+        vec![3u8],
+        vec![0u8, 0, 3],
+        vec![0xffu8; 8],
+        vec![0xffu8; 9],
+        vec![0xffu8; MAX_BITS / 8],
+        vec![0xffu8; MAX_BITS / 8 + 1],
+        h("ffffffffffffffffffffffffffffff00"),
+        h("010000000000000001"),
+    ];
+    for k in 0..cases.len() {
+        let pair = both_moduli(&cases[k]);
+        if pair.is_none() {
+            continue;
+        }
+        let (m, t) = pair.unwrap();
+        // The extremes: 0, 1, m - 1 and m itself (refused), and the largest small value.
+        let mut top = cases[k].clone();
+        let last = top.len() - 1;
+        top[last] -= 1;
+        let picks = [Vec::new(), vec![1u8], top, cases[k].clone()];
+        for j in 0..picks.len() {
+            let got = both_elems(&m, &t, &picks[j]);
+            if let Some((x, tx)) = got {
+                let (y, ty) = (m.small(u64::MAX), t.small(u64::MAX));
+                compare_ops(&m, &t, &x, &tx, &y, &ty, &[0xffu8, 0x01]);
+            }
+        }
+    }
+}

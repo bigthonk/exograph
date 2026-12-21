@@ -1,0 +1,452 @@
+//! The modulus, numbers below it in Montgomery form, and arithmetic on them.
+//!
+//! A contract sees a `Modulus` as `specs.Mod` (its value M, its limb count n and its bit
+//! length) and an `Elem` as its list of limbs. `specs.plain md e` is the number that an
+//! `Elem` stands for, e × R^-1 mod M with R = 2^(64 n), and `specs.Fits md e` says that
+//! `e` is a number below M of n limbs, as every `Elem` made by `md` is.
+
+use std::marker::Model;
+
+use crate::limbs::{add_in_place, below, bit_length, limbs_of, sub_in_place};
+use crate::{BigError, MAX_LIMBS};
+
+ghost { from Rattle.core.specs.Numbers.Limbs use AreLimbs, limb_weight, number, value_below };
+ghost { from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian };
+ghost { from native.List use get_or };
+
+/// A number below a [`Modulus`], in Montgomery form (times 2^(64 × limbs), modulo m).
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub struct Elem {
+    limbs: Vec<u64>,
+    ghost fit: { AreLimbs limbs },
+}
+
+impl Model for Elem {
+    ghost Value = { List ℕ };
+    ghost Elem = { λ limbs. limbs };
+}
+
+/// An odd modulus above 2, with what Montgomery multiplication needs.
+#[derive(Clone, Debug, Drop)]
+pub struct Modulus {
+    m: Vec<u64>,
+    /// -m^-1 modulo 2^64.
+    m_inv: u64,
+    /// R^2 modulo m, R = 2^(64 × limbs), as a plain number.
+    r2: Vec<u64>,
+    bits: usize,
+    ghost valid: { specs.IsModulus m m_inv r2 bits },
+}
+
+impl Model for Modulus {
+    ghost Value = { specs.Mod };
+    ghost Modulus = { λ m m_inv r2 bits. specs.mod_of m bits };
+}
+
+/// The low 64 bits of a 128-bit number (the twin's `x as u64`).
+#[total]
+fn low(x: u128) -> u64
+    ensures { result ≡ x % 2 ^ 64 }
+{
+    (x % 0x1_0000_0000_0000_0000) as u64
+}
+
+/// The high 64 bits of a 128-bit number (the twin's `(x >> 64) as u64`).
+#[total]
+fn high(x: u128) -> u64
+    ensures { result ≡ x / 2 ^ 64 }
+{
+    (x >> 64) as u64
+}
+
+/// t[..n + 2] = t[..n + 1] + a[..n] × bi: the multiplying half of a CIOS step. t[n + 1]
+/// is written, not read.
+#[total]
+fn mul_add_row(t: &mut [u64], a: &[u64], bi: u64, n: usize)
+    requires { AreLimbs t.old × AreLimbs a.now × (length t.old ≡ n + 2) }
+    ensures room { AreLimbs t.new }
+    ensures value { number t.new ≡ value_below t.old (n + 1) + value_below a.now n * bi }
+{
+    let wide_bi = bi as u128;
+    let mut carry: u128 = 0;
+    let mut j = 0;
+    while j < n {
+        let aj = if j < a.len() { a[j] as u128 } else { 0 };
+        // At most (2^64 - 1) + (2^64 - 1)^2 + (2^64 - 1) = 2^128 - 1.
+        let sum = t[j] as u128 + aj * wide_bi + carry;
+        t[j] = low(sum);
+        carry = sum >> 64;
+        j += 1;
+    }
+    let sum = t[n] as u128 + carry;
+    t[n] = low(sum);
+    t[n + 1] = high(sum);
+}
+
+/// t[..n + 1] = (t[..n + 2] + q × m) / 2^64, with q chosen so that the division is exact:
+/// the reducing half of a CIOS step. The top limb wraps, as the twin's does.
+#[total]
+fn reduce_row(t: &mut [u64], m: &[u64], m_inv: u64)
+    requires {
+        AreLimbs t.old × AreLimbs m.now × (1 ≤ length m.now) × (length t.old ≡ length m.now + 2)
+        × ((get_or m.now 0 0 * m_inv + 1) % 2 ^ 64 ≡ 0)
+    }
+    ensures room { AreLimbs t.new × (length t.new ≡ length t.old) }
+    ensures value { specs.Reduces (number m.now) (length m.now) (number t.old) (value_below t.new (length m.now + 1)) }
+{
+    let n = m.len();
+    let q = t[0].wrapping_mul(m_inv) as u128;
+    let first = t[0] as u128 + q * m[0] as u128;
+    let mut carry = first >> 64;
+    let mut j = 1;
+    while j < n {
+        let sum = t[j] as u128 + q * m[j] as u128 + carry;
+        t[j - 1] = low(sum);
+        carry = sum >> 64;
+        j += 1;
+    }
+    let sum = t[n] as u128 + carry;
+    t[n - 1] = low(sum);
+    t[n] = t[n + 1].wrapping_add(high(sum));
+}
+
+/// -m0^-1 modulo 2^64 by Newton's iteration: m0 is its own inverse modulo 8, and each
+/// step doubles the bits that are right (3, 6, 12, 24, 48, 96).
+#[total]
+fn neg_inverse(m0: u64) -> u64
+    requires { m0 % 2 ≡ 1 }
+    ensures { (m0 * result + 1) % 2 ^ 64 ≡ 0 }
+{
+    let mut x = m0;
+    let mut step: u32 = 0;
+    while step < 5 {
+        x = x.wrapping_mul(2u64.wrapping_sub(m0.wrapping_mul(x)));
+        step += 1;
+    }
+    x.wrapping_neg()
+}
+
+/// R^2 modulo m, R = 2^(64 × limbs): 1 doubled 2 × 64 × limbs times, modulo m.
+#[total]
+fn r_squared(m: &[u64]) -> Vec<u64>
+    requires { AreLimbs m.now × (1 ≤ length m.now) × (length m.now ≤ 128) × (2 ≤ number m.now) }
+    ensures room { AreLimbs result × (length result ≡ length m.now) }
+    ensures value { number result ≡ limb_weight (2 * length m.now) % number m.now }
+{
+    let n = m.len();
+    let mut x = vec![0u64; n];
+    // 1, below m: x stays below m, a number that is 2^step modulo m.
+    x[0] = 1;
+    let doublings = 2 * 64 * n;
+    let mut step = 0;
+    while step < doublings {
+        let carry = double(&mut x);
+        if carry != 0 || !below(&x, m) {
+            sub_in_place(&mut x, m);
+        }
+        step += 1;
+    }
+    x
+}
+
+/// x = 2x over its length; returns the bit shifted out of the top.
+#[total]
+fn double(x: &mut [u64]) -> u64
+    requires { AreLimbs x.old }
+    ensures room { AreLimbs x.new × (length x.new ≡ length x.old) × (result ≤ 1) }
+    ensures value { number x.new + result * limb_weight (length x.old) ≡ 2 * number x.old }
+{
+    let mut carry = 0u64;
+    let mut i = 0;
+    while i < x.len() {
+        let next = x[i] >> 63;
+        // The low bit of x[i] << 1 is 0, so adding is the twin's `|`.
+        x[i] = (x[i] << 1) + carry;
+        carry = next;
+        i += 1;
+    }
+    carry
+}
+
+/// Zeros appended until v has n limbs (the twin's `resize(n, 0)`).
+#[total]
+fn pad(v: &mut Vec<u64>, n: usize)
+    requires { AreLimbs v.old × (length v.old ≤ n) }
+    ensures { AreLimbs v.new × (length v.new ≡ n) × (number v.new ≡ number v.old) }
+{
+    while v.len() < n {
+        v.push(0);
+    }
+}
+
+impl Modulus {
+    /// The modulus of a big-endian number. Refuses an even number, one below 3, and one
+    /// longer than [`crate::MAX_BITS`].
+    #[total]
+    pub fn new(be: &[u8]) -> Result<Modulus, BigError>
+        ensures ok { (md : specs.Mod) → result ≡ Ok md → specs.IsModulusOf (of_big_endian be.now) md }
+        ensures err {
+            (e : _) → result ≡ Err e → (e ≡ types.BadModulus) × ¬ specs.IsValid (of_big_endian be.now)
+        }
+    {
+        let m = match limbs_of(be, MAX_LIMBS) {
+            Some(m) => m,
+            None => return Err(BigError::BadModulus),
+        };
+        let bits = bit_length(&m);
+        if m.is_empty() || m[0] % 2 == 0 || bits < 2 {
+            return Err(BigError::BadModulus);
+        }
+        let m_inv = neg_inverse(m[0]);
+        let r2 = r_squared(&m);
+        Ok(Modulus { m, m_inv, r2, bits })
+    }
+
+    /// The length of the modulus in bits.
+    #[total]
+    pub fn bits(&self) -> usize
+        ensures { result ≡ self.now.bits }
+    {
+        self.bits
+    }
+
+    /// The length of the modulus in bytes.
+    #[total]
+    pub fn byte_len(&self) -> usize
+        ensures { result ≡ specs.byte_len self.now }
+    {
+        self.bits.div_ceil(8)
+    }
+
+    /// The Montgomery product a × b × R^-1 modulo m (CIOS form).
+    #[total]
+    fn mont_mul(&self, a: &[u64], b: &[u64]) -> Vec<u64>
+        requires { AreLimbs a.now × AreLimbs b.now }
+        ensures room { AreLimbs result × (length result ≡ self.now.limbs) }
+        ensures valid { specs.IsOk self.now }
+        ensures value {
+            (length a.now ≤ self.now.limbs) → (number a.now < self.now.value) → (length b.now ≤ self.now.limbs)
+            → specs.IsMontProduct self.now (number a.now) (number b.now) (number result)
+        }
+    {
+        let n = self.m.len();
+        let mut t = vec![0u64; n + 2];
+        let mut i = 0;
+        while i < n {
+            let bi = if i < b.len() { b[i] } else { 0 };
+            mul_add_row(&mut t, a, bi, n);
+            reduce_row(&mut t, &self.m, self.m_inv);
+            i += 1;
+        }
+        let mut out = vec![0u64; n];
+        let mut k = 0;
+        while k < n {
+            out[k] = t[k];
+            k += 1;
+        }
+        if t[n] != 0 || !below(&out, &self.m) {
+            sub_in_place(&mut out, &self.m);
+        }
+        out
+    }
+
+    /// A big-endian number below the modulus, into Montgomery form. Leading zero bytes
+    /// are allowed; a value not below m is refused.
+    #[total]
+    pub fn elem(&self, be: &[u8]) -> Result<Elem, BigError>
+        ensures ok {
+            (e : List ℕ) → result ≡ Ok e
+            → specs.Fits self.now e × (specs.plain self.now e ≡ of_big_endian be.now)
+        }
+        ensures err {
+            (e : _) → result ≡ Err e → (e ≡ types.OutOfRange) × (self.now.value ≤ of_big_endian be.now)
+        }
+    {
+        let mut limbs = match limbs_of(be, self.m.len()) {
+            Some(l) => l,
+            None => return Err(BigError::OutOfRange),
+        };
+        pad(&mut limbs, self.m.len());
+        if !below(&limbs, &self.m) {
+            return Err(BigError::OutOfRange);
+        }
+        Ok(Elem {
+            limbs: self.mont_mul(&limbs, &self.r2),
+        })
+    }
+
+    /// A big-endian number of any length, reduced modulo m, into Montgomery form. For
+    /// a hash taken as a number (ECDSA), which may be at or above the group order.
+    #[total]
+    pub fn elem_reduced(&self, be: &[u8]) -> Elem
+        ensures {
+            specs.Fits self.now result × (specs.plain self.now result ≡ of_big_endian be.now % self.now.value)
+        }
+    {
+        // Horner over bytes, in Montgomery form: acc = acc × 256 + byte.
+        let n = self.m.len();
+        let mut acc = Elem {
+            limbs: vec![0u64; n],
+        };
+        let base = self.small(256);
+        let mut i = 0;
+        while i < be.len() {
+            acc = self.mul(&acc, &base);
+            acc = self.add(&acc, &self.small(be[i] as u64));
+            i += 1;
+        }
+        acc
+    }
+
+    /// A small number (below 2^64, reduced modulo m) in Montgomery form.
+    #[total]
+    pub fn small(&self, v: u64) -> Elem
+        ensures { specs.Fits self.now result × (specs.plain self.now result ≡ v % self.now.value) }
+    {
+        let n = self.m.len();
+        let mut limbs = vec![0u64; n];
+        limbs[0] = v;
+        if !below(&limbs, &self.m) {
+            // Only when m has one limb: then v % m0 is v modulo m.
+            let m0 = self.m[0];
+            limbs[0] = v % m0;
+        }
+        Elem {
+            limbs: self.mont_mul(&limbs, &self.r2),
+        }
+    }
+
+    /// The plain big-endian value of `a`, in exactly [`Modulus::byte_len`] bytes.
+    #[total]
+    pub fn to_be_bytes(&self, a: &Elem) -> Vec<u8>
+        ensures size { length result ≡ specs.byte_len self.now }
+        ensures value {
+            specs.Fits self.now a.now → result ≡ big_endian (specs.byte_len self.now) (specs.plain self.now a.now)
+        }
+    {
+        let mut one = vec![0u64; self.m.len()];
+        one[0] = 1;
+        let plain = self.mont_mul(&a.limbs, &one);
+        let len = self.byte_len();
+        let mut out = vec![0u8; len];
+        let mut i = 0;
+        while i < len {
+            let limb = if i / 8 < plain.len() { plain[i / 8] } else { 0 };
+            out[len - 1 - i] = ((limb >> (8 * (i % 8))) % 256) as u8;
+            i += 1;
+        }
+        out
+    }
+
+    /// a × b modulo m.
+    #[total]
+    pub fn mul(&self, a: &Elem, b: &Elem) -> Elem
+        ensures {
+            specs.Fits self.now a.now → specs.Fits self.now b.now
+            → specs.Fits self.now result
+              × (specs.plain self.now result ≡ specs.plain self.now a.now * specs.plain self.now b.now % self.now.value)
+        }
+    {
+        Elem {
+            limbs: self.mont_mul(&a.limbs, &b.limbs),
+        }
+    }
+
+    /// a + b modulo m.
+    #[total]
+    pub fn add(&self, a: &Elem, b: &Elem) -> Elem
+        ensures {
+            specs.Fits self.now a.now → specs.Fits self.now b.now
+            → specs.Fits self.now result
+              × (specs.plain self.now result ≡ (specs.plain self.now a.now + specs.plain self.now b.now) % self.now.value)
+        }
+    {
+        let mut out = a.limbs.clone();
+        let carry = add_in_place(&mut out, &b.limbs);
+        if carry || !below(&out, &self.m) {
+            sub_in_place(&mut out, &self.m);
+        }
+        Elem { limbs: out }
+    }
+
+    /// a - b modulo m.
+    #[total]
+    pub fn sub(&self, a: &Elem, b: &Elem) -> Elem
+        ensures {
+            specs.Fits self.now a.now → specs.Fits self.now b.now
+            → specs.Fits self.now result
+              × ((specs.plain self.now result + specs.plain self.now b.now) % self.now.value ≡ specs.plain self.now a.now)
+        }
+    {
+        let mut out = a.limbs.clone();
+        if sub_in_place(&mut out, &b.limbs) {
+            add_in_place(&mut out, &self.m);
+        }
+        Elem { limbs: out }
+    }
+
+    /// Whether a is zero.
+    #[total]
+    pub fn is_zero(&self, a: &Elem) -> bool
+        ensures { specs.Fits self.now a.now → ((result ≡ true) ↔ (specs.plain self.now a.now ≡ 0)) }
+    {
+        // Reading a field lets the proof see the modulus's invariant (m is odd).
+        let _n = self.m.len();
+        let mut i = 0;
+        while i < a.limbs.len() {
+            if a.limbs[i] != 0 {
+                return false;
+            }
+            i += 1;
+        }
+        true
+    }
+
+    /// base^exp, the exponent a big-endian number (public: the loop branches on its
+    /// bits). An empty or zero exponent gives 1.
+    #[total]
+    pub fn pow(&self, base: &Elem, exp: &[u8]) -> Elem
+        ensures {
+            specs.Fits self.now base.now
+            → specs.Fits self.now result
+              × (specs.plain self.now result ≡ specs.plain self.now base.now ^ of_big_endian exp.now % self.now.value)
+        }
+    {
+        let mut acc = self.small(1);
+        let mut i = 0;
+        while i < exp.len() {
+            let mut bit: u32 = 8;
+            while bit > 0 {
+                bit -= 1;
+                acc = self.mul(&acc, &acc);
+                if (exp[i] >> bit) % 2 == 1 {
+                    acc = self.mul(&acc, base);
+                }
+            }
+            i += 1;
+        }
+        acc
+    }
+
+    /// 1/a modulo m, for a prime m (Fermat: a^(m-2)). Zero gives zero.
+    #[total]
+    pub fn inverse_prime(&self, a: &Elem) -> Elem
+        ensures {
+            specs.Fits self.now a.now
+            → specs.Fits self.now result
+              × (specs.plain self.now result ≡ specs.plain self.now a.now ^ (self.now.value - 2) % self.now.value)
+        }
+    {
+        let mut exp = self.m.clone();
+        let two = [2u64];
+        sub_in_place(&mut exp, &two);
+        let mut be = Vec::with_capacity(exp.len() * 8);
+        let mut i = exp.len();
+        while i > 0 {
+            let bytes = exp[i - 1].to_be_bytes();
+            be.extend_from_slice(&bytes);
+            i -= 1;
+        }
+        self.pow(a, &be)
+    }
+}

@@ -1,0 +1,374 @@
+-- One turn of each loop over limbs.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bool use leb, ltb
+from std.Bool use Bool, false, true, ◌||◌
+from std.Logic use inl, inr, ◌⊎◌
+from Rattle.core.specs.Numbers.Limbs use AreLimbs, limb_weight, number, value_below
+from Rattle.exo_bignum_rt.specs use Reduces, bit
+from Rattle.exo_bignum_rt.crate.invariants.Values use changed, set-fits, value_below-set, value_fits, value_below-suc, value_below-zero, limb_weight-suc, limb_weight-zero
+from native.List use get_or, get_or-set-ne, get_or-set_same, length, length-set, set
+from native.Nat use
+    add-mod-mod, add-mul, add-mul-mod_self_right, div-add-mod, mod-eq_of_lt, mod-mod, mul-le-mul_right, mul-add, mul-le-mul, mul-mod-mod, mul-one, mul-zero, mul_assoc,
+    mul_comm, mul_left_comm, one-mul, zero-mul, add-mod_right
+from Rattle.exo_bignum_rt.crate.invariants.Math use cong-mul
+from std.List use List
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Words
+
+pub add-carry : (x y : ℕ) (c : Bool) → x < 2 ^ 64 → y < 2 ^ 64
+    → ((x + y) % 2 ^ 64 + bit c) % 2 ^ 64
+      + bit (leb (2 ^ 64) (x + y) || leb (2 ^ 64) ((x + y) % 2 ^ 64 + bit c)) * 2 ^ 64
+      ≡ x + y + bit c
+add-carry x y true sx sy = grind
+add-carry x y false sx sy = grind
+
+pub sub-borrow : (x y : ℕ) (c : Bool) → x < 2 ^ 64 → y < 2 ^ 64
+    → ((x + 2 ^ 64 - y) % 2 ^ 64 + 2 ^ 64 - bit c) % 2 ^ 64 + y + bit c
+      ≡ x + bit (ltb x y || ltb ((x + 2 ^ 64 - y) % 2 ^ 64) (bit c)) * 2 ^ 64
+sub-borrow x y true sx sy = grind
+sub-borrow x y false sx sy = grind
+
+-- ---- Adding and subtracting in place
+
+abbrev pub IsAddingIn : (old now b : List ℕ) (i : ℕ) (carry : Bool) → Type 0
+IsAddingIn old now b i carry =
+    AreLimbs now × (length now ≡ length old) × (i ≤ length old)
+    × (number now + bit carry * limb_weight i ≡ number old + value_below b i)
+
+pub adding-step : (old now b : List ℕ) (i s : ℕ) (carry carry2 : Bool)
+    → i < length now → s < 2 ^ 64
+    → s + bit carry2 * 2 ^ 64 ≡ get_or now i 0 + get_or b i 0 + bit carry
+    → IsAddingIn old now b i carry → IsAddingIn old (set now i s) b (i + 1) carry2
+adding-step old now b i s carry carry2 inside small sum (fit, same, upto, h) =
+    (set-fits now i s fit small, rw (length-set now i s) same, omega only (inside, same),
+      rw (limb_weight-suc i, value_below-suc b i)
+        (omega only (h, changed now i s inside, ap (λ k. k * limb_weight i) sum)))
+
+abbrev pub IsSubtractingIn : (old now b : List ℕ) (i : ℕ) (borrow : Bool) → Type 0
+IsSubtractingIn old now b i borrow =
+    AreLimbs now × (length now ≡ length old) × (i ≤ length old)
+    × (number now + value_below b i ≡ number old + bit borrow * limb_weight i)
+
+pub subtracting-step : (old now b : List ℕ) (i d : ℕ) (borrow borrow2 : Bool)
+    → i < length now → d < 2 ^ 64
+    → d + get_or b i 0 + bit borrow ≡ get_or now i 0 + bit borrow2 * 2 ^ 64
+    → IsSubtractingIn old now b i borrow → IsSubtractingIn old (set now i d) b (i + 1) borrow2
+subtracting-step old now b i d borrow borrow2 inside small diff (fit, same, upto, h) =
+    (set-fits now i d fit small, rw (length-set now i d) same, omega only (inside, same),
+      rw (limb_weight-suc i, value_below-suc b i)
+        (omega only (h, changed now i d inside, ap (λ k. k * limb_weight i) diff)))
+
+-- An equation in words, times a weight.
+pub lin-scale : (a b c w : ℕ) → a + b * 2 ^ 64 ≡ c → a * w + b * (w * 2 ^ 64) ≡ c * w
+lin-scale a b c w h =
+    let e : b * (w * 2 ^ 64) ≡ b * 2 ^ 64 * w = ap (λ k. b * k) (mul_comm w (2 ^ 64)) ∙ sym (mul_assoc b (2 ^ 64) w) in
+    rw e (sym (add-mul a (b * 2 ^ 64) w) ∙ ap (λ k. k * w) h)
+
+-- ---- CIOS: adding a × bi into t
+
+pub word-mul-add : (x y z w : ℕ) → x < 2 ^ 64 → y < 2 ^ 64 → z < 2 ^ 64 → w < 2 ^ 64
+    → x + y * z + w < 2 ^ 128
+word-mul-add x y z w sx sy sz sw =
+    let most : y * z ≤ (2 ^ 64 - 1) * (2 ^ 64 - 1) =
+      mul-le-mul {n₁ = y} {m₁ = z} {n₂ = 2 ^ 64 - 1} {m₂ = 2 ^ 64 - 1} (omega only sy) (omega only sz) in
+    omega only (sx, sw, most)
+
+abbrev pub IsMulAdding : (old now a : List ℕ) (bi j carry : ℕ) → Type 0
+IsMulAdding old now a bi j carry =
+    AreLimbs now × (length now ≡ length old) × (carry < 2 ^ 64)
+    × ((k : ℕ) → j ≤ k → get_or now k 0 ≡ get_or old k 0)
+    × (number now + carry * limb_weight j ≡ number old + value_below a j * bi)
+
+pub mul-adding-step : (old now a : List ℕ) (bi j carry s : ℕ)
+    → j < length now → s < 2 ^ 128
+    → s ≡ get_or now j 0 + get_or a j 0 * bi + carry
+    → IsMulAdding old now a bi j carry
+    → IsMulAdding old (set now j (s % 2 ^ 64)) a bi (j + 1) (s / 2 ^ 64)
+mul-adding-step old now a bi j carry s inside big sum (fit, same, small, kept, h) =
+    let limb = s % 2 ^ 64 in
+    let w = limb_weight j in
+    let split : s % 2 ^ 64 + s / 2 ^ 64 * 2 ^ 64 ≡ get_or now j 0 + carry + get_or a j 0 * bi =
+      omega only (sum) in
+    let scaled = lin-scale (s % 2 ^ 64) (s / 2 ^ 64) (get_or now j 0 + carry + get_or a j 0 * bi) w split in
+    let spread : (get_or now j 0 + carry + get_or a j 0 * bi) * w
+        ≡ get_or now j 0 * w + carry * w + get_or a j 0 * bi * w =
+      add-mul (get_or now j 0 + carry) (get_or a j 0 * bi) w ∙ ap (λ k. k + get_or a j 0 * bi * w) (add-mul _ _ w) in
+    let grow : (value_below a j + get_or a j 0 * w) * bi ≡ value_below a j * bi + get_or a j 0 * bi * w =
+      add-mul (value_below a j) (get_or a j 0 * w) bi
+        ∙ ap (λ k. value_below a j * bi + k) (mul_assoc _ w bi ∙ ap (λ k. get_or a j 0 * k) (mul_comm w bi) ∙ sym (mul_assoc _ bi w)) in
+    (set-fits now j limb fit (omega only), rw (length-set now j limb) same, omega only big,
+      λ k past. get_or-set-ne now j k limb 0 (λ e. omega only (e, past)) ∙ kept k (omega only past),
+      rw (limb_weight-suc j, value_below-suc a j)
+        (omega only (h, changed now j limb inside, scaled, spread, grow)))
+
+-- After the loop, the carry goes to limb n and the word above it to limb n + 1.
+pub mul-adding-end : (old now a : List ℕ) (bi n carry s : ℕ)
+    → length old ≡ n + 2 → s ≡ get_or now n 0 + carry
+    → IsMulAdding old now a bi n carry
+    → number (set (set now n (s % 2 ^ 64)) (n + 1) (s / 2 ^ 64)) ≡ value_below old (n + 1) + value_below a n * bi
+mul-adding-end old now a bi n carry s long sum (fit, same, small, kept, h) =
+    let x = s % 2 ^ 64 in
+    let y = s / 2 ^ 64 in
+    let first = changed now n x (omega only (long, same)) in
+    let second = changed (set now n x) (n + 1) y (rw (length-set now n x) (omega only (long, same))) in
+    let above : get_or (set now n x) (n + 1) 0 ≡ get_or old (n + 1) 0 =
+      get_or-set-ne now n (n + 1) x 0 (λ e. omega only e) ∙ kept (n + 1) (omega only) in
+    let whole : number old ≡ value_below old (n + 1) + get_or old (n + 1) 0 * limb_weight (n + 1) =
+      let e : length old ≡ n + 1 + 1 = omega only long in
+      ap (value_below old) e ∙ value_below-suc old (n + 1) in
+    let at_n : get_or now n 0 ≡ get_or old n 0 = kept n (omega only) in
+    let w = limb_weight n in
+    let words = lin-scale x y (get_or now n 0 + carry) w (omega only sum) in
+    let spread : (get_or now n 0 + carry) * w ≡ get_or now n 0 * w + carry * w = add-mul _ _ w in
+    let second2 = rw (limb_weight-suc n, above) at second in
+    let whole2 = rw (limb_weight-suc n) at whole in
+    omega only (first, second2, words, spread, h, whole2)
+
+-- ---- CIOS: adding q × m and shifting down a word
+
+-- q = t0 × m_inv makes t0 + q × m0 a multiple of 2^64.
+pub first-zero : (t0 m0 mi : ℕ) → (m0 * mi + 1) % 2 ^ 64 ≡ 0 → (t0 + t0 * mi % 2 ^ 64 * m0) % 2 ^ 64 ≡ 0
+first-zero t0 m0 mi inv =
+    let W = 2 ^ 64 in
+    let low : t0 * mi % W * m0 % W ≡ t0 * mi * m0 % W = cong-mul W (t0 * mi % W) (t0 * mi) m0 (mod-mod (t0 * mi) W) in
+    let gather : t0 + t0 * mi * m0 ≡ t0 * (m0 * mi + 1) =
+      grind only (mul-add, mul-one, mul_assoc, mul_comm) in
+    sym (add-mod-mod t0 (t0 * mi % W * m0) W)
+      ∙ ap (λ k. (t0 + k) % W) low
+      ∙ add-mod-mod t0 (t0 * mi * m0) W
+      ∙ ap (λ k. k % W) gather
+      ∙ sym (mul-mod-mod t0 (m0 * mi + 1) W)
+      ∙ rw inv (ap (λ k. k % W) (mul-zero t0))
+
+abbrev pub IsReducing : (T now m : List ℕ) (q i carry : ℕ) → Type 0
+IsReducing T now m q i carry =
+    AreLimbs now × (length now ≡ length T) × (i + 1 ≤ length m) × (carry < 2 ^ 64)
+    × ((k : ℕ) → i + 1 ≤ k → get_or now k 0 ≡ get_or T k 0)
+    × ((value_below now i + carry * limb_weight i) * 2 ^ 64 ≡ value_below T (i + 1) + q * value_below m (i + 1))
+
+pub reducing-start : (T m : List ℕ) (q first : ℕ)
+    → 1 ≤ length m → AreLimbs T
+    → first ≡ get_or T 0 0 + q * get_or m 0 0 → first % 2 ^ 64 ≡ 0 → first < 2 ^ 128
+    → IsReducing T T m q 0 (first / 2 ^ 64)
+reducing-start T m q first some fit sum exact big =
+    let one : (xs : List ℕ) → value_below xs (0 + 1) ≡ get_or xs 0 0 =
+      λ xs. rw (value_below-suc xs 0, value_below-zero xs, limb_weight-zero) (omega only) in
+    (fit, refl, omega only some, omega only big, λ k _. refl,
+      rw (value_below-zero T, limb_weight-zero, one T, one m) (omega only (sum, exact)))
+
+pub reducing-step : (T now m : List ℕ) (q i carry s : ℕ)
+    → i + 2 ≤ length m → length T ≡ length m + 2 → s < 2 ^ 128
+    → s ≡ get_or now (i + 1) 0 + q * get_or m (i + 1) 0 + carry
+    → IsReducing T now m q i carry
+    → IsReducing T (set now i (s % 2 ^ 64)) m q (i + 1) (s / 2 ^ 64)
+reducing-step T now m q i carry s inside long big sum (fit, same, room, small, kept, h) =
+    let x = s % 2 ^ 64 in
+    let w = limb_weight i in
+    let t1 = get_or T (i + 1) 0 in
+    let m1 = get_or m (i + 1) 0 in
+    let here : get_or now (i + 1) 0 ≡ t1 = kept (i + 1) (omega only) in
+    let written = value_below-set now i x (omega only (inside, long, same)) in
+    let words = lin-scale x (s / 2 ^ 64) (t1 + q * m1 + carry) w (omega only (sum, here)) in
+    let spread : (t1 + q * m1 + carry) * w ≡ t1 * w + q * m1 * w + carry * w =
+      add-mul (t1 + q * m1) carry w ∙ ap (λ k. k + carry * w) (add-mul t1 (q * m1) w) in
+    let t_up : t1 * (w * 2 ^ 64) ≡ t1 * w * 2 ^ 64 = sym (mul_assoc t1 w (2 ^ 64)) in
+    let m_up : q * (value_below m (i + 1) + m1 * (w * 2 ^ 64))
+        ≡ q * value_below m (i + 1) + q * m1 * w * 2 ^ 64 =
+      mul-add q (value_below m (i + 1)) (m1 * (w * 2 ^ 64))
+        ∙ ap (λ k. q * value_below m (i + 1) + k) (grind only (mul_assoc)) in
+    (set-fits now i x fit (omega only), rw (length-set now i x) same, omega only inside, omega only big,
+      λ k past. get_or-set-ne now i k x 0 (λ e. omega only (e, past)) ∙ kept k (omega only past),
+      rw (written, limb_weight-suc i, value_below-suc T (i + 1), value_below-suc m (i + 1), limb_weight-suc i, m_up, t_up)
+        (omega only (h, words, spread)))
+
+pub reducing-end : (T now m : List ℕ) (n q carry s top : ℕ)
+    → length m ≡ n → 1 ≤ n → length T ≡ n + 2 → q < 2 ^ 64
+    → s ≡ get_or now n 0 + carry → top ≡ (get_or now (n + 1) 0 + s / 2 ^ 64) % 2 ^ 64
+    → IsReducing T now m q (n - 1) carry
+    → Reduces (number m) n (number T) (value_below (set (set now (n - 1) (s % 2 ^ 64)) n top) (n + 1))
+reducing-end T now m n q carry s top nm some long qs sum topis (fit, same, room, small, kept, h) =
+    let W = 2 ^ 64 in
+    let i = n - 1 in
+    let x = s % W in
+    let w = limb_weight i in
+    let wn = limb_weight n in
+    let up : i + 1 ≡ n = omega only some in
+    let wn_is : wn ≡ w * W = ap limb_weight (sym up) ∙ limb_weight-suc i in
+    let wn1_is : limb_weight (n + 1) ≡ wn * W = limb_weight-suc n in
+    let wn2_is : limb_weight (n + 2) ≡ wn * W * W =
+      ap limb_weight {x = n + 2} {y = n + 1 + 1} (omega only) ∙ limb_weight-suc (n + 1) ∙ ap (λ k. k * W) wn1_is in
+    let tn = get_or T n 0 in
+    let tn1 = get_or T (n + 1) 0 in
+    let at_n : get_or now n 0 ≡ tn = kept n (omega only up) in
+    let at_n1 : get_or now (n + 1) 0 ≡ tn1 = kept (n + 1) (omega only up) in
+    let h2 : (value_below now i + carry * w) * W ≡ value_below T n + q * value_below m n = rw up at h in
+    let numM : q * number m ≡ q * value_below m n = ap (λ k. q * value_below m k) nm in
+    let first = value_below-set now i x (omega only (long, same, some)) in
+    let first2 : value_below (set now i x) n ≡ value_below now i + x * w = ap (value_below (set now i x)) (sym up) ∙ first in
+    let second = value_below-set (set now i x) n top (rw (length-set now i x) (omega only (long, same))) in
+    let numT : number T ≡ value_below T n + tn * w * W + tn1 * wn * W =
+      let e : length T ≡ n + 1 + 1 = omega only long in
+      ap (value_below T) e ∙ rw (value_below-suc T (n + 1), value_below-suc T n, wn1_is, wn_is)
+        (ap (λ k. value_below T n + k + tn1 * (w * W * W)) (sym (mul_assoc tn w W))
+          ∙ ap (λ k. value_below T n + tn * w * W + k) (sym (mul_assoc tn1 (w * W) W))) in
+    let words = lin-scale x (s / W) (tn + carry) w (omega only (sum, at_n)) in
+    let spread : (tn + carry) * w ≡ tn * w + carry * w = add-mul tn carry w in
+    let Y = tn1 + s / W in
+    let ysplit : top + Y / W * W ≡ Y = rw (topis, at_n1) (omega only) in
+    let yw0 = lin-scale top (Y / W) Y wn ysplit in
+    let yw : top * wn + Y / W * (wn * W) ≡ tn1 * wn + s / W * (w * W) =
+      yw0 ∙ add-mul tn1 (s / W) wn ∙ ap (λ k. tn1 * wn + s / W * k) wn_is in
+    let Z = value_below now i + x * w + top * wn in
+    let zval : value_below (set (set now i x) n top) (n + 1) ≡ Z = second ∙ ap (λ k. k + top * wn) first2 in
+    let assoc : Y / W * (wn * W * W) ≡ Y / W * (wn * W) * W = sym (mul_assoc (Y / W) (wn * W) W) in
+    let sum_eq : number T + q * number m ≡ Z * W + Y / W * (wn * W * W) =
+      omega only (numT, numM, h2, words, spread, yw, assoc) in
+    let low = value_fits now i fit in
+    let xw : x * w ≤ (W - 1) * w = mul-le-mul_right {m = x} {n = W - 1} w (omega only) in
+    let topw : top * wn ≤ (W - 1) * wn = mul-le-mul_right {m = top} {n = W - 1} wn (rw topis (omega only)) in
+    let bound : Z * W < wn * W * W = omega only (low, xw, topw, wn_is) in
+    (q, qs,
+      ap (λ k. k * W) zval
+        ∙ sym (rw (sum_eq, wn2_is) (add-mul-mod_self_right (Z * W) (Y / W) (wn * W * W) ∙ mod-eq_of_lt bound)))
+
+-- ---- CIOS: one whole step, and the end
+
+-- t × R^i is a × (the first i limbs of b) plus a multiple of M, and t < 2M.
+abbrev pub IsMontLoop : (M A tv Bi wi : ℕ) → Type 0
+IsMontLoop M A tv Bi wi = (tv < 2 * M) × ((Q : ℕ) × (tv * wi ≡ A * Bi + Q * M))
+
+pub mont-start : (M wi : ℕ) → 1 ≤ M → IsMontLoop M 0 0 0 wi
+mont-start M wi pos = (omega only pos, (0, omega only))
+
+pub mont-step : (M n A bi Bi tv t1 tv2 wi : ℕ)
+    → M < limb_weight n → A < M → bi < 2 ^ 64
+    → t1 ≡ tv + A * bi
+    → Reduces M n t1 tv2
+    → IsMontLoop M A tv Bi wi
+    → IsMontLoop M A tv2 (Bi + bi * wi) (wi * 2 ^ 64)
+mont-step M n A bi Bi tv t1 tv2 wi room small word sum (q, qs, red) (below, (Q, h)) =
+    let W = 2 ^ 64 in
+    let wn = limb_weight n in
+    let wn2 : limb_weight (n + 2) ≡ wn * W * W =
+      ap limb_weight {x = n + 2} {y = n + 1 + 1} (omega only) ∙ limb_weight-suc (n + 1) ∙ ap (λ k. k * W) (limb_weight-suc n) in
+    let ab : A * bi ≤ (M - 1) * (W - 1) = mul-le-mul {n₁ = A} {m₁ = bi} {n₂ = M - 1} {m₂ = W - 1} (omega only small) (omega only word) in
+    let qm : q * M ≤ (W - 1) * M = mul-le-mul_right {m = q} {n = W - 1} M (omega only qs) in
+    let U = t1 + q * M in
+    let fits : U < wn * W * W = omega only (sum, below, ab, qm, room) in
+    let exact : tv2 * W ≡ U = rw wn2 at red ∙ mod-eq_of_lt fits in
+    let small2 : tv2 < 2 * M = omega only (exact, sum, below, ab, qm) in
+    let moved : tv2 * (wi * W) ≡ A * (Bi + bi * wi) + (Q + q * wi) * M =
+      let e1 : tv2 * (wi * W) ≡ U * wi = ap (λ k. tv2 * k) (mul_comm wi W) ∙ sym (mul_assoc tv2 W wi) ∙ ap (λ k. k * wi) exact in
+      let e2 : U * wi ≡ tv * wi + A * bi * wi + q * M * wi =
+        rw sum (add-mul (tv + A * bi) (q * M) wi ∙ ap (λ k. k + q * M * wi) (add-mul tv (A * bi) wi)) in
+      let e3 : A * (Bi + bi * wi) + (Q + q * wi) * M ≡ A * Bi + Q * M + A * bi * wi + q * M * wi =
+        grind only (mul-add, add-mul, mul_assoc, mul_comm, mul_left_comm) in
+      omega only (e1, e2, e3, h) in
+    (small2, (Q + q * wi, moved))
+
+-- At the end, one subtraction of M (or none) leaves a number below M.
+pub select-sub : (M wn tv O c r : ℕ) (br : Bool)
+    → tv ≡ O + c * wn → O < wn → tv < 2 * M → M < wn
+    → (1 ≤ c) ⊎ (M ≤ O)
+    → r + M ≡ O + bit br * wn → r < wn
+    → r + M ≡ tv
+select-sub M wn tv O c r br split low below room taken sub rs =
+    let cases : (c ≡ 0) ⊎ (c ≡ 1) ⊎ (2 ≤ c) = omega only in
+    elim cases [
+      inl zero_c ↦
+        let none : c * wn ≡ 0 = rw zero_c (zero-mul wn) in
+        elim taken [
+          inl one ↦ absurd (omega only (one, zero_c))
+        | inr ge ↦ by_bit_zero br (omega only (split, none)) ge sub ]
+    | inr more ↦ elim more [
+        inl one_c ↦
+          let once : c * wn ≡ wn = rw one_c (one-mul wn) in
+          by_bit_one br (omega only (split, once)) sub
+      | inr two ↦
+          let twice : 2 * wn ≤ c * wn = mul-le-mul_right {m = 2} {n = c} wn two in
+          absurd (omega only (split, twice, below, room)) ] ]
+  where
+    by_bit_zero : (b : Bool) → tv ≡ O → M ≤ O → r + M ≡ O + bit b * wn → r + M ≡ tv
+    by_bit_zero true e ge s1 = absurd (omega only (e, ge, s1, rs, room))
+    by_bit_zero false e ge s1 = omega only (e, s1)
+    by_bit_one : (b : Bool) → tv ≡ O + wn → r + M ≡ O + bit b * wn → r + M ≡ tv
+    by_bit_one true e s1 = omega only (e, s1)
+    by_bit_one false e s1 = absurd (omega only (e, s1, below, room))
+
+-- Or none, if the number was already below M.
+pub select-keep : (M tv O c r : ℕ) (wn : ℕ) → tv ≡ O + c * wn → c ≡ 0 → r ≡ O → r ≡ tv
+select-keep M tv O c r wn split zero_c same =
+    let flat = rw (zero_c, zero-mul wn) at split in
+    omega only (flat, same)
+
+pub mont-final : (M wn A B Q tv r : ℕ)
+    → tv * wn ≡ A * B + Q * M
+    → (r ≡ tv) ⊎ (r + M ≡ tv) → r < M
+    → (r < M) × (r * wn % M ≡ A * B % M)
+mont-final M wn A B Q tv r h which small = (small, elim which [
+    inl same ↦ rw same (ap (λ k. k % M) h ∙ add-mul-mod_self_right (A * B) Q M)
+  | inr less ↦
+      let e : r * wn + wn * M ≡ A * B + Q * M =
+        ap (λ k. r * wn + k) (mul_comm wn M) ∙ sym (add-mul r M wn) ∙ ap (λ k. k * wn) less ∙ h in
+      sym (add-mul-mod_self_right (r * wn) wn M) ∙ ap (λ k. k % M) e ∙ add-mul-mod_self_right (A * B) Q M ])
+
+-- A number that is x or x - M, and below M, is x modulo M.
+pub selected-mod : (M x r : ℕ) → (r ≡ x) ⊎ (r + M ≡ x) → r < M → r ≡ x % M
+selected-mod M x r which small = elim which [
+    inl same ↦ sym (ap (λ k. k % M) (sym same) ∙ mod-eq_of_lt small)
+  | inr less ↦ sym (ap (λ k. k % M) (sym less) ∙ add-mod_right r M ∙ mod-eq_of_lt small) ]
+
+-- a - b modulo M, from a subtraction that may borrow and an addition of M that then carries.
+pub sub-mod : (M wn a b o r : ℕ) (br c : Bool)
+    → a < M → b < M → M < wn → o < wn → r < wn
+    → o + b ≡ a + bit br * wn
+    → (br ≡ true → r + bit c * wn ≡ o + M)
+    → (br ≡ false → r ≡ o)
+    → (r < M) × ((r + b) % M ≡ a % M)
+sub-mod M wn a b o r true c sa sb room so sr diff added _ = carried c (added refl)
+  where
+    carried : (k : Bool) → r + bit k * wn ≡ o + M → (r < M) × ((r + b) % M ≡ a % M)
+    carried true e =
+      let exact : r + b ≡ a + M = omega only (e, diff) in
+      (omega only (e, diff, so, sb), rw exact (add-mod_right a M))
+    carried false e = absurd (omega only (e, diff, so, sr, sa, sb))
+sub-mod M wn a b o r false c sa sb room so sr diff _ kept =
+    let same = kept refl in
+    (omega only (same, diff, sa), ap (λ k. k % M) (omega only (same, diff)))
+
+-- ---- Doubling, for R^2
+
+abbrev pub IsDoubling : (old now : List ℕ) (i carry : ℕ) → Type 0
+IsDoubling old now i carry =
+    AreLimbs now × (length now ≡ length old) × (carry ≤ 1)
+    × ((k : ℕ) → i ≤ k → get_or now k 0 ≡ get_or old k 0)
+    × (number now + carry * limb_weight i ≡ number old + value_below old i)
+
+pub doubling-step : (old now : List ℕ) (i carry : ℕ)
+    → i < length now
+    → IsDoubling old now i carry
+    → IsDoubling old (set now i (get_or now i 0 * 2 % 2 ^ 64 + carry)) (i + 1) (get_or now i 0 / 2 ^ 63)
+doubling-step old now i carry inside (fit, same, small, kept, h) =
+    let x = get_or now i 0 in
+    let limb = x * 2 % 2 ^ 64 + carry in
+    let xs = fit i in
+    let w = limb_weight i in
+    let split : limb + x / 2 ^ 63 * 2 ^ 64 ≡ x + (x + carry) = omega only (xs, small) in
+    let words = lin-scale limb (x / 2 ^ 63) (x + (x + carry)) w split in
+    let spread : (x + (x + carry)) * w ≡ x * w + (x * w + carry * w) =
+      add-mul x (x + carry) w ∙ ap (λ k. x * w + k) (add-mul x carry w) in
+    let old_x : x ≡ get_or old i 0 = kept i (omega only) in
+    (set-fits now i limb fit (omega only (xs, small)), rw (length-set now i limb) same,
+      omega only xs,
+      λ k past. get_or-set-ne now i k limb 0 (λ e. omega only (e, past)) ∙ kept k (omega only past),
+      rw (limb_weight-suc i, value_below-suc old i, ← old_x)
+        (omega only (h, changed now i limb inside, words, spread)))
+
+-- One step of R^2: x < M doubled, less M if that is needed, is 2x modulo M.
+pub doubled-mod : (M wn x o c r : ℕ)
+    → x < M → M < wn → o < wn → o + c * wn ≡ x + x → (r ≡ x + x) ⊎ (r + M ≡ x + x) → r < M
+    → r ≡ 2 * x % M
+doubled-mod M wn x o c r small room low split which rs =
+    rw (ap (λ k. k % M) {x = 2 * x} {y = x + x} (omega only)) (selected-mod M (x + x) r which rs)
