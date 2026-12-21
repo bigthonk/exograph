@@ -14,7 +14,8 @@
 //! this crate read columns of the rows the gate gave them with the crate-private
 //! `string` and `opt_string`, as the twin's queries use its `pub(crate)` `Gate::str`.
 //! Those two decide nothing; each query's own contract names the row whose column each
-//! string it returns is (`specs.Shown`, `AnchorOf`, `ReadSetOf`).
+//! place, anchor and read-set string it returns is (`specs.Shown`, `AnchorOf`,
+//! `ReadSetOf`). No contract covers the text of an error message.
 
 use exo_access_rt::{Reach, VaultId, VaultKind};
 use exo_notes_rt::rows::{AuthorRow, LinkRow, NoteRow, ObsRow, ReadRow, RelRow, WriteRow};

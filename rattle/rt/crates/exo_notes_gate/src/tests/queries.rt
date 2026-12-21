@@ -54,10 +54,11 @@ fn globs_are_the_twins() {
     let patterns = [
         "", "*", "**", "**/**", "projects", "projects/*.md", "**/*.md", "**/pricing.md", "p*s/**", "people",
         "./projects//pricing.md", "**/**/a.md", "a*b", "*.txt", "notes/**/x*", "*a*a*", "/", ".", "a/**/b/**/c",
+        "a*b*b", "*ab",
     ];
     let paths = [
         "", "x.md", "a.md", "ab", "ab/c", "projects/pricing.md", "projects/a/pricing.md", "projects/a/b.md",
-        "notes/big.md", "notes/q/r/xy", "aaa", "banana", "a/b/c", "a/x/b/y/c", "a//b/./c",
+        "notes/big.md", "notes/q/r/xy", "aaa", "banana", "a/b/c", "a/x/b/y/c", "a//b/./c", "abab", "abbab",
     ];
     for p in patterns {
         let mine = PathGlob::new(p.as_bytes());
@@ -92,6 +93,23 @@ fn names_paths_and_trims_are_the_twins() {
     }
 }
 
+#[test]
+#[unconfined]
+#[partial]
+fn fragment_lines_is_the_twins() {
+    for f in [
+        "L", "L0", "L1", "L5-L3", "L3-L5", "L1-", "L-L2", "L1-L2-L3", "L4294967295", "L4294967296",
+        "L4294967295-L4294967295", "L42949672950", "l1", "L01", "L1-L01", "L+1", "L1-L1", "x", "", "L1 ", "LL1",
+        "L\u{661}",
+    ] {
+        let twin = match exo_vault::Fragment::from_text(f) {
+            exo_vault::Fragment::Lines(a, b) => Some((a, b)),
+            _ => None,
+        };
+        assert_eq!(crate::citing::fragment_lines(f.as_bytes()), twin, "{f:?}");
+    }
+}
+
 /// The names `named` is asked: each note's path, with and without `.md`, its title, in
 /// upper case and padded; the oversize note; and names that mean nothing.
 #[unconfined]
@@ -110,6 +128,7 @@ fn names_to_ask(all: &exo_notes_rt::rows::Index) -> Vec<String> {
         String::from("a\u{1}b"),
         String::from("a\u{7f}b"),
         String::from("a\"b\\c'd"),
+        String::from("a\nb\rc\0d\u{1b}e"),
     ];
     for n in all.notes() {
         let path = text(all.str(n.path));
@@ -332,7 +351,7 @@ fn read_sets_and_anchors_are_the_twins() {
                 _ => panic!("{chain} {vault} {id}: one finds the write, the other does not"),
             }
         }
-        for vault in [None, Some("org"), Some("team/platform"), Some("team/nobody")] {
+        for vault in [None, Some("org"), Some("team/platform"), Some("person/alex"), Some("team/nobody")] {
             for glob in globs {
                 let mine: Vec<String> = anchors(&gate, vault.map(|v| v.as_bytes()), glob.map(|g| g.as_bytes()))
                     .iter()

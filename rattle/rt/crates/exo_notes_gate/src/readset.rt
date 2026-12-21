@@ -67,7 +67,7 @@ pub fn read_set(gate: &Gate, vault: &[u8], write_id: &[u8]) -> Result<ReadSet, E
     ensures {
         (rs : _) → result ≡ Ok rs
         → specs.all (λ l. specs.Shown gate.now l) rs.lines × specs.all (λ l. specs.Shown gate.now l) rs.notes
-          × ((w : _) × specs.ReadSetOf gate.now w rs)
+          × ((w : _) × specs.ReadSetOf gate.now w rs) × (rs.write_id ≡ write_id.now)
     }
 {
     let v = match gate.vault(vault) {

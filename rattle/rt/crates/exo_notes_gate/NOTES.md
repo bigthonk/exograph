@@ -94,7 +94,9 @@ module, no axiom.
    - for the queries of this crate only: `write_row` gives the row of a `VWrite` only
      when its vault is `Visible`; `string` and `opt_string` give the string with an id
      (`string parts id`), for any id. The queries' clauses say which row's column each
-     string they return is, so a string they read by a made-up id would not prove.
+     place, anchor and read-set string is, so such a string read by a made-up id would
+     not prove. Error messages are the exception: no clause covers them (see "What the
+     contracts leave unsaid").
 3. **The lookups** (`lookups.rt`).
    - `links_into(repo)`: every `(note, link)` has `link` in the links table, `link.note`
      is `note`, which is `NoteSeen`, and the string of `link.repo` is `repo`.
@@ -145,8 +147,8 @@ module, no axiom.
    - `named(gate, vault, name)`: `Ok(n)` only for a `NoteSeen` note, and an
      `ambiguous` error lists only `Shown` places;
    - `notes_citing` and `notes_citing_repos`: every place is `Shown`;
-   - `read_set`: every line and every note of the answer is `Shown`, and
-     `ReadSetOf`: its `write_id`, `author_id` and `session` are the strings of the
+   - `read_set`: every line and every note of the answer is `Shown`, its `write_id`
+     is the id asked for, and `ReadSetOf`: its `write_id`, `author_id` and `session` are the strings of the
      columns of a write row whose vault is `Visible`, and each code, commit and tool
      entry is the target (and a tool's pin empty or the pin) of a read-set row of that
      write, of kind 0, 1 or 3;
@@ -265,8 +267,8 @@ No goal is open. What the contracts leave unsaid:
   space is trimmed before quoting, but such a character inside a name is quoted
   differently. Porting Rust's printable and grapheme-extend tables would close it.
 - `PathGlob` matches a segment against a `*` pattern by a table of prefixes, where the
-  twin backtracks to the last star; both accept the same paths (compared on 19
-  patterns and 15 paths).
+  twin backtracks to the last star; both accept the same paths (compared on 21
+  patterns and 17 paths).
 - `notes_citing_repos` looks a repository up in the list given, where the twin builds
   a `BTreeSet`; the answers are the same.
 
@@ -363,14 +365,18 @@ In `tests/queries.rt`:
 
 - `PathGlob` matches what the twin's matches; `is_note_path` agrees with the twin's;
   `trim` agrees with `str::trim` on every Unicode scalar value at both ends, alone and
-  doubled at the end, and on mixed cases.
+  doubled at the end, and on mixed cases; `fragment_lines` agrees with
+  `exo_vault::Fragment::from_text` on 22 fragments (empty numbers, zero, reversed,
+  three parts, `u32::MAX` and one past it, leading zeros, lower case, a non-ASCII
+  digit).
 
 And for every chain:
 
 - `named` with no vault, each of three vaults and a vault that does not exist, for
   each note's path (with and without `.md`), title (exact, in upper case, padded with
   Unicode white space), the oversize note, two titles of one vault that differ only in
-  case, names with ASCII characters `Debug` escapes, and names that mean nothing: the
+  case, names with the ASCII characters `Debug` escapes (`\t`, `\n`, `\r`, `\0`, `"`,
+  `\\`, and other controls as `\u{..}`) and with `'`, and names that mean nothing: the
   same note, or the same error code, field, message and candidates (ambiguities of
   both kinds, within a vault and across vaults, and oversize notes, each counted);
 - `notes_citing` for each repository, every anchored path and its directories (also
@@ -382,7 +388,7 @@ And for every chain:
 
 A planted off-by-one in the span overlap of `notes_citing` was caught.
 
-There are 14 tests. The codec tests of PR #56 left with the codec; `exo_notes_rt` tests
+There are 15 tests. The codec tests of PR #56 left with the codec; `exo_notes_rt` tests
 its codec against the twin's.
 
 ## Library gaps met
@@ -404,8 +410,8 @@ its codec against the twin's.
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without tests) | 2,632 |
-| Tests (`src/tests.rt`, `src/tests/*.rt`) | 1,800 |
+| Code (`src/*.rt` without tests) | 2,633 |
+| Tests (`src/tests.rt`, `src/tests/*.rt`) | 1,819 |
 | Specs (`specs/*.antt`) | 287 |
 | Proofs (`proofs/*.antt`) | 559 |
 
@@ -414,7 +420,7 @@ The proved `bazel build` of the crate took 5 to 25 s after an edit, with `exo_no
 //rt/crates/exo_notes_gate:exo_notes_gate_rt_test` about 20 s; `.dev` checks about 20 s.
 
 The code is past the conventions' thousand lines, in eleven modules; `gate.rt` is
-1,012. If it grows, the clean split is a crate for `snapshot.rt` and `gate.rt` (the
+1,013. If it grows, the clean split is a crate for `snapshot.rt` and `gate.rt` (the
 views) and one for the rest: `lookups.rt`, `words.rt` and the query modules. That split needs the gate's `pub(crate)` items that `lookups.rt` uses made
 public to it: the fields `snap` and `read`, `VNote`'s `id`, and `note`, `row`, `obs_at`,
 `write`, `admit_v`, `admit_note`, `admits`, `copy_bytes`, `put_bytes` and the `READ_*` kinds,
