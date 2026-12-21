@@ -93,11 +93,13 @@ pub struct Lowered {
 }
 
 /// Parses and lowers `pattern` with the default configuration.
+#[total]
 pub fn lower(pattern: &str) -> Result<Lowered, Error> {
     lower_with(pattern, &Config::default())
 }
 
 /// Parses and lowers `pattern`.
+#[total]
 pub fn lower_with(pattern: &str, config: &Config) -> Result<Lowered, Error>
     ensures below { elim result [ Ok l ↦ specs.ClassesBelow (length l.classes) l.hir | Err _ ↦ ⊤ ] }
 {
