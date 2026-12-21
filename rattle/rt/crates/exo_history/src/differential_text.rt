@@ -110,6 +110,9 @@ fn twin_agrees_on_dates_and_times() {
         "2026-11-30T23:14:05.123456789-23:59", "2026-11-30T23:14:05+24:00", "2026-11-30t23:14:05z",
         "2026-11-30T23:14:05+0100", "2026-13-01", "2026-00-10", "2026-01-00", "2026-1-01",
         "+026-01-01", "2026-11-30T22:14:05Z ", " 2026-11-30", "2026-11-30T24:00:00Z",
+        "2026-11-30T23:14:05+01:00", "2026-11-30T23:14:05+01:60", "2026-11-30T23:14:05-00:59",
+        "2026-11-30T23:14:05+23:59", "2026-11-30T23:14:05.5-12:30", "0000-01-01T00:00:00+23:59",
+        "9999-12-31T23:59:59-23:59", "2026-11-30T23:14:05+1a:00", "2026-11-30T23:14:05+01:0",
     ] {
         same_parse(text);
     }
@@ -119,6 +122,12 @@ fn twin_agrees_on_dates_and_times() {
         text = bytes;
         same_parse(&text);
         same_parse(&random_text(&mut rng, 6));
+        // A random offset, valid or not, on a valid time.
+        let mut stamp = String::from(&crate::when::format_rfc3339((rng.next() % 4_000_000_000) as i64)[..19]);
+        stamp.push(if rng.below(2) == 0 { '+' } else { '-' });
+        let (oh, om) = (rng.below(30), rng.below(70));
+        stamp.push_str(&format!("{oh:02}:{om:02}"));
+        same_parse(&stamp);
     }
 }
 
@@ -138,13 +147,31 @@ fn mutate(rng: &mut Rng, text: &str) -> String {
     out
 }
 
+// ---- lines
+
+#[test]
+#[partial]
+#[unconfined]
+fn lines_agree_with_str_lines() {
+    let mut rng = Rng(0x11_4e5);
+    for _ in 0..5_000 {
+        let text = random_text(&mut rng, 12);
+        let ours = crate::text::lines(&text);
+        let theirs: Vec<&str> = text.lines().collect();
+        assert_eq!(ours, theirs);
+    }
+}
+
 // ---- globs
 
 #[test]
 #[partial]
 #[unconfined]
 fn twin_agrees_on_globs() {
-    let parts = ["a", "b", "ab", "*", "**", "?", ".", "", "a*b", "*.rs", "x.rs", "src", "\u{e9}", "\n", "\t", "\\", "#", " "];
+    let parts = [
+        "a", "b", "ab", "*", "**", "?", ".", "", "a*b", "*.rs", "x.rs", "src", "\u{e9}", "\n", "\t", "\\", "#", " ", "A",
+        "Src", "X.RS", "\u{c9}",
+    ];
     let mut rng = Rng(0x61_0b);
     for _ in 0..4_000 {
         let mut pattern = String::new();

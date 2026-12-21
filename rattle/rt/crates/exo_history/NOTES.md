@@ -125,8 +125,10 @@ invariants in `proofs/Invariants.antt` and the lemmas in `proofs/Signals.antt` a
   rows name none.
 - **Globs** (`glob.rt`): every segment `segments` returns is neither empty nor `.`, and
   `path_glob_prefix` holds no `*`.
-- **`CODEOWNERS` rows**: `owner_rows` gives exactly one row per owner of each rule, and
-  one for a rule with none (`specs.Owners.row_count`).
+- **`CODEOWNERS` row count**: `owner_rows` returns as many rows as there are owners over
+  all rules, counting a rule with none as one (`specs.Owners.row_count`). The clause says
+  nothing about what a row holds (its `ord`, `pattern`, `owner`); that is checked only by
+  `twin_agrees_on_codeowners`.
 - **`.mailmap` lookups are sound**: an entry `find_entry` or `find_name` returns holds the
   key asked for, and a position it returns is in bounds.
 
@@ -206,7 +208,7 @@ The differential tests check that these give the same results on the same inputs
 
 ## Tests
 
-`bazel test //rt/crates/exo_history:exo_history_rt_test` runs 56 tests:
+`bazel test //rt/crates/exo_history:exo_history_rt_test` runs 57 tests:
 
 - `src/tests.rt` (12): the twin's story graph (`tests_mem.rs`) with its rows, chain,
   `by_oid`, `chain_ord` and `by_time` spelled out; the log in both orders, with pages of
@@ -252,11 +254,14 @@ tests of the first version, 4 of them differential.
   `i64`, saturating bounds, and `lines` against `str::lines`. The twin's test of 50,000
   and 200,000 trailer lines is cut to 5,000 and 20,000 (the same cap and the same
   repeats, under the harness's time limit).
-- `src/differential_text.rt` (8), against the twin: every day of the years 0000-0003,
+- `src/differential_text.rt` (9), against the twin: `lines` against `str::lines` on
+  5,000 random texts; every day of the years 0000-0003,
   1968-1971 and 9996-9999 (formatted, parsed back, and as a date), 40,000 random times and
-  the ends of `i64`, 5,000 mangled times and 5,000 random strings, through
+  the ends of `i64`, 5,000 mangled times, 5,000 random strings and 5,000 times with a random offset
+  (hours 0 to 29, minutes 0 to 69, either sign), through
   `format_rfc3339`, `month_key`, `parse_rfc3339`, `WhenDate` and its bounds; 4,000 random
-  globs and paths (with newlines, tabs, backslashes, `#` and spaces among the bytes)
+  globs and paths (with newlines, tabs, backslashes, `#`, spaces and capitals among the
+  bytes)
   through every function of `glob.rt`, each compiled `PathGlob` against five paths; 3,000 random strings (built from
   the characters and words the parsers treat specially: Unicode spaces, `İ`, `Σ`,
   brackets, `@`, `:`, `*`), the exact kind and signal names, and every word and address
@@ -277,7 +282,7 @@ tests of the first version, 4 of them differential.
   fixed paths and one random one each).
 
 Planting a bug in `?` of a `CODEOWNERS` pattern, and dropping the `//` test of
-`Assisted-by`, failed 3 tests, 2 of them differential.
+`Assisted-by`, failed 4 tests, 3 of them differential.
 
 ## Library gaps
 
@@ -333,6 +338,6 @@ all loop invariants) and 996 of tests.
 
 On a warm Bazel cache, with `--local_resources=cpu=4`, a change to one module re-checks
 the crate in 6 to 9 s (`bazel build`, critical path), and `bazel test` builds and checks
-the test harness in about 40 to 55 s and runs the 56 tests in about a second. A `.dev` run
+the test harness in about 40 to 55 s and runs the 57 tests in about a second. A `.dev` run
 takes 2 to 10 s. The proved build of the whole crate, from the shared disk cache, takes 30
 to 50 s.
