@@ -189,7 +189,7 @@ twin.
 | Contract clauses (`requires` / `ensures`) in that code | 78 |
 | Specs (`specs/*.antt`) | 105 |
 | Proofs (`proofs/*.antt`: invariants 300, hex lemmas 91, ruleset 15) | 406 |
-| Tests (ported tests and `differential.rt`, which is 440) | 4,283 |
+| Tests (ported tests and `differential.rt`, which is 441) | 4,284 |
 
 The first build compiles and proves `core`, `alloc` and `std`, and that is most of its
 time. It took about 47 minutes on a loaded shared machine. After that, from `rattle/`:
