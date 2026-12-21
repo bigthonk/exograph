@@ -95,6 +95,11 @@ describe('a line row (spec 8.3)', () => {
     expect(screen.getByText('AI')).toBeInTheDocument();
   });
 
+  it('says when the text of a line was not read', () => {
+    render(<LineRow line={line(0)} raw={undefined} />);
+    expect(screen.getByText('The text of this line was not read.')).toBeInTheDocument();
+  });
+
   it('marks a defect and what a replacement replaces', () => {
     const { rerender } = render(<LineRow line={line(3)} raw={rawLine(NOTE_READ, line(3))} />);
     expect(screen.getByText('defect')).toBeInTheDocument();
@@ -152,7 +157,7 @@ describe('the lineage panel (spec 8.3)', () => {
     expect(within(author).getByText('configured')).toBeInTheDocument();
     expect(within(author).getByText('credential')).toBeInTheDocument();
     expect(within(author).getByText('5e6f7a8b')).toBeInTheDocument();
-    expect(within(author).getByText('author record')).toBeInTheDocument();
+    expect(within(author).getByText('An author record names who wrote it.')).toBeInTheDocument();
   });
 
   it('says a local identity is applied, not proved', () => {
@@ -410,6 +415,109 @@ describe('the lineage panel (spec 8.3)', () => {
   });
 });
 
+describe('the lineage, read the way the server answers', () => {
+  it('shows a page locator as written, and other locators after @', () => {
+    const cited = obsLine({
+      loc: noteLoc(8, 'd7e2abc9b87a'),
+      sources: [
+        { target: 'Handbook', at: 'p.41', resolved: true },
+        { target: 'Thread', at: 'm4', resolved: false },
+      ],
+    });
+    render(withSession(<LineagePanel line={cited} raw={undefined} />, lineageClient()));
+    const sources = screen.getByRole('list', { name: 'Sources' });
+    expect(sources).toHaveTextContent(/Handbook\s*p\.41/);
+    expect(sources).toHaveTextContent(/Thread\s*@m4/);
+    expect(sources).toHaveTextContent('does not resolve');
+  });
+
+  it('looks for a pointed-at line only in the pointing note’s vault, span by span', async () => {
+    const pointing = obsLine({
+      loc: noteLoc(30, 'ffffffffffff', 'org', 'later.md'),
+      pointers: [
+        { type: 'supersedes', target: 'Long note', line_id: 'aaaaaaaaaaaa', resolved: true },
+      ],
+    });
+    const target = obsLine({ loc: noteLoc(450, 'aaaaaaaaaaaa', 'org', 'long.md') });
+    const client = scriptedClient((tool, args) => {
+      if (tool === 'links') return { more: false, edges: [] };
+      return args['lines']
+        ? {
+            loc: { vault: 'org', note: 'long.md', checksum: CHECKSUM, lines: [401, 450] },
+            text: `${'x\n'.repeat(49)}- [fact] Found it #stated\n`,
+            truncated: false,
+            lines: [target],
+          }
+        : {
+            loc: { vault: 'org', note: 'long.md', checksum: CHECKSUM, lines: [1, 400] },
+            text: 'x\n'.repeat(400),
+            truncated: true,
+            next: [401, 450],
+            lines: [],
+          };
+    });
+    render(withSession(<LineagePanel line={pointing} raw={undefined} />, client));
+    const chain = await screen.findByRole('list', { name: 'Replacement chain, oldest first' });
+    expect(await within(chain).findByText('Found it')).toBeInTheDocument();
+    const reads = client.calls.filter((c) => c.tool === 'read').map((c) => c.args);
+    expect(reads).toEqual([
+      { note: 'Long note', vault: 'org', verbosity: 'detailed' },
+      { note: 'Long note', vault: 'org', verbosity: 'detailed', lines: [401, 450] },
+    ]);
+  });
+
+  it('tells a read that failed from a pointer that does not resolve, and tries again', async () => {
+    const user = userEvent.setup();
+    let fail = true;
+    const client = scriptedClient((tool) => {
+      if (tool === 'links') return { more: false, edges: [] };
+      if (fail) return new ApiError(503, 'internal', 'The server is busy.');
+      return NOTE_READ;
+    });
+    render(withSession(<LineagePanel line={line(2)} raw={undefined} />, client));
+    const chain = await screen.findByRole('list', { name: 'Replacement chain, oldest first' });
+    expect(
+      await within(chain).findByText('could not be read: The server is busy.'),
+    ).toBeInTheDocument();
+    expect(within(chain).queryByText('does not resolve')).not.toBeInTheDocument();
+    fail = false;
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await within(chain).findByText('The refund window is 30 days')).toBeInTheDocument();
+  });
+
+  it('starts a list again from its first page when its cursor expires, and says so', async () => {
+    const user = userEvent.setup();
+    const edge = (n: number): Link => ({
+      kind: 'relation',
+      name: 'mentions',
+      from: noteLoc(n, n.toString(16).padStart(12, '0'), 'org', `n${String(n)}.md`),
+      to: line(0).loc,
+      depth: 1,
+    });
+    let expired = true;
+    const client = scriptedClient((tool, args) => {
+      if (tool === 'read') return NOTE_READ;
+      if ((args['kind'] as string[]).includes('evidence')) return { more: false, edges: [] };
+      if (args['cursor']) {
+        if (expired) {
+          expired = false;
+          return new ApiError(410, 'cursor_expired', 'The cursor expired.');
+        }
+        return { more: false, edges: [edge(2)] };
+      }
+      return { more: true, cursor: 'next', edges: [edge(1)] };
+    });
+    render(withSession(<LineagePanel line={line(0)} raw={undefined} />, client));
+    await user.click(await screen.findByRole('button', { name: 'Show more citing lines' }));
+    expect(await screen.findByText(/started again from the first page/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /^n1/ })).toBeInTheDocument();
+    const cursors = client.calls
+      .filter((c) => c.tool === 'links' && !(c.args['kind'] as string[]).includes('evidence'))
+      .map((c) => c.args['cursor']);
+    expect(cursors).toEqual([undefined, 'next', undefined]);
+  });
+});
+
 describe('the code reader (spec 8.2, 13.15)', () => {
   const SPAN: ReadResult = {
     loc: {
@@ -441,6 +549,21 @@ describe('the code reader (spec 8.2, 13.15)', () => {
       tool: 'read',
       args: { anchor: ANCHOR, verbosity: 'detailed' },
     });
+  });
+
+  it('shows nothing of the last span while another anchor loads', async () => {
+    let answer: (value: ReadResult) => void = () => undefined;
+    const client = scriptedClient((_tool, args) =>
+      args['anchor'] === ANCHOR ? SPAN : new Promise<ReadResult>((resolve) => (answer = resolve)),
+    );
+    const { rerender } = render(withSession(<CodeReader anchor={ANCHOR} />, client));
+    expect(await screen.findByRole('rowheader', { name: '41' })).toBeInTheDocument();
+    const other = `code://example.test/acme/payments/src/other.rs@${COMMIT}`;
+    rerender(withSession(<CodeReader anchor={other} />, client));
+    expect(screen.queryByRole('rowheader', { name: '41' })).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Reading the span');
+    answer({ ...SPAN, loc: { ...SPAN.loc, path: 'src/other.rs' }, cited_by: [] });
+    expect(await screen.findByRole('heading', { name: 'src/other.rs' })).toBeInTheDocument();
   });
 
   it('says when no note cites the span', async () => {

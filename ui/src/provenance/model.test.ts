@@ -90,6 +90,52 @@ describe('parseLine', () => {
     });
   });
 
+  it('reads @effective anywhere on the line, the last one counting, as the server does', () => {
+    const parsed = parseLine(
+      '- [status] Live @effective:2026-01-01 no, @effective[2026-02-01, 2026-03-01) #stated (by:alex 2024-03-01)',
+    );
+    expect(parsed.effective).toEqual({ from: '2026-02-01', to: '2026-03-01' });
+    expect(parsed.body).toBe('Live no,');
+    expect(lineBody('- [status] Moved (by:alex 2024-03-01) @effective:2024-03')).toBe('Moved');
+  });
+
+  it('reads stamp names whose later letters are upper case, and the last stamp', () => {
+    const parsed = parseLine('- [fact] A (by:old 2020-01-01) B (by:gptX-4@0a1b2c3d 2026-01-02)');
+    expect(parsed.stamp).toEqual({ name: 'gptX-4', id: '0a1b2c3d', date: '2026-01-02' });
+    expect(parsed.body).toBe('A B');
+  });
+
+  it('reads every locator form of a citation', () => {
+    expect(
+      parseLine('- [fact] X src:[[A]] @m12 src:[[B]] @2026-01-02 src:[[C]] p.41 src:[[D]]').sources,
+    ).toEqual([
+      { target: 'A', at: 'm12' },
+      { target: 'B', at: '2026-01-02' },
+      { target: 'C', at: 'p.41' },
+      { target: 'D' },
+    ]);
+  });
+
+  it('reads no token inside a code anchor or a wiki link', () => {
+    const parsed = parseLine('- [fact] See [[Notes #stated (by:x 2020)]] here #hunch');
+    expect(parsed.provenance).toBe('hunch');
+    expect(parsed.stamp).toBeUndefined();
+    expect(parsed.body).toBe('See [[Notes #stated (by:x 2020)]] here');
+  });
+
+  it('takes checkboxes and empty categories for no observation', () => {
+    expect(parseLine('- [x] done').category).toBeUndefined();
+    expect(parseLine('- [ ] todo').category).toBeUndefined();
+    expect(parseLine('- [-] dropped').category).toBeUndefined();
+    expect(parseLine('- [fact]').category).toBeUndefined();
+    expect(parseLine('  - [fact] indented').category).toBe('fact');
+  });
+
+  it('ends a provenance tag where the server does', () => {
+    expect(parseLine('- [fact] Done #stated.').provenance).toBe('stated');
+    expect(parseLine('- [fact] Done #stated-ish').provenance).toBeUndefined();
+  });
+
   it('does not take a hashtag inside a word as provenance', () => {
     expect(parseLine('- [fact] see issue#stated here').provenance).toBeUndefined();
   });
@@ -281,5 +327,6 @@ describe('a note from read answers', () => {
       target: 'Claims Intake',
     });
     expect(parseRelation('- [fact] not a relation')).toBeUndefined();
+    expect(parseRelation('- ownedBy_2 [[Team]]')).toEqual({ type: 'ownedBy_2', target: 'Team' });
   });
 });

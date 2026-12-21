@@ -19,6 +19,8 @@ export interface PagedLinks {
   error: ApiError | undefined;
   /** The server has more edges after these. */
   more: boolean;
+  /** A cursor expired, so the list started again from its first page (spec 9). */
+  restarted: boolean;
   loadMore: () => void;
   reload: () => void;
 }
@@ -31,12 +33,13 @@ export function usePagedLinks(args: LinksArgs | null): PagedLinks {
   const api = useApi();
   const key = args === null ? null : JSON.stringify(args);
   // The page asked for: a new key starts over; `n` names each ask.
-  const [page, setPage] = useState<{ key: string | null; cursor: string | undefined; n: number }>({
-    key,
-    cursor: undefined,
-    n: 0,
-  });
-  if (page.key !== key) setPage({ key, cursor: undefined, n: page.n + 1 });
+  const [page, setPage] = useState<{
+    key: string | null;
+    cursor: string | undefined;
+    n: number;
+    restarted: boolean;
+  }>({ key, cursor: undefined, n: 0, restarted: false });
+  if (page.key !== key) setPage({ key, cursor: undefined, n: page.n + 1, restarted: false });
   const [settled, setSettled] = useState<{
     n: number;
     key: string;
@@ -69,6 +72,11 @@ export function usePagedLinks(args: LinksArgs | null): PagedLinks {
         },
         (error: unknown) => {
           if (controller.signal.aborted) return;
+          if (page.cursor && (error as ApiError).code === 'cursor_expired') {
+            // The list changed under the cursor: start again from the first page.
+            setPage((p) => ({ key: p.key, cursor: undefined, n: p.n + 1, restarted: true }));
+            return;
+          }
           setSettled((prev) => ({
             n: page.n,
             key,
@@ -86,10 +94,10 @@ export function usePagedLinks(args: LinksArgs | null): PagedLinks {
 
   const cursor = settled?.key === key ? settled.cursor : undefined;
   const loadMore = useCallback(() => {
-    if (cursor) setPage((p) => ({ key: p.key, cursor, n: p.n + 1 }));
+    if (cursor) setPage((p) => ({ key: p.key, cursor, n: p.n + 1, restarted: p.restarted }));
   }, [cursor]);
   const reload = useCallback(() => {
-    setPage((p) => ({ key: p.key, cursor: undefined, n: p.n + 1 }));
+    setPage((p) => ({ key: p.key, cursor: undefined, n: p.n + 1, restarted: false }));
   }, []);
 
   const current = settled?.key === key ? settled : null;
@@ -98,6 +106,7 @@ export function usePagedLinks(args: LinksArgs | null): PagedLinks {
     loading: key !== null && settled?.n !== page.n,
     error: current?.error,
     more: current?.more ?? false,
+    restarted: page.restarted,
     loadMore,
     reload,
   };
@@ -113,8 +122,10 @@ export interface ChainStep {
   line_id: string;
   line: ObsLine | undefined;
   raw: string | undefined;
-  /** The pointer to it does not resolve, or the line could not be read. */
+  /** The pointer to it does not resolve: no such line in that note, or no such note. */
   unresolved: boolean;
+  /** Reading the line failed for another reason (the server's error). */
+  failed?: ApiError;
   /** The line the inspector shows. */
   current?: true;
 }
@@ -134,6 +145,36 @@ function cachedRead(api: ApiClient, cache: ReadCache, args: ReadArgs): Promise<R
   return found;
 }
 
+/** How many spans of one note a chain step reads looking for its line. */
+const STEP_SPANS = 10;
+
+/**
+ * Finds the line with `lineId` in a note, reading from `args` and then each next span
+ * until it is found or the note ends (a note longer than one span arrives in parts).
+ */
+async function findLine(
+  api: ApiClient,
+  cache: ReadCache,
+  args: ReadArgs,
+  lineId: string,
+): Promise<{ line: ObsLine; raw: string | undefined } | undefined> {
+  let request = args;
+  for (let span = 0; span < STEP_SPANS; span += 1) {
+    const read = await cachedRead(api, cache, request);
+    const line = read.lines?.find((l) => l.loc.line_id === lineId);
+    if (line) return { line, raw: rawLine(read, line) };
+    if (!read.truncated || !read.next) return undefined;
+    request = { ...args, lines: read.next };
+  }
+  return undefined;
+}
+
+function failure(error: unknown): ApiError {
+  return error instanceof Error && 'code' in error
+    ? (error as ApiError)
+    : (new Error(String(error)) as ApiError);
+}
+
 /** A line given by where the index located it (a `superseded_by` entry). */
 async function lineAt(
   api: ApiClient,
@@ -143,59 +184,58 @@ async function lineAt(
 ): Promise<ChainStep> {
   const base = { vault: loc.vault, note: loc.note, line_id: loc.line_id ?? '' };
   try {
-    const read = await cachedRead(api, cache, {
-      note: loc.note,
-      vault: loc.vault,
-      ...(loc.lines ? { lines: loc.lines } : {}),
-      ...(asOf ? { as_of: asOf } : {}),
-      verbosity: 'detailed',
-    });
-    const line = read.lines?.find((l) => l.loc.line_id === loc.line_id);
-    return { ...base, line, raw: line ? rawLine(read, line) : undefined, unresolved: !line };
-  } catch {
-    return { ...base, line: undefined, raw: undefined, unresolved: true };
+    const found = await findLine(
+      api,
+      cache,
+      {
+        note: loc.note,
+        vault: loc.vault,
+        ...(loc.lines ? { lines: loc.lines } : {}),
+        ...(asOf ? { as_of: asOf } : {}),
+        verbosity: 'detailed',
+      },
+      base.line_id,
+    );
+    return { ...base, line: found?.line, raw: found?.raw, unresolved: !found };
+  } catch (error) {
+    if ((error as ApiError).code === 'not_found') {
+      return { ...base, line: undefined, raw: undefined, unresolved: true };
+    }
+    return { ...base, line: undefined, raw: undefined, unresolved: false, failed: failure(error) };
   }
 }
 
-/** A line given by a pointer `[[Title#^id]]`: looked for in `vault` first, then anywhere readable. */
+/**
+ * A line given by a pointer `[[Title#^id]]`. Pointers resolve inside the pointing
+ * note's own vault (contract 7.8 row 39), so the line is looked for there and nowhere
+ * else.
+ */
 async function lineByPointer(
   api: ApiClient,
   cache: ReadCache,
   target: string,
   lineId: string,
-  vault: string | undefined,
+  vault: string,
   asOf: string | undefined,
 ): Promise<ChainStep> {
-  const tries: ReadArgs[] = [];
-  const common = { note: target, ...(asOf ? { as_of: asOf } : {}), verbosity: 'detailed' as const };
-  if (vault) tries.push({ ...common, vault });
-  tries.push(common);
-  for (const args of tries) {
-    try {
-      const read = await cachedRead(api, cache, args);
-      const line = read.lines?.find((l) => l.loc.line_id === lineId);
-      if (line) {
-        return {
-          vault: line.loc.vault,
-          note: line.loc.note,
-          line_id: lineId,
-          line,
-          raw: rawLine(read, line),
-          unresolved: false,
-        };
-      }
-    } catch {
-      // not_found or ambiguous: try the next way, then say it does not resolve.
+  const base = { vault, note: target, line_id: lineId };
+  try {
+    const found = await findLine(
+      api,
+      cache,
+      { note: target, vault, ...(asOf ? { as_of: asOf } : {}), verbosity: 'detailed' },
+      lineId,
+    );
+    return found
+      ? { ...base, note: found.line.loc.note, line: found.line, raw: found.raw, unresolved: false }
+      : { ...base, line: undefined, raw: undefined, unresolved: true };
+  } catch (error) {
+    const code = (error as ApiError).code;
+    if (code === 'not_found' || code === 'ambiguous') {
+      return { ...base, line: undefined, raw: undefined, unresolved: true };
     }
+    return { ...base, line: undefined, raw: undefined, unresolved: false, failed: failure(error) };
   }
-  return {
-    vault: undefined,
-    note: target,
-    line_id: lineId,
-    line: undefined,
-    raw: undefined,
-    unresolved: true,
-  };
 }
 
 /** How many steps the chain loads before it asks to load more (spec 8.3). */
@@ -208,6 +248,8 @@ export interface ReplacementChain {
   /** Steps exist past the ones loaded. */
   more: boolean;
   loadMore: () => void;
+  /** Walks again, after a step could not be read. */
+  retry: () => void;
 }
 
 const stepKey = (s: { vault?: string | undefined; note: string; line_id: string }) =>
@@ -239,7 +281,9 @@ export function useReplacementChain(
     setShownFor(lineKey);
     setLimit(CHAIN_PAGE);
   }
-  const runKey = lineKey === null ? null : `${lineKey}\n${String(limit)}\n${asOf ?? ''}`;
+  const [attempt, setAttempt] = useState(0);
+  const runKey =
+    lineKey === null ? null : `${lineKey}\n${String(limit)}\n${asOf ?? ''}\n${String(attempt)}`;
 
   useEffect(() => {
     const start = line;
@@ -274,7 +318,7 @@ export function useReplacementChain(
                   asOf,
                 )
               : {
-                  vault: undefined,
+                  vault: from.loc.vault,
                   note: pointer.target,
                   line_id: pointer.line_id,
                   line: undefined,
@@ -340,6 +384,10 @@ export function useReplacementChain(
   const loadMore = useCallback(() => {
     setLimit((l) => l + CHAIN_PAGE);
   }, []);
+  // Failed reads are not cached, so walking again asks for them again.
+  const retry = useCallback(() => {
+    setAttempt((a) => a + 1);
+  }, []);
 
   const done = result !== null && result.key === runKey;
   // While more steps load, the steps already shown stay.
@@ -349,6 +397,7 @@ export function useReplacementChain(
     loading: runKey !== null && !done,
     more: done && result.more,
     loadMore,
+    retry,
   };
 }
 

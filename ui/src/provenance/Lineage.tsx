@@ -39,21 +39,21 @@ function Section({
   children,
 }: {
   title: string;
+  /** Shown beside the heading, outside its name (spec 11 names the headings). */
   count?: ReactNode;
   children: ReactNode;
 }) {
   const id = useId();
   return (
     <section aria-labelledby={id} className="border-t border-line pt-4 first:border-t-0 first:pt-0">
-      <h3
-        id={id}
-        className="mb-3 flex items-baseline gap-2 text-xs tracking-wide text-fg-muted uppercase"
-      >
-        {title}
+      <div className="mb-3 flex items-baseline gap-2">
+        <h3 id={id} className="text-sm font-medium tracking-wide text-fg-muted uppercase">
+          {title}
+        </h3>
         {count !== undefined ? (
-          <span className="font-normal tracking-normal normal-case tabular-nums">{count}</span>
+          <span className="text-sm text-fg-muted tabular-nums">{count}</span>
         ) : null}
-      </h3>
+      </div>
       {children}
     </section>
   );
@@ -158,7 +158,12 @@ export function AuthorSection({ author }: { author: Author }) {
           <Mono>{author.id}</Mono>
         </Fact>
         <Fact term="Origin">
-          {author.origin === 'record' ? 'author record' : 'implicit (no author record)'}
+          {author.origin}
+          <span className="block text-sm text-fg-muted">
+            {author.origin === 'record'
+              ? 'An author record names who wrote it.'
+              : 'No author record: taken from the stamp or the note.'}
+          </span>
         </Fact>
       </Facts>
     </Section>
@@ -179,6 +184,14 @@ function isCommitEnd(end: LinkEnd): end is CommitLoc {
 
 function noteName(loc: { note: string }): string {
   return (loc.note.split('/').pop() ?? loc.note).replace(/\.md$/i, '');
+}
+
+function Restarted({ links }: { links: PagedLinks }) {
+  return links.restarted ? (
+    <p className="mt-2 text-sm text-fg-muted">
+      The list changed while it was paged, so it started again from the first page.
+    </p>
+  ) : null;
 }
 
 function MoreButton({ links, label }: { links: PagedLinks; label: string }) {
@@ -227,7 +240,9 @@ export function EvidenceSection({
                 <CitationGlyph className="self-center text-edge-citation" />
                 <span className="text-sm text-fg-muted">src</span>
                 <span className="text-fg">{source.target}</span>
-                {source.at ? <Mono>@{source.at}</Mono> : null}
+                {source.at ? (
+                  <Mono>{source.at.startsWith('p.') ? source.at : `@${source.at}`}</Mono>
+                ) : null}
                 {source.resolved ? null : (
                   <span className="text-sm text-warning">does not resolve</span>
                 )}
@@ -341,6 +356,7 @@ export function EvidenceSection({
               })}
             </ul>
           )}
+          <Restarted links={evidence} />
           <MoreButton links={evidence} label="Show more of what it had read" />
         </div>
       </div>
@@ -393,6 +409,8 @@ function StepRow({ step, asOf }: { step: ChainStep; asOf: string | undefined }) 
     <span className="text-sm font-medium text-accent">this line</span>
   ) : step.unresolved ? (
     <span className="text-sm text-warning">does not resolve</span>
+  ) : step.failed ? (
+    <span className="text-sm text-danger">could not be read: {step.failed.message}</span>
   ) : null;
   return (
     <li className="relative flex flex-col gap-1 pl-5">
@@ -401,7 +419,7 @@ function StepRow({ step, asOf }: { step: ChainStep; asOf: string | undefined }) 
         className={`absolute top-2 left-1 size-2 rounded-full border ${step.current ? 'border-accent bg-accent' : 'border-edge-supersedes bg-surface'}`}
       />
       <span className="flex flex-wrap items-center gap-2">
-        {step.current || step.unresolved ? (
+        {step.current || step.unresolved || step.failed ? (
           <Mono>#{step.line_id}</Mono>
         ) : (
           <RouterLink
@@ -476,6 +494,11 @@ export function ReplacementSection({
               />
             ))}
           </ol>
+          {chain.steps.some((step) => step.failed) ? (
+            <Button variant="secondary" className="mt-2" onClick={chain.retry}>
+              Try again
+            </Button>
+          ) : null}
           {chain.more ? (
             <Button
               variant="ghost"
@@ -561,6 +584,7 @@ export function CitedBySection({
           })}
         </ul>
       )}
+      <Restarted links={citedBy} />
       <MoreButton links={citedBy} label="Show more citing lines" />
     </Section>
   );

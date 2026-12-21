@@ -88,13 +88,14 @@ function Span({ text, first, caption }: { text: string; first: number; caption: 
  * Reads `anchor` (a `code://` anchor) and shows its span and the lines that cite it.
  * `onClose`, when given, adds a Close button (Search's panel).
  */
-export function CodeReader({ anchor, onClose }: { anchor: string; onClose?: () => void }) {
+export function CodeReader(props: { anchor: string; onClose?: () => void }) {
+  // A new anchor is a new reader: nothing of the last span shows while the next loads.
+  return <Reader key={props.anchor} {...props} />;
+}
+
+function Reader({ anchor, onClose }: { anchor: string; onClose?: (() => void) | undefined }) {
   const headingId = useId();
-  const [span, setSpan] = useState<{ anchor: string; lines: Lines | undefined }>({
-    anchor,
-    lines: undefined,
-  });
-  const lines = span.anchor === anchor ? span.lines : undefined;
+  const [lines, setLines] = useState<Lines | undefined>(undefined);
   const query = useToolQuery('read', {
     anchor,
     ...(lines ? { lines } : {}),
@@ -163,7 +164,7 @@ export function CodeReader({ anchor, onClose }: { anchor: string; onClose?: () =
               <Button
                 variant="secondary"
                 onClick={() => {
-                  setSpan({ anchor, lines: read.next });
+                  setLines(read.next);
                 }}
               >
                 Read lines {read.next[0]}–{read.next[1]}
@@ -171,7 +172,9 @@ export function CodeReader({ anchor, onClose }: { anchor: string; onClose?: () =
             </div>
           ) : null}
           <div>
-            <h3 className="mb-1 text-xs tracking-wide text-fg-muted uppercase">Cited by</h3>
+            <h3 className="mb-1 text-sm font-medium tracking-wide text-fg-muted uppercase">
+              Cited by
+            </h3>
             {citedBy.length === 0 ? (
               <p className="text-md text-fg-muted">This span has no citing notes.</p>
             ) : (

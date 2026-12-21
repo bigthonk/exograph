@@ -172,75 +172,116 @@ export interface ParsedLine {
 }
 
 const DATE = String.raw`\d{4}(?:-\d{2}(?:-\d{2})?)?`;
-const OBSERVATION = /^\s*- \[([^\]]+)\] ?(.*)$/;
-const EFFECTIVE_AT = new RegExp(String.raw`^@effective:(${DATE})\s*`);
-const EFFECTIVE_RANGE = new RegExp(String.raw`^@effective\[(${DATE}),\s*(${DATE})?\)\s*`);
-const PROVENANCE_TOKEN = /(^|\s)#(stated|inferred|hunch)(?=\s|$)/g;
-const STAMP = new RegExp(String.raw`\(by:([a-z0-9][a-z0-9-]*)(?:@([0-9a-f]{8}))? (${DATE})\)`, 'g');
-const SOURCE = new RegExp(String.raw`src:\[\[([^\]]+)\]\](?:\s+(@m\d+|@${DATE}|p\.\d+))?`, 'g');
+// The patterns of the server's own line reader (src/vault/parse.rs).
+const EFFECTIVE = new RegExp(
+  String.raw`@effective(?::(${DATE})\b|\[(${DATE}),[ \t]*(${DATE})?\))`,
+  'g',
+);
+const PROVENANCE_TOKEN = /(?<=^|\s)#(stated|inferred|hunch)(?![\p{L}\p{N}_-])/gu;
+const STAMP = new RegExp(
+  String.raw`\(by:([a-z0-9][A-Za-z0-9-]*)(?:@([0-9a-f]{8}))? (${DATE})\)`,
+  'g',
+);
+const SOURCE = new RegExp(
+  String.raw`src:\[\[([^[\]]+)\]\](?: @(m\d+)\b| @(${DATE})\b| (p\.\d+)\b)?`,
+  'g',
+);
 const UNSOURCED = /\(unsourced - owner fiat, ([^)]*)\)/g;
-const OBS_DATE = new RegExp(String.raw`\s*\((${DATE})\)\s*$`);
+const OBS_DATE = new RegExp(String.raw`\((${DATE})\)$`);
+const ANCHOR_TOKEN = /code:\/\/\S+?@[0-9a-f]{7,64}(?![0-9a-f])/g;
+const WIKI_TOKEN = /\[\[[^[\]]+\]\]/g;
 
-/** The last match of a global pattern, for tokens where the last one counts. */
-function lastMatch(text: string, pattern: RegExp): RegExpExecArray | undefined {
-  let last: RegExpExecArray | undefined;
-  for (const match of text.matchAll(pattern)) last = match;
-  return last;
+/**
+ * Where an observation's text starts: after `- [<category>] `. `[ ]`, `[x]` and `[-]`
+ * are checkboxes, not categories, and a category with no text after it is no
+ * observation (contract 4.2).
+ */
+function observationHead(raw: string): { category: string; start: number } | undefined {
+  const indent = raw.length - raw.trimStart().length;
+  if (!raw.startsWith('- [', indent)) return undefined;
+  const close = raw.indexOf(']', indent + 3);
+  if (close < 0) return undefined;
+  const category = raw.slice(indent + 3, close);
+  if (category.trim() === '' || category === 'x' || category === 'X' || category === '-') {
+    return undefined;
+  }
+  const after = raw.slice(close + 1);
+  if (!after.startsWith(' ') || after.trim() === '') return undefined;
+  return { category, start: close + 2 };
+}
+
+/** `text` with the spans of every match of `pattern` blanked, so later tokens skip them. */
+function blank(text: string, pattern: RegExp): string {
+  return text.replace(pattern, (m) => '\u0000'.repeat(m.length));
 }
 
 /**
- * Splits one raw note line into its tokens. Reading is by token and ignores order
- * (contract 4.2); where a once-per-line token repeats, the last counts. `body` is what
- * the line says: the text with the category, `@effective`, provenance tag, stamp, `src:`
- * citations and their locators, the unsourced marker and the trailing observation date
- * removed, and `code://` anchors and wiki links kept. That is also the draft a
- * Correct or Supersede starts from (spec 8.4).
+ * Splits one raw note line into its tokens, as the server reads them: by token, in any
+ * order; where a once-per-line token (provenance, stamp, `@effective`, the unsourced
+ * marker) repeats, the last counts; nothing inside a `code://` anchor or a wiki link is
+ * read as a token (contract 4.2). `body` is what the line says: the text with the
+ * category, every `@effective`, provenance tag, stamp, `src:` citation with its
+ * locator, unsourced marker and the trailing observation date removed, and `code://`
+ * anchors and wiki links kept. That is also the draft a Correct or Supersede starts
+ * from (spec 8.4).
  */
 export function parseLine(raw: string): ParsedLine {
-  const observation = OBSERVATION.exec(raw);
-  let rest = observation ? (observation[2] ?? '') : raw.replace(/^\s*-\s+/, '');
-  const category = observation ? observation[1] : undefined;
+  const head = observationHead(raw);
+  const rest = (head ? raw.slice(head.start) : raw.replace(/^\s*-\s+/, '')).trimEnd();
 
-  let effective: ParsedLine['effective'];
-  const at = EFFECTIVE_AT.exec(rest);
-  const range = at ? null : EFFECTIVE_RANGE.exec(rest);
-  if (at?.[1]) {
-    effective = { from: at[1] };
-    rest = rest.slice(at[0].length);
-  } else if (range?.[1]) {
-    effective = range[2] ? { from: range[1], to: range[2] } : { from: range[1] };
-    rest = rest.slice(range[0].length);
+  // Citations first, on the text as written; then anchors and the other wiki links are
+  // blanked, so a `#stated` or `(by:…)` inside one is not read as a token.
+  const remove: Array<[number, number]> = [];
+  const sources: ParsedLine['sources'] = [];
+  for (const m of rest.matchAll(SOURCE)) {
+    const at = m[2] ?? m[3] ?? m[4];
+    sources.push({ target: m[1] ?? '', ...(at ? { at } : {}) });
+    remove.push([m.index, m.index + m[0].length]);
   }
+  const masked = blank(blank(blank(rest, SOURCE), ANCHOR_TOKEN), WIKI_TOKEN);
 
-  const provenance = lastMatch(rest, PROVENANCE_TOKEN)?.[2] as ProvenanceTag | undefined;
-  const stampMatch = lastMatch(rest, STAMP);
+  const all = (pattern: RegExp) => {
+    const found = [...masked.matchAll(pattern)];
+    for (const m of found) remove.push([m.index, m.index + m[0].length]);
+    return found;
+  };
+  const effectives = all(EFFECTIVE);
+  const provenances = all(PROVENANCE_TOKEN);
+  const stamps = all(STAMP);
+  const unsourceds = all(UNSOURCED);
+  const dateMatch = OBS_DATE.exec(masked);
+  if (dateMatch) remove.push([dateMatch.index, dateMatch.index + dateMatch[0].length]);
+
+  const lastEffective = effectives[effectives.length - 1];
+  const effectiveFrom = lastEffective?.[1] ?? lastEffective?.[2];
+  const effective = effectiveFrom
+    ? { from: effectiveFrom, ...(lastEffective?.[3] ? { to: lastEffective[3] } : {}) }
+    : undefined;
+  const lastStamp = stamps[stamps.length - 1];
   const stamp =
-    stampMatch?.[1] && stampMatch[3]
-      ? {
-          name: stampMatch[1],
-          date: stampMatch[3],
-          ...(stampMatch[2] ? { id: stampMatch[2] } : {}),
-        }
+    lastStamp?.[1] && lastStamp[3]
+      ? { name: lastStamp[1], date: lastStamp[3], ...(lastStamp[2] ? { id: lastStamp[2] } : {}) }
       : undefined;
-  const sources = [...rest.matchAll(SOURCE)].map((m) => ({
-    target: m[1] ?? '',
-    ...(m[2] ? { at: m[2].replace(/^@/, '') } : {}),
-  }));
-  const unsourced = lastMatch(rest, UNSOURCED)?.[1];
-  const dateMatch = OBS_DATE.exec(rest);
-  const date = dateMatch?.[1];
 
-  let body = rest;
-  if (dateMatch) body = body.slice(0, dateMatch.index);
-  body = body
-    .replace(SOURCE, ' ')
-    .replace(UNSOURCED, ' ')
-    .replace(STAMP, ' ')
-    .replace(PROVENANCE_TOKEN, '$1')
-    .replace(/\s+/g, ' ')
-    .trim();
+  remove.sort((x, y) => x[0] - y[0]);
+  let body = '';
+  let at = 0;
+  for (const [start, end] of remove) {
+    if (start > at) body += rest.slice(at, start);
+    at = Math.max(at, end);
+  }
+  body += rest.slice(at);
 
-  return { category, effective, body, provenance, stamp, sources, unsourced, date };
+  return {
+    category: head?.category,
+    effective,
+    body: body.replace(/\s+/g, ' ').trim(),
+    provenance: provenances[provenances.length - 1]?.[1] as ProvenanceTag | undefined,
+    stamp,
+    sources,
+    unsourced: unsourceds[unsourceds.length - 1]?.[1],
+    date: dateMatch?.[1],
+  };
 }
 
 /** The words of a line, as `parseLine(raw).body`: the Correct and Supersede draft. */
@@ -254,7 +295,7 @@ export function pointerText(noteTitle: string, lineId: string): string {
 }
 
 /** A relation line, `- depends_on [[Claims Intake]]` (contract 4.2). */
-const RELATION = /^\s*- ([a-z][a-z0-9_]*) \[\[([^\]]+)\]\]\s*$/;
+const RELATION = /^\s*- ([a-z][A-Za-z0-9_]*) \[\[([^[\]]+)\]\]/;
 
 export function parseRelation(raw: string): { type: string; target: string } | undefined {
   const match = RELATION.exec(raw);
