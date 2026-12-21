@@ -3,10 +3,15 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.exo_smart_rt.crate.given use
     sideband-demux-given, http-base64-given, http-find-given, url-parse_port-given,
-    protocol-ls_refs_response_within-given, protocol-fetch_response-given
-from Rattle.exo_smart_rt.specs use pack_of
+    url-percent_decode-given, url-has_byte-given, http-chunk_size-given, http-parse_head-given, pktline-impl-PktReader-R-next-given,
+    http-impl-Response-R-header-given, protocol-ls_refs_request-given,
+    protocol-fetch_request-given, protocol-ls_refs_response_within-given,
+    protocol-fetch_response-given
+from Rattle.exo_smart_rt.specs use
+    pack_of, prefix_lines, want_lines, have_lines, bytes_of, ls_refs_head, fetch_head,
+    Wrote, concat_all, has_byte, base64_of, after_decoded, percent_decoded
 from Rattle.std.contracts use string-String-read-Hidden
-from RattleGenerated.Prelude use length, ℕ, ⊤, ◌++◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌
+from RattleGenerated.Prelude use List, drop, length, eqb, ℕ, ⊤, ◌++◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌∷◌, []
 
 -- The pack so far, and what the lines left will add, is the whole pack.
 abbrev pub sideband-demux {𝓁} : sideband-demux-given {𝓁, _}
@@ -19,10 +24,29 @@ sideband-demux = record {
       × (now.state.other_lines ≤ 1000000);
 }
 
+-- The text so far, and the groups left, are the whole text.
 abbrev pub http-base64 {𝓁} : http-base64-given {𝓁, _}
 http-base64 = record {
-  groups = λ now. now.i ≤ length now.bytes.now + 2;
+  groups = λ now.
+    (now.i ≤ length now.bytes.now + 2)
+    × (now.out ++ base64_of (drop now.i now.bytes.now) ≡ base64_of now.bytes.now);
   groups-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub http-chunk_size {𝓁} : http-chunk_size-given {𝓁, _}
+http-chunk_size = record {
+  semicolon = λ now. now.i ≤ length now.line.now;
+  semicolon-measure = λ now. length now.line - now.i;
+  loop-c = λ now. ⊤;
+  loop-c-measure = λ now. length now.c-iterator;
+}
+
+-- A header is added only below the bound.
+abbrev pub http-parse_head {𝓁} : http-parse_head-given {𝓁, _}
+http-parse_head = record {
+  loop-line = λ now. length now.headers ≤ 128;
+  loop-name = λ now. ⊤;
+  loop-name-measure = λ now. length now.name-iterator;
 }
 
 abbrev pub http-find {𝓁} : http-find-given {𝓁, _}
@@ -36,16 +60,67 @@ url-parse_port = record {
   loop-c = λ now. now.n ≤ 65535;
 }
 
+-- The bytes left hold `b` exactly when all of them do.
+abbrev pub url-has_byte {𝓁} : url-has_byte-given {𝓁, _}
+url-has_byte = record {
+  loop-c = λ now. has_byte now.args.b now.args.bytes.now ≡ has_byte now.args.b now.c-iterator;
+}
+
+abbrev pub url-percent_decode {𝓁} : url-percent_decode-given {𝓁, _}
+url-percent_decode = record {
+  bytes = λ now.
+    (now.i ≤ length now.b.now)
+    × (after_decoded now.out (percent_decoded (drop now.i now.b.now)) ≡ percent_decoded now.b.now);
+  bytes-measure = λ now. length now.b - now.i;
+}
+
+-- The first byte's read is retried only while it is interrupted.
+abbrev pub pktline-impl-PktReader-R-next {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → pktline-impl-PktReader-R-next-given {𝓁, _} generics
+pktline-impl-PktReader-R-next _ = record {
+  loop-self = λ now. ⊤;
+}
+
+-- What is left of the headers is no longer than the headers.
+abbrev pub http-impl-Response-R-header {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → http-impl-Response-R-header-given {𝓁, _} generics
+http-impl-Response-R-header _ = record {
+  loop-n = λ now. length now.n-iterator ≤ length now.args.self.now.headers;
+}
+
+-- The request so far, and the prefixes left, are the request up to its flush.
+abbrev pub protocol-ls_refs_request {𝓁} : protocol-ls_refs_request-given {𝓁, _}
+protocol-ls_refs_request = record {
+  loop-p = λ now.
+    now.out ++ prefix_lines (bytes_of now.p-iterator)
+      ≡ ls_refs_head now.args.caps.now.object_format now.args.caps.now.unborn (eqb (length now.args.prefixes.now) 0)
+          ++ prefix_lines (bytes_of now.args.prefixes.now);
+}
+
+-- The request so far, and the wants or haves left, are the request up to `done`.
+abbrev pub protocol-fetch_request {𝓁} : protocol-fetch_request-given {𝓁, _}
+protocol-fetch_request = record {
+  loop-w = λ now.
+    now.out ++ want_lines now.w-iterator
+      ≡ fetch_head now.args.caps.now.object_format ++ want_lines now.args.wants.now;
+  loop-h = λ now.
+    now.out ++ have_lines now.h-iterator
+      ≡ fetch_head now.args.caps.now.object_format ++ want_lines now.args.wants.now
+          ++ have_lines now.args.haves.now;
+}
+
 abbrev pub protocol-ls_refs_response_within {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → protocol-ls_refs_response_within-given {𝓁, _} generics
 protocol-ls_refs_response_within _ = record {
   loop-r = λ now. length now.refs ≤ now.args.max_refs;
-  loop-attr = λ now. ⊤;
 }
 
 -- Lines without pack data stay within the bound, and the pack within its limit.
 abbrev pub protocol-fetch_response {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → protocol-fetch_response-given {𝓁, _} generics
-protocol-fetch_response _ = record {
+protocol-fetch_response generics = record {
   sections = λ now. now.other_lines ≤ 1000000;
   section = λ now. now.other_lines ≤ 1000001;
-  pack = λ now. (now.demux.written ≤ now.args.limit) × (now.demux.limit ≡ now.args.limit);
+  pack = λ now.
+      (now.demux.written ≤ now.args.limit)
+      × (now.demux.limit ≡ now.args.limit)
+      × ((chunks : List (List ℕ))
+          × Wrote generics.W-Write.write_all_gives now.args.sink.old chunks now.sink.old
+          × (length (concat_all chunks) ≡ now.demux.written));
 }

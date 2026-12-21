@@ -1,0 +1,21 @@
+-- What `fetch_response` does to its sink, in terms of the sink's own `write_all`.
+
+from Prim.Native.Nat use ℕ
+from RattleGenerated.Prelude use List, Ok, [], ◌++◌, ◌∷◌
+from Rattle.std.specs.System.Io.Streams use Writing
+
+-- The sink went from `before` to `after` through one `write_all` of each chunk, in
+-- order, and each of them succeeded, as `gives` (the stream's `write_all_gives`)
+-- tells it. It says as much as `gives` does: with `AppendsAll` (a `Vec<u8>`) it pins
+-- the bytes (`wrote_appends`), with the default `⊤` of a generic stream it pins none.
+pub data Wrote {W : Type 0} (gives : Writing W (Unit {0})) (before : W) : List (List ℕ) → W → Type 0 where
+  nothing : Wrote gives before [] before
+  another : (chunks : List (List ℕ)) (middle : W) (chunk : List ℕ) (after : W)
+      → Wrote gives before chunks middle
+      → gives middle chunk (Ok tt) after
+      → Wrote gives before (chunks ++ [ chunk ]) after
+
+-- The chunks, one after another.
+abbrev pub concat_all : List (List ℕ) → List ℕ
+concat_all [] = []
+concat_all (c ∷ rest) = c ++ concat_all rest

@@ -24,11 +24,13 @@ pub struct Url {
 
 /// Never prints the password.
 impl std::fmt::Debug for Url {
+    #[total]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.display())
     }
 }
 
+#[total]
 fn unsupported(url: &str) -> FetchError {
     FetchError::Unsupported(format!(
         "{}: this build fetches over https:// and http:// only",
@@ -36,6 +38,7 @@ fn unsupported(url: &str) -> FetchError {
     ))
 }
 
+#[total]
 fn bad_url(url: &str, why: &str) -> FetchError {
     FetchError::Url(format!("{}: {why}", redact(url)))
 }
@@ -47,6 +50,7 @@ fn bad_url(url: &str, why: &str) -> FetchError {
 /// password, wherever a `/` falls, so that a password with a `/` in it (which no URL
 /// parser would take for one) is still hidden; a path with an `@` in it may lose a part,
 /// which only costs a message some detail.
+#[total]
 pub fn redact(url: &str) -> String {
     let (scheme, rest) = match url.split_once("://") {
         Some((s, r)) => (Some(s), r),
@@ -65,19 +69,33 @@ pub fn redact(url: &str) -> String {
     }
 }
 
+/// A URL error whose message is `why`.
+#[total]
+fn url_why(why: &str) -> FetchError {
+    FetchError::Url(why.to_string())
+}
+
 /// `%XX` escapes decoded; the result must be UTF-8.
-fn percent_decode(s: &str) -> Result<String, FetchError> {
+#[total]
+fn percent_decode(s: &str) -> Result<String, FetchError>
+    ensures decoded { (text : List ℕ) → result ≡ Ok text → specs.percent_decoded s.now ≡ Some text }
+    ensures refused {
+        (e : _) → result ≡ Err e
+            → (specs.percent_decoded s.now ≡ None)
+              ⊎ ((d : List ℕ) × (specs.percent_decoded s.now ≡ Some d) × ¬ (specs.is_utf8 d))
+    }
+{
     let b = s.as_bytes();
     let mut out: Vec<u8> = Vec::with_capacity(b.len());
     let mut i: usize = 0;
     'bytes: while i < b.len() {
         if b[i] == b'%' {
             if i + 2 >= b.len() {
-                return Err(FetchError::Url("a % escape is cut short".to_string()));
+                return Err(url_why("a % escape is cut short"));
             }
             match (hex_digit(b[i + 1]), hex_digit(b[i + 2])) {
                 (Some(h), Some(l)) => out.push((h * 16 + l) as u8),
-                _ => return Err(FetchError::Url("a % escape is not hex".to_string())),
+                _ => return Err(url_why("a % escape is not hex")),
             }
             i += 3;
         } else {
@@ -87,7 +105,7 @@ fn percent_decode(s: &str) -> Result<String, FetchError> {
     }
     match String::from_utf8(out) {
         Ok(s) => Ok(s),
-        Err(_) => Err(FetchError::Url("a % escape is not UTF-8".to_string())),
+        Err(_) => Err(url_why("a % escape is not UTF-8")),
     }
 }
 
@@ -128,18 +146,29 @@ fn has_forbidden(text: &str) -> bool {
 
 /// Whether `text` starts with `prefix`, ASCII case aside.
 #[total]
-fn starts_ignoring_case(text: &[u8], prefix: &[u8]) -> bool {
-    match text.get(..prefix.len()) {
-        Some(head) => head.eq_ignore_ascii_case(prefix),
-        None => false,
+fn starts_ignoring_case(text: &[u8], prefix: &[u8]) -> bool
+    ensures { result ≡ true → specs.same_but_case (take (length prefix.now) text.now) prefix.now }
+{
+    if text.len() < prefix.len() {
+        return false;
     }
+    text[..prefix.len()].eq_ignore_ascii_case(prefix)
 }
 
-/// Parses a repository URL. Other schemes (ssh, git, file, a bare path) are refused with
-/// a message that says what this build supports. Unconfined: the host check is
-/// `exo_trust::parse_host`, in the Rust-dialect `exo_tls`.
-#[unconfined]
-pub fn parse_url(text: &str) -> Result<Url, FetchError> {
+/// Parses a repository URL, all but the host check that `parse_url` adds. Total.
+///
+/// The `scheme`, `host`, `port` and `path` clauses say what an accepted URL holds:
+/// `https` only when the text starts with `https://` and `http` only when it starts
+/// with `http://` (case aside), a host of at least one byte kept in lower case, a port
+/// that is not 0, and a path of `/` and at least one more byte whose last character is
+/// not `/`.
+#[total]
+fn parse_url_parts(text: &str) -> Result<Url, FetchError>
+    ensures scheme { (u : _) → result ≡ Ok u → specs.SchemeOf text.now u.secure }
+    ensures host { (u : _) → result ≡ Ok u → (0 < length u.host) × (specs.lowercase u.host ≡ u.host) }
+    ensures port { (u : _) → result ≡ Ok u → 0 < u.port }
+    ensures path { (u : _) → result ≡ Ok u → specs.RepoPath u.path }
+{
     let bytes = text.as_bytes();
     // The bytes before the cut are ASCII when they match, so `get` finds a character
     // boundary there.
@@ -162,16 +191,17 @@ pub fn parse_url(text: &str) -> Result<Url, FetchError> {
     if rest.contains('?') || rest.contains('#') {
         return Err(bad_url(text, "a query or fragment"));
     }
-    let (authority, mut path) = match rest.split_once('/') {
-        Some((a, p)) => (a, format!("/{p}")),
-        None => (rest, String::new()),
+    // The path is `/` and what follows the first `/`, without the `/`s at its end.
+    let (authority, after) = match rest.split_once('/') {
+        Some((a, p)) => (a, p.trim_end_matches('/')),
+        None => (rest, ""),
     };
-    while path.ends_with('/') {
-        path.pop();
-    }
-    if path.is_empty() {
+    if after.is_empty() {
         return Err(bad_url(text, "no repository path"));
     }
+    let mut path = String::new();
+    path.push('/');
+    path.push_str(after);
     let (userinfo, hostport) = match authority.rsplit_once('@') {
         Some((u, h)) => (Some(u), h),
         None => (None, authority),
@@ -216,9 +246,6 @@ pub fn parse_url(text: &str) -> Result<Url, FetchError> {
             None => return Err(bad_url(text, "bad port")),
         },
     };
-    if exo_tls::exo_trust::parse_host(host).is_none() {
-        return Err(bad_url(text, "bad host"));
-    }
     Ok(Url {
         secure,
         // DNS names are compared without case; one spelling is kept.
@@ -230,40 +257,102 @@ pub fn parse_url(text: &str) -> Result<Url, FetchError> {
     })
 }
 
+/// Parses a repository URL. Other schemes (ssh, git, file, a bare path) are refused with
+/// a message that says what this build supports. Unconfined only for the host check,
+/// `exo_trust::parse_host` in the Rust-dialect `exo_tls`; the rest is the total
+/// `parse_url_parts`. The host is checked in lower case, which `parse_host` reads as it
+/// reads any other case (its DNS names, IPv4 digits and IPv6 hex digits ignore case).
+#[unconfined]
+pub fn parse_url(text: &str) -> Result<Url, FetchError>
+    ensures scheme { (u : _) → result ≡ Ok u → specs.SchemeOf text.now u.secure }
+    ensures host { (u : _) → result ≡ Ok u → (0 < length u.host) × (specs.lowercase u.host ≡ u.host) }
+    ensures port { (u : _) → result ≡ Ok u → 0 < u.port }
+    ensures path { (u : _) → result ≡ Ok u → specs.RepoPath u.path }
+{
+    let url = parse_url_parts(text)?;
+    if exo_tls::exo_trust::parse_host(&url.host).is_none() {
+        return Err(bad_url(text, "bad host"));
+    }
+    Ok(url)
+}
+
+/// Whether `bytes` holds `b`.
+#[total]
+fn has_byte(bytes: &[u8], b: u8) -> bool
+    ensures { result ≡ specs.has_byte b bytes.now }
+{
+    for c in bytes {
+        if *c == b {
+            return true;
+        }
+    }
+    false
+}
+
+/// `n` in decimal, without leading zeros, as `format!("{n}")` writes it.
+#[total]
+pub(crate) fn push_decimal(out: &mut String, n: u64)
+    ensures { out.new ≡ out.old ++ specs.decimal n }
+{
+    out.push_str(&n.to_string());
+}
+
 impl Url {
     /// The host as the URL writes it: an IPv6 address in brackets.
-    fn host_text(&self) -> String {
-        if self.host.contains(':') {
-            format!("[{}]", self.host)
+    #[total]
+    fn host_text(&self) -> String
+        ensures { result ≡ specs.host_text_of self.now.host }
+    {
+        let mut out = String::new();
+        if has_byte(self.host.as_bytes(), b':') {
+            out.push('[');
+            out.push_str(&self.host);
+            out.push(']');
         } else {
-            self.host.clone()
+            out.push_str(&self.host);
         }
+        out
     }
 
     /// The URL without its credentials, for messages: a user, with or without a password,
-    /// is printed as `***` (a token may be given as the user alone).
-    pub fn display(&self) -> String {
-        let scheme = if self.secure { "https" } else { "http" };
-        let default_port: u16 = if self.secure { 443 } else { 80 };
-        let port = if self.port == default_port {
-            String::new()
+    /// is printed as `***` (a token may be given as the user alone). The spec
+    /// `display_of` does not read the user's name or the password at all.
+    #[total]
+    pub fn display(&self) -> String
+        ensures {
+            result ≡ specs.display_of self.now.secure (specs.is_some self.now.user) self.now.host self.now.port self.now.path
+        }
+    {
+        let mut out = String::new();
+        if self.secure {
+            out.push_str("https://");
         } else {
-            format!(":{}", self.port)
-        };
-        let user = match &self.user {
-            Some(_) => "***@",
-            None => "",
-        };
-        format!("{scheme}://{user}{}{port}{}", self.host_text(), self.path)
+            out.push_str("http://");
+        }
+        if self.user.is_some() {
+            out.push_str("***@");
+        }
+        out.push_str(&self.host_text());
+        let default_port: u16 = if self.secure { 443 } else { 80 };
+        if self.port != default_port {
+            out.push(':');
+            push_decimal(&mut out, self.port as u64);
+        }
+        out.push_str(&self.path);
+        out
     }
 
     /// The Host header's value.
-    pub fn host_header(&self) -> String {
+    #[total]
+    pub fn host_header(&self) -> String
+        ensures { result ≡ specs.host_header_of self.now.secure self.now.host self.now.port }
+    {
+        let mut out = self.host_text();
         let default_port: u16 = if self.secure { 443 } else { 80 };
-        if self.port == default_port {
-            self.host_text()
-        } else {
-            format!("{}:{}", self.host_text(), self.port)
+        if self.port != default_port {
+            out.push(':');
+            push_decimal(&mut out, self.port as u64);
         }
+        out
     }
 }

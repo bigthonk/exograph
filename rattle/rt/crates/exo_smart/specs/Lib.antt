@@ -1,4 +1,12 @@
 -- The definitions that the contracts of src/ use.
 
 pub mod Pkt
-pub from Pkt use *
+pub mod Build
+pub mod Sink
+pub mod Url
+pub mod Http
+unfoldable pub from Pkt use *
+unfoldable pub from Build use *
+pub from Sink use *
+pub from Url use *
+pub from Http use *
