@@ -8,10 +8,14 @@
 //! | Module | Holds | Written in |
 //! |---|---|---|
 //! | [`ids`] | FNV-1a, varints, id lists, set operations on ascending lists | plain Rattle, contracts |
-//! | [`run`] | The sorted-run file format: encoding, decoding, merging | plain Rattle, `#[total]` |
+//! | [`run`] | The sorted-run file format: encoding, decoding, merging | plain Rattle, `#[total]`, round trips |
 //! | [`fold`] | The case fold the index and the queries share | plain Rattle, contracts on ASCII |
 //! | [`keys`] | Trigram keys | plain Rattle, contracts |
 //! | [`verify`] | Which lines of a text match: the definition of a hit | plain Rattle |
+//! | [`paging`] | The page of a ranked list | plain Rattle, contracts |
+//! | [`current`] | `CURRENT` files and run file names | plain Rattle, contracts |
+//! | [`found`] | How the parts of a trigram query combine | plain Rattle, contracts |
+//! | [`digits`] | The counts of a regex repetition | plain Rattle, contracts |
 //! | [`trigram`] | [`trigram::TrigramQuery`], and the keys again | Rust dialect |
 //! | [`plan`] | From a pattern to the trigrams a match must contain | Rust dialect |
 //! | [`rank`] | Scores, order, paging, group counts | Rust dialect |
@@ -21,10 +25,14 @@
 //! NOTES.md lists what each contract proves and what is still open.
 #![targets("x86_64-linux")]
 
+pub mod current;
+pub mod digits;
 pub mod fold;
+pub mod found;
 pub mod ids;
 pub mod index;
 pub mod keys;
+pub mod paging;
 pub mod plan;
 pub mod rank;
 pub mod run;

@@ -1,12 +1,14 @@
--- Lemmas about the twins of src/ids.rt. They cite no goal.
+-- Lemmas about the twins of src/ids.rt (id lists, the set operations), and `bytes_lt-ended` for
+-- the byte-string order of src/run.rt. They cite no goal.
 
-from Rattle.exo_text_rt.specs.Ids use fnv, leb128, varint, ascending, gaps, id_list, rd, ReadsAs, last_id
+from Rattle.exo_text_rt.specs.Ids use fnv, leb128, varint, ascending, gaps, id_list, rd, ReadsAs, last_id, fits64, id_tail, inter
+from Rattle.exo_text_rt.specs.Run use bytes_lt
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
     inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
     ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
-from std.List use append-nil, append_assoc
+from std.List use append-nil, append_assoc, append_cancel_left
 from native.List use get_elem?, length-append, length-drop, take-add, take-append-drop, take_left, drop-drop
 from native.Nat use mod-add-div, mul-le-mul_right, mul_assoc, mul_comm, pow-suc
 from std.Path use ap, subst, sym, ◌∙◌
@@ -243,3 +245,164 @@ id_list-step bytes (y ∷ ys) at next v id t tk c =
   let sn : id_list ((y ∷ ys) ++ [ id ]) ≡ id_list (y ∷ ys) ++ varint v =
       rw (id_list-snoc id (y ∷ ys), e, d) refl in
   tk ∙ ap (λ w. w ++ varint v) t ∙ sym sn
+
+-- The round trip of whole lists: what `get_ids` reads from the bytes `put_ids` wrote.
+
+pub gaps-append : (p : ℕ) (a b : List ℕ) → gaps p (a ++ b) ≡ gaps p a ++ gaps (last_id p a) b
+gaps-append p [] b = refl
+gaps-append p (x ∷ a) b =
+  ap (λ t. varint (x - p - 1) ++ t) (gaps-append x a b)
+  ∙ sym (append_assoc (varint (x - p - 1)) (gaps x a) (gaps (last_id x a) b))
+
+pub id_list-append : (ids ys : List ℕ) → id_list (ids ++ ys) ≡ id_list ids ++ id_tail ids ys
+id_list-append [] ys = refl
+id_list-append (y ∷ r) ys =
+  let e : eqb (length (y ∷ r)) 0 ≡ false = grind in
+  rw e (ap (λ t. varint y ++ t) (gaps-append y r ys) ∙ sym (append_assoc (varint y) (gaps y r) (gaps (last_id y r) ys)))
+
+-- What is left of the bytes of `xs` after those of its first ids `ids`.
+pub drop-tail :
+    (bytes ids xs ys : List ℕ) (at : ℕ) → take at bytes ≡ id_list ids → id_list xs ≡ bytes → xs ≡ ids ++ ys
+    → drop at bytes ≡ id_tail ids ys
+drop-tail bytes ids xs ys at t whole split =
+  let a : id_list ids ++ drop at bytes ≡ bytes = ap (λ w. w ++ drop at bytes) (sym t) ∙ take-append-drop at bytes in
+  let b : bytes ≡ id_list ids ++ id_tail ids ys = sym whole ∙ ap id_list split ∙ id_list-append ids ys in
+  append_cancel_left (id_list ids) (drop at bytes) (id_tail ids ys) (a ∙ b)
+
+pub ascending-mid : (p y : ℕ) (ids ys : List ℕ) → ascending (p ∷ ids ++ y ∷ ys) ≡ true → last_id p ids < y
+ascending-mid p y [] ys a = grind (a)
+ascending-mid p y (x ∷ r) ys a =
+  let rest : ascending (x ∷ r ++ y ∷ ys) ≡ true = grind (a) in
+  ascending-mid x y r ys rest
+
+pub fits-mid : (y : ℕ) (ids ys : List ℕ) → fits64 (ids ++ y ∷ ys) ≡ true → y < 2 ^ 64
+fits-mid y [] ys f = grind (f)
+fits-mid y (i ∷ r) ys f =
+  let rest : fits64 (r ++ y ∷ ys) ≡ true = grind (f) in
+  fits-mid y r ys rest
+
+id_tail-nil : (ids : List ℕ) → id_tail ids [] ≡ []
+id_tail-nil ids = grind
+
+pub id_tail-empty : (ids ys : List ℕ) → length (id_tail ids ys) ≡ 0 → ys ≡ []
+id_tail-empty ids [] _ = refl
+id_tail-empty [] (y ∷ ys) z =
+  let n : 1 ≤ length (varint y) = varint-nonempty y in
+  let l : length (varint y ++ gaps y ys) ≡ length (varint y) + length (gaps y ys) = length-append (varint y) (gaps y ys) in
+  let z' : length (varint y ++ gaps y ys) ≡ 0 = z in
+  absurd (omega (n, l, z'))
+id_tail-empty (i ∷ r) (y ∷ ys) z =
+  let f : eqb (length (i ∷ r)) 0 ≡ false = grind in
+  let n : 1 ≤ length (varint (y - last_id i r - 1)) = varint-nonempty (y - last_id i r - 1) in
+  let l : length (varint (y - last_id i r - 1) ++ gaps y ys)
+        ≡ length (varint (y - last_id i r - 1)) + length (gaps y ys) =
+      length-append (varint (y - last_id i r - 1)) (gaps y ys) in
+  let t : id_tail (i ∷ r) (y ∷ ys) ≡ varint (y - last_id i r - 1) ++ gaps y ys = rw f refl in
+  let z' : length (varint (y - last_id i r - 1) ++ gaps y ys) ≡ 0 = ap length (sym t) ∙ z in
+  absurd (omega (n, l, z'))
+
+-- The next id of the list, where `get_ids` stands at `at`: its varint is next in the bytes.
+pub next-id :
+    (bytes ids ys : List ℕ) (at : ℕ) → at < length bytes → drop at bytes ≡ id_tail ids ys
+    → ascending (ids ++ ys) ≡ true → fits64 (ids ++ ys) ≡ true
+    → (y : ℕ) × (rest : List ℕ) × (ys ≡ y ∷ rest) × (y < 2 ^ 64)
+      × (drop at bytes ≡ varint (cond (eqb (length ids) 0) y (y - last_id 0 ids - 1)) ++ gaps y rest)
+      × (eqb (length ids) 0 ≡ false → last_id 0 ids < y)
+next-id bytes ids [] at lt dt asc fits =
+  let n : length (drop at bytes) ≡ length bytes - at = length-drop at bytes in
+  let e : drop at bytes ≡ [] = dt ∙ id_tail-nil ids in
+  let z : length (drop at bytes) ≡ 0 = ap length e in
+  absurd (omega (n, z, lt))
+next-id bytes [] (y ∷ ys) at lt dt asc fits =
+  (y, ys, refl, fits-mid y [] ys fits, dt, λ f. absurd (cc f))
+next-id bytes (i ∷ r) (y ∷ ys) at lt dt asc fits =
+  let f : eqb (length (i ∷ r)) 0 ≡ false = grind in
+  let tail : id_tail (i ∷ r) (y ∷ ys) ≡ varint (y - last_id i r - 1) ++ gaps y ys = rw f refl in
+  let pick : varint (cond (eqb (length (i ∷ r)) 0) y (y - last_id 0 (i ∷ r) - 1)) ≡ varint (y - last_id i r - 1) =
+      rw f refl in
+  let t : drop at bytes ≡ varint (cond (eqb (length (i ∷ r)) 0) y (y - last_id 0 (i ∷ r) - 1)) ++ gaps y ys =
+      dt ∙ tail ∙ ap (λ h. h ++ gaps y ys) (sym pick) in
+  (y, ys, refl, fits-mid y (i ∷ r) ys fits, t, λ _. ascending-mid i y r ys asc)
+
+-- One step of `get_ids` on the bytes of `xs`: the next id `y` of `xs`, which the varint at
+-- `at` reads as itself or as its gap past the last id.
+pub get_ids-next :
+    {E : Type 0} (bytes ids xs : List ℕ) (at : ℕ) (r : Result (ℕ × ℕ) E)
+    → at < length bytes → take at bytes ≡ id_list ids
+    → ((zs : List ℕ) → ascending zs ≡ true → fits64 zs ≡ true → id_list zs ≡ bytes → (ys : List ℕ) × (zs ≡ ids ++ ys))
+    → ((v : ℕ) (rest : List ℕ) → v < 2 ^ 64 → drop at bytes ≡ varint v ++ rest → r ≡ Ok (v, at + length (varint v)))
+    → ascending xs ≡ true → fits64 xs ≡ true → id_list xs ≡ bytes
+    → (y : ℕ) × (rest : List ℕ) × (xs ≡ (ids ++ [ y ]) ++ rest) × (y < 2 ^ 64)
+      × ((n : ℕ) × (r ≡ Ok (cond (eqb (length ids) 0) y (y - last_id 0 ids - 1), n)))
+      × (eqb (length ids) 0 ≡ false → last_id 0 ids < y)
+get_ids-next bytes ids xs at r lt t inv rt asc fits whole =
+  let got = inv xs asc fits whole in
+  let dt : drop at bytes ≡ id_tail ids got.0 = drop-tail bytes ids xs got.0 at t whole got.1 in
+  let asc' : ascending (ids ++ got.0) ≡ true = rw (sym got.1) asc in
+  let fits' : fits64 (ids ++ got.0) ≡ true = rw (sym got.1) fits in
+  let nx = next-id bytes ids got.0 at lt dt asc' fits' in
+  let wfits : cond (eqb (length ids) 0) nx.0 (nx.0 - last_id 0 ids - 1) < 2 ^ 64 = grind (nx.3) in
+  let read : r ≡ Ok (cond (eqb (length ids) 0) nx.0 (nx.0 - last_id 0 ids - 1)
+        , at + length (varint (cond (eqb (length ids) 0) nx.0 (nx.0 - last_id 0 ids - 1)))) =
+      rt (cond (eqb (length ids) 0) nx.0 (nx.0 - last_id 0 ids - 1)) (gaps nx.0 nx.1) wfits nx.4 in
+  let split : xs ≡ (ids ++ [ nx.0 ]) ++ nx.1 =
+      got.1 ∙ ap (λ l. ids ++ l) nx.2 ∙ sym (append_assoc ids [ nx.0 ] nx.1) in
+  (nx.0, nx.1, split, nx.3, (at + length (varint (cond (eqb (length ids) 0) nx.0 (nx.0 - last_id 0 ids - 1))), read), nx.5)
+
+id-is-next-at : (b : Bool) (l v y id : ℕ) → id ≡ cond b v (l + 1 + v) → v ≡ cond b y (y - l - 1) → (b ≡ false → l < y) → id ≡ y
+id-is-next-at true l v y id i w _ = i ∙ w
+id-is-next-at false l v y id i w o =
+  let lt : l < y = o refl in
+  let i' : id ≡ l + 1 + v = i in
+  let w' : v ≡ y - l - 1 = w in
+  omega
+
+-- The id `get_ids` computes from the varint it read is the next id of the list.
+pub id-is-next :
+    (ids : List ℕ) (v y id : ℕ) → id ≡ cond (eqb (length ids) 0) v (last_id 0 ids + 1 + v)
+    → v ≡ cond (eqb (length ids) 0) y (y - last_id 0 ids - 1) → (eqb (length ids) 0 ≡ false → last_id 0 ids < y) → id ≡ y
+id-is-next ids v y id = id-is-next-at (eqb (length ids) 0) (last_id 0 ids) v y id
+
+pub inter-nil : (xs : List ℕ) → inter xs [] ≡ []
+inter-nil [] = refl
+inter-nil (x ∷ xs) = inter-nil xs
+
+-- Where a byte string is used up, the shorter one is the smaller.
+pub bytes_lt-ended : (a b : List ℕ) → (a ≡ []) ⊎ (b ≡ []) → bytes_lt a b ≡ ltb (length a) (length b)
+bytes_lt-ended [] [] _ = refl
+bytes_lt-ended [] (_ ∷ _) _ = grind
+bytes_lt-ended (_ ∷ _) [] _ = grind
+bytes_lt-ended (x ∷ xs) (y ∷ ys) e = elim e [ inl p ↦ absurd (cc p) | inr p ↦ absurd (cc p) ]
+
+-- The bytes of a non-empty id list are non-empty.
+pub id_list-nonempty : (xs : List ℕ) → 0 < length xs → 0 < length (id_list xs)
+id_list-nonempty [] lt = absurd (omega (lt))
+id_list-nonempty (x ∷ rest) lt =
+  let l = length-append (varint x) (gaps x rest) in
+  let n = varint-nonempty x in
+  omega (l, n)
+
+-- Every id takes a byte at least.
+pub gaps-long : (p : ℕ) (xs : List ℕ) → length xs ≤ length (gaps p xs)
+gaps-long p [] = omega
+gaps-long p (x ∷ rest) =
+  let ih = gaps-long x rest in
+  let l = length-append (varint (x - p - 1)) (gaps x rest) in
+  let n = varint-nonempty (x - p - 1) in
+  omega (ih, l, n)
+
+pub id_list-long : (xs : List ℕ) → length xs ≤ length (id_list xs)
+id_list-long [] = omega
+id_list-long (x ∷ rest) =
+  let ih = gaps-long x rest in
+  let l = length-append (varint x) (gaps x rest) in
+  let n = varint-nonempty x in
+  omega (ih, l, n)
+
+-- Ids that are all below `2 ^ 64` fit.
+pub all-fits64 : (xs : List ℕ) → ((i x : ℕ) → get_elem? xs i ≡ Some x → x < 2 ^ 64) → fits64 xs ≡ true
+all-fits64 [] _ = refl
+all-fits64 (x ∷ xs) all =
+  let h : x < 2 ^ 64 = all 0 x refl in
+  let ih = all-fits64 xs (λ i y f. all (suc i) y f) in
+  grind (h, ih)

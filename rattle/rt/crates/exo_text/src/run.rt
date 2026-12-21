@@ -7,6 +7,10 @@
 
 use std::collections::BTreeMap;
 
+ghost { use Rattle.exo_text_rt.specs.Run as rtwin };
+ghost { use Rattle.exo_text_rt.specs.Ids as twin };
+ghost { from native.List use get_elem? };
+
 pub use crate::ids::{
     RunError, Section, difference, fnv1a, fnv1a_more, get_ids, get_varint, intersect,
     is_ascending, is_subset, put_ids, put_varint, union,
@@ -53,7 +57,9 @@ pub struct Layout {
 
 /// The little-endian `u32` at `at`, or `None` past the end.
 #[total]
-pub fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
+pub fn u32_at(bytes: &[u8], at: usize) -> Option<u32>
+    ensures { result ≡ rtwin.le_at 4 at bytes.now }
+{
     if at > bytes.len() || bytes.len() - at < 4 {
         return None;
     }
@@ -62,7 +68,9 @@ pub fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
 
 /// The little-endian `u64` at `at`, or `None` past the end.
 #[total]
-pub fn u64_at(bytes: &[u8], at: usize) -> Option<u64> {
+pub fn u64_at(bytes: &[u8], at: usize) -> Option<u64>
+    ensures { result ≡ rtwin.le_at 8 at bytes.now }
+{
     if at > bytes.len() || bytes.len() - at < 8 {
         return None;
     }
@@ -79,7 +87,9 @@ pub fn u64_at(bytes: &[u8], at: usize) -> Option<u64> {
 }
 
 #[total]
-fn header_u64(bytes: &[u8], at: usize) -> Result<u64, RunError> {
+fn header_u64(bytes: &[u8], at: usize) -> Result<u64, RunError>
+    ensures { (v : ℕ) → rtwin.le_at 8 at bytes.now ≡ Some v → result ≡ Ok v }
+{
     match u64_at(bytes, at) {
         Some(v) => Ok(v),
         None => Err(RunError::Truncated),
@@ -87,8 +97,15 @@ fn header_u64(bytes: &[u8], at: usize) -> Result<u64, RunError> {
 }
 
 /// Reads a header from the first [`HEADER_LEN`] bytes of `bytes`.
+///
+/// `round_trip`: the bytes [`encode_header`] writes are read back as the header.
 #[total]
-pub fn parse_header(bytes: &[u8]) -> Result<Header, RunError> {
+pub fn parse_header(bytes: &[u8]) -> Result<Header, RunError>
+    ensures round_trip {
+        (h : rtwin.Header) (rest : List ℕ) → rtwin.HeaderFits h → bytes.now ≡ rtwin.header_bytes h ++ rest
+        → result ≡ Ok h
+    }
+{
     if bytes.len() < 112 {
         return Err(RunError::Truncated);
     }
@@ -133,7 +150,9 @@ pub fn parse_header(bytes: &[u8]) -> Result<Header, RunError> {
 
 /// The bytes of a header.
 #[total]
-pub fn encode_header(header: &Header) -> Vec<u8> {
+pub fn encode_header(header: &Header) -> Vec<u8>
+    ensures { result ≡ rtwin.header_bytes header.now }
+{
     let mut out: Vec<u8> = Vec::new();
     out.extend_from_slice(&MAGIC);
     out.extend_from_slice(&VERSION.to_le_bytes());
@@ -156,7 +175,18 @@ pub fn encode_header(header: &Header) -> Vec<u8> {
 
 /// Where the sections lie, or `BadLength` when the header's lengths overflow.
 #[total]
-pub fn layout(header: &Header) -> Result<Layout, RunError> {
+pub fn layout(header: &Header) -> Result<Layout, RunError>
+    ensures fits {
+        112 + header.now.removed_len + header.now.ids_len + 16 * header.now.key_count + header.now.keys_len
+            + header.now.postings_len < 2 ^ 64
+        → (l : rtwin.Layout) × (result ≡ Ok l) × (l.removed_at ≡ 112) × (l.ids_at ≡ 112 + header.now.removed_len)
+          × (l.table_at ≡ 112 + header.now.removed_len + header.now.ids_len) × (l.table_len ≡ 16 * header.now.key_count)
+          × (l.keys_at ≡ 112 + header.now.removed_len + header.now.ids_len + 16 * header.now.key_count)
+          × (l.postings_at ≡ 112 + header.now.removed_len + header.now.ids_len + 16 * header.now.key_count + header.now.keys_len)
+          × (l.file_len ≡ 112 + header.now.removed_len + header.now.ids_len + 16 * header.now.key_count + header.now.keys_len
+              + header.now.postings_len)
+    }
+{
     let table_len = match header.key_count.checked_mul(16) {
         Some(n) => n,
         None => return Err(RunError::BadLength),
@@ -192,7 +222,12 @@ pub fn parse_id_section(
     count: u64,
     sum: u64,
     section: Section,
-) -> Result<Vec<u64>, RunError> {
+) -> Result<Vec<u64>, RunError>
+    ensures round_trip {
+        (xs : List ℕ) → twin.ascending xs ≡ true → twin.fits64 xs ≡ true → bytes.now ≡ twin.id_list xs
+        → count ≡ length xs → sum ≡ twin.fnv twin.FNV_OFFSET bytes.now → result ≡ Ok xs
+    }
+{
     if fnv1a(bytes) != sum {
         return Err(RunError::BadSum(section));
     }
@@ -213,7 +248,9 @@ pub struct Table {
 
 /// `a < b` as byte strings.
 #[total]
-pub fn bytes_lt(a: &[u8], b: &[u8]) -> bool {
+pub fn bytes_lt(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ rtwin.bytes_lt a.now b.now }
+{
     let mut i = 0;
     while i < a.len() && i < b.len() {
         if a[i] != b[i] {
@@ -226,8 +263,19 @@ pub fn bytes_lt(a: &[u8], b: &[u8]) -> bool {
 
 impl Table {
     /// Checks the table and keys sections of a run against its header.
+    ///
+    /// `round_trip`: the table and keys [`encode_run`] writes for some entries are accepted,
+    /// and the table that is returned holds those entries.
     #[total]
-    pub fn parse(header: &Header, table: Vec<u8>, keys: Vec<u8>) -> Result<Table, RunError> {
+    pub fn parse(header: &Header, table: Vec<u8>, keys: Vec<u8>) -> Result<Table, RunError>
+        ensures round_trip {
+            (es : List rtwin.Entry) → rtwin.TableOf table keys header.now.key_count es
+            → header.now.keys_len ≡ length (rtwin.keys_of es) → header.now.postings_len ≡ length (rtwin.postings_of es)
+            → header.now.table_sum ≡ twin.fnv (twin.fnv twin.FNV_OFFSET table) keys
+            → ((j : ℕ) (e : rtwin.Entry) → get_elem? es j ≡ Some e → 0 < length e.1) → rtwin.KeysAscend es
+            → (t : _) × (result ≡ Ok t) × rtwin.TableOf t.table t.keys t.count es
+        }
+    {
         if header.key_count > (table.len() as u64) {
             return Err(RunError::BadTable);
         }
@@ -291,7 +339,13 @@ impl Table {
 
     /// Where key `i` and its postings end.
     #[total]
-    fn ends(&self, i: usize) -> Option<(u64, u64)> {
+    fn ends(&self, i: usize) -> Option<(u64, u64)>
+        ensures of_entries {
+            (es : List rtwin.Entry) (e : rtwin.Entry) → rtwin.TableOf self.now.table self.now.keys self.now.count es
+            → get_elem? es i ≡ Some e
+            → result ≡ Some (length (rtwin.keys_of (take (i + 1) es)), length (rtwin.postings_of (take (i + 1) es)))
+        }
+    {
         let at = i.checked_mul(ENTRY_LEN)?;
         let key_end = u64_at(&self.table, at)?;
         let postings_end = u64_at(&self.table, at.checked_add(8)?)?;
@@ -300,7 +354,13 @@ impl Table {
 
     /// Where key `i` and its postings start.
     #[total]
-    fn starts(&self, i: usize) -> Option<(u64, u64)> {
+    fn starts(&self, i: usize) -> Option<(u64, u64)>
+        ensures of_entries {
+            (es : List rtwin.Entry) (e : rtwin.Entry) → rtwin.TableOf self.now.table self.now.keys self.now.count es
+            → get_elem? es i ≡ Some e
+            → result ≡ Some (length (rtwin.keys_of (take i es)), length (rtwin.postings_of (take i es)))
+        }
+    {
         if i == 0 {
             Some((0, 0))
         } else {
@@ -310,7 +370,12 @@ impl Table {
 
     /// Key `i`, or `None` past the end.
     #[total]
-    pub fn key(&self, i: usize) -> Option<&[u8]> {
+    pub fn key(&self, i: usize) -> Option<&[u8]>
+        ensures of_entries {
+            (es : List rtwin.Entry) (e : rtwin.Entry) → rtwin.TableOf self.now.table self.now.keys self.now.count es
+            → get_elem? es i ≡ Some e → (s : _) × (result ≡ Some s) × (s.now ≡ e.0)
+        }
+    {
         if i >= self.count {
             return None;
         }
@@ -324,7 +389,12 @@ impl Table {
 
     /// The postings of key `i` as an offset into the postings section and a length.
     #[total]
-    pub fn postings_range(&self, i: usize) -> Option<(u64, u64)> {
+    pub fn postings_range(&self, i: usize) -> Option<(u64, u64)>
+        ensures of_entries {
+            (es : List rtwin.Entry) (e : rtwin.Entry) → rtwin.TableOf self.now.table self.now.keys self.now.count es
+            → get_elem? es i ≡ Some e → result ≡ Some (length (rtwin.postings_of (take i es)), length (twin.id_list e.1))
+        }
+    {
         if i >= self.count {
             return None;
         }
@@ -369,8 +439,13 @@ pub struct RunData {
 }
 
 /// Whether `data` keeps the rules written at its fields.
+///
+/// `valid`: `Ok` exactly when it does.
 #[total]
-fn check_data(data: &RunData) -> Result<(), RunError> {
+fn check_data(data: &RunData) -> Result<(), RunError>
+    ensures valid { (u : _) → result ≡ Ok u → rtwin.Valid data.now }
+    ensures complete { rtwin.Valid data.now → (u : _) × (result ≡ Ok u) }
+{
     if !is_ascending(&data.removed) || !is_ascending(&data.ids) {
         return Err(RunError::NotSorted);
     }
@@ -395,8 +470,17 @@ fn check_data(data: &RunData) -> Result<(), RunError> {
 }
 
 /// The file of a run. `Err` when `data` breaks the rules written at its fields.
+///
+/// `encodes`: what comes back is [`rtwin.run_bytes`] of a valid run whose numbers fit,
+/// so [`parse_run`]'s `round_trip` gives `data` back from it. `complete`: every valid
+/// run is encoded.
 #[total]
-pub fn encode_run(data: &RunData) -> Result<Vec<u8>, RunError> {
+pub fn encode_run(data: &RunData) -> Result<Vec<u8>, RunError>
+    ensures encodes {
+        (b : List ℕ) → result ≡ Ok b → (b ≡ rtwin.run_bytes data.now) × rtwin.Valid data.now × rtwin.Fits data.now
+    }
+    ensures complete { rtwin.Valid data.now → (b : _) × (result ≡ Ok b) }
+{
     check_data(data)?;
     let mut removed: Vec<u8> = Vec::new();
     put_ids(&mut removed, &data.removed);
@@ -436,7 +520,11 @@ pub fn encode_run(data: &RunData) -> Result<Vec<u8>, RunError> {
 
 /// `bytes[at..at + len]`, with every step checked.
 #[total]
-pub fn section(bytes: &[u8], at: u64, len: u64) -> Result<&[u8], RunError> {
+pub fn section(bytes: &[u8], at: u64, len: u64) -> Result<&[u8], RunError>
+    ensures fits {
+        at + len ≤ length bytes.now → (s : _) × (result ≡ Ok s) × (s.now ≡ take len (drop at bytes.now))
+    }
+{
     let end = match at.checked_add(len) {
         Some(e) => e,
         None => return Err(RunError::BadLength),
@@ -449,7 +537,12 @@ pub fn section(bytes: &[u8], at: u64, len: u64) -> Result<&[u8], RunError> {
 
 /// Decodes one postings list read from a run. Never empty.
 #[total]
-pub fn parse_postings(bytes: &[u8]) -> Result<Vec<u64>, RunError> {
+pub fn parse_postings(bytes: &[u8]) -> Result<Vec<u64>, RunError>
+    ensures round_trip {
+        (xs : List ℕ) → twin.ascending xs ≡ true → twin.fits64 xs ≡ true → 0 < length xs → bytes.now ≡ twin.id_list xs
+        → result ≡ Ok xs
+    }
+{
     let ids = get_ids(bytes, Section::Postings)?;
     if ids.is_empty() {
         return Err(RunError::BadIds(Section::Postings));
@@ -459,8 +552,16 @@ pub fn parse_postings(bytes: &[u8]) -> Result<Vec<u64>, RunError> {
 
 /// Decodes a whole run and checks everything: lengths, all four checksums, order,
 /// and that postings only name documents of the run.
+///
+/// `round_trip`: the bytes of a run that keeps the rules written at the fields of
+/// [`RunData`] (`rtwin.Valid`), and whose numbers fit their types (`rtwin.Fits`), decode
+/// to that run. [`encode_run`] gives both of what it encodes.
 #[total]
-pub fn parse_run(bytes: &[u8]) -> Result<RunData, RunError> {
+pub fn parse_run(bytes: &[u8]) -> Result<RunData, RunError>
+    ensures round_trip {
+        (d : rtwin.RunData) → rtwin.Valid d → rtwin.Fits d → bytes.now ≡ rtwin.run_bytes d → result ≡ Ok d
+    }
+{
     let header = parse_header(bytes)?;
     let at = layout(&header)?;
     if at.file_len != bytes.len() as u64 {

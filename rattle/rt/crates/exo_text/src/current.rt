@@ -1,0 +1,85 @@
+//! The `CURRENT` file of a run directory and the digits of run file names: the
+//! plain-Rattle half of [`crate::store`], which re-exports these. The rest of `store`
+//! does file IO and is in Rattle's Rust dialect.
+
+ghost { use Rattle.exo_text_rt.specs.Store as stwin };
+
+use crate::ids::fnv1a;
+use crate::run::u64_at;
+
+/// The first eight bytes of a `CURRENT` file: `"EXOCUR1\n"`.
+pub const CURRENT_MAGIC: [u8; 8] = [69, 88, 79, 67, 85, 82, 49, 10];
+/// The length of a `CURRENT` file.
+pub const CURRENT_LEN: usize = 32;
+
+/// The bytes of a `CURRENT` file: the magic, `first` and `next` as little-endian
+/// `u64`, and the FNV-1a 64 of those 24 bytes. The live runs are numbered
+/// `first..next`.
+#[total]
+pub fn encode_current(first: u64, next: u64) -> Vec<u8>
+    ensures { result ≡ stwin.current_bytes first next }
+{
+    let mut out: Vec<u8> = Vec::new();
+    out.extend_from_slice(&CURRENT_MAGIC);
+    out.extend_from_slice(&first.to_le_bytes());
+    out.extend_from_slice(&next.to_le_bytes());
+    let sum = fnv1a(&out);
+    out.extend_from_slice(&sum.to_le_bytes());
+    out
+}
+
+/// Reads a `CURRENT` file: `(first, next)`.
+///
+/// `round_trip`: what [`encode_current`] writes for `first ≤ next` reads back as
+/// `(first, next)`.
+#[total]
+pub fn parse_current(bytes: &[u8]) -> Option<(u64, u64)>
+    ensures round_trip {
+        (f n : ℕ) → f ≤ n → n < 2 ^ 64 → bytes.now ≡ stwin.current_bytes f n → result ≡ Some (f, n)
+    }
+{
+    if bytes.len() != CURRENT_LEN {
+        return None;
+    }
+    let mut k = 0;
+    while k < 8 {
+        if bytes[k] != CURRENT_MAGIC[k] {
+            return None;
+        }
+        k += 1;
+    }
+    let first = match u64_at(bytes, 8) {
+        Some(v) => v,
+        None => return None,
+    };
+    let next = match u64_at(bytes, 16) {
+        Some(v) => v,
+        None => return None,
+    };
+    let sum = match u64_at(bytes, 24) {
+        Some(v) => v,
+        None => return None,
+    };
+    if sum != fnv1a(&bytes[0..24]) || first > next {
+        return None;
+    }
+    Some((first, next))
+}
+
+/// The twenty decimal digits of `n` (as ASCII), most significant first, with leading
+/// zeros: the name of run file `n` without its `.run`. Twenty digits hold every `u64`,
+/// so names sort as the numbers do.
+#[total]
+pub fn run_file_digits(n: u64) -> Vec<u8>
+    ensures { (result ≡ stwin.decimal 20 10000000000000000000 n) × (length result ≡ 20) }
+{
+    let mut out: Vec<u8> = Vec::new();
+    let mut div: u64 = 10000000000000000000;
+    let mut i: usize = 0;
+    while i < 20 {
+        out.push(b'0' + ((n / div) % 10) as u8);
+        div /= 10;
+        i += 1;
+    }
+    out
+}

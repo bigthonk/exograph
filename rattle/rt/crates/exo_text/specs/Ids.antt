@@ -62,3 +62,49 @@ ReadsAs (Some found) at r = r ≡ Ok (found.0, at + found.1)
 abbrev pub last_id : ℕ → List ℕ → ℕ
 last_id d [] = d
 last_id _ (x ∷ rest) = last_id x rest
+
+-- Every member is below 2 ^ 64: a list a `&[u64]` can hold.
+abbrev pub fits64 : List ℕ → Bool
+fits64 [] = true
+fits64 (x ∷ rest) = ltb x (2 ^ 64) && fits64 rest
+
+-- What an id list's bytes hold after the ids `ids`: the rest `ys`, as a whole list when
+-- `ids` is empty, and as gaps past the last of `ids` otherwise.
+abbrev pub id_tail : List ℕ → List ℕ → List ℕ
+id_tail ids ys = cond (eqb (length ids) 0) (id_list ys) (gaps (last_id 0 ids) ys)
+
+-- The twins of the set operations' loops. `skip x bs` drops the members below `x` from
+-- the front of `bs`; for ascending lists that is where `x` would be.
+abbrev pub skip : ℕ → List ℕ → List ℕ
+skip _ [] = []
+skip x (b ∷ bs) = cond (ltb b x) (skip x bs) (b ∷ bs)
+
+-- The list starts with `x`.
+abbrev pub starts_with : ℕ → List ℕ → Bool
+starts_with _ [] = false
+starts_with x (b ∷ _) = eqb b x
+
+-- The twin of `intersect`.
+abbrev pub inter : List ℕ → List ℕ → List ℕ
+inter [] _ = []
+inter (x ∷ xs) bs = cond (starts_with x (skip x bs)) (x ∷ inter xs (drop 1 (skip x bs))) (inter xs (skip x bs))
+
+-- The twin of `is_subset`.
+abbrev pub subset : List ℕ → List ℕ → Bool
+subset [] _ = true
+subset (x ∷ xs) bs = starts_with x (skip x bs) && subset xs (skip x bs)
+
+-- The members below `x` at the front of `bs`: what `skip x bs` drops.
+abbrev pub below : ℕ → List ℕ → List ℕ
+below _ [] = []
+below x (b ∷ bs) = cond (ltb b x) (b ∷ below x bs) []
+
+-- The twin of `union`: a merge that keeps one copy of a member of both lists.
+abbrev pub uni : List ℕ → List ℕ → List ℕ
+uni [] bs = bs
+uni (x ∷ xs) bs = below x bs ++ (x ∷ uni xs (cond (starts_with x (skip x bs)) (drop 1 (skip x bs)) (skip x bs)))
+
+-- The twin of `difference`.
+abbrev pub diff : List ℕ → List ℕ → List ℕ
+diff [] _ = []
+diff (x ∷ xs) bs = cond (starts_with x (skip x bs)) (diff xs (skip x bs)) (x ∷ diff xs (skip x bs))

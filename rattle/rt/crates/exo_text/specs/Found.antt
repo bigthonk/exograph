@@ -1,0 +1,15 @@
+-- The twins of src/found.rt: how the parts of a trigram query combine. `None` narrows
+-- nothing; `Some ids` is exactly `ids`.
+
+from Rattle.exo_text_rt.specs.Ids use inter, uni
+from RattleGenerated.Prelude use List, None, Option, Some, ℕ
+
+abbrev pub and_found : Option (List ℕ) → Option (List ℕ) → Option (List ℕ)
+and_found None b = b
+and_found (Some a) None = Some a
+and_found (Some a) (Some b) = Some (inter a b)
+
+abbrev pub or_found : Option (List ℕ) → Option (List ℕ) → Option (List ℕ)
+or_found None _ = None
+or_found (Some _) None = None
+or_found (Some a) (Some b) = Some (uni a b)

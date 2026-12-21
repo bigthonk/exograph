@@ -2,20 +2,72 @@ from RattleGenerated.Prelude use ThisTarget, inl, inr
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Ids
+pub mod Run
 
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
 from Rattle.exo_text_rt.crate.needs use
     ids-get_varint-returns-clause-round_trip-goal, ids-get_varint-returns-clause-canonical-goal,
-    ids-get_ids-loop-pos-preserved-goal, ids-get_ids-returns-clause-canonical-goal
+    ids-get_ids-loop-pos-preserved-goal, ids-get_ids-returns-clause-canonical-goal,
+    ids-get_ids-returns-in_err-value-clause-round_trip-goal, ids-get_ids-returns-in-None-clause-round_trip-goal,
+    ids-get_ids-returns-in-None-2-clause-round_trip-goal, ids-get_ids-returns-clause-round_trip-goal,
+    ids-get_ids-loop-pos-init-goal, ids-intersect-returns-goal, run-bytes_lt-returns-goal,
+    run-parse_header-returns-then-header_u64-fnv1a-clause-round_trip-goal, run-parse_header-returns-clause-round_trip-goal,
+    run-encode_header-returns-goal, run-section-returns-clause-fits-goal,
+    run-impl-Table-ends-returns-in_err-at-clause-of_entries-goal, run-impl-Table-ends-returns-in_err-key_end-clause-of_entries-goal,
+    run-impl-Table-ends-returns-in_err-postings_end-clause-of_entries-goal, run-impl-Table-ends-returns-clause-of_entries-goal,
+    run-impl-Table-starts-returns-clause-of_entries-goal, run-impl-Table-key-returns-then-end-len-clause-of_entries-goal,
+    run-impl-Table-key-returns-clause-of_entries-goal, run-impl-Table-postings_range-returns-in_err-len-clause-of_entries-goal,
+    run-impl-Table-postings_range-returns-clause-of_entries-goal,
+    run-impl-Table-parse-returns-then-key_count-len-clause-round_trip-goal, run-impl-Table-parse-returns-then-not-eq-clause-round_trip-goal,
+    run-impl-Table-parse-returns-in-None-clause-round_trip-goal, run-impl-Table-parse-returns-then-key_end-keys_len-clause-round_trip-goal,
+    run-impl-Table-parse-returns-then-postings_end-postings_len-clause-round_trip-goal,
+    run-impl-Table-parse-returns-then-not-bytes_lt-clause-round_trip-goal, run-impl-Table-parse-returns-else-clause-round_trip-goal,
+    run-impl-Table-parse-loop-i-preserved-goal, run-impl-Table-parse-returns-then-postings_start-postings_len-clause-round_trip-goal,
+    run-parse_run-returns-in_err-header-clause-round_trip-goal,
+    run-parse_run-returns-in_err-at-clause-round_trip-goal,
+    run-parse_run-returns-then-file_len-len-clause-round_trip-goal,
+    run-parse_run-returns-in_err-section-clause-round_trip-goal,
+    run-parse_run-returns-in_err-removed-clause-round_trip-goal,
+    run-parse_run-returns-in_err-section-2-clause-round_trip-goal,
+    run-parse_run-returns-in_err-ids-clause-round_trip-goal,
+    run-parse_run-returns-then-not-is_empty-clause-round_trip-goal,
+    run-parse_run-returns-in_err-section-3-clause-round_trip-goal,
+    run-parse_run-returns-in_err-section-4-clause-round_trip-goal,
+    run-parse_run-returns-in_err-table-clause-round_trip-goal,
+    run-parse_run-returns-in_err-postings-clause-round_trip-goal,
+    run-parse_run-returns-then-fnv1a-postings_sum-clause-round_trip-goal,
+    run-parse_run-returns-in-None-clause-round_trip-goal,
+    run-parse_run-returns-in-None-2-clause-round_trip-goal,
+    run-parse_run-returns-in_err-section-5-clause-round_trip-goal,
+    run-parse_run-returns-in_err-posted-clause-round_trip-goal,
+    run-parse_run-returns-then-not-is_subset-clause-round_trip-goal,
+    run-parse_run-loop-i-preserved-goal,
+    run-parse_run-returns-clause-round_trip-goal,
+    run-encode_run-returns-clause-encodes-goal, paging-page-returns-goal
+from Rattle.exo_text_rt.crate.proofs.Run use header-reads, head-is, ends-reads, key-slice, postings-slice, get-lt, get-some,
+    keys_of-take-suc, postings_of-take-suc, keys_of-take-le, postings_of-take-le, le_at-bound, table_from-length,
+    run-sections, run-header-fits, take-suc-get, window
+from Rattle.exo_text_rt.specs.Ids use FNV_OFFSET, fnv
+use Rattle.exo_text_rt.specs.Ids as twin
+from Rattle.exo_text_rt.specs.Run use header_body, keys_of, postings_of, Entry, TableOf
+from Rattle.exo_text_rt.types use run-MAGIC
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends, equal_clones
+from Rattle.exo_text_rt.specs.Run use run_header, run_bytes, table_from, header_bytes
+from Rattle.exo_text_rt.specs.Ids use subset
 from Rattle.exo_text_rt.crate.proofs.Ids use
     varint-small, varint-big, reads-advances, reads-round-trip, reads-canonical, take-varint, id_list-snoc,
-    ascending-snoc, last_id-snoc, ascending-step, id_list-step
+    ascending-snoc, last_id-snoc, ascending-step, id_list-step, drop-tail, id_tail-empty, get_ids-next, id-is-next,
+    inter-nil, bytes_lt-ended, id_list-nonempty, all-fits64
+from Rattle.exo_text_rt.specs.Ids use inter
+from Rattle.exo_text_rt.specs.Run use bytes_lt
 from std.List use append-nil, append_assoc
-from Rattle.exo_text_rt.specs.Ids use last_id, id_list
-from RattleGenerated.Prelude use Bool, List, Ok, cond, false, eqb, length, take, true, ℕ, ◌+◌, ◌≡◌, ◌≤◌, ◌<◌, ◌++◌, ◌∷◌, []
+from Rattle.exo_text_rt.specs.Ids use last_id, id_list, id_tail
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, length, ltb, refl, take, true, ℕ,
+    ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from std.Path use ap, sym, ◌∙◌
-from native.List use take-length
+from native.List use take-length, length-drop, drop_of_length-le, drop-take, length-append, take_of_length-le
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc, varint-small, varint-big, drop_next, reads-advances, id_list-snoc, ascending-snoc, last_id-snoc)
 
@@ -34,6 +86,11 @@ ids-get_varint-returns-clause-canonical known v next got =
   , reads-canonical bytes known.args.pos v next known.read_varint.result reads
       (λ k x h. known.ranges.bytes-items k x h) got
   )
+
+pub ids-get_ids-loop-pos-init {𝓁} : ids-get_ids-loop-pos-init-goal {𝓁}
+ids-get_ids-loop-pos-init known =
+  let e : known.new-ids.result ≡ [] = known.new-ids.ensures.value in
+  rw e (omega, refl, refl, refl, λ xs _ _ _. (xs, refl))
 
 pub ids-get_ids-loop-pos-preserved {𝓁} : ids-get_ids-loop-pos-preserved-goal {𝓁}
 ids-get_ids-loop-pos-preserved known =
@@ -57,11 +114,75 @@ ids-get_ids-loop-pos-preserved known =
             way.in-Some-checked_add.is, way.id-is) in
         rw e m
     ] in
+  let lt : known.loop-pos.pos < length bytes = grind (known.loop-pos-test.is, known.len.ensures.value) in
   ( can.1
   , rw known.push.ensures.value (ascending-step ids v id inv.1 idc)
   , rw known.push.ensures.value (id_list-step bytes ids known.loop-pos.pos next v id inv.2 tk idc)
   , rw known.push.ensures.value (sym (last_id-snoc 0 id ids))
+  , λ xs asc fits whole.
+      let g = get_ids-next bytes ids xs known.loop-pos.pos known.get_varint-value.result lt inv.2 inv.4
+          known.get_varint-value.ensures.round_trip asc fits whole in
+      let vw : v ≡ cond (eqb (length ids) 0) g.0 (g.0 - last_id 0 ids - 1) = cc (sym known.in_ok-value.is ∙ g.4.1) in
+      let idy : id ≡ g.0 = id-is-next ids v g.0 id idc vw g.5 in
+      (g.1, rw (known.push.ensures.value, idy) g.2)
   )
+
+-- The three ways out of `get_ids`'s loop with an error cannot happen on the bytes of a list.
+pub ids-get_ids-returns-in_err-value-clause-round_trip {𝓁} : ids-get_ids-returns-in_err-value-clause-round_trip-goal {𝓁}
+ids-get_ids-returns-in_err-value-clause-round_trip known xs asc fits whole =
+  let inv = known.loop-pos.invariant in
+  let lt : known.loop-pos.pos < length known.args.bytes.now = grind (known.loop-pos-test.is, known.len.ensures.value) in
+  let g = get_ids-next known.args.bytes.now known.loop-pos.ids xs known.loop-pos.pos known.get_varint-value.result lt
+      inv.2 inv.4 known.get_varint-value.ensures.round_trip asc fits whole in
+  absurd (cc (sym known.in_err-value.is ∙ g.4.1))
+
+pub ids-get_ids-returns-in-None-clause-round_trip {𝓁} : ids-get_ids-returns-in-None-clause-round_trip-goal {𝓁}
+ids-get_ids-returns-in-None-clause-round_trip known xs asc fits whole =
+  let inv = known.loop-pos.invariant in
+  let ids = known.loop-pos.ids in
+  let lt : known.loop-pos.pos < length known.args.bytes.now = grind (known.loop-pos-test.is, known.len.ensures.value) in
+  let g = get_ids-next known.args.bytes.now ids xs known.loop-pos.pos known.get_varint-value.result lt
+      inv.2 inv.4 known.get_varint-value.ensures.round_trip asc fits whole in
+  let ne : eqb (length ids) 0 ≡ false = sym known.is_empty.ensures.value ∙ known.if-is_empty.is in
+  let below : last_id 0 ids < g.0 = g.5 ne in
+  let prev : known.loop-pos.prev ≡ last_id 0 ids = inv.3 in
+  let fits1 : known.loop-pos.prev + 1 < 2 ^ 64 = omega (prev, below, g.3) in
+  absurd (grind (known.checked_add.ensures.value, known.in-None.is, fits1))
+
+pub ids-get_ids-returns-in-None-2-clause-round_trip {𝓁} : ids-get_ids-returns-in-None-2-clause-round_trip-goal {𝓁}
+ids-get_ids-returns-in-None-2-clause-round_trip known xs asc fits whole =
+  let inv = known.loop-pos.invariant in
+  let ids = known.loop-pos.ids in
+  let lt : known.loop-pos.pos < length known.args.bytes.now = grind (known.loop-pos-test.is, known.len.ensures.value) in
+  let g = get_ids-next known.args.bytes.now ids xs known.loop-pos.pos known.get_varint-value.result lt
+      inv.2 inv.4 known.get_varint-value.ensures.round_trip asc fits whole in
+  let ne : eqb (length ids) 0 ≡ false = sym known.is_empty.ensures.value ∙ known.if-is_empty.is in
+  let below : last_id 0 ids < g.0 = g.5 ne in
+  let prev : known.loop-pos.prev ≡ last_id 0 ids = inv.3 in
+  let above : known.in-Some.field-0 ≡ known.loop-pos.prev + 1 =
+      grind (known.checked_add.ensures.value, known.in-Some.is) in
+  let vw : known.in_ok-value.field-0.0 ≡ cond (eqb (length ids) 0) g.0 (g.0 - last_id 0 ids - 1) =
+      cc (sym known.in_ok-value.is ∙ g.4.1) in
+  let pick : cond (eqb (length ids) 0) g.0 (g.0 - last_id 0 ids - 1) ≡ g.0 - last_id 0 ids - 1 = rw ne refl in
+  let vw' : known.in_ok-value.field-0.0 ≡ g.0 - last_id 0 ids - 1 = vw ∙ pick in
+  let sum : known.in-Some.field-0 + known.in_ok-value.field-0.0 < 2 ^ 64 = omega (above, vw', prev, below, g.3) in
+  absurd (grind (known.checked_add-else-is_empty.ensures.value, known.in-None-checked_add.is, sum))
+
+pub ids-get_ids-returns-clause-round_trip {𝓁} : ids-get_ids-returns-clause-round_trip-goal {𝓁}
+ids-get_ids-returns-clause-round_trip known xs asc fits whole =
+  let inv = known.loop-pos.invariant in
+  let bytes = known.args.bytes.now in
+  let ids = known.loop-pos.ids in
+  let got = inv.4 xs asc fits whole in
+  let ended : known.loop-pos.pos ≡ length bytes = grind (inv.0, known.loop-pos-test) in
+  let dt : drop known.loop-pos.pos bytes ≡ id_tail ids got.0 =
+      drop-tail bytes ids xs got.0 known.loop-pos.pos inv.2 whole got.1 in
+  let n : length (drop known.loop-pos.pos bytes) ≡ length bytes - known.loop-pos.pos = length-drop known.loop-pos.pos bytes in
+  let m : length (drop known.loop-pos.pos bytes) ≡ length (id_tail ids got.0) = ap length dt in
+  let z : length (id_tail ids got.0) ≡ 0 = omega (n, m, ended) in
+  let nil : got.0 ≡ [] = id_tail-empty ids got.0 z in
+  let same : xs ≡ ids = got.1 ∙ ap (λ l. ids ++ l) nil ∙ append-nil ids in
+  rw same refl
 
 pub ids-get_ids-returns-clause-canonical {𝓁} : ids-get_ids-returns-clause-canonical-goal {𝓁}
 ids-get_ids-returns-clause-canonical known xs got =
@@ -71,3 +192,1869 @@ ids-get_ids-returns-clause-canonical known xs got =
   let ended : known.loop-pos.pos ≡ length bytes = grind (inv.0, known.loop-pos-test) in
   let all : id_list known.loop-pos.ids ≡ bytes = sym inv.2 ∙ rw ended (take-length bytes) in
   rw (sym same) (inv.1, all)
+
+pub ids-intersect-returns {𝓁} : ids-intersect-returns-goal {𝓁}
+ids-intersect-returns known =
+  let inv = known.loop-i.invariant in
+  let a = known.args.a.now in
+  let b = known.args.b.now in
+  let ended : (drop known.loop-i.i a ≡ []) ⊎ (drop known.loop-i.j b ≡ []) =
+    elim known.not-then-i-len.branch [
+      inl way ↦
+        let le : length a ≤ known.loop-i.i = grind (way.if-i-len.is, known.len.ensures.value) in
+        inl (drop_of_length-le a le)
+    | inr way ↦
+        let le : length b ≤ known.loop-i.j = grind (way.if-j-len.is, way.len-then-i-len.ensures.value) in
+        inr (drop_of_length-le b le)
+    ] in
+  let rest : inter (drop known.loop-i.i a) (drop known.loop-i.j b) ≡ [] =
+    elim ended [ inl e ↦ rw e refl | inr e ↦ rw e (inter-nil (drop known.loop-i.i a)) ] in
+  sym (append-nil known.loop-i.out) ∙ ap (λ t. known.loop-i.out ++ t) (sym rest) ∙ inv.2
+
+pub run-bytes_lt-returns {𝓁} : run-bytes_lt-returns-goal {𝓁}
+run-bytes_lt-returns known =
+  let inv = known.loop-i.invariant in
+  let a = known.args.a.now in
+  let b = known.args.b.now in
+  let i = known.loop-i.i in
+  let la : known.len-2.result ≡ length a = grind (known.len-2.ensures.value) in
+  let lb : known.len-3.result ≡ length b = grind (known.len-3.ensures.value) in
+  let d1 : length (drop i a) ≡ length a - i = length-drop i a in
+  let d2 : length (drop i b) ≡ length b - i = length-drop i b in
+  elim known.not-then-i-len.branch [
+    inl way ↦
+      let le : length a ≤ i = grind (way.if-i-len.is, known.len.ensures.value) in
+      let e1 = bytes_lt-ended (drop i a) (drop i b) (inl (drop_of_length-le a le)) in
+      grind (inv.1, inv.2, e1, d1, d2, la, lb, le)
+  | inr way ↦
+      let le : length b ≤ i = grind (way.if-i-len-then-i-len.is, way.len-then-i-len.ensures.value) in
+      let e1 = bytes_lt-ended (drop i a) (drop i b) (inr (drop_of_length-le b le)) in
+      grind (inv.0, inv.2, e1, d1, d2, la, lb, le)
+  ]
+
+pub run-parse_header-returns-then-header_u64-fnv1a-clause-round_trip {𝓁} : run-parse_header-returns-then-header_u64-fnv1a-clause-round_trip-goal {𝓁}
+run-parse_header-returns-then-header_u64-fnv1a-clause-round_trip known h rest fits is =
+  let head = known.index-head.result.now in
+  let picked : head ≡ drop 0 (take 112 known.args.bytes.now) = grind (known.index-head.ensures.value) in
+  let r = header-reads h head (head-is h rest known.args.bytes.now head is picked) fits in
+  let got : known.in_ok-header_u64.field-0 ≡ fnv FNV_OFFSET (header_body h) =
+      cc (sym known.in_ok-header_u64.is ∙ known.header_u64.ensures.value (fnv FNV_OFFSET (header_body h)) r.13) in
+  let idx : known.index.result.now ≡ drop 0 (take 104 head) = grind (known.index.ensures.value) in
+  let sum : known.fnv1a.result ≡ fnv FNV_OFFSET (header_body h) =
+      known.fnv1a.ensures.value ∙ ap (fnv FNV_OFFSET) (idx ∙ r.14) in
+  absurd (known.if-header_u64-fnv1a.is (got ∙ sym sum))
+
+pub run-parse_header-returns-clause-round_trip {𝓁} : run-parse_header-returns-clause-round_trip-goal {𝓁}
+run-parse_header-returns-clause-round_trip known h rest fits is =
+  let head = known.index-head.result.now in
+  let picked : head ≡ drop 0 (take 112 known.args.bytes.now) = grind (known.index-head.ensures.value) in
+  let r = header-reads h head (head-is h rest known.args.bytes.now head is picked) fits in
+  let kind : known.in-Some-u32_at.field-0 ≡ h.kind = cc (sym known.in-Some-u32_at.is ∙ known.u32_at-2.ensures.value ∙ r.1) in
+  let f2 : known.in_ok-header_u64-2.field-0 ≡ h.id_count =
+      cc (sym known.in_ok-header_u64-2.is ∙ known.header_u64-2.ensures.value h.id_count r.2) in
+  let f3 : known.in_ok-header_u64-3.field-0 ≡ h.ids_len =
+      cc (sym known.in_ok-header_u64-3.is ∙ known.header_u64-3.ensures.value h.ids_len r.3) in
+  let f4 : known.in_ok-header_u64-4.field-0 ≡ h.removed_count =
+      cc (sym known.in_ok-header_u64-4.is ∙ known.header_u64-4.ensures.value h.removed_count r.4) in
+  let f5 : known.in_ok-header_u64-5.field-0 ≡ h.removed_len =
+      cc (sym known.in_ok-header_u64-5.is ∙ known.header_u64-5.ensures.value h.removed_len r.5) in
+  let f6 : known.in_ok-header_u64-6.field-0 ≡ h.key_count =
+      cc (sym known.in_ok-header_u64-6.is ∙ known.header_u64-6.ensures.value h.key_count r.6) in
+  let f7 : known.in_ok-header_u64-7.field-0 ≡ h.keys_len =
+      cc (sym known.in_ok-header_u64-7.is ∙ known.header_u64-7.ensures.value h.keys_len r.7) in
+  let f8 : known.in_ok-header_u64-8.field-0 ≡ h.postings_len =
+      cc (sym known.in_ok-header_u64-8.is ∙ known.header_u64-8.ensures.value h.postings_len r.8) in
+  let f9 : known.in_ok-header_u64-9.field-0 ≡ h.ids_sum =
+      cc (sym known.in_ok-header_u64-9.is ∙ known.header_u64-9.ensures.value h.ids_sum r.9) in
+  let f10 : known.in_ok-header_u64-10.field-0 ≡ h.removed_sum =
+      cc (sym known.in_ok-header_u64-10.is ∙ known.header_u64-10.ensures.value h.removed_sum r.10) in
+  let f11 : known.in_ok-header_u64-11.field-0 ≡ h.table_sum =
+      cc (sym known.in_ok-header_u64-11.is ∙ known.header_u64-11.ensures.value h.table_sum r.11) in
+  let f12 : known.in_ok-header_u64-12.field-0 ≡ h.postings_sum =
+      cc (sym known.in_ok-header_u64-12.is ∙ known.header_u64-12.ensures.value h.postings_sum r.12) in
+  rw (kind, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12) refl
+
+pub run-encode_header-returns {𝓁} : run-encode_header-returns-goal {𝓁}
+run-encode_header-returns known =
+  let e1 : known.borrow-extend_from_slice.new ≡ known.new-out.result ++ run-MAGIC =
+      equal_appends known.extend_from_slice.ensures.value in
+  let e2 : known.borrow-extend_from_slice-2.new ≡ known.borrow-extend_from_slice.new ++ known.to_le_bytes.result =
+      equal_appends known.extend_from_slice-2.ensures.value in
+  let e3 : known.borrow-extend_from_slice-3.new ≡ known.borrow-extend_from_slice-2.new ++ known.to_le_bytes-2.result =
+      equal_appends known.extend_from_slice-3.ensures.value in
+  let e4 : known.borrow-extend_from_slice-4.new ≡ known.borrow-extend_from_slice-3.new ++ known.to_le_bytes-3.result =
+      equal_appends known.extend_from_slice-4.ensures.value in
+  let e5 : known.borrow-extend_from_slice-5.new ≡ known.borrow-extend_from_slice-4.new ++ known.to_le_bytes-4.result =
+      equal_appends known.extend_from_slice-5.ensures.value in
+  let e6 : known.borrow-extend_from_slice-6.new ≡ known.borrow-extend_from_slice-5.new ++ known.to_le_bytes-5.result =
+      equal_appends known.extend_from_slice-6.ensures.value in
+  let e7 : known.borrow-extend_from_slice-7.new ≡ known.borrow-extend_from_slice-6.new ++ known.to_le_bytes-6.result =
+      equal_appends known.extend_from_slice-7.ensures.value in
+  let e8 : known.borrow-extend_from_slice-8.new ≡ known.borrow-extend_from_slice-7.new ++ known.to_le_bytes-7.result =
+      equal_appends known.extend_from_slice-8.ensures.value in
+  let e9 : known.borrow-extend_from_slice-9.new ≡ known.borrow-extend_from_slice-8.new ++ known.to_le_bytes-8.result =
+      equal_appends known.extend_from_slice-9.ensures.value in
+  let e10 : known.borrow-extend_from_slice-10.new ≡ known.borrow-extend_from_slice-9.new ++ known.to_le_bytes-9.result =
+      equal_appends known.extend_from_slice-10.ensures.value in
+  let e11 : known.borrow-extend_from_slice-11.new ≡ known.borrow-extend_from_slice-10.new ++ known.to_le_bytes-10.result =
+      equal_appends known.extend_from_slice-11.ensures.value in
+  let e12 : known.borrow-extend_from_slice-12.new ≡ known.borrow-extend_from_slice-11.new ++ known.to_le_bytes-11.result =
+      equal_appends known.extend_from_slice-12.ensures.value in
+  let e13 : known.borrow-extend_from_slice-13.new ≡ known.borrow-extend_from_slice-12.new ++ known.to_le_bytes-12.result =
+      equal_appends known.extend_from_slice-13.ensures.value in
+  let e14 : known.borrow-extend_from_slice-14.new ≡ known.borrow-extend_from_slice-13.new ++ known.to_le_bytes-13.result =
+      equal_appends known.extend_from_slice-14.ensures.value in
+  let e15 : known.borrow-extend_from_slice-15.new ≡ known.borrow-extend_from_slice-14.new ++ known.to_le_bytes-14.result =
+      equal_appends known.extend_from_slice-15.ensures.value in
+  let t1 = known.to_le_bytes.ensures.value in
+  let t2 = known.to_le_bytes-2.ensures.value in
+  let t3 = known.to_le_bytes-3.ensures.value in
+  let t4 = known.to_le_bytes-4.ensures.value in
+  let t5 = known.to_le_bytes-5.ensures.value in
+  let t6 = known.to_le_bytes-6.ensures.value in
+  let t7 = known.to_le_bytes-7.ensures.value in
+  let t8 = known.to_le_bytes-8.ensures.value in
+  let t9 = known.to_le_bytes-9.ensures.value in
+  let t10 = known.to_le_bytes-10.ensures.value in
+  let t11 = known.to_le_bytes-11.ensures.value in
+  let t12 = known.to_le_bytes-12.ensures.value in
+  let t13 = known.to_le_bytes-13.ensures.value in
+  let t14 = known.to_le_bytes-14.ensures.value in
+  let body : known.borrow-extend_from_slice-14.new ≡ header_body known.args.header.now =
+      simp (e14, e13, e12, e11, e10, e9, e8, e7, e6, e5, e4, e3, e2, e1, known.new-out.ensures.value, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, append_assoc, append-nil) in
+  let sumv : known.fnv1a-sum.result ≡ fnv FNV_OFFSET (header_body known.args.header.now) =
+      grind (known.fnv1a-sum.ensures.value, known.deref.ensures.value, body) in
+  rw (e15, t14, sumv, body) refl
+
+pub run-section-returns-clause-fits {𝓁} : run-section-returns-clause-fits-goal {𝓁}
+run-section-returns-clause-fits known _ =
+  let e : known.in-Some.field-0 ≡ known.args.at + known.args.len =
+      grind (known.checked_add.ensures.value, known.in-Some.is) in
+  let p : known.index.result.now ≡ drop known.args.at (take known.in-Some.field-0 known.args.bytes.now) =
+      grind (known.index.ensures.value) in
+  let d = drop-take known.args.at known.in-Some.field-0 known.args.bytes.now in
+  let k : known.in-Some.field-0 - known.args.at ≡ known.args.len = omega (e) in
+  (known.index.result, refl, p ∙ d ∙ ap (λ n. take n (drop known.args.at known.args.bytes.now)) k)
+
+-- `Table::ends` on a table of entries.
+pub run-impl-Table-ends-returns-in_err-at-clause-of_entries {𝓁} : run-impl-Table-ends-returns-in_err-at-clause-of_entries-goal {𝓁}
+run-impl-Table-ends-returns-in_err-at-clause-of_entries known es e tab found =
+  let r = ends-reads es e known.args.self.now.table known.args.self.now.keys known.args.self.now.count known.args.i tab found in
+  let small : 2 * length known.args.self.now.table < 2 ^ 64 = grind (known.ranges.self-table-facts.0, known.wide_words.address_space) in
+  let fits : known.args.i * 16 < 2 ^ 64 = omega (r.2, small) in
+  absurd (grind (known.checked_mul-at.ensures.value, known.in_err-at.is, fits))
+
+pub run-impl-Table-ends-returns-in_err-key_end-clause-of_entries {𝓁} : run-impl-Table-ends-returns-in_err-key_end-clause-of_entries-goal {𝓁}
+run-impl-Table-ends-returns-in_err-key_end-clause-of_entries known es e tab found =
+  let r = ends-reads es e known.args.self.now.table known.args.self.now.keys known.args.self.now.count known.args.i tab found in
+  let at : known.in_ok-at.field-0 ≡ known.args.i * 16 = grind (known.checked_mul-at.ensures.value, known.in_ok-at.is) in
+  let d : known.deref.result.now ≡ known.args.self.now.table = grind (known.deref.ensures.value) in
+  let got : known.u64_at-key_end.result ≡ Some (length (keys_of (take (known.args.i + 1) es))) =
+      known.u64_at-key_end.ensures.value ∙ rw (d, at) r.0 in
+  absurd (cc (sym known.in_err-key_end.is ∙ got))
+
+pub run-impl-Table-ends-returns-in_err-postings_end-clause-of_entries {𝓁} : run-impl-Table-ends-returns-in_err-postings_end-clause-of_entries-goal {𝓁}
+run-impl-Table-ends-returns-in_err-postings_end-clause-of_entries known es e tab found =
+  let r = ends-reads es e known.args.self.now.table known.args.self.now.keys known.args.self.now.count known.args.i tab found in
+  let at : known.in_ok-at.field-0 ≡ known.args.i * 16 = grind (known.checked_mul-at.ensures.value, known.in_ok-at.is) in
+  let at8 : known.in_ok-checked_add.field-0 ≡ known.args.i * 16 + 8 = grind (known.checked_add.ensures.value, known.in_ok-checked_add.is, at) in
+  let d : known.deref-2.result.now ≡ known.args.self.now.table = grind (known.deref-2.ensures.value) in
+  let got : known.u64_at-postings_end.result ≡ Some (length (postings_of (take (known.args.i + 1) es))) =
+      known.u64_at-postings_end.ensures.value ∙ rw (d, at8) r.1 in
+  absurd (cc (sym known.in_err-postings_end.is ∙ got))
+
+pub run-impl-Table-ends-returns-clause-of_entries {𝓁} : run-impl-Table-ends-returns-clause-of_entries-goal {𝓁}
+run-impl-Table-ends-returns-clause-of_entries known es e tab found =
+  let r = ends-reads es e known.args.self.now.table known.args.self.now.keys known.args.self.now.count known.args.i tab found in
+  let at : known.in_ok-at.field-0 ≡ known.args.i * 16 = grind (known.checked_mul-at.ensures.value, known.in_ok-at.is) in
+  let at8 : known.in_ok-checked_add.field-0 ≡ known.args.i * 16 + 8 = grind (known.checked_add.ensures.value, known.in_ok-checked_add.is, at) in
+  let d1 : known.deref.result.now ≡ known.args.self.now.table = grind (known.deref.ensures.value) in
+  let d2 : known.deref-2.result.now ≡ known.args.self.now.table = grind (known.deref-2.ensures.value) in
+  let g1 : known.u64_at-key_end.result ≡ Some (length (keys_of (take (known.args.i + 1) es))) =
+      known.u64_at-key_end.ensures.value ∙ rw (d1, at) r.0 in
+  let g2 : known.u64_at-postings_end.result ≡ Some (length (postings_of (take (known.args.i + 1) es))) =
+      known.u64_at-postings_end.ensures.value ∙ rw (d2, at8) r.1 in
+  let k1 : known.in_ok-key_end.field-0 ≡ length (keys_of (take (known.args.i + 1) es)) =
+      cc (sym known.in_ok-key_end.is ∙ g1) in
+  let k2 : known.in_ok-postings_end.field-0 ≡ length (postings_of (take (known.args.i + 1) es)) =
+      cc (sym known.in_ok-postings_end.is ∙ g2) in
+  rw (k1, k2) refl
+
+pub run-impl-Table-starts-returns-clause-of_entries {𝓁} : run-impl-Table-starts-returns-clause-of_entries-goal {𝓁}
+run-impl-Table-starts-returns-clause-of_entries known es e tab found =
+  elim known.if-i-eq0.branch [
+    inl way ↦ rw (way.value-is, way.if-i-eq0.is) refl
+  | inr way ↦
+      let lt : known.args.i < length es = get-lt es known.args.i e found in
+      let nz : ¬ (known.args.i ≡ 0) = way.if-i-eq0.is in
+      let prev = get-some es (known.args.i - 1) (omega (lt)) in
+      let n : known.args.i - 1 + 1 ≡ known.args.i = omega (nz) in
+      let got = way.ends.ensures.of_entries es prev.0 tab prev.1 in
+      rw (way.value-is, sym n) got
+  ]
+
+pub run-impl-Table-key-returns-then-end-len-clause-of_entries {𝓁} : run-impl-Table-key-returns-then-end-len-clause-of_entries-goal {𝓁}
+run-impl-Table-key-returns-then-end-len-clause-of_entries known es e tab found =
+  let i = known.args.i in
+  let st : known.in_ok-start.field-0.0 ≡ length (keys_of (take i es)) =
+      cc (sym known.in_ok-start.is ∙ known.starts-start.ensures.of_entries es e tab found) in
+  let en : known.in_ok-end.field-0.0 ≡ length (keys_of (take (i + 1) es)) =
+      cc (sym known.in_ok-end.is ∙ known.ends-end.ensures.of_entries es e tab found) in
+  let ks = ap length (keys_of-take-suc es i e found) in
+  let kl = length-append (keys_of (take i es)) e.0 in
+  let le : length (keys_of (take (i + 1) es)) ≤ length (keys_of es) = keys_of-take-le es (i + 1) in
+  let lk : length known.args.self.now.keys ≡ length (keys_of es) = ap length tab.1 in
+  elim known.after-if-start-end-2.branch [
+    inl way ↦ absurd (omega (way.if-start-end.is, st, en, ks, kl))
+  | inr way ↦
+      let l : way.len.result ≡ length known.args.self.now.keys = grind (way.len.ensures.value) in
+      absurd (omega (way.if-end-len.is, l, en, le, lk))
+  ]
+
+pub run-impl-Table-key-returns-clause-of_entries {𝓁} : run-impl-Table-key-returns-clause-of_entries-goal {𝓁}
+run-impl-Table-key-returns-clause-of_entries known es e tab found =
+  let i = known.args.i in
+  let st : known.in_ok-start.field-0.0 ≡ length (keys_of (take i es)) =
+      cc (sym known.in_ok-start.is ∙ known.starts-start.ensures.of_entries es e tab found) in
+  let en : known.in_ok-end.field-0.0 ≡ length (keys_of (take (i + 1) es)) =
+      cc (sym known.in_ok-end.is ∙ known.ends-end.ensures.of_entries es e tab found) in
+  let p : known.index.result.now ≡ drop known.in_ok-start.field-0.0 (take known.in_ok-end.field-0.0 known.deref.result.now) =
+      grind (known.index.ensures.value) in
+  let d : known.deref.result.now ≡ known.args.self.now.keys = grind (known.deref.ensures.value) in
+  (known.index.result, refl, p ∙ rw (st, en, d, tab.1) (key-slice es i e found))
+
+pub run-impl-Table-postings_range-returns-in_err-len-clause-of_entries {𝓁} : run-impl-Table-postings_range-returns-in_err-len-clause-of_entries-goal {𝓁}
+run-impl-Table-postings_range-returns-in_err-len-clause-of_entries known es e tab found =
+  let i = known.args.i in
+  let s1 : known.in_ok-start.field-0.1 ≡ length (postings_of (take i es)) =
+      cc (sym known.in_ok-start.is ∙ known.starts-start.ensures.of_entries es e tab found) in
+  let e1 : known.in_ok-end.field-0.1 ≡ length (postings_of (take (i + 1) es)) =
+      cc (sym known.in_ok-end.is ∙ known.ends-end.ensures.of_entries es e tab found) in
+  let ps = ap length (postings_of-take-suc es i e found) in
+  let pl = length-append (postings_of (take i es)) (twin.id_list e.1) in
+  let le : known.in_ok-start.field-0.1 ≤ known.in_ok-end.field-0.1 = omega (s1, e1, ps, pl) in
+  absurd (grind (known.checked_sub-len.ensures.value, known.in_err-len.is, le))
+
+pub run-impl-Table-postings_range-returns-clause-of_entries {𝓁} : run-impl-Table-postings_range-returns-clause-of_entries-goal {𝓁}
+run-impl-Table-postings_range-returns-clause-of_entries known es e tab found =
+  let i = known.args.i in
+  let s1 : known.in_ok-start.field-0.1 ≡ length (postings_of (take i es)) =
+      cc (sym known.in_ok-start.is ∙ known.starts-start.ensures.of_entries es e tab found) in
+  let e1 : known.in_ok-end.field-0.1 ≡ length (postings_of (take (i + 1) es)) =
+      cc (sym known.in_ok-end.is ∙ known.ends-end.ensures.of_entries es e tab found) in
+  let ps = ap length (postings_of-take-suc es i e found) in
+  let pl = length-append (postings_of (take i es)) (twin.id_list e.1) in
+  let ln : known.in_ok-len.field-0 ≡ length (twin.id_list e.1) =
+      grind (known.checked_sub-len.ensures.value, known.in_ok-len.is, s1, e1, ps, pl) in
+  rw (s1, ln) refl
+
+-- `Table::parse` on the table and keys of some entries.
+pub run-impl-Table-parse-returns-then-key_count-len-clause-round_trip {𝓁} : run-impl-Table-parse-returns-then-key_count-len-clause-round_trip-goal {𝓁}
+run-impl-Table-parse-returns-then-key_count-len-clause-round_trip known es tab kl pl sum posted asc =
+  let l : known.len.result ≡ length known.args.table = grind (known.len.ensures.value) in
+  let tl : length known.args.table ≡ 16 * length es = ap length tab.0 ∙ table_from-length 0 0 es in
+  absurd (omega (known.if-key_count-len.is, l, tl, tab.2))
+
+pub run-impl-Table-parse-returns-then-not-eq-clause-round_trip {𝓁} : run-impl-Table-parse-returns-then-not-eq-clause-round_trip-goal {𝓁}
+run-impl-Table-parse-returns-then-not-eq-clause-round_trip known es tab kl pl sum posted asc =
+  let l : known.len-2.result ≡ length known.args.table = grind (known.len-2.ensures.value) in
+  let tl : length known.args.table ≡ 16 * length es = ap length tab.0 ∙ table_from-length 0 0 es in
+  let small : 2 * length known.args.table < 2 ^ 64 = grind (known.ranges.table-facts.0, known.wide_words.address_space) in
+  let c : known.count.result ≡ length es = known.count.is ∙ tab.2 in
+  let fits : known.count.result * 16 < 2 ^ 64 = omega (small, tl, c) in
+  let v : known.count.result * 16 ≡ known.len-2.result = omega (l, tl, c) in
+  let m : known.checked_mul.result ≡ Some known.len-2.result = grind (known.checked_mul.ensures.value, fits, v) in
+  absurd (grind (known.eq.ensures.value, known.if-not-eq.is, m))
+
+pub run-impl-Table-parse-returns-in-None-clause-round_trip {𝓁} : run-impl-Table-parse-returns-in-None-clause-round_trip-goal {𝓁}
+run-impl-Table-parse-returns-in-None-clause-round_trip known es tab kl pl sum posted asc =
+  let c : known.count.result ≡ length es = known.count.is ∙ tab.2 in
+  let tab' : TableOf known.args.table known.args.keys known.count.result es = (tab.0, tab.1, c, tab.3, tab.4) in
+  let cur = get-some es known.loop-i.i (omega (known.loop-i-test.is, c)) in
+  let got = known.ends.ensures.of_entries es cur.0 tab' cur.1 in
+  absurd (cc (sym known.in-None.is ∙ got))
+
+pub run-impl-Table-parse-returns-then-key_end-keys_len-clause-round_trip {𝓁} : run-impl-Table-parse-returns-then-key_end-keys_len-clause-round_trip-goal {𝓁}
+run-impl-Table-parse-returns-then-key_end-keys_len-clause-round_trip known es tab kl pl sum posted asc =
+  let i = known.loop-i.i in
+  let c : known.count.result ≡ length es = known.count.is ∙ tab.2 in
+  let tab' : TableOf known.args.table known.args.keys known.count.result es = (tab.0, tab.1, c, tab.3, tab.4) in
+  let cur = get-some es i (omega (known.loop-i-test.is, c)) in
+  let got = known.ends.ensures.of_entries es cur.0 tab' cur.1 in
+  let f : known.in-Some.field-0 ≡ (length (keys_of (take (i + 1) es)), length (postings_of (take (i + 1) es))) =
+      cc (sym known.in-Some.is ∙ got) in
+  let k : known.in-Some.field-0.0 ≡ length (keys_of (take (i + 1) es)) = ap (λ p. p.0) f in
+  let st = known.loop-i.invariant.4 es tab in
+  let ks = ap length (keys_of-take-suc es i cur.0 cur.1) in
+  let kl2 = length-append (keys_of (take i es)) cur.0.0 in
+  let le = keys_of-take-le es (i + 1) in
+  elim known.after-if-key_end-key_start-2.branch [
+    inl way ↦ absurd (omega (way.if-key_end-key_start.is, k, st.0, ks, kl2))
+  | inr way ↦ absurd (omega (way.if-key_end-keys_len.is, k, le, kl))
+  ]
+
+pub run-impl-Table-parse-returns-then-postings_end-postings_len-clause-round_trip {𝓁} : run-impl-Table-parse-returns-then-postings_end-postings_len-clause-round_trip-goal {𝓁}
+run-impl-Table-parse-returns-then-postings_end-postings_len-clause-round_trip known es tab kl pl sum posted asc =
+  let i = known.loop-i.i in
+  let c : known.count.result ≡ length es = known.count.is ∙ tab.2 in
+  let tab' : TableOf known.args.table known.args.keys known.count.result es = (tab.0, tab.1, c, tab.3, tab.4) in
+  let cur = get-some es i (omega (known.loop-i-test.is, c)) in
+  let got = known.ends.ensures.of_entries es cur.0 tab' cur.1 in
+  let f : known.in-Some.field-0 ≡ (length (keys_of (take (i + 1) es)), length (postings_of (take (i + 1) es))) =
+      cc (sym known.in-Some.is ∙ got) in
+  let p : known.in-Some.field-0.1 ≡ length (postings_of (take (i + 1) es)) = ap (λ q. q.1) f in
+  let st = known.loop-i.invariant.4 es tab in
+  let ps = ap length (postings_of-take-suc es i cur.0 cur.1) in
+  let pl2 = length-append (postings_of (take i es)) (id_list cur.0.1) in
+  let ne = id_list-nonempty cur.0.1 (posted i cur.0 cur.1) in
+  let le = postings_of-take-le es (i + 1) in
+  elim known.after-if-postings_end-postings_start-2.branch [
+    inl way ↦ absurd (omega (way.if-postings_end-postings_start.is, p, st.1, ps, pl2, ne))
+  | inr way ↦ absurd (omega (way.if-postings_end-postings_len.is, p, le, pl))
+  ]
+
+pub run-impl-Table-parse-returns-then-not-bytes_lt-clause-round_trip {𝓁} : run-impl-Table-parse-returns-then-not-bytes_lt-clause-round_trip-goal {𝓁}
+run-impl-Table-parse-returns-then-not-bytes_lt-clause-round_trip known es tab kl pl sum posted asc =
+  let i = known.loop-i.i in
+  let c : known.count.result ≡ length es = known.count.is ∙ tab.2 in
+  let tab' : TableOf known.args.table known.args.keys known.count.result es = (tab.0, tab.1, c, tab.3, tab.4) in
+  let gt : 0 < i = known.if-i-gt0.is in
+  let prev = get-some es (i - 1) (omega (known.loop-i-test.is, c)) in
+  let cur = get-some es i (omega (known.loop-i-test.is, c)) in
+  let ka = known.key.ensures.of_entries es prev.0 tab' prev.1 in
+  let kb = known.key-then-i-gt0.ensures.of_entries es cur.0 tab' cur.1 in
+  let sa : known.in-Some-2.field-0 ≡ ka.0 = cc (sym known.in-Some-2.is ∙ ka.1) in
+  let sb : known.in-Some-3.field-0 ≡ kb.0 = cc (sym known.in-Some-3.is ∙ kb.1) in
+  let lt : bytes_lt prev.0.0 cur.0.0 ≡ true = asc i prev.0 cur.0 gt prev.1 cur.1 in
+  let r : known.bytes_lt.result ≡ true = known.bytes_lt.ensures.value ∙ rw (sa, sb, ka.2, kb.2) lt in
+  absurd (cc (sym known.if-not-bytes_lt.is ∙ r))
+
+pub run-impl-Table-parse-returns-else-clause-round_trip {𝓁} : run-impl-Table-parse-returns-else-clause-round_trip-goal {𝓁}
+run-impl-Table-parse-returns-else-clause-round_trip known es tab kl pl sum posted asc =
+  let i = known.loop-i.i in
+  let c : known.count.result ≡ length es = known.count.is ∙ tab.2 in
+  let tab' : TableOf known.args.table known.args.keys known.count.result es = (tab.0, tab.1, c, tab.3, tab.4) in
+  let prev = get-some es (i - 1) (omega (known.loop-i-test.is, c)) in
+  let cur = get-some es i (omega (known.loop-i-test.is, c)) in
+  let ka = known.key.ensures.of_entries es prev.0 tab' prev.1 in
+  let kb = known.key-then-i-gt0.ensures.of_entries es cur.0 tab' cur.1 in
+  elim known.not-in-Some.branch [
+    inl way ↦ absurd (cc (sym way.in-None-2.is ∙ ka.1))
+  | inr way ↦ absurd (cc (sym way.in-None-3.is ∙ kb.1))
+  ]
+
+pub run-impl-Table-parse-loop-i-preserved {𝓁} : run-impl-Table-parse-loop-i-preserved-goal {𝓁}
+run-impl-Table-parse-loop-i-preserved known =
+  let i = known.loop-i.i in
+  let ir : known.i.result ≡ i + 1 = known.i.is in
+  ( omega (known.loop-i-test.is, ir), refl, refl, refl
+  , λ es tab.
+      let c : known.count.result ≡ length es = known.count.is ∙ tab.2 in
+      let tab' : TableOf known.args.table known.args.keys known.count.result es = (tab.0, tab.1, c, tab.3, tab.4) in
+      let cur = get-some es i (omega (known.loop-i-test.is, c)) in
+      let got = known.ends.ensures.of_entries es cur.0 tab' cur.1 in
+      let f : known.in-Some.field-0 ≡ (length (keys_of (take (i + 1) es)), length (postings_of (take (i + 1) es))) =
+          cc (sym known.in-Some.is ∙ got) in
+      rw ir (ap (λ q. q.0) f, ap (λ q. q.1) f)
+  )
+
+pub run-impl-Table-parse-returns-then-postings_start-postings_len-clause-round_trip {𝓁} : run-impl-Table-parse-returns-then-postings_start-postings_len-clause-round_trip-goal {𝓁}
+run-impl-Table-parse-returns-then-postings_start-postings_len-clause-round_trip known es tab kl pl sum posted asc =
+  let inv = known.loop-i.invariant in
+  let c : known.count.result ≡ length es = known.count.is ∙ tab.2 in
+  let n : known.loop-i.i ≡ length es = omega (inv.0, known.loop-i-test.is, c) in
+  let st = inv.4 es tab in
+  let all : take known.loop-i.i es ≡ es = take_of_length-le es (omega (n)) in
+  let k : known.loop-i.key_start ≡ known.args.header.now.keys_len = st.0 ∙ ap (λ l. length (keys_of l)) all ∙ sym kl in
+  let p : known.loop-i.postings_start ≡ known.args.header.now.postings_len = st.1 ∙ ap (λ l. length (postings_of l)) all ∙ sym pl in
+  elim known.after-if-key_start-keys_len-2.branch [
+    inl way ↦ absurd (way.if-key_start-keys_len.is k)
+  | inr way ↦ absurd (way.if-postings_start-postings_len.is p)
+  ]
+
+-- `parse_run` on the bytes of a valid run.
+pub run-parse_run-returns-in_err-header-clause-round_trip {𝓁} : run-parse_run-returns-in_err-header-clause-round_trip-goal {𝓁}
+run-parse_run-returns-in_err-header-clause-round_trip known d valid fits eq =
+  let bl : 2 * length known.args.bytes.now < 2 ^ 64 = grind (known.ranges.bytes-length, known.wide_words.address_space) in
+  let rs = run-sections d in
+  let lb : length known.args.bytes.now ≡ length (run_bytes d) = ap length eq in
+  let small : length (run_bytes d) < 2 ^ 64 = omega (bl, lb) in
+  let hf = run-header-fits d fits small in
+  let hdr : known.parse_header-header.result ≡ Ok (run_header d) =
+      known.parse_header-header.ensures.round_trip (run_header d)
+        (id_list d.removed ++ (id_list d.ids ++ (table_from 0 0 d.entries ++ (keys_of d.entries ++ postings_of d.entries)))) hf eq in
+  absurd (cc (sym known.in_err-header.is ∙ hdr))
+
+pub run-parse_run-returns-in_err-at-clause-round_trip {𝓁} : run-parse_run-returns-in_err-at-clause-round_trip-goal {𝓁}
+run-parse_run-returns-in_err-at-clause-round_trip known d valid fits eq =
+  let bl : 2 * length known.args.bytes.now < 2 ^ 64 = grind (known.ranges.bytes-length, known.wide_words.address_space) in
+  let rs = run-sections d in
+  let lb : length known.args.bytes.now ≡ length (run_bytes d) = ap length eq in
+  let small : length (run_bytes d) < 2 ^ 64 = omega (bl, lb) in
+  let hf = run-header-fits d fits small in
+  let hdr : known.parse_header-header.result ≡ Ok (run_header d) =
+      known.parse_header-header.ensures.round_trip (run_header d)
+        (id_list d.removed ++ (id_list d.ids ++ (table_from 0 0 d.entries ++ (keys_of d.entries ++ postings_of d.entries)))) hf eq in
+  let h : known.in_ok-header.field-0 ≡ run_header d = cc (sym known.in_ok-header.is ∙ hdr) in
+  let hkind : known.in_ok-header.field-0.kind ≡ d.kind = ap (λ x. x.kind) h in
+  let hic : known.in_ok-header.field-0.id_count ≡ length d.ids = ap (λ x. x.id_count) h in
+  let hil : known.in_ok-header.field-0.ids_len ≡ length (id_list d.ids) = ap (λ x. x.ids_len) h in
+  let hrc : known.in_ok-header.field-0.removed_count ≡ length d.removed = ap (λ x. x.removed_count) h in
+  let hrl : known.in_ok-header.field-0.removed_len ≡ length (id_list d.removed) = ap (λ x. x.removed_len) h in
+  let hkc : known.in_ok-header.field-0.key_count ≡ length d.entries = ap (λ x. x.key_count) h in
+  let hkl : known.in_ok-header.field-0.keys_len ≡ length (keys_of d.entries) = ap (λ x. x.keys_len) h in
+  let hpl : known.in_ok-header.field-0.postings_len ≡ length (postings_of d.entries) = ap (λ x. x.postings_len) h in
+  let lay = known.layout-at.ensures.fits (omega (small, rs.0, hrl, hil, hkc, hkl, hpl)) in
+  absurd (cc (sym known.in_err-at.is ∙ lay.1))
+
+pub run-parse_run-returns-then-file_len-len-clause-round_trip {𝓁} : run-parse_run-returns-then-file_len-len-clause-round_trip-goal {𝓁}
+run-parse_run-returns-then-file_len-len-clause-round_trip known d valid fits eq =
+  let bl : 2 * length known.args.bytes.now < 2 ^ 64 = grind (known.ranges.bytes-length, known.wide_words.address_space) in
+  let rs = run-sections d in
+  let lb : length known.args.bytes.now ≡ length (run_bytes d) = ap length eq in
+  let small : length (run_bytes d) < 2 ^ 64 = omega (bl, lb) in
+  let hf = run-header-fits d fits small in
+  let hdr : known.parse_header-header.result ≡ Ok (run_header d) =
+      known.parse_header-header.ensures.round_trip (run_header d)
+        (id_list d.removed ++ (id_list d.ids ++ (table_from 0 0 d.entries ++ (keys_of d.entries ++ postings_of d.entries)))) hf eq in
+  let h : known.in_ok-header.field-0 ≡ run_header d = cc (sym known.in_ok-header.is ∙ hdr) in
+  let hkind : known.in_ok-header.field-0.kind ≡ d.kind = ap (λ x. x.kind) h in
+  let hic : known.in_ok-header.field-0.id_count ≡ length d.ids = ap (λ x. x.id_count) h in
+  let hil : known.in_ok-header.field-0.ids_len ≡ length (id_list d.ids) = ap (λ x. x.ids_len) h in
+  let hrc : known.in_ok-header.field-0.removed_count ≡ length d.removed = ap (λ x. x.removed_count) h in
+  let hrl : known.in_ok-header.field-0.removed_len ≡ length (id_list d.removed) = ap (λ x. x.removed_len) h in
+  let hkc : known.in_ok-header.field-0.key_count ≡ length d.entries = ap (λ x. x.key_count) h in
+  let hkl : known.in_ok-header.field-0.keys_len ≡ length (keys_of d.entries) = ap (λ x. x.keys_len) h in
+  let hpl : known.in_ok-header.field-0.postings_len ≡ length (postings_of d.entries) = ap (λ x. x.postings_len) h in
+  let lay = known.layout-at.ensures.fits (omega (small, rs.0, hrl, hil, hkc, hkl, hpl)) in
+  let a : known.in_ok-at.field-0 ≡ lay.0 = cc (sym known.in_ok-at.is ∙ lay.1) in
+  let a_rem : known.in_ok-at.field-0.removed_at ≡ 112 = ap (λ x. x.removed_at) a ∙ lay.2 in
+  let a_ids : known.in_ok-at.field-0.ids_at ≡ 112 + length (id_list d.removed) =
+      let e = ap (λ x. x.ids_at) a in omega (e, lay.3, hrl) in
+  let a_tab : known.in_ok-at.field-0.table_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) =
+      let e = ap (λ x. x.table_at) a in omega (e, lay.4, hrl, hil) in
+  let a_tlen : known.in_ok-at.field-0.table_len ≡ 16 * length d.entries =
+      let e = ap (λ x. x.table_len) a in omega (e, lay.5, hkc) in
+  let a_keys : known.in_ok-at.field-0.keys_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries =
+      let e = ap (λ x. x.keys_at) a in omega (e, lay.6, hrl, hil, hkc) in
+  let a_post : known.in_ok-at.field-0.postings_at
+        ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries + length (keys_of d.entries) =
+      let e = ap (λ x. x.postings_at) a in omega (e, lay.7, hrl, hil, hkc, hkl) in
+  let a_file : known.in_ok-at.field-0.file_len ≡ length (run_bytes d) =
+      let e = ap (λ x. x.file_len) a in omega (e, lay.8, hrl, hil, hkc, hkl, hpl, rs.0) in
+  let ln : known.len.result ≡ length known.args.bytes.now = grind (known.len.ensures.value) in
+  absurd (known.if-file_len-len.is (omega (a_file, ln, lb)))
+
+pub run-parse_run-returns-in_err-section-clause-round_trip {𝓁} : run-parse_run-returns-in_err-section-clause-round_trip-goal {𝓁}
+run-parse_run-returns-in_err-section-clause-round_trip known d valid fits eq =
+  let bl : 2 * length known.args.bytes.now < 2 ^ 64 = grind (known.ranges.bytes-length, known.wide_words.address_space) in
+  let rs = run-sections d in
+  let lb : length known.args.bytes.now ≡ length (run_bytes d) = ap length eq in
+  let small : length (run_bytes d) < 2 ^ 64 = omega (bl, lb) in
+  let hf = run-header-fits d fits small in
+  let hdr : known.parse_header-header.result ≡ Ok (run_header d) =
+      known.parse_header-header.ensures.round_trip (run_header d)
+        (id_list d.removed ++ (id_list d.ids ++ (table_from 0 0 d.entries ++ (keys_of d.entries ++ postings_of d.entries)))) hf eq in
+  let h : known.in_ok-header.field-0 ≡ run_header d = cc (sym known.in_ok-header.is ∙ hdr) in
+  let hkind : known.in_ok-header.field-0.kind ≡ d.kind = ap (λ x. x.kind) h in
+  let hic : known.in_ok-header.field-0.id_count ≡ length d.ids = ap (λ x. x.id_count) h in
+  let hil : known.in_ok-header.field-0.ids_len ≡ length (id_list d.ids) = ap (λ x. x.ids_len) h in
+  let hrc : known.in_ok-header.field-0.removed_count ≡ length d.removed = ap (λ x. x.removed_count) h in
+  let hrl : known.in_ok-header.field-0.removed_len ≡ length (id_list d.removed) = ap (λ x. x.removed_len) h in
+  let hkc : known.in_ok-header.field-0.key_count ≡ length d.entries = ap (λ x. x.key_count) h in
+  let hkl : known.in_ok-header.field-0.keys_len ≡ length (keys_of d.entries) = ap (λ x. x.keys_len) h in
+  let hpl : known.in_ok-header.field-0.postings_len ≡ length (postings_of d.entries) = ap (λ x. x.postings_len) h in
+  let lay = known.layout-at.ensures.fits (omega (small, rs.0, hrl, hil, hkc, hkl, hpl)) in
+  let a : known.in_ok-at.field-0 ≡ lay.0 = cc (sym known.in_ok-at.is ∙ lay.1) in
+  let a_rem : known.in_ok-at.field-0.removed_at ≡ 112 = ap (λ x. x.removed_at) a ∙ lay.2 in
+  let a_ids : known.in_ok-at.field-0.ids_at ≡ 112 + length (id_list d.removed) =
+      let e = ap (λ x. x.ids_at) a in omega (e, lay.3, hrl) in
+  let a_tab : known.in_ok-at.field-0.table_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) =
+      let e = ap (λ x. x.table_at) a in omega (e, lay.4, hrl, hil) in
+  let a_tlen : known.in_ok-at.field-0.table_len ≡ 16 * length d.entries =
+      let e = ap (λ x. x.table_len) a in omega (e, lay.5, hkc) in
+  let a_keys : known.in_ok-at.field-0.keys_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries =
+      let e = ap (λ x. x.keys_at) a in omega (e, lay.6, hrl, hil, hkc) in
+  let a_post : known.in_ok-at.field-0.postings_at
+        ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries + length (keys_of d.entries) =
+      let e = ap (λ x. x.postings_at) a in omega (e, lay.7, hrl, hil, hkc, hkl) in
+  let a_file : known.in_ok-at.field-0.file_len ≡ length (run_bytes d) =
+      let e = ap (λ x. x.file_len) a in omega (e, lay.8, hrl, hil, hkc, hkl, hpl, rs.0) in
+  let ln : known.len.result ≡ length known.args.bytes.now = grind (known.len.ensures.value) in
+  let sec1 = known.section.ensures.fits (omega (a_rem, hrl, lb, rs.0)) in
+  absurd (cc (sym known.in_err-section.is ∙ sec1.1))
+
+pub run-parse_run-returns-in_err-removed-clause-round_trip {𝓁} : run-parse_run-returns-in_err-removed-clause-round_trip-goal {𝓁}
+run-parse_run-returns-in_err-removed-clause-round_trip known d valid fits eq =
+  let bl : 2 * length known.args.bytes.now < 2 ^ 64 = grind (known.ranges.bytes-length, known.wide_words.address_space) in
+  let rs = run-sections d in
+  let lb : length known.args.bytes.now ≡ length (run_bytes d) = ap length eq in
+  let small : length (run_bytes d) < 2 ^ 64 = omega (bl, lb) in
+  let hf = run-header-fits d fits small in
+  let hdr : known.parse_header-header.result ≡ Ok (run_header d) =
+      known.parse_header-header.ensures.round_trip (run_header d)
+        (id_list d.removed ++ (id_list d.ids ++ (table_from 0 0 d.entries ++ (keys_of d.entries ++ postings_of d.entries)))) hf eq in
+  let h : known.in_ok-header.field-0 ≡ run_header d = cc (sym known.in_ok-header.is ∙ hdr) in
+  let hkind : known.in_ok-header.field-0.kind ≡ d.kind = ap (λ x. x.kind) h in
+  let hic : known.in_ok-header.field-0.id_count ≡ length d.ids = ap (λ x. x.id_count) h in
+  let hil : known.in_ok-header.field-0.ids_len ≡ length (id_list d.ids) = ap (λ x. x.ids_len) h in
+  let hrc : known.in_ok-header.field-0.removed_count ≡ length d.removed = ap (λ x. x.removed_count) h in
+  let hrl : known.in_ok-header.field-0.removed_len ≡ length (id_list d.removed) = ap (λ x. x.removed_len) h in
+  let hkc : known.in_ok-header.field-0.key_count ≡ length d.entries = ap (λ x. x.key_count) h in
+  let hkl : known.in_ok-header.field-0.keys_len ≡ length (keys_of d.entries) = ap (λ x. x.keys_len) h in
+  let hpl : known.in_ok-header.field-0.postings_len ≡ length (postings_of d.entries) = ap (λ x. x.postings_len) h in
+  let lay = known.layout-at.ensures.fits (omega (small, rs.0, hrl, hil, hkc, hkl, hpl)) in
+  let a : known.in_ok-at.field-0 ≡ lay.0 = cc (sym known.in_ok-at.is ∙ lay.1) in
+  let a_rem : known.in_ok-at.field-0.removed_at ≡ 112 = ap (λ x. x.removed_at) a ∙ lay.2 in
+  let a_ids : known.in_ok-at.field-0.ids_at ≡ 112 + length (id_list d.removed) =
+      let e = ap (λ x. x.ids_at) a in omega (e, lay.3, hrl) in
+  let a_tab : known.in_ok-at.field-0.table_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) =
+      let e = ap (λ x. x.table_at) a in omega (e, lay.4, hrl, hil) in
+  let a_tlen : known.in_ok-at.field-0.table_len ≡ 16 * length d.entries =
+      let e = ap (λ x. x.table_len) a in omega (e, lay.5, hkc) in
+  let a_keys : known.in_ok-at.field-0.keys_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries =
+      let e = ap (λ x. x.keys_at) a in omega (e, lay.6, hrl, hil, hkc) in
+  let a_post : known.in_ok-at.field-0.postings_at
+        ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries + length (keys_of d.entries) =
+      let e = ap (λ x. x.postings_at) a in omega (e, lay.7, hrl, hil, hkc, hkl) in
+  let a_file : known.in_ok-at.field-0.file_len ≡ length (run_bytes d) =
+      let e = ap (λ x. x.file_len) a in omega (e, lay.8, hrl, hil, hkc, hkl, hpl, rs.0) in
+  let ln : known.len.result ≡ length known.args.bytes.now = grind (known.len.ensures.value) in
+  let sec1 = known.section.ensures.fits (omega (a_rem, hrl, lb, rs.0)) in
+  let s1 : known.in_ok-section.field-0 ≡ sec1.0 = cc (sym known.in_ok-section.is ∙ sec1.1) in
+  let c1 : take known.in_ok-header.field-0.removed_len (drop known.in_ok-at.field-0.removed_at known.args.bytes.now) ≡ id_list d.removed =
+      rw (a_rem, hrl, eq) rs.1 in
+  let b1 : known.in_ok-section.field-0.now ≡ id_list d.removed = ap (λ s. s.now) s1 ∙ sec1.2 ∙ c1 in
+  let rm = known.parse_id_section-removed.ensures.round_trip d.removed valid.0 fits.1 b1 hrc
+      (ap (λ x. x.removed_sum) h ∙ ap (fnv FNV_OFFSET) (sym b1)) in
+  absurd (cc (sym known.in_err-removed.is ∙ rm))
+
+pub run-parse_run-returns-in_err-section-2-clause-round_trip {𝓁} : run-parse_run-returns-in_err-section-2-clause-round_trip-goal {𝓁}
+run-parse_run-returns-in_err-section-2-clause-round_trip known d valid fits eq =
+  let bl : 2 * length known.args.bytes.now < 2 ^ 64 = grind (known.ranges.bytes-length, known.wide_words.address_space) in
+  let rs = run-sections d in
+  let lb : length known.args.bytes.now ≡ length (run_bytes d) = ap length eq in
+  let small : length (run_bytes d) < 2 ^ 64 = omega (bl, lb) in
+  let hf = run-header-fits d fits small in
+  let hdr : known.parse_header-header.result ≡ Ok (run_header d) =
+      known.parse_header-header.ensures.round_trip (run_header d)
+        (id_list d.removed ++ (id_list d.ids ++ (table_from 0 0 d.entries ++ (keys_of d.entries ++ postings_of d.entries)))) hf eq in
+  let h : known.in_ok-header.field-0 ≡ run_header d = cc (sym known.in_ok-header.is ∙ hdr) in
+  let hkind : known.in_ok-header.field-0.kind ≡ d.kind = ap (λ x. x.kind) h in
+  let hic : known.in_ok-header.field-0.id_count ≡ length d.ids = ap (λ x. x.id_count) h in
+  let hil : known.in_ok-header.field-0.ids_len ≡ length (id_list d.ids) = ap (λ x. x.ids_len) h in
+  let hrc : known.in_ok-header.field-0.removed_count ≡ length d.removed = ap (λ x. x.removed_count) h in
+  let hrl : known.in_ok-header.field-0.removed_len ≡ length (id_list d.removed) = ap (λ x. x.removed_len) h in
+  let hkc : known.in_ok-header.field-0.key_count ≡ length d.entries = ap (λ x. x.key_count) h in
+  let hkl : known.in_ok-header.field-0.keys_len ≡ length (keys_of d.entries) = ap (λ x. x.keys_len) h in
+  let hpl : known.in_ok-header.field-0.postings_len ≡ length (postings_of d.entries) = ap (λ x. x.postings_len) h in
+  let lay = known.layout-at.ensures.fits (omega (small, rs.0, hrl, hil, hkc, hkl, hpl)) in
+  let a : known.in_ok-at.field-0 ≡ lay.0 = cc (sym known.in_ok-at.is ∙ lay.1) in
+  let a_rem : known.in_ok-at.field-0.removed_at ≡ 112 = ap (λ x. x.removed_at) a ∙ lay.2 in
+  let a_ids : known.in_ok-at.field-0.ids_at ≡ 112 + length (id_list d.removed) =
+      let e = ap (λ x. x.ids_at) a in omega (e, lay.3, hrl) in
+  let a_tab : known.in_ok-at.field-0.table_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) =
+      let e = ap (λ x. x.table_at) a in omega (e, lay.4, hrl, hil) in
+  let a_tlen : known.in_ok-at.field-0.table_len ≡ 16 * length d.entries =
+      let e = ap (λ x. x.table_len) a in omega (e, lay.5, hkc) in
+  let a_keys : known.in_ok-at.field-0.keys_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries =
+      let e = ap (λ x. x.keys_at) a in omega (e, lay.6, hrl, hil, hkc) in
+  let a_post : known.in_ok-at.field-0.postings_at
+        ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries + length (keys_of d.entries) =
+      let e = ap (λ x. x.postings_at) a in omega (e, lay.7, hrl, hil, hkc, hkl) in
+  let a_file : known.in_ok-at.field-0.file_len ≡ length (run_bytes d) =
+      let e = ap (λ x. x.file_len) a in omega (e, lay.8, hrl, hil, hkc, hkl, hpl, rs.0) in
+  let ln : known.len.result ≡ length known.args.bytes.now = grind (known.len.ensures.value) in
+  let sec1 = known.section.ensures.fits (omega (a_rem, hrl, lb, rs.0)) in
+  let s1 : known.in_ok-section.field-0 ≡ sec1.0 = cc (sym known.in_ok-section.is ∙ sec1.1) in
+  let c1 : take known.in_ok-header.field-0.removed_len (drop known.in_ok-at.field-0.removed_at known.args.bytes.now) ≡ id_list d.removed =
+      rw (a_rem, hrl, eq) rs.1 in
+  let b1 : known.in_ok-section.field-0.now ≡ id_list d.removed = ap (λ s. s.now) s1 ∙ sec1.2 ∙ c1 in
+  let rm = known.parse_id_section-removed.ensures.round_trip d.removed valid.0 fits.1 b1 hrc
+      (ap (λ x. x.removed_sum) h ∙ ap (fnv FNV_OFFSET) (sym b1)) in
+  let rv : known.in_ok-removed.field-0 ≡ d.removed = cc (sym known.in_ok-removed.is ∙ rm) in
+  let sec2 = known.section-2.ensures.fits (omega (a_ids, hil, lb, rs.0)) in
+  absurd (cc (sym known.in_err-section-2.is ∙ sec2.1))
+
+pub run-parse_run-returns-in_err-ids-clause-round_trip {𝓁} : run-parse_run-returns-in_err-ids-clause-round_trip-goal {𝓁}
+run-parse_run-returns-in_err-ids-clause-round_trip known d valid fits eq =
+  let bl : 2 * length known.args.bytes.now < 2 ^ 64 = grind (known.ranges.bytes-length, known.wide_words.address_space) in
+  let rs = run-sections d in
+  let lb : length known.args.bytes.now ≡ length (run_bytes d) = ap length eq in
+  let small : length (run_bytes d) < 2 ^ 64 = omega (bl, lb) in
+  let hf = run-header-fits d fits small in
+  let hdr : known.parse_header-header.result ≡ Ok (run_header d) =
+      known.parse_header-header.ensures.round_trip (run_header d)
+        (id_list d.removed ++ (id_list d.ids ++ (table_from 0 0 d.entries ++ (keys_of d.entries ++ postings_of d.entries)))) hf eq in
+  let h : known.in_ok-header.field-0 ≡ run_header d = cc (sym known.in_ok-header.is ∙ hdr) in
+  let hkind : known.in_ok-header.field-0.kind ≡ d.kind = ap (λ x. x.kind) h in
+  let hic : known.in_ok-header.field-0.id_count ≡ length d.ids = ap (λ x. x.id_count) h in
+  let hil : known.in_ok-header.field-0.ids_len ≡ length (id_list d.ids) = ap (λ x. x.ids_len) h in
+  let hrc : known.in_ok-header.field-0.removed_count ≡ length d.removed = ap (λ x. x.removed_count) h in
+  let hrl : known.in_ok-header.field-0.removed_len ≡ length (id_list d.removed) = ap (λ x. x.removed_len) h in
+  let hkc : known.in_ok-header.field-0.key_count ≡ length d.entries = ap (λ x. x.key_count) h in
+  let hkl : known.in_ok-header.field-0.keys_len ≡ length (keys_of d.entries) = ap (λ x. x.keys_len) h in
+  let hpl : known.in_ok-header.field-0.postings_len ≡ length (postings_of d.entries) = ap (λ x. x.postings_len) h in
+  let lay = known.layout-at.ensures.fits (omega (small, rs.0, hrl, hil, hkc, hkl, hpl)) in
+  let a : known.in_ok-at.field-0 ≡ lay.0 = cc (sym known.in_ok-at.is ∙ lay.1) in
+  let a_rem : known.in_ok-at.field-0.removed_at ≡ 112 = ap (λ x. x.removed_at) a ∙ lay.2 in
+  let a_ids : known.in_ok-at.field-0.ids_at ≡ 112 + length (id_list d.removed) =
+      let e = ap (λ x. x.ids_at) a in omega (e, lay.3, hrl) in
+  let a_tab : known.in_ok-at.field-0.table_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) =
+      let e = ap (λ x. x.table_at) a in omega (e, lay.4, hrl, hil) in
+  let a_tlen : known.in_ok-at.field-0.table_len ≡ 16 * length d.entries =
+      let e = ap (λ x. x.table_len) a in omega (e, lay.5, hkc) in
+  let a_keys : known.in_ok-at.field-0.keys_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries =
+      let e = ap (λ x. x.keys_at) a in omega (e, lay.6, hrl, hil, hkc) in
+  let a_post : known.in_ok-at.field-0.postings_at
+        ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries + length (keys_of d.entries) =
+      let e = ap (λ x. x.postings_at) a in omega (e, lay.7, hrl, hil, hkc, hkl) in
+  let a_file : known.in_ok-at.field-0.file_len ≡ length (run_bytes d) =
+      let e = ap (λ x. x.file_len) a in omega (e, lay.8, hrl, hil, hkc, hkl, hpl, rs.0) in
+  let ln : known.len.result ≡ length known.args.bytes.now = grind (known.len.ensures.value) in
+  let sec1 = known.section.ensures.fits (omega (a_rem, hrl, lb, rs.0)) in
+  let s1 : known.in_ok-section.field-0 ≡ sec1.0 = cc (sym known.in_ok-section.is ∙ sec1.1) in
+  let c1 : take known.in_ok-header.field-0.removed_len (drop known.in_ok-at.field-0.removed_at known.args.bytes.now) ≡ id_list d.removed =
+      rw (a_rem, hrl, eq) rs.1 in
+  let b1 : known.in_ok-section.field-0.now ≡ id_list d.removed = ap (λ s. s.now) s1 ∙ sec1.2 ∙ c1 in
+  let rm = known.parse_id_section-removed.ensures.round_trip d.removed valid.0 fits.1 b1 hrc
+      (ap (λ x. x.removed_sum) h ∙ ap (fnv FNV_OFFSET) (sym b1)) in
+  let rv : known.in_ok-removed.field-0 ≡ d.removed = cc (sym known.in_ok-removed.is ∙ rm) in
+  let sec2 = known.section-2.ensures.fits (omega (a_ids, hil, lb, rs.0)) in
+  let s2 : known.in_ok-section-2.field-0 ≡ sec2.0 = cc (sym known.in_ok-section-2.is ∙ sec2.1) in
+  let c2 : take known.in_ok-header.field-0.ids_len (drop known.in_ok-at.field-0.ids_at known.args.bytes.now) ≡ id_list d.ids =
+      rw (a_ids, hil, eq) rs.2 in
+  let b2 : known.in_ok-section-2.field-0.now ≡ id_list d.ids = ap (λ s. s.now) s2 ∙ sec2.2 ∙ c2 in
+  let im = known.parse_id_section-ids.ensures.round_trip d.ids valid.1 fits.2 b2 hic
+      (ap (λ x. x.ids_sum) h ∙ ap (fnv FNV_OFFSET) (sym b2)) in
+  absurd (cc (sym known.in_err-ids.is ∙ im))
+
+pub run-parse_run-returns-then-not-is_empty-clause-round_trip {𝓁} : run-parse_run-returns-then-not-is_empty-clause-round_trip-goal {𝓁}
+run-parse_run-returns-then-not-is_empty-clause-round_trip known d valid fits eq =
+  let bl : 2 * length known.args.bytes.now < 2 ^ 64 = grind (known.ranges.bytes-length, known.wide_words.address_space) in
+  let rs = run-sections d in
+  let lb : length known.args.bytes.now ≡ length (run_bytes d) = ap length eq in
+  let small : length (run_bytes d) < 2 ^ 64 = omega (bl, lb) in
+  let hf = run-header-fits d fits small in
+  let hdr : known.parse_header-header.result ≡ Ok (run_header d) =
+      known.parse_header-header.ensures.round_trip (run_header d)
+        (id_list d.removed ++ (id_list d.ids ++ (table_from 0 0 d.entries ++ (keys_of d.entries ++ postings_of d.entries)))) hf eq in
+  let h : known.in_ok-header.field-0 ≡ run_header d = cc (sym known.in_ok-header.is ∙ hdr) in
+  let hkind : known.in_ok-header.field-0.kind ≡ d.kind = ap (λ x. x.kind) h in
+  let hic : known.in_ok-header.field-0.id_count ≡ length d.ids = ap (λ x. x.id_count) h in
+  let hil : known.in_ok-header.field-0.ids_len ≡ length (id_list d.ids) = ap (λ x. x.ids_len) h in
+  let hrc : known.in_ok-header.field-0.removed_count ≡ length d.removed = ap (λ x. x.removed_count) h in
+  let hrl : known.in_ok-header.field-0.removed_len ≡ length (id_list d.removed) = ap (λ x. x.removed_len) h in
+  let hkc : known.in_ok-header.field-0.key_count ≡ length d.entries = ap (λ x. x.key_count) h in
+  let hkl : known.in_ok-header.field-0.keys_len ≡ length (keys_of d.entries) = ap (λ x. x.keys_len) h in
+  let hpl : known.in_ok-header.field-0.postings_len ≡ length (postings_of d.entries) = ap (λ x. x.postings_len) h in
+  let lay = known.layout-at.ensures.fits (omega (small, rs.0, hrl, hil, hkc, hkl, hpl)) in
+  let a : known.in_ok-at.field-0 ≡ lay.0 = cc (sym known.in_ok-at.is ∙ lay.1) in
+  let a_rem : known.in_ok-at.field-0.removed_at ≡ 112 = ap (λ x. x.removed_at) a ∙ lay.2 in
+  let a_ids : known.in_ok-at.field-0.ids_at ≡ 112 + length (id_list d.removed) =
+      let e = ap (λ x. x.ids_at) a in omega (e, lay.3, hrl) in
+  let a_tab : known.in_ok-at.field-0.table_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) =
+      let e = ap (λ x. x.table_at) a in omega (e, lay.4, hrl, hil) in
+  let a_tlen : known.in_ok-at.field-0.table_len ≡ 16 * length d.entries =
+      let e = ap (λ x. x.table_len) a in omega (e, lay.5, hkc) in
+  let a_keys : known.in_ok-at.field-0.keys_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries =
+      let e = ap (λ x. x.keys_at) a in omega (e, lay.6, hrl, hil, hkc) in
+  let a_post : known.in_ok-at.field-0.postings_at
+        ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries + length (keys_of d.entries) =
+      let e = ap (λ x. x.postings_at) a in omega (e, lay.7, hrl, hil, hkc, hkl) in
+  let a_file : known.in_ok-at.field-0.file_len ≡ length (run_bytes d) =
+      let e = ap (λ x. x.file_len) a in omega (e, lay.8, hrl, hil, hkc, hkl, hpl, rs.0) in
+  let ln : known.len.result ≡ length known.args.bytes.now = grind (known.len.ensures.value) in
+  let sec1 = known.section.ensures.fits (omega (a_rem, hrl, lb, rs.0)) in
+  let s1 : known.in_ok-section.field-0 ≡ sec1.0 = cc (sym known.in_ok-section.is ∙ sec1.1) in
+  let c1 : take known.in_ok-header.field-0.removed_len (drop known.in_ok-at.field-0.removed_at known.args.bytes.now) ≡ id_list d.removed =
+      rw (a_rem, hrl, eq) rs.1 in
+  let b1 : known.in_ok-section.field-0.now ≡ id_list d.removed = ap (λ s. s.now) s1 ∙ sec1.2 ∙ c1 in
+  let rm = known.parse_id_section-removed.ensures.round_trip d.removed valid.0 fits.1 b1 hrc
+      (ap (λ x. x.removed_sum) h ∙ ap (fnv FNV_OFFSET) (sym b1)) in
+  let rv : known.in_ok-removed.field-0 ≡ d.removed = cc (sym known.in_ok-removed.is ∙ rm) in
+  let sec2 = known.section-2.ensures.fits (omega (a_ids, hil, lb, rs.0)) in
+  let s2 : known.in_ok-section-2.field-0 ≡ sec2.0 = cc (sym known.in_ok-section-2.is ∙ sec2.1) in
+  let c2 : take known.in_ok-header.field-0.ids_len (drop known.in_ok-at.field-0.ids_at known.args.bytes.now) ≡ id_list d.ids =
+      rw (a_ids, hil, eq) rs.2 in
+  let b2 : known.in_ok-section-2.field-0.now ≡ id_list d.ids = ap (λ s. s.now) s2 ∙ sec2.2 ∙ c2 in
+  let im = known.parse_id_section-ids.ensures.round_trip d.ids valid.1 fits.2 b2 hic
+      (ap (λ x. x.ids_sum) h ∙ ap (fnv FNV_OFFSET) (sym b2)) in
+  let iv : known.in_ok-ids.field-0 ≡ d.ids = cc (sym known.in_ok-ids.is ∙ im) in
+  let dr1 : known.deref.result.now ≡ known.in_ok-removed.field-0 = grind (known.deref.ensures.value) in
+  let dr2 : known.deref-2.result.now ≡ known.in_ok-ids.field-0 = grind (known.deref-2.ensures.value) in
+  let nx : inter known.deref.result.now known.deref-2.result.now ≡ [] = rw (dr1, dr2, rv, iv) valid.2 in
+  let x : known.intersect.result ≡ [] = known.intersect.ensures.value ∙ nx in
+  absurd (cc (sym known.if-not-is_empty.is ∙ known.is_empty.ensures.value ∙ ap (λ l. eqb (length l) 0) x))
+
+pub run-parse_run-returns-in_err-section-3-clause-round_trip {𝓁} : run-parse_run-returns-in_err-section-3-clause-round_trip-goal {𝓁}
+run-parse_run-returns-in_err-section-3-clause-round_trip known d valid fits eq =
+  let bl : 2 * length known.args.bytes.now < 2 ^ 64 = grind (known.ranges.bytes-length, known.wide_words.address_space) in
+  let rs = run-sections d in
+  let lb : length known.args.bytes.now ≡ length (run_bytes d) = ap length eq in
+  let small : length (run_bytes d) < 2 ^ 64 = omega (bl, lb) in
+  let hf = run-header-fits d fits small in
+  let hdr : known.parse_header-header.result ≡ Ok (run_header d) =
+      known.parse_header-header.ensures.round_trip (run_header d)
+        (id_list d.removed ++ (id_list d.ids ++ (table_from 0 0 d.entries ++ (keys_of d.entries ++ postings_of d.entries)))) hf eq in
+  let h : known.in_ok-header.field-0 ≡ run_header d = cc (sym known.in_ok-header.is ∙ hdr) in
+  let hkind : known.in_ok-header.field-0.kind ≡ d.kind = ap (λ x. x.kind) h in
+  let hic : known.in_ok-header.field-0.id_count ≡ length d.ids = ap (λ x. x.id_count) h in
+  let hil : known.in_ok-header.field-0.ids_len ≡ length (id_list d.ids) = ap (λ x. x.ids_len) h in
+  let hrc : known.in_ok-header.field-0.removed_count ≡ length d.removed = ap (λ x. x.removed_count) h in
+  let hrl : known.in_ok-header.field-0.removed_len ≡ length (id_list d.removed) = ap (λ x. x.removed_len) h in
+  let hkc : known.in_ok-header.field-0.key_count ≡ length d.entries = ap (λ x. x.key_count) h in
+  let hkl : known.in_ok-header.field-0.keys_len ≡ length (keys_of d.entries) = ap (λ x. x.keys_len) h in
+  let hpl : known.in_ok-header.field-0.postings_len ≡ length (postings_of d.entries) = ap (λ x. x.postings_len) h in
+  let lay = known.layout-at.ensures.fits (omega (small, rs.0, hrl, hil, hkc, hkl, hpl)) in
+  let a : known.in_ok-at.field-0 ≡ lay.0 = cc (sym known.in_ok-at.is ∙ lay.1) in
+  let a_rem : known.in_ok-at.field-0.removed_at ≡ 112 = ap (λ x. x.removed_at) a ∙ lay.2 in
+  let a_ids : known.in_ok-at.field-0.ids_at ≡ 112 + length (id_list d.removed) =
+      let e = ap (λ x. x.ids_at) a in omega (e, lay.3, hrl) in
+  let a_tab : known.in_ok-at.field-0.table_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) =
+      let e = ap (λ x. x.table_at) a in omega (e, lay.4, hrl, hil) in
+  let a_tlen : known.in_ok-at.field-0.table_len ≡ 16 * length d.entries =
+      let e = ap (λ x. x.table_len) a in omega (e, lay.5, hkc) in
+  let a_keys : known.in_ok-at.field-0.keys_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries =
+      let e = ap (λ x. x.keys_at) a in omega (e, lay.6, hrl, hil, hkc) in
+  let a_post : known.in_ok-at.field-0.postings_at
+        ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries + length (keys_of d.entries) =
+      let e = ap (λ x. x.postings_at) a in omega (e, lay.7, hrl, hil, hkc, hkl) in
+  let a_file : known.in_ok-at.field-0.file_len ≡ length (run_bytes d) =
+      let e = ap (λ x. x.file_len) a in omega (e, lay.8, hrl, hil, hkc, hkl, hpl, rs.0) in
+  let ln : known.len.result ≡ length known.args.bytes.now = grind (known.len.ensures.value) in
+  let sec1 = known.section.ensures.fits (omega (a_rem, hrl, lb, rs.0)) in
+  let s1 : known.in_ok-section.field-0 ≡ sec1.0 = cc (sym known.in_ok-section.is ∙ sec1.1) in
+  let c1 : take known.in_ok-header.field-0.removed_len (drop known.in_ok-at.field-0.removed_at known.args.bytes.now) ≡ id_list d.removed =
+      rw (a_rem, hrl, eq) rs.1 in
+  let b1 : known.in_ok-section.field-0.now ≡ id_list d.removed = ap (λ s. s.now) s1 ∙ sec1.2 ∙ c1 in
+  let rm = known.parse_id_section-removed.ensures.round_trip d.removed valid.0 fits.1 b1 hrc
+      (ap (λ x. x.removed_sum) h ∙ ap (fnv FNV_OFFSET) (sym b1)) in
+  let rv : known.in_ok-removed.field-0 ≡ d.removed = cc (sym known.in_ok-removed.is ∙ rm) in
+  let sec2 = known.section-2.ensures.fits (omega (a_ids, hil, lb, rs.0)) in
+  let s2 : known.in_ok-section-2.field-0 ≡ sec2.0 = cc (sym known.in_ok-section-2.is ∙ sec2.1) in
+  let c2 : take known.in_ok-header.field-0.ids_len (drop known.in_ok-at.field-0.ids_at known.args.bytes.now) ≡ id_list d.ids =
+      rw (a_ids, hil, eq) rs.2 in
+  let b2 : known.in_ok-section-2.field-0.now ≡ id_list d.ids = ap (λ s. s.now) s2 ∙ sec2.2 ∙ c2 in
+  let im = known.parse_id_section-ids.ensures.round_trip d.ids valid.1 fits.2 b2 hic
+      (ap (λ x. x.ids_sum) h ∙ ap (fnv FNV_OFFSET) (sym b2)) in
+  let iv : known.in_ok-ids.field-0 ≡ d.ids = cc (sym known.in_ok-ids.is ∙ im) in
+  let dr1 : known.deref.result.now ≡ known.in_ok-removed.field-0 = grind (known.deref.ensures.value) in
+  let dr2 : known.deref-2.result.now ≡ known.in_ok-ids.field-0 = grind (known.deref-2.ensures.value) in
+  let nx : inter known.deref.result.now known.deref-2.result.now ≡ [] = rw (dr1, dr2, rv, iv) valid.2 in
+  let x : known.intersect.result ≡ [] = known.intersect.ensures.value ∙ nx in
+  let sec3 = known.section-3.ensures.fits (omega (a_tab, a_tlen, lb, rs.0)) in
+  absurd (cc (sym known.in_err-section-3.is ∙ sec3.1))
+
+pub run-parse_run-returns-in_err-section-4-clause-round_trip {𝓁} : run-parse_run-returns-in_err-section-4-clause-round_trip-goal {𝓁}
+run-parse_run-returns-in_err-section-4-clause-round_trip known d valid fits eq =
+  let bl : 2 * length known.args.bytes.now < 2 ^ 64 = grind (known.ranges.bytes-length, known.wide_words.address_space) in
+  let rs = run-sections d in
+  let lb : length known.args.bytes.now ≡ length (run_bytes d) = ap length eq in
+  let small : length (run_bytes d) < 2 ^ 64 = omega (bl, lb) in
+  let hf = run-header-fits d fits small in
+  let hdr : known.parse_header-header.result ≡ Ok (run_header d) =
+      known.parse_header-header.ensures.round_trip (run_header d)
+        (id_list d.removed ++ (id_list d.ids ++ (table_from 0 0 d.entries ++ (keys_of d.entries ++ postings_of d.entries)))) hf eq in
+  let h : known.in_ok-header.field-0 ≡ run_header d = cc (sym known.in_ok-header.is ∙ hdr) in
+  let hkind : known.in_ok-header.field-0.kind ≡ d.kind = ap (λ x. x.kind) h in
+  let hic : known.in_ok-header.field-0.id_count ≡ length d.ids = ap (λ x. x.id_count) h in
+  let hil : known.in_ok-header.field-0.ids_len ≡ length (id_list d.ids) = ap (λ x. x.ids_len) h in
+  let hrc : known.in_ok-header.field-0.removed_count ≡ length d.removed = ap (λ x. x.removed_count) h in
+  let hrl : known.in_ok-header.field-0.removed_len ≡ length (id_list d.removed) = ap (λ x. x.removed_len) h in
+  let hkc : known.in_ok-header.field-0.key_count ≡ length d.entries = ap (λ x. x.key_count) h in
+  let hkl : known.in_ok-header.field-0.keys_len ≡ length (keys_of d.entries) = ap (λ x. x.keys_len) h in
+  let hpl : known.in_ok-header.field-0.postings_len ≡ length (postings_of d.entries) = ap (λ x. x.postings_len) h in
+  let lay = known.layout-at.ensures.fits (omega (small, rs.0, hrl, hil, hkc, hkl, hpl)) in
+  let a : known.in_ok-at.field-0 ≡ lay.0 = cc (sym known.in_ok-at.is ∙ lay.1) in
+  let a_rem : known.in_ok-at.field-0.removed_at ≡ 112 = ap (λ x. x.removed_at) a ∙ lay.2 in
+  let a_ids : known.in_ok-at.field-0.ids_at ≡ 112 + length (id_list d.removed) =
+      let e = ap (λ x. x.ids_at) a in omega (e, lay.3, hrl) in
+  let a_tab : known.in_ok-at.field-0.table_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) =
+      let e = ap (λ x. x.table_at) a in omega (e, lay.4, hrl, hil) in
+  let a_tlen : known.in_ok-at.field-0.table_len ≡ 16 * length d.entries =
+      let e = ap (λ x. x.table_len) a in omega (e, lay.5, hkc) in
+  let a_keys : known.in_ok-at.field-0.keys_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries =
+      let e = ap (λ x. x.keys_at) a in omega (e, lay.6, hrl, hil, hkc) in
+  let a_post : known.in_ok-at.field-0.postings_at
+        ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries + length (keys_of d.entries) =
+      let e = ap (λ x. x.postings_at) a in omega (e, lay.7, hrl, hil, hkc, hkl) in
+  let a_file : known.in_ok-at.field-0.file_len ≡ length (run_bytes d) =
+      let e = ap (λ x. x.file_len) a in omega (e, lay.8, hrl, hil, hkc, hkl, hpl, rs.0) in
+  let ln : known.len.result ≡ length known.args.bytes.now = grind (known.len.ensures.value) in
+  let sec1 = known.section.ensures.fits (omega (a_rem, hrl, lb, rs.0)) in
+  let s1 : known.in_ok-section.field-0 ≡ sec1.0 = cc (sym known.in_ok-section.is ∙ sec1.1) in
+  let c1 : take known.in_ok-header.field-0.removed_len (drop known.in_ok-at.field-0.removed_at known.args.bytes.now) ≡ id_list d.removed =
+      rw (a_rem, hrl, eq) rs.1 in
+  let b1 : known.in_ok-section.field-0.now ≡ id_list d.removed = ap (λ s. s.now) s1 ∙ sec1.2 ∙ c1 in
+  let rm = known.parse_id_section-removed.ensures.round_trip d.removed valid.0 fits.1 b1 hrc
+      (ap (λ x. x.removed_sum) h ∙ ap (fnv FNV_OFFSET) (sym b1)) in
+  let rv : known.in_ok-removed.field-0 ≡ d.removed = cc (sym known.in_ok-removed.is ∙ rm) in
+  let sec2 = known.section-2.ensures.fits (omega (a_ids, hil, lb, rs.0)) in
+  let s2 : known.in_ok-section-2.field-0 ≡ sec2.0 = cc (sym known.in_ok-section-2.is ∙ sec2.1) in
+  let c2 : take known.in_ok-header.field-0.ids_len (drop known.in_ok-at.field-0.ids_at known.args.bytes.now) ≡ id_list d.ids =
+      rw (a_ids, hil, eq) rs.2 in
+  let b2 : known.in_ok-section-2.field-0.now ≡ id_list d.ids = ap (λ s. s.now) s2 ∙ sec2.2 ∙ c2 in
+  let im = known.parse_id_section-ids.ensures.round_trip d.ids valid.1 fits.2 b2 hic
+      (ap (λ x. x.ids_sum) h ∙ ap (fnv FNV_OFFSET) (sym b2)) in
+  let iv : known.in_ok-ids.field-0 ≡ d.ids = cc (sym known.in_ok-ids.is ∙ im) in
+  let dr1 : known.deref.result.now ≡ known.in_ok-removed.field-0 = grind (known.deref.ensures.value) in
+  let dr2 : known.deref-2.result.now ≡ known.in_ok-ids.field-0 = grind (known.deref-2.ensures.value) in
+  let nx : inter known.deref.result.now known.deref-2.result.now ≡ [] = rw (dr1, dr2, rv, iv) valid.2 in
+  let x : known.intersect.result ≡ [] = known.intersect.ensures.value ∙ nx in
+  let sec3 = known.section-3.ensures.fits (omega (a_tab, a_tlen, lb, rs.0)) in
+  let s3 : known.in_ok-section-3.field-0 ≡ sec3.0 = cc (sym known.in_ok-section-3.is ∙ sec3.1) in
+  let c3 : take known.in_ok-at.field-0.table_len (drop known.in_ok-at.field-0.table_at known.args.bytes.now) ≡ table_from 0 0 d.entries =
+      rw (a_tab, a_tlen, eq) rs.3 in
+  let b3 : known.in_ok-section-3.field-0.now ≡ table_from 0 0 d.entries = ap (λ s. s.now) s3 ∙ sec3.2 ∙ c3 in
+  let tv : known.to_vec.result ≡ table_from 0 0 d.entries = equal_clones _ _ known.to_vec.ensures.value ∙ b3 in
+  let sec4 = known.section-4.ensures.fits (omega (a_keys, hkl, lb, rs.0)) in
+  absurd (cc (sym known.in_err-section-4.is ∙ sec4.1))
+
+pub run-parse_run-returns-in_err-table-clause-round_trip {𝓁} : run-parse_run-returns-in_err-table-clause-round_trip-goal {𝓁}
+run-parse_run-returns-in_err-table-clause-round_trip known d valid fits eq =
+  let bl : 2 * length known.args.bytes.now < 2 ^ 64 = grind (known.ranges.bytes-length, known.wide_words.address_space) in
+  let rs = run-sections d in
+  let lb : length known.args.bytes.now ≡ length (run_bytes d) = ap length eq in
+  let small : length (run_bytes d) < 2 ^ 64 = omega (bl, lb) in
+  let hf = run-header-fits d fits small in
+  let hdr : known.parse_header-header.result ≡ Ok (run_header d) =
+      known.parse_header-header.ensures.round_trip (run_header d)
+        (id_list d.removed ++ (id_list d.ids ++ (table_from 0 0 d.entries ++ (keys_of d.entries ++ postings_of d.entries)))) hf eq in
+  let h : known.in_ok-header.field-0 ≡ run_header d = cc (sym known.in_ok-header.is ∙ hdr) in
+  let hkind : known.in_ok-header.field-0.kind ≡ d.kind = ap (λ x. x.kind) h in
+  let hic : known.in_ok-header.field-0.id_count ≡ length d.ids = ap (λ x. x.id_count) h in
+  let hil : known.in_ok-header.field-0.ids_len ≡ length (id_list d.ids) = ap (λ x. x.ids_len) h in
+  let hrc : known.in_ok-header.field-0.removed_count ≡ length d.removed = ap (λ x. x.removed_count) h in
+  let hrl : known.in_ok-header.field-0.removed_len ≡ length (id_list d.removed) = ap (λ x. x.removed_len) h in
+  let hkc : known.in_ok-header.field-0.key_count ≡ length d.entries = ap (λ x. x.key_count) h in
+  let hkl : known.in_ok-header.field-0.keys_len ≡ length (keys_of d.entries) = ap (λ x. x.keys_len) h in
+  let hpl : known.in_ok-header.field-0.postings_len ≡ length (postings_of d.entries) = ap (λ x. x.postings_len) h in
+  let lay = known.layout-at.ensures.fits (omega (small, rs.0, hrl, hil, hkc, hkl, hpl)) in
+  let a : known.in_ok-at.field-0 ≡ lay.0 = cc (sym known.in_ok-at.is ∙ lay.1) in
+  let a_rem : known.in_ok-at.field-0.removed_at ≡ 112 = ap (λ x. x.removed_at) a ∙ lay.2 in
+  let a_ids : known.in_ok-at.field-0.ids_at ≡ 112 + length (id_list d.removed) =
+      let e = ap (λ x. x.ids_at) a in omega (e, lay.3, hrl) in
+  let a_tab : known.in_ok-at.field-0.table_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) =
+      let e = ap (λ x. x.table_at) a in omega (e, lay.4, hrl, hil) in
+  let a_tlen : known.in_ok-at.field-0.table_len ≡ 16 * length d.entries =
+      let e = ap (λ x. x.table_len) a in omega (e, lay.5, hkc) in
+  let a_keys : known.in_ok-at.field-0.keys_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries =
+      let e = ap (λ x. x.keys_at) a in omega (e, lay.6, hrl, hil, hkc) in
+  let a_post : known.in_ok-at.field-0.postings_at
+        ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries + length (keys_of d.entries) =
+      let e = ap (λ x. x.postings_at) a in omega (e, lay.7, hrl, hil, hkc, hkl) in
+  let a_file : known.in_ok-at.field-0.file_len ≡ length (run_bytes d) =
+      let e = ap (λ x. x.file_len) a in omega (e, lay.8, hrl, hil, hkc, hkl, hpl, rs.0) in
+  let ln : known.len.result ≡ length known.args.bytes.now = grind (known.len.ensures.value) in
+  let sec1 = known.section.ensures.fits (omega (a_rem, hrl, lb, rs.0)) in
+  let s1 : known.in_ok-section.field-0 ≡ sec1.0 = cc (sym known.in_ok-section.is ∙ sec1.1) in
+  let c1 : take known.in_ok-header.field-0.removed_len (drop known.in_ok-at.field-0.removed_at known.args.bytes.now) ≡ id_list d.removed =
+      rw (a_rem, hrl, eq) rs.1 in
+  let b1 : known.in_ok-section.field-0.now ≡ id_list d.removed = ap (λ s. s.now) s1 ∙ sec1.2 ∙ c1 in
+  let rm = known.parse_id_section-removed.ensures.round_trip d.removed valid.0 fits.1 b1 hrc
+      (ap (λ x. x.removed_sum) h ∙ ap (fnv FNV_OFFSET) (sym b1)) in
+  let rv : known.in_ok-removed.field-0 ≡ d.removed = cc (sym known.in_ok-removed.is ∙ rm) in
+  let sec2 = known.section-2.ensures.fits (omega (a_ids, hil, lb, rs.0)) in
+  let s2 : known.in_ok-section-2.field-0 ≡ sec2.0 = cc (sym known.in_ok-section-2.is ∙ sec2.1) in
+  let c2 : take known.in_ok-header.field-0.ids_len (drop known.in_ok-at.field-0.ids_at known.args.bytes.now) ≡ id_list d.ids =
+      rw (a_ids, hil, eq) rs.2 in
+  let b2 : known.in_ok-section-2.field-0.now ≡ id_list d.ids = ap (λ s. s.now) s2 ∙ sec2.2 ∙ c2 in
+  let im = known.parse_id_section-ids.ensures.round_trip d.ids valid.1 fits.2 b2 hic
+      (ap (λ x. x.ids_sum) h ∙ ap (fnv FNV_OFFSET) (sym b2)) in
+  let iv : known.in_ok-ids.field-0 ≡ d.ids = cc (sym known.in_ok-ids.is ∙ im) in
+  let dr1 : known.deref.result.now ≡ known.in_ok-removed.field-0 = grind (known.deref.ensures.value) in
+  let dr2 : known.deref-2.result.now ≡ known.in_ok-ids.field-0 = grind (known.deref-2.ensures.value) in
+  let nx : inter known.deref.result.now known.deref-2.result.now ≡ [] = rw (dr1, dr2, rv, iv) valid.2 in
+  let x : known.intersect.result ≡ [] = known.intersect.ensures.value ∙ nx in
+  let sec3 = known.section-3.ensures.fits (omega (a_tab, a_tlen, lb, rs.0)) in
+  let s3 : known.in_ok-section-3.field-0 ≡ sec3.0 = cc (sym known.in_ok-section-3.is ∙ sec3.1) in
+  let c3 : take known.in_ok-at.field-0.table_len (drop known.in_ok-at.field-0.table_at known.args.bytes.now) ≡ table_from 0 0 d.entries =
+      rw (a_tab, a_tlen, eq) rs.3 in
+  let b3 : known.in_ok-section-3.field-0.now ≡ table_from 0 0 d.entries = ap (λ s. s.now) s3 ∙ sec3.2 ∙ c3 in
+  let tv : known.to_vec.result ≡ table_from 0 0 d.entries = equal_clones _ _ known.to_vec.ensures.value ∙ b3 in
+  let sec4 = known.section-4.ensures.fits (omega (a_keys, hkl, lb, rs.0)) in
+  let s4 : known.in_ok-section-4.field-0 ≡ sec4.0 = cc (sym known.in_ok-section-4.is ∙ sec4.1) in
+  let c4 : take known.in_ok-header.field-0.keys_len (drop known.in_ok-at.field-0.keys_at known.args.bytes.now) ≡ keys_of d.entries =
+      rw (a_keys, hkl, eq) rs.4 in
+  let b4 : known.in_ok-section-4.field-0.now ≡ keys_of d.entries = ap (λ s. s.now) s4 ∙ sec4.2 ∙ c4 in
+  let kv : known.to_vec-2.result ≡ keys_of d.entries = equal_clones _ _ known.to_vec-2.ensures.value ∙ b4 in
+  let tab : TableOf known.to_vec.result known.to_vec-2.result known.in_ok-header.field-0.key_count d.entries =
+      (tv, kv, hkc, omega (small, rs.0), omega (small, rs.0)) in
+  let tsum : known.in_ok-header.field-0.table_sum ≡ fnv (fnv FNV_OFFSET known.to_vec.result) known.to_vec-2.result =
+      let e : fnv (fnv FNV_OFFSET (table_from 0 0 d.entries)) (keys_of d.entries) ≡ fnv (fnv FNV_OFFSET known.to_vec.result) known.to_vec-2.result =
+          rw (tv, kv) refl in
+      ap (λ y. y.table_sum) h ∙ e in
+  let pt = known.parse-table.ensures.round_trip d.entries tab hkl hpl tsum (λ j e f. (valid.4 j e f).0) valid.3 in
+  absurd (cc (sym known.in_err-table.is ∙ pt.1))
+
+pub run-parse_run-returns-in_err-postings-clause-round_trip {𝓁} : run-parse_run-returns-in_err-postings-clause-round_trip-goal {𝓁}
+run-parse_run-returns-in_err-postings-clause-round_trip known d valid fits eq =
+  let bl : 2 * length known.args.bytes.now < 2 ^ 64 = grind (known.ranges.bytes-length, known.wide_words.address_space) in
+  let rs = run-sections d in
+  let lb : length known.args.bytes.now ≡ length (run_bytes d) = ap length eq in
+  let small : length (run_bytes d) < 2 ^ 64 = omega (bl, lb) in
+  let hf = run-header-fits d fits small in
+  let hdr : known.parse_header-header.result ≡ Ok (run_header d) =
+      known.parse_header-header.ensures.round_trip (run_header d)
+        (id_list d.removed ++ (id_list d.ids ++ (table_from 0 0 d.entries ++ (keys_of d.entries ++ postings_of d.entries)))) hf eq in
+  let h : known.in_ok-header.field-0 ≡ run_header d = cc (sym known.in_ok-header.is ∙ hdr) in
+  let hkind : known.in_ok-header.field-0.kind ≡ d.kind = ap (λ x. x.kind) h in
+  let hic : known.in_ok-header.field-0.id_count ≡ length d.ids = ap (λ x. x.id_count) h in
+  let hil : known.in_ok-header.field-0.ids_len ≡ length (id_list d.ids) = ap (λ x. x.ids_len) h in
+  let hrc : known.in_ok-header.field-0.removed_count ≡ length d.removed = ap (λ x. x.removed_count) h in
+  let hrl : known.in_ok-header.field-0.removed_len ≡ length (id_list d.removed) = ap (λ x. x.removed_len) h in
+  let hkc : known.in_ok-header.field-0.key_count ≡ length d.entries = ap (λ x. x.key_count) h in
+  let hkl : known.in_ok-header.field-0.keys_len ≡ length (keys_of d.entries) = ap (λ x. x.keys_len) h in
+  let hpl : known.in_ok-header.field-0.postings_len ≡ length (postings_of d.entries) = ap (λ x. x.postings_len) h in
+  let lay = known.layout-at.ensures.fits (omega (small, rs.0, hrl, hil, hkc, hkl, hpl)) in
+  let a : known.in_ok-at.field-0 ≡ lay.0 = cc (sym known.in_ok-at.is ∙ lay.1) in
+  let a_rem : known.in_ok-at.field-0.removed_at ≡ 112 = ap (λ x. x.removed_at) a ∙ lay.2 in
+  let a_ids : known.in_ok-at.field-0.ids_at ≡ 112 + length (id_list d.removed) =
+      let e = ap (λ x. x.ids_at) a in omega (e, lay.3, hrl) in
+  let a_tab : known.in_ok-at.field-0.table_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) =
+      let e = ap (λ x. x.table_at) a in omega (e, lay.4, hrl, hil) in
+  let a_tlen : known.in_ok-at.field-0.table_len ≡ 16 * length d.entries =
+      let e = ap (λ x. x.table_len) a in omega (e, lay.5, hkc) in
+  let a_keys : known.in_ok-at.field-0.keys_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries =
+      let e = ap (λ x. x.keys_at) a in omega (e, lay.6, hrl, hil, hkc) in
+  let a_post : known.in_ok-at.field-0.postings_at
+        ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries + length (keys_of d.entries) =
+      let e = ap (λ x. x.postings_at) a in omega (e, lay.7, hrl, hil, hkc, hkl) in
+  let a_file : known.in_ok-at.field-0.file_len ≡ length (run_bytes d) =
+      let e = ap (λ x. x.file_len) a in omega (e, lay.8, hrl, hil, hkc, hkl, hpl, rs.0) in
+  let ln : known.len.result ≡ length known.args.bytes.now = grind (known.len.ensures.value) in
+  let sec1 = known.section.ensures.fits (omega (a_rem, hrl, lb, rs.0)) in
+  let s1 : known.in_ok-section.field-0 ≡ sec1.0 = cc (sym known.in_ok-section.is ∙ sec1.1) in
+  let c1 : take known.in_ok-header.field-0.removed_len (drop known.in_ok-at.field-0.removed_at known.args.bytes.now) ≡ id_list d.removed =
+      rw (a_rem, hrl, eq) rs.1 in
+  let b1 : known.in_ok-section.field-0.now ≡ id_list d.removed = ap (λ s. s.now) s1 ∙ sec1.2 ∙ c1 in
+  let rm = known.parse_id_section-removed.ensures.round_trip d.removed valid.0 fits.1 b1 hrc
+      (ap (λ x. x.removed_sum) h ∙ ap (fnv FNV_OFFSET) (sym b1)) in
+  let rv : known.in_ok-removed.field-0 ≡ d.removed = cc (sym known.in_ok-removed.is ∙ rm) in
+  let sec2 = known.section-2.ensures.fits (omega (a_ids, hil, lb, rs.0)) in
+  let s2 : known.in_ok-section-2.field-0 ≡ sec2.0 = cc (sym known.in_ok-section-2.is ∙ sec2.1) in
+  let c2 : take known.in_ok-header.field-0.ids_len (drop known.in_ok-at.field-0.ids_at known.args.bytes.now) ≡ id_list d.ids =
+      rw (a_ids, hil, eq) rs.2 in
+  let b2 : known.in_ok-section-2.field-0.now ≡ id_list d.ids = ap (λ s. s.now) s2 ∙ sec2.2 ∙ c2 in
+  let im = known.parse_id_section-ids.ensures.round_trip d.ids valid.1 fits.2 b2 hic
+      (ap (λ x. x.ids_sum) h ∙ ap (fnv FNV_OFFSET) (sym b2)) in
+  let iv : known.in_ok-ids.field-0 ≡ d.ids = cc (sym known.in_ok-ids.is ∙ im) in
+  let dr1 : known.deref.result.now ≡ known.in_ok-removed.field-0 = grind (known.deref.ensures.value) in
+  let dr2 : known.deref-2.result.now ≡ known.in_ok-ids.field-0 = grind (known.deref-2.ensures.value) in
+  let nx : inter known.deref.result.now known.deref-2.result.now ≡ [] = rw (dr1, dr2, rv, iv) valid.2 in
+  let x : known.intersect.result ≡ [] = known.intersect.ensures.value ∙ nx in
+  let sec3 = known.section-3.ensures.fits (omega (a_tab, a_tlen, lb, rs.0)) in
+  let s3 : known.in_ok-section-3.field-0 ≡ sec3.0 = cc (sym known.in_ok-section-3.is ∙ sec3.1) in
+  let c3 : take known.in_ok-at.field-0.table_len (drop known.in_ok-at.field-0.table_at known.args.bytes.now) ≡ table_from 0 0 d.entries =
+      rw (a_tab, a_tlen, eq) rs.3 in
+  let b3 : known.in_ok-section-3.field-0.now ≡ table_from 0 0 d.entries = ap (λ s. s.now) s3 ∙ sec3.2 ∙ c3 in
+  let tv : known.to_vec.result ≡ table_from 0 0 d.entries = equal_clones _ _ known.to_vec.ensures.value ∙ b3 in
+  let sec4 = known.section-4.ensures.fits (omega (a_keys, hkl, lb, rs.0)) in
+  let s4 : known.in_ok-section-4.field-0 ≡ sec4.0 = cc (sym known.in_ok-section-4.is ∙ sec4.1) in
+  let c4 : take known.in_ok-header.field-0.keys_len (drop known.in_ok-at.field-0.keys_at known.args.bytes.now) ≡ keys_of d.entries =
+      rw (a_keys, hkl, eq) rs.4 in
+  let b4 : known.in_ok-section-4.field-0.now ≡ keys_of d.entries = ap (λ s. s.now) s4 ∙ sec4.2 ∙ c4 in
+  let kv : known.to_vec-2.result ≡ keys_of d.entries = equal_clones _ _ known.to_vec-2.ensures.value ∙ b4 in
+  let tab : TableOf known.to_vec.result known.to_vec-2.result known.in_ok-header.field-0.key_count d.entries =
+      (tv, kv, hkc, omega (small, rs.0), omega (small, rs.0)) in
+  let tsum : known.in_ok-header.field-0.table_sum ≡ fnv (fnv FNV_OFFSET known.to_vec.result) known.to_vec-2.result =
+      let e : fnv (fnv FNV_OFFSET (table_from 0 0 d.entries)) (keys_of d.entries) ≡ fnv (fnv FNV_OFFSET known.to_vec.result) known.to_vec-2.result =
+          rw (tv, kv) refl in
+      ap (λ y. y.table_sum) h ∙ e in
+  let pt = known.parse-table.ensures.round_trip d.entries tab hkl hpl tsum (λ j e f. (valid.4 j e f).0) valid.3 in
+  let tt : known.in_ok-table.field-0 ≡ pt.0 = cc (sym known.in_ok-table.is ∙ pt.1) in
+  let tab2 : TableOf known.in_ok-table.field-0.table known.in_ok-table.field-0.keys known.in_ok-table.field-0.count d.entries =
+      rw tt pt.2 in
+  let sec5 = known.section-postings.ensures.fits (omega (a_post, hpl, lb, rs.0)) in
+  absurd (cc (sym known.in_err-postings.is ∙ sec5.1))
+
+pub run-parse_run-returns-then-fnv1a-postings_sum-clause-round_trip {𝓁} : run-parse_run-returns-then-fnv1a-postings_sum-clause-round_trip-goal {𝓁}
+run-parse_run-returns-then-fnv1a-postings_sum-clause-round_trip known d valid fits eq =
+  let bl : 2 * length known.args.bytes.now < 2 ^ 64 = grind (known.ranges.bytes-length, known.wide_words.address_space) in
+  let rs = run-sections d in
+  let lb : length known.args.bytes.now ≡ length (run_bytes d) = ap length eq in
+  let small : length (run_bytes d) < 2 ^ 64 = omega (bl, lb) in
+  let hf = run-header-fits d fits small in
+  let hdr : known.parse_header-header.result ≡ Ok (run_header d) =
+      known.parse_header-header.ensures.round_trip (run_header d)
+        (id_list d.removed ++ (id_list d.ids ++ (table_from 0 0 d.entries ++ (keys_of d.entries ++ postings_of d.entries)))) hf eq in
+  let h : known.in_ok-header.field-0 ≡ run_header d = cc (sym known.in_ok-header.is ∙ hdr) in
+  let hkind : known.in_ok-header.field-0.kind ≡ d.kind = ap (λ x. x.kind) h in
+  let hic : known.in_ok-header.field-0.id_count ≡ length d.ids = ap (λ x. x.id_count) h in
+  let hil : known.in_ok-header.field-0.ids_len ≡ length (id_list d.ids) = ap (λ x. x.ids_len) h in
+  let hrc : known.in_ok-header.field-0.removed_count ≡ length d.removed = ap (λ x. x.removed_count) h in
+  let hrl : known.in_ok-header.field-0.removed_len ≡ length (id_list d.removed) = ap (λ x. x.removed_len) h in
+  let hkc : known.in_ok-header.field-0.key_count ≡ length d.entries = ap (λ x. x.key_count) h in
+  let hkl : known.in_ok-header.field-0.keys_len ≡ length (keys_of d.entries) = ap (λ x. x.keys_len) h in
+  let hpl : known.in_ok-header.field-0.postings_len ≡ length (postings_of d.entries) = ap (λ x. x.postings_len) h in
+  let lay = known.layout-at.ensures.fits (omega (small, rs.0, hrl, hil, hkc, hkl, hpl)) in
+  let a : known.in_ok-at.field-0 ≡ lay.0 = cc (sym known.in_ok-at.is ∙ lay.1) in
+  let a_rem : known.in_ok-at.field-0.removed_at ≡ 112 = ap (λ x. x.removed_at) a ∙ lay.2 in
+  let a_ids : known.in_ok-at.field-0.ids_at ≡ 112 + length (id_list d.removed) =
+      let e = ap (λ x. x.ids_at) a in omega (e, lay.3, hrl) in
+  let a_tab : known.in_ok-at.field-0.table_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) =
+      let e = ap (λ x. x.table_at) a in omega (e, lay.4, hrl, hil) in
+  let a_tlen : known.in_ok-at.field-0.table_len ≡ 16 * length d.entries =
+      let e = ap (λ x. x.table_len) a in omega (e, lay.5, hkc) in
+  let a_keys : known.in_ok-at.field-0.keys_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries =
+      let e = ap (λ x. x.keys_at) a in omega (e, lay.6, hrl, hil, hkc) in
+  let a_post : known.in_ok-at.field-0.postings_at
+        ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries + length (keys_of d.entries) =
+      let e = ap (λ x. x.postings_at) a in omega (e, lay.7, hrl, hil, hkc, hkl) in
+  let a_file : known.in_ok-at.field-0.file_len ≡ length (run_bytes d) =
+      let e = ap (λ x. x.file_len) a in omega (e, lay.8, hrl, hil, hkc, hkl, hpl, rs.0) in
+  let ln : known.len.result ≡ length known.args.bytes.now = grind (known.len.ensures.value) in
+  let sec1 = known.section.ensures.fits (omega (a_rem, hrl, lb, rs.0)) in
+  let s1 : known.in_ok-section.field-0 ≡ sec1.0 = cc (sym known.in_ok-section.is ∙ sec1.1) in
+  let c1 : take known.in_ok-header.field-0.removed_len (drop known.in_ok-at.field-0.removed_at known.args.bytes.now) ≡ id_list d.removed =
+      rw (a_rem, hrl, eq) rs.1 in
+  let b1 : known.in_ok-section.field-0.now ≡ id_list d.removed = ap (λ s. s.now) s1 ∙ sec1.2 ∙ c1 in
+  let rm = known.parse_id_section-removed.ensures.round_trip d.removed valid.0 fits.1 b1 hrc
+      (ap (λ x. x.removed_sum) h ∙ ap (fnv FNV_OFFSET) (sym b1)) in
+  let rv : known.in_ok-removed.field-0 ≡ d.removed = cc (sym known.in_ok-removed.is ∙ rm) in
+  let sec2 = known.section-2.ensures.fits (omega (a_ids, hil, lb, rs.0)) in
+  let s2 : known.in_ok-section-2.field-0 ≡ sec2.0 = cc (sym known.in_ok-section-2.is ∙ sec2.1) in
+  let c2 : take known.in_ok-header.field-0.ids_len (drop known.in_ok-at.field-0.ids_at known.args.bytes.now) ≡ id_list d.ids =
+      rw (a_ids, hil, eq) rs.2 in
+  let b2 : known.in_ok-section-2.field-0.now ≡ id_list d.ids = ap (λ s. s.now) s2 ∙ sec2.2 ∙ c2 in
+  let im = known.parse_id_section-ids.ensures.round_trip d.ids valid.1 fits.2 b2 hic
+      (ap (λ x. x.ids_sum) h ∙ ap (fnv FNV_OFFSET) (sym b2)) in
+  let iv : known.in_ok-ids.field-0 ≡ d.ids = cc (sym known.in_ok-ids.is ∙ im) in
+  let dr1 : known.deref.result.now ≡ known.in_ok-removed.field-0 = grind (known.deref.ensures.value) in
+  let dr2 : known.deref-2.result.now ≡ known.in_ok-ids.field-0 = grind (known.deref-2.ensures.value) in
+  let nx : inter known.deref.result.now known.deref-2.result.now ≡ [] = rw (dr1, dr2, rv, iv) valid.2 in
+  let x : known.intersect.result ≡ [] = known.intersect.ensures.value ∙ nx in
+  let sec3 = known.section-3.ensures.fits (omega (a_tab, a_tlen, lb, rs.0)) in
+  let s3 : known.in_ok-section-3.field-0 ≡ sec3.0 = cc (sym known.in_ok-section-3.is ∙ sec3.1) in
+  let c3 : take known.in_ok-at.field-0.table_len (drop known.in_ok-at.field-0.table_at known.args.bytes.now) ≡ table_from 0 0 d.entries =
+      rw (a_tab, a_tlen, eq) rs.3 in
+  let b3 : known.in_ok-section-3.field-0.now ≡ table_from 0 0 d.entries = ap (λ s. s.now) s3 ∙ sec3.2 ∙ c3 in
+  let tv : known.to_vec.result ≡ table_from 0 0 d.entries = equal_clones _ _ known.to_vec.ensures.value ∙ b3 in
+  let sec4 = known.section-4.ensures.fits (omega (a_keys, hkl, lb, rs.0)) in
+  let s4 : known.in_ok-section-4.field-0 ≡ sec4.0 = cc (sym known.in_ok-section-4.is ∙ sec4.1) in
+  let c4 : take known.in_ok-header.field-0.keys_len (drop known.in_ok-at.field-0.keys_at known.args.bytes.now) ≡ keys_of d.entries =
+      rw (a_keys, hkl, eq) rs.4 in
+  let b4 : known.in_ok-section-4.field-0.now ≡ keys_of d.entries = ap (λ s. s.now) s4 ∙ sec4.2 ∙ c4 in
+  let kv : known.to_vec-2.result ≡ keys_of d.entries = equal_clones _ _ known.to_vec-2.ensures.value ∙ b4 in
+  let tab : TableOf known.to_vec.result known.to_vec-2.result known.in_ok-header.field-0.key_count d.entries =
+      (tv, kv, hkc, omega (small, rs.0), omega (small, rs.0)) in
+  let tsum : known.in_ok-header.field-0.table_sum ≡ fnv (fnv FNV_OFFSET known.to_vec.result) known.to_vec-2.result =
+      let e : fnv (fnv FNV_OFFSET (table_from 0 0 d.entries)) (keys_of d.entries) ≡ fnv (fnv FNV_OFFSET known.to_vec.result) known.to_vec-2.result =
+          rw (tv, kv) refl in
+      ap (λ y. y.table_sum) h ∙ e in
+  let pt = known.parse-table.ensures.round_trip d.entries tab hkl hpl tsum (λ j e f. (valid.4 j e f).0) valid.3 in
+  let tt : known.in_ok-table.field-0 ≡ pt.0 = cc (sym known.in_ok-table.is ∙ pt.1) in
+  let tab2 : TableOf known.in_ok-table.field-0.table known.in_ok-table.field-0.keys known.in_ok-table.field-0.count d.entries =
+      rw tt pt.2 in
+  let sec5 = known.section-postings.ensures.fits (omega (a_post, hpl, lb, rs.0)) in
+  let s5 : known.in_ok-postings.field-0 ≡ sec5.0 = cc (sym known.in_ok-postings.is ∙ sec5.1) in
+  let c5 : take known.in_ok-header.field-0.postings_len (drop known.in_ok-at.field-0.postings_at known.args.bytes.now) ≡ postings_of d.entries =
+      rw (a_post, hpl, eq) rs.5 in
+  let b5 : known.in_ok-postings.field-0.now ≡ postings_of d.entries = ap (λ s. s.now) s5 ∙ sec5.2 ∙ c5 in
+  absurd (known.if-fnv1a-postings_sum.is (known.fnv1a.ensures.value ∙ ap (fnv FNV_OFFSET) b5 ∙ sym (ap (λ y. y.postings_sum) h)))
+
+pub run-parse_run-returns-in-None-clause-round_trip {𝓁} : run-parse_run-returns-in-None-clause-round_trip-goal {𝓁}
+run-parse_run-returns-in-None-clause-round_trip known d valid fits eq =
+  let bl : 2 * length known.args.bytes.now < 2 ^ 64 = grind (known.ranges.bytes-length, known.wide_words.address_space) in
+  let rs = run-sections d in
+  let lb : length known.args.bytes.now ≡ length (run_bytes d) = ap length eq in
+  let small : length (run_bytes d) < 2 ^ 64 = omega (bl, lb) in
+  let hf = run-header-fits d fits small in
+  let hdr : known.parse_header-header.result ≡ Ok (run_header d) =
+      known.parse_header-header.ensures.round_trip (run_header d)
+        (id_list d.removed ++ (id_list d.ids ++ (table_from 0 0 d.entries ++ (keys_of d.entries ++ postings_of d.entries)))) hf eq in
+  let h : known.in_ok-header.field-0 ≡ run_header d = cc (sym known.in_ok-header.is ∙ hdr) in
+  let hkind : known.in_ok-header.field-0.kind ≡ d.kind = ap (λ x. x.kind) h in
+  let hic : known.in_ok-header.field-0.id_count ≡ length d.ids = ap (λ x. x.id_count) h in
+  let hil : known.in_ok-header.field-0.ids_len ≡ length (id_list d.ids) = ap (λ x. x.ids_len) h in
+  let hrc : known.in_ok-header.field-0.removed_count ≡ length d.removed = ap (λ x. x.removed_count) h in
+  let hrl : known.in_ok-header.field-0.removed_len ≡ length (id_list d.removed) = ap (λ x. x.removed_len) h in
+  let hkc : known.in_ok-header.field-0.key_count ≡ length d.entries = ap (λ x. x.key_count) h in
+  let hkl : known.in_ok-header.field-0.keys_len ≡ length (keys_of d.entries) = ap (λ x. x.keys_len) h in
+  let hpl : known.in_ok-header.field-0.postings_len ≡ length (postings_of d.entries) = ap (λ x. x.postings_len) h in
+  let lay = known.layout-at.ensures.fits (omega (small, rs.0, hrl, hil, hkc, hkl, hpl)) in
+  let a : known.in_ok-at.field-0 ≡ lay.0 = cc (sym known.in_ok-at.is ∙ lay.1) in
+  let a_rem : known.in_ok-at.field-0.removed_at ≡ 112 = ap (λ x. x.removed_at) a ∙ lay.2 in
+  let a_ids : known.in_ok-at.field-0.ids_at ≡ 112 + length (id_list d.removed) =
+      let e = ap (λ x. x.ids_at) a in omega (e, lay.3, hrl) in
+  let a_tab : known.in_ok-at.field-0.table_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) =
+      let e = ap (λ x. x.table_at) a in omega (e, lay.4, hrl, hil) in
+  let a_tlen : known.in_ok-at.field-0.table_len ≡ 16 * length d.entries =
+      let e = ap (λ x. x.table_len) a in omega (e, lay.5, hkc) in
+  let a_keys : known.in_ok-at.field-0.keys_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries =
+      let e = ap (λ x. x.keys_at) a in omega (e, lay.6, hrl, hil, hkc) in
+  let a_post : known.in_ok-at.field-0.postings_at
+        ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries + length (keys_of d.entries) =
+      let e = ap (λ x. x.postings_at) a in omega (e, lay.7, hrl, hil, hkc, hkl) in
+  let a_file : known.in_ok-at.field-0.file_len ≡ length (run_bytes d) =
+      let e = ap (λ x. x.file_len) a in omega (e, lay.8, hrl, hil, hkc, hkl, hpl, rs.0) in
+  let ln : known.len.result ≡ length known.args.bytes.now = grind (known.len.ensures.value) in
+  let sec1 = known.section.ensures.fits (omega (a_rem, hrl, lb, rs.0)) in
+  let s1 : known.in_ok-section.field-0 ≡ sec1.0 = cc (sym known.in_ok-section.is ∙ sec1.1) in
+  let c1 : take known.in_ok-header.field-0.removed_len (drop known.in_ok-at.field-0.removed_at known.args.bytes.now) ≡ id_list d.removed =
+      rw (a_rem, hrl, eq) rs.1 in
+  let b1 : known.in_ok-section.field-0.now ≡ id_list d.removed = ap (λ s. s.now) s1 ∙ sec1.2 ∙ c1 in
+  let rm = known.parse_id_section-removed.ensures.round_trip d.removed valid.0 fits.1 b1 hrc
+      (ap (λ x. x.removed_sum) h ∙ ap (fnv FNV_OFFSET) (sym b1)) in
+  let rv : known.in_ok-removed.field-0 ≡ d.removed = cc (sym known.in_ok-removed.is ∙ rm) in
+  let sec2 = known.section-2.ensures.fits (omega (a_ids, hil, lb, rs.0)) in
+  let s2 : known.in_ok-section-2.field-0 ≡ sec2.0 = cc (sym known.in_ok-section-2.is ∙ sec2.1) in
+  let c2 : take known.in_ok-header.field-0.ids_len (drop known.in_ok-at.field-0.ids_at known.args.bytes.now) ≡ id_list d.ids =
+      rw (a_ids, hil, eq) rs.2 in
+  let b2 : known.in_ok-section-2.field-0.now ≡ id_list d.ids = ap (λ s. s.now) s2 ∙ sec2.2 ∙ c2 in
+  let im = known.parse_id_section-ids.ensures.round_trip d.ids valid.1 fits.2 b2 hic
+      (ap (λ x. x.ids_sum) h ∙ ap (fnv FNV_OFFSET) (sym b2)) in
+  let iv : known.in_ok-ids.field-0 ≡ d.ids = cc (sym known.in_ok-ids.is ∙ im) in
+  let dr1 : known.deref.result.now ≡ known.in_ok-removed.field-0 = grind (known.deref.ensures.value) in
+  let dr2 : known.deref-2.result.now ≡ known.in_ok-ids.field-0 = grind (known.deref-2.ensures.value) in
+  let nx : inter known.deref.result.now known.deref-2.result.now ≡ [] = rw (dr1, dr2, rv, iv) valid.2 in
+  let x : known.intersect.result ≡ [] = known.intersect.ensures.value ∙ nx in
+  let sec3 = known.section-3.ensures.fits (omega (a_tab, a_tlen, lb, rs.0)) in
+  let s3 : known.in_ok-section-3.field-0 ≡ sec3.0 = cc (sym known.in_ok-section-3.is ∙ sec3.1) in
+  let c3 : take known.in_ok-at.field-0.table_len (drop known.in_ok-at.field-0.table_at known.args.bytes.now) ≡ table_from 0 0 d.entries =
+      rw (a_tab, a_tlen, eq) rs.3 in
+  let b3 : known.in_ok-section-3.field-0.now ≡ table_from 0 0 d.entries = ap (λ s. s.now) s3 ∙ sec3.2 ∙ c3 in
+  let tv : known.to_vec.result ≡ table_from 0 0 d.entries = equal_clones _ _ known.to_vec.ensures.value ∙ b3 in
+  let sec4 = known.section-4.ensures.fits (omega (a_keys, hkl, lb, rs.0)) in
+  let s4 : known.in_ok-section-4.field-0 ≡ sec4.0 = cc (sym known.in_ok-section-4.is ∙ sec4.1) in
+  let c4 : take known.in_ok-header.field-0.keys_len (drop known.in_ok-at.field-0.keys_at known.args.bytes.now) ≡ keys_of d.entries =
+      rw (a_keys, hkl, eq) rs.4 in
+  let b4 : known.in_ok-section-4.field-0.now ≡ keys_of d.entries = ap (λ s. s.now) s4 ∙ sec4.2 ∙ c4 in
+  let kv : known.to_vec-2.result ≡ keys_of d.entries = equal_clones _ _ known.to_vec-2.ensures.value ∙ b4 in
+  let tab : TableOf known.to_vec.result known.to_vec-2.result known.in_ok-header.field-0.key_count d.entries =
+      (tv, kv, hkc, omega (small, rs.0), omega (small, rs.0)) in
+  let tsum : known.in_ok-header.field-0.table_sum ≡ fnv (fnv FNV_OFFSET known.to_vec.result) known.to_vec-2.result =
+      let e : fnv (fnv FNV_OFFSET (table_from 0 0 d.entries)) (keys_of d.entries) ≡ fnv (fnv FNV_OFFSET known.to_vec.result) known.to_vec-2.result =
+          rw (tv, kv) refl in
+      ap (λ y. y.table_sum) h ∙ e in
+  let pt = known.parse-table.ensures.round_trip d.entries tab hkl hpl tsum (λ j e f. (valid.4 j e f).0) valid.3 in
+  let tt : known.in_ok-table.field-0 ≡ pt.0 = cc (sym known.in_ok-table.is ∙ pt.1) in
+  let tab2 : TableOf known.in_ok-table.field-0.table known.in_ok-table.field-0.keys known.in_ok-table.field-0.count d.entries =
+      rw tt pt.2 in
+  let sec5 = known.section-postings.ensures.fits (omega (a_post, hpl, lb, rs.0)) in
+  let s5 : known.in_ok-postings.field-0 ≡ sec5.0 = cc (sym known.in_ok-postings.is ∙ sec5.1) in
+  let c5 : take known.in_ok-header.field-0.postings_len (drop known.in_ok-at.field-0.postings_at known.args.bytes.now) ≡ postings_of d.entries =
+      rw (a_post, hpl, eq) rs.5 in
+  let b5 : known.in_ok-postings.field-0.now ≡ postings_of d.entries = ap (λ s. s.now) s5 ∙ sec5.2 ∙ c5 in
+  let ent : known.loop-i.entries ≡ take known.loop-i.i d.entries = known.loop-i.invariant.1 d valid fits eq in
+  let cnt : known.len-2.result ≡ length d.entries = grind (known.len-2.ensures.value, tab2.2) in
+  let cur = get-some d.entries known.loop-i.i (omega (known.loop-i-test.is, cnt)) in
+  let kk = known.key.ensures.of_entries d.entries cur.0 tab2 cur.1 in
+  absurd (cc (sym known.in-None.is ∙ kk.1))
+
+pub run-parse_run-returns-in-None-2-clause-round_trip {𝓁} : run-parse_run-returns-in-None-2-clause-round_trip-goal {𝓁}
+run-parse_run-returns-in-None-2-clause-round_trip known d valid fits eq =
+  let bl : 2 * length known.args.bytes.now < 2 ^ 64 = grind (known.ranges.bytes-length, known.wide_words.address_space) in
+  let rs = run-sections d in
+  let lb : length known.args.bytes.now ≡ length (run_bytes d) = ap length eq in
+  let small : length (run_bytes d) < 2 ^ 64 = omega (bl, lb) in
+  let hf = run-header-fits d fits small in
+  let hdr : known.parse_header-header.result ≡ Ok (run_header d) =
+      known.parse_header-header.ensures.round_trip (run_header d)
+        (id_list d.removed ++ (id_list d.ids ++ (table_from 0 0 d.entries ++ (keys_of d.entries ++ postings_of d.entries)))) hf eq in
+  let h : known.in_ok-header.field-0 ≡ run_header d = cc (sym known.in_ok-header.is ∙ hdr) in
+  let hkind : known.in_ok-header.field-0.kind ≡ d.kind = ap (λ x. x.kind) h in
+  let hic : known.in_ok-header.field-0.id_count ≡ length d.ids = ap (λ x. x.id_count) h in
+  let hil : known.in_ok-header.field-0.ids_len ≡ length (id_list d.ids) = ap (λ x. x.ids_len) h in
+  let hrc : known.in_ok-header.field-0.removed_count ≡ length d.removed = ap (λ x. x.removed_count) h in
+  let hrl : known.in_ok-header.field-0.removed_len ≡ length (id_list d.removed) = ap (λ x. x.removed_len) h in
+  let hkc : known.in_ok-header.field-0.key_count ≡ length d.entries = ap (λ x. x.key_count) h in
+  let hkl : known.in_ok-header.field-0.keys_len ≡ length (keys_of d.entries) = ap (λ x. x.keys_len) h in
+  let hpl : known.in_ok-header.field-0.postings_len ≡ length (postings_of d.entries) = ap (λ x. x.postings_len) h in
+  let lay = known.layout-at.ensures.fits (omega (small, rs.0, hrl, hil, hkc, hkl, hpl)) in
+  let a : known.in_ok-at.field-0 ≡ lay.0 = cc (sym known.in_ok-at.is ∙ lay.1) in
+  let a_rem : known.in_ok-at.field-0.removed_at ≡ 112 = ap (λ x. x.removed_at) a ∙ lay.2 in
+  let a_ids : known.in_ok-at.field-0.ids_at ≡ 112 + length (id_list d.removed) =
+      let e = ap (λ x. x.ids_at) a in omega (e, lay.3, hrl) in
+  let a_tab : known.in_ok-at.field-0.table_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) =
+      let e = ap (λ x. x.table_at) a in omega (e, lay.4, hrl, hil) in
+  let a_tlen : known.in_ok-at.field-0.table_len ≡ 16 * length d.entries =
+      let e = ap (λ x. x.table_len) a in omega (e, lay.5, hkc) in
+  let a_keys : known.in_ok-at.field-0.keys_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries =
+      let e = ap (λ x. x.keys_at) a in omega (e, lay.6, hrl, hil, hkc) in
+  let a_post : known.in_ok-at.field-0.postings_at
+        ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries + length (keys_of d.entries) =
+      let e = ap (λ x. x.postings_at) a in omega (e, lay.7, hrl, hil, hkc, hkl) in
+  let a_file : known.in_ok-at.field-0.file_len ≡ length (run_bytes d) =
+      let e = ap (λ x. x.file_len) a in omega (e, lay.8, hrl, hil, hkc, hkl, hpl, rs.0) in
+  let ln : known.len.result ≡ length known.args.bytes.now = grind (known.len.ensures.value) in
+  let sec1 = known.section.ensures.fits (omega (a_rem, hrl, lb, rs.0)) in
+  let s1 : known.in_ok-section.field-0 ≡ sec1.0 = cc (sym known.in_ok-section.is ∙ sec1.1) in
+  let c1 : take known.in_ok-header.field-0.removed_len (drop known.in_ok-at.field-0.removed_at known.args.bytes.now) ≡ id_list d.removed =
+      rw (a_rem, hrl, eq) rs.1 in
+  let b1 : known.in_ok-section.field-0.now ≡ id_list d.removed = ap (λ s. s.now) s1 ∙ sec1.2 ∙ c1 in
+  let rm = known.parse_id_section-removed.ensures.round_trip d.removed valid.0 fits.1 b1 hrc
+      (ap (λ x. x.removed_sum) h ∙ ap (fnv FNV_OFFSET) (sym b1)) in
+  let rv : known.in_ok-removed.field-0 ≡ d.removed = cc (sym known.in_ok-removed.is ∙ rm) in
+  let sec2 = known.section-2.ensures.fits (omega (a_ids, hil, lb, rs.0)) in
+  let s2 : known.in_ok-section-2.field-0 ≡ sec2.0 = cc (sym known.in_ok-section-2.is ∙ sec2.1) in
+  let c2 : take known.in_ok-header.field-0.ids_len (drop known.in_ok-at.field-0.ids_at known.args.bytes.now) ≡ id_list d.ids =
+      rw (a_ids, hil, eq) rs.2 in
+  let b2 : known.in_ok-section-2.field-0.now ≡ id_list d.ids = ap (λ s. s.now) s2 ∙ sec2.2 ∙ c2 in
+  let im = known.parse_id_section-ids.ensures.round_trip d.ids valid.1 fits.2 b2 hic
+      (ap (λ x. x.ids_sum) h ∙ ap (fnv FNV_OFFSET) (sym b2)) in
+  let iv : known.in_ok-ids.field-0 ≡ d.ids = cc (sym known.in_ok-ids.is ∙ im) in
+  let dr1 : known.deref.result.now ≡ known.in_ok-removed.field-0 = grind (known.deref.ensures.value) in
+  let dr2 : known.deref-2.result.now ≡ known.in_ok-ids.field-0 = grind (known.deref-2.ensures.value) in
+  let nx : inter known.deref.result.now known.deref-2.result.now ≡ [] = rw (dr1, dr2, rv, iv) valid.2 in
+  let x : known.intersect.result ≡ [] = known.intersect.ensures.value ∙ nx in
+  let sec3 = known.section-3.ensures.fits (omega (a_tab, a_tlen, lb, rs.0)) in
+  let s3 : known.in_ok-section-3.field-0 ≡ sec3.0 = cc (sym known.in_ok-section-3.is ∙ sec3.1) in
+  let c3 : take known.in_ok-at.field-0.table_len (drop known.in_ok-at.field-0.table_at known.args.bytes.now) ≡ table_from 0 0 d.entries =
+      rw (a_tab, a_tlen, eq) rs.3 in
+  let b3 : known.in_ok-section-3.field-0.now ≡ table_from 0 0 d.entries = ap (λ s. s.now) s3 ∙ sec3.2 ∙ c3 in
+  let tv : known.to_vec.result ≡ table_from 0 0 d.entries = equal_clones _ _ known.to_vec.ensures.value ∙ b3 in
+  let sec4 = known.section-4.ensures.fits (omega (a_keys, hkl, lb, rs.0)) in
+  let s4 : known.in_ok-section-4.field-0 ≡ sec4.0 = cc (sym known.in_ok-section-4.is ∙ sec4.1) in
+  let c4 : take known.in_ok-header.field-0.keys_len (drop known.in_ok-at.field-0.keys_at known.args.bytes.now) ≡ keys_of d.entries =
+      rw (a_keys, hkl, eq) rs.4 in
+  let b4 : known.in_ok-section-4.field-0.now ≡ keys_of d.entries = ap (λ s. s.now) s4 ∙ sec4.2 ∙ c4 in
+  let kv : known.to_vec-2.result ≡ keys_of d.entries = equal_clones _ _ known.to_vec-2.ensures.value ∙ b4 in
+  let tab : TableOf known.to_vec.result known.to_vec-2.result known.in_ok-header.field-0.key_count d.entries =
+      (tv, kv, hkc, omega (small, rs.0), omega (small, rs.0)) in
+  let tsum : known.in_ok-header.field-0.table_sum ≡ fnv (fnv FNV_OFFSET known.to_vec.result) known.to_vec-2.result =
+      let e : fnv (fnv FNV_OFFSET (table_from 0 0 d.entries)) (keys_of d.entries) ≡ fnv (fnv FNV_OFFSET known.to_vec.result) known.to_vec-2.result =
+          rw (tv, kv) refl in
+      ap (λ y. y.table_sum) h ∙ e in
+  let pt = known.parse-table.ensures.round_trip d.entries tab hkl hpl tsum (λ j e f. (valid.4 j e f).0) valid.3 in
+  let tt : known.in_ok-table.field-0 ≡ pt.0 = cc (sym known.in_ok-table.is ∙ pt.1) in
+  let tab2 : TableOf known.in_ok-table.field-0.table known.in_ok-table.field-0.keys known.in_ok-table.field-0.count d.entries =
+      rw tt pt.2 in
+  let sec5 = known.section-postings.ensures.fits (omega (a_post, hpl, lb, rs.0)) in
+  let s5 : known.in_ok-postings.field-0 ≡ sec5.0 = cc (sym known.in_ok-postings.is ∙ sec5.1) in
+  let c5 : take known.in_ok-header.field-0.postings_len (drop known.in_ok-at.field-0.postings_at known.args.bytes.now) ≡ postings_of d.entries =
+      rw (a_post, hpl, eq) rs.5 in
+  let b5 : known.in_ok-postings.field-0.now ≡ postings_of d.entries = ap (λ s. s.now) s5 ∙ sec5.2 ∙ c5 in
+  let ent : known.loop-i.entries ≡ take known.loop-i.i d.entries = known.loop-i.invariant.1 d valid fits eq in
+  let cnt : known.len-2.result ≡ length d.entries = grind (known.len-2.ensures.value, tab2.2) in
+  let cur = get-some d.entries known.loop-i.i (omega (known.loop-i-test.is, cnt)) in
+  let kk = known.key.ensures.of_entries d.entries cur.0 tab2 cur.1 in
+  let pr = known.postings_range.ensures.of_entries d.entries cur.0 tab2 cur.1 in
+  absurd (cc (sym known.in-None-postings_range.is ∙ pr))
+
+pub run-parse_run-returns-in_err-section-5-clause-round_trip {𝓁} : run-parse_run-returns-in_err-section-5-clause-round_trip-goal {𝓁}
+run-parse_run-returns-in_err-section-5-clause-round_trip known d valid fits eq =
+  let bl : 2 * length known.args.bytes.now < 2 ^ 64 = grind (known.ranges.bytes-length, known.wide_words.address_space) in
+  let rs = run-sections d in
+  let lb : length known.args.bytes.now ≡ length (run_bytes d) = ap length eq in
+  let small : length (run_bytes d) < 2 ^ 64 = omega (bl, lb) in
+  let hf = run-header-fits d fits small in
+  let hdr : known.parse_header-header.result ≡ Ok (run_header d) =
+      known.parse_header-header.ensures.round_trip (run_header d)
+        (id_list d.removed ++ (id_list d.ids ++ (table_from 0 0 d.entries ++ (keys_of d.entries ++ postings_of d.entries)))) hf eq in
+  let h : known.in_ok-header.field-0 ≡ run_header d = cc (sym known.in_ok-header.is ∙ hdr) in
+  let hkind : known.in_ok-header.field-0.kind ≡ d.kind = ap (λ x. x.kind) h in
+  let hic : known.in_ok-header.field-0.id_count ≡ length d.ids = ap (λ x. x.id_count) h in
+  let hil : known.in_ok-header.field-0.ids_len ≡ length (id_list d.ids) = ap (λ x. x.ids_len) h in
+  let hrc : known.in_ok-header.field-0.removed_count ≡ length d.removed = ap (λ x. x.removed_count) h in
+  let hrl : known.in_ok-header.field-0.removed_len ≡ length (id_list d.removed) = ap (λ x. x.removed_len) h in
+  let hkc : known.in_ok-header.field-0.key_count ≡ length d.entries = ap (λ x. x.key_count) h in
+  let hkl : known.in_ok-header.field-0.keys_len ≡ length (keys_of d.entries) = ap (λ x. x.keys_len) h in
+  let hpl : known.in_ok-header.field-0.postings_len ≡ length (postings_of d.entries) = ap (λ x. x.postings_len) h in
+  let lay = known.layout-at.ensures.fits (omega (small, rs.0, hrl, hil, hkc, hkl, hpl)) in
+  let a : known.in_ok-at.field-0 ≡ lay.0 = cc (sym known.in_ok-at.is ∙ lay.1) in
+  let a_rem : known.in_ok-at.field-0.removed_at ≡ 112 = ap (λ x. x.removed_at) a ∙ lay.2 in
+  let a_ids : known.in_ok-at.field-0.ids_at ≡ 112 + length (id_list d.removed) =
+      let e = ap (λ x. x.ids_at) a in omega (e, lay.3, hrl) in
+  let a_tab : known.in_ok-at.field-0.table_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) =
+      let e = ap (λ x. x.table_at) a in omega (e, lay.4, hrl, hil) in
+  let a_tlen : known.in_ok-at.field-0.table_len ≡ 16 * length d.entries =
+      let e = ap (λ x. x.table_len) a in omega (e, lay.5, hkc) in
+  let a_keys : known.in_ok-at.field-0.keys_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries =
+      let e = ap (λ x. x.keys_at) a in omega (e, lay.6, hrl, hil, hkc) in
+  let a_post : known.in_ok-at.field-0.postings_at
+        ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries + length (keys_of d.entries) =
+      let e = ap (λ x. x.postings_at) a in omega (e, lay.7, hrl, hil, hkc, hkl) in
+  let a_file : known.in_ok-at.field-0.file_len ≡ length (run_bytes d) =
+      let e = ap (λ x. x.file_len) a in omega (e, lay.8, hrl, hil, hkc, hkl, hpl, rs.0) in
+  let ln : known.len.result ≡ length known.args.bytes.now = grind (known.len.ensures.value) in
+  let sec1 = known.section.ensures.fits (omega (a_rem, hrl, lb, rs.0)) in
+  let s1 : known.in_ok-section.field-0 ≡ sec1.0 = cc (sym known.in_ok-section.is ∙ sec1.1) in
+  let c1 : take known.in_ok-header.field-0.removed_len (drop known.in_ok-at.field-0.removed_at known.args.bytes.now) ≡ id_list d.removed =
+      rw (a_rem, hrl, eq) rs.1 in
+  let b1 : known.in_ok-section.field-0.now ≡ id_list d.removed = ap (λ s. s.now) s1 ∙ sec1.2 ∙ c1 in
+  let rm = known.parse_id_section-removed.ensures.round_trip d.removed valid.0 fits.1 b1 hrc
+      (ap (λ x. x.removed_sum) h ∙ ap (fnv FNV_OFFSET) (sym b1)) in
+  let rv : known.in_ok-removed.field-0 ≡ d.removed = cc (sym known.in_ok-removed.is ∙ rm) in
+  let sec2 = known.section-2.ensures.fits (omega (a_ids, hil, lb, rs.0)) in
+  let s2 : known.in_ok-section-2.field-0 ≡ sec2.0 = cc (sym known.in_ok-section-2.is ∙ sec2.1) in
+  let c2 : take known.in_ok-header.field-0.ids_len (drop known.in_ok-at.field-0.ids_at known.args.bytes.now) ≡ id_list d.ids =
+      rw (a_ids, hil, eq) rs.2 in
+  let b2 : known.in_ok-section-2.field-0.now ≡ id_list d.ids = ap (λ s. s.now) s2 ∙ sec2.2 ∙ c2 in
+  let im = known.parse_id_section-ids.ensures.round_trip d.ids valid.1 fits.2 b2 hic
+      (ap (λ x. x.ids_sum) h ∙ ap (fnv FNV_OFFSET) (sym b2)) in
+  let iv : known.in_ok-ids.field-0 ≡ d.ids = cc (sym known.in_ok-ids.is ∙ im) in
+  let dr1 : known.deref.result.now ≡ known.in_ok-removed.field-0 = grind (known.deref.ensures.value) in
+  let dr2 : known.deref-2.result.now ≡ known.in_ok-ids.field-0 = grind (known.deref-2.ensures.value) in
+  let nx : inter known.deref.result.now known.deref-2.result.now ≡ [] = rw (dr1, dr2, rv, iv) valid.2 in
+  let x : known.intersect.result ≡ [] = known.intersect.ensures.value ∙ nx in
+  let sec3 = known.section-3.ensures.fits (omega (a_tab, a_tlen, lb, rs.0)) in
+  let s3 : known.in_ok-section-3.field-0 ≡ sec3.0 = cc (sym known.in_ok-section-3.is ∙ sec3.1) in
+  let c3 : take known.in_ok-at.field-0.table_len (drop known.in_ok-at.field-0.table_at known.args.bytes.now) ≡ table_from 0 0 d.entries =
+      rw (a_tab, a_tlen, eq) rs.3 in
+  let b3 : known.in_ok-section-3.field-0.now ≡ table_from 0 0 d.entries = ap (λ s. s.now) s3 ∙ sec3.2 ∙ c3 in
+  let tv : known.to_vec.result ≡ table_from 0 0 d.entries = equal_clones _ _ known.to_vec.ensures.value ∙ b3 in
+  let sec4 = known.section-4.ensures.fits (omega (a_keys, hkl, lb, rs.0)) in
+  let s4 : known.in_ok-section-4.field-0 ≡ sec4.0 = cc (sym known.in_ok-section-4.is ∙ sec4.1) in
+  let c4 : take known.in_ok-header.field-0.keys_len (drop known.in_ok-at.field-0.keys_at known.args.bytes.now) ≡ keys_of d.entries =
+      rw (a_keys, hkl, eq) rs.4 in
+  let b4 : known.in_ok-section-4.field-0.now ≡ keys_of d.entries = ap (λ s. s.now) s4 ∙ sec4.2 ∙ c4 in
+  let kv : known.to_vec-2.result ≡ keys_of d.entries = equal_clones _ _ known.to_vec-2.ensures.value ∙ b4 in
+  let tab : TableOf known.to_vec.result known.to_vec-2.result known.in_ok-header.field-0.key_count d.entries =
+      (tv, kv, hkc, omega (small, rs.0), omega (small, rs.0)) in
+  let tsum : known.in_ok-header.field-0.table_sum ≡ fnv (fnv FNV_OFFSET known.to_vec.result) known.to_vec-2.result =
+      let e : fnv (fnv FNV_OFFSET (table_from 0 0 d.entries)) (keys_of d.entries) ≡ fnv (fnv FNV_OFFSET known.to_vec.result) known.to_vec-2.result =
+          rw (tv, kv) refl in
+      ap (λ y. y.table_sum) h ∙ e in
+  let pt = known.parse-table.ensures.round_trip d.entries tab hkl hpl tsum (λ j e f. (valid.4 j e f).0) valid.3 in
+  let tt : known.in_ok-table.field-0 ≡ pt.0 = cc (sym known.in_ok-table.is ∙ pt.1) in
+  let tab2 : TableOf known.in_ok-table.field-0.table known.in_ok-table.field-0.keys known.in_ok-table.field-0.count d.entries =
+      rw tt pt.2 in
+  let sec5 = known.section-postings.ensures.fits (omega (a_post, hpl, lb, rs.0)) in
+  let s5 : known.in_ok-postings.field-0 ≡ sec5.0 = cc (sym known.in_ok-postings.is ∙ sec5.1) in
+  let c5 : take known.in_ok-header.field-0.postings_len (drop known.in_ok-at.field-0.postings_at known.args.bytes.now) ≡ postings_of d.entries =
+      rw (a_post, hpl, eq) rs.5 in
+  let b5 : known.in_ok-postings.field-0.now ≡ postings_of d.entries = ap (λ s. s.now) s5 ∙ sec5.2 ∙ c5 in
+  let ent : known.loop-i.entries ≡ take known.loop-i.i d.entries = known.loop-i.invariant.1 d valid fits eq in
+  let cnt : known.len-2.result ≡ length d.entries = grind (known.len-2.ensures.value, tab2.2) in
+  let cur = get-some d.entries known.loop-i.i (omega (known.loop-i-test.is, cnt)) in
+  let kk = known.key.ensures.of_entries d.entries cur.0 tab2 cur.1 in
+  let pr = known.postings_range.ensures.of_entries d.entries cur.0 tab2 cur.1 in
+  let rg : known.in-Some-postings_range.field-0 ≡ (length (postings_of (take known.loop-i.i d.entries)), length (id_list cur.0.1)) =
+      cc (sym known.in-Some-postings_range.is ∙ pr) in
+  let r0 : known.in-Some-postings_range.field-0.0 ≡ length (postings_of (take known.loop-i.i d.entries)) = ap (λ q. q.0) rg in
+  let r1 : known.in-Some-postings_range.field-0.1 ≡ length (id_list cur.0.1) = ap (λ q. q.1) rg in
+  let ps = ap length (postings_of-take-suc d.entries known.loop-i.i cur.0 cur.1) in
+  let pl2 = length-append (postings_of (take known.loop-i.i d.entries)) (id_list cur.0.1) in
+  let ple = postings_of-take-le d.entries (known.loop-i.i + 1) in
+  let lp : length known.in_ok-postings.field-0.now ≡ length (postings_of d.entries) = ap length b5 in
+  let sec6 = known.section-5.ensures.fits (omega (r0, r1, ps, pl2, ple, lp)) in
+  absurd (cc (sym known.in_err-section-5.is ∙ sec6.1))
+
+pub run-parse_run-returns-in_err-posted-clause-round_trip {𝓁} : run-parse_run-returns-in_err-posted-clause-round_trip-goal {𝓁}
+run-parse_run-returns-in_err-posted-clause-round_trip known d valid fits eq =
+  let bl : 2 * length known.args.bytes.now < 2 ^ 64 = grind (known.ranges.bytes-length, known.wide_words.address_space) in
+  let rs = run-sections d in
+  let lb : length known.args.bytes.now ≡ length (run_bytes d) = ap length eq in
+  let small : length (run_bytes d) < 2 ^ 64 = omega (bl, lb) in
+  let hf = run-header-fits d fits small in
+  let hdr : known.parse_header-header.result ≡ Ok (run_header d) =
+      known.parse_header-header.ensures.round_trip (run_header d)
+        (id_list d.removed ++ (id_list d.ids ++ (table_from 0 0 d.entries ++ (keys_of d.entries ++ postings_of d.entries)))) hf eq in
+  let h : known.in_ok-header.field-0 ≡ run_header d = cc (sym known.in_ok-header.is ∙ hdr) in
+  let hkind : known.in_ok-header.field-0.kind ≡ d.kind = ap (λ x. x.kind) h in
+  let hic : known.in_ok-header.field-0.id_count ≡ length d.ids = ap (λ x. x.id_count) h in
+  let hil : known.in_ok-header.field-0.ids_len ≡ length (id_list d.ids) = ap (λ x. x.ids_len) h in
+  let hrc : known.in_ok-header.field-0.removed_count ≡ length d.removed = ap (λ x. x.removed_count) h in
+  let hrl : known.in_ok-header.field-0.removed_len ≡ length (id_list d.removed) = ap (λ x. x.removed_len) h in
+  let hkc : known.in_ok-header.field-0.key_count ≡ length d.entries = ap (λ x. x.key_count) h in
+  let hkl : known.in_ok-header.field-0.keys_len ≡ length (keys_of d.entries) = ap (λ x. x.keys_len) h in
+  let hpl : known.in_ok-header.field-0.postings_len ≡ length (postings_of d.entries) = ap (λ x. x.postings_len) h in
+  let lay = known.layout-at.ensures.fits (omega (small, rs.0, hrl, hil, hkc, hkl, hpl)) in
+  let a : known.in_ok-at.field-0 ≡ lay.0 = cc (sym known.in_ok-at.is ∙ lay.1) in
+  let a_rem : known.in_ok-at.field-0.removed_at ≡ 112 = ap (λ x. x.removed_at) a ∙ lay.2 in
+  let a_ids : known.in_ok-at.field-0.ids_at ≡ 112 + length (id_list d.removed) =
+      let e = ap (λ x. x.ids_at) a in omega (e, lay.3, hrl) in
+  let a_tab : known.in_ok-at.field-0.table_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) =
+      let e = ap (λ x. x.table_at) a in omega (e, lay.4, hrl, hil) in
+  let a_tlen : known.in_ok-at.field-0.table_len ≡ 16 * length d.entries =
+      let e = ap (λ x. x.table_len) a in omega (e, lay.5, hkc) in
+  let a_keys : known.in_ok-at.field-0.keys_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries =
+      let e = ap (λ x. x.keys_at) a in omega (e, lay.6, hrl, hil, hkc) in
+  let a_post : known.in_ok-at.field-0.postings_at
+        ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries + length (keys_of d.entries) =
+      let e = ap (λ x. x.postings_at) a in omega (e, lay.7, hrl, hil, hkc, hkl) in
+  let a_file : known.in_ok-at.field-0.file_len ≡ length (run_bytes d) =
+      let e = ap (λ x. x.file_len) a in omega (e, lay.8, hrl, hil, hkc, hkl, hpl, rs.0) in
+  let ln : known.len.result ≡ length known.args.bytes.now = grind (known.len.ensures.value) in
+  let sec1 = known.section.ensures.fits (omega (a_rem, hrl, lb, rs.0)) in
+  let s1 : known.in_ok-section.field-0 ≡ sec1.0 = cc (sym known.in_ok-section.is ∙ sec1.1) in
+  let c1 : take known.in_ok-header.field-0.removed_len (drop known.in_ok-at.field-0.removed_at known.args.bytes.now) ≡ id_list d.removed =
+      rw (a_rem, hrl, eq) rs.1 in
+  let b1 : known.in_ok-section.field-0.now ≡ id_list d.removed = ap (λ s. s.now) s1 ∙ sec1.2 ∙ c1 in
+  let rm = known.parse_id_section-removed.ensures.round_trip d.removed valid.0 fits.1 b1 hrc
+      (ap (λ x. x.removed_sum) h ∙ ap (fnv FNV_OFFSET) (sym b1)) in
+  let rv : known.in_ok-removed.field-0 ≡ d.removed = cc (sym known.in_ok-removed.is ∙ rm) in
+  let sec2 = known.section-2.ensures.fits (omega (a_ids, hil, lb, rs.0)) in
+  let s2 : known.in_ok-section-2.field-0 ≡ sec2.0 = cc (sym known.in_ok-section-2.is ∙ sec2.1) in
+  let c2 : take known.in_ok-header.field-0.ids_len (drop known.in_ok-at.field-0.ids_at known.args.bytes.now) ≡ id_list d.ids =
+      rw (a_ids, hil, eq) rs.2 in
+  let b2 : known.in_ok-section-2.field-0.now ≡ id_list d.ids = ap (λ s. s.now) s2 ∙ sec2.2 ∙ c2 in
+  let im = known.parse_id_section-ids.ensures.round_trip d.ids valid.1 fits.2 b2 hic
+      (ap (λ x. x.ids_sum) h ∙ ap (fnv FNV_OFFSET) (sym b2)) in
+  let iv : known.in_ok-ids.field-0 ≡ d.ids = cc (sym known.in_ok-ids.is ∙ im) in
+  let dr1 : known.deref.result.now ≡ known.in_ok-removed.field-0 = grind (known.deref.ensures.value) in
+  let dr2 : known.deref-2.result.now ≡ known.in_ok-ids.field-0 = grind (known.deref-2.ensures.value) in
+  let nx : inter known.deref.result.now known.deref-2.result.now ≡ [] = rw (dr1, dr2, rv, iv) valid.2 in
+  let x : known.intersect.result ≡ [] = known.intersect.ensures.value ∙ nx in
+  let sec3 = known.section-3.ensures.fits (omega (a_tab, a_tlen, lb, rs.0)) in
+  let s3 : known.in_ok-section-3.field-0 ≡ sec3.0 = cc (sym known.in_ok-section-3.is ∙ sec3.1) in
+  let c3 : take known.in_ok-at.field-0.table_len (drop known.in_ok-at.field-0.table_at known.args.bytes.now) ≡ table_from 0 0 d.entries =
+      rw (a_tab, a_tlen, eq) rs.3 in
+  let b3 : known.in_ok-section-3.field-0.now ≡ table_from 0 0 d.entries = ap (λ s. s.now) s3 ∙ sec3.2 ∙ c3 in
+  let tv : known.to_vec.result ≡ table_from 0 0 d.entries = equal_clones _ _ known.to_vec.ensures.value ∙ b3 in
+  let sec4 = known.section-4.ensures.fits (omega (a_keys, hkl, lb, rs.0)) in
+  let s4 : known.in_ok-section-4.field-0 ≡ sec4.0 = cc (sym known.in_ok-section-4.is ∙ sec4.1) in
+  let c4 : take known.in_ok-header.field-0.keys_len (drop known.in_ok-at.field-0.keys_at known.args.bytes.now) ≡ keys_of d.entries =
+      rw (a_keys, hkl, eq) rs.4 in
+  let b4 : known.in_ok-section-4.field-0.now ≡ keys_of d.entries = ap (λ s. s.now) s4 ∙ sec4.2 ∙ c4 in
+  let kv : known.to_vec-2.result ≡ keys_of d.entries = equal_clones _ _ known.to_vec-2.ensures.value ∙ b4 in
+  let tab : TableOf known.to_vec.result known.to_vec-2.result known.in_ok-header.field-0.key_count d.entries =
+      (tv, kv, hkc, omega (small, rs.0), omega (small, rs.0)) in
+  let tsum : known.in_ok-header.field-0.table_sum ≡ fnv (fnv FNV_OFFSET known.to_vec.result) known.to_vec-2.result =
+      let e : fnv (fnv FNV_OFFSET (table_from 0 0 d.entries)) (keys_of d.entries) ≡ fnv (fnv FNV_OFFSET known.to_vec.result) known.to_vec-2.result =
+          rw (tv, kv) refl in
+      ap (λ y. y.table_sum) h ∙ e in
+  let pt = known.parse-table.ensures.round_trip d.entries tab hkl hpl tsum (λ j e f. (valid.4 j e f).0) valid.3 in
+  let tt : known.in_ok-table.field-0 ≡ pt.0 = cc (sym known.in_ok-table.is ∙ pt.1) in
+  let tab2 : TableOf known.in_ok-table.field-0.table known.in_ok-table.field-0.keys known.in_ok-table.field-0.count d.entries =
+      rw tt pt.2 in
+  let sec5 = known.section-postings.ensures.fits (omega (a_post, hpl, lb, rs.0)) in
+  let s5 : known.in_ok-postings.field-0 ≡ sec5.0 = cc (sym known.in_ok-postings.is ∙ sec5.1) in
+  let c5 : take known.in_ok-header.field-0.postings_len (drop known.in_ok-at.field-0.postings_at known.args.bytes.now) ≡ postings_of d.entries =
+      rw (a_post, hpl, eq) rs.5 in
+  let b5 : known.in_ok-postings.field-0.now ≡ postings_of d.entries = ap (λ s. s.now) s5 ∙ sec5.2 ∙ c5 in
+  let ent : known.loop-i.entries ≡ take known.loop-i.i d.entries = known.loop-i.invariant.1 d valid fits eq in
+  let cnt : known.len-2.result ≡ length d.entries = grind (known.len-2.ensures.value, tab2.2) in
+  let cur = get-some d.entries known.loop-i.i (omega (known.loop-i-test.is, cnt)) in
+  let kk = known.key.ensures.of_entries d.entries cur.0 tab2 cur.1 in
+  let pr = known.postings_range.ensures.of_entries d.entries cur.0 tab2 cur.1 in
+  let rg : known.in-Some-postings_range.field-0 ≡ (length (postings_of (take known.loop-i.i d.entries)), length (id_list cur.0.1)) =
+      cc (sym known.in-Some-postings_range.is ∙ pr) in
+  let r0 : known.in-Some-postings_range.field-0.0 ≡ length (postings_of (take known.loop-i.i d.entries)) = ap (λ q. q.0) rg in
+  let r1 : known.in-Some-postings_range.field-0.1 ≡ length (id_list cur.0.1) = ap (λ q. q.1) rg in
+  let ps = ap length (postings_of-take-suc d.entries known.loop-i.i cur.0 cur.1) in
+  let pl2 = length-append (postings_of (take known.loop-i.i d.entries)) (id_list cur.0.1) in
+  let ple = postings_of-take-le d.entries (known.loop-i.i + 1) in
+  let lp : length known.in_ok-postings.field-0.now ≡ length (postings_of d.entries) = ap length b5 in
+  let sec6 = known.section-5.ensures.fits (omega (r0, r1, ps, pl2, ple, lp)) in
+  let s6 : known.in_ok-section-5.field-0 ≡ sec6.0 = cc (sym known.in_ok-section-5.is ∙ sec6.1) in
+  let c6 : take known.in-Some-postings_range.field-0.1 (drop known.in-Some-postings_range.field-0.0 known.in_ok-postings.field-0.now)
+        ≡ id_list cur.0.1 =
+      rw (r0, r1, b5) (postings-slice d.entries known.loop-i.i cur.0 cur.1) in
+  let b6 : known.in_ok-section-5.field-0.now ≡ id_list cur.0.1 = ap (λ s. s.now) s6 ∙ sec6.2 ∙ c6 in
+  let pok = valid.4 known.loop-i.i cur.0 cur.1 in
+  let pp = known.parse_postings-posted.ensures.round_trip cur.0.1 pok.1 (fits.3 known.loop-i.i cur.0 cur.1) pok.0 b6 in
+  absurd (cc (sym known.in_err-posted.is ∙ pp))
+
+pub run-parse_run-returns-then-not-is_subset-clause-round_trip {𝓁} : run-parse_run-returns-then-not-is_subset-clause-round_trip-goal {𝓁}
+run-parse_run-returns-then-not-is_subset-clause-round_trip known d valid fits eq =
+  let bl : 2 * length known.args.bytes.now < 2 ^ 64 = grind (known.ranges.bytes-length, known.wide_words.address_space) in
+  let rs = run-sections d in
+  let lb : length known.args.bytes.now ≡ length (run_bytes d) = ap length eq in
+  let small : length (run_bytes d) < 2 ^ 64 = omega (bl, lb) in
+  let hf = run-header-fits d fits small in
+  let hdr : known.parse_header-header.result ≡ Ok (run_header d) =
+      known.parse_header-header.ensures.round_trip (run_header d)
+        (id_list d.removed ++ (id_list d.ids ++ (table_from 0 0 d.entries ++ (keys_of d.entries ++ postings_of d.entries)))) hf eq in
+  let h : known.in_ok-header.field-0 ≡ run_header d = cc (sym known.in_ok-header.is ∙ hdr) in
+  let hkind : known.in_ok-header.field-0.kind ≡ d.kind = ap (λ x. x.kind) h in
+  let hic : known.in_ok-header.field-0.id_count ≡ length d.ids = ap (λ x. x.id_count) h in
+  let hil : known.in_ok-header.field-0.ids_len ≡ length (id_list d.ids) = ap (λ x. x.ids_len) h in
+  let hrc : known.in_ok-header.field-0.removed_count ≡ length d.removed = ap (λ x. x.removed_count) h in
+  let hrl : known.in_ok-header.field-0.removed_len ≡ length (id_list d.removed) = ap (λ x. x.removed_len) h in
+  let hkc : known.in_ok-header.field-0.key_count ≡ length d.entries = ap (λ x. x.key_count) h in
+  let hkl : known.in_ok-header.field-0.keys_len ≡ length (keys_of d.entries) = ap (λ x. x.keys_len) h in
+  let hpl : known.in_ok-header.field-0.postings_len ≡ length (postings_of d.entries) = ap (λ x. x.postings_len) h in
+  let lay = known.layout-at.ensures.fits (omega (small, rs.0, hrl, hil, hkc, hkl, hpl)) in
+  let a : known.in_ok-at.field-0 ≡ lay.0 = cc (sym known.in_ok-at.is ∙ lay.1) in
+  let a_rem : known.in_ok-at.field-0.removed_at ≡ 112 = ap (λ x. x.removed_at) a ∙ lay.2 in
+  let a_ids : known.in_ok-at.field-0.ids_at ≡ 112 + length (id_list d.removed) =
+      let e = ap (λ x. x.ids_at) a in omega (e, lay.3, hrl) in
+  let a_tab : known.in_ok-at.field-0.table_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) =
+      let e = ap (λ x. x.table_at) a in omega (e, lay.4, hrl, hil) in
+  let a_tlen : known.in_ok-at.field-0.table_len ≡ 16 * length d.entries =
+      let e = ap (λ x. x.table_len) a in omega (e, lay.5, hkc) in
+  let a_keys : known.in_ok-at.field-0.keys_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries =
+      let e = ap (λ x. x.keys_at) a in omega (e, lay.6, hrl, hil, hkc) in
+  let a_post : known.in_ok-at.field-0.postings_at
+        ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries + length (keys_of d.entries) =
+      let e = ap (λ x. x.postings_at) a in omega (e, lay.7, hrl, hil, hkc, hkl) in
+  let a_file : known.in_ok-at.field-0.file_len ≡ length (run_bytes d) =
+      let e = ap (λ x. x.file_len) a in omega (e, lay.8, hrl, hil, hkc, hkl, hpl, rs.0) in
+  let ln : known.len.result ≡ length known.args.bytes.now = grind (known.len.ensures.value) in
+  let sec1 = known.section.ensures.fits (omega (a_rem, hrl, lb, rs.0)) in
+  let s1 : known.in_ok-section.field-0 ≡ sec1.0 = cc (sym known.in_ok-section.is ∙ sec1.1) in
+  let c1 : take known.in_ok-header.field-0.removed_len (drop known.in_ok-at.field-0.removed_at known.args.bytes.now) ≡ id_list d.removed =
+      rw (a_rem, hrl, eq) rs.1 in
+  let b1 : known.in_ok-section.field-0.now ≡ id_list d.removed = ap (λ s. s.now) s1 ∙ sec1.2 ∙ c1 in
+  let rm = known.parse_id_section-removed.ensures.round_trip d.removed valid.0 fits.1 b1 hrc
+      (ap (λ x. x.removed_sum) h ∙ ap (fnv FNV_OFFSET) (sym b1)) in
+  let rv : known.in_ok-removed.field-0 ≡ d.removed = cc (sym known.in_ok-removed.is ∙ rm) in
+  let sec2 = known.section-2.ensures.fits (omega (a_ids, hil, lb, rs.0)) in
+  let s2 : known.in_ok-section-2.field-0 ≡ sec2.0 = cc (sym known.in_ok-section-2.is ∙ sec2.1) in
+  let c2 : take known.in_ok-header.field-0.ids_len (drop known.in_ok-at.field-0.ids_at known.args.bytes.now) ≡ id_list d.ids =
+      rw (a_ids, hil, eq) rs.2 in
+  let b2 : known.in_ok-section-2.field-0.now ≡ id_list d.ids = ap (λ s. s.now) s2 ∙ sec2.2 ∙ c2 in
+  let im = known.parse_id_section-ids.ensures.round_trip d.ids valid.1 fits.2 b2 hic
+      (ap (λ x. x.ids_sum) h ∙ ap (fnv FNV_OFFSET) (sym b2)) in
+  let iv : known.in_ok-ids.field-0 ≡ d.ids = cc (sym known.in_ok-ids.is ∙ im) in
+  let dr1 : known.deref.result.now ≡ known.in_ok-removed.field-0 = grind (known.deref.ensures.value) in
+  let dr2 : known.deref-2.result.now ≡ known.in_ok-ids.field-0 = grind (known.deref-2.ensures.value) in
+  let nx : inter known.deref.result.now known.deref-2.result.now ≡ [] = rw (dr1, dr2, rv, iv) valid.2 in
+  let x : known.intersect.result ≡ [] = known.intersect.ensures.value ∙ nx in
+  let sec3 = known.section-3.ensures.fits (omega (a_tab, a_tlen, lb, rs.0)) in
+  let s3 : known.in_ok-section-3.field-0 ≡ sec3.0 = cc (sym known.in_ok-section-3.is ∙ sec3.1) in
+  let c3 : take known.in_ok-at.field-0.table_len (drop known.in_ok-at.field-0.table_at known.args.bytes.now) ≡ table_from 0 0 d.entries =
+      rw (a_tab, a_tlen, eq) rs.3 in
+  let b3 : known.in_ok-section-3.field-0.now ≡ table_from 0 0 d.entries = ap (λ s. s.now) s3 ∙ sec3.2 ∙ c3 in
+  let tv : known.to_vec.result ≡ table_from 0 0 d.entries = equal_clones _ _ known.to_vec.ensures.value ∙ b3 in
+  let sec4 = known.section-4.ensures.fits (omega (a_keys, hkl, lb, rs.0)) in
+  let s4 : known.in_ok-section-4.field-0 ≡ sec4.0 = cc (sym known.in_ok-section-4.is ∙ sec4.1) in
+  let c4 : take known.in_ok-header.field-0.keys_len (drop known.in_ok-at.field-0.keys_at known.args.bytes.now) ≡ keys_of d.entries =
+      rw (a_keys, hkl, eq) rs.4 in
+  let b4 : known.in_ok-section-4.field-0.now ≡ keys_of d.entries = ap (λ s. s.now) s4 ∙ sec4.2 ∙ c4 in
+  let kv : known.to_vec-2.result ≡ keys_of d.entries = equal_clones _ _ known.to_vec-2.ensures.value ∙ b4 in
+  let tab : TableOf known.to_vec.result known.to_vec-2.result known.in_ok-header.field-0.key_count d.entries =
+      (tv, kv, hkc, omega (small, rs.0), omega (small, rs.0)) in
+  let tsum : known.in_ok-header.field-0.table_sum ≡ fnv (fnv FNV_OFFSET known.to_vec.result) known.to_vec-2.result =
+      let e : fnv (fnv FNV_OFFSET (table_from 0 0 d.entries)) (keys_of d.entries) ≡ fnv (fnv FNV_OFFSET known.to_vec.result) known.to_vec-2.result =
+          rw (tv, kv) refl in
+      ap (λ y. y.table_sum) h ∙ e in
+  let pt = known.parse-table.ensures.round_trip d.entries tab hkl hpl tsum (λ j e f. (valid.4 j e f).0) valid.3 in
+  let tt : known.in_ok-table.field-0 ≡ pt.0 = cc (sym known.in_ok-table.is ∙ pt.1) in
+  let tab2 : TableOf known.in_ok-table.field-0.table known.in_ok-table.field-0.keys known.in_ok-table.field-0.count d.entries =
+      rw tt pt.2 in
+  let sec5 = known.section-postings.ensures.fits (omega (a_post, hpl, lb, rs.0)) in
+  let s5 : known.in_ok-postings.field-0 ≡ sec5.0 = cc (sym known.in_ok-postings.is ∙ sec5.1) in
+  let c5 : take known.in_ok-header.field-0.postings_len (drop known.in_ok-at.field-0.postings_at known.args.bytes.now) ≡ postings_of d.entries =
+      rw (a_post, hpl, eq) rs.5 in
+  let b5 : known.in_ok-postings.field-0.now ≡ postings_of d.entries = ap (λ s. s.now) s5 ∙ sec5.2 ∙ c5 in
+  let ent : known.loop-i.entries ≡ take known.loop-i.i d.entries = known.loop-i.invariant.1 d valid fits eq in
+  let cnt : known.len-2.result ≡ length d.entries = grind (known.len-2.ensures.value, tab2.2) in
+  let cur = get-some d.entries known.loop-i.i (omega (known.loop-i-test.is, cnt)) in
+  let kk = known.key.ensures.of_entries d.entries cur.0 tab2 cur.1 in
+  let pr = known.postings_range.ensures.of_entries d.entries cur.0 tab2 cur.1 in
+  let rg : known.in-Some-postings_range.field-0 ≡ (length (postings_of (take known.loop-i.i d.entries)), length (id_list cur.0.1)) =
+      cc (sym known.in-Some-postings_range.is ∙ pr) in
+  let r0 : known.in-Some-postings_range.field-0.0 ≡ length (postings_of (take known.loop-i.i d.entries)) = ap (λ q. q.0) rg in
+  let r1 : known.in-Some-postings_range.field-0.1 ≡ length (id_list cur.0.1) = ap (λ q. q.1) rg in
+  let ps = ap length (postings_of-take-suc d.entries known.loop-i.i cur.0 cur.1) in
+  let pl2 = length-append (postings_of (take known.loop-i.i d.entries)) (id_list cur.0.1) in
+  let ple = postings_of-take-le d.entries (known.loop-i.i + 1) in
+  let lp : length known.in_ok-postings.field-0.now ≡ length (postings_of d.entries) = ap length b5 in
+  let sec6 = known.section-5.ensures.fits (omega (r0, r1, ps, pl2, ple, lp)) in
+  let s6 : known.in_ok-section-5.field-0 ≡ sec6.0 = cc (sym known.in_ok-section-5.is ∙ sec6.1) in
+  let c6 : take known.in-Some-postings_range.field-0.1 (drop known.in-Some-postings_range.field-0.0 known.in_ok-postings.field-0.now)
+        ≡ id_list cur.0.1 =
+      rw (r0, r1, b5) (postings-slice d.entries known.loop-i.i cur.0 cur.1) in
+  let b6 : known.in_ok-section-5.field-0.now ≡ id_list cur.0.1 = ap (λ s. s.now) s6 ∙ sec6.2 ∙ c6 in
+  let pok = valid.4 known.loop-i.i cur.0 cur.1 in
+  let pp = known.parse_postings-posted.ensures.round_trip cur.0.1 pok.1 (fits.3 known.loop-i.i cur.0 cur.1) pok.0 b6 in
+  let po : known.in_ok-posted.field-0 ≡ cur.0.1 = cc (sym known.in_ok-posted.is ∙ pp) in
+  let d3 : known.deref-3.result.now ≡ known.in_ok-posted.field-0 = grind (known.deref-3.ensures.value) in
+  let d4 : known.deref-4.result.now ≡ known.in_ok-ids.field-0 = grind (known.deref-4.ensures.value) in
+  let sbx : subset known.deref-3.result.now known.deref-4.result.now ≡ true = rw (d3, d4, po, iv) pok.2 in
+  let sb : known.is_subset.result ≡ true = known.is_subset.ensures.value ∙ sbx in
+  absurd (cc (sym known.if-not-is_subset.is ∙ sb))
+
+pub run-parse_run-loop-i-preserved {𝓁} : run-parse_run-loop-i-preserved-goal {𝓁}
+run-parse_run-loop-i-preserved known =
+  let n2 : known.len-2.result ≡ known.in_ok-table.field-0.count = grind (known.len-2.ensures.value) in
+  ( omega (known.loop-i-test.is, known.i.is, n2)
+  , λ d valid fits eq.
+      let bl : 2 * length known.args.bytes.now < 2 ^ 64 = grind (known.ranges.bytes-length, known.wide_words.address_space) in
+      let rs = run-sections d in
+      let lb : length known.args.bytes.now ≡ length (run_bytes d) = ap length eq in
+      let small : length (run_bytes d) < 2 ^ 64 = omega (bl, lb) in
+      let hf = run-header-fits d fits small in
+      let hdr : known.parse_header-header.result ≡ Ok (run_header d) =
+          known.parse_header-header.ensures.round_trip (run_header d)
+            (id_list d.removed ++ (id_list d.ids ++ (table_from 0 0 d.entries ++ (keys_of d.entries ++ postings_of d.entries)))) hf eq in
+      let h : known.in_ok-header.field-0 ≡ run_header d = cc (sym known.in_ok-header.is ∙ hdr) in
+      let hkind : known.in_ok-header.field-0.kind ≡ d.kind = ap (λ x. x.kind) h in
+      let hic : known.in_ok-header.field-0.id_count ≡ length d.ids = ap (λ x. x.id_count) h in
+      let hil : known.in_ok-header.field-0.ids_len ≡ length (id_list d.ids) = ap (λ x. x.ids_len) h in
+      let hrc : known.in_ok-header.field-0.removed_count ≡ length d.removed = ap (λ x. x.removed_count) h in
+      let hrl : known.in_ok-header.field-0.removed_len ≡ length (id_list d.removed) = ap (λ x. x.removed_len) h in
+      let hkc : known.in_ok-header.field-0.key_count ≡ length d.entries = ap (λ x. x.key_count) h in
+      let hkl : known.in_ok-header.field-0.keys_len ≡ length (keys_of d.entries) = ap (λ x. x.keys_len) h in
+      let hpl : known.in_ok-header.field-0.postings_len ≡ length (postings_of d.entries) = ap (λ x. x.postings_len) h in
+      let lay = known.layout-at.ensures.fits (omega (small, rs.0, hrl, hil, hkc, hkl, hpl)) in
+      let a : known.in_ok-at.field-0 ≡ lay.0 = cc (sym known.in_ok-at.is ∙ lay.1) in
+      let a_rem : known.in_ok-at.field-0.removed_at ≡ 112 = ap (λ x. x.removed_at) a ∙ lay.2 in
+      let a_ids : known.in_ok-at.field-0.ids_at ≡ 112 + length (id_list d.removed) =
+          let e = ap (λ x. x.ids_at) a in omega (e, lay.3, hrl) in
+      let a_tab : known.in_ok-at.field-0.table_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) =
+          let e = ap (λ x. x.table_at) a in omega (e, lay.4, hrl, hil) in
+      let a_tlen : known.in_ok-at.field-0.table_len ≡ 16 * length d.entries =
+          let e = ap (λ x. x.table_len) a in omega (e, lay.5, hkc) in
+      let a_keys : known.in_ok-at.field-0.keys_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries =
+          let e = ap (λ x. x.keys_at) a in omega (e, lay.6, hrl, hil, hkc) in
+      let a_post : known.in_ok-at.field-0.postings_at
+            ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries + length (keys_of d.entries) =
+          let e = ap (λ x. x.postings_at) a in omega (e, lay.7, hrl, hil, hkc, hkl) in
+      let a_file : known.in_ok-at.field-0.file_len ≡ length (run_bytes d) =
+          let e = ap (λ x. x.file_len) a in omega (e, lay.8, hrl, hil, hkc, hkl, hpl, rs.0) in
+      let ln : known.len.result ≡ length known.args.bytes.now = grind (known.len.ensures.value) in
+      let sec1 = known.section.ensures.fits (omega (a_rem, hrl, lb, rs.0)) in
+      let s1 : known.in_ok-section.field-0 ≡ sec1.0 = cc (sym known.in_ok-section.is ∙ sec1.1) in
+      let c1 : take known.in_ok-header.field-0.removed_len (drop known.in_ok-at.field-0.removed_at known.args.bytes.now) ≡ id_list d.removed =
+          rw (a_rem, hrl, eq) rs.1 in
+      let b1 : known.in_ok-section.field-0.now ≡ id_list d.removed = ap (λ s. s.now) s1 ∙ sec1.2 ∙ c1 in
+      let rm = known.parse_id_section-removed.ensures.round_trip d.removed valid.0 fits.1 b1 hrc
+          (ap (λ x. x.removed_sum) h ∙ ap (fnv FNV_OFFSET) (sym b1)) in
+      let rv : known.in_ok-removed.field-0 ≡ d.removed = cc (sym known.in_ok-removed.is ∙ rm) in
+      let sec2 = known.section-2.ensures.fits (omega (a_ids, hil, lb, rs.0)) in
+      let s2 : known.in_ok-section-2.field-0 ≡ sec2.0 = cc (sym known.in_ok-section-2.is ∙ sec2.1) in
+      let c2 : take known.in_ok-header.field-0.ids_len (drop known.in_ok-at.field-0.ids_at known.args.bytes.now) ≡ id_list d.ids =
+          rw (a_ids, hil, eq) rs.2 in
+      let b2 : known.in_ok-section-2.field-0.now ≡ id_list d.ids = ap (λ s. s.now) s2 ∙ sec2.2 ∙ c2 in
+      let im = known.parse_id_section-ids.ensures.round_trip d.ids valid.1 fits.2 b2 hic
+          (ap (λ x. x.ids_sum) h ∙ ap (fnv FNV_OFFSET) (sym b2)) in
+      let iv : known.in_ok-ids.field-0 ≡ d.ids = cc (sym known.in_ok-ids.is ∙ im) in
+      let dr1 : known.deref.result.now ≡ known.in_ok-removed.field-0 = grind (known.deref.ensures.value) in
+      let dr2 : known.deref-2.result.now ≡ known.in_ok-ids.field-0 = grind (known.deref-2.ensures.value) in
+      let nx : inter known.deref.result.now known.deref-2.result.now ≡ [] = rw (dr1, dr2, rv, iv) valid.2 in
+      let x : known.intersect.result ≡ [] = known.intersect.ensures.value ∙ nx in
+      let sec3 = known.section-3.ensures.fits (omega (a_tab, a_tlen, lb, rs.0)) in
+      let s3 : known.in_ok-section-3.field-0 ≡ sec3.0 = cc (sym known.in_ok-section-3.is ∙ sec3.1) in
+      let c3 : take known.in_ok-at.field-0.table_len (drop known.in_ok-at.field-0.table_at known.args.bytes.now) ≡ table_from 0 0 d.entries =
+          rw (a_tab, a_tlen, eq) rs.3 in
+      let b3 : known.in_ok-section-3.field-0.now ≡ table_from 0 0 d.entries = ap (λ s. s.now) s3 ∙ sec3.2 ∙ c3 in
+      let tv : known.to_vec.result ≡ table_from 0 0 d.entries = equal_clones _ _ known.to_vec.ensures.value ∙ b3 in
+      let sec4 = known.section-4.ensures.fits (omega (a_keys, hkl, lb, rs.0)) in
+      let s4 : known.in_ok-section-4.field-0 ≡ sec4.0 = cc (sym known.in_ok-section-4.is ∙ sec4.1) in
+      let c4 : take known.in_ok-header.field-0.keys_len (drop known.in_ok-at.field-0.keys_at known.args.bytes.now) ≡ keys_of d.entries =
+          rw (a_keys, hkl, eq) rs.4 in
+      let b4 : known.in_ok-section-4.field-0.now ≡ keys_of d.entries = ap (λ s. s.now) s4 ∙ sec4.2 ∙ c4 in
+      let kv : known.to_vec-2.result ≡ keys_of d.entries = equal_clones _ _ known.to_vec-2.ensures.value ∙ b4 in
+      let tab : TableOf known.to_vec.result known.to_vec-2.result known.in_ok-header.field-0.key_count d.entries =
+          (tv, kv, hkc, omega (small, rs.0), omega (small, rs.0)) in
+      let tsum : known.in_ok-header.field-0.table_sum ≡ fnv (fnv FNV_OFFSET known.to_vec.result) known.to_vec-2.result =
+          let e : fnv (fnv FNV_OFFSET (table_from 0 0 d.entries)) (keys_of d.entries) ≡ fnv (fnv FNV_OFFSET known.to_vec.result) known.to_vec-2.result =
+              rw (tv, kv) refl in
+          ap (λ y. y.table_sum) h ∙ e in
+      let pt = known.parse-table.ensures.round_trip d.entries tab hkl hpl tsum (λ j e f. (valid.4 j e f).0) valid.3 in
+      let tt : known.in_ok-table.field-0 ≡ pt.0 = cc (sym known.in_ok-table.is ∙ pt.1) in
+      let tab2 : TableOf known.in_ok-table.field-0.table known.in_ok-table.field-0.keys known.in_ok-table.field-0.count d.entries =
+          rw tt pt.2 in
+      let sec5 = known.section-postings.ensures.fits (omega (a_post, hpl, lb, rs.0)) in
+      let s5 : known.in_ok-postings.field-0 ≡ sec5.0 = cc (sym known.in_ok-postings.is ∙ sec5.1) in
+      let c5 : take known.in_ok-header.field-0.postings_len (drop known.in_ok-at.field-0.postings_at known.args.bytes.now) ≡ postings_of d.entries =
+          rw (a_post, hpl, eq) rs.5 in
+      let b5 : known.in_ok-postings.field-0.now ≡ postings_of d.entries = ap (λ s. s.now) s5 ∙ sec5.2 ∙ c5 in
+      let ent : known.loop-i.entries ≡ take known.loop-i.i d.entries = known.loop-i.invariant.1 d valid fits eq in
+      let cnt : known.len-2.result ≡ length d.entries = grind (known.len-2.ensures.value, tab2.2) in
+      let cur = get-some d.entries known.loop-i.i (omega (known.loop-i-test.is, cnt)) in
+      let kk = known.key.ensures.of_entries d.entries cur.0 tab2 cur.1 in
+      let pr = known.postings_range.ensures.of_entries d.entries cur.0 tab2 cur.1 in
+      let rg : known.in-Some-postings_range.field-0 ≡ (length (postings_of (take known.loop-i.i d.entries)), length (id_list cur.0.1)) =
+          cc (sym known.in-Some-postings_range.is ∙ pr) in
+      let r0 : known.in-Some-postings_range.field-0.0 ≡ length (postings_of (take known.loop-i.i d.entries)) = ap (λ q. q.0) rg in
+      let r1 : known.in-Some-postings_range.field-0.1 ≡ length (id_list cur.0.1) = ap (λ q. q.1) rg in
+      let ps = ap length (postings_of-take-suc d.entries known.loop-i.i cur.0 cur.1) in
+      let pl2 = length-append (postings_of (take known.loop-i.i d.entries)) (id_list cur.0.1) in
+      let ple = postings_of-take-le d.entries (known.loop-i.i + 1) in
+      let lp : length known.in_ok-postings.field-0.now ≡ length (postings_of d.entries) = ap length b5 in
+      let sec6 = known.section-5.ensures.fits (omega (r0, r1, ps, pl2, ple, lp)) in
+      let s6 : known.in_ok-section-5.field-0 ≡ sec6.0 = cc (sym known.in_ok-section-5.is ∙ sec6.1) in
+      let c6 : take known.in-Some-postings_range.field-0.1 (drop known.in-Some-postings_range.field-0.0 known.in_ok-postings.field-0.now)
+            ≡ id_list cur.0.1 =
+          rw (r0, r1, b5) (postings-slice d.entries known.loop-i.i cur.0 cur.1) in
+      let b6 : known.in_ok-section-5.field-0.now ≡ id_list cur.0.1 = ap (λ s. s.now) s6 ∙ sec6.2 ∙ c6 in
+      let pok = valid.4 known.loop-i.i cur.0 cur.1 in
+      let pp = known.parse_postings-posted.ensures.round_trip cur.0.1 pok.1 (fits.3 known.loop-i.i cur.0 cur.1) pok.0 b6 in
+      let po : known.in_ok-posted.field-0 ≡ cur.0.1 = cc (sym known.in_ok-posted.is ∙ pp) in
+      let d3 : known.deref-3.result.now ≡ known.in_ok-posted.field-0 = grind (known.deref-3.ensures.value) in
+      let d4 : known.deref-4.result.now ≡ known.in_ok-ids.field-0 = grind (known.deref-4.ensures.value) in
+      let sbx : subset known.deref-3.result.now known.deref-4.result.now ≡ true = rw (d3, d4, po, iv) pok.2 in
+      let sb : known.is_subset.result ≡ true = known.is_subset.ensures.value ∙ sbx in
+      let ks : known.in-Some.field-0 ≡ kk.0 = cc (sym known.in-Some.is ∙ kk.1) in
+      let kv2 : known.to_vec-key.result ≡ cur.0.0 = equal_clones _ _ known.to_vec-key.ensures.value ∙ ap (λ s. s.now) ks ∙ kk.2 in
+      let pe : (known.to_vec-key.result, known.in_ok-posted.field-0) ≡ cur.0 = rw (kv2, po) refl in
+      let g : known.borrow-push.new ≡ take (known.loop-i.i + 1) d.entries =
+          known.push.ensures.value ∙ ap (λ l. l ++ [ (known.to_vec-key.result, known.in_ok-posted.field-0) ]) ent
+          ∙ ap (λ v. take known.loop-i.i d.entries ++ [ v ]) pe ∙ sym (take-suc-get d.entries known.loop-i.i cur.0 cur.1) in
+      rw known.i.is g
+  )
+
+pub run-parse_run-returns-clause-round_trip {𝓁} : run-parse_run-returns-clause-round_trip-goal {𝓁}
+run-parse_run-returns-clause-round_trip known d valid fits eq =
+  let bl : 2 * length known.args.bytes.now < 2 ^ 64 = grind (known.ranges.bytes-length, known.wide_words.address_space) in
+  let rs = run-sections d in
+  let lb : length known.args.bytes.now ≡ length (run_bytes d) = ap length eq in
+  let small : length (run_bytes d) < 2 ^ 64 = omega (bl, lb) in
+  let hf = run-header-fits d fits small in
+  let hdr : known.parse_header-header.result ≡ Ok (run_header d) =
+      known.parse_header-header.ensures.round_trip (run_header d)
+        (id_list d.removed ++ (id_list d.ids ++ (table_from 0 0 d.entries ++ (keys_of d.entries ++ postings_of d.entries)))) hf eq in
+  let h : known.in_ok-header.field-0 ≡ run_header d = cc (sym known.in_ok-header.is ∙ hdr) in
+  let hkind : known.in_ok-header.field-0.kind ≡ d.kind = ap (λ x. x.kind) h in
+  let hic : known.in_ok-header.field-0.id_count ≡ length d.ids = ap (λ x. x.id_count) h in
+  let hil : known.in_ok-header.field-0.ids_len ≡ length (id_list d.ids) = ap (λ x. x.ids_len) h in
+  let hrc : known.in_ok-header.field-0.removed_count ≡ length d.removed = ap (λ x. x.removed_count) h in
+  let hrl : known.in_ok-header.field-0.removed_len ≡ length (id_list d.removed) = ap (λ x. x.removed_len) h in
+  let hkc : known.in_ok-header.field-0.key_count ≡ length d.entries = ap (λ x. x.key_count) h in
+  let hkl : known.in_ok-header.field-0.keys_len ≡ length (keys_of d.entries) = ap (λ x. x.keys_len) h in
+  let hpl : known.in_ok-header.field-0.postings_len ≡ length (postings_of d.entries) = ap (λ x. x.postings_len) h in
+  let lay = known.layout-at.ensures.fits (omega (small, rs.0, hrl, hil, hkc, hkl, hpl)) in
+  let a : known.in_ok-at.field-0 ≡ lay.0 = cc (sym known.in_ok-at.is ∙ lay.1) in
+  let a_rem : known.in_ok-at.field-0.removed_at ≡ 112 = ap (λ x. x.removed_at) a ∙ lay.2 in
+  let a_ids : known.in_ok-at.field-0.ids_at ≡ 112 + length (id_list d.removed) =
+      let e = ap (λ x. x.ids_at) a in omega (e, lay.3, hrl) in
+  let a_tab : known.in_ok-at.field-0.table_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) =
+      let e = ap (λ x. x.table_at) a in omega (e, lay.4, hrl, hil) in
+  let a_tlen : known.in_ok-at.field-0.table_len ≡ 16 * length d.entries =
+      let e = ap (λ x. x.table_len) a in omega (e, lay.5, hkc) in
+  let a_keys : known.in_ok-at.field-0.keys_at ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries =
+      let e = ap (λ x. x.keys_at) a in omega (e, lay.6, hrl, hil, hkc) in
+  let a_post : known.in_ok-at.field-0.postings_at
+        ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries + length (keys_of d.entries) =
+      let e = ap (λ x. x.postings_at) a in omega (e, lay.7, hrl, hil, hkc, hkl) in
+  let a_file : known.in_ok-at.field-0.file_len ≡ length (run_bytes d) =
+      let e = ap (λ x. x.file_len) a in omega (e, lay.8, hrl, hil, hkc, hkl, hpl, rs.0) in
+  let ln : known.len.result ≡ length known.args.bytes.now = grind (known.len.ensures.value) in
+  let sec1 = known.section.ensures.fits (omega (a_rem, hrl, lb, rs.0)) in
+  let s1 : known.in_ok-section.field-0 ≡ sec1.0 = cc (sym known.in_ok-section.is ∙ sec1.1) in
+  let c1 : take known.in_ok-header.field-0.removed_len (drop known.in_ok-at.field-0.removed_at known.args.bytes.now) ≡ id_list d.removed =
+      rw (a_rem, hrl, eq) rs.1 in
+  let b1 : known.in_ok-section.field-0.now ≡ id_list d.removed = ap (λ s. s.now) s1 ∙ sec1.2 ∙ c1 in
+  let rm = known.parse_id_section-removed.ensures.round_trip d.removed valid.0 fits.1 b1 hrc
+      (ap (λ x. x.removed_sum) h ∙ ap (fnv FNV_OFFSET) (sym b1)) in
+  let rv : known.in_ok-removed.field-0 ≡ d.removed = cc (sym known.in_ok-removed.is ∙ rm) in
+  let sec2 = known.section-2.ensures.fits (omega (a_ids, hil, lb, rs.0)) in
+  let s2 : known.in_ok-section-2.field-0 ≡ sec2.0 = cc (sym known.in_ok-section-2.is ∙ sec2.1) in
+  let c2 : take known.in_ok-header.field-0.ids_len (drop known.in_ok-at.field-0.ids_at known.args.bytes.now) ≡ id_list d.ids =
+      rw (a_ids, hil, eq) rs.2 in
+  let b2 : known.in_ok-section-2.field-0.now ≡ id_list d.ids = ap (λ s. s.now) s2 ∙ sec2.2 ∙ c2 in
+  let im = known.parse_id_section-ids.ensures.round_trip d.ids valid.1 fits.2 b2 hic
+      (ap (λ x. x.ids_sum) h ∙ ap (fnv FNV_OFFSET) (sym b2)) in
+  let iv : known.in_ok-ids.field-0 ≡ d.ids = cc (sym known.in_ok-ids.is ∙ im) in
+  let dr1 : known.deref.result.now ≡ known.in_ok-removed.field-0 = grind (known.deref.ensures.value) in
+  let dr2 : known.deref-2.result.now ≡ known.in_ok-ids.field-0 = grind (known.deref-2.ensures.value) in
+  let nx : inter known.deref.result.now known.deref-2.result.now ≡ [] = rw (dr1, dr2, rv, iv) valid.2 in
+  let x : known.intersect.result ≡ [] = known.intersect.ensures.value ∙ nx in
+  let sec3 = known.section-3.ensures.fits (omega (a_tab, a_tlen, lb, rs.0)) in
+  let s3 : known.in_ok-section-3.field-0 ≡ sec3.0 = cc (sym known.in_ok-section-3.is ∙ sec3.1) in
+  let c3 : take known.in_ok-at.field-0.table_len (drop known.in_ok-at.field-0.table_at known.args.bytes.now) ≡ table_from 0 0 d.entries =
+      rw (a_tab, a_tlen, eq) rs.3 in
+  let b3 : known.in_ok-section-3.field-0.now ≡ table_from 0 0 d.entries = ap (λ s. s.now) s3 ∙ sec3.2 ∙ c3 in
+  let tv : known.to_vec.result ≡ table_from 0 0 d.entries = equal_clones _ _ known.to_vec.ensures.value ∙ b3 in
+  let sec4 = known.section-4.ensures.fits (omega (a_keys, hkl, lb, rs.0)) in
+  let s4 : known.in_ok-section-4.field-0 ≡ sec4.0 = cc (sym known.in_ok-section-4.is ∙ sec4.1) in
+  let c4 : take known.in_ok-header.field-0.keys_len (drop known.in_ok-at.field-0.keys_at known.args.bytes.now) ≡ keys_of d.entries =
+      rw (a_keys, hkl, eq) rs.4 in
+  let b4 : known.in_ok-section-4.field-0.now ≡ keys_of d.entries = ap (λ s. s.now) s4 ∙ sec4.2 ∙ c4 in
+  let kv : known.to_vec-2.result ≡ keys_of d.entries = equal_clones _ _ known.to_vec-2.ensures.value ∙ b4 in
+  let tab : TableOf known.to_vec.result known.to_vec-2.result known.in_ok-header.field-0.key_count d.entries =
+      (tv, kv, hkc, omega (small, rs.0), omega (small, rs.0)) in
+  let tsum : known.in_ok-header.field-0.table_sum ≡ fnv (fnv FNV_OFFSET known.to_vec.result) known.to_vec-2.result =
+      let e : fnv (fnv FNV_OFFSET (table_from 0 0 d.entries)) (keys_of d.entries) ≡ fnv (fnv FNV_OFFSET known.to_vec.result) known.to_vec-2.result =
+          rw (tv, kv) refl in
+      ap (λ y. y.table_sum) h ∙ e in
+  let pt = known.parse-table.ensures.round_trip d.entries tab hkl hpl tsum (λ j e f. (valid.4 j e f).0) valid.3 in
+  let tt : known.in_ok-table.field-0 ≡ pt.0 = cc (sym known.in_ok-table.is ∙ pt.1) in
+  let tab2 : TableOf known.in_ok-table.field-0.table known.in_ok-table.field-0.keys known.in_ok-table.field-0.count d.entries =
+      rw tt pt.2 in
+  let sec5 = known.section-postings.ensures.fits (omega (a_post, hpl, lb, rs.0)) in
+  let s5 : known.in_ok-postings.field-0 ≡ sec5.0 = cc (sym known.in_ok-postings.is ∙ sec5.1) in
+  let c5 : take known.in_ok-header.field-0.postings_len (drop known.in_ok-at.field-0.postings_at known.args.bytes.now) ≡ postings_of d.entries =
+      rw (a_post, hpl, eq) rs.5 in
+  let b5 : known.in_ok-postings.field-0.now ≡ postings_of d.entries = ap (λ s. s.now) s5 ∙ sec5.2 ∙ c5 in
+  let ent : known.loop-i.entries ≡ take known.loop-i.i d.entries = known.loop-i.invariant.1 d valid fits eq in
+  let cnt : known.len-2.result ≡ length d.entries = grind (known.len-2.ensures.value, tab2.2) in
+  let c2 : known.in_ok-table.field-0.count ≡ length d.entries = tab2.2 in
+  let n : known.loop-i.i ≡ length d.entries = omega (known.loop-i.invariant.0, known.loop-i-test.is, cnt, c2) in
+  let all : take known.loop-i.i d.entries ≡ d.entries = take_of_length-le d.entries (omega (n)) in
+  rw (hkind, rv, iv, ent ∙ all) refl
+
+-- `encode_run` writes `run_bytes` of what it accepts.
+pub run-encode_run-returns-clause-encodes {𝓁} : run-encode_run-returns-clause-encodes-goal {𝓁}
+run-encode_run-returns-clause-encodes known b ok =
+  let dv = known.args.data.now in
+  let es = known.args.data.now.entries in
+  let bq : known.borrow-extend_from_slice-8.new ≡ b = cc ok in
+  let inv = known.loop-entry.invariant in
+  let empty : known.loop-entry.entry-iterator ≡ [] = grind (known.next.ensures.value, known.in-None.is) in
+  let kq : known.loop-entry.keys ≡ keys_of es =
+      sym (append-nil known.loop-entry.keys) ∙ (sym (ap (λ it. known.loop-entry.keys ++ keys_of it) empty) ∙ inv.0) in
+  let pq : known.loop-entry.postings ≡ postings_of es =
+      sym (append-nil known.loop-entry.postings) ∙ (sym (ap (λ it. known.loop-entry.postings ++ postings_of it) empty) ∙ inv.1) in
+  let tq : known.loop-entry.table ≡ table_from 0 0 es =
+      sym (append-nil known.loop-entry.table)
+      ∙ (sym (ap (λ it. known.loop-entry.table ++ table_from (length known.loop-entry.keys) (length known.loop-entry.postings) it) empty)
+         ∙ inv.2) in
+  let rq : known.borrow-put_ids.new ≡ id_list dv.removed =
+      grind (known.put_ids.ensures.value, known.new-removed.ensures.value, known.deref.ensures.value) in
+  let iq : known.borrow-put_ids-2.new ≡ id_list dv.ids =
+      grind (known.put_ids-2.ensures.value, known.new-ids.ensures.value, known.deref-2.ensures.value) in
+  let l3 : known.len-3.result ≡ length dv.ids = grind (known.len-3.ensures.value) in
+  let l4 : known.len-4.result ≡ length (id_list dv.ids) = grind (known.len-4.ensures.value, iq) in
+  let l5 : known.len-5.result ≡ length dv.removed = grind (known.len-5.ensures.value) in
+  let l6 : known.len-6.result ≡ length (id_list dv.removed) = grind (known.len-6.ensures.value, rq) in
+  let l7 : known.len-7.result ≡ length es = grind (known.len-7.ensures.value) in
+  let l8 : known.len-8.result ≡ length (keys_of es) = grind (known.len-8.ensures.value, kq) in
+  let l9 : known.len-9.result ≡ length (postings_of es) = grind (known.len-9.ensures.value, pq) in
+  let f1 : known.fnv1a.result ≡ fnv FNV_OFFSET (id_list dv.ids) = grind (known.fnv1a.ensures.value, known.deref-5.ensures.value, iq) in
+  let f2 : known.fnv1a-2.result ≡ fnv FNV_OFFSET (id_list dv.removed) =
+      grind (known.fnv1a-2.ensures.value, known.deref-6.ensures.value, rq) in
+  let f3 : known.fnv1a_more.result ≡ fnv (fnv FNV_OFFSET (table_from 0 0 es)) (keys_of es) =
+      grind (known.fnv1a_more.ensures.value, known.fnv1a-3.ensures.value, known.deref-7.ensures.value, known.deref-8.ensures.value, tq, kq) in
+  let f4 : known.fnv1a-4.result ≡ fnv FNV_OFFSET (postings_of es) = grind (known.fnv1a-4.ensures.value, known.deref-9.ensures.value, pq) in
+  let hq : known.encode_header-out.result ≡ header_bytes (run_header dv) =
+      grind (known.encode_header-out.ensures.value, l3, l4, l5, l6, l7, l8, l9, f1, f2, f3, f4) in
+  let e4 = equal_appends known.extend_from_slice-4.ensures.value in
+  let e5 = equal_appends known.extend_from_slice-5.ensures.value in
+  let e6 = equal_appends known.extend_from_slice-6.ensures.value in
+  let e7 = equal_appends known.extend_from_slice-7.ensures.value in
+  let e8 = equal_appends known.extend_from_slice-8.ensures.value in
+  let d10 : known.deref-10.result.now ≡ id_list dv.removed = grind (known.deref-10.ensures.value, rq) in
+  let d11 : known.deref-11.result.now ≡ id_list dv.ids = grind (known.deref-11.ensures.value, iq) in
+  let d12 : known.deref-12.result.now ≡ table_from 0 0 es = grind (known.deref-12.ensures.value, tq) in
+  let d13 : known.deref-13.result.now ≡ keys_of es = grind (known.deref-13.ensures.value, kq) in
+  let d14 : known.deref-14.result.now ≡ postings_of es = grind (known.deref-14.ensures.value, pq) in
+  let h = header_bytes (run_header dv) in
+  let r = id_list dv.removed in
+  let i = id_list dv.ids in
+  let t = table_from 0 0 es in
+  let k = keys_of es in
+  let p = postings_of es in
+  let left : b ≡ ((((h ++ r) ++ i) ++ t) ++ k) ++ p =
+      sym bq ∙ e8 ∙ ap (λ x. known.borrow-extend_from_slice-7.new ++ x) d14
+      ∙ ap (λ x. x ++ p) (e7 ∙ ap (λ x. known.borrow-extend_from_slice-6.new ++ x) d13
+        ∙ ap (λ x. x ++ k) (e6 ∙ ap (λ x. known.borrow-extend_from_slice-5.new ++ x) d12
+          ∙ ap (λ x. x ++ t) (e5 ∙ ap (λ x. known.borrow-extend_from_slice-4.new ++ x) d11
+            ∙ ap (λ x. x ++ i) (e4 ∙ ap (λ x. known.encode_header-out.result ++ x) d10 ∙ ap (λ x. x ++ r) hq)))) in
+  let bytes : b ≡ run_bytes dv =
+      left ∙ append_assoc (((h ++ r) ++ i) ++ t) k p ∙ append_assoc ((h ++ r) ++ i) t (k ++ p)
+      ∙ append_assoc (h ++ r) i (t ++ (k ++ p)) ∙ append_assoc h r (i ++ (t ++ (k ++ p))) in
+  ( bytes
+  , known.check_data.ensures.valid known.in_ok-check_data.field-0 known.in_ok-check_data.is
+  , ( known.ranges.data-kind
+    , all-fits64 dv.removed known.ranges.data-removed-facts.1
+    , all-fits64 dv.ids known.ranges.data-ids-facts.1
+    , λ j e found. all-fits64 e.1 (known.ranges.data-entries-facts.1 j e found).1.1 ) )
+
+-- `paging::page` cuts `take limit (drop offset items)`.
+pub paging-page-returns {𝓁} : paging-page-returns-goal {𝓁}
+paging-page-returns generics known =
+  let xs = known.args.items.now in
+  let o = known.args.offset in
+  let l = known.args.limit in
+  let s = known.if-offset-len.start in
+  let e = known.match-checked_add.end in
+  let len : known.len-len.result ≡ length xs = grind (known.len-len.ensures.value) in
+  let small : length xs < 2 ^ 64 = grind (known.ranges.items-length, known.wide_words.address_space) in
+  let sc : ((o < length xs) × (s ≡ o)) ⊎ ((length xs ≤ o) × (s ≡ length xs)) =
+      elim known.if-offset-len.branch [
+        inl way ↦ inl (omega (way.if-offset-len.is, len), way.start-is)
+      | inr way ↦ inr (omega (way.if-offset-len.is, len), way.start-is ∙ len)
+      ] in
+  let ec : ((s + l < length xs) × (e ≡ s + l)) ⊎ ((length xs ≤ s + l) × (e ≡ length xs)) =
+      elim known.match-checked_add.branch [
+        inl way ↦
+          let v : way.in-Some.field-0 ≡ s + l = grind (known.checked_add.ensures.value, way.in-Some.is) in
+          elim way.if-e-len.branch [
+            inl w2 ↦ inl (omega (w2.if-e-len.is, v, len), way.end-is ∙ w2.end-is ∙ v)
+          | inr w2 ↦ inr (omega (w2.if-e-len.is, v, len), way.end-is ∙ w2.end-is ∙ len)
+          ]
+      | inr way ↦
+          let big : 2 ^ 64 ≤ s + l =
+              grind (known.checked_add.ensures.value, way.in-None.is, known.target-width, known.wide_words.address_space) in
+          inr (omega (big, small), way.end-is ∙ len)
+      ] in
+  let w = window xs o l s e sc ec in
+  let p : known.index.result.now ≡ drop s (take e xs) = grind (known.index.ensures.value) in
+  (p ∙ w.0, rw len w.1)

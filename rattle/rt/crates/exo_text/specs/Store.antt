@@ -1,0 +1,23 @@
+-- The twins of src/current.rt: the bytes of a `CURRENT` file and the digits of a run
+-- file name.
+
+from Prim.Native.Nat use suc, zero
+from Rattle.exo_text_rt.specs.Ids use FNV_OFFSET, fnv
+from Rattle.exo_text_rt.specs.Run use le8
+from Rattle.exo_text_rt.types use current-CURRENT_MAGIC
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], length, refl, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌
+
+-- The first 24 bytes of a `CURRENT` file: everything but its checksum.
+abbrev pub current_body : ℕ → ℕ → List ℕ
+current_body first next = current-CURRENT_MAGIC ++ le8 first ++ le8 next
+
+-- The 32 bytes of a `CURRENT` file.
+abbrev pub current_bytes : ℕ → ℕ → List ℕ
+current_bytes first next = current_body first next ++ le8 (fnv FNV_OFFSET (current_body first next))
+
+-- `k` decimal digits of `n` as ASCII, most significant first, starting at the place
+-- `place` (a power of ten): `decimal 20 (10 ^ 19) n` is `n` in twenty digits.
+abbrev pub decimal : ℕ → ℕ → ℕ → List ℕ
+decimal zero _ _ = []
+decimal (suc k) place n = (48 + n / place % 10) ∷ decimal k (place / 10) n

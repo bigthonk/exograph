@@ -979,3 +979,62 @@ fn stores_agree() {
         let _ = std::fs::remove_dir_all(dir);
     }
 }
+
+/// The plain halves split out of the Rust-dialect modules (`current`, `paging`,
+/// `found`, `digits`, and the set operations their contracts rest on), at the edges:
+/// numbers near `u64::MAX`, unsorted lists, pages past the end, counts past `u32::MAX`.
+#[test]
+#[unconfined]
+fn plain_halves_agree() {
+    let mut rng = Rng(23);
+    let edges = edge_values();
+    // CURRENT files at every edge, both orders; run file names at every edge.
+    for &a in &edges {
+        assert_eq!(crate::store::run_file_name(a), twin::store::run_file_name(a));
+        let b = edges[rng.below(edges.len())];
+        let (first, next) = if a <= b { (a, b) } else { (b, a) };
+        let bytes = crate::store::encode_current(first, next);
+        assert_eq!(bytes, twin::store::encode_current(first, next));
+        assert_eq!(crate::store::parse_current(&bytes), Some((first, next)));
+        assert_eq!(crate::store::parse_current(&bytes), twin::store::parse_current(&bytes));
+        let swapped = crate::store::encode_current(next, first);
+        assert_eq!(crate::store::parse_current(&swapped), twin::store::parse_current(&swapped));
+    }
+    // Set operations on lists that are not ascending: the code is the same merge, so
+    // the results agree whatever the input.
+    for _ in 0..3000 {
+        let mut a = Vec::new();
+        let mut b = Vec::new();
+        for _ in 0..rng.below(12) {
+            a.push(rng.next() % 8);
+        }
+        for _ in 0..rng.below(12) {
+            b.push(rng.next() % 8);
+        }
+        assert_eq!(crate::ids::union(&a, &b), twin::run::union(&a, &b));
+        assert_eq!(crate::ids::difference(&a, &b), twin::run::difference(&a, &b));
+        assert_eq!(crate::ids::intersect(&a, &b), twin::run::intersect(&a, &b));
+    }
+    // Pages anywhere, with offsets and limits up to usize::MAX.
+    let (ours, theirs) = random_searches(&mut rng);
+    let ranked_ours = crate::rank::rank(&ours);
+    let ranked_theirs = twin::rank::rank(&theirs);
+    let n = ranked_ours.len();
+    let places = [0, 1, n.saturating_sub(1), n, n + 1, usize::MAX - 1, usize::MAX];
+    for &offset in &places {
+        for &limit in &places {
+            assert_eq!(
+                dbg(&crate::rank::page(&ranked_ours, offset, limit)),
+                dbg(&twin::rank::page(&ranked_theirs, offset, limit))
+            );
+        }
+    }
+    // Repetition counts that overflow u32, with leading zeros, or with no digits.
+    let counts = [
+        "abc{3}def", "abcd{0}ef", "abc{0012}", "x(abc){4294967295}y", "abc{4294967296}def", "abc{99999999999999999999}d",
+        "abc{2,}def", "abc{2,4294967296}d", "abc{,3}def", "abc{}def", "abc{3", "abc{3,x}", "(abcd){1,2}{3}",
+    ];
+    for source in counts {
+        assert_eq!(dbg(&crate::plan::regex_query(source)), dbg(&twin::plan::regex_query(source)), "{source}");
+    }
+}

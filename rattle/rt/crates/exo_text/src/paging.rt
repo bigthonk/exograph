@@ -1,0 +1,28 @@
+//! Paging of a ranked list: the plain-Rattle half of `rank::page`. The rest of `rank`
+//! is in Rattle's Rust dialect.
+
+ghost { from RattleGenerated.Prelude use ltb };
+
+/// The part of `items` that starts at `offset` and holds at most `limit` items, and
+/// whether more follow it.
+///
+/// The part is exactly `take limit (drop offset items)`. Pages of a positive `limit`
+/// laid end to end (offsets `0`, `limit`, `2 * limit`, ...) therefore give every item
+/// once, in order.
+/// Past the end the page is empty, and the flag is false.
+#[total]
+pub fn page<T>(items: &[T], offset: usize, limit: usize) -> (&[T], bool)
+    ensures {
+        (result.0.now ≡ take limit (drop offset items.now)) × (result.1 ≡ ltb (offset + limit) (length items.now))
+    }
+{
+    let len = items.len();
+    let start = if offset < len { offset } else { len };
+    let end = match start.checked_add(limit) {
+        Some(e) => {
+            if e < len { e } else { len }
+        }
+        None => len,
+    };
+    (&items[start..end], end < len)
+}

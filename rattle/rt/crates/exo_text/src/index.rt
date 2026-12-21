@@ -22,7 +22,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::fold::FOLD_VERSION;
-use crate::run::{self, RunBuilder, RunData, intersect, union};
+use crate::found::{and_found, or_found};
+use crate::run::{self, RunBuilder, RunData};
 use crate::store::{FileSource, MemSource, RunDir, Source, Stack, StoreError, mem_stack};
 use crate::trigram::{MAX_QUERY_DEPTH, TrigramQuery, key_bytes, key_of_str, text_keys};
 
@@ -117,14 +118,6 @@ impl Batch {
     }
 }
 
-/// What part of a query evaluates to.
-enum Found {
-    /// The part cannot narrow anything.
-    Everything,
-    /// Exactly these documents, ascending.
-    Ids(Vec<u64>),
-}
-
 /// An open trigram index: a stack of runs, oldest first.
 #[derive(Debug)]
 pub struct TrigramIndex<S: Source> {
@@ -167,33 +160,31 @@ impl<S: Source> TrigramIndex<S> {
             return Ok(None);
         }
         match self.eval(query, 0)? {
-            Found::Everything => Ok(Some(self.stack.ids().to_vec())),
-            Found::Ids(ids) => Ok(Some(ids)),
+            None => Ok(Some(self.stack.ids().to_vec())),
+            Some(ids) => Ok(Some(ids)),
         }
     }
 
+    /// What `query` evaluates to: `None` when it narrows nothing, else exactly the
+    /// documents that meet it, ascending. [`crate::found`] combines the parts, with
+    /// contracts.
     #[unconfined]
-
-    fn eval(&mut self, query: &TrigramQuery, depth: usize) -> Result<Found, IndexError> {
+    fn eval(&mut self, query: &TrigramQuery, depth: usize) -> Result<Option<Vec<u64>>, IndexError> {
         match query {
-            TrigramQuery::All => Ok(Found::Everything),
+            TrigramQuery::All => Ok(None),
             TrigramQuery::Tri(text) => match key_of_str(text) {
-                Some(key) => Ok(Found::Ids(self.stack.lookup(&key_bytes(key))?)),
-                None => Ok(Found::Everything),
+                Some(key) => Ok(Some(self.stack.lookup(&key_bytes(key))?)),
+                None => Ok(None),
             },
             TrigramQuery::And(parts) => {
                 if depth >= MAX_QUERY_DEPTH {
-                    return Ok(Found::Everything);
+                    return Ok(None);
                 }
-                let mut result = Found::Everything;
+                let mut result: Option<Vec<u64>> = None;
                 for part in parts {
                     let found = self.eval(part, depth + 1)?;
-                    result = match (result, found) {
-                        (Found::Everything, other) => other,
-                        (known, Found::Everything) => known,
-                        (Found::Ids(a), Found::Ids(b)) => Found::Ids(intersect(&a, &b)),
-                    };
-                    if let Found::Ids(ids) = &result {
+                    result = and_found(result, found);
+                    if let Some(ids) = &result {
                         if ids.is_empty() {
                             // No further list can bring a document back.
                             break;
@@ -204,16 +195,16 @@ impl<S: Source> TrigramIndex<S> {
             }
             TrigramQuery::Or(parts) => {
                 if depth >= MAX_QUERY_DEPTH {
-                    return Ok(Found::Everything);
+                    return Ok(None);
                 }
-                let mut all: Vec<u64> = Vec::new();
+                let mut all: Option<Vec<u64>> = Some(Vec::new());
                 for part in parts {
-                    match self.eval(part, depth + 1)? {
-                        Found::Everything => return Ok(Found::Everything),
-                        Found::Ids(ids) => all = union(&all, &ids),
+                    all = or_found(all, self.eval(part, depth + 1)?);
+                    if all.is_none() {
+                        return Ok(None);
                     }
                 }
-                Ok(Found::Ids(all))
+                Ok(all)
             }
         }
     }
