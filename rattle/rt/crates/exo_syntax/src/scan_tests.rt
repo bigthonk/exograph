@@ -16,7 +16,7 @@ use crate::{extract, extract_capped, Error, Extracted, MAX_NESTING, MAX_PARSE_BY
 
 /// The fixtures of the twin's tests for the ported languages, copied from its
 /// `src/tests/fixtures`. Each is read as a file of every ported language.
-const FIXTURES: [&str; 17] = [
+const FIXTURES: [&str; 18] = [
     include_str!("fixtures/sample.py"),
     include_str!("fixtures/edge.py"),
     include_str!("fixtures/lex.py"),
@@ -34,13 +34,14 @@ const FIXTURES: [&str; 17] = [
     include_str!("fixtures/Probe.cs"),
     include_str!("fixtures/Scoped.cs"),
     include_str!("fixtures/Shapes.cs"),
+    include_str!("fixtures/edge.c"),
 ];
 
 /// Languages that are ported, and so must agree with the twin.
-const PORTED: [&str; 4] = ["c_sharp", "go", "java", "python"];
+const PORTED: [&str; 5] = ["c", "c_sharp", "go", "java", "python"];
 
 /// Languages of the twin that are not ported yet: here they give `Unsupported`.
-const NOT_PORTED: [&str; 7] = ["c", "cpp", "javascript", "ruby", "rust", "tsx", "typescript"];
+const NOT_PORTED: [&str; 6] = ["cpp", "javascript", "ruby", "rust", "tsx", "typescript"];
 
 fn num(n: u64) -> String {
     let mut digits: Vec<u8> = Vec::new();
@@ -385,6 +386,33 @@ const CS_PIECES: &[&str] = &[
     "int x = 1, y, z = 2;", "é", "\r\n", "\u{feff}", "label:", "goto ", "throw ", "where T : struct",
 ];
 
+/// Pieces of C, and of what is not C, for token soup.
+const C_PIECES: &[&str] = &[
+    "#include <stdio.h>\n", "#include \"a/b.h\"\n", "#define N 10\n", "#define F(a, b) ((a) + (b))\n", "#define M \\\n  1\n",
+    "#define E  \n\n x\n", "#if defined(A) && B(1)\n", "#ifdef X\n", "#ifndef Y\n", "#elif C\n", "#else\n", "#endif\n",
+    "#pragma once\n", "#", "struct ", "union ", "enum ", "typedef ", "extern ", "static ", "inline ", "const ",
+    "volatile ", "register ", "unsigned ", "signed ", "long ", "short ", "int ", "char ", "void ", "float ", "double ",
+    "size_t ", "uint8_t ", "_Bool ", "bool ", "auto ", "restrict ", "__attribute__((unused)) ", "__declspec(dllexport) ",
+    "__cdecl ", "_Atomic(int) ", "_Alignas(8) ", "[[nodiscard]] ", "__extension__ ", "struct s { int a; char *b; };\n",
+    "struct s;\n", "union u { int i; float f; } v;\n", "enum e { A, B = 2, C };\n", "enum { X = (1 << 2), Y };\n",
+    "enum e : int { Z };\n", "typedef struct node node_t;\n", "typedef int (*fn_t)(int, char *);\n",
+    "typedef unsigned long size_t;\n", "int f(void) {", "static int g(int a, char **b) {\n", "void h();\n",
+    "int (*fp)(int) = 0;\n", "char *p, **q, r[3][4];\n", "int a[] = { 1, 2, 3 };\n", "struct s t = { .a = 1, .b = \"x\" };\n",
+    "int old(a, b) int a; char *b; {", "extern \"C\" {", "extern \"C\" int cf(void);\n", "void (*signal(int, void (*)(int)))(int);\n",
+    "API int exported(void);\n", "EXPORT T name(void) {", "void f(void) MACRO NAME(x) {", "int x __attribute__((aligned(4)));\n",
+    "asm volatile (\"nop\");\n", "sizeof(int)", "sizeof x", "sizeof(struct s)", "_Alignof(double)", "offsetof(struct s, a)",
+    "_Generic(x, int: 1, default: 0)", "(int)x", "(T)(sizeof(a)-1)", "(a)-1", "(char *)p", "(unsigned long)", "(a)(b)c",
+    "(struct s){ 1 }", "({ int y = 1; y; })", "M(a, { b; })", "if (", "else ", "while (", "do ", "for (", "for (;;) ",
+    "switch (", "case 1:", "case A ? B : C:", "default:", "return ", "break;", "continue;", "goto out;", "out:", "x", "y",
+    "T", "a.b", "a->b", "a.b->c(", "p->f(", "f(", "g(x)", "printf(\"%d\\n\", x)", "malloc(", "free(", "(", ")", "[", "]",
+    "{", "}", ",", ";", ":", "?", "=", "==", "!=", "+", "++", "-", "--", "*", "**", "&", "&&", "|", "!", "~", "<<", ">>",
+    "->", ".", "...", "\n", "\n    ", "\t", " ", "// c\n", "/* doc */\n", "/** Doc. */\n", "/* c */", "/*", "*/",
+    "// c \\\n more\n", "\"", "'", "\"s\\\"\"", "L\"wide\"", "u8\"utf\"", "'x'", "'\\''", "u'c'", "1", "0x1F", "1e-5f",
+    "1'000", "0x1p-2", ".5", "10UL", "\\\n", "http_get(\"https://a.test/b\")", "client.get(\"/v1/x\")",
+    "curl->post(\"https://h/p\", d)", "\"/pkg.Svc/Method\"", "é", "\r\n", "\u{feff}", "\x0b", "\x0c", "FOREACH(a, b) {",
+    "va_arg(ap, char *)", "BIT(name);\n", "int flag UNUSED", "a * b;\n", "a(b);\n", "a b c;\n",
+];
+
 fn soup(rng: &mut Rng, pieces: &[&str], count: usize) -> Vec<u8> {
     let mut out = Vec::new();
     for _ in 0..count {
@@ -440,6 +468,14 @@ fn same_rows_as_the_twin_on_its_fixtures_and_cases() {
         cs_nested.push_str(source);
         cs_nested.push_str("\n    }\n    int After { get; }\n}\n");
         t.all(cs_nested.as_bytes());
+        let mut c_wrapped = String::from("#include <a.h>\n\nint before(void) { return 0; }\n");
+        c_wrapped.push_str(source);
+        c_wrapped.push_str("\nstatic int after;\n");
+        t.all(c_wrapped.as_bytes());
+        let mut c_nested = String::from("struct s { int a; };\n\n/* Doc. */\nint f(struct s *p, int n)\n{\n    ");
+        c_nested.push_str(source);
+        c_nested.push_str("\n    return 0;\n}\nint after(void);\n");
+        t.all(c_nested.as_bytes());
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
     assert!(t.rows > 10000);
@@ -469,7 +505,9 @@ fn same_rows_as_the_twin_on_cut_and_spliced_fixtures() {
     let mut t = Tally::new();
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
     for (index, source) in FIXTURES.iter().enumerate() {
-        let pieces = if index >= 11 {
+        let pieces = if index >= 17 {
+            C_PIECES
+        } else if index >= 11 {
             CS_PIECES
         } else if index >= 8 {
             JAVA_PIECES
@@ -524,6 +562,11 @@ fn same_rows_as_the_twin_on_token_soup() {
         t.all(&source);
         if round % 10 == 0 {
             t.same("c_sharp", &source, rng.below(4), rng.below(8));
+        }
+        let source = soup(&mut rng, C_PIECES, round % 80);
+        t.all(&source);
+        if round % 10 == 0 {
+            t.same("c", &source, rng.below(4), rng.below(8));
         }
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
@@ -848,8 +891,45 @@ fn same_rows_as_the_twin_at_the_name_and_signature_caps() {
         source.push_str(&repeated("}\n", depth));
         t.all(source.as_bytes());
     }
+    // The same caps in C: an include, macros, a struct and its field, an enumerator, a
+    // typedef, a variable, a function, calls and a client URL.
+    for n in [199usize, 200, 201, 202] {
+        let name = repeated("a", n);
+        let source = format!(
+            "#include \"{name}.h\"\n#define {name} 1\n#define {name}2(x) x\nstruct {name} {{ int {name}; }};\n\
+             enum {{ {name}3 }};\ntypedef int {name}4;\nint {name}5;\n/* Doc. */\nint {name}6(int x)\n{{\n    \
+             {name}();\n    p->{name}();\n    s.{name}();\n    client.get(\"https://h/{}\");\n    return 0;\n}}\n",
+            repeated("u", n - 10)
+        );
+        t.all(source.as_bytes());
+    }
+    // Signatures around the 400-byte cut: a function's parameters, a macro's, and a
+    // variable's value.
+    for (piece, counts) in [
+        ("a, ", [130usize, 131, 132, 133, 134, 135]),
+        ("é, ", [96, 97, 98, 99, 100, 101]),
+        ("日, ", [76, 77, 78, 79, 80, 81]),
+        ("𝄞, ", [64, 65, 66, 67, 68, 69]),
+    ] {
+        for n in counts {
+            let list = repeated(piece, n);
+            let source = format!("int f(int {list}x) {{ return 0; }}\n#define M({list}x) x\nint v = g({list}x);\nvoid h(T {list}y);\n");
+            t.all(source.as_bytes());
+        }
+    }
+    // Qualified names around 1,000 bytes: structs nested in structs.
+    for (width, depth) in [(99usize, 10usize), (100, 10), (90, 11), (199, 5), (200, 5), (49, 21)] {
+        let mut source = String::new();
+        for _ in 0..depth {
+            source.push_str("struct ");
+            source.push_str(&repeated("c", width));
+            source.push_str(" {\n    int x;\n");
+        }
+        source.push_str(&repeated("} y;\n", depth));
+        t.all(source.as_bytes());
+    }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    assert!(t.cases >= 148 + 2 * (4 + 24 + 6) && t.rows > t.cases);
+    assert!(t.cases >= 148 + 3 * (4 + 24 + 6) && t.rows > t.cases);
 }
 
 /// `n` copies of `piece`, with a line break after every 40th, so that no line is too
@@ -1089,4 +1169,83 @@ fn same_rows_as_the_twin_on_deep_and_wide_c_sharp() {
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
     assert!(t.cases >= 4 * (52 + 14 * 7) && t.rows > t.cases);
+}
+
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_deep_and_wide_c() {
+    let mut t = Tally::new();
+    // The twin's own hostile C inputs (`deep_nesting_and_long_lists_are_bounded`),
+    // 1,500 and 3,000 rounds, with line breaks.
+    let opens = [
+        "(", "[", "{", "f(", "(T)(", "sizeof(", "int (*", "struct s { ", "x = { ", "a ? ", "if (x) {", "for (;;) ", "(a)",
+        "*", "#if A\n", "int f(int (", "typedef int (*(", "enum { A = (", "case 1: ", "else ", "M(a, { ", "({ ",
+        "_Generic(x, T: ", "a.b->c(", "\"s\" ",
+    ];
+    // Some are refused by both (over the bracket limit); the others are read, and
+    // counted.
+    let mut read = 0;
+    for open in opens {
+        for rounds in [1500usize, 3000] {
+            let mut deep = String::from("void f(void) { x = ");
+            deep.push_str(&lines_of(open, rounds));
+            let deep = readable_or_not(deep);
+            if extract("c", deep.as_bytes()).is_ok() {
+                read += 1;
+            }
+            t.all(deep.as_bytes());
+        }
+    }
+    eprintln!("{read} of {} deep inputs read", 2 * opens.len());
+    assert!(read >= 45);
+    // The twin's wide input: 5,000 fields, macros and variables with casts.
+    let mut wide = String::from("struct wide {\n");
+    for i in 0..5000 {
+        wide.push_str(&format!("  T{i} f{i};\n"));
+    }
+    wide.push_str("};\n");
+    for i in 0..5000 {
+        wide.push_str(&format!("#define M{i}(x) g{i}(x)\nint v{i} = (T{i})h{i}(1);\n"));
+    }
+    t.all(readable("c", wide).as_bytes());
+    let mut params = String::from("int f(");
+    for i in 0..5000 {
+        params.push_str(&format!("const T{i} *a{i},\n"));
+    }
+    params.push_str("int z) { return 0; }\n");
+    t.all(readable("c", params).as_bytes());
+    // Declarators nested from just under to just over the look ahead's depth
+    // (`MAX_DEPTH`, 40), in each place one is read: declarations, typedefs, fields,
+    // parameters, casts, `sizeof` and compound literals.
+    let kinds: [(&str, &str); 6] = [
+        ("(*", ")"),
+        ("(*", ")(int)"),
+        ("(*", ")[3]"),
+        ("(", ")"),
+        ("(__cdecl *", ")"),
+        ("(* const ", ")(T, ...)"),
+    ];
+    for depth in 34usize..48 {
+        for (open, close) in kinds {
+            let mut d = repeated(open, depth);
+            d.push_str("x");
+            d.push_str(&repeated(close, depth));
+            let mut a = repeated(open, depth);
+            a.push_str(&repeated(close, depth));
+            let source = format!(
+                "int {d};\ntypedef int {d};\nstruct s {{\n    int {d};\n}};\nint f(int {d}, int (*g)(int {d}))\n{{\n    \
+                 int {d} = 0;\n    y = (int {a})p;\n    z = sizeof(int {a});\n    w = (int {a}){{ 0 }};\n    return 0;\n}}\n"
+            );
+            t.all(readable("c", source).as_bytes());
+        }
+        // Parameter lists nested in parameter lists.
+        let mut nested = String::from("void f(");
+        nested.push_str(&repeated("void (*a)(", depth));
+        nested.push_str("int");
+        nested.push_str(&repeated(")", depth));
+        nested.push_str(");\n");
+        t.all(readable("c", nested).as_bytes());
+    }
+    eprintln!("{} comparisons, {} rows", t.cases, t.rows);
+    assert!(t.cases >= 5 * (52 + 14 * 7) && t.rows > t.cases);
 }
