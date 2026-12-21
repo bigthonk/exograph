@@ -18,6 +18,7 @@
 //! | `summary.rs` | the vault summary: whether the vault tables are out of date |
 //! | `append.rs` | `note_append`: validation, the lock, and the order of the writes |
 //! | `query.rs` | note search, reading a note, notes that cite code, links |
+//! | `curation.rs` | human writes, correction drafts, and the review inbox |
 //!
 //! The choices this module makes where the contract is silent are listed in
 //! `docs/ASSUMPTIONS.md` (Vault module).
@@ -25,6 +26,7 @@
 pub mod anchor;
 mod append;
 mod authors;
+pub mod curation;
 mod drift;
 mod frontmatter;
 mod index;
