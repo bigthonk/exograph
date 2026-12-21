@@ -1,0 +1,44 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Classes ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, None, Some, [], length, ℕ, ⊤, ◌+◌, ◌-◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌<◌
+from native.List use get_elem?
+from Rattle.exo_regex_rt.specs use ClassesBelow, ListBelow, PartsBelow
+from Rattle.exo_regex_rt.types use
+    Alt, Capture, Concat, Repeat, hir-Hir, hir-Hir-list, hir-Hir-list-back, hir-Hir-list-cons, hir-Hir-list-nil
+
+-- A class below `n` is below any larger count: lowering only adds classes.
+mutual
+  pub below-mono : (n m : ℕ) (h : hir-Hir) → ClassesBelow n h → n ≤ m → ClassesBelow m h
+  below-mono n m (hir-Hir.Class index) below le = omega
+  below-mono n m (Repeat _ _ _ sub) below le = below-mono n m sub below le
+  below-mono n m (Capture _ _ sub) below le = below-mono n m sub below le
+  below-mono n m (Concat parts) below le = parts-mono n m parts below le
+  below-mono n m (Alt branches) below le = parts-mono n m branches below le
+  below-mono n m _ below le = below
+
+  pub parts-mono : (n m : ℕ) (hs : hir-Hir-list) → PartsBelow n hs → n ≤ m → PartsBelow m hs
+  parts-mono n m hir-Hir-list-nil below le = below
+  parts-mono n m (hir-Hir-list-cons first rest) below le =
+    (below-mono n m first below.0 le, parts-mono n m rest below.1 le)
+
+pub list_below-mono : (n m : ℕ) (hs : List hir-Hir) → ListBelow n hs → n ≤ m → ListBelow m hs
+list_below-mono n m [] below le = below
+list_below-mono n m (first ∷ rest) below le = (below-mono n m first below.0 le, list_below-mono n m rest below.1 le)
+
+pub list_below-push : (n : ℕ) (hs : List hir-Hir) (h : hir-Hir) → ListBelow n hs → ClassesBelow n h
+    → ListBelow n (hs ++ [ h ])
+list_below-push n [] h below this = (this, below)
+list_below-push n (first ∷ rest) h below this = (below.0, list_below-push n rest h below.1 this)
+
+pub list_below-at : (n : ℕ) (hs : List hir-Hir) (i : ℕ) (h : hir-Hir) → ListBelow n hs → get_elem? hs i ≡ Some h
+    → ClassesBelow n h
+list_below-at n [] i h below found = absurd (grind_qf)
+list_below-at n (first ∷ rest) zero h below found = grind (below.0, found)
+list_below-at n (first ∷ rest) (suc i) h below found = list_below-at n rest i h below.1 (grind_qf)
+
+-- The parts of a `Concat` or `Alt`, built from a vector of nodes.
+pub list_below-back : (n : ℕ) (hs : List hir-Hir) → ListBelow n hs → PartsBelow n (hir-Hir-list-back hs)
+list_below-back n [] below = below
+list_below-back n (first ∷ rest) below = (below.0, list_below-back n rest below.1)

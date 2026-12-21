@@ -1,0 +1,112 @@
+#![dialect(Rust)]
+//! `Debug` for [`Hir`] and [`Look`], and `PartialEq` for [`Hir`] and [`Lowered`], written
+//! out as the derives would write them. `Hir` and `Look` are marked `#[total]` so that
+//! total code (the lowering) can drop, clone and compare them; a mark doesn't cover a
+//! derived `Debug`, and a derived `==` on `Hir` would recur through `Box` and `Vec` with
+//! no proof that it ends. Here, in the dialect, these are the loose traits, as they are
+//! in the twin.
+
+use std::fmt;
+
+use crate::hir::{Hir, Look, Lowered};
+
+impl fmt::Debug for Hir {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Hir::Empty => f.write_str("Empty"),
+            Hir::Char(c) => f.debug_tuple("Char").field(c).finish(),
+            Hir::Class(index) => f.debug_tuple("Class").field(index).finish(),
+            Hir::Look(look) => f.debug_tuple("Look").field(look).finish(),
+            Hir::Repeat {
+                min,
+                max,
+                greedy,
+                sub,
+            } => f
+                .debug_struct("Repeat")
+                .field("min", min)
+                .field("max", max)
+                .field("greedy", greedy)
+                .field("sub", sub)
+                .finish(),
+            Hir::Capture { index, name, sub } => f
+                .debug_struct("Capture")
+                .field("index", index)
+                .field("name", name)
+                .field("sub", sub)
+                .finish(),
+            Hir::Concat(parts) => f.debug_tuple("Concat").field(parts).finish(),
+            Hir::Alt(branches) => f.debug_tuple("Alt").field(branches).finish(),
+        }
+    }
+}
+
+impl fmt::Debug for Look {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (name, unicode) = match self {
+            Look::Start => return f.write_str("Start"),
+            Look::End => return f.write_str("End"),
+            Look::StartLf => return f.write_str("StartLf"),
+            Look::EndLf => return f.write_str("EndLf"),
+            Look::StartCrlf => return f.write_str("StartCrlf"),
+            Look::EndCrlf => return f.write_str("EndCrlf"),
+            Look::Word { unicode } => ("Word", unicode),
+            Look::NotWord { unicode } => ("NotWord", unicode),
+            Look::WordStart { unicode } => ("WordStart", unicode),
+            Look::WordEnd { unicode } => ("WordEnd", unicode),
+            Look::WordStartHalf { unicode } => ("WordStartHalf", unicode),
+            Look::WordEndHalf { unicode } => ("WordEndHalf", unicode),
+        };
+        f.debug_struct(name).field("unicode", unicode).finish()
+    }
+}
+
+impl PartialEq for Hir {
+    fn eq(&self, other: &Hir) -> bool {
+        match (self, other) {
+            (Hir::Empty, Hir::Empty) => true,
+            (Hir::Char(a), Hir::Char(b)) => a == b,
+            (Hir::Class(a), Hir::Class(b)) => a == b,
+            (Hir::Look(a), Hir::Look(b)) => a == b,
+            (
+                Hir::Repeat {
+                    min: a_min,
+                    max: a_max,
+                    greedy: a_greedy,
+                    sub: a_sub,
+                },
+                Hir::Repeat {
+                    min: b_min,
+                    max: b_max,
+                    greedy: b_greedy,
+                    sub: b_sub,
+                },
+            ) => a_min == b_min && a_max == b_max && a_greedy == b_greedy && a_sub == b_sub,
+            (
+                Hir::Capture {
+                    index: a_index,
+                    name: a_name,
+                    sub: a_sub,
+                },
+                Hir::Capture {
+                    index: b_index,
+                    name: b_name,
+                    sub: b_sub,
+                },
+            ) => a_index == b_index && a_name == b_name && a_sub == b_sub,
+            (Hir::Concat(a), Hir::Concat(b)) => a == b,
+            (Hir::Alt(a), Hir::Alt(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for Hir {}
+
+impl PartialEq for Lowered {
+    fn eq(&self, other: &Lowered) -> bool {
+        self.hir == other.hir && self.classes == other.classes
+    }
+}
+
+impl Eq for Lowered {}
