@@ -136,6 +136,7 @@ fn events(text: &[u8]) -> Vec<Xml> {
         }
         turns += 1;
         if text[i] != b'<' {
+            // From past `i` (the twin: from `i`), whose byte is known not to be `<`.
             let mut end = i + 1;
             'text: while end < text.len() && text[end] != b'<' {
                 end += 1;
@@ -226,7 +227,8 @@ fn attributes(text: &[u8]) -> Vec<(String, String)> {
 }
 
 /// Pops back to the innermost open tag of this name; a stray closing tag changes
-/// nothing.
+/// nothing. (`i < stack.len()` here and in `path_is` always holds; it is there for
+/// the index.)
 #[total]
 fn close_to(stack: &mut Vec<String>, name: &str) {
     let mut i = stack.len();

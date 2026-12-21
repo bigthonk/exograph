@@ -361,7 +361,8 @@ Every function of `manifest.rt`, `npm.rt`, `pypi.rt`, `gomod.rt`, `xmlman.rt` an
   bytes. Each turn moves past a byte or ends the loop, as in the twin, so the cut-off
   is never reached; the proof does not show that. So does the XML reader's loop
   (`events`). `MAX_MANIFEST_NESTING`, `MAX_KEY_PARTS`, `MAX_EVENTS`, `MAX_STACK` and
-  `MAX_BLOCKS` are kept as the twin keeps them; the proof uses none of them.
+  `MAX_BLOCKS` are kept as the twin keeps them; the proof uses none of them but
+  `MAX_KEY_PARTS`, whose 8 is the measure of `emit`'s loop.
 - `skip`'s inner loop over a comment keeps `i-initial ≤ i`, so the loop around it moves
   forward; the run of keys of one dependency in `cargo` keeps `k ≤ end`, and that of
   one package in `npm` keeps `k ≤ run < len`.
@@ -645,8 +646,8 @@ tests check the rest. In the code of the scanners:
   the quote as code 34 or 39 (every caller is at a `"` or a `'`) where the twin casts
   it; offsets the twin adds with `+ 1`, `+ 3` or `+ len` are `saturating_add`.
   `keyed_order` compares at most 8 parts of two paths, where the twin goes on until
-  both have run out: a dependency's name stands at part 3 at most, so both have by part
-  5. `npm`'s order is a `Vec<usize>` (the twin: `u32`). `unescape` calls
+  both have run out: a dependency's name stands at index 3 at most, so both have by
+  index 4. `npm`'s order is a `Vec<usize>` (the twin: `u32`). `unescape` calls
   `replace_all` once for each entity, where the twin loops over the five pairs;
   `Coordinates` are made by `coordinates(line)` (the twin derives `Default`), the open
   `PackageReference` is a struct, `OpenRef` (the twin: a tuple), and `close_to` pops
@@ -687,7 +688,7 @@ The twin's own NOTES.md ("Where to split") would split the crate into
 `exo_manifest`. Issue #10's streams keep each port in its own crate's folder, so this
 crate grows in place; the split is still the right one once the ports are done (a
 proved build and test run reproves the whole crate after any edit: about 350 s for
-the 31,053 lines of code here, with the standard library cached).
+the 31,055 lines of code here, with the standard library cached).
 
 ## Differential tests
 
@@ -952,32 +953,39 @@ is always the byte after a key's closing quote, where no key starts.
   proto file; and package, service, import and path names around the 200-byte cap.
 
 `src/manifest_tests.rt` compares `manifest` and `manifest_kind` with the twin's: every
-field of every `dep` row of the same path and content, or the error's text, about
-351,000 inputs and 692,000 rows in all. Planted bugs: `:test` no longer a development
-group in a `Gemfile` failed five of its six tests; the TOML escape `\e` read as code 26
-failed two (`..._damaged_manifests`, `..._generated_manifests`); a `//` at the start of
-a `go.mod` line no longer a comment failed `..._generated_manifests`; `&apos;` unescaped
-to a backquote failed none until pieces with entities joined the generated XML, then
-`..._generated_manifests`.
+field of every `dep` row of the same path and content, about 378,000 inputs and
+741,000 rows in all (`manifest` gives no error, in either crate; `Error`'s texts are
+compared variant by variant). Planted bugs: `:test` no longer a development group in a
+`Gemfile` failed five of its six tests; the TOML escape `\e` read as code 26 failed two
+(`..._damaged_manifests`, `..._generated_manifests`); a `//` at the start of a `go.mod`
+line no longer a comment failed `..._generated_manifests`; `&apos;` unescaped to a
+backquote failed none until pieces with entities joined the generated XML, then
+`..._generated_manifests`; a Maven `<optional>` ignored failed four; a `package.json`
+package whose key is not found in the text (it has escapes) put on line 1 instead of
+its section's failed `..._generated_manifests`.
 
 - `same_rows_as_the_twin_on_manifest_cases`: each of the 222 string literals of the
   twin's `manifest.rs` and `manifest_more.rs` (manifests, names and expected rows
   alike, in `src/manifest_cases.rt`, written by the script of `cases.rt`), under the
   ten kinds' names and 24 more (under directories, the scopes a requirements file's
   name gives, names that are no manifest); text that is not UTF-8, a byte order mark,
-  and a requirements file of 4 MiB and one byte more.
+  and a requirements file of 4 MiB and one byte more; and the text of every `Error`.
 - `same_rows_as_the_twin_on_every_prefix`: every prefix, at each character, of every
   case, as each kind.
 - `same_rows_as_the_twin_on_damaged_manifests`: 200 damaged copies (the `damage` of
   `iface_tests.rt`) of each case of 16 bytes or more, as each kind.
 - `same_rows_as_the_twin_on_generated_manifests`: 4,000 rounds of a manifest of each of
-  the nine line formats, made of 1 to 30 pieces from 16 to 52 per format (headers,
-  keys, inline tables, strings of every TOML kind, PEP 508 lines, `require` blocks,
-  tags, attributes, comments, CDATA and entities, `group ... do` blocks, `spec.`
-  lines), filled with names and versions from lists of 29 and 22 that carry quotes,
-  entities, `#`, `=`, Unicode and empty text, and a generated `package.json` (the four
-  sections, duplicate keys, nested values, escapes); every eighth round also damaged,
-  as each kind.
+  the nine line formats (requirements under a runtime and a dev name), made of 1 to 30
+  pieces from 16 to 52 per format (headers, keys, dotted keys, inline tables, strings
+  of every TOML kind, PEP 508 lines, `require` blocks, tags, attributes, comments, CDATA
+  and entities, `group ... do` blocks, `spec.` lines), filled with names and versions
+  from lists of 29 and 22 that carry quotes, entities, `#`, `=`, Unicode and empty
+  text; and of a `package.json` (the four sections, duplicate keys, nested values, keys
+  written with `\u` and `\/` escapes), a `pom.xml` (coordinates, a parent,
+  dependencies with their fields in any order and some left out, CDATA, entities,
+  noise) and a `*.csproj` (a package id and version, references with `Include` or
+  `Update`, the version as an attribute or a child); every eighth round also damaged,
+  as each kind. Each ecosystem gives at least 3,500 `requires` rows.
 - `same_rows_as_the_twin_on_cases_and_fixtures`: each of the 3,992 string literals of
   `cases.rt` and each fixture of the scanner tests, as each kind.
 - `same_rows_as_the_twin_at_the_limits`: one row under, at and past `MAX_DEPS_PER_FILE`
@@ -1092,7 +1100,7 @@ reads. Nothing needed was missing (searched with `grep -RnE 'fn NAME\b'` over
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` but tests) | 31,053 |
+| Code (`src/*.rt` but tests) | 31,055 |
 | of which the first scanner follow-up (`out`, `py_*`, rows, helpers, `extract`) | 2,849 |
 | of which the second (`brace`, `go_lex`, `go_scan`) | 2,557 |
 | of which the third (`java_lex`, `java_scan`, and `ensures` in `brace`) | 2,215 |
@@ -1102,8 +1110,8 @@ reads. Nothing needed was missing (searched with `grep -RnE 'fn NAME\b'` over
 | of which the seventh (`rb_lex`, `rb_scan`, and `extract`'s dispatch) | 3,496 |
 | of which the eighth (`rust_lex`, `rust_scan`, `rust_type`, `rust_item`, and `extract`'s dispatch) | 3,605 |
 | of which the ninth (`iface`, `npm`, `pypi`, and helpers in `manifest`) | 1,418 |
-| of which the tenth (`manifest`, `Dep`, the TOML reader, `npm`, `pypi`, `gomod`, `xmlman`, `gem`) | 2,614 |
-| Tests (`tests.rt`, `scan_tests.rt`, `iface_tests.rt`, `manifest_tests.rt`, `cases.rt`, `manifest_cases.rt`) | 8,212 |
+| of which the tenth (`manifest`, `Dep`, the TOML reader, `npm`, `pypi`, `gomod`, `xmlman`, `gem`) | 2,616 |
+| Tests (`tests.rt`, `scan_tests.rt`, `iface_tests.rt`, `manifest_tests.rt`, `cases.rt`, `manifest_cases.rt`) | 8,430 |
 | Specs (`specs/*.antt`) | 372 |
 | Proofs (`proofs/*.antt`) | 3,330 |
 
