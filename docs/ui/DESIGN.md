@@ -1,0 +1,1567 @@
+# Brain Inspector design spec
+
+This file is the visual and interaction specification for Exograph's embedded
+Brain Inspector (`exograph ui` and `exograph serve --http --ui`, issue 34).
+Implementers follow it. Where this file and a placeholder in the app shell
+disagree, this file wins. Tool arguments, answers and access rules stay those
+of `docs/CONTRACT.md` and `docs/contract/tools-v2.json`. The HTTP routes the
+page calls are the `/api/*` façade over those eight tools, plus
+`GET /api/session`. Aggregate routes the views need, and `GET /api/events`
+from milestone M4, are specified in section 16. Deltas to the frozen
+contract are listed in section 18.
+
+The bar is a product a person would keep open all day: consistent type and
+spacing, light and dark themes that meet WCAG 2.2 AA, a keyboard path for
+every action, and an atlas that stays smooth at 1,000 notes.
+
+## 1. What the inspector is
+
+A person opens the memory in a browser, sees only the vaults their identity
+reaches, and can tell for every line who wrote it, for whom, whether it was
+stated or inferred, what it cites, and what replaced it. They can append a
+`#stated` observation under their own name, correct an agent's line without
+erasing it, triage defects and drifted `code://` anchors, and watch agents
+search, read and write.
+
+The page never reads a vault file, never writes except through `note_append`,
+and never shows a vault the caller cannot read. A vault outside reach is
+absent: no name, no count, no hatched placeholder. Code, commits and diffs
+are visible to every caller of a root, as the contract says.
+
+Local mode acts as the person the server was started as (`kind: human`,
+identity trust `local`). Hosted mode uses the caller's bearer credential.
+Every write the UI makes is `note_append` with `provenance: "stated"`. The
+server stamps `(by:<person>@<id> <date>)`. The UI never sends a stamp, a
+provenance tag, a `src:` citation or a closing date inside `text`.
+
+The page is served by the same binary, from the same origin as `/api/*`.
+Assets are embedded. Nothing is loaded from another origin. `exograph ui`
+binds loopback, takes `--root`, `--as person:<name>`, `--port` and
+`--open`, and prints a one-time link whose token sits after `#token=`. The
+page moves that token into the tab's session storage and removes it from
+the address bar with `history.replaceState`. The local token is 32 random
+bytes, valid for the life of the process, compared in constant time, and
+subject to the same `401` and `429` rules as a hosted credential. "One
+time" means the link is printed once; reloads of the same tab keep
+working from session storage. Hosted mode asks for the credential token.
+The token is sent only as `Authorization: Bearer`. It is never written to
+`localStorage`, a cookie, or a query string.
+
+A hosted credential whose chain is not a single person may sign in and
+read. The composers are hidden. Live follows the chain rule in section
+8.6. Writes from the UI require a person chain of one.
+
+## 2. Views and routes
+
+| Route | View | Milestone |
+|---|---|---|
+| `/` | Redirects to `/atlas` | M1 |
+| `/atlas` | Brain Atlas, with the time-travel scrubber | M2 |
+| `/search` | Faceted search | M2 |
+| `/inspect` | Line-level provenance inspector | M2 |
+| `/activity` | Agent Activity | M3, live in M4 |
+| `/review` | Review Inbox | M3 |
+| `/status` | Identity, vaults, index freshness | M1 |
+
+Query strings are part of the view and are restored by Back:
+
+- `/atlas?vault=<id>&folder=<path>&note=<path>&line=<line_id>&as_of=<when>&live=1`
+- `/search?q=<query>&scope=notes,code&prov=stated&author=<id>&vault=<id>&since=&until=&as_of=&drift=1&defect=1`
+- `/inspect?vault=<id>&note=<path>&line=<line_id>&as_of=<when>`
+- `/activity?session=<id>&event=<seq>`
+- `/review?kind=defect|drift|inference`
+
+On Atlas and Inspector, `as_of` is a date `YYYY-MM-DD` or an RFC 3339
+time. A ref or a commit id on those views is `invalid_argument`. Search
+may still use a ref or a commit for code. The page always shows what the
+server resolved it to.
+
+Inspector URLs always carry `vault` when the note's vault is known, because
+the same path in two vaults is two notes.
+
+## 3. Design tokens
+
+Components use the semantic names below. Raw hex values live only in the
+token sheet. Light is the default. Dark applies when the person chooses it,
+or when the system asks for dark and the person has not chosen.
+
+Theme preference is `light`, `dark` or `system`, stored under
+`exograph.theme`. The resolved theme is written to `data-theme` on `<html>`.
+
+### 3.1 Type
+
+Two families, both with system fallbacks so the first paint does not wait on
+a font file. If a webfont is shipped, it is subset, `font-display: swap`, and
+served from the same origin.
+
+| Token | Stack |
+|---|---|
+| `--font-sans` | `ui-sans-serif, system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif` |
+| `--font-mono` | `ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace` |
+
+| Token | Size | Line height | Weight | Use |
+|---|---|---|---|---|
+| `--text-xs` | 12px | 16px | 500 | badges, table headers, keyboard hints |
+| `--text-sm` | 13px | 18px | 400 | secondary copy, facet chips |
+| `--text-md` | 14px | 20px | 400 | body, list rows, inputs |
+| `--text-lg` | 16px | 24px | 500 | note titles, dialog titles |
+| `--text-xl` | 20px | 28px | 600 | view titles |
+| `--text-2xl` | 24px | 32px | 600 | empty-state titles, status figures |
+| `--text-mono` | 12.5px | 18px | 400 | line text, anchors, checksums, ids |
+
+Observation lines are set in `--font-mono` at `--text-mono`. Everything else
+is `--font-sans`. Tabular figures (`font-variant-numeric: tabular-nums`) are
+on for counts, dates and the scrubber.
+
+Do not set body text below 13px. `--text-xs` is for labels that sit next to
+a larger name, never for the only copy of a fact.
+
+### 3.2 Space, radius, elevation
+
+The spacing scale is 4px. Use only these steps: 4, 8, 12, 16, 20, 24, 32,
+40, 48, 64.
+
+| Token | Value | Use |
+|---|---|---|
+| `--space-1` | 4px | icon-to-label, chip padding block |
+| `--space-2` | 8px | compact gaps, list row padding block |
+| `--space-3` | 12px | control padding inline |
+| `--space-4` | 16px | card padding, stack gap |
+| `--space-5` | 20px | |
+| `--space-6` | 24px | view padding |
+| `--space-8` | 32px | section gap |
+| `--space-10` | 40px | |
+| `--space-12` | 48px | empty-state padding |
+| `--space-16` | 64px | |
+
+| Token | Value | Use |
+|---|---|---|
+| `--radius-sm` | 4px | chips, kbd, inline code |
+| `--radius-md` | 8px | buttons, inputs, list rows |
+| `--radius-lg` | 12px | cards, inspector panels |
+| `--radius-xl` | 16px | command palette, dialogs |
+| `--radius-full` | 999px | avatars, live pills |
+
+| Token | Light | Dark |
+|---|---|---|
+| `--shadow-sm` | `0 1px 2px rgb(16 18 27 / 0.06)` | `0 1px 2px rgb(0 0 0 / 0.40)` |
+| `--shadow-md` | `0 4px 16px -4px rgb(16 18 27 / 0.12), 0 2px 4px rgb(16 18 27 / 0.04)` | `0 4px 16px -4px rgb(0 0 0 / 0.60), 0 2px 4px rgb(0 0 0 / 0.30)` |
+| `--shadow-lg` | `0 24px 64px -16px rgb(16 18 27 / 0.28), 0 4px 12px rgb(16 18 27 / 0.08)` | `0 24px 64px -16px rgb(0 0 0 / 0.80), 0 4px 12px rgb(0 0 0 / 0.40)` |
+| `--overlay` | `rgb(15 17 23 / 0.36)` | `rgb(0 0 0 / 0.60)` |
+
+Elevation is shadow plus a 1px `--line` border. A card never relies on
+shadow alone.
+
+### 3.3 Motion
+
+| Token | Value | Use |
+|---|---|---|
+| `--duration-fast` | 120ms | hover, focus, chip toggle |
+| `--duration-base` | 200ms | palette, drawer, panel |
+| `--duration-slow` | 320ms | atlas camera fly-to |
+| `--duration-live` | 480ms | one neural-firing pulse |
+| `--ease-out` | `cubic-bezier(0.16, 1, 0.3, 1)` | enter |
+| `--ease-in` | `cubic-bezier(0.4, 0, 1, 1)` | exit |
+| `--ease-in-out` | `cubic-bezier(0.4, 0, 0.2, 1)` | camera, scrubber |
+
+Under `prefers-reduced-motion: reduce`, every duration token is `0ms`,
+camera moves jump, live firing becomes a static highlight that lasts 2s,
+and skeleton pulses become a static `--surface-3` fill. See section 10.
+
+### 3.4 Colour: light
+
+| Token | Hex | Role |
+|---|---|---|
+| `--bg` | `#f4f6f8` | app background |
+| `--surface` | `#ffffff` | cards, sidebar, inspector |
+| `--surface-2` | `#eef1f5` | inputs, hover, table stripe |
+| `--surface-3` | `#e4e8ee` | skeleton, pressed |
+| `--line` | `#d5dae3` | decorative dividers |
+| `--line-control` | `#767f8d` | input and control borders |
+| `--mark-bg` | `#f3e2b3` | search-hit highlight |
+| `--mark-fg` | `#12141a` | text on a search-hit highlight |
+| `--fg` | `#12141a` | primary text |
+| `--fg-muted` | `#3f4754` | secondary text |
+| `--fg-subtle` | `#545c6a` | tertiary text, placeholders |
+| `--accent` | `#4338ca` | primary action, current view |
+| `--accent-hover` | `#3730a3` | primary action hover |
+| `--accent-fg` | `#ffffff` | text on accent |
+| `--accent-soft` | `#eef0ff` | selected row, current nav |
+| `--accent-soft-fg` | `#312e81` | text on accent-soft |
+| `--focus` | `#4338ca` | focus ring |
+| `--danger` | `#b4233a` | errors, drift `gone` |
+| `--danger-soft` | `#fff1f3` | error background |
+| `--warning` | `#8a4f00` | defects, drift `changed` |
+| `--warning-soft` | `#fff6e8` | warning background |
+| `--success` | `#0c6a45` | stated, drift `none` |
+| `--success-soft` | `#e8f7ef` | success background |
+| `--prov-stated` | `#0c6a45` | `#stated` |
+| `--prov-inferred` | `#8a4f00` | `#inferred` |
+| `--prov-hunch` | `#86198f` | `#hunch` |
+| `--author-human` | `#0b5f96` | human author |
+| `--author-ai` | `#5b21b6` | AI author |
+| `--drift-none` | `#0c6a45` | anchor unchanged |
+| `--drift-changed` | `#8a4f00` | anchor changed |
+| `--drift-gone` | `#b4233a` | anchor gone |
+| `--drift-unresolved` | `#545c6a` | repository or commit missing |
+| `--sea` | `#d7e3e8` | atlas water |
+| `--land` | `#f7f1e4` | vault island fill |
+| `--coast` | `#3d5c68` | island outline |
+| `--vault-org` | `#3d5163` | org island ink |
+| `--vault-team` | `#0f5f56` | team island ink |
+| `--vault-person` | `#6b3d8f` | person island ink |
+| `--vault-agent` | `#1e4f86` | agent island ink |
+| `--edge-relation` | `#3d5163` | typed relation |
+| `--edge-citation` | `#6b5428` | `src:` citation |
+| `--edge-anchor` | `#0c6a45` | `code://` anchor |
+| `--edge-evidence` | `#5b21b6` | read-set evidence |
+| `--edge-supersedes` | `#8a4f00` | supersedes pointer |
+| `--firing` | `#0b6e7a` | live call highlight |
+| `--hit` | `#8a4f00` | search hit |
+
+### 3.5 Colour: dark
+
+| Token | Hex | Role |
+|---|---|---|
+| `--bg` | `#0b0d11` | app background |
+| `--surface` | `#12151b` | cards, sidebar, inspector |
+| `--surface-2` | `#181c24` | inputs, hover, table stripe |
+| `--surface-3` | `#21262f` | skeleton, pressed |
+| `--line` | `#2a303a` | decorative dividers |
+| `--line-control` | `#7a8494` | input and control borders |
+| `--mark-bg` | `#4a3d18` | search-hit highlight |
+| `--mark-fg` | `#eef0f4` | text on a search-hit highlight |
+| `--fg` | `#eef0f4` | primary text |
+| `--fg-muted` | `#c2c8d4` | secondary text |
+| `--fg-subtle` | `#9aa3b2` | tertiary text, placeholders |
+| `--accent` | `#a5a7ff` | primary action, current view |
+| `--accent-hover` | `#c0c1ff` | primary action hover |
+| `--accent-fg` | `#0b0c1a` | text on accent |
+| `--accent-soft` | `#1c1e3a` | selected row, current nav |
+| `--accent-soft-fg` | `#d4d5ff` | text on accent-soft |
+| `--focus` | `#a5a7ff` | focus ring |
+| `--danger` | `#ff7a96` | errors, drift `gone` |
+| `--danger-soft` | `#2c141b` | error background |
+| `--warning` | `#f0b45a` | defects, drift `changed` |
+| `--warning-soft` | `#2a210f` | warning background |
+| `--success` | `#4ad295` | stated, drift `none` |
+| `--success-soft` | `#0e2219` | success background |
+| `--prov-stated` | `#4ad295` | `#stated` |
+| `--prov-inferred` | `#f0b45a` | `#inferred` |
+| `--prov-hunch` | `#e879f9` | `#hunch` |
+| `--author-human` | `#6ec0f5` | human author |
+| `--author-ai` | `#c0a4ff` | AI author |
+| `--drift-none` | `#4ad295` | anchor unchanged |
+| `--drift-changed` | `#f0b45a` | anchor changed |
+| `--drift-gone` | `#ff7a96` | anchor gone |
+| `--drift-unresolved` | `#9aa3b2` | repository or commit missing |
+| `--sea` | `#0e1418` | atlas water |
+| `--land` | `#1a1814` | vault island fill |
+| `--coast` | `#8aa4ae` | island outline |
+| `--vault-org` | `#9bb0c2` | org island ink |
+| `--vault-team` | `#5dcdc0` | team island ink |
+| `--vault-person` | `#d0a6ea` | person island ink |
+| `--vault-agent` | `#8ebcf0` | agent island ink |
+| `--edge-relation` | `#9bb0c2` | typed relation |
+| `--edge-citation` | `#d4bc86` | `src:` citation |
+| `--edge-anchor` | `#4ad295` | `code://` anchor |
+| `--edge-evidence` | `#c0a4ff` | read-set evidence |
+| `--edge-supersedes` | `#f0b45a` | supersedes pointer |
+| `--firing` | `#4fd0dc` | live call highlight |
+| `--hit` | `#f0b45a` | search hit |
+
+`--line` is decorative and is not required to meet 3:1. Every control whose
+boundary is the only cue uses `--line-control`.
+
+### 3.6 WCAG AA contrast, checked
+
+Ratios are WCAG 2.2 relative-luminance contrast, rounded to two decimals.
+Text needs 4.5:1. Graphical marks, focus rings and control borders need
+3:1. Every pair below was computed from the hex values in 3.4 and 3.5.
+
+Light text on the four chrome surfaces:
+
+| Token | bg | surface | surface-2 | surface-3 |
+|---|---:|---:|---:|---:|
+| `fg` `#12141a` | 16.99 | 18.41 | 16.25 | 14.97 |
+| `fg-muted` `#3f4754` | 8.65 | 9.37 | 8.27 | 7.62 |
+| `fg-subtle` `#545c6a` | 6.22 | 6.74 | 5.95 | 5.48 |
+| `accent` `#4338ca` | 7.30 | 7.90 | 6.98 | 6.43 |
+| `accent-soft-fg` `#312e81` | 10.54 | 11.42 | 10.08 | 9.29 |
+| `danger` `#b4233a` | 5.98 | 6.48 | 5.72 | 5.27 |
+| `warning` `#8a4f00` | 6.06 | 6.56 | 5.79 | 5.34 |
+| `success` `#0c6a45` | 6.13 | 6.64 | 5.86 | 5.40 |
+| `prov-stated` `#0c6a45` | 6.13 | 6.64 | 5.86 | 5.40 |
+| `prov-inferred` `#8a4f00` | 6.06 | 6.56 | 5.79 | 5.34 |
+| `prov-hunch` `#86198f` | 7.60 | 8.24 | 7.27 | 6.70 |
+| `author-human` `#0b5f96` | 6.27 | 6.79 | 6.00 | 5.52 |
+| `author-ai` `#5b21b6` | 8.29 | 8.98 | 7.93 | 7.30 |
+
+Dark text on the four chrome surfaces:
+
+| Token | bg | surface | surface-2 | surface-3 |
+|---|---:|---:|---:|---:|
+| `fg` `#eef0f4` | 17.04 | 16.02 | 14.96 | 13.31 |
+| `fg-muted` `#c2c8d4` | 11.58 | 10.89 | 10.16 | 9.04 |
+| `fg-subtle` `#9aa3b2` | 7.64 | 7.19 | 6.71 | 5.97 |
+| `accent` `#a5a7ff` | 8.86 | 8.33 | 7.78 | 6.92 |
+| `accent-soft-fg` `#d4d5ff` | 13.67 | 12.85 | 12.00 | 10.67 |
+| `danger` `#ff7a96` | 7.85 | 7.38 | 6.89 | 6.13 |
+| `warning` `#f0b45a` | 10.54 | 9.91 | 9.25 | 8.23 |
+| `success` `#4ad295` | 10.13 | 9.53 | 8.89 | 7.91 |
+| `prov-stated` `#4ad295` | 10.13 | 9.53 | 8.89 | 7.91 |
+| `prov-inferred` `#f0b45a` | 10.54 | 9.91 | 9.25 | 8.23 |
+| `prov-hunch` `#e879f9` | 7.90 | 7.43 | 6.94 | 6.17 |
+| `author-human` `#6ec0f5` | 9.74 | 9.16 | 8.55 | 7.61 |
+| `author-ai` `#c0a4ff` | 9.26 | 8.70 | 8.12 | 7.23 |
+
+Paired fills:
+
+| Pair | Light | Dark |
+|---|---:|---:|
+| `accent-fg` on `accent` | 7.90 | 8.85 |
+| `accent-soft-fg` on `accent-soft` | 10.09 | 11.39 |
+| `danger` on `danger-soft` | 5.90 | 6.93 |
+| `warning` on `warning-soft` | 6.13 | 8.60 |
+| `success` on `success-soft` | 6.00 | 8.68 |
+| `fg` on `land` | 16.36 | 15.54 |
+| `fg-muted` on `land` | 8.33 | 10.56 |
+| `fg-subtle` on `land` | 5.99 | 6.97 |
+| `mark-fg` on `mark-bg` | 14.32 | 9.33 |
+| `accent-fg` on `accent-hover` | 9.93 | 11.38 |
+| `fg-muted` on `accent-soft` | 8.28 | 9.65 |
+| `fg-subtle` on `accent-soft` | 5.95 | 6.37 |
+| `vault-org` on `land` | 7.30 | 7.92 |
+| `vault-team` on `land` | 6.68 | 9.25 |
+| `vault-person` on `land` | 6.94 | 8.72 |
+| `vault-agent` on `land` | 7.41 | 8.95 |
+| `vault-org` on `sea` | 6.28 | 8.29 |
+| `vault-team` on `sea` | 5.75 | 9.68 |
+| `vault-person` on `sea` | 5.97 | 9.12 |
+| `vault-agent` on `sea` | 6.37 | 9.37 |
+
+Vault names are text, so they are held to 4.5:1. Disabled controls keep
+`--fg-subtle` on `--surface-2` (5.95 light, 6.71 dark) and do not fade
+the text.
+
+Non-text, 3:1 minimum:
+
+| Pair | Light | Dark |
+|---|---:|---:|
+| `focus` on `surface` | 7.90 | 8.33 |
+| `focus` on `bg` | 7.30 | 8.86 |
+| `focus` on `land` | 7.02 | 8.08 |
+| `focus` on `sea` | 6.04 | 8.46 |
+| `prov-stated` on `land` | 5.90 | 9.24 |
+| `prov-inferred` on `land` | 5.83 | 9.61 |
+| `prov-hunch` on `land` | 7.32 | 7.20 |
+| `author-human` on `land` | 6.03 | 8.88 |
+| `author-ai` on `land` | 7.98 | 8.44 |
+| `line-control` on `surface` | 4.05 | 4.84 |
+| `line-control` on `bg` | 3.73 | 5.14 |
+| `line-control` on `surface-2` | 3.57 | 4.52 |
+| `line-control` on `surface-3` | 3.29 | 4.02 |
+| `coast` on `sea` | 5.48 | 7.07 |
+| `coast` on `land` | 6.37 | 6.75 |
+| `edge-relation` on `land` | 7.30 | 7.92 |
+| `edge-citation` on `land` | 6.38 | 9.57 |
+| `edge-anchor` on `land` | 5.90 | 9.24 |
+| `edge-anchor` on `sea` | 5.07 | 9.67 |
+| `edge-evidence` on `land` | 7.98 | 8.44 |
+| `edge-supersedes` on `land` | 5.83 | 9.61 |
+| `firing` on `land` | 5.29 | 9.61 |
+| `firing` on `sea` | 4.55 | 10.06 |
+| `hit` on `land` | 5.83 | 9.61 |
+
+Colour is never the only carrier of provenance, author kind or drift. Each
+has a glyph or a word as well (section 11).
+
+## 4. App frame
+
+The frame is a left sidebar, a top bar, the view, and optional right and
+bottom drawers. The atlas uses the full remaining canvas. Other views sit
+in a column of at most 1120px, except the inspector, which uses the full
+width as a split of note and lineage.
+
+```
++--------+--------------------------------------------------+
+| Mark   | [ Search or jump to...          Cmd K ]  theme  me|
+|        +--------------------------------------------------+
+| Atlas  |                                                  |
+| Search |   view                                           |
+| Inspect|                                                  |
+| Activity                                                  |
+| Review |                                                  |
+| Status |                                                  |
+|        |                                                  |
+| caption|                                                  |
++--------+--------------------------------------------------+
+| time-travel scrubber (atlas and inspector)                |
++-----------------------------------------------------------+
+```
+
+Measurements:
+
+- Sidebar width 240px from 768px viewport width up. Below that the sidebar
+  hides and a tab bar of the six views sits under the top bar.
+- Top bar height 56px. Sidebar brand row 56px, aligned with it.
+- View padding 24px, 16px below 768px.
+- Right inspector drawer 400px, overlay below 1100px.
+- Trace drawer 320px from the bottom when open, 40px when collapsed to its
+  handle.
+- Scrubber 48px, always visible on Atlas and Inspector.
+
+The sidebar lists the six views in the order of section 2, each with its
+icon and title. The current view uses `--accent-soft`, `--accent-soft-fg`, a 2px
+`--accent` bar on the leading edge, and weight 600. Colour is not the
+only cue. The foot of the sidebar holds one sentence: "Every line
+here carries who wrote it, for whom, and on what evidence."
+
+The top bar holds the command-palette trigger (placeholder "Search or jump
+to…", with the platform chord), a Help button that opens the keyboard map,
+the theme switch (`light` / `dark` / `system` as a radio group), and the
+identity chip: actor name, `local` or `hosted`, and the count of vaults
+the caller reads. Hosted mode adds Sign out, which clears the tab token.
+
+A skip link, "Skip to content", is the first focusable element and targets
+`#main`.
+
+Sign-in, starting and unreachable states replace the frame entirely. They
+are specified in section 8.7.
+
+## 5. Command palette
+
+`Cmd+K` on Apple platforms and `Ctrl+K` elsewhere open the palette from
+anywhere, including when focus is in a text field. The same chord closes
+it. The top-bar trigger opens it too.
+
+The palette is a modal dialog, 560px wide, 12vh from the top, `--radius-xl`,
+`--shadow-lg`. It contains:
+
+1. A combobox input, focused on open, placeholder "Search or jump to…".
+2. A listbox of results, grouped.
+3. A footer of keyboard hints.
+
+Empty query, in order:
+
+- Recent notes the person opened this session (at most 5).
+- Go to: the six views.
+- Actions: New observation, New note, Toggle live firing, Open trace drawer.
+- Theme: light, dark, system.
+
+Typed query:
+
+- Commands whose title or keywords contain the query as a substring rank
+  first.
+- Then "Search for …", which opens `/search?q=`.
+- Then live note hits from `search` with `scope: ["notes"]`, `limit: 8`,
+  `verbosity: "detailed"`, debounced 120ms. Concise hits carry no
+  provenance. Each hit shows title or path, vault, author kind and
+  provenance when the hit is a line.
+- Then commands that match only letter by letter.
+
+Facets typed in the palette are passed through to Search. The grammar is
+in section 8.2. The palette does not try to be the full faceted view.
+
+Keyboard inside the palette: Up and Down move, wrapping; Home and End jump;
+Enter runs the active row; Escape closes and restores focus to the element
+that had it; Tab does not leave the dialog. Pointer hover sets the active
+row. A click runs it.
+
+If `search` fails, the palette still lists commands and shows one error row
+with the server's message. It does not close.
+
+## 6. Keyboard map
+
+Chords use Cmd on Apple platforms and Ctrl elsewhere. Printable shortcuts,
+including single-letter keys, `/`, `?`, `+`, `-`, `0`, `[` and `]`, fire
+only when focus is not in an input, textarea or contenteditable, and only
+when character-key shortcuts are on. The keyboard-map dialog has a
+switch, "Character key shortcuts", default on, stored as
+`exograph.shortcuts`. Atlas keys also require the atlas tree or the atlas
+toolbar to have focus. `Cmd+K` and `Escape` always work.
+
+| Key | Action |
+|---|---|
+| `Cmd+K` | Open or close the command palette |
+| `/` | Open the palette with the query empty, Search view focused on its field when already on Search |
+| `?` | Open the keyboard map dialog, when focus is not in a text field |
+| `g` then `a` | Atlas |
+| `g` then `s` | Search |
+| `g` then `i` | Inspector |
+| `g` then `y` | Activity |
+| `g` then `r` | Review |
+| `g` then `t` | Status |
+| `Escape` | Close the topmost overlay; else clear selection; else leave neighbourhood focus |
+| `Cmd+Enter` | Submit the open composer (append, correct, supersede) |
+| Atlas: drag, or Shift+arrows | Pan |
+| Atlas: arrows, Home, End | Move in the vault tree |
+| Atlas: `+` `-` or wheel | Zoom toward the pointer, or toward the centre |
+| Atlas: `0` | Fit every readable vault |
+| Atlas: `f` | Focus the selected note's neighbourhood |
+| Atlas: `[` `]` | Previous or next note in the current folder |
+| Atlas: `Enter` | Open the selected note in the Inspector |
+| Atlas: `l` | Toggle live firing |
+| Atlas: `t` | Toggle the trace drawer |
+| Scrubber: Left Right | Step one tick |
+| Scrubber: `Home` `End` | Oldest tick, or now |
+| Search: Up Down | Move the hit cursor |
+| Search: `Enter` | Open the hit in the Inspector |
+| Inspector: `j` `k` | Next or previous line |
+| Inspector: `c` or `s` | Open the replacement composer for the selected line |
+| Inspector: `e` | Endorse the selected line |
+| Inspector: `n` | New observation on this note |
+| Review: `j` `k` | Next or previous item |
+| Review: `Enter` | Open the item in the Inspector |
+
+`g` starts a 800ms chord. A second key that is not in the table cancels it.
+`?` follows the character-key rule. The keyboard map is also opened from
+the command palette and from a Help button in the top bar. `/` on Search
+focuses the search field; elsewhere it opens the palette.
+
+## 7. Focus management
+
+- One focus ring: 2px solid `--focus`, offset 2px, on `:focus-visible`.
+  Pointer focus does not draw the ring. Keyboard focus always does.
+- Opening a dialog, the palette, or a drawer moves focus into it. Closing
+  restores focus to the control that opened it.
+- Modal dialogs trap Tab. The palette's only tab stop is its input; arrows
+  move the list.
+- Route changes move focus to the view's `h1`, which is `tabIndex=-1`.
+- After a successful append, the inspector shows a provisional row for
+  the new line, marked "Appended (indexing…)", focus moves to that row,
+  and a polite live region says "Appended 1 line to <title>."
+- After a failed append, focus moves to the error summary.
+- The atlas has two coordinated surfaces. The canvas is decorative
+  (`aria-hidden="true"`) and is not a tab stop. The accessible tree,
+  named "Vaults you can read", is the focus target: `role="tree"`,
+  roving tabindex. Vaults, folders and notes are `treeitem` nodes, as
+  section 11 specifies. Arrow keys, Home and End move in the tree; the
+  matching disc draws the focus ring on the canvas. Shift+arrows pan.
+  `[` and `]` move to the previous or next note. Pan and zoom buttons
+  sit in the atlas toolbar and are ordinary tab stops.
+- Focused controls are never covered by the scrubber or the trace drawer.
+  The view uses `scroll-padding-bottom` equal to the scrubber height plus
+  the drawer height when the drawer is open.
+- Disabled controls stay in the tab order when the reason matters (for
+  example Append while the checksum is stale) and use `aria-disabled` with
+  the reason in `aria-describedby`. Otherwise they use the `disabled`
+  attribute.
+
+## 8. Views
+
+### 8.1 Brain Atlas
+
+The atlas is the home view. It draws the caller's readable memory as a map:
+
+- A vault is an island. Fill `--land`, coast `--coast`, name in the vault
+  kind's ink (`--vault-org`, `--vault-team`, `--vault-person`,
+  `--vault-agent`).
+- A top-level folder is a region inside the island, named in small
+  capitals.
+- A derived note is a disc. Radius grows with the square root of its
+  observation count, clamped to 8–22px at zoom 1. A note with no lines is
+  a hollow disc.
+- A source under `sources/` sits on a shelf along the bottom of its
+  vault's island, oldest to newest. A citation edge runs from the note
+  to that shelf cell. Sources the caller cannot read are absent.
+- A code repository the caller's notes anchor to is a reef off the coast,
+  labelled with the repository id.
+
+Edges, drawn only when both ends are readable:
+
+| Kind | Stroke | Glyph at the note |
+|---|---|---|
+| relation (`depends_on`, `owned_by`, …) | `--edge-relation`, 1.25px solid | the `snake_case` type on hover and on selection |
+| `src:` citation | `--edge-citation`, 1.25px dashed | quotation mark |
+| `code://` anchor | `--edge-anchor`, 1.5px solid, square end | angle brackets; a drift mark if drift is not `none` |
+| evidence (read-set) | `--edge-evidence`, 1px dotted | shown when a line is selected |
+| supersedes | `--edge-supersedes`, 1.5px solid, arrow end | arrow toward the replacement |
+
+Citation glyph: a small quotation mark on the note disc, `--edge-citation`.
+Code glyph: angle brackets on the note disc, `--edge-anchor`. Both have
+accessible names (section 11).
+
+Author and provenance on a zoomed-in line mark:
+
+- Shape: circle = human, diamond = AI, hexagon = AI acting for a person.
+- Fill: solid = `#stated`, ring with a core = `#inferred`, dashed ring =
+  `#hunch`.
+- A superseded line is struck through.
+- Bracket corners mean the line is anchored to code.
+
+Layout is deterministic for a given set of readable vaults: the same notes
+keep their places across reloads. A new note takes a free place on its
+folder's ground. Existing notes do not move until the next full reload
+after a vault the caller can read changes size.
+
+**Level of detail at 1,000+ notes**
+
+| Zoom | Drawn |
+|---|---|
+| Fit, below 0.35 | Islands, vault names, note-count badges. No discs, no edges. |
+| 0.35 to 0.70 | Folder regions and note discs. Titles only for the selected note and for folders with fewer than 8 notes. Edges only for the selection and its neighbourhood. |
+| 0.70 to 1.20 | Note titles for discs that have room. Relation and anchor edges for the focused vault. |
+| Above 1.20 | Line marks inside the focused note. Citation and code glyphs on every visible note. |
+
+At 1,000 notes the fit view names every island that has clear sea beside
+it. If two vault names would overlap, the later one in vault-id order is
+hidden until zoom or hover, and its accessible tree item still carries
+the name. Folder names hide before vault names.
+
+Pan and zoom:
+
+- Drag pans. Wheel zooms toward the pointer. Pinch zooms on a trackpad or
+  touch screen. The toolbar also has Pan left, Pan right, Pan up, Pan
+  down, Zoom in, Zoom out and Fit, so no action depends on dragging.
+- A note disc's hit area is at least 24 by 24 CSS pixels, even when the
+  drawn disc is smaller.
+- Zoom range 0.15 to 4. Fit (`0`) chooses the zoom that frames every
+  readable island with 32px of sea.
+- While the pointer or a key is moving the camera, the renderer may reuse
+  the last full frame, translated and scaled, for at most 200ms, then draw
+  a crisp frame. After 130ms of rest it always draws a crisp frame.
+- Neighbourhood focus (`f`) dims everything outside the selected note, its
+  folder, and notes one edge away, and fits that set.
+
+Filters, in a left atlas panel 240px wide, collapsible: vault, folder,
+provenance, author kind, category, drifted anchors, superseded lines.
+Filters hide notes; they do not change layout.
+
+**Time-travel scrubber**
+
+A 48px bar under the canvas. Left: the resolved `as_of`, or "Now". Centre:
+a slider whose ticks are the distinct observation dates of the loaded
+notes, oldest on the left. Right: a date field and "Now".
+
+The scrubber produces dates only. Changing it sets `as_of` on
+`GET /api/graph` and on atlas `search` and `read`, updates the URL, and
+redraws. `links` has no `as_of`. A relation edge is shown when both notes have at
+least one line valid on the chosen date. A citation or anchor edge is
+shown when the observation line that carries it is valid on that date.
+Note `as_of` is valid time: a line is shown when its `valid` range holds
+that date, even if it was written later. Lines whose `valid` range does
+not include that date are omitted. Superseded lines reappear when
+`as_of` is before the replacement. The inspector, if open, reloads the
+same note at that `as_of`. The resolved date comes from `resolved` on
+the graph answer.
+
+While the scrubber is not "Now", a banner with `role="status"` reads
+"Viewing lines valid on <resolved>. Edges are current. Writes are off."
+New observation,
+the replacement action, and Endorse are disabled until the person returns
+to Now. An `as_of` the server rejects as `invalid_argument` leaves the last
+good date in place and shows the server's message. The scrubber ticks
+come from `ticks` on the graph answer.
+
+**Loading the graph**
+
+`search` requires a query and returns lines, not empty notes or folders,
+and `status` counts notes across vaults rather than per vault. The atlas
+therefore loads from `GET /api/graph`, filtered on the server to the
+caller's read reach. The request may carry `as_of`, `vault`, `folder`
+and `cursor`. Without `vault`, the answer lists each readable vault with
+its note count, the reefs, `ticks`, and `resolved`. It carries no edges
+and no notes. With `vault`, it lists that vault's folders, each note
+with the filter fields in section 16, the sources on that vault's shelf,
+and the relation, citation and anchor edges of that vault. `folder`
+limits the note list. The page follows `cursor` until `more` is false.
+Evidence and supersedes edges stay on demand through `links`. It never
+names a vault outside reach. The fit view draws from vault counts. A
+vault's note list is loaded when that vault is focused or zoomed.
+
+The page keeps at most 4 requests in flight and gives a write priority
+over further calls.
+
+The page never requests a vault `GET /api/session` or `status` did not
+list.
+
+### 8.2 Faceted search
+
+Search is a full view, not only the palette. The field is focused on
+arrival when `q` is empty.
+
+Facets, all optional, all reflected in the URL:
+
+| Facet | Maps to |
+|---|---|
+| Query | `search.query` |
+| Mode | `words` (default), `literal`, `regex` |
+| Scope | `notes`, `code`, `commits`, `diffs`. Default notes and code |
+| Provenance | client filter on `line.provenance` after a notes search; also shown as chips |
+| Author | `search.author` (`id`, `kind`, `agent`, `model`, `principal`) |
+| Vault | `search.vault` |
+| Category | `search.kind`, sent only when scope is notes alone |
+| Date | `since`, `until`, `as_of` |
+| Drift | client filter: keep hits whose `line.anchors` contain drift other than `none` |
+| Defect | client filter: keep lines with `provenance: null` or with no sources, no anchors and no unsourced marker |
+
+Facet tokens, in the palette and in the search field:
+
+| Token | Meaning |
+|---|---|
+| `prov:stated` `prov:inferred` `prov:hunch` | provenance |
+| `by:<author id>` | `author.id` when the value is 8 hex digits |
+| `by:agent:<name>` | `author.agent` |
+| `for:<name>` | `author.principal`, the person an agent acted for. This is not `author.person`, which matches a commit author |
+| `vault:<id>` | `search.vault` |
+| `path:<glob>` | `search.path` |
+| `model:<provider/model>` | `author.model` |
+| `cat:<category>` | notes category |
+| `is:human` `is:ai` | author kind |
+| `is:superseded` `is:anchored` `is:drifted` `is:defect` | client filters |
+
+The server's `search` has no provenance, drift or defect argument. The page
+asks for notes at `detailed` and filters those in the client, and says so
+under the facet: "Filtered in this view from <n> hits." When a client
+filter is on, the page keeps fetching pages until it has 20 matching hits
+or has read 5 pages, then offers More.
+
+Results are a list. Each row: scope badge, title or path, vault or
+repository, snippet with the matched words marked, author kind, provenance,
+and a drift or defect mark when present. `superseded_by` shows "superseded"
+on the row.
+
+`skipped`, `unindexed`, `partial`, `cut` and `match: "partial"` each
+produce a banner in the server's terms, never a silent omission.
+
+Empty query with no facets lists nothing and shows the empty state in
+section 9.
+
+Enter on a hit opens `/inspect` for a note line, or a code reader pane for
+a code hit (`read` with the hit's location). The code reader is a panel of
+the Search view: path, commit, verbatim span, and notes that cite it
+(`read` at `detailed`, `cited_by`).
+
+### 8.3 Line-level provenance inspector
+
+`/inspect?vault=&note=&line=` loads `read` with `verbosity: "detailed"` and
+`links` for that note. The layout is two columns: the note on the left,
+the lineage of the selected line on the right.
+
+The note column shows the title, vault, checksum (short), and every
+observation and relation in file order. Each observation row shows:
+
+- category
+- the line text, with `code://` anchors as plain text
+- provenance chip
+- author chip: actor, kind, and "for <person>" when the chain has one
+- written date and observation date
+- superseded mark when `superseded_by` is non-empty
+
+Selecting a line fills the lineage column:
+
+1. **Author.** Full chain, each agent's owner, model and harness with their
+   trust labels, identity trust, author id, origin (`record` or
+   `implicit`).
+2. **Evidence.** Each `src:` source, resolved or not; the unsourced marker
+   if present; each `code://` anchor as a link, with drift, basis and
+   head commit;
+   evidence edges from `links` `kind: ["evidence"]`, labelled "Had read".
+   Only notes the viewer may read are listed. The page says nothing, not
+   even a count, about read-set entries the viewer cannot read. "Had read
+   <n> notes" counts visible notes only.
+3. **Time.** Observation date, `@effective` range, `valid.from` and
+   `valid.to`.
+4. **Replacement.** The `[supersedes]` / `superseded_by` chain, oldest
+   first, each step a link to that line, at most 20 steps with a control
+   to load more. Unresolved pointers say so.
+5. **Cited by.** Lines that point at this one, including endorsements and
+   contradictions, from `links` with `direction: "in"`.
+
+With no line selected, the lineage column says "Select a line to see who
+wrote it, on what evidence, and what replaced it."
+
+Actions on the selected line, when `as_of` is Now and the line's vault is
+in the session's `vaults.write`: one replacement action, Endorse, and New
+observation.
+The replacement action is labelled Supersede when the line is `#inferred`
+or `#hunch`, and Correct otherwise, including when the line has no
+provenance tag. When the vault is read-only, those controls stay visible,
+`aria-disabled`, with the reason "You can read this vault and cannot
+write to it." Section 8.4 specifies the writes.
+
+If `read` returns `truncated`, the inspector loads the next span with
+`lines` set from `next` until the note is complete or the person stops.
+
+`j` and `k` move the selected line. The URL `line` updates.
+
+### 8.4 Human edit and curation
+
+The UI writes only as the signed-in human. Every observation it sends has
+`provenance: "stated"`. The composer never offers `#inferred` or `#hunch`.
+The server enforces the same rule on `/api/note_append`: it refuses the
+write unless the caller is a chain of one, `person:<name>`, refuses any
+other `provenance` with `invalid_argument`, and ignores any `model`
+field. `exograph ui` starts only as a person. The composer heading reads
+"Writing as person:<name>" and shows identity trust. When trust is
+`local`, a line under it says the server applies that identity and does
+not prove it.
+
+Browse calls and write calls do not share a read-set. `POST
+/api/session/new` returns a session id. The page sends it as
+`Exograph-Session`. With no header, the call uses one read session per
+token. Opening a composer creates a write session, which first reads the
+target note and any source the person opens from the composer. The
+server ends that write session after its `note_append` returns. Cancel
+sends `DELETE /api/session/<id>`. A write session also ends after five
+minutes without a request. The session belongs to the credential that
+opened it; another credential gets `404`. Each write session has its own
+write-log file and counts toward the hosted limit of 32 sessions per
+credential line.
+
+**New observation.** Fields: vault (writable vaults, default the caller's
+private vault), note path, category, text, evidence. Evidence is one of:
+one or more sources under the target vault's `sources/` (title, optional
+`at`), one or more `code://` anchors typed into the text, or an
+unsourced marker whose "where" the person fills. The source picker lists
+only that vault's `sources/`. Optional: observation date, `effective_from`,
+`effective_to`. When the path is entered, the page calls `read`. If the
+note exists, the composer keeps its checksum and disables title and type.
+If `read` returns `not_found`, the composer switches to create mode and
+asks for `title` and optional `type`. An existing note sends
+`expected_checksum`. A new note omits it.
+
+**Correct and Supersede.** These are the same write. The button is
+labelled Supersede on an `#inferred` or `#hunch` line, and Correct
+otherwise. Both append a `[supersedes]` line in the original line's own
+vault and note, with that note's `expected_checksum`. The category is
+fixed to `supersedes`. The draft text is the original line with the
+category, `@effective`, provenance tag, stamp, `src:` citations and their
+locators, the unsourced marker, and the trailing observation date
+removed. `code://` anchors and wiki links stay. The draft must include
+`[[<Note Title>#^<line_id>]]`. The original category is shown for
+reference. Evidence from the original line is offered unchecked; the
+person must confirm it. Append stays `aria-disabled`, with the reason,
+until the line has a source, a `code://` anchor, or an unsourced marker.
+The original line is not edited.
+
+**Endorse.** Opens a composer whose category is fixed to `endorsed`. The
+draft text must include `[[<Note Title>#^<line_id>]]`. Evidence follows
+the same rule as a new observation. Append stays `aria-disabled`, with
+the reason, until the line has a source, a `code://` anchor, or an
+unsourced marker.
+
+Every composer shows a preview of the line the server will stamp, with the
+stamp shown as "you, today" because the server writes the stamp. Submit is
+`Cmd+Enter` or the Append button. Each field has a visible label. A failed
+field sets `aria-invalid` and is linked from the error summary.
+
+Errors:
+
+- `stale_checksum`: reload the note, keep the draft, say the note changed,
+  and ask the person to submit again.
+- `invalid_line`: show `reason` next to the field.
+- `invalid_argument`: show the server's message next to the field. Text
+  longer than 2,000 characters is refused before submit.
+- `refused`: say the vault cannot be written.
+- `not_found`: the note or vault is gone, or was never readable.
+
+A write does not update the index immediately. The page sends
+`note_append` at `detailed`. After success, the inspector renders a
+provisional row from `AppendResult.text` and `written[].line_id`, marked
+"Appended (indexing…)", and focuses it. For a replacement, the original
+line shows "Superseded (indexing…)". The page re-reads once a second,
+for up to 15 seconds, until the new line id appears and, for a
+replacement, `superseded_by` includes it, then clears the pending mark.
+The atlas adds the line without moving other notes. If the index has not
+caught up after 15 seconds, the pending mark stays and a Retry control
+re-reads. `exograph ui` takes the indexer lease the same way `serve`
+over stdio does. If another process holds the lease, the page still
+waits for that process to index.
+
+Hand-editing Markdown is not offered. The UI never presents a raw editor
+for a derived note.
+
+### 8.5 Agent Activity and Review Inbox
+
+**Activity** is a chronological list of recent AI writes, newest first.
+`search` orders hits by score and filters notes by the line's own date,
+so it cannot produce this list. Activity loads from `GET /api/activity`,
+built from the catalog `write` table, so abandoned write-log entries are
+left out, filtered to vaults the caller reads, ordered by write time,
+paged. Each row: time, agent, chain, vault, note, category, provenance,
+and the line text. Filters: agent, vault, provenance, date.
+
+A row opens the inspector on that line. "What it had read" opens the
+evidence section.
+
+When M4 lands, a live event that carries `write` makes the page re-fetch
+`GET /api/activity?since=<last t>` and merge the rows. Activity rows are
+not built from the event, because the event carries no line text. A
+second tab, Trace, lists every tool call. Section 8.6 covers the live
+path.
+
+**Review Inbox** is the triage queue. Three groups:
+
+1. Defects: observation lines with no provenance tag, or with no evidence.
+2. Drift: anchors whose drift is `changed`, `gone` or `unresolved`.
+3. Unreviewed inferences: `#inferred` and `#hunch` lines with no
+   `[endorsed]` or `[supersedes]` pointer at them.
+
+The inbox loads from `GET /api/review`, filtered to vaults the caller
+reads. The server returns defect lines, lines whose anchors have drifted
+and are not cleared by the rule below, and `#inferred` or `#hunch` lines
+that no readable `[endorsed]` or `[supersedes]` line points at. The
+sidebar badge is the length of that queue, not `status.vault.drifted`,
+which counts anchors. Each item shows the line, the reason, and Open.
+Endorse and the replacement action are offered only when the vault is
+writable. The replacement action uses the same label rule as the
+inspector: Supersede on an `#inferred` or `#hunch` line, Correct
+otherwise, including when the line has no provenance tag. A defect or
+inference leaves the queue when a later line endorses or supersedes it.
+A drift item leaves when a later `[endorsed]` or `[supersedes]` line
+pointing at it carries a `code://` anchor to the same target whose drift
+is `none`. Otherwise it leaves only when a replacement supersedes it.
+This rule is read from the vault, so rebuilding the index does not bring
+a cleared drift item back. The original line stays in the note; the
+inbox hides it once the queue rule is met. After a write, the item stays
+until the index catches up, as section 8.4 describes.
+
+Empty inbox: "Nothing to review. Defects and drifted anchors will land
+here."
+
+### 8.6 Live neural firing and the trace drawer
+
+M4. Live is off by default. The atlas gains a Live toggle (`l`,
+`aria-pressed`). When on, the page reads `GET /api/events` as a `fetch`
+stream with the `Authorization` header. It does not use `EventSource`,
+which cannot set that header. Each event is a tool call the server
+recorded. The page paints the event within 500ms of the call finishing.
+
+When the viewer's chain is a single identity, an event is delivered only
+when that identity equals the caller's first identity, or the viewer is
+`person:P` and an agent in the caller's chain is owned by that person
+and the chain starts with that agent. When the viewer's chain is longer
+than one, an event is delivered only when the event's chain equals the
+viewer's chain. Sharing a team-owned agent is not enough. Places in the
+event are cut to the viewer's current read reach. `note_append` text and
+`unsourced` are replaced by their length. Any other event is omitted: no
+grey pulse, no tool name, no time. A write into a vault the viewer reads
+may include the new line ids. A refusal is shown only for a call the
+viewer is allowed to see. Before each event, and at least at every 15s
+heartbeat, the server checks the credential, its parents, the chain and
+the reach again. On failure it ends the stream, and the page treats that
+as `401`. Reach cuts use the reach at send time.
+
+Each server process appends its calls to `index/events/<session>.jsonl`,
+mode 0600, capped at the last 1,000 events for that process. These files
+are not part of the rebuilt catalog. The UI process watches the directory
+and merges events by time, with a 100ms polling fallback if the watch
+fails. The UI process assigns `seq`, increasing across the merged files.
+A file is kept for 24 hours after its process ends, so a finished
+session can still be replayed after a reload, and is removed after that.
+`rm -rf index/` loses live history only; vault data is untouched.
+Recording does not wait on the UI. Each subscriber has a bounded queue; a
+slow subscriber is dropped and reconnects. The 500ms budget is measured
+from a stdio or HTTP call finishing to the first paint.
+
+Event fields: `seq`, `t`, `session`, `tool`, `ok`, `ms`, optional
+`via` (`ui` when the call came from this inspector), optional `chain`,
+optional `args_summary` (query or target, cut to 200 characters and to
+the viewer's reach), optional `counts` (`hits`, `edges`, `lines`),
+optional `subject` and `touched` (kind, vault, note, line id, rank,
+repo, path, symbol), optional `write` (vault, note, new line ids).
+`links` sets `subject` to the note or code place the call started from.
+Calls with `via: "ui"` are hidden from Live and the trace unless the
+person turns on "Show my own calls". A heartbeat comment is sent every
+15s.
+`Last-Event-ID` resumes from `seq` when that event is still on disk.
+Live pulses are capped at 3 per second in any one region of the atlas.
+
+| Tool | Atlas |
+|---|---|
+| `search` | Hit notes pulse `--firing` for `--duration-live` |
+| `read` | The note or code reef glows |
+| `links` | Traversed edges animate from the subject to each target |
+| `map`, `symbol`, `history` | The reef or note involved glows |
+| `note_append` | The new line grows in its note; trails run back to evidence nodes from `links` `kind: ["evidence"]` called as the viewer |
+| refused | A short mark at the caller, with the server's message in the drawer, only when the viewer may see that call |
+
+The Live Trace Drawer docks at the bottom, collapsed by default. Collapsed,
+it is a 40px handle with the latest visible call in one line: tool,
+target, result counts, time. Expanded, it is a `role="log"` list of the
+session's steps, named by agent as well as colour, newest at the bottom,
+with `aria-live="off"`. Announcements use the throttled polite region.
+A Pause control stops the list from following new steps; new steps still
+arrive and a count says how many are waiting. Clicking a step focuses its
+places on the atlas. Replay plays the selected session's steps 400ms
+apart (800ms after a write). Replay does not call the tools again; it
+redraws recorded events.
+
+stdio and HTTP agents both appear, because the server records both.
+
+If the event stream drops, the drawer says "Live connection lost" and
+retries with backoff of 1s, 2s, 4s, up to 15s. The atlas stays usable.
+
+Until M4, Live is hidden and Activity uses `GET /api/activity` only.
+
+### 8.7 Status, sign-in, starting, unreachable
+
+Status calls `status` at `verbosity: "detailed"`, because concise lists
+only repositories that are behind. It shows: actor and chain, mode,
+identity trust, vaults read, vaults write, server version, schema,
+indexer role, organisation, note counts, defects, drifted anchors,
+rejected authors, and each repository's indexed commit and lag. Refresh
+re-calls `status`.
+
+Sign-in: the product mark, one heading, one paragraph, a token field, and
+Sign in. Local mode tells the person to open the link `exograph ui`
+printed. Hosted mode asks for the credential token. A rejected token says
+so and keeps the field.
+
+Starting: the mark and "Opening the inspector".
+
+Unreachable: the server could not be reached, the message, and Try again.
+
+## 9. Empty, loading and error states
+
+Every view uses the same three patterns. Loading is a `role="status"`
+region with a visually hidden label and static skeleton bars (pulsing only
+when motion is allowed). Empty is a heading, one sentence, and at most one
+action. Error is `role="alert"`, the server's message, the error code, and
+Try again when a retry can help.
+
+| View | Empty | Loading | Error |
+|---|---|---|---|
+| Atlas | "No notes you can read yet." Action: New note, if the caller can write. | "Loading the atlas" over the canvas, until `/api/graph` returns. | Banner above the canvas; the last good map stays if there is one. |
+| After a write | n/a | "Superseded (indexing…)" on the original line, re-read for up to 15s. | Pending mark stays, with Retry. |
+| Search | No query: "Search notes, code and history." Query with no hits: "No hits for <q>." plus the vaults searched. | "Searching" in the results region. Previous hits stay until the new answer arrives. | Alert above the results. |
+| Inspector | No note: "Pick a note to inspect." Action: Open Search. Unknown note: "That note is not in a vault you can read." No line selected: the lineage sentence in 8.3. | "Loading the note". | Alert in the note column. |
+| Composer | n/a | Append button shows "Appending" and is disabled. | Alert in the composer; draft kept. |
+| Code reader | "This span has no citing notes." | "Reading the span". | Alert in the pane. |
+| Activity | "No agent writes yet." | "Loading activity". | Alert above the list. |
+| Review | "Nothing to review." | "Loading the inbox". | Alert above the queue. |
+| Status | n/a | Skeleton cards. | Alert above the cards; Refresh remains. |
+| Live | "No calls yet. Live firing starts when an agent uses this memory." | "Connecting to live activity". | "Live connection lost", with Retry. |
+| Trace | "No steps in this session." | Same as Live. | Same as Live. |
+| Sign-in | n/a | "Opening the inspector". | Rejected token, or unreachable, with Try again. |
+| Atlas filters | "No notes match these filters." Action: Clear filters. | n/a | n/a |
+
+`not_indexed` says the index cannot answer yet and offers Retry.
+`cursor_expired` restarts the listing from the first page and says so.
+A `401` returns the tab to sign-in. `ambiguous` opens a picker of the
+candidates the server returned, each named by vault and path; the page
+does not add candidates of its own. `403` and `refused` show the server's
+message. `429` shows the message and enables Retry after the
+`Retry-After` delay. `503` says the server is busy and offers Retry.
+An invalid `as_of` is handled as in 8.1.
+
+## 10. Reduced motion
+
+When `prefers-reduced-motion: reduce` is set, or the person turns motion
+off with the Motion switch in the keyboard-map dialog (stored as
+`exograph.motion`, values `system`, `reduce`, `full`):
+
+- Durations are 0ms. The palette and drawers appear without translation.
+- Atlas fly-to jumps. Pan and zoom still follow the hand; only the
+  animated camera is removed.
+- Live firing does not pulse or travel along edges. Hits, reads and writes
+  take a static `--firing` outline for 2s, and the trace drawer still
+  lists the step.
+- Skeleton bars do not pulse.
+- The scrubber jumps between ticks.
+
+Nothing in the product depends on motion to be understood.
+
+## 11. Screen reader labels
+
+- Each view has one `h1`, matching the sidebar title.
+- Nav landmark: "Views". Current link: `aria-current="page"`.
+- Palette: dialog name "Command palette"; input name "Search commands,
+  views and notes"; list name "Commands".
+- Theme switch: radio group "Theme".
+- Atlas tree: `role="tree"`, name "Vaults you can read". Each vault and
+  folder is a `treeitem` with `aria-expanded`, `aria-level`,
+  `aria-setsize` and `aria-posinset`, owning a `role="group"` of
+  children. A vault is named "<id>, <n> notes". A note is named
+  "<title>, <n> lines, <vault>". A selected note's relations are listed
+  as "<type> <target title>". Citation glyph: "Cites a source". Code
+  glyph: "Anchored to code". Drift: "Code anchor changed", "Code anchor
+  gone", or "Code anchor unresolved". The tree may be virtualised.
+- Search and Review results are a list of links. The inspector line list
+  is a listbox with `aria-activedescendant`. Options contain no links.
+  Code anchors are links in the Evidence section.
+- Trace log: `role="log"`, `aria-live="off"`.
+- Below 1100px the inspector drawer is modal and traps focus.
+- Every control has a hit target of at least 24 by 24 CSS pixels.
+- Atlas toolbar buttons: "Pan left", "Pan right", "Pan up", "Pan down",
+  "Zoom in", "Zoom out", "Fit the atlas".
+- Filters panel: region name "Atlas filters".
+- Live toggle: "Live firing", `aria-pressed`.
+- Trace drawer: `role="log"`, name "Live trace". Pause: "Pause the live
+  trace". Replay: "Replay this session".
+- As-of banner: `role="status"`.
+- Lineage headings: "Author", "Evidence", "Time", "Replacement",
+  "Cited by".
+- Activity list: name "Agent writes". Review list: name "Review inbox".
+- Composer: each field labelled; error summary `role="alert"` linked to
+  invalid fields.
+- Provenance chips include the word: "stated", "inferred", "hunch", or
+  "no provenance tag".
+- Author chips include the kind: "human" or "AI", and the chain.
+- Scrubber: slider name "View the brain as of", with `aria-valuetext`
+  equal to the resolved date or "Now".
+- Live region, polite: append success, search hit count, live call summary
+  at most once every 2s.
+- Live region, assertive: write errors and lost live connection.
+- Icon-only buttons have a visually hidden name.
+
+## 12. Performance budgets
+
+Measured on a loopback server, a production build, and a vault of 1,000
+notes and 4,000 lines, in a current desktop browser.
+
+| Budget | Limit |
+|---|---|
+| First load, shell interactive | 1.5s from navigation to the atlas chrome painted and the palette chord working |
+| First load, atlas fit view of 1,000 notes | 3.0s from navigation to the fit view drawn |
+| JavaScript, shell, compressed | 180 KiB |
+| JavaScript, atlas chunk, compressed | 120 KiB |
+| Palette open | 50ms from chord to focused input |
+| Local interaction (select, facet toggle, drawer) | 100ms to the next paint |
+| Search, after the response arrives | 200ms to the results painted |
+| Atlas pan and zoom, 1,000 notes | 60 frames a second; p95 frame at most 16.7ms |
+| Live event | 500ms from the tool call finishing to the atlas and the drawer showing it |
+| Scrubber step | 300ms to the redrawn atlas, after the `as_of` answers arrive |
+
+The shell lazy-loads each view. The atlas draws the fit view from vault
+counts and loads a vault's notes when that vault is focused or zoomed,
+paging the graph until `more` is false. Search debounce is 120ms. The
+page holds at most 2,000 notes in memory. Past that it keeps the rest
+unloaded until a vault is focused, and says how many notes are not
+drawn. A single vault with more than 2,000 notes asks for a folder
+filter and draws the notes of the focused folder.
+
+A live event must not block MCP calls. The page never polls faster than
+once a second except for the event stream.
+
+## 13. Wireframes
+
+### 13.1 Atlas, fit view
+
+```
++--------+----------------------------------------------------------+
+| Atlas  | [ Search or jump to...  Cmd K ]              theme  ada  |
+| Search +----------------------------------------------------------+
+| Inspect| Filters          sea                                     |
+| Activity| vault [x] org     .--------.        .--------.          |
+| Review | vault [x] team     | org    |        | team/  |          |
+| Status | prov  [ ] stated   |  42    |        | platf. |          |
+|        |                    '--------'        |  18    |          |
+|        |                                      '--------'          |
+|        |                                                          |
+|        +----------------------------------------------------------+
+|        | as of [========|Now]  2026-06-01          [Now] [Live]   |
++--------+----------------------------------------------------------+
+```
+
+### 13.2 Atlas, note focused
+
+```
++--------+--------------------------------------+-------------------+
+| Atlas  |  team/platform                       | Refund window     |
+|        |   DECISIONS                          | team/platform     |
+|        |    (o) Refund window  " <>           |                   |
+|        |     | depends_on                     | [decision] stated |
+|        |    (o) Payments Platform             | human  ada        |
+|        |                                      |                   |
+|        |                                      | [Correct]         |
++--------+--------------------------------------+-------------------+
+| as of [================Now]                                       |
++-------------------------------------------------------------------+
+```
+
+### 13.3 Faceted search
+
+```
++--------+----------------------------------------------------------+
+| Search | [ refund window as_of:2026-11-30                      ]  |
+|        | scope notes  prov stated  vault team/platform  drift     |
+|        +----------------------------------------------------------+
+|        | 12 hits in team/platform, org                            |
+|        |                                                          |
+|        | notes  Refund window          team/platform              |
+|        |        The refund window is 30 days                      |
+|        |        stated   human ada                                |
+|        |                                                          |
+|        | notes  Payments Platform      team/platform              |
+|        |        Refunds go through code://...                     |
+|        |        inferred AI           drift changed               |
++--------+----------------------------------------------------------+
+```
+
+### 13.4 Inspector
+
+```
++--------+-------------------------------+--------------------------+
+| Inspect| Refund window                 | Line d7e2abc9b87a        |
+|        | team/platform  sha256:ab12... |                          |
+|        |                               | Author                   |
+|        | [decision] stated             | person:ada               |
+|        | The refund window is 30 days  | kind human  trust local  |
+|        |                               |                          |
+|        | [supersedes] stated           | Evidence                 |
+|        | The window becomes 45 days    | src Payments sync        |
+|        | replaces #d7e2abc9b87a        | Had read  3 visible notes|
+|        |                               |                          |
+|        |                               | Replacement              |
+|        | [New observation]             | superseded by  a1b2...   |
+|        | [Correct] [Endorse]           |                          |
++--------+-------------------------------+--------------------------+
+```
+
+### 13.5 Composer: Correct / Supersede
+
+```
++--------------------------------------------------+
+| Correct line d7e2abc9b87a                        |
+|                                                  |
+| Category  [supersedes]                           |
+| Text      The window becomes 45 days, replacing  |
+|           [[Refund window#^d7e2abc9b87a]]        |
+| Evidence  src:[[Pricing review 2026-11-28]]      |
+| Provenance stated   (fixed)                      |
+| Stamp     you, today                             |
+|                                                  |
+| Preview                                          |
+| - [supersedes] The window becomes 45 days,       |
+|   replacing [[Refund window#^d7e2abc9b87a]]      |
+|   #stated (by:you today) src:[[Pricing review    |
+|   2026-11-28]] (2026-11-28)                      |
+|                                                  |
+|                         [Cancel]  [Append]       |
++--------------------------------------------------+
+```
+
+### 13.6 Agent Activity
+
+```
++--------+----------------------------------------------------------+
+| Activity| Agent writes                         [agent] [vault]    |
+|        |                                                          |
+|        | 14:02  cursor-ada for ada   team/platform                |
+|        |        [fact] inferred  Retries are capped in code://    |
+|        |                                                          |
+|        | 13:51  claude-code for ada  org                          |
+|        |        [decision] inferred  Ship the inspector in M2     |
++--------+----------------------------------------------------------+
+```
+
+### 13.7 Review Inbox
+
+```
++--------+----------------------------------------------------------+
+| Review | 3 defects   2 drifted   5 unreviewed inferences          |
+|        |                                                          |
+|        | DEFECT  no evidence                                      |
+|        | Payments Platform  [note] The whole service was read     |
+|        | [Correct] [Open]                                         |
+|        |                                                          |
+|        | DRIFT  changed                                           |
+|        | Refund window  code://.../RefundService.check_window     |
+|        | [Endorse] [Correct] [Open]                               |
++--------+----------------------------------------------------------+
+```
+
+### 13.8 Live firing and trace drawer
+
+```
++--------+----------------------------------------------------------+
+| Atlas  |  (o) Refund window   <pulse>                             |
+|        |     \____ links ____/                                    |
+|        |  (o) Payments Platform  <glow>                           |
+|        +----------------------------------------------------------+
+|        | TRACE  cursor-ada  search "refund"  4 hits   14:02:11    |
+|        |        cursor-ada  read Refund window        14:02:12    |
+|        |        cursor-ada  links line 7eb7...        14:02:12    |
+|        |        cursor-ada  note_append 1 line        14:02:14    |
+|        |                                      [Replay] [Close]    |
++--------+----------------------------------------------------------+
+```
+
+### 13.9 Command palette
+
+```
++--------------------------------------------------+
+| Search or jump to...                             |
+|--------------------------------------------------|
+| GO TO                                            |
+|   Atlas                                          |
+|   Search                                         |
+| ACTIONS                                          |
+|   New observation                                |
+| NOTES                                            |
+|   Refund window          team/platform           |
+|--------------------------------------------------|
+| Up Down to move    Enter to run    Esc to close  |
++--------------------------------------------------+
+```
+
+### 13.10 Status
+
+```
++--------+----------------------------------------------------------+
+| Status | You                                                      |
+|        | person:ada    local    writes as human                   |
+|        |                                                          |
+|        | Vaults you read     org  team/platform  person/ada       |
+|        | Vaults you write    person/ada  team/platform  org       |
+|        |                                                          |
+|        | Notes 128   Lines 540   Defects 3   Drifted 2            |
+|        |                                                          |
+|        | Repository                 Ref    Indexed     Freshness  |
+|        | example.test/acme/payments HEAD   3c9d0e1f2a  up to date |
++--------+----------------------------------------------------------+
+```
+
+### 13.11 Sign-in
+
+```
++--------------------------------------+
+| Exograph                             |
+| Sign in to the inspector             |
+| Open the link exograph ui printed,   |
+| or paste your credential token.      |
+| Token  [                          ]  |
+|                        [ Sign in ]   |
++--------------------------------------+
+```
+
+### 13.12 Narrow layout
+
+```
++--------------------------------------+
+| [ Search or jump to... ]      ada    |
+| Atlas Search Inspect Activity ...    |
+|                                      |
+| view                                 |
+|                                      |
++--------------------------------------+
+```
+
+### 13.13 As-of banner
+
+```
+| Viewing lines valid on 2026-06-01. Edges are current. Writes are off. |
+```
+
+### 13.14 Composer: New observation
+
+```
++--------------------------------------------------+
+| New observation                                  |
+| Writing as person:ada   trust local              |
+|                                                  |
+| Vault     [person/ada]                           |
+| Note      notes/refunds.md                       |
+| Category  [decision]                             |
+| Text      The refund window is 30 days           |
+| Evidence  src:[[Pricing review 2026-11-28]]      |
+| Provenance stated   (fixed)                      |
+| Stamp     you, today                             |
+|                                                  |
+|                         [Cancel]  [Append]       |
++--------------------------------------------------+
+```
+
+### 13.15 Code reader
+
+```
++--------+----------------------------------------------------------+
+| Search | payments/src/refund.rs   commit 3c9d0e1f2a               |
+|        |                                                          |
+|        |  40  pub fn check_window(days: u32) -> bool {            |
+|        |  41      days <= 30                                      |
+|        |  42  }                                                   |
+|        |                                                          |
+|        | Cited by                                                 |
+|        |   Refund window   team/platform   stated                 |
++--------+----------------------------------------------------------+
+```
+
+### 13.16 Keyboard map
+
+```
++--------------------------------------------------+
+| Keyboard map                                     |
+| Character key shortcuts  [on]                    |
+| Motion                   [system]                |
+|                                                  |
+| Cmd K     Command palette                        |
+| /         Search                                 |
+| ?         This map                               |
+| g a       Atlas                                  |
+| j k       Next or previous line                  |
+| c or s    Replace the selected line              |
+|                                                  |
+|                                      [Close]     |
++--------------------------------------------------+
+```
+
+### 13.17 Composer: Endorse
+
+```
++--------------------------------------------------+
+| Endorse line d7e2abc9b87a                        |
+|                                                  |
+| Category  [endorsed]                             |
+| Text      Still the current window, see          |
+|           [[Refund window#^d7e2abc9b87a]]        |
+| Evidence  src:[[Pricing review 2026-11-28]]      |
+| Provenance stated   (fixed)                      |
+| Stamp     you, today                             |
+|                                                  |
+|                         [Cancel]  [Append]       |
++--------------------------------------------------+
+```
+
+## 14. Transport and authentication
+
+- Pages and `/api/*` accept an `Origin` only when its host and port equal
+  the validated `Host`, and its scheme is `http` or `https`. Any other
+  `Origin` is refused. `/mcp` keeps refusing every `Origin`.
+- Page assets are served without a token, because a browser cannot send
+  `Authorization` on navigation. The `Host` and `Origin` checks still
+  apply. Pages hold no vault data.
+- The same `Host` check, `401`, `429` and session limits as the HTTP MCP
+  server apply to `/api/*` and `/api/events`.
+- The local token and the hosted credential travel only in
+  `Authorization: Bearer`. The server sends
+  `Referrer-Policy: no-referrer`.
+- `/api/events` is read with `fetch`, not `EventSource`.
+- Content security policy: `default-src 'self'; script-src 'self';
+  style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors
+  'none'; base-uri 'none'`.
+- `GET /api/session` returns the API version, server name and version,
+  mode, caller actor, chain and identity trust, the vaults the caller
+  reads and writes, and the tools served under `/api/<tool>`.
+
+## 15. Issue 34 acceptance, as the UI meets it
+
+| Criterion | Where this spec meets it |
+|---|---|
+| Single binary serves the UI | Sections 1 and 14: same origin, embedded assets, loopback `exograph ui`, token after `#token=`. |
+| Every UI write is `note_append` with human provenance, `#stated` | Sections 1 and 8.4: the page and the server both require a person chain and `#stated`. |
+| Human edit: stated observations, Correct and Supersede | Section 8.4: one replacement write, draft stripped of stamp tokens, `[[Title#^line_id]]`. |
+| `/api/*` and `/api/events` match MCP vault rules | Sections 1, 8.1, 8.6 and 14: unreadable vaults are absent; events follow the chain rule and recheck reach. |
+| Live stdio and HTTP calls under 500ms | Sections 8.6 and 12. |
+| Trace drawer and replay | Section 8.6: drawer fields match the event schema; replay redraws recorded events. |
+| Time-travel `as_of` | Section 8.1: scrubber, valid time, writes off while not Now. |
+| Agent Activity and Review Inbox | Section 8.5 and the routes in section 16. |
+| Disposable index loses no vault data | The page stores only theme, motion and shortcut preferences. Event files sit outside the rebuilt catalog. During a rebuild the page shows `not_indexed` and does not treat a cached note as truth. |
+| Keyboard, focus, contrast, reduced motion, empty/loading/error | Sections 3.6, 6, 7, 9, 10 and 11. |
+| Atlas at 1,000+ notes, Cmd+K, provenance inspector | Sections 5, 8.1, 8.2 and 8.3. |
+
+## 16. Routes the views need
+
+These routes are part of the UI contract. Each is filtered by the caller's
+vault reach, the same way MCP is. Answers are at most 256 KiB and may
+carry `cut: true`. Errors use the contract error body. `POST /api/<tool>`
+returns the tool's result JSON, not the MCP envelope. A tool error maps
+to the HTTP status of that error code.
+
+| Route | Used by | Answer |
+|---|---|---|
+| `GET /api/session` | frame, sign-in | caller, mode, readable and writable vaults |
+| `POST /api/session/new` | composer | `{ "session": "<id>" }` |
+| `DELETE /api/session/<id>` | composer cancel | empty success |
+| `POST /api/<tool>` | every view | the MCP tool result |
+| `GET /api/graph` | Atlas | readable vaults, folders, notes, sources, reefs, edges, ticks |
+| `GET /api/activity` | Activity | AI writes from the catalog `write` table, newest first |
+| `GET /api/review` | Review | defects, drifted lines, unreviewed inferences |
+| `GET /api/events` | Live, Trace | server-sent events, filtered as in 8.6 |
+
+`GET` routes take their query object as query parameters.
+
+```ts
+type Session = {
+  api: 1;
+  server: { name: "exograph"; version: string };
+  mode: "local" | "hosted";
+  caller: { actor: string; chain: string[]; identity_trust: "local" | "credential" };
+  vaults: { read: string[]; write: string[] };
+  tools: string[];
+};
+
+type GraphQuery = { as_of?: string; vault?: string; folder?: string; cursor?: string };
+type GraphNote = { vault: string; path: string; title: string; lines: number;
+                   valid_lines: number; cites: boolean; anchored: boolean;
+                   prov: { stated: number; inferred: number; hunch: number; none: number };
+                   kinds: { human: number; ai: number };
+                   categories: string[]; drifted: number; superseded: number };
+type Graph = { vaults: { id: string; notes: number; folders?: { path: string; notes: GraphNote[] }[];
+                         sources?: { path: string; title: string }[] }[];
+               reefs: { repo: string }[];
+               edges: { kind: "relation" | "citation" | "anchor"; name?: string;
+                        from: { vault: string; note: string }; to: { vault?: string; note?: string; repo?: string } }[];
+               ticks: string[]; resolved?: { input: string; date: string };
+               more: boolean; cursor?: string; cut?: true };
+
+type ActivityQuery = { cursor?: string; limit?: number; agent?: string; vault?: string;
+                       provenance?: "stated" | "inferred" | "hunch"; since?: string; until?: string };
+type Activity = { writes: { t: string; write_id: string; author: Author; vault: string; note: string;
+                            lines: { line_id: string; category: string; provenance: string | null; text: string }[] }[];
+                  more: boolean; cursor?: string; cut?: true };
+
+type ReviewQuery = { kind?: "defect" | "drift" | "inference"; cursor?: string; limit?: number };
+type Review = { total: number; items: { kind: "defect" | "drift" | "inference"; vault: string; note: string;
+                                        line_id: string; reason: string; text: string;
+                                        provenance: "stated" | "inferred" | "hunch" | null }[];
+                more: boolean; cursor?: string; cut?: true };
+
+type Place = { kind: string; vault?: string; note?: string; line_id?: string; rank?: number;
+               repo?: string; path?: string; symbol?: string };
+type Event = { seq: number; t: string; session: string; tool: string; ok: boolean; ms: number;
+               via?: "ui"; chain?: string[]; args_summary?: string;
+               counts?: { hits?: number; edges?: number; lines?: number };
+               subject?: Place; touched?: Place[];
+               write?: { vault: string; note: string; line_ids: string[] } };
+```
+
+`Author` is the contract author object. `POST /api/session/new` takes an
+empty JSON object and returns `{ "session": "<id>" }`. The page sends
+the id as `Exograph-Session`. `DELETE /api/session/<id>` ends a write
+session. Graph without `vault` returns vault counts, reefs, ticks and
+`resolved`, with empty `edges` and no note lists. With `vault`, it
+returns that vault's folders, notes, sources and edges, paged by
+`cursor`.
+
+Tool error codes map to HTTP status:
+`invalid_argument` 400, `refused` 403, `not_found` 404,
+`not_indexed` 409, `ambiguous` 409, `stale_checksum` 409,
+`invalid_line` 422, `cursor_expired` 410, `internal` 500. Transport
+failures stay 401, 413, 415, 429 and 503.
+
+## 17. Implementation notes
+
+- Token names in section 3 are the names components use.
+- Do not introduce a colour that is not in section 3.
+- Breakpoints: 768px (sidebar becomes a tab bar) and 1100px (inspector
+  drawer overlays). Z-index: canvas 0, frame 10, drawer 20, palette 40,
+  skip link 50.
+- Icons are inline SVG in the bundle.
+- Do not show a vault `GET /api/session` or `status` did not list.
+- Do not offer a write while `as_of` is set.
+- Do not send `provenance` other than `stated` from the UI.
+- Keep the content security policy in section 14.
+- Tests cover: contrast of the token sheet, palette keyboard, focus
+  restore, atlas level of detail at 1,000 notes, scrubber disabling
+  writes, composer sending `#stated` and `expected_checksum`, event
+  filtering, and the empty, loading and error states of each view.
+
+## 18. Contract changes this UI needs
+
+The contract is frozen. These deltas need a decision note and rows in
+contract section 7.8 before the matching server work lands:
+
+- Same-origin `Origin` is accepted on UI pages and `/api/*`.
+- Local UI identity over HTTP is labelled `local`, as stdio is.
+- `exograph ui`, `serve --http --ui`, and the routes in section 16.
+- `Exograph-Session`, `POST /api/session/new` and
+  `DELETE /api/session/<id>`, with the binding and expiry in section 8.4.
+- The HTTP status for each tool error code, as section 16 lists.
+- `/api/note_append` refuses a caller that is not a person chain of one,
+  and refuses provenance other than `stated`.
+- Live events are recorded outside the rebuilt catalog, as section 8.6
+  says. A stream rechecks the credential and reach before each event.
