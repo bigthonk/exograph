@@ -70,6 +70,7 @@ fn tag(
 }
 
 /// Encrypts `data` in place and returns the tag over `aad` and the ciphertext.
+/// A message that needs more than `2^32` blocks returns `TooLong` and leaves `data` as it was.
 #[total]
 pub fn seal(
     key: &[u8; KEY_LEN],
@@ -79,11 +80,17 @@ pub fn seal(
 ) -> Result<[u8; TAG_LEN], AeadError>
     ensures too_long {
         specs.blocks_for (length «data».old) > 4294967295
-            → («data».new ≡ «data».old)
+            → («data».new ≡ «data».old × result ≡ Err types.TooLong)
     }
     ensures sealed {
         specs.blocks_for (length «data».old) ≤ 4294967295
-            → «data».new ≡ specs.xor_stream key.now 1 nonce.now «data».old
+            → («data».new ≡ specs.xor_stream key.now 1 nonce.now «data».old
+                × result
+                    ≡ Ok
+                        (specs.aead_tag
+                            (take 32 (specs.chacha20_block key.now 0 nonce.now))
+                            aad.now
+                            «data».new))
     }
 {
     if chacha20::xor_in_place(key, 1, nonce, data).is_err() {
@@ -93,8 +100,9 @@ pub fn seal(
 }
 
 /// Checks `received` against `aad` and the ciphertext in `data`, then decrypts `data` in
-/// place. The tags are compared in constant time, and nothing is decrypted unless they
-/// match: on any error `data` is left as it was.
+/// place. The tags are compared in constant time. A tag that differs returns `BadTag`.
+/// A matching tag on a message that needs more than `2^32` blocks returns `TooLong`.
+/// On either error `data` is left as it was.
 #[total]
 pub fn open(
     key: &[u8; KEY_LEN],
@@ -109,7 +117,26 @@ pub fn open(
                 (take 32 (specs.chacha20_block key.now 0 nonce.now))
                 aad.now
                 «data».old
-            → «data».new ≡ «data».old
+            → («data».new ≡ «data».old × result ≡ Err types.BadTag)
+    }
+    ensures accepted {
+        received.now
+            ≡ specs.aead_tag
+                (take 32 (specs.chacha20_block key.now 0 nonce.now))
+                aad.now
+                «data».old
+            × specs.blocks_for (length «data».old) ≤ 4294967295
+            → (result ≡ Ok tt
+                × «data».new ≡ specs.xor_stream key.now 1 nonce.now «data».old)
+    }
+    ensures too_long {
+        received.now
+            ≡ specs.aead_tag
+                (take 32 (specs.chacha20_block key.now 0 nonce.now))
+                aad.now
+                «data».old
+            × specs.blocks_for (length «data».old) > 4294967295
+            → («data».new ≡ «data».old × result ≡ Err types.TooLong)
     }
 {
     let expected = tag(key, nonce, aad, data);

@@ -10,6 +10,8 @@ The crate is not `#![total]`, so the tests can `assert!` and call the Rust twin.
 - `xor_in_place` equals the RFC keystream XOR, and refuses a counter that would pass `2^32` blocks.
 - Poly1305 `poly1305` equals the RFC 8439 polynomial: clamped `r`, the message blocks with the `0x01` byte, and `s`, reduced modulo `2^128`.
 - AEAD `tag` equals RFC 8439 section 2.8: the one-time key is the first 32 bytes of block 0, and the MAC input is the padded additional data, the padded ciphertext, and both lengths as little-endian 64-bit words.
+- `seal` returns that tag and replaces the buffer with the RFC keystream XOR, or returns `TooLong` and leaves the buffer unchanged when the message needs more than `2^32` blocks.
+- `open` returns `BadTag` and leaves the buffer unchanged when the received tag differs from that RFC tag. When the tag matches, it decrypts the buffer, or returns `TooLong` and leaves the buffer unchanged if the message is too long.
 - `ct_eq` and `ct_eq_tag` return true exactly when the two byte strings are equal. The comparison walks every byte and combines the differences with `black_box`, so the source has no data-dependent branch.
 
 ## Constant time
