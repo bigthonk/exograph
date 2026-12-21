@@ -19,7 +19,11 @@ bazel run   //rt/crates/exo_diff:exo_diff_rt.dev
 `proved = False` or by weakening a contract.
 
 - `hunks_apply(old, new, hunks)` equals `specs.reconstructs`. Applying those hunks to the
-  old lines yields the new lines exactly when the result is true.
+  old lines yields the new lines exactly when the result is true. This is the
+  functional spec of a hunk list. `specs.check_hunk` also asks that every hunk changes at
+  least one line, that the hunks come in order, and that the gaps before them hold the
+  same unchanged lines on both sides. A hunk after the first needs at least one
+  unchanged line before it. So the hunks do not overlap or touch, as the twin's do not.
 - `diff_lines` ensures `specs.reconstructs old new result`. The hunks it returns rebuild
   the new lines from the old lines. `diff_lines_limited` ensures the same of
   `result.hunks`.
@@ -44,6 +48,23 @@ bazel run   //rt/crates/exo_diff:exo_diff_rt.dev
   (`progress`), and that with no change it passes the whole hunk on (`drained`), so two
   `prove!`s replace the runtime checks there. `Post::next_hunk` moves the unchanged
   offset or the removed-side cursor.
+- Four fallbacks that the first total port added are proved unreachable, and are gone
+  from the code:
+  - `hunks_of` keeps `i ≤ j + |removed|` and `j ≤ i + |added|`, with one cursor still
+    within its side. Its cursors are then at most `|removed| + |added|`, so `i += 1`
+    and `j += 1` cannot overflow.
+  - `slide_down` ensures `still`: when it returns `false`, the run stays where it was.
+    `Post::run`'s inner loop keeps the run fixed while `down_steps ≡ 0`. A changed
+    size therefore follows a slide down, and `prove! { 0 < down_steps }` replaces the
+    `Internal` check.
+  - A Myers search keeps `specs.search_ok`: `dmin ≤ kmin ≤ kmax ≤ dmax` in a box at least
+    two wide. `new_search` establishes it, `next_d` keeps it, and `split` carries it in
+    its loop invariant. `split` and `new_search` require both sides of the box to be
+    non-empty, which `Myers::run` has checked before it calls `split`. `step` requires
+    `kmin ≤ kmax`, so its `kmax < kmin` check is gone.
+  - `blame_since` tests `walked >= max_commits` before it adds one. That is the twin's
+    test, which adds one first and then tests `walked > max_commits`. The count then
+    stays below `max_commits`, so the add cannot overflow, and the overflow cut is gone.
   The test functions in `tests.rt` and `differential.rt`, and their helpers that may
   panic, are `#[partial]` because a failing test panics.
 - `diff_lines_limited` ensures `result.work ≤ limits.max_work`. That bound holds
@@ -66,6 +87,13 @@ bazel run   //rt/crates/exo_diff:exo_diff_rt.dev
   middle, which it compares with `max_lines`, is no longer than both token lists
   together, and `intern` ensures those token lists hold one token per line of each
   content.
+- The converse holds on the tokens. `raw_diff` ensures `lines_fit`: without a
+  `Cut::Lines`, under `Some(m)`, the token lists have common ends that leave at most `m`
+  tokens between them, both sides together (`specs.fits_after_ends`,
+  `specs.common_ends`). Equivalently, when every common prefix and suffix leaves more
+  than `max_lines` tokens in the middle, the result is `Cut::Lines`. The loops keep
+  `take prefix before ≡ take prefix after` and the matching `drop` of the suffix.
+  `elem` ensures `got`: the value it returns is the element at the index.
 - `blame` ensures that an `Ok` answer to a `Some([first, last])` span has
   `0 < first ≤ last`. Any other span is refused with `BadSpan` or an earlier error.
 
@@ -139,17 +167,11 @@ tests, the results match the twin.
   overflowing.
 - Where the twin would loop forever, overflow, or panic, the `#![total]` port stops
   with `Stop::Internal` (seen as `Cut::Internal` or `BlameError::Internal`), or stops
-  early. `Post::next_hunk` returns `Internal` when neither cursor would move
-  (`src/post.rt`); the twin would loop forever. `Post::run` returns `Internal` when the
-  size changed with no slide down. Nothing moves the hunk without a slide down, so the
-  sizes are then equal and the loop has already ended: that check is unreachable by
-  construction, though not proved so. Myers `step`
-  returns `Internal` when `kmax < kmin`, where the twin returns `Step::Nothing` without
-  spending (`src/myers.rt`). `hunks_of` returns the hunks so far if a cursor would
-  overflow. `blame_since` returns the commit-limit cut if its commit counter would
-  overflow, where the twin panics. These checks are believed unreachable on any input
-  the twin finishes, but none is proved unreachable. The `process_changes` checks were
-  proved unreachable and are now `prove!`s.
+  early. One such check is left. `Post::next_hunk` returns `Internal` when neither
+  cursor would move (`src/post.rt`); the twin would loop forever. That needs marks
+  whose unchanged lines do not pair up, which a unit test builds by hand. The
+  `process_changes`, `hunks_of`, `Post::run`, Myers `step`, and `blame_since` checks
+  were proved unreachable and removed (see "Proved").
 
 ## Split
 
@@ -168,13 +190,19 @@ differential tests are what checks them:
   indent passes are not themselves proved to produce those hunks. A spec of that
   algorithm would restate the passes, and the tactic does not unfold them into the
   hunk list.
-- `diff_lines_limited` ensures the work bound, the `Cut::Lines` work clause, and that a
-  `Cut::Lines` result is over the line limit. It does not ensure the converse: the
-  limit is compared with the lines between the common start and end, which `raw_diff`
-  finds by comparing tokens, and `intern` is not proved to give equal lines equal
-  tokens. It does not ensure that `cut` and `work` match the twin. It ensures that a
-  `Cut::Work` result spent the whole budget, but not the converse, that a diff whose
-  budget ran out is reported as `Cut::Work`. When the contents are equal, `intern` fits, and the
+- The converse of the line cut is proved on tokens (`raw_diff`'s `lines_fit`), not on
+  lines. `diff_lines_limited` cannot state it in terms of `split_lines`. Lifting it
+  needs `intern` to be sound: equal tokens stand for equal lines. `intern_hashed` and
+  `intern_sorted` are only proved to give one token per line.
+- The converse of the work clause is false. `Cut::Work → work ≡ max_work` is proved,
+  but `work ≡ max_work` does not imply `Cut::Work`. A budget of exactly the work a diff
+  needs is spent to 0 and gives no cut. `assert_cut_boundaries` in
+  `src/differential.rt` checks that edge, and the line-limit edge, against the twin.
+  What is true is that `Cut::Work` comes from a refused spend: every pass ensures
+  `drained`, and no other code builds `Stop::Work`. That is not a property of the result
+  alone, so it is not a clause.
+- `diff_lines_limited` does not ensure that `cut` and `work` match the twin. When the
+  contents are equal, `intern` fits, and the
   algorithm already returned no hunks, `checked_diff` leaves `cut` as the algorithm
   set it, including `Cut::Work` when `max_work` is 0. The differential tests compare
   `cut` and `work` with the twin.
@@ -182,8 +210,14 @@ differential tests are what checks them:
   clause above, and `blame_since` has none. The walk's answer depends on the caller's
   `History`, and a contract cannot call that trait, so the rows cannot be stated in
   terms of the history.
-- The other `Stop::Internal` checks that make the loops total (listed under
-  "Differences from the twin") are not proved unreachable.
+- `Post::next_hunk`'s `Internal` check is not proved unreachable. It is reachable from
+  `postprocess` on marks whose unchanged lines do not pair, and a unit test builds such
+  marks. A proof that the diff never reaches it needs two invariants. First, the
+  histogram and Myers passes leave as many unchanged lines on each side, in pairs.
+  Second, the slides in `Post::run` keep the unchanged lines after the two cursors in
+  step. Neither the passes nor the slides carry such a fact today.
+- The hunks are proved to rebuild the new lines, but not to equal the twin's histogram
+  hunks; see the first open goal.
 
 ## Library gaps
 
@@ -199,6 +233,7 @@ differential tests are what checks them:
 
 ## Size
 
-About 3768 lines of code, 1664 lines of tests, 153 lines of specs, and 4233 lines of
+About 3779 lines of code, 1695 lines of tests, 175 lines of specs, and 4335 lines of
 proofs. The latest proved build exited 0 in 11s, rechecking only the changed functions.
-The full proved build before that took 37.50s. The test target exited 0.
+The full proved build before that took 37.50s. The test target exited 0 with 30 tests
+passed.

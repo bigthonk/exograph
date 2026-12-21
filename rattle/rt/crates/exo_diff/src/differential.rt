@@ -291,6 +291,8 @@ fn differential_limits_and_binary() {
     assert_eq!(native.work, twin.work);
 
 
+    assert_cut_boundaries();
+
     let mut bytes = Vec::new();
     let mut i = 0;
     while i < 9000 {
@@ -1023,4 +1025,33 @@ fn differential_blame() {
         }
         _ => panic!("a merge with equal commit times should blame on both sides"),
     }
+}
+
+#[partial]
+#[unconfined]
+fn limited_both(max_lines: usize, max_work: u64) -> (Option<u8>, u64) {
+    let old = b"a\nb\nc\nd\ne\nf\ng\nh\n";
+    let new = b"a\nB\nc\nD\ne\nF\ng\nH\n";
+    let native = diff_lines_limited(old, new, Limits { max_lines, max_work });
+    let twin = exo_diff::diff_lines_limited(old, new, exo_diff::Limits { max_lines, max_work });
+    assert_eq!(native_hunks(&native.hunks), twin_hunks(&twin.hunks));
+    assert_eq!(native_cut(native.cut), twin_cut(twin.cut));
+    assert_eq!(native.work, twin.work);
+    (native_cut(native.cut), native.work)
+}
+
+/// The edges of both cuts, against the twin. A budget of exactly the work a diff needs is
+/// spent to 0 with no cut, so `work == max_work` does not imply `Cut::Work`; one step
+/// less gives `Cut::Work`. A line limit of exactly the middle (here the 7 + 7 lines after
+/// the common first line) is no cut; one less is `Cut::Lines`.
+#[partial]
+#[unconfined]
+fn assert_cut_boundaries() {
+    let (cut, needed) = limited_both(Limits::DEFAULT.max_lines, Limits::DEFAULT.max_work);
+    assert_eq!(cut, None);
+    assert!(needed > 0);
+    assert_eq!(limited_both(Limits::DEFAULT.max_lines, needed), (None, needed));
+    assert_eq!(limited_both(Limits::DEFAULT.max_lines, needed - 1), (Some(1), needed - 1));
+    assert_eq!(limited_both(14, Limits::DEFAULT.max_work), (None, needed));
+    assert_eq!(limited_both(13, Limits::DEFAULT.max_work), (Some(0), 0));
 }
