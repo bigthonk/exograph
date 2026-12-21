@@ -1,6 +1,7 @@
--- Which files depend on which (csr.rt: file_rows, file_pairs, distinct, turned): the rows
--- cut from the distinct file pairs and from the same pairs turned round are each other's
--- transpose.
+-- Which files depend on which (csr.rt: file_rows, file_pairs, distinct, turned).
+-- `file_pairs` gives exactly the pairs of files an edge joins (`Joins`), and `distinct` each
+-- once in ascending order. The `dep` rows cut from them hold exactly those pairs and ascend
+-- strictly, and the rows cut from the same pairs turned round (`use`) are their transpose.
 from RattleGenerated.Prelude use ThisTarget
 mod Files ⦃this_target : ThisTarget⦄ where
 

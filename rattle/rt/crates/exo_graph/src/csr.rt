@@ -11,8 +11,10 @@
 //! string, file, forward and reverse offsets start at 0, ascend and end at the length of
 //! what they index, every edge target is a symbol, and the reverse rows are the transpose
 //! of the forward rows. The derived rows carry theirs too: the enclosing rows hold exactly
-//! the sites inside each symbol, `by_name` holds each symbol once, the file rows `dep` and
-//! `use` are each other's transpose, and the directory tables are in range.
+//! the sites inside each symbol, `by_name` holds each symbol once, `dep` row `f` holds
+//! exactly the other files that an edge from `f` reaches, once each and in ascending order,
+//! `use` is its transpose, and the directory tables are in range. Every id in a record is in
+//! range (`ids`).
 
 ghost { from std.List use Perm };
 ghost { from native.List use get_elem? };
@@ -730,7 +732,9 @@ fn edge_pairs(fwd_off: &[u32], fwd_dst: &[u32], sym_count: usize) -> Vec<u64>
 
 /// Which files depend on which, both ways: row `f` of `dep` holds the files that `f` has
 /// an edge into, and row `g` of `use` the files with an edge into `g`, each once and in
-/// ascending order. The two are each other's transpose.
+/// ascending order. The two are each other's transpose. The contract states what `dep`
+/// holds, that its rows ascend strictly, and the transpose; that `use` rows ascend is not
+/// stated (it holds because they are cut from sorted distinct words).
 #[total]
 fn file_rows(p: &Primary) -> (Vec<u32>, Vec<u32>, Vec<u32>, Vec<u32>)
     ensures { length result.0 ≡ length p.now.files + 1 }

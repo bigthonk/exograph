@@ -178,8 +178,9 @@ length (see Differences).
 - **What the derived rows mean.** The ghost invariant gives the enclosing rows their meaning
   (site `s` is in row `d` exactly when it lies in `d`), and `by_name` is a permutation. It does
   not state:
-  - that a row of the enclosing or reverse rows names each entry once, or ascends (the `dep`
-    rows are proved to);
+  - that a row of the enclosing, reverse or `use` rows names each entry once, or ascends. The
+    `dep` rows are proved to (`RowsAscend`); `use`, their transpose, holds the same pairs but
+    its order is not stated;
   - that `by_name` ascends by `(name, node)`, or that `file_dir` and `dir_file` number the
     directories of the paths in name order.
 
@@ -214,8 +215,10 @@ length (see Differences).
   `key * 2^32 + value` where the twin sorts `(u32, u32)` tuples; the order is the same.
   `enclosing_rows` keeps the sites whose `enclosing` is below the symbol count, where the twin
   keeps those whose `enclosing` is not `NONE`. The `ids` invariant makes every `enclosing` a
-  symbol or `NONE`, so the two tests keep the same sites. `file_pairs` indexes `sites[s].file`
-  and `syms[d].file` directly, which the `forward` and `ids` invariants keep in bounds.
+  symbol or `NONE`, so the two tests keep the same sites. `file_pairs` indexes `sites[s]` and
+  `syms[fwd_dst[at]]` directly, as the twin does; the `forward` invariant keeps both in bounds,
+  and `ids` makes each `.file` a file. (Before the `ids` invariant, the native loop also tested
+  both files against the file count, and `distinct` stopped at `2^32 - 1` pairs.)
 
   `primary()` also checks that there are fewer than `2^32 - 1` files. Both callers already
   ensure that: `decode` rejects `NONE` as a count, and `normalise` stops at `LIMIT`.
