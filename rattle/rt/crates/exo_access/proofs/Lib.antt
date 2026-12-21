@@ -26,8 +26,8 @@ pub mod Texts
 
 from Rattle.exo_access_rt.crate.proofs.Lines use line-step
 from Rattle.exo_access_rt.crate.proofs.Texts use
-    ascii_utf8, get_map, id_ascii, names_at, pieces_chain, take_all, take_next, vault_cases, vault_kind_back
-from Rattle.exo_access_rt.specs.Texts use all_ascii, id_text, pieces, vault_kind_text
+    all_names_snoc, ascii_utf8, get_map, id_ascii, names_at, pieces_chain, take_all, take_next, vault_cases, vault_kind_back
+from Rattle.exo_access_rt.specs.Texts use all_ascii, id_text, names_ok, pieces, vault_kind_text
 from RattleGenerated.Prelude use Ok, Some, inl, inr, take, ◌+◌, ◌%◌, ◌<◌
 from RattleLanguage.Target use address_space
 from native.List use get_elem?, length-append
@@ -41,7 +41,7 @@ from Rattle.exo_access_rt.crate.proofs.Facts use
     has-append, has_again, has_inserted, may_read_prefix, may_write_prefix, ok_prefix, reads_prefix,
     some_lt, writes_prefix
 
-pub ruleset default_tactic = (with_lists, has-append, has_inserted, append-nil, append_assoc)
+pub ruleset default_tactic = (with_lists, has-append, has_inserted, append-nil, append_assoc, all_names_snoc)
 
 pub reach-insert_sorted-returns-then-holds {𝓁} : reach-insert_sorted-returns-then-holds-goal {𝓁}
 reach-insert_sorted-returns-then-holds known v =
@@ -107,7 +107,9 @@ identity-impl-Chain-new-invariant_of-result-2 known =
         grind only (known.if-len-gt8.is, len1),
         λ x get. grind only (known.is_team.ensures.value, known.if-is_team.is, known.element-value.is, elems, get),
         λ j x pos get. inv.2 j x pos (grind only (some_lt ids j x get, done)) get,
-        λ a b x y lt ga gb. inv.3 a b x y lt (grind only (some_lt ids b y gb, done)) ga gb) }
+        λ a b x y lt ga gb. inv.3 a b x y lt (grind only (some_lt ids b y gb, done)) ga gb,
+        let n : names_ok known.as_slice.result.now ≡ true = known.all_named.ensures.value in
+        grind only (n, known.as_slice.ensures.value)) }
 
 -- A step up the line of parents (proofs/Lines.antt).
 pub credential-state-loop-step-preserved {𝓁} : credential-state-loop-step-preserved-goal {𝓁}
@@ -151,7 +153,8 @@ identity-read_part-returns-clause-round_trip known i ok same =
 -- In `Chain::parse`, part `i` of the text of a chain is the text of identity `i`, so
 -- `read_part` gives that identity.
 pub identity-impl-Chain-parse-returns-in-Err-clause-round_trip {𝓁} : identity-impl-Chain-parse-returns-in-Err-clause-round_trip-goal {𝓁}
-identity-impl-Chain-parse-returns-in-Err-clause-round_trip known ids shape names same =
+identity-impl-Chain-parse-returns-in-Err-clause-round_trip known ids shape same =
+    let names = shape.5 in
     let whole : known.pieces-parts.result ≡ map id_text ids =
         known.pieces-parts.ensures.value ∙ ap pieces (known.as_bytes.ensures.same ∙ same) ∙ pieces_chain ids shape.0 names in
     let got : get_elem? (map id_text ids) known.loop-i.i ≡ Some known.element-value.value =
@@ -162,7 +165,8 @@ identity-impl-Chain-parse-returns-in-Err-clause-round_trip known ids shape names
     absurd (grind (known.in-Some.is, known.in-Err.is, read))
 
 pub identity-impl-Chain-parse-returns-in-None-clause-round_trip {𝓁} : identity-impl-Chain-parse-returns-in-None-clause-round_trip-goal {𝓁}
-identity-impl-Chain-parse-returns-in-None-clause-round_trip known ids shape names same =
+identity-impl-Chain-parse-returns-in-None-clause-round_trip known ids shape same =
+    let names = shape.5 in
     let whole : known.pieces-parts.result ≡ map id_text ids =
         known.pieces-parts.ensures.value ∙ ap pieces (known.as_bytes.ensures.same ∙ same) ∙ pieces_chain ids shape.0 names in
     let got : get_elem? (map id_text ids) known.loop-i.i ≡ Some known.element-value.value =
@@ -190,7 +194,8 @@ identity-impl-Chain-parse-loop-i-preserved known =
        grind (known.push.ensures.value, inv.1 ids names whole, is_x, take_next ids i x at, stepped))
 
 pub identity-impl-Chain-parse-returns-clause-round_trip {𝓁} : identity-impl-Chain-parse-returns-clause-round_trip-goal {𝓁}
-identity-impl-Chain-parse-returns-clause-round_trip known ids shape names same =
+identity-impl-Chain-parse-returns-clause-round_trip known ids shape same =
+    let names = shape.5 in
     let whole : known.pieces-parts.result ≡ map id_text ids =
         known.pieces-parts.ensures.value ∙ ap pieces (known.as_bytes.ensures.same ∙ same) ∙ pieces_chain ids shape.0 names in
     let inv = known.loop-i.invariant in

@@ -11,6 +11,7 @@ from RattleOwnership.References use RefValue
 from native.List use get_elem?
 from Rattle.core.specs.Traits.Cmp use text_eq
 from Rattle.exo_access_rt.specs.Vaults use has, rank, same
+from Rattle.exo_access_rt.specs.Texts use names_ok
 from Rattle.exo_access_rt.types use
     identity-Identity as Identity, identity-IdentityKind as IdentityKind, org-AgentEntry as AgentEntry,
     org-Ceiling as Ceiling, org-Org as Org, org-PersonEntry as PersonEntry, vault_id-VaultId as VaultId,
@@ -28,7 +29,8 @@ abbrev pub same_id : Identity → Identity → Bool
 same_id a b = eqb (id_rank a.kind) (id_rank b.kind) && text_eq a.name b.name
 
 -- What every `Chain` keeps (contract 7.3 and 7.4): one to eight identities, the first a
--- person or an agent, every later one an agent, and none twice.
+-- person or an agent, every later one an agent, none twice, and every name keeps the
+-- name rule (as every `Identity` does).
 abbrev pub IsChain : List Identity → Type 0
 IsChain ids =
     (0 < length ids) × (length ids ≤ 8)
@@ -36,6 +38,7 @@ IsChain ids =
     × ((j : ℕ) (x : Identity) → 0 < j → get_elem? ids j ≡ Some x → eqb (id_rank x.kind) 1 ≡ true)
     × ((i j : ℕ) (x y : Identity) → i < j → get_elem? ids i ≡ Some x → get_elem? ids j ≡ Some y
         → same_id x y ≡ false)
+    × (names_ok ids ≡ true)
 
 -- Options and lists
 

@@ -11,7 +11,8 @@ from Rattle.exo_access_rt.crate.given use
     reach-insert_sorted-given, reach-keep-given, reach-narrow-given,
     org-insert_text-given, org-impl-OrgBuilder-person-given, org-impl-OrgBuilder-agent-given,
     identity-byte_at-given, identity-is_name-given, identity-all_ascii-given, identity-pieces-given,
-    identity-impl-Chain-to_strings-given, identity-impl-Chain-text-given, identity-impl-Chain-parse-given
+    identity-impl-Chain-to_strings-given, identity-impl-Chain-text-given, identity-impl-Chain-parse-given,
+    org-team_list-given, identity-all_named-given
 from Rattle.exo_access_rt.specs.Vaults use Sub, has, same
 from Rattle.exo_access_rt.specs.Access use
     agents_hit, all_act, all_allow, all_known, allows, find_agent, find_person, has_text, org_vault, team_hit,
@@ -26,7 +27,7 @@ from Rattle.exo_access_rt.specs.Credential use Live, LineLive, find
 from RattleGenerated.Prelude use ◌⊎◌, ⊤
 from Rattle.exo_access_rt.specs.Token use all_digits, hex
 from Rattle.exo_access_rt.specs.Texts use
-    all_ascii, all_rest, arrow, chain_text, find_from, id_text, joined_tail, names_ok, pieces, pieces_go
+    all_ascii, all_names, all_rest, arrow, chain_text, find_from, id_text, joined_tail, names_ok, pieces, pieces_go
 from std.List use map
 from RattleGenerated.Prelude use List, ◌+◌
 
@@ -303,4 +304,14 @@ identity-impl-Chain-parse = record {
   loop-i = λ now.
       (length now.identities ≡ now.i)
       × ((ids : List Identity) → names_ok ids ≡ true → now.parts ≡ map id_text ids → now.identities ≡ take now.i ids);
+}
+
+abbrev pub org-team_list {𝓁} : org-team_list-given {𝓁, _}
+org-team_list = record {
+  loop-team = λ now. all_names now.out ≡ true;
+}
+
+abbrev pub identity-all_named {𝓁} : identity-all_named-given {𝓁, _}
+identity-all_named = record {
+  loop-identity = λ now. names_ok now.ids.now ≡ names_ok now.identity-iterator;
 }

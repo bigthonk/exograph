@@ -10,6 +10,7 @@ use crate::identity::{Identity, IdentityKind, is_name};
 use crate::vault_id::VaultKind;
 
 ghost { use Rattle.exo_access_rt.specs.Access as access };
+ghost { use Rattle.exo_access_rt.specs.Texts as texts };
 
 /// The vault kinds an agent may reach when it acts for someone else (`ceiling`).
 #[derive(Clone, Copy, Drop, Debug)]
@@ -91,6 +92,9 @@ pub struct AgentEntry {
     owner: Identity,
     teams: Vec<String>,
     ceiling: Ceiling,
+    /// Each team keeps the name rule (`team_list` checks it), so the team that owns an
+    /// agent whose owner left is an [`Identity`].
+    ghost named: { texts.all_names teams ≡ true },
 }
 
 impl AgentEntry {
@@ -155,7 +159,9 @@ fn contains(list: &[String], item: &str) -> bool
 }
 
 /// A list of team names: each a name, none twice.
-fn team_list(table: &str, teams: &[&str]) -> Result<Vec<String>> {
+fn team_list(table: &str, teams: &[&str]) -> Result<Vec<String>>
+    ensures named { (list : List (List ℕ)) → result ≡ Ok list → texts.all_names list ≡ true }
+{
     let mut out: Vec<String> = Vec::with_capacity(teams.len());
     for team in teams {
         if !is_name(team) {
@@ -191,6 +197,14 @@ fn parse_ceiling(table: &str, ceiling: Option<&[&str]>) -> Result<Ceiling> {
         }
     }
     Ok(set)
+}
+
+/// `<kind>:<name>`, as `Identity::text` writes it.
+fn labelled(kind: IdentityKind, name: &str) -> String {
+    let mut out = String::from(kind.as_str());
+    out.push_str(":");
+    out.push_str(name);
+    out
 }
 
 /// ASCII lower case; names are ASCII (contract 4.2).
@@ -322,30 +336,31 @@ impl Org {
         }
         // A name is a directory name (`vaults/person/<name>`), and a file system that
         // folds case would give two names that differ only in case one directory.
-        let mut all: Vec<Identity> = Vec::new();
+        // Each name with the identity's text (`<kind>:<name>`), people, agents, teams.
+        let mut all: Vec<(String, String)> = Vec::new();
         for person in self.people.as_slice() {
-            all.push(Identity::unchecked(IdentityKind::Person, person.name.as_str()));
+            all.push((person.name.clone(), labelled(IdentityKind::Person, person.name.as_str())));
         }
         for agent in self.agents.as_slice() {
-            all.push(Identity::unchecked(IdentityKind::Agent, agent.name.as_str()));
+            all.push((agent.name.clone(), labelled(IdentityKind::Agent, agent.name.as_str())));
         }
         for team in teams.as_slice() {
-            all.push(Identity::unchecked(IdentityKind::Team, team.as_str()));
+            all.push((team.clone(), labelled(IdentityKind::Team, team.as_str())));
         }
         // Each name folded, with the identity's text, in order.
         let mut folded: Vec<(String, String)> = Vec::with_capacity(all.len());
-        for identity in all.as_slice() {
-            let key = fold(identity.name());
+        for (name, label) in all.as_slice() {
+            let key = fold(name.as_str());
             for (seen, text) in folded.as_slice() {
                 if *seen == key {
                     return Err(Error::config(format!(
                         "{} and {} differ only in case; names are unique across people, agents and teams with case ignored, since a file system that ignores case would give them one vault directory",
                         text,
-                        identity.text()
+                        label
                     )));
                 }
             }
-            folded.push((key, identity.text()));
+            folded.push((key, label.clone()));
         }
         for agent in self.agents.as_slice() {
             let owner = &agent.owner;

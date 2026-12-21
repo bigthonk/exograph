@@ -9,7 +9,7 @@ from RattleGenerated.Prelude use
 from Rattle.core.specs.Lemmas.Text.Characters use utf8_of_ascii
 from Rattle.core.specs.Text.Utf8 use IsUtf8
 from Rattle.exo_access_rt.specs.Texts use
-    all_ascii, all_rest, arrow, chain_text, first_ok, id_text, joined, joined_tail, kind_text, name_ok,
+    all_ascii, all_names, all_rest, arrow, chain_text, first_ok, id_text, joined, joined_tail, kind_text, name_ok,
     is_space, names_ok, pieces, pieces_go, rest_ok, solid, vault_kind_of, vault_kind_text, vault_ok, vault_text_of
 from Rattle.exo_access_rt.specs.Vaults use rank
 from Rattle.exo_access_rt.types use
@@ -203,3 +203,9 @@ vault_kind_back types.vault_id-VaultKind.Org = refl
 vault_kind_back types.vault_id-VaultKind.Team = refl
 vault_kind_back types.vault_id-VaultKind.Person = refl
 vault_kind_back types.vault_id-VaultKind.Agent = refl
+
+-- ---- Names of teams
+
+pub all_names_snoc : (ns : List (List ℕ)) (n : List ℕ) → all_names ns ≡ true → name_ok n ≡ true → all_names (ns ++ [ n ]) ≡ true
+all_names_snoc [] n _ h = grind (h)
+all_names_snoc (m ∷ ms) n hs h = grind (hs, all_names_snoc ms n (grind (hs)) h)
