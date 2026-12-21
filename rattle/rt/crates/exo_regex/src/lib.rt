@@ -169,8 +169,9 @@ impl Regex {
     }
 
     /// Whether the pattern matches anywhere in `text`. When it says so, the pattern
-    /// matches some span of the text, between character boundaries (that it finds
-    /// every match is not proved yet).
+    /// matches some span of the text, between character boundaries. When it says not,
+    /// and no assertion of the pattern takes word characters to be Unicode's
+    /// (`specs.AsciiWords`), the pattern matches no span that starts at a boundary.
     #[total]
     pub fn is_match(&self, text: &str) -> bool
         ensures pattern {
@@ -178,6 +179,11 @@ impl Regex {
               → (s : ℕ) × (e : ℕ) × (s ≤ e) × (e ≤ length text.now)
                 × specs.IsBoundary text.now s × specs.IsBoundary text.now e
                 × specs.HirMatches self.now.program.classes text.now self.now.hir s e
+        }
+        ensures complete {
+            result ≡ false → specs.AsciiWords self.now.hir
+            → (s e : ℕ) → specs.IsBoundary text.now s
+            → specs.HirMatches self.now.program.classes text.now self.now.hir s e → ⊥
         }
     {
         let mut scratch = Scratch::new();
@@ -192,6 +198,11 @@ impl Regex {
               → (s : ℕ) × (e : ℕ) × (s ≤ e) × (e ≤ length text.now)
                 × specs.IsBoundary text.now s × specs.IsBoundary text.now e
                 × specs.HirMatches self.now.program.classes text.now self.now.hir s e
+        }
+        ensures complete {
+            result ≡ false → specs.AsciiWords self.now.hir
+            → (s e : ℕ) → specs.IsBoundary text.now s
+            → specs.HirMatches self.now.program.classes text.now self.now.hir s e → ⊥
         }
     {
         match vm::search(&self.program, scratch, text, 0, true) {
@@ -223,6 +234,11 @@ impl Regex {
               Some m ↦ specs.HirMatches self.now.program.classes text.now self.now.hir m.start m.end
             | None ↦ ⊤ ]
         }
+        ensures complete {
+            result ≡ None → specs.AsciiWords self.now.hir
+            → (s e : ℕ) → specs.IsBoundary text.now s
+            → specs.HirMatches self.now.program.classes text.now self.now.hir s e → ⊥
+        }
     {
         self.find_at(text, 0)
     }
@@ -251,6 +267,11 @@ impl Regex {
             elim result [
               Some m ↦ specs.HirMatches self.now.program.classes text.now self.now.hir m.start m.end
             | None ↦ ⊤ ]
+        }
+        ensures complete {
+            result ≡ None → specs.AsciiWords self.now.hir → specs.IsBoundary text.now start
+            → (s e : ℕ) → start ≤ s → specs.IsBoundary text.now s
+            → specs.HirMatches self.now.program.classes text.now self.now.hir s e → ⊥
         }
     {
         let mut scratch = Scratch::new();
@@ -284,6 +305,11 @@ impl Regex {
             elim result [
               Some m ↦ specs.HirMatches self.now.program.classes text.now self.now.hir m.start m.end
             | None ↦ ⊤ ]
+        }
+        ensures complete {
+            result ≡ None → specs.AsciiWords self.now.hir → specs.IsBoundary text.now start
+            → (s e : ℕ) → start ≤ s → specs.IsBoundary text.now s
+            → specs.HirMatches self.now.program.classes text.now self.now.hir s e → ⊥
         }
     {
         let (start, end) = vm::search(&self.program, scratch, text, start, false)?;

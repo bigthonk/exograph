@@ -859,3 +859,42 @@ fn every_match_starts_where_the_search_looks() {
     }
     assert!(starts > 1000 && skipping > 20 && anchored >= 2, "{starts} starts, {skipping} skipping, {anchored} anchored");
 }
+
+/// The check that `compile` adds for the search's completeness never refuses: every
+/// pattern that lowers compiles, and the code has an assertion that takes word
+/// characters to be Unicode's only if the pattern has one. Both kinds occur, and so does a pattern whose Unicode assertion has no code
+/// (`(?:\b){0}x`).
+#[test]
+fn the_code_has_the_assertions_of_the_pattern() {
+    let patterns = table_patterns(&[
+        r"\bfoo", r"(?-u)\bfoo", r"\Bx", r"(?-u:\B)x", r"\w+", r"(?-u)\w\b", r"a|(b\b)*", r"(?-u)a|(b\b)*",
+        r"\b{start}x", r"(?-u)x\b{end}", r"^\b$", r"(?m)^$", r"(?:\b){0}x",
+    ]);
+    let mut ascii = 0;
+    let mut unicode = 0;
+    let mut dropped = 0;
+    for pattern in &patterns {
+        // Every pattern that lowers compiles: the check refuses none.
+        let lowered = match crate::lower(pattern) {
+            Ok(lowered) => lowered,
+            Err(_) => continue,
+        };
+        let regex = match Regex::new(pattern) {
+            Ok(regex) => regex,
+            Err(error) => panic!("{pattern:?} lowers but does not compile: {error:?}"),
+        };
+        assert_eq!(crate::compile::ascii_words(&lowered.hir), crate::compile::ascii_words(&regex.hir), "{pattern:?}");
+        let words = crate::compile::ascii_words(&regex.hir);
+        let looks = crate::compile::ascii_looks(&regex.program.insts);
+        assert!(!words || looks, "{pattern:?}");
+        if !words && looks {
+            dropped += 1;
+        }
+        if words {
+            ascii += 1;
+        } else {
+            unicode += 1;
+        }
+    }
+    assert!(ascii > 50 && unicode >= 4 && dropped >= 1, "{ascii} ASCII, {unicode} Unicode, {dropped} with no code");
+}
