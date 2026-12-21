@@ -1,7 +1,7 @@
 -- The definitions that the contracts of src/ use.
 
 from Prim.Native.Nat use ℕ
-from RattleGenerated.Prelude use Bool, List, cond, eqb, false, true, ◌*◌, ◌+◌, ◌≤◌
+from RattleGenerated.Prelude use Bool, List, [], cond, eqb, false, true, ⊤, ◌*◌, ◌+◌, ◌≡◌, ◌≤◌, ◌⊎◌, ◌∷◌
 from native.List use get_or
 from Rattle.exo_tls_rt.types use state-State, state-Event, state-Check
 
@@ -64,3 +64,26 @@ step s (state-Event.Got k) = on_message s k
 step s (state-Event.Verdict c ok) = on_verdict s c ok
 step _ state-Event.AlertReceived = state-State.Failed
 step _ state-Event.Broken = state-State.Failed
+
+-- The state after a sequence of events.
+abbrev pub run : state-State → List state-Event → state-State
+run s [] = s
+run s (e ∷ es) = run (step s e) es
+
+-- An event that ends the handshake: an alert, a broken record or message, or a check
+-- that did not pass.
+abbrev pub Fatal : state-Event → Type 0
+Fatal (state-Event.Got _) = ⊥
+Fatal (state-Event.Verdict _ ok) = ok ≡ false
+Fatal state-Event.AlertReceived = ⊤
+Fatal state-Event.Broken = ⊤
+
+-- Some event of the sequence is fatal.
+abbrev pub HasFatal : List state-Event → Type 0
+HasFatal [] = ⊥
+HasFatal (e ∷ es) = Fatal e ⊎ HasFatal es
+
+-- The sequence holds a successful verdict of check `c`.
+abbrev pub Passed : state-Check → List state-Event → Type 0
+Passed c [] = ⊥
+Passed c (e ∷ es) = (e ≡ state-Event.Verdict c true) ⊎ Passed c es

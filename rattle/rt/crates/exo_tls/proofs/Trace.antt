@@ -1,0 +1,167 @@
+-- What every run of the handshake's state machine (specs.step, src/state.rt) does:
+-- a fatal event fails it for good, and it is connected only after a successful verdict
+-- of each of the three checks.
+
+from Prim.Native.Nat use ℕ
+from RattleGenerated.Prelude use List, [], ◌++◌, false, inl, inr, true, ◌+◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌∷◌
+from std.Path use refl
+from Rattle.exo_tls_rt.types use state-State, state-Event, state-Check
+from Rattle.exo_tls_rt.specs use Fatal, HasFatal, Passed, on_message, on_verdict, run, step
+
+-- Where each state stands in the handshake, and the state of each check.
+abbrev pub rank : state-State → ℕ
+rank state-State.WaitServerHello = 0
+rank state-State.WaitExtensions = 1
+rank state-State.WaitCertOrRequest = 2
+rank state-State.WaitCertificate = 3
+rank state-State.CheckChain = 4
+rank state-State.WaitVerify = 5
+rank state-State.CheckSignature = 6
+rank state-State.WaitFinished = 7
+rank state-State.CheckFinished = 8
+rank state-State.Connected = 9
+rank state-State.Failed = 10
+
+abbrev pub check_rank : state-Check → ℕ
+check_rank state-Check.Chain = 4
+check_rank state-Check.Signature = 6
+check_rank state-Check.FinishedMac = 8
+
+-- No event leaves Failed.
+pub step_failed : (e : state-Event) → step state-State.Failed e ≡ state-State.Failed
+step_failed (state-Event.Got k) = refl
+step_failed (state-Event.Verdict c false) = refl
+step_failed (state-Event.Verdict c true) = refl
+step_failed state-Event.AlertReceived = refl
+step_failed state-Event.Broken = refl
+
+pub run_failed : (es : List state-Event) → run state-State.Failed es ≡ state-State.Failed
+run_failed [] = refl
+run_failed (e ∷ es) = grind (step_failed e, run_failed es)
+
+-- A fatal event fails every state.
+pub step_fatal : (s : state-State) (e : state-Event) → Fatal e → step s e ≡ state-State.Failed
+step_fatal s (state-Event.Got k) f = absurd f
+step_fatal s (state-Event.Verdict c ok) f = grind_qf (f)
+step_fatal s state-Event.AlertReceived f = refl
+step_fatal s state-Event.Broken f = refl
+
+-- Fails closed: a run with a fatal event in it ends in Failed, from any state.
+pub fails_closed : (s : state-State) (es : List state-Event) → HasFatal es → run s es ≡ state-State.Failed
+fails_closed s [] h = absurd h
+fails_closed s (e ∷ es) h = elim h
+  [ inl f ↦ grind (step_fatal s e f, run_failed es)
+  | inr rest ↦ fails_closed (step s e) es rest
+  ]
+
+-- A step goes past the state of check `c` only from that state, by a successful
+-- verdict of `c`.
+pub step_cross : (s : state-State) (e : state-Event) (c : state-Check)
+    → rank s ≤ check_rank c → step s e ≢ state-State.Failed → check_rank c < rank (step s e)
+    → (rank s ≡ check_rank c) × (e ≡ state-Event.Verdict c true)
+step_cross state-State.WaitServerHello (state-Event.Got k) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.WaitServerHello (state-Event.Verdict d false) c le ne lt = absurd (ne refl)
+step_cross state-State.WaitServerHello (state-Event.Verdict state-Check.Chain true) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.WaitServerHello (state-Event.Verdict state-Check.Signature true) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.WaitServerHello (state-Event.Verdict state-Check.FinishedMac true) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.WaitServerHello state-Event.AlertReceived c le ne lt = absurd (ne refl)
+step_cross state-State.WaitServerHello state-Event.Broken c le ne lt = absurd (ne refl)
+step_cross state-State.WaitExtensions (state-Event.Got k) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.WaitExtensions (state-Event.Verdict d false) c le ne lt = absurd (ne refl)
+step_cross state-State.WaitExtensions (state-Event.Verdict state-Check.Chain true) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.WaitExtensions (state-Event.Verdict state-Check.Signature true) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.WaitExtensions (state-Event.Verdict state-Check.FinishedMac true) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.WaitExtensions state-Event.AlertReceived c le ne lt = absurd (ne refl)
+step_cross state-State.WaitExtensions state-Event.Broken c le ne lt = absurd (ne refl)
+step_cross state-State.WaitCertOrRequest (state-Event.Got k) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.WaitCertOrRequest (state-Event.Verdict d false) c le ne lt = absurd (ne refl)
+step_cross state-State.WaitCertOrRequest (state-Event.Verdict state-Check.Chain true) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.WaitCertOrRequest (state-Event.Verdict state-Check.Signature true) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.WaitCertOrRequest (state-Event.Verdict state-Check.FinishedMac true) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.WaitCertOrRequest state-Event.AlertReceived c le ne lt = absurd (ne refl)
+step_cross state-State.WaitCertOrRequest state-Event.Broken c le ne lt = absurd (ne refl)
+step_cross state-State.WaitCertificate (state-Event.Got k) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.WaitCertificate (state-Event.Verdict d false) c le ne lt = absurd (ne refl)
+step_cross state-State.WaitCertificate (state-Event.Verdict state-Check.Chain true) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.WaitCertificate (state-Event.Verdict state-Check.Signature true) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.WaitCertificate (state-Event.Verdict state-Check.FinishedMac true) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.WaitCertificate state-Event.AlertReceived c le ne lt = absurd (ne refl)
+step_cross state-State.WaitCertificate state-Event.Broken c le ne lt = absurd (ne refl)
+step_cross state-State.CheckChain (state-Event.Got k) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.CheckChain (state-Event.Verdict d false) c le ne lt = absurd (ne refl)
+step_cross state-State.CheckChain (state-Event.Verdict state-Check.Chain true) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.CheckChain (state-Event.Verdict state-Check.Signature true) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.CheckChain (state-Event.Verdict state-Check.FinishedMac true) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.CheckChain state-Event.AlertReceived c le ne lt = absurd (ne refl)
+step_cross state-State.CheckChain state-Event.Broken c le ne lt = absurd (ne refl)
+step_cross state-State.WaitVerify (state-Event.Got k) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.WaitVerify (state-Event.Verdict d false) c le ne lt = absurd (ne refl)
+step_cross state-State.WaitVerify (state-Event.Verdict state-Check.Chain true) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.WaitVerify (state-Event.Verdict state-Check.Signature true) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.WaitVerify (state-Event.Verdict state-Check.FinishedMac true) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.WaitVerify state-Event.AlertReceived c le ne lt = absurd (ne refl)
+step_cross state-State.WaitVerify state-Event.Broken c le ne lt = absurd (ne refl)
+step_cross state-State.CheckSignature (state-Event.Got k) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.CheckSignature (state-Event.Verdict d false) c le ne lt = absurd (ne refl)
+step_cross state-State.CheckSignature (state-Event.Verdict state-Check.Chain true) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.CheckSignature (state-Event.Verdict state-Check.Signature true) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.CheckSignature (state-Event.Verdict state-Check.FinishedMac true) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.CheckSignature state-Event.AlertReceived c le ne lt = absurd (ne refl)
+step_cross state-State.CheckSignature state-Event.Broken c le ne lt = absurd (ne refl)
+step_cross state-State.WaitFinished (state-Event.Got k) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.WaitFinished (state-Event.Verdict d false) c le ne lt = absurd (ne refl)
+step_cross state-State.WaitFinished (state-Event.Verdict state-Check.Chain true) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.WaitFinished (state-Event.Verdict state-Check.Signature true) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.WaitFinished (state-Event.Verdict state-Check.FinishedMac true) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.WaitFinished state-Event.AlertReceived c le ne lt = absurd (ne refl)
+step_cross state-State.WaitFinished state-Event.Broken c le ne lt = absurd (ne refl)
+step_cross state-State.CheckFinished (state-Event.Got k) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.CheckFinished (state-Event.Verdict d false) c le ne lt = absurd (ne refl)
+step_cross state-State.CheckFinished (state-Event.Verdict state-Check.Chain true) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.CheckFinished (state-Event.Verdict state-Check.Signature true) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.CheckFinished (state-Event.Verdict state-Check.FinishedMac true) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.CheckFinished state-Event.AlertReceived c le ne lt = absurd (ne refl)
+step_cross state-State.CheckFinished state-Event.Broken c le ne lt = absurd (ne refl)
+step_cross state-State.Connected (state-Event.Got k) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.Connected (state-Event.Verdict d false) c le ne lt = absurd (ne refl)
+step_cross state-State.Connected (state-Event.Verdict state-Check.Chain true) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.Connected (state-Event.Verdict state-Check.Signature true) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.Connected (state-Event.Verdict state-Check.FinishedMac true) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.Connected state-Event.AlertReceived c le ne lt = absurd (ne refl)
+step_cross state-State.Connected state-Event.Broken c le ne lt = absurd (ne refl)
+step_cross state-State.Failed (state-Event.Got k) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.Failed (state-Event.Verdict d false) c le ne lt = absurd (ne refl)
+step_cross state-State.Failed (state-Event.Verdict state-Check.Chain true) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.Failed (state-Event.Verdict state-Check.Signature true) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.Failed (state-Event.Verdict state-Check.FinishedMac true) c le ne lt = grind_qf (le, ne, lt)
+step_cross state-State.Failed state-Event.AlertReceived c le ne lt = absurd (ne refl)
+step_cross state-State.Failed state-Event.Broken c le ne lt = absurd (ne refl)
+
+-- Before the state of check `c`, a run that ends connected passes `c`.
+pub connected_passes : (es : List state-Event) (s : state-State) (c : state-Check)
+    → rank s ≤ check_rank c → run s es ≡ state-State.Connected → Passed c es
+connected_passes [] s c le h = absurd (grind_qf (le, h))
+connected_passes (e ∷ es) s c le h =
+  let live : step s e ≢ state-State.Failed = λ eq. cc (h, eq, run_failed es) in
+  let cases : (rank (step s e) ≤ check_rank c) ⊎ (check_rank c < rank (step s e)) = omega in
+  elim cases
+    [ inl stays ↦ inr (connected_passes es (step s e) c stays h)
+    | inr past ↦ inl (step_cross s e c le live past).1
+    ]
+
+-- The handshake is connected only after the chain, the signature and the Finished MAC
+-- have each passed.
+pub connected_needs_every_check : (es : List state-Event)
+    → run state-State.WaitServerHello es ≡ state-State.Connected
+    → Passed state-Check.Chain es × Passed state-Check.Signature es × Passed state-Check.FinishedMac es
+connected_needs_every_check es h =
+  ( connected_passes es state-State.WaitServerHello state-Check.Chain omega h
+  , connected_passes es state-State.WaitServerHello state-Check.Signature omega h
+  , connected_passes es state-State.WaitServerHello state-Check.FinishedMac omega h
+  )
+
+-- Running one more event is one more step.
+pub run_snoc : (s : state-State) (es : List state-Event) (e : state-Event)
+    → run s (es ++ [ e ]) ≡ step (run s es) e
+run_snoc s [] e = refl
+run_snoc s (x ∷ xs) e = run_snoc (step s x) xs e

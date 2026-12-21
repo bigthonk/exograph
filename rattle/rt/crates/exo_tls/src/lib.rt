@@ -293,13 +293,17 @@ fn classify(content_type: u8, data: &[u8], in_message: bool) -> Result<Incoming,
     Err(Fault::Protocol("unexpected record type"))
 }
 
-/// Moves the handshake on by `event`. False when that fails it.
+/// Moves the handshake on by `event`, and records the event. False when that fails it.
+/// `state` is always the state machine run over `trace` from the start.
 #[total]
-fn advance(state: &mut State, event: Event) -> bool
+fn advance(state: &mut State, trace: &mut Vec<Event>, event: Event) -> bool
+    requires replay { state.old ≡ specs.run types.state-State.WaitServerHello trace.old }
+    ensures replay { state.new ≡ specs.run types.state-State.WaitServerHello trace.new }
     ensures moved { state.new ≡ specs.step state.old event }
     ensures ok { result ≡ true → state.new ≢ types.state-State.Failed }
     ensures failed { result ≡ false → state.new ≡ types.state-State.Failed }
 {
+    trace.push(event);
     *state = step(*state, event);
     *state != State::Failed
 }
@@ -541,6 +545,8 @@ struct Done {
     alpn: Option<Vec<u8>>,
     /// Where the state machine ended: always `Connected`.
     state: State,
+    /// Every event of the handshake, in order.
+    trace: Vec<Event>,
 }
 
 /// The server name to send for `host`: its DNS name without trailing dots, or nothing
@@ -573,7 +579,17 @@ fn handshake<S: Read + Write + Drop>(
     entropy: &Entropy,
     write_keys: &mut Option<Keys>,
 ) -> Result<Done, TlsError>
-    ensures connected { (d : _) → result ≡ Ok d → d.state ≡ types.state-State.Connected }
+    ensures connected {
+        (d : _) → result ≡ Ok d
+            → (d.state ≡ types.state-State.Connected)
+              × (specs.run types.state-State.WaitServerHello d.trace ≡ types.state-State.Connected)
+    }
+    ensures authenticated {
+        (d : _) → result ≡ Ok d
+            → specs.Passed types.state-Check.Chain d.trace
+              × specs.Passed types.state-Check.Signature d.trace
+              × specs.Passed types.state-Check.FinishedMac d.trace
+    }
 {
     let sni = server_name(host)?;
     let key_share = exo_x25519::public_key(&entropy.key);
@@ -598,6 +614,7 @@ fn handshake<S: Read + Write + Drop>(
     }
 
     let mut state = State::WaitServerHello;
+    let mut trace: Vec<Event> = Vec::new();
     let mut h = Handshake {
         stream,
         transcript: Transcript::new(),
@@ -609,7 +626,7 @@ fn handshake<S: Read + Write + Drop>(
 
     // ServerHello.
     let (kind, server_hello) = h.read_message()?;
-    if !advance(&mut state, Event::Got(kind)) {
+    if !advance(&mut state, &mut trace, Event::Got(kind)) {
         return Err(TlsError::Protocol("unexpected handshake message"));
     }
     let server_key = lift(wire::server_hello(&server_hello[4..], &entropy.session_id))?;
@@ -625,7 +642,7 @@ fn handshake<S: Read + Write + Drop>(
 
     // EncryptedExtensions.
     let (kind, extensions) = h.read_message()?;
-    if !advance(&mut state, Event::Got(kind)) {
+    if !advance(&mut state, &mut trace, Event::Got(kind)) {
         return Err(TlsError::Protocol("unexpected handshake message"));
     }
     let alpn = lift(wire::encrypted_extensions(&extensions[4..], sni.is_some(), config.alpn))?;
@@ -634,7 +651,7 @@ fn handshake<S: Read + Write + Drop>(
     let (mut kind, mut message) = h.read_message()?;
     let mut requested = false;
     if kind == wire::CERTIFICATE_REQUEST {
-        if !advance(&mut state, Event::Got(kind)) {
+        if !advance(&mut state, &mut trace, Event::Got(kind)) {
             return Err(TlsError::Protocol("unexpected handshake message"));
         }
         lift(wire::certificate_request(&message[4..]))?;
@@ -643,13 +660,13 @@ fn handshake<S: Read + Write + Drop>(
         kind = next.0;
         message = next.1;
     }
-    if !advance(&mut state, Event::Got(kind)) {
+    if !advance(&mut state, &mut trace, Event::Got(kind)) {
         return Err(TlsError::Protocol("unexpected handshake message"));
     }
     let chain = lift(wire::certificate(&message[4..]))?;
     let trusted = exo_trust::verify_server(config.store, &chain, host, now);
     let passed = trusted.is_ok();
-    if !advance(&mut state, Event::Verdict(Check::Chain, passed)) {
+    if !advance(&mut state, &mut trace, Event::Verdict(Check::Chain, passed)) {
         return match trusted {
             Err(e) => Err(TlsError::Certificate(e)),
             Ok(()) => Err(TlsError::Protocol("unexpected chain verdict")),
@@ -663,7 +680,7 @@ fn handshake<S: Read + Write + Drop>(
     // CertificateVerify, over the transcript up to the Certificate.
     let signed_hash = h.transcript.current();
     let (kind, verify) = h.read_message()?;
-    if !advance(&mut state, Event::Got(kind)) {
+    if !advance(&mut state, &mut trace, Event::Got(kind)) {
         return Err(TlsError::Protocol("unexpected handshake message"));
     }
     let (scheme, signature) = lift(wire::certificate_verify(&verify[4..]))?;
@@ -671,19 +688,19 @@ fn handshake<S: Read + Write + Drop>(
     let content = wire::verify_content(&signed_hash);
     let signed =
         exo_x509::verify_signature(algorithm, &leaf.public_key, &content, signature).is_ok();
-    if !advance(&mut state, Event::Verdict(Check::Signature, signed)) {
+    if !advance(&mut state, &mut trace, Event::Verdict(Check::Signature, signed)) {
         return Err(TlsError::BadSignature);
     }
 
     // The server's Finished, over the transcript up to CertificateVerify.
     let finished_hash = h.transcript.current();
     let (kind, finished) = h.read_message()?;
-    if !advance(&mut state, Event::Got(kind)) {
+    if !advance(&mut state, &mut trace, Event::Got(kind)) {
         return Err(TlsError::Protocol("unexpected handshake message"));
     }
     let expected = keys::finished_mac(&server_hs, &finished_hash);
     let mac_ok = keys::ct_eq(&finished[4..], &expected);
-    if !advance(&mut state, Event::Verdict(Check::FinishedMac, mac_ok)) {
+    if !advance(&mut state, &mut trace, Event::Verdict(Check::FinishedMac, mac_ok)) {
         return Err(TlsError::BadFinished);
     }
     h.at_boundary()?;
@@ -712,7 +729,7 @@ fn handshake<S: Read + Write + Drop>(
     if let Err(e) = h.stream.flush() {
         return Err(TlsError::Io(e));
     }
-    Ok(Done { client_secret: client_ap, server_secret: server_ap, alpn, state })
+    Ok(Done { client_secret: client_ap, server_secret: server_ap, alpn, state, trace })
 }
 
 impl<S: Read + Write + Drop> TlsStream<S> {
@@ -739,7 +756,7 @@ impl<S: Read + Write + Drop> TlsStream<S> {
         let mut write_keys: Option<Keys> = None;
         match handshake(&mut stream, host, config, now, entropy, &mut write_keys) {
             Ok(done) => {
-                let Done { client_secret, server_secret, alpn, state: _ } = done;
+                let Done { client_secret, server_secret, alpn, state: _, trace: _ } = done;
                 Ok(TlsStream {
                     stream,
                     read_keys: Keys::new(&server_secret),

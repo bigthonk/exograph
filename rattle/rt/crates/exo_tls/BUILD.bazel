@@ -26,6 +26,6 @@ rattle_library(
 # tests and the differential tests against it.
 rattle_test(
     name = "exo_tls_rt_test",
-    size = "medium",
+    size = "small",
     crate = ":exo_tls_rt",
 )
