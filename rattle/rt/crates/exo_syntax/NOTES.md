@@ -150,8 +150,9 @@ Every function of `java_lex.rt` and `java_scan.rt` is `#[total]` as well:
   `skip` keeps in order with `Vec::insert` (measure: `length skips - skip_at`).
 - The look-ahead functions have contracts that the loops stepping from one result to
   the next rest on: `ty` and `type_list` give a result not before the start,
-  `type_args` a `Some` past it, and `after_annotations` both, and at most one past the
-  last token when it moved. Where a loop needs more, it brings the token count in with
+  `type_args` a `Some` past it, and `after_annotations` one not before the start
+  (`p ≤ result`) and, when it moved, at most one past the last token
+  (`p < result → result ≤ n + 1`). Where a loop needs more, it brings the token count in with
   a guard (below). `larger(a, b)` (at least both) keeps a result from going back.
 - The type reader recurses: `ty` and `type_args` call each other with `depth + 1`, and
   only below `MAX_DEPTH` (40), so the sizes `2 * (41 - depth) + 1` and `2 * (41 - depth)`
@@ -161,10 +162,13 @@ Every function of `java_lex.rt` and `java_scan.rt` is `#[total]` as well:
   `is_ident`, `is_word`, `is_semi` or `is_pair` means the token is in the list;
   `after_group` is at most one past the last token.
 
-What is not claimed: a bound linear in the input. A scanner calls `find_op` from each
-statement, so a line of many statements is read more than once, as in the twin. Nor
-is any claim made about which rows come out: that is what the differential tests
-check, since an exact twin of a scanner in AnTT would be a second scanner.
+### Not claimed, for any scanner
+
+A bound linear in the input. The Python scanner calls `find_op` from each statement,
+so a line of many statements is read more than once, as in the twin; the bracket
+scanners look ahead from member and statement starts over tokens the main loop reads
+again. Nor is any claim made about which rows come out: that is what the differential
+tests check, since an exact twin of a scanner in AnTT would be a second scanner.
 
 ### The core
 

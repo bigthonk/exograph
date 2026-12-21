@@ -13,7 +13,7 @@
 //! [`MAX_DEPTH`]. Every function is total: the main loop's measure counts the tokens
 //! left and the turns it may stand still (at most two in a row), every inner loop
 //! walks forward to a closer or while the next token is of a kind (which is then in
-//! the list, as `brace.rt`'s tests promise), and the type reader's depth grows to
+//! the list, as the `ensures` of `brace.rt`'s tests promise), and the type reader's depth grows to
 //! [`MAX_DEPTH`].
 //!
 //! As in the Go scanner, the scanner owns the [`Out`] while it runs, and `top` returns a
