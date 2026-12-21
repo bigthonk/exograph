@@ -658,7 +658,12 @@ fn object(fields: Vec<(&str, Value)>) -> Value {
 #[test]
 #[unconfined]
 fn an_answer_within_the_cap_is_left_alone() {
-    let mut answer = object(vec![("text", Value::from("x".repeat(1000))), ("items", Value::Array(vec![Value::from(1u64)]))]);
+    let mut answer = object(vec![
+        ("text", Value::from("x".repeat(1000))),
+        ("items", Value::Array(vec![Value::from(1u64)])),
+        ("n", Value::from(-3i64)),
+        ("f", Value::from(1.5f64)),
+    ]);
     let before = answer.clone();
     assert!(!fit_answer_rt(&mut answer, ANSWER_MAX_BYTES));
     assert_eq!(answer, before);

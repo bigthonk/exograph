@@ -83,8 +83,10 @@ depend on the proved crate `exo_json_rt`.
    `SessionTools::call` converts the twin's value to `exo_json_rt`, calls `fit_or_size`,
    and converts the result back. `differential_fit_answer_matches_the_twin` cuts the same
    JSON with this crate and with the twin and requires the same cut flag and the same
-   printed text. The ported tests cover a short answer, long content, a long list, the
-   last guard, a location that cannot be cut, and a value nested 300 deep.
+   printed text. The corpus includes equal lists, a string with escapes, a negative
+   number and a float. The ported tests cover a short answer, long content, a long list,
+   the last guard, a location that cannot be cut, and a value nested 300 deep. The short
+   answer also carries a negative number and a float across the seam.
 
 ## Open goals
 

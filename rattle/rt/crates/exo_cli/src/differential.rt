@@ -525,6 +525,10 @@ fn differential_fit_answer_matches_the_twin() {
         ("{\"tree\":{\"children\":[{\"node\":\"n0\",\"title\":\"tttttttttt\"}],\"summary\":\"ssssssssssssssssssss\"},\"path\":\"pppp\"}", 60),
         ("{\"path\":\"pppppppppppppppppppppppppppppp\"}", 10),
         ("\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"", 10),
+        ("{\"a\":[1,2,3,4,5,6,7,8],\"b\":[1,2,3,4,5,6,7,8]}", 24),
+        ("{\"tree\":{\"left\":[\"aaaaaaaa\",\"bbbbbbbb\"],\"right\":[\"aaaaaaaa\",\"bbbbbbbb\"]}}", 40),
+        ("{\"text\":\"\\\"quote\\\" and \\\\ slash and xxxxxxxxxxxxxxxxxxxx\"}", 24),
+        ("{\"f\":1.5,\"n\":-3,\"u\":2}", 100),
     ];
     for (text, cap) in docs {
         let mut ours = exo_json_rt::parse(text).unwrap();
