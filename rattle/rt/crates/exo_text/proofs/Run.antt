@@ -13,7 +13,7 @@ from RattleGenerated.Prelude use
     ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
 from std.List use append-nil, append_assoc
 from native.List use get_elem?, length-append, length-drop, take_left, drop_left, drop-append, drop_of_length-le, take-append-drop,
-    take-length
+    take-length, take_of_length-le, drop-take
 from native.Nat use mod-add-div, pow-suc
 from std.Path use ap, subst, sym, ◌∙◌
 
@@ -413,3 +413,39 @@ run-header-fits d fits small =
   , fnv-small FNV_OFFSET (id_list d.ids) o, fnv-small FNV_OFFSET (id_list d.removed) o
   , fnv-small (fnv FNV_OFFSET (table_from 0 0 d.entries)) (keys_of d.entries) (fnv-small FNV_OFFSET (table_from 0 0 d.entries) o)
   , fnv-small FNV_OFFSET (postings_of d.entries) o )
+
+-- A window of a list: clamped to the list at both ends, `take limit (drop offset xs)`,
+-- and whether the list goes on past it.
+pub window : {A : Type 0} (xs : List A) (o l s e : ℕ)
+    → ((o < length xs) × (s ≡ o)) ⊎ ((length xs ≤ o) × (s ≡ length xs))
+    → ((s + l < length xs) × (e ≡ s + l)) ⊎ ((length xs ≤ s + l) × (e ≡ length xs))
+    → (drop s (take e xs) ≡ take l (drop o xs)) × (ltb e (length xs) ≡ ltb (o + l) (length xs))
+window xs o l s e sc ec =
+  let d : drop s (take e xs) ≡ take (e - s) (drop s xs) = drop-take s e xs in
+  elim sc [
+    inl a ↦ elim ec [
+        inl b ↦
+          let m : e - s ≡ l = omega (a.1, b.1) in
+          let n : e ≡ o + l = omega (a.1, b.1) in
+          (d ∙ ap (λ k. take k (drop s xs)) m ∙ ap (λ t. take l (drop t xs)) a.1, ap (λ k. ltb k (length xs)) n)
+      | inr b ↦
+          let ld : length (drop s xs) ≡ length xs - s = length-drop s xs in
+          let lo : length (drop o xs) ≡ length xs - o = length-drop o xs in
+          let all1 : take (e - s) (drop s xs) ≡ drop s xs = take_of_length-le (drop s xs) (omega (ld, b.1)) in
+          let all2 : take l (drop o xs) ≡ drop o xs = take_of_length-le (drop o xs) (omega (lo, b.0, a.1)) in
+          let f1 : ltb e (length xs) ≡ false = grind (b.1) in
+          let f2 : ltb (o + l) (length xs) ≡ false = grind (b.0, a.1) in
+          (d ∙ all1 ∙ ap (λ t. drop t xs) a.1 ∙ sym all2, f1 ∙ sym f2)
+      ]
+  | inr a ↦ elim ec [
+        inl b ↦ absurd (omega (a.1, b.0))
+      | inr b ↦
+          let z1 : drop s xs ≡ [] = drop_of_length-le xs (omega (a.1)) in
+          let z2 : drop o xs ≡ [] = drop_of_length-le xs (omega (a.0)) in
+          let t1 : take (e - s) [] ≡ [] = take_of_length-le [] (omega) in
+          let t2 : take l [] ≡ [] = take_of_length-le [] (omega) in
+          let f1 : ltb e (length xs) ≡ false = grind (b.1) in
+          let f2 : ltb (o + l) (length xs) ≡ false = grind (a.0) in
+          (d ∙ ap (take (e - s)) z1 ∙ t1 ∙ sym t2 ∙ sym (ap (take l) z2), f1 ∙ sym f2)
+      ]
+  ]

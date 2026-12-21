@@ -12,6 +12,7 @@
 //! | [`fold`] | The case fold the index and the queries share | plain Rattle, contracts on ASCII |
 //! | [`keys`] | Trigram keys | plain Rattle, contracts |
 //! | [`verify`] | Which lines of a text match: the definition of a hit | plain Rattle |
+//! | [`paging`] | The page of a ranked list | plain Rattle, contracts |
 //! | [`trigram`] | [`trigram::TrigramQuery`], and the keys again | Rust dialect |
 //! | [`plan`] | From a pattern to the trigrams a match must contain | Rust dialect |
 //! | [`rank`] | Scores, order, paging, group counts | Rust dialect |
@@ -25,6 +26,7 @@ pub mod fold;
 pub mod ids;
 pub mod index;
 pub mod keys;
+pub mod paging;
 pub mod plan;
 pub mod rank;
 pub mod run;

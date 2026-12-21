@@ -44,10 +44,10 @@ from Rattle.exo_text_rt.crate.needs use
     run-parse_run-returns-then-not-is_subset-clause-round_trip-goal,
     run-parse_run-loop-i-preserved-goal,
     run-parse_run-returns-clause-round_trip-goal,
-    run-encode_run-returns-clause-encodes-goal
+    run-encode_run-returns-clause-encodes-goal, paging-page-returns-goal
 from Rattle.exo_text_rt.crate.proofs.Run use header-reads, head-is, ends-reads, key-slice, postings-slice, get-lt, get-some,
     keys_of-take-suc, postings_of-take-suc, keys_of-take-le, postings_of-take-le, le_at-bound, table_from-length,
-    run-sections, run-header-fits, take-suc-get
+    run-sections, run-header-fits, take-suc-get, window
 from Rattle.exo_text_rt.specs.Ids use FNV_OFFSET, fnv
 use Rattle.exo_text_rt.specs.Ids as twin
 from Rattle.exo_text_rt.specs.Run use header_body, keys_of, postings_of, Entry, TableOf
@@ -2026,3 +2026,35 @@ run-encode_run-returns-clause-encodes known b ok =
     , all-fits64 dv.removed known.ranges.data-removed-facts.1
     , all-fits64 dv.ids known.ranges.data-ids-facts.1
     , λ j e found. all-fits64 e.1 (known.ranges.data-entries-facts.1 j e found).1.1 ) )
+
+-- `paging::page` cuts `take limit (drop offset items)`.
+pub paging-page-returns {𝓁} : paging-page-returns-goal {𝓁}
+paging-page-returns generics known =
+  let xs = known.args.items.now in
+  let o = known.args.offset in
+  let l = known.args.limit in
+  let s = known.if-offset-len.start in
+  let e = known.match-checked_add.end in
+  let len : known.len-len.result ≡ length xs = grind (known.len-len.ensures.value) in
+  let small : length xs < 2 ^ 64 = grind (known.ranges.items-length, known.wide_words.address_space) in
+  let sc : ((o < length xs) × (s ≡ o)) ⊎ ((length xs ≤ o) × (s ≡ length xs)) =
+      elim known.if-offset-len.branch [
+        inl way ↦ inl (omega (way.if-offset-len.is, len), way.start-is)
+      | inr way ↦ inr (omega (way.if-offset-len.is, len), way.start-is ∙ len)
+      ] in
+  let ec : ((s + l < length xs) × (e ≡ s + l)) ⊎ ((length xs ≤ s + l) × (e ≡ length xs)) =
+      elim known.match-checked_add.branch [
+        inl way ↦
+          let v : way.in-Some.field-0 ≡ s + l = grind (known.checked_add.ensures.value, way.in-Some.is) in
+          elim way.if-e-len.branch [
+            inl w2 ↦ inl (omega (w2.if-e-len.is, v, len), way.end-is ∙ w2.end-is ∙ v)
+          | inr w2 ↦ inr (omega (w2.if-e-len.is, v, len), way.end-is ∙ w2.end-is ∙ len)
+          ]
+      | inr way ↦
+          let big : 2 ^ 64 ≤ s + l =
+              grind (known.checked_add.ensures.value, way.in-None.is, known.target-width, known.wide_words.address_space) in
+          inr (omega (big, small), way.end-is ∙ len)
+      ] in
+  let w = window xs o l s e sc ec in
+  let p : known.index.result.now ≡ drop s (take e xs) = grind (known.index.ensures.value) in
+  (p ∙ w.0, rw len w.1)

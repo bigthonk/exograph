@@ -274,13 +274,11 @@ pub fn rank(searches: &[CodeSearch]) -> Vec<Ranked> {
 
 /// The slice of `ranked` that starts at `offset` and holds at most `limit` hits, and
 /// whether more follow it.
+///
+/// [`crate::paging::page`] does the work; its contract says the page is exactly
+/// `take limit (drop offset ranked)`.
 pub fn page(ranked: &[Ranked], offset: usize, limit: usize) -> (&[Ranked], bool) {
-    let start = offset.min(ranked.len());
-    let end = start.saturating_add(limit).min(ranked.len());
-    match ranked.get(start..end) {
-        Some(part) => (part, end < ranked.len()),
-        None => (&[], false),
-    }
+    crate::paging::page(ranked, offset, limit)
 }
 
 /// What `search` can count code hits by.
