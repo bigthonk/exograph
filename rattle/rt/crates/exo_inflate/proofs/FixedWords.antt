@@ -1,0 +1,98 @@
+-- The words of the fixed codes (RFC 1951, 3.2.6), by the symbol's range, as the table
+-- there gives them: literals 0 to 143 have 8 bits from 00110000, 144 to 255 have 9 bits
+-- from 110010000, 256 to 279 have 7 bits from 0000000, and 280 to 287 have 8 bits from
+-- 11000000. Each of the 32 distance symbols has its own number in 5 bits.
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.exo_inflate_rt.specs.Bits use msb
+from Rattle.exo_inflate_rt.specs.Deflate use fixed_distances, fixed_lengths
+from Rattle.exo_inflate_rt.specs.Huffman use bl_count, code_of, count, next_code, word
+from Rattle.exo_inflate_rt.specs.Parser use if◌then◌else◌, ◌==◌
+from Rattle.exo_inflate_rt.crate.proofs.Kraft use L, code-is, count-append, count-same, word-is
+from native.List use
+    get_or, get_or-append_right, get_or-replicate, get_or-take, length, replicate, take, take-append,
+    take-replicate, take-take, take_of_length-le
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub count-replicate : (n b : ℕ) → count (replicate n b) b ≡ n
+unfolding replicate count
+count-replicate zero b = refl
+count-replicate (suc n) b = count-same b b (replicate n b) refl ∙ ap suc (count-replicate n b)
+
+-- The symbols of a run of n words of b bits, after xs, have consecutive codes.
+pub run-word : (ls xs : List ℕ) (n b i : ℕ)
+    → i < n
+    → take (length xs + n) ls ≡ xs ++ replicate n b
+    → word ls (length xs + i) ≡ msb b (next_code ls b + (count xs b + i))
+run-word ls xs n b i inside front =
+    let v = length xs + i in
+    let m = length xs + n in
+    let past : length xs ≤ v = omega in
+    let within : v < m = omega in
+    let offset : v - length xs < n = omega in
+    let len : L ls v ≡ b =
+      sym (get_or-take m ls v 0 within)
+      ∙ ap (λ l. get_or l v 0) front
+      ∙ get_or-append_right xs (replicate n b) 0 v past
+      ∙ get_or-replicate b 0 {i = v - length xs} n offset in
+    let least : min v m ≡ v = omega in
+    let runs : min (v - length xs) n ≡ i = omega in
+    let cut : take v ls ≡ take v (take m ls) = ap (λ k. take k ls) (sym least) ∙ sym (take-take v m ls) in
+    let split : take v (xs ++ replicate n b) ≡ xs ++ replicate i b =
+      take-append v xs (replicate n b)
+      ∙ ap (λ l. l ++ take (v - length xs) (replicate n b)) (take_of_length-le xs {i = v} past)
+      ∙ ap (λ l. xs ++ l) (take-replicate (v - length xs) n b ∙ ap (λ k. replicate k b) runs) in
+    let before : take v ls ≡ xs ++ replicate i b = cut ∙ ap (take v) front ∙ split in
+    let counted : count (take v ls) b ≡ count xs b + i =
+      ap (λ l. count l b) before
+      ∙ count-append xs (replicate i b) b
+      ∙ ap (λ k. count xs b + k) (count-replicate i b) in
+    word-is ls v
+    ∙ ap (λ l. msb l (code_of ls v)) len
+    ∙ ap (msb b)
+        (code-is ls v
+         ∙ ap (λ l. next_code ls l + count (take v ls) l) len
+         ∙ ap (λ k. next_code ls b + k) counted)
+
+-- the same, for a symbol s of the run, whose first code is c
+run-at : (ls xs : List ℕ) (n b s c : ℕ)
+    → length xs ≤ s → s < length xs + n
+    → take (length xs + n) ls ≡ xs ++ replicate n b
+    → next_code ls b + count xs b ≡ c
+    → word ls s ≡ msb b (c + (s - length xs))
+run-at ls xs n b s c low high front first =
+    let back : length xs + (s - length xs) ≡ s = omega in
+    let sum : next_code ls b + (count xs b + (s - length xs)) ≡ c + (s - length xs) = omega in
+    sym (ap (word ls) back) ∙ run-word ls xs n b (s - length xs) omega front ∙ ap (msb b) sum
+
+mod _ (s : ℕ) where
+  unfolding fixed_lengths replicate next_code bl_count count if◌then◌else◌
+
+  pub fixed-literal : s < 144 → word fixed_lengths s ≡ msb 8 (48 + s)
+  fixed-literal high =
+      let at = run-at fixed_lengths [] 144 8 s 48 omega omega refl refl in
+      let tidy : 48 + (s - 0) ≡ 48 + s = omega in
+      at ∙ ap (msb 8) tidy
+
+  pub fixed-high : 144 ≤ s → s < 256 → word fixed_lengths s ≡ msb 9 (400 + (s - 144))
+  fixed-high low high = run-at fixed_lengths (replicate 144 8) 112 9 s 400 omega omega refl refl
+
+  pub fixed-end : 256 ≤ s → s < 280 → word fixed_lengths s ≡ msb 7 (s - 256)
+  fixed-end low high =
+      let at =
+        run-at fixed_lengths (replicate 144 8 ++ replicate 112 9) 24 7 s 0 omega omega refl refl in
+      let tidy : 0 + (s - 256) ≡ s - 256 = omega in
+      at ∙ ap (msb 7) tidy
+
+  pub fixed-top : 280 ≤ s → s < 288 → word fixed_lengths s ≡ msb 8 (192 + (s - 280))
+  fixed-top low high =
+      run-at fixed_lengths ((replicate 144 8 ++ replicate 112 9) ++ replicate 24 7) 8 8 s 192
+        omega omega refl refl
+
+pub fixed-distance : (d : ℕ) → d < 32 → word fixed_distances d ≡ msb 5 d
+unfolding fixed_distances replicate next_code bl_count count if◌then◌else◌
+fixed-distance d high =
+    let at = run-at fixed_distances [] 32 5 d 0 omega omega refl refl in
+    let tidy : 0 + (d - 0) ≡ d = omega in
+    at ∙ ap (msb 5) tidy
