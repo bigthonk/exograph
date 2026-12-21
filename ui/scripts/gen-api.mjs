@@ -179,8 +179,10 @@ function objectType(schema, refName, answer, where) {
   const extra = schema.additionalProperties;
   if (extra && typeof extra === 'object') {
     lines.push(`  [key: string]: ${typeOf(extra, refName, answer, `${where}/*`)};`);
-  } else if (extra !== false && Object.keys(props).length === 0) {
-    return 'Record<string, unknown>';
+  } else if (Object.keys(props).length === 0) {
+    // No property: any object, or, closed, only the empty one ({} in TypeScript would be
+    // any value but null and undefined).
+    return extra === false ? 'Record<string, never>' : 'Record<string, unknown>';
   }
   return `{\n${lines.join('\n')}\n}`;
 }

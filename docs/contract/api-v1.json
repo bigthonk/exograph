@@ -10,8 +10,10 @@
     "pages": "every path outside /api, /mcp and /credential is a page of the UI, served without a token after the same Host and Origin rule"
   },
   "requests": {
-    "content_type": "a tool route takes POST with Content-Type: application/json, else 415; at most 4 MiB, else 413",
-    "methods": "session takes GET or HEAD, events, trace, graph and review GET, a tool route POST; another method is 405 with Allow",
+    "content_type": "a tool route and session_new take POST with Content-Type: application/json, else 415 (session_new also takes an empty body); at most 4 MiB, else 413",
+    "methods": "session takes GET or HEAD, events, trace, graph and review GET, session_new and a tool route POST, session_close DELETE; another method is 405 with Allow",
+    "write_session": "Exograph-Session: <id>, on a tool route, runs the call in that write session (session_new), with its own read-set and write-log session, instead of the credential's one API session; an id that is not an open write session of this credential is 404 not_found. A write session ends when a note_append in it succeeds, on session_close, or after 5 minutes without a request, counted from the end of its last call; a refused or failed note_append leaves it open. One note_append runs in a session at a time: another sent while one runs is 403 refused, and one whose request is abandoned ends the session. A session belongs to the credential that opened it, and any other gets 404. Hosted, write sessions count toward the caps of MCP sessions (contract 7.4): one line of credentials (an issued credential and those exchanged from it) may have 32 sessions open, MCP and write sessions together, and one more is 429 refused; the server's total is shared the same way, and one more is 503 refused. Both caps are lower when the server has few file descriptors. Under exograph ui the person may have 32 open",
+    "ui_write": "note_append through the API writes only for a person chain of one (person:<name>), else 403 refused; every observation's provenance is stated, else 400 invalid_argument on observations[<i>].provenance; a model field is ignored. The checks come before the tool runs, so a refused write leaves nothing and does not end its write session",
     "query": "graph, review, trace and events take their parameters in the query string, percent-encoded, each at most once and not empty; an unknown, repeated or empty parameter is 400 invalid_argument on it",
     "unknown": "any other path under /api/ is 404 not_found"
   },
@@ -26,6 +28,17 @@
       "method": "GET",
       "path": "/api/session",
       "response": {"$ref": "#/$defs/Session"}
+    },
+    "session_new": {
+      "method": "POST",
+      "path": "/api/session/new",
+      "request": {"$ref": "#/$defs/Empty"},
+      "response": {"$ref": "#/$defs/WriteSession"}
+    },
+    "session_close": {
+      "method": "DELETE",
+      "path": "/api/session/{id}",
+      "response": {"$ref": "#/$defs/Empty"}
     },
     "graph": {
       "method": "GET",
@@ -144,8 +157,8 @@
       "401": "no token, or not a good one: refused, message unauthorized, WWW-Authenticate: Bearer",
       "413": "body too large: invalid_argument on body",
       "415": "not JSON: invalid_argument on body",
-      "429": "hosted: too many failed attempts (contract 7.4)",
-      "503": "the config cannot be read, or too many API sessions are open"
+      "429": "hosted: too many failed attempts (contract 7.4); refused when a line of credentials has its sessions open, MCP and write sessions together, or under exograph ui when the person has 32 write sessions open (requests.write_session)",
+      "503": "the config cannot be read, or too many API sessions are open, or too many sessions, MCP and write sessions together (requests.write_session)"
     }
   },
   "$defs": {
@@ -1029,6 +1042,21 @@
           "type": "array",
           "items": {"type": "string"}
         }
+      },
+      "additionalProperties": false
+    },
+    "Empty": {
+      "description": "An empty object: the body of POST /api/session/new and the answer of DELETE /api/session/{id}.",
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "WriteSession": {
+      "description": "POST /api/session/new: a write session for one composer, named on later calls by the Exograph-Session header (requests.write_session).",
+      "type": "object",
+      "required": ["session"],
+      "properties": {
+        "session": {"description": "The session's id: 32 lowercase hex digits.", "type": "string", "pattern": "^[0-9a-f]{32}$"}
       },
       "additionalProperties": false
     },

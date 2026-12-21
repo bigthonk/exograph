@@ -9,7 +9,7 @@
 
 import { createContext, useContext, useMemo } from 'react';
 
-import { ApiError, type ApiClient, type CallOptions } from '../api/client';
+import type { ApiClient, CallOptions } from '../api/client';
 import type { AppendResult, NoteAppendArgs, ReadArgs, ReadResult } from '../api/generated';
 import { useApi } from '../app/session-context';
 
@@ -24,17 +24,6 @@ export interface WriteTransport {
   append(args: NoteAppendArgs, session: string): Promise<AppendResult>;
 }
 
-/** The write-session methods of the typed client (spec 16). */
-interface SessionMethods {
-  openSession(options?: CallOptions): Promise<string | { session: string }>;
-  closeSession(session: string, options?: CallOptions): Promise<unknown>;
-}
-
-function hasSessionMethods(api: ApiClient): api is ApiClient & SessionMethods {
-  const methods = api as Partial<SessionMethods>;
-  return typeof methods.openSession === 'function' && typeof methods.closeSession === 'function';
-}
-
 /** Call options that carry the write session as `Exograph-Session`. */
 function inSession(session: string, signal?: AbortSignal): CallOptions {
   const options: CallOptions & { session: string } = { session };
@@ -45,19 +34,8 @@ function inSession(session: string, signal?: AbortSignal): CallOptions {
 /** The write transport over the tab's typed client. */
 export function clientTransport(api: ApiClient): WriteTransport {
   return {
-    open: async () => {
-      if (!hasSessionMethods(api)) {
-        throw new ApiError(
-          0,
-          'internal',
-          'This server cannot open a write session yet, so nothing can be appended from this page.',
-        );
-      }
-      const opened = await api.openSession();
-      return typeof opened === 'string' ? opened : opened.session;
-    },
+    open: () => api.openSession(),
     close: async (session) => {
-      if (!hasSessionMethods(api)) return;
       try {
         await api.closeSession(session);
       } catch {

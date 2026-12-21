@@ -4,7 +4,7 @@
 import { createElement, type ReactNode } from 'react';
 import { MemoryRouter } from 'react-router';
 
-import type { ApiClient } from '../api/client';
+import { ApiError, type ApiClient } from '../api/client';
 import type {
   AppendResult,
   GetRouteName,
@@ -112,7 +112,7 @@ export type ApiCall = { tool: ToolName | GetRouteName; args: unknown; session?: 
  * A typed client that answers tools and read routes from `answer` (an Error rejects).
  * With `sessions`, it also opens and closes write sessions (w1, w2, ...), as the
  * server's `POST /api/session/new` and `DELETE /api/session/<id>` do, and records them
- * in `opened` and `closed`.
+ * in `opened` and `closed`; without, opening one is refused.
  */
 export function fakeApi(
   answer: (route: ToolName | GetRouteName, args: unknown) => unknown = () => new Error('no answer'),
@@ -142,19 +142,20 @@ export function fakeApi(
     call: (tool: ToolName, args: unknown, options?: object) => reply(tool, args, options),
     get: (route: GetRouteName, query?: unknown, options?: object) =>
       reply(route, query ?? {}, options),
-  };
-  if (!sessions) return client as ApiClient & typeof client;
-  return Object.assign(client, {
     openSession: () => {
+      if (!sessions) {
+        return Promise.reject(new ApiError(503, 'refused', 'this fake opens no write session'));
+      }
       const id = `w${String(opened.length + 1)}`;
       opened.push(id);
-      return Promise.resolve({ session: id });
+      return Promise.resolve(id);
     },
     closeSession: (id: string) => {
       closed.push(id);
       return Promise.resolve();
     },
-  }) as ApiClient & typeof client;
+  };
+  return client as ApiClient & typeof client;
 }
 
 const KEYBOARD: KeyboardValue = {

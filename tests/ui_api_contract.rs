@@ -1,6 +1,7 @@
 //! The web UI's API contract, `docs/contract/api-v1.json`, against the server.
 //!
-//! - The file's tool routes are the eight tools, beside `session` and the read routes;
+//! - The file's tool routes are the eight tools, beside `session`, the write-session
+//!   routes and the read routes;
 //!   each tool route's request is that tool's input schema in `tools-v2.json`, every
 //!   `$ref` resolves, and the HTTP status of each error code is the one the server gives.
 //! - Real answers of every tool, at both verbosities, over a root with a repository of
@@ -152,10 +153,12 @@ fn the_routes_are_the_eight_tools_the_session_and_the_trace() {
                 .is_some_and(|p| p.starts_with("/api/") && p.len() > "/api/".len()),
             "{name}"
         );
-        assert!(
-            route.get("request").is_none(),
-            "{name}: only a tool takes a body"
-        );
+        // A body other than a tool's arguments is a type of this file, sent with POST.
+        if let Some(request) = route.get("request") {
+            assert_eq!(route["method"], "POST", "{name}: only a POST takes a body");
+            let reference = request["$ref"].as_str().unwrap();
+            contract.def(reference.strip_prefix("#/$defs/").unwrap());
+        }
         contract.def(&contract.response_of(name));
         if let Some(query) = route.get("query") {
             let reference = query["$ref"].as_str().unwrap();
@@ -182,6 +185,14 @@ fn the_routes_are_the_eight_tools_the_session_and_the_trace() {
     assert_eq!(routes["trace"]["path"], "/api/trace");
     assert_eq!(contract.response_of("trace"), "TracePage");
     assert_eq!(contract.doc["streams"]["events"]["path"], "/api/events");
+    // The write sessions of a composer (design spec 8.4).
+    assert_eq!(routes["session_new"]["method"], "POST");
+    assert_eq!(routes["session_new"]["path"], "/api/session/new");
+    assert_eq!(routes["session_new"]["request"]["$ref"], "#/$defs/Empty");
+    assert_eq!(contract.response_of("session_new"), "WriteSession");
+    assert_eq!(routes["session_close"]["method"], "DELETE");
+    assert_eq!(routes["session_close"]["path"], "/api/session/{id}");
+    assert_eq!(contract.response_of("session_close"), "Empty");
     assert_eq!(contract.doc["version"], 1);
     assert_eq!(exograph::mcp::api::API_VERSION, 1);
     assert_eq!(contract.def("Session")["properties"]["api"]["const"], 1);

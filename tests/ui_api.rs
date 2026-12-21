@@ -8,8 +8,15 @@
 //!   credential, every tool is called over MCP (`/mcp`) and over the API
 //!   (`/api/<tool>`), touching every vault: the two answers are the same JSON, and a
 //!   refusal is the same error with the HTTP status of its code. A write is accepted or
-//!   refused alike in every vault, and a refused one leaves nothing behind.
+//!   refused alike in every vault (the UI writing only for a person chain of one, design
+//!   spec 8.4), and a refused one leaves nothing behind.
 //!   `GET /api/session` names exactly the vaults contract 7.3 gives each caller.
+//! - Write sessions (design spec 8.4): for each caller, a session it opens is its own
+//!   until it ends, and any other credential gets `404`, as for an id never opened. A
+//!   composer's reads and its `note_append` in one session are what the write records,
+//!   apart from what the credential's API session served; the write ends the session,
+//!   a refused or stale one does not. A line's write sessions and MCP sessions share
+//!   one cap. The answers are the types `docs/contract/api-v1.json` names.
 //! - `exograph ui`: the API answers what `exograph::mcp::call_tool` answers for the
 //!   person the server was started as (identity `local`), and nothing for anyone else.
 //! - The transport: no token or a wrong one is `401`; another origin or a foreign host
@@ -17,6 +24,7 @@
 //!   refusing every `Origin`; the UI's pages are served without a token and carry their
 //!   security headers; without `--ui` nothing of this is served.
 
+use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
@@ -31,6 +39,9 @@ use exograph::mcp::{Ctx, TOOL_NAMES, call_tool};
 use exograph::store::testkit::TestRoot;
 use exograph::store::{SyncOptions, sync_all};
 use serde_json::{Value, json};
+use ui_api_schema::{Contract, refs};
+
+mod ui_api_schema;
 
 /// How long a test waits for a server to start or to answer.
 const ANSWER: Duration = Duration::from_secs(60);
@@ -455,6 +466,40 @@ impl Server {
         )
     }
 
+    /// `POST /api/session/new` with `token`, as the UI's client sends it.
+    fn open_write(&self, token: &str) -> Answer {
+        let auth = format!("Bearer {token}");
+        self.send(
+            "POST",
+            "/api/session/new",
+            &[
+                ("Authorization", &auth),
+                ("Content-Type", "application/json"),
+            ],
+            "{}",
+            None,
+        )
+    }
+
+    /// The id of a write session `token` opens.
+    fn opened(&self, token: &str) -> String {
+        let answer = self.open_write(token);
+        assert_eq!(answer.status, 200, "{}", answer.body);
+        answer.json()["session"].as_str().unwrap().to_string()
+    }
+
+    /// `DELETE /api/session/<id>` with `token`.
+    fn close_write(&self, token: &str, id: &str) -> Answer {
+        let auth = format!("Bearer {token}");
+        self.send(
+            "DELETE",
+            &format!("/api/session/{id}"),
+            &[("Authorization", &auth)],
+            "",
+            None,
+        )
+    }
+
     fn session(&self, token: &str) -> Answer {
         let auth = format!("Bearer {token}");
         self.send("GET", "/api/session", &[("Authorization", &auth)], "", None)
@@ -592,6 +637,11 @@ fn strings(value: &Value) -> Vec<String> {
         .collect()
 }
 
+/// Whether a chain is one person, the only caller the UI writes for.
+fn is_person(chain: &str) -> bool {
+    chain.starts_with("person:") && !chain.contains(" > ")
+}
+
 /// One observation a write test appends, cited by a code anchor so any caller may.
 fn one_line(commit: &str, word: &str) -> Value {
     json!([{
@@ -721,6 +771,14 @@ fn over_http_a_write_is_accepted_or_refused_alike_in_every_vault() {
                 .join(format!("api-{c}-{v}.md"));
             let may = who.writes.contains(vault);
             assert_eq!(!mcp_failed, may, "{what} over MCP: {over_mcp}");
+            // The UI writes only as a person, a chain of one (design spec 8.4): an agent,
+            // or a person through an agent, is refused in every vault and writes nothing.
+            if !is_person(who.chain) {
+                assert_eq!(over_api.status, 403, "{what}: {body}");
+                assert_eq!(body["error"]["code"], "refused", "{what}");
+                assert!(!file.exists(), "{what}: a refused write left {file:?}");
+                continue;
+            }
             if may {
                 assert_eq!(over_api.status, 200, "{what}: {body}");
                 for field in ["actor", "chain", "kind", "identity_trust"] {
@@ -765,6 +823,390 @@ fn a_person_writing_through_the_ui_is_a_human_author_with_the_uis_harness() {
     );
     let text = strings(&body["text"]).join("\n");
     assert!(text.contains("#stated"), "{text}");
+}
+
+// ---------------------------------------------------------------------------
+// Hosted: write sessions
+// ---------------------------------------------------------------------------
+
+/// Fails unless `answer` is the `404` of a write session this credential cannot use.
+fn assert_no_session(answer: &Answer, what: &str) {
+    assert_eq!(answer.status, 404, "{what}: {}", answer.body);
+    let body = answer.json();
+    assert_eq!(body["error"]["code"], "not_found", "{what}");
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("no write session with that id is open for this credential"),
+        "{what}: {body}"
+    );
+}
+
+/// The notes in a detailed write's `served`, as `vault/path`.
+fn served_notes(answer: &Value) -> Vec<String> {
+    answer["served"]["notes"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no served notes: {answer}"))
+        .iter()
+        .map(|n| {
+            format!(
+                "{}/{}",
+                n["vault"].as_str().unwrap(),
+                n["path"].as_str().unwrap()
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn over_http_a_write_session_is_its_credentials_until_it_ends() {
+    let o = org();
+    let root = o.t.root.dir().to_path_buf();
+    let server = Server::hosted(&root, true);
+    let tokens: Vec<String> = CALLERS.iter().map(|who| issue(&root, who.chain)).collect();
+    let mut contract = Contract::load();
+    for (c, who) in CALLERS.iter().enumerate() {
+        let (token, other) = (&tokens[c], &tokens[(c + 1) % tokens.len()]);
+        let what = who.chain;
+        // Any caller may open one: reads in it are reads as anywhere else; only a write
+        // in it follows the UI's rule.
+        let answer = server.open_write(token);
+        assert_eq!(answer.status, 200, "{what}: {}", answer.body);
+        assert_eq!(answer.header("cache-control"), Some("no-store"), "{what}");
+        let opened = answer.json();
+        let name = contract.response_of("session_new");
+        contract.assert_valid(&name, &opened, what);
+        let id = opened["session"].as_str().unwrap();
+        let (vault, path, _) = NOTES
+            .iter()
+            .find(|(v, _, _)| who.reads.contains(v))
+            .unwrap();
+        let read = json!({"vault": vault, "note": path});
+        let in_it =
+            |token: &str, id: &str| server.api(token, "read", &read, &[("Exograph-Session", id)]);
+        // Another credential can neither use nor end it, and learns nothing from trying:
+        // it is answered as an id never opened.
+        assert_no_session(
+            &in_it(other, id),
+            &format!("{what}'s session used by another"),
+        );
+        assert_no_session(
+            &server.close_write(other, id),
+            &format!("{what}'s session ended by another"),
+        );
+        let never = "0".repeat(32);
+        assert_no_session(&in_it(token, &never), what);
+        assert_no_session(&server.close_write(token, &never), what);
+        // Its owner still has it.
+        let own = in_it(token, id);
+        assert_eq!(own.status, 200, "{what}: {}", own.body);
+        let closed = server.close_write(token, id);
+        assert_eq!(closed.status, 200, "{what}: {}", closed.body);
+        let name = contract.response_of("session_close");
+        contract.assert_valid(&name, &closed.json(), what);
+        assert_no_session(&server.close_write(token, id), &format!("{what}, ended"));
+        assert_no_session(&in_it(token, id), &format!("{what}, ended"));
+        contract.assert_valid("ErrorBody", &in_it(token, id).json(), what);
+    }
+    // The body the client sends is the route's request type, and no other object is.
+    let mut names = Vec::new();
+    refs(&contract.doc["routes"]["session_new"], &mut names);
+    let request = names[0].strip_prefix("#/$defs/").unwrap();
+    assert!(contract.def(request).is_object());
+    assert_eq!(contract.check(request, &json!({})), Vec::<String>::new());
+    assert!(!contract.check(request, &json!({"vault": "org"})).is_empty());
+}
+
+#[test]
+fn over_http_a_composers_write_records_what_its_session_served() {
+    let o = org();
+    let root = o.t.root.dir().to_path_buf();
+    let server = Server::hosted(&root, true);
+    let token = issue(&root, "person:carol");
+    // The tab browses a note in the credential's API session.
+    let browsed = server.api(&token, "read", &json!({"note": "handbook.md"}), &[]);
+    assert_eq!(browsed.status, 200, "{}", browsed.body);
+    // The composer reads its target note in its own session.
+    let id = server.opened(&token);
+    let header = [("Exograph-Session", id.as_str())];
+    let target = json!({"vault": "person/carol", "note": "carol.md"});
+    let checksum = |header: &[(&str, &str)]| {
+        let read = server.api(&token, "read", &target, header);
+        assert_eq!(read.status, 200, "{}", read.body);
+        read.json()["loc"]["checksum"].as_str().unwrap().to_string()
+    };
+    let first = checksum(&header);
+    let append = |checksum: &str, header: &[(&str, &str)]| {
+        server.api(
+            &token,
+            "note_append",
+            &json!({"vault": "person/carol", "note": "carol.md", "verbosity": "detailed",
+                    "expected_checksum": checksum,
+                    "observations": one_line(&o.commit, "composed")}),
+            header,
+        )
+    };
+    // The note changes before the person sends: the write is stale, and the session
+    // stays open for the composer to read the note again and resend.
+    let file = root.join("vaults/person/carol/carol.md");
+    let mut text = std::fs::read_to_string(&file).unwrap();
+    text = text.replace("## Relations", &format!(
+        "- [fact] Edited meanwhile, citing code://{REPO}/src/lib.rs#L1@{} #stated\n\n## Relations",
+        o.commit
+    ));
+    std::fs::write(&file, text).unwrap();
+    let stale = append(&first, &header);
+    assert_eq!(stale.status, 409, "{}", stale.body);
+    assert_eq!(stale.json()["error"]["code"], "stale_checksum");
+    let again = checksum(&header);
+    assert_ne!(again, first);
+    let composed = append(&again, &header);
+    assert_eq!(composed.status, 200, "{}", composed.body);
+    let body = composed.json();
+    Contract::load().assert_valid("AppendResult", &body, "a write in a session");
+    let served: BTreeSet<String> = served_notes(&body).into_iter().collect();
+    assert_eq!(
+        served,
+        BTreeSet::from(["person/carol/carol.md".to_string()]),
+        "{body}"
+    );
+    assert_eq!(body["served"]["tools"]["read"], 2, "{body}");
+    assert_eq!(body["author"]["kind"], "human");
+    // The write ended the session.
+    let after = append(body["checksum"].as_str().unwrap(), &header);
+    assert_no_session(&after, "after its write");
+    // Without the header, a write is the credential's API session's, which served the
+    // browsed note and nothing the composer read.
+    let browsing = server.api(
+        &token,
+        "note_append",
+        &json!({"note": "browsing.md", "title": "Browsing", "verbosity": "detailed",
+                "observations": one_line(&o.commit, "browsing")}),
+        &[],
+    );
+    assert_eq!(browsing.status, 200, "{}", browsing.body);
+    assert_eq!(
+        served_notes(&browsing.json()),
+        ["org/handbook.md"],
+        "{}",
+        browsing.body
+    );
+    // Each session has a write-log file of its own.
+    let logs: Vec<_> = walk_files(&root.join("vaults"))
+        .into_iter()
+        .filter(|path| path.to_string_lossy().contains("/.exograph/writes/"))
+        .collect();
+    assert_eq!(logs.len(), 2, "{logs:?}");
+}
+
+/// The files under `dir`, at any depth.
+fn walk_files(dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            out.extend(walk_files(&path));
+        } else {
+            out.push(path);
+        }
+    }
+    out
+}
+
+#[test]
+fn over_http_a_write_in_a_session_is_a_persons_stated_lines() {
+    let o = org();
+    let root = o.t.root.dir().to_path_buf();
+    let server = Server::hosted(&root, true);
+    let carol = issue(&root, "person:carol");
+    let id = server.opened(&carol);
+    let header = [("Exograph-Session", id.as_str())];
+    let mut hunch = one_line(&o.commit, "guessed");
+    hunch[0]["provenance"] = json!("hunch");
+    let args = json!({"note": "guess.md", "title": "Guess", "observations": hunch});
+    for extra in [&header[..], &[]] {
+        let refused = server.api(&carol, "note_append", &args, extra);
+        assert_eq!(refused.status, 400, "{}", refused.body);
+        let error = refused.json();
+        Contract::load().assert_valid("ErrorBody", &error, "a hunch");
+        assert_eq!(error["error"]["code"], "invalid_argument");
+        assert_eq!(error["error"]["field"], "observations[0].provenance");
+        assert!(!root.join("vaults/person/carol/guess.md").exists());
+    }
+    // A refused write leaves the session open; `model` is no part of a person's write.
+    let written = server.api(
+        &carol,
+        "note_append",
+        &json!({"note": "mine.md", "title": "Mine", "model": "some-model",
+                "observations": one_line(&o.commit, "mine")}),
+        &header,
+    );
+    assert_eq!(written.status, 200, "{}", written.body);
+    assert_eq!(written.json()["author"]["kind"], "human");
+    assert!(
+        written.json()["author"].get("model").is_none(),
+        "{}",
+        written.body
+    );
+    let text = std::fs::read_to_string(root.join("vaults/person/carol/mine.md")).unwrap();
+    assert!(!text.contains("some-model"), "{text}");
+    // An agent, or a person through one, may open a session and read in it, and is
+    // refused a write in it; the session stays open.
+    for chain in ["agent:juno", "person:alice > agent:narrow"] {
+        let token = issue(&root, chain);
+        let id = server.opened(&token);
+        let header = [("Exograph-Session", id.as_str())];
+        let refused = server.api(
+            &token,
+            "note_append",
+            &json!({"note": "agent.md", "title": "Agent",
+                    "observations": one_line(&o.commit, "agent")}),
+            &header,
+        );
+        assert_eq!(refused.status, 403, "{chain}: {}", refused.body);
+        assert_eq!(refused.json()["error"]["code"], "refused", "{chain}");
+        let read = server.api(&token, "status", &json!({}), &header);
+        assert_eq!(read.status, 200, "{chain}: {}", read.body);
+    }
+}
+
+#[test]
+fn over_http_a_lines_write_sessions_and_mcp_sessions_share_one_cap() {
+    let o = org();
+    let root = o.t.root.dir().to_path_buf();
+    let server = Server::hosted(&root, true);
+    let alice = issue(&root, "person:alice");
+    let auth = format!("Bearer {alice}");
+    let exchanged = server.send(
+        "POST",
+        "/credential/exchange",
+        &[
+            ("Authorization", &auth),
+            ("Content-Type", "application/json"),
+        ],
+        &json!({"agent": "alice-assistant"}).to_string(),
+        None,
+    );
+    assert_eq!(exchanged.status, 200, "{}", exchanged.body);
+    let child = exchanged.json()["token"].as_str().unwrap().to_string();
+    // One MCP session, then write sessions from alice and the credential exchanged from
+    // her in turn until one is refused: how many depends on the descriptors the server
+    // has free, at most 32 in all.
+    let _mcp = Mcp::open(&server, &alice);
+    let mut open = Vec::new();
+    let mut refused = None;
+    for i in 0..exograph::mcp::http::MAX_SESSIONS_PER_LINE {
+        let token = if i % 2 == 0 { &alice } else { &child };
+        let answer = server.open_write(token);
+        if answer.status != 200 {
+            refused = Some(answer);
+            break;
+        }
+        open.push((
+            token.clone(),
+            answer.json()["session"].as_str().unwrap().to_string(),
+        ));
+    }
+    let full = refused.expect("the MCP session and the write sessions share the line's cap");
+    assert_eq!(full.status, 429, "{}", full.body);
+    assert_eq!(full.json()["error"]["code"], "refused");
+    Contract::load().assert_valid("ErrorBody", &full.json(), "a full line");
+    assert!(!open.is_empty(), "no write session opened");
+    // The line is full for MCP too, and for both credentials; another line is not.
+    let initialize = |token: &str| {
+        let mut client = Mcp {
+            server: &server,
+            token: token.to_string(),
+            session: None,
+            next_id: 1,
+        };
+        client
+            .request(
+                "initialize",
+                json!({"protocolVersion": "2025-06-18", "capabilities": {},
+                       "clientInfo": {"name": "cap-check", "version": "1"}}),
+            )
+            .0
+    };
+    assert_eq!(initialize(&alice), 429);
+    assert_eq!(server.open_write(&child).status, 429);
+    let carol = issue(&root, "person:carol");
+    server.opened(&carol);
+    // A session is its credential's, not its line's; ending one makes room.
+    let (owner, id) = open.pop().unwrap();
+    let other = if owner == alice { &child } else { &alice };
+    assert_no_session(&server.close_write(other, &id), "ended by its line");
+    assert_eq!(server.close_write(&owner, &id).status, 200);
+    assert_eq!(initialize(&alice), 200);
+    assert_eq!(server.open_write(&alice).status, 429);
+}
+
+#[test]
+fn over_http_the_session_routes_take_their_method_body_and_token() {
+    let o = org();
+    let root = o.t.root.dir().to_path_buf();
+    let server = Server::hosted(&root, true);
+    let token = issue(&root, "person:alice");
+    let auth = format!("Bearer {token}");
+    let get = server.send(
+        "GET",
+        "/api/session/new",
+        &[("Authorization", &auth)],
+        "",
+        None,
+    );
+    assert_eq!(get.status, 405);
+    assert_eq!(get.header("allow"), Some("POST"));
+    let id = server.opened(&token);
+    let post = server.send(
+        "POST",
+        &format!("/api/session/{id}"),
+        &[("Authorization", &auth)],
+        "",
+        None,
+    );
+    assert_eq!(post.status, 405);
+    assert_eq!(post.header("allow"), Some("DELETE"));
+    // A body with no type, or arguments, is refused; no body at all is `{}`.
+    let json = ("Content-Type", "application/json");
+    let plain = server.send(
+        "POST",
+        "/api/session/new",
+        &[("Authorization", &auth), ("Content-Type", "text/plain")],
+        "{}",
+        None,
+    );
+    assert_eq!(plain.status, 415, "{}", plain.body);
+    let args = server.send(
+        "POST",
+        "/api/session/new",
+        &[("Authorization", &auth), json],
+        "{\"vault\": \"org\"}",
+        None,
+    );
+    assert_eq!(args.status, 400, "{}", args.body);
+    assert_eq!(args.json()["error"]["field"], "body");
+    let empty = server.send(
+        "POST",
+        "/api/session/new",
+        &[("Authorization", &auth)],
+        "",
+        None,
+    );
+    assert_eq!(empty.status, 200, "{}", empty.body);
+    // Without a good token, nothing.
+    for (method, path) in [
+        ("POST", "/api/session/new".to_string()),
+        ("DELETE", format!("/api/session/{id}")),
+    ] {
+        for headers in [vec![json], vec![("Authorization", "Bearer nope"), json]] {
+            let answer = server.send(method, &path, &headers, "{}", None);
+            assert_eq!(answer.status, 401, "{method} {path}: {}", answer.body);
+        }
+    }
+    // The session is still there for its owner.
+    assert_eq!(server.close_write(&token, &id).status, 200);
 }
 
 // ---------------------------------------------------------------------------
@@ -1111,6 +1553,37 @@ fn exograph_ui_answers_what_the_tools_answer_for_its_person() {
         assert_eq!(refused.json()["error"]["code"], "refused");
         assert!(!root.join("vaults").join(foreign).join(&note).exists());
     }
+}
+
+#[test]
+fn exograph_ui_opens_write_sessions_for_its_person() {
+    let o = org();
+    let root = o.t.root.dir().to_path_buf();
+    let server = Server::local(&root, "person:carol");
+    let token = server.token.clone().unwrap();
+    let id = server.opened(&token);
+    let header = [("Exograph-Session", id.as_str())];
+    let read = server.api(
+        &token,
+        "read",
+        &json!({"vault": "org", "note": "handbook.md"}),
+        &header,
+    );
+    assert_eq!(read.status, 200, "{}", read.body);
+    let written = server.api(
+        &token,
+        "note_append",
+        &json!({"note": "local.md", "title": "Local", "verbosity": "detailed",
+                "observations": one_line(&o.commit, "local")}),
+        &header,
+    );
+    assert_eq!(written.status, 200, "{}", written.body);
+    let body = written.json();
+    assert_eq!(body["author"]["identity_trust"], "local");
+    assert_eq!(served_notes(&body), ["org/handbook.md"], "{body}");
+    assert_no_session(&server.close_write(&token, &id), "after its write");
+    let other = server.opened(&token);
+    assert_eq!(server.close_write(&token, &other).status, 200);
 }
 
 #[test]

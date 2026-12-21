@@ -6,6 +6,8 @@
 //! GET  /api/session     who the caller is, the vaults it reads and writes, the API version
 //! GET  /api/events      live activity: the calls the caller may see, as server-sent events
 //! GET  /api/trace       the newest of those calls, newest first, a page at a time
+//! POST /api/session/new a write session for a composer: { "session": "<id>" } (session)
+//! DELETE /api/session/<id>  ends that write session (session)
 //! POST /api/<tool>      one of the eight tools: the body is its arguments, the answer
 //!                       its result, a failure the error body of contract 3.3
 //! GET  /api/graph       what the atlas draws: vaults, notes, sources, reefs, edges (graph)
@@ -25,7 +27,12 @@
 //! session: one write-log session with its own read-set, as one MCP session has, so a
 //! human's write through the UI records what the UI served them before it (contract
 //! 5.2). Its calls run one at a time, the others queued, as in an MCP session. At most
-//! [`MAX_API_SESSIONS`] are kept; one idle for [`API_SESSION_IDLE`] makes room.
+//! [`MAX_API_SESSIONS`] are kept; one idle for [`API_SESSION_IDLE`] makes room. A call
+//! with the `Exograph-Session` header runs in that write session instead, which a
+//! composer opens for its reads and its one write ([`session`]).
+//!
+//! **UI writes.** `/api/note_append` writes only for a person chain of one, `stated`
+//! lines only, and drops `model` ([`session::ui_write`], design spec 8.4).
 //!
 //! **Read routes.** `GET /api/graph` and `GET /api/review` answer what no tool returns
 //! in one call. Each is a function of a session opened for the request's caller
@@ -39,6 +46,7 @@
 //! | [`events`] | `GET /api/events`: live activity as server-sent events, cut to the caller ([`super::events`]) |
 //! | [`graph`] | `GET /api/graph`, the atlas |
 //! | [`review`] | `GET /api/review`, the review inbox |
+//! | [`session`] | Write sessions (`POST /api/session/new`, `DELETE /api/session/<id>`, `Exograph-Session`) and the rule of a UI write |
 //! | [`local`] | `exograph ui`: a loopback server for one person, behind a token made at start |
 //! | [`trace`] | `GET /api/trace`: the newest calls the caller may see, paged back by cursor, for the Trace tab ([`super::events`]) |
 
@@ -47,6 +55,7 @@ pub mod events;
 pub mod graph;
 pub mod local;
 pub mod review;
+pub mod session;
 pub mod trace;
 
 use std::collections::{BTreeMap, HashMap};
@@ -177,6 +186,8 @@ pub(crate) struct Api {
     events: super::events::EventHub,
     /// Places for read-route requests ([`MAX_RUNNING_READ_ROUTES`]).
     read_places: Arc<Semaphore>,
+    /// The open write sessions ([`session`]).
+    writes: session::Sessions<Handler>,
 }
 
 impl Api {
@@ -200,15 +211,30 @@ impl Api {
             tools,
             sessions: Mutex::new(HashMap::new()),
             read_places: Arc::new(Semaphore::new(MAX_RUNNING_READ_ROUTES)),
+            writes: session::Sessions::default(),
         }
     }
 
     /// Answers one request under `/api/` from `caller`, whose credential, `Host` and
-    /// `Origin` the server has checked.
+    /// `Origin` the server has checked: `exograph ui`, where the one person is the one
+    /// line of write sessions ([`session::Room::alone`]).
     pub(crate) async fn handle(
         &self,
         request: Request<Incoming>,
         caller: ApiCaller,
+    ) -> Response<Body> {
+        let line = caller.session.clone();
+        self.handle_in_line(request, caller, session::Admission::alone(&line))
+            .await
+    }
+
+    /// [`Api::handle`] where a write session is opened by `admission` (hosted: the
+    /// caller's line of credentials, and the MCP sessions that share its caps).
+    pub(crate) async fn handle_in_line(
+        &self,
+        request: Request<Incoming>,
+        caller: ApiCaller,
+        admission: session::Admission<'_>,
     ) -> Response<Body> {
         let path = request.uri().path().to_string();
         let name = path.strip_prefix(API_PREFIX).unwrap_or("");
@@ -224,6 +250,22 @@ impl Api {
             "trace" => return trace::serve(&self.events, &request, caller).await,
             _ => {}
         }
+        if name == "session/new" {
+            if request.method() != Method::POST {
+                return not_allowed("POST");
+            }
+            return self.open_write_session(request, &caller, admission).await;
+        }
+        if let Some(id) = name.strip_prefix("session/") {
+            if request.method() != Method::DELETE {
+                return not_allowed("DELETE");
+            }
+            return if self.writes.close(id, &caller.session, Instant::now()) {
+                json_answer(StatusCode::OK, &json!({}))
+            } else {
+                api_error(StatusCode::NOT_FOUND, &session::no_such_session())
+            };
+        }
         if let Some((route, run)) = READ_ROUTES.iter().find(|(route, _)| *route == name) {
             return match *request.method() {
                 Method::GET => {
@@ -238,8 +280,9 @@ impl Api {
             return api_error(
                 StatusCode::NOT_FOUND,
                 &Error::not_found(format!(
-                    "no API route {path}; the routes are /api/session, /api/events, \
-                     /api/trace, /api/{{{}}} and /api/<tool> for the tools {}",
+                    "no API route {path}; the routes are /api/session, /api/session/new, \
+                     /api/session/<id>, /api/events, /api/trace, /api/{{{}}} and /api/<tool> \
+                     for the tools {}",
                     reads.join(","),
                     TOOL_NAMES.join(", ")
                 )),
@@ -261,18 +304,60 @@ impl Api {
             .headers()
             .get(header::CONTENT_LENGTH)
             .and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
+        // The write session the call names, if it names one: any value that is not an
+        // open session of this credential is answered alike.
+        let write_session = match request.headers().get(session::SESSION_HEADER) {
+            None => None,
+            Some(value) => match value.to_str() {
+                Ok(id) => Some(id.to_string()),
+                Err(_) => return api_error(StatusCode::NOT_FOUND, &session::no_such_session()),
+            },
+        };
         let arguments = match arguments_of(request.into_body(), declared).await {
             Ok(arguments) => arguments,
             Err(refused) => return refused,
         };
-        let Some(handler) = self.session_handler(&caller.session) else {
-            return api_error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                &Error::refused(format!(
-                    "the server has {MAX_API_SESSIONS} API sessions open, the most it keeps; \
-                     try again later"
-                )),
-            );
+        let write = name == "note_append";
+        // The call's session: the write session it names, now in a call (a write in it
+        // holds it until it ends), or the credential's API session.
+        let (handler, turn) = match &write_session {
+            Some(id) => match self
+                .writes
+                .begin(id, &caller.session, write, Instant::now())
+            {
+                Ok((handler, turn)) => (handler, Some(turn)),
+                Err(not_now) => {
+                    let error = not_now.error();
+                    return api_error(status_of(error.code()), &error);
+                }
+            },
+            None => match self.session_handler(&caller.session) {
+                Some(handler) => (handler, None),
+                None => {
+                    return api_error(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        &Error::refused(format!(
+                            "the server has {MAX_API_SESSIONS} API sessions open, the most it \
+                             keeps; try again later"
+                        )),
+                    );
+                }
+            },
+        };
+        // The UI's rule for a write; a refusal ends the turn without a write, which
+        // leaves its session open.
+        let arguments = if write {
+            match session::ui_write(caller.access.caller(), arguments) {
+                Ok(arguments) => arguments,
+                Err(error) => {
+                    if let Some(turn) = turn {
+                        turn.end(false, Instant::now());
+                    }
+                    return api_error(status_of(error.code()), &error);
+                }
+            }
+        } else {
+            arguments
         };
         let client = Implementation::new(UI_CLIENT_NAME, env!("CARGO_PKG_VERSION"));
         let outcome = handler
@@ -285,10 +370,94 @@ impl Api {
                 std::future::pending::<()>(),
             )
             .await;
+        // A write session ends with its write, and is idle from now otherwise.
+        if let Some(turn) = turn {
+            turn.end(outcome.is_ok(), Instant::now());
+        }
+        drop(handler);
         match outcome {
             Ok(answer) => json_answer(StatusCode::OK, &answer),
             Err(error) => api_error(status_of(error.code()), &error),
         }
+    }
+
+    /// `POST /api/session/new`: a write session for `caller`, if `admission` has room.
+    /// The body is an empty JSON object, or nothing.
+    async fn open_write_session(
+        &self,
+        request: Request<Incoming>,
+        caller: &ApiCaller,
+        admission: session::Admission<'_>,
+    ) -> Response<Body> {
+        let declared = request
+            .headers()
+            .get(header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
+        if declared != Some(0) && !is_json(&request) {
+            return api_error(
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                &Error::invalid("body", "send an empty JSON object, {}, as application/json"),
+            );
+        }
+        match arguments_of(request.into_body(), declared).await {
+            Ok(Value::Object(map)) if map.is_empty() => {}
+            Ok(_) => {
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    &Error::invalid("body", "a write session takes no arguments: send {}"),
+                );
+            }
+            Err(refused) => return refused,
+        }
+        // Once the body is read: the other sessions are counted, and this one opened,
+        // holding the admission lock.
+        let _admitted = match admission.lock {
+            Some(lock) => Some(lock.lock().await),
+            None => None,
+        };
+        let (others_in_line, others) = match admission.others {
+            Some(count) => count().await,
+            None => (0, 0),
+        };
+        let room = session::Room {
+            line: admission.line,
+            per_line: admission.per_line,
+            total: admission.total,
+            others_in_line,
+            others,
+        };
+        let opened = self.writes.open(&caller.session, room, Instant::now(), || {
+            self.new_handler()
+                .ok_or_else(|| Error::internal("the write session could not be made"))
+        });
+        match opened {
+            Ok(id) => json_answer(StatusCode::OK, &json!({ "session": id })),
+            Err(Ok(no_room)) => {
+                let status = match no_room {
+                    session::NoRoom::Line(_) => StatusCode::TOO_MANY_REQUESTS,
+                    session::NoRoom::Server(_) => StatusCode::SERVICE_UNAVAILABLE,
+                };
+                api_error(status, &no_room.error())
+            }
+            Err(Err(error)) => api_error(status_of(error.code()), &error),
+        }
+    }
+}
+
+/// A write session is in a call while a request holds its handler or a tool call
+/// still runs with its session (a blocking thread holds `shared`), even for a request
+/// that is gone.
+impl session::InCall for Handler {
+    fn in_call(&self) -> bool {
+        Arc::strong_count(&self.shared) > 1
+    }
+}
+
+impl Api {
+    /// The write sessions open now: of `line`, and in all. Hosted, MCP sessions count
+    /// them against the same caps.
+    pub(crate) fn write_sessions(&self, line: &str) -> (usize, usize) {
+        self.writes.count(line, Instant::now())
     }
 
     /// A read route: `run` on a session of its own, opened for the caller with the
@@ -393,10 +562,23 @@ impl Api {
                 return None;
             }
         }
-        // Opens no file: the session's catalog connection is opened by its first call,
-        // on that call's thread.
+        let handler = self.new_handler()?;
+        sessions.insert(
+            key.to_string(),
+            ApiSession {
+                handler: handler.clone(),
+                used: now,
+            },
+        );
+        Some(handler)
+    }
+
+    /// A session of its own: its own read-set and write-log session, as an MCP session
+    /// has. Opens no file: its catalog connection is opened by its first call, on that
+    /// call's thread.
+    fn new_handler(&self) -> Option<Arc<Handler>> {
         let ctx = Ctx::open_as(self.root.clone(), None, false).ok()?;
-        let handler = Arc::new(Handler {
+        Some(Arc::new(Handler {
             shared: Arc::new(Mutex::new(ctx)),
             root: self.root.clone(),
             tools: self.tools.clone(),
@@ -406,15 +588,7 @@ impl Api {
             slots: self.slots.clone(),
             calls: Arc::new(SessionCalls::hosted()),
             announced: Arc::default(),
-        });
-        sessions.insert(
-            key.to_string(),
-            ApiSession {
-                handler: handler.clone(),
-                used: now,
-            },
-        );
-        Some(handler)
+        }))
     }
 }
 
