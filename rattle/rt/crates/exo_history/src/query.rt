@@ -1,0 +1,1513 @@
+//! The reading side: resolving a `When`, the filters of a `history` call, and the
+//! answers built from index rows (the twin's `query.rs`; the walks are in
+//! [`crate::walk`]).
+//!
+//! Every function is bounded by the index and by `limit`; what the index does not hold
+//! (a commit's body, the `.mailmap`, the other parents of a merge) is read from the
+//! [`Repository`]. All of it is total over any `Repository`, except [`commit`] of a
+//! commit the index has no row for, which diffs its files (see [`crate::delta`]).
+
+use crate::contrib::{AuthorKind, combine_kinds, model_matches, signal_from_code, tool_matches};
+use crate::delta::{Contents, NoSymbols};
+use crate::glob::{PathGlob, path_glob_prefix};
+use crate::lookup::Lookup;
+use crate::mailmap::Mailmap;
+use crate::model::{ChangeRow, ChangeStatus, ContribRow, Index, Strings, Touch};
+use crate::oid::{Oid, same_oid};
+use crate::owners::OwnerLine;
+use crate::repository::{Repository, body_of, changes_of_commit, load_codeowners, load_mailmap};
+use crate::source::{Error, Result, Source, SourceCommit, about};
+use crate::walk::{Range, Walk};
+use crate::when::{WhenDate, month_key};
+use std::cmp::Ordering;
+
+/// The window `map` reports churn for, in days (contract 3.2, `MapResult.churn`).
+pub const CHURN_DAYS: u32 = 90;
+/// The most entries of `Commit.files` a `detailed` commit carries: the first in path
+/// order.
+pub const DETAIL_MAX_FILES: usize = 500;
+/// The most entries of `Commit.symbols`, in path and then name order.
+pub const DETAIL_MAX_SYMBOLS: usize = 500;
+
+/// The orders of an index's symbol rows that the queries need: the twin's
+/// `Lookup::touches_by_key` and `keys_by_qname`. Built once per index.
+#[derive(Clone, Debug, Drop)]
+pub struct SymbolLookup {
+    /// `(key, commit)` of every touch, ascending: which commits touched a symbol.
+    pub touches_by_key: Vec<(u32, u32)>,
+    /// Key numbers by qualified name, then number.
+    pub keys_by_qname: Vec<u32>,
+}
+
+impl SymbolLookup {
+    pub fn new(index: &Index) -> SymbolLookup {
+        let mut touches_by_key: Vec<(u32, u32)> = Vec::with_capacity(index.touches.len());
+        'touches: for i in 0..index.touches.len() {
+            touches_by_key.push((index.touches[i].key, index.touches[i].commit));
+        }
+        touches_by_key.sort_unstable();
+        let mut named: Vec<(&[u8], u32)> = Vec::with_capacity(index.symkeys.len());
+        'keys: for id in 0..index.symkeys.len() {
+            if id < 0xffff_ffff {
+                named.push((index.strings.get(index.symkeys[id].qname).as_bytes(), id as u32));
+            }
+        }
+        named.sort_unstable();
+        let mut keys_by_qname: Vec<u32> = Vec::with_capacity(named.len());
+        'names: for k in 0..named.len() {
+            keys_by_qname.push(named[k].1);
+        }
+        SymbolLookup { touches_by_key, keys_by_qname }
+    }
+
+    fn qname_of<'a>(index: &'a Index, key: u32) -> &'a str {
+        match index.symkeys.get(key as usize) {
+            Some(row) => index.strings.get(row.qname),
+            None => "",
+        }
+    }
+
+    /// The keys whose qualified name is `qname`, in number order.
+    pub fn keys_named(&self, index: &Index, qname: &str) -> &[u32] {
+        let keys = self.keys_by_qname.as_slice();
+        let mut lo = 0;
+        let mut hi = keys.len();
+        'halve: while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if SymbolLookup::qname_of(index, keys[mid]).as_bytes() < qname.as_bytes() {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        let start = lo;
+        let mut end = start;
+        'same: while end < keys.len() {
+            if SymbolLookup::qname_of(index, keys[end]) != qname {
+                break;
+            }
+            end += 1;
+        }
+        match keys.get(start..end) {
+            Some(found) => found,
+            None => &[],
+        }
+    }
+
+    /// The commits that touched a key, ascending, as `(key, commit)`.
+    pub fn commits_touching(&self, key: u32) -> &[(u32, u32)] {
+        let rows = self.touches_by_key.as_slice();
+        let mut lo = 0;
+        let mut hi = rows.len();
+        'halve: while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if rows[mid].0 < key {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        let start = lo;
+        let mut end = start;
+        'same: while end < rows.len() {
+            if rows[end].0 != key {
+                break;
+            }
+            end += 1;
+        }
+        match rows.get(start..end) {
+            Some(found) => found,
+            None => &[],
+        }
+    }
+}
+
+/// One repository at one tracked ref: its index, the orders made from it, and its git
+/// data.
+#[derive(Drop)]
+pub struct View<'a, R: Repository> {
+    pub index: &'a Index,
+    pub lookup: &'a Lookup,
+    pub symbols: &'a SymbolLookup,
+    pub repo: &'a mut R,
+    /// The repository id, as error messages name it.
+    pub repo_id: &'a str,
+    /// The full name of the tracked ref, such as `refs/heads/main`.
+    pub ref_name: &'a str,
+}
+
+/// `AuthorFilter` of tools-v2.json.
+#[derive(Clone, Debug, Drop, PartialEq, Eq)]
+pub struct AuthorFilter {
+    /// A commit author by name, email or `Name <email>`, after `.mailmap`.
+    pub person: Option<String>,
+    pub kind: Option<AuthorKind>,
+    pub agent: Option<String>,
+    pub model: Option<String>,
+    /// These two describe note authors; no commit matches them.
+    pub id: Option<String>,
+    pub principal: Option<String>,
+}
+
+impl AuthorFilter {
+    /// No field set.
+    pub fn none() -> AuthorFilter {
+        AuthorFilter { person: None, kind: None, agent: None, model: None, id: None, principal: None }
+    }
+}
+
+/// A `history` call for one repository at one tracked ref. `since` and `until` arrive
+/// already resolved by [`resolve_when`].
+#[derive(Clone, Debug, Drop, PartialEq, Eq)]
+pub struct HistoryQuery {
+    /// `PathGlob` on changed paths. blame: one exact file path.
+    pub path: Option<String>,
+    /// log only: a qualified name inside `path`.
+    pub symbol: Option<String>,
+    /// blame only: the span to blame.
+    pub lines: Option<[u32; 2]>,
+    /// Lower bound, exclusive: only commits after this one. Commits it reaches are out.
+    pub since: Option<Oid>,
+    /// Upper bound, inclusive, and the revision blame reads. `None` is the indexed head.
+    pub until: Option<Oid>,
+    /// true: commits on the first-parent chain. false: every non-merge commit reachable
+    /// from `until`; `log` given `path` also keeps a merge whose path differs from every
+    /// parent, as `git log -- <path>` does.
+    pub first_parent: bool,
+    pub author: Option<AuthorFilter>,
+    /// activity only: `repo`, `path`, `author`, `month` or `kind`.
+    pub group_by: Option<String>,
+    /// Return at most this many items, the first ones in contract order.
+    pub limit: usize,
+    /// Fill the detailed fields of each [`Commit`].
+    pub detailed: bool,
+}
+
+impl HistoryQuery {
+    /// Nothing set, `limit` 0: the twin's `HistoryQuery::default()`.
+    pub fn new() -> HistoryQuery {
+        HistoryQuery {
+            path: None,
+            symbol: None,
+            lines: None,
+            since: None,
+            until: None,
+            first_parent: false,
+            author: None,
+            group_by: None,
+            limit: 0,
+            detailed: false,
+        }
+    }
+}
+
+/// One changed file of a commit.
+#[derive(Clone, Debug, Drop, PartialEq, Eq)]
+pub struct FileChange {
+    pub path: String,
+    pub status: ChangeStatus,
+    pub added: Option<u64>,
+    pub deleted: Option<u64>,
+}
+
+/// One touched symbol of a commit.
+#[derive(Clone, Debug, Drop, PartialEq, Eq)]
+pub struct SymbolTouch {
+    pub path: String,
+    pub symbol: String,
+    pub touch: Touch,
+}
+
+/// One attribution signal of a commit, as tools return it.
+#[derive(Clone, Debug, Drop, PartialEq, Eq)]
+pub struct Contrib {
+    pub kind: AuthorKind,
+    pub name: Option<String>,
+    pub tool: Option<String>,
+    pub model: Option<String>,
+    pub signal: &'static str,
+    pub tier: u8,
+}
+
+/// One commit as tools return it. The fields after `subject` are set only at
+/// `detailed`; `symbols` and `contrib` only for a commit the index has a row for.
+#[derive(Clone, Debug, Drop, PartialEq, Eq)]
+pub struct Commit {
+    pub oid: Oid,
+    /// Committer time, Unix seconds ([`crate::when::format_rfc3339`] prints it).
+    pub time: i64,
+    pub subject: String,
+    /// `(name, email)` as the commit wrote them.
+    pub author: Option<(String, String)>,
+    pub parents: Option<Vec<Oid>>,
+    pub body: Option<String>,
+    pub files: Option<Vec<FileChange>>,
+    pub symbols: Option<Vec<SymbolTouch>>,
+    pub contrib: Option<Vec<Contrib>>,
+    /// A list was cut by [`bound_detail`].
+    pub cut: bool,
+}
+
+/// How many commits a call looked at before the author filter, and how many of those
+/// carry any attribution signal.
+#[derive(Clone, Copy, Debug, Drop, PartialEq, Eq)]
+pub struct Signals {
+    pub commits: u64,
+    pub with_signal: u64,
+}
+
+impl Signals {
+    pub fn zero() -> Signals {
+        Signals { commits: 0, with_signal: 0 }
+    }
+}
+
+/// One `activity` group.
+#[derive(Clone, Debug, Drop, PartialEq, Eq)]
+pub struct ActivityGroup {
+    pub key: String,
+    pub commits: u64,
+    pub added: u64,
+    pub deleted: u64,
+    /// Distinct author emails after mailmap.
+    pub authors: u64,
+}
+
+/// One `activity` group with its authors named instead of counted, for a caller that
+/// merges the groups of several repositories.
+#[derive(Clone, Debug, Drop, PartialEq, Eq)]
+pub struct ActivityTally {
+    pub key: String,
+    pub commits: u64,
+    pub added: u64,
+    pub deleted: u64,
+    /// Author emails after mailmap, lowercased, ascending.
+    pub authors: Vec<String>,
+}
+
+/// `MapResult.churn`.
+#[derive(Clone, Copy, Debug, Drop, PartialEq, Eq)]
+pub struct Churn {
+    pub days: u32,
+    pub commits: u64,
+    pub authors: u64,
+}
+
+/// What a `When` argument was read as.
+#[derive(Clone, Copy, Debug, Drop, PartialEq, Eq)]
+pub enum ResolvedAs {
+    Commit,
+    Ref,
+    Date,
+}
+
+impl ResolvedAs {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ResolvedAs::Commit => "commit",
+            ResolvedAs::Ref => "ref",
+            ResolvedAs::Date => "date",
+        }
+    }
+}
+
+/// What one `When` argument resolved to.
+#[derive(Clone, Debug, Drop, PartialEq, Eq)]
+pub struct Resolved {
+    /// The argument as the caller wrote it.
+    pub input: String,
+    pub as_: ResolvedAs,
+    pub ref_name: String,
+    pub commit: Oid,
+    pub commit_time: i64,
+}
+
+/// Which side of a range a `When` argument stands on.
+#[derive(Clone, Copy, Debug, Drop, PartialEq, Eq)]
+pub enum WhenBound {
+    /// `until` and `as_of`: for a date, the commit nearest the head that is not later.
+    Upper,
+    /// `since`: for a date, the commit nearest the head that is earlier.
+    Lower,
+}
+
+fn head_of(index: &Index, repo_id: &str) -> Result<Oid> {
+    match index.head() {
+        Some(head) => Ok(head),
+        None => {
+            let mut text = String::from(repo_id);
+            text.push_str(" has no indexed commit");
+            Err(Error::NotIndexed(text))
+        }
+    }
+}
+
+/// `n` as a `u64`, by counting (a `usize` fits, but the cast asks for a proof).
+fn count(n: usize) -> u64 {
+    let mut c: u64 = 0;
+    'count: for _ in 0..n {
+        c = c.saturating_add(1);
+    }
+    c
+}
+
+fn text_of(strings: &Strings, id: u32) -> String {
+    String::from(strings.get(id))
+}
+
+/// The committer time of commit `seq` of the index; 0 past the rows.
+fn time_at(index: &Index, seq: u32) -> i64 {
+    let commits = index.graph.commits();
+    if (seq as usize) < commits.len() { commits[seq as usize].commit_time } else { 0 }
+}
+
+/// The author `(name, email)` string ids of commit `seq`; the empty string's past the
+/// rows.
+fn author_ids(index: &Index, seq: u32) -> (u32, u32) {
+    if (seq as usize) < index.people.len() {
+        (index.people[seq as usize].author_name, index.people[seq as usize].author_email)
+    } else {
+        (0xffff_ffff, 0xffff_ffff)
+    }
+}
+
+// ---- When
+
+/// True when `wanted` names the tracked ref: `HEAD`, its full name, or its name without
+/// `refs/heads/`, `refs/tags/`, `refs/remotes/` or `refs/`.
+fn names_tracked_ref(ref_name: &str, wanted: &str) -> bool {
+    if wanted == "HEAD" || wanted == ref_name {
+        return true;
+    }
+    let prefixes = ["refs/heads/", "refs/tags/", "refs/remotes/", "refs/"];
+    'prefixes: for i in 0..prefixes.len() {
+        if let Some(rest) = ref_name.strip_prefix(prefixes[i]) {
+            if rest == wanted {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn commit_time<R: Repository>(view: &mut View<'_, R>, oid: &Oid) -> Result<i64> {
+    match view.index.commit_seq(oid) {
+        Some(seq) => Ok(time_at(view.index, seq)),
+        None => Ok(view.repo.commit(oid)?.committer.time),
+    }
+}
+
+/// `{input:?}` for the texts a caller types: Rust's `Debug` of a `str`.
+fn quoted(text: &str) -> String {
+    format!("{text:?}")
+}
+
+/// Resolves a `When` argument against the first-parent chain of the tracked ref.
+///
+/// `input` is tried as a date, then as the tracked ref (which means its indexed head),
+/// then as a commit id or any other ref. `not_found` when nothing matches, and when no
+/// commit on the chain qualifies for a date; `not_indexed` when the commit exists and
+/// the index does not hold it.
+pub fn resolve_when<R: Repository>(view: &mut View<'_, R>, input: &str, bound: WhenBound) -> Result<Resolved> {
+    let trimmed = input.trim();
+    if let Some(date) = WhenDate::parse(trimmed) {
+        // Committer times do not have to rise along a chain. "Nearest the head" is by
+        // position, so the answer is the newest position whose time qualifies.
+        let limit = match bound {
+            WhenBound::Upper => date.upper_unix(),
+            WhenBound::Lower => date.lower_unix(),
+        };
+        let chain = view.index.graph.chain();
+        let commits = view.index.graph.commits();
+        'chain: for k in 0..chain.len() {
+            let ord = chain.len() - 1 - k;
+            let seq = chain[ord] as usize;
+            if seq >= commits.len() {
+                continue;
+            }
+            let row = &commits[seq];
+            let qualifies = match bound {
+                WhenBound::Upper => row.commit_time <= limit,
+                WhenBound::Lower => row.commit_time < limit,
+            };
+            if qualifies {
+                return Ok(Resolved {
+                    input: String::from(input),
+                    as_: ResolvedAs::Date,
+                    ref_name: String::from(view.ref_name),
+                    commit: row.oid,
+                    commit_time: row.commit_time,
+                });
+            }
+        }
+        let mut text = String::from("no commit on ");
+        text.push_str(view.ref_name);
+        text.push_str(" of ");
+        text.push_str(view.repo_id);
+        text.push_str(match bound {
+            WhenBound::Upper => " is as old as ",
+            WhenBound::Lower => " is older than ",
+        });
+        text.push_str(trimmed);
+        return Err(Error::NotFound(text));
+    }
+
+    // The tracked ref means its indexed head, not wherever the repository has moved to.
+    if names_tracked_ref(view.ref_name, trimmed) {
+        let head = head_of(view.index, view.repo_id)?;
+        let time = commit_time(view, &head)?;
+        return Ok(Resolved {
+            input: String::from(input),
+            as_: ResolvedAs::Ref,
+            ref_name: String::from(view.ref_name),
+            commit: head,
+            commit_time: time,
+        });
+    }
+    let commit = match view.repo.resolve_rev(trimmed) {
+        Ok(commit) => commit,
+        Err(Error::NotFound(_)) => {
+            let mut text = quoted(trimmed);
+            text.push_str(" is not a date, a commit or a ref of ");
+            text.push_str(view.repo_id);
+            return Err(Error::NotFound(text));
+        }
+        Err(e) => return Err(e),
+    };
+    let mut is_hex = trimmed.len() >= 7;
+    let bytes = trimmed.as_bytes();
+    'hex: for i in 0..bytes.len() {
+        if !bytes[i].is_ascii_hexdigit() {
+            is_hex = false;
+        }
+    }
+    let as_ = if is_hex && commit.to_hex().starts_with(trimmed.to_ascii_lowercase().as_str()) {
+        ResolvedAs::Commit
+    } else {
+        ResolvedAs::Ref
+    };
+    let seq = match view.index.commit_seq(&commit) {
+        Some(seq) => seq,
+        None => {
+            let mut text = about("commit ", &commit, " of ");
+            text.push_str(view.repo_id);
+            text.push_str(" is not reachable from an indexed ref");
+            return Err(Error::NotIndexed(text));
+        }
+    };
+    Ok(Resolved {
+        input: String::from(input),
+        as_,
+        ref_name: String::from(view.ref_name),
+        commit,
+        commit_time: time_at(view.index, seq),
+    })
+}
+
+// ---- Ranges
+
+/// The range of a call: the twin's `Range::of`.
+pub fn range_of(query: &HistoryQuery) -> Range {
+    Range {
+        since: query.since,
+        until: query.until,
+        first_parent: query.first_parent,
+        after: None,
+        at: None,
+        merges: false,
+    }
+}
+
+/// The range of a `log` call: as [`range_of`], with the merges a path filter keeps when
+/// the walk is not along the first-parent chain (`git log -- <path>`).
+pub fn range_of_log(query: &HistoryQuery) -> Range {
+    let mut range = range_of(query);
+    range.merges = !query.first_parent && query.path.is_some();
+    range
+}
+
+/// What [`Walk::new`] needs to read from git for `range`, as a [`Source`]: `until` when
+/// the index has no row for it (to tell `not_indexed` from `not_found`), `since` when
+/// the index has a row for it, and otherwise everything `since` reaches, as the twin's
+/// `hidden_by` reads it through `ancestors`.
+pub fn walk_source<R: Repository>(view: &mut View<'_, R>, range: &Range) -> Result<Source> {
+    let mut commits: Vec<SourceCommit> = Vec::new();
+    if view.index.head().is_none() {
+        return Source::new(commits);
+    }
+    if let Some(until) = &range.until {
+        if view.index.commit_seq(until).is_none() {
+            if view.repo.has_commit(until) {
+                commits.push(SourceCommit { oid: *until, time: 0, parents: Vec::new() });
+            }
+            return Source::new(commits);
+        }
+    }
+    if let Some(since) = &range.since {
+        // The twin asks the repository about `since` even when the index holds it.
+        if view.repo.has_commit(since) {
+            if view.index.commit_seq(since).is_some() {
+                commits.push(SourceCommit { oid: *since, time: 0, parents: Vec::new() });
+            } else {
+                return crate::gitload::load_through(view.repo, core::slice::from_ref(since), usize::MAX);
+            }
+        }
+    }
+    Source::new(commits)
+}
+
+/// The walk of `range` over the view: [`Walk::new`] with [`walk_source`].
+pub fn walk_of<R: Repository>(view: &mut View<'_, R>, range: &Range) -> Result<Walk> {
+    let source = walk_source(view, range)?;
+    Walk::new(&view.index.graph, view.lookup, &source, view.repo_id, range)
+}
+
+// ---- Filters
+
+/// A `PathGlob` over `change.path`.
+#[derive(Clone, Debug, Drop)]
+pub struct PathSpec {
+    glob: PathGlob,
+    /// The glob's directory prefix without wildcards; empty when it has none.
+    prefix: String,
+}
+
+impl PathSpec {
+    pub fn new(pattern: &str) -> PathSpec {
+        PathSpec { glob: PathGlob::new(pattern), prefix: path_glob_prefix(pattern) }
+    }
+
+    pub fn matches(&self, path: &str) -> bool {
+        self.glob.matches(path)
+    }
+}
+
+/// The `change` rows of a commit that `spec` matches (all of them without a spec), in
+/// path order.
+pub fn changes_matching<'a>(index: &'a Index, seq: u32, spec: Option<&PathSpec>) -> Vec<&'a ChangeRow> {
+    let rows = index.changes_of(seq);
+    let mut out: Vec<&ChangeRow> = Vec::new();
+    let spec = match spec {
+        Some(spec) => spec,
+        None => {
+            'all: for i in 0..rows.len() {
+                out.push(&rows[i]);
+            }
+            return out;
+        }
+    };
+    // Every path the glob matches is its prefix or lies under it: `/` + 1 is `0`.
+    let mut start = 0;
+    let mut upper = String::new();
+    if !spec.prefix.is_empty() {
+        let mut lo = 0;
+        let mut hi = rows.len();
+        'halve: while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if index.strings.get(rows[mid].path).as_bytes() < spec.prefix.as_bytes() {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        start = lo;
+        upper.push_str(&spec.prefix);
+        upper.push('0');
+    }
+    'rows: for i in start..rows.len() {
+        let path = index.strings.get(rows[i].path);
+        if !upper.is_empty() && path.as_bytes() >= upper.as_bytes() {
+            break;
+        }
+        if spec.matches(path) {
+            out.push(&rows[i]);
+        }
+    }
+    out
+}
+
+/// The part of an [`AuthorFilter`] that no commit can match: `id` and `principal`
+/// describe authors of note lines. `None` when the filter applies to commits.
+pub fn author_filter_unsupported(filter: &AuthorFilter) -> Option<&'static str> {
+    if filter.id.is_some() {
+        Some("author.id")
+    } else if filter.principal.is_some() {
+        Some("author.principal")
+    } else {
+        None
+    }
+}
+
+/// How a person is written as a group key: `Name <email>`.
+pub fn person_key(name: &str, email: &str) -> String {
+    let mut key = String::from(name);
+    key.push_str(" <");
+    key.push_str(email);
+    key.push('>');
+    key
+}
+
+/// Everything a call narrows commits by, beyond the range.
+#[derive(Drop)]
+pub struct Filter {
+    pub path: Option<PathSpec>,
+    /// Per commit: it touched the wanted symbol.
+    symbol_commits: Option<Vec<bool>>,
+    /// Per commit: its author, as the commit wrote it, is the wanted person.
+    persons: Option<Vec<bool>>,
+    kind: Option<AuthorKind>,
+    /// Per commit: a `contrib` row matches the wanted agent and model.
+    tool_commits: Option<Vec<bool>>,
+    /// The kind of every commit that has `contrib` rows.
+    kinds: Vec<Option<AuthorKind>>,
+    pub mailmap: Mailmap,
+    /// True when the call filtered by author.
+    pub by_author: bool,
+}
+
+fn flag(set: &Option<Vec<bool>>, seq: u32) -> bool {
+    match set {
+        Some(set) => {
+            if (seq as usize) < set.len() {
+                set[seq as usize]
+            } else {
+                false
+            }
+        }
+        None => true,
+    }
+}
+
+fn row_matches_tool(index: &Index, in_notes: bool, row: &ContribRow, agent: Option<&str>, model: Option<&str>) -> bool {
+    let strings = if in_notes { &index.notes.strings } else { &index.strings };
+    let agent_ok = match agent {
+        Some(wanted) => match row.tool {
+            Some(tool) => tool_matches(wanted, strings.get(tool)),
+            None => false,
+        },
+        None => true,
+    };
+    let model_ok = match model {
+        Some(wanted) => match row.model {
+            Some(found) => model_matches(wanted, strings.get(found)),
+            None => false,
+        },
+        None => true,
+    };
+    agent_ok && model_ok
+}
+
+/// One answer per identity as commits wrote it: `(name id, email id, matches)`, sorted.
+fn known_at(known: &[(u32, u32, bool)], key: (u32, u32)) -> core::result::Result<usize, usize>
+    ensures { (i : ℕ) → result ≡ Ok i → i < length known.now }
+    ensures { (i : ℕ) → result ≡ Err i → i ≤ length known.now }
+{
+    let mut lo = 0;
+    let mut hi = known.len();
+    'halve: while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        match (known[mid].0, known[mid].1).cmp(&key) {
+            Ordering::Less => lo = mid + 1,
+            Ordering::Greater => hi = mid,
+            Ordering::Equal => return Ok(mid),
+        }
+    }
+    Err(lo)
+}
+
+impl Filter {
+    /// `with_signals` loads the attribution of every commit, for [`Filter::kind_of`] and
+    /// [`Filter::has_signal`]; it is loaded anyway when the author filter needs it.
+    pub fn build<R: Repository>(
+        view: &mut View<'_, R>,
+        path: Option<&str>,
+        symbol: Option<&str>,
+        author: Option<&AuthorFilter>,
+        with_signals: bool,
+    ) -> Result<Filter> {
+        let index = view.index;
+        if let Some(author) = author {
+            if let Some(field) = author_filter_unsupported(author) {
+                return Err(Error::invalid(
+                    field,
+                    String::from(
+                        "this describes the author of a note line; commits have author.person, \
+                         author.kind, author.agent and author.model",
+                    ),
+                ));
+            }
+        }
+        let path = match path {
+            Some(path) => Some(PathSpec::new(path)),
+            None => None,
+        };
+        let head = head_of(index, view.repo_id)?;
+        let mailmap = load_mailmap(view.repo, &head)?;
+        let n = index.graph.len();
+
+        let symbol_commits = match symbol {
+            None => None,
+            Some(qname) => {
+                let mut set: Vec<bool> = Vec::new();
+                'clear: for _ in 0..n {
+                    set.push(false);
+                }
+                let keys = view.symbols.keys_named(index, qname);
+                'keys: for k in 0..keys.len() {
+                    let key = keys[k];
+                    let key_path = match index.symkeys.get(key as usize) {
+                        Some(row) => index.strings.get(row.path),
+                        None => continue,
+                    };
+                    if let Some(spec) = &path {
+                        if !spec.matches(key_path) {
+                            continue;
+                        }
+                    }
+                    let touching = view.symbols.commits_touching(key);
+                    'touching: for t in 0..touching.len() {
+                        let commit = touching[t].1 as usize;
+                        if commit < set.len() {
+                            set[commit] = true;
+                        }
+                    }
+                }
+                Some(set)
+            }
+        };
+
+        let wanted_person = match author {
+            Some(author) => match &author.person {
+                Some(person) => Some(person.as_str()),
+                None => None,
+            },
+            None => None,
+        };
+        let persons = match wanted_person {
+            None => None,
+            Some(wanted) => {
+                let wanted = wanted.trim().to_lowercase();
+                let mut known: Vec<(u32, u32, bool)> = Vec::new();
+                let mut set: Vec<bool> = Vec::new();
+                'commits: for seq in 0..n {
+                    let key = if seq < 0xffff_ffff { author_ids(index, seq as u32) } else { (0xffff_ffff, 0xffff_ffff) };
+                    let is = match known_at(&known, key) {
+                        Ok(at) => known[at].2,
+                        Err(at) => {
+                            let (name, email) = mailmap.resolve(index.strings.get(key.0), index.strings.get(key.1));
+                            let is = name.to_lowercase() == wanted
+                                || email.to_lowercase() == wanted
+                                || person_key(&name, &email).to_lowercase() == wanted;
+                            known.insert(at, (key.0, key.1, is));
+                            is
+                        }
+                    };
+                    set.push(is);
+                }
+                Some(set)
+            }
+        };
+
+        let agent = match author {
+            Some(author) => match &author.agent {
+                Some(agent) => Some(agent.as_str()),
+                None => None,
+            },
+            None => None,
+        };
+        let model = match author {
+            Some(author) => match &author.model {
+                Some(model) => Some(model.as_str()),
+                None => None,
+            },
+            None => None,
+        };
+        let kind = match author {
+            Some(author) => author.kind,
+            None => None,
+        };
+        let wants_tool = agent.is_some() || model.is_some();
+        let mut tool_commits: Option<Vec<bool>> = None;
+        if wants_tool {
+            let mut set: Vec<bool> = Vec::new();
+            'clear_tools: for _ in 0..n {
+                set.push(false);
+            }
+            tool_commits = Some(set);
+        }
+        let mut kinds: Vec<Option<AuthorKind>> = Vec::new();
+        // The rows are only read when something asks about attribution.
+        if with_signals || wants_tool || kind.is_some() {
+            'clear_kinds: for _ in 0..n {
+                kinds.push(None);
+            }
+            let tables = [false, true];
+            'tables: for t in 0..tables.len() {
+                let in_notes = tables[t];
+                let rows = if in_notes { &index.notes.contribs } else { &index.contribs };
+                'rows: for r in 0..rows.len() {
+                    let row = &rows[r];
+                    let seq = row.commit as usize;
+                    if seq < kinds.len() {
+                        let so_far = match kinds[seq] {
+                            Some(kind) => kind,
+                            None => AuthorKind::Unknown,
+                        };
+                        kinds[seq] = Some(combine_kinds(&[so_far, row.kind]));
+                    }
+                    if let Some(set) = &mut tool_commits {
+                        if row_matches_tool(index, in_notes, row, agent, model) {
+                            if seq < set.len() {
+                                set[seq] = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(Filter {
+            path,
+            symbol_commits,
+            persons,
+            kind,
+            tool_commits,
+            kinds,
+            mailmap,
+            by_author: author.is_some(),
+        })
+    }
+
+    /// The attribution kind of a commit: from its `contrib` rows, `unknown` without any.
+    pub fn kind_of(&self, seq: u32) -> AuthorKind {
+        if (seq as usize) < self.kinds.len() {
+            match self.kinds[seq as usize] {
+                Some(kind) => kind,
+                None => AuthorKind::Unknown,
+            }
+        } else {
+            AuthorKind::Unknown
+        }
+    }
+
+    /// True when the commit carries any attribution signal.
+    pub fn has_signal(&self, seq: u32) -> bool {
+        (seq as usize) < self.kinds.len() && self.kinds[seq as usize].is_some()
+    }
+
+    /// The symbol part of the filter.
+    pub fn accepts_symbol(&self, seq: u32) -> bool {
+        flag(&self.symbol_commits, seq)
+    }
+
+    /// The author part of the filter.
+    pub fn accepts_author(&self, seq: u32) -> bool {
+        let kind_ok = match self.kind {
+            Some(kind) => self.kind_of(seq).code() == kind.code(),
+            None => true,
+        };
+        flag(&self.persons, seq) && kind_ok && flag(&self.tool_commits, seq)
+    }
+
+    /// The path and symbol part: is the commit in scope at all, whoever wrote it?
+    pub fn accepts_scope(&self, index: &Index, seq: u32) -> bool {
+        if !self.accepts_symbol(seq) {
+            return false;
+        }
+        // A wanted symbol already implies the path: its key was matched against it.
+        if self.symbol_commits.is_some() {
+            return true;
+        }
+        match &self.path {
+            Some(spec) => !changes_matching(index, seq, Some(spec)).is_empty(),
+            None => true,
+        }
+    }
+
+    pub fn accepts(&self, index: &Index, seq: u32) -> bool {
+        self.accepts_author(seq) && self.accepts_scope(index, seq)
+    }
+
+    /// The scope of a commit met on a walk that is not along the first-parent chain. A
+    /// merge is in scope, as in `git log -- <path>`, only when the path differs from
+    /// every parent: a merge that took the path as one parent had it is left out, and so
+    /// is every merge without a path filter.
+    pub fn accepts_scope_any_parent<R: Repository>(&self, view: &mut View<'_, R>, seq: u32) -> Result<bool> {
+        let index = view.index;
+        let parents = index.parents_of(seq);
+        if parents.len() < 2 {
+            return Ok(self.accepts_scope(index, seq));
+        }
+        let spec = match &self.path {
+            Some(spec) => spec,
+            None => return Ok(false),
+        };
+        // The stored changes are against the first parent.
+        if !self.accepts_symbol(seq) || changes_matching(index, seq, Some(spec)).is_empty() {
+            return Ok(false);
+        }
+        let oid = match index.graph.oid_of(seq) {
+            Some(oid) => oid,
+            None => return Ok(false),
+        };
+        'parents: for p in 1..parents.len() {
+            let changes = match view.repo.diff_commits(Some(&parents[p]), &oid) {
+                Ok(changes) => changes,
+                // A parent the repository does not have: nothing to compare with.
+                Err(Error::NotFound(_)) => return Ok(false),
+                Err(e) => return Err(e),
+            };
+            let mut any = false;
+            'changes: for c in 0..changes.len() {
+                if spec.matches(&changes[c].path) {
+                    any = true;
+                    break;
+                }
+            }
+            if !any {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// [`Filter::accepts`] on a walk that is not along the first-parent chain.
+    pub fn accepts_any_parent<R: Repository>(&self, view: &mut View<'_, R>, seq: u32) -> Result<bool> {
+        if !self.accepts_author(seq) {
+            return Ok(false);
+        }
+        self.accepts_scope_any_parent(view, seq)
+    }
+
+    /// The commit's author after mailmap.
+    pub fn person(&self, index: &Index, seq: u32) -> (String, String) {
+        if (seq as usize) < index.people.len() {
+            let (name, email) = author_ids(index, seq);
+            self.mailmap.resolve(index.strings.get(name), index.strings.get(email))
+        } else {
+            (String::new(), String::new())
+        }
+    }
+}
+
+// ---- Commits
+
+/// Cuts the lists of a `detailed` commit to what a tool serves: at most
+/// [`DETAIL_MAX_FILES`] files and [`DETAIL_MAX_SYMBOLS`] symbols, the first in the order
+/// they are in, and says so with `cut`.
+pub fn bound_detail(commit: &mut Commit) {
+    if let Some(files) = &mut commit.files {
+        if files.len() > DETAIL_MAX_FILES {
+            files.truncate(DETAIL_MAX_FILES);
+            commit.cut = true;
+        }
+    }
+    if let Some(symbols) = &mut commit.symbols {
+        if symbols.len() > DETAIL_MAX_SYMBOLS {
+            symbols.truncate(DETAIL_MAX_SYMBOLS);
+            commit.cut = true;
+        }
+    }
+}
+
+/// Takes from a commit everything that `detailed` adds.
+pub fn without_detail(commit: &mut Commit) {
+    commit.author = None;
+    commit.parents = None;
+    commit.body = None;
+    commit.files = None;
+    commit.symbols = None;
+    commit.contrib = None;
+}
+
+fn opt_string(strings: &Strings, id: Option<u32>) -> Option<String> {
+    match id {
+        Some(id) => Some(text_of(strings, id)),
+        None => None,
+    }
+}
+
+fn push_contribs(out: &mut Vec<Contrib>, strings: &Strings, rows: &[ContribRow]) {
+    'rows: for i in 0..rows.len() {
+        let row = &rows[i];
+        out.push(Contrib {
+            kind: row.kind,
+            name: opt_string(strings, row.name),
+            tool: opt_string(strings, row.tool),
+            model: opt_string(strings, row.model),
+            signal: match signal_from_code(row.signal) {
+                Some(signal) => signal,
+                None => "",
+            },
+            tier: row.tier,
+        });
+    }
+}
+
+/// `(path, qname, kind, touch code, touch)` of each touch, sorted as the twin's tuples.
+fn touched_rows(index: &Index, seq: u32) -> Vec<SymbolTouch> {
+    let mut touched: Vec<(&[u8], &[u8], &[u8], u8, usize)> = Vec::new();
+    let touches = index.touches_of(seq);
+    'touches: for t in 0..touches.len() {
+        if let Some(key) = index.symkeys.get(touches[t].key as usize) {
+            touched.push((
+                index.strings.get(key.path).as_bytes(),
+                index.strings.get(key.qname).as_bytes(),
+                index.strings.get(key.kind).as_bytes(),
+                touches[t].touch.code(),
+                t,
+            ));
+        }
+    }
+    touched.sort_unstable();
+    let mut symbols: Vec<SymbolTouch> = Vec::with_capacity(touched.len());
+    'sorted: for k in 0..touched.len() {
+        let t = touched[k].4;
+        if t >= touches.len() {
+            continue;
+        }
+        if let Some(key) = index.symkeys.get(touches[t].key as usize) {
+            symbols.push(SymbolTouch {
+                path: text_of(&index.strings, key.path),
+                symbol: text_of(&index.strings, key.qname),
+                touch: touches[t].touch,
+            });
+        }
+    }
+    symbols
+}
+
+/// A commit of the index as tools return it.
+pub fn to_commit<R: Repository>(view: &mut View<'_, R>, seq: u32, detailed: bool) -> Result<Commit> {
+    let index = view.index;
+    let commits = index.graph.commits();
+    if (seq as usize) >= commits.len() || (seq as usize) >= index.people.len() {
+        let mut text = format!("no commit {seq}");
+        text.push_str(" in the index");
+        return Err(Error::Internal(text));
+    }
+    let row = &commits[seq as usize];
+    let people = &index.people[seq as usize];
+    let mut commit = Commit {
+        oid: row.oid,
+        time: row.commit_time,
+        subject: text_of(&index.strings, people.subject),
+        author: None,
+        parents: None,
+        body: None,
+        files: None,
+        symbols: None,
+        contrib: None,
+        cut: false,
+    };
+    if !detailed {
+        return Ok(commit);
+    }
+    commit.author = Some((text_of(&index.strings, people.author_name), text_of(&index.strings, people.author_email)));
+    commit.parents = Some(index.parents_of(seq).to_vec());
+    // The body stays in git.
+    let info = view.repo.commit(&row.oid)?;
+    commit.body = Some(String::from(body_of(&info.message)));
+    let mut files: Vec<FileChange> = Vec::new();
+    let changes = index.changes_of(seq);
+    'changes: for c in 0..changes.len() {
+        let change = &changes[c];
+        files.push(FileChange {
+            path: text_of(&index.strings, change.path),
+            status: change.status,
+            added: match change.lines {
+                Some(lines) => Some(lines.0),
+                None => None,
+            },
+            deleted: match change.lines {
+                Some(lines) => Some(lines.1),
+                None => None,
+            },
+        });
+    }
+    commit.files = Some(files);
+    // By path, name and kind, as the twin orders them. The index always looks for
+    // symbols, so an empty list means none was touched.
+    commit.symbols = Some(touched_rows(index, seq));
+    let mut contrib: Vec<Contrib> = Vec::new();
+    push_contribs(&mut contrib, &index.strings, index.trailers_of(seq));
+    push_contribs(&mut contrib, &index.notes.strings, index.note_contribs_of(seq));
+    commit.contrib = Some(contrib);
+    Ok(commit)
+}
+
+/// The changes of a commit in path order (bytewise), by binary insertion.
+fn by_path(changes: &[crate::repository::Change]) -> Vec<crate::repository::Change> {
+    let mut out: Vec<crate::repository::Change> = Vec::with_capacity(changes.len());
+    let mut i = 0;
+    'each: while i < changes.len() {
+        let change = changes[i].clone();
+        i += 1;
+        let mut lo = 0;
+        let mut hi = out.len();
+        'halve: while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if out[mid].path.as_bytes() <= change.path.as_bytes() {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        out.insert(lo, change);
+    }
+    out
+}
+
+/// One commit as tools return it. `not_found` when the repository has no such commit; a
+/// commit the index has no row for is built from git alone, with `symbols` and `contrib`
+/// left out. Partial: such a commit's files are diffed with `exo_diff_rt`.
+#[partial]
+pub fn commit<R: Repository>(view: &mut View<'_, R>, oid: &Oid, detailed: bool) -> Result<Commit> {
+    if let Some(seq) = view.index.commit_seq(oid) {
+        return to_commit(view, seq, detailed);
+    }
+    let info = view.repo.commit(oid)?;
+    let mut commit = Commit {
+        oid: *oid,
+        time: info.committer.time,
+        subject: String::from(info.subject()),
+        author: None,
+        parents: None,
+        body: None,
+        files: None,
+        symbols: None,
+        contrib: None,
+        cut: false,
+    };
+    if detailed {
+        commit.author = Some((info.author.name.clone(), info.author.email.clone()));
+        commit.parents = Some(info.parents.clone());
+        commit.body = Some(String::from(info.body()));
+        let mut contents = Contents::new(view.index.max_text_bytes);
+        let changes = by_path(changes_of_commit(view.repo, &info)?.as_slice());
+        let mut files: Vec<FileChange> = Vec::new();
+        for change in changes {
+            let delta = contents.delta::<R, NoSymbols>(view.repo, &change, None)?;
+            files.push(FileChange {
+                status: change.status,
+                path: change.path,
+                added: match delta.lines {
+                    Some(lines) => Some(lines.0),
+                    None => None,
+                },
+                deleted: match delta.lines {
+                    Some(lines) => Some(lines.1),
+                    None => None,
+                },
+            });
+        }
+        commit.files = Some(files);
+    }
+    Ok(commit)
+}
+
+/// Commits that changed `query.path` or `query.symbol`, newest first: head first along
+/// the first-parent chain, or with `first_parent: false` by committer time descending,
+/// then commit id ascending. `after` is the last commit of the page before.
+///
+/// `invalid_argument` when `query.author` names `id` or `principal`; `not_indexed` when
+/// `until` is a commit the index does not hold; `cursor_expired` when `after` is not
+/// among the commits of the range any more.
+pub fn log<R: Repository>(view: &mut View<'_, R>, query: &HistoryQuery, after: Option<&Oid>) -> Result<Vec<Commit>> {
+    let filter = Filter::build(view, query.path.as_deref(), query.symbol.as_deref(), query.author.as_ref(), false)?;
+    let mut out: Vec<Commit> = Vec::new();
+    if query.limit == 0 {
+        return Ok(out);
+    }
+    let mut range = range_of_log(query);
+    range.after = match after {
+        Some(after) => Some(*after),
+        None => None,
+    };
+    let mut walk = walk_of(view, &range)?;
+    'walk: for _ in 0..view.index.graph.len() {
+        let seq = match walk.next(&view.index.graph, view.lookup) {
+            Some(seq) => seq,
+            None => break,
+        };
+        let accepted = if query.first_parent {
+            filter.accepts(view.index, seq)
+        } else {
+            filter.accepts_any_parent(view, seq)?
+        };
+        if accepted {
+            out.push(to_commit(view, seq, query.detailed)?);
+        }
+        if out.len() >= query.limit {
+            break;
+        }
+    }
+    walk.finish(view.repo_id)?;
+    Ok(out)
+}
+
+/// How many commits a [`log`] call looked at before the author filter, and how many of
+/// those carry any attribution signal (`HistoryResult.signals`).
+pub fn signals<R: Repository>(view: &mut View<'_, R>, query: &HistoryQuery) -> Result<Signals> {
+    // The author filter is validated like the call it belongs to; the counts ignore it.
+    let filter = Filter::build(view, query.path.as_deref(), query.symbol.as_deref(), query.author.as_ref(), true)?;
+    let mut signals = Signals::zero();
+    let mut walk = walk_of(view, &range_of_log(query))?;
+    'walk: for _ in 0..view.index.graph.len() {
+        let seq = match walk.next(&view.index.graph, view.lookup) {
+            Some(seq) => seq,
+            None => break,
+        };
+        let in_scope = if query.first_parent {
+            filter.accepts_scope(view.index, seq)
+        } else {
+            filter.accepts_scope_any_parent(view, seq)?
+        };
+        if in_scope {
+            signals.commits = signals.commits.saturating_add(1);
+            if filter.has_signal(seq) {
+                signals.with_signal = signals.with_signal.saturating_add(1);
+            }
+        }
+    }
+    Ok(signals)
+}
+
+// ---- Activity and churn
+
+/// Adds `author` to the sorted `authors` unless it is there.
+fn add_author(authors: &mut Vec<String>, author: &str) {
+    let mut lo = 0;
+    let mut hi = authors.len();
+    'halve: while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        match authors[mid].as_bytes().cmp(author.as_bytes()) {
+            Ordering::Less => lo = mid + 1,
+            Ordering::Greater => hi = mid,
+            Ordering::Equal => return,
+        }
+    }
+    authors.insert(lo, String::from(author));
+}
+
+/// The position of the group `key` in `groups`, kept sorted by key, adding it when it
+/// is new. The twin keeps a `HashMap` beside a list in arrival order, then sorts by key.
+fn tally_at(groups: &mut Vec<ActivityTally>, key: &str) -> usize
+    ensures { result < length groups.new }
+{
+    let mut lo = 0;
+    let mut hi = groups.len();
+    'halve: while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        match groups[mid].key.as_bytes().cmp(key.as_bytes()) {
+            Ordering::Less => lo = mid + 1,
+            Ordering::Greater => hi = mid,
+            Ordering::Equal => return mid,
+        }
+    }
+    groups.insert(lo, ActivityTally { key: String::from(key), commits: 0, added: 0, deleted: 0, authors: Vec::new() });
+    lo
+}
+
+/// The groups of `activity` before they are counted down, ordered and cut: every group
+/// of the range in key order, each with the set of its authors. `query.limit` is not
+/// applied. The second value is set when `query.author` was used or the grouping is
+/// `kind`.
+pub fn activity_tallies<R: Repository>(
+    view: &mut View<'_, R>,
+    query: &HistoryQuery,
+) -> Result<(Vec<ActivityTally>, Option<Signals>)> {
+    let group_by = match &query.group_by {
+        Some(g) => {
+            if g == "repo" || g == "path" || g == "author" || g == "month" || g == "kind" {
+                g.as_str()
+            } else {
+                let mut text = quoted(g);
+                text.push_str(" is not one of repo, path, author, month, kind");
+                return Err(Error::invalid("group_by", text));
+            }
+        }
+        None => {
+            return Err(Error::invalid(
+                "group_by",
+                String::from("activity needs group_by: repo, path, author, month or kind"),
+            ));
+        }
+    };
+    let filter = Filter::build(view, query.path.as_deref(), query.symbol.as_deref(), query.author.as_ref(), true)?;
+    let index = view.index;
+    let mut groups: Vec<ActivityTally> = Vec::new();
+    let mut signals = Signals::zero();
+    let mut walk = walk_of(view, &range_of(query))?;
+    'walk: for _ in 0..index.graph.len() {
+        let seq = match walk.next(&index.graph, view.lookup) {
+            Some(seq) => seq,
+            None => break,
+        };
+        if !filter.accepts_symbol(seq) {
+            continue;
+        }
+        let changes = changes_matching(index, seq, filter.path.as_ref());
+        if filter.path.is_some() && changes.is_empty() {
+            continue;
+        }
+        signals.commits = signals.commits.saturating_add(1);
+        if filter.has_signal(seq) {
+            signals.with_signal = signals.with_signal.saturating_add(1);
+        }
+        if !filter.accepts_author(seq) {
+            continue;
+        }
+        let (name, email) = filter.person(index, seq);
+        let author = email.to_lowercase();
+        if group_by == "path" {
+            'paths: for c in 0..changes.len() {
+                let at = tally_at(&mut groups, index.strings.get(changes[c].path));
+                let (added, deleted) = match changes[c].lines {
+                    Some(lines) => lines,
+                    None => (0, 0),
+                };
+                if at < groups.len() {
+                    groups[at].commits = groups[at].commits.saturating_add(1);
+                    groups[at].added = groups[at].added.saturating_add(added);
+                    groups[at].deleted = groups[at].deleted.saturating_add(deleted);
+                    add_author(&mut groups[at].authors, &author);
+                }
+            }
+            continue;
+        }
+        let key = if group_by == "repo" {
+            String::from(view.repo_id)
+        } else if group_by == "author" {
+            person_key(&name, &email)
+        } else if group_by == "month" {
+            month_key(time_at(index, seq))
+        } else {
+            String::from(filter.kind_of(seq).as_str())
+        };
+        // Saturating sums of counts are the same in any grouping: the least of the sum
+        // and the most a u64 holds.
+        let mut added: u64 = 0;
+        let mut deleted: u64 = 0;
+        'lines: for c in 0..changes.len() {
+            if let Some(lines) = changes[c].lines {
+                added = added.saturating_add(lines.0);
+                deleted = deleted.saturating_add(lines.1);
+            }
+        }
+        let at = tally_at(&mut groups, &key);
+        if at < groups.len() {
+            groups[at].commits = groups[at].commits.saturating_add(1);
+            groups[at].added = groups[at].added.saturating_add(added);
+            groups[at].deleted = groups[at].deleted.saturating_add(deleted);
+            add_author(&mut groups[at].authors, &author);
+        }
+    }
+    walk.finish(view.repo_id)?;
+    let signals = if filter.by_author || group_by == "kind" { Some(signals) } else { None };
+    Ok((groups, signals))
+}
+
+/// Counts per `query.group_by` group over the commits in range: commits, lines added
+/// and deleted, and distinct authors after mailmap; commits descending, then key
+/// ascending, at most `query.limit` groups.
+pub fn activity<R: Repository>(
+    view: &mut View<'_, R>,
+    query: &HistoryQuery,
+) -> Result<(Vec<ActivityGroup>, Option<Signals>)> {
+    let (tallies, signals) = activity_tallies(view, query)?;
+    // Sorted by key already; a stable insertion by commits descending keeps keys
+    // ascending among equal counts.
+    let mut out: Vec<ActivityGroup> = Vec::with_capacity(tallies.len());
+    let mut t = 0;
+    'tallies: while t < tallies.len() {
+        let tally = &tallies[t];
+        t += 1;
+        let group = ActivityGroup {
+            key: tally.key.clone(),
+            commits: tally.commits,
+            added: tally.added,
+            deleted: tally.deleted,
+            authors: count(tally.authors.len()),
+        };
+        let mut lo = 0;
+        let mut hi = out.len();
+        'halve: while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if out[mid].commits >= group.commits {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        out.insert(lo, group);
+    }
+    out.truncate(query.limit);
+    Ok((out, signals))
+}
+
+/// Commits on the first-parent chain, and their distinct authors after mailmap, in the
+/// [`CHURN_DAYS`] days up to the head commit's time. `path` narrows it to commits that
+/// changed something under that `PathGlob`.
+pub fn churn<R: Repository>(view: &mut View<'_, R>, path: Option<&str>) -> Result<Churn> {
+    let index = view.index;
+    let head = head_of(index, view.repo_id)?;
+    let head_time = commit_time(view, &head)?;
+    let spec = match path {
+        Some(path) => Some(PathSpec::new(path)),
+        None => None,
+    };
+    let mailmap = load_mailmap(view.repo, &head)?;
+    // The first second inside the window. The head commit's time is whatever its
+    // repository wrote: saturate, so the head stays in its own window.
+    let window_start = head_time.saturating_sub((CHURN_DAYS as i64) * 86_400 - 1);
+    let mut commits: u64 = 0;
+    let mut authors: Vec<String> = Vec::new();
+    let chain = index.graph.chain();
+    'chain: for k in 0..chain.len() {
+        let seq = chain[k];
+        let time = time_at(index, seq);
+        if time < window_start || time > head_time {
+            continue;
+        }
+        if let Some(spec) = &spec {
+            if changes_matching(index, seq, Some(spec)).is_empty() {
+                continue;
+            }
+        }
+        commits = commits.saturating_add(1);
+        let (name, email) = author_ids(index, seq);
+        let (_, email) = mailmap.resolve(index.strings.get(name), index.strings.get(email));
+        add_author(&mut authors, &email.to_lowercase());
+    }
+    Ok(Churn { days: CHURN_DAYS, commits, authors: count(authors.len()) })
+}
+
+/// The rule lines of the repository's `CODEOWNERS` file at the indexed head, in file
+/// order: `MapResult.owners`.
+pub fn owners<R: Repository>(view: &mut View<'_, R>) -> Result<Vec<OwnerLine>> {
+    let head = head_of(view.index, view.repo_id)?;
+    load_codeowners(view.repo, &head)
+}
+
+/// The key each of `commits` is counted under when a caller groups commits by author:
+/// `Name <email>` of the commit's author after the `.mailmap` at the head.
+pub fn author_keys<R: Repository>(view: &mut View<'_, R>, commits: &[Oid]) -> Result<Vec<String>> {
+    let head = head_of(view.index, view.repo_id)?;
+    let mailmap = load_mailmap(view.repo, &head)?;
+    let mut out: Vec<String> = Vec::with_capacity(commits.len());
+    'commits: for i in 0..commits.len() {
+        let (name, email) = match view.index.commit_seq(&commits[i]) {
+            Some(seq) => {
+                let (name, email) = author_ids(view.index, seq);
+                mailmap.resolve(view.index.strings.get(name), view.index.strings.get(email))
+            }
+            None => {
+                let info = view.repo.commit(&commits[i])?;
+                mailmap.resolve(&info.author.name, &info.author.email)
+            }
+        };
+        out.push(person_key(&name, &email));
+    }
+    Ok(out)
+}

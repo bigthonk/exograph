@@ -594,7 +594,7 @@ fn zlib_stored(raw: &[u8]) -> Vec<u8> {
 /// Writes a loose object into the bare repository at `dir` and returns its id.
 #[unconfined]
 #[partial]
-fn write_object(dir: &std::path::Path, kind: exo_git::Kind, body: &[u8]) -> exo_git::Oid {
+pub(crate) fn write_object(dir: &std::path::Path, kind: exo_git::Kind, body: &[u8]) -> exo_git::Oid {
     let id = exo_git::hash_object(kind, body);
     let mut raw = format!("{} {}\0", kind.name(), body.len()).into_bytes();
     raw.extend_from_slice(body);

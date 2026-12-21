@@ -7,18 +7,21 @@ rattle_library(
     name = "exo_history_rt",
     deps = [
         "@rattle//library/std",
-        # The native git crate (issue #10): src/gitload.rt reads commits from a repository
-        # on disk with its Repo, and the change rows use its ChangeStatus. The task names
-        # it as the one rt crate this crate builds on.
+        # The native git crate (issue #10): src/repository.rt reads a repository on disk
+        # with its Repo, and the change rows use its ChangeStatus.
         "//rt/crates/exo_git:exo_git_rt",
         # src/notes.rt reads the JSON of git-ai notes with it.
         "//rt/crates/exo_json:exo_json_rt",
+        # src/delta.rt counts changed lines and finds touched spans with its line diff.
+        "//rt/crates/exo_diff:exo_diff_rt",
     ],
     # The differential tests run the twin on the same inputs; the twin reads repositories
     # with the Rust exo_git.
     test_deps = [
         "//rust/crates/exo_history",
         "//rust/crates/exo_git",
+        # src/differential_queries.rt hands the twin's delta the Rust line hunks.
+        "//rust/crates/exo_diff",
     ],
     # The tests name their repository with a &str const.
     const_eval = True,

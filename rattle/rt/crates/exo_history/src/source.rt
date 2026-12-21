@@ -21,6 +21,8 @@ pub enum Error {
     NotFound(String),
     /// It exists, but the index cannot answer for it.
     NotIndexed(String),
+    /// An argument that does not apply or does not parse.
+    Invalid { field: String, message: String },
     /// A cursor's commit is not in the range any more.
     CursorExpired(String),
     /// An index or a repository that contradicts itself, or one past 2^32 commits.
@@ -28,11 +30,16 @@ pub enum Error {
 }
 
 impl Error {
+    pub fn invalid(field: &str, message: String) -> Error {
+        Error::Invalid { field: String::from(field), message }
+    }
+
     /// The contract's error code.
     pub fn code(&self) -> &'static str {
         match self {
             Error::NotFound(_) => "not_found",
             Error::NotIndexed(_) => "not_indexed",
+            Error::Invalid { .. } => "invalid_argument",
             Error::CursorExpired(_) => "cursor_expired",
             Error::Internal(_) => "internal",
         }
@@ -42,6 +49,7 @@ impl Error {
         match self {
             Error::NotFound(m) => m.as_str(),
             Error::NotIndexed(m) => m.as_str(),
+            Error::Invalid { message, .. } => message.as_str(),
             Error::CursorExpired(m) => m.as_str(),
             Error::Internal(m) => m.as_str(),
         }
