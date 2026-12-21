@@ -1,0 +1,898 @@
+//! Walks: a path in a tree, every file of a tree, the difference of two trees, and
+//! the history of commits. All loops; nothing recurses.
+//!
+//! The walks read the disk through `Repo`, so the methods on `Repo` are
+//! `#[unconfined]` and `#[partial]`. `Oid` has no `Ord`, so the sorts and the commit
+//! queue compare ids by their bytes.
+
+use crate::error::Error;
+use crate::id::{HashKind, Oid};
+use crate::object::{MODE_TYPE_MASK, TreeEntry};
+use crate::order::{by_name, compare_names};
+use crate::repo::Repo;
+
+/// A file of a tree: anything that is not a directory, so symbolic links and
+/// submodules (mode 0160000, whose id names a commit elsewhere) are files here.
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
+pub struct FileEntry {
+    /// `/`-separated, relative to the root of the tree. Bytes: git paths need not be
+    /// UTF-8.
+    pub path: Vec<u8>,
+    pub mode: u32,
+    pub oid: Oid,
+}
+
+/// Every file under a tree.
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
+pub struct TreeListing {
+    /// Sorted by path, bytewise.
+    pub entries: Vec<FileEntry>,
+    /// Entries left out because the tree that holds them is malformed: a name that is
+    /// empty, `.`, `..` or holds a `/`, or a path that another entry already took.
+    pub skipped_malformed: u64,
+}
+
+/// How a path changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChangeStatus {
+    Added,
+    Modified,
+    Deleted,
+    /// The entry changed kind: between a regular file, a symbolic link and a submodule.
+    TypeChanged,
+}
+
+impl ChangeStatus {
+    /// `A`, `M`, `D` or `T`, as `git diff-tree` writes them.
+    pub fn letter(self) -> &'static str {
+        match self {
+            ChangeStatus::Added => "A",
+            ChangeStatus::Modified => "M",
+            ChangeStatus::Deleted => "D",
+            ChangeStatus::TypeChanged => "T",
+        }
+    }
+
+    fn rank(self) -> u8 {
+        match self {
+            ChangeStatus::Added => 0,
+            ChangeStatus::Modified => 1,
+            ChangeStatus::Deleted => 2,
+            ChangeStatus::TypeChanged => 3,
+        }
+    }
+}
+
+/// One changed file. No rename detection: a rename is a `Deleted` and an `Added`.
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
+pub struct Change {
+    pub path: Vec<u8>,
+    pub status: ChangeStatus,
+    /// `None` when added.
+    pub old: Option<Oid>,
+    /// `None` when deleted.
+    pub new: Option<Oid>,
+    pub old_mode: Option<u32>,
+    pub new_mode: Option<u32>,
+}
+
+/// The first-parent history of a commit.
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
+pub struct FirstParentChain {
+    /// Head first. The stop commit, when reached, is not included.
+    pub commits: Vec<Oid>,
+    /// True when the walk ended at the stop commit.
+    pub reached_stop: bool,
+    /// True when the walk ended because it reached the caller's limit.
+    pub truncated: bool,
+}
+
+/// The commits a walk found.
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
+pub struct CommitWalk {
+    /// Newest committer time first; ties by id, largest first.
+    pub commits: Vec<Oid>,
+    /// True when the walk ended because it reached the caller's limit: commits are
+    /// missing, and with hidden commits some listed ones might have been hidden later.
+    pub truncated: bool,
+}
+
+/// What a listing or a diff has read, against the limits.
+#[derive(Drop)]
+struct Budget {
+    entries: u64,
+    path_bytes: u64,
+    max_entries: u64,
+    max_path_bytes: u64,
+}
+
+impl Budget {
+    fn spend(&mut self, entries: u64, path_bytes: u64) -> Result<(), Error> {
+        self.entries = self.entries.saturating_add(entries);
+        self.path_bytes = self.path_bytes.saturating_add(path_bytes);
+        if self.entries > self.max_entries || self.path_bytes > self.max_path_bytes {
+            return Err(Error::TooLarge(format!(
+                "a tree expands to more than {} entries or {} bytes of paths",
+                self.max_entries, self.max_path_bytes
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// 0 when `a` comes first, 1 when they are equal, 2 when `b` comes first. Same-kind
+/// ids compare by the hash bytes, which is the twin's `Ord` for ids of one repository.
+fn oid_order(a: &Oid, b: &Oid) -> u8 {
+    let by_bytes = compare_names(a.as_bytes(), b.as_bytes());
+    if by_bytes != 1 {
+        return by_bytes;
+    }
+    match (a.kind(), b.kind()) {
+        (HashKind::Sha1, HashKind::Sha256) => 0,
+        (HashKind::Sha256, HashKind::Sha1) => 2,
+        _ => 1,
+    }
+}
+
+fn opt_oid_order(a: &Option<Oid>, b: &Option<Oid>) -> u8 {
+    match (a, b) {
+        (None, None) => 1,
+        (None, Some(_)) => 0,
+        (Some(_), None) => 2,
+        (Some(x), Some(y)) => oid_order(x, y),
+    }
+}
+
+fn opt_u32_order(a: Option<u32>, b: Option<u32>) -> u8 {
+    match (a, b) {
+        (None, None) => 1,
+        (None, Some(_)) => 0,
+        (Some(_), None) => 2,
+        (Some(x), Some(y)) => {
+            if x < y {
+                0
+            } else if x > y {
+                2
+            } else {
+                1
+            }
+        }
+    }
+}
+
+fn file_order(a: &FileEntry, b: &FileEntry) -> u8 {
+    let by_path = compare_names(&a.path, &b.path);
+    if by_path != 1 {
+        return by_path;
+    }
+    if a.mode < b.mode {
+        return 0;
+    }
+    if a.mode > b.mode {
+        return 2;
+    }
+    oid_order(&a.oid, &b.oid)
+}
+
+fn change_order(a: &Change, b: &Change) -> u8 {
+    let by_path = compare_names(&a.path, &b.path);
+    if by_path != 1 {
+        return by_path;
+    }
+    let left = a.status.rank();
+    let right = b.status.rank();
+    if left < right {
+        return 0;
+    }
+    if left > right {
+        return 2;
+    }
+    let by_old = opt_oid_order(&a.old, &b.old);
+    if by_old != 1 {
+        return by_old;
+    }
+    let by_new = opt_oid_order(&a.new, &b.new);
+    if by_new != 1 {
+        return by_new;
+    }
+    let by_old_mode = opt_u32_order(a.old_mode, b.old_mode);
+    if by_old_mode != 1 {
+        return by_old_mode;
+    }
+    opt_u32_order(a.new_mode, b.new_mode)
+}
+
+fn sort_files(entries: &mut Vec<FileEntry>) {
+    let mut i = 1;
+    while i < entries.len() {
+        let mut j = i;
+        while j > 0 && file_order(&entries[j - 1], &entries[j]) == 2 {
+            entries.swap(j - 1, j);
+            j -= 1;
+        }
+        i += 1;
+    }
+}
+
+fn sort_changes(changes: &mut Vec<Change>) {
+    let mut i = 1;
+    while i < changes.len() {
+        let mut j = i;
+        while j > 0 && change_order(&changes[j - 1], &changes[j]) == 2 {
+            changes.swap(j - 1, j);
+            j -= 1;
+        }
+        i += 1;
+    }
+}
+
+fn join_path(prefix: &[u8], name: &[u8]) -> Vec<u8> {
+    let mut path = Vec::new();
+    path.extend_from_slice(prefix);
+    path.extend_from_slice(name);
+    path
+}
+
+/// The row for one name that is a file on at least one side; `None` when unchanged.
+fn file_change(path: &[u8], old: Option<&TreeEntry>, new: Option<&TreeEntry>) -> Option<Change> {
+    let status = match (old, new) {
+        (None, None) => return None,
+        (None, Some(_)) => ChangeStatus::Added,
+        (Some(_), None) => ChangeStatus::Deleted,
+        (Some(a), Some(b)) => {
+            if a.oid == b.oid && a.mode == b.mode {
+                return None;
+            }
+            if a.mode & MODE_TYPE_MASK != b.mode & MODE_TYPE_MASK {
+                ChangeStatus::TypeChanged
+            } else {
+                ChangeStatus::Modified
+            }
+        }
+    };
+    Some(Change {
+        path: path.to_vec(),
+        status,
+        old: match old {
+            Some(e) => Some(e.oid),
+            None => None,
+        },
+        new: match new {
+            Some(e) => Some(e.oid),
+            None => None,
+        },
+        old_mode: match old {
+            Some(e) => Some(e.mode),
+            None => None,
+        },
+        new_mode: match new {
+            Some(e) => Some(e.mode),
+            None => None,
+        },
+    })
+}
+
+fn split_path(path: &[u8]) -> Vec<&[u8]> {
+    let mut parts: Vec<&[u8]> = Vec::new();
+    let mut start = 0usize;
+    let mut i = 0usize;
+    while i < path.len() {
+        if path[i] == b'/' {
+            if start < i {
+                parts.push(&path[start..i]);
+            }
+            start = i + 1;
+        }
+        i += 1;
+    }
+    if start < path.len() {
+        parts.push(&path[start..]);
+    }
+    parts
+}
+
+/// A commit waiting in a walk, ordered by time and then id.
+#[derive(Clone, Copy)]
+struct Queued {
+    time: i64,
+    id: Oid,
+}
+
+/// True when `a` leaves the queue before `b`: newer time, then the larger id.
+fn queued_before(a: &Queued, b: &Queued) -> bool {
+    if a.time != b.time {
+        a.time > b.time
+    } else {
+        oid_order(&a.id, &b.id) == 2
+    }
+}
+
+/// The state of one commit walk. Flags and parents are lists because `Oid` has no
+/// `Hash`.
+#[derive(Drop)]
+struct WalkState {
+    flags: Vec<(Oid, u8)>,
+    parents: Vec<(Oid, Vec<Oid>)>,
+    queue: Vec<Queued>,
+    live: u64,
+}
+
+const WANTED: u8 = 1;
+const HIDDEN: u8 = 2;
+const QUEUED: u8 = 4;
+
+/// How many hidden commits a walk still reads once nothing wanted is queued, so that a
+/// hidden commit older than what it hides can still hide it. git's `SLOP`.
+const HIDDEN_SLOP: u32 = 5;
+
+fn flag_of(flags: &[(Oid, u8)], id: &Oid) -> u8 {
+    let mut i = 0;
+    while i < flags.len() {
+        if flags[i].0 == *id {
+            return flags[i].1;
+        }
+        i += 1;
+    }
+    0
+}
+
+fn set_flag(flags: &mut Vec<(Oid, u8)>, id: Oid, flag: u8) {
+    let mut i = 0;
+    while i < flags.len() {
+        if flags[i].0 == id {
+            flags[i].1 = flag;
+            return;
+        }
+        i += 1;
+    }
+    flags.push((id, flag));
+}
+
+fn take_parents(parents: &mut Vec<(Oid, Vec<Oid>)>, id: &Oid) -> Vec<Oid> {
+    let mut i = 0;
+    while i < parents.len() {
+        if parents[i].0 == *id {
+            let (_, found) = parents.swap_remove(i);
+            return found;
+        }
+        i += 1;
+    }
+    Vec::new()
+}
+
+fn set_parents(parents: &mut Vec<(Oid, Vec<Oid>)>, id: Oid, found: Vec<Oid>) {
+    let mut i = 0;
+    while i < parents.len() {
+        if parents[i].0 == id {
+            parents[i].1 = found;
+            return;
+        }
+        i += 1;
+    }
+    parents.push((id, found));
+}
+
+fn pop_queued(queue: &mut Vec<Queued>) -> Option<Queued> {
+    if queue.is_empty() {
+        return None;
+    }
+    let mut best = 0usize;
+    let mut i = 1usize;
+    while i < queue.len() {
+        if queued_before(&queue[i], &queue[best]) {
+            best = i;
+        }
+        i += 1;
+    }
+    Some(queue.swap_remove(best))
+}
+
+fn seen_insert(seen: &mut Vec<Oid>, id: Oid) -> bool {
+    let mut i = 0;
+    while i < seen.len() {
+        if seen[i] == id {
+            return false;
+        }
+        i += 1;
+    }
+    seen.push(id);
+    true
+}
+
+fn first_parent(parents: &[Oid]) -> Option<Oid> {
+    if parents.is_empty() {
+        None
+    } else {
+        Some(parents[0])
+    }
+}
+
+impl Repo {
+    /// The entry at `path` in the tree `tree`: a file, a directory or a submodule.
+    /// Empty parts of the path are ignored (`a//b/` is `a/b`). `None` when there is
+    /// no such entry.
+    #[unconfined]
+    #[partial]
+    pub fn tree_entry_at(&mut self, tree: &Oid, path: &[u8]) -> Result<Option<TreeEntry>, Error> {
+        let parts = split_path(path);
+        let mut cur = *tree;
+        let mut found: Option<TreeEntry> = None;
+        let mut i = 0usize;
+        while i < parts.len() {
+            let part = parts[i];
+            let entries = self.tree(&cur)?;
+            let last = i + 1 == parts.len();
+            let mut hit: Option<TreeEntry> = None;
+            let mut k = 0usize;
+            while k < entries.len() {
+                // A directory on the way must be a tree; the last part may be anything.
+                if entries[k].name.as_slice() == part && (last || entries[k].is_tree()) {
+                    hit = Some(entries[k].clone());
+                    break;
+                }
+                k += 1;
+            }
+            let Some(e) = hit else {
+                return Ok(None);
+            };
+            cur = e.oid;
+            found = Some(e);
+            i += 1;
+        }
+        Ok(found)
+    }
+
+    /// The entry at `path` in the tree of `commit`. See [`Repo::tree_entry_at`].
+    #[unconfined]
+    #[partial]
+    pub fn entry_at(&mut self, commit: &Oid, path: &[u8]) -> Result<Option<TreeEntry>, Error> {
+        let tree = self.commit(commit)?.tree;
+        self.tree_entry_at(&tree, path)
+    }
+
+    /// Every file under `tree`, with its full path, sorted by path. Directories that
+    /// nest deeper than `max_tree_depth` are `Limit`; a tree that expands past
+    /// `max_tree_entries` or `max_tree_path_bytes` is `TooLarge` (trees that share
+    /// subtrees can name far more paths than they take bytes).
+    #[unconfined]
+    #[partial]
+    pub fn list_tree(&mut self, tree: &Oid) -> Result<TreeListing, Error> {
+        let mut listing = TreeListing {
+            entries: Vec::new(),
+            skipped_malformed: 0,
+        };
+        let mut budget = Budget {
+            entries: 0,
+            path_bytes: 0,
+            max_entries: self.limits.max_tree_entries,
+            max_path_bytes: self.limits.max_tree_path_bytes,
+        };
+        // (tree, the path of that tree with its closing `/`, depth)
+        let mut stack: Vec<(Oid, Vec<u8>, usize)> = Vec::new();
+        stack.push((*tree, Vec::new(), 0));
+        while let Some((id, prefix, depth)) = stack.pop() {
+            let entries = self.tree(&id)?;
+            let mut bytes: u64 = 0;
+            let mut b = 0usize;
+            while b < entries.len() {
+                let add = (prefix.len() + entries[b].name.len()) as u64;
+                bytes = bytes.saturating_add(add);
+                b += 1;
+            }
+            budget.spend(entries.len() as u64, bytes)?;
+            let mut e = 0usize;
+            while e < entries.len() {
+                let entry = entries[e].clone();
+                if !entry.has_sound_name() {
+                    listing.skipped_malformed = listing.skipped_malformed.saturating_add(1);
+                    e += 1;
+                    continue;
+                }
+                let mut path = join_path(&prefix, &entry.name);
+                if entry.is_tree() {
+                    if depth >= self.limits.max_tree_depth {
+                        return Err(Error::Limit(format!(
+                            "tree {}: directories nest deeper than {}",
+                            tree.to_hex(),
+                            self.limits.max_tree_depth
+                        )));
+                    }
+                    path.push(b'/');
+                    let next = match depth.checked_add(1) {
+                        Some(n) => n,
+                        None => {
+                            return Err(Error::Limit(format!(
+                                "tree {}: directories nest deeper than {}",
+                                tree.to_hex(),
+                                self.limits.max_tree_depth
+                            )));
+                        }
+                    };
+                    stack.push((entry.oid, path, next));
+                } else {
+                    listing.entries.push(FileEntry {
+                        path,
+                        mode: entry.mode,
+                        oid: entry.oid,
+                    });
+                }
+                e += 1;
+            }
+        }
+        sort_files(&mut listing.entries);
+        // Sorted by path, then mode and id: which copy of a path is kept does not
+        // depend on the order of the tree.
+        let mut unique: Vec<FileEntry> = Vec::new();
+        let mut u = 0usize;
+        while u < listing.entries.len() {
+            let entry = listing.entries[u].clone();
+            let same = match unique.last() {
+                Some(last) => last.path == entry.path,
+                None => false,
+            };
+            if same {
+                listing.skipped_malformed = listing.skipped_malformed.saturating_add(1);
+            } else {
+                unique.push(entry);
+            }
+            u += 1;
+        }
+        listing.entries = unique;
+        Ok(listing)
+    }
+
+    /// Every file in the tree of `commit`. See [`Repo::list_tree`].
+    #[unconfined]
+    #[partial]
+    pub fn list_files(&mut self, commit: &Oid) -> Result<TreeListing, Error> {
+        let tree = self.commit(commit)?.tree;
+        self.list_tree(&tree)
+    }
+
+    /// What changed from tree `old` to tree `new`; `None` is the empty tree. Sorted
+    /// by path. Only directories that differ are read. A name that is a file on one
+    /// side and a directory on the other gives a row for the file and rows for the
+    /// files under the directory, as `git diff-tree -r` does. With `skip_gitlinks`,
+    /// submodule entries are treated as absent, as in the reference.
+    #[unconfined]
+    #[partial]
+    pub fn diff_trees(
+        &mut self,
+        old: Option<&Oid>,
+        new: Option<&Oid>,
+        skip_gitlinks: bool,
+    ) -> Result<Vec<Change>, Error> {
+        let mut out: Vec<Change> = Vec::new();
+        // One budget per side.
+        let mut budget = Budget {
+            entries: 0,
+            path_bytes: 0,
+            max_entries: self.limits.max_tree_entries.saturating_mul(2),
+            max_path_bytes: self.limits.max_tree_path_bytes.saturating_mul(2),
+        };
+        let mut stack: Vec<(Option<Oid>, Option<Oid>, Vec<u8>, usize)> = Vec::new();
+        stack.push((old.copied(), new.copied(), Vec::new(), 0));
+        while let Some((old_id, new_id, prefix, depth)) = stack.pop() {
+            if old_id == new_id {
+                continue;
+            }
+            let a = match old_id {
+                Some(id) => by_name(self.tree(&id)?, skip_gitlinks),
+                None => Vec::new(),
+            };
+            let b = match new_id {
+                Some(id) => by_name(self.tree(&id)?, skip_gitlinks),
+                None => Vec::new(),
+            };
+            let mut bytes: u64 = 0;
+            let mut ai = 0usize;
+            while ai < a.len() {
+                bytes = bytes.saturating_add((prefix.len() + a[ai].name.len()) as u64);
+                ai += 1;
+            }
+            let mut bi = 0usize;
+            while bi < b.len() {
+                bytes = bytes.saturating_add((prefix.len() + b[bi].name.len()) as u64);
+                bi += 1;
+            }
+            budget.spend((a.len() + b.len()) as u64, bytes)?;
+            let mut i = 0usize;
+            let mut j = 0usize;
+            while i < a.len() || j < b.len() {
+                let order = if i < a.len() && j < b.len() {
+                    compare_names(&a[i].name, &b[j].name)
+                } else if i < a.len() {
+                    0
+                } else {
+                    2
+                };
+                let take_old = order != 2;
+                let take_new = order != 0;
+                let name = if take_old {
+                    a[i].name.clone()
+                } else if take_new {
+                    b[j].name.clone()
+                } else {
+                    break;
+                };
+                let old_entry = if take_old { Some(a[i].clone()) } else { None };
+                let new_entry = if take_new { Some(b[j].clone()) } else { None };
+                if take_old {
+                    i += 1;
+                }
+                if take_new {
+                    j += 1;
+                }
+                let path = join_path(&prefix, &name);
+                let old_tree = match &old_entry {
+                    Some(e) if e.is_tree() => Some(e.oid),
+                    _ => None,
+                };
+                let new_tree = match &new_entry {
+                    Some(e) if e.is_tree() => Some(e.oid),
+                    _ => None,
+                };
+                if old_tree != new_tree {
+                    if depth >= self.limits.max_tree_depth {
+                        return Err(Error::Limit(format!(
+                            "directories nest deeper than {}",
+                            self.limits.max_tree_depth
+                        )));
+                    }
+                    let mut dir = path.clone();
+                    dir.push(b'/');
+                    let next = match depth.checked_add(1) {
+                        Some(n) => n,
+                        None => {
+                            return Err(Error::Limit(format!(
+                                "directories nest deeper than {}",
+                                self.limits.max_tree_depth
+                            )));
+                        }
+                    };
+                    stack.push((old_tree, new_tree, dir, next));
+                }
+                let old_file = match &old_entry {
+                    Some(e) if !e.is_tree() => Some(e),
+                    _ => None,
+                };
+                let new_file = match &new_entry {
+                    Some(e) if !e.is_tree() => Some(e),
+                    _ => None,
+                };
+                if let Some(change) = file_change(&path, old_file, new_file) {
+                    out.push(change);
+                }
+            }
+        }
+        sort_changes(&mut out);
+        Ok(out)
+    }
+
+    /// What changed between the trees of two commits; `old == None` compares with the
+    /// empty tree.
+    #[unconfined]
+    #[partial]
+    pub fn diff_commits(
+        &mut self,
+        old: Option<&Oid>,
+        new: &Oid,
+        skip_gitlinks: bool,
+    ) -> Result<Vec<Change>, Error> {
+        let old_tree = match old {
+            Some(id) => Some(self.commit(id)?.tree),
+            None => None,
+        };
+        let new_tree = self.commit(new)?.tree;
+        self.diff_trees(old_tree.as_ref(), Some(&new_tree), skip_gitlinks)
+    }
+
+    /// What `commit` changed against its first parent; a root commit is compared with
+    /// the empty tree.
+    #[unconfined]
+    #[partial]
+    pub fn changes(&mut self, commit: &Oid, skip_gitlinks: bool) -> Result<Vec<Change>, Error> {
+        let c = self.commit(commit)?;
+        let old_tree = match first_parent(&c.parents) {
+            Some(parent) => Some(self.commit(&parent)?.tree),
+            None => None,
+        };
+        self.diff_trees(old_tree.as_ref(), Some(&c.tree), skip_gitlinks)
+    }
+
+    /// The first-parent history of `head`, head first, back to the root commit, to
+    /// `stop` when it lies on the chain (`stop` itself is left out), or until `limit`
+    /// commits are listed.
+    #[unconfined]
+    #[partial]
+    pub fn first_parent_chain(
+        &mut self,
+        head: &Oid,
+        stop: Option<&Oid>,
+        limit: usize,
+    ) -> Result<FirstParentChain, Error> {
+        let mut chain = FirstParentChain {
+            commits: Vec::new(),
+            reached_stop: false,
+            truncated: false,
+        };
+        let mut next = Some(*head);
+        while let Some(id) = next {
+            if stop == Some(&id) {
+                chain.reached_stop = true;
+                break;
+            }
+            if chain.commits.len() >= limit {
+                chain.truncated = true;
+                break;
+            }
+            let commit = self.commit(&id)?;
+            chain.commits.push(id);
+            next = first_parent(&commit.parents);
+        }
+        Ok(chain)
+    }
+
+    /// Gives `id` the flag `flag` in a walk, and queues it when that leaves work to
+    /// do. A hidden commit that is not in the repository is marked and not queued.
+    #[unconfined]
+    #[partial]
+    fn walk_mark(&mut self, id: &Oid, flag: u8, walk: &mut WalkState) -> Result<(), Error> {
+        let mut state = flag_of(&walk.flags, id);
+        if state & flag != 0 {
+            return Ok(());
+        }
+        let counted = state & QUEUED != 0 && state & WANTED != 0 && state & HIDDEN == 0;
+        state |= flag;
+        if flag == HIDDEN && counted {
+            walk.live = walk.live.saturating_sub(1);
+        }
+        // A hidden commit is queued (again, if need be) to pass the flag on to its
+        // parents. A wanted one is queued unless it is already known to be hidden.
+        if state & QUEUED == 0 && (flag == HIDDEN || state & HIDDEN == 0) {
+            let commit = match self.commit(id) {
+                Ok(c) => c,
+                Err(Error::NotFound(m)) => {
+                    if flag == HIDDEN {
+                        set_flag(&mut walk.flags, *id, state);
+                        return Ok(());
+                    }
+                    return Err(Error::NotFound(m));
+                }
+                Err(e) => return Err(e),
+            };
+            walk.queue.push(Queued {
+                time: commit.time(),
+                id: *id,
+            });
+            set_parents(&mut walk.parents, *id, commit.parents);
+            state |= QUEUED;
+            if state & WANTED != 0 && state & HIDDEN == 0 {
+                walk.live = walk.live.saturating_add(1);
+            }
+        }
+        set_flag(&mut walk.flags, *id, state);
+        Ok(())
+    }
+
+    /// Every commit reachable from `tips` and not from `hidden`, newest committer time
+    /// first, reading at most `limit` commits.
+    ///
+    /// Commits leave a queue ordered by time, and the walk ends a few hidden commits
+    /// after nothing wanted is left in it. Like `git rev-list`, this trusts that a
+    /// commit is not much older than its parents: with clocks that ran backwards, a
+    /// commit can be listed although a hidden one reaches it through commits the walk
+    /// never came to. Hidden ids that are not commits here are ignored; a tip that is
+    /// not one is `NotFound`.
+    #[unconfined]
+    #[partial]
+    pub fn ancestry(&mut self, tips: &[Oid], hidden: &[Oid], limit: usize) -> Result<CommitWalk, Error> {
+        let mut walk = WalkState {
+            flags: Vec::new(),
+            parents: Vec::new(),
+            queue: Vec::new(),
+            live: 0,
+        };
+        let mut h = 0usize;
+        while h < hidden.len() {
+            if self.has_commit(&hidden[h]) {
+                self.walk_mark(&hidden[h], HIDDEN, &mut walk)?;
+            }
+            h += 1;
+        }
+        let mut t = 0usize;
+        while t < tips.len() {
+            self.walk_mark(&tips[t], WANTED, &mut walk)?;
+            t += 1;
+        }
+        let mut found: Vec<Oid> = Vec::new();
+        let mut truncated = false;
+        let mut read = 0usize;
+        let mut slop = HIDDEN_SLOP;
+        loop {
+            if walk.live == 0 {
+                // Only hidden commits are queued now.
+                if slop == 0 {
+                    break;
+                }
+                slop -= 1;
+            } else {
+                slop = HIDDEN_SLOP;
+            }
+            let Some(item) = pop_queued(&mut walk.queue) else {
+                break;
+            };
+            let id = item.id;
+            if read >= limit {
+                truncated = walk.live > 0;
+                break;
+            }
+            read += 1;
+            let state = flag_of(&walk.flags, &id) & !QUEUED;
+            set_flag(&mut walk.flags, id, state);
+            let parents = take_parents(&mut walk.parents, &id);
+            let flag = if state & HIDDEN != 0 {
+                HIDDEN
+            } else {
+                walk.live = walk.live.saturating_sub(1);
+                found.push(id);
+                WANTED
+            };
+            let mut p = 0usize;
+            while p < parents.len() {
+                self.walk_mark(&parents[p], flag, &mut walk)?;
+                p += 1;
+            }
+        }
+        // Drop what turned out to be hidden after it was listed.
+        let mut commits: Vec<Oid> = Vec::new();
+        let mut f = 0usize;
+        while f < found.len() {
+            let id = found[f];
+            if flag_of(&walk.flags, &id) & HIDDEN == 0 {
+                commits.push(id);
+            }
+            f += 1;
+        }
+        Ok(CommitWalk { commits, truncated })
+    }
+
+    /// True when `tip` reaches `ancestor`, or is it: `git merge-base --is-ancestor`.
+    /// Reads at most `limit` commits; `Limit` when that is not enough to know.
+    #[unconfined]
+    #[partial]
+    pub fn is_ancestor(&mut self, ancestor: &Oid, tip: &Oid, limit: usize) -> Result<bool, Error> {
+        if ancestor == tip {
+            return Ok(true);
+        }
+        let mut seen: Vec<Oid> = Vec::new();
+        let mut stack: Vec<Oid> = Vec::new();
+        stack.push(*tip);
+        seen_insert(&mut seen, *tip);
+        let mut read = 0usize;
+        while let Some(id) = stack.pop() {
+            if read >= limit {
+                return Err(Error::Limit(format!(
+                    "whether {} is an ancestor of {} is not known after {} commits",
+                    ancestor.to_hex(),
+                    tip.to_hex(),
+                    limit
+                )));
+            }
+            read += 1;
+            let parents = self.commit(&id)?.parents;
+            let mut p = 0usize;
+            while p < parents.len() {
+                let parent = parents[p];
+                if parent == *ancestor {
+                    return Ok(true);
+                }
+                if seen_insert(&mut seen, parent) {
+                    stack.push(parent);
+                }
+                p += 1;
+            }
+        }
+        Ok(false)
+    }
+}

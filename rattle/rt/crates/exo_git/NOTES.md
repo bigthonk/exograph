@@ -3,8 +3,8 @@
 The native Rattle rewrite of the git object model of `//rust/crates/exo_git` (issue #10):
 object ids and abbreviations, loose object headers, commits, tags, signatures, trees, ref
 files, `packed-refs` and ref names, the pack index and the pack parsers, the object
-database that reads loose objects and packs, and repository discovery, refs on disk and
-revisions, written in plain Rattle (`.rt`) with
+database that reads loose objects and packs, repository discovery, refs on disk and
+revisions, and the walks over trees and commits, written in plain Rattle (`.rt`) with
 contracts, AnTT specs and proofs. Its crate and Bazel target are
 `exo_git_rt`, so that its differential tests can link the Rust twin beside it. It depends
 on `//rust/crates/exo_hash` (SHA-1) and `//rust/crates/exo_inflate` (zlib), never on
@@ -18,11 +18,11 @@ proving and no IO. This crate ports the ids, the objects and refs (the twin's `e
 (`by_name` in `walk.rs`), the two steps of reading a loose object that call the sibling
 crates (`hash_object`, and the inflation in `Odb::read_loose`), the pack index and pack
 parsers (`index.rs`, `pack.rs`), the object database (`io.rs`, `odb.rs`), and repository
-discovery, refs on disk and revisions (`repo.rs`, `refstore.rs`, `rev.rs`).
+discovery, refs on disk and revisions (`repo.rs`, `refstore.rs`, `rev.rs`), and the
+walks (`walk.rs`, apart from `by_name`, which was already here).
 
-Not ported, and still in the twin: the walks (`walk.rs`, apart from `by_name`). They sit
-on the repository. This is the fourth pull request of the stream; the next one ports
-those walks.
+This is the fifth pull request of the stream. Every module of the twin is now in this
+crate.
 
 ## What is proved
 
@@ -154,6 +154,14 @@ or an axiom.
   damaged file is an error. The revisions include an uppercase id, `git describe`
   output, `~0`, `^0`, a missing parent, both peel suffixes, an overflowed step count,
   a detached `HEAD`, an unborn branch, a symbolic chain, and the depth and step limits.
+- **The walks are proved memory safe, not equal to the twin.** `list_tree`, `diff_trees`,
+  `first_parent_chain`, `ancestry` and `is_ancestor` read objects through `Repo`, so they
+  are `#[unconfined]` and `#[partial]`. Their loops have invariants and no measures,
+  because a partial loop does not take one. The sorts, the path split and the flag lists
+  are total, with measures. The differential test compares the walks on the pack git
+  wrote: the two files, the path lookup, the changes of both commits, the first-parent
+  chain, the ancestry with and without a hidden commit, and the ancestor check,
+  including a limit of zero.
 
 ## Deliberate differences from the twin
 
@@ -202,6 +210,13 @@ Except for the OFS_DELTA overflow below, these give the same results on the same
   is lowercased byte by byte. Ref names are sorted with `sort_unstable`; the names are
   unique after `dedup`, so the order matches the twin's `sort`. `list_refs` walks the
   directory with `ReadDir::next`.
+- **The walks** follow the twin's steps. `Oid` still has no `Ord` or `Hash`, so the file
+  and change sorts are insertion sorts, the commit queue is a list that pops the newest
+  time and then the larger id, and the walk's flags, parents and seen set are lists.
+  The order of one repository's ids is the order of their bytes, then the hash kind.
+  A directory's depth is added with `checked_add`. The skipped-entry counter and the
+  tree budget use `saturating_add`, so a count at `u64::MAX` stops there; the twin's
+  overflow checks would panic.
 - **OFS_DELTA distance overflow.** The twin does `distance += 1`. In this workspace
   overflow checks are on, so an entry whose distance reaches `u64::MAX` and then
   continues panics there. Without those checks the twin would wrap. This crate uses
@@ -210,11 +225,12 @@ Except for the OFS_DELTA overflow below, these give the same results on the same
   it. A unit test checks the refusal. The twin's `pack.rs` is the place to fix the add.
 - **Missing**: `Display` for `Oid` (the twin prints the hex; here use `to_hex`), and the
   derived `Hash`, `PartialOrd` and `Ord` of `Oid`, `HashKind` and `Kind`, and `Ord` of
-  `TreeEntry`. Nothing in this crate needs them, and its users depend on the twin.
+  `TreeEntry`. The walks compare ids by their bytes instead. Nothing else in this crate
+  needs those derives, and its users depend on the twin.
 
 ## Tests
 
-`bazel test //rt/crates/exo_git:exo_git_rt_test` runs 26 tests:
+`bazel test //rt/crates/exo_git:exo_git_rt_test` runs 27 tests:
 
 - `src/tests.rt` (17): the twin's unit tests of the ported layers
   (`rust/crates/exo_git/src/tests_pure.rs`: `ids_parse_print_and_order`,
@@ -226,7 +242,7 @@ Except for the OFS_DELTA overflow below, these give the same results on the same
   `compare_names`, whose twins are private or absent. The loose object file git wrote,
   `packed-refs`, the pack and the index are copied from the twin's `git_bytes.rs` into
   `src/fixtures.rt`.
-- `src/differential.rt` (9): the same inputs through this crate and through
+- `src/differential.rt` (10): the same inputs through this crate and through
   `//rust/crates/exo_git` (`test_deps`), comparing every result, every field and every
   error's text:
   - ids and abbreviations: every string of one or two of 24 characters (hex digits of both
@@ -273,7 +289,11 @@ Except for the OFS_DELTA overflow below, these give the same results on the same
     `packed-refs` (a loose ref hiding a packed one, a cache refresh, a damaged file),
     a detached `HEAD`, an unborn branch, a symbolic chain, the depth and step limits,
     and the refusals of a missing path, a `.git` file, SHA-256, reftable and
-    `commondir`.
+    `commondir`;
+  - the walks: the files of both commits, a path with empty parts, a missing path, the
+    changes of a commit and of two commits, an unchanged tree, the first-parent chain
+    with a stop and a limit, the ancestry with a hidden commit and a limit, and
+    `is_ancestor`, including a limit of zero.
 
 Planted bugs were checked: a wrong replace test in `by_name` and a wrong `@{` rule in
 `byte_ok` fail the proof, a false `PartsOk` fails `stays_inside`, and a sign dropped in
@@ -332,16 +352,16 @@ from the loop invariants alone.
 
 | | Lines |
 |---|---|
-| Code (`src/`, without tests) | 4,164 |
-| Tests (`tests.rt`, `differential.rt`, `fixtures.rt`) | 3,010 |
+| Code (`src/`, without tests) | 5,064 |
+| Tests (`tests.rt`, `differential.rt`, `fixtures.rt`) | 3,239 |
 | Specs (`specs/`) | 87 |
-| Proofs (`proofs/`) | 859 |
+| Proofs (`proofs/`) | 971 |
 
 The twin's ported files are 1,068 lines (`wc -l error.rs id.rs loose.rs object.rs
-refs.rs`) plus 21 of `walk.rs` for `by_name` (lines 120 to 140), 474 of `index.rs` and
-`pack.rs`, 849 of `io.rs` and `odb.rs`, and 752 of `repo.rs`, `refstore.rs` and
-`rev.rs`. A proved build of this crate takes about 48 seconds of Bazel time with the
-standard library's artifacts in the shared cache, and the tests under a second.
+refs.rs`), 474 of `index.rs` and `pack.rs`, 849 of `io.rs` and `odb.rs`, 752 of
+`repo.rs`, `refstore.rs` and `rev.rs`, and 595 of `walk.rs`. A proved build of this
+crate takes about 17 seconds of Bazel time with the standard library's artifacts in the
+shared cache, and the tests under a second.
 
 ### Where to split
 
@@ -393,6 +413,12 @@ pub fn parse_entry_header(&[u8], HashKind) -> Result<EntryHeader, Error>
 pub fn delta_sizes(&[u8]) -> Result<DeltaSizes, Error>
 pub fn apply_delta(&[u8], &[u8], max_result: u64) -> Result<Vec<u8>, Error>
 pub struct Odb;      // open, hash, pack_count, refresh, contains, read, read_verified, header, find_prefix
-pub struct Repo;     // open, open_with, git_dir, is_bare, hash_kind, limits, odb, refresh, read_object, read_object_verified, object_header, has_commit, commit, tree, tag, blob, blob_size, peel_tags, peel_to_commit, peel_to_tree, find_prefix, read_ref, ref_target, head, find_ref, resolve_ref, list_refs, rev_parse, resolve_rev
+pub struct Repo;     // open, open_with, git_dir, is_bare, hash_kind, limits, odb, refresh, read_object, read_object_verified, object_header, has_commit, commit, tree, tag, blob, blob_size, peel_tags, peel_to_commit, peel_to_tree, find_prefix, read_ref, ref_target, head, find_ref, resolve_ref, list_refs, rev_parse, resolve_rev, tree_entry_at, entry_at, list_tree, list_files, diff_trees, diff_commits, changes, first_parent_chain, ancestry, is_ancestor
 pub enum Head { Branch { name: String, target: Option<Oid> }, Detached(Oid) }
+pub struct FileEntry;   // path, mode, oid
+pub struct TreeListing; // entries, skipped_malformed
+pub enum ChangeStatus { Added, Modified, Deleted, TypeChanged }   // letter
+pub struct Change;      // path, status, old, new, old_mode, new_mode
+pub struct FirstParentChain; // commits, reached_stop, truncated
+pub struct CommitWalk; // commits, truncated
 ```

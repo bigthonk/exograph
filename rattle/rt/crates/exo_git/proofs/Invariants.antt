@@ -31,7 +31,13 @@ from Rattle.exo_git_rt.crate.given use
     repo-check_config-given, repo-check_setting-given,
     repo-impl-Repo-peel_tags-given, refstore-impl-Repo-ref_target-given,
     refstore-impl-Repo-read_ref-given, refstore-impl-Repo-find_ref-given,
-    refstore-impl-Repo-list_refs-given
+    refstore-impl-Repo-list_refs-given,
+    walk-sort_files-given, walk-sort_changes-given, walk-split_path-given,
+    walk-flag_of-given, walk-set_flag-given, walk-take_parents-given,
+    walk-set_parents-given, walk-pop_queued-given, walk-seen_insert-given,
+    walk-impl-Repo-tree_entry_at-given, walk-impl-Repo-list_tree-given,
+    walk-impl-Repo-diff_trees-given, walk-impl-Repo-first_parent_chain-given,
+    walk-impl-Repo-ancestry-given, walk-impl-Repo-is_ancestor-given
 
 -- ---- id.rt
 
@@ -448,4 +454,110 @@ refstore-impl-Repo-list_refs generics = record {
   loop-listing = λ now. ⊤;
   loop-r = λ now. ⊤;
   loop-n = λ now. ⊤;
+}
+
+-- ---- walk.rt
+
+abbrev pub walk-sort_files {𝓁} : walk-sort_files-given {𝓁, _}
+walk-sort_files = record {
+  loop-i = λ now. (1 ≤ now.i) × (length now.entries.old ≡ length now.entries-initial.old);
+  loop-i-measure = λ now. length now.entries - now.i;
+  loop-j = λ now.
+    (1 ≤ now.i) × (now.j ≤ now.i) × (now.i < length now.entries.old)
+    × (length now.entries.old ≡ length now.entries-initial.old);
+  loop-j-measure = λ now. now.j;
+}
+
+abbrev pub walk-sort_changes {𝓁} : walk-sort_changes-given {𝓁, _}
+walk-sort_changes = record {
+  loop-i = λ now. (1 ≤ now.i) × (length now.changes.old ≡ length now.changes-initial.old);
+  loop-i-measure = λ now. length now.changes - now.i;
+  loop-j = λ now.
+    (1 ≤ now.i) × (now.j ≤ now.i) × (now.i < length now.changes.old)
+    × (length now.changes.old ≡ length now.changes-initial.old);
+  loop-j-measure = λ now. now.j;
+}
+
+abbrev pub walk-split_path {𝓁} : walk-split_path-given {𝓁, _}
+walk-split_path = record {
+  loop-i = λ now. (now.start ≤ now.i) × (now.i ≤ length now.path.now);
+  loop-i-measure = λ now. length now.path - now.i;
+}
+
+abbrev pub walk-flag_of {𝓁} : walk-flag_of-given {𝓁, _}
+walk-flag_of = record {
+  loop-i = λ now. now.i ≤ length now.flags.now;
+  loop-i-measure = λ now. length now.flags - now.i;
+}
+
+abbrev pub walk-set_flag {𝓁} : walk-set_flag-given {𝓁, _}
+walk-set_flag = record {
+  loop-i = λ now. now.i ≤ length now.flags.old;
+  loop-i-measure = λ now. length now.flags - now.i;
+}
+
+abbrev pub walk-take_parents {𝓁} : walk-take_parents-given {𝓁, _}
+walk-take_parents = record {
+  loop-i = λ now. now.i ≤ length now.parents.old;
+  loop-i-measure = λ now. length now.parents - now.i;
+}
+
+abbrev pub walk-set_parents {𝓁} : walk-set_parents-given {𝓁, _}
+walk-set_parents = record {
+  loop-i = λ now. now.i ≤ length now.parents.old;
+  loop-i-measure = λ now. length now.parents - now.i;
+}
+
+abbrev pub walk-pop_queued {𝓁} : walk-pop_queued-given {𝓁, _}
+walk-pop_queued = record {
+  loop-i = λ now. (now.best < length now.queue.old) × (now.i ≤ length now.queue.old);
+  loop-i-measure = λ now. length now.queue - now.i;
+}
+
+abbrev pub walk-seen_insert {𝓁} : walk-seen_insert-given {𝓁, _}
+walk-seen_insert = record {
+  loop-i = λ now. now.i ≤ length now.seen.old;
+  loop-i-measure = λ now. length now.seen - now.i;
+}
+
+abbrev pub walk-impl-Repo-tree_entry_at {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → walk-impl-Repo-tree_entry_at-given {𝓁, _} generics
+walk-impl-Repo-tree_entry_at generics = record {
+  loop-i = λ now. ⊤;
+  loop-k = λ now. ⊤;
+}
+
+abbrev pub walk-impl-Repo-list_tree {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → walk-impl-Repo-list_tree-given {𝓁, _} generics
+walk-impl-Repo-list_tree generics = record {
+  loop-stack = λ now. ⊤;
+  loop-b = λ now. ⊤;
+  loop-e = λ now. ⊤;
+  loop-u = λ now. ⊤;
+}
+
+abbrev pub walk-impl-Repo-diff_trees {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → walk-impl-Repo-diff_trees-given {𝓁, _} generics
+walk-impl-Repo-diff_trees generics = record {
+  loop-stack = λ now. ⊤;
+  loop-ai = λ now. ⊤;
+  loop-bi = λ now. ⊤;
+  loop-i = λ now. ⊤;
+}
+
+abbrev pub walk-impl-Repo-first_parent_chain {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → walk-impl-Repo-first_parent_chain-given {𝓁, _} generics
+walk-impl-Repo-first_parent_chain generics = record {
+  loop-next = λ now. ⊤;
+}
+
+abbrev pub walk-impl-Repo-ancestry {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → walk-impl-Repo-ancestry-given {𝓁, _} generics
+walk-impl-Repo-ancestry generics = record {
+  loop-h = λ now. ⊤;
+  loop-t = λ now. ⊤;
+  loop-walk = λ now. ⊤;
+  loop-p = λ now. ⊤;
+  loop-f = λ now. ⊤;
+}
+
+abbrev pub walk-impl-Repo-is_ancestor {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → walk-impl-Repo-is_ancestor-given {𝓁, _} generics
+walk-impl-Repo-is_ancestor generics = record {
+  loop-stack = λ now. ⊤;
+  loop-p = λ now. ⊤;
 }
