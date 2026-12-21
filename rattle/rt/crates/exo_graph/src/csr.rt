@@ -11,8 +11,10 @@
 //! string, file, forward and reverse offsets start at 0, ascend and end at the length of
 //! what they index, every edge target is a symbol, and the reverse rows are the transpose
 //! of the forward rows. The derived rows carry theirs too: the enclosing rows hold exactly
-//! the sites inside each symbol, `by_name` holds each symbol once, the file rows `dep` and
-//! `use` are each other's transpose, and the directory tables are in range.
+//! the sites inside each symbol, `by_name` holds each symbol once, `dep` row `f` holds
+//! exactly the other files that an edge from `f` reaches, once each and in ascending order,
+//! `use` is its transpose, and the directory tables are in range. Every id in a record is in
+//! range (`ids`).
 
 ghost { from std.List use Perm };
 ghost { from native.List use get_elem? };
@@ -87,6 +89,15 @@ pub struct Primary {
         (length sites < 4294967295) × (length syms < 4294967295) × (length fwd_dst < 4294967296)
       × (length files < 4294967295)
     },
+    ghost ids: {
+        specs.Each files (λ r. (r.path < length str_off - 1) × specs.IdOrNone r.lang (length str_off - 1))
+      × specs.Each syms (λ r.
+            (r.file < length files) × specs.IdOrNone r.parent (length syms) × (r.kind < length str_off - 1)
+          × (r.name < length str_off - 1) × (r.qname < length str_off - 1) × specs.IdOrNone r.signature (length str_off - 1))
+      × specs.Each sites (λ r.
+            (r.file < length files) × specs.IdOrNone r.enclosing (length syms) × (r.kind < length str_off - 1)
+          × (r.name < length str_off - 1))
+    },
 }
 
 /// The code graph of one snapshot.
@@ -126,6 +137,15 @@ pub struct Graph {
         specs.Ascends rev_off (length rev_src) × (length rev_off ≡ length syms + 1) × (length rev_src ≡ length fwd_dst)
     },
     ghost transposed: { specs.Transposed fwd_off fwd_dst rev_off rev_src },
+    ghost ids: {
+        specs.Each files (λ r. (r.path < length str_off - 1) × specs.IdOrNone r.lang (length str_off - 1))
+      × specs.Each syms (λ r.
+            (r.file < length files) × specs.IdOrNone r.parent (length syms) × (r.kind < length str_off - 1)
+          × (r.name < length str_off - 1) × (r.qname < length str_off - 1) × specs.IdOrNone r.signature (length str_off - 1))
+      × specs.Each sites (λ r.
+            (r.file < length files) × specs.IdOrNone r.enclosing (length syms) × (r.kind < length str_off - 1)
+          × (r.name < length str_off - 1))
+    },
     ghost enclosing: {
         (length enc_off ≡ length syms + 1) × specs.Ascends enc_off (length enc_site) × specs.AllBelow enc_site (length sites)
       × ((s d : ℕ) → specs.InRow enc_off enc_site d s → specs.field_of (get_elem? sites s) (λ r. r.enclosing) ≡ Some d)
@@ -139,6 +159,9 @@ pub struct Graph {
         (length dep_off ≡ length files + 1) × specs.Ascends dep_off (length dep_dst) × specs.AllBelow dep_dst (length files)
       × (length use_off ≡ length files + 1) × specs.Ascends use_off (length use_src) × specs.AllBelow use_src (length files)
       × specs.Transposed dep_off dep_dst use_off use_src
+      × ((f g : ℕ) → specs.InRow dep_off dep_dst f g → specs.Joins sites (λ r. r.file) syms (λ r. r.file) fwd_off fwd_dst f g)
+      × ((f g : ℕ) → specs.Joins sites (λ r. r.file) syms (λ r. r.file) fwd_off fwd_dst f g → specs.InRow dep_off dep_dst f g)
+      × specs.RowsAscend dep_off dep_dst
     },
     ghost dirs: {
         (length file_dir ≡ length files) × (length dir_file ≤ length files) × specs.AllBelow dir_file (length files)
@@ -519,7 +542,80 @@ pub fn primary(
     if !ascends_to(&fwd_off, fwd_dst.len() as u32) || !all_below(&fwd_dst, syms.len()) {
         return None;
     }
+    let n_str = str_off.len().saturating_sub(1);
+    if !files_ok(&files, n_str) || !syms_ok(&syms, files.len(), n_str) || !sites_ok(&sites, files.len(), syms.len(), n_str) {
+        return None;
+    }
     Some(Primary { str_off, str_text, files, file_sym, file_site, syms, sites, fwd_off, fwd_dst, fwd_res })
+}
+
+/// True when each file's path is a string and its language a string or `NONE`.
+#[total]
+fn files_ok(files: &[FileRec], n_str: usize) -> bool
+    ensures { result ≡ true → specs.Each files.now (λ r. (r.path < n_str) × specs.IdOrNone r.lang n_str) }
+{
+    let mut k: usize = 0;
+    while k < files.len() {
+        let f = files[k];
+        if (f.path as usize) >= n_str {
+            return false;
+        }
+        if f.lang != NONE && (f.lang as usize) >= n_str {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
+/// True when each symbol's file is a file, its parent a symbol or `NONE`, and its string ids
+/// strings (the signature may be `NONE`).
+#[total]
+fn syms_ok(syms: &[SymRec], file_count: usize, n_str: usize) -> bool
+    ensures {
+        result ≡ true → specs.Each syms.now (λ r.
+            (r.file < file_count) × specs.IdOrNone r.parent (length syms.now) × (r.kind < n_str) × (r.name < n_str)
+          × (r.qname < n_str) × specs.IdOrNone r.signature n_str)
+    }
+{
+    let mut k: usize = 0;
+    while k < syms.len() {
+        let r = syms[k];
+        if (r.file as usize) >= file_count || (r.kind as usize) >= n_str || (r.name as usize) >= n_str || (r.qname as usize) >= n_str {
+            return false;
+        }
+        if r.parent != NONE && (r.parent as usize) >= syms.len() {
+            return false;
+        }
+        if r.signature != NONE && (r.signature as usize) >= n_str {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
+/// True when each site's file is a file, its enclosing symbol a symbol or `NONE`, and its
+/// string ids strings.
+#[total]
+fn sites_ok(sites: &[SiteRec], file_count: usize, sym_count: usize, n_str: usize) -> bool
+    ensures {
+        result ≡ true → specs.Each sites.now (λ r.
+            (r.file < file_count) × specs.IdOrNone r.enclosing sym_count × (r.kind < n_str) × (r.name < n_str))
+    }
+{
+    let mut k: usize = 0;
+    while k < sites.len() {
+        let r = sites[k];
+        if (r.file as usize) >= file_count || (r.kind as usize) >= n_str || (r.name as usize) >= n_str {
+            return false;
+        }
+        if r.enclosing != NONE && (r.enclosing as usize) >= sym_count {
+            return false;
+        }
+        k += 1;
+    }
+    true
 }
 
 /// True when every value is below `count`.
@@ -636,7 +732,9 @@ fn edge_pairs(fwd_off: &[u32], fwd_dst: &[u32], sym_count: usize) -> Vec<u64>
 
 /// Which files depend on which, both ways: row `f` of `dep` holds the files that `f` has
 /// an edge into, and row `g` of `use` the files with an edge into `g`, each once and in
-/// ascending order. The two are each other's transpose.
+/// ascending order. The two are each other's transpose. The contract states what `dep`
+/// holds, that its rows ascend strictly, and the transpose; that `use` rows ascend is not
+/// stated (it holds because they are cut from sorted distinct words).
 #[total]
 fn file_rows(p: &Primary) -> (Vec<u32>, Vec<u32>, Vec<u32>, Vec<u32>)
     ensures { length result.0 ≡ length p.now.files + 1 }
@@ -646,6 +744,9 @@ fn file_rows(p: &Primary) -> (Vec<u32>, Vec<u32>, Vec<u32>, Vec<u32>)
     ensures { specs.Ascends result.2 (length result.3) }
     ensures { specs.AllBelow result.3 (length p.now.files) }
     ensures { specs.Transposed result.0 result.1 result.2 result.3 }
+    ensures { (f g : ℕ) → specs.InRow result.0 result.1 f g → specs.Joins p.now.sites (λ r. r.file) p.now.syms (λ r. r.file) p.now.fwd_off p.now.fwd_dst f g }
+    ensures { (f g : ℕ) → specs.Joins p.now.sites (λ r. r.file) p.now.syms (λ r. r.file) p.now.fwd_off p.now.fwd_dst f g → specs.InRow result.0 result.1 f g }
+    ensures { specs.RowsAscend result.0 result.1 }
 {
     let file_count = p.files.len();
     let pairs = file_pairs(p);
@@ -654,31 +755,29 @@ fn file_rows(p: &Primary) -> (Vec<u32>, Vec<u32>, Vec<u32>, Vec<u32>)
 }
 
 /// The pairs of different files that an edge joins, packed as `(source file, target file)`,
-/// sorted, each once. A graph's file ids are all files, so the test that both are below the
-/// file count keeps every pair the twin keeps.
+/// sorted, each once: exactly the pairs `f`, `g` with an edge from a site of `f` to a symbol
+/// of `g`.
 #[total]
 fn file_pairs(p: &Primary) -> Vec<u64>
     ensures { specs.Nondecreasing result }
+    ensures { specs.Ascending result }
     ensures { length result < 4294967296 }
     ensures { specs.KeysBelow result (length p.now.files) }
     ensures { specs.ValuesBelow result (length p.now.files) }
+    ensures { (i v : ℕ) → get_elem? result i ≡ Some v → specs.Joins p.now.sites (λ r. r.file) p.now.syms (λ r. r.file) p.now.fwd_off p.now.fwd_dst (specs.key_of v) (specs.value_of v) }
+    ensures { (f g : ℕ) → specs.Joins p.now.sites (λ r. r.file) p.now.syms (λ r. r.file) p.now.fwd_off p.now.fwd_dst f g → specs.Has result (f * 4294967296 + g) }
 {
-    let file_count = p.files.len();
-    let mut pairs: Vec<u64> = Vec::new();
-    let site_count = clamp_len(p.sites.len());
-    let mut site = 0;
-    while site < site_count {
+    let mut pairs: Vec<u64> = Vec::with_capacity(p.fwd_dst.len());
+    let mut site: usize = 0;
+    while site + 1 < p.fwd_off.len() {
         let src_file = p.sites[site].file;
-        let (start, end) = bounds(&p.fwd_off, site as u32);
-        let mut at = start as usize;
-        while at < end as usize && at < p.fwd_dst.len() {
-            match p.syms.get(p.fwd_dst[at] as usize) {
-                Some(sym) => {
-                    if sym.file != src_file && (src_file as usize) < file_count && (sym.file as usize) < file_count {
-                        pairs.push(pack(src_file, sym.file));
-                    }
-                }
-                None => {}
+        let start = p.fwd_off[site] as usize;
+        let stop = p.fwd_off[site + 1] as usize;
+        let mut at = start;
+        while at < stop && at < p.fwd_dst.len() {
+            let dst_file = p.syms[p.fwd_dst[at] as usize].file;
+            if dst_file != src_file {
+                pairs.push(pack(src_file, dst_file));
             }
             at += 1;
         }
@@ -687,18 +786,20 @@ fn file_pairs(p: &Primary) -> Vec<u64>
     distinct(sorted(pairs))
 }
 
-/// A sorted list without its repeats. It stops at `2 ^ 32 - 1` words, which a list of file
-/// pairs never reaches: each pair needs an edge of its own, and there are fewer edges.
+/// A sorted list without its repeats: the same words, each once, in ascending order.
 #[total]
 fn distinct(items: Vec<u64>) -> Vec<u64>
     requires { specs.Nondecreasing items }
+    requires { length items < 4294967296 }
     ensures { specs.Nondecreasing result }
+    ensures { specs.Ascending result }
     ensures { length result < 4294967296 }
     ensures { (i v : ℕ) → get_elem? result i ≡ Some v → specs.Has items v }
+    ensures { (i v : ℕ) → get_elem? items i ≡ Some v → specs.Has result v }
 {
     let mut out: Vec<u64> = Vec::with_capacity(items.len());
     let mut i = 0;
-    while i < items.len() && out.len() < 4294967295 {
+    while i < items.len() {
         if i == 0 || items[i - 1] != items[i] {
             out.push(items[i]);
         }

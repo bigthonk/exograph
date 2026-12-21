@@ -1,0 +1,26 @@
+-- The ids in the records are in range (csr.rt: files_ok, syms_ok, sites_ok).
+from RattleGenerated.Prelude use ThisTarget
+mod Ids ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use Some, length, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.exo_graph_rt.crate.needs use csr-files_ok-returns-goal, csr-sites_ok-returns-goal, csr-syms_ok-returns-goal
+from native.List use get_elem?
+
+pub csr-files_ok-returns {𝓁} : csr-files_ok-returns-goal {𝓁}
+csr-files_ok-returns known = λ _ i r hr.
+    let inv = known.loop-k.invariant in
+    let b = at_bound _ i hr in
+    inv.1 i r (omega (b, inv.0, known.loop-k-test.is, known.len.ensures.value)) hr
+
+pub csr-syms_ok-returns {𝓁} : csr-syms_ok-returns-goal {𝓁}
+csr-syms_ok-returns known = λ _ i r hr.
+    let inv = known.loop-k.invariant in
+    let b = at_bound _ i hr in
+    inv.1 i r (omega (b, inv.0, known.loop-k-test.is, known.len.ensures.value)) hr
+
+pub csr-sites_ok-returns {𝓁} : csr-sites_ok-returns-goal {𝓁}
+csr-sites_ok-returns known = λ _ i r hr.
+    let inv = known.loop-k.invariant in
+    let b = at_bound _ i hr in
+    inv.1 i r (omega (b, inv.0, known.loop-k-test.is, known.len.ensures.value)) hr

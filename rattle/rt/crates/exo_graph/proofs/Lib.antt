@@ -9,6 +9,7 @@ from std.List use append-nil, append_assoc
 
 pub mod Derived
 pub mod Files
+pub mod Ids
 pub mod Offsets
 pub mod Order
 pub mod Packed
@@ -22,10 +23,15 @@ pub from Rattle.exo_graph_rt.crate.proofs.Derived use
     csr-directories-loop-k-preserved, csr-directories-loop-k-2-preserved, csr-files_by_dir-loop-file-preserved,
     csr-files_by_dir-returns-clause-unnamed-2, csr-named_pairs-loop-node-preserved
 pub from Rattle.exo_graph_rt.crate.proofs.Files use
-    csr-distinct-loop-i-preserved, csr-file_pairs-loop-at-preserved, csr-file_pairs-returns-clause-unnamed-3,
-    csr-file_pairs-returns-clause-unnamed-4, csr-file_rows-returns-clause-unnamed-3, csr-file_rows-returns-clause-unnamed-6,
+    csr-distinct-loop-i-preserved, csr-distinct-returns-clause-unnamed-5, csr-file_pairs-distinct-requires,
+    csr-file_pairs-loop-at-preserved, csr-file_pairs-loop-site-preserved, csr-file_pairs-returns-clause-unnamed-4,
+    csr-file_pairs-returns-clause-unnamed-5, csr-file_pairs-returns-clause-unnamed-6,
+    csr-file_pairs-returns-clause-unnamed-7, csr-file_rows-returns-clause-unnamed-8,
+    csr-file_rows-returns-clause-unnamed-9, csr-file_rows-returns-clause-unnamed-10,
+    csr-file_rows-returns-clause-unnamed-3, csr-file_rows-returns-clause-unnamed-6,
     csr-file_rows-returns-clause-unnamed-7, csr-file_rows-split_rows-2-requires, csr-turned-loop-i-preserved,
     csr-turned-returns-clause-unnamed-2
+pub from Rattle.exo_graph_rt.crate.proofs.Ids use csr-files_ok-returns, csr-sites_ok-returns, csr-syms_ok-returns
 pub from Rattle.exo_graph_rt.crate.proofs.Packed use
     csr-enclosed_pairs-loop-site-preserved, csr-enclosed_pairs-returns-clause-unnamed-3,
     csr-enclosing_rows-returns-clause-unnamed-3, csr-enclosing_rows-returns-clause-unnamed-4,
