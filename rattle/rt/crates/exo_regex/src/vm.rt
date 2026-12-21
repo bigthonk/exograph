@@ -194,7 +194,9 @@ fn look_holds(look: Look, context: &Context) -> bool
 
 /// Whether `c` is in the class with this index.
 #[total]
-fn class_contains(program: &Program, index: usize, c: char) -> bool {
+fn class_contains(program: &Program, index: usize, c: char) -> bool
+    ensures member { result ≡ true → specs.InClass program.now index c }
+{
     let code = c as u32;
     if code < 128 {
         let slot = match index.checked_mul(128) {
@@ -251,6 +253,7 @@ fn add_thread(
             ≤ 2 * specs.unmarked threads.old.generation threads.old.marks + length stack.old + 1)
         × (stack.new ≡ [])
     }
+    ensures reach { specs.AddsReached insts.now context.now stack.old start pc threads.old threads.new }
 {
     let mut turns: usize = 0;
     stack.push(pc);

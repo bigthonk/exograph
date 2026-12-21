@@ -15,7 +15,7 @@ from Rattle.exo_regex_rt.types use
     ast-Ast-list-nil, ast-Ast-list-cons, ast-Repetition, ast-Group, Alternation, ast-Repetition::make,
     ast-Group::make, ast-ClassBracketed, make, ast-ClassSetNode, ast-ClassSetItem,
     ast-ClassSetItem-list, ast-ClassSetItem-list-nil, ast-ClassSetItem-list-cons, parse-Parser,
-    vm-Context, vm-Scratch, vm-Threads, hir-Look
+    vm-Context, vm-Scratch, vm-Threads, hir-Look, compile-Program, class-ClassSet
 
 -- The number of instructions whose mark is not the current generation `g`: those not
 -- yet in a thread list. Adding a thread lowers it by one, so twice it plus the size of
@@ -105,6 +105,77 @@ abbrev pub LookHolds : hir-Look → Option ℕ → Option ℕ → ℕ → ℕ �
 LookHolds look before after at len =
     (wb : Bool) × (wa : Bool) × WordIs (look_unicode look) before wb
     × WordIs (look_unicode look) after wa × (look_ok look before after at len wb wa ≡ true)
+
+-- ---- Classes
+
+-- `c` lies in one of the inclusive ranges of `table`.
+abbrev pub InRanges : List (ℕ × ℕ) → ℕ → Type 0
+InRanges table c = (k lo hi : ℕ) × (get_elem? table k ≡ Some (lo, hi)) × (lo ≤ c) × (c ≤ hi)
+
+-- `c` is in class `index` of the program as the matcher reads it: an ASCII character in
+-- the program's ASCII table, any other in the class's ranges.
+abbrev pub InClass : compile-Program → ℕ → ℕ → Type 0
+InClass p index c =
+    ((c < 128) × (get_elem? p.ascii (index * 128 + c) ≡ Some true))
+  ⊎ ((128 ≤ c) × (set : class-ClassSet) × (get_elem? p.classes index ≡ Some set) × InRanges set.ranges c)
+
+-- ---- What a program matches
+--
+-- The semantics of a compiled program that the matcher is proved sound against: a
+-- program moves from instruction `pc` at byte `at` of the text by one instruction at a
+-- time, and it matches from `s` to `e` when some run from instruction 0 at `s` reaches
+-- a `Match` at `e`.
+
+-- One move by the instruction `inst` at `pc`, from byte `at` to `pc'` at byte `at'`.
+abbrev pub MovesBy : compile-Program → List ℕ → compile-Inst → (pc at pc' at' : ℕ) → Type 0
+MovesBy p text (Jump target) pc at pc' at' = (pc' ≡ target) × (at' ≡ at)
+MovesBy p text (Split first second) pc at pc' at' = ((pc' ≡ first) ⊎ (pc' ≡ second)) × (at' ≡ at)
+MovesBy p text (compile-Inst.Look look) pc at pc' at' =
+    (pc' ≡ pc + 1) × (at' ≡ at) × (before : Option ℕ) × (after : Option ℕ)
+    × ContextAt text at before after × LookHolds look before after at (length text)
+MovesBy p text (compile-Inst.Char wanted) pc at pc' at' =
+    (pc' ≡ pc + 1) × (rest : List ℕ) × IsFirst (drop at text) wanted rest
+    × (at' ≡ at + length (encode wanted))
+MovesBy p text (compile-Inst.Class index) pc at pc' at' =
+    (pc' ≡ pc + 1) × (c : ℕ) × (rest : List ℕ) × IsFirst (drop at text) c rest × InClass p index c
+    × (at' ≡ at + length (encode c))
+MovesBy _ _ _ _ _ _ _ = ⊥
+
+-- One move of the program.
+abbrev pub Moves : compile-Program → List ℕ → (pc at pc' at' : ℕ) → Type 0
+Moves p text pc at pc' at' =
+    (inst : compile-Inst) × (get_elem? p.insts pc ≡ Some inst) × MovesBy p text inst pc at pc' at'
+
+-- A run through the states of `trace` (the last first), from `pc` at `at` to `pc'` at `at'`.
+abbrev pub Runs : compile-Program → List ℕ → (pc at : ℕ) → List (ℕ × ℕ) → (pc' at' : ℕ) → Type 0
+Runs p text pc at [] pc' at' = (pc' ≡ pc) × (at' ≡ at)
+Runs p text pc at (state ∷ trace) pc' at' =
+    Runs p text pc at trace state.0 state.1 × Moves p text state.0 state.1 pc' at'
+
+-- Some run from instruction 0 at byte `start` is at instruction `pc` at byte `at`.
+abbrev pub Reaches : compile-Program → List ℕ → (start pc at : ℕ) → Type 0
+Reaches p text start pc at = (trace : List (ℕ × ℕ)) × Runs p text 0 start trace pc at
+
+-- The program matches the text from byte `s` to byte `e`.
+abbrev pub Accepts : compile-Program → List ℕ → (s e : ℕ) → Type 0
+Accepts p text s e = (pc : ℕ) × Reaches p text s pc e × (get_elem? p.insts pc ≡ Some Match)
+
+-- Every thread of the list, at byte `at`, is at an instruction that a run from its start
+-- reaches.
+abbrev pub ThreadsReach : compile-Program → List ℕ → ℕ → vm-Threads → Type 0
+ThreadsReach p text at threads = (length threads.pcs ≡ length threads.starts)
+    × ((i pc start : ℕ) → get_elem? threads.pcs i ≡ Some pc → get_elem? threads.starts i ≡ Some start
+        → Reaches p text start pc at)
+
+-- `vm::add_thread`'s promise: of any program with these instructions, on any text that
+-- the context is of, if the threads before were reached and so is `pc` from `start`, so
+-- are the threads after.
+abbrev pub AddsReached :
+    List compile-Inst → vm-Context → List ℕ → (start pc : ℕ) → vm-Threads → vm-Threads → Type 0
+AddsReached insts context stack start pc old new =
+    (p : compile-Program) (text : List ℕ) → p.insts ≡ insts → ContextOk text context.at context
+    → stack ≡ [] → ThreadsReach p text context.at old → Reaches p text start pc context.at
+    → ThreadsReach p text context.at new
 
 -- Every element of `xs` lies in `lo..=hi`: where the threads of a search started.
 abbrev pub AllIn : ℕ → ℕ → List ℕ → Type 0

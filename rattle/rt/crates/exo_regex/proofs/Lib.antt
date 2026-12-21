@@ -16,13 +16,15 @@ from native.List use get_elem?, length-append, length-set, length-take_of_le, se
 from native.Nat use mod-eq_of_lt
 from RattleLanguage.Target use address_space
 from Rattle.exo_regex_rt.crate.proofs.Work use mul-step, resize-length, unmarked-le
+from Rattle.exo_regex_rt.crate.proofs.Match use Every, every-push, every-take, paired-push, reaches-step, taken-some
 from Rattle.exo_regex_rt.crate.proofs.Utf8 use all_boundaries-nil, all_boundaries-push, boundary-after, boundary-at
 from Rattle.exo_regex_rt.crate.proofs.Classes use list_below-at, list_below-back, list_below-mono, list_below-push, below-mono
 from Rattle.exo_regex_rt.crate.proofs.Compile use
     ast_sizes-at, ast_sizes-back, item_sizes-at, item_sizes-back, sizes-at, sizes-back, unseen-set, within-push, within-widen, step-patched, step-pushed, step-refl, step-same, step-trans, targets-mono
-from std.Path use refl, sym, ◌∙◌
-from Rattle.exo_regex_rt.specs use AllIn, unmarked
+from std.Path use refl, subst, sym, ◌∙◌
+from Rattle.exo_regex_rt.specs use AllIn, LookHolds, Reaches, unmarked
 from Rattle.exo_regex_rt.crate.needs use
+    vm-add_thread-walk-preserved-goal, vm-add_thread-walk-preserved-2-goal, vm-add_thread-walk-preserved-3-goal,
     vm-add_thread-walk-preserved-4-goal, vm-search_counted-threads-init-goal, vm-search_counted-threads-preserved-4-goal,
     vm-search_counted-prove-goal, vm-search_counted-prove-7-goal
 
@@ -51,7 +53,59 @@ pub ruleset default_tactic =
   (with_elements, unmarked-set, all_in-nil, all_in-push, all_in-widen, take-length, set_of_length-le,
    ast_sizes-at, ast_sizes-back, item_sizes-at, item_sizes-back, sizes-at, sizes-back, unseen-set, within-push, within-widen, step-refl, step-same, step-pushed, step-patched, step-trans, targets-mono,
    below-mono, list_below-mono, list_below-push, list_below-at, list_below-back,
-   all_boundaries-nil, all_boundaries-push, unmarked-le)
+   all_boundaries-nil, all_boundaries-push, unmarked-le, taken-some)
+
+-- A turn that pops an instruction already present, or out of range: the stack only shrinks.
+pub vm-add_thread-walk-preserved {𝓁} : vm-add_thread-walk-preserved-goal {𝓁}
+vm-add_thread-walk-preserved known =
+  let inv = known.walk.invariant in
+  let last : get_elem? known.walk.stack (length known.walk.stack - 1) ≡ Some known.in-Some.field-0 =
+    sym (rw known.in-Some.is at known.pop.ensures.last) in
+  let some : 0 < length known.walk.stack =
+    omega (at_bound known.walk.stack (length known.walk.stack - 1) last) in
+  let popped : length known.borrow-pop.new + 1 ≡ length known.walk.stack =
+    rw known.pop.ensures.rest (omega (some, length-take_of_le (length known.walk.stack - 1) known.walk.stack (omega (some)))) in
+  ( inv.0, inv.1, inv.2, inv.3, inv.4, inv.5, inv.6
+  , omega (inv.7, known.saturating_add-turns.ensures.bounds.2, popped)
+  , λ p text same context empty before reached.
+      let walked = inv.8 p text same context empty before reached in
+      ( walked.0
+      , λ k q found. walked.1 k q
+          (taken-some known.walk.stack (length known.walk.stack - 1) k q (rw known.pop.ensures.rest at found)) ) )
+
+pub vm-add_thread-walk-preserved-2 {𝓁} : vm-add_thread-walk-preserved-2-goal {𝓁}
+vm-add_thread-walk-preserved-2 known =
+  let inv = known.walk.invariant in
+  let last : get_elem? known.walk.stack (length known.walk.stack - 1) ≡ Some known.in-Some.field-0 =
+    sym (rw known.in-Some.is at known.pop.ensures.last) in
+  let some : 0 < length known.walk.stack =
+    omega (at_bound known.walk.stack (length known.walk.stack - 1) last) in
+  let popped : length known.borrow-pop.new + 1 ≡ length known.walk.stack =
+    rw known.pop.ensures.rest (omega (some, length-take_of_le (length known.walk.stack - 1) known.walk.stack (omega (some)))) in
+  ( inv.0, inv.1, inv.2, inv.3, inv.4, inv.5, inv.6
+  , omega (inv.7, known.saturating_add-turns.ensures.bounds.2, popped)
+  , λ p text same context empty before reached.
+      let walked = inv.8 p text same context empty before reached in
+      ( walked.0
+      , λ k q found. walked.1 k q
+          (taken-some known.walk.stack (length known.walk.stack - 1) k q (rw known.pop.ensures.rest at found)) ) )
+
+pub vm-add_thread-walk-preserved-3 {𝓁} : vm-add_thread-walk-preserved-3-goal {𝓁}
+vm-add_thread-walk-preserved-3 known =
+  let inv = known.walk.invariant in
+  let last : get_elem? known.walk.stack (length known.walk.stack - 1) ≡ Some known.in-Some.field-0 =
+    sym (rw known.in-Some.is at known.pop.ensures.last) in
+  let some : 0 < length known.walk.stack =
+    omega (at_bound known.walk.stack (length known.walk.stack - 1) last) in
+  let popped : length known.borrow-pop.new + 1 ≡ length known.walk.stack =
+    rw known.pop.ensures.rest (omega (some, length-take_of_le (length known.walk.stack - 1) known.walk.stack (omega (some)))) in
+  ( inv.0, inv.1, inv.2, inv.3, inv.4, inv.5, inv.6
+  , omega (inv.7, known.saturating_add-turns.ensures.bounds.2, popped)
+  , λ p text same context empty before reached.
+      let walked = inv.8 p text same context empty before reached in
+      ( walked.0
+      , λ k q found. walked.1 k q
+          (taken-some known.walk.stack (length known.walk.stack - 1) k q (rw known.pop.ensures.rest at found)) ) )
 
 pub vm-add_thread-walk-preserved-4 {𝓁} : vm-add_thread-walk-preserved-4-goal {𝓁}
 vm-add_thread-walk-preserved-4 known =
@@ -112,7 +166,54 @@ vm-add_thread-walk-preserved-4 known =
   , refl
   , as_long ∙ inv.5
   , λ fits. omega (inv.6 fits, fewer, as_long, one_more)
-  , omega (inv.7, known.saturating_add-turns.ensures.bounds.2, fewer, popped, stacked) )
+  , omega (inv.7, known.saturating_add-turns.ensures.bounds.2, fewer, popped, stacked)
+  , λ p text same context empty before reached.
+      let walked = inv.8 p text same context empty before reached in
+      let at = known.args.context.now.at in
+      let R = λ (x : ℕ). Reaches p text known.args.start x at in
+      let here : R pc = walked.1 (length known.walk.stack - 1) pc last in
+      let rest : Every R known.borrow-pop.new =
+        rw known.pop.ensures.rest (every-take R known.walk.stack (length known.walk.stack - 1) walked.1) in
+      let inst = known.in-Some-get-2.field-0.now in
+      let read : get_elem? p.insts pc ≡ Some inst =
+        subst (λ l. get_elem? l pc ≡ Some inst) (sym same) (rw known.in-Some-get-2.is at known.get-in-Some.ensures.value).1 in
+      let pending : Every R known.match-inst.stack = elim known.match-inst.branch [
+          inl way ↦ rw way.stack-is (rw way.push-in-Jump.ensures.value
+            (every-push R known.borrow-pop.new way.in-Jump.field-0 rest
+              (reaches-step p text known.args.start pc at way.in-Jump.field-0 at here
+                (inst, read, rw way.in-Jump.is (refl, refl)))))
+        | inr (inl way) ↦
+            let second : R way.in-Split.field-1 =
+              reaches-step p text known.args.start pc at way.in-Split.field-1 at here
+                (inst, read, rw way.in-Split.is (inr refl, refl)) in
+            let first : R way.in-Split.field-0 =
+              reaches-step p text known.args.start pc at way.in-Split.field-0 at here
+                (inst, read, rw way.in-Split.is (inl refl, refl)) in
+            rw way.stack-is (rw way.push-in-Split-2.ensures.value
+              (every-push R way.borrow-push-in-Split.new way.in-Split.field-0
+                (rw way.push-in-Split.ensures.value
+                  (every-push R known.borrow-pop.new way.in-Split.field-1 rest second))
+                first))
+        | inr (inr (inl way)) ↦ rw way.stack-is (elim way.if-look_holds.branch [
+              inl look ↦
+                let holds = way.look_holds.ensures.holds look.if-look_holds.is in
+                let moved : LookHolds way.in-Look.field-0 known.args.context.now.before known.args.context.now.after at (length text) =
+                  subst (λ n. LookHolds way.in-Look.field-0 known.args.context.now.before known.args.context.now.after at n) context.1 holds in
+                rw look.stack-is (rw look.push-then-look_holds.ensures.value
+                  (every-push R known.borrow-pop.new (pc + 1) rest
+                    (reaches-step p text known.args.start pc at (pc + 1) at here
+                      (inst, read, rw way.in-Look.is (refl, refl, known.args.context.now.before, known.args.context.now.after, context.2, moved)))))
+            | inr look ↦ rw look.stack-is rest ])
+        | inr (inr (inr (inl way))) ↦ rw way.stack-is rest
+        | inr (inr (inr (inr (inl way)))) ↦ rw way.stack-is rest
+        | inr (inr (inr (inr (inr (inl way))))) ↦ rw way.stack-is rest
+        | inr (inr (inr (inr (inr (inr way))))) ↦ rw way.stack-is rest ] in
+      ( ( rw known.push-in-Some.ensures.value (rw pushed (omega (walked.0.0,
+            length-append known.walk.threads-pcs [ pc ], length-append known.walk.threads-starts [ known.args.start ]))) 
+        , λ i q t at_pc at_s.
+            paired-push (λ u v. Reaches p text u v at) known.walk.threads-pcs known.walk.threads-starts pc known.args.start
+              walked.0.0 walked.0.1 here i q t (rw known.push-in-Some.ensures.value at at_pc) (rw pushed at at_s) )
+      , pending ) )
 
 -- Into the loop over the threads: the skip only moved forwards, the new attempt starts
 -- here, and the next list is still within the old position. The new attempt cost at most
