@@ -5,10 +5,24 @@
 //! matcher's termination and offset proofs rest on. The text is a `&str`, so its bytes
 //! are valid UTF-8; the decoders still never index out of range on any bytes.
 
-/// Whether `byte` continues a UTF-8 sequence (`10xx_xxxx`).
+ghost { from native.List use get_elem? };
+
+/// Whether `byte` continues a UTF-8 sequence (`10xx_xxxx`), as a range so that the
+/// proofs can compare it with `specs.IsBoundary`.
 #[total]
-pub(crate) fn is_continuation(byte: u8) -> bool {
-    byte & 0xC0 == 0x80
+pub(crate) fn is_continuation(byte: u8) -> bool
+    ensures continues { (result ≡ true → byte / 64 ≡ 2) × (result ≡ false → byte / 64 ≢ 2) }
+{
+    byte >= 0x80 && byte < 0xC0
+}
+
+/// Nothing, but a `&str` is UTF-8: this states it for the matcher's proof of character
+/// boundaries.
+#[total]
+pub(crate) fn text_is_utf8(text: &str)
+    ensures utf8 { specs.is_utf8 text.now ≡ true }
+{
+    let _chars = text.chars();
 }
 
 /// The character that starts at byte `at`, with the number of bytes it takes.
@@ -16,6 +30,9 @@ pub(crate) fn is_continuation(byte: u8) -> bool {
 pub(crate) fn decode(bytes: &[u8], at: usize) -> Option<(char, usize)>
     ensures width {
         (c w : ℕ) → result ≡ Some (c, w) → (1 ≤ w) × (w ≤ 4) × (at + w ≤ length bytes.now)
+    }
+    ensures lead {
+        (c w b : ℕ) → result ≡ Some (c, w) → get_elem? bytes.now at ≡ Some b → w ≡ specs.lead_width b
     }
 {
     let b0 = match bytes.get(at) {
@@ -56,6 +73,21 @@ pub(crate) fn decode(bytes: &[u8], at: usize) -> Option<(char, usize)>
         Some(c) => Some((c, 4)),
         None => None,
     }
+}
+
+/// [`decode`], for the matcher's step: in UTF-8 text, the character that starts at a
+/// boundary ends at one.
+#[total]
+pub(crate) fn decode_next(bytes: &[u8], at: usize) -> Option<(char, usize)>
+    ensures width {
+        (c w : ℕ) → result ≡ Some (c, w) → (1 ≤ w) × (w ≤ 4) × (at + w ≤ length bytes.now)
+    }
+    ensures boundary {
+        specs.is_utf8 bytes.now ≡ true → specs.IsBoundary bytes.now at
+        → (c w : ℕ) → result ≡ Some (c, w) → specs.IsBoundary bytes.now (at + w)
+    }
+{
+    decode(bytes, at)
 }
 
 /// The character that ends just before byte `at`: back over at most three
