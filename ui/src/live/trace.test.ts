@@ -52,10 +52,11 @@ describe('a trace page', () => {
       getToken: () => 't',
     });
     expect(denied.kind).toBe('denied');
-    const lost = await fetchTracePage({
+    if (denied.kind === 'denied') expect(denied.token).toBe('t');
+    const refused = await fetchTracePage({
       fetch: () => Promise.resolve(new Response('', { status: 403 })),
       getToken: () => 't',
     });
-    expect(lost.kind).toBe('lost');
+    expect(refused.kind).toBe('refused');
   });
 });

@@ -44,7 +44,8 @@ export function parseTracePage(body: unknown): TracePage | null {
 export type TraceResult =
   | { kind: 'page'; page: TracePage }
   | { kind: 'missing' }
-  | { kind: 'denied' }
+  | { kind: 'denied'; token: string | null }
+  | { kind: 'refused'; message: string }
   | { kind: 'lost'; message?: string };
 
 /** Loads one page of GET /api/trace. A 404 means the activity backend is not served yet. */
@@ -73,9 +74,9 @@ export async function fetchTracePage(options: TraceOptions = {}): Promise<TraceR
     return { kind: 'lost' };
   }
   if (response.status === 404) return { kind: 'missing' };
-  if (response.status === 401) return { kind: 'denied' };
+  if (response.status === 401) return { kind: 'denied', token };
   if (response.status === 403) {
-    let message: string | undefined;
+    let message = 'Live connection lost';
     try {
       const body = (await response.json()) as unknown;
       if (
@@ -90,9 +91,9 @@ export async function fetchTracePage(options: TraceOptions = {}): Promise<TraceR
         message = body.error.message;
       }
     } catch {
-      message = undefined;
+      // Keep the fallback sentence; a 403 is still a refusal, not a drop.
     }
-    return message === undefined ? { kind: 'lost' } : { kind: 'lost', message };
+    return { kind: 'refused', message };
   }
   if (!response.ok) return { kind: 'lost' };
   let body: unknown;

@@ -67,16 +67,19 @@ export function createLiveSource(options: LiveSourceOptions = {}): LiveSource {
           if (options.getToken) traceOptions.getToken = options.getToken;
           const result = await fetchTracePage(traceOptions);
           if (result.kind === 'denied') {
-            handlers.onDenied('unauthorized', options.getToken?.() ?? null);
+            handlers.onDenied('unauthorized', result.token);
             return;
           }
           if (result.kind === 'missing') {
             handlers.onOpen();
             return;
           }
+          if (result.kind === 'refused') {
+            handlers.onLost(result.message);
+            return;
+          }
           if (result.kind === 'lost') {
             handlers.onLost(result.message);
-            if (result.message !== undefined) return;
             try {
               await sleep(backoff(attempt), signal);
             } catch {
@@ -86,7 +89,25 @@ export function createLiveSource(options: LiveSourceOptions = {}): LiveSource {
             continue;
           }
           if (result.page.reset) handlers.onReset();
-          const chronological = [...result.page.events].reverse();
+          const pages = [result.page];
+          let older = result.page.older;
+          let loaded = result.page.events.length;
+          while (older !== undefined && loaded < 1000) {
+            const moreOptions: Parameters<typeof fetchTracePage>[0] = {
+              own,
+              before: older,
+              limit: 100,
+              signal,
+            };
+            if (options.fetch) moreOptions.fetch = options.fetch;
+            if (options.getToken) moreOptions.getToken = options.getToken;
+            const more = await fetchTracePage(moreOptions);
+            if (more.kind !== 'page') break;
+            pages.push(more.page);
+            loaded += more.page.events.length;
+            older = more.page.older;
+          }
+          const chronological = pages.flatMap((page) => page.events).reverse();
           for (const event of chronological) handlers.onEvent(event);
           handlers.onOpen();
           const from = result.page.newest;

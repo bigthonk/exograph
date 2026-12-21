@@ -97,7 +97,10 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
           if (seen.current.has(key)) return;
           seen.current.add(key);
           setEvents((prev) => {
-            const next = [...prev, event];
+            const next = [...prev, event].sort((a, b) => {
+              if (a.t !== b.t) return a.t < b.t ? -1 : 1;
+              return a.seq - b.seq;
+            });
             return next.length > MAX_EVENTS ? next.slice(next.length - MAX_EVENTS) : next;
           });
           const hiddenOwn = event.via === 'ui' && !showOwnRef.current;

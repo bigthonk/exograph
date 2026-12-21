@@ -44,7 +44,7 @@ async function refusalMessage(response: Response): Promise<string> {
   } catch {
     // The status is enough; the drawer falls back to the lost-stream sentence.
   }
-  return 'refused';
+  return 'Live connection lost';
 }
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
@@ -175,7 +175,7 @@ export function createEventStream(options: StreamOptions = {}): LiveSource {
             attempt += 1;
             continue;
           }
-          attempt = 0;
+          const before = lastId.current;
           let result: 'ended' | 'denied';
           try {
             result = await readStream(response, handlers, lastId, signal, token);
@@ -191,6 +191,7 @@ export function createEventStream(options: StreamOptions = {}): LiveSource {
             continue;
           }
           if (result === 'denied') return;
+          if (lastId.current !== before) attempt = 0;
           handlers.onLost();
           try {
             await sleep(backoff(attempt), signal);
