@@ -861,6 +861,14 @@ export default function AtlasPage() {
                 setFocusId(vaultRowId(id));
                 update({ vault: id, note: null, line: null });
               }}
+              onFocusNote={(vault, path) => {
+                // A note not loaded yet, from a trace step: the address names it, its
+                // vault loads, and it is selected once there (one history entry).
+                const folder = path.includes('/') ? (path.split('/')[0] ?? '') : '';
+                setExpanded((open) => new Set([...open, ...pathTo(vault, folder)]));
+                setFocusId(noteRowId(noteKey(vault, path)));
+                update({ vault, folder: folder || null, note: path, line: null });
+              }}
               onOpenNote={open}
               onView={onView}
             />
