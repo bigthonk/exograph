@@ -20,6 +20,11 @@
 //! instruction was marked when it was added), one closure takes at most one turn more
 //! than twice the marks it sets, and the outer loop moves forward by at least one byte
 //! each time round.
+//!
+//! So is soundness: `search_counted` and `search` ensure `specs.Accepts` of the match
+//! they report, a run of the program from instruction 0 at its start to a `Match` at its
+//! end, each move one that its instruction allows on the text (`specs.MovesBy`). The
+//! loops carry that every thread is such a run so far (`specs.ThreadsReach`).
 
 use crate::compile::{Inst, Program};
 use crate::hir::Look;

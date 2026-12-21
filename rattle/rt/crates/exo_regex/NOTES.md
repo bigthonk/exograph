@@ -28,7 +28,7 @@ lowered tree (`show.rt`).
 | `src/lib.rt` | plain, contracts on the search methods, `Match`, `find_iter` | the public API, as in the twin |
 | `src/compile.rt` | plain, contracts | the Thompson construction, `first_bytes`, the ASCII table |
 | `src/vm.rt` | plain, contracts | the Pike VM: `search`, `search_counted`, `add_thread`, the thread sets, assertions, class lookup |
-| `src/utf8.rt` | plain, contracts | `decode`, `decode_before`, `is_continuation`, `next_boundary` |
+| `src/utf8.rt` | plain, contracts | `decode`, `char_before`, `is_continuation`, `next_boundary` |
 | `src/ranges.rt` | plain, contracts | binary searches over range tables and `(start, id)` partitions |
 | `src/word.rt` | plain, contracts | `is_word`, `is_word_ascii`, the general-category bits, from the tables |
 | `src/parse.rt` | plain, contracts | the parser: `Config`, `parse_with`, `Parser` |
@@ -40,13 +40,14 @@ lowered tree (`show.rt`).
 | `src/show.rt` | Rust | `Debug` for `Hir`, `Look` and the syntax tree's node types, `PartialEq` for `Hir`, `Lowered` and the node types, written out as the derives would |
 | `src/{error,tables}.rt` | Rust | the twin's files (`error.rt` without the three constructors, and with `Error`'s fields `pub(crate)`) |
 | `src/tests.rt`, `src/tests/*.rt` | Rust | the twin's tests, and `differential.rt` |
-| `specs/Lib.antt` | | `unmarked`, `AllIn`, `Fits`, `Fitted` (the matcher); `hir_size`, `Step`, `Closed`, `Compiled` (the compiler); `matches_left` (`find_iter`); `ast_size`, `bracketed_size`, `ClassesBelow` (the lowering); `Moved`, `Advances`, `left` (the parser); `lead_width`, `AllBoundaries` (boundaries) |
+| `specs/Lib.antt` | | `unmarked`, `AllIn`, `Fits`, `Fitted` (the matcher); `ContextOk`, `LookHolds`, `InClass`, `MovesBy`, `Reaches`, `Accepts`, `ThreadsReach`, `AddsReached` (what a program accepts); `hir_size`, `Step`, `Closed`, `Compiled` (the compiler); `matches_left` (`find_iter`); `ast_size`, `bracketed_size`, `ClassesBelow` (the lowering); `Moved`, `Advances`, `left` (the parser); `lead_width`, `AllBoundaries` (boundaries) |
 | `proofs/Invariants.antt` | | every loop invariant and measure, and the recursion's sizes |
-| `proofs/Lib.antt` | | the tactic's rule set, the matcher's lemmas, five answers to open goals |
+| `proofs/Lib.antt` | | the tactic's rule set, the matcher's lemmas, the answers for the matcher's loops |
 | `proofs/Compile.antt` | | the compiler's lemmas (sizes, `Step` is a preorder, patching) and one answer |
 | `proofs/Classes.antt` | | `ClassesBelow` only grows with the count, and holds of collected parts |
 | `proofs/Utf8.antt` | | in UTF-8 text a character that starts at a boundary ends at one; two answers |
 | `proofs/Work.antt` | | the work bound's arithmetic: `unmarked ≤ length`, a step's room, `resize`'s length |
+| `proofs/Match.antt` | | runs of the program: a run moves on, the context and the assertions against their specs, the character read at `at` ends where the next one starts |
 
 Changes from the twin's code, none of them visible from outside:
 
@@ -119,6 +120,15 @@ Changes from the twin's code, none of them visible from outside:
   per instruction of the program, where it only ever grew the marks (a scratch that
   served a larger program kept its longer marks); a mark past the program goes with an
   instruction index past it, which `insts.get` refuses anyway, so only memory differs.
+- `decode` reads the character with the library's `std::str::first_char`, which says
+  which character it is (`IsFirst`), where the twin decodes the bytes by hand; the
+  character before a position is `text.get(..at)` and `chars().next_back()`
+  (`char_before`, which says `IsLast`), where the twin stepped back over continuation
+  bytes (`decode_before`). Both give the same character on UTF-8 text, which a `&str`
+  is. `look_holds` combines its booleans with `|` and `&` rather than `||` and `&&`
+  (the same values; one expression for the proof instead of nested branches), and the
+  thread loop asks `steps_over` whether a thread moves over the character, where the
+  twin matched on the instruction inline.
 - `Match` holds `start ≤ end` as a ghost field, which is what lets `len` subtract.
 - `count_matches` is new: the number of matches of `find_iter`, as a total function.
 - Tests that call the twin (an unconfined crate) or read the clock are `#[unconfined]`.
@@ -165,7 +175,7 @@ Changes from the twin's code, none of them visible from outside:
      `work + 2 × unmarked next ≤ at × K + 4 × instructions + 3 + 2 × i` (with
      `K = 6 × instructions + 3`); the outer loop carries `work ≤ at × K`, and a move by at
      least one byte leaves room for the next step (`mul-step`).
-   - `decode_before`: at most three steps back; the binary searches: `hi - lo`.
+   - The binary searches: `hi - lo`.
 
    The number counts loop turns. Each turn does a bounded amount of work (decoding a
    character, an assertion, a class lookup by binary search), which is argued and not
@@ -250,6 +260,39 @@ Changes from the twin's code, none of them visible from outside:
 10. **Memory safety and no IO in the rest.** The dialect files are proved free of
    undefined behaviour, as in the twin, and, under the plain root, of IO; their checked
    operations abort rather than corrupt.
+11. **Soundness: every match reported is a run of the compiled program over the text.**
+   `vm::search`, `search_counted`, `find`, `find_at` and `find_at_with` ensure
+   `specs.Accepts program text s e` of a match `(s, e)`: some run of the program from
+   instruction 0 at byte `s` reaches a `Match` instruction at byte `e`. A run
+   (`specs.Runs`) is a chain of moves (`specs.MovesBy`), each one what the instruction
+   allows at that byte: `Jump` and `Split` go to their targets; `Look` goes on only if
+   `specs.LookHolds` of the characters on either side; `Char c` only over the character
+   `c`, which must be the first one of the rest of the text (the library's `IsFirst`);
+   `Class i` only over a character in class `i` (`specs.InClass`: the program's ASCII
+   table below 128, its ranges above, which `in_ranges` is shown to have found). The
+   parts:
+   - **The text around a position.** `decode` ensures that the character it gives
+     is the text's first at `at` (`first`), and `None` only at the end (`end`);
+     `char_before` that its character is the last of the text before `at`, and `None`
+     only at 0. So `context_at` builds a `specs.ContextOk` context, and so does the
+     step's next context, by `first-last`: the character read at `at` is the last one
+     before `at + its width`.
+   - **The assertions.** `look_holds` ensures `specs.LookHolds`, which mirrors it with
+     the word characters on either side; `is_word_char` ensures `specs.WordIs`, which
+     pins the ASCII ones (`[0-9A-Za-z_]`) and leaves the others open (see the open
+     goals).
+   - **The closure.** `add_thread` ensures `specs.AddsReached`: of any program with
+     these instructions, on any text that the context is of, if every thread in the list
+     before was reached by a run from its start, and `pc` is too, then so is every
+     thread after. Its walk invariant (`Walked`) adds that every instruction on the
+     stack is reached; each pop moves by one instruction, whose move is the one the
+     code takes (`reaches-step`).
+   - **The step.** The outer loop carries `specs.ThreadsReach` of the current list at
+     `at`, an empty next list, a `ContextOk` context, and `Accepts` of the match so
+     far; the thread loop the same of the next list at `next_at`. A new attempt is a
+     run that has not moved (`reaches-start`); a thread that `steps_over` the
+     character read moves by `consumes-moves`; the skip loop only moves an empty list
+     (`threads-reach-moved`); a thread at `Match` is a run that is accepted.
 
 Each claim was checked against planted bugs: claiming `m.end ≤ m.start` in `find`,
 swapping the pair in `matched = Some((thread_start, at))`, and a loop that never ends in
@@ -269,7 +312,13 @@ fails the differential tests. So does a wrap of the generation counter that skip
 resetting the marks. For the work bound, a thread loop that counts two turns for one
 fails at the thread loop's invariant (`threads-preserved-4`), an `add_thread` that
 counts two turns for one fails at its walk invariant, and an `add_thread` that adds each
-thread twice fails at `Fits`.
+thread twice fails at `Fits`. For soundness, a match reported at `next_at` instead of
+`at` fails at the `Accepts` checkpoint of the thread loop, a new attempt from
+instruction 1 instead of 0 fails at `threads-init` (`reaches-start`), a `Char` that also
+moves at the end of the text fails at `steps_over`'s clause, `$` under `m` that looks
+at the character before instead of after fails at `look_holds`'s clause, a proof that
+uses the boundary of `at` where that of `next_at` is needed fails in `prove-6`, and
+`find` claiming `Accepts` from `start + 1` fails at `find`'s clause.
 
 ## Agreement with the Rust twin
 
@@ -305,10 +354,21 @@ The twin's own tests (`tests/{cases,engine,syntax,unicode}.rt`) run here unchang
 
 ## Open goals and what is not proved
 
-- **The matcher's result against a semantics of patterns.** Nothing states which match
-  is the right one (leftmost-first, as a backtracking engine would find it). That needs a
-  specification of `Hir` matching and of backtracking order; the differential tests stand
-  in for it, as the twin's notes already say (property 7 there).
+- **The matcher's result against a semantics of patterns.** Property 11 says that a
+  match is a run of the compiled program; nothing states that the compiled program
+  accepts what the pattern means (a semantics of `Hir` and the compiler against it),
+  nor that the match is the right one: that a search finds a match when there is one,
+  and the leftmost-first one, as a backtracking engine would. That needs the thread
+  set as a set (below) and the order of the threads; the differential tests stand in
+  for it, as the twin's notes already say (property 7 there).
+- **Word characters beyond ASCII.** `specs.WordIs` pins `is_word_char` on ASCII
+  characters and on `None`, and leaves which non-ASCII characters are word characters
+  open (the Unicode tables are the twin's dialect code, with no contract). So for
+  `\b` and the like with Unicode on, property 11 holds whichever answer the tables
+  give for a non-ASCII neighbour.
+- **The class tables.** `specs.InClass` reads the program's ASCII table and class
+  ranges as the matcher does: property 11 is about the compiled program, and that the
+  tables hold the characters of the pattern's class is the compiler's part (above).
 - **The thread set as a set.** That `contains` after `clear` is false for every
   instruction (every mark is below the new generation) is tested, not proved; it decides
   which threads run, not whether the search ends nor how long it takes (property 2
@@ -356,9 +416,12 @@ a series of pull requests, each after the previous one merges:
    syntax tree, with every class index in range.
 3. (#107) `parse.rt`: the parser total, and with it `lower_with` and `Regex::new`.
 4. (#115) Matches start and end on character boundaries.
-5. (this one) The work bound: one thread per instruction (`specs.Fits`), and the total
+5. (#140) The work bound: one thread per instruction (`specs.Fits`), and the total
    work of a search as a number (`search_counted`).
-6. A spec of `Hir` matching, and the matcher's result against it.
+6. (this one) Soundness: every match reported is a run of the compiled program
+   (`specs.Accepts`).
+7. A spec of `Hir` matching, the compiler against it, and the matcher's completeness
+   and leftmost-first order.
 
 ## Rattle library gaps met
 
@@ -370,6 +433,9 @@ a series of pull requests, each after the previous one merges:
   `xs` are, nor counts the elements that differ from a value; `all_in-push`,
   `all_in-widen` and `unmarked-set` are proved here. Nor does one give the length of a
   vector after `resize` (`resize-length`, through `AreClones`).
+- No library lemma turns the character that `first_char` reads at `at` into the last
+  one of the text before `at + its width` (what `chars().next_back()` gives there);
+  `first-last` is proved here, from `take-add`.
 - Rattle has no ghost local variables, so the work of a search is a real counter
   (`search_counted`'s second result) rather than a ghost one.
 - `char::is_ascii_alphanumeric` was not used in plain code (written as comparisons), to
@@ -396,11 +462,11 @@ Counted with `wc -l`, comments included.
 
 | | lines |
 |---|---|
-| plain Rattle: `parse` 1,576, `hir` 597, `vm` 504, `lib` 422, `compile` 404, `ast` 390, `class` 348, `unicode` 236, `utf8` 138, `word` 70, `ranges` 45, `raise` 31 | 4,761 |
+| plain Rattle: `parse` 1,576, `hir` 597, `vm` 538, `lib` 437, `compile` 404, `ast` 390, `class` 348, `unicode` 236, `utf8` 113, `word` 76, `ranges` 47, `raise` 31 | 4,793 |
 | dialect code: `tables` 1,226 (generated), `error` 360, `show` 300 | 1,886 |
 | tests: the twin's 3,277 (1,723 generated, 38 added) and `differential.rt` 399 | 3,676 |
-| specs (`specs/Lib.antt`) | 213 |
-| proofs (`proofs/Invariants.antt` 375, `proofs/Lib.antt` 220, `proofs/Compile.antt` 164, `proofs/Utf8.antt` 76, `proofs/Classes.antt` 44, `proofs/Work.antt` 38) | 917 |
+| specs (`specs/Lib.antt`) | 369 |
+| proofs (`proofs/Lib.antt` 442, `proofs/Invariants.antt` 390, `proofs/Match.antt` 183, `proofs/Compile.antt` 164, `proofs/Utf8.antt` 132, `proofs/Classes.antt` 44, `proofs/Work.antt` 38) | 1,393 |
 
 A proved build of the crate and its tests, with Rattle's standard library already built,
 takes about 60 to 80 seconds on four cores; a `.dev` recheck about 30 seconds. The tests run
