@@ -54,8 +54,12 @@ size. The clone loop keeps the suffix invariant in `proofs/Invariants.antt`.
 ## What the depth limit bounds
 
 `DEPTH_LIMIT` is 80. The event parser refuses an array or an inline table once
-its own depth passes 80 (`Parser::open`), and refuses a key once that key has
-more than 80 segments (`Parser::simple_key`). `key_depth` resets at every `=`.
+its own depth passes 80 (`Parser::open`). A key is refused in two steps, the
+same way as the twin. `Parser::simple_key` lets a key reach 81 segments and
+refuses the 82nd, with "cannot recurse further; max recursion depth met".
+`Builder::on_key` then refuses a key whose path already holds 80 segments, which
+is an 81-segment key, with "recursion limit". A key of 80 segments is accepted.
+`key_depth` resets at every `=`.
 `Builder::on_array` and `Builder::on_inline_table` return `Err` when their
 `depth` argument is greater than 80. A successful call is therefore entered with
 `depth ≤ 80`, and the next recursive call uses `depth + 1`. That is the bound
@@ -70,9 +74,10 @@ is written. A contract that only repeats `depth ≤ 80` on a successful
 `on_array` or `on_inline_table` would restate the guard and would not say how
 deep the result is, so none is written either.
 
-`differential_nesting_limit` checks both crates on those depths, including a
-document of 20 inline tables each holding a 40-segment dotted key, which both
-accept and which is deeper than 80.
+`differential_nesting_limit` checks both crates on those depths. It also builds
+50 inline tables and then a 40-segment dotted key, and the mixed documents at
+79 and 80. Each of those parses, and a walk of the native tree asserts that the
+finished table is deeper than 80.
 
 ## Not total
 
@@ -116,7 +121,8 @@ dump of the values, including spans and the table flags.
 ## Open goals
 
 - **The depth bound is enforced and checked, and it is not a proved contract.**
-  The guards above refuse an array, an inline table, or a key past 80. There is
+  The guards above refuse an array or an inline table past 80, and refuse a key
+  of 81 segments or more. There is
   no depth function on `TableM`, and `parse_toml` has no `ensures` about the
   depth of the returned table. That depth is not bounded by 80, so a bound of 80
   on the result would be false. The recursion argument of a successful

@@ -240,6 +240,46 @@ fn config_dump_twin(c: &exo_config::Config) -> String {
     s
 }
 
+/// How many tables and arrays sit under `value`. A scalar is 0.
+#[partial]
+fn value_depth(value: &Value) -> usize {
+    match value {
+        Value::Array(array) => {
+            let mut deepest = 0;
+            for item in &array.items {
+                let depth = value_depth(&item.value);
+                if depth > deepest {
+                    deepest = depth;
+                }
+            }
+            deepest + 1
+        }
+        Value::Table(table) => table_depth(table) + 1,
+        _ => 0,
+    }
+}
+
+#[partial]
+fn table_depth(table: &crate::value::Table) -> usize {
+    let mut deepest = 0;
+    for (_, entry) in &table.entries {
+        let depth = value_depth(&entry.item.value);
+        if depth > deepest {
+            deepest = depth;
+        }
+    }
+    deepest
+}
+
+/// The document parses, and the finished table is deeper than the limit of 80.
+#[partial]
+fn assert_deeper_than_limit(doc: &str) {
+    match parse_toml(doc) {
+        Ok(table) => assert!(table_depth(&table) > 80),
+        Err(_) => assert!(false),
+    }
+}
+
 #[partial]
 #[unconfined]
 fn same_doc(doc: &str) {
@@ -398,11 +438,14 @@ fn differential_nesting_limit()
         if n == 0 {
             mixed.push_str("1\n");
         } else {
-            i = 0;
+            // n inline tables. The innermost holds the dotted key, so the last
+            // opener is `{` and not `{b=`: `b=` would make the dotted key a value.
+            i = 1;
             while i < n {
                 mixed.push_str("{b=");
                 i += 1;
             }
+            mixed.push('{');
             i = 0;
             while i < n {
                 if i > 0 {
@@ -420,6 +463,9 @@ fn differential_nesting_limit()
             mixed.push('\n');
         }
         same_doc(&mixed);
+        if n == 79 || n == 80 {
+            assert_deeper_than_limit(&mixed);
+        }
 
         // A header, a dotted key, and nested arrays in one document.
         let mut combo = String::new();
@@ -479,14 +525,16 @@ fn differential_nesting_limit()
         same_doc(&aot);
     }
 
-    // 20 inline tables, each holding a 40-segment dotted key. Both limits allow it,
-    // and the finished table is deeper than 80.
+    // 50 inline tables, then a 40-segment dotted key. Both limits allow it.
+    // The innermost inline table is 50 deep, and the dotted key adds 39 more
+    // tables, so the finished table is deeper than 80.
     let mut deep = String::from("a = ");
-    let mut level = 0;
-    while level < 20 {
+    let mut level = 1;
+    while level < 50 {
         deep.push_str("{b=");
         level += 1;
     }
+    deep.push('{');
     let mut seg = 0;
     while seg < 40 {
         if seg > 0 {
@@ -497,12 +545,13 @@ fn differential_nesting_limit()
     }
     deep.push_str(" = 1");
     level = 0;
-    while level < 20 {
+    while level < 50 {
         deep.push('}');
         level += 1;
     }
     deep.push('\n');
     same_doc(&deep);
+    assert_deeper_than_limit(&deep);
 }
 
 /// The writer quotes strings the same way, and the quoted text parses back.
