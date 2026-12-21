@@ -743,6 +743,25 @@ fn combined_queries_and_needs_agree() {
     }
 }
 
+#[test]
+#[unconfined]
+fn query_orders_agree() {
+    // `TrigramQuery`'s comparisons are written out here and derived in the twin.
+    let mut rng = Rng(31);
+    for _ in 0..3000 {
+        let (a_ours, a_theirs) = random_query(&mut rng, 2);
+        let (b_ours, b_theirs) = if rng.below(4) == 0 {
+            (a_ours.clone(), a_theirs.clone())
+        } else {
+            random_query(&mut rng, 2)
+        };
+        assert_eq!(a_ours.cmp(&b_ours), a_theirs.cmp(&b_theirs));
+        assert_eq!(a_ours.partial_cmp(&b_ours), a_theirs.partial_cmp(&b_theirs));
+        assert_eq!(a_ours == b_ours, a_theirs == b_theirs);
+        assert_eq!(b_ours.cmp(&a_ours), b_theirs.cmp(&a_theirs));
+    }
+}
+
 /// Documents by id for both crates' `Texts`; `None` is a document that is gone.
 struct Docs(Vec<Option<String>>);
 

@@ -201,6 +201,7 @@ impl Pattern {
 ///
 /// The index is folded, so the requirement is the same whether or not the search is
 /// case-sensitive.
+#[total]
 pub fn plan(pattern: &Pattern) -> TrigramQuery
     ensures literal {
         pattern.now.mode ≡ types.Literal
@@ -245,10 +246,12 @@ pub enum Needs {
 
 /// The trigram requirement of a [`Needs`] tree, thinned to [`MAX_TERMS`]. Parts nested
 /// deeper than the planner's depth limit count as `Anything`.
+#[total]
 pub fn needs_query(needs: &Needs) -> TrigramQuery {
     needs_at(needs, 0).limited(MAX_TERMS)
 }
 
+#[total]
 fn needs_at(needs: &Needs, depth: usize) -> TrigramQuery {
     match needs {
         Needs::Anything => TrigramQuery::All,
@@ -290,6 +293,7 @@ fn needs_at(needs: &Needs, depth: usize) -> TrigramQuery {
 /// Anything else gives `All`: `\x..` and `\u..` escapes, the `x` flag (which changes
 /// what a space means), nested classes, and whatever a later version of the syntax
 /// adds.
+#[total]
 pub fn regex_query(source: &str) -> TrigramQuery {
     let mut chars: Vec<char> = Vec::new();
     for c in source.chars() {
@@ -326,6 +330,7 @@ enum Atom {
 }
 
 /// The repetition operators found after an item.
+#[total]
 #[derive(Clone, Copy, PartialEq, Eq, Drop)]
 enum Repeat {
     /// None at all.
@@ -383,6 +388,7 @@ impl Parser<'_> {
         ensures same { (self.new.chars ≡ self.old.chars) × (self.new.depth ≡ self.old.depth) }
         ensures moves { self.old.pos ≤ self.new.pos }
         ensures within { self.old.pos ≤ length self.old.chars.now → self.new.pos ≤ length self.old.chars.now }
+        ensures ate { result ≡ true → (self.old.pos < length self.old.chars.now) × (self.new.pos ≡ self.old.pos + 1) }
     {
         if self.peek() == Some(c) {
             self.advance();
@@ -393,7 +399,13 @@ impl Parser<'_> {
     }
 
     /// Branches separated by `|`, up to a `)` or the end.
-    fn alternation(&mut self) -> Option<TrigramQuery> {
+    #[total]
+    fn alternation(&mut self) -> Option<TrigramQuery>
+        ensures kept {
+            (q : _) → result ≡ Some q
+              → (self.new.chars ≡ self.old.chars) × (self.new.depth ≡ self.old.depth) × (self.old.pos ≤ self.new.pos)
+        }
+    {
         let mut branches = vec![self.concat()?];
         while self.eat('|') {
             branches.push(self.concat()?);
@@ -402,7 +414,13 @@ impl Parser<'_> {
     }
 
     /// Items up to a `|`, a `)` or the end.
-    fn concat(&mut self) -> Option<TrigramQuery> {
+    #[total]
+    fn concat(&mut self) -> Option<TrigramQuery>
+        ensures kept {
+            (q : _) → result ≡ Some q
+              → (self.new.chars ≡ self.old.chars) × (self.new.depth ≡ self.old.depth) × (self.old.pos ≤ self.new.pos)
+        }
+    {
         let mut parts: Vec<TrigramQuery> = Vec::new();
         let mut run = String::new();
         loop {
@@ -465,7 +483,10 @@ impl Parser<'_> {
 
     /// The repetition operators after an item, if any.
     #[total]
-    fn repetition(&mut self) -> Option<Repeat> {
+    fn repetition(&mut self) -> Option<Repeat>
+        ensures same { (self.new.chars ≡ self.old.chars) × (self.new.depth ≡ self.old.depth) }
+        ensures moves { self.old.pos ≤ self.new.pos }
+    {
         let mut result = Repeat::Once;
         loop {
             let at_least_once = match self.peek() {
@@ -522,6 +543,7 @@ impl Parser<'_> {
         ensures on {
             (v : ℕ) → result ≡ Some v → (self.old.pos < self.new.pos) × (self.new.pos ≤ length self.old.chars.now)
         }
+        ensures none { result ≡ None → self.new.pos ≡ self.old.pos }
     {
         let (value, end) = read_number(self.chars, self.pos)?;
         self.pos = end;
@@ -529,7 +551,13 @@ impl Parser<'_> {
     }
 
     /// A group, positioned at its `(`.
-    fn group(&mut self) -> Option<Atom> {
+    #[total]
+    fn group(&mut self) -> Option<Atom>
+        ensures kept {
+            (a : _) → result ≡ Some a
+              → (self.new.chars ≡ self.old.chars) × (self.new.depth ≡ self.old.depth) × (self.old.pos < self.new.pos)
+        }
+    {
         self.advance();
         let depth = self.depth;
         if depth >= MAX_DEPTH {
@@ -576,7 +604,11 @@ impl Parser<'_> {
 
     /// A bracketed class, positioned at its `[`. Only its end is looked for.
     #[total]
-    fn class(&mut self) -> Option<()> {
+    fn class(&mut self) -> Option<()>
+        ensures same { (self.new.chars ≡ self.old.chars) × (self.new.depth ≡ self.old.depth) }
+        ensures moves { self.old.pos ≤ self.new.pos }
+        ensures on { (x : _) → result ≡ Some x → self.old.pos < self.new.pos }
+    {
         self.advance();
         self.eat('^');
         // A `]` in first place is a member, not the end.
@@ -596,7 +628,11 @@ impl Parser<'_> {
 
     /// An escape, positioned at its backslash.
     #[total]
-    fn escape(&mut self) -> Option<Atom> {
+    fn escape(&mut self) -> Option<Atom>
+        ensures same { (self.new.chars ≡ self.old.chars) × (self.new.depth ≡ self.old.depth) }
+        ensures moves { self.old.pos ≤ self.new.pos }
+        ensures on { (x : _) → result ≡ Some x → self.old.pos < self.new.pos }
+    {
         self.advance();
         let c = self.bump()?;
         match c {

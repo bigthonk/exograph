@@ -1,0 +1,22 @@
+-- The comparisons and the hash of `TrigramQuery` (src/trigram.rt), written out as the
+-- derives would give them: variants in the order `All`, `Tri`, `And`, `Or`, then the
+-- fields, parts compared as lists (`qcmp` and `qhash` in specs/Plan.antt).
+-- proofs/Impls.antt has their laws.
+
+from Rattle.exo_text_rt.types use trigram-TrigramQuery
+from Rattle.exo_text_rt.specs.Plan use qcmp, qhash
+from Rattle.core.specs.Traits.Cmp use Ordering, is_eq
+use Rattle.core.specs.Traits.Hash as hash
+from RattleGenerated.Prelude use Bool, Option, Some
+
+abbrev pub trigram-impl-Ord-for-TrigramQuery-cmp : trigram-TrigramQuery → trigram-TrigramQuery → Ordering
+trigram-impl-Ord-for-TrigramQuery-cmp x y = qcmp x y
+
+abbrev pub trigram-impl-PartialEq-for-TrigramQuery-eq : trigram-TrigramQuery → trigram-TrigramQuery → Bool
+trigram-impl-PartialEq-for-TrigramQuery-eq x y = is_eq (qcmp x y)
+
+abbrev pub trigram-impl-PartialOrd-for-TrigramQuery-partial_cmp : trigram-TrigramQuery → trigram-TrigramQuery → Option Ordering
+trigram-impl-PartialOrd-for-TrigramQuery-partial_cmp x y = Some (qcmp x y)
+
+abbrev pub trigram-impl-Hash-for-TrigramQuery-hash : trigram-TrigramQuery → hash.State → hash.State
+trigram-impl-Hash-for-TrigramQuery-hash q state = qhash q state

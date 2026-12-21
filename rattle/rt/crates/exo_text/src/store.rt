@@ -1,4 +1,6 @@
 // Every function here that may do file IO, or calls one that may, says `#[unconfined]`.
+// The rest are `#[total]` and confined; generic in the `Source`, they read through it,
+// so with a `FileSource` their callers are unconfined.
 // Ported from //rust/crates/exo_text/src/store.rs.
 
 //! Sorted runs on disk: the thin IO half of [`crate::run`].
@@ -41,7 +43,7 @@ pub enum StoreError {
 }
 
 impl From<RunError> for StoreError {
-    #[unconfined]
+    #[total]
     fn from(error: RunError) -> StoreError {
         StoreError::Run(error)
     }
@@ -54,13 +56,13 @@ impl From<std::io::Error> for StoreError {
     }
 }
 
-/// Bytes that can be read at a position.
+/// Bytes that can be read at a position. The methods are confined here; an impl that
+/// reads a file ([`FileSource`]) marks its own `#[unconfined]`, so code that uses it
+/// through a generic function is unconfined.
 pub trait Source: Drop {
     /// The total length.
-    #[unconfined]
     fn size(&mut self) -> Result<u64, StoreError>;
     /// Fills `buf` from `offset`. An error when the bytes are not all there.
-    #[unconfined]
     fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> Result<(), StoreError>;
 }
 
@@ -76,7 +78,7 @@ pub struct MemSource {
 }
 
 impl MemSource {
-    #[unconfined]
+    #[total]
     pub fn new(bytes: Vec<u8>) -> MemSource {
         MemSource {
             bytes,
@@ -87,13 +89,12 @@ impl MemSource {
 }
 
 impl Source for MemSource {
-    #[unconfined]
+    #[total]
     fn size(&mut self) -> Result<u64, StoreError> {
         Ok(self.bytes.len() as u64)
     }
 
-    #[unconfined]
-
+    #[total]
     fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> Result<(), StoreError> {
         let start = match usize::try_from(offset) {
             Ok(s) => s,
@@ -148,7 +149,7 @@ impl Source for FileSource {
 }
 
 /// Reads `len` bytes at `offset`, refusing a length past `limit`.
-#[unconfined]
+#[total]
 fn read_section<S: Source>(
     source: &mut S,
     offset: u64,
@@ -182,14 +183,14 @@ pub struct Run<S: Source> {
 
 impl<S: Source> Run<S> {
     /// Opens a run with [`DEFAULT_SECTION_LIMIT`].
-    #[unconfined]
+    #[total]
     pub fn open(source: S) -> Result<Run<S>, StoreError> {
         Run::open_with_limit(source, DEFAULT_SECTION_LIMIT)
     }
 
     /// Opens a run: reads and checks everything but the postings. No section longer
     /// than `limit` bytes is read, now or later.
-    #[unconfined]
+    #[total]
     pub fn open_with_limit(mut source: S, limit: u64) -> Result<Run<S>, StoreError> {
         let size = source.size()?;
         if size < HEADER_LEN as u64 {
@@ -234,25 +235,25 @@ impl<S: Source> Run<S> {
     }
 
     /// The caller's tag of the run.
-    #[unconfined]
+    #[total]
     pub fn kind(&self) -> u32 {
         self.header.kind
     }
 
     /// The documents the run describes, ascending.
-    #[unconfined]
+    #[total]
     pub fn ids(&self) -> &[u64] {
         &self.ids
     }
 
     /// The documents the run deletes, ascending.
-    #[unconfined]
+    #[total]
     pub fn removed(&self) -> &[u64] {
         &self.removed
     }
 
     /// The number of keys.
-    #[unconfined]
+    #[total]
     pub fn key_count(&self) -> usize {
         self.table.len()
     }
@@ -260,7 +261,7 @@ impl<S: Source> Run<S> {
     /// The documents posted under `key` in this run alone, ascending; empty when the
     /// key is absent. Reads that one postings list. A document outside the run's `ids`
     /// in the list is an error.
-    #[unconfined]
+    #[total]
     pub fn postings(&mut self, key: &[u8]) -> Result<Vec<u64>, StoreError> {
         let at = match self.table.find(key) {
             Some(at) => at,
@@ -283,14 +284,14 @@ impl<S: Source> Run<S> {
     }
 
     /// The whole run, read again from the start and fully checked.
-    #[unconfined]
+    #[total]
     pub fn read_all(&mut self) -> Result<RunData, StoreError> {
         let bytes = read_section(&mut self.source, 0, self.layout.file_len, self.limit)?;
         Ok(run::parse_run(&bytes)?)
     }
 
     /// The source, back.
-    #[unconfined]
+    #[total]
     pub fn into_source(self) -> S {
         self.source
     }
@@ -309,7 +310,7 @@ pub struct Stack<S: Source> {
 
 impl<S: Source> Stack<S> {
     /// A stack of the given runs, oldest first, all of kind `kind`.
-    #[unconfined]
+    #[total]
     pub fn new(runs: Vec<Run<S>>, kind: u32) -> Result<Stack<S>, StoreError> {
         let mut shadows: Vec<Vec<u64>> = Vec::with_capacity(runs.len());
         for _ in 0..runs.len() {
@@ -338,26 +339,25 @@ impl<S: Source> Stack<S> {
     }
 
     /// The number of runs.
-    #[unconfined]
+    #[total]
     pub fn len(&self) -> usize {
         self.runs.len()
     }
 
-    #[unconfined]
-
+    #[total]
     pub fn is_empty(&self) -> bool {
         self.runs.is_empty()
     }
 
     /// Every document of the index, ascending.
-    #[unconfined]
+    #[total]
     pub fn ids(&self) -> &[u64] {
         &self.live
     }
 
     /// The documents posted under `key`, ascending: each run's list less the documents
     /// that newer runs replaced or removed.
-    #[unconfined]
+    #[total]
     pub fn lookup(&mut self, key: &[u8]) -> Result<Vec<u64>, StoreError> {
         let mut found: Vec<u64> = Vec::new();
         let mut i = 0;
@@ -374,7 +374,7 @@ impl<S: Source> Stack<S> {
 
     /// The stack as one run ([`run::merge_runs`]), with every run read whole and
     /// fully checked first.
-    #[unconfined]
+    #[total]
     pub fn merged(&mut self) -> Result<RunData, StoreError> {
         let mut all: Vec<RunData> = Vec::with_capacity(self.runs.len());
         let mut i = 0;
@@ -387,7 +387,7 @@ impl<S: Source> Stack<S> {
 }
 
 /// A stack of runs held in memory, oldest first.
-#[unconfined]
+#[total]
 pub fn mem_stack(files: &[Vec<u8>], kind: u32) -> Result<Stack<MemSource>, StoreError> {
     let mut runs: Vec<Run<MemSource>> = Vec::with_capacity(files.len());
     for bytes in files {
@@ -403,7 +403,7 @@ pub use crate::current::{CURRENT_LEN, CURRENT_MAGIC, encode_current, parse_curre
 /// contract.
 ///
 /// `order`: the name of a smaller number sorts first, byte by byte.
-#[unconfined]
+#[total]
 pub fn run_file_name(n: u64) -> String
     ensures { result ≡ stwin.run_name n }
     ensures order { (m : ℕ) → n < m → m < 2 ^ 64 → rtwin.bytes_lt result (stwin.run_name m) ≡ true }

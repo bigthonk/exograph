@@ -10,12 +10,16 @@
 //! In an index a trigram is a [`TriKey`]: its three code points packed into a `u64`,
 //! 21 bits each. The order of keys is the order of the three-character strings.
 
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
+use std::fmt;
+use std::hash::{Hash, Hasher};
 
 use crate::fold::fold_str;
 
 ghost { use Rattle.exo_text_rt.specs.Plan as ptwin };
 ghost { use Rattle.exo_text_rt.specs.Text as ttwin };
+ghost { from Rattle.exo_text_rt.types use trigram-TrigramQuery-list-back as parts_ring };
 pub use crate::keys::{TriKey, key_bytes, key_chars, key_of_str, text_keys, tri_key};
 
 /// The most trigrams one query sends to the index. A required trigram may always be
@@ -28,7 +32,17 @@ pub const MAX_QUERY_DEPTH: usize = 80;
 
 /// What a document must contain to be a candidate, in terms of folded trigrams. The
 /// constructors keep it in one normal form, so equal requirements are equal values.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Drop)]
+///
+/// `Clone` and `Drop` are derived. The comparisons, `Hash` and `Debug` are written out.
+/// The comparisons and `Debug` behave as the derives would (variants in this order, then
+/// the fields; parts compared as lists); `Hash` writes the variant as one byte where the
+/// derive writes an `isize`. A `Vec`'s derived comparison is total only when its
+/// element's is total for every pair of values, which a recursive comparison can't
+/// show, so the derived `Ord` of this type could not be `#[total]`. The order's model is
+/// `qcmp` in `specs/Plan.antt`, its laws are in `specs/Order.antt` and
+/// `proofs/Impls.antt`.
+#[total]
+#[derive(Clone, Drop)]
 pub enum TrigramQuery {
     /// Nothing can be required: every document is a candidate.
     All,
@@ -40,7 +54,122 @@ pub enum TrigramQuery {
     Or(Vec<TrigramQuery>),
 }
 
+impl PartialEq for TrigramQuery {
+    #[total]
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for TrigramQuery {}
+
+impl PartialOrd for TrigramQuery {
+    #[total]
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for TrigramQuery {
+    #[total]
+    fn cmp(&self, other: &Self) -> Ordering {
+        match self {
+            TrigramQuery::All => match other {
+                TrigramQuery::All => Ordering::Equal,
+                TrigramQuery::Tri(_) => Ordering::Less,
+                TrigramQuery::And(_) => Ordering::Less,
+                TrigramQuery::Or(_) => Ordering::Less,
+            },
+            TrigramQuery::Tri(a) => match other {
+                TrigramQuery::All => Ordering::Greater,
+                TrigramQuery::Tri(b) => a.cmp(b),
+                TrigramQuery::And(_) => Ordering::Less,
+                TrigramQuery::Or(_) => Ordering::Less,
+            },
+            TrigramQuery::And(p) => match other {
+                TrigramQuery::All => Ordering::Greater,
+                TrigramQuery::Tri(_) => Ordering::Greater,
+                TrigramQuery::And(q) => cmp_parts(p, q),
+                TrigramQuery::Or(_) => Ordering::Less,
+            },
+            TrigramQuery::Or(p) => match other {
+                TrigramQuery::All => Ordering::Greater,
+                TrigramQuery::Tri(_) => Ordering::Greater,
+                TrigramQuery::And(_) => Ordering::Greater,
+                TrigramQuery::Or(q) => cmp_parts(p, q),
+            },
+        }
+    }
+}
+
+/// Two lists of parts in the order of lists: the first part that differs decides, and
+/// a list that is a prefix of the other comes first.
+#[total]
+fn cmp_parts(p: &Vec<TrigramQuery>, q: &Vec<TrigramQuery>) -> Ordering
+    ensures { result ≡ ptwin.qcmps (parts_ring p.now) (parts_ring q.now) }
+{
+    let mut a: &[TrigramQuery] = p;
+    let mut b: &[TrigramQuery] = q;
+    loop {
+        match a.split_first() {
+            None => {
+                if b.is_empty() {
+                    return Ordering::Equal;
+                }
+                return Ordering::Less;
+            }
+            Some((x, rest_a)) => match b.split_first() {
+                None => return Ordering::Greater,
+                Some((y, rest_b)) => {
+                    let c = x.cmp(y);
+                    if c != Ordering::Equal {
+                        return c;
+                    }
+                    a = rest_a;
+                    b = rest_b;
+                }
+            },
+        }
+    }
+}
+
+// The variant's number (one byte; the derive writes an `isize`), then the field.
+impl Hash for TrigramQuery {
+    #[partial]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        match self {
+            TrigramQuery::All => state.write_u8(0),
+            TrigramQuery::Tri(text) => {
+                state.write_u8(1);
+                text.hash(state);
+            }
+            TrigramQuery::And(parts) => {
+                state.write_u8(2);
+                parts.hash(state);
+            }
+            TrigramQuery::Or(parts) => {
+                state.write_u8(3);
+                parts.hash(state);
+            }
+        }
+    }
+}
+
+// The derived text.
+impl fmt::Debug for TrigramQuery {
+    #[partial]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            TrigramQuery::All => f.write_str("All"),
+            TrigramQuery::Tri(text) => f.debug_tuple("Tri").field(text).finish(),
+            TrigramQuery::And(parts) => f.debug_tuple("And").field(parts).finish(),
+            TrigramQuery::Or(parts) => f.debug_tuple("Or").field(parts).finish(),
+        }
+    }
+}
+
 /// The only member of a set, the members in order, or `All` for none.
+#[total]
 fn from_set(flat: BTreeSet<TrigramQuery>, and: bool) -> TrigramQuery
     ensures all {
         (text : List ℕ) → and ≡ true → ptwin.every text (ptwin.members flat)
@@ -73,6 +202,7 @@ fn from_set(flat: BTreeSet<TrigramQuery>, and: bool) -> TrigramQuery
 impl TrigramQuery {
     /// The requirement for a text that contains `literal`, compared case-insensitively:
     /// each of its three-character windows. Shorter than three characters gives `All`.
+    #[total]
     pub fn literal(literal: &str) -> TrigramQuery
         ensures sound {
             (folded : List ℕ) × ttwin.Folds literal.now folded
@@ -85,6 +215,7 @@ impl TrigramQuery {
     /// The requirement for a folded text ([`fold_str`]) that contains `folded`, an
     /// already folded literal: each of its three-character windows. Shorter than three
     /// characters gives `All`.
+    #[total]
     pub fn literal_folded(folded: &str) -> TrigramQuery
         ensures sound { (text : List ℕ) → ptwin.Occurs text folded.now → ptwin.holds text result }
     {
@@ -106,6 +237,7 @@ impl TrigramQuery {
     }
 
     /// All of `parts`.
+    #[total]
     pub fn and(parts: Vec<TrigramQuery>) -> TrigramQuery
         ensures sound { (text : List ℕ) → ptwin.every text parts → ptwin.holds text result }
     {
@@ -127,6 +259,7 @@ impl TrigramQuery {
     }
 
     /// Any of `parts`. No parts at all gives `All`, the safe answer.
+    #[total]
     pub fn or(parts: Vec<TrigramQuery>) -> TrigramQuery
         ensures sound { (text : List ℕ) → ptwin.some_of text parts → ptwin.holds text result }
     {
@@ -208,6 +341,7 @@ impl TrigramQuery {
     /// The same requirement or a weaker one, with at most `max` trigrams. Parts of an
     /// `And` are dropped, evenly, until it fits; an `Or` cannot lose a branch, so one
     /// that does not fit becomes `All`.
+    #[total]
     pub fn limited(self, max: usize) -> TrigramQuery
         ensures sound { (text : List ℕ) → ptwin.holds text self → ptwin.holds text result }
     {

@@ -6,6 +6,7 @@ pub mod Run
 pub mod Names
 pub mod Current
 pub mod Plan
+pub mod Derives
 
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next

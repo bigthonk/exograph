@@ -3,6 +3,8 @@
 
 from Rattle.exo_text_rt.types use trigram-TrigramQuery, trigram-TrigramQuery-list, trigram-TrigramQuery-list-cons,
     trigram-TrigramQuery-list-nil, trigram-TrigramQuery-list-view, All, Tri, And, Or
+from Rattle.core.specs.Traits.Cmp use Ordering, Less, Equal, Greater, and_then, list_cmp, nat_cmp
+use Rattle.core.specs.Traits.Hash as hash
 from Rattle.exo_text_rt.specs.Text use Folds
 from Rattle.core.specs.Text.Char use is_whitespace
 from Rattle.core.specs.Text.Utf8 use Encodes, encode
@@ -30,6 +32,65 @@ abbrev mutual
   pub holds_any : List ℕ → trigram-TrigramQuery-list → Type 0
   holds_any _ trigram-TrigramQuery-list-nil = ⊥
   holds_any text (trigram-TrigramQuery-list-cons q qs) = holds text q ⊎ holds_any text qs
+
+-- The number of nodes of a query: what falls at each recursive call of its derived
+-- `Clone` and `Drop` and of its comparison (proofs/Invariants.antt).
+abbrev mutual
+  pub qsize : trigram-TrigramQuery → ℕ
+  qsize All = 1
+  qsize (Tri _) = 1
+  qsize (And parts) = 1 + qsizes parts
+  qsize (Or parts) = 1 + qsizes parts
+
+  pub qsizes : trigram-TrigramQuery-list → ℕ
+  qsizes trigram-TrigramQuery-list-nil = 0
+  qsizes (trigram-TrigramQuery-list-cons q qs) = qsize q + qsizes qs
+
+-- The same over the list a `Vec` or a slice of parts holds.
+abbrev pub qsum : List trigram-TrigramQuery → ℕ
+qsum [] = 0
+qsum (q ∷ qs) = qsize q + qsum qs
+
+-- The order of `TrigramQuery` (its `Ord`, src/trigram.rt): variants in the order `All`,
+-- `Tri`, `And`, `Or`, then the fields, parts compared as lists.
+abbrev mutual
+  pub qcmp : trigram-TrigramQuery → trigram-TrigramQuery → Ordering
+  qcmp All All = Equal
+  qcmp All (Tri _) = Less
+  qcmp All (And _) = Less
+  qcmp All (Or _) = Less
+  qcmp (Tri _) All = Greater
+  qcmp (Tri s) (Tri t) = list_cmp nat_cmp s t
+  qcmp (Tri _) (And _) = Less
+  qcmp (Tri _) (Or _) = Less
+  qcmp (And _) All = Greater
+  qcmp (And _) (Tri _) = Greater
+  qcmp (And ps) (And qs) = qcmps ps qs
+  qcmp (And _) (Or _) = Less
+  qcmp (Or _) All = Greater
+  qcmp (Or _) (Tri _) = Greater
+  qcmp (Or _) (And _) = Greater
+  qcmp (Or ps) (Or qs) = qcmps ps qs
+
+  -- `list_cmp qcmp` over the ring's lists.
+  pub qcmps : trigram-TrigramQuery-list → trigram-TrigramQuery-list → Ordering
+  qcmps trigram-TrigramQuery-list-nil trigram-TrigramQuery-list-nil = Equal
+  qcmps trigram-TrigramQuery-list-nil (trigram-TrigramQuery-list-cons _ _) = Less
+  qcmps (trigram-TrigramQuery-list-cons _ _) trigram-TrigramQuery-list-nil = Greater
+  qcmps (trigram-TrigramQuery-list-cons x xs) (trigram-TrigramQuery-list-cons y ys) = and_then (qcmp x y) (qcmps xs ys)
+
+-- The variant's number as a byte, then the fields: a `String` as text, a `Vec` of parts
+-- as its length and then each part.
+abbrev mutual
+  pub qhash : trigram-TrigramQuery → hash.State → hash.State
+  qhash All state = hash.unsigned 1 0 state
+  qhash (Tri t) state = hash.text t (hash.unsigned 1 1 state)
+  qhash (And ps) state = qhashes ps (hash.unsigned 8 (length (trigram-TrigramQuery-list-view ps)) (hash.unsigned 1 2 state))
+  qhash (Or ps) state = qhashes ps (hash.unsigned 8 (length (trigram-TrigramQuery-list-view ps)) (hash.unsigned 1 3 state))
+
+  pub qhashes : trigram-TrigramQuery-list → hash.State → hash.State
+  qhashes trigram-TrigramQuery-list-nil state = state
+  qhashes (trigram-TrigramQuery-list-cons q qs) state = qhashes qs (qhash q state)
 
 -- The same over the list a `Vec` of parts holds.
 abbrev pub every : List ℕ → List trigram-TrigramQuery → Type 0
