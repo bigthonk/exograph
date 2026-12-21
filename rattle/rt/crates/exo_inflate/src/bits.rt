@@ -1,0 +1,96 @@
+//! Reading a deflate stream's bits: the lowest bit of each byte comes first (RFC 1951, 3.1.1).
+
+use crate::Error;
+
+/// A position in the input. `word` holds `count` bits that were loaded and not yet taken,
+/// lowest first, and every higher bit of it is zero. `next` is the first byte not loaded.
+#[derive(Clone, Copy, Debug)]
+pub struct Bits {
+    word: u64,
+    count: u32,
+    next: usize,
+    ghost held: { count ≤ 64 × count / 8 ≤ next },
+}
+
+impl Bits {
+    /// At the start of the byte `at`.
+    #[total]
+    pub fn at(at: usize) -> Bits
+        ensures { result.count ≡ 0 × result.next ≡ at × result.word ≡ 0 }
+    {
+        Bits { word: 0, count: 0, next: at }
+    }
+
+    /// Loads whole bytes while there is room and input. Afterwards at least 57 bits are
+    /// loaded, or all that the input has.
+    #[total]
+    pub fn refill(&mut self, input: &[u8])
+        ensures held { self.new.count ≤ 64 × self.new.count / 8 ≤ self.new.next }
+        ensures grew { self.old.next ≤ self.new.next }
+        ensures within { self.old.next ≤ length input.now → self.new.next ≤ length input.now }
+    {
+        while self.count <= 56 && self.next < input.len() {
+            self.word |= (input[self.next] as u64) << self.count;
+            self.count += 8;
+            self.next += 1;
+        }
+    }
+
+    /// The loaded bits, with zeros above them.
+    #[total]
+    pub fn peek(&self) -> u64
+        ensures { result ≡ self.now.word }
+    {
+        self.word
+    }
+
+    /// Drops `n` loaded bits. A stream that ends before them is invalid.
+    #[total]
+    pub fn skip(&mut self, n: u32) -> Result<(), Error>
+        ensures held { self.new.count ≤ 64 × self.new.count / 8 ≤ self.new.next }
+        ensures next { self.new.next ≡ self.old.next }
+    {
+        if n > self.count || n >= 64 {
+            return Err(Error::Invalid);
+        }
+        self.word >>= n;
+        self.count -= n;
+        Ok(())
+    }
+
+    /// The next `n` bits as a number, the first bit lowest. `n` is at most 16.
+    #[total]
+    pub fn take(&mut self, input: &[u8], n: u32) -> Result<usize, Error>
+        ensures held { self.new.count ≤ 64 × self.new.count / 8 ≤ self.new.next }
+        ensures grew { self.old.next ≤ self.new.next }
+        ensures within { self.old.next ≤ length input.now → self.new.next ≤ length input.now }
+        ensures bits {
+            elim result [
+              | Ok v ↦ n ≤ 16 × v < 2 ^ n
+              | Err _ ↦ ⊤
+            ]
+        }
+    {
+        if n > 16 {
+            return Err(Error::Invalid);
+        }
+        self.refill(input);
+        let width = 1u64 << n;
+        if width == 0 {
+            return Err(Error::Invalid);
+        }
+        let value = (self.word & (width - 1)) as usize;
+        self.skip(n)?;
+        Ok(value)
+    }
+
+    /// How many bytes of the input have had a bit taken. The bits that fill the last such
+    /// byte are dropped.
+    #[total]
+    pub fn bytes_taken(&self) -> usize
+        ensures { result ≤ self.now.next }
+    {
+        let whole = (self.count / 8) as usize;
+        if self.next < whole { 0 } else { self.next - whole }
+    }
+}

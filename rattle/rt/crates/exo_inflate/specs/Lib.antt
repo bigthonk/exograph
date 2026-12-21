@@ -1,0 +1,24 @@
+-- Specs for exo_inflate_rt. Contracts cannot call Rattle functions, so the
+-- bounds that they name live here.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.Bool use ltb as ltb_nat
+from std.Bool use cond as cond_nat
+
+abbrev pub deflate_bound : ℕ → ℕ
+deflate_bound n = n + 5 * (n / 65535 + 1)
+
+abbrev pub compress_bound : ℕ → ℕ
+compress_bound n = deflate_bound n + 6
+
+-- RFC 1950 header: CM = 8, CINFO ≤ 7, FCHECK, no preset dictionary.
+abbrev pub is_header : ℕ → ℕ → Bool
+is_header cmf flg =
+    (eqb (cmf % 16) 8)
+    && (leb (cmf / 16) 7)
+    && (eqb ((cmf * 256 + flg) % 31) 0)
+    && (eqb ((flg / 32) % 2) 0)
