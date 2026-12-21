@@ -1,0 +1,30 @@
+-- The twins of src/fold.rt, src/keys.rt and src/verify.rt.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+
+-- The fold of an ASCII character: NUL becomes a space, `A-Z` become `a-z`.
+abbrev pub fold_ascii : ℕ → ℕ
+fold_ascii c = cond (eqb c 0) 32 (cond (leb 65 c && leb c 90) (c + 32) c)
+
+-- A trigram key: three code points of 21 bits each, the first highest.
+abbrev pub tri_key : ℕ → ℕ → ℕ → ℕ
+tri_key a b c = a * 2 ^ 42 + b * 2 ^ 21 + c
+
+-- The number of line feeds (byte 10).
+abbrev pub newlines : List ℕ → ℕ
+newlines [] = 0
+newlines (b ∷ rest) = cond (eqb b 10) 1 0 + newlines rest
+
+-- The last byte after `d`, or `d` for none.
+abbrev pub last_from : ℕ → List ℕ → ℕ
+last_from d [] = d
+last_from _ (b ∷ rest) = last_from b rest
+
+-- The number of lines of a file: the line feeds, plus one when it does not end in one.
+abbrev pub count_lines : List ℕ → ℕ
+count_lines bytes = cond (eqb (length bytes) 0) 0
+    (cond (eqb (last_from 0 bytes) 10) (newlines bytes) (newlines bytes + 1))

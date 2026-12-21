@@ -1,0 +1,4 @@
+-- The definitions that the contracts of exo_text_rt use.
+
+pub mod Ids
+pub mod Text

@@ -1,0 +1,99 @@
+//! Trigram keys: the twin of the key half of `//rust/crates/exo_text/src/trigram.rs`.
+//!
+//! A trigram is three consecutive characters of a text after folding. In an index it is
+//! a [`TriKey`]: its three code points packed into a `u64`, 21 bits each, so that the
+//! order of keys is the order of the three-character strings.
+
+use crate::fold::fold_char;
+
+ghost { use Rattle.exo_text_rt.specs.Text as twin };
+ghost { from Rattle.core.specs.Text.Utf8 use IsScalar };
+
+/// A trigram as an index key: `c0 << 42 | c1 << 21 | c2`.
+pub type TriKey = u64;
+
+/// The key of three characters, taken as they are (fold them first).
+#[total]
+pub fn tri_key(a: char, b: char, c: char) -> TriKey
+    ensures { result ≡ twin.tri_key a b c }
+{
+    (a as u64) * 0x400_0000_0000 + (b as u64) * 0x20_0000 + (c as u64)
+}
+
+/// A key as the eight bytes an index files it under: big-endian, so that the order of
+/// the byte strings is the order of the keys.
+#[total]
+pub fn key_bytes(key: TriKey) -> [u8; 8] {
+    key.to_be_bytes()
+}
+
+/// The key of a string of exactly three characters; `None` for any other length.
+#[total]
+pub fn key_of_str(text: &str) -> Option<TriKey> {
+    let mut chars = text.chars();
+    let a = match chars.next() {
+        Some(c) => c,
+        None => return None,
+    };
+    let b = match chars.next() {
+        Some(c) => c,
+        None => return None,
+    };
+    let c = match chars.next() {
+        Some(c) => c,
+        None => return None,
+    };
+    match chars.next() {
+        None => Some(tri_key(a, b, c)),
+        Some(_) => None,
+    }
+}
+
+/// The three characters of a key, or `None` when it does not hold three characters.
+/// `key_chars(tri_key(a, b, c))` is `Some([a, b, c])`.
+#[total]
+pub fn key_chars(key: TriKey) -> Option<[char; 3]>
+    ensures round_trip {
+        (a b c : ℕ) → IsScalar a → IsScalar b → IsScalar c → key ≡ twin.tri_key a b c → result ≡ Some [ a, b, c ]
+    }
+{
+    if key >= 0x8000_0000_0000_0000 {
+        return None;
+    }
+    let a = match char::from_u32(((key / 0x400_0000_0000) % 0x20_0000) as u32) {
+        Some(x) => x,
+        None => return None,
+    };
+    let b = match char::from_u32(((key / 0x20_0000) % 0x20_0000) as u32) {
+        Some(x) => x,
+        None => return None,
+    };
+    let c = match char::from_u32((key % 0x20_0000) as u32) {
+        Some(x) => x,
+        None => return None,
+    };
+    Some([a, b, c])
+}
+
+/// The keys of every folded three-character window of `text`, ascending, each once.
+/// This is all an index keeps of a document.
+#[total]
+pub fn text_keys(text: &str) -> Vec<TriKey> {
+    let mut keys: Vec<TriKey> = Vec::new();
+    let mut a: char = ' ';
+    let mut b: char = ' ';
+    let mut seen: usize = 0;
+    for c in text.chars() {
+        let c = fold_char(c);
+        if seen >= 2 {
+            keys.push(tri_key(a, b, c));
+        } else {
+            seen += 1;
+        }
+        a = b;
+        b = c;
+    }
+    keys.sort_unstable();
+    keys.dedup();
+    keys
+}

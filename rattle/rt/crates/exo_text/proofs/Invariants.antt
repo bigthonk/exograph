@@ -1,0 +1,156 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.exo_text_rt.crate.given use
+    ids-fnv1a_more-given, ids-put_varint-given, ids-read_varint-given, ids-is_ascending-given,
+    ids-put_ids-given, ids-get_ids-given, ids-intersect-given, ids-union-given, ids-difference-given,
+    ids-is_subset-given, run-bytes_lt-given, run-parse_header-given, run-impl-Table-parse-given,
+    run-impl-Table-find-given, run-check_data-given, run-parse_run-given, run-merge_runs-given,
+    verify-split_lines-given, verify-count_lines-given, verify-terms_matching-given,
+    verify-match_by_line-given
+from Rattle.exo_text_rt.specs.Text use newlines, last_from
+from Rattle.exo_text_rt.specs.Ids use fnv, varint, ascending, gaps, id_list, rd, last_id
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+
+abbrev pub ids-fnv1a_more {𝓁} : ids-fnv1a_more-given {𝓁, _}
+ids-fnv1a_more = record {
+  loop-b = λ now. fnv now.hash now.b-iterator ≡ fnv now.args.state now.args.bytes.now;
+}
+
+abbrev pub ids-put_varint {𝓁} : ids-put_varint-given {𝓁, _}
+ids-put_varint = record {
+  loop-v = λ now. now.out.old ++ varint now.v ≡ now.args.out.old ++ varint now.args.value;
+  loop-v-measure = λ now. now.v;
+}
+
+abbrev pub ids-is_ascending {𝓁} : ids-is_ascending-given {𝓁, _}
+ids-is_ascending = record {
+  loop-x = λ now. ascending now.args.ids.now ≡ cond now.first (ascending now.x-iterator) (ascending (now.prev ∷ now.x-iterator));
+}
+
+abbrev pub ids-put_ids {𝓁} : ids-put_ids-given {𝓁, _}
+ids-put_ids = record {
+  loop-id = λ now. now.out.old ++ cond now.first (id_list now.id-iterator) (gaps now.prev now.id-iterator)
+      ≡ now.args.out.old ++ id_list now.args.ids.now;
+}
+
+abbrev pub ids-read_varint {𝓁} : ids-read_varint-given {𝓁, _}
+ids-read_varint = record {
+  loop-i = λ now. (now.i ≤ 10)
+      × (now.i < 10 → (now.value < now.scale) × (now.scale ≡ 128 ^ now.i)
+          × (rd 0 1 0 (drop now.args.pos now.args.bytes.now)
+              ≡ rd now.i now.scale now.value (drop (now.args.pos + now.i) now.args.bytes.now)))
+      × (now.i ≡ 10 → rd 0 1 0 (drop now.args.pos now.args.bytes.now) ≡ None);
+  loop-i-measure = λ now. 10 - now.i;
+}
+
+abbrev pub ids-get_ids {𝓁} : ids-get_ids-given {𝓁, _}
+ids-get_ids = record {
+  loop-pos = λ now. (now.pos ≤ length now.args.bytes.now) × (ascending now.ids ≡ true)
+      × (take now.pos now.args.bytes.now ≡ id_list now.ids) × (now.prev ≡ last_id 0 now.ids);
+  loop-pos-measure = λ now. length now.bytes - now.pos;
+}
+
+abbrev pub ids-intersect {𝓁} : ids-intersect-given {𝓁, _}
+ids-intersect = record {
+  loop-i = λ now. (now.i ≤ length now.args.a.now) × (now.j ≤ length now.args.b.now);
+  loop-i-measure = λ now. (length now.a - now.i) + (length now.b - now.j);
+}
+
+abbrev pub ids-union {𝓁} : ids-union-given {𝓁, _}
+ids-union = record {
+  loop-i = λ now. (now.i ≤ length now.args.a.now) × (now.j ≤ length now.args.b.now);
+  loop-i-measure = λ now. (length now.a - now.i) + (length now.b - now.j);
+  loop-i-2 = λ now. (now.i ≤ length now.args.a.now) × (now.j ≤ length now.args.b.now);
+  loop-i-2-measure = λ now. length now.a - now.i;
+  loop-j = λ now. (now.i ≤ length now.args.a.now) × (now.j ≤ length now.args.b.now);
+  loop-j-measure = λ now. length now.b - now.j;
+}
+
+abbrev pub ids-difference {𝓁} : ids-difference-given {𝓁, _}
+ids-difference = record {
+  loop-x = λ now. now.j ≤ length now.args.b.now;
+  loop-j = λ now. now.j ≤ length now.args.b.now;
+  loop-j-measure = λ now. length now.b - now.j;
+}
+
+abbrev pub ids-is_subset {𝓁} : ids-is_subset-given {𝓁, _}
+ids-is_subset = record {
+  loop-x = λ now. now.j ≤ length now.args.b.now;
+  loop-j = λ now. now.j ≤ length now.args.b.now;
+  loop-j-measure = λ now. length now.b - now.j;
+}
+
+abbrev pub run-bytes_lt {𝓁} : run-bytes_lt-given {𝓁, _}
+run-bytes_lt = record {
+  loop-i = λ now. (now.i ≤ length now.args.a.now) × (now.i ≤ length now.args.b.now);
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub run-parse_header {𝓁} : run-parse_header-given {𝓁, _}
+run-parse_header = record {
+  loop-k = λ now. (now.k ≤ 8) × (length now.head.now ≡ 112);
+  loop-k-measure = λ now. 8 - now.k;
+}
+
+abbrev pub run-impl-Table-parse {𝓁} : run-impl-Table-parse-given {𝓁, _}
+run-impl-Table-parse = record {
+  loop-i = λ now. now.i ≤ now.count;
+  loop-i-measure = λ now. now.count - now.i;
+}
+
+abbrev pub run-impl-Table-find {𝓁} : run-impl-Table-find-given {𝓁, _}
+run-impl-Table-find = record {
+  loop-low = λ now. (now.low ≤ now.high) × (now.high ≤ now.args.self.now.count);
+  loop-low-measure = λ now. now.high - now.low;
+}
+
+abbrev pub run-check_data {𝓁} : run-check_data-given {𝓁, _}
+run-check_data = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.data.entries - now.i;
+}
+
+abbrev pub run-parse_run {𝓁} : run-parse_run-given {𝓁, _}
+run-parse_run = record {
+  loop-i = λ now. now.i ≤ now.table.count;
+  loop-i-measure = λ now. now.table.count - now.i;
+}
+
+abbrev pub run-merge_runs {𝓁} : run-merge_runs-given {𝓁, _}
+run-merge_runs = record {
+  loop-i = λ now. now.i ≤ length now.args.runs.now;
+  loop-i-measure = λ now. now.i;
+  loop-entry = λ now. ⊤;
+  loop-key = λ now. ⊤;
+}
+
+abbrev pub verify-split_lines {𝓁} : verify-split_lines-given {𝓁, _}
+verify-split_lines = record {
+  loop-i = λ now. (now.start ≤ now.i) × (now.i ≤ length now.bytes.now);
+  loop-i-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub verify-count_lines {𝓁} : verify-count_lines-given {𝓁, _}
+verify-count_lines = record {
+  loop-b = λ now. (now.newlines + newlines now.b-iterator ≡ newlines now.args.bytes.now)
+      × (now.newlines + length now.b-iterator ≤ length now.args.bytes.now)
+      × (last_from 0 now.args.bytes.now ≡ last_from now.last now.b-iterator);
+}
+
+abbrev pub verify-terms_matching {𝓁} : (g : _) → verify-terms_matching-given {𝓁, _} g
+verify-terms_matching _ = record {
+  loop-term = λ now. now.count ≤ now.term;
+}
+
+abbrev pub verify-match_by_line {𝓁} : (g : _) → verify-match_by_line-given {𝓁, _} g
+verify-match_by_line _ = record {
+  loop-k = λ now. (length now.term_lines ≡ now.k) × (now.k ≤ now.terms);
+  loop-at = λ now. (length now.term_lines ≡ now.terms) × (now.at ≤ length now.all);
+  loop-term = λ now. (length now.term_lines ≡ now.terms) × (now.term ≤ now.terms);
+  loop-n = λ now. ⊤;
+}

@@ -1,0 +1,77 @@
+//! Case folding for the trigram index: the twin of `//rust/crates/exo_text/src/fold.rs`.
+//!
+//! [`fold_char`] maps every character of a case-insensitive class to one key. It only
+//! has to be coarse enough: two characters the matcher treats as equal must share a
+//! key; every candidate is verified against the text. The fold depends on the
+//! standard library's case tables, which have contracts only for ASCII, so the
+//! contracts here speak of ASCII; beyond it the fold is proved total, not correct.
+
+ghost { use Rattle.exo_text_rt.specs.Text as twin };
+
+/// Recorded in every index file. A file written under another value is refused.
+pub const FOLD_VERSION: u32 = 1;
+
+/// The only character of a case mapping, or `None` when it maps to several.
+#[total]
+pub(crate) fn single(mut mapped: core::char::CaseMapping) -> Option<char> {
+    let first = match mapped.next() {
+        Some(c) => c,
+        None => return None,
+    };
+    match mapped.next() {
+        None => Some(first),
+        Some(_) => None,
+    }
+}
+
+/// The fold key of one character.
+///
+/// ASCII letters are lowercased, NUL becomes a space, and everything else goes to upper
+/// case and back to lower case with the standard library's tables. A mapping to more
+/// than one character is not followed.
+#[total]
+pub fn fold_char(c: char) -> char
+    ensures ascii { c < 128 → result ≡ twin.fold_ascii c }
+    ensures stays_ascii { c < 128 → result < 128 }
+{
+    if c.is_ascii() {
+        if c == '\0' {
+            return ' ';
+        }
+        return c.to_ascii_lowercase();
+    }
+    // Simple case folding pairs that the standard library's mappings do not connect,
+    // because the upper case of the target is several characters.
+    if c == '\u{1FD3}' {
+        return '\u{0390}';
+    }
+    if c == '\u{1FE3}' {
+        return '\u{03B0}';
+    }
+    if c == '\u{FB05}' {
+        return '\u{FB06}';
+    }
+    let upper = match single(c.to_uppercase()) {
+        Some(u) => u,
+        None => c,
+    };
+    if let Some(lower) = single(upper.to_lowercase()) {
+        return lower;
+    }
+    match single(c.to_lowercase()) {
+        Some(lower) => lower,
+        None => c,
+    }
+}
+
+/// A whole string folded character by character. The number of characters is
+/// unchanged, so the three-character windows of the result are the folded windows of
+/// the input.
+#[total]
+pub fn fold_str(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        out.push(fold_char(c));
+    }
+    out
+}

@@ -1,0 +1,288 @@
+//! The pure building blocks of a run: FNV-1a, LEB128 varints, id lists and set
+//! operations on strictly ascending lists of document ids. The twin of the first half of
+//! `//rust/crates/exo_text/src/run.rs`.
+
+ghost { use Rattle.exo_text_rt.specs.Ids as twin };
+
+/// Why bytes are not a run, or runs cannot be combined.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunError {
+    /// Fewer bytes than the header, or than a section says it has.
+    Truncated,
+    BadMagic,
+    BadVersion,
+    /// The header's own checksum does not match.
+    BadHeaderSum,
+    /// The header's lengths overflow, or do not add up to the length of the file.
+    BadLength,
+    /// A section's checksum does not match.
+    BadSum(Section),
+    /// A varint is cut short, longer than needed, or past `u64`.
+    BadVarint,
+    /// An id list does not ascend, overflows, or has another count than declared.
+    BadIds(Section),
+    /// The table is not ascending, or does not end its sections exactly.
+    BadTable,
+    /// A posting names a document that is not in `ids`, or a document is both in `ids`
+    /// and `removed`.
+    BadMembership,
+    /// Runs of different kinds were given to one merge or one stack.
+    KindMismatch,
+    /// Input to the encoder that is not in order.
+    NotSorted,
+    /// A size that does not fit the machine or the limit the reader was given.
+    TooLarge,
+}
+
+/// The sections of a run, for error reports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Section {
+    Removed,
+    Ids,
+    Table,
+    Postings,
+}
+
+/// FNV-1a, 64 bits, continued from `state`.
+#[total]
+pub fn fnv1a_more(state: u64, bytes: &[u8]) -> u64
+    ensures { result ≡ twin.fnv state bytes.now }
+{
+    let mut hash = state;
+    for &b in bytes {
+        hash = (hash ^ b as u64).wrapping_mul(0x0000_0100_0000_01B3);
+    }
+    hash
+}
+
+/// FNV-1a, 64 bits.
+#[total]
+pub fn fnv1a(bytes: &[u8]) -> u64
+    ensures { result ≡ twin.fnv twin.FNV_OFFSET bytes.now }
+{
+    fnv1a_more(0xCBF2_9CE4_8422_2325, bytes)
+}
+
+/// Appends `value` as a LEB128 varint: seven bits a byte, low bits first, the top bit
+/// set on every byte but the last.
+#[total]
+pub fn put_varint(out: &mut Vec<u8>, value: u64)
+    ensures { out.new ≡ out.old ++ twin.varint value }
+{
+    let mut v = value;
+    while v >= 128 {
+        out.push((v % 128) as u8 + 128);
+        v = v / 128;
+    }
+    out.push(v as u8);
+}
+
+/// Reads one varint at `pos`: the value and the position after it. A varint that is
+/// cut short, longer than it needs to be, or past `u64` is `BadVarint`.
+///
+/// `round_trip`: the bytes [`put_varint`] writes are read back as their value.
+/// `canonical`: what is read is exactly the varint of the value read, so there is one
+/// spelling of each value.
+#[total]
+pub fn get_varint(bytes: &[u8], pos: usize) -> Result<(u64, usize), RunError>
+    ensures reads { twin.ReadsAs (twin.rd 0 1 0 (drop pos bytes.now)) pos result }
+    ensures round_trip {
+        (v : ℕ) (rest : List ℕ) → v < 2 ^ 64 → drop pos bytes.now ≡ twin.varint v ++ rest
+        → result ≡ Ok (v, pos + length (twin.varint v))
+    }
+    ensures canonical {
+        (v next : ℕ) → result ≡ Ok (v, next)
+        → (pos < next) × (next ≤ length bytes.now) × (drop pos bytes.now ≡ twin.varint v ++ drop next bytes.now)
+    }
+{
+    read_varint(bytes, pos)
+}
+
+/// The loop of [`get_varint`], with what it reads in terms of its twin `rd`.
+#[total]
+fn read_varint(bytes: &[u8], pos: usize) -> Result<(u64, usize), RunError>
+    ensures reads { twin.ReadsAs (twin.rd 0 1 0 (drop pos bytes.now)) pos result }
+{
+    let mut value: u64 = 0;
+    let mut scale: u64 = 1;
+    let mut i: usize = 0;
+    while i < 10 {
+        let at = match pos.checked_add(i) {
+            Some(at) => at,
+            None => return Err(RunError::BadVarint),
+        };
+        let byte = match bytes.get(at) {
+            Some(b) => *b,
+            None => return Err(RunError::BadVarint),
+        };
+        prove! { twin.rd 0 1 0 (drop pos bytes.now) ≡ twin.rd i scale value (byte ∷ drop (at + 1) bytes.now) };
+        let payload = (byte % 128) as u64;
+        if i == 9 && payload > 1 {
+            return Err(RunError::BadVarint);
+        }
+        value = value + payload * scale;
+        if byte < 128 {
+            if i > 0 && payload == 0 {
+                // A longer spelling of a smaller number.
+                return Err(RunError::BadVarint);
+            }
+            return Ok((value, at + 1));
+        }
+        if i < 9 {
+            scale = scale * 128;
+        }
+        i += 1;
+    }
+    Err(RunError::BadVarint)
+}
+
+/// True when `ids` is strictly ascending.
+#[total]
+pub fn is_ascending(ids: &[u64]) -> bool
+    ensures { result ≡ twin.ascending ids.now }
+{
+    let mut first = true;
+    let mut prev: u64 = 0;
+    for &x in ids {
+        if !first && prev >= x {
+            return false;
+        }
+        first = false;
+        prev = x;
+    }
+    true
+}
+
+/// Appends an id list. `ids` must be strictly ascending ([`is_ascending`]); the caller
+/// checks, and a list that is not is written as if each id were just above the last.
+#[total]
+pub fn put_ids(out: &mut Vec<u8>, ids: &[u64])
+    ensures { out.new ≡ out.old ++ twin.id_list ids.now }
+{
+    let mut prev: u64 = 0;
+    let mut first = true;
+    for &id in ids {
+        if first {
+            put_varint(out, id);
+            first = false;
+        } else {
+            put_varint(out, id.saturating_sub(prev).saturating_sub(1));
+        }
+        prev = id;
+    }
+}
+
+/// Decodes an id list that fills `bytes` exactly. The result is strictly ascending.
+///
+/// `canonical`: a list that is read is ascending and is written back as exactly the
+/// bytes it was read from, so there is one spelling of each list.
+#[total]
+pub fn get_ids(bytes: &[u8], section: Section) -> Result<Vec<u64>, RunError>
+    ensures canonical {
+        (xs : List ℕ) → result ≡ Ok xs → (twin.ascending xs ≡ true) × (twin.id_list xs ≡ bytes.now)
+    }
+{
+    let mut ids: Vec<u64> = Vec::new();
+    let mut pos = 0;
+    let mut prev: u64 = 0;
+    while pos < bytes.len() {
+        let (value, next) = get_varint(bytes, pos)?;
+        let id = if ids.is_empty() {
+            value
+        } else {
+            let above = match prev.checked_add(1) {
+                Some(a) => a,
+                None => return Err(RunError::BadIds(section)),
+            };
+            match above.checked_add(value) {
+                Some(id) => id,
+                None => return Err(RunError::BadIds(section)),
+            }
+        };
+        ids.push(id);
+        prev = id;
+        pos = next;
+    }
+    Ok(ids)
+}
+
+/// The ids in both lists. Both must be ascending; so is the result.
+#[total]
+pub fn intersect(a: &[u64], b: &[u64]) -> Vec<u64> {
+    let mut out: Vec<u64> = Vec::new();
+    let mut i = 0;
+    let mut j = 0;
+    while i < a.len() && j < b.len() {
+        if a[i] < b[j] {
+            i += 1;
+        } else if a[i] > b[j] {
+            j += 1;
+        } else {
+            out.push(a[i]);
+            i += 1;
+            j += 1;
+        }
+    }
+    out
+}
+
+/// The ids in either list. Both must be ascending; so is the result.
+#[total]
+pub fn union(a: &[u64], b: &[u64]) -> Vec<u64> {
+    let mut out: Vec<u64> = Vec::new();
+    let mut i = 0;
+    let mut j = 0;
+    while i < a.len() && j < b.len() {
+        if a[i] < b[j] {
+            out.push(a[i]);
+            i += 1;
+        } else if a[i] > b[j] {
+            out.push(b[j]);
+            j += 1;
+        } else {
+            out.push(a[i]);
+            i += 1;
+            j += 1;
+        }
+    }
+    while i < a.len() {
+        out.push(a[i]);
+        i += 1;
+    }
+    while j < b.len() {
+        out.push(b[j]);
+        j += 1;
+    }
+    out
+}
+
+/// The ids of `a` that are not in `b`. Both must be ascending; so is the result.
+#[total]
+pub fn difference(a: &[u64], b: &[u64]) -> Vec<u64> {
+    let mut out: Vec<u64> = Vec::new();
+    let mut j = 0;
+    for &x in a {
+        while j < b.len() && b[j] < x {
+            j += 1;
+        }
+        if j >= b.len() || b[j] != x {
+            out.push(x);
+        }
+    }
+    out
+}
+
+/// True when every id of `a` is in `b`. Both must be ascending.
+#[total]
+pub fn is_subset(a: &[u64], b: &[u64]) -> bool {
+    let mut j = 0;
+    for &x in a {
+        while j < b.len() && b[j] < x {
+            j += 1;
+        }
+        if j >= b.len() || b[j] != x {
+            return false;
+        }
+    }
+    true
+}

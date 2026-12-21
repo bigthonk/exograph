@@ -1,0 +1,73 @@
+from RattleGenerated.Prelude use ThisTarget, inl, inr
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Ids
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.exo_text_rt.crate.needs use
+    ids-get_varint-returns-clause-round_trip-goal, ids-get_varint-returns-clause-canonical-goal,
+    ids-get_ids-loop-pos-preserved-goal, ids-get_ids-returns-clause-canonical-goal
+from Rattle.exo_text_rt.crate.proofs.Ids use
+    varint-small, varint-big, reads-advances, reads-round-trip, reads-canonical, take-varint, id_list-snoc,
+    ascending-snoc, last_id-snoc, ascending-step, id_list-step
+from std.List use append-nil, append_assoc
+from Rattle.exo_text_rt.specs.Ids use last_id, id_list
+from RattleGenerated.Prelude use Bool, List, Ok, cond, false, eqb, length, take, true, ℕ, ◌+◌, ◌≡◌, ◌≤◌, ◌<◌, ◌++◌, ◌∷◌, []
+from std.Path use ap, sym, ◌∙◌
+from native.List use take-length
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc, varint-small, varint-big, drop_next, reads-advances, id_list-snoc, ascending-snoc, last_id-snoc)
+
+pub ids-get_varint-returns-clause-round_trip {𝓁} : ids-get_varint-returns-clause-round_trip-goal {𝓁}
+ids-get_varint-returns-clause-round_trip known v rest fits dropped =
+  reads-round-trip known.args.bytes.now rest known.args.pos v known.read_varint.result
+    known.read_varint.ensures.reads fits dropped
+
+pub ids-get_varint-returns-clause-canonical {𝓁} : ids-get_varint-returns-clause-canonical-goal {𝓁}
+ids-get_varint-returns-clause-canonical known v next got =
+  let reads = known.read_varint.ensures.reads in
+  let bytes = known.args.bytes.now in
+  let advances = reads-advances bytes known.args.pos v next known.read_varint.result reads got in
+  ( advances.0
+  , advances.1
+  , reads-canonical bytes known.args.pos v next known.read_varint.result reads
+      (λ k x h. known.ranges.bytes-items k x h) got
+  )
+
+pub ids-get_ids-loop-pos-preserved {𝓁} : ids-get_ids-loop-pos-preserved-goal {𝓁}
+ids-get_ids-loop-pos-preserved known =
+  let inv = known.loop-pos.invariant in
+  let ids = known.loop-pos.ids in
+  let bytes = known.args.bytes.now in
+  let v = known.in_ok-value.field-0.0 in
+  let next = known.in_ok-value.field-0.1 in
+  let id = known.if-is_empty.id in
+  let can = known.get_varint-value.ensures.canonical v next known.in_ok-value.is in
+  let tk = take-varint bytes known.loop-pos.pos next v can.1 can.2 in
+  let idc : id ≡ cond (eqb (length ids) 0) v (last_id 0 ids + 1 + v) =
+    elim known.if-is_empty.branch [
+      inl way ↦
+        let e : eqb (length ids) 0 ≡ true = sym known.is_empty.ensures.value ∙ way.if-is_empty.is in
+        rw e way.id-is
+    | inr way ↦
+        let e : eqb (length ids) 0 ≡ false = sym known.is_empty.ensures.value ∙ way.if-is_empty.is in
+        let m : id ≡ last_id 0 ids + 1 + v =
+          grind (inv, way.checked_add.ensures.value, way.in-Some.is, way.checked_add-else-is_empty.ensures.value,
+            way.in-Some-checked_add.is, way.id-is) in
+        rw e m
+    ] in
+  ( can.1
+  , rw known.push.ensures.value (ascending-step ids v id inv.1 idc)
+  , rw known.push.ensures.value (id_list-step bytes ids known.loop-pos.pos next v id inv.2 tk idc)
+  , rw known.push.ensures.value (sym (last_id-snoc 0 id ids))
+  )
+
+pub ids-get_ids-returns-clause-canonical {𝓁} : ids-get_ids-returns-clause-canonical-goal {𝓁}
+ids-get_ids-returns-clause-canonical known xs got =
+  let inv = known.loop-pos.invariant in
+  let bytes = known.args.bytes.now in
+  let same : known.loop-pos.ids ≡ xs = grind (got) in
+  let ended : known.loop-pos.pos ≡ length bytes = grind (inv.0, known.loop-pos-test) in
+  let all : id_list known.loop-pos.ids ≡ bytes = sym inv.2 ∙ rw ended (take-length bytes) in
+  rw (sym same) (inv.1, all)

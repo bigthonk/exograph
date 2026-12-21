@@ -1,0 +1,245 @@
+-- Lemmas about the twins of src/ids.rt. They cite no goal.
+
+from Rattle.exo_text_rt.specs.Ids use fnv, leb128, varint, ascending, gaps, id_list, rd, ReadsAs, last_id
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from std.List use append-nil, append_assoc
+from native.List use get_elem?, length-append, length-drop, take-add, take-append-drop, take_left, drop-drop
+from native.Nat use mod-add-div, mul-le-mul_right, mul_assoc, mul_comm, pow-suc
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub leb128-small : (f v : ℕ) → v < 128 → leb128 f v ≡ [ v ]
+leb128-small zero v _ = refl
+leb128-small (suc f) v small = grind
+
+pub leb128-big : (f v : ℕ) → 128 ≤ v → leb128 (suc f) v ≡ (v % 128 + 128) ∷ leb128 f (v / 128)
+leb128-big f v big = grind
+
+-- Enough fuel gives the same bytes.
+pub leb128-fuel : (f g v : ℕ) → v ≤ f → v ≤ g → leb128 f v ≡ leb128 g v
+leb128-fuel zero g v vf vg = leb128-small zero v omega ∙ sym (leb128-small g v omega)
+leb128-fuel (suc f) zero v vf vg = leb128-small (suc f) v omega ∙ sym (leb128-small zero v omega)
+leb128-fuel (suc f) (suc g) v vf vg =
+  let cases : (v < 128) ⊎ (128 ≤ v) = omega in
+  elim cases [
+    inl small ↦ leb128-small (suc f) v small ∙ sym (leb128-small (suc g) v small)
+  | inr big ↦
+      leb128-big f v big
+      ∙ ap (λ rest. (v % 128 + 128) ∷ rest) (leb128-fuel f g (v / 128) omega omega)
+      ∙ sym (leb128-big g v big)
+  ]
+
+pub varint-small : (v : ℕ) → v < 128 → varint v ≡ [ v ]
+varint-small v small = leb128-small v v small
+
+varint-big-at : (v : ℕ) → 128 ≤ v → varint v ≡ (v % 128 + 128) ∷ varint (v / 128)
+varint-big-at zero big = absurd omega
+varint-big-at (suc k) big =
+  leb128-big k (suc k) big
+  ∙ ap (λ rest. (suc k % 128 + 128) ∷ rest) (leb128-fuel k (suc k / 128) (suc k / 128) omega omega)
+
+pub varint-big : (v : ℕ) → 128 ≤ v → varint v ≡ (v % 128 + 128) ∷ varint (v / 128)
+varint-big = varint-big-at
+
+-- A read takes at least one byte, and no more than there are.
+pub rd-bounds : (bs : List ℕ) (i s acc v n : ℕ) → rd i s acc bs ≡ Some (v, n) → (i < n) × (n ≤ i + length bs)
+rd-bounds [] i s acc v n found = absurd (cc found)
+rd-bounds (b ∷ rest) i s acc v n found =
+  grind (found, rd-bounds rest (suc i) (s * 128) (acc + b % 128 * s) v n)
+
+-- What `get_varint` returns, when it is a value, lies past `at` and within the bytes.
+pub reads-advances :
+    {E : Type 0} (bytes : List ℕ) (at v next : ℕ) (r : Result (ℕ × ℕ) E)
+    → ReadsAs (rd 0 1 0 (drop at bytes)) at r → r ≡ Ok (v, next) → (at < next) × (next ≤ length bytes)
+reads-advances bytes at v next r reads got = go (rd 0 1 0 (drop at bytes)) refl reads
+  where
+    go : (o : Option (ℕ × ℕ)) → rd 0 1 0 (drop at bytes) ≡ o → ReadsAs o at r → (at < next) × (next ≤ length bytes)
+    go None _ never = absurd (never v next got)
+    go (Some found) e gives =
+      let bounds : (0 < found.1) × (found.1 ≤ 0 + length (drop at bytes)) = rd-bounds (drop at bytes) 0 1 0 found.0 found.1 e in
+      let same : Ok (v, next) ≡ Ok (found.0, at + found.1) = sym got ∙ gives in
+      let moved : next ≡ at + found.1 = cc same in
+      let dropped : length (drop at bytes) ≡ length bytes - at = length-drop at bytes in
+      omega
+
+-- At byte 9 the scale is 2 ^ 63, so a value that fits in 64 bits has a payload of 0 or 1.
+nine-small : (i s w : ℕ) → s ≡ 128 ^ i → w * s < 2 ^ 64 → i ≡ 9 → w ≤ 1
+nine-small i s w si ws nine =
+  let s9 : s ≡ 9223372036854775808 = si ∙ ap (λ k. 128 ^ k) nine in
+  let ws9 : w * 9223372036854775808 < 2 ^ 64 = subst (λ t. w * t < 2 ^ 64) s9 ws in
+  omega
+
+rd-varint-small :
+    (i s acc w : ℕ) (rest : List ℕ) → s ≡ 128 ^ i → w * s < 2 ^ 64 → (i ≡ 0) ⊎ (0 < w) → w < 128
+    → rd i s acc (varint w ++ rest) ≡ Some (acc + w * s, i + length (varint w))
+rd-varint-small i s acc w rest si ws nz small =
+  let nine : i ≡ 9 → w ≤ 1 = nine-small i s w si ws in
+  rw (varint-small w small) (grind (nine, nz))
+
+-- The rest of a varint is read as its value times the scale.
+pub rd-varint-at :
+    (f i s acc w : ℕ) (rest : List ℕ) → w ≤ f → s ≡ 128 ^ i → i < 10 → w * s < 2 ^ 64 → (i ≡ 0) ⊎ (0 < w)
+    → rd i s acc (varint w ++ rest) ≡ Some (acc + w * s, i + length (varint w))
+rd-varint-at zero i s acc w rest wf si i10 ws nz = rd-varint-small i s acc w rest si ws nz omega
+rd-varint-at (suc f) i s acc w rest wf si i10 ws nz =
+  let cases : (w < 128) ⊎ (128 ≤ w) = omega in
+  elim cases [
+    inl small ↦ rd-varint-small i s acc w rest si ws nz small
+  | inr big ↦
+      let not9 : i ≢ 9 = λ e. absurd (let le1 : w ≤ 1 = nine-small i s w si ws e in omega) in
+      let si' : s * 128 ≡ 128 ^ suc i = ap (λ t. t * 128) si ∙ sym (pow-suc 128 i) in
+      let below : w / 128 * 128 ≤ w = omega in
+      let scaled : w / 128 * 128 * s ≤ w * s = mul-le-mul_right s below in
+      let regroup : w / 128 * (s * 128) ≡ w / 128 * 128 * s = grind (mul_comm, mul_assoc) in
+      let ws' : w / 128 * (s * 128) < 2 ^ 64 = omega in
+      let ih = rd-varint-at f (suc i) (s * 128) (acc + w % 128 * s) (w / 128) rest omega si' omega ws' (inr omega) in
+      rw (varint-big w big) (grind (ih, not9, mod-add-div w 128, regroup))
+  ]
+
+-- A read that succeeds took the varint of what it read, given bytes below 256.
+pub rd-canon :
+    (bs : List ℕ) (i s acc v n : ℕ) → rd i s acc bs ≡ Some (v, n) → ((k x : ℕ) → get_elem? bs k ≡ Some x → x < 256)
+    → (d : ℕ) × (v ≡ acc + d * s) × (take (n - i) bs ≡ varint d) × ((i ≡ 0) ⊎ (0 < d))
+rd-canon [] i s acc v n found bytes = absurd (cc found)
+rd-canon (b ∷ rest) i s acc v n found bytes =
+  let b256 : b < 256 = bytes 0 b refl in
+  let cases : (b < 128) ⊎ (128 ≤ b) = omega in
+  elim cases [
+    inl small ↦
+      let nn : n ≡ suc i = grind (found, small) in
+      let vv : v ≡ acc + b * s = grind (found, small) in
+      let one : n - i ≡ 1 = omega in
+      let taken : take (n - i) (b ∷ rest) ≡ varint b = rw (one, varint-small b small) refl in
+      let zi : (i ≡ 0) ⊎ (0 < i) = omega in
+      let nz : (i ≡ 0) ⊎ (0 < b) = elim zi [ inl z ↦ inl z | inr p ↦ inr (grind (found, small, p)) ] in
+      (b, vv, taken, nz)
+  | inr big ↦
+      let deeper : rd (suc i) (s * 128) (acc + b % 128 * s) rest ≡ Some (v, n) = grind (found, big) in
+      let ih = rd-canon rest (suc i) (s * 128) (acc + b % 128 * s) v n deeper (λ k x e. bytes (suc k) x e) in
+      let positive : 0 < ih.0 = elim ih.3 [ inl z ↦ absurd omega | inr p ↦ p ] in
+      let bounds = rd-bounds rest (suc i) (s * 128) (acc + b % 128 * s) v n deeper in
+      let d : ℕ = b % 128 + 128 * ih.0 in
+      let dbig : 128 ≤ d = omega in
+      let vv : v ≡ acc + d * s = grind (ih.1) in
+      let step : n - i ≡ suc (n - suc i) = omega in
+      let dm : d % 128 + 128 ≡ b = omega in
+      let dd : d / 128 ≡ ih.0 = omega in
+      let taken : take (n - i) (b ∷ rest) ≡ varint d = rw (step, ih.2, varint-big d dbig, dm, dd) refl in
+      (d, vv, taken, inr omega)
+  ]
+
+pub get_elem?-drop : {A : Type 0} (n k : ℕ) (l : List A) → get_elem? (drop n l) k ≡ get_elem? l (n + k)
+get_elem?-drop zero k l = ap (get_elem? l) omega
+get_elem?-drop (suc n) k [] = refl
+get_elem?-drop (suc n) k (x ∷ l) =
+  let e : suc (n + k) ≡ suc n + k = omega in get_elem?-drop n k l ∙ ap (get_elem? (x ∷ l)) e
+
+-- What `get_varint` promises, from what its loop promises.
+pub reads-round-trip :
+    {E : Type 0} (bytes rest : List ℕ) (at v : ℕ) (r : Result (ℕ × ℕ) E)
+    → ReadsAs (rd 0 1 0 (drop at bytes)) at r → v < 2 ^ 64 → drop at bytes ≡ varint v ++ rest
+    → r ≡ Ok (v, at + length (varint v))
+reads-round-trip bytes rest at v r reads fits dropped =
+  let read : rd 0 1 0 (drop at bytes) ≡ Some (0 + v * 1, 0 + length (varint v)) =
+      ap (rd 0 1 0) dropped ∙ rd-varint-at v 0 1 0 v rest omega refl omega omega (inl refl) in
+  let moved : ReadsAs (Some (0 + v * 1, 0 + length (varint v))) at r = subst (λ o. ReadsAs o at r) read reads in
+  grind (moved)
+
+pub reads-canonical :
+    {E : Type 0} (bytes : List ℕ) (at v next : ℕ) (r : Result (ℕ × ℕ) E)
+    → ReadsAs (rd 0 1 0 (drop at bytes)) at r → ((k x : ℕ) → get_elem? bytes k ≡ Some x → x < 256)
+    → r ≡ Ok (v, next) → drop at bytes ≡ varint v ++ drop next bytes
+reads-canonical bytes at v next r reads small got = go (rd 0 1 0 (drop at bytes)) refl reads
+  where
+    go : (o : Option (ℕ × ℕ)) → rd 0 1 0 (drop at bytes) ≡ o → ReadsAs o at r → drop at bytes ≡ varint v ++ drop next bytes
+    go None _ never = absurd (never v next got)
+    go (Some found) e gives =
+      let same : Ok (v, next) ≡ Ok (found.0, at + found.1) = sym got ∙ gives in
+      let vv : v ≡ found.0 = cc same in
+      let moved : next ≡ at + found.1 = cc same in
+      let dropped_small : (k x : ℕ) → get_elem? (drop at bytes) k ≡ Some x → x < 256 =
+          λ k x h. small (at + k) x (sym (get_elem?-drop at k bytes) ∙ h) in
+      let c = rd-canon (drop at bytes) 0 1 0 found.0 found.1 e dropped_small in
+      let dv : c.0 ≡ v = grind (c.1, vv) in
+      let split : take found.1 (drop at bytes) ++ drop found.1 (drop at bytes) ≡ drop at bytes =
+          take-append-drop found.1 (drop at bytes) in
+      let z : found.1 - 0 ≡ found.1 = omega in
+      let taken : take found.1 (drop at bytes) ≡ varint v =
+          ap (λ m. take m (drop at bytes)) (sym z) ∙ c.2 ∙ ap varint dv in
+      sym split ∙ rw (taken, drop-drop found.1 at bytes, moved) refl
+
+-- An id list grows at its end by the gap to its last id.
+pub gaps-snoc : (p x : ℕ) (ys : List ℕ) → gaps p (ys ++ [ x ]) ≡ gaps p ys ++ varint (x - last_id p ys - 1)
+gaps-snoc p x [] = append-nil (varint (x - p - 1))
+gaps-snoc p x (y ∷ ys) =
+  ap (λ t. varint (y - p - 1) ++ t) (gaps-snoc y x ys) ∙ sym (append_assoc (varint (y - p - 1)) (gaps y ys) (varint (x - last_id y ys - 1)))
+
+pub id_list-snoc : (x : ℕ) (ids : List ℕ) → id_list (ids ++ [ x ]) ≡ cond (eqb (length ids) 0) (varint x) (id_list ids ++ varint (x - last_id 0 ids - 1))
+id_list-snoc x [] = append-nil (varint x)
+id_list-snoc x (y ∷ ys) =
+  let e : eqb (length (y ∷ ys)) 0 ≡ false = grind in
+  rw e (ap (λ t. varint y ++ t) (gaps-snoc y x ys) ∙ sym (append_assoc (varint y) (gaps y ys) (varint (x - last_id y ys - 1))))
+
+pub ascending-snoc-at : (p x : ℕ) (ys : List ℕ) → ascending (p ∷ ys ++ [ x ]) ≡ (ascending (p ∷ ys) && ltb (last_id p ys) x)
+ascending-snoc-at p x [] = grind
+ascending-snoc-at p x (y ∷ ys) = grind (ascending-snoc-at y x ys)
+
+pub ascending-snoc : (x : ℕ) (ids : List ℕ) → ascending (ids ++ [ x ]) ≡ cond (eqb (length ids) 0) true (ascending ids && ltb (last_id 0 ids) x)
+ascending-snoc x [] = refl
+ascending-snoc x (y ∷ ys) = grind (ascending-snoc-at y x ys)
+
+pub leb128-nonempty : (f v : ℕ) → 1 ≤ length (leb128 f v)
+leb128-nonempty zero v = omega
+leb128-nonempty (suc f) v = grind
+
+pub varint-nonempty : (v : ℕ) → 1 ≤ length (varint v)
+varint-nonempty v = leb128-nonempty v v
+
+-- What was read so far grows by the varint read next.
+pub take-varint :
+    (bytes : List ℕ) (pos next v : ℕ) → next ≤ length bytes → drop pos bytes ≡ varint v ++ drop next bytes
+    → take next bytes ≡ take pos bytes ++ varint v
+take-varint bytes at next v le dropped =
+  let nz : 1 ≤ length (varint v) = varint-nonempty v in
+  let l1 : length (drop at bytes) ≡ length bytes - at = length-drop at bytes in
+  let l2 : length (varint v ++ drop next bytes) ≡ length (varint v) + length (drop next bytes) =
+      length-append (varint v) (drop next bytes) in
+  let l3 : length (drop next bytes) ≡ length bytes - next = length-drop next bytes in
+  let l4 : length (drop at bytes) ≡ length (varint v ++ drop next bytes) = ap length dropped in
+  let k : next ≡ at + length (varint v) = omega in
+  rw (k, take-add at (length (varint v)) bytes, dropped, take_left (varint v) (drop next bytes)) refl
+
+pub last_id-snoc : (d x : ℕ) (ys : List ℕ) → last_id d (ys ++ [ x ]) ≡ x
+last_id-snoc d x [] = refl
+last_id-snoc d x (y ∷ ys) = last_id-snoc y x ys
+
+-- One more id read by `get_ids`: the first as is, a later one as a gap past the last.
+pub ascending-step :
+    (ids : List ℕ) (v id : ℕ) → ascending ids ≡ true → id ≡ cond (eqb (length ids) 0) v (last_id 0 ids + 1 + v)
+    → ascending (ids ++ [ id ]) ≡ true
+ascending-step [] v id a c = refl
+ascending-step (y ∷ ys) v id a c =
+  let e : eqb (length (y ∷ ys)) 0 ≡ false = grind in
+  let picks : cond (eqb (length (y ∷ ys)) 0) v (last_id 0 (y ∷ ys) + 1 + v) ≡ last_id 0 (y ∷ ys) + 1 + v = rw e refl in
+  let m : id ≡ last_id 0 (y ∷ ys) + 1 + v = c ∙ picks in
+  let l : ltb (last_id 0 (y ∷ ys)) id ≡ true = grind (m) in
+  rw (ascending-snoc id (y ∷ ys), e, a, l) refl
+
+pub id_list-step :
+    (bytes ids : List ℕ) (at next v id : ℕ) → take at bytes ≡ id_list ids → take next bytes ≡ take at bytes ++ varint v
+    → id ≡ cond (eqb (length ids) 0) v (last_id 0 ids + 1 + v) → take next bytes ≡ id_list (ids ++ [ id ])
+id_list-step bytes [] at next v id t tk c =
+  let s : take next bytes ≡ varint v = tk ∙ ap (λ w. w ++ varint v) t in
+  let i : id ≡ v = c in
+  rw i (s ∙ sym (append-nil (varint v)))
+id_list-step bytes (y ∷ ys) at next v id t tk c =
+  let e : eqb (length (y ∷ ys)) 0 ≡ false = grind in
+  let picks : cond (eqb (length (y ∷ ys)) 0) v (last_id 0 (y ∷ ys) + 1 + v) ≡ last_id 0 (y ∷ ys) + 1 + v = rw e refl in
+  let m : id ≡ last_id 0 (y ∷ ys) + 1 + v = c ∙ picks in
+  let d : id - last_id 0 (y ∷ ys) - 1 ≡ v = omega in
+  let sn : id_list ((y ∷ ys) ++ [ id ]) ≡ id_list (y ∷ ys) ++ varint v =
+      rw (id_list-snoc id (y ∷ ys), e, d) refl in
+  tk ∙ ap (λ w. w ++ varint v) t ∙ sym sn
