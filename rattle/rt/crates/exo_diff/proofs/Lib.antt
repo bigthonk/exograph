@@ -5,6 +5,7 @@ pub mod Hunks
 pub mod Intern
 pub mod Post
 pub mod Histogram
+pub mod Myers
 
 from RattleLanguage.Target use address_space
 

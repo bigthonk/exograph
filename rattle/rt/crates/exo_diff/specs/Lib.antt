@@ -290,6 +290,35 @@ abbrev pub box_fresh : List Bool → List Bool → ℕ → ℕ → ℕ → ℕ �
 box_fresh rem add b0 b1 a0 a1 =
     (b0 ≤ b1) × (a0 ≤ a1) × (b1 ≤ length rem) × (a1 ≤ length add) × run_false rem b0 b1 × run_false add a0 a1
 
+-- Places, each in `lo..hi`.
+abbrev pub indices_in : List ℕ → ℕ → ℕ → Type 0
+indices_in xs lo hi = (j : ℕ) → j < length xs → (lo ≤ get_or xs j 0) × (get_or xs j 0 < hi)
+
+-- Places in increasing order.
+abbrev pub increasing : List ℕ → Type 0
+increasing xs = (j k : ℕ) → j < k → k < length xs → get_or xs j 0 < get_or xs k 0
+
+-- The places from the `i`th on are unmarked.
+abbrev pub unmarked_at : List Bool → List ℕ → ℕ → Type 0
+unmarked_at marks xs i = (j : ℕ) → i ≤ j → j < length xs → get_or marks (get_or xs j 0) false ≡ false
+
+-- `c0..c1` by `d0..d1` is the box `b0..b1` by `a0..a1` less as many lines at each end of
+-- both sides.
+abbrev pub trimmed : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+trimmed b0 b1 a0 a1 c0 c1 d0 d1 =
+    (b0 ≤ c0) × (a0 ≤ d0) × (c0 ≤ c1) × (d0 ≤ d1) × (c1 ≤ b1) × (d1 ≤ a1)
+    × (c0 - b0 ≡ d0 - a0) × (b1 - c1 ≡ a1 - d1)
+
+-- Marking the side `ys` (from `xs`) by `marks`, through the places `idx` in `lo..hi`, has
+-- reached the `i`th: the box then holds the unmarked places still to go, and the unmarked
+-- ones of the first `i` marks.
+abbrev pub mapped : List Bool → List Bool → ℕ → ℕ → List ℕ → List Bool → ℕ → Type 0
+mapped xs ys lo hi idx marks i =
+    (length ys ≡ length xs) × same_below xs ys lo × same_from xs ys hi
+    × indices_in idx lo hi × increasing idx × (length marks ≡ length idx) × (i ≤ length idx)
+    × unmarked_at ys idx i
+    × (falses (drop lo ys) ≡ falses (drop hi ys) + (length idx - i) + falses (take i marks))
+
 -- A diff of the box `b0..b1` by `a0..a1` can start: nothing is marked, its end leaves as
 -- many lines on each side, and so does its start.
 abbrev pub diff_ready : List Bool → List Bool → ℕ → ℕ → ℕ → ℕ → Type 0

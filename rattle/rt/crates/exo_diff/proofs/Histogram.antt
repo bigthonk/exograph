@@ -11,17 +11,19 @@ from RattleGenerated.Prelude use
     ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, inl, inr, Ok, Err, Result, ◌%◌
 from native.List use
     ext_get_or, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, get_or-drop, length-append,
-    length-drop, length-eq-zero_iff, set, take-length, take-suc
+    length-drop, length-eq-zero_iff, set, take-length, take-suc, replicate, length-replicate, get_or-replicate,
+    drop-replicate
 from native.Nat use mod-eq_of_lt
 from std.Option use some-injective
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.exo_diff_rt.specs use
-    box_pairs, chain, falses, frontier, in_box, leaf, run_false, run_true, same_below, same_from, set_at
+    box_pairs, chain, diff_ready, falses, frontier, in_box, leaf, run_false, run_true, same_below, same_from, set_at
 from Rattle.exo_diff_rt.crate.proofs.Post use
     at_set_eq, at_set_ne, falses_false_span, falses_past, falses_true_span
 from Rattle.exo_diff_rt.crate.needs use
     histogram-fill-loop-i-preserved-goal, histogram-diff-loop-r-init-goal, histogram-diff-loop-r-preserved-goal,
-    histogram-diff-loop-stack-preserved-goal, histogram-diff-returns-clause-paired-goal
+    histogram-diff-loop-stack-preserved-goal, histogram-diff-returns-clause-paired-goal,
+    hunks-raw_diff-mark-result-requires-goal
 
 -- ---- Marks that agree past a point count alike there
 
@@ -352,3 +354,66 @@ histogram-diff-returns-clause-paired known _ =
     let e : fb ≡ fa = omega in
     let both = frontier_done known.loop-stack.removed known.loop-stack.added fb fa inv.1.2 e in
     ap falses known.end-removed ∙ both ∙ sym (ap falses known.end-added)
+
+-- ---- `raw_diff` starts from unmarked sides with a common prefix and suffix
+
+falses_replicate : (n : ℕ) → falses (replicate n false) ≡ n
+unfolding falses replicate
+falses_replicate zero = refl
+falses_replicate (suc n) =
+    let ih = falses_replicate n in
+    let e : falses (replicate n false) + 1 ≡ suc n = omega in
+    e
+
+pub ready_fresh : (nb na p s : ℕ) → p + s ≤ nb → p + s ≤ na →
+    diff_ready (replicate nb false) (replicate na false) p (nb - s) p (na - s)
+ready_fresh nb na p s fb fa =
+    let lb : nb - s ≤ length (replicate nb false) = let e = length-replicate nb false in omega in
+    let la : na - s ≤ length (replicate na false) = let e = length-replicate na false in omega in
+    let rb : run_false (replicate nb false) 0 (nb - s) =
+      λ k lo hi.
+        let kl : k < nb = omega in
+        get_or-replicate false false nb kl in
+    let ra : run_false (replicate na false) 0 (na - s) =
+      λ k lo hi.
+        let kl : k < na = omega in
+        get_or-replicate false false na kl in
+    let db : falses (drop (nb - s) (replicate nb false)) ≡ nb - (nb - s) =
+      ap falses (drop-replicate (nb - s) nb false) ∙ falses_replicate (nb - (nb - s)) in
+    let da : falses (drop (na - s) (replicate na false)) ≡ na - (na - s) =
+      ap falses (drop-replicate (na - s) na false) ∙ falses_replicate (na - (na - s)) in
+    let bal : falses (drop (nb - s) (replicate nb false)) ≡ falses (drop (na - s) (replicate na false)) = omega in
+    let pb : p ≤ nb - s = omega in
+    let pa : p ≤ na - s = omega in
+    ((lb, la, rb, ra, bal), refl, pb, pa)
+
+pub hunks-raw_diff-mark-result-requires {𝓁} : hunks-raw_diff-mark-result-requires-goal {𝓁}
+hunks-raw_diff-mark-result-requires known =
+    let nb = length known.args.input.now.before in
+    let na = length known.args.input.now.after in
+    let p = known.loop-prefix.prefix in
+    let s = known.loop-suffix.suffix in
+    let inv = known.loop-suffix.invariant in
+    let fit_b : p + s ≤ nb = inv.0 in
+    let fit_a : p + s ≤ na = inv.1 in
+    let l5 : known.len-5.result ≡ nb = known.len-5.ensures.value in
+    let l6 : known.len-6.result ≡ na = known.len-6.ensures.value in
+    let s4 : known.saturating_sub-4.result ≡ known.len-5.result - s = known.saturating_sub-4.ensures.value in
+    let s5 : known.saturating_sub-5.result ≡ known.len-6.result - s = known.saturating_sub-5.ensures.value in
+    let b1e : nb - s ≡ known.saturating_sub-4.result = omega in
+    let a1e : na - s ≡ known.saturating_sub-5.result = omega in
+    let vb : known.vec!len.result ≡ nb = known.vec!len.ensures.value in
+    let va : known.vec!len-2.result ≡ na = known.vec!len-2.ensures.value in
+    let dm1 = known.deref_mut.result.old in
+    let dm2 = known.deref_mut-2.result.old in
+    let remv : replicate nb false ≡ dm1 =
+      sym (known.deref_mut.ensures.before ∙ known.vec!from_zero-removed.ensures.elements
+        ∙ ap (λ n. replicate n false) vb) in
+    let addv : replicate na false ≡ dm2 =
+      sym (known.deref_mut-2.ensures.before ∙ known.vec!from_zero-added.ensures.elements
+        ∙ ap (λ n. replicate n false) va) in
+    let r0 = ready_fresh nb na p s fit_b fit_a in
+    let r1 = subst (λ x. diff_ready x (replicate na false) p (nb - s) p (na - s)) remv r0 in
+    let r2 = subst (λ x. diff_ready dm1 x p (nb - s) p (na - s)) addv r1 in
+    let r3 = subst (λ m. diff_ready dm1 dm2 p m p (na - s)) b1e r2 in
+    subst (λ m. diff_ready dm1 dm2 p known.saturating_sub-4.result p m) a1e r3

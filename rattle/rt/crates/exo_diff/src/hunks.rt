@@ -250,6 +250,9 @@ fn mark(
     added: &mut [bool],
     budget: &mut Budget,
 ) -> Result<(), Stop>
+    requires {
+        specs.diff_ready removed.old added.old region.b0 region.b1 region.a0 region.a1
+    }
     ensures kept { budget.new.left ≤ budget.old.left }
     ensures drained { result ≡ Err types.budget-Stop.Work → budget.new.left ≡ 0 }
 {

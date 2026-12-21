@@ -1,0 +1,20 @@
+-- The postprocess tests start from marks that pair: as many unchanged lines on each side.
+
+from RattleGenerated.Prelude use ThisTarget
+mod ForTests ⦃this_target : ThisTarget⦄ where
+
+from Rattle.exo_diff_rt.crate.needs use
+    tests-postprocess_keeps_an_insertion_into_nothing-postprocess-result-requires-goal,
+    tests-postprocess_keeps_an_insertion_at_the_end-postprocess-result-requires-goal
+from Rattle.exo_diff_rt.specs use falses
+from RattleGenerated.Prelude use refl
+
+pub tests-postprocess_keeps_an_insertion_into_nothing-postprocess-result-requires {𝓁} :
+    tests-postprocess_keeps_an_insertion_into_nothing-postprocess-result-requires-goal {𝓁}
+unfolding falses
+tests-postprocess_keeps_an_insertion_into_nothing-postprocess-result-requires known = refl
+
+pub tests-postprocess_keeps_an_insertion_at_the_end-postprocess-result-requires {𝓁} :
+    tests-postprocess_keeps_an_insertion_at_the_end-postprocess-result-requires-goal {𝓁}
+unfolding falses
+tests-postprocess_keeps_an_insertion_at_the_end-postprocess-result-requires known = refl

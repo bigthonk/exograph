@@ -13,10 +13,11 @@ from Rattle.exo_diff_rt.crate.given use
     myers-impl-Myers-best_position-given, post-split_score-given, myers-should_prune_common_line-given,
     myers-impl-Myers-step-given, myers-impl-Myers-split-given, hunks-hunks_of-given,
     post-best_slider_end-given, post-find_hunk_end-given, histogram-impl-Occurrences-populate-given,
-    histogram-update_lcs-given, lines-intern-given, lines-intern_sorted-given, post-find_next_change-given, histogram-fill-given
+    histogram-update_lcs-given, lines-intern-given, lines-intern_sorted-given, post-find_next_change-given, histogram-fill-given,
+    myers-prune-given
 from Rattle.exo_diff_rt.specs use
     below_upto, firsts_sound, identity, search_ok, check_hunks_go, line_start, lines_eq, lines_now, nl_count,
-    chain, frontier, in_box, same_below, same_from,
+    chain, frontier, in_box, same_below, same_from, trimmed, mapped, indices_in, increasing, unmarked_at,
     falses, no_nl, post_strong, post_weak, run_false, run_true, scanned, sound_upto, split_lines, starts_at
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
@@ -246,14 +247,30 @@ hunks-diff_work = record {
 
 abbrev pub myers-diff {𝓁} : myers-diff-given {𝓁, _}
 myers-diff = record {
-  loop-r = λ now. ⊤;
+  loop-r = λ now. trimmed now.args.region.b0 now.args.region.b1 now.args.region.a0 now.args.region.a1
+      now.r.b0 now.r.b1 now.r.a0 now.r.a1;
   loop-r-measure = λ now. now.r.b1 - now.r.b0;
-  loop-r-2 = λ now. ⊤;
+  loop-r-2 = λ now. trimmed now.args.region.b0 now.args.region.b1 now.args.region.a0 now.args.region.a1
+      now.r.b0 now.r.b1 now.r.a0 now.r.a1;
   loop-r-2-measure = λ now. now.r.b1 - now.r.b0;
   loop-i = λ now. ⊤;
   loop-i-2 = λ now. ⊤;
   loop-i-3 = λ now. ⊤;
   loop-i-4 = λ now. ⊤;
+  loop-i-5 = λ now. mapped now.removed-initial.old now.removed.old now.r.b0 now.r.b1 now.file1.indices now.mark1 now.i;
+  loop-i-6 = λ now. mapped now.added-initial.old now.added.old now.r.a0 now.r.a1 now.file2.indices now.mark2 now.i;
+}
+
+abbrev pub myers-prune {𝓁} : myers-prune-given {𝓁, _}
+myers-prune = record {
+  loop-i = λ now. ⊤;
+  loop-i-2 = λ now. (length now.out.tokens ≡ length now.out.indices)
+      × (length now.changed.old ≡ length now.args.changed.old)
+      × same_below now.args.changed.old now.changed.old now.from
+      × same_from now.args.changed.old now.changed.old now.i
+      × indices_in now.out.indices now.from now.i × increasing now.out.indices
+      × unmarked_at now.changed.old now.out.indices 0
+      × (falses (drop now.from now.changed.old) ≡ falses (drop now.i now.changed.old) + length now.out.indices);
 }
 
 abbrev pub lines-intern_hashed {𝓁} : lines-intern_hashed-given {𝓁, _}
@@ -275,16 +292,25 @@ myers-impl-Myers-found_snake = record {
 
 abbrev pub myers-impl-Myers-run {𝓁} : myers-impl-Myers-run-given {𝓁, _}
 myers-impl-Myers-run = record {
-  loop-stack = λ now. now.budget.old.left ≤ now.budget-initial.old.left;
+  loop-stack = λ now. (now.budget.old.left ≤ now.budget-initial.old.left)
+      × ((fb fa : ℕ) × frontier now.mark1.old now.mark2.old fb fa
+          × chain now.stack (λ q. q.lo1) (λ q. q.hi1) (λ q. q.lo2) (λ q. q.hi2) 0 0 fb fa);
   loop-stack-measure = λ now. now.budget.left;
-  loop-s = λ now. now.budget.old.left ≤ now.budget-initial.old.left;
+  loop-s = λ now. (now.budget.old.left ≤ now.budget-initial.old.left)
+      × ((fb fa : ℕ) × frontier now.mark1.old now.mark2.old fb fa
+          × chain now.stack (λ q. q.lo1) (λ q. q.hi1) (λ q. q.lo2) (λ q. q.hi2) 0 0 now.s.lo1 now.s.lo2
+          × in_box now.s.lo1 now.s.hi1 now.s.lo2 now.s.hi2 fb fa);
   loop-s-measure = λ now. now.budget.left;
-  loop-s-in-Some = λ now. ⊤;
+  loop-s-in-Some = λ now.
+      (fb fa : ℕ) × frontier now.mark1.old now.mark2.old fb fa
+          × chain now.stack (λ q. q.lo1) (λ q. q.hi1) (λ q. q.lo2) (λ q. q.hi2) 0 0 now.s.lo1 now.s.lo2
+          × in_box now.s.lo1 now.s.hi1 now.s.lo2 now.s.hi2 fb fa;
   loop-s-in-Some-measure = λ now. now.s.hi1 - now.s.lo1;
-  loop-s-in-Some-2 = λ now. ⊤;
+  loop-s-in-Some-2 = λ now.
+      (fb fa : ℕ) × frontier now.mark1.old now.mark2.old fb fa
+          × chain now.stack (λ q. q.lo1) (λ q. q.hi1) (λ q. q.lo2) (λ q. q.hi2) 0 0 now.s.lo1 now.s.lo2
+          × in_box now.s.lo1 now.s.hi1 now.s.lo2 now.s.hi2 fb fa;
   loop-s-in-Some-2-measure = λ now. now.s.hi1 - now.s.lo1;
-  loop-i = λ now. ⊤;
-  loop-i-then-lo2-hi2 = λ now. ⊤;
 }
 
 abbrev pub post-find_hunk_start {𝓁} : post-find_hunk_start-given {𝓁, _}
