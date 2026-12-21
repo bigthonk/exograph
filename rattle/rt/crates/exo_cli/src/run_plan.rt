@@ -85,10 +85,33 @@ pub fn cannot_start(who: &str, why: &str) -> String {
     out
 }
 
+/// Whether `call` refuses its arguments before the tool runs: only a known tool given
+/// arguments that are not an object. An unknown tool is answered first, with no
+/// arguments, as the reference answers it.
+#[total]
+pub fn refuses_arguments(known: bool, is_object: bool) -> bool
+    ensures {
+        elim is_object [
+          | true ↦ result ≡ false
+          | false ↦ result ≡ known
+        ]
+    }
+{
+    known && !is_object
+}
+
 /// `agent:<name>`.
 #[total]
 pub fn agent_identity(name: &str) -> String {
     let mut out = String::from("agent:");
+    out.push_str(name);
+    out
+}
+
+/// `person:<name>`.
+#[total]
+pub fn person_identity(name: &str) -> String {
+    let mut out = String::from("person:");
     out.push_str(name);
     out
 }
