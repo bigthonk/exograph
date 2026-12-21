@@ -12,7 +12,7 @@ use `test_deps` on `//rust/crates/exo_config` and the Rust crates its arguments 
 
 The crate is 6,925 lines of code (unit tests inside source files counted as code)
 besides the tests in `src/tests.rt` (1,174), the differential tests (839) and the
-corpus (1,287). The specs are 832 lines and the proofs 5,553. A later
+corpus (1,287). The specs are 832 lines and the proofs 5,552. A later
 split that keeps each piece near a thousand lines is the TOML reader (`lexer`,
 `strings`, `scalar`, `datetime`, `events`, `document`, `value`, `error`) apart from
 the typed config (`raw`, `plain`, `config`, `init`).
@@ -199,11 +199,14 @@ the tests theorem. No goal uses `proved = False`.
   table of the lines, and lines with distinct keys always give it. `parse_tokens`
   ensures the same on the lines' tokens; `parse_toml` adds `lex`'s `flat`.
   - *The event parser.* `parse_events` ensures (`accepts`) that the tokens of
-    lines over their text give `Ok`. `Parser::document`'s loop adds "the input and
-    `key_depth` (0) are the ones it started with", and `rest_of_expression`,
+    lines over their text give `Ok`. `Parser::document`'s loop adds "the input is
+    the one it started with and `key_depth` is 0", and `rest_of_expression`,
     `key_value_from`, `opt_dot_keys`, `value`, `ws_comment_newline`,
-    `simple_key`, `key_val_sep` and `newline` each say that they return `Ok` on a
-    line's tokens and keep the input and `key_depth` (`accepts`, `same`). The
+    `simple_key` and `newline` each say that they return `Ok` on a line's tokens
+    (`accepts`; `simple_key` when `key_depth` is 0) and keep the input (`same`).
+    `key_depth` is kept (`same` on `next`, `next_if`, `push`, `plain`,
+    `opt_whitespace`, `on_scalar` and the others), except that `simple_key`
+    raises it and `key_val_sep`'s `reset` sets it to 0, so a line ends at 0. The
     line feed is byte 10, so `newline`'s lone-CR check passes (`newline_byte`).
     The eleven error returns of the loop are answered in `proofs/Accept.antt`.
   - *The builder.* `Builder::document` ensures (`accepts`) that the events of
@@ -216,8 +219,9 @@ the tests theorem. No goal uses `proved = False`.
     table has not got is stored) and `fresh` (an `Ok` means the table had not got
     the key), and `key_value` lifts `fresh` to the line's key. The loop keeps
     "line `d` before the place has a key no line before it has" (with `LinesDone`,
-    the table before line `d` holds the keys of its first `d` lines). `key_line` (`proofs/Flat.antt`) unpacks a line at the
-    place; the error returns are answered in `proofs/Accept.antt`.
+    the table before line `d` holds the keys of its first `d` lines). `key_line`
+    (`proofs/Flat.antt`) unpacks a line at the place; the error returns are
+    answered in `proofs/Accept.antt`.
   Plants: `parse_toml`'s `accepts` without `KeysDistinct` was refused,
   `capture_key_value` checking an empty key instead of the line's key was refused
   (`accepts` and `fresh`), and `newline` refusing a line feed instead of a lone

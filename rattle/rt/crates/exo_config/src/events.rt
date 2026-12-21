@@ -316,7 +316,7 @@ impl<'a> Parser<'a> {
         ensures pushed {
             self.new.events ≡ self.old.events ++ (specs.event_at types.events-EventKind.KeyValSep types.events-Encoding.Bare span.start span.end ∷ [])
         }
-        ensures same { (self.new.input ≡ self.old.input) × (self.new.key_depth ≡ 0) }
+        ensures reset { (self.new.input ≡ self.old.input) × (self.new.key_depth ≡ 0) }
     {
         self.key_depth = 0;
         self.plain(EventKind::KeyValSep, span);

@@ -599,7 +599,7 @@ le_split (suc d) (suc n) le = elim (le_split d n omega) [
   | inr same ↦ inr (ap suc same)
 ]
 
-pub found_none : (o : Option (List ℕ)) → found_text o ≡ none → o ≡ none
+found_none : (o : Option (List ℕ)) → found_text o ≡ none → o ≡ none
 found_none none _ = refl
 found_none (some t) is = absurd (cc is)
 
@@ -828,7 +828,6 @@ document-impl-Builder-a-document-loop-self-preserved known =
                         (subst (λ a. RestOfLine (flat_events lines 0) a (render lines) span) (sym moved) pk.6)) in
                   let r = way.key_value.ensures.flat span way.in_ok-key_value.field-0 pk.4 a_b k_b r_b way.in_ok-key_value.is in
                   let at_new : known.match-kind.self.at ≡ s.at + 1 + 4 = ap (λ x. x.at) way.self-is ∙ r.1 ∙ ap (λ a. a + 4) moved in
-                  let line_start = start in
                   elim (le_split d0 ((s.at + 1) / 6) omega) [
                     | inl less ↦ seen d0 line0 less got0
                     | inr same ↦

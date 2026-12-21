@@ -30,15 +30,15 @@ from Rattle.exo_config_rt.crate.needs use
     events-impl-Parser-a-document-returns-in-Comma-clause-accepts-goal,
     events-impl-Parser-a-document-returns-in_err-simple_key-clause-accepts-goal,
     events-impl-Parser-a-document-returns-in_err-rest_of_expression-clause-accepts-goal
-from Rattle.exo_config_rt.types use lexer-Token, events-Event
+from Rattle.exo_config_rt.types use lexer-Token
 use Rattle.exo_config_rt.types as types
-from Rattle.exo_config_rt.specs use AllBytes, FlatLine, FlatOk, bare_byte, text_byte, render, render_line, line_length,
-    flat_tokens, line_tokens, token_at, flat_events, event_at
-from Rattle.exo_config_rt.crate.proofs.Flat use gets_some, gets_none, get_below, get_app_ge, get_app_lt, app_nil, len_app, take_all,
+from Rattle.exo_config_rt.specs use AllBytes, FlatLine, bare_byte, text_byte, render,
+    flat_tokens, flat_events, event_at
+from Rattle.exo_config_rt.crate.proofs.Flat use gets_some, get_below, get_app_ge, get_app_lt, app_nil, len_app, take_all,
     drop_app', ascii_slice, entries_round, key_line, kind_start, kind_end, exit_count, render_ascii, within
 from Rattle.exo_config_rt.crate.proofs.Tokens use start_kind, end_token, key_token, after_key, assemble
 from Rattle.exo_config_rt.crate.proofs.Lex use byte_after, lt_or_eq, line_bytes, all_at, ok_at
-from Rattle.exo_config_rt.specs use Ascii, EntryM, entry_text, slice_of, table_find, SpanIn, RestOfLine, found_text, KeysDistinct
+from Rattle.exo_config_rt.specs use Ascii, EntryM, entry_text, slice_of, table_find, SpanIn, RestOfLine, found_text
 from Rattle.core.specs.Traits.Cmp use text_cmp
 from Rattle.std.specs.Collections.BTree use lookup
 from Rattle.core.specs.Text.Str.Pattern use EndsWith
