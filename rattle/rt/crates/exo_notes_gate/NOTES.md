@@ -175,11 +175,12 @@ No goal is open. What the contracts leave unsaid:
   1), so no contract here relies on them. Every pointer from one row to another that
   the gate follows is checked again for range and for the same vault.
 - **Not ported: the word index.** `Snapshot::build_words`, `set_words`, `has_words` and
-  `Gate::word_candidates` need `WordIndex` (`exo_notes::text`), which no rt crate has
-  yet: `exo_notes_rt`'s `text` module has the tokens, bm25 and score share, not the
-  word index (`exo_notes_rt` NOTES, open goal 7). `words_key`, the key such an index is checked
-  against, is ported. The twin's `pub(crate)` `Gate::str`, `opt` and `find` are not
-  ported: no string is read by id from outside the gate.
+  `Gate::word_candidates` were not in this change's list. They need `WordIndex`, which
+  `exo_notes_rt` gained (its `text` module: `WordIndex::build`, `key`, `candidates`)
+  while this change was in review; porting them on it is a follow-up. `words_key`, the
+  key such an index is checked against, is ported. The twin's `pub(crate)`
+  `Gate::str`, `opt` and `find` are not ported: no string is read by id from outside
+  the gate.
 
 ## Differences from the Rust twin
 
