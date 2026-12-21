@@ -35,7 +35,7 @@ from Rattle.exo_regex_rt.crate.needs use compile-inst_at-returns-goal, compile-c
     compile-check_at_least-returns-then-pos-at-clause-frag-goal, compile-check_at_least-returns-then-pos-at-2-clause-frag-goal,
     compile-check_at_least-copies-preserved-goal, compile-check_at_least-returns-clause-frag-goal,
     compile-ascii_table-codes-preserved-goal, Regex-impl-Clone-clone-invariant_of-result-goal,
-    impl-Regex-find_at_with-returns-clause-pattern-goal
+    impl-Regex-find_at_with-returns-clause-pattern-goal, impl-Regex-is_match_with-returns-clause-pattern-goal
 
 -- ---- Small facts
 
@@ -831,3 +831,13 @@ impl-Regex-find_at_with-returns-clause-pattern known =
   compiled-sound known.args.self.now.hir known.args.self.now.program known.args.text.now found.0 found.1
     known.ranges.self-invariant.compiled
     (known.search-start.ensures.accepts found.0 found.1 known.in_ok-start.is)
+
+-- A search that finds a match finds one of the pattern: the program is the pattern's.
+pub impl-Regex-is_match_with-returns-clause-pattern {𝓁} : impl-Regex-is_match_with-returns-clause-pattern-goal {𝓁}
+impl-Regex-is_match_with-returns-clause-pattern known matched = elim known.match-search.branch [
+    inl way ↦
+      let found = way.in-Some.field-0 in
+      ( found.0, found.1
+      , compiled-sound known.args.self.now.hir known.args.self.now.program known.args.text.now found.0 found.1
+          known.ranges.self-invariant.compiled (known.search.ensures.accepts found.0 found.1 way.in-Some.is) )
+  | inr way ↦ absurd (grind only (matched, way.value-is)) ]

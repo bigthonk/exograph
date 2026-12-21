@@ -1,0 +1,725 @@
+-- `==` on lowered patterns is an equivalence: reflexive, symmetric and transitive,
+-- by induction on the trees, a case for each kind of node.
+from RattleGenerated.Prelude use ThisTarget
+mod Equal {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], false, true, ◌∷◌, ◌≡◌
+from native.Bool use eqb, eqb-eq-true_iff
+from std.Bool use beq, ◌&&◌
+from std.Path use ap, refl, sym, ◌∙◌
+use Rattle.core.specs.Traits.Cmp as cmp
+use Rattle.core.specs.Lemmas.Traits.Cmp as laws
+use Rattle.core.specs.Lemmas.Traits.PartialCmp as partial_laws
+from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
+from Rattle.exo_regex_rt.specs use
+    classes_eq, hir_eq, hirs_eq, look_code, lowered_eq, opt_eqb, opt_text_eq, ranges_eq,
+    span_eq, literal_kind_code, literal_eq, assertion_code, perl_kind_code, perl_eq, unicode_kind_eq,
+    unicode_eq, ascii_kind_code, op_kind_code, flag_item_code, flags_eq, repetition_kind_eq,
+    group_kind_eq, bracketed_eq, node_eq, item_eq, items_eq, ast_eq, repetition_eq, group_eq, asts_eq
+from Rattle.exo_regex_rt.types use
+    Alt, Capture, Concat, Repeat, class-ClassSet, hir-Hir, hir-Hir-list, hir-Hir-list-cons,
+    hir-Hir-list-nil, hir-Look, hir-Lowered, ast-Ast, ast-Ast-list, ast-Ast-list-nil, ast-Ast-list-cons,
+    ast-Repetition, ast-Group, Alternation, ast-Repetition::make, ast-Group::make, ast-ClassBracketed, make,
+    ast-ClassSetNode, ast-ClassSetItem, ast-ClassSetItem-list, ast-ClassSetItem-list-nil,
+    ast-ClassSetItem-list-cons, ast-Span, ast-Literal, ast-ClassPerl, ast-ClassUnicodeKind, ast-ClassUnicode,
+    ast-FlagItem, ast-RepetitionKind, ast-GroupKind
+
+-- ---- Booleans
+
+pub and-l : (a b : Bool) → (a && b) ≡ true → a ≡ true
+and-l true b e = refl
+and-l false b e = absurd (grind only e)
+
+pub and-r : (a b : Bool) → (a && b) ≡ true → b ≡ true
+and-r true b e = e
+and-r false b e = absurd (grind only e)
+
+pub and-i : (a b : Bool) → a ≡ true → b ≡ true → (a && b) ≡ true
+and-i true true ea eb = refl
+and-i false b ea eb = absurd (grind only ea)
+and-i true false ea eb = absurd (grind only eb)
+
+-- `&&` is read from the left: `a && b && c` is `(a && b) && c`.
+pub and3 : (a b c : Bool) → ((a && b) && c) ≡ true → (a ≡ true) × (b ≡ true) × (c ≡ true)
+and3 true true true e = (refl, refl, refl)
+and3 a b c e = absurd (grind only e)
+
+pub and4 : (a b c d : Bool) → (((a && b) && c) && d) ≡ true
+    → (a ≡ true) × (b ≡ true) × (c ≡ true) × (d ≡ true)
+and4 true true true true e = (refl, refl, refl, refl)
+and4 a b c d e = absurd (grind only e)
+
+pub and3-i : (a b c : Bool) → a ≡ true → b ≡ true → c ≡ true → ((a && b) && c) ≡ true
+and3-i true true true ea eb ec = refl
+and3-i a b c ea eb ec = absurd (grind only (ea, eb, ec))
+
+pub and4-i : (a b c d : Bool) → a ≡ true → b ≡ true → c ≡ true → d ≡ true
+    → (((a && b) && c) && d) ≡ true
+and4-i true true true true ea eb ec ed = refl
+and4-i a b c d ea eb ec ed = absurd (grind only (ea, eb, ec, ed))
+
+pub beq-refl : (a : Bool) → beq a a ≡ true
+beq-refl true = refl
+beq-refl false = refl
+
+pub beq-symm : (a b : Bool) → beq a b ≡ beq b a
+beq-symm true true = refl
+beq-symm true false = refl
+beq-symm false true = refl
+beq-symm false false = refl
+
+pub beq-trans : (a b c : Bool) → beq a b ≡ true → beq b c ≡ true → beq a c ≡ true
+beq-trans true true c p q = q
+beq-trans false false c p q = q
+beq-trans true false c p q = absurd (grind only p)
+beq-trans false true c p q = absurd (grind only p)
+
+-- ---- Numbers and texts
+
+pub eqb-refl : (a : ℕ) → eqb a a ≡ true
+eqb-refl a = (eqb-eq-true_iff a a).1 refl
+
+pub eqb-symm : (a b : ℕ) → eqb a b ≡ eqb b a
+eqb-symm a b = grind (eqb-eq-true_iff a b, eqb-eq-true_iff b a)
+
+pub eqb-trans : (a b c : ℕ) → eqb a b ≡ true → eqb b c ≡ true → eqb a c ≡ true
+eqb-trans a b c p q = (eqb-eq-true_iff a c).1 ((eqb-eq-true_iff a b).0 p ∙ (eqb-eq-true_iff b c).0 q)
+
+pub text-refl : (a : List ℕ) → cmp.text_eq a a ≡ true
+text-refl a = (text_eq-eq a a).1 refl
+
+pub text-symm : (a b : List ℕ) → cmp.text_eq a b ≡ cmp.text_eq b a
+text-symm a b = grind (text_eq-eq a b, text_eq-eq b a)
+
+pub text-trans : (a b c : List ℕ) → cmp.text_eq a b ≡ true → cmp.text_eq b c ≡ true → cmp.text_eq a c ≡ true
+text-trans a b c p q = (text_eq-eq a c).1 ((text_eq-eq a b).0 p ∙ (text_eq-eq b c).0 q)
+
+pub opt-refl : (a : Option ℕ) → opt_eqb a a ≡ true
+opt-refl None = refl
+opt-refl (Some a) = eqb-refl a
+
+pub opt-symm : (a b : Option ℕ) → opt_eqb a b ≡ opt_eqb b a
+opt-symm None None = refl
+opt-symm (Some a) (Some b) = eqb-symm a b
+opt-symm a None = refl
+opt-symm a (Some b) = refl
+
+pub opt-trans : (a b c : Option ℕ) → opt_eqb a b ≡ true → opt_eqb b c ≡ true → opt_eqb a c ≡ true
+opt-trans None None c p q = q
+opt-trans (Some a) (Some b) (Some c) p q = eqb-trans a b c p q
+opt-trans a b None p q = absurd (grind only (p, q))
+opt-trans a b (Some c) p q = absurd (grind only (p, q))
+
+pub name-refl : (a : Option (List ℕ)) → opt_text_eq a a ≡ true
+name-refl None = refl
+name-refl (Some a) = text-refl a
+
+pub name-symm : (a b : Option (List ℕ)) → opt_text_eq a b ≡ opt_text_eq b a
+name-symm None None = refl
+name-symm (Some a) (Some b) = text-symm a b
+name-symm a None = refl
+name-symm a (Some b) = refl
+
+pub name-trans : (a b c : Option (List ℕ)) → opt_text_eq a b ≡ true → opt_text_eq b c ≡ true
+    → opt_text_eq a c ≡ true
+name-trans None None c p q = q
+name-trans (Some a) (Some b) (Some c) p q = text-trans a b c p q
+name-trans a b None p q = absurd (grind only (p, q))
+name-trans a b (Some c) p q = absurd (grind only (p, q))
+
+-- ---- Trees
+
+mutual
+  pub hir-refl : (x : hir-Hir) → hir_eq x x ≡ true
+  hir-refl hir-Hir.Empty = refl
+  hir-refl (hir-Hir.Char a) = eqb-refl a
+  hir-refl (hir-Hir.Class a) = eqb-refl a
+  hir-refl (hir-Hir.Look a) = eqb-refl (look_code a)
+  hir-refl (Repeat min max greedy sub) =
+      grind (eqb-refl min, opt-refl max, beq-refl greedy, hir-refl sub)
+  hir-refl (Capture index name sub) =
+      grind (eqb-refl index, name-refl name, hir-refl sub)
+  hir-refl (Concat parts) = hirs-refl parts
+  hir-refl (Alt branches) = hirs-refl branches
+
+  pub hirs-refl : (x : hir-Hir-list) → hirs_eq x x ≡ true
+  hirs-refl hir-Hir-list-nil = refl
+  hirs-refl (hir-Hir-list-cons first rest) = and-i _ _ (hir-refl first) (hirs-refl rest)
+
+  pub hir-symm : (x y : hir-Hir) → hir_eq x y ≡ hir_eq y x
+  hir-symm hir-Hir.Empty hir-Hir.Empty = refl
+  hir-symm (hir-Hir.Char a) (hir-Hir.Char b) = eqb-symm a b
+  hir-symm (hir-Hir.Class a) (hir-Hir.Class b) = eqb-symm a b
+  hir-symm (hir-Hir.Look a) (hir-Hir.Look b) = eqb-symm (look_code a) (look_code b)
+  hir-symm (Repeat m x g s) (Repeat m2 x2 g2 s2) =
+      grind (eqb-symm m m2, opt-symm x x2, beq-symm g g2, hir-symm s s2)
+  hir-symm (Capture i n s) (Capture i2 n2 s2) = grind (eqb-symm i i2, name-symm n n2, hir-symm s s2)
+  hir-symm (Concat a) (Concat b) = hirs-symm a b
+  hir-symm (Alt a) (Alt b) = hirs-symm a b
+  hir-symm y hir-Hir.Empty = refl
+  hir-symm y (hir-Hir.Char b) = refl
+  hir-symm y (hir-Hir.Class b) = refl
+  hir-symm y (hir-Hir.Look b) = refl
+  hir-symm y (Repeat m x g s) = refl
+  hir-symm y (Capture i n s) = refl
+  hir-symm y (Concat b) = refl
+  hir-symm y (Alt b) = refl
+
+  pub hirs-symm : (x y : hir-Hir-list) → hirs_eq x y ≡ hirs_eq y x
+  hirs-symm hir-Hir-list-nil hir-Hir-list-nil = refl
+  hirs-symm (hir-Hir-list-cons f r) (hir-Hir-list-cons f2 r2) = grind (hir-symm f f2, hirs-symm r r2)
+  hirs-symm y hir-Hir-list-nil = refl
+  hirs-symm y (hir-Hir-list-cons f r) = refl
+
+  pub hir-trans : (x y z : hir-Hir) → hir_eq x y ≡ true → hir_eq y z ≡ true → hir_eq x z ≡ true
+  hir-trans hir-Hir.Empty hir-Hir.Empty hir-Hir.Empty p q = refl
+  hir-trans (hir-Hir.Char a) (hir-Hir.Char b) (hir-Hir.Char c) p q = eqb-trans a b c p q
+  hir-trans (hir-Hir.Class a) (hir-Hir.Class b) (hir-Hir.Class c) p q = eqb-trans a b c p q
+  hir-trans (hir-Hir.Look a) (hir-Hir.Look b) (hir-Hir.Look c) p q =
+      eqb-trans (look_code a) (look_code b) (look_code c) p q
+  hir-trans (Repeat m x g s) (Repeat m2 x2 g2 s2) (Repeat m3 x3 g3 s3) p q =
+      let pp = and4 (eqb m m2) (opt_eqb x x2) (beq g g2) (hir_eq s s2) p in
+      let qq = and4 (eqb m2 m3) (opt_eqb x2 x3) (beq g2 g3) (hir_eq s2 s3) q in
+      and4-i (eqb m m3) (opt_eqb x x3) (beq g g3) (hir_eq s s3)
+        (eqb-trans m m2 m3 pp.0 qq.0) (opt-trans x x2 x3 pp.1 qq.1) (beq-trans g g2 g3 pp.2 qq.2)
+        (hir-trans s s2 s3 pp.3 qq.3)
+  hir-trans (Capture i n s) (Capture i2 n2 s2) (Capture i3 n3 s3) p q =
+      let pp = and3 (eqb i i2) (opt_text_eq n n2) (hir_eq s s2) p in
+      let qq = and3 (eqb i2 i3) (opt_text_eq n2 n3) (hir_eq s2 s3) q in
+      and3-i (eqb i i3) (opt_text_eq n n3) (hir_eq s s3)
+        (eqb-trans i i2 i3 pp.0 qq.0) (name-trans n n2 n3 pp.1 qq.1) (hir-trans s s2 s3 pp.2 qq.2)
+  hir-trans (Concat a) (Concat b) (Concat c) p q = hirs-trans a b c p q
+  hir-trans (Alt a) (Alt b) (Alt c) p q = hirs-trans a b c p q
+  hir-trans x y hir-Hir.Empty p q = absurd (grind only (p, q))
+  hir-trans x y (hir-Hir.Char b) p q = absurd (grind only (p, q))
+  hir-trans x y (hir-Hir.Class b) p q = absurd (grind only (p, q))
+  hir-trans x y (hir-Hir.Look b) p q = absurd (grind only (p, q))
+  hir-trans a b (Repeat m x g s) p q = absurd (grind only (p, q))
+  hir-trans a c (Capture i n s) p q = absurd (grind only (p, q))
+  hir-trans x y (Concat c) p q = absurd (grind only (p, q))
+  hir-trans x y (Alt c) p q = absurd (grind only (p, q))
+
+  pub hirs-trans : (x y z : hir-Hir-list) → hirs_eq x y ≡ true → hirs_eq y z ≡ true → hirs_eq x z ≡ true
+  hirs-trans hir-Hir-list-nil hir-Hir-list-nil z p q = q
+  hirs-trans (hir-Hir-list-cons f r) (hir-Hir-list-cons f2 r2) (hir-Hir-list-cons f3 r3) p q =
+      and-i (hir_eq f f3) (hirs_eq r r3)
+        (hir-trans f f2 f3 (and-l (hir_eq f f2) (hirs_eq r r2) p) (and-l (hir_eq f2 f3) (hirs_eq r2 r3) q))
+        (hirs-trans r r2 r3 (and-r (hir_eq f f2) (hirs_eq r r2) p) (and-r (hir_eq f2 f3) (hirs_eq r2 r3) q))
+  hirs-trans x y hir-Hir-list-nil p q = absurd (grind only (p, q))
+  hirs-trans x y (hir-Hir-list-cons f r) p q = absurd (grind only (p, q))
+
+pub hir-partly_equal : cmp.IsPartialEquivalence hir_eq
+hir-partly_equal = record { symm = hir-symm; trans = hir-trans; }
+
+pub hir-equal : cmp.IsEquivalence hir_eq
+hir-equal = partial_laws.to_equivalence hir-partly_equal hir-refl
+
+-- ---- Classes
+
+pub ranges-refl : (x : List (ℕ × ℕ)) → ranges_eq x x ≡ true
+ranges-refl [] = refl
+ranges-refl (r ∷ rest) = grind (eqb-refl r.0, eqb-refl r.1, ranges-refl rest)
+
+pub ranges-symm : (x y : List (ℕ × ℕ)) → ranges_eq x y ≡ ranges_eq y x
+ranges-symm [] [] = refl
+ranges-symm (r ∷ rest) (r2 ∷ rest2) = grind (eqb-symm r.0 r2.0, eqb-symm r.1 r2.1, ranges-symm rest rest2)
+ranges-symm y [] = refl
+ranges-symm y (r ∷ rest) = refl
+
+pub ranges-trans : (x y z : List (ℕ × ℕ)) → ranges_eq x y ≡ true → ranges_eq y z ≡ true → ranges_eq x z ≡ true
+ranges-trans [] [] z p q = q
+ranges-trans (r ∷ rest) (r2 ∷ rest2) (r3 ∷ rest3) p q =
+    let pp = and3 (eqb r.0 r2.0) (eqb r.1 r2.1) (ranges_eq rest rest2) p in
+    let qq = and3 (eqb r2.0 r3.0) (eqb r2.1 r3.1) (ranges_eq rest2 rest3) q in
+    and3-i (eqb r.0 r3.0) (eqb r.1 r3.1) (ranges_eq rest rest3)
+      (eqb-trans r.0 r2.0 r3.0 pp.0 qq.0) (eqb-trans r.1 r2.1 r3.1 pp.1 qq.1)
+      (ranges-trans rest rest2 rest3 pp.2 qq.2)
+ranges-trans x y [] p q = absurd (grind only (p, q))
+ranges-trans x y (r ∷ rest) p q = absurd (grind only (p, q))
+
+pub classes-refl : (x : List class-ClassSet) → classes_eq x x ≡ true
+classes-refl [] = refl
+classes-refl (c ∷ rest) = grind (ranges-refl c.ranges, classes-refl rest)
+
+pub classes-symm : (x y : List class-ClassSet) → classes_eq x y ≡ classes_eq y x
+classes-symm [] [] = refl
+classes-symm (c ∷ rest) (c2 ∷ rest2) = grind (ranges-symm c.ranges c2.ranges, classes-symm rest rest2)
+classes-symm y [] = refl
+classes-symm y (c ∷ rest) = refl
+
+pub classes-trans : (x y z : List class-ClassSet) → classes_eq x y ≡ true → classes_eq y z ≡ true
+    → classes_eq x z ≡ true
+classes-trans [] [] z p q = q
+classes-trans (c ∷ rest) (c2 ∷ rest2) (c3 ∷ rest3) p q =
+    and-i (ranges_eq c.ranges c3.ranges) (classes_eq rest rest3)
+      (ranges-trans c.ranges c2.ranges c3.ranges
+        (and-l (ranges_eq c.ranges c2.ranges) (classes_eq rest rest2) p)
+        (and-l (ranges_eq c2.ranges c3.ranges) (classes_eq rest2 rest3) q))
+      (classes-trans rest rest2 rest3
+        (and-r (ranges_eq c.ranges c2.ranges) (classes_eq rest rest2) p)
+        (and-r (ranges_eq c2.ranges c3.ranges) (classes_eq rest2 rest3) q))
+classes-trans x y [] p q = absurd (grind only (p, q))
+classes-trans x y (c ∷ rest) p q = absurd (grind only (p, q))
+
+pub lowered-partly_equal : cmp.IsPartialEquivalence lowered_eq
+lowered-partly_equal = record {
+  symm = λ x y. grind (hir-symm x.hir y.hir, classes-symm x.classes y.classes);
+  trans = λ x y z p q.
+    and-i (hir_eq x.hir z.hir) (classes_eq x.classes z.classes)
+      (hir-trans x.hir y.hir z.hir
+        (and-l (hir_eq x.hir y.hir) (classes_eq x.classes y.classes) p)
+        (and-l (hir_eq y.hir z.hir) (classes_eq y.classes z.classes) q))
+      (classes-trans x.classes y.classes z.classes
+        (and-r (hir_eq x.hir y.hir) (classes_eq x.classes y.classes) p)
+        (and-r (hir_eq y.hir z.hir) (classes_eq y.classes z.classes) q));
+}
+
+pub lowered-equal : cmp.IsEquivalence lowered_eq
+lowered-equal = partial_laws.to_equivalence lowered-partly_equal
+  (λ x. and-i (hir_eq x.hir x.hir) (classes_eq x.classes x.classes) (hir-refl x.hir) (classes-refl x.classes))
+
+-- ---- The syntax tree: its leaves first, as equivalences built from those of numbers,
+-- truth values and texts.
+
+pub nat-equal : cmp.IsEquivalence eqb
+nat-equal = record {
+  refl = eqb-refl;
+  symm = eqb-symm;
+  congr = λ x y z e. ap (λ v. eqb v z) ((eqb-eq-true_iff x y).0 e);
+}
+
+pub bool-equal : cmp.IsEquivalence beq
+bool-equal = partial_laws.to_equivalence (record { symm = beq-symm; trans = beq-trans; }) beq-refl
+
+pub text-equal : cmp.IsEquivalence cmp.text_eq
+text-equal = partial_laws.to_equivalence (record { symm = text-symm; trans = text-trans; }) text-refl
+
+-- An equivalence is transitive.
+pub tr : {A : Type 0} {eq : A → A → Bool} → cmp.IsEquivalence eq
+    → (x y z : A) → eq x y ≡ true → eq y z ≡ true → eq x z ≡ true
+tr laws x y z p q = laws.congr x y z p ∙ q
+
+pub span-equal : cmp.IsEquivalence span_eq
+span-equal = laws.both_equal (laws.equal_on (λ (s : ast-Span). s.start) nat-equal)
+  (laws.equal_on (λ (s : ast-Span). s.end) nat-equal)
+
+pub literal-equal : cmp.IsEquivalence literal_eq
+literal-equal = laws.both_equal
+  (laws.both_equal (laws.equal_on (λ (l : ast-Literal). l.span) span-equal)
+    (laws.equal_on (λ (l : ast-Literal). literal_kind_code l.kind) nat-equal))
+  (laws.equal_on (λ (l : ast-Literal). l.c) nat-equal)
+
+pub perl-equal : cmp.IsEquivalence perl_eq
+perl-equal = laws.both_equal
+  (laws.both_equal (laws.equal_on (λ (l : ast-ClassPerl). l.span) span-equal)
+    (laws.equal_on (λ (l : ast-ClassPerl). perl_kind_code l.kind) nat-equal))
+  (laws.equal_on (λ (l : ast-ClassPerl). l.negated) bool-equal)
+
+pub unicode_kind-refl : (x : ast-ClassUnicodeKind) → unicode_kind_eq x x ≡ true
+unicode_kind-refl (ast-ClassUnicodeKind.OneLetter a) = eqb-refl a
+unicode_kind-refl (ast-ClassUnicodeKind.Named a) = text-refl a
+unicode_kind-refl (ast-ClassUnicodeKind.NamedValue n v e) = grind (text-refl n, text-refl v, beq-refl e)
+
+pub unicode_kind-symm : (x y : ast-ClassUnicodeKind) → unicode_kind_eq x y ≡ unicode_kind_eq y x
+unicode_kind-symm (ast-ClassUnicodeKind.OneLetter a) (ast-ClassUnicodeKind.OneLetter b) = eqb-symm a b
+unicode_kind-symm (ast-ClassUnicodeKind.Named a) (ast-ClassUnicodeKind.Named b) = text-symm a b
+unicode_kind-symm (ast-ClassUnicodeKind.NamedValue n v e) (ast-ClassUnicodeKind.NamedValue n2 v2 e2) =
+    grind (text-symm n n2, text-symm v v2, beq-symm e e2)
+unicode_kind-symm x (ast-ClassUnicodeKind.OneLetter b) = refl
+unicode_kind-symm x (ast-ClassUnicodeKind.Named b) = refl
+unicode_kind-symm x (ast-ClassUnicodeKind.NamedValue n v e) = refl
+
+pub unicode_kind-trans : (x y z : ast-ClassUnicodeKind) → unicode_kind_eq x y ≡ true
+    → unicode_kind_eq y z ≡ true → unicode_kind_eq x z ≡ true
+unicode_kind-trans (ast-ClassUnicodeKind.OneLetter a) (ast-ClassUnicodeKind.OneLetter b)
+    (ast-ClassUnicodeKind.OneLetter c) p q = eqb-trans a b c p q
+unicode_kind-trans (ast-ClassUnicodeKind.Named a) (ast-ClassUnicodeKind.Named b)
+    (ast-ClassUnicodeKind.Named c) p q = text-trans a b c p q
+unicode_kind-trans (ast-ClassUnicodeKind.NamedValue n v e) (ast-ClassUnicodeKind.NamedValue n2 v2 e2)
+    (ast-ClassUnicodeKind.NamedValue n3 v3 e3) p q =
+    let pp = and3 (cmp.text_eq n n2) (cmp.text_eq v v2) (beq e e2) p in
+    let qq = and3 (cmp.text_eq n2 n3) (cmp.text_eq v2 v3) (beq e2 e3) q in
+    and3-i (cmp.text_eq n n3) (cmp.text_eq v v3) (beq e e3)
+      (text-trans n n2 n3 pp.0 qq.0) (text-trans v v2 v3 pp.1 qq.1) (beq-trans e e2 e3 pp.2 qq.2)
+unicode_kind-trans x y (ast-ClassUnicodeKind.OneLetter c) p q = absurd (grind only (p, q))
+unicode_kind-trans x y (ast-ClassUnicodeKind.Named c) p q = absurd (grind only (p, q))
+unicode_kind-trans x y (ast-ClassUnicodeKind.NamedValue n v e) p q = absurd (grind only (p, q))
+
+pub unicode_kind-equal : cmp.IsEquivalence unicode_kind_eq
+unicode_kind-equal = partial_laws.to_equivalence
+  (record { symm = unicode_kind-symm; trans = unicode_kind-trans; }) unicode_kind-refl
+
+pub unicode-equal : cmp.IsEquivalence unicode_eq
+unicode-equal = laws.both_equal
+  (laws.both_equal (laws.equal_on (λ (l : ast-ClassUnicode). l.span) span-equal)
+    (laws.equal_on (λ (l : ast-ClassUnicode). l.negated) bool-equal))
+  (laws.equal_on (λ (l : ast-ClassUnicode). l.kind) unicode_kind-equal)
+
+pub flags-refl : (x : List ast-FlagItem) → flags_eq x x ≡ true
+flags-refl [] = refl
+flags-refl (f ∷ rest) = and-i (eqb (flag_item_code f) (flag_item_code f)) (flags_eq rest rest)
+  (eqb-refl (flag_item_code f)) (flags-refl rest)
+
+pub flags-symm : (x y : List ast-FlagItem) → flags_eq x y ≡ flags_eq y x
+flags-symm [] [] = refl
+flags-symm (f ∷ rest) (f2 ∷ rest2) = grind (eqb-symm (flag_item_code f) (flag_item_code f2), flags-symm rest rest2)
+flags-symm y [] = refl
+flags-symm y (f ∷ rest) = refl
+
+pub flags-trans : (x y z : List ast-FlagItem) → flags_eq x y ≡ true → flags_eq y z ≡ true → flags_eq x z ≡ true
+flags-trans [] [] z p q = q
+flags-trans (f ∷ rest) (f2 ∷ rest2) (f3 ∷ rest3) p q =
+    and-i (eqb (flag_item_code f) (flag_item_code f3)) (flags_eq rest rest3)
+      (eqb-trans (flag_item_code f) (flag_item_code f2) (flag_item_code f3)
+        (and-l (eqb (flag_item_code f) (flag_item_code f2)) (flags_eq rest rest2) p)
+        (and-l (eqb (flag_item_code f2) (flag_item_code f3)) (flags_eq rest2 rest3) q))
+      (flags-trans rest rest2 rest3
+        (and-r (eqb (flag_item_code f) (flag_item_code f2)) (flags_eq rest rest2) p)
+        (and-r (eqb (flag_item_code f2) (flag_item_code f3)) (flags_eq rest2 rest3) q))
+flags-trans x y [] p q = absurd (grind only (p, q))
+flags-trans x y (f ∷ rest) p q = absurd (grind only (p, q))
+
+pub flags-equal : cmp.IsEquivalence flags_eq
+flags-equal = partial_laws.to_equivalence (record { symm = flags-symm; trans = flags-trans; }) flags-refl
+
+pub rkind-refl : (x : ast-RepetitionKind) → repetition_kind_eq x x ≡ true
+rkind-refl ast-RepetitionKind.ZeroOrOne = refl
+rkind-refl ast-RepetitionKind.ZeroOrMore = refl
+rkind-refl ast-RepetitionKind.OneOrMore = refl
+rkind-refl (ast-RepetitionKind.Exactly a) = eqb-refl a
+rkind-refl (ast-RepetitionKind.AtLeast a) = eqb-refl a
+rkind-refl (ast-RepetitionKind.Bounded a b) = grind (eqb-refl a, eqb-refl b)
+
+pub rkind-symm : (x y : ast-RepetitionKind) → repetition_kind_eq x y ≡ repetition_kind_eq y x
+rkind-symm ast-RepetitionKind.ZeroOrOne ast-RepetitionKind.ZeroOrOne = refl
+rkind-symm ast-RepetitionKind.ZeroOrMore ast-RepetitionKind.ZeroOrMore = refl
+rkind-symm ast-RepetitionKind.OneOrMore ast-RepetitionKind.OneOrMore = refl
+rkind-symm (ast-RepetitionKind.Exactly a) (ast-RepetitionKind.Exactly a2) = eqb-symm a a2
+rkind-symm (ast-RepetitionKind.AtLeast a) (ast-RepetitionKind.AtLeast a2) = eqb-symm a a2
+rkind-symm (ast-RepetitionKind.Bounded a b) (ast-RepetitionKind.Bounded a2 b2) = grind (eqb-symm a a2, eqb-symm b b2)
+rkind-symm x ast-RepetitionKind.ZeroOrOne = refl
+rkind-symm x ast-RepetitionKind.ZeroOrMore = refl
+rkind-symm x ast-RepetitionKind.OneOrMore = refl
+rkind-symm x (ast-RepetitionKind.Exactly a) = refl
+rkind-symm x (ast-RepetitionKind.AtLeast a) = refl
+rkind-symm x (ast-RepetitionKind.Bounded a b) = refl
+
+pub rkind-trans : (x y z : ast-RepetitionKind) → repetition_kind_eq x y ≡ true → repetition_kind_eq y z ≡ true
+    → repetition_kind_eq x z ≡ true
+rkind-trans ast-RepetitionKind.ZeroOrOne ast-RepetitionKind.ZeroOrOne ast-RepetitionKind.ZeroOrOne p q = q
+rkind-trans ast-RepetitionKind.ZeroOrMore ast-RepetitionKind.ZeroOrMore ast-RepetitionKind.ZeroOrMore p q = q
+rkind-trans ast-RepetitionKind.OneOrMore ast-RepetitionKind.OneOrMore ast-RepetitionKind.OneOrMore p q = q
+rkind-trans (ast-RepetitionKind.Exactly a) (ast-RepetitionKind.Exactly a2) (ast-RepetitionKind.Exactly a3) p q = eqb-trans a a2 a3 p q
+rkind-trans (ast-RepetitionKind.AtLeast a) (ast-RepetitionKind.AtLeast a2) (ast-RepetitionKind.AtLeast a3) p q = eqb-trans a a2 a3 p q
+rkind-trans (ast-RepetitionKind.Bounded a b) (ast-RepetitionKind.Bounded a2 b2) (ast-RepetitionKind.Bounded a3 b3) p q = and-i (eqb a a3) (eqb b b3) (eqb-trans a a2 a3 (and-l (eqb a a2) (eqb b b2) p) (and-l (eqb a2 a3) (eqb b2 b3) q))
+      (eqb-trans b b2 b3 (and-r (eqb a a2) (eqb b b2) p) (and-r (eqb a2 a3) (eqb b2 b3) q))
+rkind-trans x y ast-RepetitionKind.ZeroOrOne p q = absurd (grind only (p, q))
+rkind-trans x y ast-RepetitionKind.ZeroOrMore p q = absurd (grind only (p, q))
+rkind-trans x y ast-RepetitionKind.OneOrMore p q = absurd (grind only (p, q))
+rkind-trans x y (ast-RepetitionKind.Exactly a) p q = absurd (grind only (p, q))
+rkind-trans x y (ast-RepetitionKind.AtLeast a) p q = absurd (grind only (p, q))
+rkind-trans x y (ast-RepetitionKind.Bounded a b) p q = absurd (grind only (p, q))
+
+pub rkind-equal : cmp.IsEquivalence repetition_kind_eq
+rkind-equal = partial_laws.to_equivalence (record { symm = rkind-symm; trans = rkind-trans; }) rkind-refl
+
+pub gkind-refl : (x : ast-GroupKind) → group_kind_eq x x ≡ true
+gkind-refl (ast-GroupKind.Capture a) = eqb-refl a
+gkind-refl (ast-GroupKind.CaptureName i n) = grind (eqb-refl i, text-refl n)
+gkind-refl (ast-GroupKind.NonCapturing a) = flags-refl a
+
+pub gkind-symm : (x y : ast-GroupKind) → group_kind_eq x y ≡ group_kind_eq y x
+gkind-symm (ast-GroupKind.Capture a) (ast-GroupKind.Capture b) = eqb-symm a b
+gkind-symm (ast-GroupKind.CaptureName i n) (ast-GroupKind.CaptureName i2 n2) = grind (eqb-symm i i2, text-symm n n2)
+gkind-symm (ast-GroupKind.NonCapturing a) (ast-GroupKind.NonCapturing b) = flags-symm a b
+gkind-symm x (ast-GroupKind.Capture b) = refl
+gkind-symm x (ast-GroupKind.CaptureName i n) = refl
+gkind-symm x (ast-GroupKind.NonCapturing b) = refl
+
+pub gkind-trans : (x y z : ast-GroupKind) → group_kind_eq x y ≡ true → group_kind_eq y z ≡ true
+    → group_kind_eq x z ≡ true
+gkind-trans (ast-GroupKind.Capture a) (ast-GroupKind.Capture b) (ast-GroupKind.Capture c) p q = eqb-trans a b c p q
+gkind-trans (ast-GroupKind.CaptureName i n) (ast-GroupKind.CaptureName i2 n2) (ast-GroupKind.CaptureName i3 n3) p q =
+    and-i (eqb i i3) (cmp.text_eq n n3)
+      (eqb-trans i i2 i3 (and-l (eqb i i2) (cmp.text_eq n n2) p) (and-l (eqb i2 i3) (cmp.text_eq n2 n3) q))
+      (text-trans n n2 n3 (and-r (eqb i i2) (cmp.text_eq n n2) p) (and-r (eqb i2 i3) (cmp.text_eq n2 n3) q))
+gkind-trans (ast-GroupKind.NonCapturing a) (ast-GroupKind.NonCapturing b) (ast-GroupKind.NonCapturing c) p q =
+    flags-trans a b c p q
+gkind-trans x y (ast-GroupKind.Capture c) p q = absurd (grind only (p, q))
+gkind-trans x y (ast-GroupKind.CaptureName i n) p q = absurd (grind only (p, q))
+gkind-trans x y (ast-GroupKind.NonCapturing c) p q = absurd (grind only (p, q))
+
+pub gkind-equal : cmp.IsEquivalence group_kind_eq
+gkind-equal = partial_laws.to_equivalence (record { symm = gkind-symm; trans = gkind-trans; }) gkind-refl
+
+-- ---- Classes, by induction on the class
+
+mutual
+  pub bracketed-refl : (x : ast-ClassBracketed) → bracketed_eq x x ≡ true
+  bracketed-refl (make s n set) = and3-i (span_eq s s) (beq n n) (node_eq set set) (span-equal.refl s) (beq-refl n) (node-refl set)
+
+  pub node-refl : (x : ast-ClassSetNode) → node_eq x x ≡ true
+  node-refl (ast-ClassSetNode.Item a) = item-refl a
+  node-refl (ast-ClassSetNode.BinaryOp k l r) =
+      and3-i (eqb (op_kind_code k) (op_kind_code k)) (node_eq l l) (node_eq r r) (eqb-refl (op_kind_code k)) (node-refl l) (node-refl r)
+
+  pub item-refl : (x : ast-ClassSetItem) → item_eq x x ≡ true
+  item-refl ast-ClassSetItem.Empty = refl
+  item-refl (ast-ClassSetItem.Literal a) = literal-equal.refl a
+  item-refl (ast-ClassSetItem.Range a b) = and-i (literal_eq a a) (literal_eq b b) (literal-equal.refl a) (literal-equal.refl b)
+  item-refl (ast-ClassSetItem.Ascii s k n) =
+      and3-i (span_eq s s) (eqb (ascii_kind_code k) (ascii_kind_code k)) (beq n n) (span-equal.refl s) (eqb-refl (ascii_kind_code k)) (beq-refl n)
+  item-refl (ast-ClassSetItem.Unicode a) = unicode-equal.refl a
+  item-refl (ast-ClassSetItem.Perl a) = perl-equal.refl a
+  item-refl (ast-ClassSetItem.Bracketed a) = bracketed-refl a
+  item-refl (ast-ClassSetItem.Union a) = items-refl a
+
+  pub items-refl : (x : ast-ClassSetItem-list) → items_eq x x ≡ true
+  items-refl ast-ClassSetItem-list-nil = refl
+  items-refl (ast-ClassSetItem-list-cons f r) = and-i (item_eq f f) (items_eq r r) (item-refl f) (items-refl r)
+
+  pub bracketed-symm : (x y : ast-ClassBracketed) → bracketed_eq x y ≡ bracketed_eq y x
+  bracketed-symm (make s n set) (make s2 n2 set2) = grind (span-equal.symm s s2, beq-symm n n2, node-symm set set2)
+
+  pub node-symm : (x y : ast-ClassSetNode) → node_eq x y ≡ node_eq y x
+  node-symm (ast-ClassSetNode.Item a) (ast-ClassSetNode.Item b) = item-symm a b
+  node-symm (ast-ClassSetNode.BinaryOp k l r) (ast-ClassSetNode.BinaryOp k2 l2 r2) =
+      grind (eqb-symm (op_kind_code k) (op_kind_code k2), node-symm l l2, node-symm r r2)
+  node-symm x (ast-ClassSetNode.Item b) = refl
+  node-symm x (ast-ClassSetNode.BinaryOp k l r) = refl
+
+  pub item-symm : (x y : ast-ClassSetItem) → item_eq x y ≡ item_eq y x
+  item-symm ast-ClassSetItem.Empty ast-ClassSetItem.Empty = refl
+  item-symm (ast-ClassSetItem.Literal a) (ast-ClassSetItem.Literal b) = literal-equal.symm a b
+  item-symm (ast-ClassSetItem.Range a b) (ast-ClassSetItem.Range a2 b2) =
+      grind (literal-equal.symm a a2, literal-equal.symm b b2)
+  item-symm (ast-ClassSetItem.Ascii s k n) (ast-ClassSetItem.Ascii s2 k2 n2) =
+      grind (span-equal.symm s s2, eqb-symm (ascii_kind_code k) (ascii_kind_code k2), beq-symm n n2)
+  item-symm (ast-ClassSetItem.Unicode a) (ast-ClassSetItem.Unicode b) = unicode-equal.symm a b
+  item-symm (ast-ClassSetItem.Perl a) (ast-ClassSetItem.Perl b) = perl-equal.symm a b
+  item-symm (ast-ClassSetItem.Bracketed a) (ast-ClassSetItem.Bracketed b) = bracketed-symm a b
+  item-symm (ast-ClassSetItem.Union a) (ast-ClassSetItem.Union b) = items-symm a b
+  item-symm x ast-ClassSetItem.Empty = refl
+  item-symm x (ast-ClassSetItem.Literal a) = refl
+  item-symm x (ast-ClassSetItem.Range a b) = refl
+  item-symm x (ast-ClassSetItem.Ascii a b c) = refl
+  item-symm x (ast-ClassSetItem.Unicode a) = refl
+  item-symm x (ast-ClassSetItem.Perl a) = refl
+  item-symm x (ast-ClassSetItem.Bracketed a) = refl
+  item-symm x (ast-ClassSetItem.Union a) = refl
+
+  pub items-symm : (x y : ast-ClassSetItem-list) → items_eq x y ≡ items_eq y x
+  items-symm ast-ClassSetItem-list-nil ast-ClassSetItem-list-nil = refl
+  items-symm (ast-ClassSetItem-list-cons f r) (ast-ClassSetItem-list-cons f2 r2) = grind (item-symm f f2, items-symm r r2)
+  items-symm y ast-ClassSetItem-list-nil = refl
+  items-symm y (ast-ClassSetItem-list-cons f r) = refl
+
+  pub bracketed-trans : (x y z : ast-ClassBracketed) → bracketed_eq x y ≡ true → bracketed_eq y z ≡ true
+      → bracketed_eq x z ≡ true
+  bracketed-trans (make s n set) (make s2 n2 set2) (make s3 n3 set3) p q =
+      let pp = and3 (span_eq s s2) (beq n n2) (node_eq set set2) p in
+      let qq = and3 (span_eq s2 s3) (beq n2 n3) (node_eq set2 set3) q in
+      and3-i (span_eq s s3) (beq n n3) (node_eq set set3)
+        (tr span-equal s s2 s3 pp.0 qq.0) (beq-trans n n2 n3 pp.1 qq.1) (node-trans set set2 set3 pp.2 qq.2)
+
+  pub node-trans : (x y z : ast-ClassSetNode) → node_eq x y ≡ true → node_eq y z ≡ true → node_eq x z ≡ true
+  node-trans (ast-ClassSetNode.Item a) (ast-ClassSetNode.Item b) (ast-ClassSetNode.Item c) p q = item-trans a b c p q
+  node-trans (ast-ClassSetNode.BinaryOp k l r) (ast-ClassSetNode.BinaryOp k2 l2 r2) (ast-ClassSetNode.BinaryOp k3 l3 r3) p q =
+      let pp = and3 (eqb (op_kind_code k) (op_kind_code k2)) (node_eq l l2) (node_eq r r2) p in
+      let qq = and3 (eqb (op_kind_code k2) (op_kind_code k3)) (node_eq l2 l3) (node_eq r2 r3) q in
+      and3-i (eqb (op_kind_code k) (op_kind_code k3)) (node_eq l l3) (node_eq r r3)
+        (eqb-trans (op_kind_code k) (op_kind_code k2) (op_kind_code k3) pp.0 qq.0)
+        (node-trans l l2 l3 pp.1 qq.1) (node-trans r r2 r3 pp.2 qq.2)
+  node-trans x y (ast-ClassSetNode.Item c) p q = absurd (grind only (p, q))
+  node-trans x y (ast-ClassSetNode.BinaryOp k l r) p q = absurd (grind only (p, q))
+
+  pub item-trans : (x y z : ast-ClassSetItem) → item_eq x y ≡ true → item_eq y z ≡ true → item_eq x z ≡ true
+  item-trans ast-ClassSetItem.Empty ast-ClassSetItem.Empty ast-ClassSetItem.Empty p q = refl
+  item-trans (ast-ClassSetItem.Literal a) (ast-ClassSetItem.Literal b) (ast-ClassSetItem.Literal c) p q =
+      tr literal-equal a b c p q
+  item-trans (ast-ClassSetItem.Range a b) (ast-ClassSetItem.Range a2 b2) (ast-ClassSetItem.Range a3 b3) p q =
+      and-i (literal_eq a a3) (literal_eq b b3)
+        (tr literal-equal a a2 a3 (and-l (literal_eq a a2) (literal_eq b b2) p) (and-l (literal_eq a2 a3) (literal_eq b2 b3) q))
+        (tr literal-equal b b2 b3 (and-r (literal_eq a a2) (literal_eq b b2) p) (and-r (literal_eq a2 a3) (literal_eq b2 b3) q))
+  item-trans (ast-ClassSetItem.Ascii s k n) (ast-ClassSetItem.Ascii s2 k2 n2) (ast-ClassSetItem.Ascii s3 k3 n3) p q =
+      let pp = and3 (span_eq s s2) (eqb (ascii_kind_code k) (ascii_kind_code k2)) (beq n n2) p in
+      let qq = and3 (span_eq s2 s3) (eqb (ascii_kind_code k2) (ascii_kind_code k3)) (beq n2 n3) q in
+      and3-i (span_eq s s3) (eqb (ascii_kind_code k) (ascii_kind_code k3)) (beq n n3)
+        (tr span-equal s s2 s3 pp.0 qq.0)
+        (eqb-trans (ascii_kind_code k) (ascii_kind_code k2) (ascii_kind_code k3) pp.1 qq.1)
+        (beq-trans n n2 n3 pp.2 qq.2)
+  item-trans (ast-ClassSetItem.Unicode a) (ast-ClassSetItem.Unicode b) (ast-ClassSetItem.Unicode c) p q =
+      tr unicode-equal a b c p q
+  item-trans (ast-ClassSetItem.Perl a) (ast-ClassSetItem.Perl b) (ast-ClassSetItem.Perl c) p q = tr perl-equal a b c p q
+  item-trans (ast-ClassSetItem.Bracketed a) (ast-ClassSetItem.Bracketed b) (ast-ClassSetItem.Bracketed c) p q =
+      bracketed-trans a b c p q
+  item-trans (ast-ClassSetItem.Union a) (ast-ClassSetItem.Union b) (ast-ClassSetItem.Union c) p q = items-trans a b c p q
+  item-trans x y ast-ClassSetItem.Empty p q = absurd (grind only (p, q))
+  item-trans x y (ast-ClassSetItem.Literal a) p q = absurd (grind only (p, q))
+  item-trans x y (ast-ClassSetItem.Range a b) p q = absurd (grind only (p, q))
+  item-trans x y (ast-ClassSetItem.Ascii a b c) p q = absurd (grind only (p, q))
+  item-trans x y (ast-ClassSetItem.Unicode a) p q = absurd (grind only (p, q))
+  item-trans x y (ast-ClassSetItem.Perl a) p q = absurd (grind only (p, q))
+  item-trans x y (ast-ClassSetItem.Bracketed a) p q = absurd (grind only (p, q))
+  item-trans x y (ast-ClassSetItem.Union a) p q = absurd (grind only (p, q))
+
+  pub items-trans : (x y z : ast-ClassSetItem-list) → items_eq x y ≡ true → items_eq y z ≡ true → items_eq x z ≡ true
+  items-trans ast-ClassSetItem-list-nil ast-ClassSetItem-list-nil z p q = q
+  items-trans (ast-ClassSetItem-list-cons f r) (ast-ClassSetItem-list-cons f2 r2) (ast-ClassSetItem-list-cons f3 r3) p q =
+      and-i (item_eq f f3) (items_eq r r3)
+        (item-trans f f2 f3 (and-l (item_eq f f2) (items_eq r r2) p) (and-l (item_eq f2 f3) (items_eq r2 r3) q))
+        (items-trans r r2 r3 (and-r (item_eq f f2) (items_eq r r2) p) (and-r (item_eq f2 f3) (items_eq r2 r3) q))
+  items-trans x y ast-ClassSetItem-list-nil p q = absurd (grind only (p, q))
+  items-trans x y (ast-ClassSetItem-list-cons f r) p q = absurd (grind only (p, q))
+
+pub bracketed-equal : cmp.IsEquivalence bracketed_eq
+bracketed-equal = partial_laws.to_equivalence (record { symm = bracketed-symm; trans = bracketed-trans; }) bracketed-refl
+
+pub node-equal : cmp.IsEquivalence node_eq
+node-equal = partial_laws.to_equivalence (record { symm = node-symm; trans = node-trans; }) node-refl
+
+pub item-equal : cmp.IsEquivalence item_eq
+item-equal = partial_laws.to_equivalence (record { symm = item-symm; trans = item-trans; }) item-refl
+
+-- ---- Syntax trees, by induction on the tree
+
+mutual
+  pub ast-refl : (x : ast-Ast) → ast_eq x x ≡ true
+  ast-refl ast-Ast.Empty = refl
+  ast-refl (ast-Ast.Flags a) = flags-equal.refl a
+  ast-refl (ast-Ast.Literal a) = literal-equal.refl a
+  ast-refl (ast-Ast.Dot a) = span-equal.refl a
+  ast-refl (ast-Ast.Assertion a) = eqb-refl (assertion_code a)
+  ast-refl (ast-Ast.ClassPerl a) = perl-equal.refl a
+  ast-refl (ast-Ast.ClassUnicode a) = unicode-equal.refl a
+  ast-refl (ast-Ast.ClassBracketed a) = bracketed-equal.refl a
+  ast-refl (ast-Ast.Repetition a) = repetition-refl a
+  ast-refl (ast-Ast.Group a) = group-refl a
+  ast-refl (Alternation a) = asts-refl a
+  ast-refl (ast-Ast.Concat a) = asts-refl a
+
+  pub repetition-refl : (x : ast-Repetition) → repetition_eq x x ≡ true
+  repetition-refl (ast-Repetition::make k g sub) =
+      and3-i (repetition_kind_eq k k) (beq g g) (ast_eq sub sub) (rkind-refl k) (beq-refl g) (ast-refl sub)
+
+  pub group-refl : (x : ast-Group) → group_eq x x ≡ true
+  group-refl (ast-Group::make k sub) = and-i (group_kind_eq k k) (ast_eq sub sub) (gkind-refl k) (ast-refl sub)
+
+  pub asts-refl : (x : ast-Ast-list) → asts_eq x x ≡ true
+  asts-refl ast-Ast-list-nil = refl
+  asts-refl (ast-Ast-list-cons f r) = and-i (ast_eq f f) (asts_eq r r) (ast-refl f) (asts-refl r)
+
+  pub ast-symm : (x y : ast-Ast) → ast_eq x y ≡ ast_eq y x
+  ast-symm ast-Ast.Empty ast-Ast.Empty = refl
+  ast-symm (ast-Ast.Flags a) (ast-Ast.Flags a2) = flags-equal.symm a a2
+  ast-symm (ast-Ast.Literal a) (ast-Ast.Literal a2) = literal-equal.symm a a2
+  ast-symm (ast-Ast.Dot a) (ast-Ast.Dot a2) = span-equal.symm a a2
+  ast-symm (ast-Ast.Assertion a) (ast-Ast.Assertion a2) = eqb-symm (assertion_code a) (assertion_code a2)
+  ast-symm (ast-Ast.ClassPerl a) (ast-Ast.ClassPerl a2) = perl-equal.symm a a2
+  ast-symm (ast-Ast.ClassUnicode a) (ast-Ast.ClassUnicode a2) = unicode-equal.symm a a2
+  ast-symm (ast-Ast.ClassBracketed a) (ast-Ast.ClassBracketed a2) = bracketed-equal.symm a a2
+  ast-symm (ast-Ast.Repetition a) (ast-Ast.Repetition a2) = repetition-symm a a2
+  ast-symm (ast-Ast.Group a) (ast-Ast.Group a2) = group-symm a a2
+  ast-symm (Alternation a) (Alternation a2) = asts-symm a a2
+  ast-symm (ast-Ast.Concat a) (ast-Ast.Concat a2) = asts-symm a a2
+  ast-symm x ast-Ast.Empty = refl
+  ast-symm x (ast-Ast.Flags a) = refl
+  ast-symm x (ast-Ast.Literal a) = refl
+  ast-symm x (ast-Ast.Dot a) = refl
+  ast-symm x (ast-Ast.Assertion a) = refl
+  ast-symm x (ast-Ast.ClassPerl a) = refl
+  ast-symm x (ast-Ast.ClassUnicode a) = refl
+  ast-symm x (ast-Ast.ClassBracketed a) = refl
+  ast-symm x (ast-Ast.Repetition a) = refl
+  ast-symm x (ast-Ast.Group a) = refl
+  ast-symm x (Alternation a) = refl
+  ast-symm x (ast-Ast.Concat a) = refl
+
+  pub repetition-symm : (x y : ast-Repetition) → repetition_eq x y ≡ repetition_eq y x
+  repetition-symm (ast-Repetition::make k g sub) (ast-Repetition::make k2 g2 sub2) =
+      grind (rkind-symm k k2, beq-symm g g2, ast-symm sub sub2)
+
+  pub group-symm : (x y : ast-Group) → group_eq x y ≡ group_eq y x
+  group-symm (ast-Group::make k sub) (ast-Group::make k2 sub2) = grind (gkind-symm k k2, ast-symm sub sub2)
+
+  pub asts-symm : (x y : ast-Ast-list) → asts_eq x y ≡ asts_eq y x
+  asts-symm ast-Ast-list-nil ast-Ast-list-nil = refl
+  asts-symm (ast-Ast-list-cons f r) (ast-Ast-list-cons f2 r2) = grind (ast-symm f f2, asts-symm r r2)
+  asts-symm y ast-Ast-list-nil = refl
+  asts-symm y (ast-Ast-list-cons f r) = refl
+
+  pub ast-trans : (x y z : ast-Ast) → ast_eq x y ≡ true → ast_eq y z ≡ true → ast_eq x z ≡ true
+  ast-trans ast-Ast.Empty ast-Ast.Empty ast-Ast.Empty p q = refl
+  ast-trans (ast-Ast.Flags a) (ast-Ast.Flags a2) (ast-Ast.Flags a3) p q = tr flags-equal a a2 a3 p q
+  ast-trans (ast-Ast.Literal a) (ast-Ast.Literal a2) (ast-Ast.Literal a3) p q = tr literal-equal a a2 a3 p q
+  ast-trans (ast-Ast.Dot a) (ast-Ast.Dot a2) (ast-Ast.Dot a3) p q = tr span-equal a a2 a3 p q
+  ast-trans (ast-Ast.Assertion a) (ast-Ast.Assertion a2) (ast-Ast.Assertion a3) p q = eqb-trans (assertion_code a) (assertion_code a2) (assertion_code a3) p q
+  ast-trans (ast-Ast.ClassPerl a) (ast-Ast.ClassPerl a2) (ast-Ast.ClassPerl a3) p q = tr perl-equal a a2 a3 p q
+  ast-trans (ast-Ast.ClassUnicode a) (ast-Ast.ClassUnicode a2) (ast-Ast.ClassUnicode a3) p q = tr unicode-equal a a2 a3 p q
+  ast-trans (ast-Ast.ClassBracketed a) (ast-Ast.ClassBracketed a2) (ast-Ast.ClassBracketed a3) p q = tr bracketed-equal a a2 a3 p q
+  ast-trans (ast-Ast.Repetition a) (ast-Ast.Repetition a2) (ast-Ast.Repetition a3) p q = repetition-trans a a2 a3 p q
+  ast-trans (ast-Ast.Group a) (ast-Ast.Group a2) (ast-Ast.Group a3) p q = group-trans a a2 a3 p q
+  ast-trans (Alternation a) (Alternation a2) (Alternation a3) p q = asts-trans a a2 a3 p q
+  ast-trans (ast-Ast.Concat a) (ast-Ast.Concat a2) (ast-Ast.Concat a3) p q = asts-trans a a2 a3 p q
+  ast-trans x y ast-Ast.Empty p q = absurd (grind only (p, q))
+  ast-trans x y (ast-Ast.Flags a) p q = absurd (grind only (p, q))
+  ast-trans x y (ast-Ast.Literal a) p q = absurd (grind only (p, q))
+  ast-trans x y (ast-Ast.Dot a) p q = absurd (grind only (p, q))
+  ast-trans x y (ast-Ast.Assertion a) p q = absurd (grind only (p, q))
+  ast-trans x y (ast-Ast.ClassPerl a) p q = absurd (grind only (p, q))
+  ast-trans x y (ast-Ast.ClassUnicode a) p q = absurd (grind only (p, q))
+  ast-trans x y (ast-Ast.ClassBracketed a) p q = absurd (grind only (p, q))
+  ast-trans x y (ast-Ast.Repetition a) p q = absurd (grind only (p, q))
+  ast-trans x y (ast-Ast.Group a) p q = absurd (grind only (p, q))
+  ast-trans x y (Alternation a) p q = absurd (grind only (p, q))
+  ast-trans x y (ast-Ast.Concat a) p q = absurd (grind only (p, q))
+
+  pub repetition-trans : (x y z : ast-Repetition) → repetition_eq x y ≡ true → repetition_eq y z ≡ true
+      → repetition_eq x z ≡ true
+  repetition-trans (ast-Repetition::make k g sub) (ast-Repetition::make k2 g2 sub2) (ast-Repetition::make k3 g3 sub3) p q =
+      let pp = and3 (repetition_kind_eq k k2) (beq g g2) (ast_eq sub sub2) p in
+      let qq = and3 (repetition_kind_eq k2 k3) (beq g2 g3) (ast_eq sub2 sub3) q in
+      and3-i (repetition_kind_eq k k3) (beq g g3) (ast_eq sub sub3)
+        (rkind-trans k k2 k3 pp.0 qq.0) (beq-trans g g2 g3 pp.1 qq.1) (ast-trans sub sub2 sub3 pp.2 qq.2)
+
+  pub group-trans : (x y z : ast-Group) → group_eq x y ≡ true → group_eq y z ≡ true → group_eq x z ≡ true
+  group-trans (ast-Group::make k sub) (ast-Group::make k2 sub2) (ast-Group::make k3 sub3) p q =
+      and-i (group_kind_eq k k3) (ast_eq sub sub3)
+        (gkind-trans k k2 k3 (and-l (group_kind_eq k k2) (ast_eq sub sub2) p) (and-l (group_kind_eq k2 k3) (ast_eq sub2 sub3) q))
+        (ast-trans sub sub2 sub3 (and-r (group_kind_eq k k2) (ast_eq sub sub2) p) (and-r (group_kind_eq k2 k3) (ast_eq sub2 sub3) q))
+
+  pub asts-trans : (x y z : ast-Ast-list) → asts_eq x y ≡ true → asts_eq y z ≡ true → asts_eq x z ≡ true
+  asts-trans ast-Ast-list-nil ast-Ast-list-nil z p q = q
+  asts-trans (ast-Ast-list-cons f r) (ast-Ast-list-cons f2 r2) (ast-Ast-list-cons f3 r3) p q =
+      and-i (ast_eq f f3) (asts_eq r r3)
+        (ast-trans f f2 f3 (and-l (ast_eq f f2) (asts_eq r r2) p) (and-l (ast_eq f2 f3) (asts_eq r2 r3) q))
+        (asts-trans r r2 r3 (and-r (ast_eq f f2) (asts_eq r r2) p) (and-r (ast_eq f2 f3) (asts_eq r2 r3) q))
+  asts-trans x y ast-Ast-list-nil p q = absurd (grind only (p, q))
+  asts-trans x y (ast-Ast-list-cons f r) p q = absurd (grind only (p, q))
+
+pub ast-equal : cmp.IsEquivalence ast_eq
+ast-equal = partial_laws.to_equivalence (record { symm = ast-symm; trans = ast-trans; }) ast-refl
+
+pub repetition-equal : cmp.IsEquivalence repetition_eq
+repetition-equal = partial_laws.to_equivalence (record { symm = repetition-symm; trans = repetition-trans; }) repetition-refl
+
+pub group-equal : cmp.IsEquivalence group_eq
+group-equal = partial_laws.to_equivalence (record { symm = group-symm; trans = group-trans; }) group-refl
+
+pub ast-partly_equal : cmp.IsPartialEquivalence ast_eq
+ast-partly_equal = partial_laws.of_equivalence ast-equal
+
+pub repetition-partly_equal : cmp.IsPartialEquivalence repetition_eq
+repetition-partly_equal = partial_laws.of_equivalence repetition-equal
+
+pub group-partly_equal : cmp.IsPartialEquivalence group_eq
+group-partly_equal = partial_laws.of_equivalence group-equal
+
+pub bracketed-partly_equal : cmp.IsPartialEquivalence bracketed_eq
+bracketed-partly_equal = partial_laws.of_equivalence bracketed-equal
+
+pub node-partly_equal : cmp.IsPartialEquivalence node_eq
+node-partly_equal = partial_laws.of_equivalence node-equal
+
+pub item-partly_equal : cmp.IsPartialEquivalence item_eq
+item-partly_equal = partial_laws.of_equivalence item-equal

@@ -1,159 +1,724 @@
-#![dialect(Rust)]
-//! `PartialEq` for [`Hir`], [`Lowered`] and the syntax tree's node types, written out as
-//! the derives would write them. A derived `==` on these `#[total]` types can't be
-//! total (the generic `==` of `Box` and `Vec` asks the element's `==` to end on every
-//! input), and a plain impl owes a spec of `eq` and its laws; until those are proved,
-//! these are the loose traits of the dialect, as they are in the twin.
+//! `PartialEq` and `Eq` for [`Hir`] and [`Lowered`], written out by hand. A derived
+//! `==` on these `#[total]` trees can't be total: the generic `==` of `Box` and `Vec`
+//! asks the element's `==` to end on every input. So the comparison here is a `#[total]`
+//! recursion on the size of the tree, its spec is `specs.hir_eq`, and its laws (an
+//! equivalence) are proved in `proofs/Equal.antt`.
 
-use crate::ast::{Ast, ClassBracketed, ClassSetItem, ClassSetNode, Group, Repetition};
-use crate::hir::{Hir, Lowered};
+use crate::ast::{
+    AssertionKind, Ast, ClassAsciiKind, ClassBracketed, ClassPerl, ClassPerlKind, ClassSetItem, ClassSetNode,
+    ClassSetOpKind, ClassUnicode, ClassUnicodeKind, Flag, FlagItem, Group, GroupKind, Literal, LiteralKind,
+    Repetition, RepetitionKind, Span,
+};
+use crate::class::ClassSet;
+use crate::hir::{Hir, Look, Lowered};
 
 impl PartialEq for Hir {
+    ghost eq = { λ x y. specs.hir_eq x y };
+
     fn eq(&self, other: &Hir) -> bool {
-        match (self, other) {
-            (Hir::Empty, Hir::Empty) => true,
-            (Hir::Char(a), Hir::Char(b)) => a == b,
-            (Hir::Class(a), Hir::Class(b)) => a == b,
-            (Hir::Look(a), Hir::Look(b)) => a == b,
-            (
-                Hir::Repeat {
-                    min: a_min,
-                    max: a_max,
-                    greedy: a_greedy,
-                    sub: a_sub,
-                },
-                Hir::Repeat {
-                    min: b_min,
-                    max: b_max,
-                    greedy: b_greedy,
-                    sub: b_sub,
-                },
-            ) => a_min == b_min && a_max == b_max && a_greedy == b_greedy && a_sub == b_sub,
-            (
-                Hir::Capture {
-                    index: a_index,
-                    name: a_name,
-                    sub: a_sub,
-                },
-                Hir::Capture {
-                    index: b_index,
-                    name: b_name,
-                    sub: b_sub,
-                },
-            ) => a_index == b_index && a_name == b_name && a_sub == b_sub,
-            (Hir::Concat(a), Hir::Concat(b)) => a == b,
-            (Hir::Alt(a), Hir::Alt(b)) => a == b,
-            _ => false,
-        }
+        same_hir(self, other)
     }
 }
 
 impl Eq for Hir {}
 
 impl PartialEq for Lowered {
+    ghost eq = { λ x y. specs.lowered_eq x y };
+
     fn eq(&self, other: &Lowered) -> bool {
-        self.hir == other.hir && self.classes == other.classes
+        same_hir(&self.hir, &other.hir) && same_classes(&self.classes, &other.classes)
     }
 }
 
 impl Eq for Lowered {}
 
-impl PartialEq for Ast {
-    fn eq(&self, other: &Ast) -> bool {
-        match (self, other) {
-            (Ast::Empty, Ast::Empty) => true,
-            (Ast::Flags(a), Ast::Flags(b)) => a == b,
-            (Ast::Literal(a), Ast::Literal(b)) => a == b,
-            (Ast::Dot(a), Ast::Dot(b)) => a == b,
-            (Ast::Assertion(a), Ast::Assertion(b)) => a == b,
-            (Ast::ClassPerl(a), Ast::ClassPerl(b)) => a == b,
-            (Ast::ClassUnicode(a), Ast::ClassUnicode(b)) => a == b,
-            (Ast::ClassBracketed(a), Ast::ClassBracketed(b)) => a == b,
-            (Ast::Repetition(a), Ast::Repetition(b)) => a == b,
-            (Ast::Group(a), Ast::Group(b)) => a == b,
-            (Ast::Alternation(a), Ast::Alternation(b)) => a == b,
-            (Ast::Concat(a), Ast::Concat(b)) => a == b,
+/// A number for each assertion, different for different assertions.
+#[total]
+fn look_code(look: Look) -> u32
+    ensures code { result ≡ specs.look_code look }
+{
+    match look {
+        Look::Start => 0,
+        Look::End => 1,
+        Look::StartLf => 2,
+        Look::EndLf => 3,
+        Look::StartCrlf => 4,
+        Look::EndCrlf => 5,
+        Look::Word { unicode } => 6 + bit(unicode),
+        Look::NotWord { unicode } => 8 + bit(unicode),
+        Look::WordStart { unicode } => 10 + bit(unicode),
+        Look::WordEnd { unicode } => 12 + bit(unicode),
+        Look::WordStartHalf { unicode } => 14 + bit(unicode),
+        Look::WordEndHalf { unicode } => 16 + bit(unicode),
+    }
+}
+
+#[total]
+fn bit(b: bool) -> u32
+    ensures value { result ≡ cond b 1 0 }
+{
+    if b { 1 } else { 0 }
+}
+
+/// Two optional bounds are equal.
+#[total]
+fn same_max(a: Option<u32>, b: Option<u32>) -> bool
+    ensures same { result ≡ specs.opt_eqb a b }
+{
+    match a {
+        None => b.is_none(),
+        Some(x) => match b {
+            None => false,
+            Some(y) => x == y,
+        },
+    }
+}
+
+/// Two optional names are equal.
+#[total]
+fn same_name(a: &Option<String>, b: &Option<String>) -> bool
+    ensures same { result ≡ specs.opt_text_eq a.now b.now }
+{
+    match a {
+        None => b.is_none(),
+        Some(x) => match b {
+            None => false,
+            Some(y) => x.as_str() == y.as_str(),
+        },
+    }
+}
+
+/// `==` on lowered patterns.
+#[total]
+fn same_hir(a: &Hir, b: &Hir) -> bool
+    ensures same { result ≡ specs.hir_eq a.now b.now }
+{
+    match a {
+        Hir::Empty => match b {
+            Hir::Empty => true,
             _ => false,
+        },
+        Hir::Char(x) => match b {
+            Hir::Char(y) => *x == *y,
+            _ => false,
+        },
+        Hir::Class(x) => match b {
+            Hir::Class(y) => *x == *y,
+            _ => false,
+        },
+        Hir::Look(x) => match b {
+            Hir::Look(y) => look_code(*x) == look_code(*y),
+            _ => false,
+        },
+        Hir::Repeat { min, max, greedy, sub } => match b {
+            Hir::Repeat { min: min2, max: max2, greedy: greedy2, sub: sub2 } => {
+                *min == *min2 && same_max(*max, *max2) && *greedy == *greedy2 && same_hir(sub, sub2)
+            }
+            _ => false,
+        },
+        Hir::Capture { index, name, sub } => match b {
+            Hir::Capture { index: index2, name: name2, sub: sub2 } => {
+                *index == *index2 && same_name(name, name2) && same_hir(sub, sub2)
+            }
+            _ => false,
+        },
+        Hir::Concat(parts) => match b {
+            Hir::Concat(parts2) => same_hirs(parts, parts2),
+            _ => false,
+        },
+        Hir::Alt(branches) => match b {
+            Hir::Alt(branches2) => same_hirs(branches, branches2),
+            _ => false,
+        },
+    }
+}
+
+/// `==` on two lists of nodes, element by element.
+#[total]
+fn same_hirs(a: &[Hir], b: &[Hir]) -> bool
+    ensures same { result ≡ specs.hir_list_eq a.now b.now }
+{
+    let mut rest = a;
+    let mut rest2 = b;
+    'parts: loop {
+        match rest.split_first() {
+            None => {
+                return match rest2.split_first() {
+                    None => true,
+                    Some(_) => false,
+                };
+            }
+            Some((first, tail)) => match rest2.split_first() {
+                None => return false,
+                Some((first2, tail2)) => {
+                    if !same_hir(first, first2) {
+                        return false;
+                    }
+                    rest = tail;
+                    rest2 = tail2;
+                }
+            },
         }
+    }
+}
+
+/// `==` on two lists of classes, as the derived `==` of `ClassSet` compares them.
+#[total]
+fn same_classes(a: &[ClassSet], b: &[ClassSet]) -> bool
+    ensures same { result ≡ specs.classes_eq a.now b.now }
+{
+    let mut rest = a;
+    let mut rest2 = b;
+    'classes: loop {
+        match rest.split_first() {
+            None => {
+                return match rest2.split_first() {
+                    None => true,
+                    Some(_) => false,
+                };
+            }
+            Some((first, tail)) => match rest2.split_first() {
+                None => return false,
+                Some((first2, tail2)) => {
+                    if !same_ranges(&first.ranges, &first2.ranges) {
+                        return false;
+                    }
+                    rest = tail;
+                    rest2 = tail2;
+                }
+            },
+        }
+    }
+}
+
+/// `==` on two lists of ranges.
+#[total]
+fn same_ranges(a: &[(u32, u32)], b: &[(u32, u32)]) -> bool
+    ensures same { result ≡ specs.ranges_eq a.now b.now }
+{
+    let mut rest = a;
+    let mut rest2 = b;
+    'ranges: loop {
+        match rest.split_first() {
+            None => {
+                return match rest2.split_first() {
+                    None => true,
+                    Some(_) => false,
+                };
+            }
+            Some((first, tail)) => match rest2.split_first() {
+                None => return false,
+                Some((first2, tail2)) => {
+                    if !(first.0 == first2.0 && first.1 == first2.1) {
+                        return false;
+                    }
+                    rest = tail;
+                    rest2 = tail2;
+                }
+            },
+        }
+    }
+}
+
+// ---- The syntax tree
+
+impl PartialEq for Ast {
+    ghost eq = { λ x y. specs.ast_eq x y };
+
+    fn eq(&self, other: &Ast) -> bool {
+        same_ast(self, other)
     }
 }
 
 impl Eq for Ast {}
 
 impl PartialEq for Repetition {
+    ghost eq = { λ x y. specs.repetition_eq x y };
+
     fn eq(&self, other: &Repetition) -> bool {
-        self.kind == other.kind && self.greedy == other.greedy && self.ast == other.ast
+        same_repetition(self, other)
     }
 }
 
 impl Eq for Repetition {}
 
 impl PartialEq for Group {
+    ghost eq = { λ x y. specs.group_eq x y };
+
     fn eq(&self, other: &Group) -> bool {
-        self.kind == other.kind && self.ast == other.ast
+        same_group(self, other)
     }
 }
 
 impl Eq for Group {}
 
 impl PartialEq for ClassBracketed {
+    ghost eq = { λ x y. specs.bracketed_eq x y };
+
     fn eq(&self, other: &ClassBracketed) -> bool {
-        self.span == other.span && self.negated == other.negated && self.set == other.set
+        same_bracketed(self, other)
     }
 }
 
 impl Eq for ClassBracketed {}
 
 impl PartialEq for ClassSetNode {
+    ghost eq = { λ x y. specs.node_eq x y };
+
     fn eq(&self, other: &ClassSetNode) -> bool {
-        match (self, other) {
-            (ClassSetNode::Item(a), ClassSetNode::Item(b)) => a == b,
-            (
-                ClassSetNode::BinaryOp {
-                    kind: a_kind,
-                    lhs: a_lhs,
-                    rhs: a_rhs,
-                },
-                ClassSetNode::BinaryOp {
-                    kind: b_kind,
-                    lhs: b_lhs,
-                    rhs: b_rhs,
-                },
-            ) => a_kind == b_kind && a_lhs == b_lhs && a_rhs == b_rhs,
-            _ => false,
-        }
+        same_node(self, other)
     }
 }
 
 impl Eq for ClassSetNode {}
 
 impl PartialEq for ClassSetItem {
+    ghost eq = { λ x y. specs.item_eq x y };
+
     fn eq(&self, other: &ClassSetItem) -> bool {
-        match (self, other) {
-            (ClassSetItem::Empty, ClassSetItem::Empty) => true,
-            (ClassSetItem::Literal(a), ClassSetItem::Literal(b)) => a == b,
-            (ClassSetItem::Range(a_low, a_high), ClassSetItem::Range(b_low, b_high)) => {
-                a_low == b_low && a_high == b_high
-            }
-            (
-                ClassSetItem::Ascii {
-                    span: a_span,
-                    kind: a_kind,
-                    negated: a_negated,
-                },
-                ClassSetItem::Ascii {
-                    span: b_span,
-                    kind: b_kind,
-                    negated: b_negated,
-                },
-            ) => a_span == b_span && a_kind == b_kind && a_negated == b_negated,
-            (ClassSetItem::Unicode(a), ClassSetItem::Unicode(b)) => a == b,
-            (ClassSetItem::Perl(a), ClassSetItem::Perl(b)) => a == b,
-            (ClassSetItem::Bracketed(a), ClassSetItem::Bracketed(b)) => a == b,
-            (ClassSetItem::Union(a), ClassSetItem::Union(b)) => a == b,
-            _ => false,
-        }
+        same_item(self, other)
     }
 }
 
 impl Eq for ClassSetItem {}
+
+#[total]
+fn same_span(a: Span, b: Span) -> bool
+    ensures same { result ≡ specs.span_eq a b }
+{
+    a.start == b.start && a.end == b.end
+}
+
+/// A number for each way of writing a literal.
+#[total]
+fn literal_kind_code(kind: LiteralKind) -> u32
+    ensures code { result ≡ specs.literal_kind_code kind }
+{
+    match kind {
+        LiteralKind::Verbatim => 0,
+        LiteralKind::Escaped => 1,
+        LiteralKind::Special => 2,
+        LiteralKind::HexByte => 3,
+        LiteralKind::Hex => 4,
+    }
+}
+
+#[total]
+fn same_literal(a: Literal, b: Literal) -> bool
+    ensures same { result ≡ specs.literal_eq a b }
+{
+    same_span(a.span, b.span) && literal_kind_code(a.kind) == literal_kind_code(b.kind) && a.c == b.c
+}
+
+/// A number for each assertion.
+#[total]
+fn assertion_code(kind: AssertionKind) -> u32
+    ensures code { result ≡ specs.assertion_code kind }
+{
+    match kind {
+        AssertionKind::StartLine => 0,
+        AssertionKind::EndLine => 1,
+        AssertionKind::StartText => 2,
+        AssertionKind::EndText => 3,
+        AssertionKind::WordBoundary => 4,
+        AssertionKind::NotWordBoundary => 5,
+        AssertionKind::WordStart => 6,
+        AssertionKind::WordEnd => 7,
+        AssertionKind::WordStartHalf => 8,
+        AssertionKind::WordEndHalf => 9,
+    }
+}
+
+/// A number for each Perl class.
+#[total]
+fn perl_kind_code(kind: ClassPerlKind) -> u32
+    ensures code { result ≡ specs.perl_kind_code kind }
+{
+    match kind {
+        ClassPerlKind::Digit => 0,
+        ClassPerlKind::Space => 1,
+        ClassPerlKind::Word => 2,
+    }
+}
+
+#[total]
+fn same_perl(a: ClassPerl, b: ClassPerl) -> bool
+    ensures same { result ≡ specs.perl_eq a b }
+{
+    same_span(a.span, b.span) && perl_kind_code(a.kind) == perl_kind_code(b.kind) && a.negated == b.negated
+}
+
+#[total]
+fn same_unicode_kind(a: &ClassUnicodeKind, b: &ClassUnicodeKind) -> bool
+    ensures same { result ≡ specs.unicode_kind_eq a.now b.now }
+{
+    match a {
+        ClassUnicodeKind::OneLetter(x) => match b {
+            ClassUnicodeKind::OneLetter(y) => *x == *y,
+            _ => false,
+        },
+        ClassUnicodeKind::Named(x) => match b {
+            ClassUnicodeKind::Named(y) => x.as_str() == y.as_str(),
+            _ => false,
+        },
+        ClassUnicodeKind::NamedValue { name, value, not_equal } => match b {
+            ClassUnicodeKind::NamedValue { name: name2, value: value2, not_equal: not_equal2 } => {
+                name.as_str() == name2.as_str() && value.as_str() == value2.as_str() && *not_equal == *not_equal2
+            }
+            _ => false,
+        },
+    }
+}
+
+#[total]
+fn same_unicode(a: &ClassUnicode, b: &ClassUnicode) -> bool
+    ensures same { result ≡ specs.unicode_eq a.now b.now }
+{
+    same_span(a.span, b.span) && a.negated == b.negated && same_unicode_kind(&a.kind, &b.kind)
+}
+
+/// A number for each ASCII class.
+#[total]
+fn ascii_kind_code(kind: ClassAsciiKind) -> u32
+    ensures code { result ≡ specs.ascii_kind_code kind }
+{
+    match kind {
+        ClassAsciiKind::Alnum => 0,
+        ClassAsciiKind::Alpha => 1,
+        ClassAsciiKind::Ascii => 2,
+        ClassAsciiKind::Blank => 3,
+        ClassAsciiKind::Cntrl => 4,
+        ClassAsciiKind::Digit => 5,
+        ClassAsciiKind::Graph => 6,
+        ClassAsciiKind::Lower => 7,
+        ClassAsciiKind::Print => 8,
+        ClassAsciiKind::Punct => 9,
+        ClassAsciiKind::Space => 10,
+        ClassAsciiKind::Upper => 11,
+        ClassAsciiKind::Word => 12,
+        ClassAsciiKind::Xdigit => 13,
+    }
+}
+
+/// A number for each set operation.
+#[total]
+fn op_kind_code(kind: ClassSetOpKind) -> u32
+    ensures code { result ≡ specs.op_kind_code kind }
+{
+    match kind {
+        ClassSetOpKind::Intersection => 0,
+        ClassSetOpKind::Difference => 1,
+        ClassSetOpKind::SymmetricDifference => 2,
+    }
+}
+
+/// A number for each flag.
+#[total]
+fn flag_code(kind: Flag) -> u32
+    ensures code { result ≡ specs.flag_code kind }
+{
+    match kind {
+        Flag::CaseInsensitive => 0,
+        Flag::MultiLine => 1,
+        Flag::DotMatchesNewLine => 2,
+        Flag::SwapGreed => 3,
+        Flag::Unicode => 4,
+        Flag::Crlf => 5,
+        Flag::IgnoreWhitespace => 6,
+    }
+}
+
+/// The negation is 0, and each flag one more than its number.
+#[total]
+fn flag_item_code(item: FlagItem) -> u32
+    ensures code { result ≡ specs.flag_item_code item }
+{
+    match item {
+        FlagItem::Negation => 0,
+        FlagItem::Flag(flag) => flag_code(flag) + 1,
+    }
+}
+
+/// `==` on two lists of flag items.
+#[total]
+fn same_flags(a: &[FlagItem], b: &[FlagItem]) -> bool
+    ensures same { result ≡ specs.flags_eq a.now b.now }
+{
+    let mut rest = a;
+    let mut rest2 = b;
+    'flags: loop {
+        match rest.split_first() {
+            None => {
+                return match rest2.split_first() {
+                    None => true,
+                    Some(_) => false,
+                };
+            }
+            Some((first, tail)) => match rest2.split_first() {
+                None => return false,
+                Some((first2, tail2)) => {
+                    if !(flag_item_code(*first) == flag_item_code(*first2)) {
+                        return false;
+                    }
+                    rest = tail;
+                    rest2 = tail2;
+                }
+            },
+        }
+    }
+}
+
+#[total]
+fn same_repetition_kind(a: RepetitionKind, b: RepetitionKind) -> bool
+    ensures same { result ≡ specs.repetition_kind_eq a b }
+{
+    match a {
+        RepetitionKind::ZeroOrOne => match b {
+            RepetitionKind::ZeroOrOne => true,
+            _ => false,
+        },
+        RepetitionKind::ZeroOrMore => match b {
+            RepetitionKind::ZeroOrMore => true,
+            _ => false,
+        },
+        RepetitionKind::OneOrMore => match b {
+            RepetitionKind::OneOrMore => true,
+            _ => false,
+        },
+        RepetitionKind::Exactly(n) => match b {
+            RepetitionKind::Exactly(m) => n == m,
+            _ => false,
+        },
+        RepetitionKind::AtLeast(n) => match b {
+            RepetitionKind::AtLeast(m) => n == m,
+            _ => false,
+        },
+        RepetitionKind::Bounded(n, m) => match b {
+            RepetitionKind::Bounded(n2, m2) => n == n2 && m == m2,
+            _ => false,
+        },
+    }
+}
+
+#[total]
+fn same_group_kind(a: &GroupKind, b: &GroupKind) -> bool
+    ensures same { result ≡ specs.group_kind_eq a.now b.now }
+{
+    match a {
+        GroupKind::Capture(x) => match b {
+            GroupKind::Capture(y) => *x == *y,
+            _ => false,
+        },
+        GroupKind::CaptureName { index, name } => match b {
+            GroupKind::CaptureName { index: index2, name: name2 } => {
+                *index == *index2 && name.as_str() == name2.as_str()
+            }
+            _ => false,
+        },
+        GroupKind::NonCapturing(x) => match b {
+            GroupKind::NonCapturing(y) => same_flags(x, y),
+            _ => false,
+        },
+    }
+}
+
+/// `==` on bracketed classes.
+#[total]
+fn same_bracketed(a: &ClassBracketed, b: &ClassBracketed) -> bool
+    ensures same { result ≡ specs.bracketed_eq a.now b.now }
+{
+    same_span(a.span, b.span) && a.negated == b.negated && same_node(&a.set, &b.set)
+}
+
+/// `==` on class sets.
+#[total]
+fn same_node(a: &ClassSetNode, b: &ClassSetNode) -> bool
+    ensures same { result ≡ specs.node_eq a.now b.now }
+{
+    match a {
+        ClassSetNode::Item(x) => match b {
+            ClassSetNode::Item(y) => same_item(x, y),
+            _ => false,
+        },
+        ClassSetNode::BinaryOp { kind, lhs, rhs } => match b {
+            ClassSetNode::BinaryOp { kind: kind2, lhs: lhs2, rhs: rhs2 } => {
+                op_kind_code(*kind) == op_kind_code(*kind2) && same_node(lhs, lhs2) && same_node(rhs, rhs2)
+            }
+            _ => false,
+        },
+    }
+}
+
+/// `==` on class items.
+#[total]
+fn same_item(a: &ClassSetItem, b: &ClassSetItem) -> bool
+    ensures same { result ≡ specs.item_eq a.now b.now }
+{
+    match a {
+        ClassSetItem::Empty => match b {
+            ClassSetItem::Empty => true,
+            _ => false,
+        },
+        ClassSetItem::Literal(x) => match b {
+            ClassSetItem::Literal(y) => same_literal(*x, *y),
+            _ => false,
+        },
+        ClassSetItem::Range(lo, hi) => match b {
+            ClassSetItem::Range(lo2, hi2) => same_literal(*lo, *lo2) && same_literal(*hi, *hi2),
+            _ => false,
+        },
+        ClassSetItem::Ascii { span, kind, negated } => match b {
+            ClassSetItem::Ascii { span: span2, kind: kind2, negated: negated2 } => {
+                same_span(*span, *span2) && ascii_kind_code(*kind) == ascii_kind_code(*kind2) && *negated == *negated2
+            }
+            _ => false,
+        },
+        ClassSetItem::Unicode(x) => match b {
+            ClassSetItem::Unicode(y) => same_unicode(x, y),
+            _ => false,
+        },
+        ClassSetItem::Perl(x) => match b {
+            ClassSetItem::Perl(y) => same_perl(*x, *y),
+            _ => false,
+        },
+        ClassSetItem::Bracketed(x) => match b {
+            ClassSetItem::Bracketed(y) => same_bracketed(x, y),
+            _ => false,
+        },
+        ClassSetItem::Union(x) => match b {
+            ClassSetItem::Union(y) => same_items(x, y),
+            _ => false,
+        },
+    }
+}
+
+/// `==` on two lists of class items, element by element.
+#[total]
+fn same_items(a: &[ClassSetItem], b: &[ClassSetItem]) -> bool
+    ensures same { result ≡ specs.item_list_eq a.now b.now }
+{
+    let mut rest = a;
+    let mut rest2 = b;
+    'items: loop {
+        match rest.split_first() {
+            None => {
+                return match rest2.split_first() {
+                    None => true,
+                    Some(_) => false,
+                };
+            }
+            Some((first, tail)) => match rest2.split_first() {
+                None => return false,
+                Some((first2, tail2)) => {
+                    if !(same_item(first, first2)) {
+                        return false;
+                    }
+                    rest = tail;
+                    rest2 = tail2;
+                }
+            },
+        }
+    }
+}
+
+/// `==` on syntax trees.
+#[total]
+fn same_ast(a: &Ast, b: &Ast) -> bool
+    ensures same { result ≡ specs.ast_eq a.now b.now }
+{
+    match a {
+        Ast::Empty => match b {
+            Ast::Empty => true,
+            _ => false,
+        },
+        Ast::Flags(x) => match b {
+            Ast::Flags(y) => same_flags(x, y),
+            _ => false,
+        },
+        Ast::Literal(x) => match b {
+            Ast::Literal(y) => same_literal(*x, *y),
+            _ => false,
+        },
+        Ast::Dot(x) => match b {
+            Ast::Dot(y) => same_span(*x, *y),
+            _ => false,
+        },
+        Ast::Assertion(x) => match b {
+            Ast::Assertion(y) => assertion_code(*x) == assertion_code(*y),
+            _ => false,
+        },
+        Ast::ClassPerl(x) => match b {
+            Ast::ClassPerl(y) => same_perl(*x, *y),
+            _ => false,
+        },
+        Ast::ClassUnicode(x) => match b {
+            Ast::ClassUnicode(y) => same_unicode(x, y),
+            _ => false,
+        },
+        Ast::ClassBracketed(x) => match b {
+            Ast::ClassBracketed(y) => same_bracketed(x, y),
+            _ => false,
+        },
+        Ast::Repetition(x) => match b {
+            Ast::Repetition(y) => same_repetition(x, y),
+            _ => false,
+        },
+        Ast::Group(x) => match b {
+            Ast::Group(y) => same_group(x, y),
+            _ => false,
+        },
+        Ast::Alternation(x) => match b {
+            Ast::Alternation(y) => same_asts(x, y),
+            _ => false,
+        },
+        Ast::Concat(x) => match b {
+            Ast::Concat(y) => same_asts(x, y),
+            _ => false,
+        },
+    }
+}
+
+/// `==` on repetitions.
+#[total]
+fn same_repetition(a: &Repetition, b: &Repetition) -> bool
+    ensures same { result ≡ specs.repetition_eq a.now b.now }
+{
+    same_repetition_kind(a.kind, b.kind) && a.greedy == b.greedy && same_ast(&a.ast, &b.ast)
+}
+
+/// `==` on groups.
+#[total]
+fn same_group(a: &Group, b: &Group) -> bool
+    ensures same { result ≡ specs.group_eq a.now b.now }
+{
+    same_group_kind(&a.kind, &b.kind) && same_ast(&a.ast, &b.ast)
+}
+
+/// `==` on two lists of nodes, element by element.
+#[total]
+fn same_asts(a: &[Ast], b: &[Ast]) -> bool
+    ensures same { result ≡ specs.ast_list_eq a.now b.now }
+{
+    let mut rest = a;
+    let mut rest2 = b;
+    'asts: loop {
+        match rest.split_first() {
+            None => {
+                return match rest2.split_first() {
+                    None => true,
+                    Some(_) => false,
+                };
+            }
+            Some((first, tail)) => match rest2.split_first() {
+                None => return false,
+                Some((first2, tail2)) => {
+                    if !(same_ast(first, first2)) {
+                        return false;
+                    }
+                    rest = tail;
+                    rest2 = tail2;
+                }
+            },
+        }
+    }
+}

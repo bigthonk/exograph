@@ -430,3 +430,105 @@ fn searches_across_the_generation_wrap_agree_with_the_twin() {
     }
     assert!(checked > 100, "{checked}");
 }
+
+/// Patterns whose trees differ in one leaf or one node: every kind of node, flag,
+/// assertion, class and repetition, with spans that differ in one place.
+const NEAR_PATTERNS: &[&str] = &[
+    "", "a", "b", "A", "\\x41", "\\u{41}", "\\x{41}", "\\.", "\\n", "\\t", ".", "(?s).", "^", "$",
+    "(?m)^", "(?m)$", "\\A", "\\z", "\\b", "\\B", "\\<", "\\>", "\\b{start-half}", "\\b{end-half}",
+    "(?-u)\\b", "a*", "a*?", "a+", "a+?", "a?", "a??", "a{2}", "a{3}", "a{2,}", "a{2,3}",
+    "a{2,4}", "a{2}?", "(a)", "(b)", "((a))", "(?P<n>a)", "(?P<m>a)", "(?<n>a)", "(?:a)",
+    "(?i:a)", "(?-i:a)", "(?i)a", "(?im)a", "(?mi)a", "(?i-m)a", "(?x)a", "(?R)a", "(?U)a",
+    "(?u)a", "(?s)a", "ab", "ba", "a|b", "b|a", "a|b|c", "(a|b)c", "a(b|c)", "\\d", "\\D", "\\w",
+    "\\W", "\\s", "\\S", "\\pL", "\\PL", "\\pN", "\\p{L}", "\\p{Greek}", "\\p{Script=Greek}",
+    "\\p{Script!=Greek}", "\\p{sc=Greek}", "\\P{Greek}", "[a]", "[b]", "[^a]", "[a-c]", "[a-d]",
+    "[ab]", "[ba]", "[[:alpha:]]", "[[:digit:]]", "[[:^alpha:]]", "[\\d]", "[\\D]", "[\\pL]",
+    "[\\p{Greek}]", "[a&&b]", "[a--b]", "[a~~b]", "[a&&[b]]", "[[a]&&b]", "[a[b]]", "[[ab]]",
+    "[a-c&&b]", "[\\x41]", "[A]", "[-]", "[\\-]", "[]a]", "a\\b", "\\ba",
+];
+
+/// The trees of a pattern, ours and the twin's, when both accept it.
+#[unconfined]
+fn trees(pattern: &str) -> Option<(crate::Ast, crate::Lowered, exo_regex::Ast, exo_regex::Lowered)> {
+    match (crate::parse(pattern), crate::lower(pattern), exo_regex::parse(pattern), exo_regex::lower(pattern)) {
+        (Ok(a), Ok(b), Ok(c), Ok(d)) => Some((a, b, c, d)),
+        (Err(_), _, Err(_), _) => None,
+        (_, Err(_), _, Err(_)) => None,
+        _ => panic!("{pattern:?}: the twin and this crate disagree on whether it parses"),
+    }
+}
+
+/// `==` on the syntax tree, on lowered patterns and on the nodes inside a tree is the
+/// derived `==` of the twin: over every pair of a set of patterns that differ in one
+/// place, the two crates say "equal" for the same pairs. Each tree also equals itself
+/// and its clone.
+#[test]
+#[unconfined]
+fn tree_equality_agrees_with_the_twin() {
+    let mut patterns: Vec<&str> = NEAR_PATTERNS.to_vec();
+    let mut last: &str = "";
+    for (pattern, _, _, _) in cases::CASES {
+        if *pattern != last && patterns.len() < 400 {
+            patterns.push(pattern);
+        }
+        last = pattern;
+    }
+    let mut all = Vec::new();
+    for pattern in &patterns {
+        if let Some(t) = trees(pattern) {
+            all.push((*pattern, t));
+        }
+    }
+    assert!(all.len() > 300, "{}", all.len());
+    let mut equal_hirs = 0usize;
+    for (p, (a, b, c, d)) in &all {
+        assert!(*a == *a && *a == a.clone(), "{p:?}");
+        assert!(*b == *b && *b == b.clone(), "{p:?}");
+        assert!(b.hir == b.hir.clone(), "{p:?}");
+        for (q, (a2, b2, c2, d2)) in &all {
+            assert_eq!(*a == *a2, *c == *c2, "Ast: {p:?} and {q:?}");
+            assert_eq!(*b == *b2, *d == *d2, "Lowered: {p:?} and {q:?}");
+            assert_eq!(b.hir == b2.hir, d.hir == d2.hir, "Hir: {p:?} and {q:?}");
+            if p != q && b.hir == b2.hir {
+                equal_hirs += 1;
+            }
+            // The nodes the tree holds, compared on their own.
+            match (a, a2, c, c2) {
+                (
+                    crate::Ast::Repetition(x),
+                    crate::Ast::Repetition(y),
+                    exo_regex::Ast::Repetition(u),
+                    exo_regex::Ast::Repetition(v),
+                ) => assert_eq!(*x == *y, *u == *v, "Repetition: {p:?} and {q:?}"),
+                (
+                    crate::Ast::Group(x),
+                    crate::Ast::Group(y),
+                    exo_regex::Ast::Group(u),
+                    exo_regex::Ast::Group(v),
+                ) => assert_eq!(*x == *y, *u == *v, "Group: {p:?} and {q:?}"),
+                (
+                    crate::Ast::ClassBracketed(x),
+                    crate::Ast::ClassBracketed(y),
+                    exo_regex::Ast::ClassBracketed(u),
+                    exo_regex::Ast::ClassBracketed(v),
+                ) => {
+                    assert_eq!(*x == *y, *u == *v, "ClassBracketed: {p:?} and {q:?}");
+                    assert_eq!(x.set == y.set, u.set == v.set, "ClassSetNode: {p:?} and {q:?}");
+                    if let (
+                        crate::ast::ClassSetNode::Item(i),
+                        crate::ast::ClassSetNode::Item(j),
+                        exo_regex::ast::ClassSetNode::Item(k),
+                        exo_regex::ast::ClassSetNode::Item(l),
+                    ) = (&x.set, &y.set, &u.set, &v.set)
+                    {
+                        assert_eq!(*i == *j, *k == *l, "ClassSetItem: {p:?} and {q:?}");
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    // Some different patterns have equal trees ("A" and "\x41" lower alike), so both
+    // answers are seen.
+    assert!(equal_hirs > 0, "{equal_hirs}");
+}
