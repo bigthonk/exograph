@@ -1,9 +1,9 @@
 // New live events as the frame's one stream receives them, for the atlas's Live firing
 // (design spec 8.6). The trace drawer's stream publishes each call once its stream is
 // open (not the history it loaded first), under the drawer's "Show my own calls" rule,
-// and each replayed step, from one connection. The atlas shows every session's calls;
-// the drawer's choice of session does not filter them. Small and without dependencies,
-// like atlas/firing.ts.
+// and each replayed step, from one connection. While the drawer follows the latest
+// session, that is every session's calls; once a session is chosen there, only that
+// session's. Small and without dependencies, like atlas/firing.ts.
 
 import type { LiveEvent } from './types';
 

@@ -127,7 +127,9 @@ fn unknown_field(key: &str, span: Span, fields: &[&str]) -> TomlError {
     at(message, span)
 }
 
-fn read_string(item: &Item) -> Read<String> {
+fn read_string(item: &Item) -> Read<String>
+    ensures string { (text : _) → result ≡ Ok text → specs.ItemString text item.now }
+{
     match &item.value {
         Value::String(text) => Ok(text.clone()),
         _ => Err(invalid_type(item, "a string")),
@@ -436,6 +438,10 @@ pub fn read_config(root: &Table) -> Read<RawConfig>
             (specs.TableUnset specs.index_key root.now → raw.max_text_bytes ≡ None)
             × (specs.TableUnset specs.fetch_key root.now → raw.poll_seconds ≡ None)
             × (specs.TableUnset specs.hosted_key root.now → raw.commit_seconds ≡ None)
+    }
+    ensures organisation {
+        (raw : _) → result ≡ Ok raw → (name text : _)
+            → specs.TableString specs.organisation_key name root.now → raw.organisation ≡ Some text → text ≡ name
     }
 {
     let mut raw = RawConfig::default();

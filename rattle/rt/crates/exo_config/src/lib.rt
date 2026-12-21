@@ -8,16 +8,21 @@
 //! those wraps a total function that takes what it read. Plain Rattle makes
 //! overflow, indices and slices proof obligations.
 //!
-//! `DEPTH_LIMIT` (80) bounds each array or inline table the builder opens, and each
-//! dotted key. The finished table can be deeper than 80, since dotted keys inside
-//! inline tables add up. The builder proves the root is at most
-//! `document::TABLE_DEPTH_LIMIT` (6640) tables and arrays deep, the most it can make,
-//! so `parse_toml` needs no check after it.
+//! `DEPTH_LIMIT` (80) bounds the arrays and inline tables open at once, and each
+//! dotted key. The event parser refuses the 81st open, and `events::parse_events`
+//! ensures its events never nest deeper than 80. From that the builder proves its
+//! own depth is below 80, so it has no depth check. The finished table can be
+//! deeper than 80, since dotted keys inside inline tables add up. The builder
+//! proves the root is at most `document::TABLE_DEPTH_LIMIT` (6640) tables and
+//! arrays deep, the most it can make, so `parse_toml` needs no check after it.
 //!
-//! A successful `Config::parse` has a one-line organisation and unique repository
-//! ids. A missing or empty `[index]`, `[fetch]` or `[hosted]` table gives
-//! `DEFAULT_MAX_TEXT_BYTES`, `DEFAULT_POLL_SECONDS` or `DEFAULT_COMMIT_SECONDS`, a
-//! contract of `Config::from_table`.
+//! A `Config` from `parse` carries the table it was read from as a ghost
+//! (`Config::document`, a `Seen<Table>` that takes no space at run time). A successful `Config::parse`
+//! ensures that the organisation is the string under that table's
+//! `organisation` key, that a missing or empty `[index]`, `[fetch]` or `[hosted]`
+//! table in it gives `DEFAULT_MAX_TEXT_BYTES`, `DEFAULT_POLL_SECONDS` or
+//! `DEFAULT_COMMIT_SECONDS`, and that the table is within `TABLE_DEPTH_LIMIT`. It
+//! also has a one-line organisation and unique repository ids.
 //!
 //! The typed configuration uses the native `exo_access_rt` and `exo_write_rt`.
 

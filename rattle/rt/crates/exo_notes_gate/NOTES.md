@@ -26,10 +26,11 @@ gate now shows only indexes that passed every rule of `Index::seal`.
 | `names.rt` | `is_note_path`, `named` (the note a call names: path, path without `.md`, title, title ignoring case) | the note found is `NoteSeen`; every candidate of an ambiguity is `Shown` |
 | `citing.rt` | `notes_citing`, `notes_citing_repos` (the lines whose anchors point at code) | every place returned is `Shown` |
 | `readset.rt` | `read_set` (a write's lines and what it read), `anchors`, `AnchorAt`, `ReadSet` | every place is `Shown`; a read-set's ids and reads are the columns of a `Visible` write and its read-set rows (`ReadSetOf`); each anchor is the columns of a link of a `NoteSeen` note (`AnchorOf`) |
-| `out.rt` | the answers' types for lines: `AuthorOut`, `By`, `Validity`, `SourceRef`, `PointerType`, `PointerOut`, `ObsLine` | none (each query's clause covers its answer) |
+| `out.rt` | the answers' types for lines and reads: `AuthorOut`, `By`, `Validity`, `SourceRef`, `PointerType`, `PointerOut`, `ObsLine`, `Superseded`, `ReadResult` | none (each query's clause covers its answer) |
 | `lines.rt` | `obs_line`, `superseded_by`, `author_out`, `line_by`, the line filters (`LineFilter`, `AuthorFilter`), `observations` (`LinePage`), `supersession_chain` (`Chain`, `ChainStep`) | every line answered is `LineOf`: its place, the places that supersede it, its anchors, author, sources, pointers and write are of rows the gate shows; every place of a chain is `Shown` |
+| `read.rt` | `read` (a note, or a span of it, with its anchors, superseded lines and, at `detailed`, its lines) | the place is admitted and is the note's, the text a run of the note's bound bytes (when they are UTF-8), every anchor a link row of that note (`AnchorIn`), every superseding place `Shown`, every line `LineOf` and in that note |
 | `msg.rt` | the messages' Rust `Debug` quoting and decimals, `str::trim`, place equality | none |
-| `tests.rt`, `tests/word_index.rt`, `tests/queries.rt`, `tests/lines.rt` | differential tests (Rust dialect) | proved safe and run by `rattle_test` |
+| `tests.rt`, `tests/word_index.rt`, `tests/queries.rt`, `tests/lines.rt`, `tests/read.rt` | differential tests (Rust dialect) | proved safe and run by `rattle_test` |
 
 ## What is proved
 
@@ -193,6 +194,26 @@ module, no axiom.
    `AuthorOf` is `unfoldable`: the tactic proving `obs_line` sees it whole, and
    `line_author`'s hand answer (`proofs/Lib.antt`) opens it.
 
+8. **Reads** (`read.rt`; the twin's `read.rs`). `read(gate, vault, name, span,
+   max_lines, detailed)` has four clauses on an `Ok` answer:
+   - `place`: the place's vault text is admitted, and there is a `NoteSeen` note `id`
+     whose place it is (`PlaceAt`: the name of its vault row, its path, its
+     `sum_text`, no line id) and whose text it gives (`TextOf`: the snapshot's slot for `id` holds
+     bytes `b`, and when `b` is UTF-8 the text is a run of `b`, `Within`);
+   - `anchors`: there is a `NoteSeen` note `id` whose place it is (`PlaceAt`), and
+     every anchor is the columns of a link row of that note (`AnchorIn`);
+   - `superseded`: every place that supersedes a line of the span is `Shown`;
+   - `lines`: every line given at `detailed` is `LineOf`, and there is a `NoteSeen`
+     note `id` whose place it is, and every line's place is in that note (`NoteAt`; `obs_line`'s
+     clause `note` says so of the note it is handed).
+
+   The `id` of `anchors` and `lines` is a note with the place's vault name and path,
+   as the `id` of `place` is; that a vault holds one note per path is a rule of
+   `Index::seal` that its invariant does not record (see below), so the clauses do
+   not say the ids are one. Planted bugs refused: the text read lossily when it is
+   UTF-8; an anchor whose text is its link's path; anchors of another note; the place
+   of another note; the note's path given as its text; a place given a line id.
+
 Write ⊆ read, and "a reach never grows along a delegation chain", are proved in
 `exo_access_rt` (its NOTES, points 2 and 3); this crate uses only the read list.
 
@@ -232,6 +253,10 @@ spec `vis_at` / `note_vis`, and true gives `Visible` / `NoteSeen`.
   on the line id), `bind`'s loop (a set slot keeps `Bound`: `bound-set`), the empty
   slots of `no_texts` (`none-snoc`), and `words_key`'s loop (`key-step`). The lemmas are
   in `proofs/Facts.antt`, the loop invariants and measures in `proofs/Invariants.antt`.
+- `read`'s text clause is proved by the tactic through two helpers with contracts:
+  `text_of` (the bytes themselves when `from_utf8` takes them) and `piece` (a cut of
+  the text is `Within` it). Its four clauses are named (`place`, `anchors`,
+  `superseded`, `lines`), so each is its own goal.
 
 ## Open goals and what is not claimed
 
@@ -274,8 +299,8 @@ No goal is open. What the contracts leave unsaid:
   that the note is of that vault), or that a query lists every line it should. A
   place's lines are not tied to a row (they are the caller's span or the line asked
   for). Nothing is proved of an error's message: it is built from the caller's own
-  input, counts, `vault_name`s of `Visible` vaults, and (in `supersession_chain`)
-  the path of the note `named` found, which is `NoteSeen` (read in review); from no
+  input, counts, `vault_name`s of `Visible` vaults, and (in `supersession_chain` and
+  `read`) the path of the note `named` found, which is `NoteSeen` (read in review); from no
   other string by id. The differential tests compare all of it.
 - **The lines' answers beyond their rows.** Not claimed: that an author's `chain` and
   `owners` are exactly the pieces the twin gives (split, sorted and made unique by
@@ -288,8 +313,17 @@ No goal is open. What the contracts leave unsaid:
   `to_note != NONE` and `line_found`. No clause covers them; they say nothing of
   another vault because the twin's build resolves a link only within its own vault
   (`build.rs`), which this crate takes from the index as it is.
-- **Not yet ported:** the twin's `read.rs`, `links.rs` and `search.rs`, and the
-  `out.rs` types only they answer with. They come in the next changes of this series.
+- **The read's span and text beyond their rows.** Not claimed: that the text is the
+  lines the span names (only that it is a run of the note's bytes), nor, for a note
+  that is not UTF-8, anything of it but the slot (it is `lossy` of the bytes, as the
+  twin's `from_utf8_lossy`; `lossy` has no contract, and one would need a spec of
+  UTF-8 decoding with replacement). So for such a note no clause rules out a text
+  from elsewhere, another vault's included: that it is the note's own rests on
+  reading `text_of` (two lines) and on the differential tests. That `truncated` and `next` are the twin's; that the
+  anchors, superseded lines and lines are those of the span, or all of them. The
+  differential tests compare all of it.
+- **Not yet ported:** the twin's `links.rs` and `search.rs`, and the `out.rs` types
+  only they answer with. They come in the next changes of this series.
 - The twin's `Gate::str`, `opt` and `find` are `string`, `opt_string` and `find` here,
   crate-private and with no decision of their own (see point 2).
 
@@ -315,6 +349,14 @@ No goal is open. What the contracts leave unsaid:
   an empty string, every character, and an empty string); no caller passes one.
 - `observations` counts the lines it passes over with a counter that stops at
   `usize::MAX`, where the twin's would overflow; neither is reachable.
+- `read` counts a note's lines with `exo_vault_rt::text::count_lines` (the twin's
+  `split_lines(..).len()`), and takes `u32::MAX` for more, where the twin's `as u32`
+  wraps; a note is far smaller (`MAX_NOTE_BYTES`). It cuts the text at the bytes after
+  line feeds, which are character boundaries of a UTF-8 text, so the twin's fallback
+  to an empty text for a cut inside a character never applies. It looks each line's
+  superseding places up with `superseded_by`, where the twin builds the note's map
+  once. Where the gate gives no place for the note it found it answers `not_indexed`;
+  that cannot happen (the note is `NoteSeen`).
 
 - The queries take and give bytes (`&[u8]`, `Vec<u8>`) where the twin has `&str` and
   `String`, and an `Option<(u32, u32)>` where it has `Option<[u32; 2]>`. Their error
@@ -368,7 +410,7 @@ No goal is open. What the contracts leave unsaid:
 `src/tests.rt` builds an index with the Rust twin (`exo_write` writes the reference's
 fixture vaults, and one sparse note over the size limit; `exo_notes` loads, seals and
 encodes them), decodes it with `exo_notes_rt`, binds both snapshots to the same
-documents (every file of the root, a tampered copy, a vault and a path the index does
+documents (every file of the root but `misc/unbound.md` and the oversize note, a tampered copy, a vault and a path the index does
 not hold, and a note's right bytes after wrong ones) and checks:
 
 - `decide` agrees with the twin's for 11 chains (two of them refused) and 14 names;
@@ -479,7 +521,23 @@ names an agent twice). Planted bugs caught:
 the owners sorted the wrong way, or not sorted; `as_of` excluding its own day; `walk`
 treating a note as seen whatever its line.
 
-There are 18 tests. The codec tests of PR #56 left with the codec; `exo_notes_rt` tests
+In `tests/read.rt`, for every chain, `read` with no vault and two vaults, for every
+note of the index and seven other names (titles, a title in another case, missing
+and empty names), over 17 spans and caps (none, single lines, a span reversed or from
+line 0, past the end, at `u32::MAX`; caps of 0, 1, 2, 3, 1,000 and `u32::MAX`, one of
+them saturating past the top of `u32`; with and without `detailed`): the same place,
+text, `truncated`, `next`, anchors, superseded lines and lines, or the same error.
+The root's extra notes are now bound too, and four more are added: one that is not
+UTF-8 with CRLF line ends, an empty one, one whose last line has no line feed, and
+one of blank lines; and one note is on disk only, so that its text is not bound (some
+reads fail with "cannot be read", counted, and the gate test counts notes with and
+without bytes). Over 5,500 reads agree (1,890 cut, 80 with replaced bytes, 32 of
+empty notes), with 198 anchors, 1,192 superseded lines and 35,006 detailed lines, and
+over 29,000 errors (136 of them "cannot be read"). Planted bugs caught: a text that
+is not UTF-8 copied as it is, `truncated` false for a span cut to one line, anchors
+past the span's end.
+
+There are 19 tests. The codec tests of PR #56 left with the codec; `exo_notes_rt` tests
 its codec against the twin's.
 
 ## Library gaps met
@@ -501,18 +559,18 @@ its codec against the twin's.
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without tests) | 3,662 |
-| Tests (`src/tests.rt`, `src/tests/*.rt`) | 2,313 |
-| Specs (`specs/*.antt`) | 353 |
-| Proofs (`proofs/*.antt`) | 758 |
+| Code (`src/*.rt` without tests) | 3,879 |
+| Tests (`src/tests.rt`, `src/tests/*.rt`) | 2,494 |
+| Specs (`specs/*.antt`) | 380 |
+| Proofs (`proofs/*.antt`) | 785 |
 
 The proved `bazel build` of the crate took 5 to 25 s after an edit, with `exo_notes_rt`,
 `exo_access_rt` and `exo_hash_rt` in the shared disk cache; `bazel test
 //rt/crates/exo_notes_gate:exo_notes_gate_rt_test` about 20 s; `.dev` checks about 20 s.
 
-The code is past the conventions' thousand lines, in thirteen modules; `gate.rt` is
-1,020; `lines.rt` is 885. If it grows, the clean split is a crate for `snapshot.rt` and `gate.rt` (the
-views) and one for the rest: `lookups.rt`, `words.rt` and the query modules. That split needs the gate's `pub(crate)` items that `lookups.rt` uses made
+The code is past the conventions' thousand lines, in fourteen modules; `gate.rt` is
+1,020; `lines.rt` is 886. If it grows, the clean split is a crate for `snapshot.rt` and `gate.rt` (the
+views) and one for the rest: `lookups.rt`, `words.rt` and the query modules (`read.rt` among them). That split needs the gate's `pub(crate)` items that `lookups.rt` uses made
 public to it: the fields `snap` and `read`, `VNote`'s `id`, and `note`, `row`, `obs_at`,
 `write`, `admit_v`, `admit_note`, `admits`, `copy_bytes`, `put_bytes` and the `READ_*` kinds,
 and the snapshot's fields `index`, `texts` and `words` for `words.rt`.

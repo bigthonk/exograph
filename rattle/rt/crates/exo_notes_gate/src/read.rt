@@ -1,0 +1,191 @@
+//! Reading a span of a note: the twin's `read.rs` (the reference's `read_impl`).
+
+use exo_vault_rt::text::count_lines;
+
+use crate::error::Error;
+use crate::gate::{Gate, NoteLoc, VNote, copy_bytes};
+use crate::lines::{obs_line, superseded_by};
+use crate::msg::{push_debug, push_decimal};
+use crate::names::named;
+use crate::out::{ObsLine, ReadResult, Superseded};
+use crate::readset::{AnchorAt, anchor_at};
+use crate::words::lossy;
+
+/// The layer code of a derived note, as `exo_notes_rt::codes::layer_code` writes it.
+const DERIVED: u8 = 1;
+
+/// `note <path:?>` and `rest`: the start of the messages about a note.
+fn about(gate: &Gate, note: VNote, rest: &[u8]) -> Vec<u8> {
+    let mut m = copy_bytes(b"note ");
+    push_debug(&mut m, gate.path(note));
+    m.extend_from_slice(rest);
+    m
+}
+
+/// The byte at which each line of `text` starts, and then the byte after each line feed.
+fn line_starts(text: &[u8]) -> Vec<usize>
+    ensures { specs.all (λ o. o ≤ length text.now) result }
+{
+    let mut offsets: Vec<usize> = Vec::new();
+    offsets.push(0);
+    let mut i = 0usize;
+    while i < text.len() {
+        if text[i] == b'\n' {
+            offsets.push(i + 1);
+        }
+        i += 1;
+    }
+    offsets
+}
+
+/// The text of a note: its bytes when they are UTF-8, else read as the twin does with
+/// `String::from_utf8_lossy`.
+fn text_of(bytes: &[u8]) -> Vec<u8>
+    ensures { specs.Utf8 bytes.now → result ≡ bytes.now }
+{
+    match core::str::from_utf8(bytes) {
+        Ok(_) => copy_bytes(bytes),
+        Err(_) => lossy(bytes),
+    }
+}
+
+/// The bytes of `text` from `start` up to `end`.
+fn piece(text: &[u8], start: usize, end: usize) -> Vec<u8>
+    requires { (start ≤ end) × (end ≤ length text.now) }
+    ensures { specs.Within text.now result }
+{
+    copy_bytes(&text[start..end])
+}
+
+/// Reads a note, or `span` (`(first, last)`, 1-based, inclusive) of it, cut to
+/// `max_lines` lines. `name` is a vault path or a title, looked for in `vault` when
+/// given, else in every vault the caller may read. At `detailed`, a derived note also
+/// gives every observation line of the span in full.
+pub fn read(
+    gate: &Gate,
+    vault: Option<&[u8]>,
+    name: &[u8],
+    span: Option<(u32, u32)>,
+    max_lines: u32,
+    detailed: bool,
+) -> Result<ReadResult, Error>
+    ensures place {
+        (r : _) → result ≡ Ok r
+        → (specs.admits gate.now.read r.loc.vault ≡ true)
+          × ((id : ℕ) × specs.NoteSeen gate.now id × specs.PlaceAt gate.now id r.loc × specs.TextOf gate.now id r.text)
+    }
+    ensures anchors {
+        (r : _) → result ≡ Ok r → (xs : _) → r.anchors ≡ Some xs
+        → (id : ℕ) × specs.NoteSeen gate.now id × specs.PlaceAt gate.now id r.loc
+          × specs.all (λ a. specs.AnchorIn gate.now id a) xs
+    }
+    ensures superseded {
+        (r : _) → result ≡ Ok r → specs.all (λ s. specs.all (λ x. specs.Shown gate.now x) s.by) r.superseded
+    }
+    ensures lines {
+        (r : _) → result ≡ Ok r → (xs : _) → r.lines ≡ Some xs
+        → specs.all (λ l. specs.LineOf gate.now l) xs
+          × ((id : ℕ) × specs.NoteSeen gate.now id × specs.PlaceAt gate.now id r.loc
+             × specs.all (λ l. specs.NoteAt gate.now id l.loc) xs)
+    }
+{
+    let note = named(gate, vault, name)?;
+    let bytes = match gate.bytes(note) {
+        Some(bytes) => bytes,
+        None => return Err(Error::NotFound(about(gate, note, b" cannot be read"))),
+    };
+    let text = text_of(bytes);
+    let counted = count_lines(text.as_slice());
+    let total: u32 = if counted > 4294967295 { 4294967295 } else { counted as u32 };
+    let (first, wanted_last) = match span {
+        Some((first, last)) => {
+            if first == 0 || first > last {
+                return Err(Error::invalid(
+                    b"lines",
+                    copy_bytes(b"lines is [first, last], 1-based, with first no later than last"),
+                ));
+            }
+            if first > total {
+                let mut m = about(gate, note, b" has ");
+                push_decimal(&mut m, total as u64);
+                m.extend_from_slice(b" lines; line ");
+                push_decimal(&mut m, first as u64);
+                m.extend_from_slice(b" is past its end");
+                return Err(Error::invalid(b"lines", m));
+            }
+            (first, if last < total { last } else { total })
+        }
+        None => (1, total),
+    };
+    let max_lines = if max_lines == 0 { 1 } else { max_lines };
+    let cap = if first > 4294967295 - (max_lines - 1) { 4294967295 } else { first + (max_lines - 1) };
+    let last = if wanted_last < cap { wanted_last } else { cap };
+    let truncated = last < wanted_last;
+
+    // The text of the span, byte for byte as the file has it.
+    let offsets = line_starts(text.as_slice());
+    let at = (first - 1) as usize;
+    let start = if at < offsets.len() { offsets[at] } else { text.len() };
+    let end = if (last as usize) < offsets.len() { offsets[last as usize] } else { text.len() };
+    let start = if start < end { start } else { end };
+    let span_text = if total == 0 { Vec::new() } else { piece(text.as_slice(), start, end) };
+
+    let mut superseded: Vec<Superseded> = Vec::new();
+    let mut lines: Option<Vec<ObsLine>> = None;
+    let mut anchors: Option<Vec<AnchorAt>> = None;
+    let derived = match gate.row(note) {
+        Some(row) => row.layer == DERIVED,
+        None => false,
+    };
+    if derived {
+        let obs = gate.obs(note);
+        let mut i = 0usize;
+        while i < obs.len() {
+            let o = obs[i];
+            i += 1;
+            if total > 0 && o.line >= first && o.line <= last {
+                let by = superseded_by(gate, note, gate.string(o.line_id));
+                if by.len() > 0 {
+                    superseded.push(Superseded { line: o.line, by });
+                }
+            }
+        }
+        if detailed {
+            let mut list: Vec<ObsLine> = Vec::new();
+            let mut k = 0usize;
+            while k < obs.len() {
+                let o = obs[k];
+                k += 1;
+                if total > 0 && o.line >= first && o.line <= last {
+                    list.push(obs_line(gate, note, &o)?);
+                }
+            }
+            lines = Some(list);
+        }
+        let links = gate.links(note);
+        let mut list: Vec<AnchorAt> = Vec::new();
+        let mut l = 0usize;
+        while l < links.len() {
+            let link = links[l];
+            l += 1;
+            if total > 0 && link.line >= first && link.line <= last {
+                list.push(anchor_at(gate, &link));
+            }
+        }
+        anchors = Some(list);
+    }
+    let lines_of = if total > 0 { Some((first, last)) } else { None };
+    let loc: NoteLoc = match gate.loc_with(note, lines_of, None) {
+        Some(loc) => loc,
+        None => return Err(Error::NotIndexed(copy_bytes(b"a note has no place"))),
+    };
+    Ok(ReadResult {
+        loc,
+        text: span_text,
+        truncated,
+        next: if truncated { Some((last + 1, wanted_last)) } else { None },
+        anchors,
+        superseded,
+        lines,
+    })
+}

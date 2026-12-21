@@ -8,6 +8,7 @@ pub mod Match
 pub mod Pattern
 pub mod Fragments
 pub mod Checker
+pub mod Same
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
@@ -26,6 +27,7 @@ from Rattle.exo_regex_rt.crate.proofs.Classes use list_below-at, list_below-back
 from Rattle.exo_regex_rt.crate.proofs.Compile use
     ast_sizes-at, ast_sizes-back, item_sizes-at, item_sizes-back, sizes-at, sizes-back, unseen-set, within-push, within-widen, step-patched, step-pushed, step-refl, step-same, step-trans, targets-mono
 from std.Path use refl, subst, sym, ◌∙◌
+from Rattle.exo_regex_rt.crate.proofs.Same use ast_list_eq-back, hir_list_eq-back, item_list_eq-back
 from Rattle.exo_regex_rt.specs use AllIn, ContextOk, Decoded, IsBoundary, IsLast, LookHolds, Reaches, ThreadsReach, unmarked
 from Rattle.exo_regex_rt.types use compile-Inst
 from Rattle.exo_regex_rt.crate.needs use
@@ -59,7 +61,7 @@ pub ruleset default_tactic =
   (with_elements, unmarked-set, all_in-nil, all_in-push, all_in-widen, take-length, set_of_length-le,
    ast_sizes-at, ast_sizes-back, item_sizes-at, item_sizes-back, sizes-at, sizes-back, unseen-set, within-push, within-widen, step-refl, step-same, step-pushed, step-patched, step-trans, targets-mono,
    below-mono, list_below-mono, list_below-push, list_below-at, list_below-back,
-   all_boundaries-nil, all_boundaries-push, unmarked-le, taken-some)
+   all_boundaries-nil, all_boundaries-push, unmarked-le, taken-some, hir_list_eq-back, ast_list_eq-back, item_list_eq-back)
 
 -- A turn that pops an instruction already present, or out of range: the stack only shrinks.
 pub vm-add_thread-walk-preserved {𝓁} : vm-add_thread-walk-preserved-goal {𝓁}

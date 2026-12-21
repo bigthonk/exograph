@@ -1,0 +1,185 @@
+-- The vault pass of src/build.rt as AnTT functions: what each table of rows is, as a
+-- function of the vault's notes in path order and its log.
+
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, leb, ltb, true, ℕ, ◌+◌, ◌++◌, ◌∷◌
+from Rattle.exo_notes_rt.types use
+    build-NoteRef as NoteRef, tables-TLink as TLink, tables-TNote as TNote, tables-TObs as TObs,
+    tables-TRel as TRel
+use Rattle.exo_vault_rt.types as vt
+
+-- `crate::codes::Layer`'s code of an `exo_vault_rt` layer.
+abbrev pub layer_code : vt.model-Layer → ℕ
+layer_code vt.model-Layer.Source = 0
+layer_code vt.model-Layer.Derived = 1
+
+-- `note.front`: the frontmatter's lines, at most the note's lines.
+abbrev pub front_of : ℕ → ℕ → ℕ
+front_of front lines = cond (ltb lines front) lines front
+
+-- The `note` row of a note of vault `vault`.
+abbrev pub note_row : List ℕ → NoteRef → TNote ℕ
+note_row vault n = record {
+    vault = vault;
+    path = n.path.now;
+    title = n.doc.now.parsed.title;
+    type_ = n.doc.now.parsed.type_;
+    layer = layer_code n.doc.now.parsed.layer;
+    author = n.doc.now.parsed.author;
+    checksum = n.doc.now.parsed.checksum;
+    lines = n.doc.now.parsed.lines;
+    front = front_of n.doc.now.front n.doc.now.parsed.lines
+}
+
+-- The `note` rows of the notes, in order.
+abbrev pub note_rows : List ℕ → List NoteRef → List (TNote ℕ)
+note_rows vault [] = []
+note_rows vault (n ∷ ns) = note_row vault n ∷ note_rows vault ns
+
+-- What the pass says of an optional text it does not model: whether there is one.
+abbrev pub mark : {A : Type 0} → Option A → Option (List ℕ)
+mark None = None
+mark (Some _) = Some []
+
+-- A `link` row with its fragment's text left out: `Fragment::as_text` of
+-- `exo_vault_rt` has no contract, so the pass says only whether there is a fragment.
+abbrev pub link_shape : TLink → TLink
+link_shape l = record {
+    note = l.note;
+    line = l.line;
+    ord = l.ord;
+    repo = l.repo;
+    repo_known = l.repo_known;
+    path = l.path;
+    fragment = mark l.fragment;
+    commit = l.commit;
+    raw = l.raw
+}
+
+-- The `link` row (shape) of anchor `a` on line `a.0`, at `a.1` in the line, of note
+-- number `note`.
+abbrev pub link_row : ℕ → (ℕ × ℕ × vt.model-Anchor) → TLink
+link_row note a = record {
+    note = note;
+    line = a.0;
+    ord = a.1;
+    repo = a.2.repo;
+    repo_known = a.2.repo_known;
+    path = a.2.path;
+    fragment = mark a.2.fragment;
+    commit = a.2.commit;
+    raw = a.2.raw
+}
+
+-- The `link` rows (shapes) of a note's anchors, in order.
+abbrev pub note_links : ℕ → List (ℕ × ℕ × vt.model-Anchor) → List TLink
+note_links note [] = []
+note_links note (a ∷ rest) = link_row note a ∷ note_links note rest
+
+-- The `link` rows (shapes) of the notes, numbered from `i`, note by note.
+abbrev pub link_rows : ℕ → List NoteRef → List TLink
+link_rows i [] = []
+link_rows i (n ∷ ns) = note_links i n.doc.now.parsed.anchors ++ link_rows (i + 1) ns
+
+-- The `oversize` rows of the vault's oversize paths, in order.
+abbrev pub oversize_rows : List ℕ → List (List ℕ) → List (List ℕ × List ℕ)
+oversize_rows vault [] = []
+oversize_rows vault (p ∷ ps) = (vault, p) ∷ oversize_rows vault ps
+
+-- `crate::codes::Provenance`'s code of an `exo_vault_rt` provenance tag.
+abbrev pub provenance_code : vt.model-Provenance → ℕ
+provenance_code vt.model-Provenance.Stated = 1
+provenance_code vt.model-Provenance.Inferred = 2
+provenance_code vt.model-Provenance.Hunch = 3
+
+abbrev pub opt_provenance : Option vt.model-Provenance → Option ℕ
+opt_provenance None = None
+opt_provenance (Some p) = Some (provenance_code p)
+
+-- An `obs` row with what the pass does not model here left out: the author `place`
+-- gave the line, the text of its dates (`NoteDate::text` and `first_day` have no
+-- contract), the end of its validity, and the write that put it there. Whether there is
+-- a stamp date and an observation date stays.
+abbrev pub obs_shape : TObs ℕ → TObs ℕ
+obs_shape o = record {
+    note = o.note;
+    line = o.line;
+    line_id = o.line_id;
+    category = o.category;
+    provenance = o.provenance;
+    author_id = [];
+    author_shadow = 0;
+    by_date = mark o.by_date;
+    obs_date = mark o.obs_date;
+    valid_from = None;
+    valid_to = None;
+    write_id = None;
+    unsourced = o.unsourced;
+    has_evidence = o.has_evidence
+}
+
+-- The `obs` row (shape) of observation `o` of note number `note`.
+abbrev pub obs_row : ℕ → vt.model-Observation → TObs ℕ
+obs_row note o = record {
+    note = note;
+    line = o.line;
+    line_id = o.line_id;
+    category = o.category;
+    provenance = opt_provenance o.provenance;
+    author_id = [];
+    author_shadow = 0;
+    by_date = mark o.stamp;
+    obs_date = mark o.obs_date;
+    valid_from = None;
+    valid_to = None;
+    write_id = None;
+    unsourced = o.unsourced;
+    has_evidence = o.has_evidence
+}
+
+abbrev pub note_obs : ℕ → List vt.model-Observation → List (TObs ℕ)
+note_obs note [] = []
+note_obs note (o ∷ rest) = obs_row note o ∷ note_obs note rest
+
+-- The `obs` rows (shapes) of the notes, numbered from `i`, note by note.
+abbrev pub obs_rows : ℕ → List NoteRef → List (TObs ℕ)
+obs_rows i [] = []
+obs_rows i (n ∷ ns) = note_obs i n.doc.now.parsed.observations ++ obs_rows (i + 1) ns
+
+-- A `rel` row with the resolution left out: the note the target resolved to, and
+-- whether it holds the line (the `Resolver` has no contract).
+abbrev pub rel_shape : TRel → TRel
+rel_shape r = record {
+    note = r.note;
+    line = r.line;
+    ord = r.ord;
+    type_ = r.type_;
+    target = r.target;
+    to_note = None;
+    to_line_id = r.to_line_id;
+    at = r.at;
+    line_found = false
+}
+
+-- The `rel` row (shape) of pointer `p` of note number `note`.
+abbrev pub rel_row : ℕ → vt.model-Pointer → TRel
+rel_row note p = record {
+    note = note;
+    line = p.line;
+    ord = p.ord;
+    type_ = p.type_;
+    target = p.target;
+    to_note = None;
+    to_line_id = p.to_line_id;
+    at = p.at;
+    line_found = false
+}
+
+abbrev pub note_rels : ℕ → List vt.model-Pointer → List TRel
+note_rels note [] = []
+note_rels note (p ∷ rest) = rel_row note p ∷ note_rels note rest
+
+-- The `rel` rows (shapes) of the notes, numbered from `i`, note by note.
+abbrev pub rel_rows : ℕ → List NoteRef → List TRel
+rel_rows i [] = []
+rel_rows i (n ∷ ns) = note_rels i n.doc.now.parsed.pointers ++ rel_rows (i + 1) ns

@@ -5,11 +5,10 @@
 //! read at all ([`nests_too_deep`], [`has_very_long_lines`]), the byte helpers every
 //! scanner uses (`text.rt`), the route vocabulary (`route.rt`), signature text
 //! (`signature.rt`) and the rows and their kinds (`model.rt`); the scanning: [`extract`],
-//! what every language shares (`out.rt`) and, so far, the Python, Go, Java, C#, C, C++,
-//! Ruby and Rust scanners, with what the languages with brackets share (`brace.rt`);
-//! [`iface`], the interfaces of OpenAPI documents and `.proto` files; and [`manifest`],
-//! the dependency manifests. The JavaScript and TypeScript scanners are not ported yet
-//! (`NOTES.md`).
+//! what every language shares (`out.rt`) and the scanners of all eleven languages
+//! (Python, Go, Java, C#, C, C++, Ruby, Rust, JavaScript, TypeScript and TSX), with what
+//! the languages with brackets share (`brace.rt`); [`iface`], the interfaces of OpenAPI
+//! documents and `.proto` files; and [`manifest`], the dependency manifests.
 //!
 //! | File | Holds |
 //! |---|---|
@@ -35,6 +34,7 @@
 //! | `cpp_scan.rt` | C++, over the tokens of `c_lex.rt` |
 //! | `rb_lex.rt`, `rb_scan.rt` | Ruby, read byte by byte |
 //! | `rust_lex.rt`, `rust_scan.rt`, `rust_type.rt`, `rust_item.rt` | Rust |
+//! | `js_lex.rt`, `js_scan.rt`, `ts_scan.rt` | JavaScript, TypeScript and TSX |
 
 #![targets("x86_64-linux")]
 
@@ -51,6 +51,8 @@ mod gomod;
 mod iface;
 mod java_lex;
 mod java_scan;
+mod js_lex;
+mod js_scan;
 mod manifest;
 mod model;
 mod npm;
@@ -68,6 +70,7 @@ mod rust_scan;
 mod rust_type;
 mod signature;
 mod text;
+mod ts_scan;
 mod xmlman;
 
 #[cfg(test)]
@@ -107,9 +110,9 @@ pub const MEAN_LINE_MIN_BYTES: usize = 4096;
 /// Parser names of the reference (`blob.lang`), in its order.
 pub const LANGUAGES: [&str; 11] = ["c", "c_sharp", "cpp", "go", "java", "javascript", "python", "ruby", "rust", "tsx", "typescript"];
 
-/// The languages this crate extracts today. The twin has all eleven; the others are
-/// not ported yet and give [`Error::Unsupported`] here.
-pub const SUPPORTED: [&str; 8] = ["c", "c_sharp", "cpp", "go", "java", "python", "ruby", "rust"];
+/// The languages this crate extracts: all eleven of the twin's, now that every scanner
+/// is ported. A language outside this list would give [`Error::Unsupported`].
+pub const SUPPORTED: [&str; 11] = ["c", "c_sharp", "cpp", "go", "java", "javascript", "python", "ruby", "rust", "tsx", "typescript"];
 
 /// Extracts the definitions and references of one file content.
 ///
@@ -172,6 +175,12 @@ pub fn extract_capped(language: &str, source: &[u8], max_syms: usize, max_refs: 
         rb_scan::scan(out)
     } else if lang == "rust" {
         rust_scan::scan(out)
+    } else if lang == "javascript" {
+        js_scan::scan(out, true, false)
+    } else if lang == "tsx" {
+        js_scan::scan(out, true, true)
+    } else if lang == "typescript" {
+        js_scan::scan(out, false, true)
     } else {
         py_scan::scan(&mut out);
         out

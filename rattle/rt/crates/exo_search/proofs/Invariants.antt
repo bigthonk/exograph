@@ -12,8 +12,9 @@ from Rattle.core.specs.Text.Str use IsBoundary
 from Rattle.exo_search_rt.specs use AllLineStarts, AllPositive, Reported, Rising, FoundFrom, LineHolds, Within, LineStart, NoLf, StartsMatch, TermHolds, lf_count,
     Segments, any_flag, bytes_of_refs, char_count, collapse, falses, glob_exact, glob_from, glob_go,
     keep_seg, reading_ok, row_after, seg_match, settled, shortest, split_segments, step_row, step_upto
+from Rattle.std.contracts use string-String-read-Hidden, collections-btree_map-BTreeMap-read-Hidden
 from Rattle.exo_search_rt.crate.given use
-    glob-segment_match-given, glob-segments-given, glob-settle-given, glob-falses-given,
+    index-text_batch-given, glob-segment_match-given, glob-segments-given, glob-settle-given, glob-falses-given,
     glob-impl-PathGlob-new-given, glob-impl-PathGlob-matches-given,
     lines-next_line-given, lines-count_line_feeds-given, lines-line_start-given, lines-needle_pass-given,
     order-group_order-given, places-path_order-given, places-dense_ranks-given, places-symbol_around-given,
@@ -263,7 +264,9 @@ matcher-dedup_starts = record {
 abbrev pub matcher-impl-Matcher-with_options {𝓁} : matcher-impl-Matcher-with_options-given {𝓁, _}
 matcher-impl-Matcher-with_options = record {
   expressions-2 = λ now. now.e ≤ length now.expressions;
+  expressions-2-measure = λ now. length now.expressions - now.e;
   required = λ now. now.r ≤ length now.literals;
+  required-measure = λ now. length now.literals - now.r;
 }
 
 abbrev pub matcher-impl-Matcher-literal_terms {𝓁} : matcher-impl-Matcher-literal_terms-given {𝓁, _}
@@ -362,4 +365,14 @@ collect-annotate = record {
   used = λ now. ⊤;
   out = λ now. ⊤;
   kept = λ now. ⊤;
+}
+
+abbrev pub index-text_batch {𝓁}
+    : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+      ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    → (generics : _) → index-text_batch-given {𝓁, _} generics
+index-text_batch generics = record {
+  loop-at = λ now. now.at ≤ length now.inputs.now.oids;
+  loop-at-measure = λ now. length now.inputs.oids - now.at;
+  loop-id = λ now. ⊤;
 }

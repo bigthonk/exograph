@@ -134,6 +134,14 @@ export const CompassIcon = (p: IconProps) => (
   </Icon>
 );
 
+/** A window with a panel docked along its bottom: the trace drawer. */
+export const TraceIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="2.75" y="3.75" width="14.5" height="12.5" rx="1.75" />
+    <path d="M2.75 11.5h14.5M5.5 13.9h5" />
+  </Icon>
+);
+
 export const KeyboardIcon = (p: IconProps) => (
   <Icon {...p}>
     <rect x="2.75" y="5.25" width="14.5" height="9.5" rx="1.75" />

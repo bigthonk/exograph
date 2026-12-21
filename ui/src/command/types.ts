@@ -6,6 +6,8 @@ import type { ThemePreference } from '../theme/theme-context';
 /** What a command may do when it runs. */
 export interface CommandContext {
   navigate: (to: string) => void;
+  /** Where the person is when the command runs. */
+  location: { pathname: string; search: string };
   setTheme: (preference: ThemePreference) => void;
   openKeyboardMap: () => void;
 }

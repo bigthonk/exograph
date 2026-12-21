@@ -1,0 +1,93 @@
+-- How deep the events nest (src/events.rt): the event parser keeps `Nested` of its
+-- events and depth, and each push keeps the count and the bound.
+from RattleGenerated.Prelude use ThisTarget
+mod Nest {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.exo_config_rt.types use events-Event
+from Rattle.exo_config_rt.crate.needs use
+    document-impl-Builder-a-next-returns-clause-nest-goal, events-impl-Parser-a-push-returns-clause-nest-goal
+from Rattle.exo_config_rt.crate.proofs.Shape use gets_some
+from native.List use get_elem?, take
+from std.Option use none-ne-some, some
+from RattleGenerated.Prelude use Option, inl, inr
+from Rattle.exo_config_rt.specs use EventsNest, NestBounded, Nested, nest_step, open_after, open_at
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- One more event at the end moves the count by its own step.
+pub open_snoc : (k : ℕ) (events : List events-Event) (event : events-Event)
+    → open_after k (events ++ [ event ]) ≡ nest_step (open_after k events) event.kind
+open_snoc _ [] _ = refl
+open_snoc k (first ∷ rest) event = open_snoc (nest_step k first.kind) rest event
+
+-- And keeps the bound if its own step is within it.
+pub bounded_snoc : (k : ℕ) (events : List events-Event) (event : events-Event)
+    → NestBounded k events
+    → nest_step (open_after k events) event.kind ≤ 80
+    → NestBounded k (events ++ [ event ])
+bounded_snoc _ [] _ _ fits = (fits, tt)
+bounded_snoc k (first ∷ rest) event bounded fits =
+    (bounded.0, bounded_snoc (nest_step k first.kind) rest event bounded.1 fits)
+
+pub events-impl-Parser-a-push-returns-clause-nest : events-impl-Parser-a-push-returns-clause-nest-goal {𝓁}
+events-impl-Parser-a-push-returns-clause-nest known nested fits =
+    let old = known.args.self.old.events in
+    let depth = known.args.self.old.depth in
+    let event : events-Event = record { kind = known.args.kind; encoding = known.args.encoding; span = known.args.span } in
+    let after : known.borrow-push.new ≡ old ++ [ event ] = known.push.ensures.value in
+    let counted : open_after 0 (old ++ [ event ]) ≡ nest_step depth known.args.kind =
+        open_snoc 0 old event ∙ ap (λ c. nest_step c known.args.kind) nested.0 in
+    let bounded : NestBounded 0 (old ++ [ event ]) =
+        bounded_snoc 0 old event nested.2 (subst (λ c. nest_step c known.args.kind ≤ 80) (sym nested.0) fits) in
+    let made : Nested (old ++ [ event ]) (nest_step depth known.args.kind) = (counted, fits, bounded) in
+    subst (λ self. Nested self.events (nest_step depth known.args.kind)) (sym known.end-self)
+      (subst (λ events. Nested events (nest_step depth known.args.kind)) (sym after) made)
+
+-- ---- The builder reads the events one at a time
+
+-- Reading the event at `i` moves the count by its step.
+pub open_take_suc : (k : ℕ) (events : List events-Event) (i : ℕ) (event : events-Event)
+    → get_elem? events i ≡ some event
+    → open_after k (take (suc i) events) ≡ nest_step (open_after k (take i events)) event.kind
+open_take_suc _ [] _ event found = absurd (none-ne-some event found)
+open_take_suc k (first ∷ _) zero event found =
+    let same : first ≡ event = cc found in
+    ap (λ (e : events-Event). nest_step k e.kind) same
+open_take_suc k (first ∷ rest) (suc i) event found = open_take_suc (nest_step k first.kind) rest i event found
+
+-- And the bound holds after it.
+pub bounded_at : (k : ℕ) (events : List events-Event) (i : ℕ) (event : events-Event)
+    → NestBounded k events
+    → get_elem? events i ≡ some event
+    → nest_step (open_after k (take i events)) event.kind ≤ 80
+bounded_at _ [] _ event _ found = absurd (none-ne-some event found)
+bounded_at k (first ∷ _) zero event bounded found =
+    let same : first ≡ event = cc found in
+    subst (λ (e : events-Event). nest_step k e.kind ≤ 80) same bounded.0
+bounded_at k (first ∷ rest) (suc i) event bounded found =
+    bounded_at (nest_step k first.kind) rest i event bounded.1 found
+
+pub document-impl-Builder-a-next-returns-clause-nest : document-impl-Builder-a-next-returns-clause-nest-goal {𝓁}
+document-impl-Builder-a-next-returns-clause-nest known event some_event =
+    let events = known.args.self.old.events.now in
+    let at = known.args.self.old.at in
+    elim known.match-get.branch [
+      | inl way ↦
+          let x = way.in-Some.field-0.now in
+          let found : get_elem? events at ≡ some x =
+              gets_some _ _ known.get.result way.in-Some.field-0 known.get.ensures.value way.in-Some.is in
+          let same : x ≡ event = cc (sym way.value-is ∙ some_event) in
+          let found_event : get_elem? events at ≡ some event = subst (λ e. get_elem? events at ≡ some e) same found in
+          let step = open_take_suc 0 events at event found_event in
+          let fits = bounded_at 0 events at event known.requires found_event in
+          let moved : open_after 0 (take (suc at) events) ≡ nest_step (open_after 0 (take at events)) event.kind = step in
+          let bound : open_after 0 (take (suc at) events) ≤ 80 = subst (λ c. c ≤ 80) (sym step) fits in
+          let new_at : known.match-get.self-at ≡ suc at = way.self-at-is ∙ omega in
+          subst (λ s. (open_at s.events.now s.at ≡ nest_step (open_at events at) event.kind) × (open_at s.events.now s.at ≤ 80))
+            (sym known.end-self)
+            (subst (λ a. (open_after 0 (take a events) ≡ nest_step (open_after 0 (take at events)) event.kind)
+                  × (open_after 0 (take a events) ≤ 80))
+              (sym new_at) (moved, bound))
+      | inr way ↦ absurd (cc only (sym way.value-is ∙ some_event))
+    ]

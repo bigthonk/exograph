@@ -22,6 +22,7 @@ import {
 import { LoadingState } from '../components/states';
 import { KeyboardContext, type KeyboardValue } from '../keyboard/context';
 import { LiveHost } from '../live';
+import { liveCommands } from '../live/commands';
 import { KeyboardMap } from '../keyboard/KeyboardMap';
 import { SEARCH_FIELD } from '../keyboard/keys';
 import { useFrameKeys } from '../keyboard/useFrameKeys';
@@ -178,7 +179,7 @@ function useStoredSwitch(key: string): [boolean, (on: boolean) => void] {
 
 export function Shell() {
   const navigate = useNavigate();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const { setPreference } = useTheme();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
@@ -241,7 +242,8 @@ export function Shell() {
   });
 
   const commands = useMemo<Command[]>(
-    () => [...FEATURES.flatMap((f) => f.commands ?? []), ...BUILTIN_COMMANDS],
+    // Go to (the views), then Actions, then Theme (spec 5).
+    () => [...FEATURES.flatMap((f) => f.commands ?? []), ...liveCommands(), ...BUILTIN_COMMANDS],
     [],
   );
   const commandsFor = useCallback(
@@ -253,10 +255,11 @@ export function Shell() {
       navigate: (to) => {
         void navigate(to);
       },
+      location: { pathname, search },
       setTheme: setPreference,
       openKeyboardMap,
     }),
-    [navigate, setPreference, openKeyboardMap],
+    [navigate, pathname, search, setPreference, openKeyboardMap],
   );
   const keyboard = useMemo<KeyboardValue>(
     () => ({ characterKeys, setCharacterKeys, overlayOpen, openKeyboardMap, registerOverlay }),

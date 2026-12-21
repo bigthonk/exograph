@@ -19,6 +19,7 @@ pub mod lookups;
 pub(crate) mod msg;
 pub mod names;
 pub mod out;
+pub mod read;
 pub mod readset;
 pub mod snapshot;
 pub mod words;
@@ -27,7 +28,8 @@ pub use gate::{Gate, NoteLoc, VNote, VVault, VWrite, decide};
 pub use lookups::VaultCounts;
 pub use error::Error;
 pub use lines::{AuthorFilter, LineFilter, LinePage, observations};
-pub use out::{AuthorOut, By, ObsLine, PointerOut, PointerType, SourceRef, Validity};
+pub use out::{AuthorOut, By, ObsLine, PointerOut, PointerType, ReadResult, SourceRef, Superseded, Validity};
+pub use read::read;
 pub use readset::{AnchorAt, ReadSet};
 pub use snapshot::{Document, Snapshot};
 

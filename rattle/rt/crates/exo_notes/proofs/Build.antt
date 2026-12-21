@@ -1,0 +1,152 @@
+-- Goals of src/build.rt that the default tactic does not close.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Build {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use ◌≡◌
+from std.List use append_assoc, append-nil, map, map-append
+from std.Path use subst
+from Rattle.exo_notes_rt.specs.Build use
+    link_rows, link_shape, note_rels, obs_rows, obs_shape, rel_rows, rel_shape
+from native.List use drop_of_length-le
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.exo_notes_rt.crate.needs {𝓁} use
+    build-link_rows-loop-i-preserved-goal, build-link_rows-returns-goal,
+    build-note_links-loop-k-preserved-goal, build-note_links-returns-goal,
+    build-note_obs-loop-k-preserved-goal, build-note_obs-returns-goal,
+    build-note_rels-loop-k-preserved-goal, build-note_rels-returns-goal,
+    build-obs_rows-loop-i-preserved-goal, build-obs_rows-returns-goal,
+    build-rel_rows-loop-i-preserved-goal, build-rel_rows-returns-goal,
+    build-note_rows-loop-i-preserved-goal, build-note_rows-returns-goal,
+    build-oversize_rows-loop-i-preserved-goal, build-oversize_rows-returns-goal
+
+pub build-note_rows-loop-i-preserved : build-note_rows-loop-i-preserved-goal
+build-note_rows-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let at = drop_next known.args.notes.now known.loop-i.i known.element-notes.is in
+    ( omega (inv.0, known.loop-i-test.is, known.len-2.ensures.value, known.i.is)
+    , grind (inv.1, at, known.push.ensures.value, known.i.is, known.note_row.ensures.value,
+             append_assoc) )
+
+pub build-note_rows-returns : build-note_rows-returns-goal
+build-note_rows-returns known =
+    let inv = known.loop-i.invariant in
+    let gone = drop_of_length-le known.args.notes.now {i = known.loop-i.i}
+        (omega (inv.0, known.loop-i-test.is, known.len-2.ensures.value)) in
+    grind (inv.1, gone, append-nil)
+
+pub build-note_links-loop-k-preserved : build-note_links-loop-k-preserved-goal
+build-note_links-loop-k-preserved known =
+    let inv = known.loop-k.invariant in
+    let at = drop_next known.args.anchors.now known.loop-k.k known.element-anchors.is in
+    ( omega (inv.0, known.loop-k-test.is, known.len-2.ensures.value, known.k.is)
+    , grind (inv.1, at, known.push.ensures.value, known.k.is, known.link_of.ensures.value,
+             append_assoc, map-append) )
+
+pub build-note_links-returns : build-note_links-returns-goal
+build-note_links-returns known =
+    let inv = known.loop-k.invariant in
+    let gone = drop_of_length-le known.args.anchors.now {i = known.loop-k.k}
+        (omega (inv.0, known.loop-k-test.is, known.len-2.ensures.value)) in
+    grind (inv.1, gone, append-nil)
+
+pub build-link_rows-loop-i-preserved : build-link_rows-loop-i-preserved-goal
+build-link_rows-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let at = drop_next known.args.notes.now known.loop-i.i known.element-notes.is in
+    let same = known.note_no-note.ensures.exact known.in_ok-note.field-0 known.in_ok-note.is in
+    ( omega (inv.0, known.loop-i-test.is, known.len.ensures.value, known.i.is)
+    , grind (inv.1, at, same, known.append.ensures.elements, known.i.is,
+             known.note_links-links.ensures.value, known.deref.ensures.value,
+             append_assoc, map-append) )
+
+pub build-link_rows-returns : build-link_rows-returns-goal
+build-link_rows-returns known rows same =
+    let inv = known.loop-i.invariant in
+    let gone = drop_of_length-le known.args.notes.now {i = known.loop-i.i}
+        (omega (inv.0, known.loop-i-test.is, known.len.ensures.value)) in
+    let e : known.loop-i.out ≡ rows = cc same in
+    subst (λ r. map link_shape r ≡ link_rows 0 known.args.notes.now) e (grind (inv.1, gone, append-nil))
+
+pub build-oversize_rows-loop-i-preserved : build-oversize_rows-loop-i-preserved-goal
+build-oversize_rows-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let at = drop_next known.args.paths.now known.loop-i.i known.element-paths.is in
+    ( omega (inv.0, known.loop-i-test.is, known.len-2.ensures.value, known.i.is)
+    , grind (inv.1, at, known.push.ensures.value, known.i.is, known.bytes_of.ensures.value,
+             known.bytes_of-2.ensures.value, known.deref.ensures.value, append_assoc) )
+
+pub build-oversize_rows-returns : build-oversize_rows-returns-goal
+build-oversize_rows-returns known =
+    let inv = known.loop-i.invariant in
+    let gone = drop_of_length-le known.args.paths.now {i = known.loop-i.i}
+        (omega (inv.0, known.loop-i-test.is, known.len-2.ensures.value)) in
+    grind (inv.1, gone, append-nil)
+
+pub build-note_obs-loop-k-preserved : build-note_obs-loop-k-preserved-goal
+build-note_obs-loop-k-preserved known =
+    let inv = known.loop-k.invariant in
+    let at = drop_next known.args.observations.now known.loop-k.k known.element-observations.is in
+    ( omega (inv.0, known.loop-k-test.is, known.len-2.ensures.value, known.k.is)
+    , grind (inv.1, at, known.push.ensures.value, known.k.is, known.obs_of.ensures.value,
+             append_assoc, map-append) )
+
+pub build-note_obs-returns : build-note_obs-returns-goal
+build-note_obs-returns known =
+    let inv = known.loop-k.invariant in
+    let gone = drop_of_length-le known.args.observations.now {i = known.loop-k.k}
+        (omega (inv.0, known.loop-k-test.is, known.len-2.ensures.value)) in
+    grind (inv.1, gone, append-nil)
+
+pub build-obs_rows-loop-i-preserved : build-obs_rows-loop-i-preserved-goal
+build-obs_rows-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let at = drop_next known.args.notes.now known.loop-i.i known.element-notes.is in
+    let same = known.note_no-note.ensures.exact known.in_ok-note.field-0 known.in_ok-note.is in
+    ( omega (inv.0, known.loop-i-test.is, known.len.ensures.value, known.i.is)
+    , grind (inv.1, at, same, known.append.ensures.elements, known.i.is,
+             known.note_obs-rows.ensures.value, known.deref.ensures.value,
+             append_assoc, map-append) )
+
+pub build-obs_rows-returns : build-obs_rows-returns-goal
+build-obs_rows-returns known rows same =
+    let inv = known.loop-i.invariant in
+    let gone = drop_of_length-le known.args.notes.now {i = known.loop-i.i}
+        (omega (inv.0, known.loop-i-test.is, known.len.ensures.value)) in
+    let e : known.loop-i.out ≡ rows = cc same in
+    subst (λ r. map obs_shape r ≡ obs_rows 0 known.args.notes.now) e (grind (inv.1, gone, append-nil))
+
+pub build-note_rels-loop-k-preserved : build-note_rels-loop-k-preserved-goal
+build-note_rels-loop-k-preserved known =
+    let inv = known.loop-k.invariant in
+    let at = drop_next known.args.pointers.now known.loop-k.k known.element-pointers.is in
+    let row = known.rel_of-row.ensures.value known.in_ok-row.field-0 known.in_ok-row.is in
+    ( omega (inv.0, known.loop-k-test.is, known.len-2.ensures.value, known.k.is)
+    , grind (inv.1, at, known.push.ensures.value, known.k.is, row, append_assoc, map-append) )
+
+pub build-note_rels-returns : build-note_rels-returns-goal
+build-note_rels-returns known rows same =
+    let inv = known.loop-k.invariant in
+    let gone = drop_of_length-le known.args.pointers.now {i = known.loop-k.k}
+        (omega (inv.0, known.loop-k-test.is, known.len-2.ensures.value)) in
+    let e : known.loop-k.out ≡ rows = cc same in
+    subst (λ r. map rel_shape r ≡ note_rels known.args.note known.args.pointers.now) e
+        (grind (inv.1, gone, append-nil))
+
+pub build-rel_rows-loop-i-preserved : build-rel_rows-loop-i-preserved-goal
+build-rel_rows-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let at = drop_next known.args.notes.now known.loop-i.i known.element-notes.is in
+    let same = known.note_no-note.ensures.exact known.in_ok-note.field-0 known.in_ok-note.is in
+    let rows = known.note_rels-rows.ensures.value known.in_ok-rows.field-0 known.in_ok-rows.is in
+    ( omega (inv.0, known.loop-i-test.is, known.len.ensures.value, known.i.is)
+    , grind (inv.1, at, same, rows, known.append.ensures.elements, known.i.is,
+             known.deref.ensures.value, append_assoc, map-append) )
+
+pub build-rel_rows-returns : build-rel_rows-returns-goal
+build-rel_rows-returns known rows same =
+    let inv = known.loop-i.invariant in
+    let gone = drop_of_length-le known.args.notes.now {i = known.loop-i.i}
+        (omega (inv.0, known.loop-i-test.is, known.len.ensures.value)) in
+    let e : known.loop-i.out ≡ rows = cc same in
+    subst (λ r. map rel_shape r ≡ rel_rows 0 known.args.notes.now) e (grind (inv.1, gone, append-nil))

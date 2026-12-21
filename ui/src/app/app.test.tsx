@@ -145,6 +145,8 @@ describe('the command palette', () => {
       'Activity',
       'Review',
       'Status',
+      'Toggle live firingLight the notes agents touch on the atlas',
+      'Open trace drawerAgent calls as they happen',
       'Keyboard map',
       'Light theme',
       'Dark theme',

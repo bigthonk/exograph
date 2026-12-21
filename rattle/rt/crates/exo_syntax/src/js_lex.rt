@@ -1,0 +1,732 @@
+//! The lexer of JavaScript and its typed dialects, from `js_lex.rs` of the Rust twin:
+//! source bytes to tokens, comments apart.
+//!
+//! Three things make it more than a byte loop. A `/` starts a regular expression where
+//! a value may stand and divides elsewhere. A template string holds code in its `${..}`.
+//! And JSX holds text that is not code at all, with code in its `{..}`. The lexer keeps
+//! a stack of what it is inside (no recursion), gives the code inside templates and
+//! JSX as ordinary tokens between an opener and a closer, and lists those openers in
+//! [`JsLexed::containers`] so the scanner reads them as expressions.
+//!
+//! A template is one [`STR`] token from quote to quote; the tokens of its `${..}`
+//! follow it and lie inside its span. A JSX element gives a [`TAG`] token for each
+//! opening tag (`<Name`, or `<` for a fragment), a string token for each quoted
+//! attribute value, and nothing for its text.
+//!
+//! Every function is total. The main loop goes to `forward(i, next)` after each turn,
+//! so it takes at most one turn per byte; every inner loop walks the bytes left.
+
+use crate::brace::{block_comment, line_comment, pair_brackets, Lexed, CHAR, CLOSE, IDENT, NUM, OPEN, PUNCT, SEMI, STR, TAG};
+use crate::out::u32_of;
+use crate::py_lex::forward;
+use crate::text::{at, is_name_byte, is_name_start, sub};
+
+#[derive(Drop)]
+pub(crate) struct JsLexed {
+    pub lexed: Lexed,
+    /// The `{` tokens, ascending, that open code inside a template or JSX.
+    pub containers: Vec<u32>,
+    /// Where templates and JSX elements end: the number of tokens lexed by then, and
+    /// the byte. The text of a template after its last `${..}` and the closing tag of
+    /// an element are no tokens, so a span that ends with one ends here.
+    pub ends: Vec<(u32, u32)>,
+}
+
+/// What the lexer is inside of. The twin's `Mode` enum, as a kind and a number.
+/// Code inside `${..}` or a JSX `{..}`, with the number of `{` open in it.
+const M_CODE: u8 = 0;
+/// The text of a template; the number is the token of the template.
+const M_TEMPLATE: u8 = 1;
+/// Between `<name` and `>`.
+const M_TAG: u8 = 2;
+/// The text between an opening tag and its closing tag.
+const M_CHILDREN: u8 = 3;
+/// TSX: the type arguments of a tag, `<List<Row> ..>`, with the number of `<` open.
+const M_ANGLES: u8 = 4;
+/// No mode: plain code.
+const M_NONE: u8 = 255;
+
+#[derive(Clone, Copy)]
+struct Mode {
+    kind: u8,
+    n: u32,
+}
+
+#[derive(Drop)]
+struct Lexer<'a> {
+    src: &'a [u8],
+    out: Lexed,
+    containers: Vec<u32>,
+    ends: Vec<(u32, u32)>,
+    modes: Vec<Mode>,
+    jsx: bool,
+    /// TypeScript: `<T,>(x) => x` in a `.tsx` file is no element.
+    ts: bool,
+    /// A line break was passed since the last token.
+    nl: bool,
+    /// Nothing but blanks was seen on the current line.
+    line_start: bool,
+}
+
+#[total]
+pub(crate) fn lex(src: &[u8], jsx: bool, ts: bool) -> JsLexed {
+    let mut lexer = Lexer {
+        src,
+        out: Lexed::new(),
+        containers: Vec::new(),
+        ends: Vec::new(),
+        modes: Vec::new(),
+        jsx,
+        ts,
+        nl: false,
+        line_start: true,
+    };
+    let mut i: usize = 0;
+    if at(src, 0) == 0xEF && at(src, 1) == 0xBB && at(src, 2) == 0xBF {
+        i = 3;
+    }
+    if at(src, i) == b'#' && at(src, i.saturating_add(1)) == b'!' {
+        // `#!/usr/bin/env node`.
+        'shebang: while i < src.len() && src[i] != b'\n' {
+            i += 1;
+        }
+    }
+    'bytes: while i < src.len() {
+        let depth = lexer.modes.len();
+        let mut mode = M_NONE;
+        let mut tok: u32 = 0;
+        if depth > 0 {
+            mode = lexer.modes[depth - 1].kind;
+            tok = lexer.modes[depth - 1].n;
+        }
+        let next = if mode == M_TEMPLATE {
+            lexer.template_text(i, tok)
+        } else if mode == M_TAG {
+            lexer.tag(i)
+        } else if mode == M_CHILDREN {
+            lexer.children(i)
+        } else if mode == M_ANGLES {
+            lexer.angles(i)
+        } else {
+            lexer.code(i)
+        };
+        i = forward(i, next);
+    }
+    if !lexer.modes.is_empty() {
+        lexer.out.broken = true;
+        // A template that never ends reaches the end of the file.
+        'modes: for m in 0..lexer.modes.len() {
+            let mode = lexer.modes[m];
+            let k = mode.n as usize;
+            if mode.kind == M_TEMPLATE && k < lexer.out.toks.len() {
+                let mut token = lexer.out.toks[k];
+                token.end = u32_of(src.len());
+                lexer.out.toks[k] = token;
+            }
+        }
+    }
+    let Lexer { src: _, out, containers, ends, modes: _, jsx: _, ts: _, nl: _, line_start: _ } = lexer;
+    let mut out = out;
+    pair_brackets(src, &mut out);
+    JsLexed { lexed: out, containers, ends }
+}
+
+/// Words after which a value is due, so that `/` starts a regular expression and `<` a
+/// JSX element.
+#[total]
+pub(crate) fn expects_value(word: &[u8]) -> bool {
+    word == b"return"
+        || word == b"typeof"
+        || word == b"instanceof"
+        || word == b"in"
+        || word == b"of"
+        || word == b"new"
+        || word == b"delete"
+        || word == b"void"
+        || word == b"throw"
+        || word == b"case"
+        || word == b"do"
+        || word == b"else"
+        || word == b"yield"
+        || word == b"await"
+        || word == b"default"
+        || word == b"extends"
+}
+
+/// A byte of a name: letters, digits, `_`, `$`, and bytes outside ASCII.
+#[total]
+pub(crate) fn is_word_byte(byte: u8) -> bool {
+    is_name_byte(byte) || byte == b'$'
+}
+
+#[total]
+fn is_digit(byte: u8) -> bool {
+    byte >= b'0' && byte <= b'9'
+}
+
+#[total]
+fn is_alpha(byte: u8) -> bool {
+    (byte >= b'a' && byte <= b'z') || (byte >= b'A' && byte <= b'Z')
+}
+
+/// A blank that `starts_type_parameters` steps over: space, tab and line ends.
+#[total]
+fn is_blank(byte: u8) -> bool {
+    byte == b' ' || byte == b'\t' || byte == b'\n' || byte == b'\r'
+}
+
+impl<'a> Lexer<'a> {
+    #[total]
+    fn push(&mut self, kind: u8, start: usize, end: usize) {
+        let end = if end > self.src.len() { self.src.len() } else { end };
+        self.out.push(kind, start, end, self.nl);
+        self.nl = false;
+        self.line_start = false;
+    }
+
+    /// The kind of the mode on top, or [`M_NONE`].
+    #[total]
+    fn top_kind(&self) -> u8 {
+        let depth = self.modes.len();
+        if depth > 0 {
+            self.modes[depth - 1].kind
+        } else {
+            M_NONE
+        }
+    }
+
+    /// Writes the number of the mode on top.
+    #[total]
+    fn set_top_n(&mut self, n: u32) {
+        let depth = self.modes.len();
+        if depth > 0 {
+            let mut mode = self.modes[depth - 1];
+            mode.n = n;
+            self.modes[depth - 1] = mode;
+        }
+    }
+
+    #[total]
+    fn top_n(&self) -> u32 {
+        let depth = self.modes.len();
+        if depth > 0 {
+            self.modes[depth - 1].n
+        } else {
+            0
+        }
+    }
+
+    /// True when a value may start here: after nothing, an operator, an opener, a `;`,
+    /// a `}`, or a word like `return`.
+    #[total]
+    fn value_due(&self) -> bool {
+        let count = self.out.toks.len();
+        if count == 0 {
+            return true;
+        }
+        let last = self.out.toks[count - 1];
+        let kind = last.kind;
+        if kind == PUNCT || kind == OPEN || kind == SEMI {
+            true
+        } else if kind == CLOSE {
+            at(self.src, last.start as usize) == b'}'
+        } else if kind == IDENT {
+            // The twin's `src.get(start..end)`: a token is always inside the source.
+            expects_value(sub(self.src, last.start as usize, last.end as usize))
+        } else {
+            false
+        }
+    }
+
+    #[total]
+    fn code(&mut self, i: usize) -> usize {
+        let src = self.src;
+        let b = at(src, i);
+        let i1 = i.saturating_add(1);
+        if b == b'\n' {
+            self.nl = true;
+            self.line_start = true;
+            return i1;
+        }
+        if b == b' ' || b == b'\t' || b == b'\r' || b == 0x0b || b == 0x0c {
+            return i1;
+        }
+        if b == b'/' && at(src, i1) == b'/' {
+            let end = line_comment(src, i, self.line_start, &mut self.out);
+            self.line_start = false;
+            return end;
+        }
+        if b == b'/' && at(src, i1) == b'*' {
+            let (end, newline) = block_comment(src, i, self.line_start, &mut self.out);
+            if newline {
+                self.nl = true;
+            }
+            self.line_start = false;
+            return end;
+        }
+        if is_name_start(b) || b == b'$' || (b == b'#' && is_word_byte(at(src, i1))) {
+            let mut end = i1;
+            'name: while end < src.len() && is_word_byte(src[end]) {
+                end += 1;
+            }
+            self.push(IDENT, i, end);
+            return end;
+        }
+        if is_digit(b) || (b == b'.' && is_digit(at(src, i1))) {
+            let end = number(src, i);
+            self.push(NUM, i, end);
+            return end;
+        }
+        if b == b'"' || b == b'\'' {
+            let end = self.string(i);
+            self.push(STR, i, end);
+            return end;
+        }
+        if b == b'`' {
+            let tok = u32_of(self.out.toks.len());
+            self.push(STR, i, i1);
+            self.modes.push(Mode { kind: M_TEMPLATE, n: tok });
+            return i1;
+        }
+        if b == b'/' && self.value_due() {
+            if let Some(end) = regex(src, i) {
+                self.push(CHAR, i, end);
+                return end;
+            }
+        }
+        if b == b'<' && self.jsx && self.value_due() && self.starts_element(i) {
+            self.modes.push(Mode { kind: M_TAG, n: 0 });
+            return self.tag_name(i1);
+        }
+        if b == b';' {
+            self.push(SEMI, i, i1);
+            return i1;
+        }
+        if b == b'{' {
+            if self.top_kind() == M_CODE {
+                let depth = self.top_n();
+                self.set_top_n(depth.saturating_add(1));
+            }
+            self.push(OPEN, i, i1);
+            return i1;
+        }
+        if b == b'}' {
+            let mut leaves = false;
+            if self.top_kind() == M_CODE {
+                let depth = self.top_n();
+                if depth == 0 {
+                    leaves = true;
+                } else {
+                    self.set_top_n(depth - 1);
+                }
+            }
+            if leaves {
+                let _ = self.modes.pop();
+            }
+            self.push(CLOSE, i, i1);
+            return i1;
+        }
+        let kind = if b == b'(' || b == b'[' {
+            OPEN
+        } else if b == b')' || b == b']' {
+            CLOSE
+        } else {
+            PUNCT
+        };
+        self.push(kind, i, i1);
+        i1
+    }
+
+    /// A quoted string from `i`: to its closing quote, over escapes; a line end stops
+    /// one that is not closed.
+    #[total]
+    fn string(&mut self, i: usize) -> usize {
+        let src = self.src;
+        let quote = at(src, i);
+        let mut end = i.saturating_add(1);
+        'text: while end < src.len() && src[end] != b'\n' {
+            if src[end] == b'\\' {
+                // An escaped line end continues the string.
+                if at(src, end.saturating_add(1)) == b'\r' && at(src, end.saturating_add(2)) == b'\n' {
+                    end = end.saturating_add(3);
+                } else {
+                    end = end.saturating_add(2);
+                }
+                continue 'text;
+            }
+            if src[end] == quote {
+                return end + 1;
+            }
+            end += 1;
+        }
+        self.out.broken = true;
+        if end > src.len() { src.len() } else { end }
+    }
+
+    /// Template text from `i`: to the `${` that opens code, or to the closing quote.
+    #[total]
+    fn template_text(&mut self, i: usize, tok: u32) -> usize {
+        let src = self.src;
+        let mut p = i;
+        'text: while p < src.len() {
+            let b = src[p];
+            if b == b'\\' {
+                p = p.saturating_add(2);
+                continue 'text;
+            }
+            if b == b'`' {
+                let _ = self.modes.pop();
+                let k = tok as usize;
+                if k < self.out.toks.len() {
+                    let mut token = self.out.toks[k];
+                    token.end = u32_of(p + 1);
+                    self.out.toks[k] = token;
+                }
+                self.ends.push((u32_of(self.out.toks.len()), u32_of(p + 1)));
+                return p + 1;
+            }
+            if b == b'$' && at(src, p + 1) == b'{' {
+                self.containers.push(u32_of(self.out.toks.len()));
+                self.out.push(OPEN, p + 1, p.saturating_add(2), false);
+                self.modes.push(Mode { kind: M_CODE, n: 0 });
+                return p.saturating_add(2);
+            }
+            if b == b'\n' {
+                self.nl = true;
+            }
+            p += 1;
+        }
+        src.len()
+    }
+
+    /// True when the `<` at `i` opens a JSX element or fragment.
+    #[total]
+    fn starts_element(&self, i: usize) -> bool {
+        let next = at(self.src, i.saturating_add(1));
+        if !(next == b'>' || is_name_start(next) || next == b'$') {
+            return false;
+        }
+        !(self.ts && self.starts_type_parameters(i))
+    }
+
+    /// True when the `<` at `i` opens the type parameters of an arrow or of a
+    /// function type: `<T,`, `<T extends U`, `<const T`, or `<T>(..) =>`.
+    #[total]
+    fn starts_type_parameters(&self, i: usize) -> bool {
+        let src = self.src;
+        let mut p = i.saturating_add(1);
+        let start = p;
+        'word: while p < src.len() && is_word_byte(src[p]) {
+            p += 1;
+        }
+        if p == start {
+            return false;
+        }
+        let word_end = p;
+        'blanks: while p < src.len() && is_blank(src[p]) {
+            p += 1;
+        }
+        let spaced = p > word_end;
+        if at(src, p) == b',' {
+            return true;
+        }
+        let word = sub(src, start, word_end);
+        if spaced && word == b"const" && is_name_start(at(src, p)) {
+            return true;
+        }
+        if spaced && at(src, p) == b'e' {
+            let extends = sub(src, p, p.saturating_add(7)) == b"extends";
+            // `<T extends U>`, but not an attribute: `<a extends="..">`.
+            let after = at(src, p.saturating_add(7));
+            if extends && is_blank(after) {
+                return true;
+            }
+        }
+        if at(src, p) != b'>' {
+            return false;
+        }
+        // `<T>(a: T) => ..`: a parameter list and an arrow, near by.
+        p = p.saturating_add(1);
+        if p >= src.len() || src[p] != b'(' {
+            return false;
+        }
+        let stop = if src.len() - p > 400 { p + 400 } else { src.len() };
+        let mut depth: u32 = 0;
+        'parens: while p < stop {
+            let b = src[p];
+            if b == b'(' {
+                depth = depth.saturating_add(1);
+            } else if b == b')' {
+                // The first byte is a `(`, so `depth` is never 0 here.
+                if depth > 0 {
+                    depth -= 1;
+                }
+                if depth == 0 {
+                    break 'parens;
+                }
+            } else if b == b'<' || b == b'{' || b == b'}' || b == b';' {
+                if b != b'<' || at(src, p + 1) == b'/' {
+                    return false;
+                }
+            }
+            p += 1;
+        }
+        if p >= stop {
+            return false;
+        }
+        p += 1;
+        'after: while p < src.len() && is_blank(src[p]) {
+            p += 1;
+        }
+        if at(src, p) == b'=' && at(src, p.saturating_add(1)) == b'>' {
+            return true;
+        }
+        // `<T>(a: T): R`, a call signature in an interface, when no `</T>` near by
+        // closes an element `<T>(text): more</T>`.
+        if p >= src.len() || src[p] != b':' {
+            return false;
+        }
+        let stop = if src.len() - p > 4000 { p + 4000 } else { src.len() };
+        'closers: while p < stop && p + 1 < stop {
+            if src[p] == b'<' && src[p + 1] == b'/' {
+                let from = p + 2;
+                let to = from.saturating_add(word.len());
+                if to > src.len() {
+                    return true;
+                }
+                let name = sub(src, from, to);
+                if name == word && at(src, to) == b'>' {
+                    return false;
+                }
+            }
+            p += 1;
+        }
+        true
+    }
+
+    /// An opening tag from the `<` before `i`: the token is `<` and the name, and for
+    /// a fragment `<` alone.
+    #[total]
+    fn tag_name(&mut self, i: usize) -> usize {
+        let src = self.src;
+        let mut end = i;
+        'name: while end < src.len() && (is_word_byte(src[end]) || src[end] == b'.' || src[end] == b':' || src[end] == b'-') {
+            end += 1;
+        }
+        let start = if i > 0 { i - 1 } else { 0 };
+        self.push(TAG, start, end);
+        if self.ts && end > i && at(src, end) == b'<' && self.closes_angles(end) {
+            self.modes.push(Mode { kind: M_ANGLES, n: 0 });
+        }
+        end
+    }
+
+    /// True when the `<` at `i` is matched by a `>` near by, with nothing between
+    /// them that type arguments cannot hold.
+    #[total]
+    fn closes_angles(&self, i: usize) -> bool {
+        let src = self.src;
+        let stop = if i < src.len() && src.len() - i > 2000 { i + 2000 } else { src.len() };
+        let mut depth: u32 = 0;
+        let mut p = i;
+        'bytes: while p < stop {
+            let b = src[p];
+            if b == b'<' {
+                depth = depth.saturating_add(1);
+            } else if b == b'>' {
+                if p > 0 && src[p - 1] == b'=' {
+                    // The arrow of a function type.
+                } else {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return true;
+                    }
+                }
+            } else if b == b';' || b == b'/' || b == b'`' {
+                return false;
+            } else if b == b'=' {
+                if at(src, p + 1) != b'>' {
+                    return false;
+                }
+            }
+            p += 1;
+        }
+        false
+    }
+
+    /// Inside the type arguments of a tag: code, to the `>` that closes them.
+    #[total]
+    fn angles(&mut self, i: usize) -> usize {
+        let b = at(self.src, i);
+        let i1 = i.saturating_add(1);
+        if b == b'<' {
+            if self.top_kind() == M_ANGLES {
+                let depth = self.top_n();
+                self.set_top_n(depth.saturating_add(1));
+            }
+            self.push(PUNCT, i, i1);
+            return i1;
+        }
+        if b == b'>' && !(i > 0 && at(self.src, i - 1) == b'=') {
+            let mut leaves = false;
+            if self.top_kind() == M_ANGLES {
+                let depth = self.top_n().saturating_sub(1);
+                self.set_top_n(depth);
+                leaves = depth == 0;
+            }
+            if leaves {
+                let _ = self.modes.pop();
+            }
+            self.push(PUNCT, i, i1);
+            return i1;
+        }
+        self.code(i)
+    }
+
+    /// Inside an opening tag: attributes, to `>` or `/>`.
+    #[total]
+    fn tag(&mut self, i: usize) -> usize {
+        let src = self.src;
+        let b = at(src, i);
+        let i1 = i.saturating_add(1);
+        if b == b'>' {
+            let _ = self.modes.pop();
+            self.modes.push(Mode { kind: M_CHILDREN, n: 0 });
+            return i1;
+        }
+        if b == b'/' && at(src, i1) == b'>' {
+            let _ = self.modes.pop();
+            self.ends.push((u32_of(self.out.toks.len()), u32_of(i.saturating_add(2))));
+            return i.saturating_add(2);
+        }
+        if b == b'{' {
+            self.containers.push(u32_of(self.out.toks.len()));
+            self.out.push(OPEN, i, i1, false);
+            self.modes.push(Mode { kind: M_CODE, n: 0 });
+            return i1;
+        }
+        if b == b'"' || b == b'\'' {
+            // No escapes, and it may span lines.
+            let mut end = i1;
+            'value: while end < src.len() && src[end] != b {
+                end += 1;
+            }
+            if end < src.len() {
+                end += 1;
+            } else {
+                self.out.broken = true;
+            }
+            self.out.push(STR, i, end, false);
+            return end;
+        }
+        if b == b'/' && at(src, i1) == b'*' {
+            let (end, _) = block_comment(src, i, false, &mut self.out);
+            return end;
+        }
+        if b == b'/' && at(src, i1) == b'/' {
+            return line_comment(src, i, false, &mut self.out);
+        }
+        if b == b'<' {
+            // A tag inside a tag is damage; start over from it.
+            self.out.broken = true;
+            return self.tag_name(i1);
+        }
+        if b == b'\n' {
+            self.nl = true;
+        }
+        i1
+    }
+
+    /// The text of an element from `i`: to a nested tag, a closing tag or code.
+    #[total]
+    fn children(&mut self, i: usize) -> usize {
+        let src = self.src;
+        let mut p = i;
+        'text: while p < src.len() {
+            let b = src[p];
+            if b == b'{' {
+                self.containers.push(u32_of(self.out.toks.len()));
+                self.out.push(OPEN, p, p + 1, false);
+                self.modes.push(Mode { kind: M_CODE, n: 0 });
+                return p + 1;
+            }
+            if b == b'<' {
+                if at(src, p + 1) == b'/' {
+                    // The closing tag ends the element.
+                    let mut end = p.saturating_add(2);
+                    'closer: while end < src.len() && src[end] != b'>' {
+                        end += 1;
+                    }
+                    let _ = self.modes.pop();
+                    let end = if end < src.len() { end + 1 } else { end };
+                    self.ends.push((u32_of(self.out.toks.len()), u32_of(end)));
+                    return end;
+                }
+                self.modes.push(Mode { kind: M_TAG, n: 0 });
+                return self.tag_name(p + 1);
+            }
+            if b == b'\n' {
+                self.nl = true;
+            }
+            p += 1;
+        }
+        src.len()
+    }
+}
+
+/// The end of the number that starts at `start`: digits, letters, `_` and `.`, and the
+/// sign of an exponent.
+#[total]
+fn number(src: &[u8], start: usize) -> usize {
+    let radix = at(src, start) == b'0' && is_alpha(at(src, start.saturating_add(1)));
+    let mut i = start;
+    let mut dot = false;
+    'digits: while i < src.len() {
+        let b = src[i];
+        if is_alpha(b) || is_digit(b) || b == b'_' {
+            i += 1;
+        } else if b == b'.' && !dot && !radix {
+            dot = true;
+            i += 1;
+        } else if (b == b'+' || b == b'-') && i > start && !radix {
+            if src[i - 1] != b'e' && src[i - 1] != b'E' {
+                break 'digits;
+            }
+            i += 1;
+        } else {
+            break 'digits;
+        }
+    }
+    i
+}
+
+/// The end of the regular expression that starts at `start`, with its flags; `None`
+/// when the line ends first.
+#[total]
+fn regex(src: &[u8], start: usize) -> Option<usize> {
+    let mut i = start.saturating_add(1);
+    let mut class = false;
+    'body: while i < src.len() {
+        let b = src[i];
+        if b == b'\n' {
+            return None;
+        }
+        if b == b'\\' {
+            i = i.saturating_add(2);
+            continue 'body;
+        }
+        if b == b'[' {
+            class = true;
+        } else if b == b']' {
+            class = false;
+        } else if b == b'/' && !class {
+            i += 1;
+            'flags: while i < src.len() && is_word_byte(src[i]) {
+                i += 1;
+            }
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}

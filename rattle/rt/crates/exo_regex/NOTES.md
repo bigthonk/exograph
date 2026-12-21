@@ -20,10 +20,10 @@ error constructors are `#[total]`, with no contract beyond that. Every function 
 the text of a pattern to its matches is `#[total]`, `Regex::new` included. The error
 type is plain Rattle too, and its text (`Error::text`, what `Display` writes) is
 `#[total]`; the constant tables and `Debug` for the trees (`show.rt`) are plain Rattle
-too. The one module left in the Rust dialect (`#![dialect(Rust)]`: proved free of
-undefined behaviour and of IO, no contracts) is `equal.rt`, `PartialEq` for the syntax
-tree and the lowered tree, until its laws are proved (see the plan); the tests are
-dialect code too, since they call the twin.
+too, and so is `==` on the trees (`equal.rt`): `#[total]`, with a spec of `eq` and the
+proof that it is an equivalence. Only the tests are in the Rust dialect
+(`#![dialect(Rust)]`: proved free of undefined behaviour and of IO, no contracts), since
+they call the twin.
 
 | File | Dialect | What |
 |---|---|---|
@@ -42,9 +42,9 @@ dialect code too, since they call the twin.
 | `src/error.rt` | plain, `#[total]` | `Error`, `ErrorKind`, the message, `Error::text` (what `Display` writes) |
 | `src/tables.rt` | plain | the twin's Unicode tables, constant data |
 | `src/show.rt` | plain | `Debug` for `Hir`, `Look` and the syntax tree's node types, written out as the derives would |
-| `src/equal.rt` | Rust | `PartialEq` for `Hir`, `Lowered` and the syntax tree's node types, written out as the derives would |
+| `src/equal.rt` | plain, contracts | `PartialEq` and `Eq` for `Hir`, `Lowered` and the syntax tree's node types: `same_hir`, `same_ast` and their parts, each ensuring its spec |
 | `src/tests.rt`, `src/tests/*.rt` | Rust | the twin's tests, and `differential.rt` |
-| `specs/Lib.antt` | | `unmarked`, `AllIn`, `Fits`, `Fitted` (the matcher); `ContextOk`, `LookHolds`, `InClass`, `MovesBy`, `Reaches`, `Accepts`, `ThreadsReach`, `AddsReached` (what a program accepts); `HirMatches`, `InTurn`, `OneOf`, `Times`, `PatternMatches` (what a pattern means); `hir_size`, `Step`, `Closed`, `Compiled` (the compiler); `RunsIn`, `Confined`, `TablesOk`, `Frag`, `Frag2`, `forks`, `Means`, `InTurnL`, `OneOfL`, `RepeatMeans`, `Copies`, `CopiesBetween`, `CharInst`, `ClassInst`, `LookInst`, `MatchInst`, `ReadsBack`, `AsciiOk`, `CompiledFrom` (the compiled code against the pattern); `matches_left` (`find_iter`); `ast_size`, `bracketed_size`, `ClassesBelow` (the lowering); `Moved`, `Advances`, `left` (the parser); `lead_width`, `AllBoundaries` (boundaries) |
+| `specs/Lib.antt` | | `unmarked`, `AllIn`, `Fits`, `Fitted` (the matcher); `ContextOk`, `LookHolds`, `InClass`, `MovesBy`, `Reaches`, `Accepts`, `ThreadsReach`, `AddsReached` (what a program accepts); `HirMatches`, `InTurn`, `OneOf`, `Times`, `PatternMatches` (what a pattern means); `hir_size`, `Step`, `Closed`, `Compiled` (the compiler); `RunsIn`, `Confined`, `TablesOk`, `Frag`, `Frag2`, `forks`, `Means`, `InTurnL`, `OneOfL`, `RepeatMeans`, `Copies`, `CopiesBetween`, `CharInst`, `ClassInst`, `LookInst`, `MatchInst`, `ReadsBack`, `AsciiOk`, `CompiledFrom` (the compiled code against the pattern); `matches_left` (`find_iter`); `ast_size`, `bracketed_size`, `ClassesBelow` (the lowering); `Moved`, `Advances`, `left` (the parser); `lead_width`, `AllBoundaries` (boundaries); `hir_eq`, `hirs_eq`, `lowered_eq`, `ast_eq`, `bracketed_eq`, `node_eq`, `item_eq` and their leaves (`==` on the trees) |
 | `proofs/Invariants.antt` | | every loop invariant and measure, and the recursion's sizes |
 | `proofs/Lib.antt` | | the tactic's rule set, the matcher's lemmas, the answers for the matcher's loops |
 | `proofs/Compile.antt` | | the compiler's lemmas (sizes, `Step` is a preorder, patching) and one answer |
@@ -54,7 +54,9 @@ dialect code too, since they call the twin.
 | `proofs/Pattern.antt` | | checks of what a pattern means on small cases, and how repetitions add up |
 | `proofs/Match.antt` | | runs of the program: a run moves on, the context and the assertions against their specs, the character read at `at` ends where the next one starts |
 | `proofs/Fragments.antt` | | fragments of a program (`Frag`, `Frag2`) and how they compose: one instruction, in turn, a split that leaves, a branch, a loop, a split back |
-| `proofs/Checker.antt` | | the checker's answers and lemmas (leaves, sequences, choices, repetitions, the ASCII table), `compiled-sound`, and the answers for `Regex`'s clone and `find_at_with` |
+| `proofs/Checker.antt` | | the checker's answers and lemmas (leaves, sequences, choices, repetitions, the ASCII table), `compiled-sound`, and the answers for `Regex`'s clone, `find_at_with` and `is_match_with` |
+| `proofs/Same.antt` | | a slice of nodes compares as the list the tree holds (`hir_list_eq-back` and the like) |
+| `proofs/Impls.antt`, `proofs/Impls/Equal.antt` | | `==` on the trees is an equivalence: refl, symm and trans by induction, exported as the impls' laws |
 
 Changes from the twin's code, none of them visible from outside:
 
@@ -101,9 +103,9 @@ Changes from the twin's code, none of them visible from outside:
   compare `Look`s. A type with a derived `Debug` can't be one, so `show.rt` writes
   `Debug` out for both, in plain code. A derived `==` on `Hir` can't be total (see the
   library gaps), so `equal.rt` writes `PartialEq` out for `Hir` and for `Lowered`,
-  which holds one; it is dialect code, and total code does not compare trees (`Look`
-  still derives `PartialEq`, `Lowered` still derives `Debug`). Each is field by field
-  as the derive is; the differential tests compare the `Debug` text with the twin's.
+  which holds one, in plain code (`Look` still derives `PartialEq`, `Lowered` still
+  derives `Debug`). Each compares field by field as the derive does (see `==` below);
+  the differential tests compare the `Debug` text with the twin's.
 - `parse.rt` became plain Rattle, with `#[total]` on every function. `Parser` holds
   `pos ≤ length chars` as a ghost field (its invariant). `parse_decimal` takes the
   error kind to give when there is no digit, where the twin's `parse_repetition_count`
@@ -119,6 +121,15 @@ Changes from the twin's code, none of them visible from outside:
   clone them; as for `Hir`, `show.rt` writes their `Debug` out and `equal.rt` their
   `PartialEq`, field by field, and the differential tests compare the `Debug` text of
   every table pattern's tree with the twin's.
+- `==` on the trees is a `#[total]` recursion (`same_hir`, `same_ast`, `same_bracketed`
+  and their parts) where the twin derives it. The leaves that the twin compares with a
+  derived `==` are compared by number: each unit variant of `Look`, `LiteralKind`,
+  `AssertionKind`, `ClassPerlKind`, `ClassAsciiKind`, `ClassSetOpKind`, `Flag` and
+  `FlagItem` has its own code (`look_code` and the like), a `Span` by its two ends,
+  texts by their bytes. Lists are compared element by element with `split_first`, a
+  different length being unequal, and `Lowered`'s classes by their ranges, one by one,
+  as `ClassSet`'s derived `==` compares them. The answers are the derive's; a test
+  compares them with the twin's over every pair of about 400 patterns.
 - `Error::new`, `with_aux` and `limit` moved from `error.rt` to `raise.rt`, plain and
   `#[total]`, so that the lowering and `with_config` can build errors; `ErrorInner` is
   `pub(crate)` for it. The error text is unchanged.
@@ -273,9 +284,9 @@ Changes from the twin's code, none of them visible from outside:
    where the last match did not end; after an empty match where the last one ended,
    `next` moves on by `next_boundary`, which moves forward. So a `for` loop over
    `find_iter` is total: `count_matches` is one.
-10. **Memory safety and no IO in the rest.** The one dialect module (`equal.rt`) and
-   the tests are proved free of undefined behaviour, as in the twin, and, under the
-   plain root, of IO; their checked operations abort rather than corrupt.
+10. **Memory safety and no IO in the tests.** The tests, the only dialect code, are
+   proved free of undefined behaviour, as in the twin, and, under the plain root, of
+   IO; their checked operations abort rather than corrupt.
 11. **Soundness: every match reported is a run of the compiled program over the text.**
    `vm::search`, `search_counted`, `find`, `find_at` and `find_at_with` ensure
    `specs.Accepts program text s e` of a match `(s, e)`: some run of the program from
@@ -339,7 +350,9 @@ Changes from the twin's code, none of them visible from outside:
    `find`, `find_at` and `find_at_with` ensure `specs.HirMatches program.classes text
    hir m.start m.end` of a match (`pattern`); with their `offsets` and `boundaries`
    clauses, that is `specs.PatternMatches` of the lowered pattern made of `self.hir` and
-   `self.program.classes`. `compile` ensures that it keeps the classes it is given
+   `self.program.classes`. `is_match` and `is_match_with` ensure that when they answer
+   `true` the pattern matches some span of the text (`result ≡ true → (s : ℕ) × (e : ℕ)
+   × HirMatches …`), from the match `vm::search` found. `compile` ensures that it keeps the classes it is given
    (`classes`); that `with_config` gives it the tree and classes of `lower_with` is the
    code, not a clause, since no contract says which tree a pattern lowers to. The
    parts:
@@ -382,6 +395,18 @@ Changes from the twin's code, none of them visible from outside:
    - **Clones.** A clone of a `Regex` keeps the invariant: the derived `Clone`s of `Hir`
      and `Program` give back equal values when the clones of their fields' types do,
      which the library's `exact` laws of those impls give (`law_from`).
+14. **`==` on the trees is an equivalence, and computes its spec.** Each `PartialEq`
+   impl of `equal.rt` (`Hir`, `Lowered`, `Ast`, `Repetition`, `Group`,
+   `ClassBracketed`, `ClassSetNode`, `ClassSetItem`) gives its `eq` as a spec
+   (`specs.hir_eq`, `specs.lowered_eq`, `specs.ast_eq`, ...): two trees are equal when
+   they are the same node with equal fields and equal parts in the same order. The code
+   (`same_hir` and the like) is `#[total]` and ensures `result ≡` that spec; its
+   recursion falls on the sizes the lowering already uses (`hir_size`, `ast_size`,
+   `bracketed_size`, ...), and its slice loops keep "the whole compares as what is left"
+   with what is left no bigger. `proofs/Impls/Equal.antt` proves each spec reflexive,
+   symmetric and transitive, by induction over the trees (one recursion for the classes,
+   one for the tree around them, as for the sizes), from the same laws of numbers, truth
+   values and texts; these are the `PartialEq` and `Eq` laws the impls owe.
 
 Each claim was checked against planted bugs: claiming `m.end ≤ m.start` in `find`,
 swapping the pair in `matched = Some((thread_start, at))`, and a loop that never ends in
@@ -414,6 +439,10 @@ back to the start of the whole repetition instead of the last copy fails at its 
 one of a choice that accepts a single branch as the empty span (`Some(at)`) fails at its
 `frag` clause, a `compile` that does not read its code back fails at `compiled`, and
 swapping two parts of a fragment lemma's run invariant fails in `proofs/Fragments.antt`.
+For property 14, a `same_span` that compares one span's start with the other's end fails
+at its clause, and giving `\>` the code of `\<` in both the spec and the code (so that
+the proof still holds) fails the differential test of `==`; so does a `\B` code that
+ignores the Unicode bit, which also fails the test of values that differ in one leaf.
 
 ## Agreement with the Rust twin
 
@@ -441,6 +470,14 @@ reused across all the patterns of a test, large and small, as the server reuses 
   the wrap of its generation counter, so that the searches cross the wrap;
 - the syntax tree (`parse`) and lowered form (`lower`) of every table pattern, compared
   by their `Debug` text; `escape`, and that an escaped text matches itself whole;
+- `==` on the syntax tree, on `Hir` and on `Lowered` over every pair of about 110
+  patterns that differ in one place and 290 table patterns (and on the `Repetition`,
+  `Group`, `ClassBracketed`, `ClassSetNode` or `ClassSetItem` at the top of two
+  trees): the two crates say "equal" for the same pairs, and every tree equals itself
+  and its clone. A second test builds values that differ in one leaf only, which
+  patterns can't always reach (every variant of every leaf type, a `Look` with and
+  without Unicode, class indices, ranges, parts deep in a list or a class), and checks
+  that each type's `==` holds only between a value and itself;
 - `is_word`, `is_word_ascii`, `is_alphabetic`, `is_alphanumeric`, `is_whitespace`,
   `general_category`, `is_meta_character`, `is_escapeable_character` on every code
   point, and `case_fold_partners` on every 61st;
@@ -455,7 +492,8 @@ The twin's own tests (`tests/{cases,engine,syntax,unicode}.rt`) run here unchang
 - **Completeness and the order of matches.** Property 13 says that every match a
   search reports is one the pattern has; nothing yet says that the match is the right
   one: that a search finds a match when there is one, and the leftmost-first one, as a
-  backtracking engine would. That needs the thread set as a set (below) and the order
+  backtracking engine would. So `is_match` says that a `true` is a match of the
+  pattern, but not yet that a `false` means there is none. That needs the thread set as a set (below) and the order
   of the threads; the differential tests stand in for it, as the twin's notes already
   say (property 7 there).
 - **The checker accepts the compiler's code.** That `check_hir` accepts the code that
@@ -534,15 +572,17 @@ a series of pull requests, each after the previous one merges:
    `find` ensures `HirMatches` of that tree for what it reports, which is what a crate
    that holds a `Regex` can state its contracts with. Which tree a pattern string
    lowers to stays open (see "The parser against the syntax").
-9. (this one) No dialect code outside `equal.rt` and the tests: `error.rt` (with a
+9. (#192) No dialect code outside `equal.rt` and the tests: `error.rt` (with a
    total `Error::text`, so that total callers such as `exo_mcp_rt` can show the
    error), `tables.rt` and the `Debug` impls (`show.rt`) are plain Rattle.
-10. `PartialEq` for the trees in plain Rattle: a spec of `eq` for each tree type and
-   the proof that it is an equivalence (by induction over the trees), so that
-   `equal.rt` goes and `==` on the trees stays as in the twin.
+10. (this one) `PartialEq` for the trees in plain Rattle: a spec of `eq` for each tree
+   type and the proof that it is an equivalence (by induction over the trees), so
+   `==` on the trees stays as in the twin and no dialect code is left outside the
+   tests. `is_match` and `is_match_with` say that a `true` is a match of the pattern.
 11. Completeness and leftmost-first order: a search finds a match when there is one,
-   and the one a backtracking engine would. This needs the word characters beyond
-   ASCII pinned down first (see "Word characters beyond ASCII").
+   and the one a backtracking engine would; with it, `is_match`'s `false`. This needs
+   the word characters beyond ASCII pinned down first (see "Word characters beyond
+   ASCII").
 
 ## Rattle library gaps met
 
@@ -571,9 +611,10 @@ a series of pull requests, each after the previous one merges:
   `show.rt` writes `Debug` out, in plain code. A derived `PartialEq` on a `#[total]`
   recursive type (`Hir`, through `Box` and `Vec`) can't be total: the generic `eq` of
   `Box` and `Vec` asks the element's `eq` to end on every input (its `total_if` is
-  `(x y) → size x y < limit`), which no size of the two trees compared bounds. A
-  plain hand-written impl owes `eq` as a spec and its laws; until those are proved,
-  `equal.rt` keeps the impls in the dialect.
+  `(x y) → size x y < limit`), which no size of the two trees compared bounds. So
+  `equal.rt` writes each impl by hand: a `ghost eq` spec, a `#[total]` function with
+  its own size, and the laws, which a hand-written impl owes, proved in
+  `proofs/Impls/Equal.antt` and exported from `proofs/Impls.antt`.
   A derived `==` on a plain enum, called from total code, leaves goals too; a `match`
   does not.
 - When the parser was ported, `ErrorKind`'s derived `==` and `Error::kind` were dialect
@@ -594,14 +635,13 @@ Counted with `wc -l`, comments included.
 
 | | lines |
 |---|---|
-| plain Rattle: `parse` 1,576, `tables` 1,225 (generated), `compile` 763, `hir` 597, `vm` 543, `lib` 457, `error` 435, `ast` 391, `class` 348, `unicode` 236, `show` 146, `utf8` 113, `word` 76, `ranges` 47, `raise` 31 | 6,984 |
-| dialect code: `equal` 159 | 159 |
-| tests: the twin's 3,277 (1,723 generated, 38 added) and `differential.rt` 432 | 3,709 |
-| specs (`specs/Lib.antt`) | 557 |
-| proofs (`proofs/Checker.antt` 833, `proofs/Fragments.antt` 666, `proofs/Invariants.antt` 446, `proofs/Lib.antt` 445, `proofs/Match.antt` 183, `proofs/Compile.antt` 164, `proofs/Utf8.antt` 132, `proofs/Pattern.antt` 61, `proofs/Classes.antt` 44, `proofs/Work.antt` 38) | 3,012 |
+| plain Rattle: `parse` 1,576, `tables` 1,225 (generated), `compile` 763, `equal` 727, `hir` 597, `vm` 543, `lib` 476, `error` 435, `ast` 391, `class` 348, `unicode` 236, `show` 146, `utf8` 113, `word` 76, `ranges` 47, `raise` 31 | 7,730 |
+| dialect code: the tests, the twin's 3,277 (1,723 generated, 38 added) and `differential.rt` 824 | 4,101 |
+| specs (`specs/Lib.antt`) | 807 |
+| proofs (`proofs/Checker.antt` 846, `proofs/Impls/Equal.antt` 725, `proofs/Fragments.antt` 666, `proofs/Invariants.antt` 524, `proofs/Lib.antt` 447, `proofs/Match.antt` 183, `proofs/Compile.antt` 164, `proofs/Utf8.antt` 132, `proofs/Pattern.antt` 61, `proofs/Classes.antt` 44, `proofs/Work.antt` 38, `proofs/Same.antt` 30, `proofs/Impls.antt` 20) | 3,880 |
 
 A proved build of the crate and its tests, with Rattle's standard library already built,
-takes about 60 to 80 seconds on four cores; a `.dev` recheck about 30 seconds. The tests run
+takes about 60 to 90 seconds on four cores; a `.dev` recheck about 30 seconds. The tests run
 in about four seconds.
 
 ## Where to split

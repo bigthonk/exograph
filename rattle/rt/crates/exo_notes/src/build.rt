@@ -4,17 +4,19 @@
 //! Plain Rattle over `exo_access_rt`, `exo_hash_rt`, `exo_vault_rt` and `exo_write_rt`.
 //! Every function here is `#[total]`: the pass ends, and no index, cast or arithmetic
 //! step can panic. Nothing here reads a file; `load.rt` is the file-system edge.
+//! `vault_pass` states its note, oversize, link, obs and rel rows against the model in
+//! `specs/Build.antt`; NOTES.md says which fields that leaves out.
 
 pub use std::collections::BTreeMap;
 pub use std::collections::BTreeSet;
 
-use exo_access_rt::{IdentityKind, VaultId};
+use exo_access_rt::VaultId;
 use exo_hash_rt::checksum_to_string;
 use exo_vault_rt::parse::parse_text;
-use exo_vault_rt::text::split_lines;
-use exo_vault_rt::{Layer, Observation, ParsedNote, Stamp};
-use exo_write_rt::authors::{author_id, owners_line, AuthorFields, UNKNOWN};
-use exo_write_rt::logline::{Entry, ReadEntry};
+use exo_vault_rt::{Anchor, Layer, Observation, ParsedNote, Pointer, Stamp};
+use exo_write_rt::authors::{implicit_author, owners_line, same_fields, UNKNOWN};
+use exo_write_rt::logline::{in_write_order, Entry, ReadEntry};
+use exo_write_rt::types::same_author;
 use exo_write_rt::{Author, Config};
 
 use crate::codes::{AuthorKind, AuthorOrigin, IdentityTrust, Provenance, ReadKind, Trust};
@@ -22,6 +24,9 @@ use crate::resolve::Resolver;
 use crate::rows::Index;
 use crate::strings::{bytes_eq, bytes_lt};
 use crate::tables::{TAuthor, TLink, TNote, TObs, TRead, TRel, TVault, TWrite, Tables};
+
+ghost { use Rattle.exo_notes_rt.specs.Build as pass };
+ghost { from std.List use map };
 
 /// A note larger than this is not indexed: it is listed as oversize instead.
 pub const MAX_NOTE_BYTES: u64 = 8 * 1024 * 1024;
@@ -43,6 +48,9 @@ pub enum BuildError {
     TooManyShadows(String),
     /// The rows break a rule of the index; a defect of this crate.
     Rows(String),
+    /// A count passed the width of its column. The twin's `+= 1` panics at the same
+    /// step (overflow checks are on in every profile).
+    Overflow(String),
 }
 
 impl BuildError {
@@ -56,6 +64,7 @@ impl BuildError {
                 format!("more than 255 different authors share the id {id}")
             }
             BuildError::Rows(why) => format!("the rows are not an index: {why}"),
+            BuildError::Overflow(what) => format!("{what} does not fit its column"),
         }
     }
 }
@@ -114,10 +123,19 @@ pub struct VaultInput {
 
 /// A note as the pass keeps it between changes.
 #[derive(Clone, Drop)]
-struct NoteDoc {
+pub(crate) struct NoteDoc {
     bytes: Vec<u8>,
     parsed: ParsedNote,
     front: usize,
+    /// Only notes within the size limit are held, so line numbers fit a `u32`.
+    ghost small: { length bytes ≤ 8388608 },
+}
+
+/// A note of the vault as the pass reads it: its path, and what the world holds.
+#[derive(Clone, Copy, Drop)]
+pub(crate) struct NoteRef<'a> {
+    path: &'a str,
+    doc: &'a NoteDoc,
 }
 
 #[derive(Clone, Drop)]
@@ -193,24 +211,6 @@ fn same_texts(a: &[String], b: &[String]) -> bool {
 }
 
 #[total]
-fn same_owners(a: &BTreeMap<String, String>, b: &BTreeMap<String, String>) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    for (k, v) in a.iter() {
-        match b.get(k) {
-            Some(w) => {
-                if !same_text(v, w) {
-                    return false;
-                }
-            }
-            None => return false,
-        }
-    }
-    true
-}
-
-#[total]
 fn same_opt_bytes(a: &Option<Vec<u8>>, b: &Option<Vec<u8>>) -> bool
     ensures { (result ≡ true) ↔ (a.now ≡ b.now) }
 {
@@ -222,114 +222,16 @@ fn same_opt_bytes(a: &Option<Vec<u8>>, b: &Option<Vec<u8>>) -> bool
 }
 
 #[total]
-fn kind_rank(kind: exo_write_rt::AuthorKind) -> u8 {
-    match kind {
-        exo_write_rt::AuthorKind::Human => 0,
-        exo_write_rt::AuthorKind::Ai => 1,
-        exo_write_rt::AuthorKind::Mixed => 2,
-        exo_write_rt::AuthorKind::Unknown => 3,
-    }
-}
-
-#[total]
-fn trust_rank(trust: &Option<exo_write_rt::Trust>) -> u8 {
-    match trust {
-        None => 0,
-        Some(exo_write_rt::Trust::Configured) => 1,
-        Some(exo_write_rt::Trust::ClientReported) => 2,
-    }
-}
-
-#[total]
-fn identity_rank(trust: exo_access_rt::IdentityTrust) -> u8 {
-    match trust {
-        exo_access_rt::IdentityTrust::Credential => 0,
-        exo_access_rt::IdentityTrust::Local => 1,
-    }
-}
-
-#[total]
-fn origin_rank(origin: exo_write_rt::AuthorOrigin) -> u8 {
-    match origin {
-        exo_write_rt::AuthorOrigin::Record => 0,
-        exo_write_rt::AuthorOrigin::Implicit => 1,
-    }
-}
-
-/// True when two authors have the same fields, whatever their ids and origins (the
-/// twin's `exo_write::authors::same_fields`).
-#[total]
-pub fn same_fields(a: &Author, b: &Author) -> bool {
-    kind_rank(a.kind) == kind_rank(b.kind)
-        && same_text(&a.actor, &b.actor)
-        && same_texts(&a.chain, &b.chain)
-        && same_owners(&a.owners, &b.owners)
-        && identity_rank(a.identity_trust) == identity_rank(b.identity_trust)
-        && same_opt_text(&a.model, &b.model)
-        && trust_rank(&a.model_trust) == trust_rank(&b.model_trust)
-        && same_opt_text(&a.harness, &b.harness)
-        && trust_rank(&a.harness_trust) == trust_rank(&b.harness_trust)
-}
-
-/// True when two authors are the same record: every field equal (the twin's derived
-/// `PartialEq` of `exo_write::Author`).
-#[total]
-pub fn same_author(a: &Author, b: &Author) -> bool {
-    same_text(&a.id, &b.id) && same_fields(a, b) && origin_rank(a.origin) == origin_rank(b.origin)
-}
-
-/// The implicit author of a legacy name (contract 5.1), as the twin's
-/// `exo_write::authors::implicit_author` makes it: the kind from `[legacy]`, else from
-/// `[agents.<name>]`, else `unknown`; no model, no harness; the version 1 id of the name
-/// under the config's principal.
-#[total]
-pub fn implicit_author(config: &Config, name: &str) -> Author {
-    let kind = match config.legacy.get(name) {
-        Some(kind) => *kind,
-        None => match config.agent(name) {
-            Some(agent) => agent.kind,
-            None => exo_write_rt::AuthorKind::Unknown,
-        },
-    };
-    let identity_kind = if config.org.has_person(name) {
-        IdentityKind::Person
-    } else {
-        IdentityKind::Agent
-    };
-    let actor = format!("{}:{name}", identity_kind.as_str());
-    let id = author_id(&AuthorFields {
-        kind: kind.as_str(),
-        principal: &config.principal,
-        agent: name,
-        model: None,
-        model_trust: None,
-        harness: None,
-        harness_trust: None,
-    });
-    let mut chain: Vec<String> = Vec::new();
-    chain.push(actor.clone());
-    Author {
-        id,
-        kind,
-        actor,
-        chain,
-        owners: BTreeMap::new(),
-        identity_trust: exo_access_rt::IdentityTrust::Local,
-        model: None,
-        model_trust: None,
-        harness: None,
-        harness_trust: None,
-        origin: exo_write_rt::AuthorOrigin::Implicit,
-    }
-}
-
-#[total]
-fn bytes_of(text: &str) -> Vec<u8> {
+fn bytes_of(text: &str) -> Vec<u8>
+    ensures { result ≡ text.now }
+{
     text.as_bytes().to_vec()
 }
 
 #[total]
-fn opt_bytes(text: &Option<String>) -> Option<Vec<u8>> {
+fn opt_bytes(text: &Option<String>) -> Option<Vec<u8>>
+    ensures { result ≡ text.now }
+{
     match text {
         Some(value) => Some(bytes_of(value)),
         None => None,
@@ -349,20 +251,55 @@ fn to_u32(n: usize) -> u32
     }
 }
 
-/// The 1-based line number of line `k` from 0, at most `u32::MAX`.
+/// `n + 1`, or `Overflow` where the twin's `+= 1` panics.
 #[total]
-fn line_no(k: usize) -> u32
-    ensures { k < 4294967295 → result ≡ k + 1 }
+fn bump(n: u64, what: &str) -> Result<u64, BuildError>
+    ensures { n < 18446744073709551615 → result ≡ Ok (n + 1) }
+    ensures full { 18446744073709551615 ≤ n → (why : _) × result ≡ Err why }
 {
-    if k >= 4294967295 {
-        4294967295
+    match n.checked_add(1) {
+        Some(m) => Ok(m),
+        None => Err(BuildError::Overflow(String::from(what))),
+    }
+}
+
+/// The error of a table with `NONE` rows or more, as `Index::seal` (the twin's too)
+/// gives it.
+#[total]
+fn too_many_rows() -> BuildError {
+    BuildError::Rows(String::from("a table has too many rows"))
+}
+
+/// The number of note `i` of a table. A note at `NONE` or past it means a note table
+/// of more than `NONE` rows, which the twin's `seal` refuses with this error.
+#[total]
+fn note_no(i: usize) -> Result<u32, BuildError>
+    ensures { i < 4294967295 → result ≡ Ok i }
+    ensures exact { (n : _) → result ≡ Ok n → n ≡ i }
+{
+    if i >= 4294967295 {
+        Err(too_many_rows())
     } else {
-        k as u32 + 1
+        Ok(i as u32)
+    }
+}
+
+/// Note `note` of a vault whose notes start at `first` in the whole table. A sum past
+/// `u32` is a note table of more than `NONE` rows (see [`note_no`]).
+#[total]
+fn shift_note(note: u32, first: u32) -> Result<u32, BuildError>
+    ensures { note + first ≤ 4294967295 → result ≡ Ok (note + first) }
+{
+    match note.checked_add(first) {
+        Some(n) => Ok(n),
+        None => Err(too_many_rows()),
     }
 }
 
 #[total]
-fn layer_of(layer: Layer) -> crate::codes::Layer {
+fn layer_of(layer: Layer) -> crate::codes::Layer
+    ensures { result ≡ pass.layer_code layer }
+{
     match layer {
         Layer::Source => crate::codes::Layer::Source,
         Layer::Derived => crate::codes::Layer::Derived,
@@ -378,7 +315,9 @@ fn is_derived(layer: Layer) -> bool {
 }
 
 #[total]
-fn provenance_of(provenance: exo_vault_rt::Provenance) -> Provenance {
+fn provenance_of(provenance: exo_vault_rt::Provenance) -> Provenance
+    ensures { result ≡ pass.provenance_code provenance }
+{
     match provenance {
         exo_vault_rt::Provenance::Stated => Provenance::Stated,
         exo_vault_rt::Provenance::Inferred => Provenance::Inferred,
@@ -498,64 +437,6 @@ pub fn supersedes_from(obs: &Observation) -> Option<String> {
             None => None,
         },
     }
-}
-
-// The write order of a log (the twin's `exo_write::logline::in_write_order`).
-
-#[total]
-fn by_order(a: &Entry, b: &Entry) -> std::cmp::Ordering {
-    (a.order, &a.session, a.n, &a.note).cmp(&(b.order, &b.session, b.n, &b.note))
-}
-
-#[total]
-fn by_time(a: &Entry, b: &Entry) -> std::cmp::Ordering {
-    (a.time, &a.session, a.n, &a.note).cmp(&(b.time, &b.session, b.n, &b.note))
-}
-
-/// `entries` in the order they were written, as far as the log can say (contract 5.2).
-/// Entries that carry `order` are taken in that order; entries without it by time, then
-/// by session and number. The two runs are merged by time; within one second the
-/// entries without `order` come first.
-#[total]
-pub fn in_write_order(entries: Vec<Entry>) -> Vec<Entry> {
-    let mut counted: Vec<Entry> = Vec::new();
-    let mut rest: Vec<Entry> = Vec::new();
-    for entry in entries {
-        if entry.order.is_some() {
-            counted.push(entry);
-        } else {
-            rest.push(entry);
-        }
-    }
-    counted.sort_by(|a, b| by_order(a, b));
-    rest.sort_by(|a, b| by_time(a, b));
-    let total = counted.len().saturating_add(rest.len());
-    let mut out: Vec<Entry> = Vec::with_capacity(total);
-    let mut rest = rest.into_iter();
-    let mut counted = counted.into_iter();
-    let mut next_rest = rest.next();
-    let mut next_counted = counted.next();
-    // Each turn takes one entry, so as many turns as entries.
-    for _ in 0..total {
-        let take_rest = match (&next_rest, &next_counted) {
-            (Some(r), Some(c)) => r.time <= c.time,
-            (Some(_), None) => true,
-            (None, Some(_)) => false,
-            (None, None) => break,
-        };
-        if take_rest {
-            if let Some(entry) = next_rest {
-                out.push(entry);
-            }
-            next_rest = rest.next();
-        } else {
-            if let Some(entry) = next_counted {
-                out.push(entry);
-            }
-            next_counted = counted.next();
-        }
-    }
-    out
 }
 
 /// Which entries of the log may be writes that landed, by the checksum chain.
@@ -687,7 +568,7 @@ impl Authors {
                     Some(list) => {
                         for (i, known) in list.iter().enumerate() {
                             if same_author(known, &author) {
-                                return Ok(shadow_no(i));
+                                return shadow_no(i, &id);
                             }
                         }
                         if list.len() >= 255 {
@@ -695,7 +576,7 @@ impl Authors {
                         }
                         let n = list.len();
                         list.push(author);
-                        Ok(shadow_no(n))
+                        shadow_no(n, &id)
                     }
                     None => Ok(0),
                 }
@@ -704,49 +585,112 @@ impl Authors {
     }
 }
 
-/// The shadow number of shadow `i` from 0: `i + 1`, at most 255.
+/// The shadow number of shadow `i` from 0 of the authors with id `id`: `i + 1`. `place`
+/// keeps at most 255 shadows of an id, so `i` is below 255; past it, the error the twin
+/// gives for more shadows than a row can number.
 #[total]
-fn shadow_no(i: usize) -> u8
-    ensures { i < 254 → result ≡ i + 1 }
-    ensures positive { 0 < result }
+fn shadow_no(i: usize, id: &str) -> Result<u8, BuildError>
+    ensures { i < 255 → result ≡ Ok (i + 1) }
 {
-    if i >= 254 {
-        255
+    if i >= 255 {
+        Err(BuildError::TooManyShadows(String::from(id)))
     } else {
-        i as u8 + 1
+        Ok(i as u8 + 1)
     }
 }
 
-/// The lines of `bytes`, without their ends, the way line numbers count them.
+/// Where the lines of `bytes` that `wanted` names are, by 1-based line number. The lines
+/// are those of `split_lines` over the text, without their ends; a line feed is one byte
+/// in UTF-8 and never inside a sequence `from_utf8_lossy` replaces, so the lines are cut
+/// at the line-feed bytes and each is read on its own. Line `k` is at byte `k - 1` or
+/// later, so a note within the size limit numbers its lines in a `u32`.
 #[total]
-fn held_lines(bytes: &[u8], wanted: &BTreeSet<&str>) -> BTreeMap<String, Vec<u32>> {
+pub(crate) fn held_lines(bytes: &[u8], wanted: &BTreeSet<&str>) -> BTreeMap<String, Vec<u32>>
+    requires { length bytes.now ≤ 8388608 }
+{
     let mut held: BTreeMap<String, Vec<u32>> = BTreeMap::new();
-    let text = String::from_utf8_lossy(bytes);
-    let lines = split_lines(&text);
-    for (k, line) in lines.iter().enumerate() {
-        let line = line.trim_end();
-        if wanted.contains(line) {
-            match held.get_mut(line) {
-                Some(list) => list.push(line_no(k)),
-                None => {
-                    let mut list: Vec<u32> = Vec::new();
-                    list.push(line_no(k));
-                    held.insert(String::from(line), list);
+    let n = bytes.len();
+    if n == 0 {
+        return held;
+    }
+    // The body: without the line feed the bytes end with, when they end with one.
+    let end = if bytes[n - 1] == b'\n' { n - 1 } else { n };
+    let mut start = 0usize;
+    let mut i = 0usize;
+    // The number of lines read so far.
+    let mut k: u32 = 0;
+    while i <= end {
+        let cut = if i == end {
+            true
+        } else {
+            match bytes.get(i) {
+                Some(b) => *b == b'\n',
+                None => true,
+            }
+        };
+        if cut {
+            k += 1;
+            let raw: &[u8] = match bytes.get(start..i) {
+                Some(raw) => raw,
+                None => &[],
+            };
+            let text = String::from_utf8_lossy(raw);
+            let line = text.trim_end();
+            if wanted.contains(line) {
+                match held.get_mut(line) {
+                    Some(list) => list.push(k),
+                    None => {
+                        let mut list: Vec<u32> = Vec::new();
+                        list.push(k);
+                        held.insert(String::from(line), list);
+                    }
                 }
             }
+            start = i + 1;
         }
+        i += 1;
     }
     held
 }
 
+/// The rows of one vault: its notes in path order, through [`vault_pass`].
 #[total]
 fn link_vault(config: &Config, vault: &str, state: &VaultState) -> Result<VaultRows, BuildError> {
-    let log = &state.log;
-    let mut paths: Vec<&str> = Vec::with_capacity(state.notes.len());
-    let mut docs: Vec<&NoteDoc> = Vec::with_capacity(state.notes.len());
+    let mut notes: Vec<NoteRef<'_>> = Vec::with_capacity(state.notes.len());
     for (path, doc) in state.notes.iter() {
-        paths.push(path.as_str());
-        docs.push(doc);
+        notes.push(NoteRef {
+            path: path.as_str(),
+            doc,
+        });
+    }
+    let mut oversize: Vec<String> = Vec::with_capacity(state.oversize.len());
+    for path in state.oversize.iter() {
+        oversize.push(path.clone());
+    }
+    vault_pass(config, vault, &notes, &state.log, &oversize)
+}
+
+/// The vault pass: the rows of vault `vault` from its notes in path order (note `i` is
+/// numbered `i`), its log, and the paths of its notes over the size limit.
+#[total]
+fn vault_pass(
+    config: &Config,
+    vault: &str,
+    notes: &[NoteRef<'_>],
+    log: &VaultLog,
+    oversize: &[String],
+) -> Result<VaultRows, BuildError>
+    ensures notes { (rows : _) → result ≡ Ok rows → rows.tables.notes ≡ pass.note_rows vault.now notes.now }
+    ensures links { (rows : _) → result ≡ Ok rows → map pass.link_shape rows.tables.links ≡ pass.link_rows 0 notes.now }
+    ensures oversize { (rows : _) → result ≡ Ok rows → rows.tables.oversize ≡ pass.oversize_rows vault.now oversize.now }
+    ensures obs { (rows : _) → result ≡ Ok rows → map pass.obs_shape rows.tables.obs ≡ pass.obs_rows 0 notes.now }
+    ensures rels { (rows : _) → result ≡ Ok rows → map pass.rel_shape rows.tables.rels ≡ pass.rel_rows 0 notes.now }
+{
+    let mut paths: Vec<&str> = Vec::with_capacity(notes.len());
+    let mut docs: Vec<&NoteDoc> = Vec::with_capacity(notes.len());
+    for n in notes {
+        paths.push(n.path);
+        docs.push(n.doc);
     }
 
     // The lines each note is said to hold.
@@ -811,14 +755,14 @@ fn link_vault(config: &Config, vault: &str, state: &VaultState) -> Result<VaultR
         let note = match note {
             Some(n) => n,
             None => {
-                ignored_writes = ignored_writes.saturating_add(1);
+                ignored_writes = bump(ignored_writes, "the ignored writes of a vault")?;
                 continue;
             }
         };
         let held = match logged.get(note) {
             Some(held) => held,
             None => {
-                ignored_writes = ignored_writes.saturating_add(1);
+                ignored_writes = bump(ignored_writes, "the ignored writes of a vault")?;
                 continue;
             }
         };
@@ -835,11 +779,11 @@ fn link_vault(config: &Config, vault: &str, state: &VaultState) -> Result<VaultR
             }
         }
         if !landed {
-            ignored_writes = ignored_writes.saturating_add(1);
+            ignored_writes = bump(ignored_writes, "the ignored writes of a vault")?;
             continue;
         }
         if !log.records.contains_key(&entry.author) || writes.contains_key(entry.id.as_str()) {
-            ignored_writes = ignored_writes.saturating_add(1);
+            ignored_writes = bump(ignored_writes, "the ignored writes of a vault")?;
             continue;
         }
         writes.insert(entry.id.as_str(), entry);
@@ -959,34 +903,11 @@ fn link_vault(config: &Config, vault: &str, state: &VaultState) -> Result<VaultR
 
     // Rows.
     let mut t = Tables::empty();
-    for (i, doc) in docs.iter().enumerate() {
-        let p = &doc.parsed;
-        let front = if doc.front as u64 > p.lines as u64 {
-            p.lines
-        } else {
-            to_u32(doc.front)
-        };
-        let path: &str = match paths.get(i) {
-            Some(path) => path,
-            None => "",
-        };
-        t.notes.push(TNote {
-            vault: bytes_of(vault),
-            path: bytes_of(path),
-            title: bytes_of(&p.title),
-            type_: opt_bytes(&p.type_),
-            layer: layer_of(p.layer),
-            author: opt_bytes(&p.author),
-            checksum: p.checksum,
-            lines: p.lines,
-            front,
-        });
-    }
     for (id, author) in authors.rows.iter() {
         t.authors.push(author_row(vault, author, 0));
         if let Some(list) = authors.shadows.get(id) {
             for (k, shadow) in list.iter().enumerate() {
-                t.authors.push(author_row(vault, shadow, shadow_no(k)));
+                t.authors.push(author_row(vault, shadow, shadow_no(k, id)?));
             }
         }
     }
@@ -1004,11 +925,11 @@ fn link_vault(config: &Config, vault: &str, state: &VaultState) -> Result<VaultR
         let mut ord: u64 = 0;
         for anchor in &set.code {
             t.reads.push(read_row(vault, entry, ord, ReadKind::Code, anchor, None, None));
-            ord = ord.saturating_add(1);
+            ord = bump(ord, "the read-set of a write")?;
         }
         for anchor in &set.commits {
             t.reads.push(read_row(vault, entry, ord, ReadKind::Commit, anchor, None, None));
-            ord = ord.saturating_add(1);
+            ord = bump(ord, "the read-set of a write")?;
         }
         for note in &set.notes {
             let of: &str = if note.vault.is_empty() {
@@ -1025,7 +946,7 @@ fn link_vault(config: &Config, vault: &str, state: &VaultState) -> Result<VaultR
                 Some(note.checksum.clone()),
                 Some(String::from(of)),
             ));
-            ord = ord.saturating_add(1);
+            ord = bump(ord, "the read-set of a write")?;
         }
         for (tool, n) in set.tools.iter() {
             t.reads.push(read_row(
@@ -1037,103 +958,294 @@ fn link_vault(config: &Config, vault: &str, state: &VaultState) -> Result<VaultR
                 Some(format!("{}", *n)),
                 None,
             ));
-            ord = ord.saturating_add(1);
+            ord = bump(ord, "the read-set of a write")?;
         }
     }
-    for (i, doc) in docs.iter().enumerate() {
-        let p = &doc.parsed;
-        let note = to_u32(i);
-        for (k, obs) in p.observations.iter().enumerate() {
-            let valid_to = match effective_end(obs) {
-                Some(day) => Some(day),
-                None => match closes.get(&(i, obs.line_id.as_str())) {
-                    Some(day) => Some(day.clone()),
-                    None => None,
-                },
-            };
-            let (author_id, author_shadow) = match obs_authors.get(i) {
-                Some(ids) => match ids.get(k) {
-                    Some(pair) => (pair.0.clone(), pair.1),
-                    None => (String::new(), 0),
-                },
-                None => (String::new(), 0),
-            };
-            t.obs.push(TObs {
-                note,
-                line: obs.line,
-                line_id: bytes_of(&obs.line_id),
-                category: bytes_of(&obs.category),
-                provenance: match obs.provenance {
-                    Some(tag) => Some(provenance_of(tag)),
-                    None => None,
-                },
-                author_id: bytes_of(&author_id),
-                author_shadow,
-                by_date: match &obs.stamp {
-                    Some(s) => Some(bytes_of(&s.date.text())),
-                    None => None,
-                },
-                obs_date: match &obs.obs_date {
-                    Some(d) => Some(bytes_of(&d.text())),
-                    None => None,
-                },
-                valid_from: opt_bytes(&valid_from(obs)),
-                valid_to: opt_bytes(&valid_to),
-                write_id: match written_by.get(&(i, obs.line)) {
-                    Some(id) => Some(bytes_of(id)),
-                    None => None,
-                },
-                unsourced: opt_bytes(&obs.unsourced),
-                has_evidence: obs.has_evidence,
-            });
-        }
-        for (k, pointer) in p.pointers.iter().enumerate() {
-            let (to, line_found) = match targets.get(i) {
-                Some(list) => match list.get(k) {
-                    Some(pair) => (pair.0, pair.1),
-                    None => (None, false),
-                },
-                None => (None, false),
-            };
-            t.rels.push(TRel {
-                note,
-                line: pointer.line,
-                ord: pointer.ord,
-                type_: bytes_of(&pointer.type_),
-                target: bytes_of(&pointer.target),
-                to_note: match to {
-                    Some(n) => Some(to_u32(n)),
-                    None => None,
-                },
-                to_line_id: opt_bytes(&pointer.to_line_id),
-                at: opt_bytes(&pointer.at),
-                line_found,
-            });
-        }
-        for (line, ord, anchor) in p.anchors.iter() {
-            t.links.push(TLink {
-                note,
-                line: *line,
-                ord: *ord,
-                repo: bytes_of(&anchor.repo),
-                repo_known: anchor.repo_known,
-                path: bytes_of(&anchor.path),
-                fragment: match &anchor.fragment {
-                    Some(f) => Some(bytes_of(&f.as_text())),
-                    None => None,
-                },
-                commit: bytes_of(&anchor.commit),
-                raw: bytes_of(&anchor.raw),
-            });
-        }
-    }
-    for path in state.oversize.iter() {
-        t.oversize.push((bytes_of(vault), bytes_of(path)));
-    }
+    t.notes = note_rows(vault, notes);
+    t.obs = obs_rows(notes, &obs_authors, &closes, &written_by)?;
+    t.rels = rel_rows(notes, &targets)?;
+    t.links = link_rows(notes)?;
+    t.oversize = oversize_rows(vault, oversize);
     Ok(VaultRows {
         tables: t,
         ignored_writes,
     })
+}
+
+/// The `obs` row of observation `k`, `obs`, of note `i`, numbered `note`: with the
+/// author `place` gave it, the end of its validity, and the write that put it there.
+#[total]
+fn obs_of(
+    i: usize,
+    note: u32,
+    k: usize,
+    obs: &Observation,
+    obs_authors: &[Vec<(String, u8)>],
+    closes: &BTreeMap<(usize, &str), String>,
+    written_by: &BTreeMap<(usize, u32), &str>,
+) -> TObs
+    ensures { pass.obs_shape result ≡ pass.obs_row note obs.now }
+{
+    let valid_to = match effective_end(obs) {
+        Some(day) => Some(day),
+        None => match closes.get(&(i, obs.line_id.as_str())) {
+            Some(day) => Some(day.clone()),
+            None => None,
+        },
+    };
+    let (author_id, author_shadow) = match obs_authors.get(i) {
+        Some(ids) => match ids.get(k) {
+            Some(pair) => (pair.0.clone(), pair.1),
+            None => (String::new(), 0),
+        },
+        None => (String::new(), 0),
+    };
+    TObs {
+        note,
+        line: obs.line,
+        line_id: bytes_of(&obs.line_id),
+        category: bytes_of(&obs.category),
+        provenance: match obs.provenance {
+            Some(tag) => Some(provenance_of(tag)),
+            None => None,
+        },
+        author_id: bytes_of(&author_id),
+        author_shadow,
+        by_date: match &obs.stamp {
+            Some(s) => Some(bytes_of(&s.date.text())),
+            None => None,
+        },
+        obs_date: match &obs.obs_date {
+            Some(d) => Some(bytes_of(&d.text())),
+            None => None,
+        },
+        valid_from: opt_bytes(&valid_from(obs)),
+        valid_to: opt_bytes(&valid_to),
+        write_id: match written_by.get(&(i, obs.line)) {
+            Some(id) => Some(bytes_of(id)),
+            None => None,
+        },
+        unsourced: opt_bytes(&obs.unsourced),
+        has_evidence: obs.has_evidence,
+    }
+}
+
+/// The `obs` rows of the observations of note `i`, numbered `note`, in order.
+#[total]
+fn note_obs(
+    i: usize,
+    note: u32,
+    observations: &[Observation],
+    obs_authors: &[Vec<(String, u8)>],
+    closes: &BTreeMap<(usize, &str), String>,
+    written_by: &BTreeMap<(usize, u32), &str>,
+) -> Vec<TObs>
+    ensures { map pass.obs_shape result ≡ pass.note_obs note observations.now }
+{
+    let mut out: Vec<TObs> = Vec::with_capacity(observations.len());
+    let mut k = 0usize;
+    while k < observations.len() {
+        out.push(obs_of(i, note, k, &observations[k], obs_authors, closes, written_by));
+        k += 1;
+    }
+    out
+}
+
+/// The `obs` rows of the notes, note by note, note `i` numbered `i`.
+#[total]
+fn obs_rows(
+    notes: &[NoteRef<'_>],
+    obs_authors: &[Vec<(String, u8)>],
+    closes: &BTreeMap<(usize, &str), String>,
+    written_by: &BTreeMap<(usize, u32), &str>,
+) -> Result<Vec<TObs>, BuildError>
+    ensures { (rows : _) → result ≡ Ok rows → map pass.obs_shape rows ≡ pass.obs_rows 0 notes.now }
+{
+    let mut out: Vec<TObs> = Vec::new();
+    let mut i = 0usize;
+    while i < notes.len() {
+        let note = note_no(i)?;
+        let mut rows = note_obs(i, note, &notes[i].doc.parsed.observations, obs_authors, closes, written_by);
+        out.append(&mut rows);
+        i += 1;
+    }
+    Ok(out)
+}
+
+/// The `rel` row of pointer `k`, `pointer`, of note `i`, numbered `note`: with the note
+/// it resolved to, and whether that note holds the line it names.
+#[total]
+fn rel_of(
+    i: usize,
+    note: u32,
+    k: usize,
+    pointer: &Pointer,
+    targets: &[Vec<(Option<usize>, bool)>],
+) -> Result<TRel, BuildError>
+    ensures { (row : _) → result ≡ Ok row → pass.rel_shape row ≡ pass.rel_row note pointer.now }
+{
+    let (to, line_found) = match targets.get(i) {
+        Some(list) => match list.get(k) {
+            Some(pair) => (pair.0, pair.1),
+            None => (None, false),
+        },
+        None => (None, false),
+    };
+    let to_note = match to {
+        Some(n) => Some(note_no(n)?),
+        None => None,
+    };
+    Ok(TRel {
+        note,
+        line: pointer.line,
+        ord: pointer.ord,
+        type_: bytes_of(&pointer.type_),
+        target: bytes_of(&pointer.target),
+        to_note,
+        to_line_id: opt_bytes(&pointer.to_line_id),
+        at: opt_bytes(&pointer.at),
+        line_found,
+    })
+}
+
+/// The `rel` rows of the pointers of note `i`, numbered `note`, in order.
+#[total]
+fn note_rels(
+    i: usize,
+    note: u32,
+    pointers: &[Pointer],
+    targets: &[Vec<(Option<usize>, bool)>],
+) -> Result<Vec<TRel>, BuildError>
+    ensures { (rows : _) → result ≡ Ok rows → map pass.rel_shape rows ≡ pass.note_rels note pointers.now }
+{
+    let mut out: Vec<TRel> = Vec::with_capacity(pointers.len());
+    let mut k = 0usize;
+    while k < pointers.len() {
+        let row = rel_of(i, note, k, &pointers[k], targets)?;
+        out.push(row);
+        k += 1;
+    }
+    Ok(out)
+}
+
+/// The `rel` rows of the notes, note by note, note `i` numbered `i`.
+#[total]
+fn rel_rows(notes: &[NoteRef<'_>], targets: &[Vec<(Option<usize>, bool)>]) -> Result<Vec<TRel>, BuildError>
+    ensures { (rows : _) → result ≡ Ok rows → map pass.rel_shape rows ≡ pass.rel_rows 0 notes.now }
+{
+    let mut out: Vec<TRel> = Vec::new();
+    let mut i = 0usize;
+    while i < notes.len() {
+        let note = note_no(i)?;
+        let mut rows = note_rels(i, note, &notes[i].doc.parsed.pointers, targets)?;
+        out.append(&mut rows);
+        i += 1;
+    }
+    Ok(out)
+}
+
+/// The `link` row of anchor `a`, of note number `note`.
+#[total]
+fn link_of(note: u32, a: &(u32, u32, Anchor)) -> TLink
+    ensures { pass.link_shape result ≡ pass.link_row note a.now }
+{
+    let (line, ord, anchor) = a;
+    TLink {
+        note,
+        line: *line,
+        ord: *ord,
+        repo: bytes_of(&anchor.repo),
+        repo_known: anchor.repo_known,
+        path: bytes_of(&anchor.path),
+        fragment: match &anchor.fragment {
+            Some(f) => Some(bytes_of(&f.as_text())),
+            None => None,
+        },
+        commit: bytes_of(&anchor.commit),
+        raw: bytes_of(&anchor.raw),
+    }
+}
+
+/// The `link` rows of the anchors of note number `note`, in order.
+#[total]
+fn note_links(note: u32, anchors: &[(u32, u32, Anchor)]) -> Vec<TLink>
+    ensures { map pass.link_shape result ≡ pass.note_links note anchors.now }
+{
+    let mut out: Vec<TLink> = Vec::with_capacity(anchors.len());
+    let mut k = 0usize;
+    while k < anchors.len() {
+        out.push(link_of(note, &anchors[k]));
+        k += 1;
+    }
+    out
+}
+
+/// The `link` rows of the notes, note by note, note `i` numbered `i`.
+#[total]
+fn link_rows(notes: &[NoteRef<'_>]) -> Result<Vec<TLink>, BuildError>
+    ensures { (rows : _) → result ≡ Ok rows → map pass.link_shape rows ≡ pass.link_rows 0 notes.now }
+{
+    let mut out: Vec<TLink> = Vec::new();
+    let mut i = 0usize;
+    while i < notes.len() {
+        let note = note_no(i)?;
+        let mut links = note_links(note, &notes[i].doc.parsed.anchors);
+        out.append(&mut links);
+        i += 1;
+    }
+    Ok(out)
+}
+
+/// The `oversize` rows of the paths, in order.
+#[total]
+fn oversize_rows(vault: &str, paths: &[String]) -> Vec<(Vec<u8>, Vec<u8>)>
+    ensures { result ≡ pass.oversize_rows vault.now paths.now }
+{
+    let mut out: Vec<(Vec<u8>, Vec<u8>)> = Vec::with_capacity(paths.len());
+    let mut i = 0usize;
+    while i < paths.len() {
+        out.push((bytes_of(vault), bytes_of(&paths[i])));
+        i += 1;
+    }
+    out
+}
+
+/// The `note` row of a note of `vault`.
+#[total]
+fn note_row(vault: &str, n: &NoteRef<'_>) -> TNote
+    ensures { result ≡ pass.note_row vault.now n.now }
+{
+    let p = &n.doc.parsed;
+    let front = if n.doc.front as u64 > p.lines as u64 {
+        p.lines
+    } else {
+        to_u32(n.doc.front)
+    };
+    TNote {
+        vault: bytes_of(vault),
+        path: bytes_of(n.path),
+        title: bytes_of(&p.title),
+        type_: opt_bytes(&p.type_),
+        layer: layer_of(p.layer),
+        author: opt_bytes(&p.author),
+        checksum: p.checksum,
+        lines: p.lines,
+        front,
+    }
+}
+
+/// The `note` rows of `notes`, in order.
+#[total]
+fn note_rows(vault: &str, notes: &[NoteRef<'_>]) -> Vec<TNote>
+    ensures { result ≡ pass.note_rows vault.now notes.now }
+{
+    let mut out: Vec<TNote> = Vec::with_capacity(notes.len());
+    let mut i = 0usize;
+    while i < notes.len() {
+        out.push(note_row(vault, &notes[i]));
+        i += 1;
+    }
+    out
 }
 
 #[total]
@@ -1408,7 +1520,7 @@ impl<'c> World<'c> {
                 Some(rows) => rows,
                 None => continue,
             };
-            let first = to_u32(t.notes.len());
+            let first = note_no(t.notes.len())?;
             t.vaults.push(TVault {
                 name: bytes_of(name),
                 rejected_authors: state.log.rejected_authors,
@@ -1422,21 +1534,21 @@ impl<'c> World<'c> {
             }
             for o in &v.obs {
                 let mut o = o.clone();
-                o.note = o.note.saturating_add(first);
+                o.note = shift_note(o.note, first)?;
                 t.obs.push(o);
             }
             for r in &v.rels {
                 let mut r = r.clone();
-                r.note = r.note.saturating_add(first);
+                r.note = shift_note(r.note, first)?;
                 r.to_note = match r.to_note {
-                    Some(n) => Some(n.saturating_add(first)),
+                    Some(n) => Some(shift_note(n, first)?),
                     None => None,
                 };
                 t.rels.push(r);
             }
             for l in &v.links {
                 let mut l = l.clone();
-                l.note = l.note.saturating_add(first);
+                l.note = shift_note(l.note, first)?;
                 t.links.push(l);
             }
             for a in &v.authors {

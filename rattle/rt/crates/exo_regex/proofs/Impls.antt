@@ -1,0 +1,20 @@
+-- The laws of the comparisons written out by hand in src/equal.rt.
+mod impl_proofs {𝓁} where
+pub mod Equal
+pub from Rattle.exo_regex_rt.crate.impl_proofs.Equal {𝓁} use
+    hir-partly_equal as equal-impl-PartialEq-for-Hir-laws,
+    hir-equal as equal-impl-Eq-for-Hir-laws,
+    lowered-partly_equal as equal-impl-PartialEq-for-Lowered-laws,
+    lowered-equal as equal-impl-Eq-for-Lowered-laws,
+    ast-partly_equal as equal-impl-PartialEq-for-Ast-laws,
+    ast-equal as equal-impl-Eq-for-Ast-laws,
+    repetition-partly_equal as equal-impl-PartialEq-for-Repetition-laws,
+    repetition-equal as equal-impl-Eq-for-Repetition-laws,
+    group-partly_equal as equal-impl-PartialEq-for-Group-laws,
+    group-equal as equal-impl-Eq-for-Group-laws,
+    bracketed-partly_equal as equal-impl-PartialEq-for-ClassBracketed-laws,
+    bracketed-equal as equal-impl-Eq-for-ClassBracketed-laws,
+    node-partly_equal as equal-impl-PartialEq-for-ClassSetNode-laws,
+    node-equal as equal-impl-Eq-for-ClassSetNode-laws,
+    item-partly_equal as equal-impl-PartialEq-for-ClassSetItem-laws,
+    item-equal as equal-impl-Eq-for-ClassSetItem-laws
