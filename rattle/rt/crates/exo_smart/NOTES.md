@@ -49,7 +49,9 @@ the stream readers included.
   room, returned 0. `fill` states the same of the buffer it fills. This is the relation
   std's own `read_exact` and `read_to_end` state, so std's lemmas apply: for a stream
   whose `read_gives` names its bytes (an `IsSource`, such as a `&[u8]`), `received`
-  turns it into `stream before ≡ frame_of head line ++ stream after`. A generic stream's
+  turns it into `stream before ≡ frame_of head line ++ stream after`; for a `&[u8]` the
+  lemmas `slice-gave` and `slice-ended` (`proofs/Reads.antt`) state it, and that the
+  slice is empty at a clean end. A generic stream's
   default `read_gives` (`⊤`) pins only the number and order of the reads. A small
   `interrupted` helper (`match` on the kind) states that a retried error is number 4.
 - `pkt` equals the spec `pkt_of` (four lowercase hex digits of the length plus four,
@@ -245,8 +247,9 @@ kind, and a spec end read that returned 1.
 
 - What a generic stream gave `PktReader`. `read` is proved for any `Read`, but a
   generic `Read` has the default `read_gives` (`λ _ _ _ _ _. ⊤`), so for one the clause
-  pins the reads, not their bytes; a stream that defines `read_gives` (a `&[u8]`, a
-  `Cursor`) gets the bytes through std's `received`. A test checks that the reader and
+  pins the reads, not their bytes. A `&[u8]` gets the bytes (`slice-gave`); another
+  stream that defines `read_gives` (a `Cursor`) needs its own std `IsSource` first. A
+  test checks that the reader and
   `split_pkt` agree.
 - The bytes of `sent` and `sink` for a generic `Write` whose `write_all_gives` is the
   default `⊤` (see Library gaps). They are proved for streams that define it, such as
@@ -361,7 +364,7 @@ loopback servers), plus:
 ## Size
 
 The library is about 2,910 lines (contracts and comments included), with 787 lines of
-specs and 1,245 of proofs, over the thousand-line guide in `rattle/CONVENTIONS.md`. The
+specs and 1,264 of proofs, over the thousand-line guide in `rattle/CONVENTIONS.md`. The
 tests are 2,482 lines (`tests.rt`, `differential.rt`, `vectors.rt`). As the twin's notes say, the clean
 split is to move the HTTP client and URLs (`http.rt`, `url.rt`) into a crate of their
 own; `pktline.rt`, `sideband.rt` and `protocol.rt` would stay.

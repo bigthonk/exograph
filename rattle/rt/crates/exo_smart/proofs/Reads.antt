@@ -10,7 +10,9 @@ from std.Path use ap, refl, subst, sym, ◌∙◌
 from Rattle.std.contracts use string-String-read-Hidden
 from Rattle.std.specs.System.Io.Streams use Delivers, GoesOn, Received, count_in, no_step, one_more
 from Rattle.std.specs.Lemmas.Streams use joined_steps
-from Rattle.exo_smart_rt.specs use ReadsEnded, frame_of
+from Rattle.std.specs.Lemmas.StreamsKnown use received, tried
+from Rattle.std.specs.Lemmas.InMemory use Slice, slice_reads, slice_source, unread
+from Rattle.exo_smart_rt.specs use ReadsEnded, ReadsGave, frame_of
 from Rattle.exo_smart_rt.crate.needs use
     pktline-impl-PktReader-R-next-first-init-goal, pktline-impl-PktReader-R-next-first-preserved-goal,
     pktline-impl-PktReader-R-next-returns-in_0-clause-ended-goal,
@@ -46,6 +48,23 @@ take-all (suc n) (x ∷ a) h = grind (take-all n a (omega (h)))
 pub append-nil : (a : List ℕ) → a ++ [] ≡ a
 append-nil [] = refl
 append-nil (x ∷ a) = ap (λ t. x ∷ t) (append-nil a)
+
+-- ---- A `&[u8]` stream
+
+-- What `next`'s `read` says of a `&[u8]` stream (whose `read_gives` is std's
+-- `slice_reads`): the slice before is the bytes the reads gave, then the slice after.
+pub slice-gave : (before after : Slice) (bytes : List ℕ)
+    → ReadsGave slice_reads before bytes after → before.now ≡ bytes ++ after.now
+slice-gave before after bytes gave = received slice_reads unread slice_source gave
+
+-- And what `ended` says: the slice was empty, and still is.
+pub slice-ended : (before after : Slice)
+    → ReadsEnded slice_reads before after → (before.now ≡ []) × (after.now ≡ [])
+slice-ended before after ended =
+  let gave = received slice_reads unread slice_source ended.1 in
+  let last = tried slice_reads unread slice_source ended.2 in
+  let none = last.2 (grind (last.1)) in
+  (grind (gave, none.0), none.1)
 
 -- ---- fill
 
