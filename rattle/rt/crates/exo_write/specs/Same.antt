@@ -1,0 +1,87 @@
+-- When two authors are the same (src/types.rt `same_author`, src/authors.rt
+-- `same_fields`): every field compares equal. Texts compare as `str ==` does
+-- (`text_eq`), lists and the owners' entries as `==` on lists does (`list_eq`), and the
+-- enums by their variant. Each is true exactly when the two sides are the same value
+-- (`text_eq-eq` in core's Lemmas.Text.Pattern, `Decides-list_eq` in std).
+
+from RattleGenerated.Prelude use Bool, List, ℕ, false, true, ◌&&◌
+from std.Option use Option, none, some
+from Rattle.core.specs.Traits.Cmp use list_eq, text_eq
+from Rattle.std.specs.Collections.BTree use entries
+from Rattle.exo_access_rt.types use identity-IdentityTrust as IdentityTrust
+from Rattle.exo_write_rt.types use
+    types-AuthorKind as AuthorKind, types-Trust as Trust, types-Author as Author,
+    types-AuthorOrigin as AuthorOrigin
+
+-- `same_kind`.
+abbrev pub kind_eq : AuthorKind → AuthorKind → Bool
+kind_eq AuthorKind.Human AuthorKind.Human = true
+kind_eq AuthorKind.Ai AuthorKind.Ai = true
+kind_eq AuthorKind.Mixed AuthorKind.Mixed = true
+kind_eq AuthorKind.Unknown AuthorKind.Unknown = true
+kind_eq _ _ = false
+
+-- `same_trust`, for `exo_access`'s identity trust.
+abbrev pub identity_trust_eq : IdentityTrust → IdentityTrust → Bool
+identity_trust_eq IdentityTrust.Credential IdentityTrust.Credential = true
+identity_trust_eq IdentityTrust.Local IdentityTrust.Local = true
+identity_trust_eq _ _ = false
+
+-- `same_opt_trust`.
+abbrev pub opt_trust_eq : Option Trust → Option Trust → Bool
+opt_trust_eq none none = true
+opt_trust_eq (some Trust.Configured) (some Trust.Configured) = true
+opt_trust_eq (some Trust.ClientReported) (some Trust.ClientReported) = true
+opt_trust_eq _ _ = false
+
+-- `same_origin`.
+abbrev pub origin_eq : AuthorOrigin → AuthorOrigin → Bool
+origin_eq AuthorOrigin.Record AuthorOrigin.Record = true
+origin_eq AuthorOrigin.Implicit AuthorOrigin.Implicit = true
+origin_eq _ _ = false
+
+-- `same_opt_text`.
+abbrev pub opt_text_eq : Option (List ℕ) → Option (List ℕ) → Bool
+opt_text_eq none none = true
+opt_text_eq (some x) (some y) = text_eq x y
+opt_text_eq _ _ = false
+
+-- `same_texts`: a chain against another.
+abbrev pub texts_eq : List (List ℕ) → List (List ℕ) → Bool
+texts_eq = list_eq text_eq
+
+-- One owners entry against another: the agents, then the owners.
+abbrev pub entry_eq : (List ℕ × List ℕ) → (List ℕ × List ℕ) → Bool
+entry_eq x y = text_eq x.0 y.0 && text_eq x.1 y.1
+
+-- `same_owners`: the two maps' entries, in key order.
+abbrev pub owners_eq : List (List ℕ × List ℕ) → List (List ℕ × List ℕ) → Bool
+owners_eq = list_eq entry_eq
+
+-- `same_fields`: every field but the id and the origin.
+abbrev pub same_fields : Author → Author → Bool
+same_fields a b =
+    kind_eq a.kind b.kind
+    && text_eq a.actor b.actor
+    && texts_eq a.chain b.chain
+    && owners_eq (entries a.owners) (entries b.owners)
+    && identity_trust_eq a.identity_trust b.identity_trust
+    && opt_text_eq a.model b.model
+    && opt_trust_eq a.model_trust b.model_trust
+    && opt_text_eq a.harness b.harness
+    && opt_trust_eq a.harness_trust b.harness_trust
+
+-- `same_author`: every field.
+abbrev pub same_author : Author → Author → Bool
+same_author a b =
+    text_eq a.id b.id
+    && kind_eq a.kind b.kind
+    && text_eq a.actor b.actor
+    && texts_eq a.chain b.chain
+    && owners_eq (entries a.owners) (entries b.owners)
+    && identity_trust_eq a.identity_trust b.identity_trust
+    && opt_text_eq a.model b.model
+    && opt_trust_eq a.model_trust b.model_trust
+    && opt_text_eq a.harness b.harness
+    && opt_trust_eq a.harness_trust b.harness_trust
+    && origin_eq a.origin b.origin

@@ -477,16 +477,22 @@ pub fn implicit_author(config: &Config, name: &str) -> Author
 
 /// True when two authors have the same fields, whatever their ids and origins.
 #[total]
-pub fn same_fields(a: &Author, b: &Author) -> bool {
-    crate::types::same_kind(a.kind, b.kind)
-        && a.actor == b.actor
-        && a.chain == b.chain
-        && a.owners == b.owners
-        && crate::types::same_trust(a.identity_trust, b.identity_trust)
-        && a.model == b.model
-        && crate::types::same_opt_trust(a.model_trust, b.model_trust)
-        && a.harness == b.harness
-        && crate::types::same_opt_trust(a.harness_trust, b.harness_trust)
+pub fn same_fields(a: &Author, b: &Author) -> bool
+    ensures { result ≡ specs.same_fields a.now b.now }
+{
+    use crate::types::{
+        same_kind, same_opt_text, same_opt_trust, same_owners, same_text, same_texts,
+        same_trust,
+    };
+    same_kind(a.kind, b.kind)
+        && same_text(&a.actor, &b.actor)
+        && same_texts(a.chain.as_slice(), b.chain.as_slice())
+        && same_owners(&a.owners, &b.owners)
+        && same_trust(a.identity_trust, b.identity_trust)
+        && same_opt_text(&a.model, &b.model)
+        && same_opt_trust(a.model_trust, b.model_trust)
+        && same_opt_text(&a.harness, &b.harness)
+        && same_opt_trust(a.harness_trust, b.harness_trust)
 }
 
 /// The agent names of the config, in name order.
