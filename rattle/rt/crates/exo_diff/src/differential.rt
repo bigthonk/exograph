@@ -199,6 +199,45 @@ fn differential_more_pairs() {
         b"ab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\n",
         b"ba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\n",
     );
+    same_diff(
+        b"if x {\n    a();\n}\n",
+        b"if x {\n    a();\n}\nif y {\n    b();\n}\n",
+    );
+    same_diff(
+        b"fn f() {\n    if a {\n        one();\n    }\n}\n",
+        b"fn f() {\n    if b {\n        two();\n    }\n    if a {\n        one();\n    }\n}\n",
+    );
+    same_diff(b"a\nb\nc\n", b"a\r\nb\nc\r\n");
+    same_diff(b"\na\n\n\nb\n", b"\na\n\n\n\nb\n");
+    same_diff(
+        b"one\ntwo\nthree\nfour\nfive\nsix\n",
+        b"four\nfive\nsix\none\ntwo\nthree\n",
+    );
+    same_diff(
+        b"/// Doc a.\nfn a() {}\n\n/// Doc c.\nfn c() {}\n",
+        b"/// Doc a.\nfn a() {}\n\n/// Doc b.\nfn b() {}\n\n/// Doc c.\nfn c() {}\n",
+    );
+    same_diff(
+        b"\tif a {\n\t    x\n\t}\n",
+        b"\tif a {\n\t    x\n\t}\n\tif b {\n\t    y\n\t}\n",
+    );
+    same_diff(b"a\nb\n", b"c\nd\ne\n");
+    same_diff(
+        b"a\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\n",
+        b"a\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\nb\n",
+    );
+    same_diff(
+        b"line 0\nline 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\nline 11\nline 12\nline 13\nline 14\nline 15\nline 16\nline 17\nline 18\nline 19\nline 20\nline 21\nline 22\nline 23\nline 24\nline 25\nline 26\nline 27\nline 28\nline 29\nline 30\nline 31\nline 32\nline 33\nline 34\nline 35\nline 36\nline 37\nline 38\nline 39\n",
+        b"line 39\nline 38\nline 37\nline 36\nline 35\nline 34\nline 33\nline 32\nline 31\nline 30\nline 29\nline 28\nline 27\nline 26\nline 25\nline 24\nline 23\nline 22\nline 21\nline 20\nline 19\nline 18\nline 17\nline 16\nline 15\nline 14\nline 13\nline 12\nline 11\nline 10\nline 9\nline 8\nline 7\nline 6\nline 5\nline 4\nline 3\nline 2\nline 1\nline 0\n",
+    );
+    same_diff(
+        b"line 0\nline 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\nline 11\nline 12\nline 13\nline 14\nline 15\nline 16\nline 17\nline 18\nline 19\nline 20\nline 21\nline 22\nline 23\nline 24\nline 25\nline 26\nline 27\nline 28\nline 29\nline 30\nline 31\nline 32\nline 33\nline 34\nline 35\nline 36\nline 37\nline 38\nline 39\nline 40\nline 41\nline 42\nline 43\nline 44\nline 45\nline 46\nline 47\nline 48\nline 49\nline 50\nline 51\nline 52\nline 53\nline 54\nline 55\nline 56\nline 57\nline 58\nline 59\nline 60\nline 61\nline 62\nline 63\nline 64\nline 65\nline 66\nline 67\nline 68\nline 69\nline 70\nline 71\nline 72\nline 73\nline 74\nline 75\nline 76\nline 77\nline 78\nline 79\nline 80\nline 81\nline 82\nline 83\nline 84\nline 85\nline 86\nline 87\nline 88\nline 89\nline 90\nline 91\nline 92\nline 93\nline 94\nline 95\nline 96\nline 97\nline 98\nline 99\nline 100\nline 101\nline 102\nline 103\nline 104\nline 105\nline 106\nline 107\nline 108\nline 109\nline 110\nline 111\nline 112\nline 113\nline 114\nline 115\nline 116\nline 117\nline 118\nline 119\nline 120\nline 121\nline 122\nline 123\nline 124\nline 125\nline 126\nline 127\nline 128\nline 129\nline 130\nline 131\nline 132\nline 133\nline 134\nline 135\nline 136\nline 137\nline 138\nline 139\nline 140\nline 141\nline 142\nline 143\nline 144\nline 145\nline 146\nline 147\nline 148\nline 149\nline 150\nline 151\nline 152\nline 153\nline 154\nline 155\nline 156\nline 157\nline 158\nline 159\nline 160\nline 161\nline 162\nline 163\nline 164\nline 165\nline 166\nline 167\nline 168\nline 169\nline 170\nline 171\nline 172\nline 173\nline 174\nline 175\nline 176\nline 177\nline 178\nline 179\nline 180\nline 181\nline 182\nline 183\nline 184\nline 185\nline 186\nline 187\nline 188\nline 189\nline 190\nline 191\nline 192\nline 193\nline 194\nline 195\nline 196\nline 197\nline 198\nline 199\n",
+        b"line 199\nline 198\nline 197\nline 196\nline 195\nline 194\nline 193\nline 192\nline 191\nline 190\nline 189\nline 188\nline 187\nline 186\nline 185\nline 184\nline 183\nline 182\nline 181\nline 180\nline 179\nline 178\nline 177\nline 176\nline 175\nline 174\nline 173\nline 172\nline 171\nline 170\nline 169\nline 168\nline 167\nline 166\nline 165\nline 164\nline 163\nline 162\nline 161\nline 160\nline 159\nline 158\nline 157\nline 156\nline 155\nline 154\nline 153\nline 152\nline 151\nline 150\nline 149\nline 148\nline 147\nline 146\nline 145\nline 144\nline 143\nline 142\nline 141\nline 140\nline 139\nline 138\nline 137\nline 136\nline 135\nline 134\nline 133\nline 132\nline 131\nline 130\nline 129\nline 128\nline 127\nline 126\nline 125\nline 124\nline 123\nline 122\nline 121\nline 120\nline 119\nline 118\nline 117\nline 116\nline 115\nline 114\nline 113\nline 112\nline 111\nline 110\nline 109\nline 108\nline 107\nline 106\nline 105\nline 104\nline 103\nline 102\nline 101\nline 100\nline 99\nline 98\nline 97\nline 96\nline 95\nline 94\nline 93\nline 92\nline 91\nline 90\nline 89\nline 88\nline 87\nline 86\nline 85\nline 84\nline 83\nline 82\nline 81\nline 80\nline 79\nline 78\nline 77\nline 76\nline 75\nline 74\nline 73\nline 72\nline 71\nline 70\nline 69\nline 68\nline 67\nline 66\nline 65\nline 64\nline 63\nline 62\nline 61\nline 60\nline 59\nline 58\nline 57\nline 56\nline 55\nline 54\nline 53\nline 52\nline 51\nline 50\nline 49\nline 48\nline 47\nline 46\nline 45\nline 44\nline 43\nline 42\nline 41\nline 40\nline 39\nline 38\nline 37\nline 36\nline 35\nline 34\nline 33\nline 32\nline 31\nline 30\nline 29\nline 28\nline 27\nline 26\nline 25\nline 24\nline 23\nline 22\nline 21\nline 20\nline 19\nline 18\nline 17\nline 16\nline 15\nline 14\nline 13\nline 12\nline 11\nline 10\nline 9\nline 8\nline 7\nline 6\nline 5\nline 4\nline 3\nline 2\nline 1\nline 0\n",
+    );
+    same_diff(
+        b"a\nd\nd\nc\nb\na\nb\na\nc\nc\nb\nd\nc\nb\nc\nd\nb\nc\na\nb\nd\na\nc\na\na\nd\nd\nc\na\nc\nd\nd\nb\nb\nb\na\nd\na\nd\nd\na\nd\na\nb\na\nc\nc\nb\nb\na\nb\nb\nb\nd\na\nb\nb\nd\nd\nd\nd\nc\na\na\nb\nc\na\na\na\nb\nb\na\na\nc\nc\nb\nc\nc\na\nc\na\nc\nb\nd\na\nb\nd\nc\nb\nd\nc\nc\nd\nd\nb\nb\na\nd\nd\nd\nc\na\nc\nc\nc\na\nd\nd\nd\na\nc\nc\nb\nc\nd\nd\nb\na\nd\nc\nc\na\na\nc\na\nc\nc\nb\nb\na\nb\nd\nd\nc\nb\nd\nb\na\na\nc\nd\nb\nc\nd\nc\nc\nb\nb\nc\nc\nd\na\nd\nc\na\nc\nc\nd\nb\na\nc\na\na\nb\na\nc\nc\nc\nc\na\na\nd\nc\nd\nb\nc\nd\nb\na\nc\n",
+        b"c\nb\nd\nc\nd\na\nd\nd\nd\nb\nb\na\na\nc\nd\nb\na\na\nc\na\nd\nb\na\nc\na\nb\na\nb\nd\nd\nd\nb\nd\nc\nb\nc\na\nd\nb\na\na\nb\nd\nc\na\nd\na\nc\nb\na\na\nd\na\na\nc\nc\nb\nc\na\nb\na\nb\na\nb\na\nb\nc\nd\nd\nd\na\na\na\nb\na\na\nc\nb\nc\nd\na\nd\na\nc\na\nb\nb\nc\na\nc\nd\nc\nd\nb\nb\nd\nc\nc\na\nb\nc\nc\nd\nc\nc\nd\nb\na\nd\na\na\nb\nc\na\nd\nd\nc\nd\nd\nc\na\nd\na\nc\nd\nc\nc\nd\nc\nd\nc\na\nd\na\nc\nc\nd\nd\na\nd\na\nb\nb\nc\nc\nc\nb\na\nc\nd\nb\nc\nb\nd\nb\na\na\nb\na\na\nd\nc\na\nd\nd\nb\na\na\nc\nb\nc\nd\nb\nb\na\nd\nc\nd\nb\nd\n",
+    );
 }
 
 #[test]
@@ -538,9 +577,6 @@ fn differential_blame() {
         (Ok(native_hunks), Ok(twin_hunks)) => {
             assert_eq!(native_blame_rows(&native_hunks), twin_blame_rows(&twin_hunks));
         }
-        (Err(native_error), Err(twin_error)) => {
-            assert_eq!(blame_error_code(&native_error), twin_blame_error_code(&twin_error));
-        }
         _ => panic!("blame disagreed"),
     }
 
@@ -555,9 +591,6 @@ fn differential_blame() {
         exo_diff::blame_since(&mut twin, 2, exo_diff::BlameLimits::DEFAULT),
     ) {
         (Ok(native_since), Ok(twin_since)) => assert_eq!(native_since, twin_since),
-        (Err(native_error), Err(twin_error)) => {
-            assert_eq!(blame_error_code(&native_error), twin_blame_error_code(&twin_error));
-        }
         _ => panic!("blame_since disagreed"),
     }
 
@@ -635,9 +668,230 @@ fn differential_blame() {
         (Ok(native_hunks), Ok(twin_hunks)) => {
             assert_eq!(native_blame_rows(&native_hunks), twin_blame_rows(&twin_hunks));
         }
+        _ => panic!("merge blame disagreed"),
+    }
+
+    let mut binary = Vec::new();
+    binary.push(Commit {
+        time: 1,
+        parents: Vec::new(),
+        content: Some(b"a\0\n".to_vec()),
+    });
+    let mut parents = Vec::new();
+    parents.push(0);
+    binary.push(Commit {
+        time: 2,
+        parents,
+        content: Some(b"a\nb\n".to_vec()),
+    });
+    let mut native = NativeMem {
+        commits: copy_commits(&binary),
+    };
+    let mut twin = TwinMem {
+        commits: copy_commits(&binary),
+    };
+    match (
+        blame(&mut native, 1, None, BlameLimits::DEFAULT),
+        exo_diff::blame(&mut twin, 1, None, exo_diff::BlameLimits::DEFAULT),
+    ) {
         (Err(native_error), Err(twin_error)) => {
             assert_eq!(blame_error_code(&native_error), twin_blame_error_code(&twin_error));
+            assert_eq!(blame_error_code(&native_error), 3);
         }
-        _ => panic!("merge blame disagreed"),
+        _ => panic!("a binary version should fail on both sides"),
+    }
+
+    let mut native = NativeMem {
+        commits: copy_commits(&history),
+    };
+    let mut twin = TwinMem {
+        commits: copy_commits(&history),
+    };
+    match (
+        blame(&mut native, 9, None, BlameLimits::DEFAULT),
+        exo_diff::blame(&mut twin, 9, None, exo_diff::BlameLimits::DEFAULT),
+    ) {
+        (Err(native_error), Err(twin_error)) => {
+            assert_eq!(blame_error_code(&native_error), twin_blame_error_code(&twin_error));
+            assert_eq!(blame_error_code(&native_error), 5);
+        }
+        _ => panic!("a missing commit should fail on both sides"),
+    }
+
+    let mut native = NativeMem {
+        commits: copy_commits(&history),
+    };
+    let mut twin = TwinMem {
+        commits: copy_commits(&history),
+    };
+    match (
+        blame(&mut native, 2, Some([2, 2]), BlameLimits::DEFAULT),
+        exo_diff::blame(&mut twin, 2, Some([2, 2]), exo_diff::BlameLimits::DEFAULT),
+    ) {
+        (Ok(native_hunks), Ok(twin_hunks)) => {
+            assert_eq!(native_blame_rows(&native_hunks), twin_blame_rows(&twin_hunks));
+        }
+        _ => panic!("a span inside the file should blame on both sides"),
+    }
+
+    let mut diverged = Vec::new();
+    diverged.push(Commit {
+        time: 1,
+        parents: Vec::new(),
+        content: Some(b"a\nb\n".to_vec()),
+    });
+    let mut parents = Vec::new();
+    parents.push(0);
+    diverged.push(Commit {
+        time: 2,
+        parents,
+        content: Some(b"a\nB\n".to_vec()),
+    });
+    let mut parents = Vec::new();
+    parents.push(0);
+    diverged.push(Commit {
+        time: 3,
+        parents,
+        content: Some(b"a\nc\n".to_vec()),
+    });
+    let mut parents = Vec::new();
+    parents.push(1);
+    parents.push(2);
+    diverged.push(Commit {
+        time: 4,
+        parents,
+        content: Some(b"a\nB\nc\n".to_vec()),
+    });
+    let mut native = NativeMem {
+        commits: copy_commits(&diverged),
+    };
+    let mut twin = TwinMem {
+        commits: copy_commits(&diverged),
+    };
+    match (
+        blame(&mut native, 3, None, BlameLimits::DEFAULT),
+        exo_diff::blame(&mut twin, 3, None, exo_diff::BlameLimits::DEFAULT),
+    ) {
+        (Ok(native_hunks), Ok(twin_hunks)) => {
+            assert_eq!(native_blame_rows(&native_hunks), twin_blame_rows(&twin_hunks));
+        }
+        _ => panic!("a diverged merge should blame on both sides"),
+    }
+
+    let mut same = Vec::new();
+    same.push(Commit {
+        time: 1,
+        parents: Vec::new(),
+        content: Some(b"a\nb\n".to_vec()),
+    });
+    let mut i = 1;
+    while i <= 3 {
+        let mut parents = Vec::new();
+        parents.push(i - 1);
+        same.push(Commit {
+            time: 1 + (i as i64),
+            parents,
+            content: Some(b"a\nb\n".to_vec()),
+        });
+        i += 1;
+    }
+    let mut native = NativeMem {
+        commits: copy_commits(&same),
+    };
+    let mut twin = TwinMem {
+        commits: copy_commits(&same),
+    };
+    let tight = BlameLimits {
+        max_diff_lines: 0,
+        max_commits: BlameLimits::DEFAULT.max_commits,
+        max_work: BlameLimits::DEFAULT.max_work,
+    };
+    let twin_tight = exo_diff::BlameLimits {
+        max_diff_lines: 0,
+        max_commits: exo_diff::BlameLimits::DEFAULT.max_commits,
+        max_work: exo_diff::BlameLimits::DEFAULT.max_work,
+    };
+    match (
+        blame(&mut native, 3, None, tight),
+        exo_diff::blame(&mut twin, 3, None, twin_tight),
+    ) {
+        (Ok(native_hunks), Ok(twin_hunks)) => {
+            assert_eq!(native_blame_rows(&native_hunks), twin_blame_rows(&twin_hunks));
+        }
+        _ => panic!("a parent with the same blob should blame on both sides"),
+    }
+
+    let old = b"old 0\nold 1\nold 2\nold 3\nold 4\nold 5\nold 6\nold 7\nold 8\nold 9\nold 10\nold 11\nold 12\nold 13\nold 14\nold 15\nold 16\nold 17\nold 18\nold 19\nold 20\nold 21\nold 22\nold 23\nold 24\nold 25\nold 26\nold 27\nold 28\nold 29\n";
+    let new = b"new 0\nnew 1\nnew 2\nnew 3\nnew 4\nnew 5\nnew 6\nnew 7\nnew 8\nnew 9\nnew 10\nnew 11\nnew 12\nnew 13\nnew 14\nnew 15\nnew 16\nnew 17\nnew 18\nnew 19\nnew 20\nnew 21\nnew 22\nnew 23\nnew 24\nnew 25\nnew 26\nnew 27\nnew 28\nnew 29\n";
+    let first = b"first\nnew 1\nnew 2\nnew 3\nnew 4\nnew 5\nnew 6\nnew 7\nnew 8\nnew 9\nnew 10\nnew 11\nnew 12\nnew 13\nnew 14\nnew 15\nnew 16\nnew 17\nnew 18\nnew 19\nnew 20\nnew 21\nnew 22\nnew 23\nnew 24\nnew 25\nnew 26\nnew 27\nnew 28\nnew 29\n";
+    let mut limited = Vec::new();
+    limited.push(Commit {
+        time: 100,
+        parents: Vec::new(),
+        content: Some(old.to_vec()),
+    });
+    let mut parents = Vec::new();
+    parents.push(0);
+    limited.push(Commit {
+        time: 200,
+        parents,
+        content: Some(new.to_vec()),
+    });
+    let mut parents = Vec::new();
+    parents.push(1);
+    limited.push(Commit {
+        time: 300,
+        parents,
+        content: Some(first.to_vec()),
+    });
+    let limits = BlameLimits {
+        max_diff_lines: 100,
+        max_commits: BlameLimits::DEFAULT.max_commits,
+        max_work: BlameLimits::DEFAULT.max_work,
+    };
+    let twin_limits = exo_diff::BlameLimits {
+        max_diff_lines: 100,
+        max_commits: exo_diff::BlameLimits::DEFAULT.max_commits,
+        max_work: exo_diff::BlameLimits::DEFAULT.max_work,
+    };
+    let mut native = NativeMem {
+        commits: copy_commits(&limited),
+    };
+    let mut twin = TwinMem {
+        commits: copy_commits(&limited),
+    };
+    match (
+        blame(&mut native, 2, None, limits),
+        exo_diff::blame(&mut twin, 2, None, twin_limits),
+    ) {
+        (Ok(native_hunks), Ok(twin_hunks)) => {
+            assert_eq!(native_blame_rows(&native_hunks), twin_blame_rows(&twin_hunks));
+            let mut cut = false;
+            let mut i = 0;
+            while i < native_hunks.len() {
+                if native_hunks[i].cut {
+                    cut = true;
+                }
+                i += 1;
+            }
+            assert!(cut);
+        }
+        _ => panic!("a line-limited blame should answer on both sides"),
+    }
+    let mut native = NativeMem {
+        commits: copy_commits(&limited),
+    };
+    let mut twin = TwinMem {
+        commits: copy_commits(&limited),
+    };
+    match (
+        blame_since(&mut native, 2, limits),
+        exo_diff::blame_since(&mut twin, 2, twin_limits),
+    ) {
+        (Ok(native_since), Ok(twin_since)) => {
+            assert_eq!(native_since, twin_since);
+            assert_eq!(native_since, Some(201));
+        }
+        _ => panic!("a line-limited blame_since should answer on both sides"),
     }
 }

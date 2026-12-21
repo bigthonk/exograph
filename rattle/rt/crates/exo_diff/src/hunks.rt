@@ -67,7 +67,8 @@ pub enum Cut {
 pub struct LineDiff {
     pub hunks: Vec<LineHunk>,
     /// `None` when `hunks` are the reference's hunks. Otherwise `hunks` is at most one
-    /// hunk: everything between the common start and the common end.
+    /// hunk. A `Lines` or `Work` cut covers everything between the common start and the
+    /// common end. A reconstruction fallback covers each file whole.
     pub cut: Option<Cut>,
     /// Steps spent, out of `Limits::max_work`.
     pub work: u64,

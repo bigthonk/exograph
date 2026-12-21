@@ -59,12 +59,24 @@ of that length has at most that many lines.
 with `//rust/crates/exo_diff` on the same bytes: `diff_lines`, `diff_lines_limited`,
 `count_lines`, `diff_work`, `is_binary`, `whole_file_hunks`, `line_counts`, `split_lines`,
 `intern`, `new_to_old`, `old_to_new`, `overlaps`, `hunks_touch`, and blame. The inputs
-include repeated lines past the histogram occurrence cap, indented lines, a line-limit
-cut, a work-limit cut, and a merge. Blame is also compared on `NotFound`, `BadSpan`, and
-`PastEnd`. The tests check that `hunks_apply` accepts the native hunks, and that a
-content diffed against itself gives no hunks. `src/tests.rt` ports the twin's public
-unit tests for line diffs, the binary test, work counts, whole-file hunks, overlaps, and
-line splitting.
+include the twin's literal cases, repeated lines past the histogram occurrence cap, a
+run of 120 identical lines past `MAX_SLIDING`, a 200-line reversal, a 180-line two-value
+pair, indented lines, a line-limit cut, a work-limit cut, and a merge. Blame is also
+compared on `NotFound`, `BadSpan`, `PastEnd`, `Binary`, and `History`, on a span, on a
+diverged merge, on a parent that holds the same blob, and on a line limit that marks
+rows `cut` and stops `blame_since`. Happy-path blame requires both sides to return
+`Ok`. The tests check that `hunks_apply` accepts the native hunks, and that a content
+diffed against itself gives no hunks. `src/tests.rt` ports the twin's public unit tests
+for line diffs, the binary test, the line limit, work counts, whole-file hunks,
+`hunks_touch`, overlaps, line maps, `intern`, the literal expected hunks, and line
+splitting.
+
+The public diff functions require each input length to be known and below 4294967295
+bytes. A test that builds its input in a loop cannot call them, so the twin's generated
+tables, the 120 k-line pathological case, and the other inputs built at run time are
+not ported. `intern_hashed` and `intern_sorted` are private, so the flooded-table test
+is not ported either. The differential cases above are the check that those paths still
+match the twin.
 
 ## Differences from the twin
 
@@ -123,5 +135,5 @@ differential tests are what checks them:
 
 ## Size
 
-About 3581 lines of code, 799 lines of tests, 153 lines of specs, and 3904 lines of
-proofs. The latest proved build and the test target both exited 0.
+About 3582 lines of code, 1194 lines of tests, 153 lines of specs, and 3904 lines of
+proofs. The latest proved build took 17.154s and exited 0. The test target exited 0.

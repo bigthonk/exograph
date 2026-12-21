@@ -3,10 +3,10 @@
 #![dialect(Rust)]
 
 use crate::hunks::{
-    count_lines, diff_work, hunks_touch, is_binary, line_counts, overlaps, whole_file_hunks, Cut,
-    Limits, LineHunk,
+    count_lines, diff_work, hunks_touch, is_binary, line_counts, new_to_old, old_to_new, overlaps,
+    whole_file_hunks, Cut, Limits, LineHunk, LineMap,
 };
-use crate::lines::split_lines;
+use crate::lines::{intern, split_lines};
 use crate::{diff_lines, diff_lines_limited};
 
 #[unconfined]
@@ -135,6 +135,40 @@ fn lines_keep_their_line_feed() {
 
 #[test]
 #[unconfined]
+fn the_line_limit_counts_the_lines_between_the_common_ends() {
+    let limits = Limits {
+        max_lines: 10,
+        max_work: crate::MAX_DIFF_WORK,
+    };
+    let old = b"old 0\nold 1\nold 2\nold 3\nold 4\n";
+    let new = b"new 0\nnew 1\nnew 2\nnew 3\nnew 4\n";
+    let diff = diff_lines_limited(old, new, limits);
+    assert_eq!(diff.cut, None);
+    assert_eq!(tuples(&diff.hunks), [(1, 5, 1, 5)]);
+    let new = b"new 0\nnew 1\nnew 2\nnew 3\nnew 4\nnew 5\n";
+    let diff = diff_lines_limited(old, new, limits);
+    assert_eq!(diff.cut, Some(Cut::Lines));
+    assert_eq!(tuples(&diff.hunks), [(1, 5, 1, 6)]);
+    let twin = exo_diff::diff_lines_limited(
+        old,
+        new,
+        exo_diff::Limits {
+            max_lines: 10,
+            max_work: exo_diff::MAX_DIFF_WORK,
+        },
+    );
+    assert_eq!(diff.cut.is_some(), twin.cut.is_some());
+    assert_eq!(diff.hunks.len(), twin.hunks.len());
+    let old = b"head 0\nhead 1\nhead 2\nhead 3\nold 0\nold 1\nold 2\nold 3\nold 4\nold 5\nold 6\nold 7\nold 8\nold 9\nold 10\nold 11\nold 12\nold 13\nold 14\nold 15\nold 16\nold 17\nold 18\nold 19\nold 20\nold 21\nold 22\nold 23\nold 24\nold 25\nold 26\nold 27\nold 28\nold 29\ntail 0\ntail 1\ntail 2\n";
+    let new = b"head 0\nhead 1\nhead 2\nhead 3\nnew 0\nnew 1\ntail 0\ntail 1\ntail 2\n";
+    let diff = diff_lines_limited(old, new, limits);
+    assert_eq!(diff.cut, Some(Cut::Lines));
+    assert_eq!(tuples(&diff.hunks), [(5, 30, 5, 2)]);
+    assert_eq!(diff_work(old, new), 32);
+}
+
+#[test]
+#[unconfined]
 fn hostile_bytes_are_ordinary_line_content() {
     assert_eq!(tuples(&diff_lines(b"a\0b\nc\n", b"a\0b\nd\n")), [(2, 1, 2, 1)]);
     assert_eq!(tuples(&diff_lines(b"\xff\xfe\n", b"\xff\n")), [(1, 1, 1, 1)]);
@@ -153,4 +187,111 @@ fn hostile_bytes_are_ordinary_line_content() {
     );
     assert_eq!(limited.cut, Some(Cut::Work));
     assert!(limited.work <= 1);
+}
+
+#[test]
+#[unconfined]
+fn hunks_touch_symbols_as_the_reference_decides() {
+    let hunks = [hunk(10, 0, 10, 4), hunk(11, 1, 16, 1), hunk(13, 4, 18, 0)];
+    assert!(hunks_touch(&hunks, &[(10, 12)], &[(15, 17)]));
+    assert!(!hunks_touch(&hunks, &[(1, 3)], &[(1, 3)]));
+    assert!(!hunks_touch(&hunks, &[(5, 8)], &[(5, 8)]));
+    let one = [hunk(6, 1, 6, 1)];
+    assert!(hunks_touch(&one, &[(1, 20)], &[(1, 20)]));
+    assert!(hunks_touch(&one, &[(5, 8)], &[(5, 8)]));
+    assert!(!hunks_touch(&one, &[(10, 12)], &[(10, 12)]));
+    let inserted = [hunk(4, 0, 4, 2)];
+    assert!(!hunks_touch(&inserted, &[(1, 3)], &[(1, 3)]));
+    assert!(!hunks_touch(&inserted, &[(5, 7)], &[(7, 9)]));
+    assert!(hunks_touch(&[hunk(6, 0, 6, 1)], &[(5, 7)], &[(5, 8)]));
+    assert!(hunks_touch(&[hunk(2, 1, 2, 0)], &[(1, 3)], &[(1, 2)]));
+    assert!(!hunks_touch(&[hunk(2, 1, 2, 0)], &[(5, 7)], &[(4, 6)]));
+    assert!(hunks_touch(&[hunk(3, 3, 3, 0)], &[(1, 2), (4, 5)], &[(1, 2)]));
+    assert!(!hunks_touch(&[], &[(1, 2)], &[(1, 2)]));
+    assert!(!hunks_touch(&[hunk(1, 1, 1, 1)], &[], &[]));
+}
+
+#[test]
+#[unconfined]
+fn lines_map_across_a_diff_and_back() {
+    let hunks = [hunk(2, 1, 2, 3), hunk(6, 2, 8, 0)];
+    assert_eq!(new_to_old(&hunks, 1), Some(LineMap::Line(1)));
+    assert_eq!(new_to_old(&hunks, 2), Some(LineMap::Changed(0)));
+    assert_eq!(new_to_old(&hunks, 4), Some(LineMap::Changed(0)));
+    assert_eq!(new_to_old(&hunks, 5), Some(LineMap::Line(3)));
+    assert_eq!(new_to_old(&hunks, 7), Some(LineMap::Line(5)));
+    assert_eq!(new_to_old(&hunks, 8), Some(LineMap::Line(8)));
+    assert_eq!(old_to_new(&hunks, 6), Some(LineMap::Changed(1)));
+    assert_eq!(old_to_new(&hunks, 7), Some(LineMap::Changed(1)));
+    assert_eq!(old_to_new(&hunks, 8), Some(LineMap::Line(8)));
+    assert_eq!(new_to_old(&hunks, 0), None);
+    assert_eq!(old_to_new(&[], u32::MAX), Some(LineMap::Line(u32::MAX)));
+    assert_eq!(new_to_old(&[hunk(1, 0, 1, 5)], 3), Some(LineMap::Changed(0)));
+    assert_eq!(old_to_new(&[hunk(1, 0, 1, u32::MAX)], u32::MAX), None);
+}
+
+#[test]
+#[unconfined]
+fn tokens_number_lines_by_first_appearance() {
+    let input = intern(b"b\na\nb\nc", b"c\nc\nb\nd\n").unwrap();
+    assert_eq!(input.before, [0, 1, 0, 2]);
+    assert_eq!(input.after, [3, 3, 0, 4]);
+    assert_eq!(input.lines.len(), 5);
+    assert_eq!(input.lines[0], b"b\n");
+    assert_eq!(input.lines[1], b"a\n");
+    assert_eq!(input.lines[2], b"c");
+    assert_eq!(input.lines[3], b"c\n");
+    assert_eq!(input.lines[4], b"d\n");
+    let empty = intern(b"", b"").unwrap();
+    assert!(empty.before.is_empty() && empty.after.is_empty() && empty.lines.is_empty());
+}
+
+#[test]
+#[unconfined]
+fn literal_cases_match_the_reference() {
+    assert_eq!(
+        tuples(&diff_lines(
+            b"if x {\n    a();\n}\n",
+            b"if x {\n    a();\n}\nif y {\n    b();\n}\n"
+        )),
+        [(4, 0, 4, 3)]
+    );
+    assert_eq!(
+        tuples(&diff_lines(
+            b"fn f() {\n    if a {\n        one();\n    }\n}\n",
+            b"fn f() {\n    if b {\n        two();\n    }\n    if a {\n        one();\n    }\n}\n"
+        )),
+        [(2, 0, 2, 3)]
+    );
+    assert_eq!(
+        tuples(&diff_lines(b"a\nb\nc\n", b"a\r\nb\nc\r\n")),
+        [(1, 1, 1, 1), (3, 1, 3, 1)]
+    );
+    assert_eq!(
+        tuples(&diff_lines(b"\na\n\n\nb\n", b"\na\n\n\n\nb\n")),
+        [(5, 0, 5, 1)]
+    );
+    assert_eq!(
+        tuples(&diff_lines(
+            b"one\ntwo\nthree\nfour\nfive\nsix\n",
+            b"four\nfive\nsix\none\ntwo\nthree\n"
+        )),
+        [(1, 3, 1, 0), (7, 0, 4, 3)]
+    );
+    assert_eq!(
+        tuples(&diff_lines(
+            b"/// Doc a.\nfn a() {}\n\n/// Doc c.\nfn c() {}\n",
+            b"/// Doc a.\nfn a() {}\n\n/// Doc b.\nfn b() {}\n\n/// Doc c.\nfn c() {}\n"
+        )),
+        [(4, 0, 4, 3)]
+    );
+    assert_eq!(
+        tuples(&diff_lines(
+            b"\tif a {\n\t    x\n\t}\n",
+            b"\tif a {\n\t    x\n\t}\n\tif b {\n\t    y\n\t}\n"
+        )),
+        [(4, 0, 4, 3)]
+    );
+    assert_eq!(tuples(&diff_lines(b"a\nb\n", b"c\nd\ne\n")), [(1, 2, 1, 3)]);
+    assert_eq!(tuples(&diff_lines(b"a\nb\n", b"")), [(1, 2, 1, 0)]);
 }
