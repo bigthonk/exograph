@@ -43,9 +43,11 @@ shorter than `2^32 − 1`, which is what `encode` needs to cast a length to `u32
 
 `Tables` holds the same rows with their text. `Tables::seal` collects the strings,
 looks each name up, and calls `Index::seal`. A vault, author or write is found by a
-forward scan that keeps the last match, which is what the twin's map keeps. The scan
-returns no row when the list is too long to name a row with a `u32`; `Tables::seal`
-has already refused such a list. `Index::tables` is the inverse on a sealed index:
+  forward scan that keeps the last match, which is what the twin's map keeps. The scan
+  returns no row when the list is too long to name a row with a `u32`. `Tables::seal`
+  refuses such a list first, with `a table has too many rows`, which the twin does not
+  say: the twin casts the index and lets `Index::seal` refuse the rows. A list that
+  long cannot be built in a test. `Index::tables` is the inverse on a sealed index:
 a missing author is the empty id and shadow 0, a missing write is `None`, and a bad
 code takes the twin's fallback.
 
@@ -159,11 +161,12 @@ differential tests against `//rust/crates/exo_notes`:
 - `tables` of each decoded fixture, including the rich one, matches the twin's tables
   field by field. Sealing those tables and encoding the result gives the file back,
   and the twin's seal of its own tables encodes to the same bytes. A note whose vault
-  is not listed (the name holds a quote, a tab and DEL, so the quoted message is
+  is not listed (the name holds a quote, a tab, DEL and NUL, so the quoted message is
   compared), a read that names a write that is not listed, an observation that names
-  an author that is not listed, an observation whose note is past the end, and an
-  oversize row whose vault is not listed are refused by both seals with the same
-  message.
+  an author that is not listed, an observation that names a write that is not listed,
+  an observation whose note is past the end, an author or a write whose vault is not
+  listed, and an oversize row whose vault is not listed are refused by both seals with
+  the same message.
 
 ## Open goals
 
@@ -188,7 +191,12 @@ a part not ported yet. No goal is closed by weakening a contract.
    index matches the twin and that sealing those tables encodes back to the file.
    There is no contract that `Tables::seal` of `Index::tables` returns an index with
    the same parts.
-6. **Not ported yet:** `build`/`World` and `resolve` (and "World after edits = build
+6. **Non-ASCII names in the missing-vault message.** For an ASCII name the message
+   quotes the name as Rust's `Debug` does, including `\0` for NUL. Rust also escapes
+   non-printing characters and combining marks above ASCII (`\u{85}`, `\u{301}`).
+   Those names are copied through as UTF-8 bytes here. A vault name that `Index::seal`
+   accepts is ASCII, but `Tables::seal` quotes the name before that check.
+7. **Not ported yet:** `build`/`World` and `resolve` (and "World after edits = build
    anew", order independence), the gate (exo_access stream), the queries (`names`,
    `lines`, `read`, `links`, `citing`, `readset`, `out`, `error`, `glob`), text and
    search, and `load` (IO). Queries need the gate, which this stream does not touch.
@@ -222,11 +230,11 @@ which is what reads them.
   with the twin's.
 - A vault, write or author list of `2^32 − 1` rows or more cannot name a row with a
   `u32`. The lookup returns no row in that case. `Tables::seal` refuses such a list
-  before it looks a name up, so the refusal the twin would give is unchanged.
-- The missing-vault message quotes the name the way Rust's `Debug` quotes a `str`:
-  a quote, a backslash, tab, newline and return are escaped, and any other byte below
-  32 or equal to 127 is written `\u{..}` with no leading zero. The differential test
-  compares one such message.
+  before it looks a name up.
+- The missing-vault message quotes an ASCII name the way Rust's `Debug` quotes a
+  `str`: a quote, a backslash, tab, newline and return are escaped, NUL is `\0`, and
+  any other byte below 32 or equal to 127 is written `\u{..}` with no leading zero.
+  The differential test compares one such message. Non-ASCII escapes are open goal 6.
 - No library gap blocked this slice. The proofs needed `native.List` (`take`, `drop`,
   `get_elem?`, `length-append`, `take-length`, `drop-append_of_le`, `length-take_of_le`,
   `get_or-take`), `native.Bool`, `native.Nat`, `Rattle.core.specs.Lemmas.Unsafe.Elements`,

@@ -1996,8 +1996,8 @@ fn tables_agree(bytes: &[u8]) {
     let mut twin_broken = twin.tables();
     if broken.notes.len() >= 1 && twin_broken.notes.len() >= 1 {
         assert!(broken.notes.len() >= 1 && twin_broken.notes.len() >= 1);
-        broken.notes[0].vault = b"no\"such\tvault\x7f".to_vec();
-        twin_broken.notes[0].vault = "no\"such\tvault\u{7f}".to_string();
+        broken.notes[0].vault = b"no\"such\tvault\x7f\0".to_vec();
+        twin_broken.notes[0].vault = "no\"such\tvault\u{7f}\0".to_string();
         tables_refuse_alike(&broken, &twin_broken);
     }
     broken = ours.tables();
@@ -2019,10 +2019,33 @@ fn tables_agree(bytes: &[u8]) {
         broken = ours.tables();
         twin_broken = twin.tables();
         assert!(broken.obs.len() >= 1 && twin_broken.obs.len() >= 1);
+        broken.obs[0].write_id = Some(b"no-such-write".to_vec());
+        twin_broken.obs[0].write_id = Some("no-such-write".to_string());
+        tables_refuse_alike(&broken, &twin_broken);
+
+        broken = ours.tables();
+        twin_broken = twin.tables();
+        assert!(broken.obs.len() >= 1 && twin_broken.obs.len() >= 1);
         let note_count = broken.notes.len();
         assert!(note_count <= 4294967295);
         broken.obs[0].note = note_count as u32;
         twin_broken.obs[0].note = note_count as u32;
+        tables_refuse_alike(&broken, &twin_broken);
+    }
+    broken = ours.tables();
+    twin_broken = twin.tables();
+    if broken.authors.len() >= 1 && twin_broken.authors.len() >= 1 {
+        assert!(broken.authors.len() >= 1 && twin_broken.authors.len() >= 1);
+        broken.authors[0].vault = b"no-such-vault".to_vec();
+        twin_broken.authors[0].vault = "no-such-vault".to_string();
+        tables_refuse_alike(&broken, &twin_broken);
+    }
+    broken = ours.tables();
+    twin_broken = twin.tables();
+    if broken.writes.len() >= 1 && twin_broken.writes.len() >= 1 {
+        assert!(broken.writes.len() >= 1 && twin_broken.writes.len() >= 1);
+        broken.writes[0].vault = b"no-such-vault".to_vec();
+        twin_broken.writes[0].vault = "no-such-vault".to_string();
         tables_refuse_alike(&broken, &twin_broken);
     }
     broken = ours.tables();
