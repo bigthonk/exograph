@@ -321,8 +321,7 @@ impl Contents {
     }
 
     /// Everything the index stores about one changed path. `extract: None` finds no
-    /// symbols. Partial: `exo_diff_rt`'s line diff is not total.
-    #[partial]
+    /// symbols.
     pub fn delta<R: Repository, E: Extractor>(
         &mut self,
         repo: &mut R,
@@ -370,15 +369,9 @@ impl Contents {
     }
 }
 
-/// A NUL byte in the first 8000: `exo_diff_rt::is_binary`, which is not total.
+/// A NUL byte in the first 8000: `exo_diff_rt::is_binary`, as the twin's.
 pub fn is_binary(bytes: &[u8]) -> bool {
-    let end = bytes.len().min(8000);
-    'scan: for i in 0..end {
-        if bytes[i] == 0 {
-            return true;
-        }
-    }
-    false
+    exo_diff_rt::is_binary(bytes)
 }
 
 /// The changed stretches between two text contents.
@@ -386,7 +379,6 @@ pub fn is_binary(bytes: &[u8]) -> bool {
 /// An added or deleted file is one stretch covering all of it, and so is each side of a
 /// type change (a file that became a symbolic link shares no lines with the link's
 /// target), which is what `git diff --numstat` counts too.
-#[partial]
 pub fn line_hunks(status: ChangeStatus, old: &[u8], new: &[u8]) -> Vec<LineHunk>
     requires { length old.now < 4294967295 }
     requires { length new.now < 4294967295 }
@@ -463,7 +455,6 @@ fn by_key(syms: &[SymbolSpan]) -> Vec<(&str, &str, Vec<(u32, u32)>)> {
 /// Several definitions in one file may share an identity (overloads, `impl` blocks);
 /// they are one symbol here, as they are one `symkey` row. The result is sorted by
 /// identity.
-#[partial]
 pub fn symbol_touches(old: &[SymbolSpan], new: &[SymbolSpan], hunks: &[LineHunk]) -> Vec<(String, String, Touch)> {
     let old = by_key(old);
     let new = by_key(new);
