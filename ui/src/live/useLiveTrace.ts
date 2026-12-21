@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { publishLiveEvent } from './bus';
 import { spokenSummary } from './format';
 import { resolveLiveSource } from './source';
 import type { LiveEvent, LiveSource, StreamStatus } from './types';
@@ -113,6 +114,8 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
               setSession(event.session);
             }
             if (opened.current && pausedRef.current) setHeld((n) => n + 1);
+            // The atlas paints live calls, not the history loaded before the stream opened.
+            if (opened.current) publishLiveEvent(event);
             if (opened.current) {
               const now = Date.now();
               if (now - lastSpoken.current >= ANNOUNCE_MS) {
@@ -206,6 +209,8 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
         return;
       }
       setReplayed((prev) => [...(prev ?? []), step]);
+      // Replay redraws the recorded step on the atlas too, without calling the tool.
+      publishLiveEvent(step);
       i += 1;
       replayTimer.current = window.setTimeout(play, replayDelay(step));
     };

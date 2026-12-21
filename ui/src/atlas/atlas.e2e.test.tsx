@@ -4,11 +4,15 @@
 
 import { act, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../api/client';
 import { SESSION } from '../test/fixtures';
 import { useAtlasFiring } from '.';
+import { publishLiveEvent } from '../live/bus';
+import { finishedCall } from '../live/fixture';
+import { subscribeAtlas, type AtlasSignal } from './firing';
+import { TRACE_STEP_STATE } from './live/pulse';
 import { answerFromWorld, makeFixtureWorld } from './fixture';
 import { graphClient, quietCanvas, renderApp } from './test-helpers';
 import type { Graph, GraphQuery } from './types';
@@ -43,6 +47,10 @@ const search = (router: Awaited<ReturnType<typeof openAtlas>>['router']) =>
 
 beforeEach(() => {
   quietCanvas();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 describe('the atlas', () => {
@@ -457,6 +465,254 @@ describe('the atlas', () => {
       result.current.fire({ kind: 'hit', places: [{ vault: 'eng', note: firstNote.path }] });
       result.current.focus([{ vault: 'eng', note: firstNote.path }]);
     }).not.toThrow();
+  });
+
+  it('turns live firing on and off with its toggle and with l, off by default (spec 8.6)', async () => {
+    const user = userEvent.setup();
+    const { router } = await openAtlas();
+    const pulses: AtlasSignal[] = [];
+    const unsubscribe = subscribeAtlas((signal) => {
+      if (signal.type === 'pulse') pulses.push(signal);
+    });
+    const call = finishedCall({
+      seq: 1,
+      tool: 'search',
+      touched: [{ kind: 'note', vault: 'eng', note: firstNote.path }],
+    });
+    try {
+      const toggle = screen.getByRole('button', { name: 'Live firing' });
+      expect(toggle).toHaveAttribute('aria-pressed', 'false');
+      expect(toggle).toHaveAttribute('aria-keyshortcuts', 'l');
+      publishLiveEvent(call);
+      expect(pulses).toEqual([]);
+
+      // l is an atlas key: it needs focus in the tree or the toolbar (spec 6).
+      screen.getByRole('heading', { name: 'Atlas', level: 1 }).focus();
+      await user.keyboard('l');
+      expect(toggle).toHaveAttribute('aria-pressed', 'false');
+
+      within(tree()).getAllByRole('treeitem')[0]?.focus();
+      await user.keyboard('l');
+      expect(toggle).toHaveAttribute('aria-pressed', 'true');
+      expect(search(router).live).toBe('1');
+      // Let the toggle's effects run before the next call arrives.
+      await act(() => Promise.resolve());
+      // While on, each live call of the frame's stream paints on the map.
+      publishLiveEvent(call);
+      expect(pulses).toHaveLength(1);
+
+      await user.click(toggle);
+      expect(toggle).toHaveAttribute('aria-pressed', 'false');
+      expect(search(router).live).toBeUndefined();
+      await act(() => Promise.resolve());
+      publishLiveEvent(call);
+      expect(pulses).toHaveLength(1);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('opens with live firing on from the address', async () => {
+    await openAtlas('/atlas?live=1');
+    expect(screen.getByRole('button', { name: 'Live firing' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+  });
+
+  it('focuses a note through the live door once its vault has loaded', async () => {
+    const { result } = renderHook(() => useAtlasFiring());
+    const { router, client } = await openAtlas();
+    const target = secondNote;
+    // The note is not on the map yet: its vault's notes load when it is focused.
+    const asked = () => client.graphCalls.filter((q) => q.vault === 'eng').length;
+    expect(asked()).toBe(0);
+    act(() => {
+      result.current.focus([{ vault: 'eng', note: target.path }]);
+    });
+    await waitFor(() => {
+      expect(search(router).note).toBe(target.path);
+    });
+    expect(search(router).vault).toBe('eng');
+    expect(asked()).toBeGreaterThan(0);
+  });
+
+  /** The atlas at `path` with the `eng` vault's notes held until `arrive`. */
+  async function heldEng(path = '/atlas') {
+    let release: (() => void) | null = null;
+    const held = graphClient({
+      world,
+      answer: async (q: GraphQuery) => {
+        if (q.vault === 'eng') {
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        }
+        return answerFromWorld(world, q);
+      },
+    });
+    const { result } = renderHook(() => useAtlasFiring());
+    const { router } = await openAtlas(path, held);
+    const loaded = () => screen.getByText(/notes loaded$/).textContent;
+    /** Lets the vault's notes arrive, waits until the map has them, then settles. */
+    const arrive = async () => {
+      await waitFor(() => {
+        expect(release).not.toBeNull();
+      });
+      const before = loaded();
+      act(() => {
+        release?.();
+      });
+      await waitFor(() => {
+        expect(loaded()).not.toBe(before);
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+    };
+    return { router, arrive, firing: result };
+  }
+
+  const target = secondNote.path;
+  const sharedNote = world.vaults[1]?.notes[0];
+  if (!sharedNote) throw new Error('no shared note');
+
+  it('names a note not loaded yet in the address, and selects it when its vault arrives', async () => {
+    const { router, arrive, firing } = await heldEng();
+    act(() => {
+      firing.current.focus([{ vault: 'eng', note: target }]);
+    });
+    expect(search(router)).toMatchObject({ vault: 'eng', note: target });
+    await arrive();
+    expect(search(router)).toMatchObject({ vault: 'eng', note: target });
+    expect(await screen.findByRole('heading', { name: secondNote.title })).toBeInTheDocument();
+    // One step, one history entry: Back returns to the atlas as it was.
+    await act(async () => {
+      await router.navigate(-1);
+    });
+    expect(search(router).vault).toBeUndefined();
+    expect(search(router).note).toBeUndefined();
+  });
+
+  it('focuses a note asked for while the atlas is still loading', async () => {
+    let release: (() => void) | null = null;
+    const held = graphClient({
+      world,
+      answer: async (q: GraphQuery) => {
+        if (q.vault === undefined) {
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        }
+        return answerFromWorld(world, q);
+      },
+    });
+    const { result } = renderHook(() => useAtlasFiring());
+    const router = renderApp(held, '/atlas');
+    await waitFor(() => {
+      expect(result.current.isListening()).toBe(true);
+      expect(release).not.toBeNull();
+    });
+    act(() => {
+      result.current.focus([{ vault: 'eng', note: target }]);
+    });
+    act(() => {
+      release?.();
+    });
+    expect(await screen.findByRole('heading', { name: secondNote.title })).toBeInTheDocument();
+    expect(search(router)).toMatchObject({ vault: 'eng', note: target });
+  });
+
+  it('focuses a note of another vault than the one in view', async () => {
+    const { router, arrive, firing } = await heldEng(
+      `/atlas?vault=shared&note=${encodeURIComponent(sharedNote.path)}`,
+    );
+    await screen.findByRole('heading', { name: sharedNote.title });
+    act(() => {
+      firing.current.focus([{ vault: 'eng', note: target }]);
+    });
+    await arrive();
+    expect(search(router)).toMatchObject({ vault: 'eng', note: target });
+  });
+
+  it('keeps the selection when the vault in view lacks the note', async () => {
+    const { result } = renderHook(() => useAtlasFiring());
+    const { router } = await openAtlas(
+      `/atlas?vault=shared&note=${encodeURIComponent(sharedNote.path)}`,
+    );
+    await screen.findByRole('heading', { name: sharedNote.title });
+    act(() => {
+      result.current.focus([{ vault: 'shared', note: 'not/there.md' }]);
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(search(router)).toMatchObject({ vault: 'shared', note: sharedNote.path });
+  });
+
+  it('focuses a note of the vault in view while its notes are still loading', async () => {
+    const { router, arrive, firing } = await heldEng('/atlas?vault=eng');
+    act(() => {
+      firing.current.focus([{ vault: 'eng', note: target }]);
+    });
+    expect(search(router)).toMatchObject({ vault: 'eng', note: target });
+    await arrive();
+    expect(await screen.findByRole('heading', { name: secondNote.title })).toBeInTheDocument();
+  });
+
+  it('keeps the selection when a whole vault out of view lacks the note', async () => {
+    const { result } = renderHook(() => useAtlasFiring());
+    const { router } = await openAtlas(
+      `/atlas?vault=eng&note=${encodeURIComponent(firstNote.path)}`,
+    );
+    await screen.findByRole('heading', { name: firstNote.title });
+    // eng stays listed whole while another vault is in view.
+    await act(async () => {
+      await router.navigate(`/atlas?vault=shared&note=${encodeURIComponent(sharedNote.path)}`);
+    });
+    await screen.findByRole('heading', { name: sharedNote.title });
+    act(() => {
+      result.current.focus([{ vault: 'eng', note: 'not/there.md' }]);
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(search(router)).toMatchObject({ vault: 'shared', note: sharedNote.path });
+  });
+
+  it('opened by a step on another view, names its note in that entry: Back leaves the atlas', async () => {
+    const { result } = renderHook(() => useAtlasFiring());
+    const router = renderApp(graphClient({ world }), '/search');
+    await screen.findByRole('heading', { name: 'Search', level: 1 });
+    await act(async () => {
+      await router.navigate('/atlas', { state: TRACE_STEP_STATE });
+    });
+    await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+    await waitFor(() => {
+      expect(result.current.isListening()).toBe(true);
+    });
+    act(() => {
+      result.current.focus([{ vault: 'eng', note: target }]);
+    });
+    expect(await screen.findByRole('heading', { name: secondNote.title })).toBeInTheDocument();
+    expect(search(router)).toMatchObject({ vault: 'eng', note: target });
+    await act(async () => {
+      await router.navigate(-1);
+    });
+    expect(router.state.location.pathname).toBe('/search');
+  });
+
+  it('does not bring a note back after the person went Back', async () => {
+    const { router, arrive, firing } = await heldEng();
+    act(() => {
+      firing.current.focus([{ vault: 'eng', note: target }]);
+    });
+    await act(async () => {
+      await router.navigate(-1);
+    });
+    await arrive();
+    expect(search(router).vault).toBeUndefined();
+    expect(search(router).note).toBeUndefined();
   });
 
   it('lists its keys in the keyboard map', async () => {
