@@ -14,15 +14,15 @@ signatures, kinds) and, since the first follow-up, the rows (`Sym`, `Ref`, `Api`
 the Java scanner, since the fourth the C# scanner, since the fifth the C scanner,
 since the sixth the C++ scanner, since the seventh the Ruby scanner, since the eighth
 the Rust scanner, since the ninth `iface` (OpenAPI documents and `.proto` files),
-with the JSON reader of `npm.rs` and the line helpers of `pypi.rs`, and since the tenth
+with the JSON reader of `npm.rs` and the line helpers of `pypi.rs`, since the tenth
 the manifest readers (`manifest`, `Dep`: `Cargo.toml` with its TOML reader,
 `package.json`, `go.mod`, `pyproject.toml`, `requirements*.txt`, `setup.cfg`,
-`pom.xml`, `*.csproj`, `Gemfile`, `*.gemspec`) and `Error`'s `Display`. The scanners of
-the other three languages (JavaScript, TypeScript and TSX) are not (see "Not ported"):
-`extract` gives `Error::Unsupported` for a language whose scanner is not ported yet. `bazel build
+`pom.xml`, `*.csproj`, `Gemfile`, `*.gemspec`) and `Error`'s `Display`, and since the
+eleventh the JavaScript, TypeScript and TSX scanners: the whole of the twin's library
+is ported, and every language of the twin is extracted. `bazel build
 //rt/crates/exo_syntax:exo_syntax_rt` proves every function, with no `proved = False`,
 no `unproved` module and no axiom, and `bazel test
-//rt/crates/exo_syntax:exo_syntax_rt_test` passes 47 tests, 37 of them differential.
+//rt/crates/exo_syntax:exo_syntax_rt_test` passes 59 tests, 49 of them differential.
 
 ## Public API
 
@@ -35,7 +35,7 @@ pub struct Sym { .. }   pub struct Ref { .. }   pub struct Api { .. }   // the t
 pub enum Error { UnknownLanguage, Unsupported(&'static str), NotUtf8, TooLarge,
                  NestsTooDeep, LongLines }
 pub const LANGUAGES: [&str; 11];   // the reference's parser names
-pub const SUPPORTED: [&str; 8];    // "c", "c_sharp", "cpp", "go", "java", "python", "ruby", "rust" (the twin: all eleven)
+pub const SUPPORTED: [&str; 11];   // all eleven of LANGUAGES, as in the twin
 pub const MAX_NAME_BYTES, MAX_QNAME_BYTES, MAX_SYMS_PER_FILE, MAX_REFS_PER_FILE;
 pub fn nests_too_deep(src: &[u8]) -> bool;
 pub fn has_very_long_lines(src: &[u8]) -> bool;
@@ -55,8 +55,8 @@ pub const MAX_PARSE_BYTES, MAX_NESTING, MAX_LINE_BYTES, MAX_MEAN_LINE_BYTES,
           MEAN_LINE_MIN_BYTES, MAX_SIGNATURE_BYTES;
 ```
 
-Each has the twin's name, signature and behaviour, but for `SUPPORTED` (see "Deliberate
-differences"), and `Error` implements `Display` with the twin's texts. Crate-internal helpers ported with
+Each has the twin's name, signature and behaviour, and `Error` implements `Display`
+with the twin's texts. Crate-internal helpers ported with
 them: `text.rt` (`at`, `sub`, `char_len`, `ws_len`, `lower`, `eq_ignore_case`,
 `is_name_byte`, `is_name_start`, `count_le`, `trim`, and for the scanners `string_of`,
 `push_bytes`, `push_compact`, `string_literal`, `replace_interpolations`), `route.rt`
@@ -102,13 +102,16 @@ manifest readers) and
 | `src/gomod.rt` | `go.mod` | `gomod.rs` |
 | `src/xmlman.rt` | a flat XML reader; `pom.xml`, `*.csproj` | `xmlman.rs` |
 | `src/gem.rt` | `Gemfile`, `*.gemspec` | `gem.rs` |
+| `src/js_lex.rt` | the JavaScript lexer: regular expressions, templates, JSX, type parameters in TSX | `js_lex.rs` |
+| `src/js_scan.rt` | the JavaScript scanner: frames, statements, expressions read by `value_end`, imports, classes, routes | `js_scan.rs` |
+| `src/ts_scan.rt` | the TypeScript type reader and declarations, and the look ahead's memo | `ts_scan.rs` |
 | `src/tests.rt` | the twin's cases, and differential tests of the core | `src/tests/*.rs` |
 | `src/scan_tests.rt` | differential tests of `extract` (Rust dialect) | |
 | `src/iface_tests.rt` | differential tests of `iface` (Rust dialect) | |
 | `src/manifest_tests.rt` | differential tests of `manifest` (Rust dialect) | |
-| `src/cases.rt` | every string literal of twelve of the twin's test files (Rust dialect) | |
+| `src/cases.rt` | every string literal of fifteen of the twin's test files (Rust dialect) | |
 | `src/manifest_cases.rt` | every string literal of the twin's two manifest test files (Rust dialect) | |
-| `src/fixtures/*.py`, `*.go`, `*.java`, `*.cs`, `*.c`, `*.h`, `*.cpp`, `*.hpp`, `*.rb`, `*.rs.txt` | the twin's six Python, two Go, three Java, six C#, four C, four C++, four Ruby and five Rust fixtures | `src/tests/fixtures` |
+| `src/fixtures/*.py`, `*.go`, `*.java`, `*.cs`, `*.c`, `*.h`, `*.cpp`, `*.hpp`, `*.rb`, `*.rs.txt`, `*.js`, `*.ts`, `*.tsx` | the twin's six Python, two Go, three Java, six C#, four C, four C++, four Ruby, five Rust, three JavaScript, three TypeScript and two TSX fixtures | `src/tests/fixtures` |
 | `specs/*.antt` | the twins that contracts name, one file per source file | |
 | `proofs/Invariants.antt` | the loop invariants, measures and recursion sizes | |
 | `proofs/Lib.antt` | the default tactic, 7 lemmas, 4 answers | |
@@ -165,9 +168,9 @@ receiver is a virtual scope (`push_virtual_scope`), a handler named in a route
 registration is looked up at the end (`Handler::Named`), and `enclose_refs` moves the
 references of a signature into its function. The differential tests compare them.
 
-`brace.rt` is ported whole, so one lookup waits for the scanners that use it and is
-proved total but not yet compared: `trailing_comment` (JavaScript and TypeScript). The
-Java scanner compares `is_close`.
+`brace.rt` is ported whole; each of its lookups is compared through a scanner that
+uses it: the Java scanner compares `is_close`, and the JavaScript and TypeScript
+scanners `trailing_comment`.
 
 ### The Java scanner
 
@@ -369,6 +372,44 @@ Every function of `manifest.rt`, `npm.rt`, `pypi.rt`, `gomod.rt`, `xmlman.rt` an
 - Not claimed: which rows come out, that the order is sorted, or that the caps are
   kept (the differential tests check them).
 
+### The JavaScript, TypeScript and TSX scanners
+
+Every function of `js_lex.rt`, `js_scan.rt` and `ts_scan.rt` is `#[total]` as well. One
+scanner reads the three languages (`scan(out, jsx, ts)`: JavaScript with JSX,
+TypeScript, and TSX), as the twin's does.
+
+- The lexer's main loop goes to `forward(i, next)` after every turn, so it takes at
+  most one turn per byte; it keeps a stack of what it is inside (code, a template's
+  text, a tag, a JSX element's children, angles) and does not recurse. Its other
+  loops walk forward over the bytes to the end of the source or to a bound below it.
+- The scanner's main loop (`run`) goes to `forward(i, next)` after each token. Leaving
+  groups (`step`) pops a frame a turn and is also cut at the number of frames it
+  started with; the scope ends and the pending bodies and return types are lists that
+  each turn pops. `settle_references` walks up a reference's enclosing symbols at most
+  as many steps as there are symbols. Every other loop walks forward over the tokens
+  to a bound (a group's end, the limit `value_end` was given, the end of the tokens),
+  or back to the first byte of a name, or binary-searches a sorted list.
+- `statement`, `ts_statement` and `export` recurse (`declare` and `export` read the
+  declaration after them with `statement`). `statement` (rank 2) calls `ts_statement`
+  and `export` (rank 1) at the same token, and they call `statement` only at a later
+  token, so the sizes `4 * (usize::MAX - i) + rank` go down on every call.
+- The TypeScript type reader recurses through seventeen functions (`ty`, `conditional`,
+  `simple`, `postfix`, `primary`, `primary_inner`, `named`, `type_args`,
+  `type_params`, `params`, `try_params`, `tuple`, `object_type`, `type_member`,
+  `signature_tail`, `try_signature_tail`, `try_type`). The twin bounds it with a depth
+  field that `ty` and `primary` raise below `MAX_TYPE_DEPTH` (64); here the depth is an
+  argument `d`, raised by the same two, and every other call goes at the same depth to
+  a function of a lower rank (`conditional` 20, `primary_inner` 19, `named` 18,
+  `simple` 17, `postfix` 16, `object_type` 15, `type_member` 14, `try_signature_tail`
+  13, `signature_tail` 12, `tuple` 11, `type_args` 10, `type_params` 9, `try_params` 8,
+  `params` 7, `try_type` 6, `primary` 5, `ty` 4), so the sizes `32 * (64 - d) + rank`
+  go down on every call. The reader's loops measure against `usize::MAX`, which needs
+  nothing about the tokens after an `&mut self` call.
+- The contracts these rest on: `ty`, `conditional`, `simple`, `postfix`, `primary`,
+  `primary_inner`, `named`, `type_args`, `type_params` and `import_type` never go back;
+  `fail(at)` gives `at`; `after_string` never goes back; `larger` is at least both its
+  arguments; and `forward(i, next)` is past `i`.
+
 ### Not claimed, for any scanner
 
 A bound linear in the input. The Python scanner calls `find_op` from each statement,
@@ -444,16 +485,20 @@ claimed:
   spaces and no line end holds only for UTF-8 input, and the proof needs UTF-8 lemmas
   that relate a lead byte to its continuation bytes; not attempted.
 - `trim`: totality only.
+- The Ruby scanner (another stream's port) differs from its twin on some JavaScript
+  token soup: in `await   ?.foo.bar(baz)` the port gives a call `?.foo` where the twin
+  gives `.bar`, which the JavaScript and TypeScript soup test found when it read its
+  soups as Ruby too. That test leaves Ruby out until the Ruby port is fixed; every
+  other test reads every input as Ruby as well.
 - `normalized_route` and `signature_text` turn bytes into a `String` with
   `String::from_utf8`, falling back to empty text as the twin's `string_of` does. That
   the fallback never happens for `&str` input is true but not proved.
 
 ## Deliberate differences from the twin
 
-None in behaviour but `SUPPORTED`: the twin extracts eleven languages, and this crate
-the ones whose scanners are ported, so far `c`, `c_sharp`, `cpp`, `go`, `java`, `python`, `ruby` and `rust`; `extract` gives
-`Error::Unsupported(name)` for the others, which the tests check. The differential
-tests check the rest. In the code of the scanners:
+None in behaviour: like the twin, this crate extracts all eleven languages (`SUPPORTED`
+is `LANGUAGES`, which the tests check, so `Error::Unsupported` no longer comes). The
+differential tests check the rest. In the code of the scanners:
 
 - Offsets that the twin casts with `as u32` go through `out::u32_of`, which gives
   `u32::MAX` for a number that does not fit. Contents over `MAX_PARSE_BYTES` (4 MiB)
@@ -613,6 +658,31 @@ tests check the rest. In the code of the scanners:
   `q <= p` where the twin stops at `q == p` (`q` is never less). The loops over a
   path's segments stop when the next would pass its last one, where the twin steps
   past it and then stops.
+- The JavaScript scanner owns the `Out` as the others do. Its frames are `Copy`, and the
+  twin's `FrameKind`, `BodyKind` and the lexer's `Mode` are `u8` constants; `top` gives
+  a copy of the innermost frame (a top-level frame when there is none, where the twin's
+  pushes one) and `set_top` writes it back, pushing when the stack is empty, so a
+  field set on the twin's fresh frame is kept the same way; `set_operand` and
+  `set_at_start` are the twin's `self.top().operand = true` and `.at_start = ..`. The
+  twin's `Value` is a `Copy` enum. The type reader's depth is the argument `d` where
+  the twin keeps a field that `ty` and `primary` raise and lower around their call;
+  every call between leaves the field as it found it, so both see the same depth at
+  each call, and the memo's results (which do not record the depth) are the same.
+  The memo is the twin's open-addressed table, with `(p as u64) & 0xffff_ffff` written
+  as a remainder and its index guarded. `step`'s loop that leaves groups is also cut
+  at the number of frames it started with, and `settle_references`' walk up the
+  parents at the number of symbols; each turn pops a frame or moves to an earlier
+  symbol, so the cuts never come first. The twin's `x.max(1) - 1` and `x.max(2) - 2`
+  are `less1` and `less2`, its `as u32` is `u32_of`, and sums with token offsets
+  saturate where the twin adds. Jumps that the twin takes to a token it found ahead
+  go to `forward(q, next)` (the token itself, which is always past `q`).
+  `signature_tail` reads `after_group` before the `&mut self` call to `params` where
+  the twin reads it after (the tokens do not change). Guards that never fire:
+  `statement` and `export` return at once when they do not start at a word (they
+  always do); `import_type` gives at least its start (`after_group` of the `(` it has
+  seen is past it); `ts_statement` reads the declaration after `declare` only past
+  its own token; and `Memo::get` and `put` check the index of `vals` beside that of
+  `keys` (the two have one length).
 
 - `iface` keeps indexes where the twin keeps slices: `lines_of` gives each line's byte
   span, `last` and `distinct` give indexes into the members, the proto reader keeps
@@ -680,36 +750,40 @@ None in behaviour; the differential tests check it. In the code:
 
 ## Not ported
 
-About 4,600 of the twin's 32,600 library lines: the scanners of three languages
-(`js_*` and `ts_scan`: JavaScript, TypeScript and TSX). They come next, in their own
-pull request, on `brace.rt`, which is ported.
+None of the twin's library: the JavaScript, TypeScript and TSX scanners were the last
+of it.
+
 The twin's own NOTES.md ("Where to split") would split the crate into
 `exo_syntax_core` (`model`, `text`, `route`, `out`), one crate per language and
-`exo_manifest`. Issue #10's streams keep each port in its own crate's folder, so this
-crate grows in place; the split is still the right one once the ports are done (a
-proved build and test run reproves the whole crate after any edit: about 350 s for
-the 31,055 lines of code here, with the standard library cached).
+`exo_manifest`. Issue #10's streams kept each port in its own crate's folder, so this
+crate grew in place; now that the ports are done the split is still the right one (a
+proved build and test run reproves the whole crate after any edit: about 490 s for
+the 36,257 lines of code here, with the standard library cached).
 
 ## Differential tests
 
 `src/scan_tests.rt` compares `extract` and `extract_capped` with the twin's on the same
 inputs: every field of every `sym`, `ref` and `api` row, `partial`, or the error. Every
-input is read as a file of every ported language (C, C++, C#, Go, Java, Python, Ruby
-and Rust), about 2,070,000 comparisons and 83.1 million rows in all. A planted bug (an all-capitals name
+input is read as a file of every ported language (C, C++, C#, Go, Java, JavaScript,
+Python, Ruby, Rust, TSX and TypeScript), about 3,670,000 comparisons and 130.0 million
+rows in all. A planted bug (an all-capitals name
 made a `var`) failed three of them; another (a Go `const` made a `var`) failed five; a
 third (a Java interface's constant made a field) failed five; a fourth (a C# enum
 member made a field) failed four; a fifth (a C enumerator made a field) failed six; a
 sixth (a C++ enumerator made a field) failed seven; a seventh (a Ruby `attr_reader`
 field made a variable) failed seven; an eighth (a Rust struct's field made a
-variable) failed ten.
+variable) failed ten; a ninth (a TypeScript enum member made a field) failed
+thirteen.
 
 - `same_rows_as_the_twin_on_its_fixtures_and_cases`, `..._on_the_middle_cases` and
   `..._on_the_later_cases` (the first third of the cases, the second and the third, so
   that each test stays within the harness's 60 s): the twin's six Python, two Go,
-  three Java, six C#, four C, four C++, four Ruby and five Rust fixtures (copied to
-  `src/fixtures/`), each also with seven pairs of low caps; and each of the 3,992
+  three Java, six C#, four C, four C++, four Ruby, five Rust, three JavaScript, three
+  TypeScript and two TSX fixtures (copied to
+  `src/fixtures/`), each also with seven pairs of low caps; and each of the 4,470
   string literals of the twin's `python.rs`, `odd.rs`, `followup.rs`, `iface.rs`,
-  `mod.rs`, `go.rs`, `java.rs`, `cs.rs`, `c.rs`, `cpp.rs`, `rb.rs` and `rust.rs` (sources, names and expected rows alike, in `src/cases.rt`,
+  `mod.rs`, `go.rs`, `java.rs`, `cs.rs`, `c.rs`, `cpp.rs`, `rb.rs`, `rust.rs`, `js.rs`,
+  `ts.rs` and `tsx.rs` (sources, names and expected rows alike, in `src/cases.rt`,
   written by a script with a small Rust lexer; byte strings are left out), alone,
   between two definitions and inside a decorated method (Python), and between two
   functions and inside a method on a receiver (Go), and between two classes and inside
@@ -718,7 +792,10 @@ variable) failed ten.
   and inside a documented method of a class template with a base (C++), and after a
   `require` and a class and inside a method of a documented class with a superclass
   in a module (Ruby), and after a `use` and a struct and inside a documented method of
-  a generic `impl` in a module (Rust).
+  a generic `impl` in a module (Rust), and after an import and a function and inside a
+  decorated method of a documented class with a superclass (JavaScript), and after a
+  type import and an interface and inside a method of a generic class that implements
+  an interface in a namespace (TypeScript).
 - `same_rows_as_the_twin_at_the_name_and_signature_caps`: names of 199 to 202 bytes in
   every place a name is a row (functions, classes, fields, methods, calls, imports,
   aliases, client URLs, routes), signatures whose collapsed text runs from just under to
@@ -755,6 +832,16 @@ variable) failed ten.
   name; a function's
   parameters, a tuple struct's fields, a constant's value and a function's bounds
   around the cut; modules nested past 1,000 bytes of qualified name).
+- `same_rows_as_the_twin_at_the_javascript_and_typescript_caps`: the same caps in
+  JavaScript and TypeScript, in a test of its own: names of 199 to 202 bytes in imports
+  (default and renamed), a function, a class, its superclass, a field, a method, a
+  static field with a type, calls alone and on `this`, an arrow bound to a name, an
+  export list, an interface with a field and a method, a generic alias of a dotted
+  type, an enum and its member, a namespace, a route, a client URL and
+  `exports.name`; parameters of a function, a method, an arrow and an interface
+  method, a superclass call and type parameters around the 400-byte cut, with one- to
+  four-byte characters and white space at it; and namespaces and classes nested
+  until their qualified names pass 1,000 bytes, and a dotted namespace name as long.
 - `same_rows_as_the_twin_on_deep_and_wide_go`: the twin's own hostile Go inputs (3,000
   nested `[]*`, 2,000 nested structs, 1,500 nested brackets after a name, 5,000
   parameters, and a line of 3,000 calls that both refuse), and every kind of type
@@ -830,15 +917,43 @@ variable) failed ten.
   nested 40 to 52 deep, with a struct pattern at every level, in every place one is
   read (parameters, `let`, `match` arms, `if let`, closures); each checked to be read
   and not refused.
-- `same_rows_as_the_twin_on_every_prefix_of_the_fixtures`, `..._of_the_middle_fixtures`,
-  `..._of_the_later_fixtures` and `..._of_the_rust_fixtures` (eleven, eleven, seven and
-  five fixtures, so that each test stays within the harness's 60 s): every prefix and
-  every suffix of each fixture (every fifth for those over 4,000 bytes): 109,868
-  inputs, each read as C, C++, C#, Go, Java, Python, Ruby and Rust, 49.6 million rows.
-- `same_rows_as_the_twin_on_cut_and_spliced_fixtures`, `..._later_fixtures` and
-  `..._rust_fixtures` (the first fifteen fixtures, the next fourteen and the five Rust
-  ones): 300 random cuts, repeats and insertions of token soup (of the fixture's
-  language) per fixture.
+- `same_rows_as_the_twin_on_deep_and_wide_javascript`: the twin's own hostile JavaScript
+  inputs (`deep_nesting_and_long_lists_are_bounded`) and more of their kind: 30
+  openers, from `[`, `(`, `{a:` and `` `${ `` to `<A b={`, `class A { m() { return class B
+  extends`, `a =>`, `x ? `, `a?.(`, `<>{`, `import(` and `require(`, repeated 3,000 times
+  with a line break after every thirtieth: 29 of them are read (the test asks for at
+  least 28), and the other is refused by both; 5,000
+  declarators, 4,000 arrows in a row, a class of 3,000 documented methods, static
+  fields and private fields, and 3,000 lines of imports, routes and `exports`; and
+  JSX elements nested 1,500 deep, alone and in attributes, expressions and
+  templates.
+- `same_rows_as_the_twin_on_deep_and_wide_typescript`: the twin's own hostile
+  TypeScript and TSX inputs (`deep_types_and_long_lists_are_bounded`,
+  `deep_elements_and_odd_input_are_read_through`): ten kinds of type (generic,
+  parenthesised, tuple, object, function, conditional, `keyof`, arrays of generics,
+  template literal, mapped) nested 1,000 deep with a declaration after them; the same
+  kinds nested 28 to 35 deep, around the reader's `MAX_TYPE_DEPTH` (64, two levels for
+  most kinds), and `keyof`, `readonly`, `unique` and `keyof readonly` (one level each)
+  nested 60 to 67 deep, around the cap in `primary`, in every place a type is read (an
+  alias, type parameters and their bounds, `extends` of an interface and a class,
+  `implements`, fields, methods, parameters, results, defaults of type parameters,
+  type arguments of a call, `as`, `satisfies`, a field's type and an arrow's); eight
+  openers that never close, 3,000 deep, after a value and after `type`; a union of
+  20,000 members, an interface of 5,000 methods, 4,000 comparisons that each might
+  open type arguments, and a declared namespace with an enum of 3,000 members; and
+  seven TSX openers nested 1,500 deep.
+- `same_rows_as_the_twin_on_every_prefix_of_the_fixtures` and eight more
+  (`..._of_the_go_and_java_fixtures`, `..._of_the_middle_fixtures` (C#),
+  `..._of_the_c_fixtures`, `..._of_the_cpp_fixtures`, `..._of_the_later_fixtures`
+  (C++ and Ruby), `..._of_the_rust_fixtures`, `..._of_the_javascript_fixtures` and
+  `..._of_the_typescript_fixtures`), split by cost so that each test stays within the
+  harness's 60 s (the slowest takes about 33 s on the build host): every prefix and
+  every suffix of each fixture (every fifth for those over 4,000 bytes), each read as
+  all eleven languages.
+- `same_rows_as_the_twin_on_cut_and_spliced_fixtures` and five more
+  (`..._middle_fixtures`, `..._c_fixtures`, `..._later_fixtures`, `..._rust_fixtures`
+  and `..._javascript_fixtures`): 300 random cuts, repeats and insertions of token
+  soup (of the fixture's language) per fixture.
 - `same_rows_as_the_twin_on_token_soup`: 6,000 random sequences, of 0 to 79 pieces
   each, drawn from 96 pieces of Python and of what breaks it (unclosed strings and brackets, f-strings with conversions and
   formats, decorators with routes, `\r`, form feeds, a byte order mark, U+2028), and
@@ -868,10 +983,22 @@ variable) failed ten.
   before `<<` and `<=`, macros and `macro_rules!`, axum routes and client calls,
   lifetimes, raw, byte and C strings, bad escapes, nested comments), a tenth of them
   with random low caps.
+- `same_rows_as_the_twin_on_javascript_and_typescript_soup`: 6,000 random sequences
+  from 201 pieces of JavaScript and JSX (imports and exports of every form, `require`,
+  classes with private and static members and blocks, generators, arrows, optional
+  chains, regular expressions against division, templates with holes, tags,
+  fragments, spreads and expressions in JSX, decorators, routes and client calls,
+  unclosed comments, a shebang, U+2028), 6,000 from 84 pieces of TypeScript
+  (interfaces, aliases, enums, namespaces, `declare`, `abstract`, modifiers, every
+  kind of type, type parameters and arguments, `as`, `satisfies`, assertions,
+  signatures without bodies, decorators with routes, type imports, `export =`), and
+  6,000 of both together read as TSX; a tenth of them with random low caps. They are
+  read as every language but Ruby: the Ruby port differs from its twin on some of them
+  (see "Open goals").
 - `same_errors_as_the_twin_at_the_limits`: text that is not UTF-8, nesting and lines at
-  and over the limits, contents of 4 MiB and one byte more, and language names: the
-  ported ones agree, the others give `Unsupported` here and rows in the twin, and any
-  other name is unknown to both.
+  and over the limits, contents of 4 MiB and one byte more, and language names: all
+  eleven are ported and agree (`SUPPORTED` and the tests' list are `LANGUAGES`), and
+  any other name is unknown to both.
 
 The tests in `src/tests.rt` cover the core:
 
@@ -907,7 +1034,7 @@ its functions are unconfined and the tests that call them are `#[unconfined]`.
   `PartialEq` are impls of the Rust dialect, which a plain test cannot call.
 
 `src/iface_tests.rt` compares `iface` with the twin's: every field of every `api` and
-`ref` row of the same file name and content, about 514,000 inputs and 400,000 rows in
+`ref` row of the same file name and content, about 515,000 inputs and 400,000 rows in
 all. Planted bugs: a `paths:` key with a comment after it read as the paths table, and an
 `rpc` in a nested block of a service made a row, planted together, failed five of its
 six tests (the first three on the YAML rows, the next two on the proto ones); a JSON
@@ -945,7 +1072,7 @@ is always the byte after a key's closing quote, where no key starts.
   method keys at one indentation each, comments, `---`, quoted keys, lines at the
   wrong depth, CRLF, Unicode white space) and a proto one (`syntax`, a package, imports, services with
   rpcs and option blocks, noise); every fourth round also damaged, as each kind.
-- `same_rows_as_the_twin_on_cases_and_fixtures`: each of the 3,992 string literals of
+- `same_rows_as_the_twin_on_cases_and_fixtures`: each of the 4,470 string literals of
   `cases.rt` and each fixture of the scanner tests, as each kind.
 - `same_rows_as_the_twin_at_the_limits`: JSON nested 1, 2, 120 and 124 to 129 brackets
   deep, around the reader's limit of 127 (the arrays also 100,000 deep), in a member beside `paths`
@@ -953,8 +1080,8 @@ is always the byte after a key's closing quote, where no key starts.
   proto file; and package, service, import and path names around the 200-byte cap.
 
 `src/manifest_tests.rt` compares `manifest` and `manifest_kind` with the twin's: every
-field of every `dep` row of the same path and content, about 378,000 inputs and
-741,000 rows in all (`manifest` gives no error, in either crate; `Error`'s texts are
+field of every `dep` row of the same path and content, about 383,000 inputs and
+742,000 rows in all (`manifest` gives no error, in either crate; `Error`'s texts are
 compared variant by variant). Planted bugs: `:test` no longer a development group in a
 `Gemfile` failed five of its six tests; the TOML escape `\e` read as code 26 failed two
 (`..._damaged_manifests`, `..._generated_manifests`); a `//` at the start of a `go.mod`
@@ -987,7 +1114,7 @@ its section's failed `..._generated_manifests`.
   noise) and a `*.csproj` (a package id and version, references with `Include` or
   `Update`, the version as an attribute or a child); every eighth round also damaged,
   as each kind. Each ecosystem gives at least 3,500 `requires` rows.
-- `same_rows_as_the_twin_on_cases_and_fixtures`: each of the 3,992 string literals of
+- `same_rows_as_the_twin_on_cases_and_fixtures`: each of the 4,470 string literals of
   `cases.rt` and each fixture of the scanner tests, as each kind.
 - `same_rows_as_the_twin_at_the_limits`: one row under, at and past `MAX_DEPS_PER_FILE`
   in seven readers; names and versions of one to three byte characters around
@@ -1019,8 +1146,19 @@ Found while porting the scanners:
 - `∨` is not in scope in a clause (it joins cofibrations); `a ≤ c → r ≤ c` says what
   `r ≤ c ∨ c < a` would (`targ_end`).
 - `rattle_test` gives each test 60 s (`run_tests.sh`); a differential test that grows
-  with the number of ported languages is split (`prefixes_and_suffixes` in four,
-  `fixtures_and_cases` and `cut_and_splice` in three).
+  with the number of ported languages is split (`prefixes_and_suffixes` in nine,
+  `cut_and_splice` in six, `fixtures_and_cases` in three), by the cost of its inputs:
+  a fixture's prefixes and suffixes cost about the square of its length.
+- `nests_too_deep` counts `<` and `>` beside the brackets, so a source with many `<<`
+  (3,000 enum members `= i << 1`) is refused by both as nested too deep; a wide test
+  that must be read avoids them.
+- A recursion bounded by a depth can carry the depth as an argument instead of a
+  field (`ts_scan.rt`): its size is then a plain function of the argument
+  (`32 * (64 - d) + rank`), with no fact about `self` to keep across `&mut self`
+  calls.
+- A loop whose body calls an `&mut self` method can measure against `usize::MAX`
+  (`usize::MAX - q`) when the method's `ensures` says its result is not before its
+  start: that needs no fact about the token list, which the call forgets.
 - Two `impl` blocks of one type in one module number their records
   (`rust_scan-impl-Rs-a-2-comment_between`); the Rust scanner keeps one `impl` block a
   module, so the names stay put. An `impl` in another module of the crate is fine
@@ -1101,7 +1239,7 @@ reads. Nothing needed was missing (searched with `grep -RnE 'fn NAME\b'` over
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` but tests) | 31,055 |
+| Code (`src/*.rt` but tests) | 36,257 |
 | of which the first scanner follow-up (`out`, `py_*`, rows, helpers, `extract`) | 2,849 |
 | of which the second (`brace`, `go_lex`, `go_scan`) | 2,557 |
 | of which the third (`java_lex`, `java_scan`, and `ensures` in `brace`) | 2,215 |
@@ -1112,10 +1250,11 @@ reads. Nothing needed was missing (searched with `grep -RnE 'fn NAME\b'` over
 | of which the eighth (`rust_lex`, `rust_scan`, `rust_type`, `rust_item`, and `extract`'s dispatch) | 3,605 |
 | of which the ninth (`iface`, `npm`, `pypi`, and helpers in `manifest`) | 1,418 |
 | of which the tenth (`manifest`, `Dep`, the TOML reader, `npm`, `pypi`, `gomod`, `xmlman`, `gem`) | 2,616 |
-| Tests (`tests.rt`, `scan_tests.rt`, `iface_tests.rt`, `manifest_tests.rt`, `cases.rt`, `manifest_cases.rt`) | 8,430 |
+| of which the eleventh (`js_lex`, `js_scan`, `ts_scan`, and `extract`'s dispatch) | 5,202 |
+| Tests (`tests.rt`, `scan_tests.rt`, `iface_tests.rt`, `manifest_tests.rt`, `cases.rt`, `manifest_cases.rt`) | 9,324 |
 | Specs (`specs/*.antt`) | 372 |
-| Proofs (`proofs/*.antt`) | 3,330 |
+| Proofs (`proofs/*.antt`) | 3,749 |
 
-A proved build and test run of the crate takes about 350 s once the Rattle standard
-library is in the cache (the test binary alone about 250 s), and `exo_syntax_rt.dev`
+A proved build and test run of the crate takes about 490 s once the Rattle standard
+library is in the cache (the test binary alone about 420 s), and `exo_syntax_rt.dev`
 about 10 s.

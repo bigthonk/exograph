@@ -16,7 +16,7 @@ use crate::{extract, extract_capped, Error, Extracted, MAX_NESTING, MAX_PARSE_BY
 
 /// The fixtures of the twin's tests for the ported languages, copied from its
 /// `src/tests/fixtures`. Each is read as a file of every ported language.
-const FIXTURES: [&str; 34] = [
+const FIXTURES: [&str; 42] = [
     include_str!("fixtures/sample.py"),
     include_str!("fixtures/edge.py"),
     include_str!("fixtures/lex.py"),
@@ -51,13 +51,19 @@ const FIXTURES: [&str; 34] = [
     include_str!("fixtures/edge.rs.txt"),
     include_str!("fixtures/lex.rs.txt"),
     include_str!("fixtures/partial.rs.txt"),
+    include_str!("fixtures/sample.js"),
+    include_str!("fixtures/edge.js"),
+    include_str!("fixtures/modules.js"),
+    include_str!("fixtures/sample.ts"),
+    include_str!("fixtures/edge.ts"),
+    include_str!("fixtures/types.ts"),
+    include_str!("fixtures/sample.tsx"),
+    include_str!("fixtures/edge.tsx"),
 ];
 
 /// Languages that are ported, and so must agree with the twin.
-const PORTED: [&str; 8] = ["c", "c_sharp", "cpp", "go", "java", "python", "ruby", "rust"];
+const PORTED: [&str; 11] = ["c", "c_sharp", "cpp", "go", "java", "javascript", "python", "ruby", "rust", "tsx", "typescript"];
 
-/// Languages of the twin that are not ported yet: here they give `Unsupported`.
-const NOT_PORTED: [&str; 3] = ["javascript", "tsx", "typescript"];
 
 fn num(n: u64) -> String {
     let mut digits: Vec<u8> = Vec::new();
@@ -311,6 +317,16 @@ impl Tally {
     }
 }
 
+/// [`Tally::all`] without Ruby (see the JavaScript and TypeScript soup).
+#[unconfined]
+fn all_but_ruby(t: &mut Tally, source: &[u8]) {
+    for language in PORTED {
+        if language != "ruby" {
+            t.same(language, source, usize::MAX, usize::MAX);
+        }
+    }
+}
+
 /// A small generator, so that runs repeat.
 struct Rng(u64);
 
@@ -525,6 +541,45 @@ const RS_PIECES: &[&str] = &[
     "/*", "*/", "\"", "'", "\n", "\n    ", "\t", " ", "\r\n", "é", "\u{feff}", "\x0c", "~", "`", "\\", "$", "@",
 ];
 
+/// Pieces of JavaScript and JSX, and of what is neither, for token soup.
+const JS_PIECES: &[&str] = &[
+    "import ", "import x from \"m\";\n", "import { a, b as c } from './m';\n", "import * as ns from \"m\";\n",
+    "import \"side\";\n", "import(\"lazy\")", "export ", "export default ", "export { a, b as c };\n",
+    "export * from \"m\";\n", "export * as ns from \"m\";\n", "export const ", "export function ", "export class ",
+    "module.exports = ", "exports.a = ", "require(\"m\")", "const { a, b: c } = require(\"m\");\n", "function ",
+    "function* ", "async function ", "function f(a, b = 1, ...c) {", "class ", "class A extends B {", "extends ",
+    "constructor(a) {", "static ", "get ", "set ", "async ", "*gen() {", "#priv = 1;\n", "#m() {", "static {", "super(",
+    "super.m(", "this.", "this.a = ", "new ", "new A(", "new.target", "const ", "let ", "var ", "a = ", "a.b = ",
+    "A.prototype.m = function () {", "=>", "() => ", "(a, b) => {", "async (x) => ", "x => x", "{", "}", "(", ")", "[",
+    "]", "{}", "()", "[]", ",", ";", ";\n", ".", "?.", "?.(", "...", ":", "?", "??", "??=", "=", "==", "===", "!", "!=",
+    "!==", "<", ">", "<=", ">=", "+", "-", "*", "**", "/", "%", "&", "&&", "|", "||", "^", "~", "++", "--", "<<", ">>",
+    ">>>", "+=", "-=", "if (", "else ", "for (", "for (const x of xs) {", "for (const k in o) {", "while (", "do {",
+    "switch (x) {", "case 1:", "default:", "try {", "catch (e) {", "finally {", "throw ", "return ", "return;\n",
+    "break;\n", "continue;\n", "yield ", "yield* ", "await ", "typeof ", "instanceof ", "in ", "of ", "delete ",
+    "void ", "debugger;\n", "label: ", "a", "b", "f", "A", "x", "a.b.c", "f(x)", "a[0]", "o.m()", "foo.bar(baz)",
+    "1", "1.5", ".5", "1e3", "0x1F", "1_000", "10n", "'s'", "\"s\"", "'a\\'b'", "`t`", "`a ${b} c`", "`${", "${",
+    "`", "/re/g", "/[/]/", "/a\\/b/i", "a / b / c", "x = /", "@", "@dec", "@dec()\n", "#!/usr/bin/env node\n",
+    "<div>", "</div>", "<A b=\"c\" d={e}>", "<A {...p} />", "<>", "</>", "<a.b c-d=\"e\">", "<br />", "{x}", "{/* c */}",
+    "text ", "<A<B>>", "app.get(\"/v1/x\", ", "app.post('/users/:id', h)", "router.delete(`/a/${id}`, ", "fetch(\"https://a.test/x\")",
+    "axios.get('https://h/p')", "client.call(\"/pkg.Svc/Method\")", "\"/pkg.Svc/Method\"", "// comment\n", "/** Doc. */\n",
+    "/* c */", "/*", "*/", "\n", "\n  ", "\t", " ", "\r\n", "\\", "é", "\u{feff}", "\u{2028}", "\x0c", "#", "'", "\"",
+];
+
+/// Pieces of TypeScript, for token soup; with those of JavaScript.
+const TS_PIECES: &[&str] = &[
+    "interface ", "interface A<T> extends B, C {", "type ", "type A<T = U> = ", "enum ", "enum E { A = 1, B, \"c\" }\n",
+    "const enum ", "namespace ", "namespace A.B {", "module ", "declare ", "declare module \"m\" {", "declare global {",
+    "declare function f(): void;\n", "abstract ", "abstract class A {", "implements ", "public ", "private ", "protected ",
+    "readonly ", "override ", "accessor ", "keyof ", "typeof ", "infer ", "unique symbol", "asserts x is T", "x is T",
+    "as ", "as const", "satisfies ", "!", "?:", ": ", ": string", ": number[]", ": A<B, C>", ": (a: A) => B", ": { a: A; b?: B }",
+    ": [A, B?, ...C[]]", ": A | B", ": A & B", ": `a${B}`", ": T[K]", ": import(\"m\").T", "<T>", "<T,>", "<T extends U>",
+    "<const T>", "<", ">", "extends ", "? ", ": ", "[K in keyof T]", "[key: string]: ", "new () => T", "(): void;\n",
+    "m(): T;\n", "get a(): T;\n", "a?: T;\n", "f<A>(x)", "new A<B>()", "x as unknown as T", "<T>x", "@Component({})\n",
+    "@Get(\"/x\")\n", "constructor(private a: A) {", "export type ", "export type { A } from \"m\";\n", "import type ",
+    "import type { A } from './m';\n", "import x = require(\"m\");\n", "export = ", "export as namespace N;\n",
+    "function f(this: T, a?: A): R {", "function f<T>(a: T): a is T;\n", "let a!: A;\n", "a?.b!.c", "T", "U", "A", "B",
+];
+
 fn soup(rng: &mut Rng, pieces: &[&str], count: usize) -> Vec<u8> {
     let mut out = Vec::new();
     for _ in 0..count {
@@ -539,8 +594,8 @@ fn same_rows_as_the_twin_on_its_fixtures_and_cases() {
     let third = CASES.len() / 3;
     let t = fixtures_and_cases(&FIXTURES, &CASES[..third]);
     // Each fixture alone and under seven pairs of caps, each case alone and in
-    // sixteen wrappers, each read as the eight ported languages.
-    assert!(t.cases >= 8 * (FIXTURES.len() as u64 * 8 + third as u64 * 17));
+    // twenty wrappers, each read as the eleven ported languages.
+    assert!(t.cases >= 11 * (FIXTURES.len() as u64 * 8 + third as u64 * 21));
     assert!(t.rows > 800_000);
 }
 
@@ -551,7 +606,7 @@ fn same_rows_as_the_twin_on_its_fixtures_and_cases() {
 fn same_rows_as_the_twin_on_the_middle_cases() {
     let third = CASES.len() / 3;
     let t = fixtures_and_cases(&[], &CASES[third..2 * third]);
-    assert!(t.cases >= 8 * third as u64 * 17);
+    assert!(t.cases >= 11 * third as u64 * 21);
     assert!(t.rows > 600_000);
 }
 
@@ -561,11 +616,11 @@ fn same_rows_as_the_twin_on_the_middle_cases() {
 fn same_rows_as_the_twin_on_the_later_cases() {
     let third = CASES.len() / 3;
     let t = fixtures_and_cases(&[], &CASES[2 * third..]);
-    assert!(t.cases >= 8 * (CASES.len() - 2 * third) as u64 * 17);
+    assert!(t.cases >= 11 * (CASES.len() - 2 * third) as u64 * 21);
     assert!(t.rows > 600_000);
 }
 
-/// Each fixture alone and under seven pairs of caps; each case alone and in sixteen
+/// Each fixture alone and under seven pairs of caps; each case alone and in twenty
 /// wrappers (before and after, and nested in a body, in each ported language).
 #[unconfined]
 fn fixtures_and_cases(fixtures: &[&str], cases: &[&str]) -> Tally {
@@ -646,6 +701,22 @@ fn fixtures_and_cases(fixtures: &[&str], cases: &[&str]) -> Tally {
         rs_nested.push_str(source);
         rs_nested.push_str("\n        }\n        const AFTER: u32 = 1;\n    }\n}\n");
         t.all(rs_nested.as_bytes());
+        let mut js_wrapped = String::from("import a from \"a\";\n\nfunction before() {}\n");
+        js_wrapped.push_str(source);
+        js_wrapped.push_str("\nexport const after = 1;\n");
+        t.all(js_wrapped.as_bytes());
+        let mut js_nested = String::from("/** Doc. */\nclass Outer extends Base {\n  @deco\n  m(a) {\n    ");
+        js_nested.push_str(source);
+        js_nested.push_str("\n  }\n  after = 1;\n}\n");
+        t.all(js_nested.as_bytes());
+        let mut ts_wrapped = String::from("import type { A } from \"a\";\n\ninterface Before { a: A }\n");
+        ts_wrapped.push_str(source);
+        ts_wrapped.push_str("\nexport type After = Before;\n");
+        t.all(ts_wrapped.as_bytes());
+        let mut ts_nested = String::from("namespace N {\n  export class Outer<T> implements I {\n    m(a: T): void {\n      ");
+        ts_nested.push_str(source);
+        ts_nested.push_str("\n    }\n    after?: T;\n  }\n}\n");
+        t.all(ts_nested.as_bytes());
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
     t
@@ -654,29 +725,65 @@ fn fixtures_and_cases(fixtures: &[&str], cases: &[&str]) -> Tally {
 #[test]
 #[unconfined]
 fn same_rows_as_the_twin_on_every_prefix_of_the_fixtures() {
-    prefixes_and_suffixes(&FIXTURES[..11]);
+    prefixes_and_suffixes(&FIXTURES[..6]);
 }
 
-/// The middle third of the fixtures, in a test of its own so that each stays within
-/// the harness's 60 s per test.
+/// The fixtures in nine tests, so that each stays within the harness's 60 s per test:
+/// the cost of a fixture grows with the square of its length. These are the Go and Java
+/// fixtures.
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_every_prefix_of_the_go_and_java_fixtures() {
+    prefixes_and_suffixes(&FIXTURES[6..11]);
+}
+
+/// The C# fixtures.
 #[test]
 #[unconfined]
 fn same_rows_as_the_twin_on_every_prefix_of_the_middle_fixtures() {
-    prefixes_and_suffixes(&FIXTURES[11..22]);
+    prefixes_and_suffixes(&FIXTURES[11..17]);
 }
 
-/// The later C++ fixtures and the Ruby ones.
+/// The C fixtures and the first of C++.
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_every_prefix_of_the_c_fixtures() {
+    prefixes_and_suffixes(&FIXTURES[17..22]);
+}
+
+/// Two of the C++ fixtures.
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_every_prefix_of_the_cpp_fixtures() {
+    prefixes_and_suffixes(&FIXTURES[22..24]);
+}
+
+/// The last C++ fixture and the Ruby fixtures.
 #[test]
 #[unconfined]
 fn same_rows_as_the_twin_on_every_prefix_of_the_later_fixtures() {
-    prefixes_and_suffixes(&FIXTURES[22..29]);
+    prefixes_and_suffixes(&FIXTURES[24..29]);
 }
 
 /// The Rust fixtures.
 #[test]
 #[unconfined]
 fn same_rows_as_the_twin_on_every_prefix_of_the_rust_fixtures() {
-    prefixes_and_suffixes(&FIXTURES[29..]);
+    prefixes_and_suffixes(&FIXTURES[29..34]);
+}
+
+/// The JavaScript fixtures.
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_every_prefix_of_the_javascript_fixtures() {
+    prefixes_and_suffixes(&FIXTURES[34..37]);
+}
+
+/// The TypeScript and TSX fixtures.
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_every_prefix_of_the_typescript_fixtures() {
+    prefixes_and_suffixes(&FIXTURES[37..]);
 }
 
 /// Every prefix and every suffix of each source (every fifth for those over 4,000
@@ -697,29 +804,50 @@ fn prefixes_and_suffixes(sources: &[&str]) {
         }
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    // Each input read as the eight ported languages.
-    assert!(t.cases >= 8 * inputs && t.rows > t.cases);
+    // Each input read as the eleven ported languages.
+    assert!(t.cases >= 11 * inputs && t.rows > t.cases);
 }
 
 #[test]
 #[unconfined]
 fn same_rows_as_the_twin_on_cut_and_spliced_fixtures() {
-    cut_and_splice(0, 15, 0x9E37_79B9_7F4A_7C15);
+    cut_and_splice(0, 8, 0x9E37_79B9_7F4A_7C15);
 }
 
-/// The later fixtures, in a test of its own so that each stays within the harness's
-/// 60 s per test.
+/// The fixtures in six tests, so that each stays within the harness's 60 s per test.
+/// These are the Java and C# fixtures.
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_cut_and_spliced_middle_fixtures() {
+    cut_and_splice(8, 15, 0x510E_527F_ADE6_82D1);
+}
+
+/// The last C# fixtures, the C fixtures and the first C++ one.
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_cut_and_spliced_c_fixtures() {
+    cut_and_splice(15, 22, 0x9B05_688C_2B3E_6C1F);
+}
+
+/// The C++ and Ruby fixtures.
 #[test]
 #[unconfined]
 fn same_rows_as_the_twin_on_cut_and_spliced_later_fixtures() {
-    cut_and_splice(15, 29, 0x6A09_E667_F3BC_C908);
+    cut_and_splice(22, 29, 0x6A09_E667_F3BC_C908);
 }
 
 /// The Rust fixtures.
 #[test]
 #[unconfined]
 fn same_rows_as_the_twin_on_cut_and_spliced_rust_fixtures() {
-    cut_and_splice(29, FIXTURES.len(), 0xBB67_AE85_84CA_A73B);
+    cut_and_splice(29, 34, 0xBB67_AE85_84CA_A73B);
+}
+
+/// The JavaScript, TypeScript and TSX fixtures.
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_cut_and_spliced_javascript_fixtures() {
+    cut_and_splice(34, FIXTURES.len(), 0x3C6E_F372_FE94_F82B);
 }
 
 /// Each of `FIXTURES[from..to]` with a piece cut out, a piece repeated and a few
@@ -730,7 +858,11 @@ fn cut_and_splice(from: usize, to: usize, seed: u64) {
     let mut rng = Rng(seed);
     for index in from..to {
         let source = FIXTURES[index];
-        let pieces = if index >= 29 {
+        let pieces = if index >= 37 {
+            TS_PIECES
+        } else if index >= 34 {
+            JS_PIECES
+        } else if index >= 29 {
             RS_PIECES
         } else if index >= 25 {
             RB_PIECES
@@ -765,9 +897,9 @@ fn cut_and_splice(from: usize, to: usize, seed: u64) {
         }
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    // Three inputs per turn, 300 turns per fixture, each read as the eight ported
+    // Three inputs per turn, 300 turns per fixture, each read as the eleven ported
     // languages.
-    assert!(t.cases >= 8 * 3 * 300 * (to - from) as u64 && t.rows > t.cases);
+    assert!(t.cases >= 11 * 3 * 300 * (to - from) as u64 && t.rows > t.cases);
 }
 
 #[test]
@@ -818,9 +950,45 @@ fn same_rows_as_the_twin_on_token_soup() {
         }
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    // Eight soups per round, each read as the eight ported languages, and a tenth of
+    // Eight soups per round, each read as the eleven ported languages, and a tenth of
     // them again with low caps.
-    assert!(t.cases >= 8 * 8 * 6000 + 8 * 600 && t.rows > t.cases);
+    assert!(t.cases >= 11 * 8 * 6000 + 8 * 600 && t.rows > t.cases);
+}
+
+/// Soups of JavaScript, TypeScript, and of both with JSX, in a test of their own so
+/// that each stays within the harness's 60 s per test. They are read as every ported
+/// language but Ruby: the Ruby port differs from its twin on some of them (a `?.`
+/// after a word, then a call on a receiver: `await ?.foo.bar(baz)`), which is
+/// recorded in `NOTES.md` for the Ruby scanner's stream.
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_javascript_and_typescript_soup() {
+    let mut t = Tally::new();
+    let mut rng = Rng(0x3C6E_F372_FE94_F82B);
+    for round in 0..6000 {
+        let source = soup(&mut rng, JS_PIECES, round % 80);
+        all_but_ruby(&mut t, &source);
+        if round % 10 == 0 {
+            t.same("javascript", &source, rng.below(4), rng.below(8));
+        }
+        let source = soup(&mut rng, TS_PIECES, round % 80);
+        all_but_ruby(&mut t, &source);
+        if round % 10 == 0 {
+            t.same("typescript", &source, rng.below(4), rng.below(8));
+        }
+        // Both, as the twin's TypeScript reads its JavaScript.
+        let mut both = soup(&mut rng, JS_PIECES, round % 40);
+        both.extend_from_slice(&soup(&mut rng, TS_PIECES, round % 40));
+        both.extend_from_slice(&soup(&mut rng, JS_PIECES, round % 20));
+        all_but_ruby(&mut t, &both);
+        if round % 10 == 0 {
+            t.same("tsx", &both, rng.below(4), rng.below(8));
+        }
+    }
+    eprintln!("{} comparisons, {} rows", t.cases, t.rows);
+    // Three soups per round, each read as ten of the eleven ported languages, and a
+    // tenth of them again with low caps.
+    assert!(t.cases >= 10 * 3 * 6000 + 3 * 600 && t.rows > t.cases);
 }
 
 #[test]
@@ -868,17 +1036,16 @@ fn same_errors_as_the_twin_at_the_limits() {
         big[k * 100 + 99] = b'\n';
     }
     t.all(&big);
-    // Every language name: the ported ones agree; the others are not ported yet; any
-    // other name is unknown to both.
+    // Every language name: all eleven are ported and agree; any other name is unknown
+    // to both.
     for name in ["", "Python", "py", "cobol", "python ", "rust2"] {
         t.same(name, b"def f(): pass\n", usize::MAX, usize::MAX);
     }
-    for name in NOT_PORTED {
-        match extract(name, b"x") {
-            Err(Error::Unsupported(lang)) => assert_eq!(lang, name),
-            _ => panic!("{name} should not be ported yet"),
-        }
-        assert!(exo_syntax::extract(name, b"x").is_ok());
+    assert_eq!(PORTED, crate::LANGUAGES);
+    assert_eq!(crate::SUPPORTED, crate::LANGUAGES);
+    for name in crate::LANGUAGES {
+        t.same(name, b"x", usize::MAX, usize::MAX);
+        assert!(extract(name, b"x").is_ok());
     }
     eprintln!("{} comparisons", t.cases);
 }
@@ -1324,8 +1491,8 @@ fn same_rows_as_the_twin_at_the_name_and_signature_caps() {
         t.all(readable("rust", source).as_bytes());
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    // 278 inputs, each read as the eight ported languages.
-    assert!(t.cases >= 8 * 278 && t.rows > t.cases);
+    // 278 inputs, each read as the eleven ported languages.
+    assert!(t.cases >= 11 * 278 && t.rows > t.cases);
 }
 
 /// `n` copies of `piece`, with a line break after every 40th, so that no line is too
@@ -1420,7 +1587,7 @@ fn same_rows_as_the_twin_on_deep_and_wide_go() {
         t.all(readable("go", probe).as_bytes());
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    assert!(t.cases >= 8 * (5 + 14 * 11) && t.rows > t.cases);
+    assert!(t.cases >= 11 * (5 + 14 * 11) && t.rows > t.cases);
 }
 
 /// `source` with blank lines after it, so that its lines average at most 150 bytes.
@@ -1493,7 +1660,7 @@ fn same_rows_as_the_twin_on_deep_and_wide_java() {
         }
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    assert!(t.cases >= 8 * (30 + 14 * 6) && t.rows > t.cases);
+    assert!(t.cases >= 11 * (30 + 14 * 6) && t.rows > t.cases);
 }
 
 #[test]
@@ -1564,7 +1731,7 @@ fn same_rows_as_the_twin_on_deep_and_wide_c_sharp() {
         }
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    assert!(t.cases >= 8 * (52 + 14 * 7) && t.rows > t.cases);
+    assert!(t.cases >= 11 * (52 + 14 * 7) && t.rows > t.cases);
 }
 
 #[test]
@@ -1643,7 +1810,7 @@ fn same_rows_as_the_twin_on_deep_and_wide_c() {
         t.all(readable("c", nested).as_bytes());
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    assert!(t.cases >= 8 * (52 + 14 * 7) && t.rows > t.cases);
+    assert!(t.cases >= 11 * (52 + 14 * 7) && t.rows > t.cases);
 }
 
 #[test]
@@ -1763,7 +1930,7 @@ fn same_rows_as_the_twin_on_deep_and_wide_cpp() {
         t.all(readable("cpp", nested).as_bytes());
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    assert!(t.cases >= 8 * (opens.len() as u64 + 7 + 14 * 9) && t.rows > t.cases);
+    assert!(t.cases >= 11 * (opens.len() as u64 + 7 + 14 * 9) && t.rows > t.cases);
 }
 
 #[test]
@@ -1824,7 +1991,7 @@ fn same_rows_as_the_twin_on_deep_and_wide_ruby() {
         }
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    assert!(t.cases >= 8 * (opens.len() as u64 + 2 + 4 * 5) && t.rows > t.cases);
+    assert!(t.cases >= 11 * (opens.len() as u64 + 2 + 4 * 5) && t.rows > t.cases);
 }
 
 #[test]
@@ -1906,5 +2073,254 @@ fn same_rows_as_the_twin_on_deep_and_wide_rust() {
         }
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    assert!(t.cases >= 8 * (deep.len() as u64 + 6 * 45 + 6 * 13) && t.rows > t.cases);
+    assert!(t.cases >= 11 * (deep.len() as u64 + 6 * 45 + 6 * 13) && t.rows > t.cases);
+}
+
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_deep_and_wide_javascript() {
+    let mut t = Tally::new();
+    // The twin's own hostile inputs (`deep_nesting_and_long_lists_are_bounded`), and
+    // more of their kind: each nests 3,000 deep, with a line break every thirtieth.
+    let opens = [
+        "[", "(", "{a:", "`${", "<A b={", "class A { m() { return class B extends\n", "a =>\n", "f(", "a[", "{",
+        "function f() {", "() => {", "if (x) {", "x ? ", "new A(", "a?.(", "{...", "[...", "<A>{", "<>{", "/* */(",
+        "async () => ", "yield ", "await ", "-", "!", "typeof ", "`a${b}`(", "import(", "require(",
+    ];
+    let mut read = 0;
+    for open in opens {
+        let mut deep = String::from("const v =\n");
+        for round in 0..3000 {
+            deep.push_str(open);
+            if round % 30 == 29 {
+                deep.push('\n');
+            }
+        }
+        let deep = readable_or_not(deep);
+        if extract("javascript", deep.as_bytes()).is_ok() {
+            read += 1;
+        }
+        t.all(deep.as_bytes());
+    }
+    eprintln!("{read} of {} deep inputs read", opens.len());
+    assert!(read >= opens.len() - 2);
+    // Its wide inputs: 5,000 declarators, 4,000 arrows in a row, a class of 3,000
+    // members, and 3,000 imports and routes.
+    let mut wide = String::from("const first = 0");
+    for i in 0..5000 {
+        wide.push_str(&format!(",\n  v{i} = f{i}()"));
+    }
+    wide.push_str(";\n");
+    t.all(readable("javascript", wide).as_bytes());
+    let mut arrows = String::from("const f =\n");
+    arrows.push_str(&repeated("a =>\n", 4000));
+    arrows.push_str("1\n");
+    t.all(readable("javascript", arrows).as_bytes());
+    let mut class = String::from("export default class Wide extends Base {\n");
+    for i in 0..3000 {
+        class.push_str(&format!("  /** M{i}. */\n  m{i}(a) {{ return this.f{i}(a); }}\n  static s{i} = g{i}();\n  #p{i};\n"));
+    }
+    class.push_str("}\n");
+    t.all(readable("javascript", class).as_bytes());
+    let mut lines = String::new();
+    for i in 0..3000 {
+        lines.push_str(&format!(
+            "import {{ a{i} as b{i} }} from \"m{i}\";\napp.get(\"/r{i}/:id\", (req, res) => res.send(c{i}));\nexports.e{i} = require(\"n{i}\").x;\n"
+        ));
+    }
+    t.all(readable("javascript", lines).as_bytes());
+    // JSX nested deep, as elements and as expressions inside them.
+    for open in ["<A>", "<A b={<C>", "<A>{x && <B>", "<A.B c=\"d\">{`${<E>"] {
+        let mut deep = String::from("const v = ");
+        for round in 0..1500 {
+            deep.push_str(open);
+            if round % 20 == 19 {
+                deep.push('\n');
+            }
+        }
+        t.all(readable_or_not(deep).as_bytes());
+    }
+    eprintln!("{} comparisons, {} rows", t.cases, t.rows);
+    assert!(t.cases >= 11 * (opens.len() as u64 + 4 + 4) && t.rows > t.cases);
+}
+
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_deep_and_wide_typescript() {
+    let mut t = Tally::new();
+    // The twin's own hostile inputs (`deep_types_and_long_lists_are_bounded`): types
+    // nested a thousand deep, then a declaration that must still be read.
+    let kinds: [(&str, &str); 10] = [
+        ("A<", ">"),
+        ("(", ")"),
+        ("[", "]"),
+        ("{ a: ", " }"),
+        ("(x: ", ") => X"),
+        ("X extends ", " ? X : X"),
+        ("keyof ", ""),
+        ("Array<", ">[]"),
+        ("`a${", "}`"),
+        ("{ [K in ", "]: K }"),
+    ];
+    let mut read = 0;
+    for (open, close) in kinds {
+        let mut deep = String::from("type Deep =\n");
+        deep.push_str(&lines_of(open, 1000));
+        deep.push_str("Leaf");
+        deep.push_str(&lines_of(close, 1000));
+        deep.push_str(";\nfunction after(x: Seen): void {}\n");
+        let deep = readable_or_not(deep);
+        if extract("typescript", deep.as_bytes()).is_ok() {
+            read += 1;
+        }
+        t.all(deep.as_bytes());
+    }
+    // Every kind nested from just under to just over the reader's depth
+    // (`MAX_TYPE_DEPTH`, 64: two levels for most kinds), in each place a type is read;
+    // then the kinds that take one level each (`keyof`, `readonly`, `unique`), from
+    // just under to just over the cap in `primary`.
+    let mut cases: Vec<(usize, &str, &str)> = Vec::new();
+    for depth in 28usize..36 {
+        for (open, close) in kinds {
+            cases.push((depth, open, close));
+        }
+    }
+    for depth in 60usize..68 {
+        for open in ["keyof ", "readonly ", "unique ", "keyof readonly "] {
+            cases.push((depth, open, ""));
+        }
+    }
+    for (depth, open, close) in cases {
+        {
+            let mut ty = repeated(open, depth);
+            ty.push_str("T");
+            ty.push_str(&repeated(close, depth));
+            let source = format!(
+                "type A = {ty};\ninterface I<X extends {ty}> extends B<{ty}> {{\n  f: {ty};\n  m(a: {ty}): {ty};\n}}\n\
+                 function f<T = {ty}>(a: {ty}, b?: {ty}): {ty} {{\n  const v = g<{ty}>(a) as {ty};\n  return v satisfies {ty};\n}}\n\
+                 class C<T> extends D<{ty}> implements E<{ty}> {{\n  p: {ty} = h();\n  m = (x: {ty}): {ty} => x;\n}}\n\
+                 let w: {ty};\nfunction after(x: Seen): void {{}}\n"
+            );
+            let source = readable_or_not(source);
+            if extract("typescript", source.as_bytes()).is_ok() {
+                read += 1;
+            }
+            t.all(source.as_bytes());
+        }
+    }
+    // Readings that never end: 3,000 openers after a value and after `type`.
+    for open in ["A<", "(", "[", "{ a: ", "f<", "x as A<", "<T extends ", "(x: "] {
+        for start in ["const v = ", "type T = "] {
+            let mut never = String::from(start);
+            never.push_str(&lines_of(open, 3000));
+            let never = readable_or_not(never);
+            if extract("typescript", never.as_bytes()).is_ok() {
+                read += 1;
+            }
+            t.all(never.as_bytes());
+        }
+    }
+    // Every one is read: the reader's cap ends a reading, not the file.
+    let deep_inputs = 10 + 8 * 10 + 8 * 4 + 16;
+    eprintln!("{read} of {deep_inputs} deep inputs read");
+    assert!(read == deep_inputs);
+    // Its wide inputs: a union of 20,000 members, an interface of 5,000 methods, and
+    // 4,000 comparisons that might each open type arguments.
+    let mut wide = String::from("type Wide =");
+    for i in 0..20000 {
+        wide.push_str(&format!("\n  | M{i}"));
+    }
+    wide.push_str(";\n");
+    t.all(readable("typescript", wide).as_bytes());
+    let mut members = String::from("interface Big {\n");
+    for i in 0..5000 {
+        members.push_str(&format!("  m{i}(x: A{i}): void;\n"));
+    }
+    members.push_str("}\n");
+    t.all(readable("typescript", members).as_bytes());
+    let mut angles = String::from("const v = a");
+    for i in 0..4000 {
+        angles.push_str(if i % 50 == 49 { " <\n b" } else { " < b" });
+    }
+    angles.push_str(";\n");
+    t.all(readable("typescript", angles).as_bytes());
+    let mut enums = String::from("declare namespace N.M {\n  enum E {\n");
+    for i in 0..3000 {
+        enums.push_str(&format!("    V{i} = {i} * 2 + w{i},\n"));
+    }
+    enums.push_str("  }\n}\n");
+    t.all(readable("typescript", enums).as_bytes());
+    // The twin's deep TSX (`deep_elements_and_odd_input_are_read_through`).
+    for open in ["<A<B>>\n", "<A<", "<A<B<", "<T,>(", "<A b={<C<D> e={", "<A<B> c=\"", "<>{`${<A<"] {
+        let mut deep = String::from("const v = ");
+        deep.push_str(&lines_of(open, 1500));
+        t.all(readable_or_not(deep).as_bytes());
+    }
+    eprintln!("{} comparisons, {} rows", t.cases, t.rows);
+    assert!(t.cases >= 11 * (10 + 8 * 10 + 8 * 4 + 16 + 4 + 7) && t.rows > t.cases);
+}
+
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_at_the_javascript_and_typescript_caps() {
+    let mut t = Tally::new();
+    // Names, routes and client URLs of `n` bytes, in each place JavaScript and
+    // TypeScript name something.
+    for n in [199usize, 200, 201, 202] {
+        let name = repeated("a", n);
+        let source = format!(
+            "import {name} from \"{name}\";\nimport {{ b as {name} }} from \"m\";\nfunction {name}() {{}}\n\
+             class {name} extends {name} {{\n  {name} = 1;\n  {name}() {{ {name}(); this.{name}(); }}\n  static {name}: {name};\n}}\n\
+             const {name} = () => {name};\nexport {{ {name} }};\ninterface {name} {{ {name}: {name}; {name}(): void; }}\n\
+             type {name}<{name}> = {name}.{name};\nenum {name} {{ {name} = 1 }}\nnamespace {name} {{ export const x = 1; }}\n\
+             app.get(\"/{route}\", h);\nfetch(\"https://h/{url}\");\nexports.{name} = 1;\n",
+            route = repeated("p", n - 1),
+            url = repeated("u", n - 10),
+        );
+        t.all(source.as_bytes());
+    }
+    // Signatures around the 400-byte cut: parameters, a superclass, type parameters
+    // and an interface method.
+    for (piece, counts) in [
+        ("a, ", [130usize, 131, 132, 133, 134, 135]),
+        ("é, ", [96, 97, 98, 99, 100, 101]),
+        ("日, ", [76, 77, 78, 79, 80, 81]),
+        ("𝄞, ", [64, 65, 66, 67, 68, 69]),
+        ("a \t\n  ", [195, 196, 197, 198, 199, 200]),
+    ] {
+        for n in counts {
+            let list = repeated(piece, n);
+            let source = format!(
+                "function f({list}x) {{}}\nclass K extends f({list}x) {{\n  m({list}x) {{}}\n}}\nconst g = ({list}x) => 1;\n\
+                 interface I {{ m({list}x): void }}\ntype T<{list}X> = X;\n"
+            );
+            t.all(source.as_bytes());
+        }
+    }
+    // Qualified names around 1,000 bytes: namespaces and classes nested, and dotted
+    // namespace names.
+    for (width, depth) in [(99usize, 10usize), (100, 10), (90, 11), (199, 5), (200, 5), (49, 21)] {
+        let mut source = String::new();
+        for level in 0..depth {
+            source.push_str(if level % 2 == 0 { "namespace N" } else { "export class K" });
+            source.push_str(&repeated("c", width));
+            source.push_str(if level % 2 == 0 { " {\n  const x = 1;\n" } else { " {\n  m() {}\n  static y = class {\n" });
+        }
+        for level in (0..depth).rev() {
+            source.push_str(if level % 2 == 0 { "}\n" } else { "}\n}\n" });
+        }
+        source.push_str("namespace ");
+        for level in 0..depth {
+            if level > 0 {
+                source.push('.');
+            }
+            source.push_str("P");
+            source.push_str(&repeated("c", width));
+        }
+        source.push_str(" {\n  function f() {}\n}\n");
+        t.all(source.as_bytes());
+    }
+    eprintln!("{} comparisons, {} rows", t.cases, t.rows);
+    // 40 inputs, each read as the eleven ported languages.
+    assert!(t.cases >= 11 * 40 && t.rows > t.cases);
 }
