@@ -802,7 +802,8 @@ impl std::hash::Hasher for Written {
 
 /// The bytes `TrigramQuery::hash` is to write for a query, from the twin's tree: the
 /// variant as one byte, a text as its bytes and `0xff` (as `str` hashes), a list of
-/// parts as its length in eight bytes, lowest first, and then each part.
+/// parts as its length as a `usize` (`write_usize`, native byte order), and then each
+/// part.
 #[unconfined]
 fn hash_bytes(query: &twin::trigram::TrigramQuery, out: &mut Vec<u8>) {
     use twin::trigram::TrigramQuery as T;
@@ -815,7 +816,7 @@ fn hash_bytes(query: &twin::trigram::TrigramQuery, out: &mut Vec<u8>) {
         }
         T::And(parts) | T::Or(parts) => {
             out.push(if matches!(query, T::And(_)) { 2 } else { 3 });
-            out.extend_from_slice(&(parts.len() as u64).to_le_bytes());
+            out.extend_from_slice(&parts.len().to_ne_bytes());
             for part in parts {
                 hash_bytes(part, out);
             }
@@ -823,17 +824,54 @@ fn hash_bytes(query: &twin::trigram::TrigramQuery, out: &mut Vec<u8>) {
     }
 }
 
+/// A writer that takes `room` bytes and then fails, to check that a formatting error
+/// comes back at the same point.
+struct Cramped {
+    text: String,
+    room: usize,
+}
+
+impl std::fmt::Write for Cramped {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        for c in s.chars() {
+            if self.room < c.len_utf8() {
+                return Err(std::fmt::Error);
+            }
+            self.room -= c.len_utf8();
+            self.text.push(c);
+        }
+        Ok(())
+    }
+}
+
 #[test]
 #[unconfined]
 fn query_text_and_hash_agree() {
+    use std::fmt::Write;
     use std::hash::Hash;
     // `Debug` and `Hash` are written out here and derived in the twin.
     let mut rng = Rng(47);
-    for _ in 0..3000 {
-        let (ours, theirs) = raw_query(&mut rng, 3);
+    for round in 0..3000 {
+        let (ours, theirs) = raw_query(&mut rng, 1 + round % 5);
         assert_eq!(format!("{:?}", ours), format!("{:?}", theirs));
         assert_eq!(format!("{:#?}", ours), format!("{:#?}", theirs));
+        assert_eq!(format!("{:?}", vec![ours.clone()]), format!("{:?}", vec![theirs.clone()]));
         assert_eq!(format!("{:#?}", Some(vec![ours.clone()])), format!("{:#?}", Some(vec![theirs.clone()])));
+        // Flags are passed through to the text as the derive passes them.
+        assert_eq!(format!("{:>12?}", ours), format!("{:>12?}", theirs));
+        assert_eq!(format!("{:<9.2?}", ours), format!("{:<9.2?}", theirs));
+        // A writer that fails part way: the same error at the same point.
+        let room = rng.below(40);
+        let mut a = Cramped { text: String::new(), room };
+        let mut b = Cramped { text: String::new(), room };
+        let pretty = round % 2 == 0;
+        let (ra, rb) = if pretty {
+            (write!(a, "{:#?}", ours), write!(b, "{:#?}", theirs))
+        } else {
+            (write!(a, "{:?}", ours), write!(b, "{:?}", theirs))
+        };
+        assert_eq!(ra, rb);
+        assert_eq!(a.text, b.text);
         let mut written = Written(Vec::new());
         ours.hash(&mut written);
         let mut expected = Vec::new();

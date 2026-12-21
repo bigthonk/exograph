@@ -128,11 +128,13 @@ impl Batch {
 pub(crate) trait Postings {
     ghost covers: { Self → ℕ → List (List ℕ) → Type 0 } = { λ _ _ _. ⊥ };
 
-    /// Every document, ascending.
+    /// Every document. A covered document is one of them.
     fn every_doc(&self) -> &[u64]
         ensures covered { (d : ℕ) (keys : List (List ℕ)) → covers self.now d keys → itwin.In d result.now };
 
-    /// The documents posted under `key`, ascending. A covered document stays covered.
+    /// The documents posted under `key`. While some document is covered, the list is
+    /// ascending and has the document when `key` is one of its keys, and the document
+    /// stays covered.
     fn posted(&mut self, key: &[u8]) -> Result<Vec<u64>, IndexError>
         ensures covered {
             (d : ℕ) (keys : List (List ℕ)) → covers self.old d keys
@@ -179,8 +181,8 @@ fn candidates_of<P: Postings>(index: &mut P, query: &TrigramQuery) -> Result<Opt
 /// What `query` evaluates to: `None` when it narrows nothing, else the documents that
 /// meet it as far as the postings tell, ascending. [`crate::found`] combines the parts.
 ///
-/// `complete`: a covered document whose text has what the query demands is in the result,
-/// and stays covered; a list that comes back is ascending.
+/// `complete`: while some document is covered, it stays covered, a list that comes back is
+/// ascending, and the document is in it when its text has what the query demands.
 #[total]
 fn eval<P: Postings>(index: &mut P, query: &TrigramQuery, depth: usize) -> Result<Option<Vec<u64>>, IndexError>
     ensures complete {

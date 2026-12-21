@@ -20,7 +20,7 @@ reference: `src/differential.rt` runs both on the same inputs and compares the r
 | `plan` | plain Rattle | no overflow or bad index; every function `#[total]`; `query_words` exactly; `plan` never under-selects in literal and words mode |
 | `rank` | plain Rattle | every function `#[total]`, no NaN precondition left on the scores |
 | `store` | plain Rattle | no overflow or bad index, `Stack`'s shadow per run, the run file name and its order; `#[total]` and confined but for the file system |
-| `index` | plain Rattle | no overflow or bad index; `Batch` and `TrigramIndex` `#[total]` and confined; the query evaluation never drops a document whose postings are complete |
+| `index` | plain Rattle | no overflow or bad index; `Batch` and `TrigramIndex` `#[total]` and confined; the generic query evaluation never drops a document whose postings cover it (no real index has such postings yet: `Stack`'s `covers` is `⊥`) |
 
 Every module is plain Rattle. Only the tests are in the Rust dialect: each module's
 tests are in `src/<module>_tests.rt` (where a failed assertion panics), and
@@ -51,8 +51,8 @@ index's completeness lemmas), loop
 invariants and measures in `proofs/Invariants.antt`, lemmas in `proofs/Ids.antt`,
 `proofs/Run.antt`, `proofs/Names.antt` and `proofs/Current.antt`, the hand-written answers
 in `proofs/Lib.antt`, the planner's lemmas and answers in `proofs/Plan.antt`, the laws of
-`TrigramQuery`'s impls in `proofs/Impls.antt`, the answers about its `Clone`, `Drop`,
-`Hash` and `Debug` in `proofs/Derives.antt`, and the index's answers in
+`TrigramQuery`'s impls in `proofs/Impls.antt`, the answers about its `Clone`, `Drop` and
+`Hash` (and the sizes of its `Debug`) in `proofs/Derives.antt`, and the index's answers in
 `proofs/Index.antt`.
 
 ### The round trips
@@ -228,7 +228,9 @@ are `#[total]` now, with everything they call. The public API is unchanged.
     differential test `query_text_and_hash_agree` runs 3,000 random queries (with
     quotes, backslashes, newlines and non-ASCII in the text): `{:?}` and `{:#?}` of the
     query, and `{:#?}` of it inside `Some(vec![…])`, equal the twin's, and the bytes the
-    hasher sees equal an encoding computed from the twin's tree.
+    hasher sees equal an encoding computed from the twin's tree. `Debug` is proved total
+    only; its text is checked by this test, which also passes width and precision
+    flags and a writer that fails part way.
   - `plan`: `regex_query` and the reader's recursion (`alternation`, `concat`, `group`)
     are `#[total]`, with sizes `3 * (32 - depth) + 2`, `+ 1` and `+ 0`: a group's content
     is read one level deeper, and groups stop at `MAX_DEPTH`. The loops of `alternation`,
@@ -248,8 +250,10 @@ size off by five in `group` were each planted and each failed the build.
 `index::eval` and `candidates_of` (the body of `TrigramIndex::candidates`) are generic
 over a crate-private trait, `Postings`, with a ghost relation `covers index d keys`:
 the index knows document `d`, and every key in `keys` lists `d`. Its methods promise
-what the evaluation needs: `every_doc` holds every covered document, and `posted key`
-gives an ascending list that holds `d` when `key` is in `keys`, and keeps `covers`.
+what the evaluation needs: `every_doc` holds every covered document, and while `d` is
+covered, `posted key` gives an ascending list that holds `d` when `key` is in `keys`, and
+keeps `covers`. The ordering is promised only under `covers` too, which is all the
+evaluation needs.
 
 `candidates_of`'s `complete` clause: if `covers index d (chars_keys f)` holds for the
 folded characters `f` of a document (`AreScalars f`), and its UTF-8 bytes satisfy the

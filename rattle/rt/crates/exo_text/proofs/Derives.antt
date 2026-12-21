@@ -20,7 +20,7 @@ from Rattle.core.specs.Sequences.Slice use HasAt
 from std.List use List
 from Prim.Native.Nat use ℕ
 from Rattle.exo_text_rt.specs.Plan use qcmp, qcmps, qsize, qsizes, qsum
-from Rattle.exo_text_rt.specs.Order use qcmps_back, qsizes_back, qsize_at, qhashes_back
+from Rattle.exo_text_rt.specs.Order use qcmps_back, qsizes_back, qsize_at
 from Rattle.core.specs.Traits.Cmp use list_cmp
 from std.Path use ap, sym, ◌∙◌, ◌≡◌
 from Prim.Native.Nat use ◌+◌, ◌≤◌, ◌<◌, ◌*◌
