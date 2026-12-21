@@ -2,10 +2,10 @@
 -- bounds and defaults that they name live here. Value, Item, Array, Entry and
 -- Table recur through `BTreeMap`, so each has a model that a clause can match.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌≤◌
 from Rattle.exo_config_rt.types use datetime-Datetime, error-Span, value-Integer
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, false, ⊤, [], ◌∷◌, ◌≡◌
+    Bool, List, None, Option, Some, false, true, ⊤, [], ◌∷◌, ◌≡◌
 from Rattle.core.specs.Traits.Cmp use text_eq
 from std.Logic use inl, inr, ◌⊎◌
 
@@ -170,6 +170,75 @@ abbrev mutual
   EntriesWithin _ entries_nil = ⊤
   EntriesWithin n (entries_cons _ (make_entry _ (make_item _ value)) rest) =
       ValueWithin n value × EntriesWithin n rest
+
+-- ---- Why the builder stays within `table_depth_limit`.
+
+-- A value is decoded from one scalar token: no array or table.
+abbrev pub Scalar : ValueM → Type 0
+Scalar (VArray _) = ⊥
+Scalar (VTable _) = ⊥
+Scalar _ = ⊤
+
+-- The arrays and inline tables of a value nest at most 80 deep (the events refuse an
+-- 81st), and a dotted key in an inline table adds at most 79 tables. So a value that
+-- `depth` of them hold is at most `value_budget depth` tables and arrays deep.
+abbrev pub value_budget : ℕ → ℕ
+value_budget depth = 80 * (80 - depth)
+
+-- The deepest value a key-value line can hold: `value_budget 0`.
+abbrev pub value_limit : ℕ
+value_limit = 6400
+
+-- A value as a key-value line writes it, within `n`: an inline table, an array that no
+-- header made, or a scalar.
+abbrev pub Written : ℕ → ValueM → Type 0
+Written n (VArray (make_array items of_tables)) =
+    (of_tables ≡ false) × ArrayWithin n (make_array items of_tables)
+Written n (VTable (make_table entries implicit dotted inline)) =
+    (inline ≡ true) × TableWithin n (make_table entries implicit dotted inline)
+Written _ _ = ⊤
+
+abbrev pub ItemWritten : ℕ → ItemM → Type 0
+ItemWritten n (make_item _ value) = Written n value
+
+-- `TableShape p table`: the table is reached from the root by `p` keys (a header's or a
+-- dotted key's segments), and so is each table below it, counting on. A table that is
+-- not inline is a step of one more key, and so is an array of tables (made by `[[..]]`,
+-- whose key is at most the 80th); anything else is a written value.
+abbrev mutual
+  pub TableShape : ℕ → TableM → Type 0
+  TableShape p (make_table entries _ _ inline) = (inline ≡ false) × (p ≤ 159) × EntriesShape p entries
+
+  pub EntriesShape : ℕ → Entries → Type 0
+  EntriesShape _ entries_nil = ⊤
+  EntriesShape p (entries_cons _ (make_entry _ (make_item _ value)) rest) =
+      SlotShape p value × EntriesShape p rest
+
+  pub SlotShape : ℕ → ValueM → Type 0
+  SlotShape p (VArray array) = ArraySlot p array
+  SlotShape p (VTable table) = TableSlot p table
+  SlotShape _ _ = ⊤
+
+  pub ArraySlot : ℕ → ArrayM → Type 0
+  ArraySlot p (make_array items true) = (suc p ≤ 80) × ItemsShape (suc p) items
+  ArraySlot _ (make_array items false) = ArrayWithin value_limit (make_array items false)
+
+  pub TableSlot : ℕ → TableM → Type 0
+  TableSlot p (make_table entries _ _ false) = (suc p ≤ 159) × EntriesShape (suc p) entries
+  TableSlot _ (make_table entries implicit dotted true) =
+      TableWithin value_limit (make_table entries implicit dotted true)
+
+  pub ItemsShape : ℕ → Items → Type 0
+  ItemsShape _ items_nil = ⊤
+  ItemsShape p (items_cons (make_item _ value) rest) = ItemShape p value × ItemsShape p rest
+
+  pub ItemShape : ℕ → ValueM → Type 0
+  ItemShape p (VTable table) = TableShape p table
+  ItemShape _ _ = ⊥
+
+-- The value of an entry.
+abbrev pub entry_value : EntryM → ValueM
+entry_value (make_entry _ (make_item _ value)) = value
 
 -- The bytes of the root keys whose tables hold a setting with a default.
 abbrev pub index_key : List ℕ

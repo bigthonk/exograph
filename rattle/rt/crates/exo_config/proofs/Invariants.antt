@@ -458,3 +458,10 @@ document-table_within = record {
     × (EntriesWithin (now.limit - 1) (entries_of now.entry-iterator.left)
         → EntriesWithin (now.limit - 1) (entries_of now.fields_of-table.entries));
 }
+
+-- The descents take one key a call.
+abbrev pub document-descend_path-size {𝓁} : given.document-descend_path-size-type {𝓁}
+document-descend_path-size _ path _ = length path.now
+
+abbrev pub document-descend_inline-size {𝓁} : given.document-descend_inline-size-type {𝓁}
+document-descend_inline-size _ path = length path.now

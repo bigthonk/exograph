@@ -41,6 +41,11 @@ from std.Logic use inl, inr
 from std.Option use none-ne-some, some, some-injective
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
+pub mod Shape
+pub mod Builder
+pub from Rattle.exo_config_rt.crate.proofs.Builder use
+    document-descend_inline-returns-clause-within, document-descend_path-returns-clause-shape
+
 pub ruleset default_tactic = (
     auto,
     with_powers,

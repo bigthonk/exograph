@@ -41,7 +41,9 @@ fn cannot_extend(type_str: &str, key: &Key) -> TomlError {
     )
 }
 
-fn new_implicit(dotted: bool, inline: bool, key: &Key) -> Entry {
+fn new_implicit(dotted: bool, inline: bool, key: &Key) -> Entry
+    ensures { specs.entry_value result ≡ specs.VTable (specs.make_table specs.entries_nil true dotted inline) }
+{
     Entry {
         key_span: key.span,
         item: Item {
@@ -57,72 +59,89 @@ fn new_implicit(dotted: bool, inline: bool, key: &Key) -> Entry {
 }
 
 /// The table `path` leads to from `table`, made on the way where it is missing. For
-/// headers and the key-value lines of a document.
-fn descend_path<'t>(mut table: &'t mut Table, path: &[Key], dotted: bool) -> Result<&'t mut Table, TomlError> {
-    for key in path {
-        if !table.entries.contains_key(&key.text) {
-            table
-                .entries
-                .insert(key.text.clone(), new_implicit(dotted, false, key));
-        }
-        let entry = match table.entries.get_mut(&key.text) {
-            Some(entry) => entry,
-            None => return Err(duplicate(key)),
-        };
-        table = match &mut entry.item.value {
-            Value::Array(array) => {
-                if !array.of_tables {
-                    return Err(cannot_extend("array", key));
-                }
-                match array.items.last_mut() {
-                    Some(last) => match &mut last.value {
-                        Value::Table(child) => child,
-                        other => return Err(cannot_extend(other.type_str(), key)),
-                    },
-                    None => return Err(cannot_extend("array", key)),
-                }
-            }
-            Value::Table(child) => {
-                if child.inline {
-                    return Err(cannot_extend("inline table", key));
-                }
-                if dotted && child.implicit {
-                    child.dotted = true;
-                }
-                if dotted && !child.implicit {
-                    return Err(duplicate(key));
-                }
-                child
-            }
-            other => return Err(cannot_extend(other.type_str(), key)),
-        };
+/// headers and the key-value lines of a document. Each key is one step down: into a
+/// table that is not inline, or into the last table of an array of tables.
+fn descend_path<'t>(table: &'t mut Table, path: &[Key], dotted: bool) -> Result<&'t mut Table, TomlError>
+    ensures shape {
+        (p : ℕ) (r : _) → result ≡ Ok r → p + length path.now ≤ 159 → specs.TableShape p table.old
+        → specs.TableShape (p + length path.now) r.old
+          × (specs.TableShape (p + length path.now) r.new → specs.TableShape p table.new)
     }
-    Ok(table)
+{
+    let (key, rest) = match path.split_first() {
+        Some(split) => split,
+        None => return Ok(table),
+    };
+    if !table.entries.contains_key(&key.text) {
+        table
+            .entries
+            .insert(key.text.clone(), new_implicit(dotted, false, key));
+    }
+    let entry = match table.entries.get_mut(&key.text) {
+        Some(entry) => entry,
+        None => return Err(duplicate(key)),
+    };
+    let child = match &mut entry.item.value {
+        Value::Array(array) => {
+            if !array.of_tables {
+                return Err(cannot_extend("array", key));
+            }
+            match array.items.last_mut() {
+                Some(last) => match &mut last.value {
+                    Value::Table(child) => child,
+                    other => return Err(cannot_extend(other.type_str(), key)),
+                },
+                None => return Err(cannot_extend("array", key)),
+            }
+        }
+        Value::Table(child) => {
+            if child.inline {
+                return Err(cannot_extend("inline table", key));
+            }
+            if dotted && child.implicit {
+                child.dotted = true;
+            }
+            if dotted && !child.implicit {
+                return Err(duplicate(key));
+            }
+            child
+        }
+        other => return Err(cannot_extend(other.type_str(), key)),
+    };
+    descend_path(child, rest, dotted)
 }
 
-/// The same inside an inline table.
-fn descend_inline<'t>(mut table: &'t mut Table, path: &[Key]) -> Result<&'t mut Table, TomlError> {
-    for key in path {
-        if !table.entries.contains_key(&key.text) {
-            table
-                .entries
-                .insert(key.text.clone(), new_implicit(true, true, key));
-        }
-        let entry = match table.entries.get_mut(&key.text) {
-            Some(entry) => entry,
-            None => return Err(duplicate(key)),
-        };
-        table = match &mut entry.item.value {
-            Value::Table(child) => {
-                if !child.implicit {
-                    return Err(duplicate(key));
-                }
-                child
-            }
-            other => return Err(cannot_extend(other.type_str(), key)),
-        };
+/// The same inside an inline table, where each key is a step into an implicit table.
+fn descend_inline<'t>(table: &'t mut Table, path: &[Key]) -> Result<&'t mut Table, TomlError>
+    ensures within {
+        (b : ℕ) (r : _) → result ≡ Ok r → length path.now < b → specs.TableWithin b table.old
+        → specs.TableWithin (b - length path.now) r.old
+          × (specs.TableWithin (b - length path.now) r.new → specs.TableWithin b table.new)
     }
-    Ok(table)
+{
+    let (key, rest) = match path.split_first() {
+        Some(split) => split,
+        None => return Ok(table),
+    };
+    if !table.entries.contains_key(&key.text) {
+        table
+            .entries
+            .insert(key.text.clone(), new_implicit(true, true, key));
+    }
+    let entry = match table.entries.get_mut(&key.text) {
+        Some(entry) => entry,
+        None => return Err(duplicate(key)),
+    };
+    let child = match &mut entry.item.value {
+        Value::Table(child) => {
+            if !child.implicit {
+                return Err(duplicate(key));
+            }
+            child
+        }
+        other => return Err(cannot_extend(other.type_str(), key)),
+    };
+    descend_inline(child, rest)
 }
 
 #[derive(Drop)]

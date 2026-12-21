@@ -1,0 +1,212 @@
+-- The answers that keep the builder's tables in shape (src/document.rt), from the
+-- lemmas in proofs/Shape.antt.
+from RattleGenerated.Prelude use ThisTarget
+mod Builder {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use Bool, false, true, length, inl, inr
+from Rattle.exo_config_rt.crate.needs use
+    document-descend_inline-returns-clause-within-goal,
+    document-descend_path-returns-clause-shape-goal
+from Rattle.exo_config_rt.crate.proofs.Shape use
+    EntryHolds, ItemHolds, OnEntries, OnItems, each_altered, each_at, each_lookup, each_set,
+    entry_holds, gets_or_some, gets_some, holds_entry, holds_item, holds_of_value, item_holds,
+    items_shape, lends_some, on_shape, on_table, shape_items, shape_on, slot_of_shape, table_on,
+    table_within_of
+from Rattle.exo_config_rt.specs use
+    EntryM, ItemShape, SlotShape, TableShape, TableSlot, TableWithin, ValueWithin, VArray, VTable,
+    entries_nil, entries_of, items_of, make_array, make_entry, make_item, make_table
+from std.List use List, [], ◌∷◌
+from std.Option use none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A step into an implicit table of an inline table: the table is within `b`, so the
+-- one under the key is within `b - 1`, and the rest of the path goes on from there.
+pub document-descend_inline-returns-clause-within :
+    document-descend_inline-returns-clause-within-goal {𝓁}
+document-descend_inline-returns-clause-within known b r ok short within =
+    let rest = known.in-Some.field-0.1.now in
+    let split : known.args.path.now ≡ known.in-Some.field-0.0.now ∷ rest =
+        gets_some (0 < length known.args.path.now)
+          (λ it. known.args.path.now ≡ it.0.now ∷ it.1.now)
+          known.split_first.result known.in-Some.field-0 known.split_first.ensures.value known.in-Some.is in
+    let long : length known.args.path.now ≡ suc (length rest) = ap length split in
+    let m = b - 1 in
+    let deep : 0 < m = omega only (short, long) in
+    let old = table_on b known.args.table.old known.fields_of-table.entries known.fields_of-table.implicit
+        known.fields_of-table.dotted known.fields_of-table.inline known.fields_of-table.is within in
+    let Q : EntryM → Type 0 = λ e. EntryHolds (ValueWithin m) e in
+    let table2 : TableWithin b known.if-not-contains_key.table = elim known.if-not-contains_key.branch [
+      | inl way ↦
+          let fresh : EntryHolds (ValueWithin m) way.new_implicit.result =
+              holds_of_value (ValueWithin m) way.new_implicit.result _ way.new_implicit.ensures.value
+                (table_within_of m entries_nil true true true deep tt) in
+          let alters = way.insert.ensures.value.1.1 in
+          let on : OnEntries (ValueWithin m) way.borrow-insert.new =
+              subst (λ xs. OnEntries (ValueWithin m) xs) (sym alters)
+                (each_altered Q _ _ _ known.fields_of-table.entries
+                  (λ a e. subst (λ x. Q x.1) (some-injective _ a e) fresh)
+                  (λ v e. subst Q (some-injective _ v e) fresh)
+                  old.0) in
+          on_table b known.if-not-contains_key.table way.borrow-insert.new known.fields_of-table.implicit
+            known.fields_of-table.dotted known.fields_of-table.inline way.table-is old.1 on
+      | inr way ↦ subst (λ t. TableWithin b t) (sym way.table-is) within
+    ] in
+    let two = table_on b known.if-not-contains_key.table known.fields_of-table-2.entries
+        known.fields_of-table-2.implicit known.fields_of-table-2.dotted known.fields_of-table-2.inline
+        known.fields_of-table-2.is table2 in
+    let entry = known.in-Some-get_mut.field-0 in
+    let lent = lends_some _ known.fields_of-table-2.entries known.borrow-get_mut.new _ known.get_mut.result
+        entry known.get_mut.ensures.value known.in-Some-get_mut.is in
+    let found : Q entry.old = each_lookup Q _ known.fields_of-table-2.entries entry.old two.0 lent.0 in
+    let key_span = known.fields_of-entry.key_span in
+    let span = known.fields_of-entry-item.span in
+    let same_old : entry.old ≡ make_entry key_span (make_item span (VTable known.in-Table.field-0)) =
+        known.fields_of-entry.is
+        ∙ ap (λ it. make_entry key_span it)
+            (known.fields_of-entry-item.is ∙ ap (λ v. make_item span v) known.in-Table.is) in
+    let child_old : TableWithin m known.in-Table.field-0 =
+        holds_entry (ValueWithin m) entry.old key_span span _ same_old found in
+    let short2 : length rest < m = omega only (short, long) in
+    let rec = known.descend_inline.ensures.within m r ok short2 child_old in
+    let e : m - length rest ≡ b - length known.args.path.now = omega only long in
+    (subst (λ k. TableWithin k r.old) e rec.0,
+      λ later.
+        let child_new : TableWithin m known.borrow-child.new =
+            rec.1 (subst (λ k. TableWithin k r.new) (sym e) later) in
+        let same_new : entry.new ≡ make_entry key_span (make_item span (VTable known.borrow-child.new)) =
+            known.end-entry ∙ ap (λ v. make_entry key_span (make_item span v)) known.end-value in
+        let holds_new : Q entry.new = entry_holds (ValueWithin m) entry.new key_span span _ same_new child_new in
+        let on_new : OnEntries (ValueWithin m) known.borrow-get_mut.new =
+            subst (λ xs. OnEntries (ValueWithin m) xs) (sym lent.1)
+              (each_altered Q _ none (some entry.new) known.fields_of-table-2.entries
+                (λ a e. absurd (none-ne-some a e))
+                (λ v e. subst Q (some-injective _ v e) holds_new)
+                two.0) in
+        on_table b known.args.table.new known.borrow-get_mut.new known.fields_of-table-2.implicit
+          known.fields_of-table-2.dotted known.fields_of-table-2.inline known.end-table old.1 on_new)
+
+-- A step of a header or a dotted key: into a table that is not inline, which has the
+-- shape one key further, or into the last table of an array of tables, whose tables do.
+pub document-descend_path-returns-clause-shape :
+    document-descend_path-returns-clause-shape-goal {𝓁}
+document-descend_path-returns-clause-shape known p r ok le shape =
+    let rest = known.in-Some.field-0.1.now in
+    let split : known.args.path.now ≡ known.in-Some.field-0.0.now ∷ rest =
+        gets_some (0 < length known.args.path.now)
+          (λ it. known.args.path.now ≡ it.0.now ∷ it.1.now)
+          known.split_first.result known.in-Some.field-0 known.split_first.ensures.value known.in-Some.is in
+    let long : length known.args.path.now ≡ suc (length rest) = ap length split in
+    let below : suc p ≤ 159 = omega only (le, long) in
+    let old = shape_on p known.args.table.old known.fields_of-table.entries known.fields_of-table.implicit
+        known.fields_of-table.dotted known.fields_of-table.inline known.fields_of-table.is shape in
+    let Q : EntryM → Type 0 = λ e. EntryHolds (SlotShape p) e in
+    let table2 : TableShape p known.if-not-contains_key.table = elim known.if-not-contains_key.branch [
+      | inl way ↦
+          let fresh : Q way.new_implicit.result =
+              holds_of_value (SlotShape p) way.new_implicit.result _ way.new_implicit.ensures.value
+                (below, tt) in
+          let alters = way.insert.ensures.value.1.1 in
+          let on : OnEntries (SlotShape p) way.borrow-insert.new =
+              subst (λ xs. OnEntries (SlotShape p) xs) (sym alters)
+                (each_altered Q _ _ _ known.fields_of-table.entries
+                  (λ a e. subst (λ x. Q x.1) (some-injective _ a e) fresh)
+                  (λ v e. subst Q (some-injective _ v e) fresh)
+                  old.0) in
+          on_shape p known.if-not-contains_key.table way.borrow-insert.new known.fields_of-table.implicit
+            known.fields_of-table.dotted known.fields_of-table.inline way.table-is old.1 old.2 on
+      | inr way ↦ subst (λ t. TableShape p t) (sym way.table-is) shape
+    ] in
+    let two = shape_on p known.if-not-contains_key.table known.fields_of-table-2.entries
+        known.fields_of-table-2.implicit known.fields_of-table-2.dotted known.fields_of-table-2.inline
+        known.fields_of-table-2.is table2 in
+    let entry = known.in-Some-get_mut.field-0 in
+    let lent = lends_some _ known.fields_of-table-2.entries known.borrow-get_mut.new _ known.get_mut.result
+        entry known.get_mut.ensures.value known.in-Some-get_mut.is in
+    let found : Q entry.old = each_lookup Q _ known.fields_of-table-2.entries entry.old two.0 lent.0 in
+    let key_span = known.fields_of-entry.key_span in
+    let span = known.fields_of-entry-item.span in
+    let value = known.fields_of-entry-item.value in
+    let same_old : entry.old ≡ make_entry key_span (make_item span value) =
+        known.fields_of-entry.is ∙ ap (λ it. make_entry key_span it) known.fields_of-entry-item.is in
+    let slot : SlotShape p value = holds_entry (SlotShape p) entry.old key_span span value same_old found in
+    let child = known.match-value.child in
+    -- The table that the rest of the path starts from, and how the value is kept in shape.
+    let pieces : TableShape (suc p) child.old × (TableShape (suc p) child.new → SlotShape p known.match-value.value) =
+      elim known.match-value.branch [
+      | inl way ↦
+          let array = way.in-Array.field-0 in
+          let items = way.fields_of-array.items in
+          let tables : way.fields_of-array.of_tables ≡ true = way.if-not-of_tables.is in
+          let as_array : SlotShape p (VArray (make_array (items_of items) true)) =
+              subst (λ v. SlotShape p v) (way.in-Array.is ∙ ap VArray (way.fields_of-array.is
+                ∙ ap (λ flag. make_array (items_of items) flag) tables)) slot in
+          let on_items : OnItems (ItemShape (suc p)) items = shape_items (suc p) items as_array.1 in
+          let slice = way.deref_mut.result in
+          let len = length slice.old in
+          let lent_at = gets_or_some _ _ _ way.last_mut.result way.in-Some-last_mut.field-0
+              way.last_mut.ensures.value way.in-Some-last_mut.is in
+          let last = way.in-Some-last_mut.field-0 in
+          let before : slice.old ≡ items = way.deref_mut.ensures.before in
+          let on_slice : OnItems (ItemShape (suc p)) slice.old =
+              subst (λ xs. OnItems (ItemShape (suc p)) xs) (sym before) on_items in
+          let last_old : ItemHolds (ItemShape (suc p)) last.old =
+              each_at (λ it. ItemHolds (ItemShape (suc p)) it) slice.old (len - 1) last.old on_slice lent_at.1.0 in
+          let child_old : TableShape (suc p) way.in-Table.field-0 =
+              holds_item (ItemShape (suc p)) last.old way.fields_of-last.span (VTable way.in-Table.field-0)
+                (way.fields_of-last.is ∙ ap (λ v. make_item way.fields_of-last.span v) way.in-Table.is) last_old in
+          let old_is : child.old ≡ way.in-Table.field-0 = ap (λ c. c.old) way.child-is in
+          let new_is : child.new ≡ way.borrow-child.new = ap (λ c. c.new) way.child-is in
+          (subst (λ t. TableShape (suc p) t) (sym old_is) child_old,
+            λ later.
+              let last_new : ItemHolds (ItemShape (suc p)) last.new =
+                  item_holds (ItemShape (suc p)) last.new way.fields_of-last.span (VTable way.borrow-child.new)
+                    (way.end-last ∙ ap (λ v. make_item way.fields_of-last.span v) way.end-value)
+                    (subst (λ t. TableShape (suc p) t) new_is later) in
+              let after : slice.new ≡ way.borrow-deref_mut.new = way.deref_mut.ensures.after in
+              let on_new : OnItems (ItemShape (suc p)) way.borrow-deref_mut.new =
+                  subst (λ xs. OnItems (ItemShape (suc p)) xs) (sym lent_at.1.1 ∙ after)
+                    (each_set (λ it. ItemHolds (ItemShape (suc p)) it) slice.old (len - 1) last.new on_slice last_new) in
+              let value_is : known.match-value.value ≡ VArray (make_array (items_of way.borrow-deref_mut.new) true) =
+                  way.value-is ∙ ap VArray (way.end-array ∙ ap (λ flag. make_array (items_of way.borrow-deref_mut.new) flag) tables) in
+              subst (λ v. SlotShape p v) (sym value_is) (as_array.0, items_shape (suc p) way.borrow-deref_mut.new on_new))
+      | inr way ↦
+          let fields = way.fields_of-child in
+          let flat : fields.inline ≡ false = way.if-inline.is in
+          let as_table : TableSlot p (make_table (entries_of fields.entries) fields.implicit fields.dotted false) =
+              subst (λ v. SlotShape p v) (way.in-Table-value.is ∙ ap VTable (fields.is
+                ∙ ap (λ flag. make_table (entries_of fields.entries) fields.implicit fields.dotted flag) flat)) slot in
+          let dotted_is : TableShape (suc p) way.after-if-dotted.child = elim way.after-if-dotted.branch [
+            | inl turn ↦
+                subst (λ t. TableShape (suc p) t) (sym (turn.child-is ∙ ap (λ flag. make_table (entries_of fields.entries) fields.implicit true flag) flat))
+                  (refl, as_table.0, as_table.1)
+            | inr turn ↦
+                subst (λ t. TableShape (suc p) t)
+                  (sym (turn.child-is ∙ fields.is ∙ ap (λ flag. make_table (entries_of fields.entries) fields.implicit fields.dotted flag) flat))
+                  (refl, as_table.0, as_table.1)
+          ] in
+          let old_is : child.old ≡ way.after-if-dotted.child = ap (λ c. c.old) way.child-is in
+          let new_is : child.new ≡ way.borrow-child-in-Table.new = ap (λ c. c.new) way.child-is in
+          (subst (λ t. TableShape (suc p) t) (sym old_is) dotted_is,
+            λ later.
+              subst (λ v. SlotShape p v) (sym way.value-is)
+                (slot_of_shape p way.borrow-child-in-Table.new (subst (λ t. TableShape (suc p) t) new_is later)))
+    ] in
+    let le2 : suc p + length rest ≤ 159 = omega only (le, long) in
+    let rec = known.descend_path.ensures.shape (suc p) r ok le2 pieces.0 in
+    let e : suc p + length rest ≡ p + length known.args.path.now = omega only long in
+    (subst (λ k. TableShape k r.old) e rec.0,
+      λ later.
+        let slot_new : SlotShape p known.match-value.value =
+            pieces.1 (rec.1 (subst (λ k. TableShape k r.new) (sym e) later)) in
+        let same_new : entry.new ≡ make_entry key_span (make_item span known.match-value.value) =
+            known.end-entry ∙ ap (λ v. make_entry key_span (make_item span v)) known.end-value in
+        let holds_new : Q entry.new = entry_holds (SlotShape p) entry.new key_span span _ same_new slot_new in
+        let on_new : OnEntries (SlotShape p) known.borrow-get_mut.new =
+            subst (λ xs. OnEntries (SlotShape p) xs) (sym lent.1)
+              (each_altered Q _ none (some entry.new) known.fields_of-table-2.entries
+                (λ a e. absurd (none-ne-some a e))
+                (λ v e. subst Q (some-injective _ v e) holds_new)
+                two.0) in
+        on_shape p known.args.table.new known.borrow-get_mut.new known.fields_of-table-2.implicit
+          known.fields_of-table-2.dotted known.fields_of-table-2.inline known.end-table two.1 two.2 on_new)
