@@ -2338,3 +2338,385 @@ rb_scan-impl-R-a-def_head = record {
   paren = λ now. ⊤;
   paren-measure = λ now. length now.src - now.q;
 }
+
+-- The Rust lexer and scanner (`rust_lex.rt`, `rust_scan.rt`, `rust_type.rt`,
+-- `rust_item.rt`). Loops walk forward over the bytes or the tokens, back down a stack,
+-- or count down the entries they started with; the main loop moves forward on every
+-- turn. The look ahead recurses in two groups: types (with paths, generic arguments,
+-- attributes and the calls in a constant's block) and patterns. Every call in a group
+-- goes to a later token, or at the same token to a function of a lower rank (`type_at`
+-- 2, `type_atom` 1, the rest 0; `pattern` 2, `pattern_path` 1, the lists 0), so
+-- `8 * (usize::MAX - p) + rank` goes down on every call.
+
+abbrev pub rust_lex-lex {𝓁} : given.rust_lex-lex-given {𝓁, _}
+rust_lex-lex = record {
+  bytes = λ now. ⊤;
+  bytes-measure = λ now. length now.src - now.i;
+}
+
+abbrev pub rust_lex-line_comment {𝓁} : given.rust_lex-line_comment-given {𝓁, _}
+rust_lex-line_comment = record {
+  line = λ now. ⊤;
+  line-measure = λ now. length now.src - now.end;
+  trim = λ now. ⊤;
+  trim-measure = λ now. now.trimmed;
+}
+
+abbrev pub rust_lex-block_comment {𝓁} : given.rust_lex-block_comment-given {𝓁, _}
+rust_lex-block_comment = record {
+  body = λ now. ⊤;
+  body-measure = λ now. length now.src - now.i;
+}
+
+abbrev pub rust_lex-name_end {𝓁} : given.rust_lex-name_end-given {𝓁, _}
+rust_lex-name_end = record {
+  name = λ now. now.from ≤ now.i;
+  name-measure = λ now. length now.src - now.i;
+}
+
+abbrev pub rust_lex-name_or_prefixed_literal {𝓁} : given.rust_lex-name_or_prefixed_literal-given {𝓁, _}
+rust_lex-name_or_prefixed_literal = record {
+  hashes = λ now. ⊤;
+  hashes-measure = λ now. length now.src - now.hashes;
+}
+
+abbrev pub rust_lex-string {𝓁} : given.rust_lex-string-given {𝓁, _}
+rust_lex-string = record {
+  body = λ now. ⊤;
+  body-measure = λ now. length now.src - now.i;
+}
+
+abbrev pub rust_lex-raw_string {𝓁} : given.rust_lex-raw_string-given {𝓁, _}
+rust_lex-raw_string = record {
+  body = λ now. ⊤;
+  body-measure = λ now. length now.src - now.i;
+  seen = λ now. ⊤;
+  seen-measure = λ now. now.hashes - now.seen;
+}
+
+abbrev pub rust_lex-quote_literal {𝓁} : given.rust_lex-quote_literal-given {𝓁, _}
+rust_lex-quote_literal = record {
+  body = λ now. ⊤;
+  body-measure = λ now. length now.src - now.i;
+}
+
+abbrev pub rust_lex-number {𝓁} : given.rust_lex-number-given {𝓁, _}
+rust_lex-number = record {
+  digits = λ now. ⊤;
+  digits-measure = λ now. length now.src - now.i;
+}
+
+abbrev pub rust_scan-scan {𝓁} : given.rust_scan-scan-given {𝓁, _}
+rust_scan-scan = record {
+  toks = λ now. ⊤;
+  toks-measure = λ now. length now.lexed.toks - now.t;
+}
+
+abbrev pub rust_scan-bad_escape {𝓁} : given.rust_scan-bad_escape-given {𝓁, _}
+rust_scan-bad_escape = record {
+  prefix = λ now. ⊤;
+  prefix-measure = λ now. 2 - now.i;
+  bytes = λ now. ⊤;
+  bytes-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub rust_scan-hex_run {𝓁} : given.rust_scan-hex_run-given {𝓁, _}
+rust_scan-hex_run = record {
+  digits = λ now. ⊤;
+  digits-measure = λ now. length now.text - now.n;
+}
+
+abbrev pub rust_scan-impl-Rs-a-comments_before {𝓁} : given.rust_scan-impl-Rs-a-comments_before-given {𝓁, _}
+rust_scan-impl-Rs-a-comments_before = record {
+  search = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.self.now.comments);
+  search-measure = λ now. now.hi - now.lo;
+  feed = λ now. ⊤;
+  feed-measure = λ now. length now.self.comments - now.lo;
+}
+
+abbrev pub rust_scan-impl-Rs-a-doc_for {𝓁} : given.rust_scan-impl-Rs-a-doc_for-given {𝓁, _}
+rust_scan-impl-Rs-a-doc_for = record {
+  attrs = λ now. ⊤;
+  attrs-measure = λ now. now.first;
+  groups = λ now. ⊤;
+  groups-measure = λ now. now.i - now.p;
+}
+
+abbrev pub rust_scan-impl-Rs-a-attribute {𝓁} : given.rust_scan-impl-Rs-a-attribute-given {𝓁, _}
+rust_scan-impl-Rs-a-attribute = record {
+  words = λ now. now.i < now.p;
+  words-measure = λ now. length now.self.toks - now.p;
+}
+
+abbrev pub rust_scan-impl-Rs-a-route_attribute {𝓁} : given.rust_scan-impl-Rs-a-route_attribute-given {𝓁, _}
+rust_scan-impl-Rs-a-route_attribute = record {
+  segs = λ now. ⊤;
+  segs-measure = λ now. 18446744073709551615 - now.p;
+}
+
+abbrev pub rust_scan-impl-Rs-a-comment_between {𝓁} : given.rust_scan-impl-Rs-a-comment_between-given {𝓁, _}
+rust_scan-impl-Rs-a-comment_between = record {
+  bytes = λ now. ⊤;
+  bytes-measure = λ now. length now.self.src.now - now.i;
+}
+
+abbrev pub rust_scan-impl-Rs-a-argument_end {𝓁} : given.rust_scan-impl-Rs-a-argument_end-given {𝓁, _}
+rust_scan-impl-Rs-a-argument_end = record {
+  level = λ now. now.p ≤ now.q;
+  level-measure = λ now. now.close - now.q;
+}
+
+abbrev pub rust_scan-impl-Rs-a-whole_path_last {𝓁} : given.rust_scan-impl-Rs-a-whole_path_last-given {𝓁, _}
+rust_scan-impl-Rs-a-whole_path_last = record {
+  segs = λ now. ⊤;
+  segs-measure = λ now. 18446744073709551615 - now.q;
+}
+
+abbrev pub rust_scan-impl-Rs-a-routing_methods {𝓁} : given.rust_scan-impl-Rs-a-routing_methods-given {𝓁, _}
+rust_scan-impl-Rs-a-routing_methods = record {
+  calls = λ now. ⊤;
+  calls-measure = λ now. 8 - now.steps;
+}
+
+abbrev pub rust_scan-impl-Rs-a-token_tree {𝓁} : given.rust_scan-impl-Rs-a-token_tree-given {𝓁, _}
+rust_scan-impl-Rs-a-token_tree = record {
+  toks = λ now. ⊤;
+  toks-measure = λ now. now.close - now.j;
+}
+
+abbrev pub rust_scan-impl-Rs-a-token_tree_call {𝓁} : given.rust_scan-impl-Rs-a-token_tree_call-given {𝓁, _}
+rust_scan-impl-Rs-a-token_tree_call = record {
+  back = λ now. ⊤;
+  back-measure = λ now. now.first;
+  segs = λ now. ⊤;
+  segs-measure = λ now. now.j - now.k;
+}
+
+abbrev pub rust_scan-impl-Rs-a-simple_calls {𝓁} : given.rust_scan-impl-Rs-a-simple_calls-given {𝓁, _}
+rust_scan-impl-Rs-a-simple_calls = record {
+  toks = λ now. now.from ≤ now.j;
+  toks-measure = λ now. 18446744073709551615 - now.j;
+  back = λ now. ⊤;
+  back-measure = λ now. now.first;
+  segs = λ now. ⊤;
+  segs-measure = λ now. now.j - now.k;
+}
+
+abbrev pub rust_scan-impl-Rs-a-run {𝓁} : given.rust_scan-impl-Rs-a-run-given {𝓁, _}
+rust_scan-impl-Rs-a-run = record {
+  toks = λ now. ⊤;
+  toks-measure = λ now. now.n - now.i;
+  frames = λ now. ⊤;
+  frames-measure = λ now. now.turns;
+}
+
+abbrev pub rust_scan-impl-Rs-a-step {𝓁} : given.rust_scan-impl-Rs-a-step-given {𝓁, _}
+rust_scan-impl-Rs-a-step = record {
+  leave = λ now. ⊤;
+  leave-measure = λ now. now.turns;
+}
+
+abbrev pub rust_scan-impl-Rs-a-first_argument {𝓁} : given.rust_scan-impl-Rs-a-first_argument-given {𝓁, _}
+rust_scan-impl-Rs-a-first_argument = record {
+  back = λ now. now.last ≤ length now.name.now;
+  back-measure = λ now. now.last;
+  methods = λ now. now.k ≤ length now.methods;
+  methods-measure = λ now. now.k;
+}
+
+abbrev pub rust_scan-impl-Rs-a-macro_definition {𝓁} : given.rust_scan-impl-Rs-a-macro_definition-given {𝓁, _}
+rust_scan-impl-Rs-a-macro_definition = record {
+  toks = λ now. ⊤;
+  toks-measure = λ now. now.after - now.j;
+}
+
+abbrev pub rust_scan-impl-Rs-a-qualified_path {𝓁} : given.rust_scan-impl-Rs-a-qualified_path-given {𝓁, _}
+rust_scan-impl-Rs-a-qualified_path = record {
+  segs = λ now. ⊤;
+  segs-measure = λ now. 18446744073709551615 - now.p;
+}
+
+abbrev pub rust_scan-impl-Rs-a-closure {𝓁} : given.rust_scan-impl-Rs-a-closure-given {𝓁, _}
+rust_scan-impl-Rs-a-closure = record {
+  params = λ now. ⊤;
+  params-measure = λ now. 18446744073709551615 - now.p;
+}
+
+abbrev pub rust_scan-impl-Rs-a-attribute-size {𝓁} : given.rust_scan-impl-Rs-a-attribute-size-type {𝓁}
+rust_scan-impl-Rs-a-attribute-size _ i = 8 * (18446744073709551615 - i)
+
+abbrev pub rust_scan-impl-Rs-a-simple_calls-size {𝓁} : given.rust_scan-impl-Rs-a-simple_calls-size-type {𝓁}
+rust_scan-impl-Rs-a-simple_calls-size _ from _ = 8 * (18446744073709551615 - from)
+
+abbrev pub rust_type-impl-Rs-a-forget_refs {𝓁} : given.rust_type-impl-Rs-a-forget_refs-given {𝓁, _}
+rust_type-impl-Rs-a-forget_refs = record {
+  refs = λ now. ⊤;
+  refs-measure = λ now. now.turns;
+}
+
+abbrev pub rust_type-impl-Rs-a-skip_angles {𝓁} : given.rust_type-impl-Rs-a-skip_angles-given {𝓁, _}
+rust_type-impl-Rs-a-skip_angles = record {
+  toks = λ now. now.i ≤ now.p;
+  toks-measure = λ now. 18446744073709551615 - now.p;
+}
+
+abbrev pub rust_type-impl-Rs-a-expr_path {𝓁} : given.rust_type-impl-Rs-a-expr_path-given {𝓁, _}
+rust_type-impl-Rs-a-expr_path = record {
+  segs = λ now. now.i ≤ now.p;
+  segs-measure = λ now. 18446744073709551615 - now.p;
+}
+
+abbrev pub rust_type-impl-Rs-a-generic_args {𝓁} : given.rust_type-impl-Rs-a-generic_args-given {𝓁, _}
+rust_type-impl-Rs-a-generic_args = record {
+  items = λ now. now.i < now.p;
+  items-measure = λ now. 18446744073709551615 - now.p;
+}
+
+abbrev pub rust_type-impl-Rs-a-type_at {𝓁} : given.rust_type-impl-Rs-a-type_at-given {𝓁, _}
+rust_type-impl-Rs-a-type_at = record {
+  bounds = λ now. now.i ≤ now.p;
+  bounds-measure = λ now. 18446744073709551615 - now.p;
+}
+
+abbrev pub rust_type-impl-Rs-a-type_prefix {𝓁} : given.rust_type-impl-Rs-a-type_prefix-given {𝓁, _}
+rust_type-impl-Rs-a-type_prefix = record {
+  prefix = λ now. now.i ≤ now.p;
+  prefix-measure = λ now. 18446744073709551615 - now.p;
+}
+
+abbrev pub rust_type-impl-Rs-a-type_list {𝓁} : given.rust_type-impl-Rs-a-type_list-given {𝓁, _}
+rust_type-impl-Rs-a-type_list = record {
+  types = λ now. now.open < now.p;
+  types-measure = λ now. now.close - now.p;
+}
+
+abbrev pub rust_type-impl-Rs-a-type_path {𝓁} : given.rust_type-impl-Rs-a-type_path-given {𝓁, _}
+rust_type-impl-Rs-a-type_path = record {
+  segs = λ now. now.i ≤ now.p;
+  segs-measure = λ now. 18446744073709551615 - now.p;
+}
+
+abbrev pub rust_type-impl-Rs-a-bracketed_type_path {𝓁} : given.rust_type-impl-Rs-a-bracketed_type_path-given {𝓁, _}
+rust_type-impl-Rs-a-bracketed_type_path = record {
+  segs = λ now. now.i ≤ now.p;
+  segs-measure = λ now. 18446744073709551615 - now.p;
+}
+
+abbrev pub rust_type-impl-Rs-a-generic_params {𝓁} : given.rust_type-impl-Rs-a-generic_params-given {𝓁, _}
+rust_type-impl-Rs-a-generic_params = record {
+  params = λ now. ⊤;
+  params-measure = λ now. 18446744073709551615 - now.p;
+  bounds = λ now. now.p-initial ≤ now.p;
+  bounds-measure = λ now. length now.self.toks - now.p;
+}
+
+abbrev pub rust_type-impl-Rs-a-where_clause {𝓁} : given.rust_type-impl-Rs-a-where_clause-given {𝓁, _}
+rust_type-impl-Rs-a-where_clause = record {
+  preds = λ now. ⊤;
+  preds-measure = λ now. 18446744073709551615 - now.p;
+}
+
+abbrev pub rust_type-impl-Rs-a-pattern {𝓁} : given.rust_type-impl-Rs-a-pattern-given {𝓁, _}
+rust_type-impl-Rs-a-pattern = record {
+  pieces = λ now. now.i ≤ now.p;
+  pieces-measure = λ now. 18446744073709551615 - now.p;
+}
+
+abbrev pub rust_type-impl-Rs-a-pattern_list {𝓁} : given.rust_type-impl-Rs-a-pattern_list-given {𝓁, _}
+rust_type-impl-Rs-a-pattern_list = record {
+  patterns = λ now. now.open < now.p;
+  patterns-measure = λ now. now.close - now.p;
+}
+
+abbrev pub rust_type-impl-Rs-a-pattern_fields {𝓁} : given.rust_type-impl-Rs-a-pattern_fields-given {𝓁, _}
+rust_type-impl-Rs-a-pattern_fields = record {
+  fields = λ now. now.open < now.p;
+  fields-measure = λ now. now.close - now.p;
+}
+
+abbrev pub rust_type-impl-Rs-a-expr_path-size {𝓁} : given.rust_type-impl-Rs-a-expr_path-size-type {𝓁}
+rust_type-impl-Rs-a-expr_path-size _ i = 8 * (18446744073709551615 - i)
+
+abbrev pub rust_type-impl-Rs-a-generic_args-size {𝓁} : given.rust_type-impl-Rs-a-generic_args-size-type {𝓁}
+rust_type-impl-Rs-a-generic_args-size _ i _ = 8 * (18446744073709551615 - i)
+
+abbrev pub rust_type-impl-Rs-a-type_at-size {𝓁} : given.rust_type-impl-Rs-a-type_at-size-type {𝓁}
+rust_type-impl-Rs-a-type_at-size _ i _ _ = 8 * (18446744073709551615 - i) + 2
+
+abbrev pub rust_type-impl-Rs-a-type_atom-size {𝓁} : given.rust_type-impl-Rs-a-type_atom-size-type {𝓁}
+rust_type-impl-Rs-a-type_atom-size _ i _ = 8 * (18446744073709551615 - i) + 1
+
+abbrev pub rust_type-impl-Rs-a-return_type-size {𝓁} : given.rust_type-impl-Rs-a-return_type-size-type {𝓁}
+rust_type-impl-Rs-a-return_type-size _ i _ = 8 * (18446744073709551615 - i)
+
+abbrev pub rust_type-impl-Rs-a-type_list-size {𝓁} : given.rust_type-impl-Rs-a-type_list-size-type {𝓁}
+rust_type-impl-Rs-a-type_list-size _ o _ _ = 8 * (18446744073709551615 - o)
+
+abbrev pub rust_type-impl-Rs-a-array_type-size {𝓁} : given.rust_type-impl-Rs-a-array_type-size-type {𝓁}
+rust_type-impl-Rs-a-array_type-size _ o _ = 8 * (18446744073709551615 - o)
+
+abbrev pub rust_type-impl-Rs-a-type_path-size {𝓁} : given.rust_type-impl-Rs-a-type_path-size-type {𝓁}
+rust_type-impl-Rs-a-type_path-size _ i _ = 8 * (18446744073709551615 - i)
+
+abbrev pub rust_type-impl-Rs-a-bracketed_type_path-size {𝓁} : given.rust_type-impl-Rs-a-bracketed_type_path-size-type {𝓁}
+rust_type-impl-Rs-a-bracketed_type_path-size _ i _ = 8 * (18446744073709551615 - i)
+
+abbrev pub rust_type-impl-Rs-a-pattern-size {𝓁} : given.rust_type-impl-Rs-a-pattern-size-type {𝓁}
+rust_type-impl-Rs-a-pattern-size _ i _ _ = 8 * (18446744073709551615 - i) + 2
+
+abbrev pub rust_type-impl-Rs-a-pattern_path-size {𝓁} : given.rust_type-impl-Rs-a-pattern_path-size-type {𝓁}
+rust_type-impl-Rs-a-pattern_path-size _ i _ = 8 * (18446744073709551615 - i) + 1
+
+abbrev pub rust_type-impl-Rs-a-pattern_list-size {𝓁} : given.rust_type-impl-Rs-a-pattern_list-size-type {𝓁}
+rust_type-impl-Rs-a-pattern_list-size _ o _ = 8 * (18446744073709551615 - o)
+
+abbrev pub rust_type-impl-Rs-a-pattern_fields-size {𝓁} : given.rust_type-impl-Rs-a-pattern_fields-size-type {𝓁}
+rust_type-impl-Rs-a-pattern_fields-size _ o _ = 8 * (18446744073709551615 - o)
+
+abbrev pub rust_item-impl-Rs-a-item {𝓁} : given.rust_item-impl-Rs-a-item-given {𝓁, _}
+rust_item-impl-Rs-a-item = record {
+  modifiers = λ now. ⊤;
+  modifiers-measure = λ now. 6 - now.turn;
+}
+
+abbrev pub rust_item-impl-Rs-a-skip_to_semicolon {𝓁} : given.rust_item-impl-Rs-a-skip_to_semicolon-given {𝓁, _}
+rust_item-impl-Rs-a-skip_to_semicolon = record {
+  toks = λ now. ⊤;
+  toks-measure = λ now. 6 - now.turn;
+}
+
+abbrev pub rust_item-impl-Rs-a-parameters {𝓁} : given.rust_item-impl-Rs-a-parameters-given {𝓁, _}
+rust_item-impl-Rs-a-parameters = record {
+  params = λ now. ⊤;
+  params-measure = λ now. now.close - now.p;
+  rest = λ now. ⊤;
+  rest-measure = λ now. now.close - now.q;
+}
+
+abbrev pub rust_item-impl-Rs-a-fields {𝓁} : given.rust_item-impl-Rs-a-fields-given {𝓁, _}
+rust_item-impl-Rs-a-fields = record {
+  fields = λ now. ⊤;
+  fields-measure = λ now. now.close - now.p;
+}
+
+abbrev pub rust_item-impl-Rs-a-variants {𝓁} : given.rust_item-impl-Rs-a-variants-given {𝓁, _}
+rust_item-impl-Rs-a-variants = record {
+  variants = λ now. ⊤;
+  variants-measure = λ now. now.close - now.p;
+  value = λ now. now.from ≤ now.p;
+  value-measure = λ now. now.close - now.p;
+}
+
+abbrev pub rust_item-impl-Rs-a-impl_type_name {𝓁} : given.rust_item-impl-Rs-a-impl_type_name-given {𝓁, _}
+rust_item-impl-Rs-a-impl_type_name = record {
+  prefix = λ now. ⊤;
+  prefix-measure = λ now. 18446744073709551615 - now.p;
+  segs = λ now. ⊤;
+  segs-measure = λ now. 18446744073709551615 - now.p;
+}
+
+abbrev pub rust_item-impl-Rs-a-use_declaration {𝓁} : given.rust_item-impl-Rs-a-use_declaration-given {𝓁, _}
+rust_item-impl-Rs-a-use_declaration = record {
+  names = λ now. ⊤;
+  names-measure = λ now. 18446744073709551615 - now.p;
+}

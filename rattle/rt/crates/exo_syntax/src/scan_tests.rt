@@ -16,7 +16,7 @@ use crate::{extract, extract_capped, Error, Extracted, MAX_NESTING, MAX_PARSE_BY
 
 /// The fixtures of the twin's tests for the ported languages, copied from its
 /// `src/tests/fixtures`. Each is read as a file of every ported language.
-const FIXTURES: [&str; 29] = [
+const FIXTURES: [&str; 34] = [
     include_str!("fixtures/sample.py"),
     include_str!("fixtures/edge.py"),
     include_str!("fixtures/lex.py"),
@@ -46,13 +46,18 @@ const FIXTURES: [&str; 29] = [
     include_str!("fixtures/edge.rb"),
     include_str!("fixtures/calls.rb"),
     include_str!("fixtures/strings.rb"),
+    include_str!("fixtures/sample.rs"),
+    include_str!("fixtures/quirk.rs"),
+    include_str!("fixtures/edge.rs.txt"),
+    include_str!("fixtures/lex.rs.txt"),
+    include_str!("fixtures/partial.rs.txt"),
 ];
 
 /// Languages that are ported, and so must agree with the twin.
-const PORTED: [&str; 7] = ["c", "c_sharp", "cpp", "go", "java", "python", "ruby"];
+const PORTED: [&str; 8] = ["c", "c_sharp", "cpp", "go", "java", "python", "ruby", "rust"];
 
 /// Languages of the twin that are not ported yet: here they give `Unsupported`.
-const NOT_PORTED: [&str; 4] = ["javascript", "rust", "tsx", "typescript"];
+const NOT_PORTED: [&str; 3] = ["javascript", "tsx", "typescript"];
 
 fn num(n: u64) -> String {
     let mut digits: Vec<u8> = Vec::new();
@@ -484,6 +489,42 @@ const RB_PIECES: &[&str] = &[
     "foo *a", "foo * a", "foo &b", "foo / 2", "foo /x/", "foo ?a", "foo :a", "foo ::A", "a ? b : c", "x.y z do\n",
 ];
 
+/// Pieces of Rust, and of what is not Rust, for token soup.
+const RS_PIECES: &[&str] = &[
+    "use std::io;\n", "use a::{b, c as d, e::*};\n", "use a::{self, b::{c, d}};\n", "use ::x::y;\n", "extern crate a;\n",
+    "mod m;\n", "mod m {", "pub mod ", "pub(crate) ", "pub(in a::b) ", "fn ", "pub fn ", "async fn ", "const fn ",
+    "unsafe fn ", "extern \"C\" fn ", "safe fn ", "fn f(", "fn f<T>(", "fn f<'a, T: Clone + 'a, const N: usize = 3>(",
+    "fn f(&self, a: u32, (b, c): (u8, u8), _: T) -> Result<(), E> ", "-> impl Iterator<Item = u8> + use<'a> ",
+    "where T: Fn(A) -> B, ", "where ", "struct ", "struct S;\n", "struct S(u8, pub Vec<T>);\n", "struct S<T> { ",
+    "pub a: u32, ", "#[serde(rename = \"x\")] b: Option<String>, ", "union U { a: u8 }", "enum ", "enum E { ",
+    "A, ", "B(u8), ", "C { x: i32 }, ", "D = 1 << 2, ", "E = f(1), ", "trait ", "trait T: A + B where Self: Sized { ",
+    "type T = ", "type Item = u8;\n", "type A<'a> = &'a [u8; N];\n", "impl ", "impl<T> ", "impl A for B { ",
+    "impl<T: X> Tr for Vec<T> { ", "impl Tr for &mut A { ", "impl Tr for (A, A) { ", "impl !Send for A {}\n",
+    "impl<T> <T as A>::B { ", "const ", "const N: usize = ", "static ", "static mut X: u8 = 0;\n", "let ",
+    "let mut x = ", "let (a, b): (u8, u8) = ", "let S { a, b: c, .. } = s;\n", "let Some(x) = y else { return };\n",
+    "if ", "if let Some(x) = ", "else ", "else if ", "while ", "while let ", "loop {", "for x in ", "for (i, x) in ",
+    "match ", "match x {", "Some(a) | None => ", "A::B { c, .. } => ", "1..=5 => ", "x if x > 0 => ", "_ => ",
+    "'a: loop {", "break 'a;", "continue;", "return ", "return;", "async move {", "unsafe {", "const {", "move |x| ",
+    "|a, b| a + b", "|| ", "|x: u8| -> u8 { x }", ".await", ".await?", "?", ".map(|x| x)", ".iter().filter(f)",
+    "a.b.c()", "self.a.b()", "x.0.f()", "Self::new()", "Vec::<u8>::new()", "a::b::<C>()", "f::<T>(x)", "<T as A>::f()",
+    "<Vec<u8>>::new()", "S { a: 1, ..s }", "S::<T> { a }", "x as u8 << 1", "x as u8 <= y", "x as i64 as u32",
+    "println!(\"{}\", f(x));\n", "vec![1, 2]", "format!(\"{a}\")", "m! { a }", "m!{}.into()", "try!(x)",
+    "macro_rules! m { ($a:ident) => { $a }; }\n", "macro_rules! n ( ($x:expr) => ($x) );\n", "$x", "quote! { #a }",
+    "#[derive(Debug, Clone)]\n", "#[cfg(test)]\n", "#[get(\"/a/{id}\")]\n", "#[post(\"/b\")]\n", "#[actix_web::get(\"/c\")]\n",
+    "#![allow(dead_code)]\n", "#![doc = include_str!(\"README.md\")]\n", "#[inline] ", "#",
+    "Router::new().route(\"/x\", get(h).post(p))", ".route(\"/y\", get(a::h))", ".route(\"/z\", /* c */ get(h))",
+    "reqwest::get(\"https://a.test/x\")", "client.post(\"https://h/p\")", "Client::new().get(\"http://h\")",
+    "\"/pkg.Svc/Method\"", "&", "&mut ", "*const ", "*mut ", "dyn ", "impl ", "'a", "'static", "'_", "for<'a> ",
+    "Box<dyn Fn(u8) -> u8 + Send>", "[u8; 4]", "[T]", "&[u8]", "(A, B)", "()", "!", "fn(u8) -> u8", "Option<Vec<T>>",
+    "HashMap<K, V>", "a::B<C>::D", "T::Item", "<", ">", "<<", ">>", "<=", ">=", "->", "=>", "::", ":", ";", ",", ".",
+    "..", "..=", "=", "==", "!=", "+", "-", "*", "/", "%", "^", "|", "||", "&&", "+=", "(", ")", "[", "]", "{", "}",
+    "a", "b", "x", "f", "S", "T", "self", "Self", "super", "crate", "r#type", "r#match", "_", "1", "1.5", "1e-3",
+    "0x1F", "1_000u32", "1.max(2)", "0..n", "x.0", "b'a'", "'x'", "'\\n'", "'\\u{1F600}'", "'\\x7f'", "\"s\"",
+    "\"a\\\"b\"", "\"\\x4\"", "\"\\u{zz}\"", "r\"raw\"", "r#\"a \"b\" c\"#", "br##\"x\"##", "b\"bytes\"", "c\"cstr\"",
+    "cr\"x\"", "// comment\n", "/// Doc.\n", "//! Inner.\n", "/* block */", "/* a /* nested */ b */", "/** doc */",
+    "/*", "*/", "\"", "'", "\n", "\n    ", "\t", " ", "\r\n", "é", "\u{feff}", "\x0c", "~", "`", "\\", "$", "@",
+];
+
 fn soup(rng: &mut Rng, pieces: &[&str], count: usize) -> Vec<u8> {
     let mut out = Vec::new();
     for _ in 0..count {
@@ -495,24 +536,36 @@ fn soup(rng: &mut Rng, pieces: &[&str], count: usize) -> Vec<u8> {
 #[test]
 #[unconfined]
 fn same_rows_as_the_twin_on_its_fixtures_and_cases() {
-    let t = fixtures_and_cases(&FIXTURES, &CASES[..CASES.len() / 2]);
+    let third = CASES.len() / 3;
+    let t = fixtures_and_cases(&FIXTURES, &CASES[..third]);
     // Each fixture alone and under seven pairs of caps, each case alone and in
-    // fourteen wrappers, each read as the seven ported languages.
-    assert!(t.cases >= 7 * (FIXTURES.len() as u64 * 8 + (CASES.len() / 2) as u64 * 15));
-    assert!(t.rows > 900_000);
+    // sixteen wrappers, each read as the eight ported languages.
+    assert!(t.cases >= 8 * (FIXTURES.len() as u64 * 8 + third as u64 * 17));
+    assert!(t.rows > 800_000);
 }
 
-/// The second half of the cases, in a test of its own so that each stays within the
+/// The second third of the cases, in a test of its own so that each stays within the
 /// harness's 60 s per test.
 #[test]
 #[unconfined]
-fn same_rows_as_the_twin_on_the_later_cases() {
-    let t = fixtures_and_cases(&[], &CASES[CASES.len() / 2..]);
-    assert!(t.cases >= 7 * (CASES.len() - CASES.len() / 2) as u64 * 15);
-    assert!(t.rows > 900_000);
+fn same_rows_as_the_twin_on_the_middle_cases() {
+    let third = CASES.len() / 3;
+    let t = fixtures_and_cases(&[], &CASES[third..2 * third]);
+    assert!(t.cases >= 8 * third as u64 * 17);
+    assert!(t.rows > 600_000);
 }
 
-/// Each fixture alone and under seven pairs of caps; each case alone and in fourteen
+/// The last third of the cases.
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_the_later_cases() {
+    let third = CASES.len() / 3;
+    let t = fixtures_and_cases(&[], &CASES[2 * third..]);
+    assert!(t.cases >= 8 * (CASES.len() - 2 * third) as u64 * 17);
+    assert!(t.rows > 600_000);
+}
+
+/// Each fixture alone and under seven pairs of caps; each case alone and in sixteen
 /// wrappers (before and after, and nested in a body, in each ported language).
 #[unconfined]
 fn fixtures_and_cases(fixtures: &[&str], cases: &[&str]) -> Tally {
@@ -584,6 +637,15 @@ fn fixtures_and_cases(fixtures: &[&str], cases: &[&str]) -> Tally {
         rb_nested.push_str(source);
         rb_nested.push_str("\n    end\n    attr_reader :after\n  end\nend\n");
         t.all(rb_nested.as_bytes());
+        let mut rs_wrapped = String::from("use std::io;\n\nstruct Before;\n");
+        rs_wrapped.push_str(source);
+        rs_wrapped.push_str("\nfn after() {}\n");
+        t.all(rs_wrapped.as_bytes());
+        let mut rs_nested =
+            String::from("mod m {\n    impl<T: Clone> Outer<T> {\n        /// Doc.\n        #[inline]\n        fn m(&self, a: u32) -> u32 {\n            ");
+        rs_nested.push_str(source);
+        rs_nested.push_str("\n        }\n        const AFTER: u32 = 1;\n    }\n}\n");
+        t.all(rs_nested.as_bytes());
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
     t
@@ -603,11 +665,18 @@ fn same_rows_as_the_twin_on_every_prefix_of_the_middle_fixtures() {
     prefixes_and_suffixes(&FIXTURES[11..22]);
 }
 
-/// The last third of the fixtures.
+/// The later C++ fixtures and the Ruby ones.
 #[test]
 #[unconfined]
 fn same_rows_as_the_twin_on_every_prefix_of_the_later_fixtures() {
-    prefixes_and_suffixes(&FIXTURES[22..]);
+    prefixes_and_suffixes(&FIXTURES[22..29]);
+}
+
+/// The Rust fixtures.
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_every_prefix_of_the_rust_fixtures() {
+    prefixes_and_suffixes(&FIXTURES[29..]);
 }
 
 /// Every prefix and every suffix of each source (every fifth for those over 4,000
@@ -628,8 +697,8 @@ fn prefixes_and_suffixes(sources: &[&str]) {
         }
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    // Each input read as the seven ported languages.
-    assert!(t.cases >= 7 * inputs && t.rows > t.cases);
+    // Each input read as the eight ported languages.
+    assert!(t.cases >= 8 * inputs && t.rows > t.cases);
 }
 
 #[test]
@@ -643,7 +712,14 @@ fn same_rows_as_the_twin_on_cut_and_spliced_fixtures() {
 #[test]
 #[unconfined]
 fn same_rows_as_the_twin_on_cut_and_spliced_later_fixtures() {
-    cut_and_splice(15, FIXTURES.len(), 0x6A09_E667_F3BC_C908);
+    cut_and_splice(15, 29, 0x6A09_E667_F3BC_C908);
+}
+
+/// The Rust fixtures.
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_cut_and_spliced_rust_fixtures() {
+    cut_and_splice(29, FIXTURES.len(), 0xBB67_AE85_84CA_A73B);
 }
 
 /// Each of `FIXTURES[from..to]` with a piece cut out, a piece repeated and a few
@@ -654,7 +730,9 @@ fn cut_and_splice(from: usize, to: usize, seed: u64) {
     let mut rng = Rng(seed);
     for index in from..to {
         let source = FIXTURES[index];
-        let pieces = if index >= 25 {
+        let pieces = if index >= 29 {
+            RS_PIECES
+        } else if index >= 25 {
             RB_PIECES
         } else if index >= 21 {
             CPP_PIECES
@@ -687,9 +765,9 @@ fn cut_and_splice(from: usize, to: usize, seed: u64) {
         }
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    // Three inputs per turn, 300 turns per fixture, each read as the seven ported
+    // Three inputs per turn, 300 turns per fixture, each read as the eight ported
     // languages.
-    assert!(t.cases >= 7 * 3 * 300 * (to - from) as u64 && t.rows > t.cases);
+    assert!(t.cases >= 8 * 3 * 300 * (to - from) as u64 && t.rows > t.cases);
 }
 
 #[test]
@@ -733,11 +811,16 @@ fn same_rows_as_the_twin_on_token_soup() {
         if round % 10 == 0 {
             t.same("ruby", &source, rng.below(4), rng.below(8));
         }
+        let source = soup(&mut rng, RS_PIECES, round % 80);
+        t.all(&source);
+        if round % 10 == 0 {
+            t.same("rust", &source, rng.below(4), rng.below(8));
+        }
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    // Seven soups per round, each read as the seven ported languages, and a tenth of
+    // Eight soups per round, each read as the eight ported languages, and a tenth of
     // them again with low caps.
-    assert!(t.cases >= 7 * 7 * 6000 + 7 * 600 && t.rows > t.cases);
+    assert!(t.cases >= 8 * 8 * 6000 + 8 * 600 && t.rows > t.cases);
 }
 
 #[test]
@@ -1189,9 +1272,60 @@ fn same_rows_as_the_twin_at_the_name_and_signature_caps() {
         source.push_str("\n  def m; end\nend\n");
         t.all(source.as_bytes());
     }
+    // The same caps in Rust: an import, a module, a struct with a field, an enum's
+    // variant, a trait, an `impl` with methods, a constant, calls of a path, a method
+    // and a macro, a route attribute, an axum route, a client URL and a gRPC method
+    // name (its literal, quotes included, is `n` bytes).
+    for n in [199usize, 200, 201, 202] {
+        let name = repeated("a", n);
+        let source = format!(
+            "use a::{name};\nmod m{name} {{\n    /// Doc.\n    pub struct S{name} {{ pub {name}: u32 }}\n    \
+             enum E{name} {{ V{name}(u32) }}\n    trait T{name} {{ fn {name}(&self); }}\n    \
+             impl S{name} {{\n        const C{name}: u32 = 1;\n        fn {name}(&self) {{\n            \
+             {name}();\n            self.{name}();\n            m{name}::{name}(1);\n            {name}!(x);\n            \
+             reqwest::get(\"https://h/{}\");\n            app.route(\"/{}\", get({name}));\n            \
+             let g = \"/pkg.Svc/{}\";\n        }}\n    }}\n}}\n#[get(\"/{}\")]\nfn {name}2() {{}}\n",
+            repeated("u", n - 10),
+            repeated("p", n - 1),
+            repeated("M", n - 11),
+            repeated("q", n - 1)
+        );
+        t.all(readable("rust", source).as_bytes());
+    }
+    // Signatures around the 400-byte cut: a function's parameters, a tuple struct's
+    // fields, a constant's value and a type's bounds.
+    for (piece, counts) in [
+        ("a, ", [130usize, 131, 132, 133, 134, 135]),
+        ("é, ", [96, 97, 98, 99, 100, 101]),
+        ("日, ", [76, 77, 78, 79, 80, 81]),
+        ("𝄞, ", [64, 65, 66, 67, 68, 69]),
+    ] {
+        for n in counts {
+            let list = repeated(piece, n);
+            let types = list.replace(", ", ": u8, ");
+            let source = format!(
+                "fn f({types}x: u8) -> u8 {{ 1 }}\nstruct S({list}x);\nconst V: [u8; 2] = [{list}x];\n\
+                 fn g<T: A<{list}x>>() where T: B<{list}x> {{}}\n"
+            );
+            t.all(readable("rust", source).as_bytes());
+        }
+    }
+    // Qualified names around 1,000 bytes: modules nested, with an `impl` and its
+    // method in the innermost.
+    for (width, depth) in [(99usize, 10usize), (100, 10), (90, 11), (199, 5), (200, 5), (49, 21)] {
+        let mut source = String::new();
+        for level in 0..depth {
+            source.push_str("mod m");
+            source.push_str(&repeated("c", width));
+            source.push_str(&format!(" {{\n    const X: u32 = 1;\n    fn f{level}() {{ g(); }}\n"));
+        }
+        source.push_str("struct S;\nimpl S { fn inner(&self) {} }\n");
+        source.push_str(&repeated("}\n", depth));
+        t.all(readable("rust", source).as_bytes());
+    }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    // 244 inputs, each read as the seven ported languages.
-    assert!(t.cases >= 7 * 244 && t.rows > t.cases);
+    // 278 inputs, each read as the eight ported languages.
+    assert!(t.cases >= 8 * 278 && t.rows > t.cases);
 }
 
 /// `n` copies of `piece`, with a line break after every 40th, so that no line is too
@@ -1286,7 +1420,7 @@ fn same_rows_as_the_twin_on_deep_and_wide_go() {
         t.all(readable("go", probe).as_bytes());
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    assert!(t.cases >= 7 * (5 + 14 * 11) && t.rows > t.cases);
+    assert!(t.cases >= 8 * (5 + 14 * 11) && t.rows > t.cases);
 }
 
 /// `source` with blank lines after it, so that its lines average at most 150 bytes.
@@ -1359,7 +1493,7 @@ fn same_rows_as_the_twin_on_deep_and_wide_java() {
         }
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    assert!(t.cases >= 7 * (30 + 14 * 6) && t.rows > t.cases);
+    assert!(t.cases >= 8 * (30 + 14 * 6) && t.rows > t.cases);
 }
 
 #[test]
@@ -1430,7 +1564,7 @@ fn same_rows_as_the_twin_on_deep_and_wide_c_sharp() {
         }
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    assert!(t.cases >= 7 * (52 + 14 * 7) && t.rows > t.cases);
+    assert!(t.cases >= 8 * (52 + 14 * 7) && t.rows > t.cases);
 }
 
 #[test]
@@ -1509,7 +1643,7 @@ fn same_rows_as_the_twin_on_deep_and_wide_c() {
         t.all(readable("c", nested).as_bytes());
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    assert!(t.cases >= 7 * (52 + 14 * 7) && t.rows > t.cases);
+    assert!(t.cases >= 8 * (52 + 14 * 7) && t.rows > t.cases);
 }
 
 #[test]
@@ -1629,7 +1763,7 @@ fn same_rows_as_the_twin_on_deep_and_wide_cpp() {
         t.all(readable("cpp", nested).as_bytes());
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    assert!(t.cases >= 7 * (opens.len() as u64 + 7 + 14 * 9) && t.rows > t.cases);
+    assert!(t.cases >= 8 * (opens.len() as u64 + 7 + 14 * 9) && t.rows > t.cases);
 }
 
 #[test]
@@ -1690,5 +1824,87 @@ fn same_rows_as_the_twin_on_deep_and_wide_ruby() {
         }
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    assert!(t.cases >= 7 * (opens.len() as u64 + 2 + 4 * 5) && t.rows > t.cases);
+    assert!(t.cases >= 8 * (opens.len() as u64 + 2 + 4 * 5) && t.rows > t.cases);
+}
+
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_deep_and_wide_rust() {
+    let mut t = Tally::new();
+    // The twin's own hostile Rust inputs (`deep_nesting_does_not_overflow_the_stack`):
+    // as deep as content is read at all, one opener a line.
+    let depth = MAX_NESTING as usize - 10;
+    let open = |text: &str, n: usize| format!("{text}\n").repeat(n);
+    let nested_modules = |n: usize| format!("{} fn inner() {{}} {}\n", "mod m {\n".repeat(n), "}\n".repeat(n));
+    let deep = vec![
+        format!("fn f() {{ let x = {}1{}; }}\n", open("(", depth), open(")", depth)),
+        format!("fn f() {{ {}g(){} }}\n", open("g(", depth), open(")", depth)),
+        nested_modules(2_000),
+        format!("fn f() {{ {}1{} }}\n", open("{", depth), open("}", depth)),
+        format!("type T = {}u8{};\n", open("Vec<", depth), open(">", depth)),
+        format!("fn f(x: {}u8{}) {{}}\n", open("&[", depth), open("]", depth)),
+        format!("fn f() {{ let {}x{} = y; }}\n", open("(", depth), open(")", depth)),
+        format!("fn f() {{ m!{}x{}; }}\n", open("(", depth), open(")", depth)),
+        format!("fn f() {{ {} 1 {} }}\n", open("match x { _ => ", depth), open("}", depth)),
+        format!("fn f() {{ {} 1 {}; }}\n", open("|a| (", depth), open(")", depth)),
+        format!("use a::{}b{};\n", open("{c::", depth), open("}", depth)),
+        format!("fn f() {{ {} }}\n", open("if a { b(); } else", depth)),
+        format!("{} fn inner() {{}} {}\n", open("impl A { fn f() {", 2_000), open("} }", 2_000)),
+        open("f(", depth),
+        open("impl A {", depth),
+        open("fn f<T: A<", 2_000),
+        open("x.y(|", depth),
+        nested_modules(300),
+    ];
+    for source in &deep {
+        t.all(readable("rust", source.clone()).as_bytes());
+    }
+    // Types nested around the look ahead's `MAX_DEPTH` (48), in every place a type is
+    // read: parameters, results, locals, turbofish, casts, fields, aliases, `impl`
+    // and bounds. Each level names a type (`T`), so a level read or skipped shows in
+    // the rows. A level of generic arguments counts two or three towards the depth,
+    // so every depth from 8 to 52 is tried; and the places start at different depths
+    // (0 in a parameter, 1 in a turbofish, 2 in `Into<..>`), so that some reach
+    // `MAX_DEPTH` exactly at a check of each kind.
+    let types = [
+        ("Vec<", ">"),
+        ("(T, ", ")"),
+        ("[", "; 2]"),
+        ("fn(T, ", ") -> T"),
+        ("Box<dyn Fn(", ")>"),
+        ("a::B<", ">"),
+    ];
+    for (opener, closer) in types {
+        for d in 8usize..=52 {
+            let ty = format!("{}T{}", opener.repeat(d), closer.repeat(d));
+            let source = format!(
+                "fn f(x: {ty}) -> {ty} {{\n    let y: {ty} = g::<{ty}>(x as {ty});\n}}\nstruct S {{ a: {ty} }}\n\
+                 type A = {ty};\nimpl Tr for {ty} {{ fn m(&self) {{}} }}\nfn w<X>() where X: Into<{ty}> {{ h(); }}\n"
+            );
+            t.all(readable("rust", source).as_bytes());
+        }
+    }
+    // Patterns nested as deep, in every place a pattern is read: parameters, `let`,
+    // `match` arms, `if let` and closures. Each level holds a struct pattern, which
+    // names its type.
+    let patterns = [
+        ("(S { a }, ", ")"),
+        ("[S { a }, ", ", ..]"),
+        ("P(S { a }, ", ")"),
+        ("S { a: ", ", .. }"),
+        ("&(S { a }, ", ")"),
+        ("Some(S { a }, ", ")"),
+    ];
+    for (opener, closer) in patterns {
+        for d in 40usize..=52 {
+            let pat = format!("{}x{}", opener.repeat(d), closer.repeat(d));
+            let source = format!(
+                "fn f({pat}: T) {{\n    let {pat} = v;\n    match v {{ {pat} => g(), _ => h() }}\n    \
+                 if let {pat} = v {{ i(); }}\n    let c = |{pat}| j();\n}}\nfn after() {{}}\n"
+            );
+            t.all(readable("rust", source).as_bytes());
+        }
+    }
+    eprintln!("{} comparisons, {} rows", t.cases, t.rows);
+    assert!(t.cases >= 8 * (deep.len() as u64 + 6 * 45 + 6 * 13) && t.rows > t.cases);
 }
