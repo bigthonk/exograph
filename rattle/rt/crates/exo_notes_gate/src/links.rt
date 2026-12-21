@@ -10,7 +10,7 @@ use exo_notes_rt::codes::kind_code;
 use exo_notes_rt::drift::{DriftState, drift_state_name};
 use exo_notes_rt::rows::{LinkRow, ReadRow};
 use exo_notes_rt::strings::{NONE, bytes_eq};
-use exo_vault_rt::{Fragment, Oid, parse_anchor};
+use exo_vault_rt::{Fragment, Oid};
 
 use crate::citing::{at_or_below, fragment_lines};
 use crate::error::Error;
@@ -490,7 +490,7 @@ fn link(
 ) -> Result<Link, Error>
     requires {
         specs.EndShown gate.now to × specs.AnchorEnd anchor to × specs.NameOf gate.now name
-        × specs.AnchorOpt gate.now anchor
+        × specs.AnchorOpt gate.now anchor × specs.KindEnd gate.now kind to
     }
     ensures { (l : _) → result ≡ Ok l → specs.LinkOf gate.now l }
 {
@@ -510,7 +510,7 @@ fn link_parts(
 ) -> Result<Link, Error>
     requires {
         specs.EndShown gate.now to × specs.AnchorEnd anchor to × specs.NameOf gate.now name
-        × specs.AnchorOpt gate.now anchor
+        × specs.AnchorOpt gate.now anchor × specs.KindEnd gate.now kind to
     }
     ensures start { (l : _) → result ≡ Ok l → specs.Shown gate.now l.from }
     ensures place { (l : _) → result ≡ Ok l → (id : ℕ) × specs.NoteAt gate.now id l.from }
@@ -519,6 +519,7 @@ fn link_parts(
     ensures name { (l : _) → result ≡ Ok l → specs.NameOf gate.now l.name }
     ensures anchor { (l : _) → result ≡ Ok l → specs.AnchorOpt gate.now l.anchor }
     ensures by { (l : _) → result ≡ Ok l → specs.ByOf gate.now l.by }
+    ensures evidence { (l : _) → result ≡ Ok l → specs.KindEnd gate.now l.kind l.to }
     ensures text {
         (l : _) → result ≡ Ok l → (t : _) → l.text ≡ Some t
         → (id : ℕ) × specs.NoteSeen gate.now id × specs.NoteAt gate.now id l.from × specs.TextOf gate.now id t
@@ -597,28 +598,38 @@ pub fn pin_anchor(link: &mut Link, commit: &[u8]) {
     link.to = to;
 }
 
-/// The configured repository ids as `&str`, for `exo_vault_rt`'s anchor parser.
-fn repo_strs(gate: &Gate) -> Vec<&str> {
-    let ids = gate.repo_ids();
+/// The configured repository ids as `&str`, for `exo_vault_rt`'s anchor parser: those
+/// that are UTF-8, in order.
+fn repo_strs(gate: &Gate) -> Vec<&str>
+    ensures { specs.texts result ≡ specs.utf8_from [] gate.now.snap.repo_ids }
+{
     let mut out: Vec<&str> = Vec::new();
-    let mut i = 0usize;
-    while i < ids.len() {
-        if let Ok(s) = core::str::from_utf8(ids[i].as_slice()) {
-            out.push(s);
+    let mut rest = gate.repo_ids();
+    'ids: loop {
+        match rest.split_first() {
+            Some((first, tail)) => {
+                if let Ok(s) = core::str::from_utf8(first.as_slice()) {
+                    out.push(s);
+                }
+                rest = tail;
+            }
+            None => break 'ids,
         }
-        i += 1;
     }
     out
 }
 
 /// The anchor a read-set row's target spells, if it is one.
-fn parsed(gate: &Gate, read: &ReadRow) -> Option<exo_vault_rt::Anchor> {
+fn parsed(gate: &Gate, read: &ReadRow) -> Option<exo_vault_rt::Anchor>
+    ensures { (a : _) → result ≡ Some a → specs.Spells gate.now (specs.string (specs.parts gate.now) read.now.target) a }
+{
     let ids = repo_strs(gate);
     let target = match core::str::from_utf8(gate.string(read.target)) {
         Ok(target) => target,
         Err(_) => return None,
     };
-    parse_anchor(target, ids.as_slice())
+    // `anchor::parse` itself: the crate root's `parse_anchor` calls it, with no contract.
+    exo_vault_rt::anchor::parse(target, ids.as_slice())
 }
 
 /// The fragment of a parsed anchor as `(lines, symbol)`.
@@ -633,7 +644,9 @@ fn fragment_parts(fragment: &Option<Fragment>) -> (Option<(u32, u32)>, Option<&[
 /// The end a read-set entry names. A note in a vault the caller cannot read is no end
 /// at all: the edge is left out, so that the vault does not show.
 fn evidence_end(gate: &Gate, read: &ReadRow) -> Option<LinkEnd>
+    requires { specs.In (specs.parts gate.now).reads read.now × specs.WriteSeen gate.now read.now.write }
     ensures { (e : _) → result ≡ Some e → specs.EndShown gate.now e }
+    ensures evidence { (e : _) → result ≡ Some e → specs.EvidenceEnd gate.now e }
 {
     if read.kind == READ_NOTE {
         return match gate.served(read) {
@@ -651,6 +664,18 @@ fn evidence_end(gate: &Gate, read: &ReadRow) -> Option<LinkEnd>
     };
     let (lines, symbol) = fragment_parts(&anchor.fragment);
     Some(anchor_end(anchor.repo.as_bytes(), anchor.path.as_bytes(), lines, symbol, commit))
+}
+
+/// The evidence link from line `line` of `note` that a read-set entry of its write
+/// gives, when the entry names an end.
+fn evidence_link(gate: &Gate, note: VNote, line: u32, read: &ReadRow, detailed: bool) -> Result<Option<Link>, Error>
+    requires { specs.In (specs.parts gate.now).reads read.now × specs.WriteSeen gate.now read.now.write }
+    ensures { (l : _) → result ≡ Ok (Some l) → specs.LinkOf gate.now l }
+{
+    match evidence_end(gate, read) {
+        Some(to) => Ok(Some(link(gate, LinkKind::Evidence, note, line, to, None, None, detailed)?)),
+        None => Ok(None),
+    }
 }
 
 /// A note, or the line of it with id `line_id`, as the far end of a relation. `None`
@@ -777,8 +802,8 @@ fn links_of_note(
             while k < reads.len() {
                 let read = reads[k];
                 k += 1;
-                if let Some(to) = evidence_end(gate, &read) {
-                    links.push(link(gate, LinkKind::Evidence, note, line.line, to, None, None, detailed)?);
+                if let Some(l) = evidence_link(gate, note, line.line, &read, detailed)? {
+                    links.push(l);
                 }
             }
         }
@@ -815,8 +840,8 @@ fn links_of_note(
             while s < served.len() {
                 let (from, obs, read) = served[s];
                 s += 1;
-                if let Some(to) = evidence_end(gate, &read) {
-                    links.push(link(gate, LinkKind::Evidence, from, obs.line, to, None, None, detailed)?);
+                if let Some(l) = evidence_link(gate, from, obs.line, &read, detailed)? {
+                    links.push(l);
                 }
             }
         }
@@ -886,8 +911,8 @@ fn code_links(
         if !bytes_eq(anchor.repo.as_bytes(), repo) || !cites(path, symbol, anchor.path.as_bytes(), frag_symbol) {
             continue;
         }
-        if let Some(to) = evidence_end(gate, &read) {
-            links.push(link(gate, LinkKind::Evidence, note, obs.line, to, None, None, detailed)?);
+        if let Some(l) = evidence_link(gate, note, obs.line, &read, detailed)? {
+            links.push(l);
         }
     }
     Ok(sort_links(gate, links))

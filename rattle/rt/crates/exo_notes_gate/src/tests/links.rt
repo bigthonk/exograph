@@ -477,3 +477,80 @@ fn json_strings_are_the_twins() {
         assert_eq!(text(&mine), twin, "{s:?}");
     }
 }
+
+/// Evidence ends parse a read-set target with the configured repository ids the
+/// snapshot was bound with, at query time: the same links with other ids, ids that
+/// prefix each other in either order, none, and (this crate only) ids that are not
+/// UTF-8, which the parser is not handed (the twin's ids are `&str`).
+#[test]
+#[unconfined]
+#[partial]
+fn evidence_ends_with_other_repo_ids_are_the_twins() {
+    let bytes = twin_file();
+    let docs = documents();
+    let asks = subjects(&bytes);
+    let sets: [(&[&[u8]], &[&str]); 5] = [
+        (&[b"example.test/acme", b"example.test/acme/payments"], &["example.test/acme", "example.test/acme/payments"]),
+        (&[b"example.test/acme/payments", b"example.test/acme"], &["example.test/acme/payments", "example.test/acme"]),
+        (&[b"example.test"], &["example.test"]),
+        (&[], &[]),
+        (
+            &[b"\xff\xfe", b"example.test/acme", b"example.test/acme/\xff", b"example.test/acme/payments"],
+            &["example.test/acme", "example.test/acme/payments"],
+        ),
+    ];
+    let mut evidence = [0usize; 4];
+    for (ids, ids_rs) in sets {
+        let before = evidence;
+        let index = exo_notes::codec::decode(&bytes).unwrap();
+        let mut refs: Vec<(&str, &str, &[u8])> = Vec::new();
+        for (vault, path, b) in &docs {
+            refs.push((vault.as_str(), path.as_str(), b.as_slice()));
+        }
+        let snapshot = exo_notes::gate::Snapshot::bind(index, &refs, ids_rs);
+        for chain in CHAINS {
+            let (reach_rs, reach_rt) = reaches(chain);
+            let rs = RsGate::new(&snapshot, &reach_rs);
+            let mut mine_docs: Vec<Document> = Vec::new();
+            for (vault, path, b) in documents() {
+                mine_docs.push(Document { vault: vault.into_bytes(), path: path.into_bytes(), bytes: b });
+            }
+            let snap = Snapshot::bind(
+                exo_notes_rt::codec::decode(&bytes).unwrap(),
+                &mine_docs,
+                ids.iter().map(|i| i.to_vec()).collect(),
+            );
+            let gate = match &reach_rt {
+                Some(r) => Gate::new(snap, r),
+                None => Gate::refused(snap),
+            };
+            for subject in &asks {
+                let what = format!("{ids_rs:?} {chain} {subject:?}");
+                let mine = links(&gate, &subject_rt(subject), true, true, false);
+                let twin = exo_notes::links::links(&rs, &subject_rs(subject), true, true, false);
+                match (&mine, &twin) {
+                    (Ok(ls), Ok(ls_rs)) => {
+                        let a: Vec<String> = ls.iter().map(link_text).collect();
+                        let b: Vec<String> = ls_rs.iter().map(link_text_rs).collect();
+                        assert_eq!(a, b, "{what}");
+                        for l in ls {
+                            if l.kind.code() == 2 {
+                                evidence[match &l.to {
+                                    LinkEnd::Note(_) => 0,
+                                    LinkEnd::Code(_) => 1,
+                                    LinkEnd::Commit { .. } => 2,
+                                    LinkEnd::Repo(_) => 3,
+                                }] += 1;
+                            }
+                        }
+                    }
+                    (Err(e), Err(e_rs)) => assert_eq!(error_text(e), error_text_rs(e_rs), "{what}"),
+                    _ => panic!("{what}: one answers, the other fails"),
+                }
+            }
+        }
+        // Each set gives note ends and ends in code.
+        assert!(evidence[0] > before[0] && evidence[1] > before[1], "{ids_rs:?} {evidence:?}");
+    }
+    assert!(evidence.iter().all(|c| *c > 0), "{evidence:?}");
+}

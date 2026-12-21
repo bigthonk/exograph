@@ -3,8 +3,12 @@
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], drop, take, false, length, true, ℕ, ◌++◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
-from Rattle.core.specs.Sequences.Slice use HasAt
-from Rattle.exo_notes_gate_rt.specs use all, eq_bytes, Bound, Bound_none, sha256, key_bytes, slot_bytes, Within, In
+from Rattle.core.specs.Sequences.Slice use HasAt, Gets
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.core.specs.Lemmas.Text.Str use test_out
+from RattleOwnership.References use RefValue
+from Rattle.exo_notes_gate_rt.specs use texts, all, eq_bytes, Bound, Bound_none, sha256, key_bytes, slot_bytes, Within, In
 from Rattle.exo_notes_rt.types use rows-NoteRow as NoteRow
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set
 from native.List use set, length-set, length-append, take-append-drop
@@ -142,3 +146,23 @@ pub all-in-at : {A B : Type 0} (f : A → Type 0) (h : B → A) (xs : List A) (y
 all-in-at _ _ _ [] _ _ = tt
 all-in-at f h xs (y ∷ ys) a k = (all-at f xs k.0.0 (h y) a k.0.1, all-in-at f h xs ys a k.1)
 
+
+-- What a slice's `split_first` gave, when it gave something.
+pub gets-some : {A : Type 0} (F : Type 0) (P : A → Type 0) (o : Option A) (a : A) → Gets F P o → o ≡ Some a → P a
+gets-some F P None a g e = absurd (grind_qf (e))
+gets-some F P (Some b) a g e = subst P (cc e) g.1
+
+-- One more borrowed text at the end.
+pub texts-snoc : (xs : List (RefValue (List ℕ))) (s : RefValue (List ℕ)) → texts (xs ++ (s ∷ [])) ≡ texts xs ++ (s.now ∷ [])
+texts-snoc [] s = refl
+texts-snoc (x ∷ xs) s = ap (λ r. x.now ∷ r) (texts-snoc xs s)
+
+-- A Bool that is not true is false. (`exo_notes_rt` proves the same `not_true`, but a
+-- crate's proofs cannot import another crate's.)
+pub not-true : (x : Bool) → (x ≡ true → ⊥) → x ≡ false
+not-true true f = absurd (f refl)
+not-true false f = refl
+
+-- Bytes that are not UTF-8 fail the test.
+pub utf8-no : (b : List ℕ) → (IsUtf8 b → ⊥) → is_utf8 b ≡ false
+utf8-no b nope = not-true (is_utf8 b) (λ e. nope (test_out b e))
