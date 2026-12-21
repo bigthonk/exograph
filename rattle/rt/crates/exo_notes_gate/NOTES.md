@@ -183,9 +183,9 @@ encodes them) and checks:
   `note_at` (present and missing paths), paths, titles, places (`line_loc` with and
   without a line id), every column of every line, relation, link, author row (`author`,
   a vault's `authors`) and read-set row, writes (`write`, `write_at` for present and
-  missing ids), `served` places, targets, `incoming` (the pointing note by vault and
-  path, and every column of the relation), `obs_at` (every column, for every line of the
-  note and past them), and `is_oversize` (true for the oversize note);
+  missing ids), `served` places, targets (by vault and path), `incoming` (the pointing
+  note by vault and path, and every column of the relation), `obs_at` (every column, for
+  every line of the note and past them), and `is_oversize` (true for the oversize note);
 - each line's author and write, and each relation's target, moved to every row of the
   index (rows of other vaults among them), one past the end, and "none": both gates
   follow the same pointers, so the range and same-vault checks are tested on rows a
@@ -216,7 +216,7 @@ There are 7 tests.
 | | Lines |
 |---|---|
 | Code (`src/*.rt` without tests) | 1,940 |
-| Tests (`src/tests.rt`, `src/tests/fixture.rt`) | 1,105 |
+| Tests (`src/tests.rt`, `src/tests/fixture.rt`) | 1,109 |
 | Specs (`specs/*.antt`) | 446 |
 | Proofs (`proofs/*.antt`) | 838 |
 

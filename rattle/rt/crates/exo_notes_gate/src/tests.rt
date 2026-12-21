@@ -609,8 +609,12 @@ fn both_gates_show_the_same_rows() {
                 assert_eq!(rels.len(), n_rs.rels().len(), "{what}");
                 for (r, r_rs) in rels.iter().zip(n_rs.rels()) {
                     assert_eq!(rel_text(r), rel_text_rs(r_rs), "{what}");
-                    let to = gate.target(*n, r).map(|t| text(gate.path(t)));
-                    let to_rs = n_rs.target(r_rs).map(|t| String::from(t.path()));
+                    // The target by vault and path: the fixture's paths repeat across vaults.
+                    let place = |t: VNote| {
+                        format!("{} {}", text(gate.vault_name(gate.vault_of(t).unwrap())), text(gate.path(t)))
+                    };
+                    let to = gate.target(*n, r).map(place);
+                    let to_rs = n_rs.target(r_rs).map(|t| format!("{} {}", t.vault_name(), t.path()));
                     assert_eq!(to, to_rs, "{what}");
                     // The relation moved to every note of the index, one past the end,
                     // and "none".
@@ -624,8 +628,8 @@ fn both_gates_show_the_same_rows() {
                     for k in far {
                         moved.to_note = k;
                         moved_rs.to_note = k;
-                        let t = gate.target(*n, &moved).map(|t| text(gate.path(t)));
-                        let t_rs = n_rs.target(&moved_rs).map(|t| String::from(t.path()));
+                        let t = gate.target(*n, &moved).map(place);
+                        let t_rs = n_rs.target(&moved_rs).map(|t| format!("{} {}", t.vault_name(), t.path()));
                         assert_eq!(t, t_rs, "{what} target {k}");
                         if t_rs.is_some() {
                             followed += 1;
