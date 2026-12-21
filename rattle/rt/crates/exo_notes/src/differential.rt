@@ -10,6 +10,7 @@ use exo_notes::text as twin_text;
 use exo_text::run as twin_run;
 
 use crate::build;
+use crate::load;
 use crate::bytes::{fnv1a, fnv1a_more, get_u64, put_u32, put_u64};
 use crate::run;
 use crate::codes;
@@ -3987,4 +3988,200 @@ fn refuse_vault(world: &mut build::World<'_>, config: &exo_write::Config, vault:
         }
         Ok(()) => assert!(false),
     }
+}
+
+/// Writes one file, making its parent directories.
+#[unconfined]
+fn write_file(path: &std::path::Path, bytes: &[u8]) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, bytes).unwrap();
+}
+
+/// `vaults_on_disk` and `load_root` give the twin's vaults, report and index.
+#[test]
+#[unconfined]
+fn load_agrees_with_the_twin() {
+    let mut org = exo_access::OrgBuilder::new();
+    org.person("alex", &[]).unwrap();
+    let config = exo_write::Config::new("alex", org.finish().unwrap());
+    let dir = std::env::temp_dir().join(format!("exo_notes_rt_load_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let state = exo_write::store::RootState::new();
+    let root = exo_write::store::Root::open(&dir, &config, &state).unwrap();
+    let mut ours = build::World::new(&config);
+    let mut theirs = exo_notes::build::World::new(&config);
+    match (load::load_root(&root, &mut ours), exo_notes::load::load_root(&root, &mut theirs)) {
+        (Ok(a), Ok(b)) => {
+            assert!(a.skipped_vaults == b.skipped_vaults);
+            assert!(a.unlistable_kinds == b.unlistable_kinds);
+        }
+        _ => assert!(false),
+    }
+    same_world(&mut ours, &mut theirs);
+
+    let vaults = dir.join("vaults");
+    write_file(
+        &vaults.join("org").join("handbook.md"),
+        b"# Handbook\n\n- [fact] shared #stated (by:alex 2026-12-03) (unsourced - owner fiat, test)\n",
+    );
+    write_file(
+        &vaults.join("person").join("alex").join("topic.md"),
+        b"---\ntype: topic\n---\n# Topic\n\n- [fact] one #hunch (by:alex 2026-12-02) (unsourced - owner fiat, test)\n",
+    );
+    write_file(
+        &vaults.join("person").join("alex").join(".exograph").join("authors").join("21087dc5.md"),
+        b"---\ntype: author\nid: 21087dc5\nkind: human\nactor: person:alex\nchain: person:alex\nidentity_trust: local\ncreated: 2026-12-02\n---\n",
+    );
+    write_file(
+        &vaults.join("person").join("alex").join(".exograph").join("authors").join("deadbeef.md"),
+        b"---\ntype: author\nid: deadbeef\nkind: human\nprincipal: alex\nagent: claude-code\ncreated: 2026-10-10\n---\n",
+    );
+    write_file(
+        &vaults
+            .join("person")
+            .join("alex")
+            .join(".exograph")
+            .join("writes")
+            .join("2026-12")
+            .join("a1a1a1a1a1a1.jsonl"),
+        b"{\"v\":1,\"id\":\"a1a1a1a1a1a1.1\",\"order\":1,\"time\":\"2026-12-02T17:05:00Z\",\"session\":\"a1a1a1a1a1a1\",\"author\":\"21087dc5\",\"vault\":\"person/alex\",\"note\":\"topic.md\",\"before\":null,\"after\":null,\"lines\":[\"- [fact] one #hunch (by:alex 2026-12-02) (unsourced - owner fiat, test)\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[],\"tools\":{}}}\nnot a log line\nalso not a log line\n",
+    );
+    write_file(
+        &vaults
+            .join("org")
+            .join(".exograph")
+            .join("writes")
+            .join("2026-12")
+            .join("b2b2b2b2b2b2.jsonl"),
+        b"{\"v\":1,\"write\":\"a1a1a1a1a1a1.1\",\"time\":\"2026-12-02T17:06:00Z\",\"vault\":\"person/alex\",\"notes\":[{\"path\":\"topic.md\",\"checksum\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"at\":0}]}\n",
+    );
+    write_file(&vaults.join("person").join("not a vault"), b"no\n");
+    write_file(&vaults.join("person").join("sam"), b"no\n");
+    std::fs::create_dir_all(vaults.join("person").join(".hidden")).unwrap();
+    std::fs::create_dir_all(vaults.join("person").join(std::ffi::OsStr::from_bytes(&[0xff]))).unwrap();
+    std::fs::create_dir_all(vaults.join("team").join("Bad")).unwrap();
+    write_file(
+        &vaults.join("team").join("ops").join("run.md"),
+        b"# Run\n\n- [fact] ready #stated (by:alex 2026-12-03) (unsourced - owner fiat, test)\n",
+    );
+    std::fs::create_dir_all(dir.join("elsewhere")).unwrap();
+    std::os::unix::fs::symlink(dir.join("elsewhere"), vaults.join("team").join("core")).unwrap();
+    std::fs::write(vaults.join("agent"), b"no\n").unwrap();
+    let mut big: Vec<u8> = Vec::new();
+    let mut n = 0usize;
+    while n < 8388609 {
+        big.push(b'x');
+        n += 1;
+    }
+    write_file(&vaults.join("org").join("big.md"), &big);
+    big.pop();
+    write_file(&vaults.join("org").join("limit.md"), &big);
+    std::os::unix::fs::symlink(
+        vaults.join("org").join("handbook.md"),
+        vaults.join("org").join("link.md"),
+    )
+    .unwrap();
+    let closed = vaults.join("org").join("closed");
+    std::fs::create_dir_all(&closed).unwrap();
+    let mut closed_perms = std::fs::metadata(&closed).unwrap().permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut closed_perms, 0);
+    std::fs::set_permissions(&closed, closed_perms).unwrap();
+
+    let (ours_vaults, ours_skipped, ours_unlistable) = load::vaults_on_disk(&root);
+    let (twin_vaults, twin_skipped, twin_unlistable) = exo_notes::load::vaults_on_disk(&root);
+    assert!(ours_skipped == twin_skipped);
+    assert!(ours_unlistable == twin_unlistable);
+    assert!(ours_vaults.len() == twin_vaults.len());
+    let mut i = 0usize;
+    while i < ours_vaults.len() && i < twin_vaults.len() {
+        assert!(ours_vaults[i].0.to_string() == twin_vaults[i].0.to_string());
+        assert!(ours_vaults[i].1 == twin_vaults[i].1);
+        i += 1;
+    }
+    assert!(ours_skipped == 5);
+    assert!(ours_unlistable == 1);
+    assert!(ours_vaults.len() == 3);
+    assert!(ours_vaults[0].0.to_string() == "org");
+    assert!(ours_vaults[1].0.to_string() == "person/alex");
+    assert!(ours_vaults[2].0.to_string() == "team/ops");
+
+    let mut ours = build::World::new(&config);
+    let mut theirs = exo_notes::build::World::new(&config);
+    match (load::load_root(&root, &mut ours), exo_notes::load::load_root(&root, &mut theirs)) {
+        (Ok(a), Ok(b)) => {
+            assert!(a.skipped_vaults == b.skipped_vaults);
+            assert!(a.unlistable_kinds == b.unlistable_kinds);
+            assert!(a.skipped_vaults == ours_skipped);
+        }
+        _ => assert!(false),
+    }
+    let mut opened = std::fs::metadata(&closed).unwrap().permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut opened, 0o755);
+    std::fs::set_permissions(&closed, opened).unwrap();
+    same_world(&mut ours, &mut theirs);
+    match theirs.tables() {
+        Ok(tables) => {
+            assert!(tables.writes.len() >= 1);
+            assert!(tables.reads.len() >= 1);
+            assert!(tables.authors.len() >= 1);
+            let mut rejected = false;
+            let mut damaged = false;
+            let mut unreadable = false;
+            let mut limit = false;
+            let mut i = 0usize;
+            while i < tables.vaults.len() {
+                if tables.vaults[i].name == "person/alex" {
+                    rejected = tables.vaults[i].rejected_authors == 1;
+                    damaged = tables.vaults[i].ignored_writes == 2;
+                }
+                if tables.vaults[i].name == "org" {
+                    unreadable = tables.vaults[i].unreadable == 1;
+                }
+                i += 1;
+            }
+            i = 0;
+            while i < tables.notes.len() {
+                if tables.notes[i].path == "limit.md" {
+                    limit = true;
+                }
+                i += 1;
+            }
+            assert!(rejected && damaged && unreadable && limit);
+        }
+        Err(_) => assert!(false),
+    }
+    assert!(ours.has_vault("org"));
+    assert!(ours.has_vault("person/alex"));
+    assert!(ours.has_vault("team/ops"));
+    assert!(!ours.has_vault("team/Bad"));
+    assert!(!ours.has_vault("person/sam"));
+    assert!(!ours.has_vault("team/core"));
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // `org` as a file is not a vault.
+    let dir = std::env::temp_dir().join(format!("exo_notes_rt_load_org_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("vaults")).unwrap();
+    std::fs::write(dir.join("vaults").join("org"), b"no\n").unwrap();
+    let root = exo_write::store::Root::open(&dir, &config, &state).unwrap();
+    let (ours_vaults, ours_skipped, ours_unlistable) = load::vaults_on_disk(&root);
+    let (twin_vaults, twin_skipped, twin_unlistable) = exo_notes::load::vaults_on_disk(&root);
+    assert!(ours_vaults.len() == 0);
+    assert!(ours_vaults.len() == twin_vaults.len());
+    assert!(ours_skipped == twin_skipped);
+    assert!(ours_unlistable == twin_unlistable);
+    let mut ours = build::World::new(&config);
+    let mut theirs = exo_notes::build::World::new(&config);
+    match (load::load_root(&root, &mut ours), exo_notes::load::load_root(&root, &mut theirs)) {
+        (Ok(a), Ok(b)) => {
+            assert!(a.skipped_vaults == b.skipped_vaults);
+            assert!(a.unlistable_kinds == b.unlistable_kinds);
+        }
+        _ => assert!(false),
+    }
+    same_world(&mut ours, &mut theirs);
+    assert!(!ours.has_vault("org"));
+    let _ = std::fs::remove_dir_all(&dir);
 }

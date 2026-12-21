@@ -3,8 +3,8 @@
 //! FNV-1a checksums, the string table, the header and string section of the index file,
 //! the row arrays, `Index::seal`, the loose `Tables` form and its seal, the whole-index
 //! codec, the resolver, the text of notes, the word index, `build` and `World`, and the
-//! byte comparisons of drift. See this crate's NOTES.md for what is proved and what is
-//! left to the Rust-dialect twin.
+//! byte comparisons of drift, and reading a root from disk. See this crate's NOTES.md
+//! for what is proved and what is left to the Rust-dialect twin.
 #![targets("x86_64-linux")]
 
 pub mod build;
@@ -13,6 +13,7 @@ pub mod codec;
 pub mod codes;
 pub mod drift;
 pub mod header;
+pub mod load;
 pub mod resolve;
 pub mod rows;
 pub mod run;
