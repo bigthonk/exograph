@@ -1,8 +1,11 @@
-//! `PartialEq` and `Eq` for [`Hir`] and [`Lowered`], written out by hand. A derived
-//! `==` on these `#[total]` trees can't be total: the generic `==` of `Box` and `Vec`
-//! asks the element's `==` to end on every input. So the comparison here is a `#[total]`
-//! recursion on the size of the tree, its spec is `specs.hir_eq`, and its laws (an
-//! equivalence) are proved in `proofs/Equal.antt`.
+//! `PartialEq` and `Eq` for [`Hir`], [`Lowered`] and the syntax tree's node types,
+//! written out by hand. A derived `==` on these `#[total]` trees can't be total: the
+//! generic `==` of `Box` and `Vec` asks the element's `==` to end on every input. So
+//! the comparison of each tree is a `#[total]` recursion on the size of the first, which
+//! ensures its spec (`specs.hir_eq`, `specs.ast_eq`, ...); the laws of each spec (an
+//! equivalence) are proved in `proofs/Impls/Equal.antt`. The answers are those of the
+//! twin's derived `==`: leaves compare as the derive compares them (unit variants by a
+//! number of their own, texts byte by byte), lists element by element.
 
 use crate::ast::{
     AssertionKind, Ast, ClassAsciiKind, ClassBracketed, ClassPerl, ClassPerlKind, ClassSetItem, ClassSetNode,
