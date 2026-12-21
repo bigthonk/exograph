@@ -252,6 +252,16 @@ fn is_command(command: &Command, word: Word) -> bool {
     }
 }
 
+/// Whether a word after the command's own is `--help`, `-h` or `--help=...`, which
+/// `exo_cli`'s flag loop answers with help.
+fn asks_help(args: &[String], word: Word) -> bool {
+    let start = match word {
+        Word::CredentialIssue | Word::CredentialRevoke | Word::CredentialList => 2,
+        _ => 1,
+    };
+    args.iter().skip(start).any(|arg| arg == "--help" || arg == "-h" || arg.starts_with("--help="))
+}
+
 /// The messages that only the dispatch's table gives.
 fn is_table_message(message: &str) -> bool {
     message == "no command given"
@@ -275,7 +285,7 @@ fn the_dispatch_is_exo_clis() {
                 assert_eq!(&usage_message(problem, args), message, "{args:?}");
             }
             // `--help` or `-h` among a command's flags is help, which exo_cli prints.
-            (Route::Run(_), Ok(Command::Help)) => {}
+            (Route::Run(word), Ok(Command::Help)) => assert!(asks_help(args, word), "{args:?}"),
             (Route::Run(word), Ok(command)) => assert!(is_command(command, word), "{args:?}: {command:?}"),
             // A command whose flags exo_cli refuses: never with the table's messages.
             (Route::Run(_), Err(message)) => assert!(!is_table_message(message), "{args:?}: {message}"),

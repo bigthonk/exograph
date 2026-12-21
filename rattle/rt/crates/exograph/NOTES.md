@@ -15,10 +15,10 @@ does. It depends on the `//rust/crates` crates only, never on another stream's `
 | Module | Holds | Contracts |
 |---|---|---|
 | `main.rt` | `main`: reads `std::env::args_os()`, calls `shell::run`, gives `ExitCode::from(code)` as the twin does | `#[unconfined]` (it does IO), proved free of undefined behaviour |
-| `startup.rt` | `program_args`, `text_args`, `Plan`, `plan` | `#[total]`; `program_args` gives `drop 1 argv`; `text_args` gives the arguments themselves or one that is not UTF-8; `plan` composes them with `route` |
+| `startup.rt` | `program_args`, `text_args`, `Plan`, `plan` | `#[total]`; `program_args` gives `drop 1 argv`; `text_args` gives the arguments themselves when all are UTF-8, else the first that is not; `plan` composes them with `route` |
 | `dispatch.rt` | `Word`, `Problem`, `Answer`, `Route`, `route`, `route_reads_two_words` | `#[total]`; `route` returns its twin `specs.route` (`specs/Exograph.antt`), the table at the top of `exo_cli::parse_args` |
 | `exit.rt` | `EXIT_OK`, `EXIT_FAILED`, `EXIT_USAGE`, `answer_exit` | `#[total]`; the exit code of each answer, tied to its twin `specs.answer_exit` |
-| `shell.rt` | printing the answers (`--version`, `--help`, usage errors) and `delegate`, which calls `exo_cli::run_main` | `#[unconfined]`, no functional contract; differential-tested |
+| `shell.rt` | `run` (the program over given streams), printing the answers (`--version`, `--help`, usage errors), and `delegate`, which calls `exo_cli::run_main` | `#[unconfined]`; `run` and `answer_with` have contracts on their exit codes; what they print is differential-tested |
 | `tests.rt` | unit tests, and differential tests against `exo_cli` (Rust dialect) | proved safe, run by `rattle_test` |
 
 ## What is proved
@@ -26,14 +26,19 @@ does. It depends on the `//rust/crates` crates only, never on another stream's `
 `bazel build //rt/crates/exograph:exograph_rt` proves every function: no undefined
 behaviour anywhere, `#[total]` where marked, and these contracts. No `proved = False`,
 no `unproved` module, no axiom, no goal answered by hand: the default tactic (`auto`
-with `append-nil` and `append_assoc`) and one loop invariant close every goal.
+with `append-nil`, `append_assoc` and two lemmas by induction in `proofs/Facts.antt`,
+`all_utf8-snoc` and `all_utf8-middle`) and one loop invariant close every goal.
 
 1. **Startup is total and keeps the arguments.** `program_args(argv)` ensures
    `result ≡ drop 1 argv`: the arguments after the program name, nothing for an empty
-   `argv`. `text_args(args)` ensures `Ok texts → texts ≡ args` (each argument as text,
-   byte for byte, in order) and `Err bad → ¬ IsUtf8 bad`. Its loop invariant
-   (`proofs/Invariants.antt`) is "what is converted, then what is left, is what came
-   in".
+   `argv`. `text_args(args)` ensures `Ok texts → texts ≡ args × AllUtf8 args` (each
+   argument as text, byte for byte, in order, and every one UTF-8) and `Err bad →
+   FirstNotUtf8 args bad` (`args ≡ before ++ bad ∷ after` with every argument of
+   `before` UTF-8 and `bad` not). Between them the two clauses decide the result: `Ok`
+   exactly when every argument is UTF-8, and otherwise the first that is not, as
+   `exo_cli::utf8_args` reports it. Its loop invariant (`proofs/Invariants.antt`) is
+   "what is converted, then what is left, is what came in, and what is converted is
+   UTF-8"; `String::as_bytes`'s contract gives the UTF-8 of each converted argument.
 2. **Argument dispatch is total, and is the table of `exo_cli::parse_args`.**
    `route(args)` ensures `result ≡ specs.route args.now`. The twin says: no word is
    `NoCommand`; `--version`/`-V` is `Version`; `--help`/`-h`/`help` is `Help`; `init`,
@@ -41,10 +46,11 @@ with `append-nil` and `append_assoc`) and one loop invariant close every goal.
    or `--help`/`-h` (help), else `CredentialNeedsSub`/`UnknownCredential`; any other
    first word is `UnknownCommand`. The words are written in the twin as the UTF-8 bytes
    that `==` on `&str` compares (`text_eq`).
-3. **Startup and dispatch together.** `plan(argv)` is what `main` runs. It ensures
-   `NotText bad → ¬ IsUtf8 bad` and `Routed texts r → (texts ≡ drop 1 argv) × (r ≡
-   specs.route texts)`: every `argv` gets exactly one plan, and it is the route of the
-   arguments after the program name.
+3. **Startup and dispatch together.** `plan(argv)` is what `main` runs (through
+   `shell::run`). It ensures `NotText bad → FirstNotUtf8 (drop 1 argv) bad` and
+   `Routed texts r → (texts ≡ drop 1 argv) × AllUtf8 texts × (r ≡ specs.route texts)`:
+   every `argv` gets exactly one plan, `Routed` exactly when the arguments after the
+   program name are all UTF-8, and then it is their route.
 4. **Dispatch reads at most two words.** `route_reads_two_words(first, second)` does
    nothing when it runs; its contract is the theorem `∀ more, specs.route (first ∷
    second ∷ more) ≡ specs.route [first, second]`, so everything after the first two
@@ -56,6 +62,13 @@ with `append-nil` and `append_assoc`) and one loop invariant close every goal.
    `EXIT_FAILED` (1). These are `exo_cli`'s codes for the same command lines
    (`exo_cli/src/run.rs`); `the_exit_codes_are_exo_clis` checks the constants, and the
    differential tests check every code.
+6. **The exit codes of the program.** `shell::run(argv, out, err)`, the whole program
+   but `main`'s `ExitCode::from`, ensures: when an argument after the program name is
+   not UTF-8, 2 (`not_text`); when the first words are a usage error of the table, 2
+   (`refused`, whether or not the arguments are UTF-8); and when they are all UTF-8 and
+   ask for help or the version, 0 or 1 (`printed`). `answer_with` ensures the same of
+   each answer (2 for a usage error, else 0 or 1). These need nothing of `Write`, which
+   has no functional contracts; which of 0 and 1 is `answer_exit`'s `written`.
 
 ### What the twins trust
 
@@ -65,8 +78,8 @@ by tests, not proved, because `exo_cli` is a Rust-dialect crate with no contract
 - `specs.route` against `exo_cli::parse_args`: `the_dispatch_is_exo_clis` runs both on
   every command line of up to three words from 24 words (14,425 lines): the same
   version/help answers, the same usage messages, and a command `exo_cli` parses as the
-  one routed (or as help, for `--help` among its flags, or refuses it for its flags,
-  never with the table's messages).
+  one routed (or as help, when `--help`, `-h` or `--help=...` follows the command's
+  words, or refuses it for its flags, never with the table's messages).
 - What is printed: `what_is_answered_here_is_printed_as_exo_cli_prints_it` (every
   answered line of up to two words: standard output, standard error and exit code
   against `exo_cli::run_main`), `a_failed_write_is_answered_as_exo_cli_answers_it`
@@ -80,21 +93,28 @@ the contracts are not vacuous: `route` without `-V`; `credential list` routed as
 `revoke`; `credentials` for `credential`; help that was not written exiting 0;
 `program_args` dropping the last argument instead of the first; `text_args` keeping an
 argument twice; `route_reads_two_words` stated for one word (false for `credential`);
-and `plan`'s clause with the program name kept. Changing the version text or dropping
+`plan`'s clause with the program name kept; `shell::run` exiting 0 for an argument
+that is not UTF-8; `answer_with` exiting 1 for a usage error, or 2 for help that was not
+written; `text_args` reporting a UTF-8 argument as bad, or skipping a bad one; and `plan`
+reporting a made-up argument. Changing the version text or dropping
 the `{:?}` from the unknown-command message failed both differential tests (6 cases of
 `exograph_rt_vs_rust` and 3 in-process tests).
 
 ## The binary against the twin
 
 `bazel test //rt/crates/exograph:exograph_rt_vs_rust` builds both binaries and runs them
-on the same 26 cases (BUILD.bazel, `_CASES`): no arguments, every answered word, usage
+on the same 28 cases (BUILD.bazel, `_CASES`): no arguments, every answered word, usage
 errors with text that `Debug` escapes, arguments that are not UTF-8, a closed and a full
-standard output, bad flags, a missing root, the default root, and, in a fresh root,
-`init` twice, `credential list`/`revoke`, four `call`s, two `sync`s and a whole stdio
-MCP session (`initialize`, `tools/list`, three `tools/call`s, `ping`). Each binary is
-copied to the same path and run with an empty environment, so standard output, standard
-error and every exit code are compared byte for byte; the test also pins the exit codes
-that both give. A Rattle program cannot start another (Rattle's `GUIDE.md`, "What is
+standard output, `--help`/`-h` among a command's flags, bad flags, a missing root, the
+default root, and, in a fresh root, `init` twice (once as `--root=r`), `credential
+list`/`revoke`/`issue` without `--as`, five `call`s (one after `--`), two `sync`s and a
+whole stdio MCP session (`initialize`, `tools/list`, three `tools/call`s, `ping`). Each
+binary is copied to the same path and run with an empty environment, so standard output,
+standard error and every exit code are compared byte for byte; the test also pins the
+exit codes that both give. In the three cases that close standard output or send it to
+`/dev/full`, nothing reaches the capture, so only standard error and the codes are
+compared there. The genrule's report is a build output, so it is rerun when either
+binary changes, and the test rereads it. A Rattle program cannot start another (Rattle's `GUIDE.md`, "What is
 missing"), so a `genrule` runs the binaries and writes a report, and `file_test` (from
 `@bazel_tools`, since this module has no `rules_shell` and Bazel 9 has no native
 `sh_test`) checks it.
@@ -113,9 +133,11 @@ No goal is open. What the contracts leave unsaid:
   unchanged, as in the twin. `exo_cli` parses the whole line again (it exposes only
   `run_main` as an entry point, not its `run`), so for a routed line the dispatch is
   done twice, to the same answer.
-- **`main` and `shell`.** They do IO, so they are `#[unconfined]` and cannot be total or
-  have an `ensures` (`GUIDE.md`, "Contracts"). Their text is compared with `exo_cli`'s
-  by the tests.
+- **`main`, and what `shell` prints.** They do IO, so they are `#[unconfined]` and
+  cannot be total. An unconfined `main` cannot have an `ensures` (`GUIDE.md`,
+  "Contracts"), so the program's exit-code contract is on `shell::run`, which `main`
+  passes to `ExitCode::from` unchanged. What `shell` prints has no contract; it is
+  compared with `exo_cli`'s by the tests.
 - **That the messages are `exo_cli`'s.** `shell::usage_message` writes the four
   messages of the table with `format!("{:?}")`, as `parse_args` does; the tests compare
   them, no contract states them.

@@ -1,4 +1,4 @@
--- The twins of src/dispatch.rt and src/exit.rt.
+-- The twins of src/startup.rt, src/dispatch.rt and src/exit.rt.
 --
 -- A twin need not be trusted: the contract of each Rattle function says that it returns
 -- what its twin gives, so a twin that disagreed with the code would fail the build. What
@@ -6,11 +6,25 @@
 -- do (`rattle/rust/crates/exo_cli/src/args.rs` and `src/run.rs`); the differential tests
 -- check that on the same inputs.
 
-from RattleGenerated.Prelude use Bool, List, [], cond, false, true, ℕ, ◌||◌, ◌∷◌
+from RattleGenerated.Prelude use Bool, List, [], cond, false, true, ℕ, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌
+from Rattle.core.specs.Text.Utf8 use IsUtf8
 from Rattle.core.specs.Traits.Cmp use text_eq
 from Rattle.exograph_rt.types use
     dispatch-Answer as Answer, dispatch-Problem as Problem, dispatch-Route as Route, dispatch-Word as Word
 use Rattle.exograph_rt.types as types
+
+-- Startup: which arguments are text.
+
+-- Every argument is UTF-8.
+abbrev pub AllUtf8 : List (List ℕ) → Type 0
+AllUtf8 [] = Unit {0}
+AllUtf8 (x ∷ xs) = IsUtf8 x × AllUtf8 xs
+
+-- `bad` is the first argument that is not UTF-8: those before it are, and it is not.
+abbrev pub FirstNotUtf8 : List (List ℕ) → List ℕ → Type 0
+FirstNotUtf8 args bad =
+    (before : List (List ℕ)) × (after : List (List ℕ))
+    × (args ≡ before ++ bad ∷ after) × AllUtf8 before × ¬ (IsUtf8 bad)
 
 -- The words, as the UTF-8 bytes that `==` on `&str` compares.
 
@@ -98,3 +112,18 @@ abbrev pub answer_exit : Answer → Bool → ℕ
 answer_exit (types.dispatch-Answer.Usage _) _ = 2
 answer_exit types.dispatch-Answer.Version written = cond written 0 1
 answer_exit types.dispatch-Answer.Help written = cond written 0 1
+
+-- Routes that this crate answers by printing to standard output (version, help), and
+-- the usage errors of the table.
+
+abbrev pub prints : Route → Bool
+prints (types.dispatch-Route.Answer types.dispatch-Answer.Version) = true
+prints (types.dispatch-Route.Answer types.dispatch-Answer.Help) = true
+prints (types.dispatch-Route.Answer (types.dispatch-Answer.Usage _)) = false
+prints (types.dispatch-Route.Run _) = false
+
+abbrev pub refuses : Route → Bool
+refuses (types.dispatch-Route.Answer (types.dispatch-Answer.Usage _)) = true
+refuses (types.dispatch-Route.Answer types.dispatch-Answer.Version) = false
+refuses (types.dispatch-Route.Answer types.dispatch-Answer.Help) = false
+refuses (types.dispatch-Route.Run _) = false

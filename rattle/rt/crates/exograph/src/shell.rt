@@ -2,9 +2,10 @@
 //! handing every command to `exo_cli` with `exo_tools` behind it.
 //!
 //! Each function here is `#[unconfined]`, since it writes to the process's streams or
-//! calls the Rust-dialect crates, which are unconfined. What it prints is what
+//! calls the Rust-dialect crates, which are unconfined. `run` and `answer_with` still
+//! carry contracts on their exit codes, which need nothing of `Write`. What it prints is what
 //! `exo_cli::run_main` prints for the same command line (`exo_cli/src/run.rs`); the
-//! differential tests (`src/tests.rs`, and the `exograph_rt_vs_rust` test, which runs
+//! differential tests (`src/tests.rt`, and the `exograph_rt_vs_rust` test, which runs
 //! both binaries) check that.
 
 use std::ffi::OsString;
@@ -15,9 +16,18 @@ use crate::exit::{EXIT_USAGE, answer_exit};
 use crate::startup::{Plan, plan};
 
 /// The whole program over the streams given: `argv` is the process's arguments, the
-/// program name first. Gives the exit code.
+/// program name first. Gives the exit code: 2 when an argument is not UTF-8 or the
+/// first words are a usage error, 0 or 1 for help and version (as their text was
+/// written or not), and `exo_cli`'s code for a command.
 #[unconfined]
-pub fn run<O: Write + Drop, E: Write + Drop>(argv: Vec<OsString>, out: &mut O, err: &mut E) -> u8 {
+pub fn run<O: Write + Drop, E: Write + Drop>(argv: Vec<OsString>, out: &mut O, err: &mut E) -> u8
+    ensures not_text { ¬ (specs.AllUtf8 (drop 1 argv)) → result ≡ types.exit-EXIT_USAGE }
+    ensures refused { specs.refuses (specs.route (drop 1 argv)) ≡ true → result ≡ types.exit-EXIT_USAGE }
+    ensures printed {
+        specs.AllUtf8 (drop 1 argv) → specs.prints (specs.route (drop 1 argv)) ≡ true
+            → (result ≡ types.exit-EXIT_OK) ⊎ (result ≡ types.exit-EXIT_FAILED)
+    }
+{
     match plan(argv) {
         Plan::NotText(bad) => {
             let message = format!("{:?} is not valid UTF-8", bad.as_os_str().to_string_lossy());
@@ -31,7 +41,12 @@ pub fn run<O: Write + Drop, E: Write + Drop>(argv: Vec<OsString>, out: &mut O, e
 
 /// Prints the answer to a command line that this crate answers itself; its exit code.
 #[unconfined]
-pub fn answer_with<O: Write + Drop, E: Write + Drop>(answer: Answer, args: &[String], out: &mut O, err: &mut E) -> u8 {
+pub fn answer_with<O: Write + Drop, E: Write + Drop>(answer: Answer, args: &[String], out: &mut O, err: &mut E) -> u8
+    ensures usage { specs.is_usage answer ≡ true → result ≡ types.exit-EXIT_USAGE }
+    ensures answered {
+        specs.is_usage answer ≡ false → (result ≡ types.exit-EXIT_OK) ⊎ (result ≡ types.exit-EXIT_FAILED)
+    }
+{
     match answer {
         Answer::Usage(problem) => {
             print_usage(err, &usage_message(problem, args));

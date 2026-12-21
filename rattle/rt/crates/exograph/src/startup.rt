@@ -4,7 +4,6 @@
 //! `std::env::args_os()`, and `run_main` calls `utf8_args` (`exo_cli/src/run.rs` and
 //! `src/args.rs`). Here each is a `#[total]` function with a contract.
 
-ghost { from Rattle.core.specs.Text.Utf8 use IsUtf8 };
 ghost { from Rattle.exograph_rt.types use NotText, Routed };
 
 use std::ffi::OsString;
@@ -24,18 +23,27 @@ pub fn program_args(argv: Vec<OsString>) -> Vec<OsString>
     args
 }
 
-/// The arguments as text, or the first that is not valid UTF-8 (`--expires $'1\xff'`),
-/// which `crate::shell` answers as a usage error, as `exo_cli::utf8_args` does.
+/// The arguments as text when every one is valid UTF-8, or else the first that is not
+/// (`--expires $'1\xff'`), which `crate::shell` answers as a usage error, as
+/// `exo_cli::utf8_args` does. The contract decides which: `Ok` says every argument is
+/// UTF-8, and `Err` names one that is not.
 #[total]
 pub fn text_args(args: Vec<OsString>) -> Result<Vec<String>, OsString>
     ensures {
-        elim result [ Ok texts ↦ texts ≡ args | Err bad ↦ ¬ (IsUtf8 bad) ]
+        elim result [
+            Ok texts ↦ (texts ≡ args) × specs.AllUtf8 args
+          | Err bad ↦ specs.FirstNotUtf8 args bad
+        ]
     }
 {
     let mut texts: Vec<String> = Vec::with_capacity(args.len());
     for arg in args {
         match arg.into_string() {
-            Ok(text) => texts.push(text),
+            Ok(text) => {
+                // `as_bytes` ensures that a `String` is UTF-8, which the loop keeps.
+                let _utf8 = text.as_bytes();
+                texts.push(text);
+            }
             Err(bad) => return Err(bad),
         }
     }
@@ -57,8 +65,8 @@ pub enum Plan {
 pub fn plan(argv: Vec<OsString>) -> Plan
     ensures {
         elim result [
-            NotText bad ↦ ¬ (IsUtf8 bad)
-          | Routed texts r ↦ (texts ≡ drop 1 argv) × (r ≡ specs.route texts)
+            NotText bad ↦ specs.FirstNotUtf8 (drop 1 argv) bad
+          | Routed texts r ↦ (texts ≡ drop 1 argv) × specs.AllUtf8 texts × (r ≡ specs.route texts)
         ]
     }
 {

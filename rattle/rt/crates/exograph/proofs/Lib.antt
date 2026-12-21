@@ -1,7 +1,10 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
+pub mod Facts
+
 from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.exograph_rt.crate.proofs.Facts use all_utf8-middle, all_utf8-snoc
 from std.List use append-nil, append_assoc
 
-pub ruleset default_tactic = (auto, append-nil, append_assoc)
+pub ruleset default_tactic = (auto, append-nil, append_assoc, all_utf8-snoc, all_utf8-middle)

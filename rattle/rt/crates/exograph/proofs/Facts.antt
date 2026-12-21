@@ -1,0 +1,15 @@
+-- Lemmas about the twins, by induction. They cite no goal.
+
+from RattleGenerated.Prelude use List, [], ℕ, ◌++◌, ◌∷◌
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.exograph_rt.specs.Exograph use AllUtf8
+
+-- A UTF-8 argument added at the end keeps every argument UTF-8.
+pub all_utf8-snoc : (xs : List (List ℕ)) (x : List ℕ) → AllUtf8 xs → IsUtf8 x → AllUtf8 (xs ++ [ x ])
+all_utf8-snoc [] _ _ u = (u, tt)
+all_utf8-snoc (_ ∷ ys) x all u = (all.0, all_utf8-snoc ys x all.1 u)
+
+-- Every argument of a UTF-8 list is UTF-8, so none of them is the first that is not.
+pub all_utf8-middle : (before after : List (List ℕ)) (x : List ℕ) → AllUtf8 (before ++ x ∷ after) → IsUtf8 x
+all_utf8-middle [] _ _ all = all.0
+all_utf8-middle (_ ∷ ys) after x all = all_utf8-middle ys after x all.1
