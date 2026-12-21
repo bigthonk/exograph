@@ -51,4 +51,10 @@ mod trigram_tests;
 #[cfg(test)]
 mod rank_tests;
 #[cfg(test)]
+mod plan_tests;
+#[cfg(test)]
+mod store_tests;
+#[cfg(test)]
+mod index_tests;
+#[cfg(test)]
 mod differential;
