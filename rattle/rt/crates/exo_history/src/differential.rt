@@ -648,6 +648,22 @@ fn load_agrees_with_the_twins_repo_source() {
     assert!(!source.has_commit(&from_rust(&side)) && !source.has_commit(&from_rust(&gone)));
     let source = load(&mut ours_repo, &rt(&b2), 100).unwrap();
     assert_eq!(source.len(), 3);
+    // From each head alone: the commits the twin's walk reaches, each with the parents
+    // and committer time the twin's `RepoSource` reads.
+    for head in &all {
+        let source = load(&mut ours_repo, &rt(head), 100).unwrap();
+        let mut twin = exo_history::RepoSource::new(&mut repo);
+        let reached = exo_history::source::ancestors(&mut twin, head).unwrap();
+        assert_eq!(source.len(), reached.len(), "head {head}");
+        for c in source.commits() {
+            let at = git(&c.oid);
+            assert!(reached.contains(&at), "head {head} reaches {at} only here");
+            let info = exo_history::source::Source::commit(&mut twin, &at).unwrap();
+            let parents: Vec<Oid> = info.parents.iter().map(from_rust).collect();
+            assert_eq!(c.parents, parents, "parents of {at}");
+            assert_eq!(c.time, info.committer.time, "time of {at}");
+        }
+    }
     // The limit, and heads that are not there.
     let over = load(&mut ours_repo, &rt(&c5), 6).err().unwrap();
     assert_eq!(over.code(), "internal");

@@ -106,7 +106,7 @@ pub fn load_from(repo: &mut exo_git_rt::Repo, heads: &[exo_git_rt::Oid], limit: 
         seen.insert(slot, oid);
         let id = match to_git(&oid) {
             Some(id) => id,
-            None => return Err(Error::Internal(format!("commit {} has no exo_git id", oid.to_hex()))),
+            None => return Err(Error::Internal(format!("commit {} has no exo_git_rt id", oid.to_hex()))),
         };
         match repo.commit(&id) {
             Ok(commit) => {
