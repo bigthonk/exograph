@@ -54,8 +54,8 @@ that changes them, from a local run.
 | M3 | Review Inbox: defects and drift triage | **covered** | e2e `review-compose.e2e.ts` `Review triage` (defects and unreviewed inferences of readable vaults, the Correct/Supersede label rule, queues in the URL, `j`/`k` and `Enter` to the Inspector); `tests/ui_api_review.rs`; unit `ReviewPage.test.tsx`. Drift items need a `code://` anchor to a mirrored repository; covered by `tests/ui_api_review.rs`. |
 | M4 | Activity event ring buffer in the disposable index, for stdio and HTTP | **covered** | `tests/live_events.rs` (both transports, one file, pruning, reset, gap, a server's last calls written before it exits). |
 | M4 | `/api/events` SSE filtered by the viewer's vault permissions | **covered** | as A3 and A4. |
-| M4 | Live "neural firing" graph mode | **missing** | Owner: **live** (with **atlas**): no "Live firing" toggle (`aria-pressed`, key `l`) on the atlas, and no firing paint wired to the stream. Waiting: e2e `the atlas fires live …`. |
-| M4 | Live Trace Drawer: steps in real time by agent, click-to-focus, replay | **partial** | e2e `live.e2e.ts` (steps by agent, from both transports); unit `live.test.tsx` (log named "Live trace", pause, replay without calling tools, lost connection and Retry, `t`). **Not yet:** click-to-focus on the atlas needs the firing mode above (owner **live**). |
+| M4 | Live "neural firing" graph mode | **covered** | e2e `live.e2e.ts` `the atlas fires live …`: the "Live firing" toggle (`aria-pressed`, key `l`, `live=1` in the address) lights the notes an agent touches, through the frame's one `/api/events` stream. Unit `ui/src/atlas/live/pulse.test.ts` (the Tool/Atlas table of spec 8.6), `useLiveFiring.test.ts`, `ui/src/atlas/atlas.e2e.test.tsx` (toggle, `l`, address, Back); reduced motion as the engine's still outline (`motion-a11y.e2e.ts`). |
+| M4 | Live Trace Drawer: steps in real time by agent, click-to-focus, replay | **covered** | e2e `live.e2e.ts` (steps by agent, from both transports); unit `live.test.tsx` (log named "Live trace", pause, replay without calling tools, lost connection and Retry, `t`, click-to-focus on the atlas and from another view, one history entry). Unit `ui/src/atlas/atlas.e2e.test.tsx`: a step's note is selected and framed, named in the address when not loaded yet (one history entry), kept out when a vault listed whole lacks it, and not brought back after Back. |
 
 ## 3. The quality bar (design spec 3.6, 6, 7, 9, 10, 11, 12)
 
@@ -73,7 +73,6 @@ that changes them, from a local run.
 
 | Owner | Missing | Waiting tests |
 |---|---|---|
-| live | The atlas Live firing toggle and firing paint (spec 8.6), click-to-focus from the drawer | e2e `the atlas fires live …` |
 | packaging: CI and release workflows (the repository owner) | Blocked on the workflow patch, which needs the `workflow` scope: the `ui/` CI job with these journeys, and release archives built with `--features ui` (A1, A6) | — |
 
 ## 5. Last local run
@@ -88,7 +87,9 @@ Chromium (`chromium-headless-shell`), a debug build of the binary with `--featur
 - `cargo test --test ui_acceptance`: 3 passed.
 
 Again on `main` at `481fb3a0` with the atlas tree fix, and with nothing excused in
-`KNOWN`: both axe journeys pass, light and dark. Of the rest, 35 pass, the Live firing
-journey is still `fixme`, and one fails as it does on `481fb3a0` without the fix:
-`permissions.e2e.ts` "in the page and in every /api/* answer …", whose
-`[data-trace-drawer]` locator now matches two elements (owner **live**).
+`KNOWN`: both axe journeys pass, light and dark.
+
+With the atlas Live firing and click-to-focus (PR 198, on `main` at `1a1e97ff`),
+2026-12-21: `npm run e2e`, 39 passed, none `fixme`, 0 failed, in 1.8 min. The trace
+drawer's inner panel is marked `data-trace-panel`, so `[data-trace-drawer]` names the
+drawer alone.

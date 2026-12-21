@@ -293,6 +293,8 @@ describe('the live trace drawer', () => {
     await screen.findByRole('log', { name: 'Live trace' });
     const panel = document.querySelector('[data-trace-panel]');
     expect(panel).not.toBeNull();
+    // The e2e journeys find the drawer by this marker: it names one element.
+    expect(document.querySelectorAll('[data-trace-drawer]')).toHaveLength(1);
     expect(panel?.closest('[role="dialog"]')).toBeNull();
     expect(panel?.querySelector('[role="dialog"]')).toBeNull();
     expect(panel).toContainElement(document.activeElement as HTMLElement);
