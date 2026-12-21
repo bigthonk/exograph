@@ -1,0 +1,553 @@
+//! The history index of one tracked ref, as flat arrays: the twin's `model.rs`. The
+//! commit graph (ids, parents, commit times, `by_oid`, the chain) is a [`Graph`]; the
+//! rest of each `commits` row (authors, committer, subject) is a [`People`] row at the
+//! same position. The other tables are here: changed paths, symbol keys and touches,
+//! trailer rows, skipped commits, and the rows read from `refs/notes/ai`.
+//!
+//! Every array has one order, stated on its field, and rows refer to one another by
+//! position. Text is stored once in a pool ([`Strings`]) and named by its position there.
+//! [`crate::codec::decode`] checks all of it; every lookup here is total on any index,
+//! whatever it holds.
+
+use crate::contrib::AuthorKind;
+use crate::graph::Graph;
+use crate::oid::Oid;
+use std::cmp::Ordering;
+
+ghost { from Rattle.core.specs.Traits.Cmp use and_then };
+
+/// The rules the rows are written with (trailers, notes, symbol touches). An encoded
+/// index of another number is built again, not read.
+pub const PARSER_SET: u32 = 1;
+
+/// The notes ref that line-level AI attribution is read from.
+pub const AI_NOTES_REF: &str = "refs/notes/ai";
+
+/// `[index] max_text_bytes` of the reference: larger contents have no line counts.
+pub const DEFAULT_MAX_TEXT_BYTES: u64 = 2 * 1024 * 1024;
+
+/// Distinct strings, in the order they were first stored. A string's id is its
+/// position: string `i` is `bytes[ends[i - 1]..ends[i]]`.
+#[derive(Clone, Debug, Drop, PartialEq, Eq)]
+pub struct Strings {
+    pub(crate) bytes: Vec<u8>,
+    /// Where each string ends in `bytes`; it starts where the one before ends.
+    pub(crate) ends: Vec<u32>,
+}
+
+impl Strings {
+    /// A pool of no strings.
+    pub fn new() -> Strings {
+        Strings { bytes: Vec::new(), ends: Vec::new() }
+    }
+
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now.ends }
+    {
+        self.ends.len()
+    }
+
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ true ↔ length self.now.ends ≡ 0 }
+    {
+        self.ends.is_empty()
+    }
+
+    /// The bytes of the whole pool.
+    pub fn bytes(&self) -> &[u8]
+        ensures { result.now ≡ self.now.bytes }
+    {
+        self.bytes.as_slice()
+    }
+
+    /// Where each string ends.
+    pub fn ends(&self) -> &[u32]
+        ensures { result.now ≡ self.now.ends }
+    {
+        self.ends.as_slice()
+    }
+
+    /// The string with this id; empty for an id out of range, and for a pool whose
+    /// offsets or bytes lie (which `decode` never returns).
+    pub fn get(&self, id: u32) -> &str {
+        let i = id as usize;
+        if i >= self.ends.len() {
+            return "";
+        }
+        let end = self.ends[i] as usize;
+        let start = if i == 0 { 0 } else { self.ends[i - 1] as usize };
+        if start > end || end > self.bytes.len() {
+            return "";
+        }
+        match std::str::from_utf8(&self.bytes[start..end]) {
+            Ok(text) => text,
+            Err(_) => "",
+        }
+    }
+
+    /// The id of `text`, if the pool holds it. A scan: the pool keeps no lookup.
+    pub fn find(&self, text: &str) -> Option<u32>
+        ensures { (i : ℕ) → result ≡ Some i → i < length self.now.ends }
+    {
+        let n = self.ends.len();
+        'scan: for i in 0..n {
+            if i >= 0xffff_ffff {
+                return None;
+            }
+            if self.get(i as u32).as_bytes() == text.as_bytes() {
+                return Some(i as u32);
+            }
+        }
+        None
+    }
+
+    /// Appends a string and returns its id. The caller keeps strings distinct. `None`
+    /// when the pool would pass 4 GiB or 2^32 strings.
+    pub(crate) fn push(&mut self, text: &str) -> Option<u32>
+        ensures id { (i : ℕ) → result ≡ Some i → i ≡ length self.old.ends }
+        ensures grows { (i : ℕ) → result ≡ Some i → length self.new.ends ≡ i + 1 }
+        ensures kept { result ≡ None → self.new ≡ self.old }
+    {
+        let id = self.ends.len();
+        if id >= 0xffff_ffff {
+            return None;
+        }
+        let len = self.bytes.len();
+        let add = text.len();
+        if len > 0xffff_ffff || add > 0xffff_ffff - len {
+            return None;
+        }
+        self.bytes.extend_from_slice(text.as_bytes());
+        self.ends.push((len + add) as u32);
+        Some(id as u32)
+    }
+}
+
+/// The rest of a `commits` row: who and what, as string ids, and the author's time.
+#[derive(Clone, Copy, Debug, Drop, PartialEq, Eq)]
+pub struct People {
+    pub author_name: u32,
+    pub author_email: u32,
+    /// Unix seconds of the author line.
+    pub author_time: i64,
+    pub committer_name: u32,
+    pub committer_email: u32,
+    /// First line of the message; the body stays in git.
+    pub subject: u32,
+}
+
+/// How a path changed against the first parent: the twin's `exo_git::ChangeStatus`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChangeStatus {
+    Added,
+    Modified,
+    Deleted,
+    /// Between a regular file, a symbolic link and a submodule.
+    TypeChanged,
+}
+
+impl ChangeStatus {
+    /// The byte the codec stores.
+    pub fn code(self) -> u8
+        ensures { result < 4 }
+    {
+        match self {
+            ChangeStatus::Added => 0,
+            ChangeStatus::Modified => 1,
+            ChangeStatus::Deleted => 2,
+            ChangeStatus::TypeChanged => 3,
+        }
+    }
+
+    pub fn from_code(code: u8) -> Option<ChangeStatus>
+        ensures { code < 4 → result ≢ None }
+    {
+        match code {
+            0 => Some(ChangeStatus::Added),
+            1 => Some(ChangeStatus::Modified),
+            2 => Some(ChangeStatus::Deleted),
+            3 => Some(ChangeStatus::TypeChanged),
+            _ => None,
+        }
+    }
+
+    /// `A`, `M`, `D` or `T`, as `git log --name-status` writes it.
+    pub fn letter(self) -> &'static str {
+        match self {
+            ChangeStatus::Added => "A",
+            ChangeStatus::Modified => "M",
+            ChangeStatus::Deleted => "D",
+            ChangeStatus::TypeChanged => "T",
+        }
+    }
+}
+
+/// One `change` row: a path a commit changed against its first parent.
+#[derive(Clone, Copy, Debug, Drop, PartialEq, Eq)]
+pub struct ChangeRow {
+    pub commit: u32,
+    pub path: u32,
+    pub status: ChangeStatus,
+    /// `None` when added.
+    pub old: Option<Oid>,
+    /// `None` when deleted.
+    pub new: Option<Oid>,
+    /// `(added, deleted)` lines; `None` for content that is binary, larger than
+    /// `max_text_bytes` or missing.
+    pub lines: Option<(u64, u64)>,
+}
+
+/// One `symkey` row: the identity of a symbol across commits, as string ids.
+#[derive(Clone, Copy, Debug, Drop, PartialEq, Eq)]
+pub struct SymKey {
+    pub path: u32,
+    pub qname: u32,
+    pub kind: u32,
+}
+
+/// What a commit did to a symbol.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Touch {
+    Added,
+    Modified,
+    Deleted,
+}
+
+impl Touch {
+    /// `A`, `M` or `D`.
+    pub fn letter(self) -> &'static str {
+        match self {
+            Touch::Added => "A",
+            Touch::Modified => "M",
+            Touch::Deleted => "D",
+        }
+    }
+
+    pub fn code(self) -> u8
+        ensures { result < 3 }
+    {
+        match self {
+            Touch::Added => 0,
+            Touch::Modified => 1,
+            Touch::Deleted => 2,
+        }
+    }
+
+    pub fn from_code(code: u8) -> Option<Touch>
+        ensures { code < 3 → result ≢ None }
+    {
+        match code {
+            0 => Some(Touch::Added),
+            1 => Some(Touch::Modified),
+            2 => Some(Touch::Deleted),
+            _ => None,
+        }
+    }
+}
+
+/// One `sym_touch` row.
+#[derive(Clone, Copy, Debug, Drop, PartialEq, Eq)]
+pub struct TouchRow {
+    pub commit: u32,
+    /// Position in [`Index::symkeys`].
+    pub key: u32,
+    pub touch: Touch,
+}
+
+/// One `contrib` row: an attribution signal found on a commit, its text as string ids.
+#[derive(Clone, Copy, Debug, Drop, PartialEq, Eq)]
+pub struct ContribRow {
+    pub commit: u32,
+    /// 0, 1, ... within the commit; note rows go on from the commit's trailer rows.
+    pub ord: u32,
+    pub kind: AuthorKind,
+    pub name: Option<u32>,
+    pub email: Option<u32>,
+    pub tool: Option<u32>,
+    pub model: Option<u32>,
+    /// The signal's code ([`crate::contrib::signal_code`]).
+    pub signal: u8,
+    pub tier: u8,
+}
+
+/// One `attr` row: a line range of a file, as of the commit, attributed to one
+/// contributor.
+#[derive(Clone, Copy, Debug, Drop, PartialEq, Eq)]
+pub struct AttrRow {
+    pub commit: u32,
+    /// In the note rows' own pool.
+    pub path: u32,
+    /// 1-based, inclusive.
+    pub start_line: u32,
+    pub end_line: u32,
+    /// `ord` of a row of [`NoteRows::contribs`] with the same commit.
+    pub contrib_ord: u32,
+}
+
+/// The rows read from `refs/notes/ai`. They are a function of the notes commit and the
+/// commits of the index, written again whenever the notes ref moves, so they have their
+/// own string pool.
+#[derive(Clone, Debug, Drop, PartialEq, Eq)]
+pub struct NoteRows {
+    /// The commit of the notes ref these rows describe (`history_notes_head`).
+    pub head: Option<Oid>,
+    /// The commit of the notes ref when its tree is past the tree budget and no note was
+    /// read (`history_notes_skipped`).
+    pub skipped: Option<Oid>,
+    pub strings: Strings,
+    /// `contrib` rows with signal `git-ai-note`, by (commit, ord).
+    pub contribs: Vec<ContribRow>,
+    /// By (commit, path, start line).
+    pub attrs: Vec<AttrRow>,
+}
+
+impl NoteRows {
+    /// No notes read.
+    pub fn new() -> NoteRows {
+        NoteRows { head: None, skipped: None, strings: Strings::new(), contribs: Vec::new(), attrs: Vec::new() }
+    }
+}
+
+/// The history rows of one tracked ref.
+#[derive(Clone, Drop)]
+pub struct Index {
+    /// Contents larger than this have no line counts and no symbols.
+    pub max_text_bytes: u64,
+    /// The tag of the symbol extractor the index was built with.
+    pub extractor: u32,
+    pub strings: Strings,
+    /// The commits' ids, parents and commit times, `by_oid` and the chain.
+    pub graph: Graph,
+    /// The rest of each commit's row, at the commit's position.
+    pub people: Vec<People>,
+    /// By (commit, path).
+    pub changes: Vec<ChangeRow>,
+    /// In the order the keys were first touched.
+    pub symkeys: Vec<SymKey>,
+    /// Key numbers ordered by (path, qname, kind): the unique index of `symkey`.
+    pub symkeys_sorted: Vec<u32>,
+    /// By (commit, key).
+    pub touches: Vec<TouchRow>,
+    /// Trailer rows, by (commit, ord).
+    pub contribs: Vec<ContribRow>,
+    /// Commits indexed without their changes because they are past the tree budget
+    /// (`history_skipped_commits`), ascending.
+    pub skipped: Vec<u32>,
+    pub notes: NoteRows,
+}
+
+impl Index {
+    /// An index of no commits.
+    pub fn new(max_text_bytes: u64, extractor: u32) -> Index {
+        Index {
+            max_text_bytes,
+            extractor,
+            strings: Strings::new(),
+            graph: Graph::new(),
+            people: Vec::new(),
+            changes: Vec::new(),
+            symkeys: Vec::new(),
+            symkeys_sorted: Vec::new(),
+            touches: Vec::new(),
+            contribs: Vec::new(),
+            skipped: Vec::new(),
+            notes: NoteRows::new(),
+        }
+    }
+
+    /// The indexed head: the newest commit of the chain.
+    pub fn head(&self) -> Option<Oid> {
+        self.graph.head()
+    }
+
+    /// The number of the commit with this id.
+    pub fn commit_seq(&self, oid: &Oid) -> Option<u32> {
+        self.graph.commit_seq(oid)
+    }
+
+    /// The parents of a commit, first parent first.
+    pub fn parents_of(&self, seq: u32) -> &[Oid] {
+        self.graph.parents_of(seq)
+    }
+
+    /// The `change` rows of a commit, in path order.
+    pub fn changes_of(&self, seq: u32) -> &[ChangeRow] {
+        changes_in(self.changes.as_slice(), seq)
+    }
+
+    /// The `change` row of a commit for exactly this path.
+    pub fn change_at(&self, seq: u32, path: &str) -> Option<ChangeRow> {
+        find_change(&self.strings, self.changes.as_slice(), seq, path)
+    }
+
+    /// The `sym_touch` rows of a commit, in key order.
+    pub fn touches_of(&self, seq: u32) -> &[TouchRow] {
+        let start = touch_bound(self.touches.as_slice(), seq);
+        let end = if seq < 0xffff_ffff { touch_bound(self.touches.as_slice(), seq + 1) } else { self.touches.len() };
+        if start <= end && end <= self.touches.len() { &self.touches[start..end] } else { &[] }
+    }
+
+    /// The trailer rows of a commit, in `ord` order.
+    pub fn trailers_of(&self, seq: u32) -> &[ContribRow] {
+        contribs_of(self.contribs.as_slice(), seq)
+    }
+
+    /// The note rows of a commit, in `ord` order.
+    pub fn note_contribs_of(&self, seq: u32) -> &[ContribRow] {
+        contribs_of(self.notes.contribs.as_slice(), seq)
+    }
+
+    /// The `attr` rows of a commit, by path and first line.
+    pub fn attrs_of(&self, seq: u32) -> &[AttrRow] {
+        let rows = self.notes.attrs.as_slice();
+        let start = attr_bound(rows, seq);
+        let end = if seq < 0xffff_ffff { attr_bound(rows, seq + 1) } else { rows.len() };
+        if start <= end && end <= rows.len() { &rows[start..end] } else { &[] }
+    }
+
+    /// The key number of a symbol identity.
+    pub fn symkey(&self, path: &str, qname: &str, kind: &str) -> Option<u32> {
+        let mut lo = 0;
+        let mut hi = self.symkeys_sorted.len();
+        'halve: while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let id = self.symkeys_sorted[mid];
+            if id as usize >= self.symkeys.len() {
+                return None;
+            }
+            let key = self.symkeys[id as usize];
+            let order = then(
+                self.strings.get(key.path).as_bytes().cmp(path.as_bytes()),
+                then(
+                    self.strings.get(key.qname).as_bytes().cmp(qname.as_bytes()),
+                    self.strings.get(key.kind).as_bytes().cmp(kind.as_bytes()),
+                ),
+            );
+            match order {
+                Ordering::Less => lo = mid + 1,
+                Ordering::Greater => hi = mid,
+                Ordering::Equal => return Some(id),
+            }
+        }
+        None
+    }
+
+    /// How the keys `a` and `b` order in the unique index of `symkey`: by path, qname
+    /// and kind text.
+    pub fn cmp_symkeys(&self, a: &SymKey, b: &SymKey) -> Ordering {
+        cmp_keys(&self.strings, a, b)
+    }
+}
+
+/// The `change` rows of commit `seq` in `rows` (ordered by commit).
+pub(crate) fn changes_in(rows: &[ChangeRow], seq: u32) -> &[ChangeRow] {
+    let start = change_bound(rows, seq);
+    let end = if seq < 0xffff_ffff { change_bound(rows, seq + 1) } else { rows.len() };
+    if start <= end && end <= rows.len() { &rows[start..end] } else { &[] }
+}
+
+/// The `change` row of commit `seq` for exactly this path, in `rows` ordered by commit and
+/// then path text.
+pub(crate) fn find_change(strings: &Strings, rows: &[ChangeRow], seq: u32, path: &str) -> Option<ChangeRow> {
+    let mine = changes_in(rows, seq);
+    let mut lo = 0;
+    let mut hi = mine.len();
+    'halve: while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        match strings.get(mine[mid].path).as_bytes().cmp(path.as_bytes()) {
+            Ordering::Less => lo = mid + 1,
+            Ordering::Greater => hi = mid,
+            Ordering::Equal => return Some(mine[mid]),
+        }
+    }
+    None
+}
+
+/// How two symbol keys order by their path, qname and kind text.
+pub(crate) fn cmp_keys(strings: &Strings, a: &SymKey, b: &SymKey) -> Ordering {
+    then(
+        strings.get(a.path).as_bytes().cmp(strings.get(b.path).as_bytes()),
+        then(
+            strings.get(a.qname).as_bytes().cmp(strings.get(b.qname).as_bytes()),
+            strings.get(a.kind).as_bytes().cmp(strings.get(b.kind).as_bytes()),
+        ),
+    )
+}
+
+/// `first`, unless it is `Equal`: `Ordering::then`.
+pub fn then(first: Ordering, next: Ordering) -> Ordering
+    ensures { result ≡ and_then first next }
+{
+    match first {
+        Ordering::Equal => next,
+        _ => first,
+    }
+}
+
+/// The first position in `rows` (ordered by commit) whose commit is at least `seq`.
+pub(crate) fn change_bound(rows: &[ChangeRow], seq: u32) -> usize
+    ensures { result ≤ length rows.now }
+{
+    let mut lo = 0;
+    let mut hi = rows.len();
+    'halve: while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if rows[mid].commit < seq { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+/// [`change_bound`] for `sym_touch` rows.
+pub(crate) fn touch_bound(rows: &[TouchRow], seq: u32) -> usize
+    ensures { result ≤ length rows.now }
+{
+    let mut lo = 0;
+    let mut hi = rows.len();
+    'halve: while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if rows[mid].commit < seq { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+/// [`change_bound`] for `contrib` rows.
+pub(crate) fn contrib_bound(rows: &[ContribRow], seq: u32) -> usize
+    ensures { result ≤ length rows.now }
+{
+    let mut lo = 0;
+    let mut hi = rows.len();
+    'halve: while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if rows[mid].commit < seq { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+/// [`change_bound`] for `attr` rows.
+pub(crate) fn attr_bound(rows: &[AttrRow], seq: u32) -> usize
+    ensures { result ≤ length rows.now }
+{
+    let mut lo = 0;
+    let mut hi = rows.len();
+    'halve: while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if rows[mid].commit < seq { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+/// The stretch of `rows` (ordered by commit) that belongs to commit `seq`.
+pub(crate) fn contribs_of(rows: &[ContribRow], seq: u32) -> &[ContribRow] {
+    let start = contrib_bound(rows, seq);
+    let end = if seq < 0xffff_ffff { contrib_bound(rows, seq + 1) } else { rows.len() };
+    if start <= end && end <= rows.len() { &rows[start..end] } else { &[] }
+}
+
+/// How many rows of `rows` (ordered by commit) belong to commit `seq`.
+pub(crate) fn contrib_count(rows: &[ContribRow], seq: u32) -> usize
+    ensures { result ≤ length rows.now }
+{
+    let start = contrib_bound(rows, seq);
+    let end = if seq < 0xffff_ffff { contrib_bound(rows, seq + 1) } else { rows.len() };
+    if start <= end { end - start } else { 0 }
+}

@@ -3,7 +3,8 @@
 The native Rattle rewrite of `//rust/crates/exo_history` (issue #10): the commit graph
 (how a tracked ref's commits are read, numbered and walked) and the text parsers the
 history model reads commits and repository files with (dates, globs, attribution
-signals, trailers, `.mailmap`, `CODEOWNERS`). The port goes on in a series of PRs; see
+signals, trailers, `.mailmap`, `CODEOWNERS`), the index's other rows and their bytes
+(the codec), and the run postings. The port goes on in a series of PRs; see
 "Port status". It is written in plain
 Rattle (`.rt`) with contracts, AnTT specs and proofs. Its crate and Bazel target are
 `exo_history_rt`, so that its differential tests can link the Rust twin beside it.
@@ -26,25 +27,28 @@ Rattle (`.rt`) with contracts, AnTT specs and proofs. Its crate and Bazel target
 | `mailmap.rt`: `Mailmap` (`parse`, `is_empty`, `resolve`, `identities`), `Identity` | `mailmap.rs` | `.mailmap`, git's four forms, and the `identity` rows |
 | `owners.rt`: `CODEOWNERS_PATHS`, `OwnerLine`, `OwnerRow`, `parse_codeowners`, `owner_rows`, `owning_rule`, `owners_of` | `owners.rs` | `CODEOWNERS` rules, the `owner` rows, last matching pattern wins |
 | `text.rt`: `lines` | `str::lines` | Lines as the twin's parsers split them |
+| `model.rt`: `PARSER_SET`, `AI_NOTES_REF`, `DEFAULT_MAX_TEXT_BYTES`, `Strings` (`len`, `is_empty`, `get`, `push`, and `find`), `People`, `ChangeStatus`, `ChangeRow`, `SymKey`, `Touch` (`letter`, `code`, `from_code`), `TouchRow`, `ContribRow`, `AttrRow`, `NoteRows`, `Index` (`new`, `head`, `commit_seq`, `parents_of`, `changes_of`, `change_at`, `touches_of`, `trailers_of`, `note_contribs_of`, `attrs_of`, `symkey`, `cmp_symkeys`) | `model.rs` | The index's rows, the string pool and the lookups by commit |
+| `codec.rt`: `FORMAT_VERSION`, `CodecError` (`message`), `encode`, `decode`, `fnv1a` | `codec.rs` (with `exo_text::run::fnv1a`) | The index as bytes, the same bytes as the twin's, and every check of `decode` |
+| `postings.rt`: `RUN_KIND`, `path_key`, `symbol_key`, `run_from` (as `Postings`) | `postings.rs` | The commits of a path or a symbol as sorted-run postings |
 
 `CommitRow` keeps the three fields the walks read.
 
 ## Port status
 
-Ported so far: the commit graph and walks (PR #50), and the text parsers above (this
-PR): about 60 of the twin's 146 public functions. Still to come, one PR at a time:
+Ported so far: the commit graph and walks (PR #50), the text parsers (PR #82), and the
+model's rows, the codec and the postings (this PR): about 95 of the twin's 146 public
+functions. Still to come, one PR at a time:
 
-- the model's other rows (`Strings`, authors, subjects, `ChangeRow`, `SymKey`,
-  `TouchRow`, `ContribRow`, `NoteRows`), `notes.rs`, and the codec (`encode`,
-  `decode`), with `postings.rs`;
+- `notes.rs` (the git-ai notes), and the rest of `ingest.rs` and `delta.rs` that fills
+  the rows ported here (changes, symbol touches, trailer and note rows, `refresh_notes`);
 - the queries over the walks: `log`, `commit`, `signals`, `activity`, `churn`,
-  `owners`, `author_keys`, `resolve_when`, `Filter`, `blame`, `pickaxe`, and what the
-  rest of `ingest.rs` and `delta.rs` adds (changes, symbol touches, trailer rows);
+  `owners`, `author_keys`, `resolve_when`, `Filter`, `blame`, `pickaxe`;
 - ids: `oid.rt` gives way to `exo_git_rt::Oid` (`//rt/crates/exo_git:exo_git_rt`).
   That type has no `Ord` and no clause about its bytes yet, so the order proofs here
   (`oid_cmp` is `text_cmp` on the bytes) need a contract on it first.
-- `gitload` keeps reading repositories through the Rust twin `//rust/crates/exo_git`
-  until `exo_git_rt` ports `Repo` and the object database (another stream).
+- `gitload` moves from the Rust twin `//rust/crates/exo_git` to `exo_git_rt`, which now
+  ports `Repo`, the object database and the walks (PR #95), so that no function stays
+  `#[unconfined]`. `model::ChangeStatus` then gives way to `exo_git_rt::ChangeStatus`.
 
 ## What is proved
 
@@ -132,6 +136,25 @@ invariants in `proofs/Invariants.antt` and the lemmas in `proofs/Signals.antt` a
 - **`.mailmap` lookups are sound**: an entry `find_entry` or `find_name` returns holds the
   key asked for, and a position it returns is in bounds.
 
+### The rows and the codec
+
+`bazel build` proves `model.rt`, `codec.rt` and `postings.rt` total as well: `decode`
+reads any bytes without a panic, an overflow or an index out of bounds, and every
+lookup of an `Index` is total whatever its rows hold (a binary search over rows that
+are not sorted returns a wrong row or none, never a fault). With one hand answer
+(`proofs/Lib.antt`) and loop invariants, it also proves:
+
+- **Words and sums**: `put_u32` appends `specs.Codec.le32` of the value, and `fnv1a` is
+  `specs.Codec.fnv` of the bytes (FNV-1a 64, by the twin's definition).
+- **`rows`** returns `n` only when `n * width` is the section's length, and `take`
+  returns exactly the bytes asked for.
+- **A decoded index has one `People` row per commit** (`length people ≡ length
+  graph.commits`), so `encode` of a decoded index never fails for want of one.
+- **The string pool**: `push` returns the next id and grows the pool by one, or changes
+  nothing; `find` returns only an id in range. `ChangeStatus::from_code` and
+  `Touch::from_code` are defined on every code they write.
+- **The row lookups** (`change_bound` and the others) return a position within the rows.
+
 ## Not proved
 
 - **The walks' results have no functional spec.** Which commits `ensure` numbers in
@@ -163,8 +186,15 @@ invariants in `proofs/Invariants.antt` and the lemmas in `proofs/Signals.antt` a
   seen so far sorted, but the sortedness is not a clause), that a rule's owners are
   each named once, and that a `.mailmap` lookup that fails means the address is absent
   (the entries' order is not a clause, as with `Source::find`).
+- **The codec has no functional spec.** That `decode(encode(i))` gives `i` back and
+  `encode(decode(b))` gives `b` (the twin's documented promise), and that the orders
+  `decode` checks (`by_oid` by id, the change rows by commit and path, `symkeys_sorted`
+  by text, the chain by first parent) are clauses of its result, are tested, not proved.
+  So `Index::commit_seq` and the other binary searches are proved safe on a decoded
+  index but not proved to find every row; `by_oid` from `ingest` has its contract, a
+  decoded one is checked at run time only.
 - **The tests are proved safe only.** `src/tests.rt`, `src/differential.rt`,
-  `src/tests_text.rt` and `src/differential_text.rt` are in the Rust dialect, and the differential tests are `#[unconfined]` because they call the
+  `src/tests_text.rt`, `src/differential_text.rt` and `src/differential_codec.rt` are in the Rust dialect, and the differential tests are `#[unconfined]` because they call the
   twin.
 
 ## Deliberate differences from the twin
@@ -203,12 +233,35 @@ The differential tests check that these give the same results on the same inputs
   count that no date gives, where the twin overflows (it panics in the Rust dialect).
   Numbers are written by hand rather than with `format!`. Words in `contrib.rt` are
   compared as bytes.
+- **The index keeps its commit rows in two lists**: the graph's (`Graph::commits`: id,
+  parents, commit time, which the walks read) and `Index::people` (authors, committer,
+  subject) at the same position, where the twin has one `CommitRow`. The codec writes
+  the twin's row from both; `encode` refuses an index whose two lists differ in length
+  (`Unencodable("commit rows without their authors")`), which the twin cannot hold.
+- **The codec**: `decode` reports the first fault the twin reports, in the twin's order.
+  The twin finds a repeated string with a `HashSet` as it reads the pool; here the pool
+  is read up to its first broken offset or string, and the repeats among what was read
+  are found by one sort, so a repeat before a broken string is still named first.
+  `fnv1a` is written here (the twin calls `exo_text::run::fnv1a`). Time fields are
+  stored as the twin's `as u64` casts, written out (`wrap_i64`, `unwrap_i64`), since a
+  cast here must fit. The count of keys numbered by first touch is a `usize`, where the
+  twin's `u32` would wrap past 2^32 keys.
+- **The model**: `ChangeStatus` is this crate's copy of `exo_git::ChangeStatus` (with
+  its codes and letters) until `gitload` moves to `exo_git_rt`. `Strings` has `new` in
+  place of `Default`, and `find` (a scan) for the ingest to come; `Index` has no
+  `PartialEq` or `Debug` (the tests compare encodings and lookups). The lookups by
+  commit are four small binary searches, one per row type, where the twin passes a
+  function pointer (a call through a pointer or a trait is not total here).
+  `change_at` returns the row by value (rows are `Copy`).
+- **Postings** are returned as `Postings { ids, entries }`, the parts of the twin's
+  `exo_text::run::RunData` (its `kind` is `RUN_KIND`, `removed` is empty), so that this
+  crate does not depend on `exo_text`; `encoded_len` is not ported.
 - **`RefStats` has no `skipped`**: it counts commits whose changes were not read, and
   changes are not ported.
 
 ## Tests
 
-`bazel test //rt/crates/exo_history:exo_history_rt_test` runs 57 tests:
+`bazel test //rt/crates/exo_history:exo_history_rt_test` runs 67 tests:
 
 - `src/tests.rt` (12): the twin's story graph (`tests_mem.rs`) with its rows, chain,
   `by_oid`, `chain_ord` and `by_time` spelled out; the log in both orders, with pages of
@@ -284,6 +337,33 @@ tests of the first version, 4 of them differential.
 Planting a bug in `?` of a `CODEOWNERS` pattern, and dropping the `//` test of
 `Assisted-by`, failed 4 tests, 3 of them differential.
 
+- `src/differential_codec.rt` (10), against the twin's `model.rs`, `codec.rs` and
+  `postings.rs`. The twin builds 27 indexes with its own ingest from its in-memory
+  repository (`testkit::MemRepo`): its story with notes on two commits (at the default
+  `max_text_bytes` and at 16), 24 random histories (edits and removals of Rust, Python,
+  Markdown and binary files, branches merged back, three authors, clocks that go back,
+  trailers of every tier and a bot, git-ai notes on a third of the commits, in both
+  note path forms), and the empty index. Each encoding is decoded here and encoded back
+  to the same bytes, and every lookup is compared with the twin's index: every string
+  and `find`, the head, every commit's row and parents, `commit_seq`, `changes_of` and
+  `change_at` for eleven paths, `touches_of`, `trailers_of`, `note_contribs_of`,
+  `attrs_of` for every commit and past the end, `symkey` for every key and two
+  non-keys, `cmp_symkeys` on every pair, skipped commits and the note header. Then both
+  decoders get the same damaged bytes and must agree (the same error message, or both
+  accept and encode to exactly those bytes): every truncation of the story and flipped
+  bits 0, 3 and 7 of every byte; header fields; every byte of every section of four
+  indexes set to other values (ten for the story) with the sums written again, which
+  meets at least 20 distinct errors; 3,000 rounds of random damage, resealed or not and
+  cut short, and 300 random byte strings; and 31 contradictions between rows (the
+  twin's list, plus tiers and signals out of range or in the wrong table, and broken
+  string pools, a repeat named before a broken offset). Also the empty index's bytes,
+  ids of two lengths (`Unencodable`), every error message against the twin's
+  `Display`, the twin's `strings_are_named_by_position`, the time casts at the ends of
+  `i64`, and `run_from` from six starting commits of every index, with the keys.
+
+Planting two bugs in `decode` (a broken string named before an earlier repeat, and tier
+4 accepted) failed 2 tests, both differential.
+
 ## Library gaps
 
 - **No verified sort in `std`.** An O(n log n) `sort_by` with a contract (sorted, a
@@ -308,6 +388,7 @@ Planting a bug in `?` of a `CODEOWNERS` pattern, and dropping the `//` test of
   positions) and `mem`.
 - `specs/Graph.antt`: `stamps_of`, the stamps of a graph's rows. `specs/Walks.antt`:
   `unseen`.
+- `specs/Codec.antt`: `le32`, `fnv_step`, `fnv_from`, `fnv`.
 - `specs/Contrib.antt`: `kind_code`, `kind_name`, `has`, `combine`, `Each`, `TrailerRow`.
   `specs/Glob.antt`: `Segment`, `Segments`, `NoStar`. `specs/Owners.antt`: `row_count`.
 - `proofs/Signals.antt`: `each_snoc`. `proofs/Text.antt`: `segments-snoc`,
@@ -318,7 +399,8 @@ Planting a bug in `?` of a `CODEOWNERS` pattern, and dropping the `//` test of
   `determined`.
 - `proofs/Invariants.antt`: the invariant and measure of every loop.
 - `proofs/Lib.antt`: the default tactic, and the answers it leaves: the binary search
-  in `place` and the clauses of `insert_sorted`, `insert_new`, `holds_at` and `stamp_at`.
+  in `place`, the clauses of `insert_sorted`, `insert_new`, `holds_at` and `stamp_at`, and
+  `decode`'s people clause.
 
 ## Size and build time
 

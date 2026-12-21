@@ -1,0 +1,1080 @@
+//! The index as bytes, and back: the twin's `codec.rs`, the same bytes for the same rows.
+//!
+//! One file: a header, a table of sections, the sections. All integers are little-endian
+//! and every row has a fixed width, so a reader can address a row without parsing the
+//! ones before it.
+//!
+//! ```text
+//!   0  magic       8 bytes  "EXOHIST1"
+//!   8  version     u32      1
+//!  12  parser_set  u32      the rules the rows were written with (model::PARSER_SET)
+//!  16  extractor   u32      the symbol extractor's tag
+//!  20  hash_len    u32      bytes of an object id: 20 or 32
+//!  24  max_text    u64      max_text_bytes
+//!  32  sections    u32      17
+//!  36  reserved    u32      0
+//!  40  per section: len u64, FNV-1a 64 of its bytes
+//!      header_sum  u64      FNV-1a 64 of everything before it
+//!      the sections, in order, with nothing between or after them
+//! ```
+//!
+//! [`decode`] checks everything it can without the repository, in the twin's order, and
+//! fails with the twin's error: the sums, every length, every reference between rows,
+//! the order of every array, every code, and that unused fields are zero. Corrupt input
+//! is an error, never a panic, and nothing is allocated before the header's lengths are
+//! known to add up to the input.
+
+use crate::contrib::{AuthorKind, SIGNAL_GIT_AI_NOTE, signal_code, signal_from_code};
+use crate::graph::{CommitRow, Graph};
+use crate::model::{
+    AttrRow, ChangeRow, ChangeStatus, ContribRow, Index, NoteRows, PARSER_SET, People, Strings, SymKey, Touch,
+    TouchRow, cmp_keys, contrib_count, contribs_of, find_change, then,
+};
+use crate::oid::{Oid, oid_cmp, same_oid};
+use std::cmp::Ordering;
+
+ghost { use Rattle.exo_history_rt.specs.Codec as wire };
+
+/// The format this code writes and reads.
+pub const FORMAT_VERSION: u32 = 1;
+/// The number of sections.
+const SECTIONS: usize = 17;
+/// The header before the section table.
+const HEADER_FIXED: usize = 40;
+/// The whole header: the fixed part, 16 bytes per section, the header sum.
+const HEADER_LEN: usize = 320;
+/// Bytes of one `contrib` row.
+const CONTRIB_WIDTH: usize = 28;
+
+/// Why bytes are not an index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CodecError {
+    /// Shorter than its header says, or longer.
+    Length,
+    Magic,
+    /// A format version this code does not read.
+    Version(u32),
+    /// Written with other rules ([`PARSER_SET`]): build the index again.
+    ParserSet(u32),
+    /// A section's bytes do not match their sum; section 17 is the header.
+    Checksum(usize),
+    /// A value that no index holds; the text says which.
+    Value(&'static str),
+    /// The index holds object ids of two lengths, or rows this format can't count.
+    Unencodable(&'static str),
+}
+
+impl CodecError {
+    /// What the twin's `Display` writes.
+    pub fn message(&self) -> String {
+        let mut out = String::new();
+        out.push_str("history index: ");
+        match self {
+            CodecError::Length => out.push_str("wrong length"),
+            CodecError::Magic => out.push_str("not a history index"),
+            CodecError::Version(v) => {
+                out.push_str("format version ");
+                crate::when::push_digits(&mut out, *v as u64, 1);
+            }
+            CodecError::ParserSet(v) => {
+                out.push_str("written with parser set ");
+                crate::when::push_digits(&mut out, *v as u64, 1);
+            }
+            CodecError::Checksum(s) => {
+                out.push_str("section ");
+                crate::when::push_digits(&mut out, *s as u64, 1);
+                out.push_str(" is damaged");
+            }
+            CodecError::Value(what) => out.push_str(what),
+            CodecError::Unencodable(what) => out.push_str(what),
+        }
+        out
+    }
+}
+
+
+// ---------------------------------------------------------------------------
+// Writing
+// ---------------------------------------------------------------------------
+
+/// The four little-endian bytes of a word.
+fn put_u32(out: &mut Vec<u8>, value: u32)
+    ensures { out.new ≡ out.old ++ wire.le32 value }
+{
+    out.push((value % 256) as u8);
+    out.push((value / 256 % 256) as u8);
+    out.push((value / 65536 % 256) as u8);
+    out.push((value / 16777216) as u8);
+}
+
+/// The eight little-endian bytes of a double word.
+fn put_u64(out: &mut Vec<u8>, value: u64) {
+    put_u32(out, (value % 4294967296) as u32);
+    put_u32(out, (value / 4294967296) as u32);
+}
+
+/// The bits of an `i64` as a `u64`: `value as u64` in the twin.
+pub(crate) fn wrap_i64(value: i64) -> u64 {
+    if value >= 0 {
+        value as u64
+    } else {
+        // 2^64 + value: -(value + 1) is at most i64::MAX.
+        0xffff_ffff_ffff_ffff - ((-(value + 1)) as u64)
+    }
+}
+
+/// The `i64` with these bits: `value as i64` in the twin.
+pub(crate) fn unwrap_i64(value: u64) -> i64 {
+    if value <= 0x7fff_ffff_ffff_ffff {
+        value as i64
+    } else {
+        // value - 2^64, which is -(2^64 - 1 - value) - 1.
+        -((0xffff_ffff_ffff_ffff - value) as i64) - 1
+    }
+}
+
+/// FNV-1a, 64 bits.
+pub fn fnv1a(bytes: &[u8]) -> u64
+    ensures { result ≡ wire.fnv bytes.now }
+{
+    let mut hash: u64 = 14695981039346656037;
+    for &byte in bytes {
+        hash = (hash ^ (byte as u64)).wrapping_mul(1099511628211);
+    }
+    hash
+}
+
+/// An id when there is one, `hash_len` zero bytes when not.
+fn put_oid(out: &mut Vec<u8>, oid: Option<Oid>, hash_len: usize) -> Result<(), CodecError> {
+    match oid {
+        Some(oid) => {
+            if oid.len() != hash_len {
+                return Err(CodecError::Unencodable("object ids of two lengths"));
+            }
+            out.extend_from_slice(oid.as_bytes());
+        }
+        None => {
+            'zeros: for _ in 0..hash_len {
+                out.push(0);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn put_u32s(out: &mut Vec<u8>, values: &[u32]) {
+    for value in values {
+        put_u32(out, *value);
+    }
+}
+
+fn put_bytes(out: &mut Vec<u8>, values: &[u8]) {
+    out.extend_from_slice(values);
+}
+
+/// Bit `bit` when `field` is there.
+fn flag(field: Option<u32>, bit: u8) -> u8 {
+    match field {
+        Some(_) => bit,
+        None => 0,
+    }
+}
+
+fn or_zero(field: Option<u32>) -> u32 {
+    match field {
+        Some(id) => id,
+        None => 0,
+    }
+}
+
+fn put_contribs(out: &mut Vec<u8>, rows: &[ContribRow]) {
+    for row in rows {
+        put_u32(out, row.commit);
+        put_u32(out, row.ord);
+        out.push(row.kind.code());
+        out.push(row.signal);
+        out.push(row.tier);
+        let present = flag(row.name, 1) | flag(row.email, 2) | flag(row.tool, 4) | flag(row.model, 8);
+        out.push(present);
+        put_u32(out, or_zero(row.name));
+        put_u32(out, or_zero(row.email));
+        put_u32(out, or_zero(row.tool));
+        put_u32(out, or_zero(row.model));
+    }
+}
+
+/// The object id length of an index: that of its first commit, 20 for an empty one.
+fn hash_len_of(index: &Index) -> usize
+    ensures { result ≤ 32 }
+{
+    if index.graph.commits.is_empty() { 20 } else { index.graph.commits[0].oid.len() }
+}
+
+/// "EXOHIST1"
+fn put_magic(out: &mut Vec<u8>) {
+    out.push(b'E');
+    out.push(b'X');
+    out.push(b'O');
+    out.push(b'H');
+    out.push(b'I');
+    out.push(b'S');
+    out.push(b'T');
+    out.push(b'1');
+}
+
+fn is_magic(part: &[u8]) -> bool {
+    part.len() == 8
+        && part[0] == b'E'
+        && part[1] == b'X'
+        && part[2] == b'O'
+        && part[3] == b'H'
+        && part[4] == b'I'
+        && part[5] == b'S'
+        && part[6] == b'T'
+        && part[7] == b'1'
+}
+
+/// The `commits` section: each row's graph part and its [`People`] row.
+fn commits_section(index: &Index, h: usize) -> Result<Vec<u8>, CodecError> {
+    let rows = index.graph.commits.as_slice();
+    if index.people.len() != rows.len() {
+        return Err(CodecError::Unencodable("commit rows without their authors"));
+    }
+    let mut out: Vec<u8> = Vec::new();
+    'rows: for i in 0..rows.len() {
+        let row = rows[i];
+        let who = index.people[i];
+        put_oid(&mut out, Some(row.oid), h)?;
+        put_u32(&mut out, row.parents_end);
+        put_u32(&mut out, who.author_name);
+        put_u32(&mut out, who.author_email);
+        put_u64(&mut out, wrap_i64(who.author_time));
+        put_u32(&mut out, who.committer_name);
+        put_u32(&mut out, who.committer_email);
+        put_u64(&mut out, wrap_i64(row.commit_time));
+        put_u32(&mut out, who.subject);
+    }
+    Ok(out)
+}
+
+fn changes_section(rows: &[ChangeRow], h: usize) -> Result<Vec<u8>, CodecError> {
+    let mut out: Vec<u8> = Vec::new();
+    for row in rows {
+        put_u32(&mut out, row.commit);
+        put_u32(&mut out, row.path);
+        out.push(row.status.code());
+        let mut flags = 0u8;
+        if row.old.is_some() {
+            flags = flags | 1;
+        }
+        if row.new.is_some() {
+            flags = flags | 2;
+        }
+        if row.lines.is_some() {
+            flags = flags | 4;
+        }
+        out.push(flags);
+        put_oid(&mut out, row.old, h)?;
+        put_oid(&mut out, row.new, h)?;
+        let (added, deleted) = match row.lines {
+            Some(counts) => counts,
+            None => (0, 0),
+        };
+        put_u64(&mut out, added);
+        put_u64(&mut out, deleted);
+    }
+    Ok(out)
+}
+
+/// The bytes of an index. The same index always gives the same bytes.
+pub fn encode(index: &Index) -> Result<Vec<u8>, CodecError> {
+    let h = hash_len_of(index);
+    let mut sections: Vec<Vec<u8>> = Vec::new();
+
+    let mut ends: Vec<u8> = Vec::new();
+    put_u32s(&mut ends, index.strings.ends());
+    sections.push(ends);
+    sections.push(index.strings.bytes().to_vec());
+
+    sections.push(commits_section(index, h)?);
+
+    let mut parents: Vec<u8> = Vec::new();
+    for parent in index.graph.parents.as_slice() {
+        put_oid(&mut parents, Some(*parent), h)?;
+    }
+    sections.push(parents);
+
+    let mut by_oid: Vec<u8> = Vec::new();
+    put_u32s(&mut by_oid, index.graph.by_oid.as_slice());
+    sections.push(by_oid);
+
+    let mut chain: Vec<u8> = Vec::new();
+    put_u32s(&mut chain, index.graph.chain.as_slice());
+    sections.push(chain);
+
+    sections.push(changes_section(index.changes.as_slice(), h)?);
+
+    let mut symkeys: Vec<u8> = Vec::new();
+    for key in index.symkeys.as_slice() {
+        put_u32(&mut symkeys, key.path);
+        put_u32(&mut symkeys, key.qname);
+        put_u32(&mut symkeys, key.kind);
+    }
+    sections.push(symkeys);
+
+    let mut sorted: Vec<u8> = Vec::new();
+    put_u32s(&mut sorted, index.symkeys_sorted.as_slice());
+    sections.push(sorted);
+
+    let mut touches: Vec<u8> = Vec::new();
+    for row in index.touches.as_slice() {
+        put_u32(&mut touches, row.commit);
+        put_u32(&mut touches, row.key);
+        touches.push(row.touch.code());
+    }
+    sections.push(touches);
+
+    let mut contribs: Vec<u8> = Vec::new();
+    put_contribs(&mut contribs, index.contribs.as_slice());
+    sections.push(contribs);
+
+    let mut skipped: Vec<u8> = Vec::new();
+    put_u32s(&mut skipped, index.skipped.as_slice());
+    sections.push(skipped);
+
+    let mut meta: Vec<u8> = Vec::new();
+    let mut flags = 0u8;
+    if index.notes.head.is_some() {
+        flags = flags | 1;
+    }
+    if index.notes.skipped.is_some() {
+        flags = flags | 2;
+    }
+    meta.push(flags);
+    put_oid(&mut meta, index.notes.head, h)?;
+    put_oid(&mut meta, index.notes.skipped, h)?;
+    sections.push(meta);
+
+    let mut note_ends: Vec<u8> = Vec::new();
+    put_u32s(&mut note_ends, index.notes.strings.ends());
+    sections.push(note_ends);
+    sections.push(index.notes.strings.bytes().to_vec());
+
+    let mut note_contribs: Vec<u8> = Vec::new();
+    put_contribs(&mut note_contribs, index.notes.contribs.as_slice());
+    sections.push(note_contribs);
+
+    let mut attrs: Vec<u8> = Vec::new();
+    for row in index.notes.attrs.as_slice() {
+        put_u32(&mut attrs, row.commit);
+        put_u32(&mut attrs, row.path);
+        put_u32(&mut attrs, row.start_line);
+        put_u32(&mut attrs, row.end_line);
+        put_u32(&mut attrs, row.contrib_ord);
+    }
+    sections.push(attrs);
+
+    let mut out: Vec<u8> = Vec::new();
+    put_magic(&mut out);
+    put_u32(&mut out, FORMAT_VERSION);
+    put_u32(&mut out, PARSER_SET);
+    put_u32(&mut out, index.extractor);
+    put_u32(&mut out, h as u32);
+    put_u64(&mut out, index.max_text_bytes);
+    put_u32(&mut out, SECTIONS as u32);
+    put_u32(&mut out, 0);
+    for section in sections.as_slice() {
+        put_u64(&mut out, section.len() as u64);
+        put_u64(&mut out, fnv1a(section.as_slice()));
+    }
+    let sum = fnv1a(out.as_slice());
+    put_u64(&mut out, sum);
+    for section in sections.as_slice() {
+        put_bytes(&mut out, section.as_slice());
+    }
+    Ok(out)
+}
+
+// ---------------------------------------------------------------------------
+// Reading
+// ---------------------------------------------------------------------------
+
+/// `n` bytes from `at`, and the place after them.
+fn take<'a>(bytes: &'a [u8], at: &mut usize, n: usize) -> Result<&'a [u8], CodecError>
+    ensures { (s : _) → result ≡ Ok s → length s.now ≡ n }
+{
+    let start = *at;
+    if start > bytes.len() || bytes.len() - start < n {
+        return Err(CodecError::Length);
+    }
+    *at = start + n;
+    Ok(&bytes[start..start + n])
+}
+
+fn read_u8(bytes: &[u8], at: &mut usize) -> Result<u8, CodecError> {
+    let start = *at;
+    if start >= bytes.len() {
+        return Err(CodecError::Length);
+    }
+    *at = start + 1;
+    Ok(bytes[start])
+}
+
+fn read_u32(bytes: &[u8], at: &mut usize) -> Result<u32, CodecError> {
+    let start = *at;
+    if start > bytes.len() || bytes.len() - start < 4 {
+        return Err(CodecError::Length);
+    }
+    *at = start + 4;
+    Ok(bytes[start] as u32
+        + 256 * (bytes[start + 1] as u32)
+        + 65536 * (bytes[start + 2] as u32)
+        + 16777216 * (bytes[start + 3] as u32))
+}
+
+fn read_u64(bytes: &[u8], at: &mut usize) -> Result<u64, CodecError> {
+    let low = read_u32(bytes, at)?;
+    let high = read_u32(bytes, at)?;
+    Ok(low as u64 + 4294967296 * (high as u64))
+}
+
+fn read_oid(bytes: &[u8], at: &mut usize, hash_len: usize) -> Result<Oid, CodecError> {
+    let raw = take(bytes, at, hash_len)?;
+    match Oid::from_raw(raw) {
+        Some(oid) => Ok(oid),
+        None => Err(CodecError::Value("an object id of the wrong length")),
+    }
+}
+
+/// An id that is there when `present`, and all zero bytes when not.
+fn read_opt_oid(bytes: &[u8], at: &mut usize, hash_len: usize, present: bool) -> Result<Option<Oid>, CodecError> {
+    let raw = take(bytes, at, hash_len)?;
+    if present {
+        return match Oid::from_raw(raw) {
+            Some(oid) => Ok(Some(oid)),
+            None => Err(CodecError::Value("an object id of the wrong length")),
+        };
+    }
+    for b in raw {
+        if *b != 0 {
+            return Err(CodecError::Value("bytes in an absent object id"));
+        }
+    }
+    Ok(None)
+}
+
+/// How many rows of `width` bytes a section holds; it must hold only whole rows.
+fn rows(section: &[u8], width: usize) -> Result<usize, CodecError>
+    ensures { (n : ℕ) → result ≡ Ok n → n * width ≡ length section.now }
+{
+    if width == 0 || section.len() % width != 0 {
+        return Err(CodecError::Value("a section that is not whole rows"));
+    }
+    Ok(section.len() / width)
+}
+
+fn read_u32s(section: &[u8]) -> Result<Vec<u32>, CodecError> {
+    let n = rows(section, 4)?;
+    let mut at: usize = 0;
+    let mut out: Vec<u32> = Vec::new();
+    'words: for _ in 0..n {
+        out.push(read_u32(section, &mut at)?);
+    }
+    Ok(out)
+}
+
+/// Where the first string equal to an earlier one is, among the `spans` of `bytes`: the
+/// twin's `HashSet`, in one sort.
+fn first_repeat(bytes: &[u8], spans: &[(usize, usize)]) -> Option<usize> {
+    let mut keyed: Vec<(Vec<u8>, usize)> = Vec::new();
+    'key: for i in 0..spans.len() {
+        let (start, end) = spans[i];
+        if start <= end && end <= bytes.len() {
+            keyed.push((bytes[start..end].to_vec(), i));
+        }
+    }
+    keyed.sort_unstable();
+    let mut first: Option<usize> = None;
+    'scan: for k in 1..keyed.len() {
+        // Equal texts sort by position, so the second of a run is its first repeat.
+        if keyed[k].0 == keyed[k - 1].0 && (k < 2 || keyed[k - 1].0 != keyed[k - 2].0) {
+            let at = keyed[k].1;
+            first = match first {
+                Some(best) => Some(if at < best { at } else { best }),
+                None => Some(at),
+            };
+        }
+    }
+    first
+}
+
+/// A string pool: offsets that rise to the end of the bytes, UTF-8 between them, and no
+/// string twice.
+fn read_strings(ends: &[u8], bytes: &[u8]) -> Result<Strings, CodecError> {
+    let ends = read_u32s(ends)?;
+    if bytes.len() > 0xffff_ffff {
+        return Err(CodecError::Value("a string pool over 4 GiB"));
+    }
+    // The first fault in the order the twin meets it: a repeat or a broken string.
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    let mut fault: Option<&'static str> = None;
+    let mut start: usize = 0;
+    'strings: for i in 0..ends.len() {
+        let end = ends[i] as usize;
+        if end < start {
+            fault = Some("string offsets that run backwards");
+            break 'strings;
+        }
+        if end > bytes.len() {
+            fault = Some("a string past the end of its pool");
+            break 'strings;
+        }
+        if std::str::from_utf8(&bytes[start..end]).is_err() {
+            fault = Some("a string that is not UTF-8");
+            break 'strings;
+        }
+        spans.push((start, end));
+        start = end;
+    }
+    if first_repeat(bytes, spans.as_slice()).is_some() {
+        return Err(CodecError::Value("a string stored twice"));
+    }
+    if let Some(what) = fault {
+        return Err(CodecError::Value(what));
+    }
+    if start != bytes.len() {
+        return Err(CodecError::Value("bytes after the last string"));
+    }
+    Ok(Strings { bytes: bytes.to_vec(), ends })
+}
+
+fn opt_id(present: bool, id: u32, strings: usize) -> Result<Option<u32>, CodecError> {
+    if present {
+        if (id as usize) < strings { Ok(Some(id)) } else { Err(CodecError::Value("a string id out of range")) }
+    } else if id == 0 {
+        Ok(None)
+    } else {
+        Err(CodecError::Value("a value in an absent field"))
+    }
+}
+
+/// `contrib` rows: by (commit, ord), `ord` counting on from 0, or, for note rows, from
+/// the number of the commit's trailer rows.
+fn read_contribs(
+    section: &[u8],
+    commits: usize,
+    strings: usize,
+    from_notes: bool,
+    trailers: &[ContribRow],
+) -> Result<Vec<ContribRow>, CodecError> {
+    let n = rows(section, CONTRIB_WIDTH)?;
+    let note_signal = match signal_code(SIGNAL_GIT_AI_NOTE) {
+        Some(code) => code,
+        None => 0xff,
+    };
+    let mut at: usize = 0;
+    let mut out: Vec<ContribRow> = Vec::new();
+    'rows: for _ in 0..n {
+        let commit = read_u32(section, &mut at)?;
+        let ord = read_u32(section, &mut at)?;
+        let kind = match AuthorKind::from_code(read_u8(section, &mut at)?) {
+            Some(kind) => kind,
+            None => return Err(CodecError::Value("an author kind that does not exist")),
+        };
+        let signal = read_u8(section, &mut at)?;
+        let tier = read_u8(section, &mut at)?;
+        let present = read_u8(section, &mut at)?;
+        if (commit as usize) >= commits {
+            return Err(CodecError::Value("a contrib row of a commit that does not exist"));
+        }
+        if signal_from_code(signal).is_none() || (signal == note_signal) != from_notes {
+            return Err(CodecError::Value("a signal in the wrong place"));
+        }
+        if tier < 1 || tier > 3 || present > 15 {
+            return Err(CodecError::Value("a tier or a flag that does not exist"));
+        }
+        let name = opt_id(present & 1 != 0, read_u32(section, &mut at)?, strings)?;
+        let email = opt_id(present & 2 != 0, read_u32(section, &mut at)?, strings)?;
+        let tool = opt_id(present & 4 != 0, read_u32(section, &mut at)?, strings)?;
+        let model = opt_id(present & 8 != 0, read_u32(section, &mut at)?, strings)?;
+        // The ord after the last row's, when it is the same commit's (and not u32::MAX).
+        let mut next: Option<u32> = None;
+        if !out.is_empty() {
+            let last = out[out.len() - 1];
+            if last.commit > commit {
+                return Err(CodecError::Value("contrib rows out of order"));
+            }
+            if last.commit == commit && last.ord < 0xffff_ffff {
+                next = Some(last.ord + 1);
+            }
+        }
+        let expected = match next {
+            Some(next) => next,
+            // The first row of a commit: note rows follow its trailer rows.
+            None => {
+                if from_notes {
+                    let count = contrib_count(trailers, commit);
+                    (count % 4294967296) as u32
+                } else {
+                    0
+                }
+            }
+        };
+        if ord != expected {
+            return Err(CodecError::Value("contrib rows that do not count up"));
+        }
+        out.push(ContribRow { commit, ord, kind, name, email, tool, model, signal, tier });
+    }
+    Ok(out)
+}
+
+/// One entry per row, each a row number. Uniqueness comes from the order checks after.
+fn check_permutation(what: &'static str, ids: &[u32], n: usize) -> Result<(), CodecError> {
+    if ids.len() != n {
+        return Err(CodecError::Value(what));
+    }
+    for id in ids {
+        if (*id as usize) >= n {
+            return Err(CodecError::Value(what));
+        }
+    }
+    Ok(())
+}
+
+/// The commit rows: the graph part, the [`People`] part, and where the parents end.
+fn read_commits(
+    section: &[u8],
+    h: usize,
+    n_parents: usize,
+    n_strings: usize,
+) -> Result<(Vec<CommitRow>, Vec<People>), CodecError>
+    requires { h ≤ 32 }
+    ensures { (x : _) → result ≡ Ok x → length x.0 ≡ length x.1 }
+{
+    let n = rows(section, h + 40)?;
+    let mut at: usize = 0;
+    let mut commits: Vec<CommitRow> = Vec::new();
+    let mut people: Vec<People> = Vec::new();
+    let mut parents_end: u32 = 0;
+    'rows: for _ in 0..n {
+        let oid = read_oid(section, &mut at, h)?;
+        let ends = read_u32(section, &mut at)?;
+        let author_name = read_u32(section, &mut at)?;
+        let author_email = read_u32(section, &mut at)?;
+        let author_time = unwrap_i64(read_u64(section, &mut at)?);
+        let committer_name = read_u32(section, &mut at)?;
+        let committer_email = read_u32(section, &mut at)?;
+        let commit_time = unwrap_i64(read_u64(section, &mut at)?);
+        let subject = read_u32(section, &mut at)?;
+        if ends < parents_end || ends as usize > n_parents {
+            return Err(CodecError::Value("parent offsets that run backwards or past the end"));
+        }
+        parents_end = ends;
+        if author_name as usize >= n_strings
+            || author_email as usize >= n_strings
+            || committer_name as usize >= n_strings
+            || committer_email as usize >= n_strings
+            || subject as usize >= n_strings
+        {
+            return Err(CodecError::Value("a string id out of range"));
+        }
+        commits.push(CommitRow { oid, parents_end: ends, commit_time });
+        people.push(People { author_name, author_email, author_time, committer_name, committer_email, subject });
+    }
+    if parents_end as usize != n_parents {
+        return Err(CodecError::Value("parents that belong to no commit"));
+    }
+    Ok((commits, people))
+}
+
+/// The chain: each commit's first parent is the commit before it, and the oldest is a
+/// root or has a first parent the index does not hold.
+fn check_chain(graph: &Graph, chain: &[u32]) -> Result<(), CodecError> {
+    let n = graph.commits.len();
+    'links: for i in 0..chain.len() {
+        if chain[i] as usize >= n {
+            return Err(CodecError::Value("a chain entry that is no commit"));
+        }
+        let parents = graph.parents_of(chain[i]);
+        if i == 0 {
+            if !parents.is_empty() && graph.commit_seq(&parents[0]).is_some() {
+                return Err(CodecError::Value("a chain that does not start at its oldest commit"));
+            }
+        } else {
+            let before = chain[i - 1] as usize;
+            if before >= n || parents.is_empty() || !same_oid(&parents[0], &graph.commits[before].oid) {
+                return Err(CodecError::Value("a chain that does not follow first parents"));
+            }
+        }
+    }
+    if chain.is_empty() != (n == 0) {
+        return Err(CodecError::Value("commits without a chain, or a chain without commits"));
+    }
+    Ok(())
+}
+
+/// Whether a change's sides fit its status: added has only a new side, deleted only an
+/// old one, the others both.
+fn sides_fit(status: ChangeStatus, old: &Option<Oid>, new: &Option<Oid>) -> bool {
+    match status {
+        ChangeStatus::Added => old.is_none() && new.is_some(),
+        ChangeStatus::Deleted => old.is_some() && new.is_none(),
+        ChangeStatus::Modified => old.is_some() && new.is_some(),
+        ChangeStatus::TypeChanged => old.is_some() && new.is_some(),
+    }
+}
+
+/// `change` rows: by (commit, path), each status with the sides it has.
+fn read_changes(
+    section: &[u8],
+    h: usize,
+    n_commits: usize,
+    strings: &Strings,
+) -> Result<Vec<ChangeRow>, CodecError>
+    requires { h ≤ 32 }
+{
+    let n_strings = strings.len();
+    let n = rows(section, 26 + 2 * h)?;
+    let mut at: usize = 0;
+    let mut changes: Vec<ChangeRow> = Vec::new();
+    'rows: for _ in 0..n {
+        let commit = read_u32(section, &mut at)?;
+        let path = read_u32(section, &mut at)?;
+        let status = match ChangeStatus::from_code(read_u8(section, &mut at)?) {
+            Some(status) => status,
+            None => return Err(CodecError::Value("a change status that does not exist")),
+        };
+        let flags = read_u8(section, &mut at)?;
+        if flags > 7 {
+            return Err(CodecError::Value("a change flag that does not exist"));
+        }
+        let old = read_opt_oid(section, &mut at, h, flags & 1 != 0)?;
+        let new = read_opt_oid(section, &mut at, h, flags & 2 != 0)?;
+        let added = read_u64(section, &mut at)?;
+        let deleted = read_u64(section, &mut at)?;
+        let lines = if flags & 4 != 0 {
+            Some((added, deleted))
+        } else if added == 0 && deleted == 0 {
+            None
+        } else {
+            return Err(CodecError::Value("line counts in a change that has none"));
+        };
+        if commit as usize >= n_commits || path as usize >= n_strings {
+            return Err(CodecError::Value("a change of a commit or a path that does not exist"));
+        }
+        if !sides_fit(status, &old, &new) {
+            return Err(CodecError::Value("a change whose sides do not fit its status"));
+        }
+        if !changes.is_empty() {
+            let last = changes[changes.len() - 1];
+            let in_order = last.commit < commit
+                || (last.commit == commit
+                    && strings.get(last.path).as_bytes().cmp(strings.get(path).as_bytes()) == Ordering::Less);
+            if !in_order {
+                return Err(CodecError::Value("change rows out of order"));
+            }
+        }
+        changes.push(ChangeRow { commit, path, status, old, new, lines });
+    }
+    Ok(changes)
+}
+
+fn read_symkeys(section: &[u8], n_strings: usize) -> Result<Vec<SymKey>, CodecError> {
+    let n = rows(section, 12)?;
+    let mut at: usize = 0;
+    let mut keys: Vec<SymKey> = Vec::new();
+    'rows: for _ in 0..n {
+        let path = read_u32(section, &mut at)?;
+        let qname = read_u32(section, &mut at)?;
+        let kind = read_u32(section, &mut at)?;
+        if path as usize >= n_strings || qname as usize >= n_strings || kind as usize >= n_strings {
+            return Err(CodecError::Value("a string id out of range"));
+        }
+        keys.push(SymKey { path, qname, kind });
+    }
+    Ok(keys)
+}
+
+/// `sym_touch` rows: by (commit, key); keys are numbered by first touch; the path changed.
+fn read_touches(
+    section: &[u8],
+    n_commits: usize,
+    strings: &Strings,
+    symkeys: &[SymKey],
+    changes: &[ChangeRow],
+) -> Result<Vec<TouchRow>, CodecError> {
+    let n_keys = symkeys.len();
+    let n = rows(section, 9)?;
+    let mut at: usize = 0;
+    let mut touches: Vec<TouchRow> = Vec::new();
+    let mut next_new_key: usize = 0;
+    'rows: for _ in 0..n {
+        let commit = read_u32(section, &mut at)?;
+        let key = read_u32(section, &mut at)?;
+        let touch = match Touch::from_code(read_u8(section, &mut at)?) {
+            Some(touch) => touch,
+            None => return Err(CodecError::Value("a touch that does not exist")),
+        };
+        if commit as usize >= n_commits || key as usize >= n_keys {
+            return Err(CodecError::Value("a touch of a commit or a symbol that does not exist"));
+        }
+        if !touches.is_empty() {
+            let last = touches[touches.len() - 1];
+            if !(last.commit < commit || (last.commit == commit && last.key < key)) {
+                return Err(CodecError::Value("touch rows out of order"));
+            }
+        }
+        if key as usize == next_new_key {
+            next_new_key += 1;
+        } else if key as usize > next_new_key {
+            return Err(CodecError::Value("symbol keys that are not numbered by first touch"));
+        }
+        let path = strings.get(symkeys[key as usize].path);
+        if find_change(strings, changes, commit, path).is_none() {
+            return Err(CodecError::Value("a touch in a path the commit did not change"));
+        }
+        touches.push(TouchRow { commit, key, touch });
+    }
+    if next_new_key != n_keys {
+        return Err(CodecError::Value("a symbol key no commit touched"));
+    }
+    Ok(touches)
+}
+
+/// `attr` rows: by (commit, path, start line), each a line range of a note row.
+fn read_attrs(
+    section: &[u8],
+    n_commits: usize,
+    strings: &Strings,
+    contribs: &[ContribRow],
+) -> Result<Vec<AttrRow>, CodecError> {
+    let n = rows(section, 20)?;
+    let mut at: usize = 0;
+    let mut attrs: Vec<AttrRow> = Vec::new();
+    'rows: for _ in 0..n {
+        let commit = read_u32(section, &mut at)?;
+        let path = read_u32(section, &mut at)?;
+        let start_line = read_u32(section, &mut at)?;
+        let end_line = read_u32(section, &mut at)?;
+        let contrib_ord = read_u32(section, &mut at)?;
+        if commit as usize >= n_commits || path as usize >= strings.len() {
+            return Err(CodecError::Value("an attr row of a commit or a path that does not exist"));
+        }
+        if start_line == 0 || start_line > end_line {
+            return Err(CodecError::Value("an attr row that is not a line range"));
+        }
+        if !attrs.is_empty() {
+            let last = attrs[attrs.len() - 1];
+            let order = then(
+                if last.commit < commit {
+                    Ordering::Less
+                } else if last.commit > commit {
+                    Ordering::Greater
+                } else {
+                    Ordering::Equal
+                },
+                then(
+                    strings.get(last.path).as_bytes().cmp(strings.get(path).as_bytes()),
+                    if last.start_line < start_line {
+                        Ordering::Less
+                    } else if last.start_line > start_line {
+                        Ordering::Greater
+                    } else {
+                        Ordering::Equal
+                    },
+                ),
+            );
+            if order != Ordering::Less {
+                return Err(CodecError::Value("attr rows out of order"));
+            }
+        }
+        let mut found = false;
+        for contrib in contribs_of(contribs, commit) {
+            if contrib.ord == contrib_ord {
+                found = true;
+            }
+        }
+        if !found {
+            return Err(CodecError::Value("an attr row of a contributor that does not exist"));
+        }
+        attrs.push(AttrRow { commit, path, start_line, end_line, contrib_ord });
+    }
+    Ok(attrs)
+}
+
+/// The parents section: `n` ids.
+fn read_parents(section: &[u8], h: usize, n: usize) -> Result<Vec<Oid>, CodecError> {
+    let mut parents: Vec<Oid> = Vec::new();
+    let mut at: usize = 0;
+    'parents: for _ in 0..n {
+        parents.push(read_oid(section, &mut at, h)?);
+    }
+    Ok(parents)
+}
+
+/// `by_oid` names commits whose ids rise strictly.
+fn check_by_oid(commits: &[CommitRow], by_oid: &[u32]) -> Result<(), CodecError> {
+    let n = commits.len();
+    'by_oid: for i in 1..by_oid.len() {
+        let a = by_oid[i - 1] as usize;
+        let b = by_oid[i] as usize;
+        if a >= n || b >= n || oid_cmp(&commits[a].oid, &commits[b].oid) != Ordering::Less {
+            return Err(CodecError::Value("an id lookup out of order, or a commit stored twice"));
+        }
+    }
+    Ok(())
+}
+
+/// `symkeys_sorted` names keys whose texts rise strictly.
+fn check_sorted(strings: &Strings, symkeys: &[SymKey], sorted: &[u32]) -> Result<(), CodecError> {
+    let n = symkeys.len();
+    'sorted: for i in 1..sorted.len() {
+        let a = sorted[i - 1] as usize;
+        let b = sorted[i] as usize;
+        if a >= n || b >= n || cmp_keys(strings, &symkeys[a], &symkeys[b]) != Ordering::Less {
+            return Err(CodecError::Value("a symbol lookup out of order, or a symbol key stored twice"));
+        }
+    }
+    Ok(())
+}
+
+/// The skipped commits rise strictly and are commits.
+fn check_skipped(skipped: &[u32], n_commits: usize) -> Result<(), CodecError> {
+    'skipped: for i in 0..skipped.len() {
+        if skipped[i] as usize >= n_commits || (i > 0 && skipped[i - 1] >= skipped[i]) {
+            return Err(CodecError::Value("skipped commits out of order or out of range"));
+        }
+    }
+    Ok(())
+}
+
+/// Reads an index back, checking all of it.
+pub fn decode(bytes: &[u8]) -> Result<Index, CodecError>
+    ensures { (i : _) → result ≡ Ok i → length i.people ≡ length i.graph.commits }
+{
+    let mut at: usize = 0;
+    if !is_magic(take(bytes, &mut at, 8)?) {
+        return Err(CodecError::Magic);
+    }
+    let version = read_u32(bytes, &mut at)?;
+    if version != FORMAT_VERSION {
+        return Err(CodecError::Version(version));
+    }
+    let parser_set = read_u32(bytes, &mut at)?;
+    if parser_set != PARSER_SET {
+        return Err(CodecError::ParserSet(parser_set));
+    }
+    let extractor = read_u32(bytes, &mut at)?;
+    let h = read_u32(bytes, &mut at)? as usize;
+    if h != 20 && h != 32 {
+        return Err(CodecError::Value("an object id length that is not 20 or 32"));
+    }
+    let max_text_bytes = read_u64(bytes, &mut at)?;
+    if read_u32(bytes, &mut at)? as usize != SECTIONS || read_u32(bytes, &mut at)? != 0 {
+        return Err(CodecError::Value("a header this version does not write"));
+    }
+    let mut lens: Vec<usize> = Vec::new();
+    let mut sums: Vec<u64> = Vec::new();
+    let mut total: usize = HEADER_LEN;
+    'table: for _ in 0..SECTIONS {
+        let len = read_u64(bytes, &mut at)? as usize;
+        let sum = read_u64(bytes, &mut at)?;
+        if len > 0xffff_ffff_ffff_ffff - total {
+            return Err(CodecError::Length);
+        }
+        total = total + len;
+        lens.push(len);
+        sums.push(sum);
+    }
+    let summed = at;
+    let header_sum = read_u64(bytes, &mut at)?;
+    if summed > bytes.len() || fnv1a(&bytes[..summed]) != header_sum {
+        return Err(CodecError::Checksum(SECTIONS));
+    }
+    // The header's lengths must add up to the input before any section is read, so
+    // nothing below allocates more than the input holds.
+    if total != bytes.len() {
+        return Err(CodecError::Length);
+    }
+    let mut sections: Vec<&[u8]> = Vec::new();
+    'sections: for i in 0..lens.len() {
+        let section = take(bytes, &mut at, lens[i])?;
+        if i >= sums.len() || fnv1a(section) != sums[i] {
+            return Err(CodecError::Checksum(i));
+        }
+        sections.push(section);
+    }
+    if sections.len() != SECTIONS {
+        return Err(CodecError::Length);
+    }
+
+    let strings = read_strings(sections[0], sections[1])?;
+    let n_strings = strings.len();
+
+    // commits and parents
+    rows(sections[2], h + 40)?;
+    let n_parents = rows(sections[3], h)?;
+    let (commits, people) = read_commits(sections[2], h, n_parents, n_strings)?;
+    let n_commits = commits.len();
+    let parents = read_parents(sections[3], h, n_parents)?;
+
+    // by_oid: every commit once, ids strictly ascending
+    let by_oid = read_u32s(sections[4])?;
+    check_permutation("an id lookup that is not one entry per commit", by_oid.as_slice(), n_commits)?;
+    check_by_oid(commits.as_slice(), by_oid.as_slice())?;
+    let mut graph = Graph { commits, parents, by_oid, chain: Vec::new() };
+
+    let chain = read_u32s(sections[5])?;
+    check_chain(&graph, chain.as_slice())?;
+    graph.chain = chain;
+
+    let changes = read_changes(sections[6], h, n_commits, &strings)?;
+
+    // symkeys and their sorted lookup
+    let symkeys = read_symkeys(sections[7], n_strings)?;
+    let n_keys = symkeys.len();
+    let sorted = read_u32s(sections[8])?;
+    check_permutation("a symbol lookup that is not one entry per key", sorted.as_slice(), n_keys)?;
+    check_sorted(&strings, symkeys.as_slice(), sorted.as_slice())?;
+
+    let touches = read_touches(sections[9], n_commits, &strings, symkeys.as_slice(), changes.as_slice())?;
+
+    let contribs = read_contribs(sections[10], n_commits, n_strings, false, &[])?;
+
+    let skipped = read_u32s(sections[11])?;
+    check_skipped(skipped.as_slice(), n_commits)?;
+
+    // notes
+    let meta = sections[12];
+    if meta.len() != 1 + 2 * h {
+        return Err(CodecError::Value("a notes header of the wrong length"));
+    }
+    let mut m_at: usize = 0;
+    let flags = read_u8(meta, &mut m_at)?;
+    if flags > 2 {
+        // Rows describe a notes commit, or it was skipped: never both.
+        return Err(CodecError::Value("a notes flag that does not exist"));
+    }
+    let head = read_opt_oid(meta, &mut m_at, h, flags & 1 != 0)?;
+    let skipped_notes = read_opt_oid(meta, &mut m_at, h, flags & 2 != 0)?;
+    let note_strings = read_strings(sections[13], sections[14])?;
+    let note_contribs = read_contribs(sections[15], n_commits, note_strings.len(), true, contribs.as_slice())?;
+    let attrs = read_attrs(sections[16], n_commits, &note_strings, note_contribs.as_slice())?;
+    if head.is_none() && (!note_contribs.is_empty() || !note_strings.is_empty()) {
+        return Err(CodecError::Value("note rows without the notes commit they describe"));
+    }
+    Ok(Index {
+        max_text_bytes,
+        extractor,
+        strings,
+        graph,
+        people,
+        changes,
+        symkeys,
+        symkeys_sorted: sorted,
+        touches,
+        contribs,
+        skipped,
+        notes: NoteRows { head, skipped: skipped_notes, strings: note_strings, contribs: note_contribs, attrs },
+    })
+}

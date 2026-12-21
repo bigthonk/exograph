@@ -101,7 +101,7 @@ fn days_in_month(year: u64, month: u64) -> u64
 }
 
 /// Adds the decimal digits of `n` to `out`, with zeros in front to make `width` of them.
-fn push_digits(out: &mut String, n: u64, width: usize) {
+pub(crate) fn push_digits(out: &mut String, n: u64, width: usize) {
     let mut digits: Vec<u8> = Vec::new();
     let mut rest = n;
     'digits: while rest > 0 {
