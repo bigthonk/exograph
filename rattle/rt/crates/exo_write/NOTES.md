@@ -11,14 +11,24 @@ The twin does not depend on `exo_text`.
 The folder is `exo_write` and the Bazel target is `exo_write_rt`, so the proved
 build is `bazel build //rt/crates/exo_write:exo_write_rt`.
 
+## Layout
+
+Every source file is the twin's file renamed to `.rt` with `#![dialect(Rust)]`,
+as `rattle/CONVENTIONS.md` plans. Nothing in this crate is plain Rattle. The
+dialect keeps overflow and bad indices as panics, and the functions stay
+unconfined, so none is `#[total]`. Contracts sit on `check_note_path` and
+`insert_block`. The differential tests compile this crate and the twin separately
+and call both. They catch a dialect or contract edit that changes an answer.
+They do not compare two independent implementations.
+
 ## Done
 
 - Same public API as the Rust twin.
 - Twin unit tests ported as `#[test]` functions, including crash, hostile, lock,
   log, author and property tests.
 - Differential tests compare path checks, `insert_block`, temporary names,
-  validators, `new_note_head`, `write_atomically` on disk, a successful append,
-  and a refused escape path with the twin.
+  validators, `new_note_head`, `write_atomically` on disk, a leftover temporary,
+  a failed write, a successful append, and a refused escape path with the twin.
 - `check_note_path` keeps the twin's checks and adds whole-path checks that the
   segment loop already implies (`../`, `./`, a leading `-`, `/../`, `/./`, `//`,
   `/-`, and a trailing `.md`). Accepted and refused paths, and the error text,
@@ -34,34 +44,44 @@ build is `bazel build //rt/crates/exo_write:exo_write_rt`.
 - `check_note_path`: an `Ok` result means `specs.confined_note_path`. The path is
   non-empty, at most 1024 bytes, does not start with `/` or `-`, does not start
   with `../` or `./`, contains none of `/../`, `/./`, `//` or `/-`, and ends with
-  `.md`. So an accepted path is relative, stays inside the vault as text, and
+  `.md`. So an accepted path is relative, has no `..`, `.` or empty segment, and
   names a `.md` file.
 - `insert_block`: the offset is within the original, the result is longer by the
-  inserted length, and `specs.one_run` holds: bytes before the offset and after
-  the original offset are unchanged. No existing byte of the note is rewritten.
+  inserted length, and `specs.one_run` holds. The result is the original prefix,
+  then the inserted slice, then the original suffix. Bytes outside that slice
+  are unchanged.
 
 ## Open goals
 
-- Writes are atomic, and no partial state is visible. `write_atomically` creates
-  a temporary file, writes every byte, calls `sync_all`, and only then
-  `rename`s onto the note. That order is in the body. It is not a proved
-  contract: `std::fs::rename` is `#[unconfined]` and states only `panics_only_if`,
-  and `File::rename` states `IsRename` (the syscall), not POSIX replacement.
-  `File::sync_all` has `panics_only_if` and no durability `ensures`. Dialect
-  dependencies are unconfined, so the caller cannot carry an IO log. The crash
-  test `a_temporary_file_never_renamed_is_removed_by_the_next_write_of_that_note`
-  and the differential `write_atomically` test check that a leftover temporary
-  does not change the note, and that a finished write leaves the new bytes and
-  no `.tmp`.
+- The inserted slice equals the rendered heading and lines. `one_run` names the
+  slice by its place and length. It does not say those bytes are the lines the
+  caller passed. The differential `insert_block` test compares the bytes with
+  the twin.
+- Writes of a note are atomic, and a reader of the note sees no partial note.
+  `write_atomically` creates a temporary file, writes every byte, calls
+  `sync_all`, and only then `rename`s onto the note. That order is in the body.
+  It is not a proved contract: `std::fs::rename` is `#[unconfined]` and states
+  only `panics_only_if`, and `File::rename` states `IsRename` (the syscall), not
+  POSIX replacement. `File::sync_all` has no durability `ensures`. Dialect
+  dependencies are unconfined, so the caller cannot carry an IO log.
+- The write log is not atomic. `writelog` appends in place with `write_all`. A
+  cut-short append can leave a torn line. The next append ends that fragment,
+  and readers count it as damaged and skip it
+  (`a_line_cut_short_is_ended_before_the_next_entry_and_counted_as_damaged`).
+- The log entry and the note rename are two steps. A crash between them can
+  leave a log line whose note was not renamed
+  (`a_write_abandoned_after_its_log_line_leaves_the_note_whole_and_the_log_ahead`).
+  The note itself stays whole.
 - After a successful `write_atomically`, a crash keeps the new bytes. That needs
   a durability contract on `sync_all` and on the directory flush.
 - `locate` keeps the resolved file inside the vault and refuses a symbolic link
   on the way. `canonicalize` and `symlink_metadata` have no contracts that name
   the resolved path. The hostile tests cover links.
-- An accepted path is not under `sources/` and not under a hidden directory,
-  including look-alike spellings. Those checks call `looks_like_sources` and
-  `looks_hidden`, whose skeleton tables have no contract. The path tests and the
-  differential corpus refuse `sources/x.md`, `Sources/x.md` and `.hidden/x.md`.
+- An accepted path has no control or invisible character and no backslash, is
+  not under `sources/`, and is not under a hidden directory, including
+  look-alike spellings. The character loop and the skeleton checks have no
+  contract that names those refusals. The path tests and the differential
+  corpus refuse them.
 - Totality of functions that call `exo_access`, `exo_hash`, `exo_json` or
   `exo_vault`. Those crates have `.rs` roots, so their functions are unconfined
   and callers cannot be `#[total]`.
@@ -89,9 +109,9 @@ output base `$HOME/.cache/bz-exo_write_rt`, and the shared disk cache:
 
 - `bazel run //rt/crates/exo_write:exo_write_rt.dev` — trial passes
 - `bazel run //rt/crates/exo_write:exo_write_rt.tests.dev` — trial passes
-- `bazel build //rt/crates/exo_write:exo_write_rt` — proved, 42.6 s
-- `bazel test //rt/crates/exo_write:exo_write_rt_test` — 107 passed, 0 failed
+- `bazel build //rt/crates/exo_write:exo_write_rt` — proved, 40.4 s
+- `bazel test //rt/crates/exo_write:exo_write_rt_test` — 109 passed, 0 failed, 91.3 s
 
 ## Size
 
-13,096 lines of `.rt`, 49 lines of specs, 111 lines of proofs.
+13,148 lines of `.rt`, 52 lines of specs, 129 lines of proofs.

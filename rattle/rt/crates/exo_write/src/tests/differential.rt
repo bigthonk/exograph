@@ -164,6 +164,58 @@ fn write_atomically_matches_the_twin_on_disk() {
 }
 
 #[test]
+fn a_leftover_temporary_does_not_change_the_note_on_either_crate() {
+    let dir = std::env::temp_dir().join(format!(
+        "exo_write_rt-diff-{}-{}",
+        std::process::id(),
+        4
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ours_path = dir.join("ours.md");
+    let twin_path = dir.join("twin.md");
+    std::fs::write(&ours_path, b"kept ours").unwrap();
+    std::fs::write(&twin_path, b"kept twin").unwrap();
+    // A writer killed after the temporary file and before the rename.
+    std::fs::write(dir.join(".ours.md.author-00112233445566ff.tmp"), b"half").unwrap();
+    std::fs::write(dir.join(".twin.md.author-00112233445566ff.tmp"), b"half").unwrap();
+    assert_eq!(std::fs::read(&ours_path).unwrap(), b"kept ours");
+    assert_eq!(std::fs::read(&twin_path).unwrap(), b"kept twin");
+    let mut a = Bytes(1);
+    let mut b = Bytes(1);
+    crate::fsio::write_atomically(&ours_path, b"new content", "author", &mut a).unwrap();
+    exo_write::fsio::write_atomically(&twin_path, b"new content", "author", &mut b).unwrap();
+    assert_eq!(std::fs::read(&ours_path).unwrap(), b"new content");
+    assert_eq!(
+        std::fs::read(&ours_path).unwrap(),
+        std::fs::read(&twin_path).unwrap()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_failed_write_creates_no_note_on_either_crate() {
+    let dir = std::env::temp_dir().join(format!(
+        "exo_write_rt-diff-{}-{}",
+        std::process::id(),
+        5
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let missing = dir.join("no-such-dir").join("note.md");
+    let mut a = Bytes(1);
+    let mut b = Bytes(1);
+    let ours = crate::fsio::write_atomically(&missing, b"new content", "author", &mut a);
+    let twin = exo_write::fsio::write_atomically(&missing, b"new content", "author", &mut b);
+    assert!(ours.is_err(), "{ours:?}");
+    assert!(twin.is_err(), "{twin:?}");
+    assert_eq!(ours.unwrap_err().code(), twin.unwrap_err().code());
+    assert!(!missing.exists());
+    assert!(!dir.join("no-such-dir").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn refused_paths_do_not_escape() {
     for note in ["../x.md", "/etc/passwd.md", "a/../../x.md", "notes/../../x.md"] {
         assert!(check_note_path(note).is_err(), "{note}");

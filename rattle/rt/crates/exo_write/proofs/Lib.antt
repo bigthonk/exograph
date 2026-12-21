@@ -94,10 +94,28 @@ core-insert_block-returns-clause-one_run known =
         ∙ ap (λ n. drop n ((take offset original ++ inserted) ++ drop offset original))
             (sym front_len)
         ∙ drop_left (take offset original ++ inserted) (drop offset original) in
+    let after : drop offset known.borrow-extend_from_slice-3.new
+          ≡ inserted ++ drop offset original =
+        ap (drop offset) whole
+        ∙ ap (λ n. drop n (take offset original ++ (inserted ++ drop offset original)))
+            (sym prefix_len)
+        ∙ drop_left (take offset original) (inserted ++ drop offset original) in
+    let middle : take known.len-10.result (drop offset known.borrow-extend_from_slice-3.new)
+          ≡ inserted =
+        ap (take known.len-10.result) after
+        ∙ ap (λ n. take n (inserted ++ drop offset original)) len_insert
+        ∙ take_left inserted (drop offset original) in
+    let rebuilt : known.borrow-extend_from_slice-3.new
+          ≡ take offset original
+            ++ (take known.len-10.result (drop offset known.borrow-extend_from_slice-3.new)
+                ++ drop offset original) =
+        whole
+        ∙ ap (λ mid. take offset original ++ (mid ++ drop offset original)) (sym middle) in
     ( fits
     , grind (whole, len_insert, lengths, take-append-drop offset original)
     , taken
     , dropped
+    , rebuilt
     )
 
 -- An accepted note path is non-empty, at most 1024 bytes, relative, ends with ".md",
