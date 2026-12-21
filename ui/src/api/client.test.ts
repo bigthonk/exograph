@@ -101,7 +101,7 @@ describe('the generated contract', () => {
 
 describe('what the client refuses to take for an answer', () => {
   it('treats a 200 without JSON as a failure', async () => {
-    for (const body of ['', '<html>proxy page</html>', '42']) {
+    for (const body of ['', '<html>proxy page</html>', '42', '[]', 'null']) {
       const client = createClient({ getToken: () => 't', fetch: respond(200, body) });
       await expect(client.session()).rejects.toMatchObject({ status: 200, code: 'internal' });
     }

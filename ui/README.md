@@ -32,14 +32,14 @@ npm run build          # writes dist/ and dist/embed.rs: `cargo build --features
 Open `http://localhost:5173/#token=<the token>` to sign the dev page in.
 `EXOGRAPH_URL=http://127.0.0.1:9000 npm run dev` points the proxy at another server.
 
-| Script                   | Does                                                                                    |
-| ------------------------ | --------------------------------------------------------------------------------------- |
-| `npm run gen:api`        | Regenerates `src/api/generated.ts` from `docs/contract/api-v1.json` and `tools-v2.json` |
-| `npm run lint`           | Fails if `generated.ts` is out of date, then ESLint (type-checked rules) and Prettier   |
-| `npm run typecheck`      | `tsc` in strict mode, app and scripts                                                   |
-| `npm test`               | Vitest in jsdom: the client, the token, palette matching and keyboard, routing, theme   |
-| `npm run build`          | `vite build`, then `.gz` copies and `dist/licenses.txt` (`scripts/postbuild.mjs`)       |
-| `npm run check:licenses` | Fails if a bundled package has a licence outside the allowlist                          |
+| Script                   | Does                                                                                                                                                   |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `npm run gen:api`        | Regenerates `src/api/generated.ts` from `docs/contract/api-v1.json` and `tools-v2.json`                                                                |
+| `npm run lint`           | Fails if `generated.ts` is out of date, then ESLint (type-checked rules) and Prettier                                                                  |
+| `npm run typecheck`      | `tsc` in strict mode, app and scripts                                                                                                                  |
+| `npm test`               | Vitest in jsdom: the client, the token, palette matching and keyboard, routing, theme                                                                  |
+| `npm run build`          | `vite build`, then `.gz` copies, `dist/licenses.txt` and `dist/embed.rs`, the file list `cargo build --features ui` includes (`scripts/postbuild.mjs`) |
+| `npm run check:licenses` | Fails if a bundled package has a licence outside the allowlist                                                                                         |
 
 ## Layout
 

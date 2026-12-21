@@ -198,10 +198,12 @@ describe('the session', () => {
     });
     // A new link is opened in the tab while the old token's call is out.
     window.sessionStorage.setItem('exograph.token', 'exgui_new');
-    await act(async () => {
+    act(() => {
       refuse?.();
-      await Promise.resolve();
     });
+    // The refused call has settled once the view shows its failure (or, were the newer
+    // token dropped, the sign-in page shows its own alert).
+    await screen.findByRole('alert');
     expect(window.sessionStorage.getItem('exograph.token')).toBe('exgui_new');
     expect(screen.queryByRole('heading', { name: 'Sign in to the inspector' })).toBeNull();
     vi.unstubAllGlobals();

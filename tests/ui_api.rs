@@ -403,7 +403,9 @@ impl Server {
         };
         let mut body = String::new();
         if method == "HEAD" {
-            // An answer to HEAD has no body, whatever its Content-Length says.
+            // An answer to HEAD has no body, whatever its Content-Length says: whatever
+            // comes before the server closes the connection is kept, for a test to see.
+            let _ = reader.read_to_string(&mut body);
         } else if header("transfer-encoding").is_some_and(|v| v.eq_ignore_ascii_case("chunked")) {
             loop {
                 line.clear();
@@ -927,6 +929,7 @@ fn over_http_the_api_refuses_what_is_not_a_json_call() {
         None,
     );
     assert_eq!(head.status, 200);
+    assert_eq!(head.body, "", "HEAD sent a body");
     assert_eq!(head.header("content-type"), get.header("content-type"));
     assert_eq!(
         head.header("content-length"),
@@ -1027,8 +1030,10 @@ fn without_ui_the_server_serves_no_page_and_no_api() {
 fn exograph_ui_answers_what_the_tools_answer_for_its_person() {
     let o = org();
     let root = o.t.root.dir().to_path_buf();
-    // Three people who read and write different vaults; each a server of their own.
-    for (n, who) in CALLERS[..3].iter().enumerate() {
+    // Three people who read and write different vaults; each a server of their own. All
+    // reads come first: a write would have the next server index it in the background
+    // while its answers are compared with a direct session's.
+    for who in &CALLERS[..3] {
         let server = Server::local(&root, who.chain);
         let token = server.token.clone().unwrap();
         let session = server.session(&token).json();
@@ -1067,8 +1072,12 @@ fn exograph_ui_answers_what_the_tools_answer_for_its_person() {
             }
             assert_eq!(body, direct, "{what}");
         }
-        // A write to the person's default vault is theirs, as a human; one to a vault
-        // they do not write is refused and leaves nothing.
+    }
+    // A write to the person's default vault is theirs, as a human; one to a vault they
+    // do not write is refused and leaves nothing.
+    for (n, who) in CALLERS[..3].iter().enumerate() {
+        let server = Server::local(&root, who.chain);
+        let token = server.token.clone().unwrap();
         let note = format!("local-{n}.md");
         let answer = server.api(
             &token,
@@ -1236,20 +1245,25 @@ fn exograph_ui_open_hands_the_browser_a_private_page_not_the_token() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let mut log = BufReader::new(child.stderr.take().unwrap());
-    let mut token = None;
-    let mut line = String::new();
-    while token.is_none() && log.read_line(&mut line).unwrap() > 0 {
-        if let Some(link) = line.split("open this link to use the UI: ").nth(1) {
-            token = link
-                .trim()
-                .split_once("#token=")
-                .map(|(_, t)| t.to_string());
+    let (tx, rx) = channel();
+    let err = child.stderr.take().unwrap();
+    std::thread::spawn(move || {
+        for line in BufReader::new(err).lines() {
+            let Ok(line) = line else { break };
+            let _ = tx.send(line);
         }
-        line.clear();
-    }
-    let token = token.expect("exograph ui prints its link");
+    });
     let deadline = Instant::now() + ANSWER;
+    let token = loop {
+        let Ok(line) = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) else {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("exograph ui printed no link");
+        };
+        if let Some(link) = line.split("open this link to use the UI: ").nth(1) {
+            break link.trim().split_once("#token=").unwrap().1.to_string();
+        }
+    };
     while !opened.exists() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(50));
     }

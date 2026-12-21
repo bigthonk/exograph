@@ -128,7 +128,7 @@ export function createClient(options: ClientOptions): ApiClient {
     }
     if (response.ok) {
       // Every answer of the API is a JSON object; anything else is not an answer.
-      if (typeof parsed === 'object' && parsed !== null) return parsed;
+      if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) return parsed;
       throw new ApiError(response.status, 'internal', 'The server answered without JSON.');
     }
     if (response.status === 401) options.onUnauthorized?.(token);

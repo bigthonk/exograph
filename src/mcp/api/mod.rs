@@ -201,38 +201,13 @@ impl Api {
                 ),
             );
         }
-        let too_large = Error::invalid(
-            "body",
-            format!("the body could not be read, or is larger than {API_BODY_LIMIT} bytes"),
-        );
-        // A body that says it is too large is refused before any of it is read.
         let declared = request
             .headers()
             .get(header::CONTENT_LENGTH)
             .and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
-        if declared.is_some_and(|n| n > API_BODY_LIMIT as u64) {
-            return api_error(StatusCode::PAYLOAD_TOO_LARGE, &too_large);
-        }
-        let body = match Limited::new(request.into_body(), API_BODY_LIMIT)
-            .collect()
-            .await
-        {
-            Ok(body) => body.to_bytes(),
-            Err(_) => return api_error(StatusCode::PAYLOAD_TOO_LARGE, &too_large),
-        };
-        // An empty body is a call without arguments, as `{}`.
-        let arguments: Value = if body.iter().all(u8::is_ascii_whitespace) {
-            json!({})
-        } else {
-            match serde_json::from_slice(&body) {
-                Ok(arguments) => arguments,
-                Err(e) => {
-                    return api_error(
-                        StatusCode::BAD_REQUEST,
-                        &Error::invalid("arguments", format!("not valid JSON: {e}")),
-                    );
-                }
-            }
+        let arguments = match arguments_of(request.into_body(), declared).await {
+            Ok(arguments) => arguments,
+            Err(refused) => return refused,
         };
         let Some(handler) = self.session_handler(&caller.session) else {
             return api_error(
@@ -375,6 +350,42 @@ fn json_answer(status: StatusCode, body: &Value) -> Response<Body> {
     response
 }
 
+/// The arguments of a call: the JSON body, or `{}` for an empty one. A body that says
+/// it is over [`API_BODY_LIMIT`] (`declared`, its `Content-Length`) is refused before
+/// any of it is read, and one that turns out to be over it, as a chunked body may, once
+/// it passes the limit: `413`. A body that is not JSON is `400`.
+async fn arguments_of<B>(body: B, declared: Option<u64>) -> Result<Value, Response<Body>>
+where
+    B: hyper::body::Body,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
+    let too_large = || {
+        api_error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            &Error::invalid(
+                "body",
+                format!("the body could not be read, or is larger than {API_BODY_LIMIT} bytes"),
+            ),
+        )
+    };
+    if declared.is_some_and(|n| n > API_BODY_LIMIT as u64) {
+        return Err(too_large());
+    }
+    let body = match Limited::new(body, API_BODY_LIMIT).collect().await {
+        Ok(body) => body.to_bytes(),
+        Err(_) => return Err(too_large()),
+    };
+    if body.iter().all(u8::is_ascii_whitespace) {
+        return Ok(json!({}));
+    }
+    serde_json::from_slice(&body).map_err(|e| {
+        api_error(
+            StatusCode::BAD_REQUEST,
+            &Error::invalid("arguments", format!("not valid JSON: {e}")),
+        )
+    })
+}
+
 /// `response` as the answer to `HEAD`: its status and headers, the length of the body
 /// it would have sent, and no body.
 async fn without_body(response: Response<Body>) -> Response<Body> {
@@ -414,6 +425,35 @@ fn not_allowed(allow: &'static str) -> Response<Body> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn arguments(body: Vec<u8>, declared: Option<u64>) -> Result<Value, u16> {
+        let body = http_body_util::Full::new(hyper::body::Bytes::from(body));
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(arguments_of(body, declared))
+            .map_err(|refused| refused.status().as_u16())
+    }
+
+    #[test]
+    fn a_body_is_its_arguments_within_the_limit_and_refused_past_it() {
+        assert_eq!(arguments(b"".to_vec(), Some(0)), Ok(json!({})));
+        assert_eq!(arguments(b" \n".to_vec(), None), Ok(json!({})));
+        assert_eq!(
+            arguments(br#"{"query":"x"}"#.to_vec(), None),
+            Ok(json!({"query": "x"}))
+        );
+        assert_eq!(arguments(b"{not json".to_vec(), None), Err(400));
+        // Declared too large: refused unread, whatever the body holds.
+        let limit = API_BODY_LIMIT as u64;
+        assert_eq!(arguments(b"{}".to_vec(), Some(limit + 1)), Err(413));
+        // Not declared (a chunked body): cut off at the limit as it is read.
+        let at_limit = format!("{{\"query\":\"{}\"}}", "a".repeat(API_BODY_LIMIT - 12));
+        assert_eq!(at_limit.len(), API_BODY_LIMIT);
+        assert!(arguments(at_limit.into_bytes(), None).is_ok());
+        let past = vec![b' '; API_BODY_LIMIT + 1];
+        assert_eq!(arguments(past, None), Err(413));
+    }
 
     #[test]
     fn the_api_and_the_pages_split_every_path() {
