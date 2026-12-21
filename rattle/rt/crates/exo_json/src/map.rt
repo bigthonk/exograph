@@ -48,6 +48,7 @@ impl Map {
     #[total]
     pub(crate) fn from_lists(keys: Vec<String>, values: Vec<Value>) -> Map
         ensures { (bound : ℕ) → specs.Below bound values → specs.map_depth result ≤ bound }
+        ensures collects { specs.Collects keys values result }
     {
         let count = keys.len();
         let mut order: Vec<usize> = Vec::with_capacity(count);
@@ -429,20 +430,28 @@ fn compare_keys(keys: &Vec<String>, a: usize, b: usize) -> Ordering {
 }
 
 #[total]
-fn same_key(keys: &[String], a: usize, b: usize) -> bool {
+fn same_key(keys: &[String], a: usize, b: usize) -> bool
+    ensures same {
+        result ≡ true → (key : List ℕ) × (specs.key_at keys.now a ≡ Some key) × (specs.key_at keys.now b ≡ Some key)
+    }
+{
     match (keys.get(a), keys.get(b)) {
         (Some(left), Some(right)) => left.as_str() == right.as_str(),
         _ => false,
     }
 }
 
-/// Whether two neighbours in `order`, which is sorted by key, have the same key.
+/// Whether two neighbours in `order`, which is sorted by key, are two positions with the
+/// same key. (`order` never holds a position twice, but asking costs nothing and makes
+/// the answer `false` for distinct keys whatever `order` is.)
 #[total]
-fn has_repeat(keys: &[String], order: &[usize]) -> bool {
+fn has_repeat(keys: &[String], order: &[usize]) -> bool
+    ensures distinct { specs.Distinct keys.now → result ≡ false }
+{
     let mut previous: Option<usize> = None;
     for &at in order {
         if let Some(before) = previous {
-            if same_key(keys, before, at) {
+            if before != at && same_key(keys, before, at) {
                 return true;
             }
         }

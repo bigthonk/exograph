@@ -27,6 +27,7 @@ impl Number {
     pub fn from_f64(value: f64) -> Option<Number>
         ensures finite { (number : _) → result ≡ Some number → number.repr ≡ types.Float value }
         ensures infinite { result ≡ None → specs.plain_floats.is_finite value ≡ false }
+        ensures checked { (number : _) → result ≡ Some number → specs.plain_floats.is_finite value ≡ true }
     {
         if value.is_finite() {
             Some(Number { repr: Repr::Float(value) })
@@ -36,14 +37,17 @@ impl Number {
     }
 
     /// The parser's integer: a magnitude and a sign. `None` if it doesn't fit an `i64` or
-    /// a `u64`. `-0` is the float `-0.0`, as in `serde_json`.
+    /// a `u64`, and for `-0`, which the parser reads as the float `-0.0`, as `serde_json` does.
     #[total]
-    pub(crate) fn from_parts(negative: bool, magnitude: u64) -> Option<Number> {
+    pub(crate) fn from_parts(negative: bool, magnitude: u64) -> Option<Number>
+        ensures some { (number : _) → result ≡ Some number → specs.int_repr negative magnitude ≡ Some number.repr }
+        ensures none { result ≡ None → specs.int_repr negative magnitude ≡ None }
+    {
         if !negative {
             return Some(Number { repr: Repr::Pos(magnitude) });
         }
         if magnitude == 0 {
-            return Some(Number { repr: Repr::Float(-0.0) });
+            return None;
         }
         if magnitude > 9_223_372_036_854_775_808 {
             return None;

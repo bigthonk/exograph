@@ -6,9 +6,12 @@ use crate::value::Value;
 /// Compact JSON, with no whitespace.
 ///
 /// The text is `specs.Shows` of the value, and its length is `specs.compact_len` of it,
-/// exactly unless the value holds a float, each of which takes at most 64 bytes.
+/// exactly unless the value holds a float, each of which takes at most 64 bytes. For a value
+/// with no float and no repeated key (`specs.Plain`), the grammar reads the text only as the
+/// value, so `parse` gives it back if it accepts the text.
 pub fn to_string(value: &Value) -> String
     ensures shows { specs.Shows value.now result }
+    ensures reparses { (parsed : _) → specs.Plain value.now → specs.Parses result parsed → parsed ≡ value.now }
     ensures bound { length result ≤ specs.compact_len value.now }
     ensures exact { specs.has_float value.now ≡ false → length result ≡ specs.compact_len value.now }
 {
@@ -20,6 +23,7 @@ pub fn to_string(value: &Value) -> String
 /// Compact JSON as bytes.
 pub fn to_vec(value: &Value) -> Vec<u8>
     ensures shows { specs.Shows value.now result }
+    ensures reparses { (parsed : _) → specs.Plain value.now → specs.Parses result parsed → parsed ≡ value.now }
     ensures bound { length result ≤ specs.compact_len value.now }
     ensures exact { specs.has_float value.now ≡ false → length result ≡ specs.compact_len value.now }
 {

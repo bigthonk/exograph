@@ -5,10 +5,10 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 use Rattle.exo_json_rt.crate.given as given
 from Rattle.exo_json_rt.specs use
-    at_pointer, follow, digits_value, index_value, pointer_path, tokens_from, Below, Nested, ShowsList, ShowsPairs, Smaller, escape_bytes, first_unknown, is_known, depth, index_of, keys_of, map_size, same_fields, same_list, shifted, size, values_of
+    ParsesFrom, ClosesFrom, StrBody, run_of, plain_count, digit_count, skip_ws, at_pointer, follow, digits_value, index_value, pointer_path, tokens_from, Below, Nested, ShowsList, ShowsPairs, Smaller, escape_bytes, first_unknown, is_known, depth, index_of, keys_of, map_size, same_fields, same_list, shifted, size, values_of
 from Rattle.exo_json_rt.types use value-Value-list-back
 from Rattle.exo_json_rt.crate.given use
-    map-gather-given, map-impl-Map-from_lists-given, map-impl-Map-position-given, parse-digits-given, parse-literal-given, parse-parse_bytes_with_depth-given,
+    map-gather-given, map-has_repeat-given, map-impl-Map-from_lists-given, map-impl-Map-position-given, parse-digits-given, parse-integer_of-given, parse-literal-given, parse-parse_bytes_with_depth-given,
     parse-skip_plain-given, parse-skip_whitespace-given, parse-string-given, print-write_fields-given,
     print-write_items-given, print-write_decimal-given, value-items_equal-given, map-impl-Map-equals-given,
     map-impl-Map-sort_keys-given, value-pointer_tokens-given, value-parse_index-given, value-impl-Value-pointer-given, value-impl-Value-sort_all_keys-given, map-impl-Map-unknown_key-given, print-write_escaped-given, print-write_with_point-given, print-write_f64-given
@@ -18,41 +18,55 @@ from RattleGenerated.Prelude use usize_bits, ◌^◌, Some, ◌+ℤ◌, [], List
 -- The scanning loops keep the position within the input, and move it on each pass.
 abbrev pub parse-skip_whitespace {𝓁} : parse-skip_whitespace-given {𝓁, _}
 parse-skip_whitespace = record {
-  loop-at = λ now. (now.pos ≤ now.at) × (now.at ≤ length now.bytes.now);
+  loop-at = λ now. (now.pos ≤ now.at) × (now.at ≤ length now.bytes.now)
+    × (skip_ws (drop now.at now.bytes.now) ≡ skip_ws (drop now.pos now.bytes.now));
   loop-at-measure = λ now. length now.bytes - now.at;
 }
 
 abbrev pub parse-skip_plain {𝓁} : parse-skip_plain-given {𝓁, _}
 parse-skip_plain = record {
-  loop-at = λ now. (now.pos ≤ now.at) × (now.at ≤ length now.bytes.now);
+  loop-at = λ now. (now.pos ≤ now.at) × (now.at ≤ length now.bytes.now)
+    × (now.pos + plain_count (drop now.pos now.bytes.now) ≡ now.at + plain_count (drop now.at now.bytes.now));
   loop-at-measure = λ now. length now.bytes - now.at;
 }
 
 abbrev pub parse-digits {𝓁} : parse-digits-given {𝓁, _}
 parse-digits = record {
-  loop-at = λ now. (now.pos < now.at) × (now.at ≤ length now.bytes.now);
+  loop-at = λ now. (now.pos < now.at) × (now.at ≤ length now.bytes.now)
+    × (now.pos + digit_count (drop now.pos now.bytes.now) ≡ now.at + digit_count (drop now.at now.bytes.now));
   loop-at-measure = λ now. length now.bytes - now.at;
 }
 
 abbrev pub parse-string {𝓁} : parse-string-given {𝓁, _}
 parse-string = record {
-  loop-at = λ now. (now.pos < now.at) × (now.at ≤ length now.bytes.now);
+  loop-at = λ now. (now.pos < now.at) × (now.at ≤ length now.bytes.now)
+    × ((o r : List ℕ) → StrBody (drop now.at now.bytes.now) o r → StrBody (drop (now.pos + 1) now.bytes.now) (now.out ++ o) r);
   loop-at-measure = λ now. length now.bytes - now.at;
+}
+
+-- The magnitude so far, and the digits still to read, give the digits' value.
+abbrev pub parse-integer_of {𝓁} : parse-integer_of-given {𝓁, _}
+parse-integer_of = record {
+  loop-byte = λ now. digits_value 18446744073709551616 0 (run_of now.bytes.now now.start now.end)
+    ≡ digits_value 18446744073709551616 now.magnitude now.byte-iterator;
 }
 
 abbrev pub parse-literal {𝓁} : parse-literal-given {𝓁, _}
 parse-literal = record {
-  loop-index = λ now. (now.pos + now.index ≤ length now.bytes.now) × (now.index ≤ length now.word.now);
+  loop-index = λ now. (now.pos + now.index ≤ length now.bytes.now) × (now.index ≤ length now.word.now)
+    × (drop now.pos now.bytes.now ≡ take now.index now.word.now ++ drop (now.pos + now.index) now.bytes.now);
   loop-index-measure = λ now. length now.word - now.index;
 }
 
 abbrev pub parse-parse_bytes_with_depth {𝓁} : parse-parse_bytes_with_depth-given {𝓁, _}
 parse-parse_bytes_with_depth = record {
-  parse = λ now. (now.pos ≤ length now.bytes.now) × Nested now.max_depth now.stack;
+  parse = λ now. (now.pos ≤ length now.bytes.now) × Nested now.max_depth now.stack
+    × ParsesFrom now.bytes.now now.pos now.stack;
   parse-measure = λ now. length now.bytes - now.pos;
   close = λ now.
       (now.start < now.pos) × (now.pos ≤ length now.bytes.now) × Nested now.max_depth now.stack
-      × (depth now.value + length now.stack ≤ now.max_depth);
+      × (depth now.value + length now.stack ≤ now.max_depth)
+      × ClosesFrom now.bytes.now now.pos now.stack now.value;
   close-measure = λ now. length now.bytes - now.pos;
 }
 
@@ -60,6 +74,11 @@ abbrev pub map-impl-Map-from_lists {𝓁} : map-impl-Map-from_lists-given {𝓁,
 map-impl-Map-from_lists = record {
   loop-index = λ _. ⊤;
   loop-index-measure = λ now. now.count - now.index;
+}
+
+abbrev pub map-has_repeat {𝓁} : map-has_repeat-given {𝓁, _}
+map-has_repeat = record {
+  loop-at = λ _. ⊤;
 }
 
 -- Gathering moves each value it keeps out of the pool, leaving `null`.

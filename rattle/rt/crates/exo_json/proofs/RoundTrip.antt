@@ -1,0 +1,807 @@
+-- Printed text reads back only as the value printed: the grammar of specs/Lib.antt gives
+-- one value to each printed text of a value with no floats.
+
+from RattleGenerated.Prelude use ThisTarget
+mod RoundTrip ⦃this_target : ThisTarget⦄ where
+
+use Rattle.exo_json_rt.crate.needs as needs
+from Rattle.core.specs.Lemmas.Text.Utf8 use encode_ascii
+from Rattle.core.specs.Text.Utf8 use encode
+from Rattle.exo_json_rt.crate.proofs.Parsing use plain-split
+from Rattle.exo_json_rt.crate.proofs.Text use escape-append
+from Rattle.exo_json_rt.specs use
+    StrBody, str_end, str_run, str_escape, AllPlain, StopsPlain, is_plain, plain_count, escape_text, unicode_text, hex4_of,
+    hex_digit, short_escape, is_low, is_high, escape_byte, escape_bytes, escape_of, hex, needs_escape,
+    digit_count, is_digit, starts_with, int_len, frac_len, exp_len, number_text, number_parts, whole_repr, int_repr,
+    digits_value, decimal, digits_of
+from Rattle.exo_json_rt.crate.proofs.Parsing use number-text-at
+from Rattle.exo_json_rt.types use number-Repr as Repr, Pos, Neg, Float
+from RattleIntegers.Integer use magnitude, negsuc, ℤ
+from RattleGenerated.Prelude use pos, ◌<ℤ◌, ⊤
+from Rattle.exo_json_rt.specs use PlainRepr, ShowsRepr
+from Rattle.exo_json_rt.specs use
+    Plain, PlainItems, PlainMap, Shows, ShowsItems, ShowsFields, ShowsMap, quoted, sep, is_ws, skip_ws, Parses,
+    Val, val_null, val_true, val_false, val_number, val_string, val_empty_array, val_array, val_empty_object, val_object,
+    Elements, last_item, more_items, Members, last_member, more_members, Distinct, Collects, map_of, keys_of, values_of
+from Rattle.exo_json_rt.types use
+    value-Value as Value, value-Value-list as Values, value-Value-list-cons as cons, value-Value-list-nil as nil,
+    value-Value-list-back, value-Value-list-view, value-Value-list-view-back, make, map-Map as Map,
+    number-Number as Number, Null, Bool as Flag, String as Text, Number as Numeric, Array, Object
+from Rattle.exo_json_rt.crate.proofs.Printing use back-view
+from native.List use length
+from native.List use drop, take, take-append-drop
+from native.Bool use eqb, ltb, leb
+from std.Bool use Bool, cond, false, true, not, ◌||◌, ◌&&◌
+from RattleGenerated.Prelude use Option, Some, None, inl, inr, ◌⊎◌
+from std.Option use Option-elim
+from std.List use List, [], append_assoc, append-nil, ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+
+-- ---- Escapes read back
+
+pub hex-digit-at : (n : ℕ) (small : Bool) → ltb n 10 ≡ small → n < 16 → hex_digit (hex n) ≡ Some n
+hex-digit-at n true is _ =
+    let below : n < 10 = grind only is in
+    let low : leb 48 (48 + n) ≡ true = grind only below in
+    let high : leb (48 + n) 57 ≡ true = grind only below in
+    rw is (rw low (rw high (ap Some (omega))))
+hex-digit-at n false is top =
+    let above : 10 ≤ n = grind only is in
+    let middle : ltb n 16 ≡ true = grind only top in
+    let low : leb 48 (87 + n) ≡ true = grind only above in
+    let high : leb (87 + n) 57 ≡ false = grind only above in
+    let low2 : leb 97 (87 + n) ≡ true = grind only above in
+    let high2 : leb (87 + n) 102 ≡ true = grind only top in
+    rw is (rw middle (rw low (rw high (rw low2 (rw high2 (ap Some (omega)))))))
+
+pub hex-digit-hex : (n : ℕ) → n < 16 → hex_digit (hex n) ≡ Some n
+hex-digit-hex n top = hex-digit-at n (ltb n 10) refl top
+
+pub hex4-small : (c : ℕ) (more : List ℕ) → c < 32 → hex4_of (48 ∷ 48 ∷ hex (c / 16) ∷ hex (c % 16) ∷ more) ≡ Some c
+unfolding std.Option.Option-elim
+hex4-small c more small =
+    let v1 = hex-digit-hex (c / 16) (omega only small) in
+    let v2 = hex-digit-hex (c % 16) (omega) in
+    rw v1 (rw v2 (ap Some (omega)))
+
+-- What a `\u00xx` escape of a control byte reads as.
+pub unicode-small : (c : ℕ) (more : List ℕ) → c < 32
+    → escape_text (117 ∷ 48 ∷ 48 ∷ hex (c / 16) ∷ hex (c % 16) ∷ more) ≡ Some ([ c ], more)
+unfolding std.Option.Option-elim
+unicode-small c more small =
+    let low : is_low c ≡ false = grind only small in
+    let high : is_high c ≡ false = grind only small in
+    let ascii : encode c ≡ [ c ] = encode_ascii (omega only small) in
+    rw (hex4-small c more small) (rw low (rw high (rw ascii refl)))
+
+-- A byte that needs an escape: the printer writes `\` and a code that reads back as the byte.
+abbrev Reads : ℕ → Type 0
+Reads c = (code : List ℕ) × (escape_of c ≡ 92 ∷ code) × ((more : List ℕ) → escape_text (code ++ more) ≡ Some ([ c ], more))
+
+pub reads-at : (c : ℕ) (a b d e f g h : Bool) → eqb c 34 ≡ a → eqb c 92 ≡ b → eqb c 8 ≡ d
+    → eqb c 9 ≡ e → eqb c 10 ≡ f → eqb c 12 ≡ g → eqb c 13 ≡ h → needs_escape c ≡ true → Reads c
+unfolding std.Option.Option-elim
+reads-at c true _ _ _ _ _ _ is _ _ _ _ _ _ _ =
+    let same : c ≡ 34 = grind only is in subst Reads (sym same) ([ 34 ], refl, λ _. refl)
+reads-at c false true _ _ _ _ _ _ is _ _ _ _ _ _ =
+    let same : c ≡ 92 = grind only is in subst Reads (sym same) ([ 92 ], refl, λ _. refl)
+reads-at c false false true _ _ _ _ _ _ is _ _ _ _ _ =
+    let same : c ≡ 8 = grind only is in subst Reads (sym same) ([ 98 ], refl, λ _. refl)
+reads-at c false false false true _ _ _ _ _ _ is _ _ _ _ =
+    let same : c ≡ 9 = grind only is in subst Reads (sym same) ([ 116 ], refl, λ _. refl)
+reads-at c false false false false true _ _ _ _ _ _ is _ _ _ =
+    let same : c ≡ 10 = grind only is in subst Reads (sym same) ([ 110 ], refl, λ _. refl)
+reads-at c false false false false false true _ _ _ _ _ _ is _ _ =
+    let same : c ≡ 12 = grind only is in subst Reads (sym same) ([ 102 ], refl, λ _. refl)
+reads-at c false false false false false false true _ _ _ _ _ _ is _ =
+    let same : c ≡ 13 = grind only is in subst Reads (sym same) ([ 114 ], refl, λ _. refl)
+reads-at c false false false false false false false a b d e f g h needs =
+    let small : c < 32 = grind only (a, b, needs) in
+    let written : escape_of c ≡ [ 92, 117, 48, 48, hex (c / 16), hex (c % 16) ] = rw a (rw b (rw d (rw e (rw f (rw g (rw h refl)))))) in
+    ([ 117, 48, 48, hex (c / 16), hex (c % 16) ], written, λ more. unicode-small c more small)
+
+pub escape-reads : (c : ℕ) → needs_escape c ≡ true → Reads c
+escape-reads c needs =
+    reads-at c (eqb c 34) (eqb c 92) (eqb c 8) (eqb c 9) (eqb c 10) (eqb c 12) (eqb c 13) refl refl refl refl refl refl refl needs
+
+-- A byte prints as itself if it is plain, and as `\` and more if not.
+abbrev Printed : ℕ → Type 0
+Printed c = ((is_plain c ≡ true) × (escape_byte c ≡ [ c ])) ⊎ ((needs_escape c ≡ true) × (code : List ℕ) × (escape_byte c ≡ 92 ∷ code)
+    × ((more : List ℕ) → escape_text (code ++ more) ≡ Some ([ c ], more)))
+
+pub printed-at : (c : ℕ) (n : Bool) → needs_escape c ≡ n → Printed c
+printed-at c false is = inl (rw is refl, rw is refl)
+printed-at c true is =
+    let r = escape-reads c is in
+    inr (is, r.0, rw is r.1, r.2)
+
+pub printed : (c : ℕ) → Printed c
+printed c = printed-at c (needs_escape c) refl
+
+-- ---- A printed string reads back as itself
+
+pub plain-escape : (b : ℕ) (n : Bool) → needs_escape b ≡ n → is_plain b ≡ true → escape_byte b ≡ [ b ]
+plain-escape b false is _ = rw is refl
+plain-escape b true is plain = let wrong = rw is at plain in absurd (cc wrong)
+
+pub escape-plain : (p : List ℕ) → AllPlain p → escape_bytes p ≡ p
+escape-plain [] _ = refl
+escape-plain (b ∷ rest) all =
+    ap (λ t. t ++ escape_bytes rest) (plain-escape b (needs_escape b) refl all.0) ∙ ap (λ t. b ∷ t) (escape-plain rest all.1)
+
+-- The text after a string's plain bytes starts with `\` or the closing quote.
+pub stops-after : (d rest : List ℕ) → StopsPlain d → StopsPlain (escape_bytes d ++ 34 ∷ rest)
+stops-after [] rest _ = refl
+stops-after (c ∷ q) rest stops = elim (printed c) [
+    inl p ↦ absurd (cc (sym p.0 ∙ stops))
+  | inr p ↦ rw p.2 refl ]
+
+-- Plain bytes up to one that isn't: there is one way to split a text so.
+pub split-unique : (run tail p tail2 : List ℕ) → run ++ tail ≡ p ++ tail2 → AllPlain run → StopsPlain tail
+    → AllPlain p → StopsPlain tail2 → (run ≡ p) × (tail ≡ tail2)
+split-unique [] tail [] tail2 e _ _ _ _ = (refl, e)
+split-unique [] tail (y ∷ p) tail2 e _ stops all _ =
+    let here : StopsPlain (y ∷ (p ++ tail2)) = subst StopsPlain e stops in absurd (cc (sym all.0 ∙ here))
+split-unique (x ∷ run) tail [] tail2 e all _ _ stops =
+    let here : StopsPlain (x ∷ (run ++ tail)) = subst StopsPlain (sym e) stops in absurd (cc (sym all.0 ∙ here))
+split-unique (x ∷ run) tail (y ∷ p) tail2 e all stops all2 stops2 =
+    let head : x ≡ y = cc e in
+    let rest : run ++ tail ≡ p ++ tail2 = cc e in
+    let ih = split-unique run tail p tail2 rest all.1 stops all2.1 stops2 in
+    (subst (λ z. x ∷ run ≡ z ∷ p) head (ap (λ l. x ∷ l) ih.0), ih.1)
+
+pub str-end-case : (s rest r : List ℕ) → escape_bytes s ++ 34 ∷ rest ≡ 34 ∷ r → (s ≡ []) × (r ≡ rest)
+str-end-case [] rest r e = let same : rest ≡ r = cc e in (refl, sym same)
+str-end-case (c ∷ s) rest r e = elim (printed c) [
+    inl p ↦
+      let e2 = rw p.1 at e in
+      let same : c ≡ 34 = cc e2 in
+      absurd (cc (sym p.0 ∙ ap is_plain same))
+  | inr p ↦ let e2 = rw p.2 at e in absurd (cc e2) ]
+
+pub str-escape-case : (s rest after chars tail : List ℕ) → escape_bytes s ++ 34 ∷ rest ≡ 92 ∷ after
+    → escape_text after ≡ Some (chars, tail)
+    → (c : ℕ) × (s2 : List ℕ) × (s ≡ c ∷ s2) × (chars ≡ [ c ]) × (tail ≡ escape_bytes s2 ++ 34 ∷ rest)
+str-escape-case [] rest after chars tail e _ = absurd (cc e)
+str-escape-case (c ∷ s) rest after chars tail e esc = elim (printed c) [
+    inl p ↦
+      let e2 = rw p.1 at e in
+      let same : c ≡ 92 = cc e2 in
+      absurd (cc (sym p.0 ∙ ap is_plain same))
+  | inr p ↦
+      let e2 = rw p.2 at e in
+      let after_is : after ≡ (p.1 ++ escape_bytes s) ++ 34 ∷ rest = sym (cc e2) in
+      let joined : after ≡ p.1 ++ (escape_bytes s ++ 34 ∷ rest) = after_is ∙ append_assoc p.1 (escape_bytes s) (34 ∷ rest) in
+      let read = p.3 (escape_bytes s ++ 34 ∷ rest) in
+      let both : ◌≡◌ {A = Option (List ℕ × List ℕ)} (Some (chars, tail)) (Some ([ c ], escape_bytes s ++ 34 ∷ rest)) =
+        sym esc ∙ ap escape_text joined ∙ read in
+      let c1 : chars ≡ [ c ] = cc both in
+      let c2 : tail ≡ escape_bytes s ++ 34 ∷ rest = cc both in
+      (c, s, refl, c1, c2) ]
+
+pub str-run-case : (s rest run tail : List ℕ) → escape_bytes s ++ 34 ∷ rest ≡ run ++ tail → AllPlain run → StopsPlain tail
+    → (run ≡ take (plain_count s) s) × (tail ≡ escape_bytes (drop (plain_count s) s) ++ 34 ∷ rest)
+str-run-case s rest run tail e all stops =
+    let k = plain_count s in
+    let parts = plain-split s in
+    let printed_is : escape_bytes s ≡ take k s ++ escape_bytes (drop k s) =
+      ap escape_bytes (sym (take-append-drop k s)) ∙ escape-append (take k s) (drop k s)
+        ∙ ap (λ t. t ++ escape_bytes (drop k s)) (escape-plain (take k s) parts.0) in
+    let split : run ++ tail ≡ take k s ++ (escape_bytes (drop k s) ++ 34 ∷ rest) =
+      sym e ∙ ap (λ t. t ++ 34 ∷ rest) printed_is ∙ append_assoc (take k s) (escape_bytes (drop k s)) (34 ∷ rest) in
+    split-unique run tail (take k s) (escape_bytes (drop k s) ++ 34 ∷ rest) split all stops parts.0
+      (stops-after (drop k s) rest parts.1)
+
+-- A printed string's body has one reading: the string, then the text after the quote.
+pub str-unique : (input s rest t r : List ℕ) → input ≡ escape_bytes s ++ 34 ∷ rest → StrBody input t r
+    → (t ≡ s) × (r ≡ rest)
+str-unique input s rest t r is (str_end e o) =
+    let c = str-end-case s rest r (sym is ∙ e) in (o ∙ sym c.0, c.1)
+str-unique input s rest t r is (str_run e _ all stops _ body o) =
+    let k = plain_count s in
+    let c = str-run-case s rest _ _ (sym is ∙ e) all stops in
+    let ih = str-unique _ (drop k s) rest _ r c.1 body in
+    (o ∙ ap (λ x. x ++ _) c.0 ∙ ap (λ m. take k s ++ m) ih.0 ∙ take-append-drop k s, ih.1)
+str-unique input s rest t r is (str_escape e esc body o) =
+    let c = str-escape-case s rest _ _ _ (sym is ∙ e) esc in
+    let ih = str-unique _ c.1 rest _ r c.4 body in
+    (o ∙ ap (λ x. x ++ _) c.3 ∙ ap (λ m. [ c.0 ] ++ m) ih.0 ∙ sym c.2, ih.1)
+
+-- ---- A printed integer reads back as itself
+
+-- Bytes that can't go on a number: the end, or `,`, `]` or `}`.
+abbrev pub Delimited : List ℕ → Type 0
+Delimited [] = ⊤
+Delimited (b ∷ _) = (b ≡ 44) ⊎ ((b ≡ 93) ⊎ (b ≡ 125))
+
+abbrev Ends : List ℕ → Type 0
+Ends rest = (digit_count rest ≡ 0) × (frac_len rest ≡ Some 0) × (exp_len rest ≡ Some 0)
+
+pub delimited-ends : (rest : List ℕ) → Delimited rest → Ends rest
+delimited-ends [] _ = (refl, refl, refl)
+delimited-ends (b ∷ r) d = elim d [
+    inl e ↦ subst (λ x. Ends (x ∷ r)) (sym e) (refl, refl, refl)
+  | inr (inl e) ↦ subst (λ x. Ends (x ∷ r)) (sym e) (refl, refl, refl)
+  | inr (inr e) ↦ subst (λ x. Ends (x ∷ r)) (sym e) (refl, refl, refl) ]
+
+pub drop-front : (xs ys : List ℕ) (n : ℕ) → length xs ≡ n → drop n (xs ++ ys) ≡ ys
+drop-front [] ys zero _ = refl
+drop-front [] ys (suc n) e = absurd (omega only e)
+drop-front (x ∷ xs) ys zero e = absurd (omega only e)
+drop-front (x ∷ xs) ys (suc n) e = drop-front xs ys n (omega only e)
+
+pub take-front : (xs ys : List ℕ) (n : ℕ) → length xs ≡ n → take n (xs ++ ys) ≡ xs
+take-front [] ys zero _ = refl
+take-front [] ys (suc n) e = absurd (omega only e)
+take-front (x ∷ xs) ys zero e = absurd (omega only e)
+take-front (x ∷ xs) ys (suc n) e = ap (λ t. x ∷ t) (take-front xs ys n (omega only e))
+
+abbrev AllDigits : List ℕ → Type 0
+AllDigits [] = ⊤
+AllDigits (b ∷ rest) = (is_digit b ≡ true) × AllDigits rest
+
+pub all-snoc : (xs : List ℕ) (d : ℕ) → AllDigits xs → is_digit d ≡ true → AllDigits (xs ++ [ d ])
+all-snoc [] d _ is = (is, tt)
+all-snoc (x ∷ xs) d all is = (all.0, all-snoc xs d all.1 is)
+
+pub digits-at : (fuel n : ℕ) (small : Bool) → ltb n 10 ≡ small → AllDigits (digits_of fuel (n / 10))
+    → AllDigits (digits_of (suc fuel) n)
+digits-at fuel n true is _ = let low : n < 10 = grind only is in rw is (grind only low, tt)
+digits-at fuel n false is ih = rw is (all-snoc (digits_of fuel (n / 10)) (48 + n % 10) ih (grind))
+
+pub digits-all : (fuel n : ℕ) → AllDigits (digits_of fuel n)
+digits-all zero _ = tt
+digits-all (suc fuel) n = digits-at fuel n (ltb n 10) refl (digits-all fuel (n / 10))
+
+pub count-digits : (xs rest : List ℕ) → AllDigits xs → digit_count (xs ++ rest) ≡ length xs + digit_count rest
+count-digits [] rest _ = omega
+count-digits (x ∷ xs) rest all = rw all.0 (omega only (count-digits xs rest all.1))
+
+-- An integer from 1 up starts with a digit from `1` up.
+abbrev Leads : List ℕ → Type 0
+Leads text = (d : ℕ) × (ds : List ℕ) × (text ≡ d ∷ ds) × (49 ≤ d) × (d ≤ 57)
+
+pub lead-at : (fuel n : ℕ) (small : Bool) → ltb n 10 ≡ small → 1 ≤ n → (1 ≤ n / 10 → Leads (digits_of fuel (n / 10)))
+    → Leads (digits_of (suc fuel) n)
+lead-at fuel n true is one _ = let low : n < 10 = grind only is in rw is (48 + n, [], refl, omega only one, omega only low)
+lead-at fuel n false is one ih =
+    let high : 10 ≤ n = grind only is in
+    let inner = ih (omega only high) in
+    rw is (inner.0, inner.1 ++ [ 48 + n % 10 ], ap (λ t. t ++ [ 48 + n % 10 ]) inner.2, inner.3, inner.4)
+
+pub digits-lead : (fuel n : ℕ) → n < fuel → 1 ≤ n → Leads (digits_of fuel n)
+digits-lead zero n below _ = absurd (omega only below)
+digits-lead (suc fuel) n below one =
+    lead-at fuel n (ltb n 10) refl one (λ one2. digits-lead fuel (n / 10) (omega only (below, one2)) one2)
+
+pub decimal-head : (m : ℕ) → (d : ℕ) × (ds : List ℕ) × (decimal m ≡ d ∷ ds) × (48 ≤ d) × (d ≤ 57)
+decimal-head zero = (48, [], refl, omega, omega)
+decimal-head (suc k) = let lead = digits-lead (suc (suc k)) (suc k) omega omega in
+    (lead.0, lead.1, lead.2, omega only lead.3, lead.4)
+
+-- One more digit `d` after the value `a`.
+pub digit-step : (B a d : ℕ) → d < 10 → a * 10 + d < B → digits_value B a [ 48 + d ] ≡ Some (a * 10 + d)
+digit-step B a d small fits =
+    let b1 : ltb (48 + d) 48 ≡ false = grind in
+    let b2 : ltb 57 (48 + d) ≡ false = grind only small in
+    let b3 : ltb (a * 10 + (48 + d - 48)) B ≡ true = grind only fits in
+    rw b1 (rw b2 (rw b3 (ap Some (omega))))
+
+pub dv-snoc-at : (B acc x d : ℕ) (xs : List ℕ) (p q : Bool) → (ltb x 48 || ltb 57 x) ≡ p
+    → ltb (acc * 10 + (x - 48)) B ≡ q
+    → digits_value B (acc * 10 + (x - 48)) (xs ++ [ d ])
+      ≡ Option-elim (digits_value B (acc * 10 + (x - 48)) xs) None (λ a. digits_value B a [ d ])
+    → digits_value B acc ((x ∷ xs) ++ [ d ]) ≡ Option-elim (digits_value B acc (x ∷ xs)) None (λ a. digits_value B a [ d ])
+unfolding std.Option.Option-elim
+dv-snoc-at B acc x d xs true _ ep _ _ = rw ep refl
+dv-snoc-at B acc x d xs false true ep eq ih = rw ep (rw eq ih)
+dv-snoc-at B acc x d xs false false ep eq _ = rw ep (rw eq refl)
+
+pub dv-snoc : (B acc : ℕ) (xs : List ℕ) (d : ℕ)
+    → digits_value B acc (xs ++ [ d ]) ≡ Option-elim (digits_value B acc xs) None (λ a. digits_value B a [ d ])
+unfolding std.Option.Option-elim
+dv-snoc B acc [] d = refl
+dv-snoc B acc (x ∷ xs) d =
+    dv-snoc-at B acc x d xs (ltb x 48 || ltb 57 x) (ltb (acc * 10 + (x - 48)) B) refl refl
+      (dv-snoc B (acc * 10 + (x - 48)) xs d)
+
+pub dv-at : (B fuel n : ℕ) (small : Bool) → ltb n 10 ≡ small → n < B
+    → (n / 10 < fuel → digits_value B 0 (digits_of fuel (n / 10)) ≡ Some (n / 10)) → n < suc fuel
+    → digits_value B 0 (digits_of (suc fuel) n) ≡ Some n
+unfolding std.Option.Option-elim
+dv-at B fuel n true is fits _ _ =
+    let low : n < 10 = grind only is in
+    rw is (digit-step B 0 n low (omega only fits) ∙ ap Some (omega))
+dv-at B fuel n false is fits ih below =
+    let high : 10 ≤ n = grind only is in
+    let inner = ih (omega only (below, high)) in
+    let last = digit-step B (n / 10) (n % 10) (omega) (omega only fits) in
+    rw is (dv-snoc B 0 (digits_of fuel (n / 10)) (48 + n % 10) ∙ rw inner (last ∙ ap Some (omega)))
+
+-- Digits printed for `n` read back as `n`, below the bound.
+pub dv-decimal : (B fuel n : ℕ) → n < fuel → n < B → digits_value B 0 (digits_of fuel n) ≡ Some n
+dv-decimal B zero n below _ = absurd (omega only below)
+dv-decimal B (suc fuel) n below fits =
+    dv-at B fuel n (ltb n 10) refl fits (λ b. dv-decimal B fuel (n / 10) b (omega only fits)) below
+
+pub int-len-any : (m : ℕ) (rest : List ℕ) → Ends rest → int_len (decimal m ++ rest) ≡ Some (length (decimal m))
+int-len-any zero rest ends = rw ends.0 refl
+int-len-any (suc k) rest ends =
+    let lead = digits-lead (suc (suc k)) (suc k) omega omega in
+    let first : starts_with 48 (decimal (suc k) ++ rest) ≡ false = rw lead.2 (grind only lead.3) in
+    let counted = count-digits (decimal (suc k)) rest (digits-all (suc (suc k)) (suc k)) in
+    let count : digit_count (decimal (suc k) ++ rest) ≡ length (decimal (suc k)) = omega only (counted, ends.0) in
+    let long : length (decimal (suc k)) ≡ suc (length lead.1) = ap length lead.2 in
+    let some : ltb 0 (digit_count (decimal (suc k) ++ rest)) ≡ true = grind only (count, long) in
+    rw first (rw some (ap Some count))
+
+-- A printed integer reads back as itself, whatever delimits it.
+pub number-pos : (m : ℕ) (rest : List ℕ) → m < 18446744073709551616 → Delimited rest
+    → number_text (decimal m ++ rest) ≡ Some (Pos m, rest)
+unfolding std.Option.Option-elim
+number-pos m rest small d =
+    let ends = delimited-ends rest d in
+    let input = decimal m ++ rest in
+    let il = length (decimal m) in
+    let head = decimal-head m in
+    let sw : starts_with 45 input ≡ false = rw head.2 (grind only head.3) in
+    let hi : int_len (drop 0 input) ≡ Some il = int-len-any m rest ends in
+    let hf : frac_len (drop (0 + il) input) ≡ Some 0 =
+      subst (λ t. frac_len t ≡ Some 0) (sym (drop-front (decimal m) rest (0 + il) (omega))) ends.1 in
+    let he : exp_len (drop (0 + il + 0) input) ≡ Some 0 =
+      subst (λ t. exp_len t ≡ Some 0) (sym (drop-front (decimal m) rest (0 + il + 0) (omega))) ends.2 in
+    let split = number-text-at input false 0 il 0 0 sw refl hi hf he in
+    let tk : take il (drop 0 input) ≡ decimal m = take-front (decimal m) rest il refl in
+    let dv : digits_value 18446744073709551616 0 (decimal m) ≡ Some m = dv-decimal 18446744073709551616 (suc m) m (omega) small in
+    let dr : drop (0 + il + 0 + 0) input ≡ rest = drop-front (decimal m) rest (0 + il + 0 + 0) (omega) in
+    split ∙ rw tk (rw dv (ap (λ t. Some (Pos m, t)) dr))
+
+pub number-neg : (k : ℕ) (rest : List ℕ) → 1 ≤ k → k ≤ 9223372036854775808 → Delimited rest
+    → number_text ((45 ∷ decimal k) ++ rest) ≡ Some (Neg (negsuc (k - 1)), rest)
+unfolding std.Option.Option-elim
+number-neg k rest one most d =
+    let ends = delimited-ends rest d in
+    let input = (45 ∷ decimal k) ++ rest in
+    let il = length (decimal k) in
+    let hi : int_len (drop 1 input) ≡ Some il = int-len-any k rest ends in
+    let hf : frac_len (drop (1 + il) input) ≡ Some 0 =
+      subst (λ t. frac_len t ≡ Some 0) (sym (drop-front (45 ∷ decimal k) rest (1 + il) (omega))) ends.1 in
+    let he : exp_len (drop (1 + il + 0) input) ≡ Some 0 =
+      subst (λ t. exp_len t ≡ Some 0) (sym (drop-front (45 ∷ decimal k) rest (1 + il + 0) (omega))) ends.2 in
+    let split = number-text-at input true 1 il 0 0 refl refl hi hf he in
+    let tk : take il (drop 1 input) ≡ decimal k = take-front (decimal k) rest il refl in
+    let dv : digits_value 18446744073709551616 0 (decimal k) ≡ Some k = dv-decimal 18446744073709551616 (suc k) k (omega) (omega only most) in
+    let nonzero : eqb k 0 ≡ false = grind only one in
+    let fits : leb k 9223372036854775808 ≡ true = grind only most in
+    let dr : drop (1 + il + 0 + 0) input ≡ rest = drop-front (45 ∷ decimal k) rest (1 + il + 0 + 0) (omega) in
+    split ∙ rw tk (rw dv (rw nonzero (rw fits (ap (λ t. Some (Neg (negsuc (k - 1)), t)) dr))))
+
+pub neg-back : (z : ℤ) → z <ℤ pos 0 → (1 ≤ magnitude z) × (negsuc (magnitude z - 1) ≡ z)
+neg-back (pos n) lt = absurd (grind only lt)
+neg-back (negsuc j) _ = (omega, ap negsuc (omega))
+
+-- A printed number with no float reads back as itself.
+pub number-reads : (repr : Repr) (text rest : List ℕ) → PlainRepr repr → ShowsRepr repr text → Delimited rest
+    → number_text (text ++ rest) ≡ Some (repr, rest)
+number-reads (Pos m) text rest small shows d =
+    subst (λ t. number_text (t ++ rest) ≡ Some (Pos m, rest)) (sym shows) (number-pos m rest small d)
+number-reads (Neg z) text rest plain shows d =
+    let back = neg-back z plain.0 in
+    let read = number-neg (magnitude z) rest back.0 plain.1 d in
+    subst (λ t. number_text (t ++ rest) ≡ Some (Neg z, rest)) (sym shows)
+      (subst (λ y. number_text ((45 ∷ decimal (magnitude z)) ++ rest) ≡ Some (Neg y, rest)) back.1 read)
+number-reads (Float _) _ _ plain _ _ = absurd plain
+
+-- ---- A printed value reads back as itself
+
+pub assoc3 : (a b c : List ℕ) → (a ++ b) ++ c ≡ a ++ (b ++ c)
+assoc3 [] b c = refl
+assoc3 (x ∷ a) b c = ap (λ l. x ∷ l) (assoc3 a b c)
+
+-- A byte a number starts with.
+abbrev is_num : ℕ → Bool
+is_num b = eqb b 45 || (leb 48 b && leb b 57)
+
+-- The first byte of a printed value: not whitespace, and not `]`.
+abbrev Head : List ℕ → Type 0
+Head text = (b : ℕ) × (xs : List ℕ) × (text ≡ b ∷ xs) × (is_ws b ≡ false) × (eqb b 93 ≡ false)
+
+abbrev NumHead : List ℕ → Type 0
+NumHead text = (b : ℕ) × (xs : List ℕ) × (text ≡ b ∷ xs) × (is_ws b ≡ false) × (eqb b 93 ≡ false) × (is_num b ≡ true)
+
+pub num-head : (repr : Repr) (text : List ℕ) → PlainRepr repr → ShowsRepr repr text → NumHead text
+num-head (Pos m) text _ s =
+    let h = decimal-head m in
+    (h.0, h.1, s ∙ h.2, grind only (h.3, h.4), grind only (h.3, h.4), grind only (h.3, h.4))
+num-head (Neg _) text _ s = (45, _, s, refl, refl, refl)
+num-head (Float _) _ p _ = absurd p
+
+pub shows-head : (v : Value) (text : List ℕ) → Plain v → Shows v text → Head text
+shows-head Null text _ s = (110, _, s, refl, refl)
+shows-head (Flag true) text _ s = (116, _, s, refl, refl)
+shows-head (Flag false) text _ s = (102, _, s, refl, refl)
+shows-head (Numeric number) text p s = let h = num-head number.repr text p s in (h.0, h.1, h.2, h.3, h.4)
+shows-head (Text _) text _ s = (34, _, s, refl, refl)
+shows-head (Array _) text _ s = (91, _, s.1, refl, refl)
+shows-head (Object _) text _ s = (123, _, s.1, refl, refl)
+
+pub skip-head : (text rest : List ℕ) → Head text → skip_ws (text ++ rest) ≡ text ++ rest
+skip-head text rest h = subst (λ t. skip_ws (t ++ rest) ≡ t ++ rest) (sym h.2) (rw h.3 refl)
+
+pub num-eta : (a b : Number) → a.repr ≡ b.repr → a ≡ b
+num-eta a b e = let f : Repr → Number = λ r. record { repr = r } in ap f e
+
+pub no-number : (c : ℕ) (xs : List ℕ) → eqb c 45 ≡ false → eqb c 48 ≡ false → is_digit c ≡ false → number_text (c ∷ xs) ≡ None
+unfolding std.Option.Option-elim
+no-number c xs a z d = rw a (rw z (rw d refl))
+
+-- What a value that starts with each byte can be.
+pub inv-null : (input xs r : List ℕ) (w : Value) → input ≡ 110 ∷ xs → Val input w r
+    → (w ≡ Null) × (input ≡ [ 110, 117, 108, 108 ] ++ r)
+inv-null input xs r w is (val_null e o) = (o, e)
+inv-null input xs r w is (val_true e _) = absurd (cc (sym is ∙ e))
+inv-null input xs r w is (val_false e _) = absurd (cc (sym is ∙ e))
+inv-null input xs r w is (val_number e _ _) = absurd (cc (sym (no-number 110 xs refl refl refl) ∙ sym (ap number_text is) ∙ e))
+inv-null input xs r w is (val_string e _ _) = absurd (cc (sym is ∙ e))
+inv-null input xs r w is (val_empty_array e _ _) = absurd (cc (sym is ∙ e))
+inv-null input xs r w is (val_array e _ _) = absurd (cc (sym is ∙ e))
+inv-null input xs r w is (val_empty_object e _ _ _ _) = absurd (cc (sym is ∙ e))
+inv-null input xs r w is (val_object e _ _ _) = absurd (cc (sym is ∙ e))
+
+pub inv-true : (input xs r : List ℕ) (w : Value) → input ≡ 116 ∷ xs → Val input w r
+    → (w ≡ Flag true) × (input ≡ [ 116, 114, 117, 101 ] ++ r)
+inv-true input xs r w is (val_null e _) = absurd (cc (sym is ∙ e))
+inv-true input xs r w is (val_true e o) = (o, e)
+inv-true input xs r w is (val_false e _) = absurd (cc (sym is ∙ e))
+inv-true input xs r w is (val_number e _ _) = absurd (cc (sym (no-number 116 xs refl refl refl) ∙ sym (ap number_text is) ∙ e))
+inv-true input xs r w is (val_string e _ _) = absurd (cc (sym is ∙ e))
+inv-true input xs r w is (val_empty_array e _ _) = absurd (cc (sym is ∙ e))
+inv-true input xs r w is (val_array e _ _) = absurd (cc (sym is ∙ e))
+inv-true input xs r w is (val_empty_object e _ _ _ _) = absurd (cc (sym is ∙ e))
+inv-true input xs r w is (val_object e _ _ _) = absurd (cc (sym is ∙ e))
+
+pub inv-false : (input xs r : List ℕ) (w : Value) → input ≡ 102 ∷ xs → Val input w r
+    → (w ≡ Flag false) × (input ≡ [ 102, 97, 108, 115, 101 ] ++ r)
+inv-false input xs r w is (val_null e _) = absurd (cc (sym is ∙ e))
+inv-false input xs r w is (val_true e _) = absurd (cc (sym is ∙ e))
+inv-false input xs r w is (val_false e o) = (o, e)
+inv-false input xs r w is (val_number e _ _) = absurd (cc (sym (no-number 102 xs refl refl refl) ∙ sym (ap number_text is) ∙ e))
+inv-false input xs r w is (val_string e _ _) = absurd (cc (sym is ∙ e))
+inv-false input xs r w is (val_empty_array e _ _) = absurd (cc (sym is ∙ e))
+inv-false input xs r w is (val_array e _ _) = absurd (cc (sym is ∙ e))
+inv-false input xs r w is (val_empty_object e _ _ _ _) = absurd (cc (sym is ∙ e))
+inv-false input xs r w is (val_object e _ _ _) = absurd (cc (sym is ∙ e))
+
+pub inv-string : (input xs r : List ℕ) (w : Value) → input ≡ 34 ∷ xs → Val input w r
+    → (body t : List ℕ) × (input ≡ 34 ∷ body) × StrBody body t r × (w ≡ Text t)
+inv-string input xs r w is (val_null e _) = absurd (cc (sym is ∙ e))
+inv-string input xs r w is (val_true e _) = absurd (cc (sym is ∙ e))
+inv-string input xs r w is (val_false e _) = absurd (cc (sym is ∙ e))
+inv-string input xs r w is (val_number e _ _) = absurd (cc (sym (no-number 34 xs refl refl refl) ∙ sym (ap number_text is) ∙ e))
+inv-string input xs r w is (val_string e sb o) = (_, _, e, sb, o)
+inv-string input xs r w is (val_empty_array e _ _) = absurd (cc (sym is ∙ e))
+inv-string input xs r w is (val_array e _ _) = absurd (cc (sym is ∙ e))
+inv-string input xs r w is (val_empty_object e _ _ _ _) = absurd (cc (sym is ∙ e))
+inv-string input xs r w is (val_object e _ _ _) = absurd (cc (sym is ∙ e))
+
+pub inv-array : (input xs r : List ℕ) (w : Value) → input ≡ 91 ∷ xs → Val input w r
+    → ((after : List ℕ) × (input ≡ 91 ∷ after) × (skip_ws after ≡ 93 ∷ r) × (w ≡ Array (value-Value-list-back [])))
+      ⊎ ((after : List ℕ) × (items : List Value) × (input ≡ 91 ∷ after) × Elements (skip_ws after) items r
+         × (w ≡ Array (value-Value-list-back items)))
+inv-array input xs r w is (val_null e _) = absurd (cc (sym is ∙ e))
+inv-array input xs r w is (val_true e _) = absurd (cc (sym is ∙ e))
+inv-array input xs r w is (val_false e _) = absurd (cc (sym is ∙ e))
+inv-array input xs r w is (val_number e _ _) = absurd (cc (sym (no-number 91 xs refl refl refl) ∙ sym (ap number_text is) ∙ e))
+inv-array input xs r w is (val_string e _ _) = absurd (cc (sym is ∙ e))
+inv-array input xs r w is (val_empty_array e sk o) = inl (_, e, sk, o)
+inv-array input xs r w is (val_array e el o) = inr (_, _, e, el, o)
+inv-array input xs r w is (val_empty_object e _ _ _ _) = absurd (cc (sym is ∙ e))
+inv-array input xs r w is (val_object e _ _ _) = absurd (cc (sym is ∙ e))
+
+pub inv-object : (input xs r : List ℕ) (w : Value) → input ≡ 123 ∷ xs → Val input w r
+    → ((after : List ℕ) × (map : Map) × (input ≡ 123 ∷ after) × (skip_ws after ≡ 125 ∷ r) × (keys_of map ≡ [])
+         × (values_of map ≡ []) × (w ≡ Object map))
+      ⊎ ((after : List ℕ) × (keys : List (List ℕ)) × (values : List Value) × (map : Map) × (input ≡ 123 ∷ after)
+         × Members (skip_ws after) keys values r × Collects keys values map × (w ≡ Object map))
+inv-object input xs r w is (val_null e _) = absurd (cc (sym is ∙ e))
+inv-object input xs r w is (val_true e _) = absurd (cc (sym is ∙ e))
+inv-object input xs r w is (val_false e _) = absurd (cc (sym is ∙ e))
+inv-object input xs r w is (val_number e _ _) = absurd (cc (sym (no-number 123 xs refl refl refl) ∙ sym (ap number_text is) ∙ e))
+inv-object input xs r w is (val_string e _ _) = absurd (cc (sym is ∙ e))
+inv-object input xs r w is (val_empty_array e _ _) = absurd (cc (sym is ∙ e))
+inv-object input xs r w is (val_array e _ _) = absurd (cc (sym is ∙ e))
+inv-object input xs r w is (val_empty_object e sk ke ve o) = inl (_, _, e, sk, ke, ve, o)
+inv-object input xs r w is (val_object e m c o) = inr (_, _, _, _, e, m, c, o)
+
+pub inv-number : (input : List ℕ) (b : ℕ) (xs r : List ℕ) (w : Value) → is_num b ≡ true → input ≡ b ∷ xs → Val input w r
+    → (number : Number) × (number_text input ≡ Some (number.repr, r)) × (w ≡ Numeric number)
+inv-number input b xs r w n is (val_null e _) =
+    let same : b ≡ 110 = cc (sym is ∙ e) in absurd (cc (sym n ∙ ap is_num same))
+inv-number input b xs r w n is (val_true e _) =
+    let same : b ≡ 116 = cc (sym is ∙ e) in absurd (cc (sym n ∙ ap is_num same))
+inv-number input b xs r w n is (val_false e _) =
+    let same : b ≡ 102 = cc (sym is ∙ e) in absurd (cc (sym n ∙ ap is_num same))
+inv-number input b xs r w n is (val_number e er o) = (_, e ∙ ap (λ q. Some (q, r)) (sym er), o)
+inv-number input b xs r w n is (val_string e _ _) =
+    let same : b ≡ 34 = cc (sym is ∙ e) in absurd (cc (sym n ∙ ap is_num same))
+inv-number input b xs r w n is (val_empty_array e _ _) =
+    let same : b ≡ 91 = cc (sym is ∙ e) in absurd (cc (sym n ∙ ap is_num same))
+inv-number input b xs r w n is (val_array e _ _) =
+    let same : b ≡ 91 = cc (sym is ∙ e) in absurd (cc (sym n ∙ ap is_num same))
+inv-number input b xs r w n is (val_empty_object e _ _ _ _) =
+    let same : b ≡ 123 = cc (sym is ∙ e) in absurd (cc (sym n ∙ ap is_num same))
+inv-number input b xs r w n is (val_object e _ _ _) =
+    let same : b ≡ 123 = cc (sym is ∙ e) in absurd (cc (sym n ∙ ap is_num same))
+
+pub no-val-93 : (input xs r : List ℕ) (w : Value) → input ≡ 93 ∷ xs → Val input w r → ⊥
+no-val-93 input xs r w is (val_null e _) = absurd (cc (sym is ∙ e))
+no-val-93 input xs r w is (val_true e _) = absurd (cc (sym is ∙ e))
+no-val-93 input xs r w is (val_false e _) = absurd (cc (sym is ∙ e))
+no-val-93 input xs r w is (val_number e _ _) = absurd (cc (sym (no-number 93 xs refl refl refl) ∙ sym (ap number_text is) ∙ e))
+no-val-93 input xs r w is (val_string e _ _) = absurd (cc (sym is ∙ e))
+no-val-93 input xs r w is (val_empty_array e _ _) = absurd (cc (sym is ∙ e))
+no-val-93 input xs r w is (val_array e _ _) = absurd (cc (sym is ∙ e))
+no-val-93 input xs r w is (val_empty_object e _ _ _ _) = absurd (cc (sym is ∙ e))
+no-val-93 input xs r w is (val_object e _ _ _) = absurd (cc (sym is ∙ e))
+
+pub no-elems : (input xs r : List ℕ) (items : List Value) → input ≡ 93 ∷ xs → Elements input items r → ⊥
+no-elems input xs r items is (last_item val _ _) = no-val-93 input xs _ _ is val
+no-elems input xs r items is (more_items val _ _ _) = no-val-93 input xs _ _ is val
+
+pub no-members : (input xs r : List ℕ) (keys : List (List ℕ)) (values : List Value) → input ≡ 125 ∷ xs
+    → Members input keys values r → ⊥
+no-members input xs r keys values is (last_member e _ _ _ _ _ _) = absurd (cc (sym is ∙ e))
+no-members input xs r keys values is (more_members e _ _ _ _ _ _ _) = absurd (cc (sym is ∙ e))
+
+-- ---- Lists of printed elements and fields
+
+pub items-ws : (items : Values) (inner rest : List ℕ) → PlainItems items → ShowsItems true items inner
+    → skip_ws (inner ++ 93 ∷ rest) ≡ inner ++ 93 ∷ rest
+items-ws nil inner rest _ s = subst (λ x. skip_ws (x ++ 93 ∷ rest) ≡ x ++ 93 ∷ rest) (sym s) refl
+items-ws (cons v vs) inner rest p s =
+    let h = shows-head v s.0 p.0 s.2 in
+    let h2 : Head (s.0 ++ s.1) = (h.0, h.1 ++ s.1, ap (λ x. x ++ s.1) h.2, h.3, h.4) in
+    subst (λ x. skip_ws (x ++ 93 ∷ rest) ≡ x ++ 93 ∷ rest) (sym s.4) (skip-head (s.0 ++ s.1) (93 ∷ rest) h2)
+
+pub fields-ws : (keys : List (List ℕ)) (items : Values) (inner rest : List ℕ) → ShowsFields true keys items inner
+    → skip_ws (inner ++ 125 ∷ rest) ≡ inner ++ 125 ∷ rest
+fields-ws [] items inner rest s = subst (λ x. skip_ws (x ++ 125 ∷ rest) ≡ x ++ 125 ∷ rest) (sym s) refl
+fields-ws (_ ∷ _) nil inner rest s = subst (λ x. skip_ws (x ++ 125 ∷ rest) ≡ x ++ 125 ∷ rest) (sym s) refl
+fields-ws (k ∷ ks) (cons v vs) inner rest s = subst (λ x. skip_ws (x ++ 125 ∷ rest) ≡ x ++ 125 ∷ rest) (sym s.4) refl
+
+pub items-delim : (items : Values) (tail rest : List ℕ) → ShowsItems false items tail → Delimited (tail ++ 93 ∷ rest)
+items-delim nil tail rest t = subst (λ x. Delimited (x ++ 93 ∷ rest)) (sym t) (inr (inl refl))
+items-delim (cons _ _) tail rest t = subst (λ x. Delimited (x ++ 93 ∷ rest)) (sym t.4) (inl refl)
+
+pub fields-delim : (keys : List (List ℕ)) (items : Values) (tail rest : List ℕ) → ShowsFields false keys items tail
+    → Delimited (tail ++ 125 ∷ rest)
+fields-delim [] items tail rest t = subst (λ x. Delimited (x ++ 125 ∷ rest)) (sym t) (inr (inr refl))
+fields-delim (_ ∷ _) nil tail rest t = subst (λ x. Delimited (x ++ 125 ∷ rest)) (sym t) (inr (inr refl))
+fields-delim (_ ∷ _) (cons _ _) tail rest t = subst (λ x. Delimited (x ++ 125 ∷ rest)) (sym t.4) (inl refl)
+
+-- `[` then `]` straight after: no elements were printed.
+pub empty-items : (items : Values) (inner rest r : List ℕ) → PlainItems items → ShowsItems true items inner
+    → inner ++ 93 ∷ rest ≡ 93 ∷ r → (items ≡ nil) × (r ≡ rest)
+empty-items nil inner rest r _ s e =
+    let e2 : 93 ∷ rest ≡ 93 ∷ r = subst (λ x. x ++ 93 ∷ rest ≡ 93 ∷ r) s e in
+    let same : r ≡ rest = cc e2 in (refl, same)
+empty-items (cons v vs) inner rest r p s e =
+    let h = shows-head v s.0 p.0 s.2 in
+    let e2 : (s.0 ++ s.1) ++ 93 ∷ rest ≡ 93 ∷ r = subst (λ x. x ++ 93 ∷ rest ≡ 93 ∷ r) s.4 e in
+    let e3 : (h.0 ∷ (h.1 ++ s.1)) ++ 93 ∷ rest ≡ 93 ∷ r = subst (λ x. (x ++ s.1) ++ 93 ∷ rest ≡ 93 ∷ r) h.2 e2 in
+    let same : h.0 ≡ 93 = cc e3 in
+    absurd (cc (sym h.4 ∙ ap (λ c. eqb c 93) same))
+
+-- `{` then `}` straight after: no fields were printed.
+pub empty-fields : (keys : List (List ℕ)) (items : Values) (inner rest r : List ℕ)
+    → length keys ≡ length (value-Value-list-view items) → ShowsFields true keys items inner
+    → inner ++ 125 ∷ rest ≡ 125 ∷ r → (keys ≡ []) × (items ≡ nil) × (r ≡ rest)
+empty-fields [] nil inner rest r _ s e =
+    let e2 : 125 ∷ rest ≡ 125 ∷ r = subst (λ x. x ++ 125 ∷ rest ≡ 125 ∷ r) s e in
+    let same : r ≡ rest = cc e2 in (refl, refl, same)
+empty-fields [] (cons _ _) inner rest r len _ _ = absurd (cc len)
+empty-fields (_ ∷ _) nil inner rest r len _ _ = absurd (cc len)
+empty-fields (k ∷ ks) (cons v vs) inner rest r _ s e =
+    let e2 : (((quoted k ++ (58 ∷ s.0)) ++ s.1) ++ 125 ∷ rest) ≡ 125 ∷ r = subst (λ x. x ++ 125 ∷ rest ≡ 125 ∷ r) s.4 e in
+    absurd (cc e2)
+
+-- After the last element: `]` and nothing more was printed.
+pub last-tail : (items : Values) (tail rest mid r : List ℕ) → ShowsItems false items tail
+    → mid ≡ tail ++ 93 ∷ rest → skip_ws mid ≡ 93 ∷ r → (items ≡ nil) × (r ≡ rest)
+last-tail nil tail rest mid r t m sk =
+    let e : 93 ∷ rest ≡ 93 ∷ r = sym (ap skip_ws (m ∙ ap (λ x. x ++ 93 ∷ rest) t)) ∙ sk in
+    let same : r ≡ rest = cc e in (refl, same)
+last-tail (cons _ _) tail rest mid r t m sk =
+    let e : 44 ∷ (((t.0 ++ t.1) ++ 93 ∷ rest)) ≡ 93 ∷ r = sym (ap skip_ws (m ∙ ap (λ x. x ++ 93 ∷ rest) t.4)) ∙ sk in
+    absurd (cc e)
+
+-- After an element and a comma: the next elements as printed.
+pub more-tail : (items : Values) (tail rest mid after : List ℕ) → PlainItems items → ShowsItems false items tail
+    → mid ≡ tail ++ 93 ∷ rest → skip_ws mid ≡ 44 ∷ after
+    → (inner : List ℕ) × ShowsItems true items inner × (skip_ws after ≡ inner ++ 93 ∷ rest)
+more-tail nil tail rest mid after _ t m sk =
+    let e : 93 ∷ rest ≡ 44 ∷ after = sym (ap skip_ws (m ∙ ap (λ x. x ++ 93 ∷ rest) t)) ∙ sk in
+    absurd (cc e)
+more-tail (cons v vs) tail rest mid after p t m sk =
+    let e : 44 ∷ (((t.0 ++ t.1) ++ 93 ∷ rest)) ≡ 44 ∷ after = sym (ap skip_ws (m ∙ ap (λ x. x ++ 93 ∷ rest) t.4)) ∙ sk in
+    let aft : after ≡ (t.0 ++ t.1) ++ 93 ∷ rest = cc e in
+    let shown : ShowsItems true (cons v vs) (t.0 ++ t.1) = (t.0, t.1, t.2, t.3, refl) in
+    (t.0 ++ t.1, shown, ap skip_ws aft ∙ items-ws (cons v vs) (t.0 ++ t.1) rest p shown)
+
+-- After the last field: `}` and nothing more was printed.
+pub last-field : (keys : List (List ℕ)) (items : Values) (tail rest mid r : List ℕ)
+    → length keys ≡ length (value-Value-list-view items) → ShowsFields false keys items tail
+    → mid ≡ tail ++ 125 ∷ rest → skip_ws mid ≡ 125 ∷ r → (keys ≡ []) × (items ≡ nil) × (r ≡ rest)
+last-field [] nil tail rest mid r _ t m sk =
+    let e : 125 ∷ rest ≡ 125 ∷ r = sym (ap skip_ws (m ∙ ap (λ x. x ++ 125 ∷ rest) t)) ∙ sk in
+    let same : r ≡ rest = cc e in (refl, refl, same)
+last-field [] (cons _ _) tail rest mid r len _ _ _ = absurd (cc len)
+last-field (_ ∷ _) nil tail rest mid r len _ _ _ = absurd (cc len)
+last-field (k ∷ ks) (cons _ _) tail rest mid r _ t m sk =
+    let e : 44 ∷ ((((quoted k ++ (58 ∷ t.0)) ++ t.1) ++ 125 ∷ rest)) ≡ 125 ∷ r =
+      sym (ap skip_ws (m ∙ ap (λ x. x ++ 125 ∷ rest) t.4)) ∙ sk in
+    absurd (cc e)
+
+-- After a field and a comma: the next fields as printed.
+pub more-field : (keys : List (List ℕ)) (items : Values) (tail rest mid next : List ℕ) → ShowsFields false keys items tail
+    → mid ≡ tail ++ 125 ∷ rest → skip_ws mid ≡ 44 ∷ next
+    → (inner : List ℕ) × ShowsFields true keys items inner × (skip_ws next ≡ inner ++ 125 ∷ rest)
+more-field [] items tail rest mid next t m sk =
+    let e : 125 ∷ rest ≡ 44 ∷ next = sym (ap skip_ws (m ∙ ap (λ x. x ++ 125 ∷ rest) t)) ∙ sk in absurd (cc e)
+more-field (_ ∷ _) nil tail rest mid next t m sk =
+    let e : 125 ∷ rest ≡ 44 ∷ next = sym (ap skip_ws (m ∙ ap (λ x. x ++ 125 ∷ rest) t)) ∙ sk in absurd (cc e)
+more-field (k ∷ ks) (cons v vs) tail rest mid next t m sk =
+    let inner = (quoted k ++ (58 ∷ t.0)) ++ t.1 in
+    let e : 44 ∷ (inner ++ 125 ∷ rest) ≡ 44 ∷ next = sym (ap skip_ws (m ∙ ap (λ x. x ++ 125 ∷ rest) t.4)) ∙ sk in
+    let aft : next ≡ inner ++ 125 ∷ rest = cc e in
+    let shown : ShowsFields true (k ∷ ks) (cons v vs) inner = (t.0, t.1, t.2, t.3, refl) in
+    (inner, shown, ap skip_ws aft ∙ fields-ws (k ∷ ks) (cons v vs) inner rest shown)
+
+-- A printed key and its colon read back as the key, then the value's text.
+pub field-key : (k head tail rest input body key mid after : List ℕ)
+    → input ≡ ((quoted k ++ (58 ∷ head)) ++ tail) ++ 125 ∷ rest → input ≡ 34 ∷ body → StrBody body key mid
+    → skip_ws mid ≡ 58 ∷ after → Head head
+    → (key ≡ k) × (skip_ws after ≡ head ++ (tail ++ 125 ∷ rest))
+field-key k head tail rest input body key mid after is e sb sc h =
+    let x = head ++ (tail ++ 125 ∷ rest) in
+    let b0 : body ≡ (((escape_bytes k ++ [ 34 ]) ++ (58 ∷ head)) ++ tail) ++ 125 ∷ rest = cc (sym e ∙ is) in
+    let b1 : body ≡ escape_bytes k ++ 34 ∷ 58 ∷ x =
+      b0 ∙ assoc3 ((escape_bytes k ++ [ 34 ]) ++ (58 ∷ head)) tail (125 ∷ rest)
+        ∙ assoc3 (escape_bytes k ++ [ 34 ]) (58 ∷ head) (tail ++ 125 ∷ rest)
+        ∙ assoc3 (escape_bytes k) [ 34 ] (58 ∷ x) in
+    let u = str-unique body k (58 ∷ x) key mid b1 sb in
+    let c : 58 ∷ x ≡ 58 ∷ after = sym (ap skip_ws u.1) ∙ sc in
+    let aft : after ≡ x = sym (cc c) in
+    (u.0, ap skip_ws aft ∙ skip-head head (tail ++ 125 ∷ rest) h)
+
+pub map-empty : (map : Map) → keys_of map ≡ [] → values_of map ≡ [] → map ≡ make [] nil
+map-empty (make ks vs) ke ve =
+    ap (λ k. make k vs) ke ∙ ap (make []) (sym (back-view vs) ∙ ap value-Value-list-back ve)
+
+-- A printed value with no float has one reading: the value, then the text after it.
+mutual
+  pub shows-unique : (v : Value) (text rest input r : List ℕ) (w : Value) → Plain v → Shows v text → Delimited rest
+      → input ≡ text ++ rest → Val input w r → (w ≡ v) × (r ≡ rest)
+  shows-unique Null text rest input r w _ s _ is val =
+      let is2 : input ≡ [ 110, 117, 108, 108 ] ++ rest = is ∙ ap (λ x. x ++ rest) s in
+      let i = inv-null input _ r w is2 val in
+      let same : rest ≡ r = cc (sym is2 ∙ i.1) in (i.0, sym same)
+  shows-unique (Flag true) text rest input r w _ s _ is val =
+      let is2 : input ≡ [ 116, 114, 117, 101 ] ++ rest = is ∙ ap (λ x. x ++ rest) s in
+      let i = inv-true input _ r w is2 val in
+      let same : rest ≡ r = cc (sym is2 ∙ i.1) in (i.0, sym same)
+  shows-unique (Flag false) text rest input r w _ s _ is val =
+      let is2 : input ≡ [ 102, 97, 108, 115, 101 ] ++ rest = is ∙ ap (λ x. x ++ rest) s in
+      let i = inv-false input _ r w is2 val in
+      let same : rest ≡ r = cc (sym is2 ∙ i.1) in (i.0, sym same)
+  shows-unique (Numeric number) text rest input r w p s d is val =
+      let h = num-head number.repr text p s in
+      let is2 : input ≡ h.0 ∷ (h.1 ++ rest) = is ∙ ap (λ x. x ++ rest) h.2 in
+      let i = inv-number input h.0 (h.1 ++ rest) r w h.5 is2 val in
+      let reads : number_text input ≡ Some (number.repr, rest) = ap number_text is ∙ number-reads number.repr text rest p s d in
+      let both : Some (i.0.repr, r) ≡ Some (number.repr, rest) = sym i.1 ∙ reads in
+      let er : i.0.repr ≡ number.repr = cc both in
+      let rr : r ≡ rest = cc both in
+      (i.2 ∙ ap Numeric (num-eta i.0 number er), rr)
+  shows-unique (Text t) text rest input r w _ s _ is val =
+      let is2 : input ≡ 34 ∷ ((escape_bytes t ++ [ 34 ]) ++ rest) = is ∙ ap (λ x. x ++ rest) s in
+      let i = inv-string input _ r w is2 val in
+      let body : i.0 ≡ escape_bytes t ++ 34 ∷ rest = cc (sym i.2 ∙ is2) ∙ assoc3 (escape_bytes t) [ 34 ] rest in
+      let u = str-unique i.0 t rest i.1 r body i.3 in
+      (i.4 ∙ ap Text u.0, u.1)
+  shows-unique (Array items) text rest input r w p s _ is val =
+      let is2 : input ≡ 91 ∷ ((s.0 ++ [ 93 ]) ++ rest) = is ∙ ap (λ x. x ++ rest) s.1 in
+      let inner = assoc3 s.0 [ 93 ] rest in
+      let ws = items-ws items s.0 rest p s.2 in
+      elim (inv-array input _ r w is2 val) [
+        inl e ↦
+          let same : (s.0 ++ [ 93 ]) ++ rest ≡ e.0 = cc (sym is2 ∙ e.1) in
+          let sk : s.0 ++ 93 ∷ rest ≡ 93 ∷ r = sym ws ∙ ap skip_ws (sym inner ∙ same) ∙ e.2 in
+          let n = empty-items items s.0 rest r p s.2 sk in
+          (e.3 ∙ ap Array (sym n.0), n.1)
+      | inr e ↦
+          let same : (s.0 ++ [ 93 ]) ++ rest ≡ e.0 = cc (sym is2 ∙ e.2) in
+          let at : skip_ws e.0 ≡ s.0 ++ 93 ∷ rest = ap skip_ws (sym same ∙ inner) ∙ ws in
+          let u = elems-unique items s.0 rest (skip_ws e.0) r e.1 p s.2 at e.3 in
+          (e.4 ∙ ap Array u.0, u.1) ]
+  shows-unique (Object (make keys values)) text rest input r w p s _ is val =
+      let is2 : input ≡ 123 ∷ ((s.0 ++ [ 125 ]) ++ rest) = is ∙ ap (λ x. x ++ rest) s.1 in
+      let inner = assoc3 s.0 [ 125 ] rest in
+      let ws = fields-ws keys values s.0 rest s.2 in
+      elim (inv-object input _ r w is2 val) [
+        inl e ↦
+          let same : (s.0 ++ [ 125 ]) ++ rest ≡ e.0 = cc (sym is2 ∙ e.2) in
+          let sk : s.0 ++ 125 ∷ rest ≡ 125 ∷ r = sym ws ∙ ap skip_ws (sym inner ∙ same) ∙ e.3 in
+          let n = empty-fields keys values s.0 rest r p.1 s.2 sk in
+          (e.6 ∙ ap Object (map-empty e.1 e.4 e.5 ∙ ap (λ k. make k nil) (sym n.0) ∙ ap (make keys) (sym n.1)), n.2)
+      | inr e ↦
+          let same : (s.0 ++ [ 125 ]) ++ rest ≡ e.0 = cc (sym is2 ∙ e.4) in
+          let at : skip_ws e.0 ≡ s.0 ++ 125 ∷ rest = ap skip_ws (sym same ∙ inner) ∙ ws in
+          let u = members-unique keys values s.0 rest (skip_ws e.0) r e.1 e.2 p.2 p.1 s.2 at e.5 in
+          let distinct : Distinct e.1 = subst Distinct (sym u.0) p.0 in
+          let lens : length e.1 ≡ length e.2 =
+            ap length u.0 ∙ p.1 ∙ ap (λ x. length (value-Value-list-view x)) (sym u.1)
+              ∙ ap length (value-Value-list-view-back e.2) in
+          let m = e.6 distinct lens in
+          (e.7 ∙ ap Object (m ∙ ap (λ k. make k (value-Value-list-back e.2)) u.0 ∙ ap (make keys) u.1), u.2) ]
+
+  pub elems-unique : (items : Values) (inner rest input r : List ℕ) (got : List Value) → PlainItems items
+      → ShowsItems true items inner → input ≡ inner ++ 93 ∷ rest → Elements input got r
+      → (value-Value-list-back got ≡ items) × (r ≡ rest)
+  elems-unique nil inner rest input r got _ s is el =
+      absurd (no-elems input rest r got (is ∙ ap (λ x. x ++ 93 ∷ rest) s) el)
+  elems-unique (cons v vs) inner rest input r got p s is (last_item val sk o) =
+      let at : input ≡ s.0 ++ (s.1 ++ 93 ∷ rest) = is ∙ ap (λ x. x ++ 93 ∷ rest) s.4 ∙ assoc3 s.0 s.1 (93 ∷ rest) in
+      let u = shows-unique v s.0 (s.1 ++ 93 ∷ rest) input _ _ p.0 s.2 (items-delim vs s.1 rest s.3) at val in
+      let l = last-tail vs s.1 rest _ r s.3 u.1 sk in
+      (ap value-Value-list-back o ∙ ap (λ x. cons x nil) u.0 ∙ ap (cons v) (sym l.0), l.1)
+  elems-unique (cons v vs) inner rest input r got p s is (more_items val sk el o) =
+      let at : input ≡ s.0 ++ (s.1 ++ 93 ∷ rest) = is ∙ ap (λ x. x ++ 93 ∷ rest) s.4 ∙ assoc3 s.0 s.1 (93 ∷ rest) in
+      let u = shows-unique v s.0 (s.1 ++ 93 ∷ rest) input _ _ p.0 s.2 (items-delim vs s.1 rest s.3) at val in
+      let m = more-tail vs s.1 rest _ _ p.1 s.3 u.1 sk in
+      let ih = elems-unique vs m.0 rest _ r _ p.1 m.1 m.2 el in
+      (ap value-Value-list-back o ∙ ap (λ x. cons x _) u.0 ∙ ap (cons v) ih.0, ih.1)
+
+  pub members-unique : (keys : List (List ℕ)) (items : Values) (inner rest input r : List ℕ)
+      (got_keys : List (List ℕ)) (got : List Value) → PlainItems items
+      → length keys ≡ length (value-Value-list-view items) → ShowsFields true keys items inner
+      → input ≡ inner ++ 125 ∷ rest → Members input got_keys got r
+      → (got_keys ≡ keys) × (value-Value-list-back got ≡ items) × (r ≡ rest)
+  members-unique [] items inner rest input r gk got _ _ s is m =
+      absurd (no-members input rest r gk got (is ∙ ap (λ x. x ++ 125 ∷ rest) s) m)
+  members-unique (_ ∷ _) nil inner rest input r gk got _ _ s is m =
+      absurd (no-members input rest r gk got (is ∙ ap (λ x. x ++ 125 ∷ rest) s) m)
+  members-unique (k ∷ ks) (cons v vs) inner rest input r gk got p len s is (last_member e sb sc val sv ok ov) =
+      let is2 : input ≡ ((quoted k ++ (58 ∷ s.0)) ++ s.1) ++ 125 ∷ rest = is ∙ ap (λ x. x ++ 125 ∷ rest) s.4 in
+      let h = shows-head v s.0 p.0 s.2 in
+      let f = field-key k s.0 s.1 rest input _ _ _ _ is2 e sb sc (h.0, h.1, h.2, h.3, h.4) in
+      let u = shows-unique v s.0 (s.1 ++ 125 ∷ rest) _ _ _ p.0 s.2 (fields-delim ks vs s.1 rest s.3) f.1 val in
+      let len2 : length ks ≡ length (value-Value-list-view vs) = cc len in
+      let l = last-field ks vs s.1 rest _ r len2 s.3 u.1 sv in
+      (ok ∙ ap (λ x. x ∷ []) f.0 ∙ ap (λ x. k ∷ x) (sym l.0),
+       ap value-Value-list-back ov ∙ ap (λ x. cons x nil) u.0 ∙ ap (cons v) (sym l.1), l.2)
+  members-unique (k ∷ ks) (cons v vs) inner rest input r gk got p len s is (more_members e sb sc val sv m ok ov) =
+      let is2 : input ≡ ((quoted k ++ (58 ∷ s.0)) ++ s.1) ++ 125 ∷ rest = is ∙ ap (λ x. x ++ 125 ∷ rest) s.4 in
+      let h = shows-head v s.0 p.0 s.2 in
+      let f = field-key k s.0 s.1 rest input _ _ _ _ is2 e sb sc (h.0, h.1, h.2, h.3, h.4) in
+      let u = shows-unique v s.0 (s.1 ++ 125 ∷ rest) _ _ _ p.0 s.2 (fields-delim ks vs s.1 rest s.3) f.1 val in
+      let len2 : length ks ≡ length (value-Value-list-view vs) = cc len in
+      let mf = more-field ks vs s.1 rest _ _ s.3 u.1 sv in
+      let ih = members-unique ks vs mf.0 rest _ r _ _ p.1 len2 mf.1 mf.2 m in
+      (ok ∙ ap (λ x. x ∷ _) f.0 ∙ ap (λ x. k ∷ x) ih.0,
+       ap value-Value-list-back ov ∙ ap (λ x. cons x _) u.0 ∙ ap (cons v) ih.1, ih.2)
+
+-- The grammar gives printed text with no float just the value printed.
+pub reparses : (v w : Value) (text : List ℕ) → Plain v → Shows v text → Parses text w → w ≡ v
+reparses v w text p s parsed =
+    let h = shows-head v text p s in
+    let at : skip_ws text ≡ text ++ [] = ap skip_ws (sym (append-nil text)) ∙ skip-head text [] h in
+    (shows-unique v text [] (skip_ws text) parsed.0 w p s tt at parsed.1).0
+
+pub print-to_string-returns-clause-reparses {𝓁} : needs.print-to_string-returns-clause-reparses-goal {𝓁}
+print-to_string-returns-clause-reparses known parsed plain p =
+    let written = known.write_value.ensures.value refl in
+    let out : known.borrow-write_value.new ≡ written.0 = written.1 ∙ ap (λ s. s ++ written.0) known.new-out.ensures.value in
+    reparses known.args.value.now parsed known.borrow-write_value.new plain
+      (subst (λ t. Shows known.args.value.now t) (sym out) written.2) p

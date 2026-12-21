@@ -33,11 +33,55 @@ with `proved = False` or by weakening a contract.
   values are no deeper than the values it was given. That holds for both paths, the one
   that has no repeated keys and the one that removes them (`gather` moves each value it
   keeps out of the pool and leaves `null` in its place).
+- **The parser returns only what the RFC 8259 grammar parses** (`specs/Lib.antt` "Parsing
+  (RFC 8259)", `proofs/Parsing.antt`, `proofs/Depth.antt`). `parse`, `parse_bytes` and
+  `parse_bytes_with_depth` ensure `grammar`: `result ≡ Ok value → specs.Parses text value`.
+  - `Parses text value` is one value with only whitespace (`skip_ws`: space, tab, LF, CR)
+    around it. `Val input value rest` has a production for each kind of value: the three
+    literals, a number (`number_text`), a string (`StrBody`), and arrays and objects, whose
+    `Elements` and `Members` part values with commas and allow whitespace between tokens.
+  - Strings (§7): `StrBody` is runs of plain bytes (not `"`, `\` or a control byte) that
+    are UTF-8, and escapes (`escape_text`): the short ones, and `\uXXXX`, where a high
+    surrogate must be followed by a `\u` low one (`pair_text`) and a lone low one is
+    refused. The value holds the UTF-8 of what the escapes stand for.
+  - Numbers (§6): `number_text` is an optional `-`, `0` or digits that don't start with
+    `0`, then an optional fraction and exponent. It reads as `Pos`/`Neg` when there is no
+    fraction or exponent and the integer fits (`whole_repr`; `-0` and integers out of range
+    go to the float path), and otherwise as the float `str::parse::<f64>` gives
+    (`float_repr`), which must be finite.
+  - Objects: `Collects keys values map` says what `Map::from_lists` makes of the members.
+    With no repeated key it is the members in order (`map_of`). With repeats it says
+    nothing about the map (`Parses` then holds for any object), since which value wins
+    is the twin's sort order. `from_lists` ensures
+    `collects` for both of its paths.
+  - The proof: each scanner states what it read in terms of the grammar (`string`:
+    `StrBody`, `number`: `number_text`, `begin_value`: `Begins`, `after_element`:
+    `Follows`, `key_and_colon`: `KeyColon`), and the main loop's invariant adds
+    `ParsesFrom` / `ClosesFrom`: whatever value closes the open frames (`Closing`, over the
+    frame stack innermost first) and is followed by only whitespace makes the whole text
+    parse. The step lemmas in `proofs/Parsing.antt` carry it across a push, a pop and a
+    value.
+  - For these proofs the code changed in ways that accept and return the same: `number`
+    is split into `integer_part`, `fraction_part` and `exponent_part`; `integer_of` checks
+    that each byte is a digit (its caller passes only digits); `Number::from_parts(true, 0)`
+    returns `None` rather than `-0.0`, so `-0` takes the float path and still reads as
+    `-0.0`; and `has_repeat` skips comparing an index with itself (`before != at`), which
+    can't happen since `order` is a permutation.
+- **A printed value with no float and no repeated key reads back as itself**
+  (`proofs/RoundTrip.antt`).
+  `to_string` and `to_vec` ensure `reparses`: `specs.Plain value.now → specs.Parses result
+  parsed → parsed ≡ value.now`. With `parse`'s `grammar` clause this gives
+  `parse(&to_string(v)) ≡ Ok w → w ≡ v`. `Plain` asks for no float, distinct keys in
+  each object (`Distinct`), and as many keys as values in each map. `reparses` inverts each
+  production against `Shows`: a printed string's body has one reading (`str-unique`), a
+  printed integer reads back as itself whatever delimits it (`number-reads`), and
+  `shows-unique` / `elems-unique` / `members-unique` do arrays and objects by mutual
+  induction.
 - **Number invariants.** `Number` has the ghost field `valid : specs.ReprIsValid repr`:
   `Neg` holds only values below zero and `Float` only finite values. Every constructor
   (`from_f64`, `from_parts`, the `From` impls, the parser) proves it. `from_f64`
   returns `None` for NaN and infinities, and `from_parts` refuses a negative magnitude
-  above 2^63.
+  above 2^63 and `-0` (which the parser then reads as the float `-0.0`).
 - **No overflow, out-of-bounds index or bad cast anywhere in the crate.** Rattle proves
   this for every function. `#[total]` adds the absence of panics and loops.
 
@@ -169,27 +213,29 @@ with `proved = False` or by weakening a contract.
   exponent field. The contract doesn't cover this path; proving it needs IEEE lemmas about
   sticky-bit rounding and exact doubling. The differential suite (`tests/differential.rt`)
   compares it with the twin's `as f64` on edge cases and random values.
-- **The parser has no acceptance spec.** `parse`, `parse_bytes` and
-  `parse_bytes_with_depth` ensure only the depth bound (and, by `#[total]`, that they end
-  without a panic), though the module calls it a strict RFC 8259 parser. Nothing proves
-  which texts are accepted or what value comes back: there is no `Parses text value`
-  for the `Ok` direction, nor a statement that every refused text breaks the grammar.
-  Strictness is tested, not proved: the differential suite checks that this crate
-  accepts and refuses exactly what `rust/crates/exo_json` does,
-  with the same error kind and offset. The spec would follow the printer's `Shows`
-  (grammar productions for values, strings with escapes and `\u` surrogate pairs,
-  numbers), and the proof would go through the parser's scanners and its explicit
-  frame stack.
-- **`parse(to_string(v)) == Ok(v)`.** This isn't proved; it needs the acceptance spec
-  above. The printing half is done: `to_string` ensures `Shows value result`, which fixes
-  every byte but a float's digits. Two gaps remain:
+- **Refused texts.** The parser's contracts cover what it returns; nothing proves that
+  an `Err` means the text breaks the grammar (or nests deeper than `max_depth`). That
+  completeness direction would need, at each step of the main loop, that if the bytes left
+  continue a parse from the current frames then the step doesn't fail, and similarly for
+  each scanner's `Err` paths. Strictness is tested instead: the differential suite checks
+  that this crate accepts and refuses exactly what `rust/crates/exo_json` does, with the
+  same error kind and offset.
+- **`parse(to_string(v)) == Ok(v)`.** Half of it is proved: if `parse` accepts the
+  printed text of a `Plain` value, it gives back that value (`reparses` above). Three gaps
+  remain:
+  - That `parse` doesn't refuse the text. This needs the completeness direction above,
+    and a proof that printed text is in the grammar (`Parses (to_string v) v`). The second
+    is mostly built from the lemmas in `proofs/RoundTrip.antt`, but a string's plain runs
+    must be UTF-8 (`str_run` asks for `IsUtf8 run`). That needs a lemma that cutting
+    UTF-8 text just before an ASCII byte leaves UTF-8 on both sides, which
+    `library/core/specs/Lemmas/Text/Utf8.antt` doesn't have, and `Plain` would have to say
+    that each string in the value is UTF-8.
   - Floats print through `format!("{:e}", f)`. Its contract (`library/std/src/fmt/float.rt`,
     `show`) is `WritesSome … (λ _. ⊤)`, which says nothing about the digits. The way back
     has a spec (`FromStr for f64`, `ParsesFloat`), but the way out doesn't, so a float's
-    text is known only to be at most 64 bytes.
-  - Strings: the parser's `string`/`escape`/`unicode` would need a spec of UTF-8
-    decoding of escaped text (`\uD83D\uDE00` pairs included) and a lemma that it inverts
-    `quoted`. No such specs exist in `library/core/specs/Text`.
+    text is known only to be at most 64 bytes, and `Plain` leaves floats out.
+  - Objects with a repeated key: printing keeps every member, and parsing keeps one of
+    them, so these don't round trip, here or in the twin.
 
   Tests check the property at run time instead. In `tests/differential.rt`, `agree`
   re-parses this crate's compact and pretty text for every value that both crates
@@ -251,7 +297,7 @@ are. Test functions are `#[partial]`, since the library is `#![total]`.
 
 ## Where to split
 
-The code is about 2,800 lines without its tests, past the size at which
+The code is about 2,900 lines without its tests, past the size at which
 `rattle/CONVENTIONS.md` asks for a split. The twin's split applies here too: `exo_json`
 (value, map, number, parse, print) and a crate for `decode.rt` and `builder.rt`. Another
 option is to move the float layout (`write_f64`, `even_neighbour`, `is_half`) into its own

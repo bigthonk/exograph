@@ -4,7 +4,9 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Depth
 pub mod Equality
 pub mod Maps
+pub mod Parsing
 pub mod Pointer
+pub mod RoundTrip
 pub mod Printing
 pub mod Sizes
 pub mod Sorting
