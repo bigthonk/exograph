@@ -75,7 +75,9 @@ differential tests against `//rust/crates/exo_notes`:
 - Every truncation of those files, one byte more, and every byte flipped by `^1` and
   `^128` are refused with the same error as the twin's `decode`. When the native prefix
   accepts, the twin either accepts with the same strings or refuses in the row arrays
-  (`BadFlag`/`BadRows`), which this crate does not read. When both accept, the native
+  (`BadFlag`/`BadRows`), which this crate does not read. Whenever the native prefix
+  accepts, its counts are the file's header words (read byte by byte in the test), and
+  its table equals the twin's `Strings::from_parts` of the file's ends and text. When both accept, the native
   header's body checksum is the body's, and its eleven counts are the sizes of what the
   twin read (strings, text bytes and each row array).
 - Crafted string sections (bad UTF-8, ends out of order, past the text, inside a

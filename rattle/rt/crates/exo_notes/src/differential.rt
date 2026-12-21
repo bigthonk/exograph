@@ -9,7 +9,7 @@ use exo_notes::strings::Strings as TwinStrings;
 use crate::bytes::{fnv1a, fnv1a_more, put_u32, put_u64};
 use crate::codes;
 use crate::drift;
-use crate::header::{decode_header, decode_prefix, encode_header, encode_strings, DecodeError, HEADER_LEN};
+use crate::header::{decode_header, decode_prefix, encode_header, encode_strings, DecodeError, Header, HEADER_LEN};
 use crate::strings::{bytes_eq, Strings, NONE};
 
 /// Inputs that exercise every branch: empty, one byte, every byte, and long runs.
@@ -92,6 +92,51 @@ fn native_error(e: DecodeError) -> u64 {
     }
 }
 
+/// The u32 at `at`, read byte by byte here and not through the crate; 0 past the end.
+#[unconfined]
+fn word_at(bytes: &[u8], at: usize) -> u32 {
+    if at < bytes.len() && bytes.len() - at >= 4 {
+        (bytes[at] as u32)
+            | ((bytes[at + 1] as u32) << 8)
+            | ((bytes[at + 2] as u32) << 16)
+            | ((bytes[at + 3] as u32) << 24)
+    } else {
+        0
+    }
+}
+
+/// What the native prefix accepted is what the file says: the header's eleven counts are
+/// the words at 12..56, and the table is the twin's table of the ends and text that follow.
+#[unconfined]
+fn prefix_matches_file(bytes: &[u8], h: &Header, table: &Strings) {
+    let mut c = 0usize;
+    while c < 11 {
+        assert!(h.counts[c] == word_at(bytes, 12 + 4 * c));
+        c += 1;
+    }
+    let count = word_at(bytes, 12) as usize;
+    let text_len = word_at(bytes, 16) as usize;
+    assert!(count < 1000000 && text_len < 1000000);
+    let mut ends: Vec<u32> = Vec::new();
+    let mut i = 0usize;
+    while i < count {
+        ends.push(word_at(bytes, HEADER_LEN + 4 * i));
+        i += 1;
+    }
+    let from = HEADER_LEN + 4 * count;
+    assert!(from <= bytes.len() && bytes.len() - from >= text_len);
+    let mut text: Vec<u8> = Vec::new();
+    let mut k = 0usize;
+    while k < text_len && from + k < bytes.len() {
+        text.push(bytes[from + k]);
+        k += 1;
+    }
+    match TwinStrings::from_parts(String::from_utf8(text).unwrap(), ends) {
+        Some(u) => same_table(table, &u),
+        None => assert!(false),
+    }
+}
+
 /// The native first stage agrees with the twin's whole decode: the same error when the
 /// native one refuses, and when it accepts, the twin either accepts with the same string
 /// table or refuses a row (which this crate does not read).
@@ -103,43 +148,46 @@ fn agrees(bytes: &[u8]) {
             Ok(_) => assert!(false),
             Err(t) => assert!(native_error(e) == twin_error(t)),
         },
-        Ok((h, table)) => match &twin {
-            Ok(index) => {
-                // The header: the body checksum it promises is the body's, and its counts
-                // are the sizes of what the twin read.
-                assert!(bytes.len() >= HEADER_LEN);
-                assert!(h.body_sum == exo_text::run::fnv1a(&bytes[HEADER_LEN..]));
-                let sizes: [usize; 11] = [
-                    index.strings().len(),
-                    index.strings().text().len(),
-                    index.vaults().len(),
-                    index.notes().len(),
-                    index.obs().len(),
-                    index.rels().len(),
-                    index.links().len(),
-                    index.authors().len(),
-                    index.writes().len(),
-                    index.reads().len(),
-                    index.oversize().len(),
-                ];
-                let mut c = 0usize;
-                while c < 11 {
-                    assert!(h.counts[c] as usize == sizes[c]);
-                    c += 1;
+        Ok((h, table)) => {
+            prefix_matches_file(bytes, &h, &table);
+            match &twin {
+                Ok(index) => {
+                    // The header: the body checksum it promises is the body's, and its counts
+                    // are the sizes of what the twin read.
+                    assert!(bytes.len() >= HEADER_LEN);
+                    assert!(h.body_sum == exo_text::run::fnv1a(&bytes[HEADER_LEN..]));
+                    let sizes: [usize; 11] = [
+                        index.strings().len(),
+                        index.strings().text().len(),
+                        index.vaults().len(),
+                        index.notes().len(),
+                        index.obs().len(),
+                        index.rels().len(),
+                        index.links().len(),
+                        index.authors().len(),
+                        index.writes().len(),
+                        index.reads().len(),
+                        index.oversize().len(),
+                    ];
+                    let mut c = 0usize;
+                    while c < 11 {
+                        assert!(h.counts[c] as usize == sizes[c]);
+                        c += 1;
+                    }
+                    let theirs = index.strings();
+                    assert!(table.len() == theirs.len());
+                    let mut i = 0usize;
+                    while i < table.len() && i < 4294967295 {
+                        assert!(bytes_eq(table.get(i as u32), theirs.get(i as u32).as_bytes()));
+                        i += 1;
+                    }
                 }
-                let theirs = index.strings();
-                assert!(table.len() == theirs.len());
-                let mut i = 0usize;
-                while i < table.len() && i < 4294967295 {
-                    assert!(bytes_eq(table.get(i as u32), theirs.get(i as u32).as_bytes()));
-                    i += 1;
+                Err(t) => {
+                    let code = twin_error(t);
+                    assert!(code == 6 || code == 7);
                 }
             }
-            Err(t) => {
-                let code = twin_error(t);
-                assert!(code == 6 || code == 7);
-            }
-        },
+        }
     }
 }
 
