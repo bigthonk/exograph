@@ -1,6 +1,7 @@
 //! exo_config_rt: `exograph.toml` in native Rattle. A TOML 1.1 reader, the typed
 //! configuration, and the text `exograph init` writes. Native twin of
-//! `//rust/crates/exo_config` (issue #10). Same answers on the same inputs.
+//! `//rust/crates/exo_config` (issue #10). Same answers on the same documents, except
+//! as NOTES.md ("Differences from the twin") lists.
 //!
 //! Every function is total except the five that do IO: `Config::load`, and
 //! `default_root`, `login_name`, `repo_url` and `write_config` in `init`. Each of

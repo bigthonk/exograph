@@ -50,7 +50,8 @@ pub fn check_item(item: &Item) -> Result<(), TomlError> {
 }
 
 /// `value`, written at `span`, and all it holds, depth first. The recursion is on the
-/// size of the value; `parse_toml` bounds its depth.
+/// size of the value. A table from `parse_toml` is at most 6,640 deep; a hand-built
+/// `Item` passed to `check_item` recurses as deep as it nests.
 fn check_value(value: &Value, span: Span) -> Result<(), TomlError> {
     match value {
         Value::Table(child) => {

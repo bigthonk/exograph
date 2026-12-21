@@ -84,7 +84,9 @@ size. The clone loop keeps the suffix invariant in `proofs/Invariants.antt`.
 `fmt::Debug::fmt` call, which the checker measures by size. Going through
 `debug_struct().field`, `Vec`'s `Debug` or `BTreeMap`'s `Debug` asks that `fmt`
 end for every value of the type, not just smaller ones. The text is what the
-derived impls write, but `{:#?}` lays these types out on one line.
+derived impls write for `{:?}`. Under `{:#?}` these types keep their own frame on
+one line, and only their leaf parts (`Span`, `Integer`, the scalar tuples) are laid
+out over lines.
 
 ## What the depth limit bounds
 
@@ -122,10 +124,6 @@ most a path from the root can pass, counting tables and arrays and the root, is
   (`Parser::open`). An array is one level. An inline table is one level, and a
   dotted key in it adds at most 79 implicit tables. So a value is at most
   80 × 80 = 6,400 levels deep.
-
-`deepest_doc(80)` in `src/differential.rt` builds a document with exactly that
-depth: headers `[[h]]` to `[[h. … .h]]`, then an 80-segment dotted key holding 80
-inline tables, each with an 80-segment dotted key.
 
 The builder proves the count. `specs/Lib.antt` gives each table a shape:
 
@@ -191,8 +189,9 @@ dump of the values, including spans and the table flags.
   parser builds has a radix from 2 to 36.
 - `Config::write_config` returns `Result<exo_write_rt::Config>` (above). The twin
   clones the org and cannot fail.
-- `Debug` of the value types writes the derived text on one line, also for
-  `{:#?}`.
+- `Config` and `AgentConfig` are not `Clone` (above).
+- `Debug` of the value types writes the derived text for `{:?}`. Under `{:#?}` the
+  frames of `Value`, `Item`, `Array`, `Entry` and `Table` stay on one line.
 - `render_literal` writes a literal whose bytes are all ASCII control characters
   as `\xNN`. That is not `escape_debug`, which writes `\t`, `\r`, `\0` and
   `\u{…}`. The only control literal the parser names is a newline, and that is

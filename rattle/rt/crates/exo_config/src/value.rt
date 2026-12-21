@@ -261,7 +261,8 @@ impl Clone for Table {
 // `Debug` for the recursive types calls each part's `fmt` directly, so each call is
 // below the caller's size. Going through `debug_struct().field`, `Vec`'s `Debug` or
 // `BTreeMap`'s `Debug` would ask that `fmt` end for every value, not just smaller ones.
-// The text is what the derived impls write, but `{:#?}` lays these out on one line.
+// The text is what the derived impls write for `{:?}`. Under `{:#?}` these frames stay
+// on one line; only their leaf parts are laid out over lines.
 
 impl fmt::Debug for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
