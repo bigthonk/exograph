@@ -148,8 +148,9 @@ crates, and `serve`, `init`, `call`, `sync` and the credential commands all call
 Plain Rattle also rejected `Hosted<CliHost<S, L>>` ("no bound in scope") and `==` on
 those crates' types. Those modules are therefore `#![dialect(Rust)]`, and every
 function in them is `#[unconfined]`. The parser, `add_server`, the serde scan,
-`fit_answer`, and the exit-code decision stay plain Rattle. `tools.rt` converts between `exo_json::Value` and
-`exo_json_rt::Value` because a confined function cannot name the dialect type.
+`fit_answer`, and the exit-code decision stay plain Rattle. `tools.rt` converts
+between `exo_json::Value` and `exo_json_rt::Value` because a confined function
+cannot name the dialect type.
 
 `Debug` stays off `OpenRoot`, `Session`, `SessionInfo`, `Failure` and `SyncDone`.
 `OpenRoot` and `SessionInfo` hold a `Config`, `Session` holds a `Caller`, and
