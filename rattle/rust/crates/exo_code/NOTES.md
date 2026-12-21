@@ -358,7 +358,7 @@ pub enum Error { Git(exo_git::Error) }
 
 ## Tests
 
-33 tests, 1,508 lines.
+33 tests, 1,532 lines.
 
 - `tests.rs` (32), no repository: the reference's detection cases and 40,000 generated
   `#!` lines against the reference's reader written out with std; classification and
