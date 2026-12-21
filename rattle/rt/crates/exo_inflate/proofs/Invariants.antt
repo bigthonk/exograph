@@ -1,0 +1,210 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.exo_inflate_rt.crate.given use
+    bits-impl-Bits-refill-given,
+    checksum-adler32_update-given,
+    code-impl-Code-new-given,
+    code-impl-Code-spread-given,
+    code-impl-Code-walk-given,
+    code-reversed-given,
+    code-shape-given,
+    decompress_prefix_to_vec-given,
+    deflate-common-given,
+    deflate-distance_symbol-given,
+    deflate-fixed-given,
+    deflate-impl-Sink-put-given,
+    deflate-is_match-given,
+    deflate-length_symbol-given,
+    deflate-stored-given,
+    inflate-dynamic-given,
+    inflate-inflate-given,
+    inflate-runs-given,
+    inflate-symbols-given
+from native.List use length
+from RattleGenerated.Prelude use
+    ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌≡◌, ◌⊎◌, ◌^◌, ⊤
+
+abbrev pub bits-impl-Bits-refill {𝓁} : bits-impl-Bits-refill-given {𝓁, _}
+bits-impl-Bits-refill = record {
+  loop-self = λ now.
+      (now.self.old.count ≤ 64)
+      × (now.self.old.count / 8 ≤ now.self.old.next)
+      × (now.self-initial.old.next ≤ now.self.old.next)
+      × ((now.self-initial.old.next ≤ length now.input.now) → (now.self.old.next ≤ length now.input.now));
+  loop-self-measure = λ now. 64 - now.self.count;
+}
+
+abbrev pub checksum-adler32_update {𝓁} : checksum-adler32_update-given {𝓁, _}
+checksum-adler32_update = record {
+  loop-byte = λ now.
+      (now.a < 65521)
+      × (now.b < 65521);
+}
+
+abbrev pub code-shape {𝓁} : code-shape-given {𝓁, _}
+code-shape = record {
+  loop-len = λ now.
+      (now.used ≤ 288 * 32768)
+      × (now.ones ≤ 288);
+}
+
+abbrev pub code-impl-Code-new {𝓁} : code-impl-Code-new-given {𝓁, _}
+code-impl-Code-new = record {
+  loop-len = λ now. length now.code.count ≡ 16;
+  loop-len-2 = λ now.
+      (length now.place ≡ 16)
+      × (length now.word ≡ 16)
+      × (1 ≤ now.len)
+      × (now.len ≤ 16);
+  loop-symbol = λ now.
+      (now.symbol ≤ length now.args.lengths.now)
+      × (length now.place ≡ 16)
+      × (length now.word ≡ 16)
+      × (length now.code.symbols ≡ 288)
+      × (now.symbol < 65536);
+}
+
+abbrev pub code-impl-Code-spread {𝓁} : code-impl-Code-spread-given {𝓁, _}
+code-impl-Code-spread = record {
+  loop-at = λ now.
+      (length now.self.old.fast ≡ 512)
+      × (1 ≤ now.len)
+      × (now.len ≤ 9)
+      × (now.at ≤ 1024);
+  loop-at-measure = λ now. 1024 - now.at;
+}
+
+abbrev pub code-impl-Code-walk {𝓁} : code-impl-Code-walk-given {𝓁, _}
+code-impl-Code-walk = record {
+  loop-len = λ now.
+      (1 ≤ now.len)
+      × (now.len ≤ 16)
+      × (now.place ≤ 864)
+      × (now.word < 65536)
+      × (now.least < 131648)
+      × (length now.self.now.count ≡ 16)
+      × (length now.self.now.symbols ≡ 288);
+}
+
+abbrev pub code-reversed {𝓁} : code-reversed-given {𝓁, _}
+code-reversed = record {
+  loop-to = λ now.
+      (now.for-counter ≤ now.args.len)
+      × (now.args.len ≤ 15)
+      × (now.to < 2 ^ now.for-counter)
+      × (now.to < 32768);
+}
+
+abbrev pub inflate-inflate {𝓁} : inflate-inflate-given {𝓁, _}
+inflate-inflate = record {
+  loop-fuel = λ now.
+      (now.end ≤ length now.out.old)
+      × (now.bits.next ≤ length now.input.now)
+      × (now.bits.count ≤ 64);
+  loop-fuel-measure = λ now. now.fuel;
+}
+
+abbrev pub inflate-symbols {𝓁} : inflate-symbols-given {𝓁, _}
+inflate-symbols = record {
+  loop-fuel = λ now.
+      (now.end-initial ≤ now.end)
+      × (now.end ≤ length now.out.old)
+      × (now.bits.old.next ≤ length now.input.now)
+      × (now.bits.old.count ≤ 64);
+  loop-fuel-measure = λ now. now.fuel;
+}
+
+abbrev pub inflate-runs {𝓁} : inflate-runs-given {𝓁, _}
+inflate-runs = record {
+  loop-at = λ now.
+      (now.at ≤ length now.lengths.old)
+      × (now.bits.old.next ≤ length now.input.now)
+      × (now.bits.old.count ≤ 64);
+  loop-at-measure = λ now. length now.lengths - now.at + 1;
+  loop-at-2 = λ now.
+      (now.at ≡ now.at-initial + now.for-counter)
+      × (now.at ≤ length now.lengths.old)
+      × (1 ≤ now.run)
+      × (now.for-counter ≤ now.run);
+}
+
+abbrev pub inflate-dynamic {𝓁} : inflate-dynamic-given {𝓁, _}
+inflate-dynamic = record {
+  loop-place = λ now.
+      (now.place ≤ now.place-end)
+      × (now.place-end ≤ 19)
+      × (length now.length_lengths ≡ 19)
+      × (now.bits.old.next ≤ length now.input.now)
+      × (now.bits.old.count ≤ 64);
+}
+
+abbrev pub decompress_prefix_to_vec {𝓁} : decompress_prefix_to_vec-given {𝓁, _}
+decompress_prefix_to_vec = record {
+  loop-input = λ now.
+      (now.room ≤ now.limit)
+      × ((now.limit ≡ 0) ⊎ (1 ≤ now.room));
+  loop-input-measure = λ now. now.limit - now.room;
+}
+
+abbrev pub deflate-impl-Sink-put {𝓁} : deflate-impl-Sink-put-given {𝓁, _}
+deflate-impl-Sink-put = record {
+  loop-self = λ now.
+      (now.self.old.count < 64)
+      × (now.self.old.at ≤ length now.self.old.out.old);
+  loop-self-measure = λ now. now.self.count;
+}
+
+abbrev pub deflate-fixed {𝓁} : deflate-fixed-given {𝓁, _}
+deflate-fixed = record {
+  loop-at = λ now.
+      (now.at ≤ length now.data.now)
+      × (length now.chains.head ≡ 32768)
+      × (length now.chains.before ≡ 32768)
+      × (now.sink.count < 32)
+      × (now.sink.at ≤ length now.sink.out.old);
+  loop-at-measure = λ now. length now.data - now.at + 1;
+  loop-data = λ now.
+      (now.at ≡ now.at-initial + now.for-counter)
+      × (now.at-initial + now.step ≤ length now.data.now)
+      × (now.for-counter ≤ now.step)
+      × (now.at ≤ length now.data.now)
+      × (now.at < 4294967295)
+      × (1 ≤ now.step)
+      × (length now.chains.head ≡ 32768)
+      × (length now.chains.before ≡ 32768);
+}
+
+abbrev pub deflate-stored {𝓁} : deflate-stored-given {𝓁, _}
+deflate-stored = record {
+  loop-data = λ now.
+      (now.from ≤ length now.data.now)
+      × (length now.out.old ≡ length now.args.out.old);
+  loop-data-measure = λ now. length now.data - now.from + 1;
+}
+
+abbrev pub deflate-common {𝓁} : deflate-common-given {𝓁, _}
+deflate-common = record {
+  loop-len = λ now. now.len ≤ now.most;
+  loop-len-measure = λ now. now.most - now.len;
+}
+
+abbrev pub deflate-length_symbol {𝓁} : deflate-length_symbol-given {𝓁, _}
+deflate-length_symbol = record {
+  loop-symbol = λ now. now.symbol < 29;
+  loop-symbol-measure = λ now. now.symbol;
+}
+
+abbrev pub deflate-distance_symbol {𝓁} : deflate-distance_symbol-given {𝓁, _}
+deflate-distance_symbol = record {
+  loop-symbol = λ now. now.symbol < 30;
+  loop-symbol-measure = λ now. now.symbol;
+}
+
+abbrev pub deflate-is_match {𝓁} : deflate-is_match-given {𝓁, _}
+deflate-is_match = record {
+  loop-i = λ now.
+      (now.i ≤ now.args.len)
+      × (now.args.at + now.args.len ≤ length now.data.now)
+      × (now.args.distance ≤ now.args.at);
+}

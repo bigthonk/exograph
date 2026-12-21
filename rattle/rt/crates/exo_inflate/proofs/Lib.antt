@@ -1,0 +1,17 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+-- Default tactic. Open goals that it leaves are answered below or recorded in NOTES.md.
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_powers
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other, at_set_same
+from native.List use get_elem?-eq-get_or as get_elem_get_or, length-set
+
+pub ruleset default_tactic = (
+    auto,
+    with_powers,
+    with_elements,
+    at_set_other,
+    at_set_same,
+    get_elem_get_or,
+    length-set,
+)

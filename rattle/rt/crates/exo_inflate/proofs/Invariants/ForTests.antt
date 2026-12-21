@@ -1,0 +1,80 @@
+from RattleGenerated.Prelude use ThisTarget
+mod ForTests ⦃this_target : ThisTarget⦄ where
+
+from Rattle.exo_inflate_rt.crate.given use
+    differential-noise-given,
+    differential-twin_matches_on_checksums_and_bounds-given,
+    differential-twin_matches_on_round_trips-given,
+    differential-twin_matches_on_zlib_vectors-given,
+    tests-checksums_continue-given,
+    tests-damaged_streams_never_panic-given,
+    tests-random_bytes_never_panic-given,
+    tests-round_trips_across_stored_block_sizes-given,
+    tests-trailing_bytes_and_the_count_consumed-given,
+    tests-words-given
+from native.List use length
+from RattleGenerated.Prelude use ℕ, ◌-◌, ◌≤◌, ◌≡◌, ⊤
+
+abbrev pub tests-words {𝓁} : tests-words-given {𝓁, _}
+tests-words = record {
+  loop-out = λ _. ⊤;
+  loop-out-measure = λ now. now.len - length now.out;
+}
+
+abbrev pub tests-checksums_continue {𝓁} : tests-checksums_continue-given {𝓁, _}
+tests-checksums_continue = record {
+  loop-split = λ now. length now.data ≡ 20000;
+}
+
+abbrev pub tests-trailing_bytes_and_the_count_consumed {𝓁} : tests-trailing_bytes_and_the_count_consumed-given {𝓁, _}
+tests-trailing_bytes_and_the_count_consumed = record {
+  loop-stream = λ _. ⊤;
+  loop-stream-2 = λ now. now.at ≤ length now.pack;
+}
+
+abbrev pub tests-round_trips_across_stored_block_sizes {𝓁} : tests-round_trips_across_stored_block_sizes-given {𝓁, _}
+tests-round_trips_across_stored_block_sizes = record {
+  loop-len = λ _. ⊤;
+  loop-level = λ _. ⊤;
+}
+
+abbrev pub tests-damaged_streams_never_panic {𝓁} : tests-damaged_streams_never_panic-given {𝓁, _}
+tests-damaged_streams_never_panic = record {
+  loop-stream = λ _. ⊤;
+  loop-lcg = λ _. ⊤;
+  loop-damaged = λ now. 1 ≤ length now.damaged;
+}
+
+abbrev pub tests-random_bytes_never_panic {𝓁} : tests-random_bytes_never_panic-given {𝓁, _}
+tests-random_bytes_never_panic = record {
+  loop-seed = λ _. ⊤;
+}
+
+abbrev pub differential-twin_matches_on_zlib_vectors {𝓁} : differential-twin_matches_on_zlib_vectors-given {𝓁, _}
+differential-twin_matches_on_zlib_vectors = record {
+  loop-stream = λ _. ⊤;
+  loop-len = λ now. now.len ≤ length now.stream.now;
+}
+
+abbrev pub differential-noise {𝓁} : differential-noise-given {𝓁, _}
+differential-noise = record {
+  loop-state = λ now. length now.out ≡ now.for-counter;
+}
+
+abbrev pub differential-twin_matches_on_round_trips {𝓁} : differential-twin_matches_on_round_trips-given {𝓁, _}
+differential-twin_matches_on_round_trips = record {
+  loop-data = λ _. ⊤;
+  loop-level = λ _. ⊤;
+  loop-out = λ _. ⊤;
+  loop-data-2 = λ _. ⊤;
+  loop-level-2 = λ _. ⊤;
+}
+
+abbrev pub differential-twin_matches_on_checksums_and_bounds {𝓁} : differential-twin_matches_on_checksums_and_bounds-given {𝓁, _}
+differential-twin_matches_on_checksums_and_bounds = record {
+  loop-i = λ _. ⊤;
+  loop-len = λ _. ⊤;
+  loop-base = λ _. ⊤;
+  loop-state = λ _. ⊤;
+  loop-seed = λ _. ⊤;
+}
