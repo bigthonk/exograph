@@ -995,10 +995,11 @@ receiver and the fuzz of all eleven languages.
   kind of type, type parameters and arguments, `as`, `satisfies`, assertions,
   signatures without bodies, decorators with routes, type imports, `export =`), and
   6,000 of both together read as TSX; a tenth of them with random low caps. Read as
-  Ruby, one of them (with `..\u{2028} ?.f` in it) showed the Ruby port's one difference
-  from its twin, now fixed (see the next test).
+  Ruby, one of them (with `await \u{2028} ?.foo.bar(baz)` in it) showed the Ruby port's
+  one difference from its twin, now fixed (see the next test).
 - `same_rows_as_the_twin_on_unicode_space_before_a_receiver`: that soup, the input it
-  came down to (`..\u{2028} ?.f`), `await   ?.foo.bar(baz)`, and fifteen places a
+  came down to (`..\u{2028} ?.f`), the earlier note's `await   ?.foo.bar(baz)` (ASCII
+  spaces, where the U+2028 was lost; both sides agree on it), and fifteen places a
   receiver can start (after `..`, `...`, `await`, `=`, `.`, `::`, `(`, a word or
   nothing) with each of fourteen Unicode spaces and four characters next to them
   (U+FEFF, U+200B, U+180E, U+2060) in it.
