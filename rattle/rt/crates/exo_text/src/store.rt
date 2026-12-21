@@ -392,62 +392,15 @@ pub fn mem_stack(files: &[Vec<u8>], kind: u32) -> Result<Stack<MemSource>, Store
     Stack::new(runs, kind)
 }
 
-/// The first eight bytes of a `CURRENT` file.
-pub const CURRENT_MAGIC: [u8; 8] = *b"EXOCUR1\n";
-/// The length of a `CURRENT` file.
-pub const CURRENT_LEN: usize = 32;
-
-/// The bytes of a `CURRENT` file: the magic, `first` and `next` as little-endian
-/// `u64`, and the FNV-1a 64 of those 24 bytes. The live runs are numbered
-/// `first..next`.
-#[unconfined]
-pub fn encode_current(first: u64, next: u64) -> Vec<u8> {
-    let mut out: Vec<u8> = Vec::with_capacity(CURRENT_LEN);
-    out.extend_from_slice(&CURRENT_MAGIC);
-    out.extend_from_slice(&first.to_le_bytes());
-    out.extend_from_slice(&next.to_le_bytes());
-    let sum = run::fnv1a(&out);
-    out.extend_from_slice(&sum.to_le_bytes());
-    out
-}
-
-#[unconfined]
-
-fn current_u64(bytes: &[u8], at: usize) -> Option<u64> {
-    let part = bytes.get(at..at.checked_add(8)?)?;
-    let mut raw = [0u8; 8];
-    raw.copy_from_slice(part);
-    Some(u64::from_le_bytes(raw))
-}
-
-/// Reads a `CURRENT` file: `(first, next)`.
-#[unconfined]
-pub fn parse_current(bytes: &[u8]) -> Option<(u64, u64)> {
-    if bytes.len() != CURRENT_LEN || bytes.get(..8) != Some(&CURRENT_MAGIC[..]) {
-        return None;
-    }
-    let first = current_u64(bytes, 8)?;
-    let next = current_u64(bytes, 16)?;
-    if current_u64(bytes, 24)? != run::fnv1a(bytes.get(..24)?) || first > next {
-        return None;
-    }
-    Some((first, next))
-}
+pub use crate::current::{CURRENT_LEN, CURRENT_MAGIC, encode_current, parse_current};
 
 /// The file name of run number `n`: twenty decimal digits and `.run`, so that names
-/// sort as numbers do.
+/// sort as numbers do. [`crate::current::run_file_digits`] gives the digits, with a
+/// contract.
 #[unconfined]
 pub fn run_file_name(n: u64) -> String {
-    let mut digits = [b'0'; 20];
-    let mut rest = n;
-    let mut i = digits.len();
-    while i > 0 {
-        i -= 1;
-        digits[i] = b'0' + (rest % 10) as u8;
-        rest /= 10;
-    }
     let mut name = String::with_capacity(24);
-    for d in digits {
+    for d in crate::current::run_file_digits(n) {
         name.push(d as char);
     }
     name.push_str(".run");

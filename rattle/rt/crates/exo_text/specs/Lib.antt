@@ -2,4 +2,5 @@
 
 pub mod Ids
 pub mod Run
+pub mod Store
 pub mod Text

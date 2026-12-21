@@ -7,8 +7,9 @@ from Rattle.exo_text_rt.crate.given use
     ids-is_subset-given, run-bytes_lt-given, run-parse_header-given, run-impl-Table-parse-given,
     run-impl-Table-find-given, run-check_data-given, run-encode_run-given, run-parse_run-given, run-merge_runs-given,
     verify-split_lines-given, verify-count_lines-given, verify-terms_matching-given,
-    verify-match_by_line-given
+    verify-match_by_line-given, current-parse_current-given, current-run_file_digits-given
 from Rattle.exo_text_rt.specs.Text use newlines, last_from
+from Rattle.exo_text_rt.specs.Store use decimal
 from Rattle.exo_text_rt.specs.Ids use fnv, varint, ascending, gaps, id_list, rd, last_id, fits64, inter, subset
 from Rattle.exo_text_rt.specs.Run use bytes_lt, Entry, TableOf, keys_of, postings_of, RunData, Valid, Fits, run_bytes, table_from
 from Prim.Native.Nat use suc, zero
@@ -177,4 +178,18 @@ verify-match_by_line _ = record {
   loop-at = λ now. (length now.term_lines ≡ now.terms) × (now.at ≤ length now.all);
   loop-term = λ now. (length now.term_lines ≡ now.terms) × (now.term ≤ now.terms);
   loop-n = λ now. ⊤;
+}
+
+abbrev pub current-parse_current {𝓁} : current-parse_current-given {𝓁, _}
+current-parse_current = record {
+  loop-k = λ now. (now.k ≤ 8) × (length now.args.bytes.now ≡ 32);
+  loop-k-measure = λ now. 8 - now.k;
+}
+
+abbrev pub current-run_file_digits {𝓁} : current-run_file_digits-given {𝓁, _}
+current-run_file_digits = record {
+  loop-i = λ now. (now.i ≤ 20) × (length now.out ≡ now.i)
+      × (now.out ++ decimal (20 - now.i) now.div now.args.n ≡ decimal 20 10000000000000000000 now.args.n)
+      × (now.i < 20 → now.div ≡ 10 ^ (19 - now.i));
+  loop-i-measure = λ now. 20 - now.i;
 }
