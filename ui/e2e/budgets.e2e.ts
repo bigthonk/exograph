@@ -7,7 +7,7 @@
 import type { Page } from '@playwright/test';
 
 import { expect, open, test } from './support/test.ts';
-import { HANDBOOK } from './support/vaults.ts';
+import { ATLAS_NOTES, HANDBOOK } from './support/vaults.ts';
 
 const PALETTE_MS = 50;
 const SEARCH_PAINT_MS = 200;
@@ -184,7 +184,14 @@ test.describe('performance budgets (spec 12)', () => {
     await installProbe(page);
     // The atlas's frame probe (perf=1) records when each frame finished.
     await open(page, world.alice, '/atlas?perf=1');
-    await expect(page.getByRole('treeitem', { name: /^team\/platform/ })).toBeVisible();
+    // Spec 12 times the step at 1,000 notes: load the 1,200 of team/platform first, so
+    // each step re-fetches and redraws them at the new date.
+    const vault = page.getByRole('treeitem', { name: /^team\/platform, 1,?200 notes/ });
+    await vault.click();
+    await page.keyboard.press('ArrowRight');
+    await expect(
+      page.getByText(new RegExp(`${ATLAS_NOTES.toLocaleString('en-US')} of [\\d,]+ notes loaded`)),
+    ).toBeVisible({ timeout: 30_000 });
     const slider = page.getByRole('slider', { name: 'View the brain as of' });
     await expect(slider).toBeEnabled();
     await slider.focus();
@@ -208,10 +215,14 @@ test.describe('performance budgets (spec 12)', () => {
         { polling: 100 },
       );
       const step = await page.evaluate((from) => {
-        const answers = (performance.getEntriesByType('resource') as PerformanceResourceTiming[])
-          .filter((e) => e.name.includes('/api/graph') && e.startTime >= from)
-          .map((e) => e.responseEnd);
-        const last = Math.max(...answers);
+        const graph = (
+          performance.getEntriesByType('resource') as PerformanceResourceTiming[]
+        ).filter((e) => e.name.includes('/api/graph') && e.startTime >= from);
+        // The big vault's notes must be among the step's answers, or this times only the
+        // overview's counts.
+        if (!graph.some((e) => decodeURIComponent(e.name).includes('vault=team/platform')))
+          return null;
+        const last = Math.max(...graph.map((e) => e.responseEnd));
         const perf = window.__exographAtlasPerf;
         if (!perf) return null;
         // The inputs the last answer brought, and the first frame that drew them.
@@ -221,7 +232,10 @@ test.describe('performance budgets (spec 12)', () => {
         const end = perf.ends[frame];
         return end === undefined ? null : end - last;
       }, since);
-      expect(step, `${key}: a frame drew what the step's last answer brought`).not.toBeNull();
+      expect(
+        step,
+        `${key}: team/platform re-fetched, and a frame drew the step's last answer`,
+      ).not.toBeNull();
       steps.push(step ?? Number.NaN);
     }
     test.info().annotations.push({ type: 'timing', description: `scrubber step ${fmt(steps)} ms` });

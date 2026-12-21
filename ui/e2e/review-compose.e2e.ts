@@ -380,7 +380,12 @@ test.describe('human writes from the browser', () => {
       await expect(dialog).toContainText('Writing as person:alice');
       // The person's own vault first; a path that does not exist yet makes a new note.
       await expect(dialog.getByRole('combobox', { name: 'Vault' })).toHaveValue('person/alice');
-      await dialog.getByRole('textbox', { name: 'Note' }).fill(path);
+      // Focus moved into the dialog across the change of view, on the note's path
+      // (spec 7): typed there by keyboard.
+      const noteField = dialog.getByRole('textbox', { name: 'Note' });
+      await expect(noteField).toBeFocused();
+      await page.keyboard.type(path);
+      await expect(noteField).toHaveValue(path);
       const title = dialog.getByRole('textbox', { name: 'Title' });
       await expect(title).toBeEnabled();
       await title.fill('Palette notes');

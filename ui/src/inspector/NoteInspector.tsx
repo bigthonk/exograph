@@ -310,8 +310,14 @@ export function NoteInspector({
   useEffect(() => {
     onNewObservation.current = () => {
       if (!note) return false;
-      if (gate.open) openComposer('new');
-      else setAnnouncement(gate.hidden ? REASON_NOT_A_PERSON : gate.reason);
+      if (gate.open) {
+        openComposer('new');
+      } else {
+        // Emptied first, so a live region says the same reason again when asked again.
+        const reason = gate.hidden ? REASON_NOT_A_PERSON : gate.reason;
+        setAnnouncement('');
+        window.setTimeout(() => setAnnouncement(reason), 100);
+      }
       return true;
     };
   });

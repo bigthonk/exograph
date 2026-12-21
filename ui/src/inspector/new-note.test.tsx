@@ -209,6 +209,10 @@ describe('the composer on its own', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(params(router)).toEqual({});
     expect(screen.getByRole('heading', { name: 'Pick a note to inspect.' })).toBeInTheDocument();
+    // The palette's view is gone, so focus is not left on nothing (spec 7).
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { name: 'Inspector', level: 1 })).toHaveFocus(),
+    );
   });
 
   it.each([
@@ -256,6 +260,20 @@ describe('the palette’s New observation and New note', () => {
     expect(asked.requests[0]).toMatchObject({ kind: 'new', note: '' });
   });
 
+  it.each(['New note', 'New observation'])(
+    '%s from a view at a past date stays at that date, and says why nothing is written',
+    async (title) => {
+      const user = userEvent.setup();
+      const { router } = setup('/search?q=refund&as_of=2026-11-15', { ...SESSION, ...WRITER });
+      await screen.findByRole('heading', { name: 'Search', level: 1 });
+      await runInPalette(user, title);
+      expect(router.state.location.pathname).toBe('/inspect');
+      expect(params(router)).toEqual({ compose: 'new', as_of: '2026-11-15' });
+      expect(await screen.findByText(REASON_AS_OF)).toBeInTheDocument();
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    },
+  );
+
   it('New observation writes to the note shown, as n does there', async () => {
     const user = userEvent.setup();
     const { router } = setup(HREF);
@@ -273,9 +291,13 @@ describe('the palette’s New observation and New note', () => {
     await runInPalette(user, 'New observation');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(params(router)).toEqual({ vault: VAULT, note: NOTE });
-    expect(document.querySelector('[aria-live="polite"].sr-only')).toHaveTextContent(
-      REASON_READ_ONLY,
-    );
+    const region = document.querySelector('[aria-live="polite"].sr-only');
+    await waitFor(() => expect(region).toHaveTextContent(REASON_READ_ONLY));
+    // Asked again, it is said again: the region empties before the same words return.
+    await runInPalette(user, 'New observation');
+    expect(region).toHaveTextContent(/^$/);
+    await waitFor(() => expect(region).toHaveTextContent(REASON_READ_ONLY));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it('New observation on a note that cannot be read opens the composer on its own', async () => {

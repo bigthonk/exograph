@@ -43,6 +43,15 @@ export function NewNoteComposer() {
       },
       { replace: true },
     );
+    // Opened from the palette on another view, the composer's opener is gone with that
+    // view: focus would be left on nothing, so it goes to the Inspector's heading
+    // (spec 7). Once the dialog has closed and given focus back where it could.
+    window.setTimeout(() => {
+      const focused = document.activeElement;
+      if (focused === null || focused === document.body || !focused.isConnected) {
+        document.querySelector<HTMLElement>('h1[tabindex="-1"]')?.focus();
+      }
+    }, 0);
   };
   return <ComposerHost request={request} onDone={done} onCancel={cancel} />;
 }
