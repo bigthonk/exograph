@@ -185,6 +185,30 @@ fn a_human_can_create_a_note() {
 }
 
 #[test]
+fn append_stated_refuses_a_review_category() {
+    let fx = fixture();
+    let mut alex = holder(&fx.t, Some("alex"));
+    sync(&alex);
+    let checksum = checksum_of(&mut alex, PRICING);
+    for category in ["endorsed", "supersedes", "superseded"] {
+        let err = append_stated(
+            &mut alex,
+            &StatedAppend {
+                vault: Some(VAULT.into()),
+                note: PRICING.into(),
+                expected_checksum: Some(checksum.clone()),
+                title: None,
+                type_: None,
+                observations: vec![stated(category, "Looks right [[Pricing#^aaaaaaaaaaaa]]")],
+                relations: Vec::new(),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.code(), "invalid_argument", "{category}");
+    }
+}
+
+#[test]
 fn an_agent_cannot_write_through_curation_but_mcp_still_can() {
     let fx = fixture();
     let mut agent = holder(&fx.t, Some("claude-code"));

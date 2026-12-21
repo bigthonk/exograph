@@ -274,6 +274,8 @@ pub fn require_person(ctx: &Ctx) -> Result<&crate::access::Caller> {
 
 /// Appends `#stated` observations, and creates the note when `title` is given
 /// and `expected_checksum` is not. The write is `note_append` of this session.
+/// Review categories are refused: an endorsement goes through [`endorse`], and
+/// a correction goes through [`apply_correction`].
 pub fn append_stated(ctx: &mut Ctx, request: &StatedAppend) -> Result<AppendResult> {
     require_person(ctx)?;
     if request.observations.is_empty() && request.relations.is_empty() {
@@ -282,6 +284,21 @@ pub fn append_stated(ctx: &mut Ctx, request: &StatedAppend) -> Result<AppendResu
             "give at least one observation or relation",
         ));
     }
+    for obs in &request.observations {
+        let category = canonical_category(&obs.category);
+        if category == "endorsed" || category == "supersedes" {
+            return Err(Error::invalid(
+                "category",
+                "an endorsement is written through endorse, and a correction through apply_correction",
+            ));
+        }
+    }
+    write_stated(ctx, request)
+}
+
+/// The one write. Callers have already applied the checks of their own path.
+fn write_stated(ctx: &mut Ctx, request: &StatedAppend) -> Result<AppendResult> {
+    require_person(ctx)?;
     let args = stated_args(request)?;
     note_append(ctx, args)
 }
@@ -337,7 +354,7 @@ pub fn apply_correction(ctx: &mut Ctx, correction: &Correction) -> Result<Append
         }],
         relations: Vec::new(),
     };
-    append_stated(ctx, &request)
+    write_stated(ctx, &request)
 }
 
 /// Appends an `[endorsed]` line that points at `line`. `expected_checksum` is
@@ -372,7 +389,7 @@ pub fn endorse(
         }],
         relations: Vec::new(),
     };
-    append_stated(ctx, &request)
+    write_stated(ctx, &request)
 }
 
 /// Accepts, corrects or dismisses one inbox item. Every action is a human
