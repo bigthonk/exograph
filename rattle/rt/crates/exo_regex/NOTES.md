@@ -13,9 +13,11 @@ which parts are plain Rattle with contracts, what is proved, and what is not.
 
 The crate mixes the two dialects, as Rattle allows (`tests/dialect/README.md`). Its root,
 `src/lib.rt`, is plain Rattle, so the crate is confined: no function in it does IO, and
-confined callers (such as `exo_mcp_rt`) can call it. The matcher, the compiler, the
-lowering of a syntax tree and the class sets are plain Rattle with contracts, and so is
-everything they call; the constant tables they read are not. The parser, the error type
+confined callers (such as `exo_mcp_rt`) can call it. The matcher, the compiler and the
+lowering of a syntax tree are plain Rattle with contracts, and everything they call is
+plain Rattle too: the class sets, the Unicode lookups, the syntax tree's helpers and the
+error constructors are `#[total]`, with no contract beyond that. The constant tables
+they read are not plain. The parser, the error type
 and the tables are the twin's code, carried over in `.rt` files that say
 `#![dialect(Rust)]` (proved free of undefined behaviour and of IO, no contracts), and
 so are `Debug` and `PartialEq` for the lowered tree (`show.rt`). `hir::lower` and
