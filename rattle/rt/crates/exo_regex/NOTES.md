@@ -189,9 +189,13 @@ Changes from the twin's code, none of them visible from outside:
    and the position never moves back), and the methods that read an item (`bump`,
    `parse_primitive`, `parse_escape`, `parse_group_open`, `parse_class`, the
    repetitions, a class item or range) ensure `specs.Advances`: if there was a
-   character to read, an `Ok` result has moved past it. So every turn of every loop
-   reads at least one character, and `specs.left` (`length chars - pos`) is the
-   measure of each, the parser's invariant `pos ≤ length chars` keeping it honest.
+   character to read, an `Ok` result has moved past it. So every turn of a loop that
+   moves the position (the main loops of `parse_pattern` and `parse_class`, spaces and
+   comments, digits, names, hyphens) reads at least one character, and `specs.left`
+   (`length chars - pos`) is its measure, the parser's invariant `pos ≤ length chars`
+   keeping it honest. The two loops that look ahead without moving (`peek_space`,
+   `maybe_parse_ascii_class`) have the measure `length chars - index`, and the `for`
+   loops end with their range or iterator.
    `parse_with` ensures that it accepts no pattern longer than `pattern_limit`.
 8. **`find_iter` ends.** `Matches` gives `Iterator`'s `next_gives` and `remaining`
    (`specs.matches_gives`, `specs.matches_remaining`): each match that `next` returns
