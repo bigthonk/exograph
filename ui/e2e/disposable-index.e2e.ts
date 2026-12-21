@@ -74,6 +74,17 @@ async function answers(server: UiServer) {
   return out;
 }
 
+/** Waits until a search for `query` finds `text`. */
+async function searchable(server: UiServer, query: string, text: string) {
+  await expect
+    .poll(
+      async () =>
+        JSON.stringify((await server.api('search', { query, verbosity: 'detailed' })).body),
+      { timeout: 30_000 },
+    )
+    .toContain(text);
+}
+
 /** Waits until the server's index answers again after a rebuild. */
 async function indexed(server: UiServer, notes: number) {
   await expect
@@ -130,24 +141,8 @@ test('deleting the index and rebuilding it loses nothing a person or an agent wr
       await agent.stop();
     }
     // Both writes indexed before anything is compared.
-    await expect
-      .poll(
-        async () =>
-          JSON.stringify(
-            (await ui.api('search', { query: 'Hotfixes', verbosity: 'detailed' })).body,
-          ),
-        { timeout: 30_000 },
-      )
-      .toContain('Hotfixes may ship any day');
-    await expect
-      .poll(
-        async () =>
-          JSON.stringify(
-            (await ui.api('search', { query: 'friendly', verbosity: 'detailed' })).body,
-          ),
-        { timeout: 30_000 },
-      )
-      .toContain('The vendor call was friendly');
+    await searchable(ui, 'Hotfixes', 'Hotfixes may ship any day');
+    await searchable(ui, 'friendly', 'The vendor call was friendly');
     const { body } = await ui.api('status', { verbosity: 'detailed' });
     const notes = (body as { vault: { notes: number } }).vault.notes;
 
@@ -163,6 +158,9 @@ test('deleting the index and rebuilding it loses nothing a person or an agent wr
     rmSync(join(root, 'index'), { recursive: true });
     ui = await startUi(root, 'person:alice');
     await indexed(ui, notes);
+    // The rebuild indexes the lines after counting the notes: wait for both writes.
+    await searchable(ui, 'Hotfixes', 'Hotfixes may ship any day');
+    await searchable(ui, 'friendly', 'The vendor call was friendly');
 
     expect(vaultDigest(root), 'the vault files are untouched').toEqual(files);
     const after = await answers(ui);

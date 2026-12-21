@@ -170,19 +170,24 @@ test.describe('keyboard only', () => {
       await open(page, world.alice, path);
       await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible();
       await page.locator('body').focus();
+      // Every stop until Tab comes back round to one already seen (each element is marked
+      // with its own number, so two buttons with one name are two stops).
       const seen = new Set<string>();
-      for (let i = 0; i < 25; i++) {
+      for (let i = 0; i < 400; i++) {
         await page.keyboard.press('Tab');
         const r = await ring(page);
         if (!r || r.tag === 'BODY') break;
-        const key = await page.evaluate(() => {
-          const el = document.activeElement;
-          return el
-            ? `${el.tagName}:${el.getAttribute('aria-label') ?? el.textContent.slice(0, 30)}`
-            : '';
+        const { id, key } = await page.evaluate(() => {
+          const el = document.activeElement as HTMLElement | null;
+          if (!el) return { id: '', key: '' };
+          el.dataset['e2eTab'] ??= String(document.querySelectorAll('[data-e2e-tab]').length);
+          return {
+            id: el.dataset['e2eTab'],
+            key: `${el.tagName}:${el.getAttribute('aria-label') ?? el.textContent.slice(0, 30)}`,
+          };
         });
-        if (seen.has(key)) break;
-        seen.add(key);
+        if (seen.has(id)) break;
+        seen.add(id);
         expect(r.style, `${title}: focus ring on ${key}`).not.toBe('none');
         expect(r.width, `${title}: focus ring width on ${key}`).toBe('2px');
       }

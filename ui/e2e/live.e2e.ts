@@ -178,12 +178,23 @@ test.describe('live agent activity', () => {
           await drawer.locator('button').first().click();
         }
         await expect(log).toBeVisible();
-        // The page did watch: each transport's last call of the block reached its drawer.
-        // The log follows the session of the latest call, so each is caught as it shows.
-        const last = agents.map(({ name }) => marker(`watched${block}x`, name, 4));
-        await watchDrawer(page, last);
-        await times(`watched${block}x`, 5, watched);
-        for (const m of last) await seenAt(page, m);
+        // The page did watch: each transport's calls reached its drawer. The log follows
+        // the session of the latest call, and two calls can arrive together, so each
+        // transport counts once any of its five has shown.
+        const label = `watched${block}x`;
+        const markers = agents.flatMap(({ name }) =>
+          [0, 1, 2, 3, 4].map((i) => marker(label, name, i)),
+        );
+        await watchDrawer(page, markers);
+        await times(label, 5, watched);
+        for (const { name } of agents) {
+          const prefix = `${label}${name}`;
+          await page.waitForFunction(
+            (p) => Object.keys((window as SeenWindow).__seen ?? {}).some((m) => m.startsWith(p)),
+            prefix,
+            { timeout: 10_000 },
+          );
+        }
       }
       for (const { name } of agents) {
         const before = median(quiet.get(name) ?? []);

@@ -111,10 +111,18 @@ export async function open(page: Page, server: UiServer, path = '/atlas'): Promi
  * it, until the owner fixes them; `E2E_STRICT=1` fails on them too. Nothing else is
  * excused. docs/ui/ACCEPTANCE.md lists the same entries.
  */
-const KNOWN: ReadonlyArray<{ rule: string; page: RegExp; owner: string; what: string }> = [
+const KNOWN: ReadonlyArray<{
+  rule: string;
+  page: RegExp;
+  /** A CSS selector every element the violation names must match to be excused. */
+  nodes: string;
+  owner: string;
+  what: string;
+}> = [
   {
     rule: 'label-content-name-mismatch',
     page: /^\/atlas/,
+    nodes: '[role="tree"] [role="treeitem"][aria-level="1"]',
     owner: 'atlas',
     what: 'a vault row of the atlas tree shows "org 3" and is named "org, 3 notes" (WCAG 2.5.3 Label in Name)',
   },
@@ -133,15 +141,28 @@ export async function expectAccessible(page: Page, what: string): Promise<void> 
   for (const v of results.violations) {
     const path = new URL(page.url()).pathname;
     const known = KNOWN.find((k) => k.rule === v.id && k.page.test(path));
+    let nodes = v.nodes;
     if (known && !strict) {
-      test.info().annotations.push({
-        type: 'known a11y issue',
-        description: `${what}: ${v.id}, routed to ${known.owner}: ${known.what}`,
-      });
-      continue;
+      // Excused only on the elements it was routed for; anywhere else it fails.
+      const routed = await Promise.all(
+        nodes.map((n) =>
+          page.evaluate(
+            ([selector, match]) => document.querySelector(selector)?.matches(match) ?? false,
+            [String(n.target[0]), known.nodes] as const,
+          ),
+        ),
+      );
+      nodes = nodes.filter((_, i) => !routed[i]);
+      if (nodes.length < v.nodes.length) {
+        test.info().annotations.push({
+          type: 'known a11y issue',
+          description: `${what}: ${v.id}, routed to ${known.owner}: ${known.what}`,
+        });
+      }
+      if (nodes.length === 0) continue;
     }
     found.push(
-      `${v.id} (${v.impact ?? 'n/a'}): ${v.help}\n${v.nodes
+      `${v.id} (${v.impact ?? 'n/a'}): ${v.help}\n${nodes
         .slice(0, 5)
         .map((n) => `    ${n.target.join(' ')}`)
         .join('\n')}`,

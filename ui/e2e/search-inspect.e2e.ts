@@ -39,9 +39,13 @@ test.describe('Cmd+K, Search and the Inspector', () => {
     await expect(
       main.getByRole('link', { name: /Vendor shortlist|vendor-shortlist/ }).first(),
     ).toBeVisible();
+    // alice's own #stated line is a hit too, until the filter takes it out.
+    const stated = main.getByRole('link', { name: /The kestrelquill contract renews in March/ });
+    await expect(stated.first()).toBeVisible();
     await page.goto(world.alice.link('/search?q=Kestrelquill&prov=inferred'));
     await expect(main.getByText('inferred').first()).toBeVisible();
     await expect(main.getByText(/Filtered in this view from \d+ hits/)).toBeVisible();
+    await expect(stated).toHaveCount(0);
     await main
       .getByRole('link', { name: /Vendor shortlist|vendor-shortlist/ })
       .first()

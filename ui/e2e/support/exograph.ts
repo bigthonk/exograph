@@ -175,16 +175,17 @@ function start(
       child.kill('SIGKILL');
       reject(new Error(`exograph ${args[0] ?? ''} did not start:\n${redacted(log)}`));
     }, START);
-    child.once('exit', (code) => {
+    const exited = (code: number | null) => {
       clearTimeout(timer);
       reject(new Error(`exograph ${args[0] ?? ''} exited (${String(code)}):\n${redacted(log)}`));
-    });
+    };
+    child.once('exit', exited);
     createInterface({ input: child.stderr }).on('line', (line) => {
       log.push(line);
       const match = ready.exec(line);
       if (match) {
         clearTimeout(timer);
-        child.removeAllListeners('exit');
+        child.removeListener('exit', exited);
         resolvePromise({ child, match, log });
       }
     });

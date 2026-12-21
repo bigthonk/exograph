@@ -23,6 +23,43 @@ function p95(values: number[]): number {
   return sorted[Math.min(sorted.length - 1, Math.floor(0.95 * sorted.length))] ?? 0;
 }
 
+interface PictureWindow {
+  __e2ePicture?: Uint8ClampedArray;
+}
+
+/** Keeps the atlas canvas's current pixels, to compare later views with. */
+async function keepPicture(page: Page) {
+  await page.getByTestId('atlas-canvas').evaluate((el) => {
+    const canvas = el instanceof HTMLCanvasElement ? el : el.querySelector('canvas');
+    if (!canvas) throw new Error('no atlas canvas');
+    const pixels = canvas.getContext('2d')?.getImageData(0, 0, canvas.width, canvas.height);
+    (window as PictureWindow).__e2ePicture = pixels?.data;
+  });
+}
+
+/** The fraction of the atlas canvas's pixels that differ from the ones kept. */
+async function changedSincePicture(page: Page): Promise<number> {
+  return page.getByTestId('atlas-canvas').evaluate((el) => {
+    const canvas = el instanceof HTMLCanvasElement ? el : el.querySelector('canvas');
+    const kept = (window as PictureWindow).__e2ePicture;
+    if (!canvas || !kept) throw new Error('no picture kept');
+    const now = canvas.getContext('2d')?.getImageData(0, 0, canvas.width, canvas.height).data;
+    if (!now || now.length !== kept.length) return 1;
+    let changed = 0;
+    for (let i = 0; i < now.length; i += 4) {
+      if (
+        now[i] !== kept[i] ||
+        now[i + 1] !== kept[i + 1] ||
+        now[i + 2] !== kept[i + 2] ||
+        now[i + 3] !== kept[i + 3]
+      ) {
+        changed++;
+      }
+    }
+    return changed / (now.length / 4);
+  });
+}
+
 /** A screenshot of `canvas` once two in a row are the same: the view is at rest. */
 async function settled(canvas: Locator): Promise<Buffer> {
   let last = await canvas.screenshot();
@@ -173,9 +210,9 @@ test.describe('the atlas at 1,200 notes', () => {
       type: 'main thread',
       description: `${events} input events: JavaScript ${scriptMs.toFixed(0)} ms (${perEvent.toFixed(2)} ms an event); all main-thread tasks ${mainThreadMs.toFixed(0)} ms, the rest being the browser's own rendering (software, headless); ${long.length} long animation frames${long.length ? ` (max ${Math.max(...long).toFixed(0)} ms)` : ''}`,
     });
-    expect(Math.max(...zooms), 'the walk reached the line-mark level (above 120%)').toBeGreaterThan(
-      120,
-    );
+    // From the fit view to the closest zoom, past the line-mark level (above 120%).
+    expect(Math.min(...zooms), 'the walk starts near the fit view').toBeLessThan(100);
+    expect(Math.max(...zooms), 'the walk reaches the closest zoom').toBeGreaterThanOrEqual(400);
     expect(frames.length).toBeGreaterThan(100);
     expect(p95(frames), 'p95 cost of drawing a frame').toBeLessThanOrEqual(FRAME_P95_MS);
     // Every input event's JavaScript (handlers, React, the draw, GC) fits in a frame on
@@ -195,11 +232,14 @@ test.describe('the atlas at 1,200 notes', () => {
   }) => {
     const { tree } = await openBigVault(page, world.alice.link('/atlas'));
     const before = await zoomPercent(page);
+    await settled(page.getByTestId('atlas-canvas'));
+    await keepPicture(page);
     await page.getByRole('button', { name: 'Zoom in' }).focus();
     await page.keyboard.press('Enter');
     await expect.poll(() => zoomPercent(page)).toBeGreaterThan(before);
     // Each pan button, pressed with Enter, moves the view: the canvas changes.
     const canvas = page.getByTestId('atlas-canvas');
+    let panned = 0;
     for (const name of ['Pan left', 'Pan right', 'Pan up', 'Pan down']) {
       // The camera glides (motion tokens): compare against a view at rest.
       const shot = await settled(canvas);
@@ -210,6 +250,8 @@ test.describe('the atlas at 1,200 notes', () => {
           message: `${name} moves the view`,
         })
         .toBe(false);
+      await settled(canvas);
+      panned = Math.max(panned, await changedSincePicture(page));
     }
     const zoomed = await zoomPercent(page);
     await page.getByRole('button', { name: 'Zoom out' }).focus();
@@ -221,8 +263,14 @@ test.describe('the atlas at 1,200 notes', () => {
     await page.getByRole('button', { name: 'Fit the atlas' }).focus();
     await page.keyboard.press('Enter');
     await expect
-      .poll(() => zoomPercent(page), { message: 'Fit returns to the fit view' })
+      .poll(() => zoomPercent(page), { message: 'Fit returns to the fit zoom' })
       .toBe(before);
+    // And to the fit view itself, after the four pans: about the same picture as at first.
+    await settled(canvas);
+    const fitDiff = await changedSincePicture(page);
+    expect(panned, 'the pans changed the picture').toBeGreaterThan(0.05);
+    // Labels and the selection may settle a little differently: about 1% of pixels.
+    expect(fitDiff, 'Fit returns to the fit view').toBeLessThan(Math.min(0.03, panned / 5));
     // In the tree: down into the vault's first folder, open it, onto its first note.
     await tree.getByRole('treeitem', { name: /^team\/platform/ }).focus();
     await page.keyboard.press('ArrowDown');
