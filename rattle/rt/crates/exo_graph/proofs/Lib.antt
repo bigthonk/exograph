@@ -7,12 +7,29 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from Rattle.exo_graph_rt.crate.needs use codec-ascends_to-returns-goal
 from std.List use append-nil, append_assoc
 
+pub mod Derived
+pub mod Files
 pub mod Offsets
+pub mod Order
+pub mod Packed
 pub mod Pairs
 pub mod Rows
 pub mod Transpose
 pub mod Words
 pub from Rattle.exo_graph_rt.crate.proofs.Words use codec-read_u32-returns-then-len-lt4-clause-written
+pub from Rattle.exo_graph_rt.crate.proofs.Derived use
+    csr-by_name-returns, csr-by_name-returns-clause-unnamed-2, csr-by_name-returns-clause-unnamed-3,
+    csr-directories-loop-k-preserved, csr-directories-loop-k-2-preserved, csr-files_by_dir-loop-file-preserved,
+    csr-files_by_dir-returns-clause-unnamed-2, csr-named_pairs-loop-node-preserved
+pub from Rattle.exo_graph_rt.crate.proofs.Files use
+    csr-distinct-loop-i-preserved, csr-file_pairs-loop-at-preserved, csr-file_pairs-returns-clause-unnamed-3,
+    csr-file_pairs-returns-clause-unnamed-4, csr-file_rows-returns-clause-unnamed-3, csr-file_rows-returns-clause-unnamed-6,
+    csr-file_rows-returns-clause-unnamed-7, csr-file_rows-split_rows-2-requires, csr-turned-loop-i-preserved,
+    csr-turned-returns-clause-unnamed-2
+pub from Rattle.exo_graph_rt.crate.proofs.Packed use
+    csr-enclosed_pairs-loop-site-preserved, csr-enclosed_pairs-returns-clause-unnamed-3,
+    csr-enclosing_rows-returns-clause-unnamed-3, csr-enclosing_rows-returns-clause-unnamed-4,
+    csr-enclosing_rows-returns-clause-unnamed-5, csr-enclosing_rows-split_rows-requires
 pub from Rattle.exo_graph_rt.crate.proofs.Transpose use
     csr-reverse_rows-returns-clause-unnamed-3, csr-reverse_rows-returns-clause-unnamed-4, csr-reverse_rows-returns-clause-unnamed-5,
     csr-reverse_rows-split_rows-requires

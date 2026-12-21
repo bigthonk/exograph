@@ -1,0 +1,228 @@
+-- Rows cut from a sorted permutation of packed pairs, for any list of pairs (csr.rt:
+-- enclosing_rows and enclosed_pairs). `reverse_rows` (proofs/Transpose.antt) takes the same
+-- route for the edges.
+from RattleGenerated.Prelude use ThisTarget
+mod Packed ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
+from Rattle.exo_graph_rt.crate.needs use
+    csr-enclosed_pairs-loop-site-preserved-goal, csr-enclosed_pairs-returns-clause-unnamed-3-goal,
+    csr-enclosing_rows-returns-clause-unnamed-3-goal, csr-enclosing_rows-returns-clause-unnamed-4-goal,
+    csr-enclosing_rows-returns-clause-unnamed-5-goal, csr-enclosing_rows-split_rows-requires-goal
+from Rattle.exo_graph_rt.crate.proofs.Offsets use at_most_total
+from Rattle.exo_graph_rt.crate.proofs.Pairs use has_after, has_pushed, pushed_at
+from Rattle.exo_graph_rt.crate.proofs.Rows use length_snoc
+from Rattle.exo_graph_rt.crate.proofs.Transpose use has_perm, has_perm_back
+from Rattle.exo_graph_rt.specs use AllBelow, Ascends, Has, InRow, Nondecreasing, Splits, ValuesOf, field_of, key_of, value_of
+from native.Bridge use le_prop
+from native.List use Perm-length-eq, get_elem?
+from std.List use Perm
+from std.Logic use ∥∥₁_elim, ∥∥₁_map, ∥∥₁_prop
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- ---- Generic
+
+-- A lookup with a field found something, so the place is in range.
+pub field_bound_at : {S : Type 0} (xs : List S) (k : ℕ) (f : S → ℕ) (d : ℕ) (o : Option S)
+    → get_elem? xs k ≡ o → field_of o f ≡ Some d → k < length xs
+field_bound_at xs k f d None e h = let bad : None ≡ Some d = h in absurd (cc bad)
+field_bound_at xs k f d (Some x) e h = at_bound xs k e
+
+pub field_bound : {S : Type 0} (xs : List S) (k : ℕ) (f : S → ℕ) (d : ℕ)
+    → field_of (get_elem? xs k) f ≡ Some d → k < length xs
+field_bound xs k f d h = field_bound_at xs k f d (get_elem? xs k) refl h
+
+-- The field of an element found at a place.
+pub field_here : {S : Type 0} (xs : List S) (k : ℕ) (f : S → ℕ) (x : S)
+    → get_elem? xs k ≡ Some x → field_of (get_elem? xs k) f ≡ Some (f x)
+field_here xs k f x e = ap (λ o. field_of o f) e
+
+-- A packed pair of the list is in its key's row of the rows cut from the sorted list.
+pub into_row : (P S rows vals : List ℕ) (n d s : ℕ) → Perm P S → Splits rows S → length rows ≡ n + 1
+    → ValuesOf vals S → d < n → s < 4294967296 → Has P (d * 4294967296 + s) → InRow rows vals d s
+into_row P S rows vals n d s perm splits len values dn sn h =
+    let v = d * 4294967296 + s in
+    ∥∥₁_elim (has_perm P S v perm h) ∥∥₁_prop (λ u.
+      let j = u.0 in
+      let ra = has_some rows d (omega (len, dn)) in
+      let rb = has_some rows (d + 1) (omega (len, dn)) in
+      let sa = splits d ra.0 ra.1 j v u.1 in
+      let sb = splits (d + 1) rb.0 rb.1 j v u.1 in
+      let key_v : key_of v ≡ d = omega sn in
+      let value_v : value_of v ≡ s = omega sn in
+      let cases : (j < ra.0) ⊎ (ra.0 ≤ j) = omega in
+      let a_le : ra.0 ≤ j = elim cases [
+          | inl lt ↦ let small = sa.0 lt in absurd (omega (small, key_v))
+          | inr ge ↦ ge
+          ] in
+      let j_lt : j < rb.0 = sb.1 (omega key_v) in
+      let at_vals = subst (λ x. get_elem? vals j ≡ Some x) value_v (values.1 j v u.1) in
+      ∣ (j, ra.0, rb.0, ra.1, rb.1, a_le, j_lt, at_vals) ∣₁)
+
+-- What holds of every packed pair of the list holds of each row entry, read as (key, value).
+pub out_of_row : (P S rows vals : List ℕ) (Q : ℕ → ℕ → Type 0) → ((a b : ℕ) → IsProp (Q a b))
+    → ((i v : ℕ) → get_elem? P i ≡ Some v → Q (key_of v) (value_of v))
+    → Perm P S → Splits rows S → Ascends rows (length S) → ValuesOf vals S
+    → (d s : ℕ) → InRow rows vals d s → Q d s
+out_of_row P S rows vals Q prop sound perm splits asc values d s h =
+    ∥∥₁_elim h (prop d s) (λ w.
+      let j = w.0 in
+      let b_le = at_most_total rows (length S) asc (d + 1) w.2 w.4 in
+      let there = has_some S j (omega (w.6, b_le)) in
+      let v = there.0 in
+      let at_vals = values.1 j v there.1 in
+      let value_v : value_of v ≡ s = grind only (at_vals, w.7) in
+      let sa = splits d w.1 w.3 j v there.1 in
+      let sb = splits (d + 1) w.2 w.4 j v there.1 in
+      let cases : (key_of v < d) ⊎ (d ≤ key_of v) = omega in
+      let key_ge : d ≤ key_of v = elim cases [
+          | inl lt ↦ let before = sa.1 lt in absurd (omega (before, w.5))
+          | inr ge ↦ ge
+          ] in
+      let key_lt = sb.0 w.6 in
+      let key_v : key_of v ≡ d = omega (key_ge, key_lt) in
+      ∥∥₁_elim (has_perm_back P S v perm ∣ (j, there.1) ∣₁) (prop d s) (λ u.
+        subst (λ k. Q k s) key_v (subst (λ k. Q (key_of v) k) value_v (sound u.0 v u.1))))
+
+-- Every value is below a bound when every packed pair's value is.
+pub values_below : (P S vals : List ℕ) (m : ℕ) → ((i v : ℕ) → get_elem? P i ≡ Some v → value_of v < m)
+    → Perm P S → ValuesOf vals S → AllBelow vals m
+values_below P S vals m sound perm values = λ j x hx.
+    let b = at_bound vals j hx in
+    let there = has_some S j (omega (b, values.0)) in
+    let at_vals = values.1 j there.0 there.1 in
+    let xv : x ≡ value_of there.0 = cc (hx, at_vals) in
+    ∥∥₁_elim (has_perm_back P S there.0 perm ∣ (j, there.1) ∣₁) le_prop (λ u.
+      let lt = sound u.0 there.0 u.1 in omega (lt, xv))
+
+-- ---- enclosed_pairs
+
+pub csr-enclosed_pairs-loop-site-preserved {𝓁} : csr-enclosed_pairs-loop-site-preserved-goal {𝓁}
+csr-enclosed_pairs-loop-site-preserved known =
+    let inv = known.loop-site.invariant in
+    let sites = known.args.sites.now in
+    let site = known.loop-site.site in
+    let old = known.loop-site.pairs in
+    let encl = known.element-sites.value.enclosing in
+    let site_lt : site < length sites = omega (known.loop-site-test.is, known.len-2.ensures.value) in
+    let at_site = field_here sites site (λ r. r.enclosing) known.element-sites.value known.element-sites.is in
+    let only : (s d : ℕ) → s ≡ site → field_of (get_elem? sites s) (λ r. r.enclosing) ≡ Some d → d ≡ encl =
+        λ s d e h.
+          let h2 = subst (λ k. field_of (get_elem? sites k) (λ r. r.enclosing) ≡ Some d) e h in
+          let both : Some d ≡ Some encl = sym h2 ∙ at_site in
+          cc both in
+    elim known.if-enclosing-sym_count.branch [
+    | inl way ↦
+        let push = way.push.ensures.value in
+        let pk = way.pack.ensures.value in
+        let new = way.borrow-push.new in
+        let p = way.pack.result in
+        let len_new : length new ≡ length old + 1 = rw push (length_snoc old p) in
+        let site_small : site < 4294967296 = omega (site_lt, known.requires) in
+        let key_p : key_of p ≡ encl = omega (pk, site_small) in
+        let value_p : value_of p ≡ site = omega (pk, site_small) in
+        rw way.pairs-is
+        ( omega (site_lt, known.site.is)
+        , omega (len_new, inv.1, known.site.is)
+        , λ i v hv. elim (pushed_at old new p i v push hv) [
+            | inl h ↦ inv.2 i v h
+            | inr same ↦
+                let kv : key_of v ≡ encl = ap key_of same ∙ key_p in
+                let vv : value_of v ≡ site = ap value_of same ∙ value_p in
+                ( omega (kv, way.if-enclosing-sym_count.is)
+                , subst (λ k. field_of (get_elem? sites k) (λ r. r.enclosing) ≡ Some (key_of v)) (sym vv)
+                    (subst (λ k. field_of (get_elem? sites site) (λ r. r.enclosing) ≡ Some k) (sym kv) at_site) )
+            ]
+        , λ s d lt h dn.
+            let cases : (s < site) ⊎ (s ≡ site) = omega (lt, known.site.is) in
+            elim cases [
+            | inl before ↦ has_after old new p (d * 4294967296 + s) push (inv.3 s d before h dn)
+            | inr here ↦
+                let dd : d ≡ encl = only s d here h in
+                let pp : p ≡ d * 4294967296 + s = omega (pk, dd, here) in
+                subst (λ x. Has new x) pp (has_pushed old new p push)
+            ] )
+    | inr way ↦
+        rw way.pairs-is
+        ( omega (site_lt, known.site.is)
+        , omega (inv.1, known.site.is)
+        , inv.2
+        , λ s d lt h dn.
+            let cases : (s < site) ⊎ (s ≡ site) = omega (lt, known.site.is) in
+            elim cases [
+            | inl before ↦ inv.3 s d before h dn
+            | inr here ↦ let dd : d ≡ encl = only s d here h in absurd (omega (dd, dn, way.if-enclosing-sym_count.is))
+            ] )
+    ]
+
+pub csr-enclosed_pairs-returns-clause-unnamed-3 {𝓁} : csr-enclosed_pairs-returns-clause-unnamed-3-goal {𝓁}
+csr-enclosed_pairs-returns-clause-unnamed-3 known = λ s d h dn.
+    let inv = known.loop-site.invariant in
+    let b = field_bound known.args.sites.now s (λ r. r.enclosing) d h in
+    inv.3 s d (omega (b, known.loop-site-test.is, known.len-2.ensures.value)) h dn
+
+-- ---- enclosing_rows
+
+pub csr-enclosing_rows-split_rows-requires {𝓁} : csr-enclosing_rows-split_rows-requires-goal {𝓁}
+csr-enclosing_rows-split_rows-requires known =
+    let pairs = known.enclosed_pairs.result in
+    let sorted = known.sorted-pairs.result in
+    let same : known.deref.result.now ≡ sorted = known.deref.ensures.value in
+    let perm = known.sorted-pairs.ensures.unnamed-2 in
+    let sound = known.enclosed_pairs.ensures.unnamed-2 in
+    let len : length pairs ≡ length sorted = Perm-length-eq perm in
+    let short : length sorted < 4294967296 = omega (len, known.enclosed_pairs.ensures.value, known.requires.unnamed-1) in
+    record {
+      unnamed-1 = omega known.requires.unnamed-2;
+      unnamed-2 = rw same short;
+      unnamed-3 = subst (λ l. Nondecreasing l) (sym same) known.sorted-pairs.ensures.value;
+      unnamed-4 = λ i v hv.
+        let at_sorted : get_elem? sorted i ≡ Some v = subst (λ l. get_elem? l i ≡ Some v) same hv in
+        ∥∥₁_elim (has_perm_back pairs sorted v perm ∣ (i, at_sorted) ∣₁) le_prop (λ w. (sound w.0 v w.1).0);
+    }
+
+pub csr-enclosing_rows-returns-clause-unnamed-3 {𝓁} : csr-enclosing_rows-returns-clause-unnamed-3-goal {𝓁}
+csr-enclosing_rows-returns-clause-unnamed-3 known =
+    let sorted = known.sorted-pairs.result in
+    let same2 : known.deref-2.result.now ≡ sorted = known.deref-2.ensures.value in
+    let values = subst (λ l. ValuesOf known.values_of.result l) same2 known.values_of.ensures.value in
+    let sound = known.enclosed_pairs.ensures.unnamed-2 in
+    values_below known.enclosed_pairs.result sorted known.values_of.result (length known.args.sites.now)
+      (λ i v hv. field_bound known.args.sites.now (value_of v) (λ r. r.enclosing) (key_of v) (sound i v hv).1)
+      known.sorted-pairs.ensures.unnamed-2 values
+
+pub csr-enclosing_rows-returns-clause-unnamed-4 {𝓁} : csr-enclosing_rows-returns-clause-unnamed-4-goal {𝓁}
+csr-enclosing_rows-returns-clause-unnamed-4 known = λ s d h.
+    let sorted = known.sorted-pairs.result in
+    let same : known.deref.result.now ≡ sorted = known.deref.ensures.value in
+    let same2 : known.deref-2.result.now ≡ sorted = known.deref-2.ensures.value in
+    let rows = known.split_rows.result in
+    let vals = known.values_of.result in
+    let sites = known.args.sites.now in
+    let splits = subst (λ l. Splits rows l) same known.split_rows.ensures.unnamed-3 in
+    let asc = subst (λ l. Ascends rows (length l)) same known.split_rows.ensures.unnamed-2 in
+    let values = subst (λ l. ValuesOf vals l) same2 known.values_of.ensures.value in
+    let sound = known.enclosed_pairs.ensures.unnamed-2 in
+    out_of_row known.enclosed_pairs.result sorted rows vals
+      (λ a b. field_of (get_elem? sites b) (λ r. r.enclosing) ≡ Some a) (λ a b. hlevel)
+      (λ i v hv. (sound i v hv).1) known.sorted-pairs.ensures.unnamed-2 splits asc values d s h
+
+pub csr-enclosing_rows-returns-clause-unnamed-5 {𝓁} : csr-enclosing_rows-returns-clause-unnamed-5-goal {𝓁}
+csr-enclosing_rows-returns-clause-unnamed-5 known = λ s d h dn.
+    let sorted = known.sorted-pairs.result in
+    let same : known.deref.result.now ≡ sorted = known.deref.ensures.value in
+    let same2 : known.deref-2.result.now ≡ sorted = known.deref-2.ensures.value in
+    let rows = known.split_rows.result in
+    let vals = known.values_of.result in
+    let sites = known.args.sites.now in
+    let splits = subst (λ l. Splits rows l) same known.split_rows.ensures.unnamed-3 in
+    let values = subst (λ l. ValuesOf vals l) same2 known.values_of.ensures.value in
+    let b = field_bound sites s (λ r. r.enclosing) d h in
+    into_row known.enclosed_pairs.result sorted rows vals known.args.sym_count d s known.sorted-pairs.ensures.unnamed-2
+      splits known.split_rows.ensures.value values dn (omega (b, known.requires.unnamed-1))
+      (known.enclosed_pairs.ensures.unnamed-3 s d h dn)

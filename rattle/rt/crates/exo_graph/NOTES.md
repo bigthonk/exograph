@@ -31,12 +31,16 @@ The only dependency is `@rattle//library/std`. Tests link `//rust/crates/exo_gra
 | `src/query_tests.rt` | `compare_queries`: every query asked of both graphs. |
 | `src/fixtures.rt` | The twin's reference fixtures, copied for the tests. |
 | `specs/Lib.antt` | `le32`, `Le32At`, and FNV-1a as `fnv`. |
-| `specs/Csr.antt` | `Ascends`, `InRow`, `Has`, `Transposed`, `AllBelow`, and the packed-pair specs `key_of`, `value_of`, `Nondecreasing`, `KeysBelow`, `Splits`, `ValuesOf`. |
+| `specs/Csr.antt` | `Ascends`, `InRow`, `Has`, `Transposed`, `AllBelow`, `field_of`, and the packed-pair specs `key_of`, `value_of`, `Nondecreasing`, `KeysBelow`, `ValuesBelow`, `Splits`, `ValuesOf`. |
 | `proofs/Invariants.antt` | The loop invariants and measures. |
 | `proofs/Offsets.antt` | Lemmas on `Ascends`: every entry is at most the total, and entries never descend. |
 | `proofs/Rows.antt` | `values_of` and `split_rows`: rows cut from sorted packed pairs. |
 | `proofs/Pairs.antt` | `edge_pairs` (each edge packed as `target * 2^32 + site`) and `all_below`. |
 | `proofs/Transpose.antt` | `reverse_rows` gives the transpose of the forward rows. |
+| `proofs/Packed.antt` | Rows cut from a sorted permutation of any packed pairs (`into_row`, `out_of_row`, `values_below`), and `enclosing_rows`. |
+| `proofs/Derived.antt` | `by_name` holds each symbol once, and the bounds of the directory tables. |
+| `proofs/Files.antt` | `file_rows`: the `dep` and `use` rows are each other's transpose. |
+| `proofs/Order.antt` | `sorted-unique`: two sorted permutations of a list of words are equal; so are the rows and values cut from them. |
 | `proofs/Words.antt` | The codec round trip for one word. |
 
 ## Proved
@@ -56,8 +60,8 @@ length (see Differences).
     `fwd_dst` is below `length syms`, and there is one tier in `fwd_res` per edge.
   - `tables`: `str_off` ascends to the length of `str_text`. `file_sym` and `file_site` ascend to
     the symbol and site counts, and each holds one entry more than there are files.
-  - `counts` (on `Primary` only): sites and symbols each number below `2^32 - 1`, and edges at
-    most `2^32 - 1`. These are the twin's limits.
+  - `counts` (on `Primary` only): files, sites and symbols each number below `2^32 - 1`, and
+    edges at most `2^32 - 1`. These are the twin's limits.
 
   `Graph` also carries these:
   - `reverse`: `Ascends rev_off (length rev_src)`, `length rev_off = length syms + 1`, and
@@ -69,6 +73,29 @@ length (see Differences).
     ensures, that no forward row names a target twice. Given that, no reverse row names a
     site twice either. The invariant does not state that, nor that each reverse row ascends.
     Both hold by construction, because the rows come from sorted words.
+  - `enclosing`: `enc_off` has one entry more than there are symbols and ascends to the
+    length of `enc_site`, every entry of `enc_site` is a site, and site `s` is in row `d`
+    exactly when its `enclosing` field is `d` (and `d` is a symbol).
+  - `names`: `by_name` has one entry per symbol, each is a symbol, and every symbol is in it.
+    So it holds each symbol exactly once: it is a permutation of the symbol ids.
+  - `files`: `dep_off` and `use_off` each have one entry more than there are files and ascend
+    to the lengths of `dep_dst` and `use_src`, every entry of those is a file, and
+    `Transposed dep_off dep_dst use_off use_src`: file `g` is in row `f` of `dep` exactly
+    when `f` is in row `g` of `use`.
+  - `dirs`: `file_dir` has one entry per file, `dir_file` is no longer than the list of files,
+    every entry of `dir_file` is a file, and every entry of `file_dir` is a directory.
+
+  `files` and `dirs` state shape only: bounds, and for `files` the transpose. Empty `dep` and
+  `use` rows, or every file in directory 0, would meet them too. What the rows hold is checked
+  against the twin by the differential tests, and stating it is an open goal (below).
+  `enclosing` and `names` do state content.
+
+  `finish` proves all four from the contracts of `enclosing_rows`, `by_name`, `file_rows` and
+  `directories`. `enclosing_rows` and `file_rows` build their rows the way `reverse_rows` does:
+  packed words, `sorted`, `split_rows`, `values_of`. `proofs/Packed.antt` proves that route once
+  for any list of pairs and applies it to `enclosing_rows`; `Files.antt` applies it to
+  `file_rows`. `by_name` keeps only the values of its sorted `(name, node)` words
+  (`proofs/Derived.antt`).
 
   Every `Primary` comes from `primary()`, and both `assemble` and `decode` call it. `primary()`
   checks the invariant at run time and returns `None` if it fails. The checks the callers already
@@ -98,6 +125,14 @@ length (see Differences).
     `read_u32` reads them (`Le32At (front ++ le32 v ++ back) (length front) v`).
 
   So reading a written word gives it back, and writing a read word gives the same bytes.
+- **The order of the pairs does not matter** (`proofs/Order.antt`). `sorted-unique`: two
+  `Nondecreasing` lists that are permutations of each other are equal. `rows_unique` and
+  `values_unique`: the cut that `Splits` describes and the values that `ValuesOf` describes are
+  unique. Together, `packed_rows_order_free`: two lists of packed pairs that are permutations
+  of each other give the same rows and values through `sorted`, `split_rows` and `values_of`,
+  whatever order they came in. This covers the reverse, enclosing and file rows and `by_name`
+  (`packed_values_order_free`). The lemma follows exo_search's `sorted-unique`, restated for
+  `ℕ`; on `ℕ`, `≤` is antisymmetric, so no tie-break is needed.
 - `fnv1a` computes `specs.fnv`, the FNV-1a hash of the bytes.
 - `edge_pairs` gives exactly one packed word per forward edge, so `length rev_src = length fwd_dst`.
 - `ascends_to(offsets, total) = true` implies `Ascends offsets total`. `all_below` likewise
@@ -115,31 +150,44 @@ length (see Differences).
   - `bytes_cut_short_or_changed_anywhere_agree_with_the_twin`
   - `counts_that_do_not_fit_the_length_agree_with_the_twin`
   - `a_damaged_body_with_a_good_checksum_agrees_with_the_twin`
-- **`build` does not depend on input order.** `normalise` sorts blobs by `(blob, index)` and paths
-  by `(path, index)`, then rejects equal keys. So the sorted lists of two permuted inputs are
-  equal, and the rest of `build` sees only those lists. Proving this needs two things that do not
-  exist yet:
-  - a library lemma that two permutations sorted under a strict key are equal (no
-    `eq_of_perm_of_sorted` in `antt/lib/src/List*`);
-  - functional contracts for `normalise` and `assemble`, which today have only safety contracts.
+- **`build` does not depend on input order.** The rows built from packed pairs are proved not
+  to depend on the order of the pairs (above). What is open is the step before them:
+  `normalise` sorts blobs as `(blob, index)` and paths as `(path, index)`, where `index` is the
+  place in the input, and then rejects equal keys. So the sorted lists of two permuted inputs
+  hold the same facts in the same order, and the rest of `build` sees only those lists. Proving
+  it needs:
+  - a contract for `normalise` stating its lists: the facts sorted by key, each key once. With
+    keys distinct, `sorted-unique` under the key order would give equal lists; the `index`
+    parts differ, so the statement is about the facts, not the tuples;
+  - functional contracts for `normal_blob`, `assemble` and the linker, which today have
+    safety contracts only, so that equal lists give equal graphs.
 
   `the_same_input_in_any_order_builds_the_same_bytes` shuffles 200 generated inputs and checks
   that the bytes stay the same. `links_in_every_language_do_not_depend_on_input_order` does the same for
   the linker's edges and the bytes in all eight language families.
-- **The derived rows other than `rev`.** The ghost invariant does not state `enc_off`/`enc_site`,
-  `dep_off`/`dep_dst`, `use_off`/`use_src`, `by_name` or `file_dir`/`dir_file`. `rows_of` and
-  `offsets` count with saturating guards and have no contract. The differential tests compare
-  every one of them with the twin's accessors. The exception is `by_name`, which the twin keeps
-  private to its crate. For `by_name`, the test checks that it ascends strictly by
-  `(name id, node id)` and has one entry per symbol, so it holds every symbol exactly once. The route to proving them is the one `reverse_rows` takes:
-  packed pairs, `sorted`, `split_rows` and `values_of`.
-- **Ids in the records are in range.** Two things are not stated:
-  - `SymRec`'s string ids and `parent`, and `SiteRec`'s string ids and `enclosing`, are each an
-    id in range or `NONE` (`specs.IdOrNone`);
-  - `by_name` is a permutation of the symbol ids.
+- **What the derived rows mean.** The ghost invariant gives the enclosing rows their meaning
+  (site `s` is in row `d` exactly when it lies in `d`), and `by_name` is a permutation. It does
+  not state:
+  - that `dep` holds exactly the pairs of different files that an edge joins, each once. It
+    states their bounds and that `use` is their transpose. `file_pairs` ensures only that its
+    words ascend and name files, and `distinct` only that its result ascends and holds words
+    of its input (repeats or dropped words would meet that);
+  - that a row of the enclosing, reverse or file rows names each entry once, or ascends;
+  - that `by_name` ascends by `(name, node)`, or that `file_dir` and `dir_file` number the
+    directories of the paths in name order.
 
-  `decode` checks the first at run time (`read_syms`, `read_sites`), but no `ensures` carries
-  the check out of those functions yet.
+  `file_pairs` would need the soundness and completeness clauses that `edge_pairs` has, over
+  `sites[s].file` and `syms[d].file`. The differential tests compare every row with the twin's
+  accessors. For `by_name`, which the twin keeps private, the test checks that it ascends strictly
+  by `(name id, node id)` and has one entry per symbol.
+- **Ids in the records are in range.** Not stated: that `SymRec.file` and `SiteRec.file` are
+  files (below the file count), and that `SymRec`'s string ids and `parent`, and `SiteRec`'s
+  string ids and `enclosing`, are each an id in range or `NONE` (`specs.IdOrNone`). `assemble`
+  builds them so (`file: index`, `node_in`), and `decode` checks them at run time (`read_syms`
+  and `read_sites` require `file` to be the record's own file and `enclosing` to be `NONE` or a
+  symbol of it). But no `ensures` carries this out of those functions and `primary()` does not
+  check it. With it, the tests `enclosing < sym_count` and "both files below the file count" in
+  `enclosing_rows` and `file_pairs` would provably keep what the twin keeps.
 
 ## Differences from the twin
 
@@ -166,6 +214,22 @@ length (see Differences).
   most `2^32 - 1` for edges and string bytes. `DirEdge.files` saturates. None of these changes a
   result for any input the twin accepts. The differential tests check that on small inputs, not
   at the limits themselves.
+- **Rows from packed words.** `enclosing_rows`, `by_name` and `file_rows` sort packed `u64` words
+  `key * 2^32 + value` where the twin sorts `(u32, u32)` tuples; the order is the same. Three
+  tests differ in form from the twin. They agree on every graph that `assemble` builds or
+  `decode` accepts: `assemble` sets each site's and symbol's `file` to its own file and
+  `enclosing` to a symbol or `NONE`, and `decode` checks the same at run time (`read_syms`,
+  `read_sites`). The ghost invariant does not carry these bounds (Open goals: ids in range), so
+  this rests on those checks and on the differential tests.
+  - `enclosing_rows` keeps the sites whose `enclosing` is below the symbol count, where the twin
+    keeps those whose `enclosing` is not `NONE`. In a graph, `enclosing` is a symbol or `NONE`.
+  - `file_pairs` keeps a pair only when both files are below the file count. In a graph, every
+    site's and symbol's file is one.
+  - `distinct` stops at `2^32 - 1` pairs. Each pair of files needs an edge of its own, and a
+    graph has fewer than `2^32` edges.
+
+  `primary()` also checks that there are fewer than `2^32 - 1` files. Both callers already
+  ensure that: `decode` rejects `NONE` as a count, and `normalise` stops at `LIMIT`.
 - **`ApiFact`.** `BlobFacts.apis` holds the twin's `api` rows. Neither the linker nor the graph
   reads them.
 - **Size.** The crate is about 4,800 lines of code. `csr.rt` and `queries.rt` are each near a
@@ -225,11 +289,14 @@ the tests use none.
 
 ## Library gaps
 
-- No lemma that two sorted permutations under a strict order are equal. Searched with
+- No lemma that two sorted permutations are equal. Searched with
   `grep -RnE 'pub [^ ]*(sorted|Sorted)[^ ]* *:' antt/lib/src/List* rattle/library/core/specs`.
-  It finds `IsSorted` and the sort contracts, but no uniqueness lemma. Without it, order
-  independence cannot be proved.
+  It finds `IsSorted` and the sort contracts, but no uniqueness lemma. `proofs/Order.antt` proves
+  one for `ℕ` under `Nondecreasing` (`sorted-unique`), following exo_search's.
 - `Permᴰ.length-eq` states `std.List.length`. Rattle's goals use native `length`, so the proofs
   use `native.List.Perm-length-eq`.
 - `sort_unstable` on tuples has a contract only through the tuple's `Ord`. This crate sorts packed
   `u64` words instead, because `IsSorted` over `nat_cmp` turns directly into `Nondecreasing`.
+- The default tactic proves no loop that grows a `Vec` by `push` under a clause about every
+  element (`(i v) → get_elem? xs i ≡ Some v → …`). Those loops are answered by hand with
+  `pushed` (`proofs/Derived.antt`) and `pushed_at` (`proofs/Pairs.antt`).
