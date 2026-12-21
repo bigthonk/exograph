@@ -45,9 +45,9 @@ Changes from the twin's code, none of them visible from outside:
   `Regex::with_config` turns into the twin's `ProgramTooBig` error (the dialect's `Error`
   constructors can't be called from total code). `Concat` is emitted by its own method,
   `emit_concat`, as `Alt` already was; loops over parts index them; `first_bytes` reads a
-  class's ranges with an index; `Look`'s `pc + 1` is checked; `nullable` and the ASCII
-  table call `ranges::in_ranges` where the twin calls `ClassSet::contains_code`, which
-  calls the same function. `Inst` and `Program` no longer derive `PartialEq`, which
+  class's ranges with an index; `Look`'s `pc + 1` is checked; the ASCII table calls
+  `ranges::in_ranges` where the twin calls `ClassSet::contains_code`, which calls the
+  same function. `Inst` and `Program` no longer derive `PartialEq`, which
   nothing used.
 - Reads that the twin knows are in range (`pcs[i]`, `starts[i]`, `bytes[at]` after a
   check) are `get`s with a fallback that never runs, and `index * 128 + code` in the class
@@ -115,9 +115,10 @@ Changes from the twin's code, none of them visible from outside:
    one, the last is `Match`, and every `Split` and `Jump` goes to an instruction of the
    program (so a `Look`, which is never last, also has a next instruction). The
    emitting methods each ensure `specs.Step self.old self.new`: the program only grows
-   (the old one is a prefix of the new: what a method patches, it appended itself), every
-   jump stays at or before the end of the program, and the length stays within the
-   limit. `emit_repeat`'s truncation of an empty body is covered by the same relation.
+   (the old one is a prefix of the new: what a method patches, it appended itself), and,
+   if every jump of the old program stayed at or before its end and its length was
+   within the limit, the same holds of the new one. `compile` starts from the empty
+   program, for which both hold. `emit_repeat`'s truncation of an empty body is covered by the same relation.
 6. **`find_iter` ends.** `Matches` gives `Iterator`'s `next_gives` and `remaining`
    (`specs.matches_gives`, `specs.matches_remaining`): each match that `next` returns
    lowers `matches_left = 2 × (length text + 1 - at) + (0 if the last match ended at
@@ -194,6 +195,10 @@ The twin's own tests (`tests/{cases,engine,syntax,unicode}.rt`) run here unchang
   that every `Class(i)` has `i < length classes`: that is a fact about the lowering (each
   `Hir::Class` index it makes is in range), which is dialect code. The matcher does not
   need it, since it checks every read.
+- **The compiled tables against the twin's.** The differential tests compare the
+  number of instructions and every match, not the instruction list, `first_bytes`, the
+  ASCII table or `anchored_start` (the twin's `Program` is private to it). A table that
+  only marked extra first bytes would match the same and only skip less.
 - **The compiler against the matcher.** `Compiled` is what the matcher could rely on, but
   `vm::search` is total on any program and does not take it as a `requires`.
 - **The parser and lowering** are dialect code: memory-safe, no IO, no contracts. Their
