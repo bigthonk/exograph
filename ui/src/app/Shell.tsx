@@ -122,7 +122,8 @@ function Identity() {
   const name = session.caller.actor.replace(/^(person|agent):/, '');
   return (
     <div className="flex items-center gap-2">
-      <div className="hidden text-right sm:block">
+      {/* Hidden from sight on narrow screens, never from assistive technology. */}
+      <div className="sr-only text-right sm:not-sr-only">
         <p className="text-sm leading-tight font-medium text-fg" title={session.caller.actor}>
           {name}
         </p>
@@ -180,57 +181,60 @@ export function Shell() {
 
   return (
     <div className="flex h-full">
-      <a
-        href="#main"
-        className="sr-only z-50 rounded-md bg-surface px-3 py-2 text-sm focus:not-sr-only focus:fixed focus:top-2 focus:left-2"
-      >
-        Skip to content
-      </a>
-      <aside className="hidden w-60 shrink-0 flex-col border-r border-line bg-surface md:flex">
-        <div className="flex h-14 items-center gap-2.5 border-b border-line px-5">
-          <LogoMark size={22} className="text-accent" />
-          <span className="text-[15px] font-semibold tracking-tight">Exograph</span>
-        </div>
-        <Sidebar />
-        <div className="mt-auto border-t border-line p-4 text-[11px] leading-relaxed text-fg-subtle">
-          Every line here carries who wrote it, for whom, and on what evidence.
-        </div>
-      </aside>
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line bg-surface/80 px-4 backdrop-blur lg:px-6">
-          <button
-            type="button"
-            onClick={togglePalette}
-            aria-haspopup="dialog"
-            aria-keyshortcuts="Meta+K Control+K"
-            className="flex h-9 w-full max-w-md items-center gap-2.5 rounded-lg border border-line bg-surface-2 px-3 text-sm text-fg-subtle transition-colors duration-(--duration-fast) hover:border-line-strong hover:text-fg-muted"
-          >
-            <SearchIcon size={16} />
-            <span className="flex-1 text-left">Search or jump to…</span>
-            <span className="hidden items-center gap-1 sm:flex">
-              <Kbd>{modKeyLabel()}</Kbd>
-              <Kbd>K</Kbd>
-            </span>
-          </button>
-          <div className="ml-auto flex items-center gap-3">
-            <div className="hidden sm:block">
-              <ThemeSwitch />
-            </div>
-            <Identity />
+      {/* While the palette is open, the page behind it can be neither reached nor read. */}
+      <div className="flex min-w-0 flex-1" inert={paletteOpen}>
+        <a
+          href="#main"
+          className="sr-only z-50 rounded-md bg-surface px-3 py-2 text-sm focus:not-sr-only focus:fixed focus:top-2 focus:left-2"
+        >
+          Skip to content
+        </a>
+        <aside className="hidden w-60 shrink-0 flex-col border-r border-line bg-surface md:flex">
+          <div className="flex h-14 items-center gap-2.5 border-b border-line px-5">
+            <LogoMark size={22} className="text-accent" />
+            <span className="text-[15px] font-semibold tracking-tight">Exograph</span>
           </div>
-        </header>
-        <TabBar />
-        <main id="main" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto outline-none">
-          <Suspense
-            fallback={
-              <div className="mx-auto max-w-5xl px-10 py-10">
-                <LoadingState label="Loading the view" />
+          <Sidebar />
+          <div className="mt-auto border-t border-line p-4 text-[11px] leading-relaxed text-fg-subtle">
+            Every line here carries who wrote it, for whom, and on what evidence.
+          </div>
+        </aside>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line bg-surface/80 px-4 backdrop-blur lg:px-6">
+            <button
+              type="button"
+              onClick={togglePalette}
+              aria-haspopup="dialog"
+              aria-keyshortcuts="Meta+K Control+K"
+              className="flex h-9 w-full max-w-md items-center gap-2.5 rounded-lg border border-line bg-surface-2 px-3 text-sm text-fg-subtle transition-colors duration-(--duration-fast) hover:border-line-strong hover:text-fg-muted"
+            >
+              <SearchIcon size={16} />
+              <span className="flex-1 text-left">Search or jump to…</span>
+              <span className="hidden items-center gap-1 sm:flex">
+                <Kbd>{modKeyLabel()}</Kbd>
+                <Kbd>K</Kbd>
+              </span>
+            </button>
+            <div className="ml-auto flex items-center gap-3">
+              <div className="hidden sm:block">
+                <ThemeSwitch />
               </div>
-            }
-          >
-            <Outlet />
-          </Suspense>
-        </main>
+              <Identity />
+            </div>
+          </header>
+          <TabBar />
+          <main id="main" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto outline-none">
+            <Suspense
+              fallback={
+                <div className="mx-auto max-w-5xl px-10 py-10">
+                  <LoadingState label="Loading the view" />
+                </div>
+              }
+            >
+              <Outlet />
+            </Suspense>
+          </main>
+        </div>
       </div>
       <CommandPalette
         open={paletteOpen}

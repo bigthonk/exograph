@@ -14,8 +14,7 @@
 //! The API answers what the tool answers (`tests/ui_api.rs` checks that over HTTP), so
 //! the answers are taken from `exograph::mcp::call_tool`.
 
-#[path = "ui_api/schema.rs"]
-mod schema;
+mod ui_api_schema;
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
@@ -28,8 +27,8 @@ use exograph::mcp::{Ctx, TOOL_NAMES, call_tool};
 use exograph::store::testkit::{self, TestRoot};
 use exograph::store::{SyncOptions, sync_all};
 use exograph::util::line_id;
-use schema::{Contract, refs};
 use serde_json::{Value, json};
+use ui_api_schema::{Contract, refs};
 
 const REPO: &str = "example.test/acme/payments";
 /// A second repository, which depends on the first through its manifest.
@@ -369,6 +368,46 @@ fn a_failed_call_answers_the_error_body() {
         let error = call_tool(&mut ctx, tool, &args).expect_err(&format!("{tool} {args}"));
         assert_eq!(error.code(), code, "{tool} {args}: {error}");
         contract.assert_valid("ErrorBody", &error.to_json(), &format!("{tool} {args}"));
+    }
+    // The errors that carry fields of their own: each field is checked by the contract.
+    let line = |category: &str| {
+        json!([{"category": category, "text": "a line", "provenance": "stated",
+                "unsourced": "the contract test"}])
+    };
+    f.t.write_note("twin-a.md", "---\ntitle: Twin\n---\n# Twin\n");
+    f.t.write_note("twin-b.md", "---\ntitle: Twin\n---\n# Twin\n");
+    let lease = f.t.lease();
+    assert!(
+        sync_all(&f.t.root, &lease, &SyncOptions::default())
+            .unwrap()
+            .ok()
+    );
+    drop(lease);
+    let mut ctx = person(&f.t);
+    for (tool, args, code, field) in [
+        (
+            "note_append",
+            json!({"note": "fresh.md", "title": "Fresh", "observations": line("x")}),
+            "invalid_line",
+            "reason",
+        ),
+        (
+            "note_append",
+            json!({"note": "pricing.md", "expected_checksum": format!("sha256:{}", "0".repeat(64)),
+                    "observations": line("fact")}),
+            "stale_checksum",
+            "checksum",
+        ),
+        ("read", json!({"note": "Twin"}), "ambiguous", "candidates"),
+    ] {
+        let error = call_tool(&mut ctx, tool, &args).expect_err(&format!("{tool} {args}"));
+        assert_eq!(error.code(), code, "{tool} {args}: {error}");
+        let body = error.to_json();
+        assert!(
+            body["error"].get(field).is_some(),
+            "{code} has no {field}: {body}"
+        );
+        contract.assert_valid("ErrorBody", &body, &format!("{tool} {args}"));
     }
 }
 

@@ -98,3 +98,23 @@ describe('the generated contract', () => {
     expect(ERROR_STATUS).toMatchObject({ invalid_argument: 400, not_found: 404, refused: 403 });
   });
 });
+
+describe('what the client refuses to take for an answer', () => {
+  it('treats a 200 without JSON as a failure', async () => {
+    for (const body of ['', '<html>proxy page</html>', '42']) {
+      const client = createClient({ getToken: () => 't', fetch: respond(200, body) });
+      await expect(client.session()).rejects.toMatchObject({ status: 200, code: 'internal' });
+    }
+  });
+
+  it('tells onUnauthorized which token was refused', async () => {
+    const onUnauthorized = vi.fn();
+    const client = createClient({
+      getToken: () => 'exgui_old',
+      onUnauthorized,
+      fetch: respond(401, { error: { code: 'refused', message: 'unauthorized' } }),
+    });
+    await client.session().catch(() => undefined);
+    expect(onUnauthorized).toHaveBeenCalledWith('exgui_old');
+  });
+});

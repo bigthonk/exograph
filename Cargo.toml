@@ -25,7 +25,6 @@ categories = ["command-line-utilities", "development-tools"]
 # Unit tests that read a file outside this list (docs/ASSUMPTIONS.md) run from a
 # checkout, not from the published crate.
 include = [
-    "/build.rs",
     "/src/**",
     "/docs/contract/catalog-v1.sql",
     "/docs/contract/shard-v1.sql",
@@ -54,12 +53,13 @@ pkg-url = "{ repo }/releases/download/v{ version }/exograph-v{ version }-{ targe
 bin-dir = "exograph-v{ version }-{ target }/{ bin }{ binary-ext }"
 pkg-fmt = "tgz"
 
-# `ui` builds the web UI (ui/dist, the output of `npm run build` in ui/) into the binary
-# with include_bytes!, through build.rs. On by default; a checkout without ui/dist, or the
-# crate as published, builds the same and its UI pages say how to build the UI
-# (docs/decisions/2026-12-21-embedded-ui.md). No dependency comes with it.
+# `ui` builds the web UI into the binary: `npm run build` in ui/ writes ui/dist and
+# ui/dist/embed.rs, the list of its files, which src/mcp/api/assets.rs includes with
+# include_bytes!. Off by default, so that a checkout without Node builds; such a binary
+# serves the UI's API and pages that say how to build the UI. Release builds turn it on
+# (docs/decisions/2026-12-21-embedded-ui.md). No dependency and no build script.
 [features]
-default = ["ui"]
+default = []
 ui = []
 
 [lib]

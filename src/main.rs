@@ -55,10 +55,11 @@ Usage:
       127.0.0.1, [::1], the bound address, or a name given with --allowed-host
       (name for any port, name:port for one; repeat the flag for more), with or
       without --allow-remote; behind a proxy, pass its public name. A request with an
-      Origin header is refused. Writes are committed to each vault's git every
-      [hosted] commit_seconds (default 30). --ui also serves the web UI at
-      http://<addr>/; each person signs in with their own credential's token, and
-      its API (/api/*) answers that page and clients that send no Origin.
+      Origin header is refused, except as --ui allows. Writes are committed to each
+      vault's git every [hosted] commit_seconds (default 30). --ui also serves the web
+      UI: its pages at http://<addr>/ hold no data and need no token, and its API at
+      /api/* takes the bearer token of each person's own credential, as /mcp does, and
+      accepts an Origin only when it is this server itself.
   exograph ui [--root <dir>] [--as person:<name>] [--port <port>] [--open]
       Preview. Serve the web UI to one person on this machine, at http://127.0.0.1:<port>/
       (4747 by default, or a free port when it is taken; --port 0 picks one). It acts
@@ -604,7 +605,8 @@ fn new_person(name: Option<String>) -> Result<String> {
 
 /// The person an existing root is used as: `--name`, else its one person, else the
 /// person named after the login name.
-fn existing_person(root: &Root, name: Option<String>) -> Result<String> {
+/// `flag` is how the command names a person, for the error that asks for one.
+fn existing_person(root: &Root, name: Option<String>, flag: &str) -> Result<String> {
     let people = &root.config.people;
     if let Some(name) = name {
         return if people.contains_key(&name) {
@@ -630,7 +632,7 @@ fn existing_person(root: &Root, name: Option<String>) -> Result<String> {
     Err(Error::invalid(
         "name",
         format!(
-            "say which person you are with --name: {} names {}",
+            "say which person you are with {flag}: {} names {}",
             root.config_path().display(),
             if names.is_empty() {
                 "no person".to_string()
@@ -680,7 +682,7 @@ fn init(
     let root = open_root(root_dir)?;
     let person = match person {
         Some(p) => p,
-        None => existing_person(&root, name)?,
+        None => existing_person(&root, name, "--name")?,
     };
 
     let mut out = if made {
@@ -822,7 +824,10 @@ fn run(command: Command) -> std::result::Result<ExitCode, Failure> {
             let root = open_root(root)?;
             let as_ = match as_ {
                 Some(as_) => as_,
-                None => format!("person:{}", existing_person(&root, None)?),
+                None => format!(
+                    "person:{}",
+                    existing_person(&root, None, "--as person:<name>")?
+                ),
             };
             let caller = caller_from_flags(&root.config, &as_, None)
                 .map_err(|e| Error::refused(format!("cannot start as {as_}: {e}")))?;

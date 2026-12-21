@@ -51,8 +51,12 @@ export interface ClientOptions {
   baseUrl?: string;
   /** The bearer token of this tab, read for every call. */
   getToken: () => string | null;
-  /** Called when the server answers 401, so the UI can ask to sign in again. */
-  onUnauthorized?: () => void;
+  /**
+   * Called when the server answers 401, with the token the refused call carried (null
+   * when it carried none), so the UI can ask to sign in again unless the tab has a newer
+   * token by now.
+   */
+  onUnauthorized?: (token: string | null) => void;
   /** For tests. */
   fetch?: typeof globalThis.fetch;
 }
@@ -122,8 +126,12 @@ export function createClient(options: ClientOptions): ApiClient {
         parsed = undefined;
       }
     }
-    if (response.ok) return parsed;
-    if (response.status === 401) options.onUnauthorized?.();
+    if (response.ok) {
+      // Every answer of the API is a JSON object; anything else is not an answer.
+      if (typeof parsed === 'object' && parsed !== null) return parsed;
+      throw new ApiError(response.status, 'internal', 'The server answered without JSON.');
+    }
+    if (response.status === 401) options.onUnauthorized?.(token);
     if (isErrorBody(parsed)) {
       throw new ApiError(
         response.status,

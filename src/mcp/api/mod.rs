@@ -109,8 +109,8 @@ pub(super) fn page<B>(request: &Request<B>, hosts: &[super::http::AllowedHost]) 
 pub(super) fn log_ui_build() {
     if !assets::embedded() {
         log(
-            "the web UI is not built into this binary (built without ui/dist, or without the \
-             `ui` feature); its API is served, and its pages say how to build it",
+            "the web UI is not built into this binary (built without the `ui` feature); its \
+             API is served, and its pages say how to build it",
         );
     }
 }
@@ -174,7 +174,8 @@ impl Api {
         let name = path.strip_prefix(API_PREFIX).unwrap_or("");
         if name == "session" {
             return match *request.method() {
-                Method::GET | Method::HEAD => self.session(&caller),
+                Method::GET => self.session(&caller),
+                Method::HEAD => without_body(self.session(&caller)).await,
                 _ => not_allowed("GET, HEAD"),
             };
         }
@@ -200,22 +201,24 @@ impl Api {
                 ),
             );
         }
+        let too_large = Error::invalid(
+            "body",
+            format!("the body could not be read, or is larger than {API_BODY_LIMIT} bytes"),
+        );
+        // A body that says it is too large is refused before any of it is read.
+        let declared = request
+            .headers()
+            .get(header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
+        if declared.is_some_and(|n| n > API_BODY_LIMIT as u64) {
+            return api_error(StatusCode::PAYLOAD_TOO_LARGE, &too_large);
+        }
         let body = match Limited::new(request.into_body(), API_BODY_LIMIT)
             .collect()
             .await
         {
             Ok(body) => body.to_bytes(),
-            Err(_) => {
-                return api_error(
-                    StatusCode::PAYLOAD_TOO_LARGE,
-                    &Error::invalid(
-                        "body",
-                        format!(
-                            "the body could not be read, or is larger than {API_BODY_LIMIT} bytes"
-                        ),
-                    ),
-                );
-            }
+            Err(_) => return api_error(StatusCode::PAYLOAD_TOO_LARGE, &too_large),
         };
         // An empty body is a call without arguments, as `{}`.
         let arguments: Value = if body.iter().all(u8::is_ascii_whitespace) {
@@ -370,6 +373,25 @@ fn json_answer(status: StatusCode, body: &Value) -> Response<Body> {
         HeaderValue::from_static("nosniff"),
     );
     response
+}
+
+/// `response` as the answer to `HEAD`: its status and headers, the length of the body
+/// it would have sent, and no body.
+async fn without_body(response: Response<Body>) -> Response<Body> {
+    let (mut parts, body) = response.into_parts();
+    let length = match body.collect().await {
+        Ok(collected) => collected.to_bytes().len(),
+        Err(never) => match never {},
+    };
+    parts
+        .headers
+        .insert(header::CONTENT_LENGTH, HeaderValue::from(length));
+    Response::from_parts(
+        parts,
+        http_body_util::Empty::new()
+            .map_err(|never| match never {})
+            .boxed(),
+    )
 }
 
 /// A failure of the API: `status`, and the error body of contract 3.3.

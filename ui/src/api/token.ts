@@ -19,6 +19,8 @@ export function captureTokenFromLocation(
   const params = new URLSearchParams(hash);
   const token = params.get('token');
   if (!token) return null;
+  // Stored before it leaves the address bar: if storage fails, the link still holds it.
+  storage.setItem(KEY, token.trim());
   params.delete('token');
   const rest = params.toString();
   history.replaceState(
@@ -26,7 +28,6 @@ export function captureTokenFromLocation(
     '',
     location.pathname + location.search + (rest ? `#${rest}` : ''),
   );
-  storage.setItem(KEY, token.trim());
   return token.trim();
 }
 

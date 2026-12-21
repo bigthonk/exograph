@@ -248,7 +248,8 @@ The same binary and the same tools run in two modes (contract 7.4 and 7.7).
 ### The web UI
 
 The UI (`ui/`, issue #34) is a single-page app built into the binary by the `ui` Cargo
-feature (`build.rs` embeds `ui/dist/`; without it the pages say how to build the UI).
+feature, off by default (`npm run build` writes `ui/dist/embed.rs`, which
+`src/mcp/api/assets.rs` includes; without the feature the pages say how to build the UI).
 It reads and writes only through `/api/*` (`src/mcp/api/`, contract row 98,
 `docs/contract/api-v1.json`), and each `/api/<tool>` call runs `Handler::run`, the
 function behind an MCP `tools/call`, for the caller of the request, so what the UI shows

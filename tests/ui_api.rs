@@ -227,6 +227,20 @@ fn comparable(tool: &str, answer: &Value) -> Value {
         && let Some(map) = answer.as_object_mut()
     {
         map.remove("author");
+        // What the server's poller and the clock change between two calls: when a
+        // remote was last asked and how far behind it is. Who is served, the vaults and
+        // the counts stay compared.
+        if let Some(repos) = map.get_mut("repos").and_then(Value::as_array_mut) {
+            for repo in repos.iter_mut().filter_map(Value::as_object_mut) {
+                for field in ["lag_seconds", "checked_at", "remote"] {
+                    repo.remove(field);
+                }
+            }
+        }
+        if let Some(totals) = map.get_mut("totals").and_then(Value::as_object_mut) {
+            totals.remove("behind");
+            totals.remove("max_lag_seconds");
+        }
     }
     answer
 }
@@ -388,7 +402,9 @@ impl Server {
                 .map(|(_, v)| v.clone())
         };
         let mut body = String::new();
-        if header("transfer-encoding").is_some_and(|v| v.eq_ignore_ascii_case("chunked")) {
+        if method == "HEAD" {
+            // An answer to HEAD has no body, whatever its Content-Length says.
+        } else if header("transfer-encoding").is_some_and(|v| v.eq_ignore_ascii_case("chunked")) {
             loop {
                 line.clear();
                 if reader.read_line(&mut line).unwrap() == 0 {
@@ -758,13 +774,15 @@ fn over_http_no_api_route_answers_without_a_good_token() {
     let o = org();
     let root = o.t.root.dir().to_path_buf();
     let server = Server::hosted(&root, true);
-    let token = issue(&root, "person:alice");
-    let mut wrong = token.clone();
-    let last = wrong.pop().unwrap();
-    wrong.push(if last == '0' { '1' } else { '0' });
     let mut routes: Vec<String> = TOOL_NAMES.iter().map(|t| format!("/api/{t}")).collect();
     routes.extend(["/api/session".to_string(), "/api/nothing".to_string()]);
     for route in &routes {
+        // A credential for each route: ten wrong tokens for one id from one source would
+        // be answered 429 (contract 7.4), which is tested with /mcp.
+        let token = issue(&root, "person:alice");
+        let mut wrong = token.clone();
+        let last = wrong.pop().unwrap();
+        wrong.push(if last == '0' { '1' } else { '0' });
         for auth in [
             None,
             Some(format!("Bearer {wrong}")),
@@ -779,10 +797,20 @@ fn over_http_no_api_route_answers_without_a_good_token() {
             if let Some(auth) = &auth {
                 headers.push(("Authorization", auth));
             }
-            let answer = server.send("POST", route, &headers, "{}", None);
-            assert_eq!(answer.status, 401, "{route} {auth:?}: {}", answer.body);
-            assert_eq!(answer.json()["error"]["message"], "unauthorized");
-            assert_eq!(answer.header("www-authenticate"), Some("Bearer"));
+            // Every method: authentication comes before any routing by method.
+            for method in ["POST", "GET", "HEAD"] {
+                let body = if method == "POST" { "{}" } else { "" };
+                let answer = server.send(method, route, &headers, body, None);
+                assert_eq!(
+                    answer.status, 401,
+                    "{method} {route} {auth:?}: {}",
+                    answer.body
+                );
+                assert_eq!(answer.header("www-authenticate"), Some("Bearer"));
+                if method != "HEAD" {
+                    assert_eq!(answer.json()["error"]["message"], "unauthorized");
+                }
+            }
         }
     }
 }
@@ -861,6 +889,23 @@ fn over_http_the_api_refuses_what_is_not_a_json_call() {
         None,
     );
     assert_eq!(plain.status, 415, "{}", plain.body);
+    // A body that says it is over the limit is refused before it is read. (A chunked
+    // body is cut off by the same limit as it is read; not tested over a socket, where the
+    // server's close with unread bytes can reset the connection before the answer.)
+    let limit = exograph::mcp::api::API_BODY_LIMIT;
+    let mut stream = TcpStream::connect(&server.addr).unwrap();
+    stream.set_read_timeout(Some(ANSWER)).unwrap();
+    write!(
+        stream,
+        "POST /api/search HTTP/1.1\r\nHost: {}\r\nAuthorization: {auth}\r\n\
+         Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        server.addr,
+        limit + 1
+    )
+    .unwrap();
+    let mut line = String::new();
+    BufReader::new(stream).read_line(&mut line).unwrap();
+    assert!(line.starts_with("HTTP/1.1 413"), "{line}");
     let get = server.send("GET", "/api/search", &[("Authorization", &auth)], "", None);
     assert_eq!(get.status, 405);
     assert_eq!(get.header("allow"), Some("POST"));
@@ -872,6 +917,21 @@ fn over_http_the_api_refuses_what_is_not_a_json_call() {
         None,
     );
     assert_eq!(post.status, 405);
+    // HEAD of the session: its headers and the length of its body, and no body.
+    let get = server.session(&token);
+    let head = server.send(
+        "HEAD",
+        "/api/session",
+        &[("Authorization", &auth)],
+        "",
+        None,
+    );
+    assert_eq!(head.status, 200);
+    assert_eq!(head.header("content-type"), get.header("content-type"));
+    assert_eq!(
+        head.header("content-length"),
+        Some(get.body.len().to_string().as_str())
+    );
     let none = server.api(&token, "nothing", &json!({}), &[]);
     assert_eq!(none.status, 404);
     assert_eq!(none.json()["error"]["code"], "not_found");
@@ -924,6 +984,15 @@ fn over_http_the_pages_need_no_token_and_carry_their_policy() {
             !page.body.contains("orgword"),
             "{path}: a page holds no data"
         );
+        // Built with the UI (`--features ui`, as CI's ui job runs this file), the app
+        // under the strict policy; built without, the page that says how to build it.
+        if exograph::mcp::api::assets::embedded() {
+            assert!(page.body.contains(r#"<div id="root">"#), "{path}");
+            assert_eq!(policy, exograph::mcp::api::assets::CONTENT_SECURITY_POLICY);
+        } else {
+            assert!(page.body.contains("npm run build"), "{path}");
+            assert!(!page.body.contains("<script"), "{path}");
+        }
     }
     let foreign = server.send("GET", "/", &[("Host", "evil.example")], "", None);
     assert_eq!(foreign.status, 403);
@@ -958,46 +1027,81 @@ fn without_ui_the_server_serves_no_page_and_no_api() {
 fn exograph_ui_answers_what_the_tools_answer_for_its_person() {
     let o = org();
     let root = o.t.root.dir().to_path_buf();
-    let server = Server::local(&root, "person:alice");
-    let token = server.token.clone().unwrap();
-    let session = server.session(&token).json();
-    assert_eq!(session["mode"], "local");
-    assert_eq!(session["caller"]["identity_trust"], "local");
-    assert_eq!(session["caller"]["actor"], "person:alice");
-    let alice = &CALLERS[2];
-    assert_eq!(strings(&session["vaults"]["read"]), alice.reads);
-    assert_eq!(strings(&session["vaults"]["write"]), alice.writes);
+    // Three people who read and write different vaults; each a server of their own.
+    for (n, who) in CALLERS[..3].iter().enumerate() {
+        let server = Server::local(&root, who.chain);
+        let token = server.token.clone().unwrap();
+        let session = server.session(&token).json();
+        assert_eq!(session["mode"], "local");
+        assert_eq!(session["caller"]["identity_trust"], "local");
+        assert_eq!(session["caller"]["actor"], who.chain);
+        assert_eq!(
+            strings(&session["vaults"]["read"]),
+            who.reads,
+            "{}",
+            who.chain
+        );
+        assert_eq!(
+            strings(&session["vaults"]["write"]),
+            who.writes,
+            "{}",
+            who.chain
+        );
 
-    let caller = Caller::local(Chain::parse("person:alice").unwrap());
-    let mut ctx = Ctx::open_as(o.t.root.clone(), Some(caller), false).unwrap();
-    for (tool, args) in reads() {
-        let what = format!("{tool} {args}");
-        let direct = match call_tool(&mut ctx, tool, &args) {
-            Ok(answer) => answer,
-            Err(e) => exograph::mcp::without_root_paths(&ctx.root, e).to_json(),
-        };
-        let over_api = server.api(&token, tool, &args, &[]);
-        let mut body = comparable(tool, &over_api.json());
-        let mut direct = comparable(tool, &direct);
-        // The server holds the indexer lease; the direct session is a reader.
-        for answer in [&mut body, &mut direct] {
-            if let Some(server) = answer.get_mut("server") {
-                server["role"] = json!("-");
+        let caller = Caller::local(Chain::parse(who.chain).unwrap());
+        let mut ctx = Ctx::open_as(o.t.root.clone(), Some(caller), false).unwrap();
+        for (tool, args) in reads() {
+            let what = format!("{} {tool} {args}", who.chain);
+            let direct = match call_tool(&mut ctx, tool, &args) {
+                Ok(answer) => answer,
+                Err(e) => exograph::mcp::without_root_paths(&ctx.root, e).to_json(),
+            };
+            let over_api = server.api(&token, tool, &args, &[]);
+            let mut body = comparable(tool, &over_api.json());
+            let mut direct = comparable(tool, &direct);
+            // The server holds the indexer lease; the direct session is a reader.
+            for answer in [&mut body, &mut direct] {
+                if let Some(server) = answer.get_mut("server") {
+                    server["role"] = json!("-");
+                }
             }
+            assert_eq!(body, direct, "{what}");
         }
-        assert_eq!(body, direct, "{what}");
+        // A write to the person's default vault is theirs, as a human; one to a vault
+        // they do not write is refused and leaves nothing.
+        let note = format!("local-{n}.md");
+        let answer = server.api(
+            &token,
+            "note_append",
+            &json!({"note": note, "title": "Local", "observations": one_line(&o.commit, "local")}),
+            &[],
+        );
+        assert_eq!(answer.status, 200, "{}", answer.body);
+        let body = answer.json();
+        assert_eq!(body["vault"], who.writes[0]);
+        assert_eq!(body["author"]["actor"], who.chain);
+        assert_eq!(body["author"]["kind"], "human");
+        assert_eq!(body["author"]["identity_trust"], "local");
+        let foreign = NOTES
+            .iter()
+            .map(|(vault, _, _)| *vault)
+            .find(|vault| !who.writes.contains(vault))
+            .unwrap();
+        let refused = server.api(
+            &token,
+            "note_append",
+            &json!({"vault": foreign, "note": note, "title": "Local",
+                    "observations": one_line(&o.commit, "local")}),
+            &[],
+        );
+        assert_eq!(
+            refused.status, 403,
+            "{} into {foreign}: {}",
+            who.chain, refused.body
+        );
+        assert_eq!(refused.json()["error"]["code"], "refused");
+        assert!(!root.join("vaults").join(foreign).join(&note).exists());
     }
-    let answer = server.api(
-        &token,
-        "note_append",
-        &json!({"note": "local.md", "title": "Local", "observations": one_line(&o.commit, "local")}),
-        &[],
-    );
-    assert_eq!(answer.status, 200, "{}", answer.body);
-    let body = answer.json();
-    assert_eq!(body["vault"], "person/alice");
-    assert_eq!(body["author"]["kind"], "human");
-    assert_eq!(body["author"]["identity_trust"], "local");
 }
 
 #[test]
@@ -1034,6 +1138,27 @@ fn exograph_ui_wants_its_own_token_and_serves_nothing_of_mcp() {
     assert!(page.header("content-security-policy").is_some());
 }
 
+/// Runs `command`, which should refuse to start, and its output. A server that starts
+/// anyway is stopped after [`ANSWER`] and fails the test, rather than hanging it.
+fn refused_start(mut command: Command) -> std::process::Output {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + ANSWER;
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("it started, and was still running after {ANSWER:?}");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    child.wait_with_output().unwrap()
+}
+
 #[test]
 fn exograph_ui_starts_only_as_a_person_who_may_act() {
     let o = org();
@@ -1043,33 +1168,106 @@ fn exograph_ui_starts_only_as_a_person_who_may_act() {
         ("person:dave", "dave"),
         ("person:nobody", "nobody"),
     ] {
-        let out = Command::new(env!("CARGO_BIN_EXE_exograph"))
-            .args([
-                "ui",
-                "--root",
-                root.to_str().unwrap(),
-                "--as",
-                who,
-                "--port",
-                "0",
-            ])
-            .stdin(Stdio::null())
-            .output()
-            .unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_exograph"));
+        command.args([
+            "ui",
+            "--root",
+            root.to_str().unwrap(),
+            "--as",
+            who,
+            "--port",
+            "0",
+        ]);
+        let out = refused_start(command);
         assert!(!out.status.success(), "{who} started");
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(err.contains(why), "{who}: {err}");
     }
     // Several people and no --as: the server cannot tell who you are, and says so.
-    let out = Command::new(env!("CARGO_BIN_EXE_exograph"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_exograph"));
+    command
         .args(["ui", "--root", root.to_str().unwrap(), "--port", "0"])
         .env("USER", "nobody-here")
-        .env("USERNAME", "nobody-here")
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
+        .env("USERNAME", "nobody-here");
+    let out = refused_start(command);
     assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("alice"));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("alice"), "{err}");
+    assert!(err.contains("--as person:<name>"), "{err}");
+}
+
+/// `--open` never puts the token on a command line, where other users of the machine
+/// could read it: the browser is handed a page only its owner may read, which holds the
+/// link. A stand-in `xdg-open` records what it was given.
+#[cfg(target_os = "linux")]
+#[test]
+fn exograph_ui_open_hands_the_browser_a_private_page_not_the_token() {
+    use std::os::unix::fs::PermissionsExt;
+    let o = org();
+    let root = o.t.root.dir().to_path_buf();
+    let scratch = tempfile::tempdir().unwrap();
+    let bin = scratch.path().join("bin");
+    let tmp = scratch.path().join("tmp");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&tmp).unwrap();
+    let opened = scratch.path().join("opened.txt");
+    let fake = bin.join("xdg-open");
+    std::fs::write(
+        &fake,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > {}.part && mv {0}.part {0}\n",
+            opened.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let mut child = Command::new(env!("CARGO_BIN_EXE_exograph"))
+        .args(["ui", "--root", root.to_str().unwrap()])
+        .args(["--as", "person:carol", "--port", "0", "--open"])
+        .env("PATH", path)
+        .env("TMPDIR", &tmp)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut log = BufReader::new(child.stderr.take().unwrap());
+    let mut token = None;
+    let mut line = String::new();
+    while token.is_none() && log.read_line(&mut line).unwrap() > 0 {
+        if let Some(link) = line.split("open this link to use the UI: ").nth(1) {
+            token = link
+                .trim()
+                .split_once("#token=")
+                .map(|(_, t)| t.to_string());
+        }
+        line.clear();
+    }
+    let token = token.expect("exograph ui prints its link");
+    let deadline = Instant::now() + ANSWER;
+    while !opened.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    let args = std::fs::read_to_string(&opened).expect("the opener ran");
+    assert!(
+        !args.contains(&token),
+        "the token is on the opener's command line"
+    );
+    let page = Path::new(args.trim());
+    assert_eq!(args.lines().count(), 1, "{args}");
+    assert_eq!(page.parent(), Some(tmp.as_path()), "{args}");
+    let mode = std::fs::metadata(page).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600, "{mode:o}");
+    let html = std::fs::read_to_string(page).unwrap();
+    assert!(html.contains(&format!("#token={token}")), "{html}");
+    assert!(html.contains(r#"<meta name="referrer" content="no-referrer">"#));
 }
 
 #[test]

@@ -507,7 +507,7 @@ The web UI is built with Node 22.12 or later, in `ui/` (`ui/README.md`):
 
 ```sh
 cd ui && npm ci && npm run check   # lint, typecheck, test, build into ui/dist
-cargo build                        # embeds ui/dist; without it the binary still builds
+cargo build --features ui          # embeds ui/dist; without the feature, pages say how to build it
 ```
 
 The audit's reproducers of findings still open are `#[ignore]`d tests in

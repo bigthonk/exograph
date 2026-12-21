@@ -26,7 +26,7 @@ npm ci                 # from package-lock.json; runs no install scripts (.npmrc
 exograph ui --port 4747 &   # a server to talk to; copy the token from its link
 npm run dev            # Vite on http://localhost:5173, /api proxied to 127.0.0.1:4747
 npm run check          # lint, typecheck, unit tests, build: what CI runs
-npm run build          # writes dist/, which `cargo build` embeds
+npm run build          # writes dist/ and dist/embed.rs: `cargo build --features ui` embeds them
 ```
 
 Open `http://localhost:5173/#token=<the token>` to sign the dev page in.

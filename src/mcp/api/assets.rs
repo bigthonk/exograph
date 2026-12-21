@@ -1,9 +1,12 @@
 //! The web UI's files, and how they are served.
 //!
-//! With the `ui` feature, `build.rs` lists every file of `ui/dist/` with its bytes built
-//! into the binary (`include_bytes!`), so `exograph ui` needs nothing at run time: no
-//! Node, no files beside the binary. Without the feature, or when `ui/dist/` was not
-//! built, the list is empty and every page is [`NOT_BUILT`], which says how to build it.
+//! With the `ui` feature, every file of `ui/dist/` is built into the binary: `npm run
+//! build` writes `ui/dist/embed.rs`, which lists each file with its bytes taken by
+//! `include_bytes!`, and this module includes that list. So `exograph ui` needs nothing at
+//! run time: no Node, no files beside the binary. Building with the feature before the UI
+//! is built fails, naming `ui/dist/embed.rs`. Without the feature the list is empty and
+//! every page is [`NOT_BUILT`], which says how to build the UI. (No build script: the
+//! repository has none, and audit P0-10 checks that it stays so.)
 //!
 //! - A file is found by its exact path, never on disk: no path a request names can
 //!   reach a file that is not in the list.
@@ -33,7 +36,7 @@ pub(crate) struct File {
 }
 
 #[cfg(feature = "ui")]
-include!(concat!(env!("OUT_DIR"), "/ui_assets.rs"));
+static FILES: &[File] = include!(concat!(env!("CARGO_MANIFEST_DIR"), "/ui/dist/embed.rs"));
 
 #[cfg(not(feature = "ui"))]
 static FILES: &[File] = &[];
@@ -88,10 +91,10 @@ pub const NOT_BUILT: &str = r#"<!doctype html>
 <body>
 <main>
   <h1><b>Exograph</b> &middot; the web UI is not built into this binary</h1>
-  <p>This server answers the UI's API, but its pages were not built in: the binary was built from a checkout where <code>ui/dist</code> did not exist, or without the <code>ui</code> feature.</p>
-  <p>Build the UI, then the binary:</p>
+  <p>This server answers the UI's API, but its pages were not built in: the binary was built without the <code>ui</code> feature. Release builds have it.</p>
+  <p>To build it from a checkout, build the UI (Node 22.12 or later), then the binary with the feature:</p>
   <pre>cd ui &amp;&amp; npm ci &amp;&amp; npm run build &amp;&amp; cd ..
-cargo build --release</pre>
+cargo build --release --features ui</pre>
   <p>To work on the UI itself, run <code>npm run dev</code> in <code>ui/</code>; it serves the pages and passes <code>/api</code> to this server.</p>
 </main>
 </body>
@@ -461,13 +464,52 @@ mod tests {
 
     #[test]
     fn the_built_in_files_hold_an_index_when_any() {
-        // With the feature and a built ui/dist the list holds index.html and its
-        // assets; otherwise it is empty. Either way `embedded` says which.
+        // With the feature the list holds index.html and its assets; without it the list
+        // is empty. Either way `embedded` says which.
         let paths = paths();
         assert_eq!(embedded(), paths.contains(&"/index.html"));
-        assert!(paths.is_empty() || embedded(), "{paths:?}");
+        assert_eq!(embedded(), cfg!(feature = "ui"), "{paths:?}");
         for path in paths {
             assert!(path.starts_with('/') && !path.contains(".."), "{path}");
         }
+    }
+
+    /// With the feature, the real build: the index under the strict policy, loading its
+    /// hashed assets, each kept for a year and sent gzipped to a client that takes it.
+    #[cfg(feature = "ui")]
+    #[test]
+    fn the_built_ui_is_served_from_the_binary() {
+        let response = serve(&Request::builder().uri("/atlas").body(()).unwrap());
+        assert_eq!(response.status(), 200);
+        assert_eq!(
+            header_of(&response, "content-security-policy"),
+            Some(CONTENT_SECURITY_POLICY)
+        );
+        let index = String::from_utf8(body(response)).unwrap();
+        assert!(index.contains(r#"<div id="root">"#), "{index}");
+        assert!(!index.contains("<script>"), "no inline script: {index}");
+        let script = index
+            .split('"')
+            .find(|part| part.starts_with("/assets/") && part.ends_with(".js"))
+            .expect("the index loads a script from /assets/");
+        let asset = serve(
+            &Request::builder()
+                .uri(script)
+                .header("accept-encoding", "gzip")
+                .body(())
+                .unwrap(),
+        );
+        assert_eq!(asset.status(), 200, "{script}");
+        assert_eq!(header_of(&asset, "content-encoding"), Some("gzip"));
+        assert!(
+            header_of(&asset, "cache-control").is_some_and(|v| v.contains("immutable")),
+            "{script}"
+        );
+        assert!(paths().contains(&"/licenses.txt"));
+        assert!(
+            !paths()
+                .iter()
+                .any(|p| p.ends_with(".gz") || p.ends_with(".rs"))
+        );
     }
 }

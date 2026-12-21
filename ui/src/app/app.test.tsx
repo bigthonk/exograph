@@ -1,11 +1,11 @@
-import { act, render, screen, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { RouterProvider, createMemoryRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { ApiClient } from '../api/client';
 import { ApiError } from '../api/client';
-import { STATUS, fakeClient } from '../test/fixtures';
+import { SESSION, STATUS, fakeClient } from '../test/fixtures';
 import { ThemeProvider } from '../theme/theme';
 import { ROUTES } from './router';
 import { SessionProvider } from './session';
@@ -154,5 +154,56 @@ describe('signing in', () => {
     await user.click(screen.getByRole('button', { name: 'Sign in' }));
     expect(window.sessionStorage.getItem('exograph.token')).toBe('exg_pasted');
     expect(window.localStorage.getItem('exograph.token')).toBeNull();
+  });
+});
+
+describe('the session', () => {
+  it('signs a hosted tab out, and forgets its token', async () => {
+    const user = userEvent.setup();
+    window.sessionStorage.setItem('exograph.token', 'exg_mine');
+    renderApp(fakeClient({}, { ...SESSION, mode: 'hosted' }));
+    await user.click(await screen.findByRole('button', { name: 'Sign out' }));
+    expect(window.sessionStorage.getItem('exograph.token')).toBeNull();
+    expect(await screen.findByRole('heading', { name: 'Sign in to the inspector' })).toBeVisible();
+  });
+
+  it('keeps a newer token when a call made with an older one is refused', async () => {
+    window.sessionStorage.setItem('exograph.token', 'exgui_old');
+    let refuse: (() => void) | undefined;
+    const fetch = vi.fn<typeof globalThis.fetch>((url) => {
+      if (typeof url === 'string' && url.endsWith('/api/session')) {
+        return Promise.resolve(new Response(JSON.stringify(SESSION), { status: 200 }));
+      }
+      return new Promise((resolve) => {
+        refuse = () => {
+          resolve(
+            new Response(JSON.stringify({ error: { code: 'refused', message: 'unauthorized' } }), {
+              status: 401,
+            }),
+          );
+        };
+      });
+    });
+    vi.stubGlobal('fetch', fetch);
+    const router = createMemoryRouter(ROUTES, { initialEntries: ['/status'] });
+    render(
+      <ThemeProvider>
+        <SessionProvider>
+          <RouterProvider router={router} />
+        </SessionProvider>
+      </ThemeProvider>,
+    );
+    await waitFor(() => {
+      expect(refuse).toBeDefined();
+    });
+    // A new link is opened in the tab while the old token's call is out.
+    window.sessionStorage.setItem('exograph.token', 'exgui_new');
+    await act(async () => {
+      refuse?.();
+      await Promise.resolve();
+    });
+    expect(window.sessionStorage.getItem('exograph.token')).toBe('exgui_new');
+    expect(screen.queryByRole('heading', { name: 'Sign in to the inspector' })).toBeNull();
+    vi.unstubAllGlobals();
   });
 });

@@ -22,7 +22,10 @@ export function SessionProvider({
       client ??
       createClient({
         getToken: readToken,
-        onUnauthorized: () => {
+        onUnauthorized: (refused) => {
+          // A call sent with an older token may come back after the tab has a new one
+          // (a link opened, a token pasted): that refusal says nothing of the new token.
+          if (refused !== readToken()) return;
           clearToken();
           setState({ status: 'signed-out', reason: 'rejected' });
         },
@@ -35,6 +38,8 @@ export function SessionProvider({
     const controller = new AbortController();
     api.session({ signal: controller.signal }).then(
       (session) => {
+        // An answer for a token the tab has moved on from is dropped.
+        if (controller.signal.aborted) return;
         setState({ status: 'ready', session });
       },
       (error: unknown) => {

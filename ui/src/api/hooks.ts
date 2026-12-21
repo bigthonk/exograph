@@ -45,6 +45,7 @@ export function useToolQuery<K extends ToolName>(
     const controller = new AbortController();
     api.call(tool, JSON.parse(key) as ToolArgs[K], { signal: controller.signal }).then(
       (data) => {
+        if (controller.signal.aborted) return;
         setSettled({ request, data, error: undefined });
       },
       (error: unknown) => {
