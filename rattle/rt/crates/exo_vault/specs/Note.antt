@@ -2,7 +2,7 @@
 -- hex are exo_hash_rt's specs (FIPS 180-4, proved there), so the checksum contract of
 -- `parse_text` is a statement about SHA-256 itself.
 
-from RattleGenerated.Prelude use List, ℕ, ⊤, [], ◌∷◌, ◌≡◌, length
+from RattleGenerated.Prelude use List, ℕ, ⊤, [], ◌∷◌, ◌≡◌, cond, eqb, length, take
 pub from Rattle.exo_hash_rt.specs.Sha256 use sha256
 pub from Rattle.exo_hash_rt.specs.Hex use hex, unhex, is_lower_hex, all_digits, is_digit
 
@@ -10,3 +10,7 @@ pub from Rattle.exo_hash_rt.specs.Hex use hex, unhex, is_lower_hex, all_digits, 
 abbrev pub Ids12 : {S : Type 0} → (S → List ℕ) → List S → Type 0
 Ids12 id [] = ⊤
 Ids12 id (x ∷ rest) = (length (id x) ≡ 12) × Ids12 id rest
+
+-- The bytes of an `Oid` with these fields: the first 20 of its 32 for a SHA-1 id.
+abbrev pub oid_bytes : ℕ → List ℕ → List ℕ
+oid_bytes len bytes = cond (eqb len 20) (take 20 bytes) bytes

@@ -15,24 +15,32 @@ pub struct Oid {
 }
 
 impl Oid {
-    /// From raw bytes. `None` unless there are exactly 20 or 32 of them.
+    /// From raw bytes. `None` unless there are exactly 20 or 32 of them. An id it
+    /// returns holds those bytes.
     #[total]
-    pub fn from_bytes(bytes: &[u8]) -> Option<Oid> {
+    pub fn from_bytes(bytes: &[u8]) -> Option<Oid>
+        ensures { (o : _) → result ≡ Some o → specs.oid_bytes o.len o.bytes ≡ bytes.now }
+    {
         let n = bytes.len();
         if n != 20 && n != 32 {
             return None;
         }
         let mut buf = [0u8; 32];
-        for i in 0..n {
+        let mut i = 0;
+        while i < n {
             buf[i] = bytes[i];
+            i += 1;
         }
         Some(Oid { len: n as u8, bytes: buf })
     }
 
     /// From full lowercase hex: 40 or 64 digits. `None` for anything else, including
-    /// abbreviations.
+    /// abbreviations. The hex of an id it returns is `hex` again (`round_trip`), so
+    /// `Oid::from_hex(h).unwrap().to_hex() == h`.
     #[total]
-    pub fn from_hex(hex: &str) -> Option<Oid> {
+    pub fn from_hex(hex: &str) -> Option<Oid>
+        ensures round_trip { (o : _) → result ≡ Some o → specs.hex (specs.oid_bytes o.len o.bytes) ≡ hex.now }
+    {
         if hex.len() != 40 && hex.len() != 64 {
             return None;
         }
@@ -42,7 +50,9 @@ impl Oid {
 
     /// The raw bytes, 20 or 32 of them.
     #[total]
-    pub fn as_bytes(&self) -> &[u8] {
+    pub fn as_bytes(&self) -> &[u8]
+        ensures { result.now ≡ specs.oid_bytes self.now.len self.now.bytes }
+    {
         if self.len == 20 {
             &self.bytes[..20]
         } else {
@@ -52,7 +62,9 @@ impl Oid {
 
     /// Full lowercase hex.
     #[total]
-    pub fn to_hex(&self) -> String {
+    pub fn to_hex(&self) -> String
+        ensures { result ≡ specs.hex (specs.oid_bytes self.now.len self.now.bytes) }
+    {
         hex_encode(self.as_bytes())
     }
 }
