@@ -92,7 +92,7 @@ The group law is associative (`proofs/Ring.antt`, `Euler.antt`, `EdwId.antt`, `E
   - The script finds the cofactors by pseudo-division: each defined variable (a sum coordinate, a slope, a u3) is eliminated by its defining relation. Each identity therefore holds times a product of denominators, and the wrapper divides those out with `cancel-l`, given that they are nonzero.
   - The completeness identity and five small ones take cofactors written by hand, and the script checks them.
   - The largest identity, the chord's x-coordinate, has about 3,000 terms after expansion. Every identity checks in a few seconds.
-- Trust: this is the same as for the certificate, the kernel's native evaluation of numbers. Here it computes normal forms with 255-bit coefficients. A wrong normalizer could not make a false identity pass, because `norm-ok` is proved, but an arithmetic bug in the evaluator could.
+- Trust: this is the same as for the certificate, the kernel's native evaluation of numbers. Here it computes normal forms whose coefficients are below p, with products up to about 510 bits before reduction. A wrong normalizer could not make a false identity pass, because `norm-ok` is proved, but an arithmetic bug in the evaluator could.
 - Each of these planted errors is rejected by the proved build:
   - one cofactor coefficient changed;
   - a square (A + 2) passed as a nonsquare;
@@ -404,7 +404,9 @@ grep -RnE 'fn fmt' library/std/src
 Where to split: the code is about 830 lines, but the hand-written proofs are about 8,400 lines, plus 0.76 MB of generated identities (`EdwId`, `MontId`), and they are reproved after any edit. Three pieces do not depend on the code and are the clean ones to move out. All three sit on the congruence calculus `Cong` (with `Mod` for residues):
 - the number theory: `PH`, `Pratt` and `Cert`, which do not mention p, with `Primes` and `Fermat` for p. It belongs in a shared library once Rattle has a home for one; other crates (P-256 in exo_ecdsa) need the same Pratt check;
 - the normalizer `Ring`, which uses p as its modulus and `fermat-p` for `cancel-l`;
-- the curve and group-law theory: `specs/Curve.antt`, and the proofs `Poly` through `Group`, then `Euler`, `EdwId`, `Edwards`, `MontId` and `Phi`. `Euler` and `Phi` use Fermat from the number theory.
+- the curve and group-law theory: `specs/Curve.antt`, and the proofs `Poly` through `Group`, then `Euler`, `EdwId`, `Edwards`, `MontId` and `Phi`. `Euler`, `EdwId`, `MontId` and `Phi` use the number theory (`Cert`, `Pratt`, `Fermat`).
+
+The pieces also use `p_pos` and `residue_lt` from `Lemmas.antt`, which would have to move with them.
 
 ## Public API
 
