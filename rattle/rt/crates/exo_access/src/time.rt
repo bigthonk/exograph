@@ -1,17 +1,27 @@
 //! RFC 3339 times in UTC, to the second, as a credential file stores them (contract
 //! section 0). The twin's `format_rfc3339` and `parse_rfc3339`, from the reference's
-//! `src/util.rs`. The calendar arithmetic is `rattle/rt/crates/exo_vault/src/date.rt`'s,
-//! whose `requires` bound its arguments so that no `i64` operation overflows.
+//! `src/util.rs`. The calendar arithmetic and the digit readers are
+//! `rattle/rt/crates/exo_vault/src/date.rt`'s, copied with their contracts: their
+//! `requires` bound the arguments so that no `i64` operation overflows, and
+//! `civil_from_days` and `days_from_civil` are inverse.
+//!
+//! `parse_rfc3339` reads back what `format_rfc3339` writes for every time of the years
+//! 0 to 9999 (`time.in_years`): `format_rfc3339`'s clause `text` says that its text is
+//! the stamp of the time (`time.Stamp`), and `parse_rfc3339`'s clause `round_trip` that
+//! the stamp of a time reads as that time. [`rfc3339_round_trip`] states the two
+//! together.
 
 ghost { use Rattle.exo_access_rt.specs.Time as time };
+ghost { from native.List use get_elem? };
 
 /// Days since 1970-01-01 of a proleptic Gregorian date. The year is within 2^20 of 0,
-/// and the month and day are at most 1,000.
+/// and the month and day are at most 1,000 (`parse_rfc3339`'s are at most 12 and 31).
 #[total]
 fn days_from_civil(year: i64, month: u32, day: u32) -> i64
     requires { time.small_year year }
     requires { (month ≤ 1000) × (day ≤ 1000) }
     ensures { time.small_count result }
+    ensures calendar { result ≡ time.days_from_civil year month day }
 {
     let y = if month <= 2 { year - 1 } else { year };
     let era = if y >= 0 { y } else { y - 399 } / 400;
@@ -24,32 +34,92 @@ fn days_from_civil(year: i64, month: u32, day: u32) -> i64
 
 /// The proleptic Gregorian date of a day count since 1970-01-01, which is within 2^47
 /// days of it (any Unix time divided by 86,400 is). The month is 1 to 12 and the day
-/// 1 to 31.
+/// 1 to 31, and [`days_from_civil`] of the date is `days` again (`round_trip`). The
+/// other way round, when `days` is [`days_from_civil`] of a real date, the date is the
+/// one returned (`inverse`).
 #[total]
 fn civil_from_days(days: i64) -> (i64, u32, u32)
     requires { time.small_days days }
     ensures { (1 ≤ result.1) × (result.1 ≤ 12) × (1 ≤ result.2) × (result.2 ≤ 31) }
+    ensures round_trip { time.days_from_civil result.0 result.1 result.2 ≡ days }
+    ensures inverse {
+        (y : ℤ) (m d : ℕ) → time.small_year y → time.real_date y m d
+          → days ≡ time.days_from_civil y m d → (result.0 ≡ y) × (result.1 ≡ m) × (result.2 ≡ d)
+    }
+{
+    let (era, doe) = era_of_days(days);
+    let (yoe, doy) = year_of_era(doe);
+    let y = yoe + era * 400;
+    let (m, d) = month_day(doy);
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+/// The era (400 years, 146,097 days) of a day count since 1970-01-01, and the day of
+/// that era: `days + 719_468`, the count since 0000-03-01, divided by 146,097 rounding
+/// down, and the remainder.
+#[total]
+fn era_of_days(days: i64) -> (i64, i64)
+    requires { time.small_days days }
+    ensures { (pos 0 ≤ℤ result.1) × (result.1 ≤ℤ pos 146096) }
+    ensures sum { result.0 *ℤ pos 146097 +ℤ result.1 ≡ days +ℤ pos 719468 }
+    ensures small { (pos 0 -ℤ pos 1000000000 ≤ℤ result.0) × (result.0 ≤ℤ pos 1000000000) }
+    ensures inverse {
+        (era doe : ℤ) → pos 0 ≤ℤ doe → doe ≤ℤ pos 146096 → era *ℤ pos 146097 +ℤ doe ≡ days +ℤ pos 719468
+          → (result.0 ≡ era) × (result.1 ≡ doe)
+    }
 {
     let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
     let doe = z - era * 146_097;
+    (era, doe)
+}
+
+/// The year of the era (0 to 399) and the day of that year (0 to 365) of a day of the
+/// era, where years start on March 1.
+#[total]
+fn year_of_era(doe: i64) -> (i64, i64)
+    requires { (pos 0 ≤ℤ doe) × (doe ≤ℤ pos 146096) }
+    ensures { (pos 0 ≤ℤ result.0) × (result.0 ≤ℤ pos 399) × (pos 0 ≤ℤ result.1) × (result.1 ≤ℤ pos 365) }
+    ensures sum { doe ≡ time.day_of_era result.0 result.1 }
+    ensures inverse {
+        (yoe doy : ℤ) → pos 0 ≤ℤ yoe → yoe ≤ℤ pos 399 → pos 0 ≤ℤ doy → doy <ℤ time.march_year_days yoe
+          → doe ≡ time.day_of_era yoe doy → (result.0 ≡ yoe) × (result.1 ≡ doy)
+    }
+{
     let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    (yoe, doy)
+}
+
+/// The month (1 to 12) and the day of the month (1 to 31) of a day of a year that
+/// starts on March 1.
+#[total]
+fn month_day(doy: i64) -> (u32, u32)
+    requires { (pos 0 ≤ℤ doy) × (doy ≤ℤ pos 365) }
+    ensures { (1 ≤ result.0) × (result.0 ≤ 12) × (1 ≤ result.1) × (result.1 ≤ 31) }
+    ensures day { time.day_of_year result.0 result.1 ≡ doy }
+    ensures inverse {
+        (m d : ℕ) → 1 ≤ m → m ≤ 12 → 1 ≤ d → d ≤ time.march_month_days m → time.day_of_year m d ≡ doy
+          → (result.0 ≡ m) × (result.1 ≡ d)
+    }
+{
     let mp = (5 * doy + 2) / 153;
     let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
     let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    (if m <= 2 { y + 1 } else { y }, m, d)
+    (m, d)
 }
 
 #[total]
-fn is_leap(year: i64) -> bool {
+fn is_leap(year: i64) -> bool
+    ensures { result ≡ time.is_leap year }
+{
     (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
 }
 
 #[total]
 fn days_in_month(year: i64, month: u32) -> u32
     ensures { result ≤ 31 }
+    ensures days { result ≡ time.days_in_month year month }
 {
     match month {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
@@ -66,13 +136,20 @@ fn days_in_month(year: i64, month: u32) -> u32
 }
 
 /// RFC 3339 in UTC, to the second: `2026-11-30T22:14:05Z`. A year past 9999 is written
-/// with more digits and does not read back.
+/// with more digits and does not read back, nor does a year before 0. For the years 0 to
+/// 9999 the text is the stamp of the time (`text`), which [`parse_rfc3339`] reads back.
 #[total]
-pub fn format_rfc3339(unix: i64) -> String {
+pub fn format_rfc3339(unix: i64) -> String
+    ensures text { time.in_years unix → time.Stamp unix result }
+{
     // The twin divides by hand; these round down and give a remainder of 0 to 86,399.
     let days = unix.div_euclid(86_400);
     let secs = unix.rem_euclid(86_400);
     let (y, m, d) = civil_from_days(days);
+    if 0 <= y && y <= 9999 {
+        // What `format!` below writes for these years, digit by digit.
+        return stamp(y as u32, m, d, secs as u32);
+    }
     format!(
         "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
         secs / 3600,
@@ -81,28 +158,125 @@ pub fn format_rfc3339(unix: i64) -> String {
     )
 }
 
-/// The number two ASCII digits at `at` spell. `None` when they are not both digits.
+/// `YYYY-MM-DDThh:mm:ssZ` of a date and a second of its day, each part the last digits
+/// of its number, padded with zeros.
 #[total]
-fn two_digits(b: &[u8], at: usize) -> Option<u32>
-    ensures { (v : ℕ) → result ≡ Some v → v < 100 }
+fn stamp(year: u32, month: u32, day: u32, secs: u32) -> String
+    ensures { result ≡ time.stamp year month day secs }
 {
-    let end = match at.checked_add(2) {
-        Some(end) => end,
-        None => return None,
-    };
-    if end > b.len() || !b[at].is_ascii_digit() || !b[at + 1].is_ascii_digit() {
-        return None;
+    let mut out = String::with_capacity(20);
+    push_digit(&mut out, year / 1000 % 10);
+    push_digit(&mut out, year / 100 % 10);
+    push_two(&mut out, year);
+    out.push('-');
+    push_two(&mut out, month);
+    out.push('-');
+    push_two(&mut out, day);
+    out.push('T');
+    push_two(&mut out, secs / 3600);
+    out.push(':');
+    push_two(&mut out, secs % 3600 / 60);
+    out.push(':');
+    push_two(&mut out, secs % 60);
+    out.push('Z');
+    out
+}
+
+/// Appends the ASCII digit of `digit`.
+#[total]
+fn push_digit(out: &mut String, digit: u32)
+    requires { digit < 10 }
+    ensures { out.new ≡ out.old ++ [ 48 + digit ] }
+{
+    out.push((b'0' + digit as u8) as char);
+}
+
+/// Appends the last two decimal digits of `n`.
+#[total]
+fn push_two(out: &mut String, n: u32)
+    ensures { out.new ≡ out.old ++ time.two n }
+{
+    push_digit(out, n / 10 % 10);
+    push_digit(out, n % 10);
+}
+
+/// The value of the ASCII digit at `at`, or `None` when there is no byte there or it is
+/// not a digit.
+#[total]
+fn digit_at(bytes: &[u8], at: usize) -> Option<u32>
+    ensures { (v : ℕ) → result ≡ Some v → v < 10 }
+    ensures digit { result ≡ time.digit_value (get_elem? bytes.now at) }
+{
+    match bytes.get(at) {
+        Some(&b) => {
+            if b >= b'0' && b <= b'9' {
+                Some((b - b'0') as u32)
+            } else {
+                None
+            }
+        }
+        None => None,
     }
-    Some(((b[at] - b'0') as u32) * 10 + (b[at + 1] - b'0') as u32)
+}
+
+/// The number that the two ASCII digits at `at` spell.
+#[total]
+fn two_digits(bytes: &[u8], at: usize) -> Option<u32>
+    ensures { (v : ℕ) → result ≡ Some v → v < 100 }
+    ensures digits { result ≡ time.two_at bytes.now at }
+{
+    let high = digit_at(bytes, at)?;
+    let low = digit_at(bytes, at.checked_add(1)?)?;
+    Some(high * 10 + low)
+}
+
+/// The offset of the zone that ends a time, read from byte 19 (after the seconds) on:
+/// an optional fraction, which is dropped, then `Z` or `z` (0) or `±hh:mm`. `None` for
+/// anything else. A `Z` right after the seconds, at the end, is 0 (`utc`).
+#[total]
+fn zone_offset(b: &[u8]) -> Option<i64>
+    requires { 20 ≤ length b.now }
+    ensures { (o : ℤ) → result ≡ Some o → (pos 0 -ℤ pos 86400 ≤ℤ o) × (o ≤ℤ pos 86400) }
+    ensures utc { length b.now ≡ 20 → get_elem? b.now 19 ≡ Some 90 → result ≡ Some (pos 0) }
+{
+    let mut at = 19;
+    if b[at] == b'.' {
+        at += 1;
+        let start = at;
+        while at < b.len() && b[at].is_ascii_digit() {
+            at += 1;
+        }
+        if at == start {
+            return None;
+        }
+    }
+    let left = b.len() - at;
+    if left == 1 && (b[at] == b'Z' || b[at] == b'z') {
+        Some(0)
+    } else if left == 6 && (b[at] == b'+' || b[at] == b'-') && b[at + 3] == b':' {
+        let (oh, om) = match (two_digits(b, at + 1), two_digits(b, at + 4)) {
+            (Some(h), Some(m)) => (h, m),
+            _ => return None,
+        };
+        if oh > 23 || om > 59 {
+            return None;
+        }
+        let secs = (oh * 3600 + om * 60) as i64;
+        Some(if b[at] == b'+' { secs } else { -secs })
+    } else {
+        None
+    }
 }
 
 /// Unix seconds of an RFC 3339 time. Accepts `Z` or a numeric offset and an optional
 /// fraction, which is dropped. `None` for anything else, including a date without a
 /// time and an impossible date such as `2026-02-30`. A time it returns is within 2^46
-/// seconds of 1970 (its year is 0 to 9999).
+/// seconds of 1970 (its year is 0 to 9999). The stamp of a time reads as that time
+/// (`round_trip`).
 #[total]
 pub fn parse_rfc3339(s: &str) -> Option<i64>
     ensures { (t : ℤ) → result ≡ Some t → time.small_time t }
+    ensures round_trip { (t : ℤ) → time.Stamp t s.now → result ≡ Some t }
 {
     let b = s.as_bytes();
     if b.len() < 20 {
@@ -133,33 +307,21 @@ pub fn parse_rfc3339(s: &str) -> Option<i64>
     if hour > 23 || minute > 59 || second > 60 {
         return None;
     }
-    let mut at = 19;
-    if b[at] == b'.' {
-        at += 1;
-        let start = at;
-        while at < b.len() && b[at].is_ascii_digit() {
-            at += 1;
-        }
-        if at == start {
-            return None;
-        }
-    }
-    let left = b.len() - at;
-    let offset: i64 = if left == 1 && (b[at] == b'Z' || b[at] == b'z') {
-        0
-    } else if left == 6 && (b[at] == b'+' || b[at] == b'-') && b[at + 3] == b':' {
-        let (oh, om) = match (two_digits(b, at + 1), two_digits(b, at + 4)) {
-            (Some(h), Some(m)) => (h, m),
-            _ => return None,
-        };
-        if oh > 23 || om > 59 {
-            return None;
-        }
-        let secs = (oh * 3600 + om * 60) as i64;
-        if b[at] == b'+' { secs } else { -secs }
-    } else {
-        return None;
+    let offset = match zone_offset(b) {
+        Some(offset) => offset,
+        None => return None,
     };
     let days = days_from_civil(year as i64, month, day);
     Some(days * 86_400 + (hour * 3600 + minute * 60 + second) as i64 - offset)
+}
+
+/// [`parse_rfc3339`] of [`format_rfc3339`]: the time again, for every time of the years
+/// 0 to 9999. A function that its contract makes a theorem: the build proves that it
+/// returns `Some(unix)`.
+#[total]
+pub(crate) fn rfc3339_round_trip(unix: i64) -> Option<i64>
+    requires { time.in_years unix }
+    ensures { result ≡ Some unix }
+{
+    parse_rfc3339(&format_rfc3339(unix))
 }

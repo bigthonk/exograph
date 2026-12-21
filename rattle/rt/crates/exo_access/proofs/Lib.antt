@@ -1,7 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
-from Rattle.core.specs.Lemmas.Auto use with_lists
+from Rattle.core.specs.Lemmas.Auto use auto, with_lists
 from Rattle.exo_access_rt.specs.Vaults use has, same
 from Rattle.exo_access_rt.specs.Access use reads, writes
 from RattleGenerated.Prelude use [], length, true, ◌++◌, ◌∷◌, ◌≡◌, ◌≤◌
@@ -19,7 +19,7 @@ from Rattle.exo_access_rt.crate.needs use
     identity-impl-Chain-parse-returns-in-Err-clause-round_trip-goal, identity-impl-Chain-parse-returns-in-None-clause-round_trip-goal,
     identity-impl-Chain-parse-loop-i-preserved-goal, identity-impl-Chain-parse-returns-clause-round_trip-goal,
     vault_id-impl-VaultId-parse-returns-then-kind_rank-ne0-clause-round_trip-goal,
-    vault_id-impl-VaultId-parse-returns-clause-round_trip-goal
+    vault_id-impl-VaultId-parse-returns-clause-round_trip-goal, time-civil_from_days-returns-clause-inverse-goal
 
 pub mod Facts
 pub mod Bounds
@@ -27,6 +27,8 @@ pub mod Lines
 pub mod Order
 pub mod Token
 pub mod Texts
+pub mod Calendar
+pub mod Time
 
 from Rattle.exo_access_rt.crate.proofs.Lines use line-step
 from Rattle.exo_access_rt.crate.proofs.Order use all_before_snoc, sorted_skip
@@ -47,7 +49,10 @@ from Rattle.exo_access_rt.crate.proofs.Facts use
     has-append, has_again, has_inserted, may_read_prefix, may_write_prefix, ok_prefix, reads_prefix,
     some_lt, writes_prefix
 
-pub ruleset default_tactic = (with_lists, has-append, has_inserted, append-nil, append_assoc, all_names_snoc, sorted_skip,
+from Rattle.exo_access_rt.crate.proofs.Calendar use yoe_of, yoe-range, date-fit, doe-range
+from Rattle.exo_access_rt.specs.Time use march_year, era_of, day_of_year, day_of_era
+
+pub ruleset default_tactic = (auto, with_lists, has-append, has_inserted, append-nil, append_assoc, all_names_snoc, sorted_skip,
     all_before_snoc)
 
 pub reach-insert_sorted-returns-then-holds {𝓁} : reach-insert_sorted-returns-then-holds-goal {𝓁}
@@ -251,3 +256,24 @@ vault_id-impl-VaultId-parse-returns-clause-round_trip known v ok same =
                     inl w ↦ grind (w.in-Some-parse_kind.is, found, w.kind_rank.ensures.value, w.if-kind_rank-ne0.is, c.0)
                   | inr w ↦ grind (w.in-None-parse_kind.is, found) ]
             | inr way ↦ grind (way.in-None.is, cut) ]) ]
+
+-- ---- `time::civil_from_days` (exo_vault_rt's proof)
+
+-- A real date's day count splits into an era, a year of the era, a day of that year and
+-- a month and day, each in the range its helper's `inverse` clause asks for; those
+-- clauses give each part back, and the year is the March year, one more for January
+-- and February.
+pub time-civil_from_days-returns-clause-inverse {𝓁} : time-civil_from_days-returns-clause-inverse-goal {𝓁}
+time-civil_from_days-returns-clause-inverse known y m d small real is =
+  let yy = march_year y m in
+  let doy = day_of_year m d in
+  let r = yoe-range yy in
+  let fit = date-fit y m d real in
+  let doe = doe-range (yoe_of yy) doy r.0 r.1 fit.1 fit.2 in
+  let era = known.era_of_days-era.ensures.inverse (era_of yy) (day_of_era (yoe_of yy) doy) doe.0 doe.1 (grind (is)) in
+  let year = known.year_of_era-yoe.ensures.inverse (yoe_of yy) doy r.0 r.1 fit.1 fit.2 era.1 in
+  let md = known.month_day-m.ensures.inverse m d real.0 real.1 real.2 fit.0 (sym year.1) in
+  elim known.if-m-le2.branch [
+      inl way ↦ grind (way.value-is, way.if-m-le2.is, known.y.is, era, year, md)
+    | inr way ↦ grind (way.value-is, way.if-m-le2.is, known.y.is, era, year, md)
+    ]

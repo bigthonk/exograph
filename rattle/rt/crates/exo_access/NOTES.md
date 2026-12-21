@@ -15,7 +15,7 @@ Rust twin `//rust/crates/exo_access` beside it.
 | `org.rt` | `Ceiling`, `PersonEntry`, `AgentEntry`, `Org`, `OrgBuilder` with the reference's checks and messages | every lookup the decision uses: `has_person`, `has_agent`, `person`, `agent`, `teams_of`, `is_member`, `contains`; `ceiling_all`/`ceiling_none` |
 | `reach.rt` | `Reach`, `owner_of`, `may_act_for`, `reach`, `may_read`, `may_write`, `default_write_vault`, `caller_from_flags`, `caller_from_agent_flag`, and the theorems `reach_never_grows`, `reach_after`, `write_within_read`, `first_bounds` | each tied to its twin in `specs/Access.antt`; a `Reach`'s lists are sorted with no repeats (point 11) |
 | `token.rt` | the token format, `is_id`, `token_id`, `token_hash`, `same_hash`, `format_token`, `RandomSource`, `OsRandom`, `new_token` | `is_id` is its twin; `token_id` returns only an id that `is_id` accepts, cut from a text of the token's shape; `token_hash` is SHA-256; `same_hash` is true exactly when the hashes are equal; `format_token` gives `exg_` ++ `hex id` ++ `_` ++ `hex secret`, and its id is an `is_id` |
-| `time.rt` | `format_rfc3339`, `parse_rfc3339`, with `exo_vault_rt`'s calendar arithmetic | total; a parsed time is within 2^46 s of 1970 |
+| `time.rt` | `format_rfc3339`, `parse_rfc3339`, `rfc3339_round_trip`; the calendar arithmetic and digit readers copied from `exo_vault_rt` | total; a parsed time is within 2^46 s of 1970; `parse_rfc3339(format_rfc3339(t)) ≡ Some t` for the years 0 to 9999 (point 13) |
 | `stored.rt` | the credential file's JSON: `to_json`, `from_json` (a reader for exactly that shape) | `from_json` is total for every text; what it reads has an `is_id` id, and an `is_id` parent if any |
 | `store.rt` | `CredentialStore`, `DirStore` (`#[unconfined]` methods), `MemStore` | `MemStore::find` stays in bounds |
 | `credential.rt` | `Credential`, `Issued`, `Listing`, `load`, `list_all`, `list`, `check_expiry`, `issue`, `revoke`, `authenticate`, `authenticate_line`, `line_top`, `state`, `exchange_expiry`, `exchange`, `is_prunable`, `prune`, `parse_duration` | see "What is proved", points 6 to 9 |
@@ -193,6 +193,26 @@ it.
    `may_read … (agent/A) ≡ false`). With `reach`'s and `may_read`'s contracts they hold
    of the code; `the_first_identity_bounds_the_reach` runs them on every chain of up to
    three of the test organisation's identities.
+13. **Times read back** (`time.rt`, `specs/Time.antt`, `proofs/Time.antt`,
+   `proofs/Calendar.antt`). For every time `t` of the years 0 to 9999
+   (`time.in_years t`: from `0000-01-01T00:00:00Z`, -62,167,219,200, to
+   `9999-12-31T23:59:59Z`, 253,402,300,799), `format_rfc3339(t)` is the stamp of `t`
+   (clause `text`: `time.Stamp t result`, the bytes `YYYY-MM-DDThh:mm:ssZ` of a real
+   date and the second of its day, with `t ≡ days_from_civil y m d · 86400 + s`), and
+   `parse_rfc3339` of the stamp of `t` is `Some t` (clause `round_trip`). The function
+   `rfc3339_round_trip(t)`, which returns `parse_rfc3339(&format_rfc3339(t))`, has the
+   contract `in_years t → result ≡ Some t`. Outside those years the text has a sign or
+   five digits and does not read back (tested on both edges). The calendar is
+   `exo_vault_rt`'s `date.rt`, copied with its contracts: `days_from_civil` is its spec
+   (`calendar`), and `civil_from_days` and it are inverse both ways (`round_trip`,
+   `inverse`). What this crate adds: the date that `civil_from_days` returns is real
+   (`civil-real`: were its day past the end of its month, the same day count would be
+   that of a real date in the next month, and `inverse` would have returned that one);
+   the days of a date a month on (`next-month`, with `before-step`, the length of a March
+   year); and the digits of the stamp (`stamp-reads`). In-range years are written digit
+   by digit (`stamp`, `push_two`), which gives `format!`'s text for them; other years
+   still go through `format!`. The zone that ends a time is read by `zone_offset`, whose
+   clause `utc` says that a `Z` right after the seconds is 0.
 
 Planted bugs were refused, so these contracts are not vacuous: adding the teams' vaults
 read-only in `base`, keeping every kind in `keep`, skipping an agent's ceiling in
@@ -214,7 +234,11 @@ empty, `owner_of` making the team identity from the agent's name, `Identity` wit
 its field `named`, `insert_sorted` inserting at the front, `keep` putting each vault
 first, `vault_lt` reversing the kinds, `token_hash` skipping the first byte,
 `format_token` returning the secret's hex as the id, `new_credential` hashing the id,
-and `person_read` claiming a chain that starts with an agent each left goals.
+and `person_read` claiming a chain that starts with an agent each left goals. For the
+times (point 13): `stamp` writing the day before the month, `parse_rfc3339` adding 1 to
+the year, `format_rfc3339` writing the year 10000 as a stamp, `zone_offset` reading `Z`
+as 1 s, `in_years` one second longer, and `is_leap` taking every 200th year each left
+goals.
 
 ## How the proof is built
 
@@ -252,6 +276,17 @@ and `person_read` claiming a chain that starts with an agent each left goals.
   four (the loop over the parts, with the invariant "if the parts are the texts of
   `ids`, the identities read so far are the first `i` of `ids`"), and
   `VaultId::parse`'s two (a case split on the kind, `vault_cases`).
+- The times (point 13): the default tactic is now led by `auto`. `exo_vault_rt`'s
+  calendar proof is copied (`proofs/Calendar.antt` and `civil_from_days`'s `inverse` in
+  `proofs/Lib.antt`), since another crate's proofs cannot be imported. `proofs/Time.antt`
+  answers five goals: `format_rfc3339`'s `text` on the stamp path, `parse_rfc3339`'s
+  `round_trip`, `rfc3339_round_trip`, and the two digit readers' (`digit_at`'s `digit`
+  and the overflow branch of `two_digits`). The calendar lemmas (`before-step`,
+  `next-month`, `civil-real`) fell to `grind`, as did `format_rfc3339`'s `text` for the
+  years outside 0 to 9999 (they are outside `in_years`) and every path of
+  `parse_rfc3339` that returns `None`. Moving the fraction and zone into `zone_offset`
+  kept the one remaining goal of `parse_rfc3339` small. Five `.dev` runs from the first
+  compile to "passes its trial".
 - Runs: about a dozen `.dev` checks from the first compile to "passes its trial" for
   the access half, and about fifteen for the credential half. Most of its goals fell to
   the default tactic once the loops had invariants (`proofs/Invariants.antt`); the two
@@ -277,11 +312,9 @@ No goal is open. What the contracts leave unsaid:
   contract of its own). That `authenticate_line`
   walks the whole line of parents live (the store is not modelled, so a contract cannot
   name what the next `read` returns; `state` and `line_top`, over a list, do say it).
-  That `from_json(to_json(c))` gives `c` back, and that `parse_rfc3339(format_rfc3339(t))
-  ≡ Some t` for the years 0 to 9999 (round trips, tested on every credential the tests
-  make and on 3,000 times). Both are large proofs about the readers (a JSON value per
-  field, and the civil calendar), left for later. The order of a `Listing`, and what
-  `prune` removes from the store.
+  That `from_json(to_json(c))` gives `c` back (a round trip, tested on every credential
+  the tests make; the times in it read back, point 13). The order of a `Listing`, and
+  what `prune` removes from the store.
 - **Totality of the IO.** `DirStore`'s methods and `OsRandom::fill` are `#[partial]`
   (see "Totality" above), so `issue`, `exchange` and the rest over a `DirStore` or
   `OsRandom` are proved free of undefined behaviour, not to end.
@@ -325,7 +358,11 @@ Behaviour is the Rust twin's unless listed here; the differential tests check it
   escaped, and every byte of a longer character is 0x80 or more, so the output is the
   same. The reader takes and returns positions instead of a `Reader` struct.
 - `format_rfc3339` uses `div_euclid`/`rem_euclid` where the twin divides by hand; both
-  round down.
+  round down. For the years 0 to 9999 it writes the digits one by one (`stamp`) where
+  the twin calls `format!`; the text is the same (differential test on 3,024 times).
+- `parse_rfc3339` reads the fraction and the zone in `zone_offset`, and its two-digit
+  reader is `exo_vault_rt`'s (`digit_at`, `two_digits`); both return `None` for the
+  same texts as the twin's.
 - `state` and `line_top` loop over `0..MAX_LEN + 1` as the twin does over `0..=MAX_LEN`.
 - No derived `PartialEq`/`Ord`/`Clone`/`Hash` on the data types: `same_identity`,
   `same_vault`, `vault_lt` and `copy` are written out, so their contracts are plain.
@@ -374,8 +411,10 @@ Each builds the same input in both crates and compares the answers as text:
 For the credential half (`credential_tests.rt`):
 
 - `format_rfc3339` on 3,024 times (every calendar edge, both ends of `i64`, and a fixed
-  pseudo-random sample), and `parse_rfc3339` on what it writes, on the twin's bad
-  times, and on every cut and one-byte change of a time with a fraction and an offset;
+  pseudo-random sample), `rfc3339_round_trip` on those of the years 0 to 9999 and
+  `parse_rfc3339` giving `None` on the others, and `parse_rfc3339` on what it writes,
+  on the twin's bad times, and on every cut and one-byte change of a time with a
+  fraction and an offset;
 - `is_id`, `token_id` and `token_hash` on the 52 hostile tokens, the bad ids, and 200
   tokens made by `format_token` from pseudo-random bytes (compared with the twin's
   `format_token`) with one byte changed; `token_hash` on 0 to 299 bytes and 100,000;
@@ -450,10 +489,10 @@ None blocked the port. Worth knowing:
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without tests) | 3,919 (`error`, `identity`, `lib`, `org`, `reach`, `vault_id` 2,061; the credential modules 1,858) |
-| Tests (`src/tests.rt`, `src/credential_tests.rt`) | 3,317 (1,192 and 2,125) |
-| Specs (`specs/*.antt`) | 618 (`Texts.antt` 192) |
-| Proofs (`proofs/*.antt`) | 1,291 (`Texts.antt` 211, `Order.antt` 201, `Bounds.antt` 126, answers in `Lib.antt`) |
+| Code (`src/*.rt` without tests) | 4,081 (`error`, `identity`, `lib`, `org`, `reach`, `vault_id` 2,061; the credential modules 2,020, `time.rt` 327) |
+| Tests (`src/tests.rt`, `src/credential_tests.rt`) | 3,323 (1,192 and 2,131) |
+| Specs (`specs/*.antt`) | 723 (`Texts.antt` 192, `Time.antt` 126) |
+| Proofs (`proofs/*.antt`) | 1,584 (`Texts.antt` 211, `Time.antt` 209, `Order.antt` 201, `Bounds.antt` 126, `Calendar.antt` 60, answers in `Lib.antt`) |
 
 The twin's credential half is 1,544 lines with its unit tests (`credential.rs` 497,
 `store.rs` 304, `stored.rs` 404, `time.rs` 209, `token.rs` 130); the native one is
@@ -467,7 +506,8 @@ Rattle library already proved (from the disk cache), 16 to 24 s after later edit
 45 s (the tests run in under 2 s), a `.dev` check about a minute. With the texts of
 point 10, from the shared disk cache: a proved build 15 to 34 s, the proved test 23 s,
 a `.dev` check 8 to 20 s. With points 11 and 12 and `exo_hash_rt`: a proved build about
-15 s of Bazel time from the disk cache, a `.dev` check 6 to 20 s. The
+15 s of Bazel time from the disk cache, a `.dev` check 6 to 20 s. With point 13: a
+proved build 18 s of Bazel time, the proved test 24 s, a `.dev` check about 10 s. The
 crate is well over the conventions' thousand lines. The clean split is the one the
 twin's NOTES plan: the credential half (`token`, `time`, `stored`, `store`,
 `credential`) as its own crate, depending on this one for `Chain`,
