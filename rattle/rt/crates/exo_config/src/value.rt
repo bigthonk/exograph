@@ -258,8 +258,13 @@ impl Clone for Table {
     }
 }
 
+// `Debug` for the recursive types calls each part's `fmt` directly, so each call is
+// below the caller's size. Going through `debug_struct().field`, `Vec`'s `Debug` or
+// `BTreeMap`'s `Debug` would ask that `fmt` end for every value, not just smaller ones.
+// The text is what the derived impls write for `{:?}`. Under `{:#?}` these frames stay
+// on one line; only their leaf parts are laid out over lines.
+
 impl fmt::Debug for Value {
-    #[partial]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Value::String(s) => f.debug_tuple("String").field(s).finish(),
@@ -267,52 +272,82 @@ impl fmt::Debug for Value {
             Value::Float(s) => f.debug_tuple("Float").field(s).finish(),
             Value::Boolean(b) => f.debug_tuple("Boolean").field(b).finish(),
             Value::Datetime(d) => f.debug_tuple("Datetime").field(d).finish(),
-            Value::Array(a) => f.debug_tuple("Array").field(a).finish(),
-            Value::Table(t) => f.debug_tuple("Table").field(t).finish(),
+            Value::Array(a) => {
+                f.write_str("Array(")?;
+                fmt::Debug::fmt(a, f)?;
+                f.write_str(")")
+            }
+            Value::Table(t) => {
+                f.write_str("Table(")?;
+                fmt::Debug::fmt(t, f)?;
+                f.write_str(")")
+            }
         }
     }
 }
 
 impl fmt::Debug for Item {
-    #[partial]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Item")
-            .field("span", &self.span)
-            .field("value", &self.value)
-            .finish()
+        f.write_str("Item { span: ")?;
+        fmt::Debug::fmt(&self.span, f)?;
+        f.write_str(", value: ")?;
+        fmt::Debug::fmt(&self.value, f)?;
+        f.write_str(" }")
     }
 }
 
 impl fmt::Debug for Array {
-    #[partial]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Array")
-            .field("items", &self.items)
-            .field("of_tables", &self.of_tables)
-            .finish()
+        f.write_str("Array { items: [")?;
+        let mut at = 0;
+        while at < self.items.len() {
+            if at > 0 {
+                f.write_str(", ")?;
+            }
+            fmt::Debug::fmt(&self.items[at], f)?;
+            at += 1;
+        }
+        f.write_str("], of_tables: ")?;
+        f.write_str(bool_text(self.of_tables))?;
+        f.write_str(" }")
     }
 }
 
 impl fmt::Debug for Entry {
-    #[partial]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Entry")
-            .field("key_span", &self.key_span)
-            .field("item", &self.item)
-            .finish()
+        f.write_str("Entry { key_span: ")?;
+        fmt::Debug::fmt(&self.key_span, f)?;
+        f.write_str(", item: ")?;
+        fmt::Debug::fmt(&self.item, f)?;
+        f.write_str(" }")
     }
 }
 
 impl fmt::Debug for Table {
-    #[partial]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Table")
-            .field("entries", &self.entries)
-            .field("implicit", &self.implicit)
-            .field("dotted", &self.dotted)
-            .field("inline", &self.inline)
-            .finish()
+        f.write_str("Table { entries: {")?;
+        let mut first = true;
+        for (key, entry) in self.entries.iter() {
+            if !first {
+                f.write_str(", ")?;
+            }
+            first = false;
+            fmt::Debug::fmt(key, f)?;
+            f.write_str(": ")?;
+            fmt::Debug::fmt(entry, f)?;
+        }
+        f.write_str("}, implicit: ")?;
+        f.write_str(bool_text(self.implicit))?;
+        f.write_str(", dotted: ")?;
+        f.write_str(bool_text(self.dotted))?;
+        f.write_str(", inline: ")?;
+        f.write_str(bool_text(self.inline))?;
+        f.write_str(" }")
     }
+}
+
+fn bool_text(bit: bool) -> &'static str {
+    if bit { "true" } else { "false" }
 }
 
 impl Default for Array {
@@ -325,6 +360,8 @@ impl Default for Array {
 }
 
 impl Default for Table {
+    ghost is_default = { λ it. it ≡ specs.empty_table };
+
     fn default() -> Table {
         Table {
             entries: BTreeMap::new(),

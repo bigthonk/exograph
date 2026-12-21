@@ -1,21 +1,25 @@
 //! exo_config_rt: `exograph.toml` in native Rattle. A TOML 1.1 reader, the typed
 //! configuration, and the text `exograph init` writes. Native twin of
-//! `//rust/crates/exo_config` (issue #10). Same answers on the same inputs.
+//! `//rust/crates/exo_config` (issue #10). Same answers on the same documents, except
+//! as NOTES.md ("Differences from the twin") lists.
 //!
-//! The TOML layer (`parse_toml` and the modules it uses) is total: every function
-//! ends, and plain Rattle makes overflow, indices and slices proof obligations.
+//! Every function is total except the five that do IO: `Config::load`, and
+//! `default_root`, `login_name`, `repo_url` and `write_config` in `init`. Each of
+//! those wraps a total function that takes what it read. Plain Rattle makes
+//! overflow, indices and slices proof obligations.
+//!
 //! `DEPTH_LIMIT` (80) bounds each array or inline table the builder opens, and each
 //! dotted key. The finished table can be deeper than 80, since dotted keys inside
-//! inline tables add up, but `parse_toml` proves it is at most
-//! `document::TABLE_DEPTH_LIMIT` (6640) tables and arrays deep, the most the builder
-//! can make. Defaults of a successful `Config::parse` are the constants
-//! `DEFAULT_MAX_TEXT_BYTES`, `DEFAULT_POLL_SECONDS` and `DEFAULT_COMMIT_SECONDS`
-//! when the `[index]`, `[fetch]` or `[hosted]` table is absent, a contract of
-//! `Config::from_table`.
+//! inline tables add up. The builder proves the root is at most
+//! `document::TABLE_DEPTH_LIMIT` (6640) tables and arrays deep, the most it can make,
+//! so `parse_toml` needs no check after it.
 //!
-//! `Config::parse` and the writer call `//rust/crates/exo_access` and
-//! `//rust/crates/exo_write`. Those crates have `.rs` roots, so their functions are
-//! unconfined, and callers cannot be `#[total]`. `Config::load` and `init` also do IO.
+//! A successful `Config::parse` has a one-line organisation and unique repository
+//! ids. A missing or empty `[index]`, `[fetch]` or `[hosted]` table gives
+//! `DEFAULT_MAX_TEXT_BYTES`, `DEFAULT_POLL_SECONDS` or `DEFAULT_COMMIT_SECONDS`, a
+//! contract of `Config::from_table`.
+//!
+//! The typed configuration uses the native `exo_access_rt` and `exo_write_rt`.
 
 #![targets("x86_64-linux")]
 #![total]

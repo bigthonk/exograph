@@ -1,0 +1,33 @@
+-- `from_table` keeps the repositories' ids unique (src/config.rt): each new id is checked
+-- against those before it, then pushed at the end.
+from RattleGenerated.Prelude use ThisTarget
+mod Repos {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Rattle.exo_config_rt.types use config-RepoConfig
+from Rattle.exo_config_rt.crate.needs use config-impl-Config-from_table-loop-r-preserved-goal
+from Rattle.exo_config_rt.specs use IdFresh, IdsUnique, UniqueAfter
+from Rattle.core.specs.Traits.Iterator use YieldsFirstRef
+from std.List use List, [], ◌++◌, ◌∷◌, append-nil, append_assoc
+from std.Path use subst, sym, ◌≡◌
+
+-- A repository whose id is fresh among all before it keeps the list unique at its end.
+pub unique_snoc : (seen repos : List config-RepoConfig) (repo : config-RepoConfig)
+    → UniqueAfter seen repos → IdFresh repo.id (seen ++ repos) → UniqueAfter seen (repos ++ [ repo ])
+unique_snoc seen [] repo _ fresh = (subst (λ list. IdFresh repo.id list) (append-nil seen) fresh, tt)
+unique_snoc seen (first ∷ rest) repo unique fresh =
+    (unique.0,
+      unique_snoc (seen ++ [ first ]) rest repo unique.1
+        (subst (λ list. IdFresh repo.id list) (sym (append_assoc seen [ first ] rest)) fresh))
+
+-- The check ran to the end of the list, so the new id is fresh; then it is pushed.
+pub config-impl-Config-from_table-loop-r-preserved : config-impl-Config-from_table-loop-r-preserved-goal {𝓁}
+config-impl-Config-from_table-loop-r-preserved known =
+    let stepped = subst
+        (λ result. YieldsFirstRef known.loop-other.other-iterator result known.borrow-next-2.new)
+        known.in-None-next.is known.next-2.ensures.value.lower in
+    let id = known.match-id.id in
+    let left_fresh : IdFresh id known.loop-other.other-iterator =
+        subst (λ left. IdFresh id left) (sym stepped.0) tt in
+    let fresh : IdFresh id known.loop-r.repos = known.loop-other.invariant left_fresh in
+    subst IdsUnique (sym known.push.ensures.value)
+      (unique_snoc [] known.loop-r.repos _ known.loop-r.invariant fresh)

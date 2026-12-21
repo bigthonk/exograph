@@ -33,17 +33,18 @@ pub struct Datetime {
     pub offset: Option<Offset>,
 }
 
-impl fmt::Display for Datetime {
-    #[partial]
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Datetime {
+    /// The text `Display` prints, as `toml` prints it.
+    pub fn text(&self) -> String {
+        let mut out = String::new();
         if let Some(date) = &self.date {
-            write!(f, "{:04}-{:02}-{:02}", date.year, date.month, date.day)?;
+            out.push_str(&format!("{:04}-{:02}-{:02}", date.year, date.month, date.day));
         }
         if let Some(time) = &self.time {
             if self.date.is_some() {
-                f.write_str("T")?;
+                out.push('T');
             }
-            write!(f, "{:02}:{:02}", time.hour, time.minute)?;
+            out.push_str(&format!("{:02}:{:02}", time.hour, time.minute));
             let second = match time.second {
                 Some(second) => Some(second),
                 None => {
@@ -55,7 +56,7 @@ impl fmt::Display for Datetime {
                 }
             };
             if let Some(second) = second {
-                write!(f, ":{second:02}")?;
+                out.push_str(&format!(":{second:02}"));
             }
             if let Some(nanosecond) = time.nanosecond {
                 let digits = format!("{nanosecond:09}");
@@ -63,11 +64,12 @@ impl fmt::Display for Datetime {
                 if trimmed.is_empty() {
                     trimmed = "0";
                 }
-                write!(f, ".{trimmed}")?;
+                out.push('.');
+                out.push_str(trimmed);
             }
         }
         match self.offset {
-            Some(Offset::Z) => f.write_str("Z")?,
+            Some(Offset::Z) => out.push('Z'),
             Some(Offset::Custom(minutes)) => {
                 let mut minutes = i32::from(minutes);
                 let mut sign = '+';
@@ -75,11 +77,17 @@ impl fmt::Display for Datetime {
                     minutes = -minutes;
                     sign = '-';
                 }
-                write!(f, "{sign}{:02}:{:02}", minutes / 60, minutes % 60)?;
+                out.push_str(&format!("{sign}{:02}:{:02}", minutes / 60, minutes % 60));
             }
             None => {}
         }
-        Ok(())
+        out
+    }
+}
+
+impl fmt::Display for Datetime {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.text())
     }
 }
 
@@ -110,7 +118,6 @@ impl DatetimeError {
 }
 
 impl fmt::Display for DatetimeError {
-    #[partial]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.text())
     }

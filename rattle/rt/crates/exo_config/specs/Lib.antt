@@ -2,12 +2,15 @@
 -- bounds and defaults that they name live here. Value, Item, Array, Entry and
 -- Table recur through `BTreeMap`, so each has a model that a clause can match.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
-from Rattle.exo_config_rt.types use datetime-Datetime, error-Span, value-Integer
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌≤◌
+from Rattle.exo_config_rt.types use config-RepoConfig, datetime-Datetime, document-Header, error-Span, value-Integer
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, false, ⊤, [], ◌∷◌, ◌≡◌
+    Bool, List, None, Option, Some, false, true, length, ⊤, [], ◌<◌, ◌∷◌, ◌≡◌
 from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.core.specs.Text.Str.Pattern use EndIs, NoneStarts
+from Rattle.core.specs.Text.Utf8 use IsFirst
 from std.Logic use inl, inr, ◌⊎◌
+from std.List use ◌++◌
 
 -- Defaults of a schema-2 file that omits the optional tables.
 abbrev pub default_max_text_bytes : ℕ
@@ -171,6 +174,107 @@ abbrev mutual
   EntriesWithin n (entries_cons _ (make_entry _ (make_item _ value)) rest) =
       ValueWithin n value × EntriesWithin n rest
 
+-- ---- Why the builder stays within `table_depth_limit`.
+
+-- A value is decoded from one scalar token: no array or table.
+abbrev pub Scalar : ValueM → Type 0
+Scalar (VArray _) = ⊥
+Scalar (VTable _) = ⊥
+Scalar _ = ⊤
+
+-- The arrays and inline tables of a value nest at most 80 deep (the events refuse an
+-- 81st), and a dotted key in an inline table adds at most 79 tables. So a value that
+-- `depth` of them hold is at most `value_budget depth` tables and arrays deep.
+abbrev pub value_budget : ℕ → ℕ
+value_budget depth = 80 * (80 - depth)
+
+-- The deepest value a key-value line can hold: `value_budget 0`.
+abbrev pub value_limit : ℕ
+value_limit = 6400
+
+abbrev pub array_tables : ArrayM → Bool
+array_tables (make_array _ of_tables) = of_tables
+
+abbrev pub table_inline : TableM → Bool
+table_inline (make_table _ _ _ inline) = inline
+
+abbrev pub table_implicit : TableM → Bool
+table_implicit (make_table _ implicit _ _) = implicit
+
+-- A value as a key-value line writes it, within `n`: an inline table, an array that no
+-- header made, or a scalar.
+abbrev pub Written : ℕ → ValueM → Type 0
+Written n (VArray array) = (array_tables array ≡ false) × ArrayWithin n array
+Written n (VTable table) =
+    (table_inline table ≡ true) × (table_implicit table ≡ false) × TableWithin n table
+Written _ _ = ⊤
+
+abbrev pub ItemWritten : ℕ → ItemM → Type 0
+ItemWritten n (make_item _ value) = Written n value
+
+-- An item that waits to be put in an array, if any, is written within `n`.
+abbrev pub PendingFits : ℕ → Option ItemM → Type 0
+PendingFits _ None = ⊤
+PendingFits n (Some item) = ItemWritten n item
+
+-- A key that waits has fewer than 80 segments before its last.
+abbrev pub KeyFits : {K : Type 0} → Option (List K × K) → Type 0
+KeyFits None = ⊤
+KeyFits (Some pair) = length pair.0 < 80
+
+-- `TableShape p table`: the table is reached from the root by `p` keys (a header's or a
+-- dotted key's segments), and so is each table below it, counting on. A table that is
+-- not inline is a step of one more key, and so is an array of tables (made by `[[..]]`,
+-- whose key is at most the 80th); anything else is a written value.
+abbrev mutual
+  pub TableShape : ℕ → TableM → Type 0
+  TableShape p (make_table entries _ _ inline) = (inline ≡ false) × (p ≤ 159) × EntriesShape p entries
+
+  pub EntriesShape : ℕ → Entries → Type 0
+  EntriesShape _ entries_nil = ⊤
+  EntriesShape p (entries_cons _ (make_entry _ (make_item _ value)) rest) =
+      SlotShape p value × EntriesShape p rest
+
+  pub SlotShape : ℕ → ValueM → Type 0
+  SlotShape p (VArray array) = ArraySlot p array
+  SlotShape p (VTable table) = TableSlot p table
+  SlotShape _ _ = ⊤
+
+  pub ArraySlot : ℕ → ArrayM → Type 0
+  ArraySlot p (make_array items true) = (suc p ≤ 80) × ItemsShape (suc p) items
+  ArraySlot _ (make_array items false) = ArrayWithin value_limit (make_array items false)
+
+  pub TableSlot : ℕ → TableM → Type 0
+  TableSlot p (make_table entries _ _ false) = (suc p ≤ 159) × EntriesShape (suc p) entries
+  TableSlot _ (make_table entries implicit dotted true) =
+      (implicit ≡ false) × TableWithin value_limit (make_table entries implicit dotted true)
+
+  pub ItemsShape : ℕ → Items → Type 0
+  ItemsShape _ items_nil = ⊤
+  ItemsShape p (items_cons (make_item _ value) rest) = ItemShape p value × ItemsShape p rest
+
+  pub ItemShape : ℕ → ValueM → Type 0
+  ItemShape p (VTable table) = TableShape p table
+  ItemShape _ _ = ⊥
+
+-- The table that a header starts from when no implicit table is there.
+abbrev pub empty_table : TableM
+empty_table = make_table entries_nil false false false
+
+-- The table that `take_implicit` gives, if any, has the shape of its key's.
+abbrev pub TakenFits : ℕ → Option TableM → Type 0
+TakenFits _ None = ⊤
+TakenFits q (Some table) = TableShape q table
+
+-- How many keys down the table that the last header wrote is: 0 before any header.
+abbrev pub header_level : Option document-Header → ℕ
+header_level None = 0
+header_level (Some header) = suc (length header.path)
+
+-- The value of an entry.
+abbrev pub entry_value : EntryM → ValueM
+entry_value (make_entry _ (make_item _ value)) = value
+
 -- The bytes of the root keys whose tables hold a setting with a default.
 abbrev pub index_key : List ℕ
 index_key = 105 ∷ 110 ∷ 100 ∷ 101 ∷ 120 ∷ []
@@ -181,11 +285,51 @@ fetch_key = 102 ∷ 101 ∷ 116 ∷ 99 ∷ 104 ∷ []
 abbrev pub hosted_key : List ℕ
 hosted_key = 104 ∷ 111 ∷ 115 ∷ 116 ∷ 101 ∷ 100 ∷ []
 
--- No entry has the key `name`.
-abbrev pub KeyAbsent : List ℕ → Entries → Type 0
-KeyAbsent _ entries_nil = ⊤
-KeyAbsent name (entries_cons key _ rest) = (text_eq key name ≡ false) × KeyAbsent name rest
+-- A table with no keys, as `[index]` alone on its line makes.
+abbrev pub TableEmpty : TableM → Type 0
+TableEmpty (make_table entries_nil _ _ _) = ⊤
+TableEmpty (make_table (entries_cons _ _ _) _ _ _) = ⊥
 
--- The table has no key `name`.
-abbrev pub TableLacks : List ℕ → TableM → Type 0
-TableLacks name (make_table entries _ _ _) = KeyAbsent name entries
+abbrev pub ValueEmpty : ValueM → Type 0
+ValueEmpty (VTable table) = TableEmpty table
+ValueEmpty (VString _) = ⊥
+ValueEmpty (VInteger _) = ⊥
+ValueEmpty (VFloat _) = ⊥
+ValueEmpty (VBoolean _) = ⊥
+ValueEmpty (VDatetime _) = ⊥
+ValueEmpty (VArray _) = ⊥
+
+-- An item holding an empty table.
+abbrev pub ItemEmpty : ItemM → Type 0
+ItemEmpty (make_item _ value) = ValueEmpty value
+
+abbrev pub EntryEmpty : EntryM → Type 0
+EntryEmpty (make_entry _ item) = ItemEmpty item
+
+-- Every entry with the key `name` holds an empty table. So does a list without the key.
+abbrev pub KeyUnset : List ℕ → Entries → Type 0
+KeyUnset _ entries_nil = ⊤
+KeyUnset name (entries_cons key entry rest) = (text_eq key name ≡ true → EntryEmpty entry) × KeyUnset name rest
+
+-- The setting table `name` is missing or empty: either way its setting takes the default.
+abbrev pub TableUnset : List ℕ → TableM → Type 0
+TableUnset name (make_table entries _ _ _) = KeyUnset name entries
+
+-- `id` is not the id of any of `repos`. Each id of `repos` is compared with `id`, as
+-- `from_table` compares them.
+abbrev pub IdFresh : List ℕ → List config-RepoConfig → Type 0
+IdFresh _ [] = ⊤
+IdFresh id (repo ∷ rest) = (text_eq repo.id id ≡ false) × IdFresh id rest
+
+-- Each of `repos` has an id that no repo before it has, `seen` coming first.
+abbrev pub UniqueAfter : List config-RepoConfig → List config-RepoConfig → Type 0
+UniqueAfter _ [] = ⊤
+UniqueAfter seen (repo ∷ rest) = IdFresh repo.id seen × UniqueAfter (seen ++ [ repo ]) rest
+
+-- No two of `repos` have one id.
+abbrev pub IdsUnique : List config-RepoConfig → Type 0
+IdsUnique repos = UniqueAfter [] repos
+
+-- `text` holds no line feed.
+abbrev pub SingleLine : List ℕ → Type 0
+SingleLine text = NoneStarts (EndIs IsFirst (λ it. it ≡ 10)) text 0 (length text + 1)
