@@ -43,7 +43,8 @@ from Rattle.exo_text_rt.crate.needs use
     run-parse_run-returns-in_err-posted-clause-round_trip-goal,
     run-parse_run-returns-then-not-is_subset-clause-round_trip-goal,
     run-parse_run-loop-i-preserved-goal,
-    run-parse_run-returns-clause-round_trip-goal
+    run-parse_run-returns-clause-round_trip-goal,
+    run-encode_run-returns-clause-encodes-goal
 from Rattle.exo_text_rt.crate.proofs.Run use header-reads, head-is, ends-reads, key-slice, postings-slice, get-lt, get-some,
     keys_of-take-suc, postings_of-take-suc, keys_of-take-le, postings_of-take-le, le_at-bound, table_from-length,
     run-sections, run-header-fits, take-suc-get
@@ -52,12 +53,12 @@ use Rattle.exo_text_rt.specs.Ids as twin
 from Rattle.exo_text_rt.specs.Run use header_body, keys_of, postings_of, Entry, TableOf
 from Rattle.exo_text_rt.types use run-MAGIC
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends, equal_clones
-from Rattle.exo_text_rt.specs.Run use run_header, run_bytes, table_from
+from Rattle.exo_text_rt.specs.Run use run_header, run_bytes, table_from, header_bytes
 from Rattle.exo_text_rt.specs.Ids use subset
 from Rattle.exo_text_rt.crate.proofs.Ids use
     varint-small, varint-big, reads-advances, reads-round-trip, reads-canonical, take-varint, id_list-snoc,
     ascending-snoc, last_id-snoc, ascending-step, id_list-step, drop-tail, id_tail-empty, get_ids-next, id-is-next,
-    inter-nil, bytes_lt-ended, id_list-nonempty
+    inter-nil, bytes_lt-ended, id_list-nonempty, all-fits64
 from Rattle.exo_text_rt.specs.Ids use inter
 from Rattle.exo_text_rt.specs.Run use bytes_lt
 from std.List use append-nil, append_assoc
@@ -1958,3 +1959,70 @@ run-parse_run-returns-clause-round_trip known d valid fits eq =
   let n : known.loop-i.i ≡ length d.entries = omega (known.loop-i.invariant.0, known.loop-i-test.is, cnt, c2) in
   let all : take known.loop-i.i d.entries ≡ d.entries = take_of_length-le d.entries (omega (n)) in
   rw (hkind, rv, iv, ent ∙ all) refl
+
+-- `encode_run` writes `run_bytes` of what it accepts.
+pub run-encode_run-returns-clause-encodes {𝓁} : run-encode_run-returns-clause-encodes-goal {𝓁}
+run-encode_run-returns-clause-encodes known b ok =
+  let dv = known.args.data.now in
+  let es = known.args.data.now.entries in
+  let bq : known.borrow-extend_from_slice-8.new ≡ b = cc ok in
+  let inv = known.loop-entry.invariant in
+  let empty : known.loop-entry.entry-iterator ≡ [] = grind (known.next.ensures.value, known.in-None.is) in
+  let kq : known.loop-entry.keys ≡ keys_of es =
+      sym (append-nil known.loop-entry.keys) ∙ (sym (ap (λ it. known.loop-entry.keys ++ keys_of it) empty) ∙ inv.0) in
+  let pq : known.loop-entry.postings ≡ postings_of es =
+      sym (append-nil known.loop-entry.postings) ∙ (sym (ap (λ it. known.loop-entry.postings ++ postings_of it) empty) ∙ inv.1) in
+  let tq : known.loop-entry.table ≡ table_from 0 0 es =
+      sym (append-nil known.loop-entry.table)
+      ∙ (sym (ap (λ it. known.loop-entry.table ++ table_from (length known.loop-entry.keys) (length known.loop-entry.postings) it) empty)
+         ∙ inv.2) in
+  let rq : known.borrow-put_ids.new ≡ id_list dv.removed =
+      grind (known.put_ids.ensures.value, known.new-removed.ensures.value, known.deref.ensures.value) in
+  let iq : known.borrow-put_ids-2.new ≡ id_list dv.ids =
+      grind (known.put_ids-2.ensures.value, known.new-ids.ensures.value, known.deref-2.ensures.value) in
+  let l3 : known.len-3.result ≡ length dv.ids = grind (known.len-3.ensures.value) in
+  let l4 : known.len-4.result ≡ length (id_list dv.ids) = grind (known.len-4.ensures.value, iq) in
+  let l5 : known.len-5.result ≡ length dv.removed = grind (known.len-5.ensures.value) in
+  let l6 : known.len-6.result ≡ length (id_list dv.removed) = grind (known.len-6.ensures.value, rq) in
+  let l7 : known.len-7.result ≡ length es = grind (known.len-7.ensures.value) in
+  let l8 : known.len-8.result ≡ length (keys_of es) = grind (known.len-8.ensures.value, kq) in
+  let l9 : known.len-9.result ≡ length (postings_of es) = grind (known.len-9.ensures.value, pq) in
+  let f1 : known.fnv1a.result ≡ fnv FNV_OFFSET (id_list dv.ids) = grind (known.fnv1a.ensures.value, known.deref-5.ensures.value, iq) in
+  let f2 : known.fnv1a-2.result ≡ fnv FNV_OFFSET (id_list dv.removed) =
+      grind (known.fnv1a-2.ensures.value, known.deref-6.ensures.value, rq) in
+  let f3 : known.fnv1a_more.result ≡ fnv (fnv FNV_OFFSET (table_from 0 0 es)) (keys_of es) =
+      grind (known.fnv1a_more.ensures.value, known.fnv1a-3.ensures.value, known.deref-7.ensures.value, known.deref-8.ensures.value, tq, kq) in
+  let f4 : known.fnv1a-4.result ≡ fnv FNV_OFFSET (postings_of es) = grind (known.fnv1a-4.ensures.value, known.deref-9.ensures.value, pq) in
+  let hq : known.encode_header-out.result ≡ header_bytes (run_header dv) =
+      grind (known.encode_header-out.ensures.value, l3, l4, l5, l6, l7, l8, l9, f1, f2, f3, f4) in
+  let e4 = equal_appends known.extend_from_slice-4.ensures.value in
+  let e5 = equal_appends known.extend_from_slice-5.ensures.value in
+  let e6 = equal_appends known.extend_from_slice-6.ensures.value in
+  let e7 = equal_appends known.extend_from_slice-7.ensures.value in
+  let e8 = equal_appends known.extend_from_slice-8.ensures.value in
+  let d10 : known.deref-10.result.now ≡ id_list dv.removed = grind (known.deref-10.ensures.value, rq) in
+  let d11 : known.deref-11.result.now ≡ id_list dv.ids = grind (known.deref-11.ensures.value, iq) in
+  let d12 : known.deref-12.result.now ≡ table_from 0 0 es = grind (known.deref-12.ensures.value, tq) in
+  let d13 : known.deref-13.result.now ≡ keys_of es = grind (known.deref-13.ensures.value, kq) in
+  let d14 : known.deref-14.result.now ≡ postings_of es = grind (known.deref-14.ensures.value, pq) in
+  let h = header_bytes (run_header dv) in
+  let r = id_list dv.removed in
+  let i = id_list dv.ids in
+  let t = table_from 0 0 es in
+  let k = keys_of es in
+  let p = postings_of es in
+  let left : b ≡ ((((h ++ r) ++ i) ++ t) ++ k) ++ p =
+      sym bq ∙ e8 ∙ ap (λ x. known.borrow-extend_from_slice-7.new ++ x) d14
+      ∙ ap (λ x. x ++ p) (e7 ∙ ap (λ x. known.borrow-extend_from_slice-6.new ++ x) d13
+        ∙ ap (λ x. x ++ k) (e6 ∙ ap (λ x. known.borrow-extend_from_slice-5.new ++ x) d12
+          ∙ ap (λ x. x ++ t) (e5 ∙ ap (λ x. known.borrow-extend_from_slice-4.new ++ x) d11
+            ∙ ap (λ x. x ++ i) (e4 ∙ ap (λ x. known.encode_header-out.result ++ x) d10 ∙ ap (λ x. x ++ r) hq)))) in
+  let bytes : b ≡ run_bytes dv =
+      left ∙ append_assoc (((h ++ r) ++ i) ++ t) k p ∙ append_assoc ((h ++ r) ++ i) t (k ++ p)
+      ∙ append_assoc (h ++ r) i (t ++ (k ++ p)) ∙ append_assoc h r (i ++ (t ++ (k ++ p))) in
+  ( bytes
+  , known.check_data.ensures.valid known.in_ok-check_data.field-0 known.in_ok-check_data.is
+  , ( known.ranges.data-kind
+    , all-fits64 dv.removed known.ranges.data-removed-facts.1
+    , all-fits64 dv.ids known.ranges.data-ids-facts.1
+    , λ j e found. all-fits64 e.1 (known.ranges.data-entries-facts.1 j e found).1.1 ) )

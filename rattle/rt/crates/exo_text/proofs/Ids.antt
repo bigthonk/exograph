@@ -397,3 +397,11 @@ id_list-long (x ∷ rest) =
   let l = length-append (varint x) (gaps x rest) in
   let n = varint-nonempty x in
   omega (ih, l, n)
+
+-- Ids that are all below `2 ^ 64` fit.
+pub all-fits64 : (xs : List ℕ) → ((i x : ℕ) → get_elem? xs i ≡ Some x → x < 2 ^ 64) → fits64 xs ≡ true
+all-fits64 [] _ = refl
+all-fits64 (x ∷ xs) all =
+  let h : x < 2 ^ 64 = all 0 x refl in
+  let ih = all-fits64 xs (λ i y f. all (suc i) y f) in
+  grind (h, ih)

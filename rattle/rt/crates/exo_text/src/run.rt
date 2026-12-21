@@ -439,8 +439,13 @@ pub struct RunData {
 }
 
 /// Whether `data` keeps the rules written at its fields.
+///
+/// `valid`: `Ok` exactly when it does.
 #[total]
-fn check_data(data: &RunData) -> Result<(), RunError> {
+fn check_data(data: &RunData) -> Result<(), RunError>
+    ensures valid { (u : _) → result ≡ Ok u → rtwin.Valid data.now }
+    ensures complete { rtwin.Valid data.now → (u : _) × (result ≡ Ok u) }
+{
     if !is_ascending(&data.removed) || !is_ascending(&data.ids) {
         return Err(RunError::NotSorted);
     }
@@ -465,8 +470,17 @@ fn check_data(data: &RunData) -> Result<(), RunError> {
 }
 
 /// The file of a run. `Err` when `data` breaks the rules written at its fields.
+///
+/// `encodes`: what comes back is [`rtwin.run_bytes`] of a valid run whose numbers fit,
+/// so [`parse_run`]'s `round_trip` gives `data` back from it. `complete`: every valid
+/// run is encoded.
 #[total]
-pub fn encode_run(data: &RunData) -> Result<Vec<u8>, RunError> {
+pub fn encode_run(data: &RunData) -> Result<Vec<u8>, RunError>
+    ensures encodes {
+        (b : List ℕ) → result ≡ Ok b → (b ≡ rtwin.run_bytes data.now) × rtwin.Valid data.now × rtwin.Fits data.now
+    }
+    ensures complete { rtwin.Valid data.now → (b : _) × (result ≡ Ok b) }
+{
     check_data(data)?;
     let mut removed: Vec<u8> = Vec::new();
     put_ids(&mut removed, &data.removed);

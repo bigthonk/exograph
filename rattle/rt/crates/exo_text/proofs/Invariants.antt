@@ -5,13 +5,14 @@ from Rattle.exo_text_rt.crate.given use
     ids-fnv1a_more-given, ids-put_varint-given, ids-read_varint-given, ids-is_ascending-given,
     ids-put_ids-given, ids-get_ids-given, ids-intersect-given, ids-union-given, ids-difference-given,
     ids-is_subset-given, run-bytes_lt-given, run-parse_header-given, run-impl-Table-parse-given,
-    run-impl-Table-find-given, run-check_data-given, run-parse_run-given, run-merge_runs-given,
+    run-impl-Table-find-given, run-check_data-given, run-encode_run-given, run-parse_run-given, run-merge_runs-given,
     verify-split_lines-given, verify-count_lines-given, verify-terms_matching-given,
     verify-match_by_line-given
 from Rattle.exo_text_rt.specs.Text use newlines, last_from
 from Rattle.exo_text_rt.specs.Ids use fnv, varint, ascending, gaps, id_list, rd, last_id, fits64, inter, subset
-from Rattle.exo_text_rt.specs.Run use bytes_lt, Entry, TableOf, keys_of, postings_of, RunData, Valid, Fits, run_bytes
+from Rattle.exo_text_rt.specs.Run use bytes_lt, Entry, TableOf, keys_of, postings_of, RunData, Valid, Fits, run_bytes, table_from
 from Prim.Native.Nat use suc, zero
+from native.List use get_elem?
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
     inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
@@ -121,8 +122,20 @@ run-impl-Table-find = record {
 
 abbrev pub run-check_data {𝓁} : run-check_data-given {𝓁, _}
 run-check_data = record {
-  loop-i = λ now. ⊤;
+  loop-i = λ now. (now.i ≤ length now.data.now.entries)
+      × ((j : ℕ) (p e : Entry) → 0 < j → j < now.i → get_elem? now.data.now.entries (j - 1) ≡ Some p
+          → get_elem? now.data.now.entries j ≡ Some e → bytes_lt p.0 e.0 ≡ true)
+      × ((j : ℕ) (e : Entry) → j < now.i → get_elem? now.data.now.entries j ≡ Some e
+          → (0 < length e.1) × (ascending e.1 ≡ true) × (subset e.1 now.data.now.ids ≡ true));
   loop-i-measure = λ now. length now.data.entries - now.i;
+}
+
+abbrev pub run-encode_run {𝓁} : run-encode_run-given {𝓁, _}
+run-encode_run = record {
+  loop-entry = λ now. (now.keys ++ keys_of now.entry-iterator ≡ keys_of now.args.data.now.entries)
+      × (now.postings ++ postings_of now.entry-iterator ≡ postings_of now.args.data.now.entries)
+      × (now.table ++ table_from (length now.keys) (length now.postings) now.entry-iterator
+          ≡ table_from 0 0 now.args.data.now.entries);
 }
 
 abbrev pub run-parse_run {𝓁} : run-parse_run-given {𝓁, _}
