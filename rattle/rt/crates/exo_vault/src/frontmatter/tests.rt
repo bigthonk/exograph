@@ -413,3 +413,40 @@ fn scalars_that_must_be_quoted() {
         );
     }
 }
+
+// The round trip the `fields` clause of `parse` states, on every value of up to three
+// characters over escapes, quotes, control characters, comment and mapping marks, a
+// two-byte character and a plain letter: fields written with `write_scalar` read back as
+// written, a repeated key keeps its last value, and the block takes one line a field
+// and the two `---` lines.
+#[test]
+#[unconfined]
+fn written_fields_read_back() {
+    let alphabet = ["a", " ", "\"", "\\", "\n", "\t", "\r", "\u{1}", "\u{85}", "#", ":", "-", "é", "'", "~"];
+    let mut values = vec![String::new()];
+    let mut layer = vec![String::new()];
+    for _ in 0..3 {
+        let mut next = Vec::new();
+        for v in &layer {
+            for c in alphabet {
+                next.push(format!("{v}{c}"));
+            }
+        }
+        values.extend(next.iter().cloned());
+        layer = next;
+    }
+    assert_eq!(values.len(), 1 + 15 + 225 + 3_375);
+    for value in &values {
+        let text = format!(
+            "---\nk: {}\nother-key: {}\nk: {}\n---\nbody\n",
+            write_scalar("first"),
+            write_scalar(value),
+            write_scalar(value)
+        );
+        let f = fm(&text);
+        assert_eq!(f.lines, 5, "{value:?}");
+        assert_eq!(f.values.len(), 2, "{value:?}");
+        assert_eq!(f.values.get("k"), Some(&Value::Scalar(value.clone())), "{value:?}");
+        assert_eq!(f.values.get("other-key"), Some(&Value::Scalar(value.clone())), "{value:?}");
+    }
+}

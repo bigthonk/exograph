@@ -1,0 +1,683 @@
+-- Why the frontmatter round trip holds (`specs/Frontmatter.antt`): `write_scalar` writes
+-- a value plain or quoted, and `parse` reads a block of such lines back.
+
+from RattleGenerated.Prelude use
+    Bool, List, Option, ℕ, ◌∷◌, ◌++◌, ◌≡◌, ◌<◌, ◌≤◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌*◌, ◌^◌, drop, take, [], cond, ltb,
+    length, true, false, ◌&&◌, ◌||◌, eqb, ⊤
+from Prim.Native.Nat use suc, zero
+from std.Bool use not
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some, none, some-injective
+from std.Path use ap, subst, sym, refl, ◌∙◌
+from std.List use append_assoc, append-nil, map
+from native.List use get_elem?, length-append, drop-drop, drop_left
+from native.Bool use eq_of_all_below
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Utf8 use IsFirst, IsLast, IsScalar, IsUtf8, encode, encode_all
+from Rattle.core.specs.Text.Char use is_whitespace, is_control, digit_value
+from Rattle.core.specs.Text.Str.Pattern use Matcher, Strips, StripsAll, EndIs, Trims, TrimsStart, TrimsEnd,
+    nothing, another
+from Rattle.core.specs.Lemmas.Text.Utf8 use first_once, last_once, encode_length, utf8_after, encode_ascii
+from Rattle.exo_vault_rt.crate.proofs.Format use chars_step
+from Rattle.exo_vault_rt.crate.proofs.Dates use bool-cases
+from Rattle.core.specs.Text.Utf8 use AreScalars
+from Rattle.core.specs.Lemmas.Text.Characters use has_its_characters
+from Rattle.core.specs.Lemmas.Text.Str use test_out
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.exo_vault_rt.specs use quote_char, quote_chars, quoted, has_byte, one_line, TrimsTo, CharAt, lower_hex, hex4
+from Rattle.exo_vault_rt.specs use key_ok, key_rest_ok, visible, stays_open, all_open, dashes, Field, field_line,
+    FieldOk, FieldsOk, Writes, PlainOk, starts_plain, held_after, last_value, text_lookup, scalar_value, line_at, key_rest
+from Rattle.core.specs.Traits.Cmp use IsTotalOrder, Ordering, Less, Equal, Greater, reversed, is_eq, text_cmp
+from Rattle.std.specs.Collections.BTree use lookup, altered, pick, put, keyed
+from Rattle.core.specs.Text.Str use IsBoundary
+from RattleOwnership.References use RefValue
+from Rattle.core.specs.Lemmas.Traits.Cmp use text_total
+from Rattle.exo_vault_rt.types use frontmatter-Value as Value
+
+-- ---- `str::trim` leaves one text (as in exo_http_rt's proofs/Trim.antt)
+
+-- The first match of a chain of matches, the chain being built from its last.
+first_step : {m : Matcher} {cut : ℕ → List ℕ → List ℕ} {t : List ℕ} (a : List ℕ) → Strips m cut t a
+    → (a ≡ t) ⊎ ((l : ℕ) × m t (some l) × Strips m cut (cut l t) a)
+first_step _ nothing = inl refl
+first_step {m = m} {cut = cut} {t = t} _ (another x len earlier found) =
+  elim (first_step x earlier) [
+    | inl e ↦
+        inr (len, subst (λ y. m y (some len)) e found,
+             subst (λ y. Strips m cut (cut len t) (cut len y)) (sym e) nothing)
+    | inr s ↦ inr (s.0, s.1, another x len s.2 found)
+  ]
+
+abbrev OneMatch : Matcher → Type 0
+OneMatch m = (t : List ℕ) (l k : ℕ) → m t (some l) → m t (some k) → l ≡ k
+
+abbrev Stuck : Matcher → Type 0
+Stuck m = (t : List ℕ) (l : ℕ) → (m t none ⊎ m t (some 0)) → m t (some l) → ⊥
+
+-- Of two chains from one text, one goes on from the other.
+comparable : {m : Matcher} {cut : ℕ → List ℕ → List ℕ} {w : List ℕ} (a b : List ℕ) → OneMatch m
+    → Strips m cut w a → Strips m cut w b → Strips m cut a b ⊎ Strips m cut b a
+comparable a _ one sa nothing = inr sa
+comparable {m = m} {cut = cut} a _ one sa (another t len sb found) =
+  elim (comparable a t one sa sb) [
+    | inl s ↦ inl (another t len s found)
+    | inr s ↦ elim (first_step a s) [
+        | inl e ↦ inl (subst (λ y. Strips m cut y (cut len t)) (sym e) (another t len nothing found))
+        | inr st ↦ inr (subst (λ j. Strips m cut (cut j t) a) (one t st.0 len st.1 found) st.2)
+      ]
+  ]
+
+strips_unique : {m : Matcher} {cut : ℕ → List ℕ → List ℕ} {w : List ℕ} (a b : List ℕ)
+    → OneMatch m → Stuck m → StripsAll m cut w a → StripsAll m cut w b → a ≡ b
+strips_unique a b one stuck sa sb =
+  elim (comparable a b one sa.0 sb.0) [
+    | inl s ↦ elim (first_step b s) [
+        | inl e ↦ sym e
+        | inr st ↦ absurd (stuck a st.0 sa.1 st.1)
+      ]
+    | inr s ↦ elim (first_step a s) [
+        | inl e ↦ e
+        | inr st ↦ absurd (stuck b st.0 sb.1 st.1)
+      ]
+  ]
+
+first_one : (P : ℕ → Type 0) → OneMatch (EndIs IsFirst P)
+first_one P t l k a b =
+  a.4 ∙ ap (λ c. length (encode c)) (first_once a.0 b.0 a.1 b.1 a.2 b.2).0 ∙ sym b.4
+
+last_one : (P : ℕ → Type 0) → OneMatch (EndIs IsLast P)
+last_one P t l k a b =
+  a.4 ∙ ap (λ c. length (encode c)) (last_once a.0 b.0 a.1 b.1 a.2 b.2).0 ∙ sym b.4
+
+first_stuck : (P : ℕ → Type 0) → Stuck (EndIs IsFirst P)
+first_stuck P t l (inl gone) s = gone s.0 s.1 s.2 s.3
+first_stuck P t l (inr z) s = omega only ((encode_length z.0).0, z.4)
+
+last_stuck : (P : ℕ → Type 0) → Stuck (EndIs IsLast P)
+last_stuck P t l (inl gone) s = gone s.0 s.1 s.2 s.3
+last_stuck P t l (inr z) s = omega only ((encode_length z.0).0, z.4)
+
+pub trims_unique : (w a b : List ℕ) → TrimsTo w a → TrimsTo w b → a ≡ b
+trims_unique w a b ta tb =
+  let P : ℕ → Type 0 = λ c. is_whitespace c ≡ true in
+  let mid : ta.0 ≡ tb.0 = strips_unique ta.0 tb.0 (first_one P) (first_stuck P) ta.1 tb.1 in
+  strips_unique a b (last_one P) (last_stuck P) ta.2 (subst (λ x. TrimsEnd is_whitespace x b) (sym mid) tb.2)
+
+-- ---- Quoting
+
+-- The quoted characters of a text whose first character is c.
+pub quote-step : (text : List ℕ) (c : ℕ) (rest : List ℕ) → IsFirst text c rest → IsUtf8 text
+    → quote_chars (characters_of text) ≡ quote_char c ++ quote_chars (characters_of rest)
+quote-step text c rest first whole =
+    let later = utf8_after c rest first whole in
+    let cs = chars_step c rest first later in
+    grind (cs)
+
+-- One turn of `quote`'s loop: one character more written, one fewer to write.
+pub quote-turn : (whole iter rest out wrote : List ℕ) (c : ℕ)
+    → IsFirst iter c rest → IsUtf8 iter
+    → wrote ≡ out ++ quote_char c
+    → out ++ quote_chars (characters_of iter) ≡ 34 ∷ quote_chars (characters_of whole)
+    → IsUtf8 rest × (wrote ++ quote_chars (characters_of rest) ≡ 34 ∷ quote_chars (characters_of whole))
+quote-turn whole iter rest out wrote c first utf8 w inv =
+    ( utf8_after c rest first utf8
+    , ap (λ o. o ++ quote_chars (characters_of rest)) w
+      ∙ append_assoc out (quote_char c) (quote_chars (characters_of rest))
+      ∙ ap (λ t. out ++ t) (sym (quote-step iter c rest first utf8))
+      ∙ inv )
+
+-- ---- Quoted text stays on its line
+
+pub has_byte-append : (b : ℕ) (xs ys : List ℕ) → has_byte b (xs ++ ys) ≡ (has_byte b xs || has_byte b ys)
+has_byte-append b [] ys = refl
+has_byte-append b (x ∷ xs) ys = grind (has_byte-append b xs ys)
+
+-- A line feed or a carriage return: a byte below 32 that `quote_char` writes only as
+-- an escape.
+abbrev Break : ℕ → Type 0
+Break b = (b ≡ 10) ⊎ (b ≡ 13)
+
+pub encode-no-break : (b c : ℕ) → Break b → eqb c 10 ≡ false → eqb c 13 ≡ false → has_byte b (encode c) ≡ false
+encode-no-break b c (inl e) n r = grind (e, n, r)
+encode-no-break b c (inr e) n r = grind (e, n, r)
+
+pub quote_char-no-break : (b c : ℕ) → Break b → has_byte b (quote_char c) ≡ false
+quote_char-no-break b c (inl e) = grind (e, encode-no-break b c (inl e))
+quote_char-no-break b c (inr e) = grind (e, encode-no-break b c (inr e))
+
+pub quote_chars-no-break : (b : ℕ) (cs : List ℕ) → Break b → has_byte b (quote_chars cs) ≡ false
+quote_chars-no-break b [] _ = refl
+quote_chars-no-break b (c ∷ cs) br =
+    let e = has_byte-append b (quote_char c) (quote_chars cs) in
+    grind (e, quote_char-no-break b c br, quote_chars-no-break b cs br)
+
+pub quoted-one_line : (v : List ℕ) → one_line (quoted v) ≡ true
+quoted-one_line v =
+    let cs = characters_of v in
+    let lf = has_byte-append 10 (quote_chars cs) (34 ∷ []) in
+    let cr = has_byte-append 13 (quote_chars cs) (34 ∷ []) in
+    grind (lf, cr, quote_chars-no-break 10 cs (inl refl), quote_chars-no-break 13 cs (inr refl))
+
+-- ---- Positions in lists
+
+pub get-mid : {A : Type 0} (front back : List A) (x : A) → get_elem? (front ++ (x ∷ back)) (length front) ≡ some x
+get-mid [] back x = refl
+get-mid (y ∷ front) back x = get-mid front back x
+
+pub get-mid2 : (front back : List ℕ) (x y : ℕ) → get_elem? (front ++ (x ∷ y ∷ back)) (suc (length front)) ≡ some y
+get-mid2 [] back x y = refl
+get-mid2 (z ∷ front) back x y = get-mid2 front back x y
+
+pub get-front : {A : Type 0} (front back : List A) (i : ℕ) → i < length front
+    → get_elem? (front ++ back) i ≡ get_elem? front i
+get-front [] back i lt = absurd (omega (lt))
+get-front (y ∷ front) back zero _ = refl
+get-front (y ∷ front) back (suc i) lt = get-front front back i (omega (lt))
+
+pub take-front : {A : Type 0} (front back : List A) → take (length front) (front ++ back) ≡ front
+take-front [] back = refl
+take-front (y ∷ front) back = ap (λ r. y ∷ r) (take-front front back)
+
+pub drop-front : {A : Type 0} (front back : List A) → drop (length front) (front ++ back) ≡ back
+drop-front [] back = refl
+drop-front (y ∷ front) back = drop-front front back
+
+pub drop-take-same : {A : Type 0} (n : ℕ) (xs : List A) → drop n (take n xs) ≡ []
+drop-take-same zero xs = refl
+drop-take-same (suc n) [] = refl
+drop-take-same (suc n) (x ∷ xs) = drop-take-same n xs
+
+pub drop-at : {A : Type 0} (xs : List A) (i : ℕ) (x : A) → get_elem? xs i ≡ some x
+    → drop i xs ≡ x ∷ drop (suc i) xs
+drop-at [] i x got = absurd (grind (got))
+drop-at (y ∷ xs) zero x got = ap (λ z. z ∷ xs) (some-injective y x got)
+drop-at (y ∷ xs) (suc i) x got = drop-at xs i x got
+
+pub map-get : {A B : Type 0} (f : A → B) (xs : List A) (i : ℕ) (x : A) → get_elem? xs i ≡ some x
+    → get_elem? (map f xs) i ≡ some (f x)
+map-get f [] i x got = absurd (grind (got))
+map-get f (y ∷ xs) zero x got = ap (λ z. some (f z)) (some-injective y x got)
+map-get f (y ∷ xs) (suc i) x got = map-get f xs i x got
+
+pub map-get-back : {A B : Type 0} (f : A → B) (xs : List A) (i : ℕ) (y : B) → get_elem? (map f xs) i ≡ some y
+    → (x : A) × (get_elem? xs i ≡ some x) × (f x ≡ y)
+map-get-back f [] i y got = absurd (grind (got))
+map-get-back f (z ∷ xs) zero y got = (z, refl, some-injective (f z) y got)
+map-get-back f (z ∷ xs) (suc i) y got = map-get-back f xs i y got
+
+pub get-some : {A : Type 0} (xs : List A) (i : ℕ) → i < length xs → (x : A) × (get_elem? xs i ≡ some x)
+get-some [] i lt = absurd (omega (lt))
+get-some (y ∷ xs) zero _ = (y, refl)
+get-some (y ∷ xs) (suc i) lt = get-some xs i (omega (lt))
+
+pub map-take : {A B : Type 0} (f : A → B) (n : ℕ) (xs : List A) → map f (take n xs) ≡ take n (map f xs)
+map-take f zero xs = refl
+map-take f (suc n) [] = refl
+map-take f (suc n) (x ∷ xs) = ap (λ r. f x ∷ r) (map-take f n xs)
+
+pub map-drop : {A B : Type 0} (f : A → B) (n : ℕ) (xs : List A) → map f (drop n xs) ≡ drop n (map f xs)
+map-drop f zero xs = refl
+map-drop f (suc n) [] = refl
+map-drop f (suc n) (x ∷ xs) = map-drop f n xs
+
+pub length-of-map : {A B : Type 0} (f : A → B) (xs : List A) → length (map f xs) ≡ length xs
+length-of-map f [] = refl
+length-of-map f (x ∷ xs) = ap suc (length-of-map f xs)
+
+-- ---- Keys and fields
+
+pub key-rest-ok : (key : List ℕ) → key_ok key ≡ true → key_rest_ok key ≡ true
+key-rest-ok [] ok = absurd (grind (ok))
+key-rest-ok (b ∷ key) ok = grind (ok)
+
+-- No byte of a key is a colon.
+pub no-colon : (key : List ℕ) (i : ℕ) → key_rest_ok key ≡ true → get_elem? key i ≡ some 58 → ⊥
+no-colon [] i _ got = absurd (grind (got))
+no-colon (b ∷ key) zero ok got = grind (ok, some-injective b 58 got)
+no-colon (b ∷ key) (suc i) ok got = no-colon key i (grind (ok)) got
+
+pub key-line-open : (key w : List ℕ) → key_ok key ≡ true → stays_open (key ++ (58 ∷ 32 ∷ w)) ≡ true
+key-line-open [] w ok = absurd (grind (ok))
+key-line-open (b ∷ key) w ok = grind (ok)
+
+pub key-line-visible : (key w : List ℕ) → key_ok key ≡ true
+    → (b : ℕ) × (r : List ℕ) × (key ++ (58 ∷ 32 ∷ w) ≡ b ∷ r) × (visible b ≡ true)
+key-line-visible [] w ok = absurd (grind (ok))
+key-line-visible (b ∷ key) w ok = (b, key ++ (58 ∷ 32 ∷ w), refl, grind (ok))
+
+pub fields-open : (fs : List Field) → FieldsOk fs → all_open (map field_line fs) ≡ true
+fields-open [] _ = refl
+fields-open (f ∷ fs) ok = grind (key-line-open f.0 f.2 ok.0.0, fields-open fs ok.1)
+
+pub fields-at : (fs : List Field) (i : ℕ) (f : Field) → FieldsOk fs → get_elem? fs i ≡ some f → FieldOk f
+fields-at [] i f _ got = absurd (grind (got))
+fields-at (g ∷ fs) zero f ok got = subst FieldOk (some-injective g f got) ok.0
+fields-at (g ∷ fs) (suc i) f ok got = fields-at fs i f ok.1 got
+
+-- ---- The lines of a block
+
+pub open-at : (body : List (List ℕ)) (j : ℕ) (l : List ℕ) → all_open body ≡ true → get_elem? body j ≡ some l
+    → stays_open l ≡ true
+open-at [] j l _ got = absurd (grind (got))
+open-at (m ∷ body) zero l op got = subst (λ x. stays_open x ≡ true) (some-injective m l got) (grind (op))
+open-at (m ∷ body) (suc j) l op got = open-at body j l (grind (op)) got
+
+pub inside-open : (lines body rest : List (List ℕ)) (i : ℕ) (l : List ℕ) → all_open body ≡ true
+    → lines ≡ dashes ∷ (body ++ (dashes ∷ rest)) → 1 ≤ i → i < length body + 1 → get_elem? lines i ≡ some l
+    → stays_open l ≡ true
+inside-open lines body rest zero l op e one lt got = absurd (omega (one))
+inside-open lines body rest (suc j) l op e one lt got =
+  let at : get_elem? body j ≡ some l =
+    sym (get-front body (dashes ∷ rest) j (omega (lt))) ∙ subst (λ ls. get_elem? ls (suc j) ≡ some l) e got in
+  open-at body j l op at
+
+pub closing-at : (lines body rest : List (List ℕ)) (l : List ℕ) → lines ≡ dashes ∷ (body ++ (dashes ∷ rest))
+    → get_elem? lines (length body + 1) ≡ some l → l ≡ dashes
+closing-at lines body rest l e got =
+  let n1 : suc (length body) ≡ length body + 1 = omega in
+  let here : get_elem? (dashes ∷ (body ++ (dashes ∷ rest))) (length body + 1) ≡ some dashes =
+    subst (λ n. get_elem? (dashes ∷ (body ++ (dashes ∷ rest))) n ≡ some dashes) n1
+      (get-mid body rest dashes) in
+  some-injective l dashes (sym (subst (λ ls. get_elem? ls (length body + 1) ≡ some l) e got) ∙ here)
+
+-- ---- Boundaries at ASCII bytes
+
+pub mid-boundary : (front back : List ℕ) (x : ℕ) → x < 128 → IsBoundary (front ++ (x ∷ back)) (length front)
+mid-boundary front back x small =
+  let len = length-append front (x ∷ back) in
+  ( omega (len)
+  , λ byte _ got two.
+      let e : x ≡ byte = some-injective x byte (sym (get-mid front back x) ∙ got) in
+      omega (e, small, two) )
+
+pub mid2-boundary : (front back : List ℕ) (x y : ℕ) → y < 128
+    → IsBoundary (front ++ (x ∷ y ∷ back)) (length front + 1)
+mid2-boundary front back x y small =
+  let len = length-append front (x ∷ y ∷ back) in
+  let n1 : suc (length front) ≡ length front + 1 = omega in
+  let at : get_elem? (front ++ (x ∷ y ∷ back)) (length front + 1) ≡ some y =
+    subst (λ n. get_elem? (front ++ (x ∷ y ∷ back)) n ≡ some y) n1 (get-mid2 front back x y) in
+  ( omega (len)
+  , λ byte _ got two.
+      let e : y ≡ byte = some-injective y byte (sym at ∙ got) in
+      omega (e, small, two) )
+
+-- ---- Trimming
+
+-- One step stripped from the front, before the chain.
+pub strips-prepend : {m : Matcher} {cut : ℕ → List ℕ → List ℕ} {w : List ℕ} (len : ℕ) → m w (some len)
+    → (a : List ℕ) → Strips m cut (cut len w) a → Strips m cut w a
+strips-prepend {m = m} {cut = cut} {w = w} len found _ nothing = another w len nothing found
+strips-prepend len found _ (another t l earlier f) = another t l (strips-prepend len found t earlier) f
+
+-- A space before trimmed text is trimmed away.
+pub space-trimmed : (v : List ℕ) → TrimsTo v v → TrimsTo (32 ∷ v) v
+space-trimmed v t =
+  let sc : IsScalar 32 = inl (omega) in
+  let found : EndIs IsFirst (λ c. is_whitespace c ≡ true) (32 ∷ v) (some 1) = (32, v, (sc, refl), refl, refl) in
+  (t.0, (strips-prepend 1 found t.0 t.1.0, t.1.1), t.2)
+
+-- Text with an ASCII byte at each end that is not white space trims to itself.
+pub ascii-trimmed : (w t p : List ℕ) (a b : ℕ) → a < 128 → b < 128 → is_whitespace a ≡ false
+    → is_whitespace b ≡ false → w ≡ a ∷ t → w ≡ p ++ (b ∷ []) → TrimsTo w w
+ascii-trimmed w t p a b sa sb wa wb fa lb =
+  let ea : encode a ≡ a ∷ [] = encode_ascii sa in
+  let eb : encode b ≡ b ∷ [] = encode_ascii sb in
+  let first : IsFirst w a t = (inl (omega (sa)), fa ∙ ap (λ e. e ++ t) (sym ea)) in
+  let last : IsLast w b p = (inl (omega (sb)), lb ∙ ap (λ e. p ++ e) (sym eb)) in
+  let start : (c : ℕ) (rest : List ℕ) → IsFirst w c rest → ¬ (is_whitespace c ≡ true) = λ c rest f ws.
+    let same = first_once c a rest t f first in
+    grind (subst (λ x. is_whitespace x ≡ true) same.0 ws, wa) in
+  let end : (c : ℕ) (rest : List ℕ) → IsLast w c rest → ¬ (is_whitespace c ≡ true) = λ c rest l ws.
+    let same = last_once c b rest p l last in
+    grind (subst (λ x. is_whitespace x ≡ true) same.0 ws, wb) in
+  (w, (nothing, inl start), (nothing, inl end))
+
+-- The last byte of a key, which is visible too.
+pub key-last : (key : List ℕ) → key_rest_ok key ≡ true → (key ≡ [] → ⊥)
+    → (p : List ℕ) × (z : ℕ) × (key ≡ p ++ (z ∷ [])) × (visible z ≡ true)
+key-last [] _ ne = absurd (ne refl)
+key-last (b ∷ []) ok _ = ([], b, refl, grind (ok))
+key-last (b ∷ c ∷ key) ok _ =
+  let r = key-last (c ∷ key) (grind (ok)) (λ e. grind (e)) in
+  (b ∷ r.0, r.1, ap (λ x. b ∷ x) r.2, r.3)
+
+pub visible-small : (b : ℕ) → visible b ≡ true → (b < 128) × (is_whitespace b ≡ false)
+visible-small b v = (grind (v), grind (v))
+
+pub key-trimmed : (key : List ℕ) → key_ok key ≡ true → TrimsTo key key
+key-trimmed [] ok = absurd (grind (ok))
+key-trimmed (a ∷ t) ok =
+  let va : visible a ≡ true = grind (ok) in
+  let l = key-last (a ∷ t) (key-rest-ok (a ∷ t) ok) (λ e. grind (e)) in
+  let sa = visible-small a va in
+  let sb = visible-small l.1 l.3 in
+  ascii-trimmed (a ∷ t) t l.0 a l.1 sa.0 sb.0 sa.1 sb.1 refl l.2
+
+-- ---- What a written value is like
+
+pub quoted-trimmed : (v : List ℕ) → TrimsTo (quoted v) (quoted v)
+quoted-trimmed v =
+  ascii-trimmed (quoted v) (quote_chars (characters_of v) ++ (34 ∷ [])) (34 ∷ quote_chars (characters_of v)) 34 34
+    (omega) (omega) refl refl refl refl
+
+pub writes-trimmed : (v w : List ℕ) → Writes v w → TrimsTo w w
+writes-trimmed v w (inl plain) = subst (λ x. TrimsTo x x) (sym plain.0) plain.1.1
+writes-trimmed v w (inr q) = subst (λ x. TrimsTo x x) (sym q.0) (quoted-trimmed v)
+
+pub starts-nonempty : (v : List ℕ) → starts_plain v ≡ true → eqb (length v) 0 ≡ false
+starts-nonempty [] h = absurd (grind (h))
+starts-nonempty (b ∷ v) _ = grind
+
+pub writes-nonempty : (v w : List ℕ) → Writes v w → eqb (length w) 0 ≡ false
+writes-nonempty v w (inl plain) =
+  subst (λ x. eqb (length x) 0 ≡ false) (sym plain.0) (starts-nonempty v plain.1.0)
+writes-nonempty v w (inr q) =
+  let z : eqb (length (quoted v)) 0 ≡ false = grind in
+  subst (λ x. eqb (length x) 0 ≡ false) (sym q.0) z
+
+-- ---- `BTreeMap::insert`, then `get`
+
+pub ord-cases : (o : Ordering) → (o ≡ Less) ⊎ ((o ≡ Equal) ⊎ (o ≡ Greater))
+ord-cases Less = inl refl
+ord-cases Equal = inr (inl refl)
+ord-cases Greater = inr (inr refl)
+
+-- After `insert(k, v)`, the map holds v for a key that ties with k, and what it held
+-- before for any other key.
+pub lookup-altered : {K V : Type 0} (cmp : K → K → Ordering) → IsTotalOrder cmp → (k q : K) (v : V)
+    (es : List (K × V))
+    → lookup (cmp q) (altered (cmp k) (some (k, v)) (some v) es) ≡ cond (is_eq (cmp q k)) (some v) (lookup (cmp q) es)
+lookup-altered cmp laws k q v [] =
+  elim (ord-cases (cmp q k)) [
+    | inl ql ↦ grind (ql)
+    | inr r ↦ elim r [ | inl qe ↦ grind (qe) | inr qg ↦ grind (qg) ]
+  ]
+lookup-altered cmp laws k q v (first ∷ rest) =
+  let ih = lookup-altered cmp laws k q v rest in
+  elim (ord-cases (cmp k first.0)) [
+    | inl kl ↦
+        elim (ord-cases (cmp q k)) [
+          | inl ql ↦
+              let fl : cmp q first.0 ≡ Less = laws.trans q k first.0 ql kl in
+              grind (kl, ql, fl)
+          | inr r ↦ elim r [ | inl qe ↦ grind (kl, qe) | inr qg ↦ grind (kl, qg) ]
+        ]
+    | inr r1 ↦ elim r1 [
+        | inl ke ↦
+            let fe : cmp first.0 k ≡ Equal = laws.antisymm first.0 k ∙ ap reversed ke in
+            let c1 : cmp first.0 q ≡ cmp k q = laws.congr first.0 k q fe in
+            let same : cmp q first.0 ≡ cmp q k =
+              laws.antisymm q first.0 ∙ ap reversed c1 ∙ sym (laws.antisymm q k) in
+            elim (ord-cases (cmp q k)) [
+              | inl ql ↦ grind (ke, same, ql)
+              | inr r ↦ elim r [ | inl qe ↦ grind (ke, same, qe) | inr qg ↦ grind (ke, same, qg) ]
+            ]
+        | inr kg ↦
+            let tie : cmp q k ≡ Equal → cmp q first.0 ≡ cmp k first.0 = λ qe. laws.congr q k first.0 qe in
+            elim (ord-cases (cmp q first.0)) [
+              | inl fl ↦
+                  elim (ord-cases (cmp q k)) [
+                    | inl ql ↦ grind (kg, fl, ql)
+                    | inr r ↦ elim r [
+                        | inl qe ↦ absurd (grind (sym fl ∙ tie qe ∙ kg))
+                        | inr qg ↦ grind (kg, fl, qg)
+                      ]
+                  ]
+              | inr r2 ↦ elim r2 [
+                  | inl fe ↦
+                      elim (ord-cases (cmp q k)) [
+                        | inl ql ↦ grind (kg, fe, ql)
+                        | inr r ↦ elim r [
+                            | inl qe ↦ absurd (grind (sym fe ∙ tie qe ∙ kg))
+                            | inr qg ↦ grind (kg, fe, qg)
+                          ]
+                      ]
+                  | inr fg ↦ grind (kg, fg, ih)
+                ]
+            ]
+      ]
+  ]
+
+-- ---- Inside `parse`
+
+pub inner : {A : Type 0} (d : A) (body back : List A) → drop 1 (take (length body + 1) (d ∷ (body ++ back))) ≡ body
+inner d body back =
+  let n1 : length body + 1 ≡ suc (length body) = omega in
+  ap (λ n. drop 1 (take n (d ∷ (body ++ back)))) n1 ∙ take-front body back
+
+pub drop-past : (front back : List ℕ) (x : ℕ) → drop (suc (length front)) (front ++ (x ∷ back)) ≡ back
+drop-past [] back x = refl
+drop-past (y ∷ front) back x = drop-past front back x
+
+-- Where `split_key` cuts a field line, and what it cuts out.
+pub key-line-facts : (k w : List ℕ) →
+    IsBoundary (k ++ (58 ∷ 32 ∷ w)) (length k) × IsBoundary (k ++ (58 ∷ 32 ∷ w)) (length k + 1)
+    × (take (length k) (k ++ (58 ∷ 32 ∷ w)) ≡ k) × (drop (length k + 1) (k ++ (58 ∷ 32 ∷ w)) ≡ 32 ∷ w)
+key-line-facts k w =
+  let n1 : suc (length k) ≡ length k + 1 = omega in
+  ( mid-boundary k (32 ∷ w) 58 (omega)
+  , mid2-boundary k w 58 32 (omega)
+  , take-front k (58 ∷ 32 ∷ w)
+  , subst (λ n. drop n (k ++ (58 ∷ 32 ∷ w)) ≡ 32 ∷ w) n1 (drop-past k (32 ∷ w) 58) )
+
+-- A field line starts with neither quote.
+pub first-of-line : (k w : List ℕ) (x : ℕ) → key_ok k ≡ true → get_elem? (k ++ (58 ∷ 32 ∷ w)) 0 ≡ some x
+    → (x ≡ 34 → ⊥) × (x ≡ 39 → ⊥)
+first-of-line [] w x ok _ = absurd (grind (ok))
+first-of-line (b ∷ k) w x ok got =
+  let e : b ≡ x = some-injective b x got in
+  (λ h. grind (ok, e, h), λ h. grind (ok, e, h))
+
+pub key-nonempty : (k : List ℕ) → key_ok k ≡ true → eqb (length k) 0 ≡ false
+key-nonempty [] ok = absurd (grind (ok))
+key-nonempty (b ∷ k) _ = grind
+
+-- ---- Inside `read_keys`
+
+-- The line at `i` of a block of field lines, and the field it holds.
+pub line-field : (content : List (RefValue (List ℕ))) (fs : List Field) (i : ℕ) (x : RefValue (List ℕ))
+    → FieldsOk fs → map (λ (l : RefValue (List ℕ)). l.now) content ≡ map field_line fs → get_elem? content i ≡ some x
+    → (f : Field) × (get_elem? fs i ≡ some f) × (x.now ≡ field_line f) × FieldOk f
+line-field content fs i x ok e got =
+  let m1 = map-get (λ (l : RefValue (List ℕ)). l.now) content i x got in
+  let m2 = map-get-back field_line fs i x.now (subst (λ ls. get_elem? ls i ≡ some x.now) e m1) in
+  (m2.0, m2.1, sym m2.2, fields-at fs i m2.0 ok m2.1)
+
+-- The line after a field line starts with a visible byte.
+pub next-visible : (content : List (RefValue (List ℕ))) (fs : List Field) (j : ℕ) → FieldsOk fs
+    → map (λ (l : RefValue (List ℕ)). l.now) content ≡ map field_line fs → j < length content
+    → (b : ℕ) × (r : List ℕ) × (line_at content j ≡ some (b ∷ r)) × (visible b ≡ true)
+next-visible content fs j ok e lt =
+  let g = get-some content j lt in
+  let lf = line-field content fs j g.0 ok e g.1 in
+  let kv = key-line-visible lf.0.0 lf.0.2 lf.3.0 in
+  let at : line_at content j ≡ some g.0.now = grind (g.1) in
+  (kv.0, kv.1, at ∙ ap some (lf.2 ∙ kv.2), kv.3)
+
+-- One turn of `read_keys`: the field read is inserted, and the fields left are one fewer.
+pub keys-step : (fs : List Field) (i : ℕ) (f : Field) (old new : List (List ℕ × Value)) (key0 : List ℕ) (val : Value)
+    → get_elem? fs i ≡ some f → key0 ≡ f.0 → val ≡ scalar_value f.1
+    → new ≡ altered (text_cmp key0) (some (key0, val)) (some val) old
+    → ((key : List ℕ) → held_after key (lookup (λ k. text_cmp key k) old) (drop i fs) ≡ last_value key fs)
+    → (key : List ℕ) → held_after key (lookup (λ k. text_cmp key k) new) (drop (suc i) fs) ≡ last_value key fs
+keys-step fs i f old new key0 val got k0 v0 ne inv key =
+  let la1 : lookup (λ k. text_cmp key k) new ≡ cond (is_eq (text_cmp key key0)) (some val) (lookup (λ k. text_cmp key k) old) =
+    ap (lookup (λ k. text_cmp key k)) ne ∙ lookup-altered text_cmp text_total key0 key val old in
+  let la : lookup (λ k. text_cmp key k) new
+      ≡ cond (is_eq (text_cmp key f.0)) (some (scalar_value f.1)) (lookup (λ k. text_cmp key k) old) =
+    grind (la1, k0, v0) in
+  let d : drop i fs ≡ f ∷ drop (suc i) fs = drop-at fs i f got in
+  let step : held_after key (lookup (λ k. text_cmp key k) old) (drop i fs)
+      ≡ held_after key (lookup (λ k. text_cmp key k) new) (drop (suc i) fs) =
+    ap (held_after key (lookup (λ k. text_cmp key k) old)) d
+    ∙ ap (λ L. held_after key L (drop (suc i) fs)) (sym la) in
+  sym step ∙ inv key
+
+-- ---- `numeric_escape`: the four digits of a `\u` escape read back as the code.
+
+-- The digit at `t` of a code's four.
+hex-at : (c : ℕ) (rest : List ℕ) (t : ℕ) → t < 4
+    → drop t (hex4 c ++ rest) ≡ lower_hex (c / 16 ^ (3 - t) % 16) ∷ drop (suc t) (hex4 c ++ rest)
+hex-at c rest zero lt = refl
+hex-at c rest (suc zero) lt = refl
+hex-at c rest (suc (suc zero)) lt = refl
+hex-at c rest (suc (suc (suc zero))) lt =
+  let one : c ≡ c / 1 = omega in
+  subst (λ n. drop 3 (hex4 c ++ rest) ≡ lower_hex (n % 16) ∷ drop 4 (hex4 c ++ rest)) one refl
+hex-at c rest (suc (suc (suc (suc t)))) lt = absurd (omega (lt))
+
+-- Reading one more digit: the code so far, times 16, plus the digit.
+pub hex-step : (c t : ℕ) → t < 4
+    → (c / 16 ^ (4 - t) * 16 + c / 16 ^ (3 - t) % 16 ≡ c / 16 ^ (3 - t)) × (c / 16 ^ (3 - t) ≤ c)
+hex-step c zero lt = (omega, omega)
+hex-step c (suc zero) lt = (omega, omega)
+hex-step c (suc (suc zero)) lt = (omega, omega)
+hex-step c (suc (suc (suc zero))) lt = (omega, omega)
+hex-step c (suc (suc (suc (suc t)))) lt = absurd (omega (lt))
+
+-- A lowercase hex digit reads back as its value.
+hex-value : (n : ℕ) → n < 16 → digit_value (lower_hex n) ≡ n
+hex-value = eq_of_all_below 16 (λ n. digit_value (lower_hex n)) (λ n. n) refl
+
+-- A control character is below 0xa0.
+pub control-small : (c : ℕ) → is_control c ≡ true → c < 160
+control-small c ctl = grind (ctl)
+
+-- The digit at `pos + t` is one ASCII character with the digit's value.
+pub hex-char : (s rest : List ℕ) (pos at t c : ℕ) → drop pos s ≡ hex4 c ++ rest → at ≡ pos + t → t < 4
+    → CharAt s at (lower_hex (c / 16 ^ (3 - t) % 16)) (drop (suc t) (hex4 c ++ rest))
+      × (length (encode (lower_hex (c / 16 ^ (3 - t) % 16))) ≡ 1)
+      × (digit_value (lower_hex (c / 16 ^ (3 - t) % 16)) ≡ c / 16 ^ (3 - t) % 16)
+hex-char s rest pos at t c d a lt =
+  let n = c / 16 ^ (3 - t) % 16 in
+  let small : n < 16 = omega in
+  let hs : lower_hex n < 128 = grind (small) in
+  let eh : encode (lower_hex n) ≡ lower_hex n ∷ [] = encode_ascii hs in
+  let dropped : drop at s ≡ drop t (hex4 c ++ rest) =
+    ap (λ k. drop k s) a ∙ sym (drop-drop t pos s) ∙ ap (drop t) d in
+  let first : IsFirst (drop at s) (lower_hex n) (drop (suc t) (hex4 c ++ rest)) =
+    (inl (omega (hs)), dropped ∙ hex-at c rest t lt ∙ ap (λ e. e ++ drop (suc t) (hex4 c ++ rest)) (sym eh)) in
+  (first, ap length eh, hex-value n small)
+
+-- ---- `double_quoted`: what the reader meets inside quotes
+
+-- Past bytes the text is known to start with.
+pub at-bytes : (s : List ℕ) (p : ℕ) (xs r : List ℕ) → drop p s ≡ xs ++ r → drop (p + length xs) s ≡ r
+at-bytes s p xs r d = sym (drop-drop (length xs) p s) ∙ ap (drop (length xs)) d ∙ drop_left xs r
+
+-- An ASCII byte is one character.
+pub ascii-at : (s : List ℕ) (p b : ℕ) (r : List ℕ) → b < 128 → drop p s ≡ b ∷ r → CharAt s p b r
+ascii-at s p b r lt d = (inl (omega (lt)), d ∙ ap (λ e. e ++ r) (sym (encode_ascii lt)))
+
+-- The one-letter escapes `quote_char` writes, with the character each stands for.
+abbrev pub Escaped : ℕ → ℕ → Type 0
+Escaped d e = ((e ≡ 34) × (d ≡ 34)) ⊎ ((e ≡ 92) × (d ≡ 92)) ⊎ ((e ≡ 110) × (d ≡ 10))
+    ⊎ ((e ≡ 116) × (d ≡ 9)) ⊎ ((e ≡ 114) × (d ≡ 13))
+
+pub escaped-small : (d e : ℕ) → Escaped d e → e < 128
+escaped-small d e (inl x) = omega (x.0)
+escaped-small d e (inr (inl x)) = omega (x.0)
+escaped-small d e (inr (inr (inl x))) = omega (x.0)
+escaped-small d e (inr (inr (inr (inl x)))) = omega (x.0)
+escaped-small d e (inr (inr (inr (inr x)))) = omega (x.0)
+
+-- None of them is the letter of a numeric escape.
+pub escaped-letters : (d e : ℕ) → Escaped d e → ¬ (e ≡ 120) × ¬ (e ≡ 117) × ¬ (e ≡ 85)
+escaped-letters d e (inl x) = (λ h. omega (h, x.0), λ h. omega (h, x.0), λ h. omega (h, x.0))
+escaped-letters d e (inr (inl x)) = (λ h. omega (h, x.0), λ h. omega (h, x.0), λ h. omega (h, x.0))
+escaped-letters d e (inr (inr (inl x))) = (λ h. omega (h, x.0), λ h. omega (h, x.0), λ h. omega (h, x.0))
+escaped-letters d e (inr (inr (inr (inl x)))) = (λ h. omega (h, x.0), λ h. omega (h, x.0), λ h. omega (h, x.0))
+escaped-letters d e (inr (inr (inr (inr x)))) = (λ h. omega (h, x.0), λ h. omega (h, x.0), λ h. omega (h, x.0))
+
+-- The three ways `quote_char` writes a character.
+pub quote-cases : (d : ℕ)
+    → ((e : ℕ) × (quote_char d ≡ 92 ∷ e ∷ []) × Escaped d e)
+      ⊎ (((quote_char d ≡ 92 ∷ 117 ∷ hex4 d) × (is_control d ≡ true))
+      ⊎ ((quote_char d ≡ encode d) × (eqb d 34 ≡ false) × (eqb d 92 ≡ false)))
+quote-cases d =
+  elim (bool-cases (eqb d 34)) [
+    | inl q ↦ inl (34, grind (q), inl (refl, grind (q)))
+    | inr q ↦ elim (bool-cases (eqb d 92)) [
+      | inl b ↦ inl (92, grind (q, b), inr (inl (refl, grind (b))))
+      | inr b ↦ elim (bool-cases (eqb d 10)) [
+        | inl n ↦ inl (110, grind (q, b, n), inr (inr (inl (refl, grind (n)))))
+        | inr n ↦ elim (bool-cases (eqb d 9)) [
+          | inl t ↦ inl (116, grind (q, b, n, t), inr (inr (inr (inl (refl, grind (t))))))
+          | inr t ↦ elim (bool-cases (eqb d 13)) [
+            | inl r ↦ inl (114, grind (q, b, n, t, r), inr (inr (inr (inr (refl, grind (r))))))
+            | inr r ↦ elim (bool-cases (is_control d)) [
+              | inl k ↦ inr (inl (grind (q, b, n, t, r, k), k))
+              | inr k ↦ inr (inr (grind (q, b, n, t, r, k), q, b))
+            ]
+          ]
+        ]
+      ]
+    ]
+  ]
+
+-- What the reader meets at one quoted character `d`, before `r`.
+abbrev pub CharView : (s : List ℕ) (p d : ℕ) (r : List ℕ) → Type 0
+CharView s p d r =
+  ((e : ℕ) × Escaped d e × CharAt s p 92 (e ∷ r) × CharAt s (p + 1) e r × (drop (p + 2) s ≡ r))
+  ⊎ (((is_control d ≡ true) × CharAt s p 92 (117 ∷ (hex4 d ++ r)) × CharAt s (p + 1) 117 (hex4 d ++ r)
+       × (drop (p + 2) s ≡ hex4 d ++ r) × (drop (p + 6) s ≡ r))
+  ⊎ ((eqb d 34 ≡ false) × (eqb d 92 ≡ false) × CharAt s p d r × (drop (p + length (encode d)) s ≡ r)))
+
+pub char-view : (s : List ℕ) (p d : ℕ) (r : List ℕ) → IsScalar d → drop p s ≡ quote_char d ++ r → CharView s p d r
+char-view s p d r sc dp =
+  elim (quote-cases d) [
+    | inl esc ↦
+        let e = esc.0 in
+        let d1 : drop p s ≡ 92 ∷ e ∷ r = dp ∙ ap (λ x. x ++ r) esc.1 in
+        let d2 : drop (p + 1) s ≡ e ∷ r = at-bytes s p (92 ∷ []) (e ∷ r) d1 in
+        let d3 : drop (p + 2) s ≡ r = at-bytes s p (92 ∷ e ∷ []) r d1 in
+        inl (e, esc.2, ascii-at s p 92 (e ∷ r) (omega) d1, ascii-at s (p + 1) e r (escaped-small d e esc.2) d2, d3)
+    | inr (inl ctl) ↦
+        let d0 : drop p s ≡ (92 ∷ 117 ∷ hex4 d) ++ r = dp ∙ ap (λ x. x ++ r) ctl.0 in
+        let d1 : drop p s ≡ 92 ∷ 117 ∷ (hex4 d ++ r) = d0 in
+        let d2 : drop (p + 1) s ≡ 117 ∷ (hex4 d ++ r) = at-bytes s p (92 ∷ []) (117 ∷ (hex4 d ++ r)) d1 in
+        let d3 : drop (p + 2) s ≡ hex4 d ++ r = at-bytes s p (92 ∷ 117 ∷ []) (hex4 d ++ r) d1 in
+        let d6 : drop (p + 6) s ≡ r = at-bytes s p (92 ∷ 117 ∷ hex4 d) r d0 in
+        inr (inl (ctl.1, ascii-at s p 92 (117 ∷ (hex4 d ++ r)) (omega) d1,
+          ascii-at s (p + 1) 117 (hex4 d ++ r) (omega) d2, d3, d6))
+    | inr (inr pl) ↦
+        let d1 : drop p s ≡ encode d ++ r = dp ∙ ap (λ x. x ++ r) pl.0 in
+        inr (inr (pl.1, pl.2, (sc, d1), at-bytes s p (encode d) r d1))
+  ]
+
+-- What the reader meets with the characters `todo` left to read, then the closing quote.
+abbrev pub QuotedView : (s : List ℕ) (p : ℕ) (todo rest : List ℕ) → Type 0
+QuotedView s p todo rest =
+  ((todo ≡ []) × CharAt s p 34 rest)
+  ⊎ ((d : ℕ) × (more : List ℕ) × (todo ≡ d ∷ more) × AreScalars more
+      × CharView s p d (quote_chars more ++ (34 ∷ rest)))
+
+pub quoted-view : (s : List ℕ) (p : ℕ) (todo rest : List ℕ) → AreScalars todo
+    → drop p s ≡ quote_chars todo ++ (34 ∷ rest) → QuotedView s p todo rest
+quoted-view s p [] rest sc dp = inl (refl, ascii-at s p 34 rest (omega) dp)
+quoted-view s p (d ∷ more) rest sc dp =
+  let r = quote_chars more ++ (34 ∷ rest) in
+  let d1 : drop p s ≡ quote_char d ++ r = dp ∙ append_assoc (quote_char d) (quote_chars more) (34 ∷ rest) in
+  inr (d, more, refl, sc.1, char-view s p d r sc.0 d1)
+
+-- Where the reader starts: after the opening quote, every character left to read.
+pub quoted-start : (s value rest : List ℕ) → is_utf8 value ≡ true → s ≡ quoted value ++ rest
+    → CharAt s 0 34 (quote_chars (characters_of value) ++ (34 ∷ rest))
+      × AreScalars (characters_of value)
+      × (drop 1 s ≡ quote_chars (characters_of value) ++ (34 ∷ rest))
+      × ([] ++ encode_all (characters_of value) ≡ value)
+quoted-start s value rest ok e =
+  let cs = characters_of value in
+  let enc = has_its_characters value (test_out value ok) in
+  let d0 : drop 0 s ≡ 34 ∷ (quote_chars cs ++ (34 ∷ rest)) =
+    e ∙ ap (λ t. 34 ∷ t) (append_assoc (quote_chars cs) (34 ∷ []) rest) in
+  (ascii-at s 0 34 (quote_chars cs ++ (34 ∷ rest)) (omega) d0, enc.0,
+   at-bytes s 0 (34 ∷ []) (quote_chars cs ++ (34 ∷ rest)) d0, sym enc.1)
+
+-- A character `next_char` finds, read out of the pair it returns.
+pub read-char : (res : Option (ℕ × ℕ)) (m : ℕ × ℕ) (c p : ℕ) → res ≡ some (c, p + length (encode c)) → res ≡ some m
+    → (m.0 ≡ c) × (m.1 ≡ p + length (encode c))
+read-char res m c p a b =
+  let q : m ≡ (c, p + length (encode c)) = some-injective m (c, p + length (encode c)) (sym b ∙ a) in
+  (ap (λ x. x.0) q, ap (λ x. x.1) q)

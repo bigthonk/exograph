@@ -16,14 +16,22 @@ from RattleGenerated.Prelude use
 from Rattle.exo_vault_rt.specs use width, decimal, padded, strip_cr, prepend, pieces, byte_is, HashesBelow, SuffixesFrom, lines_after, newlines, Ids12, all_digits, NoBracket, WikiAt, ranges_below, dec_at, MarkerAt, UnsourcedFrom, LastUnsourced, run_end, not_close, is_name_byte, is_digit, StampsFrom, LastStamp, is_blank, EffectivesFrom, LastEffective, decode, segments_end, empty_segment,
     is_slash, longest_id, starts, run_digits, dec_digits, digits_value, dash_l, upto, marker_below, run_len, is_space
 from Rattle.exo_vault_rt.specs use escape_all, encoded
+from Rattle.exo_vault_rt.specs use
+    Field, FieldsOk, field_line, line_at, visible, key_rest_ok, held_after, text_lookup, last_value, all_open, dashes, one_line, quoted,
+    quote_chars, hex4
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Utf8 use encode_all, AreScalars
+from Rattle.core.specs.Text.Char use is_control
 from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.core.specs.Text.Str use is_utf8
 from Rattle.exo_vault_rt.crate.given use
     text-count_lines-given, text-split_lines-given, text-push_padded-given, text-char_before-given, text-has_at-given, text-find_bytes-given,
     word-is_word_char-given, ids-impl-Oid-from_bytes-given,
     scan-digits_end-given, scan-name_end_from-given, scan-hex_end_from-given, scan-last_stamp-given,
     scan-last_unsourced-given, scan-close_from-given, scan-blanks_end-given, scan-last_effective-given,
     scan-bracket_from-given, scan-next_wiki-given, scan-word_end_from-given,
-    frontmatter-parse-given, frontmatter-continuation_end-given, frontmatter-closing_quote-given,
+    frontmatter-key_colon-given, frontmatter-block_end-given, frontmatter-read_keys-given, frontmatter-one_line-given, frontmatter-quote-given,
+    frontmatter-continuation_end-given, frontmatter-closing_quote-given,
     frontmatter-trailing_backslashes-given, frontmatter-without_trailing_blanks-given,
     frontmatter-numeric_escape-given, frontmatter-double_quoted-given,
     frontmatter-single_quoted-given, frontmatter-skip_blanks-given,
@@ -195,7 +203,9 @@ scan-word_end_from = record {
 
 abbrev pub frontmatter-continuation_end {𝓁} : frontmatter-continuation_end-given {𝓁, _}
 frontmatter-continuation_end = record {
-  loop-j = λ now. (now.from ≤ now.j) × (now.j ≤ length now.content.now);
+  loop-j = λ now. (now.from ≤ now.j) × (now.j ≤ length now.content.now)
+    × ((b : ℕ) (r : List ℕ) → now.list_at_margin ≡ false → line_at now.content.now now.from ≡ Some (b ∷ r)
+       → visible b ≡ true → now.j ≡ now.from);
   loop-j-measure = λ now. length now.content - now.j;
 }
 
@@ -205,11 +215,29 @@ frontmatter-closing_quote = record {
   loop-close-measure = λ now. length now.bytes + 1 - now.close;
 }
 
-abbrev pub frontmatter-parse {𝓁} : frontmatter-parse-given {𝓁, _}
-frontmatter-parse = record {
-  loop-i = λ now. now.end < length now.lines.now;
-  loop-i-2 = λ now. (now.i ≤ length now.content.now) × (now.end < length now.lines.now);
-  loop-i-2-measure = λ now. length now.content - now.i;
+-- `key_colon`: in `key: value`, the colon after the key is not passed.
+abbrev pub frontmatter-key_colon {𝓁} : frontmatter-key_colon-given {𝓁, _}
+frontmatter-key_colon = record {
+  loop-pos = λ now. (key rest : List ℕ) → key_rest_ok key ≡ true → now.bytes.now ≡ key ++ (58 ∷ 32 ∷ rest)
+    → now.pos ≤ length key;
+}
+
+-- `block_end`: in a block of lines that stay open, the closing line is not passed.
+abbrev pub frontmatter-block_end {𝓁} : frontmatter-block_end-given {𝓁, _}
+frontmatter-block_end = record {
+  loop-i = λ now. (body rest : List (List ℕ)) → all_open body ≡ true
+    → map (λ l. l.now) now.lines.now ≡ dashes ∷ (body ++ (dashes ∷ rest))
+    → now.i ≤ length body + 1;
+}
+
+-- `read_keys`: the keys read so far, then the fields left, give what the whole block
+-- gives.
+abbrev pub frontmatter-read_keys {𝓁} : frontmatter-read_keys-given {𝓁, _}
+frontmatter-read_keys = record {
+  loop-i = λ now. (now.i ≤ length now.content.now)
+    × ((fs : List Field) → FieldsOk fs → map (λ l. l.now) now.content.now ≡ map field_line fs
+       → (key : List ℕ) → held_after key (text_lookup key now.values) (drop now.i fs) ≡ last_value key fs);
+  loop-i-measure = λ now. length now.content - now.i;
 }
 
 abbrev pub frontmatter-trailing_backslashes {𝓁} : frontmatter-trailing_backslashes-given {𝓁, _}
@@ -227,13 +255,20 @@ frontmatter-without_trailing_blanks = record {
 abbrev pub frontmatter-numeric_escape {𝓁} : frontmatter-numeric_escape-given {𝓁, _}
 frontmatter-numeric_escape = record {
   loop-taken = λ now.
-    (now.pos ≤ now.at) × (now.at ≤ length now.s.now) × (now.taken ≤ now.want) × (now.want ≤ 8);
+    (now.pos ≤ now.at) × (now.at ≤ length now.s.now) × (now.taken ≤ now.want) × (now.want ≤ 8)
+    × ((c : ℕ) (rest : List ℕ) → now.e ≡ 117 → is_control c ≡ true → drop now.pos now.s.now ≡ hex4 c ++ rest
+       → (now.want ≡ 4) × (now.at ≡ now.pos + now.taken) × (now.code ≡ c / 16 ^ (4 - now.taken)));
   loop-taken-measure = λ now. now.want - now.taken;
 }
 
+-- `double_quoted`: in a quoted value, what is left to read is the quoted characters
+-- not yet read, and the closing quote; what was read and those characters make the value.
 abbrev pub frontmatter-double_quoted {𝓁} : frontmatter-double_quoted-given {𝓁, _}
 frontmatter-double_quoted = record {
-  loop-s = λ now. now.pos ≤ length now.s.now;
+  loop-s = λ now. (now.pos ≤ length now.s.now)
+    × ((value rest : List ℕ) → is_utf8 value ≡ true → now.s.now ≡ quoted value ++ rest
+       → (todo : List ℕ) × AreScalars todo × (drop now.pos now.s.now ≡ quote_chars todo ++ (34 ∷ rest))
+         × (now.out ++ encode_all todo ≡ value));
   loop-s-measure = λ now. length now.s.now - now.pos;
 }
 
@@ -253,6 +288,19 @@ abbrev pub frontmatter-separator_from {𝓁} : frontmatter-separator_from-given 
 frontmatter-separator_from = record {
   loop-at = λ now. (now.pos ≤ now.at) × (now.at ≤ length now.bytes.now);
   loop-at-measure = λ now. length now.bytes - now.at;
+}
+
+abbrev pub frontmatter-one_line {𝓁} : frontmatter-one_line-given {𝓁, _}
+frontmatter-one_line = record {
+  loop-rest = λ now. one_line now.text.now ≡ one_line now.rest.now;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+-- `quote`: what is written and what is left to write make the whole value, quoted.
+abbrev pub frontmatter-quote {𝓁} : frontmatter-quote-given {𝓁, _}
+frontmatter-quote = record {
+  loop-c = λ now. IsUtf8 now.c-iterator
+    × (now.out ++ quote_chars (characters_of now.c-iterator) ≡ 34 ∷ quote_chars (characters_of now.value.now));
 }
 
 abbrev pub frontmatter-flow_list {𝓁} : frontmatter-flow_list-given {𝓁, _}

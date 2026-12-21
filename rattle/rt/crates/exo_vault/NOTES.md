@@ -19,7 +19,7 @@ contract is a statement about FIPS 180-4 SHA-256.
 | `text.rt` | line counting and splitting, character helpers | `count_lines` equals its spec; `split_lines` gives `count_lines` lines, and they are its spec `text_lines` of the text; `push_padded` writes `specs.padded`; `has_at` and `find_bytes` against `MarkerAt`; `space_end` against `specs.upto specs.is_space`; bounds of `next_char` |
 | `word.rt` | the `\w` table, as two arrays of range ends | `is_word_char` equals `specs.is_word` (ASCII, then membership in the table) |
 | `scan.rt` | the hand-written token matchers | DATE, `\b`, the wiki-link, the stamp, `@effective`, the unsourced marker, the citation tail and the closing date match their pattern specs; every returned offset is inside the text and moves forward |
-| `frontmatter.rt` | the YAML subset | `parse` uses at most the lines it gets; the quoted-scalar readers stay inside their text and move forward |
+| `frontmatter.rt` | the YAML subset | `write_scalar` writes a value as itself only when `specs.PlainOk` allows, else as `specs.quoted`, and never a line break; `parse` reads a block of written fields back as their keys and values, the last of a repeated key winning (`fields`); `parse` uses at most the lines it gets; the quoted-scalar readers stay inside their text and move forward |
 | `anchor.rt` | `code://` reader and writer, `LineAnchors` | `parse` equals its spec `parse_anchor`, and so do its parts (`decode`, `place_of`, `fragment_of`, `commit_marker`); the commit is 7 to 64 lowercase hex digits, a fragment comes with a non-empty path, a line span has `1 ≤ first ≤ last`; `LineAnchors::at(pos)` equals `parse_anchor` of the line from `pos`, in any order of calls; `Fragment::as_text` equals `fragment_text`, and `from_text` gives a stored fragment back from it; `encode_into`, `write_fragment` and `format_parts` write exactly their specs, and what `format_parts`, `format_code`, `format_commit`, `format_loc` and `format_anchor` write, `parse` reads back as their parts whenever they can be read back (`specs.Readable`) |
 | `parse.rt` | lines, notes, rendering | the checksum is SHA-256 of the bytes; every line id has 12 characters; `lines` is `count_lines` |
 | `lib.rt` | the crate root: re-exports, `parse_anchor`, `parse_note` | `parse_anchor` carries `anchor::parse`'s clauses (`exact` included); `parse_note`'s checksum and line ids are the ones above |
@@ -254,6 +254,46 @@ proves the contracts listed in this section. The crate uses no `proved = False`,
       texts (`λ s. s`), where `parse` takes `&[&str]` (`λ s. s.now`); see the library
       gaps.
 
+11. **The frontmatter round trip** (`specs/Frontmatter.antt`, `proofs/Frontmatter.antt`).
+    `write_scalar` says how it writes, and `parse` reads a block of written fields back.
+    - **What is written.** `write_scalar(value)` returns `w` with `specs.Writes value w`.
+      `Writes` is a relation, wider than what `write_scalar` picks (it also quotes some
+      values that would read back plain, such as `true`): either `w` is the value
+      itself and the value is `PlainOk` (its first byte is none of
+      `# [ { | > " ' & * !`, it is non-empty and has no white space at either end,
+      holds no ` #` or tab-`#` comment, is no null word (empty, `~`, `null`, `Null`,
+      `NULL`) and has no line feed or carriage return), or `w` is
+      `specs.quoted value`: `"`, each character as `quote_char` writes it (`\"`, `\\`,
+      `\n`, `\t`, `\r`, another control character as `\u` and four lowercase hex
+      digits, any other as its UTF-8 bytes), and `"`. Its `one_line` clause says `w`
+      has no line feed or carriage return.
+    - **What reads back.** `parse`'s `fields` clause: for fields `fs` whose keys are
+      `key_ok` (visible ASCII without `:`, not starting with `#`, `-`, `"`, `'` or `.`)
+      and whose written values are written as `specs.Writes` allows (as `write_scalar`
+      writes them, for one; `specs.FieldsOk`), lines `---`, then `key: written` for
+      each field, then `---` and anything give a
+      `Frontmatter` whose `lines` is the number of fields plus two and whose `values`
+      hold, for every key, the value of the last field with that key, as
+      `Value::Scalar` (`specs.last_value`), and nothing for any other key.
+    - **Why.** `block_end` finds the closing `---` after the body, since no field line
+      starts with `-` or `.`. `read_keys` reads one field a line: `split_key` cuts at
+      the first `: ` (a key has no `:`) and trims both sides to what was written
+      (`trims_unique`: `str::trim` leaves one text); the next line starts with a
+      visible byte, so `continuation_end` takes no continuation line; a plain value is
+      its own scalar (`strip_comment` keeps it, it is no null word); and
+      `double_quoted` reads `specs.quoted value` back as `value`, one character a
+      turn (`quoted-view`, `char-view`: an escape is `\` and one letter that
+      `simple_escape` maps back, a control character is `\u` and four digits that
+      `numeric_escape` reads back as the code, any other character is itself). Each
+      `insert` puts the key's value in the map (`lookup-altered`, from the map's
+      `Alters` clause and `text_total`).
+    - **What is not stated.** The round trip of the text: that `split_lines` of a
+      rendered block gives these lines. The parts are there (`split_lines`'s
+      `text_lines` clause, and `write_scalar`'s `one_line`), but their composition is
+      left to the caller. Values other than scalars (lists, block scalars), comments,
+      and blocks that `write_scalar` did not write are read as the twin reads them and
+      checked only by the tests.
+
 The proved contracts are not vacuous. Each one was checked by planting a bug or a false
 clause and watching the build fail:
 
@@ -293,7 +333,12 @@ clause and watching the build fail:
   left plain; a symbol's `L` written `%4D`; the hex digit A written as `@`; `#` left
   plain in the path; and in the clauses alone, a line span from 0, an empty segment or
   a commit of 6 digits allowed; `format_loc` preferring an empty symbol; a stored line
-  span from 0; `from_text` refusing a one-line span. Each made the build fail. One more,
+  span from 0; `from_text` refusing a one-line span;
+- the frontmatter version: a tab quoted as `\v` and a carriage return left raw in
+  quotes (each in `push_quoted` and `quote_char` together); `parse` counting one line
+  too many; `numeric_escape` reading hex digits in base 10; `one_line` missing a
+  carriage return; and in the spec alone, the first of a repeated key winning. Each
+  made the build fail. One more,
   for the test: a `\w` range ending one code point early made
   `word_characters_agree_at_every_code_point` fail.
 
@@ -406,6 +451,30 @@ Each one is behaviour-preserving, and the differential tests check that.
   `eq-ends` / `eq-allowed` goals in total code.
 - **`Frontmatter::empty()`** and **`ParsedLine::empty()`** stand in for the twin's
   `Default`, with the contracts `lines ≡ 0` and `observation ≡ None`.
+- **The frontmatter reader and writer** carry byte-level fast paths and a few checks
+  that cannot fail, so that their proofs need no UTF-8 reasoning:
+  - `is_blank` returns false at once when the first byte is visible ASCII;
+    `starts_with_space_or_tab` and `strip_comment` look at the first byte;
+    `closes_the_block` returns true for `---` and false when the first byte is not
+    `-` or `.`; `opens_the_block` returns true for `---`. Each gives what the full
+    test gives.
+  - `parse` is split into `block_end` (the closing line) and `read_keys` (the loop
+    over the body), with the twin's code in each. `split_key` trims with
+    `trim_exact`, which is `str::trim` with a contract on its result.
+  - `plain_scalar` and `join_folded` return at once when there is no continuation
+    line, and `plain_scalar` ends in `plain_value` (the null-word test). The value is
+    the same.
+  - `numeric_escape` computes `code * 16 + digit` with `wrapping_mul` and
+    `wrapping_add`, where the twin writes `(code << 4) | digit`. With at most eight hex
+    digits neither wraps, and the value is the same.
+  - `write_scalar` asks `plain_safe`, which is the twin's test with four more that the
+    twin's tests imply: `starts_plain`, no tab-`#`, no null word, and `one_line` (a
+    tab, a line feed and a carriage return are control characters, which the twin's
+    test refuses; a null word reads as another type, starts with `~` or is empty).
+    `quote` writes each character with `push_quoted`, and `push_code` writes the four
+    hex digits with `lower_digit` where the twin uses `format!("{:04x}")`; it is asked
+    only of control characters, which are below U+00A0, so it writes the same four
+    digits.
 - **Test helpers** carry `#[unconfined]` because they call the Rust-dialect twin. The
   two loops over day counts in the date tests first assert the contracts' input
   ranges. Every value in those tests is well inside them.
@@ -413,14 +482,12 @@ Each one is behaviour-preserving, and the differential tests check that.
 ## Open goals
 
 These are not stated as contracts. The differential tests check each one against the
-twin. They are being closed in this order, one pull request each.
+twin.
 
-1. **The frontmatter round trip**: `frontmatter::write_scalar` then
-   `frontmatter::parse`. It needs a functional spec of the YAML subset that `parse`
-   reads (lines, keys, indentation, plain, quoted and block scalars, escapes, `\u`
-   codes, flow lists), and of `write_scalar`'s quoting choice. exo_write_rt asks for
-   it in this form: parsing the frontmatter of rendered `write_scalar` fields gives
-   back the same key and scalar pairs.
+1. **The rest of the YAML subset.** `parse` has a functional contract only for blocks
+   of `write_scalar` fields (`fields`). Lists, block scalars, continuation lines,
+   comments and single-quoted scalars are checked by the tests and the differential
+   tests only.
 2. **The relation head** `^([a-z][A-Za-z0-9_]*) \[\[[^\[\]]+\]\]`
    (`scan::relation_type`) has no pattern spec yet. It is one anchored match, so it
    should take a clause like `wiki_at`'s.
@@ -458,7 +525,7 @@ twin. They are being closed in this order, one pull request each.
 
 ## Tests
 
-`bazel test //rt/crates/exo_vault:exo_vault_rt_test` runs 119 tests:
+`bazel test //rt/crates/exo_vault:exo_vault_rt_test` runs 120 tests:
 
 - **The twin's 103 tests**, ported. Each `#[test]` also carries `#[unconfined]`.
   `parse_note_impl` becomes `parse_note`, and `Default` becomes `empty()`. Checksums
@@ -476,6 +543,11 @@ twin. They are being closed in this order, one pull request each.
   a two-, three- and four-byte character inside the path, inside a symbol and as its
   first letter, and two line spans, under a configured and an unknown repository
   (`src/anchor/tests.rt`).
+- **1 frontmatter round-trip test**: every value of up to three characters over
+  `a`, space, `"`, `\`, line feed, tab, carriage return, U+0001, U+0085, `#`, `:`,
+  `-`, `é`, `'` and `~` (3,616 values), written with `write_scalar` under a repeated
+  key and another key, reads back with `parse` as written, the last of the repeated
+  key winning, in five lines (`src/frontmatter/tests.rt`).
 - **2 reader tests**: `LineAnchors::at` against `parse` at every offset of five lines
   of many anchors and fragments, asked in increasing, decreasing and shuffled order
   (`src/anchor/tests.rt`); and `split_lines` against the reference split (without
@@ -502,11 +574,11 @@ twin. They are being closed in this order, one pull request each.
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without the tests; it includes the 792-range `\w` table) | 4,750 |
-| Contract clauses (`requires` / `ensures`) in that code | 281 |
-| Specs (`specs/*.antt`: anchors 356, scans 219, anchor writers 172, patterns 163, dates 149, numbers and fragments as text 65, the rest 92) | 1,216 |
-| Proofs (`proofs/*.antt`: hand answers and ruleset 1,824, the anchor round trip 667, invariants 453, anchors 357, the line reader 241, UTF-8 suffixes and spans 228, the `FindLast` walk and runs 146, numbers 122, lines 90, dates 58, words 51, line ids 10) | 4,247 |
-| Tests (ported tests, the pattern, reader, writer and round-trip tests, and `differential.rt`) | 4,613 |
+| Code (`src/*.rt` without the tests; it includes the 792-range `\w` table) | 4,983 |
+| Contract clauses (`requires` / `ensures`) in that code | 322 |
+| Specs (`specs/*.antt`: anchors 356, scans 219, frontmatter 190, anchor writers 172, patterns 163, dates 149, numbers and fragments as text 65, the rest 96) | 1,410 |
+| Proofs (`proofs/*.antt`: hand answers and ruleset 2,443, the frontmatter round trip 683, the anchor round trip 667, invariants 501, anchors 357, the line reader 241, UTF-8 suffixes and spans 228, the `FindLast` walk and runs 146, numbers 122, lines 90, dates 58, words 51, line ids 10) | 5,597 |
+| Tests (ported tests, the pattern, reader, writer and round-trip tests, and `differential.rt`) | 4,650 |
 
 With Rattle std, `exo_hash_rt` and the twins in the shared disk cache, from `rattle/`:
 

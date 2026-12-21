@@ -8,6 +8,7 @@ pub mod Scans
 pub mod Anchors
 pub mod Write
 pub mod Format
+pub mod Frontmatter
 pub from Lines use *
 pub from Dates use *
 pub from Note use *
@@ -16,4 +17,7 @@ pub from Scans use *
 pub from Anchors use *
 pub from Write use *
 pub from Format use *
+pub from Frontmatter use *
 pub from Rattle.core.specs.Text.Str use is_utf8
+pub from Rattle.core.specs.Text.Utf8 use encode
+pub from Rattle.core.specs.Text.Char use is_control
