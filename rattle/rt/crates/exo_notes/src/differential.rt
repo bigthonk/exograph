@@ -3466,7 +3466,9 @@ fn branch_inputs(config: &exo_write::Config) -> Vec<exo_notes::build::VaultInput
     retry_b.after = Some(chain_sum.clone());
     log.entries.push(retry_b);
 
-    log.entries.push(logged_write(
+    // Each of these has its own `before`, so the checksum chain does not drop it
+    // beside the witnessed write. The two copies of one line then take one write each.
+    let mut same_a = logged_write(
         "aa0000000003.1",
         "aa0000000003",
         5,
@@ -3475,8 +3477,10 @@ fn branch_inputs(config: &exo_write::Config) -> Vec<exo_notes::build::VaultInput
         "chain.md",
         "- [fact] same line twice #stated (by:alex 2026-12-06) (unsourced - owner fiat, test)",
         exo_write::ReadSet::default(),
-    ));
-    log.entries.push(logged_write(
+    );
+    same_a.before = Some("sha256:b3".to_string());
+    log.entries.push(same_a);
+    let mut same_b = logged_write(
         "aa0000000003.2",
         "aa0000000003",
         6,
@@ -3485,8 +3489,10 @@ fn branch_inputs(config: &exo_write::Config) -> Vec<exo_notes::build::VaultInput
         "chain.md",
         "- [fact] same line twice #stated (by:alex 2026-12-06) (unsourced - owner fiat, test)",
         exo_write::ReadSet::default(),
-    ));
-    log.entries.push(logged_write(
+    );
+    same_b.before = Some("sha256:b4".to_string());
+    log.entries.push(same_b);
+    let mut no_author = logged_write(
         "aa0000000004.1",
         "aa0000000004",
         7,
@@ -3495,8 +3501,10 @@ fn branch_inputs(config: &exo_write::Config) -> Vec<exo_notes::build::VaultInput
         "chain.md",
         "- [fact] kept #stated (by:alex 2026-12-01) (unsourced - owner fiat, test)",
         exo_write::ReadSet::default(),
-    ));
-    log.entries.push(logged_write(
+    );
+    no_author.before = Some("sha256:b5".to_string());
+    log.entries.push(no_author);
+    let mut repeated = logged_write(
         "aa0000000001.1",
         "aa0000000001",
         8,
@@ -3505,7 +3513,9 @@ fn branch_inputs(config: &exo_write::Config) -> Vec<exo_notes::build::VaultInput
         "chain.md",
         "- [fact] kept #stated (by:alex 2026-12-01) (unsourced - owner fiat, test)",
         exo_write::ReadSet::default(),
-    ));
+    );
+    repeated.before = Some("sha256:b6".to_string());
+    log.entries.push(repeated);
     log.entries.push(logged_write(
         "aa0000000005.1",
         "aa0000000005",
@@ -3526,7 +3536,7 @@ fn branch_inputs(config: &exo_write::Config) -> Vec<exo_notes::build::VaultInput
         "- [fact] kept #stated (by:alex 2026-12-01) (unsourced - owner fiat, test)",
         exo_write::ReadSet::default(),
     ));
-    log.entries.push(logged_write(
+    let mut absent = logged_write(
         "aa0000000007.1",
         "aa0000000007",
         11,
@@ -3535,7 +3545,9 @@ fn branch_inputs(config: &exo_write::Config) -> Vec<exo_notes::build::VaultInput
         "chain.md",
         "- [fact] this line is not in the note #stated (by:alex 2026-12-07) (unsourced - owner fiat, test)",
         exo_write::ReadSet::default(),
-    ));
+    );
+    absent.before = Some("sha256:b7".to_string());
+    log.entries.push(absent);
 
     let mut inputs: Vec<exo_notes::build::VaultInput> = Vec::new();
     inputs.push(exo_notes::build::VaultInput {
@@ -3579,8 +3591,28 @@ fn branch_rows_are_there(config: &exo_write::Config, inputs: &[exo_notes::build:
     }
     assert!(found);
     assert!(tables.vaults.len() == 1);
-    assert!(tables.vaults[0].ignored_writes >= 3);
-    assert!(tables.writes.len() >= 2);
+    // Damaged 3, the unwitnessed write, the earlier retry, the missing author,
+    // the repeated id, the source note, the missing note, and the line that is
+    // not in the note.
+    assert!(tables.vaults[0].ignored_writes == 10);
+    assert!(tables.writes.len() == 4);
+    assert!(tables.writes[0].id == "aa0000000001.1");
+    assert!(tables.writes[1].id == "aa0000000002.2");
+    assert!(tables.writes[2].id == "aa0000000003.1");
+    assert!(tables.writes[3].id == "aa0000000003.2");
+    let mut first_copy = false;
+    let mut second_copy = false;
+    i = 0;
+    while i < tables.obs.len() {
+        if tables.obs[i].write_id.as_deref() == Some("aa0000000003.1") {
+            first_copy = true;
+        }
+        if tables.obs[i].write_id.as_deref() == Some("aa0000000003.2") {
+            second_copy = true;
+        }
+        i += 1;
+    }
+    assert!(first_copy && second_copy);
 }
 
 /// `build` and `World` give the twin's index, including writes, an edit, and refusals.

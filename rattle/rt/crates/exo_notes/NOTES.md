@@ -262,10 +262,13 @@ differential tests against `//rust/crates/exo_notes`:
   note's frontmatter author. The checksum chain keeps a witnessed write, drops an
   unwitnessed write beside it, and drops the earlier of two retries. Writes are
   ignored when the author has no record, the id is repeated, the note is a
-  source, the note is missing, or the line is not in the note. Two writes that
-  name the same line text take the two copies. The log's damaged count is in
-  `ignored_writes`. The test asserts that the twin's tables have a shadow, a
-  closed `valid_to`, a found line, and ignored writes before it compares them.
+  source, the note is missing, or the line is not in the note. Those writes each
+  have their own `before`, so the checksum chain does not drop them first. Two
+  writes that name the same line text take the two copies. The log's damaged
+  count is in `ignored_writes`. The test asserts that the twin's tables have a
+  shadow, a closed `valid_to`, a found line, the four indexed write ids, both
+  copies of the repeated line, and `ignored_writes` equal to 10 before it
+  compares them.
   `TooManyShadows` is not reached: that refusal needs 256 different authors under
   one id, and a vault names one record per id. A second read line repeats one
   note at the same place, names an `at` past `i64::MAX`, and names `at` equal to
