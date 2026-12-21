@@ -109,7 +109,7 @@ fn put_magic(out: &mut Vec<u8>)
     out.push(72);
 }
 
-/// The bytes of a graph. Equal graphs give equal bytes.
+/// The bytes of a graph: `specs.sealed (specs.layout …)` of its ten defining arrays.
 #[total]
 pub fn encode(graph: &Graph) -> Vec<u8>
     ensures {
@@ -313,7 +313,8 @@ fn is_magic(part: &[u8]) -> bool
         && part[7] == 72
 }
 
-/// A graph from the bytes `encode` wrote. Corrupt bytes give an error, never a panic.
+/// A graph from the bytes `encode` wrote. Corrupt bytes give an error, never a panic. Bytes it
+/// accepts are exactly the bytes `encode` writes for the graph it returns (the same `sealed (layout …)`).
 #[total]
 pub fn decode(bytes: &[u8]) -> Result<Graph, DecodeError>
     ensures {
