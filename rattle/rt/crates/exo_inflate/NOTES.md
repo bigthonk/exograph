@@ -86,6 +86,30 @@ planted in `proofs/Prefix.antt`, and a false `ensures` planted on
 - A non-final block marked final in the code, and a wrong NLEN in the spec, each made
   the build fail.
 
+### What the encoder writes: the bit sink and the fixed codes' words
+
+- `specs/Encoder.antt`, `sink_bits out at word count`: the bits that the encoder's bit
+  sink `Sink` has, the bytes before `at` (`bits`, lowest bit first, RFC 1951 3.1.1), then
+  the `count` low bits of `word`.
+- `Sink::put` appends `lsb n value` to `sink_bits`, given `value < 2 ^ n` and
+  `word < 2 ^ count`. `byte` moves 8 bits from the word to `out` and keeps `sink_bits`.
+  Each has `ensures writes`, which holds unless a byte was dropped (`full`); `full` is
+  never unset. `finish` returns the length only if no byte was dropped, and then the bits
+  of those bytes are `sink_bits` followed by zeros up to the byte.
+- `literal_or_length` writes `specs.word fixed_lengths symbol`, the symbol's word in the
+  fixed literal/length code of 3.2.6, for each symbol below 288.
+  `proofs/FixedWords.antt` works out that code from the spec's canonical codes (3.2.2):
+  `fixed-literal`, `fixed-high`, `fixed-end` and `fixed-top` give the word for each
+  range of the table in 3.2.6, and `fixed-distance` gives each distance symbol's 5 bits
+  (not used yet: the next step connects it to the distance that `emit` writes).
+  `run-word` gives consecutive codes to a run of words of one length.
+- `length_symbol` and `distance_symbol` give a symbol whose base is at most the length
+  or distance, with the rest below `2 ^ extra`, so the extra bits that `emit` writes
+  hold it (3.2.5).
+- The proofs of the goals are in `proofs/SinkCode.antt`.
+- A literal code of `0x31 + symbol` for `0x30 + symbol`, `>=` for `>` in
+  `length_symbol`'s search, and `>>= 7` for `>>= 8` in `byte` each made the build fail.
+
 ### Prefix independence
 
 - `proofs/Prefix.antt`, `inflate-prefix`:
@@ -165,9 +189,11 @@ from a literal reading of the RFCs:
   when given the room (when the spec bound fits in a `usize`), and `compress_to_vec` a
   vector of at least 8 bytes. At level 0, `deflate` is proved to write
   `specs.stored_stream`, which decodes to the data (see above). At any level above 0
-  it may write one block with the fixed codes instead, and nothing is proved yet about
-  what it writes at those levels (the fixed block or the stored fallback); `compress`
-  and `compress_to_vec` have no round-trip clause yet. By reading the code, the encoder
+  it may write one block with the fixed codes instead. The bit sink and the
+  literal/length words that `literal_or_length` writes are proved (see above), but not
+  yet what `emit` and `fixed` write as a whole, nor that the block decodes to the
+  data, nor anything about the stored fallback at those levels; `compress` and
+  `compress_to_vec` have no round-trip clause yet. By reading the code, the encoder
   never writes dynamic blocks. The round-trip unit tests check the round trip at
   levels 0 to 10, and the differential tests at levels 0, 1, 3, 6 and 9.
 - `inflate` is not proved equal to the verified decoder in `examples/zlib` itself. The
@@ -205,9 +231,12 @@ from a literal reading of the RFCs:
 - The encoder has extra checks the twin does not: `stored` and `deflate` return 0 when
   the output is short or the fixed-code length is outside 2 through the bound,
   `Sink::finish` returns `None` when `at` is past the buffer, and `emit` writes the
-  extra bits only when the base is at most the value. On the inputs the twin accepts,
-  those checks do not change the bytes. The differential tests compare the compressed
-  output.
+  extra bits only when the base is at most the value and the count of extra bits at
+  most 32. On the inputs the twin accepts, those checks do not change the bytes. The
+  guard in `emit` always holds: that the base is at most the value is proved
+  (`length_symbol` and `distance_symbol`'s `fits`); that the count is at most 32 is
+  read off the tables, which have at most 13 extra bits. The differential tests
+  compare the compressed output.
 - Two unit tests differ from the twin's source. `round_trips_across_stored_block_sizes`
   builds each length with `noise(1, len)`, so the seed stays a `u32`.
   `trailing_bytes_and_the_count_consumed` matches the decode result instead of calling
