@@ -1,0 +1,204 @@
+//! The word index, compared with the twin's: the documents it is built from (the text
+//! read as `String::from_utf8_lossy` reads it), its bytes, `set_words` and `has_words`,
+//! and `word_candidates` for every chain.
+
+use super::*;
+use crate::words::lossy;
+
+/// Bytes around the edges of UTF-8: the ranges of each lead and continuation byte.
+const EDGES: [u8; 14] = [0x00, 0x41, 0x7F, 0x80, 0x8F, 0x90, 0x9F, 0xA0, 0xBF, 0xC0, 0xC2, 0xE0, 0xF4, 0xFF];
+const LEADS: [u8; 19] =
+    [0x41, 0x80, 0xC0, 0xC1, 0xC2, 0xDF, 0xE0, 0xE1, 0xE2, 0xEC, 0xED, 0xEE, 0xEF, 0xF0, 0xF1, 0xF2, 0xF3, 0xF4, 0xF5];
+
+#[partial]
+fn same_lossy(bytes: &[u8]) {
+    assert_eq!(lossy(bytes), String::from_utf8_lossy(bytes).as_bytes(), "{bytes:?}");
+}
+
+#[test]
+#[partial]
+fn lossy_is_from_utf8_lossy() {
+    for a in 0..=255u8 {
+        same_lossy(&[a]);
+        for b in 0..=255u8 {
+            same_lossy(&[a, b]);
+        }
+    }
+    for a in LEADS {
+        for b in EDGES {
+            for c in EDGES {
+                same_lossy(&[a, b, c]);
+                for d in EDGES {
+                    same_lossy(&[a, b, c, d]);
+                    same_lossy(&[b, a, c, d, a]);
+                }
+            }
+        }
+    }
+    for text in [
+        &b""[..],
+        b"\xe0\x80",
+        b"\xe0\xa0",
+        b"\xed\xa0\x80",
+        b"\xf0\x8f\xbf\xbf",
+        b"\xf4\x90\x80\x80",
+        b"\xf0\x9f\x98",
+        b"\xe2\x82\x41",
+        b"\xc2",
+        b"\xc0\xaf",
+        b"\xff",
+        b"\xf1\x80\x80\xc0",
+        b"plain ascii",
+        "caf\u{e9} \u{1f600} \u{10ffff} \u{7ff} \u{800} \u{ffff}".as_bytes(),
+        b"broken \xe2\x82 euro \xe2\x82\xac and \xf0\x9f\x98 face \xed\xa0\x80 surrogate \xc0\xaf overlong",
+        b"\xf4\x90\x80\x80 past the end, \xf8\x88\x80\x80\x80 five, trailing \xe2",
+    ] {
+        same_lossy(text);
+    }
+}
+
+/// Phrases to ask about: the first tokens of some notes, prefixes of them, and some that
+/// match nothing or everything.
+#[unconfined]
+#[partial]
+fn phrases() -> Vec<Vec<String>> {
+    let mut out: Vec<Vec<String>> = vec![
+        Vec::new(),
+        vec![String::from("zzzz")],
+        vec![String::from("a")],
+        vec![String::from("the"), String::from("t")],
+        vec![String::from("caf\u{e9}")],
+    ];
+    for (_, _, content) in files().iter().take(12) {
+        let toks = exo_notes::text::tokens(content);
+        if toks.len() >= 2 {
+            out.push(vec![toks[0].clone()]);
+            out.push(vec![toks[0].clone(), toks[1].clone()]);
+            out.push(vec![toks[1].chars().take(2).collect()]);
+        }
+    }
+    out
+}
+
+#[partial]
+fn as_bytes(phrase: &[String]) -> Vec<Vec<u8>> {
+    phrase.iter().map(|w| w.as_bytes().to_vec()).collect()
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn the_word_index_is_the_twins() {
+    let bytes = twin_file();
+    let docs = documents();
+    let none: Vec<(String, String, Vec<u8>)> = Vec::new();
+    // Built with the documents and with none: the same bytes as the twin's.
+    for with_texts in [true, false] {
+        let mine = snapshot_of(&bytes, with_texts).build_words();
+        let twin = twin_snapshot(&bytes, if with_texts { &docs } else { &none }).build_words();
+        assert_eq!(mine.encode(), twin.encode(), "{with_texts}");
+        assert_eq!(mine.ids(), twin.ids().to_vec(), "{with_texts}");
+        assert_eq!(mine.key(), twin.key(), "{with_texts}");
+        if with_texts {
+            assert!(mine.ids().len() > 10, "{}", mine.ids().len());
+        } else {
+            assert!(mine.ids().is_empty());
+        }
+    }
+    // An index over other notes is refused, and one over these notes is taken.
+    let mut mine = snapshot_of(&bytes, true);
+    let mut twin = twin_snapshot(&bytes, &docs);
+    assert!(!mine.has_words() && !twin.has_words());
+    let other = snapshot_of(&bytes, false).build_words();
+    let other_rs = twin_snapshot(&bytes, &none).build_words();
+    assert!(!mine.set_words(other) && !twin.set_words(other_rs));
+    assert!(!mine.has_words() && !twin.has_words());
+    let own = mine.build_words();
+    let own_rs = twin.build_words();
+    assert!(mine.set_words(own) && twin.set_words(own_rs));
+    assert!(mine.has_words() && twin.has_words());
+    // Every chain's candidates, with the index and without.
+    let phrases = phrases();
+    let mut found = 0;
+    let mut dropped = 0;
+    for chain in CHAINS {
+        let (reach_rs, reach_rt) = reaches(chain);
+        let rs = RsGate::new(&twin, &reach_rs);
+        let mut snap = snapshot_of(&bytes, true);
+        let own = snap.build_words();
+        assert!(snap.set_words(own));
+        let gate = match &reach_rt {
+            Some(r) => Gate::new(snap, r),
+            None => Gate::refused(snap),
+        };
+        let bare = gate_of(&bytes, &reach_rt);
+        let all = exo_notes_rt::codec::decode(&bytes).unwrap();
+        let index = twin.build_words();
+        for phrase in &phrases {
+            let got = gate.word_candidates(&as_bytes(phrase)).map(|v| v.iter().map(|n| place(&gate, *n)).collect::<Vec<_>>());
+            let got_rs = rs.word_candidates(phrase).map(|v| v.iter().map(place_rs).collect::<Vec<_>>());
+            assert_eq!(got, got_rs, "{chain} {phrase:?}");
+            let got = got.unwrap();
+            found += got.len();
+            dropped += index.candidates(phrase).len() - got.len();
+            assert!(bare.word_candidates(&as_bytes(phrase)).is_none(), "{chain}");
+            // What comes back is in a vault the chain shows.
+            for n in gate.word_candidates(&as_bytes(phrase)).unwrap() {
+                let v = all.notes()[n.id as usize].vault;
+                let name = text(all.str(all.vaults()[v as usize].name));
+                assert!(exo_notes::gate::decide(&reach_rs, &name), "{chain} {name}");
+            }
+        }
+    }
+    assert!(found > 0 && dropped > 0, "{found} {dropped}");
+}
+
+/// An index of one vault whose note is not UTF-8: its words are read as the twin reads
+/// them, with U+FFFD for each broken part.
+#[unconfined]
+#[partial]
+fn broken_file() -> (Vec<u8>, Vec<u8>) {
+    let config = config();
+    let note = b"# Caf\xc3 menu\n\nThe soup\xff of the day\xe2\x82, with fresh bread\xf0\x9f.\n".to_vec();
+    let input = exo_notes::build::VaultInput {
+        vault: String::from("org"),
+        notes: vec![(String::from("notes/menu.md"), note.clone())],
+        ..exo_notes::build::VaultInput::default()
+    };
+    let index = exo_notes::build::build(&config, std::slice::from_ref(&input)).unwrap();
+    (exo_notes::codec::encode(&index), note)
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn words_of_a_note_that_is_not_utf8() {
+    let (bytes, note) = broken_file();
+    let docs = vec![(String::from("org"), String::from("notes/menu.md"), note.clone())];
+    let mut twin = twin_snapshot(&bytes, &docs);
+    let mut mine = Snapshot::bind(
+        exo_notes_rt::codec::decode(&bytes).unwrap(),
+        &[Document { vault: b"org".to_vec(), path: b"notes/menu.md".to_vec(), bytes: note }],
+        Vec::new(),
+    );
+    assert_eq!(mine.bound(), 1);
+    let words = mine.build_words();
+    let words_rs = twin.build_words();
+    assert_eq!(words.encode(), words_rs.encode());
+    assert!(mine.set_words(words) && twin.set_words(words_rs));
+    let (reach_rs, reach_rt) = reaches("person:alex");
+    let rs = RsGate::new(&twin, &reach_rs);
+    let gate = Gate::new(mine, reach_rt.as_ref().unwrap());
+    let mut hits = 0;
+    for phrase in [
+        vec!["soup"], vec!["day"], vec!["of", "the"], vec!["bread"], vec!["caf"], vec!["menu"], vec!["fresh", "br"],
+    ] {
+        let phrase: Vec<String> = phrase.iter().map(|w| String::from(*w)).collect();
+        let got: Vec<String> =
+            gate.word_candidates(&as_bytes(&phrase)).unwrap().iter().map(|n| place(&gate, *n)).collect();
+        let got_rs: Vec<String> = rs.word_candidates(&phrase).unwrap().iter().map(place_rs).collect();
+        assert_eq!(got, got_rs, "{phrase:?}");
+        hits += got.len();
+    }
+    assert!(hits >= 5, "{hits}");
+}

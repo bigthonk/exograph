@@ -11,12 +11,13 @@ from Rattle.exo_notes_gate_rt.crate.given use
     gate-same_bytes-given, lookups-insert_found-given, snapshot-no_texts-given, snapshot-impl-Snapshot-bind-given,
     snapshot-impl-Snapshot-bound-given, snapshot-impl-Snapshot-words_key-given, gate-impl-Gate-obs_at-given, gate-impl-Gate-authors-given,
     gate-impl-Gate-is_oversize-given,
-    gate-impl-Gate-served-given, gate-checksum_text-given, gate-put_bytes-given
+    gate-impl-Gate-served-given, gate-checksum_text-given, gate-put_bytes-given,
+    words-lossy-given, words-impl-Snapshot-word_docs-given, words-impl-Gate-word_candidates-given
 from std.List use map
 from Rattle.exo_notes_gate_rt.specs use
     In, NoteOf, NoteSeen, Visible, WriteSeen, admits, all, eq_bytes, hex, opens, string, sum_text, each, parts,
     CodeRead, NamesNote, code_lower, code_upper, sum_vaults, count_oversize, count_notes, count_links, count_obs, count_defects,
-    Bound, Bound_none, bound_count, key_bytes
+    Bound, Bound_none, bound_count, key_bytes, DocOf
 from Rattle.core.specs.Sequences.Slice use HasAt
 
 abbrev pub gate-admits {𝓁} : gate-admits-given {𝓁, _}
@@ -202,4 +203,25 @@ snapshot-impl-Snapshot-words_key = record {
   loop-i = λ now. (now.i ≤ length now.p.now.notes)
     × (now.all ++ key_bytes (drop now.i now.p.now.notes) (drop now.i now.self.now.texts) ≡ key_bytes now.p.now.notes now.self.now.texts);
   loop-i-measure = λ now. length now.p.notes - now.i;
+}
+
+abbrev pub words-lossy {𝓁} : words-lossy-given {𝓁, _}
+words-lossy = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. now.n - now.i;
+  loop-good = λ now. (now.good ≤ now.need) × (now.i + now.good < now.n);
+  loop-good-measure = λ now. now.need - now.good;
+}
+
+abbrev pub words-impl-Snapshot-word_docs {𝓁} : words-impl-Snapshot-word_docs-given {𝓁, _}
+words-impl-Snapshot-word_docs = record {
+  loop-i = λ now. all (λ d. DocOf now.self.now.index.parts now.self.now.texts d) now.docs
+    × (now.p.now ≡ now.self.now.index.parts);
+  loop-i-measure = λ now. length now.p.notes - now.i;
+}
+
+abbrev pub words-impl-Gate-word_candidates {𝓁} : words-impl-Gate-word_candidates-given {𝓁, _}
+words-impl-Gate-word_candidates = record {
+  loop-i = λ now. all (λ x. NoteSeen now.self.now x.id) now.out;
+  loop-i-measure = λ now. length now.ids - now.i;
 }

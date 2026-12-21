@@ -13,6 +13,7 @@
 pub mod gate;
 pub mod lookups;
 pub mod snapshot;
+pub mod words;
 
 pub use gate::{Gate, NoteLoc, VNote, VVault, VWrite, decide};
 pub use lookups::VaultCounts;

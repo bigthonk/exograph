@@ -5,6 +5,7 @@
 #![dialect(Rust)]
 
 mod fixture;
+mod word_index;
 
 use crate::*;
 use exo_notes_rt::rows::{AuthorRow, ObsRow, ReadRow, RelRow};
