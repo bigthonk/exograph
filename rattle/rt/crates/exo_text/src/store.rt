@@ -14,6 +14,9 @@
 //!
 //! Like [`crate::run`], this module knows nothing about what the keys mean.
 
+ghost { use Rattle.exo_text_rt.specs.Store as stwin };
+ghost { use Rattle.exo_text_rt.specs.Run as rtwin };
+
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -397,8 +400,13 @@ pub use crate::current::{CURRENT_LEN, CURRENT_MAGIC, encode_current, parse_curre
 /// The file name of run number `n`: twenty decimal digits and `.run`, so that names
 /// sort as numbers do. [`crate::current::run_file_digits`] gives the digits, with a
 /// contract.
+///
+/// `order`: the name of a smaller number sorts first, byte by byte.
 #[unconfined]
-pub fn run_file_name(n: u64) -> String {
+pub fn run_file_name(n: u64) -> String
+    ensures { result ≡ stwin.run_name n }
+    ensures order { (m : ℕ) → n < m → m < 2 ^ 64 → rtwin.bytes_lt result (stwin.run_name m) ≡ true }
+{
     let mut name = String::with_capacity(24);
     for d in crate::current::run_file_digits(n) {
         name.push(d as char);

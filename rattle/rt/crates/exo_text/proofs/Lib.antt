@@ -3,6 +3,8 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Ids
 pub mod Run
+pub mod Names
+pub mod Current
 
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
@@ -44,7 +46,8 @@ from Rattle.exo_text_rt.crate.needs use
     run-parse_run-returns-then-not-is_subset-clause-round_trip-goal,
     run-parse_run-loop-i-preserved-goal,
     run-parse_run-returns-clause-round_trip-goal,
-    run-encode_run-returns-clause-encodes-goal, paging-page-returns-goal
+    run-encode_run-returns-clause-encodes-goal, paging-page-returns-goal,
+    current-run_file_digits-returns-clause-order-goal, current-parse_current-returns-clause-canonical-goal
 from Rattle.exo_text_rt.crate.proofs.Run use header-reads, head-is, ends-reads, key-slice, postings-slice, get-lt, get-some,
     keys_of-take-suc, postings_of-take-suc, keys_of-take-le, postings_of-take-le, le_at-bound, table_from-length,
     run-sections, run-header-fits, take-suc-get, window
@@ -67,6 +70,11 @@ from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, length, ltb, refl, take, true, ℕ,
     ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from std.Path use ap, sym, ◌∙◌
+from Rattle.exo_text_rt.crate.proofs.Names use decimal-order
+from Rattle.exo_text_rt.crate.proofs.Current use current-canonical, Bytes
+from Rattle.exo_text_rt.types use current-CURRENT_MAGIC
+from Rattle.exo_text_rt.specs.Store use decimal, current_bytes
+from std.Path use subst
 from native.List use take-length, length-drop, drop_of_length-le, drop-take, length-append, take_of_length-le
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc, varint-small, varint-big, drop_next, reads-advances, id_list-snoc, ascending-snoc, last_id-snoc)
@@ -2058,3 +2066,37 @@ paging-page-returns generics known =
   let w = window xs o l s e sc ec in
   let p : known.index.result.now ≡ drop s (take e xs) = grind (known.index.ensures.value) in
   (p ∙ w.0, rw len w.1)
+
+-- The twenty digits are all written, so they are `decimal 20`, which sorts as the numbers do.
+pub current-run_file_digits-returns-clause-order {𝓁} : current-run_file_digits-returns-clause-order-goal {𝓁}
+current-run_file_digits-returns-clause-order known m lt fits =
+  let inv = known.loop-i.invariant in
+  let done : known.loop-i.i ≡ 20 = omega only (inv.0, known.loop-i-test.is) in
+  let spelled : known.loop-i.out ++ decimal (20 - 20) known.loop-i.div known.args.n
+      ≡ decimal 20 10000000000000000000 known.args.n =
+    subst (λ j. known.loop-i.out ++ decimal (20 - j) known.loop-i.div known.args.n
+      ≡ decimal 20 10000000000000000000 known.args.n) done inv.2 in
+  let out : known.loop-i.out ≡ decimal 20 10000000000000000000 known.args.n = sym (append-nil known.loop-i.out) ∙ spelled in
+  subst (λ r. bytes_lt r (decimal 20 10000000000000000000 m) ≡ true) (sym out) (decimal-order known.args.n m lt fits)
+
+-- 32 bytes that start with the magic and whose checksum matches are what `encode_current` writes.
+pub current-parse_current-returns-clause-canonical {𝓁} : current-parse_current-returns-clause-canonical-goal {𝓁}
+current-parse_current-returns-clause-canonical known f n same =
+  let bs = known.args.bytes.now in
+  let first = known.in-Some.field-0 in
+  let next = known.in-Some-u64_at.field-0 in
+  let ef : first ≡ f = cc same in
+  let en : next ≡ n = cc same in
+  let len : length bs ≡ 32 = sym known.len.ensures.value ∙ known.if-len-ne32.is in
+  let small : Bytes bs = λ i x e. omega only (known.ranges.bytes-items i x e) in
+  let inv = known.loop-k.invariant in
+  let k8 : known.loop-k.k ≡ 8 = omega only (inv.0, known.loop-k-test.is) in
+  let magic8 : take 8 bs ≡ take 8 current-CURRENT_MAGIC = subst (λ j. take j bs ≡ take j current-CURRENT_MAGIC) k8 inv.2 in
+  let magic : take 8 bs ≡ current-CURRENT_MAGIC = magic8 ∙ take_of_length-le current-CURRENT_MAGIC {i = 8} (grind) in
+  let rf = sym known.u64_at.ensures.value ∙ known.in-Some.is in
+  let rn = sym known.u64_at-2.ensures.value ∙ known.in-Some-u64_at.is in
+  let rs = sym known.u64_at-3.ensures.value ∙ known.in-Some-u64_at-2.is in
+  let summed = known.if-sum-fnv1a.is ∙ known.fnv1a.ensures.value ∙ ap (fnv FNV_OFFSET) known.index.ensures.value in
+  let bytes = current-canonical bs first next known.in-Some-u64_at-2.field-0 len small magic rf rn rs summed in
+  (omega only (known.if-first-next.is, ef, en),
+    subst (λ a. bs ≡ current_bytes a n) ef (subst (λ b. bs ≡ current_bytes first b) en bytes))

@@ -12,9 +12,10 @@ from Rattle.exo_text_rt.crate.given use
     trigram-impl-TrigramQuery-terms_at-size-type, trigram-impl-TrigramQuery-well_formed_at-size-type,
     trigram-impl-TrigramQuery-accepts_at-size-type, rank-corpus_of-given, rank-file_weight-given, rank-rank-given,
     plan-impl-Parser-class-given, plan-impl-Parser-repetition-given, plan-impl-Parser-escape-given,
-    store-impl-Stack-S-new-given
+    store-impl-Stack-S-new-given, store-run_file_name-given
 from Rattle.exo_text_rt.specs.Text use newlines, last_from
-from Rattle.exo_text_rt.specs.Store use decimal
+from Rattle.exo_text_rt.specs.Store use decimal, ascii
+from Rattle.exo_text_rt.types use current-CURRENT_MAGIC
 from Rattle.exo_text_rt.specs.Digits use run_value, run_len
 from Rattle.exo_text_rt.specs.Ids use fnv, varint, ascending, gaps, id_list, rd, last_id, fits64, inter, subset, uni, diff
 from Rattle.exo_text_rt.specs.Run use bytes_lt, Entry, TableOf, keys_of, postings_of, RunData, Valid, Fits, run_bytes, table_from
@@ -195,7 +196,8 @@ verify-match_by_line _ = record {
 
 abbrev pub current-parse_current {𝓁} : current-parse_current-given {𝓁, _}
 current-parse_current = record {
-  loop-k = λ now. (now.k ≤ 8) × (length now.args.bytes.now ≡ 32);
+  loop-k = λ now. (now.k ≤ 8) × (length now.args.bytes.now ≡ 32)
+      × (take now.k now.args.bytes.now ≡ take now.k current-CURRENT_MAGIC);
   loop-k-measure = λ now. 8 - now.k;
 }
 
@@ -294,4 +296,10 @@ abbrev pub store-impl-Stack-S-new {𝓁} : (generics : _) → store-impl-Stack-S
 store-impl-Stack-S-new generics = record {
   loop-shadows = λ now. length now.shadows ≡ now.for-counter;
   loop-i = λ now. (now.i ≤ length now.runs) × (length now.shadows ≡ length now.runs);
+}
+
+-- A run file's name: the digits so far, then the ASCII digits still to come.
+abbrev pub store-run_file_name {𝓁} : store-run_file_name-given {𝓁, _}
+store-run_file_name = record {
+  loop-d = λ now. (now.name ++ now.d-iterator ≡ decimal 20 10000000000000000000 now.args.n) × ascii now.d-iterator;
 }

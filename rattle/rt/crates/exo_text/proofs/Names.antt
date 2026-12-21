@@ -1,0 +1,175 @@
+-- The order of run file names: twenty decimal digits sort, byte by byte, as the numbers
+-- they spell do. They cite no goal.
+
+from Rattle.exo_text_rt.specs.Store use decimal
+from Rattle.exo_text_rt.specs.Run use bytes_lt
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, eqb, false, inl, inr, ltb, refl, true, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌,
+    ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from std.Path use sym, ◌∙◌
+
+-- Comparing the next digit: a smaller one decides, an equal one leaves the rest to decide.
+-- `low` and `tie` are what the digit at the place `p` says about the remainders; for a
+-- literal `p` they are `omega`'s.
+digit-step : (p k : ℕ)
+    → (low : (n m : ℕ) → n % (10 * p) < m % (10 * p) → n / p % 10 ≤ m / p % 10)
+    → (tie : (n m : ℕ) → n % (10 * p) < m % (10 * p) → n / p % 10 ≡ m / p % 10 → n % p < m % p)
+    → (rest : (n m : ℕ) → n % p < m % p → bytes_lt (decimal k (p / 10) n) (decimal k (p / 10) m) ≡ true)
+    → (n m : ℕ) → n % (10 * p) < m % (10 * p) → bytes_lt (decimal (suc k) p n) (decimal (suc k) p m) ≡ true
+digit-step p k low tie rest n m lt =
+  let unfolds : bytes_lt (decimal (suc k) p n) (decimal (suc k) p m)
+      ≡ cond (eqb (48 + n / p % 10) (48 + m / p % 10))
+          (bytes_lt (decimal k (p / 10) n) (decimal k (p / 10) m)) (ltb (48 + n / p % 10) (48 + m / p % 10)) = refl in
+  elim (same_or_not (n / p % 10) (m / p % 10)) [
+    | inl same ↦
+        let e : eqb (48 + n / p % 10) (48 + m / p % 10) ≡ true = grind (same) in
+        unfolds ∙ rw e (rest n m (tie n m lt same))
+    | inr other ↦
+        let le = low n m lt in
+        let e : eqb (48 + n / p % 10) (48 + m / p % 10) ≡ false = grind (other) in
+        let l : ltb (48 + n / p % 10) (48 + m / p % 10) ≡ true = grind (le, other) in
+        unfolds ∙ rw e l
+  ]
+
+no-digits : (n m : ℕ) → n % 1 < m % 1 → bytes_lt (decimal 0 (1 / 10) n) (decimal 0 (1 / 10) m) ≡ true
+no-digits n m lt = absurd (omega only (lt))
+
+-- `low` and `tie` at each place, by `omega`, which reads a literal divisor.
+abbrev low-at : (p : ℕ) → Type 0
+low-at p = (n m : ℕ) → n % (10 * p) < m % (10 * p) → n / p % 10 ≤ m / p % 10
+
+abbrev tie-at : (p : ℕ) → Type 0
+tie-at p = (n m : ℕ) → n % (10 * p) < m % (10 * p) → n / p % 10 ≡ m / p % 10 → n % p < m % p
+
+low0 : low-at 1
+low0 n m lt = omega only (lt)
+tie0 : tie-at 1
+tie0 n m lt e = omega only (lt, e)
+low1 : low-at 10
+low1 n m lt = omega only (lt)
+tie1 : tie-at 10
+tie1 n m lt e = omega only (lt, e)
+low2 : low-at 100
+low2 n m lt = omega only (lt)
+tie2 : tie-at 100
+tie2 n m lt e = omega only (lt, e)
+low3 : low-at 1000
+low3 n m lt = omega only (lt)
+tie3 : tie-at 1000
+tie3 n m lt e = omega only (lt, e)
+low4 : low-at 10000
+low4 n m lt = omega only (lt)
+tie4 : tie-at 10000
+tie4 n m lt e = omega only (lt, e)
+low5 : low-at 100000
+low5 n m lt = omega only (lt)
+tie5 : tie-at 100000
+tie5 n m lt e = omega only (lt, e)
+low6 : low-at 1000000
+low6 n m lt = omega only (lt)
+tie6 : tie-at 1000000
+tie6 n m lt e = omega only (lt, e)
+low7 : low-at 10000000
+low7 n m lt = omega only (lt)
+tie7 : tie-at 10000000
+tie7 n m lt e = omega only (lt, e)
+low8 : low-at 100000000
+low8 n m lt = omega only (lt)
+tie8 : tie-at 100000000
+tie8 n m lt e = omega only (lt, e)
+low9 : low-at 1000000000
+low9 n m lt = omega only (lt)
+tie9 : tie-at 1000000000
+tie9 n m lt e = omega only (lt, e)
+low10 : low-at 10000000000
+low10 n m lt = omega only (lt)
+tie10 : tie-at 10000000000
+tie10 n m lt e = omega only (lt, e)
+low11 : low-at 100000000000
+low11 n m lt = omega only (lt)
+tie11 : tie-at 100000000000
+tie11 n m lt e = omega only (lt, e)
+low12 : low-at 1000000000000
+low12 n m lt = omega only (lt)
+tie12 : tie-at 1000000000000
+tie12 n m lt e = omega only (lt, e)
+low13 : low-at 10000000000000
+low13 n m lt = omega only (lt)
+tie13 : tie-at 10000000000000
+tie13 n m lt e = omega only (lt, e)
+low14 : low-at 100000000000000
+low14 n m lt = omega only (lt)
+tie14 : tie-at 100000000000000
+tie14 n m lt e = omega only (lt, e)
+low15 : low-at 1000000000000000
+low15 n m lt = omega only (lt)
+tie15 : tie-at 1000000000000000
+tie15 n m lt e = omega only (lt, e)
+low16 : low-at 10000000000000000
+low16 n m lt = omega only (lt)
+tie16 : tie-at 10000000000000000
+tie16 n m lt e = omega only (lt, e)
+low17 : low-at 100000000000000000
+low17 n m lt = omega only (lt)
+tie17 : tie-at 100000000000000000
+tie17 n m lt e = omega only (lt, e)
+low18 : low-at 1000000000000000000
+low18 n m lt = omega only (lt)
+tie18 : tie-at 1000000000000000000
+tie18 n m lt e = omega only (lt, e)
+low19 : low-at 10000000000000000000
+low19 n m lt = omega only (lt)
+tie19 : tie-at 10000000000000000000
+tie19 n m lt e = omega only (lt, e)
+
+-- The digits of `n` and `m` below the place `10 * p`, one place at a time.
+abbrev sorted : (k p : ℕ) → Type 0
+sorted k p = (n m : ℕ) → n % (10 * p) < m % (10 * p) → bytes_lt (decimal (suc k) p n) (decimal (suc k) p m) ≡ true
+
+d1 : sorted 0 1
+d1 = digit-step 1 0 low0 tie0 no-digits
+d2 : sorted 1 10
+d2 = digit-step 10 1 low1 tie1 d1
+d3 : sorted 2 100
+d3 = digit-step 100 2 low2 tie2 d2
+d4 : sorted 3 1000
+d4 = digit-step 1000 3 low3 tie3 d3
+d5 : sorted 4 10000
+d5 = digit-step 10000 4 low4 tie4 d4
+d6 : sorted 5 100000
+d6 = digit-step 100000 5 low5 tie5 d5
+d7 : sorted 6 1000000
+d7 = digit-step 1000000 6 low6 tie6 d6
+d8 : sorted 7 10000000
+d8 = digit-step 10000000 7 low7 tie7 d7
+d9 : sorted 8 100000000
+d9 = digit-step 100000000 8 low8 tie8 d8
+d10 : sorted 9 1000000000
+d10 = digit-step 1000000000 9 low9 tie9 d9
+d11 : sorted 10 10000000000
+d11 = digit-step 10000000000 10 low10 tie10 d10
+d12 : sorted 11 100000000000
+d12 = digit-step 100000000000 11 low11 tie11 d11
+d13 : sorted 12 1000000000000
+d13 = digit-step 1000000000000 12 low12 tie12 d12
+d14 : sorted 13 10000000000000
+d14 = digit-step 10000000000000 13 low13 tie13 d13
+d15 : sorted 14 100000000000000
+d15 = digit-step 100000000000000 14 low14 tie14 d14
+d16 : sorted 15 1000000000000000
+d16 = digit-step 1000000000000000 15 low15 tie15 d15
+d17 : sorted 16 10000000000000000
+d17 = digit-step 10000000000000000 16 low16 tie16 d16
+d18 : sorted 17 100000000000000000
+d18 = digit-step 100000000000000000 17 low17 tie17 d17
+d19 : sorted 18 1000000000000000000
+d19 = digit-step 1000000000000000000 18 low18 tie18 d18
+d20 : sorted 19 10000000000000000000
+d20 = digit-step 10000000000000000000 19 low19 tie19 d19
+
+-- Twenty digits of a smaller number sort first.
+pub decimal-order : (n m : ℕ) → n < m → m < 2 ^ 64
+    → bytes_lt (decimal 20 10000000000000000000 n) (decimal 20 10000000000000000000 m) ≡ true
+decimal-order n m lt fits = d20 n m (omega only (lt, fits))
