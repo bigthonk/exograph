@@ -179,29 +179,32 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
   needle (`specs.LineHolds`, `specs.TermHits`): `line_at_matches` is true on such a line
   (`complete`, from `find`'s `complete`), `next_line`'s `inside` puts no line start
   strictly inside a line, and a line has only one end (`end-unique`). A regular
-  expression that `line_pass` runs (one that may match a line end and has no required
-  literals) is complete the same way, under `exo_regex_rt`'s premise that its word
-  assertions take word characters to be ASCII (`specs.AsciiWords`): every line start
-  whose line holds a span, starting at a character boundary of the line, that the
-  pattern matches (`specs.HirMatches` on the lowered tree the `Regex` keeps) is
-  reported. `regex_line_matches` gets that from `find_at_with`'s `complete`, and the
-  line's bounds are character boundaries (`boundary-line-start`, `boundary-line-end`:
-  next to a line feed or a carriage return, or an end of the text), so cutting the line
-  out never fails. Soundness is stated against the compiled program (`specs.Accepts`)
-  and completeness against the tree (`specs.HirMatches`), as `exo_regex_rt` states its
-  own `accepts` and `complete`. `term_pass` routes each term to its pass and carries
-  both clauses. So `match_text` is complete for these terms: on `Some`, every line some
-  term hits is among `matched.lines` (`complete`, `specs.Covers`), and it returns `None`
-  only when some term hits no position at all (`none`). `TermHit` is empty for a regular
-  expression that `whole_pass` or `required_pass` runs, or whose word assertions are
-  Unicode (open goals), so `none` constrains only queries whose every term is a literal
-  or such a line-by-line expression. With the soundness above, a literal's pass reports
-  a line exactly when its needle occurs in it (at a position on it for `needle_pass`,
-  inside the line as `next_line` cuts it for `line_pass`). `Needle::is_match` is true
-  exactly when the needle occurs in the text (`sound`, `complete`). Planting a
-  `term_pass` that sends a line-safe literal to `line_pass` or a regular expression with
-  no required literals to `required_pass`, or a `line_at_matches` or
-  `regex_line_matches` that searches a line from byte 1, fails the build.
+  expression that `line_pass` runs (one that may match a line end and whose `required`
+  list is empty: it has no required literal, or the literal fast path is off) is
+  complete the same way, under `exo_regex_rt`'s premise that its word assertions take
+  word characters to be ASCII (`specs.AsciiWords`): every line start whose line holds a
+  span, starting at a character boundary of the line, that the pattern matches
+  (`specs.HirMatches` on the lowered tree the `Regex` keeps) is reported.
+  `regex_line_matches` gets that from `find_at_with`'s `complete`, and the line's bounds
+  are character boundaries (`boundary-line-start`, `boundary-line-end`: next to a line
+  feed or a carriage return, or an end of the text), so cutting the line out never
+  fails. Soundness is stated against the compiled program (`specs.Accepts`, from
+  `find_at_with`'s `accepts`) and completeness against the tree (`specs.HirMatches`,
+  from its `complete`). Its `pattern` clause would also give soundness against the tree,
+  but that is not carried here (open goals). `term_pass` routes each term to its pass
+  and carries both clauses. So `match_text` is complete for these terms: on `Some`,
+  every line some term hits is among `matched.lines` (`complete`, `specs.Covers`), and
+  it returns `None` only when some term hits no position at all (`none`). `TermHit` is
+  empty for a regular expression that `whole_pass` or `required_pass` runs, or whose
+  word assertions are Unicode (open goals), so `none` constrains only queries whose
+  every term is a literal or such a line-by-line expression. With the soundness above, a
+  literal's pass reports a line exactly when its needle occurs in it (at a position on
+  it for `needle_pass`, inside the line as `next_line` cuts it for `line_pass`).
+  `Needle::is_match` is true exactly when the needle occurs in the text (`sound`,
+  `complete`). Planting a `term_pass` that sends a line-safe literal to `line_pass` or a
+  regular expression with no required literals to `required_pass`, or a
+  `line_at_matches` or `regex_line_matches` that searches a line from byte 1, fails the
+  build.
 - **The needle finds exactly the occurrences of its spellings** (`specs/Needle.antt`,
   `proofs/Needle.antt`). `specs.Occurs needle hay at` says the needle occurs at byte
   `at`: one of its spellings per position, in sequence, each equal to the bytes of
@@ -234,30 +237,32 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
   UTF-8 as its position's spellings (only that each spelling is as long as its first
   byte says). The needle is proved against its own spellings (above).
   The differential tests compare both with the twin.
-- **The match against the expression.** This crate's contracts state what
+- **The match against the expression.** This crate's soundness clauses state what
   `find_at_with`'s `accepts` clause gives: the compiled program accepts the match
   (`specs.Accepts`). `find_at_with` also ensures `pattern`, that the lowered tree the
   `Regex` keeps matches it (`HirMatches`, `exo_regex_rt` NOTES property 13); that clause
-  is not carried into `StartsMatch` or `LineAccepts`, which would need the specs to
-  take the `Regex` rather than its program. What stays open in `exo_regex_rt` is that
+  is not carried into `StartsMatch`, `LineAccepts` or `TermHolds`, which still take
+  the program (`TermHits`, the completeness side, takes the `Regex` and uses
+  `HirMatches`). What stays open in `exo_regex_rt` is that
   the parser and lowering give the tree the pattern's syntax means.
 - **Completeness for the other regular expressions.** Literals and the regular
-  expressions `line_pass` runs are proved complete (above), the latter only for
-  patterns with ASCII word assertions (`specs.AsciiWords`; Unicode word characters
-  stay open in `exo_regex_rt`). The other passes are proved sound, not complete, and
-  `specs.HitAt` is empty for their terms. `whole_pass` would need `find_at_with` to
-  return the leftmost match (no match starting between `at` and the one it returns:
-  it has `complete` for `None` only), since it jumps past the rest of the line of
-  each match it reports. `required_pass` would need that every line the pattern
-  matches in holds one of the term's required literals (`required_literals` has no
-  such spec). That a regex term matches the lines `exo_regex_rt` matches is checked
-  by the owed tests: every generated expression that compiles, on every line, against
-  the twin's independent Rust `exo_regex` engine (and both engines refuse the same
-  expressions). The fast path is checked against the engine through `terms_matching`
-  on every line in the noise test, and for single-literal expressions in the planner
-  test. The differential tests also check it, comparing `match_text` with the twin's
-  on the Rust engine. `terms_matching` (the path and name boost) still decides a regex
-  term with `is_match_with` and proves only its bound.
+  expressions `line_pass` runs are proved complete (above), the latter only for patterns
+  with ASCII word assertions (`specs.AsciiWords`; Unicode word characters stay open in
+  `exo_regex_rt`). The other passes are proved sound, not complete, and `specs.HitAt` is
+  empty for their terms. `whole_pass` would need `find_at_with` to return the leftmost
+  match (no match starting between `at` and the one it returns: it has `complete` for
+  `None` only), since it reports only the line where the returned match starts and
+  searches on from the next line, so a match that starts before the returned one would
+  never be reported. `required_pass` would need that every line the pattern matches in
+  holds one of the term's required literals (`required_literals` has no such spec). That
+  a regex term matches the lines `exo_regex_rt` matches is checked by the owed tests:
+  every generated expression that compiles, on every line, against the twin's
+  independent Rust `exo_regex` engine (and both engines refuse the same expressions).
+  The fast path is checked against the engine through `terms_matching` on every line in
+  the noise test, and for single-literal expressions in the planner test. The
+  differential tests also check it, comparing `match_text` with the twin's on the Rust
+  engine. `terms_matching` (the path and name boost) still decides a regex term with
+  `is_match_with` and proves only its bound.
 - **The search pipeline is proved safe, not correct.** `collect`, `search`,
   `annotate`, `order`, `score_share`, `hits`, `group_counts`, `validate`,
   `text_batch`, `memory_index` and compiling (`Matcher::new`, `with_options`) are
