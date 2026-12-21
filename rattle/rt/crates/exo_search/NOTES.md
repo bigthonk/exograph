@@ -151,9 +151,10 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
   `s ≤ e ≤` the line's length (`specs.LineAccepts`, from `find_at_with`'s `offsets` and
   `accepts`); for a literal there is no spec of the needle, so only the
   line start and end are proved. Each line is tested by `line_at_matches`, which runs
-  `find_at_with` from the line's start where the twin runs `is_match`: both run the
-  same search from the same place and differ only in where they stop, and
-  `is_match_with` has no contract to carry. `next_line` is proved to cut lines that
+  `exo_regex_rt`'s `find_at_with` from the line's start rather than its
+  `is_match_with` (which has no contract to carry); both run the same `vm::search`
+  from the same place and differ only in where they stop (see "Deliberate
+  differences"). `next_line` is proved to cut lines that
   way (`line`: `LineEnd`, and `specs.LineNext`: a next start inside the text is just
   after a line feed, with exactly one line feed more before it), and `line_start` to
   return a line start. `required_pass` carries "every start is a line start"
@@ -234,10 +235,12 @@ All give the same results on the same inputs; the differential tests check it.
   (repository, path) pair becomes a dense rank first (`dense_ranks`). The tests compare
   the orders on 400 searches made to tie.
 - `line_pass` and `required_pass` test a regular expression on a line with
-  `find_at_with` from the line's start (`line_at_matches`) where the twin calls
-  `is_match`, since `is_match_with` has no contract. Both run `exo_regex_rt`'s
-  `vm::search` from the same place; `is_match_with` stops at the first thread that
-  matches, so the two agree on whether there is a match.
+  `exo_regex_rt`'s `find_at_with` from the line's start (`line_at_matches`), where the
+  twin calls `is_match_with` on its Rust `exo_regex` engine, since `exo_regex_rt`'s
+  `is_match_with` has no contract. `exo_regex_rt`'s two run the same `vm::search` from
+  the same place; `is_match_with` stops at the first thread that matches, so they
+  agree on whether there is a match. The owed and differential tests hold the result
+  against the twin's engine.
 - `required_pass` counts the line feeds before a start from the last start counted,
   and from the start of the text should a start come before it; the starts ascend
   (sorted with several literals, found in order with one), so the second never runs.
