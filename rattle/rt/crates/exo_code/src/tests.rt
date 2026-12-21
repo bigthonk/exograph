@@ -8,7 +8,8 @@
 use exo_git::{FileEntry, Kind, MODE_GITLINK, Oid, TreeListing, hash_object};
 
 use crate::codec::{CacheError, decode_record, encode_record};
-use crate::detect::{Lang, ManifestKind, basename, detect_lang, extension_lang, recipe};
+use crate::codec::RULES_VERSION;
+use crate::detect::{Lang, ManifestKind, basename, detect_lang, extension_lang, recipe, shebang_lang};
 use crate::index::{
     BlobSource, Indexed, Inputs, Listed, MemCache, NoCache, RecordCache, blob_id, build, snapshot,
     update,
@@ -17,7 +18,7 @@ use crate::record::{Options, Parse, Record, TextClass, analyze, classify, count_
 use crate::repo::listing_of;
 use crate::report::summary;
 use crate::store::CacheDir;
-use crate::xedge::package_key;
+use crate::xedge::{ROUTE_PROVIDER_CAP, RepoFacts, derive, package_key};
 
 fn lang(name: &str) -> Option<Lang> {
     Lang::from_name(name)
@@ -516,6 +517,7 @@ fn package_names_are_compared_the_way_their_ecosystem_does() {
     assert!(package_key("pypi", "Acme_Pricing") == "acme-pricing");
     assert!(package_key("pypi", "acme.-_pricing") == "acme-pricing");
     assert!(package_key("pypi", "_x__Y_") == "x-y");
+    assert!(package_key("pypi", "Ünï_Code") == "Ünï-code");
     assert!(package_key("cargo", "pricing_core") == "pricing-core");
     assert!(package_key("nuget", "Acme.Core") == "acme.core");
     assert!(package_key("npm", "@Acme/Web") == "@Acme/Web");
@@ -543,4 +545,768 @@ fn two_contents_with_one_short_id_do_not_meet_in_the_graph() {
     assert!(indexed.run.id_collisions == 2);
     assert!(indexed.inputs.files.len() == 1);
     assert!(indexed.inputs.files[0].path == "2.rs");
+}
+
+fn reference_shebang(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.len() < 2 || bytes[0] != b'#' || bytes[1] != b'!' {
+        return None;
+    }
+    let rest = &bytes[2..];
+    let mut end = rest.len();
+    let mut i = 0;
+    while i < rest.len() {
+        if rest[i] == b'\n' {
+            end = i;
+            break;
+        }
+        i += 1;
+    }
+    if end > 256 {
+        end = 256;
+    }
+    let line = match core::str::from_utf8(&rest[..end]) {
+        Ok(line) => line,
+        Err(_) => return None,
+    };
+    let mut words = line.split_whitespace();
+    let first = match words.next() {
+        Some(word) => basename(word),
+        None => return None,
+    };
+    let interpreter = if first != "env" {
+        first
+    } else {
+        let mut found = None;
+        while let Some(word) = words.next() {
+            if !word.starts_with('-') && !word.contains('=') {
+                found = Some(basename(word));
+                break;
+            }
+        }
+        match found {
+            Some(name) => name,
+            None => return None,
+        }
+    };
+    let stem = interpreter.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    if stem == "python" || stem == "pypy" {
+        Some("python")
+    } else if stem == "node" || stem == "nodejs" {
+        Some("javascript")
+    } else if stem == "ruby" {
+        Some("ruby")
+    } else {
+        None
+    }
+}
+
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn shebang_lines_read_as_the_reference_reads_them() {
+    let parts: &[&str] = &[
+        "#!", "/usr/bin/", "env", " ", "\t", "\u{a0}", "\u{2003}", "\u{3000}", "\u{85}", "\u{1680}",
+        "\u{200b}", "python", "python3", "pypy", "node", "nodejs", "ruby", "3.12", ".", "-S", "-",
+        "A=1", "=", "/", "sh", "\n", "\r", "\u{c}", "é", "x", "\u{2028}", "\u{205f}", "\u{202f}",
+    ];
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    let mut n = 0;
+    while n < 20_000 {
+        let mut line = String::from("#!");
+        let mut p = 0;
+        let count = rng.below(8);
+        while p < count {
+            line.push_str(parts[rng.below(parts.len())]);
+            p += 1;
+        }
+        let want = match reference_shebang(line.as_bytes()) {
+            Some(name) => lang(name),
+            None => None,
+        };
+        assert!(shebang_lang(line.as_bytes()) == want);
+        n += 1;
+    }
+    let raw: &[u8] = &[b' ', b'/', b'e', b'n', b'v', 0xc2, 0xa0, 0xe2, 0x80, 0x83, b'r', b'u', b'b', b'y', b'3'];
+    let mut m = 0;
+    while m < 20_000 {
+        let mut line = b"#!".to_vec();
+        let mut p = 0;
+        let count = rng.below(12);
+        while p < count {
+            line.push(raw[rng.below(raw.len())]);
+            p += 1;
+        }
+        let want = match reference_shebang(&line) {
+            Some(name) => lang(name),
+            None => None,
+        };
+        assert!(shebang_lang(&line) == want);
+        m += 1;
+    }
+}
+
+#[unconfined]
+fn sample_records() -> Vec<Record> {
+    let big_python = "import os\n\nclass A(Base):\n    \"\"\"Doc.\"\"\"\n    LIMIT: int = 3\n\n    def m(self, x: int) -> str:\n        return os.path.join(str(x), f\"{helper(x)}\")\n\n\ndef helper(x):\n    return x\n";
+    let mut records = Vec::new();
+    records.push(analyze("src/a.rs", RUST_A, &Options::DEFAULT));
+    records.push(analyze("Cargo.toml", CARGO, &Options::DEFAULT));
+    records.push(analyze("a.py", big_python.as_bytes(), &Options::DEFAULT));
+    records.push(analyze("bin/run", b"#!/usr/bin/env ruby\nputs 1\n", &Options::DEFAULT));
+    records.push(analyze("x.bin", b"\0\0", &Options::DEFAULT));
+    records.push(analyze("empty.rs", b"", &Options::DEFAULT));
+    records.push(Record::not_text(u64::MAX, TextClass::Oversize));
+    records.push(Record::not_text(0, TextClass::Unreadable));
+    let mut odd = analyze("src/a.rs", RUST_A, &Options::DEFAULT);
+    odd.syms[0].local_id = 7;
+    odd.syms[1].kind = String::from("gadget");
+    odd.syms[1].parent = Some(u32::MAX);
+    odd.syms[2].doc_start = Some(u32::MAX);
+    odd.syms[2].end_byte = u32::MAX;
+    odd.refs[1].local_id = 0;
+    odd.refs[0].kind = String::new();
+    odd.refs[0].enclosing = Some(u32::MAX);
+    odd.meta.lines = u64::MAX;
+    odd.deps = analyze("Cargo.toml", CARGO, &Options::DEFAULT).deps;
+    odd.deps[0].local_id = 9;
+    odd.deps[1].line = None;
+    odd.deps[1].scope = Some(String::from("dev"));
+    odd.apis = analyze("api.proto", PROTO, &Options::DEFAULT).apis;
+    odd.apis[0].local_id = 4;
+    odd.apis[1].sym = Some(u32::MAX);
+    odd.apis[1].method = Some(String::from("BREW"));
+    odd.apis[1].line = None;
+    records.push(odd);
+    records.push(analyze("api.proto", PROTO, &Options::DEFAULT));
+    records.push(analyze("srv.py", ROUTES_PY, &Options::DEFAULT));
+    records
+}
+
+fn fnv(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    let mut i = 0;
+    while i < bytes.len() {
+        hash ^= bytes[i] as u64;
+        hash = hash.wrapping_mul(0x00000100000001b3);
+        i += 1;
+    }
+    hash
+}
+
+fn reseal(bytes: &mut [u8]) {
+    let len = (bytes.len() - 32) as u64;
+    let sum = fnv(&bytes[32..]);
+    bytes[16..24].copy_from_slice(&len.to_le_bytes());
+    bytes[24..32].copy_from_slice(&sum.to_le_bytes());
+}
+
+#[unconfined]
+fn same_loaded(got: Option<Record>, want: &Record) -> bool {
+    match got {
+        Some(record) => same_record(&record, want),
+        None => false,
+    }
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn resealed_damage_reaches_the_payload_reader() {
+    let record = analyze("src/a.rs", RUST_A, &Options::DEFAULT);
+    let good = encode_record("ab", &record);
+    let mut other = good.clone();
+    other[0] = b'X';
+    assert!(matches!(decode_record(&other), Err(CacheError::Magic)));
+    let mut other = good.clone();
+    other[8] = 2;
+    assert!(matches!(decode_record(&other), Err(CacheError::Version)));
+    let mut other = good.clone();
+    other[12] ^= 0xff;
+    assert!(matches!(decode_record(&other), Err(CacheError::Rules)));
+    let mut other = good.clone();
+    other[24] ^= 1;
+    assert!(matches!(decode_record(&other), Err(CacheError::Checksum)));
+
+    let mut rng = Rng(0x1234_5678_9abc_def1);
+    let mut accepted = 0;
+    let records = sample_records();
+    let mut r = 0;
+    while r < records.len() {
+        let good = encode_record("ab", &records[r]);
+        let mut n = 0;
+        while n < 4000 {
+            let mut bad = good.clone();
+            let mut flips = 0;
+            let flips_n = 1 + rng.below(3);
+            while flips < flips_n {
+                if bad.len() <= 32 {
+                    break;
+                }
+                let at = 32 + rng.below(bad.len() - 32);
+                let choice = rng.below(4);
+                if choice == 0 {
+                    bad[at] = rng.next() as u8;
+                } else if choice == 1 {
+                    bad[at] = 0xff;
+                } else if choice == 2 {
+                    bad.remove(at);
+                } else {
+                    bad.insert(at, rng.next() as u8);
+                }
+                flips += 1;
+            }
+            if bad.len() >= 32 {
+                reseal(&mut bad);
+                if let Ok((key, found)) = decode_record(&bad) {
+                    accepted += 1;
+                    assert!(encode_record(&key, &found) == bad);
+                }
+            }
+            n += 1;
+        }
+        r += 1;
+    }
+    assert!(accepted > 0);
+
+    let mut at = 32;
+    while at < good.len() {
+        let mut bad = good[..at].to_vec();
+        bad.extend_from_slice(&[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01]);
+        bad.extend_from_slice(&good[at..]);
+        reseal(&mut bad);
+        assert!(is_err_cache(decode_record(&bad)));
+        at += 1;
+    }
+    let payloads: &[&[u8]] = &[
+        &[0x80, 0x00],
+        &[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x02],
+        &[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x81, 0x00],
+        &[0x80],
+        &[],
+    ];
+    let mut p = 0;
+    while p < payloads.len() {
+        let mut bad = good[..32].to_vec();
+        bad.extend_from_slice(payloads[p]);
+        reseal(&mut bad);
+        assert!(is_err_cache(decode_record(&bad)));
+        p += 1;
+    }
+}
+
+#[unconfined]
+fn check_inputs(inputs: &Inputs) {
+    assert!(inputs.oids.len() == inputs.metas.len());
+    assert!(inputs.oids.len() == inputs.facts.len());
+    let mut i = 1;
+    while i < inputs.files.len() {
+        assert!(inputs.files[i - 1].path < inputs.files[i].path);
+        i += 1;
+    }
+    let mut j = 1;
+    while j < inputs.oids.len() {
+        assert!(inputs.oids[j - 1] < inputs.oids[j]);
+        j += 1;
+    }
+}
+
+#[unconfined]
+fn mini_b(source: &mut MemSource) -> Vec<Listed> {
+    let main_b = MAIN_RS.replace("helper(x);", "helper(x);\n    extra();");
+    let mut big = Vec::new();
+    let mut n = 0;
+    while n < 5000 {
+        big.push(b'x');
+        n += 1;
+    }
+    tree(
+        source,
+        &[
+            ("src/main.rs", main_b.as_bytes()),
+            ("src/util.rs", UTIL_RS.as_bytes()),
+            ("src/extra.rs", b"pub fn extra() {}\n"),
+            ("Cargo.toml", MINI_CARGO.as_bytes()),
+            ("py/app.py", APP_PY.as_bytes()),
+            ("lib/helpers.py", HELPERS_PY.as_bytes()),
+            ("bin/start", RUN.as_bytes()),
+            ("web/app.js", b"function f() { return 1; }\n"),
+            ("logo.png", b"\x89PNG\x00\x00binary"),
+            ("latin.txt", b"caf\xe9\n"),
+            ("big.txt", &big),
+            ("README.md", b"# mini\n"),
+        ],
+    )
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn the_order_of_the_file_list_does_not_matter() {
+    let mut source = MemSource::default();
+    let mut files = mini(&mut source);
+    let a = scratch(&mut source, &files, &SMALL);
+    files.reverse();
+    files.swap(1, 5);
+    let b = scratch(&mut source, &files, &SMALL);
+    assert!(a.inputs == b.inputs);
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn an_update_reads_only_new_contents_and_gives_the_bytes_of_a_first_index() {
+    let mut source = MemSource::default();
+    let files_a = mini(&mut source);
+    let files_b = mini_b(&mut source);
+    let a = scratch(&mut source, &files_a, &SMALL);
+    source.reads.clear();
+    source.sizes = 0;
+    let b = update(a.inputs.clone(), &files_b, &mut source, &mut NoCache, &SMALL);
+    check_inputs(&b.inputs);
+    assert!(b.run.extracted == 2);
+    assert!(b.run.reused_previous == 10);
+    assert!(source.reads.len() == 2);
+    assert!(source.sizes == 2);
+    let fresh = scratch(&mut source, &files_b, &SMALL);
+    assert!(b.inputs == fresh.inputs);
+    let graph_b = build(&b.inputs).unwrap();
+    let graph_fresh = build(&fresh.inputs).unwrap();
+    assert!(exo_graph::encode(&graph_b) == exo_graph::encode(&graph_fresh));
+    assert!(summary(&b.inputs) == summary(&fresh.inputs));
+    assert!(exo_graph::encode(&build(&a.inputs).unwrap()) != exo_graph::encode(&graph_b));
+    let back = update(b.inputs, &files_a, &mut source, &mut NoCache, &SMALL);
+    assert!(back.inputs == a.inputs);
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn a_cache_serves_a_second_run_and_a_new_commit() {
+    let mut source = MemSource::default();
+    let files_a = mini(&mut source);
+    let files_b = mini_b(&mut source);
+    let mut cache = MemCache::default();
+    let first = update(Inputs::default(), &files_a, &mut source, &mut cache, &SMALL);
+    assert!(first.run.extracted == 12);
+    assert!(cache.entries.len() == 12);
+    assert!(cache.bytes() > 0);
+    source.reads.clear();
+    let again = update(Inputs::default(), &files_a, &mut source, &mut cache, &SMALL);
+    assert!(again.run.extracted == 0 && again.run.reused_cache == 12);
+    assert!(source.reads.is_empty());
+    assert!(again.inputs == first.inputs);
+    let b = update(Inputs::default(), &files_b, &mut source, &mut cache, &SMALL);
+    assert!(b.run.extracted == 2 && b.run.reused_cache == 10);
+    assert!(b.inputs == scratch(&mut source, &files_b, &SMALL).inputs);
+    assert!(cache.entries.len() == 14);
+    let victim = b.inputs.oids[0];
+    let mut other = Vec::new();
+    let mut e = 0;
+    while e < cache.entries.len() {
+        if cache.entries[e].0 != victim {
+            other = cache.entries[e].1.clone();
+            break;
+        }
+        e += 1;
+    }
+    let mut k = 0;
+    while k < cache.entries.len() {
+        if cache.entries[k].0 == victim {
+            cache.entries[k].1 = other.clone();
+        } else if cache.entries[k].0 == b.inputs.oids[1] {
+            let last = cache.entries[k].1.len() - 1;
+            cache.entries[k].1[last] ^= 1;
+        }
+        k += 1;
+    }
+    let healed = update(Inputs::default(), &files_b, &mut source, &mut cache, &SMALL);
+    assert!(healed.run.extracted == 2 && healed.run.reused_cache == 10);
+    assert!(healed.inputs == b.inputs);
+    let after = update(Inputs::default(), &files_b, &mut source, &mut cache, &SMALL);
+    assert!(after.run.extracted == 0);
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn a_record_is_reused_only_where_the_path_asks_for_the_same_reading() {
+    let mut source = MemSource::default();
+    let script = b"#!/usr/bin/env python3\ndef main():\n    pass\n";
+    let a = tree(&mut source, &[("bin/run", script), ("Cargo.toml", MINI_CARGO.as_bytes()), ("x.rs", b"fn x() {}\n")]);
+    let first = scratch(&mut source, &a, &SMALL);
+    let mut python = 0;
+    let mut m = 0;
+    while m < first.inputs.metas.len() {
+        if first.inputs.metas[m].lang == lang("python") {
+            python += 1;
+        }
+        m += 1;
+    }
+    assert!(python == 1);
+    source.reads.clear();
+    let b = tree(&mut source, &[("tools/go", script), ("sub/Cargo.toml", MINI_CARGO.as_bytes()), ("y.rs", b"fn x() {}\n")]);
+    let moved = update(first.inputs.clone(), &b, &mut source, &mut NoCache, &SMALL);
+    assert!(source.reads.is_empty());
+    assert!(moved.inputs == scratch(&mut source, &b, &SMALL).inputs);
+    source.reads.clear();
+    let c = tree(&mut source, &[("bin/run.rs", script), ("Cargo.toml.bak", MINI_CARGO.as_bytes()), ("x.py", b"fn x() {}\n")]);
+    let renamed = update(first.inputs.clone(), &c, &mut source, &mut NoCache, &SMALL);
+    assert!(source.reads.len() == 3);
+    let fresh = scratch(&mut source, &c, &SMALL);
+    assert!(renamed.inputs == fresh.inputs);
+    assert!(summary(&renamed.inputs).deps == 0);
+    let snap = snapshot(&renamed.inputs);
+    let mut s = 0;
+    let mut saw = false;
+    while s < snap.entries.len() {
+        if snap.entries[s].path == "bin/run.rs" {
+            assert!(snap.entries[s].lang.as_deref() == Some("rust"));
+            saw = true;
+        }
+        s += 1;
+    }
+    assert!(saw);
+    let d = tree(&mut source, &[("b.rs", b"def f():\n    pass\n"), ("a.py", b"def f():\n    pass\n")]);
+    let both = scratch(&mut source, &d, &SMALL);
+    let snap = snapshot(&both.inputs);
+    assert!(snap.entries[0].lang.as_deref() == Some("python"));
+    assert!(snap.entries[1].lang.as_deref() == Some("python"));
+    assert!(both.run.extracted == 1);
+    assert!(build(&both.inputs).unwrap().symbol_count() == 2);
+    let wide = Options { max_text_bytes: 1 << 20 };
+    let files = mini(&mut source);
+    let narrow_run = scratch(&mut source, &files, &SMALL);
+    let widened = update(narrow_run.inputs.clone(), &files, &mut source, &mut NoCache, &wide);
+    assert!(widened.run.extracted == 1);
+    assert!(widened.inputs == scratch(&mut source, &files, &wide).inputs);
+    let tiny = Options { max_text_bytes: 10 };
+    let narrowed = update(widened.inputs, &files, &mut source, &mut NoCache, &tiny);
+    assert!(narrowed.inputs == scratch(&mut source, &files, &tiny).inputs);
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn trouble_with_one_file_is_reported_and_the_run_goes_on() {
+    let mut source = MemSource::default();
+    let mut files = mini(&mut source);
+    let mut broken = files[0].oid;
+    let mut f = 0;
+    while f < files.len() {
+        if files[f].path == "src/util.rs" {
+            broken = files[f].oid;
+        }
+        f += 1;
+    }
+    source.broken.push(broken);
+    let missing = hash_object(Kind::Blob, b"never stored");
+    files.push(Listed { path: String::from("gone.rs"), oid: missing });
+    let mut readme = files[0].clone();
+    let mut r = 0;
+    while r < files.len() {
+        if files[r].path == "README.md" {
+            readme = files[r].clone();
+        }
+        r += 1;
+    }
+    files.push(readme);
+    let mut cache = MemCache::default();
+    let indexed = update(Inputs::default(), &files, &mut source, &mut cache, &SMALL);
+    check_inputs(&indexed.inputs);
+    assert!(indexed.run.duplicate_paths == 1);
+    assert!(indexed.run.errors.len() == 2);
+    let report = summary(&indexed.inputs);
+    assert!(report.unreadable == 2);
+    assert!(report.files == 14);
+    assert!(build(&indexed.inputs).is_ok());
+    assert!(cache.entries.len() == 11);
+    source.broken.clear();
+    let retried = update(indexed.inputs, &files, &mut source, &mut cache, &SMALL);
+    assert!(retried.run.extracted == 1);
+    assert!(retried.run.errors.len() == 1);
+}
+
+#[unconfined]
+fn temp_dir(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("exo_code-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn the_cache_directory_keeps_one_file_per_content() {
+    let root = temp_dir("cache");
+    let record = analyze("src/a.rs", RUST_A, &Options::DEFAULT);
+    let oid = hash_object(Kind::Blob, RUST_A);
+    let other = hash_object(Kind::Blob, CARGO);
+    let mut cache = CacheDir::new(&root);
+    assert!(cache.disk_usage() == (0, 0));
+    assert!(cache.load(&oid).is_none());
+    assert!(cache.misses == 1);
+    cache.save(&oid, &record);
+    cache.save(&oid, &record);
+    assert!(cache.written == 2 && cache.write_errors == 0);
+    assert!(same_loaded(cache.load(&oid), &record));
+    assert!(cache.hits == 1);
+    let bytes = encode_record(&oid.to_hex(), &record);
+    assert!(cache.disk_usage() == (1, bytes.len() as u64));
+    let hex = oid.to_hex();
+    let file = root.join(format!("r{}", RULES_VERSION)).join(&hex[..2]).join(&hex[2..]);
+    assert!(std::fs::read(&file).unwrap() == bytes);
+    let mut second = CacheDir::new(&root);
+    assert!(same_loaded(second.load(&oid), &record));
+    std::fs::write(&file, &bytes[..bytes.len() - 1]).unwrap();
+    assert!(second.load(&oid).is_none());
+    std::fs::write(&file, encode_record(&other.to_hex(), &record)).unwrap();
+    assert!(second.load(&oid).is_none());
+    assert!(second.rejected == 2);
+    second.save(&oid, &record);
+    assert!(same_loaded(second.load(&oid), &record));
+    let blocked = root.join("file");
+    std::fs::write(&blocked, b"x").unwrap();
+    let mut broken = CacheDir::new(&blocked);
+    broken.save(&oid, &record);
+    assert!(broken.written == 0 && broken.write_errors == 1);
+    assert!(broken.load(&oid).is_none());
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn the_pipeline_runs_over_the_cache_directory() {
+    let root = temp_dir("pipeline");
+    let mut source = MemSource::default();
+    let files_a = mini(&mut source);
+    let files_b = mini_b(&mut source);
+    let mut cache = CacheDir::new(&root);
+    let a = update(Inputs::default(), &files_a, &mut source, &mut cache, &SMALL);
+    assert!(a.run.extracted == 12 && cache.written == 12 && cache.misses == 12);
+    let mut cache = CacheDir::new(&root);
+    let b = update(Inputs::default(), &files_b, &mut source, &mut cache, &SMALL);
+    assert!(b.run.extracted == 2 && b.run.reused_cache == 10 && cache.hits == 10);
+    assert!(b.inputs == scratch(&mut source, &files_b, &SMALL).inputs);
+    assert!(cache.disk_usage().0 == 14);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[unconfined]
+fn xedges(repos: &[(&str, &[(&str, &str)])]) -> Vec<String> {
+    let mut facts = Vec::new();
+    let mut r = 0;
+    while r < repos.len() {
+        let mut source = MemSource::default();
+        let mut bytes: Vec<(&str, &[u8])> = Vec::new();
+        let files = repos[r].1;
+        let mut f = 0;
+        while f < files.len() {
+            bytes.push((files[f].0, files[f].1.as_bytes()));
+            f += 1;
+        }
+        let listed = tree(&mut source, &bytes);
+        let indexed = update(Inputs::default(), &listed, &mut source, &mut NoCache, &Options::DEFAULT);
+        facts.push(RepoFacts::from_inputs(repos[r].0, &indexed.inputs));
+        r += 1;
+    }
+    let mut out = Vec::new();
+    let edges = derive(&facts);
+    let mut e = 0;
+    while e < edges.len() {
+        let x = &edges[e];
+        out.push(format!(
+            "{} -> {} {} {} at {}:{} to {}:{} [{} {}]",
+            x.src, x.dst, x.kind, x.name, x.src_path, x.src_line, x.dst_path, x.dst_line, x.resolver, x.tier
+        ));
+        e += 1;
+    }
+    out
+}
+
+const XCORE: &[(&str, &str)] = &[
+    ("Cargo.toml", "[package]\nname = \"pricing-core\"\nversion = \"0.1.0\"\n"),
+    ("py/pyproject.toml", "[project]\nname = \"Acme_Pricing\"\nversion = \"0.1.0\"\n"),
+    ("clients/ts/package.json", "{\n  \"name\": \"@acme/pricing-client\",\n  \"version\": \"0.1.0\"\n}\n"),
+    (
+        "proto/pricing.proto",
+        "syntax = \"proto3\";\npackage pricing;\nservice Pricing {\n  rpc Quote (A) returns (B);\n  rpc Watch (A) returns (B);\n}\n",
+    ),
+    ("proto/money.proto", "syntax = \"proto3\";\nmessage Money { int64 cents = 1; }\n"),
+];
+
+#[test]
+#[unconfined]
+#[partial]
+fn a_required_package_points_at_the_repository_that_provides_it() {
+    let found = xedges(&[
+        ("example.test/acme/core", XCORE),
+        (
+            "example.test/acme/payments",
+            &[(
+                "Cargo.toml",
+                "[package]\nname = \"payments\"\nversion = \"0.3.0\"\n\n[dependencies]\npricing_core = \"0.1\"\nserde = \"1\"\n",
+            )],
+        ),
+        (
+            "example.test/acme/web",
+            &[
+                (
+                    "package.json",
+                    "{\n  \"name\": \"@acme/web\",\n  \"dependencies\": {\n    \"@acme/pricing-client\": \"^0.1.0\",\n    \"react\": \"^18\"\n  }\n}\n",
+                ),
+                ("tools/requirements.txt", "acme-pricing>=0.1\nrequests\n"),
+            ],
+        ),
+    ]);
+    assert!(found.len() == 3);
+    assert!(found[0] == "example.test/acme/payments -> example.test/acme/core package pricing-core at Cargo.toml:6 to Cargo.toml:2 [manifest 1]");
+    assert!(found[1] == "example.test/acme/web -> example.test/acme/core package @acme/pricing-client at package.json:4 to clients/ts/package.json:2 [manifest 1]");
+    assert!(found[2] == "example.test/acme/web -> example.test/acme/core package Acme_Pricing at tools/requirements.txt:1 to py/pyproject.toml:2 [manifest 1]");
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn packages_of_other_ecosystems_and_of_the_same_repository_do_not_match() {
+    let found = xedges(&[
+        (
+            "a",
+            &[
+                ("package.json", "{ \"name\": \"shared\", \"dependencies\": { \"left\": \"1\" } }\n"),
+                ("left/package.json", "{ \"name\": \"left\" }\n"),
+            ],
+        ),
+        ("b", &[("Cargo.toml", "[package]\nname = \"left\"\nversion = \"1.0.0\"\n\n[dependencies]\nshared = \"1\"\n")]),
+    ]);
+    assert!(found.is_empty());
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn a_proto_import_and_a_grpc_method_literal_point_at_the_schema() {
+    let found = xedges(&[
+        ("example.test/acme/core", XCORE),
+        (
+            "example.test/acme/gateway",
+            &[
+                (
+                    "api/gateway.proto",
+                    "syntax = \"proto3\";\nimport \"proto/pricing.proto\";\nimport \"money.proto\";\nimport \"google/protobuf/empty.proto\";\nimport \"local.proto\";\n",
+                ),
+                ("api/local.proto", "syntax = \"proto3\";\n"),
+                (
+                    "client.go",
+                    "package main\n\nfunc quote(cc Conn) error {\n\treturn cc.Invoke(ctx, \"/pricing.Pricing/Quote\", in, out)\n}\n",
+                ),
+            ],
+        ),
+    ]);
+    assert!(found.len() == 3);
+    assert!(found[0] == "example.test/acme/gateway -> example.test/acme/core schema money.proto at api/gateway.proto:3 to proto/money.proto:0 [proto 2]");
+    assert!(found[1] == "example.test/acme/gateway -> example.test/acme/core schema pricing.Pricing at api/gateway.proto:2 to proto/pricing.proto:4 [proto 2]");
+    assert!(found[2] == "example.test/acme/gateway -> example.test/acme/core schema pricing.Pricing/Quote at client.go:4 to proto/pricing.proto:4 [proto 2]");
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn a_client_url_points_at_the_repository_that_serves_the_route() {
+    let api: &[(&str, &str)] = &[
+        (
+            "openapi.yaml",
+            "openapi: 3.0.3\npaths:\n  /v1/payments:\n    post:\n      x: 1\n  /v1/payments/{id}:\n    get:\n      x: 1\n",
+        ),
+        ("app.py", "@app.get(\"/v1/health\")\ndef health():\n    return requests.get(\"http://self.test/v1/health\")\n"),
+    ];
+    let web: &[(&str, &str)] = &[(
+        "src/api.ts",
+        "export async function load(id: string) {\n  await fetch(`/v1/payments/${id}`);\n  await axios.post(\"https://pay.example.test/v1/payments?x=1\");\n  await fetch(\"/v1/unknown\");\n  await fetch(\"/\");\n}\n",
+    )];
+    let found = xedges(&[("example.test/acme/payments", api), ("example.test/acme/web", web)]);
+    assert!(found.len() == 2);
+    assert!(found[0] == "example.test/acme/web -> example.test/acme/payments route /v1/payments at src/api.ts:3 to openapi.yaml:4 [route-literal 4]");
+    assert!(found[1] == "example.test/acme/web -> example.test/acme/payments route /v1/payments/{} at src/api.ts:2 to openapi.yaml:7 [route-literal 4]");
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn a_route_served_by_many_repositories_is_capped() {
+    let server: &[(&str, &str)] = &[("app.py", "@app.get(\"/v1/health\")\ndef health():\n    pass\n")];
+    let client: &[(&str, &str)] = &[("c.py", "def check():\n    requests.get(\"http://x.test/v1/health\")\n")];
+    let names = [
+        "example.test/s/00", "example.test/s/01", "example.test/s/02", "example.test/s/03",
+        "example.test/s/04", "example.test/s/05", "example.test/s/06", "example.test/s/07",
+        "example.test/s/08", "example.test/s/09", "example.test/s/10", "example.test/s/11",
+    ];
+    let mut repos: Vec<(&str, &[(&str, &str)])> = Vec::new();
+    let mut i = 0;
+    while i < names.len() {
+        repos.push((names[i], server));
+        i += 1;
+    }
+    repos.push(("example.test/client", client));
+    let found = xedges(&repos);
+    assert!(found.len() == ROUTE_PROVIDER_CAP);
+    let mut e = 0;
+    while e < found.len() {
+        let prefix = format!("example.test/client -> {} route /v1/health ", names[e]);
+        assert!(found[e].starts_with(&prefix));
+        e += 1;
+    }
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn deriving_in_another_order_gives_the_same_rows() {
+    let repos: &[(&str, &[(&str, &str)])] = &[
+        ("example.test/acme/core", XCORE),
+        (
+            "example.test/acme/payments",
+            &[("Cargo.toml", "[package]\nname = \"payments\"\nversion = \"0.3.0\"\n\n[dependencies]\npricing-core = \"0.1\"\n")],
+        ),
+    ];
+    let first = xedges(repos);
+    let reversed: &[(&str, &[(&str, &str)])] = &[
+        (
+            "example.test/acme/payments",
+            &[("Cargo.toml", "[package]\nname = \"payments\"\nversion = \"0.3.0\"\n\n[dependencies]\npricing-core = \"0.1\"\n")],
+        ),
+        ("example.test/acme/core", XCORE),
+    ];
+    assert!(first.len() == 1);
+    assert!(first == xedges(reversed));
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn no_repositories_and_empty_repositories_give_no_rows() {
+    assert!(xedges(&[]).is_empty());
+    assert!(xedges(&[("a", &[]), ("b", &[("README.md", "# x\n")])]).is_empty());
+    let found = xedges(&[
+        ("a", &[("x/API.PROTO", "package p;\nservice S { rpc M (A) returns (B); }\n")]),
+        ("b", &[("c.proto", "import \"x/API.PROTO\";\n")]),
+    ]);
+    assert!(found.len() == 1);
+    assert!(found[0] == "b -> a schema p.S at c.proto:1 to x/API.PROTO:2 [proto 2]");
 }

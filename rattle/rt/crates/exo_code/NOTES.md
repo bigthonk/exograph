@@ -19,11 +19,16 @@ no contract was weakened to close one, and nothing uses `proved = False`.
   zero byte in the first 8000 bytes. `classify` returns `Oversize` above the limit and
   `Binary` when that scan finds a NUL. `count_lines` is 0 on empty input and at most
   one more than the byte length.
-- The codec reader stays inside its slice. A successful `varint`, `u32`, `text`, or
-  `kind` advances the position. `encode_record` writes at least the 32-byte header.
+- The codec reader stays inside its slice. A successful `varint`, `u32`, `text`,
+  `kind`, `flag`, or `link` advances the position. `encode_record` writes at least the
+  32-byte header.
+- The payload row loops in `Reader::syms`, `refs`, `deps`, and `apis` are `#[total]`.
+  Each successful row advances the reader, and the loop measure is the bytes still
+  unread. Those readers return native rows, whose drop is total. `decode_record`
+  converts them to `exo_graph` rows and stays `#[unconfined]` because dropping those
+  rows may do IO.
 - `decode_record` refuses a short header with `Length`. A successful key is at most 64
-  bytes, and each row list is no longer than the input. The function is `#[unconfined]`
-  because dropping `exo_graph` rows may do IO, so it is not `#[total]`.
+  bytes, and each row list is no longer than the input.
 - `package_key`, `is_proto_path`, and `segments` are total.
 
 ## Open goals
@@ -51,10 +56,13 @@ no contract was weakened to close one, and nothing uses `proved = False`.
 
 ## Tests
 
-`bazel test //rt/crates/exo_code:exo_code_rt_test` runs the ported unit tests and four
-differential tests: detection and classification, analyze and the codec (including
-hostile bytes and a cross decode), `package_key`, and a small pipeline whose encoded
-graphs match.
+`bazel test //rt/crates/exo_code:exo_code_rt_test` runs the twin's unit tests: detection,
+classification, extraction, the codec, the in-memory pipeline, the cache directory, and
+the cross-repository edges. The codec test reseals damaged payloads, so the reader
+behind the header sees hostile counts, lengths, and varints. Four differential tests
+compare detection and classification, analyze and the codec (including resealed hostile
+payloads and a cross decode), `package_key`, and a small pipeline whose encoded graphs
+match.
 
 ## Build
 
@@ -67,5 +75,5 @@ bazel run //rt/crates/exo_code:exo_code_rt.dev
 bazel run //rt/crates/exo_code:exo_code_rt.tests.dev
 ```
 
-The proved build of this crate took 21 seconds on a warm output base. The test target
+The proved build of this crate took 13 seconds on a warm output base. The test target
 passed.

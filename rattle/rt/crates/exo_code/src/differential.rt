@@ -217,7 +217,7 @@ fn differential_analyze_and_codec_match_the_twin() {
             }
         }
     }
-    // Hostile codec inputs.
+    // Hostile codec inputs, including payloads behind a corrected header.
     let hostile: &[&[u8]] = &[
         b"",
         b"EXOFACT\n",
@@ -226,14 +226,97 @@ fn differential_analyze_and_codec_match_the_twin() {
         b"EXOFACT\n\x01\x00\x00\x00\x06\x00\x00\x00",
     ];
     for bytes in hostile {
-        match (decode_record(bytes), exo_code::decode_record(bytes)) {
-            (Ok((nk, nr)), Ok((tk, tr))) => {
-                assert_eq!(nk, tk);
-                assert!(records_agree(&nr, &tr));
-            }
-            (Err(a), Err(b)) => assert!(same_cache_err(a, b), "{bytes:?}"),
-            _ => panic!("hostile decode disagreed"),
+        agree_decode(bytes);
+    }
+    let sample = analyze("src/a.rs", CONTENTS[11], &options);
+    let good = encode_record("ab", &sample);
+    let mut cut = 0;
+    while cut < good.len() {
+        agree_decode(&good[..cut]);
+        cut += 1;
+    }
+    let payloads: &[&[u8]] = &[
+        &[0x80, 0x00],
+        &[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x02],
+        &[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x81, 0x00],
+        &[0x80],
+        &[],
+        &[0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01],
+    ];
+    for payload in payloads {
+        let mut bad = good[..32].to_vec();
+        bad.extend_from_slice(payload);
+        reseal(&mut bad);
+        agree_decode(&bad);
+    }
+    let mut at = 32;
+    while at < good.len() {
+        let mut bad = good[..at].to_vec();
+        bad.extend_from_slice(&[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01]);
+        bad.extend_from_slice(&good[at..]);
+        reseal(&mut bad);
+        agree_decode(&bad);
+        at += 1;
+    }
+    let mut rng = Rng(0x1234_5678_9abc_def1);
+    let mut n = 0;
+    while n < 200 {
+        let mut bad = good.clone();
+        let flips = 1 + rng.below(3);
+        let mut f = 0;
+        while f < flips && bad.len() > 32 {
+            let spot = 32 + rng.below(bad.len() - 32);
+            bad[spot] = rng.next() as u8;
+            f += 1;
         }
+        reseal(&mut bad);
+        agree_decode(&bad);
+        n += 1;
+    }
+}
+
+#[unconfined]
+fn agree_decode(bytes: &[u8]) {
+    match (decode_record(bytes), exo_code::decode_record(bytes)) {
+        (Ok((nk, nr)), Ok((tk, tr))) => {
+            assert_eq!(nk, tk);
+            assert!(records_agree(&nr, &tr));
+        }
+        (Err(a), Err(b)) => assert!(same_cache_err(a, b), "{bytes:?}"),
+        _ => panic!("hostile decode disagreed"),
+    }
+}
+
+fn fnv(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    let mut i = 0;
+    while i < bytes.len() {
+        hash ^= bytes[i] as u64;
+        hash = hash.wrapping_mul(0x00000100000001b3);
+        i += 1;
+    }
+    hash
+}
+
+fn reseal(bytes: &mut [u8]) {
+    let len = (bytes.len() - 32) as u64;
+    let sum = fnv(&bytes[32..]);
+    bytes[16..24].copy_from_slice(&len.to_le_bytes());
+    bytes[24..32].copy_from_slice(&sum.to_le_bytes());
+}
+
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
     }
 }
 

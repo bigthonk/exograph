@@ -2,7 +2,11 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.exo_code_rt.crate.given use
+    codec-api_facts-given,
+    codec-api_rows_dense-given,
     codec-apis_dense-given,
+    codec-dep_facts-given,
+    codec-dep_rows_dense-given,
     codec-deps_dense-given,
     codec-fnv1a-given,
     codec-impl-Reader-a-apis-given,
@@ -19,7 +23,11 @@ from Rattle.exo_code_rt.crate.given use
     codec-put_refs-given,
     codec-put_syms-given,
     codec-put_varint-given,
+    codec-ref_facts-given,
+    codec-ref_rows_dense-given,
     codec-refs_dense-given,
+    codec-sym_facts-given,
+    codec-sym_rows_dense-given,
     codec-syms_dense-given,
     detect-basename-given,
     detect-by_extension-given,
@@ -84,6 +92,50 @@ codec-apis_dense = record {
   loop-i-measure = λ now. length now.apis - now.i;
 }
 
+abbrev pub codec-sym_rows_dense {𝓁} : codec-sym_rows_dense-given {𝓁, _}
+codec-sym_rows_dense = record {
+  loop-i = λ now. now.i ≤ length now.syms.now;
+  loop-i-measure = λ now. length now.syms - now.i;
+}
+
+abbrev pub codec-ref_rows_dense {𝓁} : codec-ref_rows_dense-given {𝓁, _}
+codec-ref_rows_dense = record {
+  loop-i = λ now. now.i ≤ length now.refs.now;
+  loop-i-measure = λ now. length now.refs - now.i;
+}
+
+abbrev pub codec-dep_rows_dense {𝓁} : codec-dep_rows_dense-given {𝓁, _}
+codec-dep_rows_dense = record {
+  loop-i = λ now. now.i ≤ length now.deps.now;
+  loop-i-measure = λ now. length now.deps - now.i;
+}
+
+abbrev pub codec-api_rows_dense {𝓁} : codec-api_rows_dense-given {𝓁, _}
+codec-api_rows_dense = record {
+  loop-i = λ now. now.i ≤ length now.apis.now;
+  loop-i-measure = λ now. length now.apis - now.i;
+}
+
+abbrev pub codec-sym_facts {𝓁} : codec-sym_facts-given {𝓁, _}
+codec-sym_facts = record {
+  loop-i = λ now. (now.i ≤ length now.rows) × (length now.syms ≡ now.i);
+}
+
+abbrev pub codec-ref_facts {𝓁} : codec-ref_facts-given {𝓁, _}
+codec-ref_facts = record {
+  loop-i = λ now. (now.i ≤ length now.rows) × (length now.refs ≡ now.i);
+}
+
+abbrev pub codec-dep_facts {𝓁} : codec-dep_facts-given {𝓁, _}
+codec-dep_facts = record {
+  loop-i = λ now. (now.i ≤ length now.rows) × (length now.deps ≡ now.i);
+}
+
+abbrev pub codec-api_facts {𝓁} : codec-api_facts-given {𝓁, _}
+codec-api_facts = record {
+  loop-i = λ now. (now.i ≤ length now.rows) × (length now.apis ≡ now.i);
+}
+
 abbrev pub codec-put_syms {𝓁} : codec-put_syms-given {𝓁, _}
 codec-put_syms = record {
   loop-n = λ now. now.n ≤ length now.syms.now;
@@ -130,6 +182,7 @@ codec-impl-Reader-a-syms = record {
       (now.self.old.bytes ≡ now.args.self.old.bytes)
       × (length now.syms ≤ now.self.old.at)
       × (now.self.old.at ≤ length now.self.old.bytes.now);
+  loop-i-measure = λ now. length now.self.bytes.now - now.self.at;
 }
 
 abbrev pub codec-impl-Reader-a-refs {𝓁} : codec-impl-Reader-a-refs-given {𝓁, _}
@@ -138,6 +191,7 @@ codec-impl-Reader-a-refs = record {
       (now.self.old.bytes ≡ now.args.self.old.bytes)
       × (length now.refs ≤ now.self.old.at)
       × (now.self.old.at ≤ length now.self.old.bytes.now);
+  loop-i-measure = λ now. length now.self.bytes.now - now.self.at;
 }
 
 abbrev pub codec-impl-Reader-a-deps {𝓁} : codec-impl-Reader-a-deps-given {𝓁, _}
@@ -146,6 +200,7 @@ codec-impl-Reader-a-deps = record {
       (now.self.old.bytes ≡ now.args.self.old.bytes)
       × (length now.deps ≤ now.self.old.at)
       × (now.self.old.at ≤ length now.self.old.bytes.now);
+  loop-i-measure = λ now. length now.self.bytes.now - now.self.at;
 }
 
 abbrev pub codec-impl-Reader-a-apis {𝓁} : codec-impl-Reader-a-apis-given {𝓁, _}
@@ -154,6 +209,7 @@ codec-impl-Reader-a-apis = record {
       (now.self.old.bytes ≡ now.args.self.old.bytes)
       × (length now.apis ≤ now.self.old.at)
       × (now.self.old.at ≤ length now.self.old.bytes.now);
+  loop-i-measure = λ now. length now.self.bytes.now - now.self.at;
 }
 
 abbrev pub codec-le_u32 {𝓁} : codec-le_u32-given {𝓁, _}
