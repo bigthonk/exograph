@@ -246,10 +246,8 @@ module, no axiom.
 10. **Search** (`search.rt`; the twin's `search.rs`). Every hit `search`,
    `search_partial`, `search_with` and a ranking's `page` answer with is `HitOf`
    (`specs/Lib.antt`):
-   - its place is `Shown` and is a note's (`NoteAt`): the note's place for a hit on
-     its title, else the place of the line (with the observation row's line id);
-   - its author is the actor of an author row of a `Visible` vault (`ByOf`): the row
-     at the line's `author` in the note's own vault;
+   - its place is `Shown` and is a note's (`NoteAt`);
+   - its author is the actor of an author row of a `Visible` vault (`ByOf`);
    - its text, at `detailed`, is a run of the bytes bound for the `NoteSeen` note at
      its place, when they are UTF-8 (`TextOf`);
    - its line in full is `LineOf`, and the lines that supersede it are `Shown`.
@@ -406,7 +404,13 @@ No goal is open. What the contracts leave unsaid:
   that a hit's place is that of the note whose text it gives beyond `NoteAt` (the
   place and the text are of one note `id`, which is not tied to the ranking's note);
   the groups' counts; that a key is of the kind `group_by` names (only that it is one
-  of the three); what `Literal` matches. The differential tests compare all of it.
+  of the three); what `Literal` matches; which line a hit's place names (its lines
+  and line id: the code gives the note's place for a title hit, else the line's, with
+  the observation row's line id); that a hit's author is the line's own (the row at
+  its `author` in the note's vault; only an author row of a visible vault). As for
+  `read`, `TextOf` says nothing of the text of a note that is not UTF-8, so for such
+  a note no clause rules out a hit's text from elsewhere; that it is the note's own
+  rests on reading `text_of` and on the tests. The differential tests compare all of it.
 - **Every query module of the twin is ported.** `exo_notes`' `names.rs`, `citing.rs`,
   `readset.rs`, `lines.rs`, `read.rs`, `links.rs` and `search.rs` all have their
   counterparts here (`gate.rs` is `gate.rt`, `snapshot.rt`, `lookups.rt` and
@@ -705,9 +709,11 @@ vaults one of which is not in the index, path globs), with the line filters of
 the same hits (every field, the score to the bit) or the same error. For a third of
 the asks, `rank_with` with budgets of 3, 7 and 100,000 (and partial) gives the same
 `stopped` and count, `sort_by_share` the same scores and order, and `page` at five
-offsets and limits the same hits and `more`. A second test hands `search_with` and
-`search_groups_with` a matcher of its own (a text ending with a string) for both
-crates. 544 searches have hits: 10,814 hits (218 on titles, 388 on source lines,
+offsets and limits the same hits and `more`. For a third of the asks, both crates' `matchers` agree, or fail
+with the same error. A second test hands `search_with` and `search_groups_with` a
+matcher of its own (a text ending with a string) for both crates, with and without a
+word index, with `regex`, `literal` and `words` patterns (so that the caller's
+matchers meet the ranking by terms and the partial rescoring). 544 searches have hits: 10,814 hits (218 on titles, 388 on source lines,
 10,208 on observation lines), 10,388 texts, 10,000 lines in full and 10,208 authors;
 11,362 partial hits, 462 errors, 6,388 groups, 158 scans stopped at their budget and
 464 pages with more. Planted bugs caught: a line's score with half the weight of its words, lines of
@@ -736,7 +742,7 @@ its codec against the twin's.
 | | Lines |
 |---|---|
 | Code (`src/*.rt` without tests) | 6,325 |
-| Tests (`src/tests.rt`, `src/tests/*.rt`) | 3,337 |
+| Tests (`src/tests.rt`, `src/tests/*.rt`) | 3,360 |
 | Specs (`specs/*.antt`) | 463 |
 | Proofs (`proofs/*.antt`) | 1,167 |
 
