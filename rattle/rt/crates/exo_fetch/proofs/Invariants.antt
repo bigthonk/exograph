@@ -4,12 +4,16 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from Rattle.exo_fetch_rt.crate.given use
     names-starts_with-given, names-same-given, names-has_lock_part-given,
     names-is_safe_ref_name-given, names-is_oid-given, names-is_tracked-given,
-    choose-choose_listed-given, choose-has_name-given, text-packed_refs_text-given,
-    layout-head_is_sound-given, layout-space_before-given,
+    names-compare_names-given,
+    choose-choose_listed-given, choose-has_name-given, choose-holds-given,
+    choose-insert_by_name-given, choose-sort_by_name-given, choose-prefixes-given,
+    text-packed_refs_text-given,
+    layout-head_is_sound-given, layout-space_before-given, layout-is_clone_leftover-given,
     repack-merge_count-given, peel_all-given, haves-given
 from Rattle.exo_fetch_rt.specs use
-    all_hex, all_sound, has_name, is_oid, is_tracked, lock_part, packed_lines, packed_text, same, scan,
-    starts_with, wanted, sum, id_of, heads, heads_of, fit
+    all_hex, all_digits, all_sound, clone_leftover, has_name, is_oid, is_tracked, lock_part,
+    packed_lines, packed_text, prefixes_of, same, scan,
+    starts_with, wanted, sum, id_of, heads, heads_of, fit, name_cmp, ordered
 from native.List use take, drop
 from std.List use map
 from Rattle.std.contracts use string-String-read-Hidden
@@ -60,9 +64,45 @@ names-is_tracked = record {
   loop-t = λ now. is_tracked now.tracked.now now.name.now ≡ is_tracked now.t-iterator now.name.now;
 }
 
+abbrev pub names-compare_names {𝓁} : names-compare_names-given {𝓁, _}
+names-compare_names = record {
+  bytes = λ now.
+    (now.i ≤ now.a_len) × (now.i ≤ now.b_len)
+    × (now.a_len ≡ length now.a.now) × (now.b_len ≡ length now.b.now)
+    × (name_cmp now.a.now now.b.now ≡ name_cmp (drop now.i now.a.now) (drop now.i now.b.now));
+  bytes-measure = λ now. now.a_len - now.i;
+}
+
 abbrev pub choose-has_name {𝓁} : choose-has_name-given {𝓁, _}
 choose-has_name = record {
   loop-r = λ now. has_name now.refs.now now.name.now ≡ has_name now.r-iterator now.name.now;
+}
+
+abbrev pub choose-holds {𝓁} : choose-holds-given {𝓁, _}
+choose-holds = record {
+  loop-item = λ now. is_tracked now.items.now now.name.now ≡ is_tracked now.item-iterator now.name.now;
+}
+
+abbrev pub choose-insert_by_name {𝓁} : choose-insert_by_name-given {𝓁, _}
+choose-insert_by_name = record {
+  place = λ now.
+    (now.k ≤ length now.out.old) × (now.out.old ≡ now.args.out.old)
+    × ((b : _) → get_elem? now.out.old now.k ≡ Some b → name_cmp now.r.0 b.0 ≡ 0);
+  place-measure = λ now. now.k;
+}
+
+abbrev pub choose-sort_by_name {𝓁} : choose-sort_by_name-given {𝓁, _}
+choose-sort_by_name = record {
+  loop-r = λ now. ordered now.out × Perm now.args.refs (now.out ++ now.r-iterator);
+}
+
+abbrev pub choose-prefixes {𝓁} : choose-prefixes-given {𝓁, _}
+choose-prefixes = record {
+  loop-name = λ now. prefixes_of now.out now.name-iterator ≡ prefixes_of
+    [ [ 114, 101, 102, 115, 47, 104, 101, 97, 100, 115, 47 ],
+      [ 114, 101, 102, 115, 47, 116, 97, 103, 115, 47 ],
+      [ 114, 101, 102, 115, 47, 110, 111, 116, 101, 115, 47 ] ]
+    now.tracked.now;
 }
 
 abbrev pub text-packed_refs_text {𝓁} : text-packed_refs_text-given {𝓁, _}
@@ -82,7 +122,8 @@ choose-choose_listed = record {
     × (all_sound now.tracked.now now.listed.now ≡ true)
     × ((k : ℕ) (x y : List ℕ × List ℕ × Option (List ℕ)) → k + 1 < now.i →
          get_elem? now.refs k ≡ Some x → get_elem? now.refs (k + 1) ≡ Some y → same x.0 y.0 ≡ false)
-    × ((now.head, now.head_unborn, now.head_detached) ≡ heads_of now.listed.now);
+    × ((now.head, now.head_unborn, now.head_detached) ≡ heads_of now.listed.now)
+    × ordered now.refs;
   twice-measure = λ now. length now.refs - now.i;
 }
 
@@ -93,6 +134,12 @@ layout-head_is_sound = record {
   lead = λ now. (4 ≤ now.i) × (now.i ≤ length now.t.now) × (now.end ≤ length now.text.now);
   lead-measure = λ now. length now.t - now.i;
   loop-c = λ now. now.end ≤ length now.text.now;
+}
+
+abbrev pub layout-is_clone_leftover {𝓁} : layout-is_clone_leftover-given {𝓁, _}
+layout-is_clone_leftover = record {
+  loop-b = λ now.
+    clone_leftover now.file_name.now now.name.now ≡ all_digits now.b-iterator;
 }
 
 abbrev pub layout-space_before {𝓁} : layout-space_before-given {𝓁, _}

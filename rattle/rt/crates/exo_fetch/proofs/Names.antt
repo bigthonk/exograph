@@ -1,0 +1,199 @@
+-- The order of names, insertion that keeps that order, and distinct names of a
+-- strictly rising list. These lemmas cite no goal.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, leb, length, ltb, not, take,
+    true, ℕ, ⊤, ◌+◌, ◌-◌, ◌<◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, inl, inr
+from native.List use get_elem?, take-append-drop
+from std.HLevel use ¬_prop
+from std.List use
+    Mem, Nodup, Pairwise, Perm, eq-or-mem_of_mem-cons, exists_of_mem-map, map, not-mem-nil,
+    perm_middle
+use std.List.Perm
+use std.Logic.Or
+from std.Logic use ∥∥₁_elim, ∥∥₁_map, ∥∥₁_prop
+from std.Bool use false≢true
+from std.Path use ap, refl, subst, sym, ◌∙◌
+from Rattle.exo_fetch_rt.specs use distinct, name_cmp, name_of, ordered, rising, same
+
+abbrev Ref : Type 0
+Ref = List ℕ × List ℕ × Option (List ℕ)
+
+-- ---- name_cmp
+
+-- When one name has run out, the lengths decide.
+pub name_cmp-short : (xs ys : List ℕ) → (length xs ≡ 0) ⊎ (length ys ≡ 0)
+  → name_cmp xs ys ≡ cond (ltb (length xs) (length ys)) 0 (cond (ltb (length ys) (length xs)) 2 1)
+name_cmp-short [] [] h = refl
+name_cmp-short [] (b ∷ ys) h = grind
+name_cmp-short (a ∷ xs) [] h = grind
+name_cmp-short (a ∷ xs) (b ∷ ys) h = elim h [ inl e ↦ absurd (omega (e)) | inr e ↦ absurd (omega (e)) ]
+
+pub name_cmp-self : (xs : List ℕ) → name_cmp xs xs ≡ 1
+name_cmp-self [] = refl
+name_cmp-self (a ∷ xs) = grind (name_cmp-self xs)
+
+pub name_cmp-eq : (xs ys : List ℕ) → name_cmp xs ys ≡ 1 → xs ≡ ys
+name_cmp-eq [] [] h = refl
+name_cmp-eq [] (b ∷ ys) h = absurd (omega (h))
+name_cmp-eq (a ∷ xs) [] h = absurd (omega (h))
+name_cmp-eq (a ∷ xs) (b ∷ ys) h =
+  let tail : name_cmp xs ys ≡ 1 = grind (h) in
+  let head : a ≡ b = grind (h) in
+  let rest : xs ≡ ys = name_cmp-eq xs ys tail in
+  rw (head, rest) refl
+
+-- The comparison is one of 0, 1 and 2.
+pub name_cmp-bound : (xs ys : List ℕ)
+  → (name_cmp xs ys ≡ 0) ⊎ ((name_cmp xs ys ≡ 1) ⊎ (name_cmp xs ys ≡ 2))
+name_cmp-bound [] [] = inr (inl refl)
+name_cmp-bound [] (b ∷ ys) = inl refl
+name_cmp-bound (a ∷ xs) [] = inr (inr refl)
+name_cmp-bound (a ∷ xs) (b ∷ ys) =
+  elim (name_cmp-bound xs ys) [
+    inl z ↦ grind (z)
+  | inr rest ↦ elim rest [ inl z ↦ grind (z) | inr z ↦ grind (z) ]
+  ]
+
+-- Neither first nor equal: second.
+pub name_cmp-flip : (xs ys : List ℕ) → name_cmp xs ys ≢ 0 → name_cmp xs ys ≢ 1 → name_cmp ys xs ≡ 0
+name_cmp-flip [] [] h0 h1 = absurd (h1 refl)
+name_cmp-flip [] (b ∷ ys) h0 h1 = absurd (h0 refl)
+name_cmp-flip (a ∷ xs) [] h0 h1 = refl
+name_cmp-flip (a ∷ xs) (b ∷ ys) h0 h1 = grind (name_cmp-flip xs ys)
+
+pub name_cmp-trans : (xs ys zs : List ℕ) → name_cmp xs ys ≡ 0 → name_cmp ys zs ≡ 0 → name_cmp xs zs ≡ 0
+name_cmp-trans [] [] zs h1 h2 = absurd (omega (h1))
+name_cmp-trans [] (b ∷ ys) [] h1 h2 = absurd (omega (h2))
+name_cmp-trans [] (b ∷ ys) (c ∷ zs) h1 h2 = refl
+name_cmp-trans (a ∷ xs) [] zs h1 h2 = absurd (omega (h1))
+name_cmp-trans (a ∷ xs) (b ∷ ys) [] h1 h2 = absurd (omega (h2))
+name_cmp-trans (a ∷ xs) (b ∷ ys) (c ∷ zs) h1 h2 = grind (name_cmp-trans xs ys zs)
+
+-- If `x` does not come strictly before `y`, then `y` does not come strictly after `x`.
+pub name_cmp-not-after : (xs ys : List ℕ) → name_cmp xs ys ≢ 0 → name_cmp ys xs ≢ 2
+name_cmp-not-after xs ys not0 eq2 =
+  elim (name_cmp-bound xs ys) [
+    inl z ↦ not0 z
+  | inr rest ↦ elim rest [
+      inl eq ↦
+        let same : xs ≡ ys = name_cmp-eq xs ys eq in
+        let self : name_cmp ys xs ≡ 1 = rw same (name_cmp-self ys) in
+        absurd (omega (self, eq2))
+    | inr gt ↦
+        let n1 : name_cmp xs ys ≢ 1 = λ e. absurd (omega (e, gt)) in
+        let flipped : name_cmp ys xs ≡ 0 = name_cmp-flip xs ys not0 n1 in
+        absurd (omega (flipped, eq2))
+    ]
+  ]
+
+pub name_cmp-ne : (xs ys : List ℕ) → xs ≢ ys → name_cmp xs ys ≢ 1
+name_cmp-ne xs ys differ eq = differ (name_cmp-eq xs ys eq)
+
+pub same-self : (zs : List ℕ) → same zs zs ≡ true
+same-self [] = refl
+same-self (a ∷ rest) = grind (same-self rest)
+
+pub same-ne : (xs ys : List ℕ) → same xs ys ≡ false → xs ≢ ys
+same-ne xs ys differ eq =
+  let named : same xs ys ≡ true = subst (λ z. same xs z ≡ true) eq (same-self xs) in
+  absurd (false≢true (sym differ ∙ named))
+
+-- ---- ordered and rising
+
+pub ordered-tail : (a : Ref) (l : List Ref) → ordered (a ∷ l) → ordered l
+ordered-tail a [] h = h
+ordered-tail a (b ∷ rest) h = h.1
+
+pub rising-tail : (a : Ref) (l : List Ref) → rising (a ∷ l) → rising l
+rising-tail a [] h = h
+rising-tail a (b ∷ rest) h = h.1
+
+-- A ref put at `k`, after the names that do not come after its own and before the
+-- names that come after it.
+pub ordered-insert : (l : List Ref) (k : ℕ) (x : Ref) → ordered l → k ≤ length l
+  → ((j : ℕ) (a : Ref) → suc j ≡ k → get_elem? l j ≡ Some a → name_cmp a.0 x.0 ≢ 2)
+  → ((b : Ref) → get_elem? l k ≡ Some b → name_cmp x.0 b.0 ≢ 2)
+  → ordered (take k l ++ x ∷ drop k l)
+ordered-insert [] zero x h le below above = h
+ordered-insert (b ∷ rest) zero x h le below above = (above b refl, h)
+ordered-insert [] (suc k) x h le below above = absurd (omega (le))
+ordered-insert (y ∷ []) (suc zero) x h le below above = (below zero y refl refl, h)
+ordered-insert (y ∷ []) (suc (suc k)) x h le below above = absurd (omega (le))
+ordered-insert (y ∷ b ∷ rest) (suc zero) x h le below above =
+  (below zero y refl refl, (above b refl, h.1))
+ordered-insert (y ∷ z ∷ rest) (suc (suc k)) x h le below above =
+  (h.0, ordered-insert (z ∷ rest) (suc k) x h.1 (omega (le)) (λ j a e g. below (suc j) a (ap suc e) g) above)
+
+-- Putting `x` at `k` permutes `x ∷ l`.
+pub insert-perm : (l : List Ref) (k : ℕ) (x : Ref) → k ≤ length l
+  → Perm (x ∷ l) (take k l ++ x ∷ drop k l)
+insert-perm l k x le =
+  let joined : take k l ++ drop k l ≡ l = take-append-drop k l in
+  let moved : Perm (take k l ++ x ∷ drop k l) (x ∷ (take k l ++ drop k l)) =
+    perm_middle (take k l) (drop k l) in
+  Perm.symm (subst (λ rest. Perm (take k l ++ x ∷ drop k l) (x ∷ rest)) joined moved)
+
+-- The first ref comes strictly before every later one.
+pub rising-head : (a : Ref) (l : List Ref) → rising (a ∷ l)
+  → (j : ℕ) (y : Ref) → get_elem? l j ≡ Some y → name_cmp a.0 y.0 ≡ 0
+rising-head a [] h j y g = absurd cc
+rising-head a (b ∷ rest) h zero y g =
+  let eb : b ≡ y = cc in
+  rw (sym eb) h.0
+rising-head a (b ∷ rest) h (suc j) y g =
+  name_cmp-trans a.0 b.0 y.0 h.0 (rising-head b rest h.1 j y g)
+
+-- A member sits at some index.
+pub mem-index : (l : List Ref) (y : Ref) → Mem y l → ∥ ((j : ℕ) × (get_elem? l j ≡ Some y)) ∥₁
+mem-index [] y mem = absurd (not-mem-nil mem)
+mem-index (x ∷ rest) y mem =
+  Or.elim ∥∥₁_prop (eq-or-mem_of_mem-cons mem)
+    (λ eq. ∣ (zero, grind eq) ∣₁)
+    (λ later. ∥∥₁_map (mem-index rest y later) λ found. (suc found.0, found.1))
+
+-- Ordered neighbours whose names differ rise strictly.
+pub ordered-apart-rising : (l : List Ref) → ordered l
+  → ((k : ℕ) (x y : Ref) → get_elem? l k ≡ Some x → get_elem? l (k + 1) ≡ Some y → same x.0 y.0 ≡ false)
+  → rising l
+ordered-apart-rising [] h apart = h
+ordered-apart-rising (a ∷ []) h apart = h
+ordered-apart-rising (a ∷ b ∷ rest) h apart =
+  let differ : same a.0 b.0 ≡ false = apart zero a b refl refl in
+  let ne : a.0 ≢ b.0 = same-ne a.0 b.0 differ in
+  let n1 : name_cmp a.0 b.0 ≢ 1 = name_cmp-ne a.0 b.0 ne in
+  let n2 : name_cmp a.0 b.0 ≢ 2 = h.0 in
+  let before : name_cmp a.0 b.0 ≡ 0 =
+    elim (name_cmp-bound a.0 b.0) [
+      inl z ↦ z
+    | inr restc ↦ elim restc [ inl z ↦ absurd (n1 z) | inr z ↦ absurd (n2 z) ]
+    ] in
+  (before, ordered-apart-rising (b ∷ rest) h.1
+    (λ k x y gx gy.
+      let plus : suc k + 1 ≡ suc (k + 1) = omega in
+      apart (suc k) x y gx
+        (subst (λ i. get_elem? (a ∷ b ∷ rest) i ≡ Some y) (sym plus) gy)))
+
+-- A strictly rising list has distinct names.
+pub rising-distinct : (l : List Ref) → rising l → distinct l
+rising-distinct [] h = Pairwise.nil
+rising-distinct (a ∷ rest) h =
+  Pairwise.cons
+    (λ name mem.
+      ∥∥₁_elim (exists_of_mem-map {f = name_of} {b = name} {l = rest} mem) (¬_prop {A = a.0 ≡ name})
+        λ found.
+          ∥∥₁_elim (mem-index rest found.0 found.1) (¬_prop {A = a.0 ≡ name}) λ at.
+            let before : name_cmp a.0 found.0.0 ≡ 0 = rising-head a rest h at.0 found.0 at.1 in
+            λ same.
+              let named : found.0.0 ≡ name = found.2 in
+              let eq_name : found.0.0 ≡ a.0 = named ∙ sym same in
+              let cmp : name_cmp a.0 a.0 ≡ 0 = subst (λ n. name_cmp a.0 n ≡ 0) eq_name before in
+              absurd (omega (cmp, name_cmp-self a.0)))
+    (rising-distinct rest (rising-tail a rest h))
+
+-- Neighbours of an ordered list whose names differ: the names are distinct.
+pub ordered-apart-distinct : (l : List Ref) → ordered l
+  → ((k : ℕ) (x y : Ref) → get_elem? l k ≡ Some x → get_elem? l (k + 1) ≡ Some y → same x.0 y.0 ≡ false)
+  → distinct l
+ordered-apart-distinct l ordered apart = rising-distinct l (ordered-apart-rising l ordered apart)

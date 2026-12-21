@@ -6,29 +6,31 @@ The native Rattle rewrite of `//rust/crates/exo_fetch` (issue #10). The crate is
 
 It clones and fetches bare mirrors over git's smart HTTP protocol, in process, as the
 twin does: the same refs, objects, files and error messages (the twin's `NOTES.md` says
-what that is). Objects, packs and the protocol come from `//rust/crates/exo_git`,
-`exo_pack` and `exo_smart` (which brings `exo_tls` and `exo_trust`, listed too). It
-depends on no other stream's `rt` crate.
+what that is). Objects and packs come from `//rt/crates/exo_git:exo_git_rt` and
+`//rt/crates/exo_pack:exo_pack_rt`. The smart protocol stays on `//rust/crates/exo_smart`
+(which brings `exo_tls` and `exo_trust`). `exo_smart_rt` is on main, and this follow-up
+leaves the protocol on the twin, as the stream asked. Confined code cannot call a crate
+whose root is a `.rs` file, so every function that talks to the remote stays
+`#[unconfined]` and `#[partial]`.
 
 ## Layout
 
 | File | What | Kind |
 |---|---|---|
-| `src/names.rt` | ref names git takes, object ids, which listed refs a mirror keeps | total, functional contracts |
-| `src/choose.rt` | which refs a mirror takes (`choose_listed`), where HEAD points (`head_for`), the `ls-refs` prefixes (`prefixes`) | total; functional contracts on `choose_listed` and `head_for` |
+| `src/names.rt` | ref names git takes, object ids, which listed refs a mirror keeps, name order | total, functional contracts |
+| `src/choose.rt` | which refs a mirror takes (`choose_listed`), where HEAD points (`head_for`), the `ls-refs` prefixes (`prefixes`) | total, functional contracts |
 | `src/text.rt` | the text of `packed-refs` | total, functional contract |
 | `src/repack.rt` | `merge_count` (total, proved bound); merging small packs (IO) | mixed |
-| `src/layout.rt` | the mirror's directory checks, `write_new`, clone leftovers | IO; `head_is_sound` and `is_clone_leftover` total |
-| `src/refs.rt` | writing `packed-refs`, HEAD, removing loose refs | IO |
-| `src/connect.rt` | the connectivity check | IO |
+| `src/layout.rt` | the mirror's directory checks, `write_new`, clone leftovers | IO; `head_is_sound`, `space_*` and `is_clone_leftover` total |
+| `src/refs.rt` | writing `packed-refs`, HEAD, removing loose refs | IO; `is_lock_name` total |
+| `src/connect.rt` | the connectivity check | IO; `in_indexed` total |
 | `src/lib.rt` | `ensure`, `fetch`, `update`, `Error`, `Options` | IO |
 | `specs/Lib.antt` | the twins the contracts use | |
-| `proofs/` | loop invariants and measures (`Invariants.antt`), lemmas and answers (`Lib.antt`) | |
+| `proofs/` | loop invariants and measures (`Invariants.antt`), lemmas (`Names.antt`), answers (`Lib.antt`) | |
 
-Everything that calls a Rust-dialect crate or touches files is `#[unconfined]` and
-`#[partial]`: confined code cannot call a crate whose root is a `.rs` file, and file IO is
-unconfined. Those functions are still proved free of undefined behaviour, overflow and
-out-of-bounds access, and carry the contracts below about bounds and the order of steps.
+File IO is unconfined. Those functions are still proved free of undefined behaviour,
+overflow and out-of-bounds access, and carry the contracts below about bounds and the
+order of steps.
 
 ## Proved
 
@@ -53,8 +55,15 @@ out-of-bounds access, and carry the contracts below about bounds and the order o
   `twice-not-distinct`).
 - `choose_listed`, `head`: on `Ok`, `(head, head_unborn, head_detached)` is
   `specs.heads_of listed`, what the listing's HEAD entries say in turn.
-- `choose_listed`, `apart`: on `Ok`, neighbouring refs have different names (the list is
-  sorted, and a name listed twice is refused).
+- `choose_listed`, `apart`: on `Ok`, neighbouring refs have different names.
+- `choose_listed`, `ordered`: on `Ok`, the refs rise strictly by name (`specs.rising`).
+  `sort_by_name` inserts each ref by `compare_names`, which equals `specs.name_cmp`
+  (0 when the first name comes first, 1 when they are equal, 2 when the second comes
+  first; a prefix comes first). The insertion keeps `specs.ordered` and is a permutation
+  of the input (`proofs/Names.antt`).
+- `choose_listed`, `unique`: on `Ok`, `specs.distinct w.refs`. Ordered neighbours whose
+  names differ rise strictly, and a strictly rising list has distinct names
+  (`ordered-apart-distinct`).
 - `peel_all`: on `Ok`, `map id_of refs.new ≡ map id_of refs.old`; filling in peeled ids
   changes no name or id.
 - `commit_refs`, the only caller of `write_refs` in a fetch, requires
@@ -70,13 +79,21 @@ out-of-bounds access, and carry the contracts below about bounds and the order o
   names (`named`); and it is set in each of those cases (`follows`, `unborn`,
   `detached`).
 - `is_safe_ref_name`, `is_oid`, `keeps`, `needs_own_refspec`, `in_kept_namespace`,
-  `starts_with`, `same` (total): each equals its twin in `specs/Lib.antt`.
+  `starts_with`, `same`, `compare_names` (total): each equals its twin in `specs/Lib.antt`.
+- `prefixes` (total): `result ≡ specs.prefixes tracked`, the three kept namespaces and
+  each tracked name that needs its own refspec and is not already listed.
+- `holds` (total): `result ≡ specs.is_tracked items name`.
+- `is_clone_leftover` (total): `result ≡ specs.clone_leftover file_name name`.
+- `is_lock_name` (total): `result ≡ specs.lock_name name`.
 
 **Object writes are bounded.**
 
 - `write_pack` requires `length pack ≤ max_pack_bytes`. Both callers prove it:
   `fetch_objects` checks the fetched pack's length before indexing it, and
   `merge_small_packs` checks the merged pack's.
+- `write_pack` also refuses an index of more than 4294967295 entries before `idx_bytes`,
+  which `exo_pack_rt` requires. `index_pack` already bounds the count by
+  `Limits::max_objects`, a `u32`.
 - `merge_count` (total): `result ≡ specs.merge_count sizes budget`, the longest run of
   packs from the smallest that fits in `budget` (half of `max_pack_bytes`), or 0 when
   fewer than two fit. Also stated on their own: the packs merged add up to at most
@@ -109,35 +126,37 @@ the build fail.
 
 ## Open
 
-- **Distinct names.** On `Ok`, `apart` proves neighbouring names differ, and the library's
-  `sort_unstable` proves the list sorted by the tuple order. That every two names differ
-  (`specs.distinct w.refs`) follows, but proving it needs the lexicographic spec of the
-  derived tuple order and of `String::cmp`; it is not stated as a contract. (The other
-  direction is proved: a `Twice` refusal means the names are not distinct.)
-- **What the Rust-dialect crates do.** `exo_smart`, `exo_pack` and `exo_git` have no
-  functional contracts, so nothing is proved about what `ls-refs` returns, that
-  `index_pack` checks a pack's hashes, that the connectivity walk is complete, or that a
-  pack `exo_smart` returns is within its limit (the native check above is what bounds the
-  write).
+- **HEAD text.** `head_is_sound` is total and proved safe. It has no functional contract:
+  the check trims Unicode White_Space on the bytes, then accepts `ref:` plus a `refs/`
+  name or 40 hex digits. The differential tests compare it with the twin. `space_len`,
+  `space_at` and `space_before` carry bounds only.
+- **`in_indexed`.** Total and proved safe. `exo_pack_rt::Indexed::find` has no functional
+  contract, so this crate states none for the lookup. A git id that is not 20 bytes is
+  treated as absent from the pack.
+- **What the remaining twin does.** `exo_smart` has no functional contracts, so nothing
+  is proved about what `ls-refs` returns, or that a pack `exo_smart` returns is within
+  its limit (the native check above is what bounds the write). `exo_git_rt` and
+  `exo_pack_rt` are the native crates; this crate uses their APIs and does not restate
+  their contracts.
 - **IO.** The file operations (`write_refs`, `remove_loose_refs`, `write_new`, the layout
   checks, merging packs) have no contracts on their effects: Rattle's IO contracts are
   about system calls, and these go through `std::fs`. That `packed-refs` ends up holding
   the text and that the loose refs are gone is tested, not proved.
-- `head_is_sound`, `is_clone_leftover` and `prefixes` are total and proved safe, with no
-  functional contract; the differential tests check them against the twin (`prefixes`
-  through the `ls-refs` requests the scripted tests compare).
 
 ## Differences from the twin
 
 - The ref types are native: a `Ref` is `(name, id as lowercase hex, peeled id as hex)`
   instead of `(String, Oid, Option<Oid>)`, and `Wanted::head_detached` is the hex id.
-  Contracts cannot see into the Rust-dialect `Oid`, and total code cannot call its
+  Contracts cannot see into a foreign `Oid`, and the total core does not call its
   methods. `write_refs` and `packed_refs_text` take `&[Ref]`. `choose` still takes
   exo_smart's `RemoteRef`s; `choose_listed` is the total core over `Listed`.
 - `is_safe_ref_name` and the id check are written here (the twin calls `exo_git`), so
   that `choose_listed` can be total. The `.lock` rule is "no part ends in `.lock`", read
   as a scan instead of `split('/')`; the differential tests compare it with
   `exo_git::is_safe_ref_name` on every string of up to four pieces.
+- Refs are sorted by `compare_names`, insertion sort, instead of `sort_unstable` on the
+  tuple. The order is the same byte order, a prefix first. The differential tests compare
+  the chosen refs with the twin.
 - HEAD's text is checked on its bytes (`head_is_sound`), with Unicode's White_Space
   characters trimmed as `str::trim_end` and `trim_start` trim them, instead of through
   `String::from_utf8_lossy`. The differential tests cover non-ASCII whitespace, bytes that
@@ -145,17 +164,23 @@ the build fail.
 - The two pack size checks above are new. The fetched pack cannot exceed the limit,
   since `exo_smart` stops there; a merged pack over the limit (only if a pack grew between
   listing and reading) is not merged, where the twin would write it.
-- Sets of object ids are keyed by the id's bytes (`HashSet<Vec<u8>>`), since `Oid`
-  implements only the dialect's loose `Eq` and `Hash`.
+- `exo_pack_rt::Oid` is the 20-byte SHA-1 id. `in_indexed` converts a git id with
+  `Oid::from_bytes` and treats any other length as absent.
+- `peel` compares `kind != Kind::Tag`. `exo_git_rt::Kind` is a native enum.
+- Sets of object ids are keyed by the id's bytes (`HashSet<Vec<u8>>`).
 - `Error` and `Options` write their `Debug` out by hand: the derived `Debug` of
-  `FetchError`, `PackError`, `exo_git::Error` and `exo_pack::Limits` may do IO.
+  `FetchError`, `PackError`, `exo_git_rt::Error` and `exo_pack_rt::Limits` may do IO.
 - `ensure` and `fetch` take `C: Connector + Drop`, where the twin takes `C: Connector`:
   type parameters are linear in Rattle, and the connector is dropped with the remote.
 - `connect::check` returns the `Connected` evidence instead of `()`.
+- A pack error's `Display` is `exo_pack_rt`'s text. The twin wraps a git `Corrupt` as
+  `corrupt: …`, so a fetch that fails while indexing can print `the pack is corrupt:
+  corrupt: …`. The differential tests compare `Display` and passed on the recorded cut
+  packs.
 
 ## Tests
 
-`bazel test //rt/crates/exo_fetch:exo_fetch_rt_test`: 17 passed.
+`bazel test //rt/crates/exo_fetch:exo_fetch_rt_test`: passed.
 
 - 6 ported from the twin's `src/tests.rs` (recorded clone and fetch, cut packs, the choice
   of refs, `packed-refs`, foreign entries, links and deep refs), and 2 added: `merge_count`
@@ -183,12 +208,15 @@ The twin's cargo-only `tests/git.rs` (system git) is not ported: Rattle's rules 
 ## Library gaps
 
 - Rattle's `std::fs` has no contracts on its effects, so the file steps are trusted.
-- `exo_git::Kind` implements only the dialect's loose `PartialEq`, so `peel` matches on it.
-- No contract relates a derived tuple `Ord` to its fields' orders (see "Distinct names").
+- `exo_pack_rt::Indexed::find` has no functional contract (see "Open").
+- `exo_smart` is still the Rust-dialect twin, so the protocol calls stay unconfined.
+- Search run for a whitespace trim this crate could cite: `rg 'fn trim'` under `rattle/`
+  finds helpers in other crates (`exo_git`'s `trim_end`, `exo_http`'s `trim_ows`) and no
+  `str::trim` contract. `head_is_sound` stays without a functional twin.
 
 ## Size
 
-The crate is 1,893 lines of library `.rt` (1,535 without comments or blank lines), 236
-of spec, 309 of proof and 1,779 of tests. The library is above the thousand
+The crate is 1,971 lines of library `.rt` (1,600 without comments or blank lines), 286
+of spec, 765 of proof and 1,779 of tests. The library is above the thousand
 lines `CONVENTIONS.md` asks for. If it grows, split the total core (`names`, `choose`,
 `text`, `merge_count`) from the IO shell.

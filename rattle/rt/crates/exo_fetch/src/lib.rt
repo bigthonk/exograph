@@ -14,9 +14,10 @@
 //!
 //! The decisions are total and proved (`names`, `choose`, `text`, `repack::merge_count`):
 //! which refs the mirror takes (exactly the listed branches, tags, notes and tracked
-//! refs, none lost or invented), where HEAD points, the text of `packed-refs`, and the
-//! bounds on what is written. Talking to the remote, reading objects and every file
-//! operation call the Rust-dialect crates or do IO, so those functions are
+//! refs, none lost or invented, and no two with the same name), where HEAD points, the
+//! text of `packed-refs`, and the bounds on what is written. Objects and packs come
+//! from `exo_git_rt` and `exo_pack_rt`. Talking to the remote still calls the
+//! Rust-dialect `exo_smart`, and every file operation does IO, so those functions are
 //! `#[unconfined]` and `#[partial]`; their contracts are about bounds and the order of
 //! steps (`commit_refs` may run only after the connectivity check passed).
 
@@ -44,8 +45,8 @@ pub use refs::{write_head, write_refs};
 pub use repack::{merge_count, merge_small_packs};
 pub use text::packed_refs_text;
 
-use exo_git::{Kind, Oid, Repo};
-use exo_pack::{Indexed, PackError, index_pack};
+use exo_git_rt::{Kind, Oid, Repo};
+use exo_pack_rt::{Indexed, PackError, index_pack};
 use exo_smart::{Connector, FetchError, Remote, RemoteRef};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -63,8 +64,8 @@ const MAX_HAVES: usize = 1000;
 const MAX_PEEL: usize = 64;
 
 /// Why a clone or a fetch failed.
-// `FetchError`, `PackError` and `exo_git::Error` are Rust-dialect types: their derived
-// Debug may do IO, so Debug and Display are written out and unconfined.
+// `FetchError` is a Rust-dialect type, and `exo_git_rt::Error`'s Display is partial, so
+// Debug and Display are written out and unconfined.
 #[partial]
 #[derive(Drop)]
 pub enum Error {
@@ -73,7 +74,7 @@ pub enum Error {
     /// The pack it sent is not sound.
     Pack(PackError),
     /// The mirror could not be read.
-    Git(exo_git::Error),
+    Git(exo_git_rt::Error),
     /// Reading or writing the mirror's files failed.
     Io(String),
     /// The remote or the mirror holds something a mirror may not.
@@ -143,14 +144,13 @@ fn io(what: &str, path: &Path, e: &std::io::Error) -> Error {
 pub struct Options {
     /// The largest pack accepted, in bytes; it is held in memory while it is indexed.
     pub max_pack_bytes: u64,
-    pub pack: exo_pack::Limits,
+    pub pack: exo_pack_rt::Limits,
     /// How many packs a mirror may have before a fetch merges its smaller ones
     /// ([`merge_small_packs`]).
     pub merge_packs_at: usize,
 }
 
-// `exo_pack::Limits`'s derived Debug may do IO, so this one is written out, as the
-// derive would print it.
+// Written out so that Debug stays the twin's text, field for field.
 impl std::fmt::Debug for Options {
     #[unconfined]
     #[partial]
@@ -170,7 +170,7 @@ impl Options {
     /// `gc.autoPackLimit`).
     pub const DEFAULT: Options = Options {
         max_pack_bytes: 2147483648,
-        pack: exo_pack::Limits::DEFAULT,
+        pack: exo_pack_rt::Limits::DEFAULT,
         merge_packs_at: 50,
     };
 }
@@ -307,11 +307,7 @@ fn peel(repo: &mut Repo, oid: &Oid) -> Result<Option<Oid>> {
             Ok(None) => return Err(missing_object(&current)),
             Err(e) => return Err(Error::Git(e)),
         };
-        let is_tag = match kind {
-            Kind::Tag => true,
-            _ => false,
-        };
-        if !is_tag {
+        if kind != Kind::Tag {
             if depth == 0 {
                 return Ok(None);
             }
@@ -556,6 +552,13 @@ fn write_pack(
     // Looked at without following links (`check` refuses links in objects/pack too).
     if layout::is_file(&idx_path) && layout::is_file(&pack_path) {
         return Ok(None);
+    }
+    // `idx_bytes` needs at most 2^32-1 entries; `index_pack` already bounds the count
+    // by `Limits::max_objects`, a `u32`.
+    if indexed.entries.len() > 4294967295 {
+        return Err(Error::Refused(
+            "the pack index would hold more objects than a pack can count".to_string(),
+        ));
     }
     layout::write_new(&dir, &pack_path, pack)?;
     if let Err(e) = layout::write_new(&dir, &idx_path, &indexed.idx_bytes()) {

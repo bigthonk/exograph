@@ -59,7 +59,9 @@ pub fn write_refs(git_dir: &Path, refs: &[Ref], head: Option<&str>) -> Result<()
 }
 
 /// Whether a file name ends in `.lock`.
-fn is_lock_name(name: &[u8]) -> bool {
+fn is_lock_name(name: &[u8]) -> bool
+    ensures { result ≡ specs.lock_name name.now }
+{
     if name.len() < 5 {
         return false;
     }

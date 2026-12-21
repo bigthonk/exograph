@@ -13,7 +13,7 @@ mod differential;
 mod vectors;
 
 use crate::*;
-use exo_git::{Repo, parse_packed_refs};
+use exo_git_rt::{Oid, Repo, parse_packed_refs};
 use exo_smart::{RemoteRef, Url};
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -177,10 +177,10 @@ fn check_peeled(path: &Path) -> usize {
     let mut tags = 0;
     for r in parse_packed_refs(&text).unwrap() {
         let (kind, _) = repo.read_object(&r.oid).unwrap();
-        if kind == exo_git::Kind::Tag {
+        if kind == exo_git_rt::Kind::Tag {
             tags += 1;
             let mut target = r.oid;
-            while repo.read_object(&target).unwrap().0 == exo_git::Kind::Tag {
+            while repo.read_object(&target).unwrap().0 == exo_git_rt::Kind::Tag {
                 target = repo.tag(&target).unwrap().target;
             }
             assert_eq!(r.peeled, Some(target), "{}", r.name);
@@ -203,23 +203,23 @@ fn read_everything(path: &Path) {
     }
     let mut seen = std::collections::HashSet::new();
     while let Some(id) = stack.pop() {
-        if !seen.insert(id) {
+        if !seen.insert(id.as_bytes().to_vec()) {
             continue;
         }
         let (kind, data) = repo.read_object_verified(&id).unwrap();
         match kind {
-            exo_git::Kind::Commit => {
-                let c = exo_git::parse_commit(&data).unwrap();
+            exo_git_rt::Kind::Commit => {
+                let c = exo_git_rt::parse_commit(&data).unwrap();
                 stack.push(c.tree);
                 stack.extend(c.parents);
             }
-            exo_git::Kind::Tree => {
-                for e in exo_git::parse_tree(&data, exo_git::HashKind::Sha1).unwrap() {
+            exo_git_rt::Kind::Tree => {
+                for e in exo_git_rt::parse_tree(&data, exo_git_rt::HashKind::Sha1).unwrap() {
                     stack.push(e.oid);
                 }
             }
-            exo_git::Kind::Tag => stack.push(exo_git::parse_tag(&data).unwrap().target),
-            exo_git::Kind::Blob => {}
+            exo_git_rt::Kind::Tag => stack.push(exo_git_rt::parse_tag(&data).unwrap().target),
+            exo_git_rt::Kind::Blob => {}
         }
     }
     assert!(seen.len() > 10);

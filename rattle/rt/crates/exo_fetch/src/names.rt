@@ -157,3 +157,29 @@ pub fn keeps(tracked: &[String], name: &str) -> bool
 {
     in_kept_namespace(name) || (needs_own_refspec(name) && is_tracked(tracked, name))
 }
+
+/// How two names compare, byte by byte, a prefix first: 0 when `a` comes first, 1 when
+/// they are equal, 2 when `b` comes first. This is the order of `Vec<u8>`'s `cmp`.
+pub fn compare_names(a: &[u8], b: &[u8]) -> u8
+    ensures { result ≡ specs.name_cmp a.now b.now }
+{
+    let a_len = a.len();
+    let b_len = b.len();
+    let mut i = 0;
+    'bytes: while i < a_len && i < b_len {
+        if a[i] < b[i] {
+            return 0;
+        }
+        if a[i] > b[i] {
+            return 2;
+        }
+        i += 1;
+    }
+    if i < b_len {
+        0
+    } else if i < a_len {
+        2
+    } else {
+        1
+    }
+}

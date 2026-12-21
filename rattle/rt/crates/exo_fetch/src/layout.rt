@@ -443,7 +443,9 @@ pub fn write_new(dir: &Path, path: &Path, bytes: &[u8]) -> Result<()> {
 
 /// Whether `file_name` is a temporary clone directory of the mirror `name`:
 /// `<name>.cloning-` followed by one or more digits.
-pub fn is_clone_leftover(file_name: &[u8], name: &[u8]) -> bool {
+pub fn is_clone_leftover(file_name: &[u8], name: &[u8]) -> bool
+    ensures { result ≡ specs.clone_leftover file_name.now name.now }
+{
     if file_name.len() <= name.len() {
         return false;
     }

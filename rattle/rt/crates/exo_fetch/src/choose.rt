@@ -4,7 +4,7 @@
 //! name), and refuses a name git would not take, an id that is not one, and a name that
 //! comes twice.
 
-use crate::names::{is_oid, is_safe_ref_name, keeps, needs_own_refspec, same, starts_with};
+use crate::names::{compare_names, is_oid, is_safe_ref_name, keeps, needs_own_refspec, same, starts_with};
 
 ghost { from std.List use Perm };
 ghost { from native.List use get_elem? };
@@ -80,6 +80,12 @@ pub fn choose_listed(listed: &[Listed], tracked: &[String]) -> Result<Wanted, Re
         (w : types.choose-Wanted) (k : ℕ) (x y : List ℕ × List ℕ × Option (List ℕ)) → result ≡ Ok w →
           get_elem? w.refs k ≡ Some x → get_elem? w.refs (k + 1) ≡ Some y → specs.same x.0 y.0 ≡ false
     }
+    ensures unique {
+        (w : types.choose-Wanted) → result ≡ Ok w → specs.distinct w.refs
+    }
+    ensures ordered {
+        (w : types.choose-Wanted) → result ≡ Ok w → specs.rising w.refs
+    }
 {
     let mut refs: Vec<Ref> = Vec::new();
     let mut head: Option<String> = None;
@@ -118,7 +124,7 @@ pub fn choose_listed(listed: &[Listed], tracked: &[String]) -> Result<Wanted, Re
             refs.push((r.name.clone(), hex.clone(), None));
         }
     }
-    refs.sort_unstable();
+    refs = sort_by_name(refs);
     let mut i = 1;
     'twice: while i < refs.len() {
         if same(refs[i - 1].0.as_bytes(), refs[i].0.as_bytes()) {
@@ -132,6 +138,32 @@ pub fn choose_listed(listed: &[Listed], tracked: &[String]) -> Result<Wanted, Re
         head_unborn,
         head_detached,
     })
+}
+
+/// Puts `r` in its place in `out`, whose names are non-decreasing: after the names
+/// below its own, and after any name equal to its own.
+fn insert_by_name(out: &mut Vec<Ref>, r: Ref)
+    requires { specs.ordered out.old }
+    ensures ordered { specs.ordered out.new }
+    ensures perm { Perm (r ∷ out.old) out.new }
+{
+    let mut k = out.len();
+    'place: while k > 0 && compare_names(r.0.as_bytes(), out[k - 1].0.as_bytes()) == 0 {
+        k -= 1;
+    }
+    out.insert(k, r);
+}
+
+/// `refs` sorted by name, a permutation of the input.
+fn sort_by_name(refs: Vec<Ref>) -> Vec<Ref>
+    ensures perm { Perm refs result }
+    ensures ordered { specs.ordered result }
+{
+    let mut out: Vec<Ref> = Vec::new();
+    for r in refs {
+        insert_by_name(&mut out, r);
+    }
+    out
 }
 
 /// Whether one of `refs` is named `name`.
@@ -186,7 +218,9 @@ pub fn head_for(wanted: &Wanted, cloning: bool) -> Option<String>
 }
 
 /// Whether `items` holds `name`, byte for byte.
-fn holds(items: &[String], name: &str) -> bool {
+fn holds(items: &[String], name: &str) -> bool
+    ensures { result ≡ specs.is_tracked items.now name.now }
+{
     for item in items {
         if same(item.as_bytes(), name.as_bytes()) {
             return true;
@@ -197,7 +231,9 @@ fn holds(items: &[String], name: &str) -> bool {
 
 /// The prefixes `ls-refs` is asked for: the kept namespaces and each tracked ref
 /// elsewhere (a prefix; `choose_listed` keeps only exact names).
-pub fn prefixes(tracked: &[String]) -> Vec<String> {
+pub fn prefixes(tracked: &[String]) -> Vec<String>
+    ensures { result ≡ specs.prefixes tracked.now }
+{
     let mut out: Vec<String> = Vec::new();
     out.push(String::from("refs/heads/"));
     out.push(String::from("refs/tags/"));
