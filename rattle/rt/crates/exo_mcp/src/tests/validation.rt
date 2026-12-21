@@ -8,6 +8,8 @@ use super::{j, jt};
 
 /// What this crate says of a call's arguments: the validated value, or the error body,
 /// as JSON text. The rules run after the schema, on the arguments as given.
+#[partial]
+#[unconfined]
 fn ours(catalog: &crate::schema::Catalog, tool: &str, args: &str) -> String {
     let given = j(args);
     match catalog.validate_arguments(tool, &given) {
@@ -23,6 +25,7 @@ fn ours(catalog: &crate::schema::Catalog, tool: &str, args: &str) -> String {
 }
 
 #[unconfined]
+#[partial]
 fn theirs(catalog: &exo_mcp::Catalog, tool: &str, args: &str) -> String {
     let given = jt(args);
     match catalog.validate_arguments(tool, &given) {
@@ -47,6 +50,8 @@ const STAND_INS: [&str; 25] = [
 
 /// The arguments of `args` with one member taken out, or set to each stand-in, and
 /// with each property of the tool's schema that it lacks added as each stand-in.
+#[partial]
+#[unconfined]
 fn mutations(catalog: &crate::schema::Catalog, tool: &str, args: &str) -> Vec<String> {
     let mut all = Vec::new();
     let value = j(args);
@@ -87,6 +92,7 @@ fn mutations(catalog: &crate::schema::Catalog, tool: &str, args: &str) -> Vec<St
 /// each stand-in: the same validated value, or the same error body, byte for byte.
 #[test]
 #[unconfined]
+#[partial]
 fn validation_matches_the_rust_twin() {
     let mine = crate::schema::Catalog::contract().unwrap();
     let twin = exo_mcp::Catalog::contract().unwrap();
@@ -118,6 +124,7 @@ fn validation_matches_the_rust_twin() {
 /// objects, arrays with no item schema, `enum` on every kind.
 #[test]
 #[unconfined]
+#[partial]
 fn hand_made_schemas_match_the_rust_twin() {
     let schemas = [
         r#"{"type":"number","minimum":0.5,"maximum":1e21}"#,
@@ -160,6 +167,7 @@ fn hand_made_schemas_match_the_rust_twin() {
 /// The catalog: what `tools/list` announces, and each tool's inlined input schema.
 #[test]
 #[unconfined]
+#[partial]
 fn the_catalog_matches_the_rust_twin() {
     let mine = crate::schema::Catalog::contract().unwrap();
     let twin = exo_mcp::Catalog::contract().unwrap();
@@ -182,6 +190,7 @@ fn the_catalog_matches_the_rust_twin() {
 /// own text (NOTES.md).
 #[test]
 #[unconfined]
+#[partial]
 fn bad_contract_files_fail_as_in_the_rust_twin() {
     let files = [
         "not json",
@@ -234,6 +243,7 @@ fn bad_contract_files_fail_as_in_the_rust_twin() {
 /// boundary, then `candidates` cut from the end.
 #[test]
 #[unconfined]
+#[partial]
 fn error_bodies_match_the_rust_twin() {
     let long = "é".repeat(3000);
     let longer = "x".repeat(300_000);

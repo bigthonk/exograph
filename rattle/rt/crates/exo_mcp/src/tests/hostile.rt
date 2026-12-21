@@ -9,6 +9,8 @@ use crate::session::Session;
 use crate::stdio::{End, serve};
 
 #[test]
+#[partial]
+#[unconfined]
 fn huge_ids() {
     let long = "9".repeat(5000);
     let wide = "9".repeat(30);
@@ -24,6 +26,8 @@ fn huge_ids() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn deep_params() {
     // As deep as JSON may be here: 127 open at once.
     let deep = format!("{}{}", "[".repeat(123), "]".repeat(123));
@@ -45,6 +49,8 @@ fn deep_params() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn invalid_utf8_and_other_bytes() {
     let mut input = Vec::new();
     for line in [&b"\xff\xfe\xfd"[..], b"{\"jsonrpc\":\"2.0\",\"id\":\"\xc3\x28\",\"method\":\"ping\"}", b"\x00\x00\x00", b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"\xed\xa0\x80\"}", b"\xef\xbb\xbf\xef\xbb\xbf{}", b"\r\r\r"] {
@@ -65,6 +71,8 @@ fn invalid_utf8_and_other_bytes() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn arguments_meant_to_cost() {
     let many = (0..5000).map(|i| format!(r#""k{i}":{i}"#)).collect::<Vec<_>>().join(",");
     let (field, message) = tool_error(&answer(&format!(r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"status","arguments":{{{many}}}}}}}"#)));
@@ -82,6 +90,8 @@ fn arguments_meant_to_cost() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn a_thousand_sessions() {
     // With the contract's caps, a thousand tries open thirty-two.
     let capped = fixture_with(|_| {});
@@ -119,6 +129,8 @@ fn a_thousand_sessions() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn hostile_headers() {
     let fixture = fixture_with(|_| {});
     let auth = fixture.auth();

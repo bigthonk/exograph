@@ -45,7 +45,7 @@ pub const EXCHANGE_BODY_LIMIT: usize = 16 * 1024;
 /// How long a stopping server waits for the calls it has.
 pub const CALLS_GRACE: Duration = Duration::from_secs(35);
 
-#[derive(Clone, Debug, Drop)]
+#[derive(Clone, Drop)]
 struct Window {
     key: String,
     start: Instant,
@@ -63,7 +63,7 @@ impl Window {
 }
 
 /// Failures counted by key in windows of fixed length.
-#[derive(Clone, Debug, Drop)]
+#[derive(Clone, Drop)]
 pub struct Attempts {
     windows: Vec<Window>,
     limit: u32,
@@ -227,14 +227,14 @@ pub fn whole_seconds(wait: Duration) -> u64 {
 }
 
 /// One issued credential and when its live exchanged credentials expire.
-#[derive(Clone, Debug, Drop)]
+#[derive(Clone, Drop)]
 struct Line {
     top: String,
     expires: Vec<i64>,
 }
 
 /// For each issued credential, when its live exchanged credentials expire.
-#[derive(Clone, Debug, Drop)]
+#[derive(Clone, Drop)]
 pub struct Lines {
     live: Vec<Line>,
     limit: usize,

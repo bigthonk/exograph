@@ -44,6 +44,7 @@ mod serde_cases;
 mod serde_text;
 mod session;
 mod stdio;
+mod transport;
 mod validation;
 
 use exo_access_rt::Caller;
@@ -57,6 +58,8 @@ use crate::session::{CallContext, ServerInfo, Session, ToolResult, Tools};
 pub trait Shown {
     fn value(&self) -> Option<&Value>;
 
+    #[partial]
+    #[unconfined]
     fn shown(&self) -> String {
         match self.value() {
             Some(value) => exo_json_rt::to_string(value),
@@ -64,6 +67,8 @@ pub trait Shown {
         }
     }
 
+    #[partial]
+    #[unconfined]
     fn same(&self, other: &Self) -> bool {
         match (self.value(), other.value()) {
             (Some(a), Some(b)) => a.equals(b),
@@ -74,29 +79,39 @@ pub trait Shown {
 }
 
 impl Shown for Value {
+    #[partial]
+    #[unconfined]
     fn value(&self) -> Option<&Value> {
         Some(self)
     }
 }
 
 impl Shown for &Value {
+    #[partial]
+    #[unconfined]
     fn value(&self) -> Option<&Value> {
         Some(*self)
     }
 }
 
 impl Shown for Option<&Value> {
+    #[partial]
+    #[unconfined]
     fn value(&self) -> Option<&Value> {
         *self
     }
 }
 
 impl Shown for Option<Value> {
+    #[partial]
+    #[unconfined]
     fn value(&self) -> Option<&Value> {
         self.as_ref()
     }
 }
 
+#[partial]
+#[unconfined]
 pub fn j(text: &str) -> Value {
     match exo_json_rt::parse(text) {
         Ok(value) => value,
@@ -105,6 +120,8 @@ pub fn j(text: &str) -> Value {
 }
 
 /// The same text as the twin's value, for the twin's functions.
+#[partial]
+#[unconfined]
 pub fn jt(text: &str) -> exo_json::Value {
     match exo_json::parse(text) {
         Ok(value) => value,
@@ -113,6 +130,8 @@ pub fn jt(text: &str) -> exo_json::Value {
 }
 
 /// The same as [`j`]: the kind [`crate::jsonrpc::decode`] reads.
+#[partial]
+#[unconfined]
 pub fn jr(text: &str) -> exo_json_rt::Value {
     match exo_json_rt::parse(text) {
         Ok(value) => value,
@@ -121,10 +140,14 @@ pub fn jr(text: &str) -> exo_json_rt::Value {
 }
 
 /// An `exo_json_rt` value as compact JSON, for comparing.
+#[partial]
+#[unconfined]
 pub fn text_of(value: Option<&exo_json_rt::Value>) -> Option<String> {
     value.map(exo_json_rt::to_string)
 }
 
+#[partial]
+#[unconfined]
 pub fn server() -> ServerInfo {
     ServerInfo::new("exograph", "0.1.0")
 }
@@ -137,15 +160,21 @@ pub struct Stub {
     pub failing: Option<String>,
 }
 
+#[partial]
+#[unconfined]
 pub fn stub() -> Stub {
     Stub { catalog: Catalog::contract().unwrap(), calls: 0, failing: None }
 }
 
 impl Tools for Stub {
+    #[partial]
+    #[unconfined]
     fn catalog(&self) -> &Catalog {
         &self.catalog
     }
 
+    #[partial]
+    #[unconfined]
     fn call(&mut self, name: &str, args: &Map, caller: Option<&Caller>, context: &CallContext<'_>) -> ToolResult {
         self.calls = self.calls.saturating_add(1);
         if self.failing.as_deref() == Some(name) {
@@ -172,12 +201,16 @@ impl Tools for Stub {
 pub const INIT: &str = r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"claude-code","version":"2.1.332"}}}"#;
 
 /// One line to a session; the lines it answers.
+#[partial]
+#[unconfined]
 pub fn say(state: Session, line: &str, tools: &mut Stub) -> (Session, Vec<String>, Option<String>) {
     let step = crate::stdio::on_line(state, line.as_bytes(), None, tools);
     (step.state, step.out, step.fatal)
 }
 
 /// A session that has been through `initialize`.
+#[partial]
+#[unconfined]
 pub fn opened(tools: &mut Stub) -> Session {
     let (state, out, fatal) = say(Session::new(server()), INIT, tools);
     assert_eq!(out.len(), 1);
@@ -187,6 +220,8 @@ pub fn opened(tools: &mut Stub) -> Session {
 }
 
 /// The one answer to one request on an open session.
+#[partial]
+#[unconfined]
 pub fn answer(line: &str) -> String {
     let mut tools = stub();
     let state = opened(&mut tools);
@@ -197,6 +232,8 @@ pub fn answer(line: &str) -> String {
 }
 
 /// The `structuredContent.error` of a failed tool call's answer: field and message.
+#[partial]
+#[unconfined]
 pub fn tool_error(answer: &str) -> (String, String) {
     let value = j(answer);
     let result = value.get("result").unwrap();
