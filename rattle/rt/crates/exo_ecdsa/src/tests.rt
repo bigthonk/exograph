@@ -1,0 +1,416 @@
+//! The Rust twin's tests (`rattle/rust/crates/exo_ecdsa/src/tests.rs`), ported. They are
+//! in the Rust dialect, so an index or an operator that goes wrong panics and fails the
+//! test, and each function is `#[partial]`, which cancels the crate's `#![total]`.
+
+#![dialect(Rust)]
+
+use crate::field::{Limbs, be_bytes, limbs_of};
+use crate::vectors;
+use crate::*;
+
+#[partial]
+pub fn h(s: &str) -> Vec<u8> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len() / 2 + 1);
+    let mut i = 0;
+    if b.len() % 2 == 1 {
+        out.push(digit(b[0]));
+        i = 1;
+    }
+    while i + 1 < b.len() {
+        out.push(digit(b[i]) * 16 + digit(b[i + 1]));
+        i += 2;
+    }
+    out
+}
+
+#[partial]
+fn digit(c: u8) -> u8 {
+    match c {
+        b'0'..=b'9' => c - b'0',
+        b'a'..=b'f' => c - b'a' + 10,
+        b'A'..=b'F' => c - b'A' + 10,
+        _ => panic!("bad hex digit in a test"),
+    }
+}
+
+#[partial]
+pub fn curve_of(name: &str) -> Curve {
+    match name {
+        "P256" => Curve::P256,
+        "P384" => Curve::P384,
+        _ => panic!("unknown curve"),
+    }
+}
+
+#[partial]
+pub fn key(curve: Curve, s: &str) -> PublicKey {
+    match PublicKey::from_sec1(curve, &h(s)) {
+        Ok(k) => k,
+        Err(_) => panic!("a test key does not load"),
+    }
+}
+
+/// A DER INTEGER of a big-endian magnitude.
+#[partial]
+pub fn der_int(mag: &[u8]) -> Vec<u8> {
+    let mut start = 0;
+    while start + 1 < mag.len() && mag[start] == 0 {
+        start += 1;
+    }
+    let mut body = mag[start..].to_vec();
+    if body.is_empty() {
+        body.push(0);
+    }
+    if body[0] & 0x80 != 0 {
+        body.insert(0, 0);
+    }
+    let mut out = vec![0x02, body.len() as u8];
+    out.extend_from_slice(&body);
+    out
+}
+
+#[partial]
+pub fn der_sig(r: &[u8], s: &[u8]) -> Vec<u8> {
+    let mut body = der_int(r);
+    body.extend_from_slice(&der_int(s));
+    let mut out = vec![0x30, body.len() as u8];
+    out.extend_from_slice(&body);
+    out
+}
+
+/// The SEC 1 encoding of 2 × G on `curve`: a valid key that signed none of the vectors.
+#[partial]
+pub fn two_g(curve: &str) -> Vec<u8> {
+    for (c, k, x, y) in vectors::MULTIPLES {
+        if *c == curve && *k == "2" {
+            let mut out = vec![0x04];
+            out.extend_from_slice(&h(x));
+            out.extend_from_slice(&h(y));
+            return out;
+        }
+    }
+    panic!("no 2G");
+}
+
+pub const P256_N: &str = "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551";
+pub const P384_N: &str = "ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973";
+
+/// The last `len` of the 48 big-endian bytes of a plain number.
+#[partial]
+pub fn tail(a: &Limbs, len: usize) -> Vec<u8> {
+    be_bytes(a)[48 - len..].to_vec()
+}
+
+#[test]
+#[partial]
+fn every_valid_signature_verifies() {
+    for (curve, pk, digest, sig) in vectors::VALID {
+        let k = key(curve_of(curve), pk);
+        assert_eq!(verify(&k, &h(digest), &h(sig)), Ok(()));
+    }
+}
+
+/// Every valid signature fails for another digest, under another key, and with any one
+/// bit flipped (a sample of positions).
+#[test]
+#[partial]
+fn every_change_is_refused() {
+    let bad = Err(EcdsaError::BadSignature);
+    for (curve, pk, digest, sig) in vectors::VALID {
+        let k = key(curve_of(curve), pk);
+        let d = h(digest);
+        let s = h(sig);
+        let mut other = d.clone();
+        other[0] ^= 1;
+        assert_eq!(verify(&k, &other, &s), bad);
+        // A digest change past the curve's size is not seen: the digest is truncated to
+        // the order's length (FIPS 186-5, 6.4.2).
+        if d.len() > curve_of(curve).size() {
+            let mut t = d.clone();
+            let last = t.len() - 1;
+            t[last] ^= 1;
+            assert_eq!(verify(&k, &t, &s), Ok(()));
+        }
+        for pos in [4, s.len() / 2, s.len() - 1] {
+            let mut t = s.clone();
+            t[pos] ^= 0x01;
+            assert_eq!(verify(&k, &d, &t), bad);
+        }
+        let other_key = match PublicKey::from_sec1(curve_of(curve), &two_g(curve)) {
+            Ok(k) => k,
+            Err(_) => panic!("2G does not load"),
+        };
+        assert_eq!(verify(&other_key, &d, &s), bad);
+    }
+}
+
+/// (r, n - s) is also a valid signature; ECDSA verification accepts both, as OpenSSL does.
+#[test]
+#[partial]
+fn the_negated_s_also_verifies() {
+    let k = key(Curve::P256, vectors::P256_KEY);
+    let d = h(vectors::P256_DIGEST);
+    let neg_s = sub_big(&h(P256_N), &h(vectors::P256_S));
+    assert_eq!(verify_raw(&k, &d, &h(vectors::P256_R), &h(vectors::P256_S)), Ok(()));
+    assert_eq!(verify_raw(&k, &d, &h(vectors::P256_R), &neg_s), Ok(()));
+}
+
+#[test]
+#[partial]
+fn r_and_s_out_of_range_are_refused() {
+    let k = key(Curve::P256, vectors::P256_KEY);
+    let d = h(vectors::P256_DIGEST);
+    let r = h(vectors::P256_R);
+    let s = h(vectors::P256_S);
+    let n = h(P256_N);
+    let n_plus_s = add_big(&h(P256_N), &h(vectors::P256_S));
+    let bad = Err(EcdsaError::BadSignature);
+    assert_eq!(verify_raw(&k, &d, &[0], &s), bad);
+    assert_eq!(verify_raw(&k, &d, &r, &[]), bad);
+    assert_eq!(verify_raw(&k, &d, &n, &s), bad);
+    assert_eq!(verify_raw(&k, &d, &r, &n), bad);
+    assert_eq!(verify_raw(&k, &d, &r, &n_plus_s), bad);
+    assert_eq!(verify_raw(&k, &d, &r, &[0xff; 33]), bad);
+    assert_eq!(verify_raw(&k, &d, &r, &[0xff; 60]), bad);
+    assert_eq!(verify(&k, &d, &der_sig(&[0], &s)), bad);
+    // Leading zero bytes are allowed in the raw form.
+    let mut padded_r = vec![0u8; 20];
+    padded_r.extend_from_slice(&r);
+    assert_eq!(verify_raw(&k, &d, &padded_r, &s), Ok(()));
+}
+
+#[test]
+#[partial]
+fn keys_that_are_not_points_on_the_curve_are_refused() {
+    let good = h(vectors::P256_KEY);
+    let mut off = good.clone();
+    off[64] ^= 1;
+    let mut compressed = vec![0x02 | (good[64] & 1)];
+    compressed.extend_from_slice(&good[1..33]);
+    let mut x_is_p = good.clone();
+    x_is_p[1..33].copy_from_slice(&h(
+        "ffffffff00000001000000000000000000000000ffffffffffffffffffffffff",
+    ));
+    let cases: [Vec<u8>; 7] = [
+        off,
+        compressed,
+        vec![0x00],
+        vec![],
+        good[..64].to_vec(),
+        x_is_p,
+        vec![0x04; 97],
+    ];
+    for bytes in cases {
+        assert!(PublicKey::from_sec1(Curve::P256, &bytes).is_err());
+    }
+    assert!(PublicKey::from_sec1(Curve::P384, &good).is_err());
+    assert!(PublicKey::from_sec1(Curve::P256, &good).is_ok());
+    assert_eq!(key(Curve::P256, vectors::P256_KEY).curve(), Curve::P256);
+}
+
+/// Strict DER only: each malformation of a valid signature is refused.
+#[test]
+#[partial]
+fn signatures_that_are_not_strict_der_are_refused() {
+    let k = key(Curve::P256, vectors::P256_KEY);
+    let d = h(vectors::P256_DIGEST);
+    let r = h(vectors::P256_R);
+    let s = h(vectors::P256_S);
+    let good = der_sig(&r, &s);
+    assert_eq!(verify(&k, &d, &good), Ok(()));
+    assert!(parse_signature(&good).is_some());
+
+    let mut trailing = good.clone();
+    trailing.push(0);
+    let mut wrong_tag = good.clone();
+    wrong_tag[0] = 0x31;
+    let mut long_form = vec![0x30, 0x81, good[1]];
+    long_form.extend_from_slice(&good[2..]);
+    // r with a needless leading zero.
+    let mut padded_r = vec![0x02, (r.len() + 1) as u8, 0x00];
+    padded_r.extend_from_slice(&r);
+    if r[0] & 0x80 != 0 {
+        padded_r = vec![0x02, (r.len() + 2) as u8, 0x00, 0x00];
+        padded_r.extend_from_slice(&r);
+    }
+    let mut body = padded_r;
+    body.extend_from_slice(&der_int(&s));
+    let mut needless_zero = vec![0x30, body.len() as u8];
+    needless_zero.extend_from_slice(&body);
+    // r negative.
+    let mut neg_body = vec![0x02, 1, 0x80];
+    neg_body.extend_from_slice(&der_int(&s));
+    let mut negative = vec![0x30, neg_body.len() as u8];
+    negative.extend_from_slice(&neg_body);
+    let mut short_len = good.clone();
+    short_len[1] -= 1;
+    let mut one_integer = vec![0x30, 0];
+    let i = der_int(&r);
+    one_integer[1] = i.len() as u8;
+    one_integer.extend_from_slice(&i);
+    let cases: [Vec<u8>; 8] = [
+        trailing,
+        wrong_tag,
+        long_form,
+        needless_zero,
+        negative,
+        short_len,
+        vec![],
+        one_integer,
+    ];
+    for der in cases {
+        assert_eq!(verify(&k, &d, &der), Err(EcdsaError::BadSignature));
+        assert!(parse_signature(&der).is_none());
+    }
+}
+
+/// k × G against OpenSSL, through the double-scalar path (k × G + 0 × G).
+#[test]
+#[partial]
+fn multiples_of_the_generator() {
+    for (curve, kk, x, y) in vectors::MULTIPLES {
+        let ctx = context(curve_of(curve));
+        let size = curve_of(curve).size();
+        let g = ctx.generator();
+        let point = match ctx.scalar_mul(&h(kk), &g) {
+            Some(point) => point,
+            None => panic!("a test scalar is too long"),
+        };
+        let (ax, ay) = match ctx.affine(&point) {
+            Some(xy) => xy,
+            None => panic!("k G is at infinity"),
+        };
+        assert_eq!(tail(&ax, size), h(x));
+        assert_eq!(tail(&ay, size), h(y));
+    }
+}
+
+#[test]
+#[partial]
+fn addition_special_cases() {
+    for curve in [Curve::P256, Curve::P384] {
+        let ctx = context(curve);
+        let g = ctx.generator();
+        let two_g = ctx.double(&g);
+        assert_eq!(ctx.affine(&ctx.add(&g, &g)), ctx.affine(&two_g));
+        assert!(ctx.is_infinity(&ctx.add(&g, &ctx.negate(&g))));
+        let inf = ctx.infinity();
+        assert_eq!(ctx.affine(&ctx.add(&inf, &g)), ctx.affine(&g));
+        assert_eq!(ctx.affine(&ctx.add(&g, &inf)), ctx.affine(&g));
+        assert!(ctx.is_infinity(&ctx.double(&inf)));
+        // n × G is infinity.
+        let order = match curve {
+            Curve::P256 => h(P256_N),
+            Curve::P384 => h(P384_N),
+        };
+        let ng = match ctx.scalar_mul(&order, &g) {
+            Some(point) => point,
+            None => panic!("n is too long"),
+        };
+        assert!(ctx.is_infinity(&ng));
+        assert_eq!(ctx.affine_x(&ctx.infinity()), None);
+        assert_eq!(ctx.affine(&ctx.infinity()), None);
+    }
+}
+
+/// The constants of `point.rt` are the curves' own: G is on the curve, both moduli are
+/// odd, and the order's length is the curve's size.
+#[test]
+#[partial]
+fn the_constants_load() {
+    for curve in [Curve::P256, Curve::P384] {
+        let ctx = context(curve);
+        let size = curve.size();
+        let g = ctx.generator();
+        let (gx, gy) = match ctx.affine(&g) {
+            Some(xy) => xy,
+            None => panic!("G is at infinity"),
+        };
+        let mut encoded = vec![0x04];
+        encoded.extend_from_slice(&tail(&gx, size));
+        encoded.extend_from_slice(&tail(&gy, size));
+        assert!(PublicKey::from_sec1(curve, &encoded).is_ok());
+        assert_eq!(ctx.p.m[0] & 1, 1);
+        assert_eq!(ctx.n.m[0] & 1, 1);
+        assert_eq!(ctx.size, size);
+        assert_eq!(ctx.p.len(), size);
+        assert_eq!(ctx.n.len(), size);
+    }
+}
+
+/// Field arithmetic by hand: small numbers, inverses, round trips and refusals.
+#[test]
+#[partial]
+fn field_arithmetic() {
+    for curve in [Curve::P256, Curve::P384] {
+        let ctx = context(curve);
+        for f in [ctx.p, ctx.n] {
+            let two = f.small(2);
+            let three = f.small(3);
+            let six = f.small(6);
+            assert_eq!(f.mul(&two, &three), six);
+            assert_eq!(f.add(&three, &three), six);
+            assert_eq!(f.sub(&six, &three), three);
+            assert_eq!(f.sub(&three, &six), f.sub(&[0u64; 6], &three));
+            assert_eq!(f.mul(&f.inverse_prime(&three), &three), f.small(1));
+            assert_eq!(f.inverse_prime(&[0u64; 6]), [0u64; 6]);
+            assert_eq!(f.from_mont(&f.small(77)), [77, 0, 0, 0, 0, 0]);
+            assert_eq!(f.elem(&[0, 0, 0, 5]), Some(f.small(5)));
+            assert_eq!(f.elem(&tail(&f.m, f.len())), None);
+            assert_eq!(f.elem(&[0xff; 49]), None);
+            assert_eq!(f.elem_reduced(&tail(&f.m, f.len())), [0u64; 6]);
+            let (bytes, start) = f.to_be_bytes(&f.small(258));
+            assert_eq!(48 - start, f.len());
+            assert_eq!(bytes[46..].to_vec(), vec![1, 2]);
+        }
+    }
+    assert_eq!(limbs_of(&[1; 49]), None);
+    assert_eq!(limbs_of(&[0; 100]), Some([0u64; 6]));
+    let mut long = vec![0u8; 52];
+    long[4] = 0x80;
+    assert_eq!(limbs_of(&long), Some([0, 0, 0, 0, 0, 0x8000000000000000]));
+}
+
+// Small big-number helpers for building out-of-range values in the tests.
+
+#[partial]
+fn to_bytes(v: &[u8], len: usize) -> Vec<u8> {
+    let mut out = v.to_vec();
+    while out.len() < len {
+        out.insert(0, 0);
+    }
+    out
+}
+
+#[partial]
+pub fn add_big(a: &[u8], b: &[u8]) -> Vec<u8> {
+    let len = a.len().max(b.len()) + 1;
+    let (a, b) = (to_bytes(a, len), to_bytes(b, len));
+    let mut out = vec![0u8; len];
+    let mut carry = 0u16;
+    for i in (0..len).rev() {
+        let t = a[i] as u16 + b[i] as u16 + carry;
+        out[i] = t as u8;
+        carry = t >> 8;
+    }
+    out
+}
+
+#[partial]
+pub fn sub_big(a: &[u8], b: &[u8]) -> Vec<u8> {
+    let len = a.len().max(b.len());
+    let (a, b) = (to_bytes(a, len), to_bytes(b, len));
+    let mut out = vec![0u8; len];
+    let mut borrow = 0i16;
+    for i in (0..len).rev() {
+        let mut t = a[i] as i16 - b[i] as i16 - borrow;
+        borrow = 0;
+        if t < 0 {
+            t += 256;
+            borrow = 1;
+        }
+        out[i] = t as u8;
+    }
+    out
+}

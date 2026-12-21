@@ -1,0 +1,237 @@
+//! Points of P-256 and P-384 (y^2 = x^3 - 3x + b) in Jacobian coordinates: (X, Y, Z)
+//! stands for (X / Z^2, Y / Z^3), and Z = 0 is the point at infinity.
+
+use crate::field::{Field, Limbs, is_zero, limbs_of, same};
+
+// The parameters of SEC 2 (and FIPS 186-5, appendix G.1), as six little-endian limbs.
+// `specs/Ecdsa.antt` states the same numbers, and the build proves that these limbs
+// are those numbers (`params`).
+
+pub const P256_P: Limbs = [0xffffffffffffffff, 0x00000000ffffffff, 0x0000000000000000, 0xffffffff00000001, 0x0000000000000000, 0x0000000000000000];
+pub const P256_B: Limbs = [0x3bce3c3e27d2604b, 0x651d06b0cc53b0f6, 0xb3ebbd55769886bc, 0x5ac635d8aa3a93e7, 0x0000000000000000, 0x0000000000000000];
+pub const P256_GX: Limbs = [0xf4a13945d898c296, 0x77037d812deb33a0, 0xf8bce6e563a440f2, 0x6b17d1f2e12c4247, 0x0000000000000000, 0x0000000000000000];
+pub const P256_GY: Limbs = [0xcbb6406837bf51f5, 0x2bce33576b315ece, 0x8ee7eb4a7c0f9e16, 0x4fe342e2fe1a7f9b, 0x0000000000000000, 0x0000000000000000];
+pub const P256_N: Limbs = [0xf3b9cac2fc632551, 0xbce6faada7179e84, 0xffffffffffffffff, 0xffffffff00000000, 0x0000000000000000, 0x0000000000000000];
+pub const P384_P: Limbs = [0x00000000ffffffff, 0xffffffff00000000, 0xfffffffffffffffe, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff];
+pub const P384_B: Limbs = [0x2a85c8edd3ec2aef, 0xc656398d8a2ed19d, 0x0314088f5013875a, 0x181d9c6efe814112, 0x988e056be3f82d19, 0xb3312fa7e23ee7e4];
+pub const P384_GX: Limbs = [0x3a545e3872760ab7, 0x5502f25dbf55296c, 0x59f741e082542a38, 0x6e1d3b628ba79b98, 0x8eb1c71ef320ad74, 0xaa87ca22be8b0537];
+pub const P384_GY: Limbs = [0x7a431d7c90ea0e5f, 0x0a60b1ce1d7e819d, 0xe9da3113b5f0b8c0, 0xf8f41dbd289a147c, 0x5d9e98bf9292dc29, 0x3617de4a96262c6f];
+pub const P384_N: Limbs = [0xecec196accc52973, 0x581a0db248b0a77a, 0xc7634d81f4372ddf, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff];
+
+/// A curve's constants, plain numbers.
+#[derive(Clone, Copy, Debug)]
+pub struct Params {
+    pub p: Limbs,
+    pub n: Limbs,
+    pub b: Limbs,
+    pub gx: Limbs,
+    pub gy: Limbs,
+    /// The length of a coordinate and of the order, in bytes.
+    pub size: usize,
+}
+
+/// The constants of a curve. Its `ensures` says that they are the numbers of the spec
+/// (`specs/Ecdsa.antt`, from SEC 2), which the build checks by computation.
+pub fn params(which: crate::Curve) -> Params
+    ensures { specs.ParamsAre (specs.which which) result.p result.n result.b result.gx result.gy result.size }
+    ensures short { result.size ≤ 48 }
+{
+    match which {
+        crate::Curve::P256 => Params { p: P256_P, n: P256_N, b: P256_B, gx: P256_GX, gy: P256_GY, size: 32 },
+        crate::Curve::P384 => Params { p: P384_P, n: P384_N, b: P384_B, gx: P384_GX, gy: P384_GY, size: 48 },
+    }
+}
+
+/// A point in Jacobian coordinates, each in Montgomery form modulo p.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Point {
+    pub x: Limbs,
+    pub y: Limbs,
+    pub z: Limbs,
+}
+
+/// A curve's moduli and constants, the constants in Montgomery form.
+#[derive(Clone, Copy, Debug)]
+pub struct Ctx {
+    pub p: Field,
+    pub n: Field,
+    /// The length of a coordinate and of the order, in bytes.
+    pub size: usize,
+    b: Limbs,
+    gx: Limbs,
+    gy: Limbs,
+    ghost short: { size ≤ 48 },
+}
+
+impl Ctx {
+    /// The curve's context.
+    pub fn new(which: crate::Curve) -> Ctx {
+        let k = params(which);
+        let p = Field::new(k.p, k.size);
+        let n = Field::new(k.n, k.size);
+        Ctx { p, n, size: k.size, b: p.to_mont(&k.b), gx: p.to_mont(&k.gx), gy: p.to_mont(&k.gy) }
+    }
+
+    pub fn generator(&self) -> Point {
+        Point { x: self.gx, y: self.gy, z: self.p.small(1) }
+    }
+
+    pub fn infinity(&self) -> Point {
+        Point { x: self.p.small(1), y: self.p.small(1), z: [0u64; 6] }
+    }
+
+    pub fn is_infinity(&self, a: &Point) -> bool {
+        is_zero(&a.z)
+    }
+
+    /// x^3 - 3x + b.
+    fn rhs(&self, x: &Limbs) -> Limbs {
+        let p = &self.p;
+        let x3 = p.mul(&p.mul(x, x), x);
+        let three_x = p.add(&p.add(x, x), x);
+        p.add(&p.sub(&x3, &three_x), &self.b)
+    }
+
+    /// The point of a SEC 1 uncompressed encoding (04 || X || Y), if it is one, with
+    /// both coordinates below p, and on the curve.
+    pub fn decode(&self, bytes: &[u8]) -> Option<Point> {
+        let size = self.size;
+        if bytes.len() != 1 + 2 * size || bytes[0] != 0x04 {
+            return None;
+        }
+        let x = match self.p.elem(&bytes[1..1 + size]) {
+            Some(x) => x,
+            None => return None,
+        };
+        let y = match self.p.elem(&bytes[1 + size..]) {
+            Some(y) => y,
+            None => return None,
+        };
+        if !same(&self.p.mul(&y, &y), &self.rhs(&x)) {
+            return None;
+        }
+        Some(Point { x, y, z: self.p.small(1) })
+    }
+
+    /// 2a (dbl-2001-b, for a = -3). Infinity and points with y = 0 give Z = 0.
+    pub fn double(&self, a: &Point) -> Point {
+        let p = &self.p;
+        let delta = p.mul(&a.z, &a.z);
+        let gamma = p.mul(&a.y, &a.y);
+        let beta = p.mul(&a.x, &gamma);
+        let t = p.mul(&p.sub(&a.x, &delta), &p.add(&a.x, &delta));
+        let alpha = p.add(&p.add(&t, &t), &t);
+        let beta2 = p.add(&beta, &beta);
+        let beta4 = p.add(&beta2, &beta2);
+        let beta8 = p.add(&beta4, &beta4);
+        let x3 = p.sub(&p.mul(&alpha, &alpha), &beta8);
+        let yz = p.add(&a.y, &a.z);
+        let z3 = p.sub(&p.sub(&p.mul(&yz, &yz), &gamma), &delta);
+        let gamma2 = p.mul(&gamma, &gamma);
+        let g2 = p.add(&gamma2, &gamma2);
+        let g4 = p.add(&g2, &g2);
+        let g8 = p.add(&g4, &g4);
+        let y3 = p.sub(&p.mul(&alpha, &p.sub(&beta4, &x3)), &g8);
+        Point { x: x3, y: y3, z: z3 }
+    }
+
+    /// a + b (add-2007-bl), with the cases the formula does not cover: either input at
+    /// infinity, a = b (doubled), and a = -b (infinity).
+    pub fn add(&self, a: &Point, b: &Point) -> Point {
+        if self.is_infinity(a) {
+            return *b;
+        }
+        if self.is_infinity(b) {
+            return *a;
+        }
+        let p = &self.p;
+        let z1z1 = p.mul(&a.z, &a.z);
+        let z2z2 = p.mul(&b.z, &b.z);
+        let u1 = p.mul(&a.x, &z2z2);
+        let u2 = p.mul(&b.x, &z1z1);
+        let s1 = p.mul(&p.mul(&a.y, &b.z), &z2z2);
+        let s2 = p.mul(&p.mul(&b.y, &a.z), &z1z1);
+        let h = p.sub(&u2, &u1);
+        let s_diff = p.sub(&s2, &s1);
+        if is_zero(&h) {
+            if is_zero(&s_diff) {
+                return self.double(a);
+            }
+            return self.infinity();
+        }
+        let h2 = p.add(&h, &h);
+        let i = p.mul(&h2, &h2);
+        let j = p.mul(&h, &i);
+        let r = p.add(&s_diff, &s_diff);
+        let v = p.mul(&u1, &i);
+        let v2 = p.add(&v, &v);
+        let x3 = p.sub(&p.sub(&p.mul(&r, &r), &j), &v2);
+        let s1j = p.mul(&s1, &j);
+        let y3 = p.sub(&p.mul(&r, &p.sub(&v, &x3)), &p.add(&s1j, &s1j));
+        let zs = p.add(&a.z, &b.z);
+        let z3 = p.mul(&p.sub(&p.sub(&p.mul(&zs, &zs), &z1z1), &z2z2), &h);
+        Point { x: x3, y: y3, z: z3 }
+    }
+
+    /// k1 × a + k2 × b, the scalars plain numbers (public), by one pass of doublings over
+    /// both scalars' 384 bits, top first (Shamir's trick).
+    pub fn double_scalar_mul(&self, k1: &Limbs, a: &Point, k2: &Limbs, b: &Point) -> Point {
+        let both = self.add(a, b);
+        let mut acc = self.infinity();
+        for limb in 0..6 {
+            let w1 = k1[5 - limb];
+            let w2 = k2[5 - limb];
+            for k in 0..64 {
+                let shift = 63 - k;
+                acc = self.double(&acc);
+                let x1 = (w1 >> shift) & 1;
+                let x2 = (w2 >> shift) & 1;
+                if x1 == 1 && x2 == 1 {
+                    acc = self.add(&acc, &both);
+                } else if x1 == 1 {
+                    acc = self.add(&acc, a);
+                } else if x2 == 1 {
+                    acc = self.add(&acc, b);
+                }
+            }
+        }
+        acc
+    }
+
+    /// The affine x of a point, a plain number below p, or None at infinity.
+    pub fn affine_x(&self, a: &Point) -> Option<Limbs> {
+        if self.is_infinity(a) {
+            return None;
+        }
+        let p = &self.p;
+        let z_inv = p.inverse_prime(&a.z);
+        Some(p.from_mont(&p.mul(&a.x, &p.mul(&z_inv, &z_inv))))
+    }
+
+    /// The affine (x, y) of a point, plain numbers below p, or None at infinity.
+    pub fn affine(&self, a: &Point) -> Option<(Limbs, Limbs)> {
+        if self.is_infinity(a) {
+            return None;
+        }
+        let p = &self.p;
+        let z_inv = p.inverse_prime(&a.z);
+        let z_inv2 = p.mul(&z_inv, &z_inv);
+        let x = p.mul(&a.x, &z_inv2);
+        let y = p.mul(&a.y, &p.mul(&z_inv2, &z_inv));
+        Some((p.from_mont(&x), p.from_mont(&y)))
+    }
+
+    /// -a.
+    pub fn negate(&self, a: &Point) -> Point {
+        Point { x: a.x, y: self.p.sub(&[0u64; 6], &a.y), z: a.z }
+    }
+
+    /// k × a for a big-endian scalar below 2^384 (for tests: k G against OpenSSL), or None
+    /// for a longer one.
+    pub fn scalar_mul(&self, k: &[u8], a: &Point) -> Option<Point> {
+        match limbs_of(k) {
+            Some(limbs) => Some(self.double_scalar_mul(&limbs, a, &[0u64; 6], a)),
+            None => None,
+        }
+    }
+}

@@ -1,0 +1,919 @@
+-- Known answers: the spec of specs/Ecdsa.antt, computed on the vectors of src/vectors.rt
+-- (OpenSSL's signatures and multiples of G, the Rust twin's record), gives OpenSSL's
+-- answers. Each fact is proved by computation (`refl`); a P-384 multiplication by a
+-- full-size scalar is too long for one declaration, so it is computed in parts of 64
+-- ladder steps, joined by proofs/Ladder.antt. The code gives the same answers on the same
+-- vectors at run time (src/tests.rt, src/differential.rt). Written from src/vectors.rt
+-- by the script that NOTES.md describes.
+
+from Rattle.exo_ecdsa_rt.crate.proofs.Ladder use run-part, verifies-by
+from Rattle.exo_ecdsa_rt.specs.Ecdsa use
+    Ladder, accepts, add, affine, base, base_x, base_y, be, infinity, key_of, ladder, mul,
+    on_curve, order, p256, p384, result, run, u1, u2, verifies_key, verifies_raw
+from Prim.Native.Nat use ℕ
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+-- ---- The curves: each base point is on its curve, and n G is the point at infinity.
+
+pub base-on-p256 : on_curve p256 (base_x p256) (base_y p256) ≡ true
+base-on-p256 = refl
+
+pub base-on-p384 : on_curve p384 (base_x p384) (base_y p384) ≡ true
+base-on-p384 = refl
+
+pub order-of-p256 : mul p256 (order p256) (base p256) ≡ infinity
+order-of-p256 = refl
+
+abbrev order-of-p384-parts-state-0 : Ladder
+order-of-p384-parts-state-0 = ladder 0xffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973 (base p384) infinity
+
+abbrev order-of-p384-parts-state-1 : Ladder
+order-of-p384-parts-state-1 = (ladder 0xffffffffffffffffffffffffffffffffffffffffffffff (affine 0x3dc56a32127f8c4ff9bc786c01f2318d49baf2960df0fafe9ef815283933f3e96b258ca2371da833794a459a6c91ad26 0xea9ec23dcfc82f759a7eaf3243b2cbdc2103c6a0c8acaf2428c3a32cd1b32a37a42f9dde468e6a05329b33e950c23814) (affine 0xb48a82733d7268f2bfcff89ec3d7fd4a040dc2d4ac5c8e238a2dcf49bf9ebc089af7a6514370e5b32c5bb5f3fa8bf3f 0x53c39cbf88daf2374df5aa4cd2f5db752b4a9d083a201920e7bc6d455bfe9054826159fa8b36cd4e4f6773caaf4a84b8))
+
+abbrev order-of-p384-parts-state-2 : Ladder
+order-of-p384-parts-state-2 = (ladder 0x0 (affine 0x7fbbe67cf514dae509e7ad61d6c96f1b9f1383e8a5127bf67eb2ff3937d205ceb499e34b12f8e1fad8ed2ff2a7dc885c 0xc75541a0a3564622aebe5a2780b5e4a2a6509a52cc20642371038419011a1ce20ad078a216293457bfe7d204fbc853f) infinity)
+
+pub order-of-p384-parts-part-0 : run p384 200 order-of-p384-parts-state-0 ≡ order-of-p384-parts-state-1
+order-of-p384-parts-part-0 = refl
+
+pub order-of-p384-parts-part-1 : run p384 200 order-of-p384-parts-state-1 ≡ order-of-p384-parts-state-2
+order-of-p384-parts-part-1 = refl
+
+pub order-of-p384-parts : mul p384 0xffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973 (base p384) ≡ infinity
+order-of-p384-parts = ap result (
+    run-part p384 200 200 order-of-p384-parts-state-0 order-of-p384-parts-state-1 order-of-p384-parts-part-0
+    ∙ order-of-p384-parts-part-1)
+
+pub order-of-p384 : mul p384 (order p384) (base p384) ≡ infinity
+order-of-p384 = order-of-p384-parts
+
+-- ---- k G against OpenSSL, for k = 1, 2, 3, 0xdeadbeef and n - 1.
+
+pub multiple-p256-1 : mul p256 0x1 (base p256) ≡ affine 0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296 0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5
+multiple-p256-1 = refl
+
+pub multiple-p256-2 : mul p256 0x2 (base p256) ≡ affine 0x7cf27b188d034f7e8a52380304b51ac3c08969e277f21b35a60b48fc47669978 0x07775510db8ed040293d9ac69f7430dbba7dade63ce982299e04b79d227873d1
+multiple-p256-2 = refl
+
+pub multiple-p256-3 : mul p256 0x3 (base p256) ≡ affine 0x5ecbe4d1a6330a44c8f7ef951d4bf165e6c6b721efada985fb41661bc6e7fd6c 0x8734640c4998ff7e374b06ce1a64a2ecd82ab036384fb83d9a79b127a27d5032
+multiple-p256-3 = refl
+
+pub multiple-p256-deadbeef : mul p256 0xdeadbeef (base p256) ≡ affine 0xb487d183dc4806058eb31a29bedefd7bcca987b77a381a3684871d8449c18394 0x2a122cc711a80453678c3032de4b6fff2c86342e82d1e7adb617c4165c43ce5e
+multiple-p256-deadbeef = refl
+
+pub multiple-p256-n-1 : mul p256 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632550 (base p256) ≡ affine 0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296 0xb01cbd1c01e58065711814b583f061e9d431cca994cea1313449bf97c840ae0a
+multiple-p256-n-1 = refl
+
+pub multiple-p384-1 : mul p384 0x1 (base p384) ≡ affine 0xaa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab7 0x3617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f
+multiple-p384-1 = refl
+
+pub multiple-p384-2 : mul p384 0x2 (base p384) ≡ affine 0x08d999057ba3d2d969260045c55b97f089025959a6f434d651d207d19fb96e9e4fe0e86ebe0e64f85b96a9c75295df61 0x8e80f1fa5b1b3cedb7bfe8dffd6dba74b275d875bc6cc43e904e505f256ab4255ffd43e94d39e22d61501e700a940e80
+multiple-p384-2 = refl
+
+pub multiple-p384-3 : mul p384 0x3 (base p384) ≡ affine 0x077a41d4606ffa1464793c7e5fdc7d98cb9d3910202dcd06bea4f240d3566da6b408bbae5026580d02d7e5c70500c831 0xc995f7ca0b0c42837d0bbe9602a9fc998520b41c85115aa5f7684c0edc111eacc24abd6be4b5d298b65f28600a2f1df1
+multiple-p384-3 = refl
+
+pub multiple-p384-deadbeef : mul p384 0xdeadbeef (base p384) ≡ affine 0x67d2cde4de93d079a14913df6b69158e9911fc7c7bacbe5e293e1004be2dbeba098318bf36a01eb0f90370db93dac445 0x84765b8dfbc56d9effab553859e1bd7ea3c5885296d52e9991f30cf27d0ded9564b331e58f8d396df21914c934185a6b
+multiple-p384-deadbeef = refl
+
+abbrev multiple-p384-n-1-state-0 : Ladder
+multiple-p384-n-1-state-0 = ladder 0xffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52972 (base p384) infinity
+
+abbrev multiple-p384-n-1-state-1 : Ladder
+multiple-p384-n-1-state-1 = (ladder 0xffffffffffffffffffffffffffffffffffffffffffffff (affine 0x3dc56a32127f8c4ff9bc786c01f2318d49baf2960df0fafe9ef815283933f3e96b258ca2371da833794a459a6c91ad26 0xea9ec23dcfc82f759a7eaf3243b2cbdc2103c6a0c8acaf2428c3a32cd1b32a37a42f9dde468e6a05329b33e950c23814) (affine 0xce358afcbb6028db4489835e3acac252fe19d3c33db2de0ca1c2df26d78647442ce49578e5fd95746d0d377b39f6f3 0xdde8241d3174a0e3ae6d7432be262d82e2a1ec5c3170e6dd5fdd575e54e4c99af3ebf0bb177ebe00d5887d69f5e1a655))
+
+abbrev multiple-p384-n-1-state-2 : Ladder
+multiple-p384-n-1-state-2 = (ladder 0x0 (affine 0x7fbbe67cf514dae509e7ad61d6c96f1b9f1383e8a5127bf67eb2ff3937d205ceb499e34b12f8e1fad8ed2ff2a7dc885c 0xc75541a0a3564622aebe5a2780b5e4a2a6509a52cc20642371038419011a1ce20ad078a216293457bfe7d204fbc853f) (affine 0xaa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab7 0xc9e821b569d9d390a26167406d6d23d6070be242d765eb831625ceec4a0f473ef59f4e30e2817e6285bce2846f15f1a0))
+
+pub multiple-p384-n-1-part-0 : run p384 200 multiple-p384-n-1-state-0 ≡ multiple-p384-n-1-state-1
+multiple-p384-n-1-part-0 = refl
+
+pub multiple-p384-n-1-part-1 : run p384 200 multiple-p384-n-1-state-1 ≡ multiple-p384-n-1-state-2
+multiple-p384-n-1-part-1 = refl
+
+pub multiple-p384-n-1 : mul p384 0xffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52972 (base p384) ≡ (affine 0xaa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab7 0xc9e821b569d9d390a26167406d6d23d6070be242d765eb831625ceec4a0f473ef59f4e30e2817e6285bce2846f15f1a0)
+multiple-p384-n-1 = ap result (
+    run-part p384 200 200 multiple-p384-n-1-state-0 multiple-p384-n-1-state-1 multiple-p384-n-1-part-0
+    ∙ multiple-p384-n-1-part-1)
+
+-- ---- Each of OpenSSL's signatures verifies, and fails for another digest (its first
+-- byte changed), and on P-256 also with r and s swapped. Each key decodes to its point.
+
+-- P256, a digest of 32 bytes.
+abbrev key-0 : List ℕ
+key-0 = [ 0x04, 0xfe, 0x7a, 0x90, 0xa7, 0xa0, 0x72, 0xb9, 0x2b, 0xb6, 0x5b, 0xa3, 0xee, 0x67, 0x24, 0x4b, 0x45, 0x3c, 0x8a, 0x7a, 0xc6, 0xfc, 0xe7, 0x61, 0xb6, 0x11, 0xaf, 0xcb, 0xb1, 0xa9, 0x9a, 0x06, 0xbf, 0x9e, 0x73, 0x23, 0xf8, 0x0b, 0x74, 0x2f, 0x65, 0x63, 0x30, 0xa7, 0x46, 0x54, 0x45, 0x97, 0x08, 0x82, 0x46, 0x8d, 0xc2, 0x55, 0x5c, 0x2b, 0xb8, 0x88, 0x0e, 0x21, 0x6e, 0x8d, 0x18, 0x1e, 0x4e ]
+
+abbrev digest-0 : List ℕ
+digest-0 = [ 0xf1, 0x9e, 0xff, 0xf9, 0xf9, 0x9c, 0x60, 0xae, 0x96, 0x83, 0x8e, 0x9a, 0xcd, 0xeb, 0xb8, 0x51, 0xe9, 0xb7, 0x10, 0xdb, 0x47, 0xee, 0x61, 0xdf, 0x33, 0x5a, 0xba, 0xae, 0x34, 0xd4, 0x4b, 0x4e ]
+
+abbrev other-digest-0 : List ℕ
+other-digest-0 = [ 0xf0, 0x9e, 0xff, 0xf9, 0xf9, 0x9c, 0x60, 0xae, 0x96, 0x83, 0x8e, 0x9a, 0xcd, 0xeb, 0xb8, 0x51, 0xe9, 0xb7, 0x10, 0xdb, 0x47, 0xee, 0x61, 0xdf, 0x33, 0x5a, 0xba, 0xae, 0x34, 0xd4, 0x4b, 0x4e ]
+
+abbrev r-0 : List ℕ
+r-0 = [ 0x37, 0xed, 0x6e, 0x4d, 0xdb, 0x67, 0x2f, 0x4e, 0xe5, 0x49, 0xcd, 0x14, 0xb2, 0x9d, 0x58, 0xa8, 0xec, 0x4b, 0x0a, 0x3a, 0xba, 0x84, 0x41, 0x67, 0x58, 0xe8, 0xd0, 0x97, 0x73, 0x15, 0xab, 0x6b ]
+
+abbrev s-0 : List ℕ
+s-0 = [ 0x65, 0x46, 0x67, 0x5c, 0x96, 0xf4, 0x2b, 0x12, 0xb7, 0xf5, 0x6b, 0x29, 0x02, 0x47, 0x2c, 0xad, 0x0e, 0xc1, 0x3b, 0x23, 0xc0, 0x7f, 0x07, 0xd4, 0xf8, 0x55, 0x28, 0x73, 0x3a, 0xad, 0xe2, 0x67 ]
+
+pub signature-0-key : key_of p256 key-0 ≡ some (affine 0xfe7a90a7a072b92bb65ba3ee67244b453c8a7ac6fce761b611afcbb1a99a06bf 0x9e7323f80b742f656330a7465445970882468dc2555c2bb8880e216e8d181e4e)
+signature-0-key = refl
+
+pub signature-0 : verifies_raw p256 key-0 digest-0 r-0 s-0 ≡ true
+signature-0 = refl
+
+pub signature-0-other-digest : verifies_raw p256 key-0 other-digest-0 r-0 s-0 ≡ false
+signature-0-other-digest = refl
+
+pub signature-0-swapped : verifies_raw p256 key-0 digest-0 s-0 r-0 ≡ false
+signature-0-swapped = refl
+
+-- P256, a digest of 32 bytes.
+abbrev key-1 : List ℕ
+key-1 = [ 0x04, 0xfe, 0x7a, 0x90, 0xa7, 0xa0, 0x72, 0xb9, 0x2b, 0xb6, 0x5b, 0xa3, 0xee, 0x67, 0x24, 0x4b, 0x45, 0x3c, 0x8a, 0x7a, 0xc6, 0xfc, 0xe7, 0x61, 0xb6, 0x11, 0xaf, 0xcb, 0xb1, 0xa9, 0x9a, 0x06, 0xbf, 0x9e, 0x73, 0x23, 0xf8, 0x0b, 0x74, 0x2f, 0x65, 0x63, 0x30, 0xa7, 0x46, 0x54, 0x45, 0x97, 0x08, 0x82, 0x46, 0x8d, 0xc2, 0x55, 0x5c, 0x2b, 0xb8, 0x88, 0x0e, 0x21, 0x6e, 0x8d, 0x18, 0x1e, 0x4e ]
+
+abbrev digest-1 : List ℕ
+digest-1 = [ 0x25, 0x5a, 0xb8, 0xa2, 0x85, 0x5b, 0x7d, 0xb0, 0x81, 0xb1, 0xd4, 0xa2, 0x45, 0x5b, 0xea, 0x13, 0xb4, 0x65, 0x09, 0xca, 0x2b, 0x11, 0xa0, 0x8d, 0xdd, 0x3d, 0x5f, 0x86, 0x89, 0xe7, 0xd1, 0xf0 ]
+
+abbrev other-digest-1 : List ℕ
+other-digest-1 = [ 0x24, 0x5a, 0xb8, 0xa2, 0x85, 0x5b, 0x7d, 0xb0, 0x81, 0xb1, 0xd4, 0xa2, 0x45, 0x5b, 0xea, 0x13, 0xb4, 0x65, 0x09, 0xca, 0x2b, 0x11, 0xa0, 0x8d, 0xdd, 0x3d, 0x5f, 0x86, 0x89, 0xe7, 0xd1, 0xf0 ]
+
+abbrev r-1 : List ℕ
+r-1 = [ 0x12, 0xd6, 0xf4, 0xc4, 0x89, 0x0e, 0xdf, 0xfc, 0x53, 0xda, 0xcb, 0x39, 0x69, 0x36, 0x4a, 0x6e, 0xa5, 0x85, 0x7a, 0xc1, 0x4b, 0x66, 0x36, 0x6e, 0x14, 0xda, 0xda, 0x78, 0xab, 0xf4, 0x62, 0x7d ]
+
+abbrev s-1 : List ℕ
+s-1 = [ 0x20, 0x65, 0x3c, 0x3f, 0xee, 0xeb, 0xa8, 0x48, 0x71, 0xda, 0x25, 0x1e, 0x12, 0x1b, 0x02, 0xd6, 0x16, 0x4b, 0xc5, 0x6c, 0xa6, 0xfa, 0x49, 0xf8, 0xcf, 0x6e, 0x9e, 0x03, 0xd9, 0x43, 0xd1, 0x5c ]
+
+pub signature-1-key : key_of p256 key-1 ≡ some (affine 0xfe7a90a7a072b92bb65ba3ee67244b453c8a7ac6fce761b611afcbb1a99a06bf 0x9e7323f80b742f656330a7465445970882468dc2555c2bb8880e216e8d181e4e)
+signature-1-key = refl
+
+pub signature-1 : verifies_raw p256 key-1 digest-1 r-1 s-1 ≡ true
+signature-1 = refl
+
+pub signature-1-other-digest : verifies_raw p256 key-1 other-digest-1 r-1 s-1 ≡ false
+signature-1-other-digest = refl
+
+pub signature-1-swapped : verifies_raw p256 key-1 digest-1 s-1 r-1 ≡ false
+signature-1-swapped = refl
+
+-- P256, a digest of 48 bytes.
+abbrev key-2 : List ℕ
+key-2 = [ 0x04, 0xfe, 0x7a, 0x90, 0xa7, 0xa0, 0x72, 0xb9, 0x2b, 0xb6, 0x5b, 0xa3, 0xee, 0x67, 0x24, 0x4b, 0x45, 0x3c, 0x8a, 0x7a, 0xc6, 0xfc, 0xe7, 0x61, 0xb6, 0x11, 0xaf, 0xcb, 0xb1, 0xa9, 0x9a, 0x06, 0xbf, 0x9e, 0x73, 0x23, 0xf8, 0x0b, 0x74, 0x2f, 0x65, 0x63, 0x30, 0xa7, 0x46, 0x54, 0x45, 0x97, 0x08, 0x82, 0x46, 0x8d, 0xc2, 0x55, 0x5c, 0x2b, 0xb8, 0x88, 0x0e, 0x21, 0x6e, 0x8d, 0x18, 0x1e, 0x4e ]
+
+abbrev digest-2 : List ℕ
+digest-2 = [ 0xf1, 0xfa, 0xba, 0xcf, 0x46, 0xd0, 0xaa, 0x9b, 0xe2, 0x62, 0x0f, 0x4b, 0x8b, 0x29, 0x63, 0x34, 0x88, 0x74, 0x1e, 0x6f, 0xcf, 0x0e, 0xec, 0x37, 0x4d, 0xe3, 0xd5, 0xd1, 0x5f, 0xda, 0x24, 0x06, 0x18, 0x31, 0xdf, 0xfd, 0xef, 0xeb, 0xa7, 0x2e, 0x4e, 0xb5, 0xe9, 0xed, 0x6e, 0x44, 0x1e, 0x62 ]
+
+abbrev other-digest-2 : List ℕ
+other-digest-2 = [ 0xf0, 0xfa, 0xba, 0xcf, 0x46, 0xd0, 0xaa, 0x9b, 0xe2, 0x62, 0x0f, 0x4b, 0x8b, 0x29, 0x63, 0x34, 0x88, 0x74, 0x1e, 0x6f, 0xcf, 0x0e, 0xec, 0x37, 0x4d, 0xe3, 0xd5, 0xd1, 0x5f, 0xda, 0x24, 0x06, 0x18, 0x31, 0xdf, 0xfd, 0xef, 0xeb, 0xa7, 0x2e, 0x4e, 0xb5, 0xe9, 0xed, 0x6e, 0x44, 0x1e, 0x62 ]
+
+abbrev r-2 : List ℕ
+r-2 = [ 0xc1, 0xc5, 0x57, 0x9e, 0x92, 0x2c, 0x9a, 0x51, 0x4a, 0xba, 0x76, 0xd8, 0xd6, 0x3e, 0x1c, 0x51, 0x09, 0x3b, 0x99, 0x21, 0x3a, 0x2d, 0x0e, 0x0d, 0x4d, 0xc0, 0x38, 0x29, 0xe1, 0xce, 0x9c, 0xa0 ]
+
+abbrev s-2 : List ℕ
+s-2 = [ 0xa6, 0x15, 0x8c, 0xc8, 0xc1, 0x3e, 0x0e, 0x51, 0x5a, 0xb6, 0x2e, 0x67, 0x9a, 0xea, 0x5e, 0x0c, 0x2a, 0x63, 0x8c, 0xad, 0x5c, 0x99, 0xdf, 0xab, 0xe4, 0x8b, 0x3b, 0x50, 0x14, 0x4e, 0xda, 0x1c ]
+
+pub signature-2-key : key_of p256 key-2 ≡ some (affine 0xfe7a90a7a072b92bb65ba3ee67244b453c8a7ac6fce761b611afcbb1a99a06bf 0x9e7323f80b742f656330a7465445970882468dc2555c2bb8880e216e8d181e4e)
+signature-2-key = refl
+
+pub signature-2 : verifies_raw p256 key-2 digest-2 r-2 s-2 ≡ true
+signature-2 = refl
+
+pub signature-2-other-digest : verifies_raw p256 key-2 other-digest-2 r-2 s-2 ≡ false
+signature-2-other-digest = refl
+
+pub signature-2-swapped : verifies_raw p256 key-2 digest-2 s-2 r-2 ≡ false
+signature-2-swapped = refl
+
+-- P256, a digest of 48 bytes.
+abbrev key-3 : List ℕ
+key-3 = [ 0x04, 0xfe, 0x7a, 0x90, 0xa7, 0xa0, 0x72, 0xb9, 0x2b, 0xb6, 0x5b, 0xa3, 0xee, 0x67, 0x24, 0x4b, 0x45, 0x3c, 0x8a, 0x7a, 0xc6, 0xfc, 0xe7, 0x61, 0xb6, 0x11, 0xaf, 0xcb, 0xb1, 0xa9, 0x9a, 0x06, 0xbf, 0x9e, 0x73, 0x23, 0xf8, 0x0b, 0x74, 0x2f, 0x65, 0x63, 0x30, 0xa7, 0x46, 0x54, 0x45, 0x97, 0x08, 0x82, 0x46, 0x8d, 0xc2, 0x55, 0x5c, 0x2b, 0xb8, 0x88, 0x0e, 0x21, 0x6e, 0x8d, 0x18, 0x1e, 0x4e ]
+
+abbrev digest-3 : List ℕ
+digest-3 = [ 0x08, 0x0b, 0xc7, 0x31, 0x4b, 0x06, 0x70, 0x9b, 0x60, 0xc3, 0x57, 0x28, 0xba, 0xa7, 0x3a, 0x85, 0xc8, 0x79, 0x1a, 0x41, 0x9a, 0x91, 0x34, 0xd6, 0xa4, 0x41, 0x7b, 0x79, 0x4b, 0x4c, 0x33, 0x4d, 0xd5, 0x64, 0xba, 0xec, 0xbe, 0x7d, 0x3a, 0x21, 0xf0, 0xe5, 0x5c, 0xa1, 0x6e, 0x86, 0x4e, 0x00 ]
+
+abbrev other-digest-3 : List ℕ
+other-digest-3 = [ 0x09, 0x0b, 0xc7, 0x31, 0x4b, 0x06, 0x70, 0x9b, 0x60, 0xc3, 0x57, 0x28, 0xba, 0xa7, 0x3a, 0x85, 0xc8, 0x79, 0x1a, 0x41, 0x9a, 0x91, 0x34, 0xd6, 0xa4, 0x41, 0x7b, 0x79, 0x4b, 0x4c, 0x33, 0x4d, 0xd5, 0x64, 0xba, 0xec, 0xbe, 0x7d, 0x3a, 0x21, 0xf0, 0xe5, 0x5c, 0xa1, 0x6e, 0x86, 0x4e, 0x00 ]
+
+abbrev r-3 : List ℕ
+r-3 = [ 0x85, 0x40, 0x2b, 0x2c, 0x51, 0xc9, 0xea, 0x3d, 0x06, 0x1a, 0xfb, 0xa8, 0xc7, 0x51, 0x1f, 0x40, 0xaa, 0xde, 0xab, 0x18, 0xaa, 0x75, 0x6d, 0x99, 0xfc, 0xaa, 0x44, 0xca, 0x45, 0x6c, 0x77, 0x73 ]
+
+abbrev s-3 : List ℕ
+s-3 = [ 0x49, 0xe3, 0x33, 0x5c, 0xd1, 0x78, 0x59, 0x1d, 0xbf, 0x38, 0xee, 0xb2, 0x6f, 0x2b, 0x71, 0x36, 0xea, 0xd4, 0xd6, 0xd8, 0xd6, 0x15, 0x20, 0x84, 0xf6, 0x0f, 0x2e, 0x0c, 0xd9, 0xc2, 0x02, 0x59 ]
+
+pub signature-3-key : key_of p256 key-3 ≡ some (affine 0xfe7a90a7a072b92bb65ba3ee67244b453c8a7ac6fce761b611afcbb1a99a06bf 0x9e7323f80b742f656330a7465445970882468dc2555c2bb8880e216e8d181e4e)
+signature-3-key = refl
+
+pub signature-3 : verifies_raw p256 key-3 digest-3 r-3 s-3 ≡ true
+signature-3 = refl
+
+pub signature-3-other-digest : verifies_raw p256 key-3 other-digest-3 r-3 s-3 ≡ false
+signature-3-other-digest = refl
+
+pub signature-3-swapped : verifies_raw p256 key-3 digest-3 s-3 r-3 ≡ false
+signature-3-swapped = refl
+
+-- P256, a digest of 64 bytes.
+abbrev key-4 : List ℕ
+key-4 = [ 0x04, 0xfe, 0x7a, 0x90, 0xa7, 0xa0, 0x72, 0xb9, 0x2b, 0xb6, 0x5b, 0xa3, 0xee, 0x67, 0x24, 0x4b, 0x45, 0x3c, 0x8a, 0x7a, 0xc6, 0xfc, 0xe7, 0x61, 0xb6, 0x11, 0xaf, 0xcb, 0xb1, 0xa9, 0x9a, 0x06, 0xbf, 0x9e, 0x73, 0x23, 0xf8, 0x0b, 0x74, 0x2f, 0x65, 0x63, 0x30, 0xa7, 0x46, 0x54, 0x45, 0x97, 0x08, 0x82, 0x46, 0x8d, 0xc2, 0x55, 0x5c, 0x2b, 0xb8, 0x88, 0x0e, 0x21, 0x6e, 0x8d, 0x18, 0x1e, 0x4e ]
+
+abbrev digest-4 : List ℕ
+digest-4 = [ 0x5c, 0x1a, 0xb0, 0x76, 0x55, 0x6f, 0x1c, 0x3e, 0xad, 0x4e, 0x00, 0x9f, 0x8b, 0x03, 0x4f, 0x95, 0xba, 0xf2, 0x54, 0x77, 0xea, 0x43, 0xd8, 0xb3, 0x7c, 0xe5, 0xb2, 0x4d, 0x55, 0x4b, 0x04, 0x71, 0xce, 0xa9, 0x94, 0xc3, 0x7c, 0xec, 0xf6, 0x5e, 0xc5, 0x1f, 0xfd, 0x1a, 0x5e, 0xd8, 0x01, 0x0f, 0x10, 0x8e, 0x7b, 0x54, 0xbf, 0x56, 0xe5, 0x17, 0x00, 0x0d, 0x15, 0x11, 0x68, 0xdb, 0x4a, 0xbf ]
+
+abbrev other-digest-4 : List ℕ
+other-digest-4 = [ 0x5d, 0x1a, 0xb0, 0x76, 0x55, 0x6f, 0x1c, 0x3e, 0xad, 0x4e, 0x00, 0x9f, 0x8b, 0x03, 0x4f, 0x95, 0xba, 0xf2, 0x54, 0x77, 0xea, 0x43, 0xd8, 0xb3, 0x7c, 0xe5, 0xb2, 0x4d, 0x55, 0x4b, 0x04, 0x71, 0xce, 0xa9, 0x94, 0xc3, 0x7c, 0xec, 0xf6, 0x5e, 0xc5, 0x1f, 0xfd, 0x1a, 0x5e, 0xd8, 0x01, 0x0f, 0x10, 0x8e, 0x7b, 0x54, 0xbf, 0x56, 0xe5, 0x17, 0x00, 0x0d, 0x15, 0x11, 0x68, 0xdb, 0x4a, 0xbf ]
+
+abbrev r-4 : List ℕ
+r-4 = [ 0xbc, 0xb4, 0x5c, 0xbd, 0x76, 0x06, 0x36, 0x46, 0x1d, 0xf6, 0x37, 0xa6, 0x5e, 0x7b, 0xa1, 0x49, 0xe4, 0x3d, 0xe2, 0xe8, 0xc5, 0xd1, 0x5b, 0x7e, 0x32, 0xc9, 0x36, 0x1a, 0x69, 0x13, 0x97, 0xf7 ]
+
+abbrev s-4 : List ℕ
+s-4 = [ 0x30, 0x34, 0xa9, 0xed, 0x42, 0x64, 0x1f, 0x45, 0x44, 0x8d, 0x14, 0xa4, 0x5a, 0xd5, 0x2a, 0xdc, 0x23, 0xce, 0x0f, 0xa9, 0xfa, 0x3c, 0xfb, 0x97, 0xd9, 0x44, 0x3b, 0xa8, 0x77, 0xce, 0xc9, 0x18 ]
+
+pub signature-4-key : key_of p256 key-4 ≡ some (affine 0xfe7a90a7a072b92bb65ba3ee67244b453c8a7ac6fce761b611afcbb1a99a06bf 0x9e7323f80b742f656330a7465445970882468dc2555c2bb8880e216e8d181e4e)
+signature-4-key = refl
+
+pub signature-4 : verifies_raw p256 key-4 digest-4 r-4 s-4 ≡ true
+signature-4 = refl
+
+pub signature-4-other-digest : verifies_raw p256 key-4 other-digest-4 r-4 s-4 ≡ false
+signature-4-other-digest = refl
+
+pub signature-4-swapped : verifies_raw p256 key-4 digest-4 s-4 r-4 ≡ false
+signature-4-swapped = refl
+
+-- P256, a digest of 64 bytes.
+abbrev key-5 : List ℕ
+key-5 = [ 0x04, 0xfe, 0x7a, 0x90, 0xa7, 0xa0, 0x72, 0xb9, 0x2b, 0xb6, 0x5b, 0xa3, 0xee, 0x67, 0x24, 0x4b, 0x45, 0x3c, 0x8a, 0x7a, 0xc6, 0xfc, 0xe7, 0x61, 0xb6, 0x11, 0xaf, 0xcb, 0xb1, 0xa9, 0x9a, 0x06, 0xbf, 0x9e, 0x73, 0x23, 0xf8, 0x0b, 0x74, 0x2f, 0x65, 0x63, 0x30, 0xa7, 0x46, 0x54, 0x45, 0x97, 0x08, 0x82, 0x46, 0x8d, 0xc2, 0x55, 0x5c, 0x2b, 0xb8, 0x88, 0x0e, 0x21, 0x6e, 0x8d, 0x18, 0x1e, 0x4e ]
+
+abbrev digest-5 : List ℕ
+digest-5 = [ 0xe3, 0xf9, 0x9c, 0xaa, 0x36, 0xa6, 0x48, 0xca, 0xf8, 0x8b, 0xed, 0x93, 0x06, 0xcd, 0xdf, 0x67, 0x5a, 0x08, 0xb4, 0x98, 0xa8, 0x73, 0x70, 0xda, 0x28, 0xf7, 0x8f, 0x7e, 0x2d, 0x37, 0x42, 0x09, 0x3c, 0x28, 0x55, 0x44, 0xe3, 0xb9, 0x03, 0xc5, 0xad, 0x05, 0xb4, 0x8e, 0x48, 0xe6, 0x40, 0x9c, 0x9d, 0x29, 0x3c, 0x99, 0x6c, 0x84, 0x0a, 0x69, 0x25, 0x77, 0xb8, 0x64, 0x53, 0xa8, 0x7d, 0x41 ]
+
+abbrev other-digest-5 : List ℕ
+other-digest-5 = [ 0xe2, 0xf9, 0x9c, 0xaa, 0x36, 0xa6, 0x48, 0xca, 0xf8, 0x8b, 0xed, 0x93, 0x06, 0xcd, 0xdf, 0x67, 0x5a, 0x08, 0xb4, 0x98, 0xa8, 0x73, 0x70, 0xda, 0x28, 0xf7, 0x8f, 0x7e, 0x2d, 0x37, 0x42, 0x09, 0x3c, 0x28, 0x55, 0x44, 0xe3, 0xb9, 0x03, 0xc5, 0xad, 0x05, 0xb4, 0x8e, 0x48, 0xe6, 0x40, 0x9c, 0x9d, 0x29, 0x3c, 0x99, 0x6c, 0x84, 0x0a, 0x69, 0x25, 0x77, 0xb8, 0x64, 0x53, 0xa8, 0x7d, 0x41 ]
+
+abbrev r-5 : List ℕ
+r-5 = [ 0x6d, 0x73, 0xde, 0x6a, 0x51, 0x8a, 0xc3, 0x64, 0x49, 0x51, 0xa0, 0x9a, 0x9f, 0x26, 0x6d, 0x6e, 0xe6, 0xe6, 0x46, 0xe6, 0x42, 0x4b, 0x8d, 0x71, 0x2d, 0xec, 0xb5, 0x51, 0xf4, 0x09, 0x9b, 0xac ]
+
+abbrev s-5 : List ℕ
+s-5 = [ 0x34, 0xf5, 0xf2, 0xb0, 0xc1, 0x23, 0x34, 0x50, 0x41, 0x45, 0xfd, 0x65, 0x4b, 0x32, 0xf7, 0x60, 0x28, 0xf7, 0xe9, 0xfe, 0x23, 0xa9, 0xa8, 0x1a, 0xf9, 0xdb, 0x89, 0x31, 0x0e, 0xcc, 0xcb, 0xf8 ]
+
+pub signature-5-key : key_of p256 key-5 ≡ some (affine 0xfe7a90a7a072b92bb65ba3ee67244b453c8a7ac6fce761b611afcbb1a99a06bf 0x9e7323f80b742f656330a7465445970882468dc2555c2bb8880e216e8d181e4e)
+signature-5-key = refl
+
+pub signature-5 : verifies_raw p256 key-5 digest-5 r-5 s-5 ≡ true
+signature-5 = refl
+
+pub signature-5-other-digest : verifies_raw p256 key-5 other-digest-5 r-5 s-5 ≡ false
+signature-5-other-digest = refl
+
+pub signature-5-swapped : verifies_raw p256 key-5 digest-5 s-5 r-5 ≡ false
+signature-5-swapped = refl
+
+-- P384, a digest of 32 bytes.
+abbrev key-6 : List ℕ
+key-6 = [ 0x04, 0x77, 0x3f, 0xab, 0x6e, 0x3b, 0x2c, 0xbf, 0x8b, 0x6a, 0xff, 0x51, 0x8b, 0x17, 0x74, 0x63, 0x64, 0xa9, 0xbc, 0xa1, 0xbf, 0x16, 0x66, 0x77, 0x58, 0xe0, 0xc3, 0x2e, 0x30, 0x3d, 0x0c, 0x2c, 0xa2, 0xc8, 0xbd, 0xe1, 0xce, 0x40, 0x46, 0x45, 0x89, 0xc0, 0x0b, 0x49, 0x3d, 0x3c, 0x65, 0x2a, 0xe2, 0xe9, 0x53, 0x04, 0x15, 0x6f, 0x44, 0xa4, 0x9b, 0x7d, 0xcd, 0xd3, 0x99, 0xc9, 0xba, 0x72, 0xca, 0x55, 0x62, 0xc0, 0xa6, 0xfb, 0xd6, 0x96, 0x70, 0xd2, 0xc1, 0x7f, 0x50, 0x9f, 0x95, 0x22, 0xb4, 0x73, 0x5d, 0xde, 0xcd, 0x9f, 0xf8, 0x47, 0x35, 0x64, 0x35, 0x17, 0xd0, 0x12, 0x5d, 0x83, 0xa1 ]
+
+abbrev digest-6 : List ℕ
+digest-6 = [ 0x20, 0xea, 0x3d, 0x70, 0xa1, 0x43, 0xf3, 0x90, 0xdf, 0xe4, 0x3d, 0x75, 0xd9, 0xa9, 0x3c, 0x11, 0xa9, 0x1c, 0xd8, 0x32, 0x13, 0x18, 0xbf, 0x39, 0xf3, 0x0c, 0x1d, 0x94, 0x70, 0x7a, 0x80, 0xd9 ]
+
+abbrev other-digest-6 : List ℕ
+other-digest-6 = [ 0x21, 0xea, 0x3d, 0x70, 0xa1, 0x43, 0xf3, 0x90, 0xdf, 0xe4, 0x3d, 0x75, 0xd9, 0xa9, 0x3c, 0x11, 0xa9, 0x1c, 0xd8, 0x32, 0x13, 0x18, 0xbf, 0x39, 0xf3, 0x0c, 0x1d, 0x94, 0x70, 0x7a, 0x80, 0xd9 ]
+
+abbrev r-6 : List ℕ
+r-6 = [ 0x8b, 0xf5, 0x5c, 0x4b, 0x55, 0xa7, 0x5a, 0xdd, 0x87, 0x71, 0xd8, 0x3d, 0x1f, 0xce, 0xa1, 0x76, 0xaa, 0xdf, 0x3c, 0x34, 0x88, 0x24, 0x61, 0x14, 0x3c, 0xf4, 0x2e, 0x8a, 0x66, 0x8a, 0x38, 0x78, 0x43, 0xb1, 0x3e, 0x8f, 0xda, 0x25, 0x4d, 0x43, 0xa7, 0x07, 0x01, 0x0c, 0xcb, 0x60, 0xab, 0x54 ]
+
+abbrev s-6 : List ℕ
+s-6 = [ 0x7b, 0xfa, 0x2b, 0x74, 0x83, 0xf3, 0x8d, 0x87, 0x44, 0xec, 0x3e, 0xb8, 0x9a, 0x4a, 0x58, 0x6d, 0xe3, 0x64, 0xec, 0x75, 0x88, 0x57, 0xd6, 0x29, 0x3b, 0x4e, 0xba, 0xf5, 0xbf, 0x21, 0x9d, 0x25, 0xba, 0x9f, 0x1f, 0xc5, 0xb7, 0x6a, 0x90, 0xca, 0xe3, 0xd1, 0x20, 0x52, 0x84, 0x6f, 0x0f, 0x98 ]
+
+pub signature-6-key : key_of p384 key-6 ≡ some (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1)
+signature-6-key = refl
+
+abbrev signature-6-u1-state-0 : Ladder
+signature-6-u1-state-0 = ladder 0xb12eeb58cababcdcf3d2c6c784f99c3105c590dc5b8495e55797ac4b33cd5aa82ce26bb4c41ecc53a8afbfedce1f8113 (base p384) infinity
+
+abbrev signature-6-u1-state-1 : Ladder
+signature-6-u1-state-1 = (ladder 0xb12eeb58cababcdcf3d2c6c784f99c3105c590dc5b8495 (affine 0x3dc56a32127f8c4ff9bc786c01f2318d49baf2960df0fafe9ef815283933f3e96b258ca2371da833794a459a6c91ad26 0xea9ec23dcfc82f759a7eaf3243b2cbdc2103c6a0c8acaf2428c3a32cd1b32a37a42f9dde468e6a05329b33e950c23814) (affine 0x4a210f85a336a54e7812882088a7e4609507c6b471456bc72faa209241d5a78134b16f6674feb67d6b5dab48aeec373e 0x3e81c3fc664b482e8aec3dc69e07c83a919a5f28b776a934121d215d795fe12674bc6186ead7b47a367c4412e4695ba1))
+
+abbrev signature-6-u1-state-2 : Ladder
+signature-6-u1-state-2 = (ladder 0x0 (affine 0x7fbbe67cf514dae509e7ad61d6c96f1b9f1383e8a5127bf67eb2ff3937d205ceb499e34b12f8e1fad8ed2ff2a7dc885c 0xc75541a0a3564622aebe5a2780b5e4a2a6509a52cc20642371038419011a1ce20ad078a216293457bfe7d204fbc853f) (affine 0xd93e38c6fafb18679560249a72f49c048ad3b3fb6651aea1e333316b4612197fe966ebc3ae365f665b016ff349c67be6 0xd8afd92cbf9d07f7b9306e6fcdae5a4a2c07a0d8b148a5d1514d0fa47c37988851c1e6cc2d7851c210f26ef370ea24bb))
+
+pub signature-6-u1-part-0 : run p384 200 signature-6-u1-state-0 ≡ signature-6-u1-state-1
+signature-6-u1-part-0 = refl
+
+pub signature-6-u1-part-1 : run p384 200 signature-6-u1-state-1 ≡ signature-6-u1-state-2
+signature-6-u1-part-1 = refl
+
+pub signature-6-u1 : mul p384 0xb12eeb58cababcdcf3d2c6c784f99c3105c590dc5b8495e55797ac4b33cd5aa82ce26bb4c41ecc53a8afbfedce1f8113 (base p384) ≡ (affine 0xd93e38c6fafb18679560249a72f49c048ad3b3fb6651aea1e333316b4612197fe966ebc3ae365f665b016ff349c67be6 0xd8afd92cbf9d07f7b9306e6fcdae5a4a2c07a0d8b148a5d1514d0fa47c37988851c1e6cc2d7851c210f26ef370ea24bb)
+signature-6-u1 = ap result (
+    run-part p384 200 200 signature-6-u1-state-0 signature-6-u1-state-1 signature-6-u1-part-0
+    ∙ signature-6-u1-part-1)
+
+abbrev signature-6-u2-state-0 : Ladder
+signature-6-u2-state-0 = (ladder 0xe6dde02c9abc8af245032263733c0afddc874338d2bfb34e13d2ce5c606080e5b83694bcea6abb1028123e8ed94fdedd (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1) infinity)
+
+abbrev signature-6-u2-state-1 : Ladder
+signature-6-u2-state-1 = (ladder 0xe6dde02c9abc8af245032263733c0afddc874338d2bfb3 (affine 0xa0a01f5f15e2f9014547ade1559390d1ae6611cc22137eaa7ad6ef949cbbd83f84195e8d7094aed8c59fb9d6f21835f 0x3c9765a54f8dcdc35aabb2a82695ca084c025a58f1f1edd474451546ec37f0773b67c920c685c5f6f00abbfc7b3235ac) (affine 0x524e3c738b7a4e644114a013bfc0fe629de7a8d465e1b2af10178f8c151825311ab16dc485def14dafcf38516b66663f 0x793c2bd1e505633326633e0335120260627992295f734492dec6095ce9f0e8f7b7ac9974272e4710ac3110c3c379b196))
+
+abbrev signature-6-u2-state-2 : Ladder
+signature-6-u2-state-2 = (ladder 0x0 (affine 0xd272c3dfaa6c28bb58180e303044de574e9a7fc3963584ac0cfd210508bbaa88fdb964bcf7a6c8ce1998f447aabf4543 0xf5ae8e5000f765cd0de6fcb5b0f0c1ee7af65c12973074f007010e9b51ffb587659bffc93607567328ba06ef4f5e3063) (affine 0x2c8292cfe0d5ec6bc5f5d130952147cb50fc324cde833a95a6b6bce36e368c9f4e41d33ffe269d96ee1437eb22437435 0xd047c8f725b20109dcdd551a10d85883ce40a3d494b33af7a8f75e5d460afd3bdfaa2731f5a3e6fac01d5ff492a42fab))
+
+pub signature-6-u2-part-0 : run p384 200 signature-6-u2-state-0 ≡ signature-6-u2-state-1
+signature-6-u2-part-0 = refl
+
+pub signature-6-u2-part-1 : run p384 200 signature-6-u2-state-1 ≡ signature-6-u2-state-2
+signature-6-u2-part-1 = refl
+
+pub signature-6-u2 : mul p384 0xe6dde02c9abc8af245032263733c0afddc874338d2bfb34e13d2ce5c606080e5b83694bcea6abb1028123e8ed94fdedd (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1) ≡ (affine 0x2c8292cfe0d5ec6bc5f5d130952147cb50fc324cde833a95a6b6bce36e368c9f4e41d33ffe269d96ee1437eb22437435 0xd047c8f725b20109dcdd551a10d85883ce40a3d494b33af7a8f75e5d460afd3bdfaa2731f5a3e6fac01d5ff492a42fab)
+signature-6-u2 = ap result (
+    run-part p384 200 200 signature-6-u2-state-0 signature-6-u2-state-1 signature-6-u2-part-0
+    ∙ signature-6-u2-part-1)
+
+pub signature-6-u2-is : u2 p384 (be r-6) (be s-6) ≡ 0xe6dde02c9abc8af245032263733c0afddc874338d2bfb34e13d2ce5c606080e5b83694bcea6abb1028123e8ed94fdedd
+signature-6-u2-is = refl
+
+pub signature-6-u1-is : u1 p384 digest-6 (be s-6) ≡ 0xb12eeb58cababcdcf3d2c6c784f99c3105c590dc5b8495e55797ac4b33cd5aa82ce26bb4c41ecc53a8afbfedce1f8113
+signature-6-u1-is = refl
+
+pub signature-6-last : accepts p384 (be r-6) (be s-6) (add p384 (affine 0xd93e38c6fafb18679560249a72f49c048ad3b3fb6651aea1e333316b4612197fe966ebc3ae365f665b016ff349c67be6 0xd8afd92cbf9d07f7b9306e6fcdae5a4a2c07a0d8b148a5d1514d0fa47c37988851c1e6cc2d7851c210f26ef370ea24bb) (affine 0x2c8292cfe0d5ec6bc5f5d130952147cb50fc324cde833a95a6b6bce36e368c9f4e41d33ffe269d96ee1437eb22437435 0xd047c8f725b20109dcdd551a10d85883ce40a3d494b33af7a8f75e5d460afd3bdfaa2731f5a3e6fac01d5ff492a42fab)) ≡ true
+signature-6-last = refl
+
+pub signature-6 : verifies_raw p384 key-6 digest-6 r-6 s-6 ≡ true
+signature-6 = ap (λ o. verifies_key p384 o digest-6 r-6 s-6) signature-6-key
+    ∙ verifies-by p384 (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1) digest-6 (be r-6) (be s-6) (affine 0xd93e38c6fafb18679560249a72f49c048ad3b3fb6651aea1e333316b4612197fe966ebc3ae365f665b016ff349c67be6 0xd8afd92cbf9d07f7b9306e6fcdae5a4a2c07a0d8b148a5d1514d0fa47c37988851c1e6cc2d7851c210f26ef370ea24bb) (affine 0x2c8292cfe0d5ec6bc5f5d130952147cb50fc324cde833a95a6b6bce36e368c9f4e41d33ffe269d96ee1437eb22437435 0xd047c8f725b20109dcdd551a10d85883ce40a3d494b33af7a8f75e5d460afd3bdfaa2731f5a3e6fac01d5ff492a42fab)
+        (ap (λ k. mul p384 k (base p384)) signature-6-u1-is ∙ signature-6-u1)
+        (ap (λ k. mul p384 k (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1)) signature-6-u2-is ∙ signature-6-u2)
+    ∙ signature-6-last
+
+abbrev signature-6-other-digest-u1-state-0 : Ladder
+signature-6-other-digest-u1-state-0 = ladder 0x33656baecef8f68ae8ae7c220a64f3a62f91584c019ba512ec7fcdde16c6c90951c741c59bc9c24e39682fe559ff038 (base p384) infinity
+
+abbrev signature-6-other-digest-u1-state-1 : Ladder
+signature-6-other-digest-u1-state-1 = (ladder 0x33656baecef8f68ae8ae7c220a64f3a62f91584c019ba (affine 0x3dc56a32127f8c4ff9bc786c01f2318d49baf2960df0fafe9ef815283933f3e96b258ca2371da833794a459a6c91ad26 0xea9ec23dcfc82f759a7eaf3243b2cbdc2103c6a0c8acaf2428c3a32cd1b32a37a42f9dde468e6a05329b33e950c23814) (affine 0xe306d1b1190e7fd3abdd97963716fecc8fd085256dddd873d2ebeb55deea2739d77f735c7fcd7c72cb4d8e36ef21bc44 0x552e81712ec500ebcfd2d6f7f625100640e23743e4de1f3da7cf304ae146988573fd9f201c49c1687e6ef4a29232de0e))
+
+abbrev signature-6-other-digest-u1-state-2 : Ladder
+signature-6-other-digest-u1-state-2 = (ladder 0x0 (affine 0xbea9a660d46c03e6ed1ed05d8c49790d442c8f05352ee51886d586da1423d3db53c09944356f6eb634bf73263b9f3deb 0x858942ff77d94ae54ab23c94fa2d242f795338b5468f4a0eb79e80f07a367a6c96e657edcab21b7dc14f88dbe41fa0f1) (affine 0x6ad73795beb5c342e967e4d7cdb3449ed9a1ac20473e253babf5a034d1c24e8a5a885c0bf3b54f15da788dcfeb87f2e9 0xa6b6b8f6afd77e3097654ae4e7f41eb7056f0000a1d170b3ea3d642ce9174fe7d9da6336a73be66ea56b3ca8d8792a43))
+
+pub signature-6-other-digest-u1-part-0 : run p384 200 signature-6-other-digest-u1-state-0 ≡ signature-6-other-digest-u1-state-1
+signature-6-other-digest-u1-part-0 = refl
+
+pub signature-6-other-digest-u1-part-1 : run p384 200 signature-6-other-digest-u1-state-1 ≡ signature-6-other-digest-u1-state-2
+signature-6-other-digest-u1-part-1 = refl
+
+pub signature-6-other-digest-u1 : mul p384 0x33656baecef8f68ae8ae7c220a64f3a62f91584c019ba512ec7fcdde16c6c90951c741c59bc9c24e39682fe559ff038 (base p384) ≡ (affine 0x6ad73795beb5c342e967e4d7cdb3449ed9a1ac20473e253babf5a034d1c24e8a5a885c0bf3b54f15da788dcfeb87f2e9 0xa6b6b8f6afd77e3097654ae4e7f41eb7056f0000a1d170b3ea3d642ce9174fe7d9da6336a73be66ea56b3ca8d8792a43)
+signature-6-other-digest-u1 = ap result (
+    run-part p384 200 200 signature-6-other-digest-u1-state-0 signature-6-other-digest-u1-state-1 signature-6-other-digest-u1-part-0
+    ∙ signature-6-other-digest-u1-part-1)
+
+pub signature-6-other-digest-u1-is : u1 p384 other-digest-6 (be s-6) ≡ 0x33656baecef8f68ae8ae7c220a64f3a62f91584c019ba512ec7fcdde16c6c90951c741c59bc9c24e39682fe559ff038
+signature-6-other-digest-u1-is = refl
+
+pub signature-6-other-digest-last : accepts p384 (be r-6) (be s-6) (add p384 (affine 0x6ad73795beb5c342e967e4d7cdb3449ed9a1ac20473e253babf5a034d1c24e8a5a885c0bf3b54f15da788dcfeb87f2e9 0xa6b6b8f6afd77e3097654ae4e7f41eb7056f0000a1d170b3ea3d642ce9174fe7d9da6336a73be66ea56b3ca8d8792a43) (affine 0x2c8292cfe0d5ec6bc5f5d130952147cb50fc324cde833a95a6b6bce36e368c9f4e41d33ffe269d96ee1437eb22437435 0xd047c8f725b20109dcdd551a10d85883ce40a3d494b33af7a8f75e5d460afd3bdfaa2731f5a3e6fac01d5ff492a42fab)) ≡ false
+signature-6-other-digest-last = refl
+
+pub signature-6-other-digest : verifies_raw p384 key-6 other-digest-6 r-6 s-6 ≡ false
+signature-6-other-digest = ap (λ o. verifies_key p384 o other-digest-6 r-6 s-6) signature-6-key
+    ∙ verifies-by p384 (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1) other-digest-6 (be r-6) (be s-6) (affine 0x6ad73795beb5c342e967e4d7cdb3449ed9a1ac20473e253babf5a034d1c24e8a5a885c0bf3b54f15da788dcfeb87f2e9 0xa6b6b8f6afd77e3097654ae4e7f41eb7056f0000a1d170b3ea3d642ce9174fe7d9da6336a73be66ea56b3ca8d8792a43) (affine 0x2c8292cfe0d5ec6bc5f5d130952147cb50fc324cde833a95a6b6bce36e368c9f4e41d33ffe269d96ee1437eb22437435 0xd047c8f725b20109dcdd551a10d85883ce40a3d494b33af7a8f75e5d460afd3bdfaa2731f5a3e6fac01d5ff492a42fab)
+        (ap (λ k. mul p384 k (base p384)) signature-6-other-digest-u1-is ∙ signature-6-other-digest-u1)
+        (ap (λ k. mul p384 k (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1)) signature-6-u2-is ∙ signature-6-u2)
+    ∙ signature-6-other-digest-last
+
+-- P384, a digest of 32 bytes.
+abbrev key-7 : List ℕ
+key-7 = [ 0x04, 0x77, 0x3f, 0xab, 0x6e, 0x3b, 0x2c, 0xbf, 0x8b, 0x6a, 0xff, 0x51, 0x8b, 0x17, 0x74, 0x63, 0x64, 0xa9, 0xbc, 0xa1, 0xbf, 0x16, 0x66, 0x77, 0x58, 0xe0, 0xc3, 0x2e, 0x30, 0x3d, 0x0c, 0x2c, 0xa2, 0xc8, 0xbd, 0xe1, 0xce, 0x40, 0x46, 0x45, 0x89, 0xc0, 0x0b, 0x49, 0x3d, 0x3c, 0x65, 0x2a, 0xe2, 0xe9, 0x53, 0x04, 0x15, 0x6f, 0x44, 0xa4, 0x9b, 0x7d, 0xcd, 0xd3, 0x99, 0xc9, 0xba, 0x72, 0xca, 0x55, 0x62, 0xc0, 0xa6, 0xfb, 0xd6, 0x96, 0x70, 0xd2, 0xc1, 0x7f, 0x50, 0x9f, 0x95, 0x22, 0xb4, 0x73, 0x5d, 0xde, 0xcd, 0x9f, 0xf8, 0x47, 0x35, 0x64, 0x35, 0x17, 0xd0, 0x12, 0x5d, 0x83, 0xa1 ]
+
+abbrev digest-7 : List ℕ
+digest-7 = [ 0x34, 0x42, 0x1c, 0xae, 0x36, 0xd4, 0xb5, 0xa2, 0x73, 0x49, 0xe3, 0x10, 0x2a, 0x02, 0x49, 0x7d, 0xfc, 0x12, 0xaf, 0x5f, 0xa1, 0x72, 0x79, 0x72, 0x49, 0x76, 0xe3, 0xe6, 0x9a, 0x17, 0x6e, 0x7d ]
+
+abbrev other-digest-7 : List ℕ
+other-digest-7 = [ 0x35, 0x42, 0x1c, 0xae, 0x36, 0xd4, 0xb5, 0xa2, 0x73, 0x49, 0xe3, 0x10, 0x2a, 0x02, 0x49, 0x7d, 0xfc, 0x12, 0xaf, 0x5f, 0xa1, 0x72, 0x79, 0x72, 0x49, 0x76, 0xe3, 0xe6, 0x9a, 0x17, 0x6e, 0x7d ]
+
+abbrev r-7 : List ℕ
+r-7 = [ 0x9e, 0xbc, 0xd9, 0x54, 0xa4, 0x4b, 0xb2, 0xbc, 0xa9, 0xd3, 0xbb, 0x92, 0x56, 0x5a, 0x2b, 0xaa, 0xf8, 0x91, 0x7e, 0x94, 0xf6, 0xac, 0x30, 0xa4, 0x6c, 0xfc, 0xf2, 0x66, 0x9e, 0x2d, 0xa8, 0xb5, 0xad, 0x15, 0xdb, 0x28, 0x2f, 0x6b, 0xdc, 0x67, 0xff, 0x07, 0x25, 0x9f, 0xca, 0xaf, 0xe5, 0x49 ]
+
+abbrev s-7 : List ℕ
+s-7 = [ 0xa9, 0xaa, 0x18, 0x5a, 0x08, 0x53, 0xd4, 0x60, 0x50, 0xa3, 0x63, 0x17, 0xc5, 0x5f, 0x3a, 0xbc, 0x7b, 0xc2, 0x06, 0xea, 0x2e, 0xda, 0xd5, 0x4e, 0xea, 0xf6, 0xe5, 0xe2, 0x38, 0x77, 0xfa, 0x7b, 0x31, 0x6d, 0xc7, 0x49, 0x68, 0x2e, 0xd1, 0x24, 0xd7, 0x1c, 0xf4, 0xda, 0x6b, 0x16, 0xa2, 0xc0 ]
+
+pub signature-7-key : key_of p384 key-7 ≡ some (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1)
+signature-7-key = refl
+
+abbrev signature-7-u1-state-0 : Ladder
+signature-7-u1-state-0 = ladder 0x46c4cb687508f380a2cadd3710f5d9286434b94fb9d11749e5fbb2e36245b22867d34e6e94ef1864c3e58e2cb49ab1f5 (base p384) infinity
+
+abbrev signature-7-u1-state-1 : Ladder
+signature-7-u1-state-1 = (ladder 0x46c4cb687508f380a2cadd3710f5d9286434b94fb9d117 (affine 0x3dc56a32127f8c4ff9bc786c01f2318d49baf2960df0fafe9ef815283933f3e96b258ca2371da833794a459a6c91ad26 0xea9ec23dcfc82f759a7eaf3243b2cbdc2103c6a0c8acaf2428c3a32cd1b32a37a42f9dde468e6a05329b33e950c23814) (affine 0xc19f5a0db100d48f707e848f26f5951e01833c52bd43ecfc5007beeef00eb2cc9d181bacbfb5565c8bac66d636d30c05 0x2b50ed6227e5c779c78cf215591941a2d8985c0276b70a926680c3a1fc25157a9a1188f65cd220990336208d6b3a7c5b))
+
+abbrev signature-7-u1-state-2 : Ladder
+signature-7-u1-state-2 = (ladder 0x0 (affine 0xe3e25cdb160208b6474e2b34d72bf586bba14f72c3f97f515a405d1429196e6673161b78ad80afe664ee504d4b161ab7 0x3770b64d5442695959fb89da7eb3a7cafcba079d32031df6213049c1cc509e3f9120caf8dd9109115f403859ac337acc) (affine 0x8053debf62de586b8cdd19b5459ae7053adccb7cad5862c250348015968bad8844b03610e9c2110e756ae2d5e3e519be 0x6c247aa29c16bc360c9fa35b81210b83b652dcab8db903a01a4e4f970c1be2d10b1ed6a487fa43c80ee265c4ed18cccc))
+
+pub signature-7-u1-part-0 : run p384 200 signature-7-u1-state-0 ≡ signature-7-u1-state-1
+signature-7-u1-part-0 = refl
+
+pub signature-7-u1-part-1 : run p384 200 signature-7-u1-state-1 ≡ signature-7-u1-state-2
+signature-7-u1-part-1 = refl
+
+pub signature-7-u1 : mul p384 0x46c4cb687508f380a2cadd3710f5d9286434b94fb9d11749e5fbb2e36245b22867d34e6e94ef1864c3e58e2cb49ab1f5 (base p384) ≡ (affine 0x8053debf62de586b8cdd19b5459ae7053adccb7cad5862c250348015968bad8844b03610e9c2110e756ae2d5e3e519be 0x6c247aa29c16bc360c9fa35b81210b83b652dcab8db903a01a4e4f970c1be2d10b1ed6a487fa43c80ee265c4ed18cccc)
+signature-7-u1 = ap result (
+    run-part p384 200 200 signature-7-u1-state-0 signature-7-u1-state-1 signature-7-u1-part-0
+    ∙ signature-7-u1-part-1)
+
+abbrev signature-7-u2-state-0 : Ladder
+signature-7-u2-state-0 = (ladder 0x80623a308b06e4ae157798a483175c77930be6aa7cc23305cdbeba9d618c2e3d0325d1f7d883ccecb23376da165aa6ac (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1) infinity)
+
+abbrev signature-7-u2-state-1 : Ladder
+signature-7-u2-state-1 = (ladder 0x80623a308b06e4ae157798a483175c77930be6aa7cc233 (affine 0xa0a01f5f15e2f9014547ade1559390d1ae6611cc22137eaa7ad6ef949cbbd83f84195e8d7094aed8c59fb9d6f21835f 0x3c9765a54f8dcdc35aabb2a82695ca084c025a58f1f1edd474451546ec37f0773b67c920c685c5f6f00abbfc7b3235ac) (affine 0xeca1a1df238e204904910d55410d9e1fa1194ac2f31cf2694168bed22b19ddfe3c69e2ebb4e4523eef461bce273a560 0x6d3f4a273c018df16de36dbefcd935bf4b250f4d676cea6dde269baed84f514b29b876164addab473514325ccf0bf0e0))
+
+abbrev signature-7-u2-state-2 : Ladder
+signature-7-u2-state-2 = (ladder 0x0 (affine 0xd272c3dfaa6c28bb58180e303044de574e9a7fc3963584ac0cfd210508bbaa88fdb964bcf7a6c8ce1998f447aabf4543 0xf5ae8e5000f765cd0de6fcb5b0f0c1ee7af65c12973074f007010e9b51ffb587659bffc93607567328ba06ef4f5e3063) (affine 0x8d6a09c5c5b718f263c1422103446b528f676ce5c0449291ce3790e3d5cfd2749e09301848ca63cf2ddf8b10866ec4ed 0x9ef813cf2b51a32780e3d5b70dc5c6a6bf578131225e97dcfb6457ffe5d08767e3c77ef4aa4e32883d7abe5401dc1ff9))
+
+pub signature-7-u2-part-0 : run p384 200 signature-7-u2-state-0 ≡ signature-7-u2-state-1
+signature-7-u2-part-0 = refl
+
+pub signature-7-u2-part-1 : run p384 200 signature-7-u2-state-1 ≡ signature-7-u2-state-2
+signature-7-u2-part-1 = refl
+
+pub signature-7-u2 : mul p384 0x80623a308b06e4ae157798a483175c77930be6aa7cc23305cdbeba9d618c2e3d0325d1f7d883ccecb23376da165aa6ac (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1) ≡ (affine 0x8d6a09c5c5b718f263c1422103446b528f676ce5c0449291ce3790e3d5cfd2749e09301848ca63cf2ddf8b10866ec4ed 0x9ef813cf2b51a32780e3d5b70dc5c6a6bf578131225e97dcfb6457ffe5d08767e3c77ef4aa4e32883d7abe5401dc1ff9)
+signature-7-u2 = ap result (
+    run-part p384 200 200 signature-7-u2-state-0 signature-7-u2-state-1 signature-7-u2-part-0
+    ∙ signature-7-u2-part-1)
+
+pub signature-7-u2-is : u2 p384 (be r-7) (be s-7) ≡ 0x80623a308b06e4ae157798a483175c77930be6aa7cc23305cdbeba9d618c2e3d0325d1f7d883ccecb23376da165aa6ac
+signature-7-u2-is = refl
+
+pub signature-7-u1-is : u1 p384 digest-7 (be s-7) ≡ 0x46c4cb687508f380a2cadd3710f5d9286434b94fb9d11749e5fbb2e36245b22867d34e6e94ef1864c3e58e2cb49ab1f5
+signature-7-u1-is = refl
+
+pub signature-7-last : accepts p384 (be r-7) (be s-7) (add p384 (affine 0x8053debf62de586b8cdd19b5459ae7053adccb7cad5862c250348015968bad8844b03610e9c2110e756ae2d5e3e519be 0x6c247aa29c16bc360c9fa35b81210b83b652dcab8db903a01a4e4f970c1be2d10b1ed6a487fa43c80ee265c4ed18cccc) (affine 0x8d6a09c5c5b718f263c1422103446b528f676ce5c0449291ce3790e3d5cfd2749e09301848ca63cf2ddf8b10866ec4ed 0x9ef813cf2b51a32780e3d5b70dc5c6a6bf578131225e97dcfb6457ffe5d08767e3c77ef4aa4e32883d7abe5401dc1ff9)) ≡ true
+signature-7-last = refl
+
+pub signature-7 : verifies_raw p384 key-7 digest-7 r-7 s-7 ≡ true
+signature-7 = ap (λ o. verifies_key p384 o digest-7 r-7 s-7) signature-7-key
+    ∙ verifies-by p384 (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1) digest-7 (be r-7) (be s-7) (affine 0x8053debf62de586b8cdd19b5459ae7053adccb7cad5862c250348015968bad8844b03610e9c2110e756ae2d5e3e519be 0x6c247aa29c16bc360c9fa35b81210b83b652dcab8db903a01a4e4f970c1be2d10b1ed6a487fa43c80ee265c4ed18cccc) (affine 0x8d6a09c5c5b718f263c1422103446b528f676ce5c0449291ce3790e3d5cfd2749e09301848ca63cf2ddf8b10866ec4ed 0x9ef813cf2b51a32780e3d5b70dc5c6a6bf578131225e97dcfb6457ffe5d08767e3c77ef4aa4e32883d7abe5401dc1ff9)
+        (ap (λ k. mul p384 k (base p384)) signature-7-u1-is ∙ signature-7-u1)
+        (ap (λ k. mul p384 k (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1)) signature-7-u2-is ∙ signature-7-u2)
+    ∙ signature-7-last
+
+abbrev signature-7-other-digest-u1-state-0 : Ladder
+signature-7-other-digest-u1-state-0 = ladder 0x2f830aa646af0c06e52f464ee3ab85934e8c89fc43146926a6e848af89900aae16bc0a56aae58dbf57531b589249d4a3 (base p384) infinity
+
+abbrev signature-7-other-digest-u1-state-1 : Ladder
+signature-7-other-digest-u1-state-1 = (ladder 0x2f830aa646af0c06e52f464ee3ab85934e8c89fc431469 (affine 0x3dc56a32127f8c4ff9bc786c01f2318d49baf2960df0fafe9ef815283933f3e96b258ca2371da833794a459a6c91ad26 0xea9ec23dcfc82f759a7eaf3243b2cbdc2103c6a0c8acaf2428c3a32cd1b32a37a42f9dde468e6a05329b33e950c23814) (affine 0x49fb13e36b630d78b978cfd55300e548243c4ca0ff43ff648ec6536785ace38925b192294277ca387e309807f44990a7 0xe26bef7399b8a9d89b03862e98a02fbec951d2c210c7d7c86c9d8d6b725314ef1b0194eb18a7f76a258421244d87cbe4))
+
+abbrev signature-7-other-digest-u1-state-2 : Ladder
+signature-7-other-digest-u1-state-2 = (ladder 0x0 (affine 0xe9e76cf59e2969311aa2266352392e63e1d7dca42bc5fbfc70c3857af4b269ef85c2ed8b77ca9454ff547949fa2e32e4 0x442f54140f3b85dec5604ba22cda422527644d200e5758c72c9630da5c714b4c36d6051c25110c5dc0fed677884fdf04) (affine 0xf005fb4bb99b68994c9b32e9c6832f599dab2960827ebf107f7d2b871fbcd5f55677207b051c36787108befafa755ef6 0xcd1312cfd21cf4accc92df342cd02f42a9bcd85838c9d21b761d0572ff9ae36185500a805bbfea1b74bca982389dd21c))
+
+pub signature-7-other-digest-u1-part-0 : run p384 200 signature-7-other-digest-u1-state-0 ≡ signature-7-other-digest-u1-state-1
+signature-7-other-digest-u1-part-0 = refl
+
+pub signature-7-other-digest-u1-part-1 : run p384 200 signature-7-other-digest-u1-state-1 ≡ signature-7-other-digest-u1-state-2
+signature-7-other-digest-u1-part-1 = refl
+
+pub signature-7-other-digest-u1 : mul p384 0x2f830aa646af0c06e52f464ee3ab85934e8c89fc43146926a6e848af89900aae16bc0a56aae58dbf57531b589249d4a3 (base p384) ≡ (affine 0xf005fb4bb99b68994c9b32e9c6832f599dab2960827ebf107f7d2b871fbcd5f55677207b051c36787108befafa755ef6 0xcd1312cfd21cf4accc92df342cd02f42a9bcd85838c9d21b761d0572ff9ae36185500a805bbfea1b74bca982389dd21c)
+signature-7-other-digest-u1 = ap result (
+    run-part p384 200 200 signature-7-other-digest-u1-state-0 signature-7-other-digest-u1-state-1 signature-7-other-digest-u1-part-0
+    ∙ signature-7-other-digest-u1-part-1)
+
+pub signature-7-other-digest-u1-is : u1 p384 other-digest-7 (be s-7) ≡ 0x2f830aa646af0c06e52f464ee3ab85934e8c89fc43146926a6e848af89900aae16bc0a56aae58dbf57531b589249d4a3
+signature-7-other-digest-u1-is = refl
+
+pub signature-7-other-digest-last : accepts p384 (be r-7) (be s-7) (add p384 (affine 0xf005fb4bb99b68994c9b32e9c6832f599dab2960827ebf107f7d2b871fbcd5f55677207b051c36787108befafa755ef6 0xcd1312cfd21cf4accc92df342cd02f42a9bcd85838c9d21b761d0572ff9ae36185500a805bbfea1b74bca982389dd21c) (affine 0x8d6a09c5c5b718f263c1422103446b528f676ce5c0449291ce3790e3d5cfd2749e09301848ca63cf2ddf8b10866ec4ed 0x9ef813cf2b51a32780e3d5b70dc5c6a6bf578131225e97dcfb6457ffe5d08767e3c77ef4aa4e32883d7abe5401dc1ff9)) ≡ false
+signature-7-other-digest-last = refl
+
+pub signature-7-other-digest : verifies_raw p384 key-7 other-digest-7 r-7 s-7 ≡ false
+signature-7-other-digest = ap (λ o. verifies_key p384 o other-digest-7 r-7 s-7) signature-7-key
+    ∙ verifies-by p384 (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1) other-digest-7 (be r-7) (be s-7) (affine 0xf005fb4bb99b68994c9b32e9c6832f599dab2960827ebf107f7d2b871fbcd5f55677207b051c36787108befafa755ef6 0xcd1312cfd21cf4accc92df342cd02f42a9bcd85838c9d21b761d0572ff9ae36185500a805bbfea1b74bca982389dd21c) (affine 0x8d6a09c5c5b718f263c1422103446b528f676ce5c0449291ce3790e3d5cfd2749e09301848ca63cf2ddf8b10866ec4ed 0x9ef813cf2b51a32780e3d5b70dc5c6a6bf578131225e97dcfb6457ffe5d08767e3c77ef4aa4e32883d7abe5401dc1ff9)
+        (ap (λ k. mul p384 k (base p384)) signature-7-other-digest-u1-is ∙ signature-7-other-digest-u1)
+        (ap (λ k. mul p384 k (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1)) signature-7-u2-is ∙ signature-7-u2)
+    ∙ signature-7-other-digest-last
+
+-- P384, a digest of 48 bytes.
+abbrev key-8 : List ℕ
+key-8 = [ 0x04, 0x77, 0x3f, 0xab, 0x6e, 0x3b, 0x2c, 0xbf, 0x8b, 0x6a, 0xff, 0x51, 0x8b, 0x17, 0x74, 0x63, 0x64, 0xa9, 0xbc, 0xa1, 0xbf, 0x16, 0x66, 0x77, 0x58, 0xe0, 0xc3, 0x2e, 0x30, 0x3d, 0x0c, 0x2c, 0xa2, 0xc8, 0xbd, 0xe1, 0xce, 0x40, 0x46, 0x45, 0x89, 0xc0, 0x0b, 0x49, 0x3d, 0x3c, 0x65, 0x2a, 0xe2, 0xe9, 0x53, 0x04, 0x15, 0x6f, 0x44, 0xa4, 0x9b, 0x7d, 0xcd, 0xd3, 0x99, 0xc9, 0xba, 0x72, 0xca, 0x55, 0x62, 0xc0, 0xa6, 0xfb, 0xd6, 0x96, 0x70, 0xd2, 0xc1, 0x7f, 0x50, 0x9f, 0x95, 0x22, 0xb4, 0x73, 0x5d, 0xde, 0xcd, 0x9f, 0xf8, 0x47, 0x35, 0x64, 0x35, 0x17, 0xd0, 0x12, 0x5d, 0x83, 0xa1 ]
+
+abbrev digest-8 : List ℕ
+digest-8 = [ 0x11, 0x57, 0x79, 0x80, 0xf3, 0xb9, 0xca, 0x76, 0x3f, 0xc7, 0xdc, 0x79, 0xc6, 0x3a, 0x0b, 0x8e, 0x8e, 0x0c, 0xe0, 0xc8, 0x59, 0x85, 0xc9, 0xaa, 0x72, 0xff, 0x3f, 0x5a, 0xd5, 0xb9, 0xd5, 0x20, 0x02, 0x24, 0x84, 0xd3, 0x82, 0xfb, 0x77, 0x05, 0xb0, 0x41, 0x96, 0x17, 0xc3, 0xcb, 0xfb, 0x1b ]
+
+abbrev other-digest-8 : List ℕ
+other-digest-8 = [ 0x10, 0x57, 0x79, 0x80, 0xf3, 0xb9, 0xca, 0x76, 0x3f, 0xc7, 0xdc, 0x79, 0xc6, 0x3a, 0x0b, 0x8e, 0x8e, 0x0c, 0xe0, 0xc8, 0x59, 0x85, 0xc9, 0xaa, 0x72, 0xff, 0x3f, 0x5a, 0xd5, 0xb9, 0xd5, 0x20, 0x02, 0x24, 0x84, 0xd3, 0x82, 0xfb, 0x77, 0x05, 0xb0, 0x41, 0x96, 0x17, 0xc3, 0xcb, 0xfb, 0x1b ]
+
+abbrev r-8 : List ℕ
+r-8 = [ 0xae, 0xb6, 0x32, 0xf3, 0x05, 0x37, 0xde, 0x77, 0x3f, 0x7f, 0x17, 0x60, 0x08, 0x90, 0x16, 0x29, 0xaf, 0xf4, 0x7c, 0xe3, 0x57, 0x5f, 0x7f, 0x90, 0x45, 0xce, 0xdf, 0x13, 0xe1, 0xb5, 0x1d, 0x31, 0x1e, 0x39, 0x06, 0xa0, 0x74, 0x97, 0x5b, 0x04, 0x60, 0xdb, 0xc0, 0x2a, 0xc6, 0x6f, 0xbb, 0x70 ]
+
+abbrev s-8 : List ℕ
+s-8 = [ 0x8b, 0x31, 0x7c, 0xea, 0xc2, 0xfb, 0xd1, 0x11, 0x3d, 0xdc, 0x3f, 0xd1, 0x33, 0x8d, 0x7c, 0x54, 0x5a, 0xec, 0x0c, 0x10, 0x6d, 0xf6, 0x59, 0xcf, 0xd2, 0xb5, 0x42, 0x3f, 0xac, 0x27, 0xcd, 0x8f, 0x14, 0x50, 0x91, 0xc2, 0xcc, 0x8e, 0xe6, 0x37, 0x00, 0x08, 0xdb, 0x35, 0x36, 0x2e, 0x2f, 0xbd ]
+
+pub signature-8-key : key_of p384 key-8 ≡ some (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1)
+signature-8-key = refl
+
+abbrev signature-8-u1-state-0 : Ladder
+signature-8-u1-state-0 = ladder 0x51efcc708a3de17578835b52287c8c2f67cfb7b195e16cdaf7bc7482c811ae469d851a0924dfd3f63eeeabbef7b2c8c6 (base p384) infinity
+
+abbrev signature-8-u1-state-1 : Ladder
+signature-8-u1-state-1 = (ladder 0x51efcc708a3de17578835b52287c8c2f67cfb7b195e16c (affine 0x3dc56a32127f8c4ff9bc786c01f2318d49baf2960df0fafe9ef815283933f3e96b258ca2371da833794a459a6c91ad26 0xea9ec23dcfc82f759a7eaf3243b2cbdc2103c6a0c8acaf2428c3a32cd1b32a37a42f9dde468e6a05329b33e950c23814) (affine 0x877d20d53e5628a3a49c4535ff168186ec93cf77f9465ad191f8775541db733894217dbfe5cbea40931f8592435012d9 0x4041d3b6d63f4c5759c269daa30884e1211fca3395c53bf2bc397863ac9118c35204666f6c52960dd683cbf573fdea8d))
+
+abbrev signature-8-u1-state-2 : Ladder
+signature-8-u1-state-2 = (ladder 0x0 (affine 0xe3e25cdb160208b6474e2b34d72bf586bba14f72c3f97f515a405d1429196e6673161b78ad80afe664ee504d4b161ab7 0x3770b64d5442695959fb89da7eb3a7cafcba079d32031df6213049c1cc509e3f9120caf8dd9109115f403859ac337acc) (affine 0xea8c64895a5be5f42a1e0d4f493122ec0acdee9304a5d3912cb5f2b9d9cfe648ba972d59fcd38d32217d6f412254cfd0 0x6d6259ca6fa335ee0213fa7318a5d903f18ed126f62da088354fc2f4a1f02b4a4841bad5246e35f1037552651ac91056))
+
+pub signature-8-u1-part-0 : run p384 200 signature-8-u1-state-0 ≡ signature-8-u1-state-1
+signature-8-u1-part-0 = refl
+
+pub signature-8-u1-part-1 : run p384 200 signature-8-u1-state-1 ≡ signature-8-u1-state-2
+signature-8-u1-part-1 = refl
+
+pub signature-8-u1 : mul p384 0x51efcc708a3de17578835b52287c8c2f67cfb7b195e16cdaf7bc7482c811ae469d851a0924dfd3f63eeeabbef7b2c8c6 (base p384) ≡ (affine 0xea8c64895a5be5f42a1e0d4f493122ec0acdee9304a5d3912cb5f2b9d9cfe648ba972d59fcd38d32217d6f412254cfd0 0x6d6259ca6fa335ee0213fa7318a5d903f18ed126f62da088354fc2f4a1f02b4a4841bad5246e35f1037552651ac91056)
+signature-8-u1 = ap result (
+    run-part p384 200 200 signature-8-u1-state-0 signature-8-u1-state-1 signature-8-u1-part-0
+    ∙ signature-8-u1-part-1)
+
+abbrev signature-8-u2-state-0 : Ladder
+signature-8-u2-state-0 = (ladder 0x1593263bbb587ff4eb940dda4275e5305d7acb4ad6a6e01e71b305fcc51715c811375a8bda245218d3122d6a3873345a (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1) infinity)
+
+abbrev signature-8-u2-state-1 : Ladder
+signature-8-u2-state-1 = (ladder 0x1593263bbb587ff4eb940dda4275e5305d7acb4ad6a6e0 (affine 0xa0a01f5f15e2f9014547ade1559390d1ae6611cc22137eaa7ad6ef949cbbd83f84195e8d7094aed8c59fb9d6f21835f 0x3c9765a54f8dcdc35aabb2a82695ca084c025a58f1f1edd474451546ec37f0773b67c920c685c5f6f00abbfc7b3235ac) (affine 0xa8b0bf04b91f0aa885abd8f0ee336cf6d1a6abb23c8070d5137d18eec1713b02f418ca7b32068799105202c6329141e2 0xa58a0f1ee4ae13488796d1f78bc26c5a41db3bbb32636179c518d09586664e717173f7ab5add08535243201bc5688e5b))
+
+abbrev signature-8-u2-state-2 : Ladder
+signature-8-u2-state-2 = (ladder 0x0 (affine 0x64744c9db40c3f5fc0524906430f084f555e074c523518833f469a453981d2f20a50c4f7c75ed4f8e0641592ff3e9279 0xdee31dd9f6ea616c097bcd4b3539c49b5cc2f7249143d81149ada859a28ee79e0552e96651d98c39d5b83f26967c9a56) (affine 0xb032da9b0ebcdafc674a7003261d1067f21d508948f531df33ce8ecbd5983e102a9ce685e89f837f49d30076d703a358 0xf129d83bfdb12eb04a5d387fcd9630489153104fecd98edeb84b19cc9434d505a2ece77b57c209b975e1d62c430a21))
+
+pub signature-8-u2-part-0 : run p384 200 signature-8-u2-state-0 ≡ signature-8-u2-state-1
+signature-8-u2-part-0 = refl
+
+pub signature-8-u2-part-1 : run p384 200 signature-8-u2-state-1 ≡ signature-8-u2-state-2
+signature-8-u2-part-1 = refl
+
+pub signature-8-u2 : mul p384 0x1593263bbb587ff4eb940dda4275e5305d7acb4ad6a6e01e71b305fcc51715c811375a8bda245218d3122d6a3873345a (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1) ≡ (affine 0xb032da9b0ebcdafc674a7003261d1067f21d508948f531df33ce8ecbd5983e102a9ce685e89f837f49d30076d703a358 0xf129d83bfdb12eb04a5d387fcd9630489153104fecd98edeb84b19cc9434d505a2ece77b57c209b975e1d62c430a21)
+signature-8-u2 = ap result (
+    run-part p384 200 200 signature-8-u2-state-0 signature-8-u2-state-1 signature-8-u2-part-0
+    ∙ signature-8-u2-part-1)
+
+pub signature-8-u2-is : u2 p384 (be r-8) (be s-8) ≡ 0x1593263bbb587ff4eb940dda4275e5305d7acb4ad6a6e01e71b305fcc51715c811375a8bda245218d3122d6a3873345a
+signature-8-u2-is = refl
+
+pub signature-8-u1-is : u1 p384 digest-8 (be s-8) ≡ 0x51efcc708a3de17578835b52287c8c2f67cfb7b195e16cdaf7bc7482c811ae469d851a0924dfd3f63eeeabbef7b2c8c6
+signature-8-u1-is = refl
+
+pub signature-8-last : accepts p384 (be r-8) (be s-8) (add p384 (affine 0xea8c64895a5be5f42a1e0d4f493122ec0acdee9304a5d3912cb5f2b9d9cfe648ba972d59fcd38d32217d6f412254cfd0 0x6d6259ca6fa335ee0213fa7318a5d903f18ed126f62da088354fc2f4a1f02b4a4841bad5246e35f1037552651ac91056) (affine 0xb032da9b0ebcdafc674a7003261d1067f21d508948f531df33ce8ecbd5983e102a9ce685e89f837f49d30076d703a358 0xf129d83bfdb12eb04a5d387fcd9630489153104fecd98edeb84b19cc9434d505a2ece77b57c209b975e1d62c430a21)) ≡ true
+signature-8-last = refl
+
+pub signature-8 : verifies_raw p384 key-8 digest-8 r-8 s-8 ≡ true
+signature-8 = ap (λ o. verifies_key p384 o digest-8 r-8 s-8) signature-8-key
+    ∙ verifies-by p384 (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1) digest-8 (be r-8) (be s-8) (affine 0xea8c64895a5be5f42a1e0d4f493122ec0acdee9304a5d3912cb5f2b9d9cfe648ba972d59fcd38d32217d6f412254cfd0 0x6d6259ca6fa335ee0213fa7318a5d903f18ed126f62da088354fc2f4a1f02b4a4841bad5246e35f1037552651ac91056) (affine 0xb032da9b0ebcdafc674a7003261d1067f21d508948f531df33ce8ecbd5983e102a9ce685e89f837f49d30076d703a358 0xf129d83bfdb12eb04a5d387fcd9630489153104fecd98edeb84b19cc9434d505a2ece77b57c209b975e1d62c430a21)
+        (ap (λ k. mul p384 k (base p384)) signature-8-u1-is ∙ signature-8-u1)
+        (ap (λ k. mul p384 k (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1)) signature-8-u2-is ∙ signature-8-u2)
+    ∙ signature-8-last
+
+abbrev signature-8-other-digest-u1-state-0 : Ladder
+signature-8-other-digest-u1-state-0 = ladder 0xb051de274afa243d9e69a8dd53cd65945a29351b3d877e13ff443a2ba5956e7e8553f38781103a7e9e566400b4e9028a (base p384) infinity
+
+abbrev signature-8-other-digest-u1-state-1 : Ladder
+signature-8-other-digest-u1-state-1 = (ladder 0xb051de274afa243d9e69a8dd53cd65945a29351b3d877e (affine 0x3dc56a32127f8c4ff9bc786c01f2318d49baf2960df0fafe9ef815283933f3e96b258ca2371da833794a459a6c91ad26 0xea9ec23dcfc82f759a7eaf3243b2cbdc2103c6a0c8acaf2428c3a32cd1b32a37a42f9dde468e6a05329b33e950c23814) (affine 0x507a2ad4d939decb80d62ad2c31ee4c9cc2579f8c71784cca09104738eea32623cb5563d287a316759e3ffbaad324f10 0xeed873aa85eae799adc5e18e63510eba2e511560b4f6bf713633ef2804b12495f42acdc7d55914d507bf7c40995592af))
+
+abbrev signature-8-other-digest-u1-state-2 : Ladder
+signature-8-other-digest-u1-state-2 = (ladder 0x0 (affine 0x7fbbe67cf514dae509e7ad61d6c96f1b9f1383e8a5127bf67eb2ff3937d205ceb499e34b12f8e1fad8ed2ff2a7dc885c 0xc75541a0a3564622aebe5a2780b5e4a2a6509a52cc20642371038419011a1ce20ad078a216293457bfe7d204fbc853f) (affine 0x53a0f780dfd721a6394ce011cd8b3769353f940d954c9b653df29fefc34789df9ff6b68cc316b0c2bad5bf0d0654ffd8 0xac7087a4e810de9245b9ce189c0d2a6da9a4a24a3e4fb1c6eb129c9a6e13b4f67bf322b6d5b5acc240475ad29a3763a))
+
+pub signature-8-other-digest-u1-part-0 : run p384 200 signature-8-other-digest-u1-state-0 ≡ signature-8-other-digest-u1-state-1
+signature-8-other-digest-u1-part-0 = refl
+
+pub signature-8-other-digest-u1-part-1 : run p384 200 signature-8-other-digest-u1-state-1 ≡ signature-8-other-digest-u1-state-2
+signature-8-other-digest-u1-part-1 = refl
+
+pub signature-8-other-digest-u1 : mul p384 0xb051de274afa243d9e69a8dd53cd65945a29351b3d877e13ff443a2ba5956e7e8553f38781103a7e9e566400b4e9028a (base p384) ≡ (affine 0x53a0f780dfd721a6394ce011cd8b3769353f940d954c9b653df29fefc34789df9ff6b68cc316b0c2bad5bf0d0654ffd8 0xac7087a4e810de9245b9ce189c0d2a6da9a4a24a3e4fb1c6eb129c9a6e13b4f67bf322b6d5b5acc240475ad29a3763a)
+signature-8-other-digest-u1 = ap result (
+    run-part p384 200 200 signature-8-other-digest-u1-state-0 signature-8-other-digest-u1-state-1 signature-8-other-digest-u1-part-0
+    ∙ signature-8-other-digest-u1-part-1)
+
+pub signature-8-other-digest-u1-is : u1 p384 other-digest-8 (be s-8) ≡ 0xb051de274afa243d9e69a8dd53cd65945a29351b3d877e13ff443a2ba5956e7e8553f38781103a7e9e566400b4e9028a
+signature-8-other-digest-u1-is = refl
+
+pub signature-8-other-digest-last : accepts p384 (be r-8) (be s-8) (add p384 (affine 0x53a0f780dfd721a6394ce011cd8b3769353f940d954c9b653df29fefc34789df9ff6b68cc316b0c2bad5bf0d0654ffd8 0xac7087a4e810de9245b9ce189c0d2a6da9a4a24a3e4fb1c6eb129c9a6e13b4f67bf322b6d5b5acc240475ad29a3763a) (affine 0xb032da9b0ebcdafc674a7003261d1067f21d508948f531df33ce8ecbd5983e102a9ce685e89f837f49d30076d703a358 0xf129d83bfdb12eb04a5d387fcd9630489153104fecd98edeb84b19cc9434d505a2ece77b57c209b975e1d62c430a21)) ≡ false
+signature-8-other-digest-last = refl
+
+pub signature-8-other-digest : verifies_raw p384 key-8 other-digest-8 r-8 s-8 ≡ false
+signature-8-other-digest = ap (λ o. verifies_key p384 o other-digest-8 r-8 s-8) signature-8-key
+    ∙ verifies-by p384 (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1) other-digest-8 (be r-8) (be s-8) (affine 0x53a0f780dfd721a6394ce011cd8b3769353f940d954c9b653df29fefc34789df9ff6b68cc316b0c2bad5bf0d0654ffd8 0xac7087a4e810de9245b9ce189c0d2a6da9a4a24a3e4fb1c6eb129c9a6e13b4f67bf322b6d5b5acc240475ad29a3763a) (affine 0xb032da9b0ebcdafc674a7003261d1067f21d508948f531df33ce8ecbd5983e102a9ce685e89f837f49d30076d703a358 0xf129d83bfdb12eb04a5d387fcd9630489153104fecd98edeb84b19cc9434d505a2ece77b57c209b975e1d62c430a21)
+        (ap (λ k. mul p384 k (base p384)) signature-8-other-digest-u1-is ∙ signature-8-other-digest-u1)
+        (ap (λ k. mul p384 k (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1)) signature-8-u2-is ∙ signature-8-u2)
+    ∙ signature-8-other-digest-last
+
+-- P384, a digest of 48 bytes.
+abbrev key-9 : List ℕ
+key-9 = [ 0x04, 0x77, 0x3f, 0xab, 0x6e, 0x3b, 0x2c, 0xbf, 0x8b, 0x6a, 0xff, 0x51, 0x8b, 0x17, 0x74, 0x63, 0x64, 0xa9, 0xbc, 0xa1, 0xbf, 0x16, 0x66, 0x77, 0x58, 0xe0, 0xc3, 0x2e, 0x30, 0x3d, 0x0c, 0x2c, 0xa2, 0xc8, 0xbd, 0xe1, 0xce, 0x40, 0x46, 0x45, 0x89, 0xc0, 0x0b, 0x49, 0x3d, 0x3c, 0x65, 0x2a, 0xe2, 0xe9, 0x53, 0x04, 0x15, 0x6f, 0x44, 0xa4, 0x9b, 0x7d, 0xcd, 0xd3, 0x99, 0xc9, 0xba, 0x72, 0xca, 0x55, 0x62, 0xc0, 0xa6, 0xfb, 0xd6, 0x96, 0x70, 0xd2, 0xc1, 0x7f, 0x50, 0x9f, 0x95, 0x22, 0xb4, 0x73, 0x5d, 0xde, 0xcd, 0x9f, 0xf8, 0x47, 0x35, 0x64, 0x35, 0x17, 0xd0, 0x12, 0x5d, 0x83, 0xa1 ]
+
+abbrev digest-9 : List ℕ
+digest-9 = [ 0xb1, 0x5d, 0xd9, 0x35, 0x32, 0x26, 0x1a, 0x2b, 0xff, 0x5c, 0xa1, 0x31, 0x85, 0x3c, 0x02, 0xb3, 0x37, 0x75, 0x91, 0x1f, 0xd1, 0x50, 0x48, 0x67, 0x1b, 0xce, 0x9c, 0x16, 0x4e, 0xd5, 0x4f, 0xc7, 0x3b, 0x5a, 0x27, 0x5c, 0x0a, 0xe4, 0x81, 0x91, 0xc3, 0x70, 0xf2, 0xe4, 0xaa, 0x6d, 0x6f, 0x24 ]
+
+abbrev other-digest-9 : List ℕ
+other-digest-9 = [ 0xb0, 0x5d, 0xd9, 0x35, 0x32, 0x26, 0x1a, 0x2b, 0xff, 0x5c, 0xa1, 0x31, 0x85, 0x3c, 0x02, 0xb3, 0x37, 0x75, 0x91, 0x1f, 0xd1, 0x50, 0x48, 0x67, 0x1b, 0xce, 0x9c, 0x16, 0x4e, 0xd5, 0x4f, 0xc7, 0x3b, 0x5a, 0x27, 0x5c, 0x0a, 0xe4, 0x81, 0x91, 0xc3, 0x70, 0xf2, 0xe4, 0xaa, 0x6d, 0x6f, 0x24 ]
+
+abbrev r-9 : List ℕ
+r-9 = [ 0xb6, 0x41, 0x4d, 0x03, 0xcc, 0x4a, 0x90, 0xa8, 0x58, 0xbc, 0x5c, 0x0c, 0x5e, 0x9b, 0x4e, 0x21, 0xdf, 0xc3, 0xe3, 0xf9, 0x5f, 0x36, 0x45, 0xdf, 0x10, 0x67, 0x82, 0xe3, 0x41, 0xd5, 0xce, 0x5a, 0x1c, 0x11, 0x8c, 0x45, 0xb4, 0x52, 0xb5, 0x1d, 0x3d, 0x2c, 0xd4, 0xa0, 0x39, 0x18, 0x48, 0xdd ]
+
+abbrev s-9 : List ℕ
+s-9 = [ 0x4c, 0xb2, 0x5d, 0x3c, 0x21, 0x3d, 0x9b, 0xf1, 0xe7, 0x09, 0xcb, 0x3e, 0xc9, 0xa5, 0xae, 0xe2, 0xe4, 0xcb, 0x1d, 0x00, 0x3b, 0xf6, 0x86, 0xa3, 0xa8, 0x91, 0x02, 0xce, 0xf9, 0xd1, 0x70, 0x28, 0x7a, 0x55, 0x4e, 0xfd, 0x1f, 0xe2, 0xdb, 0xb8, 0x6a, 0x89, 0xf1, 0x82, 0x2a, 0x43, 0x5f, 0x3d ]
+
+pub signature-9-key : key_of p384 key-9 ≡ some (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1)
+signature-9-key = refl
+
+abbrev signature-9-u1-state-0 : Ladder
+signature-9-u1-state-0 = ladder 0x71383905fcf77fdfaeedba31f38bd8c6f3d0fa8c70dc4fb7f03cef092dcda757ee7a831a63df864fb1c48f1d2577bdc9 (base p384) infinity
+
+abbrev signature-9-u1-state-1 : Ladder
+signature-9-u1-state-1 = (ladder 0x71383905fcf77fdfaeedba31f38bd8c6f3d0fa8c70dc4f (affine 0x3dc56a32127f8c4ff9bc786c01f2318d49baf2960df0fafe9ef815283933f3e96b258ca2371da833794a459a6c91ad26 0xea9ec23dcfc82f759a7eaf3243b2cbdc2103c6a0c8acaf2428c3a32cd1b32a37a42f9dde468e6a05329b33e950c23814) (affine 0x123c52f2255e6a85dfd7f60e239279ef7f10a00d113c24f120a0acea67a378078d2f83f193346a5abb8d2ed90fd3a799 0x8f65f890ef3c6a23aab29a080cbfe35be941d00801a970aab592953b7f984df273ee409e32d9b8534e3cb178903faa71))
+
+abbrev signature-9-u1-state-2 : Ladder
+signature-9-u1-state-2 = (ladder 0x0 (affine 0xe3e25cdb160208b6474e2b34d72bf586bba14f72c3f97f515a405d1429196e6673161b78ad80afe664ee504d4b161ab7 0x3770b64d5442695959fb89da7eb3a7cafcba079d32031df6213049c1cc509e3f9120caf8dd9109115f403859ac337acc) (affine 0x286c9f27121aa6950682b7898efdd29fae5cffbb9dad36a80b175e8f572bd82b661456c890b07f501e05f1024a70ee47 0xd9bd6049701f8897554da2015dd566268878839f6e1af40689ce6b299dd3c8ed21ec8ffcb83f58a5663b60ac8882943))
+
+pub signature-9-u1-part-0 : run p384 200 signature-9-u1-state-0 ≡ signature-9-u1-state-1
+signature-9-u1-part-0 = refl
+
+pub signature-9-u1-part-1 : run p384 200 signature-9-u1-state-1 ≡ signature-9-u1-state-2
+signature-9-u1-part-1 = refl
+
+pub signature-9-u1 : mul p384 0x71383905fcf77fdfaeedba31f38bd8c6f3d0fa8c70dc4fb7f03cef092dcda757ee7a831a63df864fb1c48f1d2577bdc9 (base p384) ≡ (affine 0x286c9f27121aa6950682b7898efdd29fae5cffbb9dad36a80b175e8f572bd82b661456c890b07f501e05f1024a70ee47 0xd9bd6049701f8897554da2015dd566268878839f6e1af40689ce6b299dd3c8ed21ec8ffcb83f58a5663b60ac8882943)
+signature-9-u1 = ap result (
+    run-part p384 200 200 signature-9-u1-state-0 signature-9-u1-state-1 signature-9-u1-part-0
+    ∙ signature-9-u1-part-1)
+
+abbrev signature-9-u2-state-0 : Ladder
+signature-9-u2-state-0 = (ladder 0x5588831e317c59443f4eca19e01e0edb8c4b2487a535f18d8f03ec39e65f31ef7c66c74837806f051705b9fb7ac30633 (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1) infinity)
+
+abbrev signature-9-u2-state-1 : Ladder
+signature-9-u2-state-1 = (ladder 0x5588831e317c59443f4eca19e01e0edb8c4b2487a535f1 (affine 0xa0a01f5f15e2f9014547ade1559390d1ae6611cc22137eaa7ad6ef949cbbd83f84195e8d7094aed8c59fb9d6f21835f 0x3c9765a54f8dcdc35aabb2a82695ca084c025a58f1f1edd474451546ec37f0773b67c920c685c5f6f00abbfc7b3235ac) (affine 0x8595ef4bea8dee5e194fe0519ab7d01d0da6a4b49a4e60a99427af6c89d2b89d1889627b43e76a96b4e47e68135ccbb7 0xd7741741eb9ed12c7e121ffc5f30935f719f7d5bcd045c870dc31c460a61da3240e4c5c7b64461ef4dbdedd997e8e417))
+
+abbrev signature-9-u2-state-2 : Ladder
+signature-9-u2-state-2 = (ladder 0x0 (affine 0x92da62c67a6dfcfef56b318f71ae3d1feda8290130fc51b727dc348a2203d2dbd3c0d8d818d1decca88067b52a773ea3 0x8f38012cdefe06aa5088e5e5ed0da3f5a72c701b48dce84a7a4f0fc82afa4102bb50e1dec69ff4edb9a019571fce72f0) (affine 0xaddce618b14ac56cd9dc71403aac695c0328a6fde295f633429926d07c09666ef9eb1a8b0cee8e756b35dd8a2f474817 0x9949fdaf1a6fe01e85cadbdbe9d5f9cc7a1a28ce0b722fb11115febbca46a04d13acc54e6a5902ba46afd9d8c0fb49))
+
+pub signature-9-u2-part-0 : run p384 200 signature-9-u2-state-0 ≡ signature-9-u2-state-1
+signature-9-u2-part-0 = refl
+
+pub signature-9-u2-part-1 : run p384 200 signature-9-u2-state-1 ≡ signature-9-u2-state-2
+signature-9-u2-part-1 = refl
+
+pub signature-9-u2 : mul p384 0x5588831e317c59443f4eca19e01e0edb8c4b2487a535f18d8f03ec39e65f31ef7c66c74837806f051705b9fb7ac30633 (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1) ≡ (affine 0xaddce618b14ac56cd9dc71403aac695c0328a6fde295f633429926d07c09666ef9eb1a8b0cee8e756b35dd8a2f474817 0x9949fdaf1a6fe01e85cadbdbe9d5f9cc7a1a28ce0b722fb11115febbca46a04d13acc54e6a5902ba46afd9d8c0fb49)
+signature-9-u2 = ap result (
+    run-part p384 200 200 signature-9-u2-state-0 signature-9-u2-state-1 signature-9-u2-part-0
+    ∙ signature-9-u2-part-1)
+
+pub signature-9-u2-is : u2 p384 (be r-9) (be s-9) ≡ 0x5588831e317c59443f4eca19e01e0edb8c4b2487a535f18d8f03ec39e65f31ef7c66c74837806f051705b9fb7ac30633
+signature-9-u2-is = refl
+
+pub signature-9-u1-is : u1 p384 digest-9 (be s-9) ≡ 0x71383905fcf77fdfaeedba31f38bd8c6f3d0fa8c70dc4fb7f03cef092dcda757ee7a831a63df864fb1c48f1d2577bdc9
+signature-9-u1-is = refl
+
+pub signature-9-last : accepts p384 (be r-9) (be s-9) (add p384 (affine 0x286c9f27121aa6950682b7898efdd29fae5cffbb9dad36a80b175e8f572bd82b661456c890b07f501e05f1024a70ee47 0xd9bd6049701f8897554da2015dd566268878839f6e1af40689ce6b299dd3c8ed21ec8ffcb83f58a5663b60ac8882943) (affine 0xaddce618b14ac56cd9dc71403aac695c0328a6fde295f633429926d07c09666ef9eb1a8b0cee8e756b35dd8a2f474817 0x9949fdaf1a6fe01e85cadbdbe9d5f9cc7a1a28ce0b722fb11115febbca46a04d13acc54e6a5902ba46afd9d8c0fb49)) ≡ true
+signature-9-last = refl
+
+pub signature-9 : verifies_raw p384 key-9 digest-9 r-9 s-9 ≡ true
+signature-9 = ap (λ o. verifies_key p384 o digest-9 r-9 s-9) signature-9-key
+    ∙ verifies-by p384 (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1) digest-9 (be r-9) (be s-9) (affine 0x286c9f27121aa6950682b7898efdd29fae5cffbb9dad36a80b175e8f572bd82b661456c890b07f501e05f1024a70ee47 0xd9bd6049701f8897554da2015dd566268878839f6e1af40689ce6b299dd3c8ed21ec8ffcb83f58a5663b60ac8882943) (affine 0xaddce618b14ac56cd9dc71403aac695c0328a6fde295f633429926d07c09666ef9eb1a8b0cee8e756b35dd8a2f474817 0x9949fdaf1a6fe01e85cadbdbe9d5f9cc7a1a28ce0b722fb11115febbca46a04d13acc54e6a5902ba46afd9d8c0fb49)
+        (ap (λ k. mul p384 k (base p384)) signature-9-u1-is ∙ signature-9-u1)
+        (ap (λ k. mul p384 k (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1)) signature-9-u2-is ∙ signature-9-u2)
+    ∙ signature-9-last
+
+abbrev signature-9-other-digest-u1-state-0 : Ladder
+signature-9-other-digest-u1-state-0 = ladder 0x5166f06a12432831788c6618cf30a7fb41f9c736cde71ec4189a9c2b47b0e07a8a48b1554443857a95d5bd59ed3b223a (base p384) infinity
+
+abbrev signature-9-other-digest-u1-state-1 : Ladder
+signature-9-other-digest-u1-state-1 = (ladder 0x5166f06a12432831788c6618cf30a7fb41f9c736cde71e (affine 0x3dc56a32127f8c4ff9bc786c01f2318d49baf2960df0fafe9ef815283933f3e96b258ca2371da833794a459a6c91ad26 0xea9ec23dcfc82f759a7eaf3243b2cbdc2103c6a0c8acaf2428c3a32cd1b32a37a42f9dde468e6a05329b33e950c23814) (affine 0x4bdc9a598716679b3d643598fd48cd5db6e6ebd6c3d8a68942dab058b00a57530d65667aefc466ab72e31ba094c597a2 0x41179e22a8cb1e98181bf7a905fe307023d4875ab703a5c7999e28678ad1ca217547155d07cff7100f5e83ceb1b7b518))
+
+abbrev signature-9-other-digest-u1-state-2 : Ladder
+signature-9-other-digest-u1-state-2 = (ladder 0x0 (affine 0xe3e25cdb160208b6474e2b34d72bf586bba14f72c3f97f515a405d1429196e6673161b78ad80afe664ee504d4b161ab7 0x3770b64d5442695959fb89da7eb3a7cafcba079d32031df6213049c1cc509e3f9120caf8dd9109115f403859ac337acc) (affine 0x6baa35d7f6bbe3ed052d9d605ff8abba99dab8b27bc57d42c6255608b8d3523a822e000cba8c83eb5753f46439b40451 0x72df33adf03efeb1b4b9ec6572e5b2e0632f1e979911e3e4c7fa95cf76b86cf978f8bd90edecde41815145fd6bf4a132))
+
+pub signature-9-other-digest-u1-part-0 : run p384 200 signature-9-other-digest-u1-state-0 ≡ signature-9-other-digest-u1-state-1
+signature-9-other-digest-u1-part-0 = refl
+
+pub signature-9-other-digest-u1-part-1 : run p384 200 signature-9-other-digest-u1-state-1 ≡ signature-9-other-digest-u1-state-2
+signature-9-other-digest-u1-part-1 = refl
+
+pub signature-9-other-digest-u1 : mul p384 0x5166f06a12432831788c6618cf30a7fb41f9c736cde71ec4189a9c2b47b0e07a8a48b1554443857a95d5bd59ed3b223a (base p384) ≡ (affine 0x6baa35d7f6bbe3ed052d9d605ff8abba99dab8b27bc57d42c6255608b8d3523a822e000cba8c83eb5753f46439b40451 0x72df33adf03efeb1b4b9ec6572e5b2e0632f1e979911e3e4c7fa95cf76b86cf978f8bd90edecde41815145fd6bf4a132)
+signature-9-other-digest-u1 = ap result (
+    run-part p384 200 200 signature-9-other-digest-u1-state-0 signature-9-other-digest-u1-state-1 signature-9-other-digest-u1-part-0
+    ∙ signature-9-other-digest-u1-part-1)
+
+pub signature-9-other-digest-u1-is : u1 p384 other-digest-9 (be s-9) ≡ 0x5166f06a12432831788c6618cf30a7fb41f9c736cde71ec4189a9c2b47b0e07a8a48b1554443857a95d5bd59ed3b223a
+signature-9-other-digest-u1-is = refl
+
+pub signature-9-other-digest-last : accepts p384 (be r-9) (be s-9) (add p384 (affine 0x6baa35d7f6bbe3ed052d9d605ff8abba99dab8b27bc57d42c6255608b8d3523a822e000cba8c83eb5753f46439b40451 0x72df33adf03efeb1b4b9ec6572e5b2e0632f1e979911e3e4c7fa95cf76b86cf978f8bd90edecde41815145fd6bf4a132) (affine 0xaddce618b14ac56cd9dc71403aac695c0328a6fde295f633429926d07c09666ef9eb1a8b0cee8e756b35dd8a2f474817 0x9949fdaf1a6fe01e85cadbdbe9d5f9cc7a1a28ce0b722fb11115febbca46a04d13acc54e6a5902ba46afd9d8c0fb49)) ≡ false
+signature-9-other-digest-last = refl
+
+pub signature-9-other-digest : verifies_raw p384 key-9 other-digest-9 r-9 s-9 ≡ false
+signature-9-other-digest = ap (λ o. verifies_key p384 o other-digest-9 r-9 s-9) signature-9-key
+    ∙ verifies-by p384 (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1) other-digest-9 (be r-9) (be s-9) (affine 0x6baa35d7f6bbe3ed052d9d605ff8abba99dab8b27bc57d42c6255608b8d3523a822e000cba8c83eb5753f46439b40451 0x72df33adf03efeb1b4b9ec6572e5b2e0632f1e979911e3e4c7fa95cf76b86cf978f8bd90edecde41815145fd6bf4a132) (affine 0xaddce618b14ac56cd9dc71403aac695c0328a6fde295f633429926d07c09666ef9eb1a8b0cee8e756b35dd8a2f474817 0x9949fdaf1a6fe01e85cadbdbe9d5f9cc7a1a28ce0b722fb11115febbca46a04d13acc54e6a5902ba46afd9d8c0fb49)
+        (ap (λ k. mul p384 k (base p384)) signature-9-other-digest-u1-is ∙ signature-9-other-digest-u1)
+        (ap (λ k. mul p384 k (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1)) signature-9-u2-is ∙ signature-9-u2)
+    ∙ signature-9-other-digest-last
+
+-- P384, a digest of 64 bytes.
+abbrev key-10 : List ℕ
+key-10 = [ 0x04, 0x77, 0x3f, 0xab, 0x6e, 0x3b, 0x2c, 0xbf, 0x8b, 0x6a, 0xff, 0x51, 0x8b, 0x17, 0x74, 0x63, 0x64, 0xa9, 0xbc, 0xa1, 0xbf, 0x16, 0x66, 0x77, 0x58, 0xe0, 0xc3, 0x2e, 0x30, 0x3d, 0x0c, 0x2c, 0xa2, 0xc8, 0xbd, 0xe1, 0xce, 0x40, 0x46, 0x45, 0x89, 0xc0, 0x0b, 0x49, 0x3d, 0x3c, 0x65, 0x2a, 0xe2, 0xe9, 0x53, 0x04, 0x15, 0x6f, 0x44, 0xa4, 0x9b, 0x7d, 0xcd, 0xd3, 0x99, 0xc9, 0xba, 0x72, 0xca, 0x55, 0x62, 0xc0, 0xa6, 0xfb, 0xd6, 0x96, 0x70, 0xd2, 0xc1, 0x7f, 0x50, 0x9f, 0x95, 0x22, 0xb4, 0x73, 0x5d, 0xde, 0xcd, 0x9f, 0xf8, 0x47, 0x35, 0x64, 0x35, 0x17, 0xd0, 0x12, 0x5d, 0x83, 0xa1 ]
+
+abbrev digest-10 : List ℕ
+digest-10 = [ 0x3e, 0x21, 0xd2, 0x19, 0x7b, 0xab, 0xbb, 0x44, 0x48, 0xd4, 0x6d, 0x56, 0x0f, 0x4c, 0xdf, 0x46, 0x50, 0xd5, 0x1e, 0x95, 0x0f, 0xaa, 0x47, 0x87, 0x65, 0xb1, 0x21, 0x36, 0x17, 0x7e, 0x4a, 0x5e, 0x5b, 0x59, 0x26, 0xc5, 0x3f, 0xcf, 0x6c, 0x12, 0x04, 0x50, 0xe0, 0xa6, 0xac, 0xa4, 0xb3, 0x04, 0xa0, 0x74, 0x56, 0x28, 0xc8, 0x54, 0xe2, 0xb3, 0x70, 0xf1, 0x65, 0x48, 0x6e, 0xd0, 0x41, 0x3d ]
+
+abbrev other-digest-10 : List ℕ
+other-digest-10 = [ 0x3f, 0x21, 0xd2, 0x19, 0x7b, 0xab, 0xbb, 0x44, 0x48, 0xd4, 0x6d, 0x56, 0x0f, 0x4c, 0xdf, 0x46, 0x50, 0xd5, 0x1e, 0x95, 0x0f, 0xaa, 0x47, 0x87, 0x65, 0xb1, 0x21, 0x36, 0x17, 0x7e, 0x4a, 0x5e, 0x5b, 0x59, 0x26, 0xc5, 0x3f, 0xcf, 0x6c, 0x12, 0x04, 0x50, 0xe0, 0xa6, 0xac, 0xa4, 0xb3, 0x04, 0xa0, 0x74, 0x56, 0x28, 0xc8, 0x54, 0xe2, 0xb3, 0x70, 0xf1, 0x65, 0x48, 0x6e, 0xd0, 0x41, 0x3d ]
+
+abbrev r-10 : List ℕ
+r-10 = [ 0xda, 0x79, 0x9a, 0x72, 0xb4, 0xfd, 0xc8, 0x0e, 0x40, 0x66, 0x7a, 0x98, 0x6e, 0x24, 0x7b, 0xc6, 0xf5, 0x89, 0x28, 0x01, 0x5b, 0x3b, 0x7e, 0x79, 0x40, 0x62, 0xcb, 0x78, 0xcf, 0xf3, 0x43, 0x86, 0x21, 0xc2, 0xfc, 0xdb, 0xd6, 0xd0, 0xfa, 0x7b, 0x73, 0xc4, 0xf1, 0xca, 0x16, 0x63, 0xc1, 0x93 ]
+
+abbrev s-10 : List ℕ
+s-10 = [ 0x7e, 0x8b, 0xad, 0x82, 0xc2, 0x16, 0xa0, 0x27, 0x3a, 0x5d, 0xa8, 0x92, 0x8f, 0xac, 0xdb, 0x23, 0x49, 0x27, 0x76, 0x99, 0x00, 0x41, 0xd0, 0x47, 0xbc, 0xe1, 0x79, 0x23, 0xc2, 0xf1, 0xde, 0x9e, 0x04, 0x97, 0xd9, 0xda, 0x20, 0xcf, 0xd0, 0x83, 0x58, 0xc0, 0x3b, 0xae, 0x66, 0xb4, 0x18, 0xc4 ]
+
+pub signature-10-key : key_of p384 key-10 ≡ some (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1)
+signature-10-key = refl
+
+abbrev signature-10-u1-state-0 : Ladder
+signature-10-u1-state-0 = ladder 0xb9c53eecbf1b376dee413f7bc06dda87eaaf4719d2432a96eeae9179f7ee355d9d98f84a86382a723192c9670fb418b1 (base p384) infinity
+
+abbrev signature-10-u1-state-1 : Ladder
+signature-10-u1-state-1 = (ladder 0xb9c53eecbf1b376dee413f7bc06dda87eaaf4719d2432a (affine 0x3dc56a32127f8c4ff9bc786c01f2318d49baf2960df0fafe9ef815283933f3e96b258ca2371da833794a459a6c91ad26 0xea9ec23dcfc82f759a7eaf3243b2cbdc2103c6a0c8acaf2428c3a32cd1b32a37a42f9dde468e6a05329b33e950c23814) (affine 0x1c397aaa32d509cf502bf861b63d941794721f85a9db54e96b099c822daa9398e57f1024db89f04610801831269e02fd 0x1c931150527cf8a12db5b1772c89dfbcc616a32086329dddef871acd507a96fa1861c81c833b7578f973fb78936e0ca8))
+
+abbrev signature-10-u1-state-2 : Ladder
+signature-10-u1-state-2 = (ladder 0x0 (affine 0x7fbbe67cf514dae509e7ad61d6c96f1b9f1383e8a5127bf67eb2ff3937d205ceb499e34b12f8e1fad8ed2ff2a7dc885c 0xc75541a0a3564622aebe5a2780b5e4a2a6509a52cc20642371038419011a1ce20ad078a216293457bfe7d204fbc853f) (affine 0x7ee0449adea6e0504bbff0fddf5d31cf34990dca6354a35c94ed255f99a9627b75521f12f6fd4003846baaef2e526cdc 0x60e4fd5cc0edef60b2e86473b6a3ac79ed4697800e2245d158a780a7d724fc6460c009766780373d516672f6ed6b7336))
+
+pub signature-10-u1-part-0 : run p384 200 signature-10-u1-state-0 ≡ signature-10-u1-state-1
+signature-10-u1-part-0 = refl
+
+pub signature-10-u1-part-1 : run p384 200 signature-10-u1-state-1 ≡ signature-10-u1-state-2
+signature-10-u1-part-1 = refl
+
+pub signature-10-u1 : mul p384 0xb9c53eecbf1b376dee413f7bc06dda87eaaf4719d2432a96eeae9179f7ee355d9d98f84a86382a723192c9670fb418b1 (base p384) ≡ (affine 0x7ee0449adea6e0504bbff0fddf5d31cf34990dca6354a35c94ed255f99a9627b75521f12f6fd4003846baaef2e526cdc 0x60e4fd5cc0edef60b2e86473b6a3ac79ed4697800e2245d158a780a7d724fc6460c009766780373d516672f6ed6b7336)
+signature-10-u1 = ap result (
+    run-part p384 200 200 signature-10-u1-state-0 signature-10-u1-state-1 signature-10-u1-part-0
+    ∙ signature-10-u1-part-1)
+
+abbrev signature-10-u2-state-0 : Ladder
+signature-10-u2-state-0 = (ladder 0xf1f223d26c6c64d80ad0fe620b9fdd7138f8fc0436bae121535bb44dc8bb747e646a63fb46cebc1f8f2b9c734cffd3a6 (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1) infinity)
+
+abbrev signature-10-u2-state-1 : Ladder
+signature-10-u2-state-1 = (ladder 0xf1f223d26c6c64d80ad0fe620b9fdd7138f8fc0436bae1 (affine 0xa0a01f5f15e2f9014547ade1559390d1ae6611cc22137eaa7ad6ef949cbbd83f84195e8d7094aed8c59fb9d6f21835f 0x3c9765a54f8dcdc35aabb2a82695ca084c025a58f1f1edd474451546ec37f0773b67c920c685c5f6f00abbfc7b3235ac) (affine 0x99be93539f621454572479c4cf989e3b4435f749146e7e0a7eed2a4c41c550c7ad0354c2ae7ee79d2c6eba9c62d7fd45 0x174c8510986cb6b2d475fce0e32fa21ec76d1e21597ee4937a9c0be505df86032f066d5b92d926c66a9b336d947c7cb))
+
+abbrev signature-10-u2-state-2 : Ladder
+signature-10-u2-state-2 = (ladder 0x0 (affine 0xd272c3dfaa6c28bb58180e303044de574e9a7fc3963584ac0cfd210508bbaa88fdb964bcf7a6c8ce1998f447aabf4543 0xf5ae8e5000f765cd0de6fcb5b0f0c1ee7af65c12973074f007010e9b51ffb587659bffc93607567328ba06ef4f5e3063) (affine 0xf1eb5d7a014251cee25d78ba2b0f00b5a0608d6c970b487de6335d9537e3a2d3ebdd81527979d6fd2b72ec543a507de9 0xdde8fdba30a6bd2a644bf660f7135138a0d349bc3ef216fed241eb9d7d905574913487467d46ef5217086ee4b035c33a))
+
+pub signature-10-u2-part-0 : run p384 200 signature-10-u2-state-0 ≡ signature-10-u2-state-1
+signature-10-u2-part-0 = refl
+
+pub signature-10-u2-part-1 : run p384 200 signature-10-u2-state-1 ≡ signature-10-u2-state-2
+signature-10-u2-part-1 = refl
+
+pub signature-10-u2 : mul p384 0xf1f223d26c6c64d80ad0fe620b9fdd7138f8fc0436bae121535bb44dc8bb747e646a63fb46cebc1f8f2b9c734cffd3a6 (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1) ≡ (affine 0xf1eb5d7a014251cee25d78ba2b0f00b5a0608d6c970b487de6335d9537e3a2d3ebdd81527979d6fd2b72ec543a507de9 0xdde8fdba30a6bd2a644bf660f7135138a0d349bc3ef216fed241eb9d7d905574913487467d46ef5217086ee4b035c33a)
+signature-10-u2 = ap result (
+    run-part p384 200 200 signature-10-u2-state-0 signature-10-u2-state-1 signature-10-u2-part-0
+    ∙ signature-10-u2-part-1)
+
+pub signature-10-u2-is : u2 p384 (be r-10) (be s-10) ≡ 0xf1f223d26c6c64d80ad0fe620b9fdd7138f8fc0436bae121535bb44dc8bb747e646a63fb46cebc1f8f2b9c734cffd3a6
+signature-10-u2-is = refl
+
+pub signature-10-u1-is : u1 p384 digest-10 (be s-10) ≡ 0xb9c53eecbf1b376dee413f7bc06dda87eaaf4719d2432a96eeae9179f7ee355d9d98f84a86382a723192c9670fb418b1
+signature-10-u1-is = refl
+
+pub signature-10-last : accepts p384 (be r-10) (be s-10) (add p384 (affine 0x7ee0449adea6e0504bbff0fddf5d31cf34990dca6354a35c94ed255f99a9627b75521f12f6fd4003846baaef2e526cdc 0x60e4fd5cc0edef60b2e86473b6a3ac79ed4697800e2245d158a780a7d724fc6460c009766780373d516672f6ed6b7336) (affine 0xf1eb5d7a014251cee25d78ba2b0f00b5a0608d6c970b487de6335d9537e3a2d3ebdd81527979d6fd2b72ec543a507de9 0xdde8fdba30a6bd2a644bf660f7135138a0d349bc3ef216fed241eb9d7d905574913487467d46ef5217086ee4b035c33a)) ≡ true
+signature-10-last = refl
+
+pub signature-10 : verifies_raw p384 key-10 digest-10 r-10 s-10 ≡ true
+signature-10 = ap (λ o. verifies_key p384 o digest-10 r-10 s-10) signature-10-key
+    ∙ verifies-by p384 (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1) digest-10 (be r-10) (be s-10) (affine 0x7ee0449adea6e0504bbff0fddf5d31cf34990dca6354a35c94ed255f99a9627b75521f12f6fd4003846baaef2e526cdc 0x60e4fd5cc0edef60b2e86473b6a3ac79ed4697800e2245d158a780a7d724fc6460c009766780373d516672f6ed6b7336) (affine 0xf1eb5d7a014251cee25d78ba2b0f00b5a0608d6c970b487de6335d9537e3a2d3ebdd81527979d6fd2b72ec543a507de9 0xdde8fdba30a6bd2a644bf660f7135138a0d349bc3ef216fed241eb9d7d905574913487467d46ef5217086ee4b035c33a)
+        (ap (λ k. mul p384 k (base p384)) signature-10-u1-is ∙ signature-10-u1)
+        (ap (λ k. mul p384 k (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1)) signature-10-u2-is ∙ signature-10-u2)
+    ∙ signature-10-last
+
+abbrev signature-10-other-digest-u1-state-0 : Ladder
+signature-10-other-digest-u1-state-0 = ladder 0xd1e499cfd0740ec7175d6f0e4f5168576cc5de19fdba56c680fb4dad8af6e80df2c675ff205e99eed4d9f9a56104bdf7 (base p384) infinity
+
+abbrev signature-10-other-digest-u1-state-1 : Ladder
+signature-10-other-digest-u1-state-1 = (ladder 0xd1e499cfd0740ec7175d6f0e4f5168576cc5de19fdba56 (affine 0x3dc56a32127f8c4ff9bc786c01f2318d49baf2960df0fafe9ef815283933f3e96b258ca2371da833794a459a6c91ad26 0xea9ec23dcfc82f759a7eaf3243b2cbdc2103c6a0c8acaf2428c3a32cd1b32a37a42f9dde468e6a05329b33e950c23814) (affine 0x5ce5f273ee533de11c106f5d90efd25aafd2d6f63dfd5aaf008ab08dfbcb0ff9cbd4cdbce7fce2d1d381df245f40e07b 0x74966a0798520adc2f87b06a74152456094e83de4f0ccabf6cdba9b154eefb5eb6f7075470c9f89db41aafaba3557efe))
+
+abbrev signature-10-other-digest-u1-state-2 : Ladder
+signature-10-other-digest-u1-state-2 = (ladder 0x0 (affine 0x7fbbe67cf514dae509e7ad61d6c96f1b9f1383e8a5127bf67eb2ff3937d205ceb499e34b12f8e1fad8ed2ff2a7dc885c 0xc75541a0a3564622aebe5a2780b5e4a2a6509a52cc20642371038419011a1ce20ad078a216293457bfe7d204fbc853f) (affine 0x9eb7cce855558197ce6119996cb7e8efce2467ada12c0ce658b13c088bb89519b34012695d0b091c9297ccdd1398a72e 0xeebacaf892158a12dbfacc4eeabb82420a71216cbabc8c537e0bec40eb5b57442d728e179a6e5fe9722c17149e6cb9d8))
+
+pub signature-10-other-digest-u1-part-0 : run p384 200 signature-10-other-digest-u1-state-0 ≡ signature-10-other-digest-u1-state-1
+signature-10-other-digest-u1-part-0 = refl
+
+pub signature-10-other-digest-u1-part-1 : run p384 200 signature-10-other-digest-u1-state-1 ≡ signature-10-other-digest-u1-state-2
+signature-10-other-digest-u1-part-1 = refl
+
+pub signature-10-other-digest-u1 : mul p384 0xd1e499cfd0740ec7175d6f0e4f5168576cc5de19fdba56c680fb4dad8af6e80df2c675ff205e99eed4d9f9a56104bdf7 (base p384) ≡ (affine 0x9eb7cce855558197ce6119996cb7e8efce2467ada12c0ce658b13c088bb89519b34012695d0b091c9297ccdd1398a72e 0xeebacaf892158a12dbfacc4eeabb82420a71216cbabc8c537e0bec40eb5b57442d728e179a6e5fe9722c17149e6cb9d8)
+signature-10-other-digest-u1 = ap result (
+    run-part p384 200 200 signature-10-other-digest-u1-state-0 signature-10-other-digest-u1-state-1 signature-10-other-digest-u1-part-0
+    ∙ signature-10-other-digest-u1-part-1)
+
+pub signature-10-other-digest-u1-is : u1 p384 other-digest-10 (be s-10) ≡ 0xd1e499cfd0740ec7175d6f0e4f5168576cc5de19fdba56c680fb4dad8af6e80df2c675ff205e99eed4d9f9a56104bdf7
+signature-10-other-digest-u1-is = refl
+
+pub signature-10-other-digest-last : accepts p384 (be r-10) (be s-10) (add p384 (affine 0x9eb7cce855558197ce6119996cb7e8efce2467ada12c0ce658b13c088bb89519b34012695d0b091c9297ccdd1398a72e 0xeebacaf892158a12dbfacc4eeabb82420a71216cbabc8c537e0bec40eb5b57442d728e179a6e5fe9722c17149e6cb9d8) (affine 0xf1eb5d7a014251cee25d78ba2b0f00b5a0608d6c970b487de6335d9537e3a2d3ebdd81527979d6fd2b72ec543a507de9 0xdde8fdba30a6bd2a644bf660f7135138a0d349bc3ef216fed241eb9d7d905574913487467d46ef5217086ee4b035c33a)) ≡ false
+signature-10-other-digest-last = refl
+
+pub signature-10-other-digest : verifies_raw p384 key-10 other-digest-10 r-10 s-10 ≡ false
+signature-10-other-digest = ap (λ o. verifies_key p384 o other-digest-10 r-10 s-10) signature-10-key
+    ∙ verifies-by p384 (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1) other-digest-10 (be r-10) (be s-10) (affine 0x9eb7cce855558197ce6119996cb7e8efce2467ada12c0ce658b13c088bb89519b34012695d0b091c9297ccdd1398a72e 0xeebacaf892158a12dbfacc4eeabb82420a71216cbabc8c537e0bec40eb5b57442d728e179a6e5fe9722c17149e6cb9d8) (affine 0xf1eb5d7a014251cee25d78ba2b0f00b5a0608d6c970b487de6335d9537e3a2d3ebdd81527979d6fd2b72ec543a507de9 0xdde8fdba30a6bd2a644bf660f7135138a0d349bc3ef216fed241eb9d7d905574913487467d46ef5217086ee4b035c33a)
+        (ap (λ k. mul p384 k (base p384)) signature-10-other-digest-u1-is ∙ signature-10-other-digest-u1)
+        (ap (λ k. mul p384 k (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1)) signature-10-u2-is ∙ signature-10-u2)
+    ∙ signature-10-other-digest-last
+
+-- P384, a digest of 64 bytes.
+abbrev key-11 : List ℕ
+key-11 = [ 0x04, 0x77, 0x3f, 0xab, 0x6e, 0x3b, 0x2c, 0xbf, 0x8b, 0x6a, 0xff, 0x51, 0x8b, 0x17, 0x74, 0x63, 0x64, 0xa9, 0xbc, 0xa1, 0xbf, 0x16, 0x66, 0x77, 0x58, 0xe0, 0xc3, 0x2e, 0x30, 0x3d, 0x0c, 0x2c, 0xa2, 0xc8, 0xbd, 0xe1, 0xce, 0x40, 0x46, 0x45, 0x89, 0xc0, 0x0b, 0x49, 0x3d, 0x3c, 0x65, 0x2a, 0xe2, 0xe9, 0x53, 0x04, 0x15, 0x6f, 0x44, 0xa4, 0x9b, 0x7d, 0xcd, 0xd3, 0x99, 0xc9, 0xba, 0x72, 0xca, 0x55, 0x62, 0xc0, 0xa6, 0xfb, 0xd6, 0x96, 0x70, 0xd2, 0xc1, 0x7f, 0x50, 0x9f, 0x95, 0x22, 0xb4, 0x73, 0x5d, 0xde, 0xcd, 0x9f, 0xf8, 0x47, 0x35, 0x64, 0x35, 0x17, 0xd0, 0x12, 0x5d, 0x83, 0xa1 ]
+
+abbrev digest-11 : List ℕ
+digest-11 = [ 0x4e, 0x68, 0xc5, 0x7c, 0x31, 0x27, 0xe2, 0x0a, 0x9f, 0x6b, 0x60, 0x12, 0x54, 0x26, 0xc0, 0x24, 0xa1, 0x1c, 0x0a, 0x8a, 0xfd, 0x74, 0x28, 0x43, 0x86, 0xe6, 0xd6, 0x93, 0xe4, 0x51, 0x8a, 0x92, 0x13, 0xb0, 0x97, 0xa8, 0x84, 0x40, 0x80, 0xbc, 0xdd, 0x9f, 0x99, 0x4e, 0x82, 0xb9, 0x66, 0xb0, 0x8e, 0xde, 0xb9, 0x1f, 0xe5, 0x30, 0xd9, 0xa3, 0x0c, 0x98, 0x94, 0x3d, 0x5a, 0x20, 0xde, 0x8c ]
+
+abbrev other-digest-11 : List ℕ
+other-digest-11 = [ 0x4f, 0x68, 0xc5, 0x7c, 0x31, 0x27, 0xe2, 0x0a, 0x9f, 0x6b, 0x60, 0x12, 0x54, 0x26, 0xc0, 0x24, 0xa1, 0x1c, 0x0a, 0x8a, 0xfd, 0x74, 0x28, 0x43, 0x86, 0xe6, 0xd6, 0x93, 0xe4, 0x51, 0x8a, 0x92, 0x13, 0xb0, 0x97, 0xa8, 0x84, 0x40, 0x80, 0xbc, 0xdd, 0x9f, 0x99, 0x4e, 0x82, 0xb9, 0x66, 0xb0, 0x8e, 0xde, 0xb9, 0x1f, 0xe5, 0x30, 0xd9, 0xa3, 0x0c, 0x98, 0x94, 0x3d, 0x5a, 0x20, 0xde, 0x8c ]
+
+abbrev r-11 : List ℕ
+r-11 = [ 0x5b, 0x4f, 0x76, 0x46, 0x1b, 0xf1, 0xfc, 0xcd, 0x97, 0x51, 0xc9, 0x8a, 0x2f, 0x4d, 0xd7, 0xda, 0xb9, 0xd0, 0xe6, 0xf1, 0xfe, 0xc4, 0xe6, 0xba, 0xcc, 0x0e, 0xa1, 0xc9, 0xc5, 0xcf, 0x2c, 0x82, 0x52, 0xe4, 0x5a, 0xbd, 0x33, 0x2c, 0x51, 0x35, 0x42, 0x4c, 0x27, 0x15, 0x8c, 0x3b, 0x4f, 0x11 ]
+
+abbrev s-11 : List ℕ
+s-11 = [ 0x53, 0x70, 0xb5, 0x7e, 0xa1, 0xbc, 0x21, 0xa5, 0x76, 0xf9, 0x10, 0x8c, 0x9e, 0x8d, 0x2d, 0xb9, 0x62, 0xcb, 0x78, 0x41, 0xa6, 0x1a, 0x7a, 0xdd, 0xa2, 0xd5, 0x7e, 0x9d, 0x08, 0xda, 0x9c, 0x3b, 0x2f, 0x27, 0x04, 0x19, 0xbf, 0xc1, 0xf0, 0x9f, 0x07, 0x9f, 0x8f, 0xa8, 0x05, 0x2f, 0x74, 0x67 ]
+
+pub signature-11-key : key_of p384 key-11 ≡ some (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1)
+signature-11-key = refl
+
+abbrev signature-11-u1-state-0 : Ladder
+signature-11-u1-state-0 = ladder 0xaa3f9f1c3941bc1ff2ce4d6747c5333a8f4e3c54a7e2c82c4206491fd43fa9634e2c3f6d738fb2a69670b9f1be2f1dcd (base p384) infinity
+
+abbrev signature-11-u1-state-1 : Ladder
+signature-11-u1-state-1 = (ladder 0xaa3f9f1c3941bc1ff2ce4d6747c5333a8f4e3c54a7e2c8 (affine 0x3dc56a32127f8c4ff9bc786c01f2318d49baf2960df0fafe9ef815283933f3e96b258ca2371da833794a459a6c91ad26 0xea9ec23dcfc82f759a7eaf3243b2cbdc2103c6a0c8acaf2428c3a32cd1b32a37a42f9dde468e6a05329b33e950c23814) (affine 0x9576d7cacfde30ecb3c9a50f7e6d735d636009e6388d28c9460d8755fd9f928a39a17244148b7923d46eebee470e643e 0x568246a7258521b4233ffe101b971551fe05efa9e666d6f76f92b74e0fcb5989a7dc3c73f8efb4c0dce77415db8fe25c))
+
+abbrev signature-11-u1-state-2 : Ladder
+signature-11-u1-state-2 = (ladder 0x0 (affine 0x7fbbe67cf514dae509e7ad61d6c96f1b9f1383e8a5127bf67eb2ff3937d205ceb499e34b12f8e1fad8ed2ff2a7dc885c 0xc75541a0a3564622aebe5a2780b5e4a2a6509a52cc20642371038419011a1ce20ad078a216293457bfe7d204fbc853f) (affine 0x6664f42ca3a7449060a8da64f6b3f0cb57f22a709684842054bbae614638cf14b0ef4782370c548126ebb56819c75b4e 0x240572ae4b832f48c640cae7fdf62aeec3b311a5ac0925fe11f6cf252ea5f9e631086895fe153ca24526cabe378d64d))
+
+pub signature-11-u1-part-0 : run p384 200 signature-11-u1-state-0 ≡ signature-11-u1-state-1
+signature-11-u1-part-0 = refl
+
+pub signature-11-u1-part-1 : run p384 200 signature-11-u1-state-1 ≡ signature-11-u1-state-2
+signature-11-u1-part-1 = refl
+
+pub signature-11-u1 : mul p384 0xaa3f9f1c3941bc1ff2ce4d6747c5333a8f4e3c54a7e2c82c4206491fd43fa9634e2c3f6d738fb2a69670b9f1be2f1dcd (base p384) ≡ (affine 0x6664f42ca3a7449060a8da64f6b3f0cb57f22a709684842054bbae614638cf14b0ef4782370c548126ebb56819c75b4e 0x240572ae4b832f48c640cae7fdf62aeec3b311a5ac0925fe11f6cf252ea5f9e631086895fe153ca24526cabe378d64d)
+signature-11-u1 = ap result (
+    run-part p384 200 200 signature-11-u1-state-0 signature-11-u1-state-1 signature-11-u1-part-0
+    ∙ signature-11-u1-part-1)
+
+abbrev signature-11-u2-state-0 : Ladder
+signature-11-u2-state-0 = (ladder 0xb51a4d3730edb9220149422083fc7fb18b8e45b93d92de958aeea5f6b326aedfe0b781be51060e87443b1edac8e51ebe (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1) infinity)
+
+abbrev signature-11-u2-state-1 : Ladder
+signature-11-u2-state-1 = (ladder 0xb51a4d3730edb9220149422083fc7fb18b8e45b93d92de (affine 0xa0a01f5f15e2f9014547ade1559390d1ae6611cc22137eaa7ad6ef949cbbd83f84195e8d7094aed8c59fb9d6f21835f 0x3c9765a54f8dcdc35aabb2a82695ca084c025a58f1f1edd474451546ec37f0773b67c920c685c5f6f00abbfc7b3235ac) (affine 0x811607a36e5847310ae45ff8e97abba97ccf11377de704748ece1dfd6cc68be5ea24224eddf00707bfdde9700ddba986 0xed6f8db73ce7a21893a1823665c405190ae41fcc3ee859cf4b1f189925c82ea17522eb4816d4e20ceb392d6bd15f2773))
+
+abbrev signature-11-u2-state-2 : Ladder
+signature-11-u2-state-2 = (ladder 0x0 (affine 0xd272c3dfaa6c28bb58180e303044de574e9a7fc3963584ac0cfd210508bbaa88fdb964bcf7a6c8ce1998f447aabf4543 0xf5ae8e5000f765cd0de6fcb5b0f0c1ee7af65c12973074f007010e9b51ffb587659bffc93607567328ba06ef4f5e3063) (affine 0x38e61924de01115b1aafda7dcfe6cad03e817374a6fbf48cb5fcc3a9e461680f043f9e42d4a5947304ae8defbb6fece7 0xcdc73ecdbfa36d147c945440773feb2296abb0e9641bf99760737ec0fc336de77ea4ded14758666e71bdef8a366e84e0))
+
+pub signature-11-u2-part-0 : run p384 200 signature-11-u2-state-0 ≡ signature-11-u2-state-1
+signature-11-u2-part-0 = refl
+
+pub signature-11-u2-part-1 : run p384 200 signature-11-u2-state-1 ≡ signature-11-u2-state-2
+signature-11-u2-part-1 = refl
+
+pub signature-11-u2 : mul p384 0xb51a4d3730edb9220149422083fc7fb18b8e45b93d92de958aeea5f6b326aedfe0b781be51060e87443b1edac8e51ebe (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1) ≡ (affine 0x38e61924de01115b1aafda7dcfe6cad03e817374a6fbf48cb5fcc3a9e461680f043f9e42d4a5947304ae8defbb6fece7 0xcdc73ecdbfa36d147c945440773feb2296abb0e9641bf99760737ec0fc336de77ea4ded14758666e71bdef8a366e84e0)
+signature-11-u2 = ap result (
+    run-part p384 200 200 signature-11-u2-state-0 signature-11-u2-state-1 signature-11-u2-part-0
+    ∙ signature-11-u2-part-1)
+
+pub signature-11-u2-is : u2 p384 (be r-11) (be s-11) ≡ 0xb51a4d3730edb9220149422083fc7fb18b8e45b93d92de958aeea5f6b326aedfe0b781be51060e87443b1edac8e51ebe
+signature-11-u2-is = refl
+
+pub signature-11-u1-is : u1 p384 digest-11 (be s-11) ≡ 0xaa3f9f1c3941bc1ff2ce4d6747c5333a8f4e3c54a7e2c82c4206491fd43fa9634e2c3f6d738fb2a69670b9f1be2f1dcd
+signature-11-u1-is = refl
+
+pub signature-11-last : accepts p384 (be r-11) (be s-11) (add p384 (affine 0x6664f42ca3a7449060a8da64f6b3f0cb57f22a709684842054bbae614638cf14b0ef4782370c548126ebb56819c75b4e 0x240572ae4b832f48c640cae7fdf62aeec3b311a5ac0925fe11f6cf252ea5f9e631086895fe153ca24526cabe378d64d) (affine 0x38e61924de01115b1aafda7dcfe6cad03e817374a6fbf48cb5fcc3a9e461680f043f9e42d4a5947304ae8defbb6fece7 0xcdc73ecdbfa36d147c945440773feb2296abb0e9641bf99760737ec0fc336de77ea4ded14758666e71bdef8a366e84e0)) ≡ true
+signature-11-last = refl
+
+pub signature-11 : verifies_raw p384 key-11 digest-11 r-11 s-11 ≡ true
+signature-11 = ap (λ o. verifies_key p384 o digest-11 r-11 s-11) signature-11-key
+    ∙ verifies-by p384 (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1) digest-11 (be r-11) (be s-11) (affine 0x6664f42ca3a7449060a8da64f6b3f0cb57f22a709684842054bbae614638cf14b0ef4782370c548126ebb56819c75b4e 0x240572ae4b832f48c640cae7fdf62aeec3b311a5ac0925fe11f6cf252ea5f9e631086895fe153ca24526cabe378d64d) (affine 0x38e61924de01115b1aafda7dcfe6cad03e817374a6fbf48cb5fcc3a9e461680f043f9e42d4a5947304ae8defbb6fece7 0xcdc73ecdbfa36d147c945440773feb2296abb0e9641bf99760737ec0fc336de77ea4ded14758666e71bdef8a366e84e0)
+        (ap (λ k. mul p384 k (base p384)) signature-11-u1-is ∙ signature-11-u1)
+        (ap (λ k. mul p384 k (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1)) signature-11-u2-is ∙ signature-11-u2)
+    ∙ signature-11-last
+
+abbrev signature-11-other-digest-u1-state-0 : Ladder
+signature-11-other-digest-u1-state-0 = ladder 0x63060144ac7f56d3f60e8a2f7710bfd723a73b93faefca7594197f385e59f9f68ec8e7e5c16039bfb1e5cb75371c28b2 (base p384) infinity
+
+abbrev signature-11-other-digest-u1-state-1 : Ladder
+signature-11-other-digest-u1-state-1 = (ladder 0x63060144ac7f56d3f60e8a2f7710bfd723a73b93faefca (affine 0x3dc56a32127f8c4ff9bc786c01f2318d49baf2960df0fafe9ef815283933f3e96b258ca2371da833794a459a6c91ad26 0xea9ec23dcfc82f759a7eaf3243b2cbdc2103c6a0c8acaf2428c3a32cd1b32a37a42f9dde468e6a05329b33e950c23814) (affine 0x29e20b28093518a33ab2d82cf931d688834d033042d74d9e511f64edac094989b1c6d1512d01ab7fa3992b6442831269 0x84e9cdf7ef4cb3a51223cffb09da9d56737240745e1b63ed214ab7cb3ccf5118c9cdc85af241e512434ec256e1b29f15))
+
+abbrev signature-11-other-digest-u1-state-2 : Ladder
+signature-11-other-digest-u1-state-2 = (ladder 0x0 (affine 0xe3e25cdb160208b6474e2b34d72bf586bba14f72c3f97f515a405d1429196e6673161b78ad80afe664ee504d4b161ab7 0x3770b64d5442695959fb89da7eb3a7cafcba079d32031df6213049c1cc509e3f9120caf8dd9109115f403859ac337acc) (affine 0x155eb7960e75eb97191d6a341f7353575aed7ef683e19084e3d3e25c8d6b6d08416026f2e9aa073a4bbd350e390a6ba4 0xb7e19850055296381bf73b53761005680127a55fe6c9b057c12f9160ad9033987f53c1bcd8f405b4888c0ab1e9e0f0e0))
+
+pub signature-11-other-digest-u1-part-0 : run p384 200 signature-11-other-digest-u1-state-0 ≡ signature-11-other-digest-u1-state-1
+signature-11-other-digest-u1-part-0 = refl
+
+pub signature-11-other-digest-u1-part-1 : run p384 200 signature-11-other-digest-u1-state-1 ≡ signature-11-other-digest-u1-state-2
+signature-11-other-digest-u1-part-1 = refl
+
+pub signature-11-other-digest-u1 : mul p384 0x63060144ac7f56d3f60e8a2f7710bfd723a73b93faefca7594197f385e59f9f68ec8e7e5c16039bfb1e5cb75371c28b2 (base p384) ≡ (affine 0x155eb7960e75eb97191d6a341f7353575aed7ef683e19084e3d3e25c8d6b6d08416026f2e9aa073a4bbd350e390a6ba4 0xb7e19850055296381bf73b53761005680127a55fe6c9b057c12f9160ad9033987f53c1bcd8f405b4888c0ab1e9e0f0e0)
+signature-11-other-digest-u1 = ap result (
+    run-part p384 200 200 signature-11-other-digest-u1-state-0 signature-11-other-digest-u1-state-1 signature-11-other-digest-u1-part-0
+    ∙ signature-11-other-digest-u1-part-1)
+
+pub signature-11-other-digest-u1-is : u1 p384 other-digest-11 (be s-11) ≡ 0x63060144ac7f56d3f60e8a2f7710bfd723a73b93faefca7594197f385e59f9f68ec8e7e5c16039bfb1e5cb75371c28b2
+signature-11-other-digest-u1-is = refl
+
+pub signature-11-other-digest-last : accepts p384 (be r-11) (be s-11) (add p384 (affine 0x155eb7960e75eb97191d6a341f7353575aed7ef683e19084e3d3e25c8d6b6d08416026f2e9aa073a4bbd350e390a6ba4 0xb7e19850055296381bf73b53761005680127a55fe6c9b057c12f9160ad9033987f53c1bcd8f405b4888c0ab1e9e0f0e0) (affine 0x38e61924de01115b1aafda7dcfe6cad03e817374a6fbf48cb5fcc3a9e461680f043f9e42d4a5947304ae8defbb6fece7 0xcdc73ecdbfa36d147c945440773feb2296abb0e9641bf99760737ec0fc336de77ea4ded14758666e71bdef8a366e84e0)) ≡ false
+signature-11-other-digest-last = refl
+
+pub signature-11-other-digest : verifies_raw p384 key-11 other-digest-11 r-11 s-11 ≡ false
+signature-11-other-digest = ap (λ o. verifies_key p384 o other-digest-11 r-11 s-11) signature-11-key
+    ∙ verifies-by p384 (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1) other-digest-11 (be r-11) (be s-11) (affine 0x155eb7960e75eb97191d6a341f7353575aed7ef683e19084e3d3e25c8d6b6d08416026f2e9aa073a4bbd350e390a6ba4 0xb7e19850055296381bf73b53761005680127a55fe6c9b057c12f9160ad9033987f53c1bcd8f405b4888c0ab1e9e0f0e0) (affine 0x38e61924de01115b1aafda7dcfe6cad03e817374a6fbf48cb5fcc3a9e461680f043f9e42d4a5947304ae8defbb6fece7 0xcdc73ecdbfa36d147c945440773feb2296abb0e9641bf99760737ec0fc336de77ea4ded14758666e71bdef8a366e84e0)
+        (ap (λ k. mul p384 k (base p384)) signature-11-other-digest-u1-is ∙ signature-11-other-digest-u1)
+        (ap (λ k. mul p384 k (affine 0x773fab6e3b2cbf8b6aff518b17746364a9bca1bf16667758e0c32e303d0c2ca2c8bde1ce40464589c00b493d3c652ae2 0xe95304156f44a49b7dcdd399c9ba72ca5562c0a6fbd69670d2c17f509f9522b4735ddecd9ff84735643517d0125d83a1)) signature-11-u2-is ∙ signature-11-u2)
+    ∙ signature-11-other-digest-last

@@ -1,0 +1,20 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from native.List use get_elem?, get_elem?-eq-get_or, get_or
+from Prim.Native.Nat use ℕ
+from std.List use List
+from std.Option use some
+from std.Path use ◌≡◌
+
+pub mod Ladder
+pub mod Kat
+
+-- A byte that the code reads (`get_elem?`, which an index gives) is the spec's
+-- (`get_or`, which specs/Der.antt uses).
+pub byte-at : (l : List ℕ) (i v : ℕ) → get_elem? l i ≡ some v → get_or l i 0 ≡ v
+byte-at l i v h = cc (h, get_elem?-eq-get_or l 0 (at_bound l i h))
+
+pub ruleset default_tactic = (auto, byte-at)

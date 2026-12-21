@@ -1,0 +1,143 @@
+//! exo_ecdsa_rt: ECDSA signature verification on P-256 and P-384 (FIPS 186-5, SEC 1), the
+//! native Rattle port of `rattle/rust/crates/exo_ecdsa`. See `NOTES.md`.
+//!
+//! Verification only, on public values, so nothing needs to be constant-time. The caller
+//! hashes the message; this crate takes the digest, so it works with any hash. It fails
+//! closed: a key off the curve, a signature that is not strict DER, r or s out of range,
+//! and a result at infinity are all refused.
+//!
+//! Every function is total (`#![total]`): the build proves that none panics, overflows,
+//! indexes out of bounds or runs forever, on any input. The arithmetic is this crate's
+//! own (`field.rt`): `exo_bignum` is a Rust-dialect crate, whose functions carry no
+//! contract and so may panic, so a total function cannot call it. The tests use it as
+//! the oracle for this arithmetic, and the Rust twin as the oracle for the whole API.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod der;
+mod field;
+mod point;
+
+#[cfg(test)]
+mod differential;
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod vectors;
+
+use field::{be_bytes, is_zero, same};
+use point::Ctx;
+
+pub use der::parse_signature;
+
+/// The curves accepted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Curve {
+    /// secp256r1 (prime256v1).
+    P256,
+    /// secp384r1.
+    P384,
+}
+
+impl Curve {
+    /// The length of a field element and of the group order, in bytes.
+    pub fn size(self) -> usize
+        ensures { result ≡ specs.size (specs.which self) }
+    {
+        match self {
+            Curve::P256 => 32,
+            Curve::P384 => 48,
+        }
+    }
+}
+
+/// Why a key or a signature was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EcdsaError {
+    /// The public key is not an uncompressed point on the curve.
+    BadKey,
+    /// The signature is not strict DER, r or s is not in [1, n - 1], or it does not
+    /// verify.
+    BadSignature,
+}
+
+/// An ECDSA public key: a point on a curve, checked when made.
+#[derive(Clone, Copy, Debug)]
+pub struct PublicKey {
+    curve: Curve,
+    /// The point, decoded once.
+    q: point::Point,
+}
+
+impl PublicKey {
+    /// The key of a SEC 1 uncompressed point (04 || X || Y). Refuses any other form
+    /// (compressed points, the point at infinity), coordinates not below p, and a point
+    /// not on the curve.
+    pub fn from_sec1(curve: Curve, bytes: &[u8]) -> Result<PublicKey, EcdsaError> {
+        match Ctx::new(curve).decode(bytes) {
+            Some(q) => Ok(PublicKey { curve, q }),
+            None => Err(EcdsaError::BadKey),
+        }
+    }
+
+    pub fn curve(&self) -> Curve {
+        self.curve
+    }
+}
+
+/// Checks a DER-encoded ECDSA signature (`Ecdsa-Sig-Value`, RFC 3279) of `digest` under
+/// `key`. Its contract: an input that is not strict DER (`specs/Der.antt`) is refused,
+/// and a key, checked when it was made, is never refused here.
+pub fn verify(key: &PublicKey, digest: &[u8], signature_der: &[u8]) -> Result<(), EcdsaError>
+    ensures strict { specs.der_signature signature_der.now ≡ None → result ≡ Err types.BadSignature }
+    ensures key_kept { result ≢ Err types.BadKey }
+{
+    match parse_signature(signature_der) {
+        Some((r, s)) => verify_raw(key, digest, r, s),
+        None => Err(EcdsaError::BadSignature),
+    }
+}
+
+/// Checks a signature given as r and s (big-endian, leading zeros allowed) of `digest`
+/// under `key` (FIPS 186-5, section 6.4.2). Its contract: never `BadKey`.
+pub fn verify_raw(key: &PublicKey, digest: &[u8], r: &[u8], s: &[u8]) -> Result<(), EcdsaError>
+    ensures key_kept { result ≢ Err types.BadKey }
+{
+    let ctx = Ctx::new(key.curve);
+    let n = &ctx.n;
+    // r and s in [1, n - 1].
+    let r_elem = n.elem(r);
+    let s_elem = n.elem(s);
+    let (r_elem, s_elem) = match (r_elem, s_elem) {
+        (Some(r), Some(s)) => (r, s),
+        _ => return Err(EcdsaError::BadSignature),
+    };
+    if is_zero(&r_elem) || is_zero(&s_elem) {
+        return Err(EcdsaError::BadSignature);
+    }
+    // e: the leftmost bits of the digest, as many as n has (both orders are whole bytes).
+    let size = ctx.size;
+    let e_bytes = if digest.len() > size { &digest[..size] } else { digest };
+    let e = n.elem_reduced(e_bytes);
+    let w = n.inverse_prime(&s_elem);
+    let u1 = n.from_mont(&n.mul(&e, &w));
+    let u2 = n.from_mont(&n.mul(&r_elem, &w));
+    let sum = ctx.double_scalar_mul(&u1, &ctx.generator(), &u2, &key.q);
+    let x = match ctx.affine_x(&sum) {
+        Some(x) => x,
+        None => return Err(EcdsaError::BadSignature),
+    };
+    // x is below p; v = x mod n, compared with r.
+    let bytes = be_bytes(&x);
+    if !same(&n.elem_reduced(&bytes[48 - size..]), &r_elem) {
+        return Err(EcdsaError::BadSignature);
+    }
+    Ok(())
+}
+
+/// For tests of the point arithmetic.
+#[cfg(test)]
+pub(crate) fn context(curve: Curve) -> Ctx {
+    Ctx::new(curve)
+}

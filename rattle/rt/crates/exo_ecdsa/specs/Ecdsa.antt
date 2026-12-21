@@ -1,0 +1,195 @@
+-- ECDSA verification on P-256 and P-384, as mathematics: FIPS 186-5 section 6.4.2 over
+-- the curves of SEC 2 (FIPS 186-5 appendix G.1, NIST SP 800-186 section 3.2.1), in affine
+-- coordinates with exact natural numbers. Nothing here mirrors the code's Montgomery
+-- form, Jacobian coordinates or limbs: it is the textbook definition, written to be
+-- read, and to be computed on concrete inputs (proofs/Kat.antt).
+--
+-- It imports only AnTT's own libraries, so it checks on its own as well as in the crate.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from native.Bool use eqb, ltb
+from native.List use drop, length, take
+from std.Bool use Bool, cond, false, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+-- ---- The curves: y^2 = x^3 - 3x + b over the integers modulo a prime p, with a base
+-- point G of prime order n.
+
+pub data Which : Type 0 where
+  p256 : Which
+  p384 : Which
+
+-- The length of a field element and of the order, in bytes.
+abbrev pub size : Which → ℕ
+size p256 = 32
+size p384 = 48
+
+abbrev pub prime : Which → ℕ
+prime p256 = 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff
+prime p384 = 0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffff0000000000000000ffffffff
+
+abbrev pub order : Which → ℕ
+order p256 = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551
+order p384 = 0xffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973
+
+abbrev pub coeff_b : Which → ℕ
+coeff_b p256 = 0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b
+coeff_b p384 = 0xb3312fa7e23ee7e4988e056be3f82d19181d9c6efe8141120314088f5013875ac656398d8a2ed19d2a85c8edd3ec2aef
+
+abbrev pub base_x : Which → ℕ
+base_x p256 = 0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296
+base_x p384 = 0xaa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab7
+
+abbrev pub base_y : Which → ℕ
+base_y p256 = 0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5
+base_y p384 = 0x3617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f
+
+-- ---- Numbers from bytes
+
+-- The number of big-endian bytes, `acc` standing before them.
+abbrev pub be_from : ℕ → List ℕ → ℕ
+be_from acc [] = acc
+be_from acc (x ∷ rest) = be_from (acc * 256 + x) rest
+
+-- The number of a big-endian byte string (OS2IP).
+abbrev pub be : List ℕ → ℕ
+be bytes = be_from 0 bytes
+
+-- The number of little-endian 64-bit limbs.
+abbrev pub limbs : List ℕ → ℕ
+limbs [] = 0
+limbs (x ∷ rest) = x + 0x10000000000000000 * limbs rest
+
+-- ---- Arithmetic modulo m
+
+-- b^e modulo m, by halving e; `fuel` bounds the steps (one per bit of e).
+abbrev pub pow_mod : ℕ → ℕ → ℕ → ℕ → ℕ
+pow_mod zero m _ _ = 1 % m
+pow_mod (suc fuel) m b e =
+  cond (eqb e 0) (1 % m)
+    (cond (eqb (e % 2) 1)
+      (pow_mod fuel m (b * b % m) (e / 2) * b % m)
+      (pow_mod fuel m (b * b % m) (e / 2)))
+
+-- 1/a modulo a prime m below 2^400 (Fermat: a^(m-2)). Zero gives zero.
+abbrev pub inverse : ℕ → ℕ → ℕ
+inverse m a = pow_mod 400 m (a % m) (m - 2)
+
+-- (a - b) modulo m.
+abbrev pub sub_mod : ℕ → ℕ → ℕ → ℕ
+sub_mod m a b = (a % m + m - b % m) % m
+
+-- ---- Points, in affine coordinates
+
+pub data Point : Type 0 where
+  infinity : Point
+  affine : ℕ → ℕ → Point
+
+-- Whether (x, y) is on the curve: y^2 = x^3 - 3x + b modulo p, for x below p.
+abbrev pub on_curve : Which → ℕ → ℕ → Bool
+on_curve c x y = eqb (y * y % prime c) ((x * x * x + coeff_b c + 3 * prime c - 3 * x) % prime c)
+
+-- The tangent's slope at (x, y), for a = -3: (3x^2 - 3) / 2y.
+abbrev pub tangent : Which → ℕ → ℕ → ℕ
+tangent c x y = sub_mod (prime c) (3 * x * x) 3 * inverse (prime c) (2 * y) % prime c
+
+-- The point of a slope through (x1, y1) and another point whose x is x2.
+abbrev pub through : Which → ℕ → ℕ → ℕ → ℕ → Point
+through c slope x1 y1 x2 =
+  affine
+    (sub_mod (prime c) (slope * slope) (x1 + x2))
+    (sub_mod (prime c) (slope * sub_mod (prime c) x1 (sub_mod (prime c) (slope * slope) (x1 + x2))) y1)
+
+-- 2 (x, y).
+abbrev pub double_at : Which → ℕ → ℕ → Point
+double_at c x y = cond (eqb (y % prime c) 0) infinity (through c (tangent c x y) x y x)
+
+-- (x1, y1) + (x2, y2): the chord, or the tangent when they are one point, or infinity
+-- when one is the other's negation.
+abbrev pub add_at : Which → ℕ → ℕ → ℕ → ℕ → Point
+add_at c x1 y1 x2 y2 =
+  cond (eqb x1 x2)
+    (cond (eqb y1 y2) (double_at c x1 y1) infinity)
+    (through c (sub_mod (prime c) y2 y1 * inverse (prime c) (sub_mod (prime c) x2 x1) % prime c) x1 y1 x2)
+
+-- The group law.
+abbrev pub add : Which → Point → Point → Point
+add _ infinity q = q
+add _ (affine x y) infinity = affine x y
+add c (affine x1 y1) (affine x2 y2) = add_at c x1 y1 x2 y2
+
+-- k P by right-to-left double-and-add. A state `ladder k p a` stands for a + k p; a step
+-- halves k, doubling p and adding it to a when the bit that k loses is 1, and leaves a
+-- state with k = 0 as it is. So a + k p stays the same, and once k is 0 it is a.
+pub data Ladder : Type 0 where
+  ladder : ℕ → Point → Point → Ladder
+
+abbrev pub step : Which → Ladder → Ladder
+step c (ladder k p a) =
+  cond (eqb k 0) (ladder k p a)
+    (cond (eqb (k % 2) 1)
+      (ladder (k / 2) (add c p p) (add c a p))
+      (ladder (k / 2) (add c p p) a))
+
+-- `steps` steps of the ladder.
+abbrev pub run : Which → ℕ → Ladder → Ladder
+run _ zero l = l
+run c (suc steps) l = run c steps (step c l)
+
+abbrev pub result : Ladder → Point
+result (ladder _ _ a) = a
+
+-- k P for k below 2^400: 400 steps take k to 0.
+abbrev pub mul : Which → ℕ → Point → Point
+mul c k p = result (run c 400 (ladder k p infinity))
+
+abbrev pub base : Which → Point
+base c = affine (base_x c) (base_y c)
+
+-- ---- Keys: SEC 1, section 2.3.4, uncompressed points only
+
+-- The point of 04 || X || Y, each coordinate `size` bytes and below p, on the curve.
+abbrev pub key_of : Which → List ℕ → Option Point
+key_of _ [] = none
+key_of c (tag ∷ rest) =
+  cond (eqb tag 4 && eqb (length rest) (2 * size c)
+        && ltb (be (take (size c) rest)) (prime c) && ltb (be (drop (size c) rest)) (prime c)
+        && on_curve c (be (take (size c) rest)) (be (drop (size c) rest)))
+    (some (affine (be (take (size c) rest)) (be (drop (size c) rest))))
+    none
+
+-- ---- Verification: FIPS 186-5, section 6.4.2
+
+-- Whether a point's x, modulo n, is r; never at infinity.
+abbrev pub x_is : ℕ → ℕ → Point → Bool
+x_is _ _ infinity = false
+x_is n r (affine x _) = eqb (x % n) r
+
+-- e: the leftmost bits of the digest, as many as n has (both orders are whole bytes).
+abbrev pub digest_number : Which → List ℕ → ℕ
+digest_number c digest = be (take (size c) digest)
+
+-- The two scalars of the check: u1 = e / s and u2 = r / s, modulo n.
+abbrev pub u1 : Which → List ℕ → ℕ → ℕ
+u1 c digest s = digest_number c digest * inverse (order c) s % order c
+
+abbrev pub u2 : Which → ℕ → ℕ → ℕ
+u2 c r s = r * inverse (order c) s % order c
+
+-- Whether r and s are in [1, n - 1] and the point R = u1 G + u2 Q gives r.
+abbrev pub accepts : Which → ℕ → ℕ → Point → Bool
+accepts c r s point = ltb 0 r && ltb r (order c) && ltb 0 s && ltb s (order c) && x_is (order c) r point
+
+-- Whether (r, s) is a signature of `digest` under the key point q.
+abbrev pub verifies : Which → Point → List ℕ → ℕ → ℕ → Bool
+verifies c q digest r s = accepts c r s (add c (mul c (u1 c digest s) (base c)) (mul c (u2 c r s) q))
+
+-- The same for a key's bytes, and r and s as big-endian bytes: a bad key verifies
+-- nothing.
+abbrev pub verifies_key : Which → Option Point → List ℕ → List ℕ → List ℕ → Bool
+verifies_key _ none _ _ _ = false
+verifies_key c (some q) digest r s = verifies c q digest (be r) (be s)
+
+abbrev pub verifies_raw : Which → List ℕ → List ℕ → List ℕ → List ℕ → Bool
+verifies_raw c key digest r s = verifies_key c (key_of c key) digest r s
