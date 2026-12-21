@@ -26,7 +26,12 @@ from Rattle.exo_git_rt.crate.given use
     io-read_file-given, io-read_range-given,
     odb-normalize-given, odb-alternates_lines-given, odb-has_oid-given, odb-has_text-given,
     odb-sort_oids-given, odb-impl-BaseCache-find-given, odb-impl-BaseCache-put-given,
-    odb-impl-Odb-header_at-given, odb-impl-Odb-loose_prefix-given
+    odb-impl-Odb-header_at-given, odb-impl-Odb-loose_prefix-given,
+    rev-is_hex-given, rev-leading_number-given, rev-lower_hex-given,
+    repo-check_config-given, repo-check_setting-given,
+    repo-impl-Repo-peel_tags-given, refstore-impl-Repo-ref_target-given,
+    refstore-impl-Repo-read_ref-given, refstore-impl-Repo-find_ref-given,
+    refstore-impl-Repo-list_refs-given
 
 -- ---- id.rt
 
@@ -385,4 +390,62 @@ odb-impl-Odb-header_at generics = record {
 abbrev pub odb-impl-Odb-loose_prefix {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → odb-impl-Odb-loose_prefix-given {𝓁, _} generics
 odb-impl-Odb-loose_prefix generics = record {
   loop-out = λ now. ⊤;
+}
+
+-- ---- repo.rt, refstore.rt and rev.rt
+
+abbrev pub rev-is_hex {𝓁} : rev-is_hex-given {𝓁, _}
+rev-is_hex = record {
+  loop-i = λ now. now.i ≤ length now.bytes.now;
+  loop-i-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub rev-leading_number {𝓁} : rev-leading_number-given {𝓁, _}
+rev-leading_number = record {
+  loop-digits = λ now. now.digits ≤ length now.bytes.now;
+  loop-digits-measure = λ now. length now.bytes - now.digits;
+}
+
+abbrev pub rev-lower_hex {𝓁} : rev-lower_hex-given {𝓁, _}
+rev-lower_hex = record {
+  loop-i = λ now. now.i ≤ length now.bytes.now;
+  loop-i-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub repo-check_config {𝓁} : repo-check_config-given {𝓁, _}
+repo-check_config = record {
+  loop-i = λ now. (now.start ≤ now.i) × (now.i ≤ now.n) × (now.n ≡ length now.config);
+}
+
+abbrev pub repo-check_setting {𝓁} : repo-check_setting-given {𝓁, _}
+repo-check_setting = record {
+  loop-k = λ now. now.k ≤ length now.line.now;
+}
+
+abbrev pub repo-impl-Repo-peel_tags {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → repo-impl-Repo-peel_tags-given {𝓁, _} generics
+repo-impl-Repo-peel_tags generics = record {
+  loop-self = λ now. ⊤;
+}
+
+abbrev pub refstore-impl-Repo-ref_target {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → refstore-impl-Repo-ref_target-given {𝓁, _} generics
+refstore-impl-Repo-ref_target generics = record {
+  loop-self = λ now. ⊤;
+}
+
+abbrev pub refstore-impl-Repo-read_ref {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → refstore-impl-Repo-read_ref-given {𝓁, _} generics
+refstore-impl-Repo-read_ref generics = record {
+  loop-i = λ now. ⊤;
+}
+
+abbrev pub refstore-impl-Repo-find_ref {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → refstore-impl-Repo-find_ref-given {𝓁, _} generics
+refstore-impl-Repo-find_ref generics = record {
+  loop-i = λ now. ⊤;
+}
+
+abbrev pub refstore-impl-Repo-list_refs {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → refstore-impl-Repo-list_refs-given {𝓁, _} generics
+refstore-impl-Repo-list_refs generics = record {
+  loop-stack = λ now. ⊤;
+  loop-listing = λ now. ⊤;
+  loop-r = λ now. ⊤;
+  loop-n = λ now. ⊤;
 }

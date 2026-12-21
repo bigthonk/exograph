@@ -11,8 +11,8 @@
 //! Rattle makes every index, slice and sum a proof obligation, so none reads out of bounds
 //! or overflows. See `NOTES.md` for what each contract says and what is left open.
 //!
-//! The pack index, the pack parsers and the object database are here too. Repository
-//! discovery, revisions and walks stay in `//rust/crates/exo_git`.
+//! The pack index, the pack parsers, the object database, repository discovery, refs
+//! and revisions are here too. Walks stay in `//rust/crates/exo_git`.
 
 #![targets("x86_64-linux")]
 #![total]
@@ -28,6 +28,9 @@ mod odb;
 mod order;
 mod pack;
 mod refs;
+mod refstore;
+mod repo;
+mod rev;
 
 pub use codec::{hash_object, inflate_loose};
 pub use error::{Error, Limits};
@@ -45,6 +48,8 @@ pub use pack::{
     parse_pack_header,
 };
 pub use refs::{PackedRef, RefValue, is_safe_ref_name, parse_packed_refs, parse_ref_file, ref_candidates};
+pub use refstore::Head;
+pub use repo::Repo;
 
 #[cfg(test)]
 mod fixtures;

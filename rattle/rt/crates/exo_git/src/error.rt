@@ -1,5 +1,7 @@
 //! Errors and limits.
 
+use std::fmt;
+
 /// Why a read failed. The text says what was being read. Every case holds a `String`,
 /// as the twin's does, because the IO layers put a path or an id into the text and the
 /// differential tests compare the texts.
@@ -25,6 +27,21 @@ impl Error {
     /// A corrupt-input error whose text is a fixed message, as the parsers raise.
     pub fn corrupt(text: &str) -> Error {
         Error::Corrupt(String::from(text))
+    }
+}
+
+impl fmt::Display for Error {
+    #[partial]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Io(m) => write!(f, "io: {m}"),
+            Error::NotFound(m) => write!(f, "not found: {m}"),
+            Error::Ambiguous(m) => write!(f, "ambiguous: {m}"),
+            Error::Corrupt(m) => write!(f, "corrupt: {m}"),
+            Error::TooLarge(m) => write!(f, "too large: {m}"),
+            Error::Limit(m) => write!(f, "limit reached: {m}"),
+            Error::Unsupported(m) => write!(f, "unsupported: {m}"),
+        }
     }
 }
 
