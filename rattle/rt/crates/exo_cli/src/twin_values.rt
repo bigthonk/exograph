@@ -1,18 +1,14 @@
 #![dialect(Rust)]
 
 //! The values of the Rust twins (`exo_json`, `exo_access`, `exo_mcp`) as the native
-//! crates' values, and back: the same JSON, the same caller, the same error. Nothing
-//! in this crate's commands or servers uses them any more. They stay for
-//! `exo_tools_rt::Source`, whose tools are still in the Rust dialect and which imports
-//! them as `exo_cli_rt::tools::*`, and for the differential tests. When `exo_tools_rt`
-//! holds its own copies, this module moves under the tests.
+//! crates' values, and back: the same JSON, the same caller, the same error. Only the
+//! tests use them, to compare this crate with the twin.
 
 use exo_access::Caller;
 use exo_json::{Map, Value};
 use exo_mcp::ToolError;
 
-/// The `exo_json_rt` value for a twin value: the same JSON. Kept for
-/// `exo_tools_rt::source` and the differential tests.
+/// The `exo_json_rt` value for a twin value: the same JSON.
 #[unconfined]
 pub fn value_to_rt(value: &Value) -> exo_json_rt::Value {
     match value {
@@ -118,7 +114,7 @@ pub fn caller_to_rt(caller: &Caller) -> Option<exo_access_rt::Caller> {
 }
 
 /// The twin's caller for an `exo_access_rt` caller: the inverse of [`caller_to_rt`],
-/// for a tools crate whose tools are still in the Rust dialect.
+/// for the tests.
 #[unconfined]
 pub fn caller_from_rt(caller: &exo_access_rt::Caller) -> Option<Caller> {
     let chain = match exo_access::Chain::parse(&caller.chain.text()) {
