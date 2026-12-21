@@ -3,9 +3,10 @@
 //! `//rust/crates/exo_der`, on the same inputs. Both crates derive `Debug` for the same names, so a whole result is
 //! compared through its `Debug` text: every field of a certificate, or the error.
 //!
-//! Inputs: the 21 certificates of `vectors.rt`, every prefix of each, three changes of
-//! every byte, and a few thousand changes of several bytes from a fixed pseudo-random
-//! sequence; host names and IP addresses against wildcard and plain patterns.
+//! Inputs: the 21 certificates of `vectors.rt`; every prefix and three changes of every
+//! byte of six of them; a few thousand changes of several bytes from a fixed
+//! pseudo-random sequence; host names and IP addresses against wildcard and plain
+//! patterns, and every short name over a few bytes against every other.
 
 #![dialect(Rust)]
 
@@ -365,14 +366,15 @@ fn context_tags_are_exo_der_s() {
     assert_eq!(crate::tag::PRIMITIVE_7, exo_der::tag::context_primitive(7));
 }
 
-/// Every name of at most four bytes over `a`, `B`, `*`, `.` and `-`, as a pattern and as a
-/// host, against every other: the labels, wildcard and case rules of specs/Name.antt meet
-/// in these, and the twin must agree on all of them.
+/// Every name of at most four bytes over `a`, `B`, `_`, `*`, `.` and `/`, as a pattern and
+/// as a host, against every other. Labels, empty labels, trailing dots, case, wildcards
+/// and a byte that no label may hold all meet in these, and the answers must be the
+/// twin's.
 #[test]
 #[partial]
 #[unconfined]
 fn every_short_name_matches_as_the_twin_matches_it() {
-    let alphabet = [b'a', b'B', b'*', b'.', b'-'];
+    let alphabet = [b'a', b'B', b'_', b'*', b'.', b'/'];
     let mut names: Vec<String> = vec![String::new()];
     let mut start = 0;
     for _ in 0..4 {

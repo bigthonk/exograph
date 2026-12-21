@@ -19,7 +19,8 @@ go through `exo_rsa_rt` and `exo_ecdsa_rt` (which hash with `exo_hash_rt` and
 - **Totality.** The crate is `#![total]`, and every function is: `parse`,
   `verify_signature`, `matches_dns_name`, `matches_ip`, `allows_server_auth`,
   `allows_key_usage` and every helper never panic, always end and do no IO, on every
-  input. Every loop has a measure (`proofs/Invariants.antt`).
+  input. Every `while` and `loop` has a measure (`proofs/Invariants.antt`); `for` loops
+  run over a slice's iterator, which ends.
 - **`parse` returns what the DER says** (`specs/Cert.antt`). Its `fields` clause is
   `result ≡ Ok c → specs.CertIs der c`, over exo_der_rt's specs of strict DER (`read`,
   `expect`, `first` and the contents of primitive values). `CertIs` says:
@@ -27,8 +28,8 @@ go through `exo_rsa_rt` and `exo_ecdsa_rt` (which hash with `exo_hash_rt` and
     encoding is `c.tbs`), the signatureAlgorithm, and a BIT STRING with no unused bits
     whose bytes are `c.signature`; `c.der` is `der` (also its own clause `der`);
   - `c.signature_algorithm`, when there is one, is the algorithm the AlgorithmIdentifier
-    names (`AlgIs`: the OID of `alg_oid a`, and the parameters of its scheme: NULL or
-    nothing for PKCS #1 v1.5, nothing for ECDSA, and for PSS the RSASSA-PSS-params of
+    names (`AlgIs`: the OID of `alg_oid a`, and the parameters of its scheme: NULL for
+    PKCS #1 v1.5, nothing for ECDSA, and for PSS the RSASSA-PSS-params of
     RFC 4055 with an explicit hash, MGF1 over the same hash and a salt as long as the
     digest);
   - `TbsIs`: the version (`[0] EXPLICIT`, v1 when absent), a DER serialNumber, the inner
@@ -52,18 +53,25 @@ go through `exo_rsa_rt` and `exo_ecdsa_rt` (which hash with `exo_hash_rt` and
   certificate has no extension marked critical other than the five it processes, and
   every extension entry is exactly `OID, [BOOLEAN], OCTET STRING`. It is now derived
   from `TbsIs` (`tbs-fields` in `proofs/Lib.antt`).
-- **`verify_signature` is RFC 8017 verification, by exo_rsa_rt** (`specs/Sig.antt`).
+- **`verify_signature` is RFC 8017 and FIPS 186-5 verification, by exo_rsa_rt and
+  exo_ecdsa_rt** (`specs/Sig.antt`).
   `result ≡ Ok tt → specs.Verified …` and `result ≡ Err x → specs.Refused … x`:
   - under an RSA key, `Ok` means the modulus and exponent are a key that exo_rsa_rt
-    accepts (`IsKeyOf`: odd modulus of 2048 to 8192 bits, odd exponent of at least 3)
+    accepts (`IsKeyOf`: odd modulus of 2048 to 8192 bits, odd exponent of at least 3
+    and below the modulus)
     and RSASSA-PKCS1-V1_5-VERIFY or RSASSA-PSS-VERIFY with the algorithm's hash answers
     "valid signature" (exo_rsa_rt's `Pkcs1Verifies` and `PssVerifies`). `BadSignature`
-    means that the key is acceptable and the scheme answers "invalid signature";
-    `Unsupported` means an ECDSA algorithm or a key that is not acceptable;
-  - under an EC key, `Ok` needs an ECDSA algorithm and a strict-DER signature
-    (`der_signature`); `Err` is `Unsupported` or, for an ECDSA algorithm,
-    `BadSignature`. That is all exo_ecdsa_rt's contract says of `verify` (see "Not
-    proved");
+    means that the algorithm is an RSA one, the key is acceptable and the scheme answers
+    "invalid signature"; `Unsupported` means an ECDSA algorithm or a key that is not
+    acceptable;
+  - under an EC key (`verify_ec`, `EcVerified` and `EcRefused`), `Ok` means an ECDSA
+    algorithm, key bytes that are a point on the curve (exo_ecdsa_rt's `key_of`, SEC 1
+    uncompressed), and a signature that is strict DER of (r, s) which FIPS 186-5 accepts
+    (exo_ecdsa_rt's `verifies`) on that point and the algorithm's digest of the message
+    (exo_rsa_rt's `hash_of`). `BadSignature` means the signature is not strict DER or
+    `verifies` rejects it; `Unsupported` means an RSA algorithm or bytes that are not a
+    point. The `verifies` part holds given `Inverts` (the curve's p is prime), the
+    hypothesis that exo_ecdsa_rt's own contract takes;
   - any other key gives `Unsupported`.
 - **Host-name matching is a byte-level RFC 6125 spec** (`specs/Name.antt`).
   `matches_dns_name names host ≡ specs.any_dns names host` and `matches_ip names ip ≡
@@ -73,6 +81,7 @@ go through `exo_rsa_rt` and `exo_ecdsa_rt` (which hash with `exo_hash_rt` and
   `any_star`, `pairs_match` and `dns_matches` (the host has no `*`, as many labels, the
   first pattern label may be exactly `*` when the pattern has at least three labels, any
   other `*` matches nothing). `matches_ip` is byte equality with an iPAddress.
+- **`is_known`** is exactly `IsKnown` (both directions).
 - **Each helper of `parse` and `parse_algorithm`** has the contract its piece of the
   spec needs: `public_key` (`KeyIs`), `basic_constraints`, `key_usage`,
   `ext_key_usage`, `general_name`, `subject_alt_names`, `entry`, `extensions`,
@@ -84,7 +93,9 @@ The proofs were checked against broken specs: adding a false conjunct to `KeyIs`
 function's goal fail; so do, in `specs/Name.antt`, needing four labels around a
 wildcard, comparing labels case-sensitively, dropping `_` from the label bytes,
 splitting at `/` instead of `.`, letting the host hold a `*`, and letting a dNSName
-match an IP address. Requiring a PSS scheme in the EC case of `Verified` fails too.
+match an IP address. Requiring `verifies ≡ false` in `EcVerified`, or dropping the
+point condition from `EcRefused`'s `Unsupported`, fails too; so does dropping
+nameConstraints from `is_known`.
 
 ### How the proofs go
 
@@ -99,7 +110,9 @@ match an IP address. Requiring a PSS scheme in the EC case of `Verified` fails t
   across one more extension; `opt-of` turns an `optional` result into `OptIs`;
   `expect-read`, `expect-step`, `read-step` and `opt-step` turn `TbsIs` into
   `FieldsOk`; `split-label` says the first label is the bytes before the first dot;
-  `strip-snoc` says what dropping a trailing dot does after `split_last`.
+  `strip-snoc` says what dropping a trailing dot does after `split_last`; `verify_ec`'s
+  two clauses carry exo_ecdsa_rt's `KeyAt` point into `verify`'s `sec1` clause
+  (`ec-moved` renames its curve and digest).
 
 ## Differences from the twin (none observable)
 
@@ -127,13 +140,10 @@ match an IP address. Requiring a PSS scheme in the EC case of `Verified` fails t
 
 ## Not proved (open goals and limits)
 
-- **ECDSA verification is not stated as an equality.** exo_ecdsa_rt's `verify` has
-  only the contracts `strict` (a signature that is not strict DER is `BadSignature`)
-  and `key_kept`; `verify_raw` and `PublicKey::from_sec1` have no functional contract
-  in that crate, and its `specs` define no "valid ECDSA signature". So `Verified` for an
-  EC key says only "an ECDSA algorithm and a strict-DER signature", and `Refused` does
-  not say that `BadSignature` means FIPS 186-5 rejects it. Once exo_ecdsa_rt states
-  `verify` as `Ok ↔ specs.Verifies …`, the EC case of `Verified` can say the same.
+- **ECDSA rests on `Inverts`.** The EC verdict is stated under the hypothesis that the
+  curve's p is prime (`Inverts`), as exo_ecdsa_rt's `sec1` clause is. Without it the
+  contract still says that `Ok` needs an ECDSA algorithm, a point and a strict-DER
+  signature.
 - **Only the `Ok` direction for parsing.** The contracts say what an `Ok` implies; a
   certificate that breaks them gets an `Err`. That every well-formed certificate gets an
   `Ok` (completeness), and which error it gets, is not stated.
@@ -142,9 +152,10 @@ match an IP address. Requiring a PSS scheme in the EC case of `Verified` fails t
   no contract. The differential tests compare them with the twin.
 - **`signature_algorithm ≡ None`** (an algorithm outside the supported list) is
   `SigAlgIs v None = ⊤`: it is not stated which algorithms give None.
-- **RSA `Refused`/`Verified` are one-way.** `BadSignature` is stated with a key that
-  exo_rsa_rt makes; uniqueness of that key (`IsKeyOf` as a function of `n` and `e`) is
-  not proved here, so `Verified` and `Refused` are not shown to exclude each other.
+- **`Verified` and `Refused` are not shown to exclude each other.** For RSA,
+  `BadSignature` is stated with a key that exo_rsa_rt makes, and uniqueness of that key
+  (`IsKeyOf` as a function of `n` and `e`) is not proved here. For EC, `key_of` is a
+  function, so the point is the same in both, and `verifies` is a Bool.
 - **Duplicate extensions** are refused (`DuplicateExtension`), but that is tested, not
   stated: `ExtFieldsAre` takes the last extension with an id (`lookup`), which is the
   only one in a certificate that `parse` returns.
@@ -156,8 +167,6 @@ match an IP address. Requiring a PSS scheme in the EC case of `Verified` fails t
 
 ## Library gaps
 
-- **exo_ecdsa_rt has no functional contract for `verify`** (above). Not a Rattle gap,
-  but the reason the EC half of `verify_signature` is weaker than the RSA half.
 - **`&str` constants need `const_eval = True`**, even in a test module in the Rust
   dialect. The rule sets it for `src/tests/vectors.rt`.
 - **Two slices' `==`** gives `eq a b`, a trait method that a spec can't compute with,
@@ -171,17 +180,23 @@ match an IP address. Requiring a PSS scheme in the EC case of `Verified` fails t
 - **`src/tests.rt`**: the twin's 12 tests, ported. They run in the Rust dialect, each
   `#[partial]` and none `#[unconfined]`, now that `verify_signature` is native. Vectors
   are in `src/tests/vectors.rt`, the twin's `src/tests/vectors.rs` copied unchanged.
+- **`src/tests/der_reference.rt`**: exo_der's tests, run on exo_der_rt (8 tests), each
+  input also checked against exo_der: every long length byte 0x80 to 0x86 with every
+  first length byte, every one- and two-byte value through every helper, the absolute
+  times of years 0000 and 0001, and every day 0 to 32 of months 0 to 13 of every
+  UTCTime year and 16 GeneralizedTime years. exo_der_rt's own tests cover less of this.
 - **`src/tests/differential.rt`**: 9 tests against `//rust/crates/exo_x509` and
   `//rust/crates/exo_der`. Whole results are compared through their `Debug` text.
   - `parse` on all 21 vectors, every prefix and three changes of every byte of six of
     them, and 3,150 changes of 1 to 4 random bytes (fixed xorshift seed);
   - exo_der_rt's reader against exo_der's, walked into every constructed value, and
     each DER helper on the contents of every value;
-  - `verify_signature` on 21 × 6 child and issuer pairs;
+  - `verify_signature` on each child that parses with a supported algorithm (13 of the
+    21) against each of the 6 issuers;
   - host names and IP addresses: 22 patterns against 33 hosts, label and name length
     limits, the names of the real certificates, and every name of up to four bytes over
-    `a`, `B`, `*`, `.` and `-` as a pattern against every other as a host (609,961
-    pairs);
+    `a`, `B`, `_`, `*`, `.` and `/` as a pattern against every other as a host
+    (2,418,025 pairs);
   - `allows_server_auth` and `allows_key_usage` on every parsed certificate;
   - the `Display` and `Debug` text of every error;
   - the context tags against exo_der's `context_constructed` and `context_primitive`.
@@ -189,17 +204,15 @@ match an IP address. Requiring a PSS scheme in the EC case of `Verified` fails t
   The twin's `parse_algorithm` is private, so the RSA-PSS cases in `tests.rt` keep the
   twin's expected answers, and certificates carry it into the comparison.
 
-The exo_der tests that the old `src/tests/der_reference.rt` ported now belong to
-exo_der_rt, whose reader this crate uses.
 
 ## Size
 
-| | Lines |
+| | Lines (`wc -l`) |
 |---|---|
-| Code, `src/*.rt` without tests | 1,346 (1,060 without comments and blank lines) |
-| Specs, `specs/*.antt` | 659 |
-| Proofs, `proofs/*.antt` | 956 |
-| Tests, `src/tests.rt`, `src/tests/*.rt` | 1,010 (47 of them vectors), 21 tests |
+| Code, `src/*.rt` without tests | 1,369 (1,073 without comments and blank lines) |
+| Specs, `specs/*.antt` | 691 |
+| Proofs, `proofs/*.antt` | 1,060 |
+| Tests, `src/tests.rt`, `src/tests/*.rt` | 1,316 (47 of them vectors), 29 tests |
 
 A proved build of the crate takes about 25 s with a warm disk cache, and the test about
-4 s.
+5 s.

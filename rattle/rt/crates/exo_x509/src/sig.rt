@@ -292,6 +292,40 @@ fn hash_of_alg(algorithm: SignatureAlgorithm) -> Hash
     }
 }
 
+/// `verify_signature` under an EC key.
+fn verify_ec(
+    algorithm: SignatureAlgorithm,
+    curve: Curve,
+    point: &[u8],
+    message: &[u8],
+    signature: &[u8],
+) -> Result<(), X509Error>
+    ensures ok { result ≡ Ok tt → specs.EcVerified algorithm curve point.now message.now signature.now }
+    ensures err {
+        (x : _) → result ≡ Err x → specs.EcRefused algorithm curve point.now message.now signature.now x
+    }
+{
+    match scheme_of(algorithm) {
+        Scheme::Ecdsa => {}
+        Scheme::Pkcs1 => return Err(X509Error::Unsupported),
+        Scheme::Pss => return Err(X509Error::Unsupported),
+    }
+    let c = match curve {
+        Curve::P256 => exo_ecdsa_rt::Curve::P256,
+        Curve::P384 => exo_ecdsa_rt::Curve::P384,
+    };
+    let k = match exo_ecdsa_rt::PublicKey::from_sec1(c, point) {
+        Ok(k) => k,
+        Err(_) => return Err(X509Error::Unsupported),
+    };
+    let parts: [&[u8]; 1] = [message];
+    let digest = hash_of_alg(algorithm).digest(&parts);
+    match exo_ecdsa_rt::verify(&k, &digest, signature) {
+        Ok(()) => Ok(()),
+        Err(_) => Err(X509Error::BadSignature),
+    }
+}
+
 /// Checks `signature` over `message` with `algorithm` under `key`. The key's type must
 /// fit the algorithm: an RSA key for the RSA schemes, an EC key for ECDSA.
 ///
@@ -299,8 +333,12 @@ fn hash_of_alg(algorithm: SignatureAlgorithm) -> Hash
 /// exo_rsa_rt accepts and RFC 8017's RSASSA-PKCS1-V1_5-VERIFY or RSASSA-PSS-VERIFY (with
 /// the algorithm's hash, FIPS 180-4) answers "valid signature"; `BadSignature` means it
 /// answers "invalid signature"; `Unsupported` means the key is not acceptable or the
-/// algorithm is not an RSA one. Under an EC key, `Ok` needs an ECDSA algorithm and a
-/// strict-DER signature (exo_ecdsa_rt's contract says no more of `verify`).
+/// algorithm is not an RSA one. Under an EC key, `Ok` means an ECDSA algorithm, key bytes
+/// that are a point on the curve (exo_ecdsa_rt's `key_of`) and a strict-DER signature that
+/// FIPS 186-5 accepts (`verifies`) on the algorithm's digest of the message, given that the
+/// curve's p is prime, the hypothesis exo_ecdsa_rt's proofs take; `BadSignature` means it
+/// is not strict DER or `verifies` rejects it; `Unsupported` means an RSA algorithm or
+/// bytes that are not a point.
 pub fn verify_signature(
     algorithm: SignatureAlgorithm,
     key: &PublicKeyInfo,
@@ -335,27 +373,7 @@ pub fn verify_signature(
                 Err(_) => Err(X509Error::BadSignature),
             }
         }
-        PublicKeyInfo::Ec { curve, point } => {
-            match scheme {
-                Scheme::Ecdsa => {}
-                Scheme::Pkcs1 => return Err(X509Error::Unsupported),
-                Scheme::Pss => return Err(X509Error::Unsupported),
-            }
-            let c = match *curve {
-                Curve::P256 => exo_ecdsa_rt::Curve::P256,
-                Curve::P384 => exo_ecdsa_rt::Curve::P384,
-            };
-            let k = match exo_ecdsa_rt::PublicKey::from_sec1(c, *point) {
-                Ok(k) => k,
-                Err(_) => return Err(X509Error::Unsupported),
-            };
-            let parts: [&[u8]; 1] = [message];
-            let digest = hash.digest(&parts);
-            match exo_ecdsa_rt::verify(&k, &digest, signature) {
-                Ok(()) => Ok(()),
-                Err(_) => Err(X509Error::BadSignature),
-            }
-        }
+        PublicKeyInfo::Ec { curve, point } => verify_ec(algorithm, *curve, *point, message, signature),
         PublicKeyInfo::Unsupported => Err(X509Error::Unsupported),
     }
 }

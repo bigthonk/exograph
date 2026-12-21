@@ -4,8 +4,10 @@
 //! reader is proved to compute the strict-DER spec `Rattle.exo_der_rt.specs.read`. Its
 //! contracts say that it fails closed (a certificate that it returns has no extension
 //! marked critical other than the five it processes, `specs/Extensions.antt`), and that
-//! every field it returns is what RFC 5280's structure gives over that DER spec
-//! (`specs/Cert.antt`, `CertIs`).
+//! the fields it returns are what RFC 5280's structure gives over that DER spec
+//! (`specs/Cert.antt`, `CertIs`): all of them but the two validity times, which
+//! exo_der_rt's `time` gives without a contract, and a `signature_algorithm` of None,
+//! which is not characterized.
 
 use crate::X509Error;
 use crate::oids;
@@ -301,6 +303,7 @@ fn no_extensions<'a>() -> Extensions<'a>
 /// True for the five extensions that `extensions` processes.
 fn is_known(id: &[u8]) -> bool
     ensures { result ≡ true → specs.IsKnown id.now }
+    ensures unknown { result ≡ false → specs.IsKnown id.now → ⊥ }
 {
     same(id, &oids::BASIC_CONSTRAINTS)
         || same(id, &oids::KEY_USAGE)

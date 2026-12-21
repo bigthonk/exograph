@@ -1,17 +1,20 @@
 -- What `verify_signature` (src/sig.rt) answers, over exo_rsa_rt's and exo_ecdsa_rt's specs.
 -- Under an RSA key the answer is RFC 8017's verification operation with the algorithm's
--- hash (FIPS 180-4), as exo_rsa_rt states it. Under an EC key it is what exo_ecdsa_rt's
--- contract says of `verify`: a signature that is not strict DER is refused.
+-- hash (FIPS 180-4), as exo_rsa_rt states it. Under an EC key it is FIPS 186-5's ECDSA
+-- verification (exo_ecdsa_rt's `verifies`) of the algorithm's digest of the message, on
+-- the point of the SEC 1 key and the (r, s) of the strict-DER signature. exo_ecdsa_rt
+-- proves that given `Inverts` (the curve's p is prime), so the EC answer is stated under
+-- that hypothesis too.
 
-from RattleGenerated.Prelude use List, None, Option, Some, [], ℕ, ⊤, ◌∷◌, ◌≡◌, ◌⊎◌
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], false, true, ℕ, ⊤, ◌∷◌, ◌≡◌, ◌⊎◌
 from Rattle.core.specs.Numbers.Bits use of_big_endian
 from Rattle.exo_der_rt.specs use expect, oid, read, small_unsigned
-from Rattle.exo_ecdsa_rt.specs use der_signature
-from Rattle.exo_rsa_rt.specs use Acceptable, IsKeyOf, Key, Pkcs1Verifies, PssVerifies, hash_len
+from Rattle.exo_ecdsa_rt.specs use Inverts, Point, Which, be, der_signature, key_of, p256, p384, verifies
+from Rattle.exo_rsa_rt.specs use Acceptable, IsKeyOf, Key, Pkcs1Verifies, PssVerifies, hash_len, hash_of
 from Rattle.exo_x509_rt.specs.Extensions use OptIs
 from Rattle.exo_rsa_rt.types use Hash, Sha256, Sha384, Sha512
 from Rattle.exo_x509_rt.types use
-    BadSignature, Ec, Ecdsa, EcdsaSha256, EcdsaSha384, EcdsaSha512, Pkcs1, Pss, Rsa,
+    BadSignature, Ec, Ecdsa, P256, P384, cert-Curve, EcdsaSha256, EcdsaSha384, EcdsaSha512, Pkcs1, Pss, Rsa,
     RsaPkcs1Sha256, RsaPkcs1Sha384, RsaPkcs1Sha512, RsaPssSha256, RsaPssSha384, RsaPssSha512,
     Unsupported, X509Error, cert-PublicKeyInfo, sig-Scheme, sig-SignatureAlgorithm
 
@@ -53,26 +56,54 @@ RsaValid Ecdsa h key m s = ⊥
 abbrev pub RsaKeyOf : List ℕ → List ℕ → Key → Type 0
 RsaKeyOf n e key = IsKeyOf (of_big_endian n) e key
 
+-- exo_ecdsa_rt's name of each curve.
+abbrev pub ec_which : cert-Curve → Which
+ec_which P256 = p256
+ec_which P384 = p384
+
+-- FIPS 186-5's answer for an ECDSA algorithm under the key point `q`: the algorithm's
+-- digest of `m`, and the signature `s` strict DER of (r, t), checked by `verifies` when p
+-- is prime.
+abbrev pub EcVerdict : sig-SignatureAlgorithm → cert-Curve → Point → List ℕ → List ℕ → Bool → Type 0
+EcVerdict alg c q m s b =
+    (r t : List ℕ) × (der_signature s ≡ Some (r, t))
+      × (Inverts (ec_which c) → verifies (ec_which c) q (hash_of (hash_of_alg alg) m) (be r) (be t) ≡ b)
+
+-- `Ok` under an EC key: an ECDSA algorithm, key bytes that are a point on the curve
+-- (SEC 1, uncompressed), and a signature that FIPS 186-5 accepts.
+abbrev pub EcVerified : sig-SignatureAlgorithm → cert-Curve → List ℕ → List ℕ → List ℕ → Type 0
+EcVerified alg c p m s =
+    (scheme_of alg ≡ Ecdsa) × (q : Point) × (key_of (ec_which c) p ≡ Some q) × EcVerdict alg c q m s true
+
+-- `Err x` under an EC key: `Unsupported` for an RSA algorithm or bytes that are not a
+-- point on the curve; else `BadSignature`, and the signature is not strict DER or FIPS
+-- 186-5 rejects it.
+abbrev pub EcRefused : sig-SignatureAlgorithm → cert-Curve → List ℕ → List ℕ → List ℕ → X509Error → Type 0
+EcRefused alg c p m s x =
+    ((x ≡ Unsupported) × ((scheme_of alg ≡ Ecdsa → ⊥) ⊎ (key_of (ec_which c) p ≡ None)))
+    ⊎ ((x ≡ BadSignature) × (scheme_of alg ≡ Ecdsa) × (q : Point) × (key_of (ec_which c) p ≡ Some q)
+        × ((der_signature s ≡ None) ⊎ EcVerdict alg c q m s false))
+
 -- What `Ok` means. RSA: the key is acceptable and the scheme answers "valid signature".
--- EC: the algorithm is an ECDSA one and the signature is strict DER (exo_ecdsa_rt's
--- `der_signature`). No other key verifies anything.
+-- EC: the algorithm is an ECDSA one, the key's bytes are a point on the curve (SEC 1,
+-- uncompressed), and FIPS 186-5 accepts the signature. No other key verifies anything.
 abbrev pub Verified : sig-SignatureAlgorithm → cert-PublicKeyInfo → List ℕ → List ℕ → Type 0
 Verified alg (Rsa n e) m s =
     (key : Key) × RsaKeyOf n.now e.now key × RsaValid (scheme_of alg) (hash_of_alg alg) key m s
-Verified alg (Ec c p) m s = (scheme_of alg ≡ Ecdsa) × (der_signature s ≡ None → ⊥)
+Verified alg (Ec c p) m s = EcVerified alg c p.now m s
 Verified alg Unsupported m s = ⊥
 
 -- What `Err x` means. RSA: `Unsupported` for an ECDSA algorithm or a key that is not
--- acceptable, else `BadSignature`, and then the scheme answers "invalid signature". EC:
--- `Unsupported` for an RSA algorithm (or a point that exo_ecdsa_rt refuses, which its
--- contract does not describe), else `BadSignature`. Any other key: `Unsupported`.
+-- acceptable; else `BadSignature`, and then the scheme answers "invalid signature". EC:
+-- `Unsupported` for an RSA algorithm or bytes that are not a point on the curve; else
+-- `BadSignature`, and then the signature is not strict DER or FIPS 186-5 rejects it. Any
+-- other key: `Unsupported`.
 abbrev pub Refused : sig-SignatureAlgorithm → cert-PublicKeyInfo → List ℕ → List ℕ → X509Error → Type 0
 Refused alg (Rsa n e) m s x =
     ((x ≡ Unsupported) × ((scheme_of alg ≡ Ecdsa) ⊎ (Acceptable (of_big_endian n.now) e.now → ⊥)))
-    ⊎ ((x ≡ BadSignature) × (key : Key) × RsaKeyOf n.now e.now key
+    ⊎ ((x ≡ BadSignature) × (scheme_of alg ≡ Ecdsa → ⊥) × (key : Key) × RsaKeyOf n.now e.now key
         × (RsaValid (scheme_of alg) (hash_of_alg alg) key m s → ⊥))
-Refused alg (Ec c p) m s x =
-    (x ≡ Unsupported) ⊎ ((x ≡ BadSignature) × (scheme_of alg ≡ Ecdsa))
+Refused alg (Ec c p) m s x = EcRefused alg c p.now m s x
 Refused alg Unsupported m s x = x ≡ Unsupported
 
 -- ---- Reading an AlgorithmIdentifier (src/sig.rt, `parse_algorithm`)

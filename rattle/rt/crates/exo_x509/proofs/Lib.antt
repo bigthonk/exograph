@@ -14,7 +14,7 @@ from Rattle.core.specs.Lemmas.Auto use with_elements
 from Rattle.exo_der_rt.specs use boolean, expect, expect_of, first, oid, read
 from Rattle.exo_der_rt.types use reader-Tlv
 from RattleOwnership.References use RefValue
-from Rattle.exo_x509_rt.types use cert-BasicConstraints, cert-GeneralName, cert-PublicKeyInfo
+from Rattle.exo_x509_rt.types use cert-BasicConstraints, cert-Curve, cert-GeneralName, cert-PublicKeyInfo
 from Rattle.exo_x509_rt.crate.needs use
     cert-basic_constraints-returns-goal, cert-entry-returns-goal,
     cert-subject_alt_names-names-preserved-goal, cert-subject_alt_names-returns-goal,
@@ -23,7 +23,8 @@ from Rattle.exo_x509_rt.crate.needs use
     cert-tbs_fields-returns-goal,
     sig-hash_algorithm-returns-goal, sig-pss_params-returns-goal, bytes_eq-returns-goal,
     name-trim_dot-returns-goal, name-labels-returns-then-not-label_bytes_ok-goal,
-    name-labels-returns-in-None-goal, name-labels-labels-preserved-goal
+    name-labels-returns-in-None-goal, name-labels-labels-preserved-goal,
+    sig-verify_ec-returns-clause-ok-goal, sig-verify_ec-returns-clause-err-goal
 from Rattle.exo_x509_rt.specs.Extensions use
     CertFailsClosed, EntryIs, Entries, ExtsOk, FieldsOk, FlagIs, IsKnown, OptIs, field, fields_end, basic_constraints_id, entries_end, entries_next,
     ext_key_usage_id, key_usage_id, name_constraints_id, subject_alt_name_id
@@ -32,11 +33,14 @@ from Rattle.exo_x509_rt.specs.Cert use
     names_end, names_next, oids_end, oids_next, or_else, same_bytes
 from Rattle.exo_x509_rt.specs.Sig use
     HashAlgIs, HashWrapIs, MgfIs, NullIs, PssIs, PssResult, SaltIs, hash_oid
-from Rattle.exo_rsa_rt.specs use hash_len
+from Rattle.exo_rsa_rt.specs use hash_len, hash_of
 from Rattle.exo_x509_rt.specs.Name use all_ok, cons_head, label_len, label_ok, split_dots, strip_dot
 from Rattle.core.specs.Sequences.Slice use Gets
+from Rattle.exo_ecdsa_rt.specs use Inverts, Point, Rep, be, der_signature, jplain, key_of, verifies, which
+from Rattle.exo_ecdsa_rt.types use BadKey, BadSignature, EcdsaError, Curve as exo-Curve
+from Rattle.exo_x509_rt.specs.Sig use EcVerdict, ec_which, hash_of_alg
 from native.List use take
-from RattleGenerated.Prelude use ◌<◌
+from RattleGenerated.Prelude use Err, Ok, ◌<◌
 
 pub ruleset default_tactic = (with_elements)
 
@@ -842,3 +846,103 @@ name-labels-labels-preserved known =
         ∙ ap (λ l. l ++ split_dots next) (sym pushed)
     , inv.2
     , inv.3 )
+
+-- ---- ECDSA under a certificate's key
+
+pub not-false : (b : Bool) → (b ≡ false → ⊥) → b ≡ true
+not-false true f = refl
+not-false false f = absurd (f refl)
+
+pub opt-cases : {A : Type 0} (o : Option A) → (o ≡ None) ⊎ ((a : A) × (o ≡ Some a))
+opt-cases None = inl refl
+opt-cases (Some a) = inr (a, refl)
+
+pub ecdsa-err : (e : EcdsaError) → (e ≡ BadKey → ⊥) → e ≡ BadSignature
+ecdsa-err BadKey f = absurd (f refl)
+ecdsa-err BadSignature f = refl
+
+-- exo_ecdsa_rt's verdict on the key's curve and the digest, as the spec names them.
+pub ec-moved : (kc : exo-Curve) (c : cert-Curve) (q : Point) (d h : List ℕ) (r t : ℕ) (b : Bool)
+    → which kc ≡ ec_which c → d ≡ h → verifies (which kc) q d r t ≡ b → verifies (ec_which c) q h r t ≡ b
+ec-moved kc c q d h r t b wk dig v =
+    subst (λ w. verifies w q h r t ≡ b) wk (subst (λ x. verifies (which kc) q x r t ≡ b) dig v)
+
+pub sig-verify_ec-returns-clause-ok {𝓁} : sig-verify_ec-returns-clause-ok-goal {𝓁}
+sig-verify_ec-returns-clause-ok known got =
+    let k = known.in-Ok.field-0 in
+    let ecdsa = sym known.scheme_of.ensures.value ∙ known.in-Ecdsa.is in
+    let wc : which known.match-curve.c ≡ ec_which known.args.curve =
+        elim known.match-curve.branch [
+          inl way ↦ grind_qf (way.in-P256.is, way.c-is)
+        | inr way ↦ grind_qf (way.in-P384.is, way.c-is)
+        ] in
+    let fs = known.from_sec1.ensures.ok k known.in-Ok.is in
+    let q = fs.1.0 in
+    let keyq = subst (λ w. key_of w known.args.point.now ≡ Some q) wc fs.1.1 in
+    let rep : Rep (which k.ctx.curve) (jplain k.ctx.p k.q.x k.q.y k.q.z) q =
+        subst (λ cv. Rep (which cv) (jplain k.ctx.p k.q.x k.q.y k.q.z) q) (sym fs.0) fs.1.2 in
+    let wk : which k.ctx.curve ≡ ec_which known.args.curve = ap which fs.0 ∙ wc in
+    let dig : known.deref.result.now ≡ hash_of (hash_of_alg known.args.algorithm) known.args.message.now =
+        grind_qf (known.deref.ensures.value, known.digest-digest.ensures.value, known.hash_of_alg.ensures.value,
+                  append-nil known.args.message.now) in
+    let ok : known.verify.result ≡ Ok tt =
+        elim known.match-verify.branch [
+          inl way ↦ grind_qf (way.in-Ok-verify.is)
+        | inr way ↦ absurd (grind_qf (got, way.value-is))
+        ] in
+    elim (opt-cases (der_signature known.args.signature.now)) [
+      inl e ↦ absurd (grind_qf (known.verify.ensures.strict e, ok))
+    | inr rt ↦
+        let r = rt.0.0 in
+        let t = rt.0.1 in
+        let verdict : Inverts (ec_which known.args.curve)
+              → verifies (ec_which known.args.curve) q (hash_of (hash_of_alg known.args.algorithm) known.args.message.now)
+                  (be r) (be t) ≡ true =
+            λ inv.
+              let i = known.verify.ensures.sec1 r t rt.1 q rep (subst Inverts (sym wk) inv) in
+              let v : verifies (which k.ctx.curve) q known.deref.result.now (be r) (be t) ≡ true =
+                  not-false _ (λ f. grind_qf (i.1 f, ok)) in
+              ec-moved k.ctx.curve known.args.curve q _ _ _ _ true wk dig v in
+        (ecdsa, q, keyq, (r, t, rt.1, verdict))
+    ]
+
+pub sig-verify_ec-returns-clause-err {𝓁} : sig-verify_ec-returns-clause-err-goal {𝓁}
+sig-verify_ec-returns-clause-err known x got =
+    let k = known.in-Ok.field-0 in
+    let ecdsa = sym known.scheme_of.ensures.value ∙ known.in-Ecdsa.is in
+    let wc : which known.match-curve.c ≡ ec_which known.args.curve =
+        elim known.match-curve.branch [
+          inl way ↦ grind_qf (way.in-P256.is, way.c-is)
+        | inr way ↦ grind_qf (way.in-P384.is, way.c-is)
+        ] in
+    let fs = known.from_sec1.ensures.ok k known.in-Ok.is in
+    let q = fs.1.0 in
+    let keyq = subst (λ w. key_of w known.args.point.now ≡ Some q) wc fs.1.1 in
+    let rep : Rep (which k.ctx.curve) (jplain k.ctx.p k.q.x k.q.y k.q.z) q =
+        subst (λ cv. Rep (which cv) (jplain k.ctx.p k.q.x k.q.y k.q.z) q) (sym fs.0) fs.1.2 in
+    let wk : which k.ctx.curve ≡ ec_which known.args.curve = ap which fs.0 ∙ wc in
+    let dig : known.deref.result.now ≡ hash_of (hash_of_alg known.args.algorithm) known.args.message.now =
+        grind_qf (known.deref.ensures.value, known.digest-digest.ensures.value, known.hash_of_alg.ensures.value,
+                  append-nil known.args.message.now) in
+    elim known.match-verify.branch [
+      inl way ↦ absurd (grind_qf (got, way.value-is))
+    | inr way ↦
+        let e = way.in-Err-verify.field-0 in
+        let eb : e ≡ BadSignature =
+            ecdsa-err e (λ h. known.verify.ensures.key_kept (grind_qf (way.in-Err-verify.is, h))) in
+        let bad : known.verify.result ≡ Err BadSignature = grind_qf (way.in-Err-verify.is, eb) in
+        let xb = sym (cc (sym way.value-is ∙ got)) in
+        let why : (der_signature known.args.signature.now ≡ None)
+              ⊎ EcVerdict known.args.algorithm known.args.curve q known.args.message.now known.args.signature.now false =
+            elim (opt-cases (der_signature known.args.signature.now)) [
+              inl n ↦ inl n
+            | inr rt ↦
+                let r = rt.0.0 in
+                let t = rt.0.1 in
+                inr ( r, t, rt.1
+                    , λ inv.
+                        let i = known.verify.ensures.sec1 r t rt.1 q rep (subst Inverts (sym wk) inv) in
+                        ec-moved k.ctx.curve known.args.curve q _ _ _ _ false wk dig (i.0 bad) )
+            ] in
+        inr (xb, ecdsa, q, keyq, why)
+    ]

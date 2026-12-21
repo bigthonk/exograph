@@ -251,7 +251,8 @@ SigAlgIs v (Some a) = AlgIs v a
 -- of the TBSCertificate (a SEQUENCE, whose whole encoding is `c.tbs`), the
 -- signatureAlgorithm (a SEQUENCE) and the signatureValue (a BIT STRING with no unused
 -- bits, whose bytes are `c.signature`); `c.der` is `der`; and every other field is what
--- the TBSCertificate and the signatureAlgorithm say.
+-- the TBSCertificate and the signatureAlgorithm say, except `not_before` and `not_after`
+-- (see TbsIs) and a `signature_algorithm` of None (see SigAlgIs).
 abbrev pub CertIs : List ℕ → cert-Certificate → Type 0
 CertIs der c =
     (cert craw tbs r1 algv algraw r2 sb : List ℕ) × (c.der.now ≡ der)
