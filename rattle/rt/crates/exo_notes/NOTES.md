@@ -121,8 +121,10 @@ panic. The proofs show that each one is in bounds. Beyond that, the contracts sa
   at most the number of keys. The run codec is written in this crate because a
   native crate may not depend on another stream's native crate. The differential
   test checks the encoded bytes, the ids, `holding`, `holding_prefix` and
-  `candidates` against the twin, and that every truncation and single-byte flip of
-  an encoded index is accepted or refused alike.
+  `candidates` against the twin, and that every truncation, and every flip by `^1`
+  or `^128`, of an encoded index is accepted or refused alike. The same flips are
+  checked again after the run checksums are recomputed. `parse_run` is compared
+  with the twin on those damaged run bytes, including the error.
 
 ## Tests
 
@@ -210,11 +212,13 @@ differential tests against `//rust/crates/exo_notes`:
   infinity, and rounding ties.
 - `documents_key` and `WordIndex::{build, encode, decode, ids, holding,
   holding_prefix, candidates}` agree with the twin on an empty index, the twin's
-  word-index fixture with the third title changed to `École`, a repeated document
-  id, and the queries `école` and `é`. The encoded bytes are the twin's bytes.
-  Every truncation and every byte flipped by `^1` and `^128` is decoded alike,
-  both as written and after the run's checksums are recomputed. A sound run of
-  another kind, and a sound run with a removed id, are refused alike.
+  word-index fixture with the third title changed to `École`, documents whose ids
+  arrive out of order, a repeated document id, and the queries `école` and `é`.
+  The encoded bytes are the twin's bytes. Every truncation is decoded alike as
+  written. Every flip by `^1` or `^128` is decoded alike, both as written and
+  after the run's checksums are recomputed, and `parse_run` returns the twin's
+  result or the twin's error on those run bytes. A sound run of another kind, and
+  a sound run with a removed id, are refused alike.
 - The run codec agrees with `exo_text::run` on the twin's varint values and
   refusals, id lists including `u64::MAX`, an id that overflows, `encode_run`
   refusals for unsorted ids and a posting outside `ids`, and a builder that puts

@@ -2796,6 +2796,9 @@ fn word_index_agrees_with_the_twin() {
     let mut cut = 0usize;
     while cut < n {
         word_decode_agrees(&bytes[..cut]);
+        if 8 <= cut && cut <= bytes.len() {
+            parse_agrees(&bytes[8..cut]);
+        }
         cut += 1;
     }
     let mut at = 0usize;
@@ -2803,8 +2806,12 @@ fn word_index_agrees_with_the_twin() {
         let mut flipped = bytes.clone();
         flipped[at] = flipped[at] ^ 1;
         word_decode_agrees(&flipped);
+        assert!(8 <= flipped.len());
+        parse_agrees(&flipped[8..]);
         flipped[at] = bytes[at] ^ 128;
         word_decode_agrees(&flipped);
+        assert!(8 <= flipped.len());
+        parse_agrees(&flipped[8..]);
         at += 1;
     }
     word_decode_agrees(&[1, 2, 3]);
@@ -2821,10 +2828,14 @@ fn word_index_agrees_with_the_twin() {
         damaged[8 + at] = damaged[8 + at] ^ 1;
         resum_word_index(&mut damaged);
         word_decode_agrees(&damaged);
+        assert!(8 <= damaged.len());
+        parse_agrees(&damaged[8..]);
         assert!(8 + at < damaged.len() && 8 + at < bytes.len());
         damaged[8 + at] = bytes[8 + at] ^ 128;
         resum_word_index(&mut damaged);
         word_decode_agrees(&damaged);
+        assert!(8 <= damaged.len());
+        parse_agrees(&damaged[8..]);
         at += 1;
     }
 
@@ -2834,6 +2845,7 @@ fn word_index_agrees_with_the_twin() {
     put_u64(&mut other_file, 7);
     append_all(&mut other_file, &other);
     word_decode_agrees(&other_file);
+    parse_agrees(&other);
     assert!(crate::text::WordIndex::decode(&other_file).is_none());
 
     let removed = run_bytes(crate::text::WORD_KIND, &[1], &[0], b"rate", &[0]);
@@ -2841,6 +2853,7 @@ fn word_index_agrees_with_the_twin() {
     put_u64(&mut removed_file, 7);
     append_all(&mut removed_file, &removed);
     word_decode_agrees(&removed_file);
+    parse_agrees(&removed);
     assert!(crate::text::WordIndex::decode(&removed_file).is_none());
 
     // The same document twice: the second `put` drops the first posting.
@@ -2868,6 +2881,38 @@ fn word_index_agrees_with_the_twin() {
     same_ids(&rebuilt.ids(), &[0]);
     same_ids(&rebuilt.holding(b"limiter"), &[]);
     same_ids(&rebuilt.holding(b"pricing"), &[0]);
+
+    // Ids that arrive out of order, so the builder inserts in the middle.
+    let ordered = [
+        crate::text::WordDoc {
+            id: 2,
+            title: b"Later".to_vec(),
+            text: b"Rate cards\n".to_vec(),
+            front: 0,
+        },
+        crate::text::WordDoc {
+            id: 0,
+            title: b"Rate limits".to_vec(),
+            text: b"The limiter allows bursts.\n".to_vec(),
+            front: 0,
+        },
+        crate::text::WordDoc {
+            id: 1,
+            title: b"Pricing".to_vec(),
+            text: b"limits\n".to_vec(),
+            front: 0,
+        },
+    ];
+    let twin_ordered: [(u64, &str, &str, usize); 3] = [
+        (2, "Later", "Rate cards\n", 0),
+        (0, "Rate limits", "The limiter allows bursts.\n", 0),
+        (1, "Pricing", "limits\n", 0),
+    ];
+    let shuffled = crate::text::WordIndex::build(5, &ordered);
+    let twin_shuffled = twin_text::WordIndex::build(5, &twin_ordered);
+    word_answers_agree(&shuffled, &twin_shuffled);
+    same_ids(&shuffled.ids(), &[0, 1, 2]);
+    same_ids(&shuffled.holding(b"rate"), &[0, 2]);
 }
 
 #[unconfined]
@@ -3206,19 +3251,15 @@ fn run_codec_agrees_with_the_twin() {
             entries
         },
     };
-    match run::encode_run(&unsorted) {
-        Err(e) => assert!(native_run_error(e) == 11),
-        Ok(_) => assert!(false),
-    }
     let twin_unsorted = twin_run::RunData {
         kind: 0,
         removed: Vec::new(),
         ids: vec![2, 1],
         entries: vec![(b"a".to_vec(), vec![1])],
     };
-    match twin_run::encode_run(&twin_unsorted) {
-        Err(e) => assert!(twin_run_error(&e) == 11),
-        Ok(_) => assert!(false),
+    match (run::encode_run(&unsorted), twin_run::encode_run(&twin_unsorted)) {
+        (Err(a), Err(b)) => assert!(native_run_error(a) == twin_run_error(&b)),
+        _ => assert!(false),
     }
     let outside = run::RunData {
         kind: 0,
@@ -3242,9 +3283,15 @@ fn run_codec_agrees_with_the_twin() {
             entries
         },
     };
-    match run::encode_run(&outside) {
-        Err(e) => assert!(native_run_error(e) == 10),
-        Ok(_) => assert!(false),
+    let twin_outside = twin_run::RunData {
+        kind: 0,
+        removed: Vec::new(),
+        ids: vec![1, 2],
+        entries: vec![(b"a".to_vec(), vec![3])],
+    };
+    match (run::encode_run(&outside), twin_run::encode_run(&twin_outside)) {
+        (Err(a), Err(b)) => assert!(native_run_error(a) == twin_run_error(&b)),
+        _ => assert!(false),
     }
 
     let mut ours = run::RunBuilder::new(4);
