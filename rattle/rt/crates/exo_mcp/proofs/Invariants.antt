@@ -7,6 +7,7 @@ from Rattle.exo_mcp_rt.crate.given use
     frame-skip_value-given,
     frame-take_line-given
 from native.List use length
+from Rattle.exo_mcp_rt.specs use no_nl
 from RattleGenerated.Prelude use ℕ, ◌-◌, ◌≤◌, ◌<◌, ◌≡◌, ⊤
 
 abbrev pub frame-skip_space {𝓁} : frame-skip_space-given {𝓁, _}
@@ -31,6 +32,6 @@ frame-skip_value = record {
 
 abbrev pub frame-take_line {𝓁} : frame-take_line-given {𝓁, _}
 frame-take_line = record {
-  loop-i = λ now. now.at ≤ now.i × now.i ≤ length now.buf.now;
+  loop-i = λ now. now.at ≤ now.i × now.i ≤ length now.buf.now × no_nl now.buf.now now.at now.i;
   loop-i-measure = λ now. length now.buf - now.i;
 }

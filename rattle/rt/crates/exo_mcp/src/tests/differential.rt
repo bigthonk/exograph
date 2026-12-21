@@ -443,6 +443,111 @@ fn http_helpers_match_the_rust_twin() {
     assert_eq!(crate::stdio::MAX_LINE, exo_mcp::stdio::MAX_LINE);
 }
 
+/// One byte per read, so a line crosses several fills.
+struct Trickle<'a> {
+    bytes: &'a [u8],
+}
+
+impl std::io::Read for Trickle<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match (self.bytes.split_first(), buf.first_mut()) {
+            (Some((first, rest)), Some(slot)) => {
+                *slot = *first;
+                self.bytes = rest;
+                Ok(1)
+            }
+            _ => Ok(0),
+        }
+    }
+}
+
+fn drain_ours(input: &[u8], max: usize) -> Vec<String> {
+    let mut reader = crate::stdio::LineReader::new(Trickle { bytes: input }, max);
+    let mut seen = Vec::new();
+    loop {
+        match reader.next() {
+            crate::stdio::Line::Whole(line) => seen.push(format!("whole {}", String::from_utf8_lossy(&line))),
+            crate::stdio::Line::TooLong => seen.push("too-long".to_string()),
+            crate::stdio::Line::End => {
+                seen.push("end".to_string());
+                return seen;
+            }
+            crate::stdio::Line::Failed(error) => {
+                seen.push(format!("failed {error}"));
+                return seen;
+            }
+        }
+    }
+}
+
+fn drain_twin(input: &[u8], max: usize) -> Vec<String> {
+    let mut reader = exo_mcp::stdio::LineReader::new(Trickle { bytes: input }, max);
+    let mut seen = Vec::new();
+    loop {
+        match reader.next() {
+            exo_mcp::stdio::Line::Whole(line) => seen.push(format!("whole {}", String::from_utf8_lossy(&line))),
+            exo_mcp::stdio::Line::TooLong => seen.push("too-long".to_string()),
+            exo_mcp::stdio::Line::End => {
+                seen.push("end".to_string());
+                return seen;
+            }
+            exo_mcp::stdio::Line::Failed(error) => {
+                seen.push(format!("failed {error}"));
+                return seen;
+            }
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+fn trickle_lines_match_the_rust_twin() {
+    let mut exact = vec![b'a'; 3];
+    exact.push(b'\n');
+    let mut over = vec![b'b'; 4];
+    over.push(b'\n');
+    over.extend_from_slice(b"ok\n");
+    let mut open = b"ab\n".to_vec();
+    open.extend_from_slice(b"tail");
+    for input in [exact, over, open, b"\n\n".to_vec()] {
+        assert_eq!(drain_ours(&input, 4), drain_twin(&input, 4), "{}", String::from_utf8_lossy(&input));
+    }
+    let mut input = Vec::new();
+    input.extend_from_slice(INIT.as_bytes());
+    input.push(b'\n');
+    input.extend(std::iter::repeat(b'z').take(8));
+    input.push(b'\n');
+    input.extend_from_slice(br#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#);
+    input.push(b'\n');
+    let mut ours_out = Vec::new();
+    let mut ours_log = Vec::new();
+    let mut ours_tools = stub();
+    let ours_end = crate::stdio::serve_with(
+        Trickle { bytes: &input },
+        &mut ours_out,
+        &mut ours_log,
+        server(),
+        None,
+        &mut ours_tools,
+        16,
+    );
+    let mut twin_out = Vec::new();
+    let mut twin_log = Vec::new();
+    let mut twin_tools = twin_stub();
+    let twin_end = exo_mcp::stdio::serve_with(
+        Trickle { bytes: &input },
+        &mut twin_out,
+        &mut twin_log,
+        exo_mcp::ServerInfo::new("exograph", "0.1.0"),
+        None,
+        &mut twin_tools,
+        16,
+    );
+    assert_eq!(ours_out, twin_out);
+    assert_eq!(ours_log, twin_log);
+    assert_eq!(matches!(ours_end, End::Closed), matches!(twin_end, exo_mcp::stdio::End::Closed));
+}
+
 #[test]
 fn a_new_session_is_not_open() {
     let state = Session::new(server());

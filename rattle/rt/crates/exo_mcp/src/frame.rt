@@ -6,7 +6,8 @@
 //! a successful scan moves forward, and a line kept by [`take_line`] is at most `max`
 //! bytes, counting its `\n`.
 
-ghost { from Rattle.exo_mcp_rt.types use Kept, Over };
+ghost { from Rattle.exo_mcp_rt.types use Kept, Over, Open };
+ghost { from native.List use get_elem? };
 
 /// The UTF-8 byte order mark a stdio line may start with.
 pub const BOM: [u8; 3] = [0xEF, 0xBB, 0xBF];
@@ -235,7 +236,16 @@ pub fn take_line(buf: &[u8], at: usize, max: usize) -> Taken
             → start ≡ at × start < end × end ≤ length buf.now × end - start ≤ max
     }
     ensures over {
-        (end : ℕ) → result ≡ Over end → at < end × end ≤ length buf.now
+        (end : ℕ) → result ≡ Over end
+            → at < end × end ≤ length buf.now × max < end - at
+            × specs.first_nl buf.now at (end - 1)
+    }
+    ensures kept_line {
+        (start : ℕ) (end : ℕ) → result ≡ Kept start end
+            → specs.first_nl buf.now at (end - 1)
+    }
+    ensures open_clear {
+        result ≡ Open → specs.no_nl buf.now at (length buf.now)
     }
 {
     let mut i = at;
