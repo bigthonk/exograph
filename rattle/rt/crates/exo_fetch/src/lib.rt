@@ -45,7 +45,7 @@ pub use names::{is_oid, is_safe_ref_name, keeps, needs_own_refspec};
 pub use refs::{write_head, write_refs};
 pub use repack::{merge_count, merge_small_packs};
 pub use text::packed_refs_text;
-pub use seal::is_sealed;
+pub(crate) use seal::is_sealed;
 
 use exo_git_rt::{Kind, Oid, Repo};
 use exo_pack_rt::{Indexed, PackError, index_pack};
