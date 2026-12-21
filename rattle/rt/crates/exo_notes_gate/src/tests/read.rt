@@ -1,0 +1,148 @@
+//! Reads compared with the twin's: `read`, for every chain, of every note of the
+//! fixture's index and some names it has no note for, over spans and caps that reach
+//! each edge.
+
+use super::*;
+use super::lines::{anchor_text, anchor_text_rs, line_text, line_text_rs};
+use super::queries::{error_text, error_text_rs, loc_text, loc_text_rs};
+use crate::out::ReadResult;
+use crate::read::read;
+
+#[partial]
+fn read_text(r: &ReadResult) -> String {
+    let anchors: Option<Vec<String>> = r.anchors.as_ref().map(|xs| xs.iter().map(anchor_text).collect());
+    let superseded: Vec<(u32, Vec<String>)> =
+        r.superseded.iter().map(|s| (s.line, s.by.iter().map(loc_text).collect())).collect();
+    let lines: Option<Vec<String>> = r.lines.as_ref().map(|xs| xs.iter().map(line_text).collect());
+    format!(
+        "{} | {:?} | {} {:?} | {:?} | {:?} | {:?}",
+        loc_text(&r.loc),
+        text(&r.text),
+        r.truncated,
+        r.next,
+        anchors,
+        superseded,
+        lines
+    )
+}
+
+#[unconfined]
+#[partial]
+fn read_text_rs(r: &exo_notes::out::ReadResult) -> String {
+    let anchors: Option<Vec<String>> = r.anchors.as_ref().map(|xs| xs.iter().map(anchor_text_rs).collect());
+    let superseded: Vec<(u32, Vec<String>)> =
+        r.superseded.iter().map(|s| (s.line, s.by.iter().map(loc_text_rs).collect())).collect();
+    let lines: Option<Vec<String>> = r.lines.as_ref().map(|xs| xs.iter().map(line_text_rs).collect());
+    format!(
+        "{} | {:?} | {} {:?} | {:?} | {:?} | {:?}",
+        loc_text_rs(&r.loc),
+        r.text,
+        r.truncated,
+        r.next.map(|[a, b]| (a, b)),
+        anchors,
+        superseded,
+        lines
+    )
+}
+
+/// The spans, caps and detail asked for: whole notes, single lines, spans past the
+/// end, spans that are not spans, caps at 0 and 1, spans at the top of `u32`, and a
+/// cap that saturates past it.
+const ASKS: [(Option<(u32, u32)>, u32, bool); 17] = [
+    (None, 1000, false),
+    (None, 1000, true),
+    (None, 0, true),
+    (None, 3, false),
+    (Some((1, 1)), 1000, true),
+    (Some((2, 5)), 1000, true),
+    (Some((2, 5)), 2, true),
+    (Some((5, 7)), 1, false),
+    (Some((0, 3)), 1000, false),
+    (Some((3, 2)), 1000, false),
+    (Some((1, 4294967295)), 4294967295, true),
+    (Some((6, 4294967295)), 0, true),
+    (Some((4294967295, 4294967295)), 1000, false),
+    (Some((1095, 1200)), 3, true),
+    (Some((1, 1)), 4294967295, false),
+    (Some((2, 5)), 4294967295, false),
+    (Some((7, 7)), 1000, true),
+];
+
+#[test]
+#[unconfined]
+#[partial]
+fn reads_are_the_twins() {
+    let bytes = twin_file();
+    let docs = documents();
+    let snapshot = twin_snapshot(&bytes, &docs);
+    let all = exo_notes_rt::codec::decode(&bytes).unwrap();
+    let mut names: Vec<String> = Vec::new();
+    for n in all.notes().iter() {
+        names.push(text(all.str(n.path)));
+    }
+    for name in ["Refund window", "Twin title", "twin title", "Chain 07", "missing.md", "", "Long"] {
+        names.push(String::from(name));
+    }
+    names.sort();
+    names.dedup();
+    let mut ok = 0;
+    let mut cut = 0;
+    let mut anchors = 0;
+    let mut superseded = 0;
+    let mut lines = 0;
+    let mut derived = 0;
+    let mut replaced = 0;
+    let mut empty = 0;
+    let mut errors = 0;
+    let mut unbound = 0;
+    for chain in CHAINS {
+        let (reach_rs, reach_rt) = reaches(chain);
+        let rs = RsGate::new(&snapshot, &reach_rs);
+        let gate = gate_of(&bytes, &reach_rt);
+        for vault in [None, Some("person/alex"), Some("team/platform")] {
+            for name in &names {
+                for (span, max_lines, detailed) in ASKS {
+                    let what = format!("{chain} {vault:?} {name:?} {span:?} {max_lines} {detailed}");
+                    let mine = read(&gate, vault.map(|v| v.as_bytes()), name.as_bytes(), span, max_lines, detailed);
+                    let twin = exo_notes::read::read(&rs, vault, name, span.map(|(a, b)| [a, b]), max_lines, detailed);
+                    match (&mine, &twin) {
+                        (Ok(r), Ok(r_rs)) => {
+                            assert_eq!(read_text(r), read_text_rs(r_rs), "{what}");
+                            ok += 1;
+                            if r.truncated {
+                                cut += 1;
+                            }
+                            if let Some(xs) = &r.anchors {
+                                derived += 1;
+                                anchors += xs.len();
+                            }
+                            superseded += r.superseded.len();
+                            if let Some(xs) = &r.lines {
+                                lines += xs.len();
+                            }
+                            if r.text.windows(3).any(|w| w == [0xEF, 0xBF, 0xBD]) {
+                                replaced += 1;
+                            }
+                            if r.loc.lines.is_none() {
+                                empty += 1;
+                            }
+                        }
+                        (Err(e), Err(e_rs)) => {
+                            assert_eq!(error_text(e), error_text_rs(e_rs), "{what}");
+                            errors += 1;
+                            if error_text_rs(e_rs).contains("cannot be read") {
+                                unbound += 1;
+                            }
+                        }
+                        _ => panic!("{what}: one reads, the other fails"),
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        ok > 1000 && cut > 100 && anchors > 0 && superseded > 0 && lines > 100 && derived > 100 && replaced > 0
+            && empty > 0 && errors > 1000 && unbound > 0,
+        "{ok} {cut} {anchors} {superseded} {lines} {derived} {replaced} {empty} {errors} {unbound}"
+    );
+}

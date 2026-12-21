@@ -16,7 +16,7 @@ fn opt_text(s: &Option<Vec<u8>>) -> Option<String> {
 }
 
 #[partial]
-fn anchor_text(a: &AnchorAt) -> String {
+pub(super) fn anchor_text(a: &AnchorAt) -> String {
     format!(
         "{} {} {} {} {} {:?} {}",
         text(&a.anchor),
@@ -31,7 +31,7 @@ fn anchor_text(a: &AnchorAt) -> String {
 
 #[unconfined]
 #[partial]
-fn anchor_text_rs(a: &exo_notes::out::AnchorAt) -> String {
+pub(super) fn anchor_text_rs(a: &exo_notes::out::AnchorAt) -> String {
     format!("{} {} {} {} {} {:?} {}", a.anchor, a.line, a.repo, a.repo_known, a.path, a.fragment, a.commit)
 }
 
@@ -82,7 +82,7 @@ fn author_text_rs(a: &exo_notes::out::AuthorOut) -> String {
 }
 
 #[partial]
-fn line_text(l: &ObsLine) -> String {
+pub(super) fn line_text(l: &ObsLine) -> String {
     let sources: Vec<String> =
         l.sources.iter().map(|s| format!("{} {:?} {}", text(&s.target), opt_text(&s.at), s.resolved)).collect();
     let pointers: Vec<String> = l
@@ -112,7 +112,7 @@ fn line_text(l: &ObsLine) -> String {
 
 #[unconfined]
 #[partial]
-fn line_text_rs(l: &exo_notes::out::ObsLine) -> String {
+pub(super) fn line_text_rs(l: &exo_notes::out::ObsLine) -> String {
     let sources: Vec<String> = l.sources.iter().map(|s| format!("{} {:?} {}", s.target, s.at, s.resolved)).collect();
     let pointers: Vec<String> = l
         .pointers

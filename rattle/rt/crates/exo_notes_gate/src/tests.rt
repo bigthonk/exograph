@@ -6,6 +6,7 @@
 
 mod fixture;
 mod lines;
+mod read;
 mod queries;
 mod word_index;
 
@@ -123,12 +124,25 @@ fn write_root(dir: &PathBuf) {
     // sparse: its length is past the limit, and it takes no room.
     let big = std::fs::File::create(dir.join("vaults/team/platform/big.md")).unwrap();
     big.set_len(exo_notes::build::MAX_NOTE_BYTES + 1).unwrap();
+    for (vault, rel, content) in extras() {
+        let path = dir.join("vaults").join(vault).join(&rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    }
+    // A note on disk only: the index holds it, and no document binds its text.
+    std::fs::write(dir.join("vaults/team/platform/misc/unbound.md"), "# Unbound\n\nNo text is bound.\n").unwrap();
+}
+
+/// The notes the test root has besides the fixture's, as `(vault, path in the vault,
+/// content)`. Both snapshots bind their texts.
+#[unconfined]
+#[partial]
+fn extras() -> Vec<(&'static str, String, Vec<u8>)> {
+    let mut out: Vec<(&'static str, String, Vec<u8>)> = Vec::new();
     // Two notes of one vault whose titles differ only in case, so that a name matches
     // neither title exactly and both with case ignored.
     for (rel, title) in [("misc/one.md", "Twin title"), ("misc/two.md", "twin TITLE")] {
-        let path = dir.join("vaults/team/platform").join(rel);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, format!("---\ntitle: {title}\n---\n# {title}\n")).unwrap();
+        out.push(("team/platform", String::from(rel), format!("---\ntitle: {title}\n---\n# {title}\n").into_bytes()));
     }
     // An author whose chain has three agents: the index holds its owners in chain order,
     // which the answer sorts. And a line by it.
@@ -156,17 +170,16 @@ fn write_root(dir: &PathBuf) {
     };
     author.id = exo_write::authors::id_of(&author);
     let record = exo_write::authors::render_record(&author, None, exo_vault::NoteDate::parse("2026-09-15").unwrap());
-    let file = dir.join(format!("vaults/team/platform/.exograph/authors/{}.md", author.id));
-    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::write(file, record).unwrap();
-    std::fs::write(
-        dir.join("vaults/team/platform/misc/three.md"),
+    out.push(("team/platform", format!(".exograph/authors/{}.md", author.id), record.into_bytes()));
+    out.push((
+        "team/platform",
+        String::from("misc/three.md"),
         format!(
             "# Three\n\n- [fact] Owned by many #stated (by:alpha@{} 2026-09-16) (unsourced - owner fiat, here) (2026-09-16)\n",
             author.id
-        ),
-    )
-    .unwrap();
+        )
+        .into_bytes(),
+    ));
     // A chain of 35 lines, each superseding the line before it in the note before: past
     // the depth a supersession chain follows.
     let mut before: Option<(String, String)> = None;
@@ -179,7 +192,7 @@ fn write_root(dir: &PathBuf) {
         let body = format!("---\ntitle: {title}\n---\n# {title}\n\n{line}\n");
         let rel = format!("misc/chain-{k:02}.md");
         let parsed = exo_vault::parse_note(&rel, body.as_bytes(), &[REPO]);
-        std::fs::write(dir.join("vaults/team/platform").join(&rel), &body).unwrap();
+        out.push(("team/platform", rel, body.into_bytes()));
         before = Some((title, parsed.observations[0].line_id.clone()));
     }
     // A note with more lines than one call lists.
@@ -187,7 +200,18 @@ fn write_root(dir: &PathBuf) {
     for k in 0..1100 {
         long.push_str(&format!("- [fact] Fact number {k} #inferred (2026-02-01)\n"));
     }
-    std::fs::write(dir.join("vaults/team/platform/misc/long.md"), long).unwrap();
+    out.push(("team/platform", String::from("misc/long.md"), long.into_bytes()));
+    // Texts whose lines are hard to count or cut: one that is not UTF-8, with CRLF line
+    // ends; an empty one; one whose last line has no line feed; one of blank lines.
+    out.push((
+        "team/platform",
+        String::from("misc/latin.md"),
+        b"# Caf\xe9\r\n\r\nLine \xff\xfe two\r\n\xe2\x82 three\r\nfour\r\n".to_vec(),
+    ));
+    out.push(("team/platform", String::from("misc/empty.md"), Vec::new()));
+    out.push(("team/platform", String::from("misc/open.md"), b"# Open\n\nThe last line has no feed".to_vec()));
+    out.push(("team/platform", String::from("misc/blank.md"), b"\n\n\n".to_vec()));
+    out
 }
 
 /// The file of the test root's index, built and encoded by the twin.
@@ -219,14 +243,18 @@ fn a_note() -> (&'static str, &'static str, &'static str) {
     panic!("no note")
 }
 
-/// The documents both snapshots bind: every file of the root, then some that must not
-/// bind (other bytes, a vault or a path the index does not hold), then a note's right
-/// bytes after wrong ones.
+/// The documents both snapshots bind: every file of the root (but `misc/unbound.md`
+/// and the oversize note), then some that must not bind (other bytes, a vault or a
+/// path the index does not hold), then a note's right bytes after wrong ones.
+#[unconfined]
 #[partial]
 fn documents() -> Vec<(String, String, Vec<u8>)> {
     let mut out = Vec::new();
     for (vault, rel, content) in files() {
         out.push((String::from(vault), String::from(rel), content.as_bytes().to_vec()));
+    }
+    for (vault, rel, content) in extras() {
+        out.push((String::from(vault), rel, content));
     }
     let (vault, rel, content) = a_note();
     out.push((String::from("org"), String::from(rel), b"tampered".to_vec()));
@@ -238,6 +266,7 @@ fn documents() -> Vec<(String, String, Vec<u8>)> {
 }
 
 /// This crate's snapshot of a file, with the documents or with none.
+#[unconfined]
 #[partial]
 fn snapshot_of(bytes: &[u8], with_texts: bool) -> Snapshot {
     let index = exo_notes_rt::codec::decode(bytes).unwrap();
@@ -276,6 +305,7 @@ const NAMES: [&str; 14] = [
 ];
 
 /// This crate's gate on a file for a reach, or for a refused chain.
+#[unconfined]
 #[partial]
 fn gate_of(bytes: &[u8], reach: &Option<exo_access_rt::Reach>) -> Gate {
     match reach {
@@ -455,8 +485,8 @@ fn the_snapshot_binds_what_the_twin_binds() {
         assert_eq!(mine.words_key(), twin.words_key(), "{with_texts}");
         assert_eq!(mine.index().notes().len(), twin.index().notes().len());
         if with_texts {
-            // Some notes are bound and some are not: the oversize note has no row, and
-            // the vaults hold only part of the fixture.
+            // Some notes are bound and some are not: the oversize note has no row, the
+            // vaults hold only part of the fixture, and one note is on disk only.
             assert!(mine.bound() > 10, "{}", mine.bound());
         } else {
             assert_eq!(mine.bound(), 0);
@@ -495,6 +525,7 @@ fn both_gates_show_the_same_rows() {
     let mut followed = 0;
     let mut refused_ptr = 0;
     let mut with_bytes = 0;
+    let mut without_bytes = 0;
     let mut by_id = 0;
     let mut served_to = 0;
     let mut code_reads = 0;
@@ -576,6 +607,8 @@ fn both_gates_show_the_same_rows() {
                 assert_eq!(gate.bytes(*n), n_rs.bytes(), "{what}");
                 if n_rs.bytes().is_some() {
                     with_bytes += 1;
+                } else {
+                    without_bytes += 1;
                 }
                 for path in [n_rs.path(), "missing.md", "", "big.md"] {
                     let at = gate.note_at(*v, path.as_bytes()).map(|x| text(gate.path(x)));
@@ -752,7 +785,7 @@ fn both_gates_show_the_same_rows() {
     assert!(followed > 0 && refused_ptr > 0, "{followed} {refused_ptr}");
     // The fixture has no two authors with one id, so `author_by_id` is the line's
     // author on every row here (`by_id` stays 0); the next test has such a pair.
-    assert!(with_bytes > 0 && by_id == 0, "{with_bytes} {by_id}");
+    assert!(with_bytes > 0 && without_bytes > 0 && by_id == 0, "{with_bytes} {without_bytes} {by_id}");
     assert!(served_to > 0 && code_reads > 0 && links_into > 0, "{served_to} {code_reads} {links_into}");
     assert!(counted > 0, "no chain counts notes, lines, anchors and defects");
     assert!(counted_oversize > 0, "no chain counts the oversize note");
