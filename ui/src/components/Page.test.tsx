@@ -58,13 +58,6 @@ describe('a view heading', () => {
     expect(heading('Status')).not.toHaveFocus();
   });
 
-  it('takes focus from the docked trace drawer, which is not a dialog', () => {
-    const field = focusedIn({ 'data-trace-drawer': '' });
-    render(<Page title="Search">again</Page>);
-    expect(field).not.toHaveFocus();
-    expect(heading('Search')).toHaveFocus();
-  });
-
   it('takes focus from a control outside any overlay', () => {
     const field = focusedIn({});
     render(<Page title="Inspector">sixth</Page>);

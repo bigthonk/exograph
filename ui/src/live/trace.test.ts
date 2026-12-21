@@ -58,7 +58,7 @@ describe('a trace page', () => {
       getToken: () => 't',
     });
     expect(refused.kind).toBe('refused');
-    if (refused.kind === 'refused') expect(refused.message).toBe('The server answered 403.');
+    if (refused.kind === 'refused') expect(refused.message).toBe('Live connection lost');
   });
 
   it('treats a body cut off mid-read as a lost connection, so the drawer retries', async () => {
@@ -88,5 +88,19 @@ describe('a trace page', () => {
         signal: controller.signal,
       }),
     ).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('shows the server sentence for a 403 that has one', async () => {
+    const refused = await fetchTracePage({
+      fetch: () =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify({ error: { code: 'forbidden', message: 'This tab may not watch.' } }),
+            { status: 403, headers: { 'Content-Type': 'application/json' } },
+          ),
+        ),
+      getToken: () => 't',
+    });
+    expect(refused).toEqual({ kind: 'refused', message: 'This tab may not watch.' });
   });
 });

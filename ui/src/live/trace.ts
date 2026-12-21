@@ -77,7 +77,11 @@ export async function fetchTracePage(options: TraceOptions = {}): Promise<TraceR
     if (!(cause instanceof ApiError)) return { kind: 'lost' };
     if (cause.status === 404) return { kind: 'missing' };
     if (cause.status === 401) return { kind: 'denied', token };
-    if (cause.status === 403) return { kind: 'refused', message: cause.message };
+    // The server's own sentence when it sent one; otherwise the same words as a
+    // refused GET /api/events.
+    if (cause.status === 403) {
+      return { kind: 'refused', message: cause.body ? cause.message : 'Live connection lost' };
+    }
     return { kind: 'lost' };
   }
 }

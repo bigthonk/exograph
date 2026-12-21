@@ -156,6 +156,8 @@ function waitForLine(child, match) {
       if (found !== undefined) {
         clearTimeout(timer);
         lines.close();
+        // Keep draining stderr, so a server that logs more never blocks on a full pipe.
+        err.resume();
         resolve(found);
       }
     });
@@ -333,7 +335,7 @@ function renderLive(baseUrl, token) {
 /**
  * Waits until the drawer's log shows every text, looking the log up again on each try
  * in case it was replaced. The caller times it against the budget.
- * @param {string[]} texts
+ * @param {RegExp[]} texts
  */
 async function shows(texts) {
   await waitFor(
@@ -370,7 +372,7 @@ describe('the live drawer against a real UI server', () => {
       const searched = await agent.call('search', { query: 'Thursday', scope: ['notes'] });
       expectToolOk(searched, 'stdio search');
       const stdioAt = performance.now();
-      await shows(['search', 'Thursday']);
+      await shows([/search\s+"Thursday"/]);
       expect(performance.now() - stdioAt, 'ms from the stdio call to the drawer').toBeLessThan(
         BUDGET_MS,
       );
@@ -412,7 +414,8 @@ describe('the live drawer against a real UI server', () => {
       expectToolOk(jsonRpc(read.text), 'HTTP read');
       const httpAt = performance.now();
       // The drawer follows the newest session, so the stdio search row is gone here.
-      await shows(['read', 'handbook']);
+      await shows([/read\s+handbook/]);
+      expect(screen.getByRole('log', { name: 'Live trace' })).not.toHaveTextContent('Thursday');
       expect(performance.now() - httpAt, 'ms from the HTTP call to the drawer').toBeLessThan(
         BUDGET_MS,
       );

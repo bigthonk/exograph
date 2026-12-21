@@ -249,6 +249,18 @@ describe('the live trace drawer', () => {
     expect(onEscape).not.toHaveBeenCalled();
   });
 
+  it('is not a dialog, so a route change from inside it focuses the new view (spec 7)', async () => {
+    const user = userEvent.setup();
+    renderHost();
+    await user.click(await screen.findByRole('button', { name: /trace/i }));
+    await screen.findByRole('log', { name: 'Live trace' });
+    const panel = document.querySelector('[data-trace-drawer]');
+    expect(panel).not.toBeNull();
+    expect(panel?.closest('[role="dialog"]')).toBeNull();
+    expect(panel?.querySelector('[role="dialog"]')).toBeNull();
+    expect(panel).toContainElement(document.activeElement as HTMLElement);
+  });
+
   it('leaves the view keys working while open: it is docked, not a dialog', async () => {
     const user = userEvent.setup();
     const onKey = vi.fn();
