@@ -1,0 +1,49 @@
+-- HMAC-SHA256 as RFC 2104 defines it, over exo_hash_rt's SHA-256.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    List, [], bit_xor, cond, length, ltb, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌∷◌
+from Rattle.exo_hash_rt.specs.Sha256 use sha256, sha256_compress
+from Rattle.exo_hash_rt.specs.Stream use absorb, finish
+from Rattle.exo_hash_rt.types use sha256-INIT
+from native.List use replicate, take
+
+abbrev pub hmac_block : ℕ
+hmac_block = 64
+
+abbrev pub hmac_digest : ℕ
+hmac_digest = 32
+
+-- One pad byte xor a whole block.
+abbrev pub xor_bytes : List ℕ → ℕ → List ℕ
+xor_bytes [] _ = []
+xor_bytes (b ∷ rest) byte = bit_xor b byte ∷ xor_bytes rest byte
+
+-- RFC 2104: a key longer than a block is hashed, then the key is padded with zeros.
+abbrev pub hmac_key : List ℕ → List ℕ
+hmac_key key =
+    cond (ltb hmac_block (length key))
+      (sha256 key ++ replicate (hmac_block - hmac_digest) 0)
+      (key ++ replicate (hmac_block - length key) 0)
+
+abbrev pub hmac_inner_pad : List ℕ → List ℕ
+hmac_inner_pad key = xor_bytes (hmac_key key) 54
+
+abbrev pub hmac_outer_pad : List ℕ → List ℕ
+hmac_outer_pad key = xor_bytes (hmac_key key) 92
+
+-- The inner hash after the pad, before any message bytes.
+abbrev pub hmac_inner_start : List ℕ → List ℕ × List ℕ × ℕ
+hmac_inner_start key = absorb sha256_compress (sha256-INIT, [], 0) (hmac_inner_pad key)
+
+-- RFC 2104 section 2: SHA-256(outer ++ SHA-256(inner ++ msg)).
+abbrev pub hmac_sha256 : List ℕ → List ℕ → List ℕ
+hmac_sha256 key msg =
+    sha256 (hmac_outer_pad key ++ sha256 (hmac_inner_pad key ++ msg))
+
+-- The MAC of a streaming inner state under the outer pad.
+abbrev pub hmac_done : (List ℕ × List ℕ × ℕ) → List ℕ → List ℕ
+hmac_done inner outer = sha256 (outer ++ finish sha256_compress inner)
+
+abbrev pub hmac_update : (List ℕ × List ℕ × ℕ) → List ℕ → List ℕ × List ℕ × ℕ
+hmac_update inner bytes = absorb sha256_compress inner bytes

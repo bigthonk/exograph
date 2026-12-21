@@ -1,24 +1,115 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
-from Rattle.core.specs.Lemmas.Auto use with_elements
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other, at_set_same
-from native.List use get_elem?-eq-get_or as get_elem_get_or, length-set
-from Rattle.exo_hkdf_rt.crate.needs use hkdf_expand-loop-written-preserved-goal
+pub mod Stream
+pub mod Lemmas
+pub mod Expand
+-- Expand answers live in Expand.antt; extract's empty-salt clause is answered there too.
 
-pub ruleset default_tactic = (
-    with_elements,
-    at_set_other,
-    at_set_same,
-    get_elem_get_or,
-    length-set,
-)
+from Prim.Native.Nat use suc
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.exo_hkdf_rt.crate.needs use
+    hmac_sha256-returns-goal, key_block-loop-i-else-len-gt64-preserved-goal,
+    key_block-loop-i-preserved-goal, key_block-returns-goal, xor_block-loop-i-preserved-goal
+from Rattle.exo_hkdf_rt.crate.proofs.Lemmas use copy-step, hmac-stream, xor-step
+from Rattle.exo_hkdf_rt.crate.proofs.Lemmas use hmac_key-of-long, hmac_key-of-short
+from Rattle.exo_hkdf_rt.specs.Hmac use hmac_done, hmac_key, hmac_update, xor_bytes
+from Rattle.exo_hash_rt.specs.Sha256 use sha256
+from RattleGenerated.Prelude use
+    bit_xor, inl, inr, length, ℕ, ◌++◌, ◌-◌, ◌≡◌
+from native.List use length-set, replicate, take, take_of_length-le
+from std.Path use ap, sym, ◌∙◌
 
-pub hkdf_expand-loop-written-preserved {𝓁} : hkdf_expand-loop-written-preserved-goal {𝓁}
-hkdf_expand-loop-written-preserved known =
-    ( grind_qf
-    , grind_qf
-    , grind_qf
-    , grind_qf
-    , λ still. grind_qf
-    )
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+pub xor_block-loop-i-preserved {𝓁} : xor_block-loop-i-preserved-goal {𝓁}
+xor_block-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let v = known.element-block.value in
+    let next : known.i.result ≡ suc known.loop-i.i = omega known.i.is in
+    let step = xor-step known.args.block.now known.loop-i.out known.loop-i.i known.args.byte v
+        (omega known.loop-i-test.is)
+        known.ranges.block-length
+        inv.1
+        known.element-block.is
+        inv.2 in
+    (omega (known.loop-i-test.is, known.i.is),
+     length-set known.loop-i.out known.loop-i.i (bit_xor v known.args.byte)
+       ∙ known.ranges-loop-i.out-length,
+     step ∙ ap (λ n. xor_bytes (take n known.args.block.now) known.args.byte
+                  ++ replicate (64 - n) 0) (sym next))
+
+pub key_block-loop-i-preserved {𝓁} : key_block-loop-i-preserved-goal {𝓁}
+key_block-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let v = known.element-digest.value in
+    let next : known.i.result ≡ suc known.loop-i.i = omega known.i.is in
+    let step = copy-step known.sha256-digest.result known.loop-i.block known.loop-i.i v
+        (omega (known.loop-i-test.is, known.sha256-digest.range-length))
+        (omega known.loop-i-test.is)
+        inv.1
+        known.element-digest.is
+        inv.3 in
+    (omega (known.loop-i-test.is, known.i.is),
+     length-set known.loop-i.block known.loop-i.i v ∙ known.ranges-loop-i.block-length,
+     known.sha256-digest.range-length,
+     step ∙ ap (λ n. take n known.sha256-digest.result ++ replicate (64 - n) 0) (sym next))
+
+pub key_block-loop-i-else-len-gt64-preserved {𝓁} : key_block-loop-i-else-len-gt64-preserved-goal {𝓁}
+key_block-loop-i-else-len-gt64-preserved known =
+    let inv = known.loop-i-else-len-gt64.invariant in
+    let v = known.element-key.value in
+    let next : known.i.result ≡ suc known.loop-i-else-len-gt64.i = omega known.i.is in
+    let step = copy-step known.args.key.now known.loop-i-else-len-gt64.block
+        known.loop-i-else-len-gt64.i v
+        (omega (known.loop-i-else-len-gt64-test.is, known.len-else-len-gt64.ensures.value))
+        (omega (known.loop-i-else-len-gt64-test.is, known.if-len-gt64.is,
+                known.len-else-len-gt64.ensures.value))
+        inv.2
+        known.element-key.is
+        inv.3 in
+    (omega (known.loop-i-else-len-gt64-test.is, known.i.is, known.len-else-len-gt64.ensures.value),
+     omega (known.loop-i-else-len-gt64-test.is, known.i.is, known.if-len-gt64.is,
+            known.len-else-len-gt64.ensures.value),
+     length-set known.loop-i-else-len-gt64.block known.loop-i-else-len-gt64.i v
+       ∙ known.ranges-loop-i-else-len-gt64.block-length,
+     step ∙ ap (λ n. take n known.args.key.now ++ replicate (64 - n) 0) (sym next))
+
+pub key_block-returns {𝓁} : key_block-returns-goal {𝓁}
+key_block-returns known =
+    elim known.if-len-gt64.branch [
+      | inl way ↦
+          let inv = way.loop-i.invariant in
+          let done : way.loop-i.i ≡ 32 = omega (way.loop-i-test.is, inv.0) in
+          let full : take 32 way.sha256-digest.result ≡ way.sha256-digest.result =
+              take_of_length-le way.sha256-digest.result {i = 32}
+                (omega way.sha256-digest.range-length) in
+          let sub : 64 - 32 ≡ 32 = omega in
+          way.block-is
+            ∙ inv.3
+            ∙ ap (λ n. take n way.sha256-digest.result ++ replicate (64 - n) 0) done
+            ∙ ap (λ n. take 32 way.sha256-digest.result ++ replicate n 0) sub
+            ∙ ap (λ d. d ++ replicate 32 0) full
+            ∙ ap (λ d. d ++ replicate 32 0) way.sha256-digest.ensures.value
+            ∙ sym (hmac_key-of-long known.args.key.now
+                (omega (way.if-len-gt64.is, known.len.ensures.value)))
+      | inr way ↦
+          let inv = way.loop-i-else-len-gt64.invariant in
+          let done : way.loop-i-else-len-gt64.i ≡ length known.args.key.now =
+              omega (way.loop-i-else-len-gt64-test.is, inv.0, way.len-else-len-gt64.ensures.value) in
+          let full : take (length known.args.key.now) known.args.key.now ≡ known.args.key.now =
+              take_of_length-le known.args.key.now {i = length known.args.key.now} omega in
+          way.block-is
+            ∙ inv.3
+            ∙ ap (λ n. take n known.args.key.now ++ replicate (64 - n) 0) done
+            ∙ ap (λ k. k ++ replicate (64 - length known.args.key.now) 0) full
+            ∙ sym (hmac_key-of-short known.args.key.now
+                (omega (way.if-len-gt64.is, known.len.ensures.value)))
+    ]
+
+pub hmac_sha256-returns {𝓁} : hmac_sha256-returns-goal {𝓁}
+hmac_sha256-returns known =
+    known.finalize.ensures.value
+      ∙ ap (λ s. hmac_done s.0 s.1) known.update.ensures.value
+      ∙ ap (λ s. hmac_done (hmac_update s.0 known.args.data.now) s.1) known.new-mac.ensures.value
+      ∙ hmac-stream known.args.key.now known.args.data.now

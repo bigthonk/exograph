@@ -1,0 +1,323 @@
+-- HKDF-Expand writes T(1) … T(N), each block HMAC(PRK, T(i-1) ++ info ++ i).
+
+from RattleGenerated.Prelude use ThisTarget
+mod Expand ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc
+from Rattle.exo_hkdf_rt.crate.needs use
+    hkdf_expand-loop-i-init-goal, hkdf_expand-loop-i-preserved-goal,
+    hkdf_expand-loop-written-preserved-goal, hkdf_expand-returns-clause-accepted-goal,
+    hkdf_extract-returns-clause-empty_salt-goal
+from Rattle.exo_hkdf_rt.crate.proofs.Lemmas use
+    blocks-of-full, blocks-of-partial, copy-out, expand-blocks-eq, expand-snoc, extract-empty-salt,
+    hkdf_t-one, hkdf_t-step, hmac-absorb-three, hmac-absorb-two, hmac-first-block,
+    length-expand_start, length-hkdf_t, take-zero,
+    written-zero
+from Rattle.exo_hkdf_rt.specs.Hkdf use expand_blocks, expand_from, hkdf_block, hkdf_expand, hkdf_t
+from Rattle.exo_hkdf_rt.specs.Hmac use hmac_done, hmac_sha256, hmac_update
+from Rattle.exo_hkdf_rt.specs use zero_salt
+from RattleGenerated.Prelude use
+    [], cond, eqb, false, inl, inr, length, refl, true, ℕ, ◌*◌, ◌+◌, ◌++◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌≡◌, ◌>◌, ◌∷◌
+from native.List use
+    length-eq-zero_iff, length-set, length-take_of_le, set, take, take-append, take-length,
+    take-set_of_le, take_of_length-le
+from std.List use append-nil, append_assoc
+from std.Path use ap, sym, ◌∙◌
+
+pub hkdf_extract-returns-clause-empty_salt {𝓁} : hkdf_extract-returns-clause-empty_salt-goal {𝓁}
+hkdf_extract-returns-clause-empty_salt known empty =
+    let none : known.args.salt.now ≡ [] = (length-eq-zero_iff known.args.salt.now).0 empty in
+    known.hmac_sha256.ensures.value
+      ∙ ap (λ salt. hmac_sha256 salt known.args.ikm.now) none
+      ∙ extract-empty-salt known.args.ikm.now
+
+pub hkdf_expand-loop-i-init {𝓁} : hkdf_expand-loop-i-init-goal {𝓁}
+unfolding hkdf_t hkdf_block
+hkdf_expand-loop-i-init known =
+    let inv = known.loop-written.invariant in
+    let started : known.loop-written.written < length known.loop-written.out =
+        omega (known.loop-written-test.is, known.len-2.ensures.value) in
+    let bounds = inv.4 started in
+    let cloned : known.clone-mac.result ≡ known.new-base.result = known.clone-mac.ensures.value in
+    let block : known.finalize-previous.result
+          ≡ hkdf_t known.args.prk.now known.args.info.now known.loop-written.counter =
+        elim known.if-have_previous.branch [
+          | inl way ↦
+              let prev : known.loop-written.previous
+                    ≡ hkdf_t known.args.prk.now known.args.info.now (known.loop-written.counter - 1) =
+                  inv.8 (started, way.if-have_previous.is) in
+              let mac0 : way.borrow-update.new
+                    ≡ (hmac_update known.clone-mac.result.0 known.loop-written.previous,
+                       known.clone-mac.result.1) =
+                  way.update.ensures.value in
+              let mac1 : known.borrow-update-2.new
+                    ≡ (hmac_update way.borrow-update.new.0 known.args.info.now, way.borrow-update.new.1) =
+                  known.update-2.ensures.value
+                    ∙ ap (λ s. (hmac_update s.0 known.args.info.now, s.1)) way.mac-is in
+              let mac2 : known.borrow-update-3.new
+                    ≡ (hmac_update known.borrow-update-2.new.0 [ known.loop-written.counter ],
+                       known.borrow-update-2.new.1) =
+                  known.update-3.ensures.value in
+              let counted : known.loop-written.counter ≡ suc (known.loop-written.counter - 1) =
+                  omega bounds.0 in
+              known.finalize-previous.ensures.value
+                ∙ ap (λ s. hmac_done s.0 s.1) mac2
+                ∙ ap (λ s. hmac_done (hmac_update s.0 [ known.loop-written.counter ]) s.1) mac1
+                ∙ ap (λ s. hmac_done
+                      (hmac_update (hmac_update s.0 known.args.info.now) [ known.loop-written.counter ])
+                      s.1) mac0
+                ∙ ap (λ s. hmac_done
+                      (hmac_update (hmac_update (hmac_update s.0 known.loop-written.previous)
+                        known.args.info.now) [ known.loop-written.counter ]) s.1)
+                    (cloned ∙ known.new-base.ensures.value)
+                ∙ hmac-absorb-three known.args.prk.now known.loop-written.previous
+                    known.args.info.now [ known.loop-written.counter ]
+                ∙ ap (λ p. hkdf_block known.args.prk.now known.args.info.now p
+                      known.loop-written.counter) prev
+                ∙ sym (hkdf_t-step known.args.prk.now known.args.info.now
+                    known.loop-written.counter bounds.0)
+          | inr way ↦
+              let absent : known.loop-written.have_previous ≡ false = way.if-have_previous.is in
+              let zero : known.loop-written.written ≡ 0 =
+                  written-zero known.loop-written.written known.loop-written.have_previous
+                    inv.5 inv.6 absent in
+              let one : known.loop-written.counter ≡ 1 = omega (bounds.2, zero) in
+              let mac0 : known.if-have_previous.mac ≡ known.new-base.result =
+                  way.mac-is ∙ cloned in
+              let mac1 : known.borrow-update-2.new
+                    ≡ (hmac_update known.new-base.result.0 known.args.info.now, known.new-base.result.1) =
+                  known.update-2.ensures.value
+                    ∙ ap (λ s. (hmac_update s.0 known.args.info.now, s.1)) mac0 in
+              let mac2 : known.borrow-update-3.new
+                    ≡ (hmac_update known.borrow-update-2.new.0 [ known.loop-written.counter ],
+                       known.borrow-update-2.new.1) =
+                  known.update-3.ensures.value in
+              known.finalize-previous.ensures.value
+                ∙ ap (λ s. hmac_done s.0 s.1) mac2
+                ∙ ap (λ s. hmac_done (hmac_update s.0 [ known.loop-written.counter ]) s.1) mac1
+                ∙ ap (λ s. hmac_done
+                      (hmac_update (hmac_update s.0 known.args.info.now) [ known.loop-written.counter ])
+                      s.1) known.new-base.ensures.value
+                ∙ hmac-absorb-two known.args.prk.now known.args.info.now [ known.loop-written.counter ]
+                ∙ hmac-first-block known.args.prk.now known.args.info.now known.loop-written.counter
+                ∙ ap (λ c. hkdf_block known.args.prk.now known.args.info.now [] c) one
+                ∙ sym (hkdf_t-one known.args.prk.now known.args.info.now)
+                ∙ ap (λ c. hkdf_t known.args.prk.now known.args.info.now c) (sym one)
+        ] in
+    ( omega
+    , omega (started, known.loop-written.out-keeps_length)
+    , inv.2
+    , known.finalize-previous.range-length
+    , bounds.0
+    , bounds.1
+    , omega
+    , block
+    , let emptied : take 0 known.finalize-previous.result ≡ [] =
+          take-zero known.finalize-previous.result in
+      let same : known.loop-written.written - 0 ≡ known.loop-written.written = omega in
+      sym (append-nil (take known.loop-written.written known.loop-written.out))
+        ∙ ap (λ t. take known.loop-written.written known.loop-written.out ++ t) (sym emptied)
+        ∙ ap (λ n. take n known.loop-written.out ++ take 0 known.finalize-previous.result) (sym same)
+    , refl
+    )
+
+pub hkdf_expand-loop-i-preserved {𝓁} : hkdf_expand-loop-i-preserved-goal {𝓁}
+hkdf_expand-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let i_next : known.i.result ≡ suc known.loop-i.i = omega known.i.is in
+    let w_next : known.written.result ≡ known.loop-i.written + 1 = known.written.is in
+    let in_prev : known.loop-i.i < length known.finalize-previous.result =
+        omega (known.if-i-lt32.is, inv.3, known.finalize-previous.range-length) in
+    let in_out : known.loop-i.written < length known.loop-i.out =
+        omega (known.if-written-len.is, known.len-then-i-lt32.ensures.value) in
+    let copied = copy-out known.loop-i.out known.finalize-previous.result
+        known.loop-i.written known.loop-i.i known.element-previous.value
+        in_out in_prev known.element-previous.is inv.8 in
+    ( omega (known.if-i-lt32.is, known.i.is)
+    , omega (known.written.is, known.if-written-len.is, known.len-then-i-lt32.ensures.value,
+        length-set known.loop-i.out known.loop-i.written known.element-previous.value)
+    , length-set known.loop-i.out known.loop-i.written known.element-previous.value
+        ∙ inv.2
+    , inv.3
+    , inv.4
+    , inv.5
+    , omega (known.written.is, known.i.is, inv.6)
+    , inv.7
+    , ap (λ n. take n (set known.loop-i.out known.loop-i.written known.element-previous.value))
+        known.written.is
+        ∙ copied
+        ∙ ap (λ n. take (known.loop-i.written - known.loop-i.i)
+              (set known.loop-i.out known.loop-i.written known.element-previous.value)
+              ++ take n known.finalize-previous.result) (sym known.i.is)
+        ∙ ap (λ n. take n (set known.loop-i.out known.loop-i.written known.element-previous.value)
+              ++ take known.i.result known.finalize-previous.result)
+            (omega (known.written.is, known.i.is, inv.6))
+    , take-set_of_le known.loop-written.written known.loop-i.out known.loop-i.written
+        known.element-previous.value (omega inv.6)
+        ∙ inv.9
+    )
+
+-- Division that names how many Expand blocks a prefix uses.
+pub blocks-at : (known_written counter : ℕ) →
+    known_written ≡ 32 * counter → (known_written + 31) / 32 ≡ counter
+blocks-at known_written counter start = grind start
+
+pub blocks-after : (start i counter : ℕ) →
+    start ≡ 32 * counter → 1 ≤ i → i ≤ 32 → ((start + i) + 31) / 32 ≡ suc counter
+blocks-after start i counter start_eq positive short = grind (start_eq, positive, short)
+
+pub hkdf_expand-loop-written-preserved {𝓁} : hkdf_expand-loop-written-preserved-goal {𝓁}
+hkdf_expand-loop-written-preserved known =
+    let inner = known.loop-i.invariant in
+    let outer = known.loop-written.invariant in
+    -- The written bytes are the prefix of T(1) … T(counter).
+    let prefix_ok : take known.loop-i.written known.loop-i.out
+          ≡ take known.loop-i.written
+              (expand_from known.args.prk.now known.args.info.now [] 1
+                ((known.loop-i.written + 31) / 32)) =
+        let entered0 : known.loop-written.written < length known.loop-written.out =
+            omega (known.loop-written-test.is, known.len-2.ensures.value) in
+        let bounds0 = outer.4 entered0 in
+        let start : known.loop-written.written ≡ 32 * (known.loop-written.counter - 1) = bounds0.2 in
+        let up : known.loop-written.counter ≡ suc (known.loop-written.counter - 1) = omega bounds0.0 in
+        let copied : known.loop-i.written - known.loop-i.i ≡ known.loop-written.written =
+            omega inner.6 in
+        let progressed0 : 1 ≤ known.loop-i.i =
+            elim known.not-then-i-lt32.branch [
+              | inl way ↦ omega (way.if-i-lt32.is)
+              | inr way ↦
+                  let filled : length known.loop-i.out ≤ known.loop-i.written =
+                      omega (way.if-written-len.is, way.len-then-i-lt32.ensures.value) in
+                  omega (inner.6, filled, entered0, known.loop-i.out-keeps_length)
+            ] in
+        let front_bytes : take known.loop-written.written known.loop-i.out
+              ≡ take known.loop-written.written
+                  (expand_from known.args.prk.now known.args.info.now [] 1
+                    (known.loop-written.counter - 1)) =
+            inner.9
+              ∙ outer.9
+              ∙ ap (λ n. take known.loop-written.written
+                    (expand_from known.args.prk.now known.args.info.now [] 1 n))
+                  (blocks-at known.loop-written.written (known.loop-written.counter - 1) start) in
+        let grown : expand_from known.args.prk.now known.args.info.now [] 1 known.loop-written.counter
+              ≡ expand_from known.args.prk.now known.args.info.now [] 1
+                  (known.loop-written.counter - 1)
+                ++ known.finalize-previous.result =
+            ap (λ n. expand_from known.args.prk.now known.args.info.now [] 1 n) up
+              ∙ expand-snoc known.args.prk.now known.args.info.now (known.loop-written.counter - 1)
+              ∙ ap (λ c. expand_from known.args.prk.now known.args.info.now [] 1
+                    (known.loop-written.counter - 1)
+                    ++ hkdf_t known.args.prk.now known.args.info.now c) (sym up)
+              ∙ ap (λ t. expand_from known.args.prk.now known.args.info.now [] 1
+                    (known.loop-written.counter - 1) ++ t) (sym inner.7) in
+        let wide : length (expand_from known.args.prk.now known.args.info.now [] 1
+              (known.loop-written.counter - 1)) ≡ known.loop-written.written =
+            length-expand_start known.args.prk.now known.args.info.now
+              (known.loop-written.counter - 1)
+              ∙ sym start in
+        let short : known.loop-i.i ≤ 32 = inner.0 in
+        let earlier = expand_from known.args.prk.now known.args.info.now [] 1
+            (known.loop-written.counter - 1) in
+        let whole : take known.loop-i.written earlier ≡ earlier =
+            take_of_length-le earlier {i = known.loop-i.written} (omega (wide, inner.6)) in
+        let kept : take known.loop-written.written earlier ≡ earlier =
+            take_of_length-le earlier {i = known.loop-written.written} (omega wide) in
+        let rest : known.loop-i.written - length earlier ≡ known.loop-i.i =
+            omega (wide, inner.6) in
+        let split : take known.loop-i.written (earlier ++ known.finalize-previous.result)
+              ≡ take known.loop-written.written earlier
+                ++ take known.loop-i.i known.finalize-previous.result =
+            take-append known.loop-i.written earlier known.finalize-previous.result
+              ∙ ap (λ t. t ++ take (known.loop-i.written - length earlier)
+                    known.finalize-previous.result) whole
+              ∙ ap (λ t. t ++ take (known.loop-i.written - length earlier)
+                    known.finalize-previous.result) (sym kept)
+              ∙ ap (λ n. take known.loop-written.written earlier
+                    ++ take n known.finalize-previous.result) rest in
+        let counted : (known.loop-i.written + 31) / 32 ≡ known.loop-written.counter =
+            ap (λ w. (w + 31) / 32) inner.6
+              ∙ blocks-after known.loop-written.written known.loop-i.i
+                  (known.loop-written.counter - 1) start progressed0 short
+              ∙ sym up in
+        inner.8
+          ∙ ap (λ n. take n known.loop-i.out ++ take known.loop-i.i known.finalize-previous.result)
+              copied
+          ∙ ap (λ t. t ++ take known.loop-i.i known.finalize-previous.result) front_bytes
+          ∙ sym split
+          ∙ ap (λ t. take known.loop-i.written t) (sym grown)
+          ∙ ap (λ n. take known.loop-i.written
+                (expand_from known.args.prk.now known.args.info.now [] 1 n))
+              (sym counted) in
+
+    let entered : known.loop-written.written < length known.loop-written.out =
+        omega (known.loop-written-test.is, known.len-2.ensures.value) in
+    let bounds = outer.4 entered in
+    let full : known.loop-i.i ≡ 32 → known.loop-i.written ≡ known.loop-written.written + 32 =
+        λ done. omega (inner.6, done) in
+    let progressed : 1 ≤ known.loop-i.i =
+        elim known.not-then-i-lt32.branch [
+          | inl way ↦ omega (way.if-i-lt32.is)
+          | inr way ↦
+              let filled : length known.loop-i.out ≤ known.loop-i.written =
+                  omega (way.if-written-len.is, way.len-then-i-lt32.ensures.value) in
+              omega (inner.6, filled, entered, known.loop-i.out-keeps_length)
+        ] in
+    let positive : 1 ≤ known.loop-i.written = omega (inner.6, progressed) in
+    ( inner.1
+    , omega (outer.1, inner.2, known.loop-i.out-keeps_length, known.loop-written.out-keeps_length)
+    , inner.2
+    , known.finalize-previous.range-length
+    , λ still.
+        let copied : known.loop-i.i ≡ 32 =
+            elim known.not-then-i-lt32.branch [
+              | inl way ↦ omega (way.if-i-lt32.is, inner.0)
+              | inr way ↦ absurd (omega (still, way.if-written-len.is,
+                    way.len-then-i-lt32.ensures.value, inner.1))
+            ] in
+        let advanced : known.loop-i.written ≡ known.loop-written.written + 32 = full copied in
+        let room : known.loop-written.counter ≤ 254 =
+            omega (still, advanced, bounds.2, outer.1, inner.2, known.loop-i.out-keeps_length) in
+        let stepped : known.wrapping_add-counter.result ≡ known.loop-written.counter + 1 =
+            known.wrapping_add-counter.ensures.exact (omega (room, known.wrapping_add-counter.range)) in
+        ( omega (stepped, bounds.0)
+        , omega (stepped, room)
+        , omega (advanced, bounds.2, stepped)
+        )
+    , λ zero. absurd (omega (zero, positive))
+    , λ _. refl
+    , outer.7
+    , λ hyp.
+        let still : known.loop-i.written < length known.loop-i.out = hyp.0 in
+        let copied : known.loop-i.i ≡ 32 =
+            elim known.not-then-i-lt32.branch [
+              | inl way ↦ omega (way.if-i-lt32.is, inner.0)
+              | inr way ↦ absurd (omega (still, way.if-written-len.is,
+                    way.len-then-i-lt32.ensures.value, inner.1))
+            ] in
+        let room : known.loop-written.counter ≤ 254 =
+            omega (still, full copied, bounds.2, outer.1, inner.2, known.loop-i.out-keeps_length) in
+        let stepped : known.wrapping_add-counter.result ≡ known.loop-written.counter + 1 =
+            known.wrapping_add-counter.ensures.exact (omega (room, known.wrapping_add-counter.range)) in
+        inner.7 ∙ ap (λ n. hkdf_t known.args.prk.now known.args.info.now n) (omega stepped)
+    , prefix_ok
+    )
+
+pub hkdf_expand-returns-clause-accepted {𝓁} : hkdf_expand-returns-clause-accepted-goal {𝓁}
+hkdf_expand-returns-clause-accepted known within =
+    let inv = known.loop-written.invariant in
+    let done : known.loop-written.written ≡ length known.args.out.old =
+        omega (inv.0, inv.2, known.loop-written-test.is, known.len-2.ensures.value,
+          known.loop-written.out-keeps_length) in
+    ( refl
+    , known.end-out
+        ∙ sym (take-length known.loop-written.out)
+        ∙ ap (λ n. take n known.loop-written.out) (sym (done ∙ sym known.loop-written.out-keeps_length))
+        ∙ inv.9
+        ∙ ap (λ n. take known.loop-written.written
+              (expand_from known.args.prk.now known.args.info.now [] 1 n))
+            (ap (λ w. (w + 31) / 32) done
+              ∙ sym (expand-blocks-eq (length known.args.out.old)))
+        ∙ ap (λ n. take n
+              (expand_from known.args.prk.now known.args.info.now [] 1
+                (expand_blocks (length known.args.out.old)))) done
+    )

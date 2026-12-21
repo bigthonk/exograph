@@ -3,7 +3,7 @@
 //! Differential tests check the same inputs against `//rust/crates/exo_hkdf`.
 
 use super::*;
-use exo_hash::{hex_decode, hex_encode};
+use exo_hash_rt::{hex_decode, hex_encode};
 
 #[unconfined]
 fn h(s: &str) -> Vec<u8> {
@@ -128,7 +128,7 @@ fn a_key_of_exactly_one_block_is_not_hashed() {
     assert!(!same_bytes(&hmac_sha256(&k64, b"m"), &hmac_sha256(&k65, b"m")));
     assert!(same_bytes(
         &hmac_sha256(&k65, b"m"),
-        &hmac_sha256(&exo_hash::sha256(&k65), b"m")
+        &hmac_sha256(&exo_hash_rt::sha256(&k65), b"m")
     ));
 }
 

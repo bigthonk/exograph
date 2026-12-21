@@ -3,8 +3,9 @@
 Native Rattle port of `rattle/rust/crates/exo_hkdf` (issue #10). HMAC-SHA256 (RFC 2104)
 and HKDF-SHA256 (RFC 5869). The Bazel target and crate name are `exo_hkdf_rt`.
 
-SHA-256, hex and `ct_eq` come from `//rust/crates/exo_hash`. Differential tests link
-`//rust/crates/exo_hkdf` through `test_deps`.
+SHA-256, hex and `ct_eq` come from the proved crate `//rt/crates/exo_hash:exo_hash_rt`,
+whose `sha256` is FIPS 180-4. Differential tests link `//rust/crates/exo_hkdf` through
+`test_deps`.
 
 The folder is `exo_hkdf` and the Bazel target is `exo_hkdf_rt`, so the proved build is
 `bazel build //rt/crates/exo_hkdf:exo_hkdf_rt`.
@@ -14,13 +15,12 @@ The folder is `exo_hkdf` and the Bazel target is `exo_hkdf_rt`, so the proved bu
 - Same public API as the Rust twin: `HmacSha256` (`new`, `update`, `finalize`, `Clone`,
   and a `Debug` that shows nothing of the key), `hmac_sha256`, `hmac_sha256_verify`,
   `hkdf_extract`, `hkdf_expand`, `HkdfError`, `HKDF_MAX_OUTPUT`.
-- `xor_block` is `#[total]`. Its contract says the result is 64 bytes and each byte is
-  the input byte xor the pad byte.
+- Every function is `#[total]`.
+- `xor_block` says the result is 64 bytes and each byte is the input byte xor the pad byte.
 - `key_block` says a key of at most 64 bytes is copied and then padded with zeros.
   A longer key is hashed, and bytes 32 to 63 of the block stay zero.
 - `hkdf_expand` refuses more than 255 × 32 bytes and then leaves `out` unchanged. On
-  success it returns `Ok`. A slice cannot change length, so the length fact in that
-  clause is the type's, and the proved content is `Ok` and the refusal.
+  success it returns `Ok` and writes the RFC 5869 Expand output.
 - While another expand block is still to be written, the counter is between 1 and 255
   and the bytes already written are `32 * (counter - 1)`.
 - RFC 4231 cases 1 to 7 (case 5 truncated) and RFC 5869 cases 1 to 3, plus the twin's
@@ -36,38 +36,33 @@ The folder is `exo_hkdf` and the Bazel target is `exo_hkdf_rt`, so the proved bu
 - `xor_block`: totality, and the bytewise xor. The length 64 follows from the return type.
 - `key_block`: for a short key the copy-and-zero pad, and for a long key a zero tail
   from byte 32. The length 64 follows from the return type.
-- `HmacSha256::new`: `outer_pad` is the padded key xor `0x5c`. For a short key that is
-  each key byte xor `0x5c`, then `0x5c`. For a long key, bytes 32 to 63 are `0x5c`.
-- `hmac_sha256` and `hkdf_extract`: the contracts state length 32, which follows from
-  the return type `[u8; 32]`.
+- `HmacSha256::new`: the result is `(hmac_inner_start key, hmac_outer_pad key)`.
+- `HmacSha256::update`: the inner state absorbs the new bytes, and a later absorb of
+  `rest` is the absorb of the concatenation.
+- `HmacSha256::finalize`: the result is `hmac_done` of the inner state under the outer pad.
+- `hmac_sha256`: `result ≡ specs.hmac_sha256 key data`, which is RFC 2104 over the
+  SHA-256 of `exo_hash_rt`: a key longer than a block is hashed, the key is padded to
+  64 bytes, and the tag is SHA-256(outer pad ++ SHA-256(inner pad ++ data)). Length 32.
+- `hmac_sha256_verify`: true exactly when the tag equals that MAC. `ct_eq` of
+  `exo_hash_rt` supplies the comparison.
+- `hkdf_extract`: `result ≡ hmac_sha256 salt ikm` (RFC 5869 section 2.2). An empty salt
+  gives the same pseudorandom key as 32 zero bytes, because both pad to the same
+  64-byte HMAC key.
 - `hkdf_expand`: the RFC 5869 length bound. Over-long output is refused and `out` is
-  unchanged. Output within the bound returns `Ok`.
+  unchanged. Output within the bound returns `Ok` and equals `take len (T(1) ++ … ++ T(N))`,
+  where `T(0)` is empty and `T(i) = HMAC(PRK, T(i-1) ++ info ++ i)` (RFC 5869 section 2.3).
 - `hkdf_expand`: while `written` is still below `out`'s length, the counter is in
   1 to 255, so the wrapping increment after the last block is never used as a counter.
 
 ## Open goals
 
-- HMAC and HKDF equal the RFC 2104 / RFC 5869 definitions as functions of SHA-256.
-  `//rust/crates/exo_hash` is a Rust-dialect crate with no SHA-256 contract, so a
-  caller cannot name the digest in an `ensures`. The RFC known-answer tests and the
-  differential tests check those values.
-- Totality of every function that calls `exo_hash`. That crate's root is a `.rs` file,
-  so its functions are unconfined (`docs/REFERENCE.md`, "Contracts"), and confined
-  code cannot call them. Those callers are `#[unconfined]` and cannot be `#[total]`.
-- `hmac_sha256_verify` returns true exactly when the tag equals the MAC. `ct_eq` has
-  no contract in the dialect crate.
-- The inner pad is the padded key xor `0x36`. `HmacSha256::new` feeds that pad straight
-  into `Sha256`, whose state has no contract, so the inner pad is not named in an
-  `ensures`. The outer pad is a field of the result, and that one is proved.
-- An empty salt and a salt of 32 zero bytes give the same extract. Both pad to the
-  same 64-byte HMAC key, but the MAC itself depends on SHA-256. The RFC 5869 case 3
-  test checks the equality.
+None. HMAC-SHA256 and HKDF-SHA256 are proved equal to the RFC 2104 and RFC 5869
+definitions over the SHA-256 spec of `exo_hash_rt`.
 
 ## Library gaps
 
-- `//rust/crates/exo_hash` exports no functional contracts. Search:
-  `grep -n ensures rattle/rust/crates/exo_hash/src/*.rs` finds none, which is expected
-  of a `.rs` crate.
+- `exo_hash_rt` keeps its `absorb-append` proof in its own `proofs/`, which another
+  crate cannot import, so `proofs/Stream.antt` proves feed-append and absorb-append again.
 - The dialect twin's `HkdfError` does not implement Rattle `PartialEq`, so the
   differential test uses `is_ok` / `is_err` on the twin's `hkdf_expand` result.
 
