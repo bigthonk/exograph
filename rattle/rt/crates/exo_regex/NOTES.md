@@ -93,7 +93,8 @@ Changes from the twin's code, none of them visible from outside:
 Each claim was checked against planted bugs: claiming `m.end ≤ m.start` in `find`,
 swapping the pair in `matched = Some((thread_start, at))`, and a loop that never ends in
 the dialect function `escape`, all fail the build at the expected goals. A planted change
-of behaviour (`$` under `m` before `\r` instead of `\n`) fails the differential tests.
+of behaviour (`$` under `m` before `\r` instead of `\n`) fails the differential tests. So
+does a wrap of the generation counter that skips resetting the marks.
 
 Not total: `Matches::next` (`find_iter`). It is dialect code, and a trait method takes
 its clauses from the trait, so it can't say `#[total]`. Each call is a total search, and
@@ -145,7 +146,9 @@ The twin's own tests (`tests/{cases,engine,syntax,unicode}.rt`) run here unchang
 - **Character boundaries.** That match offsets fall on character boundaries of the text
   needs `IsUtf8` reasoning about the text through `decode` and the skip loop (the
   library has `specs.str.IsBoundary` and `specs.utf8`), and is not stated. The twin's
-  tests and the differential tests check `as_str` against slicing.
+  tests check `as_str` against slicing for `find`, and the differential tests compare
+  `as_str` with the twin's and check that `text.get(start..end)` succeeds for every
+  `find_at`.
 - **`find_iter` ends.** See above: `Matches::next` is not total.
 - **The compiled program.** Nothing proves that `compile` keeps jump targets in range or
   stays within `program_limit`; the matcher does not need it, since it checks every read.

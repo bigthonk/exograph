@@ -47,14 +47,15 @@ impl Scratch {
     }
 
     /// A scratch whose generations are a few clears short of wrapping past `u32::MAX`,
-    /// with stale marks just below them, as a long run of searches leaves it: for the
-    /// test of the wrap.
+    /// for the test of the wrap. Its stale marks are 1 and 2, the first generations
+    /// after the wrap, so that a wrap that failed to reset the marks would show
+    /// instructions as present that were never added.
     #[cfg(test)]
     #[total]
     pub(crate) fn near_wrap() -> Scratch {
         let mut scratch = Scratch::new();
-        scratch.current.marks.resize(64, u32::MAX - 4);
-        scratch.next.marks.resize(64, u32::MAX - 5);
+        scratch.current.marks.resize(64, 1);
+        scratch.next.marks.resize(64, 2);
         scratch.current.generation = u32::MAX - 3;
         scratch.next.generation = u32::MAX - 3;
         scratch

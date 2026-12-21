@@ -77,10 +77,13 @@ fn agree_built(
         assert_eq!(a.is_match_with(scratch, text), b.is_match(text), "{pattern:?} on {text:?}");
         // Every offset, also inside a character and one past the end.
         for at in 0..text.len() + 2 {
-            let x = a.find_at(text, at).map(|m| (m.start(), m.end()));
-            let y = b.find_at(text, at).map(|m| (m.start(), m.end()));
+            let x = a.find_at(text, at).map(|m| (m.start(), m.end(), m.as_str()));
+            let y = b.find_at(text, at).map(|m| (m.start(), m.end(), m.as_str()));
             assert_eq!(x, y, "{pattern:?} on {text:?} at {at}");
-            let z = a.find_at_with(scratch, text, at).map(|m| (m.start(), m.end()));
+            if let Some((start, end, matched)) = x {
+                assert_eq!(text.get(start..end), Some(matched), "{pattern:?}: not on boundaries");
+            }
+            let z = a.find_at_with(scratch, text, at).map(|m| (m.start(), m.end(), m.as_str()));
             assert_eq!(z, y, "{pattern:?} with reused memory on {text:?} at {at}");
         }
     }
