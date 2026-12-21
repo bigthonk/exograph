@@ -313,7 +313,7 @@ its codec against the twin's.
 | | Lines |
 |---|---|
 | Code (`src/*.rt` without tests) | 1,595 |
-| Tests (`src/tests.rt`, `src/tests/*.rt`) | 1,428 |
+| Tests (`src/tests.rt`, `src/tests/*.rt`) | 1,441 |
 | Specs (`specs/*.antt`) | 236 |
 | Proofs (`proofs/*.antt`) | 384 |
 
