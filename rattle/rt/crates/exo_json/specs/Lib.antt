@@ -194,6 +194,18 @@ is_float (Pos _) = false
 is_float (Neg _) = false
 is_float (Float _) = true
 
+-- What `Number::as_f64` gives: a float exactly, a negative integer rounded to the nearest
+-- float, and a positive one rounded the same way below 2^63. Above that the result goes
+-- through a sticky-bit halving that isn't specified here.
+abbrev pub AsF64 : Repr → F64 → Type 0
+AsF64 (Float value) result = result ≡ value
+AsF64 (Neg value) result = result ≡ f64_rounded value
+AsF64 (Pos value) result = value < 9223372036854775808 → result ≡ f64_rounded (pos value)
+
+-- A number found as `found`, read by `as_f64` as `result`.
+abbrev pub ReadsF64 : Option Value → F64 → Type 0
+ReadsF64 found result = (number : Number) × (found ≡ Some (Numeric number)) × AsF64 number.repr result
+
 -- Whether two numbers are the same: integers by value, floats by `==`, never one of each.
 abbrev pub same_repr : Repr → Repr → Bool
 same_repr (Pos a) (Pos b) = eqb a b

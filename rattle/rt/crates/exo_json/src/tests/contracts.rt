@@ -1,5 +1,5 @@
 //! Run-time checks of the contracts that this crate proves: iteration order, unique keys
-//! under any edits, and what each `From` conversion gives.
+//! under the map's and the builder's edits, and what each `From` conversion gives.
 
 use super::hostile::Random;
 use super::{keys_are, ok, prints, same};
@@ -93,7 +93,7 @@ fn keys_stay_unique_under_random_edits() {
     let mut round: u64 = 0;
     while round < 2000 {
         let name = names[random.below(6)];
-        match random.below(3) {
+        match random.below(6) {
             0 => {
                 let had = map.contains_key(name);
                 let old = map.insert(name, round);
@@ -114,8 +114,19 @@ fn keys_stay_unique_under_random_edits() {
                     assert!(map.len() == len);
                 }
             }
-            _ => {
+            2 => {
                 builder = builder.field(name, round);
+            }
+            3 => {
+                builder = builder.field_opt(name, if round % 2 == 0 { Some(round) } else { None });
+            }
+            4 => {
+                builder = builder.field_if(round % 3 == 0, name, round);
+            }
+            _ => {
+                for slot in map.values_mut() {
+                    *slot = Value::from(round);
+                }
             }
         }
         assert!(unique(&map));
@@ -147,6 +158,26 @@ fn conversions_give_what_their_contracts_say() {
     assert!(Value::from(-0.0f64).is_number());
     assert!(Value::from(()).is_null());
     assert!(Value::from(true).as_bool() == Some(true));
+    assert!(Value::from(false).as_bool() == Some(false));
+    assert!(Value::from("s").as_str() == Some("s"));
+    assert!(Value::from(String::from("t")).as_str() == Some("t"));
+    assert!(Value::from(&String::from("u")).as_str() == Some("u"));
+    let mut one = Map::new();
+    let _old = one.insert("k", 1);
+    match Value::from(one.clone()).as_object() {
+        Some(map) => assert!(map.equals(&one)),
+        None => panic!("an object"),
+    }
+    match Value::from(Number::from(3u64)).as_number() {
+        Some(number) => assert!(number.same(&Number::from(3u64))),
+        None => panic!("a number"),
+    }
+    assert!(Number::from(4u32).as_u64() == Some(4));
+    assert!(Number::from(6usize).as_u64() == Some(6));
+    assert!(Number::from(-7i32).as_i64() == Some(-7));
+    assert!(Number::from(u64::MAX).as_u64() == Some(u64::MAX));
+    assert!(Value::from(-3i64).as_f64() == Some(-3.0));
+    assert!(Value::from(1u64 << 53).as_f64() == Some(9007199254740992.0));
     assert!(Value::from(Some("s")).as_str() == Some("s"));
     assert!(Value::from(None::<bool>).is_null());
     assert!(Value::from(Vec::<i64>::new()).is_array());

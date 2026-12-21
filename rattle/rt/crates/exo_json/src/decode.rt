@@ -118,6 +118,7 @@ impl Map {
 
     pub fn opt_f64(&self, key: &str) -> Result<Option<f64>, FieldError>
         ensures { specs.Optional specs.any_number (λ _. tt) specs.wants_number key.now (specs.lookup self.now key.now) result }
+        ensures reads { (x : _) → result ≡ Ok (Some x) → specs.ReadsF64 (specs.lookup self.now key.now) x }
     {
         match self.present(key) {
             None => Ok(None),
@@ -190,6 +191,7 @@ impl Map {
 
     pub fn req_f64(&self, key: &str) -> Result<f64, FieldError>
         ensures { specs.Required specs.any_number (λ _. tt) specs.wants_number key.now (specs.lookup self.now key.now) result }
+        ensures reads { (x : _) → result ≡ Ok x → specs.ReadsF64 (specs.lookup self.now key.now) x }
     {
         match self.opt_f64(key)? {
             Some(number) => Ok(number),

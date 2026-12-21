@@ -64,14 +64,16 @@ with `proved = False` or by weakening a contract.
     left: `next_gives` is `YieldsFirstBy pair_view` / `YieldsFirst`, and `remaining` is
     `from_first`, so a `for` loop over a map can be `#[total]` downstream.
   - `Value`: `type_name`, `is_*`, `as_bool`, `as_number`, `as_i64`, `as_u64`, `as_f64`,
-    `as_str`, `as_array`, `as_object` (`seen result ≡ string_of v` and so on),
+    `as_str`, `as_array`, `as_object` (`seen result ≡ string_of v` and so on; `as_f64`
+    gives `AsF64` of the number),
     `as_array_mut`/`as_object_mut`/`get_mut`/`at_mut` (`Lends*`: the reference and the
     value after), `get` (`member`), `at` (`element`), `take` (returns the old value and
     leaves `Null`), `equals` (`same_value`: integers by value, floats by `==`, never an
     integer and a float, arrays in order, objects by `same_map`).
   - `Number`: `from_f64` (`Some` holds exactly that float, `None` only for a non-finite
-    one), `is_i64`/`is_u64`/`is_f64`, `as_i64`/`as_u64`, `as_f64` (exact for floats,
-    correctly rounded for integers), `same`.
+    one), `is_i64`/`is_u64`/`is_f64`, `as_i64`/`as_u64`, `as_f64` (`AsF64`: exact for a
+    float, the nearest float for a negative integer and for a positive one below 2^63),
+    `same`.
   - Every `From` impl has a `from_gives`: `Value::from(b) ≡ Flag b`, `from(()) ≡ Null`,
     `from(n: Number) ≡ Numeric n`, `from(s) ≡ Text s` for `String`, `&str` and `&String`,
     `from(m) ≡ Object m`, `value_u64 (from(n)) ≡ Some n` for `u64`/`u32`/`usize` and
@@ -86,6 +88,8 @@ with `proved = False` or by weakening a contract.
     (`Optional`/`Required`: what each returns for a missing key, a `null`, a value of the
     right type and one of the wrong type, with the error's field, expected and found
     names), and `req`, with the private helpers `wrong`, `present` and `missing`.
+    `opt_f64`/`req_f64` also ensure that the float returned is what `as_f64` reads from
+    the number found (`ReadsF64`).
 - **Map keys stay unique** (`specs.Unique map = Distinct (keys_of map)`, where `Distinct`
   says each key is missing from the keys after it). `Map::new` and `ObjectBuilder::new`
   ensure it; `insert`, `put`, `remove`, `values_mut`, `field`, `field_opt`, `field_if`
@@ -116,6 +120,11 @@ with `proved = False` or by weakening a contract.
   generic `vec::IntoIter<T>`, whose measure must be shown not to depend on ends
   (`loop-item-settled`); it wasn't done.
 - **`ErrorKind::as_str`, `Error::line_column`** have no functional contract.
+- **`Number::as_f64` for integers from 2^63 to `u64::MAX`.** `unsigned_to_f64` halves the
+  value with a sticky bit, rounds that from an `i64` and doubles it by adding one to the
+  exponent field. The contract doesn't cover this path; proving it needs IEEE lemmas about
+  sticky-bit rounding and exact doubling. The differential suite (`tests/differential.rt`)
+  compares it with the twin's `as f64` on edge cases and random values.
 - **`parse(to_string(v)) == Ok(v)`.** This isn't proved. Two gaps block it:
   - Floats print through `format!("{:e}", f)`. Its contract (`library/std/src/fmt/float.rt`,
     `show`) is `WritesSome … (λ _. ⊤)`, which says nothing about the digits. The way back
@@ -174,8 +183,8 @@ same error kind, offset, `Display` and line/column. It also covers depth limits,
 printing, `Number::as_f64`, map edits (`insert`, `remove`, `sort_keys`) and JSON
 pointers.
 `tests/contracts.rt` checks the new contracts at run time: iteration order (borrowed,
-owned and cloned iterators), unique keys after 2,000 random inserts, removes and builder
-fields, and what each `From` conversion gives.
+owned and cloned iterators), unique keys after 2,000 random edits (`insert`, `remove`,
+`values_mut`, `field`, `field_opt`, `field_if`), and what each `From` conversion gives.
 The differential functions are `#[unconfined]`, because the Rust-dialect crate's functions
 are. Test functions are `#[partial]`, since the library is `#![total]`.
 

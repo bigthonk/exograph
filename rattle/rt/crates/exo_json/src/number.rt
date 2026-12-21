@@ -121,6 +121,7 @@ impl Number {
             (value : ℕ) → self.now.repr ≡ types.Pos value → value < 9223372036854775808
             → result ≡ specs.f64_rounded (pos value)
         }
+        ensures reads { specs.AsF64 self.now.repr result }
     {
         match self.repr {
             Repr::Pos(value) => unsigned_to_f64(value),

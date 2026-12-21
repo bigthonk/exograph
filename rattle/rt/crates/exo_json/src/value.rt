@@ -153,6 +153,7 @@ impl Value {
     pub fn as_f64(&self) -> Option<f64>
         ensures { specs.is_some result ≡ specs.is_number self.now }
         ensures { (number : _) (x : _) → self.now ≡ types.Number number → number.repr ≡ types.Float x → result ≡ Some x }
+        ensures reads { (x : _) → result ≡ Some x → specs.ReadsF64 (Some self.now) x }
     {
         match self {
             Value::Number(number) => Some(number.as_f64()),

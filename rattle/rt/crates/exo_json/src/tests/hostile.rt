@@ -114,9 +114,10 @@ fn pretty_overhead(depth: usize) -> usize {
 
 #[test]
 #[partial]
-fn a_deep_value_parses_and_prints_without_the_call_stack() {
-    // Far deeper than the default; only the explicit stacks grow. Kept under the depth
-    // at which dropping the value, which does recurse, would be a risk.
+fn a_deep_value_parses_and_prints() {
+    // Far deeper than the default. The parser keeps its own stack; printing recurses once
+    // per level, as dropping does, so the depth stays under the one at which that would
+    // be a risk.
     let depth = 3_000;
     let text = nested_arrays(depth);
     let value = match parse_bytes_with_depth(text.as_bytes(), depth) {
