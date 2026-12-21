@@ -85,6 +85,11 @@ length (see Differences).
   - `dirs`: `file_dir` has one entry per file, `dir_file` has at most one per file, every entry
     of `dir_file` is a file, and every entry of `file_dir` is a directory.
 
+  `files` and `dirs` state shape only: bounds, and for `files` the transpose. Empty `dep` and
+  `use` rows, or every file in directory 0, would meet them too. What the rows hold is checked
+  against the twin by the differential tests, and stating it is an open goal (below).
+  `enclosing` and `names` do state content.
+
   `finish` proves all four from the contracts of `enclosing_rows`, `by_name`, `file_rows` and
   `directories`. The first three build their rows the way `reverse_rows` does: packed words,
   `sorted`, `split_rows`, `values_of`. `proofs/Packed.antt` proves that route once for any
@@ -161,10 +166,13 @@ length (see Differences).
 - **What the derived rows mean.** The ghost invariant gives the enclosing rows their meaning
   (site `s` is in row `d` exactly when it lies in `d`), and `by_name` is a permutation. It does
   not state:
-  - that `dep` holds exactly the pairs of different files that an edge joins (it states their
-    bounds and that `use` is their transpose);
-  - that `by_name` ascends by `(name, node)`, or that each `file_dir` entry numbers the file's
-    directory in name order.
+  - that `dep` holds exactly the pairs of different files that an edge joins, each once. It
+    states their bounds and that `use` is their transpose. `file_pairs` ensures only that its
+    words ascend and name files, and `distinct` only that it returns an ascending sublist of
+    its input;
+  - that a row of the enclosing, reverse or file rows names each entry once, or ascends;
+  - that `by_name` ascends by `(name, node)`, or that `file_dir` and `dir_file` number the
+    directories of the paths in name order.
 
   `file_pairs` would need the soundness and completeness clauses that `edge_pairs` has, over
   `sites[s].file` and `syms[d].file`. The differential tests compare every row with the twin's
