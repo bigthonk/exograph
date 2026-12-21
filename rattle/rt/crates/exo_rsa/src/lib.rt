@@ -6,17 +6,23 @@
 //! fail closed: a signature is accepted only when every byte of the encoded message is
 //! what the scheme says.
 //!
-//! The padding logic is in `emsa`, where every function is `#[total]` with a contract that
-//! says exactly when it accepts. RSAVP1 (`exo_bignum`) and the hashes (`exo_hash`,
-//! `exo_sha512`) come from Rust-dialect crates, which are unconfined and have no contracts,
-//! so the functions here that call them are `#[unconfined]` and can't be `#[total]`
-//! (NOTES.md).
+//! Every function is `#[total]`. RSAVP1 is `exo_bignum_rt`'s, and the hashes are
+//! `exo_hash_rt`'s and `exo_sha512_rt`'s, all proved against their mathematical specs, so
+//! the contracts of `verify_pkcs1v15` and `verify_pss` say that each accepts exactly when
+//! RFC 8017's RSASSA-PKCS1-V1_5-VERIFY or RSASSA-PSS-VERIFY answers "valid signature",
+//! with RSAVP1 as s^e mod n over the natural numbers and the hashes as FIPS 180-4 defines
+//! them (`specs/Lib.antt`, NOTES.md). The padding logic is in `emsa`.
 
 #![targets("x86_64-linux")]
 
-use exo_bignum::Modulus;
-use exo_hash::Sha256;
-use exo_sha512::{Sha384, Sha512};
+use std::marker::Model;
+
+use exo_bignum_rt::Modulus;
+use exo_hash_rt::sha256;
+use exo_sha512_rt::{sha384, sha512};
+
+ghost { from Rattle.alloc.specs.Lists use concat };
+ghost { from Rattle.core.specs.Numbers.Bits use of_big_endian };
 
 mod emsa;
 
@@ -25,11 +31,14 @@ pub use emsa::{
     pss_split, pss_unused_bits, strip_leading_zeros,
 };
 
+/// SHA-256's input limit, 2^61 octets (2^64 bits).
+const SHA256_MAX_INPUT: usize = 2305843009213693952;
+
 /// The smallest modulus accepted, in bits. Smaller keys are refused, as browsers and the
 /// CA/Browser Forum refuse them.
 pub const MIN_BITS: usize = 2048;
 
-/// The largest modulus accepted, in bits: `exo_bignum::MAX_BITS`.
+/// The largest modulus accepted, in bits: `exo_bignum_rt::MAX_BITS`.
 pub const MAX_BITS: usize = 8192;
 
 /// The hash of a signature scheme.
@@ -45,6 +54,7 @@ impl Hash {
     #[total]
     pub fn output_len(self) -> usize
         ensures { result ≡ specs.hash_len self }
+        ensures size { (32 ≤ result) × (result ≤ 64) }
     {
         match self {
             Hash::Sha256 => 32,
@@ -54,30 +64,38 @@ impl Hash {
     }
 
     /// The digest of the concatenation of `parts`.
-    #[unconfined]
-    pub fn digest(self, parts: &[&[u8]]) -> Vec<u8> {
+    #[total]
+    pub fn digest(self, parts: &[&[u8]]) -> Vec<u8>
+        ensures { result ≡ specs.hash_of self (concat (λ part. part.now) parts.now) }
+    {
+        let all = parts.concat();
+        self.digest_of(&all)
+    }
+
+    /// Whether `message` is within the hash's input limit (step 1 of EMSA-PKCS1-v1_5-ENCODE
+    /// and of EMSA-PSS-VERIFY): below 2^61 octets for SHA-256. SHA-384's and SHA-512's limit,
+    /// 2^125 octets, is more than a slice can hold. No real message is near either, so the
+    /// twin, which has no such check, gives the same answers on every input it can be given.
+    #[total]
+    fn takes(self, message: &[u8]) -> bool
+        ensures { (result ≡ true) ↔ specs.HashInputOk self message.now }
+    {
         match self {
-            Hash::Sha256 => {
-                let mut h = Sha256::new();
-                for p in parts {
-                    h.update(p);
-                }
-                h.finalize().to_vec()
-            }
-            Hash::Sha384 => {
-                let mut h = Sha384::new();
-                for p in parts {
-                    h.update(p);
-                }
-                h.finalize().to_vec()
-            }
-            Hash::Sha512 => {
-                let mut h = Sha512::new();
-                for p in parts {
-                    h.update(p);
-                }
-                h.finalize().to_vec()
-            }
+            Hash::Sha256 => message.len() < SHA256_MAX_INPUT,
+            Hash::Sha384 => true,
+            Hash::Sha512 => true,
+        }
+    }
+
+    /// The digest of `bytes`: FIPS 180-4's SHA-256, SHA-384 or SHA-512.
+    #[total]
+    fn digest_of(self, bytes: &[u8]) -> Vec<u8>
+        ensures { result ≡ specs.hash_of self bytes.now }
+    {
+        match self {
+            Hash::Sha256 => sha256(bytes).to_vec(),
+            Hash::Sha384 => sha384(bytes).to_vec(),
+            Hash::Sha512 => sha512(bytes).to_vec(),
         }
     }
 }
@@ -105,18 +123,35 @@ impl std::error::Error for RsaError {}
 
 /// An RSA public key.
 ///
-/// Not `Debug`, unlike the twin's: `Modulus`'s derived `Debug` is unconfined.
+/// Not `Debug`, unlike the twin's: nothing formats a key, and a derived `Debug` would
+/// have to format the `Modulus`.
 #[derive(Clone, Drop)]
 pub struct PublicKey {
     n: Modulus,
     /// The exponent, big-endian, without leading zeros.
     e: Vec<u8>,
+    ghost valid: { specs.KeyOk n e },
+}
+
+impl Model for PublicKey {
+    ghost Value = { specs.Key };
+    ghost PublicKey = { λ n e. (n, e) };
 }
 
 impl PublicKey {
     /// The key of a modulus and an exponent, both big-endian (leading zeros allowed).
-    #[unconfined]
-    pub fn new(n: &[u8], e: &[u8]) -> Result<PublicKey, RsaError> {
+    /// Accepts exactly the keys of `specs.Acceptable`: an odd modulus of 2048 to 8192 bits,
+    /// and an odd exponent of at least 3 below it.
+    #[total]
+    pub fn new(n: &[u8], e: &[u8]) -> Result<PublicKey, RsaError>
+        ensures ok {
+            (key : specs.Key) → result ≡ Ok key → specs.IsKeyOf (of_big_endian n.now) e.now key
+        }
+        ensures err {
+            (x : _) → result ≡ Err x
+            → (x ≡ types.BadKey) × ¬ specs.Acceptable (of_big_endian n.now) e.now
+        }
+    {
         let n = match Modulus::new(n) {
             Ok(m) => m,
             Err(_) => return Err(RsaError::BadKey),
@@ -126,22 +161,34 @@ impl PublicKey {
         }
         let e = strip_leading_zeros(e);
         // Odd, at least 3, and below n.
-        if !exponent_shape(&e) || n.elem(&e).is_err() {
+        if !exponent_shape(&e) {
+            return Err(RsaError::BadKey);
+        }
+        if n.elem(&e).is_err() {
             return Err(RsaError::BadKey);
         }
         Ok(PublicKey { n, e })
     }
 
     /// The length of the modulus in bits.
-    #[unconfined]
-    pub fn bits(&self) -> usize {
+    #[total]
+    pub fn bits(&self) -> usize
+        ensures { result ≡ self.now.0.bits }
+    {
         self.n.bits()
     }
 
-    /// RSAVP1 (RFC 8017, section 5.2.2): s^e mod n as `n.byte_len()` bytes, after
-    /// checking that the signature has exactly that length and is below n.
-    #[unconfined]
-    fn open(&self, signature: &[u8]) -> Result<Vec<u8>, RsaError> {
+    /// RSAVP1 (RFC 8017, section 5.2.2) and I2OSP: s^e mod n as k = `n.byte_len()` bytes,
+    /// after checking that the signature has exactly k bytes (section 8.2.2 step 1 and
+    /// 8.1.2 step 1) and that s = OS2IP(signature) is below n (RSAVP1's step 1).
+    #[total]
+    fn open(&self, signature: &[u8]) -> Result<Vec<u8>, RsaError>
+        ensures ok { (em : List ℕ) → result ≡ Ok em → specs.Opens self.now signature.now em }
+        ensures err {
+            (x : _) → result ≡ Err x → (x ≡ types.BadSignature) × ¬ specs.InRange self.now signature.now
+        }
+        ensures fit { specs.KeyOk self.now.0 self.now.1 }
+    {
         if signature.len() != self.n.byte_len() {
             return Err(RsaError::BadSignature);
         }
@@ -155,19 +202,26 @@ impl PublicKey {
 
 /// Checks an RSASSA-PKCS1-v1_5 signature over `message` (RFC 8017, section 8.2.2): the
 /// encoded message must be exactly 00 01 FF..FF 00 DigestInfo, with at least eight FF
-/// (`pkcs1v15_encoded`).
-#[unconfined]
+/// (`pkcs1v15_encoded`). Accepts exactly when RSASSA-PKCS1-V1_5-VERIFY does
+/// (`specs.Pkcs1Verifies`).
+#[total]
 pub fn verify_pkcs1v15(
     key: &PublicKey,
     hash: Hash,
     message: &[u8],
     signature: &[u8],
-) -> Result<(), RsaError> {
+) -> Result<(), RsaError>
+    ensures { (result ≡ Ok tt) ↔ specs.Pkcs1Verifies key.now hash message.now signature.now }
+    ensures err { (x : _) → result ≡ Err x → x ≡ types.BadSignature }
+{
     let em = match key.open(signature) {
         Ok(em) => em,
         Err(e) => return Err(e),
     };
-    let digest = hash.digest(&[message]);
+    if !hash.takes(message) {
+        return Err(RsaError::BadSignature);
+    }
+    let digest = hash.digest_of(message);
     let prefix = digest_info_prefix(hash);
     if pkcs1v15_encoded(&em, &prefix, &digest) {
         Ok(())
@@ -176,59 +230,82 @@ pub fn verify_pkcs1v15(
     }
 }
 
-/// MGF1 (RFC 8017, appendix B.2.1): `len` bytes of mask from `seed`.
-#[unconfined]
+/// MGF1 (RFC 8017, appendix B.2.1): `len` bytes of mask from `seed`, the first `len`
+/// bytes of Hash(seed || C) for C = 0, 1, ... as 4-byte counters.
+#[total]
 fn mgf1(hash: Hash, seed: &[u8], len: usize) -> Vec<u8>
-    ensures { length result ≡ len }
+    requires { len < 2 ^ 31 }
+    ensures { result ≡ specs.mgf1 hash seed.now len }
 {
-    let mut out = Vec::new();
+    let h_len = hash.output_len();
+    let blocks = (len + h_len - 1) / h_len;
+    let mut t = Vec::new();
     let mut counter: u32 = 0;
-    while out.len() < len {
-        let block = hash.digest(&[seed, &counter.to_be_bytes()]);
-        let mut j = 0;
-        while j < block.len() && out.len() < len {
-            out.push(block[j]);
-            j += 1;
-        }
-        counter = counter.wrapping_add(1);
+    while (counter as usize) < blocks {
+        let mut input = seed.to_vec();
+        input.extend_from_slice(&counter.to_be_bytes());
+        let block = hash.digest_of(&input);
+        t.extend_from_slice(&block);
+        counter += 1;
     }
-    out
+    t.truncate(len);
+    t
 }
 
-/// Checks an RSASSA-PSS signature over `message` (RFC 8017, section 8.1.2), with MGF1 over
-/// the same hash and a salt as long as the digest: the only form TLS 1.3 allows
-/// (RFC 8446, section 4.2.3) and the one certificates use with these hashes. The framing
-/// is `pss_split`, DB and the salt are `pss_salt`, and H = H' is `bytes_equal`.
-#[unconfined]
-pub fn verify_pss(
-    key: &PublicKey,
-    hash: Hash,
-    message: &[u8],
-    signature: &[u8],
-) -> Result<(), RsaError> {
-    let opened = match key.open(signature) {
-        Ok(em) => em,
-        Err(e) => return Err(e),
-    };
+/// Step 2c of RSASSA-PSS-VERIFY (section 8.1.2), EM = I2OSP(m, emLen), and EMSA-PSS-VERIFY
+/// (section 9.1.2) with sLen = hLen, on the output of RSAVP1 as k = ⌈modBits / 8⌉ bytes
+/// (`specs.PssOpened`). The framing is `pss_split`, DB and the salt are `pss_salt`, and
+/// H = H' is `bytes_equal`.
+#[total]
+fn pss_opened(hash: Hash, message: &[u8], opened: &[u8], mod_bits: usize) -> bool
+    requires { mod_bits ≤ 8192 }
+    ensures { (result ≡ true) ↔ specs.PssOpened hash message.now opened.now mod_bits }
+{
+    if !hash.takes(message) {
+        return false;
+    }
     let h_len = hash.output_len();
-    let bits = key.bits();
-    let start = match pss_split(&opened, bits, h_len) {
+    let start = match pss_split(opened, mod_bits, h_len) {
         Some(start) => start,
-        None => return Err(RsaError::BadSignature),
+        None => return false,
     };
     let len = opened.len();
     let db_len = len - start - h_len - 1;
     let masked_db = &opened[start..start + db_len];
     let h = &opened[start + db_len..len - 1];
     let mask = mgf1(hash, h, db_len);
-    let salt = match pss_salt(masked_db, &mask, bits, h_len) {
+    let salt = match pss_salt(masked_db, &mask, mod_bits, h_len) {
         Some(salt) => salt,
-        None => return Err(RsaError::BadSignature),
+        None => return false,
     };
-    let m_hash = hash.digest(&[message]);
-    let zeros = [0u8; 8];
-    let h2 = hash.digest(&[&zeros, &m_hash, &salt]);
-    if bytes_equal(&h2, h) {
+    // M' = 00 00 00 00 00 00 00 00 || mHash || salt (steps 2 and 12).
+    let m_hash = hash.digest_of(message);
+    let mut m2 = vec![0u8; 8];
+    m2.extend_from_slice(&m_hash);
+    m2.extend_from_slice(&salt);
+    let h2 = hash.digest_of(&m2);
+    bytes_equal(&h2, h)
+}
+
+/// Checks an RSASSA-PSS signature over `message` (RFC 8017, section 8.1.2), with MGF1 over
+/// the same hash and a salt as long as the digest: the only form TLS 1.3 allows
+/// (RFC 8446, section 4.2.3) and the one certificates use with these hashes. Accepts
+/// exactly when RSASSA-PSS-VERIFY does (`specs.PssVerifies`).
+#[total]
+pub fn verify_pss(
+    key: &PublicKey,
+    hash: Hash,
+    message: &[u8],
+    signature: &[u8],
+) -> Result<(), RsaError>
+    ensures { (result ≡ Ok tt) ↔ specs.PssVerifies key.now hash message.now signature.now }
+    ensures err { (x : _) → result ≡ Err x → x ≡ types.BadSignature }
+{
+    let opened = match key.open(signature) {
+        Ok(em) => em,
+        Err(e) => return Err(e),
+    };
+    if pss_opened(hash, message, &opened, key.bits()) {
         Ok(())
     } else {
         Err(RsaError::BadSignature)

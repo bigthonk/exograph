@@ -1,0 +1,218 @@
+-- Lemmas about the RFC 8017 definitions of specs/Lib.antt (I2OSP, keys, PSS). They cite
+-- no goal.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, inl, inr, length, refl, true,
+    ℕ, ⊤, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+from Rattle.exo_bignum_rt.specs use IsBitLength
+from native.List use drop, drop-drop, drop-take, drop_left, get_elem?, get_or, replicate, take
+from native.Nat use div-lt_iff_lt-mul, mod-eq_of_lt, mod-lt, pow-add, zero-mul
+from native.Bits use two-pow-le-two-pow, two-pow-pos
+from std.Bool use false≢true
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.exo_rsa_rt.crate.proofs.Spec use at-drop
+from Rattle.exo_rsa_rt.specs use
+    EmsaPssVerifies, InRange, Pkcs1Encoded, Key, KeyOk, PssFramed, PssOpened, PssSalted, PssVerifies, hash_len, key_len,
+    modulus_len, pss_em_len, pss_limit, rsavp1, strip_zeros
+from Rattle.exo_rsa_rt.types use Hash
+
+-- ---- Results
+
+-- `is_err` was false: the result is an `Ok`.
+pub ok-of-not-err : {A E : Type 0} (r : Result A E) → elim r [ Ok _ ↦ false | Err _ ↦ true ] ≡ false
+    → (a : A) × (r ≡ Ok a)
+ok-of-not-err (Ok a) _ = (a, refl)
+ok-of-not-err (Err _) f = absurd (false≢true (sym f))
+
+-- `is_err` was true: the result is an `Err`.
+pub err-of-is-err : {A E : Type 0} (r : Result A E) → elim r [ Ok _ ↦ false | Err _ ↦ true ] ≡ true
+    → (x : E) × (r ≡ Err x)
+err-of-is-err (Ok _) t = absurd (false≢true t)
+err-of-is-err (Err x) _ = (x, refl)
+
+-- ---- Lists
+
+-- The list without its first element.
+abbrev pub tail_of : List ℕ → List ℕ
+tail_of [] = []
+tail_of (_ ∷ xs) = xs
+
+-- What `get_or` finds past a `drop`.
+pub get_or-drop : (n : ℕ) (l : List ℕ) (t d : ℕ) → get_or (drop n l) t d ≡ get_or l (n + t) d
+get_or-drop zero l t d =
+    let same : t ≡ 0 + t = omega in
+    ap (λ q. get_or l q d) same
+get_or-drop (suc n) [] t d = refl
+get_or-drop (suc n) (x ∷ xs) t d =
+    let same : suc (n + t) ≡ suc n + t = omega in
+    get_or-drop n xs t d ∙ ap (λ q. get_or (x ∷ xs) q d) same
+
+-- The first element survives a `take` of at least one.
+pub get_or-take0 : (n : ℕ) (l : List ℕ) (d : ℕ) → 0 < n → get_or (take n l) 0 d ≡ get_or l 0 d
+get_or-take0 zero _ _ pos = absurd (omega pos)
+get_or-take0 (suc n) [] d _ = refl
+get_or-take0 (suc n) (x ∷ xs) d _ = refl
+
+-- ---- Big-endian bytes (I2OSP)
+
+pub be-length : (c m : ℕ) → length (big_endian c m) ≡ c
+be-length zero m = refl
+be-length (suc c) m = ap suc (be-length c m)
+
+-- Dropping the first d of d + c bytes leaves the last c: I2OSP(m, c) when it fits.
+pub be-drop : (d c n m : ℕ) → n ≡ d + c → drop d (big_endian n m) ≡ big_endian c m
+be-drop zero c n m e =
+    let same : n ≡ c = omega e in
+    ap (λ q. big_endian q m) same
+be-drop (suc d) c n m e =
+    let same : n ≡ suc (d + c) = omega e in
+    subst (λ q. drop (suc d) (big_endian q m) ≡ big_endian c m) (sym same) (be-drop d c (d + c) m refl)
+
+-- Of e + 1 bytes of a number below 2^(8 (e + 1)), the first is zero exactly when the number
+-- fits in e bytes.
+pub be-first : (e m : ℕ) → m < 2 ^ (8 * suc e)
+    → (get_elem? (big_endian (suc e) m) 0 ≡ Some 0 → m < 2 ^ (8 * e))
+      × (m < 2 ^ (8 * e) → get_elem? (big_endian (suc e) m) 0 ≡ Some 0)
+be-first e m below =
+    let w = 2 ^ (8 * e) in
+    let pos : 0 < w = two-pow-pos (8 * e) in
+    let eight : 8 * suc e ≡ 8 * e + 8 = omega in
+    let split : 2 ^ (8 * suc e) ≡ w * 2 ^ 8 = ap (λ q. 2 ^ q) eight ∙ pow-add 2 (8 * e) 8 in
+    let q_low : m / w < 256 = (div-lt_iff_lt-mul {k = w} {x = m} {y = 256} pos).1 (omega (below, split)) in
+    let q_mod : m / w % 256 ≡ m / w = mod-eq_of_lt q_low in
+    (λ first.
+       let zero_q : m / w ≡ 0 = sym q_mod ∙ grind_qf only (first) in
+       let small : m < 1 * w = (div-lt_iff_lt-mul {k = w} {x = m} {y = 1} pos).0 (omega zero_q) in
+       omega small,
+     λ fits.
+       let zero_q : m / w < 1 = (div-lt_iff_lt-mul {k = w} {x = m} {y = 1} pos).1 (omega fits) in
+       ap Some (q_mod ∙ omega zero_q))
+
+-- RSAVP1's output fits in k bytes, k = ⌈bits / 8⌉ (I2OSP(m, k) never fails).
+pub rsavp1-fits : (key : Key) (s : ℕ) → KeyOk key.0 key.1 → rsavp1 key s < 2 ^ (8 * key_len key)
+rsavp1-fits key s ok =
+    let below_n : rsavp1 key s < key.0.value = mod-lt (s ^ of_big_endian key.1) (omega (ok.0.1)) in
+    let width : key.0.value < 2 ^ key.0.bits = ok.1.0 in
+    let up : 2 ^ key.0.bits ≤ 2 ^ (8 * key_len key) =
+        two-pow-le-two-pow key.0.bits (8 * key_len key) (omega) in
+    omega (below_n, width, up)
+
+-- ---- Keys
+
+-- of_big_endian does not see leading zero bytes.
+pub strip-value : (e : List ℕ) → of_big_endian (strip_zeros e) ≡ of_big_endian e
+strip-value [] = refl
+strip-value (x ∷ xs) =
+    let cases : (x ≡ 0) ⊎ (0 < x) = omega in
+    elim cases [
+      inl z ↦
+        let yes : eqb x 0 ≡ true = grind (z) in
+        let first : of_big_endian (x ∷ xs) ≡ of_big_endian xs =
+            ap (λ v. v * 256 ^ length xs + of_big_endian xs) z
+            ∙ ap (λ v. v + of_big_endian xs) (zero-mul (256 ^ length xs)) ∙ omega in
+        ap (λ b. of_big_endian (cond b (strip_zeros xs) (x ∷ xs))) yes ∙ strip-value xs ∙ sym first
+    | inr nz ↦
+        let no : eqb x 0 ≡ false = grind (nz) in
+        ap (λ b. of_big_endian (cond b (strip_zeros xs) (x ∷ xs))) no
+    ]
+
+-- A modulus of fewer than 2048 bits is below 2^2047.
+pub bits-low : (n b : ℕ) → IsBitLength n b → b < 2048 → n < 2 ^ 2047
+bits-low n b width low = omega (width.0, two-pow-le-two-pow b 2047 (omega low))
+
+-- A modulus of more than 8192 bits is at least 2^8192.
+pub bits-high : (n b : ℕ) → IsBitLength n b → 8192 < b → 2 ^ 8192 ≤ n
+bits-high n b width high = omega (width.1 (omega high), two-pow-le-two-pow 8192 (b - 1) (omega high))
+
+-- A modulus of at least 2048 bits is at least 2^2047.
+pub bits-ok : (n b : ℕ) → IsBitLength n b → 2048 ≤ b → 2 ^ 2047 ≤ n
+bits-ok n b width ok = omega (width.1 (omega ok), two-pow-le-two-pow 2047 (b - 1) (omega ok))
+
+-- ---- PSS
+
+-- PS || 0x01 || salt fixes the salt.
+pub salted-unique : (db : List ℕ) (s : ℕ) (a b : List ℕ) → PssSalted db s a → PssSalted db s b → a ≡ b
+salted-unique db s a b sa sb =
+    let front = replicate (length db - s - 1) 0 in
+    let ea : drop (length front) db ≡ 1 ∷ a = ap (drop (length front)) sa.2 ∙ drop_left front (1 ∷ a) in
+    let eb : drop (length front) db ≡ 1 ∷ b = ap (drop (length front)) sb.2 ∙ drop_left front (1 ∷ b) in
+    ap tail_of (sym ea ∙ eb)
+
+-- RSASSA-PSS-VERIFY's steps 2c and 3 on m are `PssOpened` on I2OSP(m, k): EM = I2OSP(m, emLen)
+-- is I2OSP(m, k) from where `PssFramed` says, and m fits in emLen bytes exactly when the
+-- byte before it, if k = emLen + 1, is zero.
+pub pss-iff : (key : Key) (hash : Hash) (msg sig : List ℕ) → KeyOk key.0 key.1 → InRange key sig
+    → (PssOpened hash msg (big_endian (key_len key) (rsavp1 key (of_big_endian sig))) key.0.bits
+         → PssVerifies key hash msg sig)
+      × (PssVerifies key hash msg sig
+         → PssOpened hash msg (big_endian (key_len key) (rsavp1 key (of_big_endian sig))) key.0.bits)
+pss-iff key hash msg sig ok range =
+    let bits = key.0.bits in
+    let k = key_len key in
+    let e = pss_em_len bits in
+    let m = rsavp1 key (of_big_endian sig) in
+    let opened = big_endian k m in
+    let mk : m < 2 ^ (8 * k) = rsavp1-fits key (of_big_endian sig) ok in
+    let len : length opened ≡ k = be-length k m in
+    let ke : (k ≡ e) ⊎ (k ≡ suc e) = omega (ok.2) in
+    let dropped : (s : ℕ) → s + e ≡ k → drop s opened ≡ big_endian e m =
+        λ s se. be-drop s e k m (omega se) in
+    let fits_of : (s : ℕ) → PssFramed opened bits (hash_len hash) s → m < 2 ^ (8 * e) = λ s framed.
+        elim ke [
+          inl same ↦ omega (mk, ap (λ q. 2 ^ (8 * q)) same)
+        | inr one ↦
+            let s1 : s ≡ 1 = omega (framed.2, len, one) in
+            let mk1 : m < 2 ^ (8 * suc e) = omega (mk, ap (λ q. 2 ^ (8 * q)) one) in
+            (be-first e m mk1).0 (subst (λ q. get_elem? (big_endian q m) 0 ≡ Some 0) one (framed.3 s1))
+        ] in
+    (λ opened_ok.
+       let s = opened_ok.0 in
+       (range, fits_of s opened_ok.1,
+        subst (λ l. EmsaPssVerifies hash msg l (bits - 1)) (dropped s (omega (opened_ok.1.2, len))) opened_ok.2),
+     λ verifies.
+       let s = k - e in
+       let emsa = verifies.2 in
+       let em_is : drop s opened ≡ big_endian e m = dropped s (omega ke) in
+       let last : get_elem? opened (length opened - 1) ≡ Some 188 =
+           ap (λ q. get_elem? opened q) (omega (len, ke, emsa.1))
+           ∙ sym (at-drop s opened (e - 1)) ∙ ap (λ l. get_elem? l (e - 1)) em_is ∙ emsa.2 in
+       let s0 : s + 0 ≡ s = omega in
+       let first : get_or opened s 0 < pss_limit bits =
+           omega (get_or-drop s opened 0 0, ap (λ q. get_or opened q 0) s0,
+                  ap (λ l. get_or l 0 0) em_is,
+                  get_or-take0 (e - hash_len hash - 1) (big_endian e m) 0 (omega (emsa.1)),
+                  emsa.3) in
+       let framed : PssFramed opened bits (hash_len hash) s =
+           (omega (ok.2), omega ke, omega (len, ke), λ s1.
+              let one : k ≡ suc e = omega (s1, ke) in
+              let mk1 : m < 2 ^ (8 * suc e) = omega (mk, ap (λ q. 2 ^ (8 * q)) one) in
+              subst (λ q. get_elem? (big_endian q m) 0 ≡ Some 0) (sym one) ((be-first e m mk1).1 verifies.1),
+            emsa.1, last, first, len) in
+       (s, framed, subst (λ l. EmsaPssVerifies hash msg l (bits - 1)) (sym em_is) emsa))
+
+-- ---- PKCS #1 v1.5 and the PSS slices
+
+pub pkcs1-congr : (a a2 b b2 c c2 : List ℕ) → a ≡ a2 → b ≡ b2 → c ≡ c2 → Pkcs1Encoded a b c → Pkcs1Encoded a2 b2 c2
+pkcs1-congr a a2 b b2 c c2 ea eb ec enc =
+    subst (λ z. Pkcs1Encoded a2 b2 z) ec
+      (subst (λ y. Pkcs1Encoded a2 y c) eb (subst (λ x. Pkcs1Encoded x b c) ea enc))
+
+-- maskedDB and H, as `pss_opened` slices them out of the opened value, are EM's leftmost
+-- emLen - hLen - 1 octets and the hLen after them (step 5), EM starting at `start`.
+pub pss-slices : (opened : List ℕ) (bits h start len d : ℕ) (masked hh : List ℕ)
+    → PssFramed opened bits h start → len ≡ length opened → d ≡ ((len - start) - h) - 1
+    → masked ≡ drop start (take (start + d) opened)
+    → hh ≡ drop (start + d) (take (len - 1) opened)
+    → (d ≡ pss_em_len bits - h - 1)
+      × (masked ≡ take (pss_em_len bits - h - 1) (drop start opened))
+      × (hh ≡ take h (drop (pss_em_len bits - h - 1) (drop start opened)))
+pss-slices opened bits h start len d masked hh framed l dd me he =
+    let d_is : d ≡ pss_em_len bits - h - 1 = omega (framed.2, l, dd) in
+    let dm : (start + d) - start ≡ pss_em_len bits - h - 1 = omega d_is in
+    let hm : (len - 1) - (start + d) ≡ h = omega (framed.2, framed.4, l, dd) in
+    (d_is,
+     me ∙ drop-take start (start + d) opened ∙ ap (λ q. take q (drop start opened)) dm,
+     he ∙ drop-take (start + d) (len - 1) opened ∙ ap (λ q. take q (drop (start + d) opened)) hm
+     ∙ ap (take h) (sym (drop-drop d start opened)) ∙ ap (λ q. take h (drop q (drop start opened))) d_is)

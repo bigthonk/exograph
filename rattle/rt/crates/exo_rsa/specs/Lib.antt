@@ -1,11 +1,16 @@
 -- What exo_rsa_rt's contracts say, after RFC 8017 (PKCS #1 v2.2). Bytes are natural numbers,
--- and byte strings are lists of them.
+-- and byte strings are lists of them. The hashes are FIPS 180-4's, as exo_hash_rt and
+-- exo_sha512_rt specify them, and a modulus is what exo_bignum_rt's contracts see of one.
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], bit_xor, cond, eqb, false, length, true, ℕ, ⊤, ◌%◌, ◌*◌,
     ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
-from native.List use get_elem?, get_or, replicate
+from native.List use drop, get_elem?, get_or, replicate, take
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+from Rattle.exo_bignum_rt.specs use IsBitLength, IsValid, Mod
+from Rattle.exo_hash_rt.specs.Sha256 use sha256_fips
+from Rattle.exo_sha512_rt.specs.Sha512 use sha384_fips, sha512_fips
 from Rattle.exo_rsa_rt.types use Hash, Sha256, Sha384, Sha512
 
 -- ---- Hashes
@@ -15,6 +20,21 @@ abbrev pub hash_len : Hash → ℕ
 hash_len Sha256 = 32
 hash_len Sha384 = 48
 hash_len Sha512 = 64
+
+-- The hash itself: SHA-256, SHA-384 or SHA-512 as FIPS 180-4 writes it.
+abbrev pub hash_of : Hash → List ℕ → List ℕ
+hash_of Sha256 m = sha256_fips m
+hash_of Sha384 m = sha384_fips m
+hash_of Sha512 m = sha512_fips m
+
+-- The hash's input limit (step 1 of EMSA-PKCS1-v1_5-ENCODE, section 9.2, and of
+-- EMSA-PSS-VERIFY, section 9.1.2): SHA-256 takes fewer than 2^64 bits, so 2^61 octets, and
+-- SHA-384 and SHA-512 fewer than 2^128 bits. Past it the RFC says "message too long", and
+-- verification "invalid signature".
+abbrev pub HashInputOk : Hash → List ℕ → Type 0
+HashInputOk Sha256 m = length m < 2 ^ 61
+HashInputOk Sha384 m = length m < 2 ^ 125
+HashInputOk Sha512 m = length m < 2 ^ 125
 
 -- The DER DigestInfo header before the digest (RFC 8017, section 9.2, note 1).
 abbrev pub digest_info : Hash → List ℕ
@@ -108,3 +128,113 @@ ExponentShape e =
     × (1 ≤ get_or e 0 0)
     × (get_or e (length e - 1) 0 % 2 ≡ 1)
     × ((length e ≡ 1) → 3 ≤ get_or e 0 0)
+
+-- ---- MGF1 (appendix B.2.1)
+
+-- T after `count` steps of step 3: Hash(mgfSeed || C) for C = 0, ..., count - 1, each C as 4
+-- octets (I2OSP(counter, 4)).
+unfoldable pub mgf1_blocks : Hash → List ℕ → ℕ → List ℕ
+mgf1_blocks _ _ zero = []
+mgf1_blocks hash seed (suc count) = mgf1_blocks hash seed count ++ hash_of hash (seed ++ big_endian 4 count)
+
+-- MGF1(mgfSeed, maskLen): the leading maskLen octets of T after ⌈maskLen / hLen⌉ steps
+-- (step 4). Step 1's "mask too long" (maskLen > 2^32 hLen) never applies here.
+abbrev pub mgf1 : Hash → List ℕ → ℕ → List ℕ
+mgf1 hash seed len = take len (mgf1_blocks hash seed ((len + hash_len hash - 1) / hash_len hash))
+
+-- ---- Keys (section 3.1)
+
+-- What a contract sees of a `PublicKey`: the modulus, as exo_bignum_rt's contracts see it,
+-- and the exponent's bytes.
+abbrev pub Key : Type 0
+Key = Mod × List ℕ
+
+-- The invariant of a key: the modulus n is odd, at least 3, of `n.bits` bits (2048 to 8192),
+-- and the exponent, written without leading zeros, is odd, at least 3 and below n.
+abbrev pub KeyOk : Mod → List ℕ → Type 0
+KeyOk n e =
+    IsValid n.value × IsBitLength n.value n.bits × (2048 ≤ n.bits) × (n.bits ≤ 8192)
+    × ExponentShape e × (of_big_endian e < n.value)
+
+-- The keys that `PublicKey::new` accepts, as numbers: an odd modulus of 2048 to 8192 bits
+-- and an odd exponent of at least 3 below it (leading zero bytes allowed in both).
+abbrev pub Acceptable : ℕ → List ℕ → Type 0
+Acceptable n e = IsValid n × (2 ^ 2047 ≤ n) × ExponentShape (strip_zeros e) × (of_big_endian e < n)
+
+-- `key` is the key of the modulus `n` and the exponent's bytes `e`.
+abbrev pub IsKeyOf : ℕ → List ℕ → Key → Type 0
+IsKeyOf n e key = Acceptable n e × (key.0.value ≡ n) × (key.1 ≡ strip_zeros e) × KeyOk key.0 key.1
+
+-- k, the modulus's length in octets.
+abbrev pub key_len : Key → ℕ
+key_len key = modulus_len key.0.bits
+
+-- RSAVP1 (section 5.2.2, step 2): m = s^e mod n.
+abbrev pub rsavp1 : Key → ℕ → ℕ
+rsavp1 key s = s ^ of_big_endian key.1 % key.0.value
+
+-- The signature is k octets (step 1 of sections 8.1.2 and 8.2.2) and s = OS2IP(S) is below
+-- n (RSAVP1's step 1).
+abbrev pub InRange : Key → List ℕ → Type 0
+InRange key sig = (length sig ≡ key_len key) × (of_big_endian sig < key.0.value)
+
+-- `em` is I2OSP(RSAVP1(s), k) for an S in range.
+abbrev pub Opens : Key → List ℕ → List ℕ → Type 0
+Opens key sig em = InRange key sig × (em ≡ big_endian (key_len key) (rsavp1 key (of_big_endian sig)))
+
+-- ---- RSASSA-PKCS1-V1_5-VERIFY (section 8.2.2)
+
+-- The answer is "valid signature": S is in range (steps 1 and 2a, 2b), m = RSAVP1(s) fits in
+-- k octets and EM = I2OSP(m, k) (step 2c), and EM is EMSA-PKCS1-v1_5-ENCODE(M, k) (steps 3
+-- and 4): M is within the hash's input limit (the encoding's step 1), and `Pkcs1Encoded`
+-- is the rest of the encoding, which fails when emLen < tLen + 11.
+abbrev pub Pkcs1Verifies : Key → Hash → List ℕ → List ℕ → Type 0
+Pkcs1Verifies key hash msg sig =
+    let m = rsavp1 key (of_big_endian sig) in
+    InRange key sig
+    × (m < 2 ^ (8 * key_len key))
+    × HashInputOk hash msg
+    × Pkcs1Encoded (big_endian (key_len key) m) (digest_info hash) (hash_of hash msg)
+
+-- ---- RSASSA-PSS-VERIFY (section 8.1.2) and EMSA-PSS-VERIFY (section 9.1.2), sLen = hLen
+
+-- EMSA-PSS-VERIFY(M, EM, emBits) answers "consistent", with emLen = ⌈emBits / 8⌉: M is
+-- within the hash's input limit (step 1); emLen ≥ hLen + sLen + 2 (step 3); EM ends in 0xBC (step 4); maskedDB is EM's leftmost
+-- emLen - hLen - 1 octets and H the next hLen (step 5); the leftmost 8 emLen - emBits bits
+-- of maskedDB are zero (step 6); DB = maskedDB ⊕ MGF1(H, emLen - hLen - 1) with those bits
+-- set to zero (steps 7 to 9) is PS || 0x01 || salt, PS zeros and the salt sLen octets
+-- (steps 10 and 11); and H = Hash(M') with M' = (0x)00 00 00 00 00 00 00 00 || mHash || salt
+-- and mHash = Hash(M) (steps 2 and 12 to 14).
+abbrev pub EmsaPssVerifies : Hash → List ℕ → List ℕ → ℕ → Type 0
+EmsaPssVerifies hash msg em em_bits =
+    let h_len = hash_len hash in
+    let em_len = (em_bits + 7) / 8 in
+    let db_len = em_len - h_len - 1 in
+    let masked = take db_len em in
+    let h = take h_len (drop db_len em) in
+    let limit = 2 ^ (8 - (8 * em_len - em_bits)) in
+    let db = clear_top limit (xor_bytes masked (mgf1 hash h db_len)) in
+    HashInputOk hash msg
+    × (h_len + h_len + 2 ≤ em_len)
+    × (get_elem? em (em_len - 1) ≡ Some 188)
+    × (get_or masked 0 0 < limit)
+    × ((salt : List ℕ) × PssSalted db h_len salt
+        × (hash_of hash (replicate 8 0 ++ (hash_of hash msg ++ salt)) ≡ h))
+
+-- RSASSA-PSS-VERIFY answers "valid signature": S is in range (steps 1 and 2a, 2b), m =
+-- RSAVP1(s) fits in emLen = ⌈(modBits - 1) / 8⌉ octets and EM = I2OSP(m, emLen) (step 2c),
+-- and EMSA-PSS-VERIFY(M, EM, modBits - 1) is "consistent" (step 3).
+abbrev pub PssVerifies : Key → Hash → List ℕ → List ℕ → Type 0
+PssVerifies key hash msg sig =
+    let m = rsavp1 key (of_big_endian sig) in
+    InRange key sig
+    × (m < 2 ^ (8 * pss_em_len key.0.bits))
+    × EmsaPssVerifies hash msg (big_endian (pss_em_len key.0.bits) m) (key.0.bits - 1)
+
+-- The same on RSAVP1's output as k octets, `opened`: EM is `opened` from `start` on, where
+-- `PssFramed` (which holds steps 3, 4 and 6 again) says where EM starts and that the octet
+-- before it, if any, is zero, so that m fits in emLen octets.
+abbrev pub PssOpened : Hash → List ℕ → List ℕ → ℕ → Type 0
+PssOpened hash msg opened mod_bits =
+    (start : ℕ) × PssFramed opened mod_bits (hash_len hash) start
+    × EmsaPssVerifies hash msg (drop start opened) (mod_bits - 1)

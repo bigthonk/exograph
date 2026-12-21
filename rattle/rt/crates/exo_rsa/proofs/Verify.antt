@@ -1,0 +1,279 @@
+-- The answers to the goals of lib.rt that the default tactic leaves: PublicKey::new, MGF1,
+-- and the two verifications against RFC 8017.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Verify ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Ok, Option, Some, [], false, inl, inr, length, refl, true, ℕ, ⊤,
+    ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends, equal_clones
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+from Rattle.core.specs.Numbers.Limbs use number
+from Rattle.exo_bignum_rt.specs use IsBitLength, IsValid, plain, rinv
+from native.List use drop, get_elem?, get_or, replicate, take
+from native.Nat use div-le_self, mod-lt
+from std.Bool use false≢true
+from std.List use append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.exo_rsa_rt.crate.needs use
+    impl-PublicKey-new-returns-then-bits-gt8192-clause-err-goal,
+    impl-PublicKey-new-returns-then-is_err-clause-err-goal, impl-PublicKey-new-returns-clause-ok-goal,
+    verify_pkcs1v15-returns-goal, mgf1-loop-counter-init-goal, mgf1-loop-counter-preserved-goal,
+    pss_opened-returns-in-None-2-goal, pss_opened-returns-goal, verify_pss-returns-goal
+from Rattle.exo_rsa_rt.crate.proofs.Spec use at-drop
+from Rattle.exo_rsa_rt.crate.proofs.Rfc use
+    bits-high, bits-low, bits-ok, err-of-is-err, get_or-drop, get_or-take0, ok-of-not-err, pkcs1-congr,
+    pss-iff, pss-slices, rsavp1-fits, salted-unique, strip-value
+from Rattle.exo_rsa_rt.specs use
+    EmsaPssVerifies, ExponentShape, IsKeyOf, Pkcs1Encoded, Pkcs1Verifies, PssFramed, PssOpened, PssSalted,
+    PssVerifies, clear_top, hash_len, hash_of, key_len, mgf1, mgf1_blocks, pss_db, pss_em_len, pss_limit,
+    rsavp1, strip_zeros, xor_bytes
+
+-- ---- PublicKey::new
+
+pub impl-PublicKey-new-returns-then-bits-gt8192-clause-err {𝓁}
+    : impl-PublicKey-new-returns-then-bits-gt8192-clause-err-goal {𝓁}
+impl-PublicKey-new-returns-then-bits-gt8192-clause-err known x same =
+    let md = known.in-Ok.field-0 in
+    let of = known.new.ensures.ok md known.in-Ok.is in
+    let N = of_big_endian known.args.n.now in
+    (cc same, λ acc.
+      elim known.after-if-bits-lt2048-2.branch [
+        inl way ↦
+          absurd (omega (acc.1, bits-low N md.bits of.width (omega (way.if-bits-lt2048.is, known.bits.ensures.value))))
+      | inr way ↦
+          absurd (omega (acc.0.2, bits-high N md.bits of.width
+            (omega (way.if-bits-gt8192.is, way.bits-else-bits-lt2048.ensures.value))))
+      ])
+
+pub impl-PublicKey-new-returns-then-is_err-clause-err {𝓁} : impl-PublicKey-new-returns-then-is_err-clause-err-goal {𝓁}
+impl-PublicKey-new-returns-then-is_err-clause-err known x same =
+    let md = known.in-Ok.field-0 in
+    let of = known.new.ensures.ok md known.in-Ok.is in
+    let el = err-of-is-err known.elem.result (sym known.is_err.ensures.value ∙ known.if-is_err.is) in
+    let bad = known.elem.ensures.err el.0 el.1 in
+    let e_now : known.deref-2.result.now ≡ strip_zeros known.args.e.now =
+        known.deref-2.ensures.value ∙ known.strip_leading_zeros-e.ensures.value in
+    let val : of_big_endian known.deref-2.result.now ≡ of_big_endian known.args.e.now =
+        ap of_big_endian e_now ∙ strip-value known.args.e.now in
+    (cc same, λ acc. absurd (omega (bad.1, val, of.value, acc.3)))
+
+pub impl-PublicKey-new-returns-clause-ok {𝓁} : impl-PublicKey-new-returns-clause-ok-goal {𝓁}
+impl-PublicKey-new-returns-clause-ok known key same =
+    let md = known.in-Ok.field-0 in
+    let e2 = known.strip_leading_zeros-e.result in
+    let e = known.args.e.now in
+    let of = known.new.ensures.ok md known.in-Ok.is in
+    let N = of_big_endian known.args.n.now in
+    let el = ok-of-not-err known.elem.result (sym known.is_err.ensures.value ∙ known.if-is_err.is) in
+    let good = known.elem.ensures.ok el.0 el.1 in
+    let strip_is : e2 ≡ strip_zeros e = known.strip_leading_zeros-e.ensures.value in
+    let d1 : known.deref.result.now ≡ e2 = known.deref.ensures.value in
+    let d2 : known.deref-2.result.now ≡ e2 = known.deref-2.ensures.value in
+    let shape2 : ExponentShape e2 =
+        subst ExponentShape d1 (known.exponent_shape.ensures.value.0 known.if-not-exponent_shape.is) in
+    let pos : 0 < md.value = omega (of.valid.1, of.value) in
+    let pl : plain md el.0 < md.value = mod-lt (number el.0 * rinv md) pos in
+    let below2 : of_big_endian e2 < md.value = omega (pl, good.1, ap of_big_endian d2) in
+    let val : of_big_endian e2 ≡ of_big_endian e = ap of_big_endian strip_is ∙ strip-value e in
+    let b2048 : 2048 ≤ md.bits = omega (known.if-bits-lt2048.is, known.bits.ensures.value) in
+    let b8192 : md.bits ≤ 8192 = omega (known.if-bits-gt8192.is, known.bits-else-bits-lt2048.ensures.value) in
+    let valid_md : IsValid md.value = subst IsValid (sym of.value) of.valid in
+    let width_md : IsBitLength md.value md.bits = subst (λ v. IsBitLength v md.bits) (sym of.value) of.width in
+    let built : IsKeyOf N e (md, e2) =
+        ((of.valid, bits-ok N md.bits of.width b2048, subst ExponentShape strip_is shape2,
+          omega (below2, val, of.value)),
+         of.value, strip_is,
+         (valid_md, width_md, b2048, b8192, shape2, below2)) in
+    let is_key : (md, e2) ≡ key = cc same in
+    subst (λ k. IsKeyOf N e k) is_key built
+
+-- ---- RSASSA-PKCS1-V1_5-VERIFY
+
+pub verify_pkcs1v15-returns {𝓁} : verify_pkcs1v15-returns-goal {𝓁}
+verify_pkcs1v15-returns known =
+    let key = known.args.key.now in
+    let sig = known.args.signature.now in
+    let hash = known.args.hash in
+    let msg = known.args.message.now in
+    let opens = known.open.ensures.ok known.in-Ok.field-0 known.in-Ok.is in
+    let em = big_endian (key_len key) (rsavp1 key (of_big_endian sig)) in
+    let em_eq : known.deref.result.now ≡ em = known.deref.ensures.value ∙ opens.1 in
+    let dig_eq : known.deref-2.result.now ≡ hash_of hash msg =
+        known.deref-2.ensures.value ∙ known.digest_of-digest.ensures.value in
+    let pre_eq = known.digest_info_prefix-prefix.ensures.value in
+    let pre = known.digest_info_prefix-prefix.result in
+    let fwd : Pkcs1Encoded known.deref.result.now pre known.deref-2.result.now → Pkcs1Verifies key hash msg sig =
+        λ enc. (opens.0, rsavp1-fits key (of_big_endian sig) known.open.ensures.fit,
+                known.takes.ensures.value.0 known.if-not-takes.is,
+                pkcs1-congr _ em _ _ _ (hash_of hash msg) em_eq pre_eq dig_eq enc) in
+    let back : Pkcs1Verifies key hash msg sig → Pkcs1Encoded known.deref.result.now pre known.deref-2.result.now =
+        λ v. pkcs1-congr em _ _ pre (hash_of hash msg) _ (sym em_eq) (sym pre_eq) (sym dig_eq) v.3 in
+    elim known.if-pkcs1v15_encoded.branch [
+      inl way ↦
+        (λ _. fwd (known.pkcs1v15_encoded.ensures.value.0 way.if-pkcs1v15_encoded.is), λ _. way.value-is)
+    | inr way ↦
+        (λ bad. absurd (grind_qf only (way.value-is, bad)),
+         λ v. absurd (false≢true (sym way.if-pkcs1v15_encoded.is ∙ known.pkcs1v15_encoded.ensures.value.1 (back v))))
+    ]
+
+-- ---- MGF1
+
+pub mgf1-loop-counter-init {𝓁} : mgf1-loop-counter-init-goal {𝓁}
+unfolding mgf1_blocks
+mgf1-loop-counter-init known =
+    let h = known.output_len-h_len.result in
+    let sz = known.output_len-h_len.ensures.size in
+    let le : known.blocks.result ≤ (known.args.len + h) - 1 =
+        subst (λ b. b ≤ (known.args.len + h) - 1) (sym known.blocks.is) (div-le_self ((known.args.len + h) - 1) h) in
+    (omega, omega (le, sz, known.requires),
+     known.blocks.is ∙ ap (λ q. ((known.args.len + q) - 1) / q) known.output_len-h_len.ensures.value,
+     known.new-t.ensures.value)
+
+pub mgf1-loop-counter-preserved {𝓁} : mgf1-loop-counter-preserved-goal {𝓁}
+unfolding mgf1_blocks
+mgf1-loop-counter-preserved known =
+    let inv = known.loop-counter.invariant in
+    let c = known.loop-counter.counter in
+    let hash = known.args.hash in
+    let seed = known.args.seed.now in
+    let copy : known.to_vec-input.result ≡ seed = equal_clones seed _ known.to_vec-input.ensures.value in
+    let input : known.deref.result.now ≡ seed ++ big_endian 4 c =
+        known.deref.ensures.value ∙ equal_appends known.extend_from_slice.ensures.value
+        ∙ ap (λ l. l ++ known.to_be_bytes.result) copy ∙ ap (λ l. seed ++ l) known.to_be_bytes.ensures.value in
+    let block : known.deref-2.result.now ≡ hash_of hash (seed ++ big_endian 4 c) =
+        known.deref-2.ensures.value ∙ known.digest_of-block.ensures.value ∙ ap (hash_of hash) input in
+    let grown : known.borrow-extend_from_slice-2.new ≡ mgf1_blocks hash seed (suc c) =
+        equal_appends known.extend_from_slice-2.ensures.value
+        ∙ ap (λ l. l ++ known.deref-2.result.now) inv.3 ∙ ap (λ l. mgf1_blocks hash seed c ++ l) block in
+    let next : suc c ≡ known.counter.result = omega (known.counter.is) in
+    (omega (known.counter.is, known.loop-counter-test.is), inv.1, inv.2,
+     grown ∙ ap (mgf1_blocks hash seed) next)
+
+-- ---- RSASSA-PSS-VERIFY
+
+pub pss_opened-returns-in-None-2 {𝓁} : pss_opened-returns-in-None-2-goal {𝓁}
+pss_opened-returns-in-None-2 known =
+    let hash = known.args.hash in
+    let opened = known.args.opened.now in
+    let bits = known.args.mod_bits in
+    let start = known.in-Some.field-0 in
+    let hl = hash_len hash in
+    let hv : known.output_len-h_len.result ≡ hl = known.output_len-h_len.ensures.value in
+    let framed : PssFramed opened bits hl start =
+        subst (λ q. PssFramed opened bits q start) hv (known.pss_split.ensures.some start known.in-Some.is) in
+    let parts = pss-slices opened bits hl start known.len-len.result known.db_len.result
+        known.index-masked_db.result.now known.index-h.result.now framed known.len-len.ensures.value
+        (known.db_len.is ∙ ap (λ q. ((known.len-len.result - start) - q) - 1) hv)
+        known.index-masked_db.ensures.value known.index-h.ensures.value in
+    let d = pss_em_len bits - hl - 1 in
+    let em = drop start opened in
+    let mask = known.deref.result.now in
+    let mask_eq : mask ≡ mgf1 hash (take hl (drop d em)) d =
+        known.deref.ensures.value ∙ known.mgf1-mask.ensures.value
+        ∙ ap (λ q. mgf1 hash q known.db_len.result) parts.2 ∙ ap (λ q. mgf1 hash (take hl (drop d em)) q) parts.0 in
+    let db = clear_top (pss_limit bits) (xor_bytes (take d em) (mgf1 hash (take hl (drop d em)) d)) in
+    let db_eq : pss_db bits known.index-masked_db.result.now mask ≡ db =
+        ap (λ x. clear_top (pss_limit bits) (xor_bytes x mask)) parts.1
+        ∙ ap (λ y. clear_top (pss_limit bits) (xor_bytes (take d em) y)) mask_eq in
+    (λ f. absurd (false≢true f),
+     λ p.
+       let s_eq : p.0 ≡ start = omega (p.1.2, framed.2) in
+       let emsa = subst (λ q. EmsaPssVerifies hash known.args.message.now (drop q opened) (bits - 1)) s_eq p.2 in
+       let salt0 = emsa.4.0 in
+       let salted0 : PssSalted db hl salt0 = emsa.4.1 in
+       absurd (known.pss_salt.ensures.none known.in-None-pss_salt.is salt0
+         (subst (λ q. PssSalted (pss_db bits known.index-masked_db.result.now mask) q salt0) (sym hv)
+           (subst (λ l. PssSalted l hl salt0) (sym db_eq) salted0))))
+
+pub pss_opened-returns {𝓁} : pss_opened-returns-goal {𝓁}
+pss_opened-returns known =
+    let hash = known.args.hash in
+    let msg = known.args.message.now in
+    let opened = known.args.opened.now in
+    let bits = known.args.mod_bits in
+    let start = known.in-Some.field-0 in
+    let hl = hash_len hash in
+    let hv : known.output_len-h_len.result ≡ hl = known.output_len-h_len.ensures.value in
+    let sz = known.output_len-h_len.ensures.size in
+    let framed : PssFramed opened bits hl start =
+        subst (λ q. PssFramed opened bits q start) hv (known.pss_split.ensures.some start known.in-Some.is) in
+    let parts = pss-slices opened bits hl start known.len-len.result known.db_len.result
+        known.index-masked_db.result.now known.index-h.result.now framed known.len-len.ensures.value
+        (known.db_len.is ∙ ap (λ q. ((known.len-len.result - start) - q) - 1) hv)
+        known.index-masked_db.ensures.value known.index-h.ensures.value in
+    let e = pss_em_len bits in
+    let d = e - hl - 1 in
+    let em = drop start opened in
+    let H = take hl (drop d em) in
+    let mask = known.deref.result.now in
+    let mask_eq : mask ≡ mgf1 hash H d =
+        known.deref.ensures.value ∙ known.mgf1-mask.ensures.value
+        ∙ ap (λ q. mgf1 hash q known.db_len.result) parts.2 ∙ ap (λ q. mgf1 hash H q) parts.0 in
+    let db = clear_top (pss_limit bits) (xor_bytes (take d em) (mgf1 hash H d)) in
+    let db_eq : pss_db bits known.index-masked_db.result.now mask ≡ db =
+        ap (λ x. clear_top (pss_limit bits) (xor_bytes x mask)) parts.1
+        ∙ ap (λ y. clear_top (pss_limit bits) (xor_bytes (take d em) y)) mask_eq in
+    let salt = known.in-Some-pss_salt.field-0 in
+    let salted : PssSalted db hl salt =
+        subst (λ l. PssSalted l hl salt) db_eq
+          (subst (λ q. PssSalted (pss_db bits known.index-masked_db.result.now mask) q salt) hv
+            (known.pss_salt.ensures.some salt known.in-Some-pss_salt.is)) in
+    let mh : known.deref-2.result.now ≡ hash_of hash msg =
+        known.deref-2.ensures.value ∙ known.digest_of-m_hash.ensures.value in
+    let m2a : known.borrow-extend_from_slice.new ≡ replicate 8 0 ++ hash_of hash msg =
+        equal_appends known.extend_from_slice.ensures.value
+        ∙ ap (λ l. l ++ known.deref-2.result.now) known.vec!from_zero-m2.ensures.elements
+        ∙ ap (λ l. replicate 8 0 ++ l) mh in
+    let m2 : known.deref-4.result.now ≡ replicate 8 0 ++ (hash_of hash msg ++ salt) =
+        known.deref-4.ensures.value ∙ equal_appends known.extend_from_slice-2.ensures.value
+        ∙ ap (λ l. l ++ known.deref-3.result.now) m2a
+        ∙ ap (λ l. (replicate 8 0 ++ hash_of hash msg) ++ l) known.deref-3.ensures.value
+        ∙ append_assoc (replicate 8 0) (hash_of hash msg) salt in
+    let h2 : known.deref-5.result.now ≡ hash_of hash (replicate 8 0 ++ (hash_of hash msg ++ salt)) =
+        known.deref-5.ensures.value ∙ known.digest_of-h2.ensures.value ∙ ap (hash_of hash) m2 in
+    let len : start + e ≡ length opened = framed.2 in
+    let at_last : start + (e - 1) ≡ length opened - 1 = omega (len, framed.4) in
+    let last : get_elem? em (e - 1) ≡ Some 188 =
+        at-drop start opened (e - 1) ∙ ap (λ q. get_elem? opened q) at_last ∙ framed.5 in
+    let s0 : start + 0 ≡ start = omega in
+    let first : get_or (take d em) 0 0 < pss_limit bits =
+        omega (get_or-take0 d em 0 (omega (framed.4, sz, hv)), get_or-drop start opened 0 0,
+               ap (λ q. get_or opened q 0) s0, framed.6) in
+    (λ t.
+       let same : known.deref-5.result.now ≡ known.index-h.result.now = known.bytes_equal.ensures.value.0 t in
+       (start, framed, (known.takes.ensures.value.0 known.if-not-takes.is, framed.4, last, first, (salt, salted, sym h2 ∙ same ∙ parts.2))),
+     λ p.
+       let s_eq : p.0 ≡ start = omega (p.1.2, framed.2) in
+       let emsa = subst (λ q. EmsaPssVerifies hash msg (drop q opened) (bits - 1)) s_eq p.2 in
+       let salt0_eq : emsa.4.0 ≡ salt = salted-unique db hl emsa.4.0 salt emsa.4.1 salted in
+       known.bytes_equal.ensures.value.1
+         (h2 ∙ ap (λ s. hash_of hash (replicate 8 0 ++ (hash_of hash msg ++ s))) (sym salt0_eq)
+          ∙ emsa.4.2 ∙ sym parts.2))
+
+pub verify_pss-returns {𝓁} : verify_pss-returns-goal {𝓁}
+verify_pss-returns known =
+    let key = known.args.key.now in
+    let sig = known.args.signature.now in
+    let hash = known.args.hash in
+    let msg = known.args.message.now in
+    let opens = known.open.ensures.ok known.in-Ok.field-0 known.in-Ok.is in
+    let em = big_endian (key_len key) (rsavp1 key (of_big_endian sig)) in
+    let em_eq : known.deref.result.now ≡ em = known.deref.ensures.value ∙ opens.1 in
+    let bits_eq : known.bits.result ≡ key.0.bits = known.bits.ensures.value in
+    let iff = pss-iff key hash msg sig known.open.ensures.fit opens.0 in
+    let fwd : PssOpened hash msg known.deref.result.now known.bits.result → PssVerifies key hash msg sig =
+        λ p. iff.0 (subst (λ l. PssOpened hash msg l key.0.bits) em_eq
+                     (subst (λ b. PssOpened hash msg known.deref.result.now b) bits_eq p)) in
+    let back : PssVerifies key hash msg sig → PssOpened hash msg known.deref.result.now known.bits.result =
+        λ v. subst (λ b. PssOpened hash msg known.deref.result.now b) (sym bits_eq)
+               (subst (λ l. PssOpened hash msg l key.0.bits) (sym em_eq) (iff.1 v)) in
+    elim known.if-pss_opened.branch [
+      inl way ↦ (λ _. fwd (known.pss_opened.ensures.value.0 way.if-pss_opened.is), λ _. way.value-is)
+    | inr way ↦
+        (λ bad. absurd (grind_qf only (way.value-is, bad)),
+         λ v. absurd (false≢true (sym way.if-pss_opened.is ∙ known.pss_opened.ensures.value.1 (back v))))
+    ]

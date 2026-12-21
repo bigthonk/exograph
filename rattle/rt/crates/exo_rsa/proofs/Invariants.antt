@@ -9,7 +9,7 @@ from native.List use drop, get_elem?, take
 from Rattle.exo_rsa_rt.crate.given use
     emsa-bytes_equal-given, emsa-pkcs1v15_encoded-given, emsa-pss_salt-given,
     emsa-strip_leading_zeros-given, mgf1-given
-from Rattle.exo_rsa_rt.specs use clear_top, pkcs1_block, pss_limit, strip_zeros, xor_bytes
+from Rattle.exo_rsa_rt.specs use clear_top, hash_len, mgf1_blocks, pkcs1_block, pss_limit, strip_zeros, xor_bytes
 
 abbrev pub emsa-bytes_equal {𝓁} : emsa-bytes_equal-given {𝓁, _}
 emsa-bytes_equal = record {
@@ -79,6 +79,10 @@ emsa-strip_leading_zeros = record {
 
 abbrev pub mgf1 {𝓁} : mgf1-given {𝓁, _}
 mgf1 = record {
-  loop-out = λ now. length now.out ≤ now.len;
-  loop-j = λ now. length now.out ≤ now.len;
+  loop-counter = λ now.
+      (now.counter ≤ now.blocks)
+      × (now.blocks < 2 ^ 32)
+      × (now.blocks ≡ (now.len + hash_len now.hash - 1) / hash_len now.hash)
+      × (now.t ≡ mgf1_blocks now.hash now.seed.now now.counter);
+  loop-counter-measure = λ now. now.blocks - now.counter;
 }
