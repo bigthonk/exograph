@@ -226,8 +226,9 @@ length (see Differences).
     character boundaries (`strings_ascend`), paths ascend strictly, each file's symbols and sites
     name that file, a parent or enclosing symbol lies in the same file's block, sites ascend by
     `local_id` within a file, each site's targets ascend strictly (`targets_ok`), tiers are 2 to
-    4, and the string, file, symbol and site counts are below `NONE` (`Primary`'s `counts`,
-    which `Graph` does not keep). None of these is in `Graph`'s invariant or `build`'s contract.
+    4, and the string, file, symbol and site counts are below `NONE`. None of these is in
+    `Graph`'s invariant or `build`'s contract. `Primary`'s `counts` bounds the files, symbols and
+    sites but not the strings, and `Graph` does not keep it.
   - `decode` returns `finish` of the arrays, so `Ok(g)` needs `g`'s derived rows to be the ones
     `finish` computes. The derived rows are not pinned down that far: the order within the
     reverse, enclosing and `use` rows and `by_name`'s order are not stated (What the derived rows
@@ -383,8 +384,8 @@ the tests use none.
   (`text_cmp x.0 y.0 ≢ Greater`) with no answer.
 - `hlevel` does not prove `IsProp (a < b)` on `ℕ` by itself; `hlevel (le_prop)` does.
 - No lemma that a list of length `n` whose places `0 … n-1` hold known values equals the list
-  of those values, nor that `take e xs` is `take s xs` followed by `drop s (take e xs)`.
-  `proofs/Codec.antt` proves both (`of_gets_from`, `split_take`); `decode` needs the first for
+  of those values, nor that `take e xs` is `take s xs` followed by `drop s (take e xs)` when
+  `s ≤ e`. `proofs/Codec.antt` proves both (`of_gets_from`, `split_take`); `decode` needs the first for
   its counts and for each symbol and site record it reads as a run of words.
 - `==` on `&str` has no contract a proof can use: the default tactic proves neither direction of
   `a == b ↔ a.now ≡ b.now`. Comparing `as_bytes()` does have one, through
