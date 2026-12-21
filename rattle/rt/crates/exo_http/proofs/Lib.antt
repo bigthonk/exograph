@@ -11,6 +11,7 @@ pub mod Allowed
 pub mod Span
 pub mod Trim
 pub mod Room
+pub mod Leaves
 
 from Prim.Native.Nat use suc, zero, ◌^◌
 from RattleTyping.Ranges use length_in
