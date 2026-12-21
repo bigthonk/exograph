@@ -300,15 +300,14 @@ the build fail.
   same: the differential tests leave out each kind of object in turn.
 - `is_sealed` is new; it is crate-private.
 - `check` refuses a new pack whose index is not in id order ("the new pack's index is
-  not in id order"), and an object read back that does not hash to its entry's id ("an
-  object the mirror returns for a new entry that does not hash to the entry's id ("the
-  mirror's copy of <id>, a new object, does not hash to that id"; the store may return
-  an older copy from another pack or a loose file). Neither can happen unless
-  `index_pack` or the object store is wrong; the twin has neither, and with a corrupt
-  copy it would parse it instead. The second
-  costs one more SHA-1 over each new commit, tree and tag the walk reads (and a copy of
-  it, framed). No contract of `check` says that the two refusals are made (the
-  guards' results are not carried into a clause); the test
+  not in id order"), and an object the mirror returns for a new entry that does not
+  hash to the entry's id ("the mirror's copy of <id>, a new object, does not hash to
+  that id"). The store may return an older copy from another pack or a loose file.
+  Neither can happen unless `index_pack` or the object store is wrong. The twin has
+  neither check, and would parse a corrupt copy instead. The second costs one more
+  SHA-1 over each new commit, tree and tag the walk reads (and a framed copy of it).
+  No contract of `check` says that the two refusals are made (the guards' results are
+  not carried into a clause); the test
   `the_walk_refuses_an_unsorted_index_or_an_object_that_is_not_its_id` checks both.
 - The walk turns a pack entry's id into a git id with `Oid::from_bytes`, and fails with
   "a pack id that is not 20 bytes" if that gives none. It cannot happen (`exo_pack_rt`'s
@@ -350,8 +349,9 @@ the build fail.
   `merge_count`, the HEAD text and clone leftover checks, and
   `new_pack_order_and_object_ids_are_checked` (`in_order` on sorted, equal and unsorted
   entries, `position` in a small sorted pack and an empty one, keys before, between and
-  after the entries, and `names_object` against git's ids of the empty blob, `hello\n`
-  and the empty tree, and with the wrong kind or content), and
+  after the entries, and `names_object` against git's ids of the empty blob, `hello\n`,
+  a 12-byte blob (a two-digit length) and the empty tree, and with the wrong kind or
+  content), and
   `the_walk_refuses_an_unsorted_index_or_an_object_that_is_not_its_id` (`check` over a
   mirror whose loose object under one id holds another blob, written as a stored zlib
   stream: a sound entry passes, the wrong object and an unsorted index are refused).
@@ -455,6 +455,6 @@ bytes.
 ## Size
 
 The crate is 2,169 lines of library `.rt` (1,752 that are neither blank nor comments),
-375 of spec, 1,135 of proof and 2,384 of tests. The library is above the thousand
+375 of spec, 1,135 of proof and 2,391 of tests. The library is above the thousand
 lines `CONVENTIONS.md` asks for. If it grows, split the total core (`names`, `choose`,
 `text`, `merge_count`) from the IO shell.

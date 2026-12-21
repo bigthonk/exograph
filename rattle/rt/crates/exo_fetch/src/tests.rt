@@ -730,6 +730,11 @@ fn new_pack_order_and_object_ids_are_checked() {
         b"hello\n",
         id("ce013625030ba8dba906f756967f9e9ca394464a").as_bytes()
     ));
+    assert!(connect::names_object(
+        Kind::Blob,
+        b"hello world\n",
+        id("3b18e512dba79e4c8300dd08aeb37f8e728b8dad").as_bytes()
+    ));
     assert!(connect::names_object(Kind::Tree, b"", id("4b825dc642cb6eb9a060e54bf8d69288fbee4904").as_bytes()));
     assert!(!connect::names_object(Kind::Commit, b"", empty_blob.as_bytes()));
     assert!(!connect::names_object(Kind::Blob, b"hello", empty_blob.as_bytes()));
@@ -739,6 +744,7 @@ fn new_pack_order_and_object_ids_are_checked() {
 #[unconfined]
 #[partial]
 fn stored_zlib(body: &[u8]) -> Vec<u8> {
+    assert!(body.len() <= 0xffff, "one stored block holds at most 65535 bytes");
     let mut out = vec![0x78, 0x01, 0x01];
     let len = body.len() as u16;
     out.extend_from_slice(&len.to_le_bytes());
@@ -786,6 +792,7 @@ fn the_walk_refuses_an_unsorted_index_or_an_object_that_is_not_its_id() {
     };
     // A sound new pack passes: the object read back is its id.
     assert!(connect::check(&mut repo, &pack(&[&a]), &[a]).is_ok());
+    // A sorted index with nothing to read passes too (b's entry is never read).
     assert!(connect::check(&mut repo, &pack(&[&a, &b]), &[]).is_ok());
     // b's entry reads back "a", which is not b.
     match connect::check(&mut repo, &pack(&[&b]), &[b]) {
