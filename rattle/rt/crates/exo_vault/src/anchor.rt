@@ -17,8 +17,8 @@
 
 use crate::ids::Oid;
 use crate::model::{Anchor, CodeLoc, Fragment};
-use crate::scan::is_lower_hex_byte;
-use crate::text::{find_bytes, find_whitespace};
+use crate::scan::{byte_at, is_lower_hex_byte};
+use crate::text::{find_bytes, find_whitespace, space_end};
 
 /// The scheme every anchor starts with.
 pub const SCHEME: &str = "code://";
@@ -57,6 +57,7 @@ fn encode_into(text: &str, encode_hash: bool, out: &mut String) {
 #[total]
 fn hex_digit(b: u8) -> Option<u8>
     ensures { (v : ℕ) → result ≡ Some v → v < 16 }
+    ensures digit { result ≡ specs.hex_value b }
 {
     if b >= b'0' && b <= b'9' {
         Some(b - b'0')
@@ -70,12 +71,13 @@ fn hex_digit(b: u8) -> Option<u8>
 }
 
 /// The byte that the escape at `i` of `bytes` stands for, when `bytes[i]` is a `%`
-/// followed by two hex digits and at least one more byte. (An escape that ends the text
-/// stands for itself; an anchor's text never ends with one, since the commit follows.)
+/// followed by two hex digits (`specs.escape`). An escape that ends the text is decoded
+/// too: `i + 2 < len` is all the check asks.
 #[total]
 fn escape_at(bytes: &[u8], i: usize) -> Option<u8>
     requires { i < length bytes.now }
     ensures { (b : ℕ) → result ≡ Some b → i + 3 ≤ length bytes.now }
+    ensures escape { result ≡ specs.escape (drop i bytes.now) }
 {
     if bytes[i] != b'%' || i + 2 >= bytes.len() {
         return None;
@@ -88,7 +90,9 @@ fn escape_at(bytes: &[u8], i: usize) -> Option<u8>
 /// Reverses [`encode_into`]. A `%` that is not followed by two hex digits stands for
 /// itself. `None` when the decoded bytes are not UTF-8.
 #[total]
-fn decode(text: &str) -> Option<String> {
+fn decode(text: &str) -> Option<String>
+    ensures { result ≡ specs.decoded text.now }
+{
     match String::from_utf8(decode_bytes(text)) {
         Ok(decoded) => Some(decoded),
         Err(_) => None,
@@ -97,7 +101,9 @@ fn decode(text: &str) -> Option<String> {
 
 /// The bytes [`decode`] reads `text` as.
 #[total]
-fn decode_bytes(text: &str) -> Vec<u8> {
+fn decode_bytes(text: &str) -> Vec<u8>
+    ensures { result ≡ specs.decode text.now }
+{
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -144,58 +150,111 @@ fn decode_with_hashes(text: &str, base: usize) -> (Vec<u8>, Vec<(usize, usize)>)
     (out, hashes)
 }
 
+/// A run of ASCII digits, not empty (`specs.dec_digits`).
 #[total]
-fn all_digits(s: &str) -> bool {
-    if s.is_empty() {
+fn all_digits(bytes: &[u8]) -> bool
+    ensures { result ≡ specs.dec_digits bytes.now }
+{
+    if bytes.len() == 0 {
         return false;
     }
-    for &b in s.as_bytes() {
-        if !(b >= b'0' && b <= b'9') {
+    let mut i = 0;
+    while i < bytes.len() {
+        if !(bytes[i] >= b'0' && bytes[i] <= b'9') {
             return false;
         }
+        i += 1;
     }
     true
 }
 
 /// The number that a run of ASCII digits spells. `None` when `digits` is empty, holds
-/// anything else, or spells more than a `u32` holds.
+/// anything else, or spells more than a `u32` holds (`specs.number`).
 #[total]
-fn number(digits: &str) -> Option<u32> {
+fn number(digits: &[u8]) -> Option<u32>
+    ensures { result ≡ specs.number digits.now }
+{
     if !all_digits(digits) {
         return None;
     }
     let mut value = 0u32;
-    for &b in digits.as_bytes() {
+    let mut i = 0;
+    while i < digits.len() {
+        let b = digits[i];
         if !(b >= b'0' && b <= b'9') {
             return None;
         }
         value = value.checked_mul(10)?.checked_add((b - b'0') as u32)?;
+        i += 1;
     }
     Some(value)
 }
 
-/// `Some((first, last))` when `fragment` has the form of a line span: `L10` or `L10-L42`.
+/// Where the first `-L` of `bytes` starts, or its length when it has none
+/// (`specs.dash_l`).
 #[total]
-fn line_span(fragment: &str) -> Option<(u32, u32)> {
-    let rest = fragment.strip_prefix('L')?;
-    match rest.split_once("-L") {
-        Some((first, last)) => Some((number(first)?, number(last)?)),
-        None => {
-            let line = number(rest)?;
-            Some((line, line))
+fn dash_l(bytes: &[u8]) -> usize
+    ensures { result ≡ specs.dash_l bytes.now }
+    ensures bound { result ≤ length bytes.now }
+    ensures found { result < length bytes.now → result + 2 ≤ length bytes.now }
+{
+    let mut i = 0;
+    while i + 1 < bytes.len() {
+        if bytes[i] == b'-' && bytes[i + 1] == b'L' {
+            return i;
         }
+        i += 1;
+    }
+    bytes.len()
+}
+
+/// `Some((first, last))` when `fragment` has the form of a line span: `L10` or `L10-L42`
+/// (`specs.line_span`).
+#[total]
+fn line_span(fragment: &str) -> Option<(u32, u32)>
+    ensures { result ≡ specs.line_span fragment.now }
+{
+    let bytes = fragment.as_bytes();
+    if bytes.len() == 0 || bytes[0] != b'L' {
+        return None;
+    }
+    let rest = bytes.get(1..)?;
+    let d = dash_l(rest);
+    if d < rest.len() {
+        let first = number(rest.get(..d)?);
+        let last = number(rest.get(d + 2..)?);
+        match (first, last) {
+            (Some(first), Some(last)) => Some((first, last)),
+            _ => None,
+        }
+    } else {
+        let line = number(rest)?;
+        Some((line, line))
     }
 }
 
-/// True when `fragment` starts like a line span, whether or not its numbers are usable.
+/// True when `fragment` starts like a line span, whether or not its numbers are usable
+/// (`specs.looks_like_span`).
 #[total]
-fn looks_like_line_span(fragment: &str) -> bool {
-    match fragment.strip_prefix('L') {
-        None => false,
-        Some(rest) => match rest.split_once("-L") {
-            Some((first, last)) => all_digits(first) && all_digits(last),
-            None => all_digits(rest),
-        },
+fn looks_like_line_span(fragment: &str) -> bool
+    ensures { result ≡ specs.looks_like_span fragment.now }
+{
+    let bytes = fragment.as_bytes();
+    if bytes.len() == 0 || bytes[0] != b'L' {
+        return false;
+    }
+    let rest = match bytes.get(1..) {
+        Some(rest) => rest,
+        None => return false,
+    };
+    let d = dash_l(rest);
+    if d < rest.len() {
+        match (rest.get(..d), rest.get(d + 2..)) {
+            (Some(first), Some(last)) => all_digits(first) && all_digits(last),
+            _ => false,
+        }
+    } else {
+        all_digits(rest)
     }
 }
 
@@ -335,6 +394,7 @@ pub fn format_anchor(anchor: &Anchor) -> String {
 fn commit_marker(token: &str) -> Option<(usize, usize)>
     ensures { (m : _) → result ≡ Some m → (7 ≤ m.1) × (m.0 + 1 + m.1 ≤ length token.now) }
     ensures digits { (m : _) → result ≡ Some m → specs.all_digits (take m.1 (drop (m.0 + 1) token.now)) ≡ true }
+    ensures marker { result ≡ specs.commit_marker token.now }
 {
     let bytes = token.as_bytes();
     let mut at = bytes.len();
@@ -379,35 +439,33 @@ pub fn parse(text: &str, repo_ids: &[&str]) -> Option<Anchor>
     ensures { (a : _) → result ≡ Some a → a.fragment ≢ None → 1 ≤ length a.path }
     ensures commit { (a : _) → result ≡ Some a → specs.is_lower_hex a.commit ≡ true }
     ensures span { (a : _) (first last : ℕ) → result ≡ Some a → a.fragment ≡ Some (types.Lines first last) → (1 ≤ first) × (first ≤ last) }
+    ensures exact { result ≡ specs.parse_anchor (λ s. s.now) repo_ids.now text.now }
 {
-    let rest = text.strip_prefix(SCHEME)?;
-    let token_end = match find_whitespace(rest) {
-        Some(end) => end,
-        None => rest.len(),
-    };
-    let token = rest.get(..token_end)?;
+    if !starts_with_bytes(text.as_bytes(), SCHEME.as_bytes()) {
+        return None;
+    }
+    let rest = text.get(SCHEME.len()..)?;
+    let token = rest.get(..space_end(rest.as_bytes()))?;
     let (at, digits) = commit_marker(token)?;
     if digits > MAX_COMMIT_DIGITS {
         return None;
     }
     let body = token.get(..at)?;
-    let (location, fragment) = match body.split_once('#') {
-        Some((location, fragment)) => (location, Some(fragment)),
-        None => (body, None),
-    };
+    let hash = hash_at(body.as_bytes());
+    let location = body.get(..hash)?;
     let (repo, repo_known, path) = place_of(location, repo_ids)?;
-    let fragment = match fragment {
-        None => None,
-        Some(raw) => {
-            if path.is_empty() {
-                return None;
-            }
-            Some(fragment_of(raw)?)
+    let fragment = if hash < body.len() {
+        if path.is_empty() {
+            return None;
         }
+        Some(fragment_of(body.get(hash + 1..)?)?)
+    } else {
+        None
     };
+    let anchor = token.get(..at + 1 + digits)?;
+    let commit = String::from(anchor.get(at + 1..)?);
     let mut raw = String::from(SCHEME);
-    raw.push_str(token.get(..at + 1 + digits)?);
-    let commit = String::from(token.get(at + 1..at + 1 + digits)?);
+    raw.push_str(anchor);
     Some(Anchor {
         raw,
         repo,
@@ -418,13 +476,30 @@ pub fn parse(text: &str, repo_ids: &[&str]) -> Option<Anchor>
     })
 }
 
-/// True when a `/`-separated text has an empty segment: it is empty, starts or ends
-/// with `/`, or holds `//`.
+/// Where the first `#` of `bytes` is, or its length when it has none.
 #[total]
-fn has_empty_segment(location: &str) -> bool {
+fn hash_at(bytes: &[u8]) -> usize
+    ensures { result ≡ specs.upto (specs.starts (35 ∷ [])) bytes.now }
+    ensures bound { result ≤ length bytes.now }
+{
+    let mut i = 0;
+    while i < bytes.len() && bytes[i] != b'#' {
+        i += 1;
+    }
+    i
+}
+
+/// True when a `/`-separated text has an empty segment: it is empty, starts or ends
+/// with `/`, or holds `//` (`specs.empty_segment`).
+#[total]
+fn has_empty_segment(location: &str) -> bool
+    ensures { result ≡ specs.empty_segment true location.now }
+{
+    let bytes = location.as_bytes();
     let mut segment_start = true;
-    for &b in location.as_bytes() {
-        if b == b'/' {
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'/' {
             if segment_start {
                 return true;
             }
@@ -432,13 +507,23 @@ fn has_empty_segment(location: &str) -> bool {
         } else {
             segment_start = false;
         }
+        i += 1;
     }
     segment_start
 }
 
+/// The end of the run of `/` at `at` (`trim_start_matches('/')` from there).
 #[total]
-fn without_leading_slashes(s: &str) -> &str {
-    s.trim_start_matches('/')
+fn slashes_end(bytes: &[u8], at: usize) -> usize
+    requires { at ≤ length bytes.now }
+    ensures { (at ≤ result) × (result ≤ length bytes.now) }
+    ensures run { result ≡ specs.run_end specs.is_slash bytes.now at }
+{
+    let mut end = at;
+    while end < bytes.len() && bytes[end] == b'/' {
+        end += 1;
+    }
+    end
 }
 
 /// The end of the third `/`-separated segment of `bytes`, or its length when it has
@@ -446,62 +531,90 @@ fn without_leading_slashes(s: &str) -> &str {
 #[total]
 fn third_segment_end(bytes: &[u8]) -> usize
     ensures { result ≤ length bytes.now }
+    ensures segments { result ≡ specs.segments_end 3 bytes.now }
 {
     let mut slashes = 0usize;
-    for i in 0..bytes.len() {
+    let mut i = 0;
+    while i < bytes.len() {
         if bytes[i] == b'/' {
             slashes += 1;
             if slashes == 3 {
                 return i;
             }
         }
+        i += 1;
     }
     bytes.len()
 }
 
+/// True when `hay` starts with `needle` (`specs.starts`).
+#[total]
+fn starts_with_bytes(hay: &[u8], needle: &[u8]) -> bool
+    ensures { result ≡ specs.starts needle.now hay.now }
+{
+    let mut i = 0;
+    while i < needle.len() {
+        if i >= hay.len() || hay[i] != needle[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// The longest configured id that `location` starts with, whole segments only: the id
+/// is followed by `/` or by the end. Of two of the same length, the later.
+#[total]
+fn longest_id<'a>(location: &str, repo_ids: &[&'a str]) -> Option<&'a str>
+    ensures { result ≡ specs.longest_id (λ s. s.now) repo_ids.now location.now None }
+{
+    let bytes = location.as_bytes();
+    let mut best: Option<&'a str> = None;
+    let mut k = 0;
+    while k < repo_ids.len() {
+        let id = repo_ids[k];
+        let n = id.len();
+        if n > 0 && starts_with_bytes(bytes, id.as_bytes()) && (n == bytes.len() || byte_at(bytes, n, 0) == Some(b'/')) {
+            let longer = match best {
+                Some(b) => n >= b.len(),
+                None => true,
+            };
+            if longer {
+                best = Some(id);
+            }
+        }
+        k += 1;
+    }
+    best
+}
+
 /// The repository id, whether it is a configured one, and the path of an anchor, read
 /// from the raw text between `code://` and the fragment or the commit. `None` when they
-/// are not well-formed.
+/// are not well-formed (`specs.place_of`).
 #[total]
-fn place_of(location: &str, repo_ids: &[&str]) -> Option<(String, bool, String)> {
+fn place_of(location: &str, repo_ids: &[&str]) -> Option<(String, bool, String)>
+    ensures { result ≡ specs.place_of (λ s. s.now) repo_ids.now location.now }
+{
     let location = decode(location)?;
     if has_empty_segment(&location) {
         return None;
     }
-
-    // The longest configured id that the location starts with, whole segments only,
-    // and what follows it.
-    let mut known: Option<(&str, &str)> = None;
-    for &id in repo_ids {
-        if id.is_empty() {
-            continue;
+    let place = location.as_str();
+    let bytes = place.as_bytes();
+    match longest_id(place, repo_ids) {
+        Some(id) => {
+            let from = slashes_end(bytes, id.len());
+            Some((String::from(id), true, String::from(place.get(from..)?)))
         }
-        match location.strip_prefix(id) {
-            Some(after) => {
-                if after.is_empty() || after.starts_with('/') {
-                    let longer = match known {
-                        Some((best, _)) => id.len() >= best.len(),
-                        None => true,
-                    };
-                    if longer {
-                        known = Some((id, after));
-                    }
-                }
-            }
-            None => {}
-        }
-    }
-    match known {
-        Some((id, after)) => Some((String::from(id), true, String::from(without_leading_slashes(after)))),
         None => {
             // The end of the third segment, or of the text when it has fewer.
-            let end = third_segment_end(location.as_bytes());
-            let repo = location.get(..end)?;
-            if repo.is_empty() {
+            let end = third_segment_end(bytes);
+            if end == 0 {
                 return None;
             }
-            let path = String::from(without_leading_slashes(location.get(end..)?));
-            Some((String::from(repo), false, path))
+            let repo = place.get(..end)?;
+            let from = slashes_end(bytes, end);
+            Some((String::from(repo), false, String::from(place.get(from..)?)))
         }
     }
 }
@@ -511,6 +624,7 @@ fn place_of(location: &str, repo_ids: &[&str]) -> Option<(String, bool, String)>
 #[total]
 fn fragment_of(raw: &str) -> Option<Fragment>
     ensures { (first last : ℕ) → result ≡ Some (types.Lines first last) → (1 ≤ first) × (first ≤ last) }
+    ensures exact { result ≡ specs.fragment_of raw.now }
 {
     if raw.is_empty() {
         return None;
