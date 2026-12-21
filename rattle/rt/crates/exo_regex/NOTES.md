@@ -27,7 +27,7 @@ lowered tree (`show.rt`).
 |---|---|---|
 | `src/lib.rt` | plain, contracts on the search methods, `Match`, `find_iter` | the public API, as in the twin |
 | `src/compile.rt` | plain, contracts | the Thompson construction, `first_bytes`, the ASCII table |
-| `src/vm.rt` | plain, contracts | the Pike VM: `search`, `add_thread`, the thread sets, assertions, class lookup |
+| `src/vm.rt` | plain, contracts | the Pike VM: `search`, `search_counted`, `add_thread`, the thread sets, assertions, class lookup |
 | `src/utf8.rt` | plain, contracts | `decode`, `decode_before`, `is_continuation`, `next_boundary` |
 | `src/ranges.rt` | plain, contracts | binary searches over range tables and `(start, id)` partitions |
 | `src/word.rt` | plain, contracts | `is_word`, `is_word_ascii`, the general-category bits, from the tables |
@@ -40,12 +40,13 @@ lowered tree (`show.rt`).
 | `src/show.rt` | Rust | `Debug` for `Hir`, `Look` and the syntax tree's node types, `PartialEq` for `Hir`, `Lowered` and the node types, written out as the derives would |
 | `src/{error,tables}.rt` | Rust | the twin's files (`error.rt` without the three constructors, and with `Error`'s fields `pub(crate)`) |
 | `src/tests.rt`, `src/tests/*.rt` | Rust | the twin's tests, and `differential.rt` |
-| `specs/Lib.antt` | | `unmarked`, `AllIn` (the matcher); `hir_size`, `Step`, `Closed`, `Compiled` (the compiler); `matches_left` (`find_iter`); `ast_size`, `bracketed_size`, `ClassesBelow` (the lowering); `Moved`, `Advances`, `left` (the parser); `lead_width`, `AllBoundaries` (boundaries) |
+| `specs/Lib.antt` | | `unmarked`, `AllIn`, `Fits`, `Fitted` (the matcher); `hir_size`, `Step`, `Closed`, `Compiled` (the compiler); `matches_left` (`find_iter`); `ast_size`, `bracketed_size`, `ClassesBelow` (the lowering); `Moved`, `Advances`, `left` (the parser); `lead_width`, `AllBoundaries` (boundaries) |
 | `proofs/Invariants.antt` | | every loop invariant and measure, and the recursion's sizes |
-| `proofs/Lib.antt` | | the tactic's rule set, the matcher's lemmas, four answers to open goals |
+| `proofs/Lib.antt` | | the tactic's rule set, the matcher's lemmas, five answers to open goals |
 | `proofs/Compile.antt` | | the compiler's lemmas (sizes, `Step` is a preorder, patching) and one answer |
 | `proofs/Classes.antt` | | `ClassesBelow` only grows with the count, and holds of collected parts |
 | `proofs/Utf8.antt` | | in UTF-8 text a character that starts at a boundary ends at one; two answers |
+| `proofs/Work.antt` | | the work bound's arithmetic: `unmarked ≤ length`, a step's room, `resize`'s length |
 
 Changes from the twin's code, none of them visible from outside:
 
@@ -112,6 +113,12 @@ Changes from the twin's code, none of them visible from outside:
 - `Error::new`, `with_aux` and `limit` moved from `error.rt` to `raise.rt`, plain and
   `#[total]`, so that the lowering and `with_config` can build errors; `ErrorInner` is
   `pub(crate)` for it. The error text is unchanged.
+- `search` is `search_counted` without the count: `search_counted` adds up the turns of
+  every loop of the search (a `saturating_add` per turn), and `add_thread` returns its
+  own turns for it. The matches are the same. `reset` now gives a list exactly one mark
+  per instruction of the program, where it only ever grew the marks (a scratch that
+  served a larger program kept its longer marks); a mark past the program goes with an
+  instruction index past it, which `insts.get` refuses anyway, so only memory differs.
 - `Match` holds `start ≤ end` as a ghost field, which is what lets `len` subtract.
 - `count_matches` is new: the number of matches of `find_iter`, as a total function.
 - Tests that call the twin (an unconfined crate) or read the clock are `#[unconfined]`.
@@ -130,24 +137,42 @@ Changes from the twin's code, none of them visible from outside:
    `Regex::new`, `with_config`, `as_str`, `program_len`, every method of
    `RegexBuilder`, `parse`, `parse_with`, `lower` and `lower_with`. Neither building a
    regex nor searching with it can hang or abort, whatever the pattern and the text.
-2. **No catastrophic backtracking.** There is no backtracking to bound. The measures in
-   `proofs/Invariants.antt` prove the two halves of the linear-time argument:
-   - `add_thread` (the closure over empty moves): measure
-     `2 × unmarked + length stack`, where `unmarked` counts the instructions not yet in
-     the thread list. Each turn pops the stack, and either finds the instruction present
-     (the measure drops by 1) or marks it (drops by 2) and pushes at most two. So one
-     closure takes at most `2 × marks + 1` turns, `marks` being the size of the largest
-     program the scratch has served.
-   - `search`: the outer loop's measure is `length bytes - at`; each time round the
-     position moves forward by at least one byte (the skip loop never moves back). So at
-     most `length text + 1` steps.
+2. **Linear time: the work of a search is a number, and it is bounded.**
+   `vm::search_counted` returns, beside the match, the number of turns that every loop
+   of the search took, those of every `add_thread` closure included (a `saturating_add`
+   per turn, so the count stops at `usize::MAX`, which it can reach only where the bound
+   is past it), and ensures
+   `work ≤ (length text + 1) × (6 × length program.insts + 3)`. There is no
+   backtracking: each byte the search moves over costs at most `6 × instructions + 3`
+   turns. The parts:
+   - **One thread per instruction.** `specs.Fits t` is
+     `length t.pcs + unmarked t.generation t.marks ≤ length t.marks`: a thread is only
+     added when its instruction is marked, which lowers `unmarked` by one. `reset` and
+     `clear` ensure it (with an empty list) and that the list has one mark per
+     instruction; `add_thread` keeps it and the number of marks. So a list never holds
+     more threads than the program has instructions. This needs no fact about stale
+     marks: a mark that wrongly equalled the new generation would only stop a thread
+     from being added.
+   - **A closure's turns.** `add_thread` ensures
+     `turns + 2 × unmarked new ≤ 2 × unmarked old + length stack + 1` (and an empty
+     stack after): each turn pops the stack, and either finds the instruction present or
+     marks it and pushes at most two. Its measure is `2 × unmarked + length stack`.
+   - **A step's turns.** One turn of the outer loop, one of the skip loop where it stops
+     (a skipped byte costs one more, which that byte's room covers), at most `2 × instructions + 1` for
+     the new attempt, and for the threads at most one turn each plus their closures,
+     which together mark at most every instruction of the next list once: at most
+     `4 × instructions`. The loop over the threads carries
+     `work + 2 × unmarked next ≤ at × K + 4 × instructions + 3 + 2 × i` (with
+     `K = 6 × instructions + 3`); the outer loop carries `work ≤ at × K`, and a move by at
+     least one byte leaves room for the next step (`mul-step`).
    - `decode_before`: at most three steps back; the binary searches: `hi - lo`.
 
-   That all closures of one step together cost `O(instructions)` (at most one thread
-   per instruction) is the argument, not a theorem: it rests on `clear` making every
-   mark stale, which is tested (also across the wrap of the generation counter) and not
-   proved. So the proved statement is termination with these bounds per loop, not a
-   total work count; see "Open goals".
+   The number counts loop turns. Each turn does a bounded amount of work (decoding a
+   character, an assertion, a class lookup by binary search), which is argued and not
+   counted; so is `reset`, which sizes the marks once per search, and a wrap of the
+   generation counter, which clears them once every `2^32` steps. A test runs
+   `search_counted` on pathological patterns and finds the work within the bound, and
+   about a third of it for `(?:a?){30}a{30}` on 29 bytes and `(a|aa)*b` on 300.
 3. **Match offsets.** `vm::search` ensures that a result `(s, e)` has
    `start ≤ s ≤ e ≤ length text`; `find_at` and `find_at_with` ensure the same of the
    returned `Match`, and `find` that `start ≤ end ≤ length text`. The proof carries `AllIn start at` over both
@@ -241,7 +266,10 @@ its `limit` clause. A search that does not check that it starts at a boundary, a
 `decode` that gives a two-byte character a width of 3, fail at the boundary answer and at
 `decode`'s `lead` clause. A planted change of behaviour (`$` under `m` before `\r` instead of `\n`)
 fails the differential tests. So does a wrap of the generation counter that skips
-resetting the marks.
+resetting the marks. For the work bound, a thread loop that counts two turns for one
+fails at the thread loop's invariant (`threads-preserved-4`), an `add_thread` that
+counts two turns for one fails at its walk invariant, and an `add_thread` that adds each
+thread twice fails at `Fits`.
 
 ## Agreement with the Rust twin
 
@@ -272,7 +300,8 @@ reused across all the patterns of a test, large and small, as the server reuses 
 - pathological patterns (`(a+)+b`, `(a*)*b`, `(?:a?){30}a{30}`, ...) on a 3,001-byte text,
   with `find_iter`, `is_match` and `find_at_with` at every 37th offset and the last 40.
 
-The twin's own tests (`tests/{cases,engine,syntax,unicode}.rt`) run here unchanged.
+The twin's own tests (`tests/{cases,engine,syntax,unicode}.rt`) run here unchanged;
+`engine.rt` adds one, the work bound's (property 2).
 
 ## Open goals and what is not proved
 
@@ -280,13 +309,12 @@ The twin's own tests (`tests/{cases,engine,syntax,unicode}.rt`) run here unchang
   is the right one (leftmost-first, as a backtracking engine would find it). That needs a
   specification of `Hir` matching and of backtracking order; the differential tests stand
   in for it, as the twin's notes already say (property 7 there).
-- **An explicit work bound.** The measures prove termination and give the per-closure
-  bound above, but no contract states the total work of a search as a number (that would
-  need a ghost step counter and the invariant `length pcs + unmarked ≡ length marks`,
-  which in turn needs every mark below the generation as a type invariant of `Threads`).
 - **The thread set as a set.** That `contains` after `clear` is false for every
   instruction (every mark is below the new generation) is tested, not proved; it decides
-  which threads run, not whether the search ends.
+  which threads run, not whether the search ends nor how long it takes (property 2
+  does not need it).
+- **The cost of a turn.** The work bound counts loop turns; that each turn costs a
+  bounded time (property 2) is argued, as are the costs of `reset` and of the wrap.
 - **Boundaries from `find_iter`.** `Matches::next` returns the same matches as
   `find_at`, but `Iterator::next`'s clauses are the trait's, so the boundary clause
   is not restated there.
@@ -327,9 +355,9 @@ a series of pull requests, each after the previous one merges:
 2. (#102) `hir.rt`, `class.rt`, `unicode.rt`, `ast.rt`: lowering total over the
    syntax tree, with every class index in range.
 3. (#107) `parse.rt`: the parser total, and with it `lower_with` and `Regex::new`.
-4. (this one) Matches start and end on character boundaries.
-5. An explicit work bound: one thread per instruction (`Threads`' marks as an
-   invariant), and the total work of a search as a number.
+4. (#115) Matches start and end on character boundaries.
+5. (this one) The work bound: one thread per instruction (`specs.Fits`), and the total
+   work of a search as a number (`search_counted`).
 6. A spec of `Hir` matching, and the matcher's result against it.
 
 ## Rattle library gaps met
@@ -340,7 +368,10 @@ a series of pull requests, each after the previous one merges:
   `proofs/Lib.antt` take the facts by hand, with `prove!` in the body to state them.
 - No library lemma says that every element of `xs ++ [x]` is in a range when those of
   `xs` are, nor counts the elements that differ from a value; `all_in-push`,
-  `all_in-widen` and `unmarked-set` are proved here.
+  `all_in-widen` and `unmarked-set` are proved here. Nor does one give the length of a
+  vector after `resize` (`resize-length`, through `AreClones`).
+- Rattle has no ghost local variables, so the work of a search is a real counter
+  (`search_counted`'s second result) rather than a ghost one.
 - `char::is_ascii_alphanumeric` was not used in plain code (written as comparisons), to
   keep `word.rt` independent of the library's Unicode tables.
 - A dialect function, even a constructor such as `Error::limit` was, can't be called
@@ -365,11 +396,11 @@ Counted with `wc -l`, comments included.
 
 | | lines |
 |---|---|
-| plain Rattle: `parse` 1,576, `hir` 597, `vm` 431, `lib` 421, `compile` 404, `ast` 390, `class` 348, `unicode` 236, `utf8` 138, `word` 70, `ranges` 45, `raise` 31 | 4,687 |
+| plain Rattle: `parse` 1,576, `hir` 597, `vm` 504, `lib` 422, `compile` 404, `ast` 390, `class` 348, `unicode` 236, `utf8` 138, `word` 70, `ranges` 45, `raise` 31 | 4,761 |
 | dialect code: `tables` 1,226 (generated), `error` 360, `show` 300 | 1,886 |
-| tests: the twin's 3,239 (1,723 generated) and `differential.rt` 399 | 3,638 |
-| specs (`specs/Lib.antt`) | 200 |
-| proofs (`proofs/Invariants.antt` 361, `proofs/Compile.antt` 164, `proofs/Lib.antt` 121, `proofs/Utf8.antt` 76, `proofs/Classes.antt` 44) | 766 |
+| tests: the twin's 3,277 (1,723 generated, 38 added) and `differential.rt` 399 | 3,676 |
+| specs (`specs/Lib.antt`) | 213 |
+| proofs (`proofs/Invariants.antt` 375, `proofs/Lib.antt` 220, `proofs/Compile.antt` 164, `proofs/Utf8.antt` 76, `proofs/Classes.antt` 44, `proofs/Work.antt` 38) | 917 |
 
 A proved build of the crate and its tests, with Rattle's standard library already built,
 takes about 60 to 80 seconds on four cores; a `.dev` recheck about 30 seconds. The tests run

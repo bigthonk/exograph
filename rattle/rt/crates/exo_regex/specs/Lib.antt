@@ -12,7 +12,8 @@ from Rattle.exo_regex_rt.types use
     hir-Hir-list-nil, compile-Compiler, Match, Match-Type, Matches, ast-Ast, ast-Ast-list,
     ast-Ast-list-nil, ast-Ast-list-cons, ast-Repetition, ast-Group, Alternation, ast-Repetition::make,
     ast-Group::make, ast-ClassBracketed, make, ast-ClassSetNode, ast-ClassSetItem,
-    ast-ClassSetItem-list, ast-ClassSetItem-list-nil, ast-ClassSetItem-list-cons, parse-Parser
+    ast-ClassSetItem-list, ast-ClassSetItem-list-nil, ast-ClassSetItem-list-cons, parse-Parser,
+    vm-Scratch, vm-Threads
 
 -- The number of instructions whose mark is not the current generation `g`: those not
 -- yet in a thread list. Adding a thread lowers it by one, so twice it plus the size of
@@ -20,6 +21,18 @@ from Rattle.exo_regex_rt.types use
 abbrev pub unmarked : ℕ → List ℕ → ℕ
 unmarked _ [] = 0
 unmarked g (x ∷ rest) = cond (eqb x g) 0 1 + unmarked g rest
+
+-- A thread list holds no more threads than it has marks set: one thread per instruction
+-- at most, since each thread's instruction is marked when it is added.
+abbrev pub Fits : vm-Threads → Type 0
+Fits t = length t.pcs + unmarked t.generation t.marks ≤ length t.marks
+
+-- Both thread lists of a search fit in their marks, with one mark per instruction of a
+-- program of `size` instructions, and the stack is empty between closures.
+abbrev pub Fitted : ℕ → vm-Scratch → Type 0
+Fitted size scratch = Fits scratch.current × Fits scratch.next
+    × (length scratch.current.marks ≡ size) × (length scratch.next.marks ≡ size)
+    × (scratch.stack ≡ [])
 
 -- Every element of `xs` lies in `lo..=hi`: where the threads of a search started.
 abbrev pub AllIn : ℕ → ℕ → List ℕ → Type 0

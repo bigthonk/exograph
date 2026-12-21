@@ -1,0 +1,38 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Work ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, [], cond, eqb, length, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌<◌
+from native.List use length-append, length-replicate, length-take, replicate, take
+from native.Nat use add-mul, mul-le-mul_right
+from Rattle.core.specs.Traits.Clone use AreClones, Appends, Relation
+from Rattle.exo_regex_rt.specs use unmarked
+
+-- At most every mark is unset.
+pub unmarked-le : (g : ℕ) (xs : List ℕ) → unmarked g xs ≤ length xs
+unmarked-le g [] = grind
+unmarked-le g (x ∷ rest) = grind (unmarked-le g rest)
+
+-- Moving forward by at least one byte leaves room for one more step's work.
+pub mul-step : (a b k : ℕ) → a < b → a * k + k ≤ b * k
+mul-step a b k less =
+  let more : (a + 1) * k ≤ b * k = mul-le-mul_right k (omega (less)) in
+  let spread : (a + 1) * k ≡ a * k + 1 * k = add-mul a 1 k in
+  omega (more, spread)
+
+-- Clones are as many as their originals.
+pub clones-length : {A : Type 0} (R : Relation A) (xs ys : List A) → AreClones R xs ys
+    → length ys ≡ length xs
+clones-length R [] [] same = grind
+clones-length R [] (y ∷ ys) bad = absurd bad
+clones-length R (x ∷ xs) [] bad = absurd bad
+clones-length R (x ∷ xs) (y ∷ ys) same = grind (clones-length R xs ys same.1)
+
+-- `Vec::resize` leaves the vector as long as it was asked for.
+pub resize-length : {A : Type 0} (R : Relation A) (xs ys : List A) (n : ℕ) (v : A)
+    → Appends R (take n xs) (replicate (n - length xs) v) ys → length ys ≡ n
+resize-length R xs ys n v appended =
+  let counted = clones-length R (replicate (n - length xs) v) appended.0 appended.1 in
+  let whole : length ys ≡ length (take n xs) + length appended.0 =
+    rw appended.2 (length-append (take n xs) appended.0) in
+  grind (counted, whole, length-take n xs, length-replicate (n - length xs) v)

@@ -5,7 +5,7 @@
 //! threads, at most one per instruction, in order of priority. A step moves every
 //! thread over one character. Since a list never holds more threads than the program
 //! has instructions, a search takes at most (length of the text + 1) steps of
-//! (number of instructions) work each: time is linear in the text whatever the
+//! O(number of instructions) work each: time is linear in the text whatever the
 //! pattern, and nothing backtracks.
 //!
 //! The match reported is the leftmost one and, among those, the one a backtracking
@@ -13,13 +13,13 @@
 //! them, and when a thread matches, the threads after it are dropped.
 //!
 //! Plain Rattle. Every function here is `#[total]`: no panic and no index out of range
-//! on any program and any text, and every loop ends. The measures in
-//! `proofs/Invariants.antt` prove the two halves of the linear-time argument: one
-//! closure (`add_thread`) takes at most `2 × marks + 1` turns, because each turn either
-//! pops the stack or marks one more instruction as present, and the outer loop moves
-//! forward by at least one byte each time round. That a step then costs
-//! `O(instructions)` in all (one thread per instruction) rests on `clear` making every
-//! mark stale, which is tested and not proved (NOTES.md, "Open goals").
+//! on any program and any text, and every loop ends. The time bound is a theorem:
+//! `search_counted` counts the turns of every loop of a search, `add_thread`'s included,
+//! and ensures that they are at most `(length of the text + 1) × (6 × instructions + 3)`.
+//! A list holds at most one thread per instruction (`specs.Fits`: each thread's
+//! instruction was marked when it was added), one closure takes at most one turn more
+//! than twice the marks it sets, and the outer loop moves forward by at least one byte
+//! each time round.
 
 use crate::compile::{Inst, Program};
 use crate::hir::Look;
@@ -92,10 +92,12 @@ impl Threads {
         }
     }
 
-    /// Empties the set: the next generation, and every mark below it after a wrap.
+    /// Makes every instruction absent: the next generation, and every mark below it
+    /// after a wrap. The lists of threads stay; `reset` and `clear` empty them first.
     #[total]
     fn advance(&mut self)
         ensures keeps { (self.new.pcs ≡ self.old.pcs) × (self.new.starts ≡ self.old.starts) }
+        ensures marks { length self.new.marks ≡ length self.old.marks }
     {
         if self.generation == u32::MAX {
             let size = self.marks.len();
@@ -107,14 +109,15 @@ impl Threads {
         }
     }
 
-    /// Empties the set and makes room for `size` instructions.
+    /// Empties the set and makes it a set of `size` instructions: one mark each.
     #[total]
     fn reset(&mut self, size: usize)
         ensures empty { (self.new.pcs ≡ []) × (self.new.starts ≡ []) }
+        ensures fits { specs.Fits self.new × (length self.new.marks ≡ size) }
     {
         self.pcs.clear();
         self.starts.clear();
-        if self.marks.len() < size {
+        if self.marks.len() != size {
             self.marks.resize(size, 0);
         }
         self.advance();
@@ -123,6 +126,7 @@ impl Threads {
     #[total]
     fn clear(&mut self)
         ensures empty { (self.new.pcs ≡ []) × (self.new.starts ≡ []) }
+        ensures fits { specs.Fits self.new × (length self.new.marks ≡ length self.old.marks) }
     {
         self.pcs.clear();
         self.starts.clear();
@@ -204,6 +208,9 @@ fn class_contains(program: &Program, index: usize, c: char) -> bool {
 
 /// Adds the thread at `pc` and every thread reachable from it without consuming a
 /// character, in priority order. `stack` is empty on entry and on return.
+///
+/// Returns the number of turns taken: at most one more than the stack held on entry,
+/// plus twice the number of instructions it marked.
 #[total]
 fn add_thread(
     insts: &[Inst],
@@ -212,7 +219,7 @@ fn add_thread(
     pc: usize,
     start: usize,
     context: &Context,
-)
+) -> usize
     ensures starts {
         (lo hi : ℕ) → specs.AllIn lo hi threads.old.starts → lo ≤ start → start ≤ hi
         → specs.AllIn lo hi threads.new.starts
@@ -225,9 +232,21 @@ fn add_thread(
         (text : List ℕ) → specs.AllBoundaries text threads.old.starts → specs.IsBoundary text start
         → specs.AllBoundaries text threads.new.starts
     }
+    ensures fits {
+        (specs.Fits threads.old → specs.Fits threads.new)
+        × (length threads.new.marks ≡ length threads.old.marks)
+        × (threads.new.generation ≡ threads.old.generation)
+    }
+    ensures work {
+        (result + 2 * specs.unmarked threads.new.generation threads.new.marks
+            ≤ 2 * specs.unmarked threads.old.generation threads.old.marks + length stack.old + 1)
+        × (stack.new ≡ [])
+    }
 {
+    let mut turns: usize = 0;
     stack.push(pc);
     'walk: while let Some(pc) = stack.pop() {
+        turns = turns.saturating_add(1);
         let generation = threads.generation;
         let mark = match threads.marks.get(pc) {
             Some(mark) => *mark,
@@ -261,6 +280,7 @@ fn add_thread(
             Inst::Fail => {}
         }
     }
+    turns
 }
 
 #[total]
@@ -297,15 +317,46 @@ pub(crate) fn search(
         (s e : ℕ) → result ≡ Some (s, e) → specs.IsBoundary text.now s × specs.IsBoundary text.now e
     }
 {
+    let (found, _work) = search_counted(program, scratch, text, start, earliest);
+    found
+}
+
+/// `search`, and the work it took: the number of turns of all its loops, those of
+/// `add_thread` included (or `usize::MAX` if that is less).
+///
+/// The work is at most `(length of the text + 1) × (6 × instructions + 3)`: linear in
+/// the text whatever the pattern. Each byte the search moves over costs at most
+/// `6 × instructions + 3`: one turn of the outer loop, one turn of the skip loop that
+/// stops (each byte it skips costs one turn more), at most `2 × instructions + 1` turns
+/// to add the new attempt, and at most `4 × instructions` for the threads, since there
+/// is at most one thread per instruction and `add_thread` marks each instruction in a
+/// list at most once. The count saturates only if the bound is past `usize::MAX`.
+#[total]
+pub(crate) fn search_counted(
+    program: &Program,
+    scratch: &mut Scratch,
+    text: &str,
+    start: usize,
+    earliest: bool,
+) -> (Option<(usize, usize)>, usize)
+    ensures offsets {
+        (s e : ℕ) → result.0 ≡ Some (s, e) → (start ≤ s) × (s ≤ e) × (e ≤ length text.now)
+    }
+    ensures boundaries {
+        (s e : ℕ) → result.0 ≡ Some (s, e)
+        → specs.IsBoundary text.now s × specs.IsBoundary text.now e
+    }
+    ensures work { result.1 ≤ (length text.now + 1) * (6 * length program.now.insts + 3) }
+{
     text_is_utf8(text);
     let bytes = text.as_bytes();
     if start > bytes.len() {
-        return None;
+        return (None, 0);
     }
     match bytes.get(start) {
         Some(b) => {
             if is_continuation(*b) {
-                return None;
+                return (None, 0);
             }
         }
         None => {}
@@ -318,10 +369,12 @@ pub(crate) fn search(
     scratch.next.reset(size);
     scratch.stack.clear();
     let mut matched: Option<(usize, usize)> = None;
+    let mut work: usize = 0;
     let mut at = start;
     let mut context = context_at(bytes, at);
     'step: loop {
         let step_at = at;
+        work = work.saturating_add(1);
         if scratch.current.pcs.is_empty() {
             if matched.is_some() {
                 break 'step;
@@ -333,6 +386,7 @@ pub(crate) fn search(
                 // No thread is alive: go to the next place a match can start.
                 let from = at;
                 'skip: while at < bytes.len() {
+                    work = work.saturating_add(1);
                     let b = bytes[at];
                     let candidate = match program.first_bytes.get(b as usize) {
                         Some(flag) => *flag,
@@ -344,6 +398,7 @@ pub(crate) fn search(
                     at += 1;
                 }
                 if at >= bytes.len() {
+                    prove! { work ≤ (length bytes.now + 1) * (6 * size + 3) };
                     break 'step;
                 }
                 if at != from {
@@ -351,10 +406,19 @@ pub(crate) fn search(
                 }
             }
         }
-        prove! { (step_at ≤ at) × (at ≤ length bytes.now) × specs.IsBoundary bytes.now at };
+        prove! {
+            (step_at ≤ at) × (at ≤ length bytes.now) × specs.IsBoundary bytes.now at
+            × (work ≤ step_at * (6 * size + 3) + 2 + (at - step_at))
+        };
+        // The bytes skipped cost no more than the steps they save.
+        prove! {
+            (work ≤ at * (6 * size + 3) + 2)
+            × (at * (6 * size + 3) + (6 * size + 3) ≤ (length bytes.now + 1) * (6 * size + 3))
+        };
         if matched.is_none() {
             // A new attempt starting here, after every attempt that started earlier.
-            add_thread(insts, &mut scratch.current, &mut scratch.stack, 0, at, &context);
+            let turns = add_thread(insts, &mut scratch.current, &mut scratch.stack, 0, at, &context);
+            work = work.saturating_add(turns);
         }
         let (c, width) = match decode_next(bytes, at) {
             Some((c, width)) => (Some(c), width),
@@ -376,6 +440,7 @@ pub(crate) fn search(
             }
         };
         'threads: for i in 0..scratch.current.pcs.len() {
+            work = work.saturating_add(1);
             let pc = match scratch.current.pcs.get(i) {
                 Some(pc) => *pc,
                 None => continue 'threads,
@@ -393,7 +458,7 @@ pub(crate) fn search(
                 Inst::Match => {
                     matched = Some((thread_start, at));
                     if earliest {
-                        return matched;
+                        return (matched, work);
                     }
                     // Threads after this one are of lower priority.
                     break 'threads;
@@ -409,7 +474,7 @@ pub(crate) fn search(
                 Inst::Fail => false,
             };
             if consumed {
-                add_thread(
+                let turns = add_thread(
                     insts,
                     &mut scratch.next,
                     &mut scratch.stack,
@@ -417,15 +482,23 @@ pub(crate) fn search(
                     thread_start,
                     &next_context,
                 );
+                work = work.saturating_add(turns);
             }
         }
+        // At most one thread per instruction, and each instruction marked at most once.
+        prove! { work ≤ at * (6 * size + 3) + (6 * size + 3) };
         if width == 0 {
             break 'step;
         }
+        prove! { (at < next_at) × (next_at ≤ length bytes.now) };
+        prove! {
+            (work ≤ next_at * (6 * size + 3))
+            × (next_at * (6 * size + 3) + (6 * size + 3) ≤ (length bytes.now + 1) * (6 * size + 3))
+        };
         at = next_at;
         context = next_context;
         std::mem::swap(&mut scratch.current, &mut scratch.next);
         scratch.next.clear();
     }
-    matched
+    (matched, work)
 }

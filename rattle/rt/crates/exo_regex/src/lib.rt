@@ -155,8 +155,9 @@ impl Regex {
         self.pattern.as_str()
     }
 
-    /// The number of instructions of the compiled program. A search does at most this
-    /// much work per character of the text.
+    /// The number of instructions of the compiled program. A search does work in
+    /// proportion to it per byte of the text: at most `6 × program_len + 3` loop turns
+    /// (`vm::search_counted`).
     #[total]
     pub fn program_len(&self) -> usize {
         self.program.insts.len()

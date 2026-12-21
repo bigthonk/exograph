@@ -3,23 +3,27 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Classes
 pub mod Utf8
 pub mod Compile
+pub mod Work
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    Bool, List, None, Some, [], cond, eqb, false, inl, inr, length, true, ℕ, ◌+◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌,
-    ◌≤◌, ◌<◌
+    Bool, List, None, Some, [], cond, eqb, false, inl, inr, length, true, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌++◌, ◌∷◌,
+    ◌≡◌, ◌≢◌, ◌≤◌, ◌<◌
 from Rattle.core.specs.Lemmas.Auto use with_elements
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
-from native.List use get_elem?, length-append, set, set_of_length-le, take, take-append_of_le, take-length
+from native.List use get_elem?, length-append, length-set, length-take_of_le, set, set_of_length-le, take, take-append_of_le, take-length
+from native.Nat use mod-eq_of_lt
+from RattleLanguage.Target use address_space
+from Rattle.exo_regex_rt.crate.proofs.Work use mul-step, resize-length, unmarked-le
 from Rattle.exo_regex_rt.crate.proofs.Utf8 use all_boundaries-nil, all_boundaries-push, boundary-after, boundary-at
 from Rattle.exo_regex_rt.crate.proofs.Classes use list_below-at, list_below-back, list_below-mono, list_below-push, below-mono
 from Rattle.exo_regex_rt.crate.proofs.Compile use
     ast_sizes-at, ast_sizes-back, item_sizes-at, item_sizes-back, sizes-at, sizes-back, unseen-set, within-push, within-widen, step-patched, step-pushed, step-refl, step-same, step-trans, targets-mono
-from std.Path use sym, ◌∙◌
+from std.Path use refl, sym, ◌∙◌
 from Rattle.exo_regex_rt.specs use AllIn, unmarked
 from Rattle.exo_regex_rt.crate.needs use
-    vm-add_thread-walk-preserved-4-goal, vm-search-threads-init-goal, vm-search-threads-preserved-4-goal,
-    vm-search-prove-goal
+    vm-add_thread-walk-preserved-4-goal, vm-search_counted-threads-init-goal, vm-search_counted-threads-preserved-4-goal,
+    vm-search_counted-prove-goal, vm-search_counted-prove-7-goal
 
 -- Marking an unmarked instruction leaves one fewer unmarked.
 pub unmarked-set : (g : ℕ) (xs : List ℕ) (i v : ℕ) → get_elem? xs i ≡ Some v → v ≢ g
@@ -46,12 +50,55 @@ pub ruleset default_tactic =
   (with_elements, unmarked-set, all_in-nil, all_in-push, all_in-widen, take-length, set_of_length-le,
    ast_sizes-at, ast_sizes-back, item_sizes-at, item_sizes-back, sizes-at, sizes-back, unseen-set, within-push, within-widen, step-refl, step-same, step-pushed, step-patched, step-trans, targets-mono,
    below-mono, list_below-mono, list_below-push, list_below-at, list_below-back,
-   all_boundaries-nil, all_boundaries-push)
+   all_boundaries-nil, all_boundaries-push, unmarked-le)
 
 pub vm-add_thread-walk-preserved-4 {𝓁} : vm-add_thread-walk-preserved-4-goal {𝓁}
 vm-add_thread-walk-preserved-4 known =
   let inv = known.walk.invariant in
   let pushed = known.push-in-Some-2.ensures.value in
+  let g = known.args.threads.old.generation in
+  let pc = known.in-Some.field-0 in
+  let marks = known.walk.threads-marks in
+  -- The mark of `pc` is set to the generation, from a value that was not the generation.
+  let marked : known.borrow-deref_mut.new ≡ set marks pc g =
+    grind (known.deref_mut.ensures.before, known.deref_mut.ensures.after, known.end-value) in
+  let was : get_elem? marks pc ≡ Some known.element-value.value =
+    grind (known.deref_mut.ensures.before, known.element-value.is) in
+  let picked = (rw known.in-Some-get.is at known.get.ensures.value).1 in
+  let seen : get_elem? marks pc ≡ Some known.in-Some-get.field-0.now =
+    grind (picked, known.deref.ensures.value) in
+  let both : Some known.in-Some-get.field-0.now ≡ Some known.element-value.value = sym seen ∙ was in
+  let alike : known.in-Some-get.field-0.now ≡ known.element-value.value = cc both in
+  let unset : known.element-value.value ≢ g =
+    λ same. known.if-mark-generation.is (alike ∙ same) in
+  let fewer : unmarked g known.borrow-deref_mut.new < unmarked g marks =
+    rw marked (unmarked-set g marks pc known.element-value.value was unset) in
+  let as_long : length known.borrow-deref_mut.new ≡ length marks =
+    rw marked (length-set marks pc g) in
+  let one_more : length known.borrow-push-in-Some.new ≡ length known.walk.threads-pcs + 1 =
+    rw known.push-in-Some.ensures.value (length-append known.walk.threads-pcs [ pc ]) in
+  -- The pop took one off the stack, and the instruction pushed at most two back.
+  let last : get_elem? known.walk.stack (length known.walk.stack - 1) ≡ Some pc =
+    sym (rw known.in-Some.is at known.pop.ensures.last) in
+  let some : 0 < length known.walk.stack =
+    omega (at_bound known.walk.stack (length known.walk.stack - 1) last) in
+  let popped : length known.borrow-pop.new + 1 ≡ length known.walk.stack =
+    rw known.pop.ensures.rest (omega (some, length-take_of_le (length known.walk.stack - 1) known.walk.stack (omega (some)))) in
+  let stacked : length known.match-inst.stack ≤ length known.borrow-pop.new + 2 =
+    elim known.match-inst.branch [
+      inl way ↦ rw way.stack-is
+        (grind (way.push-in-Jump.ensures.value, length-append known.borrow-pop.new [ way.in-Jump.field-0 ]))
+    | inr (inl way) ↦ rw way.stack-is
+        (grind (way.push-in-Split-2.ensures.value, length-append way.borrow-push-in-Split.new [ way.in-Split.field-0 ],
+                way.push-in-Split.ensures.value, length-append known.borrow-pop.new [ way.in-Split.field-1 ]))
+    | inr (inr (inl way)) ↦ rw way.stack-is (elim way.if-look_holds.branch [
+          inl look ↦ rw look.stack-is
+            (grind (look.push-then-look_holds.ensures.value, length-append known.borrow-pop.new [ pc + 1 ]))
+        | inr look ↦ rw look.stack-is (omega) ])
+    | inr (inr (inr (inl way))) ↦ rw way.stack-is (omega)
+    | inr (inr (inr (inr (inl way)))) ↦ rw way.stack-is (omega)
+    | inr (inr (inr (inr (inr (inl way))))) ↦ rw way.stack-is (omega)
+    | inr (inr (inr (inr (inr (inr way))))) ↦ rw way.stack-is (omega) ] in
   ( λ lo hi all low high i v found.
       all_in-push lo hi known.args.start known.walk.threads-starts
         (inv.0 lo hi all low high) low high i v (rw pushed at found)
@@ -60,19 +107,28 @@ vm-add_thread-walk-preserved-4 known =
         [ known.args.start ] inv.1 ∙ inv.2)
   , λ text all here i v found.
       all_boundaries-push text known.walk.threads-starts known.args.start
-        (inv.3 text all here) here i v (rw pushed at found) )
+        (inv.3 text all here) here i v (rw pushed at found)
+  , refl
+  , as_long ∙ inv.5
+  , λ fits. omega (inv.6 fits, fewer, as_long, one_more)
+  , omega (inv.7, known.saturating_add-turns.ensures.bounds.2, fewer, popped, stacked) )
 
 -- Into the loop over the threads: the skip only moved forwards, the new attempt starts
--- here, and the next list is still within the old position.
-pub vm-search-threads-init {𝓁} : vm-search-threads-init-goal {𝓁}
-vm-search-threads-init known =
+-- here, and the next list is still within the old position. The new attempt cost at most
+-- one more turn than twice the marks it set.
+pub vm-search_counted-threads-init {𝓁} : vm-search_counted-threads-init-goal {𝓁}
+vm-search_counted-threads-init known =
   let inv = known.step.invariant in
   let moved = known.prove-2 in
+  let fitted = inv.10 in
   let current = all_in-widen known.args.start known.step.at known.if-is_empty.at
       known.step.scratch-current.starts inv.2 moved.0 in
+  let empty : length known.step.scratch-stack ≡ 0 = rw fitted.4 refl in
+  let cur = known.step.scratch-current in
+  let next = known.step.scratch-next in
   ( elim known.if-is_none.branch [
       inl way ↦ rw way.scratch-current-is
-        (way.add_thread.ensures.starts known.args.start known.if-is_empty.at current
+        (way.add_thread-turns.ensures.starts known.args.start known.if-is_empty.at current
           (omega (inv.1, moved.0)) (omega))
     | inr way ↦ rw way.scratch-current-is current ]
   , all_in-widen known.args.start known.step.at known.next_at.result known.step.scratch-next.starts
@@ -81,20 +137,39 @@ vm-search-threads-init known =
   , inv.5
   , moved.2
   , elim known.if-is_none.branch [
-      inl way ↦ rw way.scratch-current-is (way.add_thread.ensures.boundaries _ inv.7 moved.2)
+      inl way ↦ rw way.scratch-current-is (way.add_thread-turns.ensures.boundaries _ inv.7 moved.2)
     | inr way ↦ rw way.scratch-current-is inv.7 ]
   , inv.8
-  , inv.9 )
+  , inv.9
+  , elim known.if-is_none.branch [
+      inl way ↦
+        let fits = way.add_thread-turns.ensures.fits in
+        rw way.scratch-current-is (rw way.scratch-stack-is
+          (fits.0 fitted.0, fitted.1, fits.1 ∙ fitted.2, fitted.3, way.add_thread-turns.ensures.work.1))
+    | inr way ↦ rw way.scratch-current-is (rw way.scratch-stack-is fitted) ]
+  , elim known.if-is_none.branch [
+      inl way ↦ rw way.work-is
+        (omega (known.prove-3.0, way.saturating_add-work-then-is_none.ensures.bounds.2,
+          way.add_thread-turns.ensures.work.0, empty, unmarked-le cur.generation cur.marks, fitted.2,
+          unmarked-le next.generation next.marks, fitted.3))
+    | inr way ↦ rw way.work-is
+        (omega (known.prove-3.0, unmarked-le next.generation next.marks, fitted.3)) ]
+  , known.prove-3.1 )
 
--- A thread that moves on started between the start of the search and here.
-pub vm-search-threads-preserved-4 {𝓁} : vm-search-threads-preserved-4-goal {𝓁}
-vm-search-threads-preserved-4 known =
+-- A thread that moves on started between the start of the search and here. Moving it on
+-- cost one turn, and at most one more than twice the marks its closure set.
+pub vm-search_counted-threads-preserved-4 {𝓁} : vm-search_counted-threads-preserved-4-goal {𝓁}
+vm-search_counted-threads-preserved-4 known =
   let inv = known.threads.invariant in
-  let inside = known.prove-3 in
+  let inside = known.prove-4 in
+  let fitted = inv.8 in
+  let empty : length known.threads.scratch-stack ≡ 0 = rw fitted.4 refl in
+  let index : (known.threads.i + 1) % address_space known.target ≡ known.threads.i + 1 =
+    mod-eq_of_lt (omega (known.threads-test.is, known.len-2.range)) in
   ( inv.0
   , elim known.if-consumed.branch [
       inl way ↦ rw way.scratch-next-is
-        (way.add_thread-then-consumed.ensures.starts known.args.start known.next_at.result inv.1
+        (way.add_thread-turns-then-consumed.ensures.starts known.args.start known.next_at.result inv.1
           inside.0 (omega (inside.1, known.next_at.is)))
     | inr way ↦ rw way.scratch-next-is inv.1 ]
   , inv.2
@@ -102,14 +177,38 @@ vm-search-threads-preserved-4 known =
   , inv.4
   , inv.5
   , elim known.if-consumed.branch [
-      inl way ↦ rw way.scratch-next-is (way.add_thread-then-consumed.ensures.boundaries _ inv.6 inside.2)
+      inl way ↦ rw way.scratch-next-is (way.add_thread-turns-then-consumed.ensures.boundaries _ inv.6 inside.2)
     | inr way ↦ rw way.scratch-next-is inv.6 ]
-  , inv.7 )
+  , inv.7
+  , elim known.if-consumed.branch [
+      inl way ↦
+        let fits = way.add_thread-turns-then-consumed.ensures.fits in
+        rw way.scratch-next-is (rw way.scratch-stack-is
+          (fitted.0, fits.0 fitted.1, fitted.2, fits.1 ∙ fitted.3, way.add_thread-turns-then-consumed.ensures.work.1))
+    | inr way ↦ rw way.scratch-next-is (rw way.scratch-stack-is fitted) ]
+  , elim known.if-consumed.branch [
+      inl way ↦ rw way.work-is (rw way.scratch-next-is
+        (omega (inv.9, index, known.saturating_add-work-2.ensures.bounds.2,
+          way.saturating_add-work-then-consumed.ensures.bounds.2,
+          way.add_thread-turns-then-consumed.ensures.work.0, empty,
+          way.add_thread-turns-then-consumed.ensures.fits.2)))
+    | inr way ↦ rw way.work-is (rw way.scratch-next-is
+        (omega (inv.9, index, known.saturating_add-work-2.ensures.bounds.2))) ]
+  , inv.10 )
+
+-- Moving on by at least one byte leaves room for this step's work and the next one's.
+pub vm-search_counted-prove-7 {𝓁} : vm-search_counted-prove-7-goal {𝓁}
+vm-search_counted-prove-7 known =
+  let k = 6 * known.len-size.result + 3 in
+  let room = known.prove-5 in
+  let ahead = known.prove-6 in
+  ( omega (room, mul-step known.if-is_empty.at known.next_at.result k ahead.0)
+  , mul-step known.next_at.result (length known.as_bytes-bytes.result.now + 1) k (omega (ahead.1)) )
 
 -- The search starts at the end of the text or at a byte that does not continue a
 -- character: a boundary.
-pub vm-search-prove {𝓁} : vm-search-prove-goal {𝓁}
-vm-search-prove known =
+pub vm-search_counted-prove {𝓁} : vm-search_counted-prove-goal {𝓁}
+vm-search_counted-prove known =
   boundary-at known.as_bytes-bytes.result.now known.args.start
     (omega (known.if-start-len.is, known.len.ensures.value))
     (λ b found. elim known.match-get.branch [
