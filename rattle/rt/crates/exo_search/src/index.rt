@@ -6,10 +6,9 @@
 //! same `BlobSource`: one more read per text content (the twin's NOTES.md).
 //!
 //! Plain Rattle. Reading a content goes through `BlobSource::read`, which may do IO,
-//! so `text_batch` and `memory_index` are `#[unconfined]`. They are `#[partial]` only
-//! because `exo_text_rt`'s `Batch::new`, `add`, `remove`, `is_empty`, `encode` and
-//! `TrigramIndex::from_files` are not marked total. The membership test is the total
-//! `places::holds`.
+//! so `text_batch` and `memory_index` are `#[unconfined]`; both are total, over
+//! `exo_text_rt`'s total `Batch` and `TrigramIndex::from_files`. The membership test is
+//! the total `places::holds`.
 
 use exo_code_rt::{BlobSource, Inputs, TextClass, blob_id};
 use exo_git_rt::Oid;
@@ -54,7 +53,6 @@ fn is_text(inputs: &Inputs, at: usize) -> bool {
 ///
 /// A content is a function of its id, so a document that is present is never read
 /// again.
-#[partial]
 #[unconfined]
 pub fn text_batch<B: BlobSource>(present: &[u64], inputs: &Inputs, source: &mut B) -> (Batch, BuildStats) {
     let mut batch = Batch::new();
@@ -102,7 +100,6 @@ pub fn text_batch<B: BlobSource>(present: &[u64], inputs: &Inputs, source: &mut 
 }
 
 /// The trigram index of the text contents of `inputs`, held in memory.
-#[partial]
 #[unconfined]
 pub fn memory_index<B: BlobSource>(
     inputs: &Inputs,
