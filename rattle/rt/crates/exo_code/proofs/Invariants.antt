@@ -2,11 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.exo_code_rt.crate.given use
-    codec-api_facts-given,
-    codec-api_rows_dense-given,
     codec-apis_dense-given,
-    codec-dep_facts-given,
-    codec-dep_rows_dense-given,
     codec-deps_dense-given,
     codec-fnv1a-given,
     codec-impl-Reader-a-apis-given,
@@ -23,11 +19,7 @@ from Rattle.exo_code_rt.crate.given use
     codec-put_refs-given,
     codec-put_syms-given,
     codec-put_varint-given,
-    codec-ref_facts-given,
-    codec-ref_rows_dense-given,
     codec-refs_dense-given,
-    codec-sym_facts-given,
-    codec-sym_rows_dense-given,
     codec-syms_dense-given,
     detect-basename-given,
     detect-by_extension-given,
@@ -35,20 +27,52 @@ from Rattle.exo_code_rt.crate.given use
     detect-contains_byte-given,
     detect-extension-given,
     detect-extension_lang-given,
+    detect-last_segment-given,
     detect-next_word-given,
+    detect-parent_dir-given,
     detect-shebang_interpreter-given,
     detect-shebang_lang-given,
     detect-word_basename-given,
+    index-bytes_cmp-given,
+    index-colliding-given,
+    index-distinct_contents-given,
+    index-impl-Inputs-copy-given,
+    index-impl-Inputs-same-given,
     index-impl-MemCache-bytes-given,
+    index-impl-MemCache-find-given,
+    index-same_errors-given,
+    index-same_listed-given,
+    index-search_oids-given,
+    index-snapshot-given,
+    index-unique_paths-given,
+    index-without_losers-given,
+    record-copy_apis-given,
+    record-copy_deps-given,
+    record-copy_refs-given,
+    record-copy_syms-given,
     record-count_lines-given,
     record-is_binary-given,
+    record-same_apis-given,
+    record-same_deps-given,
+    record-same_refs-given,
+    record-same_syms-given,
+    repo-listing_of-given,
     report-lang_slot-given,
     report-manifest_slot-given,
+    report-summary-given,
+    xedge-impl-RepoFacts-from_inputs-given,
     xedge-is_proto_path-given,
-    xedge-package_key-given,
+    xedge-order_by_local_id-given,
+    xedge-order_by_path-given,
+    xedge-cargo_key-given,
+    xedge-lower_key-given,
+    xedge-pypi_key-given,
+    xedge-push_apis-given,
+    xedge-push_deps-given,
+    xedge-push_refs-given,
     xedge-segments-given
-from Rattle.exo_code_rt.specs use has_nul_in
-from RattleGenerated.Prelude use false, length, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌⊎◌, ⊤
+from Rattle.exo_code_rt.specs use cargo_key, has_nul_in, lower_key, newlines, open_after, pypi_go
+from RattleGenerated.Prelude use cond, false, length, ◌++◌, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌⊎◌, ⊤
 
 abbrev pub codec-fnv1a {𝓁} : codec-fnv1a-given {𝓁, _}
 codec-fnv1a = record {
@@ -90,50 +114,6 @@ abbrev pub codec-apis_dense {𝓁} : codec-apis_dense-given {𝓁, _}
 codec-apis_dense = record {
   loop-i = λ now. now.i ≤ length now.apis.now;
   loop-i-measure = λ now. length now.apis - now.i;
-}
-
-abbrev pub codec-sym_rows_dense {𝓁} : codec-sym_rows_dense-given {𝓁, _}
-codec-sym_rows_dense = record {
-  loop-i = λ now. now.i ≤ length now.syms.now;
-  loop-i-measure = λ now. length now.syms - now.i;
-}
-
-abbrev pub codec-ref_rows_dense {𝓁} : codec-ref_rows_dense-given {𝓁, _}
-codec-ref_rows_dense = record {
-  loop-i = λ now. now.i ≤ length now.refs.now;
-  loop-i-measure = λ now. length now.refs - now.i;
-}
-
-abbrev pub codec-dep_rows_dense {𝓁} : codec-dep_rows_dense-given {𝓁, _}
-codec-dep_rows_dense = record {
-  loop-i = λ now. now.i ≤ length now.deps.now;
-  loop-i-measure = λ now. length now.deps - now.i;
-}
-
-abbrev pub codec-api_rows_dense {𝓁} : codec-api_rows_dense-given {𝓁, _}
-codec-api_rows_dense = record {
-  loop-i = λ now. now.i ≤ length now.apis.now;
-  loop-i-measure = λ now. length now.apis - now.i;
-}
-
-abbrev pub codec-sym_facts {𝓁} : codec-sym_facts-given {𝓁, _}
-codec-sym_facts = record {
-  loop-i = λ now. (now.i ≤ length now.rows) × (length now.syms ≡ now.i);
-}
-
-abbrev pub codec-ref_facts {𝓁} : codec-ref_facts-given {𝓁, _}
-codec-ref_facts = record {
-  loop-i = λ now. (now.i ≤ length now.rows) × (length now.refs ≡ now.i);
-}
-
-abbrev pub codec-dep_facts {𝓁} : codec-dep_facts-given {𝓁, _}
-codec-dep_facts = record {
-  loop-i = λ now. (now.i ≤ length now.rows) × (length now.deps ≡ now.i);
-}
-
-abbrev pub codec-api_facts {𝓁} : codec-api_facts-given {𝓁, _}
-codec-api_facts = record {
-  loop-i = λ now. (now.i ≤ length now.rows) × (length now.apis ≡ now.i);
 }
 
 abbrev pub codec-put_syms {𝓁} : codec-put_syms-given {𝓁, _}
@@ -313,20 +293,23 @@ record-is_binary = record {
 
 abbrev pub record-count_lines {𝓁} : record-count_lines-given {𝓁, _}
 record-count_lines = record {
-  loop-i = λ now.
-      (now.i ≤ length now.bytes.now)
-      × (now.newlines ≤ now.i);
-  loop-i-measure = λ now. length now.bytes - now.i;
+  walk = λ now.
+      (now.newlines + newlines now.rest.now ≡ newlines now.bytes.now)
+      × (open_after now.pending now.rest.now ≡ open_after false now.bytes.now)
+      × (now.newlines + cond now.pending 1 0 + length now.rest.now ≤ length now.bytes.now);
+  walk-measure = λ now. length now.rest;
 }
 
 abbrev pub report-lang_slot {𝓁} : report-lang_slot-given {𝓁, _}
 report-lang_slot = record {
   loop-i = λ now. now.i ≤ length now.langs.old;
+  loop-i-measure = λ now. length now.langs - now.i;
 }
 
 abbrev pub report-manifest_slot {𝓁} : report-manifest_slot-given {𝓁, _}
 report-manifest_slot = record {
   loop-i = λ now. now.i ≤ length now.manifests.old;
+  loop-i-measure = λ now. length now.manifests - now.i;
 }
 
 abbrev pub index-impl-MemCache-bytes {𝓁} : index-impl-MemCache-bytes-given {𝓁, _}
@@ -344,14 +327,233 @@ xedge-is_proto_path = record {
   loop-i-measure = λ now. 6 - now.i;
 }
 
-abbrev pub xedge-package_key {𝓁} : xedge-package_key-given {𝓁, _}
-xedge-package_key = record {
-  loop-i = λ now. now.i ≤ length now.bytes.now;
-  loop-i-measure = λ now. length now.bytes - now.i;
-  loop-i-then-eq = λ now. now.i ≤ length now.bytes.now;
-  loop-i-then-eq-measure = λ now. length now.bytes - now.i;
-  loop-i-then-eq-2 = λ now. now.i ≤ length now.bytes.now;
-  loop-i-then-eq-2-measure = λ now. length now.bytes - now.i;
+
+abbrev pub record-same_syms {𝓁} : record-same_syms-given {𝓁, _}
+record-same_syms = record {
+  loop-i = λ now. (now.i ≤ length now.a.now) × (length now.a.now ≡ length now.b.now);
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub record-same_refs {𝓁} : record-same_refs-given {𝓁, _}
+record-same_refs = record {
+  loop-i = λ now. (now.i ≤ length now.a.now) × (length now.a.now ≡ length now.b.now);
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub record-same_deps {𝓁} : record-same_deps-given {𝓁, _}
+record-same_deps = record {
+  loop-i = λ now. (now.i ≤ length now.a.now) × (length now.a.now ≡ length now.b.now);
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub record-same_apis {𝓁} : record-same_apis-given {𝓁, _}
+record-same_apis = record {
+  loop-i = λ now. (now.i ≤ length now.a.now) × (length now.a.now ≡ length now.b.now);
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub index-same_listed {𝓁} : index-same_listed-given {𝓁, _}
+index-same_listed = record {
+  loop-i = λ now. (now.i ≤ length now.a.now) × (length now.a.now ≡ length now.b.now);
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub record-copy_syms {𝓁} : record-copy_syms-given {𝓁, _}
+record-copy_syms = record {
+  loop-i = λ now. (now.i ≤ length now.rows.now) × (length now.out ≡ now.i);
+  loop-i-measure = λ now. length now.rows - now.i;
+}
+
+abbrev pub record-copy_refs {𝓁} : record-copy_refs-given {𝓁, _}
+record-copy_refs = record {
+  loop-i = λ now. (now.i ≤ length now.rows.now) × (length now.out ≡ now.i);
+  loop-i-measure = λ now. length now.rows - now.i;
+}
+
+abbrev pub record-copy_deps {𝓁} : record-copy_deps-given {𝓁, _}
+record-copy_deps = record {
+  loop-i = λ now. (now.i ≤ length now.rows.now) × (length now.out ≡ now.i);
+  loop-i-measure = λ now. length now.rows - now.i;
+}
+
+abbrev pub record-copy_apis {𝓁} : record-copy_apis-given {𝓁, _}
+record-copy_apis = record {
+  loop-i = λ now. (now.i ≤ length now.rows.now) × (length now.out ≡ now.i);
+  loop-i-measure = λ now. length now.rows - now.i;
+}
+
+abbrev pub detect-last_segment {𝓁} : detect-last_segment-given {𝓁, _}
+detect-last_segment = record {
+  loop-i = λ now. now.i ≤ length now.path.now;
+  loop-i-measure = λ now. now.i;
+}
+
+abbrev pub detect-parent_dir {𝓁} : detect-parent_dir-given {𝓁, _}
+detect-parent_dir = record {
+  loop-i = λ now. now.i ≤ length now.path.now;
+  loop-i-measure = λ now. now.i;
+}
+
+abbrev pub index-bytes_cmp {𝓁} : index-bytes_cmp-given {𝓁, _}
+index-bytes_cmp = record {
+  loop-i = λ now. now.i ≤ length now.a.now;
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub index-search_oids {𝓁} : index-search_oids-given {𝓁, _}
+index-search_oids = record {
+  loop-low = λ now. (now.low ≤ now.high) × (now.high ≤ length now.oids.now);
+  loop-low-measure = λ now. now.high - now.low;
+}
+
+abbrev pub index-impl-MemCache-find {𝓁} : index-impl-MemCache-find-given {𝓁, _}
+index-impl-MemCache-find = record {
+  loop-low = λ now. (now.low ≤ now.high) × (now.high ≤ length now.self.now.entries);
+  loop-low-measure = λ now. now.high - now.low;
+}
+
+abbrev pub index-impl-Inputs-copy {𝓁} : index-impl-Inputs-copy-given {𝓁, _}
+index-impl-Inputs-copy = record {
+  loop-i = λ now. now.i ≤ length now.self.now.facts;
+  loop-i-measure = λ now. length now.self.facts - now.i;
+}
+
+abbrev pub index-impl-Inputs-same {𝓁} : index-impl-Inputs-same-given {𝓁, _}
+index-impl-Inputs-same = record {
+  loop-i = λ now. (now.i ≤ length now.self.now.oids) × (length now.self.now.oids ≡ length now.other.now.oids);
+  loop-i-measure = λ now. length now.self.oids - now.i;
+  loop-m = λ now. (now.m ≤ length now.self.now.metas) × (length now.self.now.metas ≡ length now.other.now.metas);
+  loop-m-measure = λ now. length now.self.metas - now.m;
+  loop-f = λ now. (now.f ≤ length now.self.now.facts) × (length now.self.now.facts ≡ length now.other.now.facts);
+  loop-f-measure = λ now. length now.self.facts - now.f;
+}
+
+abbrev pub index-unique_paths {𝓁} : index-unique_paths-given {𝓁, _}
+index-unique_paths = record {
+  loop-i = λ now. now.i ≤ length now.files.now;
+  loop-i-measure = λ now. length now.files - now.i;
+  loop-n = λ now. now.n ≤ length now.keyed;
+  loop-n-measure = λ now. length now.keyed - now.n;
+}
+
+abbrev pub index-distinct_contents {𝓁} : index-distinct_contents-given {𝓁, _}
+index-distinct_contents = record {
+  loop-i = λ now. now.i ≤ length now.files.now;
+  loop-i-measure = λ now. length now.files - now.i;
+  loop-n = λ now. now.n ≤ length now.keyed;
+  loop-n-measure = λ now. length now.keyed - now.n;
+}
+
+abbrev pub index-colliding {𝓁} : index-colliding-given {𝓁, _}
+index-colliding = record {
+  loop-i = λ now. now.i ≤ length now.distinct.now;
+  loop-i-measure = λ now. length now.distinct - now.i;
+  loop-i-2 = λ now. now.i ≤ length now.distinct.now;
+  loop-i-2-measure = λ now. length now.distinct - now.i;
+  loop-n = λ now. 1 ≤ now.n;
+  loop-n-measure = λ now. length now.by_id - now.n;
+  loop-k = λ now. now.k ≤ length now.distinct.now;
+  loop-k-measure = λ now. length now.distinct - now.k;
+}
+
+abbrev pub index-without_losers {𝓁} : index-without_losers-given {𝓁, _}
+index-without_losers = record {
+  loop-i = λ now. now.i ≤ length now.files;
+  loop-i-measure = λ now. length now.files - now.i;
+}
+
+abbrev pub index-snapshot {𝓁} : index-snapshot-given {𝓁, _}
+index-snapshot = record {
+  loop-i = λ now. (now.i ≤ length now.inputs.now.files) × (length now.entries ≡ now.i);
+  loop-i-measure = λ now. length now.inputs.files - now.i;
+}
+
+
+abbrev pub report-summary {𝓁} : report-summary-given {𝓁, _}
+report-summary = record {
+  loop-i = λ now. now.i ≤ length now.inputs.now.metas;
+  loop-i-measure = λ now. length now.inputs.metas - now.i;
+  loop-f = λ now. now.f ≤ length now.inputs.now.files;
+  loop-f-measure = λ now. length now.inputs.files - now.f;
+}
+
+abbrev pub xedge-order_by_local_id {𝓁} : xedge-order_by_local_id-given {𝓁, _}
+xedge-order_by_local_id = record {
+  loop-i = λ now. now.i ≤ length now.ids;
+  loop-i-measure = λ now. length now.ids - now.i;
+  loop-k = λ now. now.k ≤ length now.keyed;
+  loop-k-measure = λ now. length now.keyed - now.k;
+}
+
+abbrev pub xedge-order_by_path {𝓁} : xedge-order_by_path-given {𝓁, _}
+xedge-order_by_path = record {
+  loop-i = λ now. now.i ≤ length now.files.now;
+  loop-i-measure = λ now. length now.files - now.i;
+  loop-k = λ now. now.k ≤ length now.keyed;
+  loop-k-measure = λ now. length now.keyed - now.k;
+}
+
+abbrev pub xedge-push_deps {𝓁} : xedge-push_deps-given {𝓁, _}
+xedge-push_deps = record {
+  loop-i = λ now. now.i ≤ length now.deps.now;
+  loop-i-measure = λ now. length now.deps - now.i;
+  loop-k = λ now. now.k ≤ length now.order;
+  loop-k-measure = λ now. length now.order - now.k;
+}
+
+abbrev pub xedge-push_apis {𝓁} : xedge-push_apis-given {𝓁, _}
+xedge-push_apis = record {
+  loop-i = λ now. now.i ≤ length now.apis.now;
+  loop-i-measure = λ now. length now.apis - now.i;
+  loop-k = λ now. now.k ≤ length now.order;
+  loop-k-measure = λ now. length now.order - now.k;
+}
+
+abbrev pub xedge-push_refs {𝓁} : xedge-push_refs-given {𝓁, _}
+xedge-push_refs = record {
+  loop-i = λ now. now.i ≤ length now.refs.now;
+  loop-i-measure = λ now. length now.refs - now.i;
+  loop-k = λ now. now.k ≤ length now.order;
+  loop-k-measure = λ now. length now.order - now.k;
+}
+
+abbrev pub xedge-impl-RepoFacts-from_inputs {𝓁} : xedge-impl-RepoFacts-from_inputs-given {𝓁, _}
+xedge-impl-RepoFacts-from_inputs = record {
+  loop-n = λ now. now.n ≤ length now.order;
+  loop-n-measure = λ now. length now.order - now.n;
+}
+
+abbrev pub repo-listing_of {𝓁} : repo-listing_of-given {𝓁, _}
+repo-listing_of = record {
+  loop-i = λ now.
+      (now.i ≤ length now.tree.now.entries)
+      × (length now.out.files + now.out.skipped_non_utf8 + now.out.submodules ≡ now.i)
+      × (now.out.skipped_malformed ≡ now.tree.now.skipped_malformed);
+  loop-i-measure = λ now. length now.tree.entries - now.i;
+}
+
+abbrev pub index-same_errors {𝓁} : index-same_errors-given {𝓁, _}
+index-same_errors = record {
+  loop-i = λ now. (now.i ≤ length now.a.now) × (length now.a.now ≡ length now.b.now);
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub xedge-pypi_key {𝓁} : xedge-pypi_key-given {𝓁, _}
+xedge-pypi_key = record {
+  walk = λ now. now.key ++ pypi_go now.separator now.started now.rest.now ≡ pypi_go false false now.bytes.now;
+  walk-measure = λ now. length now.rest;
+}
+
+abbrev pub xedge-cargo_key {𝓁} : xedge-cargo_key-given {𝓁, _}
+xedge-cargo_key = record {
+  walk = λ now. now.key ++ cargo_key now.rest.now ≡ cargo_key now.bytes.now;
+  walk-measure = λ now. length now.rest;
+}
+
+abbrev pub xedge-lower_key {𝓁} : xedge-lower_key-given {𝓁, _}
+xedge-lower_key = record {
+  walk = λ now. now.key ++ lower_key now.rest.now ≡ lower_key now.bytes.now;
+  walk-measure = λ now. length now.rest;
 }
 
 abbrev pub xedge-segments {𝓁} : xedge-segments-given {𝓁, _}

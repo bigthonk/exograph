@@ -8,19 +8,94 @@
 //! function of the file list and the contents alone, so indexing commit B on top of
 //! commit A gives the same inputs, and the same graph bytes, as indexing B from nothing.
 //!
-//! This module is in the Rust dialect because `Oid` derives the dialect's `Ord`.
+//! Ids are `exo_git_rt::Oid`s, which have no `Ord`. They are ordered by their bytes
+//! ([`oid_cmp`]), which is the order of the twin's derived `Ord` (an id's bytes past its
+//! hash's length are zero, and a SHA-1 id sorts before a SHA-256 id with the same first
+//! 20 bytes in both).
+//!
+//! Everything here is total except [`update`] and the two traits' methods: `update`
+//! calls [`analyze`], which calls `exo_syntax`, and the traits stand for a repository
+//! and a cache directory, which do IO.
 
-#![dialect(Rust)]
+use core::cmp::Ordering;
 
-use exo_git::Oid;
-use exo_graph::{BlobFacts, BlobId, Graph, InputError, Snapshot, TreeEntry};
+use exo_git_rt::Oid;
+use exo_graph_rt::csr::Graph;
+use exo_graph_rt::facts::{BlobFacts, BlobId, InputError, Snapshot, TreeEntry};
 
 use crate::codec::{decode_record, encode_record};
-use crate::detect::recipe;
-use crate::record::{BlobMeta, Options, Record, TextClass, analyze};
+use crate::detect::{recipe, same_lang, same_manifest};
+use crate::record::{
+    BlobMeta, Options, Record, TextClass, analyze, copy_apis, copy_deps, copy_refs, copy_syms,
+    same_apis, same_deps, same_meta, same_refs, same_syms,
+};
+
+/// Byte order on ids: the order of the twin's `Ord` for `Oid`.
+#[total]
+pub fn oid_cmp(a: &Oid, b: &Oid) -> Ordering {
+    bytes_cmp(a.as_bytes(), b.as_bytes())
+}
+
+/// Lexicographic order on bytes, a shorter prefix first.
+#[total]
+pub fn bytes_cmp(a: &[u8], b: &[u8]) -> Ordering {
+    let mut i = 0;
+    while i < a.len() && i < b.len() {
+        if a[i] < b[i] {
+            return Ordering::Less;
+        }
+        if a[i] > b[i] {
+            return Ordering::Greater;
+        }
+        i += 1;
+    }
+    if a.len() < b.len() {
+        Ordering::Less
+    } else if a.len() > b.len() {
+        Ordering::Greater
+    } else {
+        Ordering::Equal
+    }
+}
+
+#[total]
+fn is_less(order: Ordering) -> bool {
+    match order {
+        Ordering::Less => true,
+        _ => false,
+    }
+}
+
+#[total]
+fn is_equal(order: Ordering) -> bool {
+    match order {
+        Ordering::Equal => true,
+        _ => false,
+    }
+}
+
+/// The place of `oid` in `oids`, which ascends by [`oid_cmp`]: `Ok` when it is there,
+/// else `Err` with the place it would go.
+#[total]
+fn search_oids(oids: &[Oid], oid: &Oid) -> Result<usize, usize>
+    ensures found { (at : ℕ) → result ≡ Ok at → at < length oids.now }
+    ensures place { (at : ℕ) → result ≡ Err at → at ≤ length oids.now }
+{
+    let mut low = 0;
+    let mut high = oids.len();
+    while low < high {
+        let mid = low + (high - low) / 2;
+        if is_less(oid_cmp(&oids[mid], oid)) {
+            low = mid + 1;
+        } else {
+            high = mid;
+        }
+    }
+    if low < oids.len() && is_equal(oid_cmp(&oids[low], oid)) { Ok(low) } else { Err(low) }
+}
 
 /// One file of a commit.
-#[derive(Drop, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Drop, Clone, PartialEq, Eq)]
 pub struct Listed {
     pub path: String,
     pub oid: Oid,
@@ -29,14 +104,18 @@ pub struct Listed {
 /// Where contents come from. The errors are texts for the report.
 pub trait BlobSource {
     /// The size of a content in bytes, without reading it when that is possible.
+    #[unconfined]
     fn size(&mut self, oid: &Oid) -> Result<u64, String>;
+    #[unconfined]
     fn read(&mut self, oid: &Oid) -> Result<Vec<u8>, String>;
 }
 
 /// Where records are kept between runs. A cache may lose anything: a record it does
 /// not give back is made again from the content.
 pub trait RecordCache {
+    #[unconfined]
     fn load(&mut self, oid: &Oid) -> Option<Record>;
+    #[unconfined]
     fn save(&mut self, oid: &Oid, record: &Record);
 }
 
@@ -45,10 +124,14 @@ pub trait RecordCache {
 pub struct NoCache;
 
 impl RecordCache for NoCache {
+    #[unconfined]
+    #[partial]
     fn load(&mut self, _oid: &Oid) -> Option<Record> {
         None
     }
 
+    #[unconfined]
+    #[partial]
     fn save(&mut self, _oid: &Oid, _record: &Record) {}
 }
 
@@ -71,32 +154,38 @@ impl MemCache {
         total
     }
 
-    #[unconfined]
-    fn find(&self, oid: &Oid) -> Result<usize, usize> {
+    #[total]
+    fn find(&self, oid: &Oid) -> Result<usize, usize>
+        ensures found { (at : ℕ) → result ≡ Ok at → at < length self.now.entries }
+        ensures place { (at : ℕ) → result ≡ Err at → at ≤ length self.now.entries }
+    {
         let mut low = 0;
         let mut high = self.entries.len();
         while low < high {
             let mid = low + (high - low) / 2;
-            if self.entries[mid].0 < *oid {
+            if is_less(oid_cmp(&self.entries[mid].0, oid)) {
                 low = mid + 1;
             } else {
                 high = mid;
             }
         }
-        if low < self.entries.len() && self.entries[low].0 == *oid { Ok(low) } else { Err(low) }
+        if low < self.entries.len() && is_equal(oid_cmp(&self.entries[low].0, oid)) {
+            Ok(low)
+        } else {
+            Err(low)
+        }
     }
-}
 
-impl RecordCache for MemCache {
-    #[unconfined]
-    fn load(&mut self, oid: &Oid) -> Option<Record> {
+    /// The record held for `oid`, if its bytes decode and hold that id.
+    #[total]
+    pub fn get(&self, oid: &Oid) -> Option<Record> {
         let at = match self.find(oid) {
             Ok(at) => at,
             Err(_) => return None,
         };
         match decode_record(&self.entries[at].1) {
             Ok((key, record)) => {
-                if key == oid.to_hex() {
+                if key.as_bytes() == oid.to_hex().as_bytes() {
                     Some(record)
                 } else {
                     None
@@ -106,9 +195,10 @@ impl RecordCache for MemCache {
         }
     }
 
-    #[unconfined]
-    fn save(&mut self, oid: &Oid, record: &Record) {
-        let bytes = encode_record(&oid.to_hex(), record);
+    /// Keeps the bytes of `record` under `oid`, in id order.
+    #[total]
+    pub fn put(&mut self, oid: &Oid, record: &Record) {
+        let bytes = encode_record(oid.to_hex().as_str(), record);
         match self.find(oid) {
             Ok(at) => self.entries[at].1 = bytes,
             Err(at) => self.entries.insert(at, (*oid, bytes)),
@@ -116,28 +206,56 @@ impl RecordCache for MemCache {
     }
 }
 
-/// The number `exo_graph` knows a content by: the first eight bytes of its id. Two
-/// contents of one file list that share it cannot both be in the graph; [`update`]
-/// keeps the one with the smaller id and reports the other.
-#[unconfined]
-pub fn blob_id(oid: &Oid) -> BlobId {
-    let bytes = oid.as_bytes();
-    let mut id: u64 = 0;
-    let mut i = 0;
-    while i < 8 {
-        let byte = match bytes.get(i) {
-            Some(byte) => *byte,
-            None => 0,
-        };
-        id = (id << 8) | byte as u64;
-        i += 1;
+impl RecordCache for MemCache {
+    #[unconfined]
+    #[partial]
+    fn load(&mut self, oid: &Oid) -> Option<Record> {
+        self.get(oid)
     }
-    id
+
+    #[unconfined]
+    #[partial]
+    fn save(&mut self, oid: &Oid, record: &Record) {
+        self.put(oid, record)
+    }
+}
+
+/// The number `exo_graph` knows a content by: the first eight bytes of its id, read
+/// big-endian. Two contents of one file list that share it cannot both be in the graph;
+/// [`update`] keeps the one with the smaller id and reports the other.
+#[total]
+pub fn blob_id(oid: &Oid) -> BlobId {
+    be_prefix(oid.as_bytes())
+}
+
+/// Byte `i` of `bytes`, or 0 past the end.
+#[total]
+fn byte_or_zero(bytes: &[u8], i: usize) -> u8
+    ensures { result ≡ specs.byte_or_zero bytes.now i }
+{
+    if i < bytes.len() { bytes[i] } else { 0 }
+}
+
+/// The first eight bytes of `bytes` as a big-endian number, missing bytes read as zero.
+#[total]
+pub fn be_prefix(bytes: &[u8]) -> u64
+    ensures { result ≡ specs.be_prefix bytes.now }
+{
+    u64::from_be_bytes([
+        byte_or_zero(bytes, 0),
+        byte_or_zero(bytes, 1),
+        byte_or_zero(bytes, 2),
+        byte_or_zero(bytes, 3),
+        byte_or_zero(bytes, 4),
+        byte_or_zero(bytes, 5),
+        byte_or_zero(bytes, 6),
+        byte_or_zero(bytes, 7),
+    ])
 }
 
 /// What the graph of one commit is built from. `oids`, `metas` and `facts` are
 /// parallel: the distinct contents of `files`, ascending by id.
-#[derive(Drop, Clone, Default, PartialEq, Eq)]
+#[derive(Drop, Default)]
 pub struct Inputs {
     /// Ascending by path, each path once.
     pub files: Vec<Listed>,
@@ -147,14 +265,104 @@ pub struct Inputs {
     pub facts: Vec<BlobFacts>,
 }
 
+/// A copy of one content's facts, row by row.
+#[total]
+pub fn copy_facts(facts: &BlobFacts) -> BlobFacts {
+    BlobFacts {
+        blob: facts.blob,
+        syms: copy_syms(&facts.syms),
+        refs: copy_refs(&facts.refs),
+        deps: copy_deps(&facts.deps),
+        apis: copy_apis(&facts.apis),
+    }
+}
+
+/// True when both hold the same content number and the same rows.
+#[total]
+pub fn same_facts(a: &BlobFacts, b: &BlobFacts) -> bool {
+    a.blob == b.blob
+        && same_syms(&a.syms, &b.syms)
+        && same_refs(&a.refs, &b.refs)
+        && same_deps(&a.deps, &b.deps)
+        && same_apis(&a.apis, &b.apis)
+}
+
+#[total]
+fn same_listed(a: &[Listed], b: &[Listed]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i].path.as_bytes() != b[i].path.as_bytes() || a[i].oid != b[i].oid {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 impl Inputs {
     /// The place of a content in `oids`.
-    #[unconfined]
-    pub fn blob_index(&self, oid: &Oid) -> Option<usize> {
-        match self.oids.binary_search(oid) {
+    #[total]
+    pub fn blob_index(&self, oid: &Oid) -> Option<usize>
+        ensures { (at : ℕ) → result ≡ Some at → at < length self.now.oids }
+    {
+        match search_oids(&self.oids, oid) {
             Ok(at) => Some(at),
             Err(_) => None,
         }
+    }
+
+    /// A copy of the inputs, row by row.
+    #[total]
+    pub fn copy(&self) -> Inputs {
+        let mut facts: Vec<BlobFacts> = Vec::with_capacity(self.facts.len());
+        let mut i = 0;
+        while i < self.facts.len() {
+            facts.push(copy_facts(&self.facts[i]));
+            i += 1;
+        }
+        Inputs {
+            files: self.files.clone(),
+            oids: self.oids.clone(),
+            metas: self.metas.clone(),
+            facts,
+        }
+    }
+
+    /// True when both hold the same files, contents, meta facts and rows.
+    #[total]
+    pub fn same(&self, other: &Inputs) -> bool {
+        if !same_listed(&self.files, &other.files)
+            || self.oids.len() != other.oids.len()
+            || self.metas.len() != other.metas.len()
+            || self.facts.len() != other.facts.len()
+        {
+            return false;
+        }
+        let mut i = 0;
+        while i < self.oids.len() {
+            if self.oids[i] != other.oids[i] {
+                return false;
+            }
+            i += 1;
+        }
+        let mut m = 0;
+        while m < self.metas.len() {
+            if !same_meta(&self.metas[m], &other.metas[m]) {
+                return false;
+            }
+            m += 1;
+        }
+        let mut f = 0;
+        while f < self.facts.len() {
+            if !same_facts(&self.facts[f], &other.facts[f]) {
+                return false;
+            }
+            f += 1;
+        }
+        true
     }
 }
 
@@ -188,16 +396,54 @@ pub struct RunStats {
 }
 
 /// The inputs of a commit and what making them took.
-#[derive(Drop, Clone, Default, PartialEq, Eq)]
+#[derive(Drop, Default)]
 pub struct Indexed {
     pub inputs: Inputs,
     pub run: RunStats,
 }
 
+impl Indexed {
+    /// True when both hold the same inputs and the same run statistics.
+    #[total]
+    pub fn same(&self, other: &Indexed) -> bool {
+        self.inputs.same(&other.inputs) && same_run(&self.run, &other.run)
+    }
+}
+
+#[total]
+fn same_errors(a: &[RunError], b: &[RunError]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i].path.as_bytes() != b[i].path.as_bytes()
+            || a[i].oid != b[i].oid
+            || a[i].message.as_bytes() != b[i].message.as_bytes()
+        {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// True when both runs did the same.
+#[total]
+pub fn same_run(a: &RunStats, b: &RunStats) -> bool {
+    a.extracted == b.extracted
+        && a.reused_previous == b.reused_previous
+        && a.reused_cache == b.reused_cache
+        && a.bytes_read == b.bytes_read
+        && a.duplicate_paths == b.duplicate_paths
+        && a.id_collisions == b.id_collisions
+        && same_errors(&a.errors, &b.errors)
+}
+
 /// True when a record made earlier is what [`analyze`] would make now for the content
 /// at `path`, as far as that can be told without the content.
-#[unconfined]
-fn fits(meta: &BlobMeta, path: &str, options: &Options) -> bool {
+#[total]
+pub fn fits(meta: &BlobMeta, path: &str, options: &Options) -> bool {
     match meta.class {
         TextClass::Unreadable => false,
         TextClass::Oversize => meta.size > options.max_text_bytes,
@@ -206,35 +452,32 @@ fn fits(meta: &BlobMeta, path: &str, options: &Options) -> bool {
         TextClass::Text => {
             let how = recipe(path, meta.shebang);
             meta.size <= options.max_text_bytes
-                && how.lang == meta.lang
-                && how.manifest == meta.manifest
+                && same_lang(how.lang, meta.lang)
+                && same_manifest(how.manifest, meta.manifest)
         }
     }
 }
 
 /// The files in path order, each path once (the smaller id is kept, as in the
 /// reference's listing). Returns how many were dropped.
-#[unconfined]
-fn unique_paths(files: &[Listed]) -> (Vec<Listed>, u64) {
-    let mut sorted: Vec<Listed> = Vec::with_capacity(files.len());
+#[total]
+pub fn unique_paths(files: &[Listed]) -> (Vec<Listed>, u64) {
+    // Sorted as the twin sorts `Listed`: by path, then by id.
+    let mut keyed: Vec<(&[u8], &[u8], usize)> = Vec::with_capacity(files.len());
     let mut i = 0;
     while i < files.len() {
-        sorted.push(files[i].clone());
+        keyed.push((files[i].path.as_bytes(), files[i].oid.as_bytes(), i));
         i += 1;
     }
-    sorted.sort_unstable();
-    let mut unique: Vec<Listed> = Vec::with_capacity(sorted.len());
+    keyed.sort_unstable();
+    let mut unique: Vec<Listed> = Vec::with_capacity(keyed.len());
     let mut dropped: u64 = 0;
     let mut n = 0;
-    while n < sorted.len() {
-        let same = match unique.last() {
-            Some(last) => last.path == sorted[n].path,
-            None => false,
-        };
-        if same {
-            dropped += 1;
-        } else {
-            unique.push(sorted[n].clone());
+    while n < keyed.len() {
+        if n > 0 && keyed[n - 1].0 == keyed[n].0 {
+            dropped = dropped.saturating_add(1);
+        } else if let Some(file) = files.get(keyed[n].2) {
+            unique.push(file.clone());
         }
         n += 1;
     }
@@ -243,24 +486,22 @@ fn unique_paths(files: &[Listed]) -> (Vec<Listed>, u64) {
 
 /// The distinct contents of `files` (in path order), each with the index of the first
 /// file that holds it, ascending by id.
-#[unconfined]
-fn distinct_contents(files: &[Listed]) -> Vec<(Oid, usize)> {
-    let mut all: Vec<(Oid, usize)> = Vec::with_capacity(files.len());
+#[total]
+pub fn distinct_contents(files: &[Listed]) -> Vec<(Oid, usize)> {
+    let mut keyed: Vec<(&[u8], usize)> = Vec::with_capacity(files.len());
     let mut i = 0;
     while i < files.len() {
-        all.push((files[i].oid, i));
+        keyed.push((files[i].oid.as_bytes(), i));
         i += 1;
     }
-    all.sort_unstable();
-    let mut distinct: Vec<(Oid, usize)> = Vec::with_capacity(all.len());
+    keyed.sort_unstable();
+    let mut distinct: Vec<(Oid, usize)> = Vec::with_capacity(keyed.len());
     let mut n = 0;
-    while n < all.len() {
-        let same = match distinct.last() {
-            Some(last) => last.0 == all[n].0,
-            None => false,
-        };
-        if !same {
-            distinct.push(all[n]);
+    while n < keyed.len() {
+        if !(n > 0 && keyed[n - 1].0 == keyed[n].0) {
+            if let Some(file) = files.get(keyed[n].1) {
+                distinct.push((file.oid, keyed[n].1));
+            }
         }
         n += 1;
     }
@@ -269,35 +510,52 @@ fn distinct_contents(files: &[Listed]) -> Vec<(Oid, usize)> {
 
 /// The contents that lose their 64-bit id to a smaller content with the same one,
 /// ascending.
-#[unconfined]
-fn colliding(distinct: &[(Oid, usize)]) -> Vec<Oid> {
-    let mut by_id: Vec<(BlobId, Oid)> = Vec::with_capacity(distinct.len());
+#[total]
+pub fn colliding(distinct: &[(Oid, usize)]) -> Vec<Oid> {
+    let mut by_id: Vec<(BlobId, &[u8], usize)> = Vec::with_capacity(distinct.len());
     let mut i = 0;
     while i < distinct.len() {
-        by_id.push((blob_id(&distinct[i].0), distinct[i].0));
+        by_id.push((blob_id(&distinct[i].0), distinct[i].0.as_bytes(), i));
         i += 1;
     }
     by_id.sort_unstable();
-    let mut losers: Vec<Oid> = Vec::new();
+    let mut lost: Vec<bool> = Vec::with_capacity(distinct.len());
+    let mut i = 0;
+    while i < distinct.len() {
+        lost.push(false);
+        i += 1;
+    }
     let mut n = 1;
     while n < by_id.len() {
         if by_id[n].0 == by_id[n - 1].0 {
-            losers.push(by_id[n].1);
+            let at = by_id[n].2;
+            if at < lost.len() {
+                lost[at] = true;
+            }
         }
         n += 1;
     }
-    losers.sort_unstable();
+    // `distinct` ascends by id, so the losers come out ascending too.
+    let mut losers: Vec<Oid> = Vec::new();
+    let mut k = 0;
+    while k < distinct.len() && k < lost.len() {
+        if lost[k] {
+            losers.push(distinct[k].0);
+        }
+        k += 1;
+    }
     losers
 }
 
-#[unconfined]
-fn facts_of(oid: &Oid, record_syms: Record) -> (BlobMeta, BlobFacts) {
-    let Record { meta, syms, refs, deps, apis } = record_syms;
+#[total]
+fn facts_of(oid: &Oid, record: Record) -> (BlobMeta, BlobFacts) {
+    let Record { meta, syms, refs, deps, apis } = record;
     (meta, BlobFacts { blob: blob_id(oid), syms, refs, deps, apis })
 }
 
 /// Reads and extracts one content. `Err` is why it could not be read.
 #[unconfined]
+#[partial]
 fn extract<S: BlobSource + Drop>(
     oid: &Oid,
     path: &str,
@@ -311,8 +569,62 @@ fn extract<S: BlobSource + Drop>(
         return Ok(Record::not_text(size, TextClass::Oversize));
     }
     let bytes = source.read(oid)?;
-    run.bytes_read += bytes.len() as u64;
+    run.bytes_read = run.bytes_read.saturating_add(bytes.len() as u64);
     Ok(analyze(path, &bytes, options))
+}
+
+/// The files of `files` whose ids are not in `losers` (ascending), and an error for
+/// each one left out.
+#[total]
+fn without_losers(files: Vec<Listed>, losers: &[Oid], run: &mut RunStats) -> Vec<Listed> {
+    if losers.is_empty() {
+        return files;
+    }
+    let mut kept: Vec<Listed> = Vec::with_capacity(files.len());
+    let mut i = 0;
+    while i < files.len() {
+        match search_oids(losers, &files[i].oid) {
+            Ok(_) => {
+                run.id_collisions = run.id_collisions.saturating_add(1);
+                run.errors.push(RunError {
+                    path: files[i].path.clone(),
+                    oid: files[i].oid,
+                    message: String::from("another content has the same 64-bit id; left out"),
+                });
+            }
+            Err(_) => kept.push(files[i].clone()),
+        }
+        i += 1;
+    }
+    kept
+}
+
+/// The facts of the content at `at` in `previous`, taken out of it, when they were made
+/// the way this file list asks.
+#[total]
+fn reuse_previous(
+    previous: &mut Inputs,
+    oid: &Oid,
+    path: &str,
+    options: &Options,
+) -> Option<(BlobMeta, BlobFacts)> {
+    let at = previous.blob_index(oid)?;
+    let meta = match previous.metas.get(at) {
+        Some(meta) => *meta,
+        None => return None,
+    };
+    if at >= previous.facts.len() || !fits(&meta, path, options) {
+        return None;
+    }
+    let empty = BlobFacts {
+        blob: previous.facts[at].blob,
+        syms: Vec::new(),
+        refs: Vec::new(),
+        deps: Vec::new(),
+        apis: Vec::new(),
+    };
+    let facts = core::mem::replace(&mut previous.facts[at], empty);
+    Some((meta, facts))
 }
 
 /// The inputs for the commit whose files are `files`, reusing what `previous` (the
@@ -324,6 +636,7 @@ fn extract<S: BlobSource + Drop>(
 /// record saved. Nothing fails the run: a content that cannot be read is listed without
 /// rows and reported in [`RunStats::errors`].
 #[unconfined]
+#[partial]
 pub fn update<S: BlobSource + Drop, C: RecordCache + Drop>(
     previous: Inputs,
     files: &[Listed],
@@ -332,29 +645,22 @@ pub fn update<S: BlobSource + Drop, C: RecordCache + Drop>(
     options: &Options,
 ) -> Indexed {
     let mut previous = previous;
-    let mut run = RunStats::default();
-    let (mut files, duplicate_paths) = unique_paths(files);
+    let mut run = RunStats {
+        extracted: 0,
+        reused_previous: 0,
+        reused_cache: 0,
+        bytes_read: 0,
+        duplicate_paths: 0,
+        id_collisions: 0,
+        errors: Vec::new(),
+    };
+    let (files, duplicate_paths) = unique_paths(files);
     run.duplicate_paths = duplicate_paths;
 
     let mut distinct = distinct_contents(&files);
     let losers = colliding(&distinct);
+    let files = without_losers(files, &losers, &mut run);
     if !losers.is_empty() {
-        let mut kept: Vec<Listed> = Vec::with_capacity(files.len());
-        let mut i = 0;
-        while i < files.len() {
-            if losers.binary_search(&files[i].oid).is_ok() {
-                run.id_collisions += 1;
-                run.errors.push(RunError {
-                    path: files[i].path.clone(),
-                    oid: files[i].oid,
-                    message: String::from("another content has the same 64-bit id; left out"),
-                });
-            } else {
-                kept.push(files[i].clone());
-            }
-            i += 1;
-        }
-        files = kept;
         distinct = distinct_contents(&files);
     }
 
@@ -368,32 +674,23 @@ pub fn update<S: BlobSource + Drop, C: RecordCache + Drop>(
     while e < distinct.len() {
         let oid = distinct[e].0;
         let path: &str = match files.get(distinct[e].1) {
-            Some(file) => &file.path,
+            Some(file) => file.path.as_str(),
             None => "",
         };
-        let mut found: Option<(BlobMeta, BlobFacts)> = None;
-        if let Some(at) = previous.blob_index(&oid) {
-            if let (Some(meta), Some(facts)) = (previous.metas.get(at), previous.facts.get_mut(at))
-            {
-                if fits(meta, path, options) {
-                    run.reused_previous += 1;
-                    found = Some((*meta, core::mem::take(facts)));
-                }
-            }
-        }
-        if found.is_none() {
-            if let Some(record) = cache.load(&oid) {
-                if fits(&record.meta, path, options) {
-                    run.reused_cache += 1;
-                    found = Some(facts_of(&oid, record));
-                }
+        let mut found = reuse_previous(&mut previous, &oid, path, options);
+        if found.is_some() {
+            run.reused_previous = run.reused_previous.saturating_add(1);
+        } else if let Some(record) = cache.load(&oid) {
+            if fits(&record.meta, path, options) {
+                run.reused_cache = run.reused_cache.saturating_add(1);
+                found = Some(facts_of(&oid, record));
             }
         }
         let (meta, facts) = match found {
             Some(found) => found,
             None => match extract(&oid, path, source, options, &mut run) {
                 Ok(record) => {
-                    run.extracted += 1;
+                    run.extracted = run.extracted.saturating_add(1);
                     cache.save(&oid, &record);
                     facts_of(&oid, record)
                 }
@@ -413,8 +710,10 @@ pub fn update<S: BlobSource + Drop, C: RecordCache + Drop>(
 }
 
 /// The snapshot `exo_graph` links: every file with its content's number and parser.
-#[unconfined]
-pub fn snapshot(inputs: &Inputs) -> Snapshot {
+#[total]
+pub fn snapshot(inputs: &Inputs) -> Snapshot
+    ensures { length result.entries ≡ length inputs.now.files }
+{
     let mut entries: Vec<TreeEntry> = Vec::with_capacity(inputs.files.len());
     let mut i = 0;
     while i < inputs.files.len() {
@@ -434,7 +733,7 @@ pub fn snapshot(inputs: &Inputs) -> Snapshot {
 }
 
 /// The linked graph of the inputs.
-#[unconfined]
+#[total]
 pub fn build(inputs: &Inputs) -> Result<Graph, InputError> {
     Graph::build(&snapshot(inputs), &inputs.facts)
 }

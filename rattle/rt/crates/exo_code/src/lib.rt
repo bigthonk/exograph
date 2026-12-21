@@ -2,9 +2,13 @@
 //! The files of one commit become the linked graph of `exo_graph`, through `exo_git`
 //! (the files and their contents) and `exo_syntax` (the rows of each content).
 //!
-//! Detection, classification, line counts and the facts-cache codec are total: they
-//! end and do not panic on any input. Extraction, linking and the IO edge call
-//! Rust-dialect crates whose roots are `.rs` files, so those functions are unconfined.
+//! Ids, trees and repositories come from `exo_git_rt`, and the facts and the graph from
+//! `exo_graph_rt`, both native. Detection, classification, line counts, the facts-cache
+//! codec, the in-memory pipeline's steps, the snapshot and the graph build, the report
+//! and the per-repository facts are total: they end and do not panic on any input.
+//! Extraction (`analyze`, and so `update`) and the cross-repository links call the Rust
+//! twin of `exo_syntax`, whose root is a `.rs` file, so they are unconfined; the
+//! repository edge and the cache directory do IO. See `NOTES.md`.
 
 #![targets("x86_64-linux")]
 
@@ -16,6 +20,7 @@ mod repo;
 mod report;
 mod store;
 mod xedge;
+mod xlink;
 
 #[cfg(test)]
 mod tests;
@@ -24,11 +29,12 @@ mod differential;
 
 pub use codec::{CacheError, FORMAT_VERSION, RULES_VERSION, decode_record, encode_record};
 pub use detect::{
-    Lang, ManifestKind, Recipe, basename, detect_lang, extension_lang, recipe, shebang_lang,
+    Lang, ManifestKind, Recipe, basename, detect_lang, extension_lang, manifest_name, recipe,
+    shebang_lang,
 };
 pub use index::{
     BlobSource, Indexed, Inputs, Listed, MemCache, NoCache, RecordCache, RunError, RunStats,
-    blob_id, build, snapshot, update,
+    be_prefix, blob_id, build, bytes_cmp, copy_facts, oid_cmp, same_facts, snapshot, update,
 };
 pub use record::{
     BlobMeta, DEFAULT_MAX_TEXT_BYTES, Options, Parse, Record, TextClass, analyze, classify,
@@ -37,4 +43,5 @@ pub use record::{
 pub use repo::{Error, Listing, RepoIndex, index_commit, index_repo, listing_of, update_repo};
 pub use report::{LangCount, Summary, summary};
 pub use store::CacheDir;
-pub use xedge::{ROUTE_PROVIDER_CAP, RepoFacts, XEdge, derive as derive_xedges, package_key};
+pub use xedge::{ROUTE_PROVIDER_CAP, RepoFacts, XEdge, package_key};
+pub use xlink::derive as derive_xedges;

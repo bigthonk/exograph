@@ -1,11 +1,14 @@
 //! The Rust twin's unit tests that need no repository, ported. Differential tests
 //! against the twin are in `differential.rt`.
 //!
-//! The tests are in the Rust dialect so that they can compare dialect types with `==`.
+//! The tests are in the Rust dialect, so that they can use the twin crates' helpers and
+//! `format!`, `vec!` and closures freely. Rows of `exo_graph_rt` have no `PartialEq`, so
+//! records and inputs are compared with `Record::same` and `Inputs::same`.
 
 #![dialect(Rust)]
 
-use exo_git::{FileEntry, Kind, MODE_GITLINK, Oid, TreeListing, hash_object};
+use exo_git_rt::{FileEntry, Kind, MODE_GITLINK, Oid, TreeListing, hash_object};
+use exo_graph_rt::codec::{decode as graph_decode, encode as graph_encode};
 
 use crate::codec::{CacheError, decode_record, encode_record};
 use crate::codec::RULES_VERSION;
@@ -18,7 +21,8 @@ use crate::record::{Options, Parse, Record, TextClass, analyze, classify, count_
 use crate::repo::listing_of;
 use crate::report::summary;
 use crate::store::CacheDir;
-use crate::xedge::{ROUTE_PROVIDER_CAP, RepoFacts, derive, package_key};
+use crate::xedge::{ROUTE_PROVIDER_CAP, RepoFacts, package_key};
+use crate::xlink::derive;
 
 fn lang(name: &str) -> Option<Lang> {
     Lang::from_name(name)
@@ -40,7 +44,7 @@ fn is_length_err<T: Drop>(r: Result<T, CacheError>) -> bool {
 
 #[unconfined]
 fn same_record(a: &Record, b: &Record) -> bool {
-    a.meta == b.meta && a.syms == b.syms && a.refs == b.refs && a.deps == b.deps && a.apis == b.apis
+    a.same(b)
 }
 
 const RUST_A: &[u8] =
@@ -511,7 +515,7 @@ impl BlobSource for MemSource {
             }
             i += 1;
         }
-        Err(format!("no object {oid}"))
+        Err(format!("no object {}", oid.to_hex()))
     }
 
     #[unconfined]
@@ -531,7 +535,7 @@ impl BlobSource for MemSource {
             }
             i += 1;
         }
-        Err(format!("no object {oid}"))
+        Err(format!("no object {}", oid.to_hex()))
     }
 }
 
@@ -675,7 +679,7 @@ fn a_small_tree_becomes_a_linked_graph() {
         p += 1;
     }
     assert!(saw_app);
-    assert!(exo_graph::decode(&exo_graph::encode(&graph)).unwrap() == graph);
+    assert!(graph_encode(&graph_decode(&graph_encode(&graph)).ok().unwrap()) == graph_encode(&graph));
 }
 
 #[test]
@@ -684,13 +688,13 @@ fn a_small_tree_becomes_a_linked_graph() {
 fn an_empty_list_is_an_empty_graph() {
     let mut source = MemSource::default();
     let indexed = scratch(&mut source, &[], &SMALL);
-    assert!(indexed == Indexed::default());
+    assert!(indexed.same(&Indexed::default()));
     let graph = build(&indexed.inputs).unwrap();
     assert!(graph.file_count() == 0 && graph.edge_count() == 0);
     assert!(summary(&indexed.inputs).files == 0);
     let files = mini(&mut source);
     let full = scratch(&mut source, &files, &SMALL);
-    assert!(update(full.inputs, &[], &mut source, &mut NoCache, &SMALL).inputs == Inputs::default());
+    assert!(update(full.inputs, &[], &mut source, &mut NoCache, &SMALL).inputs.same(&Inputs::default()));
 }
 
 #[test]
@@ -1028,7 +1032,7 @@ fn check_inputs(inputs: &Inputs) {
     }
     let mut j = 1;
     while j < inputs.oids.len() {
-        assert!(inputs.oids[j - 1] < inputs.oids[j]);
+        assert!(inputs.oids[j - 1].as_bytes() < inputs.oids[j].as_bytes());
         j += 1;
     }
     let mut k = 0;
@@ -1090,7 +1094,7 @@ fn the_order_of_the_file_list_does_not_matter() {
     files.reverse();
     files.swap(1, 5);
     let b = scratch(&mut source, &files, &SMALL);
-    assert!(a.inputs == b.inputs);
+    assert!(a.inputs.same(&b.inputs));
 }
 
 #[test]
@@ -1103,21 +1107,21 @@ fn an_update_reads_only_new_contents_and_gives_the_bytes_of_a_first_index() {
     let a = scratch(&mut source, &files_a, &SMALL);
     source.reads.clear();
     source.sizes = 0;
-    let b = update(a.inputs.clone(), &files_b, &mut source, &mut NoCache, &SMALL);
+    let b = update(a.inputs.copy(), &files_b, &mut source, &mut NoCache, &SMALL);
     check_inputs(&b.inputs);
     assert!(b.run.extracted == 2);
     assert!(b.run.reused_previous == 10);
     assert!(source.reads.len() == 2);
     assert!(source.sizes == 2);
     let fresh = scratch(&mut source, &files_b, &SMALL);
-    assert!(b.inputs == fresh.inputs);
+    assert!(b.inputs.same(&fresh.inputs));
     let graph_b = build(&b.inputs).unwrap();
     let graph_fresh = build(&fresh.inputs).unwrap();
-    assert!(exo_graph::encode(&graph_b) == exo_graph::encode(&graph_fresh));
+    assert!(graph_encode(&graph_b) == graph_encode(&graph_fresh));
     assert!(summary(&b.inputs) == summary(&fresh.inputs));
-    assert!(exo_graph::encode(&build(&a.inputs).unwrap()) != exo_graph::encode(&graph_b));
+    assert!(graph_encode(&build(&a.inputs).unwrap()) != graph_encode(&graph_b));
     let back = update(b.inputs, &files_a, &mut source, &mut NoCache, &SMALL);
-    assert!(back.inputs == a.inputs);
+    assert!(back.inputs.same(&a.inputs));
 }
 
 #[test]
@@ -1136,10 +1140,10 @@ fn a_cache_serves_a_second_run_and_a_new_commit() {
     let again = update(Inputs::default(), &files_a, &mut source, &mut cache, &SMALL);
     assert!(again.run.extracted == 0 && again.run.reused_cache == 12);
     assert!(source.reads.is_empty());
-    assert!(again.inputs == first.inputs);
+    assert!(again.inputs.same(&first.inputs));
     let b = update(Inputs::default(), &files_b, &mut source, &mut cache, &SMALL);
     assert!(b.run.extracted == 2 && b.run.reused_cache == 10);
-    assert!(b.inputs == scratch(&mut source, &files_b, &SMALL).inputs);
+    assert!(b.inputs.same(&scratch(&mut source, &files_b, &SMALL).inputs));
     assert!(cache.entries.len() == 14);
     let victim = b.inputs.oids[0];
     let mut other = Vec::new();
@@ -1163,7 +1167,7 @@ fn a_cache_serves_a_second_run_and_a_new_commit() {
     }
     let healed = update(Inputs::default(), &files_b, &mut source, &mut cache, &SMALL);
     assert!(healed.run.extracted == 2 && healed.run.reused_cache == 10);
-    assert!(healed.inputs == b.inputs);
+    assert!(healed.inputs.same(&b.inputs));
     let after = update(Inputs::default(), &files_b, &mut source, &mut cache, &SMALL);
     assert!(after.run.extracted == 0);
 }
@@ -1187,15 +1191,15 @@ fn a_record_is_reused_only_where_the_path_asks_for_the_same_reading() {
     assert!(python == 1);
     source.reads.clear();
     let b = tree(&mut source, &[("tools/go", script), ("sub/Cargo.toml", MINI_CARGO.as_bytes()), ("y.rs", b"fn x() {}\n")]);
-    let moved = update(first.inputs.clone(), &b, &mut source, &mut NoCache, &SMALL);
+    let moved = update(first.inputs.copy(), &b, &mut source, &mut NoCache, &SMALL);
     assert!(source.reads.is_empty());
-    assert!(moved.inputs == scratch(&mut source, &b, &SMALL).inputs);
+    assert!(moved.inputs.same(&scratch(&mut source, &b, &SMALL).inputs));
     source.reads.clear();
     let c = tree(&mut source, &[("bin/run.rs", script), ("Cargo.toml.bak", MINI_CARGO.as_bytes()), ("x.py", b"fn x() {}\n")]);
-    let renamed = update(first.inputs.clone(), &c, &mut source, &mut NoCache, &SMALL);
+    let renamed = update(first.inputs.copy(), &c, &mut source, &mut NoCache, &SMALL);
     assert!(source.reads.len() == 3);
     let fresh = scratch(&mut source, &c, &SMALL);
-    assert!(renamed.inputs == fresh.inputs);
+    assert!(renamed.inputs.same(&fresh.inputs));
     assert!(summary(&renamed.inputs).deps == 0);
     let snap = snapshot(&renamed.inputs);
     let mut s = 0;
@@ -1218,12 +1222,12 @@ fn a_record_is_reused_only_where_the_path_asks_for_the_same_reading() {
     let wide = Options { max_text_bytes: 1 << 20 };
     let files = mini(&mut source);
     let narrow_run = scratch(&mut source, &files, &SMALL);
-    let widened = update(narrow_run.inputs.clone(), &files, &mut source, &mut NoCache, &wide);
+    let widened = update(narrow_run.inputs.copy(), &files, &mut source, &mut NoCache, &wide);
     assert!(widened.run.extracted == 1);
-    assert!(widened.inputs == scratch(&mut source, &files, &wide).inputs);
+    assert!(widened.inputs.same(&scratch(&mut source, &files, &wide).inputs));
     let tiny = Options { max_text_bytes: 10 };
     let narrowed = update(widened.inputs, &files, &mut source, &mut NoCache, &tiny);
-    assert!(narrowed.inputs == scratch(&mut source, &files, &tiny).inputs);
+    assert!(narrowed.inputs.same(&scratch(&mut source, &files, &tiny).inputs));
 }
 
 #[test]
@@ -1370,11 +1374,14 @@ fn the_pipeline_runs_over_the_cache_directory() {
     let mut cache = CacheDir::new(&root);
     let b = update(Inputs::default(), &files_b, &mut source, &mut cache, &SMALL);
     assert!(b.run.extracted == 2 && b.run.reused_cache == 10 && cache.hits == 10);
-    assert!(b.inputs == scratch(&mut source, &files_b, &SMALL).inputs);
+    assert!(b.inputs.same(&scratch(&mut source, &files_b, &SMALL).inputs));
     assert!(cache.disk_usage().0 == 14);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
+/// The edges of `repos` (a name and its files each), printed one per line. The twin is
+/// asked too and must print the same lines, so each edge test is also a differential
+/// test.
 #[unconfined]
 fn xedges(repos: &[(&str, &[(&str, &str)])]) -> Vec<String> {
     let mut facts = Vec::new();
@@ -1404,6 +1411,7 @@ fn xedges(repos: &[(&str, &[(&str, &str)])]) -> Vec<String> {
         ));
         e += 1;
     }
+    assert!(out == crate::differential::twin_xedges(repos));
     out
 }
 
@@ -1576,4 +1584,170 @@ fn no_repositories_and_empty_repositories_give_no_rows() {
     ]);
     assert!(found.len() == 1);
     assert!(found[0] == "b -> a schema p.S at c.proto:1 to x/API.PROTO:2 [proto 2]");
+}
+
+fn flip<T: Copy + Default>(value: Option<T>) -> Option<T> {
+    match value {
+        Some(_) => None,
+        None => Some(T::default()),
+    }
+}
+
+fn flip_text(value: &Option<String>) -> Option<String> {
+    match value {
+        Some(_) => None,
+        None => Some(String::new()),
+    }
+}
+
+/// Many tests compare records and inputs with `Record::same` and `Inputs::same`, which
+/// are written by hand (the rows of `exo_graph_rt` have no `PartialEq`). `Record::same`
+/// must tell apart two records that differ in any one field. `Inputs::same` must notice
+/// a change to each of its lists, including a row in each kind of fact list. It uses the
+/// same row and meta helpers. Without these checks, those tests could pass vacuously.
+#[test]
+#[unconfined]
+#[partial]
+fn same_tells_records_and_inputs_apart() {
+    let records = sample_records();
+    let mut r = 0;
+    while r < records.len() {
+        assert!(records[r].same(&records[r].copy()));
+        let mut s = 0;
+        while s < records.len() {
+            if s != r {
+                assert!(!records[r].same(&records[s]));
+            }
+            s += 1;
+        }
+        r += 1;
+    }
+    // One field at a time, on a record that has rows of every kind.
+    let base = &records[8];
+    assert!(base.syms.len() > 2 && base.refs.len() > 1 && base.deps.len() > 1 && base.apis.len() > 1);
+    let changes: Vec<fn(&mut Record)> = vec![
+        |r| r.meta.size += 1,
+        |r| r.meta.lines = 0,
+        |r| r.meta.class = if matches!(r.meta.class, TextClass::Binary) { TextClass::Text } else { TextClass::Binary },
+        |r| r.meta.shebang = if r.meta.shebang.is_some() { None } else { Lang::from_code(1) },
+        |r| r.meta.lang = if r.meta.lang.is_some() { None } else { Lang::from_code(1) },
+        |r| r.meta.manifest = if r.meta.manifest.is_some() { None } else { ManifestKind::from_code(1) },
+        |r| r.meta.parse = if matches!(r.meta.parse, Parse::Partial) { Parse::Ok } else { Parse::Partial },
+        |r| r.meta.manifest_read = !r.meta.manifest_read,
+        |r| r.syms[0].local_id += 1,
+        |r| r.syms[0].parent = flip(r.syms[0].parent),
+        |r| r.syms[0].kind.push('x'),
+        |r| r.syms[0].name.push('x'),
+        |r| r.syms[0].qname.push('x'),
+        |r| r.syms[0].start_line += 1,
+        |r| r.syms[0].end_line += 1,
+        |r| r.syms[0].start_byte += 1,
+        |r| r.syms[0].end_byte ^= 1,
+        |r| r.syms[0].signature = flip_text(&r.syms[0].signature),
+        |r| r.syms[0].doc_start = flip(r.syms[0].doc_start),
+        |r| r.syms[0].doc_end = flip(r.syms[0].doc_end),
+        |r| r.syms.truncate(1),
+        |r| r.refs[0].local_id += 1,
+        |r| r.refs[0].kind.push('x'),
+        |r| r.refs[0].name.push('x'),
+        |r| r.refs[0].enclosing = flip(r.refs[0].enclosing),
+        |r| r.refs[0].line += 1,
+        |r| r.refs[0].start_byte += 1,
+        |r| r.refs[0].end_byte += 1,
+        |r| r.refs.truncate(1),
+        |r| r.deps[0].local_id += 1,
+        |r| r.deps[0].ecosystem.push('x'),
+        |r| r.deps[0].role.push('x'),
+        |r| r.deps[0].package.push('x'),
+        |r| r.deps[0].version = flip_text(&r.deps[0].version),
+        |r| r.deps[0].scope = flip_text(&r.deps[0].scope),
+        |r| r.deps[0].line = flip(r.deps[0].line),
+        |r| r.deps.truncate(1),
+        |r| r.apis[0].local_id += 1,
+        |r| r.apis[0].kind.push('x'),
+        |r| r.apis[0].role.push('x'),
+        |r| r.apis[0].name.push('x'),
+        |r| r.apis[0].method = flip_text(&r.apis[0].method),
+        |r| r.apis[0].source.push('x'),
+        |r| r.apis[0].sym = flip(r.apis[0].sym),
+        |r| r.apis[0].line = flip(r.apis[0].line),
+        |r| r.apis.truncate(1),
+    ];
+    let mut c = 0;
+    while c < changes.len() {
+        let mut changed = base.copy();
+        changes[c](&mut changed);
+        assert!(!base.same(&changed), "change {c}");
+        assert!(!changed.same(base), "change {c}");
+        c += 1;
+    }
+
+    let mut source = MemSource::default();
+    let files = mini(&mut source);
+    let full = scratch(&mut source, &files, &SMALL);
+    assert!(full.inputs.same(&full.inputs.copy()));
+    assert!(full.same(&scratch(&mut source, &files, &SMALL)));
+    let input_changes: Vec<fn(&mut Inputs)> = vec![
+        |i| i.files[0].path.push('x'),
+        |i| i.files[1].oid = i.files[0].oid,
+        |i| {
+            i.files.pop();
+        },
+        |i| i.oids[0] = i.oids[1],
+        |i| i.metas[0].lines += 1,
+        |i| i.facts[0].blob += 1,
+        |i| {
+            let at = i.facts.iter().position(|f| !f.syms.is_empty()).unwrap();
+            i.facts[at].syms[0].name.push('x');
+        },
+        |i| {
+            let at = i.facts.iter().position(|f| !f.refs.is_empty()).unwrap();
+            i.facts[at].refs[0].line += 1;
+        },
+        |i| {
+            let at = i.facts.iter().position(|f| !f.deps.is_empty()).unwrap();
+            i.facts[at].deps[0].package.push('x');
+        },
+    ];
+    let mut c = 0;
+    while c < input_changes.len() {
+        let mut changed = full.inputs.copy();
+        input_changes[c](&mut changed);
+        assert!(!full.inputs.same(&changed), "input change {c}");
+        c += 1;
+    }
+    // `mini` has no interface rows: the `apis` lists are checked on a tree that has.
+    let listed = tree(&mut source, &[("api.proto", PROTO), ("srv.py", ROUTES_PY)]);
+    let with_apis = scratch(&mut source, &listed, &SMALL);
+    assert!(with_apis.inputs.same(&with_apis.inputs.copy()));
+    let api_changes: Vec<fn(&mut Inputs)> = vec![
+        |i| {
+            let at = i.facts.iter().position(|f| !f.apis.is_empty()).unwrap();
+            i.facts[at].apis[0].name.push('x');
+        },
+        |i| {
+            let at = i.facts.iter().position(|f| !f.apis.is_empty()).unwrap();
+            i.facts[at].apis.pop();
+        },
+        |i| {
+            i.metas.pop();
+        },
+        |i| {
+            i.facts.pop();
+        },
+        |i| {
+            i.oids.pop();
+        },
+    ];
+    let mut c = 0;
+    while c < api_changes.len() {
+        let mut changed = with_apis.inputs.copy();
+        api_changes[c](&mut changed);
+        assert!(!with_apis.inputs.same(&changed), "api change {c}");
+        c += 1;
+    }
+    let mut run = full.run.clone();
+    run.extracted += 1;
+    let moved = Indexed { inputs: full.inputs.copy(), run };
+    assert!(!full.same(&moved));
 }

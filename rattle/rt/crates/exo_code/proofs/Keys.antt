@@ -1,0 +1,65 @@
+-- Lemmas for the package-name walks of xedge.rt: each step moves one byte from the
+-- rest of the name to the key, as the specs say.
+
+from Rattle.exo_code_rt.specs use cargo_key, is_separator, lower_key, pypi_go
+from Rattle.core.specs.Text.Char use to_ascii_lowercase
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, eqb, false, true, ℕ, ◌++◌, ◌∷◌, ◌≡◌
+from std.List use append-nil, append_assoc
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- A walk that pushed `v` keeps `key ++ spec rest` equal to the whole spec.
+pub walk-push : (key next : List ℕ) (v : ℕ) (new whole : List ℕ)
+    → new ≡ key ++ [ v ] → key ++ (v ∷ next) ≡ whole → new ++ next ≡ whole
+walk-push key next v new whole pushed held =
+    ap (λ k. k ++ next) pushed ∙ append_assoc key [ v ] next ∙ held
+
+-- The same with two bytes pushed.
+pub walk-push2 : (key next : List ℕ) (v w : ℕ) (mid new whole : List ℕ)
+    → mid ≡ key ++ [ v ] → new ≡ mid ++ [ w ] → key ++ (v ∷ w ∷ next) ≡ whole → new ++ next ≡ whole
+walk-push2 key next v w mid new whole first second held =
+    walk-push mid next w new whole second
+      (ap (λ k. k ++ (w ∷ next)) first ∙ append_assoc key [ v ] (w ∷ next) ∙ held)
+
+-- At the end of a walk the key is the whole spec.
+pub walk-end : (key whole : List ℕ) → key ++ [] ≡ whole → key ≡ whole
+walk-end key whole held = sym (append-nil key) ∙ held
+
+pub cargo-cons : (b : ℕ) (rest : List ℕ) → cargo_key (b ∷ rest) ≡ cond (eqb b 95) 45 b ∷ cargo_key rest
+unfolding cargo_key
+cargo-cons b rest = refl
+
+pub cargo-nil : cargo_key [] ≡ []
+unfolding cargo_key
+cargo-nil = refl
+
+pub lower-cons : (b : ℕ) (rest : List ℕ) → lower_key (b ∷ rest) ≡ to_ascii_lowercase b ∷ lower_key rest
+unfolding lower_key
+lower-cons b rest = refl
+
+pub lower-nil : lower_key [] ≡ []
+unfolding lower_key
+lower-nil = refl
+
+pub pypi-nil : (p s : Bool) → pypi_go p s [] ≡ []
+unfolding pypi_go
+pypi-nil p s = refl
+
+-- A separator only marks a run.
+pub pypi-sep : (p s : Bool) (b : ℕ) (rest : List ℕ) → is_separator b ≡ true
+    → pypi_go p s (b ∷ rest) ≡ pypi_go true s rest
+unfolding pypi_go
+pypi-sep p s b rest e = grind (e)
+
+-- Any other byte is written lower-cased, after a `-` when a run was pending after
+-- something written.
+pub pypi-dash : (b : ℕ) (rest : List ℕ) → is_separator b ≡ false
+    → pypi_go true true (b ∷ rest) ≡ 45 ∷ to_ascii_lowercase b ∷ pypi_go false true rest
+unfolding pypi_go
+pypi-dash b rest e = grind (e)
+
+pub pypi-plain : (p s : Bool) (b : ℕ) (rest : List ℕ) → is_separator b ≡ false
+    → cond p s false ≡ false
+    → pypi_go p s (b ∷ rest) ≡ to_ascii_lowercase b ∷ pypi_go false true rest
+unfolding pypi_go
+pypi-plain p s b rest e f = grind (e, f)

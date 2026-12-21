@@ -6,12 +6,20 @@ rattle_library(
     name = "exo_code_rt",
     deps = [
         "@rattle//library/std",
-        "//rust/crates/exo_git",
-        "//rust/crates/exo_graph",
+        # The native ports: object ids, trees and repositories; the facts and the graph.
+        "//rt/crates/exo_git:exo_git_rt",
+        "//rt/crates/exo_graph:exo_graph_rt",
+        # exo_syntax_rt is still in flight, so extraction and the route helpers call the
+        # Rust twin (NOTES.md).
         "//rust/crates/exo_syntax",
     ],
-    # Differential tests (src/differential.rt) run the twin on the same inputs.
-    test_deps = ["//rust/crates/exo_code"],
+    # Differential tests (src/differential.rt) run the twin pipeline on the same inputs;
+    # the twin's ids and graph come from the Rust exo_git and exo_graph.
+    test_deps = [
+        "//rust/crates/exo_code",
+        "//rust/crates/exo_git",
+        "//rust/crates/exo_graph",
+    ],
     visibility = ["//visibility:public"],
 )
 

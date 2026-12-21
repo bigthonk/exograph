@@ -1,13 +1,13 @@
 //! Everything kept about one file content, and the pure function that makes it from the
 //! content's bytes: the reference's `text::classify` and `syntax::extract`, joined, with
-//! `exo_syntax`'s rows adapted to `exo_graph`'s fact types.
+//! `exo_syntax`'s rows adapted to `exo_graph_rt`'s fact types.
 //!
-//! `Record` does not derive `PartialEq`: its row vectors hold `exo_graph` types, whose
-//! derived comparisons are the dialect's and do not meet plain Rattle's `PartialEq`.
+//! `exo_graph_rt`'s rows derive only `Drop`, so `Record` cannot derive `Clone` or
+//! `PartialEq`; [`Record::copy`] and [`Record::same`] do that work, row by row.
 
-use exo_graph::{ApiFact, DepFact, RefFact, SymFact};
+use exo_graph_rt::facts::{ApiFact, DepFact, RefFact, SymFact};
 
-use crate::detect::{Lang, ManifestKind, recipe, shebang_lang};
+use crate::detect::{Lang, ManifestKind, recipe, same_lang, same_manifest, shebang_lang};
 
 /// Default of the reference's `[index] max_text_bytes`.
 pub const DEFAULT_MAX_TEXT_BYTES: u64 = 2_097_152;
@@ -98,7 +98,7 @@ pub struct BlobMeta {
 }
 
 /// One content: its meta facts and its rows, in `local_id` order from 0 without gaps.
-#[derive(Drop, Clone)]
+#[derive(Drop)]
 pub struct Record {
     pub meta: BlobMeta,
     pub syms: Vec<SymFact>,
@@ -140,6 +140,322 @@ impl Record {
     }
 }
 
+impl Record {
+    /// A copy of the record, row by row.
+    #[total]
+    pub fn copy(&self) -> Record
+        ensures {
+            result.meta ≡ self.now.meta
+                × length result.syms ≡ length self.now.syms
+                × length result.refs ≡ length self.now.refs
+                × length result.deps ≡ length self.now.deps
+                × length result.apis ≡ length self.now.apis
+        }
+    {
+        Record {
+            meta: self.meta,
+            syms: copy_syms(&self.syms),
+            refs: copy_refs(&self.refs),
+            deps: copy_deps(&self.deps),
+            apis: copy_apis(&self.apis),
+        }
+    }
+
+    /// True when both records hold the same meta facts and the same rows.
+    #[total]
+    pub fn same(&self, other: &Record) -> bool {
+        same_meta(&self.meta, &other.meta)
+            && same_syms(&self.syms, &other.syms)
+            && same_refs(&self.refs, &other.refs)
+            && same_deps(&self.deps, &other.deps)
+            && same_apis(&self.apis, &other.apis)
+    }
+}
+
+#[total]
+fn class_code(class: TextClass) -> u8 {
+    match class {
+        TextClass::Text => 0,
+        TextClass::Oversize => 1,
+        TextClass::Binary => 2,
+        TextClass::NotUtf8 => 3,
+        TextClass::Unreadable => 4,
+    }
+}
+
+#[total]
+fn parse_code(parse: Parse) -> u8 {
+    match parse {
+        Parse::None => 0,
+        Parse::Ok => 1,
+        Parse::Partial => 2,
+        Parse::Unsupported => 3,
+        Parse::FailedTooLarge => 4,
+        Parse::FailedNesting => 5,
+        Parse::FailedLongLines => 6,
+        Parse::FailedNotUtf8 => 7,
+    }
+}
+
+/// True when both hold the same meta facts.
+#[total]
+pub fn same_meta(a: &BlobMeta, b: &BlobMeta) -> bool {
+    a.size == b.size
+        && a.lines == b.lines
+        && class_code(a.class) == class_code(b.class)
+        && same_lang(a.shebang, b.shebang)
+        && same_lang(a.lang, b.lang)
+        && same_manifest(a.manifest, b.manifest)
+        && parse_code(a.parse) == parse_code(b.parse)
+        && a.manifest_read == b.manifest_read
+}
+
+#[total]
+fn same_text(a: &String, b: &String) -> bool {
+    a.as_bytes() == b.as_bytes()
+}
+
+#[total]
+fn same_opt_text(a: &Option<String>, b: &Option<String>) -> bool {
+    match (a, b) {
+        (Some(x), Some(y)) => same_text(x, y),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// Field-by-field equality of two `sym` rows.
+#[total]
+pub fn same_sym(a: &SymFact, b: &SymFact) -> bool {
+    a.local_id == b.local_id
+        && a.parent == b.parent
+        && same_text(&a.kind, &b.kind)
+        && same_text(&a.name, &b.name)
+        && same_text(&a.qname, &b.qname)
+        && a.start_line == b.start_line
+        && a.end_line == b.end_line
+        && a.start_byte == b.start_byte
+        && a.end_byte == b.end_byte
+        && same_opt_text(&a.signature, &b.signature)
+        && a.doc_start == b.doc_start
+        && a.doc_end == b.doc_end
+}
+
+/// Field-by-field equality of two `ref` rows.
+#[total]
+pub fn same_ref(a: &RefFact, b: &RefFact) -> bool {
+    a.local_id == b.local_id
+        && same_text(&a.kind, &b.kind)
+        && same_text(&a.name, &b.name)
+        && a.enclosing == b.enclosing
+        && a.line == b.line
+        && a.start_byte == b.start_byte
+        && a.end_byte == b.end_byte
+}
+
+/// Field-by-field equality of two `dep` rows.
+#[total]
+pub fn same_dep(a: &DepFact, b: &DepFact) -> bool {
+    a.local_id == b.local_id
+        && same_text(&a.ecosystem, &b.ecosystem)
+        && same_text(&a.role, &b.role)
+        && same_text(&a.package, &b.package)
+        && same_opt_text(&a.version, &b.version)
+        && same_opt_text(&a.scope, &b.scope)
+        && a.line == b.line
+}
+
+/// Field-by-field equality of two `api` rows.
+#[total]
+pub fn same_api(a: &ApiFact, b: &ApiFact) -> bool {
+    a.local_id == b.local_id
+        && same_text(&a.kind, &b.kind)
+        && same_text(&a.role, &b.role)
+        && same_text(&a.name, &b.name)
+        && same_opt_text(&a.method, &b.method)
+        && same_text(&a.source, &b.source)
+        && a.sym == b.sym
+        && a.line == b.line
+}
+
+#[total]
+pub fn same_syms(a: &[SymFact], b: &[SymFact]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if !same_sym(&a[i], &b[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[total]
+pub fn same_refs(a: &[RefFact], b: &[RefFact]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if !same_ref(&a[i], &b[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[total]
+pub fn same_deps(a: &[DepFact], b: &[DepFact]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if !same_dep(&a[i], &b[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[total]
+pub fn same_apis(a: &[ApiFact], b: &[ApiFact]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if !same_api(&a[i], &b[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[total]
+fn copy_opt_text(text: &Option<String>) -> Option<String> {
+    match text {
+        Some(text) => Some(text.clone()),
+        None => None,
+    }
+}
+
+#[total]
+pub fn copy_sym(sym: &SymFact) -> SymFact {
+    SymFact {
+        local_id: sym.local_id,
+        parent: sym.parent,
+        kind: sym.kind.clone(),
+        name: sym.name.clone(),
+        qname: sym.qname.clone(),
+        start_line: sym.start_line,
+        end_line: sym.end_line,
+        start_byte: sym.start_byte,
+        end_byte: sym.end_byte,
+        signature: copy_opt_text(&sym.signature),
+        doc_start: sym.doc_start,
+        doc_end: sym.doc_end,
+    }
+}
+
+#[total]
+pub fn copy_ref(reference: &RefFact) -> RefFact {
+    RefFact {
+        local_id: reference.local_id,
+        kind: reference.kind.clone(),
+        name: reference.name.clone(),
+        enclosing: reference.enclosing,
+        line: reference.line,
+        start_byte: reference.start_byte,
+        end_byte: reference.end_byte,
+    }
+}
+
+#[total]
+pub fn copy_dep(dep: &DepFact) -> DepFact {
+    DepFact {
+        local_id: dep.local_id,
+        ecosystem: dep.ecosystem.clone(),
+        role: dep.role.clone(),
+        package: dep.package.clone(),
+        version: copy_opt_text(&dep.version),
+        scope: copy_opt_text(&dep.scope),
+        line: dep.line,
+    }
+}
+
+#[total]
+pub fn copy_api(api: &ApiFact) -> ApiFact {
+    ApiFact {
+        local_id: api.local_id,
+        kind: api.kind.clone(),
+        role: api.role.clone(),
+        name: api.name.clone(),
+        method: copy_opt_text(&api.method),
+        source: api.source.clone(),
+        sym: api.sym,
+        line: api.line,
+    }
+}
+
+#[total]
+pub fn copy_syms(rows: &[SymFact]) -> Vec<SymFact>
+    ensures { length result ≡ length rows.now }
+{
+    let mut out: Vec<SymFact> = Vec::with_capacity(rows.len());
+    let mut i = 0;
+    while i < rows.len() {
+        out.push(copy_sym(&rows[i]));
+        i += 1;
+    }
+    out
+}
+
+#[total]
+pub fn copy_refs(rows: &[RefFact]) -> Vec<RefFact>
+    ensures { length result ≡ length rows.now }
+{
+    let mut out: Vec<RefFact> = Vec::with_capacity(rows.len());
+    let mut i = 0;
+    while i < rows.len() {
+        out.push(copy_ref(&rows[i]));
+        i += 1;
+    }
+    out
+}
+
+#[total]
+pub fn copy_deps(rows: &[DepFact]) -> Vec<DepFact>
+    ensures { length result ≡ length rows.now }
+{
+    let mut out: Vec<DepFact> = Vec::with_capacity(rows.len());
+    let mut i = 0;
+    while i < rows.len() {
+        out.push(copy_dep(&rows[i]));
+        i += 1;
+    }
+    out
+}
+
+#[total]
+pub fn copy_apis(rows: &[ApiFact]) -> Vec<ApiFact>
+    ensures { length result ≡ length rows.now }
+{
+    let mut out: Vec<ApiFact> = Vec::with_capacity(rows.len());
+    let mut i = 0;
+    while i < rows.len() {
+        out.push(copy_api(&rows[i]));
+        i += 1;
+    }
+    out
+}
+
 /// The reference's `git::is_binary`: a NUL byte in the first 8000 bytes.
 #[total]
 pub fn is_binary(bytes: &[u8]) -> bool
@@ -155,7 +471,8 @@ pub fn is_binary(bytes: &[u8]) -> bool
     false
 }
 
-/// The reference's `text::classify`.
+/// The reference's `text::classify`. The four clauses after `binary` say which class
+/// every content gets, so together they are the twin's function.
 #[total]
 pub fn classify(bytes: &[u8], max_text_bytes: u64) -> TextClass
     ensures oversize {
@@ -166,15 +483,34 @@ pub fn classify(bytes: &[u8], max_text_bytes: u64) -> TextClass
             → specs.has_nul_in specs.binary_prefix bytes.now ≡ true
             → result ≡ types.record-TextClass.Binary
     }
+    ensures text {
+        length bytes.now ≤ max_text_bytes
+            → specs.has_nul_in specs.binary_prefix bytes.now ≡ false
+            → specs.utf8.IsUtf8 bytes.now
+            → result ≡ types.record-TextClass.Text
+    }
+    ensures not_utf8 {
+        length bytes.now ≤ max_text_bytes
+            → specs.has_nul_in specs.binary_prefix bytes.now ≡ false
+            → ¬ (specs.utf8.IsUtf8 bytes.now)
+            → result ≡ types.record-TextClass.NotUtf8
+    }
+    ensures is_text {
+        result ≡ types.record-TextClass.Text
+            → (length bytes.now ≤ max_text_bytes)
+              × (specs.has_nul_in specs.binary_prefix bytes.now ≡ false)
+              × specs.utf8.IsUtf8 bytes.now
+    }
 {
     if bytes.len() as u64 > max_text_bytes {
-        TextClass::Oversize
-    } else if is_binary(bytes) {
-        TextClass::Binary
-    } else if core::str::from_utf8(bytes).is_err() {
-        TextClass::NotUtf8
-    } else {
-        TextClass::Text
+        return TextClass::Oversize;
+    }
+    if is_binary(bytes) {
+        return TextClass::Binary;
+    }
+    match core::str::from_utf8(bytes) {
+        Ok(_) => TextClass::Text,
+        Err(_) => TextClass::NotUtf8,
     }
 }
 
@@ -182,25 +518,32 @@ pub fn classify(bytes: &[u8], max_text_bytes: u64) -> TextClass
 /// content does not end with one.
 #[total]
 pub fn count_lines(bytes: &[u8]) -> u64
+    ensures { result ≡ specs.line_count bytes.now }
     ensures empty { length bytes.now ≡ 0 → result ≡ 0 }
-    ensures bound { result ≤ length bytes.now + 1 }
+    ensures bound { result ≤ length bytes.now }
 {
     let mut newlines: u64 = 0;
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'\n' {
-            newlines += 1;
+    let mut pending = false;
+    let mut rest = bytes;
+    'walk: loop {
+        match rest.split_first() {
+            Some((first, next)) => {
+                if *first == b'\n' {
+                    newlines += 1;
+                    pending = false;
+                } else {
+                    pending = true;
+                }
+                rest = next;
+            }
+            None => break 'walk,
         }
-        i += 1;
     }
-    match bytes.last() {
-        None => 0,
-        Some(b'\n') => newlines,
-        Some(_) => newlines + 1,
-    }
+    if pending { newlines + 1 } else { newlines }
 }
 
 #[unconfined]
+#[partial]
 fn sym_fact(sym: exo_syntax::Sym) -> SymFact {
     let (doc_start, doc_end) = match sym.doc {
         Some((start, end)) => (Some(start), Some(end)),
@@ -223,6 +566,7 @@ fn sym_fact(sym: exo_syntax::Sym) -> SymFact {
 }
 
 #[unconfined]
+#[partial]
 fn ref_fact(reference: exo_syntax::Ref) -> RefFact {
     RefFact {
         local_id: reference.local_id,
@@ -239,6 +583,7 @@ fn ref_fact(reference: exo_syntax::Ref) -> RefFact {
 const MAX_IFACE_BYTES: usize = 4 * 1024 * 1024;
 
 #[unconfined]
+#[partial]
 fn api_fact(api: exo_syntax::Api) -> ApiFact {
     ApiFact {
         local_id: api.local_id,
@@ -256,6 +601,7 @@ fn api_fact(api: exo_syntax::Api) -> ApiFact {
 }
 
 #[unconfined]
+#[partial]
 fn dep_fact(dep: exo_syntax::Dep) -> DepFact {
     DepFact {
         local_id: dep.local_id,
@@ -274,6 +620,7 @@ fn dep_fact(dep: exo_syntax::Dep) -> DepFact {
 /// path. A language or a manifest format that `exo_syntax` does not read is recorded as
 /// such, without rows.
 #[unconfined]
+#[partial]
 pub fn analyze(path: &str, bytes: &[u8], options: &Options) -> Record
     ensures size { result.meta.size ≡ length bytes.now }
 {

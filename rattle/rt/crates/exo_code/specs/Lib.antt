@@ -5,6 +5,13 @@ from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, drop, eqb, false, leb, length, ltb,
     not, take, true, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌≥◌
 from native.List use get_elem?, get_or
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.core.specs.Text.Char use to_ascii_lowercase
+from Rattle.core.specs.Traits.Cmp use text_eq
+-- UTF-8 as core's `str::from_utf8` states it.
+pub use Rattle.core.specs.Text.Utf8 as utf8
+-- ASCII as core's `str::is_ascii` states it.
+pub use Rattle.core.specs.Text.Str as text
 
 abbrev pub header_len : ℕ
 header_len = 32
@@ -35,3 +42,73 @@ shebang_window = 2 + shebang_line_cap
 -- A reader position that stays inside the slice.
 abbrev pub within : ℕ → ℕ → Type 0
 within at len = at ≤ len
+
+
+-- The number of `\n` bytes.
+unfoldable pub newlines : List ℕ → ℕ
+newlines [] = 0
+newlines (b ∷ rest) = cond (eqb b 10) 1 0 + newlines rest
+
+-- After reading `bytes` with `pending` saying whether a line was open before them: true
+-- when the last byte read is not `\n`. `open_after false bytes` is true exactly when
+-- `bytes` is not empty and does not end with `\n`.
+unfoldable pub open_after : Bool → List ℕ → Bool
+open_after pending [] = pending
+open_after _ (b ∷ rest) = open_after (not (eqb b 10)) rest
+
+-- The twin's `count_lines`: the `\n` bytes, plus one for a last line without one.
+abbrev pub line_count : List ℕ → ℕ
+line_count bytes = newlines bytes + cond (open_after false bytes) 1 0
+
+-- Byte `i` of `bytes`, or 0 past the end.
+abbrev pub or_zero : Option ℕ → ℕ
+or_zero (Some b) = b
+or_zero None = 0
+
+abbrev pub byte_or_zero : List ℕ → ℕ → ℕ
+byte_or_zero bytes i = or_zero (get_elem? bytes i)
+
+-- The twin's `blob_id` of an id with these bytes: the first eight bytes, big-endian,
+-- missing bytes read as zero.
+abbrev pub be_prefix : List ℕ → ℕ
+be_prefix bytes = of_big_endian
+    (byte_or_zero bytes 0 ∷ byte_or_zero bytes 1 ∷ byte_or_zero bytes 2 ∷ byte_or_zero bytes 3
+      ∷ byte_or_zero bytes 4 ∷ byte_or_zero bytes 5 ∷ byte_or_zero bytes 6 ∷ byte_or_zero bytes 7 ∷ [])
+
+-- ---- Package names (xedge.rt)
+
+-- A PEP 503 separator: `-`, `_` or `.`.
+abbrev pub is_separator : ℕ → Bool
+is_separator b = cond (eqb b 45) true (cond (eqb b 95) true (eqb b 46))
+
+-- PEP 503 after a separator run (`pending`) and with or without bytes already written
+-- (`started`): a pending run becomes one `-` before the next byte that is written.
+unfoldable pub pypi_go : Bool → Bool → List ℕ → List ℕ
+pypi_go _ _ [] = []
+pypi_go pending started (b ∷ rest) =
+    cond (is_separator b)
+      (pypi_go true started rest)
+      (cond (cond pending started false)
+        (45 ∷ to_ascii_lowercase b ∷ pypi_go false true rest)
+        (to_ascii_lowercase b ∷ pypi_go false true rest))
+
+abbrev pub pypi_key : List ℕ → List ℕ
+pypi_key bytes = pypi_go false false bytes
+
+-- Cargo: `_` reads as `-`.
+unfoldable pub cargo_key : List ℕ → List ℕ
+cargo_key [] = []
+cargo_key (b ∷ rest) = cond (eqb b 95) 45 b ∷ cargo_key rest
+
+-- NuGet: ASCII lower case.
+unfoldable pub lower_key : List ℕ → List ℕ
+lower_key [] = []
+lower_key (b ∷ rest) = to_ascii_lowercase b ∷ lower_key rest
+
+-- The twin's `package_key`, as bytes: by the ecosystem's name.
+abbrev pub package_key_bytes : List ℕ → List ℕ → List ℕ
+package_key_bytes ecosystem name =
+    cond (text_eq ecosystem (112 ∷ 121 ∷ 112 ∷ 105 ∷ [])) (pypi_key name)
+      (cond (text_eq ecosystem (99 ∷ 97 ∷ 114 ∷ 103 ∷ 111 ∷ [])) (cargo_key name)
+        (cond (text_eq ecosystem (110 ∷ 117 ∷ 103 ∷ 101 ∷ 116 ∷ [])) (lower_key name)
+          name))

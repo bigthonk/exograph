@@ -10,14 +10,13 @@
 //! written again. Records of other rule versions sit in their own directory and can be
 //! deleted with it.
 //!
-//! This module is in the Rust dialect because it compares `Oid` keys through the cache.
-
-#![dialect(Rust)]
+//! Everything here reads or writes files, so it is `#[unconfined]` and `#[partial]`;
+//! what a record holds is decided by the total `codec`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use exo_git::Oid;
+use exo_git_rt::Oid;
 
 use crate::codec::{RULES_VERSION, decode_record, encode_record};
 use crate::index::RecordCache;
@@ -41,6 +40,7 @@ pub struct CacheDir {
 impl CacheDir {
     /// The cache under `root`. Nothing is read or made until a record is asked for.
     #[unconfined]
+    #[partial]
     pub fn new(root: &Path) -> CacheDir {
         CacheDir {
             dir: root.join(format!("r{RULES_VERSION}")),
@@ -55,6 +55,7 @@ impl CacheDir {
 
     /// The directory and the file of a record.
     #[unconfined]
+    #[partial]
     fn place(&self, oid: &Oid) -> Option<(PathBuf, PathBuf)> {
         let hex = oid.to_hex();
         let (fan, rest) = (hex.get(..2)?, hex.get(2..)?);
@@ -65,6 +66,7 @@ impl CacheDir {
 
     /// Records and bytes under this cache's directory now.
     #[unconfined]
+    #[partial]
     pub fn disk_usage(&self) -> (u64, u64) {
         let mut files: u64 = 0;
         let mut bytes: u64 = 0;
@@ -76,8 +78,8 @@ impl CacheDir {
                 let Ok(record) = record else { continue };
                 let Ok(meta) = record.metadata() else { continue };
                 if meta.is_file() {
-                    files += 1;
-                    bytes += meta.len();
+                    files = files.saturating_add(1);
+                    bytes = bytes.saturating_add(meta.len());
                 }
             }
         }
@@ -87,33 +89,35 @@ impl CacheDir {
 
 impl RecordCache for CacheDir {
     #[unconfined]
+    #[partial]
     fn load(&mut self, oid: &Oid) -> Option<Record> {
         let (_, file) = self.place(oid)?;
         let bytes = match fs::read(&file) {
             Ok(bytes) => bytes,
             Err(_) => {
-                self.misses += 1;
+                self.misses = self.misses.saturating_add(1);
                 return None;
             }
         };
         match decode_record(&bytes) {
             Ok((key, record)) => {
                 if key == oid.to_hex() {
-                    self.hits += 1;
+                    self.hits = self.hits.saturating_add(1);
                     Some(record)
                 } else {
-                    self.rejected += 1;
+                    self.rejected = self.rejected.saturating_add(1);
                     None
                 }
             }
             Err(_) => {
-                self.rejected += 1;
+                self.rejected = self.rejected.saturating_add(1);
                 None
             }
         }
     }
 
     #[unconfined]
+    #[partial]
     fn save(&mut self, oid: &Oid, record: &Record) {
         let Some((dir, file)) = self.place(oid) else { return };
         let bytes = encode_record(&oid.to_hex(), record);
@@ -124,10 +128,10 @@ impl RecordCache for CacheDir {
             && fs::write(&temporary, &bytes).is_ok()
             && fs::rename(&temporary, &file).is_ok();
         if done {
-            self.written += 1;
-            self.bytes_written += bytes.len() as u64;
+            self.written = self.written.saturating_add(1);
+            self.bytes_written = self.bytes_written.saturating_add(bytes.len() as u64);
         } else {
-            self.write_errors += 1;
+            self.write_errors = self.write_errors.saturating_add(1);
             let _ = fs::remove_file(&temporary);
         }
     }

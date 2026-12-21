@@ -1,0 +1,30 @@
+-- Lemmas for the line count that `count_lines` walks, and for what `split_first` gave.
+
+from Rattle.exo_code_rt.specs use newlines, open_after
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, not, true, ℕ, ◌+◌, ◌∷◌, ◌≡◌
+from Rattle.core.specs.Sequences.Slice use Gets
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- What a slice's `split_first` (or `get`) gave, when it gave something.
+pub gets-some : {A : Type 0} (F : Type 0) (P : A → Type 0) (o : Option A) (a : A) → Gets F P o → o ≡ Some a → P a
+gets-some F P None a g e = absurd (grind_qf (e))
+gets-some F P (Some b) a g e = subst P (cc e) g.1
+
+-- One byte more: a newline adds one.
+pub newlines-cons : (b : ℕ) (rest : List ℕ) → newlines (b ∷ rest) ≡ cond (eqb b 10) 1 0 + newlines rest
+unfolding newlines
+newlines-cons b rest = refl
+
+-- One byte more: the line is open after it exactly when it is not a newline.
+pub open-cons : (p : Bool) (b : ℕ) (rest : List ℕ) → open_after p (b ∷ rest) ≡ open_after (not (eqb b 10)) rest
+unfolding open_after
+open-cons p b rest = refl
+
+pub open-nil : (p : Bool) → open_after p [] ≡ p
+unfolding open_after
+open-nil p = refl
+
+pub newlines-nil : newlines [] ≡ 0
+unfolding newlines
+newlines-nil = refl

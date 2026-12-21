@@ -7,21 +7,14 @@
 //! | `schema` | `proto`, 2 | A `.proto` file imports a `.proto` file that only another repository holds, or code names a full gRPC method (`/pkg.Service/Method`) that another repository's proto declares |
 //! | `route` | `route-literal`, 4 | A client URL literal in one repository matches a route another repository provides |
 //!
-//! An edge never points at the repository it starts in. A consumer that itself provides
-//! what it uses (the same route, the same rpc, the imported file) is taken to be using
-//! its own, and gets no edge.
-//!
-//! The reference keys its rows by catalog row ids and keeps, for each key, the first
-//! value found; repository names stand in for the ids here, which changes no row (one
-//! name, one id) and no value (the first found does not depend on the key's order).
-//!
-//! Maps are sorted vectors: the twin's `BTreeMap` and `BTreeSet` are not used here.
-//!
-//! This module is in the Rust dialect because it reads `Inputs` and `exo_graph` rows.
+//! This module holds what each repository contributes (`RepoFacts::from_inputs`), the
+//! edge type and the package spelling, all total. The edges themselves are derived in
+//! `xlink.rt`, which calls `exo_syntax`'s route helpers and stays in the Rust dialect
+//! until `exo_syntax_rt` lands.
 
-#![dialect(Rust)]
+use exo_graph_rt::facts::{ApiFact, DepFact, RefFact};
 
-use crate::index::Inputs;
+use crate::index::{Inputs, Listed};
 
 /// A client URL that matches routes in more repositories than this gets edges to the
 /// first ones only, in repository-id order.
@@ -33,15 +26,15 @@ pub struct RepoFacts {
     /// The repository id, which orders providers.
     pub name: String,
     /// (ecosystem, package as written, role, path, line or 0), by path and `local_id`.
-    deps: Vec<(String, String, String, String, u32)>,
+    pub(crate) deps: Vec<(String, String, String, String, u32)>,
     /// Provided interfaces: (kind, name, path, line or 0), by path and `local_id`.
-    apis: Vec<(String, String, String, u32)>,
+    pub(crate) apis: Vec<(String, String, String, u32)>,
     /// (literal, path, line), by path and `local_id`.
-    client_urls: Vec<(String, String, u32)>,
+    pub(crate) client_urls: Vec<(String, String, u32)>,
     /// Imports written in `.proto` files: (imported path, path, line).
-    proto_imports: Vec<(String, String, u32)>,
+    pub(crate) proto_imports: Vec<(String, String, u32)>,
     /// Every `.proto` path in the tree.
-    proto_files: Vec<String>,
+    pub(crate) proto_files: Vec<String>,
 }
 
 /// SQL's `path LIKE '%.proto'`: the comparison is ASCII-case-insensitive.
@@ -63,156 +56,156 @@ fn is_proto_path(path: &str) -> bool {
     true
 }
 
-fn sort_usize_by_path(order: &mut Vec<usize>, files: &[crate::index::Listed]) {
-    // Insertion sort: the lists here are one commit's files.
-    let mut i = 1;
-    while i < order.len() {
-        let mut j = i;
-        while j > 0 {
-            let a = order[j - 1];
-            let b = order[j];
-            if files[a].path.as_bytes() <= files[b].path.as_bytes() {
-                break;
-            }
-            order[j - 1] = b;
-            order[j] = a;
-            j -= 1;
-        }
+/// The positions of `ids` in ascending order of id, equal ids by position: the order a
+/// stable sort by `local_id` gives, as the twin's.
+#[total]
+fn order_by_local_id(ids: Vec<u32>) -> Vec<usize> {
+    let mut keyed: Vec<(u32, usize)> = Vec::with_capacity(ids.len());
+    let mut i = 0;
+    while i < ids.len() {
+        keyed.push((ids[i], i));
         i += 1;
+    }
+    keyed.sort_unstable();
+    let mut order: Vec<usize> = Vec::with_capacity(keyed.len());
+    let mut k = 0;
+    while k < keyed.len() {
+        order.push(keyed[k].1);
+        k += 1;
+    }
+    order
+}
+
+#[total]
+fn is_text(text: &String, want: &str) -> bool {
+    text.as_bytes() == want.as_bytes()
+}
+
+#[total]
+fn line_or_zero(line: Option<u32>) -> u32 {
+    match line {
+        Some(line) => line,
+        None => 0,
     }
 }
 
-fn sort_deps_by_id(deps: &mut Vec<&exo_graph::DepFact>) {
-    let mut i = 1;
+/// The `dep` rows of one file, by `local_id`.
+#[total]
+fn push_deps(out: &mut Vec<(String, String, String, String, u32)>, deps: &[DepFact], path: &str) {
+    let mut ids: Vec<u32> = Vec::with_capacity(deps.len());
+    let mut i = 0;
     while i < deps.len() {
-        let mut j = i;
-        while j > 0 {
-            if deps[j - 1].local_id <= deps[j].local_id {
-                break;
-            }
-            let tmp = deps[j - 1];
-            deps[j - 1] = deps[j];
-            deps[j] = tmp;
-            j -= 1;
-        }
+        ids.push(deps[i].local_id);
         i += 1;
+    }
+    let order = order_by_local_id(ids);
+    let mut k = 0;
+    while k < order.len() {
+        if let Some(dep) = deps.get(order[k]) {
+            out.push((
+                dep.ecosystem.clone(),
+                dep.package.clone(),
+                dep.role.clone(),
+                String::from(path),
+                line_or_zero(dep.line),
+            ));
+        }
+        k += 1;
     }
 }
 
-fn sort_apis_by_id(apis: &mut Vec<&exo_graph::ApiFact>) {
-    let mut i = 1;
+/// The provided `api` rows of one file, by `local_id`.
+#[total]
+fn push_apis(out: &mut Vec<(String, String, String, u32)>, apis: &[ApiFact], path: &str) {
+    let mut ids: Vec<u32> = Vec::with_capacity(apis.len());
+    let mut i = 0;
     while i < apis.len() {
-        let mut j = i;
-        while j > 0 {
-            if apis[j - 1].local_id <= apis[j].local_id {
-                break;
-            }
-            let tmp = apis[j - 1];
-            apis[j - 1] = apis[j];
-            apis[j] = tmp;
-            j -= 1;
-        }
+        ids.push(apis[i].local_id);
         i += 1;
+    }
+    let order = order_by_local_id(ids);
+    let mut k = 0;
+    while k < order.len() {
+        if let Some(api) = apis.get(order[k]) {
+            if is_text(&api.role, "provides") {
+                out.push((api.kind.clone(), api.name.clone(), String::from(path), line_or_zero(api.line)));
+            }
+        }
+        k += 1;
     }
 }
 
-fn sort_refs_by_id(refs: &mut Vec<&exo_graph::RefFact>) {
-    let mut i = 1;
+/// The client URLs of one file, and its imports when it is a `.proto` file, by `local_id`.
+#[total]
+fn push_refs(facts: &mut RepoFacts, refs: &[RefFact], path: &str, proto: bool) {
+    let mut ids: Vec<u32> = Vec::with_capacity(refs.len());
+    let mut i = 0;
     while i < refs.len() {
-        let mut j = i;
-        while j > 0 {
-            if refs[j - 1].local_id <= refs[j].local_id {
-                break;
-            }
-            let tmp = refs[j - 1];
-            refs[j - 1] = refs[j];
-            refs[j] = tmp;
-            j -= 1;
-        }
+        ids.push(refs[i].local_id);
         i += 1;
     }
+    let order = order_by_local_id(ids);
+    let mut k = 0;
+    while k < order.len() {
+        if let Some(reference) = refs.get(order[k]) {
+            if is_text(&reference.kind, "client_url") {
+                facts.client_urls.push((reference.name.clone(), String::from(path), reference.line));
+            } else if proto && is_text(&reference.kind, "import") {
+                facts.proto_imports.push((reference.name.clone(), String::from(path), reference.line));
+            }
+        }
+        k += 1;
+    }
+}
+
+/// The positions of `files` in path order (bytewise, as SQLite orders text).
+#[total]
+fn order_by_path(files: &[Listed]) -> Vec<usize> {
+    let mut keyed: Vec<(&[u8], usize)> = Vec::with_capacity(files.len());
+    let mut i = 0;
+    while i < files.len() {
+        keyed.push((files[i].path.as_bytes(), i));
+        i += 1;
+    }
+    keyed.sort_unstable();
+    let mut order: Vec<usize> = Vec::with_capacity(keyed.len());
+    let mut k = 0;
+    while k < keyed.len() {
+        order.push(keyed[k].1);
+        k += 1;
+    }
+    order
 }
 
 impl RepoFacts {
-    /// The rows of the files of `inputs`, the tree of one commit.
-    #[unconfined]
+    /// The rows of the files of `inputs`, the tree of one commit: files by path, rows of
+    /// a file by `local_id`.
+    #[total]
     pub fn from_inputs(name: &str, inputs: &Inputs) -> RepoFacts {
-        let mut facts = RepoFacts { name: name.to_string(), ..RepoFacts::default() };
-        // By path, bytewise, as SQLite orders text.
-        let mut order: Vec<usize> = Vec::with_capacity(inputs.files.len());
-        let mut i = 0;
-        while i < inputs.files.len() {
-            order.push(i);
-            i += 1;
-        }
-        sort_usize_by_path(&mut order, &inputs.files);
+        let mut facts = RepoFacts {
+            name: String::from(name),
+            deps: Vec::new(),
+            apis: Vec::new(),
+            client_urls: Vec::new(),
+            proto_imports: Vec::new(),
+            proto_files: Vec::new(),
+        };
+        let order = order_by_path(&inputs.files);
         let mut n = 0;
         while n < order.len() {
-            let at = order[n];
-            let file = &inputs.files[at];
-            let path = file.path.as_str();
-            let proto = is_proto_path(path);
-            if proto {
-                facts.proto_files.push(path.to_string());
-            }
-            let Some(index) = inputs.blob_index(&file.oid) else {
-                n += 1;
-                continue;
-            };
-            let Some(blob) = inputs.facts.get(index) else {
-                n += 1;
-                continue;
-            };
-            let mut deps: Vec<&exo_graph::DepFact> = Vec::new();
-            let mut d = 0;
-            while d < blob.deps.len() {
-                deps.push(&blob.deps[d]);
-                d += 1;
-            }
-            sort_deps_by_id(&mut deps);
-            let mut d = 0;
-            while d < deps.len() {
-                let dep = deps[d];
-                facts.deps.push((
-                    dep.ecosystem.clone(),
-                    dep.package.clone(),
-                    dep.role.clone(),
-                    path.to_string(),
-                    dep.line.unwrap_or(0),
-                ));
-                d += 1;
-            }
-            let mut apis: Vec<&exo_graph::ApiFact> = Vec::new();
-            let mut a = 0;
-            while a < blob.apis.len() {
-                apis.push(&blob.apis[a]);
-                a += 1;
-            }
-            sort_apis_by_id(&mut apis);
-            let mut a = 0;
-            while a < apis.len() {
-                let api = apis[a];
-                if api.role == "provides" {
-                    facts.apis.push((api.kind.clone(), api.name.clone(), path.to_string(), api.line.unwrap_or(0)));
+            if let Some(file) = inputs.files.get(order[n]) {
+                let path = file.path.as_str();
+                let proto = is_proto_path(path);
+                if proto {
+                    facts.proto_files.push(String::from(path));
                 }
-                a += 1;
-            }
-            let mut refs: Vec<&exo_graph::RefFact> = Vec::new();
-            let mut r = 0;
-            while r < blob.refs.len() {
-                refs.push(&blob.refs[r]);
-                r += 1;
-            }
-            sort_refs_by_id(&mut refs);
-            let mut r = 0;
-            while r < refs.len() {
-                let reference = refs[r];
-                if reference.kind == "client_url" {
-                    facts.client_urls.push((reference.name.clone(), path.to_string(), reference.line));
-                } else if proto && reference.kind == "import" {
-                    facts.proto_imports.push((reference.name.clone(), path.to_string(), reference.line));
+                if let Some(index) = inputs.blob_index(&file.oid) {
+                    if let Some(blob) = inputs.facts.get(index) {
+                        push_deps(&mut facts.deps, &blob.deps, path);
+                        push_apis(&mut facts.apis, &blob.apis, path);
+                        push_refs(&mut facts, &blob.refs, path, proto);
+                    }
                 }
-                r += 1;
             }
             n += 1;
         }
@@ -238,108 +231,115 @@ pub struct XEdge {
     pub tier: u8,
 }
 
-/// The spelling under which two manifests name the same package.
+/// PEP 503: ASCII case is ignored, and runs of `-`, `_` and `.` are one `-` (none at the
+/// start or the end).
 #[total]
-pub fn package_key(ecosystem: &str, package: &str) -> String {
-    let bytes = package.as_bytes();
+fn pypi_key(bytes: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.pypi_key bytes.now }
+{
     let mut key: Vec<u8> = Vec::with_capacity(bytes.len());
-    if ecosystem == "pypi" {
-        // PEP 503: case-insensitive, and runs of `-`, `_` and `.` are one separator.
-        let mut separator = false;
-        let mut i = 0;
-        while i < bytes.len() {
-            let byte = bytes[i];
-            if byte == b'-' || byte == b'_' || byte == b'.' {
-                separator = true;
-            } else {
-                if separator && !key.is_empty() {
-                    key.push(b'-');
+    let mut separator = false;
+    let mut started = false;
+    let mut rest = bytes;
+    'walk: loop {
+        match rest.split_first() {
+            Some((first, next)) => {
+                let byte = *first;
+                if byte == b'-' || byte == b'_' || byte == b'.' {
+                    separator = true;
+                } else {
+                    if separator && started {
+                        key.push(b'-');
+                    }
+                    separator = false;
+                    started = true;
+                    key.push(byte.to_ascii_lowercase());
                 }
-                separator = false;
-                key.push(byte.to_ascii_lowercase());
+                rest = next;
             }
-            i += 1;
+            None => break 'walk,
         }
+    }
+    key
+}
+
+/// Cargo treats `-` and `_` as the same character.
+#[total]
+fn cargo_key(bytes: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.cargo_key bytes.now }
+{
+    let mut key: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut rest = bytes;
+    'walk: loop {
+        match rest.split_first() {
+            Some((first, next)) => {
+                key.push(if *first == b'_' { b'-' } else { *first });
+                rest = next;
+            }
+            None => break 'walk,
+        }
+    }
+    key
+}
+
+/// NuGet ids are ASCII-case-insensitive.
+#[total]
+fn lower_key(bytes: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.lower_key bytes.now }
+{
+    let mut key: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut rest = bytes;
+    'walk: loop {
+        match rest.split_first() {
+            Some((first, next)) => {
+                key.push(first.to_ascii_lowercase());
+                rest = next;
+            }
+            None => break 'walk,
+        }
+    }
+    key
+}
+
+/// The bytes of [`package_key`]: the spelling rule of `ecosystem` applied to `name`.
+#[total]
+pub fn package_key_bytes(ecosystem: &str, name: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.package_key_bytes ecosystem.now name.now }
+{
+    if ecosystem == "pypi" {
+        pypi_key(name)
     } else if ecosystem == "cargo" {
-        // Cargo treats `-` and `_` as the same character.
-        let mut i = 0;
-        while i < bytes.len() {
-            key.push(if bytes[i] == b'_' { b'-' } else { bytes[i] });
-            i += 1;
-        }
+        cargo_key(name)
     } else if ecosystem == "nuget" {
-        // NuGet ids are case-insensitive.
-        let mut i = 0;
-        while i < bytes.len() {
-            key.push(bytes[i].to_ascii_lowercase());
-            i += 1;
-        }
+        lower_key(name)
     } else {
-        key.extend_from_slice(bytes);
+        name.to_vec()
     }
-    // Only ASCII bytes changed, so the text is still UTF-8.
-    match String::from_utf8(key) {
+}
+
+/// The spelling under which two manifests name the same package. Only ASCII bytes
+/// change, so the key is UTF-8 whenever the name is; the `Err` arm keeps the package
+/// as written, and is never taken (that is tested, not proved: `NOTES.md`).
+#[total]
+pub fn package_key(ecosystem: &str, name: &str) -> String
+    ensures key {
+        specs.utf8.IsUtf8 (specs.package_key_bytes ecosystem.now name.now)
+            → result ≡ specs.package_key_bytes ecosystem.now name.now
+    }
+    ensures kept {
+        ¬ (specs.utf8.IsUtf8 (specs.package_key_bytes ecosystem.now name.now))
+            → result ≡ name.now
+    }
+{
+    match String::from_utf8(package_key_bytes(ecosystem, name.as_bytes())) {
         Ok(key) => key,
-        Err(_) => package.to_string(),
-    }
-}
-
-#[derive(Drop, Clone, PartialEq, Eq, PartialOrd, Ord)]
-struct Key {
-    src: String,
-    dst: String,
-    kind: &'static str,
-    name: String,
-    src_path: String,
-    src_line: u32,
-}
-
-#[derive(Drop, Clone)]
-struct Value {
-    dst_path: String,
-    dst_line: u32,
-    resolver: &'static str,
-    tier: u8,
-}
-
-#[derive(Drop, Clone)]
-struct Row {
-    key: Key,
-    value: Value,
-}
-
-/// Keeps the first value found for a key.
-fn put(rows: &mut Vec<Row>, key: Key, value: Value) {
-    let mut i = 0;
-    while i < rows.len() {
-        if rows[i].key == key {
-            return;
-        }
-        i += 1;
-    }
-    rows.push(Row { key, value });
-}
-
-fn sort_rows(rows: &mut Vec<Row>) {
-    let mut i = 1;
-    while i < rows.len() {
-        let mut j = i;
-        while j > 0 {
-            if rows[j - 1].key <= rows[j].key {
-                break;
-            }
-            let tmp = rows[j - 1].clone();
-            rows[j - 1] = rows[j].clone();
-            rows[j] = tmp;
-            j -= 1;
-        }
-        i += 1;
+        Err(_) => String::from(name),
     }
 }
 
 /// The segments of a normalised route, as `str::split('/')` gives them.
 #[total]
-fn segments(route: &str) -> Vec<&str> {
+pub(crate) fn segments(route: &str) -> Vec<&str> {
     let mut out: Vec<&str> = Vec::new();
     let mut rest = route;
     loop {
@@ -356,501 +356,3 @@ fn segments(route: &str) -> Vec<&str> {
     }
 }
 
-/// A provided route: (repository index, name, path, line).
-type Provider = (usize, String, String, u32);
-
-fn sort_providers(matches: &mut Vec<Provider>) {
-    let mut i = 1;
-    while i < matches.len() {
-        let mut j = i;
-        while j > 0 {
-            if matches[j - 1] <= matches[j] {
-                break;
-            }
-            let tmp = matches[j - 1].clone();
-            matches[j - 1] = matches[j].clone();
-            matches[j] = tmp;
-            j -= 1;
-        }
-        i += 1;
-    }
-}
-
-fn contains_usize(items: &[usize], want: usize) -> bool {
-    let mut i = 0;
-    while i < items.len() {
-        if items[i] == want {
-            return true;
-        }
-        i += 1;
-    }
-    false
-}
-
-fn sort_repos<'a>(repos: &'a [RepoFacts]) -> Vec<&'a RepoFacts> {
-    let mut sorted: Vec<&RepoFacts> = Vec::with_capacity(repos.len());
-    let mut i = 0;
-    while i < repos.len() {
-        sorted.push(&repos[i]);
-        i += 1;
-    }
-    let mut n = 1;
-    while n < sorted.len() {
-        let mut j = n;
-        while j > 0 {
-            if sorted[j - 1].name <= sorted[j].name {
-                break;
-            }
-            let tmp = sorted[j - 1];
-            sorted[j - 1] = sorted[j];
-            sorted[j] = tmp;
-            j -= 1;
-        }
-        n += 1;
-    }
-    sorted
-}
-
-/// The edges between `repos`, in the order the reference's `links` reads them: by
-/// source and destination repository, kind, name, source path and line.
-#[unconfined]
-pub fn derive(repos: &[RepoFacts]) -> Vec<XEdge> {
-    // Repository-id order, whatever order the caller found them in: it decides which
-    // providers a capped route keeps.
-    let repos = sort_repos(repos);
-    let mut rows: Vec<Row> = Vec::new();
-
-    // ---- package ----
-    // provided: (ecosystem, package_key) -> list of (index, package, path, line)
-    let mut provided: Vec<((String, String), Vec<(usize, String, String, u32)>)> = Vec::new();
-    let mut index = 0;
-    while index < repos.len() {
-        let repo = repos[index];
-        let mut d = 0;
-        while d < repo.deps.len() {
-            let (ecosystem, package, role, path, line) = &repo.deps[d];
-            if role == "provides" {
-                let key = (ecosystem.clone(), package_key(ecosystem, package));
-                let mut found = false;
-                let mut p = 0;
-                while p < provided.len() {
-                    if provided[p].0 == key {
-                        provided[p].1.push((index, package.clone(), path.clone(), *line));
-                        found = true;
-                        break;
-                    }
-                    p += 1;
-                }
-                if !found {
-                    let mut list = Vec::new();
-                    list.push((index, package.clone(), path.clone(), *line));
-                    provided.push((key, list));
-                }
-            }
-            d += 1;
-        }
-        index += 1;
-    }
-    let mut index = 0;
-    while index < repos.len() {
-        let repo = repos[index];
-        let mut d = 0;
-        while d < repo.deps.len() {
-            let (ecosystem, package, role, path, line) = &repo.deps[d];
-            if role != "requires" {
-                d += 1;
-                continue;
-            }
-            let key = (ecosystem.clone(), package_key(ecosystem, package));
-            let mut providers: Option<&Vec<(usize, String, String, u32)>> = None;
-            let mut p = 0;
-            while p < provided.len() {
-                if provided[p].0 == key {
-                    providers = Some(&provided[p].1);
-                    break;
-                }
-                p += 1;
-            }
-            let Some(providers) = providers else {
-                d += 1;
-                continue;
-            };
-            // A workspace that provides the package itself depends on its own copy.
-            let mut own = false;
-            let mut q = 0;
-            while q < providers.len() {
-                if providers[q].0 == index {
-                    own = true;
-                }
-                q += 1;
-            }
-            if own {
-                d += 1;
-                continue;
-            }
-            let mut q = 0;
-            while q < providers.len() {
-                let (provider, name, dst_path, dst_line) = &providers[q];
-                put(
-                    &mut rows,
-                    Key {
-                        src: repo.name.clone(),
-                        dst: repos[*provider].name.clone(),
-                        kind: "package",
-                        name: name.clone(),
-                        src_path: path.clone(),
-                        src_line: *line,
-                    },
-                    Value {
-                        dst_path: dst_path.clone(),
-                        dst_line: *dst_line,
-                        resolver: "manifest",
-                        tier: 1,
-                    },
-                );
-                q += 1;
-            }
-            d += 1;
-        }
-        index += 1;
-    }
-
-    // ---- schema: gRPC method literals, and routes ----
-    let mut rpcs: Vec<(String, Vec<(usize, String, u32)>)> = Vec::new();
-    // Provided routes by number of segments, then by first segment (`{}` for a parameter).
-    let mut routes: Vec<((usize, String), Vec<Provider>)> = Vec::new();
-    let mut index = 0;
-    while index < repos.len() {
-        let repo = repos[index];
-        let mut a = 0;
-        while a < repo.apis.len() {
-            let (kind, name, path, line) = &repo.apis[a];
-            if kind == "rpc" {
-                let mut found = false;
-                let mut p = 0;
-                while p < rpcs.len() {
-                    if rpcs[p].0 == *name {
-                        rpcs[p].1.push((index, path.clone(), *line));
-                        found = true;
-                        break;
-                    }
-                    p += 1;
-                }
-                if !found {
-                    let mut list = Vec::new();
-                    list.push((index, path.clone(), *line));
-                    rpcs.push((name.clone(), list));
-                }
-            } else if kind == "route" {
-                let parts = segments(name);
-                let first = match parts.get(1) {
-                    Some(first) => (*first).to_string(),
-                    None => String::new(),
-                };
-                let key = (parts.len(), first);
-                let entry = (index, name.clone(), path.clone(), *line);
-                let mut found = false;
-                let mut p = 0;
-                while p < routes.len() {
-                    if routes[p].0 == key {
-                        routes[p].1.push(entry.clone());
-                        found = true;
-                        break;
-                    }
-                    p += 1;
-                }
-                if !found {
-                    let mut list = Vec::new();
-                    list.push(entry);
-                    routes.push((key, list));
-                }
-            }
-            a += 1;
-        }
-        index += 1;
-    }
-    let mut index = 0;
-    while index < repos.len() {
-        let repo = repos[index];
-        let mut c = 0;
-        while c < repo.client_urls.len() {
-            let (literal, path, line) = &repo.client_urls[c];
-            if exo_syntax::grpc_method(literal) {
-                let method = match literal.strip_prefix('/') {
-                    Some(method) => method,
-                    None => {
-                        c += 1;
-                        continue;
-                    }
-                };
-                let mut providers: Option<&Vec<(usize, String, u32)>> = None;
-                let mut p = 0;
-                while p < rpcs.len() {
-                    if rpcs[p].0 == method {
-                        providers = Some(&rpcs[p].1);
-                        break;
-                    }
-                    p += 1;
-                }
-                let Some(providers) = providers else {
-                    c += 1;
-                    continue;
-                };
-                let mut own = false;
-                let mut q = 0;
-                while q < providers.len() {
-                    if providers[q].0 == index {
-                        own = true;
-                    }
-                    q += 1;
-                }
-                if own {
-                    c += 1;
-                    continue;
-                }
-                let mut q = 0;
-                while q < providers.len() {
-                    let (provider, dst_path, dst_line) = &providers[q];
-                    put(
-                        &mut rows,
-                        Key {
-                            src: repo.name.clone(),
-                            dst: repos[*provider].name.clone(),
-                            kind: "schema",
-                            name: method.to_string(),
-                            src_path: path.clone(),
-                            src_line: *line,
-                        },
-                        Value {
-                            dst_path: dst_path.clone(),
-                            dst_line: *dst_line,
-                            resolver: "proto",
-                            tier: 2,
-                        },
-                    );
-                    q += 1;
-                }
-                c += 1;
-                continue;
-            }
-            let Some(route) = exo_syntax::normalized_route(literal) else {
-                c += 1;
-                continue;
-            };
-            if !exo_syntax::route_is_specific(&route) {
-                c += 1;
-                continue;
-            }
-            let parts = segments(&route);
-            let count = parts.len();
-            let first = match parts.get(1) {
-                Some(first) => *first,
-                None => "",
-            };
-            // Routes whose first segment is the same, or a parameter on either side.
-            let mut matches: Vec<Provider> = Vec::new();
-            if first == "{}" {
-                let mut r = 0;
-                while r < routes.len() {
-                    if routes[r].0.0 == count {
-                        let mut p = 0;
-                        while p < routes[r].1.len() {
-                            let provider = &routes[r].1[p];
-                            if exo_syntax::routes_match(&provider.1, &route) {
-                                matches.push(provider.clone());
-                            }
-                            p += 1;
-                        }
-                    }
-                    r += 1;
-                }
-            } else {
-                let keys = [(count, first.to_string()), (count, String::from("{}"))];
-                let mut k = 0;
-                while k < 2 {
-                    let mut r = 0;
-                    while r < routes.len() {
-                        if routes[r].0 == keys[k] {
-                            let mut p = 0;
-                            while p < routes[r].1.len() {
-                                let provider = &routes[r].1[p];
-                                if exo_syntax::routes_match(&provider.1, &route) {
-                                    matches.push(provider.clone());
-                                }
-                                p += 1;
-                            }
-                        }
-                        r += 1;
-                    }
-                    k += 1;
-                }
-            }
-            let mut own = false;
-            let mut m = 0;
-            while m < matches.len() {
-                if matches[m].0 == index {
-                    own = true;
-                }
-                m += 1;
-            }
-            if own {
-                c += 1;
-                continue;
-            }
-            // Providers in repository-id order (the order of `repos`), then file order.
-            sort_providers(&mut matches);
-            let mut allowed: Vec<usize> = Vec::new();
-            let mut m = 0;
-            while m < matches.len() {
-                if allowed.len() >= ROUTE_PROVIDER_CAP && !contains_usize(&allowed, matches[m].0) {
-                    break;
-                }
-                if !contains_usize(&allowed, matches[m].0) {
-                    allowed.push(matches[m].0);
-                }
-                m += 1;
-            }
-            let mut m = 0;
-            while m < matches.len() {
-                let (provider, name, dst_path, dst_line) = &matches[m];
-                if contains_usize(&allowed, *provider) {
-                    put(
-                        &mut rows,
-                        Key {
-                            src: repo.name.clone(),
-                            dst: repos[*provider].name.clone(),
-                            kind: "route",
-                            name: name.clone(),
-                            src_path: path.clone(),
-                            src_line: *line,
-                        },
-                        Value {
-                            dst_path: dst_path.clone(),
-                            dst_line: *dst_line,
-                            resolver: "route-literal",
-                            tier: 4,
-                        },
-                    );
-                }
-                m += 1;
-            }
-            c += 1;
-        }
-        index += 1;
-    }
-
-    // ---- schema: proto imports ----
-    let mut index = 0;
-    while index < repos.len() {
-        let repo = repos[index];
-        let mut im = 0;
-        while im < repo.proto_imports.len() {
-            let (import, path, line) = &repo.proto_imports[im];
-            let mut suffix = String::with_capacity(import.len() + 1);
-            suffix.push('/');
-            suffix.push_str(import);
-            // The repository has the imported file itself: a local import.
-            let mut local = false;
-            let mut f = 0;
-            while f < repo.proto_files.len() {
-                let file = &repo.proto_files[f];
-                if file == import || file.ends_with(&suffix) {
-                    local = true;
-                }
-                f += 1;
-            }
-            if local {
-                im += 1;
-                continue;
-            }
-            let mut provider = 0;
-            while provider < repos.len() {
-                if provider == index {
-                    provider += 1;
-                    continue;
-                }
-                let other = repos[provider];
-                let mut f = 0;
-                while f < other.proto_files.len() {
-                    let file = &other.proto_files[f];
-                    if !(file == import || file.ends_with(&suffix)) {
-                        f += 1;
-                        continue;
-                    }
-                    // One edge per service the file declares; the file itself when it
-                    // declares none (messages only).
-                    let mut services: Vec<(String, u32)> = Vec::new();
-                    let mut a = 0;
-                    while a < other.apis.len() {
-                        let (kind, name, api_path, api_line) = &other.apis[a];
-                        if kind == "rpc" && api_path == file {
-                            if let Some((service, _)) = name.split_once('/') {
-                                let mut known = false;
-                                let mut s = 0;
-                                while s < services.len() {
-                                    if services[s].0 == service {
-                                        known = true;
-                                    }
-                                    s += 1;
-                                }
-                                if !known {
-                                    services.push((service.to_string(), *api_line));
-                                }
-                            }
-                        }
-                        a += 1;
-                    }
-                    if services.is_empty() {
-                        services.push((import.clone(), 0));
-                    }
-                    let mut s = 0;
-                    while s < services.len() {
-                        put(
-                            &mut rows,
-                            Key {
-                                src: repo.name.clone(),
-                                dst: other.name.clone(),
-                                kind: "schema",
-                                name: services[s].0.clone(),
-                                src_path: path.clone(),
-                                src_line: *line,
-                            },
-                            Value {
-                                dst_path: file.clone(),
-                                dst_line: services[s].1,
-                                resolver: "proto",
-                                tier: 2,
-                            },
-                        );
-                        s += 1;
-                    }
-                    f += 1;
-                }
-                provider += 1;
-            }
-            im += 1;
-        }
-        index += 1;
-    }
-
-    sort_rows(&mut rows);
-    let mut out: Vec<XEdge> = Vec::with_capacity(rows.len());
-    let mut i = 0;
-    while i < rows.len() {
-        let row = &rows[i];
-        out.push(XEdge {
-            src: row.key.src.clone(),
-            dst: row.key.dst.clone(),
-            kind: row.key.kind,
-            name: row.key.name.clone(),
-            src_path: row.key.src_path.clone(),
-            src_line: row.key.src_line,
-            dst_path: row.value.dst_path.clone(),
-            dst_line: row.value.dst_line,
-            resolver: row.value.resolver,
-            tier: row.value.tier,
-        });
-        i += 1;
-    }
-    out
-}

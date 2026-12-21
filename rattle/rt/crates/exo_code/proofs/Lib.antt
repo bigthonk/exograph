@@ -1,6 +1,8 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
+pub mod Keys
+pub mod Lines
 pub mod Nul
 
 from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
@@ -10,15 +12,29 @@ from native.Numerals use add-one
 from Prim.Native.Nat use suc
 from Rattle.exo_code_rt.crate.needs use
     codec-decode_record-returns-clause-rows-goal,
+    index-byte_or_zero-returns-goal,
+    record-count_lines-walk-preserved-goal,
+    record-count_lines-returns-goal,
+    xedge-cargo_key-returns-goal,
+    xedge-cargo_key-walk-preserved-goal,
+    xedge-lower_key-returns-goal,
+    xedge-lower_key-walk-preserved-goal,
+    xedge-pypi_key-returns-goal,
+    xedge-pypi_key-walk-preserved-goal,
     detect-next_word-returns-clause-some-goal,
     record-is_binary-loop-i-init-goal,
     record-is_binary-loop-i-preserved-goal,
     record-is_binary-returns-goal,
     record-is_binary-returns-then-bytes-eq0-goal
 from Rattle.exo_code_rt.crate.proofs.Nul use nul_found, nul_shorter, nul_step, nul_whole
-from Rattle.exo_code_rt.specs use binary_prefix, has_nul_in
+from Rattle.exo_code_rt.specs use binary_prefix, cargo_key, has_nul_in, is_separator, lower_key, newlines, open_after, pypi_go
+from Rattle.exo_code_rt.crate.proofs.Keys use
+    cargo-cons, cargo-nil, lower-cons, lower-nil, pypi-dash, pypi-nil, pypi-plain, pypi-sep, walk-end, walk-push, walk-push2
+from Rattle.core.specs.Text.Char use to_ascii_lowercase
+from Rattle.exo_code_rt.crate.proofs.Lines use gets-some, newlines-cons, newlines-nil, open-cons, open-nil
+from native.List use get_elem?-eq-none
 from Rattle.core.specs.Sequences.Slice use Gets
-from RattleGenerated.Prelude use Some, false, true, ℕ, ◌+◌, ◌-◌, ◌≡◌, ◌≢◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use None, Some, [], cond, eqb, false, not, true, ℕ, ◌∷◌, ◌++◌, ◌+◌, ◌-◌, ◌≡◌, ◌≢◌, ◌<◌, ◌≤◌
 from std.Logic use inl, inr
 from std.Option use some-injective
 from std.Path use ap, refl, subst, sym, ◌∙◌
@@ -71,19 +87,19 @@ codec-decode_record-returns-clause-rows known k r ok =
   let flag_bytes : known.borrow-flag.new.bytes ≡ payload =
       known.flag-manifest_read.ensures.stay ∙ parse_bytes in
   let syms_bytes : known.borrow-syms.new.bytes ≡ payload =
-      known.syms.ensures.stay ∙ flag_bytes in
+      known.syms-syms.ensures.stay ∙ flag_bytes in
   let refs_bytes : known.borrow-refs.new.bytes ≡ payload =
-      known.refs.ensures.stay ∙ syms_bytes in
+      known.refs-refs.ensures.stay ∙ syms_bytes in
   let deps_bytes : known.borrow-deps.new.bytes ≡ payload =
-      known.deps.ensures.stay ∙ refs_bytes in
+      known.deps-deps.ensures.stay ∙ refs_bytes in
   let syms_le : length known.in_ok-syms.field-0 ≤ length known.borrow-flag.new.bytes.now =
-      known.syms.ensures.ok known.in_ok-syms.field-0 known.in_ok-syms.is in
+      known.syms-syms.ensures.ok known.in_ok-syms.field-0 known.in_ok-syms.is in
   let refs_le : length known.in_ok-refs.field-0 ≤ length known.borrow-syms.new.bytes.now =
-      known.refs.ensures.ok known.in_ok-refs.field-0 known.in_ok-refs.is in
+      known.refs-refs.ensures.ok known.in_ok-refs.field-0 known.in_ok-refs.is in
   let deps_le : length known.in_ok-deps.field-0 ≤ length known.borrow-refs.new.bytes.now =
-      known.deps.ensures.ok known.in_ok-deps.field-0 known.in_ok-deps.is in
+      known.deps-deps.ensures.ok known.in_ok-deps.field-0 known.in_ok-deps.is in
   let apis_le : length known.in_ok-apis.field-0 ≤ length known.borrow-deps.new.bytes.now =
-      known.apis.ensures.ok known.in_ok-apis.field-0 known.in_ok-apis.is in
+      known.apis-apis.ensures.ok known.in_ok-apis.field-0 known.in_ok-apis.is in
   ( grind (syms_le, flag_bytes, within)
   , grind (refs_le, syms_bytes, within)
   , grind (deps_le, refs_bytes, within)
@@ -149,3 +165,182 @@ record-is_binary-returns known =
       let at_cap : i ≡ 8000 = grind (inv.1, way.if-i-lt8000.is) in
       sym (subst (λ n. has_nul_in n bytes ≡ false) at_cap inv.2)
   ]
+
+-- Inside the slice, the byte; past its end, zero.
+pub index-byte_or_zero-returns {𝓁} : index-byte_or_zero-returns-goal {𝓁}
+index-byte_or_zero-returns known =
+  elim known.if-i-len.branch [
+    | inl way ↦ grind (way.value-is, way.element-bytes.is)
+    | inr way ↦
+      let past : length known.args.bytes.now ≤ known.args.i =
+          grind (way.if-i-len.is, known.len.ensures.value) in
+      let none : get_elem? known.args.bytes.now known.args.i ≡ None =
+          get_elem?-eq-none known.args.bytes.now past in
+      grind (way.value-is, none)
+  ]
+
+-- One step of the walk: the byte moves from `rest` to the counts.
+pub record-count_lines-walk-preserved {𝓁} : record-count_lines-walk-preserved-goal {𝓁}
+record-count_lines-walk-preserved known =
+  let inv = known.walk.invariant in
+  let pair = known.in-Some.field-0 in
+  let split : known.walk.rest.now ≡ pair.0.now ∷ pair.1.now =
+      gets-some _ (λ it. known.walk.rest.now ≡ it.0.now ∷ it.1.now)
+        known.split_first.result pair known.split_first.ensures.value known.in-Some.is in
+  let count : newlines known.walk.rest.now ≡ cond (eqb pair.0.now 10) 1 0 + newlines pair.1.now =
+      ap newlines split ∙ newlines-cons pair.0.now pair.1.now in
+  let opened : open_after known.walk.pending known.walk.rest.now
+      ≡ open_after (not (eqb pair.0.now 10)) pair.1.now =
+      ap (open_after known.walk.pending) split ∙ open-cons known.walk.pending pair.0.now pair.1.now in
+  let longer : length known.walk.rest.now ≡ length pair.1.now + 1 = grind (split) in
+  elim known.if-first-eq10.branch [
+    | inl way ↦
+      let nl : eqb pair.0.now 10 ≡ true = grind (way.if-first-eq10.is) in
+      ( grind (inv.0, count, nl, way.newlines-is, way.newlines.is)
+      , grind (inv.1, opened, nl, way.pending-is)
+      , grind (inv.2, count, nl, way.newlines-is, way.newlines.is, way.pending-is, longer)
+      )
+    | inr way ↦
+      let other : eqb pair.0.now 10 ≡ false = grind (way.if-first-eq10.is) in
+      ( grind (inv.0, count, other, way.newlines-is)
+      , grind (inv.1, opened, other, way.pending-is)
+      , grind (inv.2, count, other, way.newlines-is, way.pending-is, longer)
+      )
+  ]
+
+-- At the end of the walk nothing is left: the counts are the whole content's.
+pub record-count_lines-returns {𝓁} : record-count_lines-returns-goal {𝓁}
+unfolding newlines open_after
+record-count_lines-returns known =
+  let inv = known.walk.invariant in
+  let empty : known.walk.rest.now ≡ [] =
+      grind (known.split_first.ensures.value, known.in-None.is) in
+  let all : known.walk.newlines ≡ newlines known.args.bytes.now =
+      grind (inv.0, empty, newlines-nil) in
+  let ends : known.walk.pending ≡ open_after false known.args.bytes.now =
+      sym (open-nil known.walk.pending) ∙ grind (inv.1, empty) in
+  elim known.if-pending.branch [
+    | inl way ↦ grind (way.value-is, way.if-pending.is, all, ends)
+    | inr way ↦ grind (way.value-is, way.if-pending.is, all, ends)
+  ]
+
+-- ---- The package-name walks (xedge.rt)
+
+pub xedge-cargo_key-walk-preserved {𝓁} : xedge-cargo_key-walk-preserved-goal {𝓁}
+xedge-cargo_key-walk-preserved known =
+  let pair = known.in-Some.field-0 in
+  let split : known.walk.rest.now ≡ pair.0.now ∷ pair.1.now =
+      gets-some _ (λ it. known.walk.rest.now ≡ it.0.now ∷ it.1.now)
+        known.split_first.result pair known.split_first.ensures.value known.in-Some.is in
+  let v : known.if-first-eq95.value ≡ cond (eqb pair.0.now 95) 45 pair.0.now =
+      elim known.if-first-eq95.branch [
+        | inl way ↦ grind (way.value-is, way.if-first-eq95.is)
+        | inr way ↦ grind (way.value-is, way.if-first-eq95.is)
+      ] in
+  let step : known.if-first-eq95.value ∷ cargo_key pair.1.now ≡ cargo_key known.walk.rest.now =
+      ap (λ x. x ∷ cargo_key pair.1.now) v ∙ sym (cargo-cons pair.0.now pair.1.now) ∙ ap cargo_key (sym split) in
+  walk-push known.walk.key (cargo_key pair.1.now) known.if-first-eq95.value known.borrow-push.new
+    (cargo_key known.args.bytes.now) known.push.ensures.value
+    (ap (λ t. known.walk.key ++ t) step ∙ known.walk.invariant)
+
+pub xedge-cargo_key-returns {𝓁} : xedge-cargo_key-returns-goal {𝓁}
+xedge-cargo_key-returns known =
+  let empty : known.walk.rest.now ≡ [] =
+      grind (known.split_first.ensures.value, known.in-None.is) in
+  walk-end known.walk.key (cargo_key known.args.bytes.now)
+    (ap (λ t. known.walk.key ++ t) (sym cargo-nil)
+      ∙ ap (λ r. known.walk.key ++ cargo_key r) (sym empty) ∙ known.walk.invariant)
+
+pub xedge-lower_key-walk-preserved {𝓁} : xedge-lower_key-walk-preserved-goal {𝓁}
+xedge-lower_key-walk-preserved known =
+  let pair = known.in-Some.field-0 in
+  let split : known.walk.rest.now ≡ pair.0.now ∷ pair.1.now =
+      gets-some _ (λ it. known.walk.rest.now ≡ it.0.now ∷ it.1.now)
+        known.split_first.result pair known.split_first.ensures.value known.in-Some.is in
+  let v : known.to_ascii_lowercase.result ≡ to_ascii_lowercase pair.0.now =
+      known.to_ascii_lowercase.ensures.value in
+  let step : known.to_ascii_lowercase.result ∷ lower_key pair.1.now ≡ lower_key known.walk.rest.now =
+      ap (λ x. x ∷ lower_key pair.1.now) v ∙ sym (lower-cons pair.0.now pair.1.now) ∙ ap lower_key (sym split) in
+  walk-push known.walk.key (lower_key pair.1.now) known.to_ascii_lowercase.result known.borrow-push.new
+    (lower_key known.args.bytes.now) known.push.ensures.value
+    (ap (λ t. known.walk.key ++ t) step ∙ known.walk.invariant)
+
+pub xedge-lower_key-returns {𝓁} : xedge-lower_key-returns-goal {𝓁}
+xedge-lower_key-returns known =
+  let empty : known.walk.rest.now ≡ [] =
+      grind (known.split_first.ensures.value, known.in-None.is) in
+  walk-end known.walk.key (lower_key known.args.bytes.now)
+    (ap (λ t. known.walk.key ++ t) (sym lower-nil)
+      ∙ ap (λ r. known.walk.key ++ lower_key r) (sym empty) ∙ known.walk.invariant)
+
+pub xedge-pypi_key-walk-preserved {𝓁} : xedge-pypi_key-walk-preserved-goal {𝓁}
+xedge-pypi_key-walk-preserved known =
+  let pair = known.in-Some.field-0 in
+  let b = pair.0.now in
+  let next = pair.1.now in
+  let whole = pypi_go false false known.args.bytes.now in
+  let split : known.walk.rest.now ≡ b ∷ next =
+      gets-some _ (λ it. known.walk.rest.now ≡ it.0.now ∷ it.1.now)
+        known.split_first.result pair known.split_first.ensures.value known.in-Some.is in
+  let inv : known.walk.key ++ pypi_go known.walk.separator known.walk.started (b ∷ next) ≡ whole =
+      ap (λ r. known.walk.key ++ pypi_go known.walk.separator known.walk.started r) (sym split)
+        ∙ known.walk.invariant in
+  elim known.after-if-byte-eq45.branch [
+    | inl way ↦
+      let sep : is_separator b ≡ true =
+          elim way.after-if-byte-eq45-in-Some.branch [
+            | inl w2 ↦
+              elim w2.after-if-byte-eq45-in-Some-2.branch [
+                | inl w3 ↦ grind (w3.if-byte-eq45.is)
+                | inr w3 ↦ grind (w3.if-byte-eq95.is)
+              ]
+            | inr w2 ↦ grind (w2.if-byte-eq46.is, w2.if-byte-eq45.is, w2.if-byte-eq95.is)
+          ] in
+      let moved = pypi-sep known.walk.separator known.walk.started b next sep in
+      grind (way.key-is, way.started-is, way.separator-is, inv, moved)
+    | inr way ↦
+      let plain : is_separator b ≡ false =
+          grind (way.if-byte-eq45.is, way.if-byte-eq95.is, way.if-byte-eq46.is) in
+      let low : way.to_ascii_lowercase.result ≡ to_ascii_lowercase b =
+          way.to_ascii_lowercase.ensures.value in
+      let last : way.borrow-push-else-byte-eq46.new ≡ way.after-if-separator.key ++ [ way.to_ascii_lowercase.result ] =
+          way.push-else-byte-eq46.ensures.value in
+      elim way.after-if-separator.branch [
+        | inl w2 ↦
+          let step : pypi_go known.walk.separator known.walk.started (b ∷ next)
+              ≡ 45 ∷ to_ascii_lowercase b ∷ pypi_go false true next =
+              grind (w2.if-separator.is, w2.if-started.is, pypi-dash b next plain) in
+          let held : known.walk.key ++ (45 ∷ way.to_ascii_lowercase.result ∷ pypi_go false true next) ≡ whole =
+              grind (inv, step, low) in
+          let mid : way.after-if-separator.key ≡ known.walk.key ++ [ 45 ] =
+              w2.key-is ∙ w2.push.ensures.value in
+          let done : way.borrow-push-else-byte-eq46.new ++ pypi_go false true next ≡ whole =
+              walk-push2 known.walk.key (pypi_go false true next) 45 way.to_ascii_lowercase.result
+                way.after-if-separator.key way.borrow-push-else-byte-eq46.new whole mid last held in
+          grind (way.key-is, way.started-is, way.separator-is, done)
+        | inr w2 ↦
+          let quiet : cond known.walk.separator known.walk.started false ≡ false =
+              elim w2.not-then-separator.branch [
+                | inl w3 ↦ grind (w3.if-separator.is)
+                | inr w3 ↦ grind (w3.if-separator.is, w3.if-started.is)
+              ] in
+          let step : pypi_go known.walk.separator known.walk.started (b ∷ next)
+              ≡ to_ascii_lowercase b ∷ pypi_go false true next =
+              pypi-plain known.walk.separator known.walk.started b next plain quiet in
+          let held : known.walk.key ++ (way.to_ascii_lowercase.result ∷ pypi_go false true next) ≡ whole =
+              grind (inv, step, low) in
+          let done : way.borrow-push-else-byte-eq46.new ++ pypi_go false true next ≡ whole =
+              walk-push known.walk.key (pypi_go false true next) way.to_ascii_lowercase.result
+                way.borrow-push-else-byte-eq46.new whole (last ∙ ap (λ k. k ++ [ way.to_ascii_lowercase.result ]) w2.key-is) held in
+          grind (way.key-is, way.started-is, way.separator-is, done)
+      ]
+  ]
+
+pub xedge-pypi_key-returns {𝓁} : xedge-pypi_key-returns-goal {𝓁}
+xedge-pypi_key-returns known =
+  let empty : known.walk.rest.now ≡ [] =
+      grind (known.split_first.ensures.value, known.in-None.is) in
+  walk-end known.walk.key (pypi_go false false known.args.bytes.now)
+    (ap (λ t. known.walk.key ++ t) (sym (pypi-nil known.walk.separator known.walk.started))
+      ∙ ap (λ r. known.walk.key ++ pypi_go known.walk.separator known.walk.started r) (sym empty)
+      ∙ known.walk.invariant)
