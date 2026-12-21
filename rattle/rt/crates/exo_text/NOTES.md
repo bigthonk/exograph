@@ -170,8 +170,9 @@ and moving the tests out:
 Each of these steps keeps the twin's results: the 66 tests ported from the twin and the
 16 differential tests pass, including `plain_ports_agree`, which aims at what changed
 (scores with counts near `u32::MAX` and line totals near `u64::MAX`, `round4` on every
-edge float, 2,000 `CURRENT` files with a valid checksum but any numbers, 2,000 pairs of
-run file names compared in both crates and in byte order, and the regex reader on
+edge float, 2,000 `CURRENT` files with any numbers (three in four with a valid checksum,
+the rest with one bit flipped), 2,000 pairs of run file names compared with the twin's
+and in byte order, and the regex reader on
 unclosed groups, nesting past the depth limit and broken `\p{`).
 
 ### `fold`, `keys`, `verify`
@@ -211,13 +212,17 @@ These are properties the build does not check yet. The tests run each of these p
      (`-list-view`, `-list-view-back`).
   2. `accepts_at`: `holds q F → result ≡ true`. Its depth limit only answers `true`, so
      this is the direction that holds. `str::contains` has a contract (`IsFirstMatch`).
-  3. `and` and `or` through their `BTreeSet`: for `and`, every member of the result is a
-     part that was given (from `BTreeSet::insert`'s `Alters`, "the stored key stays");
-     for `or`, every part given has an equal member in the result. That second half
-     needs the derived `PartialEq`/`Ord` of `TrigramQuery` to mean `≡` (or `holds` to
-     respect them). The derive specs (`library/core/specs/Derive.antt`) give an
-     equivalence (`IsPartialEquivalence`), not `≡`, and I found no lemma that a derived
-     equality over fields with lawful equality is `≡`.
+  3. `and` and `or` through their `BTreeSet`, with their flattening. For `and`: every
+     member of the result is a given part that is neither `All` nor an `And`, or a
+     member of a given `And` (from `BTreeSet::insert`'s `Alters`: "the stored key
+     stays"); so when every given part holds, every member holds. For `or`: when a
+     given part is `All` the result is `All`; otherwise every given part that is not an
+     `Or`, and every member of a given `Or`, has a member of the result equal to it by
+     the derived `Ord`. Carrying `holds` across that equality needs the derived
+     `PartialEq`/`Ord` of `TrigramQuery` to mean `≡` (or `holds` to respect them). The
+     derive specs (`library/core/specs/Derive.antt`) give an equivalence
+     (`IsPartialEquivalence`), not `≡`, and I found no lemma that a derived equality
+     over fields with lawful equality is `≡`.
   4. `literal`: each window `[f i, f (i+1), f (i+2)]` of the folded characters, as
      UTF-8, lies in any text whose folded form contains the folded literal. `fold_str`
      needs a contract first (`encode_all (map fold_char (chars text))`); today
@@ -226,10 +231,12 @@ These are properties the build does not check yet. The tests run each of these p
   6. `plan` for `Literal` and `Words` from 2–5, and `needs_query` from a matching
      semantics for `Needs`. `Regex` mode needs a semantics of the regex syntax the
      reader accepts, which is a project of its own.
-  The tests for it are `a_planned_requirement_accepts_a_text_built_to_match` (texts
-  from a small generator), `literal_plans_accept_every_text_that_contains_the_literal`
-  and `noise_is_read_without_panic`, plus the differential `queries_and_plans_agree`,
-  `combined_queries_and_needs_agree` and `plain_ports_agree`.
+  The tests that check it are `a_planned_requirement_accepts_a_text_built_to_match`
+  (texts from a small generator) and
+  `literal_plans_accept_every_text_that_contains_the_literal`. `noise_is_read_without_panic`
+  checks only that plans of random patterns are well formed and within the term limit.
+  The differential tests `queries_and_plans_agree`, `combined_queries_and_needs_agree`
+  and `plain_ports_agree` check that the plans are the twin's, not that they accept.
 - **`index`**: a tombstoned document never comes back, and a merge keeps the latest
   posting. `found` gives the combination step of `eval`; the lookups and the recursion
   are not proved.

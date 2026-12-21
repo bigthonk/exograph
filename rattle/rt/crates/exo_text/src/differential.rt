@@ -1040,8 +1040,9 @@ fn plain_halves_agree() {
 }
 
 /// What moved to plain Rattle in this round, at its edges: scores on `MaybeNan` with
-/// counts and line totals near the top of their types; `CURRENT` files that pass the
-/// checksum but were not written by `encode_current` (the `canonical` clause, sampled);
+/// counts and line totals near the top of their types; `CURRENT` files with any numbers,
+/// most with a valid checksum and some with one bit flipped (the `canonical` clause,
+/// sampled);
 /// run file names and their order (the `order` clause, sampled); and regex readings at
 /// the parser's limits (unclosed groups, nesting past the depth limit, `\p{` without its
 /// brace).
@@ -1079,8 +1080,9 @@ fn plain_ports_agree() {
         let scaled = x * 1.000_01;
         assert_eq!(crate::rank::round4(scaled).to_bits(), twin::rank::round4(scaled).to_bits(), "{scaled:?}");
     }
-    // CURRENT files with any first and next, the right magic and checksum: what parses
-    // is exactly what `encode_current` writes, with first <= next.
+    // CURRENT files with any first and next and the right magic and checksum, and a
+    // quarter of them with one bit flipped: what parses is exactly what
+    // `encode_current` writes, with first <= next.
     for _ in 0..2000 {
         let first = if rng.below(2) == 0 { edges[rng.below(edges.len())] } else { rng.next() };
         let next = if rng.below(2) == 0 { edges[rng.below(edges.len())] } else { rng.next() };
@@ -1107,6 +1109,7 @@ fn plain_ports_agree() {
         let b = if rng.below(2) == 0 { edges[rng.below(edges.len())] } else { rng.next() >> rng.below(64) };
         let (na, nb) = (crate::store::run_file_name(a), crate::store::run_file_name(b));
         assert_eq!(na, twin::store::run_file_name(a));
+        assert_eq!(nb, twin::store::run_file_name(b));
         assert_eq!(na.as_bytes().cmp(nb.as_bytes()), a.cmp(&b), "{a} {b}");
     }
     // The regex reader at its limits.
