@@ -1,0 +1,50 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, bit_or, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌, ◌%◌, ◌/◌
+from RattleGenerated.Prelude use length, pos, ◌+ℤ◌, ◌-ℤ◌, ◌≤ℤ◌, ◌≡◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.exo_trust_rt.crate.needs use
+    pem-base64_decode-cast-acc-goal, impl-TrustStore-from_pem-overflow_add-skipped-goal
+from RattleIntegers.Integer use positive_part
+from native.Bits use bit_or-lt-two-pow, two-pow-pos
+from native.Nat use div-lt_iff_lt-mul, mod-eq_of_lt, pow-add
+from std.Path use refl, sym, ◌∙◌
+
+pub ruleset default_tactic = (auto)
+
+-- The byte taken after a base64 group is below 256: the accumulator held fewer
+-- than `bits` bits, the new sextet adds 6, and the shift drops all but 8.
+pub pem-base64_decode-cast-acc {𝓁} : pem-base64_decode-cast-acc-goal {𝓁}
+unfolding positive_part
+pem-base64_decode-cast-acc known =
+  let held : known.body.acc < 2 ^ positive_part known.body.bits = known.body.invariant.3 in
+  let few : known.body.bits ≤ℤ pos 8 = known.body.invariant.2 in
+  let nonneg : pos 0 ≤ℤ known.body.bits = known.body.invariant.1 in
+  let sextet_lt : known.in-Some.field-0 < 64 = known.sextet.ensures.six known.in-Some.field-0 known.in-Some.is in
+  let grown : known.bits.result ≡ known.body.bits +ℤ pos 6 = known.bits.is in
+  let dropped : known.bits-2.result ≡ known.bits.result -ℤ pos 8 = known.bits-2.is in
+  let enough : pos 8 ≤ℤ known.bits.result = known.if-bits-ge8.is in
+  let joined : known.acc.result ≡ bit_or ((known.body.acc * (2 ^ 6)) % (2 ^ 32)) known.in-Some.field-0 = known.acc.is in
+  let width : positive_part known.body.bits ≤ 8 = grind (few, nonneg) in
+  let wide : 2 ≤ positive_part known.body.bits = grind (enough, grown, nonneg) in
+  let shift : positive_part known.bits-2.result ≡ positive_part known.body.bits - 2 = grind (dropped, grown, wide, nonneg) in
+  let unwrapped : known.body.acc * (2 ^ 6) < 2 ^ 32 = grind (held, width, pow-add 2 (positive_part known.body.bits) 6) in
+  let plain : (known.body.acc * (2 ^ 6)) % (2 ^ 32) ≡ known.body.acc * (2 ^ 6) = mod-eq_of_lt unwrapped in
+  let low : known.body.acc * (2 ^ 6) < 2 ^ (positive_part known.body.bits + 6) = grind (held, pow-add 2 (positive_part known.body.bits) 6) in
+  let sextet_small : known.in-Some.field-0 < 2 ^ (positive_part known.body.bits + 6) = grind (sextet_lt, wide) in
+  let packed : bit_or (known.body.acc * (2 ^ 6)) known.in-Some.field-0 < 2 ^ (positive_part known.body.bits + 6) =
+    bit_or-lt-two-pow (positive_part known.body.bits + 6) (known.body.acc * (2 ^ 6)) known.in-Some.field-0 low sextet_small in
+  let acc_lt : known.acc.result < 2 ^ (positive_part known.bits-2.result + 8) =
+    grind (joined, plain, packed, shift, pow-add 2 (positive_part known.bits-2.result) 8) in
+  let divisor : 0 < 2 ^ positive_part known.bits-2.result = two-pow-pos (positive_part known.bits-2.result) in
+  (div-lt_iff_lt-mul {k = 2 ^ positive_part known.bits-2.result} {x = known.acc.result} {y = 256} divisor).1
+    (grind (acc_lt, pow-add 2 8 (positive_part known.bits-2.result)))
+
+pub impl-TrustStore-from_pem-overflow_add-skipped {𝓁} : impl-TrustStore-from_pem-overflow_add-skipped-goal {𝓁}
+impl-TrustStore-from_pem-overflow_add-skipped known =
+  let bounded : known.loop-i.skipped ≤ length known.args.text.now + 1 + known.loop-i.i = known.loop-i.invariant.2 in
+  let ders_short : length known.certificates-ders.result.0 ≤ length known.args.text.now = known.loop-i.invariant.1 in
+  let index_in : known.loop-i.i < known.len.result = known.loop-i-test.is in
+  let len_is : known.len.result ≡ length known.certificates-ders.result.0 = known.len.ensures.value in
+  grind (bounded, ders_short, index_in, len_is, known.ranges.text-length, known.wide_words.address_space)

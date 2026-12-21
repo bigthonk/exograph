@@ -1,0 +1,133 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
+from RattleGenerated.Prelude use pos, ◌≤ℤ◌
+from RattleIntegers.Integer use positive_part
+from Rattle.exo_trust_rt.crate.given use
+    host-ipv4-given, host-ipv6-given, host-parse_host-given,
+    pem-base64_decode-given, pem-certificates-given, pem-line-given, pem-trim-given,
+    path_has-given, impl-TrustStore-from_pem-given, verify_server-given
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub host-parse_host {𝓁} : host-parse_host-given {𝓁, _}
+host-parse_host = record {
+  name = λ now. now.i ≤ length now.core.now;
+  name-measure = λ now. length now.core - now.i;
+}
+
+abbrev pub host-ipv4 {𝓁} : host-ipv4-given {𝓁, _}
+host-ipv4 = record {
+  parts = λ now.
+      (now.part ≤ 4)
+    × (length now.out ≡ 4)
+    × (now.i ≤ length now.s.now);
+  parts-measure = λ now. 4 - now.part;
+  digits = λ now.
+      (now.start ≤ now.i)
+    × (now.i ≤ length now.s.now)
+    × (now.v ≤ 255)
+    × ((now.i - now.start) ≤ 3);
+  digits-measure = λ now. length now.s - now.i;
+}
+
+abbrev pub host-ipv6 {𝓁} : host-ipv6-given {𝓁, _}
+host-ipv6 = record {
+  groups = λ now.
+      (now.i ≤ length now.s.now)
+    × (length now.head + length now.tail ≤ 16);
+  groups-measure = λ now. length now.s - now.i;
+  scan = λ now.
+      (now.i ≤ now.j)
+    × (now.j ≤ length now.s.now);
+  scan-measure = λ now. length now.s - now.j;
+  hex = λ now.
+      (now.i ≤ now.k)
+    × (now.k ≤ now.j)
+    × (now.j ≤ length now.s.now)
+    × (now.v < 65536);
+  hex-measure = λ now. now.j - now.k;
+  head = λ now.
+      (now.g ≤ length now.head)
+    × (length now.out ≡ 16)
+    × (length now.head ≤ 8);
+  head-measure = λ now. length now.head - now.g;
+  tail = λ now.
+      (now.g ≤ length now.tail)
+    × (length now.out ≡ 16)
+    × (now.start + length now.tail ≤ 8);
+  tail-measure = λ now. length now.tail - now.g;
+}
+
+abbrev pub pem-line {𝓁} : pem-line-given {𝓁, _}
+pem-line = record {
+  scan = λ now.
+      (now.at ≤ now.end)
+    × (now.end ≤ length now.text.now);
+  scan-measure = λ now. length now.text - now.end;
+}
+
+abbrev pub pem-trim {𝓁} : pem-trim-given {𝓁, _}
+pem-trim = record {
+  lead = λ now.
+      (now.start ≤ now.end)
+    × (now.end ≤ length now.l.now);
+  lead-measure = λ now. now.end - now.start;
+  trail = λ now.
+      (now.start ≤ now.end)
+    × (now.end ≤ length now.l.now);
+  trail-measure = λ now. now.end - now.start;
+}
+
+abbrev pub pem-base64_decode {𝓁} : pem-base64_decode-given {𝓁, _}
+pem-base64_decode = record {
+  pad = λ now.
+      (now.pad ≤ 2)
+    × (now.pad ≤ length now.text.now);
+  pad-measure = λ now. 2 - now.pad;
+  body = λ now.
+      (now.i ≤ length now.body.now)
+    × (pos 0 ≤ℤ now.bits)
+    × (now.bits ≤ℤ pos 8)
+    × (now.acc < (2 ^ positive_part now.bits));
+  body-measure = λ now. length now.body - now.i;
+}
+
+abbrev pub pem-certificates {𝓁} : pem-certificates-given {𝓁, _}
+pem-certificates = record {
+  lines = λ now.
+      (now.at ≤ length now.text.now)
+    × (now.skipped ≤ now.at)
+    × (length now.out ≤ now.at);
+  lines-measure = λ now. length now.text - now.at;
+}
+
+abbrev pub path_has {𝓁} : path_has-given {𝓁, _}
+path_has = record {
+  seen = λ now. now.i ≤ length now.stack.now;
+  seen-measure = λ now. length now.stack - now.i;
+}
+
+abbrev pub impl-TrustStore-from_pem {𝓁} : impl-TrustStore-from_pem-given {𝓁, _}
+impl-TrustStore-from_pem = record {
+  loop-i = λ now.
+      (now.i ≤ length now.ders)
+    × (length now.ders ≤ length now.text.now)
+    × (now.skipped ≤ length now.text.now + 1 + now.i);
+}
+
+abbrev pub verify_server {𝓁} : verify_server-given {𝓁, _}
+verify_server = record {
+  nodes = λ now.
+      (1 ≤ length now.nodes)
+    × (1 ≤ now.c)
+    × (now.c ≤ length now.chain.now);
+  anchors = λ now.
+      (now.a ≤ length now.store.now.anchors)
+    × (length now.anchors ≤ now.a);
+  search = λ now.
+      (now.checks ≤ 64)
+    × (1 ≤ length now.nodes)
+    × (length now.anchors ≤ length now.store.now.anchors);
+}

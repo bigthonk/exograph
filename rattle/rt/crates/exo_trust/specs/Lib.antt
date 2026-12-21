@@ -1,0 +1,4 @@
+-- Specs of exo_trust_rt. The contracts in src/ use the prelude, `types`, and the
+-- fields of this crate's own values. Nothing here is named by a clause yet.
+
+from RattleGenerated.Prelude use ℕ

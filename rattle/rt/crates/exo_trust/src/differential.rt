@@ -1,0 +1,266 @@
+//! Differential tests: the native crate and its Rust-dialect twin,
+//! `//rust/crates/exo_trust`, give the same answers on the same inputs.
+//!
+//! The twin's `TrustStore` fields are private, so both stores are built with
+//! `from_pem`. Results are compared through their `Debug` text: the two `TrustError`
+//! types are distinct, and the variant names and payloads are the behaviour.
+
+#![dialect(Rust)]
+
+use crate::vectors::*;
+use crate::*;
+
+const NOW: i64 = 1_893_456_000;
+const GITHUB_NOW: i64 = 1_797_724_800;
+
+#[partial]
+fn unhex(s: &str) -> Vec<u8> {
+    let b = s.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 1 < b.len() {
+        let hi = (b[i] as char).to_digit(16).unwrap();
+        let lo = (b[i + 1] as char).to_digit(16).unwrap();
+        out.push((hi * 16 + lo) as u8);
+        i += 2;
+    }
+    out
+}
+
+#[unconfined]
+#[partial]
+fn same_verify(pem: &str, chain_hex: &[&str], host: &str, now: i64) {
+    let ours_store = TrustStore::from_pem(pem.as_bytes());
+    let theirs_store = exo_trust::TrustStore::from_pem(pem.as_bytes());
+    assert_eq!(ours_store.len(), theirs_store.len(), "store len");
+    assert_eq!(ours_store.skipped(), theirs_store.skipped(), "store skipped");
+    assert_eq!(ours_store.is_empty(), theirs_store.is_empty(), "store empty");
+
+    let ders: Vec<Vec<u8>> = chain_hex.iter().map(|c| unhex(c)).collect();
+    let refs: Vec<&[u8]> = ders.iter().map(|d| d.as_slice()).collect();
+    let ours = format!("{:?}", verify_server(&ours_store, &refs, host, now));
+    let theirs = format!(
+        "{:?}",
+        exo_trust::verify_server(&theirs_store, &refs, host, now)
+    );
+    assert_eq!(ours, theirs, "verify {host} at {now}");
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn host_base64_and_pem_agree_with_the_twin() {
+    for host in [
+        "192.0.2.7",
+        "0.0.0.0",
+        "255.255.255.255",
+        "256.0.0.1",
+        "01.2.3.4",
+        "::1",
+        "[::1]",
+        "2001:db8::7",
+        "2001:DB8:0:0:0:0:0:7",
+        "::ffff:192.0.2.7",
+        "fe80::",
+        ":",
+        ":::",
+        "1::2::3",
+        "1:2:3:4:5:6:7",
+        "[]",
+        "[::1",
+        "Example.COM.",
+        "",
+        ".",
+        "a b",
+        "a/b",
+        "host.test",
+        "host.test.",
+    ] {
+        assert_eq!(
+            format!("{:?}", parse_host(host)),
+            format!("{:?}", exo_trust::parse_host(host)),
+            "{host}"
+        );
+    }
+    for text in [
+        "",
+        "Zg==",
+        "Zm8=",
+        "Zm9v",
+        "Zm9vYg==",
+        "Zm9vYmE=",
+        "Zm9vYmFy",
+        "+/+/",
+        "Zg=",
+        "Zh==",
+        "Zm9=",
+        "Z===",
+        "====",
+        "Zm9v=",
+        "=Zm9",
+        "Zm=v",
+        "Zm 9v",
+        "Zm9v\n",
+        "Zm-_",
+        "Zm9",
+    ] {
+        assert_eq!(
+            base64_decode(text.as_bytes()),
+            exo_trust::base64_decode(text.as_bytes()),
+            "{text:?}"
+        );
+    }
+    let pem = format!("{ROOT_PEM}{RSA_ROOT_PEM}");
+    assert_eq!(
+        certificates(pem.as_bytes()),
+        exo_trust::certificates(pem.as_bytes())
+    );
+    assert_eq!(certificates(b""), exo_trust::certificates(b""));
+    let bad = ROOT_PEM.replacen("M", "!", 1);
+    assert_eq!(
+        certificates(bad.as_bytes()),
+        exo_trust::certificates(bad.as_bytes())
+    );
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn chain_checks_agree_with_the_twin() {
+    let root = ROOT_PEM;
+    // A good chain, each name form, and both ends of the validity period.
+    for host in [
+        "host.test",
+        "HOST.Test",
+        "host.test.",
+        "a.wild.test",
+        "192.0.2.7",
+        "2001:db8::7",
+        "[2001:db8::7]",
+        "other.test",
+        "",
+    ] {
+        same_verify(root, &[LEAF, CA], host, NOW);
+    }
+    same_verify(root, &[LEAF, CA], "host.test", 1_767_225_600);
+    same_verify(root, &[LEAF, CA], "host.test", 2_082_758_400);
+    same_verify(root, &[LEAF, CA], "host.test", 1_767_225_599);
+    same_verify(root, &[LEAF, CA], "host.test", 2_082_758_401);
+    same_verify(root, &[LEAF_UNDER_ROOT], "host.test", NOW);
+    same_verify(RSA_ROOT_PEM, &[LEAF_UNDER_RSA], "host.test", NOW);
+    same_verify(root, &[LEAF_BARE, CA], "host.test", NOW);
+    same_verify(root, &[LEAF_ANY_PURPOSE, CA], "host.test", NOW);
+    same_verify(root, &[LEAF_UNDER_SERVER_EKU, CA_SERVER_EKU], "host.test", NOW);
+    same_verify(root, &[LEAF, RSA_ROOT, LEAF, LOOP_A, CA, CA], "host.test", NOW);
+    same_verify(root, &[LEAF, CA, ROOT], "host.test", NOW);
+
+    // The leaf refused: wrong host already above, expiry, CA, usage, name constraints.
+    same_verify(root, &[LEAF_NO_SAN, CA], "host.test", NOW);
+    same_verify(root, &[LEAF_EXPIRED, CA], "host.test", NOW);
+    same_verify(root, &[LEAF_FUTURE, CA], "host.test", NOW);
+    for leaf in [
+        LEAF_IS_CA,
+        LEAF_CLIENT_ONLY,
+        LEAF_NO_DIGITAL_SIGNATURE,
+        LEAF_NAME_CONSTRAINTS,
+    ] {
+        same_verify(root, &[leaf, CA], "host.test", NOW);
+    }
+
+    // Intermediates that may not issue, including one with nameConstraints.
+    for (leaf, ca) in [
+        (LEAF_UNDER_NOT_CA, CA_NOT_CA),
+        (LEAF_UNDER_NO_BASIC_CONSTRAINTS, CA_NO_BASIC_CONSTRAINTS),
+        (LEAF_UNDER_NO_CERT_SIGN, CA_NO_CERT_SIGN),
+        (LEAF_UNDER_CLIENT_ONLY, CA_CLIENT_ONLY),
+        (LEAF_UNDER_NAME_CONSTRAINTS, CA_NAME_CONSTRAINTS),
+    ] {
+        same_verify(root, &[leaf, ca], "host.test", NOW);
+    }
+    same_verify(root, &[LEAF, CA_EXPIRED], "host.test", NOW);
+    same_verify(root, &[LEAF, CA_EXPIRED, CA], "host.test", NOW);
+    same_verify(
+        root,
+        &[LEAF_BELOW_PATHLEN_0, CA_BELOW_PATHLEN_0, CA_PATHLEN_0],
+        "host.test",
+        NOW,
+    );
+    same_verify(
+        root,
+        &[LEAF_BELOW_PATHLEN_1, CA_BELOW_PATHLEN_1, CA_PATHLEN_1],
+        "host.test",
+        NOW,
+    );
+
+    // Unknown issuer, empty store, a root with nameConstraints, a loop, chain length.
+    same_verify(root, &[LEAF], "host.test", NOW);
+    same_verify(root, &[LEAF_WRONG_KEY, CA], "host.test", NOW);
+    same_verify(RSA_ROOT_PEM, &[LEAF, CA], "host.test", NOW);
+    same_verify("", &[LEAF, CA], "host.test", NOW);
+    same_verify(root, &[LEAF_UNDER_LOOP, LOOP_A, LOOP_B], "host.test", NOW);
+
+    let nc_pem = pem_of(ROOT_NAME_CONSTRAINTS);
+    same_verify(
+        &nc_pem,
+        &[LEAF_UNDER_ROOT_NAME_CONSTRAINTS],
+        "host.test",
+        NOW,
+    );
+
+    // github.com's chain, both roots, another host, and after the leaf expires.
+    let usertrust = pem_of(USERTRUST_ECC);
+    let sectigo = pem_of(SECTIGO_E46);
+    let both = format!("{usertrust}{sectigo}");
+    let chain = [GITHUB_LEAF, GITHUB_CA, GITHUB_E46_CROSS];
+    same_verify(&usertrust, &chain, "github.com", GITHUB_NOW);
+    same_verify(&sectigo, &chain, "github.com", GITHUB_NOW);
+    same_verify(&both, &chain, "github.com", GITHUB_NOW);
+    same_verify(&both, &chain, "gitlab.com", GITHUB_NOW);
+    same_verify(&both, &chain, "github.com", 1_801_440_000);
+    same_verify(root, &chain, "github.com", GITHUB_NOW);
+}
+
+/// A CERTIFICATE block holding the base64 of `hex`, wrapped at 64 characters.
+#[partial]
+fn pem_of(hex: &str) -> String {
+    let der = unhex(hex);
+    let body = b64(&der);
+    let mut out = String::from("-----BEGIN CERTIFICATE-----\n");
+    let bytes = body.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let end = if i + 64 < bytes.len() { i + 64 } else { bytes.len() };
+        out.push_str(std::str::from_utf8(&bytes[i..end]).unwrap());
+        out.push('\n');
+        i = end;
+    }
+    out.push_str("-----END CERTIFICATE-----\n");
+    out
+}
+
+/// Standard base64 with padding. Test-only; the decoder is the crate's.
+#[partial]
+fn b64(data: &[u8]) -> String {
+    const ALPH: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    let mut i = 0;
+    while i < data.len() {
+        let b0 = data[i];
+        let b1 = if i + 1 < data.len() { data[i + 1] } else { 0 };
+        let b2 = if i + 2 < data.len() { data[i + 2] } else { 0 };
+        out.push(ALPH[(b0 >> 2) as usize] as char);
+        out.push(ALPH[(((b0 & 3) << 4) | (b1 >> 4)) as usize] as char);
+        if i + 1 < data.len() {
+            out.push(ALPH[(((b1 & 15) << 2) | (b2 >> 6)) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if i + 2 < data.len() {
+            out.push(ALPH[(b2 & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        i += 3;
+    }
+    out
+}
