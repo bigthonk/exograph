@@ -5,7 +5,9 @@ from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, eqb, length, min, take, ℕ, ⊤, ◌+◌, ◌≡◌, ◌≤◌, ◌∷◌
 from native.List use get_elem?
+from Rattle.exo_regex_rt.types use compile-Program
 pub from Rattle.core.specs.Text.Str use IsBoundary
+pub from Rattle.exo_regex_rt.specs use Accepts
 
 -- The line feeds (byte 10) in `bytes`.
 abbrev pub lf_count : List ℕ → ℕ
@@ -19,8 +21,9 @@ line_of text p = min (lf_count (take p text) + 1) 4294967295
 
 -- A `(line, bit)` pair that a pass adds for the term whose bit is `bit`: it carries
 -- that bit, and its line is the line of `text` that holds some position `p` of which
--- `At p` holds. The callers pass `IsBoundary text` or `p ≤ length text`; neither names
--- a match, which no contract here can (the proofs use the match start for `p`).
+-- `At p` holds. `whole_pass` passes "a boundary where the regex's compiled program
+-- accepts a match starting" (`StartsMatch`), `needle_pass` only `p ≤ length text`
+-- (`Needle::find` has bounds, not a spec of what it finds).
 abbrev pub FoundAt : (ℕ → Type 0) → List ℕ → ℕ → ℕ × ℕ → Type 0
 FoundAt At text bit pair = (pair.1 ≡ bit) × ((p : ℕ) × At p × (pair.0 ≡ line_of text p))
 
@@ -33,3 +36,9 @@ FoundFrom At text bit from found =
 -- Every number of `xs` is at least 1: each term of a match found a line.
 abbrev pub AllPositive : List ℕ → Type 0
 AllPositive xs = (i x : ℕ) → get_elem? xs i ≡ Some x → 1 ≤ x
+
+-- `p` is a character boundary of `text` where the compiled program `program` accepts
+-- a match, from `p` to some `e`: what `exo_regex_rt`'s `find_at_with` proves of the
+-- start of a match it returns (`IsBoundary`, `Accepts`).
+abbrev pub StartsMatch : compile-Program → List ℕ → ℕ → Type 0
+StartsMatch program text p = IsBoundary text p × ((e : ℕ) × Accepts program text p e)

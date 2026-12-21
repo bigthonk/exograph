@@ -9,7 +9,7 @@ from RattleGenerated.Prelude use
     min, not, take, true, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌
 from native.List use get_or, take
 from Rattle.core.specs.Text.Str use IsBoundary
-from Rattle.exo_search_rt.specs use AllPositive, FoundFrom, lf_count,
+from Rattle.exo_search_rt.specs use AllPositive, FoundFrom, StartsMatch, lf_count,
     Segments, any_flag, bytes_of_refs, char_count, collapse, falses, glob_exact, glob_from, glob_go,
     keep_seg, reading_ok, row_after, seg_match, settled, shortest, split_segments, step_row, step_upto
 from Rattle.exo_search_rt.crate.given use
@@ -307,7 +307,8 @@ matcher-impl-Matcher-whole_pass = record {
     × (now.line ≤ now.at) × (now.at ≤ length now.bytes.now) × (length now.args.found.old ≤ length now.found.old)
     × (now.line ≡ lf_count (take now.at now.bytes.now))
     × (take (length now.args.found.old) now.found.old ≡ now.args.found.old)
-    × FoundFrom (λ p. IsBoundary now.text.now p) now.text.now now.bit (length now.args.found.old) now.found.old;
+    × FoundFrom (λ p. StartsMatch now.term.now.regex.program now.text.now p) now.text.now now.bit
+        (length now.args.found.old) now.found.old;
   matches-measure = λ now. length now.bytes + 1 - now.at;
   eol = λ now.
     (now.bytes.now ≡ now.text.now)
@@ -315,7 +316,8 @@ matcher-impl-Matcher-whole_pass = record {
     × (length now.args.found.old < length now.found.old)
     × (now.line ≡ lf_count (take now.k now.bytes.now))
     × (take (length now.args.found.old) now.found.old ≡ now.args.found.old)
-    × FoundFrom (λ p. IsBoundary now.text.now p) now.text.now now.bit (length now.args.found.old) now.found.old;
+    × FoundFrom (λ p. StartsMatch now.term.now.regex.program now.text.now p) now.text.now now.bit
+        (length now.args.found.old) now.found.old;
   eol-measure = λ now. length now.bytes - now.k;
 }
 

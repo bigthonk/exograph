@@ -105,24 +105,22 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
 - **Every expression of a match found a line.** On `Some`, `match_text` returns one
   `term_lines` count per expression, and every count is at least 1
   (`specs.AllPositive`): a text that some expression does not match gives `None`.
-- **The whole-text passes report lines the text has, with the term's bit.**
+- **`whole_pass` reports only lines where the regex's program accepts a match.**
   `whole_pass` (a regular expression) and `needle_pass` (a literal) keep what `found`
   held (`keeps`). Every pair they add (`lines`, `specs.FoundFrom`) carries the term's
-  bit and the number `specs.line_of text p` for some `p`: one more than the line feeds
-  before byte `p` (`specs.lf_count`), capped at `u32::MAX` as the matcher stores it.
-  For `whole_pass`, `p` is a character boundary (`specs.IsBoundary`); for
-  `needle_pass`, `p ≤ length text`. That is all the clause states. Every line start is
-  such a `p`, so a pass that pushed `(1, bit)` would satisfy it too. What it rules out
-  is a number outside 1 to the text's line feeds plus one (`p = length text` is
-  allowed, so after a final line feed that is one past the last line `str::lines`
-  gives). The clause
-  cannot say which line, because it cannot name the match (see "Not proved"). The
-  proof takes `p` from the match start (`find_at_with`'s `boundaries` contract, or
-  `Needle::find`'s bounds). It carries the line count exactly through both loops:
+  bit and the number `specs.line_of text p`: one more than the line feeds before byte
+  `p` (`specs.lf_count`), capped at `u32::MAX` as the matcher stores it. For
+  `whole_pass`, `p` satisfies `specs.StartsMatch program text p`: it is a character
+  boundary, and the term's compiled program accepts the text from `p` to some `e`
+  (`exo_regex_rt`'s `specs.Accepts`: some run of the program from instruction 0 at `p`
+  reaches a `Match` at `e`). That is the `boundaries` and `accepts` contracts of
+  `find_at_with`, carried from the match start to the reported line. So a line with
+  no match of the expression starting on it is never reported by `whole_pass`. For
+  `needle_pass`, `p ≤ length text` only, since `Needle::find` has bounds and no spec of
+  what it finds. The line count is carried exactly through both loops:
   `count_line_feeds` is proved to be `specs.lf_count`, and the jump to the next line
   adds exactly the one line feed it steps over (`proofs/Lines.antt`). A planted
-  off-by-one in either count fails the build, because the loop invariants tie `line`
-  to `lf_count`; the clause alone would not exclude every off-by-one.
+  off-by-one in either count fails the build.
 - **Smaller facts:** `byte_weight ≤ 200`, `saturating_u32` is `min n (2^32 - 1)`,
   `Needle::len`/`is_empty`, `line_pass` and `required_pass` only add to `found`,
   `settle` and `falses` keep the row lengths that `PathGlob::matches` indexes with.
@@ -132,16 +130,14 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
 - **Functional correctness of needle search and word breaks.** `Needle::find` is proved
   in bounds, not proved to find the first match; `query_words` has no spec of word
   breaks. The differential tests compare them with the twin.
-- **Which lines a pattern matches is the engine's word.** `exo_regex_rt` has no spec
-  of what a pattern matches: `is_match_with` has no contract, and `find_at_with`'s
-  contract gives only where a match lies (`start ≤ m.start ≤ m.end ≤ length text`, on
-  character boundaries), not that the pattern matches there or that no earlier match
-  was skipped. So no contract here ties a reported line to a match: `whole_pass`'s
-  clause says only that each number is `line_of` some boundary (the proof uses the
-  match start, the clause cannot say so), and nothing shows it finds every matching
-  line. `line_pass` and `required_pass` decide each line
-  with `is_match_with` and prove only that `found` grows; their line numbers are not
-  tied to `specs.line_of` (that would need a spec of `next_line`'s line ends).
+- **Completeness of the passes, and the per-line passes.** `whole_pass` is proved
+  sound against `exo_regex_rt` (every reported line holds a match start the program
+  accepts), not complete: `find_at_with` is not proved to return the leftmost match,
+  so nothing shows that every line holding a match is reported. `line_pass` and
+  `required_pass` decide each line with `is_match_with`, which has no contract, and
+  prove only that `found` grows; their line numbers are not tied to `specs.line_of`
+  (that would need a spec of `next_line`'s line ends). `needle_pass`'s lines hold
+  positions in the text, not proved to be occurrences of the literal.
   `match_text` sorts and merges the pairs into `TextMatch::lines`; that every merged
   line is one the passes reported is not carried through the sort and merge, and
   that a pass adds its lines in ascending order is tested, not proved. That a regex
@@ -306,8 +302,9 @@ All give the same results on the same inputs; the differential tests check it.
   `assert!` in a dialect test exits 132 with empty stderr.
 - `RepoSource` and `RepoError` hold values whose drop may do IO, so each is
   `#[partial] #[derive(Drop)]`.
-- A contract cannot name `Regex::is_match_with` or `find_at_with`: the spec of
-  `Regex` exposes only the fields `pattern` and `program`.
+- A contract cannot name `Regex::is_match_with` or `find_at_with`, only what their
+  contracts give over the field `program`. `find_at_with` gained `accepts`
+  (`specs.Accepts`) on main during this work; `is_match_with` still has no contract.
 - `Error`'s `Display` (Rust-dialect, not marked total) may panic as far as a proof sees, so
   `format!("{error}")` is not total. `Term` cannot derive `Debug` for the same
   reason: `Regex::fmt` may panic or loop.

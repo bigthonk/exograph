@@ -2,9 +2,10 @@
 //! reference's `Matcher` (`src/text/verify.rs`).
 //!
 //! Plain Rattle. Matching is total: `exo_regex_rt` is confined, and its
-//! `is_match_with` and `find_at_with` are total. A match the engine reports starts
-//! and ends on character boundaries inside the text, which is the contract
-//! `whole_pass` relies on when it slices the text at `m.start()`. Compiling stays
+//! `is_match_with` and `find_at_with` are total. A match `find_at_with` reports starts
+//! and ends on character boundaries inside the text, and the compiled program accepts
+//! the text from its start to its end (`specs.Accepts`): `whole_pass` reports the
+//! lines of such match starts, and says so in its contract. Compiling stays
 //! `#[partial]` only because a refused pattern is printed with the engine's
 //! `Display`, whose contract allows a panic. The query is read by
 //! `query::expressions`, a literal is searched for by `Needle`, and lines are found by
@@ -437,9 +438,8 @@ impl Matcher {
     }
 
     /// Whether `term` matches `line`: the needle when the expression is a literal,
-    /// otherwise `exo_regex_rt`'s `is_match_with`. A contract cannot name that method:
-    /// the spec of `Regex` exposes only `pattern` and `program`. The owed tests hold
-    /// `terms_matching` against `is_match` on the same line.
+    /// otherwise `exo_regex_rt`'s `is_match_with`, which has no contract to carry. The
+    /// owed tests hold `terms_matching` against `is_match` on the same line.
     fn term_matches(term: &Term, scratch: &mut Scratch, line: &str) -> bool {
         match &term.needle {
             Some(needle) => needle.is_match(line),
@@ -474,7 +474,8 @@ impl Matcher {
     /// On `Some`, there is one `term_lines` count per expression, and each is at least
     /// 1: every expression matched at least one line. A regex term is decided by
     /// `exo_regex_rt`: `is_match_with` on a line, or `find_at_with` over the whole text
-    /// (`whole_pass`). The contract says nothing of `lines`: what the passes prove of
+    /// (`whole_pass`, whose lines are proved to hold match starts the program accepts).
+    /// The contract says nothing of `lines`: what the passes prove of
     /// their pairs is not carried through the sort and merge.
     pub fn match_text(&self, text: &str) -> Option<TextMatch>
         ensures some {
@@ -637,16 +638,17 @@ impl Matcher {
     /// over the text, jumping from each match to the start of the next line.
     ///
     /// `lines`: every pair added carries `bit`, and its number is `specs.line_of text p`
-    /// (the 1-based line that holds byte `p`, capped at `u32::MAX`) for some character
-    /// boundary `p` of the text: so it lies from 1 to the text's line feeds plus one. The
-    /// clause cannot name the match (the spec of `Regex` says nothing of what a pattern
-    /// matches), so this is all it states; the proof takes `p` from the start of the
-    /// match `find_at_with` returned, a boundary by that method's contract.
+    /// (the 1-based line that holds byte `p`, capped at `u32::MAX`) for some `p` where a
+    /// match of the expression starts: a character boundary of the text from which the
+    /// term's compiled program accepts the text up to some `e` (`specs.StartsMatch`,
+    /// from `find_at_with`'s `boundaries` and `accepts` contracts). Not proved: that
+    /// every line holding a match is reported (`find_at_with` is not proved leftmost).
     fn whole_pass(term: &Term, scratch: &mut Scratch, text: &str, bit: u32, found: &mut Vec<(u32, u32)>)
         ensures grows { length found.old ≤ length found.new }
         ensures keeps { take (length found.old) found.new ≡ found.old }
         ensures lines {
-            specs.FoundFrom (λ p. specs.IsBoundary text.now p) text.now bit (length found.old) found.new
+            specs.FoundFrom (λ p. specs.StartsMatch term.now.regex.program text.now p) text.now bit
+              (length found.old) found.new
         }
     {
         let bytes = text.as_bytes();

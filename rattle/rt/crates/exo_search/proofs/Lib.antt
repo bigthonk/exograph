@@ -63,7 +63,7 @@ from Order use sorted-unique
 from Lines use
     found-from-length, found-push, keeps-push, lf-feed, lf-le-length, lf-other, lf-take-at, lf-take-split,
     lf-take-step, positive-push
-from Rattle.exo_search_rt.specs use FoundAt, lf_count, line_of
+from Rattle.exo_search_rt.specs use Accepts, FoundAt, StartsMatch, lf_count, line_of
 from native.List use length-take_of_le
 from native.List use take-length
 
@@ -1372,7 +1372,7 @@ matcher-impl-Matcher-whole_pass-matches-init known =
   let o = known.args.found.old in
   let zero-lf : 0 ≡ lf_count (take 0 bytes) = refl in
   ( known.as_bytes-bytes.ensures.same, omega, omega, omega, zero-lf, take-length o
-  , found-from-length (λ p. IsBoundary text p) text known.args.bit o )
+  , found-from-length (λ p. StartsMatch known.args.term.now.regex.program text p) text known.args.bit o )
 
 pub matcher-impl-Matcher-whole_pass-eol-init {𝓁} : needs.matcher-impl-Matcher-whole_pass-eol-init-goal {𝓁}
 matcher-impl-Matcher-whole_pass-eol-init known =
@@ -1408,11 +1408,16 @@ matcher-impl-Matcher-whole_pass-eol-init known =
   let on-text : lf_count (take s bytes) ≡ lf_count (take s text) = ap (λ t. lf_count (take s t)) bt in
   let sat : known.saturating_u32.result ≡ line_of text s =
     known.saturating_u32.ensures.value ∙ ap (λ l. min (l + 1) 4294967295) (lineq ∙ on-text) in
-  let bs : IsBoundary text s = subst (λ q. IsBoundary text q) (sym se) bnd.0 in
-  let one : FoundAt (λ p. IsBoundary text p) text known.args.bit x = (refl, (s, bs, sat)) in
+  let prog = known.args.term.now.regex.program in
+  let acc : Accepts prog text m.start m.end =
+    subst (λ r. elim r [ | Some w ↦ Accepts prog text w.start w.end | None ↦ ⊤ ])
+      known.in-Some.is known.find_at_with.ensures.accepts in
+  let starts : StartsMatch prog text m.start = (bnd.0, (m.end, acc)) in
+  let bs : StartsMatch prog text s = subst (λ q. StartsMatch prog text q) (sym se) starts in
+  let one : FoundAt (λ p. StartsMatch prog text p) text known.args.bit x = (refl, (s, bs, sat)) in
   ( bt, omega (lineq, le-s, len-s), at-s, omega, s-len, omega (inv.3, grown), lineq
   , keeps-push o known.matches.found known.borrow-push.new x push inv.3 inv.5
-  , found-push (λ p. IsBoundary text p) text known.args.bit (length o) known.matches.found known.borrow-push.new x
+  , found-push (λ p. StartsMatch prog text p) text known.args.bit (length o) known.matches.found known.borrow-push.new x
       push inv.6 one )
 
 pub matcher-impl-Matcher-whole_pass-eol-preserved {𝓁} : needs.matcher-impl-Matcher-whole_pass-eol-preserved-goal {𝓁}
