@@ -379,7 +379,7 @@ pub fn triage(ctx: &mut Ctx, triage: &Triage) -> Result<AppendResult> {
     require_person(ctx)?;
     // `read` first, so a vault the caller cannot read is `not_found`, as MCP answers.
     let loaded = load_line(ctx, &triage.line)?;
-    require_inbox_item(ctx, &triage.line)?;
+    require_inbox_item(ctx, &triage.line.vault, &loaded.path, &triage.line.line_id)?;
     match triage.action {
         TriageAction::Accept => {
             let text = match &triage.text {
@@ -1414,29 +1414,22 @@ fn fragment_key(anchor: &super::Anchor) -> String {
 
 /// Triage acts only on a line the inbox currently lists. A healthy line is
 /// endorsed or replaced through [`endorse`] and [`apply_correction`].
-fn require_inbox_item(ctx: &mut Ctx, line: &LineRef) -> Result<()> {
-    let mut cursor = None;
-    loop {
-        let page = review_inbox(
-            ctx,
-            &ReviewQuery {
-                cursor: cursor.clone(),
-                limit: Some(MAX_LIMIT),
-                ..ReviewQuery::default()
-            },
-        )?;
-        if page.items.iter().any(|item| {
-            item.vault == line.vault && item.note == line.note && item.line_id == line.line_id
-        }) {
-            return Ok(());
-        }
-        if !page.more {
-            return Err(Error::invalid(
-                "line",
-                "this line is not in the review inbox",
-            ));
-        }
-        cursor = page.cursor;
+/// `note` is the path `read` resolved, so a title or a path without `.md`
+/// names the same inbox item.
+fn require_inbox_item(ctx: &Ctx, vault: &str, note: &str, line_id: &str) -> Result<()> {
+    let vault = VaultId::parse(vault)
+        .map(|id| id.to_string())
+        .unwrap_or_else(|_| vault.to_string());
+    let listed = collect_inbox(ctx)?
+        .into_iter()
+        .any(|item| item.vault == vault && item.note == note && item.line_id == line_id);
+    if listed {
+        Ok(())
+    } else {
+        Err(Error::invalid(
+            "line",
+            "this line is not in the review inbox",
+        ))
     }
 }
 

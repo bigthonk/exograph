@@ -1146,6 +1146,51 @@ fn triage_refuses_a_line_that_is_not_in_the_inbox() {
 }
 
 #[test]
+fn triage_accepts_a_line_named_by_its_note_title() {
+    let fx = fixture();
+    let mut agent = holder(&fx.t, Some("claude-code"));
+    sync(&agent);
+    let checksum = checksum_of(&mut agent, PRICING);
+    let written = call_tool(
+        &mut agent,
+        "note_append",
+        &json!({
+            "vault": VAULT,
+            "note": PRICING,
+            "expected_checksum": checksum,
+            "observations": [{
+                "category": "fact",
+                "text": "Retries are capped at three",
+                "provenance": "hunch",
+                "unsourced": "standup"
+            }]
+        }),
+    )
+    .unwrap();
+    drop(agent);
+
+    let mut alex = holder(&fx.t, Some("alex"));
+    sync(&alex);
+    let checksum = checksum_of(&mut alex, PRICING);
+    let accepted = triage(
+        &mut alex,
+        &Triage {
+            line: LineRef {
+                vault: VAULT.into(),
+                note: "Pricing".into(),
+                line_id: written["written"][0]["line_id"].as_str().unwrap().into(),
+            },
+            action: TriageAction::Accept,
+            text: None,
+            evidence: unsourced_evidence(),
+            expected_checksum: checksum,
+        },
+    )
+    .unwrap();
+    assert_eq!(accepted.author.kind, AuthorKind::Human);
+}
+
+#[test]
 fn a_correction_with_a_stale_checksum_is_refused() {
     let fx = fixture();
     let mut alex = holder(&fx.t, Some("alex"));
