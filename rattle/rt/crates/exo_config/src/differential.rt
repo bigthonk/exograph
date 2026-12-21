@@ -9,7 +9,7 @@ use exo_access::VaultKind;
 use crate::cases::cases;
 use crate::config::*;
 use crate::init::*;
-use crate::value::{Value, float_value};
+use crate::value::Value;
 use crate::{document, parse_toml, plain};
 
 /// Undoes the harness's escaping: `\\`, `\n`, `\r`, `\t` and `\u{hex}`.
@@ -54,24 +54,28 @@ fn dump_native(value: &Value, out: &mut String) {
     match value {
         Value::String(s) => out.push_str(&format!("s{s:?}")),
         Value::Integer(i) => out.push_str(&format!("i{}:{}", i.radix, i.digits)),
-        Value::Float(f) => match float_value(f) {
-            Some(v) => out.push_str(&format!("f{:016x}", v.to_bits())),
-            None => out.push_str("f?"),
-        },
+        Value::Float(f) => out.push_str(&format!("f{f:?}")),
         Value::Boolean(b) => out.push_str(&format!("b{b}")),
         Value::Datetime(d) => out.push_str(&format!("d{d}")),
         Value::Array(a) => {
-            out.push('[');
+            out.push_str(if a.of_tables { "[[" } else { "[" });
             for item in &a.items {
+                out.push_str(&format!("{}..{}:", item.span.start, item.span.end));
                 dump_native(&item.value, out);
                 out.push(',');
             }
             out.push(']');
         }
         Value::Table(t) => {
-            out.push('{');
+            out.push_str(&format!("{{{}{}{}:", t.implicit, t.dotted, t.inline));
             for (key, entry) in &t.entries {
-                out.push_str(&format!("{key:?}="));
+                out.push_str(&format!(
+                    "{}..{}:{key:?}={}..{}:",
+                    entry.key_span.start,
+                    entry.key_span.end,
+                    entry.item.span.start,
+                    entry.item.span.end
+                ));
                 dump_native(&entry.item.value, out);
                 out.push(',');
             }
@@ -86,24 +90,28 @@ fn dump_twin(value: &exo_config::Value, out: &mut String) {
     match value {
         exo_config::Value::String(s) => out.push_str(&format!("s{s:?}")),
         exo_config::Value::Integer(i) => out.push_str(&format!("i{}:{}", i.radix, i.digits)),
-        exo_config::Value::Float(f) => match exo_config::value::float_value(f) {
-            Some(v) => out.push_str(&format!("f{:016x}", v.to_bits())),
-            None => out.push_str("f?"),
-        },
+        exo_config::Value::Float(f) => out.push_str(&format!("f{f:?}")),
         exo_config::Value::Boolean(b) => out.push_str(&format!("b{b}")),
         exo_config::Value::Datetime(d) => out.push_str(&format!("d{d}")),
         exo_config::Value::Array(a) => {
-            out.push('[');
+            out.push_str(if a.of_tables { "[[" } else { "[" });
             for item in &a.items {
+                out.push_str(&format!("{}..{}:", item.span.start, item.span.end));
                 dump_twin(&item.value, out);
                 out.push(',');
             }
             out.push(']');
         }
         exo_config::Value::Table(t) => {
-            out.push('{');
+            out.push_str(&format!("{{{}{}{}:", t.implicit, t.dotted, t.inline));
             for (key, entry) in &t.entries {
-                out.push_str(&format!("{key:?}="));
+                out.push_str(&format!(
+                    "{}..{}:{key:?}={}..{}:",
+                    entry.key_span.start,
+                    entry.key_span.end,
+                    entry.item.span.start,
+                    entry.item.span.end
+                ));
                 dump_twin(&entry.item.value, out);
                 out.push(',');
             }
@@ -238,6 +246,14 @@ fn same_doc(doc: &str) {
     assert!(toml_native(doc) == toml_twin(doc), "TOML layer");
     assert!(config_native(doc) == config_twin(doc), "typed layer");
     assert!(parse_toml(doc).is_ok() == exo_config::parse_toml(doc).is_ok());
+    match (Config::parse(doc), exo_config::Config::parse(doc)) {
+        (Ok(native), Ok(twin)) => {
+            assert!(native.org == twin.org, "org");
+            assert!(native.write_config() == twin.write_config(), "write_config");
+        }
+        (Err(_), Err(_)) => {}
+        _ => assert!(false, "typed layer disagreed"),
+    }
 }
 
 /// The twin's recorded corpus: both layers, same accept/refuse and same dump.

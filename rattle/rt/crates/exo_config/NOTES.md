@@ -23,8 +23,9 @@ the tests theorem. No goal uses `proved = False`.
   (`document::parse`), the lexer, the event parser, the string and scalar
   decoders, and the datetime reader end, do no IO, and discharge every index,
   slice, cast and overflow. Loops have invariants and measures in
-  `proofs/Invariants.antt`. Recursion of `on_array`, `on_inline_table` and
-  `value` uses the size `4294967296 - depth`.
+  `proofs/Invariants.antt`. Recursion of `on_array` and `on_inline_table` uses
+  the size `4294967296 - depth`. `value` calls those two and is not itself
+  recursive.
 - **Defaults, on the functions that apply them.** `default_max_text_bytes`,
   `default_poll_seconds` and `default_commit_seconds` are total. Each ensures
   `result ≡ elim value [ Some found ↦ found | None ↦ specs.default_… ]`, and the
@@ -32,12 +33,13 @@ the tests theorem. No goal uses `proved = False`.
   keeps its value. An absent key yields 2_097_152, 90 or 30. `Config::parse`
   calls these three functions.
 - **Agreement with the twin** is checked, not proved. `src/differential.rt`
-  compares the TOML dump (integers by radix and digits, floats by the twin's own
-  `float_value`) and a full typed dump (repos, people, agents, ceilings, legacy,
-  teams) on the 507-case corpus, the defaults, hostile mutations of four seeds,
-  and nesting depths 0, 1, 79, 80, 81, 82 and 200 for arrays, inline tables,
-  dotted keys and table headers. It also compares `toml_string` and repository
-  ids. `bazel test //rt/crates/exo_config:exo_config_rt_test` passed, 46 tests.
+  compares the TOML dump (integers by radix and digits, floats by their stored
+  text, plus spans, `of_tables`, and the table flags) and a full typed dump
+  (repos, people, agents, ceilings, legacy, teams, `org`, and `write_config`)
+  on the 507-case corpus, the defaults, hostile mutations of four seeds, and
+  nesting depths 0, 1, 79, 80, 81, 82 and 200 for arrays, inline tables, dotted
+  keys and table headers. It also compares `toml_string` and repository ids.
+  `bazel test //rt/crates/exo_config:exo_config_rt_test` passed, 46 tests.
 
 `Value`, `Item`, `Array`, `Entry` and `Table` recur through `BTreeMap`, so they
 have hand-written `Drop`, `Clone`, `Debug` and `Default`, and models in
@@ -62,15 +64,23 @@ These stay `#[partial]` because they call a `.rs`-rooted crate, do IO, or use
 
 `Config` and `AgentConfig` do not derive `PartialEq` or `Eq`: `AuthorKind` comes
 from the dialect crate `exo_write`, whose equality is the dialect's loose one.
-Tests compare a dump instead.
+They also do not derive `Debug`. `Config` holds `Org` and a `BTreeMap` of
+`AuthorKind`, and the earlier port found that `BTreeMap` `Debug` was not proved
+total. Tests compare a dump instead.
+
+`Value`, `Item`, `Array`, `Entry` and `Table` do not implement `PartialEq`,
+which the twin derives. They recurse through `BTreeMap`, and a written
+`PartialEq` owes `eq` and the equality laws. The differential tests compare a
+dump of the values, including spans and the table flags.
 
 ## Open goals
 
 - **Parsing is bounded, and that bound is not proved.** `DEPTH_LIMIT` is 80.
   `Builder::on_array` and `Builder::on_inline_table` return `Err` when `depth`
-  is greater than 80, and the event parser refuses an array, an inline table or
-  a dotted key past that limit. There is no depth function on `TableM`, and
-  `parse_toml` has no `ensures` that a returned table is nested at most 80 deep.
+  is greater than 80, and the event parser refuses an array, an inline table, a
+  dotted key or a table header past that limit. There is no depth function on
+  `TableM`, and `parse_toml` has no `ensures` that a returned table is nested at
+  most 80 deep.
   A contract that only repeats `depth ≤ 80` on a successful call would restate
   the `if` and would not say how deep the value is, so none is written.
   `differential_nesting_limit` checks those depths against the twin.

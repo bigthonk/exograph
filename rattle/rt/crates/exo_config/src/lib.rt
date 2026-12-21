@@ -4,9 +4,11 @@
 //!
 //! The TOML layer (`parse_toml` and the modules it uses) is total: every function
 //! ends, and plain Rattle makes overflow, indices and slices proof obligations.
-//! Nesting is bounded by `DEPTH_LIMIT` (80). Defaults of a successful `Config::parse`
-//! are the constants `DEFAULT_MAX_TEXT_BYTES`, `DEFAULT_POLL_SECONDS` and
-//! `DEFAULT_COMMIT_SECONDS` when the keys are absent.
+//! Nesting past `DEPTH_LIMIT` (80) is refused. That the returned table is nested at
+//! most 80 deep is checked against the twin, and is not yet a proved `ensures`
+//! (NOTES.md). Defaults of a successful `Config::parse` are the constants
+//! `DEFAULT_MAX_TEXT_BYTES`, `DEFAULT_POLL_SECONDS` and `DEFAULT_COMMIT_SECONDS`
+//! when the keys are absent.
 //!
 //! `Config::parse` and the writer call `//rust/crates/exo_access` and
 //! `//rust/crates/exo_write`. Those crates have `.rs` roots, so their functions are
