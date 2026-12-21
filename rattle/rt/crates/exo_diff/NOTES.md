@@ -25,7 +25,10 @@ bazel run   //rt/crates/exo_diff:exo_diff_rt.dev
   `specs.in_order old new hunks ≡ true`. Each hunk changes a line, lies inside both
   sides, and starts past the end of the hunk before it with at least one unchanged line
   between them, so the hunks are in order and do not overlap or touch. Both are proved
-  from `reconstructs` (`proofs/Hunks.antt`), not only checked at runtime.
+  from `reconstructs` (`proofs/Hunks.antt`): any hunk list that `reconstructs` accepts
+  applies to give the new lines, in order and apart. Whether the algorithm's own hunks
+  pass is still decided at runtime: `checked_diff` runs `hunks_apply` on them and falls
+  back to `whole_file_hunks` if it fails (see the first open goal).
 - `hunks_apply(old, new, hunks)` equals `specs.reconstructs`. Applying those hunks to the
   old lines yields the new lines exactly when the result is true. This is the
   functional spec of a hunk list. `specs.check_hunk` also asks that every hunk changes at
