@@ -42,9 +42,10 @@ Specs are in `specs/Ids.antt` and `specs/Text.antt`, loop invariants and measure
   exactly the input bytes. So a section decodes to one list only, and only from its own
   spelling.
 - `intersect`, `union`, `difference`, `is_subset`: `#[total]`.
-- `run`: all 31 functions `#[total]`, including `parse_header`, `layout`, `parse_run`,
-  `encode_run`, `merge_runs`, `Table::find` and `RunBuilder`. `Table::len` returns the
-  count it parsed.
+- `run`: all 30 functions `#[total]`, including `parse_header`, `layout`, `parse_run`,
+  `encode_run`, `merge_runs`, `Table::find` and `RunBuilder`. (`Table::len`'s contract
+  only says it returns the stored `count` field. It does not say that this is the number
+  of keys `parse` checked.)
 - `fold_char`: for `c < 128`, the result is `fold_ascii c` (ASCII lower case) and is
   below 128 again.
 - `tri_key`: the result is `a * 2^42 + b * 2^21 + c`. `key_chars`: for three scalar
@@ -53,14 +54,20 @@ Specs are in `specs/Ids.antt` and `specs/Text.antt`, loop invariants and measure
   when the text does not end with a newline.
 - `split_lines`, `lines_at`, `term_bit`, `saturating_u32`: `#[total]`.
 
-No contract was weakened to close a goal and no answer uses `proved = False`.
+No contract was weakened to close a goal and no answer uses `proved = False`. Several
+loop invariants are `⊤`: those of `check_data`, the entry and key loops of `merge_runs`,
+and `match_by_line`'s inner loop. Those loops need nothing beyond what their own
+bounds give for totality, so the invariants say nothing about the data the loops walk.
 
 ## Open goals
 
-These are properties the build does not check yet. The tests (66 ported from the twin,
-9 differential) cover each of them, but a test is not a proof.
+These are properties the build does not check yet. The tests run each of these paths
+(66 ported from the twin, 14 differential against it), but a test only samples inputs.
+For the planner's main property, the tests are `a_planned_requirement_accepts_a_text_built_to_match`
+(texts from a small generator) and `noise_is_read_without_panic`. The latter checks only
+that plans are well formed and stay under the term limit.
 
-- **The Rust-dialect modules** (`trigram`, `plan`, `rank`, `store`, `index`, about 3,970
+- **The Rust-dialect modules** (`trigram`, `plan`, `rank`, `store`, `index`, about 3,980
   lines). Only memory safety is checked. Porting them to plain Rattle means discharging
   every overflow and index obligation in about 175 functions. That is the next step for
   this crate. As far as I checked, the library is not what blocks it: `BTreeMap`,
@@ -86,13 +93,15 @@ These are properties the build does not check yet. The tests (66 ported from the
 ## Rattle library gaps
 
 - `char::to_lowercase` and `char::to_uppercase` (`library/core/src/char/unicode.rt`)
-  promise only `self < 0x80 → result ≡ [ to_ascii_lowercase self ]`. Nothing is said
-  about the rest of Unicode, so `fold_char`'s contract stops at ASCII too. Found by
+  promise only their ASCII case: `self < 0x80 → result ≡ [ to_ascii_lowercase self ]`,
+  and `to_ascii_uppercase` for the other. Nothing is said about the rest of Unicode, so `fold_char`'s contract stops at ASCII too. Found by
   reading every `ensures` on `char` case functions in `library/core/src/char/`.
 - The twin writes `f64::total_cmp` out by hand, because the library once lacked it. The
   library now has it with a contract (`library/core/src/num/float_values.rt`), so
-  `rank::total_cmp` calls it. The differential test `ranks_agree` checks that the two
-  agree.
+  `rank::total_cmp` calls it. The differential test `total_orders_agree` compares it
+  with the twin's hand-written order on signed zeros, NaNs of both signs, infinities,
+  subnormals and 20,000 random bit patterns. The ported test
+  `the_total_order_is_the_standard_one` compares it with the bit-level definition.
 - No other gap was hit. The `bytes_lt` helper in `run` compares byte strings by hand,
   so its loop invariant is local to this crate.
 
@@ -101,8 +110,8 @@ These are properties the build does not check yet. The tests (66 ported from the
 | Part | Lines |
 |---|---|
 | Plain code (`lib`, `ids`, `run`, `fold`, `keys`, `verify`) | 1,357 |
-| Rust-dialect code (`trigram`, `plan`, `rank`, `store`, `index`) | 3,972 |
-| Tests (`*_tests.rt`, `differential.rt`) | 1,287 |
+| Rust-dialect code (`trigram`, `plan`, `rank`, `store`, `index`, with their ported tests) | 3,978 |
+| Tests (`*_tests.rt`, `differential.rt`) | 1,772 |
 | Specs (`specs/*.antt`) | 98 |
 | Proofs (`proofs/*.antt`) | 474 |
 

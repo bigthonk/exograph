@@ -407,58 +407,161 @@ fn queries_and_plans_agree() {
     }
 }
 
-#[test]
+/// Random searches for both crates, with languages, symbols and definitions so that
+/// every [`crate::rank::GroupBy`] has something to count.
 #[unconfined]
-fn ranks_agree() {
-    let mut rng = Rng(17);
-    for _ in 0..200 {
-        let terms = 1 + rng.below(3);
-        let mut ours = Vec::new();
-        let mut theirs = Vec::new();
-        for r in 0..1 + rng.below(2) {
-            let mut files_ours = Vec::new();
-            let mut files_theirs = Vec::new();
-            for f in 0..1 + rng.below(4) {
-                let mut lines_ours = Vec::new();
-                let mut lines_theirs = Vec::new();
-                let mut line = 0;
-                for _ in 0..1 + rng.below(4) {
-                    line += 1 + rng.below(5) as u32;
-                    let bits = 1 + rng.below((1 << terms) - 1) as u32;
-                    let named = rng.below(4) == 0;
-                    lines_ours.push(crate::rank::FileLine { line, terms: bits, def: None, named, symbol: None });
-                    lines_theirs.push(twin::rank::FileLine { line, terms: bits, def: None, named, symbol: None });
-                }
-                let term_lines: Vec<u32> = (0..terms).map(|_| 1 + rng.below(5) as u32).collect();
-                let path = format!("dir{}/file{}.rs", rng.below(3), f);
-                let total_lines = 10 + rng.below(500) as u64;
-                let name_terms = rng.below(2) as u32;
-                let path_terms = rng.below(3) as u32;
-                files_ours.push(crate::rank::FileMatch {
-                    path: path.clone(),
-                    lang: None,
-                    total_lines,
-                    term_lines: term_lines.clone(),
-                    lines: lines_ours,
-                    symbols: Vec::new(),
-                    name_terms,
-                    path_terms,
+fn random_searches(rng: &mut Rng) -> (Vec<crate::rank::CodeSearch>, Vec<twin::rank::CodeSearch>) {
+    let terms = 1 + rng.below(3);
+    let mut ours = Vec::new();
+    let mut theirs = Vec::new();
+    for r in 0..1 + rng.below(2) {
+        let mut files_ours = Vec::new();
+        let mut files_theirs = Vec::new();
+        for f in 0..1 + rng.below(4) {
+            let mut symbols_ours = Vec::new();
+            let mut symbols_theirs = Vec::new();
+            for s in 0..rng.below(3) as u32 {
+                let kind = ["fn", "struct", "trait"][rng.below(3)].to_string();
+                let name = format!("sym{s}");
+                let start_line = 1 + 10 * s;
+                let end_line = start_line + rng.below(12) as u32;
+                symbols_ours.push(crate::rank::SymSpan {
+                    local_id: s,
+                    kind: kind.clone(),
+                    name: name.clone(),
+                    qname: name.clone(),
+                    start_line,
+                    end_line,
+                    signature: None,
                 });
-                files_theirs.push(twin::rank::FileMatch {
-                    path,
-                    lang: None,
-                    total_lines,
-                    term_lines,
-                    lines: lines_theirs,
-                    symbols: Vec::new(),
-                    name_terms,
-                    path_terms,
+                symbols_theirs.push(twin::rank::SymSpan {
+                    local_id: s,
+                    kind,
+                    name: name.clone(),
+                    qname: name,
+                    start_line,
+                    end_line,
+                    signature: None,
                 });
             }
-            ours.push(crate::rank::CodeSearch { repo: format!("repo{r}"), terms, files: files_ours });
-            theirs.push(twin::rank::CodeSearch { repo: format!("repo{r}"), terms, files: files_theirs });
+            let symbol_count = symbols_ours.len();
+            let mut lines_ours = Vec::new();
+            let mut lines_theirs = Vec::new();
+            let mut line = 0;
+            for _ in 0..1 + rng.below(4) {
+                line += 1 + rng.below(5) as u32;
+                let bits = 1 + rng.below((1 << terms) - 1) as u32;
+                let named = rng.below(4) == 0;
+                let pick = |rng: &mut Rng| {
+                    if symbol_count > 0 && rng.below(2) == 0 { Some(rng.below(symbol_count) as u32) } else { None }
+                };
+                let def = pick(rng);
+                let symbol = pick(rng);
+                lines_ours.push(crate::rank::FileLine { line, terms: bits, def, named, symbol });
+                lines_theirs.push(twin::rank::FileLine { line, terms: bits, def, named, symbol });
+            }
+            let term_lines: Vec<u32> = (0..terms).map(|_| 1 + rng.below(5) as u32).collect();
+            let path = format!("dir{}/file{}.rs", rng.below(3), f);
+            let lang = [None, Some("rust".to_string()), Some("go".to_string())][rng.below(3)].clone();
+            let total_lines = 10 + rng.below(500) as u64;
+            let name_terms = rng.below(2) as u32;
+            let path_terms = rng.below(3) as u32;
+            files_ours.push(crate::rank::FileMatch {
+                path: path.clone(),
+                lang: lang.clone(),
+                total_lines,
+                term_lines: term_lines.clone(),
+                lines: lines_ours,
+                symbols: symbols_ours,
+                name_terms,
+                path_terms,
+            });
+            files_theirs.push(twin::rank::FileMatch {
+                path,
+                lang,
+                total_lines,
+                term_lines,
+                lines: lines_theirs,
+                symbols: symbols_theirs,
+                name_terms,
+                path_terms,
+            });
         }
-        assert_eq!(dbg(&crate::rank::rank(&ours)), dbg(&twin::rank::rank(&theirs)));
+        ours.push(crate::rank::CodeSearch { repo: format!("repo{r}"), terms, files: files_ours });
+        theirs.push(twin::rank::CodeSearch { repo: format!("repo{r}"), terms, files: files_theirs });
+    }
+    (ours, theirs)
+}
+
+#[test]
+#[unconfined]
+fn ranks_pages_and_groups_agree() {
+    let mut rng = Rng(17);
+    for _ in 0..300 {
+        let (ours, theirs) = random_searches(&mut rng);
+        let ranked_ours = crate::rank::rank(&ours);
+        let ranked_theirs = twin::rank::rank(&theirs);
+        assert_eq!(dbg(&ranked_ours), dbg(&ranked_theirs));
+        for _ in 0..4 {
+            let offset = rng.below(ranked_ours.len() + 3);
+            let limit = if rng.below(8) == 0 { usize::MAX } else { rng.below(5) };
+            assert_eq!(
+                dbg(&crate::rank::page(&ranked_ours, offset, limit)),
+                dbg(&twin::rank::page(&ranked_theirs, offset, limit))
+            );
+        }
+        for name in ["repo", "path", "lang", "kind", "other"] {
+            let by_ours = crate::rank::GroupBy::parse(name);
+            let by_theirs = twin::rank::GroupBy::parse(name);
+            assert_eq!(dbg(&by_ours), dbg(&by_theirs));
+            if let (Some(a), Some(b)) = (by_ours, by_theirs) {
+                assert_eq!(dbg(&crate::rank::groups(&ours, a)), dbg(&twin::rank::groups(&theirs, b)));
+            }
+        }
+    }
+}
+
+/// The values where a total order goes wrong: signed zeros and NaNs, infinities,
+/// subnormals and the extremes.
+#[unconfined]
+fn edge_floats() -> Vec<f64> {
+    vec![
+        f64::NEG_INFINITY,
+        f64::MIN,
+        -1.5,
+        -f64::MIN_POSITIVE,
+        -5e-324,
+        -0.0,
+        0.0,
+        5e-324,
+        f64::MIN_POSITIVE,
+        1e-300,
+        0.5,
+        1.0,
+        f64::MAX,
+        f64::INFINITY,
+        f64::NAN,
+        -f64::NAN,
+        f64::from_bits(0x7FF0_0000_0000_0001),
+        f64::from_bits(0xFFF8_0000_0000_0001),
+    ]
+}
+
+#[test]
+#[unconfined]
+fn total_orders_agree() {
+    let values = edge_floats();
+    for &a in &values {
+        for &b in &values {
+            assert_eq!(crate::rank::total_cmp(a, b), twin::rank::total_cmp(a, b), "{a} {b}");
+        }
+        assert_eq!(crate::rank::round4(a).to_bits(), twin::rank::round4(a).to_bits(), "{a}");
+    }
+    let mut rng = Rng(5);
+    for _ in 0..20000 {
+        let a = f64::from_bits(rng.next());
+        let b = if rng.below(4) == 0 { a } else { f64::from_bits(rng.next()) };
+        assert_eq!(crate::rank::total_cmp(a, b), twin::rank::total_cmp(a, b));
     }
 }
 
@@ -492,5 +595,387 @@ fn indexes_agree() {
                 dbg(&index_theirs.candidates(&q_theirs))
             );
         }
+    }
+}
+
+/// A random query tree for both crates, built with the same constructors.
+#[unconfined]
+fn random_query(rng: &mut Rng, depth: usize) -> (crate::trigram::TrigramQuery, twin::trigram::TrigramQuery) {
+    let choice = if depth == 0 { 0 } else { rng.below(4) };
+    if choice < 2 {
+        let literal = rng.text(&['a', 'b', 'c', 'A', 'é', ' '], 7);
+        return (crate::trigram::TrigramQuery::literal(&literal), twin::trigram::TrigramQuery::literal(&literal));
+    }
+    let mut ours = Vec::new();
+    let mut theirs = Vec::new();
+    for _ in 0..rng.below(4) {
+        let (a, b) = random_query(rng, depth - 1);
+        ours.push(a);
+        theirs.push(b);
+    }
+    if choice == 2 {
+        (crate::trigram::TrigramQuery::and(ours), twin::trigram::TrigramQuery::and(theirs))
+    } else {
+        (crate::trigram::TrigramQuery::or(ours), twin::trigram::TrigramQuery::or(theirs))
+    }
+}
+
+/// A random `Needs` tree for both crates.
+#[unconfined]
+fn random_needs(rng: &mut Rng, depth: usize) -> (crate::plan::Needs, twin::plan::Needs) {
+    let choice = if depth == 0 { rng.below(2) } else { rng.below(4) };
+    match choice {
+        0 => (crate::plan::Needs::Anything, twin::plan::Needs::Anything),
+        1 => {
+            let literal = rng.text(&['a', 'b', 'c', 'A', 'é', ' '], 7);
+            (crate::plan::Needs::Literal(literal.clone()), twin::plan::Needs::Literal(literal))
+        }
+        _ => {
+            let mut ours = Vec::new();
+            let mut theirs = Vec::new();
+            for _ in 0..rng.below(4) {
+                let (a, b) = random_needs(rng, depth - 1);
+                ours.push(a);
+                theirs.push(b);
+            }
+            if choice == 2 {
+                (crate::plan::Needs::All(ours), twin::plan::Needs::All(theirs))
+            } else {
+                (crate::plan::Needs::OneOf(ours), twin::plan::Needs::OneOf(theirs))
+            }
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+fn combined_queries_and_needs_agree() {
+    let mut rng = Rng(77);
+    for _ in 0..2000 {
+        let (ours, theirs) = random_query(&mut rng, 3);
+        assert_eq!(dbg(&ours), dbg(&theirs));
+        assert_eq!(ours.is_all(), theirs.is_all());
+        assert_eq!(ours.terms(), theirs.terms());
+        assert_eq!(ours.is_well_formed(), theirs.is_well_formed());
+        let max = rng.below(6);
+        assert_eq!(dbg(&ours.clone().limited(max)), dbg(&theirs.clone().limited(max)));
+        for _ in 0..3 {
+            let text = rng.text(&['a', 'b', 'c', 'A', 'é', ' ', '\n'], 30);
+            assert_eq!(ours.accepts(&text), theirs.accepts(&text));
+            let folded = crate::fold::fold_str(&text);
+            assert_eq!(ours.accepts_folded(&folded), theirs.accepts_folded(&folded));
+        }
+        let (needs_ours, needs_theirs) = random_needs(&mut rng, 3);
+        assert_eq!(
+            dbg(&crate::plan::needs_query(&needs_ours)),
+            dbg(&twin::plan::needs_query(&needs_theirs))
+        );
+        let words = rng.text(&['a', 'b', ' ', '_', '-', '.', 'é', '\t'], 20);
+        assert_eq!(crate::plan::query_words(&words), twin::plan::query_words(&words));
+        for c in words.chars() {
+            assert_eq!(crate::plan::is_word_break(c), twin::plan::is_word_break(c));
+        }
+    }
+    for name in ["words", "literal", "regex", "Regex", ""] {
+        assert_eq!(dbg(&crate::plan::SearchMode::parse(name)), dbg(&twin::plan::SearchMode::parse(name)));
+    }
+}
+
+/// Documents by id for both crates' `Texts`; `None` is a document that is gone.
+struct Docs(Vec<Option<String>>);
+
+impl crate::verify::Texts for Docs {
+    fn text(&mut self, doc: u64) -> Option<String> {
+        self.0.get(doc as usize).cloned().flatten()
+    }
+}
+
+impl twin::verify::Texts for Docs {
+    fn text(&mut self, doc: u64) -> Option<String> {
+        self.0.get(doc as usize).cloned().flatten()
+    }
+}
+
+#[test]
+#[unconfined]
+fn verify_agrees() {
+    let mut rng = Rng(41);
+    let alphabet = ['a', 'b', 'A', '\n', ' ', 'é'];
+    for _ in 0..1000 {
+        let docs: Vec<Option<String>> =
+            (0..rng.below(6)).map(|_| if rng.below(5) == 0 { None } else { Some(rng.text(&alphabet, 30)) }).collect();
+        let words = Words((0..1 + rng.below(3)).map(|_| rng.text(&['a', 'b', 'A'], 2)).collect());
+        let candidates: Vec<u64> = (0..rng.below(8)).map(|_| rng.below(docs.len() + 2) as u64).collect();
+        let mut ours = Docs(docs.clone());
+        let mut theirs = Docs(docs);
+        assert_eq!(
+            dbg(&crate::verify::verify(&candidates, &mut ours, &words)),
+            dbg(&twin::verify::verify(&candidates, &mut theirs, &words))
+        );
+    }
+}
+
+/// Random histories of adds and removes over a few documents, as text both crates read.
+#[unconfined]
+fn random_history(rng: &mut Rng) -> Vec<Vec<(u64, Option<String>)>> {
+    let alphabet = ['a', 'b', 'c', 'A', ' ', 'é'];
+    (0..1 + rng.below(4))
+        .map(|_| {
+            (0..rng.below(5))
+                .map(|_| {
+                    let doc = rng.below(6) as u64;
+                    if rng.below(4) == 0 { (doc, None) } else { (doc, Some(rng.text(&alphabet, 20))) }
+                })
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+#[unconfined]
+fn index_histories_agree() {
+    let mut rng = Rng(123);
+    for _ in 0..150 {
+        let history = random_history(&mut rng);
+        let ours: Vec<Vec<crate::index::Change<'_>>> = history
+            .iter()
+            .map(|batch| {
+                batch
+                    .iter()
+                    .map(|(doc, text)| match text {
+                        Some(t) => crate::index::Change::Add(*doc, t.as_bytes()),
+                        None => crate::index::Change::Remove(*doc),
+                    })
+                    .collect()
+            })
+            .collect();
+        let theirs: Vec<Vec<twin::index::Change<'_>>> = history
+            .iter()
+            .map(|batch| {
+                batch
+                    .iter()
+                    .map(|(doc, text)| match text {
+                        Some(t) => twin::index::Change::Add(*doc, t.as_bytes()),
+                        None => twin::index::Change::Remove(*doc),
+                    })
+                    .collect()
+            })
+            .collect();
+        let finals = crate::index::final_documents(&ours);
+        assert_eq!(finals, twin::index::final_documents(&theirs));
+        let runs = crate::index::history_runs(&ours).unwrap();
+        assert_eq!(runs, twin::index::history_runs(&theirs).unwrap());
+        assert_eq!(
+            dbg(&crate::index::history_merges_to_canonical(&ours)),
+            dbg(&twin::index::history_merges_to_canonical(&theirs))
+        );
+        assert_eq!(
+            dbg(&crate::index::canonical_index(&finals)),
+            dbg(&twin::index::canonical_index(&finals))
+        );
+
+        // A batch with removes, encoded alike.
+        let mut batch_ours = crate::index::Batch::new();
+        let mut batch_theirs = twin::index::Batch::new();
+        for (doc, text) in history.iter().flatten() {
+            match text {
+                Some(t) => {
+                    assert_eq!(dbg(&batch_ours.add(*doc, t.as_bytes())), dbg(&batch_theirs.add(*doc, t.as_bytes())));
+                }
+                None => {
+                    batch_ours.remove(*doc);
+                    batch_theirs.remove(*doc);
+                }
+            }
+        }
+        assert_eq!(batch_ours.is_empty(), batch_theirs.is_empty());
+        assert_eq!(dbg(&batch_ours.data()), dbg(&batch_theirs.data()));
+        assert_eq!(dbg(&batch_ours.encode()), dbg(&batch_theirs.encode()));
+
+        // The stacked runs, asked combined queries, and merged.
+        let mut index_ours = crate::index::TrigramIndex::from_files(&runs).unwrap();
+        let mut index_theirs = twin::index::TrigramIndex::from_files(&runs).unwrap();
+        assert_eq!(index_ours.docs(), index_theirs.docs());
+        for _ in 0..8 {
+            let (q_ours, q_theirs) = random_query(&mut rng, 2);
+            assert_eq!(dbg(&index_ours.candidates(&q_ours)), dbg(&index_theirs.candidates(&q_theirs)));
+            assert_eq!(dbg(&crate::index::scan(&finals, &q_ours)), dbg(&twin::index::scan(&finals, &q_theirs)));
+            assert_eq!(
+                dbg(&crate::index::index_equals_scan(&finals, &q_ours)),
+                dbg(&twin::index::index_equals_scan(&finals, &q_theirs))
+            );
+        }
+        assert_eq!(dbg(&index_ours.merged()), dbg(&index_theirs.merged()));
+    }
+    // Text that is not UTF-8 is refused alike.
+    let mut ours = crate::index::Batch::new();
+    let mut theirs = twin::index::Batch::new();
+    assert_eq!(dbg(&ours.add(1, &[0xFF, 0xFE])), dbg(&theirs.add(1, &[0xFF, 0xFE])));
+}
+
+/// A fresh, empty directory under the system's temporary directory.
+#[unconfined]
+fn fresh_dir(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("exo_text_rt-differential-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// The file names in a directory, sorted, with their contents.
+#[unconfined]
+fn listing(dir: &std::path::Path) -> Vec<(String, Vec<u8>)> {
+    let mut out: Vec<(String, Vec<u8>)> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| {
+            let entry = entry.unwrap();
+            (entry.file_name().to_string_lossy().into_owned(), std::fs::read(entry.path()).unwrap())
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// Keys over the alphabet of `random_runs`, the empty key included, and one never used.
+#[unconfined]
+fn probe_keys() -> Vec<Vec<u8>> {
+    let mut keys = vec![Vec::new(), b"zz".to_vec()];
+    for a in [b'a', b'b', 0, 0xFF] {
+        keys.push(vec![a]);
+        for b in [b'a', b'b', 0, 0xFF] {
+            keys.push(vec![a, b]);
+        }
+    }
+    keys
+}
+
+#[test]
+#[unconfined]
+fn stores_agree() {
+    let mut rng = Rng(314);
+    for round in 0..150 {
+        let mut files = Vec::new();
+        let mut datas_ours = Vec::new();
+        let mut datas_theirs = Vec::new();
+        for _ in 0..rng.below(4) {
+            let kind = if rng.below(12) == 0 { 8 } else { 9 };
+            let (a, b) = random_runs(&mut rng, kind);
+            files.push(crate::run::encode_run(&a).unwrap());
+            datas_ours.push(a);
+            datas_theirs.push(b);
+        }
+        // One run at a time, from memory, damaged now and then.
+        for file in &files {
+            let mut bytes = file.clone();
+            if rng.below(4) == 0 {
+                let at = rng.below(bytes.len());
+                bytes[at] ^= 1 + rng.below(255) as u8;
+            }
+            let limit = if rng.below(6) == 0 { rng.below(64) as u64 } else { crate::store::DEFAULT_SECTION_LIMIT };
+            let ours = crate::store::Run::open_with_limit(crate::store::MemSource::new(bytes.clone()), limit);
+            let theirs = twin::store::Run::open_with_limit(twin::store::MemSource::new(bytes), limit);
+            assert_eq!(ours.is_ok(), theirs.is_ok(), "round {round}");
+            match (ours, theirs) {
+                (Ok(mut a), Ok(mut b)) => {
+                    assert_eq!(a.kind(), b.kind());
+                    assert_eq!(a.ids(), b.ids());
+                    assert_eq!(a.removed(), b.removed());
+                    assert_eq!(a.key_count(), b.key_count());
+                    for key in probe_keys() {
+                        assert_eq!(dbg(&a.postings(&key)), dbg(&b.postings(&key)));
+                    }
+                    assert_eq!(dbg(&a.read_all()), dbg(&b.read_all()));
+                }
+                (Err(a), Err(b)) => assert_eq!(dbg(&a), dbg(&b)),
+                _ => unreachable!(),
+            }
+        }
+        // Stacks: lookups and merges, mixed kinds refused alike.
+        let ours = crate::store::mem_stack(&files, 9);
+        let theirs = twin::store::mem_stack(&files, 9);
+        match (ours, theirs) {
+            (Ok(mut a), Ok(mut b)) => {
+                assert_eq!(a.len(), b.len());
+                assert_eq!(a.is_empty(), b.is_empty());
+                assert_eq!(a.ids(), b.ids());
+                for key in probe_keys() {
+                    assert_eq!(dbg(&a.lookup(&key)), dbg(&b.lookup(&key)));
+                }
+                assert_eq!(dbg(&a.merged()), dbg(&b.merged()));
+            }
+            (Err(a), Err(b)) => assert_eq!(dbg(&a), dbg(&b)),
+            (a, b) => panic!("round {round}: {:?} against {:?}", a.is_ok(), b.is_ok()),
+        }
+    }
+    // CURRENT files and run file names.
+    for _ in 0..2000 {
+        let first = rng.next() % 1000;
+        let next = first + rng.next() % 1000;
+        let bytes = crate::store::encode_current(first, next);
+        assert_eq!(bytes, twin::store::encode_current(first, next));
+        let mut bad = bytes.clone();
+        if rng.below(2) == 0 {
+            let at = rng.below(bad.len());
+            bad[at] ^= 1 + rng.below(255) as u8;
+        }
+        if rng.below(4) == 0 {
+            bad.truncate(rng.below(bad.len() + 1));
+        }
+        assert_eq!(crate::store::parse_current(&bad), twin::store::parse_current(&bad));
+        assert_eq!(crate::store::run_file_name(first), twin::store::run_file_name(first));
+    }
+    // Run directories on disk: the same pushes and merges leave the same files.
+    let dir_ours = fresh_dir("rundir-ours");
+    let dir_theirs = fresh_dir("rundir-theirs");
+    let mut ours = crate::store::RunDir::open(&dir_ours, 9).unwrap();
+    let mut theirs = twin::store::RunDir::open(&dir_theirs, 9).unwrap();
+    for step in 0..12 {
+        if step % 5 == 4 {
+            assert_eq!(dbg(&ours.merge()), dbg(&theirs.merge()));
+        } else {
+            let (a, b) = random_runs(&mut rng, 9);
+            assert_eq!(dbg(&ours.push(&a)), dbg(&theirs.push(&b)));
+        }
+        assert_eq!(ours.run_count(), theirs.run_count());
+        assert_eq!(listing(&dir_ours), listing(&dir_theirs));
+        assert_eq!(dbg(&ours.stack().unwrap().merged()), dbg(&theirs.stack().unwrap().merged()));
+    }
+    let reopened = crate::store::RunDir::open(&dir_ours, 9).unwrap();
+    assert_eq!(reopened.run_count(), theirs.run_count());
+    // Trigram directories: commits and merges, then the same candidates.
+    let tri_ours = fresh_dir("tridir-ours");
+    let tri_theirs = fresh_dir("tridir-theirs");
+    let mut ours = crate::index::TrigramDir::open(&tri_ours).unwrap();
+    let mut theirs = twin::index::TrigramDir::open(&tri_theirs).unwrap();
+    for (step, batch) in random_history(&mut rng).iter().enumerate() {
+        let mut batch_ours = crate::index::Batch::new();
+        let mut batch_theirs = twin::index::Batch::new();
+        for (doc, text) in batch {
+            match text {
+                Some(t) => {
+                    batch_ours.add(*doc, t.as_bytes()).unwrap();
+                    batch_theirs.add(*doc, t.as_bytes()).unwrap();
+                }
+                None => {
+                    batch_ours.remove(*doc);
+                    batch_theirs.remove(*doc);
+                }
+            }
+        }
+        assert_eq!(dbg(&ours.commit(&batch_ours)), dbg(&theirs.commit(&batch_theirs)));
+        if step % 2 == 1 {
+            assert_eq!(dbg(&ours.merge()), dbg(&theirs.merge()));
+        }
+        assert_eq!(ours.run_count(), theirs.run_count());
+        assert_eq!(listing(&tri_ours), listing(&tri_theirs));
+        let mut index_ours = ours.index().unwrap();
+        let mut index_theirs = theirs.index().unwrap();
+        for _ in 0..4 {
+            let (q_ours, q_theirs) = random_query(&mut rng, 2);
+            assert_eq!(dbg(&index_ours.candidates(&q_ours)), dbg(&index_theirs.candidates(&q_theirs)));
+        }
+    }
+    for dir in [dir_ours, dir_theirs, tri_ours, tri_theirs] {
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -637,6 +637,15 @@ mod tests {
         assert_eq!(round4(f64::INFINITY), 0.0);
     }
 
+    /// The IEEE 754 total order read off the bits, as the twin writes it.
+    fn by_bits(a: f64, b: f64) -> Ordering {
+        let mut left = a.to_bits() as i64;
+        let mut right = b.to_bits() as i64;
+        left ^= (((left >> 63) as u64) >> 1) as i64;
+        right ^= (((right >> 63) as u64) >> 1) as i64;
+        left.cmp(&right)
+    }
+
     #[test]
     fn the_total_order_is_the_standard_one() {
         let values = [
@@ -654,7 +663,7 @@ mod tests {
         ];
         for a in values {
             for b in values {
-                assert_eq!(total_cmp(a, b), a.total_cmp(&b), "{a} {b}");
+                assert_eq!(total_cmp(a, b), by_bits(a, b), "{a} {b}");
             }
         }
     }
