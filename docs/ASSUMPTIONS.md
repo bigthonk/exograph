@@ -80,13 +80,14 @@ that the withdrawal makes wrong about what the binary does carries a line dated
 - How to change it: Whoever writes `status` decides; the stored number does not need to change.
 - Status (2026-12-05, stale-entry pass): the `status` tool now exists and does what was expected: `src/mcp/tools/status.rs` adds the stored count to `skipped.not_utf8`. "The future `status` tool" above is out of date; the guess itself stands.
 
-## A file content's language comes from the first path it is seen at
+## A file content's facts come from the first path it is seen at
 
-- Where: `src/store/indexer.rs`, `index_new_blobs`; `src/syntax/mod.rs`, `index_blob`
-- Question: `blob.lang` is stored per content, but language detection needs a path, and one content can sit at several paths.
-- Guess made: The smallest path, bytewise, in the tree being indexed when the content is first seen.
-- Why: Deterministic for a rebuild. It can differ from an incremental index only when the same bytes appear under two extensions at different times.
-- How to change it: Pass every path to `syntax::index_blob`, or move `lang` to `tree`, which is a contract change.
+- Where: `src/store/indexer.rs`, `index_new_blobs`; `src/syntax/mod.rs`, `index_blob`; pinned by `tests/syntax.rs`, `a_moved_content_keeps_the_rows_of_its_first_path`
+- Question: `blob.lang` and the `sym`, `ref`, `dep` and `api` rows are stored per content, but reading a content needs a path, and one content can sit at several paths. The path decides three things: the language (by extension, or the `#!` line), the interface reader (`.proto`; `.yaml` and `.yml`; `.json` other than `package.json`), and the scope of a requirements file's dependencies (`dev` when its lowercased name contains `dev`, `test`, `lint` or `doc`).
+- Guess made: The smallest path, bytewise, in the tree being indexed when the content is first seen. A content already in `blob` is not read again.
+- Why: Deterministic for a rebuild. It can differ from an incremental index only when the same bytes appear, at different times, at two paths that read them differently: under two extensions (a proto moved to `.txt` keeps its `api` rows), or as two requirements files whose names give different scopes (`requirements.txt` moved to `requirements-dev.txt` keeps scope `runtime`). Rebuilding the index gives the rows of the current paths.
+- How to change it: Pass every path to `syntax::index_blob`, or move `lang` and the path-read rows to `tree`, which is a contract change. A smaller step: store in `blob` how the path read it, as `rattle/rust/crates/exo_code` does (`path_reading`), and read a known content again when its smallest current path reads it differently. That is a schema version change, and one `blob` row is still shared by every ref of the shard.
+- Status (2026-12-21): widened from `lang` to every fact the path decides, and pinned by a test. The behaviour is unchanged. `rattle/rust/crates/exo_code` and its Rattle port no longer differ this way (#291).
 
 ## Foreign keys are enforced, and checked at commit
 

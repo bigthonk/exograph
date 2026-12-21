@@ -638,6 +638,80 @@ fn an_index_that_followed_a_push_equals_one_built_from_scratch() {
     );
 }
 
+/// The `api` rows and the dependency scope of the content at `path` in the first repo.
+fn read_as(root: &Root, path: &str) -> (Vec<String>, Vec<String>) {
+    let shard = Shard::open_ro(root, &root.config.repos[0].id).unwrap();
+    let id: i64 = shard
+        .conn
+        .query_row("SELECT blob_id FROM tree WHERE path = ?1", [path], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let texts = |sql: &str| -> Vec<String> {
+        let mut stmt = shard.conn.prepare(sql).unwrap();
+        stmt.query_map([id], |r| r.get::<_, String>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    };
+    (
+        texts(
+            "SELECT kind || ' ' || name || ' ' || source FROM api WHERE blob_id = ?1 ORDER BY local_id",
+        ),
+        texts("SELECT package || ' ' || scope FROM dep WHERE blob_id = ?1 ORDER BY local_id"),
+    )
+}
+
+/// Pins `docs/ASSUMPTIONS.md`, "A file content's facts come from the first path it is
+/// seen at": a content keeps the rows it was given at its first path, even after it
+/// moves to a path that reads it differently. So an index that followed the move
+/// differs from one built from scratch: a proto moved to `.txt` keeps its `api` rows,
+/// and a `requirements.txt` moved to `requirements-dev.txt` keeps scope `runtime`.
+/// (`rattle/rust/crates/exo_code` and its Rattle port compare how the path reads a
+/// content before they reuse its record, and have no such difference.)
+#[test]
+fn a_moved_content_keeps_the_rows_of_its_first_path() {
+    const REQUIREMENTS: &str = "pytest==8.0\n";
+    let tmp = tempfile::tempdir().unwrap();
+    let mut repo = TestRepo::init(tmp.path().join("upstream"));
+    repo.write("proto/pricing.proto", PROTO);
+    repo.write("requirements.txt", REQUIREMENTS);
+    repo.commit("A proto and the requirements");
+    let followed = TestRoot::new(tmp.path().join("followed"), &[(CORE, &repo)]);
+    sync(&followed);
+    let proto_rows = vec!["rpc pricing.Pricing/Quote proto".to_string()];
+    let runtime = vec!["pytest runtime".to_string()];
+    let dev = vec!["pytest dev".to_string()];
+    assert_eq!(read_as(&followed.root, "proto/pricing.proto").0, proto_rows);
+    assert_eq!(read_as(&followed.root, "requirements.txt").1, runtime);
+
+    repo.remove("proto/pricing.proto");
+    repo.remove("requirements.txt");
+    repo.write("notes/pricing.txt", PROTO);
+    repo.write("requirements-dev.txt", REQUIREMENTS);
+    repo.commit("Move both where they read differently");
+    sync(&followed);
+    let scratch = TestRoot::new(tmp.path().join("scratch"), &[(CORE, &repo)]);
+    sync(&scratch);
+
+    // The index that followed the move keeps the first path's rows.
+    assert_eq!(read_as(&followed.root, "notes/pricing.txt").0, proto_rows);
+    assert_eq!(read_as(&followed.root, "requirements-dev.txt").1, runtime);
+    // One built from scratch reads the contents at their new paths.
+    assert_eq!(
+        read_as(&scratch.root, "notes/pricing.txt").0,
+        Vec::<String>::new()
+    );
+    assert_eq!(read_as(&scratch.root, "requirements-dev.txt").1, dev);
+
+    // Rebuilding the followed index gives the scratch rows.
+    std::fs::remove_dir_all(followed.root.index_dir()).unwrap();
+    sync(&followed);
+    for path in ["notes/pricing.txt", "requirements-dev.txt"] {
+        assert_eq!(read_as(&followed.root, path), read_as(&scratch.root, path));
+    }
+}
+
 /// A minified bundle: `n` small functions that call each other, on one line.
 fn minified(n: usize, salt: &str) -> String {
     let mut out = String::from("\"use strict\";");
