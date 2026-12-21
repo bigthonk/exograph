@@ -24,9 +24,72 @@ The crate depends on `@rattle//library/std` only. Differential tests link
 
 ## Proved
 
+The proved build exits 0, with no `proved = False` and no open goal. A false lemma
+planted in `proofs/Prefix.antt`, and a false `ensures` planted on
+`decompress_prefix_to_vec`, each made the build fail, so the build checks these proofs.
+
+### Functional agreement with RFC 1951 and RFC 1950
+
+- `specs/Deflate.antt` is a functional spec of RFC 1951 decoding: a parser `inflate`
+  from bytes to the decoded data and the bytes left after the stream. Stored, fixed
+  and dynamic blocks, the code-length code, its runs 16, 17 and 18, and the length and
+  distance tables (3.2.5) are all covered. `specs/Zlib.antt` wraps it as RFC 1950 (`stream`
+  and `decode`): CMF/FLG check, deflate data, big-endian Adler-32 trailer. Both are
+  adapted from Rattle's `examples/zlib/format/specs`.
+- `inflate` has `ensures twin { Inflates input.now out.new result }`
+  (`specs/Claims.antt`):
+  - `Ok (w, r)` means the spec gives exactly `take w out` and leaves `drop r input`.
+  - `Invalid` means the spec rejects the input.
+  - `TooSmall` means the spec's data is longer than `out`.
+- Every block decoder has a matching `Gives` contract against its spec parser. These
+  cover `stored`, `fixed`, `dynamic`, `block`, `symbols`, `copy_back`, the code-length
+  `header`, `runs` and `run`, and `match_length` / `match_distance`.
+  In `code.rt`:
+  - `Code::new` keeps the lengths, and fails only on lengths that break the Kraft
+    inequality.
+  - `Code::symbol` gives what the spec `symbol` gives on the unread bits: canonical
+    Huffman decoding, RFC 1951 3.2.2, in `specs/Huffman.antt`.
+- The zlib wrappers agree with `specs/Zlib.antt`:
+  - `decompress_prefix` with `DecodesPrefix` (the bytes written and read against `stream`);
+  - `decompress` with `Decodes` (against `decode`, so trailing bytes are `Invalid`);
+  - `decompress_prefix_to_vec` with `DecodesPrefixUnder`;
+  - `decompress_to_vec` with `DecodesUnder`.
+
+  `trimmed` gives `take len out`.
+
+### Prefix independence
+
+- `proofs/Prefix.antt`, `inflate-prefix`:
+  `inflate input ≡ some (x, rest) → inflate (input ++ more) ≡ some (x, rest ++ more)`.
+  Each bit-level parser is shown to be stable under appending whole bytes.
+- `proofs/Inflate.antt`, `inflate-prefix-independent`: for the function itself, by
+  its `Inflates` contract. If `inflate` decodes `input` with `Ok (w, r)`, it decodes
+  `input ++ more` into any buffer of at least `w` bytes with the same `w`, the same
+  `r`, and the same bytes.
+
+### Fuel
+
+- The decoder has no fuel counter any more. `inflate`'s block loop, `symbols`, `runs`
+  and the stored-block copy each terminate by a measure: unread bits, or output room.
+  So every stream that the spec accepts, with room for its data, is decoded. No
+  stream is cut off by running out of fuel.
+
+### Checksums
+
+- `adler32`, `adler32_update`, `crc32` and `crc32_update` equal the definitions in
+  `specs/Checksum.antt`, as functions of the input:
+  - Adler-32 as RFC 1950 2.2 / 9 defines it: two sums mod 65521, s1 from 1;
+  - CRC-32 as ISO 3309 / RFC 1952 8 defines it: reflected polynomial 0xEDB88320, initial
+    and final XOR with 0xFFFFFFFF, bit by bit.
+
+  The update forms continue from a previous value. The table-driven `crc32` is proved
+  equal to the bitwise definition.
+
+### Safety and bounds
+
 - Memory safety and totality of the library. The unit tests are proved to terminate
   and to stay in bounds. Each one is `panics_only_if { ⊤ }`, because `assert` may
-  panic. The proved build exits 0.
+  panic.
 - `inflate`, `decompress`, `decompress_prefix`, `decompress_prefix_to_vec` and
   `decompress_to_vec` stay inside the buffers they are given: a successful result's
   written length is at most the output length, and a prefix read is at most the input
@@ -36,29 +99,16 @@ The crate depends on `@rattle//library/std` only. Differential tests link
   least 2 bytes (`deflate`) or 8 bytes (`compress`).
 - `deflate_bound` is at least 5 and at most the spec bound. `compress_bound` is at
   least 8 and at most the spec bound.
-- `Bits` keeps `count ≤ 64` and `count / 8 ≤ next`. A refill, take or skip does not
-  move `next` past the input when `next` started inside it.
-- Adler-32 keeps both sums below 65521. The update reduces after every byte, which is
-  the same checksum as the stride of 5552 and keeps the `u32` additions in range.
-- A Huffman walk returns a symbol below 288 and a length from 1 to 15. `reversed`
-  returns a value below `2 ^ len` when `len ≤ 15`.
 - `is_header` is the RFC 1950 header check named in `specs.is_header`.
 
 ## Open goals
 
-- Functional agreement with RFC 1951 and with the verified decoder in
-  `examples/zlib`. The proved contracts are totality and the buffer bounds. The zlib
-  vectors, the twin's unit tests, and the differential tests check the bytes.
-- Prefix independence: decoding a prefix of a stream, then the rest, is not stated as
-  a contract. The differential tests decode every prefix of each zlib vector and
-  compare both crates.
-- `inflate` and `symbols` stop with `Invalid` if a fuel counter reaches zero
-  (`input.len() * 8 + 64` blocks, and that plus `out.len()` symbols). The counter is
-  there so the loops have a decreasing measure. The tests agree with the twin on the
-  suite, including long repeats and stored blocks up to 131071 bytes. A proof that
-  every stream the twin accepts still has fuel left is open.
-- Adler-32 and CRC-32 equal the RFC definitions as functions of the input. Known-answer
-  tests, continuation tests, and the differential tests check the values.
+- The encoder: `deflate`, `compress` and `compress_to_vec` are proved total and within
+  their bounds. A round trip, `inflate (deflate data) ≡ data`, is not proved. The
+  differential tests and the round-trip unit tests check it at levels 0 to 9.
+- `inflate` is not proved equal to the verified decoder in `examples/zlib` itself. The
+  spec here is adapted from that example's spec, but this crate does not depend on the
+  example (see Library gaps).
 - The differential tests call the Rust twin. That crate's root is a `.rs` file, so its
   functions are unconfined and not total. Those tests, `check_pair`, `same_compressed`
   and `noise` are `#[partial]`. The library itself stays total.
@@ -68,8 +118,10 @@ The crate depends on `@rattle//library/std` only. Differential tests link
 - Contracts cannot call Rattle functions, so the numeric bounds live in `specs/Lib.antt`.
 - `//rust/crates/exo_inflate` exports no contracts. Search:
   `grep -n ensures rattle/rust/crates/exo_inflate/src/*.rs` finds none.
-- `examples/zlib` proves a stronger `Inflates` relation. This crate does not depend on
-  that example, and its contracts do not name that relation.
+- `examples/zlib` is not a library target that a crate can depend on, so its spec is
+  copied and adapted into `specs/` rather than imported.
+- The native `List` library has no lemma for the bits of a list with whole bytes after it.
+  `proofs/Prefix.antt` proves `bits-append` and `drop-append-le` itself.
 - A `for` loop in a `#[partial]` function has no measure field. The prefix loop in
   `twin_matches_on_zlib_vectors` therefore has an invariant and no measure.
 

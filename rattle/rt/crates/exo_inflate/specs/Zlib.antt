@@ -9,11 +9,6 @@ from Rattle.exo_inflate_rt.specs.Parser use all_of, expect, next, pure, require,
 from std.List use List, [], ◌∷◌
 from std.Option use Option
 
--- v's n low bytes, the lowest first
-abbrev pub little_endian : (n v : ℕ) → List ℕ
-little_endian zero v = []
-little_endian (suc n) v = v % 256 ∷ little_endian n (v / 256)
-
 -- most significant byte first (RFC 1950, 2.1)
 abbrev pub big_endian : (n v : ℕ) → List ℕ
 big_endian zero v = []
