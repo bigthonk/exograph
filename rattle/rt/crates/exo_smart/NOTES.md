@@ -73,8 +73,8 @@ the stream readers included.
   `listable`, its id (none for `unborn`) and its peeled id are `oid_text`, and its
   symref target is `listable`.
 - `ls_refs_response_within`'s `shaped`: every ref returned is `ref_shaped`
-  (`all_shaped`), besides at most `max_refs` of them. `ls_refs_response` carries both,
-  with `MAX_REFS` (1,000,000) as the bound (`bounded`).
+  (`all_shaped`), and there are at most `max_refs` of them. `ls_refs_response` carries
+  both, with `MAX_REFS` (1,000,000) as the bound (`bounded`).
 - `Remote::post`'s `sent`: on `Ok`, `specs.Posted`: some states of the connector's
   stream type are related, by its own `write_all_gives` and `flush_gives`, through one
   successful `write_all` of exactly `request_of` with the method `POST`, the target
@@ -86,16 +86,17 @@ the stream readers included.
 - What `sent` is worth. Unlike `write_request`'s `sent`, whose states are the caller's
   stream before and after, `Posted`'s states are existential: `post` makes the stream
   with `connect` and `ls_refs` drops it, so no state a caller sees is tied to the
-  write. So for any stream type on which any bytes can be written from some state
-  (the default `⊤`, `AppendsAll`, a stream that logs what is written: every realistic
-  stream), `Posted` holds for any body, and a caller cannot derive from it which bytes
-  went to the server. It is a check on this code only: the proof holds for every
-  `write_all_gives`, so code that sent another request instead of this one (without
-  the prefixes, to another path) fails it (planted bugs below). It does not rule out
-  other writes on the same stream before or after the request. Tying it to the
-  connection needs a record of what was written in state the caller holds after the
-  call (a log inside the stream's own state would still sit under the existential),
-  which ghost state here cannot accumulate (see Open goals).
+  write. So for any stream type on which any bytes can be written, and then flushed,
+  from some state (the default `⊤`, `AppendsAll`, a stream that logs what is written:
+  every realistic stream), `Posted` holds for any body, and a caller cannot derive
+  from it which bytes went to the server. It is a check on this code only: the proof
+  holds for every `write_all_gives`, so code that sent another request instead of this
+  one (without the prefixes, to another path) fails it (planted bugs below). It does
+  not rule out other writes on the same stream before or after the request, nor the
+  request going to one connection while the refs are read from another. Tying it to
+  the connection needs a record of what was written in state the caller holds after
+  the call (a log inside the stream's own state would still sit under the
+  existential), which ghost state here cannot accumulate (see Open goals).
 - `specs.all_shaped-at` (`specs/Refs.antt`) turns `all_shaped refs` into `ref_shaped`
   of each ref at an index, for callers.
 - `ref_shaped` is looser than the parse, for example: `listable` allows a space, though

@@ -87,8 +87,9 @@ request_type = [ 97, 112, 112, 108, 105, 99, 97, 116, 105, 111, 110, 47, 120, 45
 -- through one successful `write_all` of a command request (`POST <path>/git-upload-pack`
 -- to `host`, with `credentials`, carrying `body`), then one successful `flush`. The
 -- states are not tied to any connection, and a caller sees none of them, so this is
--- about the stream type: for any stream type on which any bytes can be written from
--- some state (the default `⊤`, `AppendsAll`, a log) it holds for any body. A function
+-- about the stream type: for any stream type on which any bytes can be written, and
+-- then flushed, from some state (the default `⊤`, `AppendsAll`, a log) it holds for
+-- any body. A function
 -- proved to give it for a generic stream type cannot have written another request
 -- instead, since its proof holds for every `write_all_gives`, but no caller can derive
 -- which bytes went to the server, nor that nothing else was written.
