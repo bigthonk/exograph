@@ -11,7 +11,8 @@ from Rattle.exo_notes_gate_rt.types use gate-Gate as Gate
 from Rattle.exo_notes_rt.types use
     rows-AuthorRow as AuthorRow, rows-LinkRow as LinkRow, rows-NoteRow as NoteRow,
     rows-ObsRow as ObsRow, rows-OversizeRow as OversizeRow, rows-Parts as Parts,
-    rows-ReadRow as ReadRow, rows-VaultRow as VaultRow, rows-WriteRow as WriteRow
+    rows-ReadRow as ReadRow, rows-VaultRow as VaultRow, rows-WriteRow as WriteRow,
+    text-WordDoc as WordDoc
 from Rattle.exo_notes_rt.specs.Strings use at, lex_lt
 from Rattle.exo_notes_rt.specs.Bytes use fnv
 from Rattle.exo_hash_rt.specs.Sha256 use sha256
@@ -221,3 +222,15 @@ key_bytes (r ∷ rs) (t ∷ ts) = slot_bytes r t ++ key_bytes rs ts
 abbrev pub opt_now : {S : Type 0} → (S → List ℕ) → Option S → Option (List ℕ)
 opt_now f None = None
 opt_now f (Some x) = Some (f x)
+
+-- Whether an option holds a value.
+abbrev pub is_some : {A : Type 0} → Option A → Bool
+is_some None = false
+is_some (Some _) = true
+
+-- A document of the word index is a note whose text is bound: its id is the note's, and
+-- its title and lines of frontmatter are the row's.
+abbrev pub DocOf : Parts → List (Option (List ℕ)) → WordDoc → Type 0
+DocOf p texts d =
+    (r : NoteRow) × HasAt p.notes d.id r × (t : List ℕ) × HasAt texts d.id (Some t)
+    × (d.title ≡ string p r.title) × (d.front ≡ r.front)

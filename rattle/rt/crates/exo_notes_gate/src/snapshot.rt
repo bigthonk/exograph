@@ -7,6 +7,7 @@ use exo_hash_rt::sha256;
 use exo_notes_rt::bytes::fnv1a;
 use exo_notes_rt::rows::Index;
 use exo_notes_rt::strings::bytes_eq;
+use exo_notes_rt::text::WordIndex;
 
 use crate::gate::{copy_bytes, put_bytes};
 
@@ -26,6 +27,8 @@ pub struct Snapshot {
     pub(crate) texts: Vec<Option<Vec<u8>>>,
     /// The repository ids that split a `code://` anchor into repository and path.
     pub(crate) repo_ids: Vec<Vec<u8>>,
+    /// The word index over the bound notes, when one was given (`set_words`).
+    pub(crate) words: Option<WordIndex>,
     /// One slot per note, and a note holds only bytes whose SHA-256 is its checksum.
     ghost bound_ok: { specs.Bound index.parts.notes texts },
 }
@@ -49,7 +52,7 @@ impl Snapshot {
     /// have no text. Of two documents for one note, the later one that matches is kept.
     /// `repo_ids` are the configured repository ids (`Config::repo_id_refs`).
     pub fn bind(index: Index, documents: &[Document], repo_ids: Vec<Vec<u8>>) -> Snapshot
-        ensures { (result.index ≡ index) × (result.repo_ids ≡ repo_ids) }
+        ensures { (result.index ≡ index) × (result.repo_ids ≡ repo_ids) × (result.words ≡ None) }
     {
         let p = index.parts();
         let mut texts = no_texts(p.notes.len());
@@ -71,7 +74,7 @@ impl Snapshot {
                 texts[i] = Some(copy_bytes(doc.bytes.as_slice()));
             }
         }
-        Snapshot { index, texts, repo_ids }
+        Snapshot { index, texts, repo_ids, words: None }
     }
 
     /// The index, for the side that builds and stores it.

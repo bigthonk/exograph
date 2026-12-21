@@ -20,7 +20,8 @@ gate now shows only indexes that passed every rule of `Index::seal`.
 | `snapshot.rt` | `Snapshot` (a sealed index, the bytes of its notes, the configured repository ids), `Document`, `bind`, `index`, `bound`, `words_key` | `Snapshot` carries `Bound`: one slot per note, and a slot holds only bytes whose SHA-256 is its note's checksum; `bound` and `words_key` are functional |
 | `gate.rt` | `decide`, `Gate` and its views `VVault`, `VNote`, `VWrite`, `NoteLoc` (with `with_lines`, `first_line`); `repo_ids`, `bytes`, `author_by_id`, `loc_with` and the views of PR #56 | every method that returns rows, strings, bytes or places |
 | `lookups.rt` | `links_into`, `code_reads`, `served_to`, `counts`, `VaultCounts` | each returned row, and every count |
-| `tests.rt` | differential tests (Rust dialect) | proved safe and run by `rattle_test` |
+| `words.rt` | the word index: `Snapshot::build_words`, `set_words`, `has_words`, `Gate::word_candidates`, and `lossy` (the twin's `String::from_utf8_lossy`) | each candidate note, each document the index is built from, what `set_words` changes |
+| `tests.rt`, `tests/word_index.rt` | differential tests (Rust dialect) | proved safe and run by `rattle_test` |
 
 ## What is proved
 
@@ -108,20 +109,32 @@ module, no axiom.
    `words_key()` is FNV-1a (`exo_notes_rt`'s `specs.fnv`) of each note's checksum when
    its text is bound and 32 zero bytes when it is not (`specs.key_bytes`): the twin's
    `documents_key`.
+5. **The word index** (`words.rt`, on `exo_notes_rt`'s `WordIndex`).
+   - `word_candidates(phrase)`: `None` exactly when the snapshot has no word index
+     (`is_some result ≡ is_some snap.words`), and every `VNote` returned is `NoteSeen`.
+     The index covers the bound notes of every vault, as the twin's does; what it says
+     of a note the caller may not read is dropped before anything is returned.
+   - `build_words` builds the index from `word_docs`, whose every document is a note
+     whose text is bound: its id is the note's, and its title and lines of frontmatter
+     are the row's (`specs.DocOf`). It takes `words_key()` as the index's key.
+   - `set_words` changes only the word index (index, texts and repository ids are
+     kept), and on `true` the snapshot holds the index given; on `false` it keeps the
+     one it had. `has_words` is `is_some words`. `bind` makes a snapshot with none.
 
 Write ⊆ read, and "a reach never grows along a delegation chain", are proved in
 `exo_access_rt` (its NOTES, points 2 and 3); this crate uses only the read list.
 
 Planted bugs were refused, each leaving goals: `notes` without its visibility check,
 `author` without its same-vault check, `vaults` testing only the bounds, `path`
-returning the title, `served` not checking the write's vault (PR #56); and in this
-change `links_into` without the note's visibility check or without the repository
+returning the title, `served` not checking the write's vault (PR #56); in PR #111
+`links_into` without the note's visibility check or without the repository
 check, `code_reads` taking `note` reads or with no upper bound, `served_to` without the
 vault check, a found line whose write is not the read's, `counts` counting every vault
 or counting lines with a tag as defects, `author_by_id` without its id or vault check,
 `bind` comparing with another note's checksum, `words_key` writing zeros for a bound
 note, `bytes` reading another note's slot, and `served` not comparing the target of
-the row asked about.
+the row asked about; and for the word index, `word_candidates` returning a note
+without the visibility check, and `word_docs` giving a document another note's id.
 
 The helpers `admit_v` and `admit_note` (in `gate.rt`) are exact: their result is the
 spec `vis_at` / `note_vis`, and true gives `Visible` / `NoteSeen`.
@@ -174,15 +187,25 @@ No goal is open. What the contracts leave unsaid:
   but its `Index` invariant records only the row counts (`exo_notes_rt` NOTES, open goal
   1), so no contract here relies on them. Every pointer from one row to another that
   the gate follows is checked again for range and for the same vault.
-- **Not ported: the word index.** `Snapshot::build_words`, `set_words`, `has_words` and
-  `Gate::word_candidates` were not in this change's list. They need `WordIndex`, which
-  `exo_notes_rt` gained (its `text` module: `WordIndex::build`, `key`, `candidates`)
-  while this change was in review; porting them on it is a follow-up. `words_key`, the
-  key such an index is checked against, is ported. The twin's `pub(crate)`
-  `Gate::str`, `opt` and `find` are not ported: no string is read by id from outside
-  the gate.
+- **What the word index holds.** `exo_notes_rt`'s `WordIndex::build`, `key` and
+  `candidates` carry no contracts, so nothing is claimed of the index's tokens, of the
+  candidates it gives (only that what leaves the gate is `NoteSeen`), or that an index
+  `set_words` takes has the snapshot's key. Nor is it claimed that `word_docs` lists
+  every bound note, or that a document's text is `lossy` of the note's bytes (the code
+  says so; `lossy` has no contract). The tests compare the index's bytes, ids and key,
+  `set_words`, and every chain's candidates with the twin's, and `lossy` with
+  `String::from_utf8_lossy` on every one- and two-byte input and on the edges of
+  longer ones.
+- The twin's `pub(crate)` `Gate::str`, `opt` and `find` are not ported: no string is
+  read by id from outside the gate.
 
 ## Differences from the Rust twin
+
+- `word_candidates` takes the phrase as bytes (`&[Vec<u8>]`, as `exo_notes_rt`'s
+  `WordIndex::candidates`), not `&[String]`. `exo_notes_rt`'s tokens of bytes that are
+  not UTF-8 are none, where the twin reads a note with `from_utf8_lossy`: `word_docs`
+  hands the index `lossy` of the bytes, so a note that is not UTF-8 has the twin's
+  words.
 
 - Strings are bytes (`&[u8]`), not `&str`: the gate compares them with vault ids byte
   for byte.
@@ -252,7 +275,22 @@ not hold, and a note's right bytes after wrong ones) and checks:
 - a refused chain sees nothing (`Gate::refused`; the twin gets `Reach::default()`): no
   vault, no `links_into` or `code_reads` row, zero counts, no `served` place.
 
-There are 6 tests. The codec tests of PR #56 left with the codec; `exo_notes_rt` tests
+In `tests/word_index.rt`:
+
+- `lossy` is `String::from_utf8_lossy` on every input of one and two bytes, on three-
+  and four-byte inputs over the edges of each lead and continuation range, and on
+  texts with truncated, overlong, surrogate and out-of-range sequences;
+- the word index this crate builds has the twin's bytes (`encode`), ids and key, with
+  the documents and with none; `set_words` refuses the index of the snapshot with no
+  texts and takes its own, and `has_words` follows, as the twin's do;
+- for each chain, `word_candidates` gives the twin's notes, by vault and path, for
+  phrases taken from the notes (a word, two words, a prefix) and some that match
+  nothing; it is `None` without an index; every candidate's vault is one the twin's
+  decision shows, and some chains drop candidates of other vaults;
+- a note that is not UTF-8 (built with `exo_notes::build::build`) has the twin's index
+  bytes and candidates.
+
+There are 9 tests. The codec tests of PR #56 left with the codec; `exo_notes_rt` tests
 its codec against the twin's.
 
 ## Library gaps met
@@ -265,6 +303,8 @@ its codec against the twin's.
   and scans tables where the twin reads a span.
 - A `[0u8; 32]` in code is a 32-element literal list in a goal, not `replicate 32 0`;
   the spec `zeros` is written as the literal so that `grind` matches it.
+- `exo_notes_rt`'s `WordIndex` has no contracts (see open goals), and its `tokens`
+  give nothing for bytes that are not UTF-8, so this crate has its own `lossy`.
 - There is no `Box::leak` in the Rust dialect's std; the tests hand the twin borrowed
   documents with a named lifetime instead.
 
@@ -272,17 +312,18 @@ its codec against the twin's.
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without tests) | 1,421 |
-| Tests (`src/tests.rt`, `src/tests/fixture.rt`) | 1,236 |
-| Specs (`specs/*.antt`) | 223 |
-| Proofs (`proofs/*.antt`) | 362 |
+| Code (`src/*.rt` without tests) | 1,595 |
+| Tests (`src/tests.rt`, `src/tests/*.rt`) | 1,428 |
+| Specs (`specs/*.antt`) | 236 |
+| Proofs (`proofs/*.antt`) | 384 |
 
 The proved `bazel build` of the crate took 5 to 25 s after an edit, with `exo_notes_rt`,
 `exo_access_rt` and `exo_hash_rt` in the shared disk cache; `bazel test
-//rt/crates/exo_notes_gate:exo_notes_gate_rt_test` about 17 s; `.dev` checks about 20 s.
+//rt/crates/exo_notes_gate:exo_notes_gate_rt_test` about 20 s; `.dev` checks about 20 s.
 
-The code is past the conventions' thousand lines, in three modules of at most 972. If it
+The code is past the conventions' thousand lines, in four modules of at most 972. If it
 grows, the clean split is a crate for `snapshot.rt` and `gate.rt` (the views) and one for
-`lookups.rt`. That split needs the gate's `pub(crate)` items that `lookups.rt` uses made
+`lookups.rt` and `words.rt`. That split needs the gate's `pub(crate)` items that `lookups.rt` uses made
 public to it: the fields `snap` and `read`, `VNote`'s `id`, and `note`, `row`, `obs_at`,
-`write`, `admit_v`, `admit_note`, `admits`, `copy_bytes`, `put_bytes` and `READ_NOTE`.
+`write`, `admit_v`, `admit_note`, `admits`, `copy_bytes`, `put_bytes` and `READ_NOTE`,
+and the snapshot's fields `index`, `texts` and `words` for `words.rt`.
