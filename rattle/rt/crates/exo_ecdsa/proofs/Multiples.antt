@@ -64,7 +64,7 @@ pub mul-rep : {c : Which} {p : Point} → AssocOn c p → (k : ℕ) → k < 2 ^ 
 mul-rep {c} {p} h k lt =
   ladder-rep h 400 k 0 1 lt ∙ ap (λ w. rep c w p) {x = 0 + k * 1} {y = k} (omega only)
 
-order-small : (c : Which) → order c < 2 ^ 400
+pub order-small : (c : Which) → order c < 2 ^ 400
 order-small p256 = omega only
 order-small p384 = omega only
 

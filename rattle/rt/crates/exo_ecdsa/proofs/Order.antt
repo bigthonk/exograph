@@ -12,7 +12,7 @@ from native.Nat use div-add-mod, mod-eq_of_lt
 from Rattle.exo_ecdsa_rt.crate.proofs.Assoc use assoc, assoc-on, good-base, good-neg, good-rep, neg-add-self, neg-pt
 from Rattle.exo_ecdsa_rt.crate.proofs.Curves use inverts, inverts-n, prime-n
 from Rattle.exo_ecdsa_rt.crate.proofs.Kat use order-of-p256, order-of-p384
-from Rattle.exo_ecdsa_rt.crate.proofs.Multiples use hom, mul-rep
+from Rattle.exo_ecdsa_rt.crate.proofs.Multiples use hom, mul-rep, order-small
 from Rattle.exo_ecdsa_rt.specs.Ecdsa use Point, Which, add, affine, base, infinity, inverse, mul, order, p256, p384
 from Rattle.exo_ecdsa_rt.specs.Multiples use AssocOn, HasOrder, rep
 from Rattle.exo_ecdsa_rt.specs.Primality use Prime
@@ -23,10 +23,6 @@ from std.Path use ap, ap₂, sym, ◌∙◌, ◌≡◌
 pub order-mul : (c : Which) → mul c (order c) (base c) ≡ infinity
 order-mul p256 = order-of-p256
 order-mul p384 = order-of-p384
-
-order-small : (c : Which) → order c < 2 ^ 400
-order-small p256 = omega only
-order-small p384 = omega only
 
 g-on : (c : Which) → AssocOn c (base c)
 g-on c = assoc-on c (base c) (good-base c)

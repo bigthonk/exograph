@@ -71,33 +71,32 @@ in place of `Good c P`, the hypotheses `AssocOn c (base c)` and `AssocOn c P`
   `Good` (by computation), so `verifies ≡ verifies_rep` for every `Good` key point
   (`verifies-good`).
 - **The group law is associative** (`proofs/Assoc.antt`, with `Fp.antt`, `Slopes.antt`,
-  `AssocIds.antt` and a copy of AnTT's `solver` library in `proofs/Solver/`):
-  `assoc c inv P Q R` is P + (Q + R) = (P + Q) + R for `Good` P, Q and R under the spec's
-  `add`, in every case, with no hypothesis beyond `Inverts c` (proved). The proof works in
-  the integers modulo p as a ring for the solver: `Fp.antt` makes the numbers below p
-  (`Fin p`) a `Ring`, its laws by congruences, and `E-add`, `E-mul` and `E-sub`
-  (`Assoc.antt`) take the spec's `+`, `*` and `sub_mod` to the ring's. A slope s through
-  (x1, y1) and (x2, y2) satisfies R1, s (x2 - x1) = y2 - y1, and R2,
-  s (y1 + y2) = x1^2 + x1 x2 + x2^2 - 3: the chord's slope by the curve's equations, the
-  tangent's by its definition. `add-is` says that the spec's sum of two points on the
-  curve is the point at infinity when they are opposite (x2 = x1, y2 = -y1), and
-  otherwise the point (s^2 - x1 - x2, s (x1 - x3) - y1) of a slope that satisfies R1 and
-  R2 with an inverse of x2 - x1 or of y1 + y2, and `add-by` that every such slope gives
-  the spec's sum. From these: sums are on the curve (`good-add`), P + Q = Q + P (`comm`),
-  -(P + Q) = -P + -Q (`neg-add`), P + (-P) = O, and (P + Q) + (-Q) = P (`cancel-r`). The last needs P + Q ≠ Q, which holds because b^2 is
-  not 4 modulo p, so the curve is not singular (`nonsingular`, by computation). Then
-  associativity: where P + Q, Q + R, (P + Q) + R or P + (Q + R) is the point at infinity,
-  it follows from those laws; otherwise it is a polynomial identity. With y2 and y3 given
-  by R1 of the slopes l (of P + Q) and n (of Q + R), R2 of l and of n are quadratics
-  monic in x2 and in x3, so one identity serves chords and tangents for the inner sums.
-  The outer slopes m (of (P + Q) + R) and r (of P + (Q + R)) are each given by R1 or by
-  R2 with an inverse of its denominator (whichever exists): four identities, each for x
-  and for y (`AssocIds.antt`). Each is a combination of R2 of l and of n, with
-  denominators cleared, whose factors a script computes (python-flint, below; 6,474
-  terms in all) and the solver's `combination` checks; the small identities of
-  `Slopes.antt` are found by the solver's `ideal` (a Gröbner basis search) or written
-  out. The associativity modules check in about 5 s (`antt check --no-cache`, with the
-  solver's copy).
+  `AssocIds.antt` and a copy of AnTT's `solver` library in `proofs/Solver/`): `assoc c inv
+  P Q R` is P + (Q + R) = (P + Q) + R for `Good` P, Q and R under the spec's `add`, in
+  every case, with no hypothesis beyond `Inverts c` (proved). The proof works in the
+  integers modulo p as a ring for the solver: `Fp.antt` makes the numbers below p (`Fin
+  p`) a `Ring`, its laws by congruences, and `E-add`, `E-mul` and `E-sub` (`Assoc.antt`)
+  take the spec's `+`, `*` and `sub_mod` to the ring's. A slope s through (x1, y1) and
+  (x2, y2) satisfies R1, s (x2 - x1) = y2 - y1, and R2, s (y1 + y2) = x1^2 + x1 x2 + x2^2
+  - 3: the chord's slope by the curve's equations, the tangent's by its definition.
+  `add-is` says that the spec's sum of two points on the curve is the point at infinity
+  when they are opposite (x2 = x1, y2 = -y1), and otherwise the point (s^2 - x1 - x2, s
+  (x1 - x3) - y1) of a slope that satisfies R1 and R2 with an inverse of x2 - x1 or of y1
+  + y2, and `add-by` that every such slope gives the spec's sum. From these: sums are on
+  the curve (`good-add`), P + Q = Q + P (`comm`), -(P + Q) = -P + -Q (`neg-add`), P + (-P)
+  = O, and (P + Q) + (-Q) = P (`cancel-r`). The last needs P + Q ≠ Q, which holds because
+  b^2 is not 4 modulo p, so the curve is not singular (`nonsingular`, by computation).
+  Then associativity: where P + Q, Q + R, (P + Q) + R or P + (Q + R) is the point at
+  infinity, it follows from those laws; otherwise it is a polynomial identity. With y2 and
+  y3 given by R1 of the slopes l (of P + Q) and n (of Q + R), R2 of l and of n are
+  quadratics monic in x2 and in x3, so one identity serves chords and tangents for the
+  inner sums. The outer slopes m (of (P + Q) + R) and r (of P + (Q + R)) are each given by
+  R1 or by R2 with an inverse of its denominator (whichever exists): four identities, each
+  for x and for y (`AssocIds.antt`). Each is a combination of R2 of l and of n, with
+  denominators cleared, whose factors a script computes (python-flint, below; 6,474 terms
+  in all) and the solver's `combination` checks; the small identities of `Slopes.antt` are
+  found by the solver's `ideal` (a Gröbner basis search) or written out. The associativity
+  modules check in about 5 s (`antt check --no-cache`, with the solver's copy).
 - **G has prime order n** (`proofs/Order.antt`; `HasOrder` in `specs/Multiples.antt`).
   `prime-order c` is `Prime (order c) × HasOrder c (base c) (order c)`: n is prime
   (`prime-n`, the certificates above), n G = O (`order-rep`: `order-of-p256` and
@@ -255,7 +254,8 @@ thousand that `rattle/CONVENTIONS.md` asks for; tests and vectors are about 1,00
 Specs are about 510 lines, proofs about 7,900 (of which `Kat.antt`, `Certs.antt` and
 `AssocIds.antt`, generated, are 920, 450 and 2,950; primality and Fermat are about 570,
 the reduction of `mul` to repeated addition 85, associativity 820 besides its generated
-identities, the order of G 90, the hypothesis-free clauses 80), and the solver's copy 2,840 (with its index).
+identities, the order of G 90, the hypothesis-free clauses 80), and the solver's copy
+2,840 (with its index).
 
 ## Files
 
