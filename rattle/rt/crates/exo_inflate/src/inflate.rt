@@ -168,7 +168,7 @@ fn header(input: &[u8], bits: &mut Bits, lengths: &mut [u8; 316]) -> Result<(usi
     ensures twin {
         elim result [
           | Ok counts ↦
-              (counts.0 + counts.1 ≤ 316)
+              (counts.0 ≤ 286) × (counts.1 ≤ 30)
               × Kraft (take counts.0 lengths.new)
               × Kraft (drop counts.0 (take (counts.0 + counts.1) lengths.new))
               × (twin.header (unread bits.old.word bits.old.count bits.old.next input.now)

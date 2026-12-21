@@ -31,6 +31,7 @@ from Rattle.exo_inflate_rt.crate.proofs.Lengths use
 from Rattle.exo_inflate_rt.specs.Deflate use header, length_code, place
 from Rattle.exo_inflate_rt.specs.Huffman use is_complete, is_empty, is_lone
 from native.Bool use ltb-eq-true_iff
+from native.List use length-take
 from Rattle.exo_inflate_rt.specs.Tables use length_code_order
 from std.Bool use ◌&&◌, ◌||◌
 from Rattle.exo_inflate_rt.crate.proofs.Steps use
@@ -1272,7 +1273,49 @@ inflate-header-returns-clause-twin known =
     let good2' = rw (pd, known.literal_count.is, tot) at good2 in
     let gives = rw (take-prefix (hl + 257) T L (omega)) at (hdr ∙ both-ok good1' good2') in
     rw (known.end-lengths, known.literal_count.is)
-      (omega (known.if-hlit-gt286.is, known.if-hdist-gt30.is),
+      (omega known.if-hlit-gt286.is, omega known.if-hdist-gt30.is,
        (fit-lits.1, used-two _ (rw lits-is at c-or-l)),
        (fit-dists.1, used-three _ (rw (pd, known.literal_count.is, tot) at good2)),
        gives)
+
+-- ---- a dynamic block
+
+pub inflate-dynamic-returns-in_err-literal_count-clause-twin :
+    needs.inflate-dynamic-returns-in_err-literal_count-clause-twin-goal
+inflate-dynamic-returns-in_err-literal_count-clause-twin known =
+    let failed = rw known.in_err-literal_count.is at known.header-literal_count.ensures.twin in
+    gives-none {out = known.args.out.new}
+      {left = unread known.args.bits.new.word known.args.bits.new.count known.args.bits.new.next known.args.input.now}
+      (then-none failed) known.in_err-literal_count.field-0
+
+pub inflate-dynamic-returns-else-new-clause-twin : needs.inflate-dynamic-returns-else-new-clause-twin-goal
+inflate-dynamic-returns-else-new-clause-twin known =
+    let c = known.in_ok-literal_count.field-0 in
+    let L = known.borrow-header.new in
+    let got = rw known.in_ok-literal_count.is at known.header-literal_count.ensures.twin in
+    let pl : known.index.result.now ≡ take c.0 L = known.index.ensures.value in
+    let none = rw known.in-None.is at known.new-literals.ensures.value in
+    absurd (none (rw (pl, length-take c.0 L) (omega got.0)) (rw pl got.2))
+
+pub inflate-dynamic-returns-else-new-2-clause-twin : needs.inflate-dynamic-returns-else-new-2-clause-twin-goal
+inflate-dynamic-returns-else-new-2-clause-twin known =
+    let c = known.in_ok-literal_count.field-0 in
+    let L = known.borrow-header.new in
+    let got = rw known.in_ok-literal_count.is at known.header-literal_count.ensures.twin in
+    let pd : known.index-2.result.now ≡ drop c.0 (take (c.0 + c.1) L) = known.index-2.ensures.value in
+    let none = rw known.in-None-new.is at known.new-distances.ensures.value in
+    absurd (none
+      (rw (pd, length-drop c.0 (take (c.0 + c.1) L), length-take (c.0 + c.1) L) (omega got.1))
+      (rw pd got.3))
+
+pub inflate-dynamic-returns-clause-twin : needs.inflate-dynamic-returns-clause-twin-goal
+unfolding and_then
+inflate-dynamic-returns-clause-twin known =
+    let c = known.in_ok-literal_count.field-0 in
+    let L = known.borrow-header.new in
+    let got = rw known.in_ok-literal_count.is at known.header-literal_count.ensures.twin in
+    let pl : known.index.result.now ≡ take c.0 L = known.index.ensures.value in
+    let pd : known.index-2.result.now ≡ drop c.0 (take (c.0 + c.1) L) = known.index-2.ensures.value in
+    let lits-is = rw known.in-Some.is at known.new-literals.ensures.value in
+    let dists-is = rw known.in-Some-new.is at known.new-distances.ensures.value in
+    rw (got.4, known.end-out) (rw (lits-is, pl, dists-is, pd) at known.symbols.ensures.twin)
