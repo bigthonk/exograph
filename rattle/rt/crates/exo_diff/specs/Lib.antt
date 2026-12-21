@@ -151,3 +151,25 @@ whole_hunks old new =
     let old_lines = length (split_lines old) in
     let new_lines = length (split_lines new) in
     cond (eqb old_lines 0 && eqb new_lines 0) [] [ (1, old_lines, 1, new_lines) ]
+
+-- A Myers search: its outermost diagonals `kmin ≤ kmax` stay inside the box
+-- `[dmin, dmax]`, which is at least two wide when neither side is empty. `next_d` keeps this.
+abbrev pub search_ok : ℤ → ℤ → ℤ → ℤ → Type 0
+search_ok dmin kmin kmax dmax =
+    (dmin ≤ℤ kmin) × (kmin ≤ℤ kmax) × (kmax ≤ℤ dmax) × ((dmin +ℤ pos 2) ≤ℤ dmax)
+
+-- Element `i` of `xs` is `x`. Clauses cannot name `get_elem?` directly.
+abbrev pub at_elem : {A : Type 0} → List A → ℕ → A → Type 0
+at_elem xs i x = get_elem? xs i ≡ Some x
+
+-- `b` and `a` agree on their first `p` entries and on their last `s` entries, and those
+-- ends do not overlap on either side.
+abbrev pub common_ends : List ℕ → List ℕ → ℕ → ℕ → Type 0
+common_ends b a p s =
+    (p + s ≤ length b) × (p + s ≤ length a)
+    × (take p b ≡ take p a) × (drop (length b - s) b ≡ drop (length a - s) a)
+
+-- Some common ends of `b` and `a` leave at most `m` entries between them, both sides together.
+abbrev pub fits_after_ends : List ℕ → List ℕ → ℕ → Type 0
+fits_after_ends b a m =
+    (p s : ℕ) × common_ends b a p s × ((((length b - p) - s) + ((length a - p) - s)) ≤ m)

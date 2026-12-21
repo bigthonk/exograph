@@ -45,6 +45,8 @@ from Rattle.core.specs.Traits.Clone use Appends, Relation
 from Rattle.core.specs.Lemmas.Traits.Clone use length-clones
 from native.List use length-append
 from Rattle.exo_diff_rt.crate.needs use
+    hunks-raw_diff-loop-prefix-preserved-goal,
+    hunks-raw_diff-loop-suffix-preserved-goal,
     lines-intern-returns-clause-sized-goal,
     apply-hunks_apply-loop-i-init-goal,
     apply-hunks_apply-loop-k-init-goal,
@@ -3878,3 +3880,86 @@ lines-intern-returns-clause-sized known input is =
       (parts ∙ tokens_n ∙ all_n
         ∙ ap (◌+ length known.split_lines-new_lines.result) old_n
         ∙ ap (length (split_lines known.args.old.now) +◌) new_n)
+
+-- One more common entry at the front of both token lists.
+pub prefix_step : (b a : List ℕ) (p x y : ℕ) →
+    get_elem? b p ≡ Some x → get_elem? a p ≡ Some y → x ≡ y →
+    take p b ≡ take p a → take (p + 1) b ≡ take (p + 1) a
+prefix_step b a p x y gb ga xy same =
+    take_next b p gb ∙ ap (◌++ [ x ]) same ∙ ap (λ h. take p a ++ [ h ]) xy ∙ sym (take_next a p ga)
+
+-- One more common entry at the back of both token lists.
+pub suffix_step : (b a : List ℕ) (p s ib ia x y : ℕ) →
+    p + (s + 1) ≤ length b → p + (s + 1) ≤ length a →
+    ib ≡ (length b - 1) - s → ia ≡ (length a - 1) - s →
+    get_elem? b ib ≡ Some x → get_elem? a ia ≡ Some y → x ≡ y →
+    drop (length b - s) b ≡ drop (length a - s) a →
+    drop (length b - (s + 1)) b ≡ drop (length a - (s + 1)) a
+suffix_step b a p s ib ia x y lb la eb ea gb ga xy same =
+    let kb : length b - (s + 1) ≡ ib = omega in
+    let kb1 : ib + 1 ≡ length b - s = omega in
+    let ka : length a - (s + 1) ≡ ia = omega in
+    let ka1 : ia + 1 ≡ length a - s = omega in
+    ap (λ k. drop k b) kb ∙ drop_next b ib gb ∙ ap (λ k. x ∷ drop k b) kb1
+      ∙ ap (x ∷◌) same
+      ∙ ap (λ h. h ∷ drop (length a - s) a) xy
+      ∙ sym (ap (λ k. drop k a) ka ∙ drop_next a ia ga ∙ ap (λ k. y ∷ drop k a) ka1)
+
+-- The common prefix of the token lists grows by one matched pair.
+pub hunks-raw_diff-loop-prefix-preserved {𝓁} : hunks-raw_diff-loop-prefix-preserved-goal {𝓁}
+hunks-raw_diff-loop-prefix-preserved known =
+    let b = known.args.input.now.before in
+    let a = known.args.input.now.after in
+    let p = known.loop-prefix.prefix in
+    let x = known.in-Ok.field-0 in
+    let y = known.in-Ok-elem.field-0 in
+    let gb : get_elem? b p ≡ Some x =
+      subst (λ xs. get_elem? xs p ≡ Some x) known.deref.ensures.value
+        (known.elem.ensures.got x known.in-Ok.is) in
+    let ga : get_elem? a p ≡ Some y =
+      subst (λ xs. get_elem? xs p ≡ Some y) known.deref-then-prefix-len.ensures.value
+        (known.elem-then-prefix-len.ensures.got y known.in-Ok-elem.is) in
+    let takes : take (p + 1) b ≡ take (p + 1) a =
+      prefix_step b a p x y gb ga known.if-left-right.is known.loop-prefix.invariant.2 in
+    let lb : p + 1 ≤ length b = grind only (known.if-prefix-len.is, known.len.ensures.value) in
+    let la : p + 1 ≤ length a =
+      grind only (known.if-prefix-len-then-prefix-len.is, known.len-then-prefix-len.ensures.value) in
+    subst (λ q. (q ≤ length b) × (q ≤ length a) × (take q b ≡ take q a)) (sym known.prefix.is) (lb, la, takes)
+
+-- The common suffix of the token lists grows by one matched pair.
+pub hunks-raw_diff-loop-suffix-preserved {𝓁} : hunks-raw_diff-loop-suffix-preserved-goal {𝓁}
+hunks-raw_diff-loop-suffix-preserved known =
+    let b = known.args.input.now.before in
+    let a = known.args.input.now.after in
+    let p = known.loop-prefix.prefix in
+    let s = known.loop-suffix.suffix in
+    let ib = known.saturating_sub-old_at.result in
+    let ia = known.saturating_sub-new_at.result in
+    let x = known.in-Ok-elem-2.field-0 in
+    let y = known.in-Ok-elem-3.field-0 in
+    let gb : get_elem? b ib ≡ Some x =
+      subst (λ xs. get_elem? xs ib ≡ Some x) known.deref-then-suffix-saturating_sub.ensures.value
+        (known.elem-then-suffix-saturating_sub.ensures.got x known.in-Ok-elem-2.is) in
+    let ga : get_elem? a ia ≡ Some y =
+      subst (λ xs. get_elem? xs ia ≡ Some y) known.deref-then-suffix-saturating_sub-2.ensures.value
+        (known.elem-then-suffix-saturating_sub-2.ensures.got y known.in-Ok-elem-3.is) in
+    let lb : p + (s + 1) ≤ length b =
+      grind only (known.if-suffix-saturating_sub.is, known.saturating_sub.ensures.value,
+        known.len-2.ensures.value) in
+    let la : p + (s + 1) ≤ length a =
+      grind only (known.if-suffix-saturating_sub-then-suffix-saturating_sub.is,
+        known.saturating_sub-then-suffix-saturating_sub.ensures.value,
+        known.len-then-suffix-saturating_sub.ensures.value) in
+    let eb : ib ≡ (length b - 1) - s =
+      grind only (known.saturating_sub-old_at.ensures.value,
+        known.saturating_sub-then-suffix-saturating_sub-2.ensures.value,
+        known.len-then-suffix-saturating_sub-2.ensures.value) in
+    let ea : ia ≡ (length a - 1) - s =
+      grind only (known.saturating_sub-new_at.ensures.value,
+        known.saturating_sub-then-suffix-saturating_sub-3.ensures.value,
+        known.len-then-suffix-saturating_sub-3.ensures.value) in
+    let drops : drop (length b - (s + 1)) b ≡ drop (length a - (s + 1)) a =
+      suffix_step b a p s ib ia x y lb la eb ea gb ga known.if-left-right-then-suffix-saturating_sub.is
+        known.loop-suffix.invariant.2 in
+    subst (λ q. (p + q ≤ length b) × (p + q ≤ length a) × (drop (length b - q) b ≡ drop (length a - q) a))
+      (sym known.suffix.is) (lb, la, drops)

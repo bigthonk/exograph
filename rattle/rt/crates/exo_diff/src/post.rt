@@ -384,6 +384,7 @@ impl Post<'_> {
     /// Moves the run one line down, joining a run it then touches.
     fn slide_down(&mut self) -> Result<bool, Stop>
         ensures internal { (e : types.budget-Stop) → result ≡ Err e → e ≡ types.budget-Stop.Internal }
+        ensures still { result ≡ Ok false → self.new.hunk ≡ self.old.hunk }
     {
         let (start, end) = (self.hunk.a_start, self.hunk.a_end);
         if end >= self.tokens.len() || start >= end {
@@ -465,9 +466,8 @@ impl Post<'_> {
                 if size_unexpanded == size_now {
                     break;
                 }
-                if down_steps == 0 {
-                    return Err(Stop::Internal);
-                }
+                // Only a slide down moves the run, so the size changed after one.
+                prove! { 0 < down_steps };
                 prove! { budget.old.left < size_left };
             }
             if self.hunk.a_end == earliest_end {

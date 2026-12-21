@@ -54,6 +54,7 @@ impl Budget {
 
 /// The element at `i`, or `Stop::Internal` when `i` is outside `xs`.
 pub(crate) fn elem<T: Copy>(xs: &[T], i: usize) -> Result<T, Stop>
+    ensures got { (x : _) → result ≡ Ok x → specs.at_elem xs.now i x }
     ensures internal { (e : types.budget-Stop) → result ≡ Err e → e ≡ types.budget-Stop.Internal }
 {
     match xs.get(i) {

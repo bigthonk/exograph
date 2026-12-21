@@ -175,6 +175,10 @@ pub(crate) fn raw_diff(
         result.1 ≡ Some types.Lines → (m : ℕ) → max_lines ≡ Some m →
             m < length input.now.before + length input.now.after
     }
+    ensures lines_fit {
+        (m : ℕ) → max_lines ≡ Some m → result.1 ≢ Some types.Lines →
+            specs.fits_after_ends input.now.before input.now.after m
+    }
 {
     let (before, after) = (&input.before, &input.after);
     let mut prefix = 0usize;
@@ -288,14 +292,8 @@ pub(crate) fn hunks_of(removed: &[bool], added: &[bool]) -> Vec<RawHunk> {
             return out;
         }
         // Step over the unchanged line that ended the runs.
-        i = match i.checked_add(1) {
-            Some(next) => next,
-            None => return out,
-        };
-        j = match j.checked_add(1) {
-            Some(next) => next,
-            None => return out,
-        };
+        i += 1;
+        j += 1;
         if i > removed.len() && j > added.len() {
             return out;
         }

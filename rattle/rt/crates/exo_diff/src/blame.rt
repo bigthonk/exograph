@@ -618,15 +618,12 @@ pub fn blame_since<H: History>(
     queue.push((history(h.commit_time(commit))?, commit), ());
     let (mut spent, mut walked) = (0u64, 0u64);
     while let Some(((time, oid), ())) = queue.pop() {
-        // The twin adds one and panics past `u64::MAX`. A total walk stops at the same
-        // cut the commit limit uses, which no history the twin finishes can reach.
-        walked = match walked.checked_add(1) {
-            Some(next) => next,
-            None => return Ok(Some(time.saturating_add(1))),
-        };
-        if walked > limits.max_commits {
+        // The twin adds one and then stops when the count is past `max_commits`. Testing
+        // the count before adding is the same test, and keeps it below `u64::MAX`.
+        if walked >= limits.max_commits {
             return Ok(Some(time.saturating_add(1)));
         }
+        walked += 1;
         let entry = match history(h.blob_at(oid))? {
             Some(entry) => entry,
             None => continue,
