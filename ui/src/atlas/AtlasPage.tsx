@@ -44,6 +44,7 @@ import {
   type Filters,
   type LoadedVault,
 } from './model';
+import { liveBackendServed } from '../live/source';
 import { useLiveFiring } from './live/useLiveFiring';
 import { AsOfBanner, Scrubber } from './Scrubber';
 import { folderRowId, noteRowId, pathTo, treeRows, vaultRowId, type TreeRow } from './tree';
@@ -343,9 +344,10 @@ export default function AtlasPage() {
   }, [hood, selectedKey, scene]);
 
   // Live firing (spec 8.6): off by default, and in the address as live=1 (spec 2).
-  // While on, events paint on the map.
-  const live = loc.live;
-  const liveStatus = useLiveFiring(live);
+  // While on, events paint on the map. Until M4's routes are served, Live is hidden.
+  const liveServed = liveBackendServed();
+  const live = liveServed && loc.live;
+  useLiveFiring(live);
   const toggleLive = useCallback(() => {
     update({ live: !locRef.current.live }, 'replace');
   }, [update]);
@@ -807,8 +809,7 @@ export default function AtlasPage() {
             onZoom={(f) => canvas.current?.zoomBy(f)}
             onFit={() => canvas.current?.fit()}
             onNeighbourhood={toggleHood}
-            live={live}
-            onToggleLive={toggleLive}
+            {...(liveServed ? { live, onToggleLive: toggleLive } : {})}
           />
         </div>
       }
@@ -817,7 +818,6 @@ export default function AtlasPage() {
         ref={frameRef}
         style={height ? { height } : undefined}
         data-atlas-held={snapshot.held}
-        data-live-firing={liveStatus}
         className="flex min-h-[420px] flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-sm"
       >
         <AsOfBanner asOf={asOf} resolved={resolved} />

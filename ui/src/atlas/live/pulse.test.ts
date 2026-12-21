@@ -52,6 +52,8 @@ describe('the pulse for a live event', () => {
         call({
           tool: 'note_append',
           subject: ONCALL,
+          // What the write touched is not the new line: only the written note grows.
+          touched: [REPO],
           write: { vault: 'org', note: 'handbook.md', line_ids: ['a1b2c3'] },
         }),
       ),

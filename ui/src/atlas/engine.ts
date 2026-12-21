@@ -99,6 +99,8 @@ export class AtlasEngine {
   /** A focus request whose note the scene does not have yet. */
   private pendingFocus: {
     places: readonly FiringPlace[];
+    notes: readonly string[];
+    vault: string | undefined;
     until: number;
     framed: boolean;
   } | null = null;
@@ -166,7 +168,11 @@ export class AtlasEngine {
     this.snapshot = null;
     const pending = this.pendingFocus;
     if (pending) {
-      if (performance.now() > pending.until) this.pendingFocus = null;
+      // The user chose another note or vault meanwhile, or it waited too long: drop it.
+      const moved =
+        (inputs.selected !== null && !pending.notes.includes(inputs.selected)) ||
+        (inputs.focusedVault !== null && inputs.focusedVault !== pending.vault);
+      if (moved || performance.now() > pending.until) this.pendingFocus = null;
       else this.focusPlaces(pending.places, pending);
     }
     this.schedule();
@@ -200,14 +206,17 @@ export class AtlasEngine {
   }
 
   fit() {
+    this.pendingFocus = null;
     this.setCamera(fitBounds(this.inputs.scene.world.bounds, this.viewport), true);
   }
 
   zoomBy(factor: number) {
+    this.pendingFocus = null;
     this.setCamera(zoomAt(this.camera, this.viewport, factor), true);
   }
 
   pan(dx: number, dy: number) {
+    this.pendingFocus = null;
     this.setCamera(panBy(this.camera, dx, dy), true);
   }
 
@@ -465,6 +474,7 @@ export class AtlasEngine {
    * Flies to the places and selects the first note among them. A note the map has not
    * loaded yet (the atlas just opened, or its vault loads on focus) is focused when a
    * later scene has it, for up to PENDING_FOCUS_MS; meanwhile its vault is focused once.
+   * Any camera move of the user's, or another note or vault chosen, drops the wait.
    */
   private focusPlaces(places: readonly FiringPlace[], pending = this.pendingFocus) {
     const notes = places.flatMap((place) =>
@@ -483,7 +493,7 @@ export class AtlasEngine {
     const next =
       pending?.places === places
         ? pending
-        : { places, until: performance.now() + PENDING_FOCUS_MS, framed: false };
+        : { places, notes, vault, until: performance.now() + PENDING_FOCUS_MS, framed: false };
     if (!next.framed && vault !== undefined && this.inputs.scene.world.byId.has(vault)) {
       // Focusing the vault frames it and loads its notes; the note is selected when the
       // scene that has it arrives.
@@ -606,6 +616,7 @@ export class AtlasEngine {
     };
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
+      this.pendingFocus = null;
       const at = local(event);
       const scale = event.deltaMode === 1 ? 33 : event.deltaMode === 2 ? 400 : 1;
       // A trackpad pinch arrives as a wheel with Ctrl held, in finer steps.

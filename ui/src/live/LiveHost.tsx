@@ -87,6 +87,7 @@ export function LiveHost({
   const navigate = useNavigate();
   const { focus, isListening } = useAtlasFiring();
   const pending = useRef<readonly FiringPlace[] | null>(null);
+  const reachedAtlas = useRef(false);
   const [pendingAt, setPendingAt] = useState(0);
   const select = useCallback(
     (event: LiveEvent) => {
@@ -98,25 +99,33 @@ export function LiveHost({
         return;
       }
       pending.current = places;
+      reachedAtlas.current = onAtlas;
       setPendingAt(performance.now());
       if (!onAtlas) void navigate('/atlas');
     },
     [onSelect, onAtlas, isListening, focus, navigate],
   );
   useEffect(() => {
-    if (!onAtlas || pendingAt === 0) return;
+    if (pendingAt === 0) return;
+    if (!onAtlas) {
+      // Leaving the atlas before it listened drops the step, so a later visit does not
+      // focus it. The render before the navigation lands is not a leave.
+      if (reachedAtlas.current) pending.current = null;
+      return;
+    }
+    reachedAtlas.current = true;
     let frame = 0;
     const attempt = () => {
       const places = pending.current;
       if (!places) return;
-      if (isListening()) {
-        pending.current = null;
-        focus(places);
-        return;
-      }
       // The atlas loads lazily; give up after a while rather than focus much later.
       if (performance.now() - pendingAt > PENDING_FOCUS_MS) {
         pending.current = null;
+        return;
+      }
+      if (isListening()) {
+        pending.current = null;
+        focus(places);
         return;
       }
       frame = requestAnimationFrame(attempt);
