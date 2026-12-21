@@ -47,7 +47,11 @@ pub from Rattle.exo_config_rt.crate.proofs.Builder use
     document-descend_inline-returns-clause-within, document-descend_path-returns-clause-shape,
     document-flush-returns-clause-within, document-insert_inline-returns-clause-within,
     document-impl-Builder-a-on_array-returns-clause-written,
-    document-impl-Builder-a-on_inline_table-returns-clause-written
+    document-impl-Builder-a-on_inline_table-returns-clause-written,
+    document-capture_key_value-returns-clause-shape, document-finish_table-returns-clause-shape,
+    document-parse-returns-clause-depth, document-push_array_table-returns-clause-shape,
+    document-put_table-returns-clause-shape, document-start_table-returns-clause-shape,
+    document-take_implicit-returns-clause-shape, document-take_implicit-returns-in-None-clause-shape
 
 pub ruleset default_tactic = (
     auto,

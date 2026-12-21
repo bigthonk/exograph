@@ -3,7 +3,7 @@
 -- Table recur through `BTreeMap`, so each has a model that a clause can match.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌≤◌
-from Rattle.exo_config_rt.types use datetime-Datetime, error-Span, value-Integer
+from Rattle.exo_config_rt.types use datetime-Datetime, document-Header, error-Span, value-Integer
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, false, true, length, ⊤, [], ◌<◌, ◌∷◌, ◌≡◌
 from Rattle.core.specs.Traits.Cmp use text_eq
@@ -195,11 +195,15 @@ array_tables (make_array _ of_tables) = of_tables
 abbrev pub table_inline : TableM → Bool
 table_inline (make_table _ _ _ inline) = inline
 
+abbrev pub table_implicit : TableM → Bool
+table_implicit (make_table _ implicit _ _) = implicit
+
 -- A value as a key-value line writes it, within `n`: an inline table, an array that no
 -- header made, or a scalar.
 abbrev pub Written : ℕ → ValueM → Type 0
 Written n (VArray array) = (array_tables array ≡ false) × ArrayWithin n array
-Written n (VTable table) = (table_inline table ≡ true) × TableWithin n table
+Written n (VTable table) =
+    (table_inline table ≡ true) × (table_implicit table ≡ false) × TableWithin n table
 Written _ _ = ⊤
 
 abbrev pub ItemWritten : ℕ → ItemM → Type 0
@@ -240,7 +244,7 @@ abbrev mutual
   pub TableSlot : ℕ → TableM → Type 0
   TableSlot p (make_table entries _ _ false) = (suc p ≤ 159) × EntriesShape (suc p) entries
   TableSlot _ (make_table entries implicit dotted true) =
-      TableWithin value_limit (make_table entries implicit dotted true)
+      (implicit ≡ false) × TableWithin value_limit (make_table entries implicit dotted true)
 
   pub ItemsShape : ℕ → Items → Type 0
   ItemsShape _ items_nil = ⊤
@@ -249,6 +253,20 @@ abbrev mutual
   pub ItemShape : ℕ → ValueM → Type 0
   ItemShape p (VTable table) = TableShape p table
   ItemShape _ _ = ⊥
+
+-- The table that a header starts from when no implicit table is there.
+abbrev pub empty_table : TableM
+empty_table = make_table entries_nil false false false
+
+-- The table that `take_implicit` gives, if any, has the shape of its key's.
+abbrev pub TakenFits : ℕ → Option TableM → Type 0
+TakenFits _ None = ⊤
+TakenFits q (Some table) = TableShape q table
+
+-- How many keys down the table that the last header wrote is: 0 before any header.
+abbrev pub header_level : Option document-Header → ℕ
+header_level None = 0
+header_level (Some header) = suc (length header.path)
 
 -- The value of an entry.
 abbrev pub entry_value : EntryM → ValueM

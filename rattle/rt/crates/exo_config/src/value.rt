@@ -325,6 +325,8 @@ impl Default for Array {
 }
 
 impl Default for Table {
+    ghost is_default = { λ it. it ≡ specs.empty_table };
+
     fn default() -> Table {
         Table {
             entries: BTreeMap::new(),

@@ -241,7 +241,7 @@ mutual
           (omega only h.0)
           (entries_shape_within (suc p) entries h.0 h.1))
   table_slot_within p (make_table entries implicit dotted true) _ h =
-      table_mono 6400 (6400 + (159 - p) + (80 - p)) (make_table entries implicit dotted true) (omega) h
+      table_mono 6400 (6400 + (159 - p) + (80 - p)) (make_table entries implicit dotted true) (omega) h.1
 
   pub items_shape_within : (q : ℕ) (items : Items) → ItemsShape q items → ItemsWithin (shape_budget q) items
   items_shape_within _ items_nil _ = tt
@@ -338,7 +338,7 @@ slot_of_shape _ (make_table _ _ _ true) h = absurd (cc only h.0)
 
 pub written_within : (n : ℕ) (v : ValueM) → Written n v → ValueWithin n v
 written_within _ (VArray _) h = h.1
-written_within _ (VTable _) h = h.1
+written_within _ (VTable _) h = h.2
 written_within _ (VString _) _ = tt
 written_within _ (VInteger _) _ = tt
 written_within _ (VFloat _) _ = tt
@@ -354,3 +354,26 @@ item_mono n m (make_item _ v) le h = value_mono n m v le h
 pub entry_of_item : (P : ValueM → Type 0) (key_span : error-Span) (it : ItemM)
     → ItemHolds P it → EntryHolds P (make_entry key_span it)
 entry_of_item _ _ (make_item _ _) h = h
+
+-- A written value fits any key's slot: it is never an array of tables or a table that a
+-- header may write.
+pub slot_of_written : (q : ℕ) (v : ValueM) → Written 6400 v → SlotShape q v
+slot_of_written _ (VArray (make_array _ false)) h = h.1
+slot_of_written _ (VArray (make_array _ true)) h = absurd (cc only h.0)
+slot_of_written _ (VTable (make_table _ _ _ true)) h = (h.1, h.2)
+slot_of_written _ (VTable (make_table _ _ _ false)) h = absurd (cc only h.0)
+slot_of_written _ (VString _) _ = tt
+slot_of_written _ (VInteger _) _ = tt
+slot_of_written _ (VFloat _) _ = tt
+slot_of_written _ (VBoolean _) _ = tt
+slot_of_written _ (VDatetime _) _ = tt
+
+pub entry_slot_of_written : (q : ℕ) (key_span : error-Span) (it : ItemM)
+    → ItemWritten 6400 it → EntryHolds (SlotShape q) (make_entry key_span it)
+entry_slot_of_written q _ (make_item _ v) h = slot_of_written q v h
+
+-- An implicit table that a header takes: it fits the key's slot, so it is not inline.
+pub taken_shape : (p : ℕ) (es : Entries) (dotted inline : Bool)
+    → TableSlot p (make_table es true dotted inline) → TableShape (suc p) (make_table es false dotted inline)
+taken_shape _ _ _ false h = (refl, h.0, h.1)
+taken_shape _ _ _ true h = absurd (cc only h.0)

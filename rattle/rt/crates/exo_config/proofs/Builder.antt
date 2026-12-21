@@ -6,6 +6,14 @@ mod Builder {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
 from RattleGenerated.Prelude use Bool, false, true, length, inl, inr
 from Rattle.exo_config_rt.crate.needs use
+    document-capture_key_value-returns-clause-shape-goal,
+    document-finish_table-returns-clause-shape-goal,
+    document-parse-returns-clause-depth-goal,
+    document-push_array_table-returns-clause-shape-goal,
+    document-put_table-returns-clause-shape-goal,
+    document-start_table-returns-clause-shape-goal,
+    document-take_implicit-returns-clause-shape-goal,
+    document-take_implicit-returns-in-None-clause-shape-goal,
     document-flush-returns-clause-within-goal,
     document-impl-Builder-a-on_array-returns-clause-written-goal,
     document-impl-Builder-a-on_inline_table-returns-clause-written-goal,
@@ -17,13 +25,16 @@ from Rattle.exo_config_rt.crate.proofs.Shape use
     entry_holds, gets_or_some, gets_some, holds_entry, holds_item, holds_of_value, item_holds,
     items_shape, lends_some, on_shape, on_table, shape_items, shape_on, slot_of_shape, table_on,
     table_within_of, array_within_of, each_append, entries_mono, entries_of_within, entry_of_item,
-    item_mono, item_written_within, items_mono, items_within, within_items
+    item_mono, item_written_within, items_mono, items_within, within_items, entry_slot_of_written,
+    root_within, taken_shape
 from Rattle.exo_config_rt.specs use
-    ItemWritten, ItemsWithin, PendingFits, value_budget,
+    ItemWritten, ItemsWithin, PendingFits, TakenFits, header_level, value_budget,
     EntryM, ItemShape, SlotShape, TableShape, TableSlot, TableWithin, ValueWithin, VArray, VTable,
     entries_nil, entries_of, items_of, make_array, make_entry, make_item, make_table
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use none, none-ne-some, some, some-injective
+from Rattle.std.specs.Collections.BTree use altered
+from Rattle.core.specs.Traits.Cmp use Ordering
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- A step into an implicit table of an inline table: the table is within `b`, so the
@@ -307,9 +318,258 @@ document-impl-Builder-a-on_inline_table-returns-clause-written known item ok n l
     let fields = known.fields_of-result in
     let parts = entries_of_within (value_budget d) (entries_of fields.entries) fields.implicit fields.dotted fields.inline
         (subst (λ t. TableWithin (value_budget d) t) fields.is within) in
-    let made : make_item known.new.result (VTable (make_table (entries_of fields.entries) fields.implicit fields.dotted true)) ≡ item =
+    let made : make_item known.new.result (VTable (make_table (entries_of fields.entries) false fields.dotted true)) ≡ item =
         cc ok in
     subst (λ it. ItemWritten n it) made
-      (refl,
-        table_within_of n (entries_of fields.entries) fields.implicit fields.dotted true (omega only (le, room))
+      (refl, refl,
+        table_within_of n (entries_of fields.entries) false fields.dotted true (omega only (le, room))
           (entries_mono (value_budget d - 1) (n - 1) (entries_of fields.entries) (omega only le) parts.0))
+
+-- ---- The document's tables
+
+-- `[key]` closed: the table goes in the slot of `key`.
+pub document-put_table-returns-clause-shape : document-put_table-returns-clause-shape-goal {𝓁}
+document-put_table-returns-clause-shape known p shape table =
+    let fields = known.fields_of-parent in
+    let old = shape_on p known.args.parent.old fields.entries fields.implicit fields.dotted fields.inline
+        fields.is shape in
+    let Q : EntryM → Type 0 = λ e. EntryHolds (SlotShape p) e in
+    let fits : Q (make_entry known.args.key.span (make_item known.args.span (VTable known.args.table))) =
+        slot_of_shape p known.args.table table in
+    let on : OnEntries (SlotShape p) known.borrow-insert.new =
+        subst (λ xs. OnEntries (SlotShape p) xs) (sym known.insert.ensures.value.1.1)
+          (each_altered Q _ _ _ fields.entries
+            (λ a e. subst (λ x. Q x.1) (some-injective _ a e) fits)
+            (λ v e. subst Q (some-injective _ v e) fits)
+            old.0) in
+    on_shape p known.args.parent.new known.borrow-insert.new fields.implicit fields.dotted fields.inline
+      known.end-parent old.1 old.2 on
+
+-- `[[key]]` closed: the table goes at the end of the array of tables, made if missing.
+pub document-push_array_table-returns-clause-shape : document-push_array_table-returns-clause-shape-goal {𝓁}
+document-push_array_table-returns-clause-shape known p ok below shape table =
+    let fields = known.fields_of-parent in
+    let old = shape_on p known.args.parent.old fields.entries fields.implicit fields.dotted fields.inline
+        fields.is shape in
+    let Q : EntryM → Type 0 = λ e. EntryHolds (SlotShape p) e in
+    let parent2 : TableShape p known.if-not-contains_key.parent = elim known.if-not-contains_key.branch [
+      | inl way ↦
+          let fresh : Q (make_entry known.args.key.span
+                (make_item known.args.span (VArray (make_array (items_of way.new.result) true)))) =
+              subst (λ xs. Q (make_entry known.args.key.span
+                  (make_item known.args.span (VArray (make_array (items_of xs) true)))))
+                (sym way.new.ensures.value) (omega only below, tt) in
+          let on : OnEntries (SlotShape p) way.borrow-insert.new =
+              subst (λ xs. OnEntries (SlotShape p) xs) (sym way.insert.ensures.value.1.1)
+                (each_altered Q _ _ _ fields.entries
+                  (λ a e. subst (λ x. Q x.1) (some-injective _ a e) fresh)
+                  (λ v e. subst Q (some-injective _ v e) fresh)
+                  old.0) in
+          on_shape p known.if-not-contains_key.parent way.borrow-insert.new fields.implicit fields.dotted
+            fields.inline way.parent-is old.1 old.2 on
+      | inr way ↦ subst (λ t. TableShape p t) (sym way.parent-is) shape
+    ] in
+    let fields2 = known.fields_of-parent-2 in
+    let two = shape_on p known.if-not-contains_key.parent fields2.entries fields2.implicit fields2.dotted
+        fields2.inline fields2.is parent2 in
+    let entry = known.in-Some.field-0 in
+    let lent = lends_some _ fields2.entries known.borrow-get_mut.new _ known.get_mut.result entry
+        known.get_mut.ensures.value known.in-Some.is in
+    let found : Q entry.old = each_lookup Q _ fields2.entries entry.old two.0 lent.0 in
+    let key_span = known.fields_of-entry.key_span in
+    let span = known.fields_of-entry-item.span in
+    let items = known.fields_of-array.items in
+    let tables : known.fields_of-array.of_tables ≡ true = known.if-not-of_tables.is in
+    let same_old : entry.old ≡ make_entry key_span (make_item span (VArray (make_array (items_of items) true))) =
+        known.fields_of-entry.is
+        ∙ ap (λ it. make_entry key_span it)
+            (known.fields_of-entry-item.is
+              ∙ ap (λ v. make_item span v)
+                  (known.in-Array.is
+                    ∙ ap VArray (known.fields_of-array.is ∙ ap (λ flag. make_array (items_of items) flag) tables))) in
+    let slot : SlotShape p (VArray (make_array (items_of items) true)) =
+        holds_entry (SlotShape p) entry.old key_span span _ same_old found in
+    let pushed_item = make_item known.args.span (VTable known.args.table) in
+    let pushed : OnItems (ItemShape (suc p)) (items ++ [ pushed_item ]) =
+        each_append (λ it. ItemHolds (ItemShape (suc p)) it) items [ pushed_item ]
+          (shape_items (suc p) items slot.1) (table, tt) in
+    let after : known.borrow-push.new ≡ items ++ [ pushed_item ] = known.push.ensures.value in
+    let same_new : entry.new
+          ≡ make_entry key_span (make_item span (VArray (make_array (items_of known.borrow-push.new) true))) =
+        known.end-entry
+        ∙ ap (λ v. make_entry key_span (make_item span v))
+            (known.end-value
+              ∙ ap VArray (known.end-array ∙ ap (λ flag. make_array (items_of known.borrow-push.new) flag) tables)) in
+    let slot_new : SlotShape p (VArray (make_array (items_of known.borrow-push.new) true)) =
+        (slot.0, items_shape (suc p) known.borrow-push.new
+          (subst (λ xs. OnItems (ItemShape (suc p)) xs) (sym after) pushed)) in
+    let holds_new : Q entry.new = entry_holds (SlotShape p) entry.new key_span span _ same_new slot_new in
+    let on_new : OnEntries (SlotShape p) known.borrow-get_mut.new =
+        subst (λ xs. OnEntries (SlotShape p) xs) (sym lent.1)
+          (each_altered Q _ none (some entry.new) fields2.entries
+            (λ a e. absurd (none-ne-some a e))
+            (λ v e. subst Q (some-injective _ v e) holds_new)
+            two.0) in
+    on_shape p known.args.parent.new known.borrow-get_mut.new fields2.implicit fields2.dotted fields2.inline
+      known.end-parent two.1 two.2 on_new
+
+-- Taking an entry out keeps the other entries' shapes.
+removed_shape : (p : ℕ) (old new : List (List ℕ × EntryM)) (query : List ℕ → Ordering)
+    → new ≡ altered query none none old → OnEntries (SlotShape p) old → OnEntries (SlotShape p) new
+removed_shape p old new query alters on =
+    subst (λ xs. OnEntries (SlotShape p) xs) (sym alters)
+      (each_altered (λ e. EntryHolds (SlotShape p) e) query none none old
+        (λ a e. absurd (none-ne-some a e)) (λ v e. absurd (none-ne-some v e)) on)
+
+pub document-take_implicit-returns-in-None-clause-shape :
+    document-take_implicit-returns-in-None-clause-shape-goal {𝓁}
+document-take_implicit-returns-in-None-clause-shape known p taken ok shape =
+    let fields = known.fields_of-parent in
+    let old = shape_on p known.args.parent.old fields.entries fields.implicit fields.dotted fields.inline
+        fields.is shape in
+    let on = removed_shape p fields.entries known.borrow-remove.new _ known.remove.ensures.removes.1.1 old.0 in
+    let none_is : none ≡ taken = cc ok in
+    (on_shape p known.args.parent.new known.borrow-remove.new fields.implicit fields.dotted fields.inline
+        known.end-parent old.1 old.2 on,
+      subst (λ o. TakenFits (suc p) o) none_is tt)
+
+-- The table taken was in the slot of its key, and was implicit, so it is not inline.
+pub document-take_implicit-returns-clause-shape : document-take_implicit-returns-clause-shape-goal {𝓁}
+document-take_implicit-returns-clause-shape known p taken ok shape =
+    let fields = known.fields_of-parent in
+    let old = shape_on p known.args.parent.old fields.entries fields.implicit fields.dotted fields.inline
+        fields.is shape in
+    let on = removed_shape p fields.entries known.borrow-remove.new _ known.remove.ensures.removes.1.1 old.0 in
+    let Q : EntryM → Type 0 = λ e. EntryHolds (SlotShape p) e in
+    let looked = sym known.remove.ensures.removes.0 ∙ known.in-Some.is in
+    let found : Q known.in-Some.field-0 = each_lookup Q _ fields.entries known.in-Some.field-0 old.0 looked in
+    let key_span = known.fields_of-old.key_span in
+    let span = known.fields_of-old-item.span in
+    let value = known.fields_of-old-item.value in
+    let same_old : known.in-Some.field-0 ≡ make_entry key_span (make_item span value) =
+        known.fields_of-old.is ∙ ap (λ it. make_entry key_span it) known.fields_of-old-item.is in
+    let slot : SlotShape p value = holds_entry (SlotShape p) known.in-Some.field-0 key_span span value same_old found in
+    (on_shape p known.args.parent.new known.borrow-remove.new fields.implicit fields.dotted fields.inline
+        known.end-parent old.1 old.2 on,
+      elim known.match-value.branch [
+        | inl way ↦ elim way.after-if-implicit.branch [
+            | inl turn ↦
+                let tf = way.fields_of-table in
+                let es = entries_of tf.entries in
+                let flags : way.in-Table.field-0 ≡ make_table es true false tf.inline =
+                    tf.is
+                    ∙ ap (λ i. make_table es i tf.dotted tf.inline) turn.if-implicit.is
+                    ∙ ap (λ d. make_table es true d tf.inline) turn.if-not-dotted.is in
+                let as_slot : TableSlot p (make_table es true false tf.inline) =
+                    subst (λ v. SlotShape p v) (way.in-Table.is ∙ ap VTable flags) slot in
+                let shaped : TableShape (suc p) (make_table es false false tf.inline) =
+                    taken_shape p es false tf.inline as_slot in
+                let place : turn.replace.result ≡ make_table es false false tf.inline =
+                    turn.replace.ensures.value ∙ ap (λ d. make_table es false d tf.inline) turn.if-not-dotted.is in
+                let chain = sym turn.value-is ∙ sym way.value-is ∙ ok in
+                let got : some turn.replace.result ≡ taken = cc chain in
+                subst (λ o. TakenFits (suc p) o) got (subst (λ t. TableShape (suc p) t) (sym place) shaped)
+            | inr turn ↦
+                let chain = sym turn.value-is ∙ sym way.value-is ∙ ok in
+                absurd (cc only chain)
+          ]
+        | inr way ↦
+            let chain = sym way.value-is ∙ ok in
+            absurd (cc only chain)
+      ])
+
+-- The table that the last header wrote goes to its place under the root.
+pub document-finish_table-returns-clause-shape : document-finish_table-returns-clause-shape-goal {𝓁}
+document-finish_table-returns-clause-shape known ok shape level current =
+    let header = known.in-Some.field-0 in
+    let was : known.args.current_header.old ≡ some header = sym known.take.ensures.value ∙ known.in-Some.is in
+    let len = length header.path in
+    let short : suc len ≤ 80 = subst (λ o. header_level o ≤ 80) was level in
+    let previous = known.replace-previous.result in
+    let prev : TableShape (suc len) previous =
+        subst (λ t. TableShape (suc len) t) (sym known.replace-previous.ensures.value)
+          (subst (λ o. TableShape (header_level o) known.args.current_table.old) was current) in
+    let has : known.deref.result.now ≡ header.path = known.deref.ensures.value in
+    let l = length known.deref.result.now in
+    let same_len : l ≡ len = ap length has in
+    let below : 0 + l ≤ 159 = omega only (short, same_len) in
+    let parent = known.in_ok-parent.field-0 in
+    let rec = known.descend_path-parent.ensures.shape 0 parent known.in_ok-parent.is below shape in
+    let lvl : suc len ≡ suc (0 + l) = omega only same_len in
+    let prev2 : TableShape (suc (0 + l)) previous = subst (λ k. TableShape k previous) lvl prev in
+    let parent_new : TableShape (0 + l) parent.new = elim known.if-is_array.branch [
+      | inl way ↦
+          way.push_array_table.ensures.shape (0 + l) (sym way.value-is ∙ ok) (omega only (short, same_len))
+            rec.0 prev2
+      | inr way ↦ way.put_table.ensures.shape (0 + l) rec.0 prev2
+    ] in
+    (rec.1 parent_new, known.take.ensures.unnamed-2,
+      known.replace-previous.ensures.unnamed-2 ∙ known.default.ensures.value)
+
+-- A header starts from the implicit table under its key, or from an empty table.
+pub document-start_table-returns-clause-shape : document-start_table-returns-clause-shape-goal {𝓁}
+document-start_table-returns-clause-shape known ok shape empty short =
+    let len = length known.args.header.path in
+    let fresh : TableShape (suc len) known.args.current_table.old =
+        subst (λ t. TableShape (suc len) t) (sym empty) (refl, omega only short, tt) in
+    let pieces : TableShape 0 known.args.root.new × TableShape (suc len) known.if-not-is_array.current_table =
+      elim known.if-not-is_array.branch [
+      | inl way ↦
+          let has : way.deref.result.now ≡ known.args.header.path = way.deref.ensures.value in
+          let l = length way.deref.result.now in
+          let same_len : l ≡ len = ap length has in
+          let parent = way.in_ok-parent.field-0 in
+          let rec = way.descend_path-parent.ensures.shape 0 parent way.in_ok-parent.is
+              (omega only (short, same_len)) shape in
+          let lvl : suc (0 + l) ≡ suc len = omega only same_len in
+          elim way.after-match-key.branch [
+            | inl k ↦
+                let got = k.take_implicit.ensures.shape (0 + l) k.in_ok-take_implicit.field-0
+                    k.in_ok-take_implicit.is rec.0 in
+                (rec.1 got.0,
+                  subst (λ t. TableShape (suc len) t) (sym (way.current_table-is ∙ k.current_table-is))
+                    (elim k.after-try-take_implicit.branch [
+                      | inl t ↦
+                          let fits : TableShape (suc (0 + l)) t.in-Some-take_implicit.field-0 =
+                              subst (λ o. TakenFits (suc (0 + l)) o) t.in-Some-take_implicit.is got.1 in
+                          subst (λ c. TableShape (suc len) c) (sym t.current_table-is)
+                            (subst (λ n. TableShape n t.in-Some-take_implicit.field-0) lvl fits)
+                      | inr t ↦ subst (λ c. TableShape (suc len) c) (sym t.current_table-is) fresh
+                    ]))
+            | inr k ↦
+                (rec.1 (subst (λ t. TableShape (0 + l) t) (sym k.end-parent) rec.0),
+                  subst (λ t. TableShape (suc len) t) (sym (way.current_table-is ∙ k.current_table-is)) fresh)
+          ]
+      | inr way ↦
+          (subst (λ t. TableShape 0 t) (sym way.end-root) shape,
+            subst (λ t. TableShape (suc len) t) (sym way.current_table-is) fresh)
+    ] in
+    (pieces.0, known.end-current_header,
+      subst (λ t. TableShape (suc len) t) (sym known.end-current_table) pieces.1)
+
+-- A key-value line: the value goes in the slot that its dotted key leads to.
+pub document-capture_key_value-returns-clause-shape :
+    document-capture_key_value-returns-clause-shape-goal {𝓁}
+document-capture_key_value-returns-clause-shape known h ok le short shape written =
+    let parent = known.in_ok-parent.field-0 in
+    let l = length known.args.path.now in
+    let rec = known.descend_path-parent.ensures.shape h parent known.in_ok-parent.is (omega only (le, short))
+        shape in
+    let q = h + l in
+    let fields = known.fields_of-parent in
+    let old = shape_on q parent.old fields.entries fields.implicit fields.dotted fields.inline fields.is rec.0 in
+    let Q : EntryM → Type 0 = λ e. EntryHolds (SlotShape q) e in
+    let fits : Q (make_entry known.args.key.span known.args.item) =
+        entry_slot_of_written q known.args.key.span known.args.item written in
+    let on : OnEntries (SlotShape q) known.borrow-insert.new =
+        subst (λ xs. OnEntries (SlotShape q) xs) (sym known.insert.ensures.value.1.1)
+          (each_altered Q _ _ _ fields.entries
+            (λ a e. subst (λ x. Q x.1) (some-injective _ a e) fits)
+            (λ v e. subst Q (some-injective _ v e) fits)
+            old.0) in
+    rec.1 (on_shape q parent.new known.borrow-insert.new fields.implicit fields.dotted fields.inline
+      known.end-parent old.1 old.2 on)
+
+-- The root table has shape 0, so it is within `shape_budget 0`, the limit.
+pub document-parse-returns-clause-depth : document-parse-returns-clause-depth-goal {𝓁}
+document-parse-returns-clause-depth known table ok = root_within table (known.document.ensures.shape table ok)

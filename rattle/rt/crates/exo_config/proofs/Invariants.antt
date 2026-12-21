@@ -55,7 +55,8 @@ from Rattle.exo_config_rt.crate.given use
     value-impl-Clone-for-Table-clone-given
 use Rattle.exo_config_rt.crate.given as given
 from Rattle.exo_config_rt.specs use
-    EntriesWithin, ItemsWithin, KeyAbsent, KeyFits, PendingFits, TableWithin, value_budget, entries_of, fetch_key, hosted_key, index_key, items_of,
+    EntriesWithin, ItemsWithin, KeyAbsent, KeyFits, PendingFits, TableShape, TableWithin, header_level,
+    value_budget, entries_of, fetch_key, hosted_key, index_key, items_of,
     size_array, size_entry, size_item, size_table, size_value
 from native.List use drop
 from Rattle.exo_config_rt.contracts use value-Item-Value as Item
@@ -353,7 +354,9 @@ document-impl-Builder-a-on_key = record {
 
 abbrev pub document-impl-Builder-a-on_table {𝓁} : document-impl-Builder-a-on_table-given {𝓁, _}
 document-impl-Builder-a-on_table = record {
-  loop-self = λ now. (now.self-initial.old.at ≤ now.self.old.at) × (now.self.old.events.now ≡ now.self-initial.old.events.now);
+  loop-self = λ now.
+    (now.self-initial.old.at ≤ now.self.old.at) × (now.self.old.events.now ≡ now.self-initial.old.events.now)
+    × (length now.path < 80);
   loop-self-measure = λ now. length now.self.events.now - now.self.at;
 }
 
@@ -378,7 +381,11 @@ document-impl-Builder-a-on_inline_table = record {
 
 abbrev pub document-impl-Builder-a-document {𝓁} : document-impl-Builder-a-document-given {𝓁, _}
 document-impl-Builder-a-document = record {
-  loop-self = λ now. (now.self-initial.old.at ≤ now.self.old.at) × (now.self.old.events.now ≡ now.self-initial.old.events.now);
+  loop-self = λ now.
+    (now.self-initial.old.at ≤ now.self.old.at) × (now.self.old.events.now ≡ now.self-initial.old.events.now)
+    × TableShape 0 now.root
+    × (header_level now.current_header ≤ 80)
+    × TableShape (header_level now.current_header) now.current_table;
   loop-self-measure = λ now. length now.self.events.now - now.self.at;
 }
 

@@ -3,6 +3,8 @@
 //! order they are written, and the first error ends the work.
 
 use crate::error::{Span, TomlError};
+
+ghost { from Prim.Native.Nat use suc };
 use crate::events::{DEPTH_LIMIT, Event, EventKind, parse_events};
 use crate::lexer::lex;
 use crate::scalar::decode_scalar;
@@ -207,9 +209,6 @@ struct Builder<'a> {
     input: &'a str,
     events: &'a [Event],
     at: usize,
-    root: Table,
-    current_table: Table,
-    current_header: Option<Header>,
 }
 
 impl<'a> Builder<'a> {
@@ -303,6 +302,7 @@ impl<'a> Builder<'a> {
         ensures kept {
             (self.old.at ≤ self.new.at) × (self.new.events.now ≡ self.old.events.now)
         }
+        ensures short { (header : _) → result ≡ Ok header → length header.path < 80 }
     {
         let mut path = Vec::new();
         let mut key = None;
@@ -327,120 +327,6 @@ impl<'a> Builder<'a> {
             span,
             is_array: open.kind == EventKind::ArrayTableOpen,
         })
-    }
-
-    fn finish_table(&mut self) -> Result<(), TomlError>
-        ensures kept {
-            (self.new.at ≡ self.old.at) × (self.new.events.now ≡ self.old.events.now)
-        }
-    {
-        let previous = std::mem::take(&mut self.current_table);
-        let header = match self.current_header.take() {
-            Some(header) => header,
-            None => {
-                self.root = previous;
-                return Ok(());
-            }
-        };
-        let key = match header.key {
-            Some(key) => key,
-            None => return Ok(()),
-        };
-        let item = Item {
-            span: header.span,
-            value: Value::Table(previous),
-        };
-        let parent = descend_path(&mut self.root, &header.path, false)?;
-        if header.is_array {
-            if !parent.entries.contains_key(&key.text) {
-                parent.entries.insert(
-                    key.text.clone(),
-                    Entry {
-                        key_span: key.span,
-                        item: Item {
-                            span: header.span,
-                            value: Value::Array(Array {
-                                items: Vec::new(),
-                                of_tables: true,
-                            }),
-                        },
-                    },
-                );
-            }
-            match parent.entries.get_mut(&key.text) {
-                Some(entry) => match &mut entry.item.value {
-                    Value::Array(array) => {
-                        if !array.of_tables {
-                            return Err(duplicate(&key));
-                        }
-                        array.items.push(item);
-                    }
-                    _ => return Err(duplicate(&key)),
-                },
-                None => return Err(duplicate(&key)),
-            }
-        } else {
-            parent.entries.insert(
-                key.text,
-                Entry {
-                    key_span: key.span,
-                    item,
-                },
-            );
-        }
-        Ok(())
-    }
-
-    fn start_table(&mut self, header: Header) -> Result<(), TomlError>
-        ensures kept {
-            (self.new.at ≡ self.old.at) × (self.new.events.now ≡ self.old.events.now)
-        }
-    {
-        if !header.is_array {
-            let parent = descend_path(&mut self.root, &header.path, false)?;
-            if let Some(key) = &header.key {
-                if let Some(old) = parent.entries.remove(&key.text) {
-                    match &old.item.value {
-                        Value::Table(table) => {
-                            if table.implicit && !table.dotted {
-                                // `old` has a destructor, so the table is copied out.
-                                self.current_table = table.clone();
-                            } else {
-                                return Err(duplicate(key));
-                            }
-                        }
-                        _ => return Err(duplicate(key)),
-                    }
-                }
-            }
-        }
-        self.current_table.implicit = false;
-        self.current_table.dotted = false;
-        self.current_header = Some(header);
-        Ok(())
-    }
-
-    fn capture_key_value(&mut self, path: &[Key], key: Key, item: Item) -> Result<(), TomlError>
-        ensures kept {
-            (self.new.at ≡ self.old.at) × (self.new.events.now ≡ self.old.events.now)
-        }
-    {
-        let dotted = !path.is_empty();
-        let parent = descend_path(&mut self.current_table, path, dotted)?;
-        if dotted && !parent.implicit {
-            return Err(duplicate(&key));
-        }
-        if parent.entries.contains_key(&key.text) {
-            return Err(duplicate(&key));
-        }
-        parent.entries.insert(
-            key.text,
-            Entry {
-                key_span: key.span,
-                item,
-            },
-        );
-        Ok(())
     }
 
     fn on_scalar(&self, event: Event) -> Result<Item, TomlError>
@@ -563,7 +449,9 @@ impl<'a> Builder<'a> {
                 _ => break,
             }
         }
-        // Already set; said again so that the contract sees it after the loop.
+        // Both are set already; they are said again so that the contract sees them
+        // after the loop, which only adds entries.
+        result.implicit = false;
         result.inline = true;
         Ok(Item {
             span: Span::new(open.span.start, close_span.end),
@@ -571,17 +459,23 @@ impl<'a> Builder<'a> {
         })
     }
 
-    fn document(&mut self) -> Result<(), TomlError>
+    /// The root table of the document. The tables that headers name are filled one
+    /// at a time in `current_table`, and put in place by the next header or the end.
+    fn document(&mut self) -> Result<Table, TomlError>
         ensures kept {
             (self.old.at ≤ self.new.at) × (self.new.events.now ≡ self.old.events.now)
         }
+        ensures shape { (root : _) → result ≡ Ok root → specs.TableShape 0 root }
     {
+        let mut root = Table::default();
+        let mut current_table = Table::default();
+        let mut current_header: Option<Header> = None;
         while let Some(event) = self.next() {
             match event.kind {
                 EventKind::StdTableOpen | EventKind::ArrayTableOpen => {
-                    self.finish_table()?;
+                    finish_table(&mut root, &mut current_table, &mut current_header)?;
                     let header = self.on_table(event)?;
-                    self.start_table(header)?;
+                    start_table(&mut root, &mut current_table, &mut current_header, header)?;
                 }
                 EventKind::SimpleKey => {
                     let (path, key) = self.on_key(event)?;
@@ -600,13 +494,183 @@ impl<'a> Builder<'a> {
                         let _ = self.next();
                     }
                     let item = self.value(0)?;
-                    self.capture_key_value(&path, key, item)?;
+                    capture_key_value(&mut current_table, &path, key, item)?;
                 }
                 _ => {}
             }
         }
-        self.finish_table()
+        finish_table(&mut root, &mut current_table, &mut current_header)?;
+        Ok(root)
     }
+}
+
+/// `[key]` closed: its table goes under `key` in `parent`.
+fn put_table(parent: &mut Table, key: Key, span: Span, table: Table)
+    ensures shape {
+        (p : ℕ) → specs.TableShape p parent.old → specs.TableShape (suc p) table → specs.TableShape p parent.new
+    }
+{
+    parent.entries.insert(
+        key.text,
+        Entry {
+            key_span: key.span,
+            item: Item {
+                span,
+                value: Value::Table(table),
+            },
+        },
+    );
+}
+
+/// `[[key]]` closed: its table goes at the end of the array of tables under `key`.
+fn push_array_table(parent: &mut Table, key: Key, span: Span, table: Table) -> Result<(), TomlError>
+    ensures shape {
+        (p : ℕ) → result ≡ Ok tt → p < 80 → specs.TableShape p parent.old → specs.TableShape (suc p) table
+        → specs.TableShape p parent.new
+    }
+{
+    if !parent.entries.contains_key(&key.text) {
+        parent.entries.insert(
+            key.text.clone(),
+            Entry {
+                key_span: key.span,
+                item: Item {
+                    span,
+                    value: Value::Array(Array {
+                        items: Vec::new(),
+                        of_tables: true,
+                    }),
+                },
+            },
+        );
+    }
+    match parent.entries.get_mut(&key.text) {
+        Some(entry) => match &mut entry.item.value {
+            Value::Array(array) => {
+                if !array.of_tables {
+                    return Err(duplicate(&key));
+                }
+                array.items.push(Item {
+                    span,
+                    value: Value::Table(table),
+                });
+            }
+            _ => return Err(duplicate(&key)),
+        },
+        None => return Err(duplicate(&key)),
+    }
+    Ok(())
+}
+
+/// The table that a dotted key made under `key`, which `[key]` now writes, taken out
+/// of `parent`. A table that the header may not write is a duplicate.
+fn take_implicit(parent: &mut Table, key: &Key) -> Result<Option<Table>, TomlError>
+    ensures shape {
+        (p : ℕ) (taken : _) → result ≡ Ok taken → specs.TableShape p parent.old
+        → specs.TableShape p parent.new × specs.TakenFits (suc p) taken
+    }
+{
+    let mut old = match parent.entries.remove(&key.text) {
+        Some(old) => old,
+        None => return Ok(None),
+    };
+    match &mut old.item.value {
+        Value::Table(table) => {
+            if table.implicit && !table.dotted {
+                table.implicit = false;
+                Ok(Some(std::mem::replace(table, Table::default())))
+            } else {
+                Err(duplicate(key))
+            }
+        }
+        _ => Err(duplicate(key)),
+    }
+}
+
+/// Puts the table that the last header wrote in place, and starts over with an empty
+/// one for the root's key-value lines or the next header's.
+fn finish_table(
+    root: &mut Table,
+    current_table: &mut Table,
+    current_header: &mut Option<Header>,
+) -> Result<(), TomlError>
+    ensures shape {
+        result ≡ Ok tt → specs.TableShape 0 root.old → specs.header_level current_header.old ≤ 80
+        → specs.TableShape (specs.header_level current_header.old) current_table.old
+        → specs.TableShape 0 root.new × (current_header.new ≡ None) × (current_table.new ≡ specs.empty_table)
+    }
+{
+    let previous = std::mem::replace(current_table, Table::default());
+    let header = match current_header.take() {
+        Some(header) => header,
+        None => {
+            *root = previous;
+            return Ok(());
+        }
+    };
+    let key = match header.key {
+        Some(key) => key,
+        None => return Ok(()),
+    };
+    let parent = descend_path(root, &header.path, false)?;
+    if header.is_array {
+        push_array_table(parent, key, header.span, previous)
+    } else {
+        put_table(parent, key, header.span, previous);
+        Ok(())
+    }
+}
+
+/// Starts the table that `header` writes: the implicit table already there for
+/// `[key]`, if any, or an empty one.
+fn start_table(
+    root: &mut Table,
+    current_table: &mut Table,
+    current_header: &mut Option<Header>,
+    header: Header,
+) -> Result<(), TomlError>
+    ensures shape {
+        result ≡ Ok tt → specs.TableShape 0 root.old → current_table.old ≡ specs.empty_table
+        → length header.path < 80
+        → specs.TableShape 0 root.new × (current_header.new ≡ Some header)
+          × specs.TableShape (suc (length header.path)) current_table.new
+    }
+{
+    if !header.is_array {
+        let parent = descend_path(root, &header.path, false)?;
+        if let Some(key) = &header.key {
+            if let Some(table) = take_implicit(parent, key)? {
+                *current_table = table;
+            }
+        }
+    }
+    *current_header = Some(header);
+    Ok(())
+}
+
+/// A key-value line: `item` goes under `path`, `key` in the table being written.
+fn capture_key_value(table: &mut Table, path: &[Key], key: Key, item: Item) -> Result<(), TomlError>
+    ensures shape {
+        (h : ℕ) → result ≡ Ok tt → h ≤ 80 → length path.now < 80 → specs.TableShape h table.old
+        → specs.ItemWritten specs.value_limit item → specs.TableShape h table.new
+    }
+{
+    let dotted = !path.is_empty();
+    let parent = descend_path(table, path, dotted)?;
+    if dotted && !parent.implicit {
+        return Err(duplicate(&key));
+    }
+    if parent.entries.contains_key(&key.text) {
+        return Err(duplicate(&key));
+    }
+    parent.entries.insert(
+        key.text,
+        Entry {
+            key_span: key.span,
+            item,
+        },
+    );
+    Ok(())
 }
 
 /// The most tables and arrays, the root included, on one path from the root table down
@@ -678,15 +742,6 @@ pub fn parse(input: &str) -> Result<Table, TomlError>
         input,
         events: &events,
         at: 0,
-        root: Table::default(),
-        current_table: Table::default(),
-        current_header: None,
     };
-    builder.document()?;
-    // The builder cannot go deeper (see `TABLE_DEPTH_LIMIT`), so this refuses nothing
-    // the twin accepts. It makes the depth a proved fact about the result.
-    if !table_within(&builder.root, TABLE_DEPTH_LIMIT) {
-        return Err(TomlError::custom("recursion limit".to_string(), None));
-    }
-    Ok(builder.root)
+    builder.document()
 }
