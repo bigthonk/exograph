@@ -34,6 +34,7 @@ pub fn inflate(input: &[u8], out: &mut [u8]) -> Result<(usize, usize), Error>
         ]
     }
     ensures twin { Inflates input.now out.new result }
+    ensures same_length { length out.new ≡ length out.old }
 {
     let mut bits = Bits::at(0);
     let mut end = 0;

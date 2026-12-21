@@ -386,6 +386,7 @@ fn length_symbol(len: usize) -> usize
         × len - get_or types.tables-LENGTH_BASES result 0
           < 2 ^ get_or types.tables-LENGTH_EXTRAS result 0
     }
+    ensures last { len ≡ 258 → result ≡ 28 }
 {
     let mut symbol = LENGTH_BASES.len() - 1;
     while symbol > 0 && LENGTH_BASES[symbol] > len {

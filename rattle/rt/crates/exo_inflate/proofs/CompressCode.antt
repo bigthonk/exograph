@@ -1,0 +1,158 @@
+-- The goal of `compress` (src/lib.rt): its bytes are a zlib stream for the data (RFC 1950),
+-- its two header bytes, `deflate`'s stream (proved to decode to the data) and the data's
+-- Adler-32. Then the round trip over the functions' own contracts: each encoder's claim
+-- and a decoder's `twin` give the data back (`compress-then-decompress` and the others
+-- at the end of the file).
+
+from RattleGenerated.Prelude use Bool, ThisTarget, false, true
+mod CompressCode {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.exo_inflate_rt.crate.needs {𝓁} as needs
+from Rattle.exo_inflate_rt.contracts use
+    compress-ensures-round_trip, decompress-ensures-same_length, decompress-ensures-twin,
+    deflate-deflate-ensures-decodes, inflate-inflate-ensures-same_length, inflate-inflate-ensures-twin,
+    compress_to_vec-ensures-round_trip, decompress_to_vec-ensures-twin, decompress_prefix-ensures-same_length,
+    decompress_prefix-ensures-twin, decompress_prefix_to_vec-ensures-twin
+from Rattle.exo_inflate_rt.crate.proofs.RoundTrip use
+    decompress-round-trip, decompress_prefix-round-trip, decompress_prefix_to_vec-round-trip,
+    decompress_to_vec-round-trip, inflate-round-trip
+from Rattle.exo_inflate_rt.types use Error
+from RattleGenerated.Prelude use Err, Ok, Result
+from Rattle.core.specs.Numbers.Bits use big_endian as be
+from Rattle.exo_inflate_rt.crate.proofs.Header use then-some
+from Rattle.exo_inflate_rt.crate.proofs.Stores use lent-take
+from Rattle.exo_inflate_rt.crate.proofs.Zlib use check-ok, decode-whole, stream-pass
+from Rattle.exo_inflate_rt.specs.Bounds use is_header
+from Rattle.exo_inflate_rt.specs.Encoder use Compresses, Deflates
+from Rattle.exo_inflate_rt.specs.Zlib use big_endian, decode, stream, trailer
+from native.List use drop, drop_left, drop_of_length-le, length, set, take, take-append_of_le, take_of_length-le
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- `to_be_bytes` gives RFC 1950's trailer
+pub same-trailer : (v : ℕ) → be 4 v ≡ big_endian 4 v
+same-trailer v = refl
+
+-- the two header bytes that `compress` sets
+pub head-set : (h : List ℕ) (a b : ℕ) → 2 ≤ length h → set (set (take 2 h) 0 a) 1 b ≡ a ∷ b ∷ []
+head-set [] a b l = absurd (omega l)
+head-set (_ ∷ []) a b l = absurd (omega l)
+head-set (x ∷ y ∷ t) a b l = refl
+
+pub take-two : (a b k : ℕ) (t : List ℕ) → take (2 + k) (a ∷ b ∷ t) ≡ a ∷ b ∷ take k t
+take-two a b k t = let e : 2 + k ≡ suc (suc k) = omega in rw e refl
+
+-- two header bytes, deflate data and the data's Adler-32: a zlib stream for the data
+pub zlib-stream : (xs body : List ℕ) (f : ℕ) → is_header 120 f ≡ true → Deflates xs body
+    → Compresses xs (120 ∷ f ∷ (body ++ trailer xs))
+zlib-stream xs body f h d =
+    let w = 120 ∷ f ∷ (body ++ trailer xs) in
+    let t = trailer xs in
+    let four : length t ≡ 4 = refl in
+    let reads : (rest : List ℕ) → stream (w ++ rest) ≡ some (xs, rest) = λ rest.
+      let s : w ++ rest ≡ 120 ∷ f ∷ (body ++ (t ++ rest)) =
+        ap (λ b. 120 ∷ f ∷ b) (append_assoc body t rest) in
+      let front : take 4 (t ++ rest) ≡ t =
+        take-append_of_le 4 t rest (omega four) ∙ take_of_length-le t {i = 4} (omega four) in
+      let back : drop 4 (t ++ rest) ≡ rest = drop_left t rest in
+      rw back (stream-pass s h ∙ then-some (d (t ++ rest)) ∙ check-ok xs (t ++ rest) front) in
+    let whole : decode (w ++ []) ≡ some xs =
+      decode-whole {k = length (w ++ [])}
+        (reads [] ∙ ap (λ r. some (xs, r)) (sym (drop_of_length-le (w ++ []) {i = length (w ++ [])} omega))) refl in
+    (reads, ap decode (sym (append-nil w)) ∙ whole)
+
+pub compress-returns-clause-round_trip : needs.compress-returns-clause-round_trip-goal
+compress-returns-clause-round_trip known eight =
+    let xs = known.args.data.now in
+    let L = known.deflate-len.result in
+    let body1 = known.borrow-deflate.new in
+    let body2 = known.borrow-index.new in
+    let head = known.split_at_mut-head.result.0 in
+    let f = known.flg-head.result in
+    let room : L + 4 ≤ length body1 =
+      omega (known.if-len-lt4.is, known.len-else-len-eq0.ensures.value) in
+    let idx : known.index.result.new ≡ trailer xs =
+      known.copy_from_slice.ensures.value ∙ known.to_be_bytes.ensures.value
+        ∙ ap (be 4) known.adler32.ensures.value in
+    let lent = rw idx at known.index.ensures.value.1 in
+    let tail : take (L + 4) body2 ≡ take L body1 ++ trailer xs =
+      ap (take (L + 4)) lent ∙ lent-take body1 (trailer xs) L (L + 4) omega room omega in
+    let long : 2 ≤ length known.args.out.old =
+      omega (known.compress_bound.ensures.least, known.if-len-compress_bound.is, known.len.ensures.value) in
+    let hd : head.new ≡ 120 ∷ f ∷ [] =
+      known.end-head ∙ rw known.split_at_mut-head.ensures.front (head-set known.args.out.old 120 f long) in
+    let out : known.args.out.new ≡ 120 ∷ f ∷ body2 =
+      known.end-out ∙ known.split_at_mut-head.ensures.writes_back ∙ rw (hd, known.end-body) refl in
+    let n : 2 + L + 4 ≡ 2 + (L + 4) = omega in
+    let wrote : take (2 + L + 4) known.args.out.new ≡ 120 ∷ f ∷ (take L body1 ++ trailer xs) =
+      rw (out, n, take-two 120 f (L + 4) body2, tail) refl in
+    let two : 2 ≤ L =
+      elim known.deflate-len.ensures.zero_or_stream [
+        | inl z ↦ absurd (known.if-len-eq0.is z)
+        | inr t ↦ t
+      ] in
+    rw wrote (zlib-stream xs (take L body1) f known.flg-head.ensures.header (known.deflate-len.ensures.decodes two))
+
+-- The round trip over the two functions' contracts: when `compress` gives `n` (nonzero),
+-- `decompress` of the first `n` bytes it wrote, into an `out` at least as long as the
+-- data, gives `Ok (length data)` with the data at the start of `out`.
+pub compress-then-decompress : (c1 c2 : _) (src level packed n stream out r : _)
+    → compress-ensures-round_trip {𝓁} record {} c1 src level packed n
+    → decompress-ensures-twin {𝓁} record {} c2 stream out r
+    → decompress-ensures-same_length {𝓁} record {} c2 stream out r
+    → 8 ≤ n → stream.now ≡ take n packed.new → length src.now ≤ length out.old
+    → (r ≡ Ok (length src.now)) × (take (length src.now) out.new ≡ src.now)
+compress-then-decompress c1 c2 src level packed n stream out r rt twin same eight cut room =
+    let c : Compresses src.now stream.now = rw (sym cut) at (rt eight) in
+    let fits : length src.now ≤ length out.new = omega (room, same) in
+    decompress-round-trip {out = out.new} r c fits twin
+
+-- The same for `deflate` and `inflate`, with any bytes `rest` after the stream: `inflate`
+-- gives `Ok k` with the data at the start of `out`, and reads exactly the stream.
+pub deflate-then-inflate : (c1 c2 : _) (src level packed n input out r : _) (rest : List ℕ)
+    → deflate-deflate-ensures-decodes {𝓁} record {} c1 src level packed n
+    → inflate-inflate-ensures-twin {𝓁} record {} c2 input out r
+    → inflate-inflate-ensures-same_length {𝓁} record {} c2 input out r
+    → 2 ≤ n → input.now ≡ take n packed.new ++ rest → length src.now ≤ length out.old
+    → (k : ℕ × ℕ) × (r ≡ Ok k) × (k.0 ≡ length src.now) × (take k.0 out.new ≡ src.now)
+        × (drop k.1 input.now ≡ rest) × (k.1 ≡ length (take n packed.new))
+deflate-then-inflate c1 c2 src level packed n input out r rest rt twin same two cut room =
+    let fits : length src.now ≤ length out.new = omega (room, same) in
+    rw cut (inflate-round-trip {out = out.new} r (rt two) fits (rw cut at twin))
+
+-- `decompress_prefix` of the first `n` bytes that `compress` wrote, with any bytes `rest`
+-- after them, reads exactly the stream and gives the data.
+pub compress-then-decompress_prefix : (c1 c2 : _) (src level packed n input out r : _) (rest : List ℕ)
+    → compress-ensures-round_trip {𝓁} record {} c1 src level packed n
+    → decompress_prefix-ensures-twin {𝓁} record {} c2 input out r
+    → decompress_prefix-ensures-same_length {𝓁} record {} c2 input out r
+    → 8 ≤ n → input.now ≡ take n packed.new ++ rest → length src.now ≤ length out.old
+    → (k : ℕ × ℕ) × (r ≡ Ok k) × (k.0 ≡ length src.now) × (take k.0 out.new ≡ src.now)
+        × (drop k.1 input.now ≡ rest) × (k.1 ≡ length (take n packed.new))
+compress-then-decompress_prefix c1 c2 src level packed n input out r rest rt twin same eight cut room =
+    let fits : length src.now ≤ length out.new = omega (room, same) in
+    rw cut (decompress_prefix-round-trip {out = out.new} r (rt eight) fits (rw cut at twin))
+
+-- `decompress_to_vec` of the vector that `compress_to_vec` gave, under a `limit` at least
+-- the data's length, gives `Ok data`.
+pub compress_to_vec-then-decompress_to_vec : (c1 c2 : _) (src level v stream limit r : _)
+    → compress_to_vec-ensures-round_trip {𝓁} record {} c1 src level v
+    → decompress_to_vec-ensures-twin {𝓁} record {} c2 stream limit r
+    → 8 ≤ length v → stream.now ≡ v → length src.now ≤ limit
+    → r ≡ Ok src.now
+compress_to_vec-then-decompress_to_vec c1 c2 src level v stream limit r rt twin eight cut room =
+    let c : Compresses src.now stream.now = rw (sym cut) at (rt eight) in
+    decompress_to_vec-round-trip r c room twin
+
+-- `decompress_prefix_to_vec` of that vector, with any bytes `rest` after it, under a
+-- `limit` at least the data's length, gives `Ok (data, k)` and reads exactly the vector.
+pub compress_to_vec-then-decompress_prefix_to_vec : (c1 c2 : _) (src level v input limit r : _) (rest : List ℕ)
+    → compress_to_vec-ensures-round_trip {𝓁} record {} c1 src level v
+    → decompress_prefix_to_vec-ensures-twin {𝓁} record {} c2 input limit r
+    → 8 ≤ length v → input.now ≡ v ++ rest → length src.now ≤ limit
+    → (k : ℕ) × (r ≡ Ok (src.now, k)) × (drop k input.now ≡ rest) × (k ≡ length v)
+compress_to_vec-then-decompress_prefix_to_vec c1 c2 src level v input limit r rest rt twin eight cut room =
+    rw cut (decompress_prefix_to_vec-round-trip r (rt eight) room (rw cut at twin))

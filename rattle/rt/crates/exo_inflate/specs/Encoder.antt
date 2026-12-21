@@ -1,9 +1,11 @@
--- What the encoders write (RFC 1951), and the claim that a stream decodes to its input.
+-- What the encoders write (RFC 1951), and the claims that a deflate stream (`Deflates`) and
+-- a zlib stream (`Compresses`, RFC 1950) decode to their input.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌
 from Rattle.exo_inflate_rt.specs.Bits use bits, lsb
 from Rattle.exo_inflate_rt.specs.Deflate use fixed_distances, fixed_lengths, inflate, next_symbol
 from Rattle.exo_inflate_rt.specs.Parser use again, if◌then◌else◌, ◌≤?◌
+from Rattle.exo_inflate_rt.specs.Zlib use decode, stream
 from native.List use drop, length, take
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use some
@@ -13,6 +15,15 @@ from std.Path use ◌≡◌
 -- of Rattle's verified zlib (examples/zlib/common/specs/Claims.antt).
 abbrev pub Deflates : (content stream : List ℕ) → Type 0
 Deflates content stream = (rest : List ℕ) → inflate (stream ++ rest) ≡ some (content, rest)
+
+-- `zlib` is a zlib stream (RFC 1950, as this crate's spec reads it; NOTES.md lists where
+-- the spec departs from the RFC text) for `content`: whatever bytes follow it, the spec's
+-- reader gives `content` and leaves them, and on its own it decodes to `content`, which
+-- is what `decompress` is checked against (`specs.Decodes`). The second follows from the
+-- first, with no bytes after it; it is stated for the decoders that read whole streams.
+abbrev pub Compresses : (content zlib : List ℕ) → Type 0
+Compresses content zlib =
+    ((rest : List ℕ) → stream (zlib ++ rest) ≡ some (content, rest)) × (decode zlib ≡ some content)
 
 -- ---- stored blocks (3.2.4)
 

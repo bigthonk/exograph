@@ -1,0 +1,148 @@
+-- The round trip, stated against the decoders' contracts (specs/Claims.antt). On a stream
+-- that `compress` wrote (`Compresses`), `decompress`, `decompress_prefix`,
+-- `decompress_to_vec` and `decompress_prefix_to_vec` give back the data, never say
+-- `Invalid`, and say `TooSmall` only when `out` (or `limit`) is shorter than the data;
+-- so, given the room, they give the data. `inflate` does the same on what `deflate`
+-- wrote (`Deflates`). `out` is the buffer as the decoder left it (`out.new` in its
+-- contract); `inflate`, `decompress` and `decompress_prefix` ensure `same_length`, so its
+-- length is that of the buffer passed in. proofs/CompressCode.antt applies these to the
+-- encoders' and decoders' contracts (`compress-then-decompress`, `deflate-then-inflate`).
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Rattle.exo_inflate_rt.specs.Claims use Decodes, DecodesPrefix, DecodesPrefixUnder, DecodesUnder, Inflates
+from Rattle.exo_inflate_rt.specs.Encoder use Compresses, Deflates
+from Rattle.exo_inflate_rt.types use Error
+from RattleGenerated.Prelude use Err, Ok, Result
+from native.List use drop, length, length-append, length-drop, length-take_of_le, take
+from std.List use List, [], ◌++◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- `decompress`
+pub decompress-ok : {xs s out : List ℕ} {n : ℕ} → Compresses xs s → Decodes s out (Ok n) → take n out ≡ xs
+decompress-ok {xs = xs} {out = out} {n = n} c d = let e : xs ≡ take n out = cc (sym c.1 ∙ d.0) in sym e
+
+pub decompress-valid : {xs s out : List ℕ} → Compresses xs s → Decodes s out (Err Error.Invalid) → ⊥
+decompress-valid c d = cc (sym c.1 ∙ d)
+
+pub decompress-room : {xs s out : List ℕ} → Compresses xs s → Decodes s out (Err Error.TooSmall)
+    → length out < length xs
+decompress-room {xs = xs} c d = d xs c.1
+
+-- `decompress_prefix`, with any bytes after the stream
+pub decompress_prefix-ok : {xs s rest out : List ℕ} {n : ℕ × ℕ} → Compresses xs s
+    → DecodesPrefix (s ++ rest) out (Ok n) → (take n.0 out ≡ xs) × (drop n.1 (s ++ rest) ≡ rest)
+decompress_prefix-ok {xs = xs} {s = s} {rest = rest} {out = out} {n = n} c d =
+    let e : xs ≡ take n.0 out = cc (sym (c.0 rest) ∙ d.0) in
+    let f : rest ≡ drop n.1 (s ++ rest) = cc (sym (c.0 rest) ∙ d.0) in
+    (sym e, sym f)
+
+pub decompress_prefix-valid : {xs s rest out : List ℕ} → Compresses xs s
+    → DecodesPrefix (s ++ rest) out (Err Error.Invalid) → ⊥
+decompress_prefix-valid {rest = rest} c d = cc (sym (c.0 rest) ∙ d)
+
+pub decompress_prefix-room : {xs s rest out : List ℕ} → Compresses xs s
+    → DecodesPrefix (s ++ rest) out (Err Error.TooSmall) → length out < length xs
+decompress_prefix-room {xs = xs} {rest = rest} c d = d (xs, rest) (c.0 rest)
+
+-- `decompress_to_vec` and `decompress_prefix_to_vec`, under `limit` bytes
+pub decompress_to_vec-ok : {xs s r : List ℕ} {limit : ℕ} → Compresses xs s → DecodesUnder s limit (Ok r) → r ≡ xs
+decompress_to_vec-ok {xs = xs} {r = r} c d = let e : xs ≡ r = cc (sym c.1 ∙ d.0) in sym e
+
+pub decompress_to_vec-valid : {xs s : List ℕ} {limit : ℕ} → Compresses xs s
+    → DecodesUnder s limit (Err Error.Invalid) → ⊥
+decompress_to_vec-valid c d = cc (sym c.1 ∙ d)
+
+pub decompress_to_vec-room : {xs s : List ℕ} {limit : ℕ} → Compresses xs s
+    → DecodesUnder s limit (Err Error.TooSmall) → limit < length xs
+decompress_to_vec-room {xs = xs} c d = d xs c.1
+
+pub decompress_prefix_to_vec-ok : {xs s rest : List ℕ} {limit : ℕ} {r : List ℕ × ℕ} → Compresses xs s
+    → DecodesPrefixUnder (s ++ rest) limit (Ok r) → (r.0 ≡ xs) × (drop r.1 (s ++ rest) ≡ rest)
+decompress_prefix_to_vec-ok {xs = xs} {s = s} {rest = rest} {r = r} c d =
+    let e : xs ≡ r.0 = cc (sym (c.0 rest) ∙ d.0) in
+    let f : rest ≡ drop r.1 (s ++ rest) = cc (sym (c.0 rest) ∙ d.0) in
+    (sym e, sym f)
+
+pub decompress_prefix_to_vec-valid : {xs s rest : List ℕ} {limit : ℕ} → Compresses xs s
+    → DecodesPrefixUnder (s ++ rest) limit (Err Error.Invalid) → ⊥
+decompress_prefix_to_vec-valid {rest = rest} c d = cc (sym (c.0 rest) ∙ d)
+
+pub decompress_prefix_to_vec-room : {xs s rest : List ℕ} {limit : ℕ} → Compresses xs s
+    → DecodesPrefixUnder (s ++ rest) limit (Err Error.TooSmall) → limit < length xs
+decompress_prefix_to_vec-room {xs = xs} {rest = rest} c d = d (xs, rest) (c.0 rest)
+
+-- `inflate`, on what `deflate` wrote
+pub inflate-ok : {xs s rest out : List ℕ} {n : ℕ × ℕ} → Deflates xs s
+    → Inflates (s ++ rest) out (Ok n) → (take n.0 out ≡ xs) × (drop n.1 (s ++ rest) ≡ rest)
+inflate-ok {xs = xs} {s = s} {rest = rest} {out = out} {n = n} c d =
+    let e : xs ≡ take n.0 out = cc (sym (c rest) ∙ d.0) in
+    let f : rest ≡ drop n.1 (s ++ rest) = cc (sym (c rest) ∙ d.0) in
+    (sym e, sym f)
+
+pub inflate-valid : {xs s rest out : List ℕ} → Deflates xs s → Inflates (s ++ rest) out (Err Error.Invalid) → ⊥
+inflate-valid {rest = rest} c d = cc (sym (c rest) ∙ d)
+
+pub inflate-room : {xs s rest out : List ℕ} → Deflates xs s → Inflates (s ++ rest) out (Err Error.TooSmall)
+    → length out < length xs
+inflate-room {xs = xs} {rest = rest} c d = d (xs, rest) (c rest)
+
+-- ---- Given the room, the data
+
+-- what is left after the stream is what followed it, so the count read is the stream's
+read-count : (s rest : List ℕ) (k : ℕ) → k ≤ length (s ++ rest) → drop k (s ++ rest) ≡ rest → k ≡ length s
+read-count s rest k le left = omega (ap length left, length-drop k (s ++ rest), length-append s rest, le)
+
+-- `decompress` gives `Ok (length data)`, and the data at the start of `out`.
+pub decompress-round-trip : {xs s out : List ℕ} (r : Result ℕ Error) → Compresses xs s → length xs ≤ length out
+    → Decodes s out r → (r ≡ Ok (length xs)) × (take (length xs) out ≡ xs)
+decompress-round-trip {xs = xs} {out = out} (Ok n) c room d =
+    let got : take n out ≡ xs = decompress-ok c d in
+    let len : length xs ≡ n = sym (ap length got) ∙ length-take_of_le n out d.1 in
+    rw len (refl, got)
+decompress-round-trip (Err Error.Invalid) c room d = absurd (cc (sym c.1 ∙ d))
+decompress-round-trip (Err Error.TooSmall) c room d = absurd (omega (decompress-room c d, room))
+
+-- `decompress_to_vec` gives `Ok data`.
+pub decompress_to_vec-round-trip : {xs s : List ℕ} {limit : ℕ} (r : Result (List ℕ) Error) → Compresses xs s
+    → length xs ≤ limit → DecodesUnder s limit r → r ≡ Ok xs
+decompress_to_vec-round-trip (Ok y) c room d = rw (decompress_to_vec-ok c d) refl
+decompress_to_vec-round-trip (Err Error.Invalid) c room d = absurd (cc (sym c.1 ∙ d))
+decompress_to_vec-round-trip (Err Error.TooSmall) c room d = absurd (omega (decompress_to_vec-room c d, room))
+
+-- `decompress_prefix` gives `Ok n`, with the data at the start of `out`, and leaves the
+-- bytes after the stream: it reads exactly the stream.
+pub decompress_prefix-round-trip : {xs s rest out : List ℕ} (r : Result (ℕ × ℕ) Error) → Compresses xs s
+    → length xs ≤ length out → DecodesPrefix (s ++ rest) out r
+    → (n : ℕ × ℕ) × (r ≡ Ok n) × (n.0 ≡ length xs) × (take n.0 out ≡ xs)
+        × (drop n.1 (s ++ rest) ≡ rest) × (n.1 ≡ length s)
+decompress_prefix-round-trip {xs = xs} {s = s} {rest = rest} {out = out} (Ok n) c room d =
+    let got = decompress_prefix-ok c d in
+    let len : n.0 ≡ length xs = sym (length-take_of_le n.0 out d.1) ∙ ap length got.0 in
+    (n, refl, len, got.0, got.1, read-count s rest n.1 d.2 got.1)
+decompress_prefix-round-trip {rest = rest} (Err Error.Invalid) c room d = absurd (cc (sym (c.0 rest) ∙ d))
+decompress_prefix-round-trip (Err Error.TooSmall) c room d = absurd (omega (decompress_prefix-room c d, room))
+
+-- `decompress_prefix_to_vec` gives `Ok (data, n)` and reads exactly the stream.
+pub decompress_prefix_to_vec-round-trip : {xs s rest : List ℕ} {limit : ℕ} (r : Result (List ℕ × ℕ) Error)
+    → Compresses xs s → length xs ≤ limit → DecodesPrefixUnder (s ++ rest) limit r
+    → (n : ℕ) × (r ≡ Ok (xs, n)) × (drop n (s ++ rest) ≡ rest) × (n ≡ length s)
+decompress_prefix_to_vec-round-trip {s = s} {rest = rest} (Ok y) c room d =
+    let got = decompress_prefix_to_vec-ok c d in (y.1, rw got.0 refl, got.1, read-count s rest y.1 d.2 got.1)
+decompress_prefix_to_vec-round-trip {rest = rest} (Err Error.Invalid) c room d =
+    absurd (cc (sym (c.0 rest) ∙ d))
+decompress_prefix_to_vec-round-trip (Err Error.TooSmall) c room d =
+    absurd (omega (decompress_prefix_to_vec-room c d, room))
+
+-- `inflate`, on what `deflate` wrote, gives `Ok n`, with the data at the start of `out`,
+-- and reads exactly the stream.
+pub inflate-round-trip : {xs s rest out : List ℕ} (r : Result (ℕ × ℕ) Error) → Deflates xs s
+    → length xs ≤ length out → Inflates (s ++ rest) out r
+    → (n : ℕ × ℕ) × (r ≡ Ok n) × (n.0 ≡ length xs) × (take n.0 out ≡ xs)
+        × (drop n.1 (s ++ rest) ≡ rest) × (n.1 ≡ length s)
+inflate-round-trip {xs = xs} {s = s} {rest = rest} {out = out} (Ok n) c room d =
+    let got = inflate-ok c d in
+    let len : n.0 ≡ length xs = sym (length-take_of_le n.0 out d.1) ∙ ap length got.0 in
+    (n, refl, len, got.0, got.1, read-count s rest n.1 d.2 got.1)
+inflate-round-trip {rest = rest} (Err Error.Invalid) c room d = absurd (cc (sym (c rest) ∙ d))
+inflate-round-trip (Err Error.TooSmall) c room d = absurd (omega (inflate-room c d, room))
