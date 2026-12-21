@@ -6,7 +6,7 @@
 //! every command line, and its contract says it returns what its twin
 //! `specs.route` gives (`specs/Exograph.antt`).
 
-/// A command that `exo_cli` runs: the first word, or `credential` and the second.
+/// A command that `exo_cli_rt` runs: the first word, or `credential` and the second.
 #[derive(Clone, Copy, Drop, Debug)]
 pub enum Word {
     Init,
