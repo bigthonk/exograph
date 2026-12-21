@@ -15,7 +15,7 @@ use crate::class::ClassSet;
 use crate::hir::{Hir, Look};
 use crate::ranges::in_ranges;
 
-ghost { from native.List use set };
+ghost { from native.List use get_elem?, set };
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Inst {
@@ -55,29 +55,32 @@ pub(crate) struct Program {
 pub(crate) struct TooBig;
 
 /// Compiles the tree `hir` of a lowered pattern, whose classes are `classes`, into a
-/// program of at most `limit` instructions.
+/// program of at most `limit` instructions. The program is read back against the tree
+/// before it is returned (`reads_back`), which proves that it matches only what the
+/// tree means (`specs.CompiledFrom`); the code that `emit_hir` makes always reads back,
+/// and if it did not, `compile` would refuse the pattern as too big.
 #[total]
 pub(crate) fn compile(hir: &Hir, classes: Vec<ClassSet>, limit: usize) -> Result<Program, TooBig>
     ensures program { elim result [ Ok p ↦ specs.Compiled limit p.insts | Err _ ↦ ⊤ ] }
+    ensures compiled { elim result [ Ok p ↦ specs.CompiledFrom hir.now p | Err _ ↦ ⊤ ] }
 {
     let mut compiler = Compiler {
         insts: Vec::new(),
         limit,
     };
     compiler.emit_hir(hir)?;
+    let end = compiler.here();
     compiler.emit(Inst::Match)?;
     let insts = compiler.insts;
+    if !reads_back(&insts, hir, end) {
+        return Err(TooBig);
+    }
     let first_bytes = first_bytes(&insts, &classes);
     let anchored_start = match insts.first() {
         Some(Inst::Look(Look::Start)) => true,
         _ => false,
     };
-    let mut ascii: Vec<bool> = Vec::new();
-    for set in &classes {
-        for code in 0..128u32 {
-            ascii.push(in_ranges(&set.ranges, code));
-        }
-    }
+    let ascii = ascii_table(&classes);
     Ok(Program {
         insts,
         classes,
@@ -85,6 +88,21 @@ pub(crate) fn compile(hir: &Hir, classes: Vec<ClassSet>, limit: usize) -> Result
         first_bytes,
         anchored_start,
     })
+}
+
+/// Membership of the ASCII characters in each class: entry `128 * index + c` for the
+/// character `c` and the class `classes[index]`.
+#[total]
+fn ascii_table(classes: &[ClassSet]) -> Vec<bool>
+    ensures table { specs.AsciiOk classes.now result }
+{
+    let mut ascii: Vec<bool> = Vec::new();
+    'sets: for index in 0..classes.len() {
+        'codes: for code in 0..128u32 {
+            ascii.push(in_ranges(&classes[index].ranges, code));
+        }
+    }
+    ascii
 }
 
 #[derive(Drop)]
@@ -401,4 +419,343 @@ fn first_bytes(insts: &[Inst], classes: &[ClassSet]) -> Vec<bool> {
         }
     }
     first
+}
+
+// ---- Reading the code back
+//
+// `compile` reads the program it built back against the tree: `check_hir` walks the
+// tree as `emit_hir` did, and accepts the instructions only if they are the code that
+// `emit_hir` makes for it. What it accepts is proved to match only what the tree means
+// (`specs.Frag`, with `specs.Means`), which is what the proof of the matcher's results
+// rests on. It accepts the code the compiler makes (the tests show it; no proof says
+// so), and it refuses the trees that the compiler would compile to something other
+// than what they mean (an alternation with no branch, a repetition with `min > max`),
+// which the lowering never builds.
+
+/// The instruction at `at`, if there is one.
+#[total]
+fn inst_at(insts: &[Inst], at: usize) -> Option<Inst>
+    ensures { result ≡ get_elem? insts.now at }
+{
+    if at < insts.len() {
+        Some(insts[at])
+    } else {
+        None
+    }
+}
+
+/// The end of the instruction `Char(c)` at `at`, if it is there.
+#[total]
+fn check_char(insts: &[Inst], c: char, at: usize) -> Option<usize>
+    ensures read { (b : ℕ) → result ≡ Some b → (b ≡ at + 1) × specs.CharInst insts.now at c }
+{
+    match inst_at(insts, at) {
+        Some(Inst::Char(d)) => {
+            if d == c {
+                at.checked_add(1)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// The end of the instruction `Class(index)` at `at`, if it is there.
+#[total]
+fn check_class(insts: &[Inst], index: usize, at: usize) -> Option<usize>
+    ensures read { (b : ℕ) → result ≡ Some b → (b ≡ at + 1) × specs.ClassInst insts.now at index }
+{
+    match inst_at(insts, at) {
+        Some(Inst::Class(i)) => {
+            if i == index {
+                at.checked_add(1)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// The end of the instruction `Look(look)` at `at`, if it is there.
+#[total]
+fn check_look(insts: &[Inst], look: Look, at: usize) -> Option<usize>
+    ensures read { (b : ℕ) → result ≡ Some b → (b ≡ at + 1) × specs.LookInst insts.now at look }
+{
+    match inst_at(insts, at) {
+        Some(Inst::Look(l)) => {
+            if same_look(l, look) {
+                at.checked_add(1)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Whether the instruction at `at` is a split between `x` and `y`, in either order.
+#[total]
+fn is_fork(insts: &[Inst], at: usize, x: usize, y: usize) -> bool
+    ensures fork { result ≡ true → (inst : _) × (get_elem? insts.now at ≡ Some inst) × specs.forks x y inst }
+{
+    match inst_at(insts, at) {
+        Some(Inst::Split(first, second)) => (first == x && second == y) || (first == y && second == x),
+        _ => false,
+    }
+}
+
+/// Whether two assertions are the same.
+#[total]
+fn same_look(a: Look, b: Look) -> bool
+    ensures same { result ≡ true → a ≡ b }
+{
+    a == b
+}
+
+/// Where the code for `hir` that starts at `at` ends, if the instructions there are the
+/// code that `emit_hir` makes for it. The recursion is as deep as the tree.
+#[total]
+fn check_hir(insts: &[Inst], hir: &Hir, at: usize) -> Option<usize>
+    ensures frag { (b : ℕ) → result ≡ Some b → specs.Frag insts.now at b (specs.Means hir.now) }
+{
+    match hir {
+        Hir::Empty => Some(at),
+        Hir::Char(c) => check_char(insts, *c, at),
+        Hir::Class(index) => check_class(insts, *index, at),
+        Hir::Look(look) => check_look(insts, *look, at),
+        Hir::Capture { sub, .. } => check_hir(insts, sub, at),
+        Hir::Concat(parts) => check_concat(insts, parts, at),
+        Hir::Alt(branches) => check_alt(insts, branches, at),
+        Hir::Repeat {
+            min,
+            max,
+            greedy: _,
+            sub,
+        } => check_repeat(insts, *min, *max, sub, at),
+    }
+}
+
+/// `emit_concat`'s code: the parts one after the other.
+#[total]
+fn check_concat(insts: &[Inst], parts: &[Hir], at: usize) -> Option<usize>
+    ensures frag { (b : ℕ) → result ≡ Some b → specs.Frag insts.now at b (specs.InTurnL parts.now) }
+{
+    let mut pos = at;
+    'parts: for i in 0..parts.len() {
+        pos = check_hir(insts, &parts[i], pos)?;
+    }
+    Some(pos)
+}
+
+/// `emit_alt`'s code: for each branch but the last, a split into the branch or on to
+/// the next, and a jump from the end of the branch to the end of them all.
+#[total]
+fn check_alt(insts: &[Inst], branches: &[Hir], at: usize) -> Option<usize>
+    ensures frag { (b : ℕ) → result ≡ Some b → specs.Frag insts.now at b (specs.OneOfL branches.now) }
+{
+    let count = branches.len();
+    if count == 0 {
+        // No branch: matches nothing, and `emit_alt` makes no code, which matches the
+        // empty span.
+        return None;
+    }
+    if count == 1 {
+        return check_hir(insts, &branches[0], at);
+    }
+    // The end of them all: where the jump just before the first split's second target
+    // goes.
+    let end = match inst_at(insts, at) {
+        Some(Inst::Split(_, next)) => {
+            if next == 0 {
+                return None;
+            }
+            match inst_at(insts, next - 1) {
+                Some(Inst::Jump(end)) => end,
+                _ => return None,
+            }
+        }
+        _ => return None,
+    };
+    if end < at {
+        return None;
+    }
+    let mut pos = at;
+    'branches: for i in 0..count - 1 {
+        let body = pos.checked_add(1)?;
+        let next = match inst_at(insts, pos) {
+            Some(Inst::Split(first, next)) => {
+                if first != body {
+                    return None;
+                }
+                next
+            }
+            _ => return None,
+        };
+        let jump = check_hir(insts, &branches[i], body)?;
+        match inst_at(insts, jump) {
+            Some(Inst::Jump(target)) => {
+                if target != end {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+        let after = jump.checked_add(1)?;
+        if next != after || next > end {
+            return None;
+        }
+        pos = next;
+    }
+    let last = check_hir(insts, &branches[count - 1], pos)?;
+    if last != end {
+        return None;
+    }
+    Some(end)
+}
+
+/// `emit_repeat`'s and `emit_at_least`'s code for `sub{min,max}` (no upper bound for
+/// `None`).
+#[total]
+fn check_repeat(insts: &[Inst], min: u32, max: Option<u32>, sub: &Hir, at: usize) -> Option<usize>
+    ensures frag {
+        (b : ℕ) → result ≡ Some b → specs.Frag insts.now at b (specs.RepeatMeans min max sub.now)
+    }
+{
+    let max = match max {
+        Some(max) => max,
+        None => return check_at_least(insts, min, sub, at),
+    };
+    if min > max {
+        // Matches nothing, and `emit_repeat` makes `max` copies.
+        return None;
+    }
+    if max == 0 {
+        return Some(at);
+    }
+    // The first copy, after an exit if it is optional.
+    let body = if min == 0 { at.checked_add(1)? } else { at };
+    let first = check_hir(insts, sub, body)?;
+    if first == body {
+        // A body with no code: `emit_repeat` leaves no code at all.
+        return Some(at);
+    }
+    // Where every exit goes, if the copies all have the length of the first.
+    let width = first - body;
+    let optional = (max - min) as usize;
+    let end = (min as usize)
+        .checked_mul(width)?
+        .checked_add(optional.checked_mul(width.checked_add(1)?)?)?
+        .checked_add(at)?;
+    if first > end {
+        return None;
+    }
+    if min == 0 && !is_fork(insts, at, body, end) {
+        return None;
+    }
+    let mut pos = first;
+    'copies: for i in 1..max {
+        if i >= min {
+            if pos >= end || !is_fork(insts, pos, pos + 1, end) {
+                return None;
+            }
+            pos += 1;
+        }
+        pos = check_hir(insts, sub, pos)?;
+        if pos > end {
+            return None;
+        }
+    }
+    if pos != end {
+        return None;
+    }
+    Some(end)
+}
+
+/// `emit_at_least`'s code for `sub{min,}`.
+#[total]
+fn check_at_least(insts: &[Inst], min: u32, sub: &Hir, at: usize) -> Option<usize>
+    ensures frag {
+        (b : ℕ) → result ≡ Some b → specs.Frag insts.now at b (specs.RepeatMeans min None sub.now)
+    }
+{
+    if min == 0 {
+        let body = at.checked_add(1)?;
+        let last = check_hir(insts, sub, body)?;
+        if nullable(sub) {
+            // `(sub+)?`, or nothing at all when the body has no code.
+            if last == body {
+                return Some(at);
+            }
+            let end = last.checked_add(1)?;
+            if !is_fork(insts, last, body, end) || !is_fork(insts, at, body, end) {
+                return None;
+            }
+            return Some(end);
+        }
+        // A loop: a split into the body or out, and a jump back.
+        match inst_at(insts, last) {
+            Some(Inst::Jump(target)) => {
+                if target != at {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+        let end = last.checked_add(1)?;
+        if !is_fork(insts, at, body, end) {
+            return None;
+        }
+        return Some(end);
+    }
+    // `min - 1` copies, then `sub+`.
+    let mut pos = at;
+    'copies: for _ in 1..min {
+        let next = check_hir(insts, sub, pos)?;
+        if next == pos {
+            // A body with no code: `emit_at_least` stops at the first copy.
+            if pos == at {
+                return Some(at);
+            }
+            return None;
+        }
+        pos = next;
+    }
+    let last = check_hir(insts, sub, pos)?;
+    if last == pos {
+        // `emit_plus` makes no split after a body with no code.
+        if pos == at {
+            return Some(at);
+        }
+        return None;
+    }
+    let end = last.checked_add(1)?;
+    if !is_fork(insts, last, pos, end) {
+        return None;
+    }
+    Some(end)
+}
+
+/// Whether the instructions are the code of `hir` from instruction 0 to `end`, and then
+/// a `Match` at `end`.
+#[total]
+fn reads_back(insts: &[Inst], hir: &Hir, end: usize) -> bool
+    ensures read { result ≡ true → specs.ReadsBack insts.now hir.now }
+{
+    match check_hir(insts, hir, 0) {
+        Some(b) => b == end && is_match(insts, end),
+        None => false,
+    }
+}
+
+/// Whether the instruction at `at` is `Match`.
+#[total]
+fn is_match(insts: &[Inst], at: usize) -> bool
+    ensures found { result ≡ true → specs.MatchInst insts.now at }
+{
+    match inst_at(insts, at) {
+        Some(Inst::Match) => true,
+        _ => false,
+    }
 }

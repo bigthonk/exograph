@@ -1,0 +1,666 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Fragments ⦃this_target : ThisTarget⦄ where
+
+-- Fragments of a program (`specs.Frag`): what a run that enters the instructions `a..b`
+-- at `a` and leaves them at `b` can match, put together from the fragments' parts.
+
+from RattleGenerated.Prelude use List, None, Option, Some, [], inl, inr, length, ℕ, ⊤, ◌+◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌<◌, ◌⊎◌
+from Prim.Native.Nat use suc, zero
+from native.List use get_elem?
+from std.Path use refl, subst, sym, ◌∙◌
+from Rattle.exo_regex_rt.crate.proofs.Pattern use times-snoc
+from Rattle.exo_regex_rt.specs use
+    Times, Confined, Confined2, Frag, Frag2, Lands, Moves, MovesBy, RunsIn, TablesOk, forks, targets_within, targets_within2
+from Rattle.exo_regex_rt.types use Jump, Match, Split, class-ClassSet, compile-Inst, compile-Program
+
+-- Either `a < b` or `b ≤ a`.
+pub lt-or-ge : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+lt-or-ge a zero = inr (omega)
+lt-or-ge zero (suc b) = inl (omega)
+lt-or-ge (suc a) (suc b) = elim (lt-or-ge a b) [ inl lt ↦ inl (omega (lt)) | inr ge ↦ inr (omega (ge)) ]
+
+-- A property of states that every move inside `lo..hi` keeps holds at the end of every
+-- run that stays there.
+pub runs-keep : (p : compile-Program) (text : List ℕ) (lo hi : ℕ) (I : ℕ → ℕ → Type 0)
+    → ((q x q' x' : ℕ) → lo ≤ q → q < hi → I q x → Moves p text q x q' x' → I q' x')
+    → (pc at : ℕ) (trace : List (ℕ × ℕ)) (pc' at' : ℕ) → I pc at → RunsIn p text lo hi pc at trace pc' at'
+    → I pc' at'
+runs-keep p text lo hi I step pc at [] pc' at' start run =
+  subst (λ (y : ℕ). I y at') (sym run.0) (subst (λ (y : ℕ). I pc y) (sym run.1) start)
+runs-keep p text lo hi I step pc at (state ∷ trace) pc' at' start run =
+  step state.0 state.1 pc' at' run.1 run.2
+    (runs-keep p text lo hi I step pc at trace state.0 state.1 start run.0) run.3
+
+-- A run that stays inside goes on by one more move from inside.
+pub runs-snoc : (p : compile-Program) (text : List ℕ) (lo hi pc at : ℕ) (trace : List (ℕ × ℕ)) (q x q' x' : ℕ)
+    → RunsIn p text lo hi pc at trace q x → lo ≤ q → q < hi → Moves p text q x q' x'
+    → RunsIn p text lo hi pc at ((q, x) ∷ trace) q' x'
+runs-snoc p text lo hi pc at trace q x q' x' run low high moved = (run, low, high, moved)
+
+-- The move of the instruction that the program has at `q`.
+pub moved-by : (p : compile-Program) (text : List ℕ) (insts : List compile-Inst) (q x q' x' : ℕ)
+    (inst : compile-Inst) → p.insts ≡ insts → get_elem? insts q ≡ Some inst → Moves p text q x q' x'
+    → MovesBy p text inst q x q' x'
+moved-by p text insts q x q' x' inst same read moved =
+  let read2 : get_elem? insts q ≡ Some moved.0 =
+    subst (λ (l : List compile-Inst). get_elem? l q ≡ Some moved.0) same moved.1 in
+  let both : Some moved.0 ≡ Some inst = sym read2 ∙ read in
+  let eq : moved.0 ≡ inst = cc both in
+  subst (λ (z : compile-Inst). MovesBy p text z q x q' x') eq moved.2
+
+-- A move by an instruction that goes nowhere outside `a..=b`, from inside `a..b`.
+pub step-within : (p : compile-Program) (text : List ℕ) (inst : compile-Inst) (a b q x q' x' : ℕ)
+    → a ≤ q → q < b → targets_within a b inst → MovesBy p text inst q x q' x' → (a ≤ q') × (q' ≤ b)
+step-within p text (Jump t) a b q x q' x' low high within moved =
+  (omega (within.0, moved.0), omega (within.1, moved.0))
+step-within p text (Split f g) a b q x q' x' low high within moved = elim moved.0 [
+    inl e ↦ (omega (within.0, e), omega (within.1, e))
+  | inr e ↦ (omega (within.2, e), omega (within.3, e)) ]
+step-within p text (compile-Inst.Look l) a b q x q' x' low high within moved =
+  (omega (low, moved.0), omega (high, moved.0))
+step-within p text (compile-Inst.Char c) a b q x q' x' low high within moved =
+  (omega (low, moved.0), omega (high, moved.0))
+step-within p text (compile-Inst.Class i) a b q x q' x' low high within moved =
+  (omega (low, moved.0), omega (high, moved.0))
+step-within p text Match a b q x q' x' low high within moved = absurd moved
+step-within p text compile-Inst.Fail a b q x q' x' low high within moved = absurd moved
+
+-- A move from inside a confined fragment lands inside it or at its end.
+pub moves-within : (p : compile-Program) (text : List ℕ) (insts : List compile-Inst) (a b q x q' x' : ℕ)
+    → p.insts ≡ insts → Confined insts a b → a ≤ q → q < b → Moves p text q x q' x' → (a ≤ q') × (q' ≤ b)
+moves-within p text insts a b q x q' x' same confined low high moved =
+  let read : get_elem? insts q ≡ Some moved.0 =
+    subst (λ (l : List compile-Inst). get_elem? l q ≡ Some moved.0) same moved.1 in
+  step-within p text moved.0 a b q x q' x' low high (confined q moved.0 low high read) moved.2
+
+-- A wider range holds the targets of a narrower one.
+pub within-widen : (a b c d : ℕ) (inst : compile-Inst) → c ≤ a → b ≤ d → targets_within a b inst
+    → targets_within c d inst
+within-widen a b c d (Jump t) lo hi within = (omega (lo, within.0), omega (hi, within.1))
+within-widen a b c d (Split f g) lo hi within =
+  (omega (lo, within.0), omega (hi, within.1), omega (lo, within.2), omega (hi, within.3))
+within-widen a b c d (compile-Inst.Look l) lo hi within = tt
+within-widen a b c d (compile-Inst.Char ch) lo hi within = tt
+within-widen a b c d (compile-Inst.Class i) lo hi within = tt
+within-widen a b c d Match lo hi within = within
+within-widen a b c d compile-Inst.Fail lo hi within = tt
+
+-- No instruction: the fragment matches the empty span only.
+pub frag-empty : (insts : List compile-Inst) (a : ℕ)
+    → Frag insts a a (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ). j ≡ i)
+frag-empty insts a =
+  ( omega
+  , λ k inst low high read. absurd (omega (low, high))
+  , λ classes p text same tables i j trace run.
+      runs-keep p text a a (λ (q x : ℕ). x ≡ i) (λ q x q' x' low high _ _. absurd (omega (low, high)))
+        a i trace a j refl run )
+
+-- One instruction whose every move goes on to the next one, with a pair of `M`.
+pub frag-one : (insts : List compile-Inst) (a : ℕ) (inst : compile-Inst)
+    (M : List class-ClassSet → List ℕ → ℕ → ℕ → Type 0)
+    → get_elem? insts a ≡ Some inst → targets_within a (a + 1) inst
+    → ((classes : List class-ClassSet) (p : compile-Program) (text : List ℕ) → TablesOk p classes
+        → (i q' j : ℕ) → MovesBy p text inst a i q' j → (q' ≡ a + 1) × M classes text i j)
+    → Frag insts a (a + 1) M
+frag-one insts a inst M read within moves =
+  ( omega
+  , λ k other low high found.
+      let at_a : k ≡ a = omega (low, high) in
+      let here : get_elem? insts k ≡ Some inst =
+        subst (λ (n : ℕ). get_elem? insts n ≡ Some inst) (sym at_a) read in
+      let both : Some other ≡ Some inst = sym found ∙ here in
+      let same : other ≡ inst = cc both in
+      subst (λ (z : compile-Inst). targets_within a (a + 1) z) (sym same) within
+  , λ classes p text same tables i j trace run.
+      let I : ℕ → ℕ → Type 0 = λ (q x : ℕ). ((q ≡ a) × (x ≡ i)) ⊎ ((q ≡ a + 1) × M classes text i x) in
+      let step : (q x q' x' : ℕ) → a ≤ q → q < a + 1 → I q x → Moves p text q x q' x' → I q' x' =
+        λ q x q' x' low high hold moved. elim hold [
+            inl start ↦
+              let read_q : get_elem? insts q ≡ Some inst =
+                subst (λ (n : ℕ). get_elem? insts n ≡ Some inst) (sym start.0) read in
+              let by = moved-by p text insts q x q' x' inst same read_q moved in
+              let by_a : MovesBy p text inst a x q' x' =
+                subst (λ (n : ℕ). MovesBy p text inst n x q' x') start.0 by in
+              let by_i : MovesBy p text inst a i q' x' =
+                subst (λ (n : ℕ). MovesBy p text inst a n q' x') start.1 by_a in
+              inr (moves classes p text tables i q' x' by_i)
+          | inr past ↦ absurd (omega (high, past.0)) ] in
+      let kept : I (a + 1) j = runs-keep p text a (a + 1) I step a i trace (a + 1) j (inl (refl, refl)) run in
+      elim kept [ inl start ↦ absurd (omega (start.0)) | inr done ↦ done.1 ] )
+
+-- Two fragments one after the other: a run through both goes through the first, to its
+-- end, and then through the second.
+pub frag-seq : (insts : List compile-Inst) (a m b : ℕ) (M1 M2 : List class-ClassSet → List ℕ → ℕ → ℕ → Type 0)
+    → Frag insts a m M1 → Frag insts m b M2
+    → Frag insts a b (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ).
+        (y : ℕ) × M1 classes text i y × M2 classes text y j)
+frag-seq insts a m b M1 M2 first second =
+  ( omega (first.0, second.0)
+  , λ k inst low high read. elim (lt-or-ge k m) [
+        inl lt ↦ within-widen a m a b inst (omega) (second.0) (first.1 k inst low lt read)
+      | inr ge ↦ within-widen m b a b inst (first.0) (omega) (second.1 k inst ge high read) ]
+  , λ classes p text same tables i j trace run.
+      let I : ℕ → ℕ → Type 0 = λ (q x : ℕ).
+          ((q < m) × (tr : List (ℕ × ℕ)) × RunsIn p text a m a i tr q x)
+        ⊎ ((m ≤ q) × (y : ℕ) × (tr1 : List (ℕ × ℕ)) × RunsIn p text a m a i tr1 m y
+            × (tr2 : List (ℕ × ℕ)) × RunsIn p text m b m y tr2 q x) in
+      let step : (q x q' x' : ℕ) → a ≤ q → q < b → I q x → Moves p text q x q' x' → I q' x' =
+        λ q x q' x' low high hold moved. elim hold [
+            inl inside ↦
+              let lands = moves-within p text insts a m q x q' x' same first.1 low inside.0 moved in
+              let run1 = runs-snoc p text a m a i inside.1 q x q' x' inside.2 low inside.0 moved in
+              elim (lt-or-ge q' m) [
+                  inl lt ↦ inl (lt, (q, x) ∷ inside.1, run1)
+                | inr ge ↦
+                    let at_m : q' ≡ m = omega (ge, lands.1) in
+                    inr ( ge, x', (q, x) ∷ inside.1
+                        , subst (λ (n : ℕ). RunsIn p text a m a i ((q, x) ∷ inside.1) n x') at_m run1
+                        , [], (at_m, refl) ) ]
+          | inr later ↦
+              let lands = moves-within p text insts m b q x q' x' same second.1 later.0 high moved in
+              inr ( lands.0, later.1, later.2, later.3, (q, x) ∷ later.4
+                  , runs-snoc p text m b m later.1 later.4 q x q' x' later.5 later.0 high moved ) ] in
+      let start : I a i = elim (lt-or-ge a m) [
+          inl lt ↦ inl (lt, [], (refl, refl))
+        | inr ge ↦
+            let at_m : a ≡ m = omega (ge, first.0) in
+            inr (ge, i, [], (sym at_m, refl), [], (at_m, refl)) ] in
+      let kept : I b j = runs-keep p text a b I step a i trace b j start run in
+      elim kept [
+          inl early ↦ absurd (omega (early.0, second.0))
+        | inr later ↦
+            ( later.1
+            , first.2 classes p text same tables i later.1 later.2 later.3
+            , second.2 classes p text same tables later.1 j later.4 later.5 ) ] )
+
+-- A fragment means whatever its relation implies.
+pub frag-weaken : (insts : List compile-Inst) (a b : ℕ) (M M' : List class-ClassSet → List ℕ → ℕ → ℕ → Type 0)
+    → ((classes : List class-ClassSet) (text : List ℕ) (i j : ℕ) → M classes text i j → M' classes text i j)
+    → Frag insts a b M → Frag insts a b M'
+frag-weaken insts a b M M' implies frag =
+  ( frag.0, frag.1
+  , λ classes p text same tables i j trace run. implies classes text i j (frag.2 classes p text same tables i j trace run) )
+
+-- ---- Helpers
+
+-- Two numbers are equal or not.
+pub eq-or-ne : (a b : ℕ) → (a ≡ b) ⊎ ((a ≡ b) → ⊥)
+eq-or-ne a b = elim (lt-or-ge a b) [
+    inl lt ↦ inr (λ same. absurd (omega (lt, same)))
+  | inr ge ↦ elim (lt-or-ge b a) [
+        inl lt ↦ inr (λ same. absurd (omega (lt, same)))
+      | inr le ↦ inl (omega (ge, le)) ] ]
+
+-- A run that stays in a confined fragment ends inside it or at its end.
+pub runs-end : (p : compile-Program) (text : List ℕ) (insts : List compile-Inst) (a b : ℕ)
+    → p.insts ≡ insts → Confined insts a b → a ≤ b
+    → (i : ℕ) (trace : List (ℕ × ℕ)) (q x : ℕ) → RunsIn p text a b a i trace q x → (a ≤ q) × (q ≤ b)
+runs-end p text insts a b same confined le i trace q x run =
+  runs-keep p text a b (λ (n y : ℕ). (a ≤ n) × (n ≤ b))
+    (λ n y n' y' low high _ moved. moves-within p text insts a b n y n' y' same confined low high moved)
+    a i trace q x (omega, le) run
+
+-- No instruction to run: a run stays where it started.
+pub runs-stuck : (p : compile-Program) (text : List ℕ) (c d y : ℕ) (trace : List (ℕ × ℕ)) (q x : ℕ)
+    → d ≤ c → RunsIn p text c d c y trace q x → (q ≡ c) × (x ≡ y)
+runs-stuck p text c d y trace q x le run =
+  runs-keep p text c d (λ (n z : ℕ). (n ≡ c) × (z ≡ y))
+    (λ n z n' z' low high _ _. absurd (omega (low, high, le))) c y trace q x (refl, refl) run
+
+-- A move by an instruction that goes nowhere but into `a..=b` and to `e`, from inside.
+pub step-within2 : (p : compile-Program) (text : List ℕ) (inst : compile-Inst) (a b e q x q' x' : ℕ)
+    → a ≤ q → q < b → targets_within2 a b e inst → MovesBy p text inst q x q' x' → Lands a b e q'
+step-within2 p text (Jump t) a b e q x q' x' low high within moved =
+  subst (λ (n : ℕ). Lands a b e n) (sym moved.0) within
+step-within2 p text (Split f g) a b e q x q' x' low high within moved = elim moved.0 [
+    inl same ↦ subst (λ (n : ℕ). Lands a b e n) (sym same) within.0
+  | inr same ↦ subst (λ (n : ℕ). Lands a b e n) (sym same) within.1 ]
+step-within2 p text (compile-Inst.Look l) a b e q x q' x' low high within moved =
+  inl (omega (low, moved.0), omega (high, moved.0))
+step-within2 p text (compile-Inst.Char c) a b e q x q' x' low high within moved =
+  inl (omega (low, moved.0), omega (high, moved.0))
+step-within2 p text (compile-Inst.Class i) a b e q x q' x' low high within moved =
+  inl (omega (low, moved.0), omega (high, moved.0))
+step-within2 p text Match a b e q x q' x' low high within moved = absurd moved
+step-within2 p text compile-Inst.Fail a b e q x q' x' low high within moved = absurd moved
+
+pub moves-within2 : (p : compile-Program) (text : List ℕ) (insts : List compile-Inst) (a b e q x q' x' : ℕ)
+    → p.insts ≡ insts → Confined2 insts a b e → a ≤ q → q < b → Moves p text q x q' x' → Lands a b e q'
+moves-within2 p text insts a b e q x q' x' same confined low high moved =
+  let read : get_elem? insts q ≡ Some moved.0 =
+    subst (λ (l : List compile-Inst). get_elem? l q ≡ Some moved.0) same moved.1 in
+  step-within2 p text moved.0 a b e q x q' x' low high (confined q moved.0 low high read) moved.2
+
+-- A target inside a range is inside a wider one.
+pub lands-widen : (a b e c d x : ℕ) → c ≤ a → b ≤ d → Lands a b e x → Lands c d e x
+lands-widen a b e c d x lo hi lands = elim lands [
+    inl inside ↦ inl (omega (lo, inside.0), omega (hi, inside.1))
+  | inr same ↦ inr same ]
+
+pub within2-widen : (a b e c d : ℕ) (inst : compile-Inst) → c ≤ a → b ≤ d → targets_within2 a b e inst
+    → targets_within2 c d e inst
+within2-widen a b e c d (Jump t) lo hi within = lands-widen a b e c d t lo hi within
+within2-widen a b e c d (Split f g) lo hi within =
+  (lands-widen a b e c d f lo hi within.0, lands-widen a b e c d g lo hi within.1)
+within2-widen a b e c d (compile-Inst.Look l) lo hi within = tt
+within2-widen a b e c d (compile-Inst.Char ch) lo hi within = tt
+within2-widen a b e c d (compile-Inst.Class i) lo hi within = tt
+within2-widen a b e c d Match lo hi within = within
+within2-widen a b e c d compile-Inst.Fail lo hi within = tt
+
+-- One exit is a special case of two.
+pub within-to-within2 : (a b e : ℕ) (inst : compile-Inst) → targets_within a b inst → targets_within2 a b e inst
+within-to-within2 a b e (Jump t) within = inl within
+within-to-within2 a b e (Split f g) within = (inl (within.0, within.1), inl (within.2, within.3))
+within-to-within2 a b e (compile-Inst.Look l) within = tt
+within-to-within2 a b e (compile-Inst.Char ch) within = tt
+within-to-within2 a b e (compile-Inst.Class i) within = tt
+within-to-within2 a b e Match within = within
+within-to-within2 a b e compile-Inst.Fail within = tt
+
+-- Two exits that are the same are one.
+pub within2-to-within : (a b : ℕ) (inst : compile-Inst) → a ≤ b → targets_within2 a b b inst → targets_within a b inst
+within2-to-within a b (Jump t) le within = elim within [
+    inl inside ↦ inside
+  | inr same ↦ (omega (le, same), omega (same)) ]
+within2-to-within a b (Split f g) le within =
+  let first : (a ≤ f) × (f ≤ b) = elim within.0 [ inl inside ↦ inside | inr same ↦ (omega (le, same), omega (same)) ] in
+  let second : (a ≤ g) × (g ≤ b) = elim within.1 [ inl inside ↦ inside | inr same ↦ (omega (le, same), omega (same)) ] in
+  (first.0, first.1, second.0, second.1)
+within2-to-within a b (compile-Inst.Look l) le within = tt
+within2-to-within a b (compile-Inst.Char ch) le within = tt
+within2-to-within a b (compile-Inst.Class i) le within = tt
+within2-to-within a b Match le within = within
+within2-to-within a b compile-Inst.Fail le within = tt
+
+-- A split between two places that a range holds.
+pub forks-within2 : (x y a b e : ℕ) (inst : compile-Inst) → forks x y inst → Lands a b e x → Lands a b e y
+    → targets_within2 a b e inst
+forks-within2 x y a b e (Split f g) fork lx ly = elim fork [
+    inl same ↦ (subst (λ (n : ℕ). Lands a b e n) (sym same.0) lx, subst (λ (n : ℕ). Lands a b e n) (sym same.1) ly)
+  | inr same ↦ (subst (λ (n : ℕ). Lands a b e n) (sym same.0) ly, subst (λ (n : ℕ). Lands a b e n) (sym same.1) lx) ]
+forks-within2 x y a b e (Jump t) fork lx ly = absurd fork
+forks-within2 x y a b e (compile-Inst.Look l) fork lx ly = absurd fork
+forks-within2 x y a b e (compile-Inst.Char ch) fork lx ly = absurd fork
+forks-within2 x y a b e (compile-Inst.Class i) fork lx ly = absurd fork
+forks-within2 x y a b e Match fork lx ly = absurd fork
+forks-within2 x y a b e compile-Inst.Fail fork lx ly = absurd fork
+
+-- A split goes to one of its two places, and reads nothing.
+pub forks-moves : (p : compile-Program) (text : List ℕ) (x y : ℕ) (inst : compile-Inst) (q at q' at' : ℕ)
+    → forks x y inst → MovesBy p text inst q at q' at' → ((q' ≡ x) ⊎ (q' ≡ y)) × (at' ≡ at)
+forks-moves p text x y (Split f g) q at q' at' fork moved = elim fork [
+    inl same ↦ (elim moved.0 [ inl e ↦ inl (e ∙ same.0) | inr e ↦ inr (e ∙ same.1) ], moved.1)
+  | inr same ↦ (elim moved.0 [ inl e ↦ inr (e ∙ same.0) | inr e ↦ inl (e ∙ same.1) ], moved.1) ]
+forks-moves p text x y (Jump t) q at q' at' fork moved = absurd fork
+forks-moves p text x y (compile-Inst.Look l) q at q' at' fork moved = absurd fork
+forks-moves p text x y (compile-Inst.Char ch) q at q' at' fork moved = absurd fork
+forks-moves p text x y (compile-Inst.Class i) q at q' at' fork moved = absurd fork
+forks-moves p text x y Match q at q' at' fork moved = absurd fork
+forks-moves p text x y compile-Inst.Fail q at q' at' fork moved = absurd fork
+
+-- ---- Two exits
+
+-- A fragment with one exit, seen as one that may also leave to `e`: it never does
+-- before its end.
+pub frag2-of-frag : (insts : List compile-Inst) (a c e : ℕ) (M Me : List class-ClassSet → List ℕ → ℕ → ℕ → Type 0)
+    → Frag insts a c M → c ≤ e → Frag2 insts a c e M Me
+frag2-of-frag insts a c e M Me frag le =
+  ( frag.0, le
+  , λ k inst low high read. within-to-within2 a c e inst (frag.1 k inst low high read)
+  , λ classes p text same tables i j q trace run ends.
+      let lands = runs-end p text insts a c same frag.1 frag.0 i trace q j run in
+      let at_c : q ≡ c = elim ends [ inl e1 ↦ e1 | inr e2 ↦ omega (e2, lands.1, le) ] in
+      inl (at_c, frag.2 classes p text same tables i j trace
+        (subst (λ (n : ℕ). RunsIn p text a c a i trace n j) at_c run)) )
+
+-- Two exits that are the same are one.
+pub frag2-close : (insts : List compile-Inst) (a e : ℕ) (Mb Me : List class-ClassSet → List ℕ → ℕ → ℕ → Type 0)
+    → Frag2 insts a e e Mb Me
+    → Frag insts a e (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ). Mb classes text i j ⊎ Me classes text i j)
+frag2-close insts a e Mb Me frag =
+  ( frag.0
+  , λ k inst low high read. within2-to-within a e inst frag.0 (frag.2 k inst low high read)
+  , λ classes p text same tables i j trace run.
+      elim (frag.3 classes p text same tables i j e trace run (inl refl)) [
+          inl left ↦ inl left.1
+        | inr right ↦ inr right.1 ] )
+
+-- A fragment that may leave early, then a fragment with one exit before the early exit.
+pub frag2-seq : (insts : List compile-Inst) (a c d e : ℕ) (Mb Me M : List class-ClassSet → List ℕ → ℕ → ℕ → Type 0)
+    → Frag2 insts a c e Mb Me → Frag insts c d M → d ≤ e
+    → Frag2 insts a d e (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ).
+        (y : ℕ) × Mb classes text i y × M classes text y j) Me
+frag2-seq insts a c d e Mb Me M first second le =
+  ( omega (first.0, second.0), le
+  , λ k inst low high read. elim (lt-or-ge k c) [
+        inl lt ↦ within2-widen a c e a d inst (omega) (second.0) (first.2 k inst low lt read)
+      | inr ge ↦ within-to-within2 a d e inst
+          (within-widen c d a d inst first.0 (omega) (second.1 k inst ge high read)) ]
+  , λ classes p text same tables i j q trace run ends.
+      let I : ℕ → ℕ → Type 0 = λ (n x : ℕ).
+          ((n < c) × (tr : List (ℕ × ℕ)) × RunsIn p text a c a i tr n x)
+        ⊎ (((c ≤ n) × (y : ℕ) × (tr1 : List (ℕ × ℕ)) × RunsIn p text a c a i tr1 c y
+            × (tr2 : List (ℕ × ℕ)) × RunsIn p text c d c y tr2 n x)
+        ⊎ ((n ≡ e) × Me classes text i x)) in
+      let step : (n x n' x' : ℕ) → a ≤ n → n < d → I n x → Moves p text n x n' x' → I n' x' =
+        λ n x n' x' low high hold moved. elim hold [
+            inl inside ↦
+              let lands = moves-within2 p text insts a c e n x n' x' same first.2 low inside.0 moved in
+              let run1 = runs-snoc p text a c a i inside.1 n x n' x' inside.2 low inside.0 moved in
+              elim (eq-or-ne n' c) [
+                  inl at_c ↦ inr (inl ( omega (at_c), x', (n, x) ∷ inside.1
+                    , subst (λ (z : ℕ). RunsIn p text a c a i ((n, x) ∷ inside.1) z x') at_c run1
+                    , [], (at_c, refl) ))
+                | inr not_c ↦ elim lands [
+                      inl within ↦ inl (omega (within.1, not_c), (n, x) ∷ inside.1, run1)
+                    | inr at_e ↦ elim (first.3 classes p text same tables i x' n' ((n, x) ∷ inside.1) run1 (inr at_e)) [
+                          inl wrong ↦ absurd (not_c wrong.0)
+                        | inr early ↦ inr (inr early) ] ] ]
+          | inr rest ↦ elim rest [
+                inl later ↦
+                  let lands = moves-within p text insts c d n x n' x' same second.1 later.0 high moved in
+                  inr (inl ( lands.0, later.1, later.2, later.3, (n, x) ∷ later.4
+                    , runs-snoc p text c d c later.1 later.4 n x n' x' later.5 later.0 high moved ))
+              | inr early ↦ absurd (omega (early.0, high, le)) ] ] in
+      let start : I a i = elim (lt-or-ge a c) [
+          inl lt ↦ inl (lt, [], (refl, refl))
+        | inr ge ↦
+            let at_c : a ≡ c = omega (ge, first.0) in
+            inr (inl (ge, i, [], (sym at_c, refl), [], (at_c, refl))) ] in
+      let kept : I q j = runs-keep p text a d I step a i trace q j start run in
+      elim kept [
+          inl inside ↦ absurd (elim ends [
+              inl at_d ↦ omega (inside.0, at_d, second.0)
+            | inr at_e ↦ omega (inside.0, at_e, second.0, le) ])
+        | inr rest ↦ elim rest [
+              inl later ↦
+                let lands = runs-end p text insts c d same second.1 second.0 later.1 later.4 q j later.5 in
+                elim (first.3 classes p text same tables i later.1 c later.2 later.3 (inl refl)) [
+                    inl through ↦
+                      let at_d : q ≡ d = elim ends [ inl e1 ↦ e1 | inr e2 ↦ omega (e2, lands.1, le) ] in
+                      inl ( at_d
+                          , ( later.1, through.1
+                            , second.2 classes p text same tables later.1 j later.4
+                                (subst (λ (z : ℕ). RunsIn p text c d c later.1 later.4 z j) at_d later.5) ) )
+                  | inr early ↦
+                      let stuck = runs-stuck p text c d later.1 later.4 q j (omega (early.0, le, second.0)) later.5 in
+                      inr ( omega (stuck.0, early.0)
+                          , subst (λ (z : ℕ). Me classes text i z) (sym stuck.1) early.1 ) ]
+            | inr early ↦ inr early ] ] )
+
+-- An exit: the instruction at `c` goes on to `c + 1` or leaves to `e`, reading nothing.
+pub frag2-exit : (insts : List compile-Inst) (a c e : ℕ) (inst : compile-Inst)
+    (Mb Me : List class-ClassSet → List ℕ → ℕ → ℕ → Type 0)
+    → Frag2 insts a c e Mb Me → get_elem? insts c ≡ Some inst → forks (c + 1) e inst → c < e
+    → Frag2 insts a (c + 1) e Mb (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ).
+        Me classes text i j ⊎ Mb classes text i j)
+frag2-exit insts a c e inst Mb Me first read fork lt =
+  ( omega (first.0), omega (lt)
+  , λ k other low high found. elim (lt-or-ge k c) [
+        inl before ↦ within2-widen a c e a (c + 1) other (omega) (omega) (first.2 k other low before found)
+      | inr ge ↦
+          let at_c : k ≡ c = omega (ge, high) in
+          let both : Some other ≡ Some inst =
+            sym found ∙ subst (λ (z : ℕ). get_elem? insts z ≡ Some inst) (sym at_c) read in
+          let alike : other ≡ inst = cc both in
+          subst (λ (z : compile-Inst). targets_within2 a (c + 1) e z) (sym alike)
+            (forks-within2 (c + 1) e a (c + 1) e inst fork (inl (omega (first.0), omega)) (inr refl)) ]
+  , λ classes p text same tables i j q trace run ends.
+      let I : ℕ → ℕ → Type 0 = λ (n x : ℕ).
+          ((n < c) × (tr : List (ℕ × ℕ)) × RunsIn p text a c a i tr n x)
+        ⊎ (((n ≡ c) × Mb classes text i x)
+        ⊎ (((n ≡ c + 1) × Mb classes text i x)
+        ⊎ ((n ≡ e) × (Me classes text i x ⊎ Mb classes text i x)))) in
+      let reached : (x : ℕ) (tr : List (ℕ × ℕ)) → RunsIn p text a c a i tr c x → Mb classes text i x =
+        λ x tr r. elim (first.3 classes p text same tables i x c tr r (inl refl)) [
+            inl through ↦ through.1
+          | inr early ↦ absurd (omega (early.0, lt)) ] in
+      let step : (n x n' x' : ℕ) → a ≤ n → n < c + 1 → I n x → Moves p text n x n' x' → I n' x' =
+        λ n x n' x' low high hold moved. elim hold [
+            inl inside ↦
+              let lands = moves-within2 p text insts a c e n x n' x' same first.2 low inside.0 moved in
+              let run1 = runs-snoc p text a c a i inside.1 n x n' x' inside.2 low inside.0 moved in
+              elim (eq-or-ne n' c) [
+                  inl at_c ↦ inr (inl (at_c, reached x' ((n, x) ∷ inside.1)
+                    (subst (λ (z : ℕ). RunsIn p text a c a i ((n, x) ∷ inside.1) z x') at_c run1)))
+                | inr not_c ↦ elim lands [
+                      inl within ↦ inl (omega (within.1, not_c), (n, x) ∷ inside.1, run1)
+                    | inr at_e ↦ elim (first.3 classes p text same tables i x' n' ((n, x) ∷ inside.1) run1 (inr at_e)) [
+                          inl wrong ↦ absurd (not_c wrong.0)
+                        | inr early ↦ inr (inr (inr (early.0, inl early.1))) ] ] ]
+          | inr rest ↦ elim rest [
+                inl here ↦
+                  let read_n : get_elem? insts n ≡ Some inst =
+                    subst (λ (z : ℕ). get_elem? insts z ≡ Some inst) (sym here.0) read in
+                  let by = moved-by p text insts n x n' x' inst same read_n moved in
+                  let went = forks-moves p text (c + 1) e inst n x n' x' fork by in
+                  let kept : Mb classes text i x' = subst (λ (z : ℕ). Mb classes text i z) (sym went.1) here.1 in
+                  elim went.0 [
+                      inl on ↦ inr (inr (inl (on, kept)))
+                    | inr out ↦ inr (inr (inr (out, inr kept))) ]
+              | inr rest2 ↦ elim rest2 [
+                    inl past ↦ absurd (omega (past.0, high))
+                  | inr early ↦ absurd (omega (early.0, high, lt)) ] ] ] in
+      let start : I a i = elim (lt-or-ge a c) [
+          inl before ↦ inl (before, [], (refl, refl))
+        | inr ge ↦
+            let at_c : a ≡ c = omega (ge, first.0) in
+            inr (inl (at_c, reached i [] (sym at_c, refl))) ] in
+      let kept : I q j = runs-keep p text a (c + 1) I step a i trace q j start run in
+      elim kept [
+          inl inside ↦ absurd (elim ends [ inl e1 ↦ omega (inside.0, e1) | inr e2 ↦ omega (inside.0, e2, lt) ])
+        | inr rest ↦ elim rest [
+              inl here ↦ absurd (elim ends [ inl e1 ↦ omega (here.0, e1) | inr e2 ↦ omega (here.0, e2, lt) ])
+            | inr rest2 ↦ elim rest2 [
+                  inl on ↦ inl on
+                | inr out ↦ inr out ] ] ] )
+
+-- A branch of an alternation: the split at `s` goes into the branch `s + 1..m` or on to
+-- `n`, and the branch ends with a jump to `e`.
+pub frag2-branch : (insts : List compile-Inst) (a s m n e : ℕ) (Mb Me M : List class-ClassSet → List ℕ → ℕ → ℕ → Type 0)
+    → Frag2 insts a s e Mb Me → get_elem? insts s ≡ Some (Split (s + 1) n) → Frag insts (s + 1) m M
+    → get_elem? insts m ≡ Some (Jump e) → n ≡ m + 1 → n ≤ e
+    → Frag2 insts a n e Mb (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ).
+        Me classes text i j ⊎ ((y : ℕ) × Mb classes text i y × M classes text y j))
+frag2-branch insts a s m n e Mb Me M first split branch jump next le =
+  ( omega (first.0, branch.0, next), le
+  , λ k other low high found.
+      let place : (z : compile-Inst) → get_elem? insts k ≡ Some z → other ≡ z = λ z at. cc (sym found ∙ at) in
+      elim (lt-or-ge k s) [
+          inl before ↦ within2-widen a s e a n other (omega) (omega (branch.0, next)) (first.2 k other low before found)
+        | inr from_s ↦ elim (eq-or-ne k s) [
+              inl at_s ↦
+                let alike = place (Split (s + 1) n) (subst (λ (z : ℕ). get_elem? insts z ≡ Some (Split (s + 1) n)) (sym at_s) split) in
+                subst (λ (z : compile-Inst). targets_within2 a n e z) (sym alike)
+                  (inl (omega (first.0), omega (branch.0, next)), inl (omega (first.0, branch.0, next), omega))
+            | inr not_s ↦ elim (lt-or-ge k m) [
+                  inl in_branch ↦ within-to-within2 a n e other
+                    (within-widen (s + 1) m a n other (omega (first.0)) (omega (next))
+                      (branch.1 k other (omega (from_s, not_s)) in_branch found))
+                | inr ge ↦
+                    let at_m : k ≡ m = omega (ge, high, next) in
+                    let alike = place (Jump e) (subst (λ (z : ℕ). get_elem? insts z ≡ Some (Jump e)) (sym at_m) jump) in
+                    subst (λ (z : compile-Inst). targets_within2 a n e z) (sym alike) (inr refl) ] ] ]
+  , λ classes p text same tables i j q trace run ends.
+      let I : ℕ → ℕ → Type 0 = λ (z x : ℕ).
+          ((z < s) × (tr : List (ℕ × ℕ)) × RunsIn p text a s a i tr z x)
+        ⊎ (((z ≡ s) × Mb classes text i x)
+        ⊎ (((s + 1 ≤ z) × (z ≤ m) × (y : ℕ) × Mb classes text i y × (tr : List (ℕ × ℕ))
+              × RunsIn p text (s + 1) m (s + 1) y tr z x)
+        ⊎ (((z ≡ n) × Mb classes text i x)
+        ⊎ ((z ≡ e) × (Me classes text i x ⊎ ((y : ℕ) × Mb classes text i y × M classes text y x)))))) in
+      let reached : (x : ℕ) (tr : List (ℕ × ℕ)) → RunsIn p text a s a i tr s x → Mb classes text i x =
+        λ x tr r. elim (first.3 classes p text same tables i x s tr r (inl refl)) [
+            inl through ↦ through.1
+          | inr early ↦ absurd (omega (early.0, branch.0, next, le)) ] in
+      let step : (z x z' x' : ℕ) → a ≤ z → z < n → I z x → Moves p text z x z' x' → I z' x' =
+        λ z x z' x' low high hold moved. elim hold [
+            inl inside ↦
+              let lands = moves-within2 p text insts a s e z x z' x' same first.2 low inside.0 moved in
+              let run1 = runs-snoc p text a s a i inside.1 z x z' x' inside.2 low inside.0 moved in
+              elim (eq-or-ne z' s) [
+                  inl at_s ↦ inr (inl (at_s, reached x' ((z, x) ∷ inside.1)
+                    (subst (λ (w : ℕ). RunsIn p text a s a i ((z, x) ∷ inside.1) w x') at_s run1)))
+                | inr not_s ↦ elim lands [
+                      inl within ↦ inl (omega (within.1, not_s), (z, x) ∷ inside.1, run1)
+                    | inr at_e ↦ elim (first.3 classes p text same tables i x' z' ((z, x) ∷ inside.1) run1 (inr at_e)) [
+                          inl wrong ↦ absurd (not_s wrong.0)
+                        | inr early ↦ inr (inr (inr (inr (early.0, inl early.1)))) ] ] ]
+          | inr rest ↦ elim rest [
+                inl here ↦
+                  let read_z : get_elem? insts z ≡ Some (Split (s + 1) n) =
+                    subst (λ (w : ℕ). get_elem? insts w ≡ Some (Split (s + 1) n)) (sym here.0) split in
+                  let by : MovesBy p text (Split (s + 1) n) z x z' x' = moved-by p text insts z x z' x' (Split (s + 1) n) same read_z moved in
+                  let kept : Mb classes text i x' = subst (λ (w : ℕ). Mb classes text i w) (sym by.1) here.1 in
+                  elim by.0 [
+                      inl into ↦ inr (inr (inl (omega (into), omega (into, branch.0), x', kept, [], (into, refl))))
+                    | inr past ↦ inr (inr (inr (inl (past, kept)))) ]
+              | inr rest2 ↦ elim rest2 [
+                    inl in_branch ↦ elim (lt-or-ge z m) [
+                        inl lt ↦
+                          let lands = moves-within p text insts (s + 1) m z x z' x' same branch.1 in_branch.0 lt moved in
+                          inr (inr (inl ( lands.0, lands.1, in_branch.2, in_branch.3, (z, x) ∷ in_branch.4
+                            , runs-snoc p text (s + 1) m (s + 1) in_branch.2 in_branch.4 z x z' x' in_branch.5 in_branch.0 lt moved )))
+                      | inr ge ↦
+                          let at_m : z ≡ m = omega (ge, in_branch.1) in
+                          let read_z : get_elem? insts z ≡ Some (Jump e) =
+                            subst (λ (w : ℕ). get_elem? insts w ≡ Some (Jump e)) (sym at_m) jump in
+                          let by : MovesBy p text (Jump e) z x z' x' = moved-by p text insts z x z' x' (Jump e) same read_z moved in
+                          let matched : M classes text in_branch.2 x =
+                            branch.2 classes p text same tables in_branch.2 x in_branch.4
+                              (subst (λ (w : ℕ). RunsIn p text (s + 1) m (s + 1) in_branch.2 in_branch.4 w x) at_m in_branch.5) in
+                          inr (inr (inr (inr ( by.0
+                            , inr (in_branch.2, in_branch.3, subst (λ (w : ℕ). M classes text in_branch.2 w) (sym by.1) matched) )))) ]
+                  | inr rest3 ↦ elim rest3 [
+                        inl past ↦ absurd (omega (past.0, high))
+                      | inr early ↦ absurd (omega (early.0, high, le)) ] ] ] ] in
+      let start : I a i = elim (lt-or-ge a s) [
+          inl before ↦ inl (before, [], (refl, refl))
+        | inr ge ↦
+            let at_s : a ≡ s = omega (ge, first.0) in
+            inr (inl (at_s, reached i [] (sym at_s, refl))) ] in
+      let kept : I q j = runs-keep p text a n I step a i trace q j start run in
+      let late : (n ≤ q) = elim ends [ inl e1 ↦ omega (e1) | inr e2 ↦ omega (e2, le) ] in
+      elim kept [
+          inl inside ↦ absurd (omega (inside.0, late, branch.0, next))
+        | inr rest ↦ elim rest [
+              inl here ↦ absurd (omega (here.0, late, branch.0, next))
+            | inr rest2 ↦ elim rest2 [
+                  inl in_branch ↦ absurd (omega (in_branch.1, late, next))
+                | inr rest3 ↦ elim rest3 [
+                      inl past ↦ inl past
+                    | inr early ↦ inr early ] ] ] ] )
+
+-- `M*` as a loop: a split at `a` into the body `a + 1..m` or out to `b`, and a jump back.
+pub frag-star : (insts : List compile-Inst) (a m b : ℕ) (inst : compile-Inst) (M : List class-ClassSet → List ℕ → ℕ → ℕ → Type 0)
+    → get_elem? insts a ≡ Some inst → forks (a + 1) b inst → Frag insts (a + 1) m M
+    → get_elem? insts m ≡ Some (Jump a) → b ≡ m + 1
+    → Frag insts a b (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ). (k : ℕ) × Times (M classes text) k i j)
+frag-star insts a m b inst M read fork body jump next =
+  ( omega (body.0, next)
+  , λ k other low high found.
+      let place : (z : compile-Inst) → get_elem? insts k ≡ Some z → other ≡ z = λ z at. cc (sym found ∙ at) in
+      elim (eq-or-ne k a) [
+          inl at_a ↦
+            let alike = place inst (subst (λ (z : ℕ). get_elem? insts z ≡ Some inst) (sym at_a) read) in
+            subst (λ (z : compile-Inst). targets_within a b z) (sym alike)
+              (within2-to-within a b inst (omega (body.0, next))
+                (forks-within2 (a + 1) b a b b inst fork (inl (omega, omega (body.0, next))) (inr refl)))
+        | inr not_a ↦ elim (lt-or-ge k m) [
+              inl in_body ↦ within-widen (a + 1) m a b other (omega) (omega (next))
+                (body.1 k other (omega (low, not_a)) in_body found)
+            | inr ge ↦
+                let at_m : k ≡ m = omega (ge, high, next) in
+                let alike = place (Jump a) (subst (λ (z : ℕ). get_elem? insts z ≡ Some (Jump a)) (sym at_m) jump) in
+                subst (λ (z : compile-Inst). targets_within a b z) (sym alike) (omega, omega (body.0, next)) ] ]
+  , λ classes p text same tables i j trace run.
+      let I : ℕ → ℕ → Type 0 = λ (z x : ℕ).
+          ((z ≡ a) × (k : ℕ) × Times (M classes text) k i x)
+        ⊎ (((a + 1 ≤ z) × (z ≤ m) × (k : ℕ) × (y : ℕ) × Times (M classes text) k i y
+              × (tr : List (ℕ × ℕ)) × RunsIn p text (a + 1) m (a + 1) y tr z x)
+        ⊎ ((z ≡ b) × (k : ℕ) × Times (M classes text) k i x)) in
+      let step : (z x z' x' : ℕ) → a ≤ z → z < b → I z x → Moves p text z x z' x' → I z' x' =
+        λ z x z' x' low high hold moved. elim hold [
+            inl here ↦
+              let read_z : get_elem? insts z ≡ Some inst =
+                subst (λ (w : ℕ). get_elem? insts w ≡ Some inst) (sym here.0) read in
+              let by = moved-by p text insts z x z' x' inst same read_z moved in
+              let went = forks-moves p text (a + 1) b inst z x z' x' fork by in
+              let kept : Times (M classes text) here.1 i x' = subst (λ (w : ℕ). Times (M classes text) here.1 i w) (sym went.1) here.2 in
+              elim went.0 [
+                  inl into ↦ inr (inl (omega (into), omega (into, body.0), here.1, x', kept, [], (into, refl)))
+                | inr out ↦ inr (inr (out, here.1, kept)) ]
+          | inr rest ↦ elim rest [
+                inl in_body ↦ elim (lt-or-ge z m) [
+                    inl lt ↦
+                      let lands = moves-within p text insts (a + 1) m z x z' x' same body.1 in_body.0 lt moved in
+                      inr (inl ( lands.0, lands.1, in_body.2, in_body.3, in_body.4, (z, x) ∷ in_body.5
+                        , runs-snoc p text (a + 1) m (a + 1) in_body.3 in_body.5 z x z' x' in_body.6 in_body.0 lt moved ))
+                  | inr ge ↦
+                      let at_m : z ≡ m = omega (ge, in_body.1) in
+                      let read_z : get_elem? insts z ≡ Some (Jump a) =
+                        subst (λ (w : ℕ). get_elem? insts w ≡ Some (Jump a)) (sym at_m) jump in
+                      let by : MovesBy p text (Jump a) z x z' x' = moved-by p text insts z x z' x' (Jump a) same read_z moved in
+                      let once : M classes text in_body.3 x =
+                        body.2 classes p text same tables in_body.3 x in_body.5
+                          (subst (λ (w : ℕ). RunsIn p text (a + 1) m (a + 1) in_body.3 in_body.5 w x) at_m in_body.6) in
+                      let more = times-snoc (M classes text) in_body.2 i in_body.3 x in_body.4 once in
+                      inl (by.0, in_body.2 + 1, subst (λ (w : ℕ). Times (M classes text) (in_body.2 + 1) i w) (sym by.1) more) ]
+              | inr out ↦ absurd (omega (out.0, high)) ] ] in
+      let kept : I b j = runs-keep p text a b I step a i trace b j (inl (refl, 0, refl)) run in
+      elim kept [
+          inl here ↦ absurd (omega (here.0, body.0, next))
+        | inr rest ↦ elim rest [
+              inl in_body ↦ absurd (omega (in_body.1, next))
+            | inr out ↦ (out.1, out.2) ] ] )
+
+-- `M+`: the body `a..m`, then a split back to `a` or on to `m + 1`.
+pub frag-plus : (insts : List compile-Inst) (a m : ℕ) (inst : compile-Inst) (M : List class-ClassSet → List ℕ → ℕ → ℕ → Type 0)
+    → Frag insts a m M → get_elem? insts m ≡ Some inst → forks a (m + 1) inst
+    → Frag insts a (m + 1) (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ).
+        (k : ℕ) × (1 ≤ k) × Times (M classes text) k i j)
+frag-plus insts a m inst M body read fork =
+  ( omega (body.0)
+  , λ k other low high found. elim (lt-or-ge k m) [
+        inl in_body ↦ within-widen a m a (m + 1) other (omega) (omega) (body.1 k other low in_body found)
+      | inr ge ↦
+          let at_m : k ≡ m = omega (ge, high) in
+          let both : Some other ≡ Some inst =
+            sym found ∙ subst (λ (z : ℕ). get_elem? insts z ≡ Some inst) (sym at_m) read in
+          let alike : other ≡ inst = cc both in
+          subst (λ (z : compile-Inst). targets_within a (m + 1) z) (sym alike)
+            (within2-to-within a (m + 1) inst (omega (body.0))
+              (forks-within2 a (m + 1) a (m + 1) (m + 1) inst fork (inl (omega, omega (body.0))) (inr refl))) ]
+  , λ classes p text same tables i j trace run.
+      let I : ℕ → ℕ → Type 0 = λ (z x : ℕ).
+          ((a ≤ z) × (z ≤ m) × (k : ℕ) × (y : ℕ) × Times (M classes text) k i y
+              × (tr : List (ℕ × ℕ)) × RunsIn p text a m a y tr z x)
+        ⊎ ((z ≡ m + 1) × (k : ℕ) × (1 ≤ k) × Times (M classes text) k i x) in
+      let step : (z x z' x' : ℕ) → a ≤ z → z < m + 1 → I z x → Moves p text z x z' x' → I z' x' =
+        λ z x z' x' low high hold moved. elim hold [
+            inl in_body ↦ elim (lt-or-ge z m) [
+                inl lt ↦
+                  let lands = moves-within p text insts a m z x z' x' same body.1 in_body.0 lt moved in
+                  inl ( lands.0, lands.1, in_body.2, in_body.3, in_body.4, (z, x) ∷ in_body.5
+                    , runs-snoc p text a m a in_body.3 in_body.5 z x z' x' in_body.6 in_body.0 lt moved )
+              | inr ge ↦
+                  let at_m : z ≡ m = omega (ge, in_body.1) in
+                  let read_z : get_elem? insts z ≡ Some inst =
+                    subst (λ (w : ℕ). get_elem? insts w ≡ Some inst) (sym at_m) read in
+                  let by = moved-by p text insts z x z' x' inst same read_z moved in
+                  let went = forks-moves p text a (m + 1) inst z x z' x' fork by in
+                  let once : M classes text in_body.3 x =
+                    body.2 classes p text same tables in_body.3 x in_body.5
+                      (subst (λ (w : ℕ). RunsIn p text a m a in_body.3 in_body.5 w x) at_m in_body.6) in
+                  let more : Times (M classes text) (in_body.2 + 1) i x' =
+                    subst (λ (w : ℕ). Times (M classes text) (in_body.2 + 1) i w) (sym went.1)
+                      (times-snoc (M classes text) in_body.2 i in_body.3 x in_body.4 once) in
+                  elim went.0 [
+                      inl back ↦ inl (omega (back), omega (back, body.0), in_body.2 + 1, x', more, [], (back, refl))
+                    | inr out ↦ inr (out, in_body.2 + 1, omega, more) ] ]
+          | inr out ↦ absurd (omega (out.0, high)) ] in
+      let kept : I (m + 1) j = runs-keep p text a (m + 1) I step a i trace (m + 1) j (inl (omega, omega (body.0), 0, i, refl, [], (refl, refl))) run in
+      elim kept [
+          inl in_body ↦ absurd (omega (in_body.1))
+        | inr out ↦ (out.1, out.2, out.3) ] )

@@ -6,6 +6,8 @@ pub mod Compile
 pub mod Work
 pub mod Match
 pub mod Pattern
+pub mod Fragments
+pub mod Checker
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use

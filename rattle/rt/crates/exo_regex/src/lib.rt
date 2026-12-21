@@ -68,7 +68,10 @@ use compile::Program;
 #[derive(Clone, Debug, Drop)]
 pub struct Regex {
     pattern: String,
+    /// The tree that the program was compiled from: what the pattern means.
+    hir: Hir,
     program: Program,
+    ghost compiled: { specs.CompiledFrom hir program },
 }
 
 /// One match: a range of bytes of the searched text.
@@ -145,6 +148,7 @@ impl Regex {
         };
         Ok(Regex {
             pattern: pattern.to_string(),
+            hir,
             program,
         })
     }
@@ -194,6 +198,11 @@ impl Regex {
               Some m ↦ specs.Accepts self.now.program text.now m.start m.end
             | None ↦ ⊤ ]
         }
+        ensures pattern {
+            elim result [
+              Some m ↦ specs.HirMatches self.now.program.classes text.now self.now.hir m.start m.end
+            | None ↦ ⊤ ]
+        }
     {
         self.find_at(text, 0)
     }
@@ -216,6 +225,11 @@ impl Regex {
         ensures accepts {
             elim result [
               Some m ↦ specs.Accepts self.now.program text.now m.start m.end
+            | None ↦ ⊤ ]
+        }
+        ensures pattern {
+            elim result [
+              Some m ↦ specs.HirMatches self.now.program.classes text.now self.now.hir m.start m.end
             | None ↦ ⊤ ]
         }
     {
@@ -244,6 +258,11 @@ impl Regex {
         ensures accepts {
             elim result [
               Some m ↦ specs.Accepts self.now.program text.now m.start m.end
+            | None ↦ ⊤ ]
+        }
+        ensures pattern {
+            elim result [
+              Some m ↦ specs.HirMatches self.now.program.classes text.now self.now.hir m.start m.end
             | None ↦ ⊤ ]
         }
     {

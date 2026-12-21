@@ -26,7 +26,7 @@ lowered tree (`show.rt`).
 | File | Dialect | What |
 |---|---|---|
 | `src/lib.rt` | plain, contracts on the search methods, `Match`, `find_iter` | the public API, as in the twin |
-| `src/compile.rt` | plain, contracts | the Thompson construction, `first_bytes`, the ASCII table |
+| `src/compile.rt` | plain, contracts | the Thompson construction, the checker that reads the code back, `first_bytes`, the ASCII table |
 | `src/vm.rt` | plain, contracts | the Pike VM: `search`, `search_counted`, `add_thread`, the thread sets, assertions, class lookup |
 | `src/utf8.rt` | plain, contracts | `decode`, `char_before`, `is_continuation`, `next_boundary` |
 | `src/ranges.rt` | plain, contracts | binary searches over range tables and `(start, id)` partitions |
@@ -311,13 +311,58 @@ Changes from the twin's code, none of them visible from outside:
    does not appear. `proofs/Pattern.antt` checks it on small cases (`a` matches "a" and
    not "b", a choice of no branch matches nothing, `sub*` matches the empty span) and
    proves how repetitions add up (`times-append`, `times-snoc`), which the compiler's
-   proof will use. Nothing yet relates it to the matcher: that is the next step of the
-   plan. Two shapes of tree that the lowering never builds mean something else to the
-   compiler: an `Alt` with no branch matches nothing here, and compiles to no code, which
-   matches the empty span; and a `Repeat` with `min > max` matches nothing here, and
-   compiles to `max` copies. The lowering builds an `Alt` only from two or more
-   branches, and the parser refuses `{m,n}` with `m > n`, but no contract says so; the
-   compiler's proof (step 8) will refuse both shapes rather than assume they never come.
+   proof uses (property 13). Two shapes of tree that the lowering never builds mean
+   something else to the compiler: an `Alt` with no branch matches nothing here, and
+   compiles to no code, which matches the empty span; and a `Repeat` with `min > max`
+   matches nothing here, and compiles to `max` copies. The lowering builds an `Alt` only
+   from two or more branches, and the parser refuses `{m,n}` with `m > n`, but no
+   contract says so; the checker of property 13 refuses both shapes rather than assume
+   they never come.
+13. **What a search reports, the pattern matches.** `Regex` keeps the lowered tree it
+   was compiled from (`hir`), with the ghost invariant `specs.CompiledFrom hir program`.
+   `find`, `find_at` and `find_at_with` ensure `specs.HirMatches program.classes text
+   hir m.start m.end` of a match (`pattern`); with their `offsets` and `boundaries`
+   clauses, that is `specs.PatternMatches` of the lowered pattern (the tree and the
+   classes it was lowered with, which `compile` keeps as they are). The parts:
+   - **Fragments.** `specs.Frag insts a b M` says that the instructions `a..b` go
+     nowhere outside `a..=b` and none is `Match` (`Confined`), and that every run of a
+     program with these instructions that enters at `a` at byte `i` and stays inside
+     until it reaches `b` at byte `j` is a pair of `M`, for any classes that the
+     program's tables respect (`TablesOk`). `specs.Frag2` is the same with a second
+     exit `e`, for the splits of a choice and of the optional copies of a repetition,
+     which may leave early. `proofs/Fragments.antt` proves how they compose, each by an
+     invariant of the run (`runs-keep`): one instruction (`frag-one`), two fragments in
+     turn (`frag-seq`, `frag2-seq`), a split that leaves (`frag2-exit`), a branch that
+     jumps to the end (`frag2-branch`), a loop (`frag-star`), a split back to the start
+     (`frag-plus`), and two exits that meet (`frag2-close`).
+   - **The checker.** `compile` reads its program back against the tree
+     (`reads_back`) and refuses it (as too big) if it is not the code of the tree.
+     `check_hir` walks the tree as `emit_hir` did and returns where the code of a node
+     ends only if the instructions there are that code, and ensures
+     `specs.Frag insts at b (specs.Means hir)`. Its parts, `check_concat`, `check_alt`,
+     `check_repeat` and `check_at_least`, follow `emit_concat`, `emit_alt`,
+     `emit_repeat`, `emit_at_least` and `emit_plus`, with the same recursion and sizes;
+     their loop invariants are in `proofs/Invariants.antt` (the parts so far in turn;
+     the branches so far, with the next split reached without moving; the copies so
+     far, with the exits taken after between `min` and `i - 1` of them) and the answers
+     and lemmas in `proofs/Checker.antt`. The checker does not trust the emitting code,
+     so the compiler's own proof stays about well-formedness (property 6): a bug in
+     `emit_*` that made code meaning something else would make `compile` refuse the
+     pattern, not report wrong matches. That it accepts the code that `emit_hir` makes is
+     tested, not proved (see the open goals); the differential tests compile every
+     pattern they use.
+   - **The tables.** `ascii_table` builds the ASCII table in an index loop and ensures
+     `specs.AsciiOk`: an entry is true only for a member of its class, so a character
+     that the matcher's lookup (`InClass`) puts in a class is in its ranges
+     (`tables-ok`).
+   - **The theorem.** `compiled-sound`: if `CompiledFrom hir p` and
+     `Accepts p text s e` (property 11), then `HirMatches p.classes text hir s e`. A run
+     from instruction 0 stays in the code of the tree, `0..b`, until it reaches the
+     `Match` at `b`, which has no move (`runs-in-code`); so the accepting run is a run
+     through the fragment of the whole tree.
+   - **Clones.** A clone of a `Regex` keeps the invariant: the derived `Clone`s of `Hir`
+     and `Program` give back equal values when the clones of their fields' types do,
+     which the library's `exact` laws of those impls give (`law_from`).
 
 Each claim was checked against planted bugs: claiming `m.end ≤ m.start` in `find`,
 swapping the pair in `matched = Some((thread_start, at))`, and a loop that never ends in
@@ -343,7 +388,13 @@ instruction 1 instead of 0 fails at `threads-init` (`reaches-start`), a `Char` t
 moves at the end of the text fails at `steps_over`'s clause, `$` under `m` that looks
 at the character before instead of after fails at `look_holds`'s clause, a proof that
 uses the boundary of `at` where that of `next_at` is needed fails in `prove-6`, and
-`find` claiming `Accepts` from `start + 1` fails at `find`'s clause.
+`find` claiming `Accepts` from `start + 1` fails at `find`'s clause. For property 13, a
+checker of a choice that lets a branch jump anywhere before the end (`target > end` for
+`target != end`) fails at its loop invariant, one of `sub{n,}` that takes the split
+back to the start of the whole repetition instead of the last copy fails at its answer,
+one of a choice that accepts a single branch as the empty span (`Some(at)`) fails at its
+`frag` clause, a `compile` that does not read its code back fails at `compiled`, and
+swapping two parts of a fragment lemma's run invariant fails in `proofs/Fragments.antt`.
 
 ## Agreement with the Rust twin
 
@@ -379,13 +430,17 @@ The twin's own tests (`tests/{cases,engine,syntax,unicode}.rt`) run here unchang
 
 ## Open goals and what is not proved
 
-- **The matcher's result against a semantics of patterns.** Property 11 says that a
-  match is a run of the compiled program, and property 12 states what a pattern means;
-  nothing yet says that the compiled program accepts only what the pattern means (the
-  compiler against `HirMatches`), nor that the match is the right one: that a search finds a match when there is one,
-  and the leftmost-first one, as a backtracking engine would. That needs the thread
-  set as a set (below) and the order of the threads; the differential tests stand in
-  for it, as the twin's notes already say (property 7 there).
+- **Completeness and the order of matches.** Property 13 says that every match a
+  search reports is one the pattern has; nothing yet says that the match is the right
+  one: that a search finds a match when there is one, and the leftmost-first one, as a
+  backtracking engine would. That needs the thread set as a set (below) and the order
+  of the threads; the differential tests stand in for it, as the twin's notes already
+  say (property 7 there).
+- **The checker accepts the compiler's code.** That `check_hir` accepts the code that
+  `emit_hir` makes for every tree the lowering builds, so that `compile` never refuses
+  a pattern that fits its limit, is tested (every pattern of the differential tests),
+  not proved. If it failed, the pattern would be refused as too big, never matched
+  wrongly.
 - **Word characters beyond ASCII.** `specs.WordIs` pins `is_word_char` on ASCII
   characters and on `None`, and leaves which non-ASCII characters are word characters
   open (the Unicode tables are the twin's dialect code, with no contract). So for
@@ -393,13 +448,10 @@ The twin's own tests (`tests/{cases,engine,syntax,unicode}.rt`) run here unchang
   give for a non-ASCII neighbour. The same looseness is in property 12: a proof of
   `HirMatches` picks the word-ness of a non-ASCII neighbour, so with Unicode on, `\b`
   and `\B` can both hold beside `é` (`é\ba` "matches" "éa" by the spec, and no search
-  reports it). Soundness (step 8) is unaffected, since a looser spec only has more
-  matches; completeness (step 9) needs the word characters pinned first, either by a
+  reports it). Soundness (property 13) is unaffected, since a looser spec only has
+  more matches; completeness (step 9) needs the word characters pinned first, either by a
   contract on the Unicode tables or by restricting it to patterns without Unicode word
   assertions.
-- **The class tables.** `specs.InClass` reads the program's ASCII table and class
-  ranges as the matcher does: property 11 is about the compiled program, and that the
-  tables hold the characters of the pattern's class is the compiler's part (above).
 - **The thread set as a set.** That `contains` after `clear` is false for every
   instruction (every mark is below the new generation) is tested, not proved; it decides
   which threads run, not whether the search ends nor how long it takes (property 2
@@ -412,9 +464,10 @@ The twin's own tests (`tests/{cases,engine,syntax,unicode}.rt`) run here unchang
 - **Class indices of the compiled program.** The lowering proves that every class
   index is in range (property 7), but `compile` does not take that as a `requires`, and
   `specs.Compiled` covers jump targets, not that every `Class(i)` has
-  `i < length classes`. Carrying it through needs the class count in the compiler's
-  `Step`; it belongs with the matching spec (step 6 of "Plan"), which is the first
-  thing to need it. The matcher itself does not, since it reads classes with `get`.
+  `i < length classes`. Nothing needs it yet: the matcher reads classes with `get`, and
+  property 13 holds whatever the index (a `Class` out of range matches nothing, in the
+  program and in `HirMatches`). Completeness may need it, with the class count in the
+  compiler's `Step`.
 - **The compiled tables against the twin's.** The differential tests compare the
   number of instructions and every match, not the instruction list, `first_bytes`, the
   ASCII table or `anchored_start` (the twin's `Program` is private to it). A table that
@@ -451,12 +504,12 @@ a series of pull requests, each after the previous one merges:
    work of a search as a number (`search_counted`).
 6. (#149) Soundness: every match reported is a run of the compiled program
    (`specs.Accepts`).
-7. (this one) A spec of `Hir` matching (`specs.HirMatches`, `specs.PatternMatches`),
+7. (#158) A spec of `Hir` matching (`specs.HirMatches`, `specs.PatternMatches`),
    for this crate's next steps and for the crates that search with it to state their
    contracts against.
-8. The compiler against it: a run of the compiled program that is accepted is a match
-   of the pattern. `Regex` keeps the lowered tree it was compiled from, and `find`
-   ensures `PatternMatches` of that tree for what it reports, which is what a crate
+8. (this one) The compiler against it: a run of the compiled program that is accepted
+   is a match of the pattern. `Regex` keeps the lowered tree it was compiled from, and
+   `find` ensures `HirMatches` of that tree for what it reports, which is what a crate
    that holds a `Regex` can state its contracts with. Which tree a pattern string
    lowers to stays open (see "The parser against the syntax").
 9. Completeness and leftmost-first order: a search finds a match when there is one, and
@@ -493,6 +546,10 @@ a series of pull requests, each after the previous one merges:
   does not.
 - `ErrorKind`'s derived `==` is dialect code (loose), which total code can't call, nor
   `Error::kind`; the parser passes the kind it wants instead of comparing.
+- A derived `Clone`'s contract on a type with fields (`Hir`, `Program`) gives
+  `clone ≡ original` only given that the clones of the fields' types are equalities;
+  the library has no lemma that bundles them, so the answer for `Regex`'s clone takes
+  each law out of the field impl's `exact` (`law_from`) by hand.
 - `for x in &vec` over a field of a dialect type (`classes[i].ranges`, while `ClassSet`
   was dialect code) left `remaining` goals of the slice iterator; an index loop has none.
 
@@ -502,11 +559,11 @@ Counted with `wc -l`, comments included.
 
 | | lines |
 |---|---|
-| plain Rattle: `parse` 1,576, `hir` 597, `vm` 538, `lib` 437, `compile` 404, `ast` 390, `class` 348, `unicode` 236, `utf8` 113, `word` 76, `ranges` 47, `raise` 31 | 4,793 |
+| plain Rattle: `parse` 1,576, `compile` 760, `hir` 597, `vm` 543, `lib` 456, `ast` 390, `class` 348, `unicode` 236, `utf8` 113, `word` 76, `ranges` 47, `raise` 31 | 5,173 |
 | dialect code: `tables` 1,226 (generated), `error` 360, `show` 300 | 1,886 |
 | tests: the twin's 3,277 (1,723 generated, 38 added) and `differential.rt` 399 | 3,676 |
-| specs (`specs/Lib.antt`) | 428 |
-| proofs (`proofs/Lib.antt` 443, `proofs/Invariants.antt` 390, `proofs/Match.antt` 183, `proofs/Compile.antt` 164, `proofs/Utf8.antt` 132, `proofs/Pattern.antt` 61, `proofs/Classes.antt` 44, `proofs/Work.antt` 38) | 1,455 |
+| specs (`specs/Lib.antt`) | 557 |
+| proofs (`proofs/Checker.antt` 833, `proofs/Fragments.antt` 666, `proofs/Invariants.antt` 446, `proofs/Lib.antt` 445, `proofs/Match.antt` 183, `proofs/Compile.antt` 164, `proofs/Utf8.antt` 132, `proofs/Pattern.antt` 61, `proofs/Classes.antt` 44, `proofs/Work.antt` 38) | 3,012 |
 
 A proved build of the crate and its tests, with Rattle's standard library already built,
 takes about 60 to 80 seconds on four cores; a `.dev` recheck about 30 seconds. The tests run

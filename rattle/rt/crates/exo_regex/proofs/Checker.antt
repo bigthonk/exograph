@@ -1,0 +1,833 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Checker ⦃this_target : ThisTarget⦄ where
+
+-- The checker of the compiled code (`compile::check_hir` and the functions it calls):
+-- the code it accepts for a node matches only what the node means.
+
+from RattleGenerated.Prelude use Bool, true, List, None, Option, Some, [], inl, inr, length, ℕ, ⊤, ◌%◌, ◌*◌, ◌-◌, ◌+◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌<◌, ◌⊎◌
+from Prim.Native.Nat use suc, zero, ◌^◌
+from native.List use get_elem?, get_elem?-eq-none, length-append, take, take_of_length-le
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front
+from Rattle.core.specs.Derive.Clones use law_from
+from Rattle.exo_regex_rt.contracts use hir-Look-impl-Clone-members, compile-Inst-impl-Clone-members, class-ClassSet-impl-Clone-members
+from Rattle.alloc.contracts use vec-impl-Clone-for-Vec-T-A-members, alloc-impl-Allocator-for-Global-members
+from Rattle.core.contracts use option-Option-impl-Clone-members, clone-impl-Clone-for-T-members
+from Rattle.std.contracts use string-impl-Clone-for-String-members
+from native.Nat use mod-eq_of_lt
+from RattleLanguage.Target use address_space
+from std.Path use refl, subst, sym, ◌∙◌
+from Rattle.exo_regex_rt.specs use
+    Accepts, AsciiOk, CompiledFrom, Confined, InRanges, MatchInst, Runs, TablesOk, CharInst, ClassInst, Copies, CopiesBetween, LookInst, HirMatches, InTurn, InTurnL, Means, OneOf, OneOfL,
+    RepeatMeans, Times, Frag, Frag2, RunsIn, UpTo, forks
+from Rattle.exo_regex_rt.types use
+    class-ClassSet, compile-Inst, hir-Hir, hir-Hir-list, hir-Hir-list-back, hir-Hir-list-cons, hir-Hir-list-nil,
+    hir-Look, Jump, Match, Split, compile-Program
+from Rattle.exo_regex_rt.crate.proofs.Fragments use
+    frag-empty, frag-one, frag-plus, frag-seq, frag-star, frag-weaken, frag2-branch, frag2-close, frag2-exit,
+    frag2-of-frag, frag2-seq, lt-or-ge, moved-by, moves-within, runs-keep
+from Rattle.exo_regex_rt.crate.proofs.Pattern use times-append, times-snoc
+from Rattle.exo_regex_rt.crate.needs use compile-inst_at-returns-goal, compile-check_hir-returns-clause-frag-goal,
+    compile-check_concat-parts-preserved-goal, compile-check_concat-returns-clause-frag-goal,
+    compile-check_alt-branches-preserved-goal, compile-check_alt-returns-clause-frag-goal,
+    compile-check_repeat-returns-then-first-body-clause-frag-goal, compile-check_repeat-copies-init-goal,
+    compile-check_repeat-copies-preserved-goal, compile-check_repeat-returns-clause-frag-goal,
+    compile-check_at_least-returns-then-nullable-clause-frag-goal, compile-check_at_least-returns-then-min-eq0-clause-frag-goal,
+    compile-check_at_least-returns-then-pos-at-clause-frag-goal, compile-check_at_least-returns-then-pos-at-2-clause-frag-goal,
+    compile-check_at_least-copies-preserved-goal, compile-check_at_least-returns-clause-frag-goal,
+    compile-ascii_table-codes-preserved-goal, Regex-impl-Clone-clone-invariant_of-result-goal,
+    impl-Regex-find_at_with-returns-clause-pattern-goal
+
+-- ---- Small facts
+
+pub some-inj : (x y : ℕ) → Some x ≡ Some y → x ≡ y
+some-inj x y same = cc same
+
+-- A fragment's end may be named by anything equal to it.
+pub frag-end : (insts : List compile-Inst) (a b b' : ℕ) (M : List class-ClassSet → List ℕ → ℕ → ℕ → Type 0)
+    → b ≡ b' → Frag insts a b M → Frag insts a b' M
+frag-end insts a b b' M same frag = subst (λ (n : ℕ). Frag insts a n M) same frag
+
+-- What a node means may be read off any node equal to it.
+pub frag-of : (insts : List compile-Inst) (a b : ℕ) (h h' : hir-Hir) → h ≡ h'
+    → Frag insts a b (Means h') → Frag insts a b (Means h)
+frag-of insts a b h h' same frag = subst (λ (x : hir-Hir). Frag insts a b (Means x)) (sym same) frag
+
+-- The parts of a sequence in turn, and one branch of a choice, over the tree's lists.
+pub in-turn-back : (classes : List class-ClassSet) (text : List ℕ) (l : List hir-Hir) (s e : ℕ)
+    → InTurnL l classes text s e → InTurn classes text (hir-Hir-list-back l) s e
+in-turn-back classes text [] s e m = m
+in-turn-back classes text (x ∷ rest) s e m = (m.0, m.1, in-turn-back classes text rest m.0 e m.2)
+
+pub one-of-back : (classes : List class-ClassSet) (text : List ℕ) (l : List hir-Hir) (s e : ℕ)
+    → OneOfL l classes text s e → OneOf classes text (hir-Hir-list-back l) s e
+one-of-back classes text [] s e m = m
+one-of-back classes text (x ∷ rest) s e m = elim m [
+    inl here ↦ inl here
+  | inr later ↦ inr (one-of-back classes text rest s e later) ]
+
+-- ---- Leaves
+
+pub frag-char : (insts : List compile-Inst) (a c : ℕ) → CharInst insts a c
+    → Frag insts a (a + 1) (Means (hir-Hir.Char c))
+frag-char insts a c read =
+  frag-one insts a (compile-Inst.Char c) (Means (hir-Hir.Char c)) read tt
+    (λ classes p text tables i q' j moved. (moved.0, (moved.1, moved.2, moved.3)))
+
+pub frag-class : (insts : List compile-Inst) (a index : ℕ) → ClassInst insts a index
+    → Frag insts a (a + 1) (Means (hir-Hir.Class index))
+frag-class insts a index read =
+  frag-one insts a (compile-Inst.Class index) (Means (hir-Hir.Class index)) read tt
+    (λ classes p text tables i q' j moved.
+      let found = tables index moved.1 moved.4 in
+      (moved.0, (moved.1, (moved.2, moved.3, moved.5), found.0, found.1, found.2)))
+
+pub frag-look : (insts : List compile-Inst) (a : ℕ) (look : hir-Look) → LookInst insts a look
+    → Frag insts a (a + 1) (Means (hir-Hir.Look look))
+frag-look insts a look read =
+  frag-one insts a (compile-Inst.Look look) (Means (hir-Hir.Look look)) read tt
+    (λ classes p text tables i q' j moved. (moved.0, (moved.1, moved.2, moved.3, moved.4, moved.5)))
+
+-- ---- Lists of nodes
+
+pub take-snoc : (xs : List hir-Hir) (k : ℕ) (x : hir-Hir) → get_elem? xs k ≡ Some x
+    → take (k + 1) xs ≡ take k xs ++ [ x ]
+take-snoc [] k x found = absurd (grind_qf)
+take-snoc (y ∷ ys) zero x found = grind
+take-snoc (y ∷ ys) (suc k) x found = grind (take-snoc ys k x found)
+
+pub in-turn-snoc : (classes : List class-ClassSet) (text : List ℕ) (xs : List hir-Hir) (x : hir-Hir) (s m e : ℕ)
+    → InTurnL xs classes text s m → HirMatches classes text x m e → InTurnL (xs ++ [ x ]) classes text s e
+in-turn-snoc classes text [] x s m e first last =
+  (e, subst (λ (y : ℕ). HirMatches classes text x y e) first last, refl)
+in-turn-snoc classes text (y ∷ ys) x s m e first last =
+  (first.0, first.1, in-turn-snoc classes text ys x first.0 m e first.2 last)
+
+pub one-of-snoc : (classes : List class-ClassSet) (text : List ℕ) (xs : List hir-Hir) (x : hir-Hir) (s e : ℕ)
+    → OneOfL xs classes text s e ⊎ HirMatches classes text x s e → OneOfL (xs ++ [ x ]) classes text s e
+one-of-snoc classes text [] x s e either = elim either [ inl none ↦ absurd none | inr here ↦ inl here ]
+one-of-snoc classes text (y ∷ ys) x s e either = elim either [
+    inl old ↦ elim old [
+        inl first ↦ inl first
+      | inr rest ↦ inr (one-of-snoc classes text ys x s e (inl rest)) ]
+  | inr here ↦ inr (one-of-snoc classes text ys x s e (inr here)) ]
+
+-- ---- Sequences and choices
+
+-- One more part of a sequence.
+pub concat-step : (insts : List compile-Inst) (a m b k : ℕ) (xs : List hir-Hir) (x : hir-Hir)
+    → get_elem? xs k ≡ Some x → Frag insts a m (InTurnL (take k xs)) → Frag insts m b (Means x)
+    → Frag insts a b (InTurnL (take (k + 1) xs))
+concat-step insts a m b k xs x found first second =
+  subst (λ (l : List hir-Hir). Frag insts a b (InTurnL l)) (sym (take-snoc xs k x found))
+    (frag-weaken insts a b
+      (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ).
+        (y : ℕ) × InTurnL (take k xs) classes text i y × Means x classes text y j)
+      (InTurnL (take k xs ++ [ x ]))
+      (λ classes text i j both. in-turn-snoc classes text (take k xs) x i both.0 j both.1 both.2)
+      (frag-seq insts a m b (InTurnL (take k xs)) (Means x) first second))
+
+-- A fragment with two exits means whatever its relations imply.
+pub frag2-weaken : (insts : List compile-Inst) (a b e : ℕ) (Mb Me Mb' Me' : List class-ClassSet → List ℕ → ℕ → ℕ → Type 0)
+    → ((classes : List class-ClassSet) (text : List ℕ) (i j : ℕ) → Mb classes text i j → Mb' classes text i j)
+    → ((classes : List class-ClassSet) (text : List ℕ) (i j : ℕ) → Me classes text i j → Me' classes text i j)
+    → Frag2 insts a b e Mb Me → Frag2 insts a b e Mb' Me'
+frag2-weaken insts a b e Mb Me Mb' Me' fb fe frag =
+  ( frag.0, frag.1, frag.2
+  , λ classes p text same tables i j q trace run ends.
+      elim (frag.3 classes p text same tables i j q trace run ends) [
+          inl left ↦ inl (left.0, fb classes text i j left.1)
+        | inr right ↦ inr (right.0, fe classes text i j right.1) ] )
+
+-- The branches of a choice checked so far: a run reaches the next split without moving,
+-- or leaves at `e` with a match of one of them.
+pub alt-start : (insts : List compile-Inst) (a e : ℕ) (xs : List hir-Hir) → a ≤ e
+    → Frag2 insts a a e (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ). j ≡ i) (OneOfL (take 0 xs))
+alt-start insts a e xs le =
+  frag2-of-frag insts a a e (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ). j ≡ i)
+    (OneOfL (take 0 xs)) (frag-empty insts a) le
+
+pub alt-step : (insts : List compile-Inst) (a s m n e k : ℕ) (xs : List hir-Hir) (x : hir-Hir)
+    → Frag2 insts a s e (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ). j ≡ i) (OneOfL (take k xs))
+    → get_elem? insts s ≡ Some (Split (s + 1) n) → get_elem? xs k ≡ Some x → Frag insts (s + 1) m (Means x)
+    → get_elem? insts m ≡ Some (Jump e) → n ≡ m + 1 → n ≤ e
+    → Frag2 insts a n e (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ). j ≡ i) (OneOfL (take (k + 1) xs))
+alt-step insts a s m n e k xs x first split found branch jump next le =
+  subst (λ (l : List hir-Hir).
+      Frag2 insts a n e (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ). j ≡ i) (OneOfL l))
+    (sym (take-snoc xs k x found))
+    (frag2-weaken insts a n e
+      (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ). j ≡ i)
+      (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ).
+        OneOfL (take k xs) classes text i j ⊎ ((y : ℕ) × (y ≡ i) × Means x classes text y j))
+      (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ). j ≡ i)
+      (OneOfL (take k xs ++ [ x ]))
+      (λ classes text i j h. h)
+      (λ classes text i j h. one-of-snoc classes text (take k xs) x i j (elim h [
+          inl old ↦ inl old
+        | inr new ↦ inr (subst (λ (y : ℕ). HirMatches classes text x y j) new.1 new.2) ]))
+      (frag2-branch insts a s m n e (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ). j ≡ i)
+        (OneOfL (take k xs)) (Means x) first split branch jump next le))
+
+pub alt-last : (insts : List compile-Inst) (a s e k : ℕ) (xs : List hir-Hir) (x : hir-Hir)
+    → Frag2 insts a s e (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ). j ≡ i) (OneOfL (take k xs))
+    → get_elem? xs k ≡ Some x → Frag insts s e (Means x)
+    → Frag insts a e (OneOfL (take (k + 1) xs))
+alt-last insts a s e k xs x first found last =
+  let Mb : List class-ClassSet → List ℕ → ℕ → ℕ → Type 0 =
+    λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ). (y : ℕ) × (y ≡ i) × Means x classes text y j in
+  subst (λ (l : List hir-Hir). Frag insts a e (OneOfL l)) (sym (take-snoc xs k x found))
+    (frag-weaken insts a e
+      (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ).
+        Mb classes text i j ⊎ OneOfL (take k xs) classes text i j)
+      (OneOfL (take k xs ++ [ x ]))
+      (λ classes text i j h. one-of-snoc classes text (take k xs) x i j (elim h [
+          inl new ↦ inr (subst (λ (y : ℕ). HirMatches classes text x y j) new.1 new.2)
+        | inr old ↦ inl old ]))
+      (frag2-close insts a e Mb (OneOfL (take k xs))
+        (frag2-seq insts a s e e (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ). j ≡ i)
+          (OneOfL (take k xs)) (Means x) first last (omega))))
+
+-- ---- Repetitions
+
+pub times-same : (R : ℕ → ℕ → Type 0) (x : ℕ) → R x x → (n : ℕ) → Times R n x x
+times-same R x r zero = refl
+times-same R x r (suc n) = (x, r, times-same R x r n)
+
+-- A fragment with no instructions: it matches the empty span wherever its relation
+-- holds of it.
+pub frag-null : (insts : List compile-Inst) (b : ℕ) (M : List class-ClassSet → List ℕ → ℕ → ℕ → Type 0)
+    → Frag insts b b M → (a : ℕ)
+    → Frag insts a a (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ). (j ≡ i) × M classes text i i)
+frag-null insts b M frag a =
+  ( omega
+  , λ k inst low high read. absurd (omega (low, high))
+  , λ classes p text same tables i j trace run.
+      let stays : j ≡ i =
+        runs-keep p text a a (λ (q x : ℕ). x ≡ i) (λ q x q' x' low high _ _. absurd (omega (low, high)))
+          a i trace a j refl run in
+      (stays, frag.2 classes p text same tables i i [] (refl, refl)) )
+
+-- A repetition whose body has no code: the copies match the empty span, as many times
+-- as it takes.
+pub repeat-null : (insts : List compile-Inst) (a b min : ℕ) (max : Option ℕ) (sub : hir-Hir)
+    → Frag insts b b (Means sub) → UpTo max min → Frag insts a a (RepeatMeans min max sub)
+repeat-null insts a b min max sub body up =
+  frag-weaken insts a a
+    (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ). (j ≡ i) × Means sub classes text i i)
+    (RepeatMeans min max sub)
+    (λ classes text i j h.
+      ( min, omega, up
+      , subst (λ (y : ℕ). Copies sub min classes text i y) (sym h.0)
+          (times-same (λ (s t : ℕ). HirMatches classes text sub s t) i h.1 min) ))
+    (frag-null insts b (Means sub) body a)
+
+-- The first copy of `sub{min,max}`, when it may not be left out.
+pub repeat-start-plain : (insts : List compile-Inst) (a b e min : ℕ) (sub : hir-Hir)
+    → Frag insts a b (Means sub) → b ≤ e
+    → Frag2 insts a b e (Copies sub 1) (CopiesBetween sub min 1)
+repeat-start-plain insts a b e min sub body le =
+  frag2-weaken insts a b e (Means sub) (CopiesBetween sub min 1) (Copies sub 1) (CopiesBetween sub min 1)
+    (λ classes text i j h. (j, h, refl)) (λ classes text i j h. h)
+    (frag2-of-frag insts a b e (Means sub) (CopiesBetween sub min 1) body le)
+
+-- The first copy, after a split that may leave to `e`.
+pub repeat-start-exit : (insts : List compile-Inst) (a b e : ℕ) (inst : compile-Inst) (sub : hir-Hir)
+    → get_elem? insts a ≡ Some inst → forks (a + 1) e inst → a < e
+    → Frag insts (a + 1) b (Means sub) → b ≤ e
+    → Frag2 insts a b e (Copies sub 1) (CopiesBetween sub 0 1)
+repeat-start-exit insts a b e inst sub read fork lt body le =
+  let Stay : List class-ClassSet → List ℕ → ℕ → ℕ → Type 0 =
+    λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ). j ≡ i in
+  let Me : List class-ClassSet → List ℕ → ℕ → ℕ → Type 0 =
+    λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ).
+      CopiesBetween sub 0 1 classes text i j ⊎ Stay classes text i j in
+  let start = frag2-of-frag insts a a e Stay (CopiesBetween sub 0 1) (frag-empty insts a) (omega (lt)) in
+  let exit = frag2-exit insts a a e inst Stay (CopiesBetween sub 0 1) start read fork lt in
+  frag2-weaken insts a b e
+    (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ).
+      (y : ℕ) × Stay classes text i y × Means sub classes text y j)
+    Me (Copies sub 1) (CopiesBetween sub 0 1)
+    (λ classes text i j h. (j, subst (λ (y : ℕ). HirMatches classes text sub y j) h.1 h.2, refl))
+    (λ classes text i j h. elim h [ inl old ↦ old | inr stay ↦ (0, omega, omega, stay) ])
+    (frag2-seq insts a (a + 1) b e Stay Me (Means sub) exit body le)
+
+-- One more copy, after a split that may leave to `e`, once there are `min` of them.
+pub repeat-step-exit : (insts : List compile-Inst) (a c d e min n : ℕ) (inst : compile-Inst) (sub : hir-Hir)
+    → Frag2 insts a c e (Copies sub n) (CopiesBetween sub min n)
+    → get_elem? insts c ≡ Some inst → forks (c + 1) e inst → c < e → min ≤ n
+    → Frag insts (c + 1) d (Means sub) → d ≤ e
+    → Frag2 insts a d e (Copies sub (n + 1)) (CopiesBetween sub min (n + 1))
+repeat-step-exit insts a c d e min n inst sub first read fork lt low body le =
+  let Me : List class-ClassSet → List ℕ → ℕ → ℕ → Type 0 =
+    λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ).
+      CopiesBetween sub min n classes text i j ⊎ Copies sub n classes text i j in
+  frag2-weaken insts a d e
+    (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ).
+      (y : ℕ) × Copies sub n classes text i y × Means sub classes text y j)
+    Me (Copies sub (n + 1)) (CopiesBetween sub min (n + 1))
+    (λ classes text i j h. times-snoc (λ (s t : ℕ). HirMatches classes text sub s t) n i h.0 j h.1 h.2)
+    (λ classes text i j h. elim h [
+        inl old ↦ (old.0, old.1, omega (old.2), old.3)
+      | inr here ↦ (n, low, omega, here) ])
+    (frag2-seq insts a (c + 1) d e (Copies sub n) Me (Means sub)
+      (frag2-exit insts a c e inst (Copies sub n) (CopiesBetween sub min n) first read fork lt) body le)
+
+-- One more copy that may not be left out.
+pub repeat-step-plain : (insts : List compile-Inst) (a c d e min n : ℕ) (sub : hir-Hir)
+    → Frag2 insts a c e (Copies sub n) (CopiesBetween sub min n)
+    → Frag insts c d (Means sub) → d ≤ e
+    → Frag2 insts a d e (Copies sub (n + 1)) (CopiesBetween sub min (n + 1))
+repeat-step-plain insts a c d e min n sub first body le =
+  frag2-weaken insts a d e
+    (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ).
+      (y : ℕ) × Copies sub n classes text i y × Means sub classes text y j)
+    (CopiesBetween sub min n) (Copies sub (n + 1)) (CopiesBetween sub min (n + 1))
+    (λ classes text i j h. times-snoc (λ (s t : ℕ). HirMatches classes text sub s t) n i h.0 j h.1 h.2)
+    (λ classes text i j old. (old.0, old.1, omega (old.2), old.3))
+    (frag2-seq insts a c d e (Copies sub n) (CopiesBetween sub min n) (Means sub) first body le)
+
+-- All `max` copies, whose exits go to their end.
+pub repeat-close : (insts : List compile-Inst) (a e min max : ℕ) (sub : hir-Hir)
+    → Frag2 insts a e e (Copies sub max) (CopiesBetween sub min max) → min ≤ max
+    → Frag insts a e (RepeatMeans min (Some max) sub)
+repeat-close insts a e min max sub frag le =
+  frag-weaken insts a e
+    (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ).
+      Copies sub max classes text i j ⊎ CopiesBetween sub min max classes text i j)
+    (RepeatMeans min (Some max) sub)
+    (λ classes text i j h. elim h [
+        inl all ↦ (max, le, omega, all)
+      | inr fewer ↦ (fewer.0, fewer.1, omega (fewer.2), fewer.3) ])
+    (frag2-close insts a e (Copies sub max) (CopiesBetween sub min max) frag)
+
+-- One more copy that may not be left out, with no exits.
+pub copies-step : (insts : List compile-Inst) (a m b n : ℕ) (sub : hir-Hir)
+    → Frag insts a m (Copies sub n) → Frag insts m b (Means sub) → Frag insts a b (Copies sub (n + 1))
+copies-step insts a m b n sub first body =
+  frag-weaken insts a b
+    (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ).
+      (y : ℕ) × Copies sub n classes text i y × Means sub classes text y j)
+    (Copies sub (n + 1))
+    (λ classes text i j h. times-snoc (λ (s t : ℕ). HirMatches classes text sub s t) n i h.0 j h.1 h.2)
+    (frag-seq insts a m b (Copies sub n) (Means sub) first body)
+
+-- `min - 1` copies, then `sub+`.
+pub at-least-close : (insts : List compile-Inst) (a m l min : ℕ) (inst : compile-Inst) (sub : hir-Hir)
+    → Frag insts a m (Copies sub (min - 1)) → 1 ≤ min
+    → Frag insts m l (Means sub) → get_elem? insts l ≡ Some inst → forks m (l + 1) inst
+    → Frag insts a (l + 1) (RepeatMeans min None sub)
+at-least-close insts a m l min inst sub first pos body read fork =
+  let Plus : List class-ClassSet → List ℕ → ℕ → ℕ → Type 0 =
+    λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ).
+      (k : ℕ) × (1 ≤ k) × Times (Means sub classes text) k i j in
+  frag-weaken insts a (l + 1)
+    (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ).
+      (y : ℕ) × Copies sub (min - 1) classes text i y × Plus classes text y j)
+    (RepeatMeans min None sub)
+    (λ classes text i j h.
+      ( (min - 1) + h.2.0, omega (pos, h.2.1), tt
+      , times-append (λ (s t : ℕ). HirMatches classes text sub s t) (min - 1) h.2.0 i h.0 j h.1 h.2.2 ))
+    (frag-seq insts a m (l + 1) (Copies sub (min - 1)) Plus first (frag-plus insts m l inst (Means sub) body read fork))
+
+-- `sub*`, as a loop: a split into the body or out, and a jump back.
+pub at-least-star : (insts : List compile-Inst) (a l b : ℕ) (inst : compile-Inst) (sub : hir-Hir)
+    → get_elem? insts a ≡ Some inst → forks (a + 1) b inst → Frag insts (a + 1) l (Means sub)
+    → get_elem? insts l ≡ Some (Jump a) → b ≡ l + 1
+    → Frag insts a b (RepeatMeans 0 None sub)
+at-least-star insts a l b inst sub read fork body jump next =
+  frag-weaken insts a b
+    (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ). (k : ℕ) × Times (Means sub classes text) k i j)
+    (RepeatMeans 0 None sub)
+    (λ classes text i j h. (h.0, omega, tt, h.1))
+    (frag-star insts a l b inst (Means sub) read fork body jump next)
+
+-- `(sub+)?`: a split into `sub+` or out.
+pub at-least-opt-plus : (insts : List compile-Inst) (a l : ℕ) (first last : compile-Inst) (sub : hir-Hir)
+    → get_elem? insts a ≡ Some first → forks (a + 1) (l + 1) first
+    → Frag insts (a + 1) l (Means sub) → get_elem? insts l ≡ Some last → forks (a + 1) (l + 1) last
+    → Frag insts a (l + 1) (RepeatMeans 0 None sub)
+at-least-opt-plus insts a l first last sub read1 fork1 body read2 fork2 =
+  let Stay : List class-ClassSet → List ℕ → ℕ → ℕ → Type 0 =
+    λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ). j ≡ i in
+  let Plus : List class-ClassSet → List ℕ → ℕ → ℕ → Type 0 =
+    λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ).
+      (k : ℕ) × (1 ≤ k) × Times (Means sub classes text) k i j in
+  let Me : List class-ClassSet → List ℕ → ℕ → ℕ → Type 0 =
+    λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ).
+      RepeatMeans 0 None sub classes text i j ⊎ Stay classes text i j in
+  let plus = frag-plus insts (a + 1) l last (Means sub) body read2 fork2 in
+  let start = frag2-of-frag insts a a (l + 1) Stay (RepeatMeans 0 None sub) (frag-empty insts a) (omega (body.0)) in
+  let exit = frag2-exit insts a a (l + 1) first Stay (RepeatMeans 0 None sub) start read1 fork1 (omega (body.0)) in
+  let both = frag2-seq insts a (a + 1) (l + 1) (l + 1) Stay Me Plus exit plus (omega) in
+  frag-weaken insts a (l + 1)
+    (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ).
+      ((y : ℕ) × Stay classes text i y × Plus classes text y j) ⊎ Me classes text i j)
+    (RepeatMeans 0 None sub)
+    (λ classes text i j h. elim h [
+        inl through ↦
+          (through.2.0, omega, tt,
+            subst (λ (y : ℕ). Times (Means sub classes text) through.2.0 y j) through.1 through.2.2)
+      | inr out ↦ elim out [
+            inl old ↦ old
+          | inr stay ↦ (0, omega, tt, stay) ] ])
+    (frag2-close insts a (l + 1)
+      (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ).
+        (y : ℕ) × Stay classes text i y × Plus classes text y j)
+      Me both)
+
+-- A split between two places, named by anything equal to them.
+pub forks-at : (x y x' y' : ℕ) (inst : compile-Inst) → x ≡ x' → y ≡ y' → forks x y inst → forks x' y' inst
+forks-at x y x' y' inst ex ey fork =
+  subst (λ (n : ℕ). forks x' n inst) ey (subst (λ (n : ℕ). forks n y inst) ex fork)
+
+-- ---- The ASCII table
+
+-- One more entry of the table, for the character `code` of the class `k`.
+pub ascii-push : (classes : List class-ClassSet) (ascii : List Bool) (k code : ℕ) (v : Bool)
+    → AsciiOk classes ascii → length ascii ≡ k * 128 + code → code < 128
+    → (v ≡ true → (set : class-ClassSet) × (get_elem? classes k ≡ Some set) × InRanges set.ranges code)
+    → AsciiOk classes (ascii ++ [ v ])
+ascii-push classes ascii k code v all len_is lt member index c small found =
+  let bound = at_bound (ascii ++ [ v ]) (index * 128 + c) found in
+  let len = length-append ascii [ v ] in
+  let cases : (index * 128 + c < length ascii) ⊎ (index * 128 + c ≡ length ascii) = omega in
+  elim cases [
+    inl before ↦ all index c small (sym (at_front ascii [ v ] (index * 128 + c) before) ∙ found)
+  | inr here ↦
+      let is_true : v ≡ true = grind (found, at_end ascii v, here) in
+      let same_k : index ≡ k = omega (here, len_is, small, lt) in
+      let same_c : c ≡ code = omega (here, len_is, small, lt) in
+      let m = member is_true in
+      ( m.0
+      , subst (λ (n : ℕ). get_elem? classes n ≡ Some m.0) (sym same_k) m.1
+      , subst (λ (n : ℕ). InRanges m.0.ranges n) (sym same_c) m.2 ) ]
+
+-- ---- What the program matches, the pattern matches
+
+-- The ASCII table of a compiled program gives the tables of its classes.
+pub tables-ok : (p : compile-Program) → AsciiOk p.classes p.ascii → TablesOk p p.classes
+tables-ok p ascii index c member = elim member [
+    inl small ↦ ascii index c small.0 small.1
+  | inr big ↦ (big.1, big.2, big.3) ]
+
+-- A run from instruction 0 stays in the code of the pattern, `0..b`, until it reaches
+-- the `Match` at `b`, which has no move.
+pub runs-in-code : (p : compile-Program) (text : List ℕ) (b : ℕ) → Confined p.insts 0 b → MatchInst p.insts b
+    → (s : ℕ) (trace : List (ℕ × ℕ)) (q x : ℕ) → Runs p text 0 s trace q x
+    → RunsIn p text 0 b 0 s trace q x × (q ≤ b)
+runs-in-code p text b confined match s [] q x run = (run, omega (run.0))
+runs-in-code p text b confined match s (state ∷ trace) q x run =
+  let before = runs-in-code p text b confined match s trace state.0 state.1 run.0 in
+  let inside : state.0 < b = elim (lt-or-ge state.0 b) [
+      inl lt ↦ lt
+    | inr ge ↦
+        let at_b : state.0 ≡ b = omega (ge, before.1) in
+        let read : get_elem? p.insts state.0 ≡ Some Match =
+          subst (λ (n : ℕ). get_elem? p.insts n ≡ Some Match) (sym at_b) match in
+        absurd (moved-by p text p.insts state.0 state.1 q x Match refl read run.1) ] in
+  ( (before.0, omega, inside, run.1)
+  , (moves-within p text p.insts 0 b state.0 state.1 q x refl confined (omega) inside run.1).1 )
+
+-- What a compiled program accepts, its pattern matches.
+pub compiled-sound : (hir : hir-Hir) (p : compile-Program) (text : List ℕ) (s e : ℕ)
+    → CompiledFrom hir p → Accepts p text s e → HirMatches p.classes text hir s e
+compiled-sound hir p text s e compiled accepts =
+  let b = compiled.0.0 in
+  let frag = compiled.0.1 in
+  let run = runs-in-code p text b frag.1 compiled.0.2 s accepts.1.0 accepts.0 e accepts.1.1 in
+  let at_b : accepts.0 ≡ b = elim (lt-or-ge accepts.0 b) [
+      inl lt ↦ absurd (frag.1 accepts.0 Match (omega) lt accepts.2)
+    | inr ge ↦ omega (ge, run.1) ] in
+  frag.2 p.classes p text refl (tables-ok p compiled.1) s e accepts.1.0
+    (subst (λ (n : ℕ). RunsIn p text 0 b 0 s accepts.1.0 n e) at_b run.0)
+
+-- ---- Answers
+
+pub compile-inst_at-returns {𝓁} : compile-inst_at-returns-goal {𝓁}
+compile-inst_at-returns known = elim known.if-at-len.branch [
+    inl way ↦ way.value-is ∙ sym way.element-insts.is
+  | inr way ↦
+      let none : get_elem? known.args.insts.now known.args.at ≡ None =
+        get_elem?-eq-none known.args.insts.now (omega (way.if-at-len.is, known.len.ensures.value)) in
+      way.value-is ∙ sym none ]
+
+-- Each kind of node: the code that the checker accepted for it.
+pub compile-check_hir-returns-clause-frag {𝓁} : compile-check_hir-returns-clause-frag-goal {𝓁}
+compile-check_hir-returns-clause-frag known b some =
+  let insts = known.args.insts.now in
+  let at = known.args.at in
+  let hir = known.args.hir.now in
+  elim known.match-hir.branch [
+      inl way ↦
+        frag-of insts at b hir hir-Hir.Empty way.in-Empty.is
+          (frag-end insts at at b (Means hir-Hir.Empty) (some-inj at b (sym way.value-is ∙ some))
+            (frag-empty insts at))
+    | inr rest ↦ elim rest [
+          inl way ↦
+            let read = way.check_char.ensures.read b (sym way.value-is ∙ some) in
+            frag-of insts at b hir (hir-Hir.Char way.in-Char.field-0) way.in-Char.is
+              (frag-end insts at (at + 1) b (Means (hir-Hir.Char way.in-Char.field-0)) (sym read.0)
+                (frag-char insts at way.in-Char.field-0 read.1))
+        | inr rest ↦ elim rest [
+              inl way ↦
+                let read = way.check_class.ensures.read b (sym way.value-is ∙ some) in
+                frag-of insts at b hir (hir-Hir.Class way.in-Class.field-0) way.in-Class.is
+                  (frag-end insts at (at + 1) b (Means (hir-Hir.Class way.in-Class.field-0)) (sym read.0)
+                    (frag-class insts at way.in-Class.field-0 read.1))
+            | inr rest ↦ elim rest [
+                  inl way ↦
+                    let read = way.check_look.ensures.read b (sym way.value-is ∙ some) in
+                    frag-of insts at b hir (hir-Hir.Look way.in-Look.field-0) way.in-Look.is
+                      (frag-end insts at (at + 1) b (Means (hir-Hir.Look way.in-Look.field-0)) (sym read.0)
+                        (frag-look insts at way.in-Look.field-0 read.1))
+                | inr rest ↦ elim rest [
+                      inl way ↦
+                        let frag = way.check_hir.ensures.frag b (sym way.value-is ∙ some) in
+                        frag-of insts at b hir
+                          (hir-Hir.Capture way.in-Capture.index way.in-Capture.name way.deref-sub.result.now)
+                          (way.in-Capture.is ∙ grind (way.deref-sub.ensures.value)) frag
+                    | inr rest ↦ elim rest [
+                          inl way ↦
+                            let frag = way.check_concat.ensures.frag b (sym way.value-is ∙ some) in
+                            let view : hir ≡ hir-Hir.Concat (hir-Hir-list-back way.deref.result.now) =
+                              grind (way.in-Concat.is, way.deref.ensures.value) in
+                            frag-of insts at b hir (hir-Hir.Concat (hir-Hir-list-back way.deref.result.now)) view
+                              (frag-weaken insts at b (InTurnL way.deref.result.now)
+                                (Means (hir-Hir.Concat (hir-Hir-list-back way.deref.result.now)))
+                                (λ classes text i j m. in-turn-back classes text way.deref.result.now i j m) frag)
+                        | inr rest ↦ elim rest [
+                              inl way ↦
+                                let frag = way.check_alt.ensures.frag b (sym way.value-is ∙ some) in
+                                let view : hir ≡ hir-Hir.Alt (hir-Hir-list-back way.deref-in-Alt.result.now) =
+                                  grind (way.in-Alt.is, way.deref-in-Alt.ensures.value) in
+                                frag-of insts at b hir (hir-Hir.Alt (hir-Hir-list-back way.deref-in-Alt.result.now)) view
+                                  (frag-weaken insts at b (OneOfL way.deref-in-Alt.result.now)
+                                    (Means (hir-Hir.Alt (hir-Hir-list-back way.deref-in-Alt.result.now)))
+                                    (λ classes text i j m. one-of-back classes text way.deref-in-Alt.result.now i j m) frag)
+                            | inr way ↦
+                                let frag = way.check_repeat.ensures.frag b (sym way.value-is ∙ some) in
+                                let node = hir-Hir.Repeat way.in-Repeat.min way.in-Repeat.max way.in-Repeat.greedy
+                                  way.deref-sub-in-Repeat.result.now in
+                                let view : hir ≡ node =
+                                  grind (way.in-Repeat.is, way.deref-sub-in-Repeat.ensures.value) in
+                                frag-of insts at b hir node view frag ] ] ] ] ] ] ]
+
+-- Each part of a sequence: its code follows the code of those before.
+pub compile-check_concat-parts-preserved {𝓁} : compile-check_concat-parts-preserved-goal {𝓁}
+compile-check_concat-parts-preserved known =
+  let parts = known.args.parts.now in
+  let next : (known.parts.i + 1) % address_space known.target ≡ known.parts.i + 1 =
+    mod-eq_of_lt (omega (known.parts-test.is, known.len.range)) in
+  subst (λ (n : ℕ). Frag known.args.insts.now known.args.at known.in_ok-pos.field-0 (InTurnL (take n parts)))
+    (sym next)
+    (concat-step known.args.insts.now known.args.at known.parts.pos known.in_ok-pos.field-0 known.parts.i parts
+      known.element-parts.value known.element-parts.is known.parts.invariant
+      (known.check_hir-pos.ensures.frag known.in_ok-pos.field-0 known.in_ok-pos.is))
+
+pub compile-check_concat-returns-clause-frag {𝓁} : compile-check_concat-returns-clause-frag-goal {𝓁}
+compile-check_concat-returns-clause-frag known b some =
+  let parts = known.args.parts.now in
+  let whole : take known.parts.i parts ≡ parts =
+    take_of_length-le parts (omega (known.parts-test.is, known.len.ensures.value)) in
+  subst (λ (l : List hir-Hir). Frag known.args.insts.now known.args.at b (InTurnL l)) whole
+    (frag-end known.args.insts.now known.args.at known.parts.pos b (InTurnL (take known.parts.i parts))
+      (some-inj known.parts.pos b some) known.parts.invariant)
+
+-- Each branch of a choice but the last: a split into it or on, and a jump to the end.
+pub compile-check_alt-branches-preserved {𝓁} : compile-check_alt-branches-preserved-goal {𝓁}
+compile-check_alt-branches-preserved known =
+  let insts = known.args.insts.now in
+  let pos = known.branches.pos in
+  let next = known.in-Split-inst_at.field-1 in
+  let jump = known.in_ok-jump.field-0 in
+  let end = known.in-Jump.field-0 in
+  let x = known.element-branches.value in
+  let body_is : known.in_ok-body.field-0 ≡ pos + 1 =
+    grind (known.checked_add-body.ensures.value, known.in_ok-body.is) in
+  let split : get_elem? insts pos ≡ Some (Split (pos + 1) next) =
+    grind (known.inst_at-2.ensures.value, known.in-Some-inst_at-2.is, known.in-Split-inst_at.is,
+      known.if-first-body.is, body_is) in
+  let branch : Frag insts (pos + 1) jump (Means x) =
+    subst (λ (n : ℕ). Frag insts n jump (Means x)) body_is (known.check_hir-jump.ensures.frag jump known.in_ok-jump.is) in
+  let to_end : get_elem? insts jump ≡ Some (Jump end) =
+    grind (known.inst_at-3.ensures.value, known.in-Some-inst_at-3.is, known.in-Jump-inst_at.is, known.if-target-end.is) in
+  let after : next ≡ jump + 1 =
+    grind (known.checked_add-after.ensures.value, known.in_ok-after.is, known.if-next-after.is) in
+  let i_next : (known.branches.i + 1) % address_space known.target ≡ known.branches.i + 1 =
+    mod-eq_of_lt (omega (known.branches-test.is, known.len-count.range)) in
+  subst (λ (n : ℕ). Frag2 insts known.args.at next end
+      (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ). j ≡ i) (OneOfL (take n known.args.branches.now)))
+    (sym i_next)
+    (alt-step insts known.args.at pos jump next end known.branches.i known.args.branches.now x
+      known.branches.invariant split known.element-branches.is branch to_end after known.if-next-end.is)
+
+-- The last branch ends where the jumps go.
+pub compile-check_alt-returns-clause-frag {𝓁} : compile-check_alt-returns-clause-frag-goal {𝓁}
+compile-check_alt-returns-clause-frag known b some =
+  let insts = known.args.insts.now in
+  let at = known.args.at in
+  let xs = known.args.branches.now in
+  let count = known.len-count.result in
+  let pos = known.branches.pos in
+  let end = known.in-Jump.field-0 in
+  let x = known.element-branches.value in
+  let k_is : known.branches.i ≡ count - 1 = omega (known.branches-test.is, known.branches.is-between) in
+  let inv : Frag2 insts at pos end (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ). j ≡ i)
+      (OneOfL (take (count - 1) xs)) =
+    subst (λ (n : ℕ). Frag2 insts at pos end (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ). j ≡ i)
+        (OneOfL (take n xs)))
+      k_is known.branches.invariant in
+  let last : Frag insts pos end (Means x) =
+    frag-end insts pos known.in_ok-last.field-0 end (Means x) known.if-last-end.is
+      (known.check_hir-last.ensures.frag known.in_ok-last.field-0 known.in_ok-last.is) in
+  let all : Frag insts at end (OneOfL (take (count - 1 + 1) xs)) =
+    alt-last insts at pos end (count - 1) xs x inv known.element-branches.is last in
+  let whole : take (count - 1 + 1) xs ≡ xs =
+    take_of_length-le xs (omega (known.len-count.ensures.value, known.if-count-eq0.is)) in
+  frag-end insts at end b (OneOfL xs) (some-inj end b some)
+    (subst (λ (l : List hir-Hir). Frag insts at end (OneOfL l)) whole all)
+
+-- `sub{min,max}` whose body has no code: no code at all.
+pub compile-check_repeat-returns-then-first-body-clause-frag {𝓁} : compile-check_repeat-returns-then-first-body-clause-frag-goal {𝓁}
+compile-check_repeat-returns-then-first-body-clause-frag known b some =
+  let insts = known.args.insts.now in
+  let sub = known.args.sub.now in
+  let body = known.if-min-eq0.body in
+  let first = known.in_ok-first.field-0 in
+  let empty : Frag insts body body (Means sub) =
+    frag-end insts body first body (Means sub) known.if-first-body.is
+      (known.check_hir-first.ensures.frag first known.in_ok-first.is) in
+  let up : UpTo known.args.max known.args.min =
+    subst (λ (o : Option ℕ). UpTo o known.args.min) (sym known.in-Some.is) known.if-min-max.is in
+  frag-end insts known.args.at known.args.at b (RepeatMeans known.args.min known.args.max sub)
+    (some-inj known.args.at b some)
+    (repeat-null insts known.args.at body known.args.min known.args.max sub empty up)
+
+-- The first copy, after an exit if `min` is 0.
+pub compile-check_repeat-copies-init {𝓁} : compile-check_repeat-copies-init-goal {𝓁}
+compile-check_repeat-copies-init known =
+  let insts = known.args.insts.now in
+  let at = known.args.at in
+  let sub = known.args.sub.now in
+  let min = known.args.min in
+  let body = known.if-min-eq0.body in
+  let first = known.in_ok-first.field-0 in
+  let end = known.in_ok-end.field-0 in
+  let copy : Frag insts body first (Means sub) = known.check_hir-first.ensures.frag first known.in_ok-first.is in
+  elim known.not-then-min-eq0.branch [
+      inl way ↦
+        let body_at : body ≡ at = elim known.if-min-eq0.branch [
+            inl w ↦ absurd (way.if-min-eq0-2.is w.if-min-eq0.is)
+          | inr w ↦ w.body-is ] in
+        repeat-start-plain insts at first end min sub
+          (subst (λ (n : ℕ). Frag insts n first (Means sub)) body_at copy) known.if-first-end.is
+    | inr way ↦
+        let body_at : body ≡ at + 1 = elim known.if-min-eq0.branch [
+            inl w ↦ w.body-is ∙ grind (w.checked_add-body.ensures.value, w.in_ok-body.is)
+          | inr w ↦ absurd (w.if-min-eq0.is way.if-min-eq0-2.is) ] in
+        let fork = way.is_fork.ensures.fork way.if-not-is_fork.is in
+        let copy' : Frag insts (at + 1) first (Means sub) = subst (λ (n : ℕ). Frag insts n first (Means sub)) body_at copy in
+        subst (λ (m : ℕ). Frag2 insts at first end (Copies sub 1) (CopiesBetween sub m 1)) (sym way.if-min-eq0-2.is)
+          (repeat-start-exit insts at first end fork.0 sub fork.1
+            (forks-at body end (at + 1) end fork.0 body_at refl fork.2)
+            (omega (copy'.0, known.if-first-end.is)) copy' known.if-first-end.is) ]
+
+-- One more copy, after an exit once there are `min` of them.
+pub compile-check_repeat-copies-preserved {𝓁} : compile-check_repeat-copies-preserved-goal {𝓁}
+compile-check_repeat-copies-preserved known =
+  let insts = known.args.insts.now in
+  let at = known.args.at in
+  let sub = known.args.sub.now in
+  let min = known.args.min in
+  let end = known.in_ok-end.field-0 in
+  let pos = known.copies.pos in
+  let i = known.copies.i in
+  let d = known.in_ok-pos.field-0 in
+  let copy : Frag insts known.if-i-min.pos d (Means sub) = known.check_hir-pos.ensures.frag d known.in_ok-pos.is in
+  let i_next : (i + 1) % (2 ^ 32) ≡ i + 1 = mod-eq_of_lt (omega (known.copies-test.is, known.ranges-max.max)) in
+  subst (λ (n : ℕ). Frag2 insts at d end (Copies sub n) (CopiesBetween sub min n)) (sym i_next)
+    (elim known.if-i-min.branch [
+        inl way ↦
+          let fork = way.is_fork-else-pos-end.ensures.fork way.if-not-is_fork-else-pos-end.is in
+          let at_next : known.if-i-min.pos ≡ pos + 1 = way.pos-is ∙ way.pos.is in
+          repeat-step-exit insts at pos d end min i fork.0 sub known.copies.invariant fork.1 fork.2
+            way.if-pos-end.is way.if-i-min.is
+            (subst (λ (n : ℕ). Frag insts n d (Means sub)) at_next copy) known.if-pos-end-2.is
+      | inr way ↦
+          repeat-step-plain insts at pos d end min i sub known.copies.invariant
+            (subst (λ (n : ℕ). Frag insts n d (Means sub)) way.pos-is copy) known.if-pos-end-2.is ])
+
+-- All `max` copies end where the exits go.
+pub compile-check_repeat-returns-clause-frag {𝓁} : compile-check_repeat-returns-clause-frag-goal {𝓁}
+compile-check_repeat-returns-clause-frag known b some =
+  let insts = known.args.insts.now in
+  let at = known.args.at in
+  let sub = known.args.sub.now in
+  let min = known.args.min in
+  let max = known.in-Some.field-0 in
+  let end = known.in_ok-end.field-0 in
+  let i = known.copies.i in
+  let i_le : i ≤ max = elim (lt-or-ge 1 i) [
+      inl lt ↦ known.copies.is-between.1 lt
+    | inr ge ↦ omega (ge, known.copies-test.is, known.if-max-eq0.is) ] in
+  let i_is : i ≡ max = omega (i_le, known.copies-test.is) in
+  let at_end : Frag2 insts at end end (Copies sub i) (CopiesBetween sub min i) =
+    subst (λ (n : ℕ). Frag2 insts at n end (Copies sub i) (CopiesBetween sub min i)) known.if-pos-end-3.is
+      known.copies.invariant in
+  let all : Frag2 insts at end end (Copies sub max) (CopiesBetween sub min max) =
+    subst (λ (n : ℕ). Frag2 insts at end end (Copies sub n) (CopiesBetween sub min n)) i_is at_end in
+  frag-end insts at end b (RepeatMeans min known.args.max sub) (some-inj end b some)
+    (subst (λ (o : Option ℕ). Frag insts at end (RepeatMeans min o sub)) (sym known.in-Some.is)
+      (repeat-close insts at end min max sub all known.if-min-max.is))
+
+-- `sub*` with a body that may match the empty string: `(sub+)?`.
+pub compile-check_at_least-returns-then-nullable-clause-frag {𝓁} : compile-check_at_least-returns-then-nullable-clause-frag-goal {𝓁}
+compile-check_at_least-returns-then-nullable-clause-frag known b some =
+  let insts = known.args.insts.now in
+  let at = known.args.at in
+  let sub = known.args.sub.now in
+  let body = known.in_ok-body.field-0 in
+  let last = known.in_ok-last.field-0 in
+  let end = known.in_ok-end.field-0 in
+  let body_is : body ≡ at + 1 = grind (known.checked_add-body.ensures.value, known.in_ok-body.is) in
+  let end_is : end ≡ last + 1 = grind (known.checked_add-end.ensures.value, known.in_ok-end.is) in
+  let outer = known.is_fork-else-not-is_fork.ensures.fork known.if-not-is_fork-else-not-is_fork.is in
+  let back = known.is_fork.ensures.fork known.if-not-is_fork.is in
+  let copy : Frag insts (at + 1) last (Means sub) =
+    subst (λ (n : ℕ). Frag insts n last (Means sub)) body_is (known.check_hir-last.ensures.frag last known.in_ok-last.is) in
+  let loop : Frag insts at (last + 1) (RepeatMeans 0 None sub) =
+    at-least-opt-plus insts at last outer.0 back.0 sub outer.1
+      (forks-at body end (at + 1) (last + 1) outer.0 body_is end_is outer.2) copy back.1
+      (forks-at body end (at + 1) (last + 1) back.0 body_is end_is back.2) in
+  frag-end insts at (last + 1) b (RepeatMeans known.args.min None sub) (sym end_is ∙ some-inj end b some)
+    (subst (λ (m : ℕ). Frag insts at (last + 1) (RepeatMeans m None sub)) (sym known.if-min-eq0.is) loop)
+
+-- `sub*` as a loop.
+pub compile-check_at_least-returns-then-min-eq0-clause-frag {𝓁} : compile-check_at_least-returns-then-min-eq0-clause-frag-goal {𝓁}
+compile-check_at_least-returns-then-min-eq0-clause-frag known b some =
+  let insts = known.args.insts.now in
+  let at = known.args.at in
+  let sub = known.args.sub.now in
+  let body = known.in_ok-body.field-0 in
+  let last = known.in_ok-last.field-0 in
+  let end = known.in_ok-end-2.field-0 in
+  let body_is : body ≡ at + 1 = grind (known.checked_add-body.ensures.value, known.in_ok-body.is) in
+  let end_is : end ≡ last + 1 = grind (known.checked_add-end-then-min-eq0.ensures.value, known.in_ok-end-2.is) in
+  let jump : get_elem? insts last ≡ Some (Jump at) =
+    grind (known.inst_at.ensures.value, known.in-Some.is, known.in-Jump.is, known.if-target-at.is) in
+  let fork = known.is_fork-then-min-eq0.ensures.fork known.if-not-is_fork-then-min-eq0.is in
+  let copy : Frag insts (at + 1) last (Means sub) =
+    subst (λ (n : ℕ). Frag insts n last (Means sub)) body_is (known.check_hir-last.ensures.frag last known.in_ok-last.is) in
+  let loop : Frag insts at end (RepeatMeans 0 None sub) =
+    at-least-star insts at last end fork.0 sub fork.1 (forks-at body end (at + 1) end fork.0 body_is refl fork.2)
+      copy jump end_is in
+  frag-end insts at end b (RepeatMeans known.args.min None sub) (some-inj end b some)
+    (subst (λ (m : ℕ). Frag insts at end (RepeatMeans m None sub)) (sym known.if-min-eq0.is) loop)
+
+-- A body with no code, at the first copy: no code at all.
+pub compile-check_at_least-returns-then-pos-at-clause-frag {𝓁} : compile-check_at_least-returns-then-pos-at-clause-frag-goal {𝓁}
+compile-check_at_least-returns-then-pos-at-clause-frag known b some =
+  let insts = known.args.insts.now in
+  let at = known.args.at in
+  let sub = known.args.sub.now in
+  let pos = known.copies.pos in
+  let next = known.in_ok-next.field-0 in
+  let empty : Frag insts pos pos (Means sub) =
+    frag-end insts pos next pos (Means sub) known.if-next-pos.is (known.check_hir-next.ensures.frag next known.in_ok-next.is) in
+  frag-end insts at at b (RepeatMeans known.args.min None sub) (some-inj at b some)
+    (repeat-null insts at pos known.args.min None sub empty tt)
+
+pub compile-check_at_least-returns-then-pos-at-2-clause-frag {𝓁} : compile-check_at_least-returns-then-pos-at-2-clause-frag-goal {𝓁}
+compile-check_at_least-returns-then-pos-at-2-clause-frag known b some =
+  let insts = known.args.insts.now in
+  let at = known.args.at in
+  let sub = known.args.sub.now in
+  let pos = known.copies.pos in
+  let last = known.in_ok-last-2.field-0 in
+  let empty : Frag insts pos pos (Means sub) =
+    frag-end insts pos last pos (Means sub) known.if-last-pos.is (known.check_hir-last-2.ensures.frag last known.in_ok-last-2.is) in
+  frag-end insts at at b (RepeatMeans known.args.min None sub) (some-inj at b some)
+    (repeat-null insts at pos known.args.min None sub empty tt)
+
+-- One more of the first `min - 1` copies.
+pub compile-check_at_least-copies-preserved {𝓁} : compile-check_at_least-copies-preserved-goal {𝓁}
+compile-check_at_least-copies-preserved known =
+  let insts = known.args.insts.now in
+  let at = known.args.at in
+  let sub = known.args.sub.now in
+  let c = known.copies.copies-counter in
+  let next = known.in_ok-next.field-0 in
+  let wrapped : (c + 1) % (2 ^ 32) ≡ c + 1 = mod-eq_of_lt (omega (known.copies-test.is, known.ranges.min)) in
+  let n_is : c - 1 + 1 ≡ (c + 1) % (2 ^ 32) - 1 = omega (wrapped, known.copies.is-between.0) in
+  subst (λ (n : ℕ). Frag insts at next (Copies sub n)) n_is
+    (copies-step insts at known.copies.pos next (c - 1) sub known.copies.invariant
+      (known.check_hir-next.ensures.frag next known.in_ok-next.is))
+
+-- `min - 1` copies, then `sub+`.
+pub compile-check_at_least-returns-clause-frag {𝓁} : compile-check_at_least-returns-clause-frag-goal {𝓁}
+compile-check_at_least-returns-clause-frag known b some =
+  let insts = known.args.insts.now in
+  let at = known.args.at in
+  let sub = known.args.sub.now in
+  let min = known.args.min in
+  let pos = known.copies.pos in
+  let c = known.copies.copies-counter in
+  let last = known.in_ok-last-2.field-0 in
+  let end = known.in_ok-end-3.field-0 in
+  let c_le : c ≤ min = elim (lt-or-ge 1 c) [
+      inl lt ↦ known.copies.is-between.1 lt
+    | inr ge ↦ omega (ge, known.copies-test.is, known.if-min-eq0.is) ] in
+  let c_is : c ≡ min = omega (c_le, known.copies-test.is) in
+  let before : Frag insts at pos (Copies sub (min - 1)) =
+    subst (λ (n : ℕ). Frag insts at pos (Copies sub (n - 1))) c_is known.copies.invariant in
+  let end_is : end ≡ last + 1 = grind (known.checked_add-end-2.ensures.value, known.in_ok-end-3.is) in
+  let fork = known.is_fork-2.ensures.fork known.if-not-is_fork-2.is in
+  frag-end insts at (last + 1) b (RepeatMeans min None sub) (sym end_is ∙ some-inj end b some)
+    (at-least-close insts at pos last min fork.0 sub before (omega (known.if-min-eq0.is))
+      (known.check_hir-last-2.ensures.frag last known.in_ok-last-2.is) fork.1
+      (forks-at pos end pos (last + 1) fork.0 refl end_is fork.2))
+
+-- Each entry of the ASCII table is true only for a member of its class.
+pub compile-ascii_table-codes-preserved {𝓁} : compile-ascii_table-codes-preserved-goal {𝓁}
+compile-ascii_table-codes-preserved known =
+  let inv = known.codes.invariant in
+  let k = known.sets.index in
+  let c = known.codes.code in
+  let v = known.in_ranges.result in
+  let wrapped : (c + 1) % (2 ^ 32) ≡ c + 1 = mod-eq_of_lt (omega (known.codes-test.is)) in
+  let pushed : known.borrow-push.new ≡ known.codes.ascii ++ [ v ] = known.push.ensures.value in
+  let len = length-append known.codes.ascii [ v ] in
+  let ranges_is : known.deref.result.now ≡ known.element-classes.value.ranges = grind (known.deref.ensures.value) in
+  let member : v ≡ true → (set : class-ClassSet) × (get_elem? known.args.classes.now k ≡ Some set) × InRanges set.ranges c =
+    λ yes. ( known.element-classes.value, known.element-classes.is
+           , subst (λ (r : List (ℕ × ℕ)). InRanges r c) ranges_is (known.in_ranges.ensures.found yes) ) in
+  ( subst (λ (l : List Bool). length l ≡ k * 128 + (c + 1) % (2 ^ 32)) (sym pushed) (omega (len, inv.0, wrapped))
+  , subst (λ (l : List Bool). AsciiOk known.args.classes.now l) (sym pushed)
+      (ascii-push known.args.classes.now known.codes.ascii k c v inv.1 inv.0 known.codes-test.is member) )
+
+pub Regex-impl-Clone-clone-invariant_of-result {𝓁} : Regex-impl-Clone-clone-invariant_of-result-goal {𝓁}
+Regex-impl-Clone-clone-invariant_of-result known =
+  let looks = law_from (hir-Look-impl-Clone-members {𝓁}).exact tt ⊤ in
+  let h = known.clone-2.ensures.value.1 in
+  let nums = law_from (option-Option-impl-Clone-members ℕ (clone-impl-Clone-for-T-members {𝓁} ℕ)).exact tt ⊤ in
+  let names = law_from (option-Option-impl-Clone-members _ (string-impl-Clone-for-String-members {𝓁})).exact tt ⊤ in
+  let same_hir : known.clone-2.result ≡ known.args.self.now.hir = h (looks, (nums, names)) in
+  let insts = law_from (vec-impl-Clone-for-Vec-T-A-members _ _ (compile-Inst-impl-Clone-members {𝓁})
+    (alloc-impl-Allocator-for-Global-members {𝓁})).exact tt ⊤ in
+  let sets = law_from (vec-impl-Clone-for-Vec-T-A-members _ _ (class-ClassSet-impl-Clone-members {𝓁})
+    (alloc-impl-Allocator-for-Global-members {𝓁})).exact tt ⊤ in
+  let flags = law_from (vec-impl-Clone-for-Vec-T-A-members _ _ (clone-impl-Clone-for-T-members {𝓁} Bool)
+    (alloc-impl-Allocator-for-Global-members {𝓁})).exact tt ⊤ in
+  let same_program : known.clone-3.result ≡ known.args.self.now.program = known.clone-3.ensures.value.1 (insts, (sets, flags)) in
+  let inv : CompiledFrom known.args.self.now.hir known.args.self.now.program = known.ranges.self-invariant.compiled in
+  record { compiled =
+    subst (λ (h : hir-Hir). CompiledFrom h known.clone-3.result) (sym same_hir)
+      (subst (λ (q : compile-Program). CompiledFrom known.args.self.now.hir q) (sym same_program) inv) }
+
+-- A match that a search reports, the pattern matches.
+pub impl-Regex-find_at_with-returns-clause-pattern {𝓁} : impl-Regex-find_at_with-returns-clause-pattern-goal {𝓁}
+impl-Regex-find_at_with-returns-clause-pattern known =
+  let found = known.in_ok-start.field-0 in
+  compiled-sound known.args.self.now.hir known.args.self.now.program known.args.text.now found.0 found.1
+    known.ranges.self-invariant.compiled
+    (known.search-start.ensures.accepts found.0 found.1 known.in_ok-start.is)
