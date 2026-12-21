@@ -8,6 +8,7 @@ rattle_library(
     test_deps = [
         "//rust/crates/exo_access",
         "//rust/crates/exo_notes",
+        "//rust/crates/exo_text",
         "//rust/crates/exo_vault",
         "//rust/crates/exo_write",
     ],
@@ -16,6 +17,7 @@ rattle_library(
         "//rt/crates/exo_access:exo_access_rt",
         "//rt/crates/exo_hash:exo_hash_rt",
         "//rt/crates/exo_notes:exo_notes_rt",
+        "//rt/crates/exo_text:exo_text_rt",
         "//rt/crates/exo_vault:exo_vault_rt",
         "@rattle//library/std",
     ],

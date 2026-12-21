@@ -1,0 +1,1043 @@
+//! Searching the text of notes: the twin's `search.rs` (the reference's `scan`, `rank`
+//! and `build`, `src/vault/query.rs`), over a snapshot.
+//!
+//! A hit is a line of a source note, an observation line of a derived note, or a note
+//! as a whole (its title). Candidates of a `words` search are the notes that hold
+//! every word as a full-text term; the rank of a note is bm25 over the notes the
+//! caller may look in, and nothing else is counted.
+
+use core::num::MaybeNan;
+use exo_notes_rt::rows::ObsRow;
+use exo_notes_rt::text::{NoteTerms, note_scores, note_tokens, phrase_count, score_share, split_lines, terms};
+use exo_text_rt::fold::fold_str;
+use exo_text_rt::plan::{Pattern, SearchMode, query_words};
+use exo_text_rt::rank::total_cmp;
+
+use crate::error::Error;
+use crate::gate::{Gate, VNote, copy_bytes};
+use crate::glob::PathGlob;
+use crate::lines::{LineFilter, author_matches, author_out, canonical_category, line_passes, obs_line, superseded_by, valid_on};
+use crate::links::{group_keys, line_text};
+use crate::msg::push_debug;
+use crate::out::{AuthorOut, By, Group, Hit, name_of};
+use crate::read::text_of;
+
+/// The most hits one search ranks; past this many the scan stops.
+pub const MAX_RANKED_HITS: usize = 100_000;
+
+/// One expression of a pattern, compiled: something that says whether a text holds it.
+/// The texts are UTF-8 (a note's text is read as the twin reads it, with
+/// `String::from_utf8_lossy`).
+pub trait Matcher {
+    fn is_match(&self, text: &[u8]) -> bool;
+}
+
+/// A literal, matched as a substring; without regard to case when asked, by the
+/// simple case folding of `exo_text_rt::fold`.
+#[derive(Clone, Drop)]
+pub struct Literal {
+    needle: Vec<u8>,
+    case_sensitive: bool,
+}
+
+impl Literal {
+    pub fn new(text: &str, case_sensitive: bool) -> Literal {
+        let needle = if case_sensitive { copy_bytes(text.as_bytes()) } else { copy_bytes(fold_str(text).as_bytes()) };
+        Literal { needle, case_sensitive }
+    }
+}
+
+impl Matcher for Literal {
+    fn is_match(&self, text: &[u8]) -> bool {
+        if self.case_sensitive {
+            contains(text, self.needle.as_slice())
+        } else if is_ascii(text) && is_ascii(self.needle.as_slice()) {
+            contains_ascii_folded(text, self.needle.as_slice())
+        } else {
+            match core::str::from_utf8(text) {
+                Ok(s) => contains(fold_str(s).as_bytes(), self.needle.as_slice()),
+                Err(_) => false,
+            }
+        }
+    }
+}
+
+fn is_ascii(s: &[u8]) -> bool {
+    let mut i = 0usize;
+    while i < s.len() {
+        if s[i] >= 128 {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+fn lower(c: u8) -> u8 {
+    if c >= b'A' && c <= b'Z' { c + 32 } else { c }
+}
+
+/// Whether `needle` is a run of `text`, byte by byte (for UTF-8 texts, `str::contains`).
+fn contains(text: &[u8], needle: &[u8]) -> bool {
+    if needle.len() > text.len() {
+        return false;
+    }
+    let last = text.len() - needle.len();
+    let mut at = 0usize;
+    while at <= last {
+        let mut k = 0usize;
+        while k < needle.len() && text[at + k] == needle[k] {
+            k += 1;
+        }
+        if k == needle.len() {
+            return true;
+        }
+        at += 1;
+    }
+    false
+}
+
+/// `needle` is already in lower case.
+fn contains_ascii_folded(text: &[u8], needle: &[u8]) -> bool {
+    if needle.len() > text.len() {
+        return false;
+    }
+    let last = text.len() - needle.len();
+    let mut at = 0usize;
+    while at <= last {
+        let mut k = 0usize;
+        while k < needle.len() && lower(text[at + k]) == needle[k] {
+            k += 1;
+        }
+        if k == needle.len() {
+            return true;
+        }
+        at += 1;
+    }
+    false
+}
+
+/// A search of notes.
+#[derive(Drop)]
+pub struct NoteQuery {
+    pub pattern: Pattern,
+    /// Look in this vault only; every vault the caller may read when `None`.
+    pub vault: Option<Vec<u8>>,
+    /// `PathGlob` on the vault path.
+    pub path: Option<Vec<u8>>,
+    /// Filters on the line. With any of `kinds`, `author`, `since`, `until`, `as_of`
+    /// only observation lines are hits.
+    pub filter: LineFilter,
+    /// At most this many hits, the best ones; 0 means every hit.
+    pub limit: usize,
+    pub detailed: bool,
+}
+
+/// The literal matchers of a `words` or `literal` pattern. A `regex` pattern needs an
+/// engine: compile it and call the `_with` functions.
+pub fn matchers(pattern: &Pattern) -> Result<Vec<Literal>, Error> {
+    let exprs = match pattern.expressions() {
+        Ok(exprs) => exprs,
+        Err(e) => return Err(Error::invalid(b"query", copy_bytes(e.message().as_bytes()))),
+    };
+    let mut out: Vec<Literal> = Vec::new();
+    let mut i = 0usize;
+    while i < exprs.len() {
+        if !exprs[i].literal {
+            return Err(Error::invalid(
+                b"query",
+                copy_bytes(b"a regular expression needs a regex engine: compile it and call search_with"),
+            ));
+        }
+        out.push(Literal::new(exprs[i].text.as_str(), pattern.case_sensitive));
+        i += 1;
+    }
+    Ok(out)
+}
+
+/// The fewest words of a query of `words` different words that a partial match holds:
+/// half of them, rounded up.
+pub fn partial_floor(words: usize) -> usize {
+    let half = words / 2 + words % 2;
+    if half < 1 { 1 } else { half }
+}
+
+// ---------------------------------------------------------------------------
+// Floats, as the twin computes them
+// ---------------------------------------------------------------------------
+
+/// `value as f64`.
+fn to_f64(value: usize) -> f64 {
+    if value <= 9223372036854775807 {
+        return f64::rounded_from(value as i64);
+    }
+    // value / 2 with its last bit kept as a sticky bit, then the exponent raised by one.
+    let half = (value / 2) | (value % 2);
+    let rounded = f64::rounded_from(half as i64);
+    f64::from_bits(rounded.to_bits().wrapping_add(0x10_0000_0000_0000))
+}
+
+/// The float itself, a NaN too.
+fn float(value: MaybeNan<f64>) -> f64 {
+    f64::from_bits(value.to_bits())
+}
+
+/// `0.5 + 0.5 * n as f64 / count as f64`: the score of a line that holds `n` of the
+/// query's `count` words.
+fn line_score(n: usize, count: usize) -> f64 {
+    float(
+        MaybeNan::<f64>::new(0.5)
+            + MaybeNan::<f64>::new(0.5) * MaybeNan::<f64>::new(to_f64(n)) / MaybeNan::<f64>::new(to_f64(count)),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// The scan
+// ---------------------------------------------------------------------------
+
+/// A hit as the ranking keeps it.
+#[derive(Clone, Copy, Drop)]
+pub struct Ranked {
+    pub score: f64,
+    /// The place of its note among the notes of the ranking.
+    note: u32,
+    /// 0 for a hit on the note as a whole.
+    pub line: u32,
+    /// How many of the query's words the line (or the title) holds.
+    pub words: u32,
+}
+
+/// The hits of a search in compact form, scored.
+#[derive(Drop)]
+pub struct Ranking {
+    notes: Vec<VNote>,
+    hits: Vec<Ranked>,
+    stopped: Option<usize>,
+    any: bool,
+}
+
+/// One hit as the scan meets it.
+#[derive(Drop)]
+struct Met {
+    note: VNote,
+    note_at: usize,
+    line: u32,
+    words: usize,
+    score: f64,
+    category: Option<Vec<u8>>,
+    author: Option<Vec<u8>>,
+}
+
+/// What takes the hits of a scan: it keeps them (at most `max`), or, at `count`, the
+/// key of each by `group_by` (0 path, 1 kind, 2 author).
+#[derive(Drop)]
+struct Sink {
+    count: bool,
+    group_by: u8,
+    hits: Vec<Ranked>,
+    max: usize,
+    stopped: Option<usize>,
+    keys: Vec<Vec<u8>>,
+}
+
+impl Sink {
+    fn wants_authors(&self) -> bool {
+        self.count && self.group_by == 2
+    }
+
+    /// Takes a hit; false to stop the scan.
+    fn met(&mut self, gate: &Gate, hit: &Met) -> bool
+        requires {
+            ((c : _) → hit.now.category ≡ Some c → specs.KindKey gate.now c)
+            × ((a : _) → hit.now.author ≡ Some a → specs.AuthorKey gate.now a)
+        }
+        ensures { specs.all (λ k. specs.SearchKey gate.now k) self.old.keys → specs.all (λ k. specs.SearchKey gate.now k) self.new.keys }
+    {
+        if !self.count {
+            if self.hits.len() == self.max {
+                self.stopped = Some(hit.note_at);
+                return false;
+            }
+            let note = if hit.note_at > 4294967295 { 4294967295 } else { hit.note_at as u32 };
+            let words = if hit.words > 4294967295 { 4294967295 } else { hit.words as u32 };
+            self.hits.push(Ranked { score: hit.score, note, line: hit.line, words });
+            return true;
+        }
+        let key = if self.group_by == 0 {
+            match gate.loc(hit.note) {
+                Some(loc) => {
+                    let mut key = copy_bytes(loc.vault());
+                    key.push(b':');
+                    key.extend_from_slice(loc.note());
+                    key
+                }
+                None => Vec::new(),
+            }
+        } else if self.group_by == 1 {
+            match &hit.category {
+                Some(c) => copy_bytes(c.as_slice()),
+                None => Vec::new(),
+            }
+        } else {
+            match &hit.author {
+                Some(a) => copy_bytes(a.as_slice()),
+                None => Vec::new(),
+            }
+        };
+        self.keys.push(key);
+        true
+    }
+}
+
+#[derive(Drop)]
+struct Scan {
+    notes: Vec<VNote>,
+    /// f(t) and D of each of `notes`, when full-text terms rank them.
+    note_terms: Option<Vec<NoteTerms>>,
+    /// How many of the notes looked in hold each term.
+    held: Vec<usize>,
+    /// How many notes were looked in.
+    total: usize,
+}
+
+/// The tokens of a note's title and body, kept for the ranking.
+type Tokens = (Vec<Vec<u8>>, Vec<Vec<u8>>);
+
+/// The lines of frontmatter of a note.
+fn front_of(gate: &Gate, note: VNote) -> usize {
+    match gate.row(note) {
+        Some(row) => row.front as usize,
+        None => 0,
+    }
+}
+
+/// Which of `all` hold each term (true at their places in `all`), filling `tokens` with
+/// the tokens of each note looked at.
+fn holders(gate: &Gate, all: &[VNote], terms: &[Vec<Vec<u8>>], tokens: &mut Vec<Option<Tokens>>) -> Vec<Vec<bool>> {
+    // The place in `all` of each note id.
+    let mut top = 0usize;
+    let mut i = 0usize;
+    while i < all.len() {
+        let id = all[i].id as usize;
+        if id >= top {
+            top = id + 1;
+        }
+        i += 1;
+    }
+    let mut place: Vec<usize> = Vec::new();
+    while place.len() < top {
+        place.push(usize::MAX);
+    }
+    let mut j = 0usize;
+    while j < all.len() {
+        let id = all[j].id as usize;
+        if id < place.len() {
+            place[id] = j;
+        }
+        j += 1;
+    }
+    let mut out: Vec<Vec<bool>> = Vec::new();
+    let mut t = 0usize;
+    while t < terms.len() {
+        let phrase = terms[t].as_slice();
+        t += 1;
+        // What the word index names, or every note when there is none.
+        let mut maybe: Vec<usize> = Vec::new();
+        match gate.word_candidates(phrase) {
+            Some(notes) => {
+                let mut k = 0usize;
+                while k < notes.len() {
+                    let id = notes[k].id as usize;
+                    k += 1;
+                    if id < place.len() && place[id] < all.len() {
+                        maybe.push(place[id]);
+                    }
+                }
+            }
+            None => {
+                let mut k = 0usize;
+                while k < all.len() {
+                    maybe.push(k);
+                    k += 1;
+                }
+            }
+        }
+        let mut holds: Vec<bool> = Vec::new();
+        while holds.len() < all.len() {
+            holds.push(false);
+        }
+        let mut m = 0usize;
+        while m < maybe.len() {
+            let i = maybe[m];
+            m += 1;
+            if i >= all.len() || i >= tokens.len() {
+                continue;
+            }
+            if tokens[i].is_none() {
+                let bytes = match gate.bytes(all[i]) {
+                    Some(bytes) => bytes,
+                    None => continue,
+                };
+                let text = text_of(bytes);
+                tokens[i] = Some(note_tokens(gate.title(all[i]), text.as_slice(), front_of(gate, all[i])));
+            }
+            if let Some((title, body)) = &tokens[i] {
+                if phrase_count(title.as_slice(), phrase) > 0 || phrase_count(body.as_slice(), phrase) > 0 {
+                    if i < holds.len() {
+                        holds[i] = true;
+                    }
+                }
+            }
+        }
+        out.push(holds);
+    }
+    out
+}
+
+/// The file name of a vault path without its `.md`.
+fn file_stem(path: &[u8]) -> &[u8] {
+    let mut start = 0usize;
+    let mut i = 0usize;
+    while i < path.len() {
+        if path[i] == b'/' {
+            start = i + 1;
+        }
+        i += 1;
+    }
+    let name = &path[start..];
+    let n = name.len();
+    if n >= 3 && name[n - 3] == b'.' && name[n - 2] == b'm' && name[n - 1] == b'd' {
+        &name[..n - 3]
+    } else {
+        name
+    }
+}
+
+/// The words a text holds; 0 when that is fewer than the floor.
+fn matched<M: Matcher>(regexes: &[M], text: &[u8], floor: usize) -> usize {
+    let mut n = 0usize;
+    let mut i = 0usize;
+    while i < regexes.len() {
+        if regexes[i].is_match(text) {
+            n += 1;
+        }
+        i += 1;
+    }
+    if n < floor { 0 } else { n }
+}
+
+fn has_byte(s: &[u8], b: u8) -> bool {
+    let mut i = 0usize;
+    while i < s.len() {
+        if s[i] == b {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// The notes looked in: those of the vault `vault`, or of every vault the caller may
+/// read.
+fn notes_of(gate: &Gate, vault: &Option<Vec<u8>>) -> Vec<VNote> {
+    let mut all: Vec<VNote> = Vec::new();
+    match vault {
+        Some(name) => {
+            if let Some(v) = gate.vault(name.as_slice()) {
+                all = gate.notes(v);
+            }
+        }
+        None => {
+            let vaults = gate.vaults();
+            let mut v = 0usize;
+            while v < vaults.len() {
+                let notes = gate.notes(vaults[v]);
+                v += 1;
+                let mut n = 0usize;
+                while n < notes.len() {
+                    all.push(notes[n]);
+                    n += 1;
+                }
+            }
+        }
+    }
+    all
+}
+
+/// The notes to rank among `all`: with `any`, those holding any term, else those
+/// holding every term; and how many hold each.
+fn candidates(holds: &[Vec<bool>], count: usize, any: bool) -> (Vec<bool>, Vec<usize>) {
+    let mut set: Vec<bool> = Vec::new();
+    while set.len() < count {
+        set.push(!any);
+    }
+    let mut held: Vec<usize> = Vec::new();
+    let mut k = 0usize;
+    while k < holds.len() {
+        let h = holds[k].as_slice();
+        k += 1;
+        let mut n = 0usize;
+        let mut i = 0usize;
+        while i < h.len() && i < set.len() {
+            if h[i] {
+                n += 1;
+            }
+            if any {
+                if h[i] {
+                    set[i] = true;
+                }
+            } else if !h[i] {
+                set[i] = false;
+            }
+            i += 1;
+        }
+        held.push(n);
+    }
+    (set, held)
+}
+
+/// The author of a line, and its key `agent@id`.
+fn line_author(gate: &Gate, note: VNote, obs: &ObsRow) -> Option<(AuthorOut, Vec<u8>)>
+    ensures { (x : _) → result ≡ Some x → specs.AuthorKey gate.now x.1 }
+{
+    let row = gate.author(note, obs)?;
+    let full = author_out(gate, &row);
+    let mut key = copy_bytes(name_of(full.actor.as_slice()));
+    key.push(b'@');
+    key.extend_from_slice(full.id.as_slice());
+    Some((full, key))
+}
+
+fn scan<M: Matcher>(gate: &Gate, query: &NoteQuery, regexes: &[M], any: bool, sink: &mut Sink) -> Scan
+    ensures { specs.all (λ k. specs.SearchKey gate.now k) sink.old.keys → specs.all (λ k. specs.SearchKey gate.now k) sink.new.keys }
+{
+    let floor = if any { partial_floor(regexes.len()) } else { 1 };
+    let all = notes_of(gate, &query.vault);
+    let filter = &query.filter;
+    let line_filters = !filter.is_empty();
+
+    let words_mode = match query.pattern.mode {
+        SearchMode::Words => true,
+        _ => false,
+    };
+    let terms = if words_mode {
+        let words = query_words(query.pattern.query.as_str());
+        let mut owned: Vec<Vec<u8>> = Vec::new();
+        let mut w = 0usize;
+        while w < words.len() {
+            owned.push(copy_bytes(words[w].as_bytes()));
+            w += 1;
+        }
+        terms(owned.as_slice())
+    } else {
+        Vec::new()
+    };
+    let mut tokens: Vec<Option<Tokens>> = Vec::new();
+    while tokens.len() < all.len() {
+        tokens.push(None);
+    }
+    let mut wanted: Option<Vec<bool>> = None;
+    let mut held: Vec<usize> = Vec::new();
+    if terms.len() > 0 {
+        let holds = holders(gate, all.as_slice(), terms.as_slice(), &mut tokens);
+        let (set, counts) = candidates(holds.as_slice(), all.len(), any);
+        wanted = Some(set);
+        held = counts;
+    }
+    let mut out = Scan {
+        notes: Vec::new(),
+        note_terms: if wanted.is_some() { Some(Vec::new()) } else { None },
+        held,
+        total: all.len(),
+    };
+    let glob = match &query.path {
+        Some(p) => Some(PathGlob::new(p.as_slice())),
+        None => None,
+    };
+    let count = if regexes.len() == 0 { 1 } else { regexes.len() };
+    let mut i = 0usize;
+    while i < all.len() {
+        let note = all[i];
+        let at = i;
+        i += 1;
+        if let Some(glob) = &glob {
+            if !glob.matches(gate.path(note)) {
+                continue;
+            }
+        }
+        if let Some(set) = &wanted {
+            if at >= set.len() || !set[at] {
+                continue;
+            }
+        }
+        let raw = match gate.bytes(note) {
+            Some(raw) => raw,
+            None => continue,
+        };
+        let text = text_of(raw);
+        let lines = split_lines(text.as_slice());
+        let title = gate.title(note);
+        if any {
+            // The reference looks at the raw text first, where it can (no carriage
+            // return, valid UTF-8), and lets go of a note that holds too few of the
+            // words anywhere. Such a note is then not among the notes ranked, which
+            // the mean length of the ranking is taken over, so the same is done here.
+            if !has_byte(raw, b'\r') && core::str::from_utf8(raw).is_ok() {
+                let stem = file_stem(gate.path(note));
+                let mut holding = 0usize;
+                let mut r = 0usize;
+                while r < regexes.len() {
+                    let re = &regexes[r];
+                    r += 1;
+                    if re.is_match(text.as_slice()) || re.is_match(title) || re.is_match(stem) {
+                        holding += 1;
+                    }
+                }
+                if holding < floor {
+                    continue;
+                }
+            }
+        } else {
+            let mut everywhere = true;
+            let mut r = 0usize;
+            while r < regexes.len() {
+                let re = &regexes[r];
+                r += 1;
+                let mut found = re.is_match(title);
+                let mut l = 0usize;
+                while !found && l < lines.len() {
+                    if re.is_match(lines[l].as_slice()) {
+                        found = true;
+                    }
+                    l += 1;
+                }
+                if !found {
+                    everywhere = false;
+                    break;
+                }
+            }
+            if !everywhere {
+                continue;
+            }
+        }
+        let note_at = out.notes.len();
+        out.notes.push(note);
+        if let Some(note_terms) = &mut out.note_terms {
+            let mut done = false;
+            if at < tokens.len() {
+                if let Some((t, b)) = &tokens[at] {
+                    note_terms.push(NoteTerms::of(t.as_slice(), b.as_slice(), terms.as_slice()));
+                    done = true;
+                }
+            }
+            if !done {
+                let (t, b) = note_tokens(title, text.as_slice(), front_of(gate, note));
+                note_terms.push(NoteTerms::of(t.as_slice(), b.as_slice(), terms.as_slice()));
+            }
+        }
+
+        let title_words = matched(regexes, title, floor);
+        if !line_filters && (title_words == regexes.len() || (any && title_words > 0)) {
+            let hit = Met { note, note_at, line: 0, words: title_words, score: 2.0, category: None, author: None };
+            if !sink.met(gate, &hit) {
+                return out;
+            }
+        }
+        let source = match gate.row(note) {
+            Some(row) => row.layer == 0,
+            None => false,
+        };
+        if source {
+            if line_filters {
+                continue;
+            }
+            let mut k = 0usize;
+            while k < lines.len() {
+                let line = lines[k].as_slice();
+                k += 1;
+                let n = matched(regexes, line, floor);
+                if n == 0 {
+                    continue;
+                }
+                let number = if k > 4294967295 { 4294967295 } else { k as u32 };
+                let hit = Met {
+                    note,
+                    note_at,
+                    line: number,
+                    words: n,
+                    score: line_score(n, count),
+                    category: None,
+                    author: None,
+                };
+                if !sink.met(gate, &hit) {
+                    return out;
+                }
+            }
+            continue;
+        }
+        let obs = gate.obs(note);
+        let mut o = 0usize;
+        while o < obs.len() {
+            let row = obs[o];
+            o += 1;
+            if row.line == 0 || row.line as usize > lines.len() {
+                continue;
+            }
+            let line = lines[row.line as usize - 1].as_slice();
+            let n = matched(regexes, line, floor);
+            if n == 0 {
+                continue;
+            }
+            if !line_passes(gate, &row, filter) {
+                continue;
+            }
+            let mut author: Option<Vec<u8>> = None;
+            if sink.wants_authors() || filter.author.is_some() {
+                let (full, key) = match line_author(gate, note, &row) {
+                    Some(x) => x,
+                    None => continue,
+                };
+                if let Some(wanted) = &filter.author {
+                    if !author_matches(wanted, &full) {
+                        continue;
+                    }
+                }
+                author = Some(key);
+            }
+            if let Some(as_of) = &filter.as_of {
+                if !valid_on(gate, &row, as_of) {
+                    continue;
+                }
+            }
+            let hit = Met {
+                note,
+                note_at,
+                line: row.line,
+                words: n,
+                score: line_score(n, count),
+                category: Some(copy_bytes(canonical_category(gate.string(row.category)))),
+                author,
+            };
+            if !sink.met(gate, &hit) {
+                return out;
+            }
+        }
+    }
+    out
+}
+
+/// The best finite score, and 0 when none is above 0.
+fn best_score(hits: &[Ranked]) -> f64 {
+    let mut best = 0.0f64;
+    let mut i = 0usize;
+    while i < hits.len() {
+        let s = hits[i].score;
+        if s.is_finite() && s > best {
+            best = s;
+        }
+        i += 1;
+    }
+    best
+}
+
+/// Ranks the hits of a search without building them, in no particular order. With
+/// `any`, a `words` search for partial matches: a line is a hit when it holds at
+/// least [`partial_floor`] of the query's words. At most `max_hits` are kept.
+pub fn rank_with<M: Matcher>(gate: &Gate, query: &NoteQuery, regexes: &[M], any: bool, max_hits: usize) -> Ranking {
+    let mut keep = Sink { count: false, group_by: 0, hits: Vec::new(), max: max_hits, stopped: None, keys: Vec::new() };
+    let scan = scan(gate, query, regexes, any, &mut keep);
+    let mut hits: Vec<Ranked> = Vec::new();
+    let mut c = 0usize;
+    while c < keep.hits.len() {
+        hits.push(keep.hits[c]);
+        c += 1;
+    }
+    if let Some(note_terms) = &scan.note_terms {
+        let scores = note_scores(note_terms.as_slice(), scan.held.as_slice(), scan.total);
+        let mut j = 0usize;
+        while j < hits.len() {
+            let at = hits[j].note as usize;
+            if at < scores.len() {
+                let mut h = hits[j];
+                h.score = float(MaybeNan::<f64>::new(h.score) * MaybeNan::<f64>::new(scores[at]));
+                hits[j] = h;
+            }
+            j += 1;
+        }
+    }
+    if any {
+        let best = best_score(hits.as_slice());
+        let mut k = 0usize;
+        while k < hits.len() {
+            let mut h = hits[k];
+            let share = if best > 0.0 {
+                let s = MaybeNan::<f64>::new(h.score) / MaybeNan::<f64>::new(best);
+                if s.is_nan() {
+                    0.0
+                } else {
+                    let s = float(s);
+                    if s < 0.0 {
+                        0.0
+                    } else if s > 1.0 {
+                        1.0
+                    } else {
+                        s
+                    }
+                }
+            } else {
+                1.0
+            };
+            h.score = float(
+                MaybeNan::<f64>::new(to_f64(h.words as usize)) + MaybeNan::<f64>::new(0.5) * MaybeNan::<f64>::new(share),
+            );
+            hits[k] = h;
+            k += 1;
+        }
+    }
+    Ranking { notes: scan.notes, hits, stopped: keep.stopped, any }
+}
+
+/// Before (-1), with (0) or after (1): score descending, then the note's place and the
+/// line ascending.
+fn rank_order(a: &Ranked, b: &Ranked) -> core::cmp::Ordering {
+    match total_cmp(b.score, a.score) {
+        core::cmp::Ordering::Equal => {
+            if a.note != b.note {
+                a.note.cmp(&b.note)
+            } else {
+                a.line.cmp(&b.line)
+            }
+        }
+        other => other,
+    }
+}
+
+impl Ranking {
+    pub fn len(&self) -> usize {
+        self.hits.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.hits.len() == 0
+    }
+
+    pub fn hits(&self) -> &[Ranked] {
+        self.hits.as_slice()
+    }
+
+    /// True when the scan stopped at its budget: the hits rank what it met till then.
+    pub fn stopped(&self) -> bool {
+        self.stopped.is_some()
+    }
+
+    /// Contract 3.2: score descending, then vault, path and line ascending. The notes
+    /// are in (vault, path) order, so their place is the order.
+    pub fn sort(&mut self) {
+        self.hits.sort_by(|a: &Ranked, b: &Ranked| rank_order(a, b));
+    }
+
+    /// Each score replaced by its share of the best, and the hits in the order of
+    /// that share, then vault, path and line: the order of an answer that merges
+    /// scopes.
+    pub fn sort_by_share(&mut self) {
+        let best = best_score(self.hits.as_slice());
+        let mut i = 0usize;
+        while i < self.hits.len() {
+            let mut h = self.hits[i];
+            h.score = score_share(h.score, best);
+            self.hits[i] = h;
+            i += 1;
+        }
+        self.sort();
+    }
+
+    /// Keeps the first `n` hits.
+    pub fn truncate(&mut self, n: usize) {
+        self.hits.truncate(n);
+    }
+
+    /// Builds hits `offset..offset + limit` in full, and says whether more follow.
+    pub fn page(&self, gate: &Gate, detailed: bool, offset: usize, limit: usize) -> Result<(Vec<Hit>, bool), Error>
+        ensures { (p : _) → result ≡ Ok p → specs.all (λ h. specs.HitOf gate.now h) p.0 }
+    {
+        let n = self.hits.len();
+        let from = if offset < n { offset } else { n };
+        let to = if limit < n - from { from + limit } else { n };
+        let mut out: Vec<Hit> = Vec::new();
+        let mut i = from;
+        while i < to {
+            let ranked = self.hits[i];
+            i += 1;
+            let at = ranked.note as usize;
+            if at >= self.notes.len() {
+                continue;
+            }
+            let note = self.notes[at];
+            if let Some(hit) = hit_of(gate, note, &ranked, detailed, self.any)? {
+                out.push(hit);
+            }
+        }
+        Ok((out, to < n))
+    }
+}
+
+/// The text of line `line` of a note, as a hit gives it at `detailed`.
+fn hit_text(gate: &Gate, note: VNote, line: u32, detailed: bool) -> Option<Vec<Vec<u8>>>
+    ensures {
+        (ts : _) → result ≡ Some ts → specs.NoteSeen gate.now note.id × specs.all (λ t. specs.TextOf gate.now note.id t) ts
+    }
+{
+    if !detailed {
+        return None;
+    }
+    let text = line_text(gate, note, line)?;
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    out.push(text);
+    Some(out)
+}
+
+/// Who wrote a line, as a hit gives it: the author row at the line's `author`, of the
+/// note's own vault.
+fn hit_by(gate: &Gate, note: VNote, obs: &ObsRow) -> Option<By>
+    ensures { specs.ByOf gate.now result }
+{
+    let row = gate.author(note, obs)?;
+    let a = author_out(gate, &row);
+    Some(By { actor: a.actor, kind: a.kind })
+}
+
+/// A ranked hit in full; `None` where the twin skips it.
+fn hit_of(gate: &Gate, note: VNote, ranked: &Ranked, detailed: bool, any: bool) -> Result<Option<Hit>, Error>
+    ensures { (h : _) → result ≡ Ok (Some h) → specs.HitOf gate.now h }
+{
+    hit_parts(gate, note, ranked, detailed, any)
+}
+
+/// `hit_of`, clause by clause.
+fn hit_parts(gate: &Gate, note: VNote, ranked: &Ranked, detailed: bool, any: bool) -> Result<Option<Hit>, Error>
+    ensures place { (h : _) → result ≡ Ok (Some h) → specs.Shown gate.now h.loc }
+    ensures note { (h : _) → result ≡ Ok (Some h) → specs.NoteAt gate.now note.id h.loc }
+    ensures by { (h : _) → result ≡ Ok (Some h) → specs.ByOf gate.now h.by }
+    ensures text {
+        (h : _) → result ≡ Ok (Some h) → (ts : _) → h.text ≡ Some ts
+        → specs.NoteSeen gate.now note.id × specs.all (λ t. specs.TextOf gate.now note.id t) ts
+    }
+    ensures line { (h : _) → result ≡ Ok (Some h) → (l : _) → h.line ≡ Some l → specs.LineOf gate.now l }
+    ensures superseded { (h : _) → result ≡ Ok (Some h) → specs.all (λ s. specs.Shown gate.now s) h.superseded_by }
+{
+    if gate.bytes(note).is_none() {
+        return Ok(None);
+    }
+    let matched = if any { Some(ranked.words) } else { None };
+    if ranked.line == 0 {
+        let loc = match gate.loc(note) {
+            Some(loc) => loc,
+            None => return Ok(None),
+        };
+        return Ok(Some(Hit { loc, score: ranked.score, by: None, text: None, line: None, matched, superseded_by: Vec::new() }));
+    }
+    let source = match gate.row(note) {
+        Some(row) => row.layer == 0,
+        None => false,
+    };
+    if source {
+        let loc = match gate.line_loc(note, ranked.line, None) {
+            Some(loc) => loc,
+            None => return Ok(None),
+        };
+        return Ok(Some(Hit {
+            loc,
+            score: ranked.score,
+            by: None,
+            text: hit_text(gate, note, ranked.line, detailed),
+            line: None,
+            matched,
+            superseded_by: Vec::new(),
+        }));
+    }
+    let obs = match gate.obs_at(note, ranked.line) {
+        Some(obs) => obs,
+        None => return Ok(None),
+    };
+    let line_id = gate.string(obs.line_id);
+    let loc = match gate.line_loc(note, obs.line, Some(line_id)) {
+        Some(loc) => loc,
+        None => return Ok(None),
+    };
+    let by = hit_by(gate, note, &obs);
+    let line = if detailed { Some(obs_line(gate, note, &obs)?) } else { None };
+    Ok(Some(Hit {
+        loc,
+        score: ranked.score,
+        by,
+        text: hit_text(gate, note, obs.line, detailed),
+        line,
+        matched,
+        superseded_by: superseded_by(gate, note, line_id),
+    }))
+}
+
+/// Searches notes with compiled expressions: the best `query.limit` hits (every hit
+/// when 0), score descending, then vault, path and line.
+pub fn search_with<M: Matcher>(gate: &Gate, query: &NoteQuery, regexes: &[M], any: bool) -> Result<Vec<Hit>, Error>
+    ensures { (hs : _) → result ≡ Ok hs → specs.all (λ h. specs.HitOf gate.now h) hs }
+{
+    let mut ranking = rank_with(gate, query, regexes, any, MAX_RANKED_HITS);
+    ranking.sort();
+    if query.limit > 0 {
+        ranking.truncate(query.limit);
+    }
+    let n = ranking.len();
+    let (hits, _) = ranking.page(gate, query.detailed, 0, n)?;
+    Ok(hits)
+}
+
+/// Searches notes for a `words` or `literal` pattern.
+pub fn search(gate: &Gate, query: &NoteQuery) -> Result<Vec<Hit>, Error>
+    ensures { (hs : _) → result ≡ Ok hs → specs.all (λ h. specs.HitOf gate.now h) hs }
+{
+    let m = matchers(&query.pattern)?;
+    search_with(gate, query, m.as_slice(), false)
+}
+
+/// The best partial matches of a `words` query: the lines that hold at least half its
+/// words, most words first.
+pub fn search_partial(gate: &Gate, query: &NoteQuery) -> Result<Vec<Hit>, Error>
+    ensures { (hs : _) → result ≡ Ok hs → specs.all (λ h. specs.HitOf gate.now h) hs }
+{
+    let m = matchers(&query.pattern)?;
+    search_with(gate, query, m.as_slice(), true)
+}
+
+/// Counts the hits of a search per group: `path` (keyed `vault:path`), `kind` (the
+/// category; empty for a hit that is no observation line) or `author` (`agent@id`).
+/// Every hit is counted; count descending, then key.
+pub fn search_groups_with<M: Matcher>(gate: &Gate, query: &NoteQuery, regexes: &[M], group_by: &[u8]) -> Result<Vec<Group>, Error>
+    ensures { (gs : _) → result ≡ Ok gs → specs.all (λ g. specs.SearchKey gate.now g.key) gs }
+{
+    let code = if bytes_eq(group_by, b"path") {
+        0
+    } else if bytes_eq(group_by, b"kind") {
+        1
+    } else if bytes_eq(group_by, b"author") {
+        2
+    } else {
+        let mut m = copy_bytes(b"notes are grouped by path, kind or author, not by ");
+        push_debug(&mut m, group_by);
+        return Err(Error::invalid(b"group_by", m));
+    };
+    let mut count = Sink { count: true, group_by: code, hits: Vec::new(), max: 0, stopped: None, keys: Vec::new() };
+    scan(gate, query, regexes, false, &mut count);
+    Ok(group_keys(count.keys.as_slice()))
+}
+
+pub fn search_groups(gate: &Gate, query: &NoteQuery, group_by: &[u8]) -> Result<Vec<Group>, Error>
+    ensures { (gs : _) → result ≡ Ok gs → specs.all (λ g. specs.SearchKey gate.now g.key) gs }
+{
+    let m = matchers(&query.pattern)?;
+    search_groups_with(gate, query, m.as_slice(), group_by)
+}
+
+fn bytes_eq(a: &[u8], b: &[u8]) -> bool {
+    exo_notes_rt::strings::bytes_eq(a, b)
+}

@@ -8,6 +8,7 @@ mod fixture;
 mod lines;
 mod links;
 mod read;
+mod search;
 mod queries;
 mod word_index;
 
@@ -209,6 +210,10 @@ fn extras() -> Vec<(&'static str, String, Vec<u8>)> {
         String::from("misc/latin.md"),
         b"# Caf\xe9\r\n\r\nLine \xff\xfe two\r\n\xe2\x82 three\r\nfour\r\n".to_vec(),
     ));
+    // Each holding one of the words "four refund window", which the search's raw-text
+    // pre-check passes over: UTF-8 with CRLF line ends, and not UTF-8 with LF ends.
+    out.push(("team/platform", String::from("misc/crlf.md"), b"# Crlf\r\n\r\nThe window closes at noon.\r\n".to_vec()));
+    out.push(("team/platform", String::from("misc/latin-lf.md"), b"# Fen\xeatre\n\nThe refund is due.\n".to_vec()));
     out.push(("team/platform", String::from("misc/empty.md"), Vec::new()));
     out.push(("team/platform", String::from("misc/open.md"), b"# Open\n\nThe last line has no feed".to_vec()));
     out.push(("team/platform", String::from("misc/blank.md"), b"\n\n\n".to_vec()));

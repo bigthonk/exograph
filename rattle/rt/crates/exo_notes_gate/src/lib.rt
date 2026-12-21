@@ -22,6 +22,7 @@ pub mod names;
 pub mod out;
 pub mod read;
 pub mod readset;
+pub mod search;
 pub mod snapshot;
 pub mod words;
 
@@ -30,9 +31,13 @@ pub use lookups::VaultCounts;
 pub use error::Error;
 pub use lines::{AuthorFilter, LineFilter, LinePage, observations};
 pub use links::{LinkSubject, MAX_DEPTH, abbreviated_anchor, line_texts, link_groups, link_groups_by_drift, links, links_walk, pin_anchor};
-pub use out::{AuthorOut, By, CodeLoc, Group, Link, LinkEnd, LinkKind, ObsLine, PointerOut, PointerType, ReadResult, SourceRef, Superseded, Validity};
+pub use out::{AuthorOut, By, CodeLoc, Group, Link, LinkEnd, LinkKind, Hit, ObsLine, PointerOut, PointerType, ReadResult, SourceRef, Superseded, Validity};
 pub use read::read;
 pub use readset::{AnchorAt, ReadSet};
+pub use search::{
+    Literal, MAX_RANKED_HITS, Matcher, NoteQuery, Ranked, Ranking, matchers, partial_floor, rank_with, search, search_groups,
+    search_groups_with, search_partial, search_with,
+};
 pub use snapshot::{Document, Snapshot};
 
 #[cfg(test)]
