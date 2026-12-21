@@ -406,20 +406,22 @@ Planting two bugs in `decode` (a broken string named before an earlier repeat, a
 
 | Part | Files | Lines | Without blanks and comments |
 | --- | --- | ---: | ---: |
-| Code | `src/` (16 files, tests aside) | 3,500 | 2,774 |
-| Specs | `specs/*.antt` | 146 | 94 |
-| Proofs | `proofs/*.antt` | 810 | 671 |
-| Tests | `src/tests*.rt`, `src/differential*.rt` | 2,311 | 2,036 |
+| Code | `src/` (19 files, tests aside) | 5,226 | 4,163 |
+| Specs | `specs/*.antt` | 166 | 105 |
+| Proofs | `proofs/*.antt` | 876 | 721 |
+| Tests | `src/tests*.rt`, `src/differential*.rt` | 2,985 | 2,643 |
 
 The crate is past the thousand lines `CONVENTIONS.md` asks for. The clean split is
 along the twin's modules: the text parsers (`when`, `glob`, `contrib`, `trailers`,
 `mailmap`, `owners`, `text`) need nothing from the commit graph and can be their own
 crate, `exo_history_text_rt`, once the queries that read them are ported here and the
 dependency can be named. Of these, the text parsers are 1,994 lines of code, 76 of specs, 264 of proofs (nearly
-all loop invariants) and 1,198 of tests.
+all loop invariants) and 1,198 of tests. The rows, the codec and the postings are 1,721
+lines of code, 19 of specs, 66 of proofs and 674 of tests; they read the commit graph's
+rows, so they stay in this crate.
 
 On a warm Bazel cache, with `--local_resources=cpu=4`, a change to one module re-checks
 the crate in 6 to 9 s (`bazel build`, critical path), and `bazel test` builds and checks
-the test harness in about 40 to 55 s and runs the 57 tests in about a second. A `.dev` run
+the test harness in about 40 to 100 s and runs the 67 tests in about two seconds. A `.dev` run
 takes 2 to 10 s. The proved build of the whole crate, from the shared disk cache, takes 30
 to 50 s.
