@@ -479,6 +479,37 @@ fn damaged_records_are_refused_and_never_panic() {
         assert!(is_err_cache(decode_record(&bad)));
         p += 1;
     }
+    // The reading byte: found where two records that differ only in it differ, it
+    // takes the five codes and refuses the next.
+    let mut moved = record.copy();
+    moved.meta.reading = READS_DEV_REQUIREMENTS;
+    let other = encode_record("ab", &moved);
+    assert!(other.len() == good.len());
+    let mut differ: Vec<usize> = Vec::new();
+    let mut i = 32;
+    while i < good.len() {
+        if good[i] != other[i] {
+            differ.push(i);
+        }
+        i += 1;
+    }
+    assert!(differ.len() == 1);
+    let at = differ[0];
+    let mut code: u32 = 0;
+    while code < 256 {
+        let mut bad = good.clone();
+        bad[at] = code as u8;
+        reseal(&mut bad);
+        match decode_record(&bad) {
+            Ok((_, found)) => {
+                assert!(code <= READS_DEV_REQUIREMENTS as u32);
+                assert!(found.meta.reading as u32 == code);
+            }
+            Err(CacheError::Value) => assert!(code > READS_DEV_REQUIREMENTS as u32),
+            Err(_) => assert!(false),
+        }
+        code += 1;
+    }
 }
 
 #[derive(Drop, Default)]

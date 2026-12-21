@@ -104,7 +104,7 @@ the path: the interface reader picked by the extension (`.proto`; `.yaml` and `.
 requirements file, "dev" when its lowercased name contains `dev`, `test`, `lint` or
 `doc`. Until FORMAT_VERSION 2 the record did not keep it, and a content first seen at
 `api/pricing.proto` was reused with its `api` rows at `notes/pricing.txt` (and the other
-way, without them), and `requirements.txt`'s record kept scope "" at
+way, without them), and `requirements.txt`'s record kept scope `runtime` at
 `requirements-dev.txt`: a run on an earlier one then differed from a fresh run. Records of
 contents that are not text fit every path; all are checked against the current
 `max_text_bytes`. An unreadable content has no record and is tried again.

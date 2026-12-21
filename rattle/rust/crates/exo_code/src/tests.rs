@@ -550,6 +550,30 @@ fn damaged_records_are_refused_and_never_panic() {
         reseal(&mut bad);
         assert!(decode_record(&bad).is_err(), "{payload:?}");
     }
+    // The reading byte: found where two records that differ only in it differ, it
+    // takes the five codes and refuses the next.
+    let mut moved = record.clone();
+    moved.meta.reading = crate::detect::READS_DEV_REQUIREMENTS;
+    let other = encode_record("ab", &moved);
+    assert_eq!(other.len(), good.len());
+    let differ: Vec<usize> = (32..good.len()).filter(|&i| good[i] != other[i]).collect();
+    assert_eq!(differ.len(), 1, "the reading byte");
+    let at = differ[0];
+    for code in 0..=255u8 {
+        let mut bad = good.clone();
+        bad[at] = code;
+        reseal(&mut bad);
+        match decode_record(&bad) {
+            Ok((_, found)) => {
+                assert!(code <= crate::detect::READS_DEV_REQUIREMENTS, "{code}");
+                assert_eq!(found.meta.reading, code);
+            }
+            Err(error) => {
+                assert!(code > crate::detect::READS_DEV_REQUIREMENTS, "{code}");
+                assert_eq!(error, CacheError::Value);
+            }
+        }
+    }
 }
 
 // ---- the pipeline over contents in memory -------------------------------------------
