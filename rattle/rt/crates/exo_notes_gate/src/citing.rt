@@ -2,6 +2,7 @@
 //! `notes_citing_impl` and `notes_citing_repos_impl`).
 
 use exo_notes_rt::strings::bytes_eq;
+use exo_vault_rt::Fragment;
 
 use crate::gate::{Gate, NoteLoc};
 use crate::msg::{last_is, trim_byte};
@@ -26,56 +27,20 @@ pub(crate) fn at_or_below(path: &[u8], at: &[u8]) -> bool {
     path[n] == b'/'
 }
 
-/// A number of decimal digits that fits a `u32`; `None` for anything else.
-fn number(digits: &[u8]) -> Option<u32> {
-    if digits.len() == 0 {
-        return None;
-    }
-    let mut value: u32 = 0;
-    let mut i = 0usize;
-    while i < digits.len() {
-        let b = digits[i];
-        if b < b'0' || b > b'9' {
-            return None;
-        }
-        let d = (b - b'0') as u32;
-        if value > (u32::MAX - d) / 10 {
-            return None;
-        }
-        value = value * 10 + d;
-        i += 1;
-    }
-    Some(value)
-}
-
 /// The line span a stored fragment names (`L10` or `L10-L42`, first at least 1 and not
-/// after last): the twin's `Fragment::from_text` giving `Fragment::Lines`. `None` for
-/// a symbol.
-pub(crate) fn fragment_lines(text: &[u8]) -> Option<(u32, u32)> {
-    let n = text.len();
-    if n == 0 || text[0] != b'L' {
-        return None;
-    }
-    // `split_once("-L")` of what follows the `L`: at the first `-L`.
-    let mut cut = n;
-    let mut i = 1usize;
-    while i < n {
-        if text[i] == b'-' && i + 1 < n && text[i + 1] == b'L' {
-            cut = i;
-            break;
-        }
-        i += 1;
-    }
-    let (first, last) = if cut + 2 <= n {
-        (number(&text[1..cut])?, number(&text[cut + 2..])?)
-    } else {
-        let line = number(&text[1..])?;
-        (line, line)
+/// after last): `exo_vault_rt`'s `Fragment::from_text` giving `Fragment::Lines`, as the
+/// twin reads it. `None` for a symbol. (A fragment that is not UTF-8 is no span: a span
+/// is ASCII.)
+pub(crate) fn fragment_lines(text: &[u8]) -> Option<(u32, u32)>
+    ensures { result ≡ specs.span_text text.now }
+{
+    let text = match core::str::from_utf8(text) {
+        Ok(text) => text,
+        Err(_) => return None,
     };
-    if first >= 1 && first <= last {
-        Some((first, last))
-    } else {
-        None
+    match Fragment::from_text(text) {
+        Fragment::Lines(first, last) => Some((first, last)),
+        Fragment::Symbol(_) => None,
     }
 }
 

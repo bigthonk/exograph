@@ -13,7 +13,7 @@ from Rattle.exo_notes_gate_rt.crate.given use
     gate-impl-Gate-is_oversize-given,
     gate-impl-Gate-served-given, gate-checksum_text-given, gate-put_bytes-given,
     words-lossy-given, words-impl-Snapshot-word_docs-given, words-impl-Gate-word_candidates-given,
-    citing-at_or_below-given, citing-fragment_lines-given, citing-notes_citing_repos-given, citing-notes_citing-given, citing-number-given, glob-falses-given, glob-impl-PathGlob-matches-given, glob-impl-PathGlob-new-given, glob-impl-PathGlob-settle-given, glob-segment_match-given, glob-segments-given, msg-push_debug-given, msg-push_decimal-given, msg-trim_byte-given, msg-trim-given, names-is_note_path-given, names-named_in-given, names-named-given, readset-anchors-given, readset-read_set-given,
+    citing-at_or_below-given, citing-notes_citing_repos-given, citing-notes_citing-given, glob-falses-given, glob-impl-PathGlob-matches-given, glob-impl-PathGlob-new-given, glob-impl-PathGlob-settle-given, glob-segment_match-given, glob-segments-given, msg-push_debug-given, msg-push_decimal-given, msg-trim_byte-given, msg-trim-given, names-is_note_path-given, names-named_in-given, names-named-given, readset-anchors-given, readset-read_set-given,
     lines-line_passes-given, lines-obs_line-given, lines-superseded_by-given, out-name_of-given, lines-author_out-given,
     lines-has_place-given, lines-split_once-given, lines-is_review-given, lines-observations-given, lines-sorted-given,
     lines-author_matches-given, lines-split_on-given, lines-supersession_chain-given, lines-walk-given, lines-step-given,
@@ -249,12 +249,6 @@ citing-at_or_below = record {
   loop-i-measure = λ now. now.n - now.i;
 }
 
-abbrev pub citing-fragment_lines {𝓁} : citing-fragment_lines-given {𝓁, _}
-citing-fragment_lines = record {
-  loop-i = λ now. ⊤;
-  loop-i-measure = λ now. now.n - now.i;
-}
-
 abbrev pub citing-notes_citing_repos {𝓁} : citing-notes_citing_repos-given {𝓁, _}
 citing-notes_citing_repos = record {
   loop-v = λ now. all (λ l. Shown now.gate.now l) now.out;
@@ -271,12 +265,6 @@ abbrev pub citing-notes_citing {𝓁} : citing-notes_citing-given {𝓁, _}
 citing-notes_citing = record {
   loop-k = λ now. all (λ l. Shown now.gate.now l) now.out;
   loop-k-measure = λ now. length now.found - now.k;
-}
-
-abbrev pub citing-number {𝓁} : citing-number-given {𝓁, _}
-citing-number = record {
-  loop-i = λ now. ⊤;
-  loop-i-measure = λ now. length now.digits - now.i;
 }
 
 abbrev pub glob-falses {𝓁} : glob-falses-given {𝓁, _}
@@ -652,11 +640,14 @@ links-links_of_note = record {
     all (λ l. LinkOf now.gate.now l) now.links
     × all (λ o. (o.note ≡ now.note.id) × In (parts now.gate.now).rels o × NoteSeen now.gate.now now.note.id) now.rels;
   loop-r-measure = λ now. length now.rels - now.r;
-  loop-o = λ now. all (λ l. LinkOf now.gate.now l) now.links;
+  loop-o = λ now.
+    all (λ l. LinkOf now.gate.now l) now.links
+    × all (λ o. (o.note ≡ now.note.id) × In (parts now.gate.now).obs o × NoteSeen now.gate.now now.note.id) now.obs;
   loop-o-measure = λ now. length now.obs - now.o;
   loop-k = λ now.
     all (λ l. LinkOf now.gate.now l) now.links
-    × all (λ o. (o.write ≡ now.write.w) × In (parts now.gate.now).reads o × WriteSeen now.gate.now now.write.w) now.reads;
+    × all (λ o. (o.write ≡ now.write.w) × In (parts now.gate.now).reads o × WriteSeen now.gate.now now.write.w) now.reads
+    × (now.line.note ≡ now.note.id) × In (parts now.gate.now).obs now.line × (now.write.w ≡ now.line.write);
   loop-k-measure = λ now. length now.reads - now.k;
   loop-i-then-incoming = λ now.
     all (λ l. LinkOf now.gate.now l) now.links

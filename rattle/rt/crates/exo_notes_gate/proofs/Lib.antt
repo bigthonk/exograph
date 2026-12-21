@@ -11,13 +11,14 @@ from Rattle.core.specs.Sequences.Slice use HasAt
 from native.List use get_elem?
 from std.Path use ◌∙◌, subst, sym
 from Rattle.std.contracts use string-String-read-Hidden
-from Rattle.exo_notes_gate_rt.specs use admits, opens, string, parts, sha256, AuthorOf, AuthorCols, Visible, Shown, AuthorKey, all, In, SearchKey, utf8_from, texts
+from Rattle.exo_notes_gate_rt.specs use admits, opens, string, parts, sha256, AuthorOf, AuthorCols, Visible, Shown, AuthorKey, all, In, SearchKey, utf8_from, texts, span_text, frag_span
+from Rattle.exo_vault_rt.specs.Format use fragment_from
 from Rattle.core.specs.Text.Str use is_utf8
 from Rattle.core.specs.Text.Utf8 use IsUtf8
 from Rattle.core.specs.Lemmas.Text.Str use test_in
 from std.Path use ap
 from Rattle.exo_notes_gate_rt.crate.proofs.Facts use all-snoc, all-at, within-slice, within-drop, within-take, within-nil, within-trans, all-in, eq-len, map-at, drop-elem, drop-end, none-snoc, none-bound, bound-set, key-step, all-take, all-drop, all-append, all-insert, all-in-at, gets-some, texts-snoc, utf8-no
-from RattleGenerated.Prelude use Some, inl, inr, [], drop, length, true, false, cond, Ok, Err, ◌++◌, ◌≤◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌
+from RattleGenerated.Prelude use None, Some, inl, inr, [], drop, length, true, false, cond, Ok, Err, ◌++◌, ◌≤◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌
 
 pub ruleset default_tactic = (auto, append_assoc, append-nil, drop-elem, drop-end, all-snoc, all-at, within-slice, within-drop, within-take, within-nil, within-trans, all-in, eq-len, none-snoc, none-bound, all-take, all-insert)
 
@@ -165,4 +166,28 @@ links-repo_strs-ids-preserved known =
           utf8-no pair.0.now (λ u. bad (subst IsUtf8 (sym known.as_slice.ensures.value) u)) in
       step ∙ ap (λ b. utf8_from (cond b (texts known.ids.out ++ (pair.0.now ∷ [])) (texts known.ids.out)) pair.1.now) isnt
         ∙ ap (λ o. utf8_from (texts o) pair.1.now) (sym way.out-is)
+  ]
+
+-- A fragment that is not UTF-8 is no span.
+pub citing-fragment_lines-returns-in-Err {𝓁} : needs.citing-fragment_lines-returns-in-Err-goal {𝓁}
+citing-fragment_lines-returns-in-Err known =
+  let t = known.args.text.now in
+  let bad = subst (λ r. elim r [ | Ok x ↦ IsUtf8 t × (x.now ≡ t) | Err _ ↦ IsUtf8 t → ⊥ ])
+      known.in-Err.is known.from_utf8.ensures.value in
+  let isnt : is_utf8 t ≡ false = utf8-no t bad in
+  sym (ap (λ b. cond b (frag_span (Some (fragment_from t))) None) isnt)
+
+-- A UTF-8 fragment is a span when `Fragment::from_text` reads lines from it.
+pub citing-fragment_lines-returns {𝓁} : needs.citing-fragment_lines-returns-goal {𝓁}
+citing-fragment_lines-returns known =
+  let t = known.args.text.now in
+  let ok = subst (λ r. elim r [ | Ok x ↦ IsUtf8 t × (x.now ≡ t) | Err _ ↦ IsUtf8 t → ⊥ ])
+      known.in-Ok.is known.from_utf8.ensures.value in
+  let yes : is_utf8 t ≡ true = test_in ok.0 in
+  let frag : known.from_text.result ≡ fragment_from t = known.from_text.ensures.value ∙ ap fragment_from ok.1 in
+  let span : span_text t ≡ frag_span (Some known.from_text.result) =
+      ap (λ b. cond b (frag_span (Some (fragment_from t))) None) yes ∙ ap (λ f. frag_span (Some f)) (sym frag) in
+  elim known.match-from_text.branch [
+    | inl way ↦ way.value-is ∙ sym (span ∙ ap (λ f. frag_span (Some f)) way.in-Lines.is)
+    | inr way ↦ way.value-is ∙ sym (span ∙ ap (λ f. frag_span (Some f)) way.in-Symbol.is)
   ]

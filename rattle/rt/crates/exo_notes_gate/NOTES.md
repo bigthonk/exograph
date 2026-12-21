@@ -25,12 +25,12 @@ gate now shows only indexes that passed every rule of `Index::seal`.
 | `error.rt` | `Error` (`not_found`, `invalid_argument`, `ambiguous`, `not_indexed`), with `code`, `message`, `candidates`, `field` | none (an `ambiguous` error's places are covered by the query that makes it) |
 | `glob.rt` | `PathGlob`, the `path` filters of the queries | none (differential tests) |
 | `names.rt` | `is_note_path`, `named` (the note a call names: path, path without `.md`, title, title ignoring case) | the note found is `NoteSeen`; every candidate of an ambiguity is `Shown` |
-| `citing.rt` | `notes_citing`, `notes_citing_repos` (the lines whose anchors point at code) | every place returned is `Shown` |
+| `citing.rt` | `notes_citing`, `notes_citing_repos` (the lines whose anchors point at code), and `fragment_lines` for `links.rt` | every place returned is `Shown`; `fragment_lines` is `span_text`: `exo_vault_rt`'s `Fragment::from_text` read as lines, for a UTF-8 fragment |
 | `readset.rt` | `read_set` (a write's lines and what it read), `anchors`, `AnchorAt`, `ReadSet` | every place is `Shown`; a read-set's ids and reads are the columns of a `Visible` write and its read-set rows (`ReadSetOf`); each anchor is the columns of a link of a `NoteSeen` note (`AnchorOf`) |
 | `out.rt` | the answers' types for lines, reads and links: `AuthorOut`, `By`, `Validity`, `SourceRef`, `PointerType`, `PointerOut`, `ObsLine`, `Superseded`, `ReadResult`, `LinkKind`, `CodeLoc`, `LinkEnd`, `Link`, `Group`, `Hit`; `name_of` | `name_of`'s result is a run of the identity (`Within`); otherwise each query's clause covers its answer |
 | `lines.rt` | `obs_line`, `superseded_by`, `author_out`, `line_by`, the line filters (`LineFilter`, `AuthorFilter`), `observations` (`LinePage`), `supersession_chain` (`Chain`, `ChainStep`) | every line answered is `LineOf`: its place, the places that supersede it, its anchors, author, sources, pointers and write are of rows the gate shows; every place of a chain is `Shown` |
 | `read.rt` | `read` (a note, or a span of it, with its anchors, superseded lines and, at `detailed`, its lines) | the place is admitted and is the note's, the text a run of the note's bound bytes (when they are UTF-8), every anchor a link row of that note (`AnchorIn`), every superseding place `Shown`, every line `LineOf` and in that note |
-| `links.rt` | `links` (`LinkSubject`), `links_walk` (`MAX_DEPTH`), `link_groups`, `link_groups_by_drift`, `line_texts`, `abbreviated_anchor`, `pin_anchor` | every link is `LinkOf` (an evidence link's code end is in the repository and at the path of the anchor its read-set row's target spells, as `anchor::parse` reads it); keys by author are `AuthorKey`; every line text is a `NoteSeen` note's |
+| `links.rt` | `links` (`LinkSubject`), `links_walk` (`MAX_DEPTH`), `link_groups`, `link_groups_by_drift`, `line_texts`, `abbreviated_anchor`, `pin_anchor` | every link is `LinkOf`: it starts at a line of a note, from that line's rows its kind names (`RowOf`: a link row, a relation row, or an observation row and a read-set row of its write), and a code end is the one its row names (`end_at`: repository, path, lines and symbol exactly; an anchor link's commit exactly, an evidence end's the parsed anchor's when it has one); keys by author are `AuthorKey`; every line text is a `NoteSeen` note's |
 | `search.rt` | `search`, `search_partial`, `search_groups`, and with the caller's matchers `search_with`, `search_groups_with` (`Matcher`, `Literal`, `matchers`, `NoteQuery`); `rank_with` and `Ranking` (`sort`, `sort_by_share`, `truncate`, `page`, `Ranked`), `partial_floor`, `MAX_RANKED_HITS` | every hit is `HitOf`; every group key is `SearchKey` |
 | `msg.rt` | the messages' Rust `Debug` quoting and decimals, `str::trim`, place equality | none |
 | `tests.rt`, `tests/word_index.rt`, `tests/queries.rt`, `tests/lines.rt`, `tests/read.rt`, `tests/links.rt`, `tests/search.rt` | differential tests (Rust dialect) | proved safe and run by `rattle_test` |
@@ -159,8 +159,8 @@ module, no axiom.
      entry is the target (and a tool's pin empty or the pin) of a read-set row of that
      write, of kind 0, 1 or 3;
    - `anchors`: every place is `Shown`, and every `AnchorAt` is the columns of a link
-     row of a `NoteSeen` note (`AnchorOf`; a fragment, when there is one, is the
-     string of the link's fragment).
+     row of a `NoteSeen` note (`AnchorOf`; its fragment is the string of the link's
+     fragment column, and none exactly when the column is `NONE`: `opt_str`).
 
    The places come from the gate's `loc` and `line_loc` (and `served`), whose clauses
    carry the decision. Planted bugs refused: a place built by hand in `notes_citing`;
@@ -226,24 +226,38 @@ module, no axiom.
 9. **Links** (`links.rt`; the twin's `links.rs`). Every link `links` and `links_walk`
    answer with is `LinkOf` (`specs/Lib.antt`):
    - it starts at a `Shown` place that is a note's (`NoteAt`): the place of its line,
-     from `line_loc`;
+     from `line_loc`, whose lines are that line alone;
    - a note at its far end is `Shown` (`EndShown`): the place of the note a relation
      points at, with a line id only when that note has an observation row with that
      id, or the place `served` gives for a read-set row; any other end is in code;
+   - it starts from the rows of its line (`RowOf`), by its kind, of the note whose
+     place its start is (the same `id`):
+     - an anchor link from a link row of that line: its anchor is the row's columns
+       (`AnchorCols`), it has no name, and it ends exactly where the row names
+       (`row_end`, `end_at`): in the row's repository only when the row's commit is
+       not written in full (`full_hex`: the digits padded with a `0` to whole bytes,
+       40 or 64 of them), the whole commit when the row has no path, else the code at
+       the row's path, that commit, and the lines or else the symbol of the row's
+       fragment column (`column_span`, `column_symbol`: what `fragment_lines`, that
+       is `exo_vault_rt`'s `Fragment::from_text`, reads as lines; any other fragment
+       is the symbol; no fragment, neither);
+     - a relation link from a relation row of that line: its name is the row's type,
+       it has no anchor, and it ends at a place of the note the row points at
+       (`NoteAt` of `to_note`) with the row's line id (`opt_str` of `to_line_id`:
+       none when the row names no line);
+     - an evidence link from an observation row of that line and a row of the
+       read-set of that row's write (`r.write ≡ o.write`), which is `WriteSeen`; it
+       has no name and no anchor, and its end is either the note a `note` read names,
+       as a whole (its vault, path and pin; `NoteReadEnd`), or the end in code of the
+       anchor that a `code` or `commit` read's target spells (`CodeReadEnd`,
+       `Spells`): what `exo_vault_rt`'s `anchor::parse` gives for the target (it is
+       proved equal to its spec `parse_anchor`), handed the configured repository ids
+       that are UTF-8, in order (`utf8_from`), ending exactly as `end_at` says at the
+       anchor's repository, path, lines and symbol (`frag_span`, `frag_symbol`), and
+       at its commit or, when there is none, in the repository only: the commit is
+       the anchor's whenever there is one;
    - an anchor link ends in its anchor's repository and, in code, at its path
-     (`AnchorEnd`, `EndCols`): the columns of the same link row;
-   - an evidence link is of a read-set row of a `WriteSeen` write, and its end is
-     either the note a `note` read names, as a whole (its vault, path and pin), or an
-     end in code, in the repository and at the path of the anchor that a `code` or
-     `commit` read's target spells (`KindEnd`, `EvidenceEnd`, `NoteReadEnd`,
-     `CodeReadEnd`, `Spells`): what `exo_vault_rt`'s
-     `anchor::parse` gives for the target (it is proved equal to its spec
-     `parse_anchor`), handed the configured repository ids that are UTF-8, in order
-     (`utf8_from`). Planted bugs refused: an evidence end's repository
-     set to its path; half of the configured ids skipped, when they are listed or
-     when they are handed to the parser; a relation link given the kind `evidence`; a
-     `note` read parsed as an anchor, and a `tool` read; a `code` read whose end is
-     the link's own note;
+     (`AnchorEnd`, `EndCols`);
    - its name is the type of a relation row of a `NoteSeen` note (`NameOf`), its
      anchor is `AnchorOf`, and its author is the actor and the kind of one author row
      of a `Visible` vault (`ByOf`; planted bug refused: the kind read from another
@@ -256,11 +270,25 @@ module, no axiom.
    row's actor (`name_of`'s clause), `@` and the row's id, of a row of a `Visible`
    vault. `line_texts` gives only texts of `NoteSeen` notes (`TextOf`). The other
    groupings, `link_groups_by_drift`, `abbreviated_anchor` and `pin_anchor` read only
-   the links they are handed. Planted bugs refused: an anchor built from a link row
-   whose text is its path; an anchor link's end with its row's path for its
-   repository; a pointer at a line id no line has, given the note's place
-   with that id; an author key from the row's harness; a relation named by its line
-   id; a line's text read from another note.
+   the links they are handed (`pin_anchor` has no contract: a link it pins ends at the
+   commit it is handed, no longer at `row_end`). Planted bugs refused: an anchor built
+   from a link row whose text is its path; an anchor link's end with its row's path
+   for its repository; a pointer at a line id no line has, given the note's place with
+   that id; an author key from the row's harness; a relation named by its line id; a
+   line's text read from another note.
+
+   Planted bugs refused for the rows and ends: an evidence end's repository set to its
+   path; half of the configured ids skipped, when they are listed or when they are
+   handed to the parser; a relation link given the kind `evidence`; a `note` read
+   parsed as an anchor, and a `tool` read; a `code` read whose end is the link's own
+   note; a full commit of 63 digits, and one padded with `1`; a code end without its
+   lines, and without its symbol; an anchor link's symbol dropped; an evidence end's
+   commit set to its repository; a parsed span's lines swapped; an evidence link from
+   line 1 instead of its line, a served note's link from the served note instead of
+   the line's, and a code read's link from another read's row; a relation named by its
+   target; an incoming relation that ends at the note it is from; an anchor link from
+   line 1; an anchor's fragment dropped; a relation end found by its line id but given
+   none.
 
 10. **Search** (`search.rt`; the twin's `search.rs`). Every hit `search`,
    `search_partial`, `search_with` and a ranking's `page` answer with is `HitOf`
@@ -325,17 +353,26 @@ spec `vis_at` / `note_vis`, and true gives `Visible` / `NoteSeen`.
 - `links.rt` sorts links by moving them (`Vec::pop`, `Vec::insert`), not by copying
   them, so `LinkOf` follows each link through `all-take`, `all-insert` and `all-at`
   (`proofs/Facts.antt`, in the tactic's rules); the keys of groups are followed by
-  membership (`In`, `all-in-at`). `link_parts`' nine clauses are named (`start`,
-  `place`, `end`, `ends`, `name`, `anchor`, `by`, `evidence`, `text`), and `link` puts
-  them together as one `LinkOf`, so that the loops that push links meet one fact.
-  `evidence_link` makes the evidence links of the three loops that find them; the
-  loops carry the gate's facts of their read-set rows, which `evidence_end` requires.
+  membership (`In`, `all-in-at`). `link_parts`' eight clauses are named (`start`,
+  `row`, `end`, `ends`, `name`, `anchor`, `by`, `text`), and `link` puts them together
+  as one `LinkOf`, so that the loops that push links meet one fact. `link` and
+  `link_parts` require `RowOf` of their arguments, so each call site gives the rows of
+  its own line: `anchor_link` its link row (with `row.note ≡ note.id`), the relation
+  loops their relation row and `pointed_at`'s `NoteAt`, and `evidence_link` its
+  observation row and read-set row. `evidence_link` makes the evidence links of the
+  three loops that find them; the loops carry the gate's facts of their observation
+  rows and read-set rows (`links_of_note`'s loop over its write's reads carries the
+  line's row and `write.w ≡ line.write`), which `evidence_link` requires. `anchor_end`
+  is exact (`end_at`), as are `full_commit` (`full_hex`), `fragment_parts`,
+  `opt_bytes` and `Gate::opt_string` (`opt_str`, from `exo_notes_rt`'s `opt`).
   An evidence end calls `exo_vault_rt::anchor::parse` itself: the crate root's
-  `parse_anchor` calls it but has no contract. Three hand answers: `link_parts`'
-  `start` (the tactic does not connect `indexed_line`'s clause to the field),
-  `link_groups`' clause (a case on the branch by author), and the step of
-  `repo_strs`' loop (a UTF-8 id moves to the ids handed to the parser: `split_first`'s
-  `Gets`, `from_utf8`'s clause, `test_in`/`test_out`, and `texts-snoc`).
+  `parse_anchor` had no contract when it was written (PR #277 gave it `anchor::parse`'s
+  clauses since). Five hand answers: `link_parts`' `start` (the tactic does not connect
+  `indexed_line`'s clause to the field), `link_groups`' clause (a case on the branch by
+  author), the step of `repo_strs`' loop (a UTF-8 id moves to the ids handed to the
+  parser: `split_first`'s `Gets`, `from_utf8`'s clause, `test_in`/`test_out`, and
+  `texts-snoc`), and `fragment_lines`' two returns (`from_utf8`'s clause as a Bool
+  `is_utf8`, through `test_in` and `utf8-no`, and `Fragment::from_text`'s).
 - `search.rt` builds a hit clause by clause in `hit_parts` (`place`, `note`, `by`,
   `text`, `line`, `superseded`), and `hit_of` puts them together as one `HitOf`. A
   scan's sink keeps `SearchKey`s: `Sink::met` requires that a hit's category is a
@@ -411,19 +448,20 @@ No goal is open. What the contracts leave unsaid:
   reading `text_of` (two lines) and on the differential tests. That `truncated` and `next` are the twin's; that the
   anchors, superseded lines and lines are those of the span, or all of them. The
   differential tests compare all of it.
-- **The links beyond their rows.** Not claimed: where a code end's commit, lines and
-  symbol come from (an anchor link's are its link row's columns, and an evidence
-  link's are the parsed anchor's, as their repositories and paths are proved to be);
-  that an evidence link's read-set row is one of its line's write (only of a
-  `WriteSeen` write); a link's kind (only that a link of the kind
-  `evidence` has an `EvidenceEnd`) and depth; that its author is its line's author (`LinkOf` has only the actor and kind
-  of one visible author row; `line_by`, which gives it, also states that the row is
-  the one `author_by_id` finds: the note's vault's, with shadow 0 and the id of the
-  row at the line's `author`); the order, that repeats are dropped, that a walk reports each link
-  once at the depth it first reached and stops at `MAX_DEPTH`; which links a call
-  finds, or all of them; the groups' counts, and their keys by `kind`, `repo` and
-  `tier` (which are of the links handed in); that `line_texts`' text is of the place
-  asked for (only of a `NoteSeen` note). The differential tests compare all of it.
+- **The links beyond their rows.** Not claimed: when a commit an evidence end names
+  is whole (the end's commit is the parsed anchor's whenever there is one; whether
+  there is one is `exo_vault_rt`'s `Oid::from_hex`, whose contract states only its
+  round trip, not when it gives `None`); a pinned link's end (`pin_anchor` has no
+  contract); a link's depth; that its author is its line's author (`LinkOf` has only
+  the actor and kind of one visible author row; `line_by`, which gives it, also states
+  that the row is the one `author_by_id` finds: the note's vault's, with shadow 0 and
+  the id of the row at the line's `author`); the lines of a relation's far end (its
+  line id is the row's; that its lines are that line's is not claimed); the order, that
+  repeats are dropped, that a walk reports each link once at the depth it first reached
+  and stops at `MAX_DEPTH`; which links a call finds, or all of them; the groups'
+  counts, and their keys by `kind`, `repo` and `tier` (which are of the links handed
+  in); that `line_texts`' text is of the place asked for (only of a `NoteSeen` note).
+  The differential tests compare all of it.
 - **The search beyond its rows.** Not claimed: a hit's score, `matched` and order,
   and the ranking's `stopped`; anything of `rank_with`'s ranking (its length, and
   each `Ranked`'s line, words and score: that it holds only hits of the notes looked
@@ -458,6 +496,10 @@ No goal is open. What the contracts leave unsaid:
 
 ## Differences from the Rust twin
 
+- `fragment_lines` reads a link row's fragment column with `exo_vault_rt`'s
+  `Fragment::from_text`, as the twin does, after `core::str::from_utf8`: the column is
+  bytes here, and a fragment that is not UTF-8 is no span (a span is ASCII), so it is
+  the symbol, as its bytes.
 - `superseded_by(gate, note, line_id)` looks the superseding lines of one line up in
   the note's incoming relations, where the twin builds a map for every line id of the
   note once (`superseders`) and reads it; the lists are the same.
@@ -650,9 +692,10 @@ In `tests/queries.rt`:
 - `PathGlob` matches what the twin's matches; `is_note_path` agrees with the twin's;
   `trim` agrees with `str::trim` on every Unicode scalar value at both ends, alone and
   doubled at the end, and on mixed cases; `fragment_lines` agrees with
-  `exo_vault::Fragment::from_text` on 22 fragments (empty numbers, zero, reversed,
-  three parts, `u32::MAX` and one past it, leading zeros, lower case, a non-ASCII
-  digit).
+  `exo_vault::Fragment::from_text` on 24 fragments (empty numbers, zero, reversed,
+  three parts, `u32::MAX` and one past it, in either number of a span, leading zeros,
+  lower case, a non-ASCII digit), and gives no span for five byte strings that are not
+  UTF-8.
 
 And for every chain:
 
@@ -754,10 +797,16 @@ crates' snapshots with other ids: two that prefix each other, in either order, a
 shorter one, none, and for this crate two that are not UTF-8 among them (which the
 parser is not handed; the twin's are `&str`, so it gets the UTF-8 ones). Every
 chain's `links` for every subject agree, with 1,965 note, 2,260 code, 648 commit and
-124 repository evidence ends. Planted bugs caught: relation names,
-paths and the last key ordered backwards; evidence links not ordered by their ends'
-JSON; a control character left unescaped; a pointer at a line resolved to the whole
-note; a walk reporting a link again.
+124 repository evidence ends. A link row's commit is stored padded with a `0` to
+whole bytes, which no commit of the root needs, so a further test adds a note to a
+copy of the root that anchors one file at commits of 38, 39, 40, 41, 62, 63 and 64
+digits: every chain's links out of the note and into `src` agree, ending at a commit
+32 times (at 39, 40, 63 and 64 digits) and in the repository 24 times (at 38, 41 and
+62). Caught there: a spec and code that both leave the digits unpadded, which the proof
+allows.
+Planted bugs caught: relation names, paths and the last key ordered backwards;
+evidence links not ordered by their ends' JSON; a control character left unescaped; a
+pointer at a line resolved to the whole note; a walk reporting a link again.
 
 In `tests/search.rt`, for every chain, with and without a word index, 23 patterns
 (words in one and several words, in either case and case-sensitive, a repeated word, three words of which the notes with a carriage return or bytes not UTF-8 hold one,
@@ -784,11 +833,14 @@ equal score ordered backwards, a partial floor rounded down, the raw-text pre-ch
 run on a note with carriage returns, or on one that is not UTF-8 (the test root has one
 of each, `misc/crlf.md` and `misc/latin-lf.md`, beside `misc/latin.md`, which is both).
 
-There are 26 tests. The codec tests of PR #56 left with the codec; `exo_notes_rt` tests
+There are 27 tests. The codec tests of PR #56 left with the codec; `exo_notes_rt` tests
 its codec against the twin's.
 
 ## Library gaps met
 
+- `exo_vault_rt`'s `Oid::from_hex` states its round trip but not when it gives `None`,
+  so an evidence end's commit is claimed to be the parsed anchor's, not to be there
+  exactly when that commit is 40 or 64 hex digits.
 - Ghost fields are not fields of the spec record: a lemma about `Snapshot` takes `Bound`
   as a hypothesis, and a goal finds it in `known.ranges.self-invariant`.
 - `open` and `as` are reserved words in AnTT expressions.
@@ -806,17 +858,17 @@ its codec against the twin's.
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without tests) | 6,365 |
-| Tests (`src/tests.rt`, `src/tests/*.rt`) | 3,524 |
-| Specs (`specs/*.antt`) | 544 |
-| Proofs (`proofs/*.antt`) | 1,241 |
+| Code (`src/*.rt` without tests) | 6,349 |
+| Tests (`src/tests.rt`, `src/tests/*.rt`) | 3,628 |
+| Specs (`specs/*.antt`) | 612 |
+| Proofs (`proofs/*.antt`) | 1,257 |
 
 The proved `bazel build` of the crate took 5 to 25 s after an edit, with `exo_notes_rt`,
 `exo_access_rt` and `exo_hash_rt` in the shared disk cache; `bazel test
 //rt/crates/exo_notes_gate:exo_notes_gate_rt_test` about 20 s; `.dev` checks about 20 s.
 
 The code is past the conventions' thousand lines, in sixteen modules; `links.rt` is
-1,331, `search.rt` 1,050, `gate.rt` 1,020 and `lines.rt` 894. If it grows, the clean split is a crate for `snapshot.rt` and `gate.rt` (the
+1,349, `search.rt` 1,050, `gate.rt` 1,021 and `lines.rt` 894. If it grows, the clean split is a crate for `snapshot.rt` and `gate.rt` (the
 views) and one for the rest: `lookups.rt`, `words.rt` and the query modules (`read.rt`, `links.rt` and `search.rt` among them). That split needs the gate's `pub(crate)` items that `lookups.rt` uses made
 public to it: the fields `snap` and `read`, `VNote`'s `id`, and `note`, `row`, `obs_at`,
 `write`, `admit_v`, `admit_note`, `admits`, `copy_bytes`, `put_bytes` and the `READ_*` kinds,

@@ -32,7 +32,9 @@ pub enum LinkSubject {
     Code { repo: Vec<u8>, path: Option<Vec<u8>>, symbol: Option<Vec<u8>> },
 }
 
-fn opt_bytes(s: Option<&[u8]>) -> Option<Vec<u8>> {
+fn opt_bytes(s: Option<&[u8]>) -> Option<Vec<u8>>
+    ensures { result ≡ specs.opt_now (λ s. s.now) s }
+{
     match s {
         Some(s) => Some(copy_bytes(s)),
         None => None,
@@ -51,6 +53,7 @@ fn anchor_end(
 ) -> LinkEnd
     ensures { specs.CodeEnd result }
     ensures cols { specs.EndCols repo.now path.now result }
+    ensures exact { result ≡ specs.end_at repo.now path.now lines (specs.opt_now (λ s. s.now) symbol) commit }
 {
     let commit = match commit {
         Some(commit) => commit,
@@ -71,7 +74,9 @@ fn anchor_end(
 /// The commit of a `link` row in full, when the digits written are a whole id. The
 /// reference stores the digits padded with a zero to whole bytes and takes 20 or 32
 /// bytes for an id, so 39 and 63 digits count too.
-fn full_commit(written: &[u8]) -> Option<Vec<u8>> {
+fn full_commit(written: &[u8]) -> Option<Vec<u8>>
+    ensures { result ≡ specs.full_hex written.now }
+{
     let mut hex = copy_bytes(written);
     if hex.len() % 2 == 1 {
         hex.push(b'0');
@@ -430,6 +435,7 @@ fn sort_links(gate: &Gate, mut links: Vec<Link>) -> Vec<Link>
 fn indexed_line(gate: &Gate, note: VNote, line: u32) -> Option<NoteLoc>
     ensures { (l : _) → result ≡ Some l → specs.Shown gate.now l }
     ensures note { (l : _) → result ≡ Some l → specs.NoteAt gate.now note.id l }
+    ensures line { (l : _) → result ≡ Some l → l.lines ≡ Some (line, line) }
 {
     match gate.obs_at(note, line) {
         Some(obs) => gate.line_loc(note, line, Some(gate.string(obs.line_id))),
@@ -490,7 +496,7 @@ fn link(
 ) -> Result<Link, Error>
     requires {
         specs.EndShown gate.now to × specs.AnchorEnd anchor to × specs.NameOf gate.now name
-        × specs.AnchorOpt gate.now anchor × specs.KindEnd gate.now kind to
+        × specs.AnchorOpt gate.now anchor × specs.RowOf gate.now kind from_note.id line to name anchor
     }
     ensures { (l : _) → result ≡ Ok l → specs.LinkOf gate.now l }
 {
@@ -510,16 +516,19 @@ fn link_parts(
 ) -> Result<Link, Error>
     requires {
         specs.EndShown gate.now to × specs.AnchorEnd anchor to × specs.NameOf gate.now name
-        × specs.AnchorOpt gate.now anchor × specs.KindEnd gate.now kind to
+        × specs.AnchorOpt gate.now anchor × specs.RowOf gate.now kind from_note.id line to name anchor
     }
     ensures start { (l : _) → result ≡ Ok l → specs.Shown gate.now l.from }
-    ensures place { (l : _) → result ≡ Ok l → (id : ℕ) × specs.NoteAt gate.now id l.from }
+    ensures row {
+        (l : _) → result ≡ Ok l
+        → (id : ℕ) × (n : ℕ) × specs.NoteAt gate.now id l.from × (l.from.lines ≡ Some (n, n))
+          × specs.RowOf gate.now l.kind id n l.to l.name l.anchor
+    }
     ensures end { (l : _) → result ≡ Ok l → specs.EndShown gate.now l.to }
     ensures ends { (l : _) → result ≡ Ok l → specs.AnchorEnd l.anchor l.to }
     ensures name { (l : _) → result ≡ Ok l → specs.NameOf gate.now l.name }
     ensures anchor { (l : _) → result ≡ Ok l → specs.AnchorOpt gate.now l.anchor }
     ensures by { (l : _) → result ≡ Ok l → specs.ByOf gate.now l.by }
-    ensures evidence { (l : _) → result ≡ Ok l → specs.KindEnd gate.now l.kind l.to }
     ensures text {
         (l : _) → result ≡ Ok l → (t : _) → l.text ≡ Some t
         → (id : ℕ) × specs.NoteSeen gate.now id × specs.NoteAt gate.now id l.from × specs.TextOf gate.now id t
@@ -539,7 +548,7 @@ fn link_parts(
 
 /// The anchor of a link row as a link.
 fn anchor_link(gate: &Gate, note: VNote, row: &LinkRow, detailed: bool) -> Result<Link, Error>
-    requires { specs.In (specs.parts gate.now).links row.now × specs.NoteSeen gate.now row.now.note }
+    requires { specs.In (specs.parts gate.now).links row.now × specs.NoteSeen gate.now row.now.note × (row.now.note ≡ note.id) }
     ensures { (l : _) → result ≡ Ok l → specs.LinkOf gate.now l }
 {
     let (lines, symbol) = match gate.opt_string(row.fragment) {
@@ -633,7 +642,9 @@ fn parsed(gate: &Gate, read: &ReadRow) -> Option<exo_vault_rt::Anchor>
 }
 
 /// The fragment of a parsed anchor as `(lines, symbol)`.
-fn fragment_parts(fragment: &Option<Fragment>) -> (Option<(u32, u32)>, Option<&[u8]>) {
+fn fragment_parts(fragment: &Option<Fragment>) -> (Option<(u32, u32)>, Option<&[u8]>)
+    ensures { (result.0 ≡ specs.frag_span fragment.now) × (specs.opt_now (λ s. s.now) result.1 ≡ specs.frag_symbol fragment.now) }
+{
     match fragment {
         Some(Fragment::Lines(first, last)) => (Some((*first, *last)), None),
         Some(Fragment::Symbol(name)) => (None, Some(name.as_bytes())),
@@ -646,7 +657,9 @@ fn fragment_parts(fragment: &Option<Fragment>) -> (Option<(u32, u32)>, Option<&[
 fn evidence_end(gate: &Gate, read: &ReadRow) -> Option<LinkEnd>
     requires { specs.In (specs.parts gate.now).reads read.now × specs.WriteSeen gate.now read.now.write }
     ensures { (e : _) → result ≡ Some e → specs.EndShown gate.now e }
-    ensures evidence { (e : _) → result ≡ Some e → specs.EvidenceEnd gate.now e }
+    ensures evidence {
+        (e : _) → result ≡ Some e → specs.NoteReadEnd gate.now read.now e ⊎ specs.CodeReadEnd gate.now read.now e
+    }
 {
     if read.kind == READ_NOTE {
         return match gate.served(read) {
@@ -666,10 +679,13 @@ fn evidence_end(gate: &Gate, read: &ReadRow) -> Option<LinkEnd>
     Some(anchor_end(anchor.repo.as_bytes(), anchor.path.as_bytes(), lines, symbol, commit))
 }
 
-/// The evidence link from line `line` of `note` that a read-set entry of its write
-/// gives, when the entry names an end.
+/// The evidence link from line `line` of `note` that a read-set entry of the line's
+/// write gives, when the entry names an end.
 fn evidence_link(gate: &Gate, note: VNote, line: u32, read: &ReadRow, detailed: bool) -> Result<Option<Link>, Error>
-    requires { specs.In (specs.parts gate.now).reads read.now × specs.WriteSeen gate.now read.now.write }
+    requires {
+        specs.In (specs.parts gate.now).reads read.now × specs.WriteSeen gate.now read.now.write
+        × ((o : _) × specs.In (specs.parts gate.now).obs o × (o.note ≡ note.id) × (o.line ≡ line) × (read.now.write ≡ o.write))
+    }
     ensures { (l : _) → result ≡ Ok (Some l) → specs.LinkOf gate.now l }
 {
     match evidence_end(gate, read) {
@@ -682,6 +698,8 @@ fn evidence_link(gate: &Gate, note: VNote, line: u32, read: &ReadRow, detailed: 
 /// when no line of the note has that id: such a pointer does not resolve.
 fn pointed_at(gate: &Gate, note: VNote, line_id: Option<&[u8]>) -> Option<NoteLoc>
     ensures { (l : _) → result ≡ Some l → specs.Shown gate.now l }
+    ensures note { (l : _) → result ≡ Some l → specs.NoteAt gate.now note.id l }
+    ensures line_id { (l : _) → result ≡ Some l → l.line_id ≡ specs.opt_now (λ s. s.now) line_id }
 {
     let id = match line_id {
         Some(id) => id,
