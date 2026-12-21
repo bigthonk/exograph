@@ -3,6 +3,7 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Glob
 pub mod Lines
+pub mod Needle
 pub mod Order
 
 use Rattle.exo_search_rt.crate.needs as needs
@@ -69,6 +70,20 @@ from Rattle.exo_search_rt.specs use Accepts, AllLineStarts, AtFor, Reported, Ris
     TermHolds, lf_count, line_of
 from native.List use length-take_of_le
 from native.List use take-length
+from Needle use span-snoc, spelling-head, set-keeps-true, encode-width, spell_lo-last, lead-snoc, all_le-grow, all_le-snoc, spell-state-eq, walk-step, anchor-sem
+from Rattle.core.specs.Lemmas.Text.Utf8 use encode_length
+from Rattle.core.specs.Text.Utf8 use encode
+from native.List use take_of_length-le, length-append
+from native.List use get_or-set_same, length-set, set
+from native.Bool use ltb, ltb-eq-false_iff, ltb-eq-true_iff
+from RattleOwnership.References use RefValue
+from native.List use get_elem?-eq-get_or
+from Rattle.exo_search_rt.specs use Span, Uniform, Heads, Cand, AnchorOk, spell_lo, spell_width, pos_lo, AllLe, utf8_width, Scan, Occurs, Cand
+from native.Nat use not-suc-le-zero
+from Rattle.exo_search_rt.crate.needs use
+    needle-impl-Needle-of_spellings-loop-c-preserved-goal, needle-impl-Needle-of_spellings-loop-spellings-preserved-goal,
+    needle-impl-Needle-matches_at-positions-preserved-goal, needle-impl-Needle-find-scan-preserved-goal,
+    needle-impl-Needle-find-returns-then-from-anchor_offset-clause-complete-goal, needle-impl-Needle-find-returns-clause-complete-goal
 
 pub segments-snoc : (xs : List str-RefStr-Value) (x : str-RefStr-Value) → Segments xs → Segment x.now → Segments (xs ++ [ x ])
 segments-snoc [] x _ one zero s found = let e : x ≡ s = grind only (found) in subst (λ t. Segment t.now) e one
@@ -1854,3 +1869,224 @@ matcher-impl-Matcher-match_text-found-preserved known =
       ] in
   ( sinv.0, rep-lines, rising, (λ z. absurd (omega (z, sinv.1)))
   , (λ _. (_, last-new, pr, hpr, sym on-line)), bound )
+
+-- ---- Needles (needle.rt)
+
+pub needle-choose_anchor-positions-preserved {𝓁} : needs.needle-choose_anchor-positions-preserved-goal {𝓁}
+needle-choose_anchor-positions-preserved known =
+  let inv = known.positions.invariant in
+  let S = known.args.spell_ends.now in
+  let P = known.args.position_ends.now in
+  let p = known.positions.position in
+  let w = known.in-Some-width.field-0 in
+  let lt : p < known.len.result = known.positions-test.is in
+  let step : (p + 1) % address_space known.target ≡ p + 1 = mod-eq_of_lt (omega (lt, known.len.range)) in
+  let zp : p ≡ 0 + p = omega in
+  let uni : Uniform S P (0 + p) w = subst (λ x. Uniform S P x w) zp (known.width.ensures.value w known.in-Some-width.is) in
+  let grown : Span S P 0 (suc p) (known.positions.offset + w) = span-snoc S P p 0 known.positions.offset w inv.2 uni in
+  let span : Span S P 0 ((p + 1) % address_space known.target) known.offset.result =
+    let sp : suc p ≡ (p + 1) % address_space known.target = omega (step) in
+    subst (λ x. Span S P 0 x known.offset.result) sp
+      (subst (λ o. Span S P 0 (suc p) o) (sym known.offset.is) grown) in
+  elim known.after-if-not-found.branch [
+  | inl way ↦
+      ( λ f. absurd (cc only (sym way.found-is ∙ f))
+      , λ _. ( omega (way.best_position-is, step)
+             , subst (λ b. Span S P 0 b known.after-if-not-found.best_offset) (sym way.best_position-is)
+                 (subst (λ o. Span S P 0 p o) (sym way.best_offset-is) inv.2) )
+      , span )
+  | inr way ↦
+      let old = inv.1 way.if-not-found.is in
+      ( λ f. absurd (cc only (sym way.if-not-found.is ∙ sym way.found-is ∙ f))
+      , λ _. ( omega (way.best_position-is, old.0, step)
+             , subst (λ b. Span S P 0 b known.after-if-not-found.best_offset) (sym way.best_position-is)
+                 (subst (λ o. Span S P 0 known.positions.best_position o) (sym way.best_offset-is) old.1) )
+      , span )
+  ]
+
+pub needle-head-returns {𝓁} : needs.needle-head-returns-goal {𝓁}
+needle-head-returns known =
+  let B = known.args.bytes.now in
+  let S = known.args.spell_ends.now in
+  let j = known.args.index in
+  let sp = known.spelling.result.now in
+  let is : sp ≡ between B (spell_lo S j) (spell_lo S (j + 1)) = known.spelling.ensures.value in
+  let h = spelling-head B S j known.requires.0 known.requires.1 in
+  let nonempty : 0 < length sp = subst (λ l. 0 < length l) (sym is) h.0 in
+  let first : get_or sp 0 0 ≡ get_or B (spell_lo S j) 0 = ap (λ l. get_or l 0 0) is ∙ h.1 in
+  elim known.match-first.branch [
+  | inl way ↦
+      let got : Gets {A = RefValue ℕ} (0 < length sp) (λ it. HasAt sp 0 it.now) (Some way.in-Some.field-0) =
+        subst (λ r. Gets {A = RefValue ℕ} (0 < length sp) (λ it. HasAt sp 0 it.now) r) way.in-Some.is known.first.ensures.value in
+      let at : get_elem? sp 0 ≡ Some way.in-Some.field-0.now = got.1 in
+      let both : Some (get_or sp 0 0) ≡ Some way.in-Some.field-0.now = sym (get_elem?-eq-get_or sp 0 nonempty) ∙ at in
+      let same : ◌≡◌ {A = ℕ} (get_or sp 0 0) way.in-Some.field-0.now = cc both in
+      way.value-is ∙ ap Some (sym same ∙ first)
+  | inr way ↦
+      let got : Gets {A = RefValue ℕ} (0 < length sp) (λ it. HasAt sp 0 it.now) None =
+        subst (λ r. Gets {A = RefValue ℕ} (0 < length sp) (λ it. HasAt sp 0 it.now) r) way.in-None.is known.first.ensures.value in
+      absurd (got nonempty)
+  ]
+
+pub needle-choose_anchor-loop-index-then-found-preserved {𝓁} : needs.needle-choose_anchor-loop-index-then-found-preserved-goal {𝓁}
+needle-choose_anchor-loop-index-then-found-preserved known =
+  let inv = known.loop-index-then-found.invariant in
+  let B = known.args.bytes.now in
+  let S = known.args.spell_ends.now in
+  let i = known.loop-index-then-found.index in
+  let old = known.loop-index-then-found.first_bytes in
+  let start = known.spellings-start-then-found.result.0 in
+  let step : (i + 1) % address_space known.target ≡ i + 1 =
+    mod-eq_of_lt (omega (known.loop-index-then-found-test.is, known.spellings-start-then-found.range-field-1)) in
+  let hd = get_or B (spell_lo S i) 0 in
+  let extend : (f : List Bool) → get_or f hd false ≡ true
+      → ((j : ℕ) → start ≤ j → j < i → get_or f (get_or B (spell_lo S j) 0) false ≡ true)
+      → (j : ℕ) → start ≤ j → j < (i + 1) % address_space known.target → get_or f (get_or B (spell_lo S j) 0) false ≡ true =
+    λ f here before j lo hi.
+      (elim (ltb j i) as (λ b. ltb j i ≡ b → get_or f (get_or B (spell_lo S j) 0) false ≡ true) [
+      | true ↦ λ e. before j lo ((ltb-eq-true_iff j i).0 e)
+      | false ↦ λ e.
+          let ji : j ≡ i = omega ((ltb-eq-false_iff j i).0 e, hi, step) in
+          subst (λ k. get_or f (get_or B (spell_lo S k) 0) false ≡ true) (sym ji) here
+      ]) refl in
+  elim known.match-head-then-found.branch [
+  | inl way ↦
+      let some : Some way.in-Some-head.field-0 ≡ Some hd = sym way.in-Some-head.is ∙ known.head-then-found.ensures.value in
+      let fh : ◌≡◌ {A = ℕ} way.in-Some-head.field-0 hd = cc some in
+      let ah : way.at.result ≡ hd = way.at.is ∙ fh in
+      elim way.if-at-len.branch [
+      | inl w2 ↦
+          let before : w2.deref_mut.result.old ≡ old = w2.deref_mut.ensures.before in
+          let after : w2.deref_mut.result.new ≡ w2.borrow-deref_mut.new = w2.deref_mut.ensures.after in
+          let len-old : way.len-in-Some.result ≡ length old = way.len-in-Some.ensures.value in
+          let nv : w2.borrow-deref_mut.new ≡ set old hd true =
+            sym after ∙ w2.end-value ∙ ap (λ l. set l way.at.result true) before ∙ ap (λ a. set old a true) ah in
+          let fv : known.match-head-then-found.first_bytes ≡ set old hd true =
+            way.first_bytes-is ∙ w2.first_bytes-is ∙ nv in
+          let small : hd < length old = omega (way.ranges-first.first, fh, inv.1) in
+          let here : get_or (set old hd true) hd false ≡ true = get_or-set_same old hd true false small in
+          let kept : (j : ℕ) → start ≤ j → j < i → get_or (set old hd true) (get_or B (spell_lo S j) 0) false ≡ true =
+            λ j lo lt. set-keeps-true old hd (get_or B (spell_lo S j) 0) (inv.2 j lo lt) in
+          let len : length (set old hd true) ≡ 256 = length-set old hd true ∙ inv.1 in
+          subst (λ f. (known.after-positions.best_position < length known.args.position_ends.now) × (length f ≡ 256)
+              × ((j : ℕ) → start ≤ j → j < (i + 1) % address_space known.target → get_or f (get_or B (spell_lo S j) 0) false ≡ true))
+            (sym fv) (inv.0, len, extend (set old hd true) here kept)
+      | inr w2 ↦ absurd (omega (w2.if-at-len.is, way.len-in-Some.ensures.value, inv.1, way.ranges-first.first, way.at.is))
+      ]
+  | inr way ↦
+      let none : None ≡ Some hd = sym way.in-None-head.is ∙ known.head-then-found.ensures.value in
+      absurd (cc none)
+  ]
+
+pub needle-impl-Needle-of_spellings-loop-c-preserved {𝓁} : needle-impl-Needle-of_spellings-loop-c-preserved-goal {𝓁}
+needle-impl-Needle-of_spellings-loop-c-preserved known =
+    let inv = known.bytes.invariant in
+    let B = known.loop-c.bytes in
+    let S = known.loop-c.spell_ends in
+    let enc = known.as_bytes-encoded.result.now in
+    let c = known.in-Some-next.field-0.now in
+    let E : enc ≡ encode c = known.as_bytes-encoded.ensures.same ∙ known.encode_utf8.ensures.value in
+    let full : known.bytes.bytes ≡ B ++ enc =
+      inv.1 ∙ ap (λ t. B ++ t) (take_of_length-le enc (omega (known.len.ensures.value, known.bytes-test.is))) in
+    let el = encode_length c in
+    let pos : 0 < length enc = subst (λ e. 0 < length e) (sym E) (omega (el.0)) in
+    let w : length enc ≡ utf8_width (get_or enc 0 0) =
+      subst (λ e. length e ≡ utf8_width (get_or e 0 0)) (sym E) (encode-width c) in
+    let x = length (B ++ enc) in
+    let sp : known.borrow-push-2.new ≡ S ++ x ∷ [] =
+      known.push-2.ensures.value ∙ ap (λ v. S ++ v ∷ []) (known.len-2.ensures.value ∙ ap length full) in
+    let ls : length (S ++ x ∷ []) ≡ suc (length S) = length-append S (x ∷ []) ∙ omega in
+    let top : spell_lo (S ++ x ∷ []) (length (S ++ x ∷ [])) ≡ length (B ++ enc) =
+      ap (λ i. spell_lo (S ++ x ∷ []) i) ls ∙ spell_lo-last S x in
+    spell-state-eq known.bytes.bytes (B ++ enc) known.borrow-push-2.new (S ++ x ∷ []) known.loop-spellings.position_ends full sp
+      (lead-snoc B S enc inv.2 inv.3 pos w, top, all_le-grow known.loop-spellings.position_ends (length S) (length (S ++ x ∷ [])) inv.4 (omega (ls)))
+
+pub needle-impl-Needle-of_spellings-loop-spellings-preserved {𝓁} : needle-impl-Needle-of_spellings-loop-spellings-preserved-goal {𝓁}
+needle-impl-Needle-of_spellings-loop-spellings-preserved known =
+    let inv = known.loop-c.invariant in
+    let S = known.loop-c.spell_ends in
+    let pp : known.borrow-push-3.new ≡ known.loop-spellings.position_ends ++ length S ∷ [] =
+      known.push-3.ensures.value ∙ ap (λ v. known.loop-spellings.position_ends ++ v ∷ []) known.len-3.ensures.value in
+    (inv.0, inv.1,
+     subst (λ p. AllLe p (length S)) (sym pp) (all_le-snoc known.loop-spellings.position_ends (length S) (length S) inv.2 (omega)))
+
+pub needle-impl-Needle-matches_at-positions-preserved {𝓁} : needle-impl-Needle-matches_at-positions-preserved-goal {𝓁}
+needle-impl-Needle-matches_at-positions-preserved known =
+    let ok = known.ranges.self-invariant.ok in
+    let N = known.args.self.now in
+    let k = known.positions.k in
+    let lt : k < length N.position_ends = omega (known.positions-test.is, known.len-2.ensures.value) in
+    let ge : get_elem? N.position_ends k ≡ Some known.element-value.value =
+      ap (λ l. get_elem? l k) (sym known.deref-position_end.ensures.value) ∙ known.element-value.is in
+    let ke : (k + 1) % address_space known.target ≡ suc k =
+      mod-eq_of_lt (omega (lt, known.len-2.ensures.value, known.len-2.range)) ∙ omega in
+    walk-step N known.args.hay.now known.args.at k ((k + 1) % address_space known.target)
+      known.positions.pos known.positions.spell known.positions.spell_start known.element-value.value
+      known.spellings.pos known.spellings.spell known.spellings.spell_start ok.0 ok.1 known.positions.invariant lt ge
+      (subst (λ a. Scan N.bytes N.spell_ends known.args.hay.now known.positions.pos known.positions.spell
+         known.element-value.value known.spellings.pos known.spellings.spell known.spellings.spell_start a)
+         known.if-not-advanced-2.is known.spellings.invariant)
+      known.spellings-test.is ke
+
+-- A needle that `find` searches with has a position.
+needle-nonempty : (n : ℕ) → eqb n 0 ≡ false → 0 < n
+needle-nonempty zero h = absurd ((eqb-eq-false_iff 0 0).0 h refl)
+needle-nonempty (suc n) h = omega
+
+pub needle-impl-Needle-find-returns-then-from-anchor_offset-clause-complete {𝓁} :
+    needle-impl-Needle-find-returns-then-from-anchor_offset-clause-complete-goal {𝓁}
+needle-impl-Needle-find-returns-then-from-anchor_offset-clause-complete known none q fq occ =
+    let N = known.args.self.now in
+    let pos : 0 < length N.position_ends =
+      needle-nonempty (length N.position_ends) (sym known.is_empty.ensures.value ∙ known.if-is_empty.is) in
+    let a = anchor-sem N known.args.hay.now q known.ranges.self-invariant.ok pos occ in
+    let bad : 1 ≤ 0 = omega (a.0, fq, known.if-from-anchor_offset.is, known.ranges.hay-length,
+      known.ranges.self-anchor_offset, known.wide_words.address_space) in
+    absurd (not-suc-le-zero bad)
+
+pub needle-impl-Needle-find-returns-clause-complete {𝓁} : needle-impl-Needle-find-returns-clause-complete-goal {𝓁}
+needle-impl-Needle-find-returns-clause-complete known none q fq occ =
+    let N = known.args.self.now in
+    let pos : 0 < length N.position_ends =
+      needle-nonempty (length N.position_ends) (sym known.is_empty.ensures.value ∙ known.if-is_empty.is) in
+    let a = anchor-sem N known.args.hay.now q known.ranges.self-invariant.ok pos occ in
+    known.scan.invariant.1 q fq (omega (a.0, known.scan-test.is, known.len-2.ensures.value)) occ
+
+pub needle-impl-Needle-find-scan-preserved {𝓁} : needle-impl-Needle-find-scan-preserved-goal {𝓁}
+needle-impl-Needle-find-scan-preserved known =
+    let N = known.args.self.now in
+    let hay = known.args.hay.now in
+    let i = known.scan.i in
+    let off = N.anchor_offset in
+    let inv = known.scan.invariant in
+    let pos : 0 < length N.position_ends =
+      needle-nonempty (length N.position_ends) (sym known.is_empty.ensures.value ∙ known.if-is_empty.is) in
+    let lt : i < length hay = omega (known.scan-test.is, known.len-2.ensures.value) in
+    let bi : get_or hay i 0 ≡ known.element-hay.value = cc (sym (get_elem?-eq-get_or hay 0 lt) ∙ known.element-hay.is) in
+    -- Where the needle occurs with its anchor at byte `i`, `find` tried it there.
+    let here : (q : ℕ) → q + off ≡ i → Occurs N hay q → false ≡ true = λ q qi occ.
+      let a = anchor-sem N hay q known.ranges.self-invariant.ok pos occ in
+      let b = known.element-hay.value in
+      let c : Cand N.anchor_byte N.anchor_first b =
+        subst (λ v. Cand N.anchor_byte N.anchor_first v) bi
+          (subst (λ p. Cand N.anchor_byte N.anchor_first (get_or hay p 0)) qi a.1) in
+      let tried : known.match-anchor_byte.candidate ≡ true =
+        elim known.match-anchor_byte.branch [
+        | inl way ↦
+            let same : b ≡ way.in-Some.field-0 = subst (λ o. Cand o N.anchor_first b) way.in-Some.is c in
+            way.candidate-is ∙ way.candidate.is ∙ (eqb-eq-true_iff b way.in-Some.field-0).1 same
+        | inr way ↦
+            let has : get_or N.anchor_first b false ≡ true = subst (λ o. Cand o N.anchor_first b) way.in-None.is c in
+            way.candidate-is ∙ way.anchor_first_has-candidate.ensures.value ∙ has
+        ] in
+      elim known.if-candidate.branch [
+      | inl way ↦
+          let qa : q ≡ way.at.result = omega (way.at.is, qi) in
+          sym way.if-matches_at.is ∙ way.matches_at.ensures.complete (subst (λ p. Occurs N hay p) qa occ)
+      | inr way ↦ sym way.if-candidate.is ∙ tried
+      ] in
+    (omega (inv.0, known.i-2.is), λ q fq below occ.
+      (elim (ltb (q + off) i) as (λ bit. ltb (q + off) i ≡ bit → false ≡ true) [
+      | true ↦ λ e. inv.1 q fq ((ltb-eq-true_iff (q + off) i).0 e) occ
+      | false ↦ λ e. here q (omega ((ltb-eq-false_iff (q + off) i).0 e, below, known.i-2.is)) occ
+      ]) refl)

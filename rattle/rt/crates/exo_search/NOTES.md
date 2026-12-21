@@ -131,8 +131,8 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
   `whole_pass`. (An expression that matches the empty string can report, at
   `p = length text` after a final line feed, the line one past the last that
   `str::lines` gives, as the twin does.) For
-  `needle_pass`, `p ≤ length text` only, since `Needle::find` has bounds and no spec of
-  what it finds. The line count is carried exactly through both loops:
+  `needle_pass`, `p ≤ length text` only: `Needle::find`'s spec (below) is not carried
+  into it yet. The line count is carried exactly through both loops:
   `count_line_feeds` is proved to be `specs.lf_count`, and the jump to the next line
   adds exactly the one line feed it steps over (`proofs/Lines.antt`). A planted
   off-by-one in either count fails the build.
@@ -146,8 +146,8 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
   only one `end` fits) is one the term accepts (`specs.TermHolds`). For a regular
   expression that means its compiled program accepts a match from `s` to `e` with
   `s ≤ e ≤` the line's length (`specs.LineAccepts`, from `find_at_with`'s `offsets` and
-  `accepts`); for a literal there is no spec of the needle, so only the
-  line start and end are proved. Each line is tested by `line_at_matches`, which runs
+  `accepts`); for a literal the needle's spec is not carried there yet, so
+  only the line start and end are proved. Each line is tested by `line_at_matches`, which runs
   `exo_regex_rt`'s `find_at_with` from the line's start rather than its
   `is_match_with` (which has no contract to carry); both run the same `vm::search`
   from the same place and differ only in where they stop (see "Deliberate
@@ -167,15 +167,38 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
   the text. The pairs are carried through `sort_unstable` (`Permᴰ`, and `IsSorted` on
   the line) and through the merge, which pushes one `LineMatch` per run of equal
   lines. Which bits a merged line's `terms` holds is not stated.
+- **The needle finds exactly the occurrences of its spellings** (`specs/Needle.antt`,
+  `proofs/Needle.antt`). `specs.Occurs needle hay at` says the needle occurs at byte
+  `at`: one of its spellings per position, in sequence, each equal to the bytes of
+  `hay` where it falls (`specs.FitN`, `specs.SpellAt`), and the last ending inside
+  `hay`.
+  `matches_at` is true exactly when it occurs there (`sound`, `complete`). `find`
+  returns a position where it occurs (`sound`), with none between `from` and it
+  (`first`), and `None` only when it occurs nowhere from `from` on (`complete`). The
+  scan for a position stops at the first spelling that fits; any other spelling that
+  fits there starts with the same byte, so it is as long (`width-same`), and the rest
+  of the match is the same. `find` tries only the bytes where the anchor's first bytes
+  are; that skips no match because of the struct's ghost invariant `specs.NeedleOk`,
+  which `of_spellings` and `choose_anchor` establish. It says that every spelling is as
+  long as its first byte says in UTF-8 (`specs.Lead`). It also says that the positions
+  before the anchor each have one width, which add up to `anchor_offset`
+  (`specs.Span`), and that every spelling of the anchor starts with a byte `find` tries
+  (`specs.Heads`, `specs.Cand`). Planting a `find` that steps two bytes, or a
+  `matches_at` that tries only a position's last spelling, fails the build. Which
+  spellings a position has (the characters case folding equates, from
+  `exo_regex_rt::case_fold_partners`) is the tests' to check.
 - **Smaller facts:** `byte_weight ≤ 200`, `saturating_u32` is `min n (2^32 - 1)`,
   `Needle::len`/`is_empty`, `settle` and `falses` keep the row lengths that
   `PathGlob::matches` indexes with.
 
 ## Not proved (open goals)
 
-- **Functional correctness of needle search and word breaks.** `Needle::find` is proved
-  in bounds, not proved to find the first match; `query_words` has no spec of word
-  breaks. The differential tests compare them with the twin.
+- **Word breaks, and a needle's spellings.** `query_words` has no spec of word breaks.
+  `Needle::new` is not proved to give each position the characters that simple case
+  folding equates with it, and `of_spellings` is not proved to store each character's
+  UTF-8 as its position's spellings (only that each spelling is as long as its first
+  byte says). The needle is proved against its own spellings (above).
+  The differential tests compare both with the twin.
 - **The match against the expression.** This crate's contracts state what
   `find_at_with`'s `accepts` clause gives: the compiled program accepts the match
   (`specs.Accepts`). `find_at_with` also ensures `pattern`, that the lowered tree the
@@ -217,9 +240,11 @@ All give the same results on the same inputs; the differential tests check it.
 
 - `segment_match` matches a glob segment by dynamic programming over rows (proved equal
   to `specs.seg_match`) where the twin backtracks.
-- `Needle` adds its anchor weights and offsets with `saturating_add`, `query_words`
-  advances its offset with `saturating_add`: these cannot overflow for texts that fit in
-  memory, and saturating makes it provable.
+- `Needle` adds its anchor weights with `saturating_add`, and `query_words` advances its
+  offset with `saturating_add`. These cannot overflow for texts that fit in memory, and
+  saturating makes them provable. `choose_anchor` stops choosing at a position whose
+  width would overflow the anchor offset (it cannot: the offset is at most the needle's
+  byte count), where the twin adds without a check.
 - The served order is one sort of `RankKey`s with the derived `Ord`, where the twin sorts
   hits with a comparison closure on (share, repository, path, line, index); the
   (repository, path) pair becomes a dense rank first (`dense_ranks`). The tests compare
