@@ -29,6 +29,10 @@ pub fn next_line(bytes: &[u8], start: usize) -> Option<(usize, usize)>
         (end next : ℕ) → result ≡ Some (end, next)
         → (start ≤ end) × (end ≤ next) × (start < next) × (next ≤ length bytes.now)
     }
+    ensures line {
+        (end next : ℕ) → result ≡ Some (end, next)
+        → specs.LineEnd bytes.now start end × specs.LineNext bytes.now start next
+    }
 {
     if start >= bytes.len() {
         return None;
@@ -64,6 +68,7 @@ pub fn count_line_feeds(bytes: &[u8]) -> usize
 /// Where the line that holds byte `at` starts: just after the line feed before it, or 0.
 pub fn line_start(bytes: &[u8], at: usize) -> usize
     ensures { result ≤ at }
+    ensures starts { specs.LineStart bytes.now result }
 {
     let mut start = if at < bytes.len() { at } else { bytes.len() };
     'back: while start > 0 && bytes[start - 1] != b'\n' {
