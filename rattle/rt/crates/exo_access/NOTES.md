@@ -81,12 +81,12 @@ it.
    one to eight identities, the first not a team, every later one an agent, no two the
    same (`same_id`), and every name keeping the name rule (`texts.names_ok`).
    `Chain::new` proves it from its checks, with loop invariants for both of its loops;
-   every other constructor goes through `new`. The names come from the identities
-   themselves: `Identity` has the ghost field `named : texts.name_ok name ≡ true`
-   (`name_ok` is the twin of `is_name`), which `Identity::new` and `parse` get from
-   their check, `copy` keeps from `self`, and `Identity::unchecked` asks of its caller
-   (`requires`). Its one caller, `owner_of` in `reach.rt` (a suspended agent's first
-   team), gets it from `AgentEntry`'s ghost field `named : texts.all_names teams ≡
+   every other constructor goes through `new` or copies a `Chain`. The names come from
+   the identities themselves: `Identity` has the ghost field `named : texts.name_ok name
+   ≡ true` (`name_ok` is the twin of `is_name`), which `Identity::new` and `parse` get
+   from their check, `copy` keeps from `self`, and `Identity::unchecked` asks of its
+   caller (`requires`). Its one caller, `owner_of` in `reach.rt` (a suspended agent's
+   first team), gets it from `AgentEntry`'s ghost field `named : texts.all_names teams ≡
    true`, which `OrgBuilder::agent` gets from `team_list` (clause `named`: every team
    name it returns was checked). The elements of a `Vec` do not bring their invariants
    into a goal, but the element of a `for` loop does, so `Chain::new` collects them with
