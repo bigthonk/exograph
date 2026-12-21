@@ -119,6 +119,17 @@ tests, the results match the twin.
 - `map_line` returns `None` when the `i64` shift does not fit.
 - `blame` reports `BlameError::Internal` where a checked subtraction fails, instead of
   overflowing.
+- Where the twin would loop forever, overflow, or panic, the `#![total]` port stops
+  with `Stop::Internal` (seen as `Cut::Internal` or `BlameError::Internal`), or stops
+  early. `process_changes` returns `Internal` when a turn leaves both the hunk and the
+  change (`src/blame.rt`); the twin would loop again. `Post::next_hunk` returns
+  `Internal` when neither cursor would move, and `Post::run` returns it when the size
+  changed with no slide down (`src/post.rt`); the twin would loop forever. Myers `step`
+  returns `Internal` when `kmax < kmin`, where the twin returns `Step::Nothing` without
+  spending (`src/myers.rt`). `hunks_of` returns the hunks so far if a cursor would
+  overflow. `blame_since` returns the commit-limit cut if its commit counter would
+  overflow, where the twin panics. These checks are believed unreachable on any input
+  the twin finishes, but none is proved unreachable.
 
 ## Split
 
@@ -149,9 +160,13 @@ differential tests are what checks them:
 - Blame matches the twin on a supplied history. `blame`'s only contract is the span
   clause above, and `blame_since` has none. The walk's answer depends on the caller's
   `History`, and a contract cannot call that trait, so the rows cannot be stated in
-  terms of the history. The proved fact on the walk is that
-  `process_change` drops the hunk or the change, which is what makes
-  `process_changes` terminate.
+  terms of the history. `process_change` ensures that it drops the hunk or the
+  change, but the termination proof of `process_changes` does not use that clause.
+  It uses the change cursor `next`, which moves forward on every turn that does not
+  end the loop, and a runtime check that returns `Stop::Internal` when both the hunk
+  and the change are left over.
+- The `Stop::Internal` checks that make the loops total (listed under "Differences
+  from the twin") are not proved unreachable.
 
 ## Library gaps
 
