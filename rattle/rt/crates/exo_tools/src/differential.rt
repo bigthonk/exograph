@@ -1251,3 +1251,48 @@ fn a_config_that_changed_while_opening_is_not_used() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `twin.rt`'s conversions keep every field: callers with and without a credential
+/// (built on both sides by hand), an error with members, and JSON of every kind,
+/// both ways.
+#[unconfined]
+#[partial]
+#[test]
+fn the_twin_conversions_keep_every_field() {
+    for (chain, local, credential) in [
+        ("person:blake", true, None),
+        ("person:alex > agent:bot", false, Some("cred-1".to_string())),
+        ("person:alex", false, None),
+    ] {
+        let native = exo_access_rt::Caller {
+            chain: exo_access_rt::Chain::parse(chain).ok().unwrap(),
+            trust: if local { exo_access_rt::IdentityTrust::Local } else { exo_access_rt::IdentityTrust::Credential },
+            credential: credential.clone(),
+        };
+        let twin = exo_access::Caller {
+            chain: exo_access::Chain::parse(chain).unwrap(),
+            trust: if local { exo_access::IdentityTrust::Local } else { exo_access::IdentityTrust::Credential },
+            credential,
+        };
+        assert_eq!(crate::twin::caller_from_rt(&native), Some(twin));
+    }
+    let error = exo_mcp::ToolError::invalid("path", "no such path")
+        .with("candidates", exo_json::parse("[\"a\",1,-2,2.5,null,{\"k\":true}]").unwrap());
+    let native = crate::twin::tool_error_to_rt(&error);
+    assert_eq!((native.code.as_str(), native.message.as_str()), ("invalid_argument", "path: no such path"));
+    assert_eq!(exo_json_rt::to_string(&native.to_json()), exo_json::to_string(&error.to_json()));
+    let text = "{\"z\":1,\"a\":[18446744073709551615,-9223372036854775808,0.5,1e300,\"\\u00e9\",null,true],\"m\":{}}";
+    let value = exo_json::parse(text).unwrap();
+    let native = crate::twin::value_to_rt(&value);
+    assert_eq!(exo_json_rt::to_string(&native), exo_json::to_string(&value));
+    // `exo_json::Map`'s equality ignores key order, so the printed text is compared too.
+    let back = crate::twin::value_from_rt(&native);
+    assert_eq!(back, value);
+    // The printer keeps insertion order (`z` before `a`), so equal texts mean equal order.
+    assert!(exo_json::to_string(&value).starts_with("{\"z\":1,\"a\":"));
+    assert_eq!(exo_json::to_string(&back), exo_json::to_string(&value));
+    let Value::Object(map) = &value else { panic!("not an object") };
+    let map_back = crate::twin::map_from_rt(&crate::twin::map_to_rt(map));
+    assert_eq!(&map_back, map);
+    assert_eq!(exo_json::to_string(&Value::Object(map_back)), exo_json::to_string(&value));
+}

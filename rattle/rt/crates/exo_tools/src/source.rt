@@ -10,7 +10,7 @@
 //!
 //! A call comes in native values and goes to `exo_tools::Tools::run`, the function the
 //! dialect seam's `call` runs, in the twin's values: the arguments, what the caller
-//! gave and the caller are converted (`exo_cli_rt::tools`), and the answer or the error
+//! gave and the caller are converted ([`crate::twin`]), and the answer or the error
 //! back. The client is its harness string, as the dialect seam gives it.
 //!
 //! The one thing that does not convert is the config: `exo_config`'s `Config` can only
@@ -29,7 +29,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use exo_cli::ToolSource as _;
-use exo_cli_rt::tools::{caller_from_rt, map_from_rt, tool_error_to_rt, value_to_rt};
+use crate::twin::{CALLER_NOT_PASSED, caller_from_rt, map_from_rt, tool_error_to_rt, value_to_rt};
 
 /// The message of a session, a `sync` or a server whose `exograph.toml` no longer says
 /// what it said when the native config was read.
@@ -166,7 +166,7 @@ impl exo_cli_rt::ToolSet for Set {
         let twin_caller = match caller {
             Some(caller) => match caller_from_rt(caller) {
                 Some(twin) => Some(twin),
-                None => return Some(Err(exo_mcp_rt::ToolError::new("internal", exo_cli_rt::seam::CALLER_NOT_PASSED))),
+                None => return Some(Err(exo_mcp_rt::ToolError::new("internal", CALLER_NOT_PASSED))),
             },
             None => None,
         };
