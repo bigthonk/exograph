@@ -27,7 +27,8 @@ of pull requests to main, each opened after the previous one merges.
 | 6 | `authors::parse_record`/`render_record`, `writelog::LineReader` and the users of `store`'s mutexes `#[total]`; author records read back what they write, field by field; `locate`'s base, with `canonicalize` and `symlink_metadata` behind contracts at the IO edge | done (#227) |
 | 7 | Functional contracts for `exo_notes_rt`: `author_id`, `implicit_author`, `owners_line`, `Author::actor_name`, `Config::agent`, `Config::legacy_kind` | done (#244) |
 | 8 | The author round trip past the text: H-id and H-decode discharged (`id_of_salted`, `decode_v2`, the owners line read byte by byte, and the map its pairs build) | done (#267) |
-| 9 | Functional contracts for `exo_notes_rt`: `same_author` and `same_fields` (`specs.same_author`, `specs.same_fields`) | this PR |
+| 9 | Functional contracts for `exo_notes_rt`: `same_author` and `same_fields` (`specs.same_author`, `specs.same_fields`) | done (#284) |
+| 10 | `insert_block`'s choices proved (`specs.Placed`): a new module `lines` with proved copies of `exo_vault_rt`'s `heading_of`, `classify` and frontmatter fences, of `String::from_utf8_lossy` and of the blank test | this PR |
 
 After step 4 every module of the library is plain; only the tests (`src/tests/`,
 `src/chars/tests.rt`, `src/skeleton/tests.rt`, `src/testkit.rt`), which call the twin,
@@ -402,7 +403,7 @@ hypotheses are discharged. Only H-text, which waits on `exo_vault_rt`, is left.
   - `in_chain` answering `false` on a match;
   - `owners_of_pairs` refusing an agent rather than a non-agent.
 
-### Step 9 (this PR)
+### Step 9 (#284)
 
 `exo_notes_rt` picks an observation row's author with `same_author` (`Authors::place`)
 and a record with `same_fields` (`implicit_or_record`), so both now state their answer
@@ -441,6 +442,93 @@ and a record with `same_fields` (`implicit_or_record`), so both now state their 
   - `same_texts` answering `true` when the second list is longer;
   - `same_author` without the origin;
   - `same_opt_text` taking `None` as equal to `Some`.
+
+### Step 10 (this PR)
+
+`InsertedSlice` said what the run of new bytes is made of, for *some* line end and
+flags. `insert_block` now also states *which* ones it picks (clause `placed`,
+`specs.Placed` in `specs/Lines.antt`). The note's lines, as `insert_block` reads them,
+are named `texts`, with `specs.TextsOf original (specs.line_ranges original) texts`:
+each is the lossy decoding of its bytes (`specs.LossyText`), without a final `\r`.
+The run goes at `min p.0 (length original)`, and it is exactly
+`specs.assembled p.1 p.2 p.3 p.4 heading lines p.5`, where
+`p = specs.placement original texts (characters_of heading)`.
+
+`placement` spells the choices:
+
+- **Kinds.** `text_kinds` marks the lines that are not frontmatter, a fence or inside
+  a fence. Frontmatter is `front_lines`: a first line that is `---` (after any BOMs,
+  before trailing white space), through the next line that is `---` or `...` (also
+  before trailing white space); with no such line there is none. Fences are `fence_cs`: after leading white space, three or
+  more backticks or tildes, with no backtick after a backtick run. A fence closes on a
+  run of the same character, at least as long, with nothing but white space after it.
+- **Headings.** `heading_cs` is a line with at most three bytes of leading white space,
+  then one to six `#`, then a space, a tab or the end. Its text is trimmed, and a
+  closing run of `#` is taken off when what is before it is empty or ends with a space.
+- **The section.** `section_go` gives the first text line whose heading has level 2
+  and text `characters_of heading`.
+- **In the section.** The section ends at the next text heading of level 1 or 2
+  (`end_go`). The run goes after its last line that is not blank (`kept_go`, blank
+  being all `char::is_whitespace`), or after the heading. `close` holds when that line
+  has no line end, `opened` when it is the heading, and `post` when the next line is
+  there and not blank. `fresh` is false.
+- **No such section.** The run goes at the end. `close` holds when the note is not
+  empty and does not end with `\n`, `opened` when its last line is there and not blank, and `fresh`
+  holds. `post` is false.
+- **The line end.** `crlf` holds when the first line ends with `\r`, before its `\n`
+  or, in a one-line note with no `\n`, before the end (`crlf_at`); the old code did the
+  same.
+
+The code is a new plain module `src/lines.rt`, every function `#[total]`, and each
+with a contract but `first_line` and `to_u32`, which compute `first` and `before`
+(not stated, see the open goals). It works over characters (`&[char]`, numbers in the specs) rather than
+`&str`, because `exo_vault_rt`'s functions state no contract and other crates' proofs
+cannot be imported (library gaps). `insert_block` no longer calls `classify`,
+`heading_of` or `String::from_utf8_lossy`; it calls `line_ranges`, `line_texts`,
+`text_kinds`, `chars_of` and `placement`. `lossy` is `from_utf8_lossy`'s loop over
+`utf8_chunks()`, whose contract (`YieldsChunk`) the spec `LossyText` follows chunk by
+chunk.
+
+Proof notes:
+
+- Loops that walk a slice use `split_first`/`split_last` or a `for` loop. Where a merged
+  `if` in a loop body would not prove, a helper returns per branch (`kind_of`,
+  `inside_after`, `kept_step`).
+- A counter that might pass the slice length is the one goal the default tactic cannot
+  close (`k + 1` with only `length < address_space`). So `front_lines` counts from 1,
+  and `section_of`, `body_len` and `kept` state a `bound` clause (result below the
+  length), which makes `in_section`'s index arithmetic automatic.
+- Hand answers in `proofs/Lib.antt`: the `split_last` loops (`trim_end_ws`,
+  `trim_end_hashes`), `without_cr`, the `for` loops over `chars()`, `utf8_chunks()` and
+  ranges (`chars_of`, `lossy`, `line_texts`, `line_ranges`, `text_kinds`), `crlf_at`,
+  `in_section`, and `insert_block`'s `placed`. `inserted` is now read off `placed`.
+  The lemmas are in `proofs/Lines.antt` (`got_at`: what `get` gives is `get_elem?`).
+
+That these copies answer as `exo_vault_rt` and std do is tested, not proved. The tests
+are in `src/tests/lines_diff.rt`:
+
+- `heading_cs` against `parse::heading_of`, and `all_ws` against `str::trim().is_empty()`,
+  on every line of up to three of 22 pieces (10,648 lines), and twelve headings with
+  closing runs of `#`;
+- `text_kinds` against `classify`, and `front_lines` against `frontmatter::parse(..).lines`,
+  on 55,897 notes of up to four lines (among them backtick fences with a backtick in
+  the info string, fences indented by a tab or U+3000, a closer `...` with trailing
+  white space, two BOMs before `---`, and `---` with a tab after);
+- `lossy` and `chars_of` against `String::from_utf8_lossy` on every string of one or two
+  bytes and 5,616 longer ones around the UTF-8 boundaries;
+- `line_ranges` and `line_texts` against the cutting `insert_block` did before (ranges
+  and texts), on 6,561
+  notes of `\n`, `\r`, `\r\n`, bad UTF-8 and text.
+
+The twin's `insert_block` differential tests (about 35,000 notes) pass unchanged.
+
+Planted bugs, each failing the trial:
+
+- `is_low_heading` taking level 3;
+- `without_cr` stripping `\n` instead of `\r`;
+- `kept_step` keeping the first line that is not blank rather than the last;
+- `post` negated in `in_section`;
+- `insert_block` passing `fresh` and `opened` to `assemble` swapped.
 
 ## Proved
 
@@ -484,6 +572,12 @@ goal is closed with `proved = False`, and there is no axiom.
   `insert::assemble` is proved equal to `specs.assembled` of its arguments, and
   `proofs/Lib.antt` (`splice_middle`) shows that the slice read back from the result is
   the run spliced in.
+- **Where the run goes, and its flags** (clause `placed`, step 10): the offset is
+  `specs.placement`'s (at most the note's length), and the run is `specs.assembled` of
+  `placement`'s line end and flags, for the note's lines as `specs.TextsOf` decodes
+  them. `placement` spells `exo_vault_rt`'s `heading_of`, `classify` (frontmatter and
+  fences) and the blank test over characters; that it agrees with them is tested
+  (`src/tests/lines_diff.rt`), not proved.
 - **`locate` joins the note** (`fsio::locate`, clause `joins_note`): an `Ok` path is
   `specs.path_joined base note` for some `base`, so the file named is the note as the
   caller gave it under some directory, never another spelling. It does not say which
@@ -591,9 +685,13 @@ goal is closed with `proved = False`, and there is no axiom.
   `read_record_file`, `read_records`, `settle_id` and `ensure_record` in `authors`, and
   the IO functions of `store`, `fsio`, `writelog` and `append` (the file system, the
   clock, the lock file, `git init`, the log's files).
-- `InsertedSlice` says what the run is made of, not which flags `insert_block` picks
-  (for example that the heading is there exactly when the note has no such section);
-  the differential tests check those choices against the twin.
+- `placed` (step 10) states `insert_block`'s choices through `src/lines.rt`'s specs,
+  which copy `exo_vault_rt`'s `heading_of`, `classify` and frontmatter fences. That
+  these copies agree with `exo_vault_rt` (and `lossy` with `String::from_utf8_lossy`) is
+  tested, not proved; it needs contracts in `exo_vault_rt` (library gaps). Not stated
+  either: `first`, `before` and `added`, which the differential tests check against the
+  twin; and that `specs.LossyText` relates each byte string to one text only (the
+  clause names the texts, and the code's are one such choice).
 - That the `Resolved` base of `locate`'s path is the vault's directory, and that no
   symbolic link or other spelling on the way leads out of it. `base` and `inside`
   prove what the text of the path is. What that text names on disk rests on the OS, as
@@ -689,6 +787,13 @@ note's is not among these (A1).
   total, so a generic total function bound by `Default` needs it written out on types
   that keep a derived `Debug` (the four types the reader builds: `RawLine`,
   `RawReadSet`, `RawReadNote` and `types::NoteRead`).
+- `exo_vault_rt`'s `parse::heading_of`, `fence_of` and `classify` state no contract.
+  `frontmatter::parse` says where frontmatter ends only for lines of the form it
+  writes (since #294), not for any note (a byte-order mark, a `...` closer, a line
+  that is not a field). Other crates' proofs cannot be imported. So `src/lines.rt` copies them with contracts
+  of its own (step 10), and tests them against the originals.
+- `String::from_utf8_lossy` has no contract; `<[u8]>::utf8_chunks` does (`YieldsChunk`),
+  so `lines::lossy` is the same loop over it.
 - `str::split` yields an iterator (`specs.split.searching`,
   `library/core/src/str/split.rt`), so the segments are cut by hand.
 - A `for` loop over `chars()` gives the next character as `Takes IsFirst` inside a
@@ -707,7 +812,8 @@ limit, one with a backslash (`check_note_path`'s verdict, code and message, the
 backslash and unsafe characters, and `split_path` against `str::split('/')`); `left_out`
 on reads of every vault kind, out of order and repeated (vaults in order, notes in order
 with their places); the text and code of `Error::Io`; every field of the author of a
-write; `insert_block` on about 35,000 generated notes (every note of up to three of
+write; `src/lines.rt` against `exo_vault_rt`'s `heading_of`, `classify` and
+`frontmatter::parse` and std's `from_utf8_lossy` and `trim` (step 10); `insert_block` on about 35,000 generated notes (every note of up to three of
 eleven kinds of line, with `\n` and `\r\n`, with and without a final line end, into
 either section, with zero, one and two lines), and fourteen longer notes (headings after
 and inside frontmatter and fences, a level-3 heading of the same name, look-alike

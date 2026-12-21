@@ -10,11 +10,12 @@
 use exo_hash_rt::{line_id, note_checksum};
 use exo_vault_rt::NoteDate;
 use exo_vault_rt::frontmatter::write_scalar;
-use exo_vault_rt::parse::{LineKind, classify, heading_of, parse_text};
+use exo_vault_rt::parse::parse_text;
 use exo_vault_rt::text::count_lines;
 
 use crate::error::{Error, Result};
 use crate::insert::assemble;
+use crate::lines::{chars_of, line_ranges, line_texts, placement, text_kinds};
 use crate::logline::{Entry, LogLine, LoggedReadSet};
 use crate::resolver::Titles;
 use crate::types::{AppendRequest, Author, WrittenLine};
@@ -47,24 +48,6 @@ fn to_u32(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
 
-#[total]
-fn blank(line: &str) -> bool {
-    line.trim().is_empty()
-}
-
-/// The level and text of line `i` when it is a heading outside frontmatter and code.
-#[total]
-fn level_of<'a>(refs: &[&'a str], kinds: &[LineKind], i: usize) -> Option<(usize, &'a str)> {
-    match kinds.get(i) {
-        Some(LineKind::Text) => {}
-        _ => return None,
-    }
-    match refs.get(i) {
-        Some(line) => heading_of(line),
-        None => None,
-    }
-}
-
 /// Inserts `lines` at the end of the section headed `## <heading>`, or creates that
 /// section at the end of the file. No existing byte changes: the result is the original
 /// with one run of bytes inserted.
@@ -82,122 +65,18 @@ pub fn insert_block(original: &[u8], heading: &str, lines: &[String]) -> Inserte
     ensures inserted {
         specs.InsertedSlice heading.now lines.now (take result.len (drop result.offset result.bytes))
     }
+    ensures placed {
+        specs.Placed original.now heading.now lines.now result.offset (take result.len (drop result.offset result.bytes))
+    }
 {
-    // Byte ranges of the lines: (start, end without the line end, start of the next).
-    let mut ranges: Vec<(usize, usize, usize)> = Vec::new();
-    let mut start = 0usize;
-    while start < original.len() {
-        let mut end = start;
-        while end < original.len() && original.get(end) != Some(&b'\n') {
-            end += 1;
-        }
-        ranges.push((start, end, end.saturating_add(1).min(original.len())));
-        start = end.saturating_add(1);
-    }
-    let crlf = match ranges.first() {
-        Some((_, end, _)) => match end.checked_sub(1) {
-            Some(at) => original.get(at) == Some(&b'\r'),
-            None => false,
-        },
-        None => false,
-    };
-    let mut texts: Vec<String> = Vec::with_capacity(ranges.len());
-    for (s, e, _) in &ranges {
-        let slice = match original.get(*s..*e) {
-            Some(slice) => slice,
-            None => &[],
-        };
-        let line = String::from_utf8_lossy(slice);
-        let line = match line.strip_suffix('\r') {
-            Some(stripped) => String::from(stripped),
-            None => line.into_owned(),
-        };
-        texts.push(line);
-    }
-    let mut refs: Vec<&str> = Vec::with_capacity(texts.len());
-    for text in &texts {
-        refs.push(text.as_str());
-    }
-    let (_, kinds) = classify(&refs);
-    let mut section: Option<usize> = None;
-    for i in 0..refs.len() {
-        if level_of(&refs, &kinds, i) == Some((2, heading)) {
-            section = Some(i);
-            break;
-        }
-    }
-
-    // Where the run goes, and the choices that make it (see `insert::assemble`).
-    let offset;
-    let before;
-    let first;
-    let close;
-    let opened;
-    let fresh;
-    let post;
-    match section {
-        Some(head) => {
-            let mut end = refs.len();
-            for i in head.saturating_add(1)..refs.len() {
-                if let Some((level, _)) = level_of(&refs, &kinds, i) {
-                    if level <= 2 {
-                        end = i;
-                        break;
-                    }
-                }
-            }
-            let mut last = head;
-            let mut i = end;
-            while i > head {
-                i -= 1;
-                let is_blank = match refs.get(i) {
-                    Some(line) => blank(line),
-                    None => true,
-                };
-                if !is_blank {
-                    last = i;
-                    break;
-                }
-            }
-            let (line_end, next) = match ranges.get(last) {
-                Some((_, line_end, next)) => (*line_end, *next),
-                None => (original.len(), original.len()),
-            };
-            offset = next;
-            before = to_u32(last).saturating_add(1);
-            // The last line of the file has no line end yet.
-            close = next == line_end;
-            opened = last == head;
-            fresh = false;
-            let mut at = before.saturating_add(1);
-            if opened {
-                at = at.saturating_add(1);
-            }
-            first = at;
-            post = match refs.get(last.saturating_add(1)) {
-                Some(line) => !blank(line),
-                None => false,
-            };
-        }
-        None => {
-            offset = original.len();
-            before = to_u32(refs.len());
-            close = !original.is_empty() && original.last() != Some(&b'\n');
-            opened = match refs.last() {
-                Some(line) => !blank(line),
-                None => false,
-            };
-            fresh = true;
-            post = false;
-            let mut at = before.saturating_add(1);
-            if opened {
-                at = at.saturating_add(1);
-            }
-            first = at.saturating_add(2);
-        }
-    }
-    let insert = assemble(crlf, close, opened, fresh, heading, lines, post);
-    let offset = offset.min(original.len());
+    // The lines, their characters and kinds, and where the run goes (src/lines.rt).
+    let ranges = line_ranges(original);
+    let texts = line_texts(original, ranges.as_slice());
+    let kinds = text_kinds(texts.as_slice());
+    let want = chars_of(heading);
+    let place = placement(original, ranges.as_slice(), texts.as_slice(), kinds.as_slice(), want.as_slice());
+    let insert = assemble(place.crlf, place.close, place.opened, place.fresh, heading, lines, place.post);
+    let offset = place.offset.min(original.len());
     let (head, tail) = original.split_at(offset);
     let mut bytes = Vec::with_capacity(original.len().saturating_add(insert.len()));
     bytes.extend_from_slice(head);
@@ -206,8 +85,8 @@ pub fn insert_block(original: &[u8], heading: &str, lines: &[String]) -> Inserte
     let added = count_lines(&bytes).saturating_sub(count_lines(original));
     Inserted {
         bytes,
-        first,
-        before,
+        first: place.first,
+        before: place.before,
         added: u32::try_from(added).unwrap_or(u32::MAX),
         offset,
         len: insert.len(),

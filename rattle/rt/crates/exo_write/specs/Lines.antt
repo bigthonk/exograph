@@ -1,0 +1,342 @@
+-- The lines of a note as `insert_block` reads them (src/lines.rt): each line's
+-- characters, which of them are headings, fences, frontmatter or blank, and so which
+-- line is the section's heading. These spell `exo_vault_rt`'s `parse::heading_of`,
+-- `fence_of`, `classify` and `frontmatter::parse`'s fences, and `String::from_utf8_lossy`,
+-- over characters (Unicode scalar values); the tests compare them with those functions.
+
+from RattleGenerated.Prelude use Bool, List, Option, ℕ, false, true, cond, length, min, not, ⊤, ◌&&◌, ◌||◌, ◌+◌, ◌-◌, ◌≡◌, ◌++◌
+from std.List use [], ◌∷◌
+from std.Option use none, some
+from native.Bool use eqb, leb, ltb
+from native.List use drop, take, get_elem?
+from Rattle.core.specs.Traits.Cmp use list_eq
+from Rattle.core.specs.Text.Char use is_whitespace
+from Rattle.core.specs.Text.Utf8 use encode
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Utf8Chunks use Chunk, YieldsChunk
+from RattleOwnership.References use RefValue
+from Rattle.exo_write_rt.specs.Insert use assembled
+
+-- ---- Characters
+
+-- `char::is_whitespace`.
+abbrev pub ws : ℕ → Bool
+ws = is_whitespace
+
+-- '#', for headings.
+abbrev pub is_hash : ℕ → Bool
+is_hash c = eqb c 35
+
+-- Without the leading characters that `p` takes.
+abbrev pub trim_start_by : (ℕ → Bool) → List ℕ → List ℕ
+trim_start_by _ [] = []
+trim_start_by p (c ∷ cs) = cond (p c) (trim_start_by p cs) (c ∷ cs)
+
+-- Whether `p` takes every character.
+abbrev pub all_by : (ℕ → Bool) → List ℕ → Bool
+all_by _ [] = true
+all_by p (c ∷ cs) = p c && all_by p cs
+
+-- Without the trailing characters that `p` takes.
+abbrev pub trim_end_by : (ℕ → Bool) → List ℕ → List ℕ
+trim_end_by _ [] = []
+trim_end_by p (c ∷ cs) = cond (p c && all_by p cs) [] (c ∷ trim_end_by p cs)
+
+-- Whether the leading white space is more than three bytes (in UTF-8), with `n`
+-- bytes of it so far.
+abbrev pub indent_over : ℕ → List ℕ → Bool
+indent_over n [] = ltb 3 n
+indent_over n (c ∷ cs) =
+    cond (ws c) (cond (ltb 3 (n + length (encode c))) true (indent_over (n + length (encode c)) cs)) (ltb 3 n)
+
+-- How many of the leading characters are `x`.
+abbrev pub run : ℕ → List ℕ → ℕ
+run _ [] = 0
+run x (c ∷ cs) = cond (eqb c x) (run x cs + 1) 0
+
+-- Whether `x` is among the characters.
+abbrev pub has : ℕ → List ℕ → Bool
+has _ [] = false
+has x (c ∷ cs) = eqb c x || has x cs
+
+-- ---- Headings (`parse::heading_of`)
+
+-- After the `#`s: nothing, or a space or a tab first.
+abbrev pub spaced : List ℕ → Bool
+spaced [] = true
+spaced (c ∷ _) = eqb c 32 || eqb c 9
+
+-- The last character is `x`.
+abbrev pub last_is : ℕ → List ℕ → Bool
+last_is _ [] = false
+last_is x (c ∷ cs) = cond (eqb (length cs) 0) (eqb c x) (last_is x cs)
+
+-- A closing run of `#` is decoration when something was cut and what is left is
+-- empty or ends with a space; then the white space before it goes too.
+abbrev pub unclosed : List ℕ → List ℕ → List ℕ
+unclosed text without =
+    cond (ltb (length without) (length text) && (eqb (length without) 0 || last_is 32 without))
+      (trim_end_by ws without) text
+
+-- The text of a heading from what follows its `#`s.
+abbrev pub heading_text : List ℕ → List ℕ
+heading_text rest =
+    unclosed (trim_end_by ws (trim_start_by ws rest)) (trim_end_by is_hash (trim_end_by ws (trim_start_by ws rest)))
+
+-- After the leading white space: one to six `#`, then nothing or a space or a tab.
+abbrev pub heading_after : List ℕ → Option (ℕ × List ℕ)
+heading_after t =
+    cond (ltb (run 35 t) 1 || ltb 6 (run 35 t)) none
+      (cond (spaced (drop (run 35 t) t)) (some (run 35 t, heading_text (drop (run 35 t) t))) none)
+
+-- `heading_of`: the level and text of an ATX heading, or none.
+abbrev pub heading_cs : List ℕ → Option (ℕ × List ℕ)
+heading_cs line = cond (indent_over 0 line) none (heading_after (trim_start_by ws line))
+
+-- ---- Fences (`parse::fence_of`)
+
+-- A run of `len` of `c` (a backtick or a tilde), then `rest`.
+abbrev pub fence_run : ℕ → ℕ → List ℕ → Option (ℕ × ℕ × Bool)
+fence_run c len rest =
+    cond (ltb len 3) none
+      (cond (eqb c 96 && has 96 rest) none (some (c, len, not (all_by ws rest))))
+
+abbrev pub fence_after : List ℕ → Option (ℕ × ℕ × Bool)
+fence_after [] = none
+fence_after (c ∷ cs) =
+    cond (eqb c 96 || eqb c 126) (fence_run c (run c (c ∷ cs)) (drop (run c (c ∷ cs)) (c ∷ cs))) none
+
+-- `fence_of`: the fence character, its length, and whether an info string follows.
+abbrev pub fence_cs : List ℕ → Option (ℕ × ℕ × Bool)
+fence_cs line = fence_after (trim_start_by ws line)
+
+-- ---- Frontmatter (`frontmatter::parse`'s fences)
+
+abbrev pub is_bom : ℕ → Bool
+is_bom c = eqb c 0xFEFF
+
+-- What is left after trailing white space is `rule`.
+abbrev pub is_rule : List ℕ → List ℕ → Bool
+is_rule rule cs = list_eq eqb (trim_end_by ws cs) rule
+
+abbrev pub dashes : List ℕ
+dashes = 45 ∷ 45 ∷ 45 ∷ []
+
+abbrev pub dots : List ℕ
+dots = 46 ∷ 46 ∷ 46 ∷ []
+
+-- The first line opens frontmatter: `---` after byte order marks.
+abbrev pub opens : List ℕ → Bool
+opens cs = is_rule dashes (trim_start_by is_bom cs)
+
+-- A later line closes it: `---` or `...`.
+abbrev pub closes : List ℕ → Bool
+closes cs = is_rule dashes cs || is_rule dots cs
+
+-- The index of the first line from `k` on that closes, or 0.
+abbrev pub closer_from : ℕ → List (List ℕ) → ℕ
+closer_from _ [] = 0
+closer_from k (l ∷ ls) = cond (closes l) k (closer_from (k + 1) ls)
+
+-- How many lines the frontmatter takes, with its fences; 0 when there is none. The
+-- closing line is at index `closer_from 2 rest - 1`.
+abbrev pub front_lines : List (List ℕ) → ℕ
+front_lines [] = 0
+front_lines (first ∷ rest) = cond (opens first) (closer_from 2 rest) 0
+
+-- ---- Line kinds (`parse::classify`): true for text, false for frontmatter or code
+
+-- Outside a fence, a line is text unless it opens one.
+abbrev pub is_text : Option (ℕ × ℕ) → Option (ℕ × ℕ × Bool) → Bool
+is_text none none = true
+is_text _ _ = false
+
+-- The fence open after a line.
+abbrev pub next_open : Option (ℕ × ℕ) → Option (ℕ × ℕ × Bool) → Option (ℕ × ℕ)
+next_open none none = none
+next_open none (some f) = some (f.0, f.1)
+next_open (some o) none = some o
+next_open (some o) (some f) = cond (eqb o.0 f.0 && leb o.1 f.1 && not f.2) none (some o)
+
+-- A line is text when the frontmatter has ended (`n` is 0) and it is text by the
+-- fences; `inside` is the fence open before it.
+abbrev pub kind_of : ℕ → Option (ℕ × ℕ) → List ℕ → Bool
+kind_of n inside l = cond (eqb n 0) (is_text inside (fence_cs l)) false
+
+abbrev pub inside_after : ℕ → Option (ℕ × ℕ) → List ℕ → Option (ℕ × ℕ)
+inside_after n inside l = cond (eqb n 0) (next_open inside (fence_cs l)) inside
+
+-- The kinds of `lines` after `n` more frontmatter lines, with `inside` the fence open.
+abbrev pub kinds_go : ℕ → Option (ℕ × ℕ) → List (List ℕ) → List Bool
+kinds_go _ _ [] = []
+kinds_go n inside (l ∷ ls) = kind_of n inside l ∷ kinds_go (n - 1) (inside_after n inside l) ls
+
+abbrev pub text_kinds : List (List ℕ) → List Bool
+text_kinds lines = kinds_go (front_lines lines) none lines
+
+-- ---- Lines of bytes
+
+-- Where each line starts, where it ends (before its `\n`), and where the next starts:
+-- `s` is where this line started, `i` where the bytes `bs` start.
+abbrev pub cut_from : ℕ → ℕ → List ℕ → List (ℕ × ℕ × ℕ)
+cut_from s i [] = cond (ltb s i) ((s, i, i) ∷ []) []
+cut_from s i (b ∷ bs) =
+    cond (eqb b 10) ((s, i, i + 1) ∷ cut_from (i + 1) (i + 1) bs) (cut_from s (i + 1) bs)
+
+abbrev pub line_ranges : List ℕ → List (ℕ × ℕ × ℕ)
+line_ranges bytes = cut_from 0 0 bytes
+
+-- The bytes from `s` to `e`.
+abbrev pub slice_of : {A : Type 0} → List A → ℕ → ℕ → List A
+slice_of xs s e = take (e - s) (drop s xs)
+
+-- ---- Characters of a line (`String::from_utf8_lossy`, then without a final `\r`)
+
+-- U+FFFD in UTF-8.
+abbrev pub replacement : List ℕ
+replacement = 239 ∷ 191 ∷ 189 ∷ []
+
+-- What stands for the bytes that end a chunk: nothing, or U+FFFD.
+abbrev pub replaced : List ℕ → List ℕ
+replaced [] = []
+replaced (_ ∷ _) = replacement
+
+-- `text` is what `String::from_utf8_lossy` makes of `bytes`: each chunk's valid text,
+-- and U+FFFD for the bytes at fault after it.
+pub data LossyText : List ℕ → List ℕ → Type 0 where
+  lossy_end : LossyText [] []
+  lossy_chunk : (before after text : List ℕ) (chunk : Chunk)
+      → YieldsChunk before (some chunk) after
+      → LossyText after text
+      → LossyText before (chunk.valid ++ (replaced chunk.invalid ++ text))
+
+-- Without a final carriage return.
+abbrev pub without_cr : List ℕ → List ℕ
+without_cr [] = []
+without_cr (c ∷ cs) = cond (eqb (length cs) 0) (cond (eqb c 13) [] (c ∷ [])) (c ∷ without_cr cs)
+
+-- The characters of a line from its bytes.
+abbrev pub LineChars : List ℕ → List ℕ → Type 0
+LineChars bytes cs = (text : List ℕ) × LossyText bytes text × (cs ≡ without_cr (characters_of text))
+
+-- The characters of each line, for its range.
+abbrev pub TextsOf : List ℕ → List (ℕ × ℕ × ℕ) → List (List ℕ) → Type 0
+TextsOf _ [] [] = ⊤
+TextsOf bytes (r ∷ rs) (t ∷ ts) = LineChars (slice_of bytes r.0 r.1) t × TextsOf bytes rs ts
+TextsOf _ [] (_ ∷ _) = ⊥
+TextsOf _ (_ ∷ _) [] = ⊥
+
+-- ---- Where the run goes (`insert_block`)
+
+-- What an optional reference holds.
+abbrev pub now_of : {A : Type 0} → Option (RefValue A) → Option A
+now_of none = none
+now_of (some r) = some r.now
+
+-- `acc`, or line `i` when it is not blank.
+abbrev pub kept_pick : Bool → Option ℕ → ℕ → Option ℕ
+kept_pick blank acc i = cond blank acc (some i)
+
+abbrev pub opt_is : Option ℕ → ℕ → Bool
+opt_is none _ = false
+opt_is (some b) x = eqb b x
+
+-- The note's line end is `\r\n` when its first line ends with `\r` (before its `\n`,
+-- or before the end of the note when it has none).
+abbrev pub crlf_at : List ℕ → List (ℕ × ℕ × ℕ) → Bool
+crlf_at _ [] = false
+crlf_at bytes (r ∷ _) = cond (eqb r.1 0) false (opt_is (get_elem? bytes (r.1 - 1)) 13)
+
+-- A level 2 heading whose text is `want`.
+abbrev pub heading_is : Option (ℕ × List ℕ) → List ℕ → Bool
+heading_is none _ = false
+heading_is (some h) want = eqb h.0 2 && list_eq eqb h.1 want
+
+-- A heading of level 1 or 2.
+abbrev pub low_heading : Option (ℕ × List ℕ) → Bool
+low_heading none = false
+low_heading (some h) = leb h.0 2
+
+-- The index of the first text line that is the section's heading, counting from `i`.
+abbrev pub section_go : ℕ → List Bool → List (List ℕ) → List ℕ → Option ℕ
+section_go _ [] _ _ = none
+section_go _ (_ ∷ _) [] _ = none
+section_go i (k ∷ ks) (t ∷ ts) want =
+    cond (k && heading_is (heading_cs t) want) (some i) (section_go (i + 1) ks ts want)
+
+-- How many lines come before the first text line with a heading of level 1 or 2.
+abbrev pub end_go : ℕ → List Bool → List (List ℕ) → ℕ
+end_go i [] _ = i
+end_go i (_ ∷ _) [] = i
+end_go i (k ∷ ks) (t ∷ ts) = cond (k && low_heading (heading_cs t)) i (end_go (i + 1) ks ts)
+
+-- The index of the last line that is not blank, counting from `i`, or `acc`.
+abbrev pub kept_go : ℕ → Option ℕ → List (List ℕ) → Option ℕ
+kept_go _ acc [] = acc
+kept_go i acc (t ∷ ts) = kept_go (i + 1) (kept_pick (all_by ws t) acc i) ts
+
+-- The section's last line: its heading, or the last line of its body not blank.
+abbrev pub last_of : ℕ → Option ℕ → ℕ
+last_of head none = head
+last_of head (some k) = head + 1 + k
+
+-- A line there, and not blank.
+abbrev pub nonblank : Option (List ℕ) → Bool
+nonblank none = false
+nonblank (some t) = not (all_by ws t)
+
+-- Where a line ends, and where the next starts.
+abbrev pub ends_of : ℕ → Option (ℕ × ℕ × ℕ) → ℕ × ℕ
+ends_of len none = (len, len)
+ends_of _ (some r) = (r.1, r.2)
+
+-- The choices: where the run goes, the line end, and the four flags of `assembled`.
+abbrev pub Place : Type 0
+Place = ℕ × Bool × Bool × Bool × Bool × Bool
+
+-- After the section's last line `last`, whose line ends at `ends`.
+abbrev pub after_line : (ℕ × ℕ) → Bool → ℕ → ℕ → Option (List ℕ) → Place
+after_line ends crlf head last next = (ends.1, crlf, eqb ends.1 ends.0, eqb last head, false, nonblank next)
+
+-- In the section whose heading is line `head`: after its last line that is not blank,
+-- before the next heading of level 1 or 2.
+abbrev pub section_last : List (List ℕ) → List Bool → ℕ → ℕ
+section_last texts kinds head =
+    last_of head (kept_go 0 none
+      (take (end_go 0 (drop (head + 1) kinds) (drop (head + 1) texts)) (drop (head + 1) texts)))
+
+abbrev pub in_section : List ℕ → List (ℕ × ℕ × ℕ) → List (List ℕ) → List Bool → ℕ → Bool → Place
+in_section bytes ranges texts kinds head crlf =
+    after_line (ends_of (length bytes) (get_elem? ranges (section_last texts kinds head))) crlf head
+      (section_last texts kinds head) (get_elem? texts (section_last texts kinds head + 1))
+
+-- No such section: a new one at the end.
+abbrev pub at_end : List ℕ → List (List ℕ) → Bool → Place
+at_end bytes texts crlf =
+    (length bytes, crlf,
+      not (eqb (length bytes) 0) && not (opt_is (get_elem? bytes (length bytes - 1)) 10),
+      nonblank (get_elem? texts (length texts - 1)), true, false)
+
+abbrev pub placed : List ℕ → List (ℕ × ℕ × ℕ) → List (List ℕ) → List Bool → Option ℕ → Place
+placed bytes ranges texts kinds none = at_end bytes texts (crlf_at bytes ranges)
+placed bytes ranges texts kinds (some head) = in_section bytes ranges texts kinds head (crlf_at bytes ranges)
+
+-- Where `insert_block` puts the run in a note whose lines are `texts`, for the
+-- section `want`.
+abbrev pub placement : List ℕ → List (List ℕ) → List ℕ → Place
+placement bytes texts want =
+    placed bytes (line_ranges bytes) texts (text_kinds texts) (section_go 0 (text_kinds texts) texts want)
+
+-- The run at `offset` is the one `p` places: at `p`'s offset (at most `len`), made by
+-- `assembled` with `p`'s line end and flags.
+abbrev pub RunOf : Place → ℕ → List ℕ → List (List ℕ) → ℕ → List ℕ → Type 0
+RunOf p len heading lines offset inserted =
+    (offset ≡ min p.0 len) × (inserted ≡ assembled p.1 p.2 p.3 p.4 heading lines p.5)
+
+-- What `insert_block` puts where in `original`: for the characters `texts` of its lines
+-- (lossy decoding is stated as a relation, so they are named here), the run that
+-- `placement` picks for the section `heading`.
+abbrev pub Placed : List ℕ → List ℕ → List (List ℕ) → ℕ → List ℕ → Type 0
+Placed original heading lines offset inserted =
+    (texts : List (List ℕ)) × TextsOf original (line_ranges original) texts
+    × RunOf (placement original texts (characters_of heading)) (length original) heading lines offset inserted

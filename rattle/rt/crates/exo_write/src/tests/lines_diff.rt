@@ -1,0 +1,161 @@
+#![dialect(Rust)]
+//! Differential tests of `src/lines.rt`: its copies of `exo_vault_rt`'s
+//! `parse::heading_of`, `classify` and `frontmatter::parse`'s fences, and of
+//! `String::from_utf8_lossy` and `str::trim`, give the same answers as those.
+
+use exo_vault_rt::frontmatter;
+use exo_vault_rt::parse::{LineKind, classify, heading_of};
+
+use crate::lines::{
+    all_ws, chars_of, front_lines, heading_cs, line_ranges, line_texts, lossy, text_kinds,
+};
+
+/// Pieces that lines are made of: white space of several kinds, hashes, fences,
+/// frontmatter rules, a byte-order mark and text.
+const PIECES: [&str; 22] = [
+    "", " ", "  ", "    ", "\t", "\u{a0}", "\u{3000}", "#", "##", "###", "#######", "x", "Obs",
+    "\u{e9}t\u{e9}", "```", "~~~", "````", "`", "---", "...", "\u{feff}", "\r",
+];
+
+/// Every line of up to three pieces.
+fn sample_lines() -> Vec<String> {
+    let mut out = Vec::new();
+    for a in PIECES {
+        for b in PIECES {
+            for c in PIECES {
+                out.push(format!("{a}{b}{c}"));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+#[unconfined]
+fn headings_agree_with_exo_vault() {
+    let mut n = 0usize;
+    for line in sample_lines() {
+        let chars: Vec<char> = line.chars().collect();
+        let ours = heading_cs(&chars);
+        let theirs = heading_of(&line).map(|(level, text)| (level, text.chars().collect::<Vec<char>>()));
+        assert_eq!(ours, theirs, "heading {line:?}");
+        assert_eq!(all_ws(&chars), line.trim().is_empty(), "blank {line:?}");
+        if ours.is_some() {
+            n += 1;
+        }
+    }
+    assert!(n > 100);
+    // Closing runs of `#`, which three pieces do not spell.
+    let closed = [
+        "## Obs ##", "## Obs ##  ", "## Obs\t##", "## Obs#", "## Obs #x", "## ##", "##  ###  ",
+        "# # #", "## Obs \\#", "###### Obs ######", "## \u{e9} #", "## Obs\u{a0}##",
+    ];
+    for line in closed {
+        let chars: Vec<char> = line.chars().collect();
+        let theirs = heading_of(line).map(|(level, text)| (level, text.chars().collect::<Vec<char>>()));
+        assert_eq!(heading_cs(&chars), theirs, "heading {line:?}");
+    }
+}
+
+const NOTE_LINES: [&str; 24] = [
+    "---", "--- ", "\u{feff}---", "...", "title: x", "# T", "## Obs", "  ## Obs", "```", "````",
+    "~~~", "``` rust", "   ```", "    ```", "text", "", "```a`", "~~~a`", "\t```", "\u{3000}~~~",
+    "```` ", "... ", "\u{feff}\u{feff}---", "---\t",
+];
+
+#[test]
+#[unconfined]
+fn kinds_agree_with_exo_vault() {
+    let mut notes: Vec<Vec<&str>> = vec![Vec::new()];
+    for a in NOTE_LINES {
+        notes.push(vec![a]);
+        for b in NOTE_LINES {
+            notes.push(vec![a, b]);
+            for c in NOTE_LINES {
+                notes.push(vec![a, b, c]);
+                for d in ["---", "```", "text"] {
+                    notes.push(vec![a, b, c, d]);
+                }
+            }
+        }
+    }
+    for refs in &notes {
+        let texts: Vec<Vec<char>> = refs.iter().map(|l| l.chars().collect()).collect();
+        let (_, kinds) = classify(refs);
+        let theirs: Vec<bool> = kinds.iter().map(|k| *k == LineKind::Text).collect();
+        assert_eq!(text_kinds(&texts), theirs, "kinds {refs:?}");
+        assert_eq!(front_lines(&texts), frontmatter::parse(refs).lines, "front {refs:?}");
+    }
+}
+
+#[test]
+#[unconfined]
+fn lossy_agrees_with_std() {
+    let mut cases: Vec<Vec<u8>> = vec![Vec::new()];
+    for a in 0..=255u8 {
+        cases.push(vec![a]);
+        for b in 0..=255u8 {
+            cases.push(vec![a, b]);
+        }
+    }
+    let leads: [u8; 12] = [0xC2, 0xDF, 0xE0, 0xE1, 0xED, 0xEF, 0xF0, 0xF1, 0xF4, 0xF5, 0xFF, b'a'];
+    let tails: [u8; 6] = [0x80, 0x9F, 0xA0, 0xBF, 0xC0, b'b'];
+    for a in leads {
+        for b in tails {
+            for c in tails {
+                cases.push(vec![a, b, c]);
+                for d in tails {
+                    cases.push(vec![a, b, c, d]);
+                    cases.push(vec![b'x', a, b, c, d, b'y']);
+                }
+            }
+        }
+    }
+    for bytes in &cases {
+        let theirs = String::from_utf8_lossy(bytes);
+        let ours = lossy(bytes);
+        assert_eq!(ours.as_str(), &*theirs, "lossy {bytes:?}");
+        assert_eq!(chars_of(&ours), theirs.chars().collect::<Vec<char>>());
+    }
+}
+
+/// The ranges and lines of a note as `insert_block` cut them before `src/lines.rt`.
+fn reference_lines(original: &[u8]) -> (Vec<(usize, usize, usize)>, Vec<Vec<char>>) {
+    let mut ranges = Vec::new();
+    let mut texts = Vec::new();
+    let mut start = 0usize;
+    while start < original.len() {
+        let mut end = start;
+        while end < original.len() && original[end] != b'\n' {
+            end += 1;
+        }
+        ranges.push((start, end, (end + 1).min(original.len())));
+        let line = String::from_utf8_lossy(&original[start..end]);
+        let line = line.strip_suffix('\r').unwrap_or(&line);
+        texts.push(line.chars().collect());
+        start = end + 1;
+    }
+    (ranges, texts)
+}
+
+#[test]
+#[unconfined]
+fn line_texts_agree_with_std() {
+    let pieces: [&[u8]; 9] = [b"", b"a", b"\n", b"\r", b"\r\n", b"\xFF", b"\xC3", b"\xC3\xA9", b" \t"];
+    let mut n = 0usize;
+    for a in pieces {
+        for b in pieces {
+            for c in pieces {
+                for d in pieces {
+                    let note = [a, b, c, d].concat();
+                    let ranges = line_ranges(&note);
+                    let (their_ranges, their_texts) = reference_lines(&note);
+                    assert_eq!(ranges, their_ranges, "ranges {note:?}");
+                    assert_eq!(line_texts(&note, &ranges), their_texts, "texts {note:?}");
+                    n += 1;
+                }
+            }
+        }
+    }
+    assert!(n > 6000);
+}
