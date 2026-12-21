@@ -28,6 +28,8 @@ impl fmt::Display for FieldError {
     }
 }
 
+impl std::error::Error for FieldError {}
+
 fn wrong(key: &str, expected: &'static str, value: &Value) -> FieldError {
     FieldError { field: String::from(key), expected, found: Some(value.type_name()) }
 }

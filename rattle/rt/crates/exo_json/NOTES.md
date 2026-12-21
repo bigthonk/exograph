@@ -24,7 +24,8 @@ with `proved = False` or by weakening a contract.
 - **Parsed values nest at most `max_depth` deep.**
   `parse_bytes_with_depth(bytes, max_depth)` ensures
   `result ≡ Ok value → specs.depth value ≤ max_depth`, where `depth` is 0 for a scalar
-  and 1 for `[]` or `[1]`. `parse` uses `DEFAULT_MAX_DEPTH`. The loop invariant
+  and 1 for `[]` or `[1]`. `parse` and `parse_bytes` ensure the same with
+  `DEFAULT_MAX_DEPTH` (127, spelled out, since a clause can't name the constant). The loop invariant
   `specs.Nested` says that at most `max_depth` containers are open, and that the values
   gathered by the one at index `i` nest at most `max_depth - i - 1` deep.
   `proofs/Depth.antt` proves it with lemmas for pushing a frame, popping one and pushing
@@ -47,14 +48,19 @@ with `proved = False` or by weakening a contract.
   recursive group, and a type in such a group can't have a ghost field (Rattle's
   `compiler/proving/statements/README.md`, "Recursive types": "only a type that recurs
   just as a `Box` of itself may have a ghost field"). The fallback is a contract on each
-  constructor and mutator (`Nodup old → Nodup new`). That needs two things the library
-  doesn't give yet:
-  - `PartialEq for &str` has no functional contract (`library/core/src/str/traits.rt`),
-    so `key.as_str() == other` can't be tied to the equality of the two strings.
-  - Removing repeated keys sorts positions by key with `sort_by`. Proving that sorted
-    keys with no equal neighbours are distinct would need the comparator (`compare_keys`)
-    proved to be a total order consistent with string equality, and that runs into the
-    same missing `str` contracts.
+  constructor and mutator (`Nodup old → Nodup new`). The library has what that needs:
+  `PartialEq::eq` ensures `result ≡ eq self other` (`library/core/src/cmp.rt`), `&str`
+  and `String` equality is `cmp.text_eq` (`library/core/specs/Impls/Containers.antt`,
+  `library/std/specs/Impls/Owners.antt`), and `&str` order is the total order
+  `cmp.text_cmp`. What is missing is the proof itself, and this stream didn't attempt it:
+  - `Map::from_lists`, the path the parser takes, sorts positions by key with `sort_by`
+    and looks for equal neighbours (`has_repeat`, `without_repeats`, `gather`). The
+    proof would go from `sort_by`'s contract with `compare_keys` to "sorted, with no
+    equal neighbours, so distinct", and then through the `source` table that
+    `without_repeats` builds.
+  - `insert` needs `position`'s scan to ensure that `None` means the key is absent.
+    `remove` needs `Nodup` kept by `Vec::remove`, and `sort_keys` needs it kept by the
+    permutation that it rebuilds through `Option` slots.
 - **`parse(to_string(v)) == Ok(v)`.** This isn't proved. Two gaps block it:
   - Floats print through `format!("{:e}", f)`. Its contract (`library/std/src/fmt/float.rt`,
     `show`) is `WritesSome … (λ _. ⊤)`, which says nothing about the digits. The way back
@@ -64,14 +70,17 @@ with `proved = False` or by weakening a contract.
     unescaping inverts escaping. No such specs exist in `library/core/specs/Text`, and
     writing them is a project of its own.
 
-  The differential suite checks the property at run time instead: every value in the
-  corpus, every cut of every seed and 40,000 mutated documents print and parse the same
-  in both crates, and `floats_print_the_same` compares 50,000 random `f64` bit patterns
-  plus the ties.
+  Tests check the property at run time instead. In `tests/differential.rt`, `agree`
+  re-parses this crate's compact and pretty text for every value that both crates
+  accept (the corpus, every cut of every seed, 40,000 mutated documents) and compares it
+  with `Value::equals`. `tests/printing.rt` has `round_trips` and
+  `floats_read_back_as_the_same_bits` (200,000 random finite `f64`s, as in the twin), and
+  `tests/hostile.rt` re-parses the survivors of its mutations.
 
 ## Differences from `rust/crates/exo_json`
 
-- `Value`, `Map` and `Number` don't implement `PartialEq` or `Debug`. `f64` equality isn't
+- `Value`, `Map` and `Number` don't implement `PartialEq` or `Debug`, so neither does
+  `ObjectBuilder` (the twin derives `Debug` on it). `f64` equality isn't
   reflexive, and a derived `PartialEq` on `Map` would compare key order, which the twin's
   hand-written one ignores. Use `Value::equals` / `Map::equals` (keys in any order, as in
   the twin) and `Number::same`. Tests compare printed text, or use these methods.
@@ -97,3 +106,11 @@ same result for each input: equal parsed values, or the same error kind, offset,
 `Display` and line/column, and the same compact and pretty text. It also covers depth
 limits, number printing, map edits (`insert`, `remove`, `sort_keys`) and JSON pointers.
 The functions there are `#[unconfined]`, because the Rust-dialect crate's functions are.
+
+## Where to split
+
+The code is about 2,400 lines without its tests, past the size at which
+`rattle/CONVENTIONS.md` asks for a split. The twin's split applies here too: `exo_json`
+(value, map, number, parse, print) and a crate for `decode.rt` and `builder.rt`. Another
+option is to move the float layout (`write_f64`, `even_neighbour`, `is_half`) into its own
+crate, since the round trip's open goal sits there.

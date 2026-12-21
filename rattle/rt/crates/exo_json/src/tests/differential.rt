@@ -6,7 +6,8 @@
 use super::hostile::{Random, SEEDS, mutate};
 
 /// Both crates parse `bytes`: both accept it and print it the same, compact and pretty,
-/// or both refuse it with the same kind of error at the same byte.
+/// and what this crate prints parses back to an equal value; or both refuse it with the
+/// same kind of error at the same byte.
 #[unconfined]
 fn agree(bytes: &[u8]) {
     agree_at(bytes, crate::DEFAULT_MAX_DEPTH);
@@ -21,6 +22,8 @@ fn agree_at(bytes: &[u8], max_depth: usize) {
             assert!(crate::to_string(&ours).as_str() == exo_json::to_string(&theirs).as_str());
             assert!(crate::to_string_pretty(&ours).as_str() == exo_json::to_string_pretty(&theirs).as_str());
             assert!(ours.type_name() == theirs.type_name());
+            reads_back(&ours, crate::to_string(&ours).as_str());
+            reads_back(&ours, crate::to_string_pretty(&ours).as_str());
         }
         (Err(ours), Err(theirs)) => {
             assert!(ours.kind.as_str() == theirs.kind.as_str());
@@ -29,6 +32,15 @@ fn agree_at(bytes: &[u8], max_depth: usize) {
             assert!(ours.line_column(bytes) == theirs.line_column(bytes));
         }
         _ => panic!("one crate accepts what the other refuses"),
+    }
+}
+
+/// `text`, printed from `value`, parses back to a value equal to it.
+#[unconfined]
+fn reads_back(value: &crate::Value, text: &str) {
+    match crate::parse_bytes_with_depth(text.as_bytes(), usize::MAX) {
+        Ok(again) => assert!(again.equals(value)),
+        Err(_) => panic!("printed text should parse"),
     }
 }
 
@@ -157,6 +169,41 @@ fn integers_print_the_same() {
         let theirs = exo_json::to_string(&exo_json::Value::from(signed));
         assert!(ours.as_str() == theirs.as_str());
         round += 1;
+    }
+}
+
+/// Plain Rattle has no rounding `u64 as f64`, so `Number::as_f64` rounds by hand. It must
+/// give the twin's bits, around 2^53 where rounding starts, at the ties and at the top.
+#[test]
+#[unconfined]
+fn integers_convert_to_the_same_floats() {
+    let mut values: Vec<u64> = Vec::new();
+    let mut offset: u64 = 0;
+    while offset < 64 {
+        values.push((1u64 << 53).wrapping_add(offset));
+        values.push((1u64 << 53).wrapping_sub(offset));
+        values.push((1u64 << 63).wrapping_add(offset));
+        values.push((1u64 << 63).wrapping_sub(offset));
+        values.push(u64::MAX.wrapping_sub(offset));
+        values.push((1u64 << 54).wrapping_add(offset.wrapping_mul(2)).wrapping_add(1));
+        offset += 1;
+    }
+    let mut random = Random::new(11);
+    let mut round: u32 = 0;
+    while round < 20_000 {
+        let bits = random.next();
+        values.push(bits);
+        values.push(bits >> (round % 64));
+        round += 1;
+    }
+    for &bits in values.as_slice() {
+        let ours = crate::Number::from(bits).as_f64();
+        let theirs = exo_json::Number::from(bits).as_f64();
+        assert!(ours.to_bits() == theirs.to_bits());
+        let signed = bits.cast_signed();
+        let ours = crate::Number::from(signed).as_f64();
+        let theirs = exo_json::Number::from(signed).as_f64();
+        assert!(ours.to_bits() == theirs.to_bits());
     }
 }
 

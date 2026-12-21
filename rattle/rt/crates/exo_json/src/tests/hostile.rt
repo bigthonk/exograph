@@ -1,5 +1,5 @@
 use super::{bad, bad_bytes, ok, prints, same};
-use crate::{DEFAULT_MAX_DEPTH, ErrorKind, parse, parse_bytes, parse_bytes_with_depth, to_string, to_string_pretty};
+use crate::{DEFAULT_MAX_DEPTH, ErrorKind, parse, parse_bytes, parse_bytes_with_depth, to_string, to_string_pretty, Value};
 
 fn repeat(piece: &str, count: usize) -> String {
     let mut text = String::new();
@@ -115,6 +115,14 @@ fn a_deep_value_parses_and_prints_without_the_call_stack() {
     };
     assert!(to_string(&value).as_str() == text.as_str());
     assert!(to_string_pretty(&value).len() == text.len().saturating_add(pretty_overhead(depth)));
+    // Take the value apart from the outside in, so that dropping it doesn't recurse.
+    let mut rest = value;
+    while let Value::Array(mut items) = rest {
+        rest = match items.pop() {
+            Some(inner) => inner,
+            None => Value::Null,
+        };
+    }
 }
 
 #[test]

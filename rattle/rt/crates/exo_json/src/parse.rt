@@ -14,15 +14,20 @@ use crate::value::Value;
 /// allows: 127 nested arrays parse, and 128 are refused.
 pub const DEFAULT_MAX_DEPTH: usize = 127;
 
-/// Parses one JSON value from text, with [`DEFAULT_MAX_DEPTH`].
+/// Parses one JSON value from text, with [`DEFAULT_MAX_DEPTH`] (127, which the contract
+/// spells out, since a clause can't name the constant).
 #[total]
-pub fn parse(text: &str) -> Result<Value, Error> {
+pub fn parse(text: &str) -> Result<Value, Error>
+    ensures { (value : _) → result ≡ Ok value → specs.depth value ≤ 127 }
+{
     parse_bytes_with_depth(text.as_bytes(), DEFAULT_MAX_DEPTH)
 }
 
 /// Parses one JSON value from bytes, which must be UTF-8, with [`DEFAULT_MAX_DEPTH`].
 #[total]
-pub fn parse_bytes(bytes: &[u8]) -> Result<Value, Error> {
+pub fn parse_bytes(bytes: &[u8]) -> Result<Value, Error>
+    ensures { (value : _) → result ≡ Ok value → specs.depth value ≤ 127 }
+{
     parse_bytes_with_depth(bytes, DEFAULT_MAX_DEPTH)
 }
 
