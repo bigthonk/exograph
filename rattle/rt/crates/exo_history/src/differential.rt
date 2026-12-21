@@ -635,6 +635,13 @@ fn load_agrees_with_the_twins_repo_source() {
     assert_eq!(ours_error(&ours), theirs_error(&theirs));
     let ours = load_from(&mut repo, &[c5, gone], 100).err().unwrap();
     assert_eq!(ours_error(&ours), theirs_error(&theirs));
+    // An object over exo_git's size limit: `not_indexed`, as `RepoSource` maps it.
+    let small = exo_git::Limits { max_object_bytes: 16, ..exo_git::Limits::DEFAULT };
+    let mut capped = exo_git::Repo::open_with(&dir, small).unwrap();
+    let theirs = exo_history::source::ancestors(&mut exo_history::RepoSource::new(&mut capped), &c5).unwrap_err();
+    let ours = load(&mut capped, &c5, 100).err().unwrap();
+    assert_eq!(theirs.code(), "not_indexed");
+    assert_eq!(ours_error(&ours), theirs_error(&theirs));
 
     // From every head: the same graph and the same walks as the twin reading git.
     let source = load_from(&mut repo, &all, 100).unwrap();

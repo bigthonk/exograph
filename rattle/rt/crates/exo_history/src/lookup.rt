@@ -18,7 +18,8 @@ pub struct Lookup {
 }
 
 impl Lookup {
-    /// `by_time` holds every commit number once, sorted by `NewestFirst`.
+    /// `by_time` holds every commit number once, sorted by `NewestFirst`, when the graph
+    /// has at most 2^32 - 1 commits, as every graph from `build` or `extend` has.
     pub fn new(graph: &Graph) -> Lookup
         ensures sorted {
             sorting.Sorted (sorting.compare (rows.stamps_of graph.now.commits) types.order-Order.NewestFirst)

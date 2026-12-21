@@ -8,13 +8,24 @@
 use crate::oid::{Oid, oid_cmp, same_oid};
 use crate::source::{Error, Result, Source, SourceCommit};
 
-/// An `exo_git` id in this crate's form.
+/// An `exo_git` id in this crate's form. Its bytes are always 20 or 32; were they not,
+/// this would be the zero id, which [`load_from`] refuses through [`checked`].
 #[unconfined]
 #[partial]
 pub fn from_git(oid: &exo_git::Oid) -> Oid {
     match Oid::from_raw(oid.as_bytes()) {
         Some(oid) => oid,
         None => Oid::zero(),
+    }
+}
+
+/// [`from_git`], with an `internal` error where it would give the zero id.
+#[unconfined]
+#[partial]
+fn checked(oid: &exo_git::Oid) -> Result<Oid> {
+    match Oid::from_raw(oid.as_bytes()) {
+        Some(ours) => Ok(ours),
+        None => Err(Error::Internal(format!("{oid} is not a 20- or 32-byte id"))),
     }
 }
 
@@ -68,7 +79,10 @@ pub fn load(repo: &mut exo_git::Repo, head: &exo_git::Oid, limit: usize) -> Resu
 #[unconfined]
 #[partial]
 pub fn load_from(repo: &mut exo_git::Repo, heads: &[exo_git::Oid], limit: usize) -> Result<Source> {
-    let tips: Vec<Oid> = heads.iter().map(from_git).collect();
+    let mut tips: Vec<Oid> = Vec::with_capacity(heads.len());
+    for head in heads {
+        tips.push(checked(head)?);
+    }
     let mut stack: Vec<Oid> = tips.iter().rev().copied().collect();
     let mut seen: Vec<Oid> = Vec::new();
     let mut commits: Vec<SourceCommit> = Vec::new();
@@ -89,7 +103,7 @@ pub fn load_from(repo: &mut exo_git::Repo, heads: &[exo_git::Oid], limit: usize)
                 }
                 let mut parents: Vec<Oid> = Vec::with_capacity(commit.parents.len());
                 for parent in &commit.parents {
-                    let parent = from_git(parent);
+                    let parent = checked(parent)?;
                     parents.push(parent);
                     if find_in(&seen, &parent).is_err() {
                         stack.push(parent);

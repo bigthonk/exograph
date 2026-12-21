@@ -7,7 +7,8 @@
 //! visit them in (`order`, `lookup`), and the walks themselves (`source`, `walk`). The crate is
 //! `#![total]`: every function but the reader of a repository on disk (`gitload`) ends on
 //! any input, a graph with cycles included. The sorted lookups are proved to be the only
-//! lists that meet their contracts, so the visiting orders depend on the commits alone.
+//! lists that meet their contracts, so `by_oid` and `by_time` are functions of the commit
+//! rows alone.
 //! See `NOTES.md`.
 
 pub mod gitload;

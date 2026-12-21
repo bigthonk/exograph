@@ -173,7 +173,8 @@ The differential tests check that these give the same results on the same inputs
     named by `exo_git::hash_object`) holding the story, a root whose parent is missing
     (a shallow clone) and a side branch. `gitload::load` and `load_from` against the
     twin's `RepoSource` over the same repository: what a head reaches, the `limit`, a
-    head that is not there (the same `not_found` and message), and from every head the
+    head that is not there (the same `not_found` and message), an object over
+    `exo_git`'s size limit (the same `not_indexed` and message), and from every head the
     same graph and the walks of 75 ranges (each id as `since`, `until`, `after` and `at`,
     both ways).
 
@@ -208,12 +209,12 @@ tests of the first version, 4 of them differential.
 
 | Part | Files | Lines | Without blanks and comments |
 | --- | --- | ---: | ---: |
-| Code | `src/` (9 files, tests aside) | 1,479 | 1,162 |
+| Code | `src/` (9 files, tests aside) | 1,495 | 1,173 |
 | Specs | `specs/*.antt` | 70 | 46 |
 | Proofs | `proofs/*.antt` | 546 | 456 |
-| Tests | `src/tests.rt`, `src/differential.rt` | 1,106 | 954 |
+| Tests | `src/tests.rt`, `src/differential.rt` | 1,113 | 960 |
 
 On a warm Bazel cache, with `--local_resources=cpu=4`, a change to one module re-checks
 the crate in 6 to 9 s (`bazel build`, critical path), and `bazel test` builds and checks
-the test harness in about 40 to 50 s and runs the 18 tests in 0.5 s. A `.dev` run takes
+the test harness in about 40 to 50 s and runs the 18 tests in under a second. A `.dev` run takes
 2 to 9 s.

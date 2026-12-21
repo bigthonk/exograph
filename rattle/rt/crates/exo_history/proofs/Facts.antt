@@ -215,7 +215,7 @@ sorted_unique cmp order (x ∷ xs) (y ∷ ys) sx sy same =
 -- What the `sorted` and `members` clauses of `build`, `extend` and `Lookup::new` say of
 -- `by_oid` and `by_time` fixes them: two lists that both meet them, for the same rows
 -- and order, are one list. So each is a function of the rows alone, whatever order the
--- commits were inserted in, and so is any walk that reads them.
+-- commits were inserted in.
 pub determined : (xs : List Stamp) (o : Order) (n : ℕ) (a b : List ℕ)
     → Sorted (compare xs o) a → Sorted (compare xs o) b
     → ((y : ℕ) → mem y a ≡ ltb y n) → ((y : ℕ) → mem y b ≡ ltb y n) → a ≡ b
