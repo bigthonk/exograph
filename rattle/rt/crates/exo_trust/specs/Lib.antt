@@ -100,7 +100,7 @@ names_host (some names) host =
 
 -- The leaf's own checks that `check_leaf` passes, on the parsed fields: valid at `now`,
 -- not a CA, allowed for server authentication (extKeyUsage) and digital signatures
--- (keyUsage 0x8000), no nameConstraints, and it names `host`.
+-- (keyUsage 0x8000), no nameConstraints, and `names_host`.
 abbrev pub leaf_passes : cert-Certificate → List ℕ → ℤ → Type 0
 leaf_passes leaf host now =
   valid_at leaf now × not_ca leaf.basic_constraints
