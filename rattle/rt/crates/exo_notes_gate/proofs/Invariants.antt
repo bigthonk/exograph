@@ -410,9 +410,11 @@ lines-line_passes = record {
 abbrev pub lines-obs_line {𝓁} : lines-obs_line-given {𝓁, _}
 lines-obs_line = record {
   loop-r = λ now.
-    all (λ s. (k : _) × RelSeen now.gate.now k × (s.target ≡ string (parts now.gate.now) k.target)
+    all (λ s. (k : _) × RelSeen now.gate.now k × (k.note ≡ now.obs.now.note) × (k.line ≡ now.obs.now.line)
+              × (s.target ≡ string (parts now.gate.now) k.target)
               × ((x : List ℕ) → s.at ≡ Some x → x ≡ string (parts now.gate.now) k.at)) now.sources
-    × all (λ q. (k : _) × RelSeen now.gate.now k × (q.target ≡ string (parts now.gate.now) k.target)
+    × all (λ q. (k : _) × RelSeen now.gate.now k × (k.note ≡ now.obs.now.note) × (k.line ≡ now.obs.now.line)
+              × (q.target ≡ string (parts now.gate.now) k.target)
               × (q.line_id ≡ string (parts now.gate.now) k.to_line_id)) now.pointers
     × all (λ o. (o.note ≡ now.note.id) × In (parts now.gate.now).rels o × NoteSeen now.gate.now now.note.id) now.rels;
   loop-r-measure = λ now. length now.rels - now.r;

@@ -320,7 +320,8 @@ AuthorOf g a = (r : AuthorRow) × In (parts g).authors r × Visible g r.vault ×
 -- The columns of an observation row in an answered line.
 abbrev pub ObsCols : Parts → ObsRow → ObsLine → Type 0
 ObsCols p o l =
-    (l.loc.lines ≡ Some (o.line, o.line)) × (l.loc.line_id ≡ Some (string p o.line_id))
+    ((r : NoteRow) × HasAt p.notes o.note r × (l.loc.note ≡ string p r.path))
+    × (l.loc.lines ≡ Some (o.line, o.line)) × (l.loc.line_id ≡ Some (string p o.line_id))
     × Canonical (string p o.category) l.category
     × ((x : List ℕ) → l.written ≡ Some x → x ≡ string p o.by_date)
     × ((x : List ℕ) → l.date ≡ Some x → x ≡ string p o.obs_date)
@@ -341,10 +342,12 @@ LineOf g l =
     (admits g.read l.loc.vault ≡ true) × PlaceOf g l.loc
     × all (λ x. Shown g x) l.superseded_by × all (λ a. AnchorOf g a) l.anchors
     × AuthorOf g l.author
-    × ((o : ObsRow) × In (parts g).obs o × NoteSeen g o.note × ObsCols (parts g) o l)
-    × all (λ s. (k : RelRow) × RelSeen g k × (s.target ≡ string (parts g) k.target)
-                × ((x : List ℕ) → s.at ≡ Some x → x ≡ string (parts g) k.at)) l.sources
-    × all (λ q. (k : RelRow) × RelSeen g k × (q.target ≡ string (parts g) k.target)
-                × (q.line_id ≡ string (parts g) k.to_line_id)) l.pointers
+    × ((o : ObsRow) × In (parts g).obs o × NoteSeen g o.note × ObsCols (parts g) o l
+       × all (λ s. (k : RelRow) × RelSeen g k × (k.note ≡ o.note) × (k.line ≡ o.line)
+                   × (s.target ≡ string (parts g) k.target)
+                   × ((x : List ℕ) → s.at ≡ Some x → x ≡ string (parts g) k.at)) l.sources
+       × all (λ q. (k : RelRow) × RelSeen g k × (k.note ≡ o.note) × (k.line ≡ o.line)
+                   × (q.target ≡ string (parts g) k.target)
+                   × (q.line_id ≡ string (parts g) k.to_line_id)) l.pointers)
     × ((w : List ℕ) → l.write_id ≡ Some w
        → (i : ℕ) × (r : WriteRow) × HasAt (parts g).writes i r × Visible g r.vault × (w ≡ string (parts g) r.id))

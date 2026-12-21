@@ -182,6 +182,12 @@ fn write_root(dir: &PathBuf) {
         std::fs::write(dir.join("vaults/team/platform").join(&rel), &body).unwrap();
         before = Some((title, parsed.observations[0].line_id.clone()));
     }
+    // A note with more lines than one call lists.
+    let mut long = String::from("---\ntitle: Long\n---\n# Long\n\n");
+    for k in 0..1100 {
+        long.push_str(&format!("- [fact] Fact number {k} #inferred (2026-02-01)\n"));
+    }
+    std::fs::write(dir.join("vaults/team/platform/misc/long.md"), long).unwrap();
 }
 
 /// The file of the test root's index, built and encoded by the twin.

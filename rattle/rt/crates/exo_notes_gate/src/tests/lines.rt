@@ -277,6 +277,7 @@ fn observations_are_the_twins() {
     let mut writes = 0;
     let mut owners = 0;
     let mut many = 0;
+    let mut full = 0;
     let mut more = 0;
     let mut filtered = 0;
     let specs = filters();
@@ -308,6 +309,9 @@ fn observations_are_the_twins() {
                                 if page.more {
                                     more += 1;
                                 }
+                                if a.len() == 1000 {
+                                    full += 1;
+                                }
                                 if f > 0 && !a.is_empty() {
                                     filtered += 1;
                                 }
@@ -336,8 +340,8 @@ fn observations_are_the_twins() {
     }
     assert!(
         listed > 1000 && superseded > 0 && pointers > 0 && sources > 0 && anchors > 0 && writes > 0 && owners > 0
-            && more > 0 && filtered > 100 && many > 0,
-        "{listed} {superseded} {pointers} {sources} {anchors} {writes} {owners} {more} {filtered} {many}"
+            && more > 0 && filtered > 100 && many > 0 && full > 0,
+        "{listed} {superseded} {pointers} {sources} {anchors} {writes} {owners} {more} {filtered} {many} {full}"
     );
 }
 

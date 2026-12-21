@@ -172,22 +172,23 @@ module, no axiom.
    - its place is admitted and is `PlaceOf` a note (vault name, path, checksum), and
      its lines and line id are the line and line id of an observation row of a
      `NoteSeen` note, whose columns the line's category, dates, validity and
-     `unsourced` are (`ObsCols`; the category is the row's or `supersedes`);
+     `unsourced` are, and whose note's path the place's path is (`ObsCols`; the
+     category is the row's or `supersedes`);
    - every place in `superseded_by` is `Shown`;
    - its author is `AuthorOf`: the columns (id, actor, model, harness) of an author
      row whose vault is `Visible`, and each identity of its chain and each agent and
      owner of its owners is a run of that row's chain or owners string (`Within`;
      `split_on`, `split_once` and `sorted` say so of what they give);
    - each source and pointer is the columns of a relation row of a `NoteSeen` note
-     (`RelSeen`), each anchor is `AnchorOf`, and its write id is the id of a write row
-     whose vault is `Visible`.
+     (`RelSeen`) at that observation row's note and line; each anchor is `AnchorOf`;
+     its write id is the id of a write row whose vault is `Visible`.
 
    `observations` answers only `LineOf` lines, and `supersession_chain` only `Shown`
    places (the line asked about, and every step newer and older). Planted bugs
    refused: a line's `written` taken from its observation date, a write id from the
    write's session, a pointer's line id from its target, an author's id from its
    actor, a line's place given the category as its line id, an author's chain split
-   from the owners string.
+   from the owners string, sources and pointers taken from every line of the note.
 
    `AuthorOf` is `unfoldable`: the tactic proving `obs_line` sees it whole, and
    `line_author`'s hand answer (`proofs/Lib.antt`) opens it.
@@ -273,8 +274,9 @@ No goal is open. What the contracts leave unsaid:
   that the note is of that vault), or that a query lists every line it should. A
   place's lines are not tied to a row (they are the caller's span or the line asked
   for). Nothing is proved of an error's message: it is built from the caller's own
-  input, counts, and `vault_name`s of `Visible` vaults (read in review), not from
-  strings by id. The differential tests compare all of it.
+  input, counts, `vault_name`s of `Visible` vaults, and (in `supersession_chain`)
+  the path of the note `named` found, which is `NoteSeen` (read in review); from no
+  other string by id. The differential tests compare all of it.
 - **The lines' answers beyond their rows.** Not claimed: that an author's `chain` and
   `owners` are exactly the pieces the twin gives (split, sorted and made unique by
   agent), only that each is a run of the row's string; its kind, trusts and origin;
@@ -310,7 +312,9 @@ No goal is open. What the contracts leave unsaid:
 - An author's owners are sorted by insertion, where the twin calls `sort`; of an
   agent's sorted pairs the last is kept, as the twin's map keeps the later.
 - `split_on` with an empty separator gives the string whole (`str::split("")` gives
-  every character); no caller passes one.
+  an empty string, every character, and an empty string); no caller passes one.
+- `observations` counts the lines it passes over with a counter that stops at
+  `usize::MAX`, where the twin's would overflow; neither is reachable.
 
 - The queries take and give bytes (`&[u8]`, `Vec<u8>`) where the twin has `&str` and
   `String`, and an `Option<(u32, u32)>` where it has `Option<[u32; 2]>`. Their error
@@ -465,8 +469,13 @@ In `tests/lines.rt`:
 
 The test root adds, beside the fixture, an author record (written with the twin's
 `exo_write::authors`) whose chain has three agents, so that the index holds its
-owners out of order, with a line by it; and a chain of 35 notes, each line
-superseding the one before, so that a chain is cut at its depth. Planted bugs caught:
+owners out of order, with a line by it; a chain of 35 notes, each line superseding the
+one before, so that a chain is cut at its depth; and a note of 1,100 lines, so that a
+call lists `MAX_LISTED` lines and says there are more (counted). Two branches are
+covered by reasoning only: a chain cut at `MAX_CHAIN_LINES` (it needs more than a
+thousand lines superseding lines of one chain), and keeping the later owner of an agent
+named twice (the twin writes an author's owners from a map, so an index it builds never
+names an agent twice). Planted bugs caught:
 the owners sorted the wrong way, or not sorted; `as_of` excluding its own day; `walk`
 treating a note as seen whatever its line.
 
@@ -493,9 +502,9 @@ its codec against the twin's.
 | | Lines |
 |---|---|
 | Code (`src/*.rt` without tests) | 3,662 |
-| Tests (`src/tests.rt`, `src/tests/*.rt`) | 2,303 |
-| Specs (`specs/*.antt`) | 350 |
-| Proofs (`proofs/*.antt`) | 756 |
+| Tests (`src/tests.rt`, `src/tests/*.rt`) | 2,313 |
+| Specs (`specs/*.antt`) | 353 |
+| Proofs (`proofs/*.antt`) | 758 |
 
 The proved `bazel build` of the crate took 5 to 25 s after an edit, with `exo_notes_rt`,
 `exo_access_rt` and `exo_hash_rt` in the shared disk cache; `bazel test
