@@ -288,7 +288,7 @@ describe('the live trace drawer', () => {
     renderHost();
     await user.click(await screen.findByRole('button', { name: /trace/i }));
     await screen.findByRole('log', { name: 'Live trace' });
-    const panel = document.querySelector('[data-trace-drawer]');
+    const panel = document.querySelector('[data-trace-panel]');
     expect(panel).not.toBeNull();
     expect(panel?.closest('[role="dialog"]')).toBeNull();
     expect(panel?.querySelector('[role="dialog"]')).toBeNull();

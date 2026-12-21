@@ -103,6 +103,7 @@ export class AtlasEngine {
     vault: string | undefined;
     until: number;
     framed: boolean;
+    vaultShown: boolean;
   } | null = null;
   private readonly pulseLog = new Map<string, number[]>();
   private lastView = { lod: -1, zoom: 0, vaults: '' };
@@ -169,9 +170,16 @@ export class AtlasEngine {
     const pending = this.pendingFocus;
     if (pending) {
       // The user chose another note or vault meanwhile, or it waited too long: drop it.
+      // Once the vault the engine asked for is focused, any other focused vault, none
+      // included (Back), means the person moved on. Before that, the address may not
+      // have caught up yet.
+      if (inputs.focusedVault !== null && inputs.focusedVault === pending.vault) {
+        pending.vaultShown = true;
+      }
       const moved =
         (inputs.selected !== null && !pending.notes.includes(inputs.selected)) ||
-        (inputs.focusedVault !== null && inputs.focusedVault !== pending.vault);
+        (inputs.focusedVault !== pending.vault &&
+          (inputs.focusedVault !== null || pending.vaultShown));
       if (moved || performance.now() > pending.until) this.pendingFocus = null;
       else this.focusPlaces(pending.places, pending);
     }
@@ -490,10 +498,37 @@ export class AtlasEngine {
       return;
     }
     const vault = places.find((p) => p.vault !== undefined)?.vault;
+    if (notes.length === 0 && vault === undefined) {
+      // Only code: frame the first reef the map has, and wait for nothing.
+      this.pendingFocus = null;
+      const reef = places
+        .flatMap((p) =>
+          p.repo === undefined ? [] : [this.inputs.scene.world.reefByRepo.get(p.repo)],
+        )
+        .find((r) => r !== undefined);
+      if (reef) {
+        const r = Math.max(reef.r, 24);
+        this.setCamera(
+          fitBounds(
+            { minX: reef.x - r, minY: reef.y - r, maxX: reef.x + r, maxY: reef.y + r },
+            this.viewport,
+          ),
+          true,
+        );
+      }
+      return;
+    }
     const next =
       pending?.places === places
         ? pending
-        : { places, notes, vault, until: performance.now() + PENDING_FOCUS_MS, framed: false };
+        : {
+            places,
+            notes,
+            vault,
+            until: performance.now() + PENDING_FOCUS_MS,
+            framed: false,
+            vaultShown: false,
+          };
     if (!next.framed && vault !== undefined && this.inputs.scene.world.byId.has(vault)) {
       // Focusing the vault frames it and loads its notes; the note is selected when the
       // scene that has it arrives.

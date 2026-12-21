@@ -528,8 +528,11 @@ describe('the atlas', () => {
     expect(asked()).toBeGreaterThan(0);
   });
 
-  it('drops a focus still waiting for its note when the user zooms meanwhile', async () => {
-    let release: () => void = () => undefined;
+  /** The atlas with the `eng` vault's notes held until `release`, and a focus waiting on one. */
+  async function waitingFocus() {
+    if (!secondNote) throw new Error('fixture folder too small');
+    const target = secondNote.path;
+    let release: (() => void) | null = null;
     const held = graphClient({
       world,
       answer: async (q: GraphQuery) => {
@@ -542,20 +545,53 @@ describe('the atlas', () => {
       },
     });
     const { result } = renderHook(() => useAtlasFiring());
-    const user = userEvent.setup();
     const { router } = await openAtlas('/atlas', held);
     act(() => {
-      result.current.focus([{ vault: 'eng', note: secondNote.path }]);
+      result.current.focus([{ vault: 'eng', note: target }]);
     });
     await waitFor(() => {
       expect(search(router).vault).toBe('eng');
+      expect(release).not.toBeNull();
     });
+    const loaded = () => screen.getByText(/notes loaded$/).textContent;
+    const before = loaded();
+    /** Lets the vault's notes arrive, and waits until the map has them. */
+    const arrive = async () => {
+      act(() => {
+        release?.();
+      });
+      await waitFor(() => {
+        expect(loaded()).not.toBe(before);
+      });
+    };
+    return { router, arrive };
+  }
+
+  it('selects the waiting note when its vault arrives', async () => {
+    const { router, arrive } = await waitingFocus();
+    await arrive();
+    await waitFor(() => {
+      expect(search(router).note).toBe(secondNote.path);
+    });
+  });
+
+  it('drops a focus still waiting for its note when the user zooms meanwhile', async () => {
+    const user = userEvent.setup();
+    const { router, arrive } = await waitingFocus();
     await user.click(screen.getByRole('button', { name: 'Zoom in' }));
-    await act(async () => {
-      release();
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    });
+    await arrive();
     expect(search(router).note).toBeUndefined();
+  });
+
+  it('drops a focus still waiting for its note when the person goes Back', async () => {
+    const { router, arrive } = await waitingFocus();
+    await act(async () => {
+      await router.navigate(-1);
+    });
+    expect(search(router).vault).toBeUndefined();
+    await arrive();
+    expect(search(router).note).toBeUndefined();
+    expect(search(router).vault).toBeUndefined();
   });
 
   it('lists its keys in the keyboard map', async () => {
