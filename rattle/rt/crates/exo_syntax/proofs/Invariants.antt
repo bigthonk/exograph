@@ -458,3 +458,277 @@ py_stmt-impl-Py-a-string-size self _ _ = 3 * (5 - self.now.fstring_depth) + 1
 
 abbrev pub py_stmt-impl-Py-a-fields-size {𝓁} : given.py_stmt-impl-Py-a-fields-size-type {𝓁}
 py_stmt-impl-Py-a-fields-size self _ _ _ = 3 * (5 - self.now.fstring_depth)
+
+-- What the brace languages share (`brace.rt`).
+
+abbrev pub brace-pair_brackets {𝓁} : given.brace-pair_brackets-given {𝓁, _}
+brace-pair_brackets = record {
+  loop-index = λ now. ⊤;
+  pop = λ now. ⊤;
+  pop-measure = λ now. length now.stack;
+  unclosed = λ now. ⊤;
+  unclosed-measure = λ now. length now.stack;
+}
+
+abbrev pub brace-line_comment {𝓁} : given.brace-line_comment-given {𝓁, _}
+brace-line_comment = record {
+  loop-end = λ now. now.start ≤ now.end;
+  loop-end-measure = λ now. length now.src - now.end;
+  loop-trimmed = λ now. ⊤;
+  loop-trimmed-measure = λ now. now.trimmed;
+}
+
+abbrev pub brace-block_comment {𝓁} : given.brace-block_comment-given {𝓁, _}
+brace-block_comment = record {
+  scan = λ now. ⊤;
+  scan-measure = λ now. length now.src - now.i;
+}
+
+abbrev pub brace-impl-Toks-a-comment_between {𝓁} : given.brace-impl-Toks-a-comment_between-given {𝓁, _}
+brace-impl-Toks-a-comment_between = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. now.to - now.i;
+}
+
+abbrev pub brace-impl-Toks-a-last_argument {𝓁} : given.brace-impl-Toks-a-last_argument-given {𝓁, _}
+brace-impl-Toks-a-last_argument = record {
+  loop-q = λ now. ⊤;
+  loop-q-measure = λ now. now.close - now.q;
+}
+
+abbrev pub brace-impl-Toks-a-first_comment_at {𝓁} : given.brace-impl-Toks-a-first_comment_at-given {𝓁, _}
+brace-impl-Toks-a-first_comment_at = record {
+  loop-lo = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.self.now.comments);
+  loop-lo-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub brace-impl-Toks-a-trailing_comment {𝓁} : given.brace-impl-Toks-a-trailing_comment-given {𝓁, _}
+brace-impl-Toks-a-trailing_comment = record {
+  same = λ now. ⊤;
+  same-measure = λ now. length now.self.comments - now.k;
+  rest = λ now. ⊤;
+  rest-measure = λ now. length now.self.comments - now.k;
+}
+
+abbrev pub brace-impl-Toks-a-run_before {𝓁} : given.brace-impl-Toks-a-run_before-given {𝓁, _}
+brace-impl-Toks-a-run_before = record {
+  loop-k = λ now. ⊤;
+  loop-k-measure = λ now. length now.self.comments - now.k;
+}
+
+-- The Go lexer (`go_lex.rt`).
+
+abbrev pub go_lex-lex {𝓁} : given.go_lex-lex-given {𝓁, _}
+go_lex-lex = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.src - now.i;
+}
+
+abbrev pub go_lex-comment_closes {𝓁} : given.go_lex-comment_closes-given {𝓁, _}
+go_lex-comment_closes = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.src - now.i;
+}
+
+abbrev pub go_lex-token {𝓁} : given.go_lex-token-given {𝓁, _}
+go_lex-token = record {
+  name = λ now. ⊤;
+  name-measure = λ now. length now.src - now.end;
+  quoted = λ now. ⊤;
+  quoted-measure = λ now. length now.src - now.end;
+  raw = λ now. ⊤;
+  raw-measure = λ now. length now.src - now.end;
+}
+
+abbrev pub go_lex-number {𝓁} : given.go_lex-number-given {𝓁, _}
+go_lex-number = record {
+  digits = λ now. now.start ≤ now.i;
+  digits-measure = λ now. length now.src - now.i;
+}
+
+-- The Go scanner (`go_scan.rt`). The type readers recurse on `depth`: every call that
+-- passes on `depth + 1` is made only when `depth ≤ MAX_DEPTH` (40), checked on entry
+-- or at the call, so `41 - depth` goes down by one on each.
+
+abbrev pub go_scan-impl-Go-a-ty-size {𝓁} : given.go_scan-impl-Go-a-ty-size-type {𝓁}
+go_scan-impl-Go-a-ty-size _ _ depth = 8 * (41 - depth) + 2
+
+abbrev pub go_scan-impl-Go-a-signature-size {𝓁} : given.go_scan-impl-Go-a-signature-size-type {𝓁}
+go_scan-impl-Go-a-signature-size _ _ depth = 8 * (41 - depth) + 2
+
+abbrev pub go_scan-impl-Go-a-parameters-size {𝓁} : given.go_scan-impl-Go-a-parameters-size-type {𝓁}
+go_scan-impl-Go-a-parameters-size _ _ depth = 8 * (41 - depth) + 2
+
+abbrev pub go_scan-impl-Go-a-type_arguments-size {𝓁} : given.go_scan-impl-Go-a-type_arguments-size-type {𝓁}
+go_scan-impl-Go-a-type_arguments-size _ _ depth = 8 * (41 - depth) + 2
+
+abbrev pub go_scan-impl-Go-a-interface-size {𝓁} : given.go_scan-impl-Go-a-interface-size-type {𝓁}
+go_scan-impl-Go-a-interface-size _ _ depth = 8 * (41 - depth) + 2
+
+abbrev pub go_scan-impl-Go-a-fields-size {𝓁} : given.go_scan-impl-Go-a-fields-size-type {𝓁}
+go_scan-impl-Go-a-fields-size _ _ depth = 8 * (41 - depth) + 1
+
+abbrev pub go_scan-impl-Go-a-field-size {𝓁} : given.go_scan-impl-Go-a-field-size-type {𝓁}
+go_scan-impl-Go-a-field-size _ _ _ depth = 8 * (41 - depth)
+
+abbrev pub go_scan-impl-Go-a-type_end-size {𝓁} : given.go_scan-impl-Go-a-type_end-size-type {𝓁}
+go_scan-impl-Go-a-type_end-size _ _ depth _ = 2 * (41 - depth) + 1
+
+abbrev pub go_scan-impl-Go-a-bracket_shape-size {𝓁} : given.go_scan-impl-Go-a-bracket_shape-size-type {𝓁}
+go_scan-impl-Go-a-bracket_shape-size _ _ depth = 2 * (41 - depth)
+
+abbrev pub go_scan-pop_scopes {𝓁} : given.go_scan-pop_scopes-given {𝓁, _}
+go_scan-pop_scopes = record {
+  scopes = λ now. ⊤;
+}
+
+abbrev pub go_scan-impl-Go-a-run {𝓁} : given.go_scan-impl-Go-a-run-given {𝓁, _}
+go_scan-impl-Go-a-run = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. now.n - now.i;
+  pop = λ now. ⊤;
+  pop-measure = λ now. length now.self.frames;
+}
+
+abbrev pub go_scan-impl-Go-a-step {𝓁} : given.go_scan-impl-Go-a-step-given {𝓁, _}
+go_scan-impl-Go-a-step = record {
+  leave = λ now. ⊤;
+  leave-measure = λ now. length now.self.frames;
+}
+
+abbrev pub go_scan-impl-Go-a-ident {𝓁} : given.go_scan-impl-Go-a-ident-given {𝓁, _}
+go_scan-impl-Go-a-ident = record {
+  types = λ now. ⊤;
+  types-measure = λ now. now.close - now.p;
+}
+
+abbrev pub go_scan-impl-Go-a-parenthesised_conversion {𝓁} : given.go_scan-impl-Go-a-parenthesised_conversion-given {𝓁, _}
+go_scan-impl-Go-a-parenthesised_conversion = record {
+  stars = λ now. ⊤;
+  stars-measure = λ now. now.p;
+}
+
+abbrev pub go_scan-impl-Go-a-bracket_shape {𝓁} : given.go_scan-impl-Go-a-bracket_shape-given {𝓁, _}
+go_scan-impl-Go-a-bracket_shape = record {
+  entries = λ now. ⊤;
+  entries-measure = λ now. now.close - now.p;
+}
+
+abbrev pub go_scan-impl-Go-a-first_argument {𝓁} : given.go_scan-impl-Go-a-first_argument-given {𝓁, _}
+go_scan-impl-Go-a-first_argument = record {
+  verb = λ now. now.last ≤ length now.name.now;
+  verb-measure = λ now. now.last;
+  space = λ now. ⊤;
+  space-measure = λ now. length now.bytes - now.space;
+}
+
+abbrev pub go_scan-impl-Go-a-dotted_last {𝓁} : given.go_scan-impl-Go-a-dotted_last-given {𝓁, _}
+go_scan-impl-Go-a-dotted_last = record {
+  parts = λ now. ⊤;
+  parts-measure = λ now. now.end - now.q;
+}
+
+abbrev pub go_scan-impl-Go-a-length_calls {𝓁} : given.go_scan-impl-Go-a-length_calls-given {𝓁, _}
+go_scan-impl-Go-a-length_calls = record {
+  calls = λ now. ⊤;
+  calls-measure = λ now. now.close - now.q;
+  names = λ now. ⊤;
+  names-measure = λ now. now.first;
+}
+
+abbrev pub go_scan-impl-Go-a-type_arguments {𝓁} : given.go_scan-impl-Go-a-type_arguments-given {𝓁, _}
+go_scan-impl-Go-a-type_arguments = record {
+  arguments = λ now. ⊤;
+  arguments-measure = λ now. now.close - now.p;
+}
+
+abbrev pub go_scan-impl-Go-a-entry_end {𝓁} : given.go_scan-impl-Go-a-entry_end-given {𝓁, _}
+go_scan-impl-Go-a-entry_end = record {
+  entry = λ now. now.p ≤ now.q;
+  entry-measure = λ now. now.close - now.q;
+}
+
+abbrev pub go_scan-impl-Go-a-parameters {𝓁} : given.go_scan-impl-Go-a-parameters-given {𝓁, _}
+go_scan-impl-Go-a-parameters = record {
+  names = λ now. ⊤;
+  names-measure = λ now. now.close - now.p;
+  types = λ now. ⊤;
+  types-measure = λ now. now.close - now.p;
+  dots = λ now. ⊤;
+  dots-measure = λ now. now.end - now.q;
+}
+
+abbrev pub go_scan-impl-Go-a-type_parameters {𝓁} : given.go_scan-impl-Go-a-type_parameters-given {𝓁, _}
+go_scan-impl-Go-a-type_parameters = record {
+  parameters = λ now. ⊤;
+  parameters-measure = λ now. now.close - now.p;
+  types = λ now. ⊤;
+  types-measure = λ now. now.end - now.q;
+}
+
+abbrev pub go_scan-impl-Go-a-fields {𝓁} : given.go_scan-impl-Go-a-fields-given {𝓁, _}
+go_scan-impl-Go-a-fields = record {
+  fields = λ now. ⊤;
+  fields-measure = λ now. now.close - now.p;
+  strings = λ now. ⊤;
+  strings-measure = λ now. now.end - now.s;
+}
+
+abbrev pub go_scan-impl-Go-a-field {𝓁} : given.go_scan-impl-Go-a-field-given {𝓁, _}
+go_scan-impl-Go-a-field = record {
+  names = λ now. ⊤;
+  names-measure = λ now. now.end - now.q;
+  syms = λ now. ⊤;
+  syms-measure = λ now. now.names_end - now.q;
+}
+
+abbrev pub go_scan-impl-Go-a-interface {𝓁} : given.go_scan-impl-Go-a-interface-given {𝓁, _}
+go_scan-impl-Go-a-interface = record {
+  elements = λ now. ⊤;
+  elements-measure = λ now. now.close - now.p;
+  types = λ now. ⊤;
+  types-measure = λ now. now.end - now.q;
+}
+
+abbrev pub go_scan-impl-Go-a-import {𝓁} : given.go_scan-impl-Go-a-import-given {𝓁, _}
+go_scan-impl-Go-a-import = record {
+  specs = λ now. ⊤;
+  specs-measure = λ now. now.close - now.p;
+}
+
+abbrev pub go_scan-impl-Go-a-group_comment {𝓁} : given.go_scan-impl-Go-a-group_comment-given {𝓁, _}
+go_scan-impl-Go-a-group_comment = record {
+  tokens = λ now. ⊤;
+  tokens-measure = λ now. now.close + 1 - now.p;
+}
+
+abbrev pub go_scan-impl-Go-a-spec_count {𝓁} : given.go_scan-impl-Go-a-spec_count-given {𝓁, _}
+go_scan-impl-Go-a-spec_count = record {
+  specs = λ now. ⊤;
+  specs-measure = λ now. now.close - now.p;
+}
+
+abbrev pub go_scan-impl-Go-a-type_declaration {𝓁} : given.go_scan-impl-Go-a-type_declaration-given {𝓁, _}
+go_scan-impl-Go-a-type_declaration = record {
+  specs = λ now. ⊤;
+  specs-measure = λ now. now.close - now.p;
+}
+
+abbrev pub go_scan-impl-Go-a-value_spec {𝓁} : given.go_scan-impl-Go-a-value_spec-given {𝓁, _}
+go_scan-impl-Go-a-value_spec = record {
+  names = λ now. ⊤;
+  names-measure = λ now. now.end - now.names_end;
+  syms = λ now. ⊤;
+  syms-measure = λ now. now.names_end - now.q;
+}
+
+abbrev pub go_scan-impl-Go-a-receiver_type {𝓁} : given.go_scan-impl-Go-a-receiver_type-given {𝓁, _}
+go_scan-impl-Go-a-receiver_type = record {
+  turns = λ now. ⊤;
+}
+
+abbrev pub go_scan-impl-Go-a-later_function {𝓁} : given.go_scan-impl-Go-a-later_function-given {𝓁, _}
+go_scan-impl-Go-a-later_function = record {
+  tokens = λ now. ⊤;
+  tokens-measure = λ now. now.n - now.q;
+}
