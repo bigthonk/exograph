@@ -42,6 +42,9 @@ fn civil_from_days(days: i64) -> (i64, u32, u32)
     requires { time.small_days days }
     ensures { (1 ≤ result.1) × (result.1 ≤ 12) × (1 ≤ result.2) × (result.2 ≤ 31) }
     ensures round_trip { time.days_from_civil result.0 result.1 result.2 ≡ days }
+    ensures formula {
+        (result.0 ≡ time.civil_year days) × (result.1 ≡ time.civil_month days) × (result.2 ≡ time.civil_day days)
+    }
     ensures inverse {
         (y : ℤ) (m d : ℕ) → time.small_year y → time.real_date y m d
           → days ≡ time.days_from_civil y m d → (result.0 ≡ y) × (result.1 ≡ m) × (result.2 ≡ d)
@@ -62,6 +65,7 @@ fn era_of_days(days: i64) -> (i64, i64)
     requires { time.small_days days }
     ensures { (pos 0 ≤ℤ result.1) × (result.1 ≤ℤ pos 146096) }
     ensures sum { result.0 *ℤ pos 146097 +ℤ result.1 ≡ days +ℤ pos 719468 }
+    ensures formula { (result.0 ≡ time.era_d days) × (result.1 ≡ time.doe_d days) }
     ensures small { (pos 0 -ℤ pos 1000000000 ≤ℤ result.0) × (result.0 ≤ℤ pos 1000000000) }
     ensures inverse {
         (era doe : ℤ) → pos 0 ≤ℤ doe → doe ≤ℤ pos 146096 → era *ℤ pos 146097 +ℤ doe ≡ days +ℤ pos 719468
@@ -81,6 +85,7 @@ fn year_of_era(doe: i64) -> (i64, i64)
     requires { (pos 0 ≤ℤ doe) × (doe ≤ℤ pos 146096) }
     ensures { (pos 0 ≤ℤ result.0) × (result.0 ≤ℤ pos 399) × (pos 0 ≤ℤ result.1) × (result.1 ≤ℤ pos 365) }
     ensures sum { doe ≡ time.day_of_era result.0 result.1 }
+    ensures formula { (result.0 ≡ time.yoe_d doe) × (result.1 ≡ time.doy_d doe) }
     ensures inverse {
         (yoe doy : ℤ) → pos 0 ≤ℤ yoe → yoe ≤ℤ pos 399 → pos 0 ≤ℤ doy → doy <ℤ time.march_year_days yoe
           → doe ≡ time.day_of_era yoe doy → (result.0 ≡ yoe) × (result.1 ≡ doy)
@@ -98,6 +103,7 @@ fn month_day(doy: i64) -> (u32, u32)
     requires { (pos 0 ≤ℤ doy) × (doy ≤ℤ pos 365) }
     ensures { (1 ≤ result.0) × (result.0 ≤ 12) × (1 ≤ result.1) × (result.1 ≤ 31) }
     ensures day { time.day_of_year result.0 result.1 ≡ doy }
+    ensures formula { (result.0 ≡ time.month_d doy) × (result.1 ≡ time.day_d doy) }
     ensures inverse {
         (m d : ℕ) → 1 ≤ m → m ≤ 12 → 1 ≤ d → d ≤ time.march_month_days m → time.day_of_year m d ≡ doy
           → (result.0 ≡ m) × (result.1 ≡ d)
@@ -137,10 +143,12 @@ fn days_in_month(year: i64, month: u32) -> u32
 
 /// RFC 3339 in UTC, to the second: `2026-11-30T22:14:05Z`. A year past 9999 is written
 /// with more digits and does not read back, nor does a year before 0. For the years 0 to
-/// 9999 the text is the stamp of the time (`text`), which [`parse_rfc3339`] reads back.
+/// 9999 the text is the stamp of the time (`text`), which [`parse_rfc3339`] reads back,
+/// and it is `time.rfc_text` of the time (`exact`).
 #[total]
 pub fn format_rfc3339(unix: i64) -> String
     ensures text { time.in_years unix → time.Stamp unix result }
+    ensures exact { time.in_years unix → result ≡ time.rfc_text unix }
 {
     // The twin divides by hand; these round down and give a remainder of 0 to 86,399.
     let days = unix.div_euclid(86_400);

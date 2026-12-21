@@ -13,7 +13,16 @@
 //! integer. An unknown key, a key given twice and anything after the object are
 //! refused, as the reference's `serde` shape (`deny_unknown_fields`) refuses them.
 //!
-//! The reader is written as functions of a position: each takes the bytes and where to
+//! The text is the object printed by exo_json_rt (`to_string`), which writes it byte
+//! for byte as the reference does: the same key order, the same escapes. A text is read
+//! twice over. First by exo_json_rt's `parse`, keeping the credential only when the
+//! text is exactly what [`to_json`] writes for it ([`read_written`]); that is how a
+//! credential's own file reads back, and the clause `round_trip` proves it from exo_json_rt's
+//! contracts. Any other text goes to the reader of the reference's shape
+//! ([`read_any`]), which gives the reference's answer and its error messages; on a text
+//! that `to_json` writes, it gives the same credential.
+//!
+//! That reader is written as functions of a position: each takes the bytes and where to
 //! start, and returns what it read and where it stopped. Their contracts say that the
 //! position only moves forward and stays within the text, which is what proves that
 //! every loop ends; so `from_json` is total, whatever the text.
@@ -23,100 +32,71 @@ use crate::identity::Chain;
 use crate::time::{format_rfc3339, parse_rfc3339};
 use crate::token::is_id;
 use exo_hash_rt::{hex_decode_array, hex_encode, hex_val};
+use exo_json_rt::{Map, Number, Value, parse, to_string};
 
 ghost { use Rattle.exo_access_rt.specs.Token as tk };
+ghost { use Rattle.exo_access_rt.specs.Json as js };
+ghost { use Rattle.exo_json_rt.specs as json };
+ghost { use Rattle.exo_access_rt.specs.Time as time };
+ghost { use Rattle.core.specs.Text.Utf8 as utf8 };
 
-/// The escape of a byte that JSON does not take as it is: `"`, `\` or a control
-/// character.
+/// Sets `key` to a string in a credential's object. Both are UTF-8 (`utf8`, as
+/// `as_bytes` says of them).
 #[total]
-fn push_escape(out: &mut String, c: u8) {
-    if c == b'"' {
-        out.push_str("\\\"");
-    } else if c == b'\\' {
-        out.push_str("\\\\");
-    } else if c == 8 {
-        out.push_str("\\b");
-    } else if c == 12 {
-        out.push_str("\\f");
-    } else if c == b'\n' {
-        out.push_str("\\n");
-    } else if c == b'\r' {
-        out.push_str("\\r");
-    } else if c == b'\t' {
-        out.push_str("\\t");
-    } else {
-        out.push_str("\\u00");
-        out.push(hex_digit(c / 16) as char);
-        out.push(hex_digit(c % 16) as char);
-    }
+fn put_text(map: &mut Map, key: &str, text: String)
+    ensures { map.new ≡ json.inserted map.old key.now (js.text_value text) }
+    ensures utf8 { utf8.IsUtf8 key.now × utf8.IsUtf8 text }
+{
+    let _ = key.as_bytes();
+    let _ = text.as_bytes();
+    let _ = map.insert(key, Value::String(text));
 }
 
+/// Sets `key` to a time's text in a credential's object, if there is a time. A time of
+/// the years 0 to 9999 is written as its stamp (`stamped`).
 #[total]
-fn hex_digit(n: u8) -> u8 {
-    if n < 10 { n + 48 } else if n < 16 { n + 87 } else { b'0' }
-}
-
-/// Appends `text[from..to]`. The callers cut only next to an ASCII byte, which is a
-/// character boundary, so the text is always there.
-#[total]
-fn push_run(out: &mut String, text: &str, from: usize, to: usize) {
-    match text.get(from..to) {
-        Some(run) => out.push_str(run),
+fn put_time(map: &mut Map, key: &str, at: Option<i64>)
+    ensures { js.opt_holds time.in_years at → map.new ≡ js.put_opt map.old key.now (js.opt_value js.time_value at) }
+    ensures stamped { js.opt_holds time.in_years at → js.opt_holds js.Stamped at }
+    ensures utf8 { utf8.IsUtf8 key.now × (js.opt_holds time.in_years at → js.opt_holds (λ t. utf8.IsUtf8 (time.rfc_text t)) at) }
+{
+    let _ = key.as_bytes();
+    match at {
+        Some(at) => put_text(map, key, format_rfc3339(at)),
         None => {}
     }
 }
 
-/// `text` as a JSON string. The twin walks the characters; this walks the bytes, which
-/// escapes the same characters, since every byte of a character of more than one byte
-/// is 0x80 or more.
+/// Sets `key` to the parent's id in a credential's object, if there is a parent.
 #[total]
-fn push_json_string(out: &mut String, text: &str) {
-    out.push('"');
-    let b = text.as_bytes();
-    let mut start = 0;
-    for i in 0..b.len() {
-        let c = b[i];
-        if c == b'"' || c == b'\\' || c < 0x20 {
-            push_run(out, text, start, i);
-            push_escape(out, c);
-            start = i + 1;
-        }
+fn put_parent(map: &mut Map, key: &str, parent: &Option<String>)
+    ensures { map.new ≡ js.put_opt map.old key.now (js.opt_value js.text_value parent.now) }
+    ensures utf8 { utf8.IsUtf8 key.now × js.opt_holds utf8.IsUtf8 parent.now }
+{
+    let _ = key.as_bytes();
+    match parent {
+        Some(parent) => put_text(map, key, parent.clone()),
+        None => {}
     }
-    push_run(out, text, start, b.len());
-    out.push('"');
 }
 
-#[total]
-fn push_field(out: &mut String, key: &str, value: &str) {
-    out.push_str(",\"");
-    out.push_str(key);
-    out.push_str("\":");
-    push_json_string(out, value);
-}
-
-/// The file's text for `credential`, without the final line feed. Byte for byte what
-/// the reference writes.
-pub fn to_json(credential: &Credential) -> String {
-    let mut out = String::with_capacity(256);
-    out.push_str("{\"v\":1");
-    push_field(&mut out, "id", credential.id.as_str());
-    push_field(&mut out, "chain", credential.chain.text().as_str());
-    push_field(&mut out, "created", format_rfc3339(credential.created).as_str());
-    match credential.expires {
-        Some(at) => push_field(&mut out, "expires", format_rfc3339(at).as_str()),
-        None => {}
-    }
-    match &credential.parent {
-        Some(parent) => push_field(&mut out, "parent", parent.as_str()),
-        None => {}
-    }
-    match credential.revoked {
-        Some(at) => push_field(&mut out, "revoked", format_rfc3339(at).as_str()),
-        None => {}
-    }
-    push_field(&mut out, "token_sha256", hex_encode(&credential.token_sha256).as_str());
-    out.push('}');
-    out
+/// The file's text for `credential`, without the final line feed: its object
+/// (`js.json_value`) printed by exo_json_rt, byte for byte what the reference writes.
+/// For a credential whose ids are credential ids and whose times are of the years 0 to
+/// 9999, the text is the object's and reads back as that object (`json`).
+pub fn to_json(credential: &Credential) -> String
+    ensures json { js.Writable credential.now → js.JsonOf credential.now result }
+{
+    let mut map = Map::new();
+    let _ = map.insert("v", Value::Number(Number::from(1u64)));
+    put_text(&mut map, "id", credential.id.clone());
+    put_text(&mut map, "chain", credential.chain.text());
+    put_text(&mut map, "created", format_rfc3339(credential.created));
+    put_time(&mut map, "expires", credential.expires);
+    put_parent(&mut map, "parent", &credential.parent);
+    put_time(&mut map, "revoked", credential.revoked);
+    put_text(&mut map, "token_sha256", hex_encode(&credential.token_sha256));
+    to_string(&Value::Object(map))
 }
 
 /// What the reader returns: a value, or why the text is not a credential file.
@@ -525,8 +505,116 @@ fn optional_time(field: Option<Option<String>>) -> Parsed<Option<i64>> {
 }
 
 /// The credential a file's text holds, or why it is not one. Its id, and its parent's
-/// if it names one, are credential ids ([`is_id`]), and so safe file names.
+/// if it names one, are credential ids ([`is_id`]), and so safe file names. It reads back
+/// what [`to_json`] writes (`round_trip`): the text of a credential whose ids are
+/// credential ids and whose times are of the years 0 to 9999 gives that credential.
 pub fn from_json(text: &str) -> Parsed<Credential>
+    ensures id { (c : types.credential-Credential) → result ≡ Ok c → tk.is_id c.id ≡ true }
+    ensures parent {
+        (c : types.credential-Credential) (p : List ℕ) → result ≡ Ok c → c.parent ≡ Some p → tk.is_id p ≡ true
+    }
+    ensures round_trip { (c : types.credential-Credential) → js.Writable c → js.JsonOf c text.now → result ≡ Ok c }
+{
+    match read_written(text) {
+        Some(credential) => Ok(credential),
+        None => read_any(text),
+    }
+}
+
+/// The string at `key` of a credential's object, if there is one.
+fn text_at(map: &Map, key: &str) -> Option<String>
+    ensures { (s : List ℕ) → json.lookup map.now key.now ≡ Some (js.text_value s) → result ≡ Some s }
+{
+    match map.get(key) {
+        Some(Value::String(s)) => Some(s.clone()),
+        _ => None,
+    }
+}
+
+/// The time at `key` of a credential's object: `Some(None)` when there is no `key`,
+/// `None` when its value is not a time's text.
+fn time_at(map: &Map, key: &str) -> Option<Option<i64>>
+    ensures absent { json.lookup map.now key.now ≡ None → result ≡ Some None }
+    ensures present {
+        (t : ℤ) → json.lookup map.now key.now ≡ Some (js.time_value t) → js.Stamped t → result ≡ Some (Some t)
+    }
+{
+    match map.get(key) {
+        None => Some(None),
+        Some(Value::String(s)) => match parse_rfc3339(s.as_str()) {
+            Some(at) => Some(Some(at)),
+            None => None,
+        },
+        Some(_) => None,
+    }
+}
+
+/// The parent at `key` of a credential's object: `Some(None)` when there is no `key`,
+/// `None` when its value is not a credential id.
+fn parent_at(map: &Map, key: &str) -> Option<Option<String>>
+    ensures absent { json.lookup map.now key.now ≡ None → result ≡ Some None }
+    ensures present {
+        (p : List ℕ) → json.lookup map.now key.now ≡ Some (js.text_value p) → tk.is_id p ≡ true → result ≡ Some (Some p)
+    }
+    ensures is_id { (p : List ℕ) → result ≡ Some (Some p) → tk.is_id p ≡ true }
+{
+    match map.get(key) {
+        None => Some(None),
+        Some(Value::String(s)) => {
+            if is_id(s.as_str()) {
+                Some(Some(s.clone()))
+            } else {
+                None
+            }
+        }
+        Some(_) => None,
+    }
+}
+
+/// The credential of a text that is exactly what [`to_json`] writes for it, read with
+/// exo_json_rt's `parse`; `None` for any other text. Every field is read as `from_json`
+/// reads it (ids that are credential ids, a chain, RFC 3339 times, 64 hex digits), and
+/// then the text must be `to_json` of the credential, which leaves out a text with other
+/// spacing, escapes, key order, keys or a `v` other than 1.
+fn read_written(text: &str) -> Option<Credential>
+    ensures id { (c : types.credential-Credential) → result ≡ Some c → tk.is_id c.id ≡ true }
+    ensures parent {
+        (c : types.credential-Credential) (p : List ℕ) → result ≡ Some c → c.parent ≡ Some p → tk.is_id p ≡ true
+    }
+    ensures round_trip { (c : types.credential-Credential) → js.Writable c → js.JsonOf c text.now → result ≡ Some c }
+{
+    let value = match parse(text) {
+        Ok(value) => value,
+        Err(_) => return None,
+    };
+    let map = match value.as_object() {
+        Some(map) => map,
+        None => return None,
+    };
+    let id = text_at(map, "id")?;
+    if !is_id(id.as_str()) {
+        return None;
+    }
+    let chain = match Chain::parse(text_at(map, "chain")?.as_str()) {
+        Ok(chain) => chain,
+        Err(_) => return None,
+    };
+    let created = parse_rfc3339(text_at(map, "created")?.as_str())?;
+    let expires = time_at(map, "expires")?;
+    let parent = parent_at(map, "parent")?;
+    let revoked = time_at(map, "revoked")?;
+    let token_sha256: [u8; 32] = hex_decode_array::<32>(text_at(map, "token_sha256")?.as_str())?;
+    let credential = Credential { id, chain, created, expires, revoked, parent, token_sha256 };
+    if to_json(&credential).as_str() == text {
+        Some(credential)
+    } else {
+        None
+    }
+}
+
+/// The reader of the reference's shape: the credential a text holds, or the reference's
+/// reason why it is not one.
+fn read_any(text: &str) -> Parsed<Credential>
     ensures id { (c : types.credential-Credential) → result ≡ Ok c → tk.is_id c.id ≡ true }
     ensures parent {
         (c : types.credential-Credential) (p : List ℕ) → result ≡ Ok c → c.parent ≡ Some p → tk.is_id p ≡ true
@@ -567,4 +655,55 @@ pub fn from_json(text: &str) -> Parsed<Credential>
     let expires = optional_time(expires)?;
     let revoked = optional_time(revoked)?;
     Ok(Credential { id, chain, created, expires, revoked, parent, token_sha256 })
+}
+
+/// Whether `credential` is one that [`json_round_trip`] covers: its ids are credential
+/// ids and its times are of the years 0 to 9999 (`js.Writable`).
+pub(crate) fn writable(credential: &Credential) -> bool
+    ensures { result ≡ true → js.Writable credential.now }
+{
+    if !is_id(credential.id.as_str()) {
+        return false;
+    }
+    if !parent_is_id(&credential.parent) {
+        return false;
+    }
+    in_years(credential.created) && maybe_in_years(credential.expires) && maybe_in_years(credential.revoked)
+}
+
+/// Whether a parent, if there is one, is a credential id.
+fn parent_is_id(parent: &Option<String>) -> bool
+    ensures { result ≡ true → js.opt_holds (λ p. tk.is_id p ≡ true) parent.now }
+{
+    match parent {
+        Some(p) => is_id(p.as_str()),
+        None => true,
+    }
+}
+
+/// Whether `t` is a time of the years 0 to 9999.
+fn in_years(t: i64) -> bool
+    ensures { result ≡ true → time.in_years t }
+{
+    -62_167_219_200 <= t && t <= 253_402_300_799
+}
+
+/// Whether a time, if there is one, is of the years 0 to 9999.
+fn maybe_in_years(t: Option<i64>) -> bool
+    ensures { result ≡ true → js.opt_holds time.in_years t }
+{
+    match t {
+        Some(t) => in_years(t),
+        None => true,
+    }
+}
+
+/// [`from_json`] of [`to_json`]: the credential again, for every credential whose ids
+/// are credential ids and whose times are of the years 0 to 9999. A function that its
+/// contract makes a theorem: the build proves that it returns `Ok` of the credential.
+pub(crate) fn json_round_trip(credential: &Credential) -> Parsed<Credential>
+    requires { js.Writable credential.now }
+    ensures { result ≡ Ok credential.now }
+{
+    from_json(to_json(credential).as_str())
 }

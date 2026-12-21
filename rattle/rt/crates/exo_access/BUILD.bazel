@@ -11,6 +11,7 @@ rattle_library(
     visibility = ["//visibility:public"],
     deps = [
         "//rt/crates/exo_hash:exo_hash_rt",
+        "//rt/crates/exo_json:exo_json_rt",
         "@rattle//library/std",
     ],
 )

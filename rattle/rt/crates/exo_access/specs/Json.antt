@@ -1,0 +1,85 @@
+-- The JSON object of a credential file, as `stored::to_json` builds it before printing it
+-- with exo_json_rt, and what a text must be for `from_json` to read the credential back.
+
+from RattleGenerated.Prelude use List, Option, None, Some, ℕ, ℤ, true, [], ◌∷◌, ◌++◌, ⊤, ◌≡◌, ◌≤◌
+from text.TextBytes use bytes
+from Rattle.exo_json_rt.types use value-Value as Value, Object, String as Text, Number as Numeric, Pos
+from Rattle.exo_json_rt.specs use map_of, inserted, Shows, Fits, Parses
+from Rattle.exo_json_rt.types use map-Map as Map
+from Rattle.exo_hash_rt.specs.Hex use unhex_exact
+from Rattle.exo_access_rt.types use credential-Credential as Credential
+from Rattle.exo_access_rt.specs.Time use rfc_text, in_years, Stamp
+from Rattle.exo_access_rt.specs.Texts use chain_text
+from Rattle.exo_access_rt.specs.Token use is_id, hex
+from Rattle.exo_access_rt.specs.Access use IsChain
+
+-- One item for a value, none for no value.
+abbrev pub maybe : {A B : Type 0} → Option A → (A → B) → List B
+maybe None _ = []
+maybe (Some a) f = [ f a ]
+
+-- What holds of a value, if there is one.
+abbrev pub opt_holds : {A : Type 0} → (A → Type 0) → Option A → Type 0
+opt_holds _ None = ⊤
+opt_holds holds (Some a) = holds a
+
+-- A string as a JSON value.
+abbrev pub text_value : List ℕ → Value
+text_value s = Text s
+
+-- The value of an optional field, if it has one.
+abbrev pub opt_value : {A : Type 0} → (A → Value) → Option A → Option Value
+opt_value _ None = None
+opt_value f (Some a) = Some (f a)
+
+-- A map with an optional field set, if it has a value.
+abbrev pub put_opt : Map → List ℕ → Option Value → Map
+put_opt map _ None = map
+put_opt map key (Some value) = inserted map key value
+
+-- A time as the file writes it.
+abbrev pub time_value : ℤ → Value
+time_value t = Text (rfc_text t)
+
+-- The keys of a credential's object, in the file's order: `expires`, `parent` and
+-- `revoked` only when they have a value.
+abbrev pub json_keys : Credential → List (List ℕ)
+json_keys c =
+    [ bytes "v", bytes "id", bytes "chain", bytes "created" ] ++ maybe c.expires (λ _. bytes "expires")
+      ++ maybe c.parent (λ _. bytes "parent") ++ maybe c.revoked (λ _. bytes "revoked") ++ [ bytes "token_sha256" ]
+
+-- The values, key by key: `v` is the number 1, the rest are strings.
+abbrev pub json_values : Credential → List Value
+json_values c =
+    [ Numeric (record { repr = Pos 1 }), Text c.id, Text (chain_text c.chain.ids), time_value c.created ]
+      ++ maybe c.expires time_value ++ maybe c.parent (λ p. Text p) ++ maybe c.revoked time_value
+      ++ [ Text (hex c.token_sha256) ]
+
+abbrev pub json_value : Credential → Value
+json_value c = Object (map_of (json_keys c) (json_values c))
+
+-- A credential whose file reads back: its id and its parent's are credential ids, and
+-- its times are of the years 0 to 9999 (`format_rfc3339` writes no other time that
+-- `parse_rfc3339` reads).
+abbrev pub Writable : Credential → Type 0
+Writable c =
+    (is_id c.id ≡ true) × opt_holds (λ p. is_id p ≡ true) c.parent × in_years c.created
+      × opt_holds in_years c.expires × opt_holds in_years c.revoked
+
+-- A time's text is its stamp, which `parse_rfc3339` reads back.
+abbrev pub Stamped : ℤ → Type 0
+Stamped t = Stamp t (rfc_text t)
+
+-- The hash's hex digits read back as the hash: 32 bytes.
+abbrev pub Hashed : List ℕ → Type 0
+Hashed hash = unhex_exact 32 (hex hash) ≡ Some hash
+
+-- What `to_json` says of its text, and what `from_json` needs of a text to read the
+-- credential back: the text is the compact JSON of the credential's object, which
+-- exo_json_rt's `parse` reads (`Fits`) as that object and nothing else; the chain is a
+-- chain; the times' texts are their stamps; the hash's hex reads back as the hash.
+abbrev pub JsonOf : Credential → List ℕ → Type 0
+JsonOf c text =
+    Shows (json_value c) text × Fits text 127 × ((w : Value) → Parses text w → w ≡ json_value c)
+      × IsChain c.chain.ids × Stamped c.created × opt_holds Stamped c.expires × opt_holds Stamped c.revoked
+      × Hashed c.token_sha256
