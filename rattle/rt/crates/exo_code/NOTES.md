@@ -12,9 +12,14 @@ target and the crate are both named `exo_code_rt`.
 | `//rust/crates/exo_syntax` | `extract`, `ExtractOptions`, the route helpers | **twin**: `exo_syntax_rt` is still in flight |
 
 `exo_text` is not a direct dependency. `classify` uses the standard library's
-`core::str::from_utf8`. `exo_regex` is reached only through `exo_syntax`. Once
-`exo_syntax_rt` merges, switch the last dependency and move the code listed under
-"Open goals" to plain Rattle.
+`core::str::from_utf8`. `exo_regex` is reached only through `exo_syntax`.
+
+On main as of 2026-12-21 (after PR 133), `exo_syntax_rt` has the route helpers, the
+rows and `extract`. Its `extract` still returns `Unsupported` for five of the eleven
+languages, and it has no manifest readers. The pipeline needs every language and
+every manifest format to give the twin's records, so this crate stays on the twin.
+Once `exo_syntax_rt` covers them, switch the last dependency and move the code listed
+under "Open goals" to plain Rattle.
 
 The differential tests link `//rust/crates/exo_code`, `//rust/crates/exo_git` and
 `//rust/crates/exo_graph` through `test_deps`.
