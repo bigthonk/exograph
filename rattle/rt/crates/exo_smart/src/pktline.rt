@@ -160,6 +160,18 @@ fn protocol(why: &str) -> FetchError {
     FetchError::Protocol(why.to_string())
 }
 
+/// Whether a read was interrupted (`ErrorKind::Interrupted`), and so is worth making
+/// again. Such an error's number is 4, which std's `Received` asks of a retried read.
+#[total]
+fn interrupted(e: &std::io::Error) -> bool
+    ensures { result ≡ true → e.now ≡ 4 }
+{
+    match e.kind() {
+        ErrorKind::Interrupted => true,
+        _ => false,
+    }
+}
+
 /// What four length bytes announce, as `decode_head` reads them.
 #[total]
 fn head_of_bytes(head: &[u8; 4]) -> Result<Head, HeadError>
@@ -177,10 +189,13 @@ impl<R: Read + Drop> PktReader<R> {
     /// Fills `buf` from the stream. A reader that claims more bytes than it was lent
     /// is an error here (the twin would panic on the slice). Total: each read either
     /// fills more of `buf`, ends the call, or is one of at most `MAX_INTERRUPTS`
-    /// interrupted reads.
+    /// interrupted reads. `read`: once it is full, the stream's reads gave `buf`.
     #[total]
     fn fill(&mut self, buf: &mut [u8]) -> Result<(), FetchError>
         ensures { length buf.new ≡ length buf.old }
+        ensures read {
+            result ≡ Ok tt → specs.ReadsGave R-Read.read_gives self.old.inner buf.new self.new.inner
+        }
     {
         let mut got: usize = 0;
         let mut interrupts: u32 = 0;
@@ -195,7 +210,7 @@ impl<R: Read + Drop> PktReader<R> {
                     got += n;
                 }
                 Err(e) => {
-                    if e.kind() != ErrorKind::Interrupted || interrupts >= MAX_INTERRUPTS {
+                    if !interrupted(&e) || interrupts >= MAX_INTERRUPTS {
                         return Err(FetchError::Io(e));
                     }
                     interrupts += 1;
@@ -210,11 +225,23 @@ impl<R: Read + Drop> PktReader<R> {
     /// `framed` is the byte framing: the line returned is the one `split_pkt` finds at
     /// the start of its own bytes, the four length bytes kept in `head` followed by its
     /// data, and those bytes are exactly that line.
+    ///
+    /// `read` is where those bytes came from: the stream's reads gave them, in order,
+    /// and nothing else (std's `Received`, through `specs.ReadsGave`). `ended`: at a
+    /// clean end the reads gave nothing and the last read, with room, returned 0.
     #[total]
     pub fn next(&mut self) -> Result<Option<Pkt>, FetchError>
         ensures bounded { (d : List ℕ) → result ≡ Ok (Some (types.Data d)) → length d ≤ 65516 }
         ensures framed {
             (p : types.pktline-Pkt) → result ≡ Ok (Some p) → specs.Framed self.new.head p
+        }
+        ensures read {
+            (p : types.pktline-Pkt) → result ≡ Ok (Some p)
+                → specs.ReadsGave R-Read.read_gives self.old.inner (specs.frame_of self.new.head p)
+                    self.new.inner
+        }
+        ensures ended {
+            result ≡ Ok None → specs.ReadsEnded R-Read.read_gives self.old.inner self.new.inner
         }
     {
         let mut head = [0u8; 4];
@@ -224,7 +251,7 @@ impl<R: Read + Drop> PktReader<R> {
                 Ok(0) => return Ok(None),
                 Ok(_) => break,
                 Err(e) => {
-                    if e.kind() != ErrorKind::Interrupted || interrupts >= MAX_INTERRUPTS {
+                    if !interrupted(&e) || interrupts >= MAX_INTERRUPTS {
                         return Err(FetchError::Io(e));
                     }
                     interrupts += 1;
@@ -250,12 +277,17 @@ impl<R: Read + Drop> PktReader<R> {
         Ok(Some(line))
     }
 
-    /// The next pkt-line, which must be there. Framed as `next` says.
+    /// The next pkt-line, which must be there. Framed and read as `next` says.
     #[total]
     pub fn expect(&mut self) -> Result<Pkt, FetchError>
         ensures bounded { (d : List ℕ) → result ≡ Ok (types.Data d) → length d ≤ 65516 }
         ensures framed {
             (p : types.pktline-Pkt) → result ≡ Ok p → specs.Framed self.new.head p
+        }
+        ensures read {
+            (p : types.pktline-Pkt) → result ≡ Ok p
+                → specs.ReadsGave R-Read.read_gives self.old.inner (specs.frame_of self.new.head p)
+                    self.new.inner
         }
     {
         match self.next()? {

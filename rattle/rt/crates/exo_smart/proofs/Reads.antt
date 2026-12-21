@@ -1,0 +1,171 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Reads ⦃this_target : ThisTarget⦄ where
+
+-- What `PktReader` takes from its stream (`specs.ReadsGave`, `specs.ReadsEnded`).
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    List, Ok, Err, [], drop, length, take, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≤◌, inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌
+from Rattle.std.contracts use string-String-read-Hidden
+from Rattle.std.specs.System.Io.Streams use Delivers, GoesOn, Received, count_in, no_step, one_more
+from Rattle.std.specs.Lemmas.Streams use joined_steps
+from Rattle.exo_smart_rt.specs use ReadsEnded, frame_of
+from Rattle.exo_smart_rt.crate.needs use
+    pktline-impl-PktReader-R-next-first-init-goal, pktline-impl-PktReader-R-next-first-preserved-goal,
+    pktline-impl-PktReader-R-next-returns-in_0-clause-ended-goal,
+    pktline-impl-PktReader-R-next-returns-clause-read-goal,
+    pktline-impl-PktReader-R-fill-bytes-init-goal, pktline-impl-PktReader-R-fill-bytes-preserved-goal,
+    pktline-impl-PktReader-R-fill-returns-clause-read-goal
+
+-- ---- Lists
+
+pub take-whole : (a b : List ℕ) (n : ℕ) → length a ≡ n → take n (a ++ b) ≡ a
+take-whole [] b zero e = refl
+take-whole [] b (suc n) e = absurd (omega (e))
+take-whole (x ∷ a) b zero e = absurd (omega (e))
+take-whole (x ∷ a) b (suc n) e = grind (take-whole a b n (omega (e)))
+
+pub take-more : (a b : List ℕ) (n k : ℕ) → length a ≡ n → take (n + k) (a ++ b) ≡ a ++ take k b
+take-more [] b zero k e = grind
+take-more [] b (suc n) k e = absurd (omega (e))
+take-more (x ∷ a) b zero k e = absurd (omega (e))
+take-more (x ∷ a) b (suc n) k e = grind (take-more a b n k (omega (e)))
+
+pub length-take-le : (n : ℕ) (a : List ℕ) → n ≤ length a → length (take n a) ≡ n
+length-take-le zero a h = refl
+length-take-le (suc n) [] h = absurd (omega (h))
+length-take-le (suc n) (x ∷ a) h = grind (length-take-le n a (omega (h)))
+
+pub take-all : (n : ℕ) (a : List ℕ) → length a ≤ n → take n a ≡ a
+take-all zero [] h = refl
+take-all zero (x ∷ a) h = absurd (omega (h))
+take-all (suc n) [] h = refl
+take-all (suc n) (x ∷ a) h = grind (take-all n a (omega (h)))
+
+pub append-nil : (a : List ℕ) → a ++ [] ≡ a
+append-nil [] = refl
+append-nil (x ∷ a) = ap (λ t. x ∷ t) (append-nil a)
+
+-- ---- fill
+
+pub pktline-impl-PktReader-R-fill-bytes-init {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → pktline-impl-PktReader-R-fill-bytes-init-goal {𝓁}
+pktline-impl-PktReader-R-fill-bytes-init generics known = (omega, refl, omega, no_step)
+
+pub pktline-impl-PktReader-R-fill-bytes-preserved {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → pktline-impl-PktReader-R-fill-bytes-preserved-goal {𝓁}
+pktline-impl-PktReader-R-fill-bytes-preserved generics known =
+  let G = generics.R-Read.read_gives in
+  let inv = known.bytes.invariant in
+  let buf = known.bytes.buf in
+  let g = known.bytes.got in
+  let new = known.borrow.new in
+  let lends = known.index.ensures.value in
+  let whole : known.borrow-index.new ≡ take g buf ++ new = grind (lends, known.end-value) in
+  let tg : length (take g buf) ≡ g = length-take-le g buf inv.0 in
+  let len' : length known.borrow-index.new ≡ length buf = known.borrow-index.length in
+  elim known.match-read.branch [
+    inl w ↦
+      let n = w.in-Ok.field-0 in
+      let goes : GoesOn known.read.result = subst GoesOn (sym w.in-Ok.is) (grind (w.in_default.is)) in
+      let step : Delivers G known.bytes.self-inner (take n new) known.borrow-read.new =
+        (known.index.result.old, new, known.read.result, known.read.ensures.value, goes,
+          ap (λ r. take (count_in r) new) (sym w.in-Ok.is)) in
+      let now : take (g + n) known.borrow-index.new ≡ take g buf ++ take n new =
+        ap (take (g + n)) whole ∙ take-more (take g buf) new g n tg in
+      let out : Received G known.args.self.old.inner (take (g + n) known.borrow-index.new) known.borrow-read.new =
+        one_more (take g buf) (take n new) known.bytes.self-inner inv.3 step now in
+      grind (out, w.got.is, w.got-is, w.interrupts-is, inv.0, inv.1, inv.2, len', w.if-n-room.is)
+  | inr w ↦
+      let four : w.in-Err.field-0 ≡ 4 = w.interrupted.ensures.value w.if-not-interrupted.is in
+      let goes : GoesOn known.read.result = subst GoesOn (sym w.in-Err.is) four in
+      let step : Delivers G known.bytes.self-inner [] known.borrow-read.new =
+        (known.index.result.old, new, known.read.result, known.read.ensures.value, goes,
+          ap (λ r. take (count_in r) new) (sym w.in-Err.is)) in
+      let now : take g known.borrow-index.new ≡ take g buf ++ [] =
+        ap (take g) whole ∙ take-whole (take g buf) new g tg ∙ sym (append-nil (take g buf)) in
+      let out : Received G known.args.self.old.inner (take g known.borrow-index.new) known.borrow-read.new =
+        one_more (take g buf) [] known.bytes.self-inner inv.3 step now in
+      grind (out, w.interrupts.is, w.if-interrupts-ge1048576.is, w.got-is, w.interrupts-is,
+        inv.0, inv.1, inv.2, len')
+  ]
+
+pub pktline-impl-PktReader-R-fill-returns-clause-read {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → pktline-impl-PktReader-R-fill-returns-clause-read-goal {𝓁}
+pktline-impl-PktReader-R-fill-returns-clause-read generics known ok =
+  let inv = known.bytes.invariant in
+  let all : take known.bytes.got known.bytes.buf ≡ known.bytes.buf =
+    take-all known.bytes.got known.bytes.buf
+      (omega (known.bytes-test.is, known.len.ensures.value)) in
+  grind (inv.3, all, known.end-buf, known.end-self)
+
+-- ---- next
+
+pub pktline-impl-PktReader-R-next-first-init {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → pktline-impl-PktReader-R-next-first-init-goal {𝓁}
+pktline-impl-PktReader-R-next-first-init generics known = (omega, no_step)
+
+pub pktline-impl-PktReader-R-next-first-preserved {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → pktline-impl-PktReader-R-next-first-preserved-goal {𝓁}
+pktline-impl-PktReader-R-next-first-preserved generics known =
+  let G = generics.R-Read.read_gives in
+  let inv = known.first.invariant in
+  let four : known.in-Err.field-0 ≡ 4 = known.interrupted.ensures.value known.if-not-interrupted.is in
+  let goes : GoesOn known.read.result = subst GoesOn (sym known.in-Err.is) four in
+  let step : Delivers G known.first.self-inner [] known.borrow-read.new =
+    (known.index.result.old, known.borrow.new, known.read.result, known.read.ensures.value, goes,
+      ap (λ r. take (count_in r) known.borrow.new) (sym known.in-Err.is)) in
+  (omega (known.interrupts.is, known.if-interrupts-ge1048576.is),
+    one_more [] [] known.first.self-inner inv.1 step refl)
+
+pub pktline-impl-PktReader-R-next-returns-in_0-clause-ended {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → pktline-impl-PktReader-R-next-returns-in_0-clause-ended-goal {𝓁}
+pktline-impl-PktReader-R-next-returns-in_0-clause-ended generics known ok =
+  let G = generics.R-Read.read_gives in
+  let inv = known.first.invariant in
+  let start = known.args.self.old.inner in
+  let lends = known.index.ensures.value in
+  let room : 0 < length known.index.result.old =
+    grind (lends, known.ranges-first.head-length, length-take-le 1 known.first.head) in
+  let zero : known.read.result ≡ Ok 0 = grind (known.in-Ok.is, known.in_0.is) in
+  let last = subst (λ r. G known.first.self-inner known.index.result.old known.borrow.new r known.borrow-read.new)
+    zero known.read.ensures.value in
+  let ended : ReadsEnded G start known.borrow-read.new =
+    (known.first.self-inner, inv.1, (known.index.result.old, known.borrow.new, room, last)) in
+  grind (ended, known.end-self)
+
+pub pktline-impl-PktReader-R-next-returns-clause-read {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → pktline-impl-PktReader-R-next-returns-clause-read-goal {𝓁}
+pktline-impl-PktReader-R-next-returns-clause-read generics known p ok =
+  let G = generics.R-Read.read_gives in
+  let inv = known.first.invariant in
+  let start = known.args.self.old.inner in
+  let one = known.borrow.new in
+  -- The first byte.
+  let lends1 = known.index.ensures.value in
+  let one-len : length one ≡ 1 =
+    grind (known.borrow.length, lends1, known.ranges-first.head-length, length-take-le 1 known.first.head) in
+  let n = known.in-Ok.field-0 in
+  let n-pos : 1 ≤ n = grind (known.in_default.is) in
+  let goes : GoesOn known.read.result = subst GoesOn (sym known.in-Ok.is) (omega (n-pos)) in
+  let first-byte : take n one ≡ one = take-all n one (omega (one-len, n-pos)) in
+  let step : Delivers G known.first.self-inner one known.borrow-read.new =
+    (known.index.result.old, one, known.read.result, known.read.ensures.value, goes,
+      sym first-byte ∙ ap (λ r. take (count_in r) one) (sym known.in-Ok.is)) in
+  let read1 : Received G start one known.borrow-read.new = one_more [] one known.first.self-inner inv.1 step refl in
+  let head1 : known.borrow-index.new ≡ one ++ drop 1 known.first.head =
+    grind (lends1, known.end-value) in
+  -- The other three.
+  let filled = known.fill.ensures.read (grind (known.in_ok-fill.is)) in
+  let rest = known.borrow-2.new in
+  let lends2 = known.index-2.ensures.value in
+  let head2 : known.borrow-index-2.new ≡ one ++ rest =
+    grind (lends2, known.end-value-2, head1, take-whole one (drop 1 known.first.head) 1 one-len) in
+  let read2 : Received G start known.borrow-index-2.new known.borrow-fill.new.inner =
+    subst (λ z. Received G start z known.borrow-fill.new.inner) (sym head2) (joined_steps read1 filled) in
+  let line : known.match-h.line ≡ p = grind (ok) in
+  let kept : known.borrow-index-2.new ≡ known.args.self.new.head = sym (ap (λ s. s.head) known.end-self) in
+  subst (λ h. Received G start (frame_of h p) known.args.self.new.inner) kept
+  (subst (λ q. Received G start (frame_of known.borrow-index-2.new q) known.args.self.new.inner) line
+    (elim known.match-h.branch [
+      inl w ↦ grind (read2, w.line-is, w.self-inner-is, known.end-self)
+    | inr (inl w) ↦ grind (read2, w.line-is, w.self-inner-is, known.end-self)
+    | inr (inr (inl w)) ↦ grind (read2, w.line-is, w.self-inner-is, known.end-self)
+    | inr (inr (inr w)) ↦
+        let tail = w.fill-in-HeadData.ensures.read (grind (w.in_ok-fill-2.is)) in
+        grind (joined_steps read2 tail, w.deref_mut.ensures.after, w.line-is, w.self-inner-is, known.end-self)
+    ]))

@@ -40,6 +40,21 @@ the stream readers included.
   `head_for line` and the length `used_of line`, and those bytes are all of it. So a
   data line's length bytes announce exactly its data, and a marker's are 0000, 0001 or
   0002. Data is at most 65516 bytes, bounded before a byte of it is read.
+- **What `PktReader` read.** `next` and `expect` state where a line's bytes came from
+  (`read`, `specs.ReadsGave`, which is std's `Received`): the stream went from its
+  value before the call to its value after through reads that each gave bytes or were
+  interrupted (error 4), and the bytes they gave, in order, are exactly the line's own
+  bytes, `frame_of head line` (the length bytes, then any data). At a clean end
+  (`Ok(None)`, `ended`, `specs.ReadsEnded`) the reads gave nothing and the last one, with
+  room, returned 0. `fill` states the same of the buffer it fills. This is the relation
+  std's own `read_exact` and `read_to_end` state, so std's lemmas apply: for a stream
+  whose `read_gives` names its bytes (an `IsSource`, such as a `&[u8]`), `received`
+  turns it into `stream before ≡ frame_of head line ++ stream after`; for a `&[u8]` the
+  lemmas `slice_gave` and `slice_ended` (in `specs/Reads.antt`, so other crates can use
+  them) state it, and that the slice is empty at a clean end. For a generic stream's
+  default `read_gives` (`⊤`), or `Body`'s count bound, the clauses hold of any states
+  and bytes and say nothing. A small `interrupted` helper (`match` on the kind) states
+  that a retried error is number 4.
 - `pkt` equals the spec `pkt_of` (four lowercase hex digits of the length plus four,
   then the bytes) and `pkt_line` equals `pkt_line_of` (`pkt_of (text ++ "\n")`).
 - `text` is `#[total]`: an accepted line is `without_nl data` (one trailing newline
@@ -222,17 +237,21 @@ counting its interrupted reads (no measure); and, for the `ls-refs` contracts, a
 peeled id kept with its `peeled:` prefix, `ls_refs` sending the request without its
 prefixes, `post` sending to `/info/refs?service=git-upload-pack`, `g` taken as a hex
 digit in `is_oid`, a finished chunked body claiming 2 bytes, and `ls_refs_response`
-allowing `MAX_REFS + 1` refs; and, for `ref_line`'s `exact`, `word_end` stopping at a
+allowing `MAX_REFS + 1` refs; for `ref_line`'s `exact`, `word_end` stopping at a
 tab instead of a space, a symref target cut 7 bytes in (`PEELED.len()`), each attribute
 read from one byte later (`pos + 2`), a target counted one byte long, and `unborm` as
-the unborn id word.
+the unborn id word; and, for `read`, the first byte read into two bytes of the head,
+`fill` reading into the start of its buffer every time, `interrupted` true for every
+kind, and a spec end read that returned 1.
 
 ## Open goals
 
-- That `PktReader` reads its stream's bytes. A generic `Read` has the default
-  `read_gives` (`λ _ _ _ _ _. ⊤`), so no contract can name the bytes it gave; the
-  framing above is about the bytes the reader kept. A test checks that the reader and
-  `split_pkt` agree.
+- What a generic stream gave `PktReader`. `read` is proved for any `Read`, but a
+  generic `Read` has the default `read_gives` (`λ _ _ _ _ _. ⊤`), and for it `ReadsGave`
+  holds of any states and bytes, so the clause says nothing (nor for `Body`, whose
+  `read_gives` only bounds counts). A `&[u8]` gets the bytes (`slice_gave`); another
+  stream that defines `read_gives` (a `Cursor`) needs its own std `IsSource` first. A
+  test checks that the reader and `split_pkt` agree.
 - The bytes of `sent` and `sink` for a generic `Write` whose `write_all_gives` is the
   default `⊤` (see Library gaps). They are proved for streams that define it, such as
   `Vec<u8>` (`wrote_appends`).
@@ -260,10 +279,10 @@ the unborn id word.
   flags stay set (`fetch_kept`, `ls_refs_kept`).
 - That the refs `ls_refs_response` returns are the response's ref lines, in order (one
   `RemoteRef` per line, with the symref target and peeled id the line names). Each
-  line's part is proved (`ref_line`'s `exact`); the response's clauses still give only
-  the count bound and each ref's shape, not which refs. Stating that needs the bytes
-  `PktReader` reads through its buffer and a relation that chains a stream's reads (as
-  `Wrote` chains writes); that is the next work, in its own changes. The whole parse is
+  line's part is proved (`ref_line`'s `exact`), and so is what `PktReader` read (its
+  `read`, std's `Received`, above); the response's clauses still give only the count
+  bound and each ref's shape, not which refs. What is left is the loop of
+  `ls_refs_response_within` over those two, the next change. The whole parse is
   covered by the differential tests.
 
 ## Differences from the twin
@@ -316,6 +335,10 @@ loopback servers), plus:
   read gives the same lines and body, and one that is always interrupted ends with
   `Interrupted` (pkt-lines and an HTTP response);
 - `locations_and_redaction_agree_on_generated_text` (above);
+- `a_line_takes_its_own_bytes_and_only_interruptions_are_retried`, for `read` and
+  `ended` on a slice stream (each line leaves exactly the bytes after its own, the end
+  none) and for `interrupted` (an interruption on the first byte or in the head is
+  retried, a `ConnectionReset` there is returned at once);
 - `pkt_heads_decode_as_the_spec_says`, `split_pkt_agrees_with_the_reader` and
   `demux_gives_the_band_1_payloads_as_fetch_response_writes_them`, for the contracts'
   functions;
@@ -341,9 +364,9 @@ loopback servers), plus:
 
 ## Size
 
-The library is about 2,880 lines (contracts and comments included), with 766 lines of
-specs and 1,067 of proofs, over the thousand-line guide in `rattle/CONVENTIONS.md`. The
-tests are 2,423 lines (`tests.rt`, `differential.rt`, `vectors.rt`). As the twin's notes say, the clean
+The library is about 2,910 lines (contracts and comments included), with 807 lines of
+specs and 1,245 of proofs, over the thousand-line guide in `rattle/CONVENTIONS.md`. The
+tests are 2,482 lines (`tests.rt`, `differential.rt`, `vectors.rt`). As the twin's notes say, the clean
 split is to move the HTTP client and URLs (`http.rt`, `url.rt`) into a crate of their
 own; `pktline.rt`, `sideband.rt` and `protocol.rt` would stay.
 
