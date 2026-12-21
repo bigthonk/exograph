@@ -934,25 +934,26 @@ fn write_loose(git_dir: &std::path::Path, kind: Kind, body: &[u8]) -> Oid {
     id
 }
 
-/// A tree of regular files. `files` is sorted by name.
+/// A tree of entries. Each row is `(mode, name, id)`, sorted as git sorts a tree.
 #[partial]
 #[unconfined]
-fn tree_bytes(files: &[(&str, Oid)]) -> Vec<u8> {
+fn tree_bytes(files: &[(&[u8], &str, Oid)]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < files.len() {
-        out.extend_from_slice(b"100644 ");
-        out.extend_from_slice(files[i].0.as_bytes());
-        out.push(0);
+        out.extend_from_slice(files[i].0);
+        out.push(b' ');
         out.extend_from_slice(files[i].1.as_bytes());
+        out.push(0);
+        out.extend_from_slice(files[i].2.as_bytes());
         i += 1;
     }
     out
 }
 
-/// A small repository the test owns: two text files that share a search word, a
-/// binary file, and a text file past the text-size limit. Gives the id of `a.rs`,
-/// the id of `b.rs`, and the id of the large file.
+/// A small repository the test owns: text files that share a search word, one of
+/// them under a directory, a binary file, and a text file past the text-size limit.
+/// Gives the id of `a.rs`, the id of `b.rs`, and the id of the large file.
 #[partial]
 #[unconfined]
 fn write_fixture_repo(root: &std::path::Path) -> (Oid, Oid, Oid) {
@@ -961,13 +962,22 @@ fn write_fixture_repo(root: &std::path::Path) -> (Oid, Oid, Oid) {
     std::fs::create_dir_all(git.join("refs").join("heads")).unwrap();
     let a = write_loose(&git, Kind::Blob, b"fn price_lookup() {}\n");
     let b = write_loose(&git, Kind::Blob, b"fn other() { price_lookup(); }\n");
+    let nested = write_loose(&git, Kind::Blob, b"fn nested() { price_lookup(); }\n");
     let bin = write_loose(&git, Kind::Blob, &[0, 1, 2, 0]);
     let big_body = vec![b'x'; (exo_code::DEFAULT_MAX_TEXT_BYTES as usize) + 1];
     let big = write_loose(&git, Kind::Blob, &big_body);
+    let src = write_loose(&git, Kind::Tree, &tree_bytes(&[(b"100644", "c.rs", nested)]));
     let tree = write_loose(
         &git,
         Kind::Tree,
-        &tree_bytes(&[("a.rs", a), ("b.rs", b), ("big.txt", big), ("bin.dat", bin), ("dup.rs", a)]),
+        &tree_bytes(&[
+            (b"100644", "a.rs", a),
+            (b"100644", "b.rs", b),
+            (b"100644", "big.txt", big),
+            (b"100644", "bin.dat", bin),
+            (b"100644", "dup.rs", a),
+            (b"40000", "src", src),
+        ]),
     );
     let commit_body = format!(
         "tree {}\nauthor A <a@example.com> 1 +0000\ncommitter C <c@example.com> 1 +0000\n\nfixture\n",
@@ -1001,7 +1011,7 @@ fn repo_search_of_a_checkout_agrees() {
     let mut ours = open_search(&root, "HEAD", "example.test/fixture", &ours_dir).unwrap();
     let mut twin = exo_search::open_search(&root, "HEAD", "example.test/fixture", &twin_dir).unwrap();
     same_build_stats(&ours.built, &twin.built);
-    assert!(ours.built.added == 2, "two distinct text contents");
+    assert!(ours.built.added == 3, "three distinct text contents");
     assert!(ours.built.not_text == 2, "the binary and the oversized file");
     assert!(ours.source.cached_bytes() == twin.source.cached_bytes());
     assert!(ours.source.cached_bytes() > 0, "opening reads the text contents into the cache");
@@ -1012,12 +1022,16 @@ fn repo_search_of_a_checkout_agrees() {
     assert!(ours_debug.contains(&format!("{:?}", ours.built)), "RepoSearch debug holds the build");
     assert!(format!("{:?}", ours.built) == format!("{:?}", twin.built), "build debug");
     assert!(ours.index.commit == twin.index.commit);
+    assert!(ours.index.repo == twin.index.repo);
+    assert!(ours.index.inputs == twin.index.inputs, "commit inputs");
+    assert!(ours.index.graph == twin.index.graph, "commit graph");
+    assert!(ours.index.graph.is_some(), "the fixture builds a graph");
 
     let request = Request::new(pattern("price_lookup", SearchMode::Literal, false));
     let answer = search(&mut ours.index, &mut ours.source, &request);
     let twin_answer = exo_search::search(&mut twin.index, &mut twin.source, &twin_request(&request));
     same_result(&answer, &twin_answer, "fixture search");
-    assert!(answer.as_ref().unwrap().total >= 2, "both text files hold the word");
+    assert!(answer.as_ref().unwrap().total >= 3, "the text files, including the nested one, hold the word");
     assert!(ours.source.cached_bytes() == twin.source.cached_bytes());
     assert!(ours.source.size(&a).unwrap() == twin.source.size(&a).unwrap());
     assert!(ours.source.read(&a).unwrap() == twin.source.read(&a).unwrap());
@@ -1050,6 +1064,8 @@ fn repo_search_of_a_checkout_agrees() {
     let saved = std::fs::read(&object).unwrap();
     std::fs::remove_file(&object).unwrap();
     assert!(tight.size(&a).unwrap() == a_len && twin_tight.size(&a).unwrap() == a_len, "size from the cache");
+    assert!(tight.read(&a).unwrap() == b"fn price_lookup() {}\n", "read from the cache");
+    assert!(twin_tight.read(&a).unwrap() == b"fn price_lookup() {}\n", "twin read from the cache");
     let mut fresh = RepoSource::new(Repo::open(&root).unwrap(), 0);
     let mut twin_fresh = exo_search::RepoSource::new(Repo::open(&root).unwrap(), 0);
     assert!(fresh.size(&a).is_err() && twin_fresh.size(&a).is_err(), "without the object and without the cache");

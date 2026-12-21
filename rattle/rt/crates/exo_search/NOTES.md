@@ -142,7 +142,10 @@ All give the same results on the same inputs; the differential tests check it.
 
 - 33 tests ported from the twin (`tests/fixture.rt`, `tests/matcher.rt`,
   `tests/owed.rt`, `tests/glob.rt`, with `tests/testkit.rt`), run against this crate,
-  including `the_index_directory_follows_commits`.
+  including `the_index_directory_follows_commits`. The twin's cargo-only
+  `tests/repo.rs` (`this_repository_at_head`) is not ported: it finds the checkout
+  from `CARGO_MANIFEST_DIR`, and a bazel test runs in the runfiles tree, which has
+  no `.git`. The differential test below writes its own repository instead.
 - 15 differential tests (`tests/differential.rt`) that run the same inputs through this
   crate and through `//rust/crates/exo_search` (`test_deps`) and compare every field of
   every result and error:
@@ -185,17 +188,22 @@ All give the same results on the same inputs; the differential tests check it.
     objects, stored zlib) and opens it. `open_search` and `RepoSource` agree on every
     field of the build, the cache, a cleared cache, and a search of HEAD. The twin's
     `RepoSearch` has no `Debug`; this crate's hand-written one names the struct and
-    writes `index` and `built`. The cache keeps nothing at budget 0 and stops when
-    the budget is full. A content past `DEFAULT_MAX_TEXT_BYTES` is read through a
-    source whose budget still has room, and it is not kept. After a kept content's
-    object file is removed, `size` still answers from the cache, and a fresh source
-    cannot size that id. An unknown revision and a commit the repository does not
-    have fail on both with the same `Display` and `Debug`. A text directory whose
-    `CURRENT` file is not an index fails on both with the same `Display` and `Debug`
-    of the `Index` error. The sum in `checked_add` cannot overflow on contents that
-    fit in memory, so that branch is not reached. A failed assertion aborts the
-    process, so each of these tests first removes leftover directories of an earlier
-    run.
+    writes `index` and `built`. The opened indexes agree on the repository id, the
+    commit inputs and the graph. The repository holds loose objects and one nested
+    tree. It is not a packfile, and no annotated tag is resolved. The cache keeps
+    nothing at budget 0 and stops when the budget is full. A content past
+    `DEFAULT_MAX_TEXT_BYTES` is read through a source whose budget still has room,
+    and it is not kept. After a kept content's object file is removed, `size` and
+    `read` still answer from the cache, and a fresh source cannot size that id. An
+    unknown revision and a commit the repository does not have fail on both with
+    the same `Display` and `Debug`. A text directory whose `CURRENT` file is not an
+    index fails on both with the same `Display` and `Debug` of the `Index` error.
+    These branches are not reached by a test: the sum in `checked_add` cannot
+    overflow on contents that fit in memory; `sync_text_dir` fails its later
+    `index`, `commit` or `merge` only if the directory changes under it; and
+    `open_search` sets `graph` to `None` only when `exo_code::build` fails, which
+    this fixture does not. A failed assertion aborts the process, so each of these
+    tests first removes leftover directories of an earlier run.
   Errors are compared by code, field, message and `Display`.
 
 ## Proof layout
