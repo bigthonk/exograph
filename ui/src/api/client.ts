@@ -1,13 +1,18 @@
 // The one way the UI talks to the server: a typed client over docs/contract/api-v1.json.
 //
 // Every tool is POST /api/<tool> with its arguments as JSON, answered with the tool's
-// result, or with the error body of contract 3.3 and the HTTP status of its code. The
-// caller is whoever the token names; nothing the UI sends can change that.
+// result, or with the error body of contract 3.3 and the HTTP status of its code. A read
+// route of the views (GET /api/graph, GET /api/review) takes its query in the query
+// string and answers the same way. The caller is whoever the token names; nothing the UI
+// sends can change that.
 
 import {
   ROUTES,
   type ErrorBody,
   type ErrorCode,
+  type GetQuery,
+  type GetResult,
+  type GetRouteName,
   type Session,
   type ToolArgs,
   type ToolName,
@@ -74,6 +79,30 @@ export interface ApiClient {
     args: ToolArgs[K],
     options?: CallOptions,
   ): Promise<ToolResult[K]>;
+  /** GET /api/<route>?<query>: a read route of the views. */
+  get<K extends GetRouteName>(
+    route: K,
+    query?: GetQuery[K],
+    options?: CallOptions,
+  ): Promise<GetResult[K]>;
+}
+
+/**
+ * A query as its query string: each parameter that has a value, percent-encoded, in the
+ * order given; '' when none has. The server refuses an empty or repeated parameter, so
+ * neither is sent.
+ */
+export function queryString(query: object | undefined): string {
+  const params = new URLSearchParams();
+  for (const [name, value] of Object.entries(query ?? {})) {
+    if (value === undefined || value === null || value === '') continue;
+    if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') {
+      throw new TypeError(`query parameter ${name} is not a string or a number`);
+    }
+    params.set(name, String(value));
+  }
+  const text = params.toString();
+  return text ? `?${text}` : '';
 }
 
 function isErrorBody(value: unknown): value is ErrorBody {
@@ -152,5 +181,12 @@ export function createClient(options: ClientOptions): ApiClient {
     session: async (call) => (await request('GET', ROUTES.session, undefined, call)) as Session,
     call: async (tool, args, call) =>
       (await request('POST', ROUTES[tool], args, call)) as ToolResult[typeof tool],
+    get: async (route, query, call) =>
+      (await request(
+        'GET',
+        ROUTES[route] + queryString(query),
+        undefined,
+        call,
+      )) as GetResult[typeof route],
   };
 }

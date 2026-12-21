@@ -233,9 +233,16 @@ for (const tool of tools) {
   );
 }
 
+// The read routes: GET with the parameters of their `query` type in the query string.
+const reads = Object.keys(apiV1.routes).filter((r) => apiV1.routes[r].query);
+const queryTypes = new Set(
+  reads.map((r) => answerRef(apiV1.routes[r].query.$ref, `route ${r} query`)),
+);
+
 out.push('// ---- answers: the $defs of api-v1.json ----\n');
 for (const [name, schema] of Object.entries(apiV1.$defs)) {
-  const answer = name !== 'ErrorCode';
+  // A query is sent, never answered, so it carries no `cut`.
+  const answer = name !== 'ErrorCode' && !queryTypes.has(name);
   out.push(
     `${comment(schema.description)}export type ${name} = ${typeOf(schema, answerRef, answer, `api-v1/$defs/${name}`)};\n`,
   );
@@ -252,6 +259,18 @@ out.push('}\n');
 out.push('/** The answer of each tool. */\nexport interface ToolResult {');
 for (const tool of tools)
   out.push(`  ${tool}: ${answerRef(apiV1.routes[tool].response.$ref, tool)};`);
+out.push('}\n');
+out.push(
+  `/** The read routes of the views, each served at GET /api/<route> with its query in the query string. */\nexport const GET_ROUTES = ${literal(reads)} as const;\n`,
+);
+out.push(
+  '/** One of the read routes. */\nexport type GetRouteName = (typeof GET_ROUTES)[number];\n',
+);
+out.push('/** The query of each read route. */\nexport interface GetQuery {');
+for (const r of reads) out.push(`  ${r}: ${answerRef(apiV1.routes[r].query.$ref, r)};`);
+out.push('}\n');
+out.push('/** The answer of each read route. */\nexport interface GetResult {');
+for (const r of reads) out.push(`  ${r}: ${answerRef(apiV1.routes[r].response.$ref, r)};`);
 out.push('}\n');
 out.push(
   `/** The path of each route. */\nexport const ROUTES = ${literal(
