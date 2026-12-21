@@ -39,11 +39,12 @@ order of steps.
 
 **Ref update and prune: no ref lost or invented.**
 
-- `choose_listed` (total): on `Ok w`, `Perm (specs.wanted tracked listed) w.refs`. `wanted`
-  is every listed ref that is not `HEAD`, lies in `refs/heads/`, `refs/tags/` or
-  `refs/notes/` or is tracked and outside them (`specs.keeps`), and has an object, with its
-  name and id as listed and no peeled id. So the chosen refs are exactly those, each as
-  often as listed: none lost, none invented, and the server's peeled ids never taken.
+- `choose_listed` (total): on `Ok w`, `Perm (specs.wanted tracked listed) w.refs`.
+  `wanted` is every listed ref that is not `HEAD`, lies in `refs/heads/`, `refs/tags/`
+  or `refs/notes/` or is tracked and outside them (`specs.keeps`), and has an object,
+  with its name and id as listed and no peeled id. So the chosen refs are exactly those,
+  each as often as listed: none lost, none invented, and the server's peeled ids never
+  taken.
 - `choose_listed`, `sound`: on `Ok`, every such ref had a name git takes
   (`specs.safe_name`, the twin of `exo_git::is_safe_ref_name`) and a well-formed id
   (`specs.is_oid`), and a detached HEAD a well-formed id (`specs.all_sound`).
@@ -85,7 +86,8 @@ order of steps.
   names (`named`); and it is set in each of those cases (`follows`, `unborn`,
   `detached`).
 - `is_safe_ref_name`, `is_oid`, `keeps`, `needs_own_refspec`, `in_kept_namespace`,
-  `starts_with`, `same`, `compare_names` (total): each equals its twin in `specs/Lib.antt`.
+  `starts_with`, `same`, `compare_names` (total): each equals its twin in
+  `specs/Lib.antt`.
 - `prefixes` (total): `result ≡ specs.prefixes tracked`, the three kept namespaces and
   each tracked name that needs its own refspec and is not already listed.
 - `holds` (total): `result ≡ specs.is_tracked items name`.
@@ -184,10 +186,15 @@ the build fail.
   characters trimmed as `str::trim_end` and `trim_start` trim them, instead of through
   `String::from_utf8_lossy`. The differential tests cover non-ASCII whitespace, bytes that
   are not UTF-8 and a HEAD longer than 256 bytes.
-- The two pack size checks above are new. The fetched pack does not exceed the limit
-  in practice, since `exo_smart_rt` stops there (its contract bounds only the length it
-  returns, so `fetch_objects` checks the sink itself); a merged pack over the limit (only if a pack grew between
-  listing and reading) is not merged, where the twin would write it.
+- The two pack size checks above are new. The fetched pack does not exceed the limit in
+  practice, since `exo_smart_rt` stops there (its contract bounds only the length it
+  returns, so `fetch_objects` checks the sink itself); a merged pack over the limit
+  (only if a pack grew between listing and reading) is not merged, where the twin would
+  write it.
+- `write_pack` refuses an index of more than 4294967295 entries, which the twin does
+  not check. It cannot happen: `index_pack` and `index_merged_pack` bound the count by
+  `Limits::max_objects`, a `u32`; the check is what discharges `idx_bytes`'s
+  requirement.
 - `exo_pack_rt::Oid` is the 20-byte SHA-1 id. `in_indexed` converts a git id with
   `Oid::from_bytes` and treats any other length as absent.
 - `peel` compares `kind != Kind::Tag`. `exo_git_rt::Kind` is a native enum.
@@ -211,35 +218,37 @@ the build fail.
   the recorded clone pack (the signature, the count, the first object, the middle, the
   checksum; and body bytes again with the checksum rewritten, which reaches the zlib,
   size and count checks) and checks that both crates print the same `Display`, setting
-  aside only that doubled `corrupt: `. A git error from opening or reading the mirror is not reached by a
-  differential case: the layout checks refuse a broken mirror before `Repo::open`.
+  aside only that doubled `corrupt: `. A git error from opening or reading the mirror is
+  not reached by a differential case: the layout checks refuse a broken mirror before
+  `Repo::open`.
 
 ## Tests
 
 `bazel test //rt/crates/exo_fetch:exo_fetch_rt_test`: passed.
 
-- 6 ported from the twin's `src/tests.rs` (recorded clone and fetch, cut packs, the choice
-  of refs, `packed-refs`, foreign entries, links and deep refs), and 2 added: `merge_count`
-  and the HEAD text and clone leftover checks.
+- 6 ported from the twin's `src/tests.rs` (recorded clone and fetch, cut packs, the
+  choice of refs, `packed-refs`, foreign entries, links and deep refs), and 2 added:
+  `merge_count` and the HEAD text and clone leftover checks.
 - 11 differential tests against `//rust/crates/exo_fetch` (`src/tests/differential.rt`):
   ref names (every string of up to four pieces over two alphabets, about 44,000) and
-  4,000 generated ids against `exo_git` and `exo_git_rt`'s `Oid::from_hex`; 3,000 generated listings through both `choose`
-  (more than 300 kept and more than 300 refused); 200 generated `packed-refs`; `write_refs` over loose refs and lock files at
-  several depths, and with `packed-refs.lock` already there; a recorded
-  clone and fetch into two mirrors leaving the same files, with cut packs and a pack over
-  the limit failing with the same message; cut clones; 14 corrupt packs (one
-  byte flipped, with and without the checksum rewritten), refused while they are
-  indexed with the same `Display`; 24 HEAD texts and 22 broken
-  layouts (foreign entries, alternates, links, deep refs, the mirror a link or a file)
-  failing with the same message and leaving the same files; clone leftovers; and pack merges at six settings, with a
-  `.keep` and at the budget's edge, leaving the same packs. A scripted server (the
-  recorded capabilities and pack, a made-up `ls-refs`) checks that both crates send the
-  same requests (so the same `ls-refs` prefixes, wants and haves), end the same way and
-  leave the same files for: tracked refs (an exact name taken, a longer name under the
-  same prefix and `refs/pull` dropped, a wrong server-peeled id ignored), a fetch that
-  prunes them, a pack that leaves out a wanted object, four bad listings, a clone of an
-  empty repository (unborn default branch), a detached HEAD in a clone and a fetch, and a
-  HEAD naming a tag.
+  4,000 generated ids against `exo_git` and `exo_git_rt`'s `Oid::from_hex`; 3,000
+  generated listings through both `choose` (more than 300 kept and more than 300
+  refused); 200 generated `packed-refs`; `write_refs` over loose refs and lock files at
+  several depths, and with `packed-refs.lock` already there; a recorded clone and fetch
+  into two mirrors leaving the same files, with cut packs and a pack over the limit
+  failing with the same message; cut clones; 14 corrupt packs (one byte flipped, with
+  and without the checksum rewritten), refused while they are indexed with the same
+  `Display`; 24 HEAD texts and 22 broken layouts (foreign entries, alternates, links,
+  deep refs, the mirror a link or a file) failing with the same message and leaving the
+  same files; clone leftovers; and pack merges at six settings, with a `.keep` and at
+  the budget's edge, leaving the same packs. A scripted server (the recorded
+  capabilities and pack, a made-up `ls-refs`) checks that both crates send the same
+  requests (so the same `ls-refs` prefixes, wants and haves), end the same way and leave
+  the same files for: tracked refs (an exact name taken, a longer name under the same
+  prefix and `refs/pull` dropped, a wrong server-peeled id ignored), a fetch that prunes
+  them, a pack that leaves out a wanted object, four bad listings, a clone of an empty
+  repository (unborn default branch), a detached HEAD in a clone and a fetch, and a HEAD
+  naming a tag.
 
 The twin's cargo-only `tests/git.rs` (system git) is not ported: Rattle's rules read only
 `src/`, and the library cannot start a process.
@@ -262,6 +271,6 @@ The twin's cargo-only `tests/git.rs` (system git) is not ported: Rattle's rules 
 ## Size
 
 The crate is 1,974 lines of library `.rt` (1,601 that are neither blank nor comments),
-302 of spec, 691 of proof and 2,041 of tests. The library is above the thousand
+302 of spec, 689 of proof and 2,041 of tests. The library is above the thousand
 lines `CONVENTIONS.md` asks for. If it grows, split the total core (`names`, `choose`,
 `text`, `merge_count`) from the IO shell.

@@ -13,7 +13,8 @@ from Rattle.exo_fetch_rt.crate.given use
 from Rattle.exo_fetch_rt.specs use
     all_hex, all_digits, all_sound, clone_leftover, has_name, is_oid, is_tracked, lock_part,
     packed_lines, packed_text, prefixes_of, same, scan,
-    starts_with, wanted, sum, id_of, heads, heads_of, fit, name_cmp, ordered, listed_of
+    starts_with, wanted, sum, id_of, heads, heads_of, fit, name_cmp, ordered, listed_of,
+    heads_prefix, tags_prefix, notes_prefix
 from native.List use take, drop
 from std.List use map
 from Rattle.std.contracts use string-String-read-Hidden
@@ -86,10 +87,7 @@ choose-holds = record {
 abbrev pub choose-prefixes {𝓁} : choose-prefixes-given {𝓁, _}
 choose-prefixes = record {
   loop-name = λ now. prefixes_of now.out now.name-iterator ≡ prefixes_of
-    [ [ 114, 101, 102, 115, 47, 104, 101, 97, 100, 115, 47 ],
-      [ 114, 101, 102, 115, 47, 116, 97, 103, 115, 47 ],
-      [ 114, 101, 102, 115, 47, 110, 111, 116, 101, 115, 47 ] ]
-    now.tracked.now;
+    [ heads_prefix, tags_prefix, notes_prefix ] now.tracked.now;
 }
 
 abbrev pub text-packed_refs_text {𝓁} : text-packed_refs_text-given {𝓁, _}
