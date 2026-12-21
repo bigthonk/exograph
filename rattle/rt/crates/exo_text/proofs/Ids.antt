@@ -380,3 +380,20 @@ id_list-nonempty (x ∷ rest) lt =
   let l = length-append (varint x) (gaps x rest) in
   let n = varint-nonempty x in
   omega (l, n)
+
+-- Every id takes a byte at least.
+pub gaps-long : (p : ℕ) (xs : List ℕ) → length xs ≤ length (gaps p xs)
+gaps-long p [] = omega
+gaps-long p (x ∷ rest) =
+  let ih = gaps-long x rest in
+  let l = length-append (varint (x - p - 1)) (gaps x rest) in
+  let n = varint-nonempty (x - p - 1) in
+  omega (ih, l, n)
+
+pub id_list-long : (xs : List ℕ) → length xs ≤ length (id_list xs)
+id_list-long [] = omega
+id_list-long (x ∷ rest) =
+  let ih = gaps-long x rest in
+  let l = length-append (varint x) (gaps x rest) in
+  let n = varint-nonempty x in
+  omega (ih, l, n)

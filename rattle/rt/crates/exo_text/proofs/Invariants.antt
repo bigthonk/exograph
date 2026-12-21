@@ -10,7 +10,7 @@ from Rattle.exo_text_rt.crate.given use
     verify-match_by_line-given
 from Rattle.exo_text_rt.specs.Text use newlines, last_from
 from Rattle.exo_text_rt.specs.Ids use fnv, varint, ascending, gaps, id_list, rd, last_id, fits64, inter, subset
-from Rattle.exo_text_rt.specs.Run use bytes_lt, Entry, TableOf, keys_of, postings_of
+from Rattle.exo_text_rt.specs.Run use bytes_lt, Entry, TableOf, keys_of, postings_of, RunData, Valid, Fits, run_bytes
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
@@ -127,7 +127,8 @@ run-check_data = record {
 
 abbrev pub run-parse_run {𝓁} : run-parse_run-given {𝓁, _}
 run-parse_run = record {
-  loop-i = λ now. now.i ≤ now.table.count;
+  loop-i = λ now. (now.i ≤ now.table.count)
+      × ((d : RunData) → Valid d → Fits d → now.args.bytes.now ≡ run_bytes d → now.entries ≡ take now.i d.entries);
   loop-i-measure = λ now. now.table.count - now.i;
 }
 

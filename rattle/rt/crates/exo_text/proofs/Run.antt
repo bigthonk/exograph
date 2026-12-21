@@ -2,7 +2,8 @@
 
 from Rattle.exo_text_rt.specs.Ids use FNV_OFFSET, FNV_PRIME, fnv, id_list
 from Rattle.exo_text_rt.specs.Run use le_at, le8, les, fields, Header, header_body, header_bytes, HeaderFits, Entry, keys_of,
-    postings_of, table_from, TableOf
+    postings_of, table_from, TableOf, RunData, run_header, run_bytes, Fits
+from Rattle.exo_text_rt.crate.proofs.Ids use id_list-long
 from Rattle.exo_text_rt.types use run-MAGIC
 from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
 from Prim.Native.Nat use suc, zero
@@ -334,3 +335,81 @@ ends-reads es e table keys count i tab found =
       ap (λ x. le_at 8 x table) o2 ∙ ap (le_at 8 (16 * i + 8)) tab.0 ∙ rw (sym z2) r.1 in
   let b = le_at-bound 8 (i * 16 + 8) table (length (postings_of (take (i + 1) es))) second in
   (first, second, omega (b))
+
+-- The `y` in the middle of `x ++ (y ++ z)`.
+pub slice-mid : {A : Type 0} (x y z : List A) → take (length y) (drop (length x) (x ++ (y ++ z))) ≡ y
+slice-mid x y z = ap (take (length y)) (drop_left x (y ++ z)) ∙ take_left y z
+
+-- Where the sections of the bytes of a run lie, and its length.
+pub run-sections : (d : RunData)
+    → (length (run_bytes d) ≡ 112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries
+        + length (keys_of d.entries) + length (postings_of d.entries))
+      × (take (length (id_list d.removed)) (drop 112 (run_bytes d)) ≡ id_list d.removed)
+      × (take (length (id_list d.ids)) (drop (112 + length (id_list d.removed)) (run_bytes d)) ≡ id_list d.ids)
+      × (take (16 * length d.entries) (drop (112 + length (id_list d.removed) + length (id_list d.ids)) (run_bytes d))
+          ≡ table_from 0 0 d.entries)
+      × (take (length (keys_of d.entries))
+          (drop (112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries) (run_bytes d))
+          ≡ keys_of d.entries)
+      × (take (length (postings_of d.entries))
+          (drop (112 + length (id_list d.removed) + length (id_list d.ids) + 16 * length d.entries + length (keys_of d.entries))
+            (run_bytes d))
+          ≡ postings_of d.entries)
+run-sections d =
+  let hb = header_bytes (run_header d) in
+  let r = id_list d.removed in
+  let i = id_list d.ids in
+  let t = table_from 0 0 d.entries in
+  let k = keys_of d.entries in
+  let p = postings_of d.entries in
+  let x = run_bytes d in
+  let lh : length hb ≡ 112 = header_bytes-length (run_header d) in
+  let lt : length t ≡ 16 * length d.entries = table_from-length 0 0 d.entries in
+  let p2 : x ≡ (hb ++ r) ++ (i ++ (t ++ (k ++ p))) = sym (append_assoc hb r (i ++ (t ++ (k ++ p)))) in
+  let p3 : x ≡ ((hb ++ r) ++ i) ++ (t ++ (k ++ p)) = p2 ∙ sym (append_assoc (hb ++ r) i (t ++ (k ++ p))) in
+  let p4 : x ≡ (((hb ++ r) ++ i) ++ t) ++ (k ++ p) = p3 ∙ sym (append_assoc ((hb ++ r) ++ i) t (k ++ p)) in
+  let p5 : x ≡ ((((hb ++ r) ++ i) ++ t) ++ k) ++ (p ++ []) =
+      p4 ∙ sym (append_assoc (((hb ++ r) ++ i) ++ t) k p) ∙ ap (λ l. ((((hb ++ r) ++ i) ++ t) ++ k) ++ l) (sym (append-nil p)) in
+  let l1 = length-append hb r in
+  let l2 = length-append (hb ++ r) i in
+  let l3 = length-append ((hb ++ r) ++ i) t in
+  let l4 = length-append (((hb ++ r) ++ i) ++ t) k in
+  let l5 = length-append ((((hb ++ r) ++ i) ++ t) ++ k) (p ++ []) in
+  let l6 : length (p ++ []) ≡ length p = ap length (append-nil p) in
+  let len : length x ≡ 112 + length r + length i + 16 * length d.entries + length k + length p =
+      let lx = ap length p5 in omega (lx, l1, l2, l3, l4, l5, l6, lh, lt) in
+  let f1 : take (length r) (drop 112 x) ≡ r =
+      ap (λ n. take (length r) (drop n x)) (sym lh) ∙ slice-mid hb r (i ++ (t ++ (k ++ p))) in
+  let o2 : 112 + length r ≡ length (hb ++ r) = omega (l1, lh) in
+  let f2 : take (length i) (drop (112 + length r) x) ≡ i =
+      ap (λ n. take (length i) (drop n x)) o2 ∙ ap (λ y. take (length i) (drop (length (hb ++ r)) y)) p2
+      ∙ slice-mid (hb ++ r) i (t ++ (k ++ p)) in
+  let o3 : 112 + length r + length i ≡ length ((hb ++ r) ++ i) = omega (l1, l2, lh) in
+  let f3 : take (16 * length d.entries) (drop (112 + length r + length i) x) ≡ t =
+      ap (λ n. take (16 * length d.entries) (drop n x)) o3
+      ∙ ap (λ y. take (16 * length d.entries) (drop (length ((hb ++ r) ++ i)) y)) p3
+      ∙ ap (λ m. take m (drop (length ((hb ++ r) ++ i)) (((hb ++ r) ++ i) ++ (t ++ (k ++ p))))) (sym lt)
+      ∙ slice-mid ((hb ++ r) ++ i) t (k ++ p) in
+  let o4 : 112 + length r + length i + 16 * length d.entries ≡ length (((hb ++ r) ++ i) ++ t) = omega (l1, l2, l3, lh, lt) in
+  let f4 : take (length k) (drop (112 + length r + length i + 16 * length d.entries) x) ≡ k =
+      ap (λ n. take (length k) (drop n x)) o4 ∙ ap (λ y. take (length k) (drop (length (((hb ++ r) ++ i) ++ t)) y)) p4
+      ∙ slice-mid (((hb ++ r) ++ i) ++ t) k p in
+  let o5 : 112 + length r + length i + 16 * length d.entries + length k ≡ length ((((hb ++ r) ++ i) ++ t) ++ k) =
+      omega (l1, l2, l3, l4, lh, lt) in
+  let f5 : take (length p) (drop (112 + length r + length i + 16 * length d.entries + length k) x) ≡ p =
+      ap (λ n. take (length p) (drop n x)) o5 ∙ ap (λ y. take (length p) (drop (length ((((hb ++ r) ++ i) ++ t) ++ k)) y)) p5
+      ∙ slice-mid ((((hb ++ r) ++ i) ++ t) ++ k) p [] in
+  (len, f1, f2, f3, f4, f5)
+
+-- The header `encode_run` writes for a run that fits in memory fits its types.
+pub run-header-fits : (d : RunData) → Fits d → length (run_bytes d) < 2 ^ 64 → HeaderFits (run_header d)
+run-header-fits d fits small =
+  let len = (run-sections d).0 in
+  let lr = id_list-long d.removed in
+  let li = id_list-long d.ids in
+  let o : FNV_OFFSET < 2 ^ 64 = omega in
+  ( fits.0, omega (len, small, li), omega (len, small), omega (len, small, lr), omega (len, small), omega (len, small)
+  , omega (len, small), omega (len, small)
+  , fnv-small FNV_OFFSET (id_list d.ids) o, fnv-small FNV_OFFSET (id_list d.removed) o
+  , fnv-small (fnv FNV_OFFSET (table_from 0 0 d.entries)) (keys_of d.entries) (fnv-small FNV_OFFSET (table_from 0 0 d.entries) o)
+  , fnv-small FNV_OFFSET (postings_of d.entries) o )
