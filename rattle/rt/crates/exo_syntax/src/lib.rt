@@ -6,9 +6,9 @@
 //! scanner uses (`text.rt`), the route vocabulary (`route.rt`), signature text
 //! (`signature.rt`), the rows and their kinds (`model.rt`) and the manifest names
 //! (`manifest.rt`); and the scanning: [`extract`], what every language shares
-//! (`out.rt`) and, so far, the Python, Go, Java, C#, C, C++ and Ruby scanners, with what the
-//! languages with brackets share (`brace.rt`). The other scanners, `iface` and the manifest readers
-//! are not ported yet (`NOTES.md`).
+//! (`out.rt`) and, so far, the Python, Go, Java, C#, C, C++, Ruby and Rust scanners,
+//! with what the languages with brackets share (`brace.rt`). The other scanners,
+//! `iface` and the manifest readers are not ported yet (`NOTES.md`).
 //!
 //! | File | Holds |
 //! |---|---|
@@ -27,6 +27,7 @@
 //! | `c_lex.rt`, `c_scan.rt` | C |
 //! | `cpp_scan.rt` | C++, over the tokens of `c_lex.rt` |
 //! | `rb_lex.rt`, `rb_scan.rt` | Ruby, read byte by byte |
+//! | `rust_lex.rt`, `rust_scan.rt`, `rust_type.rt`, `rust_item.rt` | Rust |
 
 #![targets("x86_64-linux")]
 
@@ -49,6 +50,10 @@ mod py_stmt;
 mod rb_lex;
 mod rb_scan;
 mod route;
+mod rust_item;
+mod rust_lex;
+mod rust_scan;
+mod rust_type;
 mod signature;
 mod text;
 
@@ -82,7 +87,7 @@ pub const LANGUAGES: [&str; 11] = ["c", "c_sharp", "cpp", "go", "java", "javascr
 
 /// The languages this crate extracts today. The twin has all eleven; the others are
 /// not ported yet and give [`Error::Unsupported`] here.
-pub const SUPPORTED: [&str; 7] = ["c", "c_sharp", "cpp", "go", "java", "python", "ruby"];
+pub const SUPPORTED: [&str; 8] = ["c", "c_sharp", "cpp", "go", "java", "python", "ruby", "rust"];
 
 /// Extracts the definitions and references of one file content.
 ///
@@ -143,6 +148,8 @@ pub fn extract_capped(language: &str, source: &[u8], max_syms: usize, max_refs: 
         java_scan::scan(out)
     } else if lang == "ruby" {
         rb_scan::scan(out)
+    } else if lang == "rust" {
+        rust_scan::scan(out)
     } else {
         py_scan::scan(&mut out);
         out
