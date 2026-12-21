@@ -6,9 +6,11 @@ pub mod Drift
 pub mod Header
 pub mod Rows
 pub mod Strings
+pub mod Tables
 pub from Bytes use *
 pub from Codec use *
 pub from Drift use *
 pub from Header use *
 pub from Rows use *
 pub from Strings use *
+pub from Tables use *

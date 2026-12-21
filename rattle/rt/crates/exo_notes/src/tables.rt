@@ -1,0 +1,1032 @@
+//! The rows of an index with their strings, and the two conversions between that form
+//! and the sealed `Index`. The twin is `rows.rs`, "The loose form" and "From one form
+//! to the other". Text is bytes here, as in the rest of this crate.
+
+use crate::codes::{
+    identity_trust_code, identity_trust_of, kind_code, kind_of, layer_code, layer_of, origin_code,
+    origin_of, provenance_code, provenance_of, read_kind_code, read_kind_of, trust_code, trust_of,
+    AuthorKind, AuthorOrigin, IdentityTrust, Layer, Provenance, ReadKind, Trust,
+};
+use crate::rows::{
+    AuthorRow, Index, LinkRow, NoteRow, ObsRow, OversizeRow, Parts, ReadRow, RelRow, VaultRow,
+    WriteRow,
+};
+use crate::strings::{bytes_eq, bytes_lt, Strings, NONE};
+
+/// A vault of the index, and what its pass left out.
+#[derive(Clone, Drop)]
+pub struct TVault {
+    pub name: Vec<u8>,
+    pub rejected_authors: u64,
+    pub ignored_writes: u64,
+    pub unreadable: u64,
+    pub skipped: u64,
+}
+
+/// `note`: one Markdown file. Its id is its place in (vault, path) order.
+#[derive(Clone, Drop)]
+pub struct TNote {
+    pub vault: Vec<u8>,
+    pub path: Vec<u8>,
+    pub title: Vec<u8>,
+    pub type_: Option<Vec<u8>>,
+    pub layer: Layer,
+    pub author: Option<Vec<u8>>,
+    pub checksum: [u8; 32],
+    pub lines: u32,
+    pub front: u32,
+}
+
+/// `obs`: one observation line of a derived note.
+#[derive(Clone, Drop)]
+pub struct TObs {
+    pub note: u32,
+    pub line: u32,
+    pub line_id: Vec<u8>,
+    pub category: Vec<u8>,
+    pub provenance: Option<Provenance>,
+    pub author_id: Vec<u8>,
+    pub author_shadow: u8,
+    pub by_date: Option<Vec<u8>>,
+    pub obs_date: Option<Vec<u8>>,
+    pub valid_from: Option<Vec<u8>>,
+    pub valid_to: Option<Vec<u8>>,
+    pub write_id: Option<Vec<u8>>,
+    pub unsourced: Option<Vec<u8>>,
+    pub has_evidence: bool,
+}
+
+/// `rel`: one pointer from a note to a note.
+#[derive(Clone, Drop)]
+pub struct TRel {
+    pub note: u32,
+    pub line: u32,
+    pub ord: u32,
+    pub type_: Vec<u8>,
+    pub target: Vec<u8>,
+    pub to_note: Option<u32>,
+    pub to_line_id: Option<Vec<u8>>,
+    pub at: Option<Vec<u8>>,
+    pub line_found: bool,
+}
+
+/// `link`: one `code://` anchor in a note.
+#[derive(Clone, Drop)]
+pub struct TLink {
+    pub note: u32,
+    pub line: u32,
+    pub ord: u32,
+    pub repo: Vec<u8>,
+    pub repo_known: bool,
+    pub path: Vec<u8>,
+    pub fragment: Option<Vec<u8>>,
+    pub commit: Vec<u8>,
+    pub raw: Vec<u8>,
+}
+
+/// `author`: a record, or an implicit author some line or note names.
+#[derive(Clone, Drop)]
+pub struct TAuthor {
+    pub vault: Vec<u8>,
+    pub id: Vec<u8>,
+    pub shadow: u8,
+    pub kind: AuthorKind,
+    pub actor: Vec<u8>,
+    pub chain: Vec<u8>,
+    pub owners: Vec<u8>,
+    pub identity_trust: IdentityTrust,
+    pub model: Option<Vec<u8>>,
+    pub model_trust: Option<Trust>,
+    pub harness: Option<Vec<u8>>,
+    pub harness_trust: Option<Trust>,
+    pub origin: AuthorOrigin,
+}
+
+/// `write`: one `note_append` call that landed.
+#[derive(Clone, Drop)]
+pub struct TWrite {
+    pub vault: Vec<u8>,
+    pub id: Vec<u8>,
+    pub author_id: Vec<u8>,
+    pub session: Vec<u8>,
+    pub time: i64,
+    pub note_path: Vec<u8>,
+    pub n_lines: u32,
+}
+
+/// `write_read`: one thing a writer had been served before a write.
+#[derive(Clone, Drop)]
+pub struct TRead {
+    pub vault: Vec<u8>,
+    pub write_id: Vec<u8>,
+    pub ord: u64,
+    pub kind: ReadKind,
+    pub target: Vec<u8>,
+    pub pin: Option<Vec<u8>>,
+    pub note_vault: Option<Vec<u8>>,
+}
+
+/// Every row of an index, with its strings.
+#[derive(Clone, Drop)]
+pub struct Tables {
+    pub vaults: Vec<TVault>,
+    pub notes: Vec<TNote>,
+    pub obs: Vec<TObs>,
+    pub rels: Vec<TRel>,
+    pub links: Vec<TLink>,
+    pub authors: Vec<TAuthor>,
+    pub writes: Vec<TWrite>,
+    pub reads: Vec<TRead>,
+    /// `(vault, path)` of notes over the size limit, which are not indexed.
+    pub oversize: Vec<(Vec<u8>, Vec<u8>)>,
+}
+
+impl Tables {
+    #[total]
+    pub fn empty() -> Tables {
+        Tables {
+            vaults: Vec::new(),
+            notes: Vec::new(),
+            obs: Vec::new(),
+            rels: Vec::new(),
+            links: Vec::new(),
+            authors: Vec::new(),
+            writes: Vec::new(),
+            reads: Vec::new(),
+            oversize: Vec::new(),
+        }
+    }
+
+    /// The sealed form of these rows. The rows must already be in key order and name
+    /// each other consistently; nothing is sorted here.
+    #[total]
+    pub fn seal(&self) -> Result<Index, Vec<u8>> {
+        if self.vaults.len() >= 4294967295
+            || self.notes.len() >= 4294967295
+            || self.obs.len() >= 4294967295
+            || self.rels.len() >= 4294967295
+            || self.links.len() >= 4294967295
+            || self.authors.len() >= 4294967295
+            || self.writes.len() >= 4294967295
+            || self.reads.len() >= 4294967295
+            || self.oversize.len() >= 4294967295
+        {
+            return Err(copy_bytes(b"a table has too many rows"));
+        }
+        let strings = match collect_strings(self) {
+            Ok(strings) => strings,
+            Err(why) => return Err(why),
+        };
+
+        let mut vaults: Vec<VaultRow> = Vec::new();
+        let mut i = 0usize;
+        while i < self.vaults.len() {
+            let name = match strings.find(&self.vaults[i].name) {
+                Some(id) => id,
+                None => return Err(copy_bytes(b"a string was not collected")),
+            };
+            vaults.push(VaultRow {
+                name,
+                rejected_authors: self.vaults[i].rejected_authors,
+                ignored_writes: self.vaults[i].ignored_writes,
+                unreadable: self.vaults[i].unreadable,
+                skipped: self.vaults[i].skipped,
+            });
+            i += 1;
+        }
+
+        let mut notes: Vec<NoteRow> = Vec::new();
+        i = 0;
+        while i < self.notes.len() {
+            let vault = match vault_of(&self.vaults, &self.notes[i].vault) {
+                Some(v) => v,
+                None => return Err(missing_vault(&self.notes[i].vault)),
+            };
+            let path = match id_of(&strings, &self.notes[i].path) {
+                Ok(id) => id,
+                Err(why) => return Err(why),
+            };
+            let title = match id_of(&strings, &self.notes[i].title) {
+                Ok(id) => id,
+                Err(why) => return Err(why),
+            };
+            let type_ = match id_opt(&strings, &self.notes[i].type_) {
+                Ok(id) => id,
+                Err(why) => return Err(why),
+            };
+            let author = match id_opt(&strings, &self.notes[i].author) {
+                Ok(id) => id,
+                Err(why) => return Err(why),
+            };
+            notes.push(NoteRow {
+                vault,
+                path,
+                title,
+                type_,
+                layer: layer_code(self.notes[i].layer),
+                author,
+                checksum: self.notes[i].checksum,
+                lines: self.notes[i].lines,
+                front: self.notes[i].front,
+            });
+            i += 1;
+        }
+
+        let mut authors: Vec<AuthorRow> = Vec::new();
+        i = 0;
+        while i < self.authors.len() {
+            let vault = match vault_of(&self.vaults, &self.authors[i].vault) {
+                Some(v) => v,
+                None => return Err(missing_vault(&self.authors[i].vault)),
+            };
+            let id = match id_of(&strings, &self.authors[i].id) {
+                Ok(id) => id,
+                Err(why) => return Err(why),
+            };
+            let actor = match id_of(&strings, &self.authors[i].actor) {
+                Ok(id) => id,
+                Err(why) => return Err(why),
+            };
+            let chain = match id_of(&strings, &self.authors[i].chain) {
+                Ok(id) => id,
+                Err(why) => return Err(why),
+            };
+            let owners = match id_of(&strings, &self.authors[i].owners) {
+                Ok(id) => id,
+                Err(why) => return Err(why),
+            };
+            let model = match id_opt(&strings, &self.authors[i].model) {
+                Ok(id) => id,
+                Err(why) => return Err(why),
+            };
+            let harness = match id_opt(&strings, &self.authors[i].harness) {
+                Ok(id) => id,
+                Err(why) => return Err(why),
+            };
+            authors.push(AuthorRow {
+                vault,
+                id,
+                shadow: self.authors[i].shadow,
+                kind: kind_code(self.authors[i].kind),
+                actor,
+                chain,
+                owners,
+                identity_trust: identity_trust_code(self.authors[i].identity_trust),
+                model,
+                model_trust: trust_code(self.authors[i].model_trust),
+                harness,
+                harness_trust: trust_code(self.authors[i].harness_trust),
+                origin: origin_code(self.authors[i].origin),
+            });
+            i += 1;
+        }
+
+        let mut writes: Vec<WriteRow> = Vec::new();
+        i = 0;
+        while i < self.writes.len() {
+            let vault = match vault_of(&self.vaults, &self.writes[i].vault) {
+                Some(v) => v,
+                None => return Err(missing_vault(&self.writes[i].vault)),
+            };
+            let id = match id_of(&strings, &self.writes[i].id) {
+                Ok(id) => id,
+                Err(why) => return Err(why),
+            };
+            let author_id = match id_of(&strings, &self.writes[i].author_id) {
+                Ok(id) => id,
+                Err(why) => return Err(why),
+            };
+            let session = match id_of(&strings, &self.writes[i].session) {
+                Ok(id) => id,
+                Err(why) => return Err(why),
+            };
+            let note_path = match id_of(&strings, &self.writes[i].note_path) {
+                Ok(id) => id,
+                Err(why) => return Err(why),
+            };
+            writes.push(WriteRow {
+                vault,
+                id,
+                author_id,
+                session,
+                time: self.writes[i].time,
+                note_path,
+                n_lines: self.writes[i].n_lines,
+            });
+            i += 1;
+        }
+
+        let mut reads: Vec<ReadRow> = Vec::new();
+        i = 0;
+        while i < self.reads.len() {
+            let vault = match vault_of(&self.vaults, &self.reads[i].vault) {
+                Some(v) => v,
+                None => return Err(missing_vault(&self.reads[i].vault)),
+            };
+            let write = match write_of(&self.writes, &self.vaults, vault, &self.reads[i].write_id) {
+                Some(w) => w,
+                None => return Err(copy_bytes(b"a read-set row names a write that is not listed")),
+            };
+            let target = match id_of(&strings, &self.reads[i].target) {
+                Ok(id) => id,
+                Err(why) => return Err(why),
+            };
+            let pin = match id_opt(&strings, &self.reads[i].pin) {
+                Ok(id) => id,
+                Err(why) => return Err(why),
+            };
+            let note_vault = match id_opt(&strings, &self.reads[i].note_vault) {
+                Ok(id) => id,
+                Err(why) => return Err(why),
+            };
+            reads.push(ReadRow {
+                write,
+                ord: self.reads[i].ord,
+                kind: read_kind_code(self.reads[i].kind),
+                target,
+                pin,
+                note_vault,
+            });
+            i += 1;
+        }
+
+        let mut obs: Vec<ObsRow> = Vec::new();
+        i = 0;
+        while i < self.obs.len() {
+            let note = self.obs[i].note as usize;
+            if note >= self.notes.len() {
+                return Err(copy_bytes(b"obs.note names no note"));
+            }
+            let vault = match vault_of(&self.vaults, &self.notes[note].vault) {
+                Some(v) => v,
+                None => return Err(missing_vault(&self.notes[note].vault)),
+            };
+            let author = match author_of(
+                &self.authors,
+                &self.vaults,
+                vault,
+                &self.obs[i].author_id,
+                self.obs[i].author_shadow,
+            ) {
+                Some(a) => a,
+                None => return Err(copy_bytes(b"an observation names an author that is not listed")),
+            };
+            let write = match &self.obs[i].write_id {
+                Some(id) => match write_of(&self.writes, &self.vaults, vault, id) {
+                    Some(w) => w,
+                    None => return Err(copy_bytes(b"an observation names a write that is not listed")),
+                },
+                None => NONE,
+            };
+            let line_id = match id_of(&strings, &self.obs[i].line_id) {
+                Ok(id) => id,
+                Err(why) => return Err(why),
+            };
+            let category = match id_of(&strings, &self.obs[i].category) {
+                Ok(id) => id,
+                Err(why) => return Err(why),
+            };
+            let by_date = match id_opt(&strings, &self.obs[i].by_date) {
+                Ok(id) => id,
+                Err(why) => return Err(why),
+            };
+            let obs_date = match id_opt(&strings, &self.obs[i].obs_date) {
+                Ok(id) => id,
+                Err(why) => return Err(why),
+            };
+            let valid_from = match id_opt(&strings, &self.obs[i].valid_from) {
+                Ok(id) => id,
+                Err(why) => return Err(why),
+            };
+            let valid_to = match id_opt(&strings, &self.obs[i].valid_to) {
+                Ok(id) => id,
+                Err(why) => return Err(why),
+            };
+            let unsourced = match id_opt(&strings, &self.obs[i].unsourced) {
+                Ok(id) => id,
+                Err(why) => return Err(why),
+            };
+            obs.push(ObsRow {
+                note: self.obs[i].note,
+                line: self.obs[i].line,
+                line_id,
+                category,
+                provenance: provenance_code(self.obs[i].provenance),
+                author,
+                by_date,
+                obs_date,
+                valid_from,
+                valid_to,
+                write,
+                unsourced,
+                has_evidence: self.obs[i].has_evidence,
+            });
+            i += 1;
+        }
+
+        let mut rels: Vec<RelRow> = Vec::new();
+        i = 0;
+        while i < self.rels.len() {
+            let type_ = match id_of(&strings, &self.rels[i].type_) {
+                Ok(id) => id,
+                Err(why) => return Err(why),
+            };
+            let target = match id_of(&strings, &self.rels[i].target) {
+                Ok(id) => id,
+                Err(why) => return Err(why),
+            };
+            let to_line_id = match id_opt(&strings, &self.rels[i].to_line_id) {
+                Ok(id) => id,
+                Err(why) => return Err(why),
+            };
+            let at = match id_opt(&strings, &self.rels[i].at) {
+                Ok(id) => id,
+                Err(why) => return Err(why),
+            };
+            let to_note = match self.rels[i].to_note {
+                Some(n) => n,
+                None => NONE,
+            };
+            rels.push(RelRow {
+                note: self.rels[i].note,
+                line: self.rels[i].line,
+                ord: self.rels[i].ord,
+                type_,
+                target,
+                to_note,
+                to_line_id,
+                at,
+                line_found: self.rels[i].line_found,
+            });
+            i += 1;
+        }
+
+        let mut links: Vec<LinkRow> = Vec::new();
+        i = 0;
+        while i < self.links.len() {
+            let repo = match id_of(&strings, &self.links[i].repo) {
+                Ok(id) => id,
+                Err(why) => return Err(why),
+            };
+            let path = match id_of(&strings, &self.links[i].path) {
+                Ok(id) => id,
+                Err(why) => return Err(why),
+            };
+            let fragment = match id_opt(&strings, &self.links[i].fragment) {
+                Ok(id) => id,
+                Err(why) => return Err(why),
+            };
+            let commit = match id_of(&strings, &self.links[i].commit) {
+                Ok(id) => id,
+                Err(why) => return Err(why),
+            };
+            let raw = match id_of(&strings, &self.links[i].raw) {
+                Ok(id) => id,
+                Err(why) => return Err(why),
+            };
+            links.push(LinkRow {
+                note: self.links[i].note,
+                line: self.links[i].line,
+                ord: self.links[i].ord,
+                repo,
+                repo_known: self.links[i].repo_known,
+                path,
+                fragment,
+                commit,
+                raw,
+            });
+            i += 1;
+        }
+
+        let mut oversize: Vec<OversizeRow> = Vec::new();
+        i = 0;
+        while i < self.oversize.len() {
+            let vault = match vault_of(&self.vaults, &self.oversize[i].0) {
+                Some(v) => v,
+                None => return Err(missing_vault(&self.oversize[i].0)),
+            };
+            let path = match id_of(&strings, &self.oversize[i].1) {
+                Ok(id) => id,
+                Err(why) => return Err(why),
+            };
+            oversize.push(OversizeRow { vault, path });
+            i += 1;
+        }
+
+        Index::seal(Parts {
+            strings,
+            vaults,
+            notes,
+            obs,
+            rels,
+            links,
+            authors,
+            writes,
+            reads,
+            oversize,
+        })
+    }
+}
+
+/// The rows of `index` with their strings: the inverse of `Tables::seal`.
+#[total]
+pub fn from_index(index: &Index) -> Tables {
+    let mut t = Tables::empty();
+    let vaults = index.vaults();
+    let mut i = 0usize;
+    while i < vaults.len() {
+        t.vaults.push(TVault {
+            name: copy_bytes(index.str(vaults[i].name)),
+            rejected_authors: vaults[i].rejected_authors,
+            ignored_writes: vaults[i].ignored_writes,
+            unreadable: vaults[i].unreadable,
+            skipped: vaults[i].skipped,
+        });
+        i += 1;
+    }
+    let notes = index.notes();
+    i = 0;
+    while i < notes.len() {
+        t.notes.push(TNote {
+            vault: vault_name(index, notes[i].vault),
+            path: copy_bytes(index.str(notes[i].path)),
+            title: copy_bytes(index.str(notes[i].title)),
+            type_: opt_bytes(index, notes[i].type_),
+            layer: match layer_of(notes[i].layer) {
+                Some(layer) => layer,
+                None => Layer::Derived,
+            },
+            author: opt_bytes(index, notes[i].author),
+            checksum: notes[i].checksum,
+            lines: notes[i].lines,
+            front: notes[i].front,
+        });
+        i += 1;
+    }
+    let obs = index.obs();
+    let authors = index.authors();
+    let writes = index.writes();
+    i = 0;
+    while i < obs.len() {
+        let author = obs[i].author as usize;
+        let (author_id, author_shadow) = if author < authors.len() {
+            (copy_bytes(index.str(authors[author].id)), authors[author].shadow)
+        } else {
+            (Vec::new(), 0)
+        };
+        let write = obs[i].write as usize;
+        let write_id = if write < writes.len() {
+            Some(copy_bytes(index.str(writes[write].id)))
+        } else {
+            None
+        };
+        t.obs.push(TObs {
+            note: obs[i].note,
+            line: obs[i].line,
+            line_id: copy_bytes(index.str(obs[i].line_id)),
+            category: copy_bytes(index.str(obs[i].category)),
+            provenance: match provenance_of(obs[i].provenance) {
+                Some(p) => p,
+                None => None,
+            },
+            author_id,
+            author_shadow,
+            by_date: opt_bytes(index, obs[i].by_date),
+            obs_date: opt_bytes(index, obs[i].obs_date),
+            valid_from: opt_bytes(index, obs[i].valid_from),
+            valid_to: opt_bytes(index, obs[i].valid_to),
+            write_id,
+            unsourced: opt_bytes(index, obs[i].unsourced),
+            has_evidence: obs[i].has_evidence,
+        });
+        i += 1;
+    }
+    let rels = index.rels();
+    i = 0;
+    while i < rels.len() {
+        let to_note = if rels[i].to_note == NONE {
+            None
+        } else {
+            Some(rels[i].to_note)
+        };
+        t.rels.push(TRel {
+            note: rels[i].note,
+            line: rels[i].line,
+            ord: rels[i].ord,
+            type_: copy_bytes(index.str(rels[i].type_)),
+            target: copy_bytes(index.str(rels[i].target)),
+            to_note,
+            to_line_id: opt_bytes(index, rels[i].to_line_id),
+            at: opt_bytes(index, rels[i].at),
+            line_found: rels[i].line_found,
+        });
+        i += 1;
+    }
+    let links = index.links();
+    i = 0;
+    while i < links.len() {
+        t.links.push(TLink {
+            note: links[i].note,
+            line: links[i].line,
+            ord: links[i].ord,
+            repo: copy_bytes(index.str(links[i].repo)),
+            repo_known: links[i].repo_known,
+            path: copy_bytes(index.str(links[i].path)),
+            fragment: opt_bytes(index, links[i].fragment),
+            commit: copy_bytes(index.str(links[i].commit)),
+            raw: copy_bytes(index.str(links[i].raw)),
+        });
+        i += 1;
+    }
+    i = 0;
+    while i < authors.len() {
+        t.authors.push(TAuthor {
+            vault: vault_name(index, authors[i].vault),
+            id: copy_bytes(index.str(authors[i].id)),
+            shadow: authors[i].shadow,
+            kind: match kind_of(authors[i].kind) {
+                Some(kind) => kind,
+                None => AuthorKind::Unknown,
+            },
+            actor: copy_bytes(index.str(authors[i].actor)),
+            chain: copy_bytes(index.str(authors[i].chain)),
+            owners: copy_bytes(index.str(authors[i].owners)),
+            identity_trust: match identity_trust_of(authors[i].identity_trust) {
+                Some(trust) => trust,
+                None => IdentityTrust::Local,
+            },
+            model: opt_bytes(index, authors[i].model),
+            model_trust: match trust_of(authors[i].model_trust) {
+                Some(trust) => trust,
+                None => None,
+            },
+            harness: opt_bytes(index, authors[i].harness),
+            harness_trust: match trust_of(authors[i].harness_trust) {
+                Some(trust) => trust,
+                None => None,
+            },
+            origin: match origin_of(authors[i].origin) {
+                Some(origin) => origin,
+                None => AuthorOrigin::Implicit,
+            },
+        });
+        i += 1;
+    }
+    i = 0;
+    while i < writes.len() {
+        t.writes.push(TWrite {
+            vault: vault_name(index, writes[i].vault),
+            id: copy_bytes(index.str(writes[i].id)),
+            author_id: copy_bytes(index.str(writes[i].author_id)),
+            session: copy_bytes(index.str(writes[i].session)),
+            time: writes[i].time,
+            note_path: copy_bytes(index.str(writes[i].note_path)),
+            n_lines: writes[i].n_lines,
+        });
+        i += 1;
+    }
+    let reads = index.reads();
+    i = 0;
+    while i < reads.len() {
+        let write = reads[i].write as usize;
+        let (vault, write_id) = if write < writes.len() {
+            (
+                vault_name(index, writes[write].vault),
+                copy_bytes(index.str(writes[write].id)),
+            )
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        t.reads.push(TRead {
+            vault,
+            write_id,
+            ord: reads[i].ord,
+            kind: match read_kind_of(reads[i].kind) {
+                Some(kind) => kind,
+                None => ReadKind::Tool,
+            },
+            target: copy_bytes(index.str(reads[i].target)),
+            pin: opt_bytes(index, reads[i].pin),
+            note_vault: opt_bytes(index, reads[i].note_vault),
+        });
+        i += 1;
+    }
+    let oversize = index.oversize();
+    i = 0;
+    while i < oversize.len() {
+        t.oversize
+            .push((vault_name(index, oversize[i].vault), copy_bytes(index.str(oversize[i].path))));
+        i += 1;
+    }
+    t
+}
+
+#[total]
+fn copy_bytes(s: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut i = 0usize;
+    while i < s.len() {
+        out.push(s[i]);
+        i += 1;
+    }
+    out
+}
+
+#[total]
+fn opt_bytes(index: &Index, id: u32) -> Option<Vec<u8>> {
+    match index.strings().opt(id) {
+        Some(s) => Some(copy_bytes(s)),
+        None => None,
+    }
+}
+
+#[total]
+fn vault_name(index: &Index, vault: u32) -> Vec<u8> {
+    let vaults = index.vaults();
+    let at = vault as usize;
+    if at < vaults.len() {
+        copy_bytes(index.str(vaults[at].name))
+    } else {
+        Vec::new()
+    }
+}
+
+#[total]
+fn id_of(strings: &Strings, s: &[u8]) -> Result<u32, Vec<u8>> {
+    match strings.find(s) {
+        Some(id) => Ok(id),
+        None => Err(copy_bytes(b"a string was not collected")),
+    }
+}
+
+#[total]
+fn id_opt(strings: &Strings, s: &Option<Vec<u8>>) -> Result<u32, Vec<u8>> {
+    match s {
+        Some(text) => id_of(strings, text),
+        None => Ok(NONE),
+    }
+}
+
+/// The last vault whose name is `name`, as the twin's map keeps the last insert.
+#[total]
+fn vault_of(vaults: &[TVault], name: &[u8]) -> Option<u32> {
+    // A row index is a `u32`, and `NONE` is not one. A longer list cannot name a row.
+    if vaults.len() >= 4294967295 {
+        return None;
+    }
+    let mut found = NONE;
+    let mut i = 0usize;
+    while i < vaults.len() {
+        if bytes_eq(&vaults[i].name, name) {
+            found = i as u32;
+        }
+        i += 1;
+    }
+    if found == NONE {
+        None
+    } else {
+        Some(found)
+    }
+}
+
+#[total]
+fn write_of(writes: &[TWrite], vaults: &[TVault], vault: u32, id: &[u8]) -> Option<u32> {
+    if writes.len() >= 4294967295 {
+        return None;
+    }
+    let mut found = NONE;
+    let mut i = 0usize;
+    while i < writes.len() {
+        if bytes_eq(&writes[i].id, id) {
+            match vault_of(vaults, &writes[i].vault) {
+                Some(v) => {
+                    if v == vault {
+                        found = i as u32;
+                    }
+                }
+                None => {}
+            }
+        }
+        i += 1;
+    }
+    if found == NONE {
+        None
+    } else {
+        Some(found)
+    }
+}
+
+#[total]
+fn author_of(authors: &[TAuthor], vaults: &[TVault], vault: u32, id: &[u8], shadow: u8) -> Option<u32> {
+    if authors.len() >= 4294967295 {
+        return None;
+    }
+    let mut found = NONE;
+    let mut i = 0usize;
+    while i < authors.len() {
+        if authors[i].shadow == shadow && bytes_eq(&authors[i].id, id) {
+            match vault_of(vaults, &authors[i].vault) {
+                Some(v) => {
+                    if v == vault {
+                        found = i as u32;
+                    }
+                }
+                None => {}
+            }
+        }
+        i += 1;
+    }
+    if found == NONE {
+        None
+    } else {
+        Some(found)
+    }
+}
+
+#[total]
+fn missing_vault(name: &[u8]) -> Vec<u8> {
+    let mut out = copy_bytes(b"a row names the vault ");
+    push_debug(&mut out, name);
+    append_bytes(&mut out, b", which is not listed");
+    out
+}
+
+#[total]
+fn append_bytes(out: &mut Vec<u8>, s: &[u8]) {
+    let mut i = 0usize;
+    while i < s.len() {
+        out.push(s[i]);
+        i += 1;
+    }
+}
+
+/// Rust's `Debug` for a `str`, for the names this crate's errors quote.
+#[total]
+fn push_debug(out: &mut Vec<u8>, s: &[u8]) {
+    out.push(b'"');
+    let mut i = 0usize;
+    while i < s.len() {
+        let b = s[i];
+        if b == b'"' || b == b'\\' {
+            out.push(b'\\');
+            out.push(b);
+        } else if b == b'\t' {
+            out.push(b'\\');
+            out.push(b't');
+        } else if b == b'\n' {
+            out.push(b'\\');
+            out.push(b'n');
+        } else if b == b'\r' {
+            out.push(b'\\');
+            out.push(b'r');
+        } else if b < 32 || b == 127 {
+            // Rust's `Debug` writes these as `\u{..}`, with no leading zero.
+            out.push(b'\\');
+            out.push(b'u');
+            out.push(b'{');
+            if b >= 16 {
+                out.push(hex_digit(b / 16));
+            }
+            out.push(hex_digit(b % 16));
+            out.push(b'}');
+        } else {
+            out.push(b);
+        }
+        i += 1;
+    }
+    out.push(b'"');
+}
+
+#[total]
+fn hex_digit(n: u8) -> u8 {
+    if n < 10 {
+        b'0' + n
+    } else if n < 16 {
+        b'a' + (n - 10)
+    } else {
+        b'0'
+    }
+}
+
+#[total]
+fn seen_has(seen: &[Vec<u8>], s: &[u8]) -> bool {
+    let mut i = 0usize;
+    while i < seen.len() {
+        if bytes_eq(&seen[i], s) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+#[total]
+fn add_seen(seen: &mut Vec<Vec<u8>>, s: &[u8]) {
+    if !seen_has(seen, s) {
+        seen.push(copy_bytes(s));
+    }
+}
+
+#[total]
+fn add_opt(seen: &mut Vec<Vec<u8>>, s: &Option<Vec<u8>>) {
+    match s {
+        Some(text) => add_seen(seen, text),
+        None => {}
+    }
+}
+
+#[total]
+fn sort_seen(seen: &mut Vec<Vec<u8>>) {
+    // Index 0 is already in place, and starting at 0 keeps `i` within the length
+    // when the list is empty.
+    let mut i = 0usize;
+    while i < seen.len() {
+        let mut j = i;
+        while j > 0 && bytes_lt(&seen[j], &seen[j - 1]) {
+            seen.swap(j, j - 1);
+            j -= 1;
+        }
+        i += 1;
+    }
+}
+
+#[total]
+fn collect_strings(tables: &Tables) -> Result<Strings, Vec<u8>> {
+    let mut seen: Vec<Vec<u8>> = Vec::new();
+    let mut i = 0usize;
+    while i < tables.vaults.len() {
+        add_seen(&mut seen, &tables.vaults[i].name);
+        i += 1;
+    }
+    i = 0;
+    while i < tables.notes.len() {
+        add_seen(&mut seen, &tables.notes[i].path);
+        add_seen(&mut seen, &tables.notes[i].title);
+        add_opt(&mut seen, &tables.notes[i].type_);
+        add_opt(&mut seen, &tables.notes[i].author);
+        i += 1;
+    }
+    i = 0;
+    while i < tables.obs.len() {
+        add_seen(&mut seen, &tables.obs[i].line_id);
+        add_seen(&mut seen, &tables.obs[i].category);
+        add_opt(&mut seen, &tables.obs[i].by_date);
+        add_opt(&mut seen, &tables.obs[i].obs_date);
+        add_opt(&mut seen, &tables.obs[i].valid_from);
+        add_opt(&mut seen, &tables.obs[i].valid_to);
+        add_opt(&mut seen, &tables.obs[i].unsourced);
+        i += 1;
+    }
+    i = 0;
+    while i < tables.rels.len() {
+        add_seen(&mut seen, &tables.rels[i].type_);
+        add_seen(&mut seen, &tables.rels[i].target);
+        add_opt(&mut seen, &tables.rels[i].to_line_id);
+        add_opt(&mut seen, &tables.rels[i].at);
+        i += 1;
+    }
+    i = 0;
+    while i < tables.links.len() {
+        add_seen(&mut seen, &tables.links[i].repo);
+        add_seen(&mut seen, &tables.links[i].path);
+        add_opt(&mut seen, &tables.links[i].fragment);
+        add_seen(&mut seen, &tables.links[i].commit);
+        add_seen(&mut seen, &tables.links[i].raw);
+        i += 1;
+    }
+    i = 0;
+    while i < tables.authors.len() {
+        add_seen(&mut seen, &tables.authors[i].id);
+        add_seen(&mut seen, &tables.authors[i].actor);
+        add_seen(&mut seen, &tables.authors[i].chain);
+        add_seen(&mut seen, &tables.authors[i].owners);
+        add_opt(&mut seen, &tables.authors[i].model);
+        add_opt(&mut seen, &tables.authors[i].harness);
+        i += 1;
+    }
+    i = 0;
+    while i < tables.writes.len() {
+        add_seen(&mut seen, &tables.writes[i].id);
+        add_seen(&mut seen, &tables.writes[i].author_id);
+        add_seen(&mut seen, &tables.writes[i].session);
+        add_seen(&mut seen, &tables.writes[i].note_path);
+        i += 1;
+    }
+    i = 0;
+    while i < tables.reads.len() {
+        add_seen(&mut seen, &tables.reads[i].target);
+        add_opt(&mut seen, &tables.reads[i].pin);
+        add_opt(&mut seen, &tables.reads[i].note_vault);
+        i += 1;
+    }
+    i = 0;
+    while i < tables.oversize.len() {
+        add_seen(&mut seen, &tables.oversize[i].1);
+        i += 1;
+    }
+    sort_seen(&mut seen);
+    match Strings::from_sorted(&seen) {
+        Some(strings) => Ok(strings),
+        None => Err(copy_bytes(b"the strings do not fit one table")),
+    }
+}
