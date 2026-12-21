@@ -111,13 +111,24 @@ with `proved = False`.
   refused as corrupt. The twin adds 1 to that distance and overflows. The test
   `parsers_refuse_short_and_hostile_headers` pins the refusal. The differential
   parser check leaves this header out, because the twin aborts on it.
+- The index writer stores a 64-bit offset's slot as `large.len() as u32`, the same
+  cast as the twin. A table with 2^31 or more large offsets would reuse a slot.
+  The round trip needs fewer large offsets than that. `idx_refuses_short_and_hostile_indexes`
+  checks a cut index, a bad magic, version 3, a decreasing fan-out, a length that
+  does not match the tables, a bad checksum, a slot past the 64-bit table, and a
+  64-bit table whose length is not a multiple of 8. The differential index check
+  compares the header, fan-out and length refusals with `exo_git::Index::parse`.
+  That parser does not check the index SHA-1.
 
 ## Size
 
 - Library sources: 1571 lines (`lib`, `parse`, `idx`).
-- Tests and vectors: 1022 lines (`tests`, `differential`, `fixtures`, `vectors`).
+- Tests and vectors: 1188 lines (`tests`, `differential`, `fixtures`, `vectors`).
 - Specs: 107 lines. Proofs: 848 lines (`Invariants`, `Invariants/ForTests`, `Leb`,
   `Fan`, `Lib`).
+- The library is past the thousand-line guide. A later split can put the pack and
+  delta parsers in one crate and the index encoder and decoder in another, and
+  leave `index_pack` and `concatenate` here.
 
 ## Build labels
 

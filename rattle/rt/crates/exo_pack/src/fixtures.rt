@@ -161,3 +161,104 @@ pub fn rehash(pack: &mut [u8]) {
     let sum = exo_hash::sha1(&pack[..n - 20]);
     pack[n - 20..].copy_from_slice(&sum);
 }
+
+/// Packs the unit tests and the differential tests both refuse.
+#[unconfined]
+pub fn broken_packs() -> Vec<(&'static str, Vec<u8>)> {
+    let a = b"base\n".to_vec();
+    let missing = blob(b"not in the pack");
+    let x = blob(b"x");
+    let y = blob(b"y");
+    vec![
+        ("thin", build(&[Item::Ref(missing, delta(15, 15, b"!"))])),
+        (
+            "loop",
+            build(&[
+                Item::Ref(y, delta(1, 0, b"x")),
+                Item::Ref(x, delta(1, 0, b"y")),
+            ]),
+        ),
+        (
+            "twice",
+            build(&[Item::Whole(3, a.clone()), Item::Whole(3, a.clone())]),
+        ),
+        (
+            "base size",
+            build(&[Item::Whole(3, a.clone()), Item::Ofs(0, delta(4, 4, b""))]),
+        ),
+        (
+            "copy past",
+            build(&[Item::Whole(3, a.clone()), Item::Ofs(0, delta(5, 6, b""))]),
+        ),
+        (
+            "size",
+            build(&[Item::Raw(concat2(
+                entry_header(3, 6),
+                exo_inflate::compress_to_vec(&a, 6),
+            ))]),
+        ),
+        (
+            "short size",
+            build(&[Item::Raw(concat2(
+                entry_header(3, 4),
+                exo_inflate::compress_to_vec(&a, 6),
+            ))]),
+        ),
+        (
+            "not an entry",
+            build(&[
+                Item::Whole(3, a.clone()),
+                Item::Raw(concat3(
+                    entry_header(6, 6),
+                    vec![3],
+                    exo_inflate::compress_to_vec(&delta(5, 5, b""), 6),
+                )),
+            ]),
+        ),
+        (
+            "before the pack",
+            build(&[Item::Raw(concat3(
+                entry_header(6, 6),
+                vec![100],
+                exo_inflate::compress_to_vec(&delta(5, 5, b""), 6),
+            ))]),
+        ),
+        (
+            "type 0",
+            build(&[Item::Raw(concat2(
+                entry_header(0, 5),
+                exo_inflate::compress_to_vec(&a, 6),
+            ))]),
+        ),
+        (
+            "type 5",
+            build(&[Item::Raw(concat2(
+                entry_header(5, 5),
+                exo_inflate::compress_to_vec(&a, 6),
+            ))]),
+        ),
+        (
+            "zlib",
+            build(&[Item::Raw(concat2(entry_header(3, 5), b"base\n".to_vec()))]),
+        ),
+    ]
+}
+
+/// Count fields that no longer match the body, with the checksum rewritten.
+#[unconfined]
+pub fn broken_counts() -> Vec<(&'static str, Vec<u8>)> {
+    let a = b"base\n".to_vec();
+    let mut more = build(&[Item::Whole(3, a.clone())]);
+    more[11] = 2;
+    rehash(&mut more);
+    let mut after = build(&[
+        Item::Whole(3, a.clone()),
+        Item::Raw(vec![0, 0, 0, 0, 0, 0, 0, 0, 0]),
+    ]);
+    after[11] = 1;
+    rehash(&mut after);
+    let mut many = build(&[]);
+    many[8..12].copy_from_slice(&1000u32.to_be_bytes());
+    rehash(&mut many);
+    vec![("more", more), ("after", after), ("many", many)]
+}

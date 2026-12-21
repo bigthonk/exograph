@@ -99,27 +99,38 @@ fn twin_indexes_the_git_packs() {
 #[test]
 #[unconfined]
 fn twin_refuses_the_same_cuts_and_changes() {
-    let pack = unhex(OFS_PACK);
-    for cut in 0..pack.len() {
-        same_index(&pack[..cut], &Limits::DEFAULT);
+    for pack_hex in [OFS_PACK, REF_PACK] {
+        let pack = unhex(pack_hex);
+        for cut in 0..pack.len() {
+            same_index(&pack[..cut], &Limits::DEFAULT);
+        }
+        let mut i = 0usize;
+        while i < pack.len() {
+            let mut changed = pack.clone();
+            changed[i] ^= 1;
+            same_index(&changed, &Limits::DEFAULT);
+            i += 7;
+        }
+        // A changed body with its checksum rewritten reaches the entry and delta checks.
+        let body_end = pack.len() - 20;
+        i = 0;
+        while i < body_end {
+            let mut changed = pack.clone();
+            changed[i] ^= 0x40;
+            rehash(&mut changed);
+            same_index(&changed, &Limits::DEFAULT);
+            same_merged(&changed, &Limits::DEFAULT);
+            i += 1;
+        }
     }
-    let mut i = 0usize;
-    while i < pack.len() {
-        let mut changed = pack.clone();
-        changed[i] ^= 1;
-        same_index(&changed, &Limits::DEFAULT);
-        i += 7;
+    for (what, pack) in broken_packs() {
+        same_index(&pack, &Limits::DEFAULT);
+        same_merged(&pack, &Limits::DEFAULT);
+        let _ = what;
     }
-    // A changed body with its checksum rewritten reaches the entry and delta checks.
-    let body_end = pack.len() - 20;
-    i = 0;
-    while i < body_end {
-        let mut changed = pack.clone();
-        changed[i] ^= 0x40;
-        rehash(&mut changed);
-        same_index(&changed, &Limits::DEFAULT);
-        same_merged(&changed, &Limits::DEFAULT);
-        i += 1;
+    for (what, pack) in broken_counts() {
+        same_index(&pack, &Limits::DEFAULT);
+        let _ = what;
     }
 }
 
@@ -296,6 +307,64 @@ fn twin_idx_bytes_agree() {
     same_idx_bytes(&wide, &[7; 20]);
     wide.reverse();
     same_idx_bytes(&wide, &[9; 20]);
+}
+
+/// `exo_git::Index::parse` checks the header, the fan-out and the table length.
+/// It does not check the index SHA-1, and it reports a slot past the 64-bit table
+/// only when that offset is read. Those two cases are checked on this crate alone.
+#[unconfined]
+fn same_idx_parse(bytes: &[u8]) {
+    let ours = idx_decode(bytes);
+    let theirs = exo_git::Index::parse(bytes.to_vec(), exo_git::HashKind::Sha1);
+    match (ours, theirs) {
+        (Ok(a), Ok(b)) => {
+            assert_eq!(a.entries.len() as u64, b.count());
+            let mut i = 0usize;
+            while i < a.entries.len() {
+                assert_eq!(b.offset_at(i as u64).unwrap(), a.entries[i].offset);
+                assert_eq!(b.crc_at(i as u64), Some(a.entries[i].crc32));
+                i += 1;
+            }
+        }
+        (Err(a), Err(b)) => assert_eq!(err_kind_ours(&a), err_kind_git(&b)),
+        (Ok(_), Err(e)) => panic!("native index accepted, git refused: {e:?}"),
+        (Err(e), Ok(_)) => panic!("native index refused {e:?}, git accepted"),
+    }
+}
+
+#[test]
+#[unconfined]
+fn twin_idx_parse_agrees_on_hostile_indexes() {
+    let pack = unhex(OFS_PACK);
+    let indexed = index_pack(&pack, &Limits::DEFAULT).unwrap();
+    let good = indexed.idx_bytes();
+    same_idx_parse(&good);
+    for cut in 0..good.len() {
+        // A cut that drops into the checksum is refused here and may still parse in git,
+        // which does not read the checksum. Compare only cuts of the tables.
+        if cut + 20 <= good.len() {
+            same_idx_parse(&good[..cut]);
+        } else {
+            assert!(idx_decode(&good[..cut]).is_err());
+        }
+    }
+    let mut bad_magic = good.clone();
+    bad_magic[0] ^= 1;
+    rehash(&mut bad_magic);
+    same_idx_parse(&bad_magic);
+    let mut version = good.clone();
+    version[7] = 3;
+    rehash(&mut version);
+    same_idx_parse(&version);
+    let mut fanout = good.clone();
+    fanout[8..12].copy_from_slice(&1u32.to_be_bytes());
+    fanout[12..16].copy_from_slice(&0u32.to_be_bytes());
+    rehash(&mut fanout);
+    same_idx_parse(&fanout);
+    let mut longer = good.clone();
+    longer.push(0);
+    rehash(&mut longer);
+    same_idx_parse(&longer);
 }
 
 #[unconfined]

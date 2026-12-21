@@ -149,102 +149,13 @@ fn is_corrupt(r: Result<Indexed, PackError>) -> bool {
 #[test]
 #[unconfined]
 fn broken_packs_are_refused() {
-    let a = b"base\n".to_vec();
-    let missing = blob(b"not in the pack");
-    let x = blob(b"x");
-    let y = blob(b"y");
-    let cases: Vec<(&str, Vec<u8>)> = vec![
-        ("thin", build(&[Item::Ref(missing, delta(15, 15, b"!"))])),
-        (
-            "loop",
-            build(&[
-                Item::Ref(y, delta(1, 0, b"x")),
-                Item::Ref(x, delta(1, 0, b"y")),
-            ]),
-        ),
-        (
-            "twice",
-            build(&[Item::Whole(3, a.clone()), Item::Whole(3, a.clone())]),
-        ),
-        (
-            "base size",
-            build(&[Item::Whole(3, a.clone()), Item::Ofs(0, delta(4, 4, b""))]),
-        ),
-        (
-            "copy past",
-            build(&[Item::Whole(3, a.clone()), Item::Ofs(0, delta(5, 6, b""))]),
-        ),
-        (
-            "size",
-            build(&[Item::Raw(concat2(
-                entry_header(3, 6),
-                exo_inflate::compress_to_vec(&a, 6),
-            ))]),
-        ),
-        (
-            "short size",
-            build(&[Item::Raw(concat2(
-                entry_header(3, 4),
-                exo_inflate::compress_to_vec(&a, 6),
-            ))]),
-        ),
-        (
-            "not an entry",
-            build(&[
-                Item::Whole(3, a.clone()),
-                Item::Raw(concat3(
-                    entry_header(6, 6),
-                    vec![3],
-                    exo_inflate::compress_to_vec(&delta(5, 5, b""), 6),
-                )),
-            ]),
-        ),
-        (
-            "before the pack",
-            build(&[Item::Raw(concat3(
-                entry_header(6, 6),
-                vec![100],
-                exo_inflate::compress_to_vec(&delta(5, 5, b""), 6),
-            ))]),
-        ),
-        (
-            "type 0",
-            build(&[Item::Raw(concat2(
-                entry_header(0, 5),
-                exo_inflate::compress_to_vec(&a, 6),
-            ))]),
-        ),
-        (
-            "type 5",
-            build(&[Item::Raw(concat2(
-                entry_header(5, 5),
-                exo_inflate::compress_to_vec(&a, 6),
-            ))]),
-        ),
-        (
-            "zlib",
-            build(&[Item::Raw(concat2(entry_header(3, 5), b"base\n".to_vec()))]),
-        ),
-    ];
-    for (what, pack) in cases {
+    for (what, pack) in broken_packs() {
         assert!(is_corrupt(index_pack(&pack, &Limits::DEFAULT)), "{what}");
     }
-    let mut more = build(&[Item::Whole(3, a.clone())]);
-    more[11] = 2;
-    let n = more.len();
-    let sum = exo_hash::sha1(&more[..n - 20]);
-    more[n - 20..].copy_from_slice(&sum);
-    assert!(index_pack(&more, &Limits::DEFAULT).is_err());
-    let mut after = build(&[
-        Item::Whole(3, a.clone()),
-        Item::Raw(vec![0, 0, 0, 0, 0, 0, 0, 0, 0]),
-    ]);
-    after[11] = 1;
-    let n = after.len();
-    let sum = exo_hash::sha1(&after[..n - 20]);
-    after[n - 20..].copy_from_slice(&sum);
-    assert!(index_pack(&after, &Limits::DEFAULT).is_err());
-    let mut sum_wrong = build(&[Item::Whole(3, a.clone())]);
+    for (what, pack) in broken_counts() {
+        assert!(index_pack(&pack, &Limits::DEFAULT).is_err(), "{what}");
+    }
+    let mut sum_wrong = build(&[Item::Whole(3, b"base\n".to_vec())]);
     let n = sum_wrong.len();
     sum_wrong[n - 1] ^= 1;
     assert!(index_pack(&sum_wrong, &Limits::DEFAULT).is_err());
@@ -255,12 +166,6 @@ fn broken_packs_are_refused() {
         other => panic!("version 4: {other:?}"),
     }
     assert!(index_pack(b"not a pack at all, not at all, no", &Limits::DEFAULT).is_err());
-    let mut many = build(&[]);
-    many[8..12].copy_from_slice(&1000u32.to_be_bytes());
-    let n = many.len();
-    let sum = exo_hash::sha1(&many[..n - 20]);
-    many[n - 20..].copy_from_slice(&sum);
-    assert!(index_pack(&many, &Limits::DEFAULT).is_err());
 }
 
 #[test]
@@ -376,4 +281,95 @@ fn parsers_refuse_short_and_hostile_headers() {
         Err(PackError::Corrupt(_)) => {}
         other => panic!("distance at the edge: {other:?}"),
     }
+}
+
+#[test]
+#[unconfined]
+fn idx_refuses_short_and_hostile_indexes() {
+    let pack = unhex(OFS_PACK);
+    let indexed = index_pack(&pack, &Limits::DEFAULT).unwrap();
+    let good = indexed.idx_bytes();
+    for cut in 0..good.len() {
+        assert!(idx_decode(&good[..cut]).is_err(), "cut at {cut}");
+    }
+    let mut bad_magic = good.clone();
+    bad_magic[0] ^= 1;
+    rehash_idx(&mut bad_magic);
+    match idx_decode(&bad_magic) {
+        Err(PackError::Unsupported(_)) => {}
+        other => panic!("magic: {other:?}"),
+    }
+    let mut version = good.clone();
+    version[7] = 3;
+    rehash_idx(&mut version);
+    match idx_decode(&version) {
+        Err(PackError::Unsupported(_)) => {}
+        other => panic!("version: {other:?}"),
+    }
+    let mut fanout = good.clone();
+    // The first fan-out count becomes 1 and the second becomes 0, so the table decreases.
+    fanout[8..12].copy_from_slice(&1u32.to_be_bytes());
+    fanout[12..16].copy_from_slice(&0u32.to_be_bytes());
+    rehash_idx(&mut fanout);
+    match idx_decode(&fanout) {
+        Err(PackError::Corrupt(_)) => {}
+        other => panic!("fanout: {other:?}"),
+    }
+    let mut longer = good.clone();
+    longer.push(0);
+    rehash_idx(&mut longer);
+    match idx_decode(&longer) {
+        Err(PackError::Corrupt(_)) => {}
+        other => panic!("length: {other:?}"),
+    }
+    let mut checksum = good.clone();
+    let last = checksum.len() - 1;
+    checksum[last] ^= 1;
+    match idx_decode(&checksum) {
+        Err(PackError::Corrupt(_)) => {}
+        other => panic!("checksum: {other:?}"),
+    }
+
+    let entries = vec![
+        Entry {
+            oid: blob(b"a"),
+            offset: 12,
+            crc32: 1,
+            kind: Kind::Blob,
+        },
+        Entry {
+            oid: blob(b"b"),
+            offset: 0x9000_0000,
+            crc32: 2,
+            kind: Kind::Blob,
+        },
+    ];
+    let wide = Indexed {
+        entries: entries.clone(),
+        checksum: [7; 20],
+    }
+    .idx_bytes();
+    // The writer keeps the entry order. The second entry is the wide one.
+    let n = entries.len();
+    let off_at = 8 + 1024 + n * 20 + n * 4;
+    let mut slot = wide.clone();
+    let wide_at = off_at + 4;
+    slot[wide_at..wide_at + 4].copy_from_slice(&0x8000_0001u32.to_be_bytes());
+    rehash_idx(&mut slot);
+    match idx_decode(&slot) {
+        Err(PackError::Corrupt(_)) => {}
+        other => panic!("slot: {other:?}"),
+    }
+    let mut ragged = wide.clone();
+    ragged.insert(ragged.len() - 40, 0);
+    rehash_idx(&mut ragged);
+    match idx_decode(&ragged) {
+        Err(PackError::Corrupt(_)) => {}
+        other => panic!("ragged table: {other:?}"),
+    }
+}
+
+#[unconfined]
+fn rehash_idx(idx: &mut [u8]) {
+    rehash(idx);
 }
