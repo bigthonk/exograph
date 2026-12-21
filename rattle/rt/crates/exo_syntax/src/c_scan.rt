@@ -854,6 +854,7 @@ impl<'a> Cc<'a> {
                 closed = true;
                 break 'declarators;
             }
+            // Where this turn starts: the proof shows the turn ends past it.
             let from = k;
             let probe = self.declarator(k, limit, false, false, false, 0);
             // An old-style definition: `int f(a, b) int a; char *b; { .. }`.

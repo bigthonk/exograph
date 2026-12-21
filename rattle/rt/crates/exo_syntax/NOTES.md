@@ -79,7 +79,7 @@ them: `text.rt` (`at`, `sub`, `char_len`, `ws_len`, `lower`, `eq_ignore_case`,
 | `src/tests.rt` | the twin's cases, and differential tests of the core | `src/tests/*.rs` |
 | `src/scan_tests.rt` | differential tests of `extract` (Rust dialect) | |
 | `src/cases.rt` | every string literal of nine of the twin's test files (Rust dialect) | |
-| `src/fixtures/*.py`, `*.go`, `*.java`, `*.cs`, `*.c` | the twin's six Python, two Go, three Java, six C# and one C fixtures | `src/tests/fixtures` |
+| `src/fixtures/*.py`, `*.go`, `*.java`, `*.cs`, `*.c`, `*.h` | the twin's six Python, two Go, three Java, six C# and four C fixtures | `src/tests/fixtures` |
 | `specs/*.antt` | the twins that contracts name, one file per source file | |
 | `proofs/Invariants.antt` | the loop invariants, measures and recursion sizes | |
 | `proofs/Lib.antt` | the default tactic, 7 lemmas, 4 answers | |
@@ -202,8 +202,9 @@ Every function of `c_lex.rt` and `c_scan.rt` is `#[total]` as well:
   be used by the C++ scanner.
 - The scanner's main loop takes one token a turn. `leave_scopes` and `close` pop their
   lists. The look ahead's loops count their steps to the twin's bounds (256 specifiers
-  or pointers, 64 suffixes, parameters or names after a declarator, 16 casts in a
-  chain, 4,096 tokens in `signed_cast`), or walk forward to a limit. The declaration
+  or pointers, 64 suffixes or parameters, 64 names and calls after a function's
+  parameters, 4 extra names before a declarator's name, 8 attributes after `struct`,
+  16 casts in a chain, 4,096 tokens in `signed_cast`), or walk forward to a limit. The declaration
   loop moves on by at least a token on every turn that goes on (`declarator`'s end is
   past its start, or the loop stops).
 - The look ahead recurses: `specifiers` reads a type written with a macro
@@ -440,13 +441,13 @@ lines of code here, with the standard library cached).
 `src/scan_tests.rt` compares `extract` and `extract_capped` with the twin's on the same
 inputs: every field of every `sym`, `ref` and `api` row, `partial`, or the error. Every
 input is read as a file of every ported language (C, C#, Go, Java and Python), about
-615,000 comparisons and 24.1 million rows in all. A planted bug (an all-capitals name
+684,000 comparisons and 27.2 million rows in all. A planted bug (an all-capitals name
 made a `var`) failed three of them; another (a Go `const` made a `var`) failed five; a
 third (a Java interface's constant made a field) failed five; a fourth (a C# enum
 member made a field) failed four; a fifth (a C enumerator made a field) failed six.
 
 - `same_rows_as_the_twin_on_its_fixtures_and_cases`: the twin's six Python, two Go,
-  three Java, six C# and one C fixtures (copied to `src/fixtures/`), each also with
+  three Java, six C# and four C fixtures (copied to `src/fixtures/`), each also with
   seven pairs of low caps; and each of the 1,961 string literals of the twin's
   `python.rs`, `odd.rs`, `followup.rs`, `iface.rs`, `mod.rs`, `go.rs`, `java.rs`,
   `cs.rs` and `c.rs` (sources, names and expected rows alike, in `src/cases.rt`,
@@ -502,7 +503,8 @@ member made a field) failed four; a fifth (a C enumerator made a field) failed s
   openers, from `(` to `int (*`, `typedef int (*(`, `({ `, `_Generic(x, T: ` and a
   string, repeated 1,500 and 3,000 times: 45 of these 50 are read (the test asks for
   at least 45), and the other five are refused by both, as over the bracket limit;
-  the twin's 5,000 fields, macros and variables with casts, and 5,000 parameters), and
+  the twin's 5,000 fields, macros and variables with casts; and 5,000 parameters, not
+  in the twin's test), and
   six kinds of declarator (pointers, pointers to functions and to arrays, plain
   parentheses, `__cdecl`, `const` pointers to variadic functions) nested 34 to 47
   deep, around the look ahead's `MAX_DEPTH` (40), in every place one is read
@@ -510,8 +512,8 @@ member made a field) failed four; a fifth (a C enumerator made a field) failed s
   `sizeof`, compound literals), and parameter lists nested as deep, each checked to be
   read and not refused.
 - `same_rows_as_the_twin_on_every_prefix_of_the_fixtures`: every prefix and every
-  suffix of each fixture (every fifth for the one over 4,000 bytes): 53,718 inputs,
-  each read as C, C#, Go, Java and Python, 14.3 million rows.
+  suffix of each fixture (every fifth for the one over 4,000 bytes): 64,868 inputs,
+  each read as C, C#, Go, Java and Python, 16.7 million rows.
 - `same_rows_as_the_twin_on_cut_and_spliced_fixtures`: 300 random cuts, repeats and
   insertions of token soup (of the fixture's language) per fixture.
 - `same_rows_as_the_twin_on_token_soup`: 6,000 random sequences, of 0 to 79 pieces
@@ -639,13 +641,13 @@ reads. Nothing needed was missing (searched with `grep -RnE 'fn NAME\b'` over
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` but tests) | 15,238 |
+| Code (`src/*.rt` but tests) | 15,239 |
 | of which the first scanner follow-up (`out`, `py_*`, rows, helpers, `extract`) | 2,849 |
 | of which the second (`brace`, `go_lex`, `go_scan`) | 2,557 |
 | of which the third (`java_lex`, `java_scan`, and `ensures` in `brace`) | 2,215 |
 | of which the fourth (`cs_lex`, `cs_scan`, and `run_until` in `brace`) | 3,802 |
-| of which the fifth (`c_lex`, `c_scan`) | 2,763 |
-| Tests (`tests.rt`, `scan_tests.rt`, `cases.rt`) | 3,779 |
+| of which the fifth (`c_lex`, `c_scan`, and `extract`'s dispatch) | 2,763 |
+| Tests (`tests.rt`, `scan_tests.rt`, `cases.rt`) | 3,782 |
 | Specs (`specs/*.antt`) | 372 |
 | Proofs (`proofs/*.antt`) | 1,803 |
 

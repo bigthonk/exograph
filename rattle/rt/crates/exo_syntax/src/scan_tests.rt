@@ -16,7 +16,7 @@ use crate::{extract, extract_capped, Error, Extracted, MAX_NESTING, MAX_PARSE_BY
 
 /// The fixtures of the twin's tests for the ported languages, copied from its
 /// `src/tests/fixtures`. Each is read as a file of every ported language.
-const FIXTURES: [&str; 18] = [
+const FIXTURES: [&str; 21] = [
     include_str!("fixtures/sample.py"),
     include_str!("fixtures/edge.py"),
     include_str!("fixtures/lex.py"),
@@ -34,7 +34,10 @@ const FIXTURES: [&str; 18] = [
     include_str!("fixtures/Probe.cs"),
     include_str!("fixtures/Scoped.cs"),
     include_str!("fixtures/Shapes.cs"),
+    include_str!("fixtures/sample.c"),
     include_str!("fixtures/edge.c"),
+    include_str!("fixtures/exprs.c"),
+    include_str!("fixtures/preproc.h"),
 ];
 
 /// Languages that are ported, and so must agree with the twin.
