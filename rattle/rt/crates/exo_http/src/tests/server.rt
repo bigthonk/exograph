@@ -314,9 +314,15 @@ impl Client {
         let status = match head.get(9..12) {
             Some(digits) => match digits.parse() {
                 Ok(status) => status,
-                Err(_) => 0,
+                Err(_) => {
+                    assert!(false);
+                    0
+                }
             },
-            None => 0,
+            None => {
+                assert!(false);
+                0
+            }
         };
         let trimmed = if head.len() >= 4 {
             match head.get(..head.len().saturating_sub(4)) {
