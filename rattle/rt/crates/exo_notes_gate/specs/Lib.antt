@@ -4,7 +4,7 @@
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, Err, List, Ok, Result, [], bit_xor, cond, drop, eqb, false, leb, length, ltb, take, true,
-    ℕ, ⊤, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌
+    ℕ, ⊤, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌
 from std.Bool use not, ◌&&◌, ◌||◌
 from Rattle.core.specs.Text.Str use is_utf8
 from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
@@ -429,3 +429,18 @@ NoteSeen g id = (r : NoteRow) × HasAt g.parts.notes id r × Visible g r.vault
 -- The write with id `w` is in a vault the gate's reach reads.
 abbrev pub WriteSeen : Gate → ℕ → Type 0
 WriteSeen g w = (r : WriteRow) × HasAt g.parts.writes w r × Visible g r.vault
+
+-- `x` is an item of `xs`.
+abbrev pub In : {A : Type 0} → List A → A → Type 0
+In xs x = (i : ℕ) × HasAt xs i x
+
+-- The note with id `id` is a note of the vault at place `v`, which the gate's reach reads.
+abbrev pub NoteOf : Gate → ℕ → ℕ → Type 0
+NoteOf g id v = (r : NoteRow) × HasAt g.parts.notes id r × (r.vault ≡ v) × Visible g v
+
+-- A hex digit, and a checksum as `sha256:` and 64 of them.
+abbrev pub hex : ℕ → ℕ
+hex n = cond (ltb n 10) (48 + n) (97 + (n - 10))
+
+abbrev pub sum_text : List ℕ → List ℕ
+sum_text sum = [ 115, 104, 97, 50, 53, 54, 58 ] ++ each (λ b. [ hex (b / 16), hex (b % 16) ]) sum

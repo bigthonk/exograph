@@ -1,7 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use ⊤, drop, eqb, true, ◌++◌, length, ℕ, ◌<◌, ◌≡◌, ◌≤◌, ◌-◌
+from RattleGenerated.Prelude use ⊤, drop, eqb, true, ◌++◌, length, ℕ, ◌<◌, ◌≡◌, ◌≤◌, ◌-◌, ◌/◌, ◌%◌, ◌∷◌, []
 from Rattle.exo_notes_gate_rt.crate.given use
     codec-get_ends-given, codec-get_vaults-given, codec-get_notes-given, codec-get_obs-given, codec-get_rels-given, codec-get_links-given, codec-get_authors-given, codec-get_writes-given, codec-get_reads-given, codec-get_oversize-given, codec-put_ends-given, codec-put_vaults-given, codec-put_notes-given, codec-put_obs_rows-given, codec-put_rels-given, codec-put_links-given, codec-put_authors-given, codec-put_writes-given, codec-put_reads-given, codec-put_oversize_rows-given,
     codec-put_bytes-given, fnv-fnv1a-given, strings-impl-Strings-lower_bound-given,
@@ -10,10 +10,11 @@ from Rattle.exo_notes_gate_rt.crate.given use
     gate-impl-Gate-notes-given, gate-impl-Gate-note_at-given, gate-impl-Gate-obs-given,
     gate-impl-Gate-rels-given, gate-impl-Gate-links-given, gate-impl-Gate-reads-given,
     gate-impl-Gate-incoming-given, gate-impl-Gate-obs_at-given, gate-impl-Gate-authors-given,
-    gate-impl-Gate-write_at-given, gate-impl-Gate-is_oversize-given
+    gate-impl-Gate-write_at-given, gate-impl-Gate-is_oversize-given,
+    gate-impl-Gate-served-given, gate-checksum_text-given
 from std.List use map
 from Rattle.exo_notes_gate_rt.specs use
-    NoteSeen, Visible, WriteSeen, admits, all, eq_bytes, opens, string,
+    In, NoteOf, NoteSeen, Visible, WriteSeen, admits, all, eq_bytes, hex, opens, string, sum_text,
     cuts, lt_bytes,
     each, fnv, fnv_more, le4, many, prepend, word, author, author_bytes, link, link_bytes, note, note_bytes, obs, obs_bytes, oversize, oversize_bytes, read, read_bytes, rel, rel_bytes, vault, vault_bytes, write, write_bytes
 
@@ -64,7 +65,7 @@ gate-impl-Gate-vault = record {
 
 abbrev pub gate-impl-Gate-notes {𝓁} : gate-impl-Gate-notes-given {𝓁, _}
 gate-impl-Gate-notes = record {
-  loop-i = λ now. all (λ x. NoteSeen now.self.now x.id) now.out × Visible now.self.now now.vault.v;
+  loop-i = λ now. all (λ x. NoteOf now.self.now x.id now.vault.v) now.out × Visible now.self.now now.vault.v;
 }
 
 abbrev pub gate-impl-Gate-note_at {𝓁} : gate-impl-Gate-note_at-given {𝓁, _}
@@ -74,41 +75,42 @@ gate-impl-Gate-note_at = record {
 
 abbrev pub gate-impl-Gate-obs {𝓁} : gate-impl-Gate-obs-given {𝓁, _}
 gate-impl-Gate-obs = record {
-  loop-o = λ now. all (λ o. (o.note ≡ now.note.id) × NoteSeen now.self.now now.note.id) now.out
+  loop-i = λ now. all (λ o. (o.note ≡ now.note.id) × In now.self.now.parts.obs o × NoteSeen now.self.now now.note.id) now.out
     × NoteSeen now.self.now now.note.id;
 }
 
 abbrev pub gate-impl-Gate-rels {𝓁} : gate-impl-Gate-rels-given {𝓁, _}
 gate-impl-Gate-rels = record {
-  loop-r = λ now. all (λ o. (o.note ≡ now.note.id) × NoteSeen now.self.now now.note.id) now.out
+  loop-i = λ now. all (λ o. (o.note ≡ now.note.id) × In now.self.now.parts.rels o × NoteSeen now.self.now now.note.id) now.out
     × NoteSeen now.self.now now.note.id;
 }
 
 abbrev pub gate-impl-Gate-links {𝓁} : gate-impl-Gate-links-given {𝓁, _}
 gate-impl-Gate-links = record {
-  loop-l = λ now. all (λ o. (o.note ≡ now.note.id) × NoteSeen now.self.now now.note.id) now.out
+  loop-i = λ now. all (λ o. (o.note ≡ now.note.id) × In now.self.now.parts.links o × NoteSeen now.self.now now.note.id) now.out
     × NoteSeen now.self.now now.note.id;
 }
 
 abbrev pub gate-impl-Gate-reads {𝓁} : gate-impl-Gate-reads-given {𝓁, _}
 gate-impl-Gate-reads = record {
-  loop-r = λ now. all (λ o. (o.write ≡ now.write.w) × WriteSeen now.self.now now.write.w) now.out
+  loop-i = λ now. all (λ o. (o.write ≡ now.write.w) × In now.self.now.parts.reads o × WriteSeen now.self.now now.write.w) now.out
     × WriteSeen now.self.now now.write.w;
 }
 
 abbrev pub gate-impl-Gate-incoming {𝓁} : gate-impl-Gate-incoming-given {𝓁, _}
 gate-impl-Gate-incoming = record {
-  loop-r = λ now. all (λ x. (x.1.to_note ≡ now.note.id) × (x.1.note ≡ x.0.id) × NoteSeen now.self.now x.0.id) now.out;
+  loop-i = λ now. all (λ x. (x.1.to_note ≡ now.note.id) × (x.1.note ≡ x.0.id) × In now.self.now.parts.rels x.1
+    × NoteSeen now.self.now x.0.id) now.out;
 }
 
 abbrev pub gate-impl-Gate-obs_at {𝓁} : gate-impl-Gate-obs_at-given {𝓁, _}
 gate-impl-Gate-obs_at = record {
-  loop-o = λ now. NoteSeen now.self.now now.note.id;
+  loop-i = λ now. NoteSeen now.self.now now.note.id;
 }
 
 abbrev pub gate-impl-Gate-authors {𝓁} : gate-impl-Gate-authors-given {𝓁, _}
 gate-impl-Gate-authors = record {
-  loop-a = λ now. all (λ a. (a.vault ≡ now.vault.v) × Visible now.self.now now.vault.v) now.out
+  loop-i = λ now. all (λ a. (a.vault ≡ now.vault.v) × In now.self.now.parts.authors a × Visible now.self.now now.vault.v) now.out
     × Visible now.self.now now.vault.v;
 }
 
@@ -120,6 +122,16 @@ gate-impl-Gate-write_at = record {
 abbrev pub gate-impl-Gate-is_oversize {𝓁} : gate-impl-Gate-is_oversize-given {𝓁, _}
 gate-impl-Gate-is_oversize = record {
   loop-row = λ now. Visible now.self.now now.vault.v;
+}
+
+abbrev pub gate-impl-Gate-served {𝓁} : gate-impl-Gate-served-given {𝓁, _}
+gate-impl-Gate-served = record {
+  loop-i = λ now. ⊤;
+}
+
+abbrev pub gate-checksum_text {𝓁} : gate-checksum_text-given {𝓁, _}
+gate-checksum_text = record {
+  loop-b = λ now. now.out ++ each (λ b. [ hex (b / 16), hex (b % 16) ]) now.b-iterator ≡ sum_text now.sum.now;
 }
 
 abbrev pub codec-put_bytes {𝓁} : codec-put_bytes-given {𝓁, _}

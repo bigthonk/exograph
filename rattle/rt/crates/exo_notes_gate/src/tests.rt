@@ -8,6 +8,7 @@ mod fixture;
 
 use crate::*;
 use crate::codec::HEADER_LEN;
+use crate::rows::READ_NOTE;
 use std::path::PathBuf;
 
 use exo_notes::gate::Gate as RsGate;
@@ -24,7 +25,7 @@ const AGENTS: [(&str, &str, &[&str]); 3] = [
 ];
 
 /// Chains whose reaches the gates are asked about; some are refused and reach nothing.
-const CHAINS: [&str; 9] = [
+const CHAINS: [&str; 11] = [
     "person:alex",
     "person:bob",
     "person:carol",
@@ -34,6 +35,9 @@ const CHAINS: [&str; 9] = [
     "person:alex > agent:claude-code",
     "person:alex > agent:research-bot",
     "person:bob > agent:ops-bot",
+    // Refused: carol may not call ops-bot, and bob may not call alex's agent.
+    "person:carol > agent:ops-bot",
+    "person:bob > agent:claude-code",
 ];
 
 #[unconfined]
@@ -83,6 +87,10 @@ fn write_root(dir: &PathBuf) {
             std::fs::write(path, *content).unwrap();
         }
     }
+    // One note over the size limit, which the index lists as oversize. The file is
+    // sparse: its length is past the limit, and it takes no room.
+    let big = std::fs::File::create(dir.join("vaults/team/platform/big.md")).unwrap();
+    big.set_len(exo_notes::build::MAX_NOTE_BYTES + 1).unwrap();
 }
 
 /// The index of the test root, built by the twin, and its file.
@@ -218,9 +226,30 @@ fn the_twins_file_decodes_to_its_parts_and_encodes_back_byte_for_byte() {
 fn damaged_files_are_refused_as_the_twin_refuses_them() {
     let (_, bytes) = twin_index();
     assert!(same_decode(&bytes, "the file"));
-    // Short, long, and every header byte changed.
-    for len in [0, 1, 8, 63, HEADER_LEN - 1, HEADER_LEN, HEADER_LEN + 1, bytes.len() - 1] {
+    // Every truncation, one byte longer, and every header byte changed.
+    for len in 0..bytes.len() {
         same_decode(&bytes[..len], &format!("first {len} bytes"));
+    }
+    // Junk, alone and after the file's magic and version (a fixed pseudo-random
+    // sequence, as the twin's property tests use).
+    let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+    for n in [0usize, 1, 12, 71, 72, 73, 200, 1000, bytes.len()] {
+        for round in 0..4 {
+            let mut junk: Vec<u8> = Vec::new();
+            for _ in 0..n {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                junk.push((seed >> 56) as u8);
+            }
+            same_decode(&junk, &format!("{n} bytes of junk ({round})"));
+            if n >= 12 {
+                junk[..12].copy_from_slice(&bytes[..12]);
+                same_decode(&junk, &format!("magic, version and {n} bytes of junk ({round})"));
+                if n >= HEADER_LEN {
+                    reseal(&mut junk);
+                    same_decode(&junk, &format!("magic, version and {n} bytes of junk, resealed ({round})"));
+                }
+            }
+        }
     }
     let mut longer = bytes.clone();
     longer.push(0);
@@ -312,6 +341,38 @@ fn reaches(chain: &str) -> (exo_access::Reach, exo_access_rt::Reach) {
     }
 }
 
+fn author_text(a: &AuthorRow) -> String {
+    format!(
+        "{} {} {} {} {} {} {} {} {} {} {} {} {}",
+        a.vault, a.id, a.shadow, a.kind, a.actor, a.chain, a.owners, a.identity_trust, a.model, a.model_trust,
+        a.harness, a.harness_trust, a.origin
+    )
+}
+
+fn author_text_rs(a: &exo_notes::rows::AuthorRow) -> String {
+    format!(
+        "{} {} {} {} {} {} {} {} {} {} {} {} {}",
+        a.vault, a.id, a.shadow, a.kind, a.actor, a.chain, a.owners, a.identity_trust, a.model,
+        a.model_trust, a.harness, a.harness_trust, a.origin
+    )
+}
+
+fn obs_text(o: &ObsRow) -> String {
+    format!(
+        "{} {} {} {} {} {} {} {} {} {} {} {} {}",
+        o.note, o.line, o.line_id, o.category, o.provenance, o.author, o.by_date, o.obs_date, o.valid_from,
+        o.valid_to, o.write, o.unsourced, o.has_evidence
+    )
+}
+
+fn obs_text_rs(o: &exo_notes::rows::ObsRow) -> String {
+    format!(
+        "{} {} {} {} {} {} {} {} {} {} {} {} {}",
+        o.note, o.line, o.line_id, o.category, o.provenance, o.author, o.by_date, o.obs_date, o.valid_from,
+        o.valid_to, o.write, o.unsourced, o.has_evidence
+    )
+}
+
 #[unconfined]
 fn same_loc(a: &NoteLoc, b: &exo_notes::gate::NoteLoc, what: &str) {
     assert_eq!(text(&a.vault), b.vault(), "{what}");
@@ -339,6 +400,7 @@ fn both_gates_show_the_same_rows() {
     let snapshot = exo_notes::gate::Snapshot::bind(index, &[], &[]);
     let mut shown = 0;
     let mut served = 0;
+    let mut oversize = 0;
     for chain in CHAINS {
         let (reach_rs, reach_rt) = reaches(chain);
         let rs = RsGate::new(&snapshot, &reach_rs);
@@ -349,13 +411,18 @@ fn both_gates_show_the_same_rows() {
         let names_rs: Vec<String> = vaults_rs.iter().map(|v| String::from(v.name())).collect();
         assert_eq!(names, names_rs, "{chain}");
         for name in NAMES {
-            assert_eq!(gate.vault(name.as_bytes()).is_some(), rs.vault(name).is_some(), "{chain} {name}");
+            let found = gate.vault(name.as_bytes()).map(|v| text(gate.vault_name(v)));
+            let found_rs = rs.vault(name).map(|v| String::from(v.name()));
+            assert_eq!(found, found_rs, "{chain} {name}");
         }
         for (v, v_rs) in vaults.iter().zip(&vaults_rs) {
-            let authors: Vec<(u32, u32, u8)> = gate.authors(*v).iter().map(|a| (a.vault, a.id, a.shadow)).collect();
-            let authors_rs: Vec<(u32, u32, u8)> = v_rs.authors().iter().map(|a| (a.vault, a.id, a.shadow)).collect();
+            let authors: Vec<String> = gate.authors(*v).iter().map(author_text).collect();
+            let authors_rs: Vec<String> = v_rs.authors().iter().map(author_text_rs).collect();
             assert_eq!(authors, authors_rs, "{chain}");
             for path in ["big.md", "notes/big.md", "a.md", ""] {
+                if v_rs.is_oversize(path) {
+                    oversize += 1;
+                }
                 assert_eq!(gate.is_oversize(*v, path.as_bytes()), v_rs.is_oversize(path), "{chain} {path}");
             }
             let notes = gate.notes(*v);
@@ -366,8 +433,11 @@ fn both_gates_show_the_same_rows() {
                 let what = format!("{chain} {}", n_rs.path());
                 assert_eq!(text(gate.path(*n)), n_rs.path(), "{what}");
                 assert_eq!(text(gate.title(*n)), n_rs.title(), "{what}");
-                assert!(gate.note_at(*v, gate.path(*n)).is_some(), "{what}");
-                assert!(v_rs.note_at(n_rs.path()).is_some(), "{what}");
+                for path in [n_rs.path(), "missing.md", "", "big.md"] {
+                    let at = gate.note_at(*v, path.as_bytes()).map(|x| text(gate.path(x)));
+                    let at_rs = v_rs.note_at(path).map(|x| String::from(x.path()));
+                    assert_eq!(at, at_rs, "{what} {path}");
+                }
                 assert_eq!(text(gate.vault_name(gate.vault_of(*n).unwrap())), n_rs.vault_name());
                 same_loc(&gate.loc(*n).unwrap(), &n_rs.loc(), &what);
                 same_loc(
@@ -388,7 +458,7 @@ fn both_gates_show_the_same_rows() {
                     assert_eq!(at, at_rs, "{what} {line}");
                 }
                 for (o, o_rs) in obs.iter().zip(n_rs.obs()) {
-                    assert_eq!((o.line, o.line_id), (o_rs.line, o_rs.line_id), "{what}");
+                    assert_eq!(obs_text(o), obs_text_rs(o_rs), "{what}");
                     let author = gate.author(*n, o).map(|a| (a.vault, a.id, a.shadow));
                     let author_rs = n_rs.author(o_rs).map(|a| (a.vault, a.id, a.shadow));
                     assert_eq!(author, author_rs, "{what}");
@@ -401,6 +471,11 @@ fn both_gates_show_the_same_rows() {
                             let reads = gate.reads(w);
                             assert_eq!(reads.len(), w_rs.reads().len(), "{what}");
                             for (r, r_rs) in reads.iter().zip(w_rs.reads()) {
+                                assert_eq!(
+                                    (r.write, r.ord, r.kind, r.target, r.pin, r.note_vault),
+                                    (r_rs.write, r_rs.ord, r_rs.kind, r_rs.target, r_rs.pin, r_rs.note_vault),
+                                    "{what}"
+                                );
                                 match (gate.served(r), rs.served(r_rs)) {
                                     (Some(a), Some(b)) => {
                                         served += 1;
@@ -418,24 +493,44 @@ fn both_gates_show_the_same_rows() {
                 let rels = gate.rels(*n);
                 assert_eq!(rels.len(), n_rs.rels().len(), "{what}");
                 for (r, r_rs) in rels.iter().zip(n_rs.rels()) {
+                    assert_eq!(
+                        (r.note, r.line, r.ord, r.type_, r.target, r.to_note, r.to_line_id, r.at, r.line_found),
+                        (r_rs.note, r_rs.line, r_rs.ord, r_rs.type_, r_rs.target, r_rs.to_note, r_rs.to_line_id, r_rs.at, r_rs.line_found),
+                        "{what}"
+                    );
                     let to = gate.target(*n, r).map(|t| text(gate.path(t)));
                     let to_rs = n_rs.target(r_rs).map(|t| String::from(t.path()));
                     assert_eq!(to, to_rs, "{what}");
                 }
-                assert_eq!(gate.links(*n).len(), n_rs.links().len(), "{what}");
+                let links = gate.links(*n);
+                assert_eq!(links.len(), n_rs.links().len(), "{what}");
+                for (l, l_rs) in links.iter().zip(n_rs.links()) {
+                    assert_eq!(
+                        (l.note, l.line, l.ord, l.repo, l.repo_known, l.path, l.fragment, l.commit, l.raw),
+                        (l_rs.note, l_rs.line, l_rs.ord, l_rs.repo, l_rs.repo_known, l_rs.path, l_rs.fragment, l_rs.commit, l_rs.raw),
+                        "{what}"
+                    );
+                }
             }
         }
-        // Every read-set row of the index, also of writes the caller cannot see.
+        // Every read-set row of the index, also of writes the caller cannot see: this
+        // gate serves a row only of a write it shows, where the twin serves any row.
         let all = decode_parts(&bytes).unwrap();
         for (r, r_rs) in all.reads.iter().zip(snapshot.index().reads()) {
+            let write_vault = all.vaults[all.writes[r.write as usize].vault as usize].name;
+            let shown = exo_notes::gate::decide(&reach_rs, text(all.strings.get(write_vault)).as_str());
             match (gate.served(r), rs.served(r_rs)) {
-                (Some(a), Some(b)) => same_loc(&a, &b, chain),
+                (Some(a), Some(b)) => {
+                    assert!(shown, "{chain}");
+                    same_loc(&a, &b, chain)
+                }
+                (None, Some(_)) => assert!(!shown, "{chain}: served differs"),
                 (None, None) => {}
-                _ => panic!("{chain}: served differs"),
+                (Some(_), None) => panic!("{chain}: served differs"),
             }
         }
     }
-    assert!(shown > 20 && served > 0, "{shown} {served}");
+    assert!(shown > 20 && served > 0 && oversize > 0, "{shown} {served} {oversize}");
 }
 
 #[test]
@@ -452,4 +547,73 @@ fn a_refused_chain_sees_nothing() {
     for r in &all.reads {
         assert!(gate.served(r).is_none());
     }
+}
+
+#[test]
+#[unconfined]
+fn views_of_vaults_a_gate_does_not_show_give_nothing() {
+    // Views made for every place of the index, handed to the gate of each chain: what
+    // comes back is empty unless the twin's decision shows the vault.
+    let (_, bytes) = twin_index();
+    let all = decode_parts(&bytes).unwrap();
+    let name_of = |v: u32| text(all.strings.get(all.vaults[v as usize].name));
+    let mut hidden = 0;
+    for chain in CHAINS {
+        let (reach_rs, reach_rt) = reaches(chain);
+        let gate = Gate::new(decode_parts(&bytes).unwrap(), &reach_rt);
+        let shows = |v: u32| exo_notes::gate::decide(&reach_rs, name_of(v).as_str());
+        for v in 0..all.vaults.len() as u32 + 2 {
+            let seen = (v as usize) < all.vaults.len() && shows(v);
+            let view = VVault::at(v);
+            assert_eq!(gate.vault_name(view).is_empty(), !seen, "{chain} vault {v}");
+            if !seen {
+                hidden += 1;
+                assert!(gate.notes(view).is_empty(), "{chain} vault {v}");
+                assert!(gate.authors(view).is_empty(), "{chain} vault {v}");
+                assert!(!gate.is_oversize(view, b"big.md"), "{chain} vault {v}");
+                for n in &all.notes {
+                    assert!(gate.note_at(view, all.strings.get(n.path)).is_none(), "{chain} vault {v}");
+                }
+                for w in &all.writes {
+                    assert!(gate.write_at(view, all.strings.get(w.id)).is_none(), "{chain} vault {v}");
+                }
+            }
+        }
+        for id in 0..all.notes.len() as u32 + 2 {
+            let seen = (id as usize) < all.notes.len() && shows(all.notes[id as usize].vault);
+            let view = VNote::at(id);
+            assert_eq!(gate.loc(view).is_some(), seen, "{chain} note {id}");
+            assert_eq!(gate.vault_of(view).is_some(), seen, "{chain} note {id}");
+            if !seen {
+                assert!(gate.path(view).is_empty() && gate.title(view).is_empty(), "{chain} note {id}");
+                assert!(gate.obs(view).is_empty() && gate.rels(view).is_empty(), "{chain} note {id}");
+                assert!(gate.links(view).is_empty() && gate.incoming(view).is_empty(), "{chain} note {id}");
+                assert!(gate.line_loc(view, 1, None).is_none(), "{chain} note {id}");
+                for o in &all.obs {
+                    assert!(gate.obs_at(view, o.line).is_none(), "{chain} note {id}");
+                    assert!(gate.author(view, o).is_none() && gate.write(view, o).is_none(), "{chain} note {id}");
+                }
+                for r in &all.rels {
+                    assert!(gate.target(view, r).is_none(), "{chain} note {id}");
+                }
+            }
+        }
+        for w in 0..all.writes.len() as u32 + 2 {
+            let seen = (w as usize) < all.writes.len() && shows(all.writes[w as usize].vault);
+            let view = VWrite::at(w);
+            assert_eq!(gate.write_id(view).is_empty(), !seen, "{chain} write {w}");
+            if !seen {
+                assert!(gate.reads(view).is_empty(), "{chain} write {w}");
+            }
+        }
+        // A read-set row made up by the caller names strings by id: it gets nothing,
+        // even when it names a vault the caller reads.
+        for target in 0..all.strings.len() as u32 {
+            for note_vault in 0..all.strings.len() as u32 {
+                let forged = ReadRow { write: 0, ord: 9999, kind: READ_NOTE, target, pin: NONE, note_vault };
+                assert!(gate.served(&forged).is_none(), "{chain}");
+            }
+        }
+    }
+    assert!(hidden > 10, "{hidden}");
 }

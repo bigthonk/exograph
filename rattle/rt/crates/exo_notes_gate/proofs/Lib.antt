@@ -122,3 +122,11 @@ gate-impl-Gate-admit_at-returns known shown =
     let at : HasAt (opens known.args.self.now.read known.args.self.now.parts) known.args.v true =
         grind (inv, known.element-value.is, known.deref.ensures.value, shown, known.i.is) in
     map-at (λ r. admits known.args.self.now.read (string known.args.self.now.parts r.name)) known.args.self.now.parts.vaults known.args.v true at
+
+-- `served` returns the place of the row of the index that it found.
+pub gate-impl-Gate-served-returns-then-note_vault-note_vault {𝓁} : needs.gate-impl-Gate-served-returns-then-note_vault-note_vault-goal {𝓁}
+gate-impl-Gate-served-returns-then-note_vault-note_vault known l is =
+    let p = known.place_of.ensures.value l is in
+    let has : HasAt known.args.self.now.parts.reads known.loop-i.i known.element-value.value =
+        grind (known.element-value.is, known.deref-r.ensures.value) in
+    (known.element-value.value, (known.loop-i.i, has), p.0, p.1, p.2, p.3, p.4)
