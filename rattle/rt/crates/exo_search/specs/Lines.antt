@@ -121,12 +121,13 @@ abbrev pub AtFor : Option needle-Needle → compile-Program → List ℕ → ℕ
 AtFor None program text p = StartsMatch program text p ⊎ LineHolds (LineAccepts program) text p
 AtFor (Some n) program text p = Occurs n text p ⊎ LineHolds (TermHolds (Some n) program) text p
 
--- What `match_text` is proved to report for a term (`line_safe`, whether it has no
--- required literals, needle, regex): a literal that holds no line break is found
--- wherever its needle occurs in the text (`needle_pass`); any other literal, and a
--- regular expression with no required literals, on each line it is proved to accept
--- (`TermHits`: `line_pass`). A regular expression that cannot match a line end
--- (`whole_pass`) or that has required literals (`required_pass`) has nothing yet.
+-- What `match_text` is proved to report for a term (`line_safe`, whether its
+-- `required` list is empty, needle, regex): a literal that holds no line break is
+-- found wherever its needle occurs in the text (`needle_pass`); any other literal, and
+-- a regular expression with an empty `required` list (no required literal, or the
+-- literal fast path off), on each line it is proved to accept (`TermHits`:
+-- `line_pass`). A regular expression that cannot match a line end (`whole_pass`) or
+-- that has required literals (`required_pass`) has nothing yet.
 abbrev pub HitAt : Bool → Bool → Option needle-Needle → Regex → List ℕ → ℕ → Type 0
 HitAt true plain (Some n) regex text p = Occurs n text p
 HitAt true plain None regex text p = false ≡ true

@@ -8,9 +8,9 @@
 //! lines of such match starts, `line_pass` and `required_pass` lines in which the
 //! program accepts a match, and `match_text` merges them into rising lines that some
 //! pass reported; each says so in its contract. For a literal term, and a regular
-//! expression that `line_pass` runs (no required literals) with ASCII word assertions,
-//! the passes are also complete: every line it hits is reported (`complete`). Compiling is total
-//! too: a refused pattern is printed with the engine's total `Error::text`, the text
+//! expression that `line_pass` runs (its `required` list is empty) with ASCII word
+//! assertions, the passes are also complete: every line it hits is reported
+//! (`complete`). Compiling is total too: a refused pattern is printed with the engine's total `Error::text`, the text
 //! its `Display` writes. The query is read by
 //! `query::expressions`, a literal is searched for by `Needle`, and lines are found by
 //! `lines::next_line` and `lines::needle_pass`.
@@ -541,9 +541,9 @@ impl Matcher {
     ///
     /// `complete`: no hit is dropped. Every position some term hits (`specs.TermHit`:
     /// for a literal, where its needle occurs, or a line start whose line holds it; for
-    /// a regular expression that `line_pass` runs (no required literals) with ASCII word
-    /// assertions, a line start whose line its pattern matches in) has its line among the merged lines
-    /// (`specs.Covers`). `none`: `None` only when some term hits nowhere. The other
+    /// a regular expression that `line_pass` runs (its `required` list is empty) with
+    /// ASCII word assertions, a line start whose line its pattern matches in) has its
+    /// line among the merged lines (`specs.Covers`). `none`: `None` only when some term hits nowhere. The other
     /// regular expressions have no `TermHit` yet (NOTES, open goals), so `none`
     /// constrains only queries made of the terms above.
     pub fn match_text(&self, text: &str) -> Option<TextMatch>
