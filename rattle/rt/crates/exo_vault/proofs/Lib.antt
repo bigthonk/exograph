@@ -13,12 +13,13 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
 from Rattle.exo_vault_rt.crate.proofs.Note use ids12-snoc
 from Rattle.exo_vault_rt.crate.proofs.Anchor use commit-digits
 from Rattle.exo_vault_rt.crate.proofs.Scan use
-    inside-some, run-end-unique, skip, to_end, run_end-passes, run_end-fails, opt-cases
+    inside-some, run-end-unique, skip, to_end, run_end-passes, run_end-fails, opt-cases, turn-hit, turn-miss, keep-when
 from Rattle.exo_vault_rt.crate.proofs.Dates use bool-cases
 from Rattle.core.specs.Lemmas.Text.Str use after_ascii, before_ascii, test_in
 from Rattle.exo_vault_rt.specs use
     unsourced_marker, unsourced_rest, not_close, Trimmed, UnsourcedFrom, LastUnsourced, FindLast, hit, keep,
-    TextRange, run_end, MarkerAt
+    TextRange, run_end, MarkerAt, by_marker, stamp_rest, Same, StampsFrom, LastStamp, is_digit, ascii_at, holds_at
+from Rattle.exo_vault_rt.types use model-Stamp as Stamp
 from Rattle.core.specs.Text.Str.Pattern use Trims
 from Rattle.core.specs.Text.Char use is_whitespace
 from native.List use get_elem?-eq-none
@@ -45,7 +46,8 @@ from Rattle.exo_vault_rt.crate.needs use
     scan-word_ends_at-returns-clause-sound-goal, scan-word_ends_at-returns-clause-complete-goal,
     scan-citation_at-returns-then-eq-2-clause-matches-goal, scan-number_then_boundary-returns-clause-complete-goal,
     scan-real_date_then_boundary-returns-in_err-date_in-clause-complete-goal,
-    scan-last_unsourced-loop-bytes-preserved-goal, scan-last_unsourced-returns-goal
+    scan-last_unsourced-loop-bytes-preserved-goal, scan-last_unsourced-returns-goal,
+    scan-stamp_at-ascii_text-id-requires-goal, scan-last_stamp-loop-bytes-preserved-goal, scan-last_stamp-returns-goal
 from native.List use length-append, get_elem?, take-length, take_of_length-le, length-drop, drop-length
 from std.Path use ap, sym, subst, refl, ◌∙◌
 from std.Option use some, none
@@ -393,3 +395,79 @@ scan-last_unsourced-returns known =
         | inr later ↦ inr (no_close j (grind (later)))
         ])
   ]
+
+-- ---- `scan::stamp_at` and `scan::last_stamp`
+
+-- The id runs from a hex digit, the first of the run, to the space after it.
+pub scan-stamp_at-ascii_text-id-requires {𝓁} : scan-stamp_at-ascii_text-id-requires-goal {𝓁}
+scan-stamp_at-ascii_text-id-requires known =
+  let xs = known.args.text.now in
+  let same : known.as_bytes-bytes.result.now ≡ xs = known.as_bytes-bytes.ensures.same in
+  let ne = known.name_end_from-name_end.result in
+  let hex_run = known.hex_end_from.ensures.run in
+  let hex : holds_at is_digit (get_elem? known.as_bytes-bytes.result.now (ne + 1)) ≡ true =
+    run_end-passes is_digit known.as_bytes-bytes.result.now (ne + 1) (ne + 1) (omega)
+      (grind (hex_run, known.if-hex_end_from-name_end.is)) in
+  let space = known.byte_at-then-hex_end_from-name_end.ensures.byte in
+  record {
+    unnamed-1 = omega;
+    unnamed-2 = ( grind (hex, same)
+      , grind (space, known.eq-then-hex_end_from-name_end.ensures.value, known.if-eq-then-hex_end_from-name_end.is, same) )
+  }
+
+-- One turn: the walk passes the starts before the marker, then reads a stamp there or
+-- not.
+pub scan-last_stamp-loop-bytes-preserved {𝓁} : scan-last_stamp-loop-bytes-preserved-goal {𝓁}
+scan-last_stamp-loop-bytes-preserved known =
+  let xs = known.args.text.now in
+  let same : known.as_bytes-bytes.result.now ≡ xs = known.as_bytes-bytes.ensures.same in
+  let inv = known.loop-bytes.invariant in
+  let pos = known.loop-bytes.pos in
+  let found = known.loop-bytes.found in
+  let s = known.in-Some.field-0 in
+  let fit = known.find_bytes.ensures.value s known.in-Some.is in
+  let mark : MarkerAt xs s by_marker =
+    subst (λ ys. MarkerAt ys s by_marker) same (known.find_bytes.ensures.found s known.in-Some.is) in
+  let before : (j : ℕ) → pos ≤ j → j < s → MarkerAt xs j by_marker → ⊥ =
+    λ j lo hi m. known.find_bytes.ensures.first s known.in-Some.is j lo hi (subst (λ ys. MarkerAt ys j by_marker) (sym same) m) in
+  let inside : s ≤ length xs = grind (fit.1, same) in
+  elim known.match-stamp_at.branch [
+    inl way ↦
+      let m = way.in-Some-stamp_at.field-0 in
+      let read : stamp_rest xs s ≡ some (m.0, m.1) = known.stamp_at.ensures.some m way.in-Some-stamp_at.is in
+      let bounds = known.stamp_at.ensures.value m way.in-Some-stamp_at.is in
+      let kept : known.match-stamp_at.found ≡ keep Stamp m.1 found =
+        way.found-is ∙ keep-when Stamp m.1 found way.if-is_some.found way.is_some.result way.is_some.ensures.value
+          (λ t. elim way.if-is_some.branch [ inl w ↦ w.found-is | inr w ↦ absurd (grind (t, w.if-is_some.is)) ])
+          (λ f. elim way.if-is_some.branch [ inl w ↦ absurd (grind (f, w.if-is_some.is)) | inr w ↦ w.found-is ]) in
+      ( grind (way.pos-is, bounds, same)
+      , inv.1
+      , λ r later.
+          let later2 : StampsFrom xs m.0 (keep Stamp m.1 found) r =
+            subst (λ f. StampsFrom xs m.0 f r) kept (subst (λ p. StampsFrom xs p known.match-stamp_at.found r) way.pos-is later) in
+          inv.2 r (turn-hit (Option Stamp) Stamp by_marker xs (stamp_rest xs) (Same Stamp) pos s m.0 m.1 m.1 found r
+            fit.0 inside before mark read refl later2) )
+  | inr way ↦
+      let read : stamp_rest xs s ≡ none = known.stamp_at.ensures.none way.in-None-stamp_at.is in
+      ( grind (way.pos-is, way.pos.is, fit.1, same)
+      , inv.1
+      , λ r later.
+          let later2 : StampsFrom xs (s + 1) found r =
+            subst (λ f. StampsFrom xs (s + 1) f r) way.found-is
+              (subst (λ p. StampsFrom xs p known.match-stamp_at.found r) (way.pos-is ∙ way.pos.is) later) in
+          inv.2 r (turn-miss (Option Stamp) Stamp by_marker xs (stamp_rest xs) (Same Stamp) pos s found r
+            fit.0 inside before read later2) )
+  ]
+
+-- No marker from `pos` on: the walk keeps what it has.
+pub scan-last_stamp-returns {𝓁} : scan-last_stamp-returns-goal {𝓁}
+scan-last_stamp-returns known =
+  let xs = known.args.text.now in
+  let same : known.as_bytes-bytes.result.now ≡ xs = known.as_bytes-bytes.ensures.same in
+  let inv = known.loop-bytes.invariant in
+  let pos = known.loop-bytes.pos in
+  let le : pos ≤ length xs = subst (λ ys. pos ≤ length ys) same inv.0 in
+  inv.2 known.loop-bytes.found (to_end (Option Stamp) Stamp by_marker xs (stamp_rest xs) (Same Stamp)
+    (length xs + 1 - pos) pos known.loop-bytes.found (omega (le))
+    (λ j lo _. inl (λ m. known.find_bytes.ensures.none known.in-None.is (grind) j lo
+      (subst (λ ys. MarkerAt ys j by_marker) (sym same) m))))

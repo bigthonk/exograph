@@ -13,7 +13,10 @@ from native.List use drop
 from std.Option use some, none
 from Rattle.core.specs.Text.Str.Pattern use Trims
 from Rattle.core.specs.Text.Char use is_whitespace
-from Rattle.exo_vault_rt.specs.Patterns use MarkerAt, byte, byte_is, holds_at, bytes_in
+from Rattle.exo_vault_rt.specs.Patterns use MarkerAt, byte, byte_is, holds_at, bytes_in, is_dec, date_len_of
+from Rattle.exo_vault_rt.specs.Dates use parse_date
+from Rattle.exo_vault_rt.specs.Note use is_digit
+from Rattle.exo_vault_rt.types use date-NoteDate as NoteDate, model-Stamp as Stamp
 
 -- The value after a match whose value is `v`: `v`, if the match has one.
 abbrev pub keep : (V : Type 0) → Option V → Option V → Option V
@@ -81,3 +84,60 @@ LastUnsourced xs result =
 abbrev pub UnsourcedFrom : List ℕ → ℕ → Option (List ℕ) → Option (List ℕ) → Type 0
 UnsourcedFrom xs pos found result =
     FindLast (List ℕ) (List ℕ) unsourced_marker xs (unsourced_rest xs) Trimmed pos found result
+
+-- A match's value is what it reads.
+abbrev pub Same : (V : Type 0) → Option V → Option V → Type 0
+Same V r v = v ≡ r
+
+-- ---- The stamp: `\(by:([a-z0-9][A-Za-z0-9-]*)(?:@([0-9a-f]{8}))? (DATE)\)`.
+
+-- `(by:`
+abbrev pub by_marker : List ℕ
+by_marker = 40 ∷ 98 ∷ 121 ∷ 58 ∷ []
+
+-- `[a-z0-9]`
+abbrev pub is_name_start : ℕ → Bool
+is_name_start c = (leb 97 c && leb c 122) || is_dec c
+
+-- `[A-Za-z0-9-]`
+abbrev pub is_name_byte : ℕ → Bool
+is_name_byte c = ((is_dec c || (leb 65 c && leb c 90)) || (leb 97 c && leb c 122)) || eqb c 45
+
+abbrev pub stamp_of : List ℕ → Option (List ℕ) → Option NoteDate → Option Stamp
+stamp_of name id None = None
+stamp_of name id (Some d) = Some (record { name = name; author_id = id; date = d })
+
+-- `(DATE)\)` at `ds`, after the name (and id) of a stamp: the match ends after the `)`.
+-- DATE's greedy forms give nothing back here: a shorter form is followed by `-`.
+abbrev pub stamp_date : List ℕ → List ℕ → Option (List ℕ) → ℕ → Option (ℕ × Option Stamp)
+stamp_date xs name id ds =
+    cond (leb 4 (date_len_of xs ds))
+      (cond (byte_is xs (ds + date_len_of xs ds) 41)
+        (some (ds + date_len_of xs ds + 1, stamp_of name id (parse_date (bytes_in xs ds (ds + date_len_of xs ds)))))
+        none)
+      none
+
+-- After the name, which ends at `ne` (`[A-Za-z0-9-]*` taken whole: neither `@` nor a
+-- space is in it, so giving back never helps): `@`, eight hex digits and a space, or
+-- a space. An `@` cannot be the space, so after an `@` only the id can follow.
+abbrev pub stamp_after_name : List ℕ → ℕ → ℕ → Option (ℕ × Option Stamp)
+stamp_after_name xs ns ne =
+    cond (byte_is xs ne 64)
+      (cond (leb (ne + 9) (run_end is_digit xs (ne + 1)))
+        (cond (byte_is xs (ne + 9) 32)
+          (stamp_date xs (bytes_in xs ns ne) (some (bytes_in xs (ne + 1) (ne + 9))) (ne + 10))
+          none)
+        none)
+      (cond (byte_is xs ne 32) (stamp_date xs (bytes_in xs ns ne) none (ne + 1)) none)
+
+-- After the marker at `s`.
+abbrev pub stamp_rest : List ℕ → ℕ → Option (ℕ × Option Stamp)
+stamp_rest xs s =
+    cond (holds_at is_name_start (byte xs (s + 4))) (stamp_after_name xs (s + 4) (run_end is_name_byte xs (s + 5))) none
+
+abbrev pub StampsFrom : List ℕ → ℕ → Option Stamp → Option Stamp → Type 0
+StampsFrom xs pos found result = FindLast (Option Stamp) Stamp by_marker xs (stamp_rest xs) (Same Stamp) pos found result
+
+-- What `scan::last_stamp` returns for `xs`.
+abbrev pub LastStamp : List ℕ → Option Stamp → Type 0
+LastStamp xs result = StampsFrom xs 0 none result

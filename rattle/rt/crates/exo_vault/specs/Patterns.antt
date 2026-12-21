@@ -151,3 +151,11 @@ CiteAt xs from s e =
       × RealDateEnd xs s (e - s))
     ⊎ ((byte_is xs from 32 ≡ true) × (byte_is xs (from + 1) 112 ≡ true) × (byte_is xs (from + 2) 46 ≡ true)
       × (s ≡ from + 1) × NumberEnd xs (from + 3) e)
+
+-- The byte at `i` is ASCII, so `i` is a character boundary.
+abbrev pub ascii_at : List ℕ → ℕ → Type 0
+ascii_at xs i = holds_at (λ c. ltb c 128) (get_elem? xs i) ≡ true
+
+-- The length of the longest DATE at `at`, or 0.
+abbrev pub date_len_of : List ℕ → ℕ → ℕ
+date_len_of xs at = cond (date10 xs at) 10 (cond (date7 xs at) 7 (cond (date4 xs at) 4 0))

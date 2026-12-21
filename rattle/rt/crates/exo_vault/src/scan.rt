@@ -56,12 +56,16 @@ pub(crate) fn is_lower_hex_byte(b: u8) -> bool
 }
 
 #[total]
-fn is_ascii_lowercase(b: u8) -> bool {
+fn is_ascii_lowercase(b: u8) -> bool
+    ensures { result ≡ (leb 97 b && leb b 122) }
+{
     b >= b'a' && b <= b'z'
 }
 
 #[total]
-fn is_ascii_alphanumeric(b: u8) -> bool {
+fn is_ascii_alphanumeric(b: u8) -> bool
+    ensures { result ≡ ((specs.is_dec b || (leb 65 b && leb b 90)) || (leb 97 b && leb b 122)) }
+{
     (b >= b'0' && b <= b'9') || (b >= b'a' && b <= b'z') || (b >= b'A' && b <= b'Z')
 }
 
@@ -70,6 +74,7 @@ fn is_ascii_alphanumeric(b: u8) -> bool {
 #[total]
 fn date_len(bytes: &[u8], at: usize) -> usize
     ensures { (result ≡ 0) ⊎ (result ≡ 4) ⊎ (result ≡ 7) ⊎ (result ≡ 10) }
+    ensures exact { result ≡ specs.date_len_of bytes.now at }
     ensures { 1 ≤ result → at + result ≤ length bytes.now }
     ensures matches { 1 ≤ result → specs.DateAt bytes.now at result }
     ensures longest { (n : ℕ) → specs.DateAt bytes.now at n → n ≤ result }
@@ -171,70 +176,123 @@ fn part(text: &str, from: usize, to: usize) -> &str
 // Stamps
 // ---------------------------------------------------------------------------
 
-/// The end of the run of ASCII letters, digits and `-` at `at`.
+/// `[a-z0-9]`
+#[total]
+fn is_name_start(b: u8) -> bool
+    ensures { result ≡ specs.is_name_start b }
+{
+    is_ascii_lowercase(b) || (b >= b'0' && b <= b'9')
+}
+
+/// `[A-Za-z0-9-]`
+#[total]
+fn is_name_byte(b: u8) -> bool
+    ensures { result ≡ specs.is_name_byte b }
+{
+    is_ascii_alphanumeric(b) || b == b'-'
+}
+
+/// The end of the run of ASCII letters, digits and `-` at `at` (`[A-Za-z0-9-]*`).
 #[total]
 fn name_end_from(bytes: &[u8], at: usize) -> usize
     requires { at ≤ length bytes.now }
     ensures { (at ≤ result) × (result ≤ length bytes.now) }
+    ensures run { result ≡ specs.run_end specs.is_name_byte bytes.now at }
 {
     let mut end = at;
-    loop {
-        match byte_at(bytes, end, 0) {
-            Some(b) => {
-                if is_ascii_alphanumeric(b) || b == b'-' {
-                    end += 1;
-                } else {
-                    break;
-                }
-            }
-            None => break,
-        }
+    while end < bytes.len() && is_name_byte(bytes[end]) {
+        end += 1;
     }
     end
 }
 
+/// The end of the run of lowercase hex digits at `at`.
+#[total]
+fn hex_end_from(bytes: &[u8], at: usize) -> usize
+    requires { at ≤ length bytes.now }
+    ensures { (at ≤ result) × (result ≤ length bytes.now) }
+    ensures run { result ≡ specs.run_end specs.is_digit bytes.now at }
+{
+    let mut end = at;
+    while end < bytes.len() && is_lower_hex_byte(bytes[end]) {
+        end += 1;
+    }
+    end
+}
+
+/// `text[from..to]`, where the bytes at `from` and `to` are ASCII, so that both are
+/// character boundaries.
+#[total]
+fn ascii_text(text: &str, from: usize, to: usize) -> String
+    requires { from ≤ to }
+    requires { specs.ascii_at text.now from × specs.ascii_at text.now to }
+    ensures { result ≡ specs.bytes_in text.now from to }
+{
+    String::from(part(text, from, to))
+}
+
 /// One match of the stamp pattern at `start`, where the text holds `(by:`: its end, and
-/// the stamp when its date is a real one.
+/// the stamp when its date is a real one (`specs.stamp_rest`).
 #[total]
 fn stamp_at(text: &str, start: usize) -> Option<(usize, Option<Stamp>)>
     requires { start + 4 ≤ length text.now }
     ensures { (m : _) → result ≡ Some m → (start < m.0) × (m.0 ≤ length text.now) }
+    ensures some { (m : _) → result ≡ Some m → specs.stamp_rest text.now start ≡ Some (m.0, m.1) }
+    ensures none { result ≡ None → specs.stamp_rest text.now start ≡ None }
 {
     let bytes = text.as_bytes();
     let name_start = start + 4;
     let first = byte_at(bytes, name_start, 0)?;
-    if !(is_ascii_lowercase(first) || (first >= b'0' && first <= b'9')) {
+    if !is_name_start(first) {
         return None;
     }
     let name_end = name_end_from(bytes, name_start + 1);
-    // `@` cannot be the space the pattern wants next, so an `@` must start an id.
-    let mut at = name_end;
-    let mut id: Option<(usize, usize)> = None;
-    if byte_at(bytes, at, 0) == Some(b'@') {
-        for offset in 1..9 {
-            if !is_lower_hex_byte(byte_at(bytes, at, offset)?) {
-                return None;
-            }
+    if byte_at(bytes, name_end, 0) == Some(b'@') {
+        // `@` cannot be the space the pattern wants next, so an `@` must start an id.
+        if hex_end_from(bytes, name_end + 1) >= name_end + 9 && byte_at(bytes, name_end, 9) == Some(b' ') {
+            let id = ascii_text(text, name_end + 1, name_end + 9);
+            return stamp_date(text, name_start, name_end, Some(id), name_end + 10);
         }
-        id = Some((at + 1, at + 9));
-        at += 9;
-    }
-    if byte_at(bytes, at, 0) != Some(b' ') {
         return None;
     }
-    let date_start = at + 1;
+    if byte_at(bytes, name_end, 0) == Some(b' ') {
+        return stamp_date(text, name_start, name_end, None, name_end + 1);
+    }
+    None
+}
+
+/// The rest of a stamp from its date at `date_start`: `(DATE)\)`. The date is the
+/// longest DATE there, since a shorter one is followed by `-`, not `)`.
+#[total]
+fn stamp_date(
+    text: &str,
+    name_start: usize,
+    name_end: usize,
+    id: Option<String>,
+    date_start: usize,
+) -> Option<(usize, Option<Stamp>)>
+    requires { name_start ≤ name_end }
+    requires { specs.ascii_at text.now name_start × specs.ascii_at text.now name_end }
+    requires { name_end < date_start }
+    ensures { (m : _) → result ≡ Some m → (date_start < m.0) × (m.0 ≤ length text.now) }
+    ensures some {
+        (m : _) → result ≡ Some m
+          → specs.stamp_date text.now (specs.bytes_in text.now name_start name_end) id date_start ≡ Some (m.0, m.1)
+    }
+    ensures none {
+        result ≡ None → specs.stamp_date text.now (specs.bytes_in text.now name_start name_end) id date_start ≡ None
+    }
+{
+    let bytes = text.as_bytes();
     let len = date_len(bytes, date_start);
     if len == 0 || byte_at(bytes, date_start, len) != Some(b')') {
         return None;
     }
     let end = date_start + len + 1;
-    let stamp = match NoteDate::parse(part(text, date_start, date_start + len)) {
+    let stamp = match date_in(bytes, date_start, date_start + len) {
         Some(date) => Some(Stamp {
-            name: String::from(part(text, name_start, name_end)),
-            author_id: match id {
-                Some((from, to)) => Some(String::from(part(text, from, to))),
-                None => None,
-            },
+            name: ascii_text(text, name_start, name_end),
+            author_id: id,
             date,
         }),
         None => None,
@@ -243,9 +301,11 @@ fn stamp_at(text: &str, start: usize) -> Option<(usize, Option<Stamp>)>
 }
 
 /// `\(by:([a-z0-9][A-Za-z0-9-]*)(?:@([0-9a-f]{8}))? (DATE)\)`: the last match in `text`
-/// whose date is a real one.
+/// whose date is a real one (`specs.LastStamp`).
 #[total]
-pub(crate) fn last_stamp(text: &str) -> Option<Stamp> {
+pub(crate) fn last_stamp(text: &str) -> Option<Stamp>
+    ensures { specs.LastStamp text.now result }
+{
     let bytes = text.as_bytes();
     let mut found = None;
     let mut pos = 0;
