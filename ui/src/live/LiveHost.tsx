@@ -11,6 +11,7 @@ import { useAtlasFiring, type FiringPlace } from '../atlas/firing';
 import { TRACE_STEP_STATE, eventPlaces } from '../atlas/live/pulse';
 import { useKeyboard } from '../keyboard/context';
 import { useCharacterKeys } from '../keyboard/useCharacterKeys';
+import { onTraceDrawerRequest } from './drawer-request';
 import { liveBackendServed } from './source';
 import { TraceDrawer } from './TraceDrawer';
 import type { LiveEvent, LiveSource } from './types';
@@ -36,6 +37,16 @@ export function LiveHost({
     setOpen((value) => !value);
   }, []);
   const onAtlas = pathname === '/atlas' || pathname.startsWith('/atlas/');
+  // The palette's "Open trace drawer" (spec 5): opens it, or moves focus into it when it
+  // is already open.
+  const [focusRequest, setFocusRequest] = useState(0);
+  useEffect(() => {
+    if (!served) return;
+    return onTraceDrawerRequest(() => {
+      setOpen(true);
+      setFocusRequest((n) => n + 1);
+    });
+  }, [served]);
 
   // Like every atlas key, t needs focus in the atlas tree or toolbar (spec 6), or in
   // the drawer it opened, so that the same key closes it again.
@@ -138,5 +149,13 @@ export function LiveHost({
 
   if (!served) return null;
 
-  return <TraceDrawer trace={trace} open={open} onOpenChange={setOpen} onSelect={select} />;
+  return (
+    <TraceDrawer
+      trace={trace}
+      open={open}
+      onOpenChange={setOpen}
+      onSelect={select}
+      focusRequest={focusRequest}
+    />
+  );
 }

@@ -80,11 +80,14 @@ export function TraceDrawer({
   open,
   onOpenChange,
   onSelect,
+  focusRequest = 0,
 }: {
   trace: LiveTrace;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSelect: (event: LiveEvent) => void;
+  /** Counts the requests to move focus into the open drawer (the palette's "Open trace drawer"). */
+  focusRequest?: number;
 }) {
   const titleId = useId();
   const panelId = `${titleId}-panel`;
@@ -133,6 +136,10 @@ export function TraceDrawer({
     }
     wasOpen.current = open;
   }, [open]);
+
+  useEffect(() => {
+    if (focusRequest > 0) panelRef.current?.focus();
+  }, [focusRequest]);
 
   useEffect(() => {
     if (!open || trace.paused || trace.visible.length === 0) return;
