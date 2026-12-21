@@ -7,8 +7,9 @@
 //! private key.
 //!
 //! Numbers are little-endian vectors of 64-bit limbs, all of the modulus's length.
-//! Products are 128-bit. Every function is `#[total]`: none panics or loops on any input,
-//! and the contracts say what each one computes, in terms of `specs/` (NOTES.md).
+//! Products are 128-bit. Every function of the arithmetic (`limbs` and `modulus`, so all
+//! of the API but `BigError`'s `Display`) is `#[total]`: none panics or loops on any
+//! input, and the contracts say what each one computes, in terms of `specs/` (NOTES.md).
 
 #![targets("x86_64-linux")]
 

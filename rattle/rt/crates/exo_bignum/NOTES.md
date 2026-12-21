@@ -156,7 +156,7 @@ and the tests about 12 s.
 
 | | lines |
 |---|---|
-| code (`src/lib.rt`, `limbs.rt`, `modulus.rt`) | 637 |
+| code (`src/lib.rt`, `limbs.rt`, `modulus.rt`) | 638 |
 | tests (`src/tests.rt`, `src/tests/vectors.rt`) | 496 |
 | specs (`specs/Lib.antt`) | 105 |
 | proofs (`proofs/*.antt`, `proofs/Invariants/*.antt`) | 3280 (of which 1627 invariants and lemmas) |
