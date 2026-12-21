@@ -23,9 +23,9 @@ function that talks to the remote stays `#[unconfined]` and `#[partial]`.
 | `src/repack.rt` | `merge_count` (total, proved bound); merging small packs (IO) | mixed |
 | `src/layout.rt` | the mirror's directory checks, `write_new`, clone leftovers | IO; `head_is_sound`, `space_*` and `is_clone_leftover` total |
 | `src/refs.rt` | writing `packed-refs`, HEAD, removing loose refs | IO; `is_lock_name` total |
-| `src/connect.rt` | the connectivity check | IO; `position`, `queue`, `links_of`, `read_all` (the `AllRead` checkpoint) and `missing` total |
+| `src/connect.rt` | the connectivity check | IO; `position`, `in_order`, `names_object`, `kind_name`, `queue`, `links_of`, `read_all` (the `AllRead` checkpoint) and `missing` total |
 | `src/seal.rt` | whether a pack's trailer is the SHA-1 of its contents (`is_sealed`) | total, functional contract |
-| `src/lib.rt` | `ensure`, `fetch`, `update`, `Error`, `Options` | IO; `choose`, `choose_native`, `to_listed`, `parse_oid` and `missing_object` total |
+| `src/lib.rt` | `ensure`, `fetch`, `update`, `Error`, `Options` | IO; `choose`, `choose_native`, `to_listed`, `listing_checked`, `parse_oid` and `missing_object` total |
 | `specs/Lib.antt` | the twins the contracts use | |
 | `proofs/` | loop invariants and measures (`Invariants.antt`), lemmas (`Names.antt`), answers (`Lib.antt`; `Seal.antt` and `Connect.antt` for those two files) | |
 
@@ -103,6 +103,17 @@ order of steps.
   `Perm (specs.wanted tracked (specs.listed_of listed)) w.refs`, `choose_listed`'s
   clause over what `exo_smart_rt` listed. `choose_native` (total), which `update`
   calls, states it over the `Listed` refs.
+- What `update` lists comes from `exo_smart_rt`'s contracts on `Remote::ls_refs`:
+  on `Ok refs`, at most 1,000,000 refs (`bounded`, its `MAX_REFS`), and each ref
+  `specs.ref_shaped` (`shaped`: a name of 1 to 4096 bytes with no control character,
+  and an id and peeled id, when present, of 40 lower-case hex digits). The checkpoint
+  `listing_checked` requires, of the `to_listed` result `update` goes on with,
+  `specs.ids_ok` (each id absent or `specs.is_oid`) and the same bound; `update` proves
+  both (`proofs/Lib.antt`: `shaped-ids`, `hex-lower`, `listed-length`). Nothing after
+  the checkpoint uses these facts as a contract. Reading `choose_listed`, a `BadId`
+  refusal then cannot happen in `update` (no clause of `choose_native` says so);
+  `choose_listed` keeps its check, since `choose` takes any listing. Checked: requiring
+  `length ≤ 999999`, or `ids_ok ≡ false`, makes the build fail.
 - `parse_oid`, `missing_object` and `connect::missing` are total, with no functional
   contract. The other error builders format a `Path` or an `io::Error`, which may fail
   (`format-allowed` goals), so they stay partial.
@@ -148,15 +159,31 @@ order of steps.
 after the pack is written and the mirror refreshed, so the mirror's object store
 already holds the new objects.
 
+- `in_order` (total): on `true`, `specs.in_order entries`: no entry's id comes after
+  the next one's (`specs.name_cmp`, byte order). `check` refuses a pack whose entries
+  are not in order before the walk starts. `index_pack` sorts them, but its contract
+  does not say so; this check is what makes it known.
 - `position` (total): binary search of the new pack's entries for an id's bytes. On
   `Some k`, `specs.entry_has entries k key`: entry `k` exists and its id's bytes are
-  `key`. So a lookup never returns another entry than the one with those bytes. That
-  `None` means no entry has them is not proved: it rests on the entries being sorted,
-  which `index_pack` does but its contract does not say (a trusted step, below).
+  `key`. Clause `complete`: when `specs.in_order entries`, `None` means no entry has
+  those bytes (`specs.absent entries key`). The loop invariant keeps any such entry
+  between `lo` and `hi`; in a sorted pack an entry is never after a later one
+  (`proofs/Connect.antt`, `order-le`), so the middle entry's id coming before the key
+  puts the key's entry after it, and coming after puts it before.
 - `resolve`: looks an id up with `position`, else asks the mirror (`Odb::contains`),
   else fails with the twin's "the remote's pack leaves out ..." message. Its clause
   `found`: on `Ok (Some k)`, `entry_has entries k key`, and when `expand` is set, entry
-  `k` is queued.
+  `k` is queued. Clause `mirror`: on `Ok None`, when the entries are in order, no entry
+  of the new pack has those bytes, so an object is taken from the mirror only when the
+  new pack does not have it. `check`'s `in_order` guard makes that premise true at run
+  time; no contract of `check` carries it (`check` has no clause that would use it).
+- `names_object` (total): on `true`, `specs.object_id kind data ≡ key`, where
+  `object_id kind data` is `exo_hash_rt`'s `sha1` of `<kind> <length in decimal>\0`
+  followed by `data`, git's object id. After `Repo::read_object` returns an entry's
+  object, `check` refuses it unless it hashes to that entry's id. So the object the
+  walk parses is the one the entry names, its kind included, whatever `read_object`
+  does (SHA-1 collisions aside). The proof rests on `exo_hash_rt::sha1`'s contract and
+  on std's `usize` `Display` (`specs.decimal.of_natural`).
 - Both flag vectors start with every entry unset: the first loop's invariant
   (`loop-i`) says no entry is queued or `done` when the walk begins.
 - `queue` (total) and the walk keep `specs.Pending queued done stack`: every index on
@@ -179,15 +206,16 @@ already holds the new objects.
   `the_walk_follows_every_link_the_twin_follows` is what catches those. Checked: those
   two, and setting `expand` false for just a commit's tree, a parent, a subtree or a
   tag's target, each make it fail.
-- Trusted, not proved: that `index_pack`'s entries are sorted by id (otherwise
-  `position` could miss an entry, and `Odb::contains`, which already sees the new pack,
-  would accept the object without it being read); that a git id's `as_bytes` are its
-  bytes (`exo_git_rt`'s `Oid::as_bytes` ensures only a length from 20 to 32); that
-  `Repo::read_object` returns the object the id names; that `parse_commit`,
-  `parse_tree` and `parse_tag` return the object's real links (their contracts are
-  bounds only); and `Odb::contains` (no contract).
+- Trusted, not proved: that a git id's `as_bytes` are its bytes (`exo_git_rt`'s
+  `Oid::as_bytes` ensures only a length from 20 to 32), which the links' keys come
+  from; that `parse_commit`, `parse_tree` and `parse_tag` return the object's real
+  links (their contracts are bounds only); and `Odb::contains` (no contract). The
+  entries' order and what `read_object` returns are now checked at run time (above).
 - Checked not vacuous at the level the proof covers: returning `Some(lo)` from
-  `position` when not found, pushing entry 0 instead of `k` in `queue`, marking a
+  `position` when not found, stopping the search with one entry left
+  (`lo + 1 < hi`: only `complete` fails), comparing an entry with itself in
+  `in_order`, framing an object with its length plus one in `names_object`, naming a
+  blob `tree` in `kind_name`, pushing entry 0 instead of `k` in `queue`, marking a
   popped entry not done, starting `done` with every entry set, and queueing only
   entries after the first each make the build fail.
 
@@ -215,21 +243,22 @@ the build fail.
   the check trims Unicode White_Space on the bytes, then accepts `ref:` plus a `refs/`
   name or 40 hex digits. The differential tests compare it with the twin. `space_len`,
   `space_at` and `space_before` carry bounds only.
-- **What `exo_smart_rt` returns.** `Remote::ls_refs` is unconfined and carries no
-  contract (its total reader, `ls_refs_response_within`, ensures only at most `max_refs`
-  refs), so nothing is proved about which refs it returns. `Remote::fetch` ensures that
-  the length it returns is at most the limit, but not that this is how many bytes went
-  into the sink; `fetch_objects` ignores that length, and its own check of the pack's
+- **What `exo_smart_rt` returns.** `Remote::ls_refs` ensures a bound and each ref's
+  shape (used above), and that it posted the `ls-refs` request; nothing yet ties the
+  refs to the bytes the server sent (`exo_smart_rt`'s NOTES.md, and item 4 below).
+  `Remote::fetch` ensures that the length it returns is at most the limit, but not
+  that this is how many bytes went into the sink; `fetch_objects` ignores that length, and its own check of the pack's
   length is what bounds the write.
-- **The pack's objects.** `is_sealed` proves the trailer, not the objects' own ids:
-  that each entry's id is the SHA-1 of its object, and that the entries are the pack's
-  objects, is `index_pack`'s work, and its contract does not say so.
+- **The pack's objects.** `is_sealed` proves the trailer. Each object the walk reads
+  is checked against its entry's id (`names_object`); the blobs it does not read are
+  not, and that the entries are the pack's objects is `index_pack`'s work, which its
+  contract does not say.
 - **The walk's links.** The walk's bookkeeping is proved (above): every entry it queues
   is handled before `Connected`. That it passes every want and link to `resolve` is
   tested, not proved: a ghost record of which ids were resolved would need history that
   Rattle's ghost state cannot accumulate. That the links are the objects' real links
   rests on `exo_git_rt`'s object reader and parsers, which carry no functional
-  contracts, and that `position` misses nothing rests on the entries being sorted.
+  contracts (the objects themselves are checked against their ids).
   `connect::check` stays unconfined and partial (it reads the object store).
 - **IO.** The file operations (`write_refs`, `remove_loose_refs`, `write_new`, the layout
   checks, merging packs) have no contracts on their effects: Rattle's IO contracts are
@@ -270,6 +299,17 @@ the build fail.
   object (`Error::Refused` against `Error::Git`). With one fault the error is the
   same: the differential tests leave out each kind of object in turn.
 - `is_sealed` is new; it is crate-private.
+- `check` refuses a new pack whose index is not in id order ("the new pack's index is
+  not in id order"), and an object the mirror returns for a new entry that does not
+  hash to the entry's id ("the mirror's copy of <id>, a new object, does not hash to
+  that id"). The store may return an older copy from another pack or a loose file.
+  Neither can happen unless `index_pack` or the object store is wrong. The twin has
+  neither check, and would parse a corrupt copy instead. The second costs one more
+  SHA-1 over each new object the walk reads, and a framed copy of it: commits, trees,
+  tags, and blobs that are wants or a tag's target (a tag of a large blob doubles that
+  blob in memory while it is checked). No contract of `check` says that the two
+  refusals are made (the guards' results are not carried into a clause); the test
+  `the_walk_refuses_an_unsorted_index_or_an_object_that_is_not_its_id` checks both.
 - The walk turns a pack entry's id into a git id with `Oid::from_bytes`, and fails with
   "a pack id that is not 20 bytes" if that gives none. It cannot happen (`exo_pack_rt`'s
   ids are 20 bytes, and `from_bytes` takes 20 or 32); the twin has no such case.
@@ -306,8 +346,16 @@ the build fail.
 `bazel test //rt/crates/exo_fetch:exo_fetch_rt_test`: passed.
 
 - 6 ported from the twin's `src/tests.rs` (recorded clone and fetch, cut packs, the
-  choice of refs, `packed-refs`, foreign entries, links and deep refs), and 2 added:
-  `merge_count` and the HEAD text and clone leftover checks.
+  choice of refs, `packed-refs`, foreign entries, links and deep refs), and 4 added:
+  `merge_count`, the HEAD text and clone leftover checks, and
+  `new_pack_order_and_object_ids_are_checked` (`in_order` on sorted, equal and unsorted
+  entries, `position` in a small sorted pack and an empty one, keys before, between and
+  after the entries, and `names_object` against git's ids of the empty blob, `hello\n`,
+  a 12-byte blob (a two-digit length) and the empty tree, and with the wrong kind or
+  content), and
+  `the_walk_refuses_an_unsorted_index_or_an_object_that_is_not_its_id` (`check` over a
+  mirror whose loose object under one id holds another blob, written as a stored zlib
+  stream: a sound entry passes, the wrong object and an unsorted index are refused).
 - 13 differential tests against `//rust/crates/exo_fetch` (`src/tests/differential.rt`):
   ref names (every string of up to four pieces over two alphabets, about 44,000) and
   4,000 generated ids against `exo_git` and `exo_git_rt`'s `Oid::from_hex`; 3,000
@@ -352,7 +400,8 @@ The twin's cargo-only `tests/git.rs` (system git) is not ported: Rattle's rules 
   contracts; `parse_commit`, `parse_tree` and `parse_tag` carry bounds only.
 - `exo_smart_rt`'s `Remote::open`, `ls_refs` and `fetch` do network IO through the
   `Connector` and are unconfined, so `ensure`, `fetch` and `update` stay unconfined even
-  apart from file IO. `ls_refs` has no contract on the refs it returns (see "Open").
+  apart from file IO. `ls_refs` has no functional contract on the refs it returns (see
+  "Open").
 - `exo_git_rt::compare_names` has the same body, and its `specs.name_cmp` has the same
   four clauses as this crate's `specs.name_cmp`. They are separate symbols. A bridge
   lemma that the two are equal was not written, so this crate keeps its own comparison
@@ -362,6 +411,12 @@ The twin's cargo-only `tests/git.rs` (system git) is not ported: Rattle's rules 
   `str::trim` contract. `head_is_sound` stays without a functional twin.
 
 ## What `ls_refs` would need from `exo_smart_rt`
+
+Items 1 to 3 are now in `exo_smart_rt` (#224): `bounded`, `shaped` and `sent` on
+`Remote::ls_refs`, and `update` uses the first two (`listing_checked`, above). `sent` is
+existential over the connector's stream, which `ls_refs` makes and drops, so it states
+what `post` writes but says nothing a caller can observe (`exo_smart_rt`'s NOTES.md).
+Item 4 is the next series of `exo_smart_rt` changes. The list as it was written:
 
 `update` proves that the refs it writes are exactly `specs.wanted` of the listing it
 got, but nothing ties that listing to what the server sent. To carry the proof back to
@@ -400,7 +455,7 @@ bytes.
 
 ## Size
 
-The crate is 2,099 lines of library `.rt` (1,697 that are neither blank nor comments),
-338 of spec, 952 of proof and 2,272 of tests. The library is above the thousand
+The crate is 2,170 lines of library `.rt` (1,752 that are neither blank nor comments),
+375 of spec, 1,135 of proof and 2,392 of tests. The library is above the thousand
 lines `CONVENTIONS.md` asks for. If it grows, split the total core (`names`, `choose`,
 `text`, `merge_count`) from the IO shell.

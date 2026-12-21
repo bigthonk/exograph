@@ -13,7 +13,7 @@ from Rattle.exo_fetch_rt.crate.proofs.Names use same-self
 
 -- Texts that are the same bytes are equal (as `same-eq` in Lib.antt, which this file
 -- cannot import, since Lib.antt imports it).
-same-eq' : (a b : List ℕ) → same a b ≡ true → a ≡ b
+pub same-eq' : (a b : List ℕ) → same a b ≡ true → a ≡ b
 same-eq' [] [] _ = refl
 same-eq' [] (_ ∷ _) is = absurd (grind only is)
 same-eq' (_ ∷ _) [] is = absurd (grind only is)

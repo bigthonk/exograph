@@ -194,6 +194,19 @@ fn to_listed(listed: &[RemoteRef]) -> Vec<Listed>
     native
 }
 
+/// What `Remote::ls_refs` promises of its listing (its `bounded` and `shaped` contracts),
+/// as the fetch reads it: at most 1,000,000 refs (`exo_smart_rt`'s `MAX_REFS`), and each
+/// id absent or `specs.is_oid` (40 or 64 hex digits; `shaped` gives 40 lower-case ones,
+/// and only this weaker fact is required). A checkpoint: its requires are the proof that
+/// `update` gets these from `ls_refs`. `choose_listed` still checks each id, since
+/// [`choose`] takes any listing.
+#[total]
+fn listing_checked(native: &[Listed])
+    requires ids { specs.ids_ok native.now ≡ true }
+    requires bounded { length native.now ≤ 1000000 }
+{
+}
+
 /// [`choose_listed`], with a refusal turned into [`Error::Refused`] with the
 /// reference's message.
 #[total]
@@ -484,6 +497,7 @@ fn update<C: Connector + Drop>(
         Err(e) => return Err(Error::Fetch(e)),
     };
     let native = to_listed(&listed);
+    listing_checked(&native);
     let mut wanted = match choose_native(&native, tracked) {
         Ok(w) => w,
         Err(e) => return Err(e),

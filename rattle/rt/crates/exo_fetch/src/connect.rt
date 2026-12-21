@@ -9,7 +9,7 @@
 //! queued to be read, once ([`queue`]). The walk ends when nothing queued is left
 //! unread, which is proved (`specs.Pending`, then `specs.AllRead` at the end).
 
-use crate::names::compare_names;
+use crate::names::{compare_names, same};
 use crate::{Error, Result};
 use exo_git_rt::{HashKind, Kind, MODE_GITLINK, Oid, Repo, parse_commit, parse_tag, parse_tree};
 use exo_pack_rt::{Entry, Indexed};
@@ -38,6 +38,7 @@ pub fn nothing_new(wants: &[Oid]) -> Connected
 #[total]
 pub(crate) fn position(entries: &Vec<Entry>, key: &[u8]) -> Option<usize>
     ensures { (k : ℕ) → result ≡ Some k → specs.entry_has entries.now k key.now }
+    ensures complete { specs.in_order entries.now → result ≡ None → specs.absent entries.now key.now }
 {
     let mut lo = 0usize;
     let mut hi = entries.len();
@@ -53,6 +54,50 @@ pub(crate) fn position(entries: &Vec<Entry>, key: &[u8]) -> Option<usize>
         }
     }
     None
+}
+
+/// Whether no entry's id comes after the next one's. `index_pack` sorts the entries, but
+/// its contract does not say so, and `position` finds every entry only in a sorted pack.
+#[total]
+pub(crate) fn in_order(entries: &Vec<Entry>) -> bool
+    ensures { result ≡ true → specs.in_order entries.now }
+{
+    let mut i = 1usize;
+    while i < entries.len() {
+        if compare_names(entries[i - 1].oid.as_bytes(), entries[i].oid.as_bytes()) == 2 {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Whether `data`, an object of `kind`, hashes to `key`: git's id of an object is the
+/// SHA-1 of `<kind> <size>\0` and its content.
+#[total]
+pub(crate) fn names_object(kind: Kind, data: &[u8], key: &[u8]) -> bool
+    ensures { result ≡ true → specs.object_id kind data.now ≡ key.now }
+{
+    let mut framed: Vec<u8> = Vec::new();
+    framed.extend_from_slice(kind_name(kind));
+    framed.push(b' ');
+    framed.extend_from_slice(data.len().to_string().as_bytes());
+    framed.push(0);
+    framed.extend_from_slice(data);
+    let sum = exo_hash_rt::sha1(&framed);
+    same(&sum, key)
+}
+
+#[total]
+fn kind_name(kind: Kind) -> &'static [u8]
+    ensures { result.now ≡ specs.kind_name kind }
+{
+    match kind {
+        Kind::Commit => b"commit",
+        Kind::Tree => b"tree",
+        Kind::Blob => b"blob",
+        Kind::Tag => b"tag",
+    }
 }
 
 /// Queues the new pack's entry `k` to be read, unless it was queued before.
@@ -91,6 +136,7 @@ fn resolve(
           → specs.entry_has entries.now k key.now
             × (expand ≡ true → get_elem? queued.new k ≡ Some true)
     }
+    ensures mirror { result ≡ Ok None → specs.in_order entries.now → specs.absent entries.now key.now }
     ensures pending { specs.Pending queued.new done.now stack.new }
     ensures length { length queued.new ≡ length entries.now }
 {
@@ -148,6 +194,9 @@ fn links_of(kind: Kind, data: &[u8]) -> core::result::Result<Vec<(Oid, bool)>, e
 #[partial]
 pub fn check(repo: &mut Repo, indexed: &Indexed, wants: &[Oid]) -> Result<Connected> {
     let entries = &indexed.entries;
+    if !in_order(entries) {
+        return Err(Error::Refused(String::from("the new pack's index is not in id order")));
+    }
     let n = entries.len();
     let mut queued: Vec<bool> = Vec::new();
     let mut done: Vec<bool> = Vec::new();
@@ -171,6 +220,14 @@ pub fn check(repo: &mut Repo, indexed: &Indexed, wants: &[Oid]) -> Result<Connec
             Ok(o) => o,
             Err(e) => return Err(Error::Git(e)),
         };
+        // `read_object` has no contract on what it returns, and may read an older copy
+        // from another pack or a loose file; this ties the object read to the entry's id.
+        if !names_object(kind, &data, entries[k].oid.as_bytes()) {
+            return Err(Error::Refused(format!(
+                "the mirror's copy of {}, a new object, does not hash to that id",
+                id.to_hex()
+            )));
+        }
         let links = match links_of(kind, &data) {
             Ok(l) => l,
             Err(e) => return Err(Error::Git(e)),

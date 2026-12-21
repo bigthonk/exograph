@@ -10,12 +10,13 @@ from Rattle.exo_fetch_rt.crate.given use
     text-packed_refs_text-given,
     layout-head_is_sound-given, layout-space_before-given, layout-is_clone_leftover-given,
     repack-merge_count-given, peel_all-given, haves-given, to_listed-given,
-    connect-position-given, connect-check-given
+    connect-position-given, connect-check-given, connect-in_order-given
 from Rattle.exo_fetch_rt.specs use
     all_hex, all_digits, all_sound, clone_leftover, has_name, is_oid, is_tracked, lock_part,
     packed_lines, packed_text, prefixes_of, same, scan,
     starts_with, wanted, sum, id_of, heads, heads_of, fit, name_cmp, ordered, listed_of,
-    heads_prefix, tags_prefix, notes_prefix, Pending
+    heads_prefix, tags_prefix, notes_prefix, Pending, in_order, in_order_below
+from Rattle.exo_pack_rt.types use Entry as pack-Entry
 from native.List use take, drop
 from std.List use map
 from Rattle.std.contracts use string-String-read-Hidden
@@ -162,8 +163,17 @@ to_listed = record {
 
 abbrev pub connect-position {𝓁} : connect-position-given {𝓁, _}
 connect-position = record {
-  loop-lo = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.entries.now);
+  loop-lo = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.entries.now)
+    -- In a sorted pack, an entry whose id is the key lies between `lo` and `hi`.
+    × (in_order now.entries.now → (k : ℕ) (e : pack-Entry) → get_elem? now.entries.now k ≡ Some e
+        → e.oid.bytes ≡ now.key.now → (now.lo ≤ k) × (k < now.hi));
   loop-lo-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub connect-in_order {𝓁} : connect-in_order-given {𝓁, _}
+connect-in_order = record {
+  loop-i = λ now. (1 ≤ now.i) × in_order_below now.i now.entries.now;
+  loop-i-measure = λ now. length now.entries - now.i;
 }
 
 abbrev pub connect-check {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (g : _) → connect-check-given {𝓁, _} g

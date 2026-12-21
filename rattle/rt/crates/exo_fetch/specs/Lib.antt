@@ -14,6 +14,8 @@ from Rattle.exo_smart_rt.types use protocol-RemoteRef
 from Rattle.exo_hash_rt.specs.Sha1 use sha1
 from Rattle.exo_pack_rt.types use Entry as pack-Entry
 from RattleGenerated.Prelude use ◌⊎◌
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.exo_git_rt.types use id-Kind, Commit, Tree, Blob, Tag
 
 -- ---- Text
 
@@ -336,3 +338,38 @@ Pending queued done stack =
 -- Every new object queued has been read.
 abbrev pub AllRead : List Bool → List Bool → Type 0
 AllRead queued done = (j : ℕ) → get_elem? queued j ≡ Some true → get_elem? done j ≡ Some true
+
+-- ---- The listing
+
+-- Every listed id is absent or well formed.
+abbrev pub ids_ok : List choose-Listed → Bool
+ids_ok [] = true
+ids_ok (r ∷ rest) = id_ok r.oid && ids_ok rest
+
+-- ---- The new pack's entries
+
+-- No entry before `n` has an id that comes after the next entry's (`name_cmp` order).
+abbrev pub in_order_below : ℕ → List pack-Entry → Type 0
+in_order_below n entries =
+  (j : ℕ) (a b : pack-Entry) → suc j < n → get_elem? entries j ≡ Some a
+    → get_elem? entries (suc j) ≡ Some b → name_cmp a.oid.bytes b.oid.bytes ≡ 2 → ⊥
+
+-- The entries are in id order, as `index_pack` sorts them.
+abbrev pub in_order : List pack-Entry → Type 0
+in_order entries = in_order_below (length entries) entries
+
+-- No entry has the id `key`.
+abbrev pub absent : List pack-Entry → List ℕ → Type 0
+absent entries key = (k : ℕ) (e : pack-Entry) → get_elem? entries k ≡ Some e → e.oid.bytes ≡ key → ⊥
+
+-- ---- Objects
+
+abbrev pub kind_name : id-Kind → List ℕ
+kind_name Commit = [ 99, 111, 109, 109, 105, 116 ]
+kind_name Tree = [ 116, 114, 101, 101 ]
+kind_name Blob = [ 98, 108, 111, 98 ]
+kind_name Tag = [ 116, 97, 103 ]
+
+-- Git's id of an object: the SHA-1 of `<kind> <size>\0` and its content.
+abbrev pub object_id : id-Kind → List ℕ → List ℕ
+object_id kind body = sha1 (kind_name kind ++ [ 32 ] ++ of_natural (length body) ++ [ 0 ] ++ body)
