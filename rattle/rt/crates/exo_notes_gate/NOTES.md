@@ -18,10 +18,16 @@ gate now shows only indexes that passed every rule of `Index::seal`.
 | Module | Holds | Contracts |
 |---|---|---|
 | `snapshot.rt` | `Snapshot` (a sealed index, the bytes of its notes, the configured repository ids), `Document`, `bind`, `index`, `bound`, `words_key` | `Snapshot` carries `Bound`: one slot per note, and a slot holds only bytes whose SHA-256 is its note's checksum; `bound` and `words_key` are functional |
-| `gate.rt` | `decide`, `Gate` and its views `VVault`, `VNote`, `VWrite`, `NoteLoc` (with `with_lines`, `first_line`); `repo_ids`, `bytes`, `author_by_id`, `loc_with` and the views of PR #56 | every method that returns rows, strings, bytes or places |
+| `gate.rt` | `decide`, `Gate` and its views `VVault`, `VNote`, `VWrite`, `NoteLoc` (with `with_lines`, `first_line`); `repo_ids`, `bytes`, `author_by_id`, `loc_with` and the views of PR #56; crate-private `write_row`, `string`, `opt_string` and the `READ_*` kinds for the queries | every method that returns rows, strings, bytes or places |
 | `lookups.rt` | `links_into`, `code_reads`, `served_to`, `counts`, `VaultCounts` | each returned row, and every count |
 | `words.rt` | the word index: `Snapshot::build_words`, `set_words`, `has_words`, `Gate::word_candidates`, and `lossy` (the twin's `String::from_utf8_lossy`) | each candidate note, each document the index is built from, what `set_words` changes |
-| `tests.rt`, `tests/word_index.rt` | differential tests (Rust dialect) | proved safe and run by `rattle_test` |
+| `error.rt` | `Error` (`not_found`, `invalid_argument`, `ambiguous`, `not_indexed`), with `code`, `message`, `candidates`, `field` | none (an `ambiguous` error's places are covered by the query that makes it) |
+| `glob.rt` | `PathGlob`, the `path` filters of the queries | none (differential tests) |
+| `names.rt` | `is_note_path`, `named` (the note a call names: path, path without `.md`, title, title ignoring case) | the note found is `NoteSeen`; every candidate of an ambiguity is `Shown` |
+| `citing.rt` | `notes_citing`, `notes_citing_repos` (the lines whose anchors point at code) | every place returned is `Shown` |
+| `readset.rt` | `read_set` (a write's lines and what it read), `anchors`, `AnchorAt`, `ReadSet` | every place is `Shown`; a read-set's ids and reads are the columns of a `Visible` write and its read-set rows (`ReadSetOf`); each anchor is the columns of a link of a `NoteSeen` note (`AnchorOf`) |
+| `msg.rt` | the messages' Rust `Debug` quoting and decimals, `str::trim`, place equality | none |
+| `tests.rt`, `tests/word_index.rt`, `tests/queries.rt` | differential tests (Rust dialect) | proved safe and run by `rattle_test` |
 
 ## What is proved
 
@@ -84,7 +90,13 @@ module, no axiom.
    - `NoteLoc`'s fields are crate-private, as the twin's are module-private: a place
      is made only by the gate. Its getters return the fields, and `with_lines` changes
      only the lines (vault, path, checksum and line id are kept);
-   - `repo_ids` is the snapshot's configured list (`result ≡ snap.repo_ids`).
+   - `repo_ids` is the snapshot's configured list (`result ≡ snap.repo_ids`);
+   - for the queries of this crate only: `write_row` gives the row of a `VWrite` only
+     when its vault is `Visible`; `string` and `opt_string` give the string with an id
+     (`string parts id`), for any id. The queries' clauses say which row's column each
+     place, anchor and read-set string is, so such a string read by a made-up id would
+     not prove. Error messages are the exception: no clause covers them (see "What the
+     contracts leave unsaid").
 3. **The lookups** (`lookups.rt`).
    - `links_into(repo)`: every `(note, link)` has `link` in the links table, `link.note`
      is `note`, which is `NoteSeen`, and the string of `link.repo` is `repo`.
@@ -120,6 +132,37 @@ module, no axiom.
    - `set_words` changes only the word index (index, texts and repository ids are
      kept), and on `true` the snapshot holds the index given; on `false` it keeps the
      one it had. `has_words` is `is_some words`. `bind` makes a snapshot with none.
+
+6. **The queries** (`names.rt`, `citing.rt`, `readset.rt`; the twin's `names.rs`,
+   `citing.rs`, `readset.rs`). Each takes the gate and reads only through it. A place
+   is `Shown` (`specs.Shown`) when `admits read` of its vault text is true and it is
+   either
+   - the place of a `NoteSeen` note (`PlaceOf`): its vault text is the name of that
+     note's vault row, its path the note's path, its checksum the note's `sum_text`,
+     and its line id none or the line id of an observation row of that same note; or
+   - a served place (`ServedAt`): the vault, target and pin of a read-set row of kind
+     `note` of a `WriteSeen` write, with no line id.
+
+   Then:
+   - `named(gate, vault, name)`: `Ok(n)` only for a `NoteSeen` note, and an
+     `ambiguous` error lists only `Shown` places;
+   - `notes_citing` and `notes_citing_repos`: every place is `Shown`;
+   - `read_set`: every line and every note of the answer is `Shown`, its `write_id`
+     is the id asked for, and `ReadSetOf`: its `write_id`, `author_id` and `session` are the strings of the
+     columns of a write row whose vault is `Visible`, and each code, commit and tool
+     entry is the target (and a tool's pin empty or the pin) of a read-set row of that
+     write, of kind 0, 1 or 3;
+   - `anchors`: every place is `Shown`, and every `AnchorAt` is the columns of a link
+     row of a `NoteSeen` note (`AnchorOf`; a fragment, when there is one, is the
+     string of the link's fragment).
+
+   The places come from the gate's `loc` and `line_loc` (and `served`), whose clauses
+   carry the decision. Planted bugs refused: a place built by hand in `notes_citing`;
+   `Shown` asking the title for the path, or a served place's pin for its path; a line
+   id read from an observation's category column, or from a link's text, in
+   `read_set` and `anchors`; `anchor_at` giving the repository as the path; a
+   read-set's `session` taken from `author_id`, a commit's pin for its target, and a
+   tool's target for its pin.
 
 Write ⊆ read, and "a reach never grows along a delegation chain", are proved in
 `exo_access_rt` (its NOTES, points 2 and 3); this crate uses only the read list.
@@ -196,10 +239,38 @@ No goal is open. What the contracts leave unsaid:
   `set_words`, and every chain's candidates with the twin's, and `lossy` with
   `String::from_utf8_lossy` on every one- and two-byte input and on the edges of
   longer ones.
-- The twin's `pub(crate)` `Gate::str`, `opt` and `find` are not ported: no string is
-  read by id from outside the gate.
+- **The queries' answers beyond what their clauses name.** The clauses say which
+  rows the places, anchors and read-set strings are columns of; not that they are the
+  rows the twin picks, that `named` finds the note the twin finds (nor, given a vault,
+  that the note is of that vault), or that a query lists every line it should. A
+  place's lines are not tied to a row (they are the caller's span or the line asked
+  for). Nothing is proved of an error's message: it is built from the caller's own
+  input, counts, and `vault_name`s of `Visible` vaults (read in review), not from
+  strings by id. The differential tests compare all of it.
+- **Not yet ported:** the twin's `lines.rs` (`observations`, `supersession_chain`, the
+  line filters), `read.rs`, `links.rs` and `search.rs`, and the `out.rs` types they
+  answer with. They come in the next changes of this series.
+- The twin's `Gate::str` and `opt` are `string` and `opt_string` here, crate-private
+  and with no decision of their own (see point 2); its `find` is not ported.
 
 ## Differences from the Rust twin
+
+- The queries take and give bytes (`&[u8]`, `Vec<u8>`) where the twin has `&str` and
+  `String`, and an `Option<(u32, u32)>` where it has `Option<[u32; 2]>`. Their error
+  messages are the twin's, byte for byte, when the names in them are ASCII: a name
+  is quoted as Rust's `Debug` quotes it for ASCII (`\t`, `\"`, `\\`, `\u{1}`, ...),
+  and bytes from 0x80 up are copied through. Rust's `Debug` escapes some characters
+  past ASCII that this crate copies: grapheme extenders (a combining accent, as in a
+  decomposed `e\u{301}`), and those Rust's `is_printable` refuses (separators other
+  than the space, such as U+00A0, U+2028, U+2029, format characters such as U+00AD,
+  U+200B, U+FEFF, private-use and unassigned code points). Leading and trailing white
+  space is trimmed before quoting, but such a character inside a name is quoted
+  differently. Porting Rust's printable and grapheme-extend tables would close it.
+- `PathGlob` matches a segment against a `*` pattern by a table of prefixes, where the
+  twin backtracks to the last star; both accept the same paths (compared on 21
+  patterns and 17 paths).
+- `notes_citing_repos` looks a repository up in the list given, where the twin builds
+  a `BTreeSet`; the answers are the same.
 
 - `word_candidates` takes the phrase as bytes (`&[Vec<u8>]`, as `exo_notes_rt`'s
   `WordIndex::candidates`), not `&[String]`. `exo_notes_rt`'s tokens of bytes that are
@@ -211,8 +282,8 @@ No goal is open. What the contracts leave unsaid:
   for byte.
 - `NoteLoc`'s lines are a pair `(first, last)`, not `[u32; 2]`, and it carries no
   `Pass` token: its fields are `pub(crate)`, so only this crate makes one. It derives
-  only `Drop` and `Debug` (the twin's is `Clone`, `Eq` and `Ord`); no caller of this
-  crate copies or compares places yet.
+  only `Drop` and `Debug` (the twin's is `Clone`, `Eq` and `Ord`); the queries
+  compare places field by field with `msg::same_place`.
 - Views are values (`VVault { v }`, `VNote { id }`, `VWrite { w }`) passed to the gate's
   methods, not borrows that carry the gate. Every method checks the decision again.
 - `Gate::new` takes the snapshot by value (the twin borrows it), and does not give it
@@ -290,7 +361,34 @@ In `tests/word_index.rt`:
 - a note that is not UTF-8 (built with `exo_notes::build::build`) has the twin's index
   bytes and candidates.
 
-There are 9 tests. The codec tests of PR #56 left with the codec; `exo_notes_rt` tests
+In `tests/queries.rt`:
+
+- `PathGlob` matches what the twin's matches; `is_note_path` agrees with the twin's;
+  `trim` agrees with `str::trim` on every Unicode scalar value at both ends, alone and
+  doubled at the end, and on mixed cases; `fragment_lines` agrees with
+  `exo_vault::Fragment::from_text` on 22 fragments (empty numbers, zero, reversed,
+  three parts, `u32::MAX` and one past it, leading zeros, lower case, a non-ASCII
+  digit).
+
+And for every chain:
+
+- `named` with no vault, each of three vaults and a vault that does not exist, for
+  each note's path (with and without `.md`), title (exact, in upper case, padded with
+  Unicode white space), the oversize note, two titles of one vault that differ only in
+  case, names with the ASCII characters `Debug` escapes (`\t`, `\n`, `\r`, `\0`, `"`,
+  `\\`, and other controls as `\u{..}`) and with `'`, and names that mean nothing: the
+  same note, or the same error code, field, message and candidates (ambiguities of
+  both kinds, within a vault and across vaults, and oversize notes, each counted);
+- `notes_citing` for each repository, every anchored path and its directories (also
+  with slashes around them), and spans touching, inside and just past each anchored
+  line span; `notes_citing_repos` for several repository lists;
+- `read_set` for every write id asked in every vault, and missing ones: the same
+  answer, every field, or the same error; `anchors` with and without a vault and with
+  several globs.
+
+A planted off-by-one in the span overlap of `notes_citing` was caught.
+
+There are 15 tests. The codec tests of PR #56 left with the codec; `exo_notes_rt` tests
 its codec against the twin's.
 
 ## Library gaps met
@@ -312,18 +410,18 @@ its codec against the twin's.
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without tests) | 1,595 |
-| Tests (`src/tests.rt`, `src/tests/*.rt`) | 1,441 |
-| Specs (`specs/*.antt`) | 236 |
-| Proofs (`proofs/*.antt`) | 384 |
+| Code (`src/*.rt` without tests) | 2,633 |
+| Tests (`src/tests.rt`, `src/tests/*.rt`) | 1,819 |
+| Specs (`specs/*.antt`) | 287 |
+| Proofs (`proofs/*.antt`) | 559 |
 
 The proved `bazel build` of the crate took 5 to 25 s after an edit, with `exo_notes_rt`,
 `exo_access_rt` and `exo_hash_rt` in the shared disk cache; `bazel test
 //rt/crates/exo_notes_gate:exo_notes_gate_rt_test` about 20 s; `.dev` checks about 20 s.
 
-The code is past the conventions' thousand lines, in four modules of at most 972. If it
-grows, the clean split is a crate for `snapshot.rt` and `gate.rt` (the views) and one for
-`lookups.rt` and `words.rt`. That split needs the gate's `pub(crate)` items that `lookups.rt` uses made
+The code is past the conventions' thousand lines, in eleven modules; `gate.rt` is
+1,013. If it grows, the clean split is a crate for `snapshot.rt` and `gate.rt` (the
+views) and one for the rest: `lookups.rt`, `words.rt` and the query modules. That split needs the gate's `pub(crate)` items that `lookups.rt` uses made
 public to it: the fields `snap` and `read`, `VNote`'s `id`, and `note`, `row`, `obs_at`,
-`write`, `admit_v`, `admit_note`, `admits`, `copy_bytes`, `put_bytes` and `READ_NOTE`,
+`write`, `admit_v`, `admit_note`, `admits`, `copy_bytes`, `put_bytes` and the `READ_*` kinds,
 and the snapshot's fields `index`, `texts` and `words` for `words.rt`.

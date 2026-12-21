@@ -1,0 +1,59 @@
+//! What a query answers when it cannot answer: the twin's `error.rs` (the reference's
+//! error codes of the read side), with the same messages. Text is bytes here.
+
+use crate::gate::NoteLoc;
+use crate::msg::joined;
+
+#[derive(Drop, Debug)]
+pub enum Error {
+    /// No such note, line or write among the vaults the caller may read.
+    NotFound(Vec<u8>),
+    /// An argument breaks a rule; `field` names it.
+    InvalidArgument { field: Vec<u8>, message: Vec<u8> },
+    /// A name means several notes; each is a candidate. Only notes of vaults the
+    /// caller may read are counted and listed.
+    Ambiguous { message: Vec<u8>, candidates: Vec<NoteLoc> },
+    /// The answer needs something the snapshot does not hold.
+    NotIndexed(Vec<u8>),
+}
+
+impl Error {
+    pub fn invalid(field: &[u8], message: Vec<u8>) -> Error {
+        Error::InvalidArgument { field: joined(field, b""), message }
+    }
+
+    /// The contract's code for the error.
+    pub fn code(&self) -> &'static [u8] {
+        match self {
+            Error::NotFound(_) => b"not_found",
+            Error::InvalidArgument { .. } => b"invalid_argument",
+            Error::Ambiguous { .. } => b"ambiguous",
+            Error::NotIndexed(_) => b"not_indexed",
+        }
+    }
+
+    pub fn message(&self) -> &[u8] {
+        match self {
+            Error::NotFound(m) => m.as_slice(),
+            Error::InvalidArgument { message, .. } => message.as_slice(),
+            Error::Ambiguous { message, .. } => message.as_slice(),
+            Error::NotIndexed(m) => m.as_slice(),
+        }
+    }
+
+    /// The candidates of an ambiguity; none for the other errors.
+    pub fn candidates(&self) -> &[NoteLoc] {
+        match self {
+            Error::Ambiguous { candidates, .. } => candidates.as_slice(),
+            _ => &[],
+        }
+    }
+
+    /// The field an invalid argument names; empty for the other errors.
+    pub fn field(&self) -> &[u8] {
+        match self {
+            Error::InvalidArgument { field, .. } => field.as_slice(),
+            _ => b"",
+        }
+    }
+}

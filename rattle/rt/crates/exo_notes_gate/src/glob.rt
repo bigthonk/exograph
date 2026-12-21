@@ -1,0 +1,151 @@
+//! Path globs for the `path` filters of the queries: the twin's `glob.rs`. A pattern is
+//! split on `/` (empty and `.` segments dropped); `**` matches any number of segments,
+//! and `*` in a segment any run of bytes within it.
+
+use crate::gate::copy_bytes;
+
+/// The segments of a path or pattern, without empty and `.` segments.
+fn segments(s: &[u8]) -> Vec<Vec<u8>> {
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    let mut seg: Vec<u8> = Vec::new();
+    let mut i = 0usize;
+    while i <= s.len() {
+        if i == s.len() || s[i] == b'/' {
+            let dot = seg.len() == 1 && seg[0] == b'.';
+            if seg.len() > 0 && !dot {
+                out.push(seg);
+            }
+            seg = Vec::new();
+        } else {
+            seg.push(s[i]);
+        }
+        i += 1;
+    }
+    out
+}
+
+fn is_double_star(seg: &[u8]) -> bool {
+    seg.len() == 2 && seg[0] == b'*' && seg[1] == b'*'
+}
+
+/// Whether `pattern`, in which `*` matches any run of bytes, matches all of `text`. By
+/// the table of prefixes: `row[j]` is true when `pattern[..j]` matches the text read
+/// so far. The twin backtracks over the last star; both decide the same language.
+fn segment_match(pattern: &[u8], text: &[u8]) -> bool {
+    let m = pattern.len();
+    let mut row: Vec<bool> = Vec::new();
+    row.push(true);
+    let mut j = 0usize;
+    while j < m {
+        let before = row.len() > j && row[j];
+        row.push(before && pattern[j] == b'*');
+        j += 1;
+    }
+    let mut t = 0usize;
+    while t < text.len() {
+        let mut next: Vec<bool> = Vec::new();
+        next.push(false);
+        let mut j = 0usize;
+        while j < m {
+            let left = next.len() > j && next[j];
+            let up = row.len() > j + 1 && row[j + 1];
+            let diag = row.len() > j && row[j];
+            if pattern[j] == b'*' {
+                next.push(left || up);
+            } else {
+                next.push(diag && pattern[j] == text[t]);
+            }
+            j += 1;
+        }
+        row = next;
+        t += 1;
+    }
+    row.len() > m && row[m]
+}
+
+#[derive(Drop)]
+pub struct PathGlob {
+    pat: Vec<Vec<u8>>,
+}
+
+/// `n` times false.
+fn falses(n: usize) -> Vec<bool> {
+    let mut out: Vec<bool> = Vec::new();
+    let mut i = 0usize;
+    while i < n {
+        out.push(false);
+        i += 1;
+    }
+    out
+}
+
+impl PathGlob {
+    pub fn new(pattern: &[u8]) -> PathGlob {
+        let mut pat: Vec<Vec<u8>> = Vec::new();
+        let segs = segments(pattern);
+        let mut i = 0usize;
+        while i < segs.len() {
+            let n = pat.len();
+            let repeat = n > 0 && is_double_star(pat[n - 1].as_slice()) && is_double_star(segs[i].as_slice());
+            if !repeat {
+                pat.push(copy_bytes(segs[i].as_slice()));
+            }
+            i += 1;
+        }
+        PathGlob { pat }
+    }
+
+    /// A `**` reached matches no segment too: what follows it is reached.
+    fn settle(&self, at: &mut Vec<bool>) {
+        let mut i = 0usize;
+        while i < self.pat.len() {
+            if i + 1 < at.len() && at[i] && is_double_star(self.pat[i].as_slice()) {
+                at[i + 1] = true;
+            }
+            i += 1;
+        }
+    }
+
+    pub fn matches(&self, path: &[u8]) -> bool {
+        let done = self.pat.len();
+        let mut at = falses(done + 1);
+        if at.len() > 0 {
+            at[0] = true;
+        }
+        self.settle(&mut at);
+        let segs = segments(path);
+        let mut s = 0usize;
+        while s < segs.len() {
+            if at.len() > done && at[done] {
+                return true;
+            }
+            let mut next = falses(done + 1);
+            let mut i = 0usize;
+            while i < done {
+                if i < at.len() && at[i] && i + 1 < next.len() {
+                    if is_double_star(self.pat[i].as_slice()) {
+                        next[i] = true;
+                    } else if segment_match(self.pat[i].as_slice(), segs[s].as_slice()) {
+                        next[i + 1] = true;
+                    }
+                }
+                i += 1;
+            }
+            self.settle(&mut next);
+            let mut any = false;
+            let mut k = 0usize;
+            while k < next.len() {
+                if next[k] {
+                    any = true;
+                }
+                k += 1;
+            }
+            if !any {
+                return false;
+            }
+            at = next;
+            s += 1;
+        }
+        at.len() > done && at[done]
+    }
+}

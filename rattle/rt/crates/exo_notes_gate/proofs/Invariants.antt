@@ -12,12 +12,13 @@ from Rattle.exo_notes_gate_rt.crate.given use
     snapshot-impl-Snapshot-bound-given, snapshot-impl-Snapshot-words_key-given, gate-impl-Gate-obs_at-given, gate-impl-Gate-authors-given,
     gate-impl-Gate-is_oversize-given,
     gate-impl-Gate-served-given, gate-checksum_text-given, gate-put_bytes-given,
-    words-lossy-given, words-impl-Snapshot-word_docs-given, words-impl-Gate-word_candidates-given
+    words-lossy-given, words-impl-Snapshot-word_docs-given, words-impl-Gate-word_candidates-given,
+    citing-at_or_below-given, citing-fragment_lines-given, citing-notes_citing_repos-given, citing-notes_citing-given, citing-number-given, glob-falses-given, glob-impl-PathGlob-matches-given, glob-impl-PathGlob-new-given, glob-impl-PathGlob-settle-given, glob-segment_match-given, glob-segments-given, msg-push_debug-given, msg-push_decimal-given, msg-trim_byte-given, msg-trim-given, names-is_note_path-given, names-named_in-given, names-named-given, readset-anchors-given, readset-read_set-given
 from std.List use map
 from Rattle.exo_notes_gate_rt.specs use
     In, NoteOf, NoteSeen, Visible, WriteSeen, admits, all, eq_bytes, hex, opens, string, sum_text, each, parts,
     CodeRead, NamesNote, code_lower, code_upper, sum_vaults, count_oversize, count_notes, count_links, count_obs, count_defects,
-    Bound, Bound_none, bound_count, key_bytes, DocOf
+    Bound, Bound_none, bound_count, key_bytes, DocOf, Shown, AnchorOf, ReadSetOf
 from Rattle.core.specs.Sequences.Slice use HasAt
 
 abbrev pub gate-admits {𝓁} : gate-admits-given {𝓁, _}
@@ -224,4 +225,172 @@ abbrev pub words-impl-Gate-word_candidates {𝓁} : words-impl-Gate-word_candida
 words-impl-Gate-word_candidates = record {
   loop-i = λ now. all (λ x. NoteSeen now.self.now x.id) now.out;
   loop-i-measure = λ now. length now.ids - now.i;
+}
+
+-- The queries: loops whose contract needs no invariant, with their measures.
+
+abbrev pub citing-at_or_below {𝓁} : citing-at_or_below-given {𝓁, _}
+citing-at_or_below = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub citing-fragment_lines {𝓁} : citing-fragment_lines-given {𝓁, _}
+citing-fragment_lines = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub citing-notes_citing_repos {𝓁} : citing-notes_citing_repos-given {𝓁, _}
+citing-notes_citing_repos = record {
+  loop-v = λ now. all (λ l. Shown now.gate.now l) now.out;
+  loop-v-measure = λ now. length now.vaults - now.v;
+  loop-n = λ now. all (λ l. Shown now.gate.now l) now.out;
+  loop-n-measure = λ now. length now.notes - now.n;
+  loop-l = λ now. all (λ l. Shown now.gate.now l) now.out;
+  loop-l-measure = λ now. length now.links - now.l;
+  loop-r = λ now. all (λ l. Shown now.gate.now l) now.out;
+  loop-r-measure = λ now. length now.repos - now.r;
+}
+
+abbrev pub citing-notes_citing {𝓁} : citing-notes_citing-given {𝓁, _}
+citing-notes_citing = record {
+  loop-k = λ now. all (λ l. Shown now.gate.now l) now.out;
+  loop-k-measure = λ now. length now.found - now.k;
+}
+
+abbrev pub citing-number {𝓁} : citing-number-given {𝓁, _}
+citing-number = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.digits - now.i;
+}
+
+abbrev pub glob-falses {𝓁} : glob-falses-given {𝓁, _}
+glob-falses = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub glob-impl-PathGlob-matches {𝓁} : glob-impl-PathGlob-matches-given {𝓁, _}
+glob-impl-PathGlob-matches = record {
+  loop-s = λ now. ⊤;
+  loop-s-measure = λ now. length now.segs - now.s;
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. now.done - now.i;
+  loop-k = λ now. ⊤;
+  loop-k-measure = λ now. length now.next - now.k;
+}
+
+abbrev pub glob-impl-PathGlob-new {𝓁} : glob-impl-PathGlob-new-given {𝓁, _}
+glob-impl-PathGlob-new = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.segs - now.i;
+}
+
+abbrev pub glob-impl-PathGlob-settle {𝓁} : glob-impl-PathGlob-settle-given {𝓁, _}
+glob-impl-PathGlob-settle = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.self.pat - now.i;
+}
+
+abbrev pub glob-segment_match {𝓁} : glob-segment_match-given {𝓁, _}
+glob-segment_match = record {
+  loop-j = λ now. ⊤;
+  loop-j-measure = λ now. now.m - now.j;
+  loop-t = λ now. ⊤;
+  loop-t-measure = λ now. length now.text - now.t;
+  loop-j-2 = λ now. ⊤;
+  loop-j-2-measure = λ now. now.m - now.j;
+}
+
+abbrev pub glob-segments {𝓁} : glob-segments-given {𝓁, _}
+glob-segments = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. (length now.s + 1) - now.i;
+}
+
+abbrev pub msg-push_debug {𝓁} : msg-push_debug-given {𝓁, _}
+msg-push_debug = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.s - now.i;
+}
+
+abbrev pub msg-push_decimal {𝓁} : msg-push_decimal-given {𝓁, _}
+msg-push_decimal = record {
+  loop-k = λ now. ⊤;
+  loop-k-measure = λ now. 20 - now.k;
+  loop-i = λ now. now.i ≤ length now.digits;
+  loop-i-measure = λ now. now.i;
+}
+
+abbrev pub msg-trim_byte {𝓁} : msg-trim_byte-given {𝓁, _}
+msg-trim_byte = record {
+  loop-start = λ now. ⊤;
+  loop-start-measure = λ now. length now.s - now.start;
+  loop-end = λ now. now.end ≤ length now.s.now;
+  loop-end-measure = λ now. now.end;
+  loop-i = λ now. now.end ≤ length now.s.now;
+  loop-i-measure = λ now. now.end - now.i;
+}
+
+abbrev pub msg-trim {𝓁} : msg-trim-given {𝓁, _}
+msg-trim = record {
+  loop-steps = λ now. now.start ≤ length now.s.now;
+  loop-steps-measure = λ now. length now.s - now.steps;
+  loop-steps-2 = λ now. (now.start ≤ now.end) × (now.end ≤ length now.s.now);
+  loop-steps-2-measure = λ now. length now.s - now.steps;
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. now.end - now.i;
+}
+
+abbrev pub names-is_note_path {𝓁} : names-is_note_path-given {𝓁, _}
+names-is_note_path = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. now.n - now.i;
+  loop-k = λ now. now.start ≤ now.k;
+  loop-k-measure = λ now. (now.n + 1) - now.k;
+}
+
+abbrev pub names-named_in {𝓁} : names-named_in-given {𝓁, _}
+names-named_in = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.notes - now.i;
+  loop-k = λ now. all (λ l. Shown now.gate.now l) now.candidates;
+  loop-k-measure = λ now. length now.titled - now.k;
+}
+
+abbrev pub names-named {𝓁} : names-named-given {𝓁, _}
+names-named = record {
+  loop-i = λ now. all (λ x. NoteSeen now.gate.now x.id) now.found;
+  loop-i-measure = λ now. length now.vaults - now.i;
+  loop-k = λ now. ⊤;
+  loop-k-measure = λ now. length now.vaults - now.k;
+  loop-k-2 = λ now. all (λ x. NoteSeen now.gate.now x.id) now.found × all (λ l. Shown now.gate.now l) now.candidates;
+  loop-k-2-measure = λ now. length now.found - now.k;
+}
+
+abbrev pub readset-anchors {𝓁} : readset-anchors-given {𝓁, _}
+readset-anchors = record {
+  loop-v = λ now. all (λ x. Shown now.gate.now x.0 × AnchorOf now.gate.now x.1) now.out;
+  loop-v-measure = λ now. length now.vaults - now.v;
+  loop-n = λ now. all (λ x. Shown now.gate.now x.0 × AnchorOf now.gate.now x.1) now.out;
+  loop-n-measure = λ now. length now.notes - now.n;
+  loop-l = λ now.
+    all (λ x. Shown now.gate.now x.0 × AnchorOf now.gate.now x.1) now.out
+    × all (λ o. (o.note ≡ now.note.id) × In (parts now.gate.now).links o × NoteSeen now.gate.now now.note.id) now.links;
+  loop-l-measure = λ now. length now.links - now.l;
+}
+
+abbrev pub readset-read_set {𝓁} : readset-read_set-given {𝓁, _}
+readset-read_set = record {
+  loop-i = λ now.
+    all (λ l. Shown now.gate.now l) now.out.lines × all (λ l. Shown now.gate.now l) now.out.notes
+    × all (λ o. (o.note ≡ now.note.id) × In (parts now.gate.now).obs o × NoteSeen now.gate.now now.note.id) now.obs
+    × ReadSetOf now.gate.now now.write.w now.out;
+  loop-i-measure = λ now. length now.obs - now.i;
+  loop-k = λ now.
+    all (λ l. Shown now.gate.now l) now.out.lines × all (λ l. Shown now.gate.now l) now.out.notes
+    × ReadSetOf now.gate.now now.write.w now.out
+    × all (λ o. (o.write ≡ now.write.w) × In (parts now.gate.now).reads o × WriteSeen now.gate.now now.write.w) now.reads;
+  loop-k-measure = λ now. length now.reads - now.k;
 }

@@ -13,6 +13,7 @@ from Rattle.exo_notes_rt.types use
     rows-ObsRow as ObsRow, rows-OversizeRow as OversizeRow, rows-Parts as Parts,
     rows-ReadRow as ReadRow, rows-VaultRow as VaultRow, rows-WriteRow as WriteRow,
     text-WordDoc as WordDoc
+from Rattle.exo_notes_gate_rt.types use gate-NoteLoc as NoteLoc, readset-AnchorAt as AnchorAt, readset-ReadSet as ReadSet
 from Rattle.exo_notes_rt.specs.Strings use at, lex_lt
 from Rattle.exo_notes_rt.specs.Bytes use fnv
 from Rattle.exo_hash_rt.specs.Sha256 use sha256
@@ -234,3 +235,53 @@ abbrev pub DocOf : Parts → List (Option (List ℕ)) → WordDoc → Type 0
 DocOf p texts d =
     (r : NoteRow) × HasAt p.notes d.id r × (t : List ℕ) × HasAt texts d.id (Some t)
     × (d.title ≡ string p r.title) × (d.front ≡ r.front)
+
+-- The place of a note of a vault the gate's reach reads: the vault's name, the note's
+-- path and its checksum, as `Gate::loc` writes them, and no line id or the line id of
+-- an observation of that note.
+abbrev pub PlaceOf : Gate → NoteLoc → Type 0
+PlaceOf g l =
+    (id : ℕ) × (r : NoteRow) × HasAt (parts g).notes id r × Visible g r.vault
+    × ((vr : VaultRow) × HasAt (parts g).vaults r.vault vr × (l.vault ≡ string (parts g) vr.name))
+    × (l.note ≡ string (parts g) r.path) × (l.checksum ≡ sum_text r.checksum)
+    × ((l.line_id ≡ None)
+       ⊎ ((o : ObsRow) × In (parts g).obs o × (o.note ≡ id) × (l.line_id ≡ Some (string (parts g) o.line_id))))
+
+-- The place a read-set row of kind `note` names, for a write the gate shows: the row's
+-- vault, target and pin, as `Gate::served` writes them.
+abbrev pub ServedAt : Gate → NoteLoc → Type 0
+ServedAt g l =
+    (r : ReadRow) × In (parts g).reads r × WriteSeen g r.write × (r.kind ≡ 2)
+    × (l.vault ≡ string (parts g) r.note_vault) × (l.note ≡ string (parts g) r.target)
+    × (l.checksum ≡ string (parts g) r.pin) × (l.line_id ≡ None)
+
+-- A place a query answers with is in a vault the gate's reach reads, and is the place
+-- of a note the gate shows or of a note a write the gate shows was served.
+abbrev pub Shown : Gate → NoteLoc → Type 0
+Shown g l = (admits g.read l.vault ≡ true) × (PlaceOf g l ⊎ ServedAt g l)
+
+-- The columns of a link row, as `anchor_at` writes them.
+abbrev pub AnchorCols : Parts → LinkRow → AnchorAt → Type 0
+AnchorCols p k a =
+    (a.anchor ≡ string p k.raw) × (a.line ≡ k.line) × (a.repo ≡ string p k.repo)
+    × (a.repo_known ≡ k.repo_known) × (a.path ≡ string p k.path) × (a.commit ≡ string p k.commit)
+    × ((f : List ℕ) → a.fragment ≡ Some f → f ≡ string p k.fragment)
+
+-- An anchor a query answers with is the columns of a link of a note the gate shows.
+abbrev pub AnchorOf : Gate → AnchorAt → Type 0
+AnchorOf g a = (k : LinkRow) × In (parts g).links k × NoteSeen g k.note × AnchorCols (parts g) k a
+
+-- A read-set row of kind `kind` of the write `w` whose target is `s`.
+abbrev pub ReadOf : Gate → ℕ → ℕ → List ℕ → ReadRow → Type 0
+ReadOf g w kind s k = In (parts g).reads k × (k.write ≡ w) × (k.kind ≡ kind) × (s ≡ string (parts g) k.target)
+
+-- The columns of a read-set a query answers with: the write `w`, which the gate shows,
+-- and the rows of its read-set.
+abbrev pub ReadSetOf : Gate → ℕ → ReadSet → Type 0
+ReadSetOf g w rs =
+    ((r : WriteRow) × HasAt (parts g).writes w r × Visible g r.vault
+     × (rs.write_id ≡ string (parts g) r.id) × (rs.author_id ≡ string (parts g) r.author_id)
+     × (rs.session ≡ string (parts g) r.session))
+    × all (λ c. (k : ReadRow) × ReadOf g w 0 c k) rs.code
+    × all (λ c. (k : ReadRow) × ReadOf g w 1 c k) rs.commits
+    × all (λ t. (k : ReadRow) × ReadOf g w 3 t.0 k × ((t.1 ≡ []) ⊎ (t.1 ≡ string (parts g) k.pin))) rs.tools

@@ -12,7 +12,7 @@ from std.Logic use inl, inr
 from std.Path use ◌∙◌
 from native.List use get_elem?
 from std.List use map
-from std.Path use refl
+from std.Path use refl, subst
 
 -- What follows an element.
 pub drop-elem : {A : Type 0} (l : List A) (p : ℕ) (b : A) → get_elem? l p ≡ Some b → drop p l ≡ b ∷ drop (p + 1) l
@@ -30,6 +30,12 @@ drop-end (suc i) (_ ∷ xs) h = grind (drop-end i xs (omega only h))
 pub all-snoc : {A : Type 0} (f : A → Type 0) (xs : List A) (x : A) → all f xs → f x → all f (xs ++ [ x ])
 all-snoc _ [] _ _ fx = (fx, tt)
 all-snoc f (y ∷ ys) x h fx = (h.0, all-snoc f ys x h.1 fx)
+
+-- An item of a list all of whose items hold holds.
+pub all-at : {A : Type 0} (f : A → Type 0) (xs : List A) (i : ℕ) (y : A) → all f xs → get_elem? xs i ≡ Some y → f y
+all-at _ [] _ _ _ e = absurd (grind only e)
+all-at f (x ∷ xs) zero y h e = let same : x ≡ y = grind only e in subst f same h.0
+all-at f (x ∷ xs) (suc i) y h e = all-at f xs i y h.1 e
 
 -- What a map holds at an index, from what it maps.
 pub map-at : {A B : Type 0} (f : A → B) (xs : List A) (i : ℕ) (y : B)

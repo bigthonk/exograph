@@ -10,13 +10,21 @@
 //! The crate is `#![total]`: every function ends, and no index, cast or arithmetic step
 //! can panic. Only the tests are `#[partial]`.
 
+pub mod citing;
+pub mod error;
 pub mod gate;
+pub mod glob;
 pub mod lookups;
+pub(crate) mod msg;
+pub mod names;
+pub mod readset;
 pub mod snapshot;
 pub mod words;
 
 pub use gate::{Gate, NoteLoc, VNote, VVault, VWrite, decide};
 pub use lookups::VaultCounts;
+pub use error::Error;
+pub use readset::{AnchorAt, ReadSet};
 pub use snapshot::{Document, Snapshot};
 
 #[cfg(test)]
