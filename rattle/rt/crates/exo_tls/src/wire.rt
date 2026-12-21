@@ -42,17 +42,6 @@ const RSA_PKCS1_SHA256: u16 = 0x0401;
 const RSA_PKCS1_SHA384: u16 = 0x0501;
 const RSA_PKCS1_SHA512: u16 = 0x0601;
 
-const OFFERED_SCHEMES: [u16; 8] = [
-    ECDSA_P256_SHA256,
-    ECDSA_P384_SHA384,
-    RSA_PSS_RSAE_SHA256,
-    RSA_PSS_RSAE_SHA384,
-    RSA_PSS_RSAE_SHA512,
-    RSA_PKCS1_SHA256,
-    RSA_PKCS1_SHA384,
-    RSA_PKCS1_SHA512,
-];
-
 /// The most certificates a server may present (`exo_trust::MAX_PRESENTED`; a test checks
 /// that the two agree).
 pub const MAX_PRESENTED: usize = 16;
@@ -220,25 +209,33 @@ impl<'a> Reader<'a> {
 
 /// The two bytes of `v`, high first.
 #[total]
-fn be16(v: u16) -> [u8; 2] {
+fn be16(v: u16) -> [u8; 2]
+    ensures { result ≡ specs.be16 v }
+{
     [(v / 256) as u8, (v % 256) as u8]
 }
 
 #[total]
-fn put_u16(out: &mut Vec<u8>, v: u16) {
+fn put_u16(out: &mut Vec<u8>, v: u16)
+    ensures { out.new ≡ out.old ++ specs.be16 v }
+{
     out.extend_from_slice(&be16(v));
 }
 
 /// `body` with a 2-byte length in front. A length of 65536 or more wraps, as the twin's
 /// `as u16` does; nothing here passes one (`parse_host` keeps a name to 253 bytes).
 #[total]
-fn put_vec16(out: &mut Vec<u8>, body: &[u8]) {
+fn put_vec16(out: &mut Vec<u8>, body: &[u8])
+    ensures { out.new ≡ out.old ++ specs.vec16 body.now }
+{
     put_u16(out, (body.len() % 65536) as u16);
     out.extend_from_slice(body);
 }
 
 #[total]
-fn put_extension(out: &mut Vec<u8>, kind: u16, body: &[u8]) {
+fn put_extension(out: &mut Vec<u8>, kind: u16, body: &[u8])
+    ensures { out.new ≡ out.old ++ specs.extension kind body.now }
+{
     put_u16(out, kind);
     put_vec16(out, body);
 }
@@ -248,6 +245,7 @@ fn put_extension(out: &mut Vec<u8>, kind: u16, body: &[u8]) {
 #[total]
 pub fn message(kind: u8, body: &[u8]) -> Vec<u8>
     ensures body { drop 4 result ≡ body.now }
+    ensures kind { take 1 result ≡ [ kind ] }
     ensures framed { length body.now < 16777216 → specs.handshake_message kind result }
 {
     let mut out = Vec::new();
@@ -304,7 +302,15 @@ pub struct Hello<'a> {
 
 /// The ClientHello message (section 4.1.2): one suite, one group, TLS 1.3 only.
 #[total]
-pub fn client_hello(h: &Hello<'_>) -> Vec<u8> {
+pub fn client_hello(h: &Hello<'_>) -> Vec<u8>
+    ensures kind { take 1 result ≡ [ 1 ] }
+    ensures framed { length (drop 4 result) < 16777216 → specs.handshake_message 1 result }
+    ensures body {
+        drop 4 result
+            ≡ specs.client_hello_body h.now.random.now h.now.session_id.now h.now.key_share.now
+                (specs.name_of h.now.server_name) h.now.alpn.now
+    }
+{
     let mut body = Vec::new();
     put_u16(&mut body, LEGACY_VERSION);
     body.extend_from_slice(h.random);
@@ -326,20 +332,33 @@ pub fn client_hello(h: &Hello<'_>) -> Vec<u8> {
     let mut groups = Vec::new();
     put_vec16(&mut groups, &be16(X25519));
     put_extension(&mut ext, EXT_SUPPORTED_GROUPS, &groups);
+    // The schemes offered, in order (`specs.offered_schemes`).
     let mut schemes = Vec::new();
-    for s in OFFERED_SCHEMES {
-        put_u16(&mut schemes, s);
-    }
+    put_u16(&mut schemes, ECDSA_P256_SHA256);
+    put_u16(&mut schemes, ECDSA_P384_SHA384);
+    put_u16(&mut schemes, RSA_PSS_RSAE_SHA256);
+    put_u16(&mut schemes, RSA_PSS_RSAE_SHA384);
+    put_u16(&mut schemes, RSA_PSS_RSAE_SHA512);
+    put_u16(&mut schemes, RSA_PKCS1_SHA256);
+    put_u16(&mut schemes, RSA_PKCS1_SHA384);
+    put_u16(&mut schemes, RSA_PKCS1_SHA512);
     let mut e = Vec::new();
     put_vec16(&mut e, &schemes);
     put_extension(&mut ext, EXT_SIGNATURE_ALGORITHMS, &e);
     if !h.alpn.is_empty() {
         let mut list = Vec::new();
-        for p in h.alpn {
-            let name = p.as_bytes();
-            // A name of 256 bytes or more wraps, as the twin's `as u8` does.
-            list.push((name.len() % 256) as u8);
-            list.extend_from_slice(name);
+        let mut tail = h.alpn;
+        'names: loop {
+            match tail.split_first() {
+                Some((p, next)) => {
+                    let name = p.as_bytes();
+                    // A name of 256 bytes or more wraps, as the twin's `as u8` does.
+                    list.push((name.len() % 256) as u8);
+                    list.extend_from_slice(name);
+                    tail = next;
+                }
+                None => break,
+            }
         }
         let mut e = Vec::new();
         put_vec16(&mut e, &list);
@@ -598,7 +617,9 @@ pub fn certificate_verify<'a>(body: &'a [u8]) -> Result<(u16, &'a [u8]), Fault>
 /// extensions must be well formed and hold signature_algorithms. The client declines,
 /// so their contents are not needed.
 #[total]
-pub fn certificate_request(body: &[u8]) -> Result<(), Fault> {
+pub fn certificate_request(body: &[u8]) -> Result<(), Fault>
+    ensures context { result ≡ Ok tt → take 1 body.now ≡ [ 0 ] }
+{
     let mut r = Reader::new(body);
     if !r.vec8()?.is_empty() {
         return Err(Fault::Protocol("CertificateRequest in the handshake has a context"));

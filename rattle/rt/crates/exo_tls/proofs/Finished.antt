@@ -10,7 +10,7 @@ from RattleGenerated.Prelude use Err, Ok, Result, ThisTarget
 mod Finished ⦃this_target : ThisTarget⦄ where
 
 from RattleGenerated.Prelude use List, Some, [], false, inl, inr, true, ℕ, ◌≡◌, ◌<◌, ◌≤◌, ◌++◌, ◌⊎◌, ◌∷◌
-from native.List use drop, length
+from native.List use drop, length, take
 from Rattle.exo_tls_rt.crate.needs use
     handshake-returns-2-clause-alpn_offered-goal, handshake-returns-2-clause-client_finished-goal
 from Rattle.exo_tls_rt.specs use handshake_message, transcript_hash, verify_data
@@ -76,13 +76,21 @@ handshake-returns-2-clause-client_finished _ known d ok =
         known.read_message-kind-5.ensures.added _ known.in_ok-kind-5.is ∙ ap (λ t. t ++ fin) m5 in
     -- A CertificateRequest was read (and is at least a header) exactly when `requested`.
     let req : ((known.if-kind-eq13.requested ≡ false) × (cr ≡ []))
-              ⊎ ((known.if-kind-eq13.requested ≡ true) × (4 ≤ length cr)) = elim known.if-kind-eq13.branch
-      [ inl way ↦ inr
+              ⊎ ((known.if-kind-eq13.requested ≡ true) × (4 ≤ length cr) × (take 1 (drop 4 cr) ≡ [ 0 ]))
+      = elim known.if-kind-eq13.branch
+      [ inl way ↦
+          let is_third : cr ≡ third =
+              ap (λ s. s.1) way.certificate_request-is
+              ∙ way.of-certificate_request-then-kind-eq13.ensures.value in
+          let body : way.index-then-kind-eq13.result.now ≡ drop 4 third =
+              grind (way.index-then-kind-eq13.ensures.value, way.deref-then-kind-eq13.ensures.value) in
+          let checked = way.certificate_request.ensures.context
+              (way.lift.ensures.ok way.in_ok-lift.field-0 way.in_ok-lift.is) in
+          inr
           ( way.requested-is
-          , subst (λ c. 4 ≤ length c)
-              (sym (ap (λ s. s.1) way.certificate_request-is
-                    ∙ way.of-certificate_request-then-kind-eq13.ensures.value))
+          , subst (λ c. 4 ≤ length c) (sym is_third)
               (known.read_message-kind-3.ensures.whole _ known.in_ok-kind-3.is).0
+          , ap (λ c. take 1 (drop 4 c)) is_third ∙ ap (take 1) (sym body) ∙ checked
           )
       | inr way ↦ inl
           ( way.requested-is
@@ -94,7 +102,8 @@ handshake-returns-2-clause-client_finished _ known d ok =
     let flight : (known.if-requested.transcript.messages
                     ≡ hello ++ sh ++ ee ++ cr ++ cert ++ cv ++ fin ++ ccert)
                  × (((cr ≡ []) × (ccert ≡ []))
-                    ⊎ ((4 ≤ length cr) × (ccert ≡ [ 11, 0, 0, 4, 0, 0, 0, 0 ]))) = elim known.if-requested.branch
+                    ⊎ ((4 ≤ length cr) × (take 1 (drop 4 cr) ≡ [ 0 ])
+                       × (ccert ≡ [ 11, 0, 0, 4, 0, 0, 0, 0 ]))) = elim known.if-requested.branch
       [ inl way ↦ elim req
           [ inl r ↦ absurd (false≢true (sym r.0 ∙ way.if-requested.is))
           | inr r ↦
@@ -106,7 +115,7 @@ handshake-returns-2-clause-client_finished _ known d ok =
                 ∙ grind (way.add-then-requested.ensures.value, way.deref-then-requested.ensures.value,
                          m6, way.client_certificate-is,
                          way.of-client_certificate-then-requested.ensures.value)
-              , inr (r.1, empty)
+              , inr (r.1, r.2, empty)
               )
           ]
       | inr way ↦ elim req
@@ -172,6 +181,8 @@ handshake-returns-2-clause-client_finished _ known d ok =
           (sym d_chs)
     , elim flight.1
         [ inl c ↦ inl (d_cr ∙ c.0, d_ccert ∙ c.1)
-        | inr c ↦ inr (subst (λ x. 4 ≤ length x) (sym d_cr) c.0, d_ccert ∙ c.1)
+        | inr c ↦ inr ( subst (λ x. 4 ≤ length x) (sym d_cr) c.0
+                       , ap (λ x. take 1 (drop 4 x)) d_cr ∙ c.1
+                       , d_ccert ∙ c.2 )
         ]
     )

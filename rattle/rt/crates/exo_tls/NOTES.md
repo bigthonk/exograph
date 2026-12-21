@@ -51,17 +51,22 @@ the 13 functions of `src/differential.rt` that call the Rust-dialect twin (or
   `Fatal`, `HasFatal`, `Passed`, `Offered`.
 - `specs/Keys.antt`: HKDF-Expand-Label, Derive-Secret and the secrets of RFC 8446
   section 7, over `exo_hkdf_rt`'s `hmac_sha256`, `hkdf_extract` and `hkdf_expand`;
-  `ecdhe`, over `exo_x25519_rt`'s `x25519_value`.
+  `ecdhe` and `public_share`, over `exo_x25519_rt`'s `x25519_value`; `updated n s`,
+  `next_traffic_secret` applied n times.
 - `specs/Wire.antt`: the bytes of the parsed messages: `be16`, `be24`, a whole handshake
   message (`handshake_message`), the Certificate body (`certificate_body`), the
   CertificateVerify body, an extension list (`extensions_of`), a list without repeats
   (`distinct`), the ServerHello with its key share (`server_hello_key`), the
-  HelloRetryRequest random, and what CertificateVerify signs (`verify_content`).
+  HelloRetryRequest random, and what CertificateVerify signs (`verify_content`); the
+  ClientHello body (`client_hello_body`, with `vec16`, `extension`,
+  `server_name_extension`, `alpn_extension`, `offered_schemes`), and the server name
+  sent for a host (`sent_name`, `name_for`, `trimmed`, over `exo_trust_rt`'s `host_of`).
 - `specs/Auth.antt`: which SignatureScheme fits which key (`scheme_fits`), the leaf's
   signature (`leaf_signed`) and the server's authentication (`server_authenticated`),
   over `exo_x509_rt`'s `CertIs` and `Verified` and `exo_trust_rt`'s `chain_trusted`.
 - `specs/Record.antt`: the record nonce, the protected record's header, the sealed
-  record, and what an accepted record holds, over `exo_chacha_rt`'s `xor_stream`,
+  record, a plaintext record (`plain_record`), the client's sealed flight
+  (`client_flight`), and what an accepted record holds, over `exo_chacha_rt`'s `xor_stream`,
   `chacha20_block` and `aead_tag`.
 - `proofs/Trace.antt`: lemmas about runs of the state machine.
 - `proofs/Record.antt`: `Keys::seal`'s `sealed` clause, `Keys::open`'s `authentic` and
@@ -72,6 +77,11 @@ the 13 functions of `src/differential.rt` that call the Rust-dialect twin (or
   `connect_with`'s restatements over the stream's log.
 - `proofs/Framing.antt`: `handshake`'s `framed` clause (the header of each message).
 - `proofs/Finished.antt`: `handshake`'s `client_finished` and `alpn_offered` clauses.
+- `proofs/Updates.antt`: the `updates` invariant of `TlsStream` (KeyUpdate count).
+- `proofs/Written.antt`: `handshake`'s `written` clause (the bytes passed to `write_all`).
+- `proofs/Hello.antt`: `wire::client_hello`'s `body` clause, its writers and ALPN loop,
+  and `handshake`'s `hello` clause.
+- `proofs/Sni.antt`: `server_name`'s `sent` clause.
 - `proofs/Wire.antt`: what the `Reader` reads, and the encodings of the Certificate,
   CertificateVerify, extension list and ServerHello; `verify_content`.
 - `proofs/Invariants.antt`, `proofs/Lib.antt`: loop invariants and answers.
@@ -173,6 +183,13 @@ is `#[total]` and equals its spec in `specs/Keys.antt`:
   handshake secret for the client Finished's MAC fails `client_finished`, and so does
   leaving the empty Certificate out of the transcript; KeyUpdate's write keys from the
   read secret fails `post_handshake_messages` (the `keyed` loop invariant).
+  Part 6: the KeyUpdate write secret from the read secret fails `write_update`; leaving
+  the read keys as they were fails `read_update`; version 0x0301 on the
+  ChangeCipherSpec record fails `written`; two signature schemes swapped, and a 255
+  modulus on an ALPN name's length, fail `wire::client_hello`'s `body`; sending the host
+  name with its trailing dots fails `server_name`'s `sent`; a CertificateRequest
+  context of one byte accepted fails `context`; and the random for the key share fails
+  `hello` (each at its grind or as an unproved goal).
 
 **The ServerHello is a TLS 1.3 ServerHello (section 4.1.3).** Besides the key share,
 `server_hello_key` states that the random is not the HelloRetryRequest value (this
@@ -193,18 +210,21 @@ Certificate (11), CertificateVerify (15) and Finished (20). `whole_message`'s an
 type that state waits for (`proofs/Framing.antt`: `got`, `passed`, `frame`). The
 clauses over the logged server messages therefore cover every byte of them that went
 into the transcript, not only the bodies. The ClientHello, the transcript's first
-message, is not covered (see Open goals).
+message, is covered by `hello` (below).
 
 **The client's Finished (section 4.4.4).** `handshake`'s `client_finished` clause, on
-`Ok d`: `d.client_finished.1`, the message the client sealed (into the flight that it
-then writes; no clause ties it to the bytes written), is a whole Finished message
+`Ok d`: `d.client_finished.1`, the message the client sealed into the flight that it
+then writes (`written`, below), is a whole Finished message
 (type 20), and its body is
 `specs.verify_data d.client_handshake.1 (specs.transcript_hash (ClientHello ++ … ++ server Finished ++ client Certificate))`:
 HMAC under the client's finished_key over the transcript through the server's Finished
 and the client's own Certificate. Either the server sent no CertificateRequest and the
-client sent no Certificate, or it sent one (at least a header) and the client sent the
-empty Certificate `0b 00 00 04 00 00 00 00` (section 4.4.2: no certificate is
-available). `4 ≤ length d.certificate_request.1` is meant to be read with `framed`,
+client sent no Certificate, or it sent one (at least a header) whose
+certificate_request_context is empty (`take 1 (drop 4 cr) ≡ [ 0 ]`) and the client sent
+the empty Certificate `0b 00 00 04 00 00 00 00` (section 4.4.2: no certificate is
+available, and the empty context echoes the request's).
+`wire::certificate_request`'s `context` clause (`Ok` only when the first body byte, the
+context's length, is 0; section 4.3.2) gives the echo. `4 ≤ length d.certificate_request.1` is meant to be read with `framed`,
 whose CertificateRequest part says that a non-empty one is a whole type-13 message.
 `wire::message`'s `body` / `framed` clauses and `keys::finished_mac`'s `length` clause
 (32 bytes, so the 3-byte length is exact) give the frame.
@@ -216,9 +236,25 @@ ghost invariant `keyed`: its read and write keys' key and IV are always
 the key and IV of the application traffic secrets until a KeyUpdate. On a KeyUpdate the
 code sets the secret to `keys::next_traffic_secret` of it and the keys to `Keys::new`
 of the new secret, and `keyed` (carried by a loop invariant) keeps the key and IV
-matched to whatever the secret is; no contract states how the secret moves on (see
-Open goals). `Keys::seal`, `open` and `next_nonce` have a `kept` clause (the key and IV
-stay, also on `Err`), and so does `send_protected_alert`, which `fail` uses.
+matched to whatever the secret is. `Keys::seal`, `open` and `next_nonce` have a `kept`
+clause (the key and IV stay, also on `Err`), and so does `send_protected_alert`, which
+`fail` uses.
+
+**KeyUpdates are counted (section 4.6.3).** `TlsStream`'s ghost invariant `updates`:
+for some n, `read_secret ≡ specs.updated n log.server_application.1`, and for some m,
+`write_secret ≡ specs.updated m log.client_application.1`, where the log holds the
+application traffic secrets the stream started with. `connect_with`'s `started`
+clause says those are the stream's secrets on `Ok t` (so n = m = 0 then), and its
+`keyed` clause says what they are. So the secrets are always the application traffic
+secrets with `next_traffic_secret` applied some number of times, never anything else.
+`post_handshake_messages` handles at most one KeyUpdate per call, and its clauses
+limit what a call can do: `read_update`, either the read secret and keys are
+unchanged, or the read secret is `next_traffic_secret` of the old one and the read
+keys' sequence number is 0; `write_update`, the same for the write side. With `keyed`,
+the key and IV after an update are those of the new secret, from sequence number 0
+(section 5.3). The clauses do not say that an update happens when a KeyUpdate
+arrives, nor that the write side moves exactly when the server set
+`update_requested` (see Open goals).
 
 **The ALPN protocol chosen was offered.** `wire::offered` returning true implies
 `specs.Offered offered name` (one of the offered `&str`s has exactly those bytes).
@@ -261,8 +297,9 @@ share, the handshake traffic secrets and each handshake message. On `Ok t`,
 `connect_with` ensures `authenticated` (the trace runs to `Connected` and passed the
 chain, signature and Finished MAC checks), `keyed` (`ecdhe`, the handshake secrets, and
 `t.write_secret` / `t.read_secret` as the client / server application traffic
-secrets), `finished`, `client_finished`, `framed`, `key_share` and `authentic`, all over
-`t.log`, as well as `live` and `alpn_offered`. `run_handshake` passes `handshake`'s clauses through.
+secrets), `started`, `finished`, `client_finished`, `written`, `hello`, `framed`,
+`key_share` and `authentic`, all over `t.log`, as well as `live` and `alpn_offered`.
+`run_handshake` passes `handshake`'s clauses through.
 
 **A failed handshake is in the trace.** `connect_with` runs the handshake through
 `run_handshake`, which owns nothing but passes a fresh state and trace to `handshake`
@@ -272,7 +309,38 @@ record), `Broken` otherwise (a malformed alert record is `Protocol("malformed al
 so `Broken`). Its contract: the
 state is always `specs.run WaitServerHello trace`; on `Err e` the state is `Failed`
 and the trace ends with `AlertReceived` (if `e` is `Alert c`) or `Broken` (if not); on
-`Ok` the state is `Connected`.
+`Ok` the state is `Connected`. On `Err` that trace is a local of `connect_with` and is
+dropped there (see Open goals).
+
+**What the client writes (sections 4.1.2, 5.1, 5.2).** `handshake`'s `written` clause,
+on `Ok d`: `d.client_hello_record.1`, a `Seen` copy of the buffer passed to
+`write_all` first, is
+`specs.plain_record 22 769 d.client_hello.1` (a handshake record with legacy version
+0x0301 around the ClientHello), and `d.client_flight.1`, the copy of the buffer passed
+to `write_all` after the server's Finished, is `specs.plain_record 20 771 [ 1 ]`
+(ChangeCipherSpec, appendix D.4) followed by `specs.client_flight`: the client's
+Certificate (if any) sealed at sequence number 0 and its Finished at the next number,
+or the Finished alone at 0, each a `specs.sealed_record` of type 22 under
+`specs.write_key` / `specs.write_iv` of the client handshake traffic secret.
+`record::plain_record` equals `specs.plain_record`. That each copy is of the buffer
+then written is by the code (the copy is taken of the same local, next to the call):
+the `Read`/`Write` traits have no contract over what the stream receives.
+
+**The ClientHello (section 4.1.2).** `handshake`'s `hello` clause, on `Ok d`:
+`d.client_hello.1` starts with type 1 and, when its body is under 2^24 bytes, is a whole
+`specs.handshake_message 1` (a longer body would wrap its 3-byte length, as the twin's
+casts do; a ClientHello that long needs ALPN names or a host of megabytes). Its body is
+`specs.client_hello_body entropy.random entropy.session_id d.key_share.1 d.server_name.1 config.alpn`:
+legacy_version 0x0303, the random, the 32-byte session id, the one cipher suite
+0x1303, null compression, then server_name (RFC 6066) when a name is sent,
+supported_groups with x25519 only, signature_algorithms with the eight schemes of
+`offered_schemes` in order, ALPN (RFC 7301) with every configured name when there is
+one, supported_versions with TLS 1.3 only, and key_share with one x25519 entry. The
+key share is `specs.public_share entropy.key`: canonical X25519(key, 9). The name is
+`specs.sent_name host`: for a DNS name (as `exo_trust_rt`'s `host_of` reads the host)
+the name less all its trailing dots, nothing for an IP address. `wire::client_hello`'s
+`body` clause and the writers' clauses (`put_u16`, `put_vec16`, `put_extension`) give
+the bytes; `server_name`'s `sent` clause gives the name.
 
 **The driver is total.** `handshake`, `run_handshake`, `connect_with`, `recv`, `send`,
 `close`, the record and message readers, the `Read`/`Write` impls and the error
@@ -322,39 +390,40 @@ and the buffer only grows to its bound, and `fill` reads at most
 
 - Constant time (`ct_eq`, X25519) is not a property Rattle can state: a contract is
   about values, not about the time taken. It stays a review item.
-- The validity check of `chain_trusted` is about the notBefore and notAfter that
-  `exo_x509_rt::parse` returned; exo_x509_rt does not specify how it reads those times
-  from the DER (see exo_trust_rt's notes). That is outside this crate; every other
-  field is tied to the DER by `CertIs`.
-- On `Err`, the failure trace (`run_handshake`'s `alert` / `broken`) is a local of
-  `connect_with` and is dropped there; only a connected `TlsStream` keeps its trace.
-  This is by design: the API returns the twin's `TlsError`, and adding a trace to it
-  would change the public type. `run_handshake`'s contract states the failure.
-- `post_handshake_messages` does not state how many KeyUpdates it applied, so no
-  contract says that the read secret after `recv` is `next_traffic_secret` applied
-  n times to the server's application secret, nor the write secret after an update
-  that the server requested; `keyed` says only that the key and IV match whatever the
-  secret is. Nor does a clause say that the sequence number restarts at 0 after a
-  KeyUpdate (section 5.3; `Keys::new` gives `sequence ≡ 0`, but `TlsStream` states
-  nothing about it). The code is the plain one, and the KeyUpdate differential tests
-  compare the records with the twin's.
+- `post_handshake_messages`' `read_update` / `write_update` bound how the secrets move
+  (at most one `next_traffic_secret` step each, and then sequence number 0), but do not
+  say that a received KeyUpdate always moves the read side, nor that the write side
+  moves exactly when `update_requested` was set (section 4.6.3). Stating that needs a
+  spec of the post-handshake message stream. The KeyUpdate differential tests compare
+  the records (with and without a requested reply) with the twin's.
+- `written` is about `Seen` copies of the buffers; that they are what reaches the
+  stream is by the code, as `Read`/`Write` have no contract over the bytes sent.
+- On `Err`, the failure trace is `run_handshake`'s, a local of `connect_with` that is
+  dropped there; only a connected `TlsStream` keeps its trace. `connect_with` returns
+  the twin's `TlsError`, so the trace has no way out, and a clause that only says "some
+  trace ends in `Failed` with `AlertReceived` or `Broken`" would hold of
+  `[AlertReceived]` or `[Broken]` alone (both lead to `Failed` from any state), so it is
+  not stated. Closing this needs a new public entry point that takes the trace as an
+  `&mut Vec<Event>` (with `connect_with` calling it), carrying `connect_with`'s
+  clauses as well.
+- Two inputs give messages the RFCs forbid, as the twin does: a host text of two or more
+  dots only (such as `..`, which `exo_trust_rt`'s `dns_ok` accepts) trims to an empty
+  name, sent as an empty HostName (RFC 6066 needs 1 to 2^16-1 bytes;
+  `trimmed` allows `length s ≡ 0`); and an empty ALPN name in `config.alpn` is sent as
+  an empty ProtocolName (RFC 7301 needs 1 to 255 bytes). Review items; the bytes match
+  the twin's.
+- `Entropy::from_os` has no contract (the random, session id and key are whatever the
+  OS gave); `hello` and `keyed` are stated over the `Entropy` passed to `connect_with`.
 
-- The client's flight is proved to be what was sealed, not what was written: no clause
-  ties `d.client_certificate` / `d.client_finished` to the bytes passed to `write_all`,
-  nor says that they were sealed under the client handshake keys (`write_keys`) rather
-  than other keys. The flight code is the twin's, and the recorded handshakes and
-  differential tests compare every byte written.
-- No clause describes the ClientHello (`d.client_hello.1`), the first input of every
-  transcript hash in `keyed`, `finished` and `client_finished`: neither its fields nor
-  that it equals the bytes written. `wire::client_hello` has no contract; the
-  differential tests compare it with the twin's byte for byte.
+Closed in part 6 (this PR): the KeyUpdate count and sequence-number reset (`updates`,
+`started`, `read_update`, `write_update`; within the limits above), the client's
+flight and ClientHello record as written (`written`), the ClientHello's contents
+(`hello`), and the CertificateRequest context echo (`client_finished`, `context`).
+The validity times are not a gap here: `exo_x509_rt`'s `CertIs` ties `not_before` /
+`not_after` to the DER through `exo_der_rt`'s `specs.time` (UTCTime and
+GeneralizedTime), so `chain_trusted`'s validity check is over the times in the DER.
 
-- The empty client Certificate has an empty certificate_request_context, which echoes
-  the CertificateRequest's (section 4.4.2) only because `wire::certificate_request`
-  refuses a non-empty context (section 4.3.2). `wire::certificate_request` has no
-  clause saying so, so `client_finished` does not tie the two contexts together.
-
-Closed in part 5 (this PR): the ServerHello extras (HelloRetryRequest random, distinct
+Closed in part 5: the ServerHello extras (HelloRetryRequest random, distinct
 extensions, supported_versions) are in `server_hello_key`, and the message headers are
 in `framed`.
 
@@ -382,6 +451,13 @@ in `framed`.
   good and an unexpected_message alert is sent. The twin has no bound.
 - `TlsStream<S>` needs `S: Read + Write + Drop`, because Rattle types are linear unless
   they derive `Drop`.
+- `post_handshake_messages` sends the KeyUpdate reply before it changes the read keys
+  (the twin changes them first), and returns after a KeyUpdate rather than looping
+  once more (a KeyUpdate must end its record, so nothing is left). The bytes written
+  are the same; on an error the connection fails either way.
+- `server_name` trims the trailing dots (the twin's `trim_end_matches('.')`) by moving an end
+  index, `wire::client_hello` writes the eight signature schemes one by one, and its
+  ALPN loop walks the names with `split_first`. The bytes are the same.
 - `wire::put_vec16` and `wire::message` keep the twin's truncating `as` casts, written
   as `% 65536` / `% 2^24`, so the bytes are the same.
 - `Transcript` keeps the handshake messages and hashes them when asked

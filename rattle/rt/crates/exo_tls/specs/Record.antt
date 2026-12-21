@@ -70,3 +70,18 @@ inner_of key iv seq body = xor_stream key 1 (record_nonce iv seq) (ciphertext_of
 abbrev pub holds : List ℕ → ℕ → List ℕ → Type 0
 holds inner ct content =
     (take (length content) inner ≡ content) × (get_elem? inner (length content) ≡ Some ct)
+
+-- A plaintext record (section 5.1): the content type, the legacy version, the length (a
+-- length of 2^16 or more wraps, as the twin's cast does) and the bytes.
+abbrev pub plain_record : ℕ → ℕ → List ℕ → List ℕ
+plain_record ct version bytes =
+    [ ct, version / 256, version % 256, length bytes % 65536 / 256, length bytes % 65536 % 256 ]
+    ++ bytes
+
+-- The client's flight after the server's Finished (sections 4.4 and 5): its
+-- Certificate, if it sends one, then its Finished, each a handshake record (22)
+-- protected under the client handshake keys, numbered from 0.
+unfoldable pub client_flight : List ℕ → List ℕ → List ℕ → List ℕ → List ℕ
+client_flight key iv [] finished = sealed_record key iv 0 22 finished
+client_flight key iv (c ∷ cs) finished =
+    sealed_record key iv 0 22 (c ∷ cs) ++ sealed_record key iv 1 22 finished

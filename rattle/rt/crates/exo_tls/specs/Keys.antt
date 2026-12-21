@@ -9,7 +9,7 @@ from Rattle.exo_hash_rt.specs.Sha256 use sha256
 from Rattle.exo_hkdf_rt.specs.Hmac use hmac_sha256
 from Rattle.exo_hkdf_rt.specs.Hkdf use hkdf_extract as rfc5869_extract, hkdf_expand as rfc5869_expand
 from Rattle.exo_x25519_rt.specs.Field use canonical_bytes, decode_le
-from Rattle.exo_x25519_rt.specs.Ladder use x25519_value
+from Rattle.exo_x25519_rt.specs.Ladder use base_point, x25519_value
 
 -- ---- HMAC-SHA256 (RFC 2104) and HKDF (RFC 5869), from exo_hkdf_rt's specs
 
@@ -31,6 +31,10 @@ hkdf_expand prk info l = rfc5869_expand prk info l
 -- encoding of RFC 7748's X25519(key, peer).
 abbrev pub ecdhe : List ℕ → List ℕ → List ℕ → Type 0
 ecdhe shared key peer = canonical_bytes shared × (decode_le shared ≡ x25519_value key peer)
+
+-- The client's key_share: X25519(key, 9), in canonical form.
+abbrev pub public_share : List ℕ → List ℕ → Type 0
+public_share key share = canonical_bytes share × (decode_le share ≡ x25519_value key base_point)
 
 -- "tls13 "
 abbrev pub tls13 : List ℕ
@@ -132,6 +136,11 @@ verify_data base hash = hmac (finished_key base) hash
 -- application_traffic_secret_N+1 (section 7.2).
 abbrev pub next_traffic_secret : List ℕ → List ℕ
 next_traffic_secret secret = expand_label secret label_traffic_upd [] 32
+
+-- The traffic secret after `n` KeyUpdates (section 7.2): next_traffic_secret `n` times.
+unfoldable pub updated : ℕ → List ℕ → List ℕ
+updated zero secret = secret
+updated (suc n) secret = next_traffic_secret (updated n secret)
 
 -- The record key and IV of a traffic secret (section 7.3): 32 and 12 bytes for
 -- ChaCha20-Poly1305.

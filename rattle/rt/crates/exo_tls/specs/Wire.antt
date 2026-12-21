@@ -2,8 +2,11 @@
 -- 4), as the bytes that encode them. src/wire.rt's parsers return what these encode.
 
 from Prim.Native.Nat use ℕ, ◌-◌
-from RattleGenerated.Prelude use List, Some, [], ⊤, ◌/◌, ◌%◌, ◌≡◌, ◌++◌, ◌∷◌
-from native.List use drop, get_elem?, length, replicate
+from RattleGenerated.Prelude use
+    List, None, Option, Some, [], ⊤, ◌/◌, ◌%◌, ◌≡◌, ◌++◌, ◌∷◌, ◌<◌, ◌≤◌, ◌⊎◌
+from native.List use drop, get_elem?, length, replicate, take
+from Rattle.exo_trust_rt.specs use host_of
+from Rattle.exo_trust_rt.types use Dns, Ip, host-Host
 from RattleOwnership.References use RefValue
 
 -- uint16 and uint24, big-endian (section 3.3).
@@ -70,6 +73,62 @@ server_hello_key body session_id key =
       × distinct kinds
       × (v : ℕ) × (get_elem? kinds v ≡ Some 43) × (get_elem? bodies v ≡ Some [ 3, 4 ])
 
+-- ---- The ClientHello (section 4.1.2)
+
+-- A vector with a 2-byte length (section 3.4), as `put_vec16` writes it: a length of
+-- 2^16 or more wraps, as the twin's cast does.
+abbrev pub vec16 : List ℕ → List ℕ
+vec16 b = be16 (length b % 65536) ++ b
+
+-- An Extension: extension_type, then extension_data<0..2^16-1>.
+abbrev pub extension : ℕ → List ℕ → List ℕ
+extension kind body = be16 kind ++ vec16 body
+
+-- The bytes of an optional borrowed name.
+unfoldable pub name_of : Option (RefValue (List ℕ)) → Option (List ℕ)
+name_of None = None
+name_of (Some r) = Some r.now
+
+-- server_name (RFC 6066, section 3): a ServerNameList of one host_name (0) entry.
+unfoldable pub server_name_extension : Option (List ℕ) → List ℕ
+server_name_extension None = []
+server_name_extension (Some name) = extension 0 (vec16 ([ 0 ] ++ vec16 name))
+
+-- The ProtocolNameList of application_layer_protocol_negotiation (RFC 7301, section
+-- 3.1): each name with a 1-byte length (a length of 256 or more wraps, as the twin's
+-- cast does).
+unfoldable pub protocol_names : List (RefValue (List ℕ)) → List ℕ
+protocol_names [] = []
+protocol_names (p ∷ ps) = [ length p.now % 256 ] ++ p.now ++ protocol_names ps
+
+-- The ALPN extension (16), sent only when some protocol is offered.
+unfoldable pub alpn_extension : List (RefValue (List ℕ)) → List ℕ
+alpn_extension [] = []
+alpn_extension (p ∷ ps) = extension 16 (vec16 (protocol_names (p ∷ ps)))
+
+-- The signature schemes offered (section 4.2.3): ecdsa_secp256r1_sha256,
+-- ecdsa_secp384r1_sha384, rsa_pss_rsae_sha256/384/512, rsa_pkcs1_sha256/384/512.
+abbrev pub offered_schemes : List ℕ
+offered_schemes = [ 4, 3, 5, 3, 8, 4, 8, 5, 8, 6, 4, 1, 5, 1, 6, 1 ]
+
+-- The ClientHello body: legacy_version 0x0303, the random, the 32-byte
+-- legacy_session_id, the one cipher suite TLS_CHACHA20_POLY1305_SHA256 (0x1303), the
+-- null compression method, then the extensions: server_name if there is a name,
+-- supported_groups with x25519 (29) only (section 4.2.7), signature_algorithms
+-- (section 4.2.3), ALPN if any protocol is offered, supported_versions with TLS 1.3
+-- (0x0304) only (section 4.2.1), and key_share with one x25519 entry holding `key`
+-- (section 4.2.8).
+abbrev pub client_hello_body
+    : List ℕ → List ℕ → List ℕ → Option (List ℕ) → List (RefValue (List ℕ)) → List ℕ
+client_hello_body random session_id key name alpn =
+    be16 771 ++ random ++ [ 32 ] ++ session_id ++ vec16 (be16 4867) ++ [ 1, 0 ]
+    ++ vec16 (server_name_extension name
+              ++ extension 10 (vec16 (be16 29))
+              ++ extension 13 (vec16 offered_schemes)
+              ++ alpn_extension alpn
+              ++ extension 43 [ 2, 3, 4 ]
+              ++ extension 51 (vec16 (be16 29 ++ vec16 key)))
+
 -- What CertificateVerify signs (section 4.4.3): 64 spaces, the context string
 -- "TLS 1.3, server CertificateVerify", a zero byte, then the transcript hash.
 abbrev pub verify_context : List ℕ
@@ -79,3 +138,26 @@ verify_context =
 
 abbrev pub verify_content : List ℕ → List ℕ
 verify_content hash = replicate 64 32 ++ verify_context ++ [ 0 ] ++ hash
+
+-- ---- The server name sent (RFC 6066, section 3)
+
+-- `s` is the name `n` less all its trailing dots: a prefix of `n`, only dots after it,
+-- and no dot at its end.
+abbrev pub trimmed : List ℕ → List ℕ → Type 0
+trimmed n s =
+    (length s ≤ length n) × (take (length s) n ≡ s)
+    × ((i : ℕ) → length s ≤ i → i < length n → get_elem? n i ≡ Some 46)
+    × ((length s ≡ 0) ⊎ (get_elem? n (length s - 1) ≡ Some 46 → ⊥))
+
+-- What is sent for a host: a DNS name less its trailing dots, nothing for an IP address.
+-- Text that names no host sends nothing at all (the connection is refused).
+unfoldable pub name_for : Option host-Host → Option (List ℕ) → Type 0
+name_for None _ = ⊥
+name_for (Some (Dns n)) None = ⊥
+name_for (Some (Dns n)) (Some s) = trimmed n s
+name_for (Some (Ip a)) None = ⊤
+name_for (Some (Ip a)) (Some s) = ⊥
+
+-- The server name sent for the host text `host`, read as exo_trust_rt reads it.
+abbrev pub sent_name : List ℕ → Option (List ℕ) → Type 0
+sent_name host s = name_for (host_of host) s
