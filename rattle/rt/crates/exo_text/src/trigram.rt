@@ -167,6 +167,7 @@ impl fmt::Debug for TrigramQuery {
 }
 
 /// The only member of a set, the members in order, or `All` for none.
+#[total]
 fn from_set(flat: BTreeSet<TrigramQuery>, and: bool) -> TrigramQuery
     ensures all {
         (text : List ℕ) → and ≡ true → ptwin.every text (ptwin.members flat)
@@ -199,6 +200,7 @@ fn from_set(flat: BTreeSet<TrigramQuery>, and: bool) -> TrigramQuery
 impl TrigramQuery {
     /// The requirement for a text that contains `literal`, compared case-insensitively:
     /// each of its three-character windows. Shorter than three characters gives `All`.
+    #[total]
     pub fn literal(literal: &str) -> TrigramQuery
         ensures sound {
             (folded : List ℕ) × ttwin.Folds literal.now folded
@@ -211,6 +213,7 @@ impl TrigramQuery {
     /// The requirement for a folded text ([`fold_str`]) that contains `folded`, an
     /// already folded literal: each of its three-character windows. Shorter than three
     /// characters gives `All`.
+    #[total]
     pub fn literal_folded(folded: &str) -> TrigramQuery
         ensures sound { (text : List ℕ) → ptwin.Occurs text folded.now → ptwin.holds text result }
     {
@@ -232,6 +235,7 @@ impl TrigramQuery {
     }
 
     /// All of `parts`.
+    #[total]
     pub fn and(parts: Vec<TrigramQuery>) -> TrigramQuery
         ensures sound { (text : List ℕ) → ptwin.every text parts → ptwin.holds text result }
     {
@@ -253,6 +257,7 @@ impl TrigramQuery {
     }
 
     /// Any of `parts`. No parts at all gives `All`, the safe answer.
+    #[total]
     pub fn or(parts: Vec<TrigramQuery>) -> TrigramQuery
         ensures sound { (text : List ℕ) → ptwin.some_of text parts → ptwin.holds text result }
     {
@@ -334,6 +339,7 @@ impl TrigramQuery {
     /// The same requirement or a weaker one, with at most `max` trigrams. Parts of an
     /// `And` are dropped, evenly, until it fits; an `Or` cannot lose a branch, so one
     /// that does not fit becomes `All`.
+    #[total]
     pub fn limited(self, max: usize) -> TrigramQuery
         ensures sound { (text : List ℕ) → ptwin.holds text self → ptwin.holds text result }
     {
