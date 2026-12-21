@@ -11,8 +11,14 @@ The Bazel target and crate name are `exo_tls_rt`, and the folder is `exo_tls`:
 
 Native crates with contracts, where one is merged and its API fits:
 
-- `//rt/crates/exo_hash:exo_hash_rt`: SHA-256 with `result ≡ specs.sha256 bytes`. The
-  transcript hash, and the HMAC and HKDF of `src/keys.rt`, are built on it.
+- `//rt/crates/exo_chacha:exo_chacha_rt`: AEAD_CHACHA20_POLY1305 (RFC 8439). Its `seal`
+  and `open` are total, and their contracts are the RFC's key stream and Poly1305 tag.
+  `Keys::seal` and `Keys::open` call them.
+- `//rt/crates/exo_hkdf:exo_hkdf_rt`: HMAC-SHA256 and HKDF (RFC 2104, RFC 5869) over
+  `exo_hash_rt`, total, with `specs.hmac_sha256`, `specs.hkdf_extract` and
+  `specs.hkdf_expand` as contracts. The key schedule of `src/keys.rt` is built on it.
+- `//rt/crates/exo_hash:exo_hash_rt`: SHA-256 with `result ≡ specs.sha256 bytes` (the
+  transcript hash), and `ct_eq` with `(result ≡ true) ↔ (a ≡ b)` (the server's Finished).
 - `//rt/crates/exo_x25519:exo_x25519_rt`: `public_key` and `shared_secret` with the
   RFC 7748 ladder as their contract.
 - `//rt/crates/exo_trust:exo_trust_rt`: `verify_server`, `parse_host`, `TrustStore`.
@@ -23,14 +29,10 @@ Native crates with contracts, where one is merged and its API fits:
   `TrustError::BadCertificate` holds. `verify_signature` checks the CertificateVerify;
   it calls the dialect RSA and ECDSA crates and has no functional contract.
 
-Rust-dialect crates that are still needed:
-
-- `//rust/crates/exo_chacha`: no native crate is merged yet.
-
-Not used: `exo_hkdf_rt`. It calls the Rust-dialect `exo_hash`, so its functions are
-unconfined and have no functional contract (its NOTES say so). `src/keys.rt` writes
-HMAC and HKDF over `exo_hash_rt` instead (about 60 lines), and a differential test
-checks them against `//rust/crates/exo_hkdf`.
+No Rust-dialect crate is a library dependency any more. `exo_x509_rt` and
+`exo_trust_rt` still call the dialect RSA and ECDSA crates inside, so their callers here
+stay `#[unconfined]` (see Open goals). When the `exo_rsa`/`exo_ecdsa` follow-ups give
+`verify_signature` a contract, those callers can be revisited.
 
 `test_deps`: `//rust/crates/exo_tls` (the twin) and `//rust/crates/exo_hkdf`.
 
@@ -40,17 +42,20 @@ checks them against `//rust/crates/exo_hkdf`.
 - `src/state.rt`: the handshake state machine (`State`, `Event`, `Check`, `step`).
 - `src/wire.rt`: the handshake message reader (`Reader`), writers and parsers.
 - `src/record.rt`: record headers, the record reader, nonces, AEAD `Keys`.
-- `src/keys.rt`: HMAC, HKDF, the key schedule, the transcript, `ct_eq`.
+- `src/keys.rt`: the key schedule over `exo_hkdf_rt`, the transcript, `ct_eq`.
 - `specs/Lib.antt`: header bounds, the state machine (`step`), `run` over a trace,
   `Fatal`, `HasFatal`, `Passed`, `Offered`.
-- `specs/Keys.antt`: HMAC (RFC 2104), HKDF (RFC 5869), HKDF-Expand-Label,
-  Derive-Secret and the secrets of RFC 8446 section 7, over `exo_hash_rt`'s `sha256`;
+- `specs/Keys.antt`: HKDF-Expand-Label, Derive-Secret and the secrets of RFC 8446
+  section 7, over `exo_hkdf_rt`'s `hmac_sha256`, `hkdf_extract` and `hkdf_expand`;
   `ecdhe`, over `exo_x25519_rt`'s `x25519_value`.
+- `specs/Record.antt`: the record nonce, the protected record's header, the sealed
+  record, and what an accepted record holds, over `exo_chacha_rt`'s `xor_stream`,
+  `chacha20_block` and `aead_tag`.
 - `proofs/Trace.antt`: lemmas about runs of the state machine.
-- `proofs/Keys.antt`: the HMAC key block and pads, and `expand_one` (HKDF-Expand of at
-  most 32 bytes is the front of T(1)).
+- `proofs/Record.antt`: `Keys::seal`'s `sealed` clause, `Keys::open`'s `authentic` and
+  `decrypted` clauses.
 - `proofs/Alpn.antt`: the ALPN choice is offered.
-- `proofs/Handshake.antt`: `handshake`'s `keyed` clause.
+- `proofs/Handshake.antt`: `handshake`'s `keyed` and `finished` clauses.
 - `proofs/Invariants.antt`, `proofs/Lib.antt`: loop invariants and answers.
 - `src/tests.rt`, `src/tests/*.rt`: the twin's tests and new ones.
 - `src/differential.rt`: differential tests against the twin.
@@ -85,17 +90,17 @@ are `#[total]` and equal `specs.step`, `specs.on_message` and `specs.on_verdict`
 - `TlsStream::recv` and `send`: once `failed` is set it stays set, and no later call
   returns `Ok` (`sticky`). Every `Err` sets `failed` (`fails_closed`).
   `connect_with` returns a stream that is neither failed nor closed.
-- `ct_eq` returning true implies the two slices are equal.
+- `ct_eq` returns true exactly when the two slices are equal (`exo_hash_rt::ct_eq`).
+- `advance`'s `rejected` clause: a failed verdict makes it return false, so the driver
+  goes on past a verdict only when the check passed.
 
 **The key schedule is RFC 8446 over the HKDF spec.** Every function of `src/keys.rt`
 is `#[total]` and equals its spec in `specs/Keys.antt`:
-- `hmac(key, text) ≡ specs.hmac key text`: `sha256 (K0 ⊕ opad ++ sha256 (K0 ⊕ ipad ++ text))`,
-  where K0 is the key, or its SHA-256 if it is longer than 64 bytes, padded with zeros
-  to 64. `sha256` is `exo_hash_rt`'s spec, whose own proofs tie it to FIPS 180-4.
-- `hkdf_extract ≡ specs.hkdf_extract` (HMAC(salt, IKM)). `hkdf_expand` writes
-  `specs.hkdf_expand prk info L`, the general RFC 5869 definition (T(1) || ... || T(N),
-  N = ceil(L/32)), for every L ≤ 32; `proofs/Keys.antt` `expand_one` shows that it is
-  the front of T(1) there.
+- `hmac`, `hkdf_extract` and `hkdf_expand` (for L ≤ 32) call `exo_hkdf_rt` and equal
+  its `specs.hmac_sha256`, `specs.hkdf_extract` and `specs.hkdf_expand`: RFC 2104's
+  HMAC and RFC 5869's Extract and Expand (T(1) || ... || T(N), N = ceil(L/32)), over
+  `exo_hash_rt`'s `sha256`, whose own proofs tie it to FIPS 180-4. `exo_hkdf_rt`'s
+  proofs show that its streaming code equals those specs.
 - `hkdf_label`, `expand_label`, `derive_secret`: the HkdfLabel struct, HKDF-Expand-Label
   and Derive-Secret of section 7.1.
 - `Schedule::new(shared).handshake_secret ≡ specs.handshake_secret shared` (Early Secret
@@ -122,11 +127,22 @@ is `#[total]` and equals its spec in `specs/Keys.antt`:
   The transcript is the driver's own variable, and `read_message`'s `added` clause says
   that each message read is appended to it. `proofs/Handshake.antt` follows it message
   by message.
-- Planted-bug checks: changing opad to 93 in `specs.hmac`, or one byte of the
-  `s hs traffic` label, fails the build at `keys-hmac` and
+- `handshake`'s `finished` clause, on `Ok d`: the server's Finished body (the message
+  after its 4-byte header) is
+  `specs.verify_data d.server_handshake.1 (specs.transcript_hash (ClientHello ++ ServerHello ++ EncryptedExtensions ++ CertificateRequest ++ Certificate ++ CertificateVerify))`,
+  HMAC under the server's finished_key over the transcript hash up to
+  CertificateVerify (section 4.4.4). The proof follows the `FinishedMac` verdict:
+  `advance` returned true, so `mac_ok` is true (`rejected`), so `ct_eq`'s `↔` gives the
+  equation with `finished_mac`'s result.
+- Planted-bug checks (PR #67): one byte of the `s hs traffic` label fails the build at
   `keys-impl-Schedule-handshake_traffic`; swapping the client's and the server's secret
   in `keyed` fails it at `handshake`, and so does leaving the CertificateRequest out of
   the application secrets' transcript (there the error is grind's, on the proof).
+  Part 3: `xor_stream key 0` in `specs.sealed_record` fails the proof of `seal`'s
+  `sealed`; byte 6 of the sequence number in place of byte 7 in `specs.record_nonce`
+  fails `record_nonce`; the empty header in place of the record's in `specs.authentic`
+  fails `open`'s `authentic`; and the client's handshake secret in place of the
+  server's in `finished` fails `handshake` (each at its grind, on the proof).
 
 **The ALPN protocol chosen was offered.** `wire::offered` returning true implies
 `specs.Offered offered name` (one of the offered `&str`s has exactly those bytes).
@@ -144,6 +160,24 @@ It carries to `handshake` (`alpn_offered`), `connect_with` (`alpn_offered`: the 
   was lent is an error, not an index fault.
 - `Keys::open` returns at most `MAX_PLAINTEXT` (16384) bytes and a non-zero content
   type. `inner_plaintext` finds the last non-zero byte, and every byte after it is zero.
+
+**Records are protected with RFC 8439's AEAD.** `Keys::seal`, `Keys::open`,
+`next_nonce` and `record_nonce` are `#[total]` and call `exo_chacha_rt`:
+- `record_nonce(iv, seq) ≡ specs.record_nonce iv seq`: the sequence number, big-endian
+  and padded to 12 bytes, xor the IV (section 5.3).
+- `seal`'s `sealed` clause: on `Ok out`, `out ≡ specs.sealed_record key iv seq type data`,
+  the header `23 03 03 len`, then `data ++ [type]` encrypted with the ChaCha20 key
+  stream from block 1 under `record_nonce iv seq`, then the Poly1305 tag of RFC 8439
+  section 2.8 over the header (the additional data) and that ciphertext, under the
+  one-time key from block 0. The sequence number goes up by one, and the key and IV
+  stay. `too_long`: more than 16384 bytes is refused and changes nothing.
+- `open`'s clauses, on `Ok (type, content)`: `authentic`, the body's last 16 bytes are
+  the AEAD tag of the header and the bytes before them under the key and
+  `record_nonce iv seq`; `decrypted`, `content` is the front of those bytes decrypted
+  and `type` the byte after it; `counted`, the sequence number went up by one.
+  `exo_chacha_rt::open`'s contract only says what happens when the tag matches or not,
+  so the proof decides the tag's equality (`list_dec`) and the block count, and
+  rules out the error cases with `is_err`.
 - `wire::Reader` keeps `pos ≤ length bytes` (a type invariant). Every `u8` / `u16` /
   `u24` / `vecN` read is bounds-checked. A short read fails with
   `Protocol("malformed handshake message")` instead of indexing out of range. `u24` is below 2^24.
@@ -154,10 +188,6 @@ It carries to `handshake` (`alpn_offered`), `connect_with` (`alpn_offered`: the 
 
 ## Open goals
 
-- ChaCha20-Poly1305. `seal`/`open` call the Rust-dialect `exo_chacha` (no native crate
-  is merged yet), so nothing proved says they are the AEAD, and they stay
-  `#[unconfined]`. Only `seal`'s refusal (`too_long` leaves the keys unchanged) and
-  `open`'s bounds are stated. The RFC 8448 records and the differential tests check them.
 - The meaning of the chain and signature verdicts. `Verdict(Chain, ..)` is
   `exo_trust_rt::verify_server(..).is_ok()`. Its contract says that `Ok` needs a chain
   of 1 to 16 certificates, a non-empty store, a leaf that `exo_x509_rt::parse` accepts
@@ -166,15 +196,16 @@ It carries to `handshake` (`alpn_offered`), `connect_with` (`alpn_offered`: the 
   contract, and the signature checks, like `exo_x509_rt::verify_signature` for
   `Verdict(Signature, ..)`, call the dialect RSA and ECDSA crates. The proofs show that
   `Connected` needs three passing verdicts, not that those checks are right.
-- The Finished MAC in a contract. `finished_mac` equals `specs.verify_data`, `ct_eq`
-  returning true implies equal bytes, and `keyed` names the server handshake secret, but
-  `handshake`'s contract does not state that the server's Finished body equals
-  `verify_data` of that secret over the transcript up to CertificateVerify. It would need
-  the verdict's boolean tied to the trace, beside the `authenticated` clause.
 - That the server's key share in `keyed` is the one in the ServerHello bytes:
   `wire::server_hello` has no contract on the key it returns.
-- Totality of the driver (`handshake`, `connect_with`, `recv`, `send`, `Keys::seal`/
-  `open`): they do IO or call the dialect crates above.
+- Totality of the driver (`handshake`, `connect_with`, `recv`, `send`, the record
+  reader): they do IO through the stream, or call `exo_trust_rt`/`exo_x509_rt`, whose
+  signature checks call the dialect RSA and ECDSA crates.
+  `Handshake::next_message`, `read_more`, `read_message`, `send_alert`,
+  `post_handshake_messages` and `fill` were `#[unconfined]` only because the record
+  layer called the dialect `exo_chacha`; they are confined now. `close`, `fail` and
+  `io_error` stay unconfined, since they box a `TlsError` into an `io::Error`, whose
+  formatter calls `TrustError`'s.
 - The received alert is not recorded in the trace. A handshake alert stops the driver
   through `handshake_record`'s error before the next `advance`, so no `Done` is ever
   built. `AlertReceived` and `Broken` exist so that the model states the rule.
@@ -213,8 +244,6 @@ It carries to `handshake` (`alpn_offered`), `connect_with` (`alpn_offered`: the 
 ## Library gaps
 
 - Tests compare errors with `match`.
-- `exo_hkdf_rt` has no functional contract (see Dependencies). Once it is built on
-  `exo_hash_rt`, `src/keys.rt`'s HMAC and HKDF and their specs could move there.
 - A trait impl cannot add `ensures`, so the fail-closed contracts sit on `recv`/`send`
   and the `Read`/`Write` impls call those.
 - In `#[total]` tests, `assert!` becomes a proof goal. Tests that assert runtime values
@@ -229,7 +258,7 @@ It carries to `handshake` (`alpn_offered`), `connect_with` (`alpn_offered`: the 
 - New tests for record headers, alerts, every state-machine transition, the 16-entry
   certificate limit, chains of 1 to 16 entries, and an alert after the handshake.
 - `differential_hmac_and_hkdf`: `keys.rt`'s HMAC, HKDF-Extract and HKDF-Expand (every
-  length 0 to 32) against `//rust/crates/exo_hkdf`, on keys and texts of 0 to 200 bytes
+  length 0 to 32, now thin wrappers of `exo_hkdf_rt`) against `//rust/crates/exo_hkdf`, on keys and texts of 0 to 200 bytes
   around the 64-byte block, and the empty salt against 32 zero bytes. For each of the
   schedule's nine labels, `hkdf_label` is compared with the HkdfLabel bytes written out
   in the test from RFC 8446 section 7.1, and `expand_label` (and `derive_secret` once)

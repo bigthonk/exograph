@@ -1,11 +1,15 @@
 -- handshake's `keyed` clause: the secrets are RFC 8446's, of the X25519 output and of
--- the messages in the order they went into the transcript.
+-- the messages in the order they went into the transcript. Its `finished` clause: the
+-- server's Finished body is verify_data of the server handshake secret over the
+-- transcript up to CertificateVerify.
 
 from RattleGenerated.Prelude use Err, Ok, Result, ThisTarget
 mod Handshake ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use List, [], inl, inr, ℕ, ◌≡◌, ◌++◌
-from Rattle.exo_tls_rt.crate.needs use handshake-returns-2-clause-keyed-goal
+from RattleGenerated.Prelude use List, [], inl, inr, true, ℕ, ◌≡◌, ◌++◌
+from native.List use drop
+from Rattle.exo_tls_rt.crate.needs use handshake-returns-2-clause-finished-goal, handshake-returns-2-clause-keyed-goal
+from Rattle.exo_tls_rt.types use state-Check
 from Rattle.std.contracts use string-String-read-Hidden
 from Rattle.exo_tls_rt.specs.Keys use ecdhe
 from Rattle.exo_x25519_rt.specs.Ladder use shared_secret_ok
@@ -106,3 +110,71 @@ handshake-returns-2-clause-keyed _ known d ok =
     , grind (d_sap, known.application_traffic-client_ap.ensures.value, known.new-schedule.ensures.value,
              known.current-2.ensures.value, m6, all_msgs, d_shared)
     )
+
+pub handshake-returns-2-clause-finished {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → handshake-returns-2-clause-finished-goal {𝓁}
+handshake-returns-2-clause-finished _ known d ok =
+    let done = ap (unok d) ok in
+    -- The transcript, message by message.
+    let hello : List ℕ = known.client_hello-hello.result in
+    let sh : List ℕ = known.in_ok-kind.field-0.1 in
+    let ee : List ℕ = known.in_ok-kind-2.field-0.1 in
+    let third : List ℕ = known.in_ok-kind-3.field-0.1 in
+    let cr : List ℕ = known.if-kind-eq13.certificate_request.1 in
+    let cert : List ℕ = known.if-kind-eq13.message in
+    let cv : List ℕ = known.in_ok-kind-4.field-0.1 in
+    let fin : List ℕ = known.in_ok-kind-5.field-0.1 in
+    let m0 : known.borrow-add.new.messages ≡ hello =
+        grind (known.add.ensures.value, known.new-transcript.ensures.value, known.deref-3.ensures.value) in
+    let m1 : known.borrow-read_message.new.messages ≡ hello ++ sh =
+        known.read_message-kind.ensures.added _ known.in_ok-kind.is ∙ ap (λ t. t ++ sh) m0 in
+    let m2 : known.borrow-read_message-3.new.messages ≡ hello ++ sh ++ ee =
+        known.read_message-kind-2.ensures.added _ known.in_ok-kind-2.is ∙ ap (λ t. t ++ ee) m1 in
+    let m3 : known.borrow-read_message-5.new.messages ≡ hello ++ sh ++ ee ++ third =
+        known.read_message-kind-3.ensures.added _ known.in_ok-kind-3.is ∙ ap (λ t. t ++ third) m2 in
+    let m4 : known.if-kind-eq13.transcript.messages ≡ hello ++ sh ++ ee ++ cr ++ cert = elim known.if-kind-eq13.branch
+      [ inl way ↦
+          ap (λ t. t.messages) way.transcript-is
+          ∙ way.read_message-next.ensures.added _ way.in_ok-next.is
+          ∙ ap (λ t. t ++ way.in_ok-next.field-0.1) m3
+          ∙ grind (way.certificate_request-is, way.of-certificate_request-then-kind-eq13.ensures.value,
+                   way.message-is)
+      | inr way ↦
+          ap (λ t. t.messages) way.transcript-is
+          ∙ m3
+          ∙ ap (λ t. t ++ third) (sym (append-nil (hello ++ sh ++ ee)))
+          ∙ grind (way.certificate_request-is, known.of-certificate_request.ensures.value,
+                   known.new-no_request.ensures.value, way.message-is)
+      ] in
+    let m5 : known.borrow-read_message-7.new.messages ≡ hello ++ sh ++ ee ++ cr ++ cert ++ cv =
+        known.read_message-kind-4.ensures.added _ known.in_ok-kind-4.is ∙ ap (λ t. t ++ cv) m4 in
+    -- What `d` holds.
+    let d_hello : d.client_hello.1 ≡ hello =
+        sym (ap (λ x. x.client_hello.1) done) ∙ known.of-client_hello.ensures.value in
+    let d_sh : d.server_hello.1 ≡ sh =
+        sym (ap (λ x. x.server_hello.1) done) ∙ known.of-server_hello_seen.ensures.value in
+    let d_ee : d.encrypted_extensions.1 ≡ ee =
+        sym (ap (λ x. x.encrypted_extensions.1) done) ∙ known.of-encrypted_extensions.ensures.value in
+    let d_cr : d.certificate_request.1 ≡ cr = sym (ap (λ x. x.certificate_request.1) done) in
+    let d_cert : d.certificate.1 ≡ cert =
+        sym (ap (λ x. x.certificate.1) done) ∙ known.of-certificate.ensures.value in
+    let d_cv : d.certificate_verify.1 ≡ cv =
+        sym (ap (λ x. x.certificate_verify.1) done) ∙ known.of-certificate_verify.ensures.value in
+    let d_fin : d.server_finished.1 ≡ fin =
+        sym (ap (λ x. x.server_finished.1) done) ∙ known.of-server_finished.ensures.value in
+    let d_shs : d.server_handshake.1 ≡ known.handshake_traffic-client_hs.result.1 =
+        sym (ap (λ x. x.server_handshake.1) done) ∙ known.of-server_handshake.ensures.value in
+    -- The verdict passed, so ct_eq said true, so the body is the MAC that was expected.
+    let passed : known.ct_eq-mac_ok.result ≡ true =
+        grind (known.advance-8.ensures.rejected state-Check.FinishedMac, known.if-not-advance-8.is) in
+    let same : known.index-5.result.now ≡ known.finished_mac-expected.result =
+        (known.ct_eq-mac_ok.ensures.value).0 passed in
+    let body : known.index-5.result.now ≡ drop 4 fin =
+        grind (known.index-5.ensures.value, known.deref-11.ensures.value) in
+    let upto : d.client_hello.1 ++ d.server_hello.1 ++ d.encrypted_extensions.1
+                 ++ d.certificate_request.1 ++ d.certificate.1 ++ d.certificate_verify.1
+               ≡ hello ++ sh ++ ee ++ cr ++ cert ++ cv =
+        grind (d_hello, d_sh, d_ee, d_cr, d_cert, d_cv) in
+    grind (d_fin, d_shs, body, same, known.finished_mac-expected.ensures.value,
+           known.current-finished_hash.ensures.value, m5, upto)

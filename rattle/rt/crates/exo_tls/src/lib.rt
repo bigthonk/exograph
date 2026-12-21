@@ -13,22 +13,26 @@
 //! - Message and record parsing is total and bounded (`wire.rt`, `record.rt`).
 //! - Every alert during the handshake fails it, and after it every alert other than
 //!   close_notify fails the connection. A failed connection stays failed.
-//! - The key schedule, HMAC and HKDF (`keys.rt`) are total and equal RFC 8446, RFC 2104
-//!   and RFC 5869 over `exo_hash_rt`'s SHA-256 spec, and the transcript hash is SHA-256
-//!   of the messages. A finished handshake's application secrets are those of the
-//!   X25519 output (`exo_x25519_rt`) and the transcript up to the server's Finished.
+//! - The key schedule (`keys.rt`) is total and equals RFC 8446 over `exo_hkdf_rt`'s
+//!   HMAC and HKDF specs (RFC 2104, RFC 5869), and the transcript hash is SHA-256 of the
+//!   messages. A finished handshake's application secrets are those of the X25519
+//!   output (`exo_x25519_rt`) and the transcript up to the server's Finished, and the
+//!   server's Finished body is verify_data over the transcript up to CertificateVerify.
+//! - Records are sealed and opened with `exo_chacha_rt`'s RFC 8439 AEAD, under the
+//!   record nonce of section 5.3; `record.rt`'s `Keys::seal` and `Keys::open` are total.
 //! - The ALPN protocol that the server chooses is one that the client offered.
 //!
-//! ChaCha20-Poly1305 (`exo_chacha`) is still a Rust-dialect crate, and the signature
-//! checks (`exo_x509_rt::verify_signature`, also inside `exo_trust_rt`'s chain check) call
-//! the dialect RSA and ECDSA crates, so the functions that call those are
-//! `#[unconfined]`. The parsers, the state machine and the key
-//! schedule call none of them and are `#[total]`.
+//! The signature checks (`exo_x509_rt::verify_signature`, also inside `exo_trust_rt`'s
+//! chain check) call the dialect RSA and ECDSA crates, and `TlsError`'s formatters call
+//! `TrustError`'s, so the functions that call those are `#[unconfined]`. The parsers,
+//! the state machine, the key schedule and the record protection are `#[total]`. The
+//! readers of records and handshake messages do IO through the stream, so they are
+//! confined but not total.
 
 #![targets("x86_64-linux")]
 #![total(derives)]
 
-ghost { from native.List use get_elem?, get_or };
+ghost { from native.List use drop, get_elem?, get_or };
 
 mod keys;
 mod record;
@@ -311,6 +315,7 @@ fn advance(state: &mut State, trace: &mut Vec<Event>, event: Event) -> bool
     ensures moved { state.new ≡ specs.step state.old event }
     ensures ok { result ≡ true → state.new ≢ types.state-State.Failed }
     ensures failed { result ≡ false → state.new ≡ types.state-State.Failed }
+    ensures rejected { (c : _) → event ≡ types.state-Event.Verdict c false → result ≡ false }
 {
     trace.push(event);
     *state = step(*state, event);
@@ -407,7 +412,6 @@ struct Handshake<'a, S: Read + Write + Drop> {
 
 impl<'a, S: Read + Write + Drop> Handshake<'a, S> {
     /// The next whole handshake message (header included), reading records as needed.
-    #[unconfined]
     fn next_message(&mut self) -> Result<(u8, Vec<u8>), TlsError>
         ensures whole {
             (m : _) → result ≡ Ok m
@@ -429,7 +433,6 @@ impl<'a, S: Read + Write + Drop> Handshake<'a, S> {
     }
 
     /// Reads one record into `buffer`.
-    #[unconfined]
     fn read_more(&mut self) -> Result<(), TlsError> {
         let record = match read_record(&mut *self.stream)? {
             Some(r) => r,
@@ -460,7 +463,6 @@ impl<'a, S: Read + Write + Drop> Handshake<'a, S> {
     }
 
     /// Reads the next message and returns it whole. Adds it to `transcript`.
-    #[unconfined]
     fn read_message(&mut self, transcript: &mut Transcript) -> Result<(u8, Vec<u8>), TlsError>
         ensures whole {
             (m : _) → result ≡ Ok m
@@ -531,7 +533,6 @@ fn io_error(e: TlsError) -> std::io::Error {
 
 /// Sends a fatal alert for `e`, protected if keys are set; errors are ignored, since
 /// the connection is failing anyway.
-#[unconfined]
 fn send_alert<S: Write>(stream: &mut S, keys: Option<&mut Keys>, e: &TlsError) {
     let code = match alert_for(e) {
         Some(c) => c,
@@ -633,6 +634,14 @@ fn handshake<S: Read + Write + Drop>(
                       (d.client_hello.1 ++ d.server_hello.1 ++ d.encrypted_extensions.1
                         ++ d.certificate_request.1 ++ d.certificate.1 ++ d.certificate_verify.1
                         ++ d.server_finished.1))
+    }
+    ensures finished {
+        (d : _) → result ≡ Ok d
+            → drop 4 d.server_finished.1
+                ≡ specs.verify_data d.server_handshake.1
+                    (specs.transcript_hash
+                        (d.client_hello.1 ++ d.server_hello.1 ++ d.encrypted_extensions.1
+                          ++ d.certificate_request.1 ++ d.certificate.1 ++ d.certificate_verify.1))
     }
     ensures alpn_offered {
         (d : _) (p : List ℕ) → result ≡ Ok d → d.alpn ≡ Some p → specs.Offered config.now.alpn.now p
@@ -923,7 +932,6 @@ impl<S: Read + Write + Drop> TlsStream<S> {
 
     /// Handles the handshake messages after the handshake: NewSessionTicket (ignored,
     /// since there is no resumption) and KeyUpdate.
-    #[unconfined]
     fn post_handshake_messages(&mut self) -> Result<(), TlsError> {
         loop {
             let n = match lift(wire::whole_message(&self.post_handshake, MAX_HANDSHAKE_MESSAGE))? {
@@ -959,7 +967,6 @@ impl<S: Read + Write + Drop> TlsStream<S> {
     }
 
     /// Reads records until there is application data, close_notify, or an error.
-    #[unconfined]
     fn fill(&mut self) -> Result<(), TlsError> {
         while self.pending_at == self.pending.len() && !self.closed {
             let record = match read_record(&mut self.stream)? {

@@ -6,20 +6,20 @@ rattle_library(
     name = "exo_tls_rt",
     deps = [
         "@rattle//library/std",
-        # Native crates with contracts: SHA-256 (the transcript, HMAC and HKDF of
-        # src/keys.rt), X25519, and the chain and host checks.
+        # Native crates with contracts: ChaCha20-Poly1305 (the record layer), SHA-256
+        # (the transcript), HMAC and HKDF (the key schedule), X25519, and the chain and
+        # host checks.
+        "//rt/crates/exo_chacha:exo_chacha_rt",
         "//rt/crates/exo_hash:exo_hash_rt",
+        "//rt/crates/exo_hkdf:exo_hkdf_rt",
         "//rt/crates/exo_trust:exo_trust_rt",
         "//rt/crates/exo_x25519:exo_x25519_rt",
         # The leaf certificate and the CertificateVerify check, with the same types as
         # exo_trust_rt's API (TrustError::BadCertificate holds exo_x509_rt's X509Error).
         "//rt/crates/exo_x509:exo_x509_rt",
-        # No native crate yet. Confined code cannot call a crate whose root is a .rs
-        # file, so its callers are #[unconfined].
-        "//rust/crates/exo_chacha",
     ],
     # The differential tests in src/differential.rt run the twin on the same inputs, and
-    # check src/keys.rt's HMAC and HKDF against exo_hkdf.
+    # check the key schedule's HMAC and HKDF against exo_hkdf.
     test_deps = [
         "//rust/crates/exo_hkdf",
         "//rust/crates/exo_tls",

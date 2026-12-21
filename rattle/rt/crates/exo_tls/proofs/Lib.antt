@@ -4,19 +4,18 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.exo_tls_rt.crate.needs use
     advance-returns-clause-replay-goal, handshake-returns-2-clause-authenticated-goal,
-    keys-ct_eq-loop-i-preserved-goal, keys-ct_eq-returns-goal, wire-same-returns-goal
+    wire-same-returns-goal
 from Rattle.exo_tls_rt.crate.proofs.Trace use connected_needs_every_check, run_snoc
 from Rattle.std.contracts use string-String-read-Hidden
 from Rattle.exo_tls_rt.types use state-State
 from native.List use ext_get_or, get_elem?, get_elem?-eq-get_or, get_or, length
-from native.Bits use bit_or-eq-zero_iff, bit_xor-eq-zero_iff
-from RattleGenerated.Prelude use List, Some, bit_xor, eqb, inl, inr, ℕ, ◌<◌, ◌≡◌, ◌⊎◌
+from RattleGenerated.Prelude use List, Some, eqb, ℕ, ◌<◌, ◌≡◌
 from std.Path use sym, ◌∙◌
 
 pub mod Trace
-pub mod Keys
 pub mod Alpn
 pub mod Handshake
+pub mod Record
 
 pub ruleset default_tactic = (auto)
 
@@ -32,26 +31,6 @@ pub wire-same-returns {𝓁} : wire-same-returns-goal {𝓁}
 wire-same-returns known _ =
     ext_get_elem _ _ known.loop-i.invariant.1
         (λ j lt. known.loop-i.invariant.2 j (omega (known.loop-i-test.is, known.len-3.ensures.value)))
-
-pub keys-ct_eq-loop-i-preserved {𝓁} : keys-ct_eq-loop-i-preserved-goal {𝓁}
-keys-ct_eq-loop-i-preserved known =
-    ( omega (known.loop-i-test.is, known.len-3.ensures.value, known.i.is)
-    , known.loop-i.invariant.1
-    , λ zero_now j lt.
-        let parts : (known.loop-i.diff ≡ 0) × (bit_xor known.element-a.value known.element-b.value ≡ 0) =
-            (bit_or-eq-zero_iff _ _).0 (sym known.diff.is ∙ zero_now) in
-        let same : known.element-a.value ≡ known.element-b.value = (bit_xor-eq-zero_iff _ _).0 parts.1 in
-        let cases : (j < known.loop-i.i) ⊎ (j ≡ known.loop-i.i) = omega (known.i.is) in
-        elim cases
-          [ inl before ↦ known.loop-i.invariant.2 parts.0 j before
-          | inr here ↦ grind (known.element-a.is, known.element-b.is, same, here)
-          ]
-    )
-
-pub keys-ct_eq-returns {𝓁} : keys-ct_eq-returns-goal {𝓁}
-keys-ct_eq-returns known zero =
-    ext_get_elem _ _ known.loop-i.invariant.1
-        (λ j lt. known.loop-i.invariant.2 (grind zero) j (omega (known.loop-i-test.is, known.len-3.ensures.value)))
 
 -- Pushing the event and stepping the state keep the state the replay of the trace.
 pub advance-returns-clause-replay {𝓁} : advance-returns-clause-replay-goal {𝓁}

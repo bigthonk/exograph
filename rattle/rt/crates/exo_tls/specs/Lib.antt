@@ -1,5 +1,5 @@
--- The definitions that the contracts of src/ use. specs/Keys.antt has the cryptography:
--- HMAC, HKDF and the key schedule.
+-- The definitions that the contracts of src/ use. specs/Keys.antt has the key schedule,
+-- and specs/Record.antt the record protection.
 
 from Prim.Native.Nat use ℕ
 from RattleGenerated.Prelude use Bool, List, [], cond, eqb, false, true, ⊤, ◌*◌, ◌+◌, ◌≡◌, ◌≤◌, ◌⊎◌, ◌∷◌
@@ -8,7 +8,9 @@ from Rattle.exo_tls_rt.types use state-State, state-Event, state-Check
 from RattleOwnership.References use RefValue
 
 pub mod Keys
+pub mod Record
 pub from Keys use *
+pub from Record use *
 
 -- Record content types (RFC 8446, section 5.1).
 abbrev pub alert : ℕ

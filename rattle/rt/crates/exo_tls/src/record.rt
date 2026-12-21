@@ -4,12 +4,16 @@
 //! `check_header` bounds a body before a byte of it is read, and `inner_plaintext`
 //! finds the content type of a decrypted record. `read_record` never allocates more
 //! than `MAX_CIPHERTEXT` bytes for a body, whatever the header says.
+//!
+//! `Keys::seal` and `Keys::open` are total and call `exo_chacha_rt`, whose `seal` and
+//! `open` are RFC 8439's AEAD. Their contracts say which record they write and which
+//! record they accept, with `specs/Record.antt`'s nonce and header.
 
 ghost { from native.List use get_elem?, get_or };
 
 use crate::keys::expand_label;
 use crate::{Fault, TlsError};
-use exo_chacha::{KEY_LEN, NONCE_LEN, TAG_LEN};
+use exo_chacha_rt::{KEY_LEN, NONCE_LEN};
 use std::io::Read;
 
 pub const CHANGE_CIPHER_SPEC: u8 = 20;
@@ -21,7 +25,7 @@ pub const APPLICATION_DATA: u8 = 23;
 pub const MAX_PLAINTEXT: usize = 16384;
 /// Most bytes in one protected record's body (section 5.2).
 pub const MAX_CIPHERTEXT: usize = 16640;
-/// The tag's length (`exo_chacha::TAG_LEN`).
+/// The tag's length (`exo_chacha_rt::TAG_LEN`).
 const TAG: usize = 16;
 
 /// One record as read: its type, header (the AEAD's additional data) and body.
@@ -168,13 +172,24 @@ pub fn plain_record(content_type: u8, version: u16, data: &[u8]) -> Vec<u8> {
 /// The nonce of record `sequence` (section 5.3): the IV with the sequence number,
 /// big-endian, xored into its last eight bytes.
 #[total]
-pub fn record_nonce(iv: &[u8; 12], sequence: u64) -> [u8; 12] {
-    let mut nonce = *iv;
-    let seq = sequence.to_be_bytes();
-    for i in 0..8 {
-        nonce[4 + i] ^= seq[i];
-    }
-    nonce
+pub fn record_nonce(iv: &[u8; 12], sequence: u64) -> [u8; 12]
+    ensures { result ≡ specs.record_nonce iv.now sequence }
+{
+    let s = sequence.to_be_bytes();
+    [
+        iv[0],
+        iv[1],
+        iv[2],
+        iv[3],
+        iv[4] ^ s[0],
+        iv[5] ^ s[1],
+        iv[6] ^ s[2],
+        iv[7] ^ s[3],
+        iv[8] ^ s[4],
+        iv[9] ^ s[5],
+        iv[10] ^ s[6],
+        iv[11] ^ s[7],
+    ]
 }
 
 /// The keys of one direction, and its record sequence number.
@@ -206,7 +221,13 @@ impl Keys {
     /// after 2^64 records.
     #[total]
     fn next_nonce(&mut self) -> Result<[u8; NONCE_LEN], Fault>
-        ensures { (n : _) → result ≡ Ok n → self.new.sequence ≡ self.old.sequence + 1 }
+        ensures {
+            (n : _) → result ≡ Ok n
+              → (n ≡ specs.record_nonce self.old.iv self.old.sequence)
+                × (self.new.sequence ≡ self.old.sequence + 1)
+                × (self.new.key ≡ self.old.key)
+                × (self.new.iv ≡ self.old.iv)
+        }
     {
         let nonce = record_nonce(&self.iv, self.sequence);
         if self.sequence == u64::MAX {
@@ -216,24 +237,30 @@ impl Keys {
         Ok(nonce)
     }
 
-    /// Protects `data` (at most `MAX_PLAINTEXT` bytes) as a record of `content_type`.
-    #[unconfined]
+    /// Protects `data` (at most `MAX_PLAINTEXT` bytes) as a record of `content_type`:
+    /// the record `specs.sealed_record` names, under this direction's key, IV and
+    /// sequence number, which moves on.
+    #[total]
     pub fn seal(&mut self, content_type: u8, data: &[u8]) -> Result<Vec<u8>, Fault>
         ensures too_long { length data.now > specs.max_plaintext → self.new ≡ self.old }
+        ensures sealed {
+            (out : _) → result ≡ Ok out
+              → (out ≡ specs.sealed_record self.old.key self.old.iv self.old.sequence content_type data.now)
+                × (self.new.sequence ≡ self.old.sequence + 1)
+                × (self.new.key ≡ self.old.key)
+                × (self.new.iv ≡ self.old.iv)
+        }
     {
         if data.len() > MAX_PLAINTEXT {
             return Err(Fault::Protocol("record too long"));
         }
         let nonce = self.next_nonce()?;
-        let inner_len = data.len() + 1;
-        let wire_len = inner_len + TAG;
-        let mut header = [APPLICATION_DATA, 0x03, 0x03, 0u8, 0u8];
-        header[3] = (wire_len / 256) as u8;
-        header[4] = (wire_len % 256) as u8;
+        let wire_len = data.len() + 1 + TAG;
+        let header = [APPLICATION_DATA, 0x03, 0x03, (wire_len / 256) as u8, (wire_len % 256) as u8];
         let mut inner = Vec::new();
         inner.extend_from_slice(data);
         inner.push(content_type);
-        let tag = match exo_chacha::seal(&self.key, &nonce, &header, &mut inner) {
+        let tag = match exo_chacha_rt::seal(&self.key, &nonce, &header, &mut inner) {
             Ok(t) => t,
             Err(_) => return Err(Fault::Protocol("record too long")),
         };
@@ -246,10 +273,27 @@ impl Keys {
 
     /// Opens a protected record: checks its tag, decrypts it and strips the padding.
     /// Returns the inner content type and the content, at most `MAX_PLAINTEXT` bytes.
-    #[unconfined]
+    /// On `Ok`, the body's tag is the AEAD tag of the header and ciphertext under this
+    /// direction's key and record nonce, and the content and type are the front of the
+    /// decrypted ciphertext.
+    #[total]
     pub fn open(&mut self, record: Record) -> Result<(u8, Vec<u8>), Fault>
         ensures bounded { (t : _) → result ≡ Ok t → length t.1 ≤ specs.max_plaintext }
         ensures typed { (t : _) → result ≡ Ok t → t.0 ≢ 0 }
+        ensures authentic {
+            (t : _) → result ≡ Ok t
+              → specs.authentic self.old.key self.old.iv self.old.sequence record.header record.body
+        }
+        ensures decrypted {
+            (t : _) → result ≡ Ok t
+              → specs.holds (specs.inner_of self.old.key self.old.iv self.old.sequence record.body) t.0 t.1
+        }
+        ensures counted {
+            (t : _) → result ≡ Ok t
+              → (self.new.sequence ≡ self.old.sequence + 1)
+                × (self.new.key ≡ self.old.key)
+                × (self.new.iv ≡ self.old.iv)
+        }
     {
         let Record { content_type, header, mut body } = record;
         if content_type != APPLICATION_DATA {
@@ -261,7 +305,7 @@ impl Keys {
         let nonce = self.next_nonce()?;
         let tag_at = body.len() - TAG;
         let tag = body.split_off(tag_at);
-        if exo_chacha::open(&self.key, &nonce, &header, &mut body, &tag).is_err() {
+        if exo_chacha_rt::open(&self.key, &nonce, &header, &mut body, &tag).is_err() {
             return Err(Fault::BadRecordMac);
         }
         if body.len() > MAX_PLAINTEXT + 1 {

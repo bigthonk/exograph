@@ -1,0 +1,72 @@
+-- Record protection (RFC 8446, sections 5.2 and 5.3) with AEAD_CHACHA20_POLY1305
+-- (RFC 8439, section 2.8), over exo_chacha_rt's specs. record.rt's Keys::seal and
+-- Keys::open equal these.
+
+from Prim.Native.Nat use ℕ
+from RattleGenerated.Prelude use List, Some, [], bit_xor, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌≡◌, ◌++◌, ◌∷◌
+from native.List use drop, get_elem?, get_or, length, take
+from Rattle.core.specs.Numbers.Bits use big_endian
+from Rattle.exo_chacha_rt.specs.ChaCha use chacha20_block, xor_stream
+from Rattle.exo_chacha_rt.specs.Poly use aead_tag
+
+-- Section 5.3: the 64-bit record sequence number, big-endian and padded on the left
+-- with zeros to the IV's 12 bytes, xor the IV. The first four bytes are the IV's.
+abbrev pub record_nonce : List ℕ → ℕ → List ℕ
+record_nonce iv seq =
+    [ get_or iv 0 0, get_or iv 1 0, get_or iv 2 0, get_or iv 3 0
+    , bit_xor (get_or iv 4 0) (get_or (big_endian 8 seq) 0 0)
+    , bit_xor (get_or iv 5 0) (get_or (big_endian 8 seq) 1 0)
+    , bit_xor (get_or iv 6 0) (get_or (big_endian 8 seq) 2 0)
+    , bit_xor (get_or iv 7 0) (get_or (big_endian 8 seq) 3 0)
+    , bit_xor (get_or iv 8 0) (get_or (big_endian 8 seq) 4 0)
+    , bit_xor (get_or iv 9 0) (get_or (big_endian 8 seq) 5 0)
+    , bit_xor (get_or iv 10 0) (get_or (big_endian 8 seq) 6 0)
+    , bit_xor (get_or iv 11 0) (get_or (big_endian 8 seq) 7 0)
+    ]
+
+-- RFC 8439, section 2.6: the one-time Poly1305 key is the front of ChaCha20 block 0.
+abbrev pub one_time_key : List ℕ → List ℕ → List ℕ
+one_time_key key nonce = take 32 (chacha20_block key 0 nonce)
+
+-- The tag length of AEAD_CHACHA20_POLY1305.
+abbrev pub tag_len : ℕ
+tag_len = 16
+
+-- Section 5.2: a protected record's header, which is also the AEAD's additional data:
+-- application_data, legacy version 0x0303, and the body's length.
+abbrev pub protected_header : ℕ → List ℕ
+protected_header len = [ 23, 3, 3, len / 256, len % 256 ]
+
+-- The record that protects `bytes` of content type `ct`, as record `seq` under `key` and
+-- `iv`: TLSInnerPlaintext without padding (bytes ++ [ct]), encrypted from block 1, then
+-- the tag over the header and that ciphertext.
+abbrev pub sealed_record : List ℕ → List ℕ → ℕ → ℕ → List ℕ → List ℕ
+sealed_record key iv seq ct bytes =
+    protected_header (length bytes + 1 + tag_len)
+    ++ xor_stream key 1 (record_nonce iv seq) (bytes ++ [ ct ])
+    ++ aead_tag
+        (one_time_key key (record_nonce iv seq))
+        (protected_header (length bytes + 1 + tag_len))
+        (xor_stream key 1 (record_nonce iv seq) (bytes ++ [ ct ]))
+
+-- A protected body's ciphertext and tag: everything before the last 16 bytes, and those.
+abbrev pub ciphertext_of : List ℕ → List ℕ
+ciphertext_of body = take (length body - tag_len) body
+
+abbrev pub tag_of : List ℕ → List ℕ
+tag_of body = drop (length body - tag_len) body
+
+-- The body's tag is the AEAD tag over the header and the ciphertext, under record
+-- `seq`'s nonce.
+abbrev pub authentic : List ℕ → List ℕ → ℕ → List ℕ → List ℕ → Type 0
+authentic key iv seq header body =
+    tag_of body ≡ aead_tag (one_time_key key (record_nonce iv seq)) header (ciphertext_of body)
+
+-- The TLSInnerPlaintext of a protected body: its ciphertext decrypted from block 1.
+abbrev pub inner_of : List ℕ → List ℕ → ℕ → List ℕ → List ℕ
+inner_of key iv seq body = xor_stream key 1 (record_nonce iv seq) (ciphertext_of body)
+
+-- `content` of type `ct` is what that inner plaintext holds: its front, then `ct`.
+abbrev pub holds : List ℕ → ℕ → List ℕ → Type 0
+holds inner ct content =
+    (take (length content) inner ≡ content) × (get_elem? inner (length content) ≡ Some ct)
