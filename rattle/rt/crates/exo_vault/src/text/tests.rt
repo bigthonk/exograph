@@ -37,6 +37,31 @@ fn split_lines_matches_the_line_count() {
 #[test]
 
 #[unconfined]
+fn push_padded_writes_what_format_writes() {
+    // Every power of ten and its neighbours, and a spread of other values, at every
+    // width up to twelve.
+    let mut values = vec![0u32, 7, 42, 1234, 65535, 99_999, 4_294_967_295];
+    let mut p = 1u64;
+    while p <= u32::MAX as u64 {
+        for v in [p - 1, p, p + 1] {
+            if v <= u32::MAX as u64 {
+                values.push(v as u32);
+            }
+        }
+        p *= 10;
+    }
+    for value in values {
+        for width in 0..13 {
+            let mut out = String::from("x");
+            push_padded(&mut out, value, width);
+            assert_eq!(out, format!("x{value:0width$}"), "{value} {width}");
+        }
+    }
+}
+
+#[test]
+
+#[unconfined]
 fn split_lines_is_the_text_split_at_line_feeds() {
     // Every text of up to six characters from `a`, `\n`, `\r` and `é`, against the
     // reference reading of `specs.text_lines`: no lines for empty text, else the text

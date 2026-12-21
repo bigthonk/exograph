@@ -18,7 +18,7 @@
 use crate::ids::Oid;
 use crate::model::{Anchor, CodeLoc, Fragment};
 use crate::scan::{byte_at, is_lower_hex_byte};
-use crate::text::space_end;
+use crate::text::{push_padded, space_end};
 
 /// The scheme every anchor starts with.
 pub const SCHEME: &str = "code://";
@@ -261,12 +261,14 @@ fn looks_like_line_span(fragment: &str) -> bool
 }
 
 #[total]
-fn write_lines(first: u32, last: u32, out: &mut String) {
+fn write_lines(first: u32, last: u32, out: &mut String)
+    ensures { out.new ≡ out.old ++ specs.lines_text first last }
+{
     out.push('L');
-    out.push_str(&first.to_string());
+    push_padded(out, first, 0);
     if first != last {
         out.push_str("-L");
-        out.push_str(&last.to_string());
+        push_padded(out, last, 0);
     }
 }
 
@@ -298,7 +300,9 @@ impl Fragment {
     /// The fragment as `link.fragment` stores it: `L10-L42`, `L10`, or the qualified
     /// name, not encoded.
     #[total]
-    pub fn as_text(&self) -> String {
+    pub fn as_text(&self) -> String
+        ensures { result ≡ specs.fragment_text self.now }
+    {
         match self {
             Fragment::Lines(first, last) => {
                 let mut out = String::new();

@@ -28,6 +28,33 @@ pub fn count_lines(bytes: &[u8]) -> u64
     }
 }
 
+/// Appends `value` in decimal with at least `width` digits, zeros in front: what
+/// `format!("{value:0width$}")` writes, and with `width` 0 what `value.to_string()`
+/// writes.
+#[total]
+pub(crate) fn push_padded(out: &mut String, value: u32, width: usize)
+    ensures { out.new ≡ out.old ++ specs.padded width value }
+{
+    // The number of digits, and the place of the first one.
+    let mut count = 1usize;
+    let mut place = 1u32;
+    while place <= value / 10 {
+        place *= 10;
+        count += 1;
+    }
+    let mut written = count;
+    while written < width {
+        out.push('0');
+        written += 1;
+    }
+    let mut left = count;
+    while left > 0 {
+        out.push((b'0' + (value / place % 10) as u8) as char);
+        place /= 10;
+        left -= 1;
+    }
+}
+
 /// `line` without one `\r` at its end.
 #[total]
 fn without_cr(line: &str) -> &str

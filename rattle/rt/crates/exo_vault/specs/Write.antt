@@ -1,0 +1,65 @@
+-- What the writers of dates and line spans write: decimal numbers, padded with zeros.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, ℕ, [], ◌∷◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌^◌, cond, ltb, length
+from native.List use replicate
+from RattleGenerated.Prelude use Option, None, Some, eqb
+from Rattle.exo_vault_rt.types use date-NoteDate as NoteDate, model-Fragment as Fragment, Lines, Symbol
+
+-- `k` decimal digits of `n` as ASCII, from the place `place` (a power of ten) down:
+-- `decimal 4 1000 42` is `0042`.
+abbrev pub decimal : ℕ → ℕ → ℕ → List ℕ
+decimal zero place n = []
+decimal (suc k) place n = (48 + n / place % 10) ∷ decimal k (place / 10) n
+
+-- The number of decimal digits of `n` (1 for 0), counting at most `f + 1`.
+abbrev pub width_n : ℕ → ℕ → ℕ
+width_n zero n = 1
+width_n (suc f) n = cond (ltb n 10) 1 (1 + width_n f (n / 10))
+
+-- The number of decimal digits of `n` (1 for 0). `n` steps are always enough.
+abbrev pub width : ℕ → ℕ
+width n = width_n n n
+
+-- `n` in decimal with at least `w` digits, zeros in front: what `format!("{n:0w$}")`
+-- writes, and with `w` 0 what `n.to_string()` writes.
+abbrev pub padded : ℕ → ℕ → List ℕ
+padded w n = replicate (w - width n) 48 ++ decimal (width n) (10 ^ (width n - 1)) n
+
+-- ---- Dates
+
+-- What a missing month or day reads as in `NoteDate::first_day`.
+abbrev pub or_one : Option ℕ → ℕ
+or_one None = 1
+or_one (Some x) = x
+
+-- `-DD`, when there is a day.
+abbrev pub day_text : Option ℕ → List ℕ
+day_text None = []
+day_text (Some d) = 45 ∷ padded 2 d
+
+-- `-MM`, and the day after it, when there is a month.
+abbrev pub month_text : Option ℕ → Option ℕ → List ℕ
+month_text None day = []
+month_text (Some m) day = 45 ∷ padded 2 m ++ day_text day
+
+-- `NoteDate::text`: `YYYY`, `YYYY-MM` or `YYYY-MM-DD`, each part padded with zeros. A
+-- day without a month is not written.
+abbrev pub date_text : NoteDate → List ℕ
+date_text d = padded 4 d.year ++ month_text d.month d.day
+
+-- `NoteDate::first_day`: `YYYY-MM-DD`, with a missing month or day as 1.
+abbrev pub first_day_text : NoteDate → List ℕ
+first_day_text d = padded 4 d.year ++ (45 ∷ padded 2 (or_one d.month)) ++ (45 ∷ padded 2 (or_one d.day))
+
+-- ---- Fragments
+
+-- A line span as `link.fragment` stores it: `L<first>`, or `L<first>-L<last>` when the
+-- two differ.
+abbrev pub lines_text : ℕ → ℕ → List ℕ
+lines_text first last = (76 ∷ padded 0 first) ++ cond (eqb first last) [] (45 ∷ 76 ∷ padded 0 last)
+
+-- `Fragment::as_text`: a line span as above, a symbol as its name, not encoded.
+abbrev pub fragment_text : Fragment → List ℕ
+fragment_text (Lines first last) = lines_text first last
+fragment_text (Symbol name) = name
