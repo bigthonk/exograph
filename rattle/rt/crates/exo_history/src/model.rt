@@ -102,14 +102,14 @@ impl Strings {
     }
 
     /// Appends a string and returns its id. The caller keeps strings distinct. `None`
-    /// when the pool would pass 4 GiB or 2^32 strings.
+    /// when the pool would pass 4 GiB or 2^32 strings (ids 0 to 2^32 - 1, as the twin's).
     pub(crate) fn push(&mut self, text: &str) -> Option<u32>
         ensures id { (i : ℕ) → result ≡ Some i → i ≡ length self.old.ends }
         ensures grows { (i : ℕ) → result ≡ Some i → length self.new.ends ≡ i + 1 }
         ensures kept { result ≡ None → self.new ≡ self.old }
     {
         let id = self.ends.len();
-        if id >= 0xffff_ffff {
+        if id > 0xffff_ffff {
             return None;
         }
         let len = self.bytes.len();

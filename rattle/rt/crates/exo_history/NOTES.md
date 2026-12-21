@@ -245,7 +245,12 @@ The differential tests check that these give the same results on the same inputs
   `fnv1a` is written here (the twin calls `exo_text::run::fnv1a`). Time fields are
   stored as the twin's `as u64` casts, written out (`wrap_i64`, `unwrap_i64`), since a
   cast here must fit. The count of keys numbered by first touch is a `usize`, where the
-  twin's `u32` would wrap past 2^32 keys.
+  twin's is a `u32`: on an index of exactly 2^32 symbol keys (a key section of 48 GiB)
+  the twin's count wraps (or panics, in a debug build) and it refuses the bytes, where
+  this crate accepts them. No other input gets a different answer from the two decoders
+  that the tests know of. Some checks no bytes can reach, here or in the twin: a string
+  pool over 4 GiB (its length is checked against the input first), an id of the wrong
+  length (the length is 20 or 32 by then), and rows of width 0.
 - **The model**: `ChangeStatus` is this crate's copy of `exo_git::ChangeStatus` (with
   its codes and letters) until `gitload` moves to `exo_git_rt`. `Strings` has `new` in
   place of `Default`, and `find` (a scan) for the ingest to come; `Index` has no
@@ -257,11 +262,11 @@ The differential tests check that these give the same results on the same inputs
   `exo_text::run::RunData` (its `kind` is `RUN_KIND`, `removed` is empty), so that this
   crate does not depend on `exo_text`; `encoded_len` is not ported.
 - **`RefStats` has no `skipped`**: it counts commits whose changes were not read, and
-  changes are not ported.
+  the ingest that reads changes is still to come (the rows and their codec are here).
 
 ## Tests
 
-`bazel test //rt/crates/exo_history:exo_history_rt_test` runs 67 tests:
+`bazel test //rt/crates/exo_history:exo_history_rt_test` runs 68 tests:
 
 - `src/tests.rt` (12): the twin's story graph (`tests_mem.rs`) with its rows, chain,
   `by_oid`, `chain_ord` and `by_time` spelled out; the log in both orders, with pages of
@@ -337,32 +342,36 @@ tests of the first version, 4 of them differential.
 Planting a bug in `?` of a `CODEOWNERS` pattern, and dropping the `//` test of
 `Assisted-by`, failed 4 tests, 3 of them differential.
 
-- `src/differential_codec.rt` (10), against the twin's `model.rs`, `codec.rs` and
+- `src/differential_codec.rt` (11), against the twin's `model.rs`, `codec.rs` and
   `postings.rs`. The twin builds 27 indexes with its own ingest from its in-memory
   repository (`testkit::MemRepo`): its story with notes on two commits (at the default
   `max_text_bytes` and at 16), 24 random histories (edits and removals of Rust, Python,
   Markdown and binary files, branches merged back, three authors, clocks that go back,
   trailers of every tier and a bot, git-ai notes on a third of the commits, in both
-  note path forms), and the empty index. Each encoding is decoded here and encoded back
+  note path forms; in half of them trees past the budget, so skipped commits, and in a
+  quarter a notes commit past it), and the empty index. Each encoding is decoded here and encoded back
   to the same bytes, and every lookup is compared with the twin's index: every string
   and `find`, the head, every commit's row and parents, `commit_seq`, `changes_of` and
   `change_at` for eleven paths, `touches_of`, `trailers_of`, `note_contribs_of`,
   `attrs_of` for every commit and past the end, `symkey` for every key and two
   non-keys, `cmp_symkeys` on every pair, skipped commits and the note header. Then both
   decoders get the same damaged bytes and must agree (the same error message, or both
-  accept and encode to exactly those bytes): every truncation of the story and flipped
+  accept, encode to exactly those bytes, and answer every lookup above alike): every truncation of the story and flipped
   bits 0, 3 and 7 of every byte; header fields; every byte of every section of four
   indexes set to other values (ten for the story) with the sums written again, which
   meets at least 20 distinct errors; 3,000 rounds of random damage, resealed or not and
   cut short, and 300 random byte strings; and 31 contradictions between rows (the
   twin's list, plus tiers and signals out of range or in the wrong table, and broken
   string pools, a repeat named before a broken offset). Also the empty index's bytes,
-  ids of two lengths (`Unencodable`), every error message against the twin's
-  `Display`, the twin's `strings_are_named_by_position`, the time casts at the ends of
-  `i64`, and `run_from` from six starting commits of every index, with the keys.
+  ids of two lengths (`Unencodable`), the message of every `CodecError` variant against
+  the twin's `Display`, the twin's `strings_are_named_by_position`, the time casts at the ends of
+  `i64`, `run_from` from six starting commits of every index, with the keys, and every
+  index with its ids widened to SHA-256 (encoded here, decoded and encoded back by the
+  twin to the same bytes, then 200 resealed damages each).
 
 Planting two bugs in `decode` (a broken string named before an earlier repeat, and tier
-4 accepted) failed 2 tests, both differential.
+4 accepted) failed 2 tests, both differential (`resealed_damage_gets_the_twins_answer`
+and `rows_that_contradict_one_another_are_named_as_the_twin_names_them`).
 
 ## Library gaps
 
@@ -409,7 +418,7 @@ Planting two bugs in `decode` (a broken string named before an earlier repeat, a
 | Code | `src/` (19 files, tests aside) | 5,226 | 4,163 |
 | Specs | `specs/*.antt` | 166 | 105 |
 | Proofs | `proofs/*.antt` | 876 | 721 |
-| Tests | `src/tests*.rt`, `src/differential*.rt` | 2,985 | 2,643 |
+| Tests | `src/tests*.rt`, `src/differential*.rt` | 3,060 | 2,709 |
 
 The crate is past the thousand lines `CONVENTIONS.md` asks for. The clean split is
 along the twin's modules: the text parsers (`when`, `glob`, `contrib`, `trailers`,
@@ -417,11 +426,11 @@ along the twin's modules: the text parsers (`when`, `glob`, `contrib`, `trailers
 crate, `exo_history_text_rt`, once the queries that read them are ported here and the
 dependency can be named. Of these, the text parsers are 1,994 lines of code, 76 of specs, 264 of proofs (nearly
 all loop invariants) and 1,198 of tests. The rows, the codec and the postings are 1,721
-lines of code, 19 of specs, 66 of proofs and 674 of tests; they read the commit graph's
+lines of code, 19 of specs, 66 of proofs and 749 of tests; they read the commit graph's
 rows, so they stay in this crate.
 
 On a warm Bazel cache, with `--local_resources=cpu=4`, a change to one module re-checks
 the crate in 6 to 9 s (`bazel build`, critical path), and `bazel test` builds and checks
-the test harness in about 40 to 100 s and runs the 67 tests in about two seconds. A `.dev` run
+the test harness in about 40 to 100 s and runs the 68 tests in about four seconds. A `.dev` run
 takes 2 to 10 s. The proved build of the whole crate, from the shared disk cache, takes 30
 to 50 s.

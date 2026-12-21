@@ -49,7 +49,16 @@ fn same_verdict(bytes: &[u8], what: &str) -> bool {
     let a = ours(bytes);
     let b = theirs(bytes);
     assert_eq!(a, b, "{what}");
-    matches!(a, Verdict::Index(_))
+    match a {
+        Verdict::Index(again) => {
+            // Bytes that decode are the only bytes of their index (the twin's promise),
+            // and what decodes answers every lookup as the twin's index does.
+            assert_eq!(again.as_slice(), bytes, "{what}: re-encoded");
+            same_lookups(&decode(bytes).unwrap(), &exo_history::decode(bytes).unwrap(), what);
+            true
+        }
+        Verdict::Refused(_) => false,
+    }
 }
 
 /// Writes the sums again after a test has changed a section, so that the checks behind
@@ -228,6 +237,17 @@ fn random_repo(seed: u64) -> (MemRepo, exo_git::Oid) {
         let refs: Vec<(&str, &[u8])> = files.iter().map(|(p, b)| (p.as_str(), b.as_slice())).collect();
         let notes = repo.commit_tree(&refs, "notes");
         repo.set_ref("refs/notes/ai", &notes);
+        if seed % 4 == 0 {
+            // A notes tree past the budget: no note rows, the commit recorded as skipped.
+            repo.make_bomb(&notes);
+        }
+    }
+    if seed % 2 == 1 {
+        // Trees past the budget: the commit and its first-parent child are skipped.
+        for _ in 0..1 + rng.below(2) {
+            let c = commits[rng.below(commits.len())];
+            repo.make_bomb(&c);
+        }
     }
     (repo, head.unwrap())
 }
@@ -323,8 +343,10 @@ fn same_lookups(ours: &Index, theirs: &exo_history::Index, what: &str) {
         assert_eq!(changes, twin_changes, "{what}: changes of {seq}");
         for path in PATHS.iter().chain(["src", "", "src/lib.rsx", "logo.bin\u{0}"].iter()) {
             assert_eq!(
-                ours.change_at(seq, path).map(|c| c.path),
-                theirs.change_at(seq, path).map(|c| c.path),
+                ours.change_at(seq, path)
+                    .map(|c| (c.commit, c.path, c.status.letter().to_string(), hex(&c.old), hex(&c.new), c.lines)),
+                theirs.change_at(seq, path)
+                    .map(|c| (c.commit, c.path, c.status.letter().to_string(), twin_hex(&c.old), twin_hex(&c.new), c.lines)),
                 "{what}: change of {seq} at {path}"
             );
         }
@@ -385,6 +407,9 @@ fn twin_indexes_decode_to_the_same_rows_and_encode_to_the_same_bytes() {
     let mut touched = 0;
     let mut noted = 0;
     let mut merged = 0;
+    let mut skipped = 0;
+    let mut notes_skipped = 0;
+    let mut binary = 0;
     for (i, (theirs, bytes)) in corpus.iter().enumerate() {
         let what = format!("index {i}");
         let ours = decode(bytes).unwrap_or_else(|e| panic!("{what}: {}", e.message()));
@@ -393,9 +418,13 @@ fn twin_indexes_decode_to_the_same_rows_and_encode_to_the_same_bytes() {
         touched += ours.touches.len();
         noted += ours.notes.attrs.len();
         merged += (0..ours.graph.len() as u32).filter(|s| ours.parents_of(*s).len() > 1).count();
+        skipped += ours.skipped.len();
+        notes_skipped += ours.notes.skipped.is_some() as usize;
+        binary += ours.changes.iter().filter(|c| c.lines.is_none() && c.new.is_some()).count();
     }
     // The corpus has what the checks are about.
     assert!(touched > 50 && noted > 5 && merged > 5, "{touched} {noted} {merged}");
+    assert!(skipped > 5 && notes_skipped > 1 && binary > 5, "{skipped} {notes_skipped} {binary}");
 }
 
 #[test]
@@ -671,4 +700,50 @@ fn run_postings_match_the_twin() {
         }
     }
     assert!(posted > 100, "{posted}");
+}
+
+/// The same id, 32 bytes long: the 20 bytes then zeros, so the order of ids is kept.
+#[partial]
+fn widened(oid: &Oid) -> Oid {
+    let mut raw = oid.as_bytes().to_vec();
+    raw.resize(32, 0);
+    Oid::from_raw(&raw).unwrap()
+}
+
+/// SHA-256 indexes: every index of the corpus with each id widened to 32 bytes, encoded
+/// here, decoded and encoded back by the twin to the same bytes, then damaged.
+#[test]
+#[partial]
+#[unconfined]
+fn sha256_indexes_get_the_twins_answer() {
+    let mut rng = Rng(256);
+    for (i, (_, bytes)) in corpus().iter().enumerate() {
+        let mut index = decode(bytes).unwrap();
+        for row in index.graph.commits.iter_mut() {
+            row.oid = widened(&row.oid);
+        }
+        for p in index.graph.parents.iter_mut() {
+            *p = widened(p);
+        }
+        for c in index.changes.iter_mut() {
+            c.old = c.old.as_ref().map(widened);
+            c.new = c.new.as_ref().map(widened);
+        }
+        index.notes.head = index.notes.head.as_ref().map(widened);
+        index.notes.skipped = index.notes.skipped.as_ref().map(widened);
+        let wide = encode(&index).unwrap();
+        if !index.graph.commits.is_empty() {
+            assert_eq!(wide[20], 32, "index {i}");
+            assert!(wide.len() > bytes.len());
+        }
+        assert!(same_verdict(&wide, &format!("index {i}, SHA-256")));
+        assert_eq!(theirs(&wide), Verdict::Index(wide.clone()));
+        for round in 0..200 {
+            let mut copy = wide.clone();
+            let at = 320 + rng.below(copy.len() - 320);
+            copy[at] = rng.next() as u8;
+            reseal(&mut copy);
+            same_verdict(&copy, &format!("index {i}, SHA-256, round {round}"));
+        }
+    }
 }
