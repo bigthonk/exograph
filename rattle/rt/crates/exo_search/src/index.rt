@@ -8,7 +8,8 @@
 //! Plain Rattle. Reading a content goes through `BlobSource::read`, which may do IO,
 //! so `text_batch` and `memory_index` are `#[unconfined]`; both are total, over
 //! `exo_text_rt`'s total `Batch` and `TrigramIndex::from_files`. The membership test is
-//! the total `places::holds`.
+//! the total `places::holds`. `CodeIndex`'s hand-written `Debug` is `#[partial]`: it
+//! writes through `std::fmt`, which is not marked total.
 
 use exo_code_rt::{BlobSource, Inputs, TextClass, blob_id};
 use exo_git_rt::Oid;
