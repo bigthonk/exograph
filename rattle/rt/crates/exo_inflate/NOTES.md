@@ -42,15 +42,17 @@ planted in `proofs/Prefix.antt`, and a false `ensures` planted on
   - `Invalid` means the spec rejects the input.
   - `TooSmall` means: if the spec accepts the input, its data is longer than `out`. The
     relation is an implication, so on an input that the spec rejects, `TooSmall` is
-    allowed as well as `Invalid`. The decoder says `TooSmall` only when `out` fills up,
-    but that is tested, not proved.
+    allowed as well as `Invalid`. The decoder says `TooSmall` when the next literal,
+    match or stored block does not fit in what is left of `out`. Tests check that, but
+    it is not proved.
 - The block decoders `stored`, `fixed`, `dynamic`, `block` and `symbols` each have a
   `Gives` contract against their spec parser. `Gives` has the same three cases.
   `header`, `runs`, `run`, `match_length` and `match_distance` give exactly what their
   spec parser gives. `copy_back` equals the spec's `copy_back`.
   In `code.rt`:
-  - `Code::new` keeps the lengths. It fails only on more than 288 lengths or on
-    lengths that break the Kraft inequality. The spec never builds such a code.
+  - `Code::new` keeps the lengths. It fails only on more than 288 lengths, a length
+    over 15, or a Kraft sum over 1 (`Kraft`, `specs/Codes.antt`). The spec never
+    builds such a code.
   - `Code::symbol` gives what the spec `symbol` gives on the unread bits: canonical
     Huffman decoding, RFC 1951 3.2.2, in `specs/Huffman.antt`.
 - The zlib wrappers agree with `specs/Zlib.antt`:

@@ -36,7 +36,8 @@ ghost { from Rattle.exo_inflate_rt.specs.Claims use Decodes, DecodesPrefix, Deco
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     /// The input doesn't start with a valid stream: it is malformed, cut short, or its
-    /// checksum is wrong.
+    /// checksum is wrong. `decompress` and `decompress_to_vec` also say it of bytes after
+    /// the stream.
     Invalid,
     /// The data doesn't fit in the buffer or under the limit. A decoder may also say
     /// this of an invalid stream whose data, as far as it goes, doesn't fit.
