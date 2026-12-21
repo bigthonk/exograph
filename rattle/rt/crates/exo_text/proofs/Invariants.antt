@@ -12,7 +12,8 @@ from Rattle.exo_text_rt.crate.given use
     trigram-impl-TrigramQuery-terms_at-size-type, trigram-impl-TrigramQuery-well_formed_at-size-type,
     trigram-impl-TrigramQuery-accepts_at-size-type, trigram-impl-TrigramQuery-accepts_at-given, trigram-from_set-given, trigram-impl-TrigramQuery-and-given, trigram-impl-TrigramQuery-or-given, rank-corpus_of-given, rank-file_weight-given, rank-rank-given,
     plan-impl-Parser-class-given, plan-impl-Parser-repetition-given, plan-impl-Parser-escape-given,
-    store-impl-Stack-S-new-given, store-run_file_name-given
+    store-impl-Stack-S-new-given, store-run_file_name-given, store-impl-Stack-S-lookup-given,
+    store-impl-Stack-S-merged-given, index-impl-TrigramIndex-S-eval-size-type
 from Rattle.exo_text_rt.specs.Text use newlines, last_from, FoldsChars
 use Rattle.exo_text_rt.specs.Plan as ptwin
 from Rattle.core.specs.Text.Utf8 use encode_all
@@ -365,6 +366,24 @@ abbrev pub store-impl-Stack-S-new {𝓁} : (generics : _) → store-impl-Stack-S
 store-impl-Stack-S-new generics = record {
   loop-shadows = λ now. length now.shadows ≡ now.for-counter;
   loop-i = λ now. (now.i ≤ length now.runs) × (length now.shadows ≡ length now.runs);
+  loop-i-measure = λ now. now.i;
+}
+
+-- The index's evaluation of a query stops at depth 80 (`MAX_QUERY_DEPTH`).
+abbrev pub index-impl-TrigramIndex-S-eval-size {𝓁} : index-impl-TrigramIndex-S-eval-size-type {𝓁}
+index-impl-TrigramIndex-S-eval-size _ _ _ _ _ depth = 80 - depth
+
+-- A lookup and a merge read the runs in turn; reading one keeps their number.
+abbrev pub store-impl-Stack-S-lookup {𝓁} : (generics : _) → store-impl-Stack-S-lookup-given {𝓁, _} generics
+store-impl-Stack-S-lookup generics = record {
+  loop-i = λ now. length now.self.old.runs ≡ length now.args.self.old.runs;
+  loop-i-measure = λ now. length now.self.runs - now.i;
+}
+
+abbrev pub store-impl-Stack-S-merged {𝓁} : (generics : _) → store-impl-Stack-S-merged-given {𝓁, _} generics
+store-impl-Stack-S-merged generics = record {
+  loop-i = λ now. length now.self.old.runs ≡ length now.args.self.old.runs;
+  loop-i-measure = λ now. length now.self.runs - now.i;
 }
 
 -- A run file's name: the digits so far, then the ASCII digits still to come.

@@ -1,4 +1,5 @@
 // Every function here that may do file IO, or calls one that may, says `#[unconfined]`.
+// The rest are `#[total]` and confined (see store.rt).
 // Ported from //rust/crates/exo_text/src/index.rs.
 
 //! The trigram index: which documents may contain what a query asks for.
@@ -38,14 +39,14 @@ pub enum IndexError {
 }
 
 impl From<StoreError> for IndexError {
-    #[unconfined]
+    #[total]
     fn from(error: StoreError) -> IndexError {
         IndexError::Store(error)
     }
 }
 
 impl From<run::RunError> for IndexError {
-    #[unconfined]
+    #[total]
     fn from(error: run::RunError) -> IndexError {
         IndexError::Store(StoreError::Run(error))
     }
@@ -60,29 +61,28 @@ pub struct Batch {
 }
 
 impl Default for Batch {
-    #[unconfined]
+    #[total]
     fn default() -> Batch {
         Batch::new()
     }
 }
 
 impl Batch {
-    #[unconfined]
+    #[total]
     pub fn new() -> Batch {
         Batch {
             builder: RunBuilder::new(TRIGRAM_KIND),
         }
     }
 
-    #[unconfined]
-
+    #[total]
     pub fn is_empty(&self) -> bool {
         self.builder.is_empty()
     }
 
     /// Adds document `doc` with this content, in place of whatever the index holds
     /// under that id. On an error nothing changes.
-    #[unconfined]
+    #[total]
     pub fn add(&mut self, doc: u64, content: &[u8]) -> Result<(), IndexError> {
         let text = match std::str::from_utf8(content) {
             Ok(text) => text,
@@ -97,19 +97,19 @@ impl Batch {
 
     /// Removes document `doc` by id alone; the index does not need its text back.
     /// Removing a document that is not there is allowed.
-    #[unconfined]
+    #[total]
     pub fn remove(&mut self, doc: u64) {
         self.builder.remove(doc);
     }
 
     /// The batch as a run.
-    #[unconfined]
+    #[total]
     pub fn data(&self) -> RunData {
         self.builder.data()
     }
 
     /// The batch as the bytes of a run file.
-    #[unconfined]
+    #[total]
     pub fn encode(&self) -> Result<Vec<u8>, IndexError> {
         Ok(self.builder.encode()?)
     }
@@ -123,7 +123,7 @@ pub struct TrigramIndex<S: Source> {
 
 impl TrigramIndex<MemSource> {
     /// An index over run files held in memory, oldest first.
-    #[unconfined]
+    #[total]
     pub fn from_files(files: &[Vec<u8>]) -> Result<TrigramIndex<MemSource>, IndexError> {
         Ok(TrigramIndex {
             stack: mem_stack(files, TRIGRAM_KIND)?,
@@ -133,13 +133,13 @@ impl TrigramIndex<MemSource> {
 
 impl<S: Source> TrigramIndex<S> {
     /// An index over an open stack of trigram runs.
-    #[unconfined]
+    #[total]
     pub fn new(stack: Stack<S>) -> TrigramIndex<S> {
         TrigramIndex { stack }
     }
 
     /// Every document of the index, ascending.
-    #[unconfined]
+    #[total]
     pub fn docs(&self) -> &[u64] {
         self.stack.ids()
     }
@@ -151,7 +151,7 @@ impl<S: Source> TrigramIndex<S> {
     /// the documents whose text [`TrigramQuery::accepts`]. A trigram that is not three
     /// characters, or a part nested past [`MAX_QUERY_DEPTH`], cannot be looked up and
     /// counts as satisfied by every document.
-    #[unconfined]
+    #[total]
     pub fn candidates(&mut self, query: &TrigramQuery) -> Result<Option<Vec<u64>>, IndexError> {
         if query.is_all() {
             return Ok(None);
@@ -165,7 +165,7 @@ impl<S: Source> TrigramIndex<S> {
     /// What `query` evaluates to: `None` when it narrows nothing, else exactly the
     /// documents that meet it, ascending. [`crate::found`] combines the parts, with
     /// contracts.
-    #[unconfined]
+    #[total]
     fn eval(&mut self, query: &TrigramQuery, depth: usize) -> Result<Option<Vec<u64>>, IndexError> {
         match query {
             TrigramQuery::All => Ok(None),
@@ -208,7 +208,7 @@ impl<S: Source> TrigramIndex<S> {
 
     /// The whole index as one run file with no tombstones: the canonical file of the
     /// documents the index holds.
-    #[unconfined]
+    #[total]
     pub fn merged(&mut self) -> Result<Vec<u8>, IndexError> {
         Ok(run::encode_run(&self.stack.merged()?)?)
     }
