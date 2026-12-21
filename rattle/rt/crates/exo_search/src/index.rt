@@ -5,11 +5,11 @@
 //! no hook for a second consumer yet, so the contents are read again here, from the
 //! same `BlobSource`: one more read per text content (the twin's NOTES.md).
 //!
-//! This module drives `exo_code_rt`, which is built on Rust-dialect crates, so it is
-//! unconfined, in the Rust dialect, and `#[partial]`. The trigram index is
-//! `exo_text_rt`. The membership test is the total `places::holds`.
-
-#![dialect(Rust)]
+//! Plain Rattle. Reading a content goes through `BlobSource::read`, which may do IO,
+//! so `text_batch` and `memory_index` are `#[unconfined]`. They are `#[partial]` only
+//! because `exo_text_rt`'s `Batch::new`, `add`, `remove`, `is_empty`, `encode` and
+//! `TrigramIndex::from_files` are not marked total. The membership test is the total
+//! `places::holds`.
 
 use exo_code_rt::{BlobSource, Inputs, TextClass, blob_id};
 use exo_git_rt::Oid;
@@ -20,8 +20,7 @@ use exo_text_rt::store::{MemSource, Source};
 use crate::places::holds;
 
 /// What a batch was made of.
-#[partial]
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Drop)]
 pub struct BuildStats {
     /// Contents added to the batch.
     pub added: u64,
@@ -38,11 +37,12 @@ pub struct BuildStats {
 }
 
 /// Whether content `at` of `inputs` is text.
-#[partial]
-#[unconfined]
 fn is_text(inputs: &Inputs, at: usize) -> bool {
     match inputs.metas.get(at) {
-        Some(meta) => meta.class == TextClass::Text,
+        Some(meta) => match meta.class {
+            TextClass::Text => true,
+            _ => false,
+        },
         None => false,
     }
 }
@@ -66,7 +66,7 @@ pub fn text_batch<B: BlobSource>(present: &[u64], inputs: &Inputs, source: &mut 
         let here = at;
         at += 1;
         if !is_text(inputs, here) {
-            stats.not_text += 1;
+            stats.not_text = stats.not_text.saturating_add(1);
             continue;
         }
         let id = blob_id(oid);
@@ -83,8 +83,8 @@ pub fn text_batch<B: BlobSource>(present: &[u64], inputs: &Inputs, source: &mut 
         };
         match batch.add(id, &bytes) {
             Ok(()) => {
-                stats.added += 1;
-                stats.bytes += bytes.len() as u64;
+                stats.added = stats.added.saturating_add(1);
+                stats.bytes = stats.bytes.saturating_add(bytes.len() as u64);
             }
             Err(_) => stats.failed.push((*oid, String::from("the content is not UTF-8"))),
         }
@@ -95,7 +95,7 @@ pub fn text_batch<B: BlobSource>(present: &[u64], inputs: &Inputs, source: &mut 
     for id in present {
         if !holds(&wanted, *id) {
             batch.remove(*id);
-            stats.removed += 1;
+            stats.removed = stats.removed.saturating_add(1);
         }
     }
     (batch, stats)
@@ -118,6 +118,7 @@ pub fn memory_index<B: BlobSource>(
 }
 
 /// Everything a code search of one commit reads, apart from the contents themselves.
+#[derive(Drop)]
 pub struct CodeIndex<S: Source> {
     /// The repository id hits are reported under.
     pub repo: String,
@@ -129,22 +130,6 @@ pub struct CodeIndex<S: Source> {
     pub graph: Option<Graph>,
     /// The trigram index over the text contents of `inputs`.
     pub text: TrigramIndex<S>,
-}
-
-// Written out, as the derive would: the fields' `Debug` impls are in Rust-dialect crates
-// and may do IO, so this one is unconfined.
-impl std::fmt::Debug for BuildStats {
-    #[partial]
-    #[unconfined]
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("BuildStats")
-            .field("added", &self.added)
-            .field("bytes", &self.bytes)
-            .field("removed", &self.removed)
-            .field("not_text", &self.not_text)
-            .field("failed", &self.failed)
-            .finish()
-    }
 }
 
 // Written out, as the derive would but for `inputs` and `graph`: the fields' `Debug`

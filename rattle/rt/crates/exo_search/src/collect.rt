@@ -6,12 +6,13 @@
 //! regular expression with no literal run), every text file in scope is read and
 //! checked. [`SearchStats::fallback`] says so.
 //!
-//! This module reads `exo_code_rt` and `exo_graph_rt` values and calls their functions,
-//! which are not confined, so it is unconfined, in the Rust dialect, and
-//! `#[partial]`. Ranking rows and verification types are `exo_text_rt`. The lookups
-//! it makes go through the total functions of `places.rt`.
-
-#![dialect(Rust)]
+//! Plain Rattle. `annotate`, `definition_line` and `span_of` are total. `collect` reads
+//! contents through `BlobSource::read`, which may do IO, so it is `#[unconfined]`; it
+//! is `#[partial]` only because `exo_text_rt`'s `plan::plan`,
+//! `TrigramIndex::candidates` and `IndexError`'s derived `Debug` (printed when the index
+//! cannot be read) are not marked total. Ranking rows and verification types
+//! are `exo_text_rt`. The lookups it makes go through the total functions of
+//! `places.rt`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -30,8 +31,10 @@ use crate::places::{definition_line_of, file_name, holds, is_among, lang_passes,
 use crate::query::SearchError;
 
 /// A `search` call narrowed to scope `code` in one repository at one commit.
+// `#[partial]` for two derives only: `exo_text_rt`'s `Pattern` `PartialEq` and `Default`
+// are not total.
 #[partial]
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Drop)]
 pub struct CodeQuery {
     pub pattern: Pattern,
     /// `PathGlob` on the repository path.
@@ -44,7 +47,7 @@ pub struct CodeQuery {
 }
 
 /// What a search did.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Drop)]
 pub struct SearchStats {
     /// The pattern required no trigram, so every text file in scope was read.
     pub fallback: bool,
@@ -61,8 +64,10 @@ pub struct SearchStats {
 }
 
 /// Every verified match of one query in one commit.
+// `#[partial]` for the derived `PartialEq` only: `exo_text_rt`'s `CodeSearch` one is not
+// total.
 #[partial]
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
 pub struct Found {
     /// The matching files, by path, in the form ranking takes.
     pub search: CodeSearch,
@@ -72,8 +77,6 @@ pub struct Found {
     pub stats: SearchStats,
 }
 
-#[partial]
-#[unconfined]
 fn span_of(sym: &SymFact) -> SymSpan {
     SymSpan {
         local_id: sym.local_id,
@@ -88,16 +91,12 @@ fn span_of(sym: &SymFact) -> SymSpan {
 
 /// The line of a symbol that defines it: the first of its opening lines that holds its
 /// name, else its first line ([`definition_line_of`]).
-#[partial]
-#[unconfined]
 pub fn definition_line(sym: &SymSpan, lines: &[&str]) -> u32 {
     definition_line_of(sym.start_line, sym.end_line, &sym.name, lines)
 }
 
 /// Ties each matching line to the symbol it defines and the symbol around it, applies
 /// the `kind` filter, and keeps only the symbols still referred to.
-#[partial]
-#[unconfined]
 pub fn annotate(
     found: &[LineMatch],
     symbols: Vec<SymSpan>,
@@ -110,41 +109,45 @@ pub fn annotate(
             return (Vec::new(), Vec::new());
         }
         let mut lines: Vec<FileLine> = Vec::with_capacity(found.len());
-        for m in found {
+        'bare: for m in found {
             lines.push(FileLine { line: m.line, terms: m.terms, def: None, named: false, symbol: None });
         }
         return (lines, Vec::new());
     }
     let text_lines = split_lines(text);
     let mut spans: Vec<(u32, u32)> = Vec::with_capacity(symbols.len());
-    for sym in &symbols {
+    'spans: for sym in &symbols {
         spans.push((sym.start_line, sym.end_line));
     }
     // The first symbol in file order wins a line that defines several.
     let mut defined_at: BTreeMap<u32, usize> = BTreeMap::new();
-    let mut i = 0;
-    while i < symbols.len() {
-        let line = definition_line(&symbols[i], &text_lines);
+    let mut i: usize = 0;
+    'defined: for sym in &symbols {
+        let line = definition_line(sym, &text_lines);
         if !defined_at.contains_key(&line) {
             defined_at.insert(line, i);
         }
-        i += 1;
+        i = i.saturating_add(1);
     }
     let mut lines: Vec<(FileLine, Option<usize>, Option<usize>)> = Vec::new();
     let mut used_set: BTreeSet<usize> = BTreeSet::new();
-    for m in found {
+    'found: for m in found {
         let def = defined_at.get(&m.line).copied();
+        let def_sym = match def {
+            Some(i) => symbols.get(i),
+            None => None,
+        };
         if !kinds.is_empty() {
-            let wanted = match def {
-                Some(i) => is_among(kinds, &symbols[i].kind),
+            let wanted = match def_sym {
+                Some(sym) => is_among(kinds, &sym.kind),
                 None => false,
             };
             if !wanted {
                 continue;
             }
         }
-        let named = match def {
-            Some(i) => matcher.terms_matching(&symbols[i].name) > 0,
+        let named = match def_sym {
+            Some(sym) => matcher.terms_matching(&sym.name) > 0,
             None => false,
         };
         let symbol = match def {
@@ -164,11 +167,11 @@ pub fn annotate(
         ));
     }
     let mut used: Vec<usize> = Vec::with_capacity(used_set.len());
-    for i in &used_set {
+    'used: for i in &used_set {
         used.push(*i);
     }
     let mut out: Vec<FileLine> = Vec::with_capacity(lines.len());
-    for (line, def, symbol) in lines {
+    'out: for (line, def, symbol) in lines {
         out.push(FileLine {
             line: line.line,
             terms: line.terms,
@@ -178,12 +181,12 @@ pub fn annotate(
         });
     }
     let mut kept: Vec<SymSpan> = Vec::with_capacity(used.len());
-    let mut i = 0;
-    for sym in symbols {
-        if position(&used, Some(i)).is_some() {
+    let mut k: usize = 0;
+    'kept: for sym in symbols {
+        if position(&used, Some(k)).is_some() {
             kept.push(sym);
         }
-        i += 1;
+        k = k.saturating_add(1);
     }
     (out, kept)
 }
@@ -252,14 +255,18 @@ pub fn collect<S: Source, B: BlobSource>(
             Some(lang) => Some(lang.name()),
             None => None,
         };
-        if meta.class != TextClass::Text || !lang_passes(&query.langs, lang) {
+        let text_class = match meta.class {
+            TextClass::Text => true,
+            _ => false,
+        };
+        if !text_class || !lang_passes(&query.langs, lang) {
             continue;
         }
         if let Some(candidates) = &candidates {
             if !holds(candidates, blob_id(oid)) {
                 continue;
             }
-            stats.candidates += 1;
+            stats.candidates = stats.candidates.saturating_add(1);
         }
         let bytes = match source.read(oid) {
             Ok(bytes) => bytes,
@@ -275,12 +282,12 @@ pub fn collect<S: Source, B: BlobSource>(
             Ok(text) => text,
             Err(_) => {
                 // The index says text and git disagrees: not searchable, and counted.
-                stats.skipped_not_utf8 += 1;
+                stats.skipped_not_utf8 = stats.skipped_not_utf8.saturating_add(1);
                 continue;
             }
         };
-        stats.verified += 1;
-        stats.verified_bytes += bytes.len() as u64;
+        stats.verified = stats.verified.saturating_add(1);
+        stats.verified_bytes = stats.verified_bytes.saturating_add(bytes.len() as u64);
         let found = match matcher.match_text(text) {
             Some(found) => found,
             None => continue,
@@ -334,7 +341,7 @@ pub fn collect<S: Source, B: BlobSource>(
     for k in order {
         if let Some(slot) = slots.get_mut(k) {
             if let Some((file, oid)) = slot.take() {
-                stats.matched_lines += file.lines.len() as u64;
+                stats.matched_lines = stats.matched_lines.saturating_add(file.lines.len() as u64);
                 files.push(file);
                 blobs.push(oid);
             }
@@ -347,34 +354,4 @@ pub fn collect<S: Source, B: BlobSource>(
         commit: index.commit,
         stats,
     })
-}
-
-// Written out, as the derive would: the fields' `Debug` impls are in Rust-dialect crates
-// and may do IO, so this one is unconfined.
-impl std::fmt::Debug for CodeQuery {
-    #[partial]
-    #[unconfined]
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("CodeQuery")
-            .field("pattern", &self.pattern)
-            .field("path", &self.path)
-            .field("langs", &self.langs)
-            .field("kinds", &self.kinds)
-            .finish()
-    }
-}
-
-// Written out, as the derive would: the fields' `Debug` impls are in Rust-dialect crates
-// and may do IO, so this one is unconfined.
-impl std::fmt::Debug for Found {
-    #[partial]
-    #[unconfined]
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Found")
-            .field("search", &self.search)
-            .field("blobs", &self.blobs)
-            .field("commit", &self.commit)
-            .field("stats", &self.stats)
-            .finish()
-    }
 }
