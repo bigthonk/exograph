@@ -23,10 +23,11 @@ function that talks to the remote stays `#[unconfined]` and `#[partial]`.
 | `src/repack.rt` | `merge_count` (total, proved bound); merging small packs (IO) | mixed |
 | `src/layout.rt` | the mirror's directory checks, `write_new`, clone leftovers | IO; `head_is_sound`, `space_*` and `is_clone_leftover` total |
 | `src/refs.rt` | writing `packed-refs`, HEAD, removing loose refs | IO; `is_lock_name` total |
-| `src/connect.rt` | the connectivity check | IO; `in_indexed` and `missing` total |
+| `src/connect.rt` | the connectivity check | IO; `position`, `queue`, `links_of` and `missing` total |
+| `src/seal.rt` | whether a pack's trailer is the SHA-1 of its contents (`is_sealed`) | total, functional contract |
 | `src/lib.rt` | `ensure`, `fetch`, `update`, `Error`, `Options` | IO; `choose`, `choose_native`, `to_listed`, `parse_oid` and `missing_object` total |
 | `specs/Lib.antt` | the twins the contracts use | |
-| `proofs/` | loop invariants and measures (`Invariants.antt`), lemmas (`Names.antt`), answers (`Lib.antt`) | |
+| `proofs/` | loop invariants and measures (`Invariants.antt`), lemmas (`Names.antt`), answers (`Lib.antt`; `Seal.antt` and `Connect.antt` for those two files) | |
 
 File IO is unconfined. Those functions are still proved free of undefined behaviour,
 overflow and out-of-bounds access, and carry the contracts below about bounds and the
@@ -126,6 +127,55 @@ order of steps.
 - Not as contracts, but bounded in the code: `write_new` tries at most 101 temporary
   names, `peel` follows at most 64 tags, and the walks of `refs/` stop at 64 directories.
 
+**A pack is written only when its trailer is the SHA-1 of its contents.**
+
+- `is_sealed` (total): `result ≡ true` exactly when `specs.Sealed pack`: the pack has at
+  least 20 bytes, and its last 20 are `sha1` of the rest, where `sha1` is
+  `exo_hash_rt`'s spec (`Rattle.exo_hash_rt.specs.Sha1`). The proof rests on
+  `exo_hash_rt::sha1`'s contract, `result ≡ specs.sha1 bytes` (`proofs/Seal.antt`,
+  clauses `sealed` and `complete`).
+- `write_pack` requires `sealed`: `specs.Sealed pack`. Both callers prove it with an
+  `is_sealed` check: `fetch_objects` after `index_pack`, and `merge_small_packs` after
+  `index_merged_pack`. `exo_pack_rt` checks the trailer while indexing, but its contracts
+  say only that the entry count is bounded, so this crate checks it again; that is a
+  second SHA-1 pass over each pack written. Dropping the check in `fetch_objects`, or
+  comparing the sum with the pack's first 20 bytes in `is_sealed`, makes the build fail
+  (checked).
+
+**The connectivity walk reads every new object it reaches.**
+
+`connect::check` walks from the wants through the new pack (`src/connect.rt`).
+
+- `position` (total): binary search of the new pack's entries (in id order) for an id's
+  bytes. On `Some k`, `specs.entry_has entries k key`: entry `k` exists and its id's
+  bytes are `key`. So an id is never matched to another object. `None` is not proved to
+  mean absent; a wrong `None` only sends the lookup to the mirror (below), which fails
+  closed.
+- `resolve`: each want, and each link of each new object read, is resolved when met:
+  to the entry `position` finds, or else to an object the mirror's `Odb::contains`
+  reports, or else the check fails with the twin's "the remote's pack leaves out ..."
+  message. Its clause `found`: on `Ok (Some k)`, `entry_has entries k key`, and, when the
+  object links on (a want, a commit, a tree, a tag), entry `k` is queued to be read.
+- `queue` (total) and the walk keep `specs.Pending queued done stack`: every index on the
+  stack is in range, and every queued entry is either read (`done`) or on the stack. It
+  holds after every want is resolved, after each pop (the popped entry is marked read),
+  and after each link is resolved (`proofs/Invariants.antt`, `connect-check`;
+  `proofs/Connect.antt`).
+- When the stack is empty, `Pending` gives `specs.AllRead queued done`: every queued
+  entry was read. The checkpoint `read_all` requires it just before `Connected` is made.
+  So `Connected` is made only when every want was found (in the pack or the mirror), and
+  every new object reached from them was read and had each of its links found in turn.
+- Each new object is queued at most once (`queued` is only ever set), so it is read at
+  most once, and the walk takes one `Vec<bool>` pair per pack entry.
+- Trusted, not proved: that `Repo::read_object` returns the object the id names, that
+  `parse_commit`, `parse_tree` and `parse_tag` return the object's real links (their
+  contracts are bounds only), and `Odb::contains` (no contract). `exo_git_rt`'s
+  `Oid::as_bytes` ensures only a length from 20 to 32, so the walk keys the pack by
+  `exo_pack_rt`'s id bytes and reaches the git id through `Oid::from_bytes`.
+- Checked not vacuous: returning `Some(lo)` from `position` when not found, pushing
+  entry 0 instead of `k` in `queue`, marking a popped entry unread, and queueing only
+  entries after the first each make the build fail.
+
 **Fails closed on network and verification errors.**
 
 - `commit_refs` takes a `connect::Connected`. Its field is private to `connect.rt`, so
@@ -150,22 +200,19 @@ the build fail.
   the check trims Unicode White_Space on the bytes, then accepts `ref:` plus a `refs/`
   name or 40 hex digits. The differential tests compare it with the twin. `space_len`,
   `space_at` and `space_before` carry bounds only.
-- **`in_indexed`.** Total and proved safe. `exo_pack_rt::Indexed::find` has no functional
-  contract, so this crate states none for the lookup. A git id that is not 20 bytes is
-  treated as absent from the pack.
 - **What `exo_smart_rt` returns.** `Remote::ls_refs` is unconfined and carries no
   contract (its total reader, `ls_refs_response_within`, ensures only at most `max_refs`
   refs), so nothing is proved about which refs it returns. `Remote::fetch` ensures that
   the length it returns is at most the limit, but not that this is how many bytes went
   into the sink; `fetch_objects` ignores that length, and its own check of the pack's
   length is what bounds the write.
-- **Pack hashes.** `exo_pack_rt::index_pack` and `index_merged_pack` ensure only
-  `bounded`: on `Ok`, the entry count is at most `max_objects`. Neither contract says
-  the pack's hashes were checked. This crate does not restate that check.
-- **Connectivity walk.** `connect::check` is unconfined and partial. The `Connected`
-  token is made only when the walk finds nothing missing, and `commit_refs` requires
-  that token, so refs move only after the walk returned `Ok`. Nothing proves the walk
-  visits every object the new refs reach.
+- **The pack's objects.** `is_sealed` proves the trailer, not the objects' own ids:
+  that each entry's id is the SHA-1 of its object, and that the entries are the pack's
+  objects, is `index_pack`'s work, and its contract does not say so.
+- **The walk's links.** The walk is proved to read every new object it queues (above).
+  That the links it follows are the objects' real links rests on `exo_git_rt`'s object
+  reader and parsers, which carry no functional contracts. `connect::check` stays
+  unconfined and partial (it reads the object store).
 - **IO.** The file operations (`write_refs`, `remove_loose_refs`, `write_new`, the layout
   checks, merging packs) have no contracts on their effects: Rattle's IO contracts are
   about system calls, and these go through `std::fs`. That `packed-refs` ends up holding
@@ -195,10 +242,18 @@ the build fail.
   not check. It cannot happen: `index_pack` and `index_merged_pack` bound the count by
   `Limits::max_objects`, a `u32`; the check is what discharges `idx_bytes`'s
   requirement.
-- `exo_pack_rt::Oid` is the 20-byte SHA-1 id. `in_indexed` converts a git id with
-  `Oid::from_bytes` and treats any other length as absent.
+- `exo_pack_rt::Oid` is the 20-byte SHA-1 id. `position` looks up a git id's bytes in
+  the pack's entries, so an id of another length is never found in the pack.
+- The walk resolves each link of an object when the object is read, where the twin
+  pushes links and looks each up when it is popped (a blob link at once). Which objects
+  are read, and whether the check passes, is the same; when several objects are missing,
+  the one the error names may differ. The differential test of a pack that leaves out a
+  wanted object gives the same message in both.
+- A pack is checked against its trailer once more before it is written (`is_sealed`),
+  which the twin leaves to `index_pack`. A pack `index_pack` accepted always passes.
 - `peel` compares `kind != Kind::Tag`. `exo_git_rt::Kind` is a native enum.
-- Sets of object ids are keyed by the id's bytes (`HashSet<Vec<u8>>`).
+- The walk marks the pack's entries in two `Vec<bool>`s (queued, read) instead of a
+  `HashSet` of ids.
 - `Error` and `Options` write their `Debug` out by hand, so the text stays the twin's
   field for field. `exo_smart_rt::FetchError` formats a TLS error in unconfined code,
   and `exo_git_rt::Error`'s `Display` is partial.
@@ -229,7 +284,7 @@ the build fail.
 - 6 ported from the twin's `src/tests.rs` (recorded clone and fetch, cut packs, the
   choice of refs, `packed-refs`, foreign entries, links and deep refs), and 2 added:
   `merge_count` and the HEAD text and clone leftover checks.
-- 11 differential tests against `//rust/crates/exo_fetch` (`src/tests/differential.rt`):
+- 12 differential tests against `//rust/crates/exo_fetch` (`src/tests/differential.rt`):
   ref names (every string of up to four pieces over two alphabets, about 44,000) and
   4,000 generated ids against `exo_git` and `exo_git_rt`'s `Oid::from_hex`; 3,000
   generated listings through both `choose` (more than 300 kept and more than 300
@@ -248,7 +303,10 @@ the build fail.
   prefix and `refs/pull` dropped, a wrong server-peeled id ignored), a fetch that prunes
   them, a pack that leaves out a wanted object, four bad listings, a clone of an empty
   repository (unborn default branch), a detached HEAD in a clone and a fetch, and a HEAD
-  naming a tag.
+  naming a tag. `pack_trailer_and_entry_lookup` checks `is_sealed` against
+  `exo_hash::sha1` on 300 random byte strings, the same strings sealed, and each with one
+  bit flipped; and that `position` finds every entry of the recorded clone's pack at its
+  index, and no id one bit away from an entry or of 19 bytes.
 
 The twin's cargo-only `tests/git.rs` (system git) is not ported: Rattle's rules read only
 `src/`, and the library cannot start a process.
@@ -256,7 +314,12 @@ The twin's cargo-only `tests/git.rs` (system git) is not ported: Rattle's rules 
 ## Library gaps
 
 - Rattle's `std::fs` has no contracts on its effects, so the file steps are trusted.
-- `exo_pack_rt::Indexed::find` has no functional contract (see "Open").
+- `exo_pack_rt::Indexed::find` has no functional contract, so the walk searches the
+  entries itself (`position`). `index_pack` and `index_merged_pack` ensure only the
+  entry bound, not that the trailer or the object ids were checked.
+- `exo_git_rt`: `Oid::as_bytes` ensures only `20 ≤ length ≤ 32` (where `exo_pack_rt`'s
+  ensures the bytes themselves); `Repo::read_object` and `Odb::contains` have no
+  contracts; `parse_commit`, `parse_tree` and `parse_tag` carry bounds only.
 - `exo_smart_rt`'s `Remote::open`, `ls_refs` and `fetch` do network IO through the
   `Connector` and are unconfined, so `ensure`, `fetch` and `update` stay unconfined even
   apart from file IO. `ls_refs` has no contract on the refs it returns (see "Open").
@@ -268,9 +331,42 @@ The twin's cargo-only `tests/git.rs` (system git) is not ported: Rattle's rules 
   finds helpers in other crates (`exo_git`'s `trim_end`, `exo_http`'s `trim_ows`) and no
   `str::trim` contract. `head_is_sound` stays without a functional twin.
 
+## What `ls_refs` would need from `exo_smart_rt`
+
+`update` proves that the refs it writes are exactly `specs.wanted` of the listing it
+got, but nothing ties that listing to what the server sent. To carry the proof back to
+the wire, `exo_smart_rt` would need these, in order of cost:
+
+1. **A bound on `Remote::ls_refs`.** It ensures nothing. Its total reader
+   `ls_refs_response_within` ensures `length refs ≤ max_refs`; lifting that to
+   `ls_refs` (`Ok refs → length refs ≤ MAX_REFS`) needs only a clause on the
+   unconfined wrapper.
+2. **The shape of each ref.** `ref_line` already accepts only names of 1 to 4096 bytes
+   (its `named` clause, which `ls_refs_response_within` does not pass on), and checks
+   the id (unless `unborn`) and any peeled id with `is_oid`, 40 lowercase hex digits,
+   whose contract states only the length. Stating per ref, on `ls_refs`'s and
+   `ls_refs_response_within`'s results, that `name` is 1 to 4096 bytes and that `oid`
+   and `peeled`, when present, satisfy an id spec that implies this crate's
+   `specs.is_oid` (40 or 64 hex digits), would let `choose` state its id refusals as
+   unreachable.
+3. **The request.** That `ls_refs` sends exactly `ls_refs_request prefixes`, whose
+   result already has an exact functional contract. That is a clause about bytes
+   written to the `Connector`'s stream, so it needs an effect contract on `Write` there.
+4. **A functional spec of the response.** That the refs are the response's ref lines in
+   order, one `RemoteRef` per line, with the symref target and peeled id each line
+   names. The parser could carry this as a total spec today
+   (`ls_refs_response_within` over a byte list), but `Remote::ls_refs` reads through a
+   generic `Read`, whose `read_gives` is the default `⊤`, so no contract can name the
+   bytes it read. It would need a `Read` with a defined `read_gives` (or a recorded
+   transcript in ghost state), and `Connector::connect` is itself `#[unconfined]`.
+
+With 1 and 2 this crate could state bounds and well-formedness of what it lists from
+the remote's own contract; with 4, `specs.wanted` would be stated over the server's
+bytes.
+
 ## Size
 
-The crate is 1,974 lines of library `.rt` (1,601 that are neither blank nor comments),
-302 of spec, 689 of proof and 2,041 of tests. The library is above the thousand
+The crate is 2,099 lines of library `.rt` (1,697 that are neither blank nor comments),
+338 of spec, 945 of proof and 2,089 of tests. The library is above the thousand
 lines `CONVENTIONS.md` asks for. If it grows, split the total core (`names`, `choose`,
 `text`, `merge_count`) from the IO shell.

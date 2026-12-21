@@ -36,7 +36,7 @@ pub fn nothing_new(wants: &[Oid]) -> Connected
 /// The position of the new pack's entry whose id is `key`, by binary search over the
 /// entries (in id order). `None` when there is none.
 #[total]
-fn position(entries: &Vec<Entry>, key: &[u8]) -> Option<usize>
+pub(crate) fn position(entries: &Vec<Entry>, key: &[u8]) -> Option<usize>
     ensures { (k : ℕ) → result ≡ Some k → specs.entry_has entries.now k key.now }
 {
     let mut lo = 0usize;

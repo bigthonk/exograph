@@ -1309,3 +1309,51 @@ fn tracked_refs_and_head_cases_agree_with_the_twin() {
     assert_eq!(both_sync(&a, &b, &odd, &[], true), "true");
     assert_eq!(std::fs::read(b.join("HEAD")).unwrap(), b"ref: refs/heads/master\n");
 }
+
+/// `is_sealed` agrees with the twin's `exo_hash::sha1` on random bytes, on sealed packs
+/// of every length up to 300, and on each one-byte change of a sealed pack; and
+/// `connect::position` finds each entry of the recorded clone pack at its place, and no
+/// id one bit away.
+#[unconfined]
+#[partial]
+#[test]
+fn pack_trailer_and_entry_lookup() {
+    let mut rng = Rng(0x5eed_1234_abcd_0001);
+    for len in 0..300usize {
+        let mut bytes = Vec::new();
+        for _ in 0..len {
+            bytes.push(rng.below(256) as u8);
+        }
+        let twin_sealed = |b: &[u8]| b.len() >= 20 && exo_hash::sha1(&b[..b.len() - 20])[..] == b[b.len() - 20..];
+        assert_eq!(is_sealed(&bytes), twin_sealed(&bytes), "random {len}");
+        if len >= 20 {
+            let sum = exo_hash::sha1(&bytes[..len - 20]);
+            bytes[len - 20..].copy_from_slice(&sum);
+            assert!(is_sealed(&bytes), "sealed {len}");
+            let at = rng.below(len);
+            bytes[at] ^= 1 << rng.below(8);
+            assert!(!is_sealed(&bytes), "changed {len} at {at}");
+            assert!(!twin_sealed(&bytes));
+        }
+    }
+    let response = super::unhex(CLONE[CLONE.len() - 1].1);
+    let mut pack = Vec::new();
+    for p in pack_bytes(&response) {
+        pack.push(response[p]);
+    }
+    assert!(is_sealed(&pack));
+    let indexed = exo_pack_rt::index_pack(&pack, &exo_pack_rt::Limits::DEFAULT).unwrap();
+    assert!(indexed.entries.len() > 5);
+    for (j, e) in indexed.entries.iter().enumerate() {
+        let key = e.oid.as_bytes().to_vec();
+        assert_eq!(crate::connect::position(&indexed.entries, &key), Some(j));
+        for bit in 0..160 {
+            let mut off = key.clone();
+            off[bit / 8] ^= 1 << (bit % 8);
+            if indexed.entries.iter().all(|x| x.oid.as_bytes() != &off[..]) {
+                assert_eq!(crate::connect::position(&indexed.entries, &off), None);
+            }
+        }
+    }
+    assert_eq!(crate::connect::position(&indexed.entries, &[0u8; 19]), None);
+}
