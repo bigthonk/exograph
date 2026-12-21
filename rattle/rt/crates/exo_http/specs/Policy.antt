@@ -7,15 +7,17 @@
 --
 -- The policy twins state the `Host` and port rules of contract 7.4 on bytes.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌
-from Rattle.exo_http_rt.specs.Rfc9112 use all, decimal_digits, list_eq, first_value, count_name, trim_ows
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌
+from Rattle.exo_http_rt.specs.Rfc9112 use all, decimal_digits, hex_digits, list_eq, first_value, count_name, trim_ows, find_byte, has_byte
+from Rattle.std.specs.System.Net use segments_of
+from native.List use get_or
 from std.List use reverse
 from Rattle.core.specs.Text.Str use in_lowercase
 from Rattle.core.specs.Text.Char use is_ascii_alphanumeric, is_ascii_digit, is_ascii_hexdigit
-from Rattle.exo_http_rt.types use response-Event, policy-AllowedHost, parse-Version, Http10, Http11
+from Rattle.exo_http_rt.types use response-Event, policy-AllowedHost, policy-Refusal, Origin, Host, parse-Version, Http10, Http11
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, ltb, not, true,
-    ◌++◌, ◌||◌, ◌&&◌, ◌∷◌, ◌≡◌
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, leb, length, ltb, not, take, true,
+    inl, inr, ◌++◌, ◌||◌, ◌&&◌, ◌∷◌, ◌≡◌, ◌⊎◌
 
 -- ---- Server-sent events
 
@@ -162,3 +164,161 @@ abbrev pub keeps_alive : parse-Version → List (List ℕ × List ℕ) → Bool
 keeps_alive Http11 fields = not (lists_in fields connection_field close_token)
 keeps_alive Http10 fields =
   not (lists_in fields connection_field close_token) && lists_in fields connection_field keep_alive_token
+
+-- ---- The bearer token
+
+-- The bytes `ascii_text` takes: tab, and space to `~`.
+abbrev pub text_byte : ℕ → Bool
+text_byte b = eqb b 9 || (leb 32 b && leb b 126)
+
+abbrev pub authorization_name : List ℕ
+authorization_name = 97 ∷ 117 ∷ 116 ∷ 104 ∷ 111 ∷ 114 ∷ 105 ∷ 122 ∷ 97 ∷ 116 ∷ 105 ∷ 111 ∷ 110 ∷ []
+
+abbrev pub bearer_scheme : List ℕ
+bearer_scheme = 98 ∷ 101 ∷ 97 ∷ 114 ∷ 101 ∷ 114 ∷ []
+
+-- RFC 6750 section 2.1 as the twin reads a credential: the scheme up to the first
+-- space is `Bearer` in any case (RFC 9110 section 11.1), and the token is the rest with
+-- OWS trimmed, which may not be empty. The twin does not check the token's characters
+-- against the RFC's `b64token`.
+abbrev pub bearer_of : List ℕ → Option (List ℕ)
+bearer_of v =
+  elim (find_byte v 32) [
+    None ↦ None
+  | Some sp ↦
+      cond (same_ci (take sp v) bearer_scheme && not (eqb (length (trim_ows (drop (sp + 1) v))) 0))
+        (Some (trim_ows (drop (sp + 1) v))) None
+  ]
+
+-- The token of the one `Authorization` field, when its value is text.
+abbrev pub bearer_t : List (List ℕ × List ℕ) → Option (List ℕ)
+bearer_t fields =
+  cond (eqb (count_name fields authorization_name) 1)
+    (elim (first_value fields authorization_name) [
+       None ↦ None
+     | Some v ↦ cond (all text_byte v) (bearer_of v) None
+     ])
+    None
+
+-- ---- Host names (contract 7.4, RFC 3986 section 3.2.2)
+
+abbrev pub host_pair : Option policy-AllowedHost → Option (List ℕ × Option ℕ)
+host_pair None = None
+host_pair (Some a) = Some (a.host, a.port)
+
+-- A host name or IP address, which may not be empty, in lower case, with its port.
+abbrev pub name_host : List ℕ → Option ℕ → Option (List ℕ × Option ℕ)
+name_host host p = cond (eqb (length host) 0 || not (all host_byte host)) None (Some (in_lowercase host, p))
+
+abbrev pub port_then : List ℕ → List ℕ → Option (List ℕ × Option ℕ)
+port_then host digits = elim (port digits) [ None ↦ None | Some p ↦ name_host host (Some p) ]
+
+-- `name` or `name:port`, split at the first colon.
+abbrev pub split_plain : List ℕ → Option (List ℕ × Option ℕ)
+split_plain a =
+  elim (find_byte a 58) [
+    None ↦ name_host a None
+  | Some colon ↦ port_then (take colon a) (drop (colon + 1) a)
+  ]
+
+-- After `[ipv6]`: nothing, or `:port`.
+abbrev pub bracket_rest : List ℕ → List ℕ → Option (List ℕ × Option ℕ)
+bracket_rest host [] = name_host host None
+bracket_rest host (c ∷ digits) = cond (eqb c 58) (port_then host digits) None
+
+-- What follows the `[` of `[ipv6]` or `[ipv6]:port`: up to the first `]`, an address of
+-- hex digits, colons and dots with at least one colon.
+abbrev pub split_bracketed : List ℕ → Option (List ℕ × Option ℕ)
+split_bracketed rest =
+  elim (find_byte rest 93) [
+    None ↦ None
+  | Some close ↦
+      cond (eqb close 0 || not (has_byte (take close rest) 58) || not (all ipv6_byte (take close rest)))
+        None (bracket_rest (take close rest) (drop (close + 1) rest))
+  ]
+
+-- An authority without user information, `host [ ":" port ]` of RFC 3986 section 3.2,
+-- as the twin reads it: an IP literal in brackets, or else a name split at its first
+-- colon. A registered name is narrower than the RFC's `reg-name`: letters, digits,
+-- `-` and `.` only (no percent-encoding or sub-delims). The port may not be empty.
+abbrev pub split_t : List ℕ → Option (List ℕ × Option ℕ)
+split_t [] = split_plain []
+split_t (b ∷ rest) = cond (eqb b 91) (split_bracketed rest) (split_plain (b ∷ rest))
+
+-- Whether an authority names one of `hosts`.
+abbrev pub names_allowed : List ℕ → List policy-AllowedHost → Bool
+names_allowed a hosts = elim (split_t a) [ None ↦ false | Some named ↦ allowed_by hosts named.0 named.1 ]
+
+-- ---- The authority of an absolute-form target (RFC 9112 section 3.2.2)
+
+abbrev pub slashes : List ℕ → Bool
+slashes [] = false
+slashes (a ∷ []) = false
+slashes (a ∷ b ∷ rest) = eqb a 47 && eqb b 47
+
+-- What follows the first `://`.
+unfoldable pub after_sep : List ℕ → Option (List ℕ)
+after_sep [] = None
+after_sep (b ∷ rest) = cond (eqb b 58 && slashes rest) (Some (drop 2 rest)) (after_sep rest)
+
+-- The length of the authority: up to the first `/` or `?`.
+unfoldable pub path_start : List ℕ → ℕ
+path_start [] = 0
+path_start (b ∷ rest) = cond (eqb b 47 || eqb b 63) 0 (suc (path_start rest))
+
+-- `absolute-form = absolute-URI`, whose `hier-part` starts `//` authority: the
+-- authority runs from after the first `://` to the first `/` or `?`. An origin-form
+-- target (starting with `/`) and `*` have none, nor has a target with no `://`.
+abbrev pub target_authority : List ℕ → Option (List ℕ)
+target_authority [] = None
+target_authority (b ∷ rest) =
+  cond (eqb b 47 || (eqb b 42 && eqb (length rest) 0)) None
+    (elim (after_sep (b ∷ rest)) [ None ↦ None | Some after ↦ Some (take (path_start after) after) ])
+
+-- ---- The refusal (contract 7.4)
+
+-- Exactly one `Host` field, of text, that names one of `hosts`.
+abbrev pub host_allowed : List (List ℕ × List ℕ) → List policy-AllowedHost → Bool
+host_allowed fields hosts =
+  eqb (count_name fields host_name) 1
+    && elim (first_value fields host_name) [ None ↦ false | Some v ↦ all text_byte v && names_allowed v hosts ]
+
+-- No authority in the target, or one that names one of `hosts`.
+abbrev pub target_allowed : List ℕ → List policy-AllowedHost → Bool
+target_allowed target hosts =
+  elim (target_authority target) [ None ↦ true | Some a ↦ names_allowed a hosts ]
+
+-- An `Origin` field is refused first; then a `Host` or target authority that names no
+-- allowed host, which is the check against DNS rebinding.
+abbrev pub refusal_t : List (List ℕ × List ℕ) → List ℕ → List policy-AllowedHost → Option policy-Refusal
+refusal_t fields target hosts =
+  cond (ltb 0 (count_name fields origin_name)) (Some Origin)
+    (cond (host_allowed fields hosts && target_allowed target hosts) None (Some Host))
+
+-- ---- Where a connection comes from
+
+-- The four bytes of an IPv4 address, high first.
+abbrev pub octets_of : ℕ → List ℕ
+octets_of a = (a / 16777216 % 256) ∷ (a / 65536 % 256) ∷ (a / 256 % 256) ∷ (a % 256) ∷ []
+
+-- An IPv4 address, an IPv4-mapped IPv6 address (`::ffff:a.b.c.d`, RFC 4291 section
+-- 2.5.5.2) as IPv4, and any other IPv6 address as its first four segments, its /64.
+abbrev pub source_t : ℕ ⊎ ℕ → List ℕ ⊎ List ℕ
+source_t (inl a) = inl (octets_of a)
+source_t (inr a) =
+  cond (eqb (a / 2 ^ 32) 0xffff) (inl (octets_of (a % 2 ^ 32))) (inr (take 4 (segments_of a)))
+
+-- `192.0.2.7`: the octets in decimal, joined by dots.
+abbrev pub v4_name : List ℕ → List ℕ
+v4_name o =
+  decimal_digits (get_or o 0 0) ++ (46 ∷ []) ++ decimal_digits (get_or o 1 0) ++ (46 ∷ [])
+    ++ decimal_digits (get_or o 2 0) ++ (46 ∷ []) ++ decimal_digits (get_or o 3 0)
+
+-- `2001:db8:0:1::/64`: the segments in lower-case hex without leading zeros, joined by
+-- colons, then `::/64` (RFC 5952 section 4 for the hex; the four segments are written
+-- out, not shortened).
+abbrev pub v6_name : List ℕ → List ℕ
+v6_name s =
+  hex_digits (get_or s 0 0) ++ (58 ∷ []) ++ hex_digits (get_or s 1 0) ++ (58 ∷ [])
+    ++ hex_digits (get_or s 2 0) ++ (58 ∷ []) ++ hex_digits (get_or s 3 0)
+    ++ (58 ∷ 58 ∷ 47 ∷ 54 ∷ 52 ∷ [])

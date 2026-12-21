@@ -8,14 +8,15 @@ from Prim.Native.Nat use suc, zero, ◌%◌, ◌/◌
 from Rattle.core.specs.Lemmas.Traits.Cmp use by_bool
 from Rattle.core.specs.Text.Char use is_ascii_digit
 from Rattle.exo_http_rt.crate.proofs.Grammar use
-    decimal_small, decimal_step, hex_small, hex_step, hex_digit, hex_acc_step, hex_acc_done, find_cons,
+    empty_of_length, decimal_small, decimal_step, hex_small, hex_step, hex_digit, hex_acc_step, hex_acc_done, find_cons,
     find_miss_snoc, pow16, drops_ows
 from Rattle.exo_http_rt.specs use
     all, chunk_size, line_of, scan_line, decimal, decimal_acc, request_line, request_line_t, field_line,
     field_line_t, token, tchar, request_target, visible_target_byte, field_byte, trim_ows, ows_byte,
     http_version, version_of, version_wire, request_line_wire, field_line_wire, fields_lines, request_wire,
     head_from, head_line_of, head_record, framing_t, framing, count_name, first_value, transfer_encoding_name,
-    content_length_name, body_from, body_measure, request, request_at, fits, shift, decimal_digits, find_byte, has_byte, hex_acc, hex_digits, hex_value
+    content_length_name, body_from, body_measure, request, request_at, fits, shift, decimal_digits, find_byte, has_byte, hex_acc, hex_digits, hex_value,
+    chunk_size_t, max_chunk_line, crlf_end, encode_chunk, last_chunk, chunks_wire, chunks_data, chunked_token, list_eq
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, ⊤, Option, Result, Some, [], cond, eqb, false, leb, length, ltb, not, true, ℕ, ◌≢◌,
     ◌++◌, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌∷◌, ◌≡◌, ◌&&◌, ◌||◌
@@ -23,7 +24,8 @@ from native.List use drop, drop-drop, get_or, length-append, take
 from Rattle.core.specs.Text.Str use in_lowercase
 from Rattle.exo_http_rt.contracts use parse-ParseError-Value, parse-Version-Value, parse-Limits-Value, parse-Framing-Value
 from Rattle.exo_http_rt.types use
-    Http10, Http11, Headers, RequestLine, BodyStart, HeaderLineTooLong, RequestLineTooLong, Length, Chunked
+    Http10, Http11, Headers, RequestLine, BodyStart, HeaderLineTooLong, RequestLineTooLong, Length, Chunked,
+    ChunkSize, ChunkData, ChunkEnd, Trailer, BadChunkSize
 use Rattle.exo_http_rt.types as types
 from Rattle.exo_http_rt.crate.proofs.Request use request_shift
 from std.List use append-nil, append_assoc
@@ -612,3 +614,252 @@ pub no_framing : (fields : List (List ℕ × List ℕ)) (v : parse-Version-Value
     → framing_t fields v ≡ Ok types.None
 unfolding framing_t framing
 no_framing fields v no_te no_cl = rw no_te (rw no_cl refl)
+
+-- ---- Chunked bodies
+
+hex_digit_high : (r : ℕ) → 48 ≤ hex_digit r
+hex_digit_high r = by_bool (ltb r 10) (λ low. rw low (omega)) (λ high. rw high (omega))
+
+-- No hex digit is a control byte, so a chunk-size line has no CR or LF.
+hex_no_low : (f n needle : ℕ) → n ≤ f → needle < 48 → find_byte (hex_digits n) needle ≡ None
+hex_no_low zero n needle room low =
+  let d : eqb (hex_digit (n % 16)) needle ≡ false = grind only (hex_digit_high (n % 16), low) in
+  rw (hex_small n (omega only room)) (rw (find_cons (hex_digit (n % 16)) [] needle) (rw d refl))
+hex_no_low (suc g) n needle room low =
+  by_bool (ltb n 16)
+    (λ small.
+      let d : eqb (hex_digit (n % 16)) needle ≡ false = grind only (hex_digit_high (n % 16), low) in
+      rw (hex_small n (grind only small)) (rw (find_cons (hex_digit (n % 16)) [] needle) (rw d refl)))
+    (λ big.
+      let wide : 16 ≤ n = grind only big in
+      let differs : hex_digit (n % 16) ≢ needle = λ same. omega only (hex_digit_high (n % 16), same, low) in
+      rw (hex_step n wide (omega only wide))
+        (find_miss_snoc (hex_digits (n / 16)) (hex_digit (n % 16)) needle
+          (hex_no_low g (n / 16) needle (omega only (room, wide)) low) differs))
+
+-- A chunk-size line written by `hex_digits` is read whole, within the 16-byte limit.
+chunk_line : (n : ℕ) (z : List ℕ) → n < 18446744073709551616
+    → line_of (hex_digits n ++ (13 ∷ (10 ∷ z))) max_chunk_line BadChunkSize ≡ Ok (Some (hex_digits n))
+chunk_line n z wide =
+  let sixteen : pow16 16 ≡ 18446744073709551616 = grind in
+  let len = hex_len n n 16 omega (omega only (wide, sixteen)) omega in
+  line_round_trip (hex_digits n) z max_chunk_line BadChunkSize
+    (hex_no_low n n 10 omega omega) (hex_no_low n n 13 omega omega) len.1
+
+chunk_size_back : (n : ℕ) → n < 18446744073709551616 → chunk_size_t (hex_digits n) ≡ Ok n
+unfolding chunk_size_t
+chunk_size_back n wide = rw (chunk_size_round_trip n wide) refl
+
+-- One step of each body state that a chunked body goes through.
+size_step : (k limit n : ℕ) (lim : parse-Limits-Value) (buf got line : List ℕ) (pos : ℕ)
+    → line_of (drop pos buf) max_chunk_line BadChunkSize ≡ Ok (Some line)
+    → chunk_size_t line ≡ Ok n → eqb n 0 ≡ false → ltb limit (length got + n) ≡ false
+    → body_from (suc k) lim limit Chunked buf pos ChunkSize got
+      ≡ body_from k lim limit Chunked buf (pos + length line + 2) (ChunkData n) got
+unfolding body_from
+size_step k limit n lim buf got line pos read sized nonzero room = rw (read, sized, nonzero, room) refl
+
+last_step : (k limit : ℕ) (lim : parse-Limits-Value) (buf got : List ℕ) (pos : ℕ)
+    → line_of (drop pos buf) max_chunk_line BadChunkSize ≡ Ok (Some (hex_digits 0))
+    → line_of (drop (pos + length (hex_digits 0) + 2) buf) lim.max_header_line HeaderLineTooLong ≡ Ok (Some [])
+    → body_from (suc (suc k)) lim limit Chunked buf pos ChunkSize got
+      ≡ Ok (Some (got, pos + length (hex_digits 0) + 2 + 0 + 2))
+unfolding body_from
+last_step k limit lim buf got pos read trailer =
+  rw (read, chunk_size_back 0 omega, trailer) refl
+
+data_step : (k limit r : ℕ) (lim : parse-Limits-Value) (buf got : List ℕ) (pos : ℕ)
+    → ltb (length (drop pos buf)) r ≡ false
+    → body_from (suc k) lim limit Chunked buf pos (ChunkData r) got
+      ≡ body_from k lim limit Chunked buf (pos + r) ChunkEnd (got ++ take r (drop pos buf))
+unfolding body_from
+data_step k limit r lim buf got pos long = rw long refl
+
+end_step : (k limit : ℕ) (lim : parse-Limits-Value) (buf got : List ℕ) (pos : ℕ)
+    → crlf_end (drop pos buf) ≡ 0
+    → body_from (suc k) lim limit Chunked buf pos ChunkEnd got
+      ≡ body_from k lim limit Chunked buf (pos + 2) ChunkSize got
+unfolding body_from
+end_step k limit lim buf got pos crlf = rw crlf refl
+
+drop_all : (xs z : List ℕ) → drop (length xs) (xs ++ z) ≡ z
+drop_all [] z = refl
+drop_all (x ∷ xs) z = drop_all xs z
+
+-- Skipping `a` more bytes of what is left.
+drop_on : (buf : List ℕ) (pos a : ℕ) → drop (pos + a) buf ≡ drop a (drop pos buf)
+drop_on buf pos a = ap (λ k. drop k buf) (omega) ∙ sym (drop-drop a pos buf)
+
+tail_shape : (c w r : List ℕ) → ((c ++ (13 ∷ (10 ∷ []))) ++ w) ++ r ≡ c ++ (13 ∷ (10 ∷ (w ++ r)))
+tail_shape [] w r = refl
+tail_shape (x ∷ xs) w r = ap (λ t. x ∷ t) (tail_shape xs w r)
+
+head_shape : (h c w r : List ℕ)
+    → ((((h ++ (13 ∷ (10 ∷ []))) ++ c) ++ (13 ∷ (10 ∷ []))) ++ w) ++ r
+      ≡ h ++ (13 ∷ (10 ∷ (c ++ (13 ∷ (10 ∷ (w ++ r))))))
+head_shape [] c w r = ap (λ t. 13 ∷ (10 ∷ t)) (tail_shape c w r)
+head_shape (x ∷ xs) c w r = ap (λ t. x ∷ t) (head_shape xs c w r)
+
+len_shape : (h c w : List ℕ)
+    → length ((((h ++ (13 ∷ (10 ∷ []))) ++ c) ++ (13 ∷ (10 ∷ []))) ++ w) ≡ length h + 2 + length c + 2 + length w
+len_shape h c w =
+  grind only (length-append (((h ++ (13 ∷ (10 ∷ []))) ++ c) ++ (13 ∷ (10 ∷ []))) w,
+    length-append ((h ++ (13 ∷ (10 ∷ []))) ++ c) (13 ∷ (10 ∷ [])),
+    length-append (h ++ (13 ∷ (10 ∷ []))) c, length-append h (13 ∷ (10 ∷ [])))
+
+-- From a chunk-size line on, the chunks and the last chunk read back as their data.
+chunks_back : (cs : List (List ℕ)) (k limit : ℕ) (lim : parse-Limits-Value) (buf rest got : List ℕ) (pos : ℕ)
+    → length (chunks_wire cs) ≤ k
+    → length got + length (chunks_data cs) ≤ limit → limit < 18446744073709551616
+    → drop pos buf ≡ chunks_wire cs ++ rest
+    → body_from k lim limit Chunked buf pos ChunkSize got
+      ≡ Ok (Some (got ++ chunks_data cs, pos + length (chunks_wire cs)))
+unfolding encode_chunk
+chunks_back [] k limit lim buf rest got pos fuel room wide at =
+  let zero_line : hex_digits 0 ≡ [ 0x30 ] = hex_small 0 omega in
+  let one : length (hex_digits 0) ≡ 1 = ap length zero_line in
+  let shaped : drop pos buf ≡ hex_digits 0 ++ (13 ∷ (10 ∷ (13 ∷ (10 ∷ rest)))) =
+    at ∙ ap (λ h. h ++ (13 ∷ (10 ∷ (13 ∷ (10 ∷ rest))))) (sym zero_line) in
+  let read : line_of (drop pos buf) max_chunk_line BadChunkSize ≡ Ok (Some (hex_digits 0)) =
+    subst (λ b. line_of b max_chunk_line BadChunkSize ≡ Ok (Some (hex_digits 0))) (sym shaped)
+      (chunk_line 0 (13 ∷ (10 ∷ rest)) omega) in
+  let after : drop (pos + (length (hex_digits 0) + 2)) buf ≡ 13 ∷ (10 ∷ rest) =
+    drop_on buf pos (length (hex_digits 0) + 2) ∙ ap (drop (length (hex_digits 0) + 2)) shaped
+      ∙ drop_line (hex_digits 0) (13 ∷ (10 ∷ rest)) in
+  let trailer : line_of (drop (pos + length (hex_digits 0) + 2) buf) lim.max_header_line HeaderLineTooLong
+      ≡ Ok (Some []) =
+    ap (λ j. line_of (drop j buf) lim.max_header_line HeaderLineTooLong) (omega)
+      ∙ ap (λ b. line_of b lim.max_header_line HeaderLineTooLong) after
+      ∙ line_round_trip [] rest lim.max_header_line HeaderLineTooLong refl refl (omega) in
+  let five : length (chunks_wire []) ≡ 5 = refl in
+  let ends : pos + length (hex_digits 0) + 2 + 0 + 2 ≡ pos + length (chunks_wire []) = omega only (one, five) in
+  let fuel_eq : k ≡ suc (suc (k - 2)) = omega only (fuel, five) in
+  subst (λ j. body_from j lim limit Chunked buf pos ChunkSize got
+      ≡ Ok (Some (got ++ chunks_data [], pos + length (chunks_wire [])))) (sym fuel_eq)
+    (last_step (k - 2) limit lim buf got pos read trailer
+      ∙ ap (λ e. Ok (Some (got, e))) ends
+      ∙ ap (λ g. Ok (Some (g, pos + length (chunks_wire [])))) (sym (append-nil got)))
+chunks_back (c ∷ cs) k limit lim buf rest got pos fuel room wide at =
+  by_bool (eqb (length c) 0)
+    (λ empty.
+      let none : c ≡ [] = empty_of_length c (grind only empty) in
+      let at0 : drop pos buf ≡ chunks_wire cs ++ rest =
+        subst (λ x. drop pos buf ≡ (encode_chunk x ++ chunks_wire cs) ++ rest) none at in
+      let fuel0 : length (chunks_wire cs) ≤ k =
+        subst (λ x. length (encode_chunk x ++ chunks_wire cs) ≤ k) none fuel in
+      let room0 : length got + length (chunks_data cs) ≤ limit =
+        subst (λ x. length got + length (x ++ chunks_data cs) ≤ limit) none room in
+      subst (λ x. body_from k lim limit Chunked buf pos ChunkSize got
+          ≡ Ok (Some (got ++ (x ++ chunks_data cs), pos + length (encode_chunk x ++ chunks_wire cs)))) (sym none)
+        (chunks_back cs k limit lim buf rest got pos fuel0 room0 wide at0))
+    (λ full.
+      let n = length c in
+      let w = chunks_wire cs in
+      let h = hex_digits n in
+      let sized : length (c ++ chunks_data cs) ≡ n + length (chunks_data cs) = length-append c (chunks_data cs) in
+      let wide_n : n < 18446744073709551616 = omega only (room, sized, wide) in
+      let enc : encode_chunk c ≡ ((h ++ (13 ∷ (10 ∷ []))) ++ c) ++ (13 ∷ (10 ∷ [])) = rw full refl in
+      let shaped : drop pos buf ≡ h ++ (13 ∷ (10 ∷ (c ++ (13 ∷ (10 ∷ (w ++ rest)))))) =
+        at ∙ ap (λ e. (e ++ w) ++ rest) enc ∙ head_shape h c w rest in
+      let wl : length (chunks_wire (c ∷ cs)) ≡ length h + 2 + n + 2 + length w =
+        ap (λ e. length (e ++ w)) enc ∙ len_shape h c w in
+      let fuel_eq : k ≡ suc (suc (suc (k - 3))) = omega only (fuel, wl, full) in
+      let read : line_of (drop pos buf) max_chunk_line BadChunkSize ≡ Ok (Some h) =
+        subst (λ b. line_of b max_chunk_line BadChunkSize ≡ Ok (Some h)) (sym shaped)
+          (chunk_line n (c ++ (13 ∷ (10 ∷ (w ++ rest)))) wide_n) in
+      let roomy : ltb limit (length got + n) ≡ false = grind only (room, sized) in
+      let p1 = pos + length h + 2 in
+      let at1 : drop p1 buf ≡ c ++ (13 ∷ (10 ∷ (w ++ rest))) =
+        ap (λ j. drop j buf) (omega) ∙ drop_on buf pos (length h + 2) ∙ ap (drop (length h + 2)) shaped
+          ∙ drop_line h (c ++ (13 ∷ (10 ∷ (w ++ rest)))) in
+      let long : ltb (length (drop p1 buf)) n ≡ false =
+        grind only (ap length at1, length-append c (13 ∷ (10 ∷ (w ++ rest)))) in
+      let taken : take n (drop p1 buf) ≡ c = ap (take n) at1 ∙ take_front c (13 ∷ (10 ∷ (w ++ rest))) in
+      let p2 = p1 + n in
+      let at2 : drop p2 buf ≡ 13 ∷ (10 ∷ (w ++ rest)) =
+        drop_on buf p1 n ∙ ap (drop n) at1 ∙ drop_all c (13 ∷ (10 ∷ (w ++ rest))) in
+      let crlf : crlf_end (drop p2 buf) ≡ 0 = rw at2 refl in
+      let p3 = p2 + 2 in
+      let at3 : drop p3 buf ≡ w ++ rest = drop_on buf p2 2 ∙ ap (drop 2) at2 in
+      let fuel3 : length w ≤ k - 3 = omega only (fuel, wl, full) in
+      let room3 : length (got ++ c) + length (chunks_data cs) ≤ limit =
+        grind only (room, sized, length-append got c) in
+      let ih = chunks_back cs (k - 3) limit lim buf rest (got ++ c) p3 fuel3 room3 wide at3 in
+      let ends : p3 + length w ≡ pos + length (chunks_wire (c ∷ cs)) = omega only wl in
+      subst (λ j. body_from j lim limit Chunked buf pos ChunkSize got
+          ≡ Ok (Some (got ++ (c ++ chunks_data cs), pos + length (chunks_wire (c ∷ cs))))) (sym fuel_eq)
+        (size_step (suc (suc (k - 3))) limit n lim buf got h pos read (chunk_size_back n wide_n) full roomy
+          ∙ data_step (suc (k - 3)) limit n lim buf got p1 long
+          ∙ end_step (k - 3) limit lim buf (got ++ take n (drop p1 buf)) p2 crlf
+          ∙ ap (λ g. body_from (k - 3) lim limit Chunked buf p3 ChunkSize (got ++ g)) taken
+          ∙ ih
+          ∙ ap (λ e. Ok (Some ((got ++ c) ++ chunks_data cs, e))) ends
+          ∙ ap (λ g. Ok (Some (g, pos + length (chunks_wire (c ∷ cs))))) (append_assoc got c (chunks_data cs))))
+
+-- A chunked body from its framing: the data of its chunks, and the position after it.
+body_back_chunked : (k limit : ℕ) (lim : parse-Limits-Value) (buf rest : List ℕ) (cs : List (List ℕ)) (p : ℕ)
+    → length (chunks_wire cs) ≤ k → length (chunks_data cs) ≤ limit → limit < 18446744073709551616
+    → drop p buf ≡ chunks_wire cs ++ rest
+    → body_from (suc k) lim limit Chunked buf p BodyStart [] ≡ Ok (Some (chunks_data cs, p + length (chunks_wire cs)))
+unfolding body_from
+body_back_chunked k limit lim buf rest cs p fuel room wide at =
+  chunks_back cs k limit lim buf rest [] p fuel (omega only room) wide at
+
+-- One `transfer-encoding: chunked` field (in any case) and no `content-length` frames a
+-- chunked body, from HTTP/1.1 on.
+pub chunked_frames : (fields : List (List ℕ × List ℕ)) (value : List ℕ)
+    → count_name fields transfer_encoding_name ≡ 1
+    → count_name fields content_length_name ≡ 0
+    → first_value fields transfer_encoding_name ≡ Some value
+    → list_eq (in_lowercase value) chunked_token ≡ true
+    → framing_t fields Http11 ≡ Ok Chunked
+unfolding framing_t framing
+chunked_frames fields value one_te no_cl first is_chunked = rw one_te (rw no_cl (rw first (rw is_chunked refl)))
+
+-- Serialize, then parse, a chunked request: the parser reads the chunks and the last chunk
+-- back as the data of the chunks, and takes exactly the request's bytes, whatever follows.
+-- A zero-length chunk in `cs` is not sent, so it reads back as nothing.
+pub request_round_trip_chunked : (m t : List ℕ) (fields : List (List ℕ × List ℕ))
+    (cs : List (List ℕ)) (rest : List ℕ) (lim : parse-Limits-Value) (limit : ℕ)
+    → token m ≡ true → request_target t ≡ true
+    → length (request_line_wire m t Http11) ≤ lim.max_request_line
+    → FieldsOk lim.max_header_line fields
+    → length fields ≤ lim.max_headers
+    → length (request_line_wire m t Http11) + 2 + length (fields_lines fields) + 2 ≤ lim.max_head_bytes
+    → framing_t fields Http11 ≡ Ok Chunked
+    → length (chunks_data cs) ≤ limit → limit < 18446744073709551616
+    → request (request_wire m t Http11 fields (chunks_wire cs) ++ rest) lim limit
+      ≡ Ok (Some (record { head = head_record m t Http11 fields Chunked; body = chunks_data cs },
+                  length (request_wire m t Http11 fields (chunks_wire cs))))
+unfolding request request_at
+request_round_trip_chunked m t fields cs rest lim limit good_m good_t rl_short ok room fit framed small wide =
+  let v = Http11 in
+  let body = chunks_wire cs in
+  let line = request_line_wire m t v in
+  let lines = fields_lines fields in
+  let input = request_wire m t v fields body ++ rest in
+  let tail = body ++ rest in
+  let shape : input ≡ line ++ (13 ∷ (10 ∷ (lines ++ (13 ∷ (10 ∷ tail))))) =
+    append_assoc line (13 ∷ (10 ∷ (lines ++ (13 ∷ (10 ∷ body))))) rest
+      ∙ ap (λ z. line ++ (13 ∷ (10 ∷ z))) (append_assoc lines (13 ∷ (10 ∷ body)) rest) in
+  let wire_len : length (request_wire m t v fields body) ≡ length line + 2 + length lines + 2 + length body =
+    length-append line (13 ∷ (10 ∷ (lines ++ (13 ∷ (10 ∷ body)))))
+      ∙ ap (λ k. length line + suc (suc k)) (length-append lines (13 ∷ (10 ∷ body))) ∙ omega in
+  let in_len : length input ≡ length (request_wire m t v fields body) + length rest =
+    length-append (request_wire m t v fields body) rest in
+  let head_end = 0 + length line + 2 + length lines + 2 in
+  let head : head_from (suc (length input - 0)) lim input 0 0 RequestLine [] [] Http11 []
+      ≡ Ok (Some (head_record m t v fields Chunked, head_end)) =
+    head_request (length input - 0) lim input tail 0 m t v fields Chunked good_m good_t rl_short ok
+      (omega only (in_len, wire_len, fl_len fields)) room fit shape framed in
+  let body_at : drop head_end input ≡ body ++ rest =
+    ap (λ k. drop k input) (omega) ∙ sym (drop-drop (length lines + 2) (length line + 2) input)
+      ∙ ap (λ z. drop (length lines + 2) (drop (length line + 2) z)) shape
+      ∙ ap (drop (length lines + 2)) (drop_line line (lines ++ (13 ∷ (10 ∷ tail))))
+      ∙ drop_line lines tail in
+  let fuel : length body ≤ body_measure input head_end BodyStart = omega only (in_len, wire_len) in
+  let got : body_from (suc (body_measure input head_end BodyStart)) lim limit Chunked input head_end BodyStart []
+      ≡ Ok (Some (chunks_data cs, head_end + length body)) =
+    body_back_chunked (body_measure input head_end BodyStart) limit lim input rest cs head_end fuel small wide body_at in
+  let ends : head_end + length body ≡ length (request_wire m t v fields body) = omega only wire_len in
+  rw head (rw got (ap (λ e. Ok (Some (record { head = head_record m t v fields Chunked; body = chunks_data cs }, e))) ends))

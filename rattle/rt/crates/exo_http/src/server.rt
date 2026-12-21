@@ -11,8 +11,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::parse::{Head, Limits, ParseError, Parser, Request, Version};
 use crate::policy::{Source, source_of};
 use crate::response::{
-    Body, Delimit, Event, EventStream, HeadOptions, LAST_CHUNK, Next, PING, Response, encode_chunk,
-    encode_event, encode_full, encode_head, http_date,
+    Body, Delimit, Event, EventStream, HeadOptions, Next, PING, Response, encode_chunk,
+    encode_event, encode_full, encode_head, http_date, last_chunk,
 };
 
 /// How the server holds its connections. `Config::contract()` gives contract 7.4's.
@@ -558,7 +558,7 @@ fn write_events<S: EventStream>(stream: &TcpStream, mut events: S, chunked: bool
                 if chunked { encode_chunk(PING, &mut out) } else { out.extend_from_slice(PING) }
             }
             Next::End => {
-                return if chunked { write_all(stream, LAST_CHUNK) } else { true };
+                return if chunked { write_all(stream, last_chunk()) } else { true };
             }
         }
         if !write_all(stream, &out) {

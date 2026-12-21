@@ -1,0 +1,325 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Date ⦃this_target : ThisTarget⦄ where
+
+-- `http_date` against the IMF-fixdate of specs/Date.antt. The calendar there counts
+-- year by year and month by month; the code uses Howard Hinnant's `civil_from_days`.
+-- `year_closed` gives the year count in closed form, and `omega` checks Hinnant's
+-- arithmetic against it.
+
+from Prim.Native.Nat use suc, zero, ◌/◌, ◌%◌
+from Rattle.core.specs.Lemmas.Traits.Cmp use by_bool
+from Rattle.exo_http_rt.crate.needs use
+    response-push_two-returns-goal, response-push_four-returns-goal,
+    response-civil_from_days-returns-goal, response-http_date-returns-goal
+from Rattle.exo_http_rt.specs use
+    leap_day, year_days, month_len, month_days, day_number, epoch_day, two_digits, four_digits, IsDate,
+    all, day_name, month_name, fixdate, week_day, clamp_time
+from Rattle.core.specs.Lemmas.Text.Characters use utf8_of_ascii
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
+from Rattle.core.specs.Text.Str use IsAscii
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from std.List use append_assoc
+from native.List use get_elem?
+from std.Path use ap, refl, sym, subst, ◌∙◌
+from RattleGenerated.Prelude use
+    ℕ, Bool, List, [], eqb, ltb, true, false, inl, inr, Some, ◌&&◌, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌++◌, ◌∷◌
+
+-- ---- Digits
+
+pub response-push_two-returns {𝓁} : response-push_two-returns-goal {𝓁}
+response-push_two-returns known =
+  known.push-2.ensures.value
+  ∙ ap (λ v. v ++ [ 48 + known.args.n % 10 ]) known.push.ensures.value
+  ∙ append_assoc known.args.out.old [ 48 + known.args.n / 10 % 10 ] [ 48 + known.args.n % 10 ]
+
+pub response-push_four-returns {𝓁} : response-push_four-returns-goal {𝓁}
+response-push_four-returns known =
+  known.push_two-2.ensures.value
+  ∙ ap (λ v. v ++ two_digits known.args.n) known.push_two.ensures.value
+  ∙ append_assoc known.args.out.old (two_digits (known.args.n / 100)) (two_digits known.args.n)
+
+-- ---- The calendar in closed form
+
+-- The leap day of year `y`, as the count of leap years up to `y` less those up to `y - 1`.
+pub leap_num : (y : ℕ) → 1 ≤ y
+    → leap_day y ≡ (y / 4 - (y - 1) / 4) - (y / 100 - (y - 1) / 100) + (y / 400 - (y - 1) / 400)
+leap_num y pos =
+  by_bool (eqb (y % 400) 0)
+    (λ q400.
+      let e400 : y % 400 ≡ 0 = grind only q400 in
+      let v : leap_day y ≡ 1 = rw q400 refl in
+      v ∙ omega only (pos, e400))
+    (λ q400.
+      let n400 : y % 400 ≢ 0 = grind only q400 in
+      by_bool (eqb (y % 100) 0)
+        (λ q100.
+          let e100 : y % 100 ≡ 0 = grind only q100 in
+          let v : leap_day y ≡ 0 = rw q400 (rw q100 refl) in
+          v ∙ omega only (pos, n400, e100))
+        (λ q100.
+          let n100 : y % 100 ≢ 0 = grind only q100 in
+          by_bool (eqb (y % 4) 0)
+            (λ q4.
+              let e4 : y % 4 ≡ 0 = grind only q4 in
+              let v : leap_day y ≡ 1 = rw q400 (rw q100 (rw q4 refl)) in
+              v ∙ omega only (pos, n400, n100, e4))
+            (λ q4.
+              let n4 : y % 4 ≢ 0 = grind only q4 in
+              let v : leap_day y ≡ 0 = rw q400 (rw q100 (rw q4 refl)) in
+              v ∙ omega only (pos, n400, n100, n4))))
+
+-- The days of years 1 to `n`: 365 each, and one more for each leap year.
+pub year_closed : (n : ℕ) → year_days n ≡ 365 * n + n / 4 - n / 100 + n / 400
+unfolding year_days
+year_closed zero = refl
+year_closed (suc n) =
+  let ih : year_days n ≡ 365 * n + n / 4 - n / 100 + n / 400 = year_closed n in
+  let step : year_days (suc n) ≡ year_days n + 365 + leap_day (suc n) = refl in
+  let lp = leap_num (suc n) (omega) in
+  omega only (ih, step, lp)
+
+pub epoch : epoch_day ≡ 719162
+unfolding month_days
+epoch =
+  let years : year_days 1969 ≡ 365 * 1969 + 1969 / 4 - 1969 / 100 + 1969 / 400 = year_closed 1969 in
+  let months : month_days 1970 0 ≡ 0 = refl in
+  omega only (years, months)
+
+-- ---- Months, counted from March as Hinnant does
+
+-- A fact of each month index below ten, from its ten cases.
+ten_cases : (P : ℕ → Type 0) (k : ℕ) → k < 10
+    → P 0 → P 1 → P 2 → P 3 → P 4 → P 5 → P 6 → P 7 → P 8 → P 9 → P k
+ten_cases P zero _ p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 = p0
+ten_cases P (suc zero) _ p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 = p1
+ten_cases P (suc (suc zero)) _ p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 = p2
+ten_cases P (suc (suc (suc zero))) _ p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 = p3
+ten_cases P (suc (suc (suc (suc zero)))) _ p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 = p4
+ten_cases P (suc (suc (suc (suc (suc zero))))) _ p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 = p5
+ten_cases P (suc (suc (suc (suc (suc (suc zero)))))) _ p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 = p6
+ten_cases P (suc (suc (suc (suc (suc (suc (suc zero))))))) _ p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 = p7
+ten_cases P (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))) _ p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 = p8
+ten_cases P (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))) _ p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 = p9
+ten_cases P (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc k)))))))))) small p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 =
+  absurd (omega only small)
+
+-- Month `k + 3` (March for 0): the days before it, and its own.
+abbrev MarchMonth : ℕ → ℕ → Type 0
+MarchMonth y k =
+  (month_days y (k + 2) ≡ 59 + leap_day y + (153 * k + 2) / 5)
+  × (month_len y (k + 3) ≡ (153 * (k + 1) + 2) / 5 - (153 * k + 2) / 5)
+
+pub march_month : (y k : ℕ) → k < 10 → MarchMonth y k
+unfolding month_days
+march_month y k small =
+  ten_cases (MarchMonth y) k small
+    (omega, refl) (omega, refl) (omega, refl) (omega, refl) (omega, refl)
+    (omega, refl) (omega, refl) (omega, refl) (omega, refl) (omega, refl)
+
+-- ---- Hinnant's arithmetic
+
+-- The steps of `civil_from_days`, before its last branch.
+abbrev Steps : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+Steps days z era doe yoe doy mp day =
+  (days ≤ 2932896) × (z ≡ days + 719468) × (era ≡ z / 146097) × (doe ≡ z % 146097)
+  × (yoe ≡ (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365)
+  × (doy ≡ doe - (365 * yoe + yoe / 4 - yoe / 100))
+  × (mp ≡ (5 * doy + 2) / 153) × (day ≡ doy - (153 * mp + 2) / 5 + 1)
+
+abbrev Civil : ℕ → ℕ → ℕ → ℕ → Type 0
+Civil days y m d = IsDate y m d × (day_number y m d ≡ epoch_day + days)
+
+-- March to December: the year of the era's March-based year.
+civil_march : (days z era doe yoe doy mp day : ℕ) → Steps days z era doe yoe doy mp day → mp < 10
+    → Civil days (yoe + era * 400) (mp + 3) day
+civil_march days z era doe yoe doy mp day s early =
+  let pos : 1 ≤ yoe + era * 400 = omega only (s.0, s.1, s.2, s.3, s.4) in
+  let top : yoe + era * 400 ≤ 9999 = omega only (s.0, s.1, s.2, s.3, s.4) in
+  let mm : MarchMonth (yoe + era * 400) mp = march_month (yoe + era * 400) mp early in
+  let lp = leap_num (yoe + era * 400) pos in
+  let yd = year_closed (yoe + era * 400 - 1) in
+  let shift : mp + 3 - 1 ≡ mp + 2 = omega in
+  let md : month_days (yoe + era * 400) (mp + 3 - 1) ≡ 59 + leap_day (yoe + era * 400) + (153 * mp + 2) / 5 =
+    ap (month_days (yoe + era * 400)) shift ∙ mm.0 in
+  let fits : day ≤ month_len (yoe + era * 400) (mp + 3) =
+    omega only (mm.1, s.6, s.7) in
+  ((pos, top, omega, omega only early, omega only s.7, fits),
+   omega only (yd, md, lp, epoch, s.0, s.1, s.2, s.3, s.4, s.5, s.6, s.7))
+
+-- January and February: the next year.
+civil_winter : (days z era doe yoe doy mp day : ℕ) → Steps days z era doe yoe doy mp day → 10 ≤ mp
+    → Civil days (yoe + era * 400 + 1) (mp - 9) day
+unfolding month_days
+civil_winter days z era doe yoe doy mp day s late =
+  let pos : 1 ≤ yoe + era * 400 + 1 = omega in
+  let top : yoe + era * 400 + 1 ≤ 9999 = omega only (s.0, s.1, s.2, s.3, s.4, s.5, s.6, late) in
+  let most : mp ≤ 11 = omega only (s.1, s.2, s.3, s.4, s.5, s.6) in
+  let lp = leap_num (yoe + era * 400 + 1) pos in
+  let yd = year_closed (yoe + era * 400 + 1 - 1) in
+  by_bool (eqb mp 10)
+    (λ q.
+      let e : mp ≡ 10 = grind only q in
+      let at_m : mp - 9 - 1 ≡ 0 = omega only e in
+      let at_l : mp - 9 ≡ 1 = omega only e in
+      let md : month_days (yoe + era * 400 + 1) (mp - 9 - 1) ≡ 0 =
+        ap (month_days (yoe + era * 400 + 1)) at_m in
+      let ml : month_len (yoe + era * 400 + 1) (mp - 9) ≡ 31 =
+        ap (month_len (yoe + era * 400 + 1)) at_l in
+      ((pos, top, omega only e, omega only e, omega only s.7, omega only (ml, e, s.6, s.7)),
+       omega only (yd, md, epoch, e, s.0, s.1, s.2, s.3, s.4, s.5, s.6, s.7)))
+    (λ q.
+      let n : mp ≢ 10 = grind only q in
+      let e : mp ≡ 11 = omega only (n, late, most) in
+      let at_m : mp - 9 - 1 ≡ 1 = omega only e in
+      let at_l : mp - 9 ≡ 2 = omega only e in
+      let md : month_days (yoe + era * 400 + 1) (mp - 9 - 1) ≡ 31 =
+        ap (month_days (yoe + era * 400 + 1)) at_m in
+      let ml : month_len (yoe + era * 400 + 1) (mp - 9) ≡ 28 + leap_day (yoe + era * 400 + 1) =
+        ap (month_len (yoe + era * 400 + 1)) at_l in
+      ((pos, top, omega only e, omega only e, omega only s.7,
+        omega only (ml, lp, e, s.1, s.2, s.3, s.4, s.5, s.6, s.7)),
+       omega only (yd, md, epoch, e, s.0, s.1, s.2, s.3, s.4, s.5, s.6, s.7)))
+
+pub response-civil_from_days-returns {𝓁} : response-civil_from_days-returns-goal {𝓁}
+response-civil_from_days-returns known =
+  let s : Steps known.args.days known.z.result known.era.result known.doe.result known.yoe.result
+      known.doy.result known.mp.result known.day.result =
+    (known.requires, known.z.is, known.era.is, known.doe.is, known.yoe.is, known.doy.is, known.mp.is,
+     known.day.is) in
+  elim known.if-mp-lt10.branch [
+    | inl way ↦
+        rw way.value-is (civil_march known.args.days known.z.result known.era.result known.doe.result
+          known.yoe.result known.doy.result known.mp.result known.day.result s way.if-mp-lt10.is)
+    | inr way ↦
+        rw way.value-is (civil_winter known.args.days known.z.result known.era.result known.doe.result
+          known.yoe.result known.doy.result known.mp.result known.day.result s way.if-mp-lt10.is)
+  ]
+
+-- ---- The text is ASCII, so `String::from_utf8` takes it
+
+abbrev small_byte : ℕ → Bool
+small_byte b = ltb b 128
+
+ascii_of_small : (bytes : List ℕ) → all small_byte bytes ≡ true → IsAscii bytes
+ascii_of_small [] _ i _ below _ = absurd (grind only below)
+ascii_of_small (b ∷ bs) holds zero byte _ found =
+  let head : b ≡ byte = grind only found in
+  let yes_b : ltb b 128 ≡ true = grind only holds in
+  let under : b < 128 = grind only yes_b in
+  subst (λ k. k < 128) head under
+ascii_of_small (b ∷ bs) holds (suc i) byte below found =
+  let rest : all small_byte bs ≡ true = grind only holds in
+  let later : get_elem? bs i ≡ Some byte = grind only found in
+  ascii_of_small bs rest i byte (omega only below) later
+
+both_at : (a b : List ℕ) → all small_byte a ≡ true → all small_byte b ≡ true → all small_byte (a ++ b) ≡ true
+both_at [] b _ hb = hb
+both_at (x ∷ xs) b ha hb =
+  let hx : ltb x 128 ≡ true = grind only ha in
+  let hxs : all small_byte xs ≡ true = grind only ha in
+  let tail : all small_byte (xs ++ b) ≡ true = both_at xs b hxs hb in
+  grind only (hx, tail)
+
+both : {a b : List ℕ} → all small_byte a ≡ true → all small_byte b ≡ true → all small_byte (a ++ b) ≡ true
+both {a} {b} ha hb = both_at a b ha hb
+
+two_small : (n : ℕ) → all small_byte (two_digits n) ≡ true
+two_small n =
+  let high_n : 48 + n / 10 % 10 < 128 = omega in
+  let low_n : 48 + n % 10 < 128 = omega in
+  let high : ltb (48 + n / 10 % 10) 128 ≡ true = grind only high_n in
+  let low : ltb (48 + n % 10) 128 ≡ true = grind only low_n in
+  grind only (high, low)
+
+four_small : (n : ℕ) → all small_byte (four_digits n) ≡ true
+four_small n = both_at (two_digits (n / 100)) (two_digits n) (two_small (n / 100)) (two_small n)
+
+day_small : (k : ℕ) → all small_byte (day_name k) ≡ true
+day_small k = grind
+
+month_small : (m : ℕ) → all small_byte (month_name m) ≡ true
+month_small m = grind
+
+fixdate_small : (wd y m d s : ℕ) → all small_byte (fixdate wd y m d s) ≡ true
+fixdate_small wd y m d s =
+  let p1 : all small_byte (day_name wd ++ (44 ∷ 32 ∷ [])) ≡ true =
+    both_at (day_name wd) (44 ∷ 32 ∷ []) (day_small wd) refl in
+  let p2 : all small_byte (day_name wd ++ (44 ∷ 32 ∷ []) ++ two_digits d) ≡ true =
+    both_at (day_name wd ++ (44 ∷ 32 ∷ [])) (two_digits d) p1 (two_small d) in
+  let p3 : all small_byte (day_name wd ++ (44 ∷ 32 ∷ []) ++ two_digits d ++ (32 ∷ [])) ≡ true =
+    both_at (day_name wd ++ (44 ∷ 32 ∷ []) ++ two_digits d) (32 ∷ []) p2 (refl) in
+  let p4 : all small_byte (day_name wd ++ (44 ∷ 32 ∷ []) ++ two_digits d ++ (32 ∷ []) ++ month_name m) ≡ true =
+    both_at (day_name wd ++ (44 ∷ 32 ∷ []) ++ two_digits d ++ (32 ∷ [])) (month_name m) p3 (month_small m) in
+  let p5 : all small_byte (day_name wd ++ (44 ∷ 32 ∷ []) ++ two_digits d ++ (32 ∷ []) ++ month_name m ++ (32 ∷ [])) ≡ true =
+    both_at (day_name wd ++ (44 ∷ 32 ∷ []) ++ two_digits d ++ (32 ∷ []) ++ month_name m) (32 ∷ []) p4 (refl) in
+  let p6 : all small_byte (day_name wd ++ (44 ∷ 32 ∷ []) ++ two_digits d ++ (32 ∷ []) ++ month_name m ++ (32 ∷ []) ++ four_digits y) ≡ true =
+    both_at (day_name wd ++ (44 ∷ 32 ∷ []) ++ two_digits d ++ (32 ∷ []) ++ month_name m ++ (32 ∷ [])) (four_digits y) p5 (four_small y) in
+  let p7 : all small_byte (day_name wd ++ (44 ∷ 32 ∷ []) ++ two_digits d ++ (32 ∷ []) ++ month_name m ++ (32 ∷ []) ++ four_digits y ++ (32 ∷ [])) ≡ true =
+    both_at (day_name wd ++ (44 ∷ 32 ∷ []) ++ two_digits d ++ (32 ∷ []) ++ month_name m ++ (32 ∷ []) ++ four_digits y) (32 ∷ []) p6 (refl) in
+  let p8 : all small_byte (day_name wd ++ (44 ∷ 32 ∷ []) ++ two_digits d ++ (32 ∷ []) ++ month_name m ++ (32 ∷ []) ++ four_digits y ++ (32 ∷ []) ++ two_digits (s / 3600)) ≡ true =
+    both_at (day_name wd ++ (44 ∷ 32 ∷ []) ++ two_digits d ++ (32 ∷ []) ++ month_name m ++ (32 ∷ []) ++ four_digits y ++ (32 ∷ [])) (two_digits (s / 3600)) p7 (two_small (s / 3600)) in
+  let p9 : all small_byte (day_name wd ++ (44 ∷ 32 ∷ []) ++ two_digits d ++ (32 ∷ []) ++ month_name m ++ (32 ∷ []) ++ four_digits y ++ (32 ∷ []) ++ two_digits (s / 3600) ++ (58 ∷ [])) ≡ true =
+    both_at (day_name wd ++ (44 ∷ 32 ∷ []) ++ two_digits d ++ (32 ∷ []) ++ month_name m ++ (32 ∷ []) ++ four_digits y ++ (32 ∷ []) ++ two_digits (s / 3600)) (58 ∷ []) p8 (refl) in
+  let p10 : all small_byte (day_name wd ++ (44 ∷ 32 ∷ []) ++ two_digits d ++ (32 ∷ []) ++ month_name m ++ (32 ∷ []) ++ four_digits y ++ (32 ∷ []) ++ two_digits (s / 3600) ++ (58 ∷ []) ++ two_digits (s % 3600 / 60)) ≡ true =
+    both_at (day_name wd ++ (44 ∷ 32 ∷ []) ++ two_digits d ++ (32 ∷ []) ++ month_name m ++ (32 ∷ []) ++ four_digits y ++ (32 ∷ []) ++ two_digits (s / 3600) ++ (58 ∷ [])) (two_digits (s % 3600 / 60)) p9 (two_small (s % 3600 / 60)) in
+  let p11 : all small_byte (day_name wd ++ (44 ∷ 32 ∷ []) ++ two_digits d ++ (32 ∷ []) ++ month_name m ++ (32 ∷ []) ++ four_digits y ++ (32 ∷ []) ++ two_digits (s / 3600) ++ (58 ∷ []) ++ two_digits (s % 3600 / 60) ++ (58 ∷ [])) ≡ true =
+    both_at (day_name wd ++ (44 ∷ 32 ∷ []) ++ two_digits d ++ (32 ∷ []) ++ month_name m ++ (32 ∷ []) ++ four_digits y ++ (32 ∷ []) ++ two_digits (s / 3600) ++ (58 ∷ []) ++ two_digits (s % 3600 / 60)) (58 ∷ []) p10 (refl) in
+  let p12 : all small_byte (day_name wd ++ (44 ∷ 32 ∷ []) ++ two_digits d ++ (32 ∷ []) ++ month_name m ++ (32 ∷ []) ++ four_digits y ++ (32 ∷ []) ++ two_digits (s / 3600) ++ (58 ∷ []) ++ two_digits (s % 3600 / 60) ++ (58 ∷ []) ++ two_digits (s % 60)) ≡ true =
+    both_at (day_name wd ++ (44 ∷ 32 ∷ []) ++ two_digits d ++ (32 ∷ []) ++ month_name m ++ (32 ∷ []) ++ four_digits y ++ (32 ∷ []) ++ two_digits (s / 3600) ++ (58 ∷ []) ++ two_digits (s % 3600 / 60) ++ (58 ∷ [])) (two_digits (s % 60)) p11 (two_small (s % 60)) in
+  let p13 : all small_byte (day_name wd ++ (44 ∷ 32 ∷ []) ++ two_digits d ++ (32 ∷ []) ++ month_name m ++ (32 ∷ []) ++ four_digits y ++ (32 ∷ []) ++ two_digits (s / 3600) ++ (58 ∷ []) ++ two_digits (s % 3600 / 60) ++ (58 ∷ []) ++ two_digits (s % 60) ++ (32 ∷ 71 ∷ 77 ∷ 84 ∷ [])) ≡ true =
+    both_at (day_name wd ++ (44 ∷ 32 ∷ []) ++ two_digits d ++ (32 ∷ []) ++ month_name m ++ (32 ∷ []) ++ four_digits y ++ (32 ∷ []) ++ two_digits (s / 3600) ++ (58 ∷ []) ++ two_digits (s % 3600 / 60) ++ (58 ∷ []) ++ two_digits (s % 60)) (32 ∷ 71 ∷ 77 ∷ 84 ∷ []) p12 (refl) in
+  p13
+
+-- ---- `http_date`
+
+pub response-http_date-returns {𝓁} : response-http_date-returns-goal {𝓁}
+response-http_date-returns known =
+  let u = known.args.unix_seconds in
+  let t = clamp_time u in
+  let clamp : known.if-unix_seconds-gt253402300799.seconds ≡ t =
+    elim known.if-unix_seconds-gt253402300799.branch [
+      | inl way ↦
+          let big : ltb 253402300799 u ≡ true = grind only way.if-unix_seconds-gt253402300799.is in
+          let c : clamp_time u ≡ 253402300799 = rw big refl in
+          way.seconds-is ∙ sym c
+      | inr way ↦
+          let small : ltb 253402300799 u ≡ false = grind only way.if-unix_seconds-gt253402300799.is in
+          let c : clamp_time u ≡ u = rw small refl in
+          way.seconds-is ∙ sym c
+    ] in
+  let days_t : known.days.result ≡ t / 86400 = known.days.is ∙ ap (λ x. x / 86400) clamp in
+  let in_day_t : known.in_day.result ≡ t % 86400 = known.in_day.is ∙ ap (λ x. x % 86400) clamp in
+  let r = known.civil_from_days-year.result in
+  let civ = known.civil_from_days-year.ensures.value in
+  let bytes = known.borrow-extend_from_slice-4.new in
+  let e1 : known.borrow-extend_from_slice.new ≡ known.with_capacity-out.result ++ known.day_name.result.now =
+    equal_appends known.extend_from_slice.ensures.value in
+  let e2 : known.borrow-extend_from_slice-2.new ≡ known.borrow-extend_from_slice.new ++ (44 ∷ 32 ∷ []) =
+    equal_appends known.extend_from_slice-2.ensures.value in
+  let e3 : known.borrow-extend_from_slice-3.new ≡ known.borrow-push.new ++ known.month_name.result.now =
+    equal_appends known.extend_from_slice-3.ensures.value in
+  let e4 : bytes ≡ known.borrow-push_two-4.new ++ (32 ∷ 71 ∷ 77 ∷ 84 ∷ []) =
+    equal_appends known.extend_from_slice-4.ensures.value in
+  let wrote : bytes ≡ fixdate ((t / 86400 + 4) % 7) r.0 r.1 r.2 (t % 86400) =
+    grind (e1, e2, e3, e4,
+      known.with_capacity-out.ensures.value, known.day_name.ensures.value, known.month_name.ensures.value,
+      known.push_two.ensures.value, known.push_two-2.ensures.value, known.push_two-3.ensures.value,
+      known.push_two-4.ensures.value, known.push_four.ensures.value,
+      known.push.ensures.value, known.push-2.ensures.value, known.push-3.ensures.value,
+      known.push-4.ensures.value, known.push-5.ensures.value, days_t, in_day_t) in
+  let ascii : all small_byte bytes ≡ true =
+    subst (λ b. all small_byte b ≡ true) (sym wrote)
+      (fixdate_small ((t / 86400 + 4) % 7) r.0 r.1 r.2 (t % 86400)) in
+  -- 1970-01-01 was a Thursday: day 719162 from a Monday.
+  let named : (t / 86400 + 4) % 7 ≡ week_day (day_number r.0 r.1 r.2) =
+    omega only (civ.1, days_t, epoch) in
+  let utf8 : IsUtf8 bytes = utf8_of_ascii bytes (ascii_of_small bytes ascii) in
+  elim known.match-from_utf8.branch [
+    | inl way ↦
+        let text : way.in-Ok.field-0 ≡ bytes = grind (known.from_utf8.ensures.value, way.in-Ok.is) in
+        (r.0, r.1, r.2, civ.0, civ.1 ∙ ap (λ k. epoch_day + k) days_t, way.value-2-is ∙ text ∙ wrote
+          ∙ ap (λ w. fixdate w r.0 r.1 r.2 (t % 86400)) named)
+    | inr way ↦
+        let refused : ¬ (IsUtf8 bytes) = grind (known.from_utf8.ensures.value, way.in-Err.is) in
+        absurd (refused utf8)
+  ]

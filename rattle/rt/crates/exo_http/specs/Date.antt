@@ -1,0 +1,107 @@
+-- The `Date` field's IMF-fixdate, RFC 9110 section 5.6.7, on the proleptic Gregorian
+-- calendar in UTC:
+--
+--   IMF-fixdate  = day-name "," SP date1 SP time-of-day SP GMT
+--   date1        = day SP month SP year      ; day 2DIGIT, year 4DIGIT
+--   time-of-day  = hour ":" minute ":" second ; each 2DIGIT
+--
+-- for example `Sun, 06 Nov 1994 08:49:37 GMT`. The calendar here counts days one year
+-- and one month at a time, apart from the code's arithmetic (Howard Hinnant's
+-- `civil_from_days`), which the proofs show agrees with it.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌
+from RattleGenerated.Prelude use List, [], cond, eqb, ltb, ◌++◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌||◌
+
+-- ---- The calendar
+
+-- 1 in a leap year, else 0: every fourth year, except every hundredth, except every
+-- four hundredth.
+abbrev pub leap_day : ℕ → ℕ
+leap_day y = cond (eqb (y % 400) 0) 1 (cond (eqb (y % 100) 0) 0 (cond (eqb (y % 4) 0) 1 0))
+
+-- The days of years 1 to `n`.
+unfoldable pub year_days : ℕ → ℕ
+year_days zero = 0
+year_days (suc n) = year_days n + 365 + leap_day (suc n)
+
+-- The days of month `m` (1 for January) of year `y`.
+abbrev pub month_len : ℕ → ℕ → ℕ
+month_len y m =
+  cond (eqb m 2) (28 + leap_day y)
+    (cond (eqb m 4 || eqb m 6 || eqb m 9 || eqb m 11) 30 31)
+
+-- The days of months 1 to `m` of year `y`.
+unfoldable pub month_days : ℕ → ℕ → ℕ
+month_days y zero = 0
+month_days y (suc m) = month_days y m + month_len y (suc m)
+
+-- A day of the calendar, written with a four-digit year.
+abbrev pub IsDate : ℕ → ℕ → ℕ → Type 0
+IsDate y m d = (1 ≤ y) × (y ≤ 9999) × (1 ≤ m) × (m ≤ 12) × (1 ≤ d) × (d ≤ month_len y m)
+
+-- The days before `y-m-d` since 0001-01-01.
+abbrev pub day_number : ℕ → ℕ → ℕ → ℕ
+day_number y m d = year_days (y - 1) + month_days y (m - 1) + (d - 1)
+
+-- 1970-01-01, the day Unix time starts.
+abbrev pub epoch_day : ℕ
+epoch_day = day_number 1970 1 1
+
+-- The latest second the crate writes, the last of 9999-12-31. Later times are written
+-- as that one.
+abbrev pub clamp_time : ℕ → ℕ
+clamp_time t = cond (ltb 253402300799 t) 253402300799 t
+
+-- ---- The text
+
+-- The week day of the day numbered `n` by `day_number`, as 0 for Sunday: 0001-01-01 of
+-- the proleptic Gregorian calendar was a Monday, and the week days go round in sevens.
+abbrev pub week_day : ℕ → ℕ
+week_day n = (n + 1) % 7
+
+abbrev pub day_name : ℕ → List ℕ
+day_name k =
+  cond (eqb k 0) (83 ∷ 117 ∷ 110 ∷ [])
+  (cond (eqb k 1) (77 ∷ 111 ∷ 110 ∷ [])
+  (cond (eqb k 2) (84 ∷ 117 ∷ 101 ∷ [])
+  (cond (eqb k 3) (87 ∷ 101 ∷ 100 ∷ [])
+  (cond (eqb k 4) (84 ∷ 104 ∷ 117 ∷ [])
+  (cond (eqb k 5) (70 ∷ 114 ∷ 105 ∷ [])
+  (83 ∷ 97 ∷ 116 ∷ []))))))
+
+-- `Jan` for 1 to `Dec` for 12.
+abbrev pub month_name : ℕ → List ℕ
+month_name m =
+  cond (eqb m 1) (74 ∷ 97 ∷ 110 ∷ [])
+  (cond (eqb m 2) (70 ∷ 101 ∷ 98 ∷ [])
+  (cond (eqb m 3) (77 ∷ 97 ∷ 114 ∷ [])
+  (cond (eqb m 4) (65 ∷ 112 ∷ 114 ∷ [])
+  (cond (eqb m 5) (77 ∷ 97 ∷ 121 ∷ [])
+  (cond (eqb m 6) (74 ∷ 117 ∷ 110 ∷ [])
+  (cond (eqb m 7) (74 ∷ 117 ∷ 108 ∷ [])
+  (cond (eqb m 8) (65 ∷ 117 ∷ 103 ∷ [])
+  (cond (eqb m 9) (83 ∷ 101 ∷ 112 ∷ [])
+  (cond (eqb m 10) (79 ∷ 99 ∷ 116 ∷ [])
+  (cond (eqb m 11) (78 ∷ 111 ∷ 118 ∷ [])
+  (68 ∷ 101 ∷ 99 ∷ [])))))))))))
+
+-- The last two decimal digits of `n`, and the last four.
+abbrev pub two_digits : ℕ → List ℕ
+two_digits n = (48 + n / 10 % 10) ∷ (48 + n % 10) ∷ []
+
+abbrev pub four_digits : ℕ → List ℕ
+four_digits n = two_digits (n / 100) ++ two_digits n
+
+-- `Sun, 06 Nov 1994 08:49:37 GMT` for the week day, the date, and the seconds into the day.
+abbrev pub fixdate : ℕ → ℕ → ℕ → ℕ → ℕ → List ℕ
+fixdate wd y m d s =
+  day_name wd ++ (44 ∷ 32 ∷ []) ++ two_digits d ++ (32 ∷ []) ++ month_name m ++ (32 ∷ [])
+    ++ four_digits y ++ (32 ∷ []) ++ two_digits (s / 3600) ++ (58 ∷ []) ++ two_digits (s % 3600 / 60)
+    ++ (58 ∷ []) ++ two_digits (s % 60) ++ (32 ∷ 71 ∷ 77 ∷ 84 ∷ [])
+
+-- `bytes` is the IMF-fixdate of the time `t`, in seconds since 1970-01-01 00:00:00 UTC.
+abbrev pub IsFixdate : ℕ → List ℕ → Type 0
+IsFixdate t bytes =
+  (y : ℕ) × (m : ℕ) × (d : ℕ) × IsDate y m d
+    × (day_number y m d ≡ epoch_day + t / 86400)
+    × (bytes ≡ fixdate (week_day (day_number y m d)) y m d (t % 86400))

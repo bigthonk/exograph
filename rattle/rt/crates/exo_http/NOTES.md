@@ -82,9 +82,36 @@ the `#[test]` functions.
   `event_wire`. A line break in the data (CRLF, CR or LF) starts a new `data: ` line, and
   an `event` or `id` value holding CR, LF or NUL is left out.
 - Policy: `parse_port`, `all_host` and `all_ipv6` are proved against `port`, `host_byte`
-  and `ipv6_byte`. The host match of `names_allowed_host` is a private `allows`, proved
-  against `allowed_by`. `refused_host_or_origin` promises `Some Origin` only when an
-  `Origin` field is present, and `None` only with no `Origin` and exactly one `Host`.
+  and `ipv6_byte`. `split_authority` is proved equal to `split_t` (an IP literal in
+  brackets, or a name split at its first colon, lower-cased, with a port of one or more
+  digits, leading zeros allowed, at most 65535). `split_t` states the twin's reading of
+  `host [ ":" port ]` rather than RFC 3986's grammar: a registered name is letters,
+  digits, `-` and `.` only, narrower than `reg-name`; a bracketed IP literal is any hex
+  digits, colons and dots with a colon, looser than `IPv6address`, and `IPvFuture` is not
+  read. Either way the host must still equal an allowed one. `names_allowed_host` is proved
+  equal to `names_allowed` (`split_t`, then `allowed_by`). `refused_host_or_origin` is
+  proved equal to `refusal_t`: `Some Origin` when an `Origin` field is present, else
+  `None` exactly when there is one `Host` field, its value is text that names one of
+  `hosts`, and the target's authority, if it is in absolute form, names one of `hosts`
+  too. That is the check against DNS rebinding.
+  `target_authority` (after the first `://`, up to the first `/` or `?`) is proved
+  against the spec of the same name.
+- `bearer` is proved equal to `bearer_t`: the one `Authorization` field, when its value is
+  text, split at its first space; the scheme is `Bearer` in any case and the token is the
+  rest with OWS trimmed, not empty (RFC 6750 section 2.1, RFC 9110 section 11.1).
+  `ascii_text` promises `None` exactly when a byte is not text (tab or `0x20`..`0x7e`),
+  and the same bytes otherwise.
+- `http_date` is proved to write the IMF-fixdate of RFC 9110 section 5.6.7
+  (`specs/Date.antt`, `IsFixdate`): the date `y-m-d` it writes is a real date whose day
+  number, counted one year and one month at a time from 0001-01-01, is 1970-01-01's plus
+  the whole days of the clamped time, with `hh:mm:ss` from the same time and the week day
+  from the day number (0001-01-01 was a Monday).
+  The code's arithmetic is Howard Hinnant's `civil_from_days`, proved against that
+  calendar in `proofs/Date.antt` for every day up to 9999-12-31; later times are written
+  as the last second of 9999.
+- `source_of` is proved equal to `source_t` (an IPv4-mapped IPv6 address counts as IPv4,
+  any other IPv6 address as its first four segments), and `Source::name` writes
+  `v4_name` (dotted decimal) or `v6_name` (four lower-case hex segments, then `::/64`).
 - Round trips in `proofs/RoundTrip.antt` check the parse twins against the serialize
   twins, apart from the code: `decimal (decimal_digits n) ≡ Some n` and
   `chunk_size (hex_digits n) ≡ Ok n` for every `u64`; `scan_line` and `line_of` on a line
@@ -97,6 +124,15 @@ the `#[test]` functions.
   (`framing_t fields v ≡ Ok f`); `content_length_frames` discharges it for one
   `content-length` field holding `decimal_digits n` and no `transfer-encoding`, through
   the decimal round trip, and `no_framing` for neither field.
+- `request_round_trip_chunked` does the same for a chunked HTTP/1.1 body: the chunks
+  `cs`, written as `chunks_wire cs` (each chunk by `encode_chunk`, then `last_chunk`),
+  read back as their data `chunks_data cs`, within the body limit, and the parser takes
+  exactly the request's bytes. A zero-length chunk is not sent, so it reads back as
+  nothing. `chunked_frames` discharges its framing premise for one `transfer-encoding`
+  field whose value is `chunked` in any case and no `content-length`. The last chunk,
+  `0` CRLF then the CRLF of an empty trailer section, is the spec `last_chunk`; the
+  server writes it through `last_chunk()`, whose contract is that spec, and the public
+  `LAST_CHUNK` constant holds the same bytes.
 - The buffer and cursor live in a private `Input` (`buf`, `pos`, `scanned`, with the ghost
   invariant `pos ≤ length buf`). `Input::take_line` is proved equal to `line_of` on the
   rest of the buffer, whatever `scanned` is (the `fresh` invariant above). `take_head_line`
@@ -177,6 +213,10 @@ the ways its header lists, and looser in these, which the differential tests pin
   `refused_host_or_origin` refuses a head without exactly one allowed `Host`, and a
   handler that calls it from `admit` gets the RFC's behaviour; a handler that skips it
   sees requests with no `Host`.
+- For an absolute-form target, RFC 9112 section 3.2.2 says a server must ignore `Host`
+  and use the target's authority. `refused_host_or_origin` (`refusal_t`) requires both
+  the `Host` field and the target's authority to name an allowed host, as the twin does.
+  That is stricter: no request passes that the RFC's reading would refuse.
 - An unknown transfer coding (`gzip`, or `gzip, chunked`) is `BadTransferEncoding`,
   answered with 400. RFC 9112 section 6.1 says a server should answer 501. The twin
   answers 400 too.
@@ -218,6 +258,11 @@ the ways its header lists, and looser in these, which the differential tests pin
   every count. When the skipped prefix holds no LF, that answer is the RFC 9112 line.
 - `Parser`'s derived `Debug` shows the buffer and cursor nested as
   `input: Input { buf, pos, scanned }`.
+- `bearer`, `split_authority` and `refused_host_or_origin` work on bytes (`find_byte`,
+  `trim_ows`, `path_start`) where the twin uses `str::find`, `str::trim` and
+  `Head::authority`. The answers are the same: the bearer value is checked to be text
+  first, so the only white space `trim` could remove is the space and tab that
+  `trim_ows` removes, and every byte the authority checks accept is ASCII.
 - `ascii_string` uses `to_owned` where the twin uses `to_string`. Both copy the same
   ASCII bytes.
 - The head-size check compares the line with the room left
@@ -228,24 +273,16 @@ the ways its header lists, and looser in these, which the differential tests pin
 
 ## Open goals
 
-- `request_round_trip` covers no chunked body. A chunked round trip would need a
-  chunk serializer twin for the request side, and `chunk_size_round_trip` is its leaf.
-- The constant `LAST_CHUNK` is not tied to a spec. It is the five bytes `0\r\n\r\n`,
-  and the server tests check the chunked bodies that end with it.
-- `refused_host_or_origin`'s `None` does not yet promise that the `Host` value, and the
-  authority of an absolute-form target, name one of `hosts`. That is the check against
-  DNS rebinding; it needs a contract on `split_authority`, so it rests on the
-  differential and server tests for now.
-- `http_date`, `bearer`, `split_authority`, `hosts_served`, `AllowedHost::authority`,
-  `source_of` and `Source::name` are total and compared with the twin by the
-  differential tests, without functional contracts. `bearer` and `split_authority` use
-  the library's `str` search and trim, whose specs are stated over UTF-8 patterns; tying
-  them to byte twins is left. `names_allowed_host` is proved only through `allows`: its
-  contract does not restate `split_authority`.
+- `hosts_served`, `AllowedHost::authority`, `AllowedHost::parse` and `AllowedHost::ip`
+  are total and compared with the twin by the differential tests, without functional
+  contracts.
+- `bearer` returns the token without checking it against RFC 6750's `b64token`, as the
+  twin does; `bearer_t` states that.
 - `specs/Message.antt` joins the leaf twins with the parser's own state machine (its
   `State`, the `body_rank` measure, `crlf_end`'s codes). The round trips check that
-  joining for requests written by `request_wire`; inputs the round trips do not reach
-  (bad framing, chunked bodies, limits exceeded) are checked against RFC 9112 sections
+  joining for requests written by `request_wire`, with a body framed by `content-length`
+  or chunked; inputs the round trips do not reach (bad framing, chunk extensions,
+  trailer fields, limits exceeded) are checked against RFC 9112 sections
   2.1 and 6.3 only by the differential tests.
 - `Headers::get_str`, `Head::path`, `query`, `authority`, `header`, and the small
   `Response` constructors are total. Their results are checked by the unit tests and the
@@ -272,7 +309,8 @@ APIs are present. The gaps that changed the port are proof gaps, not missing fun
   `buf` change. Without those
   clauses the head and body loop measures do not prove.
 - `IpAddr` implements `Display`, which `AllowedHost::ip` uses. `Source::name` writes the
-  address itself.
+  address itself with `push_decimal` and `push_hex`, whose contracts its own contract is
+  proved from.
 - Derived `Debug` on `TcpListener` and `AtomicBool` is not total, so `Server` and
   `Stopper` do not derive it.
 - A constant that calls `Duration::from_secs` needs `const_eval = True` on the library
