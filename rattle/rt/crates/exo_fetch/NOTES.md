@@ -143,8 +143,7 @@ the build fail.
   clone and fetch into two mirrors leaving the same files, with cut packs and a pack over
   the limit failing with the same message; cut clones; 24 HEAD texts and 22 broken
   layouts (foreign entries, alternates, links, deep refs, the mirror a link or a file)
-  failing with the same message
-  and leaving the same files; clone leftovers; and pack merges at six settings, with a
+  failing with the same message and leaving the same files; clone leftovers; and pack merges at six settings, with a
   `.keep` and at the budget's edge, leaving the same packs.
 
 The twin's cargo-only `tests/git.rs` (system git) is not ported: Rattle's rules read only
