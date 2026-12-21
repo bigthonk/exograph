@@ -720,7 +720,7 @@ parse_args (first ∷ rest) default_root =
           ])
           (Err (unknown_command first)))))
 
--- The grammar as a relation: the answer is the parse, and an unknown flag is the
--- `unknown_option` error of `unknown_or_positional`.
+-- The grammar as a relation: the answer is the parse. An unrecognised flag that
+-- is not kept as a positional is the `unknown_option` error.
 abbrev pub Parses : Args → option-Option PathBuf → Answer → Type 0
 Parses args default_root answer = answer ≡ parse_args args default_root

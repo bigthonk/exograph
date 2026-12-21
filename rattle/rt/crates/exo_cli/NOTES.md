@@ -8,8 +8,8 @@ Dependencies stay on the Rust-dialect crates: `exo_access`, `exo_config`, `exo_h
 
 | Module | Holds | Proof |
 |---|---|---|
-| `args.rt` | usage text, `Who`, `Command`, `parse_args`, `utf8_args`, and the message helpers | plain Rattle; every function `#[total]`; `parse_args` ensures `specs.Parses` |
-| `escaped.rt` | the `quote_debug` escape table and the character writer | plain Rattle; every function `#[total]`; `quote_debug` ensures `specs.quote_debug` |
+| `args.rt` | usage text, `Who`, `Command`, `parse_args`, `utf8_args`, `quote_debug`, and the message helpers | plain Rattle; every function `#[total]`; `parse_args` ensures `specs.Parses`; `quote_debug` ensures `specs.quote_debug` |
+| `escaped.rt` | the `Debug` escape ranges and `debug_escaped` | plain Rattle; every function `#[total]`; `debug_escaped` ensures `specs.debug_escaped` |
 | `clients.rt` | `Client`, `shell_quote`, and the client registration that talks to the file system | `Client::{name,label,parse}` and `shell_quote` are `#[total]`; the rest is `#[unconfined]` |
 | `fit.rt`, `init.rt`, `run.rt`, `serve.rt`, `status.rt`, `tools.rt` | answer fitting, `init`, dispatch, the servers, `status`, the tool seam | `#![dialect(Rust)]`, every function `#[unconfined]` |
 | `tests.rt` | the twin's 30 tests | Rust dialect, each test `#[unconfined]` |
@@ -55,9 +55,12 @@ Dependencies stay on the Rust-dialect crates: `exo_access`, `exo_config`, `exo_h
    through both `run_main` functions. `differential_command_output_matches_the_rust_twin`
    runs `init --no-clients`, `call status`, `credential list` and `sync` on a fresh root
    in each crate, replaces that root's path with `<root>`, and requires the same exit
-   code and streams. `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 36 passed,
+   code and streams. `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 37 passed,
    0 failed. `quote_debug_writes_the_twin_escapes` pins the quoted text for `"`, `\`,
    tab, newline, return, `\0`, ESC, a combining mark, U+E0001, an emoji and `é`.
+   `debug_escaped_matches_is_escaped_for_every_scalar` checks every Unicode scalar:
+   `debug_escaped` equals `std::char::is_escaped`, and `quote_debug` of that character
+   equals its `Debug` text.
 
 ## Open goals
 
@@ -136,7 +139,7 @@ tests check it.
 | | Lines |
 |---|---|
 | Code (`src/*.rt` without tests) | 3,722 |
-| Tests (`tests.rt` and `differential.rt`) | 1,903 |
+| Tests (`tests.rt` and `differential.rt`) | 1,921 |
 | Specs (`specs/*.antt`) | 1,729 |
 | Proofs (`proofs/*.antt`) | 10,618 |
 
@@ -146,9 +149,9 @@ The crate is over the conventions' thousand lines. The clean split is the total 
 From `rattle/`, with a private output base, the shared disk cache, and
 `--override_module=rattle=/home/ubuntu/rattle/rattle`:
 
-- `bazel build //rt/crates/exo_cli:exo_cli_rt` completed successfully in 34.7 s, with
+- `bazel build //rt/crates/exo_cli:exo_cli_rt` completed successfully in 19.3 s, with
   Rattle's library already in the disk cache.
-- `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 36 passed, 0 failed. The
-  test itself took 0.6 s.
+- `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 37 passed, 0 failed. The
+  test itself took 4.3 s.
 - `bazel run //rt/crates/exo_cli:exo_cli_rt.dev` and `exo_cli_rt.tests.dev` each printed
   `exo_cli_rt passes its trial.`
