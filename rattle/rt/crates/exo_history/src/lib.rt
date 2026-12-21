@@ -21,6 +21,7 @@ pub mod ingest;
 pub mod lookup;
 pub mod mailmap;
 pub mod model;
+pub mod notes;
 pub mod oid;
 pub mod order;
 pub mod owners;
@@ -48,3 +49,5 @@ mod tests_text;
 mod differential_text;
 #[cfg(test)]
 mod differential_codec;
+#[cfg(test)]
+mod differential_notes;

@@ -1,0 +1,10 @@
+-- git-ai notes (src/notes.rt): what the ranges of a parsed note refer to.
+
+from RattleGenerated.Prelude use List, Some, ℕ, ◌≡◌, ◌<◌
+from native.List use get_elem?
+from Rattle.exo_history_rt.types use notes-NoteRange as NoteRange
+
+-- Every range names one of `paths` paths and one of `contribs` contributors.
+abbrev pub Inside : ℕ → ℕ → List NoteRange → Type 0
+Inside paths contribs list =
+  (i : ℕ) (r : NoteRange) → get_elem? list i ≡ Some r → (r.path < paths) × (r.contrib < contribs)

@@ -5,3 +5,4 @@ pub mod Contrib
 pub mod Glob
 pub mod Owners
 pub mod Codec
+pub mod Notes

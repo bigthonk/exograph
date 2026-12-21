@@ -1,11 +1,14 @@
--- Lemmas about globs and text (specs/Glob.antt), by induction. They cite no goal.
+-- Lemmas about globs and text (specs/Glob.antt) and note ranges (specs/Notes.antt), by
+-- induction. They cite no goal.
 
 from Prim.Native.Nat use suc, zero
-from RattleGenerated.Prelude use List, Some, [], ℕ, ◌++◌, ◌∷◌, ◌≡◌
+from RattleGenerated.Prelude use List, Some, [], ℕ, ◌++◌, ◌∷◌, ◌≡◌, ◌<◌
 from native.List use get_elem?
 from std.Path use subst
 from Rattle.core.crate.declarations use str-RefStr-Value
 from Rattle.exo_history_rt.specs.Glob use NoStar, Segment, Segments
+from Rattle.exo_history_rt.specs.Notes use Inside
+from Rattle.exo_history_rt.types use notes-NoteRange as NoteRange
 
 pub segments-snoc : (xs : List str-RefStr-Value) (x : str-RefStr-Value) → Segments xs → Segment x.now → Segments (xs ++ x ∷ [])
 segments-snoc [] x _ one zero s found = let e : x ≡ s = grind only (found) in subst (λ t. Segment t.now) e one
@@ -16,3 +19,10 @@ segments-snoc (y ∷ ys) x all one (suc i) s found = segments-snoc ys x (λ j t 
 pub no_star_append : (xs ys : List ℕ) → NoStar xs → NoStar ys → NoStar (xs ++ ys)
 no_star_append [] ys _ n = n
 no_star_append (x ∷ xs) ys n m = (n.0, no_star_append xs ys n.1 m)
+
+pub inside-snoc : (p c : ℕ) (xs : List NoteRange) (x : NoteRange) → Inside p c xs → (x.path < p) × (x.contrib < c)
+    → Inside p c (xs ++ x ∷ [])
+inside-snoc p c [] x _ one zero s found = let e : x ≡ s = grind only (found) in subst (λ t. (t.path < p) × (t.contrib < c)) e one
+inside-snoc p c [] x _ one (suc i) s found = absurd (grind only (found))
+inside-snoc p c (y ∷ ys) x all one zero s found = all zero s found
+inside-snoc p c (y ∷ ys) x all one (suc i) s found = inside-snoc p c ys x (λ j t f. all (suc j) t f) one i s found
