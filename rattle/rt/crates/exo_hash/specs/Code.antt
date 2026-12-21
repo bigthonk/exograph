@@ -1,6 +1,7 @@
 -- The code's constant arrays are FIPS 180-4's constants (specs/Constants.antt), by
 -- computation: a mistyped word in src/ fails these, not only the test vectors. They sit
--- in specs/ because only a spec module can name the private constants of src/.
+-- in specs/ because this crate's proofs/ could not name the constants of src/ (the proved
+-- build refused the `use` line there).
 
 from RattleGenerated.Prelude use refl, ◌≡◌
 from Rattle.exo_hash_rt.types use sha1-INIT, sha256-INIT, sha256-K
