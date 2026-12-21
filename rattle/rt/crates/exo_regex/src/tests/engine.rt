@@ -650,19 +650,40 @@ fn the_work_of_a_search_is_within_its_proved_bound() {
 
 // ---- the ASCII tables
 
+/// The distinct patterns of the table, each under its flags (`(?i)` for
+/// `case_insensitive`, `(?m)` for `multi_line`), and `extra`.
+fn table_patterns(extra: &[&str]) -> Vec<String> {
+    let mut patterns: Vec<String> = Vec::new();
+    for (pattern, flags, _, _) in super::cases::CASES {
+        let mut prefix = String::new();
+        if flags & 1 != 0 {
+            prefix.push_str("(?i)");
+        }
+        if flags & 2 != 0 {
+            prefix.push_str("(?m)");
+        }
+        patterns.push(format!("{prefix}{pattern}"));
+    }
+    for pattern in extra {
+        patterns.push(pattern.to_string());
+    }
+    patterns.sort();
+    patterns.dedup();
+    patterns
+}
+
 /// The ASCII table that `compile` builds with a scan of each class (`in_ranges_scan`,
 /// proved to find every range that holds a character) holds what the binary search
 /// `in_ranges` finds in the class, for the classes of every pattern of the cases; the
 /// scan and the search agree on sorted, disjoint tables at random; and the scan alone
-/// is right on a table out of order.
+/// is right on a table out of order. The table patterns are taken under their flags.
 #[test]
 fn ascii_table_scan_agrees_with_search() {
-    let mut patterns: Vec<&str> = super::cases::CASES.iter().map(|case| case.0).collect();
-    patterns.extend([
+    let patterns = table_patterns(&[
         r"\w+", r"(?i)[a-zé]", r"[^\d\s]", r"\p{L}\p{Nd}", r"(?-u)\W", r"[\x00-\x7f]", r"[^\x00-\x7f]", r"(?i)k",
     ]);
     let mut classes_seen = 0;
-    for pattern in patterns {
+    for pattern in &patterns {
         let lowered = match crate::lower(pattern) {
             Ok(lowered) => lowered,
             Err(_) => continue,
@@ -720,10 +741,9 @@ fn ascii_table_scan_agrees_with_search() {
 /// `ranges_sorted` tells sorted tables from the rest.
 #[test]
 fn class_lookup_finds_every_member() {
-    let mut patterns: Vec<&str> = super::cases::CASES.iter().map(|case| case.0).collect();
-    patterns.extend([r"\w+", r"(?i)[a-zé]", r"[^\d\s]", r"\p{L}\p{Nd}", r"(?i)\p{Greek}", r"[^\x00-\x7f]"]);
+    let patterns = table_patterns(&[r"\w+", r"(?i)[a-zé]", r"[^\d\s]", r"\p{L}\p{Nd}", r"(?i)\p{Greek}", r"[^\x00-\x7f]"]);
     let mut classes_seen = 0;
-    for pattern in patterns {
+    for pattern in &patterns {
         let lowered = match crate::lower(pattern) {
             Ok(lowered) => lowered,
             Err(_) => continue,

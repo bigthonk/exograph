@@ -549,7 +549,7 @@ reused across all the patterns of a test, large and small, as the server reuses 
 The twin's own tests (`tests/{cases,engine,syntax,unicode}.rt`) run here unchanged;
 `engine.rt` adds three: the work bound's (property 2); one that the ASCII table
 `compile` builds with `in_ranges_scan` holds what the binary search `in_ranges` finds,
-for every class of the table patterns and a few more (`\w`, `\p{L}`, `[^\x00-\x7f]`,
+for every class of the table patterns (under their flags) and a few more (`\w`, `\p{L}`, `[^\x00-\x7f]`,
 ...), and that the two agree on 2,000 random sorted tables (property 15); and one that
 the matcher's class lookup finds what the scan finds, on every character below U+0800
 and every 61st above (the binary search above 128), for those classes, that every class
@@ -716,7 +716,7 @@ Counted with `wc -l`, comments included.
 | | lines |
 |---|---|
 | plain Rattle: `parse` 1,576, `tables` 1,225 (generated), `compile` 792, `equal` 727, `hir` 597, `vm` 544, `lib` 476, `error` 435, `ast` 391, `class` 348, `unicode` 236, `show` 146, `utf8` 113, `ranges` 84, `word` 76, `raise` 31 | 7,797 |
-| dialect code: the tests, the twin's 3,404 (1,723 generated, 165 added) and `differential.rt` 824 | 4,228 |
+| dialect code: the tests, the twin's 3,424 (1,723 generated, 185 added) and `differential.rt` 824 | 4,248 |
 | specs (`specs/Lib.antt`) | 863 |
 | proofs (`proofs/Checker.antt` 928, `proofs/Impls/Equal.antt` 725, `proofs/Fragments.antt` 666, `proofs/Invariants.antt` 555, `proofs/Covers.antt` 508, `proofs/Lib.antt` 450, `proofs/Complete.antt` 313, `proofs/Sorted.antt` 206, `proofs/Match.antt` 190, `proofs/Compile.antt` 164, `proofs/Utf8.antt` 132, `proofs/Pattern.antt` 61, `proofs/Classes.antt` 44, `proofs/Work.antt` 38, `proofs/Same.antt` 30, `proofs/Impls.antt` 20) | 5,030 |
 
