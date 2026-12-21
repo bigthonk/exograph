@@ -1,5 +1,5 @@
-//! Known answers from RFC 8439, Poly1305 edge cases, and differential checks against
-//! the Rust twin `exo_chacha`.
+//! Known answers from RFC 8439, the Poly1305 edge cases of the Rust twin, and
+//! differential checks against `exo_chacha`.
 
 use super::*;
 
@@ -179,6 +179,55 @@ fn rfc8439_2_5_2_poly1305() {
     assert_eq!(hex_encode(&tag), "a8061dc1305136c6c22b8baf0c0127a9");
 }
 
+/// Keys and messages at the edges of the arithmetic: all-ones keys and messages,
+/// h just above and just below 2^130 - 5 before the final reduction, and s
+/// overflowing 2^128. These are the same six cases as the Rust twin.
+#[test]
+fn poly1305_edge_cases() {
+    assert_eq!(
+        hex_encode(&poly1305(
+            &arr32("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"),
+            &h("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff")
+        )),
+        "be9c030d74e939c36407394666656f2a"
+    );
+    assert_eq!(
+        hex_encode(&poly1305(
+            &arr32("ffffffffffffffffffffffffffffffff00000000000000000000000000000000"),
+            &h("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff")
+        )),
+        "87fa6a437bf4ec24a274504dc37495bc"
+    );
+    assert_eq!(
+        hex_encode(&poly1305(
+            &arr32("0200000000000000000000000000000000000000000000000000000000000000"),
+            &h("ffffffffffffffffffffffffffffffff")
+        )),
+        "03000000000000000000000000000000"
+    );
+    assert_eq!(
+        hex_encode(&poly1305(
+            &arr32("01000000000000000000000000000000ffffffffffffffffffffffffffffffff"),
+            &h("02000000000000000000000000000000")
+        )),
+        "01000000000000000000000000000000"
+    );
+    assert_eq!(
+        hex_encode(&poly1305(
+            &arr32("0100000000000000000000000000000000000000000000000000000000000000"),
+            &h("fffffffffffffffffffffffffffffffff0ffffffffffffffffffffffffffffff11000000000000000000000000000000")
+        )),
+        "05000000000000000000000000000000"
+    );
+    assert_eq!(
+        hex_encode(&poly1305(
+            &arr32("0100000000000000000000000000000000000000000000000000000000000000"),
+            &h("fffffffffffffffffffffffffffffffffbfefefefefefefefefefefefefefefe01010101010101010101010101010101")
+        )),
+        "00000000000000000000000000000000"
+    );
+}
+
 #[test]
 fn poly1305_streaming_matches_one_shot() {
     let key = arr32("85d6be7857556d337f4452fe42d506a80103808afb0db2fd4abff6af4149f51b");
@@ -317,6 +366,25 @@ fn differential_matches_the_rust_twin() {
     let msg = b"Cryptographic Forum Research Group";
     assert_eq!(poly1305(&pkey, msg), exo_chacha::poly1305(&pkey, msg));
 
+    let edge_key = arr32("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");
+    let edge_msg = h("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");
+    assert_eq!(poly1305(&edge_key, &edge_msg), exo_chacha::poly1305(&edge_key, &edge_msg));
+    let edge_key = arr32("ffffffffffffffffffffffffffffffff00000000000000000000000000000000");
+    let edge_msg = h("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");
+    assert_eq!(poly1305(&edge_key, &edge_msg), exo_chacha::poly1305(&edge_key, &edge_msg));
+    let edge_key = arr32("0200000000000000000000000000000000000000000000000000000000000000");
+    let edge_msg = h("ffffffffffffffffffffffffffffffff");
+    assert_eq!(poly1305(&edge_key, &edge_msg), exo_chacha::poly1305(&edge_key, &edge_msg));
+    let edge_key = arr32("01000000000000000000000000000000ffffffffffffffffffffffffffffffff");
+    let edge_msg = h("02000000000000000000000000000000");
+    assert_eq!(poly1305(&edge_key, &edge_msg), exo_chacha::poly1305(&edge_key, &edge_msg));
+    let edge_key = arr32("0100000000000000000000000000000000000000000000000000000000000000");
+    let edge_msg = h("fffffffffffffffffffffffffffffffff0ffffffffffffffffffffffffffffff11000000000000000000000000000000");
+    assert_eq!(poly1305(&edge_key, &edge_msg), exo_chacha::poly1305(&edge_key, &edge_msg));
+    let edge_key = arr32("0100000000000000000000000000000000000000000000000000000000000000");
+    let edge_msg = h("fffffffffffffffffffffffffffffffffbfefefefefefefefefefefefefefefe01010101010101010101010101010101");
+    assert_eq!(poly1305(&edge_key, &edge_msg), exo_chacha::poly1305(&edge_key, &edge_msg));
+
     let akey = aead_key();
     let anonce = arr12(AEAD_NONCE);
     let aad = h(AEAD_AAD);
@@ -354,6 +422,7 @@ fn differential_lengths_and_poly1305_splits() {
             aad.push(b'd');
             i += 1;
         }
+        assert_eq!(poly1305(&key, &plain), exo_chacha::poly1305(&key, &plain));
         let mut native_data = plain.clone();
         let mut rust_data = plain.clone();
         let native_tag = seal(&key, &nonce, &aad, &mut native_data);

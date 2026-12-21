@@ -6,9 +6,9 @@
 //! `black_box` keeps an optimizer from turning the fold back into an early exit.
 //!
 //! Rattle's threat model makes no claim about time. What is proved here is the
-//! functional statement `result ≡ (a == b)`, together with the code shape above: the
-//! loop bound is the length, and the only branch on the data is the final test of the
-//! accumulated difference.
+//! functional statement `result ≡ (a == b)`. The branch-free shape above is a fact
+//! about this source, checked by reading it: the loop bound is the length, and the
+//! only branch on the data is the final test of the accumulated difference.
 
 use std::hint::black_box;
 

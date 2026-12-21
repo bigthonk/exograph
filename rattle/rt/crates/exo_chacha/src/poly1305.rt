@@ -2,8 +2,10 @@
 //!
 //! Arithmetic modulo 2^130 - 5 in five 26-bit limbs, with 64-bit products, after
 //! Andrew Moon's public-domain poly1305-donna (32-bit form). Every limb operation is a
-//! multiplication, addition, shift or mask: no branch and no index depends on the key or
-//! the message, and the final reduction selects with a mask.
+//! multiplication, addition, shift or mask. In this source, no branch and no index
+//! depends on the key or the message, and the final reduction selects with a mask.
+//! That shape is checked by reading the code. Rattle does not prove timing, and a
+//! compiler may still turn the mask back into a branch.
 
 use std::marker::Model;
 

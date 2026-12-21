@@ -1,7 +1,8 @@
 //! The ChaCha20 stream cipher (RFC 8439, sections 2.3 and 2.4).
 //!
-//! Additions, xors and fixed rotations only: no branch and no index depends on the key
-//! or the data, so the time taken depends only on the length.
+//! Additions, xors and fixed rotations only. In this source, no branch and no index
+//! depends on the key or the data. That shape is checked by reading the code. Rattle
+//! does not prove that two executions take the same time.
 
 /// The length of a ChaCha20 key in bytes.
 pub const KEY_LEN: usize = 32;

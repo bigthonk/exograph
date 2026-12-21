@@ -12,11 +12,11 @@ The crate is not `#![total]`, so the tests can `assert!` and call the Rust twin.
 - AEAD `tag` equals RFC 8439 section 2.8: the one-time key is the first 32 bytes of block 0, and the MAC input is the padded additional data, the padded ciphertext, and both lengths as little-endian 64-bit words.
 - `seal` returns that tag and replaces the buffer with the RFC keystream XOR, or returns `TooLong` and leaves the buffer unchanged when the message needs more than `2^32` blocks.
 - `open` returns `BadTag` and leaves the buffer unchanged when the received tag differs from that RFC tag. When the tag matches, it decrypts the buffer, or returns `TooLong` and leaves the buffer unchanged if the message is too long.
-- `ct_eq` and `ct_eq_tag` return true exactly when the two byte strings are equal. The comparison walks every byte and combines the differences with `black_box`, so the source has no data-dependent branch.
+- `ct_eq` and `ct_eq_tag` return true exactly when the two byte strings are equal.
 
 ## Constant time
 
-Rattle proves functional equality. It does not model time or caches. The constant-time claim is the functional contract of `ct_eq` together with that branch-free shape.
+Rattle proves functional equality. It does not model time or caches. The contracts do not prove that two executions take the same time. The source of `ct_eq` walks every byte and combines the differences with `black_box`, and the Poly1305 reduction selects with a mask. Those are facts about the source, checked by reading it. A compiler may still turn a mask into a branch.
 
 ## Open goals
 
@@ -31,4 +31,4 @@ None. Every contract in this crate has a proof answer. The proved build of `//rt
 
 ## Checked by running
 
-`src/tests.rt` covers RFC 8439 sections 2.3.2, 2.4.2, 2.5.2, 2.6.2 and 2.8.2, the counter limit, Poly1305 streaming splits, `ct_eq`, a flipped tag that leaves the buffer unchanged, and differential comparison with `//rust/crates/exo_chacha` for the RFC vectors and for lengths 0 through 129.
+`src/tests.rt` covers RFC 8439 sections 2.3.2, 2.4.2, 2.5.2, 2.6.2 and 2.8.2, the counter limit, Poly1305 streaming splits, the six Poly1305 edge cases from the Rust twin (all-ones keys and messages, a reduction just above and just below `2^130 - 5`, and `s` overflowing `2^128`), `ct_eq`, a flipped tag that leaves the buffer unchanged, and differential comparison with `//rust/crates/exo_chacha` for the RFC vectors, those edge cases, and for lengths 0 through 129.
