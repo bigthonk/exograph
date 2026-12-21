@@ -37,33 +37,36 @@ fn without_cr(line: &str) -> &str {
 
 /// Splits text into lines the way line numbers count them: at `\n`, without the line
 /// end and without a `\r` before it. Text that ends with a line feed has no empty last
-/// line, so the number of lines equals [`count_lines`].
+/// line, so the number of lines equals [`count_lines`] (proved).
 #[total]
 pub fn split_lines(text: &str) -> Vec<&str>
+    ensures { length result ≡ specs.count_lines text.now }
 {
     let mut lines = Vec::new();
-    if text.is_empty() {
+    let bytes = text.as_bytes();
+    let n = bytes.len();
+    if n == 0 {
         return lines;
     }
-    let body = match text.strip_suffix('\n') {
-        Some(body) => body,
-        None => text,
-    };
-    let bytes = body.as_bytes();
+    // The body: the text without the line feed it ends with, when it ends with one (the
+    // twin's `strip_suffix('\n')`).
+    let end = if bytes[n - 1] == b'\n' { n - 1 } else { n };
     let mut start = 0;
-    for i in 0..bytes.len() {
+    let mut i = 0;
+    while i < end {
         if bytes[i] == b'\n' {
             // `\n` is one byte of its own in UTF-8, so both ends are character
             // boundaries.
-            let line = match body.get(start..i) {
+            let line = match text.get(start..i) {
                 Some(line) => line,
                 None => "",
             };
             lines.push(without_cr(line));
             start = i + 1;
         }
+        i += 1;
     }
-    let last = match body.get(start..) {
+    let last = match text.get(start..end) {
         Some(line) => line,
         None => "",
     };

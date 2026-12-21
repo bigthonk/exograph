@@ -1,20 +1,26 @@
-from RattleGenerated.Prelude use ThisTarget, inl, inr
+from RattleGenerated.Prelude use ThisTarget, inl, inr, eqb, false, length, ◌≡◌, ◌-◌, ◌≤◌, [], ◌∷◌
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Note
 pub mod Anchor
 pub mod Scan
+pub mod Lines
 
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
 from Rattle.exo_vault_rt.crate.proofs.Note use ids12-snoc
 from Rattle.exo_vault_rt.crate.proofs.Anchor use commit-digits
 from Rattle.exo_vault_rt.crate.proofs.Scan use inside-some
-from Rattle.exo_vault_rt.crate.needs use anchor-parse-returns-clause-commit-goal, scan-bracket_from-returns-clause-stops-goal
+from Rattle.exo_vault_rt.crate.proofs.Lines use newlines-snoc, count-nl, count-other
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
+from Rattle.exo_vault_rt.crate.needs use
+    anchor-parse-returns-clause-commit-goal, scan-bracket_from-returns-clause-stops-goal, text-split_lines-returns-goal
+from native.List use length-append, get_elem?
+from std.Option use some
 from native.List use drop_of_length-le
 from std.List use append-nil, append_assoc
 
-pub ruleset default_tactic = (auto, append-nil, append_assoc, drop_next, drop_of_length-le, ids12-snoc)
+pub ruleset default_tactic = (auto, append-nil, append_assoc, drop_next, take_next, drop_of_length-le, ids12-snoc, newlines-snoc)
 
 -- The commit is the run of digits `commit_marker` vouches for, copied by `String::from`.
 pub anchor-parse-returns-clause-commit {𝓁} : anchor-parse-returns-clause-commit-goal {𝓁}
@@ -34,4 +40,27 @@ scan-bracket_from-returns-clause-stops known lt =
       | inr w ↦ grind (byte, way.in-Some.is, w.if-b-eq93.is)
       ]
   | inr way ↦ absurd (inside-some known.args.bytes.now known.loop-bytes.end lt (grind (byte, way.in-None.is)))
+  ]
+
+-- After the loop, the lines are the line feeds of the body and the last line.
+pub text-split_lines-returns {𝓁} : text-split_lines-returns-goal {𝓁}
+text-split_lines-returns known =
+  let inv = known.loop-i.invariant in
+  let text = known.args.text.now in
+  let same = known.as_bytes-bytes.ensures.same in
+  let n = known.len-n.ensures.value in
+  let ne : 1 ≤ length text = grind (n, same, known.if-n-eq0.is) in
+  let grown = length-append known.loop-i.lines [ known.without_cr-2.result ] in
+  elim known.if-bytes-eq10.branch [
+    inl way ↦
+      let found : get_elem? text (length text - 1) ≡ some 10 =
+        grind (same, n, known.element-bytes.is, way.if-bytes-eq10.is) in
+      let c = count-nl text ne found in
+      grind (c, inv, known.push-2.ensures.value, grown, known.loop-i-test.is, way.end.is, way.end-is, same, n)
+  | inr way ↦
+      let found : get_elem? text (length text - 1) ≡ some known.element-bytes.value =
+        grind (same, n, known.element-bytes.is) in
+      let other : eqb known.element-bytes.value 10 ≡ false = grind (way.if-bytes-eq10.is) in
+      let c = count-other text known.element-bytes.value ne found other in
+      grind (c, inv, known.push-2.ensures.value, grown, known.loop-i-test.is, way.end-is, same, n)
   ]

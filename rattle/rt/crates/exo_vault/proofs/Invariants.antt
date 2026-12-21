@@ -7,9 +7,9 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from RattleGenerated.Prelude use
     Bool, List, None, Some, length, pos, true, false, ℕ, ℤ, ⊤, ◌*◌, ◌+◌, ◌+ℤ◌, ◌-◌, ◌/◌, ◌<◌,
     ◌<ℤ◌, ◌≡◌, ◌≤◌, ◌≤ℤ◌, ◌⊎◌, ◌++◌, ◌%◌, cond, drop, take
-from Rattle.exo_vault_rt.specs use lines_after, Ids12, all_digits, NoBracket, WikiAt
+from Rattle.exo_vault_rt.specs use lines_after, newlines, Ids12, all_digits, NoBracket, WikiAt
 from Rattle.exo_vault_rt.crate.given use
-    text-count_lines-given, text-char_before-given, text-find_bytes-given,
+    text-count_lines-given, text-split_lines-given, text-char_before-given, text-find_bytes-given,
     word-is_word_char-given,
     scan-digits_end-given, scan-name_end_from-given, scan-last_stamp-given,
     scan-last_unsourced-given, scan-blanks_end-given, scan-last_effective-given,
@@ -32,6 +32,13 @@ text-count_lines = record {
   loop-b = λ now.
     (now.lines + lines_after now.started now.b-iterator ≡ lines_after false now.bytes.now)
     × (now.lines + cond now.started 1 0 + length now.b-iterator ≤ length now.bytes.now);
+}
+
+abbrev pub text-split_lines {𝓁} : text-split_lines-given {𝓁, _}
+text-split_lines = record {
+  loop-i = λ now.
+    (now.i ≤ now.end) × (now.end ≤ length now.bytes.now) × (length now.lines ≡ newlines (take now.i now.bytes.now));
+  loop-i-measure = λ now. now.end - now.i;
 }
 
 abbrev pub text-char_before {𝓁} : text-char_before-given {𝓁, _}

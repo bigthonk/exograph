@@ -1,0 +1,51 @@
+-- Why `text::split_lines` gives `count_lines` lines: the lines of a non-empty text are
+-- the line feeds of its body (the text without a last line feed) plus one.
+
+from RattleGenerated.Prelude use Bool, List, ℕ, false, true, cond, eqb, [], ◌∷◌, ◌≡◌, ◌+◌, ◌-◌, ◌++◌, ◌≤◌, length, take
+from Rattle.exo_vault_rt.specs use count_lines, lines_after, newlines
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
+from native.List use get_elem?, take-length
+from std.Option use some
+from std.Path use ap, sym, ◌∙◌
+
+pub newlines-snoc : (xs : List ℕ) (x : ℕ) → newlines (xs ++ x ∷ []) ≡ newlines xs + cond (eqb x 10) 1 0
+newlines-snoc [] x = grind
+newlines-snoc (y ∷ r) x = let h = newlines-snoc r x in grind (h)
+
+-- A text that ends with a line feed: one line for each line feed before it, plus one.
+lines_after-nl : (st : Bool) (ys : List ℕ) → lines_after st (ys ++ 10 ∷ []) ≡ newlines ys + 1
+lines_after-nl st [] = grind
+lines_after-nl st (y ∷ r) =
+  let h1 = lines_after-nl false r in
+  let h2 = lines_after-nl true r in
+  grind (h1, h2)
+
+-- A text that ends with another byte: one line for each line feed, plus one.
+lines_after-other : (st : Bool) (ys : List ℕ) (x : ℕ) → eqb x 10 ≡ false → lines_after st (ys ++ x ∷ []) ≡ newlines ys + 1
+lines_after-other st [] x other = grind (other)
+lines_after-other st (y ∷ r) x other =
+  let h1 = lines_after-other false r x other in
+  let h2 = lines_after-other true r x other in
+  grind (h1, h2)
+
+-- The last byte `x` of a non-empty text, and the text before it.
+last-split : (xs : List ℕ) (x : ℕ) → 1 ≤ length xs → get_elem? xs (length xs - 1) ≡ some x
+  → xs ≡ take (length xs - 1) xs ++ x ∷ []
+last-split xs x ne found =
+  let k : length xs - 1 + 1 ≡ length xs = omega in
+  sym (take-length xs) ∙ ap (λ n. take n xs) (sym k) ∙ take_next xs (length xs - 1) found
+
+-- `split_lines` on a text that ends with a line feed.
+pub count-nl : (xs : List ℕ) → 1 ≤ length xs → get_elem? xs (length xs - 1) ≡ some 10
+  → count_lines xs ≡ newlines (take (length xs - 1) xs) + 1
+count-nl xs ne found =
+  let e = last-split xs 10 ne found in
+  ap (lines_after false) e ∙ lines_after-nl false (take (length xs - 1) xs)
+
+-- `split_lines` on a text that ends with another byte.
+pub count-other : (xs : List ℕ) (x : ℕ) → 1 ≤ length xs → get_elem? xs (length xs - 1) ≡ some x
+  → eqb x 10 ≡ false → count_lines xs ≡ newlines (take (length xs) xs) + 1
+count-other xs x ne found other =
+  let e = last-split xs x ne found in
+  ap (lines_after false) e ∙ lines_after-other false (take (length xs - 1) xs) x other
+    ∙ ap (λ l. l + 1) (grind (newlines-snoc (take (length xs - 1) xs) x, other, e, take-length xs))
