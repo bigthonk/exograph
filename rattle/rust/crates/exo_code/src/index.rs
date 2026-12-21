@@ -195,6 +195,7 @@ fn fits(meta: &BlobMeta, path: &str, options: &Options) -> bool {
             meta.size <= options.max_text_bytes
                 && how.lang == meta.lang
                 && how.manifest == meta.manifest
+                && how.reading == meta.reading
         }
     }
 }

@@ -86,6 +86,7 @@ fn copy_record(record: &record::Record) -> exo_code::Record {
                 record::Parse::FailedNotUtf8 => exo_code::Parse::FailedNotUtf8,
             },
             manifest_read: record.meta.manifest_read,
+            reading: record.meta.reading,
         },
         syms: twin_syms(&record.syms),
         refs: twin_refs(&record.refs),
@@ -178,6 +179,7 @@ fn metas_agree(native: &record::BlobMeta, twin: &exo_code::BlobMeta) -> bool {
         && native.manifest.map(|k| k.name()) == twin.manifest.map(|k| k.name())
         && same_parse(native.parse, twin.parse)
         && native.manifest_read == twin.manifest_read
+        && native.reading == twin.reading
 }
 
 #[unconfined]
@@ -337,6 +339,7 @@ fn differential_every_extension_and_name_matches_the_twin() {
                 let twin = exo_code::recipe(path, exo_code::shebang_lang(bytes));
                 assert_eq!(lang_name(native.lang), twin_lang_name(twin.lang), "{path}");
                 assert_eq!(native.manifest.map(|k| k.name()), twin.manifest.map(|k| k.name()), "{path}");
+                assert_eq!(native.reading, twin.reading, "{path}");
             }
             checked += 1;
         }
@@ -346,6 +349,55 @@ fn differential_every_extension_and_name_matches_the_twin() {
     // `a.b.x` (186), the four Ruby names, `a.b.rs`, `..rs` and `x.gemspec`. A row
     // missing from the native chain would also fail the comparison above.
     assert_eq!(with_lang, (31 * 3 * 2 + 7) * dirs.len());
+}
+
+/// `path_reading` names exactly what the readers do with the path: on paths of every
+/// kind, a proto, an OpenAPI document in YAML and in JSON give interface rows (natively
+/// and in the twin's `exo_syntax`) exactly where the reading names their reader, and a
+/// requirements file's packages are `dev` exactly where it says so.
+#[test]
+#[unconfined]
+#[partial]
+fn differential_the_path_reading_is_what_the_readers_do() {
+    let proto: &[u8] = b"syntax = \"proto3\";\npackage acme.v1;\nservice Pricing {\n  rpc Get (A) returns (B);\n}\n";
+    let yaml: &[u8] = b"openapi: 3.0.0\npaths:\n  /v1/users/{id}:\n    get: {}\n";
+    let json: &[u8] = b"{\"openapi\": \"3.0.0\", \"paths\": {\"/v1/users/{id}\": {\"get\": {}}}}\n";
+    let reqs: &[u8] = b"flask==2.0\n";
+    let names = [
+        "x.proto", "x.PROTO", "x.Proto", "x.yaml", "x.YML", "x.yml", "x.json", "x.JSON", "package.json",
+        "Package.json", "package.JSON", "x.txt", "x", ".proto", ".yaml", "x.proto.", "x.proto.bak",
+        "requirements.txt", "requirements-dev.txt", "REQUIREMENTS-TEST.txt", "dev-requirements.txt",
+        "requirements_docs.txt", "requirements-prod.txt", "requirements.in", "lint.txt",
+        "requirements-dev.txt.bak",
+    ];
+    let dirs = ["", "a/", "requirements/", "dev/", "x.yaml/"];
+    let mut checked = 0;
+    for dir in dirs {
+        for name in names {
+            let path = format!("{dir}{name}");
+            let path = path.as_str();
+            let reading = path_reading(path);
+            assert_eq!(reading, exo_code::path_reading(path), "{path}");
+            for (content, reader) in [(proto, READS_PROTO), (yaml, READS_OPENAPI_YAML), (json, READS_OPENAPI_JSON)] {
+                let native = !exo_syntax_rt::iface(path, content).0.is_empty();
+                let twin = !exo_syntax::iface(path, content).0.is_empty();
+                assert_eq!(native, reading == reader, "{path} {reader}");
+                assert_eq!(twin, reading == reader, "{path} {reader}");
+            }
+            let native_dev = match exo_syntax_rt::manifest(path, reqs) {
+                Ok(deps) => deps.iter().any(|d| d.scope.as_deref() == Some("dev")),
+                Err(_) => false,
+            };
+            let twin_dev = match exo_syntax::manifest(path, reqs) {
+                Ok(deps) => deps.iter().any(|d| d.scope.as_deref() == Some("dev")),
+                Err(_) => false,
+            };
+            assert_eq!(native_dev, reading == READS_DEV_REQUIREMENTS, "{path}");
+            assert_eq!(twin_dev, reading == READS_DEV_REQUIREMENTS, "{path}");
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 130);
 }
 
 #[test]
@@ -1349,33 +1401,29 @@ fn moved_content_runs(
     (nb, tb, fresh)
 }
 
-/// The twin keeps a record whose path changed from `.proto` to `.txt` as the native
-/// pipeline does: both list the proto's interface rows, where the twin's fresh run of
-/// the `.txt` path finds none (`tests::a_kept_record_keeps_the_interface_rows_of_its_first_path`).
+/// Both pipelines read a content again when its new path reads interfaces or the
+/// requirements scope differently, and both then give what a first index of the new
+/// tree gives (`tests::a_record_is_read_again_where_the_path_reads_interfaces_or_scope_differently`).
+/// Before, both kept the proto's rows at a `.txt` path and `runtime` at
+/// `requirements-dev.txt`.
 #[test]
 #[unconfined]
 #[partial]
-fn differential_a_kept_record_keeps_its_interface_rows_in_the_twin_too() {
+fn differential_a_record_is_read_again_where_the_path_reads_differently_in_both() {
     let proto: &[u8] = b"syntax = \"proto3\";\npackage acme.v1;\nservice Pricing {\n  rpc Get (A) returns (B);\n}\n";
     let (nb, tb, fresh) = moved_content_runs("api/pricing.proto", "notes/pricing.txt", proto);
     indexed_agree(&nb, &tb);
-    assert_eq!(nb.inputs.facts[0].apis.len(), 1);
-    assert_eq!(tb.run.reused_previous, 1);
-    assert_eq!(tb.inputs.facts[0].apis.len(), 1);
-    assert!(fresh.inputs.facts[0].apis.is_empty());
-}
-
-/// The same for a requirements file renamed from `requirements.txt` to
-/// `requirements-dev.txt`: both keep the `runtime` scope, where the twin's fresh run
-/// gives `dev` (`tests::a_kept_record_keeps_the_dependency_scope_of_its_first_name`).
-#[test]
-#[unconfined]
-#[partial]
-fn differential_a_kept_record_keeps_its_dependency_scope_in_the_twin_too() {
+    assert_eq!(tb.run.reused_previous, 0);
+    assert_eq!(tb.inputs, fresh.inputs);
+    assert!(tb.inputs.facts[0].apis.is_empty());
     let (nb, tb, fresh) = moved_content_runs("requirements.txt", "requirements-dev.txt", b"flask==2.0\n");
     indexed_agree(&nb, &tb);
-    assert_eq!(nb.inputs.facts[0].deps[0].scope.as_deref(), Some("runtime"));
+    assert_eq!(tb.run.reused_previous, 0);
+    assert_eq!(tb.inputs, fresh.inputs);
+    assert_eq!(tb.inputs.facts[0].deps[0].scope.as_deref(), Some("dev"));
+    // The same reading under another name is still kept, in both.
+    let (nb, tb, fresh) = moved_content_runs("api/pricing.proto", "v2/Pricing.PROTO", proto);
+    indexed_agree(&nb, &tb);
     assert_eq!(tb.run.reused_previous, 1);
-    assert_eq!(tb.inputs.facts[0].deps[0].scope.as_deref(), Some("runtime"));
-    assert_eq!(fresh.inputs.facts[0].deps[0].scope.as_deref(), Some("dev"));
+    assert_eq!(tb.inputs, fresh.inputs);
 }

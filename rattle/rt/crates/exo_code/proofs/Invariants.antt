@@ -4,6 +4,8 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from Rattle.std.contracts use string-String-read-Hidden
 from Rattle.exo_code_rt.crate.given use
     detect-same_bytes-given,
+    detect-starts_lower-given,
+    detect-occurs_lower-given,
     detect-eq_ignore_case-given,
     detect-base_start-given,
     detect-dot_start-given,
@@ -90,7 +92,7 @@ use Rattle.exo_code_rt.types as types
 from Rattle.exo_git_rt.types use id-Oid as Oid
 from Rattle.exo_code_rt.specs use Holders, Kept
 from RattleGenerated.Prelude use true
-from Rattle.exo_code_rt.specs use cargo_key, has_nul_in, lower_key, newlines, open_after, pypi_go, same_bytes, eq_ignore_case, base_start, dot_start
+from Rattle.exo_code_rt.specs use starts_lower, occurs_lower, cargo_key, has_nul_in, lower_key, newlines, open_after, pypi_go, same_bytes, eq_ignore_case, base_start, dot_start
 from RattleGenerated.Prelude use Option, Some, List, cond, drop, false, length, ◌++◌, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌⊎◌, ⊤
 
 abbrev pub codec-fnv1a {𝓁} : codec-fnv1a-given {𝓁, _}
@@ -680,6 +682,22 @@ detect-same_bytes = record {
     (same_bytes (drop now.i now.a.now) (drop now.i now.b.now) ≡ same_bytes now.a.now now.b.now)
     × (length now.a.now ≡ length now.b.now) × (now.i ≤ length now.a.now);
   loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub detect-starts_lower {𝓁} : detect-starts_lower-given {𝓁, _}
+detect-starts_lower = record {
+  loop-i = λ now.
+    (starts_lower (drop now.i now.word.now) (drop now.i now.text.now) ≡ starts_lower now.word.now now.text.now)
+    × (now.i ≤ length now.word.now);
+  loop-i-measure = λ now. length now.word - now.i;
+}
+
+abbrev pub detect-occurs_lower {𝓁} : detect-occurs_lower-given {𝓁, _}
+detect-occurs_lower = record {
+  loop-s = λ now.
+    (occurs_lower now.word.now (drop now.s now.text.now) ≡ occurs_lower now.word.now now.text.now)
+    × (now.s ≤ length now.text.now);
+  loop-s-measure = λ now. length now.text - now.s;
 }
 
 abbrev pub detect-eq_ignore_case {𝓁} : detect-eq_ignore_case-given {𝓁, _}

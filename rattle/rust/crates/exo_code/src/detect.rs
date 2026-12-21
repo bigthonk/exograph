@@ -349,11 +349,53 @@ pub fn detect_lang(path: &str, bytes: &[u8]) -> Option<Lang> {
     }
 }
 
-/// How the content at a path is read: with which parser and which manifest reader.
+/// [`path_reading`]: the path asks for nothing beyond the parser and the manifest reader.
+pub const READS_NOTHING_MORE: u8 = 0;
+/// [`path_reading`]: a `.proto` file, read for its services and imports.
+pub const READS_PROTO: u8 = 1;
+/// [`path_reading`]: a `.yaml` or `.yml` file, read as an OpenAPI document.
+pub const READS_OPENAPI_YAML: u8 = 2;
+/// [`path_reading`]: a `.json` file other than `package.json`, read as an OpenAPI
+/// document.
+pub const READS_OPENAPI_JSON: u8 = 3;
+/// [`path_reading`]: a requirements file whose name makes its packages `dev` ones.
+pub const READS_DEV_REQUIREMENTS: u8 = 4;
+
+/// What the rest of the path decides about the rows, beyond the parser and the
+/// manifest format: which interface reader `exo_syntax::iface` runs (by the extension,
+/// in any case), and whether a requirements file's packages are `dev` (its name holds
+/// `dev`, `test`, `lint` or `doc`, in any case). One of the `READS_*` codes.
+pub fn path_reading(path: &str) -> u8 {
+    if let Some(ext) = extension(path) {
+        if ext.eq_ignore_ascii_case(b"proto") {
+            return READS_PROTO;
+        }
+        if ext.eq_ignore_ascii_case(b"yaml") || ext.eq_ignore_ascii_case(b"yml") {
+            return READS_OPENAPI_YAML;
+        }
+        if ext.eq_ignore_ascii_case(b"json") && basename(path) != "package.json" {
+            return READS_OPENAPI_JSON;
+        }
+    }
+    if ManifestKind::of_path(path) == ManifestKind::from_name("requirements") && is_dev_name(basename(path)) {
+        return READS_DEV_REQUIREMENTS;
+    }
+    READS_NOTHING_MORE
+}
+
+/// A requirements file name that `exo_syntax` reads as `dev`.
+fn is_dev_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.contains("dev") || lower.contains("test") || lower.contains("lint") || lower.contains("doc")
+}
+
+/// How the content at a path is read: with which parser, which manifest reader, and
+/// what else the path decides ([`path_reading`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Recipe {
     pub lang: Option<Lang>,
     pub manifest: Option<ManifestKind>,
+    pub reading: u8,
 }
 
 /// The recipe for `path`, given what the content's `#!` line names. A function of the
@@ -364,5 +406,5 @@ pub fn recipe(path: &str, shebang: Option<Lang>) -> Recipe {
         Some(answer) => answer,
         None => shebang,
     };
-    Recipe { lang, manifest: ManifestKind::of_path(path) }
+    Recipe { lang, manifest: ManifestKind::of_path(path), reading: path_reading(path) }
 }

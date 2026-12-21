@@ -11,7 +11,7 @@
 //! payload
 //!   key      str            the content's id as the caller spells it (hex), at most 64 bytes
 //!   size, lines             varint each
-//!   class, shebang, lang, manifest, parse, manifest_read   one byte each
+//!   class, shebang, lang, manifest, parse, manifest_read, reading   one byte each
 //!   syms     dense: u8, count: varint, then per row:
 //!            [local_id] parent+1 kind name qname start_line end_line start_byte end_byte
 //!            signature? doc_start? doc_end?
@@ -29,10 +29,10 @@
 
 use exo_graph::{ApiFact, DepFact, RefFact, SymFact};
 
-use crate::detect::{Lang, ManifestKind};
+use crate::detect::{Lang, ManifestKind, READS_DEV_REQUIREMENTS};
 use crate::record::{BlobMeta, Parse, Record, TextClass};
 
-pub const FORMAT_VERSION: u32 = 1;
+pub const FORMAT_VERSION: u32 = 2;
 
 /// The version of what decides a record's rows: `exo_syntax`'s scanners and manifest
 /// readers, the detection rules and the classification here. **Raise it whenever any
@@ -312,6 +312,7 @@ pub fn encode_record(key: &str, record: &Record) -> Vec<u8> {
     payload.push(manifest_code(meta.manifest));
     payload.push(parse_code(meta.parse));
     payload.push(meta.manifest_read as u8);
+    payload.push(meta.reading);
     put_syms(&mut payload, &record.syms);
     put_refs(&mut payload, &record.refs);
     put_deps(&mut payload, &record.deps);
@@ -669,6 +670,10 @@ pub fn decode_record(bytes: &[u8]) -> Result<(String, Record), CacheError> {
     let manifest = reader.manifest()?;
     let parse = reader.parse()?;
     let manifest_read = reader.flag()?;
+    let reading = reader.byte()?;
+    if reading > READS_DEV_REQUIREMENTS {
+        return Err(CacheError::Value);
+    }
     let syms = reader.syms()?;
     let refs = reader.refs()?;
     let deps = reader.deps()?;
@@ -676,6 +681,6 @@ pub fn decode_record(bytes: &[u8]) -> Result<(String, Record), CacheError> {
     if reader.at != payload.len() {
         return Err(CacheError::Truncated);
     }
-    let meta = BlobMeta { size, lines, class, shebang, lang, manifest, parse, manifest_read };
+    let meta = BlobMeta { size, lines, class, shebang, lang, manifest, parse, manifest_read, reading };
     Ok((key, Record { meta, syms, refs, deps, apis }))
 }

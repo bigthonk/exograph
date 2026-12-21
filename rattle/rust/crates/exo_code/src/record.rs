@@ -91,6 +91,9 @@ pub struct BlobMeta {
     pub parse: Parse,
     /// True when `manifest` names a format that was read (rows may still be none).
     pub manifest_read: bool,
+    /// What the rest of the path decided ([`crate::detect::path_reading`]); 0 when not
+    /// text.
+    pub reading: u8,
 }
 
 /// One content: its meta facts and its rows, in `local_id` order from 0 without gaps.
@@ -118,6 +121,7 @@ impl Record {
                 manifest: None,
                 parse: Parse::None,
                 manifest_read: false,
+                reading: 0,
             },
             syms: Vec::new(),
             refs: Vec::new(),
@@ -257,6 +261,7 @@ pub fn analyze(path: &str, bytes: &[u8], options: &Options) -> Record {
             manifest: how.manifest,
             parse: Parse::None,
             manifest_read: false,
+            reading: how.reading,
         },
         syms: Vec::new(),
         refs: Vec::new(),

@@ -1,11 +1,12 @@
 -- The model of `detect.rt`'s `recipe`: which parser and which manifest reader a path
--- gets. Languages and manifest formats are their codes (`LANG_NAMES` and
+-- gets, and what else the path decides about the rows (`path_reading`). Languages and manifest formats are their codes (`LANG_NAMES` and
 -- `MANIFEST_NAMES` in `src/detect.rt`, from 1).
 
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], cond, drop, eqb, false, leb, length, true, ℕ, ◌&&◌, ◌||◌, ◌+◌, ◌∷◌
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, leb, length, not, true, ℕ, ◌&&◌, ◌||◌, ◌+◌,
+    ◌∷◌
 from text.TextBytes use bytes
-from Rattle.exo_syntax_rt.specs use base_name, eq_ignore_case, manifest_kind, same_bytes
+from Rattle.exo_syntax_rt.specs use base_name, eq_ignore_case, lower, manifest_kind, same_bytes
 
 -- `dot_start k start rest`: after `k` bytes, of which the last `.` ends at `start`.
 abbrev pub dot_start : ℕ → ℕ → List ℕ → ℕ
@@ -115,8 +116,56 @@ same_code (Some _) None = false
 same_code None (Some _) = false
 same_code None None = true
 
--- `fits` on a text record: within the size limit, and read with the parser and the
--- manifest reader that `path` asks for.
-abbrev pub fits_text : ℕ → ℕ → Option ℕ → Option ℕ → Option ℕ → List ℕ → Bool
-fits_text size max lang shebang manifest path =
+-- `starts_lower word text`: `text` begins with `word` once its ASCII letters are lowered
+-- (`word` is written in lower case).
+abbrev pub starts_lower : List ℕ → List ℕ → Bool
+starts_lower [] _ = true
+starts_lower (w ∷ ws) [] = false
+starts_lower (w ∷ ws) (c ∷ cs) = eqb (lower c) w && starts_lower ws cs
+
+-- `occurs_lower word text`: `word` begins at some byte of `text`, lowered. Never in an
+-- empty text.
+abbrev pub occurs_lower : List ℕ → List ℕ → Bool
+occurs_lower _ [] = false
+occurs_lower word (c ∷ cs) = starts_lower word (c ∷ cs) || occurs_lower word cs
+
+-- A requirements file name whose packages `exo_syntax` reads as `dev`.
+abbrev pub dev_name : List ℕ → Bool
+dev_name name =
+    occurs_lower (bytes "dev") name || occurs_lower (bytes "test") name
+      || occurs_lower (bytes "lint") name || occurs_lower (bytes "doc") name
+
+-- The manifest code of requirements files.
+abbrev pub is_requirements : Option ℕ → Bool
+is_requirements (Some c) = eqb c 10
+is_requirements None = false
+
+-- `path_reading` without an interface reader: 4 for a requirements file read as `dev`.
+abbrev pub requirements_reading : List ℕ → ℕ
+requirements_reading path =
+    cond (is_requirements (recipe_manifest path) && dev_name (base_name path)) 4 0
+
+-- `path_reading` of a path with the extension `ext`: 1 for `.proto`, 2 for `.yaml` and
+-- `.yml`, 3 for `.json` but `package.json` (in any case, as `exo_syntax`'s `iface`).
+abbrev pub reading_of_ext : List ℕ → List ℕ → ℕ
+reading_of_ext path ext =
+    cond (eq_ignore_case ext (bytes "proto")) 1
+      (cond (eq_ignore_case ext (bytes "yaml") || eq_ignore_case ext (bytes "yml")) 2
+      (cond (eq_ignore_case ext (bytes "json") && not (same_bytes (base_name path) (bytes "package.json"))) 3
+      (requirements_reading path)))
+
+abbrev pub reading_from : List ℕ → Option (List ℕ) → ℕ
+reading_from path (Some ext) = reading_of_ext path ext
+reading_from path None = requirements_reading path
+
+-- What the rest of the path decides about the rows, beyond the parser and the manifest
+-- reader: which interface reader runs, and the scope of a requirements file.
+abbrev pub path_reading : List ℕ → ℕ
+path_reading path = reading_from path (extension path)
+
+-- `fits` on a text record: within the size limit, and read with the parser, the
+-- manifest reader and the path reading that `path` asks for.
+abbrev pub fits_text : ℕ → ℕ → Option ℕ → Option ℕ → Option ℕ → ℕ → List ℕ → Bool
+fits_text size max lang shebang manifest reading path =
     leb size max && same_code lang (recipe_lang path shebang) && same_code manifest (recipe_manifest path)
+      && eqb reading (path_reading path)

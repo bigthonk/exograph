@@ -8,13 +8,13 @@ from Rattle.exo_git_rt.types use id-Oid as Oid
 use Rattle.exo_code_rt.types as types
 
 -- A record `m` fits the content at `path` under the size limit `max`, as `fits`
--- decides: text read with the parser and manifest reader the path and shebang choose,
--- or a non-text class that the size still gives.
+-- decides: text read with the parser, manifest reader and path reading that the path
+-- and shebang choose, or a non-text class that the size still gives.
 abbrev pub FitsMeta : types.record-BlobMeta → List ℕ → ℕ → Type 0
 FitsMeta m path max =
     ((m.class ≡ types.record-TextClass.Text)
       × (fits_text m.size max (opt_map (λ l. l.code) m.lang) (opt_map (λ l. l.code) m.shebang)
-           (opt_map (λ k. k.code) m.manifest) path ≡ true))
+           (opt_map (λ k. k.code) m.manifest) m.reading path ≡ true))
     ⊎ ((m.class ≡ types.record-TextClass.Oversize) × (max < m.size))
     ⊎ ((m.class ≡ types.record-TextClass.Binary) × (m.size ≤ max))
     ⊎ ((m.class ≡ types.record-TextClass.NotUtf8) × (m.size ≤ max))
