@@ -238,6 +238,10 @@ fn differential_more_pairs() {
         b"a\nd\nd\nc\nb\na\nb\na\nc\nc\nb\nd\nc\nb\nc\nd\nb\nc\na\nb\nd\na\nc\na\na\nd\nd\nc\na\nc\nd\nd\nb\nb\nb\na\nd\na\nd\nd\na\nd\na\nb\na\nc\nc\nb\nb\na\nb\nb\nb\nd\na\nb\nb\nd\nd\nd\nd\nc\na\na\nb\nc\na\na\na\nb\nb\na\na\nc\nc\nb\nc\nc\na\nc\na\nc\nb\nd\na\nb\nd\nc\nb\nd\nc\nc\nd\nd\nb\nb\na\nd\nd\nd\nc\na\nc\nc\nc\na\nd\nd\nd\na\nc\nc\nb\nc\nd\nd\nb\na\nd\nc\nc\na\na\nc\na\nc\nc\nb\nb\na\nb\nd\nd\nc\nb\nd\nb\na\na\nc\nd\nb\nc\nd\nc\nc\nb\nb\nc\nc\nd\na\nd\nc\na\nc\nc\nd\nb\na\nc\na\na\nb\na\nc\nc\nc\nc\na\na\nd\nc\nd\nb\nc\nd\nb\na\nc\n",
         b"c\nb\nd\nc\nd\na\nd\nd\nd\nb\nb\na\na\nc\nd\nb\na\na\nc\na\nd\nb\na\nc\na\nb\na\nb\nd\nd\nd\nb\nd\nc\nb\nc\na\nd\nb\na\na\nb\nd\nc\na\nd\na\nc\nb\na\na\nd\na\na\nc\nc\nb\nc\na\nb\na\nb\na\nb\na\nb\nc\nd\nd\nd\na\na\na\nb\na\na\nc\nb\nc\nd\na\nd\na\nc\na\nb\nb\nc\na\nc\nd\nc\nd\nb\nb\nd\nc\nc\na\nb\nc\nc\nd\nc\nc\nd\nb\na\nd\na\na\nb\nc\na\nd\nd\nc\nd\nd\nc\na\nd\na\nc\nd\nc\nc\nd\nc\nd\nc\na\nd\na\nc\nc\nd\nd\na\nd\na\nb\nb\nc\nc\nc\nb\na\nc\nd\nb\nc\nb\nd\nb\na\na\nb\na\na\nd\nc\na\nd\nd\nb\na\na\nc\nb\nc\nd\nb\nb\na\nd\nc\nd\nb\nd\n",
     );
+    same_diff(
+        b"old 0\nold 1\nold 2\nold 3\nold 4\nold 5\nold 6\nold 7\nold 8\nold 9\nold 10\nold 11\nold 12\nold 13\nold 14\nold 15\nold 16\nold 17\nold 18\nold 19\nold 20\nold 21\nold 22\nold 23\nold 24\nold 25\nold 26\nold 27\nold 28\nold 29\nold 30\nold 31\nold 32\nold 33\nold 34\nold 35\nold 36\nold 37\nold 38\nold 39\nold 40\nold 41\nold 42\nold 43\nold 44\nold 45\nold 46\nold 47\nold 48\nold 49\nold 50\nold 51\nold 52\nold 53\nold 54\nold 55\nold 56\nold 57\nold 58\nold 59\nold 60\nold 61\nold 62\nold 63\nold 64\nold 65\nold 66\nold 67\nold 68\nold 69\nold 70\nold 71\nold 72\nold 73\nold 74\nold 75\nold 76\nold 77\nold 78\nold 79\nold 80\nold 81\nold 82\nold 83\nold 84\nold 85\nold 86\nold 87\nold 88\nold 89\nold 90\nold 91\nold 92\nold 93\nold 94\nold 95\nold 96\nold 97\nold 98\nold 99\nold 100\nold 101\nold 102\nold 103\nold 104\nold 105\nold 106\nold 107\nold 108\nold 109\nold 110\nold 111\nold 112\nold 113\nold 114\nold 115\nold 116\nold 117\nold 118\nold 119\nold 120\nold 121\nold 122\nold 123\nold 124\nold 125\nold 126\nold 127\nold 128\nold 129\nold 130\nold 131\nold 132\nold 133\nold 134\nold 135\nold 136\nold 137\nold 138\nold 139\nold 140\nold 141\nold 142\nold 143\nold 144\nold 145\nold 146\nold 147\nold 148\nold 149\nold 150\nold 151\nold 152\nold 153\nold 154\nold 155\nold 156\nold 157\nold 158\nold 159\nold 160\nold 161\nold 162\nold 163\nold 164\nold 165\nold 166\nold 167\nold 168\nold 169\nold 170\nold 171\nold 172\nold 173\nold 174\nold 175\nold 176\nold 177\nold 178\nold 179\nold 180\nold 181\nold 182\nold 183\nold 184\nold 185\nold 186\nold 187\nold 188\nold 189\nold 190\nold 191\nold 192\nold 193\nold 194\nold 195\nold 196\nold 197\nold 198\nold 199\nold 200\nold 201\nold 202\nold 203\nold 204\nold 205\nold 206\nold 207\nold 208\nold 209\nold 210\nold 211\nold 212\nold 213\nold 214\nold 215\nold 216\nold 217\nold 218\nold 219\nold 220\nold 221\nold 222\nold 223\nold 224\nold 225\nold 226\nold 227\nold 228\nold 229\nold 230\nold 231\nold 232\nold 233\nold 234\nold 235\nold 236\nold 237\nold 238\nold 239\nold 240\nold 241\nold 242\nold 243\nold 244\nold 245\nold 246\nold 247\nold 248\nold 249\nold 250\nold 251\nold 252\nold 253\nold 254\nold 255\nold 256\nold 257\nold 258\nold 259\nold 260\nold 261\nold 262\nold 263\nold 264\nold 265\nold 266\nold 267\nold 268\nold 269\nold 270\nold 271\nold 272\nold 273\nold 274\nold 275\nold 276\nold 277\nold 278\nold 279\nold 280\nold 281\nold 282\nold 283\nold 284\nold 285\nold 286\nold 287\nold 288\nold 289\nold 290\nold 291\nold 292\nold 293\nold 294\nold 295\nold 296\nold 297\nold 298\nold 299\nold 300\nold 301\nold 302\nold 303\nold 304\nold 305\nold 306\nold 307\nold 308\nold 309\nold 310\nold 311\nold 312\nold 313\nold 314\nold 315\nold 316\nold 317\nold 318\nold 319\nold 320\nold 321\nold 322\nold 323\nold 324\nold 325\nold 326\nold 327\nold 328\nold 329\nold 330\nold 331\nold 332\nold 333\nold 334\nold 335\nold 336\nold 337\nold 338\nold 339\nold 340\nold 341\nold 342\nold 343\nold 344\nold 345\nold 346\nold 347\nold 348\nold 349\nold 350\nold 351\nold 352\nold 353\nold 354\nold 355\nold 356\nold 357\nold 358\nold 359\nold 360\nold 361\nold 362\nold 363\nold 364\nold 365\nold 366\nold 367\nold 368\nold 369\nold 370\nold 371\nold 372\nold 373\nold 374\nold 375\nold 376\nold 377\nold 378\nold 379\nold 380\nold 381\nold 382\nold 383\nold 384\nold 385\nold 386\nold 387\nold 388\nold 389\nold 390\nold 391\nold 392\nold 393\nold 394\nold 395\nold 396\nold 397\nold 398\nold 399\nold 400\nold 401\nold 402\nold 403\nold 404\nold 405\nold 406\nold 407\nold 408\nold 409\nold 410\nold 411\nold 412\nold 413\nold 414\nold 415\nold 416\nold 417\nold 418\nold 419\nold 420\nold 421\nold 422\nold 423\nold 424\nold 425\nold 426\nold 427\nold 428\nold 429\nold 430\nold 431\nold 432\nold 433\nold 434\nold 435\nold 436\nold 437\nold 438\nold 439\nold 440\nold 441\nold 442\nold 443\nold 444\nold 445\nold 446\nold 447\nold 448\nold 449\nold 450\nold 451\nold 452\nold 453\nold 454\nold 455\nold 456\nold 457\nold 458\nold 459\nold 460\nold 461\nold 462\nold 463\nold 464\nold 465\nold 466\nold 467\nold 468\nold 469\nold 470\nold 471\nold 472\nold 473\nold 474\nold 475\nold 476\nold 477\nold 478\nold 479\nold 480\nold 481\nold 482\nold 483\nold 484\nold 485\nold 486\nold 487\nold 488\nold 489\nold 490\nold 491\nold 492\nold 493\nold 494\nold 495\nold 496\nold 497\nold 498\nold 499\nold 500\nold 501\nold 502\nold 503\nold 504\nold 505\nold 506\nold 507\nold 508\nold 509\nold 510\nold 511\nold 512\nold 513\nold 514\nold 515\nold 516\nold 517\nold 518\nold 519\nold 520\nold 521\nold 522\nold 523\nold 524\nold 525\nold 526\nold 527\nold 528\nold 529\nold 530\nold 531\nold 532\nold 533\nold 534\nold 535\nold 536\nold 537\nold 538\nold 539\nold 540\nold 541\nold 542\nold 543\nold 544\nold 545\nold 546\nold 547\nold 548\nold 549\nold 550\nold 551\nold 552\nold 553\nold 554\nold 555\nold 556\nold 557\nold 558\nold 559\nold 560\nold 561\nold 562\nold 563\nold 564\nold 565\nold 566\nold 567\nold 568\nold 569\nold 570\nold 571\nold 572\nold 573\nold 574\nold 575\nold 576\nold 577\nold 578\nold 579\nold 580\nold 581\nold 582\nold 583\nold 584\nold 585\nold 586\nold 587\nold 588\nold 589\nold 590\nold 591\nold 592\nold 593\nold 594\nold 595\nold 596\nold 597\nold 598\nold 599\n",
+        b"new 0\nnew 1\nnew 2\nnew 3\nnew 4\nnew 5\nnew 6\nnew 7\nnew 8\nnew 9\nnew 10\nnew 11\nnew 12\nnew 13\nnew 14\nnew 15\nnew 16\nnew 17\nnew 18\nnew 19\nnew 20\nnew 21\nnew 22\nnew 23\nnew 24\nnew 25\nnew 26\nnew 27\nnew 28\nnew 29\nnew 30\nnew 31\nnew 32\nnew 33\nnew 34\nnew 35\nnew 36\nnew 37\nnew 38\nnew 39\nnew 40\nnew 41\nnew 42\nnew 43\nnew 44\nnew 45\nnew 46\nnew 47\nnew 48\nnew 49\nnew 50\nnew 51\nnew 52\nnew 53\nnew 54\nnew 55\nnew 56\nnew 57\nnew 58\nnew 59\nnew 60\nnew 61\nnew 62\nnew 63\nnew 64\nnew 65\nnew 66\nnew 67\nnew 68\nnew 69\nnew 70\nnew 71\nnew 72\nnew 73\nnew 74\nnew 75\nnew 76\nnew 77\nnew 78\nnew 79\nnew 80\nnew 81\nnew 82\nnew 83\nnew 84\nnew 85\nnew 86\nnew 87\nnew 88\nnew 89\nnew 90\nnew 91\nnew 92\nnew 93\nnew 94\nnew 95\nnew 96\nnew 97\nnew 98\nnew 99\nnew 100\nnew 101\nnew 102\nnew 103\nnew 104\nnew 105\nnew 106\nnew 107\nnew 108\nnew 109\nnew 110\nnew 111\nnew 112\nnew 113\nnew 114\nnew 115\nnew 116\nnew 117\nnew 118\nnew 119\nnew 120\nnew 121\nnew 122\nnew 123\nnew 124\nnew 125\nnew 126\nnew 127\nnew 128\nnew 129\nnew 130\nnew 131\nnew 132\nnew 133\nnew 134\nnew 135\nnew 136\nnew 137\nnew 138\nnew 139\nnew 140\nnew 141\nnew 142\nnew 143\nnew 144\nnew 145\nnew 146\nnew 147\nnew 148\nnew 149\nnew 150\nnew 151\nnew 152\nnew 153\nnew 154\nnew 155\nnew 156\nnew 157\nnew 158\nnew 159\nnew 160\nnew 161\nnew 162\nnew 163\nnew 164\nnew 165\nnew 166\nnew 167\nnew 168\nnew 169\nnew 170\nnew 171\nnew 172\nnew 173\nnew 174\nnew 175\nnew 176\nnew 177\nnew 178\nnew 179\nnew 180\nnew 181\nnew 182\nnew 183\nnew 184\nnew 185\nnew 186\nnew 187\nnew 188\nnew 189\nnew 190\nnew 191\nnew 192\nnew 193\nnew 194\nnew 195\nnew 196\nnew 197\nnew 198\nnew 199\nnew 200\nnew 201\nnew 202\nnew 203\nnew 204\nnew 205\nnew 206\nnew 207\nnew 208\nnew 209\nnew 210\nnew 211\nnew 212\nnew 213\nnew 214\nnew 215\nnew 216\nnew 217\nnew 218\nnew 219\nnew 220\nnew 221\nnew 222\nnew 223\nnew 224\nnew 225\nnew 226\nnew 227\nnew 228\nnew 229\nnew 230\nnew 231\nnew 232\nnew 233\nnew 234\nnew 235\nnew 236\nnew 237\nnew 238\nnew 239\nnew 240\nnew 241\nnew 242\nnew 243\nnew 244\nnew 245\nnew 246\nnew 247\nnew 248\nnew 249\nnew 250\nnew 251\nnew 252\nnew 253\nnew 254\nnew 255\nnew 256\nnew 257\nnew 258\nnew 259\nnew 260\nnew 261\nnew 262\nnew 263\nnew 264\nnew 265\nnew 266\nnew 267\nnew 268\nnew 269\nnew 270\nnew 271\nnew 272\nnew 273\nnew 274\nnew 275\nnew 276\nnew 277\nnew 278\nnew 279\nnew 280\nnew 281\nnew 282\nnew 283\nnew 284\nnew 285\nnew 286\nnew 287\nnew 288\nnew 289\nnew 290\nnew 291\nnew 292\nnew 293\nnew 294\nnew 295\nnew 296\nnew 297\nnew 298\nnew 299\nnew 300\nnew 301\nnew 302\nnew 303\nnew 304\nnew 305\nnew 306\nnew 307\nnew 308\nnew 309\nnew 310\nnew 311\nnew 312\nnew 313\nnew 314\nnew 315\nnew 316\nnew 317\nnew 318\nnew 319\nnew 320\nnew 321\nnew 322\nnew 323\nnew 324\nnew 325\nnew 326\nnew 327\nnew 328\nnew 329\nnew 330\nnew 331\nnew 332\nnew 333\nnew 334\nnew 335\nnew 336\nnew 337\nnew 338\nnew 339\nnew 340\nnew 341\nnew 342\nnew 343\nnew 344\nnew 345\nnew 346\nnew 347\nnew 348\nnew 349\nnew 350\nnew 351\nnew 352\nnew 353\nnew 354\nnew 355\nnew 356\nnew 357\nnew 358\nnew 359\nnew 360\nnew 361\nnew 362\nnew 363\nnew 364\nnew 365\nnew 366\nnew 367\nnew 368\nnew 369\nnew 370\nnew 371\nnew 372\nnew 373\nnew 374\nnew 375\nnew 376\nnew 377\nnew 378\nnew 379\nnew 380\nnew 381\nnew 382\nnew 383\nnew 384\nnew 385\nnew 386\nnew 387\nnew 388\nnew 389\nnew 390\nnew 391\nnew 392\nnew 393\nnew 394\nnew 395\nnew 396\nnew 397\nnew 398\nnew 399\nnew 400\nnew 401\nnew 402\nnew 403\nnew 404\nnew 405\nnew 406\nnew 407\nnew 408\nnew 409\nnew 410\nnew 411\nnew 412\nnew 413\nnew 414\nnew 415\nnew 416\nnew 417\nnew 418\nnew 419\nnew 420\nnew 421\nnew 422\nnew 423\nnew 424\nnew 425\nnew 426\nnew 427\nnew 428\nnew 429\nnew 430\nnew 431\nnew 432\nnew 433\nnew 434\nnew 435\nnew 436\nnew 437\nnew 438\nnew 439\nnew 440\nnew 441\nnew 442\nnew 443\nnew 444\nnew 445\nnew 446\nnew 447\nnew 448\nnew 449\nnew 450\nnew 451\nnew 452\nnew 453\nnew 454\nnew 455\nnew 456\nnew 457\nnew 458\nnew 459\nnew 460\nnew 461\nnew 462\nnew 463\nnew 464\nnew 465\nnew 466\nnew 467\nnew 468\nnew 469\nnew 470\nnew 471\nnew 472\nnew 473\nnew 474\nnew 475\nnew 476\nnew 477\nnew 478\nnew 479\nnew 480\nnew 481\nnew 482\nnew 483\nnew 484\nnew 485\nnew 486\nnew 487\nnew 488\nnew 489\nnew 490\nnew 491\nnew 492\nnew 493\nnew 494\nnew 495\nnew 496\nnew 497\nnew 498\nnew 499\nnew 500\nnew 501\nnew 502\nnew 503\nnew 504\nnew 505\nnew 506\nnew 507\nnew 508\nnew 509\nnew 510\nnew 511\nnew 512\nnew 513\nnew 514\nnew 515\nnew 516\nnew 517\nnew 518\nnew 519\nnew 520\nnew 521\nnew 522\nnew 523\nnew 524\nnew 525\nnew 526\nnew 527\nnew 528\nnew 529\nnew 530\nnew 531\nnew 532\nnew 533\nnew 534\nnew 535\nnew 536\nnew 537\nnew 538\nnew 539\nnew 540\nnew 541\nnew 542\nnew 543\nnew 544\nnew 545\nnew 546\nnew 547\nnew 548\nnew 549\nnew 550\nnew 551\nnew 552\nnew 553\nnew 554\nnew 555\nnew 556\nnew 557\nnew 558\nnew 559\nnew 560\nnew 561\nnew 562\nnew 563\nnew 564\nnew 565\nnew 566\nnew 567\nnew 568\nnew 569\nnew 570\nnew 571\nnew 572\nnew 573\nnew 574\nnew 575\nnew 576\nnew 577\nnew 578\nnew 579\nnew 580\nnew 581\nnew 582\nnew 583\nnew 584\nnew 585\nnew 586\nnew 587\nnew 588\nnew 589\nnew 590\nnew 591\nnew 592\nnew 593\nnew 594\nnew 595\nnew 596\nnew 597\nnew 598\nnew 599\n",
+    );
 }
 
 #[test]
@@ -893,5 +897,114 @@ fn differential_blame() {
             assert_eq!(native_since, Some(201));
         }
         _ => panic!("a line-limited blame_since should answer on both sides"),
+    }
+
+    let commit_limits = BlameLimits {
+        max_diff_lines: BlameLimits::DEFAULT.max_diff_lines,
+        max_commits: 2,
+        max_work: BlameLimits::DEFAULT.max_work,
+    };
+    let twin_commit_limits = exo_diff::BlameLimits {
+        max_diff_lines: exo_diff::BlameLimits::DEFAULT.max_diff_lines,
+        max_commits: 2,
+        max_work: exo_diff::BlameLimits::DEFAULT.max_work,
+    };
+    let mut native = NativeMem {
+        commits: copy_commits(&limited),
+    };
+    let mut twin = TwinMem {
+        commits: copy_commits(&limited),
+    };
+    match (
+        blame(&mut native, 2, None, commit_limits),
+        exo_diff::blame(&mut twin, 2, None, twin_commit_limits),
+    ) {
+        (Ok(native_hunks), Ok(twin_hunks)) => {
+            assert_eq!(native_blame_rows(&native_hunks), twin_blame_rows(&twin_hunks));
+        }
+        _ => panic!("a commit-limited blame should answer on both sides"),
+    }
+    let mut native = NativeMem {
+        commits: copy_commits(&limited),
+    };
+    let mut twin = TwinMem {
+        commits: copy_commits(&limited),
+    };
+    match (
+        blame_since(&mut native, 2, commit_limits),
+        exo_diff::blame_since(&mut twin, 2, twin_commit_limits),
+    ) {
+        (Ok(native_since), Ok(twin_since)) => assert_eq!(native_since, twin_since),
+        _ => panic!("a commit-limited blame_since should answer on both sides"),
+    }
+
+    let work_limits = BlameLimits {
+        max_diff_lines: BlameLimits::DEFAULT.max_diff_lines,
+        max_commits: BlameLimits::DEFAULT.max_commits,
+        max_work: 0,
+    };
+    let twin_work_limits = exo_diff::BlameLimits {
+        max_diff_lines: exo_diff::BlameLimits::DEFAULT.max_diff_lines,
+        max_commits: exo_diff::BlameLimits::DEFAULT.max_commits,
+        max_work: 0,
+    };
+    let mut native = NativeMem {
+        commits: copy_commits(&limited),
+    };
+    let mut twin = TwinMem {
+        commits: copy_commits(&limited),
+    };
+    match (
+        blame(&mut native, 2, None, work_limits),
+        exo_diff::blame(&mut twin, 2, None, twin_work_limits),
+    ) {
+        (Ok(native_hunks), Ok(twin_hunks)) => {
+            assert_eq!(native_blame_rows(&native_hunks), twin_blame_rows(&twin_hunks));
+        }
+        _ => panic!("a work-limited blame should answer on both sides"),
+    }
+
+    let mut tied = Vec::new();
+    tied.push(Commit {
+        time: 5,
+        parents: Vec::new(),
+        content: Some(b"a\nb\n".to_vec()),
+    });
+    let mut parents = Vec::new();
+    parents.push(0);
+    tied.push(Commit {
+        time: 5,
+        parents,
+        content: Some(b"a\nB\n".to_vec()),
+    });
+    let mut parents = Vec::new();
+    parents.push(0);
+    tied.push(Commit {
+        time: 5,
+        parents,
+        content: Some(b"a\nc\n".to_vec()),
+    });
+    let mut parents = Vec::new();
+    parents.push(1);
+    parents.push(2);
+    tied.push(Commit {
+        time: 5,
+        parents,
+        content: Some(b"a\nB\nc\n".to_vec()),
+    });
+    let mut native = NativeMem {
+        commits: copy_commits(&tied),
+    };
+    let mut twin = TwinMem {
+        commits: copy_commits(&tied),
+    };
+    match (
+        blame(&mut native, 3, None, BlameLimits::DEFAULT),
+        exo_diff::blame(&mut twin, 3, None, exo_diff::BlameLimits::DEFAULT),
+    ) {
+        (Ok(native_hunks), Ok(twin_hunks)) => {
+            assert_eq!(native_blame_rows(&native_hunks), twin_blame_rows(&twin_hunks));
+        }
+        _ => panic!("a merge with equal commit times should blame on both sides"),
     }
 }
