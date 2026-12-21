@@ -57,6 +57,7 @@ function Sidebar() {
           >
             <Icon />
             <span>{feature.title}</span>
+            {feature.badge ? <feature.badge /> : null}
           </NavLink>
         );
       })}
@@ -87,6 +88,7 @@ function TabBar() {
           >
             <Icon size={16} />
             {feature.title}
+            {feature.badge ? <feature.badge /> : null}
           </NavLink>
         );
       })}

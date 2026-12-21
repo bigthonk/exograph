@@ -19,6 +19,8 @@ export interface Feature {
   /** The second key of its `g` chord: `g` then `a` opens the Atlas (design spec, section 6). */
   chord: string;
   icon: ComponentType<IconProps>;
+  /** A count beside its entry in the sidebar and tab bar; it renders nothing at zero. */
+  badge?: ComponentType;
   /** Loaded when first visited, so the first page stays small. */
   page: LazyExoticComponent<ComponentType>;
   /** Commands the palette always lists. */
