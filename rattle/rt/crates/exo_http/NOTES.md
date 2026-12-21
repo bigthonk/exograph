@@ -59,16 +59,15 @@ server tests start the server on `127.0.0.1:0` and speak to it over a loopback s
   it can be dropped. The twin's dialect drops every type.
 - `Ticket` and `Stream` do not require `Send`. They are created and used on the
   connection's own thread, as in the twin.
+- `scan_line` clamps a `scanned` count that is past the end of the slice, so the prover
+  can see the loop index stays in range. The twin starts at `scanned` and its loop stops
+  at the end of the slice, so both give the same answer for every count.
 
 ## Open goals
 
 - There is no AnTT grammar of HTTP. Totality, the cursor bound, and the status set are
   proved. That a parse equals the twin is checked by the differential tests, not by a
   functional contract.
-- `scan_line` clamps a `scanned` count that is past the end of the slice. The twin indexes
-  from `scanned` and relies on the parser never passing a larger count. The answer is the
-  same for every call the parser makes, and the byte-at-a-time differential test covers
-  the `scanned` path.
 
 ## Split
 

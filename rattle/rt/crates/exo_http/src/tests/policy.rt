@@ -40,7 +40,17 @@ fn an_allowed_host_is_a_name_with_or_without_a_port() {
         None => assert!(false),
     }
     match AllowedHost::parse(" memory.example.org:8443 ") {
-        Some(h) => assert!(h.port == Some(8443)),
+        Some(h) => {
+            assert!(h.host.as_str() == "memory.example.org");
+            assert!(h.port == Some(8443));
+        }
+        None => assert!(false),
+    }
+    match AllowedHost::parse("192.0.2.10") {
+        Some(h) => {
+            assert!(h.host.as_str() == "192.0.2.10");
+            assert!(h.port.is_none());
+        }
         None => assert!(false),
     }
     match AllowedHost::parse("[2001:db8::1]:80") {
@@ -50,9 +60,43 @@ fn an_allowed_host_is_a_name_with_or_without_a_port() {
         }
         None => assert!(false),
     }
-    assert!(AllowedHost::parse("").is_none());
-    assert!(AllowedHost::parse("::1").is_none());
-    assert!(AllowedHost::parse("[::1]x").is_none());
+    match AllowedHost::parse("a:00080") {
+        Some(h) => {
+            assert!(h.host.as_str() == "a");
+            assert!(h.port == Some(80));
+        }
+        None => assert!(false),
+    }
+    match AllowedHost::parse("a:65535") {
+        Some(h) => {
+            assert!(h.host.as_str() == "a");
+            assert!(h.port == Some(65535));
+        }
+        None => assert!(false),
+    }
+    for bad in [
+        "",
+        "https://memory.example.org",
+        "memory.example.org/mcp",
+        "user@memory.example.org",
+        "*",
+        "*.example.org",
+        "memory.example.org:port",
+        "memory.example.org:",
+        "memory.example.org:70000",
+        "memory.example.org:65536",
+        "memory.example.org:99999999999999999999",
+        "memory.example.org:+80",
+        "::1",
+        "[::1]x",
+        "[]:80",
+        "[not-v6]",
+        "[::1",
+        "[::1]:",
+        "café.example",
+    ] {
+        assert!(AllowedHost::parse(bad).is_none());
+    }
     match AllowedHost::parse("[::1]") {
         Some(h) => assert!(h.authority().as_str() == "[::1]"),
         None => assert!(false),
@@ -67,29 +111,63 @@ fn an_allowed_host_is_a_name_with_or_without_a_port() {
     }
 }
 
+fn host_names(hosts: &[AllowedHost]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0usize;
+    while i < hosts.len() {
+        match hosts.get(i) {
+            Some(host) => out.push(host.authority()),
+            None => assert!(false),
+        }
+        i += 1;
+    }
+    out
+}
+
 #[test]
 fn the_hosts_served_are_loopback_the_bound_address_and_the_flags() {
     let hosts = hosts_served(ip("127.0.0.1"), &[]);
-    assert!(hosts.len() == 3);
-    assert!(names_allowed_host("localhost", &hosts));
-    assert!(names_allowed_host("localhost:7000", &hosts));
-    assert!(!names_allowed_host("rebind.attacker.example", &hosts));
-    assert!(hosts_served(ip("0.0.0.0"), &[]).len() == 3);
+    assert!(host_names(&hosts) == ["localhost".to_string(), "127.0.0.1".to_string(), "[::1]".to_string()]);
+    match AllowedHost::parse("memory.example.org") {
+        Some(extra) => {
+            let named = hosts_served(ip("192.0.2.10"), &[extra]);
+            assert!(
+                host_names(&named)
+                    == [
+                        "localhost".to_string(),
+                        "127.0.0.1".to_string(),
+                        "[::1]".to_string(),
+                        "192.0.2.10".to_string(),
+                        "memory.example.org".to_string(),
+                    ]
+            );
+        }
+        None => assert!(false),
+    }
+    assert!(
+        host_names(&hosts_served(ip("0.0.0.0"), &[]))
+            == ["localhost".to_string(), "127.0.0.1".to_string(), "[::1]".to_string()]
+    );
     assert!(hosts_served(ip("::"), &[]).len() == 3);
     assert!(hosts_served(ip("::1"), &[]).len() == 3);
     assert!(hosts_served(ip("2001:db8::1"), &[]).len() == 4);
     assert!(hosts_served(ip("fe80::1:0:0:1"), &[]).len() == 4);
-    match AllowedHost::parse("memory.example.org") {
-        Some(extra) => {
-            let named = hosts_served(ip("192.0.2.10"), &[extra]);
-            assert!(named.len() == 5);
-            assert!(names_allowed_host("192.0.2.10", &named));
-            assert!(names_allowed_host("memory.example.org", &named));
+    let served = match AllowedHost::parse("memory.example.org:8443") {
+        Some(extra) => hosts_served(ip("127.0.0.1"), &[extra]),
+        None => {
+            assert!(false);
+            hosts_served(ip("127.0.0.1"), &[])
         }
-        None => assert!(false),
-    }
-    let served = hosts_served(ip("127.0.0.1"), &[]);
-    for ok in ["localhost", "localhost:7000", "LOCALHOST:7000", "127.0.0.1:7000", "[::1]:7000", "[::1]"] {
+    };
+    for ok in [
+        "localhost",
+        "localhost:7000",
+        "LOCALHOST:7000",
+        "127.0.0.1:7000",
+        "[::1]:7000",
+        "[::1]",
+        "memory.example.org:8443",
+    ] {
         assert!(names_allowed_host(ok, &served));
     }
     for refused in [
@@ -97,6 +175,8 @@ fn the_hosts_served_are_loopback_the_bound_address_and_the_flags() {
         "rebind.attacker.example:7000",
         "localhost.attacker.example",
         "127.0.0.1.nip.io:7000",
+        "memory.example.org",
+        "memory.example.org:443",
         "user@localhost",
         "localhost:x",
         "",

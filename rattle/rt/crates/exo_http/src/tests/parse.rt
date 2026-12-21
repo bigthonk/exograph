@@ -381,10 +381,14 @@ fn polls_out_of_turn_give_nothing() {
     assert!(parser.poll_body(10) == Ok(None));
     parser.feed(b"POST / HTTP/1.1\r\nContent-Length: 2\r\n\r\na");
     assert!(parser.phase() == Phase::Head);
-    assert!(parser.poll_head().is_ok());
+    match parser.poll_head() {
+        Ok(Some(_)) => {}
+        _ => assert!(false),
+    }
     assert!(parser.phase() == Phase::Body);
     assert!(parser.poll_head() == Ok(None));
     assert!(parser.poll_body(10) == Ok(None));
+    assert!(parser.buffered() == 0);
     parser.feed(b"bGET");
     assert!(parser.poll_body(10) == Ok(Some(b"ab".to_vec())));
     assert!(parser.buffered() == 3);
