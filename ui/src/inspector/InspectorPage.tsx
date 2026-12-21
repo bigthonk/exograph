@@ -86,7 +86,7 @@ export default function InspectorPage() {
 
   if (!note) {
     const composing = params.get('compose') === 'new';
-    const blocked = composing ? newNoteBlocked(session, asOfParam) : undefined;
+    const blocked = composing ? newNoteBlocked(session, asOf) : undefined;
     return (
       <Page title="Inspector" description={DESCRIPTION} wide>
         {badDate}

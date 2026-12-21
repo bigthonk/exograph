@@ -225,16 +225,18 @@ test.describe('performance budgets (spec 12)', () => {
         const last = Math.max(...graph.map((e) => e.responseEnd));
         const perf = window.__exographAtlasPerf;
         if (!perf) return null;
-        // The inputs the last answer brought, and the first frame that drew them.
-        const update = perf.updates.findIndex((at) => at >= last);
-        if (update === -1) return null;
-        const frame = perf.drawn.findIndex((n) => n >= update + 1);
+        // Something came of the last answer: an update after it.
+        if (!perf.updates.some((at) => at >= last)) return null;
+        // After the quiet wait every update is the step's, in whichever order the answers
+        // were handled: the first frame that drew all of them is the redrawn atlas.
+        const all = perf.updates.length;
+        const frame = perf.drawn.findIndex((n) => n >= all);
         const end = perf.ends[frame];
         return end === undefined ? null : end - last;
       }, since);
       expect(
         step,
-        `${key}: team/platform re-fetched, and a frame drew the step's last answer`,
+        `${key}: team/platform re-fetched, and a frame drew every update of the step`,
       ).not.toBeNull();
       steps.push(step ?? Number.NaN);
     }

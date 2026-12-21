@@ -176,7 +176,29 @@ describe('the composer on its own', () => {
     });
     await screen.findByRole('listbox', { name: 'Lines of Refund window' });
     expect(document.querySelector('[aria-live="polite"].sr-only')).toBe(region);
-    expect(region).toHaveTextContent('Appended 1 line to Refund window.');
+    await waitFor(() => expect(region).toHaveTextContent('Appended 1 line to Refund window.'));
+  });
+
+  it('says the write once: a later reason, asked again, does not bring it back', async () => {
+    const user = userEvent.setup();
+    const { router, write } = setup('/inspect?compose=new');
+    await screen.findByRole('dialog', { name: 'Stand-in composer' });
+    write();
+    await user.click(screen.getByRole('button', { name: 'Append' }));
+    await screen.findByRole('listbox', { name: 'Lines of Refund window' });
+    const region = document.querySelector('[aria-live="polite"].sr-only');
+    await waitFor(() => expect(region).toHaveTextContent('Appended 1 line to Refund window.'));
+    // At a past date the same view refuses New observation, and says why each time.
+    await act(() =>
+      router.navigate(
+        `${router.state.location.pathname}${router.state.location.search}&as_of=2026-11-15`,
+      ),
+    );
+    await runInPalette(user, 'New observation');
+    await waitFor(() => expect(region).toHaveTextContent(REASON_AS_OF));
+    await runInPalette(user, 'New observation');
+    expect(region).toHaveTextContent(/^$/);
+    await waitFor(() => expect(region).toHaveTextContent(REASON_AS_OF));
   });
 
   it('focuses the written line while it waits for the index', async () => {
@@ -240,6 +262,19 @@ describe('the composer on its own', () => {
     setup(at, session);
     expect(await screen.findByText(reason)).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+});
+
+describe('the composer on its own at a date the page refuses', () => {
+  beforeEach(() => {
+    setViewportWidth(1280);
+    asked.requests = [];
+  });
+
+  it('opens at Now, as the page shows, not as at a past date', async () => {
+    setup('/inspect?compose=new&as_of=garbage');
+    await screen.findByRole('dialog', { name: 'Stand-in composer' });
+    expect(screen.queryByText(REASON_AS_OF)).not.toBeInTheDocument();
   });
 });
 

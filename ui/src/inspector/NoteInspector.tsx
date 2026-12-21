@@ -293,7 +293,15 @@ export function NoteInspector({
   const [announcement, setAnnouncement] = useState('');
   // A write handed over is announced once the note is read, by its title.
   const [handedOnce] = useState(handed);
-  const said = announcement || (handedOnce && note ? appendedSummary(handedOnce, note.title) : '');
+  const handedSaid = useRef(false);
+  const title = note?.title;
+  const listed = note !== undefined;
+  useEffect(() => {
+    // Said once, as any announcement: emptying the region later empties it.
+    if (!handedOnce || !listed || handedSaid.current) return;
+    handedSaid.current = true;
+    setAnnouncement(appendedSummary(handedOnce, title));
+  }, [handedOnce, listed, title]);
 
   const openComposer = (kind: ComposeKind) => {
     if (!gate.open || !note) return;
@@ -436,7 +444,6 @@ export function NoteInspector({
   const handedFocus = useRef(handedLine !== undefined);
   const handedShown =
     focusedProvisional === handedLine || selected?.line.loc.line_id === handedLine;
-  const listed = note !== undefined;
   useEffect(() => {
     if (!handedFocus.current || !handedShown || !listRef.current) return;
     handedFocus.current = false;
@@ -522,7 +529,7 @@ export function NoteInspector({
   // text set while the note loads, a handed write's, is a change it reads out.
   const live = (
     <div aria-live="polite" className="sr-only">
-      {said}
+      {announcement}
     </div>
   );
 
