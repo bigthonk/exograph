@@ -6,7 +6,7 @@ use exo_notes::codec as twin_codec;
 use exo_notes::rows as twin_rows;
 use exo_notes::strings::Strings as TwinStrings;
 
-use crate::bytes::{fnv1a, put_u32, put_u64};
+use crate::bytes::{fnv1a, fnv1a_more, put_u32, put_u64};
 use crate::codes;
 use crate::drift;
 use crate::header::{decode_header, decode_prefix, encode_header, encode_strings, DecodeError, HEADER_LEN};
@@ -43,6 +43,13 @@ fn fnv1a_matches_the_twin() {
     let inputs = samples();
     for input in &inputs {
         assert!(fnv1a(input) == exo_text::run::fnv1a(input));
+    }
+    // Continuing from states other than the basis, as the codec does over a file.
+    let states: [u64; 5] = [0, 1, 14695981039346656037, 12638187200555641996, 18446744073709551615];
+    for &state in &states {
+        for input in &inputs {
+            assert!(fnv1a_more(state, input) == exo_text::run::fnv1a_more(state, input));
+        }
     }
 }
 
@@ -96,8 +103,24 @@ fn agrees(bytes: &[u8]) {
             Ok(_) => assert!(false),
             Err(t) => assert!(native_error(e) == twin_error(t)),
         },
-        Ok((_, table)) => match &twin {
+        Ok((h, table)) => match &twin {
             Ok(index) => {
+                // The header: the body checksum it promises is the body's, and the counts
+                // are those the twin writes for the index it read.
+                assert!(bytes.len() >= HEADER_LEN);
+                assert!(h.body_sum == exo_text::run::fnv1a(&bytes[HEADER_LEN..]));
+                let again = twin_codec::encode(index);
+                match decode_header(&again) {
+                    Ok(h2) => {
+                        let mut c = 0usize;
+                        while c < 11 {
+                            assert!(h.counts[c] == h2.counts[c]);
+                            c += 1;
+                        }
+                        assert!(h.body_sum == h2.body_sum);
+                    }
+                    Err(_) => assert!(false),
+                }
                 let theirs = index.strings();
                 assert!(table.len() == theirs.len());
                 let mut i = 0usize;
@@ -305,6 +328,34 @@ fn queries() -> Vec<Vec<u8>> {
     out
 }
 
+/// Two tables hold the same text, the same ends, and the same string under every id.
+#[unconfined]
+fn same_table(t: &Strings, u: &TwinStrings) {
+    assert!(t.len() == u.len());
+    assert!(bytes_eq(t.text(), u.text().as_bytes()));
+    let ours_ends = t.ends();
+    let theirs_ends = u.ends();
+    assert!(ours_ends.len() == theirs_ends.len());
+    let mut k = 0usize;
+    while k < ours_ends.len() && k < theirs_ends.len() {
+        assert!(ours_ends[k] == theirs_ends[k]);
+        k += 1;
+    }
+    let mut id = 0u32;
+    while id < 205 {
+        assert!(bytes_eq(t.get(id), u.get(id).as_bytes()));
+        // `opt` too: `Some` for every id but `NONE`, past the end included.
+        match (t.opt(id), u.opt(id)) {
+            (Some(a), Some(b)) => assert!(bytes_eq(a, b.as_bytes())),
+            (None, None) => {}
+            _ => assert!(false),
+        }
+        id += 1;
+    }
+    assert!(bytes_eq(t.get(NONE), u.get(NONE).as_bytes()));
+    assert!(t.opt(NONE).is_none() && u.opt(NONE).is_none());
+}
+
 #[test]
 #[unconfined]
 fn string_tables_answer_alike() {
@@ -320,31 +371,17 @@ fn string_tables_answer_alike() {
         match (&ours, &theirs) {
             (None, None) => {}
             (Some(t), Some(u)) => {
-                assert!(t.len() == u.len());
-                assert!(bytes_eq(t.text(), u.text().as_bytes()));
-                let ours_ends = t.ends();
-                let theirs_ends = u.ends();
-                assert!(ours_ends.len() == theirs_ends.len());
-                let mut k = 0usize;
-                while k < ours_ends.len() && k < theirs_ends.len() {
-                    assert!(ours_ends[k] == theirs_ends[k]);
-                    k += 1;
-                }
-                let mut id = 0u32;
-                while id < 205 {
-                    assert!(bytes_eq(t.get(id), u.get(id).as_bytes()));
-                    id += 1;
-                }
-                assert!(bytes_eq(t.get(NONE), u.get(NONE).as_bytes()));
-                assert!(t.opt(NONE).is_none() && u.opt(NONE).is_none());
+                same_table(t, u);
                 for q in &asks {
                     let text = String::from_utf8(q.clone()).unwrap();
                     assert!(t.lower_bound(q) == u.lower_bound(&text));
                     assert!(t.find(q) == u.find(&text));
                 }
                 // And through the parts, as the codec reads them.
-                let back = Strings::from_parts(t.text().to_vec(), t.ends().to_vec());
-                assert!(back.is_some());
+                match Strings::from_parts(t.text().to_vec(), t.ends().to_vec()) {
+                    Some(back) => same_table(&back, u),
+                    None => assert!(false),
+                }
             }
             _ => assert!(false),
         }
@@ -368,7 +405,11 @@ fn parts_are_checked_alike() {
     for &(text, ends) in &cases {
         let ours = Strings::from_parts(text.to_vec(), ends.to_vec());
         let theirs = TwinStrings::from_parts(String::from_utf8(text.to_vec()).unwrap(), ends.to_vec());
-        assert!(ours.is_some() == theirs.is_some());
+        match (&ours, &theirs) {
+            (Some(t), Some(u)) => same_table(t, u),
+            (None, None) => {}
+            _ => assert!(false),
+        }
     }
     // Text that is not UTF-8 is refused; the twin cannot even hold it.
     assert!(Strings::from_parts(b"\xff".to_vec(), [1u32].to_vec()).is_none());
@@ -451,12 +492,14 @@ fn drift_spans_match_the_twin() {
     let content: &[u8] = b"fn a() {}\nfn a() { 1 }\n";
     let mut ours_spans: Vec<(Vec<u8>, u32, u32)> = Vec::new();
     let mut their_spans: exo_notes::drift::Spans = Vec::new();
-    let rows: [(&[u8], u32, u32); 4] = [(b"a", 0, 9), (b"a", 10, 22), (b"b", 90, 99), (b"c", 9, 3)];
+    // In the content, past its end, backwards, and running over its end (clipped).
+    let rows: [(&[u8], u32, u32); 6] =
+        [(b"a", 0, 9), (b"a", 10, 22), (b"b", 90, 99), (b"c", 9, 3), (b"d", 0, 100), (b"e", 15, 4294967295)];
     for &(name, start, end) in &rows {
         ours_spans.push((name.to_vec(), start, end));
         their_spans.push((String::from_utf8(name.to_vec()).unwrap(), start, end));
     }
-    let names: [&[u8]; 4] = [b"a", b"b", b"c", b"missing"];
+    let names: [&[u8]; 6] = [b"a", b"b", b"c", b"d", b"e", b"missing"];
     for &q in &names {
         let ours = drift::symbol_bytes(content, &ours_spans, q);
         let theirs = exo_notes::drift::symbol_bytes(content, &their_spans, &String::from_utf8(q.to_vec()).unwrap());

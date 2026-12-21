@@ -66,7 +66,8 @@ tests (string tables, refused tables, `from_parts` checks, byte order, line and 
 spans, names, integers with the FNV-1a vectors, refused headers) run alongside these
 differential tests against `//rust/crates/exo_notes`:
 
-- `fnv1a` against `exo_text::run::fnv1a`, and `put_u32`/`put_u64` against `to_le_bytes`.
+- `fnv1a` against `exo_text::run::fnv1a`, `fnv1a_more` against `exo_text::run::fnv1a_more`
+  from states other than the basis, and `put_u32`/`put_u64` against `to_le_bytes`.
 - Indexes that the twin builds (`exo_notes::build::build` over vaults with person and org
   notes, sources and anchors, then `codec::encode`) are read alike. Their header is
   written again byte for byte from the decoded counts, and their string section from
@@ -74,14 +75,19 @@ differential tests against `//rust/crates/exo_notes`:
 - Every truncation of those files, one byte more, and every byte flipped by `^1` and
   `^128` are refused with the same error as the twin's `decode`. When the native prefix
   accepts, the twin either accepts with the same strings or refuses in the row arrays
-  (`BadFlag`/`BadRows`), which this crate does not read.
+  (`BadFlag`/`BadRows`), which this crate does not read. When both accept, the native
+  header's body checksum is the body's, and its counts and checksum are those of the
+  twin's own encoding of the index it read.
 - Crafted string sections (bad UTF-8, ends out of order, past the text, inside a
   character, strings not ascending) are refused alike.
-- `from_sorted`, `get`, `opt`, `find` and `lower_bound` agree with the twin's
-  `Strings` over a set of tables and queries, and so do `from_parts` cases.
+- `from_sorted`, `get`, `opt` (every id up to past the end, and `NONE`), `find` and
+  `lower_bound` agree with the twin's `Strings` over a set of tables and queries. The
+  same goes for `from_parts`, both on those tables' parts and on crafted cases, and the
+  tables compare equal in text, ends and every string whenever both sides accept.
 - Every code `0..=255` decodes alike for every enum, and each decoded value encodes to
   the same code on both sides.
-- `line_span` and `symbol_bytes` agree with the twin's.
+- `line_span` and `symbol_bytes` agree with the twin's. The spans include ones inside the
+  content, past it, backwards, and running over its end (clipped).
 
 ## Open goals
 
