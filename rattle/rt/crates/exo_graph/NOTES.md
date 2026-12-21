@@ -180,12 +180,14 @@ length (see Differences).
   `sites[s].file` and `syms[d].file`. The differential tests compare every row with the twin's
   accessors. For `by_name`, which the twin keeps private, the test checks that it ascends strictly
   by `(name id, node id)` and has one entry per symbol.
-- **Ids in the records are in range.** `SymRec`'s string ids and `parent`, and `SiteRec`'s
-  string ids, `file` and `enclosing`, are each an id in range or `NONE` (`specs.IdOrNone`). This
-  is not stated. `decode` checks it at run time (`read_syms`, `read_sites`), but no `ensures`
-  carries the check out of those functions yet. With it, the tests `enclosing < sym_count` and
-  `file < file_count` in `enclosing_rows` and `file_pairs` would be provably the twin's
-  `enclosing != NONE` and no test at all.
+- **Ids in the records are in range.** Not stated: that `SymRec.file` and `SiteRec.file` are
+  files (below the file count), and that `SymRec`'s string ids and `parent`, and `SiteRec`'s
+  string ids and `enclosing`, are each an id in range or `NONE` (`specs.IdOrNone`). `assemble`
+  builds them so (`file: index`, `node_in`), and `decode` checks them at run time (`read_syms`
+  and `read_sites` require `file` to be the record's own file and `enclosing` to be `NONE` or a
+  symbol of it). But no `ensures` carries this out of those functions and `primary()` does not
+  check it. With it, the tests `enclosing < sym_count` and "both files below the file count" in
+  `enclosing_rows` and `file_pairs` would provably keep what the twin keeps.
 
 ## Differences from the twin
 
