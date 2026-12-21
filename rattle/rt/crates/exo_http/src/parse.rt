@@ -1707,6 +1707,14 @@ pub fn parse_request(
     ensures {
         (request : _) → (used : ℕ) → result ≡ Ok (Some (request, used)) → used ≤ length input.now
     }
+    ensures grammar_sound {
+        (request : _) → (used : ℕ) → result ≡ Ok (Some (request, used))
+            → specs.IsRequest limits max_body (take used input.now) request
+    }
+    ensures grammar_complete {
+        (wire : List ℕ) → (rest : List ℕ) → (request : _) → input.now ≡ wire ++ rest
+            → specs.IsRequest limits max_body wire request → result ≡ Ok (Some (request, length wire))
+    }
 {
     let mut parser = Parser::fed(limits, input);
     let request = match parser.poll_request(max_body)? {

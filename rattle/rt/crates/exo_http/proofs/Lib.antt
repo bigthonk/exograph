@@ -13,6 +13,7 @@ pub mod Trim
 pub mod Room
 pub mod Leaves
 pub mod Whole
+pub mod Sound
 
 from Prim.Native.Nat use suc, zero, ◌^◌
 from RattleTyping.Ranges use length_in
