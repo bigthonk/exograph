@@ -30,4 +30,4 @@ demo/.twin/
 demo/as-*/.mcp.json
 
 # the local cargo check of the Rattle sources
-/rattle/target
+/rattle/rust/target
