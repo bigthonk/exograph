@@ -18,6 +18,7 @@ use crate::msg::push_debug;
 use crate::names::named;
 use crate::out::{AuthorOut, By, ObsLine, PointerOut, PointerType, SourceRef, Validity, name_of};
 use crate::readset::anchor_at;
+ghost { use Rattle.core.specs.Sequences.Slice as slice };
 
 fn owned(s: Option<&[u8]>) -> Option<Vec<u8>>
     ensures { result ≡ specs.opt_now (λ s. s.now) s }
@@ -199,10 +200,13 @@ pub(crate) fn author_out(gate: &Gate, row: &AuthorRow) -> AuthorOut
 
 /// Who wrote a line, as the catalog joins it: the author row with the line's author id.
 pub(crate) fn line_by(gate: &Gate, note: VNote, obs: &ObsRow) -> Option<By>
-    ensures {
+    ensures { specs.ByOf gate.now result }
+    ensures row {
         (b : _) → result ≡ Some b
-        → (a : _) × specs.In (specs.parts gate.now).authors a × specs.Visible gate.now a.vault
+        → (a : _) × specs.In (specs.parts gate.now).authors a
           × (b.actor ≡ specs.string (specs.parts gate.now) a.actor) × (b.kind ≡ specs.kind_col a.kind)
+          × ((r : _) × slice.HasAt (specs.parts gate.now).notes note.id r × (a.vault ≡ r.vault)) × (a.shadow ≡ 0)
+          × ((o : _) × slice.HasAt (specs.parts gate.now).authors obs.now.author o × (a.id ≡ o.id))
     }
 {
     let row = gate.author_by_id(note, obs)?;

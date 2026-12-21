@@ -398,8 +398,10 @@ No goal is open. What the contracts leave unsaid:
   and path are proved to be), nor any of an evidence link's code end (parsed from
   the target of a read-set row of a `WriteSeen` write by `exo_vault_rt::parse_anchor`,
   which has no contract on them); a link's kind
-  and depth; that its author is its line's author (only the actor and kind of one
-  visible author row); the order, that repeats are dropped, that a walk reports each link
+  and depth; that its author is its line's author (`LinkOf` has only the actor and kind
+  of one visible author row; `line_by`, which gives it, also states that the row is
+  the one `author_by_id` finds: the note's vault's, with shadow 0 and the id of the
+  row at the line's `author`); the order, that repeats are dropped, that a walk reports each link
   once at the depth it first reached and stops at `MAX_DEPTH`; which links a call
   finds, or all of them; the groups' counts, and their keys by `kind`, `repo` and
   `tier` (which are of the links handed in); that `line_texts`' text is of the place
@@ -423,8 +425,8 @@ No goal is open. What the contracts leave unsaid:
   `read`, `TextOf` says nothing of the text of a note that is not UTF-8, so for such
   a note no clause rules out a hit's text from elsewhere; that it is the note's own
   rests on reading `text_of` and on the tests. The differential tests compare all of it.
-- **How the index came by an author's kind.** An author's kind (and the rest of an
-  author row) is the code the index stores, read as the twin reads it. That the code
+- **How the index came by an author's kind.** An author's kind (as its trusts and
+  origin) is the code the index stores, read as the twin reads it. That the code
   is the kind `exo_write_rt`'s `implicit_author`, `Config::legacy_kind` and the
   author records give (now contracts there) is the index builder's to say, not the
   gate's: this crate reads a sealed index and never sees the config.
@@ -593,7 +595,11 @@ not hold, and a note's right bytes after wrong ones) and checks:
 - `author_by_id` on the twin's own case of two authors with one id (a record of
   `claude-code` under `old-bot`'s implicit id, built with `exo_notes::build::build`):
   the lines' author is the shadow and `author_by_id` finds the record, as the twin
-  does, also with the line's author moved to every author row;
+  does, also with the line's author moved to every author row; `line_by` gives that
+  row's actor and kind, and `author_out` of that row with each of its code columns set
+  to 0 to 4, 9 and 255 (codes that name no variant, as a corrupt index could hold)
+  reads them as the twin's `exo_notes::rows` readers and `unwrap_or` defaults do (the
+  twin's `line_by` and `author_out` are crate-private, so the test copies their reads);
 - views made for every place of the index, handed to each chain's gate, give nothing
   unless the twin's decision shows the vault: names, notes, paths, places, bytes,
   lines, relations, links, authors (`author_by_id` too), writes, read-sets,
