@@ -11,9 +11,11 @@
 //! put together. A tool ported to the native crates replaces its module's body and
 //! leaves [`delegate`].
 //!
-//! The twin's per-session state ([`Twin`]: its repository views, notes, drift cache
-//! and write-log state) lives here until the last tool that reads it is native. The
-//! read set, the session id, its start and its write count are native already.
+//! A session keeps two copies of the per-session state the tools read: the native one
+//! ([`State`]'s views, notes, drift cache and write-log state, over the helpers in
+//! [`crate::shared`]) for the tools that are ported, and the twin's ([`Twin`]) for the
+//! tools that still delegate. [`Twin`] goes once the last tool that reads it is native.
+//! The read set, the session id, its start and its write count are native and shared.
 //!
 //! Dialect only because of the twin: `#[unconfined]` and `#[partial]` throughout.
 
@@ -33,6 +35,9 @@ use exo_mcp_rt::ToolError;
 
 pub use crate::call::Call;
 use crate::readset::SessionReads;
+use crate::shared::drift::{DriftCache, DriftEngine};
+use crate::shared::notes::NotesState;
+use crate::shared::store::{RepoView, Views};
 use crate::twin::{map_from_rt, read_set_from_rt, tool_error_to_rt, value_to_rt};
 
 /// The twin's state of a session: what its tools keep between calls.
@@ -72,6 +77,15 @@ pub struct State {
     pub session_started: i64,
     /// Writes of this session that landed.
     pub writes: u32,
+    /// The repositories the session opened, and what it loaded of their indexes.
+    pub views: Views,
+    /// The vault index the session loaded, and the notes it binds.
+    pub notes: NotesState,
+    /// The drift of the anchors the session checked.
+    pub drift: DriftCache,
+    /// The write log's state for `note_append`.
+    pub root_state: exo_write_rt::store::RootState,
+    /// The twin's copy of the four above, for the tools that delegate.
     pub twin: Twin,
 }
 
@@ -85,6 +99,10 @@ impl State {
             session: session_id(),
             session_started: now_unix(),
             writes: 0,
+            views: Views::new(),
+            notes: NotesState::new(),
+            drift: DriftCache::new(),
+            root_state: exo_write_rt::store::RootState::new(),
             twin: Twin::new(),
         }
     }
@@ -120,10 +138,7 @@ pub fn session_id() -> String {
 #[unconfined]
 #[partial]
 pub fn now_unix() -> i64 {
-    match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
-        Ok(d) => i64::try_from(d.as_secs()).unwrap_or(i64::MAX),
-        Err(_) => 0,
-    }
+    crate::shared::store::now_unix()
 }
 
 /// What a tool runs with: the session, the root and its config, the caller.
@@ -141,11 +156,78 @@ pub struct Ctx<'a> {
     pub session_started: i64,
     /// Writes of this session that landed.
     pub writes: &'a mut u32,
+    /// The session's native state: see [`State`].
+    pub views: &'a mut Views,
+    pub notes: &'a mut NotesState,
+    pub drift: &'a mut DriftCache,
+    pub root_state: &'a exo_write_rt::store::RootState,
     /// The twin's state and its copies of the config and the caller, for the tools
     /// that still hand their call to the twin.
     pub twin: &'a mut Twin,
     pub twin_config: &'a exo_config::Config,
     pub twin_caller: Option<&'a exo_access::Caller>,
+}
+
+impl<'a> Ctx<'a> {
+    /// The view of a configured repository, as the twin's `Ctx::repo`.
+    #[unconfined]
+    #[partial]
+    pub fn repo(&mut self, repo_id: &str) -> crate::shared::err::Result<&mut RepoView> {
+        self.views.repo(self.root_dir, self.config, repo_id)
+    }
+
+    /// What the caller may read and write, as the twin's `Ctx::reach`; `None` for a
+    /// session without a caller or with a chain the organisation does not accept,
+    /// where the twin has `Reach::default()`, which reaches nothing.
+    #[unconfined]
+    #[partial]
+    pub fn reach(&self) -> Option<exo_access_rt::Reach> {
+        match self.caller {
+            Some(caller) => match exo_access_rt::reach(&self.config.org, &caller.chain) {
+                Ok(reach) => Some(reach),
+                Err(_) => None,
+            },
+            None => None,
+        }
+    }
+
+    /// The gate of the caller's reach on a snapshot, as the twin's
+    /// `Gate::new(&snapshot, &ctx.reach())`: a gate that shows no vault when
+    /// [`Ctx::reach`] is `None`.
+    #[unconfined]
+    #[partial]
+    pub fn gate(&self, snapshot: exo_notes_gate_rt::Snapshot) -> exo_notes_gate_rt::Gate {
+        match self.reach() {
+            Some(reach) => exo_notes_gate_rt::Gate::new(snapshot, &reach),
+            None => exo_notes_gate_rt::Gate::refused(snapshot),
+        }
+    }
+
+    /// The vaults the caller may read, as text, sorted.
+    #[unconfined]
+    #[partial]
+    pub fn readable_vaults(&self) -> Vec<String> {
+        exo_cli_rt::status::readable_vaults(self.config, self.caller)
+    }
+
+    /// The configured repository ids, as `Snapshot::bind` takes them.
+    #[unconfined]
+    #[partial]
+    pub fn repo_ids(&self) -> Vec<&'a str> {
+        let config: &'a exo_config_rt::Config = self.config;
+        let mut ids = Vec::with_capacity(config.repos.len());
+        for repo in &config.repos {
+            ids.push(repo.id.as_str());
+        }
+        ids
+    }
+
+    /// A drift engine over the session's views and drift cache.
+    #[unconfined]
+    #[partial]
+    pub fn drift_engine(&mut self) -> DriftEngine<'_> {
+        DriftEngine::new(self.root_dir, self.config, &mut *self.views, &mut *self.drift)
+    }
 }
 
 /// What [`run`] needs of a call besides the session's state: the root, the config in
@@ -177,6 +259,10 @@ pub fn run(state: &mut State, given: Given<'_>, call: &Call<'_>) -> Option<Resul
             session: state.session.as_str(),
             session_started: state.session_started,
             writes: &mut state.writes,
+            views: &mut state.views,
+            notes: &mut state.notes,
+            drift: &mut state.drift,
+            root_state: &state.root_state,
             twin: &mut state.twin,
             twin_config: given.twin_config,
             twin_caller: given.twin_caller,

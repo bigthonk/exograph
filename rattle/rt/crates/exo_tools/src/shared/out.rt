@@ -1,0 +1,70 @@
+//! The JSON of the locations every answer uses: the reference's `CodeLoc`,
+//! `CommitLoc` and `NoteLoc` (`src/mcp/types.rs`). A port of the twin's `out.rs`. A
+//! member the reference leaves out when it is absent is left out here. Each tool
+//! builds the rest of its answer.
+
+use exo_git_rt::Oid;
+use exo_json_rt::{ObjectBuilder, Value};
+use exo_notes_gate_rt::NoteLoc;
+
+use crate::shared::err::text;
+
+/// `[first, last]`.
+pub fn lines(lines: (u32, u32)) -> Value {
+    Value::Array(vec![Value::from(lines.0), Value::from(lines.1)])
+}
+
+/// A place in code at a commit.
+pub fn code_loc(repo: &str, path: &str, commit: &Oid, span: Option<(u32, u32)>, symbol: Option<&str>) -> Value {
+    let mut out = ObjectBuilder::new().field("repo", repo).field("path", path).field("commit", commit.to_hex());
+    match span {
+        Some(span) => out = out.field("lines", lines(span)),
+        None => {}
+    }
+    match symbol {
+        Some(symbol) => out = out.field("symbol", symbol),
+        None => {}
+    }
+    out.build()
+}
+
+/// A whole commit.
+pub fn commit_loc(repo: &str, commit: &Oid) -> Value {
+    ObjectBuilder::new().field("repo", repo).field("commit", commit.to_hex()).build()
+}
+
+/// A note, or lines of one. Only the gate makes a [`NoteLoc`], so every note
+/// location in an answer is one the caller may read.
+pub fn note_loc(loc: &NoteLoc) -> Value {
+    let mut out = ObjectBuilder::new()
+        .field("vault", text(loc.vault()))
+        .field("note", text(loc.note()))
+        .field("checksum", text(loc.checksum()));
+    match loc.lines() {
+        Some(span) => out = out.field("lines", lines(span)),
+        None => {}
+    }
+    match loc.line_id() {
+        Some(id) => out = out.field("line_id", text(id)),
+        None => {}
+    }
+    out.build()
+}
+
+/// A list of strings.
+pub fn strings(items: &[String]) -> Value {
+    let mut out: Vec<Value> = Vec::with_capacity(items.len());
+    for item in items.iter() {
+        out.push(Value::from(item.as_str()));
+    }
+    Value::Array(out)
+}
+
+/// A list of byte strings, as text.
+pub fn byte_strings(items: &[Vec<u8>]) -> Value {
+    let mut out: Vec<Value> = Vec::with_capacity(items.len());
+    for item in items.iter() {
+        out.push(Value::from(text(item.as_slice())));
+    }
+    Value::Array(out)
+}

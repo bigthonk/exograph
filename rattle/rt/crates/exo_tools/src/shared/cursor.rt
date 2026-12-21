@@ -1,0 +1,71 @@
+//! The cursor of a paged tool as the tools use it: the twin's `cursor.rs` API
+//! (`HeadKey`, `Position`, `CursorScope::new`, `encode`, `decode`) over
+//! `exo_json_rt` values, on top of this crate's `cursor.rt`, which writes and checks
+//! a cursor byte for byte as the twin does.
+
+use exo_git_rt::Oid;
+use exo_json_rt::{Map, Value};
+
+use crate::shared::err::Result;
+use crate::cursor::HeadKey;
+use crate::doc::Doc;
+
+/// One indexed head a page was computed against.
+pub fn head_key(repo: &str, ref_name: &str, commit: &Oid) -> HeadKey {
+    HeadKey { repo: String::from(repo), ref_name: String::from(ref_name), commit: commit.as_bytes().to_vec() }
+}
+
+/// Where the next page starts.
+#[derive(Clone, Drop)]
+pub struct Position {
+    pub offset: u64,
+    /// Whatever else the tool needs to continue; it comes back unchanged.
+    pub state: Option<Value>,
+}
+
+impl Position {
+    pub fn at(offset: u64) -> Position {
+        Position { offset, state: None }
+    }
+}
+
+/// What a cursor is valid for: the tool, its arguments and the indexed heads.
+#[derive(Clone, Drop)]
+pub struct CursorScope {
+    inner: crate::cursor::CursorScope,
+}
+
+impl CursorScope {
+    /// The scope of one call. `cursor`, `limit` and `verbosity` are left out of the
+    /// comparison.
+    pub fn new(tool: &str, arguments: &Map, heads: &[HeadKey]) -> CursorScope {
+        let mut doc = Doc::new();
+        let at = crate::from_map(arguments, &mut doc);
+        CursorScope { inner: crate::cursor_scope(tool, &doc, at, &heads.to_vec()) }
+    }
+
+    /// The cursor for `position` in this scope.
+    pub fn encode(&self, position: &Position) -> String {
+        let mut doc = Doc::new();
+        let state = match &position.state {
+            Some(value) => Some(crate::from_value(value, &mut doc, 0)),
+            None => None,
+        };
+        self.inner.encode(position.offset, &doc, state)
+    }
+
+    /// Reads a cursor a caller presented: `invalid_argument` on `cursor` when it is
+    /// not a cursor or belongs to another call, `cursor_expired` when a head moved.
+    pub fn decode(&self, cursor: &str) -> Result<Position> {
+        match crate::decode_cursor(&self.inner, cursor) {
+            Ok(position) => {
+                let state = match position.state {
+                    Some(at) => Some(crate::to_value(&position.doc, at, 0)),
+                    None => None,
+                };
+                Ok(Position { offset: position.offset, state })
+            }
+            Err(e) => Err(crate::to_mcp(&e)),
+        }
+    }
+}

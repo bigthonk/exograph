@@ -1,0 +1,32 @@
+//! What the tools share, native: the per-session state and the helpers every
+//! tool module builds on.
+//!
+//! - [`store`]: where the index lives, the state file of a repository, a repository
+//!   opened for reading ([`store::RepoView`]: its mirror, its heads, the code and
+//!   history indexes of each head) and the repositories a session has open
+//!   ([`store::Views`]);
+//! - [`notes`]: the notes of a session ([`notes::NotesState`]): the index, built again
+//!   when the vault files changed since `sync`, and the bytes it was built from;
+//! - [`drift`]: drift of `code://` anchors against the indexed heads
+//!   ([`drift::DriftEngine`], with a session's [`drift::DriftCache`]);
+//! - [`support`]: repository selection, `resolved` entries, `When` arguments, pages;
+//! - [`out`] and [`noteline`]: the JSON of locations and of observation lines;
+//! - [`err`]: the errors, and the native crates' errors as tool errors;
+//! - [`cursor`]: the cursor of a paged tool, over `exo_json_rt` values.
+//!
+//! Ports of the twin's `store.rs` (its read side), `notes.rs`, `drift.rs` (with the
+//! `Target` and `Drift` of the dialect `exo_notes::drift`), `support.rs`, `out.rs`,
+//! `noteline.rs`, `err.rs` and `cursor.rs`. What reads the disk is `#[unconfined]`
+//! and `#[partial]`; the rest is total.
+
+pub mod cursor;
+pub mod drift;
+pub mod err;
+pub mod notes;
+pub mod noteline;
+pub mod out;
+pub mod store;
+pub mod support;
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,251 @@
+//! The notes of a root, as a session holds them: the index and the bytes of the notes
+//! it was built from, ready to be bound into a `Snapshot` for one call. A port of the
+//! twin's `notes.rs` over `exo_notes_rt` and `exo_notes_gate_rt`.
+//!
+//! `sync` writes the index (`exo_notes::codec`) and a stamp of the vault files it was
+//! built from. A session uses that index while the stamp still describes the files;
+//! when the files changed since (a `note_append`, an edit by hand) it builds the
+//! index again in memory from the files as they are, and never writes it.
+
+use std::path::{Path, PathBuf};
+
+use exo_config_rt::Config;
+use exo_notes_gate_rt::{Document, Snapshot};
+use exo_notes_rt::build::World;
+use exo_notes_rt::rows::Index;
+use exo_write_rt::store::{Root, RootState};
+
+use crate::shared::err::{Result, internal};
+use crate::shared::store;
+
+/// How deep the stamp walks under `vaults/`, and how many entries it lists.
+const STAMP_MAX_DEPTH: usize = 64;
+const STAMP_MAX_ENTRIES: usize = 4_000_000;
+
+/// One line per file under `<root>/vaults` (dot-directories included: the write log
+/// is part of what the index is built from): length, modification time, path. Links
+/// are listed and not followed.
+#[unconfined]
+#[partial]
+pub fn vault_stamp(root_dir: &Path) -> String {
+    let base = root_dir.join("vaults");
+    let mut lines: Vec<String> = Vec::new();
+    let mut stack: Vec<(PathBuf, String, usize)> = vec![(base, String::new(), 0)];
+    let mut listed = 0usize;
+    while let Some((dir, rel, depth)) = stack.pop() {
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(_) => continue,
+        };
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(_) => continue,
+            };
+            listed = listed.saturating_add(1);
+            if listed > STAMP_MAX_ENTRIES {
+                lines.push(String::from("truncated"));
+                break;
+            }
+            let name = String::from(entry.file_name().to_string_lossy());
+            let child = if rel.is_empty() { name } else { format!("{rel}/{name}") };
+            let meta = match std::fs::symlink_metadata(entry.path()) {
+                Ok(meta) => meta,
+                Err(_) => continue,
+            };
+            if meta.is_dir() {
+                if depth < STAMP_MAX_DEPTH {
+                    stack.push((entry.path(), child, depth + 1));
+                }
+                continue;
+            }
+            let modified = match meta.modified() {
+                Ok(time) => match time.duration_since(std::time::UNIX_EPOCH) {
+                    Ok(d) => d.as_nanos(),
+                    Err(_) => 0,
+                },
+                Err(_) => 0,
+            };
+            lines.push(format!("{} {} {child}", meta.len(), modified));
+        }
+    }
+    lines.sort();
+    let mut out = String::from("exo_tools vault stamp 1\n");
+    for line in lines.iter() {
+        out.push_str(line.as_str());
+        out.push('\n');
+    }
+    out
+}
+
+/// What reading the vaults gave.
+#[derive(Drop)]
+pub struct Loaded {
+    pub index: Index,
+    /// Every note read, with its vault, path and bytes.
+    pub docs: Vec<Document>,
+}
+
+/// The config of the write side, which opening a root takes.
+fn write_config(config: &Config) -> Result<exo_write_rt::Config> {
+    match config.write_config() {
+        Ok(write_config) => Ok(write_config),
+        Err(e) => Err(internal(format!("the config of the vaults: {}", e.message()).as_str())),
+    }
+}
+
+/// Reads every vault of the root and builds the index from the files as they are.
+#[unconfined]
+#[partial]
+pub fn load(root_dir: &Path, config: &Config) -> Result<Loaded> {
+    let write_config = write_config(config)?;
+    let state = RootState::new();
+    let root = match Root::open(root_dir, &write_config, &state) {
+        Ok(root) => root,
+        Err(e) => return Err(internal(format!("open the root: {e}").as_str())),
+    };
+    let mut world = World::new(&write_config);
+    match exo_notes_rt::load::load_root(&root, &mut world) {
+        Ok(_) => {}
+        Err(e) => return Err(internal(format!("read the vaults: {e:?}").as_str())),
+    }
+    let index = match world.index() {
+        Ok(index) => index,
+        Err(e) => return Err(internal(format!("index the vaults: {}", e.message()).as_str())),
+    };
+    let mut docs: Vec<Document> = Vec::new();
+    for doc in world.documents().iter() {
+        docs.push(Document { vault: doc.0.as_bytes().to_vec(), path: doc.1.as_bytes().to_vec(), bytes: doc.2.to_vec() });
+    }
+    Ok(Loaded { index, docs })
+}
+
+/// The bytes of every note file, without parsing: what a stored index is bound to.
+#[unconfined]
+#[partial]
+fn read_docs(root_dir: &Path, config: &Config) -> Result<Vec<Document>> {
+    let write_config = write_config(config)?;
+    let state = RootState::new();
+    let root = match Root::open(root_dir, &write_config, &state) {
+        Ok(root) => root,
+        Err(e) => return Err(internal(format!("open the root: {e}").as_str())),
+    };
+    let vaults = match exo_notes_rt::load::vaults_on_disk(&root) {
+        Ok(listed) => listed.0,
+        Err(e) => return Err(internal(format!("read the vaults: {e:?}").as_str())),
+    };
+    let mut docs: Vec<Document> = Vec::new();
+    for (id, dir) in vaults.iter() {
+        let name = id.text();
+        let walk = exo_write_rt::fsio::walk_notes(dir);
+        for file in walk.files.iter() {
+            let small = match std::fs::metadata(&file.abs) {
+                Ok(meta) => meta.len() <= exo_notes_rt::build::MAX_NOTE_BYTES,
+                Err(_) => false,
+            };
+            if !small {
+                continue;
+            }
+            match std::fs::read(&file.abs) {
+                Ok(bytes) => docs.push(Document {
+                    vault: name.as_bytes().to_vec(),
+                    path: file.rel.as_bytes().to_vec(),
+                    bytes,
+                }),
+                Err(_) => {}
+            }
+        }
+    }
+    Ok(docs)
+}
+
+/// The notes of a session.
+///
+/// The index is kept encoded: `Snapshot::bind` takes an `Index` by value and an
+/// `Index` has no `Clone`, so each snapshot decodes its own (the twin binds a borrow).
+pub struct NotesState {
+    /// The stamp of the files `index` and `docs` describe; `None` before the first use.
+    stamp: Option<String>,
+    /// The index, as `exo_notes_rt::codec::encode` writes it.
+    index: Option<Vec<u8>>,
+    docs: Vec<Document>,
+    /// True when `index` is the one `sync` wrote; false when it was built in memory
+    /// because the files changed since, or no sync has run.
+    pub from_disk: bool,
+}
+
+impl Drop for NotesState {
+    #[unconfined]
+    #[partial]
+    fn drop(&mut self);
+}
+
+impl NotesState {
+    pub fn new() -> NotesState {
+        NotesState { stamp: None, index: None, docs: Vec::new(), from_disk: false }
+    }
+
+    /// Brings the state in line with the vault files as they are now.
+    #[unconfined]
+    #[partial]
+    pub fn refresh(&mut self, root_dir: &Path, config: &Config) -> Result<()> {
+        let now = vault_stamp(root_dir);
+        let same = match &self.stamp {
+            Some(stamp) => stamp.as_str() == now.as_str(),
+            None => false,
+        };
+        if self.index.is_some() && same {
+            return Ok(());
+        }
+        // The index sync wrote, when it still describes these files.
+        let stored = match std::fs::read_to_string(store::vault_stamp_path(root_dir)) {
+            Ok(text) => text.as_str() == now.as_str(),
+            Err(_) => false,
+        };
+        if stored {
+            match std::fs::read(store::vault_index_path(root_dir)) {
+                Ok(bytes) => match exo_notes_rt::codec::decode(bytes.as_slice()) {
+                    Ok(_) => {
+                        self.docs = read_docs(root_dir, config)?;
+                        self.index = Some(bytes);
+                        self.stamp = Some(now);
+                        self.from_disk = true;
+                        return Ok(());
+                    }
+                    Err(_) => {}
+                },
+                Err(_) => {}
+            }
+        }
+        let loaded = load(root_dir, config)?;
+        self.index = Some(exo_notes_rt::codec::encode(&loaded.index));
+        self.docs = loaded.docs;
+        self.stamp = Some(now);
+        self.from_disk = false;
+        Ok(())
+    }
+
+    /// The notes' bytes, as `Snapshot::bind` takes them.
+    pub fn documents(&self) -> &[Document] {
+        self.docs.as_slice()
+    }
+
+    /// A snapshot for one call, of the notes' bytes and the configured repository
+    /// ids.
+    #[unconfined]
+    #[partial]
+    pub fn snapshot(&self, repo_ids: &[&str]) -> Result<Snapshot> {
+        let mut ids: Vec<Vec<u8>> = Vec::with_capacity(repo_ids.len());
+        for id in repo_ids.iter() {
+            ids.push(id.as_bytes().to_vec());
+        }
+        let index = match &self.index {
+            Some(bytes) => match exo_notes_rt::codec::decode(bytes.as_slice()) {
+                Ok(index) => index,
+                Err(_) => return Err(internal("the notes' index does not decode")),
+            },
+            None => return Err(internal("the notes were not loaded")),
+        };
+        Ok(Snapshot::bind(index, self.docs.as_slice(), ids))
+    }
+}
