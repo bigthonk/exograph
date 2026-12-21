@@ -1,19 +1,61 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
+pub mod Glob
 pub mod Order
 
 use Rattle.exo_search_rt.crate.needs as needs
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, leb, length, ltb, max,
-    min, not, take, true, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌
-from native.List use get_elem?
-from std.Path use ap, subst, sym, ◌∙◌
+    min, not, take, true, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌,
+    ◌⊎◌
+from RattleLanguage.Target use address_space
+from native.List use
+    drop, drop-eq-get_or-cons, get_elem?, get_elem?-eq-get_or, get_or, get_or-set_same, length,
+    length-append, length-drop, length-set, set, take, take-length, take-set_of_le, take-suc
+from native.Bool use eqb-eq-false_iff, eqb-eq-true_iff
+from native.Nat use mod-eq_of_lt, suc-ne-zero
+from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
+from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.exo_search_rt.crate.proofs.Glob use
+    and-false-right, between-end, boundary-end, boundary-slash, boundary-zero, bytes_of_refs-append,
+    bytes_of_refs-snoc,
+    collapse-snoc-eq, collapse_snoc-is,
+    drop-at-slash, drop-between, falses-snoc, flags-snoc, get_or-of-found, is_starstar-false,
+    is_starstar-self, kept_one-drop, kept_one-keep, last-seg, last-seg-empty, last-seg-is,
+    last-seg-snoc,
+    length-bytes_of_refs,
+    no-slash-between, no-slash-drop, plus-one, seg-init-step, seg-nil-snoc, seg-row-step, settle-step,
+    any_flag-falses, any_flag-set, apply-step-hit, apply-step-idle, apply-step-miss, apply-step-star,
+    end-flag, falses-set-head, glob_from-dead, glob_from-hit, glob_from-step, length-falses,
+    length-row_after, match-reading, reading-nil, reading-snoc, row_after-snoc, split-plain, split-slash,
+    starstar-eq, step_upto-suc, step_upto-zero
+from Rattle.core.specs.Text.Str use IsBoundary, between
+from Rattle.core.specs.Sequences.Slice use Gets, HasAt
+from std.Logic use inl, inr
+from Rattle.exo_search_rt.crate.needs use
+    glob-falses-fill-preserved-goal,     glob-impl-PathGlob-new-build-preserved-goal, glob-path_glob_segments-returns-goal,
+    glob-push_segment-returns-clause-split-goal, glob-segment_match-init-preserved-goal,
+    glob-segment_match-returns-goal, glob-segment_match-row-preserved-goal,
+    glob-segments-bytes-preserved-goal, glob-segments-prove-2-goal, glob-segments-prove-goal,
+    glob-segments-returns-clause-split-goal, glob-settle-pat-preserved-goal,
+    glob-impl-PathGlob-matches-clear-preserved-goal, glob-impl-PathGlob-matches-settle-requires-goal,
+    glob-impl-PathGlob-matches-step-init-goal, glob-settle-returns-clause-row-goal,
+    glob-impl-PathGlob-matches-path-init-goal, glob-impl-PathGlob-matches-returns-then-deref-goal,
+    glob-impl-PathGlob-matches-step-preserved-goal, glob-impl-PathGlob-matches-returns-then-not-any-goal,
+    glob-impl-PathGlob-matches-path-preserved-goal,
+    required-weakest-each-preserved-goal, required-weakest-returns-goal
+from Rattle.exo_search_rt.specs use
+    any_flag, apply_step, bytes_of_refs, collapse, collapse_snoc, glob_from, glob_go, is_starstar,
+    keep_seg, kept_one, reading_ok, row_after, seg_match, shortest, split_segments, star, starstar,
+    step_row, step_upto
+from std.Path use ap, refl, subst, sym, ◌∙◌
 from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
 from std.List use append-nil, append_assoc
 from Rattle.core.crate.declarations use str-RefStr-Value
-from Rattle.exo_search_rt.specs use KeysSorted, Segment, Segments, char_count
+from Rattle.core.contracts use slice-ends-impl-RefSlice-a-T-last-ensures-as-written
+from Rattle.exo_search_rt.specs use KeysSorted, Segment, Segments, char_count, falses, settled, starstar
 from std.List use Perm
 use std.List.Perm
 from Order use sorted-unique
@@ -35,3 +77,1213 @@ order-sort_keys-returns-clause-determined known other p s =
   let perm : Perm known.args.keys.old known.args.keys.new = grind (known.sort_unstable.ensures.permutes) in
   let sorted : KeysSorted known.args.keys.new = grind (known.sort_unstable.ensures.sorts) in
   sym (sorted-unique known.args.keys.new other sorted s (Perm.trans (Perm.symm perm) p))
+
+-- `k + 1` stays below the address space when `k` is below a length that is.
+step-under : (k n space : ℕ) → k < n → n < space → k + 1 < space
+step-under k n space below top = grind (below, top, plus-one k)
+
+pub glob-falses-fill-preserved {𝓁} : glob-falses-fill-preserved-goal {𝓁}
+glob-falses-fill-preserved known =
+  let inv = known.fill.invariant in
+  let k = known.fill.k in
+  let space = address_space known.target in
+  let under : k + 1 < space = step-under k known.args.n space known.fill-test.is known.ranges.n in
+  let plain : (k + 1) % space ≡ k + 1 = mod-eq_of_lt under in
+  let grown : known.borrow-push.new ≡ falses (suc k) =
+    known.push.ensures.value ∙ ap (λ row. row ++ [ false ]) inv.2 ∙ falses-snoc k in
+  ( grind (plain, plus-one k, known.fill-test.is)
+  , inv.1
+  , rw plain (rw (plus-one k) grown)
+  )
+
+pub glob-settle-pat-preserved {𝓁} : glob-settle-pat-preserved-goal {𝓁}
+glob-settle-pat-preserved known =
+  let inv = known.pat.invariant in
+  let i = known.pat.i in
+  let pat = known.args.pat.now in
+  let row = known.pat.at in
+  let space = address_space known.target in
+  let under : i + 1 < space = step-under i known.len.result space known.pat-test.is known.len.range in
+  let plain : (i + 1) % space ≡ i + 1 = mod-eq_of_lt under in
+  let inside : i < length pat = grind (known.pat-test.is, known.len.ensures.value) in
+  let sized : length row ≡ length pat + 1 = inv.2 in
+  let settled-so-far : row ≡ settled (take i pat) known.args.at.old = inv.3 in
+  let flags : known.deref.result.now ≡ row = known.deref.ensures.value in
+  let flag-at : get_or row i false ≡ known.element-value.value =
+    get_or-of-found row i known.element-value.value false (grind (sized, inside))
+      (rw (sym flags) known.element-value.is) in
+  let next : known.after-if-deref.at ≡ settled (take (suc i) pat) known.args.at.old =
+    elim known.after-if-deref.branch [
+      | inl way ↦
+          let seen : way.element-pat.value ≡ way.deref-then-deref.result.now =
+            sym way.deref-then-deref.ensures.value in
+          let same : text_eq way.deref-then-deref.result.now starstar ≡ true =
+            sym way.eq.ensures.value ∙ way.if-eq.is in
+          let bytes : way.element-pat.value ≡ starstar =
+            seen ∙ (text_eq-eq way.deref-then-deref.result.now starstar).0 same in
+          let found : get_elem? pat i ≡ Some way.element-pat.value = way.element-pat.is in
+          let seg-is : get_or pat i [] ≡ starstar =
+            get_or-of-found pat i way.element-pat.value [] inside found ∙ bytes in
+          let flag-is : get_or row i false ≡ true = flag-at ∙ way.if-deref.is in
+          let before : way.deref_mut.result.old ≡ row = way.deref_mut.ensures.before in
+          let after : way.deref_mut.result.new ≡ way.borrow-deref_mut.new = way.deref_mut.ensures.after in
+          let written : way.borrow-deref_mut.new ≡ set row (i + 1) true =
+            sym after ∙ way.end-value ∙ ap (λ r. set r (i + 1) true) before in
+          let stepped = settle-step pat row known.args.at.old i starstar true
+            inside sized known.requires settled-so-far flag-is seg-is in
+          way.at-is ∙ written ∙ ap (λ k. set row k true) (plus-one i) ∙ stepped
+      | inr way ↦
+          let kept : known.after-if-deref.at ≡ row = way.at-is in
+          elim way.not-then-deref.branch [
+            | inl flag-off ↦
+                let flag-is : get_or row i false ≡ false = flag-at ∙ flag-off.if-deref.is in
+                let seg = get_or pat i [] in
+                let stepped = settle-step pat row known.args.at.old i seg false
+                  inside sized known.requires settled-so-far flag-is refl in
+                kept ∙ stepped
+            | inr not-stars ↦
+                let seen : not-stars.element-pat.value ≡ not-stars.deref-then-deref.result.now =
+                  sym not-stars.deref-then-deref.ensures.value in
+                let differ-eq : text_eq not-stars.deref-then-deref.result.now starstar ≡ false =
+                  sym not-stars.eq.ensures.value ∙ not-stars.if-eq.is in
+                let differ : not-stars.element-pat.value ≢ starstar =
+                  λ same. absurd (grind only (differ-eq, (text_eq-eq _ starstar).1 (sym seen ∙ same))) in
+                let found : get_elem? pat i ≡ Some not-stars.element-pat.value = not-stars.element-pat.is in
+                let seg-is : get_or pat i [] ≡ not-stars.element-pat.value =
+                  get_or-of-found pat i not-stars.element-pat.value [] inside found in
+                let flag-is : get_or row i false ≡ true = flag-at ∙ not-stars.if-deref.is in
+                let stepped = settle-step pat row known.args.at.old i not-stars.element-pat.value true
+                  inside sized known.requires settled-so-far flag-is seg-is in
+                let quiet = is_starstar-false not-stars.element-pat.value differ in
+                let idle : row ≡ settled (take (suc i) pat) known.args.at.old =
+                  subst (λ b. cond (true && b) (set row (suc i) true) row
+                    ≡ settled (take (suc i) pat) known.args.at.old) quiet stepped in
+                kept ∙ idle
+          ]
+    ] in
+  ( grind (plain, plus-one i, known.pat-test.is)
+  , inv.1
+  , grind (known.after-if-deref, sized)
+  , rw plain (rw (plus-one i) next)
+  )
+
+pub glob-settle-returns-clause-row {𝓁} : glob-settle-returns-clause-row-goal {𝓁}
+glob-settle-returns-clause-row known =
+  let inv = known.pat.invariant in
+  let same : known.pat.i ≡ known.len.result = grind (known.pat.is-between, known.pat-test.is) in
+  let whole : take known.pat.i known.args.pat.now ≡ known.args.pat.now =
+    rw same (rw known.len.ensures.value (take-length known.args.pat.now)) in
+  known.end-at ∙ inv.3 ∙ ap (λ p. settled p known.args.at.old) whole
+
+-- `segment_match`: the init row says which prefixes of stars match the empty text.
+pub glob-segment_match-init-preserved {𝓁} : glob-segment_match-init-preserved-goal {𝓁}
+glob-segment_match-init-preserved known =
+  let inv = known.init.invariant in
+  let j = known.init.j in
+  let pat = known.args.pattern.now in
+  let reach = known.init.reach in
+  let space = address_space known.target in
+  let under : j + 1 < space = step-under j known.len-n.result space known.init-test.is known.len-n.range in
+  let plain : (j + 1) % space ≡ j + 1 = mod-eq_of_lt under in
+  let inside : j < length pat = grind (known.init-test.is, known.len-n.ensures.value) in
+  let sized : length reach ≡ suc j = inv.3 ∙ plus-one j in
+  let flags : known.deref.result.now ≡ reach = known.deref.ensures.value in
+  let seen : get_or reach j false ≡ known.element-value.value =
+    get_or-of-found reach j known.element-value.value false (grind only sized)
+      (rw (sym flags) known.element-value.is) in
+  let seen-is : known.element-value.value ≡ seg_match (take j pat) [] =
+    sym seen ∙ inv.4 j (grind only known.init-test.is) in
+  let pushed = known.after-if-deref.r in
+  let grown : known.borrow-push-2.new ≡ reach ++ [ pushed ] = known.push-2.ensures.value in
+  let decision :
+      (known.element-value.value ≡ true × get_or pat j 0 ≡ star × pushed ≡ true)
+      ⊎ (pushed ≡ false × ((known.element-value.value ≡ false) ⊎ (get_or pat j 0 ≢ star))) =
+    elim known.after-if-deref.branch [
+      | inl way ↦
+          let named : get_or pat j 0 ≡ way.element-pattern.value =
+            get_or-of-found pat j way.element-pattern.value 0 inside way.element-pattern.is in
+          inl (way.if-deref.is, named ∙ way.if-pattern-eq42.is, way.r-is)
+      | inr way ↦
+          let off : (known.element-value.value ≡ false) ⊎ (get_or pat j 0 ≢ star) =
+            elim way.not-then-deref.branch [
+              | inl flag-off ↦ inl flag-off.if-deref.is
+              | inr not-star ↦
+                  let named : get_or pat j 0 ≡ not-star.element-pattern.value =
+                    get_or-of-found pat j not-star.element-pattern.value 0 inside
+                      not-star.element-pattern.is in
+                  inr (λ same. absurd (not-star.if-pattern-eq42.is (sym named ∙ same)))
+            ] in
+          inr (way.r-is, off)
+    ] in
+  let fresh : pushed ≡ seg_match (take (suc j) pat) [] =
+    seg-init-step pat j known.element-value.value (get_or pat j 0) pushed
+      inside seen-is refl decision in
+  let longer : length known.borrow-push-2.new ≡ (j + 1) + 1 =
+    ap length grown
+    ∙ length-append reach [ pushed ]
+    ∙ ap (λ n. n + 1) (inv.3)
+    ∙ ap (λ n. (j + 1) + n) refl in
+  ( inv.0
+  , grind (plain, known.init-test.is)
+  , inv.2
+  , rw plain longer
+  , λ k below.
+      let at : k ≤ suc j = grind (plain, plus-one j, below) in
+      rw grown (flags-snoc reach pat [] j pushed sized (λ i within. inv.4 i within) fresh k at)
+  )
+
+-- One text byte extends every prefix flag.
+pub glob-segment_match-row-preserved {𝓁} : glob-segment_match-row-preserved-goal {𝓁}
+glob-segment_match-row-preserved known =
+  let inv = known.row.invariant in
+  let j = known.row.j in
+  let i = known.text.i in
+  let pat = known.args.pattern.now in
+  let text = known.args.text.now in
+  let reach = known.text.reach in
+  let next = known.row.next in
+  let c = known.element-text.value in
+  let space = address_space known.target in
+  let under : j + 1 < space = step-under j known.len-n.result space known.row-test.is known.len-n.range in
+  let plain : (j + 1) % space ≡ j + 1 = mod-eq_of_lt under in
+  let inside : j < length pat = grind (known.row-test.is, known.len-n.ensures.value) in
+  let sized-reach : length reach ≡ known.len-n.result + 1 = inv.4 in
+  let sized-next : length next ≡ suc j = inv.5 ∙ plus-one j in
+  let p = known.element-pattern.value in
+  let p-is : p ≡ get_or pat j 0 =
+    sym (get_or-of-found pat j p 0 inside known.element-pattern.is) in
+  let text-in : i < length text = grind (known.text-test.is, known.len.ensures.value) in
+  let byte : get_or text i 0 ≡ c =
+    get_or-of-found text i c 0 text-in known.element-text.is in
+  let grown-text : take (i + 1) text ≡ take i text ++ [ c ] =
+    ap (λ n. take n text) (plus-one i)
+    ∙ take-suc text i 0 text-in
+    ∙ ap (λ b. take i text ++ [ b ]) byte in
+  let pushed = known.if-pattern-eq42-2.r in
+  let grown : known.borrow-push-4.new ≡ next ++ [ pushed ] = known.push-4.ensures.value in
+  let here-flag = get_or next j false in
+  let before-flag = get_or reach j false in
+  let prior-flag = get_or reach (suc j) false in
+  let here-is : here-flag ≡ seg_match (take j pat) (take i text ++ [ c ]) =
+    inv.7 j (grind only known.row-test.is) ∙ ap (λ t. seg_match (take j pat) t) grown-text in
+  let before-is : before-flag ≡ seg_match (take j pat) (take i text) =
+    known.text.invariant.4 j (grind (known.row-test.is, known.len-n.ensures.value)) in
+  let prior-is : prior-flag ≡ seg_match (take (suc j) pat) (take i text) =
+    known.text.invariant.4 (suc j) (grind (known.row-test.is, plus-one j)) in
+  let reach-in : j + 1 < length reach =
+    grind (sized-reach, known.row-test.is, known.len-n.ensures.value, plus-one j) in
+  let decision :
+      (p ≡ star × pushed ≡ (here-flag || prior-flag))
+      ⊎ (p ≢ star × pushed ≡ (before-flag && eqb p c)) =
+    elim known.if-pattern-eq42-2.branch [
+      | inl starry ↦
+          let next-same : starry.deref-then-pattern-eq42.result.now ≡ next =
+            starry.deref-then-pattern-eq42.ensures.value in
+          let here-read : here-flag ≡ starry.element-value.value =
+            get_or-of-found next j starry.element-value.value false (grind only sized-next)
+              (rw (sym next-same) starry.element-value.is) in
+          let combined : pushed ≡ (here-flag || prior-flag) =
+            elim starry.after-if-deref-then-pattern-eq42.branch [
+              | inl held ↦
+                  elim held.after-if-deref-then-pattern-eq42-2.branch [
+                    | inl hit ↦
+                        let here-on : here-flag ≡ true =
+                          here-read ∙ hit.if-deref-then-pattern-eq42.is in
+                        starry.r-is ∙ held.r-is ∙ grind only here-on
+                    | inr also ↦
+                        let reach-same : also.deref-else-deref.result.now ≡ reach =
+                          also.deref-else-deref.ensures.value in
+                        let prior-read : get_or reach (j + 1) false ≡ also.element-value-2.value =
+                          get_or-of-found reach (j + 1) also.element-value-2.value false reach-in
+                            (rw (sym reach-same) also.element-value-2.is) in
+                        let prior-on : prior-flag ≡ true =
+                          sym (ap (λ n. get_or reach n false) (plus-one j))
+                          ∙ prior-read ∙ also.if-deref-else-deref.is in
+                        let here-off : here-flag ≡ false =
+                          here-read ∙ also.if-deref-then-pattern-eq42.is in
+                        starry.r-is ∙ held.r-is ∙ grind only (here-off, prior-on)
+                  ]
+              | inr missed ↦
+                  let reach-same : missed.deref-else-deref.result.now ≡ reach =
+                    missed.deref-else-deref.ensures.value in
+                  let prior-read : get_or reach (j + 1) false ≡ missed.element-value-2.value =
+                    get_or-of-found reach (j + 1) missed.element-value-2.value false reach-in
+                      (rw (sym reach-same) missed.element-value-2.is) in
+                  let here-off : here-flag ≡ false =
+                    here-read ∙ missed.if-deref-then-pattern-eq42.is in
+                  let prior-off : prior-flag ≡ false =
+                    sym (ap (λ n. get_or reach n false) (plus-one j))
+                    ∙ prior-read ∙ missed.if-deref-else-deref.is in
+                  starry.r-is ∙ missed.r-is ∙ grind only (here-off, prior-off)
+            ] in
+          let kept-combined = combined in
+          inl (starry.if-pattern-eq42-2.is, kept-combined)
+      | inr plain ↦
+          let reach-same : plain.deref-else-pattern-eq42.result.now ≡ reach =
+            plain.deref-else-pattern-eq42.ensures.value in
+          let before-read : before-flag ≡ plain.element-value.value =
+            get_or-of-found reach j plain.element-value.value false
+              (grind (sized-reach, known.row-test.is, known.len-n.ensures.value))
+              (rw (sym reach-same) plain.element-value.is) in
+          let matched : pushed ≡ (before-flag && eqb p c) =
+            elim plain.after-if-deref-else-pattern-eq42.branch [
+              | inl held ↦
+                  let before-on : before-flag ≡ true = before-read ∙ held.if-deref-else-pattern-eq42.is in
+                  let same : eqb p c ≡ true = (eqb-eq-true_iff p c).1 held.if-pattern-c.is in
+                  plain.r-is ∙ held.r-is ∙ grind only (before-on, same)
+              | inr missed ↦
+                  let off : (before-flag ≡ false) ⊎ (p ≢ c) =
+                    elim missed.not-then-deref-else-pattern-eq42.branch [
+                      | inl flag-off ↦ inl (before-read ∙ flag-off.if-deref-else-pattern-eq42.is)
+                      | inr differ ↦ inr (λ same. differ.if-pattern-c.is same)
+                    ] in
+                  plain.r-is ∙ missed.r-is ∙ elim off [
+                    | inl before-off ↦ grind only before-off
+                    | inr differ ↦
+                        let quiet : eqb p c ≡ false = (eqb-eq-false_iff p c).1 differ in
+                        grind only quiet
+                  ]
+            ] in
+          inr ((λ same. plain.if-pattern-eq42-2.is same), matched)
+    ] in
+  let fresh : pushed ≡ seg_match (take (suc j) pat) (take i text ++ [ c ]) =
+    seg-row-step pat (take i text) j c p here-flag before-flag prior-flag pushed
+      inside p-is here-is before-is prior-is decision in
+  let fresh-text : pushed ≡ seg_match (take (suc j) pat) (take (i + 1) text) =
+    fresh ∙ ap (λ t. seg_match (take (suc j) pat) t) (sym grown-text) in
+  ( inv.0
+  , inv.1
+  , grind (plain, known.row-test.is)
+  , inv.3
+  , inv.4
+  , rw plain (ap length grown ∙ length-append next [ pushed ] ∙ ap (λ n. n + 1) inv.5)
+  , inv.6
+  , λ k below.
+      let at : k ≤ suc j = grind (plain, plus-one j, below) in
+      rw grown (flags-snoc next pat (take (i + 1) text) j pushed sized-next
+        (λ n within. inv.7 n within) fresh-text k at)
+  )
+
+pub glob-segment_match-returns {𝓁} : glob-segment_match-returns-goal {𝓁}
+glob-segment_match-returns known =
+  let inv = known.text.invariant in
+  let n = known.len-n.result in
+  let pat = known.args.pattern.now in
+  let text = known.args.text.now in
+  let reach = known.text.reach in
+  let done : known.text.i ≡ length text =
+    grind (known.text.is-between, known.text-test.is, known.len.ensures.value) in
+  let sized : length reach ≡ n + 1 = inv.3 in
+  let flags : known.deref-2.result.now ≡ reach = known.deref-2.ensures.value in
+  let read : get_or reach n false ≡ known.element-value.value =
+    get_or-of-found reach n known.element-value.value false (grind (sized))
+      (rw (sym flags) known.element-value.is) in
+  let whole-pat : take n pat ≡ pat =
+    rw known.len-n.ensures.value (take-length pat) in
+  let whole-text : take known.text.i text ≡ text =
+    rw done (take-length text) in
+  sym read ∙ inv.4 n (grind only known.len-n.ensures.value)
+  ∙ ap (λ p. seg_match p (take known.text.i text)) whole-pat
+  ∙ ap (λ t. seg_match pat t) whole-text
+
+-- `push_segment` adds the range unless it is empty or `.`.
+pub glob-push_segment-returns-clause-split {𝓁} : glob-push_segment-returns-clause-split-goal {𝓁}
+glob-push_segment-returns-clause-split known =
+  let piece = between known.args.s.now known.args.start known.args.end in
+  elim known.match-get.branch [
+    | inl some ↦
+        let picked : some.in-Some.field-0.now ≡ piece =
+          grind (known.get.ensures.value, some.in-Some.is) in
+        let kept : known.keep.result ≡ keep_seg piece =
+          known.keep.ensures.value
+          ∙ ap keep_seg known.as_bytes.ensures.same
+          ∙ ap (λ seg. keep_seg seg.now) some.segment-is
+          ∙ ap keep_seg picked in
+        elim known.if-keep.branch [
+          | inl kept-seg ↦
+              let grown : known.args.out.new ≡ known.args.out.old ++ [ some.in-Some.field-0 ] =
+                kept-seg.push.ensures.value
+                ∙ ap (λ seg. known.args.out.old ++ [ seg ]) some.segment-is in
+              let one : kept_one piece ≡ [ piece ] =
+                kept_one-keep piece (sym kept ∙ kept-seg.if-keep.is) in
+              ap bytes_of_refs grown
+              ∙ bytes_of_refs-snoc known.args.out.old some.in-Some.field-0
+              ∙ ap (λ seg. bytes_of_refs known.args.out.old ++ [ seg ]) picked
+              ∙ ap (λ segs. bytes_of_refs known.args.out.old ++ segs) (sym one)
+          | inr dropped ↦
+              let same : known.args.out.new ≡ known.args.out.old = dropped.end-out in
+              let none : kept_one piece ≡ [] =
+                kept_one-drop piece (sym kept ∙ dropped.if-keep.is) in
+              ap bytes_of_refs same
+              ∙ sym (append-nil (bytes_of_refs known.args.out.old))
+              ∙ ap (λ segs. bytes_of_refs known.args.out.old ++ segs) (sym none)
+        ]
+    | inr missing ↦
+        absurd (grind (known.get.ensures.value, missing.in-None.is, known.requires))
+  ]
+
+-- The range the loop is about to cut is a range of the text.
+pub glob-segments-prove {𝓁} : glob-segments-prove-goal {𝓁}
+glob-segments-prove known =
+  let inv = known.bytes.invariant in
+  let i = known.bytes.i in
+  let text = known.args.s.now in
+  let inside : i < length text =
+    grind (known.bytes-test.is, known.len.ensures.value, inv.5) in
+  let raw : get_elem? known.as_bytes-bytes.result.now i ≡ Some known.element-bytes.value =
+    known.element-bytes.is in
+  let byte : get_or text i 0 ≡ 47 =
+    get_or-of-found text i known.element-bytes.value 0 inside
+      (subst (λ xs. get_elem? xs i ≡ Some known.element-bytes.value)
+        known.as_bytes-bytes.ensures.same raw)
+    ∙ known.if-bytes-eq47.is in
+  let found : get_elem? text i ≡ Some 47 =
+    get_elem?-eq-get_or text 0 {n = i} inside ∙ ap Some byte in
+  let edges = boundary-slash text i known.as_bytes-bytes.ensures.is_utf8 found in
+  (inv.2, inv.6, edges.0)
+
+pub glob-segments-prove-2 {𝓁} : glob-segments-prove-2-goal {𝓁}
+glob-segments-prove-2 known =
+  let inv = known.bytes.invariant in
+  let text = known.args.s.now in
+  let done : known.bytes.i ≡ length text =
+    grind (known.bytes.is-between, known.bytes-test.is, known.len-end.ensures.value, inv.5) in
+  let ordered : known.bytes.start ≤ known.len-end.result =
+    grind (inv.2, done, known.len-end.ensures.value) in
+  let sized : known.len-end.result ≡ length text =
+    known.len-end.ensures.value ∙ ap length inv.5 in
+  (ordered, inv.6, subst (λ n. IsBoundary text n) (sym sized) (boundary-end text))
+
+pub glob-segments-bytes-preserved {𝓁} : glob-segments-bytes-preserved-goal {𝓁}
+glob-segments-bytes-preserved known =
+  let inv = known.bytes.invariant in
+  let i = known.bytes.i in
+  let start = known.bytes.start in
+  let text = known.args.s.now in
+  let space = address_space known.target in
+  let under : i + 1 < space = step-under i known.len.result space known.bytes-test.is known.len.range in
+  let plain : (i + 1) % space ≡ i + 1 = mod-eq_of_lt under in
+  let stepped : (i + 1) % space ≡ suc i = plain ∙ plus-one i in
+  let inside : i < length text =
+    grind (known.bytes-test.is, known.len.ensures.value, inv.5) in
+  let raw : get_elem? known.as_bytes-bytes.result.now i ≡ Some known.element-bytes.value =
+    known.element-bytes.is in
+  let byte : get_or text i 0 ≡ known.element-bytes.value =
+    get_or-of-found text i known.element-bytes.value 0 inside
+      (subst (λ xs. get_elem? xs i ≡ Some known.element-bytes.value)
+        known.as_bytes-bytes.ensures.same raw) in
+  elim known.if-bytes-eq47.branch [
+    | inl way ↦
+        let slash-at : get_or text i 0 ≡ 47 = byte ∙ way.if-bytes-eq47.is in
+        let found : get_elem? text i ≡ Some 47 =
+          get_elem?-eq-get_or text 0 {n = i} inside ∙ ap Some slash-at in
+        let edges = boundary-slash text i known.as_bytes-bytes.ensures.is_utf8 found in
+        let piece = between text start i in
+        let quiet : (j : ℕ) → start ≤ j → j < i → get_or text j 0 ≢ 47 =
+          λ j from to. subst (λ xs. get_or xs j 0 ≢ 47) inv.5 (inv.4 j from to) in
+        let clear = no-slash-between text start i inv.2 (grind only inside) quiet in
+        let cut : drop start text ≡ piece ++ 47 ∷ drop (suc i) text =
+          drop-at-slash text start i inv.2 inside slash-at in
+        let split : split_segments (drop start text)
+            ≡ kept_one piece ++ split_segments (drop (suc i) text) =
+          ap split_segments cut ∙ split-slash piece (drop (suc i) text) clear in
+        let grown : bytes_of_refs way.borrow-push_segment.new
+            ≡ bytes_of_refs known.bytes.out ++ kept_one piece =
+          way.push_segment.ensures.split in
+        let next-start : known.if-bytes-eq47.start ≡ suc i =
+          way.start-is ∙ way.start.is ∙ plus-one i in
+        let kept : bytes_of_refs known.if-bytes-eq47.out
+              ++ split_segments (drop known.if-bytes-eq47.start text)
+            ≡ split_segments text =
+          ap (λ out. bytes_of_refs out ++ split_segments (drop known.if-bytes-eq47.start text))
+            way.out-is
+          ∙ ap (λ rest. bytes_of_refs way.borrow-push_segment.new ++ rest)
+              (ap (λ n. split_segments (drop n text)) next-start)
+          ∙ ap (λ out. out ++ split_segments (drop (suc i) text)) grown
+          ∙ append_assoc (bytes_of_refs known.bytes.out) (kept_one piece)
+              (split_segments (drop (suc i) text))
+          ∙ ap (λ rest. bytes_of_refs known.bytes.out ++ rest) (sym split)
+          ∙ inv.7 in
+        ( grind (stepped, known.bytes-test.is)
+        , inv.1
+        , grind (stepped, next-start)
+        , subst (λ out. Segments out) (sym way.out-is) (way.push_segment.ensures.value inv.3)
+        , λ j from to.
+            absurd (grind only (from, to, stepped, next-start))
+        , inv.5
+        , rw next-start edges.1
+        , kept
+        )
+    | inr way ↦
+        let quiet : known.element-bytes.value ≢ 47 = way.if-bytes-eq47.is in
+        let same-out : known.if-bytes-eq47.out ≡ known.bytes.out = way.out-is in
+        let same-start : known.if-bytes-eq47.start ≡ start = way.start-is in
+        ( grind (stepped, known.bytes-test.is)
+        , inv.1
+        , grind (inv.2, stepped)
+        , subst (λ out. Segments out) (sym same-out) inv.3
+        , λ j from to.
+            let from-start : start ≤ j = rw (sym same-start) from in
+            let before : j < suc i = rw (sym stepped) to in
+            let ways : (j < i) ⊎ (j ≡ i) = grind only before in
+            elim ways [
+              | inl earlier ↦ inv.4 j from-start earlier
+              | inr here ↦
+                  let on-bytes : i < length known.as_bytes-bytes.result.now =
+                    grind (known.bytes-test.is, known.len.ensures.value) in
+                  let at : get_or known.as_bytes-bytes.result.now j 0 ≡ known.element-bytes.value =
+                    ap (λ n. get_or known.as_bytes-bytes.result.now n 0) here
+                    ∙ get_or-of-found known.as_bytes-bytes.result.now i known.element-bytes.value 0
+                        on-bytes raw in
+                  λ hit. quiet (sym at ∙ hit)
+            ]
+        , inv.5
+        , rw same-start inv.6
+        , rw same-out (rw same-start inv.7)
+        )
+  ]
+
+pub glob-segments-returns-clause-split {𝓁} : glob-segments-returns-clause-split-goal {𝓁}
+glob-segments-returns-clause-split known =
+  let inv = known.bytes.invariant in
+  let text = known.args.s.now in
+  let start = known.bytes.start in
+  let done : known.bytes.i ≡ length text =
+    grind (known.bytes.is-between, known.bytes-test.is, known.len-end.ensures.value, inv.5) in
+  let end-is : known.len-2.result ≡ length text =
+    known.len-2.ensures.value ∙ ap length inv.5 in
+  let piece : between text start known.len-2.result ≡ drop start text =
+    ap (λ n. between text start n) end-is ∙ between-end text start in
+  let clear = no-slash-drop text start (grind (inv.2, done))
+    (λ j from to. subst (λ xs. get_or xs j 0 ≢ 47) inv.5 (inv.4 j from (rw done to))) in
+  let last : split_segments (drop start text) ≡ kept_one (drop start text) =
+    split-plain (drop start text) clear in
+  known.push_segment-2.ensures.split
+  ∙ ap (λ rest. bytes_of_refs known.bytes.out ++ kept_one rest) piece
+  ∙ ap (λ rest. bytes_of_refs known.bytes.out ++ rest) (sym last)
+  ∙ inv.7
+
+pub glob-path_glob_segments-returns {𝓁} : glob-path_glob_segments-returns-goal {𝓁}
+glob-path_glob_segments-returns known =
+  let split : bytes_of_refs known.segments.result ≡ split_segments known.args.pattern.now =
+    known.segments.ensures.split in
+  known.len.ensures.value
+  ∙ sym (length-bytes_of_refs known.segments.result)
+  ∙ ap length split
+
+-- `segment == "**"` is the spec's `is_starstar` of its bytes.
+stars-of : (text : List ℕ) (flag : Bool) → text_eq text starstar ≡ flag → is_starstar text ≡ flag
+stars-of text flag same =
+  let ways : (flag ≡ true) ⊎ (flag ≡ false) = grind in
+  elim ways [
+    | inl on ↦
+        let hit : text ≡ starstar =
+          (text_eq-eq text starstar).0 (subst (λ f. text_eq text starstar ≡ f) on same) in
+        subst (λ f. is_starstar text ≡ f) (sym on)
+          (subst (λ t. is_starstar t ≡ true) (sym hit) is_starstar-self)
+    | inr off ↦
+        let quiet : text_eq text starstar ≡ false =
+          subst (λ f. text_eq text starstar ≡ f) off same in
+        let differ : text ≢ starstar =
+          λ hit. absurd (grind only (quiet, (text_eq-eq text starstar).1 hit)) in
+        subst (λ f. is_starstar text ≡ f) (sym off) (is_starstar-false text differ)
+  ]
+
+and-true : (b : Bool) → (true && b) ≡ b
+and-true true = refl
+and-true false = refl
+
+and-false-left : (b : Bool) → (false && b) ≡ false
+and-false-left _ = refl
+
+-- The pattern built so far is the collapse of the segments already read.
+pub glob-impl-PathGlob-new-build-preserved {𝓁} : glob-impl-PathGlob-new-build-preserved-goal {𝓁}
+glob-impl-PathGlob-new-build-preserved known =
+  let inv = known.build.invariant in
+  let seen = inv.0 in
+  let segment = known.in-Some.field-0 in
+  let stepped : known.build.build-iterator ≡ segment ∷ known.borrow-next.new =
+    rw known.in-Some.is at known.next.ensures.value.lower in
+  let joined : (seen ++ [ segment ]) ++ known.borrow-next.new ≡ known.into_iter.result =
+    append_assoc seen [ segment ] known.borrow-next.new
+    ∙ ap (λ rest. seen ++ rest) (sym stepped)
+    ∙ inv.1 in
+  let held : known.build.pat ≡ collapse (bytes_of_refs seen) = inv.2 in
+  let star-is : is_starstar segment.now ≡ known.eq.result =
+    stars-of segment.now known.eq.result (sym known.eq.ensures.value) in
+  let repeated-is : known.after-if-eq.repeated
+      ≡ (is_starstar segment.now && is_starstar (last-seg known.build.pat)) =
+    elim known.after-if-eq.branch [
+      | inl way ↦
+          let star : is_starstar segment.now ≡ true =
+            subst (λ f. is_starstar segment.now ≡ f) way.if-eq.is star-is in
+          elim way.match-last.branch [
+            | inl last ↦
+                let got : Gets (0 < length way.deref.result.now)
+                    (λ it. HasAt way.deref.result.now (length way.deref.result.now - 1) it.now)
+                    way.last.result = way.last.ensures.value in
+                let shown : 0 < length way.deref.result.now =
+                  (subst (λ r. Gets (0 < length way.deref.result.now)
+                    (λ it. HasAt way.deref.result.now (length way.deref.result.now - 1) it.now) r)
+                    last.in-Some-last.is got).0 in
+                let same-pat : way.deref.result.now ≡ known.build.pat = way.deref.ensures.value in
+                let inside : length known.build.pat - 1 < length known.build.pat =
+                  grind (shown, same-pat) in
+                let found : get_elem? known.build.pat (length known.build.pat - 1)
+                    ≡ Some last.in-Some-last.field-0.now =
+                  subst
+                    (λ xs. get_elem? xs (length xs - 1) ≡ Some last.in-Some-last.field-0.now)
+                    same-pat
+                    (subst (λ r. Gets (0 < length way.deref.result.now)
+                      (λ it. HasAt way.deref.result.now (length way.deref.result.now - 1) it.now) r)
+                      last.in-Some-last.is got).1 in
+                let item : last-seg known.build.pat ≡ last.in-Some-last.field-0.now =
+                  last-seg-is known.build.pat
+                  ∙ get_or-of-found known.build.pat (length known.build.pat - 1)
+                    last.in-Some-last.field-0.now [] inside found in
+                let heard : last.deref-in-Some.result.now ≡ last.in-Some-last.field-0.now =
+                  last.deref-in-Some.ensures.value in
+                let compared : text_eq (last-seg known.build.pat) starstar ≡ way.match-last.value =
+                  ap (λ t. text_eq t starstar) (item ∙ sym heard)
+                  ∙ sym last.eq-in-Some.ensures.value
+                  ∙ sym last.value-is in
+                let last-star : is_starstar (last-seg known.build.pat) ≡ way.match-last.value =
+                  stars-of (last-seg known.build.pat) way.match-last.value compared in
+                let both : (is_starstar segment.now && is_starstar (last-seg known.build.pat))
+                    ≡ way.match-last.value =
+                  ap (λ b. b && is_starstar (last-seg known.build.pat)) star
+                  ∙ and-true (is_starstar (last-seg known.build.pat))
+                  ∙ last-star in
+                way.repeated-is ∙ sym (both ∙ way.if-eq-then-eq.is)
+            | inr none ↦ absurd (grind only (none.value-is, way.if-eq-then-eq.is))
+          ]
+      | inr way ↦
+          elim way.not-then-eq.branch [
+            | inl plain ↦
+                let star : is_starstar segment.now ≡ false =
+                  subst (λ f. is_starstar segment.now ≡ f) plain.if-eq.is star-is in
+                let both : (is_starstar segment.now && is_starstar (last-seg known.build.pat)) ≡ false =
+                  ap (λ b. b && is_starstar (last-seg known.build.pat)) star
+                  ∙ and-false-left (is_starstar (last-seg known.build.pat)) in
+                way.repeated-is ∙ sym both
+            | inr starred ↦
+                let star : is_starstar segment.now ≡ true =
+                  subst (λ f. is_starstar segment.now ≡ f) starred.if-eq.is star-is in
+                elim starred.match-last.branch [
+                  | inl last ↦
+                      let got : Gets (0 < length starred.deref.result.now)
+                          (λ it. HasAt starred.deref.result.now (length starred.deref.result.now - 1) it.now)
+                          starred.last.result = starred.last.ensures.value in
+                      let shown : 0 < length starred.deref.result.now =
+                        (subst (λ r. Gets (0 < length starred.deref.result.now)
+                          (λ it. HasAt starred.deref.result.now (length starred.deref.result.now - 1) it.now) r)
+                          last.in-Some-last.is got).0 in
+                      let same-pat : starred.deref.result.now ≡ known.build.pat =
+                        starred.deref.ensures.value in
+                      let inside : length known.build.pat - 1 < length known.build.pat =
+                        grind (shown, same-pat) in
+                      let found : get_elem? known.build.pat (length known.build.pat - 1)
+                          ≡ Some last.in-Some-last.field-0.now =
+                        subst
+                          (λ xs. get_elem? xs (length xs - 1) ≡ Some last.in-Some-last.field-0.now)
+                          same-pat
+                          (subst (λ r. Gets (0 < length starred.deref.result.now)
+                            (λ it. HasAt starred.deref.result.now (length starred.deref.result.now - 1) it.now) r)
+                            last.in-Some-last.is got).1 in
+                      let item : last-seg known.build.pat ≡ last.in-Some-last.field-0.now =
+                        last-seg-is known.build.pat
+                        ∙ get_or-of-found known.build.pat (length known.build.pat - 1)
+                          last.in-Some-last.field-0.now [] inside found in
+                      let heard : last.deref-in-Some.result.now ≡ last.in-Some-last.field-0.now =
+                        last.deref-in-Some.ensures.value in
+                      let compared : text_eq (last-seg known.build.pat) starstar ≡ starred.match-last.value =
+                        ap (λ t. text_eq t starstar) (item ∙ sym heard)
+                        ∙ sym last.eq-in-Some.ensures.value
+                        ∙ sym last.value-is in
+                      let last-star : is_starstar (last-seg known.build.pat) ≡ starred.match-last.value =
+                        stars-of (last-seg known.build.pat) starred.match-last.value compared in
+                      let both : (is_starstar segment.now && is_starstar (last-seg known.build.pat))
+                          ≡ starred.match-last.value =
+                        ap (λ b. b && is_starstar (last-seg known.build.pat)) star
+                        ∙ and-true (is_starstar (last-seg known.build.pat))
+                        ∙ last-star in
+                      way.repeated-is ∙ sym (both ∙ starred.if-eq-then-eq.is)
+                  | inr none ↦
+                      let empty : known.build.pat ≡ [] =
+                        sym starred.deref.ensures.value
+                        ∙ grind only (none.in-None.is, starred.last.ensures.value, length) in
+                      let last-empty : last-seg known.build.pat ≡ [] =
+                        ap last-seg empty ∙ last-seg-empty in
+                      let quiet : is_starstar (last-seg known.build.pat) ≡ false =
+                        ap is_starstar last-empty in
+                      let both : (is_starstar segment.now && is_starstar (last-seg known.build.pat))
+                          ≡ false =
+                        ap (λ b. is_starstar segment.now && b) quiet
+                        ∙ and-false-right (is_starstar segment.now) in
+                      way.repeated-is ∙ sym both
+                ]
+          ]
+    ] in
+  let grown : bytes_of_refs (seen ++ [ segment ]) ≡ bytes_of_refs seen ++ [ segment.now ] =
+    bytes_of_refs-snoc seen segment in
+  let collapsed : collapse (bytes_of_refs (seen ++ [ segment ]))
+      ≡ collapse_snoc known.build.pat segment.now =
+    ap collapse grown
+    ∙ collapse-snoc-eq (bytes_of_refs seen) segment.now
+    ∙ ap (λ pat. collapse_snoc pat segment.now) (sym held) in
+  elim known.if-not-repeated.branch [
+    | inl kept ↦
+        let pushed : known.if-not-repeated.pat ≡ known.build.pat ++ [ segment.now ] =
+          kept.pat-is
+          ∙ kept.push.ensures.value
+          ∙ ap (λ s. known.build.pat ++ [ s ]) kept.from.ensures.value in
+        let repeat-off : known.after-if-eq.repeated ≡ false = kept.if-not-repeated.is in
+        let decision : (is_starstar segment.now && is_starstar (last-seg known.build.pat)) ≡ false =
+          sym repeated-is ∙ repeat-off in
+        let same : collapse_snoc known.build.pat segment.now ≡ known.build.pat ++ [ segment.now ] =
+          collapse_snoc-is known.build.pat segment.now
+          ∙ grind only decision in
+        ( seen ++ [ segment ]
+        , joined
+        , pushed ∙ sym same ∙ sym collapsed
+        )
+    | inr skipped ↦
+        let same-pat : known.if-not-repeated.pat ≡ known.build.pat = skipped.pat-is in
+        let shut : known.after-if-eq.repeated ≡ true = skipped.if-not-repeated.is in
+        let decision : (is_starstar segment.now && is_starstar (last-seg known.build.pat)) ≡ true =
+          sym repeated-is ∙ shut in
+        let same : collapse_snoc known.build.pat segment.now ≡ known.build.pat =
+          collapse_snoc-is known.build.pat segment.now
+          ∙ grind only decision in
+        ( seen ++ [ segment ]
+        , joined
+        , same-pat ∙ sym same ∙ sym collapsed
+        )
+  ]
+
+-- `settle` is asked for a row one flag longer than the pattern.
+pub glob-impl-PathGlob-matches-settle-requires {𝓁} : glob-impl-PathGlob-matches-settle-requires-goal {𝓁}
+glob-impl-PathGlob-matches-settle-requires known =
+  let done = known.len-done.result in
+  let filled : known.falses-at.result ≡ falses (done + 1) = known.falses-at.ensures.value in
+  let before : known.deref_mut.result.old ≡ known.falses-at.result = known.deref_mut.ensures.before in
+  let after : known.deref_mut.result.new ≡ known.borrow-deref_mut.new = known.deref_mut.ensures.after in
+  let written : known.borrow-deref_mut.new ≡ set known.falses-at.result 0 true =
+    sym after ∙ known.end-value ∙ ap (λ row. set row 0 true) before in
+  let pat-same : known.deref.result.now ≡ known.args.self.now.pat = known.deref.ensures.value in
+  ap length written
+  ∙ length-set known.falses-at.result 0 true
+  ∙ ap length filled
+  ∙ length-falses (done + 1)
+  ∙ ap (λ n. n + 1) known.len-done.ensures.value
+  ∙ ap (λ n. n + 1) (ap length (sym pat-same))
+
+-- Clearing writes `false` through the next index.
+pub glob-impl-PathGlob-matches-clear-preserved {𝓁} : glob-impl-PathGlob-matches-clear-preserved-goal {𝓁}
+glob-impl-PathGlob-matches-clear-preserved known =
+  let inv = known.clear.invariant in
+  let k = known.clear.k in
+  let space = address_space known.target in
+  let under : k + 1 < space = step-under k known.len.result space known.clear-test.is known.len.range in
+  let plain : (k + 1) % space ≡ k + 1 = mod-eq_of_lt under in
+  let sized : length known.clear.next ≡ known.len-done.result + 1 = inv.2 in
+  let inside : k < length known.clear.next = grind (known.clear-test.is, known.len.ensures.value, sized) in
+  let before : known.deref_mut-2.result.old ≡ known.clear.next = known.deref_mut-2.ensures.before in
+  let after : known.deref_mut-2.result.new ≡ known.borrow-deref_mut-2.new = known.deref_mut-2.ensures.after in
+  let written : known.borrow-deref_mut-2.new ≡ set known.clear.next k false =
+    sym after ∙ known.end-value-2 ∙ ap (λ row. set row k false) before in
+  let kept : take k (set known.clear.next k false) ≡ take k known.clear.next =
+    take-set_of_le k known.clear.next k false (grind) in
+  let row = set known.clear.next k false in
+  let inside-set : k < length row = rw (length-set known.clear.next k false) inside in
+  let got : get_or row k false ≡ false = get_or-set_same known.clear.next k false false inside in
+  let grown : take (suc k) row ≡ falses (suc k) =
+    take-suc row k false inside-set
+    ∙ ap (λ b. take k row ++ [ b ]) got
+    ∙ ap (λ rest. rest ++ [ false ]) kept
+    ∙ ap (λ rest. rest ++ [ false ]) inv.5
+    ∙ falses-snoc k in
+  ( inv.0
+  , inv.1
+  , ap length written ∙ length-set known.clear.next k false ∙ sized
+  , grind (plain, plus-one k, known.clear-test.is)
+  , inv.4
+  , rw plain (rw (plus-one k) (ap (λ row. take (suc k) row) written ∙ grown))
+  )
+
+-- After the clear, the step starts from the empty row.
+pub glob-impl-PathGlob-matches-step-init {𝓁} : glob-impl-PathGlob-matches-step-init-goal {𝓁}
+glob-impl-PathGlob-matches-step-init known =
+  let inv = known.clear.invariant in
+  let done : known.clear.k ≡ known.len-done.result + 1 =
+    grind (known.clear.is-between, known.clear-test.is, inv.4, known.len.ensures.value, inv.2) in
+  let whole : take known.clear.k known.clear.next ≡ known.clear.next =
+    rw done (rw (sym inv.2) (take-length known.clear.next)) in
+  let cleared : known.clear.next ≡ falses (known.len-done.result + 1) =
+    sym whole ∙ inv.5 ∙ ap falses done in
+  let started : known.clear.next ≡ step_upto known.args.self.now.pat known.path.at
+      known.in-Some.field-0.now 0 =
+    cleared
+    ∙ ap falses (plus-one known.len-done.result)
+    ∙ ap (λ n. falses (suc n)) known.len-done.ensures.value
+    ∙ sym (step_upto-zero known.args.self.now.pat known.path.at known.in-Some.field-0.now) in
+  ( known.path.invariant.0
+  , known.path.invariant.1
+  , inv.2
+  , grind
+  , grind
+  , started
+  , sym (any_flag-falses (known.len-done.result + 1)) ∙ ap any_flag (sym cleared)
+  )
+
+pub glob-impl-PathGlob-matches-path-init {𝓁} : glob-impl-PathGlob-matches-path-init-goal {𝓁}
+glob-impl-PathGlob-matches-path-init known =
+  let pat = known.args.self.now.pat in
+  let done = known.len-done.result in
+  let filled : known.falses-at.result ≡ falses (done + 1) = known.falses-at.ensures.value in
+  let before : known.deref_mut.result.old ≡ known.falses-at.result = known.deref_mut.ensures.before in
+  let after : known.deref_mut.result.new ≡ known.borrow-deref_mut.new = known.deref_mut.ensures.after in
+  let written : known.borrow-deref_mut.new ≡ set known.falses-at.result 0 true =
+    sym after ∙ known.end-value ∙ ap (λ row. set row 0 true) before in
+  let headed : known.borrow-deref_mut.new ≡ true ∷ falses done =
+    written
+    ∙ ap (λ row. set row 0 true) filled
+    ∙ ap (λ n. set (falses n) 0 true) (plus-one done)
+    ∙ falses-set-head done in
+  let pat-same : known.deref.result.now ≡ pat = known.deref.ensures.value in
+  let settled-is : known.borrow-settle.new ≡ settled known.deref.result.now known.borrow-deref_mut.new =
+    known.settle.ensures.row in
+  let opened : known.borrow-settle.new ≡ row_after pat [] =
+    settled-is
+    ∙ ap (λ p. settled p known.borrow-deref_mut.new) pat-same
+    ∙ ap (λ row. settled pat row) headed
+    ∙ ap (λ n. settled pat (true ∷ falses n)) known.len-done.ensures.value in
+  let pat-same : known.deref.result.now ≡ pat = known.deref.ensures.value in
+  let sized-at : length known.borrow-settle.new ≡ done + 1 =
+    known.settle.ensures.value
+    ∙ ap (λ n. n + 1) (ap length pat-same)
+    ∙ ap (λ n. n + 1) (sym known.len-done.ensures.value) in
+  let sized-next : length known.falses-next.result ≡ done + 1 =
+    ap length known.falses-next.ensures.value ∙ length-falses (done + 1) in
+  let empty : List _ = [] in
+  let ready : reading_ok pat (row_after pat []) (bytes_of_refs empty) ≡ true = reading-nil pat in
+  let matched = match-reading pat [] (bytes_of_refs known.into_iter.result) ready in
+  ( known.len-done.ensures.value
+  , sized-at
+  , sized-next
+  , ( empty
+    , refl
+    , opened
+    , ready
+    , ap (λ row. glob_from pat row (bytes_of_refs known.into_iter.result)) opened ∙ matched
+    )
+  )
+
+-- The flag at `done` is the end flag of the row.
+end-flag-of : (at : List Bool) (done : ℕ) (flags : List Bool) (value : Bool)
+    → length at ≡ done + 1
+    → flags ≡ at
+    → get_elem? flags done ≡ Some value
+    → get_or at done false ≡ value
+end-flag-of at done flags value sized same found =
+  let inside : done < length at = grind (sized, plus-one done) in
+  get_or-of-found at done value false inside (rw (sym same) found)
+
+-- The path read so far, then the segments still in the iterator, is the whole path.
+whole-path : (seen iterator initial segments : List _) (path : List ℕ)
+    → seen ++ iterator ≡ initial
+    → segments ≡ initial
+    → bytes_of_refs segments ≡ split_segments path
+    → bytes_of_refs seen ++ bytes_of_refs iterator ≡ split_segments path
+whole-path seen iterator initial segments path joined same split =
+  sym (bytes_of_refs-append seen iterator)
+  ∙ ap bytes_of_refs joined
+  ∙ ap bytes_of_refs (sym same)
+  ∙ split
+
+pub glob-impl-PathGlob-matches-returns-then-deref {𝓁} : glob-impl-PathGlob-matches-returns-then-deref-goal {𝓁}
+glob-impl-PathGlob-matches-returns-then-deref known =
+  let inv = known.path.invariant in
+  let pat = known.args.self.now.pat in
+  let seen = inv.3.0 in
+  let at = known.path.at in
+  let on : get_or at known.len-done.result false ≡ true =
+    end-flag-of at known.len-done.result known.deref-2.result.now known.element-value-2.value
+      inv.1 known.deref-2.ensures.value known.element-value-2.is
+    ∙ known.if-deref.is in
+  let at-is : at ≡ row_after pat (bytes_of_refs seen) = inv.3.2 in
+  let end-on : get_or (row_after pat (bytes_of_refs seen)) (length pat) false ≡ true =
+    sym (ap (λ row. get_or row (length pat) false) at-is)
+    ∙ ap (λ n. get_or at n false) (sym inv.0)
+    ∙ on in
+  let stepped : known.path.path-iterator ≡ known.in-Some.field-0 ∷ known.borrow-next.new =
+    rw known.in-Some.is at known.next.ensures.value.lower in
+  let hit : glob_from pat at (bytes_of_refs known.path.path-iterator) ≡ true =
+    ap (λ segs. glob_from pat at (bytes_of_refs segs)) stepped
+    ∙ glob_from-hit pat at known.in-Some.field-0.now (bytes_of_refs known.borrow-next.new)
+        (ap (λ n. get_or at n false) (sym inv.0) ∙ on) in
+  let go-true : glob_go pat (bytes_of_refs seen ++ bytes_of_refs known.path.path-iterator) ≡ true =
+    sym inv.3.4 ∙ hit in
+  sym go-true
+  ∙ ap (λ path. glob_go pat path)
+      (whole-path seen known.path.path-iterator known.into_iter.result known.segments.result
+        known.args.path.now inv.3.1 (sym known.into_iter.ensures.value) known.segments.ensures.split)
+
+pub glob-impl-PathGlob-matches-returns-then-not-any {𝓁} : glob-impl-PathGlob-matches-returns-then-not-any-goal {𝓁}
+glob-impl-PathGlob-matches-returns-then-not-any known =
+  let inv = known.path.invariant in
+  let step = known.step.invariant in
+  let pat = known.args.self.now.pat in
+  let seen = inv.3.0 in
+  let at = known.path.at in
+  let done = known.len-done.result in
+  let off : get_or at done false ≡ false =
+    end-flag-of at done known.deref-2.result.now known.element-value-2.value
+      inv.1 known.deref-2.ensures.value known.element-value-2.is
+    ∙ known.if-deref.is in
+  let at-is : at ≡ row_after pat (bytes_of_refs seen) = inv.3.2 in
+  let end-off : get_or (row_after pat (bytes_of_refs seen)) (length pat) false ≡ false =
+    sym (ap (λ row. get_or row (length pat) false) at-is)
+    ∙ ap (λ n. get_or at n false) (sym inv.0)
+    ∙ off in
+  let finished : known.step.i ≡ done = grind (known.step.is-between, known.step-test.is) in
+  let row-is : known.step.next ≡ step_row pat at known.in-Some.field-0.now =
+    step.5
+    ∙ ap (λ n. step_upto pat at known.in-Some.field-0.now n) finished
+    ∙ ap (λ n. step_upto pat at known.in-Some.field-0.now n) known.len-done.ensures.value in
+  let dead : any_flag (step_row pat at known.in-Some.field-0.now) ≡ false =
+    sym (ap any_flag row-is) ∙ sym step.6 ∙ known.if-not-any.is in
+  let stepped : known.path.path-iterator ≡ known.in-Some.field-0 ∷ known.borrow-next.new =
+    rw known.in-Some.is at known.next.ensures.value.lower in
+  let rejected : glob_from pat at (bytes_of_refs known.path.path-iterator) ≡ false =
+    ap (λ segs. glob_from pat at (bytes_of_refs segs)) stepped
+    ∙ glob_from-dead pat at known.in-Some.field-0.now (bytes_of_refs known.borrow-next.new)
+        (ap (λ n. get_or at n false) (sym inv.0) ∙ off) dead in
+  let go-false : glob_go pat (bytes_of_refs seen ++ bytes_of_refs known.path.path-iterator) ≡ false =
+    sym inv.3.4 ∙ rejected in
+  sym go-false
+  ∙ ap (λ path. glob_go pat path)
+      (whole-path seen known.path.path-iterator known.into_iter.result known.segments.result
+        known.args.path.now inv.3.1 (sym known.into_iter.ensures.value) known.segments.ensures.split)
+
+pub glob-impl-PathGlob-matches-path-preserved {𝓁} : glob-impl-PathGlob-matches-path-preserved-goal {𝓁}
+glob-impl-PathGlob-matches-path-preserved known =
+  let inv = known.path.invariant in
+  let step = known.step.invariant in
+  let pat = known.args.self.now.pat in
+  let seen = inv.3.0 in
+  let at = known.path.at in
+  let segment = known.in-Some.field-0 in
+  let done = known.len-done.result in
+  let off : get_or at done false ≡ false =
+    end-flag-of at done known.deref-2.result.now known.element-value-2.value
+      inv.1 known.deref-2.ensures.value known.element-value-2.is
+    ∙ known.if-deref.is in
+  let at-is : at ≡ row_after pat (bytes_of_refs seen) = inv.3.2 in
+  let end-off : get_or (row_after pat (bytes_of_refs seen)) (length pat) false ≡ false =
+    sym (ap (λ row. get_or row (length pat) false) at-is)
+    ∙ ap (λ n. get_or at n false) (sym inv.0)
+    ∙ off in
+  let finished : known.step.i ≡ done = grind (known.step.is-between, known.step-test.is) in
+  let row-is : known.step.next ≡ step_row pat at segment.now =
+    step.5
+    ∙ ap (λ n. step_upto pat at segment.now n) finished
+    ∙ ap (λ n. step_upto pat at segment.now n) known.len-done.ensures.value in
+  let alive : any_flag (step_row pat at segment.now) ≡ true =
+    sym (ap any_flag row-is) ∙ sym step.6 ∙ known.if-not-any.is in
+  let pat-same : known.deref-4.result.now ≡ pat = known.deref-4.ensures.value in
+  let settled-is : known.borrow-settle-2.new ≡ settled known.deref-4.result.now known.step.next =
+    known.settle-2.ensures.row in
+  let swapped : known.borrow-swap.new ≡ known.borrow-settle-2.new = known.swap.ensures.value in
+  let next-swapped : known.borrow-swap-2.new ≡ at = known.swap.ensures.unnamed-2 in
+  let grown-row : known.borrow-swap.new ≡ row_after pat (bytes_of_refs (seen ++ [ segment ])) =
+    swapped
+    ∙ settled-is
+    ∙ ap (λ p. settled p known.step.next) pat-same
+    ∙ ap (λ row. settled pat row) row-is
+    ∙ ap (λ row. settled pat (step_row pat row segment.now)) at-is
+    ∙ sym (row_after-snoc pat (bytes_of_refs seen) segment.now)
+    ∙ ap (λ bytes. row_after pat bytes) (sym (bytes_of_refs-snoc seen segment)) in
+  let grown-seen = seen ++ [ segment ] in
+  let stepped : known.path.path-iterator ≡ segment ∷ known.borrow-next.new =
+    rw known.in-Some.is at known.next.ensures.value.lower in
+  let joined : grown-seen ++ known.borrow-next.new ≡ known.into_iter.result =
+    append_assoc seen [ segment ] known.borrow-next.new
+    ∙ ap (λ rest. seen ++ rest) (sym stepped)
+    ∙ inv.3.1 in
+  let ready : reading_ok pat (row_after pat []) (bytes_of_refs grown-seen) ≡ true =
+    subst (λ bytes. reading_ok pat (row_after pat []) bytes ≡ true)
+      (sym (bytes_of_refs-snoc seen segment))
+      (reading-snoc pat (bytes_of_refs seen) segment.now inv.3.3 end-off
+        (subst (λ row. any_flag (step_row pat row segment.now) ≡ true) at-is alive)) in
+  let sized-at : length known.borrow-swap.new ≡ done + 1 =
+    ap length grown-row ∙ length-row_after pat (bytes_of_refs grown-seen)
+    ∙ ap (λ n. n + 1) (sym known.len-done.ensures.value) in
+  let sized-next : length known.borrow-swap-2.new ≡ done + 1 =
+    ap length next-swapped ∙ inv.1 in
+  let from-step : glob_from pat known.borrow-swap.new (bytes_of_refs known.borrow-next.new)
+      ≡ glob_from pat at (bytes_of_refs known.path.path-iterator) =
+    ap (λ row. glob_from pat row (bytes_of_refs known.borrow-next.new)) grown-row
+    ∙ ap (λ bytes. glob_from pat (row_after pat bytes) (bytes_of_refs known.borrow-next.new))
+        (bytes_of_refs-snoc seen segment)
+    ∙ ap (λ row. glob_from pat row (bytes_of_refs known.borrow-next.new))
+        (row_after-snoc pat (bytes_of_refs seen) segment.now)
+    ∙ ap (λ row. glob_from pat (settled pat (step_row pat row segment.now))
+        (bytes_of_refs known.borrow-next.new)) (sym at-is)
+    ∙ sym (glob_from-step pat at segment.now (bytes_of_refs known.borrow-next.new)
+        (ap (λ n. get_or at n false) (sym inv.0) ∙ off) alive)
+    ∙ ap (λ segs. glob_from pat at (bytes_of_refs segs)) (sym stepped) in
+  let go-same : glob_go pat (bytes_of_refs seen ++ bytes_of_refs known.path.path-iterator)
+      ≡ glob_go pat (bytes_of_refs grown-seen ++ bytes_of_refs known.borrow-next.new) =
+    ap (λ segs. glob_go pat (bytes_of_refs seen ++ bytes_of_refs segs)) stepped
+    ∙ ap (λ bytes. glob_go pat bytes)
+        (sym (append_assoc (bytes_of_refs seen) [ segment.now ] (bytes_of_refs known.borrow-next.new)))
+    ∙ ap (λ bytes. glob_go pat (bytes ++ bytes_of_refs known.borrow-next.new))
+        (sym (bytes_of_refs-snoc seen segment)) in
+  ( inv.0
+  , sized-at
+  , sized-next
+  , ( grown-seen
+    , joined
+    , grown-row
+    , ready
+    , from-step ∙ inv.3.4 ∙ go-same
+    )
+  )
+
+-- One step of the inner loop is one `apply_step`, and `any` stays the flag that some place was reached.
+pub glob-impl-PathGlob-matches-step-preserved {𝓁} : glob-impl-PathGlob-matches-step-preserved-goal {𝓁}
+glob-impl-PathGlob-matches-step-preserved known =
+  let inv = known.step.invariant in
+  let i = known.step.i in
+  let pat = known.args.self.now.pat in
+  let at = known.path.at in
+  let row = known.step.next in
+  let seg = known.in-Some.field-0.now in
+  let space = address_space known.target in
+  let under : i + 1 < space = step-under i known.len-done.result space known.step-test.is known.len-done.range in
+  let plain : (i + 1) % space ≡ i + 1 = mod-eq_of_lt under in
+  let inside : i < length pat = grind (known.step-test.is, inv.0, known.len-done.ensures.value) in
+  let sized-at : length at ≡ known.len-done.result + 1 = known.path.invariant.1 in
+  let at-inside : i < length at = grind (sized-at, inside, inv.0, plus-one known.len-done.result) in
+  let at-flags : known.deref-3.result.now ≡ at = known.deref-3.ensures.value in
+  let flag-at : get_or at i false ≡ known.element-value-3.value =
+    get_or-of-found at i known.element-value-3.value false at-inside
+      (rw (sym at-flags) known.element-value-3.is) in
+  let sized-row : length row ≡ known.len-done.result + 1 = inv.2 in
+  let row-inside : i < length row = grind (sized-row, inside, inv.0) in
+  let stepped : known.if-deref-2.next ≡ apply_step pat at seg i row
+      × known.if-deref-2.any ≡ any_flag known.if-deref-2.next =
+    elim known.if-deref-2.branch [
+      | inl reached ↦
+          let flag-on : get_or at i false ≡ true = flag-at ∙ reached.if-deref-2.is in
+          elim reached.if-eq.branch [
+            | inl starred ↦
+                let pat-same : reached.deref-then-deref.result.now ≡ pat =
+                  reached.deref-then-deref.ensures.value in
+                let found : get_elem? pat i ≡ Some reached.element-value-4.value =
+                  rw (sym pat-same) reached.element-value-4.is in
+                let seg-is : get_or pat i [] ≡ reached.element-value-4.value =
+                  get_or-of-found pat i reached.element-value-4.value [] inside found in
+                let heard : reached.deref-then-deref-2.result.now ≡ reached.element-value-4.value =
+                  reached.deref-then-deref-2.ensures.value in
+                let compared : text_eq reached.element-value-4.value starstar ≡ true =
+                  ap (λ t. text_eq t starstar) (sym heard)
+                  ∙ sym reached.eq.ensures.value
+                  ∙ starred.if-eq.is in
+                let starry : is_starstar (get_or pat i []) ≡ true =
+                  ap is_starstar seg-is ∙ stars-of reached.element-value-4.value true compared in
+                let before : starred.deref_mut-then-eq.result.old ≡ row =
+                  starred.deref_mut-then-eq.ensures.before in
+                let after : starred.deref_mut-then-eq.result.new ≡ starred.borrow-deref_mut-then-eq.new =
+                  starred.deref_mut-then-eq.ensures.after in
+                let written : starred.borrow-deref_mut-then-eq.new ≡ set row i true =
+                  sym after ∙ starred.end-value-2 ∙ ap (λ r. set r i true) before in
+                let next-is : known.if-deref-2.next ≡ set row i true =
+                  reached.next-is ∙ starred.next-is ∙ written in
+                let any-is : known.if-deref-2.any ≡ true =
+                  reached.any-is ∙ starred.any-is in
+                ( next-is ∙ sym (apply-step-star pat at seg i row flag-on starry)
+                , any-is ∙ sym (any_flag-set row i row-inside) ∙ ap any_flag (sym next-is)
+                )
+            | inr plain-seg ↦
+                let pat-same : reached.deref-then-deref.result.now ≡ pat =
+                  reached.deref-then-deref.ensures.value in
+                let found : get_elem? pat i ≡ Some reached.element-value-4.value =
+                  rw (sym pat-same) reached.element-value-4.is in
+                let seg-is : get_or pat i [] ≡ reached.element-value-4.value =
+                  get_or-of-found pat i reached.element-value-4.value [] inside found in
+                let heard : reached.deref-then-deref-2.result.now ≡ reached.element-value-4.value =
+                  reached.deref-then-deref-2.ensures.value in
+                let compared : text_eq reached.element-value-4.value starstar ≡ false =
+                  ap (λ t. text_eq t starstar) (sym heard)
+                  ∙ sym reached.eq.ensures.value
+                  ∙ plain-seg.if-eq.is in
+                let quiet : is_starstar (get_or pat i []) ≡ false =
+                  ap is_starstar seg-is ∙ stars-of reached.element-value-4.value false compared in
+                elim plain-seg.if-segment_match.branch [
+                  | inl hit ↦
+                      let found-else : get_elem? pat i ≡ Some plain-seg.element-value-5.value =
+                        rw (sym plain-seg.deref-else-eq.ensures.value) plain-seg.element-value-5.is in
+                      let seg-else : get_or pat i [] ≡ plain-seg.element-value-5.value =
+                        get_or-of-found pat i plain-seg.element-value-5.value [] inside found-else in
+                      let matched : seg_match (get_or pat i []) seg ≡ true =
+                        ap (λ s. seg_match s seg) seg-else
+                        ∙ ap (λ s. seg_match plain-seg.element-value-5.value s)
+                            (sym plain-seg.as_bytes-else-eq.ensures.same)
+                        ∙ ap (λ s. seg_match s plain-seg.as_bytes-else-eq.result.now)
+                            (sym plain-seg.as_bytes.ensures.same)
+                        ∙ sym plain-seg.segment_match.ensures.value
+                        ∙ hit.if-segment_match.is in
+                      let before : hit.deref_mut-then-segment_match.result.old ≡ row =
+                        hit.deref_mut-then-segment_match.ensures.before in
+                      let after : hit.deref_mut-then-segment_match.result.new
+                          ≡ hit.borrow-deref_mut-then-segment_match.new =
+                        hit.deref_mut-then-segment_match.ensures.after in
+                      let written : hit.borrow-deref_mut-then-segment_match.new ≡ set row (i + 1) true =
+                        sym after ∙ hit.end-value-2 ∙ ap (λ r. set r (i + 1) true) before in
+                      let next-is : known.if-deref-2.next ≡ set row (suc i) true =
+                        reached.next-is ∙ plain-seg.next-is ∙ hit.next-is ∙ written
+                        ∙ ap (λ k. set row k true) (plus-one i) in
+                      let any-is : known.if-deref-2.any ≡ true =
+                        reached.any-is ∙ plain-seg.any-is ∙ hit.any-is in
+                      let suc-inside : suc i < length row =
+                        grind (sized-row, inside, inv.0, plus-one known.len-done.result) in
+                      ( next-is ∙ sym (apply-step-hit pat at seg i row flag-on quiet matched)
+                      , any-is ∙ sym (any_flag-set row (suc i) suc-inside) ∙ ap any_flag (sym next-is)
+                      )
+                  | inr miss ↦
+                      let found-else : get_elem? pat i ≡ Some plain-seg.element-value-5.value =
+                        rw (sym plain-seg.deref-else-eq.ensures.value) plain-seg.element-value-5.is in
+                      let seg-else : get_or pat i [] ≡ plain-seg.element-value-5.value =
+                        get_or-of-found pat i plain-seg.element-value-5.value [] inside found-else in
+                      let missed : seg_match (get_or pat i []) seg ≡ false =
+                        ap (λ s. seg_match s seg) seg-else
+                        ∙ ap (λ s. seg_match plain-seg.element-value-5.value s)
+                            (sym plain-seg.as_bytes-else-eq.ensures.same)
+                        ∙ ap (λ s. seg_match s plain-seg.as_bytes-else-eq.result.now)
+                            (sym plain-seg.as_bytes.ensures.same)
+                        ∙ sym plain-seg.segment_match.ensures.value
+                        ∙ miss.if-segment_match.is in
+                      let next-is : known.if-deref-2.next ≡ row =
+                        reached.next-is ∙ plain-seg.next-is ∙ miss.next-is in
+                      let any-is : known.if-deref-2.any ≡ known.step.any =
+                        reached.any-is ∙ plain-seg.any-is ∙ miss.any-is in
+                      ( next-is ∙ sym (apply-step-miss pat at seg i row flag-on quiet missed)
+                      , any-is ∙ inv.6 ∙ ap any_flag (sym next-is)
+                      )
+                ]
+          ]
+      | inr idle ↦
+          let flag-off : get_or at i false ≡ false = flag-at ∙ idle.if-deref-2.is in
+          let next-is : known.if-deref-2.next ≡ row = idle.next-is in
+          let any-is : known.if-deref-2.any ≡ known.step.any = idle.any-is in
+          ( next-is ∙ sym (apply-step-idle pat at seg i row flag-off)
+          , any-is ∙ inv.6 ∙ ap any_flag (sym next-is)
+          )
+    ] in
+  let advanced : known.if-deref-2.next ≡ step_upto pat at seg (suc i) =
+    stepped.0
+    ∙ ap (λ r. apply_step pat at seg i r) inv.5
+    ∙ sym (step_upto-suc pat at seg i) in
+  ( inv.0
+  , known.path.invariant.1
+  , grind (stepped.0, sized-row, length-set)
+  , grind (plain, plus-one i, known.step-test.is)
+  , inv.4
+  , rw plain (rw (plus-one i) advanced)
+  , stepped.1
+  )
+
+-- The shortest length of a nonempty list is the shorter of its head and the rest.
+shortest-cons : (s : List ℕ) (t : List ℕ) (ss : List (List ℕ)) →
+  shortest (s ∷ t ∷ ss) ≡ min (length s) (shortest (t ∷ ss))
+shortest-cons s t ss = grind
+
+-- Adding one string takes the shorter of the old shortest length and the new one.
+shortest-snoc : (xs : List (List ℕ)) (s : List ℕ) → xs ≢ [] →
+  shortest (xs ++ [ s ]) ≡ min (shortest xs) (length s)
+shortest-snoc [] s empty = absurd (empty refl)
+shortest-snoc (x ∷ []) s _ = grind
+shortest-snoc (x ∷ y ∷ ys) s _ =
+  shortest-cons x y (ys ++ [ s ])
+  ∙ ap (λ n. min (length x) n) (shortest-snoc (y ∷ ys) s (λ h. suc-ne-zero (length ys) (ap length h)))
+  ∙ grind
+  ∙ ap (λ n. min n (length s)) (sym (shortest-cons x y ys))
+
+-- A length below the address space is at most `usize::MAX`.
+length-le-max : (s : List ℕ) → length s < 18446744073709551616 → length s ≤ 18446744073709551615
+length-le-max s below = grind (below)
+
+pub required-weakest-each-preserved {𝓁} : required-weakest-each-preserved-goal {𝓁}
+required-weakest-each-preserved known =
+  let inv = known.each.invariant in
+  let list = known.args.literals.now in
+  let iter = known.each.each-iterator in
+  let rest = known.borrow-next.new in
+  let seen = length list - length iter in
+  let stepped : iter ≡ known.in-Some.field-0.now ∷ rest =
+    rw known.in-Some.is at known.next.ensures.value.lower in
+  let inside : seen < length list = grind (inv.2, stepped) in
+  let opened : iter ≡ get_or list seen [] ∷ drop (suc seen) list =
+    inv.1 ∙ drop-eq-get_or-cons list seen [] inside in
+  let item : known.in-Some.field-0.now ≡ get_or list seen [] =
+    grind (stepped, opened) in
+  let rest-is : rest ≡ drop (suc seen) list = grind (stepped, opened) in
+  let len-is : known.len.result ≡ length known.in-Some.field-0.now = known.len.ensures.value in
+  let grown : take (suc seen) list ≡ take seen list ++ [ known.in-Some.field-0.now ] =
+    take-suc list seen [] inside ∙ ap (λ s. take seen list ++ [ s ]) (sym item) in
+  let shorter : known.if-len-least.least ≡ min known.each.least known.len.result =
+    elim known.if-len-least.branch [
+      | inl way ↦ grind (way.if-len-least.is, way.least-is)
+      | inr way ↦ grind (way.if-len-least.is, way.least-is)
+    ] in
+  let least-is : known.if-len-least.least ≡ shortest (take (suc seen) list) =
+    let by-seen : (seen ≡ 0) ⊎ (seen ≢ 0) = grind in
+    elim by-seen [
+      | inl first ↦
+          let max-is : known.each.least ≡ 18446744073709551615 = inv.3 first in
+          let one : take (suc seen) list ≡ [ known.in-Some.field-0.now ] =
+            subst (λ n. take (suc n) list ≡ [ known.in-Some.field-0.now ]) (sym first)
+              (grind (grown, first)) in
+          shorter
+          ∙ ap (λ n. min n known.len.result) max-is
+          ∙ grind (len-is, known.len.range)
+          ∙ ap shortest (sym one)
+      | inr more ↦
+          let held : known.each.least ≡ shortest (take seen list) = inv.4 more in
+          let nonempty : take seen list ≢ [] = grind (more, inside) in
+          shorter
+          ∙ ap (λ n. min n known.len.result) held
+          ∙ ap (λ n. min (shortest (take seen list)) n) len-is
+          ∙ sym (shortest-snoc (take seen list) known.in-Some.field-0.now nonempty)
+          ∙ ap shortest (sym grown)
+    ] in
+  let shorter-rest : length rest + 1 ≡ length iter = grind (stepped) in
+  let index-is : length list - length rest ≡ suc seen = grind (inside, shorter-rest, inv.2) in
+  ( inv.0
+  , rest-is ∙ ap (λ n. drop n list) (sym index-is)
+  , grind (inv.2, shorter-rest)
+  , λ impossible. absurd (grind (impossible, inside))
+  , λ _. subst (λ n. known.if-len-least.least ≡ shortest (take n list)) (sym index-is) least-is
+  )
+
+pub required-weakest-returns {𝓁} : required-weakest-returns-goal {𝓁}
+required-weakest-returns known =
+  let inv = known.each.invariant in
+  let list = known.args.literals.now in
+  let ended : known.each.each-iterator ≡ [] =
+    grind (known.in-None.is, known.next.ensures.value) in
+  elim known.if-is_empty.branch [
+    | inl way ↦ grind (way.if-is_empty.is, known.is_empty.ensures.value, way.value-is)
+    | inr way ↦
+        let nonempty : length list ≢ 0 = grind (way.if-is_empty.is, known.is_empty.ensures.value) in
+        let same : length list - length known.each.each-iterator ≡ length list = grind (ended) in
+        let taken : take (length list) list ≡ list = take-length list in
+        let premise : length list - length known.each.each-iterator ≢ 0 =
+          subst (λ n. n ≢ 0) (sym same) nonempty in
+        let least-is : known.each.least ≡ shortest list =
+          subst (λ n. known.each.least ≡ shortest (take n list)) same (inv.4 premise)
+          ∙ ap shortest taken in
+        way.value-is ∙ least-is
+  ]

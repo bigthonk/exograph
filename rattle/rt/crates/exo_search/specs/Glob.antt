@@ -1,0 +1,197 @@
+-- Reference definitions of path-glob matching. `segment_match` equals `seg_match`,
+-- and `PathGlob` equals `glob_match` of the collapsed pattern segments.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, eqb, false, not, true, ℕ, ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌
+from native.List use drop, get_or, length, set, take
+from Rattle.core.crate.declarations use str-RefStr-Value
+
+-- `/`, `.` and `*`.
+abbrev pub slash : ℕ
+slash = 47
+
+abbrev pub dot : ℕ
+dot = 46
+
+abbrev pub star : ℕ
+star = 42
+
+abbrev pub eq_bytes : List ℕ → List ℕ → Bool
+eq_bytes [] [] = true
+eq_bytes [] (_ ∷ _) = false
+eq_bytes (_ ∷ _) [] = false
+eq_bytes (a ∷ xs) (b ∷ ys) = eqb a b && eq_bytes xs ys
+
+abbrev pub starstar : List ℕ
+starstar = star ∷ star ∷ []
+
+abbrev pub is_starstar : List ℕ → Bool
+is_starstar s = eq_bytes s starstar
+
+-- A kept path or pattern segment: not empty, and not `.`.
+abbrev pub keep_seg : List ℕ → Bool
+keep_seg [] = false
+keep_seg (b ∷ bs) = cond (eqb b dot && eq_bytes bs []) false true
+
+abbrev pub rev_acc : {A : Type 0} → List A → List A → List A
+rev_acc acc [] = acc
+rev_acc acc (x ∷ xs) = rev_acc (x ∷ acc) xs
+
+abbrev pub rev : {A : Type 0} → List A → List A
+rev xs = rev_acc [] xs
+
+-- Split on `/`, dropping empty segments and `.`. `cur` is the segment so far, reversed.
+abbrev pub split_acc : List ℕ → List ℕ → List (List ℕ)
+split_acc cur [] = cond (keep_seg (rev cur)) [ rev cur ] []
+split_acc cur (b ∷ bs) =
+  cond (eqb b slash)
+    (cond (keep_seg (rev cur)) (rev cur ∷ split_acc [] bs) (split_acc [] bs))
+    (split_acc (b ∷ cur) bs)
+
+abbrev pub split_segments : List ℕ → List (List ℕ)
+split_segments s = split_acc [] s
+
+-- Several `**` in a row become one, as `PathGlob::new` does.
+abbrev pub collapse_acc : List (List ℕ) → List (List ℕ) → List (List ℕ)
+collapse_acc acc [] = rev acc
+collapse_acc [] (s ∷ ss) = collapse_acc [ s ] ss
+collapse_acc (prev ∷ rest) (s ∷ ss) =
+  cond (is_starstar s && is_starstar prev) (collapse_acc (prev ∷ rest) ss) (collapse_acc (s ∷ prev ∷ rest) ss)
+
+abbrev pub collapse : List (List ℕ) → List (List ℕ)
+collapse segs = collapse_acc [] segs
+
+-- `*` matches any run of bytes, possibly empty; every other byte matches itself.
+abbrev pub seg_match : List ℕ → List ℕ → Bool
+seg_match [] [] = true
+seg_match [] (_ ∷ _) = false
+seg_match (p ∷ ps) [] = cond (eqb p star) (seg_match ps []) false
+seg_match (p ∷ ps) (c ∷ cs) =
+  cond (eqb p star)
+    (seg_match ps (c ∷ cs) || seg_match (p ∷ ps) cs)
+    (eqb p c && seg_match ps cs)
+
+-- The recursive definition the twin's tests call `by_trying`: an empty pattern matches
+-- any remaining path (a directory covers what is under it); `**` skips any number of
+-- segments; any other segment matches the next path segment.
+abbrev pub glob_go : List (List ℕ) → List (List ℕ) → Bool
+glob_go [] _ = true
+glob_go (p ∷ ps) [] = cond (is_starstar p) (glob_go ps []) false
+glob_go (p ∷ ps) (s ∷ ss) =
+  cond (is_starstar p)
+    (glob_go ps (s ∷ ss) || glob_go (p ∷ ps) ss)
+    (seg_match p s && glob_go ps ss)
+
+abbrev pub glob_match : List ℕ → List ℕ → Bool
+glob_match pattern path = glob_go (collapse (split_segments pattern)) (split_segments path)
+
+-- The bytes of each `&str` of `segments`.
+abbrev pub bytes_of_refs : List str-RefStr-Value → List (List ℕ)
+bytes_of_refs [] = []
+bytes_of_refs (s ∷ ss) = s.now ∷ bytes_of_refs ss
+
+abbrev pub split_ok : List str-RefStr-Value → List ℕ → Type 0
+split_ok segs s = bytes_of_refs segs ≡ split_segments s
+
+-- `pat` of `PathGlob` is a list of strings; a contract sees a `String` as its bytes,
+-- so the field is already a list of byte lists.
+abbrev pub glob_match_pat : List (List ℕ) → List ℕ → Bool
+glob_match_pat pat path = glob_go pat (split_segments path)
+
+-- A segment is kept when it is not empty and not `.`.
+abbrev pub kept_one : List ℕ → List (List ℕ)
+kept_one s = cond (keep_seg s) [ s ] []
+
+-- Exact match: the pattern consumes the whole path. `**` may take any number of
+-- segments, including none. An empty pattern matches only an empty path.
+abbrev pub glob_exact : List (List ℕ) → List (List ℕ) → Bool
+glob_exact [] [] = true
+glob_exact [] (_ ∷ _) = false
+glob_exact (p ∷ ps) [] = cond (is_starstar p) (glob_exact ps []) false
+glob_exact (p ∷ ps) (s ∷ ss) =
+  cond (is_starstar p)
+    (glob_exact ps (s ∷ ss) || glob_exact (p ∷ ps) ss)
+    (seg_match p s && glob_exact ps ss)
+
+-- One `settle` pass, walking the pattern beside the row. `at` holds one flag more
+-- than `pat`. A reached `**` also reaches the place after it.
+abbrev pub settled : List (List ℕ) → List Bool → List Bool
+settled [] at = at
+settled (_ ∷ _) [] = []
+settled (_ ∷ _) (a ∷ []) = [ a ]
+settled (p ∷ ps) (a ∷ b ∷ rest) =
+  a ∷ settled ps ((((a && is_starstar p) || b)) ∷ rest)
+
+-- `n` flags, all false. `falses` builds this list.
+abbrev pub falses : ℕ → List Bool
+falses zero = []
+falses (suc n) = false ∷ falses n
+
+-- Set flag `i`, leaving the others. Out of range leaves the list as it is.
+abbrev pub set_true : List Bool → ℕ → List Bool
+set_true [] _ = []
+set_true (_ ∷ xs) zero = true ∷ xs
+set_true (x ∷ xs) (suc i) = x ∷ set_true xs i
+
+-- One transition of `PathGlob::matches`: a reached `**` stays, any other reached
+-- segment that matches the path segment reaches the next place.
+abbrev pub apply_step : List (List ℕ) → List Bool → List ℕ → ℕ → List Bool → List Bool
+apply_step pat at seg i row =
+  cond (get_or at i false)
+    (cond (is_starstar (get_or pat i []))
+      (set row i true)
+      (cond (seg_match (get_or pat i []) seg) (set row (suc i) true) row))
+    row
+
+-- The row after the first `i` pattern segments have taken their transitions,
+-- starting from all false.
+abbrev pub step_upto : List (List ℕ) → List Bool → List ℕ → ℕ → List Bool
+step_upto pat _ _ zero = falses (suc (length pat))
+step_upto pat at seg (suc i) = apply_step pat at seg i (step_upto pat at seg i)
+
+-- One path segment, before `settle`. The same row `step_upto` builds by taking
+-- each pattern segment's transition in turn.
+abbrev pub step_row : List (List ℕ) → List Bool → List ℕ → List Bool
+step_row pat at seg = step_upto pat at seg (length pat)
+
+abbrev pub row_from : List (List ℕ) → List Bool → List (List ℕ) → List Bool
+row_from _ row [] = row
+row_from pat row (s ∷ ss) = row_from pat (settled pat (step_row pat row s)) ss
+
+-- The flag row after the pattern has read `path`, starting from the empty path.
+abbrev pub row_after : List (List ℕ) → List (List ℕ) → List Bool
+row_after pat path = row_from pat (settled pat (true ∷ falses (length pat))) path
+
+abbrev pub any_flag : List Bool → Bool
+any_flag [] = false
+any_flag (b ∷ bs) = b || any_flag bs
+
+-- What `PathGlob::matches` returns from a flag row and the path segments still
+-- to read. A reached end accepts at once when a segment remains; a step that
+-- reaches nothing rejects; otherwise the settled row reads the rest.
+abbrev pub glob_from : List (List ℕ) → List Bool → List (List ℕ) → Bool
+glob_from pat at [] = get_or at (length pat) false
+glob_from pat at (s ∷ ss) =
+  cond (get_or at (length pat) false) true
+    (cond (any_flag (step_row pat at s))
+      (glob_from pat (settled pat (step_row pat at s)) ss)
+      false)
+
+-- The matcher may still be reading `seen`: every prefix of it left the end flag
+-- false, and every step along it reached some flag. `at` is the row before `seen`.
+abbrev pub reading_ok : List (List ℕ) → List Bool → List (List ℕ) → Bool
+reading_ok _ _ [] = true
+reading_ok pat at (s ∷ ss) =
+  not (get_or at (length pat) false)
+  && any_flag (step_row pat at s)
+  && reading_ok pat (settled pat (step_row pat at s)) ss
+
+-- The bytes of each segment, in order.
+abbrev pub bytes_of_segs : List (List ℕ) → List (List ℕ)
+bytes_of_segs xs = xs
+
+-- `collapse` of the segments read so far, as `PathGlob::new` builds `pat`.
+abbrev pub collapse_snoc : List (List ℕ) → List ℕ → List (List ℕ)
+collapse_snoc acc s =
+  cond (is_starstar s && is_starstar (get_or acc (length acc - 1) [])) (acc) (acc ++ [ s ])

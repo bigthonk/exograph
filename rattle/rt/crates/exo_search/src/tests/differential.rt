@@ -696,3 +696,167 @@ fn annotations_agree() {
     }
     let _ = (&mut blobs, &mut twin);
 }
+
+/// `sync_text_dir` of this crate and of the twin, on the same contents, give the same
+/// stats, the same run counts, and the same search answers.
+#[test]
+#[partial]
+#[unconfined]
+fn text_directories_agree() {
+    let stamp = format!("exo_search_rt_diff_{}", std::process::id());
+    let ours_dir = std::env::temp_dir().join(format!("{stamp}_ours")).join("text");
+    let twin_dir = std::env::temp_dir().join(format!("{stamp}_twin")).join("text");
+    let _ = std::fs::remove_dir_all(ours_dir.parent().unwrap());
+    let _ = std::fs::remove_dir_all(twin_dir.parent().unwrap());
+    let mut files = code_fixture();
+    let (mut blobs, inputs) = commit_of(&files, exo_code::DEFAULT_MAX_TEXT_BYTES);
+    let (ours_opened, ours_stats) = sync_text_dir(&ours_dir, &inputs, &mut blobs, 8).unwrap();
+    let (twin_opened, twin_stats) = exo_search::sync_text_dir(&twin_dir, &inputs, &mut blobs, 8).unwrap();
+    same_build_stats(&ours_stats, &twin_stats);
+    assert!(ours_opened.run_count() == twin_opened.run_count());
+    let request = {
+        let mut r = Request::new(pattern("price_lookup", SearchMode::Words, false));
+        r.limit = 20;
+        r
+    };
+    let mut ours_index = CodeIndex {
+        repo: REPO.to_string(),
+        commit: Oid::from_hex(COMMIT).unwrap(),
+        inputs: inputs.clone(),
+        graph: Some(exo_code::build(&inputs).unwrap()),
+        text: ours_opened.index().unwrap(),
+    };
+    let mut twin_index = exo_search::CodeIndex {
+        repo: REPO.to_string(),
+        commit: Oid::from_hex(COMMIT).unwrap(),
+        inputs: inputs.clone(),
+        graph: Some(exo_code::build(&inputs).unwrap()),
+        text: twin_opened.index().unwrap(),
+    };
+    same_result(
+        &search(&mut ours_index, &mut blobs, &request),
+        &exo_search::search(&mut twin_index, &mut blobs, &twin_request(&request)),
+        "on-disk first commit",
+    );
+
+    files.insert("src/extra.rs".to_string(), b"fn price_lookup_extra() {}\n".to_vec());
+    files.remove("copy/README.md");
+    let (mut blobs, inputs) = commit_of(&files, exo_code::DEFAULT_MAX_TEXT_BYTES);
+    let (ours_opened, ours_stats) = sync_text_dir(&ours_dir, &inputs, &mut blobs, 2).unwrap();
+    let (twin_opened, twin_stats) = exo_search::sync_text_dir(&twin_dir, &inputs, &mut blobs, 2).unwrap();
+    same_build_stats(&ours_stats, &twin_stats);
+    assert!(ours_opened.run_count() == twin_opened.run_count());
+
+    let file = ours_dir.parent().unwrap().join("file");
+    std::fs::write(&file, b"x").unwrap();
+    let twin_file = twin_dir.parent().unwrap().join("file");
+    std::fs::write(&twin_file, b"x").unwrap();
+    match (
+        sync_text_dir(&file.join("under"), &inputs, &mut blobs, 8),
+        exo_search::sync_text_dir(&twin_file.join("under"), &inputs, &mut blobs, 8),
+    ) {
+        (Err(a), Err(b)) => {
+            // The two directories differ, and the IO message starts with the path.
+            match (&a, &b) {
+                (RepoError::Io(ours), exo_search::RepoError::Io(twin)) => {
+                    let ours_prefix = format!("{}: ", file.join("under").display());
+                    let twin_prefix = format!("{}: ", twin_file.join("under").display());
+                    assert!(ours.starts_with(&ours_prefix) && twin.starts_with(&twin_prefix), "io error path");
+                    assert!(ours[ours_prefix.len()..] == twin[twin_prefix.len()..], "io error text");
+                }
+                _ => panic!("a file as a directory prefix should be an IO error on both"),
+            }
+        }
+        _ => panic!("a file as a directory prefix should fail on both"),
+    }
+    let _ = std::fs::remove_dir_all(ours_dir.parent().unwrap());
+    let _ = std::fs::remove_dir_all(twin_dir.parent().unwrap());
+}
+
+/// Opening a missing repository, and the `Display` of each `RepoError` that does not
+/// need a live git object.
+#[test]
+#[partial]
+#[unconfined]
+fn repo_open_errors_agree() {
+    let missing = std::env::temp_dir().join(format!("exo_search_rt_missing_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&missing);
+    match (open_repo(&missing, "HEAD"), exo_search::open_repo(&missing, "HEAD")) {
+        (Err(a), Err(b)) => {
+            assert!(format!("{a}") == format!("{b}"), "open_repo: {a} against {b}");
+        }
+        _ => panic!("a missing repository should fail on both"),
+    }
+    let text_dir = missing.join("text");
+    match (
+        open_search(&missing, "HEAD", "example.test/missing", &text_dir),
+        exo_search::open_search(&missing, "HEAD", "example.test/missing", &text_dir),
+    ) {
+        (Err(a), Err(b)) => {
+            assert!(format!("{a}") == format!("{b}"), "open_search: {a} against {b}");
+        }
+        _ => panic!("open_search of a missing repository should fail on both"),
+    }
+}
+
+/// Walk up from the process directory for a git checkout. `None` when this test is
+/// not running inside one (a source archive, a sandbox with no `.git`).
+#[partial]
+#[unconfined]
+fn git_root() -> Option<std::path::PathBuf> {
+    let mut dir = match std::env::current_dir() {
+        Ok(dir) => dir,
+        Err(_) => return None,
+    };
+    loop {
+        if dir.join(".git").exists() {
+            return Some(dir);
+        }
+        if !dir.pop() {
+            return None;
+        }
+    }
+}
+
+/// When a git checkout is visible, `open_search` and `RepoSource` of this crate and
+/// of the twin agree: cache hits, a cleared cache, and a search of HEAD.
+#[test]
+#[partial]
+#[unconfined]
+fn repo_search_of_a_checkout_agrees() {
+    let root = match git_root() {
+        Some(root) => root,
+        None => return,
+    };
+    let stamp = format!("exo_search_rt_repo_{}", std::process::id());
+    let ours_dir = std::env::temp_dir().join(format!("{stamp}_ours"));
+    let twin_dir = std::env::temp_dir().join(format!("{stamp}_twin"));
+    let _ = std::fs::remove_dir_all(&ours_dir);
+    let _ = std::fs::remove_dir_all(&twin_dir);
+    let mut ours = match open_search(&root, "HEAD", "example.test/this/repository", &ours_dir) {
+        Ok(opened) => opened,
+        Err(_) => return,
+    };
+    let mut twin = match exo_search::open_search(&root, "HEAD", "example.test/this/repository", &twin_dir) {
+        Ok(opened) => opened,
+        Err(_) => {
+            let _ = std::fs::remove_dir_all(&ours_dir);
+            return;
+        }
+    };
+    assert!(ours.built.added == twin.built.added && ours.built.removed == twin.built.removed);
+    assert!(ours.source.cached_bytes() == twin.source.cached_bytes());
+    let request = Request::new(pattern("fn", SearchMode::Literal, false));
+    let a = search(&mut ours.index, &mut ours.source, &request);
+    let b = exo_search::search(&mut twin.index, &mut twin.source, &twin_request(&request));
+    same_result(&a, &b, "checkout search");
+    assert!(ours.source.cached_bytes() == twin.source.cached_bytes());
+    ours.source.clear_cache();
+    twin.source.clear_cache();
+    assert!(ours.source.cached_bytes() == 0 && twin.source.cached_bytes() == 0);
+    let a = search(&mut ours.index, &mut ours.source, &request);
+    let b = exo_search::search(&mut twin.index, &mut twin.source, &twin_request(&request));
+    same_result(&a, &b, "checkout search after clear");
+    let _ = std::fs::remove_dir_all(&ours_dir);
+    let _ = std::fs::remove_dir_all(&twin_dir);
+}

@@ -22,6 +22,7 @@ use crate::hits::{Hit, Request, group_counts, hits, order, score_share, search};
 use crate::order::page;
 use crate::index::{CodeIndex, text_batch};
 use crate::matcher::{Matcher, engine_config};
+use crate::repo::sync_text_dir;
 use crate::tests::testkit::{MemBlobs, REPO, Rng, commit_of, files_of, opened, opened_with, pattern};
 
 // ---- the corpus of the reference's oracle test ---------------------------------------
@@ -1073,5 +1074,64 @@ fn the_kind_filter_keeps_only_definitions_of_those_kinds() {
     assert_eq!(lines.len(), 2);
 }
 
-// The twin's `the_index_directory_follows_commits` tests `repo.rs`'s `sync_text_dir`, the
-// IO edge, which this crate leaves to the twin (NOTES.md).
+/// The twin's `the_index_directory_follows_commits`: the on-disk trigram index follows
+/// each commit, merges once more than `max_runs` runs have gathered, and a path that
+/// cannot be a directory is an error.
+#[test]
+#[partial]
+#[unconfined]
+fn the_index_directory_follows_commits() {
+    let dir = std::env::temp_dir().join(format!("exo_search_rt_test_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let text_dir = dir.join("deep").join("text");
+    let mut files = code_fixture();
+    let (mut blobs, inputs) = commit_of(&files, MAX_TEXT);
+    let (opened_dir, stats) = sync_text_dir(&text_dir, &inputs, &mut blobs, 8).unwrap();
+    assert_eq!((stats.added, stats.removed, stats.failed.len()), (5, 0, 0), "six files, five contents");
+    assert_eq!(opened_dir.run_count(), 1);
+    // Again: nothing to read, nothing written.
+    let reads = blobs.reads;
+    let (opened_dir, stats) = sync_text_dir(&text_dir, &inputs, &mut blobs, 8).unwrap();
+    assert_eq!((stats.added, stats.removed, blobs.reads - reads, opened_dir.run_count()), (0, 0, 0, 1));
+
+    let request = words("price_lookup");
+    let on_disk = |inputs: &exo_code::Inputs, blobs: &mut MemBlobs, dir: &exo_text::index::TrigramDir| {
+        let mut index = CodeIndex {
+            repo: REPO.to_string(),
+            commit: exo_git::Oid::from_hex("0123456789abcdef0123456789abcdef01234567").unwrap(),
+            inputs: inputs.clone(),
+            graph: Some(exo_code::build(inputs).unwrap()),
+            text: dir.index().unwrap(),
+        };
+        search(&mut index, blobs, &request).unwrap()
+    };
+    let (mut mem_blobs, mut mem_index) = opened(&files);
+    assert_eq!(on_disk(&inputs, &mut blobs, &opened_dir), search(&mut mem_index, &mut mem_blobs, &request).unwrap());
+
+    // Three more commits, each a run; a third run passes the limit of two and all are
+    // merged into one.
+    let mut last = (inputs, blobs, opened_dir);
+    for round in 0..3 {
+        files.insert(format!("src/extra{round}.rs"), format!("fn price_lookup_{round}() {{}}\n").into_bytes());
+        files.remove("copy/README.md");
+        if round == 1 {
+            files.remove("README.md");
+        }
+        let (mut blobs, inputs) = commit_of(&files, MAX_TEXT);
+        let (opened_dir, stats) = sync_text_dir(&text_dir, &inputs, &mut blobs, 2).unwrap();
+        assert_eq!(stats.added, 1, "round {round}");
+        assert_eq!(stats.removed, u64::from(round == 1), "the content of both READMEs goes with the second");
+        assert_eq!(opened_dir.run_count(), [2, 1, 2][round], "round {round}");
+        last = (inputs, blobs, opened_dir);
+    }
+    let (inputs, mut blobs, opened_dir) = last;
+    let (mut mem_blobs, mut mem_index) = opened(&files);
+    let answer = on_disk(&inputs, &mut blobs, &opened_dir);
+    assert_eq!(answer, search(&mut mem_index, &mut mem_blobs, &request).unwrap());
+    assert_eq!(answer.total, 7);
+    // A path that cannot be a directory is an error, not a panic.
+    let file = dir.join("file");
+    std::fs::write(&file, b"x").unwrap();
+    assert!(sync_text_dir(&file.join("under"), &inputs, &mut blobs, 8).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -5,52 +5,83 @@ from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, leb, length, ltb, max,
     min, not, take, true, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌
-from native.List use get_or
-from Rattle.exo_search_rt.specs use Segments, char_count
+from native.List use get_or, take
+from Rattle.core.specs.Text.Str use IsBoundary
+from Rattle.exo_search_rt.specs use
+    Segments, any_flag, bytes_of_refs, char_count, collapse, falses, glob_exact, glob_from, glob_go,
+    keep_seg, reading_ok, row_after, seg_match, settled, shortest, split_segments, step_row, step_upto
 from Rattle.exo_search_rt.crate.given use
-    glob-segment_match-given, glob-segments-given, glob-settle-given, glob-falses-given, glob-impl-PathGlob-matches-given,
+    glob-segment_match-given, glob-segments-given, glob-settle-given, glob-falses-given,
+    glob-impl-PathGlob-new-given, glob-impl-PathGlob-matches-given,
     lines-next_line-given, lines-count_line_feeds-given, lines-line_start-given, lines-needle_pass-given,
     order-group_order-given, places-path_order-given, places-dense_ranks-given, places-symbol_around-given,
     places-file_name-given, places-definition_line_of-given,
-    needle-impl-Needle-find-given, query-char_count-given, query-push_decimal-given, needle-impl-Needle-matches_at-given
+    needle-impl-Needle-find-given, query-char_count-given, query-push_decimal-given, needle-impl-Needle-matches_at-given,
+    required-weakest-given
 
 abbrev pub glob-segment_match {𝓁} : glob-segment_match-given {𝓁, _}
 glob-segment_match = record {
-  init = λ now. (now.n ≡ length now.pattern.now) × (now.j ≤ now.init-end) × (now.init-end ≡ now.n) × (length now.reach ≡ now.j + 1);
-  text = λ now. (now.n ≡ length now.pattern.now) × (now.i ≤ now.text-end) × (now.text-end ≡ length now.text.now) × (length now.reach ≡ now.n + 1);
+  init = λ now.
+    (now.n ≡ length now.pattern.now) × (now.j ≤ now.init-end) × (now.init-end ≡ now.n) × (length now.reach ≡ now.j + 1)
+    × ((k : ℕ) → k ≤ now.j → get_or now.reach k false ≡ seg_match (take k now.pattern.now) []);
+  text = λ now.
+    (now.n ≡ length now.pattern.now) × (now.i ≤ now.text-end) × (now.text-end ≡ length now.text.now) × (length now.reach ≡ now.n + 1)
+    × ((k : ℕ) → k ≤ now.n → get_or now.reach k false ≡ seg_match (take k now.pattern.now) (take now.i now.text.now));
   row = λ now.
     (now.n ≡ length now.pattern.now) × (now.i < length now.text.now)
     × (now.j ≤ now.row-end) × (now.row-end ≡ now.n)
-    × (length now.reach ≡ now.n + 1) × (length now.next ≡ now.j + 1);
+    × (length now.reach ≡ now.n + 1) × (length now.next ≡ now.j + 1)
+    × ((k : ℕ) → k ≤ now.n → get_or now.reach k false ≡ seg_match (take k now.pattern.now) (take now.i now.text.now))
+    × ((k : ℕ) → k ≤ now.j → get_or now.next k false ≡ seg_match (take k now.pattern.now) (take (now.i + 1) now.text.now));
 }
 
 abbrev pub glob-segments {𝓁} : glob-segments-given {𝓁, _}
 glob-segments = record {
-  bytes = λ now. (now.i ≤ now.bytes-end) × (now.bytes-end ≡ length now.bytes.now) × (now.start ≤ now.i) × Segments now.out;
+  bytes = λ now.
+    (now.i ≤ now.bytes-end) × (now.bytes-end ≡ length now.bytes.now) × (now.start ≤ now.i) × Segments now.out
+    × ((j : ℕ) → now.start ≤ j → j < now.i → get_or now.bytes.now j 0 ≢ 47)
+    × (now.bytes.now ≡ now.s.now) × IsBoundary now.s.now now.start
+    × (bytes_of_refs now.out ++ split_segments (drop now.start now.s.now) ≡ split_segments now.s.now);
 }
 
 abbrev pub glob-settle {𝓁} : glob-settle-given {𝓁, _}
 glob-settle = record {
-  pat = λ now. (now.i ≤ now.pat-end) × (now.pat-end ≡ length now.pat.now) × (length now.at.old ≡ length now.pat.now + 1);
+  pat = λ now.
+    (now.i ≤ now.pat-end) × (now.pat-end ≡ length now.pat.now) × (length now.at.old ≡ length now.pat.now + 1)
+    × (now.at.old ≡ settled (take now.i now.pat.now) now.at-initial.old);
 }
 
 abbrev pub glob-falses {𝓁} : glob-falses-given {𝓁, _}
 glob-falses = record {
-  fill = λ now. (now.k ≤ now.fill-end) × (now.fill-end ≡ now.n) × (length now.out ≡ now.k);
+  fill = λ now. (now.k ≤ now.fill-end) × (now.fill-end ≡ now.n) × (now.out ≡ falses now.k);
+}
+
+abbrev pub glob-impl-PathGlob-new {𝓁} : glob-impl-PathGlob-new-given {𝓁, _}
+glob-impl-PathGlob-new = record {
+  build = λ now.
+    (seen : List _) × (seen ++ now.build-iterator ≡ now.build-iterator-initial)
+    × (now.pat ≡ collapse (bytes_of_refs seen));
 }
 
 abbrev pub glob-impl-PathGlob-matches {𝓁} : glob-impl-PathGlob-matches-given {𝓁, _}
 glob-impl-PathGlob-matches = record {
   path = λ now.
-    (now.done ≡ length now.pat.now) × (length now.at ≡ now.done + 1) × (length now.next ≡ now.done + 1);
+    (now.done ≡ length now.pat.now) × (length now.at ≡ now.done + 1) × (length now.next ≡ now.done + 1)
+    × ((seen : List _) × (seen ++ now.path-iterator ≡ now.path-iterator-initial)
+       × (now.at ≡ row_after now.pat.now (bytes_of_refs seen))
+       × (reading_ok now.pat.now (row_after now.pat.now []) (bytes_of_refs seen) ≡ true)
+       × (glob_from now.pat.now now.at (bytes_of_refs now.path-iterator)
+          ≡ glob_go now.pat.now (bytes_of_refs seen ++ bytes_of_refs now.path-iterator)));
   clear = λ now.
     (now.done ≡ length now.pat.now) × (length now.at ≡ now.done + 1) × (length now.next ≡ now.done + 1)
-    × (now.k ≤ now.clear-end) × (now.clear-end ≡ now.done + 1);
+    × (now.k ≤ now.clear-end) × (now.clear-end ≡ now.done + 1)
+    × (take now.k now.next ≡ falses now.k);
   step = λ now.
     (now.done ≡ length now.pat.now) × (length now.at ≡ now.done + 1) × (length now.next ≡ now.done + 1)
-    × (now.i ≤ now.step-end) × (now.step-end ≡ now.done);
+    × (now.i ≤ now.step-end) × (now.step-end ≡ now.done)
+    × (now.next ≡ step_upto now.pat.now now.at now.segment.now now.i)
+    × (now.any ≡ any_flag now.next);
 }
-
 abbrev pub lines-next_line {𝓁} : lines-next_line-given {𝓁, _}
 lines-next_line = record {
   scan = λ now. (now.start ≤ now.i) × (now.i ≤ length now.bytes.now) × (now.start < length now.bytes.now);
@@ -150,4 +181,15 @@ abbrev pub places-definition_line_of {𝓁} : places-definition_line_of-given {�
 places-definition_line_of = record {
   scan = λ now. (now.start_line ≤ now.n) × (now.last ≤ now.args.end_line);
   scan-measure = λ now. now.last + 1 - now.n;
+}
+
+abbrev pub required-weakest {𝓁} : required-weakest-given {𝓁, _}
+required-weakest = record {
+  each = λ now.
+    (now.each-iterator-initial ≡ now.literals.now)
+    × (now.each-iterator ≡ drop (length now.literals.now - length now.each-iterator) now.literals.now)
+    × (length now.each-iterator ≤ length now.literals.now)
+    × ((length now.literals.now - length now.each-iterator ≡ 0) → now.least ≡ 18446744073709551615)
+    × ((length now.literals.now - length now.each-iterator ≢ 0)
+       → now.least ≡ shortest (take (length now.literals.now - length now.each-iterator) now.literals.now));
 }
