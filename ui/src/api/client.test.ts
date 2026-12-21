@@ -203,7 +203,7 @@ describe('the read routes', () => {
   });
 
   it('are the routes with a query in the contract, each under /api/', () => {
-    expect([...GET_ROUTES]).toEqual(['graph', 'review', 'trace']);
+    expect([...GET_ROUTES]).toEqual(['graph', 'review', 'activity', 'trace']);
     for (const route of GET_ROUTES) expect(ROUTES[route]).toBe(`/api/${route}`);
   });
 });

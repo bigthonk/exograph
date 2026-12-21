@@ -16,6 +16,7 @@
 //! POST /api/review/accept   accept one inbox item (triage)
 //! POST /api/review/correct  correct or supersede one inbox item (triage)
 //! POST /api/review/dismiss  dismiss one inbox item (triage)
+//! GET  /api/activity    the AI writes to the vaults the caller reads, newest first (activity)
 //! GET  anything else    a page of the UI (assets), or the UI's index for its routes
 //! ```
 //!
@@ -38,14 +39,15 @@
 //! **UI writes.** `/api/note_append` writes only for a person chain of one, `stated`
 //! lines only, and drops `model` ([`session::ui_write`], design spec 8.4).
 //!
-//! **Read routes.** `GET /api/graph` and `GET /api/review` answer what no tool returns
-//! in one call. Each is a function of a session opened for the request's caller
+//! **Read routes.** `GET /api/graph`, `GET /api/review` and `GET /api/activity` answer
+//! what no tool returns in one call. Each is a function of a session opened for the request's caller
 //! ([`READ_ROUTES`]), run on a blocking thread like a tool call, with the caller's
 //! vault reach as the tools apply it ([`Ctx::vaults`]). They only read, so they leave
 //! the API session's read-set alone and do not wait for its turn.
 //!
 //! | File | Holds |
 //! |---|---|
+//! | [`activity`] | `GET /api/activity`, Agent Activity |
 //! | [`assets`] | The UI's files, built into the binary with the `ui` feature, and how they are served |
 //! | [`events`] | `GET /api/events`: live activity as server-sent events, cut to the caller ([`super::events`]) |
 //! | [`graph`] | `GET /api/graph`, the atlas |
@@ -55,6 +57,7 @@
 //! | [`local`] | `exograph ui`: a loopback server for one person, behind a token made at start |
 //! | [`trace`] | `GET /api/trace`: the newest calls the caller may see, paged back by cursor, for the Trace tab ([`super::events`]) |
 
+pub mod activity;
 pub mod assets;
 pub mod events;
 pub mod graph;
@@ -106,7 +109,11 @@ pub const MAX_RUNNING_READ_ROUTES: usize = 4;
 type ReadRoute = fn(&mut Ctx, Option<&str>) -> crate::error::Result<Value>;
 
 /// The read routes, `GET /api/<name>`: one line each.
-const READ_ROUTES: [(&str, ReadRoute); 2] = [("graph", graph::route), ("review", review::route)];
+const READ_ROUTES: [(&str, ReadRoute); 3] = [
+    ("activity", activity::route),
+    ("graph", graph::route),
+    ("review", review::route),
+];
 
 /// Which server the API runs in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
