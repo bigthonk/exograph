@@ -10,9 +10,12 @@ import { finishedCall } from '../../live/fixture';
 import {
   EVIDENCE_LINES,
   INDEX_WAITS_MS,
+  MAX_IN_FLIGHT,
+  MAX_WAITING,
   evidenceFor,
   evidenceTrail,
   forgetEvidence,
+  isEvidenceLookup,
 } from './evidence';
 
 const CHECKSUM = `sha256:${'0'.repeat(64)}`;
@@ -201,6 +204,124 @@ describe('evidence trails', () => {
         await evidenceFor(WRITE, api, { replayed: false, signal: new AbortController().signal }),
       ).toBeNull();
       expect(calls).toHaveLength(1);
+      let refused = 0;
+      const refusing: Pick<ApiClient, 'call'> = {
+        call: vi.fn(() => {
+          refused += 1;
+          return Promise.reject(new ApiError(404, 'not_found', 'no such note'));
+        }),
+      };
+      expect(
+        await evidenceFor(WRITE, refusing, {
+          replayed: false,
+          signal: new AbortController().signal,
+        }),
+      ).toBeNull();
+      expect(refused).toBe(1);
+    });
+  });
+
+  describe('under load', () => {
+    /** links calls that answer only when `release` is called, each with no evidence. */
+    function heldApi() {
+      const held: Array<() => void> = [];
+      let calls = 0;
+      const api: Pick<ApiClient, 'call'> = {
+        call: vi.fn(() => {
+          calls += 1;
+          return new Promise<LinksResult>((resolve) => {
+            held.push(() => {
+              resolve({ more: false, edges: [] });
+            });
+          });
+        }) as unknown as ApiClient['call'],
+      };
+      const release = async () => {
+        const next = held.shift();
+        next?.();
+        await new Promise((r) => setTimeout(r, 0));
+      };
+      return { api, calls: () => calls, release, held: () => held.length };
+    }
+    const writeOf = (seq: number, lines: string[]) =>
+      finishedCall({
+        seq,
+        tool: 'note_append',
+        write: { vault: 'org', note: `n${String(seq)}.md`, line_ids: lines },
+      });
+    const tick = () => new Promise((r) => setTimeout(r, 0));
+
+    it('keeps a few lookups in flight, a few waiting, and drops the rest', async () => {
+      const { api, calls, release } = heldApi();
+      const signal = new AbortController().signal;
+      const writes = [1, 2, 3].map((seq) => writeOf(seq, ['a', 'b', 'c']));
+      const done = writes.map((w) => evidenceFor(w, api, { replayed: false, signal }));
+      await tick();
+      expect(calls()).toBe(MAX_IN_FLIGHT);
+      for (let i = 0; i < 9; i += 1) await release();
+      await Promise.all(done);
+      // Nine lines: two in flight, six waiting, one dropped.
+      expect(calls()).toBe(MAX_IN_FLIGHT + MAX_WAITING);
+    });
+
+    it('asks about a line once while the same lookup runs', async () => {
+      const { api, calls, release } = heldApi();
+      const signal = new AbortController().signal;
+      const write = writeOf(7, ['a']);
+      const first = evidenceFor(write, api, { replayed: false, signal });
+      const second = evidenceFor(write, api, { replayed: false, signal });
+      await tick();
+      await release();
+      await Promise.all([first, second]);
+      expect(calls()).toBe(1);
+    });
+
+    it('keeps the most recently used answers, for this viewer only', async () => {
+      const { api, calls } = linksApi({ l1: [evidence(note('team/platform', 'runbook.md'))] });
+      const signal = new AbortController().signal;
+      const writes = Array.from({ length: 201 }, (_, i) => ({
+        ...WRITE,
+        write: { vault: 'org', note: `n${String(i)}.md`, line_ids: ['l1'] },
+      }));
+      const [oldest, second] = writes;
+      if (!oldest || !second) throw new Error('no writes');
+      for (const w of writes.slice(0, 200)) await evidenceFor(w, api, { replayed: false, signal });
+      // A replay of the oldest makes it the most recently used; the 201st pushes out the second.
+      expect(await evidenceFor(oldest, api, { replayed: true, signal })).not.toBeNull();
+      await evidenceFor(writes[200] ?? WRITE, api, { replayed: false, signal });
+      expect(await evidenceFor(oldest, api, { replayed: true, signal })).not.toBeNull();
+      expect(await evidenceFor(second, api, { replayed: true, signal })).toBeNull();
+      expect(calls).toHaveLength(201);
+      // Another viewer (another client) has none of these answers.
+      const other = linksApi({});
+      expect(await evidenceFor(oldest, other.api, { replayed: true, signal })).toBeNull();
+    });
+  });
+
+  describe('the atlas’s own lookups', () => {
+    it('are known by their line while recent, and nothing else is', async () => {
+      const { api } = linksApi({ l1: [] });
+      await evidenceFor(WRITE, api, { replayed: false, signal: new AbortController().signal });
+      const lookup = finishedCall({
+        seq: 20,
+        tool: 'links',
+        via: 'ui',
+        subject: { kind: 'note', vault: 'org', note: 'handbook.md', line_id: 'l1' },
+      });
+      expect(isEvidenceLookup(lookup)).toBe(true);
+      const agentCall = finishedCall({
+        seq: 21,
+        tool: 'links',
+        subject: { kind: 'note', vault: 'org', note: 'handbook.md', line_id: 'l1' },
+      });
+      expect(isEvidenceLookup(agentCall)).toBe(false);
+      expect(
+        isEvidenceLookup({
+          ...lookup,
+          subject: { kind: 'note', vault: 'org', note: 'handbook.md', line_id: 'l2' },
+        }),
+      ).toBe(false);
+      expect(isEvidenceLookup({ ...lookup, tool: 'read' })).toBe(false);
     });
   });
 });

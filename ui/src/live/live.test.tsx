@@ -1,13 +1,15 @@
 // The trace drawer in the signed-in frame: design spec 8.6, 9, 11 and 13.8.
 
 import { useEffect, useState, type ReactNode } from 'react';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { SessionProvider } from '../app/session';
+import type { ApiClient } from '../api/client';
 import { subscribeAtlas, type AtlasSignal } from '../atlas/firing';
+import { evidenceFor, forgetEvidence } from '../atlas/live/evidence';
 import { isTraceStepState } from '../atlas/live/pulse';
 import { KeyboardContext, useKeyboard } from '../keyboard/context';
 import { useCharacterKeys } from '../keyboard/useCharacterKeys';
@@ -376,6 +378,68 @@ describe('the live trace drawer', () => {
       });
     } finally {
       unsubscribe();
+    }
+  });
+
+  it('keeps the drawer on the agent’s session, and paints nothing, for the atlas’s evidence lookups', async () => {
+    // The atlas asked links about line l1 of handbook.md, as the viewer.
+    const api = {
+      call: vi.fn(() => Promise.resolve({ more: false, edges: [] })),
+    } as unknown as Pick<ApiClient, 'call'>;
+    await evidenceFor(
+      finishedCall({
+        seq: 1,
+        tool: 'note_append',
+        write: { vault: 'org', note: 'handbook.md', line_ids: ['l1'] },
+      }),
+      api,
+      { replayed: false, signal: new AbortController().signal },
+    );
+    const published: LiveEvent[] = [];
+    const unsubscribe = subscribeLiveEvents((event) => {
+      published.push(event);
+    });
+    try {
+      let handlers: Parameters<LiveSource['start']>[0] | null = null;
+      const source: LiveSource = {
+        start(next) {
+          handlers = next;
+          next.onOpen();
+        },
+      };
+      const user = userEvent.setup();
+      renderHost(source);
+      await user.click(await screen.findByRole('button', { name: /trace/i }));
+      await user.click(await screen.findByRole('checkbox', { name: 'Show my own calls' }));
+      const agentCall = finishedCall({
+        seq: 2,
+        tool: 'search',
+        args_summary: 'agent',
+        session: 'sess-agent',
+      });
+      const lookup = finishedCall({
+        seq: 3,
+        tool: 'links',
+        via: 'ui',
+        session: 'sess-ui',
+        args_summary: 'lookup',
+        subject: { kind: 'note', vault: 'org', note: 'handbook.md', line_id: 'l1' },
+      });
+      act(() => {
+        handlers?.onEvent(agentCall);
+        handlers?.onEvent(lookup);
+      });
+      // The drawer stays on the agent's session; the lookup paints nothing.
+      const log = screen.getByRole('log', { name: 'Live trace' });
+      expect(
+        within(log)
+          .getAllByRole('listitem')
+          .map((li) => li.textContent),
+      ).toEqual([expect.stringContaining('agent')]);
+      expect(published).toEqual([agentCall]);
+    } finally {
+      unsubscribe();
+      forgetEvidence();
     }
   });
 

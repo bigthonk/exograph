@@ -93,6 +93,22 @@ describe('the engine paints a write', () => {
     });
   });
 
+  it('pulses places drawn at one point once', () => {
+    document.documentElement.style.setProperty('--duration-fast', '120ms');
+    const e = start();
+    // Notes the map has not loaded are drawn at their vault's island.
+    const vault = first.note.vault;
+    fire({
+      kind: 'evidence',
+      places: [
+        { vault, note: 'not-loaded/a.md' },
+        { vault, note: 'not-loaded/b.md' },
+      ],
+      from: at(second),
+    });
+    expect(e.livePulses).toHaveLength(1);
+  });
+
   it('paints a still outline with no trail under reduced motion', () => {
     const e = start();
     fire({ kind: 'evidence', places: [at(second)], from: at(first) });

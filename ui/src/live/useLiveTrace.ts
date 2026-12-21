@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { isEvidenceLookup } from '../atlas/live/evidence';
 import { publishLiveEvent } from './bus';
 import { spokenSummary } from './format';
 import { resolveLiveSource } from './source';
@@ -109,7 +110,9 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
             return next.length > MAX_EVENTS ? next.slice(next.length - MAX_EVENTS) : next;
           });
           const hiddenOwn = event.via === 'ui' && !showOwnRef.current;
-          if (!hiddenOwn) {
+          // The atlas's own evidence lookups are listed with the viewer's calls, but they
+          // neither take the drawer's session, nor paint, count or speak.
+          if (!hiddenOwn && !isEvidenceLookup(event)) {
             if (!pausedRef.current && !sessionLocked.current && !replayingRef.current) {
               setSession(event.session);
             }

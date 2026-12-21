@@ -299,6 +299,9 @@ describe('a write’s evidence trails (spec 8.6)', () => {
     const lines = recorded.calls.filter((c) => c.name === 'lineTo').map((c) => c.args);
     expect(moves).toContainEqual([0, 0]);
     expect(lines).toContainEqual([50, 20]);
+    // In the evidence edge's colour, as the selection's evidence edges are drawn.
+    const stroked = recorded.calls.find((c) => c.name === 'lineTo');
+    expect(stroked?.stroke).toBe(PALETTE.edge.evidence);
   });
 
   it('are a dot alone for a traversal, and a still outline under reduced motion', () => {

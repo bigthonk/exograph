@@ -119,7 +119,9 @@ describe('live firing', () => {
           pulse: { kind: 'write', places: [{ vault: 'org', note: 'handbook.md' }] },
         },
       ]);
-      expect(call).toHaveBeenCalledTimes(1);
+      await waitFor(() => {
+        expect(call).toHaveBeenCalledTimes(1);
+      });
       await act(async () => {
         answer();
         await Promise.resolve();
@@ -144,6 +146,9 @@ describe('live firing', () => {
         initialProps: { on: true },
       });
       publishLiveEvent(WRITE);
+      await waitFor(() => {
+        expect(call).toHaveBeenCalledTimes(1);
+      });
       const signal = (call.mock.calls[0]?.[2] as { signal?: AbortSignal } | undefined)?.signal;
       rerender({ on: false });
       expect(signal?.aborted).toBe(true);
@@ -153,12 +158,59 @@ describe('live firing', () => {
       expect(heard).toHaveLength(1);
     });
 
-    it('calls no tool for a replayed step', () => {
+    it('calls no tool for a replayed step', async () => {
       listen();
       const { api, call } = heldLinks();
       renderHook(() => useLiveFiring(true, api));
       publishLiveEvent(WRITE, { replayed: true });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
       expect(call).not.toHaveBeenCalled();
+    });
+
+    it('paints no trail that answers after Live was turned off', async () => {
+      const heard = listen();
+      // A client that does not stop on abort: the hook itself must drop the answer.
+      let answer: () => void = () => undefined;
+      const call = vi.fn(
+        () =>
+          new Promise<LinksResult>((resolve) => {
+            answer = () => {
+              resolve({
+                more: false,
+                edges: [
+                  {
+                    kind: 'evidence',
+                    from: {
+                      ...RUNBOOK,
+                      vault: 'org',
+                      note: 'handbook.md',
+                      line_id: 'l1',
+                      lines: [3, 3],
+                    },
+                    to: RUNBOOK,
+                    depth: 1,
+                  },
+                ],
+              });
+            };
+          }),
+      );
+      const api = { call } as unknown as Pick<ApiClient, 'call'>;
+      const { rerender } = renderHook(({ on }) => useLiveFiring(on, api), {
+        initialProps: { on: true },
+      });
+      publishLiveEvent(WRITE);
+      await waitFor(() => {
+        expect(call).toHaveBeenCalledTimes(1);
+      });
+      rerender({ on: false });
+      await act(async () => {
+        answer();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(heard).toHaveLength(1);
     });
   });
 });

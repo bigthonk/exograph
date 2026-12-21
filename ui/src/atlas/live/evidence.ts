@@ -18,24 +18,120 @@ const EVIDENCE_LIMIT = 50;
  * then: it is asked again after each of these waits (about 8s in all), then given up.
  */
 export const INDEX_WAITS_MS = [250, 500, 1000, 2000, 4000] as const;
-/** Answers kept for replays, newest last. */
+/** Answers kept for replays, per viewer, least recently used first out. */
 const CACHE_SIZE = 200;
+/** Lookups in flight at once, across every write; more wait their turn. */
+export const MAX_IN_FLIGHT = 2;
+/** Lookups waiting for a turn; past this a trail is dropped, as it would come too late. */
+export const MAX_WAITING = 6;
+/** How long a lookup's own live event is recognised after it was asked for. */
+const LOOKUP_MEMORY_MS = 30_000;
 
-const cache = new Map<string, readonly Link[]>();
+type Caller = Pick<ApiClient, 'call'>;
 
-/** Forgets the answers kept for replays (tests). */
-export function forgetEvidence() {
-  cache.clear();
+/**
+ * One viewer's answers and lookups. Keyed by the API client, which is the viewer's
+ * credential: a viewer who signs in as someone else gets a new client, and no answer
+ * of the one before.
+ */
+interface Store {
+  answers: Map<string, readonly Link[]>;
+  pending: Map<string, Promise<readonly Link[]>>;
 }
 
-function keep(key: string, links: readonly Link[]) {
-  cache.delete(key);
-  cache.set(key, links);
-  while (cache.size > CACHE_SIZE) {
-    const oldest = cache.keys().next().value;
-    if (oldest === undefined) break;
-    cache.delete(oldest);
+let stores = new WeakMap<Caller, Store>();
+let active = 0;
+let waiting: Array<() => void> = [];
+const asked = new Map<string, number>();
+
+function storeOf(api: Caller): Store {
+  let store = stores.get(api);
+  if (!store) {
+    store = { answers: new Map(), pending: new Map() };
+    stores.set(api, store);
   }
+  return store;
+}
+
+/** Forgets every answer, lookup and turn (tests). */
+export function forgetEvidence() {
+  stores = new WeakMap();
+  active = 0;
+  waiting = [];
+  asked.clear();
+}
+
+function lineKey(vault: string, note: string, line: string) {
+  return `${vault}\u0000${note}\u0000${line}`;
+}
+
+/** A kept answer, made the most recently used. */
+function recall(store: Store, key: string): readonly Link[] | undefined {
+  const known = store.answers.get(key);
+  if (known) {
+    store.answers.delete(key);
+    store.answers.set(key, known);
+  }
+  return known;
+}
+
+function keep(store: Store, key: string, links: readonly Link[]) {
+  store.answers.delete(key);
+  store.answers.set(key, links);
+  while (store.answers.size > CACHE_SIZE) {
+    const oldest = store.answers.keys().next().value;
+    if (oldest === undefined) break;
+    store.answers.delete(oldest);
+  }
+}
+
+/**
+ * A turn to call `links`: resolves to its release, or to null when too many wait already
+ * or `signal` aborts first.
+ */
+function turn(signal: AbortSignal): Promise<(() => void) | null> {
+  const release = () => {
+    active -= 1;
+    waiting.shift()?.();
+  };
+  if (signal.aborted) return Promise.resolve(null);
+  if (active < MAX_IN_FLIGHT) {
+    active += 1;
+    return Promise.resolve(release);
+  }
+  if (waiting.length >= MAX_WAITING) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const go = () => {
+      signal.removeEventListener('abort', stop);
+      active += 1;
+      resolve(release);
+    };
+    const stop = () => {
+      waiting = waiting.filter((next) => next !== go);
+      resolve(null);
+    };
+    waiting.push(go);
+    signal.addEventListener('abort', stop, { once: true });
+  });
+}
+
+/**
+ * Whether a live event is one of the atlas's own evidence lookups (a `links` call of
+ * the viewer's, `via: "ui"`, on a line asked about lately). The trace may list it under
+ * "Show my own calls", but it neither takes the drawer's session nor paints again.
+ */
+export function isEvidenceLookup(event: LiveEvent): boolean {
+  const subject = event.subject;
+  if (event.tool !== 'links' || event.via !== 'ui' || !subject?.line_id) return false;
+  if (subject.vault === undefined || subject.note === undefined) return false;
+  const until = asked.get(lineKey(subject.vault, subject.note, subject.line_id));
+  return until !== undefined && Date.now() <= until;
+}
+
+function remember(key: string) {
+  const now = Date.now();
+  for (const [k, until] of asked) if (until < now) asked.delete(k);
+  asked.set(key, now + LOOKUP_MEMORY_MS);
 }
 
 /** Waits `ms`; false when `signal` aborts first. */
@@ -97,43 +193,63 @@ export function evidenceTrail(event: LiveEvent, links: readonly Link[]): AtlasPu
  */
 export async function evidenceFor(
   event: LiveEvent,
-  api: Pick<ApiClient, 'call'> | null,
+  api: Caller | null,
   options: { replayed: boolean; signal: AbortSignal },
 ): Promise<AtlasPulse | null> {
   const write = event.ok ? event.write : undefined;
-  if (!write || write.line_ids.length === 0) return null;
+  if (!write || write.line_ids.length === 0 || !api) return null;
+  const store = storeOf(api);
   const answers = await Promise.all(
-    write.line_ids.slice(0, EVIDENCE_LINES).map(async (line): Promise<readonly Link[]> => {
-      const key = `${write.vault}\u0000${write.note}\u0000${line}`;
-      const known = cache.get(key);
-      if (known) return known;
-      if (options.replayed || !api) return [];
-      const ask = () =>
-        api.call(
-          'links',
-          {
-            vault: write.vault,
-            note: write.note,
-            line_id: line,
-            kind: ['evidence'],
-            direction: 'out',
-            limit: EVIDENCE_LIMIT,
-          },
-          { signal: options.signal },
-        );
-      for (let attempt = 0; ; attempt += 1) {
-        try {
-          const result = await ask();
-          const edges = result.edges ?? [];
-          keep(key, edges);
-          return edges;
-        } catch (error) {
-          const wait = INDEX_WAITS_MS[attempt];
-          const indexing = error instanceof ApiError && error.code === 'not_indexed';
-          if (!indexing || wait === undefined || !(await pause(wait, options.signal))) return [];
-        }
-      }
+    write.line_ids.slice(0, EVIDENCE_LINES).map((line): Promise<readonly Link[]> => {
+      const key = lineKey(write.vault, write.note, line);
+      const known = recall(store, key);
+      if (known) return Promise.resolve(known);
+      if (options.replayed) return Promise.resolve([]);
+      // The same line asked about twice at once (a stream that started over) is asked once.
+      const running = store.pending.get(key);
+      if (running) return running;
+      const lookup = lookUp(api, store, key, write.vault, write.note, line, options.signal);
+      store.pending.set(key, lookup);
+      void lookup.finally(() => {
+        if (store.pending.get(key) === lookup) store.pending.delete(key);
+      });
+      return lookup;
     }),
   );
   return evidenceTrail(event, answers.flat());
+}
+
+/** Asks `links` for one line's evidence, again while it is being indexed. */
+async function lookUp(
+  api: Caller,
+  store: Store,
+  key: string,
+  vault: string,
+  note: string,
+  line: string,
+  signal: AbortSignal,
+): Promise<readonly Link[]> {
+  for (let attempt = 0; ; attempt += 1) {
+    const release = await turn(signal);
+    if (!release) return [];
+    remember(key);
+    const answer = await api
+      .call(
+        'links',
+        { vault, note, line_id: line, kind: ['evidence'], direction: 'out', limit: EVIDENCE_LIMIT },
+        { signal },
+      )
+      .then(
+        (result): readonly Link[] => result.edges ?? [],
+        (error: unknown) =>
+          error instanceof ApiError && error.code === 'not_indexed' ? 'indexing' : 'failed',
+      )
+      .finally(release);
+    if (typeof answer !== 'string') {
+      keep(store, key, answer);
+      return answer;
+    }
+    const wait = INDEX_WAITS_MS[attempt];
+    if (answer === 'failed' || wait === undefined || !(await pause(wait, signal))) return [];
+  }
 }
