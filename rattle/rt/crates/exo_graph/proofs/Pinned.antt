@@ -1,0 +1,186 @@
+-- The order inside the derived rows (csr.rt: reverse_rows, edge_pairs, enclosing_rows,
+-- enclosed_pairs, file_rows, by_name, named_pairs). Each derived list is sorted from packed
+-- words that are distinct, so the sorted list ascends strictly and the rows cut from it
+-- ascend strictly too; `by_name` orders by name and then by node.
+from RattleGenerated.Prelude use ThisTarget
+mod Pinned ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
+from Rattle.exo_graph_rt.crate.needs use
+    csr-by_name-returns-clause-unnamed-4-goal, csr-edge_pairs-returns-clause-unnamed-4-goal,
+    csr-enclosed_pairs-returns-clause-unnamed-4-goal, csr-enclosing_rows-returns-clause-unnamed-6-goal,
+    csr-file_rows-returns-clause-unnamed-11-goal, csr-named_pairs-returns-clause-unnamed-3-goal,
+    csr-reverse_rows-returns-clause-unnamed-6-goal
+from Rattle.exo_graph_rt.crate.proofs.Files use rows_ascend, turned_at
+from Rattle.exo_graph_rt.crate.proofs.Transpose use has_perm_back
+from Rattle.exo_graph_rt.crate.proofs.Unique use ascending_of, distinct_perm
+from Rattle.exo_graph_rt.specs use
+    Ascending, Ascends, Distinct, Nondecreasing, RowsAscend, Splits, ValuesOf, field_of, key_of, value_of
+from native.Bridge use le_prop
+from native.List use get_elem?
+from std.List use Perm
+from std.Logic use ∥∥₁_elim
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- A strictly ascending list holds no value twice.
+pub asc_distinct : (S : List ℕ) → Ascending S → Distinct (λ (x : ℕ). x) S
+asc_distinct S asc = λ i1 i2 x1 x2 h1 h2 eq.
+    let e : x1 ≡ x2 = eq in
+    let cases : (i1 < i2) ⊎ (i2 ≤ i1) = omega in
+    elim cases [
+    | inl lt ↦ absurd (omega (asc i1 i2 x1 x2 lt h1 h2, e))
+    | inr ge ↦
+        let more : (i2 < i1) ⊎ (i1 ≡ i2) = omega ge in
+        elim more [
+        | inl lt ↦ absurd (omega (asc i2 i1 x2 x1 lt h2 h1, e))
+        | inr same ↦ same
+        ]
+    ]
+
+-- Rows cut from a sorted permutation of distinct words ascend strictly.
+pub sorted_rows : (P S rows vals : List ℕ) → Perm P S → Nondecreasing S → Distinct (λ (x : ℕ). x) P
+    → Splits rows S → Ascends rows (length S) → ValuesOf vals S → RowsAscend rows vals
+sorted_rows P S rows vals perm nd dist splits up values =
+    rows_ascend S rows vals (ascending_of S nd (distinct_perm P S perm dist)) splits up values
+
+-- ---- edge_pairs, reverse_rows
+
+-- Each pair sits at the place of its edge in `fwd_dst`, so two equal pairs are one place
+-- of one row, and rows that ascend strictly hold no place twice.
+pub csr-edge_pairs-returns-clause-unnamed-4 {𝓁} : csr-edge_pairs-returns-clause-unnamed-4-goal {𝓁}
+csr-edge_pairs-returns-clause-unnamed-4 known = λ rows i1 i2 x1 x2 h1 h2 eq.
+    let inv = known.loop-site.invariant in
+    let e : x1 ≡ x2 = eq in
+    let A1 = inv.4 i1 x1 h1 in
+    let A2 = inv.4 i2 x2 h2 in
+    let aa : A1.0 ≡ A2.0 = cc (A1.2, A2.2, e) in
+    let bb : A1.1 ≡ A2.1 = cc (A1.3, A2.3, e) in
+    let kk : key_of x1 ≡ key_of x2 = ap key_of e in
+    let cases : (i1 < i2) ⊎ (i2 ≤ i1) = omega in
+    elim cases [
+    | inl lt ↦
+        let up = rows (value_of x1) A1.0 A1.1 i1 i2 (key_of x1) (key_of x2) A1.2 A1.3 A1.4 lt (omega (A2.5, bb)) A1.6 A2.6 in
+        absurd (omega (up, kk))
+    | inr ge ↦
+        let more : (i2 < i1) ⊎ (i1 ≡ i2) = omega ge in
+        elim more [
+        | inl lt ↦
+            let up = rows (value_of x2) A2.0 A2.1 i2 i1 (key_of x2) (key_of x1) A2.2 A2.3 A2.4 lt (omega (A1.5, bb)) A2.6 A1.6 in
+            absurd (omega (up, kk))
+        | inr same ↦ same
+        ]
+    ]
+
+pub csr-reverse_rows-returns-clause-unnamed-6 {𝓁} : csr-reverse_rows-returns-clause-unnamed-6-goal {𝓁}
+csr-reverse_rows-returns-clause-unnamed-6 known = λ rows.
+    let S = known.sorted-pairs.result in
+    let r = known.split_rows.result in
+    let v = known.values_of.result in
+    let splits = subst (λ l. Splits r l) known.deref.ensures.value known.split_rows.ensures.unnamed-3 in
+    let up = subst (λ l. Ascends r (length l)) known.deref.ensures.value known.split_rows.ensures.unnamed-2 in
+    let values = subst (λ l. ValuesOf v l) known.deref-2.ensures.value known.values_of.ensures.value in
+    sorted_rows known.edge_pairs.result S r v known.sorted-pairs.ensures.unnamed-2 known.sorted-pairs.ensures.value
+      (known.edge_pairs.ensures.unnamed-4 rows) splits up values
+
+-- ---- enclosed_pairs, enclosing_rows
+
+-- The pairs are pushed site by site, so their sites ascend.
+pub csr-enclosed_pairs-returns-clause-unnamed-4 {𝓁} : csr-enclosed_pairs-returns-clause-unnamed-4-goal {𝓁}
+csr-enclosed_pairs-returns-clause-unnamed-4 known = λ i1 i2 x1 x2 h1 h2 eq.
+    let inv = known.loop-site.invariant in
+    let e : x1 ≡ x2 = eq in
+    let vv : value_of x1 ≡ value_of x2 = ap value_of e in
+    let cases : (i1 < i2) ⊎ (i2 ≤ i1) = omega in
+    elim cases [
+    | inl lt ↦ absurd (omega (inv.4 i1 i2 x1 x2 lt h1 h2, vv))
+    | inr ge ↦
+        let more : (i2 < i1) ⊎ (i1 ≡ i2) = omega ge in
+        elim more [
+        | inl lt ↦ absurd (omega (inv.4 i2 i1 x2 x1 lt h2 h1, vv))
+        | inr same ↦ same
+        ]
+    ]
+
+pub csr-enclosing_rows-returns-clause-unnamed-6 {𝓁} : csr-enclosing_rows-returns-clause-unnamed-6-goal {𝓁}
+csr-enclosing_rows-returns-clause-unnamed-6 known =
+    let S = known.sorted-pairs.result in
+    let r = known.split_rows.result in
+    let v = known.values_of.result in
+    let splits = subst (λ l. Splits r l) known.deref.ensures.value known.split_rows.ensures.unnamed-3 in
+    let up = subst (λ l. Ascends r (length l)) known.deref.ensures.value known.split_rows.ensures.unnamed-2 in
+    let values = subst (λ l. ValuesOf v l) known.deref-2.ensures.value known.values_of.ensures.value in
+    sorted_rows known.enclosed_pairs.result S r v known.sorted-pairs.ensures.unnamed-2 known.sorted-pairs.ensures.value
+      known.enclosed_pairs.ensures.unnamed-4 splits up values
+
+-- ---- file_rows: the `use` rows
+
+-- The `dep` pairs ascend strictly, and turning a pair round (both halves below `2 ^ 32`)
+-- loses nothing, so the turned pairs are distinct too.
+pub csr-file_rows-returns-clause-unnamed-11 {𝓁} : csr-file_rows-returns-clause-unnamed-11-goal {𝓁}
+csr-file_rows-returns-clause-unnamed-11 known =
+    let D = known.file_pairs-pairs.result in
+    let U = known.turned.result in
+    let T = known.sorted-back.result in
+    let fc_small : length known.args.p.now.files < 4294967296 = omega known.ranges.p-invariant.counts.3 in
+    let dD : known.deref.result.now ≡ D = known.deref.ensures.value in
+    let tlen : length U ≡ length D = known.turned.ensures.value ∙ ap length dD in
+    let each = subst (λ l. (i v : ℕ) → get_elem? l i ≡ Some v → get_elem? U i ≡ Some (value_of v * 4294967296 + key_of v))
+        dD known.turned.ensures.unnamed-2 in
+    let keys = known.file_pairs-pairs.ensures.unnamed-4 in
+    let distD = asc_distinct D known.file_pairs-pairs.ensures.unnamed-2 in
+    let distU : Distinct (λ (x : ℕ). x) U = λ i1 i2 w1 w2 h1 h2 eq.
+        let e : w1 ≡ w2 = eq in
+        let t1 = turned_at D U tlen each i1 w1 h1 in
+        let t2 = turned_at D U tlen each i2 w2 h2 in
+        let k1 = keys i1 t1.0 t1.1 in
+        let k2 = keys i2 t2.0 t2.1 in
+        let same : t1.0 ≡ t2.0 = omega (t1.2, t2.2, e, k1, k2, fc_small) in
+        distD i1 i2 t1.0 t2.0 t1.1 t2.1 same in
+    let r = known.split_rows-2.result in
+    let v = known.values_of-2.result in
+    let splits = subst (λ l. Splits r l) known.deref-4.ensures.value known.split_rows-2.ensures.unnamed-3 in
+    let up = subst (λ l. Ascends r (length l)) known.deref-4.ensures.value known.split_rows-2.ensures.unnamed-2 in
+    let values = subst (λ l. ValuesOf v l) known.deref-5.ensures.value known.values_of-2.ensures.value in
+    sorted_rows U T r v known.sorted-back.ensures.unnamed-2 known.sorted-back.ensures.value distU splits up values
+
+-- ---- named_pairs, by_name
+
+pub csr-named_pairs-returns-clause-unnamed-3 {𝓁} : csr-named_pairs-returns-clause-unnamed-3-goal {𝓁}
+csr-named_pairs-returns-clause-unnamed-3 known = λ i v hv. known.loop-node.invariant.3 i v hv
+
+-- Node `a` before node `b` in `by_name`: their packed words `(name, node)` ascend.
+pub csr-by_name-returns-clause-unnamed-4 {𝓁} : csr-by_name-returns-clause-unnamed-4-goal {𝓁}
+csr-by_name-returns-clause-unnamed-4 known = λ i j a b lt ha hb na nb hna hnb.
+    let syms = known.args.syms.now in
+    let P = known.named_pairs.result in
+    let S = known.sorted-pairs.result in
+    let vals = known.values_of.result in
+    let perm = known.sorted-pairs.ensures.unnamed-2 in
+    let values = subst (λ l. ValuesOf vals l) known.deref.ensures.value known.values_of.ensures.value in
+    let at_node = known.named_pairs.ensures.unnamed-2 in
+    let named = known.named_pairs.ensures.unnamed-3 in
+    let distP : Distinct (λ (x : ℕ). x) P = λ i1 i2 x1 x2 h1 h2 eq.
+        let e : x1 ≡ x2 = eq in
+        omega (at_node i1 x1 h1, at_node i2 x2 h2, ap value_of e) in
+    let asc = ascending_of S known.sorted-pairs.ensures.value (distinct_perm P S perm distP) in
+    let si = has_some S i (omega (at_bound vals i ha, values.0)) in
+    let sj = has_some S j (omega (at_bound vals j hb, values.0)) in
+    let ai : a ≡ value_of si.0 = cc (ha, values.1 i si.0 si.1) in
+    let bj : b ≡ value_of sj.0 = cc (hb, values.1 j sj.0 sj.1) in
+    let up = asc i j si.0 sj.0 lt si.1 sj.1 in
+    ∥∥₁_elim (has_perm_back P S si.0 perm ∣ (i, si.1) ∣₁) le_prop (λ u.
+      ∥∥₁_elim (has_perm_back P S sj.0 perm ∣ (j, sj.1) ∣₁) le_prop (λ w.
+        let au : a ≡ u.0 = ai ∙ at_node u.0 si.0 u.1 in
+        let bw : b ≡ w.0 = bj ∙ at_node w.0 sj.0 w.1 in
+        let ha2 = subst (λ k. field_of (get_elem? syms k) (λ r. r.name) ≡ Some na) au hna in
+        let hb2 = subst (λ k. field_of (get_elem? syms k) (λ r. r.name) ≡ Some nb) bw hnb in
+        let both_a : Some na ≡ Some (key_of si.0) = sym ha2 ∙ named u.0 si.0 u.1 in
+        let both_b : Some nb ≡ Some (key_of sj.0) = sym hb2 ∙ named w.0 sj.0 w.1 in
+        let na_is : na ≡ key_of si.0 = cc both_a in
+        let nb_is : nb ≡ key_of sj.0 = cc both_b in
+        omega (na_is, nb_is, ai, bj, up)))

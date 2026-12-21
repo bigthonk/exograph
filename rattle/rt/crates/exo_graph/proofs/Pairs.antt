@@ -34,6 +34,21 @@ pushed_at xs ys x i v push hv =
         inr (grind only (both))
     ]
 
+-- As `pushed_at`, saying also where the new element sits.
+pub pushed_ix : (xs ys : List ℕ) (x i v : ℕ) → ys ≡ xs ++ [ x ] → get_elem? ys i ≡ Some v
+    → (get_elem? xs i ≡ Some v) ⊎ ((v ≡ x) × (i ≡ length xs))
+pushed_ix xs ys x i v push hv =
+    let cases : (i < length xs) ⊎ (length xs ≤ i) = omega in
+    elim cases [
+    | inl lt ↦ inl (sym (at_front xs [ x ] i lt) ∙ subst (λ l. get_elem? l i ≡ Some v) push hv)
+    | inr ge ↦
+        let b = at_bound ys i hv in
+        let len : length ys ≡ length xs + 1 = rw push (length_snoc xs x) in
+        let back : get_elem? (xs ++ [ x ]) i ≡ get_elem? [ x ] 0 = at_back xs [ x ] i 0 (omega (b, len, ge)) in
+        let both : get_elem? [ x ] 0 ≡ Some v = sym back ∙ subst (λ l. get_elem? l i ≡ Some v) push hv in
+        inr (grind only (both), omega (b, len, ge))
+    ]
+
 pub has_after : (xs ys : List ℕ) (x v : ℕ) → ys ≡ xs ++ [ x ] → Has xs v → Has ys v
 has_after xs ys x v push h =
     subst (λ l. Has l v) (sym push)
@@ -96,6 +111,20 @@ csr-edge_pairs-loop-at-preserved known =
             let dd : d ≡ dst = cc (hd, known.element-fwd_dst.is, here) in
             let pp : p ≡ d * 4294967296 + site = omega (pk, dd) in
             subst (λ x. Has new x) pp (has_pushed old new p push)
+        ]
+    , λ i v hv. elim (pushed_ix old new p i v push hv) [
+        | inl h ↦ inv.9 i v h
+        | inr last ↦
+            let kv : key_of v ≡ dst = ap key_of last.0 ∙ key_p in
+            let vv : value_of v ≡ site = ap value_of last.0 ∙ value_p in
+            let iat : i ≡ known.loop-at.at = omega (last.1, inv.5) in
+            ( known.start.result, known.stop.result
+            , subst (λ k. get_elem? known.args.fwd_off.now k ≡ Some known.start.result) (sym vv) inv.1
+            , subst (λ k. get_elem? known.args.fwd_off.now (k + 1) ≡ Some known.stop.result) (sym vv) inv.2
+            , omega (iat, inv.3)
+            , omega (iat, known.if-at-stop.is)
+            , subst (λ k. get_elem? known.args.fwd_dst.now k ≡ Some (key_of v)) (sym iat)
+                (subst (λ k. get_elem? known.args.fwd_dst.now known.loop-at.at ≡ Some k) (sym kv) known.element-fwd_dst.is) )
         ] )
 
 pub csr-edge_pairs-loop-site-preserved {𝓁} : csr-edge_pairs-loop-site-preserved-goal {𝓁}
@@ -126,7 +155,8 @@ csr-edge_pairs-loop-site-preserved known =
             let b_is : w.2 ≡ known.stop.result = cc (w.4, inner.2, next) in
             let found = inner.8 w.0 d (omega (w.5, a_is)) (omega (w.6, b_is, at_stop)) w.7 in
             subst (λ x. Has pairs (d * 4294967296 + x)) (sym here) found)
-        ] )
+        ]
+    , inner.9 )
 
 pub csr-edge_pairs-returns-clause-unnamed-3 {𝓁} : csr-edge_pairs-returns-clause-unnamed-3-goal {𝓁}
 csr-edge_pairs-returns-clause-unnamed-3 known = λ s d h.

@@ -16,10 +16,10 @@ from Rattle.exo_graph_rt.crate.needs use
     csr-directories-loop-k-preserved-goal, 
     csr-files_by_dir-returns-clause-unnamed-2-goal,
     csr-named_pairs-loop-node-preserved-goal
-from Rattle.exo_graph_rt.crate.proofs.Packed use values_below
+from Rattle.exo_graph_rt.crate.proofs.Packed use field_here, values_below
 from Rattle.exo_graph_rt.crate.proofs.Rows use length_snoc
 from Rattle.exo_graph_rt.crate.proofs.Transpose use has_perm
-from Rattle.exo_graph_rt.specs use AllBelow, Has, ValuesOf, key_of, value_of
+from Rattle.exo_graph_rt.specs use AllBelow, Has, ValuesOf, field_of, key_of, value_of
 from native.Bridge use le_prop
 from native.List use Perm-length-eq, get_elem?, length-append, length-set, set
 from std.List use Perm
@@ -81,6 +81,16 @@ csr-named_pairs-loop-node-preserved known =
             let e : value_of p ≡ node = omega (pk, node_small) in
             let vv : value_of v ≡ value_of p = ap value_of last.0 in
             omega (vv, e, last.1, inv.1)
+        ]
+    , λ i v hv. elim (pushed old new p i v push hv) [
+        | inl h ↦ inv.3 i v h
+        | inr last ↦
+            let kp : key_of p ≡ known.element-syms.value.name = omega (pk, node_small) in
+            let kv : key_of v ≡ known.element-syms.value.name = ap key_of last.0 ∙ kp in
+            let inode : i ≡ node = last.1 ∙ inv.1 in
+            let here = field_here known.args.syms.now node (λ r. r.name) known.element-syms.value known.element-syms.is in
+            subst (λ k. field_of (get_elem? known.args.syms.now k) (λ r. r.name) ≡ Some (key_of v)) (sym inode)
+              (subst (λ k. field_of (get_elem? known.args.syms.now node) (λ r. r.name) ≡ Some k) (sym kv) here)
         ] )
 
 pub csr-by_name-returns {𝓁} : csr-by_name-returns-goal {𝓁}

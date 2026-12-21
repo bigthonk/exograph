@@ -16,10 +16,17 @@ pub mod Normal
 pub mod Offsets
 pub mod Order
 pub mod Packed
+pub mod Pinned
 pub mod Pairs
 pub mod Rows
 pub mod Transpose
+pub mod Unique
 pub mod Words
+pub from Rattle.exo_graph_rt.crate.proofs.Pinned use
+    csr-by_name-returns-clause-unnamed-4, csr-edge_pairs-returns-clause-unnamed-4,
+    csr-enclosed_pairs-returns-clause-unnamed-4, csr-enclosing_rows-returns-clause-unnamed-6,
+    csr-file_rows-returns-clause-unnamed-11, csr-named_pairs-returns-clause-unnamed-3,
+    csr-reverse_rows-returns-clause-unnamed-6
 pub from Rattle.exo_graph_rt.crate.proofs.Words use codec-read_u32-returns-then-len-lt4-clause-written
 pub from Rattle.exo_graph_rt.crate.proofs.Derived use
     csr-by_name-returns, csr-by_name-returns-clause-unnamed-2, csr-by_name-returns-clause-unnamed-3,
@@ -27,7 +34,7 @@ pub from Rattle.exo_graph_rt.crate.proofs.Derived use
     csr-files_by_dir-returns-clause-unnamed-2, csr-named_pairs-loop-node-preserved
 pub from Rattle.exo_graph_rt.crate.proofs.Dirs use
     csr-dir_of-loop-at-preserved, csr-dir_of-returns-then-bytes-eq47, csr-directories-loop-k-2-preserved,
-    csr-directories-returns-clause-unnamed-5, csr-files_by_dir-loop-file-preserved,
+    csr-directories-returns-clause-unnamed-5, csr-directories-returns-clause-unnamed-6, csr-files_by_dir-loop-file-preserved,
     csr-files_by_dir-returns-clause-unnamed-3, csr-files_by_dir-returns-clause-unnamed-4, csr-same_text-returns,
     csr-same_text-returns-clause-unnamed-2, csr-string_at-returns-in-None, csr-string_at-returns-in-None-2
 pub from Rattle.exo_graph_rt.crate.proofs.Files use

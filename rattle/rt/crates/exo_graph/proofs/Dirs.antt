@@ -15,14 +15,15 @@ from Rattle.core.specs.Sequences.Slice use Gets
 from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, is_eq, reversed, text_cmp
 from Rattle.exo_graph_rt.crate.needs use
     csr-dir_of-loop-at-preserved-goal, csr-dir_of-returns-then-bytes-eq47-goal, csr-directories-loop-k-2-preserved-goal,
-    csr-directories-returns-clause-unnamed-5-goal, csr-files_by_dir-loop-file-preserved-goal,
+    csr-directories-returns-clause-unnamed-5-goal, csr-directories-returns-clause-unnamed-6-goal, csr-files_by_dir-loop-file-preserved-goal,
     csr-files_by_dir-returns-clause-unnamed-3-goal, csr-files_by_dir-returns-clause-unnamed-4-goal,
     csr-same_text-returns-goal, csr-same_text-returns-clause-unnamed-2-goal, csr-string_at-returns-in-None-goal,
     csr-string_at-returns-in-None-2-goal
 from Rattle.exo_graph_rt.crate.proofs.Derived use below_set, each_perm, pushed
+from Rattle.exo_graph_rt.crate.proofs.Files use field_found
 from Rattle.exo_graph_rt.crate.proofs.Order use get_none
 from Rattle.exo_graph_rt.specs use
-    AllBelow, TextAtMost, TextBefore, dir_back, dir_of_file, dir_of_record, dir_spec, is_slash, string_cut, string_spec
+    AllBelow, TextAtMost, TextBefore, dir_back, dir_of_file, dir_of_record, dir_spec, field_of, is_slash, string_cut, string_spec
 from native.Bool use eqb-eq-false_iff
 from native.Bridge use le_prop
 from native.List use get_elem?, length-append, length-set, set
@@ -390,6 +391,43 @@ csr-directories-loop-k-2-preserved known =
               let w = written c hc2 in omega (w, known.len-count.ensures.value, nonempty)
           | inr ne ↦ prev i c (other i c ne hc)
           ] in
+    -- The last directory starts at a file read so far.
+    let last_src : (f : ℕ) → get_elem? new_d (length new_d - 1) ≡ Some f
+        → (j : ℕ) × (j < k + 1) × (field_of (get_elem? ins j) (λ y. y.1) ≡ Some f) =
+        elim known.after-if-k-eq0.branch [
+        | inl way ↦ λ f hf.
+            let hf2 = subst (λ l. get_elem? l (length new_d - 1) ≡ Some f) way.dir_file-is hf in
+            let len_e : length new_d ≡ length old_d + 1 =
+                rw way.dir_file-is (rw way.push-then-not-same_text.ensures.value (length-append old_d [ way.element-value.value.1 ])) in
+            let at_way : get_elem? ins k ≡ Some way.element-value.value =
+                subst (λ l. get_elem? l k ≡ Some way.element-value.value) way.deref-then-not-same_text.ensures.value way.element-value.is in
+            elim (pushed old_d way.borrow-push-then-not-same_text.new way.element-value.value.1 (length new_d - 1) f way.push-then-not-same_text.ensures.value hf2) [
+            | inl h ↦ let b = at_bound old_d (length new_d - 1) h in absurd (omega (b, len_e))
+            | inr last ↦ (k, omega, ap (λ o. field_of o (λ y. y.1)) at_way ∙ ap Some (sym last.0))
+            ]
+        | inr way ↦ λ f hf.
+            let hf2 = subst (λ l. get_elem? l (length new_d - 1) ≡ Some f) way.dir_file-is hf in
+            let len_e : length new_d ≡ length old_d = ap length way.dir_file-is in
+            let hf3 = subst (λ m. get_elem? old_d (m - 1) ≡ Some f) len_e hf2 in
+            let o = inv.10 f hf3 in
+            (o.0, omega (o.1), o.2)
+        ] in
+    let same_group_le : (f : ℕ) → get_elem? new_d (length new_d - 1) ≡ Some f → f ≤ xk.1 = λ f hf.
+        let src = last_src f hf in
+        let fy = field_found ins src.0 (λ y. y.1) f src.2 in
+        let jc : (src.0 < k) ⊎ (src.0 ≡ k) = omega (src.1) in
+        elim jc [
+        | inr here ↦
+            let hy = subst (λ i. get_elem? ins i ≡ Some fy.0) here fy.1 in
+            let yy : fy.0 ≡ xk = let both : Some fy.0 ≡ Some xk = sym hy ∙ at_k in cc both in
+            omega (fy.2, ap (λ y. y.1) yy)
+        | inl before ↦
+            let dy : fy.0.0.now ≡ xk.0.now = keys src.0 fy.0 fy.1 ∙ ap D fy.2 ∙ last_key f hf in
+            elim (known.files_by_dir-in_dirs.ensures.unnamed-6 src.0 k fy.0 xk before fy.1 at_k) [
+            | inl tb ↦ absurd (before_self xk.0.now (subst (λ a. TextBefore a xk.0.now) dy tb))
+            | inr le ↦ omega (le, fy.2)
+            ]
+        ] in
     ( omega (known.loop-k-2-test.is, known.len.ensures.value, known.k.is)
     , omega (len_f, inv.1)
     , omega (high, inv.2, known.k.is)
@@ -474,7 +512,30 @@ csr-directories-loop-k-2-preserved known =
             let o = inv.8 j x c j_lt hx hc_old in
             ( omega (o.0, low)
             , λ f hf. o.1 f (kept c f hf o.0) )
-        ] )
+        ]
+    , λ j x c f lt hx hc hf.
+        let cases : (x.1 ≡ xk.1) ⊎ (x.1 ≡ xk.1 → ⊥) = omega in
+        elim cases [
+        | inl e ↦
+            let hc2 = subst (λ m. get_elem? new_f m ≡ Some c) e hc in
+            let w = written c hc2 in
+            let c_is : c ≡ length new_d - 1 = w ∙ ap (λ m. m - 1) known.len-count.ensures.value in
+            let hf2 = subst (λ m. get_elem? new_d m ≡ Some f) c_is hf in
+            omega (same_group_le f hf2, e)
+        | inr ne ↦
+            let hc_old = other x.1 c ne hc in
+            let jc : (j < k) ⊎ (j ≡ k) = omega (lt, known.k.is) in
+            let j_lt : j < k = elim jc [
+                | inl b ↦ b
+                | inr here ↦
+                    let hx2 = subst (λ i. get_elem? ins i ≡ Some x) here hx in
+                    let xx : x ≡ xk = let both : Some x ≡ Some xk = sym hx2 ∙ at_k in cc both in
+                    absurd (ne (ap (λ y. y.1) xx))
+                ] in
+            let o = inv.8 j x c j_lt hx hc_old in
+            inv.9 j x c f j_lt hx hc_old (kept c f hf o.0)
+        ]
+    , λ f hf. let src = last_src f hf in (src.0, omega (src.1, known.k.is), src.2) )
 
 pub csr-directories-returns-clause-unnamed-5 {𝓁} : csr-directories-returns-clause-unnamed-5-goal {𝓁}
 csr-directories-returns-clause-unnamed-5 known =
@@ -558,3 +619,18 @@ csr-directories-returns-clause-unnamed-5 known =
             ] in
         fd.1 ∙ ap Some eq )
 
+
+-- `dir_file[d]` is the smallest file of directory `d`.
+pub csr-directories-returns-clause-unnamed-6 {𝓁} : csr-directories-returns-clause-unnamed-6-goal {𝓁}
+csr-directories-returns-clause-unnamed-6 known = λ d f g hf hg.
+    let inv = known.loop-k-2.invariant in
+    let F = known.loop-k-2.file_dir in
+    let ins = known.files_by_dir-in_dirs.result in
+    let n_eq : length F ≡ length known.args.files.now = inv.1 ∙ known.len-file_count.ensures.value in
+    let done : length ins ≤ known.loop-k-2.k = omega (known.loop-k-2-test.is, known.len.ensures.value) in
+    let gb = at_bound F g hg in
+    ∥∥₁_elim (known.files_by_dir-in_dirs.ensures.unnamed-4 g (omega (gb, n_eq))) le_prop (λ w.
+      let b = at_bound ins w.0 w.2 in
+      let hg2 = subst (λ m. get_elem? F m ≡ Some d) (sym w.3) hg in
+      let le = inv.9 w.0 w.1 d f (omega (b, done)) w.2 hg2 hf in
+      omega (le, w.3))

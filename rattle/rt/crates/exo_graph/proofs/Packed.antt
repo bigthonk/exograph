@@ -15,7 +15,7 @@ from Rattle.exo_graph_rt.crate.needs use
     csr-enclosing_rows-returns-clause-unnamed-3-goal, csr-enclosing_rows-returns-clause-unnamed-4-goal,
     csr-enclosing_rows-returns-clause-unnamed-5-goal, csr-enclosing_rows-split_rows-requires-goal
 from Rattle.exo_graph_rt.crate.proofs.Offsets use at_most_total
-from Rattle.exo_graph_rt.crate.proofs.Pairs use has_after, has_pushed, pushed_at
+from Rattle.exo_graph_rt.crate.proofs.Pairs use has_after, has_pushed, pushed_at, pushed_ix
 from Rattle.exo_graph_rt.crate.proofs.Rows use length_snoc
 from Rattle.exo_graph_rt.crate.proofs.Transpose use has_perm, has_perm_back
 from Rattle.exo_graph_rt.specs use AllBelow, Ascends, Has, InRow, Nondecreasing, Splits, ValuesOf, field_of, key_of, value_of
@@ -146,6 +146,23 @@ csr-enclosed_pairs-loop-site-preserved known =
                 let dd : d ≡ encl = only s d here h in
                 let pp : p ≡ d * 4294967296 + s = omega (pk, dd, here) in
                 subst (λ x. Has new x) pp (has_pushed old new p push)
+            ]
+        , λ i j a b lt ha hb. elim (pushed_ix old new p j b push hb) [
+            | inl hb2 ↦ elim (pushed_ix old new p i a push ha) [
+                | inl ha2 ↦ inv.4 i j a b lt ha2 hb2
+                | inr last ↦ let bj = at_bound old j hb2 in absurd (omega (bj, last.1, lt))
+                ]
+            | inr lastb ↦ elim (pushed_ix old new p i a push ha) [
+                | inl ha2 ↦
+                    let va = inv.5 i a ha2 in
+                    let vb : value_of b ≡ site = ap value_of lastb.0 ∙ value_p in
+                    omega (va, vb)
+                | inr last ↦ absurd (omega (last.1, lastb.1, lt))
+                ]
+            ]
+        , λ i v hv. elim (pushed_ix old new p i v push hv) [
+            | inl h ↦ omega (inv.5 i v h, known.site.is)
+            | inr last ↦ let vv : value_of v ≡ site = ap value_of last.0 ∙ value_p in omega (vv, known.site.is)
             ] )
     | inr way ↦
         rw way.pairs-is
@@ -157,7 +174,9 @@ csr-enclosed_pairs-loop-site-preserved known =
             elim cases [
             | inl before ↦ inv.3 s d before h dn
             | inr here ↦ let dd : d ≡ encl = only s d here h in absurd (omega (dd, dn, way.if-enclosing-sym_count.is))
-            ] )
+            ]
+        , inv.4
+        , λ i v hv. omega (inv.5 i v hv, known.site.is) )
     ]
 
 pub csr-enclosed_pairs-returns-clause-unnamed-3 {𝓁} : csr-enclosed_pairs-returns-clause-unnamed-3-goal {𝓁}

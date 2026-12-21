@@ -1,0 +1,210 @@
+-- The derived rows are fixed by the arrays they come from: generic lemmas.
+from RattleGenerated.Prelude use ThisTarget
+mod Unique ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use has_some
+from Rattle.exo_graph_rt.crate.proofs.Normal use found, strict_unique
+from Rattle.exo_graph_rt.crate.proofs.Offsets use at_most_total
+from Rattle.exo_graph_rt.crate.proofs.Order use get_none
+from Rattle.exo_graph_rt.specs use Ascending, Ascends, Distinct, InRow, Nondecreasing, RowsAscend
+from native.List use get_elem?, length-drop, length-take
+from std.List use Mem, Memᴰ, Nodup, Pairwise, Perm
+use std.List.Perm
+use std.List.Memᴰ
+from std.Logic use ∥∥₁_elim, ∥∥₁_map
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- ---- Each element once
+
+-- Membership and places, over the prelude's numbers.
+pub mem_at : (l : List ℕ) (a : ℕ) → Memᴰ a l → (i : ℕ) × (get_elem? l i ≡ Some a)
+mem_at [] a d = elim d [ ]
+mem_at (x ∷ xs) a (Memᴰ.head e) = (zero, ap Some (sym e))
+mem_at (x ∷ xs) a (Memᴰ.tail d) = let w = mem_at xs a d in (suc w.0, w.1)
+
+pub at_mem : (l : List ℕ) (i a : ℕ) → get_elem? l i ≡ Some a → Mem a l
+at_mem [] i a h = absurd (cc (sym (get_none [] i (omega)) ∙ h))
+at_mem (x ∷ xs) zero a h = let e : x ≡ a = cc h in ∣ Memᴰ.head (sym e) ∣₁
+at_mem (x ∷ xs) (suc i) a h = ∥∥₁_elim (at_mem xs i a h) (λ _. hlevel) (λ d. ∣ Memᴰ.tail d ∣₁)
+
+pub nodup_of : (xs : List ℕ) → Distinct (λ (x : ℕ). x) xs → Nodup xs
+nodup_of [] d = Pairwise.nil
+nodup_of (x ∷ xs) d =
+    Pairwise.cons
+      (λ a m e. ∥∥₁_elim m (λ _. hlevel) (λ md. let w = mem_at xs a md in
+          let at : get_elem? (x ∷ xs) (suc w.0) ≡ Some x = subst (λ c. get_elem? xs w.0 ≡ Some c) (sym e) w.1 in
+          let same : zero ≡ suc w.0 = d zero (suc w.0) x x refl at refl in
+          omega (same)))
+      (nodup_of xs (λ i1 i2 x1 x2 h1 h2 k. let e : suc i1 ≡ suc i2 = d (suc i1) (suc i2) x1 x2 h1 h2 k in omega (e)))
+
+pub distinct_of : (xs : List ℕ) → Nodup xs → Distinct (λ (x : ℕ). x) xs
+distinct_of [] n i1 i2 x1 x2 h1 h2 k = absurd (cc (sym (get_none [] i1 (omega)) ∙ h1))
+distinct_of (x ∷ xs) (Pairwise.cons h p) zero zero x1 x2 h1 h2 k = refl
+distinct_of (x ∷ xs) (Pairwise.cons h p) zero (suc i2) x1 x2 h1 h2 k =
+    let e1 : x ≡ x1 = cc h1 in
+    absurd (h x2 (at_mem xs i2 x2 h2) (e1 ∙ k))
+distinct_of (x ∷ xs) (Pairwise.cons h p) (suc i1) zero x1 x2 h1 h2 k =
+    let e2 : x ≡ x2 = cc h2 in
+    absurd (h x1 (at_mem xs i1 x1 h1) (e2 ∙ sym k))
+distinct_of (x ∷ xs) (Pairwise.cons h p) (suc i1) (suc i2) x1 x2 h1 h2 k =
+    ap suc (distinct_of xs p i1 i2 x1 x2 h1 h2 k)
+
+-- A permutation of a list with each element once has each element once.
+pub distinct_perm : (P S : List ℕ) → Perm P S → Distinct (λ (x : ℕ). x) P → Distinct (λ (x : ℕ). x) S
+distinct_perm P S p d = distinct_of S (Perm.nodup p (nodup_of P d))
+
+-- Sorted, with each element once: strictly ascending.
+pub ascending_of : (S : List ℕ) → Nondecreasing S → Distinct (λ (x : ℕ). x) S → Ascending S
+ascending_of S nd d i j a b lt ha hb =
+    let le : a ≤ b = nd i j a b (omega lt) ha hb in
+    let cases : (a < b) ⊎ (a ≡ b) = omega (le) in
+    elim cases [
+    | inl l ↦ l
+    | inr e ↦ let same : i ≡ j = d i j a b ha hb e in absurd (omega (same, lt))
+    ]
+
+-- ---- Lists and slices
+
+-- Two lists with the same element at every place are equal.
+pub ext : (xs ys : List ℕ) → ((i : ℕ) → get_elem? xs i ≡ get_elem? ys i) → xs ≡ ys
+ext [] [] h = refl
+ext [] (y ∷ ys) h = absurd (cc (h zero))
+ext (x ∷ xs) [] h = absurd (cc (h zero))
+ext (x ∷ xs) (y ∷ ys) h =
+    let e : x ≡ y = cc (h zero) in
+    let rest : xs ≡ ys = ext xs ys (λ i. h (suc i)) in
+    λ i. e i ∷ rest i
+
+pub get_take : (xs : List ℕ) (b t : ℕ) → t < b → get_elem? (take b xs) t ≡ get_elem? xs t
+get_take xs zero t lt = absurd (omega lt)
+get_take [] (suc b) t lt = refl
+get_take (x ∷ xs) (suc b) zero lt = refl
+get_take (x ∷ xs) (suc b) (suc t) lt = get_take xs b t (omega lt)
+
+pub get_drop : (xs : List ℕ) (a t : ℕ) → get_elem? (drop a xs) t ≡ get_elem? xs (a + t)
+get_drop xs zero t = ap (get_elem? xs) (omega)
+get_drop [] (suc a) t = refl
+get_drop (x ∷ xs) (suc a) t =
+    let e : suc a + t ≡ suc (a + t) = omega in
+    get_drop xs a t ∙ ap (get_elem? (x ∷ xs)) (sym e)
+
+-- Place `t` of the slice from `a` to `b`.
+pub slice_in : (v : List ℕ) (a b t : ℕ) → a + t < b → get_elem? (drop a (take b v)) t ≡ get_elem? v (a + t)
+slice_in v a b t lt = get_drop (take b v) a t ∙ get_take v b (a + t) lt
+
+pub slice_out : (v : List ℕ) (a b t : ℕ) → b ≤ a + t → get_elem? (drop a (take b v)) t ≡ None
+slice_out v a b t le = get_drop (take b v) a t ∙ get_none (take b v) (a + t) (omega (le, length-take b v))
+
+pub in_slice : (v : List ℕ) (a b t x : ℕ) → get_elem? (drop a (take b v)) t ≡ Some x
+    → (a + t < b) × (get_elem? v (a + t) ≡ Some x)
+in_slice v a b t x h =
+    let cases : (a + t < b) ⊎ (b ≤ a + t) = omega in
+    elim cases [
+    | inl lt ↦ (lt, sym (slice_in v a b t lt) ∙ h)
+    | inr ge ↦ absurd (cc (sym (slice_out v a b t ge) ∙ h))
+    ]
+
+-- ---- Rows
+
+-- What a row holds, by its place in a slice of the other rows.
+row_cover : (o1 v1 o2 v2 : List ℕ) (k a b1 b2 : ℕ) → get_elem? o1 k ≡ Some a → get_elem? o1 (k + 1) ≡ Some b1
+    → get_elem? o2 k ≡ Some a → get_elem? o2 (k + 1) ≡ Some b2
+    → ((x : ℕ) → InRow o1 v1 k x → InRow o2 v2 k x)
+    → (t x : ℕ) → get_elem? (drop a (take b1 v1)) t ≡ Some x
+    → (m : ℕ) × (get_elem? (drop a (take b2 v2)) m ≡ Some x)
+row_cover o1 v1 o2 v2 k a b1 b2 ha1 hb1 ha2 hb2 to t x hx =
+    let s = in_slice v1 a b1 t x hx in
+    let r1 : InRow o1 v1 k x = ∣ (a + t, a, b1, ha1, hb1, (omega), s.0, s.1) ∣₁ in
+    let r2 = to x r1 in
+    let w = found (drop a (take b2 v2)) (λ y. y ≡ x) (λ y. omega)
+      (∥∥₁_map r2 (λ r.
+          let ea : r.1 ≡ a = cc (r.3, ha2) in
+          let eb : r.2 ≡ b2 = cc (r.4, hb2) in
+          let idx : a + (r.0 - a) ≡ r.0 = omega (ea, r.5) in
+          let at : get_elem? (drop a (take b2 v2)) (r.0 - a) ≡ Some x =
+              slice_in v2 a b2 (r.0 - a) (omega (ea, eb, r.5, r.6)) ∙ ap (get_elem? v2) idx ∙ r.7 in
+          (r.0 - a, x, at, refl))) in
+    (w.0, subst (λ y. get_elem? (drop a (take b2 v2)) w.0 ≡ Some y) w.3 w.2)
+
+row_strict : (o v : List ℕ) (k a b : ℕ) → get_elem? o k ≡ Some a → get_elem? o (k + 1) ≡ Some b → RowsAscend o v
+    → (i j x y : ℕ) → i < j → get_elem? (drop a (take b v)) i ≡ Some x → get_elem? (drop a (take b v)) j ≡ Some y → x < y
+row_strict o v k a b ha hb asc i j x y lt hx hy =
+    let sx = in_slice v a b i x hx in
+    let sy = in_slice v a b j y hy in
+    asc k a b (a + i) (a + j) x y ha hb (omega) (omega lt) sy.0 sx.1 sy.1
+
+-- Two rows that ascend strictly and hold the same values are the same.
+pub row_eq : (o1 v1 o2 v2 : List ℕ) (k a b1 b2 : ℕ) → get_elem? o1 k ≡ Some a → get_elem? o1 (k + 1) ≡ Some b1
+    → get_elem? o2 k ≡ Some a → get_elem? o2 (k + 1) ≡ Some b2
+    → a ≤ b1 → a ≤ b2 → b1 ≤ length v1 → b2 ≤ length v2 → RowsAscend o1 v1 → RowsAscend o2 v2
+    → ((x : ℕ) → InRow o1 v1 k x → InRow o2 v2 k x) → ((x : ℕ) → InRow o2 v2 k x → InRow o1 v1 k x)
+    → (b1 ≡ b2) × ((t : ℕ) → a + t < b1 → get_elem? v1 (a + t) ≡ get_elem? v2 (a + t))
+row_eq o1 v1 o2 v2 k a b1 b2 ha1 hb1 ha2 hb2 le1 le2 in1 in2 r1 r2 to back =
+    let R1 = drop a (take b1 v1) in
+    let R2 = drop a (take b2 v2) in
+    let same : R1 ≡ R2 = strict_unique (λ x y. x < y) (λ x lt. omega lt) (λ x y z xy yz. omega (xy, yz)) R1 R2
+        (row_strict o1 v1 k a b1 ha1 hb1 r1) (row_strict o2 v2 k a b2 ha2 hb2 r2)
+        (row_cover o1 v1 o2 v2 k a b1 b2 ha1 hb1 ha2 hb2 to)
+        (row_cover o2 v2 o1 v1 k a b2 b1 ha2 hb2 ha1 hb1 back) in
+    let lens : length R1 ≡ length R2 = ap length same in
+    let eb : b1 ≡ b2 = omega (lens, length-drop a (take b1 v1), length-take b1 v1, length-drop a (take b2 v2),
+      length-take b2 v2, le1, le2, in1, in2) in
+    (eb, λ t lt. sym (slice_in v1 a b1 t lt) ∙ ap (λ l. get_elem? l t) same ∙ slice_in v2 a b2 t (omega (lt, eb)))
+
+-- The rows up to `k` agree: offset `k` and every value before it.
+prefix : (n : ℕ) (o1 v1 o2 v2 : List ℕ) → length o1 ≡ n + 1 → length o2 ≡ n + 1
+    → Ascends o1 (length v1) → Ascends o2 (length v2) → RowsAscend o1 v1 → RowsAscend o2 v2
+    → ((k x : ℕ) → InRow o1 v1 k x → InRow o2 v2 k x) → ((k x : ℕ) → InRow o2 v2 k x → InRow o1 v1 k x)
+    → (k : ℕ) → k ≤ n
+    → (a : ℕ) × (get_elem? o1 k ≡ Some a) × (get_elem? o2 k ≡ Some a) × ((j : ℕ) → j < a → get_elem? v1 j ≡ get_elem? v2 j)
+prefix n o1 v1 o2 v2 l1 l2 a1 a2 r1 r2 to back zero le = (zero, a1.0, a2.0, λ j lt. absurd (omega lt))
+prefix n o1 v1 o2 v2 l1 l2 a1 a2 r1 r2 to back (suc k) le =
+    let p = prefix n o1 v1 o2 v2 l1 l2 a1 a2 r1 r2 to back k (omega le) in
+    let e : k + 1 ≡ suc k = omega in
+    let w1 = has_some o1 (suc k) (omega (l1, le)) in
+    let w2 = has_some o2 (suc k) (omega (l2, le)) in
+    let hb1 : get_elem? o1 (k + 1) ≡ Some w1.0 = ap (get_elem? o1) e ∙ w1.1 in
+    let hb2 : get_elem? o2 (k + 1) ≡ Some w2.0 = ap (get_elem? o2) e ∙ w2.1 in
+    let le1 : p.0 ≤ w1.0 = a1.1 k p.0 w1.0 p.1 w1.1 in
+    let le2 : p.0 ≤ w2.0 = a2.1 k p.0 w2.0 p.2 w2.1 in
+    let r = row_eq o1 v1 o2 v2 k p.0 w1.0 w2.0 p.1 hb1 p.2 hb2 le1 le2
+      (at_most_total o1 (length v1) a1 (suc k) w1.0 w1.1) (at_most_total o2 (length v2) a2 (suc k) w2.0 w2.1)
+      r1 r2 (to k) (back k) in
+    ( w1.0, w1.1, subst (λ b. get_elem? o2 (suc k) ≡ Some b) (sym r.0) w2.1
+    , λ j lt.
+        let cases : (j < p.0) ⊎ (p.0 ≤ j) = omega in
+        elim cases [
+        | inl l ↦ p.3 j l
+        | inr g ↦
+            let idx : p.0 + (j - p.0) ≡ j = omega g in
+            sym (ap (get_elem? v1) idx) ∙ r.1 (j - p.0) (omega (g, lt)) ∙ ap (get_elem? v2) idx
+        ] )
+
+-- Rows that ascend strictly are fixed by what each holds.
+pub csr_unique : (n : ℕ) (o1 v1 o2 v2 : List ℕ) → length o1 ≡ n + 1 → length o2 ≡ n + 1
+    → Ascends o1 (length v1) → Ascends o2 (length v2) → RowsAscend o1 v1 → RowsAscend o2 v2
+    → ((k x : ℕ) → InRow o1 v1 k x → InRow o2 v2 k x) → ((k x : ℕ) → InRow o2 v2 k x → InRow o1 v1 k x)
+    → (o1 ≡ o2) × (v1 ≡ v2)
+csr_unique n o1 v1 o2 v2 l1 l2 a1 a2 r1 r2 to back =
+    let all = prefix n o1 v1 o2 v2 l1 l2 a1 a2 r1 r2 to back n (omega) in
+    let i1 : length o1 - 1 ≡ n = omega l1 in
+    let i2 : length o2 - 1 ≡ n = omega l2 in
+    let t1 : all.0 ≡ length v1 = cc (sym all.1 ∙ ap (get_elem? o1) (sym i1) ∙ a1.2) in
+    let t2 : all.0 ≡ length v2 = cc (sym all.2 ∙ ap (get_elem? o2) (sym i2) ∙ a2.2) in
+    ( ext o1 o2 (λ k.
+        let cases : (k ≤ n) ⊎ (n < k) = omega in
+        elim cases [
+        | inl le ↦ let p = prefix n o1 v1 o2 v2 l1 l2 a1 a2 r1 r2 to back k le in p.1 ∙ sym p.2
+        | inr gt ↦ get_none o1 k (omega (gt, l1)) ∙ sym (get_none o2 k (omega (gt, l2)))
+        ])
+    , ext v1 v2 (λ j.
+        let cases : (j < all.0) ⊎ (all.0 ≤ j) = omega in
+        elim cases [
+        | inl lt ↦ all.3 j lt
+        | inr ge ↦ get_none v1 j (omega (ge, t1)) ∙ sym (get_none v2 j (omega (ge, t2)))
+        ]) )

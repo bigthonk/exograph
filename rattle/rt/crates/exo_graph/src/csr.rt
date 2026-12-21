@@ -168,6 +168,13 @@ pub struct Graph {
       × specs.AllBelow file_dir (length dir_file)
       × specs.DirsNamed str_off str_text files (λ r. r.path) file_dir dir_file
     },
+    ghost pinned: {
+        (specs.RowsAscend fwd_off fwd_dst → specs.RowsAscend rev_off rev_src) × specs.RowsAscend enc_off enc_site
+      × ((i j a b : ℕ) → i < j → get_elem? by_name i ≡ Some a → get_elem? by_name j ≡ Some b
+          → specs.NameBefore syms (λ r. r.name) a b)
+      × specs.RowsAscend use_off use_src
+      × ((d f g : ℕ) → get_elem? dir_file d ≡ Some f → get_elem? file_dir g ≡ Some d → f ≤ g)
+    },
 }
 
 /// The place of `wanted` in a sorted list of distinct strings.
@@ -705,6 +712,7 @@ fn reverse_rows(fwd_off: &[u32], fwd_dst: &[u32], sym_count: usize) -> (Vec<u32>
     ensures { (s d : ℕ) → specs.InRow fwd_off.now fwd_dst.now s d → specs.InRow result.0 result.1 d s }
     ensures { (s d : ℕ) → specs.InRow result.0 result.1 d s → specs.InRow fwd_off.now fwd_dst.now s d }
     ensures { length result.1 ≡ length fwd_dst.now }
+    ensures { specs.RowsAscend fwd_off.now fwd_dst.now → specs.RowsAscend result.0 result.1 }
 {
     let pairs = sorted(edge_pairs(fwd_off, fwd_dst, sym_count));
     (split_rows(&pairs, sym_count), values_of(&pairs))
@@ -722,6 +730,7 @@ fn edge_pairs(fwd_off: &[u32], fwd_dst: &[u32], sym_count: usize) -> Vec<u64>
       → (specs.key_of v < sym_count) × specs.InRow fwd_off.now fwd_dst.now (specs.value_of v) (specs.key_of v)
     }
     ensures { (s d : ℕ) → specs.InRow fwd_off.now fwd_dst.now s d → specs.Has result (d * 4294967296 + s) }
+    ensures { specs.RowsAscend fwd_off.now fwd_dst.now → specs.Distinct (λ (x : ℕ). x) result }
 {
     let mut pairs: Vec<u64> = Vec::with_capacity(fwd_dst.len());
     let mut site: usize = 0;
@@ -755,6 +764,7 @@ fn file_rows(p: &Primary) -> (Vec<u32>, Vec<u32>, Vec<u32>, Vec<u32>)
     ensures { (f g : ℕ) → specs.InRow result.0 result.1 f g → specs.Joins p.now.sites (λ r. r.file) p.now.syms (λ r. r.file) p.now.fwd_off p.now.fwd_dst f g }
     ensures { (f g : ℕ) → specs.Joins p.now.sites (λ r. r.file) p.now.syms (λ r. r.file) p.now.fwd_off p.now.fwd_dst f g → specs.InRow result.0 result.1 f g }
     ensures { specs.RowsAscend result.0 result.1 }
+    ensures { specs.RowsAscend result.2 result.3 }
 {
     let file_count = p.files.len();
     let pairs = file_pairs(p);
@@ -852,6 +862,7 @@ fn enclosing_rows(sites: &[SiteRec], sym_count: usize) -> (Vec<u32>, Vec<u32>)
         (s d : ℕ) → specs.field_of (get_elem? sites.now s) (λ r. r.enclosing) ≡ Some d → d < sym_count
       → specs.InRow result.0 result.1 d s
     }
+    ensures { specs.RowsAscend result.0 result.1 }
 {
     let pairs = sorted(enclosed_pairs(sites, sym_count));
     (split_rows(&pairs, sym_count), values_of(&pairs))
@@ -870,6 +881,7 @@ fn enclosed_pairs(sites: &[SiteRec], sym_count: usize) -> Vec<u64>
         (s d : ℕ) → specs.field_of (get_elem? sites.now s) (λ r. r.enclosing) ≡ Some d → d < sym_count
       → specs.Has result (d * 4294967296 + s)
     }
+    ensures { specs.Distinct (λ (x : ℕ). x) result }
 {
     let mut pairs: Vec<u64> = Vec::with_capacity(sites.len());
     let mut site: usize = 0;
@@ -891,6 +903,10 @@ fn by_name(syms: &[SymRec]) -> Vec<u32>
     ensures { length result ≡ length syms.now }
     ensures { specs.AllBelow result (length syms.now) }
     ensures { (node : ℕ) → node < length syms.now → specs.Has result node }
+    ensures {
+        (i j a b : ℕ) → i < j → get_elem? result i ≡ Some a → get_elem? result j ≡ Some b
+      → specs.NameBefore syms.now (λ r. r.name) a b
+    }
 {
     let pairs = sorted(named_pairs(syms));
     values_of(&pairs)
@@ -902,6 +918,7 @@ fn named_pairs(syms: &[SymRec]) -> Vec<u64>
     requires { length syms.now < 4294967296 }
     ensures { length result ≡ length syms.now }
     ensures { (i v : ℕ) → get_elem? result i ≡ Some v → specs.value_of v ≡ i }
+    ensures { (i v : ℕ) → get_elem? result i ≡ Some v → specs.field_of (get_elem? syms.now i) (λ r. r.name) ≡ Some (specs.key_of v) }
 {
     let mut pairs: Vec<u64> = Vec::with_capacity(syms.len());
     let mut node: usize = 0;
@@ -923,6 +940,7 @@ fn directories(str_off: &[u32], str_text: &str, files: &[FileRec]) -> (Vec<u32>,
     ensures { specs.AllBelow result.1 (length files.now) }
     ensures { specs.AllBelow result.0 (length result.1) }
     ensures { specs.DirsNamed str_off.now str_text.now files.now (λ r. r.path) result.0 result.1 }
+    ensures { (d f g : ℕ) → get_elem? result.1 d ≡ Some f → get_elem? result.0 g ≡ Some d → f ≤ g }
 {
     let file_count = files.len();
     let in_dirs = files_by_dir(str_off, str_text, files);
@@ -972,6 +990,10 @@ fn files_by_dir<'a>(str_off: &[u32], str_text: &'a str, files: &[FileRec]) -> Ve
     ensures {
         (i j : ℕ) (x y : _) → i < j → get_elem? result i ≡ Some x → get_elem? result j ≡ Some y
       → specs.TextAtMost x.0.now y.0.now
+    }
+    ensures {
+        (i j : ℕ) (x y : _) → i < j → get_elem? result i ≡ Some x → get_elem? result j ≡ Some y
+      → specs.TextBefore x.0.now y.0.now ⊎ (x.1 ≤ y.1)
     }
 {
     let file_count = files.len();
