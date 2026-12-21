@@ -557,6 +557,13 @@ fn ls_refs_lines_are_checked() {
     // A delimiter, or an end before the flush.
     assert!(protocol::ls_refs_response(&b"0001"[..]).is_err());
     assert!(protocol::ls_refs_response(&pkt_line(&format!("{id} HEAD"))[..]).is_err());
+    // A response-end marker or an empty data line where the flush should be (`lists`
+    // asks for a flush, and every data line to be a ref line).
+    for end in [&b"0002"[..], &b"0004"[..]] {
+        let mut body = pkt_line(&format!("{id} HEAD"));
+        body.extend_from_slice(end);
+        assert!(protocol::ls_refs_response(&body[..]).is_err());
+    }
     assert!(is_oid(id) && !is_oid(&id[1..]) && !is_oid(&"g".repeat(40)));
 }
 
