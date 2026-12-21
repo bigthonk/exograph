@@ -144,7 +144,7 @@ panic. The proofs show that each one is in bounds. Beyond that, the contracts sa
   that the tables, documents, titles and note bytes match. A seal error from
   `Tables::seal` is bytes; `World::index` turns those bytes into the `Rows`
   message with `from_utf8_lossy`, as the twin's `String` error does when the
-  bytes are UTF-8.
+  bytes are UTF-8. `TooManyShadows` is not reached by the differential test.
 
 ## Tests
 
@@ -250,9 +250,24 @@ differential tests against `//rust/crates/exo_notes`:
   in the other order build the same index. After an edit, a removed note, a
   shortened log, an oversize path and a removed vault, the world's index is the
   twin's build of the edited vaults, and the world's documents, titles and note
-  bytes match the twin world's. `Person/alex`, `team/`, `nope`, an empty path, a
-  path with a NUL, a vault given twice and a note given twice are refused with
-  the twin's message.
+  bytes match the twin world's. A note set to oversize bytes, and an oversize
+  path set back to normal bytes, match the twin. `Person/alex`, `team/`, `nope`,
+  an empty path, a path with a NUL, a vault given twice and a note given twice
+  are refused with the twin's message.
+- A further vault covers the pass branches the rich fixture does not reach. A
+  record that shares the implicit author's id and differs in its harness makes a
+  shadow row. Two supersede pointers close one line, and the earlier day is kept.
+  A pointer with a line id finds the line, a pointer with a missing line id does
+  not, and a `src` pointer carries a line id. A line with no stamp takes the
+  note's frontmatter author. The checksum chain keeps a witnessed write, drops an
+  unwitnessed write beside it, and drops the earlier of two retries. Writes are
+  ignored when the author has no record, the id is repeated, the note is a
+  source, the note is missing, or the line is not in the note. Two writes that
+  name the same line text take the two copies. The log's damaged count is in
+  `ignored_writes`. The test asserts that the twin's tables have a shadow, a
+  closed `valid_to`, a found line, and ignored writes before it compares them.
+  `TooManyShadows` is not reached: that refusal needs 256 different authors under
+  one id, and a vault names one record per id.
 
 ## Open goals
 

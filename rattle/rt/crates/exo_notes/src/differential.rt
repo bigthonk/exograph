@@ -3364,6 +3364,216 @@ fn build_agrees(config: &exo_write::Config, inputs: &[exo_notes::build::VaultInp
     }
 }
 
+/// A vault whose pass takes the branches the rich fixture never reaches: a shadow
+/// author, supersede and line-id pointers, the checksum chain, and rejected writes.
+#[unconfined]
+fn branch_inputs(config: &exo_write::Config) -> Vec<exo_notes::build::VaultInput> {
+    let author = exo_write::authors::implicit_author(config, "alex");
+    let mut shadow = author.clone();
+    shadow.harness = Some("other-harness".to_string());
+    shadow.origin = exo_write::AuthorOrigin::Record;
+
+    let decision = "- [decision] @effective:2026-09-14 The window is 30 days #stated (by:alex 2026-12-01) (unsourced - owner fiat, test)";
+    let id = exo_hash::line_id(decision);
+    let mut window = String::from("---\nauthor: alex\n---\n# Window\n\n");
+    window.push_str(decision);
+    window.push('\n');
+    window.push_str("- [supersedes] @effective:2027-01-01 Later close, replacing [[Window#^");
+    window.push_str(&id);
+    window.push_str("]] #stated (by:alex 2026-12-03) (unsourced - owner fiat, test)\n");
+    window.push_str("- [supersedes] The earlier close, replacing [[Window#^");
+    window.push_str(&id);
+    window.push_str("]] #stated (by:alex 2026-12-02) (unsourced - owner fiat, test)\n");
+    window.push_str("- [fact] Points at the line [[Window#^");
+    window.push_str(&id);
+    window.push_str("]] and a missing line [[Window#^000000000000]] #stated (by:sam 2026-12-04) (unsourced - owner fiat, test)\n");
+    window.push_str("- [fact] Cites the source src:[[Memo#^");
+    window.push_str(&id);
+    window.push_str("]] #stated (by:alex 2026-12-05) (unsourced - owner fiat, test)\n");
+    window.push_str("- [fact] No stamp on this line #stated (unsourced - owner fiat, test)\n");
+
+    let chain = "# Chain\n\n- [fact] kept #stated (by:alex 2026-12-01) (unsourced - owner fiat, test)\n- [fact] dropped #stated (by:alex 2026-12-02) (unsourced - owner fiat, test)\n- [fact] retry #stated (by:alex 2026-12-03) (unsourced - owner fiat, test)\n- [fact] same line twice #stated (by:alex 2026-12-06) (unsourced - owner fiat, test)\n- [fact] same line twice #stated (by:alex 2026-12-06) (unsourced - owner fiat, test)\n";
+    let chain_sum = exo_hash::note_checksum(chain.as_bytes());
+
+    let mut notes: Vec<(String, Vec<u8>)> = Vec::new();
+    notes.push(("window.md".to_string(), window.into_bytes()));
+    notes.push(("chain.md".to_string(), chain.as_bytes().to_vec()));
+    notes.push(("sources/memo.md".to_string(), b"# Memo\n\nA source.\n".to_vec()));
+
+    let mut log = exo_notes::build::VaultLog::default();
+    log.records.insert(shadow.id.clone(), shadow);
+    log.damaged = 3;
+
+    let mut kept = logged_write(
+        "aa0000000001.1",
+        "aa0000000001",
+        1,
+        10,
+        &author.id,
+        "chain.md",
+        "- [fact] kept #stated (by:alex 2026-12-01) (unsourced - owner fiat, test)",
+        exo_write::ReadSet::default(),
+    );
+    kept.after = Some(chain_sum.clone());
+    log.entries.push(kept);
+
+    let mut dropped = logged_write(
+        "aa0000000001.2",
+        "aa0000000001",
+        2,
+        11,
+        &author.id,
+        "chain.md",
+        "- [fact] dropped #stated (by:alex 2026-12-02) (unsourced - owner fiat, test)",
+        exo_write::ReadSet::default(),
+    );
+    dropped.after = Some("sha256:dead".to_string());
+    log.entries.push(dropped);
+
+    let mut retry_a = logged_write(
+        "aa0000000002.1",
+        "aa0000000002",
+        3,
+        12,
+        &author.id,
+        "chain.md",
+        "- [fact] retry #stated (by:alex 2026-12-03) (unsourced - owner fiat, test)",
+        exo_write::ReadSet::default(),
+    );
+    retry_a.before = Some("sha256:old".to_string());
+    retry_a.after = Some(chain_sum.clone());
+    log.entries.push(retry_a);
+    let mut retry_b = logged_write(
+        "aa0000000002.2",
+        "aa0000000002",
+        4,
+        13,
+        &author.id,
+        "chain.md",
+        "- [fact] retry #stated (by:alex 2026-12-03) (unsourced - owner fiat, test)",
+        exo_write::ReadSet::default(),
+    );
+    retry_b.before = Some("sha256:old".to_string());
+    retry_b.after = Some(chain_sum.clone());
+    log.entries.push(retry_b);
+
+    log.entries.push(logged_write(
+        "aa0000000003.1",
+        "aa0000000003",
+        5,
+        14,
+        &author.id,
+        "chain.md",
+        "- [fact] same line twice #stated (by:alex 2026-12-06) (unsourced - owner fiat, test)",
+        exo_write::ReadSet::default(),
+    ));
+    log.entries.push(logged_write(
+        "aa0000000003.2",
+        "aa0000000003",
+        6,
+        15,
+        &author.id,
+        "chain.md",
+        "- [fact] same line twice #stated (by:alex 2026-12-06) (unsourced - owner fiat, test)",
+        exo_write::ReadSet::default(),
+    ));
+    log.entries.push(logged_write(
+        "aa0000000004.1",
+        "aa0000000004",
+        7,
+        16,
+        "no-such-author",
+        "chain.md",
+        "- [fact] kept #stated (by:alex 2026-12-01) (unsourced - owner fiat, test)",
+        exo_write::ReadSet::default(),
+    ));
+    log.entries.push(logged_write(
+        "aa0000000001.1",
+        "aa0000000001",
+        8,
+        17,
+        &author.id,
+        "chain.md",
+        "- [fact] kept #stated (by:alex 2026-12-01) (unsourced - owner fiat, test)",
+        exo_write::ReadSet::default(),
+    ));
+    log.entries.push(logged_write(
+        "aa0000000005.1",
+        "aa0000000005",
+        9,
+        18,
+        &author.id,
+        "sources/memo.md",
+        "A source.",
+        exo_write::ReadSet::default(),
+    ));
+    log.entries.push(logged_write(
+        "aa0000000006.1",
+        "aa0000000006",
+        10,
+        19,
+        &author.id,
+        "missing.md",
+        "- [fact] kept #stated (by:alex 2026-12-01) (unsourced - owner fiat, test)",
+        exo_write::ReadSet::default(),
+    ));
+    log.entries.push(logged_write(
+        "aa0000000007.1",
+        "aa0000000007",
+        11,
+        20,
+        &author.id,
+        "chain.md",
+        "- [fact] this line is not in the note #stated (by:alex 2026-12-07) (unsourced - owner fiat, test)",
+        exo_write::ReadSet::default(),
+    ));
+
+    let mut inputs: Vec<exo_notes::build::VaultInput> = Vec::new();
+    inputs.push(exo_notes::build::VaultInput {
+        vault: "person/alex".to_string(),
+        notes,
+        log,
+    });
+    inputs
+}
+
+/// The branch fixture produced a shadow, a closed validity, a found line, and ignored writes.
+#[unconfined]
+fn branch_rows_are_there(config: &exo_write::Config, inputs: &[exo_notes::build::VaultInput]) {
+    let index = exo_notes::build::build(config, inputs).unwrap();
+    let tables = index.tables();
+    let mut shadow = false;
+    let mut i = 0usize;
+    while i < tables.authors.len() {
+        if tables.authors[i].shadow >= 1 {
+            shadow = true;
+        }
+        i += 1;
+    }
+    assert!(shadow);
+    let mut closed = false;
+    i = 0;
+    while i < tables.obs.len() {
+        if tables.obs[i].valid_to.is_some() {
+            closed = true;
+        }
+        i += 1;
+    }
+    assert!(closed);
+    let mut found = false;
+    i = 0;
+    while i < tables.rels.len() {
+        if tables.rels[i].line_found {
+            found = true;
+        }
+        i += 1;
+    }
+    assert!(found);
+    assert!(tables.vaults.len() == 1);
+    assert!(tables.vaults[0].ignored_writes >= 3);
+    assert!(tables.writes.len() >= 2);
+}
+
 /// `build` and `World` give the twin's index, including writes, an edit, and refusals.
 #[test]
 #[unconfined]
@@ -3494,6 +3704,10 @@ fn build_agrees_with_the_twin() {
     });
     build_agrees(&config, &rich);
 
+    let branches = branch_inputs(&config);
+    branch_rows_are_there(&config, &branches);
+    build_agrees(&config, &branches);
+
     // An edit, then the index again, matches building the edited vaults anew.
     let mut ours = build::World::new(&config);
     match build::load(&mut ours, &native_inputs(&rich)) {
@@ -3546,6 +3760,33 @@ fn build_agrees_with_the_twin() {
         Err(_) => assert!(false),
     }
     edited[0].log = shorter;
+    same_built(&mut ours, &config, &edited);
+
+    let mut huge: Vec<u8> = Vec::new();
+    let mut n = 0usize;
+    while n < 8388609 {
+        huge.push(b'x');
+        n += 1;
+    }
+    match ours.set_note("org", "handbook.md", huge.clone()) {
+        Ok(()) => {}
+        Err(_) => assert!(false),
+    }
+    match twin_world.set_note("org", "handbook.md", huge.clone()) {
+        Ok(()) => {}
+        Err(_) => assert!(false),
+    }
+    edited[1].notes[0].1 = huge;
+    same_built(&mut ours, &config, &edited);
+    match ours.set_note("org", "handbook.md", b"# Handbook\n\n- [fact] restored #stated (by:alex 2026-12-05) (unsourced - owner fiat, test)\n".to_vec()) {
+        Ok(()) => {}
+        Err(_) => assert!(false),
+    }
+    match twin_world.set_note("org", "handbook.md", b"# Handbook\n\n- [fact] restored #stated (by:alex 2026-12-05) (unsourced - owner fiat, test)\n".to_vec()) {
+        Ok(()) => {}
+        Err(_) => assert!(false),
+    }
+    edited[1].notes[0].1 = b"# Handbook\n\n- [fact] restored #stated (by:alex 2026-12-05) (unsourced - owner fiat, test)\n".to_vec();
     same_built(&mut ours, &config, &edited);
 
     match ours.set_oversize("org", "listed.md") {
