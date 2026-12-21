@@ -4,7 +4,7 @@
 //!
 //! Ids, trees and repositories come from `exo_git_rt`, and the facts and the graph from
 //! `exo_graph_rt`, both native. Detection, classification, line counts, the facts-cache
-//! codec, the in-memory pipeline's steps, the snapshot and the graph build, the report
+//! codec, the in-memory pipeline's steps, the snapshot and the graph build, the report,
 //! the per-repository facts and the cross-repository links are total: they end and do
 //! not panic on any input. The interface and manifest rows come from `exo_syntax_rt`.
 //! Extraction (`analyze`, and so `update`) still calls the Rust twin of `exo_syntax`'s
