@@ -61,8 +61,8 @@ pub fn compress_bound(len: usize) -> usize
 /// change the rest of `out`. Level 0 only stores, and higher levels, up to 10, take
 /// longer and usually give fewer bytes.
 ///
-/// `out` must have `compress_bound(data.len())` bytes. If it has fewer, nothing is
-/// written and the result is 0, which is the length of no stream (`short`). If it has
+/// `out` must have `compress_bound(data.len())` bytes. If it has fewer, the result is
+/// 0 (`short`), the length of no stream, and nothing is written. If it has
 /// that many, the result is at least 8, never 0 (`fits`).
 #[total]
 pub fn compress(data: &[u8], level: u8, out: &mut [u8]) -> usize
@@ -193,7 +193,7 @@ pub fn decompress_to_vec(stream: &[u8], limit: usize) -> Result<Vec<u8>, Error>
 #[total]
 pub fn compress_to_vec(data: &[u8], level: u8) -> Vec<u8>
     ensures { length result ≤ specs.compress_bound (length data.now) }
-    ensures stream { specs.compress_bound (length data.now) < 18446744073709551616 → 8 ≤ length result }
+    ensures nonempty { specs.compress_bound (length data.now) < 18446744073709551616 → 8 ≤ length result }
 {
     let mut out = vec![0u8; compress_bound(data.len())];
     let len = compress(data, level, &mut out);
