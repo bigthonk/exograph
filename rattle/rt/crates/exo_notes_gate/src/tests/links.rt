@@ -273,44 +273,50 @@ fn links_are_the_twins() {
                                 _ => panic!("{what} {group_by}: one groups, the other fails"),
                             }
                         }
-                        let states: Vec<Option<exo_notes_rt::drift::DriftState>> = (0..ls.len())
-                            .map(|i| match i % 5 {
-                                0 => Some(exo_notes_rt::drift::DriftState::None),
-                                1 => Some(exo_notes_rt::drift::DriftState::Changed),
-                                2 => None,
-                                3 => Some(exo_notes_rt::drift::DriftState::Gone),
-                                _ => Some(exo_notes_rt::drift::DriftState::Unresolved),
-                            })
-                            .take(ls.len().saturating_sub(1))
-                            .collect();
-                        let states_rs: Vec<Option<exo_notes::drift::DriftState>> = (0..ls.len())
-                            .map(|i| match i % 5 {
-                                0 => Some(exo_notes::drift::DriftState::None),
-                                1 => Some(exo_notes::drift::DriftState::Changed),
-                                2 => None,
-                                3 => Some(exo_notes::drift::DriftState::Gone),
-                                _ => Some(exo_notes::drift::DriftState::Unresolved),
-                            })
-                            .take(ls.len().saturating_sub(1))
-                            .collect();
-                        assert_eq!(
-                            groups_text(&link_groups_by_drift(ls, &states)),
-                            groups_text_rs(&exo_notes::links::link_groups_by_drift(ls_rs, &states_rs)),
-                            "{what} drift"
-                        );
+                        // States one short of the links, as many, and one more.
+                        for count in [ls.len().saturating_sub(1), ls.len(), ls.len() + 1] {
+                            let states: Vec<Option<exo_notes_rt::drift::DriftState>> = (0..count)
+                                .map(|i| match i % 5 {
+                                    0 => Some(exo_notes_rt::drift::DriftState::None),
+                                    1 => Some(exo_notes_rt::drift::DriftState::Changed),
+                                    2 => None,
+                                    3 => Some(exo_notes_rt::drift::DriftState::Gone),
+                                    _ => Some(exo_notes_rt::drift::DriftState::Unresolved),
+                                })
+                                .collect();
+                            let states_rs: Vec<Option<exo_notes::drift::DriftState>> = (0..count)
+                                .map(|i| match i % 5 {
+                                    0 => Some(exo_notes::drift::DriftState::None),
+                                    1 => Some(exo_notes::drift::DriftState::Changed),
+                                    2 => None,
+                                    3 => Some(exo_notes::drift::DriftState::Gone),
+                                    _ => Some(exo_notes::drift::DriftState::Unresolved),
+                                })
+                                .collect();
+                            assert_eq!(
+                                groups_text(&link_groups_by_drift(ls, &states)),
+                                groups_text_rs(&exo_notes::links::link_groups_by_drift(ls_rs, &states_rs)),
+                                "{what} drift {count}"
+                            );
+                        }
                     }
                     (Err(e), Err(e_rs)) => assert_eq!(error_text(e), error_text_rs(e_rs), "{what}"),
                     _ => panic!("{what}: one links, the other fails"),
                 }
                 if let (Ok(mut pinned), Ok(mut pinned_rs)) = (mine, twin) {
-                    for (l, l_rs) in pinned.iter_mut().zip(pinned_rs.iter_mut()) {
+                    for (n, (l, l_rs)) in pinned.iter_mut().zip(pinned_rs.iter_mut()).enumerate() {
                         let abbr = abbreviated_anchor(l).map(anchor_text);
                         let abbr_rs = exo_notes::links::abbreviated_anchor(l_rs).map(anchor_text_rs);
                         assert_eq!(abbr, abbr_rs, "{what}");
                         if abbr.is_some() {
                             counts[11] += 1;
                         }
-                        let full = "4f2a9c0d1e5b7a8c9d0e1f2a3b4c5d6e7f8a9b0c";
+                        // A whole commit id of 40 digits, and of 64.
+                        let full = if n % 2 == 0 {
+                            "4f2a9c0d1e5b7a8c9d0e1f2a3b4c5d6e7f8a9b0c"
+                        } else {
+                            "4f2a9c0d1e5b7a8c9d0e1f2a3b4c5d6e7f8a9b0c4f2a9c0d1e5b7a8c9d0e1f2a"
+                        };
                         pin_anchor(l, full.as_bytes());
                         exo_notes::links::pin_anchor(l_rs, full);
                         assert_eq!(link_text(l), link_text_rs(l_rs), "{what} pinned");
@@ -432,7 +438,8 @@ fn walks_are_the_twins() {
     );
 }
 
-/// `json_string` agrees with the twin's, written over characters, on ASCII and past it.
+/// `json_string` agrees with the twin's loop over characters, on ASCII and past it. The
+/// twin's `json_string` is private to its module, so the loop is a copy of it.
 #[test]
 #[unconfined]
 #[partial]

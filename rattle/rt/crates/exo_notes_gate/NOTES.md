@@ -405,8 +405,10 @@ No goal is open. What the contracts leave unsaid:
 - Links are sorted by insertion, moving each (the twin sorts keyed links and then
   drops repeats); the sort is stable and the keys are the twin's, so the order is
   the same. It, the search of the links a walk reported and the counting of groups
-  take time quadratic in the links (the twin's, n log n); a note or file has some
-  tens of links, so this was kept simple to prove. `end_json`'s strings are escaped
+  take time quadratic in the links they handle (the twin's, n log n): all the links
+  of a note, of a repository's or file's code across the vaults read, or of a walk,
+  which at depth 5 may reach much of the index. This was kept simple to prove; a
+  merge sort and a sorted set of reported links are the way to make it n log n. `end_json`'s strings are escaped
   byte by byte: a byte from 0x80 up is
   copied, which for UTF-8 strings is what the twin's loop over characters does.
 - `links_walk`'s sets of notes are sorted vectors, not `BTreeSet`s, and the links it
@@ -599,12 +601,12 @@ UTF-8 with CRLF line ends, an empty one, one whose last line has no line feed, a
 one of blank lines; and one note is on disk only, so that its text is not bound (some
 reads fail with "cannot be read", counted, and the gate test counts notes with and
 without bytes). Over 5,600 reads agree (1,914 cut, 80 with replaced bytes, 32 of
-empty notes), with 278 anchors, 1,192 superseded lines and 35,062 detailed lines, and
+empty notes), with 278 anchors, 1,192 superseded lines and 35,086 detailed lines, and
 over 30,000 errors (136 of them "cannot be read"). Planted bugs caught: a text that
 is not UTF-8 copied as it is, `truncated` false for a span cut to one line, anchors
 past the span's end.
 
-In `tests/links.rt`, for every chain, `links` for 686 subjects: every note by path,
+In `tests/links.rt`, for every chain, `links` for 687 subjects: every note by path,
 with no vault and in `team/platform`, with up to four of its line ids and a missing
 one; titles and missing names; and code at 7 repository ids, every anchored path,
 directories and none, and every fragment and none. Each is asked in six ways (both
@@ -612,25 +614,30 @@ directions in detail, each direction alone with and without detail, neither), fo
 the same links, every field (kind, start, end, depth, name, anchor, author, text), or
 the same error. For each answer it also compares `link_groups` by `kind`, `repo`,
 `tier`, `author`, `drift` and two bad names, `link_groups_by_drift` with states of
-every kind (one link short), and `abbreviated_anchor` and `pin_anchor` on each link.
-Over 29,000 answers agree, with 1,434 anchor, 4,026 relation and 2,286 evidence
-links; 4,584 note ends, 2,559 code ends, 510 commit ends and 93 repository ends
-(abbreviated commits); 5,157 texts and 7,479 authors; author groups with keys and
-abbreviated anchors are counted. `links_walk`, for 4 chains, every note subject (with
-and without line ids) and a seventh of the code subjects besides the bare ones, 5
-kind filters and depths 0 to 5 and 9 in every pairing of directions and detail,
-gives the same links (14,795 walks, 6,960 links past depth 2); `line_texts` of every
-start and note end of a walk, and of the start with no lines, line 0 and a line past
-the end, gives the same texts (over 34,000 texts and 81,000 `None`s). The same
-places, and the walk's links grouped by author, are also handed to the gate of
-`person:bob`, which agrees with the twin's (3,152 walks where it withholds a text the
-walk's gate gave). `json_string` agrees with the twin's loop over characters on every
-ASCII character and on strings past ASCII. The root adds `misc/ties.md`: a line that
-cites a note and mentions it (two relation types to one place) and one that anchors
-a line of a file at two commits, so that the order's last keys decide. Planted bugs
-caught: relation names, paths and the last key ordered backwards; a control
-character left unescaped; a pointer at a line resolved to the whole note; a walk
-reporting a link again.
+every kind (one link short, as many and one more), and `abbreviated_anchor` and
+`pin_anchor` (at whole ids of 40 and of 64 digits) on each link. Over 29,000 answers
+agree, with 1,434 anchor, 4,026 relation and 2,478 evidence links; 4,584 note ends,
+2,751 code ends, 510 commit ends and 93 repository ends (abbreviated commits); 5,285
+texts and 7,671 authors; author groups with keys and abbreviated anchors are counted.
+`links_walk`, for 4 chains, every note subject (with and without line ids) and a
+seventh of the code subjects besides the bare ones, and 5 kind filters, is asked at
+seven (depth, directions, detail) settings: (0, both), (1, neither), (2, both, in
+detail), (3, outgoing), (4, incoming, in detail), (5, both) and (9, incoming), the
+odd depths for every second subject. It gives the same links (13,825 walks, 5,913
+links past depth 2); `line_texts` of every start and note end of a walk, and of the
+start with no lines, line 0 and a line past the end, gives the same texts (over
+31,000 texts and 71,000 `None`s). The same places, and the walk's links grouped by
+author, are also handed to the gate of `person:bob`, which agrees with the twin's
+(3,122 walks where it withholds a text the walk's gate gave). `json_string` agrees
+with a copy of the twin's loop over characters (the twin's function is private to
+its module) on every ASCII character and on strings past ASCII. The root adds
+`misc/ties.md`, so that the order's last keys decide: a line that cites a note and
+mentions it (two relation types to one place), one that anchors a line of a file at
+two commits, and one whose write read a line of a file at two commits (two evidence
+links whose ends differ only in their JSON). Planted bugs caught: relation names,
+paths and the last key ordered backwards; evidence links not ordered by their ends'
+JSON; a control character left unescaped; a pointer at a line resolved to the whole
+note; a walk reporting a link again.
 
 There are 22 tests. The codec tests of PR #56 left with the codec; `exo_notes_rt` tests
 its codec against the twin's.
@@ -655,7 +662,7 @@ its codec against the twin's.
 | | Lines |
 |---|---|
 | Code (`src/*.rt` without tests) | 5,261 |
-| Tests (`src/tests.rt`, `src/tests/*.rt`) | 2,974 |
+| Tests (`src/tests.rt`, `src/tests/*.rt`) | 2,994 |
 | Specs (`specs/*.antt`) | 438 |
 | Proofs (`proofs/*.antt`) | 1,015 |
 
