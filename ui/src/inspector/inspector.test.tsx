@@ -302,14 +302,21 @@ describe('the inspector', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     // From the button: the page behind is inert, and the focus goes back to the button.
     const opener = screen.getByRole('button', { name: /^Lineage of line / });
+    const heading = screen.getByRole('heading', { name: 'Inspector', level: 1 });
+    const frame = screen.getByRole('button', { name: 'Keyboard map' });
     await user.click(opener);
     expect(await screen.findByRole('dialog', { name: 'Lineage' })).toHaveFocus();
-    expect(list.closest('[inert]')).not.toBeNull();
-    expect(opener.closest('[inert]')).not.toBeNull();
+    // The whole app behind it: the view, its heading, and the frame.
+    for (const behind of [list, opener, heading, frame]) {
+      expect(behind.closest('[inert]')).not.toBeNull();
+    }
+    expect(screen.getByRole('dialog', { name: 'Lineage' }).closest('[inert]')).toBeNull();
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(opener).toHaveFocus();
-    expect(list.closest('[inert]')).toBeNull();
+    for (const behind of [list, opener, heading, frame]) {
+      expect(behind.closest('[inert]')).toBeNull();
+    }
   });
 
   it('puts the vault and path into the address once the note is found by its title', async () => {

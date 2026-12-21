@@ -1,8 +1,18 @@
 // The lineage of the selected line below 1100px: a 400px drawer over the page from the
 // right, modal (design spec 4, 11). It takes the focus, keeps Tab inside, closes on
-// Escape, its Close button or a click outside, and gives the focus back to the list.
+// Escape, its Close button or a click outside, and gives the focus back to its opener.
+// It sits at the end of <body>, outside the app, and the whole app behind it (frame,
+// heading and view) is inert while it is open: neither reached nor read.
 
-import { useEffect, useRef, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
+import { createPortal } from 'react-dom';
 
 import { Button } from '../components/Button';
 
@@ -15,11 +25,26 @@ export function LineageDrawer({
   children,
 }: {
   onClose: () => void;
-  /** What gets the focus back on close: the line list. */
+  /** What gets the focus back on close: the line list, or the button that opened it. */
   returnFocus: RefObject<HTMLElement | null>;
   children: ReactNode;
 }) {
   const panel = useRef<HTMLDivElement>(null);
+  const [host] = useState(() => document.createElement('div'));
+
+  // First in, last out: the app turns inert before the panel takes the focus, and comes
+  // back before the focus goes back to it.
+  useEffect(() => {
+    document.body.append(host);
+    const behind = [...document.body.children].filter(
+      (el) => el !== host && !el.hasAttribute('inert'),
+    );
+    for (const el of behind) el.setAttribute('inert', '');
+    return () => {
+      for (const el of behind) el.removeAttribute('inert');
+      host.remove();
+    };
+  }, [host]);
 
   useEffect(() => {
     const back = returnFocus.current;
@@ -53,7 +78,7 @@ export function LineageDrawer({
     }
   };
 
-  return (
+  return createPortal(
     <div className="fixed inset-0 z-20">
       <div
         className="absolute inset-0 bg-overlay motion-safe:animate-fade-in"
@@ -76,6 +101,7 @@ export function LineageDrawer({
         </div>
         {children}
       </div>
-    </div>
+    </div>,
+    host,
   );
 }

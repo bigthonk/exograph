@@ -25,6 +25,7 @@ import {
 import { SESSION } from '../test/fixtures';
 import { ThemeProvider } from '../theme/theme';
 import { setViewportWidth } from './viewport';
+import { REASON_AS_OF } from './gate';
 import { INDEX_POLL_MS, INDEX_WAIT_MS } from './NoteInspector';
 
 const written = vi.hoisted(() => ({ request: undefined as ComposerProps['request'] | undefined }));
@@ -176,6 +177,43 @@ describe('after an append', () => {
     expect(new URLSearchParams(router.state.location.search).get('line')).toBe('eeeeeeeeeeee');
     expect(within(list).getAllByRole('option')).toHaveLength(6);
     expect(within(list).getAllByRole('option', { selected: true })).toHaveLength(1);
+  });
+
+  it('follows the selected line at a past day, not the provisional row it hides', async () => {
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+    const { router } = setup(100);
+    const list = await screen.findByRole('listbox', { name: 'Lines of Refund window' });
+    await user.click(screen.getByRole('button', { name: /^Supersede/ }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Append' }));
+    const pendingRow = (await screen.findByText('Appended (indexing…)')).closest('[role="option"]');
+    expect(list).toHaveAttribute('aria-activedescendant', pendingRow?.id);
+    // The scrubber keeps the line in the address: a day that shows the replaced line.
+    const here = `/inspect?vault=${encodeURIComponent(VAULT)}&note=${encodeURIComponent(NOTE)}&line=7eb7bae91f7a`;
+    await act(async () => {
+      await router.navigate(`${here}&as_of=2026-11-25`);
+    });
+    const option = list.querySelector('[data-line-id="7eb7bae91f7a"]');
+    expect(option).not.toBeNull();
+    expect(within(list).getAllByRole('option', { selected: true })).toEqual([option]);
+    expect(list).toHaveAttribute('aria-activedescendant', option?.id);
+    const lineage = screen.getByRole('complementary', { name: 'Lineage' });
+    expect(within(lineage).getByRole('heading', { name: 'Line 7eb7bae91f7a' })).toBeInTheDocument();
+    expect(within(lineage).queryByText(/waits for the index/)).toBeNull();
+    // The actions describe that line, off for the day.
+    const supersede = screen.getByRole('button', { name: /^Supersede/ });
+    expect(supersede).toHaveAttribute('aria-disabled', 'true');
+    expect(supersede).toHaveAccessibleDescription(REASON_AS_OF);
+    expect(screen.getByRole('button', { name: /^Endorse/ })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+    // Back at Now, the provisional row has the focus again.
+    await act(async () => {
+      await router.navigate(here);
+    });
+    const again = screen.getByText('Appended (indexing…)').closest('[role="option"]');
+    expect(list).toHaveAttribute('aria-activedescendant', again?.id);
+    expect(within(list).getAllByRole('option', { selected: true })).toEqual([again]);
   });
 
   it('catches up at a past day too, and shows no pending rows there', async () => {

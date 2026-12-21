@@ -568,173 +568,170 @@ export function NoteInspector({
 
   return (
     <div className="flex flex-col">
-      {/* Behind the drawer, the page can be neither reached nor read (spec 11). */}
-      <div className="flex flex-col" inert={drawerShown}>
-        {badDate}
-        {asOf ? (
-          <div
-            role="status"
-            className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning bg-warning-soft px-4 py-3 text-md text-fg"
-          >
-            <span>
-              Viewing lines valid on <span className="font-medium tabular-nums">{asOf}</span>. Edges
-              are current. Writes are off.
-            </span>
-            <Button variant="secondary" className="h-8" onClick={() => setAsOf(undefined)}>
-              Return to Now
-            </Button>
-          </div>
-        ) : null}
-        {query.error ? (
-          <div className="mb-4">
-            <ErrorState error={query.error} onRetry={query.reload} />
-          </div>
-        ) : null}
-
-        <div className="grid min-w-0 items-start gap-6 min-[1100px]:grid-cols-[minmax(0,1fr)_minmax(360px,440px)]">
-          {/* The note */}
-          <section
-            aria-labelledby="inspector-note-title"
-            className="min-w-0 rounded-lg border border-line bg-surface shadow-sm"
-          >
-            <header className="flex flex-wrap items-start justify-between gap-4 border-b border-line p-4">
-              <div className="min-w-0">
-                <h2 id="inspector-note-title" className="text-lg break-words text-fg">
-                  {note.title}
-                </h2>
-                <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-fg-muted">
-                  {note.vault ? <span className="font-medium text-fg">{note.vault}</span> : null}
-                  <span className="font-mono text-mono break-all">{note.path}</span>
-                  <span className="font-mono text-mono" title={note.checksum}>
-                    {shortChecksum(note.checksum)}
-                  </span>
-                </p>
-                <p className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-sm text-fg-muted tabular-nums">
-                  <span>{counts.lines === 1 ? '1 line' : `${String(counts.lines)} lines`}</span>
-                  {counts.relations > 0 ? (
-                    <span>
-                      {counts.relations === 1
-                        ? '1 relation'
-                        : `${String(counts.relations)} relations`}
-                    </span>
-                  ) : null}
-                  {counts.stated > 0 ? (
-                    <span className="text-prov-stated">{counts.stated} stated</span>
-                  ) : null}
-                  {counts.inferred > 0 ? (
-                    <span className="text-prov-inferred">{counts.inferred} inferred</span>
-                  ) : null}
-                  {counts.hunch > 0 ? (
-                    <span className="text-prov-hunch">{counts.hunch} hunch</span>
-                  ) : null}
-                  {counts.defects > 0 ? (
-                    <span className="text-warning">
-                      {counts.defects === 1 ? '1 defect' : `${String(counts.defects)} defects`}
-                    </span>
-                  ) : null}
-                </p>
-              </div>
-              {!wide && current ? (
-                <Button variant="secondary" onClick={openDrawer}>
-                  Lineage of line {current.line.loc.line_id ?? current.number}
-                </Button>
-              ) : null}
-              {gate.open || !gate.hidden ? (
-                <div className="flex flex-col items-end gap-2">
-                  <ActionButton
-                    gate={gate}
-                    label="New observation"
-                    shortcut="n"
-                    reasonId={`${reasonId}-note`}
-                    onClick={() => {
-                      openComposer('new');
-                    }}
-                  />
-                  <GateReason gate={gate} id={`${reasonId}-note`} />
-                </div>
-              ) : null}
-            </header>
-
-            <div className="p-3">
-              {rows.length === 0 && provisional.length === 0 ? (
-                <EmptyState icon={<InspectorIcon size={22} />} title="No lines here">
-                  {asOf
-                    ? `No line of this note is valid on ${asOf}.`
-                    : 'This note has no observation or relation lines yet.'}
-                </EmptyState>
-              ) : (
-                <LineList
-                  onClear={clearSelection}
-                  clearable={hasSelection}
-                  onOpen={wide ? undefined : openDrawer}
-                  listRef={listRef}
-                  title={note.title}
-                  rows={rows}
-                  selected={selected?.number}
-                  onSelect={select}
-                  provisional={provisional}
-                  activeProvisional={focusedProvisional}
-                  supersedingFor={supersedingFor}
-                  asOf={asOf}
-                  startOf={startOf}
-                />
-              )}
-              {pending?.timedOut ? (
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-line bg-surface-2 px-4 py-3 text-md text-fg-muted">
-                  <span>
-                    The index has not listed the new line yet. It is written; it will appear once
-                    indexed.
-                  </span>
-                  <Button
-                    variant="secondary"
-                    onClick={() => {
-                      setPending((p) => (p ? { ...p, timedOut: false } : p));
-                      query.reload();
-                    }}
-                  >
-                    Retry
-                  </Button>
-                </div>
-              ) : null}
-              {query.continuing ? (
-                <div className="mt-3 flex items-center justify-between gap-3 text-md text-fg-muted">
-                  <LoadingState label="Loading more of the note" lines={1} />
-                  <Button variant="ghost" onClick={query.stop}>
-                    Stop
-                  </Button>
-                </div>
-              ) : null}
-              {query.paused ? (
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-line bg-surface-2 px-4 py-3 text-md text-fg-muted">
-                  <span className="tabular-nums">
-                    The note goes on from line {query.paused.next[0]}.
-                  </span>
-                  <Button variant="secondary" onClick={query.resume}>
-                    Load the rest
-                  </Button>
-                </div>
-              ) : null}
-            </div>
-          </section>
-
-          {/* The lineage of the selected line: beside the note from 1100px. */}
-          {wide ? (
-            <aside
-              aria-label="Lineage"
-              className={`min-w-0 rounded-lg border border-line bg-surface p-4 shadow-sm min-[1100px]:sticky min-[1100px]:top-6 min-[1100px]:overflow-y-auto ${
-                // It stops above the bar, below the banner of a past day when there is one.
-                asOf || badAsOf
-                  ? 'min-[1100px]:max-h-[calc(100dvh-336px)]'
-                  : 'min-[1100px]:max-h-[calc(100dvh-248px)]'
-              }`}
-            >
-              {lineage}
-            </aside>
-          ) : null}
+      {badDate}
+      {asOf ? (
+        <div
+          role="status"
+          className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning bg-warning-soft px-4 py-3 text-md text-fg"
+        >
+          <span>
+            Viewing lines valid on <span className="font-medium tabular-nums">{asOf}</span>. Edges
+            are current. Writes are off.
+          </span>
+          <Button variant="secondary" className="h-8" onClick={() => setAsOf(undefined)}>
+            Return to Now
+          </Button>
         </div>
+      ) : null}
+      {query.error ? (
+        <div className="mb-4">
+          <ErrorState error={query.error} onRetry={query.reload} />
+        </div>
+      ) : null}
 
-        {bar}
+      <div className="grid min-w-0 items-start gap-6 min-[1100px]:grid-cols-[minmax(0,1fr)_minmax(360px,440px)]">
+        {/* The note */}
+        <section
+          aria-labelledby="inspector-note-title"
+          className="min-w-0 rounded-lg border border-line bg-surface shadow-sm"
+        >
+          <header className="flex flex-wrap items-start justify-between gap-4 border-b border-line p-4">
+            <div className="min-w-0">
+              <h2 id="inspector-note-title" className="text-lg break-words text-fg">
+                {note.title}
+              </h2>
+              <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-fg-muted">
+                {note.vault ? <span className="font-medium text-fg">{note.vault}</span> : null}
+                <span className="font-mono text-mono break-all">{note.path}</span>
+                <span className="font-mono text-mono" title={note.checksum}>
+                  {shortChecksum(note.checksum)}
+                </span>
+              </p>
+              <p className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-sm text-fg-muted tabular-nums">
+                <span>{counts.lines === 1 ? '1 line' : `${String(counts.lines)} lines`}</span>
+                {counts.relations > 0 ? (
+                  <span>
+                    {counts.relations === 1
+                      ? '1 relation'
+                      : `${String(counts.relations)} relations`}
+                  </span>
+                ) : null}
+                {counts.stated > 0 ? (
+                  <span className="text-prov-stated">{counts.stated} stated</span>
+                ) : null}
+                {counts.inferred > 0 ? (
+                  <span className="text-prov-inferred">{counts.inferred} inferred</span>
+                ) : null}
+                {counts.hunch > 0 ? (
+                  <span className="text-prov-hunch">{counts.hunch} hunch</span>
+                ) : null}
+                {counts.defects > 0 ? (
+                  <span className="text-warning">
+                    {counts.defects === 1 ? '1 defect' : `${String(counts.defects)} defects`}
+                  </span>
+                ) : null}
+              </p>
+            </div>
+            {!wide && current ? (
+              <Button variant="secondary" onClick={openDrawer}>
+                Lineage of line {current.line.loc.line_id ?? current.number}
+              </Button>
+            ) : null}
+            {gate.open || !gate.hidden ? (
+              <div className="flex flex-col items-end gap-2">
+                <ActionButton
+                  gate={gate}
+                  label="New observation"
+                  shortcut="n"
+                  reasonId={`${reasonId}-note`}
+                  onClick={() => {
+                    openComposer('new');
+                  }}
+                />
+                <GateReason gate={gate} id={`${reasonId}-note`} />
+              </div>
+            ) : null}
+          </header>
+
+          <div className="p-3">
+            {rows.length === 0 && provisional.length === 0 ? (
+              <EmptyState icon={<InspectorIcon size={22} />} title="No lines here">
+                {asOf
+                  ? `No line of this note is valid on ${asOf}.`
+                  : 'This note has no observation or relation lines yet.'}
+              </EmptyState>
+            ) : (
+              <LineList
+                onClear={clearSelection}
+                clearable={hasSelection}
+                onOpen={wide ? undefined : openDrawer}
+                listRef={listRef}
+                title={note.title}
+                rows={rows}
+                selected={selected?.number}
+                onSelect={select}
+                provisional={provisional}
+                activeProvisional={focusedProvisional}
+                supersedingFor={supersedingFor}
+                asOf={asOf}
+                startOf={startOf}
+              />
+            )}
+            {pending?.timedOut ? (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-line bg-surface-2 px-4 py-3 text-md text-fg-muted">
+                <span>
+                  The index has not listed the new line yet. It is written; it will appear once
+                  indexed.
+                </span>
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    setPending((p) => (p ? { ...p, timedOut: false } : p));
+                    query.reload();
+                  }}
+                >
+                  Retry
+                </Button>
+              </div>
+            ) : null}
+            {query.continuing ? (
+              <div className="mt-3 flex items-center justify-between gap-3 text-md text-fg-muted">
+                <LoadingState label="Loading more of the note" lines={1} />
+                <Button variant="ghost" onClick={query.stop}>
+                  Stop
+                </Button>
+              </div>
+            ) : null}
+            {query.paused ? (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-line bg-surface-2 px-4 py-3 text-md text-fg-muted">
+                <span className="tabular-nums">
+                  The note goes on from line {query.paused.next[0]}.
+                </span>
+                <Button variant="secondary" onClick={query.resume}>
+                  Load the rest
+                </Button>
+              </div>
+            ) : null}
+          </div>
+        </section>
+
+        {/* The lineage of the selected line: beside the note from 1100px. */}
+        {wide ? (
+          <aside
+            aria-label="Lineage"
+            className={`min-w-0 rounded-lg border border-line bg-surface p-4 shadow-sm min-[1100px]:sticky min-[1100px]:top-6 min-[1100px]:overflow-y-auto ${
+              // It stops above the bar, below the banner of a past day when there is one.
+              asOf || badAsOf
+                ? 'min-[1100px]:max-h-[calc(100dvh-336px)]'
+                : 'min-[1100px]:max-h-[calc(100dvh-248px)]'
+            }`}
+          >
+            {lineage}
+          </aside>
+        ) : null}
       </div>
+
+      {bar}
 
       {drawerShown ? (
         <LineageDrawer onClose={closeDrawer} returnFocus={drawerOpener}>
