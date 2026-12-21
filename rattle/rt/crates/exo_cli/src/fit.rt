@@ -31,7 +31,9 @@ const SHORTEN_ROUNDS: usize = 4;
 pub const MAX_DEPTH: usize = 128;
 
 #[total]
-fn json_len(value: &Value) -> usize {
+fn json_len(value: &Value) -> usize
+    ensures { specs.PrintsIn value.now result }
+{
     exo_json_rt::to_vec(value).len()
 }
 
@@ -465,7 +467,14 @@ fn shorten(value: &mut Value, keep: usize, wanted: bool, which: Strings, depth: 
 /// [`fit_answer`] at the contract's cap, then the check of what is left: an answer that
 /// is over even with its text and lists cut is not served. `Err` holds the size.
 #[total]
-pub fn fit_or_size(answer: &mut Value) -> Result<(), usize> {
+pub fn fit_or_size(answer: &mut Value) -> Result<(), usize>
+    ensures {
+        elim result [
+          | Ok _ ↦ specs.FitsCap answer.new
+          | Err size ↦ specs.PrintsIn answer.new size
+        ]
+    }
+{
     fit_answer(answer, ANSWER_MAX_BYTES);
     let size = json_len(answer);
     if size > ANSWER_MAX_BYTES { Err(size) } else { Ok(()) }

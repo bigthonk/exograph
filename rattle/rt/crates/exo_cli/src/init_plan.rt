@@ -96,13 +96,22 @@ pub fn choose_person(people: &[String], name: &Option<String>, login: &Option<St
 /// The names under `[people]`, for the message that asks for `--name`: `a, b`, or
 /// `no person` when there are none.
 #[total]
-pub fn people_names(people: &[String]) -> String {
+pub fn people_names(people: &[String]) -> String
+    ensures { result ≡ specs.people_names people.now }
+{
     let mut names = String::new();
-    for person in people {
-        if !names.is_empty() {
-            names.push_str(", ");
+    let mut rest = people;
+    'names: loop {
+        match rest.split_first() {
+            Some((person, next)) => {
+                if !names.is_empty() {
+                    names.push_str(", ");
+                }
+                names.push_str(person);
+                rest = next;
+            }
+            None => break 'names,
         }
-        names.push_str(person);
     }
     if names.is_empty() {
         names.push_str("no person");
@@ -188,7 +197,9 @@ pub struct InitReport {
 
 /// A client's label, padded to 15 columns as the twin's `{:<15}`.
 #[total]
-fn column(client: Client) -> &'static str {
+fn column(client: Client) -> &'static str
+    ensures { result.now ≡ specs.column client }
+{
     match client {
         Client::ClaudeCode => "Claude Code    ",
         Client::ClaudeDesktop => "Claude Desktop ",
@@ -199,59 +210,220 @@ fn column(client: Client) -> &'static str {
 
 /// Appends `n` in decimal.
 #[total]
-pub(crate) fn push_decimal(out: &mut String, n: usize) {
-    let mut digits: Vec<u8> = Vec::new();
-    let mut rest = n;
-    'digits: loop {
-        digits.push((rest % 10) as u8);
-        rest = rest / 10;
-        if rest == 0 {
-            break 'digits;
-        }
-    }
-    let mut k = digits.len();
-    'emit: while k > 0 {
-        k -= 1;
-        out.push(char::from(b'0' + digits[k] % 10));
-    }
+pub(crate) fn push_decimal(out: &mut String, n: usize)
+    ensures { out.new ≡ out.old ++ specs.decimal n }
+{
+    crate::serde_text::push_usize(out, n);
 }
 
-/// Appends one client's line, and returns whether the client has the server now.
+/// What `init` says of one client, after its label.
 #[total]
-fn push_row(out: &mut String, row: &ClientRow, named: bool) -> bool {
-    out.push_str("  ");
-    out.push_str(column(row.client));
-    out.push(' ');
-    let mut has_server = false;
-    match &row.outcome {
+fn outcome_text(named: bool, by_hand: &str, outcome: &Outcome) -> String
+    ensures { result ≡ specs.outcome_text named by_hand.now outcome.now }
+{
+    match outcome {
         Outcome::Registered(at) => {
-            has_server = true;
-            out.push_str("registered (");
+            let mut out = String::from("registered (");
             out.push_str(at);
             out.push(')');
+            return out;
         }
         Outcome::AlreadyThere(at) => {
-            has_server = true;
-            out.push_str("already has a server named exograph, left as it is (");
+            let mut out = String::from("already has a server named exograph, left as it is (");
             out.push_str(at);
             out.push(')');
+            return out;
         }
         Outcome::NotFound => {
             if named {
-                out.push_str("not found on this machine");
-            } else {
-                out.push_str("not installed");
+                return String::from("not found on this machine");
             }
+            return String::from("not installed");
         }
         Outcome::Failed(why) => {
-            out.push_str("not registered: ");
+            let mut out = String::from("not registered: ");
             out.push_str(why);
-            out.push_str("\n      To add it by hand, have it run: ");
-            out.push_str(&row.by_hand);
+            out.push('\n');
+            out.push_str("      To add it by hand, have it run: ");
+            out.push_str(by_hand);
+            return out;
         }
     }
+}
+
+/// One client's line.
+#[total]
+fn row_line(row: &ClientRow, named: bool) -> String
+    ensures { result ≡ specs.row_text named row.now }
+{
+    let mut out = String::from("  ");
+    out.push_str(column(row.client));
+    out.push(' ');
+    out.push_str(outcome_text(named, row.by_hand.as_str(), &row.outcome).as_str());
     out.push('\n');
-    has_server
+    out
+}
+
+/// Appends one client's line.
+#[total]
+fn push_row(out: &mut String, row: &ClientRow, named: bool)
+    ensures { out.new ≡ out.old ++ specs.row_text named row.now }
+{
+    out.push_str(row_line(row, named).as_str());
+}
+
+/// One line for each row.
+#[total]
+fn rows_text(rows: &[ClientRow], named: bool) -> String
+    ensures { result ≡ specs.rows_onto [] named rows.now }
+{
+    let mut out = String::new();
+    let mut rest = rows;
+    'rows: loop {
+        match rest.split_first() {
+            Some((row, next)) => {
+                push_row(&mut out, row, named);
+                rest = next;
+            }
+            None => break 'rows,
+        }
+    }
+    out
+}
+
+/// Whether the client has the server after `init`.
+#[total]
+fn has_server(outcome: &Outcome) -> bool
+    ensures { result ≡ specs.has_server outcome.now }
+{
+    match outcome {
+        Outcome::Registered(_) => true,
+        Outcome::AlreadyThere(_) => true,
+        Outcome::NotFound => false,
+        Outcome::Failed(_) => false,
+    }
+}
+
+/// Whether some client has the server after `init`.
+#[total]
+fn has_any_server(rows: &[ClientRow]) -> bool
+    ensures { result ≡ specs.any_server rows.now }
+{
+    let mut rest = rows;
+    'rows: loop {
+        match rest.split_first() {
+            Some((row, next)) => {
+                if has_server(&row.outcome) {
+                    return true;
+                }
+                rest = next;
+            }
+            None => return false,
+        }
+    }
+}
+
+/// The first line of the report.
+#[total]
+fn report_head(made: bool, root: &str, person: &str) -> String
+    ensures { result ≡ specs.report_head made root.now person.now }
+{
+    if made {
+        let mut out = String::from("Made a root at ");
+        out.push_str(root);
+        out.push_str(", with you as person:");
+        out.push_str(person);
+        out.push('.');
+        out.push('\n');
+        return out;
+    }
+    let mut out = String::from("Using the root at ");
+    out.push_str(root);
+    out.push_str(" as person:");
+    out.push_str(person);
+    out.push_str("; its exograph.toml is unchanged.");
+    out.push('\n');
+    out
+}
+
+/// The heading of the client lines, when there are any.
+#[total]
+fn clients_head(rows: &[ClientRow]) -> String
+    ensures { result ≡ specs.clients_head rows.now }
+{
+    match rows.split_first() {
+        None => String::new(),
+        Some(_) => {
+            let mut out = String::new();
+            out.push('\n');
+            out.push_str("Clients:");
+            out.push('\n');
+            out
+        }
+    }
+}
+
+/// What a client does next: restart, or connect by hand when none has the server.
+#[total]
+fn report_end(any_server: bool, connect: &str) -> String
+    ensures { result ≡ specs.report_end any_server connect.now }
+{
+    if any_server {
+        let mut out = String::new();
+        out.push('\n');
+        out.push_str("Restart a client to load the server, then ask it to remember something.");
+        out.push('\n');
+        return out;
+    }
+    let mut out = String::new();
+    out.push('\n');
+    out.push_str("No client was registered. A client connects by running this, with its own agent");
+    out.push('\n');
+    out.push('(');
+    out.push_str(client_names().as_str());
+    out.push_str(") after --as:");
+    out.push('\n');
+    out.push_str("  ");
+    out.push_str(connect);
+    out.push('\n');
+    out
+}
+
+#[total]
+fn repos_noun(repos: usize) -> &'static str
+    ensures { result.now ≡ specs.repos_noun repos }
+{
+    if repos == 1 {
+        return " repository";
+    }
+    " repositories"
+}
+
+/// The line on the repositories a new root lists.
+#[total]
+fn repos_count(repos: usize) -> String
+    ensures { result ≡ specs.repos_count repos }
+{
+    let mut out = String::from("A running server clones and indexes the ");
+    push_decimal(&mut out, repos);
+    out.push_str(repos_noun(repos));
+    out.push_str(" in the background; `exograph sync` does it now.");
+    out.push('\n');
+    out
+}
+
+/// The repositories line, only for a root this run made with some repositories.
+#[total]
+fn repos_line(made: bool, repos: usize) -> String
+    ensures { result ≡ specs.repos_line made repos }
+{
+    if !made {
+        return String::new();
+    }
+    if repos == 0 {
+        return String::new();
+    }
+    repos_count(repos)
 }
 
 /// The report of `init`. `made` is whether this run wrote the `exograph.toml`,
@@ -269,57 +441,25 @@ pub fn report(
     connect: &str,
     repos: usize,
 ) -> InitReport
-    ensures { result.failed ≡ specs.rows_fail named rows.now }
+    ensures {
+        (result.text ≡ specs.report_text made root.now person.now named rows.now connect.now repos)
+          × (result.failed ≡ specs.rows_fail named rows.now)
+    }
 {
-    let mut out = String::new();
-    if made {
-        out.push_str("Made a root at ");
-        out.push_str(root);
-        out.push_str(", with you as person:");
-        out.push_str(person);
-        out.push_str(".\n");
-    } else {
-        out.push_str("Using the root at ");
-        out.push_str(root);
-        out.push_str(" as person:");
-        out.push_str(person);
-        out.push_str("; its exograph.toml is unchanged.\n");
-    }
-    if !rows.is_empty() {
-        out.push_str("\nClients:\n");
-    }
-    let mut any_server = false;
-    for row in rows {
-        if push_row(&mut out, row, named) {
-            any_server = true;
-        }
-    }
-    if any_server {
-        out.push_str("\nRestart a client to load the server, then ask it to remember something.\n");
-    } else {
-        out.push_str("\nNo client was registered. A client connects by running this, with its own agent\n(");
-        out.push_str(&client_names());
-        out.push_str(") after --as:\n  ");
-        out.push_str(connect);
-        out.push('\n');
-    }
-    if made && repos > 0 {
-        out.push_str("A running server clones and indexes the ");
-        push_decimal(&mut out, repos);
-        if repos == 1 {
-            out.push_str(" repository");
-        } else {
-            out.push_str(" repositories");
-        }
-        out.push_str(" in the background; `exograph sync` does it now.\n");
-    }
+    let mut out = report_head(made, root, person);
+    out.push_str(clients_head(rows).as_str());
+    out.push_str(rows_text(rows, named).as_str());
+    out.push_str(report_end(has_any_server(rows), connect).as_str());
+    out.push_str(repos_line(made, repos).as_str());
     InitReport { text: out, failed: rows_fail(rows, named) }
 }
 
 /// `--root` names a directory without an `exograph.toml`. `dir` is the directory as
 /// the twin displays it.
 #[total]
-pub fn no_root_message(dir: &str) -> String {
+pub fn no_root_message(dir: &str) -> String
+    ensures { result ≡ specs.no_root_message dir.now }
+{
     let mut out = String::from(dir);
     out.push_str(" has no exograph.toml: run `exograph init` to make a root there, or give --root <dir>");
     out
@@ -327,7 +467,9 @@ pub fn no_root_message(dir: &str) -> String {
 
 /// `--name` that is not a name.
 #[total]
-pub fn not_a_name(name: &str) -> String {
+pub fn not_a_name(name: &str) -> String
+    ensures { result ≡ specs.not_a_name name.now }
+{
     let mut out = quote_debug(name);
     out.push_str(" is not a name: a lowercase letter or digit, then letters, digits or '-'");
     out
@@ -339,7 +481,9 @@ pub const NO_LOGIN_NAME: &str = "no name could be made from your login name; giv
 /// `--name` names a person the root does not list. `config` is the root's
 /// `exograph.toml` as the twin displays it.
 #[total]
-pub fn not_listed(config: &str, name: &str) -> String {
+pub fn not_listed(config: &str, name: &str) -> String
+    ensures { result ≡ specs.not_listed config.now name.now }
+{
     let mut out = String::from(config);
     out.push_str(" has no [people.");
     out.push_str(name);
@@ -349,7 +493,9 @@ pub fn not_listed(config: &str, name: &str) -> String {
 
 /// No `--name`, and the root does not say which of its people runs `init`.
 #[total]
-pub fn say_which_person(config: &str, people: &[String]) -> String {
+pub fn say_which_person(config: &str, people: &[String]) -> String
+    ensures { result ≡ specs.say_which_person config.now people.now }
+{
     let mut out = String::from("say which person you are with --name: ");
     out.push_str(config);
     out.push_str(" names ");
@@ -359,7 +505,9 @@ pub fn say_which_person(config: &str, people: &[String]) -> String {
 
 /// A new root's text could not be written for the person named.
 #[total]
-pub fn give_another_name(why: &str) -> String {
+pub fn give_another_name(why: &str) -> String
+    ensures { result ≡ specs.give_another_name why.now }
+{
     let mut out = String::from(why);
     out.push_str("; give another --name");
     out
@@ -367,7 +515,9 @@ pub fn give_another_name(why: &str) -> String {
 
 /// `--org` or `--repo` on a root that exists.
 #[total]
-pub fn exists_already(config: &str) -> String {
+pub fn exists_already(config: &str) -> String
+    ensures { result ≡ specs.exists_already config.now }
+{
     let mut out = String::from(config);
     out.push_str(" exists already, and --org and --repo only shape a new root: edit the file instead");
     out
@@ -375,16 +525,24 @@ pub fn exists_already(config: &str) -> String {
 
 /// The root does not let `agent` act for `person`, so the client is not registered.
 #[total]
-pub fn may_not_act(agent: &str, person: &str, why: &str) -> String {
+pub fn may_not_act(agent: &str, person: &str, why: &str) -> String
+    ensures { result ≡ specs.may_not_act agent.now person.now why.now }
+{
     let mut out = String::from("exograph.toml does not let agent:");
     out.push_str(agent);
     out.push_str(" act for person:");
     out.push_str(person);
     out.push_str(" (");
     out.push_str(why);
-    out.push_str("); add\n      [agents.");
+    out.push_str("); add");
+    out.push('\n');
+    out.push_str("      [agents.");
     out.push_str(agent);
-    out.push_str("]\n      owner = \"person:");
+    out.push(']');
+    out.push('\n');
+    out.push_str("      owner = ");
+    out.push('"');
+    out.push_str("person:");
     out.push_str(person);
     out.push('"');
     out

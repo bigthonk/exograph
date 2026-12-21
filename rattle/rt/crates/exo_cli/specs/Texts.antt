@@ -1,0 +1,241 @@
+-- The messages and lines the commands give, as the twin's `format!` strings write them
+-- (rust/crates/exo_cli/src/{run,init,serve,status,tools,clients}.rs). Each is the
+-- literal text of the twin's format string with its arguments put in.
+
+from Rattle.exo_cli_rt.specs.Parse use Text, client_names
+from Rattle.exo_cli_rt.types use
+    AlreadyThere, ClaudeCode, ClaudeDesktop, Codex, Cursor, Failed, NotFound, Registered, clients-Client,
+    clients-Outcome, init_plan-ClientRow
+from RattleGenerated.Prelude use Bool, cond, eqb, false, true
+from Rattle.exo_cli_rt.specs.Quote use quote_debug
+from Rattle.core.specs.Numbers.Decimal use of_natural as decimal
+from RattleGenerated.Prelude use List, [], ℕ, ◌++◌, ◌∷◌
+from text.TextBytes use bytes
+
+-- A line end, `\n`.
+abbrev pub nl : Text
+nl = 10 ∷ []
+
+-- A double quote, `"`.
+abbrev pub dq : Text
+dq = 34 ∷ []
+
+-- `exograph: `, the start of every line on standard error and in a server's log.
+abbrev pub log_prefix : Text
+log_prefix = bytes "exograph: "
+
+-- ---- run.rs
+
+abbrev pub cannot_start : Text → Text → Text
+cannot_start who why = bytes "cannot start as " ++ who ++ bytes ": " ++ why
+
+abbrev pub agent_identity : Text → Text
+agent_identity name = bytes "agent:" ++ name
+
+abbrev pub person_identity : Text → Text
+person_identity name = bytes "person:" ++ name
+
+abbrev pub usage_error : Text → Text → Text
+usage_error message usage = log_prefix ++ message ++ nl ++ nl ++ usage
+
+abbrev pub error_line : Text → Text
+error_line message = log_prefix ++ message ++ nl
+
+abbrev pub skipped_line : Text → Text
+skipped_line what = log_prefix ++ bytes "skipped: " ++ what ++ nl
+
+abbrev pub output_failed_line : Text → Text
+output_failed_line why = log_prefix ++ bytes "could not write the output: " ++ why ++ nl
+
+abbrev pub version_line : Text
+version_line = bytes "exograph 0.1.0" ++ nl
+
+abbrev pub too_far : Text → Text
+too_far text = quote_debug text ++ bytes " is too far away"
+
+abbrev pub not_json : Text → Text
+not_json why = bytes "not valid JSON: " ++ why
+
+-- ---- init.rs
+
+-- The names under `[people]` joined by `, `, as the twin's loop joins them: the
+-- separator only after a non-empty text.
+abbrev pub comma_after : Text → Text
+comma_after [] = []
+comma_after (_ ∷ _) = bytes ", "
+
+abbrev pub names_onto : Text → List Text → Text
+names_onto acc [] = acc
+names_onto acc (name ∷ rest) = names_onto (acc ++ comma_after acc ++ name) rest
+
+abbrev pub or_no_person : Text → Text
+or_no_person [] = bytes "no person"
+or_no_person (b ∷ rest) = b ∷ rest
+
+abbrev pub people_names : List Text → Text
+people_names people = or_no_person (names_onto [] people)
+
+-- The report of `init` (the twin's `init::report`).
+
+-- A client's label, padded to 15 columns as `{:<15}` pads it.
+abbrev pub column : clients-Client → Text
+column ClaudeCode = bytes "Claude Code    "
+column ClaudeDesktop = bytes "Claude Desktop "
+column Cursor = bytes "Cursor         "
+column Codex = bytes "Codex          "
+
+abbrev pub outcome_text : Bool → Text → clients-Outcome → Text
+outcome_text _ _ (Registered at) = bytes "registered (" ++ at ++ bytes ")"
+outcome_text _ _ (AlreadyThere at) = bytes "already has a server named exograph, left as it is (" ++ at ++ bytes ")"
+outcome_text named _ NotFound = cond named (bytes "not found on this machine") (bytes "not installed")
+outcome_text _ by_hand (Failed why) =
+    bytes "not registered: " ++ why ++ nl ++ bytes "      To add it by hand, have it run: " ++ by_hand
+
+abbrev pub row_text : Bool → init_plan-ClientRow → Text
+row_text named row = bytes "  " ++ column row.client ++ bytes " " ++ outcome_text named row.by_hand row.outcome ++ nl
+
+-- Whether the client has the server after `init`.
+abbrev pub has_server : clients-Outcome → Bool
+has_server (Registered _) = true
+has_server (AlreadyThere _) = true
+has_server NotFound = false
+has_server (Failed _) = false
+
+abbrev pub any_server : List init_plan-ClientRow → Bool
+any_server [] = false
+any_server (row ∷ rest) = cond (has_server row.outcome) true (any_server rest)
+
+-- `acc`, then one line for each row.
+abbrev pub rows_onto : Text → Bool → List init_plan-ClientRow → Text
+rows_onto acc _ [] = acc
+rows_onto acc named (row ∷ rest) = rows_onto (acc ++ row_text named row) named rest
+
+abbrev pub report_head : Bool → Text → Text → Text
+report_head true root person =
+    bytes "Made a root at " ++ root ++ bytes ", with you as person:" ++ person ++ bytes "." ++ nl
+report_head false root person =
+    bytes "Using the root at " ++ root ++ bytes " as person:" ++ person ++ bytes "; its exograph.toml is unchanged." ++ nl
+
+abbrev pub clients_head : List init_plan-ClientRow → Text
+clients_head [] = []
+clients_head (_ ∷ _) = nl ++ bytes "Clients:" ++ nl
+
+abbrev pub report_end : Bool → Text → Text
+report_end true _ = nl ++ bytes "Restart a client to load the server, then ask it to remember something." ++ nl
+report_end false connect =
+    nl ++ bytes "No client was registered. A client connects by running this, with its own agent" ++ nl
+      ++ bytes "(" ++ client_names ++ bytes ") after --as:" ++ nl ++ bytes "  " ++ connect ++ nl
+
+abbrev pub repos_noun : ℕ → Text
+repos_noun repos = cond (eqb repos 1) (bytes " repository") (bytes " repositories")
+
+abbrev pub repos_count : ℕ → Text
+repos_count repos =
+    bytes "A running server clones and indexes the " ++ decimal repos ++ repos_noun repos
+      ++ bytes " in the background; `exograph sync` does it now." ++ nl
+
+abbrev pub repos_line : Bool → ℕ → Text
+repos_line false _ = []
+repos_line true repos = cond (eqb repos 0) [] (repos_count repos)
+
+abbrev pub report_text : Bool → Text → Text → Bool → List init_plan-ClientRow → Text → ℕ → Text
+report_text made root person named rows connect repos =
+    report_head made root person ++ clients_head rows ++ rows_onto [] named rows
+      ++ report_end (any_server rows) connect ++ repos_line made repos
+
+abbrev pub no_root_message : Text → Text
+no_root_message dir =
+    dir ++ bytes " has no exograph.toml: run `exograph init` to make a root there, or give --root <dir>"
+
+abbrev pub not_a_name : Text → Text
+not_a_name name =
+    quote_debug name ++ bytes " is not a name: a lowercase letter or digit, then letters, digits or '-'"
+
+abbrev pub not_listed : Text → Text → Text
+not_listed config name = config ++ bytes " has no [people." ++ name ++ bytes "]"
+
+abbrev pub say_which_person : Text → List Text → Text
+say_which_person config people =
+    bytes "say which person you are with --name: " ++ config ++ bytes " names " ++ people_names people
+
+abbrev pub give_another_name : Text → Text
+give_another_name why = why ++ bytes "; give another --name"
+
+abbrev pub exists_already : Text → Text
+exists_already config =
+    config ++ bytes " exists already, and --org and --repo only shape a new root: edit the file instead"
+
+abbrev pub may_not_act : Text → Text → Text → Text
+may_not_act agent person why =
+    bytes "exograph.toml does not let agent:" ++ agent ++ bytes " act for person:" ++ person
+      ++ bytes " (" ++ why ++ bytes "); add" ++ nl ++ bytes "      [agents." ++ agent ++ bytes "]" ++ nl
+      ++ bytes "      owner = " ++ dq ++ bytes "person:" ++ person ++ dq
+
+-- ---- serve.rs and tools.rs
+
+abbrev pub log_line : Text → Text
+log_line text = log_prefix ++ text ++ nl
+
+abbrev pub serving_line : Text → Text → Text
+serving_line root role = bytes "serving " ++ root ++ bytes " as " ++ role ++ nl
+
+abbrev pub not_built_message : Text → Text
+not_built_message name =
+    bytes "the " ++ name
+      ++ bytes " tool is not built into this exograph binary yet: this build answers status and nothing else"
+
+-- The cap is `fit::ANSWER_MAX_BYTES`, 262144.
+abbrev pub too_big_message : ℕ → Text
+too_big_message size =
+    bytes "the answer is " ++ decimal size
+      ++ bytes " bytes of JSON even with its text and lists cut, more than the " ++ decimal 262144
+      ++ bytes " an answer holds; ask for less: a narrower range, a smaller limit, or verbosity concise"
+
+abbrev pub removed_line : ℕ → Text
+removed_line removed = bytes "removed " ++ decimal removed ++ bytes " expired exchanged credentials"
+
+abbrev pub not_an_address : Text → Text → Text
+not_an_address addr why = quote_debug addr ++ bytes " is not an address: " ++ why
+
+abbrev pub names_no_address : Text → Text
+names_no_address addr = quote_debug addr ++ bytes " names no address"
+
+abbrev pub not_loopback : Text → Text
+not_loopback shown =
+    shown
+      ++ bytes " is not a loopback address; pass --allow-remote to serve on it, and terminate TLS in front of the server"
+
+abbrev pub not_a_host : Text → Text
+not_a_host value = quote_debug value ++ bytes " is not a host name, IP address or host:port"
+
+abbrev pub schemas_unreadable : Text → Text
+schemas_unreadable why = bytes "the tool schemas could not be read: " ++ why
+
+abbrev pub service_stopped : Text → Text
+service_stopped why = bytes "the MCP service stopped: " ++ why
+
+abbrev pub listen_on : Text → Text
+listen_on addr = bytes "listen on " ++ addr
+
+abbrev pub http_serving_line : Text → Text → Text → Text
+http_serving_line root role local =
+    bytes "serving " ++ root ++ bytes " as " ++ role ++ bytes " over HTTP at http://" ++ local ++ bytes "/mcp"
+
+abbrev pub stopping_line : Text → Text
+stopping_line name = name ++ bytes ": stopping"
+
+-- ---- status.rs
+
+abbrev pub no_such_repository : Text → Text
+no_such_repository pattern = bytes "no such repository: " ++ pattern
+
+-- ---- clients.rs
+
+abbrev pub command_failed : Text → Text → Text
+command_failed command said = bytes "`" ++ command ++ bytes " mcp add` failed: " ++ said
+
+abbrev pub could_not : Text → Text → Text → Text
+could_not verb what why = bytes "could not " ++ verb ++ bytes " " ++ what ++ bytes ": " ++ why
+
+abbrev pub refused_at : Text → Text → Text
+refused_at shown why = shown ++ bytes ": " ++ why

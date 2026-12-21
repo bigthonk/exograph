@@ -4,6 +4,9 @@ pub mod Quote
 pub mod Parse
 pub mod Init
 pub mod Run
+pub mod Texts
+pub mod Credential
+pub mod Cap
 pub from Quote use
     debug_escaped, in_escaped_range, in_escaped_ranges, in_escaped_ranges_from, quote_char, quote_chars,
     quote_debug
@@ -11,10 +14,23 @@ pub from Parse use
     Parses, allowed, claude_code, claude_desktop, client_names, codex, contains_name, cursor, dash_to_space,
     does_not_apply, known_client, needs_value, no_value, parse_args, takes_no_value, unexpected_argument,
     texts_of, unknown_option, value_of, who_empty
-pub from Run use as_of
+pub from Run use join_onto, joined_for
+pub from Cap use FitsCap, PrintsIn
+pub from Credential use credential_json, credential_keys, strings_onto, text_or_null, with_token
+pub from Texts use
+    agent_identity, cannot_start, usage_error, comma_after, command_failed, could_not,
+    dq, error_line, exists_already, give_another_name, http_serving_line, listen_on,
+    log_line, log_prefix, may_not_act, names_no_address, names_onto, nl, no_root_message,
+    no_such_repository, not_a_host, not_a_name, not_an_address, not_built_message, not_json,
+    not_listed, not_loopback, or_no_person, output_failed_line, people_names,
+    person_identity, refused_at, say_which_person, schemas_unreadable, service_stopped,
+    serving_line, skipped_line, stopping_line, too_far, version_line, too_big_message, removed_line,
+    column, outcome_text, row_text, has_server, any_server, rows_onto, report_head, clients_head,
+    report_end, repos_noun, repos_count, repos_line, report_text
 pub from Init use by_login, choose_person, outcome_fails, rows_fail, rows_pass_before, without_name
 pub from Rattle.core.specs.Text.Escape use unicode as unicode_escape
 pub from Rattle.core.specs.Text.Char use digit_char
+pub from Rattle.core.specs.Numbers.Decimal use of_natural as decimal
 
 from Prim.Native.Nat use ℕ
 from RattleGenerated.Prelude use Bool, List, cond, eqb, false, true, [], ◌∷◌

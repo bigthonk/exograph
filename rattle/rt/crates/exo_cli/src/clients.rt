@@ -363,7 +363,9 @@ pub fn command_args(args: &[&str], launch: &Launch) -> Vec<String> {
 
 /// `<command> mcp add` failed, and said `said`.
 #[total]
-pub fn command_failed(command: &str, said: &str) -> String {
+pub fn command_failed(command: &str, said: &str) -> String
+    ensures { result ≡ specs.command_failed command.now said.now }
+{
     let mut out = String::from("`");
     out.push_str(command);
     out.push_str(" mcp add` failed: ");
@@ -374,7 +376,9 @@ pub fn command_failed(command: &str, said: &str) -> String {
 /// `could not <verb> <what>: <why>`, for a program that could not run or a client's
 /// config that could not be read or written.
 #[total]
-pub fn could_not(verb: &str, what: &str, why: &str) -> String {
+pub fn could_not(verb: &str, what: &str, why: &str) -> String
+    ensures { result ≡ specs.could_not verb.now what.now why.now }
+{
     let mut out = String::from("could not ");
     out.push_str(verb);
     out.push(' ');
@@ -386,7 +390,9 @@ pub fn could_not(verb: &str, what: &str, why: &str) -> String {
 
 /// A client's config that [`add_server`] refused: its place, then why.
 #[total]
-pub fn refused_at(shown: &str, why: &str) -> String {
+pub fn refused_at(shown: &str, why: &str) -> String
+    ensures { result ≡ specs.refused_at shown.now why.now }
+{
     let mut out = String::from(shown);
     out.push_str(": ");
     out.push_str(why);

@@ -36,18 +36,27 @@ pub enum CallerFlags {
     Agent(String),
 }
 
-/// The `--for` identities joined by ` > `, or `None` when there are none.
+/// The `--for` identities joined by ` > `, as the twin's `join(" > ")` joins them, or
+/// `None` when there are none. An empty identity still takes its separator.
 #[total]
-pub fn joined_for(for_: &[String]) -> Option<String> {
-    if for_.is_empty() {
-        return None;
-    }
-    let mut out = String::new();
-    for identity in for_ {
-        if !out.is_empty() {
-            out.push_str(" > ");
+pub fn joined_for(for_: &[String]) -> Option<String>
+    ensures { result ≡ specs.joined_for for_.now }
+{
+    let (first, tail) = match for_.split_first() {
+        Some(split) => split,
+        None => return None,
+    };
+    let mut out = first.clone();
+    let mut rest = tail;
+    'ids: loop {
+        match rest.split_first() {
+            Some((identity, next)) => {
+                out.push_str(" > ");
+                out.push_str(identity);
+                rest = next;
+            }
+            None => break 'ids,
         }
-        out.push_str(identity);
     }
     Some(out)
 }
@@ -57,7 +66,7 @@ pub fn joined_for(for_: &[String]) -> Option<String> {
 pub fn caller_flags(who: &Who) -> CallerFlags
     ensures {
         elim who.now.as_ [
-          | Some a ↦ specs.as_of result ≡ Some a
+          | Some a ↦ result ≡ types.As a (specs.joined_for who.now.for_)
           | None ↦ elim who.now.agent [
               | Some name ↦ result ≡ types.Agent name
               | None ↦ result ≡ types.Nobody
@@ -77,7 +86,9 @@ pub fn caller_flags(who: &Who) -> CallerFlags
 /// The refusal of a caller the config does not let act. `who` is the identity as the
 /// flags gave it, and `why` what the access check said.
 #[total]
-pub fn cannot_start(who: &str, why: &str) -> String {
+pub fn cannot_start(who: &str, why: &str) -> String
+    ensures { result ≡ specs.cannot_start who.now why.now }
+{
     let mut out = String::from("cannot start as ");
     out.push_str(who);
     out.push_str(": ");
@@ -102,7 +113,9 @@ pub fn refuses_arguments(known: bool, is_object: bool) -> bool
 
 /// `agent:<name>`.
 #[total]
-pub fn agent_identity(name: &str) -> String {
+pub fn agent_identity(name: &str) -> String
+    ensures { result ≡ specs.agent_identity name.now }
+{
     let mut out = String::from("agent:");
     out.push_str(name);
     out
@@ -110,25 +123,33 @@ pub fn agent_identity(name: &str) -> String {
 
 /// `person:<name>`.
 #[total]
-pub fn person_identity(name: &str) -> String {
+pub fn person_identity(name: &str) -> String
+    ensures { result ≡ specs.person_identity name.now }
+{
     let mut out = String::from("person:");
     out.push_str(name);
     out
 }
 
-/// A command line that could not be read: the message, then the usage.
+/// A command line that could not be read: the message, then `usage` (the caller
+/// passes [`USAGE`]).
 #[total]
-pub fn usage_error(message: &str) -> String {
+pub fn usage_error(message: &str, usage: &str) -> String
+    ensures { result ≡ specs.usage_error message.now usage.now }
+{
     let mut out = String::from(LOG_PREFIX);
     out.push_str(message);
-    out.push_str("\n\n");
-    out.push_str(USAGE);
+    out.push('\n');
+    out.push('\n');
+    out.push_str(usage);
     out
 }
 
 /// One line on standard error: `exograph: `, the text, a line end.
 #[total]
-pub fn error_line(message: &str) -> String {
+pub fn error_line(message: &str) -> String
+    ensures { result ≡ specs.error_line message.now }
+{
     let mut out = String::from(LOG_PREFIX);
     out.push_str(message);
     out.push('\n');
@@ -137,7 +158,9 @@ pub fn error_line(message: &str) -> String {
 
 /// A credential file `credential list` could not read.
 #[total]
-pub fn skipped_line(what: &str) -> String {
+pub fn skipped_line(what: &str) -> String
+    ensures { result ≡ specs.skipped_line what.now }
+{
     let mut out = String::from(LOG_PREFIX);
     out.push_str("skipped: ");
     out.push_str(what);
@@ -147,7 +170,9 @@ pub fn skipped_line(what: &str) -> String {
 
 /// Standard output could not be written.
 #[total]
-pub fn output_failed_line(why: &str) -> String {
+pub fn output_failed_line(why: &str) -> String
+    ensures { result ≡ specs.output_failed_line why.now }
+{
     let mut out = String::from(LOG_PREFIX);
     out.push_str("could not write the output: ");
     out.push_str(why);
@@ -157,7 +182,9 @@ pub fn output_failed_line(why: &str) -> String {
 
 /// What `--version` prints.
 #[total]
-pub fn version_line() -> String {
+pub fn version_line() -> String
+    ensures { result ≡ specs.version_line }
+{
     let mut out = String::from("exograph ");
     out.push_str(VERSION);
     out.push('\n');
@@ -166,7 +193,9 @@ pub fn version_line() -> String {
 
 /// An `--expires` whose end is past the last second a clock can hold.
 #[total]
-pub fn too_far(text: &str) -> String {
+pub fn too_far(text: &str) -> String
+    ensures { result ≡ specs.too_far text.now }
+{
     let mut out = quote_debug(text);
     out.push_str(" is too far away");
     out
@@ -174,7 +203,9 @@ pub fn too_far(text: &str) -> String {
 
 /// Call arguments that do not parse; `why` is the parser's words.
 #[total]
-pub fn not_json(why: &str) -> String {
+pub fn not_json(why: &str) -> String
+    ensures { result ≡ specs.not_json why.now }
+{
     let mut out = String::from("not valid JSON: ");
     out.push_str(why);
     out
@@ -202,7 +233,9 @@ pub struct CredentialFacts {
 }
 
 #[total]
-fn text_or_null(text: &Option<String>) -> Value {
+fn text_or_null(text: &Option<String>) -> Value
+    ensures { result ≡ specs.text_or_null text.now }
+{
     match text {
         Some(text) => Value::String(text.clone()),
         None => Value::Null,
@@ -212,10 +245,19 @@ fn text_or_null(text: &Option<String>) -> Value {
 /// `id`, `ref`, `chain`, `state`, `created`, `expires`, `revoked` and `parent`, in that
 /// order; a time or a parent that is not there is `null`.
 #[total]
-pub fn credential_json(c: &CredentialFacts, state: &str) -> Value {
+pub fn credential_json(c: &CredentialFacts, state: &str) -> Value
+    ensures { result ≡ specs.credential_json c.now state.now }
+{
     let mut chain: Vec<Value> = Vec::new();
-    for identity in &c.chain {
-        chain.push(Value::String(identity.clone()));
+    let mut rest = c.chain.as_slice();
+    'chain: loop {
+        match rest.split_first() {
+            Some((identity, next)) => {
+                chain.push(Value::String(identity.clone()));
+                rest = next;
+            }
+            None => break 'chain,
+        }
     }
     let mut out = Map::new();
     out.insert("id", Value::String(c.id.clone()));
@@ -231,10 +273,15 @@ pub fn credential_json(c: &CredentialFacts, state: &str) -> Value {
 
 /// `credential issue`'s answer: the credential with its token, shown this once.
 #[total]
-pub fn with_token(shown: Value, token: &str) -> Value {
-    let mut shown = shown;
-    if let Value::Object(map) = &mut shown {
-        map.insert("token", Value::String(String::from(token)));
+pub fn with_token(shown: Value, token: &str) -> Value
+    ensures { result ≡ specs.with_token shown token.now }
+{
+    match shown {
+        Value::Object(map) => {
+            let mut map = map;
+            map.insert("token", Value::String(String::from(token)));
+            Value::Object(map)
+        }
+        other => other,
     }
-    shown
 }

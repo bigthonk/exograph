@@ -328,8 +328,11 @@ impl Reader<'_> {
     }
 }
 
+/// Appends `n` in decimal.
 #[total]
-fn push_usize(out: &mut String, n: usize) {
+pub(crate) fn push_usize(out: &mut String, n: usize)
+    ensures { out.new ≡ out.old ++ specs.decimal n }
+{
     if n >= 10 {
         push_usize(out, n / 10);
     }

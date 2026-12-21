@@ -1,0 +1,14 @@
+-- The 256 KiB cap on what a session serves (src/fit.rt, src/tools.rt): the compact JSON
+-- that `exo_json_rt` prints for a value (`Shows`), and its length.
+
+from Rattle.exo_json_rt.specs use Shows
+from Rattle.exo_json_rt.types use value-Value as JValue
+from RattleGenerated.Prelude use List, length, ℕ, ◌≡◌, ◌≤◌
+
+-- `value` prints as `size` bytes of compact JSON.
+abbrev pub PrintsIn : JValue → ℕ → Type 0
+PrintsIn value size = (text : List ℕ) × Shows value text × (length text ≡ size)
+
+-- `value` prints as at most 262144 bytes (`fit::ANSWER_MAX_BYTES`, 256 KiB).
+abbrev pub FitsCap : JValue → Type 0
+FitsCap value = (text : List ℕ) × Shows value text × (length text ≤ 262144)

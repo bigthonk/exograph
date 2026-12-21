@@ -12,8 +12,10 @@ from Rattle.exo_cli_rt.crate.given use
     fit-cut_longest_list-given, fit-cut_top_list-given, fit-drop_tail-given, fit-fit_answer-given,
     fit-longest_list-given, fit-saves-given, fit-shorten-given, fit-shorten_strings-given, fit-string_lens-given,
     fit-longest_list-size-type, fit-shorten-size-type, fit-string_lens-size-type,
-    init_plan-push_decimal-given, init_plan-rows_fail-given, status_plan-segment_match-given,
-    seam-trim_separators-given, seam-longest_first-given
+    init_plan-rows_fail-given, status_plan-segment_match-given,
+    seam-trim_separators-given, seam-longest_first-given, run_plan-joined_for-given,
+    init_plan-people_names-given, init_plan-rows_text-given, init_plan-has_any_server-given,
+    run_plan-credential_json-given
 use Rattle.exo_cli_rt.crate.given as given
 from Rattle.exo_json_rt.specs use keys_of
 from Rattle.exo_cli_rt.crate.proofs.Quote use kept_digits, misses_before
@@ -22,12 +24,15 @@ from Rattle.exo_cli_rt.specs.Quote use quote_chars
 from Rattle.core.specs.Text.Characters use characters_of
 from Rattle.core.specs.Text.Utf8 use IsUtf8, encode_all
 from Rattle.exo_cli_rt.specs.Init use rows_pass_before
+from Rattle.exo_cli_rt.specs.Run use join_onto, joined_for
+from Rattle.exo_cli_rt.specs.Credential use strings_onto
+from Rattle.exo_cli_rt.specs.Texts use any_server, names_onto, rows_onto
 from Rattle.exo_cli_rt.specs.Parse use
     State, dash_chars, empty_state, finish_with, misses_allowed, misses_client, misses_name, names_prefix, scan,
     texts_of
 from native.List use drop, length, take
 from RattleGenerated.Prelude use
-    List, [], false, true, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌, ⊤
+    List, Some, [], false, true, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌, ⊤
 from std.List use ◌++◌, ◌∷◌
 
 abbrev pub args-allowed {𝓁} : args-allowed-given {𝓁, _}
@@ -306,6 +311,20 @@ fit-shorten = record {
   loop-at-measure = λ now. now.at;
 }
 
+-- The rows of the report: what is written, then the rest, is every row.
+abbrev pub init_plan-rows_text {𝓁} : init_plan-rows_text-given {𝓁, _}
+init_plan-rows_text = record {
+  rows = λ now. rows_onto [] now.named now.rows.now ≡ rows_onto now.out now.named now.rest.now;
+  rows-measure = λ now. length now.rest;
+}
+
+-- No row before the rest has the server.
+abbrev pub init_plan-has_any_server {𝓁} : init_plan-has_any_server-given {𝓁, _}
+init_plan-has_any_server = record {
+  rows = λ now. any_server now.rows.now ≡ any_server now.rest.now;
+  rows-measure = λ now. length now.rest;
+}
+
 abbrev pub init_plan-rows_fail {𝓁} : init_plan-rows_fail-given {𝓁, _}
 init_plan-rows_fail = record {
   loop-i = λ now.
@@ -313,12 +332,25 @@ init_plan-rows_fail = record {
   loop-i-measure = λ now. length now.rows - now.i;
 }
 
-abbrev pub init_plan-push_decimal {𝓁} : init_plan-push_decimal-given {𝓁, _}
-init_plan-push_decimal = record {
-  digits = λ now. now.rest ≤ now.n;
-  digits-measure = λ now. now.rest;
-  emit = λ now. now.k ≤ length now.digits;
-  emit-measure = λ now. now.k;
+-- The chain of a credential: the identities written, then the rest, is every identity.
+abbrev pub run_plan-credential_json {𝓁} : run_plan-credential_json-given {𝓁, _}
+run_plan-credential_json = record {
+  chain = λ now. strings_onto [] now.c.now.chain ≡ strings_onto now.chain now.rest.now;
+  chain-measure = λ now. length now.rest;
+}
+
+-- The `--for` join of src/run_plan.rt: what is written, then the rest, is the whole join.
+abbrev pub run_plan-joined_for {𝓁} : run_plan-joined_for-given {𝓁, _}
+run_plan-joined_for = record {
+  ids = λ now. joined_for now.for_.now ≡ Some (join_onto now.out now.rest.now);
+  ids-measure = λ now. length now.rest;
+}
+
+-- The names of src/init_plan.rt: what is written, then the rest, is the whole list.
+abbrev pub init_plan-people_names {𝓁} : init_plan-people_names-given {𝓁, _}
+init_plan-people_names = record {
+  names = λ now. names_onto [] now.people.now ≡ names_onto now.names now.rest.now;
+  names-measure = λ now. length now.rest;
 }
 
 -- The glob matcher of src/status_plan.rt, as in exo_history_rt: every index in bounds.

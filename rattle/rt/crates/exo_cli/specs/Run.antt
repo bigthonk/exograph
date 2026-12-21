@@ -1,10 +1,18 @@
--- The caller decision of src/run_plan.rt: which identity `--as` named.
+-- The `--for` identities of src/run_plan.rt, joined as the twin's `join(" > ")` joins
+-- them.
 
 from Rattle.core.types use option-Option
-from Rattle.exo_cli_rt.types use As, run_plan-CallerFlags
-from RattleGenerated.Prelude use List, None, Some, ℕ
+from RattleGenerated.Prelude use List, None, Some, [], ℕ, ◌++◌, ◌∷◌
+from text.TextBytes use bytes
+from Rattle.exo_cli_rt.specs.Parse use Text
 
--- The `--as` identity of the flags, or `None` when they are not `As`.
-abbrev pub as_of : run_plan-CallerFlags → option-Option (List ℕ)
-as_of (As a _) = Some a
-as_of _ = None
+-- `acc`, then each of `rest` after ` > `: `join(" > ")` once its first part is written.
+abbrev pub join_onto : Text → List Text → Text
+join_onto acc [] = acc
+join_onto acc (x ∷ rest) = join_onto (acc ++ bytes " > " ++ x) rest
+
+-- The `--for` identities joined by ` > `, as `[String]::join(" > ")` writes them, or
+-- `None` when there are none. An empty identity is a part like any other.
+abbrev pub joined_for : List Text → option-Option Text
+joined_for [] = None
+joined_for (x ∷ rest) = Some (join_onto x rest)
