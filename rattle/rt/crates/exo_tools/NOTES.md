@@ -170,7 +170,8 @@ Differential tests (`src/differential.rt`), with test_deps on `//rust/crates/exo
   - more than 150 plans compared (198 now);
   - at least 3 refusals by `handle` of repository kinds for a symbol subject;
   - more than 50 request-stage refusals by `handle`;
-  - at least one executor-side argument refusal.
+  - at least one executor-side argument refusal;
+  - at least one word-rule refusal (too many words, or an empty query) by `handle`.
 - **`note_append_refuses_as_the_twin_refuses`.** It covers those refusals.
 - **`the_answer_cut_agrees_with_exo_cli`.** `fit::fit_or_size` against `exo_cli`'s
   fit, and `fit::finish` against what the twin's `Tools::run` makes of the same
@@ -205,21 +206,32 @@ reaches the rules.
   - checks that need a regex engine, an anchor or vault parser, or a date
     classifier: the validity of a `regex` query, the parse of an anchor string, and
     the parse of the dates `since`, `until` and `as_of`, which requests carry as text;
-  - argument checks that the twin makes only after reading the config, the index, or
-    Unicode case data. The corpus reaches these argument refusals of the executor:
+  - argument checks that the twin makes only after reading the config or the index,
+    or that need a regex engine. The corpus reaches these argument refusals of the
+    executor:
     - a cursor, checked against the heads;
     - `symbol` outline's path (glob or directory), checked after the config expands
       `repo`;
     - `map`'s `ref` without one repository, checked after the config parses `node`;
-    - a query's regex or its count of different words, which needs Unicode
-      lowercasing.
+    - a query's regex, which `exo_search` compiles.
 
     Moving one of these into `handle` would change which error wins when a call has
     two faults.
   - every check that needs the index.
 
-  The length rule for a query (at most 4,096 bytes) is pure, and the twin applies it
-  first. `handle` applies it, for `search` and for `history` op pickaxe.
+  The twin's query rules come from `exo_text`'s `Pattern::expressions`, applied
+  before anything is opened. They are pure, so `handle` applies them in the same
+  order, for `search` and for `history` op pickaxe:
+  1. at most 4,096 bytes;
+  2. in `words` mode, at most 64 different words, folded to lower case unless the
+     search is case-sensitive;
+  3. not empty.
+
+  Word breaks and case folding use Rattle std's `char::is_whitespace` and
+  `str::to_lowercase`. The corpus tests them against Rust's on U+3000, U+0085, C0
+  and C1 controls, final sigma (`ΑΣ ας`), dotted `İ` and titlecase `ǅ`. That they
+  agree on every character is a property of Rattle's Unicode tables, and it is not
+  proved here.
 
   The native crate does not depend on another stream's rt crate (`exo_regex_rt`), and
   `exo_regex` is Rust-dialect.

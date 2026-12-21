@@ -231,6 +231,31 @@ fn glob(lead: &str, n: usize, glue: &str) -> Value {
     Value::from(text.as_str())
 }
 
+/// A query of `n` words: `w0 w1 ...`, or with `cased` one word spelt `n` ways, by
+/// the case of its letters, so that only a case-sensitive search tells them apart.
+#[unconfined]
+#[partial]
+fn words(n: usize, cased: bool) -> String {
+    let mut text = String::new();
+    for i in 0..n {
+        if i > 0 {
+            text.push(' ');
+        }
+        if cased {
+            for (bit, letter) in ['a', 'b', 'c', 'd', 'e', 'f', 'g'].iter().enumerate() {
+                if (i >> bit) & 1 == 1 {
+                    text.push(letter.to_ascii_uppercase());
+                } else {
+                    text.push(*letter);
+                }
+            }
+        } else {
+            text.push_str(&format!("w{i}"));
+        }
+    }
+    text
+}
+
 /// The items of a generated array.
 #[derive(Clone, Copy)]
 enum Item {
@@ -278,6 +303,15 @@ fn long_values() -> Vec<Value> {
         out.push(repeated("a", n));
     }
     out.push(repeated("é", 1025));
+    // Queries at the word rules: 64 and 65 different words, 65 spellings of one word
+    // in different cases, breaks of whitespace and control characters alone, and
+    // words whose lower case is not one character for one.
+    out.push(Value::from(words(64, false).as_str()));
+    out.push(Value::from(words(65, false).as_str()));
+    out.push(Value::from(words(65, true).as_str()));
+    for text in [" ", "\u{3000}\u{85}\t", "a\u{1}b\u{9f}c", "ΑΣ ας ΑΣ", "İ i\u{307}", "ǅ ǆ Ǆ"] {
+        out.push(Value::from(text));
+    }
     for n in [20usize, 21, 50, 51, 201] {
         out.push(array_of(n, Item::Same));
         out.push(array_of(n, Item::Numbered));
@@ -341,6 +375,23 @@ fn corpus() -> Vec<(String, Map)> {
             Value::Object(map) => calls.push((tool.to_string(), map)),
             _ => unreachable!(),
         }
+    }
+    // The word rules by mode and case: only `words` counts words, and only a
+    // case-insensitive search folds them.
+    for query in [words(65, true), words(65, false), String::from("ΑΣ ας"), String::from("   ")] {
+        for mode in ["words", "literal", "regex"] {
+            for case_sensitive in [false, true] {
+                let mut call = Map::new();
+                call.insert("query", query.as_str());
+                call.insert("mode", mode);
+                call.insert("case_sensitive", case_sensitive);
+                calls.push((String::from("search"), call));
+            }
+        }
+        let mut pickaxe = Map::new();
+        pickaxe.insert("op", "pickaxe");
+        pickaxe.insert("query", query.as_str());
+        calls.push((String::from("history"), pickaxe));
     }
     // Two members at a time, chosen by a fixed sequence.
     let mut seed: u64 = 0x2545_f491_4f6c_dd1d;
@@ -583,14 +634,13 @@ fn is_date(text: &Option<String>) -> bool {
 /// The argument refusals the twin makes after a step that reads the config, the
 /// index or a regex engine, which stage 1 therefore leaves to the executor (NOTES.md):
 /// a cursor is checked against the heads, `symbol` outline's path after the config
-/// expands `repo`, `map`'s ref after the config parses `node`, and a query's words and
-/// regex in `exo_search`'s matcher.
-const EXECUTOR_CHECKS: [&str; 5] = [
+/// expands `repo`, `map`'s ref after the config parses `node`, and a query's
+/// regex, which `exo_search`'s matcher compiles.
+const EXECUTOR_CHECKS: [&str; 4] = [
     "cursor: ",
     "path: op outline reads one file",
     "ref: a ref applies to one repository",
     "query: not a valid regular expression",
-    "query: the query has",
 ];
 
 /// The native plan of a `search` call the twin answered agrees with the `skipped`
@@ -649,6 +699,7 @@ fn every_call_answers_as_the_twin_answers() {
     let mut symbol_kinds = 0usize;
     let mut request_refusals = 0usize;
     let mut executor_refusals = 0usize;
+    let mut word_rules = 0usize;
     let mut per_tool: Vec<(String, usize)> = Vec::new();
     for (tool, args) in corpus() {
         // note_append writes, and its answer holds the session's random id: it is
@@ -681,6 +732,9 @@ fn every_call_answers_as_the_twin_answers() {
                 }
                 if e.message.contains("edges are recorded for files, not symbols") {
                     symbol_kinds += 1;
+                }
+                if e.message.contains("different words; at most 64") || e.message == "query: the query is empty" {
+                    word_rules += 1;
                 }
             }
             (Err(_), Ok(_)) => panic!("handle refused what the twin answered"),
@@ -741,6 +795,7 @@ fn every_call_answers_as_the_twin_answers() {
     assert!(symbol_kinds >= 3, "symbol kinds {symbol_kinds}");
     assert!(request_refusals > 50, "request refusals {request_refusals}");
     assert!(executor_refusals > 0, "executor refusals {executor_refusals}");
+    assert!(word_rules > 0, "word rules {word_rules}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

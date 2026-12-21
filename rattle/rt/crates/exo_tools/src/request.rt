@@ -264,19 +264,84 @@ fn text(doc: &Doc, at: usize, key: &str) -> Option<String> {
 
 /// The most bytes of a query that are searched for (`exo_text`'s `MAX_QUERY_BYTES`).
 pub const MAX_QUERY_BYTES: usize = 4096;
+/// The most different words of a `words` query (`exo_text`'s `MAX_QUERY_WORDS`).
+pub const MAX_QUERY_WORDS: usize = 64;
 
-/// The twin's length rule for a query, which `exo_search`'s `Matcher::new` applies
-/// before it looks at the words or compiles the regex.
-fn query_length(query: &str) -> Result<(), ToolError> {
-    if query.len() <= MAX_QUERY_BYTES {
-        return Ok(());
+/// The twin's rules for a query, in `exo_text`'s `Pattern::expressions` order, which
+/// `exo_search`'s `Matcher::new` applies before it compiles a regex: the length, then
+/// (in `words` mode) the number of different words, then emptiness.
+fn query_rules(query: &str, words_mode: bool, case_sensitive: bool) -> Result<(), ToolError> {
+    if query.len() > MAX_QUERY_BYTES {
+        let why = crate::error::with_number(
+            "the query is ",
+            query.len() as u64,
+            " bytes long; at most 4096 are searched for (a query is matched within single lines)",
+        );
+        return Err(ToolError::invalid("query", why.as_str()));
     }
-    let why = crate::error::with_number(
-        "the query is ",
-        query.len() as u64,
-        " bytes long; at most 4096 are searched for (a query is matched within single lines)",
-    );
-    Err(ToolError::invalid("query", why.as_str()))
+    let mut words: usize = 0;
+    if words_mode {
+        let keys = query_word_keys(query, case_sensitive);
+        words = keys.len();
+        if words > MAX_QUERY_WORDS {
+            let why = crate::error::with_number(
+                "the query has ",
+                words as u64,
+                " different words; at most 64 are searched for in one call",
+            );
+            return Err(ToolError::invalid("query", why.as_str()));
+        }
+    }
+    if query.is_empty() || (words_mode && words == 0) {
+        return Err(ToolError::invalid("query", "the query is empty"));
+    }
+    Ok(())
+}
+
+/// `exo_text`'s word breaks: whitespace and the C0 and C1 control characters.
+fn is_word_break(c: char) -> bool {
+    let code = c as u32;
+    c.is_whitespace() || code < 0x20 || (code >= 0x7f && code <= 0x9f)
+}
+
+/// The different words of a `words` query (`exo_text`'s `query_words`), each folded
+/// to lower case unless the search is case-sensitive, sorted, without repeats.
+fn query_word_keys(query: &str, case_sensitive: bool) -> Vec<String> {
+    let mut keys: Vec<String> = Vec::new();
+    let mut word = String::new();
+    for c in query.chars() {
+        if is_word_break(c) {
+            if !word.is_empty() {
+                keys.push(word_key(word.as_str(), case_sensitive));
+                word = String::new();
+            }
+        } else {
+            word.push(c);
+        }
+    }
+    if !word.is_empty() {
+        keys.push(word_key(word.as_str(), case_sensitive));
+    }
+    crate::doc::sort_strings(&mut keys);
+    let mut different: Vec<String> = Vec::new();
+    for key in keys.iter() {
+        let repeat = match different.last() {
+            Some(last) => last.as_str() == key.as_str(),
+            None => false,
+        };
+        if !repeat {
+            different.push(key.clone());
+        }
+    }
+    different
+}
+
+fn word_key(word: &str, case_sensitive: bool) -> String {
+    if case_sensitive {
+        String::from(word)
+    } else {
+        word.to_lowercase()
+    }
 }
 
 /// A directory argument as the twin's `links` reads it: `"src/"` and `"/src"` name
@@ -685,7 +750,8 @@ pub fn history(doc: &Doc, at: usize, given: &Doc, given_at: usize) -> Result<Req
             Some(query) => query,
             None => return Err(ToolError::invalid("query", "is required for op pickaxe")),
         };
-        query_length(query.as_str())?;
+        // Pickaxe matches the query as written: regex or literal, never words.
+        query_rules(query.as_str(), false, true)?;
         regex = match doc.str_of(at, "mode") {
             Some(mode) => mode == "regex",
             None => false,
@@ -878,8 +944,8 @@ pub fn search(doc: &Doc, at: usize) -> Result<Request, ToolError> {
         },
         None => false,
     };
-    // The twin checks the length as it builds the matcher, before anything else.
-    query_length(query.as_str())?;
+    // The twin checks the query as it builds the matcher, before anything else.
+    query_rules(query.as_str(), mode.as_str() == "words", case_sensitive)?;
     let scopes = match strings(doc, at, "scope") {
         Some(named) => named,
         None => {
