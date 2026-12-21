@@ -35,8 +35,9 @@ Also native, because they are pure and shared by the tools:
 - the error answer (`error.rt`).
 
 `Source` (`source.rt`, Rust dialect) puts the tools behind `exo_cli_rt`'s tool seam,
-which is written in the native types; `exograph_rt` runs with it. See "The tools behind
-exo_cli_rt's seam".
+which is written in the native types; `exograph_rt` runs with it. Its calls go through
+the native dispatch (`tools.rt`), one module per tool under `tools/`. See "The tools
+behind exo_cli_rt's seam" and "The native dispatch".
 
 JSON is held in an arena, `doc::Doc`: a `Vec` of nodes that refer to their children
 by index. It is not a recursive type, so it is `Drop` and every walk over it is a
@@ -52,11 +53,16 @@ The three stages and everything else outside `source.rt` and `twin.rt` use only 
 stands on `exo_http_rt`, `exo_access_rt`, `exo_json_rt` and `exo_regex_rt`.)
 
 `source.rt`, the IO shell, also needs `exo_cli_rt` (the seam), `exo_config_rt` and
-`exo_access_rt` (its types), and the Rust-dialect crates that are the tools themselves:
+`exo_access_rt` (its types). The native dispatch (`tools.rt`) and its helpers need
+`exo_cli_rt` (its answer cut, `fit_or_size`), `exo_write_rt` (the `ReadSet` a session
+keeps, and `random_hex` for the session id), `exo_git_rt` (object ids) and
+`exo_vault_rt` (anchors), all native. Then come the Rust-dialect crates that are the
+tools themselves:
 `exo_tools`, the dialect `exo_cli` (the seam `exo_tools` implements, through which its
 `Source` opens sessions, syncs and serves), `exo_config` (the config the tools run on)
 and `exo_access` (its errors). `twin.rt`, the conversions it uses, also names
-`exo_json` and `exo_mcp`. Outside the tests, nothing else in the crate names a
+`exo_json` and `exo_mcp`, and `tools.rt` names `exo_write` (the twin's read set and
+write-log state, which the twin's tools take). Outside the tests, nothing else in the crate names a
 dialect crate, and nothing of `exo_cli_rt` is used but its seam.
 
 The tests also use these dialect crates as the twins the differential tests compare
@@ -69,14 +75,15 @@ the tests name, are `test_deps`.
 `source::Source` wraps `exo_tools::Source`, and the `Set` it opens wraps the
 `exo_tools::Tools` that source opens:
 
-- `call` converts the arguments, what the caller gave and the caller to the twin's
-  values (`twin.rt`), gives the client as its harness string, runs the
-  twin's whole `Tools::run` (the tool, the sort and cut, and the read set, which records
-  what was served after the cut), and converts the answer or error back. That is what
-  the dialect seam's `call` runs, so a program serves what the Rust binary serves. A
-  caller that does not convert is answered `internal`, never dropped.
-- `role`, `sync`, `start_serving` and `stop_serving` hand on to the twin's source;
-  `sync`'s report and errors are converted back.
+- `call` converts the caller to the twin's (`twin.rt`), gives the client as its
+  harness string, and runs the native dispatch (`tools::run`, below), which does
+  what the twin's `Tools::run` does. A caller that does not convert is answered
+  `internal`, never dropped.
+- `role` is the twin's: the `Set` keeps the twin's `Tools` that the twin's source
+  opens only for it, since only that set knows whether the running server holds the
+  indexer lease.
+- `sync`, `start_serving` and `stop_serving` hand on to the twin's source; `sync`'s
+  report and errors are converted back.
 - The config cannot be converted: `exo_config::Config` is only made by parsing. So the
   shell reads `exograph.toml` again (`twin_config`) when a session opens, a `sync`
   runs or a server starts, and uses it only if it says what the native config says
@@ -84,13 +91,44 @@ the tests name, are `test_deps`.
   refs, the people and their teams, the agents' owner, kind, teams, ceiling, model and
   harness, and the legacy names). Otherwise, as when the file changed in between, the
   session answers every call `internal` with the reason, `sync` fails with it, and the
-  server serves as a reader without the indexer. A session whose own read fails is
-  still the twin's set (`exo_tools`'s `open` ignores the config): the running server's,
-  through the config that server started on, or a set of no server when none runs.
+  server serves as a reader without the indexer. A session whose own read fails
+  still has the twin's role (`exo_tools`'s `open` ignores the config): the running
+  server's, through the config that server started on, or that of a set of no server
+  when none runs.
 
-The three stages above are the native port of the same call; they are tested against
-the same twin but are not what `Source` runs, because the read set lives inside the
-twin's `run`.
+The three stages above are the native port of the stages of a call, tested against
+the same twin. They are not yet what `Source` runs: the tool modules below are.
+
+## The native dispatch
+
+`tools::run` (`tools.rt`) is the twin's `Tools::run` over native values:
+
+1. the tool's module, `tools/<tool>.rt`, with a `run(ctx, call)` over the native
+   `tools::Ctx` and `call::Call`;
+2. `answer::finish`: the keys sorted (`exo_json_rt`'s `sort_all_keys`) and the answer
+   cut with `exo_cli_rt`'s `fit::fit_or_size`; one that does not fit even cut is the
+   twin's `invalid_argument` on `arguments`;
+3. the session's read set (`readset::SessionReads`, a port of the twin's
+   `readset.rs` into `exo_write_rt`'s `ReadSet`), which records what was served
+   after the cut.
+
+A session's `tools::State` holds the read set, the session id (twelve random hex
+digits, as the twin's), when it opened and its write count, all native, and the
+twin's state (`tools::Twin`: repository views, notes, drift cache and write-log
+state). `Ctx` carries the root, the config and the caller in both crates' values, the
+client, the role and that state.
+
+Every tool module still hands its call to the twin's module of the same name through
+`tools::delegate`, the one place the twin's context is built: it converts the call's
+arguments and the session's read set to the twin's values, runs the twin's tool, and
+converts the answer or error back. The twin's answer is sorted, cut and recorded by
+`tools::run`, as the twin's `Tools::run` would.
+
+Porting a tool means replacing the body of its `tools/<tool>.rt` with native code
+over `Ctx` and `Call` and the native crates, and dropping its arm from `delegate`.
+The twin's per-session state, the twin's copies of the config and caller in `Ctx`,
+and `source.rt`'s second read of `exograph.toml` go when the last tool that needs
+them is native.
 
 `catalog.rt` is generated from `docs/contract/tools-v2.json`, with its `$ref`s
 inlined. Each regex `pattern` of the contract is matched by hand in
@@ -102,8 +140,12 @@ That test fails if the contract file changes without the catalog.
 ## Proved
 
 `bazel build //rt/crates/exo_tools:exo_tools_rt` checks every contract. The crate is
-`#![total]`, and nothing uses `proved = False`. There is no `#[unconfined]` or
-`#[partial]` in the library. The checker shows every function to end, never panic
+`#![total]`, and nothing uses `proved = False`. Outside the Rust-dialect modules
+that run the twin (`source.rt`, `twin.rt`, `tools.rt` and `tools/`), there is no
+`#[unconfined]` or `#[partial]` in the library: that covers the three stages, the
+read set (`readset.rt`, whose walk has its size in `proofs/Invariants.antt`), the
+cut (`answer.rt`) and the call's accessors (`call.rt`). The checker shows every
+function there to end, never panic
 and do no IO, with every index, cast and arithmetic step in range. That holds for
 `run` too, but only relative to the `Executor::execute` signature, which carries no
 effect. An impl that reads the index marks its own method `#[unconfined]` and
@@ -174,7 +216,7 @@ The recursions have sizes in `proofs/Invariants.antt`:
 
 ## Tests
 
-`bazel test //rt/crates/exo_tools:exo_tools_rt_test` runs 22 tests.
+`bazel test //rt/crates/exo_tools:exo_tools_rt_test` runs 25 tests.
 
 Unit tests (`src/tests.rt`):
 
@@ -273,7 +315,21 @@ through their JSON text, which both JSON crates print alike. The tests are:
   twin's validation accepts (but `note_append`, whose answer holds a random id) goes
   through `Source`'s `Set` behind `exo_cli_rt`'s seam, with no caller, a local one and
   a credential's two-step chain (each built on both sides by hand), and must print as
-  the twin's `Tools::run` prints on the same root.
+  the twin's `Tools::run` prints on the same root. After the corpus, the session's
+  read set must equal the twin session's.
+- **`the_read_set_takes_what_the_twin_takes`.** `readset::collect` and
+  `SessionReads::record` against the twin's on answers with locations at every
+  granularity and near misses: extra keys, upper-case and SHA-256 commits, line
+  ranges that are not ranges or do not fit `u32`, empty symbols, notes without a
+  vault, anchor and evidence edges (whose `to` is not served) and other edges, names
+  the anchor encoding escapes, and a location buried at and past the depth bound.
+  The read set must equal the twin's after every answer.
+- **`the_answer_is_sorted_and_cut_as_the_twin_does`.** `answer::finish` against the
+  twin's sort and `exo_cli::fit::fit_or_size`: an answer that fits, two that are cut,
+  and one that cannot fit, whose error must print as the twin's.
+- **`the_call_reads_its_arguments_as_the_twin_does`.** Every accessor of `call::Call`
+  against the twin's `Call` on the same arguments, including values past `u32`,
+  negative numbers, non-strings in a string list, and absent keys.
 - **`the_twin_conversions_keep_every_field`.** `twin.rt`'s callers (with and without a
   credential, built on both sides by hand), an error with members, and JSON with the
   largest `u64`, the smallest `i64`, floats, a non-ASCII string and key order, both
@@ -304,6 +360,8 @@ reaches the rules.
   the index marks its method `#[unconfined]` and `#[partial]`. Whenever `run` returns,
   its text is bounded. `source.rt` and `twin.rt` are the other such code: they run the
   twin's tools and convert its values, and are tested, not proved.
+- **Every tool still runs in the twin.** See "The native dispatch": the dispatch,
+  the cut, the read set and the call are native, and each tool module delegates.
 - **`source.rt` reads the config twice.** See "The tools behind exo_cli_rt's seam":
   a file that changes between the two reads is refused, not served.
 - **The search plan has no functional contract.** It is compared with the twin only

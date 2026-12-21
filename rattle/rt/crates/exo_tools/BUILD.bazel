@@ -25,20 +25,28 @@ rattle_library(
         "//rt/crates/exo_json:exo_json_rt",
         "//rt/crates/exo_mcp:exo_mcp_rt",
         # src/source.rt, the IO shell: the tools behind exo_cli_rt's seam, which is
-        # written in the native types of these crates.
+        # written in the native types of these crates, and the native dispatch
+        # (src/tools.rt): exo_cli_rt's answer cut (src/answer.rt), the read set's
+        # anchors (exo_git_rt's ids, exo_vault_rt's anchors) into exo_write_rt's
+        # ReadSet (src/readset.rt), and the session id (exo_write_rt's random_hex).
         "//rt/crates/exo_access:exo_access_rt",
         "//rt/crates/exo_cli:exo_cli_rt",
         "//rt/crates/exo_config:exo_config_rt",
+        "//rt/crates/exo_git:exo_git_rt",
+        "//rt/crates/exo_vault:exo_vault_rt",
+        "//rt/crates/exo_write:exo_write_rt",
         # ... and the tools themselves, which are still Rust-dialect: exo_tools, the
         # dialect exo_cli whose copy of the seam it implements, exo_config and
-        # exo_access for the config it runs on, and exo_json and exo_mcp for the
-        # values and errors src/twin.rt converts.
+        # exo_access for the config it runs on, exo_json and exo_mcp for the values
+        # and errors src/twin.rt converts, and exo_write for the read set and the
+        # write-log state the twin's tools take (src/tools.rt).
         "//rust/crates/exo_access",
         "//rust/crates/exo_cli",
         "//rust/crates/exo_config",
         "//rust/crates/exo_json",
         "//rust/crates/exo_mcp",
         "//rust/crates/exo_tools",
+        "//rust/crates/exo_write",
     ],
     # Crates only the tests name, beside the dialect deps above: the tests
     # (src/tests.rt, src/differential.rt) also use exo_git, exo_history and exo_text.

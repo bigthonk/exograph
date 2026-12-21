@@ -1192,6 +1192,10 @@ fn the_source_answers_through_the_native_seam_as_the_twin() {
         }
     }
     assert_eq!(exo_cli_rt::ToolSet::role(&ours), "reader");
+    // Both sessions served the same answers, so they read the same.
+    let read_set = crate::twin::read_set_from_rt(ours.read_set());
+    assert_eq!(&read_set, twin_tools.read_set());
+    assert!(!read_set.tools.is_empty());
     let _ = std::fs::remove_dir_all(&dir);
     assert!(compared > 100, "{compared}");
 }
@@ -1295,4 +1299,173 @@ fn the_twin_conversions_keep_every_field() {
     let map_back = crate::twin::map_from_rt(&crate::twin::map_to_rt(map));
     assert_eq!(&map_back, map);
     assert_eq!(exo_json::to_string(&Value::Object(map_back)), exo_json::to_string(&value));
+}
+
+/// Answers with locations at every granularity, and near misses: extra keys, ids that
+/// are not ids, lines that are not a range, edges whose far end is restated, and
+/// names the anchor encoding escapes.
+const SERVED: [&str; 16] = [
+    r#"{"hits":[{"loc":{"repo":"r/a","path":"src/x.rs","commit":"a70eb0895e30dc63b738ec01d29e48dbf32fcd96","lines":[3,9]}},{"loc":{"repo":"r/a","path":"src/x.rs","commit":"a70eb0895e30dc63b738ec01d29e48dbf32fcd96","lines":[3,9],"symbol":"m::f"}},{"loc":{"repo":"r/a","path":"src/y.rs","commit":"a70eb0895e30dc63b738ec01d29e48dbf32fcd96"}}]}"#,
+    r#"{"loc":{"repo":"r/a","commit":"a70eb0895e30dc63b738ec01d29e48dbf32fcd96"}}"#,
+    r#"{"repo":"r/a","commit":"a70eb0895e30dc63b738ec01d29e48dbf32fcd96","subject":"a third key"}"#,
+    r#"{"repo":"r/a","path":"p","commit":"A70EB0895E30DC63B738EC01D29E48DBF32FCD96"}"#,
+    r#"{"repo":"r/a","path":"p","commit":"a70eb0895e30dc63b738ec01d29e48dbf32fcd96a70eb0895e30dc63b738ec01"}"#,
+    r#"{"repo":"r b%/c","path":"dir/é #?.rs","commit":"a70eb0895e30dc63b738ec01d29e48dbf32fcd96","symbol":"a b#c"}"#,
+    r#"[{"repo":"r","path":"p","commit":"a70eb0895e30dc63b738ec01d29e48dbf32fcd96","lines":[0,3]},{"repo":"r","path":"q","commit":"a70eb0895e30dc63b738ec01d29e48dbf32fcd96","lines":[5,3]},{"repo":"r","path":"s","commit":"a70eb0895e30dc63b738ec01d29e48dbf32fcd96","lines":[3]}]"#,
+    r#"[{"repo":"r","path":"p","commit":"a70eb0895e30dc63b738ec01d29e48dbf32fcd96","lines":[1,4294967295]},{"repo":"r","path":"q","commit":"a70eb0895e30dc63b738ec01d29e48dbf32fcd96","lines":[1,4294967296]},{"repo":"r","path":"s","commit":"a70eb0895e30dc63b738ec01d29e48dbf32fcd96","lines":[2,"9"]}]"#,
+    r#"{"repo":"r","path":"p","commit":"a70eb0895e30dc63b738ec01d29e48dbf32fcd96","lines":[2,4],"symbol":""}"#,
+    r#"{"loc":{"vault":"org","note":"notes/n.md","checksum":"sha256:ab","lines":[1,2],"line_id":"L1"}}"#,
+    r#"[{"note":"a.md","checksum":"sha256:01"},{"note":"b.md","checksum":"sha256:02","kind":"x","to":{"note":"c.md","checksum":"sha256:03"}},{"note":1,"checksum":"sha256:04"}]"#,
+    r#"[{"kind":"anchor","from":{"vault":"org","note":"m.md","checksum":"sha256:cd"},"to":{"repo":"r/a","path":"hidden.rs","commit":"a70eb0895e30dc63b738ec01d29e48dbf32fcd96"}},{"kind":"evidence","from":{},"to":{"note":"e.md","checksum":"sha256:05"}}]"#,
+    r#"[{"kind":"relation","from":{"note":"a.md","checksum":"sha256:01"},"to":{"note":"b.md","checksum":"sha256:02"}},{"kind":"anchor","to":{"note":"t.md","checksum":"sha256:06"}}]"#,
+    r#"{"loc":{"repo":"r/a","path":"src/x.rs","commit":"a70eb0895e30dc63b738ec01d29e48dbf32fcd96","lines":[3,9]}}"#,
+    r#"{"repo":"","path":"","commit":"a70eb0895e30dc63b738ec01d29e48dbf32fcd96"}"#,
+    "{}",
+];
+
+/// An answer whose one location is `depth` levels down.
+#[unconfined]
+#[partial]
+fn buried(depth: usize) -> Value {
+    let mut value = exo_json::parse(r#"{"note":"deep.md","checksum":"sha256:07"}"#).unwrap();
+    for i in 0..depth {
+        value = if i % 2 == 0 { Value::Array(vec![value]) } else {
+            let mut map = Map::new();
+            map.insert("k", value);
+            Value::Object(map)
+        };
+    }
+    value
+}
+
+/// The native read set takes from every answer what the twin's takes, and a session's
+/// read set grows as the twin's does: the same anchors, notes and counts, in order.
+#[unconfined]
+#[partial]
+#[test]
+fn the_read_set_takes_what_the_twin_takes() {
+    let mut answers: Vec<Value> = Vec::new();
+    for text in SERVED.iter() {
+        answers.push(exo_json::parse(text).unwrap());
+    }
+    for depth in [127usize, 128, 129, 130] {
+        answers.push(buried(depth));
+    }
+    let mut ours = crate::readset::SessionReads::new();
+    let mut theirs = exo_tools::readset::SessionReads::new();
+    let mut seen = 0usize;
+    for (i, answer) in answers.iter().enumerate() {
+        // Converted value by value: the buried answers are deeper than a parser takes.
+        let native_answer = crate::twin::value_to_rt(answer);
+        let native = crate::readset::collect(&native_answer);
+        let twin = exo_tools::readset::collect(answer);
+        assert_eq!(native.code.iter().cloned().collect::<Vec<String>>(), twin.code.iter().cloned().collect::<Vec<String>>(), "{i}");
+        assert_eq!(native.commits.iter().cloned().collect::<Vec<String>>(), twin.commits.iter().cloned().collect::<Vec<String>>(), "{i}");
+        assert_eq!(native.notes.iter().cloned().collect::<Vec<_>>(), twin.notes.iter().cloned().collect::<Vec<_>>(), "{i}");
+        seen += twin.code.len() + twin.commits.len() + twin.notes.len();
+        let tool = if i % 3 == 0 { "read" } else { "search" };
+        ours.record(tool, &native_answer);
+        theirs.record(tool, answer);
+        assert_eq!(crate::twin::read_set_from_rt(&ours.read_set), theirs.read_set, "{i}");
+    }
+    // The corpus does reach locations of every kind, and the depth bound.
+    assert!(!theirs.read_set.code.is_empty() && !theirs.read_set.commits.is_empty() && !theirs.read_set.notes.is_empty());
+    assert!(seen > 20, "{seen}");
+    assert_eq!(exo_tools::readset::collect(&buried(128)).notes.len(), 1);
+    assert_eq!(exo_tools::readset::collect(&buried(129)).notes.len(), 0);
+}
+
+/// The native sort and cut is the twin's: the same text for an answer that fits, one
+/// that is cut, and the twin's error for one that does not fit even cut.
+#[unconfined]
+#[partial]
+#[test]
+fn the_answer_is_sorted_and_cut_as_the_twin_does() {
+    let long = "x".repeat(300_000);
+    let mut many = Vec::new();
+    for i in 0..40_000 {
+        many.push(Value::from(format!("item {i}")));
+    }
+    let mut answers = vec![
+        exo_json::parse(r#"{"z":1,"a":{"y":[{"b":2,"a":1}],"x":null}}"#).unwrap(),
+        exo_json::parse(&format!(r#"{{"z":"{long}","text":"{long}"}}"#)).unwrap(),
+    ];
+    let mut listing = Map::new();
+    listing.insert("hits", Value::Array(many));
+    listing.insert("path", Value::from("p"));
+    answers.push(Value::Object(listing));
+    // Location strings are never cut: this answer cannot fit.
+    answers.push(exo_json::parse(&format!(r#"{{"path":"{long}","cursor":"c"}}"#)).unwrap());
+    let mut refused = 0usize;
+    for answer in answers {
+        let mut native = rt_value(&answer);
+        let ours = crate::answer::finish(&mut native);
+        let mut twin = answer.clone();
+        twin.sort_all_keys();
+        match (ours, exo_cli::fit::fit_or_size(&mut twin)) {
+            (Ok(()), Ok(())) => assert_eq!(exo_json_rt::to_string(&native), exo_json::to_string(&twin)),
+            (Err(e), Err(size)) => {
+                let expected = exo_mcp::ToolError::invalid(
+                    "arguments",
+                    &format!(
+                        "the answer is {size} bytes of JSON even with its text and lists cut, more than the {} an answer holds; ask for less: a narrower range, a smaller limit, or verbosity concise",
+                        exo_cli::fit::ANSWER_MAX_BYTES
+                    ),
+                );
+                assert_eq!(exo_json_rt::to_string(&e.to_json()), exo_json::to_string(&expected.to_json()));
+                refused += 1;
+            }
+            (Ok(()), Err(_)) => panic!("only the twin refused"),
+            (Err(_), Ok(())) => panic!("only the native cut refused"),
+        }
+    }
+    assert_eq!(refused, 1);
+}
+
+/// The native call's accessors read the arguments as the twin's `Call` reads them.
+#[unconfined]
+#[partial]
+#[test]
+fn the_call_reads_its_arguments_as_the_twin_does() {
+    let args = exo_json::parse(
+        r#"{"verbosity":"detailed","limit":4294967296,"n":7,"big":4294967296,"neg":-1,"flag":true,"cursor":"c1","paths":["a",1,"b"],"lines":[2,9,11],"bad_lines":[2,4294967296],"one_line":[2],"filter":{"k":1},"text":"t"}"#,
+    )
+    .unwrap();
+    let given = exo_json::parse(r#"{"n":7}"#).unwrap();
+    let (Value::Object(args), Value::Object(given)) = (args, given) else { panic!("not objects") };
+    let theirs = exo_tools::call::Call { tool: "search", args: &args, given: &given };
+    let native_args = rt_map(&args);
+    let native_given = rt_map(&given);
+    let ours = crate::call::Call { tool: "search", args: &native_args, given: &native_given };
+    assert_eq!(ours.detailed(), theirs.detailed());
+    assert_eq!(ours.limit(), theirs.limit());
+    assert_eq!(ours.cursor(), theirs.cursor());
+    for key in ["verbosity", "limit", "n", "big", "neg", "flag", "cursor", "paths", "lines", "bad_lines", "one_line", "filter", "text", "none"] {
+        assert_eq!(ours.has(key), theirs.has(key), "{key}");
+        assert_eq!(ours.was_given(key), theirs.was_given(key), "{key}");
+        assert_eq!(ours.str(key), theirs.str(key), "{key}");
+        assert_eq!(ours.bool(key), theirs.bool(key), "{key}");
+        assert_eq!(ours.u64(key), theirs.u64(key), "{key}");
+        assert_eq!(ours.u32(key), theirs.u32(key), "{key}");
+        assert_eq!(ours.strings(key), theirs.strings(key), "{key}");
+        let lines = match ours.lines(key) {
+            Some((first, last)) => Some([first, last]),
+            None => None,
+        };
+        assert_eq!(lines, theirs.lines(key), "{key}");
+        let object = match ours.object(key) {
+            Some(map) => Some(exo_json_rt::to_string(&exo_json_rt::Value::Object(map.clone()))),
+            None => None,
+        };
+        let twin_object = match theirs.object(key) {
+            Some(map) => Some(exo_json::to_string(&Value::Object(map.clone()))),
+            None => None,
+        };
+        assert_eq!(object, twin_object, "{key}");
+    }
+    let unset = Map::new();
+    let empty = exo_json_rt::Map::new();
+    let theirs = exo_tools::call::Call { tool: "search", args: &unset, given: &unset };
+    let ours = crate::call::Call { tool: "search", args: &empty, given: &empty };
+    assert_eq!((ours.limit(), ours.detailed()), (theirs.limit(), theirs.detailed()));
 }

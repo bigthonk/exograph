@@ -44,3 +44,8 @@ from_value-size value doc depth = 129 - depth
 
 abbrev pub to_value-size {𝓁} : given.to_value-size-type {𝓁}
 to_value-size doc at depth = 129 - depth
+
+-- The read set's walk of an answer goes one level deeper at each call and stops past
+-- depth 128, as the twin's.
+abbrev pub readset-walk-size {𝓁} : given.readset-walk-size-type {𝓁}
+readset-walk-size value depth served = 130 - depth

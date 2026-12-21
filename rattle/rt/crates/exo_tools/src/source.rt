@@ -8,10 +8,12 @@
 //! [`exo_cli_rt::ToolSet`]), which is written in the native types, so that a program
 //! (`exograph_rt`) plugs the tools in without naming a dialect crate.
 //!
-//! A call comes in native values and goes to `exo_tools::Tools::run`, the function the
-//! dialect seam's `call` runs, in the twin's values: the arguments, what the caller
-//! gave and the caller are converted ([`crate::twin`]), and the answer or the error
-//! back. The client is its harness string, as the dialect seam gives it.
+//! A call comes in native values and goes to the native dispatch ([`crate::tools::run`]):
+//! the tool's module, the sort and cut, and the session's read set. A tool module that
+//! is not ported yet hands the call to the twin's module of the same name, in the
+//! twin's values ([`crate::tools::delegate`], [`crate::twin`]). The client is its
+//! harness string, as the dialect seam gives it. The role is the twin's: its set, as
+//! its source opens it, knows whether the running server holds the indexer lease.
 //!
 //! The one thing that does not convert is the config: `exo_config`'s `Config` can only
 //! be made by parsing. So the shell reads `exograph.toml` again with `exo_config` when
@@ -21,15 +23,16 @@
 //! `internal` with why, `sync` fails, and the server serves without the indexer.
 //!
 //! Everything here calls `exo_tools`, so it is `#[unconfined]` and `#[partial]`;
-//! nothing is proved. The
-//! tests (`src/tests.rt`, and `exograph_rt`'s, which run the binary against the Rust
-//! twin) check that it hands every call on unchanged.
+//! nothing is proved. The tests (`src/tests.rt`, `src/differential.rt`, and
+//! `exograph_rt`'s, which run the binary against the Rust twin) check that every call
+//! is answered as the twin answers it.
 
 use std::path::Path;
 use std::sync::Mutex;
 
 use exo_cli::ToolSource as _;
-use crate::twin::{CALLER_NOT_PASSED, caller_from_rt, map_from_rt, tool_error_to_rt, value_to_rt};
+use crate::tools;
+use crate::twin::{CALLER_NOT_PASSED, caller_from_rt, tool_error_to_rt, value_to_rt};
 
 /// The message of a session, a `sync` or a server whose `exograph.toml` no longer says
 /// what it said when the native config was read.
@@ -72,11 +75,22 @@ impl Source {
     }
 }
 
-/// The tools of one session: `exo_tools`'s, as its source opens them, and the config
-/// they run on, or why there is none.
+/// The tools of one session: the native dispatch's state, the config the twin's tools
+/// run on, or why there is none, and the twin's set as its source opens it, which is
+/// kept for its role.
 pub struct Set {
-    tools: exo_tools::Tools,
+    state: tools::State,
     config: Result<exo_config::Config, String>,
+    roles: exo_tools::Tools,
+}
+
+impl Set {
+    /// The read set of the session so far, as the twin's `Tools::read_set`.
+    #[unconfined]
+    #[partial]
+    pub fn read_set(&self) -> &exo_write_rt::types::ReadSet {
+        &self.state.reads.read_set
+    }
 }
 
 /// `exograph.toml` as `exo_config` reads it now, when it says what `native` says.
@@ -174,19 +188,23 @@ impl exo_cli_rt::ToolSet for Set {
             Some(client) => client.harness(),
             None => None,
         };
-        let args = map_from_rt(args);
-        let given = map_from_rt(context.given);
-        match self.tools.run(name, &args, &given, twin_caller.as_ref(), client, session.root_dir, config) {
-            None => None,
-            Some(Ok(answer)) => Some(Ok(value_to_rt(&answer))),
-            Some(Err(e)) => Some(Err(tool_error_to_rt(&e))),
-        }
+        let given = tools::Given {
+            root_dir: session.root_dir,
+            config: session.config,
+            twin_config: config,
+            caller,
+            twin_caller: twin_caller.as_ref(),
+            client,
+            role: self.roles.role(),
+        };
+        let call = tools::Call { tool: name, args, given: context.given };
+        tools::run(&mut self.state, given, &call)
     }
 
     #[unconfined]
     #[partial]
     fn role(&self) -> &'static str {
-        self.tools.role()
+        self.roles.role()
     }
 }
 
@@ -197,18 +215,18 @@ impl exo_cli_rt::ToolSource for Source {
     #[partial]
     fn open(&self, root_dir: &Path, config: &exo_config_rt::Config) -> Set {
         match twin_config(root_dir, config) {
-            Ok(twin) => Set { tools: self.inner.open(root_dir, &twin), config: Ok(twin) },
+            Ok(twin) => Set { state: tools::State::new(), roles: self.inner.open(root_dir, &twin), config: Ok(twin) },
             // `exo_tools` opens a session without reading the config (its `open` takes
-            // one and ignores it), so the set is still the twin's: the one of the
-            // running server, opened with the config that server started on, or, when
-            // no server runs, a set of no server, which is what the twin's `open`
-            // gives then.
+            // one and ignores it), so the role is still the twin's: that of a set of
+            // the running server, opened with the config that server started on, or,
+            // when no server runs, of a set of no server, which is what the twin's
+            // `open` gives then.
             Err(e) => {
-                let tools = match self.serving_config() {
+                let roles = match self.serving_config() {
                     Some(started) => self.inner.open(root_dir, &started),
                     None => exo_tools::Tools::new(),
                 };
-                Set { tools, config: Err(e.to_string()) }
+                Set { state: tools::State::new(), roles, config: Err(e.to_string()) }
             }
         }
     }
