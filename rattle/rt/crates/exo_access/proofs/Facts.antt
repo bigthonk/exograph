@@ -9,9 +9,9 @@ from Rattle.core.specs.Traits.Cmp use text_eq
 from Rattle.exo_access_rt.specs.Vaults use has, rank, same
 from Rattle.exo_access_rt.specs.Access use
     acts_ok, all_act, all_allow, all_known, allows, allows_kind, base_read, base_write, chain_ok,
-    known, may_act_for, reads, writes
+    known, may_act_for, may_read, may_write, own_read, own_write, reads, writes
 from Rattle.exo_access_rt.types use
-    identity-Identity as Identity, org-Ceiling as Ceiling, org-Org as Org, vault_id-VaultId as VaultId,
+    identity-Identity as Identity, identity-IdentityKind as IdentityKind, org-Ceiling as Ceiling, org-Org as Org, vault_id-VaultId as VaultId,
     vault_id-VaultKind as VaultKind
 use Rattle.exo_access_rt.types as types
 from native.Bool use eqb-eq-true_iff
@@ -123,3 +123,39 @@ pub writes_prefix : (org : Org) (ids more : List Identity) (v : VaultId) → 0 <
     → writes org (ids ++ more) v ≡ true → writes org ids v ≡ true
 writes_prefix _ [] _ _ n _ = absurd (omega n)
 writes_prefix org (first ∷ rest) more v _ h = grind only (h, all_allow-append org rest more v.kind)
+
+pub may_read_prefix : (org : Org) (ids more : List Identity) (v : VaultId) → 0 < length ids
+    → may_read org (ids ++ more) v ≡ true → may_read org ids v ≡ true
+may_read_prefix org ids more v n h =
+    let ok : chain_ok org ids ≡ true = ok_prefix org ids more n (grind only (h)) in
+    let r : reads org ids v ≡ true = reads_prefix org ids more v n (grind only (h)) in
+    grind only (ok, r)
+
+pub may_write_prefix : (org : Org) (ids more : List Identity) (v : VaultId) → 0 < length ids
+    → may_write org (ids ++ more) v ≡ true → may_write org ids v ≡ true
+may_write_prefix org ids more v n h =
+    let ok : chain_ok org ids ≡ true = ok_prefix org ids more n (grind only (h)) in
+    let w : writes org ids v ≡ true = writes_prefix org ids more v n (grind only (h)) in
+    grind only (ok, w)
+
+-- What the first identity alone writes, it reads.
+own_write_read : (org : Org) (first : Identity) (k : IdentityKind) (v : VaultId)
+    → own_write first k v ≡ true → own_read org first k v ≡ true
+own_write_read _ _ types.identity-IdentityKind.Person _ h = grind only (h)
+own_write_read _ _ types.identity-IdentityKind.Agent _ h = h
+own_write_read _ _ types.identity-IdentityKind.Team _ h = h
+
+pub writes_reads : (org : Org) (ids : List Identity) (v : VaultId) → writes org ids v ≡ true → reads org ids v ≡ true
+writes_reads _ [] _ h = h
+writes_reads org (first ∷ rest) v h =
+    let cases : (own_write first first.kind v ≡ true) ⊎ (own_write first first.kind v ≡ false) = grind in
+    elim cases [
+      | inl e ↦ grind only (h, own_write_read org first first.kind v e)
+      | inr e ↦ grind only (h, e)
+    ]
+
+-- An index that finds an element is below the length.
+pub some_lt : (xs : List Identity) (j : ℕ) (x : Identity) → get_elem? xs j ≡ Some x → j < length xs
+some_lt [] _ _ e = absurd (grind only e)
+some_lt (_ ∷ _) zero _ _ = grind
+some_lt (_ ∷ xs) (suc j) x e = grind (some_lt xs j x e)

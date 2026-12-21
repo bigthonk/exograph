@@ -2,15 +2,17 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.exo_access_rt.crate.given use
-    identity-copy_all-given, org-agent_in-given, org-contains-given, org-person_in-given,
+    identity-copy_all-given, identity-impl-Chain-new-given, org-agent_in-given, org-contains-given, org-person_in-given,
     reach-add_owned_agents-given, reach-all_in-given, reach-check_all-given, reach-base-given, reach-holds-given,
     reach-insert_sorted-given, reach-keep-given, reach-narrow-given
 from Rattle.exo_access_rt.specs.Vaults use Sub, has, same
 from Rattle.exo_access_rt.specs.Access use
     agents_hit, all_act, all_allow, all_known, allows, find_agent, find_person, has_text, org_vault, team_hit,
     teams_of
-from Rattle.exo_access_rt.types use vault_id-VaultId as VaultId
-from RattleGenerated.Prelude use length, true, ◌&&◌, ◌++◌, ◌-◌, ◌||◌, ◌≡◌, ◌≤◌
+from Rattle.exo_access_rt.types use identity-Identity as Identity, vault_id-VaultId as VaultId
+from Rattle.exo_access_rt.specs.Access use id_rank, same_id
+from native.List use get_elem?
+from RattleGenerated.Prelude use Some, eqb, false, length, ℕ, ◌<◌, true, ◌&&◌, ◌++◌, ◌-◌, ◌||◌, ◌≡◌, ◌≤◌
 
 abbrev pub reach-holds {𝓁} : reach-holds-given {𝓁, _}
 reach-holds = record {
@@ -85,4 +87,22 @@ reach-narrow = record {
 abbrev pub reach-check_all {𝓁} : reach-check_all-given {𝓁, _}
 reach-check_all = record {
   loop-identity = λ now. all_known now.org.now now.ids.now ≡ all_known now.org.now now.identity-iterator;
+}
+
+abbrev pub identity-impl-Chain-new {𝓁} : identity-impl-Chain-new-given {𝓁, _}
+identity-impl-Chain-new = record {
+  loop-i = λ now.
+      (1 ≤ now.i) × (now.i-end ≡ length now.identities)
+      × ((j : ℕ) (x : Identity) → 0 < j → j < now.i → get_elem? now.identities j ≡ Some x
+          → eqb (id_rank x.kind) 1 ≡ true)
+      × ((a b : ℕ) (x y : Identity) → a < b → b < now.i → get_elem? now.identities a ≡ Some x
+          → get_elem? now.identities b ≡ Some y → same_id x y ≡ false);
+  loop-j = λ now.
+      (1 ≤ now.i) × (now.i < length now.identities) × (now.j-end ≡ now.i)
+      × ((j : ℕ) (x : Identity) → 0 < j → j ≤ now.i → get_elem? now.identities j ≡ Some x
+          → eqb (id_rank x.kind) 1 ≡ true)
+      × ((a b : ℕ) (x y : Identity) → a < b → b < now.i → get_elem? now.identities a ≡ Some x
+          → get_elem? now.identities b ≡ Some y → same_id x y ≡ false)
+      × ((a : ℕ) (x y : Identity) → a < now.j → get_elem? now.identities a ≡ Some x
+          → get_elem? now.identities now.i ≡ Some y → same_id x y ≡ false);
 }

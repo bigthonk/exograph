@@ -3,16 +3,21 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.core.specs.Lemmas.Auto use with_lists
 from Rattle.exo_access_rt.specs.Vaults use has, same
-from RattleGenerated.Prelude use true, ◌≡◌
+from Rattle.exo_access_rt.specs.Access use reads, writes
+from RattleGenerated.Prelude use [], length, true, ◌++◌, ◌∷◌, ◌≡◌, ◌≤◌
 from std.List use append-nil, append_assoc
 from Rattle.exo_access_rt.crate.needs use
     reach-reach_never_grows-returns-clause-ok-goal, reach-reach_never_grows-returns-clause-read-goal,
-    reach-reach_never_grows-returns-clause-written-goal, reach-insert_sorted-returns-then-holds-goal
+    reach-reach_never_grows-returns-clause-written-goal, reach-insert_sorted-returns-then-holds-goal,
+    reach-reach_never_grows-returns-clause-decide_read-goal, reach-reach_never_grows-returns-clause-decide_write-goal,
+    reach-reach_after-returns-clause-read-goal, reach-reach_after-returns-clause-written-goal,
+    identity-impl-Chain-new-invariant_of-result-2-goal
 
 pub mod Facts
 
 from Rattle.exo_access_rt.crate.proofs.Facts use
-    has-append, has_again, has_inserted, ok_prefix, reads_prefix, writes_prefix
+    has-append, has_again, has_inserted, may_read_prefix, may_write_prefix, ok_prefix, reads_prefix,
+    some_lt, writes_prefix
 
 pub ruleset default_tactic = (with_lists, has-append, has_inserted, append-nil, append_assoc)
 
@@ -24,12 +29,60 @@ reach-insert_sorted-returns-then-holds known v =
 
 pub reach-reach_never_grows-returns-clause-ok {𝓁} : reach-reach_never_grows-returns-clause-ok-goal {𝓁}
 reach-reach_never_grows-returns-clause-ok known more h =
-    ok_prefix known.args.org.now known.args.chain.now.ids more known.ranges.chain-invariant.shape h
+    ok_prefix known.args.org.now known.args.chain.now.ids more known.ranges.chain-invariant.shape.0 h
 
 pub reach-reach_never_grows-returns-clause-read {𝓁} : reach-reach_never_grows-returns-clause-read-goal {𝓁}
 reach-reach_never_grows-returns-clause-read known more v h =
-    reads_prefix known.args.org.now known.args.chain.now.ids more v known.ranges.chain-invariant.shape h
+    reads_prefix known.args.org.now known.args.chain.now.ids more v known.ranges.chain-invariant.shape.0 h
 
 pub reach-reach_never_grows-returns-clause-written {𝓁} : reach-reach_never_grows-returns-clause-written-goal {𝓁}
 reach-reach_never_grows-returns-clause-written known more v h =
-    writes_prefix known.args.org.now known.args.chain.now.ids more v known.ranges.chain-invariant.shape h
+    writes_prefix known.args.org.now known.args.chain.now.ids more v known.ranges.chain-invariant.shape.0 h
+
+pub reach-reach_never_grows-returns-clause-decide_read {𝓁} : reach-reach_never_grows-returns-clause-decide_read-goal {𝓁}
+reach-reach_never_grows-returns-clause-decide_read known more v h =
+    may_read_prefix known.args.org.now known.args.chain.now.ids more v known.ranges.chain-invariant.shape.0 h
+
+pub reach-reach_never_grows-returns-clause-decide_write {𝓁} : reach-reach_never_grows-returns-clause-decide_write-goal {𝓁}
+reach-reach_never_grows-returns-clause-decide_write known more v h =
+    may_write_prefix known.args.org.now known.args.chain.now.ids more v known.ranges.chain-invariant.shape.0 h
+
+pub reach-reach_after-returns-clause-read {𝓁} : reach-reach_after-returns-clause-read-goal {𝓁}
+reach-reach_after-returns-clause-read known pair is v h =
+    let ids : known.in-Ok.field-0.ids ≡ known.args.chain.now.ids ++ [ known.args.agent ] =
+        known.then.ensures.value known.in-Ok.field-0 known.in-Ok.is in
+    let after : has known.in-Ok-reach.field-0.read v ≡ reads known.args.org.now known.in-Ok.field-0.ids v =
+        known.reach.ensures.read known.in-Ok-reach.field-0 known.in-Ok-reach.is v in
+    let before : has known.in-Ok-reach-2.field-0.read v ≡ reads known.args.org.now known.args.chain.now.ids v =
+        known.reach-2.ensures.read known.in-Ok-reach-2.field-0 known.in-Ok-reach-2.is v in
+    let prefix = reads_prefix known.args.org.now known.args.chain.now.ids [ known.args.agent ] v
+        known.ranges.chain-invariant.shape.0 in
+    grind only (is, h, ids, after, before, prefix)
+
+pub reach-reach_after-returns-clause-written {𝓁} : reach-reach_after-returns-clause-written-goal {𝓁}
+reach-reach_after-returns-clause-written known pair is v h =
+    let ids : known.in-Ok.field-0.ids ≡ known.args.chain.now.ids ++ [ known.args.agent ] =
+        known.then.ensures.value known.in-Ok.field-0 known.in-Ok.is in
+    let after : has known.in-Ok-reach.field-0.write v ≡ writes known.args.org.now known.in-Ok.field-0.ids v =
+        known.reach.ensures.written known.in-Ok-reach.field-0 known.in-Ok-reach.is v in
+    let before : has known.in-Ok-reach-2.field-0.write v ≡ writes known.args.org.now known.args.chain.now.ids v =
+        known.reach-2.ensures.written known.in-Ok-reach-2.field-0 known.in-Ok-reach-2.is v in
+    let prefix = writes_prefix known.args.org.now known.args.chain.now.ids [ known.args.agent ] v
+        known.ranges.chain-invariant.shape.0 in
+    grind only (is, h, ids, after, before, prefix)
+
+-- After both loops every later identity is an agent and no two are the same.
+pub identity-impl-Chain-new-invariant_of-result-2 {𝓁} : identity-impl-Chain-new-invariant_of-result-2-goal {𝓁}
+identity-impl-Chain-new-invariant_of-result-2 known =
+    let ids = known.args.identities in
+    let inv = known.loop-i.invariant in
+    let elems : known.deref.result.now ≡ ids = grind only (known.deref.ensures.value) in
+    let len : known.len-2.result ≡ length ids = known.len-2.ensures.value in
+    let len1 : known.len.result ≡ length ids = known.len.ensures.value in
+    let done : length ids ≤ known.loop-i.i = grind only (known.loop-i-test.is, len) in
+    record { shape = (
+        grind only (known.is_empty.ensures.value, known.if-is_empty.is),
+        grind only (known.if-len-gt8.is, len1),
+        λ x get. grind only (known.is_team.ensures.value, known.if-is_team.is, known.element-value.is, elems, get),
+        λ j x pos get. inv.2 j x pos (grind only (some_lt ids j x get, done)) get,
+        λ a b x y lt ga gb. inv.3 a b x y lt (grind only (some_lt ids b y gb, done)) ga gb) }

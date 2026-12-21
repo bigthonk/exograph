@@ -197,10 +197,11 @@ impl Identity {
 /// A caller's chain (contract 7.3): the identity the work is for, then each agent that
 /// acted, last of all the one making the call.
 ///
-/// Built only through [`Chain::new`], so a `Chain` always holds one to [`Chain::MAX_LEN`]
-/// identities, the first a person or an agent and every later one an agent. Whether the
-/// agents may act for the first identity depends on the organisation and is checked by
-/// [`crate::reach`].
+/// Built only through [`Chain::new`], so a `Chain` always holds one to [`MAX_LEN`]
+/// identities, the first a person or an agent, every later one an agent, and none
+/// twice: the ghost field `shape` says so, and every `Chain` that proved code makes
+/// keeps it. Whether the agents may act for the first identity depends on the
+/// organisation and is checked by [`crate::reach`].
 #[derive(Drop, Debug)]
 pub struct Chain {
     ids: Vec<Identity>,
@@ -415,7 +416,10 @@ pub struct Caller {
 
 impl Caller {
     /// A caller from start-up flags over stdio: trust `local`, no credential.
-    pub fn local(chain: Chain) -> Caller {
+    #[total]
+    pub fn local(chain: Chain) -> Caller
+        ensures { result.chain ≡ chain }
+    {
         Caller { chain, trust: IdentityTrust::Local, credential: None }
     }
 

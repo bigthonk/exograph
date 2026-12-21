@@ -6,8 +6,10 @@
 //! `org` and `reach`. See `NOTES.md`.
 //!
 //! [`reach`] says which vaults a chain may read and write. Its contract ties it to its
-//! AnTT twin in `specs/Access.antt`, so the properties proved of the twin (write within
-//! read, reach never grows along a chain) are properties of this code.
+//! AnTT twin in `specs/Access.antt`, so what is proved of the twin is a property of this
+//! code: [`reach_never_grows`] (a chain's reach does not grow, and a refused chain stays
+//! refused, as agents are added after it; [`reach_after`] is its form for the code) and
+//! [`write_within_read`]. Every [`Reach`] also keeps write within read as a ghost field.
 
 pub mod error;
 pub mod identity;
@@ -20,7 +22,7 @@ pub use identity::{Caller, Chain, Identity, IdentityKind, IdentityTrust, MAX_LEN
 pub use org::{AgentEntry, Ceiling, Org, OrgBuilder, PersonEntry};
 pub use reach::{
     Reach, caller_from_agent_flag, caller_from_flags, default_write_vault, may_act_for, may_read,
-    may_write, owner_of, reach, reach_never_grows,
+    may_write, owner_of, reach, reach_after, reach_never_grows, write_within_read,
 };
 pub use vault_id::{VaultId, VaultKind};
 

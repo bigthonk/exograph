@@ -6,6 +6,7 @@
 //! every answer: values, error codes and messages.
 
 use crate::*;
+use crate::vault_id::{kind_rank, same_vault, vault_lt};
 
 // ---------------------------------------------------------------------------
 // The organisation of the reference's tests, built by both crates
@@ -399,6 +400,286 @@ fn every_chain_reaches_what_the_rust_twin_reaches() {
     assert!(allowed > 20 && refused > 100, "{allowed} {refused}");
 }
 
+/// The two organisations hold the same entries, field by field, and answer the same
+/// lookups.
+#[unconfined]
+fn same_org(a: &Org, b: &exo_access::Org) {
+    assert_eq!(a.people().len(), b.people().len());
+    for (p, q) in a.people().iter().zip(b.people()) {
+        assert_eq!(p.name(), q.name());
+        assert_eq!(p.teams(), q.teams(), "{}", p.name());
+    }
+    assert_eq!(a.agents().len(), b.agents().len());
+    for (p, q) in a.agents().iter().zip(b.agents()) {
+        assert_eq!(p.name(), q.name());
+        assert_eq!(p.owner().text(), q.owner().to_string(), "{}", p.name());
+        assert_eq!(p.teams(), q.teams(), "{}", p.name());
+        let kinds = [
+            (VaultKind::Org, exo_access::VaultKind::Org),
+            (VaultKind::Team, exo_access::VaultKind::Team),
+            (VaultKind::Person, exo_access::VaultKind::Person),
+            (VaultKind::Agent, exo_access::VaultKind::Agent),
+        ];
+        for (k, k_rs) in kinds {
+            assert_eq!(p.ceiling().allows(k), q.ceiling().allows(k_rs), "{} {}", p.name(), k.as_str());
+        }
+    }
+    assert_eq!(a.team_names(), b.team_names());
+    let names: Vec<&str> = PERSONS.iter().chain(AGENT_NAMES.iter()).chain(TEAMS.iter()).copied().collect();
+    for name in &names {
+        assert_eq!(a.has_person(name), b.has_person(name), "{name}");
+        assert_eq!(a.person(name).map(|p| p.name()), b.person(name).map(|p| p.name()), "{name}");
+        assert_eq!(a.agent(name).map(|p| p.name()), b.agent(name).map(|p| p.name()), "{name}");
+    }
+    for text in identity_texts().iter().chain([String::from("team:ops"), String::from("team:nobody")].iter()) {
+        let (id, id_rs) = (Identity::parse(text).unwrap(), exo_access::Identity::parse(text).unwrap());
+        assert_eq!(a.teams_of(&id), b.teams_of(&id_rs), "{text}");
+        for team in TEAMS {
+            assert_eq!(a.is_member(team, &id), b.is_member(team, &id_rs), "{team} {text}");
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+fn the_test_organisation_is_the_rust_twins() {
+    same_org(&org(), &org_rs());
+}
+
+/// A few chains of four to nine identities: each start, then agents picked by a fixed
+/// sequence, so that both crates see long chains, allowed and refused, and the limit.
+fn long_chain_texts() -> Vec<String> {
+    let starts = identity_texts();
+    let mut out = Vec::new();
+    let mut seed: usize = 7;
+    for start in &starts {
+        for len in 4..10 {
+            let mut text = start.clone();
+            for _ in 1..len {
+                seed = (seed * 1103515245 + 12345) % 2147483648;
+                text.push_str(" > agent:");
+                text.push_str(AGENT_NAMES[(seed / 65536) % AGENT_NAMES.len()]);
+            }
+            out.push(text);
+        }
+        // Distinct agents only: the longest chains that can be allowed.
+        let mut text = start.clone();
+        for agent in ["juno", "review-bot", "narrow", "heir", "ops-bot", "orphan", "ghost"] {
+            text.push_str(" > agent:");
+            text.push_str(agent);
+            out.push(text.clone());
+        }
+    }
+    out
+}
+
+#[test]
+#[unconfined]
+fn long_chains_and_their_prefixes_are_the_rust_twins() {
+    let (org, org_rs) = (org(), org_rs());
+    let mut parsed = 0;
+    let mut longest = 0;
+    for text in long_chain_texts() {
+        let (c, c_rs) = match (Chain::parse(&text), exo_access::Chain::parse(&text)) {
+            (Ok(c), Ok(c_rs)) => (c, c_rs),
+            (Err(e), Err(e_rs)) => {
+                same_error(&e, &e_rs, &text);
+                continue;
+            }
+            _ => panic!("{text}: only one crate parses it"),
+        };
+        parsed += 1;
+        if c.len() > longest {
+            longest = c.len();
+        }
+        assert_eq!(c.text(), c_rs.to_string());
+        match (reach(&org, &c), exo_access::reach(&org_rs, &c_rs)) {
+            (Ok(r), Ok(r_rs)) => {
+                assert_eq!(texts(r.read()), texts_rs(r_rs.read()), "{text}");
+                assert_eq!(texts(r.write()), texts_rs(r_rs.write()), "{text}");
+            }
+            (Err(e), Err(e_rs)) => same_error(&e, &e_rs, &text),
+            _ => panic!("{text}: only one crate refuses it"),
+        }
+        for n in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, usize::MAX] {
+            match (c.prefix(n), c_rs.prefix(n)) {
+                (Ok(p), Ok(p_rs)) => assert_eq!(p.text(), p_rs.to_string(), "{text} {n}"),
+                (Err(e), Err(e_rs)) => same_error(&e, &e_rs, &text),
+                _ => panic!("{text} {n}: prefix differs"),
+            }
+        }
+        for next in identity_texts() {
+            let (id, id_rs) = (Identity::parse(&next).unwrap(), exo_access::Identity::parse(&next).unwrap());
+            match (c.then(id), c_rs.then(id_rs)) {
+                (Ok(t), Ok(t_rs)) => assert_eq!(t.text(), t_rs.to_string(), "{text} {next}"),
+                (Err(e), Err(e_rs)) => same_error(&e, &e_rs, &text),
+                _ => panic!("{text} > {next}: then differs"),
+            }
+        }
+    }
+    assert!(parsed > 20 && longest == MAX_LEN, "{parsed} {longest}");
+}
+
+#[test]
+#[unconfined]
+fn the_agent_flag_names_the_rust_twins_caller() {
+    let (org, org_rs) = (org(), org_rs());
+    let mut names: Vec<&str> = AGENT_NAMES.iter().chain(PERSONS.iter()).chain(TEAMS.iter()).copied().collect();
+    for bad in ["", "Juno", "agent:juno", "a b", "-x"] {
+        names.push(bad);
+    }
+    for name in names {
+        match (caller_from_agent_flag(&org, name), exo_access::caller_from_agent_flag(&org_rs, name)) {
+            (Ok(a), Ok(b)) => {
+                assert_eq!(a.chain.text(), b.chain.to_string(), "{name}");
+                assert_eq!(a.trust.as_str(), b.trust.as_str(), "{name}");
+            }
+            (Err(e), Err(e_rs)) => same_error(&e, &e_rs, name),
+            _ => panic!("{name:?}: caller_from_agent_flag differs"),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Ported: `src/tests/properties.rs`, over this crate's own chains
+// ---------------------------------------------------------------------------
+
+fn property_identities() -> Vec<Identity> {
+    let mut out = Vec::new();
+    for p in PERSONS {
+        out.push(Identity::person(p).unwrap());
+    }
+    for a in AGENT_NAMES {
+        out.push(Identity::agent(a).unwrap());
+    }
+    out
+}
+
+/// Every vault an identity or team of the organisation could have, and some no one has.
+fn universe() -> Vec<VaultId> {
+    vault_texts().iter().map(|t| vault(t)).collect()
+}
+
+/// Every chain of up to `most` identities, grown with `then` as the reference does.
+fn grown_chains(most: usize) -> Vec<Chain> {
+    let ids = property_identities();
+    let mut out = Vec::new();
+    let mut last: Vec<Chain> = Vec::new();
+    for a in &ids {
+        if let Ok(one) = Chain::of(a.copy()) {
+            last.push(one);
+        }
+    }
+    for _ in 1..most {
+        let mut next = Vec::new();
+        for c in &last {
+            for b in &ids {
+                if let Ok(longer) = c.then(b.copy()) {
+                    next.push(longer);
+                }
+            }
+        }
+        out.append(&mut last);
+        last = next;
+    }
+    out.append(&mut last);
+    out
+}
+
+fn contains(list: &[VaultId], v: &VaultId) -> bool {
+    list.iter().any(|x| same_vault(x, v))
+}
+
+#[test]
+fn what_a_chain_reaches() {
+    let org = org();
+    let universe = universe();
+    let mut allowed = 0;
+    let mut refused = 0;
+    for chain in grown_chains(3) {
+        let text = chain.text();
+        let r = match reach(&org, &chain) {
+            Ok(r) => r,
+            Err(e) => {
+                refused += 1;
+                assert_eq!(e.code(), "refused", "{text}");
+                // A refused chain reads and writes nothing.
+                for v in &universe {
+                    assert!(!may_read(&org, &chain, v) && !may_write(&org, &chain, v));
+                }
+                continue;
+            }
+        };
+        allowed += 1;
+        // Listed in order, once each.
+        for list in [r.read(), r.write()] {
+            for i in 1..list.len() {
+                assert!(vault_lt(&list[i - 1], &list[i]), "{text}");
+            }
+        }
+        // What is written is read.
+        for v in r.write() {
+            assert!(r.can_read(v), "{text} writes {} and does not read it", v.text());
+        }
+        // The decision functions are the reach.
+        for v in &universe {
+            assert_eq!(may_read(&org, &chain, v), r.can_read(v), "{text} {}", v.text());
+            assert_eq!(may_write(&org, &chain, v), r.can_write(v), "{text} {}", v.text());
+            assert_eq!(r.can_read(v), contains(r.read(), v));
+        }
+        // Nothing outside the organisation's vaults is reached.
+        for v in r.read() {
+            assert!(contains(&universe, v), "{text} reaches {}", v.text());
+        }
+        // A suspended agent's vault is sealed, and no one reads another person's.
+        assert!(!r.can_read(&vault("agent/orphan")), "{text}");
+        assert!(!r.can_read(&vault("agent/ghost")), "{text}");
+        let first = chain.for_whom();
+        for person in PERSONS {
+            if r.can_read(&VaultId::person(person).unwrap()) {
+                assert!(first.is_person() && first.name() == person, "{text}");
+            }
+        }
+        // An agent's vault is written only by a chain that starts with that agent.
+        for v in r.write() {
+            if kind_rank(v.kind()) == kind_rank(VaultKind::Agent) {
+                assert!(first.is_agent() && Some(first.name()) == v.name(), "{text}");
+            }
+        }
+        // Reach never grows along a chain.
+        for n in 1..chain.len() {
+            let before = reach(&org, &chain.prefix(n).unwrap()).unwrap();
+            assert!(r.is_subset(&before), "{text} grows past {n}");
+        }
+        // The default vault of a write is one the first identity alone writes.
+        let alone = reach(&org, &chain.prefix(1).unwrap()).unwrap();
+        assert!(alone.can_write(&default_write_vault(&chain)), "{text}");
+        // Every delegate of an allowed chain may act.
+        for agent in chain.delegates() {
+            assert_eq!(may_act_for(&org, agent.name(), first).ok(), Some(true));
+        }
+    }
+    assert!(allowed > 20 && refused > 100, "{allowed} {refused}");
+}
+
+#[test]
+fn a_chain_that_is_refused_stays_refused_when_it_grows() {
+    let org = org();
+    let mut checked = 0;
+    for chain in grown_chains(4) {
+        if chain.len() == 4 || reach(&org, &chain).is_ok() {
+            continue;
+        }
+        for next in property_identities() {
+            if let Ok(longer) = chain.then(next) {
+                checked += 1;
+                assert!(reach(&org, &longer).is_err(), "{}", longer.text());
+            }
+        }
+    }
+    assert!(checked > 100, "{checked}");
+}
+
 #[test]
 #[unconfined]
 fn owners_are_the_rust_twins() {
@@ -488,11 +769,7 @@ fn organisations_are_checked_as_in_the_rust_twin() {
     ];
     for (people, agents) in &cases {
         match (build_rt(people, agents), build_rs(people, agents)) {
-            (Ok(a), Ok(b)) => {
-                assert_eq!(a.people().len(), b.people().len());
-                assert_eq!(a.agents().len(), b.agents().len());
-                assert_eq!(a.team_names(), b.team_names());
-            }
+            (Ok(a), Ok(b)) => same_org(&a, &b),
             (Err(e), Err(e_rs)) => same_error(&e, &e_rs, "org"),
             (Ok(_), Err(e_rs)) => panic!("only the Rust twin refuses: {e_rs}"),
             (Err(e), Ok(_)) => panic!("only this crate refuses: {}", e.message()),

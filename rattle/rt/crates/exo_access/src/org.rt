@@ -7,10 +7,9 @@
 
 use crate::error::{Error, Result};
 use crate::identity::{Identity, IdentityKind, is_name};
-use crate::vault_id::{VaultKind, kind_rank};
+use crate::vault_id::VaultKind;
 
 ghost { use Rattle.exo_access_rt.specs.Access as access };
-ghost { use Rattle.exo_access_rt.specs.Vaults as vaults };
 
 /// The vault kinds an agent may reach when it acts for someone else (`ceiling`).
 #[derive(Clone, Copy, Drop, Debug)]
@@ -23,7 +22,9 @@ pub struct Ceiling {
 
 /// All four kinds: the default.
 #[total]
-pub fn ceiling_all() -> Ceiling {
+pub fn ceiling_all() -> Ceiling
+    ensures { result ≡ access.all_ceiling }
+{
     Ceiling { org: true, team: true, person: true, agent: true }
 }
 
@@ -386,6 +387,14 @@ impl Org {
         ensures { result.now ≡ self.now.agents }
     {
         self.agents.as_slice()
+    }
+
+    /// The entry of the person of this name.
+    #[total]
+    pub fn person(&self, name: &str) -> Option<&PersonEntry>
+        ensures { access.ref_option result ≡ access.find_person self.now.people name.now }
+    {
+        person_in(self.people.as_slice(), name)
     }
 
     /// Whether a person of this name is under `[people]`.

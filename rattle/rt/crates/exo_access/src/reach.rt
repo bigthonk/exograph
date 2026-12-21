@@ -387,6 +387,40 @@ pub fn reach_never_grows(org: &Org, chain: &Chain)
     ensures ok { (more : List types.identity-Identity) → access.chain_ok org.now (chain.now.ids ++ more) ≡ true → access.chain_ok org.now chain.now.ids ≡ true }
     ensures read { (more : List types.identity-Identity) (v : types.vault_id-VaultId) → access.reads org.now (chain.now.ids ++ more) v ≡ true → access.reads org.now chain.now.ids v ≡ true }
     ensures written { (more : List types.identity-Identity) (v : types.vault_id-VaultId) → access.writes org.now (chain.now.ids ++ more) v ≡ true → access.writes org.now chain.now.ids v ≡ true }
+    ensures decide_read { (more : List types.identity-Identity) (v : types.vault_id-VaultId) → access.may_read org.now (chain.now.ids ++ more) v ≡ true → access.may_read org.now chain.now.ids v ≡ true }
+    ensures decide_write { (more : List types.identity-Identity) (v : types.vault_id-VaultId) → access.may_write org.now (chain.now.ids ++ more) v ≡ true → access.may_write org.now chain.now.ids v ≡ true }
+{
+    let _ = chain.len();
+}
+
+/// The same theorem for the code: what `chain.then(agent)` reaches, `chain` reaches.
+/// Returns both reaches, `chain`'s first; the build checks that the second is within
+/// the first. `Err` when either chain is refused.
+pub fn reach_after(org: &Org, chain: &Chain, agent: Identity) -> Result<(Reach, Reach)>
+    ensures read { (pair : types.reach-Reach × types.reach-Reach) → result ≡ Ok pair → vaults.Sub pair.1.read pair.0.read }
+    ensures written { (pair : types.reach-Reach × types.reach-Reach) → result ≡ Ok pair → vaults.Sub pair.1.write pair.0.write }
+{
+    let longer = match chain.then(agent) {
+        Ok(longer) => longer,
+        Err(e) => return Err(e),
+    };
+    let after = match reach(org, &longer) {
+        Ok(after) => after,
+        Err(e) => return Err(e),
+    };
+    let before = match reach(org, chain) {
+        Ok(before) => before,
+        Err(e) => return Err(e),
+    };
+    Ok((before, after))
+}
+
+/// Write within read, for the twins: whatever a chain writes, it reads. (Every `Reach`
+/// keeps the same rule as its ghost field `within`.) The function does nothing when it
+/// runs.
+#[total]
+pub fn write_within_read(org: &Org, chain: &Chain)
+    ensures { (v : types.vault_id-VaultId) → access.writes org.now chain.now.ids v ≡ true → access.reads org.now chain.now.ids v ≡ true }
 {
     let _ = chain.len();
 }
@@ -416,7 +450,9 @@ pub fn may_write(org: &Org, chain: &Chain, vault: &VaultId) -> bool
 /// The vault a write goes to when the call names none (contract 7.3): the chain's own
 /// private vault, `person/P` when it starts with a person and `agent/A` when it starts
 /// with an agent.
-pub fn default_write_vault(chain: &Chain) -> VaultId {
+pub fn default_write_vault(chain: &Chain) -> VaultId
+    ensures { (org : types.org-Org) (first : types.identity-Identity) (rest : List types.identity-Identity) → chain.now.ids ≡ first ∷ rest → access.base_write org first result ≡ true }
+{
     let first = chain.for_whom();
     let kind = match first.kind() {
         IdentityKind::Agent => VaultKind::Agent,
@@ -428,7 +464,9 @@ pub fn default_write_vault(chain: &Chain) -> VaultId {
 /// The caller of `exograph serve --as <identity> [--for <chain>]` (contract 7.4): the
 /// `--for` chain, then `--as`. Trust is `local`. `refused` or `invalid_argument` when
 /// the chain is not one the organisation allows, so that the server refuses to start.
-pub fn caller_from_flags(org: &Org, as_: &str, for_: Option<&str>) -> Result<Caller> {
+pub fn caller_from_flags(org: &Org, as_: &str, for_: Option<&str>) -> Result<Caller>
+    ensures { (c : types.identity-Caller) → result ≡ Ok c → access.chain_ok org.now c.chain.ids ≡ true }
+{
     let actor = match Identity::parse(as_.trim()) {
         Ok(actor) => actor,
         Err(e) => return Err(e),

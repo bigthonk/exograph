@@ -8,6 +8,7 @@ from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, eqb, false, length, not, true, ℕ, ◌&&◌, ◌++◌, ◌<◌,
     ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
 from RattleOwnership.References use RefValue
+from native.List use get_elem?
 from Rattle.core.specs.Traits.Cmp use text_eq
 from Rattle.exo_access_rt.specs.Vaults use has, rank, same
 from Rattle.exo_access_rt.types use
@@ -26,9 +27,15 @@ id_rank types.identity-IdentityKind.Team = 2
 abbrev pub same_id : Identity → Identity → Bool
 same_id a b = eqb (id_rank a.kind) (id_rank b.kind) && text_eq a.name b.name
 
--- What every `Chain` keeps: at least one identity.
+-- What every `Chain` keeps (contract 7.3 and 7.4): one to eight identities, the first a
+-- person or an agent, every later one an agent, and none twice.
 abbrev pub IsChain : List Identity → Type 0
-IsChain ids = 0 < length ids
+IsChain ids =
+    (0 < length ids) × (length ids ≤ 8)
+    × ((x : Identity) → get_elem? ids 0 ≡ Some x → eqb (id_rank x.kind) 2 ≡ false)
+    × ((j : ℕ) (x : Identity) → 0 < j → get_elem? ids j ≡ Some x → eqb (id_rank x.kind) 1 ≡ true)
+    × ((i j : ℕ) (x y : Identity) → i < j → get_elem? ids i ≡ Some x → get_elem? ids j ≡ Some y
+        → same_id x y ≡ false)
 
 -- Options and lists
 
@@ -87,6 +94,9 @@ allows_kind c types.vault_id-VaultKind.Agent = c.agent
 
 abbrev pub allows : Ceiling → VaultKind → Bool
 allows c k = allows_kind c k
+
+abbrev pub all_ceiling : Ceiling
+all_ceiling = record { org = true; team = true; person = true; agent = true }
 
 abbrev pub no_ceiling : Ceiling
 no_ceiling = record { org = false; team = false; person = false; agent = false }
