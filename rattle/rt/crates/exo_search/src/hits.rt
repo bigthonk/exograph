@@ -9,10 +9,9 @@
 //!
 //! Plain Rattle. `order`, `score_share`, `hits`, `group_counts` and `validate` are
 //! total; `hits` reads contents through `BlobSource::read`, which may do IO, so it is
-//! `#[unconfined]`. `search` is `#[partial]` only because it compiles the pattern
-//! (`Matcher::with_options`, which prints a refused pattern with `exo_regex_rt`'s
-//! `Error` `Display`) and calls `collect` (`exo_text_rt`'s `plan`,
-//! `TrigramIndex::candidates` and `IndexError`'s `Debug`). The decisions are the total functions of plain Rattle: `query::validate_args` reads the arguments,
+//! `#[unconfined]`. `search` is `#[partial]` only because it calls `collect`
+//! (`exo_text_rt`'s `IndexError` `Debug`); compiling the pattern
+//! (`Matcher::with_options`) is total. The decisions are the total functions of plain Rattle: `query::validate_args` reads the arguments,
 //! `order::sort_keys` puts the hits in order (proved sorted by a key that tells every
 //! two hits apart, so the order is determined), and `order::page` cuts the page.
 

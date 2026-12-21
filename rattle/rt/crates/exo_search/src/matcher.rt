@@ -7,9 +7,9 @@
 //! the text from its start to its end (`specs.Accepts`): `whole_pass` reports the
 //! lines of such match starts, `line_pass` and `required_pass` lines in which the
 //! program accepts a match, and `match_text` merges them into rising lines that some
-//! pass reported; each says so in its contract. Compiling stays
-//! `#[partial]` only because a refused pattern is printed with the engine's
-//! `Display`, whose contract allows a panic. The query is read by
+//! pass reported; each says so in its contract. Compiling is total
+//! too: a refused pattern is printed with the engine's total `Error::text`, the text
+//! its `Display` writes. The query is read by
 //! `query::expressions`, a literal is searched for by `Needle`, and lines are found by
 //! `lines::next_line` and `lines::needle_pass`.
 
@@ -327,26 +327,22 @@ fn holds_literal(literals: &[String], literal: &str) -> bool {
 }
 
 /// The engine's error, as the reference prints it after `not a valid regular expression:`.
-/// `Error`'s `Display` in `exo_regex_rt`'s `error.rt` is not marked total, so this is
-/// partial.
-#[partial]
+/// `Error::text` is the text its `Display` writes, and is total where the `Display`
+/// impl is not marked so.
 fn regex_error_text(error: &exo_regex_rt::Error) -> String {
-    format!("{error}")
+    error.text()
 }
 
 impl Matcher {
     /// Compiles a pattern, with the literal fast path. `invalid_argument` on `query`
     /// when the query is empty, too long, has too many words, or is not a valid
     /// regular expression; the messages are the reference's.
-    /// Partial only because a refused pattern is printed with the engine's `Display`.
-    #[partial]
     pub fn new(pattern: &Pattern) -> Result<Matcher, SearchError> {
         Matcher::with_options(pattern, true)
     }
 
     /// [`Matcher::new`]; with `literal_fast_path` false every expression goes through
     /// the regex VM, as in the reference.
-    #[partial]
     pub fn with_options(pattern: &Pattern, literal_fast_path: bool) -> Result<Matcher, SearchError> {
         let expressions: Vec<Expr> =
             match expressions(&pattern.query, mode_of(pattern.mode), pattern.case_sensitive) {

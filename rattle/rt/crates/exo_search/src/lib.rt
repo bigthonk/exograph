@@ -15,9 +15,9 @@
 //! | `places.rt` | which symbol a line is in, membership, file order | plain, total |
 //! | `order.rt` | paging, the served order of hits and groups | plain, total |
 //! | `required.rt` | the shortest required literal, and the better of two sets | plain, total |
-//! | `matcher.rt` | `Matcher`: the compiled pattern over `exo_regex_rt` | plain; matching total, compiling partial |
-//! | `index.rt` | `CodeIndex`, `text_batch`: the text index of a commit | plain; `text_batch`, `memory_index` partial (`exo_text_rt` batches) |
-//! | `collect.rt` | `collect`: candidates, verification, symbols | plain; `annotate` total, `collect` partial |
+//! | `matcher.rt` | `Matcher`: the compiled pattern over `exo_regex_rt` | plain; total |
+//! | `index.rt` | `CodeIndex`, `text_batch`: the text index of a commit | plain; total but `CodeIndex`'s hand-written `Debug` |
+//! | `collect.rt` | `collect`: candidates, verification, symbols | plain; `annotate` total, `collect` and the `CodeQuery`/`Found` derives partial |
 //! | `hits.rt` | `search`: order, page, hits, groups | plain; `search` and the `Request`/`SearchResult` derives partial, the rest total |
 //! | `repo.rt` | `open_search`: a repository and an index directory | plain; the IO edge, partial but for `RepoSource`'s helpers |
 //!
