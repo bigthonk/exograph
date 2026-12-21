@@ -570,9 +570,15 @@ fn a_drifted_anchor_enters_the_inbox_and_leaves_when_superseded() {
     );
     assert!(
         after.items.iter().all(|item| !item.text.contains(&anchor)),
-        "the replacement must not copy the stale anchor: {:?}",
+        "the endorsement must not copy the stale anchor: {:?}",
         after.items
     );
+    let file = note_text(&fx.t, PRICING);
+    assert!(
+        file.contains(written.text.as_ref().unwrap()[0].as_str()),
+        "dismiss leaves the original line: {file}"
+    );
+    assert!(file.contains("[endorsed]"), "{file}");
 }
 
 #[test]
@@ -864,6 +870,146 @@ fn review_inbox_pages_with_a_cursor() {
     assert_eq!(second.items.len(), 1);
     assert_ne!(first.items[0].line_id, second.items[0].line_id);
     assert_eq!(first.total, second.total);
+}
+
+#[test]
+fn a_correction_does_not_supersede_another_line_the_draft_mentions() {
+    let fx = fixture();
+    let mut alex = holder(&fx.t, Some("alex"));
+    sync(&alex);
+    let other = "- [fact] Pricing is owned by the payments team #stated (by:alex 2026-11-01) (unsourced - owner fiat, planning 2026-11-01) (2026-11-01)";
+    let other_id = line_id(other);
+    let checksum = checksum_of(&mut alex, PRICING);
+    let written = append_stated(
+        &mut alex,
+        &StatedAppend {
+            vault: Some(VAULT.into()),
+            note: PRICING.into(),
+            expected_checksum: Some(checksum),
+            title: None,
+            type_: None,
+            observations: vec![stated(
+                "fact",
+                &format!("See [[Pricing#^{other_id}]] for the owner"),
+            )],
+            relations: Vec::new(),
+        },
+    )
+    .unwrap();
+    let line = LineRef {
+        vault: VAULT.into(),
+        note: PRICING.into(),
+        line_id: written.written[0].line_id.clone(),
+    };
+    let draft = draft_correction(&mut alex, &line).unwrap();
+    assert!(
+        !draft.text.contains(&format!("#^{other_id}")),
+        "the draft must not keep a line pointer that a supersedes line would follow: {}",
+        draft.text
+    );
+    apply_correction(
+        &mut alex,
+        &exograph::vault::curation::Correction {
+            line,
+            text: draft.text,
+            evidence: Evidence {
+                sources: draft.offered_sources,
+                unsourced: draft.offered_unsourced,
+            },
+            expected_checksum: Some(draft.expected_checksum),
+            date: None,
+            effective_from: None,
+            effective_to: None,
+        },
+    )
+    .unwrap();
+    let read = call_tool(
+        &mut alex,
+        "read",
+        &json!({ "note": PRICING, "vault": VAULT, "verbosity": "detailed" }),
+    )
+    .unwrap();
+    let superseded = read["superseded"].as_array().cloned().unwrap_or_default();
+    assert!(
+        superseded
+            .iter()
+            .all(|row| row["line_id"].as_str() != Some(other_id.as_str())),
+        "the other line stays current: {read}"
+    );
+}
+
+#[test]
+fn a_person_reads_an_agent_vault_and_cannot_write_it() {
+    let fx = fixture();
+    let mut agent = holder_as(
+        &fx.t,
+        Caller::local(Chain::parse("agent:claude-code").unwrap()),
+    );
+    sync(&agent);
+    let written = call_tool(
+        &mut agent,
+        "note_append",
+        &json!({
+            "vault": "agent/claude-code",
+            "note": "notes/cache.md",
+            "title": "Cache",
+            "observations": [{
+                "category": "fact",
+                "text": "The cache is warm",
+                "provenance": "inferred",
+                "unsourced": "agent vault"
+            }],
+            "verbosity": "detailed"
+        }),
+    )
+    .unwrap();
+    drop(agent);
+
+    let mut alex = holder(&fx.t, Some("alex"));
+    sync(&alex);
+    let line = LineRef {
+        vault: "agent/claude-code".into(),
+        note: "notes/cache.md".into(),
+        line_id: written["written"][0]["line_id"].as_str().unwrap().into(),
+    };
+    let inbox = review_inbox(&mut alex, &ReviewQuery::default()).unwrap();
+    let item = inbox
+        .items
+        .iter()
+        .find(|item| item.line_id == line.line_id)
+        .expect("the agent write is in the inbox");
+    assert!(!item.writable);
+    draft_correction(&mut alex, &line).unwrap();
+
+    let curation = triage(
+        &mut alex,
+        &Triage {
+            line: line.clone(),
+            action: TriageAction::Accept,
+            text: None,
+            evidence: unsourced_evidence(),
+            expected_checksum: None,
+        },
+    )
+    .unwrap_err();
+    let mcp = call_tool(
+        &mut alex,
+        "note_append",
+        &json!({
+            "vault": "agent/claude-code",
+            "note": "notes/cache.md",
+            "expected_checksum": written["checksum"],
+            "observations": [{
+                "category": "endorsed",
+                "text": format!("Accepted [[Cache#^{}]]", line.line_id),
+                "provenance": "stated",
+                "unsourced": "review"
+            }]
+        }),
+    )
+    .unwrap_err();
+    assert_eq!(curation.code(), mcp.code());
+    assert_eq!(curation.code(), "refused");
 }
 
 #[test]

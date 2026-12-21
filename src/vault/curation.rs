@@ -306,7 +306,13 @@ pub fn draft_correction(ctx: &mut Ctx, line: &LineRef) -> Result<CorrectionDraft
 pub fn apply_correction(ctx: &mut Ctx, correction: &Correction) -> Result<AppendResult> {
     require_person(ctx)?;
     let loaded = load_line(ctx, &correction.line)?;
-    require_pointer(&correction.text, &loaded.title, &correction.line.line_id)?;
+    require_review_line(
+        ctx,
+        "supersedes",
+        &correction.text,
+        &loaded,
+        &correction.line.line_id,
+    )?;
     let checksum = correction
         .expected_checksum
         .clone()
@@ -341,7 +347,7 @@ pub fn endorse(
 ) -> Result<AppendResult> {
     require_person(ctx)?;
     let loaded = load_line(ctx, line)?;
-    require_pointer(text, &loaded.title, &line.line_id)?;
+    require_review_line(ctx, "endorsed", text, &loaded, &line.line_id)?;
     let checksum = expected_checksum
         .map(str::to_string)
         .unwrap_or(loaded.checksum);
@@ -387,37 +393,23 @@ pub fn triage(ctx: &mut Ctx, triage: &Triage) -> Result<AppendResult> {
             )
         }
         TriageAction::Dismiss => {
-            let drifted = line_has_open_drift(ctx, &loaded)?;
-            if drifted {
-                let text = match &triage.text {
-                    Some(text) => text.clone(),
-                    None => default_review_text(ctx, "Dismissed", &loaded)?,
-                };
-                apply_correction(
-                    ctx,
-                    &Correction {
-                        line: triage.line.clone(),
-                        text,
-                        evidence: triage.evidence.clone(),
-                        expected_checksum: triage.expected_checksum.clone(),
-                        date: None,
-                        effective_from: None,
-                        effective_to: None,
-                    },
-                )
-            } else {
-                let text = match &triage.text {
-                    Some(text) => text.clone(),
-                    None => default_review_text(ctx, "Dismissed", &loaded)?,
-                };
-                endorse(
-                    ctx,
-                    &triage.line,
-                    &text,
-                    &triage.evidence,
-                    triage.expected_checksum.as_deref(),
-                )
+            if line_has_open_drift(ctx, &loaded)? && !drift_clears_by_endorsement(ctx, &loaded)? {
+                return Err(Error::invalid(
+                    "line",
+                    "a drifted line whose target cannot be re-pinned is corrected, not dismissed",
+                ));
             }
+            let text = match &triage.text {
+                Some(text) => text.clone(),
+                None => default_review_text(ctx, "Dismissed", &loaded)?,
+            };
+            endorse(
+                ctx,
+                &triage.line,
+                &text,
+                &triage.evidence,
+                triage.expected_checksum.as_deref(),
+            )
         }
         TriageAction::Correct => {
             let text = match &triage.text {
@@ -717,14 +709,43 @@ fn load_line(ctx: &mut Ctx, line: &LineRef) -> Result<LoadedLine> {
     })
 }
 
-fn require_pointer(text: &str, title: &str, line_id: &str) -> Result<()> {
-    let pointer = format!("[[{title}#^{line_id}]]");
-    if text.contains(&pointer) {
+fn require_review_line(
+    ctx: &Ctx,
+    category: &str,
+    text: &str,
+    loaded: &LoadedLine,
+    line_id: &str,
+) -> Result<()> {
+    let repo_ids = repo_ids(&ctx.root);
+    let parsed = parse_line(1, &format!("- [{category}] {text}"), &repo_ids);
+    let expected = if category == "endorsed" {
+        "endorses"
+    } else {
+        "supersedes"
+    };
+    let mut found = false;
+    for pointer in &parsed.pointers {
+        let Some(id) = &pointer.to_line_id else {
+            continue;
+        };
+        let names_target = pointer.target == loaded.title || pointer.target == loaded.path;
+        if pointer.type_ != expected || !names_target || id != line_id {
+            return Err(Error::InvalidLine {
+                index: 0,
+                reason: format!(
+                    "a {category} line may point only at [[{}#^{line_id}]]",
+                    loaded.title
+                ),
+            });
+        }
+        found = true;
+    }
+    if found {
         Ok(())
     } else {
         Err(Error::InvalidLine {
             index: 0,
-            reason: format!("the text must include {pointer}"),
+            reason: format!("the text must include [[{}#^{line_id}]]", loaded.title),
         })
     }
 }
@@ -781,6 +802,40 @@ fn line_has_open_drift(ctx: &Ctx, loaded: &LoadedLine) -> Result<bool> {
     Ok(false)
 }
 
+/// True when every drifted anchor can be re-pinned to the same target at the
+/// indexed head, so an endorsement that carries those anchors clears the item.
+fn drift_clears_by_endorsement(ctx: &Ctx, loaded: &LoadedLine) -> Result<bool> {
+    let repo_ids = repo_ids(&ctx.root);
+    let parsed = parse_line(loaded.line, &loaded.raw, &repo_ids);
+    let mut engine = DriftEngine::new(&ctx.root, &default_extract);
+    let current = current_anchors(ctx, loaded)?;
+    let mut current_keys = Vec::new();
+    for raw in &current {
+        let line = parse_line(1, &format!("- [probe] {raw}"), &repo_ids);
+        for anchor in &line.anchors {
+            current_keys.push((
+                anchor.repo.clone(),
+                anchor.path.clone(),
+                fragment_key(anchor),
+            ));
+        }
+    }
+    for anchor in &parsed.anchors {
+        if engine.check(anchor)?.state == DriftState::None {
+            continue;
+        }
+        let key = (
+            anchor.repo.clone(),
+            anchor.path.clone(),
+            fragment_key(anchor),
+        );
+        if !current_keys.contains(&key) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 // ---------------------------------------------------------------------------
 // Drafting a replacement body
 // ---------------------------------------------------------------------------
@@ -798,7 +853,7 @@ pub fn replacement_text(
         index: 0,
         reason: "the line is not an observation".into(),
     })?;
-    let stripped = strip_server_tokens(body, repo_ids);
+    let stripped = demote_other_line_pointers(&strip_server_tokens(body, repo_ids), title, line_id);
     let pointer = format!("[[{title}#^{line_id}]]");
     let mut text = stripped;
     if !text.contains(&pointer) {
@@ -820,6 +875,38 @@ pub fn replacement_text(
         });
     }
     Ok(text)
+}
+
+/// A `[supersedes]` line treats every `[[X#^id]]` as a supersession. Wiki links
+/// stay, but a line pointer to anything other than the line being replaced is
+/// written as a link to the note alone.
+fn demote_other_line_pointers(text: &str, title: &str, line_id: &str) -> String {
+    let keep = format!("[[{title}#^{line_id}]]");
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("[[") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start..];
+        let Some(end) = after.find("]]") else {
+            out.push_str(after);
+            return out;
+        };
+        let link = &after[..end + 2];
+        if link == keep {
+            out.push_str(link);
+        } else if let Some(inner) = link.strip_prefix("[[").and_then(|s| s.strip_suffix("]]"))
+            && let Some((target, _)) = inner.split_once("#^")
+        {
+            out.push_str("[[");
+            out.push_str(target);
+            out.push_str("]]");
+        } else {
+            out.push_str(link);
+        }
+        rest = &after[end + 2..];
+    }
+    out.push_str(rest);
+    out
 }
 
 fn observation_body(line: &str) -> Option<&str> {
