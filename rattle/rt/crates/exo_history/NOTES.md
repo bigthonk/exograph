@@ -18,8 +18,8 @@ Rattle (`.rt`) with contracts, AnTT specs and proofs. Its crate and Bazel target
 | `graph.rt`: `Graph`, `CommitRow` | `model.rs` (`Index`) | The commit rows: id, parents, committer time; the chain; `by_oid` |
 | `lookup.rt`: `Lookup` | `lookup.rs` | `chain_ord` and `by_time` |
 | `walk.rt`: `Range`, `Walk`, `reached` | `query.rs` | The walks of a range, with cursors |
-| `order.rt`, `oid.rt` | `Vec::sort_by`, `exo_git::Oid` | The three orders, binary insertion, ids |
-| `gitload.rt`: `load`, `load_from`, `from_git`, `to_git` | `gitsource.rs` (commits) | Reading the commits from a repository on disk with `exo_git` |
+| `order.rt`, `oid.rt` | `Vec::sort_by`, `exo_git::Oid` | The three orders, binary insertion, ids as the orders compare them |
+| `gitload.rt`: `load`, `load_from`, `from_git`, `to_git` | `gitsource.rs` (commits) | Reading the commits from a repository on disk with `exo_git_rt` |
 | `when.rt`: `format_rfc3339`, `parse_rfc3339`, `WhenDate` (`parse`, `upper_unix`, `lower_unix`), `month_key` | `when.rs` | RFC 3339 and calendar dates, `When` bounds, the month key of `activity` |
 | `glob.rt`: `segment_match`, `segments`, `path_glob_segments`, `PathGlob` (`new`, `matches`), `path_glob_match`, `path_glob_prefix` | `glob.rs` | `PathGlob` over changed paths |
 | `contrib.rt`: `AuthorKind` (`as_str`, `parse`, `code`, `from_code`), the four signal names, `signal_code`, `signal_from_code`, `Signal`, `tokens`, `names_an_ai`, `non_empty`, `parse_person`, `person_kind`, `combine_kinds`, `tool_matches`, `model_matches` | `contrib.rs` | Attribution signals and the human/ai/unknown labels |
@@ -35,27 +35,31 @@ Rattle (`.rt`) with contracts, AnTT specs and proofs. Its crate and Bazel target
 
 ## Port status
 
-Ported so far: the commit graph and walks (PR #50), the text parsers (PR #82), and the
-model's rows, the codec and the postings (this PR): about 95 of the twin's 146 public
-functions. Still to come, one PR at a time:
+Ported so far: the commit graph and walks (PR #50), the text parsers (PR #82), the
+model's rows, the codec and the postings (PR #109), and `gitload` on `exo_git_rt` (this
+PR): about 95 of the twin's 146 public functions. Still to come, one PR at a time:
 
 - `notes.rs` (the git-ai notes), and the rest of `ingest.rs` and `delta.rs` that fills
   the rows ported here (changes, symbol touches, trailer and note rows, `refresh_notes`);
 - the queries over the walks: `log`, `commit`, `signals`, `activity`, `churn`,
   `owners`, `author_keys`, `resolve_when`, `Filter`, `blame`, `pickaxe`;
-- ids: `oid.rt` gives way to `exo_git_rt::Oid` (`//rt/crates/exo_git:exo_git_rt`).
-  That type has no `Ord` and no clause about its bytes yet, so the order proofs here
-  (`oid_cmp` is `text_cmp` on the bytes) need a contract on it first.
-- `gitload` moves from the Rust twin `//rust/crates/exo_git` to `exo_git_rt`, which now
-  ports `Repo`, the object database and the walks (PR #95), so that no function stays
-  `#[unconfined]`. `model::ChangeStatus` then gives way to `exo_git_rt::ChangeStatus`.
+- `notes.rs`, whose JSON is read with `exo_json_rt` (`//rt/crates/exo_json:exo_json_rt`,
+  total, with contracts): any rt crate already on main may be a dependency.
+
+`gitload` reads repositories with `exo_git_rt` (`//rt/crates/exo_git:exo_git_rt`), and
+the change rows use its `ChangeStatus` (this PR). Ids stay this crate's `oid::Oid`, a
+33-byte key, and `from_git`/`to_git` (total) convert at the edge: `exo_git_rt::Oid` has
+private fields, no `Ord`, and no clause about its bytes beyond their length, so the
+order proofs here (`oid_cmp` is `text_cmp` on the key) could not be stated over it
+without a contract in `exo_git_rt`. `Repo`'s reads are `#[unconfined] #[partial]` in
+`exo_git_rt`, so `load` and `load_from` stay so too; nothing else in the crate is.
 
 ## What is proved
 
 `bazel build //rt/crates/exo_history:exo_history_rt` proves all of the following, with
 no goal left open and no `proved = False`, `unproved` or axiom. That covers every
-function but those of `gitload`, which are `#[unconfined] #[partial]` and outside the
-proofs (see Not proved).
+function but `gitload::load` and `load_from`, which are `#[unconfined] #[partial]` and
+outside the proofs (see Not proved).
 
 - **Every walk ends, on any input.** The crate is `#![total]`, so every function in
   `oid`, `order`, `source`, `graph`, `ingest`, `lookup` and `walk` is total: no panic,
@@ -151,7 +155,7 @@ are not sorted returns a wrong row or none, never a fault). With one hand answer
 - **A decoded index has one `People` row per commit** (`length people ≡ length
   graph.commits`), so `encode` of a decoded index never fails for want of one.
 - **The string pool**: `push` returns the next id and grows the pool by one, or changes
-  nothing; `find` returns only an id in range. `ChangeStatus::from_code` and
+  nothing; `find` returns only an id in range. The codec's `status_from` and
   `Touch::from_code` are defined on every code they write.
 - **The row lookups** (`change_bound` and the others) return a position within the rows.
 
@@ -173,12 +177,14 @@ are not sorted returns a wrong row or none, never a fault). With one hand answer
 - **A walk need not yield distinct commits.** Off the chain, a first-parent cycle in
   the graph's rows makes `own_chain` repeat commits until it has as many as the graph,
   as the twin's does. The tests check that no walk is longer than the graph.
-- **`gitload`** reads a repository through `exo_git`, a crate whose root is a `.rs` file,
-  so its functions are `#[unconfined] #[partial]` and promise memory safety only. Its
-  loop ends in practice (each id is visited once, and at most `limit` commits are
-  read), but that is not proved. Everything it hands on is checked by the total code.
-  An id `exo_git` refuses (none should be: every `Oid` is 20 or 32 bytes) is an
-  `internal` error, not skipped.
+- **`gitload::load` and `load_from`** read a repository through `exo_git_rt::Repo`,
+  whose reads are `#[unconfined] #[partial]`, so these two are as well and promise
+  memory safety only. Their loop ends in practice (each id is visited once, and at most
+  `limit + 1` commits are read: the one past the limit is read, then refused), but that
+  is not proved. Everything they hand on is checked
+  by the total code. The rest of `gitload.rt` (`from_git`, `to_git`, the sorted search
+  of the ids seen) is total. An id `Oid::from_raw` refuses (none should be: every
+  `exo_git_rt::Oid` is 20 or 32 bytes) is an `internal` error, not skipped.
 - **The parsers' outputs have no functional spec** beyond the clauses above: which
   signals a message gives, what a glob or a `CODEOWNERS` pattern matches, how a
   `.mailmap` resolves, and the dates are tested against the twin, not proved. Not
@@ -253,8 +259,8 @@ except where a point below names an input on which they differ.
   No input is known to get a different answer from the two decoders. Some checks no bytes can reach, here or in the twin: an id of
   the wrong length (the length is 20 or 32 by then) and rows of width 0. A string pool
   over 4 GiB needs an input over 4 GiB, and is not tested.
-- **The model**: `ChangeStatus` is this crate's copy of `exo_git::ChangeStatus` (with
-  its codes and letters) until `gitload` moves to `exo_git_rt`. `Strings` has `new` in
+- **The model**: `ChangeStatus` is `exo_git_rt`'s (the twin's is `exo_git`'s); its
+  codes are the codec's `status_code` and `status_from`, as in the twin. `Strings` has `new` in
   place of `Default`, and `find` (a scan) for the ingest to come; `Index` has no
   `PartialEq` or `Debug` (the tests compare encodings and lookups). The lookups by
   commit are four small binary searches, one per row type, where the twin passes a
@@ -294,13 +300,14 @@ except where a point below names an input on which they differ.
   commits (branches, merges, a skewed clock; half of them mix SHA-1 and SHA-256 ids),
   40 random hostile graphs, a history where every commit has the same time, a
   first-parent cycle, a cycle through merges, self-parents, repeated ids and the empty
-  history. Also ids to `exo_git` and back, and `oid_cmp` and `same_oid` against
-  `exo_git::Oid`'s `Ord` and `==` on 4,000 random pairs of either kind that share
-  prefixes.
+  history. Also ids to `exo_git_rt` and back (`to_git`, `from_git`), and `oid_cmp` and
+  `same_oid` against the Rust `exo_git::Oid`'s `Ord` and `==`, and `exo_git_rt::Oid`'s
+  `==`, on 4,000 random pairs of either kind that share prefixes.
   - On disk: a bare repository written by the test (loose objects in stored-block zlib,
     named by `exo_git::hash_object`) holding the story, a root whose parent is missing
-    (a shallow clone) and a side branch. `gitload::load` and `load_from` against the
-    twin's `RepoSource` over the same repository: what a head reaches, the `limit`, a
+    (a shallow clone) and a side branch. `gitload::load` and `load_from`, reading it with
+    `exo_git_rt`, against the twin's `RepoSource` reading it with the Rust `exo_git`:
+    what a head reaches, the `limit` (and its message), a
     head that is not there (the same `not_found` and message), an object over
     `exo_git`'s size limit (the same `not_indexed` and message), and from every head the
     same graph and the walks of 75 ranges (each id as `since`, `until`, `after` and `at`,
@@ -390,8 +397,8 @@ and `rows_that_contradict_one_another_are_named_as_the_twin_names_them`).
 - **Signed literals in clauses**: a clause reads an `i64` as `ℤ`, and a numeral there is
   a `ℕ` (`neg_of_nat` is needed for a negative bound), so `when.rt` keeps its arithmetic
   in `u64` where a range has to be stated.
-- **No `Hash` for Rust-dialect types in confined code**: `HashSet<exo_git::Oid>` is
-  refused in `gitload`, which keeps a sorted list of ids instead.
+- **No `Hash` for ids**: `exo_git_rt::Oid` has no `Hash` or `Ord`, so `gitload` keeps a
+  sorted list of this crate's ids instead of the twin's `HashSet<Oid>`.
 
 ## Proof layout
 

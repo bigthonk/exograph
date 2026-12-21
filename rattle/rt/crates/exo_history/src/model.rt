@@ -136,51 +136,9 @@ pub struct People {
     pub subject: u32,
 }
 
-/// How a path changed against the first parent: the twin's `exo_git::ChangeStatus`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ChangeStatus {
-    Added,
-    Modified,
-    Deleted,
-    /// Between a regular file, a symbolic link and a submodule.
-    TypeChanged,
-}
-
-impl ChangeStatus {
-    /// The byte the codec stores.
-    pub fn code(self) -> u8
-        ensures { result < 4 }
-    {
-        match self {
-            ChangeStatus::Added => 0,
-            ChangeStatus::Modified => 1,
-            ChangeStatus::Deleted => 2,
-            ChangeStatus::TypeChanged => 3,
-        }
-    }
-
-    pub fn from_code(code: u8) -> Option<ChangeStatus>
-        ensures { code < 4 → result ≢ None }
-    {
-        match code {
-            0 => Some(ChangeStatus::Added),
-            1 => Some(ChangeStatus::Modified),
-            2 => Some(ChangeStatus::Deleted),
-            3 => Some(ChangeStatus::TypeChanged),
-            _ => None,
-        }
-    }
-
-    /// `A`, `M`, `D` or `T`, as `git log --name-status` writes it.
-    pub fn letter(self) -> &'static str {
-        match self {
-            ChangeStatus::Added => "A",
-            ChangeStatus::Modified => "M",
-            ChangeStatus::Deleted => "D",
-            ChangeStatus::TypeChanged => "T",
-        }
-    }
-}
+/// How a path changed against the first parent: `exo_git_rt`'s, as the twin's is
+/// `exo_git`'s.
+pub use exo_git_rt::ChangeStatus;
 
 /// One `change` row: a path a commit changed against its first parent.
 #[derive(Clone, Copy, Debug, Drop, PartialEq, Eq)]
