@@ -167,10 +167,11 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
   the text. The pairs are carried through `sort_unstable` (`Permᴰ`, and `IsSorted` on
   the line) and through the merge, which pushes one `LineMatch` per run of equal
   lines. Which bits a merged line's `terms` holds is not stated.
-- **The needle finds exactly the literal's occurrences** (`specs/Needle.antt`,
-  `proofs/Needle.antt`). `specs.Occurs needle hay at` says the literal occurs at byte
-  `at`: one spelling per position, in sequence, each equal to the bytes of `hay` where
-  it falls (`specs.FitN`, `specs.SpellAt`), and the last ending inside `hay`.
+- **The needle finds exactly the occurrences of its spellings** (`specs/Needle.antt`,
+  `proofs/Needle.antt`). `specs.Occurs needle hay at` says the needle occurs at byte
+  `at`: one of its spellings per position, in sequence, each equal to the bytes of
+  `hay` where it falls (`specs.FitN`, `specs.SpellAt`), and the last ending inside
+  `hay`.
   `matches_at` is true exactly when it occurs there (`sound`, `complete`). `find`
   returns a position where it occurs (`sound`), with none between `from` and it
   (`first`), and `None` only when it occurs nowhere from `from` on (`complete`). The
@@ -194,7 +195,9 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
 
 - **Word breaks, and a needle's spellings.** `query_words` has no spec of word breaks.
   `Needle::new` is not proved to give each position the characters that simple case
-  folding equates with it. The needle is proved against its own spellings (above).
+  folding equates with it, and `of_spellings` is not proved to store each character's
+  UTF-8 as its position's spellings (only that each spelling is as long as its first
+  byte says). The needle is proved against its own spellings (above).
   The differential tests compare both with the twin.
 - **The match against the expression.** This crate's contracts state what
   `find_at_with`'s `accepts` clause gives: the compiled program accepts the match
@@ -241,7 +244,7 @@ All give the same results on the same inputs; the differential tests check it.
   offset with `saturating_add`. These cannot overflow for texts that fit in memory, and
   saturating makes them provable. `choose_anchor` stops choosing at a position whose
   width would overflow the anchor offset (it cannot: the offset is at most the needle's
-  byte count), where the twin saturates.
+  byte count), where the twin adds without a check.
 - The served order is one sort of `RankKey`s with the derived `Ord`, where the twin sorts
   hits with a comparison closure on (share, repository, path, line, index); the
   (repository, path) pair becomes a dense rank first (`dense_ranks`). The tests compare

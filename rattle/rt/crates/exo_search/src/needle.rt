@@ -12,8 +12,10 @@
 //! characters in UTF-8), so matching at an offset never backtracks.
 //!
 //! Every function here is total, and every index is proved in bounds. `matches_at`
-//! is true exactly where the literal occurs (`specs.Occurs`), and `find` returns the
-//! first occurrence from `from` on, and `None` only when there is none.
+//! is true exactly where the needle's spellings occur, one per position in sequence
+//! (`specs.Occurs`), and `find` returns the first such occurrence from `from` on, and
+//! `None` only when there is none. That the spellings are the literal's characters is
+//! the tests' to check.
 //! `new` asks `exo_regex_rt` for the case folding partners, which is total; the needle
 //! itself is built by [`Needle::of_spellings`].
 
