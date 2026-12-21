@@ -5,6 +5,7 @@ pub mod Utf8
 pub mod Compile
 pub mod Work
 pub mod Match
+pub mod Pattern
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use

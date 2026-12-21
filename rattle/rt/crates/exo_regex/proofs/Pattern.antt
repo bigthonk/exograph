@@ -1,0 +1,61 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Pattern ⦃this_target : ThisTarget⦄ where
+
+-- What a pattern means (`specs.HirMatches`): checks that the relation says what it
+-- should on small cases, and the facts about it that a proof of the compiler uses.
+
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], inl, inr, length, ℕ, ⊤, ◌+◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from Prim.Native.Nat use suc, zero
+from std.Path use refl, subst, sym, ◌∙◌
+from Rattle.exo_regex_rt.specs use HirMatches, InTurn, OneOf, Times
+from Rattle.exo_regex_rt.types use
+    Alt, Concat, Repeat, class-ClassSet, hir-Hir, hir-Hir-list-cons, hir-Hir-list-nil
+
+-- `a` matches the text "a" from 0 to 1, and not the text "b".
+pub char-matches : HirMatches [] (97 ∷ []) (hir-Hir.Char 97) 0 1
+char-matches = ([], (inl (grind_qf), refl), refl)
+
+pub char-differs : HirMatches [] (98 ∷ []) (hir-Hir.Char 97) 0 1 → ⊥
+char-differs found = absurd (grind (found.1.1))
+
+-- A pattern with no branch matches nothing.
+pub no-branch : (classes : List class-ClassSet) (text : List ℕ) (s e : ℕ)
+    → HirMatches classes text (Alt hir-Hir-list-nil) s e → ⊥
+no-branch classes text s e found = found
+
+-- `sub*` matches the empty span anywhere, whatever `sub` is.
+pub star-empty : (classes : List class-ClassSet) (text : List ℕ) (greedy : Bool) (sub : hir-Hir) (s : ℕ)
+    → HirMatches classes text (Repeat 0 None greedy sub) s s
+star-empty classes text greedy sub s = (0, omega, tt, refl)
+
+-- Repetitions add up: `n` of them and then `k` more are `n + k`.
+pub times-append : (R : ℕ → ℕ → Type 0) (n k s m e : ℕ) → Times R n s m → Times R k m e
+    → Times R (n + k) s e
+times-append R zero k s m e first second =
+  let same : k ≡ 0 + k = omega in
+  subst (λ (x : ℕ). Times R x s e) same (subst (λ (x : ℕ). Times R k x e) first second)
+times-append R (suc n) k s m e first second =
+  let same : suc (n + k) ≡ suc n + k = omega in
+  subst (λ (x : ℕ). Times R x s e) same
+    (first.0, first.1, times-append R n k first.0 m e first.2 second)
+
+-- One more repetition after `n`: `n + 1`.
+pub times-snoc : (R : ℕ → ℕ → Type 0) (n s m e : ℕ) → Times R n s m → R m e → Times R (n + 1) s e
+times-snoc R n s m e first last = times-append R n 1 s m e first (e, last, refl)
+
+-- A sequence of two parts matches where the first does and then the second.
+pub concat-two : (classes : List class-ClassSet) (text : List ℕ) (a b : hir-Hir) (s m e : ℕ)
+    → HirMatches classes text a s m → HirMatches classes text b m e
+    → HirMatches classes text (Concat (hir-Hir-list-cons a (hir-Hir-list-cons b hir-Hir-list-nil))) s e
+concat-two classes text a b s m e first second = (m, first, (e, second, refl))
+
+-- Either branch of a choice of two.
+pub alt-first : (classes : List class-ClassSet) (text : List ℕ) (a b : hir-Hir) (s e : ℕ)
+    → HirMatches classes text a s e
+    → HirMatches classes text (Alt (hir-Hir-list-cons a (hir-Hir-list-cons b hir-Hir-list-nil))) s e
+alt-first classes text a b s e found = inl found
+
+pub alt-second : (classes : List class-ClassSet) (text : List ℕ) (a b : hir-Hir) (s e : ℕ)
+    → HirMatches classes text b s e
+    → HirMatches classes text (Alt (hir-Hir-list-cons a (hir-Hir-list-cons b hir-Hir-list-nil))) s e
+alt-second classes text a b s e found = inr (inl found)
