@@ -14,4 +14,5 @@ mod log_diff;
 mod props;
 mod pure;
 mod differential;
+mod lines_diff;
 mod rules_diff;

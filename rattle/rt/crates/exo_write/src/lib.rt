@@ -33,6 +33,7 @@ pub mod chars;
 pub mod core;
 pub mod error;
 pub mod insert;
+pub(crate) mod lines;
 pub mod fsio;
 pub mod logjson;
 pub mod logline;
