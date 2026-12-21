@@ -13,9 +13,10 @@ from Rattle.exo_diff_rt.crate.given use
     myers-impl-Myers-best_position-given, post-split_score-given, myers-should_prune_common_line-given,
     myers-impl-Myers-step-given, myers-impl-Myers-split-given, hunks-hunks_of-given,
     post-best_slider_end-given, post-find_hunk_end-given, histogram-impl-Occurrences-populate-given,
-    histogram-update_lcs-given, lines-intern-given, lines-intern_sorted-given, post-find_next_change-given
+    histogram-update_lcs-given, lines-intern-given, lines-intern_sorted-given, post-find_next_change-given, histogram-fill-given
 from Rattle.exo_diff_rt.specs use
     below_upto, firsts_sound, identity, search_ok, check_hunks_go, line_start, lines_eq, lines_now, nl_count,
+    chain, frontier, in_box, same_below, same_from,
     falses, no_nl, post_strong, post_weak, run_false, run_true, scanned, sound_upto, split_lines, starts_at
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
@@ -295,13 +296,25 @@ post-find_hunk_start = record {
 
 abbrev pub histogram-diff {𝓁} : histogram-diff-given {𝓁, _}
 histogram-diff = record {
-  loop-stack = λ now. now.budget.old.left ≤ now.args.budget.old.left;
+  loop-stack = λ now. (now.budget.old.left ≤ now.args.budget.old.left)
+      × ((fb fa : ℕ) × frontier now.removed.old now.added.old fb fa
+          × chain now.stack (λ q. q.b0) (λ q. q.b1) (λ q. q.a0) (λ q. q.a1) 0 0 fb fa);
   loop-stack-measure = λ now. now.budget.left + length now.stack;
   loop-r = λ now.
       (now.budget.old.left ≤ now.args.budget.old.left)
       × ((now.budget.old.left + length now.stack)
-          ≤ (now.budget-initial.old.left + length now.stack-initial));
+          ≤ (now.budget-initial.old.left + length now.stack-initial))
+      × ((fb fa : ℕ) × frontier now.removed.old now.added.old fb fa
+          × chain now.stack (λ q. q.b0) (λ q. q.b1) (λ q. q.a0) (λ q. q.a1) 0 0 now.r.b0 now.r.a0
+          × in_box now.r.b0 now.r.b1 now.r.a0 now.r.a1 fb fa);
   loop-r-measure = λ now. now.budget.left;
+}
+
+abbrev pub histogram-fill {𝓁} : histogram-fill-given {𝓁, _}
+histogram-fill = record {
+  loop-i = λ now. (length now.flags.old ≡ length now.args.flags.old)
+      × same_below now.args.flags.old now.flags.old now.from
+      × same_from now.args.flags.old now.flags.old now.i × run_true now.flags.old now.from now.i;
 }
 
 abbrev pub histogram-find_lcs {𝓁} : histogram-find_lcs-given {𝓁, _}

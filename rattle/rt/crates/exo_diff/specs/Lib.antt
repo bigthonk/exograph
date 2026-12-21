@@ -244,6 +244,57 @@ post_strong added removed a_start a_end b_start b_end =
     × ends_at added a_end × ends_at removed b_end
     × starts_at added a_start × starts_at removed b_start
 
+-- ---- The diff passes leave the unchanged lines paired
+
+-- `ys` agrees with `xs` below `n`.
+abbrev pub same_below : List Bool → List Bool → ℕ → Type 0
+same_below xs ys n = (k : ℕ) → k < n → get_or ys k false ≡ get_or xs k false
+
+-- `ys` agrees with `xs` from `n` on.
+abbrev pub same_from : List Bool → List Bool → ℕ → Type 0
+same_from xs ys n = (k : ℕ) → n ≤ k → get_or ys k false ≡ get_or xs k false
+
+-- The box `b0..b1` by `a0..a1` holds as many unchanged lines on each side.
+abbrev pub box_pairs : List Bool → List Bool → ℕ → ℕ → ℕ → ℕ → Type 0
+box_pairs rem add b0 b1 a0 a1 =
+    falses (drop b0 rem) + falses (drop a1 add) ≡ falses (drop a0 add) + falses (drop b1 rem)
+
+-- A pass over one box: it marks nothing outside it, and leaves the box paired.
+abbrev pub leaf : List Bool → List Bool → List Bool → List Bool → ℕ → ℕ → ℕ → ℕ → Type 0
+leaf rem rem2 add add2 b0 b1 a0 a1 =
+    (length rem2 ≡ length rem) × (length add2 ≡ length add)
+    × same_below rem rem2 b0 × same_from rem rem2 b1 × same_below add add2 a0 × same_from add add2 a1
+    × box_pairs rem2 add2 b0 b1 a0 a1
+
+-- Boxes still to diff, in order: each starts as far past the one before (past `pb`, `pa`
+-- for the first) on both sides, and so does `eb`, `ea` after the last.
+abbrev pub chain : {R : Type 0} → List R → (R → ℕ) → (R → ℕ) → (R → ℕ) → (R → ℕ) → ℕ → ℕ → ℕ → ℕ → Type 0
+chain [] b0 b1 a0 a1 pb pa eb ea = (pb ≤ eb) × (pa ≤ ea) × (eb - pb ≡ ea - pa)
+chain (q ∷ qs) b0 b1 a0 a1 pb pa eb ea =
+    (pb ≤ b0 q) × (pa ≤ a0 q) × (b0 q - pb ≡ a0 q - pa) × (b0 q ≤ b1 q) × (a0 q ≤ a1 q)
+    × chain qs b0 b1 a0 a1 (b1 q) (a1 q) eb ea
+
+-- A pass that works from the end: past `fb`, `fa` its marks are done and pair up; before
+-- them nothing is marked yet.
+abbrev pub frontier : List Bool → List Bool → ℕ → ℕ → Type 0
+frontier rem add fb fa =
+    (fb ≤ length rem) × (fa ≤ length add) × run_false rem 0 fb × run_false add 0 fa
+    × (falses (drop fb rem) ≡ falses (drop fa add))
+
+-- The box being worked on ends as far before the frontier on both sides.
+abbrev pub in_box : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+in_box b0 b1 a0 a1 fb fa = (b0 ≤ b1) × (a0 ≤ a1) × (b1 ≤ fb) × (a1 ≤ fa) × (fb - b1 ≡ fa - a1)
+
+-- A box in bounds with nothing marked in it.
+abbrev pub box_fresh : List Bool → List Bool → ℕ → ℕ → ℕ → ℕ → Type 0
+box_fresh rem add b0 b1 a0 a1 =
+    (b0 ≤ b1) × (a0 ≤ a1) × (b1 ≤ length rem) × (a1 ≤ length add) × run_false rem b0 b1 × run_false add a0 a1
+
+-- A diff of the box `b0..b1` by `a0..a1` can start: nothing is marked, its end leaves as
+-- many lines on each side, and so does its start.
+abbrev pub diff_ready : List Bool → List Bool → ℕ → ℕ → ℕ → ℕ → Type 0
+diff_ready rem add b0 b1 a0 a1 = frontier rem add b1 a1 × (b0 ≡ a0) × (b0 ≤ b1) × (a0 ≤ a1)
+
 -- Among the first `n` tokens, equal tokens stand for equal lines.
 abbrev pub sound_upto : List (List ℕ) → List ℕ → ℕ → Type 0
 sound_upto lines tokens n =

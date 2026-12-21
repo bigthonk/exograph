@@ -74,8 +74,15 @@ pub(crate) fn diff(
     minimal: bool,
     budget: &mut Budget,
 ) -> Result<(), Stop>
+    requires {
+        specs.box_fresh removed.old added.old region.b0 region.b1 region.a0 region.a1
+    }
     ensures kept { budget.new.left ≤ budget.old.left }
     ensures drained { result ≡ Err types.budget-Stop.Work → budget.new.left ≡ 0 }
+    ensures paired {
+        result ≡ Ok tt →
+            specs.leaf removed.old removed.new added.old added.new region.b0 region.b1 region.a0 region.a1
+    }
 {
     let mut r = region;
     while r.b0 < r.b1 && r.a0 < r.a1 && elem(before, r.b0)? == elem(after, r.a0)? {

@@ -129,7 +129,7 @@ falses_false_span xs lo hi le fit r =
 
 -- ---- Whole sides, and one mark changed
 
-falses_append : (s t : List Bool) → falses (s ++ t) ≡ falses s + falses t
+pub falses_append : (s t : List Bool) → falses (s ++ t) ≡ falses s + falses t
 unfolding falses
 falses_append [] t = let e : falses t ≡ 0 + falses t = omega in e
 falses_append (true ∷ s) t = falses_append s t
@@ -175,7 +175,7 @@ falses_mark xs k lt f =
     let here = falses_at_false xs k lt f in
     omega
 
-lt_of_falses : (xs : List Bool) (k : ℕ) → 0 < falses (drop k xs) → k < length xs
+pub lt_of_falses : (xs : List Bool) (k : ℕ) → 0 < falses (drop k xs) → k < length xs
 lt_of_falses xs k some =
     let c : (k < length xs) ⊎ (length xs ≤ k) = omega in
     elim c [
@@ -188,11 +188,11 @@ lt_of_falses xs k some =
 
 -- ---- One mark set
 
-at_set_ne : (l l2 : List Bool) (i k : ℕ) (v : Bool) → l2 ≡ set l i v → i ≢ k →
+pub at_set_ne : (l l2 : List Bool) (i k : ℕ) (v : Bool) → l2 ≡ set l i v → i ≢ k →
     get_or l2 k false ≡ get_or l k false
 at_set_ne l l2 i k v e ne = ap (λ m. get_or m k false) e ∙ get_or-set-ne l i k v false ne
 
-at_set_eq : (l l2 : List Bool) (i : ℕ) (v : Bool) → l2 ≡ set l i v → i < length l → get_or l2 i false ≡ v
+pub at_set_eq : (l l2 : List Bool) (i : ℕ) (v : Bool) → l2 ≡ set l i v → i < length l → get_or l2 i false ≡ v
 at_set_eq l l2 i v e lt = ap (λ m. get_or m i false) e ∙ get_or-set_same l i v false lt
 
 len_set : (l l2 : List Bool) (i : ℕ) (v : Bool) → l2 ≡ set l i v → length l2 ≡ length l
@@ -498,7 +498,7 @@ BSide adds rs ae off bs bend =
     (bs ≤ bend) × (bend ≤ length rs) × run_true rs bs bend × ends_at rs bend
     × starts_at rs bs × (falses (drop bend rs) + off ≡ falses (drop ae adds))
 
-lt_of_true : (xs : List Bool) (k : ℕ) → get_or xs k false ≡ true → k < length xs
+pub lt_of_true : (xs : List Bool) (k : ℕ) → get_or xs k false ≡ true → k < length xs
 lt_of_true xs k t =
     let c : (k < length xs) ⊎ (length xs ≤ k) = omega in
     elim c [
