@@ -25,9 +25,13 @@ no axiom.
    `specs.admits reach.read vault`: true exactly when some vault id in the reach's read
    list spells `vault` (`org`, or `<kind>/<name>`; spec `vault_text`). The read list is
    `exo_access_rt`'s, whose contract is the twin of contract 7.3 (that crate's NOTES).
-   `VaultId::name` got a contract for this (`None` only for `org`).
+   `VaultId::name` got a contract for this (`None` only for `org`, and otherwise the
+   name): `id_text`, and so `decide`, cannot be proved without it, and no other
+   accessor of `VaultId` gives the name with a contract. It is this PR's only change
+   to `exo_access_rt`.
 2. **Decide on every view.** `Gate::new(parts, reach)` keeps the reach's read list and
-   the parts (`result.read ≡ reach.read`, `result.parts ≡ parts`). `Gate` carries the
+   the parts (`result.read ≡ reach.read`, `result.parts ≡ parts`); `Gate::refused(parts)`,
+   the gate of a refused chain, has an empty read list. `Gate` carries the
    ghost field `seen ≡ specs.opens read parts`: the decision kept for each vault of the
    index is `admits read` of that vault's id string. Each method that lets anything out
    says what it returns, and that it belongs to a vault the reach reads:
@@ -51,7 +55,8 @@ no axiom.
      path, its checksum `sha256:` and the hex of its row's checksum (`sum_text`);
    - `served`: the place comes from a row of the index's read-sets (`In`) of a
      `WriteSeen` write, its vault text is admitted, and its vault, path and checksum are
-     the strings of that row's columns.
+     the strings of that row's columns (the checksum is empty when the row has no pin,
+     whose string is then empty too).
 
    The shared string table cannot be read by id from outside: a string leaves only as a
    column of a row of a visible vault, or of a read-set row of a visible write that names
@@ -73,7 +78,8 @@ no axiom.
    the text is UTF-8 (`is_utf8`, which the library proves equal to `IsUtf8`), every end
    is at a character boundary and not before the one before it, the strings are strictly
    ascending, the last end is the end of the text, and both fit 32-bit counts. Every
-   `Strings` value carries `str_ok`. `Strings::get(id)` is `specs.str_at`.
+   `Strings` value carries `str_ok`. `Strings::get(id)` is `specs.str_at`; `opt(id)` is
+   `Some` of it, or `None` only where it is empty.
 
 Write ⊆ read, and "a reach never grows along a delegation chain", are proved in
 `exo_access_rt` (its NOTES, points 2 and 3); this crate uses only the read list.
@@ -158,11 +164,13 @@ No goal is open. What the contracts leave unsaid:
 fixture vaults, and one sparse note over the size limit; `exo_notes` loads, seals and
 encodes them) and checks:
 
-- the twin's file decodes to its parts and encodes back byte for byte, and through
-  `round_trip`; every string, `find` and `lower_bound` agree with the twin's table;
+- the twin's file decodes to its parts, every column of every row of the nine tables
+  equal to the twin's, and encodes back byte for byte, also through `round_trip`; every
+  string, `find` and `lower_bound` agree with the twin's table;
 - damaged files are refused with the twin's error: every truncation, one byte longer,
   every header byte flipped, body bytes flipped three ways, and pseudo-random junk alone
-  and after the file's magic and version. Each is also resealed, so that the checksums
+  and after the file's magic and version. Each (of at least a header's length) is also
+  resealed, so that the checksums
   pass and the counts, string table and flags are what is checked. Where the twin
   refuses only by a rule of `Index::seal` (`BadRows`), this crate accepts, and the parts
   it decodes encode back to the same bytes;
@@ -172,15 +180,20 @@ encodes them) and checks:
   `strings.rs` tests; it does not call the twin;
 - `decide` agrees with the twin's for 11 chains (two of them refused) and 14 names;
 - for each chain, both gates show the same vaults (`vault` by name too), notes,
-  `note_at` (present and missing paths), paths, titles, places, every column of every
-  line, relation, link, author row (`author`, a vault's `authors`) and read-set row,
-  writes (`write`, `write_at`), `served` places, targets, `incoming`, `obs_at`, and
-  `is_oversize` (true for the oversize note);
+  `note_at` (present and missing paths), paths, titles, places (`line_loc` with and
+  without a line id), every column of every line, relation, link, author row (`author`,
+  a vault's `authors`) and read-set row, writes (`write`, `write_at` for present and
+  missing ids), `served` places, targets, `incoming`, `obs_at`, and `is_oversize` (true
+  for the oversize note);
+- each line's author and write, and each relation's target, moved to every row of the
+  index (rows of other vaults among them), one past the end, and "none": both gates
+  follow the same pointers, so the range and same-vault checks are tested on rows a
+  sealed index never holds;
 - views made for every place of the index, handed to each chain's gate, give nothing
   unless the twin's decision shows the vault: names, notes, paths, places, lines,
   relations, links, authors, writes, read-sets, lookups by path and by write id;
 - a made-up read-set row, naming any string and any vault, is not served;
-- a refused chain sees nothing.
+- a refused chain sees nothing (`Gate::refused`; the twin gets `Reach::default()`).
 
 There are 7 tests.
 
@@ -201,13 +214,13 @@ There are 7 tests.
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without tests) | 1,926 |
-| Tests (`src/tests.rt`, `src/tests/fixture.rt`) | 971 |
+| Code (`src/*.rt` without tests) | 1,940 |
+| Tests (`src/tests.rt`, `src/tests/fixture.rt`) | 1,081 |
 | Specs (`specs/*.antt`) | 446 |
-| Proofs (`proofs/*.antt`) | 832 |
+| Proofs (`proofs/*.antt`) | 838 |
 
 `bazel build` of the crate took 16 s after a small edit, and `bazel test
-//rt/crates/exo_notes_gate:exo_notes_gate_rt_test` 34 to 95 s after edits; `.dev`
+//rt/crates/exo_notes_gate:exo_notes_gate_rt_test` 34 to 119 s after edits; `.dev`
 checks take about 20 to 40 s.
 
 The crate is over the conventions' thousand lines. The clean split is the codec

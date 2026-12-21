@@ -6,7 +6,7 @@ from Rattle.exo_notes_gate_rt.crate.given use
     codec-get_ends-given, codec-get_vaults-given, codec-get_notes-given, codec-get_obs-given, codec-get_rels-given, codec-get_links-given, codec-get_authors-given, codec-get_writes-given, codec-get_reads-given, codec-get_oversize-given, codec-put_ends-given, codec-put_vaults-given, codec-put_notes-given, codec-put_obs_rows-given, codec-put_rels-given, codec-put_links-given, codec-put_authors-given, codec-put_writes-given, codec-put_reads-given, codec-put_oversize_rows-given,
     codec-put_bytes-given, fnv-fnv1a-given, strings-impl-Strings-lower_bound-given,
     strings-bytes_lt-given, strings-impl-Strings-from_parts-given, strings-bytes_eq-given,
-    gate-admits-given, gate-impl-Gate-new-given, gate-impl-Gate-vaults-given, gate-impl-Gate-vault-given,
+    gate-admits-given, gate-impl-Gate-new-given, gate-impl-Gate-refused-given, gate-impl-Gate-vaults-given, gate-impl-Gate-vault-given,
     gate-impl-Gate-notes-given, gate-impl-Gate-note_at-given, gate-impl-Gate-obs-given,
     gate-impl-Gate-rels-given, gate-impl-Gate-links-given, gate-impl-Gate-reads-given,
     gate-impl-Gate-incoming-given, gate-impl-Gate-obs_at-given, gate-impl-Gate-authors-given,
@@ -50,6 +50,12 @@ abbrev pub gate-impl-Gate-new {𝓁} : gate-impl-Gate-new-given {𝓁, _}
 gate-impl-Gate-new = record {
   loop-v = λ now. now.read ++ now.v-iterator ≡ now.args.reach.now.read;
   loop-row = λ now. (now.read ≡ now.args.reach.now.read)
+    × (now.seen ++ map (λ r. admits now.read (string now.parts r.name)) now.row-iterator ≡ opens now.read now.parts);
+}
+
+abbrev pub gate-impl-Gate-refused {𝓁} : gate-impl-Gate-refused-given {𝓁, _}
+gate-impl-Gate-refused = record {
+  loop-row = λ now. (now.read ≡ [])
     × (now.seen ++ map (λ r. admits now.read (string now.parts r.name)) now.row-iterator ≡ opens now.read now.parts);
 }
 

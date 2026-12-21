@@ -203,17 +203,51 @@ fn the_twins_file_decodes_to_its_parts_and_encodes_back_byte_for_byte() {
     assert_eq!(parts.writes.len(), p.writes.len());
     assert_eq!(parts.reads.len(), p.reads.len());
     assert_eq!(parts.oversize.len(), p.oversize.len());
+    // Every column of every row.
+    for (a, b) in parts.vaults.iter().zip(&p.vaults) {
+        assert_eq!(
+            (a.name, a.rejected_authors, a.ignored_writes, a.unreadable, a.skipped),
+            (b.name, b.rejected_authors, b.ignored_writes, b.unreadable, b.skipped)
+        );
+    }
     for (a, b) in parts.notes.iter().zip(&p.notes) {
-        assert_eq!((a.vault, a.path, a.title, a.layer, a.checksum, a.lines), (b.vault, b.path, b.title, b.layer, b.checksum, b.lines));
+        assert_eq!(
+            (a.vault, a.path, a.title, a.type_, a.layer, a.author, a.checksum, a.lines, a.front),
+            (b.vault, b.path, b.title, b.type_, b.layer, b.author, b.checksum, b.lines, b.front)
+        );
     }
     for (a, b) in parts.obs.iter().zip(&p.obs) {
-        assert_eq!((a.note, a.line, a.author, a.write, a.has_evidence), (b.note, b.line, b.author, b.write, b.has_evidence));
+        assert_eq!(obs_text(a), obs_text_rs(b));
+    }
+    for (a, b) in parts.rels.iter().zip(&p.rels) {
+        assert_eq!(
+            (a.note, a.line, a.ord, a.type_, a.target, a.to_note, a.to_line_id, a.at, a.line_found),
+            (b.note, b.line, b.ord, b.type_, b.target, b.to_note, b.to_line_id, b.at, b.line_found)
+        );
+    }
+    for (a, b) in parts.links.iter().zip(&p.links) {
+        assert_eq!(
+            (a.note, a.line, a.ord, a.repo, a.repo_known, a.path, a.fragment, a.commit, a.raw),
+            (b.note, b.line, b.ord, b.repo, b.repo_known, b.path, b.fragment, b.commit, b.raw)
+        );
+    }
+    for (a, b) in parts.authors.iter().zip(&p.authors) {
+        assert_eq!(author_text(a), author_text_rs(b));
     }
     for (a, b) in parts.writes.iter().zip(&p.writes) {
-        assert_eq!((a.vault, a.id, a.time), (b.vault, b.id, b.time as u64));
+        assert_eq!(
+            (a.vault, a.id, a.author_id, a.session, a.time, a.note_path, a.n_lines),
+            (b.vault, b.id, b.author_id, b.session, b.time as u64, b.note_path, b.n_lines)
+        );
     }
     for (a, b) in parts.reads.iter().zip(&p.reads) {
-        assert_eq!((a.write, a.ord, a.kind, a.target, a.note_vault), (b.write, b.ord, b.kind, b.target, b.note_vault));
+        assert_eq!(
+            (a.write, a.ord, a.kind, a.target, a.pin, a.note_vault),
+            (b.write, b.ord, b.kind, b.target, b.pin, b.note_vault)
+        );
+    }
+    for (a, b) in parts.oversize.iter().zip(&p.oversize) {
+        assert_eq!((a.vault, a.path), (b.vault, b.path));
     }
     // The test root has every kind of row.
     assert!(p.vaults.len() == VAULTS.len() && !p.obs.is_empty() && !p.rels.is_empty());
@@ -229,6 +263,11 @@ fn damaged_files_are_refused_as_the_twin_refuses_them() {
     // Every truncation, one byte longer, and every header byte changed.
     for len in 0..bytes.len() {
         same_decode(&bytes[..len], &format!("first {len} bytes"));
+        if len >= HEADER_LEN {
+            let mut cut = bytes[..len].to_vec();
+            reseal(&mut cut);
+            same_decode(&cut, &format!("first {len} bytes, resealed"));
+        }
     }
     // Junk, alone and after the file's magic and version (a fixed pseudo-random
     // sequence, as the twin's property tests use).
@@ -330,13 +369,24 @@ const NAMES: [&str; 14] = [
     "", "org/x",
 ];
 
+/// This crate's gate on a file for a reach, or for a refused chain.
 #[unconfined]
-fn reaches(chain: &str) -> (exo_access::Reach, exo_access_rt::Reach) {
+fn gate_of(bytes: &[u8], reach: &Option<exo_access_rt::Reach>) -> Gate {
+    match reach {
+        Some(r) => Gate::new(decode_parts(bytes).unwrap(), r),
+        None => Gate::refused(decode_parts(bytes).unwrap()),
+    }
+}
+
+/// Both crates' reaches of a chain; `None` for this crate's when both refuse it (the
+/// twin's is then `Reach::default()`).
+#[unconfined]
+fn reaches(chain: &str) -> (exo_access::Reach, Option<exo_access_rt::Reach>) {
     let rs = exo_access::reach(&org_rs(), &exo_access::Chain::parse(chain).unwrap());
     let rt = exo_access_rt::reach(&org_rt(), &exo_access_rt::Chain::parse(chain).unwrap());
     match (rs, rt) {
-        (Ok(a), Ok(b)) => (a, b),
-        (Err(_), Err(_)) => (exo_access::Reach::default(), exo_access_rt::Reach::empty()),
+        (Ok(a), Ok(b)) => (a, Some(b)),
+        (Err(_), Err(_)) => (exo_access::Reach::default(), None),
         _ => panic!("{chain}: only one crate refuses it"),
     }
 }
@@ -388,7 +438,9 @@ fn the_decision_is_the_twins() {
     for chain in CHAINS {
         let (rs, rt) = reaches(chain);
         for name in NAMES {
-            assert_eq!(decide(&rt, name.as_bytes()), exo_notes::gate::decide(&rs, name), "{chain} {name}");
+            // A refused chain reaches nothing; the twin decides for its default reach.
+            let mine = rt.as_ref().is_some_and(|r| decide(r, name.as_bytes()));
+            assert_eq!(mine, exo_notes::gate::decide(&rs, name), "{chain} {name}");
         }
     }
 }
@@ -401,10 +453,12 @@ fn both_gates_show_the_same_rows() {
     let mut shown = 0;
     let mut served = 0;
     let mut oversize = 0;
+    let mut followed = 0;
+    let mut refused_ptr = 0;
     for chain in CHAINS {
         let (reach_rs, reach_rt) = reaches(chain);
         let rs = RsGate::new(&snapshot, &reach_rs);
-        let gate = Gate::new(decode_parts(&bytes).unwrap(), &reach_rt);
+        let gate = gate_of(&bytes, &reach_rt);
         let vaults = gate.vaults();
         let vaults_rs = rs.vaults();
         let names: Vec<String> = vaults.iter().map(|v| text(gate.vault_name(*v))).collect();
@@ -445,6 +499,7 @@ fn both_gates_show_the_same_rows() {
                     &n_rs.line_loc(7, Some("abc")),
                     &what,
                 );
+                same_loc(&gate.line_loc(*n, 0, None).unwrap(), &n_rs.line_loc(0, None), &what);
                 let incoming: Vec<(String, u32, u32)> =
                     gate.incoming(*n).iter().map(|(f, r)| (text(gate.path(*f)), r.line, r.ord)).collect();
                 let incoming_rs: Vec<(String, u32, u32)> =
@@ -459,15 +514,47 @@ fn both_gates_show_the_same_rows() {
                 }
                 for (o, o_rs) in obs.iter().zip(n_rs.obs()) {
                     assert_eq!(obs_text(o), obs_text_rs(o_rs), "{what}");
-                    let author = gate.author(*n, o).map(|a| (a.vault, a.id, a.shadow));
-                    let author_rs = n_rs.author(o_rs).map(|a| (a.vault, a.id, a.shadow));
+                    let author = gate.author(*n, o).map(|a| author_text(&a));
+                    let author_rs = n_rs.author(o_rs).map(author_text_rs);
                     assert_eq!(author, author_rs, "{what}");
+                    // The line's author and write moved to every row of the index (of
+                    // every vault), one past the end, and "none": the gate follows only
+                    // a pointer into the note's own vault, as the twin does.
+                    let mut moved = *o;
+                    let mut moved_rs = *o_rs;
+                    let mut far = Vec::new();
+                    for k in 0..=snapshot.index().authors().len().max(snapshot.index().writes().len()) as u32 {
+                        far.push(k);
+                    }
+                    far.push(NONE);
+                    for k in far {
+                        moved.author = k;
+                        moved_rs.author = k;
+                        moved.write = k;
+                        moved_rs.write = k;
+                        let a = gate.author(*n, &moved).map(|a| author_text(&a));
+                        let a_rs = n_rs.author(&moved_rs).map(author_text_rs);
+                        assert_eq!(a, a_rs, "{what} author {k}");
+                        let w = gate.write(*n, &moved).map(|w| text(gate.write_id(w)));
+                        let w_rs = n_rs.write(&moved_rs).map(|w| String::from(w.id()));
+                        assert_eq!(w, w_rs, "{what} write {k}");
+                        if a_rs.is_some() || w_rs.is_some() {
+                            followed += 1;
+                        } else {
+                            refused_ptr += 1;
+                        }
+                    }
                     match (gate.write(*n, o), n_rs.write(o_rs)) {
                         (Some(w), Some(w_rs)) => {
                             assert_eq!(text(gate.write_id(w)), w_rs.id(), "{what}");
                             let again = gate.write_at(*v, gate.write_id(w)).map(|x| text(gate.write_id(x)));
                             let again_rs = v_rs.write(w_rs.id()).map(|x| String::from(x.id()));
                             assert_eq!(again, again_rs, "{what}");
+                            for id in ["", "no-such-write", "zzzz"] {
+                                let none = gate.write_at(*v, id.as_bytes()).map(|x| text(gate.write_id(x)));
+                                let none_rs = v_rs.write(id).map(|x| String::from(x.id()));
+                                assert_eq!(none, none_rs, "{what} {id}");
+                            }
                             let reads = gate.reads(w);
                             assert_eq!(reads.len(), w_rs.reads().len(), "{what}");
                             for (r, r_rs) in reads.iter().zip(w_rs.reads()) {
@@ -501,6 +588,27 @@ fn both_gates_show_the_same_rows() {
                     let to = gate.target(*n, r).map(|t| text(gate.path(t)));
                     let to_rs = n_rs.target(r_rs).map(|t| String::from(t.path()));
                     assert_eq!(to, to_rs, "{what}");
+                    // The relation moved to every note of the index, one past the end,
+                    // and "none".
+                    let mut moved = *r;
+                    let mut moved_rs = *r_rs;
+                    let mut far: Vec<u32> = Vec::new();
+                    for k in 0..=snapshot.index().notes().len() as u32 {
+                        far.push(k);
+                    }
+                    far.push(NONE);
+                    for k in far {
+                        moved.to_note = k;
+                        moved_rs.to_note = k;
+                        let t = gate.target(*n, &moved).map(|t| text(gate.path(t)));
+                        let t_rs = n_rs.target(&moved_rs).map(|t| String::from(t.path()));
+                        assert_eq!(t, t_rs, "{what} target {k}");
+                        if t_rs.is_some() {
+                            followed += 1;
+                        } else {
+                            refused_ptr += 1;
+                        }
+                    }
                 }
                 let links = gate.links(*n);
                 assert_eq!(links.len(), n_rs.links().len(), "{what}");
@@ -531,6 +639,7 @@ fn both_gates_show_the_same_rows() {
         }
     }
     assert!(shown > 20 && served > 0 && oversize > 0, "{shown} {served} {oversize}");
+    assert!(followed > 0 && refused_ptr > 0, "{followed} {refused_ptr}");
 }
 
 #[test]
@@ -538,7 +647,8 @@ fn both_gates_show_the_same_rows() {
 fn a_refused_chain_sees_nothing() {
     let (_, bytes) = twin_index();
     let (_, reach) = reaches("person:carol > agent:ops-bot");
-    let gate = Gate::new(decode_parts(&bytes).unwrap(), &reach);
+    assert!(reach.is_none());
+    let gate = gate_of(&bytes, &reach);
     assert!(gate.vaults().is_empty());
     for name in NAMES {
         assert!(gate.vault(name.as_bytes()).is_none());
@@ -560,7 +670,7 @@ fn views_of_vaults_a_gate_does_not_show_give_nothing() {
     let mut hidden = 0;
     for chain in CHAINS {
         let (reach_rs, reach_rt) = reaches(chain);
-        let gate = Gate::new(decode_parts(&bytes).unwrap(), &reach_rt);
+        let gate = gate_of(&bytes, &reach_rt);
         let shows = |v: u32| exo_notes::gate::decide(&reach_rs, name_of(v).as_str());
         for v in 0..all.vaults.len() as u32 + 2 {
             let seen = (v as usize) < all.vaults.len() && shows(v);

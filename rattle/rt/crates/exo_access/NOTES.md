@@ -9,7 +9,7 @@ Rust twin `//rust/crates/exo_access` beside it.
 |---|---|---|
 | `error.rt` | `Error` with the three variants this half returns, `code`, `message` (the reference's `Display`) | none |
 | `identity.rt` | `is_name`, `IdentityKind`, `Identity`, `Chain`, `IdentityTrust`, `Caller` | accessors, `same_identity`, `copy`, `Chain::new`/`then` keep the identities; `Chain` carries the invariant `access.IsChain ids` (1 to 8 identities, no team first, agents after, none twice) |
-| `vault_id.rt` | `VaultKind`, `VaultId`, `same_vault`, `vault_lt` | accessors (`name` is `None` only for `org`), `same_vault`, `org`, `unchecked`, `copy` |
+| `vault_id.rt` | `VaultKind`, `VaultId`, `same_vault`, `vault_lt` | accessors, `same_vault`, `org`, `unchecked`, `copy` |
 | `org.rt` | `Ceiling`, `PersonEntry`, `AgentEntry`, `Org`, `OrgBuilder` with the reference's checks and messages | every lookup the decision uses: `has_person`, `has_agent`, `person`, `agent`, `teams_of`, `is_member`, `contains`; `ceiling_all`/`ceiling_none` |
 | `reach.rt` | `Reach`, `owner_of`, `may_act_for`, `reach`, `may_read`, `may_write`, `default_write_vault`, `caller_from_flags`, `caller_from_agent_flag`, and the theorems `reach_never_grows`, `reach_after`, `write_within_read` | each tied to its twin in `specs/Access.antt` |
 | `tests.rt` | the reference's access tests, and the differential tests (Rust dialect, `#![dialect(Rust)]`) | tests are proved safe, and run by `rattle_test` |

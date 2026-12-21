@@ -169,6 +169,19 @@ impl Gate {
         Gate { parts, read, seen }
     }
 
+    /// The gate of a caller whose chain is refused: it shows no vault (the twin's gate
+    /// of `Reach::default()`).
+    pub fn refused(parts: Parts) -> Gate
+        ensures { (result.read ≡ []) × (result.parts ≡ parts) }
+    {
+        let read: Vec<VaultId> = Vec::new();
+        let mut seen: Vec<bool> = Vec::new();
+        for row in &parts.vaults {
+            seen.push(admits(read.as_slice(), parts.strings.get(row.name)));
+        }
+        Gate { parts, read, seen }
+    }
+
     /// The decision for the vault at place `v` of the index.
     fn admit_at(&self, v: u32) -> bool
         ensures { result ≡ true → specs.Visible self.now v }
@@ -596,7 +609,7 @@ impl Gate {
               × (specs.admits self.now.read l.vault ≡ true)
               × (l.vault ≡ specs.string self.now.parts r.note_vault)
               × (l.note ≡ specs.string self.now.parts r.target)
-              × ((l.checksum ≡ []) ⊎ (l.checksum ≡ specs.string self.now.parts r.pin))
+              × (l.checksum ≡ specs.string self.now.parts r.pin)
         }
     {
         if read.kind != READ_NOTE {
@@ -623,7 +636,7 @@ impl Gate {
               × (specs.admits self.now.read l.vault ≡ true)
               × (l.vault ≡ specs.string self.now.parts r.note_vault)
               × (l.note ≡ specs.string self.now.parts r.target)
-              × ((l.checksum ≡ []) ⊎ (l.checksum ≡ specs.string self.now.parts r.pin))
+              × (l.checksum ≡ specs.string self.now.parts r.pin)
         }
     {
         let w = r.write as usize;

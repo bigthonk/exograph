@@ -152,7 +152,8 @@ impl Strings {
 
     /// The string of a column that may be empty.
     pub fn opt(&self, id: u32) -> Option<&[u8]>
-        ensures { (s : _) → result ≡ Some s → s.now ≡ specs.str_at self.now.text self.now.ends id }
+        ensures some { (s : _) → result ≡ Some s → s.now ≡ specs.str_at self.now.text self.now.ends id }
+        ensures none { result ≡ None → specs.str_at self.now.text self.now.ends id ≡ [] }
     {
         if id == NONE { None } else { Some(self.get(id)) }
     }
