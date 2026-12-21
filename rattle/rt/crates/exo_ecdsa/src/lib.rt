@@ -158,7 +158,7 @@ pub fn verify(key: &PublicKey, digest: &[u8], signature_der: &[u8]) -> Result<()
 /// exactly when `specs.verifies` is false of the key's point (`verdict`; `sec1` is the
 /// same under the hypothesis `specs.Inverts`, now proved, kept for callers that pass it).
 /// `repeated`: the same with u1 G and u2 Q as repeated additions, for a key's point on the
-/// curve (`specs.Good`, which `specs.key-good` gives of `specs.key_of`'s points).
+/// curve (`specs.Good`; `specs.key-good` proves that `specs.key_of` gives such points).
 pub fn verify_raw(key: &PublicKey, digest: &[u8], r: &[u8], s: &[u8]) -> Result<(), EcdsaError>
     ensures key_kept { result ≢ Err types.BadKey }
     ensures sec1 {

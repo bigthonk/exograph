@@ -78,11 +78,11 @@ in place of `Good c P`, the hypotheses `AssocOn c (base c)` and `AssocOn c P`
   (`Assoc.antt`) take the spec's `+`, `*` and `sub_mod` to the ring's. A slope s through
   (x1, y1) and (x2, y2) satisfies R1, s (x2 - x1) = y2 - y1, and R2,
   s (y1 + y2) = x1^2 + x1 x2 + x2^2 - 3: the chord's slope by the curve's equations, the
-  tangent's by its definition. `add-is` says that the
-  spec's sum of two points on the curve is the point at infinity when they are opposite
-  (x2 = x1, y2 = -y1), and otherwise the point (s^2 - x1 - x2, s (x1 - x3) - y1) of a
-  slope that satisfies R1 and R2 with an inverse of x2 - x1 or of y1 + y2, and `add-by`
-  that every such slope gives the spec's sum. From these: sums are on the curve
+  tangent's by its definition. `add-is` says that the spec's sum of two points on the
+  curve is the point at infinity when they are opposite (x2 = x1, y2 = -y1), and
+  otherwise the point (s^2 - x1 - x2, s (x1 - x3) - y1) of a slope that satisfies R1 and
+  R2 with an inverse of x2 - x1 or of y1 + y2, and `add-by` that every such slope gives
+  the spec's sum. From these: sums are on the curve
   (`good-add`), P + Q = Q + P (`comm`), -(P + Q) = -P + -Q (`neg-add`), P + (-P) = O, and
   (P + Q) + (-Q) = P (`cancel-r`). The last needs P + Q ≠ Q, which holds because b^2 is
   not 4 modulo p, so the curve is not singular (`nonsingular`, by computation). Then
@@ -155,8 +155,7 @@ The proofs are not vacuous: one changed coefficient in a factor of `AssocIds.ant
 was refused at `add-is`, and the solver refuses an identity that does not follow (an
 extra 1 in the curve equation of a sum). A certificate with a wrong witness (a = 4 for
 P-256's p, whose (p - 1) / 2 power is 1) is refused by the build, as is a certificate for
-91; a false
-`verdict` clause (`≡ true` for `≡ false`) is refused at every return point of
+91; a false `verdict` clause (`≡ true` for `≡ false`) is refused at every return point of
 `verify_raw`. Earlier, with a planted bug (on_curve computing 2x + y for 3x, or
 verify_raw multiplying G by u2 and Q by u1) the build refuses the proof at the step where
 the arithmetic no longer matches; so did a wrong `double` (g8 = g4 + g2) and false
@@ -224,11 +223,10 @@ pub fn parse_signature(der) -> Option<(&[u8], &[u8])>;   // ensures: computes sp
   has no target in `@rattle//antt`, so a crate's proofs cannot import it.
   `proofs/Solver/` is a copy of the 19 of its modules that `ring`, `ideal` and
   `combination` need (2,822 lines, Apache-2.0, unchanged but for their module paths;
-  `Poly.antt` is Mathlib's, modified by Anthropic, as its header says), which
-  associativity needs; the polynomial identities of the Jacobian formulas were done
-  before it, by `omega` (which multiplies products out into at most 64 monomials) in
-  steps, with congruences modulo p by hand (`proofs/Cong.antt`). The copy would go if the
-  library were importable.
+  `Poly.antt` is Mathlib's, modified by Anthropic, as its header says); the polynomial
+  identities of the Jacobian formulas were done before it, by `omega` (which multiplies
+  products out into at most 64 monomials) in steps, with congruences modulo p by hand
+  (`proofs/Cong.antt`). The copy would go if the library were importable.
 - **No Fermat's little theorem, primality certificates or elliptic-curve lemmas** in a
   library that crates can import (`grep -RnliE 'montgomery|elliptic|jacobian|fermat|pratt'`
   over Rattle's `library/*/specs`, `library/*/proofs` and `antt/lib`: two hits, neither
@@ -402,11 +400,12 @@ print("\n".join(out))
 
 ## Regenerating `proofs/AssocIds.antt`
 
-`proofs/AssocIds.antt` is written by the Python script below (`pip install python-flint==0.9.0`,
-then `python3 -I gen_assoc.py > proofs/AssocIds.antt`). For each identity it divides the
-difference of the two sides by R2 of n (in x3) and then by R2 of l (in x2), both monic,
-asserts that nothing is left, and prints the quotients as the factors of `combination`.
-The prover checks each combination, so a wrong factor fails the build.
+`proofs/AssocIds.antt` is written by the Python script below
+(`pip install python-flint==0.9.0`, then `python3 -I gen_assoc.py > proofs/AssocIds.antt`).
+For each identity it divides the difference of the two sides by R2 of n (in x3) and then
+by R2 of l (in x2), both monic, asserts that nothing is left, and prints the quotients
+as the factors of `combination`. The prover checks each combination, so a wrong factor
+fails the build.
 
 ```python
 # Writes proofs/AssocIds.antt: the polynomial identities of associativity. Needs python-flint.
