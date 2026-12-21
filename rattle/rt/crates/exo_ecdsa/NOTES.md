@@ -61,10 +61,16 @@ answers on the same inputs, and to agree with the twin around them.
   in Montgomery form tied to the spec's numbers through every step: `carrying_mul_add`
   chains (CIOS) as a statement about `limbs`, the final subtraction, Jacobian
   coordinates against affine ones (the formulas dbl-2001-b and add-2007-bl), and Shamir's
-  trick against `mul`. Each is a lemma of its own about lists of limbs, and none exists in
-  Rattle's library. The library's `carrying_add`, `borrowing_sub` and `carrying_mul_add`
-  already state their exact results, which is where such a proof would start.
-- **Field operations stay below the modulus.** Not stated: it needs the same limb lemmas,
+  trick against `mul`. The building blocks exist: the library's `carrying_add`,
+  `borrowing_sub` and `carrying_mul_add` state their exact results, and Rattle's library
+  has a spec of numbers as limb lists (`library/core/specs/Numbers/Limbs.antt`:
+  `value_below`, `number`, `AreLimbs`) with lemmas for one step of a limb chain
+  (`mul_add_step`, `value_fits` in `library/core/proofs/Numbers/Floats/Limbs.antt`;
+  `adds_on`, `multiplies_on` in `library/core/proofs/Numbers/Elementary/Nearest/Limbs.antt`).
+  What is missing is this crate's own proofs on top of them: CIOS Montgomery
+  multiplication with its final subtraction, field results below the modulus, the
+  Jacobian formulas against the affine spec, and Shamir's trick against `mul`.
+- **Field operations stay below the modulus.** Not stated: it is part of the same proof,
   and totality does not depend on it (every step wraps or carries by contract).
 - **The spec's curves are groups of prime order.** `specs/Ecdsa.antt` takes p and n from
   SEC 2. That p and n are prime is not proved (a Pratt certificate would do it, at a large
@@ -95,13 +101,14 @@ pub fn parse_signature(der) -> Option<(&[u8], &[u8])>;   // ensures: computes sp
 
 ## Rattle library gaps
 
-- No lemmas on the value of a list of limbs (`limbs`) through `carrying_add`,
-  `borrowing_sub` or `carrying_mul_add` chains, which a functional proof of the field would
-  need (above). Searched with
-  `grep -RnE 'carrying_mul_add|borrowing_sub' library/core/specs library/core/proofs`
-  in Rattle's checkout: the hits are the proofs of those functions' own contracts (which
-  state exact results) and single-word uses; nothing states the value of a chain of them
-  over a list of limbs.
+- No Montgomery multiplication or elliptic-curve lemmas: Rattle's library
+  states numbers as limb lists and proves single steps of limb chains (see the open goals
+  above), but nothing about Montgomery form (CIOS), reduction modulo a limb-list modulus,
+  or point arithmetic, which a functional proof of this crate would need. Searched with
+  `grep -RnliE 'montgomery|cios|elliptic|jacobian'` (no hits) and
+  `grep -RnE 'carrying_mul_add|borrowing_sub|value_below'` over `library/*/specs` and
+  `library/*/proofs` in Rattle's checkout; the limb hits are the files named above, used
+  for floating-point and decimal conversion.
 - Every std API used exists and is total: `u64::carrying_add`, `borrowing_sub`,
   `carrying_mul_add`, `wrapping_mul`, `wrapping_neg`, `wrapping_sub`, `wrapping_add`,
   `to_be_bytes`, slice `split_at`, and `Display`/`Error` for the error type
