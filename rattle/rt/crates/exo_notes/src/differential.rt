@@ -405,8 +405,138 @@ fn agrees(bytes: &[u8]) {
     }
 }
 
-/// Small indexes from the twin's own `build`: an empty world, and vaults with derived
-/// notes, a source, relations and an anchor.
+/// One log entry whose line is in the note, so the twin's build keeps it as a write.
+#[unconfined]
+fn logged_write(
+    id: &str,
+    session: &str,
+    n: u64,
+    time: i64,
+    author: &str,
+    note: &str,
+    line: &str,
+    served: exo_write::ReadSet,
+) -> exo_write::logline::Entry {
+    let mut lines: Vec<String> = Vec::new();
+    lines.push(line.to_string());
+    exo_write::logline::Entry {
+        id: id.to_string(),
+        session: session.to_string(),
+        n,
+        order: Some(n),
+        time,
+        author: author.to_string(),
+        note: note.to_string(),
+        before: None,
+        after: None,
+        lines,
+        served,
+    }
+}
+
+/// An index with writes, read-sets, a negative write time, and an oversize note.
+/// The small fixture has none of those rows, so the write and read rules never ran.
+#[unconfined]
+fn rich_index() -> Vec<u8> {
+    let mut org = exo_access::OrgBuilder::new();
+    org.person("alex", &[]).unwrap();
+    let config = exo_write::Config::new("alex", org.finish().unwrap());
+    let author = exo_write::authors::implicit_author(&config, "alex");
+
+    let mut org_served = exo_write::ReadSet::default();
+    org_served.notes.push(exo_write::NoteRead {
+        vault: String::new(),
+        path: "handbook.md".to_string(),
+        checksum: "sha256:00".to_string(),
+    });
+    let mut org_log = exo_notes::build::VaultLog::default();
+    org_log.records.insert(author.id.clone(), author.clone());
+    org_log.entries.push(logged_write(
+        "5e5500000001.1",
+        "5e5500000001",
+        1,
+        -1,
+        &author.id,
+        "handbook.md",
+        "- [fact] shared #stated (by:alex 2026-12-03) (unsourced - owner fiat, test)",
+        org_served,
+    ));
+
+    let mut alex_served = exo_write::ReadSet::default();
+    alex_served.code.push("code://payments/src/retry.rs@0123456".to_string());
+    alex_served.notes.push(exo_write::NoteRead {
+        vault: "org".to_string(),
+        path: "handbook.md".to_string(),
+        checksum: "sha256:11".to_string(),
+    });
+    let mut alex_log = exo_notes::build::VaultLog::default();
+    alex_log.records.insert(author.id.clone(), author.clone());
+    alex_log.entries.push(logged_write(
+        "5e5500010000.1",
+        "5e5500010000",
+        1,
+        1796000001,
+        &author.id,
+        "decisions/retry.md",
+        "- [fact] retries back off #stated (by:alex 2026-12-01) src:[[Memo]]",
+        alex_served,
+    ));
+    alex_log.entries.push(logged_write(
+        "5e5500010000.2",
+        "5e5500010000",
+        2,
+        1796000002,
+        &author.id,
+        "topic.md",
+        "- [fact] one #hunch (by:alex 2026-12-02) (unsourced - owner fiat, test)",
+        exo_write::ReadSet::default(),
+    ));
+    let mut read_notes: Vec<(u64, String, String)> = Vec::new();
+    read_notes.push((0, "decisions/retry.md".to_string(), "sha256:22".to_string()));
+    alex_log.reads.push(exo_write::logline::ReadEntry {
+        write: "5e5500000001.1".to_string(),
+        vault: "org".to_string(),
+        notes: read_notes,
+    });
+
+    let mut big: Vec<u8> = Vec::new();
+    let mut n = 0usize;
+    while n < 8388609 {
+        big.push(b'x');
+        n += 1;
+    }
+    let mut notes: Vec<(String, Vec<u8>)> = Vec::new();
+    notes.push((
+        "decisions/retry.md".to_string(),
+        b"# Retry policy\n\n- [fact] retries back off #stated (by:alex 2026-12-01) src:[[Memo]]\n- [idea] see [[Topic]] code://payments/src/retry.rs@0123456\n".to_vec(),
+    ));
+    notes.push(("sources/memo.md".to_string(), b"# Memo\n\nA source, caf\xc3\xa9.\n".to_vec()));
+    notes.push((
+        "topic.md".to_string(),
+        b"---\ntype: topic\n---\n# Topic\n\n- [fact] one #hunch (by:alex 2026-12-02) (unsourced - owner fiat, test)\n".to_vec(),
+    ));
+    notes.push(("big.md".to_string(), big));
+    let mut inputs: Vec<exo_notes::build::VaultInput> = Vec::new();
+    inputs.push(exo_notes::build::VaultInput {
+        vault: "person/alex".to_string(),
+        notes,
+        log: alex_log,
+    });
+    let mut org_notes: Vec<(String, Vec<u8>)> = Vec::new();
+    org_notes.push((
+        "handbook.md".to_string(),
+        b"# Handbook\n\n- [fact] shared #stated (by:alex 2026-12-03) (unsourced - owner fiat, test)\n".to_vec(),
+    ));
+    inputs.push(exo_notes::build::VaultInput {
+        vault: "org".to_string(),
+        notes: org_notes,
+        log: org_log,
+    });
+    twin_codec::encode(&exo_notes::build::build(&config, &inputs).unwrap())
+}
+
+/// Small indexes from the twin's own `build`: an empty world, vaults with derived
+/// notes, a source, relations and an anchor, and an index with writes and reads.
 #[unconfined]
 fn twin_indexes() -> Vec<Vec<u8>> {
     let mut org = exo_access::OrgBuilder::new();
@@ -436,6 +566,7 @@ fn twin_indexes() -> Vec<Vec<u8>> {
         log: exo_notes::build::VaultLog::default(),
     });
     out.push(twin_codec::encode(&exo_notes::build::build(&config, &inputs).unwrap()));
+    out.push(rich_index());
     out
 }
 
@@ -892,17 +1023,15 @@ fn both_refuse(ours: crate::rows::Parts, theirs: twin_rows::Parts) {
 #[test]
 #[unconfined]
 fn rows_that_break_a_rule_are_refused_alike() {
-    let files = twin_indexes();
-    assert!(files.len() > 1);
-    let bytes = &files[1];
-    let twin = match twin_codec::decode(bytes) {
+    let bytes = rich_index();
+    let twin = match twin_codec::decode(&bytes) {
         Ok(index) => index,
         Err(_) => {
             assert!(false);
             return;
         }
     };
-    let ours = match crate::codec::decode(bytes) {
+    let ours = match crate::codec::decode(&bytes) {
         Ok(index) => index,
         Err(_) => {
             assert!(false);
@@ -910,9 +1039,16 @@ fn rows_that_break_a_rule_are_refused_alike() {
         }
     };
     assert!(twin.vaults().len() >= 2 && twin.notes().len() >= 2);
-    assert!(twin.obs().len() >= 1 && twin.rels().len() >= 1 && twin.links().len() >= 1);
+    assert!(twin.obs().len() >= 2 && twin.rels().len() >= 1 && twin.links().len() >= 1);
+    assert!(twin.authors().len() >= 1 && twin.writes().len() >= 2 && twin.reads().len() >= 2);
+    assert!(twin.oversize().len() >= 1);
     assert!(ours.vaults().len() >= 2 && ours.notes().len() >= 2);
-    assert!(ours.obs().len() >= 1 && ours.rels().len() >= 1 && ours.links().len() >= 1);
+    assert!(ours.obs().len() >= 2 && ours.rels().len() >= 1 && ours.links().len() >= 1);
+    assert!(ours.authors().len() >= 1 && ours.writes().len() >= 2 && ours.reads().len() >= 2);
+    assert!(ours.oversize().len() >= 1);
+    let write_rows = ours.writes();
+    assert!(write_rows.len() >= 1);
+    assert!(write_rows[0].time < 0);
     let note_count = twin.notes().len();
     let string_count = twin.strings().len();
     assert!(note_count <= 4294967295 && string_count <= 4294967295);
@@ -976,14 +1112,12 @@ fn rows_that_break_a_rule_are_refused_alike() {
     b.obs[0].line = 0;
     both_refuse(a, b);
 
-    if twin.obs().len() >= 2 {
-        a = native_parts(&ours);
-        b = twin.parts().clone();
-        assert!(a.obs.len() >= 2 && b.obs.len() >= 2);
-        a.obs.swap(0, 1);
-        b.obs.swap(0, 1);
-        both_refuse(a, b);
-    }
+    a = native_parts(&ours);
+    b = twin.parts().clone();
+    assert!(a.obs.len() >= 2 && b.obs.len() >= 2);
+    a.obs.swap(0, 1);
+    b.obs.swap(0, 1);
+    both_refuse(a, b);
 
     a = native_parts(&ours);
     b = twin.parts().clone();
@@ -992,17 +1126,23 @@ fn rows_that_break_a_rule_are_refused_alike() {
     b.obs[0].provenance = 7;
     both_refuse(a, b);
 
-    if twin.authors().len() >= 1 {
-        let author_count = twin.authors().len();
-        assert!(author_count >= 1 && author_count <= 4294967295);
-        let last_author = (author_count - 1) as u32;
-        a = native_parts(&ours);
-        b = twin.parts().clone();
-        assert!(a.obs.len() >= 1 && b.obs.len() >= 1);
-        a.obs[0].author = last_author;
-        b.obs[0].author = last_author;
-        both_refuse(a, b);
-    }
+    let author_count = twin.authors().len();
+    assert!(author_count >= 1 && author_count <= 4294967295);
+    let last_author = (author_count - 1) as u32;
+    a = native_parts(&ours);
+    b = twin.parts().clone();
+    assert!(a.obs.len() >= 1 && b.obs.len() >= 1);
+    assert!(a.authors.len() >= 1 && b.authors.len() >= 1);
+    assert!(a.notes.len() >= 1 && b.notes.len() >= 1);
+    let obs_note_a = a.obs[0].note as usize;
+    let obs_note_b = b.obs[0].note as usize;
+    assert!(obs_note_a < a.notes.len() && obs_note_b < b.notes.len());
+    assert!((last_author as usize) < a.authors.len() && (last_author as usize) < b.authors.len());
+    assert!(a.authors[last_author as usize].vault != a.notes[obs_note_a].vault);
+    assert!(b.authors[last_author as usize].vault != b.notes[obs_note_b].vault);
+    a.obs[0].author = last_author;
+    b.obs[0].author = last_author;
+    both_refuse(a, b);
 
     a = native_parts(&ours);
     b = twin.parts().clone();
@@ -1011,22 +1151,26 @@ fn rows_that_break_a_rule_are_refused_alike() {
     b.obs[0].author = NONE;
     both_refuse(a, b);
 
-    if twin.writes().len() >= 1 {
-        let write_count = twin.writes().len();
-        assert!(write_count >= 1 && write_count <= 4294967295);
-        let last_write = (write_count - 1) as u32;
-        a = native_parts(&ours);
-        b = twin.parts().clone();
-        assert!(a.obs.len() >= 1 && b.obs.len() >= 1);
-        a.obs[0].write = last_write;
-        b.obs[0].write = last_write;
-        both_refuse(a, b);
-    }
+    let write_count = twin.writes().len();
+    assert!(write_count >= 1 && write_count <= 4294967295);
+    let last_write = (write_count - 1) as u32;
+    a = native_parts(&ours);
+    b = twin.parts().clone();
+    assert!(a.obs.len() >= 1 && b.obs.len() >= 1);
+    assert!(a.writes.len() >= 1 && b.writes.len() >= 1);
+    assert!(a.notes.len() >= 1 && b.notes.len() >= 1);
+    let obs_note_a = a.obs[0].note as usize;
+    let obs_note_b = b.obs[0].note as usize;
+    assert!(obs_note_a < a.notes.len() && obs_note_b < b.notes.len());
+    assert!((last_write as usize) < a.writes.len() && (last_write as usize) < b.writes.len());
+    assert!(a.writes[last_write as usize].vault != a.notes[obs_note_a].vault);
+    assert!(b.writes[last_write as usize].vault != b.notes[obs_note_b].vault);
+    a.obs[0].write = last_write;
+    b.obs[0].write = last_write;
+    both_refuse(a, b);
 
-    // The twin points the first relation at the last note. That refuses only when
-    // the last note is in another vault. This fixture's last note shares the
-    // relation's vault, so the same rule is reached by naming note 0 when that
-    // note is in another vault.
+    // The first relation is in person/alex, and note 0 is the org handbook, so
+    // naming note 0 is a relation into another vault.
     a = native_parts(&ours);
     b = twin.parts().clone();
     assert!(a.rels.len() >= 1 && b.rels.len() >= 1);
@@ -1034,11 +1178,11 @@ fn rows_that_break_a_rule_are_refused_alike() {
     let rel_note_a = a.rels[0].note as usize;
     let rel_note_b = b.rels[0].note as usize;
     assert!(rel_note_a < a.notes.len() && rel_note_b < b.notes.len());
-    if a.notes[rel_note_a].vault != a.notes[0].vault && b.notes[rel_note_b].vault != b.notes[0].vault {
-        a.rels[0].to_note = 0;
-        b.rels[0].to_note = 0;
-        both_refuse(a, b);
-    }
+    assert!(a.notes[rel_note_a].vault != a.notes[0].vault);
+    assert!(b.notes[rel_note_b].vault != b.notes[0].vault);
+    a.rels[0].to_note = 0;
+    b.rels[0].to_note = 0;
+    both_refuse(a, b);
 
     a = native_parts(&ours);
     b = twin.parts().clone();
@@ -1061,54 +1205,56 @@ fn rows_that_break_a_rule_are_refused_alike() {
     b.links[0].raw = NONE;
     both_refuse(a, b);
 
-    if twin.authors().len() >= 1 {
-        a = native_parts(&ours);
-        b = twin.parts().clone();
-        assert!(a.authors.len() >= 1 && b.authors.len() >= 1);
-        a.authors[0].kind = 200;
-        b.authors[0].kind = 200;
-        both_refuse(a, b);
+    a = native_parts(&ours);
+    b = twin.parts().clone();
+    assert!(a.authors.len() >= 1 && b.authors.len() >= 1);
+    a.authors[0].kind = 200;
+    b.authors[0].kind = 200;
+    both_refuse(a, b);
 
-        a = native_parts(&ours);
-        b = twin.parts().clone();
-        assert!(a.authors.len() >= 1 && b.authors.len() >= 1);
-        a.authors[0].shadow = 1;
-        b.authors[0].shadow = 1;
-        both_refuse(a, b);
-    }
-    if twin.writes().len() >= 2 {
-        a = native_parts(&ours);
-        b = twin.parts().clone();
-        assert!(a.writes.len() >= 2 && b.writes.len() >= 2);
-        a.writes.swap(0, 1);
-        b.writes.swap(0, 1);
-        both_refuse(a, b);
-    }
-    if twin.reads().len() >= 1 {
-        let write_count = twin.writes().len();
-        assert!(write_count <= 4294967295);
-        a = native_parts(&ours);
-        b = twin.parts().clone();
-        assert!(a.reads.len() >= 1 && b.reads.len() >= 1);
-        a.reads[0].write = write_count as u32;
-        b.reads[0].write = write_count as u32;
-        both_refuse(a, b);
+    a = native_parts(&ours);
+    b = twin.parts().clone();
+    assert!(a.authors.len() >= 1 && b.authors.len() >= 1);
+    a.authors[0].shadow = 1;
+    b.authors[0].shadow = 1;
+    both_refuse(a, b);
 
-        a = native_parts(&ours);
-        b = twin.parts().clone();
-        assert!(a.reads.len() >= 1 && b.reads.len() >= 1);
-        a.reads[0].kind = 77;
-        b.reads[0].kind = 77;
-        both_refuse(a, b);
-    }
-    if twin.reads().len() >= 2 {
-        a = native_parts(&ours);
-        b = twin.parts().clone();
-        assert!(a.reads.len() >= 2 && b.reads.len() >= 2);
-        a.reads.swap(0, 1);
-        b.reads.swap(0, 1);
-        both_refuse(a, b);
-    }
+    a = native_parts(&ours);
+    b = twin.parts().clone();
+    assert!(a.writes.len() >= 2 && b.writes.len() >= 2);
+    a.writes.swap(0, 1);
+    b.writes.swap(0, 1);
+    both_refuse(a, b);
+
+    let write_count = twin.writes().len();
+    assert!(write_count <= 4294967295);
+    a = native_parts(&ours);
+    b = twin.parts().clone();
+    assert!(a.reads.len() >= 1 && b.reads.len() >= 1);
+    a.reads[0].write = write_count as u32;
+    b.reads[0].write = write_count as u32;
+    both_refuse(a, b);
+
+    a = native_parts(&ours);
+    b = twin.parts().clone();
+    assert!(a.reads.len() >= 1 && b.reads.len() >= 1);
+    a.reads[0].kind = 77;
+    b.reads[0].kind = 77;
+    both_refuse(a, b);
+
+    a = native_parts(&ours);
+    b = twin.parts().clone();
+    assert!(a.reads.len() >= 2 && b.reads.len() >= 2);
+    a.reads.swap(0, 1);
+    b.reads.swap(0, 1);
+    both_refuse(a, b);
+
+    a = native_parts(&ours);
+    b = twin.parts().clone();
+    assert!(a.oversize.len() >= 1 && b.oversize.len() >= 1);
+    a.oversize[0].vault = 999;
+    b.oversize[0].vault = 999;
+    both_refuse(a, b);
 }
 
 #[unconfined]
@@ -1225,4 +1371,99 @@ fn a_capital_in_a_vault_name_is_read_alike() {
     });
     let bytes = twin_codec::encode(&exo_notes::build::build(&config, &inputs).unwrap());
     agrees(&bytes);
+}
+
+/// Both sides give the same answer, or both give none.
+#[unconfined]
+fn same_opt(ours: Option<u32>, theirs: Option<u32>) {
+    match ours {
+        Some(a) => match theirs {
+            Some(b) => assert!(a == b),
+            None => assert!(false),
+        },
+        None => match theirs {
+            Some(_) => assert!(false),
+            None => {}
+        },
+    }
+}
+
+/// The ported lookups, and the vault offsets they read, agree with the twin's.
+#[unconfined]
+fn lookups_agree(bytes: &[u8]) {
+    let twin = match twin_codec::decode(bytes) {
+        Ok(index) => index,
+        Err(_) => {
+            assert!(false);
+            return;
+        }
+    };
+    let ours = match crate::codec::decode(bytes) {
+        Ok(index) => index,
+        Err(_) => {
+            assert!(false);
+            return;
+        }
+    };
+    let twin_vaults = twin.vaults();
+    let ours_vaults = ours.vaults();
+    let vault_count = twin_vaults.len();
+    let ours_vault_count = ours_vaults.len();
+    assert!(vault_count == ours_vault_count && vault_count <= 4294967295);
+    let twin_notes_all = twin.notes();
+    let twin_writes_all = twin.writes();
+    let note_count = twin_notes_all.len();
+    let write_count = twin_writes_all.len();
+    let mut v = 0usize;
+    while v < vault_count && v < twin_vaults.len() && v < ours_vaults.len() {
+        assert!(v < twin_vaults.len());
+        let name_id = twin_vaults[v].name;
+        let name = twin.strings().get(name_id);
+        same_opt(ours.vault_named(name.as_bytes()), twin.vault_named(name));
+        let vault = v as u32;
+        let ours_notes = ours.notes_of_vault(vault);
+        let twin_notes = twin.notes_of_vault(vault);
+        assert!(ours_notes.0 == twin_notes.0 && ours_notes.1 == twin_notes.1);
+        let ours_writes = ours.writes_of_vault(vault);
+        let twin_writes = twin.writes_of_vault(vault);
+        assert!(ours_writes.0 == twin_writes.0 && ours_writes.1 == twin_writes.1);
+        let mut n = 0usize;
+        while n < note_count && n < twin_notes_all.len() {
+            assert!(n < twin_notes_all.len());
+            if twin_notes_all[n].vault == vault {
+                let path = twin.strings().get(twin_notes_all[n].path);
+                same_opt(ours.note_at(vault, path.as_bytes()), twin.note_at(vault, path));
+            }
+            n += 1;
+        }
+        let mut w = 0usize;
+        while w < write_count && w < twin_writes_all.len() {
+            assert!(w < twin_writes_all.len());
+            if twin_writes_all[w].vault == vault {
+                let id = twin.strings().get(twin_writes_all[w].id);
+                same_opt(ours.write_at(vault, id.as_bytes()), twin.write_at(vault, id));
+            }
+            w += 1;
+        }
+        same_opt(ours.note_at(vault, b"missing.md"), twin.note_at(vault, "missing.md"));
+        same_opt(ours.write_at(vault, b"missing.1"), twin.write_at(vault, "missing.1"));
+        v += 1;
+    }
+    same_opt(ours.vault_named(b"person/nobody"), twin.vault_named("person/nobody"));
+    let past = vault_count as u32;
+    let ours_notes = ours.notes_of_vault(past);
+    let twin_notes = twin.notes_of_vault(past);
+    assert!(ours_notes.0 == twin_notes.0 && ours_notes.1 == twin_notes.1);
+    let ours_writes = ours.writes_of_vault(past);
+    let twin_writes = twin.writes_of_vault(past);
+    assert!(ours_writes.0 == twin_writes.0 && ours_writes.1 == twin_writes.1);
+}
+
+#[test]
+#[unconfined]
+fn the_ported_lookups_agree_with_the_twin() {
+    let files = twin_indexes();
+    for bytes in &files {
+        lookups_agree(bytes);
+    }
 }

@@ -1,8 +1,9 @@
 //! exo_notes_rt: the native Rattle rewrite of the pure core of `//rust/crates/exo_notes`
 //! (issue #10): the one-byte codes of the index's enums, its little-endian integers and
 //! FNV-1a checksums, the string table, the header and string section of the index file,
-//! and the byte comparisons of drift. See this crate's NOTES.md for what is proved and
-//! what is left to the Rust-dialect twin.
+//! the row arrays, `Index::seal`, the whole-index codec, and the byte comparisons of
+//! drift. See this crate's NOTES.md for what is proved and what is left to the
+//! Rust-dialect twin.
 #![targets("x86_64-linux")]
 
 pub mod bytes;

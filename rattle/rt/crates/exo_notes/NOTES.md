@@ -88,7 +88,7 @@ panic. The proofs show that each one is in bounds. Beyond that, the contracts sa
 
 ## Tests
 
-`bazel test //rt/crates/exo_notes:exo_notes_rt_test` runs 23 tests. The ported twin
+`bazel test //rt/crates/exo_notes:exo_notes_rt_test` runs 24 tests. The ported twin
 tests (string tables, refused tables, `from_parts` checks, byte order, line and symbol
 spans, names, integers with the FNV-1a vectors, refused headers) run alongside these
 differential tests against `//rust/crates/exo_notes`:
@@ -96,7 +96,9 @@ differential tests against `//rust/crates/exo_notes`:
 - `fnv1a` against `exo_text::run::fnv1a`, `fnv1a_more` against `exo_text::run::fnv1a_more`
   from states other than the basis, and `put_u32`/`put_u64` against `to_le_bytes`.
 - Indexes that the twin builds (`exo_notes::build::build` over vaults with person and org
-  notes, sources and anchors, then `codec::encode`) are read alike. Their header is
+  notes, sources and anchors, then `codec::encode`) are read alike. A further index has
+  write-log entries, read lines, a write whose time is negative, and a note over the
+  size limit, so the write, read and oversize rows are compared too. Their header is
   written again byte for byte from the decoded counts, and their string section from
   the decoded table. When both sides accept, every string and every field of every row
   is compared, `encode(decode(b))` is the file again, and the native encoding equals
@@ -107,12 +109,17 @@ differential tests against `//rust/crates/exo_notes`:
 - Crafted string sections (bad UTF-8, ends out of order, past the text, inside a
   character, strings not ascending) are refused alike.
 - The twin's `rows_that_break_a_rule_are_refused`: each broken row rule is refused by
-  both seals, and the two messages are the same bytes. The small fixture has no
-  writes or reads, so the write and read-set cases run only when those arrays are
-  present. Its last note shares the first relation's vault, so the cross-vault
-  relation case names note 0, which is in the other vault. A vault name with a
-  capital after its first character (`person/aB`) is read alike. A row rule broken
-  in the file, with both checksums made right, is `BadRows` with the twin's message.
+  both seals, and the two messages are the same bytes. The index used here has writes,
+  reads and an oversize note, and each of those cases asserts that the rows are there
+  before it breaks them. The first relation is in `person/alex` and note 0 is the org
+  handbook, so the cross-vault relation case names note 0. An oversize row whose vault
+  names none is refused alike. A vault name with a capital after its first character
+  (`person/aB`) is read alike. A row rule broken in the file, with both checksums made
+  right, is `BadRows` with the twin's message.
+- `vault_named`, `notes_of_vault`, `writes_of_vault`, `note_at` and `write_at` agree
+  with the twin's on every decoded fixture, including a name, a path and a write id
+  that the index does not hold, and a vault index past the end. Those calls read the
+  vault note and write offsets.
 - `from_sorted`, `get`, `opt` (every id up to past the end, and `NONE`), `find` and
   `lower_bound` agree with the twin's `Strings` over a set of tables and queries. The
   same goes for `from_parts`, both on those tables' parts and on crafted cases, and the
@@ -147,6 +154,12 @@ a part not ported yet. No goal is closed by weakening a contract.
    anew", order independence), the gate (exo_access stream), the queries (`names`,
    `lines`, `read`, `links`, `citing`, `readset`, `out`, `error`, `glob`), text and
    search, and `load` (IO). Queries need the gate, which this stream does not touch.
+   Also not ported: `Tables`, `Tables::seal`, `Index::tables`, and the lookups
+   `authors_of_vault`, `oversize_of_vault`, `obs_of_note`, `rels_of_note`,
+   `links_of_note`, `reads_of_write`, `rels_to`, `obs_of_write`, `reads_with_target`
+   and `links_into`. The derived orders `rels_in`, `obs_by_write`, `reads_by_target`
+   and `links_by_repo` are built by `seal`, and nothing ported reads them, so they
+   are unchecked.
 
 ## Rattle notes
 
@@ -163,8 +176,9 @@ a part not ported yet. No goal is closed by weakening a contract.
   the first character is allowed.
 - The derived orders (`rels_in`, `obs_by_write`, `reads_by_target`, `links_by_repo`)
   are built by insertion. Each insert scans the order built so far, so the work is
-  quadratic in the number of rows. The order matches the twin's. A later slice can
-  replace the scan if a large index needs it.
+  quadratic in the number of rows. A later slice can replace the scan if a large
+  index needs it. The twin accessors that read those orders are not ported, so this
+  slice does not check that the orders match.
 - No library gap blocked this slice. The proofs needed `native.List` (`take`, `drop`,
   `get_elem?`, `length-append`, `take-length`, `drop-append_of_le`, `length-take_of_le`,
   `get_or-take`), `native.Bool`, `native.Nat`, `Rattle.core.specs.Lemmas.Unsafe.Elements`,
