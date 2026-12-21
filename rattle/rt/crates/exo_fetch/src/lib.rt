@@ -179,7 +179,7 @@ impl Options {
 /// What `exo_smart_rt` listed, as [`Listed`]: the server's peeled ids are dropped.
 #[total]
 fn to_listed(listed: &[RemoteRef]) -> Vec<Listed>
-    ensures { length result ≡ length listed.now }
+    ensures { result ≡ specs.listed_of listed.now }
 {
     let mut native: Vec<Listed> = Vec::new();
     for r in listed {
@@ -213,7 +213,12 @@ fn choose_native(native: &[Listed], tracked: &[String]) -> Result<Wanted>
 /// Chooses [`Wanted`] from what `exo_smart_rt` listed ([`choose_listed`]). A name git would
 /// refuse fails the fetch: it would be read as a path under the mirror.
 #[total]
-pub fn choose(listed: &[RemoteRef], tracked: &[String]) -> Result<Wanted> {
+pub fn choose(listed: &[RemoteRef], tracked: &[String]) -> Result<Wanted>
+    ensures exact {
+        (w : types.choose-Wanted) → result ≡ Ok w
+            → Perm (specs.wanted tracked.now (specs.listed_of listed.now)) w.refs
+    }
+{
     let native = to_listed(listed);
     choose_native(&native, tracked)
 }

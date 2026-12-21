@@ -199,6 +199,8 @@ fn ref_names_and_ids_agree_with_the_twin() {
             s.push(pick);
         }
         assert_eq!(is_oid(&s), exo_git::Oid::from_hex(&s).is_some(), "is_oid({s:?})");
+        // `update` parses the chosen ids with exo_git_rt, so it must take the same ones.
+        assert_eq!(is_oid(&s), exo_git_rt::Oid::from_hex(&s).is_some(), "native from_hex({s:?})");
     }
 }
 
@@ -328,6 +330,68 @@ fn packed_refs_text_agrees_with_the_twin() {
             ));
         }
         assert_eq!(packed_refs_text(&ours), exo_fetch::packed_refs_text(&theirs));
+    }
+}
+
+/// `write_refs` removes the same loose ref files as the twin and leaves the same lock
+/// files (a part ending in `.lock`, at any depth), and both refuse when
+/// `packed-refs.lock` is already there.
+#[unconfined]
+#[partial]
+#[test]
+fn write_refs_leaves_the_same_files_as_the_twin() {
+    let tmp = TempDir::new("diff-write-refs");
+    let a = tmp.0.join("a");
+    let b = tmp.0.join("b");
+    let one = "1".repeat(40);
+    let two = "2".repeat(40);
+    for locked in [false, true] {
+        for dir in [&a, &b] {
+            let _ = std::fs::remove_dir_all(dir);
+            init_bare(dir).unwrap();
+            for sub in ["refs/heads/deep", "refs/tags", "refs/notes"] {
+                std::fs::create_dir_all(dir.join(sub)).unwrap();
+            }
+            for file in [
+                "refs/heads/main",
+                "refs/heads/x.lock",
+                "refs/heads/.lock",
+                "refs/heads/deep/y.lock",
+                "refs/heads/deep/z",
+                "refs/tags/v.lockx",
+                "refs/tags/lock",
+                "refs/notes/commits.lock",
+            ] {
+                std::fs::write(dir.join(file), format!("{two}\n")).unwrap();
+            }
+            if locked {
+                std::fs::write(dir.join("packed-refs.lock"), "").unwrap();
+            }
+        }
+        let theirs = theirs_unit(exo_fetch::write_refs(
+            &a,
+            &[(
+                "refs/heads/main".to_string(),
+                exo_git::Oid::from_hex(&one).unwrap(),
+                None,
+            )],
+            Some("refs/heads/main"),
+        ));
+        let ours = ours_unit(write_refs(
+            &b,
+            &[("refs/heads/main".to_string(), one.clone(), None)],
+            Some("refs/heads/main"),
+        ));
+        assert_eq!(
+            ours.replace(&b.display().to_string(), "MIRROR"),
+            theirs.replace(&a.display().to_string(), "MIRROR"),
+            "locked {locked}"
+        );
+        assert_eq!(ours.starts_with("error"), locked, "{ours}");
+        assert_eq!(mirror_files(&b), mirror_files(&a), "locked {locked}");
+        // Unlocked, the lock files stay and the loose refs go; locked, nothing moves.
+        assert!(b.join("refs/heads/deep/y.lock").exists());
+        assert_eq!(b.join("refs/heads/deep/z").exists(), locked);
     }
 }
 
@@ -477,62 +541,92 @@ fn a_cut_clone_fails_the_same_way() {
     }
 }
 
-/// A complete pack whose last byte is flipped fails while it is indexed. The HTTP
-/// response ends with the pkt-line flush, so the flipped byte is the last pack byte
-/// inside the sideband, not the last byte of the response. Both crates must print the
-/// same `Display`, and neither may leave a mirror behind.
+/// A complete pack with one byte flipped fails while it is indexed: in the header (the
+/// signature, the object count), in the first object, in the middle of the compressed
+/// data, and the last byte (the trailing checksum; the HTTP response ends with the
+/// pkt-line flush, so this is the last pack byte inside the sideband). The checksum is
+/// checked first, so each body byte is flipped again with the checksum rewritten, which
+/// reaches the object checks. Both crates must print the same `Display`, and neither
+/// may leave a mirror behind.
 #[unconfined]
 #[partial]
 #[test]
 fn a_corrupt_pack_fails_with_the_same_message() {
     let tmp = TempDir::new("diff-corrupt-pack");
     let mirror = tmp.0.join("repo");
-    let mut exchanges = Vec::new();
+    let mut recorded = Vec::new();
     for (sent, got) in CLONE.iter() {
-        exchanges.push((super::unhex(sent), super::unhex(got)));
+        recorded.push((super::unhex(sent), super::unhex(got)));
     }
-    let last = exchanges.last_mut().unwrap();
-    flip_last_pack_byte(&mut last.1);
-    let theirs = match exo_fetch::ensure(
-        &mirror,
-        &url(),
-        Replay {
-            exchanges: exchanges.clone(),
-            next: 0,
-        },
-        &[],
-        &exo_fetch::Options::DEFAULT,
-    ) {
-        Ok(v) => format!("{v}"),
-        Err(e) => format!("error {e}"),
-    };
-    let ours = match ensure(
-        &mirror,
-        &url(),
-        Replay {
-            exchanges: exchanges.clone(),
-            next: 0,
-        },
-        &[],
-        &Options::DEFAULT,
-    ) {
-        Ok(v) => format!("{v}"),
-        Err(e) => format!("error {e}"),
-    };
-    assert!(ours.starts_with("error"), "{ours}");
-    assert!(
-        ours.contains("the pack is corrupt"),
-        "indexing should refuse the pack: {ours}"
-    );
-    assert_eq!(ours, theirs);
-    assert!(!mirror.exists());
+    let pack_len = pack_bytes(&recorded.last().unwrap().1).len();
+    assert!(pack_len > 100, "{pack_len}");
+    let mut cases = Vec::new();
+    for at in [0, 9, 12, pack_len / 3, pack_len / 2, pack_len - 1] {
+        cases.push((at, false));
+    }
+    for at in [9, 12, 13, 14, 20, pack_len / 3, pack_len / 2, pack_len - 21] {
+        cases.push((at, true));
+    }
+    for (at, rehash) in cases {
+        let mut exchanges = recorded.clone();
+        let last = exchanges.last_mut().unwrap();
+        let places = pack_bytes(&last.1);
+        last.1[places[at]] ^= 0xff;
+        if rehash {
+            let mut pack = Vec::new();
+            for p in &places[..pack_len - 20] {
+                pack.push(last.1[*p]);
+            }
+            let sum = exo_hash::sha1(&pack);
+            for i in 0..20 {
+                last.1[places[pack_len - 20 + i]] = sum[i];
+            }
+        }
+        let theirs = match exo_fetch::ensure(
+            &mirror,
+            &url(),
+            Replay {
+                exchanges: exchanges.clone(),
+                next: 0,
+            },
+            &[],
+            &exo_fetch::Options::DEFAULT,
+        ) {
+            Ok(v) => format!("{v}"),
+            Err(e) => format!("error {e}"),
+        };
+        assert!(!mirror.exists(), "the twin left a mirror for byte {at}, rehash {rehash}");
+        // The twin's exo_pack wraps an exo_git error as `Corrupt(e.to_string())`, so a
+        // pack exo_git's parser refuses reads "corrupt: corrupt: ..."; exo_pack_rt
+        // raises it once (its NOTES.md says so). Only that prefix is set aside.
+        let theirs = theirs.replace(
+            "the pack is corrupt: corrupt: ",
+            "the pack is corrupt: ",
+        );
+        let ours = match ensure(
+            &mirror,
+            &url(),
+            Replay {
+                exchanges: exchanges.clone(),
+                next: 0,
+            },
+            &[],
+            &Options::DEFAULT,
+        ) {
+            Ok(v) => format!("{v}"),
+            Err(e) => format!("error {e}"),
+        };
+        assert!(ours.starts_with("error"), "byte {at}, rehash {rehash}: {ours}");
+        assert_eq!(ours, theirs, "byte {at}, rehash {rehash}");
+        assert!(!mirror.exists(), "byte {at}, rehash {rehash}");
+    }
 }
 
-/// Flip the last byte of the pack carried in a recorded upload-pack response. The
-/// response is HTTP, then pkt-lines; pack bytes are the payloads of sideband channel 1.
+/// Where each pack byte sits in a recorded upload-pack response, in order. The response
+/// is HTTP, then pkt-lines; pack bytes are the payloads of sideband channel 1.
 #[unconfined]
 #[partial]
-fn flip_last_pack_byte(response: &mut Vec<u8>) {
+fn pack_bytes(response: &[u8]) -> Vec<usize> {
     let mut body = 0;
     while body + 3 < response.len() {
         if response[body] == b'\r'
@@ -546,7 +640,7 @@ fn flip_last_pack_byte(response: &mut Vec<u8>) {
         body += 1;
     }
     let mut at = body;
-    let mut last_pack = None;
+    let mut places = Vec::new();
     while at + 4 <= response.len() {
         let n = pkt_len(&response[at..at + 4]);
         if n == 0 {
@@ -555,12 +649,14 @@ fn flip_last_pack_byte(response: &mut Vec<u8>) {
         assert!(n >= 4 && at + n <= response.len(), "pkt-line in the recorded pack");
         // Channel 1 is pack data; the first payload byte is the channel.
         if n > 5 && response[at + 4] == 1 {
-            last_pack = Some(at + n - 1);
+            for i in at + 5..at + n {
+                places.push(i);
+            }
         }
         at += n;
     }
-    let end = last_pack.expect("the recorded response carries a pack");
-    response[end] ^= 0xff;
+    assert!(!places.is_empty(), "the recorded response carries a pack");
+    places
 }
 
 #[unconfined]

@@ -84,7 +84,7 @@ pub fn choose_listed(listed: &[Listed], tracked: &[String]) -> Result<Wanted, Re
     ensures unique {
         (w : types.choose-Wanted) → result ≡ Ok w → specs.distinct w.refs
     }
-    ensures ordered {
+    ensures rising {
         (w : types.choose-Wanted) → result ≡ Ok w → specs.rising w.refs
     }
 {

@@ -10,6 +10,7 @@ from RattleGenerated.Prelude use
 from native.List use drop, take
 from std.List use Nodup, map
 from Rattle.exo_fetch_rt.types use choose-Listed, choose-Wanted
+from Rattle.exo_smart_rt.types use protocol-RemoteRef
 
 -- ---- Text
 
@@ -290,3 +291,12 @@ clone_leftover file_name name =
 -- A file name that ends in `.lock`.
 abbrev pub lock_name : List ℕ → Bool
 lock_name name = leb 5 (length name) && same (drop (length name - 5) name) lock_suffix
+
+-- ---- What exo_smart_rt listed
+
+-- One `Listed` per ref `exo_smart_rt` listed, with its name, id and symref target, in
+-- order; the server's peeled id is dropped. What `to_listed` returns.
+abbrev pub listed_of : List protocol-RemoteRef → List choose-Listed
+listed_of [] = []
+listed_of (r ∷ rest) =
+  record { name = r.name; oid = r.oid; symref_target = r.symref_target } ∷ listed_of rest

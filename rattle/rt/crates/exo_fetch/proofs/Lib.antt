@@ -10,7 +10,7 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from Rattle.exo_fetch_rt.crate.needs use
     choose-choose_listed-twice-preserved-goal, choose-choose_listed-returns-clause-apart-goal,
     choose-choose_listed-returns-then-same-clause-twice-goal,
-    choose-choose_listed-returns-clause-unique-goal, choose-choose_listed-returns-clause-ordered-goal,
+    choose-choose_listed-returns-clause-unique-goal, choose-choose_listed-returns-clause-rising-goal,
     choose-sort_by_name-returns-clause-ordered-goal,
     names-compare_names-returns-then-a-b-goal, names-compare_names-returns-then-a-b-2-goal,
     names-compare_names-bytes-preserved-goal, names-compare_names-returns-goal,
@@ -171,8 +171,8 @@ repack-merge_count-sizes-preserved known =
 
 -- On `Ok`, the sorted refs rise strictly and their names are distinct: the twice loop
 -- compared every neighbour, and those neighbours differed.
-pub choose-choose_listed-returns-clause-ordered {𝓁} : choose-choose_listed-returns-clause-ordered-goal {𝓁}
-choose-choose_listed-returns-clause-ordered known w ok =
+pub choose-choose_listed-returns-clause-rising {𝓁} : choose-choose_listed-returns-clause-rising-goal {𝓁}
+choose-choose_listed-returns-clause-rising known w ok =
   let inv = known.twice.invariant in
   let refs = known.sort_by_name-refs.result in
   let same_refs : w.refs ≡ refs = grind ok in

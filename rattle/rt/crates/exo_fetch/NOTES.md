@@ -56,12 +56,13 @@ order of steps.
 - `choose_listed`, `head`: on `Ok`, `(head, head_unborn, head_detached)` is
   `specs.heads_of listed`, what the listing's HEAD entries say in turn.
 - `choose_listed`, `apart`: on `Ok`, neighbouring refs have different names.
-- `choose_listed`, `ordered`: on `Ok`, the refs rise strictly by name (`specs.rising`).
+- `choose_listed`, `rising`: on `Ok`, the refs rise strictly by name (`specs.rising`).
   `sort_by_name` calls `Vec::sort_by` with `by_name`, which equals `specs.by_name`.
   `compare_names` equals `specs.name_cmp` (0 when the first name comes first, 1 when
   they are equal, 2 when the second comes first; a prefix comes first). `sort_by` is a
   permutation and, because `by_name` is a total order, its result is sorted
-  (`specs.cmp.IsSorted`). A sorted list is `specs.ordered` (`sorted-ordered`). The sort
+  (`IsSorted by_name`, from `Rattle.core.specs.Traits.Cmp`). A sorted list is
+  `specs.ordered` (`sorted-ordered`; `sort_by_name`'s clause `ordered`). The sort
   is O(n log n), so a remote that lists up to `exo_smart_rt`'s `MAX_REFS` out of order
   cannot make the choice quadratic.
 - `choose_listed`, `unique`: on `Ok`, `specs.distinct w.refs`. Ordered neighbours whose
@@ -71,7 +72,9 @@ order of steps.
   changes no name or id.
 - `commit_refs`, the only caller of `write_refs` in a fetch, requires
   `Perm (map id_of (specs.wanted tracked listed)) (map id_of refs)` for the `listed` that
-  `ls-refs` returned. `update` proves it from the two contracts above
+  `ls-refs` returned: `update` passes `to_listed`'s result, which is
+  `specs.listed_of` of the refs `ls_refs` returned (below). `update` proves the
+  requirement from the two contracts above
   (`proofs/Lib.antt`, `update-commit_refs-requires-clause-exact`).
 - `packed_refs_text` (total): `result ≡ specs.packed_text refs`, the header line and one
   `<id> <name>` line per ref, in order, each annotated tag followed by its `^` line.
@@ -88,9 +91,15 @@ order of steps.
 - `holds` (total): `result ≡ specs.is_tracked items name`.
 - `is_clone_leftover` (total): `result ≡ specs.clone_leftover file_name name`.
 - `is_lock_name` (total): `result ≡ specs.lock_name name`.
-- `to_listed` (total): `length result ≡ length listed`, one `Listed` per ref
-  `exo_smart_rt` returned. `choose`, `parse_oid`, `missing_object` and
-  `connect::missing` are total, with no functional contract.
+- `to_listed` (total): `result ≡ specs.listed_of listed`, one `Listed` per ref
+  `exo_smart_rt` returned, in order, with its name, id and symref target. Taking the
+  id from the server's peeled id instead makes the build fail (checked).
+- `choose` (total): on `Ok w`,
+  `Perm (specs.wanted tracked (specs.listed_of listed)) w.refs`, `choose_listed`'s
+  clause over what `exo_smart_rt` listed.
+- `parse_oid`, `missing_object` and `connect::missing` are total, with no functional
+  contract. The other error builders format a `Path` or an `io::Error`, which may fail
+  (`format-allowed` goals), so they stay partial.
 
 **Object writes are bounded.**
 
@@ -175,8 +184,9 @@ the build fail.
   characters trimmed as `str::trim_end` and `trim_start` trim them, instead of through
   `String::from_utf8_lossy`. The differential tests cover non-ASCII whitespace, bytes that
   are not UTF-8 and a HEAD longer than 256 bytes.
-- The two pack size checks above are new. The fetched pack cannot exceed the limit,
-  since `exo_smart_rt` stops there; a merged pack over the limit (only if a pack grew between
+- The two pack size checks above are new. The fetched pack does not exceed the limit
+  in practice, since `exo_smart_rt` stops there (its contract bounds only the length it
+  returns, so `fetch_objects` checks the sink itself); a merged pack over the limit (only if a pack grew between
   listing and reading) is not merged, where the twin would write it.
 - `exo_pack_rt::Oid` is the 20-byte SHA-1 id. `in_indexed` converts a git id with
   `Oid::from_bytes` and treats any other length as absent.
@@ -193,9 +203,15 @@ the build fail.
   differential tests compare with the twin's: cut responses, an `ls-refs` line it cannot
   read, a connector that fails.
 - `connect::check` returns the `Connected` evidence instead of `()`.
-- A pack error's `Display` is `exo_pack_rt`'s text. `a_corrupt_pack_fails_with_the_same_message`
-  flips the last byte of the recorded clone pack and checks that both crates print the
-  same `Display`. A git error from opening or reading the mirror is not reached by a
+- A pack error's `Display` is `exo_pack_rt`'s text. The twin's `exo_pack` wraps an
+  `exo_git` parse error as `Corrupt(e.to_string())`, so a pack without the `PACK`
+  signature prints "the pack is corrupt: corrupt: pack: no PACK signature" there and
+  "the pack is corrupt: pack: no PACK signature" here (`exo_pack_rt`'s NOTES.md records
+  that it does not wrap). `a_corrupt_pack_fails_with_the_same_message` flips bytes of
+  the recorded clone pack (the signature, the count, the first object, the middle, the
+  checksum; and body bytes again with the checksum rewritten, which reaches the zlib,
+  size and count checks) and checks that both crates print the same `Display`, setting
+  aside only that doubled `corrupt: `. A git error from opening or reading the mirror is not reached by a
   differential case: the layout checks refuse a broken mirror before `Repo::open`.
 
 ## Tests
@@ -205,13 +221,15 @@ the build fail.
 - 6 ported from the twin's `src/tests.rs` (recorded clone and fetch, cut packs, the choice
   of refs, `packed-refs`, foreign entries, links and deep refs), and 2 added: `merge_count`
   and the HEAD text and clone leftover checks.
-- 10 differential tests against `//rust/crates/exo_fetch` (`src/tests/differential.rt`):
+- 11 differential tests against `//rust/crates/exo_fetch` (`src/tests/differential.rt`):
   ref names (every string of up to four pieces over two alphabets, about 44,000) and
-  4,000 generated ids against `exo_git`; 3,000 generated listings through both `choose`
-  (more than 300 kept and more than 300 refused); 200 generated `packed-refs`; a recorded
+  4,000 generated ids against `exo_git` and `exo_git_rt`'s `Oid::from_hex`; 3,000 generated listings through both `choose`
+  (more than 300 kept and more than 300 refused); 200 generated `packed-refs`; `write_refs` over loose refs and lock files at
+  several depths, and with `packed-refs.lock` already there; a recorded
   clone and fetch into two mirrors leaving the same files, with cut packs and a pack over
-  the limit failing with the same message; cut clones; a complete pack whose last byte is
-  flipped, refused while it is indexed with the same `Display`; 24 HEAD texts and 22 broken
+  the limit failing with the same message; cut clones; 14 corrupt packs (one
+  byte flipped, with and without the checksum rewritten), refused while they are
+  indexed with the same `Display`; 24 HEAD texts and 22 broken
   layouts (foreign entries, alternates, links, deep refs, the mirror a link or a file)
   failing with the same message and leaving the same files; clone leftovers; and pack merges at six settings, with a
   `.keep` and at the budget's edge, leaving the same packs. A scripted server (the
@@ -243,7 +261,7 @@ The twin's cargo-only `tests/git.rs` (system git) is not ported: Rattle's rules 
 
 ## Size
 
-The crate is 1,969 lines of library `.rt` (1,596 that are neither blank nor comments),
-292 of spec, 691 of proof and 1,945 of tests. The library is above the thousand
+The crate is 1,974 lines of library `.rt` (1,601 that are neither blank nor comments),
+302 of spec, 691 of proof and 2,041 of tests. The library is above the thousand
 lines `CONVENTIONS.md` asks for. If it grows, split the total core (`names`, `choose`,
 `text`, `merge_count`) from the IO shell.
