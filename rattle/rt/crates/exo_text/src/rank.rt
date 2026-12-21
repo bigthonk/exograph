@@ -130,13 +130,10 @@ pub fn round4(x: f64) -> f64 {
     }
 }
 
-/// The IEEE 754 total order (`f64::total_cmp`, which Rattle's library lacks).
+/// The IEEE 754 total order. The twin writes it out by hand because Rattle's library
+/// once lacked it; the library's `f64::total_cmp` now has a contract.
 pub fn total_cmp(a: f64, b: f64) -> Ordering {
-    let mut left = a.to_bits() as i64;
-    let mut right = b.to_bits() as i64;
-    left ^= (((left >> 63) as u64) >> 1) as i64;
-    right ^= (((right >> 63) as u64) >> 1) as i64;
-    left.cmp(&right)
+    a.total_cmp(&b)
 }
 
 /// The statistics the scores are computed from.
