@@ -82,6 +82,9 @@ fn log_lines_parse_as_the_twin() {
             ("sha256:0", "sha256:G"),
         ] {
             let variant = line.replacen(from, to, 1);
+            if variant == line {
+                continue;
+            }
             if same_line(&variant) {
                 parsed += 1;
             }
@@ -89,5 +92,6 @@ fn log_lines_parse_as_the_twin() {
         }
     }
     assert!(tried > 1000);
+    // Some variants still parse (spaces, a doubled field), so both answers are compared.
     assert!(parsed > 0);
 }

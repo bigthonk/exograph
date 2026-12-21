@@ -21,7 +21,7 @@ of pull requests to main, each opened after the previous one merges.
 |---|---|---|
 | 1 | root, deps on the `_rt` crates, `chars`, `skeleton`, `skeleton_table`, `error`, `validate` (path rules) | done (#114) |
 | 2 | `core` plain, `insert` (new), the inserted slice of `insert_block` | done (#137) |
-| 3 | `types` with the modules that share its maps: `resolver`, `logjson`, `logline`, `authors` | this PR |
+| 3 | `types` with the modules that share its maps: `resolver`, `logjson`, `logline`, `authors` (`observation_line` and `plan` stay partial: see the open goals) | this PR |
 | 4 | `store`, `fsio` (`locate`), `writelog`, `append`: plain, with the IO in a few `#[unconfined]` functions | to do |
 
 Why `types` moves with its users (found in step 2): a dialect module's `BTreeMap` is
@@ -168,7 +168,8 @@ goal is closed with `proved = False`, and there is no axiom.
 
 - The rest of the port (step 4 above). Until then the dialect modules have no
   contracts and are not `#[total]`.
-- Not yet `#[total]`: `validate::observation_line` and so `core::plan` (they compare
+- Not yet `#[total]`: `types::same_author` (it compares maps and options with `==`),
+  `validate::observation_line` and so `core::plan` (they compare
   `exo_vault_rt` values with `==`; see the library gaps), `logjson`'s reader (its
   `while` loops need measures over the position), `logline::parse_any`/`parse_entry`
   (through the reader), `order_of`, `in_write_order`, `grown`, `entry_charge`, and in
