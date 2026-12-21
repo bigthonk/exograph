@@ -9,8 +9,8 @@
 -- Verify.antt: the curve constants, the context invariant and keys, as contracts say.
 -- Primality.antt: what a prime is (proofs/Curves.antt proves p and n prime).
 -- Multiples.antt: k P as k additions of P, associativity of adding P to its multiples,
--- verification stated with repeated additions, and `Good`, a point of the curve (which
--- `key_of` gives, `key-good`).
+-- verification stated with repeated additions, `HasOrder` (proofs/Order.antt proves G has
+-- prime order n), and `Good`, a point of the curve (which `key_of` gives, `key-good`).
 
 pub mod Der
 pub mod Ecdsa

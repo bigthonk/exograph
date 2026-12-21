@@ -1,0 +1,87 @@
+-- G has prime order n, which is what ECDSA's correctness uses (FIPS 186-5's domain
+-- parameters): n is prime (`prime-n`, Curves.antt: Pocklington certificates that the build
+-- checks), n G is the point at infinity (`order-of-p256`, `order-of-p384`, Kat.antt: the
+-- spec's ladder, computed by the build), and no k G with 0 < k < n is. With associativity
+-- (Assoc.antt) multiples of G add as their counts do (`hom`), so k G = O would give
+-- (v k) G = O for v the inverse of k modulo n, and v k = q n + 1, so O = (q n) G + G = G,
+-- which it is not. So the multiples 0 G, ..., (n - 1) G are n distinct points. That the
+-- curve has no other points (n points in all, cofactor 1) is not proved (NOTES.md).
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from native.Nat use div-add-mod, mod-eq_of_lt
+from Rattle.exo_ecdsa_rt.crate.proofs.Assoc use assoc, assoc-on, good-base, good-neg, good-rep, neg-add-self, neg-pt
+from Rattle.exo_ecdsa_rt.crate.proofs.Curves use inverts, inverts-n, prime-n
+from Rattle.exo_ecdsa_rt.crate.proofs.Kat use order-of-p256, order-of-p384
+from Rattle.exo_ecdsa_rt.crate.proofs.Multiples use hom, mul-rep
+from Rattle.exo_ecdsa_rt.specs.Ecdsa use Point, Which, add, affine, base, infinity, inverse, mul, order, p256, p384
+from Rattle.exo_ecdsa_rt.specs.Multiples use AssocOn, HasOrder, rep
+from Rattle.exo_ecdsa_rt.specs.Primality use Prime
+from std.Bool use Bool, false, true, true≢false
+from std.Path use ap, ap₂, sym, ◌∙◌, ◌≡◌
+
+-- n G = O, by the spec's double-and-add (computed in Kat.antt).
+pub order-mul : (c : Which) → mul c (order c) (base c) ≡ infinity
+order-mul p256 = order-of-p256
+order-mul p384 = order-of-p384
+
+order-small : (c : Which) → order c < 2 ^ 400
+order-small p256 = omega only
+order-small p384 = omega only
+
+g-on : (c : Which) → AssocOn c (base c)
+g-on c = assoc-on c (base c) (good-base c)
+
+-- n G = O, as n additions of G.
+pub order-rep : (c : Which) → rep c (order c) (base c) ≡ infinity
+order-rep c = sym (mul-rep (g-on c) (order c) (order-small c)) ∙ order-mul c
+
+is-inf : Point → Bool
+is-inf infinity = true
+is-inf (affine x y) = false
+
+-- 1 G = G is not O.
+base-ne : (c : Which) → ¬ (rep c 1 (base c) ≡ infinity)
+unfolding is-inf
+base-ne c h = true≢false (sym (ap is-inf h))
+
+-- Once k G = O, every multiple of k gives O.
+times-zero : (c : Which) (k : ℕ) → rep c k (base c) ≡ infinity → (a : ℕ) → rep c (a * k) (base c) ≡ infinity
+times-zero c k h zero = ap (λ t. rep c t (base c)) {x = zero * k} {y = 0} (omega only)
+times-zero c k h (suc a) =
+  ap (λ t. rep c t (base c)) {x = suc a * k} {y = k + a * k} (omega only)
+    ∙ sym (hom (g-on c) k (a * k)) ∙ ap₂ (λ x y. add c x y) h (times-zero c k h a)
+
+-- No k G with 0 < k < n is O.
+pub order-least : (c : Which) (k : ℕ) → 0 < k → k < order c → ¬ (rep c k (base c) ≡ infinity)
+order-least c k pos lt h =
+  let v = inverse (order c) k in
+  let q = k * v / order c in
+  let nz : ¬ (k % order c ≡ 0) = λ z. omega (pos, z, mod-eq_of_lt lt) in
+  let one : k * v % order c ≡ 1 = inverts-n c k nz in
+  let dm : order c * q + k * v % order c ≡ k * v = div-add-mod (k * v) (order c) in
+  let e : q * order c + 1 ≡ v * k = omega (one, dm) in
+  let z1 : rep c (v * k) (base c) ≡ infinity = times-zero c k h v in
+  let z2 : rep c (q * order c) (base c) ≡ infinity = times-zero c (order c) (order-rep c) q in
+  let g1 : add c infinity (rep c 1 (base c)) ≡ infinity =
+    ap (λ x. add c x (rep c 1 (base c))) (sym z2) ∙ hom (g-on c) (q * order c) 1
+      ∙ ap (λ t. rep c t (base c)) e ∙ z1 in
+  base-ne c g1
+
+-- G has prime order n.
+pub prime-order : (c : Which) → Prime (order c) × HasOrder c (base c) (order c)
+prime-order c = (prime-n c, (order-rep c, order-least c))
+
+-- So G's multiples below n are distinct: G generates n points.
+pub multiples-distinct : (c : Which) (i j : ℕ) → i < j → j < order c → ¬ (rep c i (base c) ≡ rep c j (base c))
+multiples-distinct c i j lt jn h =
+  let P = rep c i (base c) in
+  let D = rep c (j - i) (base c) in
+  let gP = good-rep c (base c) (good-base c) i in
+  let gD = good-rep c (base c) (good-base c) (j - i) in
+  let s : add c P D ≡ P =
+    hom (g-on c) i (j - i) ∙ ap (λ t. rep c t (base c)) {x = i + (j - i)} {y = j} (omega (lt)) ∙ sym h in
+  let d : D ≡ infinity =
+    sym (ap (λ x. add c x D) (neg-add-self c (inverts c) P gP))
+      ∙ sym (assoc c (inverts c) (neg-pt c P) P D (good-neg c (inverts c) P gP) gP gD)
+      ∙ ap (λ x. add c (neg-pt c P) x) s ∙ neg-add-self c (inverts c) P gP in
+  order-least c (j - i) (omega (lt)) (omega (lt, jn)) d
