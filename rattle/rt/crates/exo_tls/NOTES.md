@@ -37,7 +37,7 @@ Memory safety of the whole crate, including the tests: every index, overflow and
 is discharged, and the proved build exits 0. In addition:
 
 **The handshake state machine is total.** `state::step`, `on_message` and `on_verdict`
-are `#[total]` and equal `specs.step`. Every state with every event gives a state, and
+are `#[total]` and equal `specs.step`, `specs.on_message` and `specs.on_verdict`. Every state with every event gives a state, and
 `Failed` is absorbing.
 
 **It fails closed.**
@@ -74,8 +74,8 @@ are `#[total]` and equal `specs.step`. Every state with every event gives a stat
 - `Keys::open` returns at most `MAX_PLAINTEXT` (16384) bytes and a non-zero content
   type. `inner_plaintext` finds the last non-zero byte, and every byte after it is zero.
 - `wire::Reader` keeps `pos ≤ length bytes` (a type invariant). Every `u8` / `u16` /
-  `u24` / `vecN` read is bounds-checked and fails with `Truncated` instead of indexing
-  out of range. `u24` is below 2^24.
+  `u24` / `vecN` read is bounds-checked. A short read fails with
+  `Protocol("malformed handshake message")` instead of indexing out of range. `u24` is below 2^24.
 - `whole_message` and `Handshake::next_message`: a handshake message is at least 4 bytes
   and at most 4 + 131072, and its first byte is its kind.
 - `wire::certificate` returns between 1 and `MAX_PRESENTED` (16) entries.
@@ -115,6 +115,8 @@ are `#[total]` and equal `specs.step`. Every state with every event gives a stat
   they derive `Drop`.
 - `wire::put_vec16` and `wire::message` keep the twin's truncating `as` casts, written
   as `% 65536` / `% 2^24`, so the bytes are the same.
+- `unix_now` clamps a clock past `i64::MAX` seconds to `i64::MAX`. The twin's `as i64`
+  wraps there.
 - Extra public items: `Fault`, `alert_name`, `Incoming`, `TlsStream::has_failed`,
   `recv` and `send` (the `Read`/`Write` impls delegate to them). They carry the contracts
   that the trait methods cannot add.
@@ -130,16 +132,28 @@ are `#[total]` and equal `specs.step`. Every state with every event gives a stat
 
 ## Tests
 
-`bazel test //rt/crates/exo_tls:exo_tls_rt_test` runs 27 tests:
+`bazel test //rt/crates/exo_tls:exo_tls_rt_test` runs 28 tests:
 
 - All of the twin's tests: RFC 8448 key schedule and records, recorded handshakes,
   hostile servers, cut and changed streams.
 - New tests for record headers, alerts, every state-machine transition, the 16-entry
   certificate limit, chains of 1 to 16 entries, and an alert after the handshake.
-- Five differential tests that run both crates on the same bytes and compare the outcome
-  (`Done`/`Failed`, the error text, and every byte written): the recorded handshakes;
-  changed trust, time, host and randomness; every 7th / 97th byte flipped against two
-  servers; streams cut into 3-byte and full-size chunks; hostile servers.
+- Six differential tests that run both crates on the same bytes and compare the outcome.
+  On success they compare every byte written, the response, the chosen ALPN, and a read
+  after `close`. On failure they compare the error text, every byte written, and what a
+  later read and write give. The tests:
+  - the recorded handshakes;
+  - changed trust, time, host and randomness;
+  - every 7th / 97th byte flipped, for all four servers;
+  - streams cut at record edges, read whole and 3 bytes at a time;
+  - hostile servers, including a TLS 1.2 ServerHello;
+  - traffic after the handshake. The server's application secret comes from this
+    crate's `handshake`, and sealed records follow the recorded handshake:
+    NewSessionTicket (whole and split), KeyUpdate with and without a reply, a full
+    record, an empty record, requests longer than a record, fatal and malformed
+    alerts, an unexpected handshake message, a bad KeyUpdate, a key change inside a
+    record, stale keys, a missing close_notify, an unknown record type, a plaintext
+    ChangeCipherSpec, and every byte changed.
 
 ## Public API
 
