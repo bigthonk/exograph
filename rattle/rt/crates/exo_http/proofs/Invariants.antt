@@ -1,15 +1,26 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
+from Rattle.exo_http_rt.crate.proofs.Grammar use pow10, pow16, padded, padded16
 from Rattle.exo_http_rt.crate.given use
     parse-impl-Parser-head_step-given, parse-impl-Parser-body_step-given, parse-trim_ows-given,
-    parse-scan_line-given, parse-list_has-given, parse-authority_end-given, parse-find_byte-given,
-    response-push_decimal-given, response-push_hex-given, response-push_padded-given, response-name_at-given,
-    response-encode_head-given, policy-push_hex_u16-given, policy-parse_port-given, policy-hosts_served-given,
+    parse-list_has-given, parse-authority_end-given, parse-find_byte-given,
+    parse-is_token-given, parse-is_target-given, parse-parse_chunk_size-given,
+    parse-parse_decimal-given, parse-parse_header_line-given, parse-impl-Headers-count-given,
+    parse-impl-Headers-one-given, response-push_decimal-given, response-push_hex-given, response-push_padded-given, response-name_at-given,
+    response-encode_head-given, response-valid_name-given, response-valid_value-given,
+    policy-push_hex_u16-given, policy-parse_port-given, policy-hosts_served-given,
     server-has_room-given
 from Rattle.exo_http_rt.types use
-    parse-State, RequestLine, Headers, BodyStart, Fixed, ChunkSize, ChunkData, ChunkEnd, Trailer
-from RattleGenerated.Prelude use length, ℕ, ⊤, ◌*◌, ◌+◌, ◌-◌, ◌≤◌, ◌≡◌
+    parse-State, RequestLine, Headers, BodyStart, Fixed, ChunkSize, ChunkData, ChunkEnd, Trailer,
+    Missing, Single, Multiple
+from Rattle.exo_http_rt.specs use
+    all, count_name, decimal, decimal_acc, drop_ows, field_byte, fields_wire, find_byte, first_value, hex_acc, tchar,
+    trim_ows, visible_target_byte
+from std.List use reverse
+from RattleGenerated.Prelude use
+    Err, List, None, Ok, Result, Some, drop, length, take, ℕ, ⊤,
+    ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌∷◌, ◌⊎◌
 
 -- Rank of a body state. A step that consumes no byte lowers the rank; a step that
 -- consumes a byte lowers the buffered length by at least one, which outweighs any
@@ -42,18 +53,67 @@ parse-impl-Parser-body_step = record {
   loop-self-measure = λ now. (length now.self.buf - now.self.pos) * 8 + body_rank now.self.state;
 }
 
+-- `drop_ows` of the suffix from `start` is `drop_ows` of the whole, so the skipped
+-- prefix is optional white space.
+abbrev leading : List ℕ → ℕ → Type 0
+leading bytes start = drop_ows bytes ≡ drop_ows (drop start bytes)
+
+-- Trailing white space past `end`, inside the suffix that starts at `start`, is what
+-- `drop_ows` of the reversed suffix still has to drop.
+abbrev trailing : List ℕ → ℕ → ℕ → Type 0
+trailing bytes start end =
+  drop_ows (reverse (drop start (take end bytes)))
+    ≡ drop_ows (reverse (drop start bytes))
+
 abbrev pub parse-trim_ows {𝓁} : parse-trim_ows-given {𝓁, _}
 parse-trim_ows = record {
-  loop-start = λ now. (now.start ≤ now.end) × (now.end ≡ length now.bytes.now);
+  loop-start = λ now.
+    (now.start ≤ now.end) × (now.end ≡ length now.bytes.now)
+    × leading now.bytes.now now.start;
   loop-start-measure = λ now. length now.bytes - now.start;
-  loop-end = λ now. (now.start ≤ now.end) × (now.end ≤ length now.bytes.now);
+  loop-end = λ now.
+    (now.start ≤ now.end) × (now.end ≤ length now.bytes.now)
+    × leading now.bytes.now now.start
+    × trailing now.bytes.now now.start now.end
+    × (drop_ows (drop now.start now.bytes.now) ≡ drop now.start now.bytes.now);
   loop-end-measure = λ now. now.end;
 }
 
-abbrev pub parse-scan_line {𝓁} : parse-scan_line-given {𝓁, _}
-parse-scan_line = record {
-  loop-i = λ now. now.i ≤ length now.bytes.now;
-  loop-i-measure = λ now. length now.bytes - now.i;
+-- The lines still to visit hold the rest of the count, and the count so far fits in the lines seen.
+abbrev pub parse-impl-Headers-count {𝓁} : parse-impl-Headers-count-given {𝓁, _}
+parse-impl-Headers-count = record {
+  loop-key = λ now.
+    (count_name now.self.now.entries now.name.now
+      ≡ now.n + count_name now.key-iterator now.name.now)
+    × (now.n + length now.key-iterator ≤ length now.self.now.entries);
+  loop-key-measure = λ now. length now.key-iterator;
+}
+
+-- What `one` has found so far is the count and the first value of the lines already seen.
+abbrev pub parse-impl-Headers-one {𝓁} : parse-impl-Headers-one-given {𝓁, _}
+parse-impl-Headers-one = record {
+  loop-key = λ now.
+    elim now.found [
+      Missing ↦
+        (count_name now.self.now.entries now.name.now ≡ count_name now.key-iterator now.name.now)
+        × (first_value now.self.now.entries now.name.now ≡ first_value now.key-iterator now.name.now)
+    | Single value ↦
+        (count_name now.self.now.entries now.name.now
+          ≡ 1 + count_name now.key-iterator now.name.now)
+        × (first_value now.self.now.entries now.name.now ≡ Some value.now)
+    | Multiple ↦
+        2 + count_name now.key-iterator now.name.now
+          ≤ count_name now.self.now.entries now.name.now
+    ];
+  loop-key-measure = λ now. length now.key-iterator;
+}
+
+abbrev pub parse-parse_decimal {𝓁} : parse-parse_decimal-given {𝓁, _}
+parse-parse_decimal = record {
+  loop-b = λ now.
+    (now.n < 18446744073709551616)
+    × (decimal now.digits.now ≡ decimal_acc now.n now.b-iterator)
+    × (length now.b-iterator ≤ length now.digits.now);
 }
 
 abbrev pub parse-list_has {𝓁} : parse-list_has-given {𝓁, _}
@@ -70,19 +130,57 @@ parse-authority_end = record {
 
 abbrev pub parse-find_byte {𝓁} : parse-find_byte-given {𝓁, _}
 parse-find_byte = record {
-  loop-i = λ now. now.i ≤ length now.bytes.now;
+  loop-i = λ now.
+    (now.i ≤ length now.bytes.now)
+    × (find_byte (take now.i now.bytes.now) now.needle ≡ None);
   loop-i-measure = λ now. length now.bytes - now.i;
 }
 
+abbrev pub parse-is_token {𝓁} : parse-is_token-given {𝓁, _}
+parse-is_token = record {
+  loop-b = λ now.
+    (0 < length now.bytes.now) × (all tchar now.bytes.now ≡ all tchar now.b-iterator);
+}
+
+abbrev pub parse-is_target {𝓁} : parse-is_target-given {𝓁, _}
+parse-is_target = record {
+  loop-b = λ now. all visible_target_byte now.target.now ≡ all visible_target_byte now.b-iterator;
+}
+
+abbrev pub parse-parse_header_line {𝓁} : parse-parse_header_line-given {𝓁, _}
+parse-parse_header_line = record {
+  loop-b = λ now. all field_byte now.value.now ≡ all field_byte now.b-iterator;
+}
+
+abbrev pub parse-parse_chunk_size {𝓁} : parse-parse_chunk_size-given {𝓁, _}
+parse-parse_chunk_size = record {
+  loop-b = λ now.
+    (now.n < 18446744073709551616)
+    × (hex_acc 0 now.line.now ≡ hex_acc now.n now.b-iterator)
+    × (length now.b-iterator ≤ length now.line.now)
+    × (0 < length now.line.now)
+    × (length now.line.now ≤ 16);
+}
+
+-- Digits written so far sit in `drop at`, least significant last, and `rest` is
+-- what is still to write. `pow10` and `padded` live in Grammar.
 abbrev pub response-push_decimal {𝓁} : response-push_decimal-given {𝓁, _}
 response-push_decimal = record {
-  loop-at = λ now. (now.at ≤ 20) × (length now.digits ≡ 20);
+  loop-at = λ now.
+    (now.at ≤ 20) × (length now.digits ≡ 20)
+    × (now.rest ≡ now.n / pow10 (20 - now.at))
+    × (drop now.at now.digits ≡ padded (20 - now.at) now.n)
+    × ((now.at ≡ 20) ⊎ (now.rest ≢ 0));
   loop-at-measure = λ now. now.at;
 }
 
 abbrev pub response-push_hex {𝓁} : response-push_hex-given {𝓁, _}
 response-push_hex = record {
-  loop-at = λ now. (now.at ≤ 16) × (length now.digits ≡ 16);
+  loop-at = λ now.
+    (now.at ≤ 16) × (length now.digits ≡ 16)
+    × (now.rest ≡ now.n / pow16 (16 - now.at))
+    × (drop now.at now.digits ≡ padded16 (16 - now.at) now.n)
+    × ((now.at ≡ 16) ⊎ (now.rest ≢ 0));
   loop-at-measure = λ now. now.at;
 }
 
@@ -98,9 +196,30 @@ response-name_at = record {
   loop-i-measure = λ now. length now.names - now.i;
 }
 
+abbrev pub response-valid_name {𝓁} : response-valid_name-given {𝓁, _}
+response-valid_name = record {
+  loop-b = λ now.
+    (0 < length now.name.now) × (all tchar now.name.now ≡ all tchar now.b-iterator);
+}
+
+abbrev pub response-valid_value {𝓁} : response-valid_value-given {𝓁, _}
+response-valid_value = record {
+  loop-b = λ now. all field_byte now.value.now ≡ all field_byte now.b-iterator;
+}
+
+-- The lines still to visit are the unread suffix. The prefix already seen is one the twin
+-- accepts, and `out` is the status line plus the bytes that prefix writes.
 abbrev pub response-encode_head {𝓁} : response-encode_head-given {𝓁, _}
 response-encode_head = record {
-  loop-name = λ now. ⊤;
+  loop-name = λ now.
+    let seen = length now.headers.now - length now.name-iterator in
+    (length now.name-iterator ≤ length now.headers.now)
+    × (drop seen now.headers.now ≡ now.name-iterator)
+    × elim (fields_wire (take seen now.headers.now)) [
+        Err _ ↦ ⊥
+      | Ok written ↦ now.out ≡ now.out-initial ++ written
+      ];
+  loop-name-measure = λ now. length now.name-iterator;
 }
 
 abbrev pub policy-push_hex_u16 {𝓁} : policy-push_hex_u16-given {𝓁, _}

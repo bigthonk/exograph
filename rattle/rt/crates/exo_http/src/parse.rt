@@ -156,7 +156,9 @@ impl Headers {
 
     /// How many lines have this name (given in lower case).
     #[total]
-    pub fn count(&self, name: &str) -> usize {
+    pub fn count(&self, name: &str) -> usize
+        ensures { result ≡ specs.count_name self.now.entries name.now }
+    {
         let mut n = 0usize;
         for (key, _) in &self.entries {
             if key.as_str() == name {
@@ -168,7 +170,17 @@ impl Headers {
 
     /// The value of this name (given in lower case), when exactly one line has it.
     #[total]
-    pub fn one(&self, name: &str) -> One<'_> {
+    pub fn one(&self, name: &str) -> One<'_>
+        ensures {
+            elim result [
+              types.Missing ↦ specs.count_name self.now.entries name.now ≡ 0
+            | types.Single value ↦
+                (specs.count_name self.now.entries name.now ≡ 1)
+                × (specs.first_value self.now.entries name.now ≡ Some value.now)
+            | types.Multiple ↦ 1 < specs.count_name self.now.entries name.now
+            ]
+        }
+    {
         let mut found = One::Missing;
         for (key, value) in &self.entries {
             if key.as_str() == name {
@@ -253,14 +265,32 @@ fn list_has(value: &[u8], token: &[u8]) -> bool {
 
 /// `bytes` without the spaces and tabs at its ends.
 #[total]
-pub fn trim_ows(bytes: &[u8]) -> &[u8] {
+pub fn trim_ows(bytes: &[u8]) -> &[u8]
+    ensures { result.now ≡ specs.trim_ows bytes.now }
+{
     let mut start = 0usize;
     let mut end = bytes.len();
-    while start < end && is_ows(bytes.get(start)) {
-        start += 1;
+    while start < end {
+        match bytes.get(start) {
+            Some(byte) => {
+                if !is_ows(Some(byte)) {
+                    break;
+                }
+                start += 1;
+            }
+            None => break,
+        }
     }
-    while end > start && is_ows(bytes.get(end - 1)) {
-        end -= 1;
+    while end > start {
+        match bytes.get(end - 1) {
+            Some(byte) => {
+                if !is_ows(Some(byte)) {
+                    break;
+                }
+                end -= 1;
+            }
+            None => break,
+        }
     }
     match bytes.get(start..end) {
         Some(slice) => slice,
@@ -269,7 +299,14 @@ pub fn trim_ows(bytes: &[u8]) -> &[u8] {
 }
 
 #[total]
-fn is_ows(byte: Option<&u8>) -> bool {
+fn is_ows(byte: Option<&u8>) -> bool
+    ensures {
+        elim byte [
+          None ↦ result ≡ false
+        | Some b ↦ result ≡ specs.ows_byte b.now
+        ]
+    }
+{
     matches!(byte, Some(&b' ') | Some(&b'\t'))
 }
 
@@ -405,7 +442,9 @@ pub struct Request {
 
 /// Whether `b` may be in a method or a header name (RFC 9110 `tchar`).
 #[total]
-pub fn is_token_byte(b: u8) -> bool {
+pub fn is_token_byte(b: u8) -> bool
+    ensures { result ≡ specs.tchar b }
+{
     b.is_ascii_alphanumeric()
         || matches!(
             b,
@@ -415,7 +454,9 @@ pub fn is_token_byte(b: u8) -> bool {
 }
 
 #[total]
-fn is_token(bytes: &[u8]) -> bool {
+fn is_token(bytes: &[u8]) -> bool
+    ensures { result ≡ specs.token bytes.now }
+{
     if bytes.is_empty() {
         return false;
     }
@@ -428,16 +469,25 @@ fn is_token(bytes: &[u8]) -> bool {
 }
 
 #[total]
-fn ascii_string(bytes: &[u8]) -> Option<String> {
+fn ascii_string(bytes: &[u8]) -> Option<String>
+    ensures {
+        elim result [
+          None ↦ ¬ (specs.IsUtf8 bytes.now)
+        | Some text ↦ text ≡ bytes.now
+        ]
+    }
+{
     match std::str::from_utf8(bytes) {
-        Ok(text) => Some(text.to_string()),
+        Ok(text) => Some(text.to_owned()),
         Err(_) => None,
     }
 }
 
 /// Where the first `needle` is in `bytes`.
 #[total]
-fn find_byte(bytes: &[u8], needle: u8) -> Option<usize> {
+fn find_byte(bytes: &[u8], needle: u8) -> Option<usize>
+    ensures { result ≡ specs.find_byte bytes.now needle }
+{
     let mut i = 0usize;
     while i < bytes.len() {
         match bytes.get(i) {
@@ -455,7 +505,22 @@ fn find_byte(bytes: &[u8], needle: u8) -> Option<usize> {
 
 /// A request line without its CRLF, as `(method, target, version)`.
 #[total]
-pub fn parse_request_line(line: &[u8]) -> Result<(String, String, Version), ParseError> {
+pub fn parse_request_line(line: &[u8]) -> Result<(String, String, Version), ParseError>
+    ensures {
+        elim result [
+          Ok (method, target, version) ↦
+            elim version [
+              types.Http10 ↦ specs.request_line line.now ≡ Ok (method, target, 0)
+            | types.Http11 ↦ specs.request_line line.now ≡ Ok (method, target, 1)
+            ]
+        | Err types.BadRequestLine ↦ specs.request_line line.now ≡ Err 7
+        | Err types.BadMethod ↦ specs.request_line line.now ≡ Err 8
+        | Err types.BadTarget ↦ specs.request_line line.now ≡ Err 9
+        | Err types.BadVersion ↦ specs.request_line line.now ≡ Err 10
+        | Err _ ↦ ⊥
+        ]
+    }
+{
     let first = match find_byte(line, b' ') {
         Some(at) => at,
         None => return Err(ParseError::BadRequestLine),
@@ -510,7 +575,9 @@ pub fn parse_request_line(line: &[u8]) -> Result<(String, String, Version), Pars
 /// Origin form (`/...`), `*`, or absolute form (`http://authority...`, `https://...`,
 /// the authority not empty); visible ASCII only, and no `#`.
 #[total]
-fn is_target(target: &[u8]) -> bool {
+fn is_target(target: &[u8]) -> bool
+    ensures { result ≡ specs.request_target target.now }
+{
     for &b in target {
         if !(b >= 0x21 && b <= 0x7e) || b == b'#' {
             return false;
@@ -536,10 +603,22 @@ fn is_target(target: &[u8]) -> bool {
 }
 
 #[total]
-fn strip_prefix_ignore_case<'a>(bytes: &'a [u8], prefix: &[u8]) -> Option<&'a [u8]> {
+fn strip_prefix_ignore_case<'a>(bytes: &'a [u8], prefix: &[u8]) -> Option<&'a [u8]>
+    ensures {
+        elim result [
+          None ↦ specs.prefix_ignore_case bytes.now prefix.now ≡ false
+        | Some after ↦
+            (specs.prefix_ignore_case bytes.now prefix.now ≡ true)
+            × (after.now ≡ specs.after_prefix bytes.now prefix.now)
+        ]
+    }
+{
     let head = bytes.get(..prefix.len())?;
     if head.eq_ignore_ascii_case(prefix) {
-        bytes.get(prefix.len()..)
+        match bytes.get(prefix.len()..) {
+            Some(after) => Some(after),
+            None => None,
+        }
     } else {
         None
     }
@@ -547,7 +626,18 @@ fn strip_prefix_ignore_case<'a>(bytes: &'a [u8], prefix: &[u8]) -> Option<&'a [u
 
 /// A header line without its CRLF, as its name in lower case and its trimmed value.
 #[total]
-pub fn parse_header_line(line: &[u8]) -> Result<(String, Vec<u8>), ParseError> {
+pub fn parse_header_line(line: &[u8]) -> Result<(String, Vec<u8>), ParseError>
+    ensures {
+        elim result [
+          Ok (name, value) ↦ specs.field_line line.now ≡ Ok (name, value)
+        | Err types.ObsFold ↦ specs.field_line line.now ≡ Err 11
+        | Err types.BadHeaderLine ↦ specs.field_line line.now ≡ Err 12
+        | Err types.BadHeaderName ↦ specs.field_line line.now ≡ Err 13
+        | Err types.BadHeaderValue ↦ specs.field_line line.now ≡ Err 14
+        | Err _ ↦ ⊥
+        ]
+    }
+{
     if is_ows(line.first()) {
         return Err(ParseError::ObsFold);
     }
@@ -582,7 +672,34 @@ pub fn parse_header_line(line: &[u8]) -> Result<(String, Vec<u8>), ParseError> {
 
 /// How the body of a request with these headers is delimited.
 #[total]
-pub fn framing_of(headers: &Headers, version: Version) -> Result<Framing, ParseError> {
+pub fn framing_of(headers: &Headers, version: Version) -> Result<Framing, ParseError>
+    ensures {
+        elim version [
+          types.Http10 ↦
+            elim result [
+              Ok types.None ↦ specs.framing headers.now.entries 0 ≡ Ok (0, 0)
+            | Ok (types.Length n) ↦ specs.framing headers.now.entries 0 ≡ Ok (1, n)
+            | Ok types.Chunked ↦ specs.framing headers.now.entries 0 ≡ Ok (2, 0)
+            | Err types.DuplicateContentLength ↦ specs.framing headers.now.entries 0 ≡ Err 15
+            | Err types.BadContentLength ↦ specs.framing headers.now.entries 0 ≡ Err 16
+            | Err types.ContentLengthWithTransferEncoding ↦ specs.framing headers.now.entries 0 ≡ Err 17
+            | Err types.BadTransferEncoding ↦ specs.framing headers.now.entries 0 ≡ Err 18
+            | Err _ ↦ ⊥
+            ]
+        | types.Http11 ↦
+            elim result [
+              Ok types.None ↦ specs.framing headers.now.entries 1 ≡ Ok (0, 0)
+            | Ok (types.Length n) ↦ specs.framing headers.now.entries 1 ≡ Ok (1, n)
+            | Ok types.Chunked ↦ specs.framing headers.now.entries 1 ≡ Ok (2, 0)
+            | Err types.DuplicateContentLength ↦ specs.framing headers.now.entries 1 ≡ Err 15
+            | Err types.BadContentLength ↦ specs.framing headers.now.entries 1 ≡ Err 16
+            | Err types.ContentLengthWithTransferEncoding ↦ specs.framing headers.now.entries 1 ≡ Err 17
+            | Err types.BadTransferEncoding ↦ specs.framing headers.now.entries 1 ≡ Err 18
+            | Err _ ↦ ⊥
+            ]
+        ]
+    }
+{
     let encodings = headers.count("transfer-encoding");
     let lengths = headers.count("content-length");
     if encodings > 0 && lengths > 0 {
@@ -611,7 +728,9 @@ pub fn framing_of(headers: &Headers, version: Version) -> Result<Framing, ParseE
 
 /// One or more ASCII digits as a number, if it fits.
 #[total]
-pub fn parse_decimal(digits: &[u8]) -> Option<u64> {
+pub fn parse_decimal(digits: &[u8]) -> Option<u64>
+    ensures { result ≡ specs.decimal digits.now }
+{
     if digits.is_empty() {
         return None;
     }
@@ -637,7 +756,16 @@ pub fn parse_decimal(digits: &[u8]) -> Option<u64> {
 
 /// A chunk-size line without its CRLF: one to sixteen hex digits, nothing else.
 #[total]
-pub fn parse_chunk_size(line: &[u8]) -> Result<u64, ParseError> {
+pub fn parse_chunk_size(line: &[u8]) -> Result<u64, ParseError>
+    ensures {
+        elim result [
+          Ok n ↦ specs.chunk_size line.now ≡ Ok n
+        | Err types.ChunkExtension ↦ specs.chunk_size line.now ≡ Err 21
+        | Err types.BadChunkSize ↦ specs.chunk_size line.now ≡ Err 20
+        | Err _ ↦ ⊥
+        ]
+    }
+{
     if find_byte(line, b';').is_some() {
         return Err(ParseError::ChunkExtension);
     }
@@ -691,27 +819,37 @@ enum Line {
 /// depend on how many bytes have come.
 #[total]
 fn scan_line(bytes: &[u8], scanned: usize, max: usize) -> Line
-    ensures { (len : ℕ) → result ≡ Whole len → len + 2 ≤ length bytes.now }
-{
-    // `scanned` is at most the length on every call from the parser. Clamping keeps
-    // the loop index inside the slice even if a caller passes a larger count, and the
-    // answer is the same: a scan that starts past the end finds no LF.
-    let mut i = if scanned < bytes.len() { scanned } else { bytes.len() };
-    let mut lf: Option<usize> = None;
-    while i < bytes.len() {
-        if bytes.get(i) == Some(&b'\n') {
-            lf = Some(i);
-            break;
-        }
-        i += 1;
+    ensures {
+        elim result [
+          types.Partial ↦ specs.scan_line bytes.now max ≡ (0, 0)
+        | types.Whole len ↦ specs.scan_line bytes.now max ≡ (1, len)
+        | types.TooLong ↦ specs.scan_line bytes.now max ≡ (2, 0)
+        | types.BareLf ↦ specs.scan_line bytes.now max ≡ (3, 0)
+        | types.BareCr ↦ specs.scan_line bytes.now max ≡ (4, 0)
+        ]
     }
-    let lf = match lf {
+{
+    // The answer is the first line in `bytes`. `scanned` is only a hint from the
+    // parser, and a prefix with no LF does not change that line, so the scan looks
+    // from the beginning and matches the RFC 9112 twin for every `scanned`.
+    let _ = scanned;
+    let lf = match find_byte(bytes, b'\n') {
         Some(at) => at,
         None => {
             return if bytes.len() > max.saturating_add(1) { Line::TooLong } else { Line::Partial };
         }
     };
-    let has_cr = lf > 0 && bytes.get(lf - 1) == Some(&b'\r');
+    // Written as branches, so the proof sees the byte that decides `has_cr`.
+    // `lf - 1` is only taken when `lf > 0`. A missing byte is not CR, as
+    // `None == Some(CR)` is false.
+    let has_cr = if lf > 0 {
+        match bytes.get(lf - 1) {
+            Some(&b) => b == b'\r',
+            None => false,
+        }
+    } else {
+        false
+    };
     let len = if has_cr { lf - 1 } else { lf };
     if len > max {
         return Line::TooLong;

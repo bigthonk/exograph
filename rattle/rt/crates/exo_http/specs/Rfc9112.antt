@@ -1,0 +1,492 @@
+-- RFC 9112 message syntax, as functions on lists of bytes. The crate's parser and
+-- serializers are proved equal to these twins. Where this crate is stricter than the
+-- RFC (no obs-fold, no chunk extensions, no trailers, no authority-form, only
+-- HTTP/1.0 and HTTP/1.1), the twin states the stricter rule.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Text.Char use
+    is_ascii_alphanumeric, is_ascii_digit, is_ascii_hexdigit, to_ascii_lowercase
+from Rattle.core.specs.Text.Str use SameButCase, in_lowercase
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, leb, length,
+    ltb, not, take, true, ◌++◌, ◌||◌, ◌&&◌, ◌∷◌, ◌≡◌, ◌≢◌
+from native.List use get_elem?, get_or
+from std.List use reverse
+
+-- ---- RFC 9110 / 9112 character classes
+
+abbrev pub CR : ℕ
+CR = 13
+
+abbrev pub LF : ℕ
+LF = 10
+
+abbrev pub SP : ℕ
+SP = 32
+
+abbrev pub HTAB : ℕ
+HTAB = 9
+
+abbrev pub COLON : ℕ
+COLON = 58
+
+abbrev pub SEMICOLON : ℕ
+SEMICOLON = 59
+
+abbrev pub HASH : ℕ
+HASH = 35
+
+abbrev pub SLASH : ℕ
+SLASH = 47
+
+abbrev pub QUESTION : ℕ
+QUESTION = 63
+
+abbrev pub STAR : ℕ
+STAR = 42
+
+-- RFC 9110 `tchar`.
+abbrev pub tchar : ℕ → Bool
+tchar b =
+  is_ascii_alphanumeric b
+    || eqb b 0x21 || eqb b 0x23 || eqb b 0x24 || eqb b 0x25 || eqb b 0x26 || eqb b 0x27
+    || eqb b 0x2a || eqb b 0x2b || eqb b 0x2d || eqb b 0x2e || eqb b 0x5e || eqb b 0x5f
+    || eqb b 0x60 || eqb b 0x7c || eqb b 0x7e
+
+abbrev pub ows_byte : ℕ → Bool
+ows_byte b = eqb b SP || eqb b HTAB
+
+-- RFC 9110 `field-vchar`: VCHAR or obs-text.
+abbrev pub field_vchar : ℕ → Bool
+field_vchar b = (leb 0x21 b && leb b 0x7e) || leb 0x80 b
+
+-- A header value byte this crate accepts: HTAB, SP, VCHAR or obs-text.
+abbrev pub field_byte : ℕ → Bool
+field_byte b = eqb b HTAB || (leb 0x20 b && leb b 0x7e) || leb 0x80 b
+
+abbrev pub visible_target_byte : ℕ → Bool
+visible_target_byte b = leb 0x21 b && leb b 0x7e && not (eqb b HASH)
+
+abbrev pub all : (ℕ → Bool) → List ℕ → Bool
+all p [] = true
+all p (b ∷ bs) = p b && all p bs
+
+abbrev pub token : List ℕ → Bool
+token bytes = not (eqb (length bytes) 0) && all tchar bytes
+
+-- ---- Searching and splitting
+
+abbrev pub find_from : List ℕ → ℕ → ℕ → Option ℕ
+find_from [] _ _ = None
+find_from (b ∷ bs) needle i = cond (eqb b needle) (Some i) (find_from bs needle (i + 1))
+
+abbrev pub find_byte : List ℕ → ℕ → Option ℕ
+find_byte bytes needle = find_from bytes needle 0
+
+unfoldable pub has_byte : List ℕ → ℕ → Bool
+has_byte bytes needle =
+  elim (find_byte bytes needle) [ None ↦ false | Some _ ↦ true ]
+
+-- ---- OWS (RFC 9110 section 5.6.3): SP and HTAB at the ends of a field value
+
+abbrev pub drop_ows : List ℕ → List ℕ
+drop_ows [] = []
+drop_ows (b ∷ bs) = cond (ows_byte b) (drop_ows bs) (b ∷ bs)
+
+abbrev pub drop_ows_end : List ℕ → List ℕ
+drop_ows_end bytes = reverse (drop_ows (reverse bytes))
+
+abbrev pub trim_ows : List ℕ → List ℕ
+trim_ows bytes = drop_ows_end (drop_ows bytes)
+
+-- ---- Decimal and hex (RFC 9112 Content-Length and chunk-size)
+
+abbrev pub decimal_acc : ℕ → List ℕ → Option ℕ
+decimal_acc n [] = Some n
+decimal_acc n (b ∷ bs) =
+  cond (is_ascii_digit b)
+    (cond (ltb 18446744073709551615 (n * 10 + (b - 0x30))) None
+      (decimal_acc (n * 10 + (b - 0x30)) bs))
+    None
+
+-- One or more DIGIT, value at most 2^64-1. Leading zeros are allowed.
+abbrev pub decimal : List ℕ → Option ℕ
+decimal [] = None
+decimal digits = decimal_acc 0 digits
+
+abbrev pub hex_value : ℕ → Option ℕ
+hex_value b =
+  cond (is_ascii_digit b) (Some (b - 0x30))
+    (cond (leb 0x61 b && leb b 0x66) (Some (b - 0x61 + 10))
+      (cond (leb 0x41 b && leb b 0x46) (Some (b - 0x41 + 10)) None))
+
+abbrev pub hex_acc : ℕ → List ℕ → Option ℕ
+hex_acc n [] = Some n
+hex_acc n (b ∷ bs) =
+  elim (hex_value b) [
+    None ↦ None
+  | Some d ↦
+      cond (ltb 18446744073709551615 (n * 16 + d)) None (hex_acc (n * 16 + d) bs)
+  ]
+
+-- RFC 9112 chunk-size, stricter: 1 to 16 HEXDIG, no chunk-ext.
+unfoldable pub chunk_size : List ℕ → Result ℕ ℕ
+chunk_size line =
+  cond (has_byte line SEMICOLON) (Err 21)
+    (cond (eqb (length line) 0 || ltb 16 (length line)) (Err 20)
+      (elim (hex_acc 0 line) [ None ↦ Err 20 | Some n ↦ Ok n ]))
+
+-- ---- Request line (RFC 9112 section 3)
+
+abbrev pub list_eq : List ℕ → List ℕ → Bool
+list_eq [] [] = true
+list_eq (a ∷ xs) (b ∷ bs) = eqb a b && list_eq xs bs
+list_eq _ _ = false
+
+-- 0 = HTTP/1.0, 1 = HTTP/1.1. Any other spelling is refused.
+unfoldable pub http_version : List ℕ → Option ℕ
+http_version v =
+  cond (eqb (length v) 8 && list_eq v [ 0x48, 0x54, 0x54, 0x50, 0x2f, 0x31, 0x2e, 0x31 ]) (Some 1)
+    (cond (eqb (length v) 8 && list_eq v [ 0x48, 0x54, 0x54, 0x50, 0x2f, 0x31, 0x2e, 0x30 ]) (Some 0)
+      None)
+
+abbrev starts_with : List ℕ → List ℕ → Bool
+starts_with _ [] = true
+starts_with [] (_ ∷ _) = false
+starts_with (a ∷ xs) (b ∷ bs) = eqb a b && starts_with xs bs
+
+abbrev pub prefix_ignore_case : List ℕ → List ℕ → Bool
+prefix_ignore_case bytes prefix =
+  leb (length prefix) (length bytes)
+    && list_eq (in_lowercase (take (length prefix) bytes)) (in_lowercase prefix)
+
+abbrev pub after_prefix : List ℕ → List ℕ → List ℕ
+after_prefix bytes prefix = drop (length prefix) bytes
+
+abbrev absolute_form : List ℕ → Bool
+absolute_form target =
+  let after =
+        cond (prefix_ignore_case target [ 0x68, 0x74, 0x74, 0x70, 0x3a, 0x2f, 0x2f ])
+          (after_prefix target [ 0x68, 0x74, 0x74, 0x70, 0x3a, 0x2f, 0x2f ])
+          (cond (prefix_ignore_case target [ 0x68, 0x74, 0x74, 0x70, 0x73, 0x3a, 0x2f, 0x2f ])
+            (after_prefix target [ 0x68, 0x74, 0x74, 0x70, 0x73, 0x3a, 0x2f, 0x2f ])
+            [])
+  in
+  not (eqb (length after) 0)
+    && not (eqb (get_or after 0 0) SLASH)
+    && not (eqb (get_or after 0 0) QUESTION)
+    && ( prefix_ignore_case target [ 0x68, 0x74, 0x74, 0x70, 0x3a, 0x2f, 0x2f ]
+         || prefix_ignore_case target [ 0x68, 0x74, 0x74, 0x70, 0x73, 0x3a, 0x2f, 0x2f ] )
+
+-- Origin-form, asterisk-form, or absolute-form with a non-empty authority.
+-- Authority-form is refused. Visible ASCII, no `#`.
+abbrev pub request_target : List ℕ → Bool
+request_target target =
+  all visible_target_byte target
+    && ( list_eq target [ STAR ]
+         || (leb 1 (length target) && eqb (get_or target 0 0) SLASH)
+         || absolute_form target )
+
+-- Error codes match ParseError's order: 7 BadRequestLine, 8 BadMethod, 9 BadTarget,
+-- 10 BadVersion.
+unfoldable pub request_line : List ℕ → Result (List ℕ × List ℕ × ℕ) ℕ
+request_line line =
+  elim (find_byte line SP) [
+    None ↦ Err 7
+  | Some first ↦
+      let method = take first line in
+      let rest = drop (first + 1) line in
+      elim (find_byte rest SP) [
+        None ↦ Err 7
+      | Some second ↦
+          let target = take second rest in
+          let version = drop (second + 1) rest in
+          cond (has_byte version SP) (Err 7)
+            (cond (not (token method)) (Err 8)
+              (cond (not (request_target target)) (Err 9)
+                (elim (http_version version) [
+                  None ↦ Err 10
+                | Some v ↦ Ok (method, target, v)
+                ])))
+      ]
+  ]
+
+-- ---- Field line (RFC 9112 section 5)
+
+-- 11 ObsFold, 12 BadHeaderLine, 13 BadHeaderName, 14 BadHeaderValue.
+unfoldable pub field_line : List ℕ → Result (List ℕ × List ℕ) ℕ
+field_line line =
+  cond (leb 1 (length line) && ows_byte (get_or line 0 0)) (Err 11)
+    (elim (find_byte line COLON) [
+      None ↦ Err 12
+    | Some colon ↦
+        let name = take colon line in
+        let raw = drop (colon + 1) line in
+        cond (not (token name)) (Err 13)
+          (let value = trim_ows raw in
+           cond (not (all field_byte value)) (Err 14)
+             (Ok (in_lowercase name, value)))
+    ])
+
+-- ---- Framing (RFC 9112 section 6), stricter than the RFC
+
+-- Header list: names already lower-case, values already trimmed.
+abbrev pub count_name : List (List ℕ × List ℕ) → List ℕ → ℕ
+count_name [] _ = 0
+count_name ((n, _) ∷ rest) name = cond (list_eq n name) (1 + count_name rest name) (count_name rest name)
+
+abbrev pub first_value : List (List ℕ × List ℕ) → List ℕ → Option (List ℕ)
+first_value [] _ = None
+first_value ((n, v) ∷ rest) name = cond (list_eq n name) (Some v) (first_value rest name)
+
+abbrev pub content_length_name : List ℕ
+content_length_name = [ 0x63, 0x6f, 0x6e, 0x74, 0x65, 0x6e, 0x74, 0x2d, 0x6c, 0x65, 0x6e, 0x67, 0x74, 0x68 ]
+
+abbrev pub transfer_encoding_name : List ℕ
+transfer_encoding_name =
+  [ 0x74, 0x72, 0x61, 0x6e, 0x73, 0x66, 0x65, 0x72, 0x2d, 0x65, 0x6e, 0x63, 0x6f, 0x64, 0x69, 0x6e, 0x67 ]
+
+abbrev pub chunked_token : List ℕ
+chunked_token = [ 0x63, 0x68, 0x75, 0x6e, 0x6b, 0x65, 0x64 ]
+
+-- Framing codes: 0 none, 1 length n, 2 chunked. Errors: 15 DuplicateContentLength,
+-- 16 BadContentLength, 17 ContentLengthWithTransferEncoding, 18 BadTransferEncoding.
+unfoldable pub framing : List (List ℕ × List ℕ) → ℕ → Result (ℕ × ℕ) ℕ
+framing headers version =
+  let encodings = count_name headers transfer_encoding_name in
+  let lengths = count_name headers content_length_name in
+  cond (ltb 0 encodings && ltb 0 lengths) (Err 17)
+    (cond (ltb 0 encodings)
+      (cond (eqb version 0) (Err 18)
+        (cond (eqb encodings 1)
+          (elim (first_value headers transfer_encoding_name) [
+            None ↦ Err 18
+          | Some value ↦
+              cond (list_eq (in_lowercase value) chunked_token) (Ok (2, 0)) (Err 18)
+          ])
+          (Err 18)))
+      (cond (eqb lengths 0) (Ok (0, 0))
+        (cond (ltb 1 lengths) (Err 15)
+          (elim (first_value headers content_length_name) [
+            None ↦ Err 16
+          | Some value ↦ elim (decimal value) [ None ↦ Err 16 | Some n ↦ Ok (1, n) ]
+          ]))))
+
+-- ---- Status that answers a parse error
+
+abbrev pub status_of : ℕ → ℕ
+status_of code =
+  cond (eqb code 1) 414
+    (cond (eqb code 2 || eqb code 3 || eqb code 4) 431
+      (cond (eqb code 19) 413 400))
+
+-- ---- Lines of a message (RFC 9112 section 2.2): CRLF, never a bare CR or LF
+
+abbrev pub CRLF : List ℕ
+CRLF = [ CR, LF ]
+
+-- Scan a line of at most `max` content bytes. Result codes:
+-- 0 partial, 1 whole with length, 2 too long, 3 bare LF, 4 bare CR.
+unfoldable pub scan_line : List ℕ → ℕ → (ℕ × ℕ)
+scan_line bytes max =
+  elim (find_byte bytes LF) [
+    None ↦ cond (ltb (max + 1) (length bytes)) (2, 0) (0, 0)
+  | Some lf ↦
+      let has_cr = ltb 0 lf && eqb (get_or bytes (lf - 1) 0) CR in
+      let len = cond has_cr (lf - 1) lf in
+      cond (ltb max len) (2, 0)
+        (cond (not has_cr) (3, 0)
+          (cond (has_byte (take len bytes) CR) (4, 0) (1, len)))
+  ]
+
+-- ---- Chunked body (RFC 9112 section 7.1), stricter: no extensions, no trailers
+
+abbrev hex_digit : ℕ → ℕ
+hex_digit d = cond (ltb d 10) (0x30 + d) (0x61 + (d - 10))
+
+-- Fuel is structural. `hex_digits n` starts with fuel `n`, which is enough: each step
+-- divides by 16, and a number has fewer hex digits than its own size.
+unfoldable pub hex_digits_fuel : ℕ → ℕ → List ℕ
+hex_digits_fuel zero n = [ hex_digit (n % 16) ]
+hex_digits_fuel (suc fuel) n =
+  cond (ltb n 16) [ hex_digit n ]
+    (hex_digits_fuel fuel (n / 16) ++ [ hex_digit (n % 16) ])
+
+unfoldable pub hex_digits : ℕ → List ℕ
+hex_digits n = hex_digits_fuel n n
+
+unfoldable pub encode_chunk : List ℕ → List ℕ
+encode_chunk bytes =
+  cond (eqb (length bytes) 0) []
+    (hex_digits (length bytes) ++ CRLF ++ bytes ++ CRLF)
+
+abbrev pub last_chunk : List ℕ
+last_chunk = [ 0x30, CR, LF, CR, LF ]
+
+-- ---- Status line and field lines of a response (RFC 9112 sections 4 and 5)
+
+unfoldable pub decimal_digits_fuel : ℕ → ℕ → List ℕ
+decimal_digits_fuel zero n = [ 0x30 + (n % 10) ]
+decimal_digits_fuel (suc fuel) n =
+  cond (ltb n 10) [ 0x30 + n ]
+    (decimal_digits_fuel fuel (n / 10) ++ [ 0x30 + (n % 10) ])
+
+unfoldable pub decimal_digits : ℕ → List ℕ
+decimal_digits n = decimal_digits_fuel n n
+
+unfoldable pub status_line : ℕ → ℕ → List ℕ → List ℕ
+status_line version status reason =
+  (cond (eqb version 1)
+    [ 0x48, 0x54, 0x54, 0x50, 0x2f, 0x31, 0x2e, 0x31, SP ]
+    [ 0x48, 0x54, 0x54, 0x50, 0x2f, 0x31, 0x2e, 0x30, SP ])
+  ++ decimal_digits status ++ [ SP ] ++ reason ++ CRLF
+
+abbrev pub field_wire : List ℕ → List ℕ → List ℕ
+field_wire name value = in_lowercase name ++ [ COLON, SP ] ++ value ++ CRLF
+
+-- ---- Response serialization (RFC 9112 sections 4 and 5)
+
+abbrev pub connection_name : List ℕ
+connection_name = [ 0x63, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x69, 0x6f, 0x6e ]
+
+abbrev pub date_name : List ℕ
+date_name = [ 0x64, 0x61, 0x74, 0x65 ]
+
+-- The transport writes these names itself. A caller header with one of them is left out.
+unfoldable pub managed : List ℕ → Bool
+managed name =
+  list_eq (in_lowercase name) content_length_name
+    || list_eq (in_lowercase name) transfer_encoding_name
+    || list_eq (in_lowercase name) connection_name
+    || list_eq (in_lowercase name) date_name
+
+-- A status with no body and no content-length: 1xx, 204, 304.
+abbrev pub bodiless : ℕ → Bool
+bodiless status = ltb status 200 || eqb status 204 || eqb status 304
+
+abbrev pub unknown_reason : List ℕ
+unknown_reason = [ 0x55, 0x6e, 0x6b, 0x6e, 0x6f, 0x77, 0x6e ]
+
+abbrev pub reason_table : List (ℕ × List ℕ)
+reason_table =
+  (100, [ 0x43, 0x6f, 0x6e, 0x74, 0x69, 0x6e, 0x75, 0x65 ])
+    ∷ (101, [ 0x53, 0x77, 0x69, 0x74, 0x63, 0x68, 0x69, 0x6e, 0x67, 0x20, 0x50, 0x72, 0x6f, 0x74, 0x6f, 0x63, 0x6f, 0x6c, 0x73 ])
+    ∷ (200, [ 0x4f, 0x4b ])
+    ∷ (201, [ 0x43, 0x72, 0x65, 0x61, 0x74, 0x65, 0x64 ])
+    ∷ (202, [ 0x41, 0x63, 0x63, 0x65, 0x70, 0x74, 0x65, 0x64 ])
+    ∷ (204, [ 0x4e, 0x6f, 0x20, 0x43, 0x6f, 0x6e, 0x74, 0x65, 0x6e, 0x74 ])
+    ∷ (206, [ 0x50, 0x61, 0x72, 0x74, 0x69, 0x61, 0x6c, 0x20, 0x43, 0x6f, 0x6e, 0x74, 0x65, 0x6e, 0x74 ])
+    ∷ (301, [ 0x4d, 0x6f, 0x76, 0x65, 0x64, 0x20, 0x50, 0x65, 0x72, 0x6d, 0x61, 0x6e, 0x65, 0x6e, 0x74, 0x6c, 0x79 ])
+    ∷ (302, [ 0x46, 0x6f, 0x75, 0x6e, 0x64 ])
+    ∷ (303, [ 0x53, 0x65, 0x65, 0x20, 0x4f, 0x74, 0x68, 0x65, 0x72 ])
+    ∷ (304, [ 0x4e, 0x6f, 0x74, 0x20, 0x4d, 0x6f, 0x64, 0x69, 0x66, 0x69, 0x65, 0x64 ])
+    ∷ (307, [ 0x54, 0x65, 0x6d, 0x70, 0x6f, 0x72, 0x61, 0x72, 0x79, 0x20, 0x52, 0x65, 0x64, 0x69, 0x72, 0x65, 0x63, 0x74 ])
+    ∷ (308, [ 0x50, 0x65, 0x72, 0x6d, 0x61, 0x6e, 0x65, 0x6e, 0x74, 0x20, 0x52, 0x65, 0x64, 0x69, 0x72, 0x65, 0x63, 0x74 ])
+    ∷ (400, [ 0x42, 0x61, 0x64, 0x20, 0x52, 0x65, 0x71, 0x75, 0x65, 0x73, 0x74 ])
+    ∷ (401, [ 0x55, 0x6e, 0x61, 0x75, 0x74, 0x68, 0x6f, 0x72, 0x69, 0x7a, 0x65, 0x64 ])
+    ∷ (403, [ 0x46, 0x6f, 0x72, 0x62, 0x69, 0x64, 0x64, 0x65, 0x6e ])
+    ∷ (404, [ 0x4e, 0x6f, 0x74, 0x20, 0x46, 0x6f, 0x75, 0x6e, 0x64 ])
+    ∷ (405, [ 0x4d, 0x65, 0x74, 0x68, 0x6f, 0x64, 0x20, 0x4e, 0x6f, 0x74, 0x20, 0x41, 0x6c, 0x6c, 0x6f, 0x77, 0x65, 0x64 ])
+    ∷ (406, [ 0x4e, 0x6f, 0x74, 0x20, 0x41, 0x63, 0x63, 0x65, 0x70, 0x74, 0x61, 0x62, 0x6c, 0x65 ])
+    ∷ (408, [ 0x52, 0x65, 0x71, 0x75, 0x65, 0x73, 0x74, 0x20, 0x54, 0x69, 0x6d, 0x65, 0x6f, 0x75, 0x74 ])
+    ∷ (409, [ 0x43, 0x6f, 0x6e, 0x66, 0x6c, 0x69, 0x63, 0x74 ])
+    ∷ (410, [ 0x47, 0x6f, 0x6e, 0x65 ])
+    ∷ (411, [ 0x4c, 0x65, 0x6e, 0x67, 0x74, 0x68, 0x20, 0x52, 0x65, 0x71, 0x75, 0x69, 0x72, 0x65, 0x64 ])
+    ∷ (413, [ 0x50, 0x61, 0x79, 0x6c, 0x6f, 0x61, 0x64, 0x20, 0x54, 0x6f, 0x6f, 0x20, 0x4c, 0x61, 0x72, 0x67, 0x65 ])
+    ∷ (414, [ 0x55, 0x52, 0x49, 0x20, 0x54, 0x6f, 0x6f, 0x20, 0x4c, 0x6f, 0x6e, 0x67 ])
+    ∷ (415, [ 0x55, 0x6e, 0x73, 0x75, 0x70, 0x70, 0x6f, 0x72, 0x74, 0x65, 0x64, 0x20, 0x4d, 0x65, 0x64, 0x69, 0x61, 0x20, 0x54, 0x79, 0x70, 0x65 ])
+    ∷ (417, [ 0x45, 0x78, 0x70, 0x65, 0x63, 0x74, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x20, 0x46, 0x61, 0x69, 0x6c, 0x65, 0x64 ])
+    ∷ (422, [ 0x55, 0x6e, 0x70, 0x72, 0x6f, 0x63, 0x65, 0x73, 0x73, 0x61, 0x62, 0x6c, 0x65, 0x20, 0x45, 0x6e, 0x74, 0x69, 0x74, 0x79 ])
+    ∷ (426, [ 0x55, 0x70, 0x67, 0x72, 0x61, 0x64, 0x65, 0x20, 0x52, 0x65, 0x71, 0x75, 0x69, 0x72, 0x65, 0x64 ])
+    ∷ (429, [ 0x54, 0x6f, 0x6f, 0x20, 0x4d, 0x61, 0x6e, 0x79, 0x20, 0x52, 0x65, 0x71, 0x75, 0x65, 0x73, 0x74, 0x73 ])
+    ∷ (431, [ 0x52, 0x65, 0x71, 0x75, 0x65, 0x73, 0x74, 0x20, 0x48, 0x65, 0x61, 0x64, 0x65, 0x72, 0x20, 0x46, 0x69, 0x65, 0x6c, 0x64, 0x73, 0x20, 0x54, 0x6f, 0x6f, 0x20, 0x4c, 0x61, 0x72, 0x67, 0x65 ])
+    ∷ (500, [ 0x49, 0x6e, 0x74, 0x65, 0x72, 0x6e, 0x61, 0x6c, 0x20, 0x53, 0x65, 0x72, 0x76, 0x65, 0x72, 0x20, 0x45, 0x72, 0x72, 0x6f, 0x72 ])
+    ∷ (501, [ 0x4e, 0x6f, 0x74, 0x20, 0x49, 0x6d, 0x70, 0x6c, 0x65, 0x6d, 0x65, 0x6e, 0x74, 0x65, 0x64 ])
+    ∷ (502, [ 0x42, 0x61, 0x64, 0x20, 0x47, 0x61, 0x74, 0x65, 0x77, 0x61, 0x79 ])
+    ∷ (503, [ 0x53, 0x65, 0x72, 0x76, 0x69, 0x63, 0x65, 0x20, 0x55, 0x6e, 0x61, 0x76, 0x61, 0x69, 0x6c, 0x61, 0x62, 0x6c, 0x65 ])
+    ∷ (504, [ 0x47, 0x61, 0x74, 0x65, 0x77, 0x61, 0x79, 0x20, 0x54, 0x69, 0x6d, 0x65, 0x6f, 0x75, 0x74 ])
+    ∷ (505, [ 0x48, 0x54, 0x54, 0x50, 0x20, 0x56, 0x65, 0x72, 0x73, 0x69, 0x6f, 0x6e, 0x20, 0x4e, 0x6f, 0x74, 0x20, 0x53, 0x75, 0x70, 0x70, 0x6f, 0x72, 0x74, 0x65, 0x64 ])
+    ∷ []
+
+unfoldable pub reason_lookup : ℕ → List (ℕ × List ℕ) → List ℕ
+reason_lookup _ [] = unknown_reason
+reason_lookup status ((code, phrase) ∷ rest) =
+  cond (eqb status code) phrase (reason_lookup status rest)
+
+unfoldable pub reason : ℕ → List ℕ
+reason status = reason_lookup status reason_table
+
+unfoldable pub content_length_line : ℕ → List ℕ
+content_length_line n =
+  [ 0x63, 0x6f, 0x6e, 0x74, 0x65, 0x6e, 0x74, 0x2d, 0x6c, 0x65, 0x6e, 0x67, 0x74, 0x68, 0x3a, 0x20 ]
+    ++ decimal_digits n ++ CRLF
+
+abbrev pub chunked_line : List ℕ
+chunked_line =
+  [ 0x74, 0x72, 0x61, 0x6e, 0x73, 0x66, 0x65, 0x72, 0x2d, 0x65, 0x6e, 0x63, 0x6f, 0x64, 0x69, 0x6e, 0x67, 0x3a, 0x20, 0x63, 0x68, 0x75, 0x6e, 0x6b, 0x65, 0x64, 0x0d, 0x0a ]
+
+abbrev pub close_line : List ℕ
+close_line = [ 0x63, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x69, 0x6f, 0x6e, 0x3a, 0x20, 0x63, 0x6c, 0x6f, 0x73, 0x65, 0x0d, 0x0a ]
+
+abbrev pub keep_alive_line : List ℕ
+keep_alive_line =
+  [ 0x63, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x69, 0x6f, 0x6e, 0x3a, 0x20, 0x6b, 0x65, 0x65, 0x70, 0x2d, 0x61, 0x6c, 0x69, 0x76, 0x65, 0x0d, 0x0a ]
+
+abbrev pub date_prefix : List ℕ
+date_prefix = [ 0x64, 0x61, 0x74, 0x65, 0x3a, 0x20 ]
+
+-- Delimit codes: 0 length n, 1 chunked, 2 until close.
+unfoldable pub delimit_wire : ℕ → ℕ → ℕ → List ℕ
+delimit_wire status code n =
+  cond (bodiless status) []
+    (cond (eqb code 0) (content_length_line n)
+      (cond (eqb code 1) chunked_line []))
+
+unfoldable pub connection_wire : ℕ → Bool → List ℕ
+connection_wire version keep_alive =
+  cond (not keep_alive) close_line
+    (cond (eqb version 0) keep_alive_line [])
+
+unfoldable pub date_wire : Option (List ℕ) → List ℕ
+date_wire date =
+  elim date [
+    None ↦ []
+  | Some text ↦ cond (all field_byte text) (date_prefix ++ text ++ CRLF) []
+  ]
+
+-- Written caller headers, or error 2 when a name or value cannot be written.
+unfoldable pub fields_wire : List (List ℕ × List ℕ) → Result (List ℕ) ℕ
+fields_wire [] = Ok []
+fields_wire ((name, value) ∷ rest) =
+  cond (managed name) (fields_wire rest)
+    (cond (not (token name) || not (all field_byte value)) (Err 2)
+      (elim (fields_wire rest) [
+        Err code ↦ Err code
+      | Ok tail ↦ Ok (field_wire name value ++ tail)
+      ]))
+
+-- Error 1 is BadStatus. Error 2 is BadHeader.
+unfoldable pub encode_head : ℕ → List (List ℕ × List ℕ) → ℕ → ℕ → ℕ → Bool → Option (List ℕ)
+    → Result (List ℕ) ℕ
+encode_head status headers code n version keep_alive date =
+  cond (ltb status 100 || ltb 999 status) (Err 1)
+    (elim (fields_wire headers) [
+      Err error ↦ Err error
+    | Ok written ↦
+        Ok (status_line version status (reason status)
+          ++ written
+          ++ delimit_wire status code n
+          ++ connection_wire version keep_alive
+          ++ date_wire date
+          ++ CRLF)
+    ])
+
+unfoldable pub encode_full : ℕ → List (List ℕ × List ℕ) → List ℕ → Bool → ℕ → Bool → Option (List ℕ)
+    → Result (List ℕ) ℕ
+encode_full status headers body head_only version keep_alive date =
+  elim (encode_head status headers 0 (length body) version keep_alive date) [
+    Err error ↦ Err error
+  | Ok head ↦ Ok (cond (head_only || bodiless status) head (head ++ body))
+  ]
+
+-- A successful parse of a request-line or field-line is the twin of the implementation.

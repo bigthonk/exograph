@@ -10,7 +10,17 @@ the `#[test]` functions.
 
 - Every function in `parse`, `response` and `policy` is `#[total]`, including
   `NoStream::next`: it does not panic, it ends, and it does no IO. `#![total(derives)]`
-  makes the standard derives total.
+  makes the standard derives total. The crate does not use a crate-wide `#![total]`.
+- The RFC 9112 twins live in `specs/Rfc9112.antt`. Parser leaves are proved equal to those
+  twins: `trim_ows`, `is_token_byte`, `is_token`, `find_byte`, `parse_decimal`,
+  `is_target`, `strip_prefix_ignore_case`, `scan_line`, `parse_request_line`,
+  `parse_header_line`, `parse_chunk_size`, `Headers::count`, `Headers::one`, and
+  `framing_of`.
+- Response serialization is proved equal to the twins: `reason`, `bodiless`, `managed`,
+  `valid_name`, `valid_value`, `push_decimal`, `push_hex`, `encode_chunk`, `encode_head`,
+  and `encode_full`. A successful `encode_head` is the status line, the accepted fields,
+  the body delimiter, `connection`, `date`, and the final CRLF. A refused head is error 1
+  or 2, and `encode_full` returns that same refusal.
 - The parser is bounded. `Parser` has the ghost invariant `pos ≤ length buf`. `rest` and
   `buffered` say how that cursor relates to the buffer. A finished line advances `pos`.
 - `parse_request` promises `used ≤ length input` when it returns a whole request. The
@@ -19,9 +29,7 @@ the `#[test]` functions.
   same length as `input` and the cursor at 0. `poll_head` and `poll_body` leave the buffer
   unchanged and never move the cursor backward, and the head and body loops keep that
   frame from the state the loop started in. `buffered` is then the unconsumed suffix, so
-  `used` is the prefix the parser consumed, and the subtraction is in range. That this
-  count agrees with the twin, including when bytes remain for the next request, is checked
-  by the differential tests.
+  `used` is the prefix the parser consumed, and the subtraction is in range.
 - `ParseError::status` promises that the status is one of 400, 413, 414 and 431.
 - Loop invariants and measures are in `proofs/Invariants.antt`. The head loop decreases
   `length buf - pos`. The body loop decreases `(length buf - pos) * 8` plus a rank of the
@@ -30,9 +38,13 @@ the `#[test]` functions.
   `&mut self` loop the invariant's `self` is a `MutValue`, and `old` is the parser at the
   current iteration. The measure names the plain value, `now.self.pos`. Writing
   `now.self.pos` in the invariant does not elaborate.
-- The server does IO. Its IO functions are `#[partial]` and `#[unconfined]`. `Server` is
-  `#[partial]` because dropping a `TcpListener` may block. `Stopper` has no `Debug`,
-  because `Atomic::fmt` may panic.
+- The server does IO. Its IO functions are `#[partial]` and `#[unconfined]`: `Stopper::stop`,
+  `Server::bind`, `Server::serve`, `refuse`, `read_some`, `read_head`, `read_body`,
+  `write_all`, `date_now`, `serve_connection`, `write_response`, `write_failure`,
+  `write_events`, and `finish`. `Server` is `#[partial]` because dropping a `TcpListener`
+  may block. `Stopper` has no `Debug`, because `Atomic::fmt` may panic. The differential
+  tests are `#[unconfined]` because the twin's dialect is unconfined. The server tests that
+  open loopback sockets are `#[unconfined]`, and some are `#[partial]`.
 
 ## Agreement with the twin
 
@@ -60,12 +72,21 @@ server tests start the server on `127.0.0.1:0` and speak to it over a loopback s
 - `scan_line` clamps a `scanned` count that is past the end of the slice, so the prover
   can see the loop index stays in range. The twin starts at `scanned` and its loop stops
   at the end of the slice, so both give the same answer for every count.
+- `ascii_string` uses `to_owned` where the twin uses `to_string`. Both copy the same
+  ASCII bytes.
 
 ## Open goals
 
-- There is no AnTT grammar of HTTP. Totality, the cursor bound, and the status set are
-  proved. That a parse equals the twin is checked by the differential tests, not by a
-  functional contract.
+- `parse_request`, `Parser::poll_head`, and `Parser::poll_body` are not yet equal to an
+  AnTT function of the whole input. The line, header, chunk, and framing twins are proved,
+  and the cursor bound is proved. That a whole request, including `used` when bytes remain
+  for the next request, agrees with the twin is checked by the differential tests.
+- `encode_event`, `http_date`, and the `policy` functions are total, and the differential
+  tests compare them with the twin. They do not yet have functional contracts against an
+  AnTT twin.
+- `Headers::get`, `get_str`, `lists`, `Head` accessors, and the small `Response`
+  constructors are total. Their results are checked by the unit tests and the differential
+  tests, not by functional contracts.
 
 ## Split
 
@@ -92,3 +113,6 @@ APIs are present. The gaps that changed the port are proof gaps, not missing fun
   `Stopper` do not derive it.
 - A constant that calls `Duration::from_secs` needs `const_eval = True` on the library
   rule.
+- A tactic does not unfold an `unfoldable` spec unless the proof names it on an
+  `unfolding` line. `chunked_line`, `close_line`, `keep_alive_line`, and `date_prefix`
+  stay `abbrev`, so a proof can name their bytes without unfolding them.
