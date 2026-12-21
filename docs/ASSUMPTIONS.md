@@ -1316,6 +1316,14 @@ Guesses made while this module was written, folded in from `docs/assumptions/`.
 - Why: Ids in a hand-edited fixture drift from the code that computes them.
 - How to change it: Edit the generator and regenerate.
 
+## Human curation writes and the review inbox
+
+- Where: `src/vault/curation.rs`
+- Question: Issue 34 asks for human `#stated` writes, Correct/Supersede drafts, and a review inbox with accept, correct and dismiss. The contract has `note_append`, `[endorsed]` and `[supersedes]`, and no dismiss category.
+- Guess made: Every curation write is `mcp::call_tool` of `note_append` with `provenance: stated`, and only a person chain of one may make it. Accept, correct, endorse and triage take the checksum the person was shown; the library does not substitute a fresh read. Accept endorses the line. Correct appends a `[supersedes]` draft. Dismiss endorses the line and the written text begins with `Dismissed`, because the contract has no dismiss category. `append_stated` refuses the categories `endorsed`, `supersedes` and `superseded`, so a review line cannot skip the pointer and drift checks of `endorse` and `apply_correction`. A default accept or dismiss is refused when the line has a drifted anchor. Accept, dismiss or a direct endorse of a drifted line succeeds only when the endorsement text carries a current anchor for every drifted target; otherwise the line is corrected. The inbox is read from the vault files and `vault::drift`, filtered to vaults the caller reads. Review pointers resolve as the index resolves them.
+- Why: The inspector must not add a second write path, and a rebuilt index must not revive a cleared item.
+- How to change it: The functions of `vault::curation`.
+
 # MCP server
 
 Guesses made while this module was written, folded in from `docs/assumptions/`.
