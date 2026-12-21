@@ -7,9 +7,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use exo_access::{Chain, CredentialStore, MemStore, Org, OrgBuilder, RandomSource, credential};
+use exo_access_rt::{Chain, CredentialStore, MemStore, Org, OrgBuilder, RandomSource, credential};
 use exo_http::{Admission, Body, EventStream, Handler, Limits, Next};
-use exo_json::Value;
+use exo_json_rt::Value;
 
 use super::http_cases::CASES;
 use super::{Stub, j, server, stub};
@@ -21,16 +21,16 @@ use crate::limits::SessionCaps;
 pub struct Shared(Arc<Mutex<MemStore>>);
 
 impl CredentialStore for Shared {
-    fn read(&self, id: &str) -> exo_access::Result<Option<String>> {
+    fn read(&self, id: &str) -> exo_access_rt::Result<Option<String>> {
         self.0.lock().unwrap().read(id)
     }
-    fn write(&mut self, id: &str, text: &str, create: bool) -> exo_access::Result<()> {
+    fn write(&mut self, id: &str, text: &str, create: bool) -> exo_access_rt::Result<()> {
         self.0.lock().unwrap().write(id, text, create)
     }
-    fn names(&self) -> exo_access::Result<Vec<String>> {
+    fn names(&self) -> exo_access_rt::Result<Vec<String>> {
         self.0.lock().unwrap().names()
     }
-    fn remove(&mut self, id: &str) -> exo_access::Result<bool> {
+    fn remove(&mut self, id: &str) -> exo_access_rt::Result<bool> {
         self.0.lock().unwrap().remove(id)
     }
     fn describe(&self, id: &str) -> String {
@@ -42,7 +42,7 @@ impl CredentialStore for Shared {
 pub struct Counter(Arc<Mutex<u64>>);
 
 impl RandomSource for Counter {
-    fn fill(&mut self, bytes: &mut [u8]) -> exo_access::Result<()> {
+    fn fill(&mut self, bytes: &mut [u8]) -> exo_access_rt::Result<()> {
         let mut state = self.0.lock().unwrap();
         for byte in bytes.iter_mut() {
             *state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
@@ -326,8 +326,8 @@ fn a_session_from_initialize_to_delete() {
     assert!(call.body.ends_with("\nid: 1/1\n\n"));
     let answer = j(call.body.split("data: ").nth(2).unwrap().split('\n').next().unwrap());
     let content = answer.get("result").unwrap().get("structuredContent").unwrap();
-    assert_eq!(content.get("caller"), Some(&Value::from("person:alex > agent:claude-code")));
-    assert_eq!(content.get("client"), Some(&Value::from("claude-code 2.1.332")));
+    assert_json!(content.get("caller"), Some(&Value::from("person:alex > agent:claude-code")));
+    assert_json!(content.get("client"), Some(&Value::from("claude-code 2.1.332")));
 
     // The standing stream says its first event and waits; ending the session ends it.
     let auth = fixture.auth();
@@ -430,7 +430,7 @@ fn refused_tokens_lock_their_id_and_then_their_source() {
     assert_eq!(locked.status, 429);
     let wait = locked.header("retry-after").unwrap().parse::<u64>().unwrap();
     assert!((59..=60).contains(&wait), "{wait}");
-    assert_eq!(locked.json(), j(&format!(r#"{{"error":{{"code":"refused","message":"too many failed attempts with this credential; try again in {wait} seconds"}}}}"#)));
+    assert_json!(locked.json(), j(&format!(r#"{{"error":{{"code":"refused","message":"too many failed attempts with this credential; try again in {wait} seconds"}}}}"#)));
     assert_eq!(fixture.logged(), ["127.0.0.1 0123456789ab: 3 refused tokens for this source and credential id; refusing them for 60 seconds"]);
     // The good token has another id and is not held up.
     assert_eq!(fixture.post(None, super::INIT).status, 200);
@@ -510,10 +510,10 @@ fn exchanging_a_credential() {
     assert_eq!(made.status, 200, "{}", made.body);
     assert_eq!(made.header("content-type"), Some("application/json"));
     let body = made.json();
-    let keys: Vec<&str> = body.as_object().unwrap().keys().collect();
+    let keys: Vec<&str> = body.as_object().unwrap().keys().iter().map(|k| k.as_str()).collect();
     assert_eq!(keys, ["chain", "expires", "id", "token"]);
-    assert_eq!(body.get("chain"), Some(&j(r#"["person:alex","agent:claude-code","agent:helper"]"#)));
-    assert_eq!(body.get("expires"), Some(&Value::from(exo_access::format_rfc3339(1_800_003_600))));
+    assert_json!(body.get("chain"), Some(&j(r#"["person:alex","agent:claude-code","agent:helper"]"#)));
+    assert_json!(body.get("expires"), Some(&Value::from(exo_access_rt::format_rfc3339(1_800_003_600))));
     let id = body.get("id").unwrap().as_str().unwrap().to_string();
     assert_eq!(fixture.logged(), [format!("credential {} exchanged for {id} (person:alex > agent:claude-code > agent:helper)", fixture.id)]);
     // The new token is a caller of its own, on the same line as its parent.
@@ -523,10 +523,10 @@ fn exchanging_a_credential() {
     // Refusals of the exchange itself.
     let refused = send(&fixture.hosted, "POST", "/credential/exchange", &headers, br#"{"agent":"nobody"}"#);
     assert_eq!(refused.status, 403, "{}", refused.body);
-    assert_eq!(refused.json().get("error").unwrap().get("code"), Some(&Value::from("refused")));
+    assert_json!(refused.json().get("error").unwrap().get("code"), Some(&Value::from("refused")));
     let invalid = send(&fixture.hosted, "POST", "/credential/exchange", &headers, br#"{"agent":"Bad Name"}"#);
     assert_eq!(invalid.status, 400);
-    assert_eq!(invalid.json().get("error").unwrap().get("field"), Some(&Value::from("agent")));
+    assert_json!(invalid.json().get("error").unwrap().get("field"), Some(&Value::from("agent")));
     // Three in the window, whatever came of them.
     let limited = send(&fixture.hosted, "POST", "/credential/exchange", &headers, br#"{"agent":"helper"}"#);
     assert_eq!(limited.status, 429);

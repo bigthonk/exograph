@@ -61,7 +61,7 @@ fn it_refuses_what_the_parser_refuses() {
                     }
                 }
             }
-            let parsed = exo_json::parse_bytes(&text).is_ok();
+            let parsed = exo_json_rt::parse_bytes(&text).is_ok();
             assert_eq!(error_text(&text).is_none(), parsed, "{:?}", String::from_utf8_lossy(&text));
             checked += 1;
         }

@@ -1,4 +1,4 @@
-use exo_json::Value;
+use exo_json_rt::Value;
 
 use super::j;
 use crate::contract::TOOLS_V2_JSON;
@@ -20,7 +20,7 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 #[test]
 fn the_list_is_the_reference_binarys() {
     let catalog = Catalog::contract().unwrap();
-    let text = exo_json::to_string(catalog.listed());
+    let text = exo_json_rt::to_string(catalog.listed());
     assert_eq!(text.len(), 12718);
     assert_eq!(fnv1a(text.as_bytes()), 0xc4b1_fff7_a8d9_fd9b);
 }
@@ -33,13 +33,13 @@ fn eight_tools_in_the_contracts_order() {
     let listed = catalog.listed().as_array().unwrap();
     assert_eq!(listed.len(), 8);
     for tool in listed {
-        let keys: Vec<&str> = tool.as_object().unwrap().keys().collect();
+        let keys: Vec<&str> = tool.as_object().unwrap().keys().iter().map(|k| k.as_str()).collect();
         assert_eq!(keys, ["name", "description", "inputSchema", "annotations"]);
-        assert_eq!(tool.get("inputSchema").unwrap().get("type"), Some(&Value::from("object")));
+        assert_json!(tool.get("inputSchema").unwrap().get("type"), Some(&Value::from("object")));
     }
     let append = catalog.find("note_append").unwrap();
-    assert_eq!(append.annotations.get("readOnlyHint"), Some(&Value::Bool(false)));
-    let hints: Vec<&str> = listed.get(6).unwrap().get("annotations").unwrap().as_object().unwrap().keys().collect();
+    assert_json!(append.annotations.get("readOnlyHint"), Some(&Value::Bool(false)));
+    let hints: Vec<&str> = listed.get(6).unwrap().get("annotations").unwrap().as_object().unwrap().keys().iter().map(|k| k.as_str()).collect();
     assert_eq!(hints, ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"]);
 }
 
@@ -50,8 +50,8 @@ fn find_key(value: &Value, wanted: &[&str], depth: usize) -> Option<String> {
     match value {
         Value::Object(map) => {
             for (key, inner) in map.entries() {
-                if wanted.contains(&key.as_str()) {
-                    return Some(key.clone());
+                if wanted.contains(&key) {
+                    return Some(key.to_string());
                 }
                 if let Some(found) = find_key(inner, wanted, depth + 1) {
                     return Some(found);
@@ -80,7 +80,7 @@ fn served_schemas_hold_no_reference_or_combinator() {
     assert_eq!(find_key(catalog.listed(), &["additionalProperties", "uniqueItems", "minProperties"], 0), None);
     for def in catalog.defs() {
         assert_eq!(find_key(&def.input_schema, &["$ref"], 0), None);
-        assert_eq!(def.input_schema.get("additionalProperties"), Some(&Value::Bool(false)), "{}", def.name);
+        assert_json!(def.input_schema.get("additionalProperties"), Some(&Value::Bool(false)), "{}", def.name);
     }
 }
 
@@ -106,6 +106,7 @@ fn a_file_that_is_not_the_contract_is_an_error_not_a_panic() {
     }
     let small = r#"{"$defs":{},"tools":{"t":{"inputSchema":{"type":"object"},"description":"d"}}}"#;
     let catalog = Catalog::from_json(small, &["t"]).unwrap();
-    assert_eq!(exo_json::to_string(catalog.listed()), r#"[{"name":"t","description":"d","inputSchema":{"type":"object"}}]"#);
-    assert_eq!(j(TOOLS_V2_JSON).get("version"), j(TOOLS_V2_JSON).get("version"));
+    assert_eq!(exo_json_rt::to_string(catalog.listed()), r#"[{"name":"t","description":"d","inputSchema":{"type":"object"}}]"#);
+    let comment = j(TOOLS_V2_JSON).get("$comment").and_then(|c| c.as_str()).unwrap_or("").to_string();
+    assert!(comment.starts_with("Exograph contract, version 2:"), "{comment}");
 }

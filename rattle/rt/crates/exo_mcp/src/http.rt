@@ -14,10 +14,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use exo_access::{Caller, Credential, CredentialStore, Org, RandomSource, credential, reach};
+use exo_access_rt::{Caller, Credential, CredentialStore, Org, RandomSource, credential, reach};
 use exo_http::policy::{self, AllowedHost};
 use exo_http::{Admission, Event, EventStream, Head, Next, Response};
-use exo_json::{ObjectBuilder, Value};
+use exo_json_rt::{ObjectBuilder, Value};
 
 use crate::error::ToolError;
 use crate::http_checks::{self as checks, Answer};
@@ -348,7 +348,7 @@ fn plain<S>(status: u16, body: &str) -> Response<S> {
 }
 
 fn json<S>(status: u16, body: &Value) -> Response<S> {
-    Response::json(status, exo_json::to_vec(body))
+    Response::json(status, exo_json_rt::to_vec(body))
 }
 
 fn error_json<S>(status: u16, error: &ToolError) -> Response<S> {
@@ -400,7 +400,7 @@ pub fn uuid_v4(mut bytes: [u8; 16]) -> String {
 /// nothing else. `Err` is the reason in serde's words, with `serde_json`'s line and
 /// column, since the reference puts its error into the answer.
 pub fn exchange_agent(body: &[u8]) -> Result<String, String> {
-    if let Err(error) = exo_json::parse_bytes(body) {
+    if let Err(error) = exo_json_rt::parse_bytes(body) {
         return Err(match serde_text::error_text(body) {
             Some(text) => text,
             None => error.to_string(),
@@ -439,7 +439,7 @@ pub fn exchange_agent(body: &[u8]) -> Result<String, String> {
 fn unexpected(body: &[u8], at: usize, expected: &str) -> String {
     let end = jsonrpc::skip_value(body, at).unwrap_or(body.len());
     let token = body.get(at..end).unwrap_or(&[]);
-    let (found, upto) = match exo_json::parse_bytes(token) {
+    let (found, upto) = match exo_json_rt::parse_bytes(token) {
         Ok(Value::Null) => ("null".to_string(), end),
         Ok(Value::Bool(b)) => (format!("boolean `{b}`"), end),
         Ok(Value::Number(n)) => {
@@ -459,7 +459,7 @@ fn unexpected(body: &[u8], at: usize, expected: &str) -> String {
 /// The string at `at`, or serde's refusal of what is there instead.
 fn exchange_string(body: &[u8], at: usize) -> Result<String, String> {
     let end = jsonrpc::skip_value(body, at).unwrap_or(body.len());
-    match exo_json::parse_bytes(body.get(at..end).unwrap_or(&[])) {
+    match exo_json_rt::parse_bytes(body.get(at..end).unwrap_or(&[])) {
         Ok(Value::String(text)) => Ok(text),
         _ => Err(unexpected(body, at, "a string")),
     }
@@ -476,7 +476,7 @@ fn exchange_object(body: &[u8], open: usize) -> Result<String, String> {
             };
         }
         let key_end = jsonrpc::skip_string(body, at).unwrap_or(body.len());
-        let key = match exo_json::parse_bytes(body.get(at..key_end).unwrap_or(&[])) {
+        let key = match exo_json_rt::parse_bytes(body.get(at..key_end).unwrap_or(&[])) {
             Ok(Value::String(key)) => key,
             _ => String::new(),
         };
@@ -1001,14 +1001,14 @@ impl<H: Host> Hosted<H> {
             Ok(issued) => {
                 self.host.log(&format!(
                     "credential {parent} exchanged for {} ({})",
-                    issued.credential.id, issued.credential.chain
+                    issued.credential.id, issued.credential.chain.text()
                 ));
                 let mut chain = Vec::new();
                 for identity in issued.credential.chain.to_strings() {
                     chain.push(Value::from(identity));
                 }
                 let expires = match issued.credential.expires {
-                    Some(at) => Value::from(exo_access::format_rfc3339(at)),
+                    Some(at) => Value::from(exo_access_rt::format_rfc3339(at)),
                     None => Value::Null,
                 };
                 let body = ObjectBuilder::new()
@@ -1024,12 +1024,12 @@ impl<H: Host> Hosted<H> {
                     "invalid_argument" => 400,
                     "refused" => 403,
                     _ => {
-                        self.host.log(&format!("could not exchange credential {parent}: {error}"));
+                        self.host.log(&format!("could not exchange credential {parent}: {}", error.message()));
                         500
                     }
                 };
-                let mut shown = ToolError::new(error.code(), &self.host.public_text(&error.to_string()));
-                if let exo_access::Error::InvalidArgument { field, .. } = &error {
+                let mut shown = ToolError::new(error.code(), &self.host.public_text(&error.message()));
+                if let exo_access_rt::Error::InvalidArgument { field, .. } = &error {
                     shown = shown.with("field", Value::from(field.as_str()));
                 }
                 error_json(status, &shown)
@@ -1052,7 +1052,7 @@ impl<H: Host> exo_http::Handler for Hosted<H> {
         let now = self.host.now();
         let source = policy::source_of(peer.ip()).name();
         let token = policy::bearer(head);
-        let presented = match token.and_then(exo_access::token::token_id) {
+        let presented = match token.and_then(exo_access_rt::token::token_id) {
             Some(id) => Some(format!("{source} {id}")),
             None => None,
         };

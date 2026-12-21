@@ -66,6 +66,14 @@ impl RequestId {
 /// Done on the bits, so that no float operator or cast has to be proved.
 #[total]
 fn exact_integer(bits: u64) -> Option<i64> {
+    whole_float(bits, false)
+}
+
+/// The integer a float stands for, from its bits, when the float has no fraction and is
+/// below 2^53 in size, or exactly 2^53 in size when `upto` is set (the schema's
+/// `f.abs() <= 2^53`).
+#[total]
+pub(crate) fn whole_float(bits: u64, upto: bool) -> Option<i64> {
     let negative = (bits >> 63) == 1;
     let exponent = (bits >> 52) & 0x7ff;
     let fraction = bits & 0xf_ffff_ffff_ffff;
@@ -80,6 +88,10 @@ fn exact_integer(bits: u64) -> Option<i64> {
     }
     let power = exponent - 1023;
     if power > 52 {
+        // Only 2^53 itself, and only when asked for.
+        if upto && power == 53 && fraction == 0 {
+            return if negative { Some(-9_007_199_254_740_992) } else { Some(9_007_199_254_740_992) };
+        }
         return None;
     }
     let mantissa = fraction | 0x10_0000_0000_0000;

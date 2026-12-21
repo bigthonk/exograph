@@ -2,6 +2,33 @@
 //! into the crate is still checked against the callee's contract.
 #![dialect(Rust)]
 
+/// `assert_eq!` for JSON values, which have no `PartialEq` or `Debug`: equal as
+/// `Value::equals` says (key order ignored, as the twin's `==`), and printed as JSON
+/// when they are not.
+macro_rules! assert_json {
+    ($a:expr, $b:expr $(,)?) => {
+        match (&$a, &$b) {
+            (a, b) => assert!(
+                $crate::tests::Shown::same(a, b),
+                "{} != {}",
+                $crate::tests::Shown::shown(a),
+                $crate::tests::Shown::shown(b)
+            ),
+        }
+    };
+    ($a:expr, $b:expr, $($rest:tt)+) => {
+        match (&$a, &$b) {
+            (a, b) => assert!(
+                $crate::tests::Shown::same(a, b),
+                "{} != {}: {}",
+                $crate::tests::Shown::shown(a),
+                $crate::tests::Shown::shown(b),
+                format!($($rest)+)
+            ),
+        }
+    };
+}
+
 mod contract;
 mod differential;
 mod hostile;
@@ -16,22 +43,75 @@ mod serde_cases;
 mod serde_text;
 mod session;
 mod stdio;
+mod validation;
 
-use exo_access::Caller;
-use exo_json::{Map, ObjectBuilder, Value};
+use exo_access_rt::Caller;
+use exo_json_rt::{Map, ObjectBuilder, Value};
 
 use crate::error::ToolError;
 use crate::schema::Catalog;
 use crate::session::{CallContext, ServerInfo, Session, ToolResult, Tools};
 
+/// A JSON value, or a missing one, to compare and to print.
+pub trait Shown {
+    fn value(&self) -> Option<&Value>;
+
+    fn shown(&self) -> String {
+        match self.value() {
+            Some(value) => exo_json_rt::to_string(value),
+            None => "None".to_string(),
+        }
+    }
+
+    fn same(&self, other: &Self) -> bool {
+        match (self.value(), other.value()) {
+            (Some(a), Some(b)) => a.equals(b),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+}
+
+impl Shown for Value {
+    fn value(&self) -> Option<&Value> {
+        Some(self)
+    }
+}
+
+impl Shown for &Value {
+    fn value(&self) -> Option<&Value> {
+        Some(*self)
+    }
+}
+
+impl Shown for Option<&Value> {
+    fn value(&self) -> Option<&Value> {
+        *self
+    }
+}
+
+impl Shown for Option<Value> {
+    fn value(&self) -> Option<&Value> {
+        self.as_ref()
+    }
+}
+
 pub fn j(text: &str) -> Value {
+    match exo_json_rt::parse(text) {
+        Ok(value) => value,
+        Err(e) => panic!("{text}: {e}"),
+    }
+}
+
+/// The same text as the twin's value, for the twin's functions.
+pub fn jt(text: &str) -> exo_json::Value {
     match exo_json::parse(text) {
         Ok(value) => value,
         Err(e) => panic!("{text}: {e}"),
     }
 }
 
-/// The same text as an `exo_json_rt` value, the kind [`crate::jsonrpc::decode`] reads.
+/// The same as [`j`]: the kind [`crate::jsonrpc::decode`] reads.
 pub fn jr(text: &str) -> exo_json_rt::Value {
     match exo_json_rt::parse(text) {
         Ok(value) => value,
@@ -71,7 +151,7 @@ impl Tools for Stub {
             return Err(ToolError::not_found("no such thing").with("candidates", j(r#"["b","a"]"#)));
         }
         let who = match caller {
-            Some(caller) => Value::from(caller.chain.to_string()),
+            Some(caller) => Value::from(caller.chain.text()),
             None => Value::Null,
         };
         let client = match context.client.and_then(|client| client.harness()) {
@@ -119,7 +199,7 @@ pub fn answer(line: &str) -> String {
 pub fn tool_error(answer: &str) -> (String, String) {
     let value = j(answer);
     let result = value.get("result").unwrap();
-    assert_eq!(result.get("isError"), Some(&Value::Bool(true)), "{answer}");
+    assert_json!(result.get("isError"), Some(&Value::Bool(true)), "{answer}");
     let error = result.get("structuredContent").unwrap().get("error").unwrap();
     let field = error.get("field").and_then(Value::as_str).unwrap_or("").to_string();
     let message = error.get("message").and_then(Value::as_str).unwrap_or("").to_string();

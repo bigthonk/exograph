@@ -1,4 +1,4 @@
-use exo_json::Value;
+use exo_json_rt::Value;
 
 use super::{j, jr, text_of};
 use crate::jsonrpc::{DecodeError, Incoming, Outgoing, RequestId, RpcError, decode, is_standard_method};
@@ -123,8 +123,8 @@ fn ids() {
     for refused in ["9223372036854775808", "18446744073709551615", "1.5", "9007199254740992.0", "1e30", "-1e30", "null", "true", "[1]", "{}"] {
         assert_eq!(id(refused), None, "{refused}");
     }
-    assert_eq!(RequestId::Number(-7).to_value(), j("-7"));
-    assert_eq!(RequestId::String("a".to_string()).to_value(), j(r#""a""#));
+    assert_json!(RequestId::Number(-7).to_value(), j("-7"));
+    assert_json!(RequestId::String("a".to_string()).to_value(), j(r#""a""#));
     // The id of JSON that is no message, for the HTTP refusal.
     match decode(br#"{"jsonrpc":"1.0","id":"a","method":"ping"}"#) {
         Err(DecodeError::Shape { id, .. }) => assert_eq!(id, Some(RequestId::String("a".to_string()))),
@@ -171,7 +171,7 @@ fn what_the_server_writes() {
         error: RpcError { code: -32022, message: "m".to_string(), data: Some(Value::from(vec![1u32, 2])) },
     };
     assert_eq!(with_data.to_json(), r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32022,"message":"m","data":[1,2]}}"#);
-    assert_eq!(RpcError::method_not_found("a\"b").to_value(), j(r#"{"code":-32601,"message":"a\"b"}"#));
+    assert_json!(RpcError::method_not_found("a\"b").to_value(), j(r#"{"code":-32601,"message":"a\"b"}"#));
 }
 
 #[test]

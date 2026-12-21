@@ -1,4 +1,4 @@
-#![dialect(Rust)]
+#![dialect(Rattle)]
 
 //! The tool definitions the server announces, and the validator that checks a call's
 //! arguments against them. Ported from `src/mcp/schema.rs` of the Rust reference.
@@ -15,11 +15,12 @@
 //! `invalid_argument` with the path of the offending field, such as `limit` or
 //! `observations[2].sources[0].at`.
 //!
-//! Every recursion here follows the schema, never the value alone, and a loaded schema
-//! is at most [`MAX_SCHEMA_DEPTH`] deep.
+//! Every function here is `#[total]`, over `exo_json_rt` values and `exo_regex_rt`
+//! patterns. Every recursion follows the schema, never the value alone, and stops at
+//! [`MAX_SCHEMA_DEPTH`] levels (`proofs/Invariants.antt` measures it by the depth).
 
-use exo_json::{Map, ObjectBuilder, Value};
-use exo_regex::Regex;
+use exo_json_rt::{Map, ObjectBuilder, Value};
+use exo_regex_rt::Regex;
 
 use crate::error::ToolError;
 
@@ -31,7 +32,7 @@ pub const TOOL_NAMES: [&str; 8] =
 pub const MAX_SCHEMA_DEPTH: usize = 32;
 
 /// One tool as the server announces it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Drop)]
 pub struct ToolDef {
     pub name: String,
     pub description: String,
@@ -44,42 +45,126 @@ pub struct ToolDef {
 }
 
 /// The tool definitions, loaded and checked once, with their patterns compiled.
-#[derive(Clone, Debug)]
+#[derive(Clone, Drop)]
 pub struct Catalog {
     defs: Vec<ToolDef>,
     patterns: Vec<(String, Regex)>,
     listed: Value,
 }
 
+#[total]
 fn internal(message: String) -> ToolError {
-    ToolError::internal(&message)
+    ToolError::internal(message.as_str())
+}
+
+/// The member `key` of a schema when it is a string.
+#[total]
+fn text_member<'a>(schema: &'a Map, key: &str) -> Option<&'a str> {
+    match schema.get(key) {
+        Some(value) => value.as_str(),
+        None => None,
+    }
+}
+
+/// The member `key` of a schema when it is an object.
+#[total]
+fn object_member<'a>(schema: &'a Map, key: &str) -> Option<&'a Map> {
+    match schema.get(key) {
+        Some(value) => value.as_object(),
+        None => None,
+    }
+}
+
+/// The member `key` of a schema when it is an array.
+#[total]
+fn array_member<'a>(schema: &'a Map, key: &str) -> Option<&'a [Value]> {
+    match schema.get(key) {
+        Some(value) => value.as_array(),
+        None => None,
+    }
+}
+
+/// The member `key` of a schema when it is a whole number from 0 to `u64::MAX`.
+#[total]
+fn limit(schema: &Map, key: &str) -> Option<u64> {
+    match schema.get(key) {
+        Some(value) => value.as_u64(),
+        None => None,
+    }
+}
+
+/// Whether the member `key` of a schema is `true`; `false` for `false` and for
+/// anything else.
+#[total]
+fn is_true(schema: &Map, key: &str) -> bool {
+    match schema.get(key) {
+        Some(value) => match value.as_bool() {
+            Some(flag) => flag,
+            None => false,
+        },
+        None => false,
+    }
+}
+
+/// Whether the member `key` of a schema is `false`.
+#[total]
+fn is_false(schema: &Map, key: &str) -> bool {
+    match schema.get(key) {
+        Some(value) => match value.as_bool() {
+            Some(flag) => !flag,
+            None => false,
+        },
+        None => false,
+    }
+}
+
+/// Whether `name` is one of `names`.
+#[total]
+fn is_among(names: &[&str], name: &str) -> bool {
+    for known in names {
+        if *known == name {
+            return true;
+        }
+    }
+    false
 }
 
 impl Catalog {
     /// The eight tools of the contract file embedded in this crate.
+    #[total]
     pub fn contract() -> Result<Catalog, ToolError> {
         Catalog::from_json(crate::contract::TOOLS_V2_JSON, &TOOL_NAMES)
     }
 
     /// The tools `names` of a contract file, in that order.
+    #[total]
     pub fn from_json(text: &str, names: &[&str]) -> Result<Catalog, ToolError> {
-        let file = match exo_json::parse(text) {
+        let file = match exo_json_rt::parse(text) {
             Ok(file) => file,
-            Err(e) => return Err(internal(format!("tools-v2.json is not JSON: {e}"))),
+            Err(e) => return Err(internal(format!("tools-v2.json is not JSON: {} at byte {}", e.kind.as_str(), e.offset))),
         };
-        let Some(defs) = file.get("$defs").and_then(Value::as_object) else {
-            return Err(internal("tools-v2.json has no $defs".to_string()));
+        let file = match file.as_object() {
+            Some(file) => file,
+            None => return Err(internal(String::from("tools-v2.json has no $defs"))),
         };
-        let Some(tools) = file.get("tools").and_then(Value::as_object) else {
-            return Err(internal("tools-v2.json has no tools".to_string()));
+        let defs = match object_member(file, "$defs") {
+            Some(defs) => defs,
+            None => return Err(internal(String::from("tools-v2.json has no $defs"))),
+        };
+        let tools = match object_member(file, "tools") {
+            Some(tools) => tools,
+            None => return Err(internal(String::from("tools-v2.json has no tools"))),
         };
         let mut catalog = Catalog { defs: Vec::new(), patterns: Vec::new(), listed: Value::Null };
         for name in names {
-            let Some(tool) = tools.get(name) else {
-                return Err(internal(format!("tools-v2.json has no tool {name}")));
+            let name: &str = name;
+            let tool = match tools.get(name) {
+                Some(tool) => tool,
+                None => return Err(internal(format!("tools-v2.json has no tool {name}"))),
             };
-            let Some(schema) = tool.get("inputSchema") else {
-                return Err(internal(format!("tool {name} has no inputSchema")));
+            let schema = match tool.get("inputSchema") {
+                Some(schema) => schema,
+                None => return Err(internal(format!("tool {name} has no inputSchema"))),
             };
             let mut input_schema = inline_refs(schema, defs, 0)?;
             input_schema.sort_all_keys();
@@ -87,37 +172,52 @@ impl Catalog {
             if !input_schema.is_object() {
                 return Err(internal(format!("the input schema of {name} is not an object")));
             }
-            catalog.defs.push(ToolDef {
-                name: (*name).to_string(),
-                description: tool.get("description").and_then(Value::as_str).unwrap_or("").to_string(),
-                annotations: tool.get("annotations").cloned().unwrap_or(Value::Null),
-                input_schema,
-            });
+            let description = match tool.get("description") {
+                Some(value) => match value.as_str() {
+                    Some(text) => String::from(text),
+                    None => String::new(),
+                },
+                None => String::new(),
+            };
+            let annotations = match tool.get("annotations") {
+                Some(value) => value.clone(),
+                None => Value::Null,
+            };
+            catalog.defs.push(ToolDef { name: String::from(name), description, annotations, input_schema });
         }
         let mut listed = Vec::with_capacity(catalog.defs.len());
-        for def in &catalog.defs {
+        for def in catalog.defs.as_slice() {
             listed.push(announced(def)?);
         }
         catalog.listed = Value::Array(listed);
         Ok(catalog)
     }
 
+    #[total]
     pub fn defs(&self) -> &[ToolDef] {
-        &self.defs
+        self.defs.as_slice()
     }
 
+    #[total]
     pub fn find(&self, name: &str) -> Option<&ToolDef> {
-        self.defs.iter().find(|def| def.name == name)
+        for def in self.defs.as_slice() {
+            if def.name.as_str() == name {
+                return Some(def);
+            }
+        }
+        None
     }
 
     /// The `tools` array of a `tools/list` result: each tool's name, description, input
     /// schema as [`served`] and annotations, in rmcp's member order.
+    #[total]
     pub fn listed(&self) -> &Value {
         &self.listed
     }
 
     /// Validates the arguments of a call to `tool` against its input schema and returns
     /// them with every `default` of the schema filled in.
+    #[total]
     pub fn validate_arguments(&self, tool: &str, arguments: &Value) -> Result<Value, ToolError> {
         match self.find(tool) {
             Some(def) => self.validate(&def.input_schema, arguments),
@@ -132,254 +232,217 @@ impl Catalog {
     /// even when the caller wrote `20.0`. The first violation is an `invalid_argument`
     /// whose `field` is the path of the offending value from the root (`arguments` for
     /// the root itself).
+    #[total]
     pub fn validate(&self, schema: &Value, value: &Value) -> Result<Value, ToolError> {
         self.walk(schema, value, "", 0)
     }
 
-    /// A compiled `pattern`: from the catalog when the schema was loaded by it,
-    /// compiled now otherwise.
-    fn compiled(&self, pattern: &str) -> Result<Regex, ToolError> {
-        for (known, regex) in &self.patterns {
-            if known == pattern {
-                return Ok(regex.clone());
+    /// Whether `text` matches `pattern`: with the catalog's compiled pattern when the
+    /// schema was loaded by it, compiled now otherwise.
+    #[total]
+    fn pattern_matches(&self, pattern: &str, text: &str) -> Result<bool, ToolError> {
+        for known in self.patterns.as_slice() {
+            if known.0.as_str() == pattern {
+                return Ok(known.1.is_match(text));
             }
         }
-        compile(pattern)
+        let regex = compile(pattern)?;
+        Ok(regex.is_match(text))
+    }
+
+    /// Whether the catalog has compiled `pattern`.
+    #[total]
+    fn knows_pattern(&self, pattern: &str) -> bool {
+        for known in self.patterns.as_slice() {
+            if known.0.as_str() == pattern {
+                return true;
+            }
+        }
+        false
     }
 
     /// Checks that an inlined schema uses only what the validator understands, that its
     /// patterns compile, and that every `default` satisfies the schema it stands in.
     /// `at` names the place for the error message.
+    #[total]
     pub fn lint(&mut self, schema: &Value, at: &str) -> Result<(), ToolError> {
         self.lint_at(schema, at, 0)
     }
 
+    #[total]
     fn lint_at(&mut self, schema: &Value, at: &str, depth: usize) -> Result<(), ToolError> {
-        let bad = |what: String| internal(format!("tools-v2.json: {at}: {what}"));
         if depth > MAX_SCHEMA_DEPTH {
-            return Err(bad("the schema is nested too deeply".to_string()));
+            return Err(bad(at, String::from("the schema is nested too deeply")));
         }
-        let Some(map) = schema.as_object() else {
-            return Err(bad("a schema must be an object".to_string()));
+        let map = match schema.as_object() {
+            Some(map) => map,
+            None => return Err(bad(at, String::from("a schema must be an object"))),
         };
         for key in map.keys() {
-            if !CHECKED.contains(&key) && !ANNOTATIONS.contains(&key) {
-                return Err(bad(format!(
-                    "schema keyword {key:?} is not supported by this server's validator"
-                )));
+            let key = key.as_str();
+            if !is_among(&CHECKED, key) && !is_among(&ANNOTATIONS, key) {
+                return Err(bad(at, format!("schema keyword {key:?} is not supported by this server's validator")));
             }
         }
         if let Some(kind) = map.get("type") {
             let known = match kind.as_str() {
-                Some(name) => TYPES.contains(&name),
+                Some(name) => is_among(&TYPES, name),
                 None => false,
             };
             if !known {
-                return Err(bad(format!("unsupported type {kind}")));
+                return Err(bad(at, format!("unsupported type {}", exo_json_rt::to_string(kind))));
             }
         }
         if let Some(pattern) = map.get("pattern") {
-            let Some(pattern) = pattern.as_str() else {
-                return Err(bad("pattern must be a string".to_string()));
+            let pattern = match pattern.as_str() {
+                Some(pattern) => pattern,
+                None => return Err(bad(at, String::from("pattern must be a string"))),
             };
-            let known = self.patterns.iter().any(|(text, _)| text == pattern);
-            if !known {
+            if !self.knows_pattern(pattern) {
                 match compile(pattern) {
-                    Ok(regex) => self.patterns.push((pattern.to_string(), regex)),
-                    Err(e) => return Err(bad(e.message)),
+                    Ok(regex) => self.patterns.push((String::from(pattern), regex)),
+                    Err(e) => return Err(bad(at, e.message)),
                 }
             }
         }
         if let Some(extra) = map.get("additionalProperties") {
             if !extra.is_bool() {
-                return Err(bad("additionalProperties must be true or false".to_string()));
+                return Err(bad(at, String::from("additionalProperties must be true or false")));
             }
         }
         if let Some(items) = map.get("items") {
-            self.lint_at(items, &format!("{at}[]"), depth.saturating_add(1))?;
+            let mut inner = String::from(at);
+            inner.push_str("[]");
+            self.lint_at(items, inner.as_str(), depth + 1)?;
         }
         if let Some(properties) = map.get("properties") {
-            let Some(properties) = properties.as_object() else {
-                return Err(bad("properties must be an object".to_string()));
+            let properties = match properties.as_object() {
+                Some(properties) => properties,
+                None => return Err(bad(at, String::from("properties must be an object"))),
             };
-            for (name, child) in properties.entries() {
-                self.lint_at(child, &format!("{at}.{name}"), depth.saturating_add(1))?;
+            for (name, child) in properties.iter() {
+                let mut inner = String::from(at);
+                inner.push('.');
+                inner.push_str(name);
+                self.lint_at(child, inner.as_str(), depth + 1)?;
             }
         }
         if let Some(default) = map.get("default") {
-            if let Err(e) = self.validate(schema, default) {
-                return Err(bad(format!("default does not validate: {}", e.message)));
+            match self.validate(schema, default) {
+                Ok(_) => {}
+                Err(e) => return Err(bad(at, format!("default does not validate: {}", e.message))),
             }
         }
         Ok(())
     }
 
+    #[total]
     fn walk(&self, schema: &Value, value: &Value, path: &str, depth: usize) -> Result<Value, ToolError> {
         if depth > MAX_SCHEMA_DEPTH {
-            return Err(internal("the schema is nested too deeply".to_string()));
+            return Err(internal(String::from("the schema is nested too deeply")));
         }
-        let Some(schema) = schema.as_object() else {
-            return Err(internal("a schema must be an object".to_string()));
+        let schema = match schema.as_object() {
+            Some(schema) => schema,
+            None => return Err(internal(String::from("a schema must be an object"))),
         };
         let field = if path.is_empty() { "arguments" } else { path };
-        let fail = |message: &str| ToolError::invalid(field, message);
-        let limit = |key: &str| schema.get(key).and_then(Value::as_u64);
 
-        let out = match schema.get("type").and_then(Value::as_str) {
+        let out = match text_member(schema, "type") {
             None => value.clone(),
-            Some("string") => {
-                let Some(text) = value.as_str() else {
-                    return Err(fail("must be a string"));
-                };
-                // JSON Schema counts characters, not bytes.
-                let length = text.chars().count() as u64;
-                if let Some(min) = limit("minLength") {
-                    if length < min {
-                        if min == 1 {
-                            return Err(fail("must not be empty"));
-                        }
-                        return Err(fail(&format!("must be at least {min} characters long")));
-                    }
-                }
-                if let Some(max) = limit("maxLength") {
-                    if length > max {
-                        return Err(fail(&format!("must be at most {max} characters long, and is {length}")));
-                    }
-                }
-                if let Some(pattern) = schema.get("pattern").and_then(Value::as_str) {
-                    if !self.compiled(pattern)?.is_match(text) {
-                        return Err(fail(&format!("must match the pattern {pattern}")));
-                    }
-                }
-                value.clone()
-            }
-            Some("integer") => {
-                let Some(n) = as_integer(value) else {
-                    if value.is_number() {
-                        return Err(fail("must be a whole number in range"));
-                    }
-                    return Err(fail("must be an integer"));
-                };
-                if let Some(min) = schema.get("minimum").and_then(Value::as_i64) {
-                    if n < min {
-                        return Err(fail(&format!("must be at least {min}")));
-                    }
-                }
-                if let Some(max) = schema.get("maximum").and_then(Value::as_i64) {
-                    if n > max {
-                        return Err(fail(&format!("must be at most {max}")));
-                    }
-                }
-                Value::from(n)
-            }
-            Some("number") => {
-                let Some(n) = value.as_f64() else {
-                    return Err(fail("must be a number"));
-                };
-                if let Some(min) = schema.get("minimum").and_then(Value::as_f64) {
-                    if n < min {
-                        return Err(fail(&format!("must be at least {min}")));
-                    }
-                }
-                if let Some(max) = schema.get("maximum").and_then(Value::as_f64) {
-                    if n > max {
-                        return Err(fail(&format!("must be at most {max}")));
-                    }
-                }
-                value.clone()
-            }
+            Some("string") => self.walk_string(schema, value, field)?,
+            Some("integer") => walk_integer(schema, value, field)?,
+            Some("number") => walk_number(schema, value, field)?,
             Some("boolean") => {
                 if !value.is_bool() {
-                    return Err(fail("must be true or false"));
+                    return Err(ToolError::invalid(field, "must be true or false"));
                 }
                 value.clone()
             }
             Some("array") => {
-                let Some(items) = value.as_array() else {
-                    return Err(fail("must be an array"));
+                let items = match value.as_array() {
+                    Some(items) => items,
+                    None => return Err(ToolError::invalid(field, "must be an array")),
                 };
-                let count = items.len() as u64;
-                if let Some(min) = limit("minItems") {
-                    if count < min {
-                        return Err(fail(&format!("must have at least {min} item(s)")));
-                    }
-                }
-                if let Some(max) = limit("maxItems") {
-                    if count > max {
-                        return Err(fail(&format!("must have at most {max} item(s), and has {count}")));
-                    }
-                }
+                count_items(schema, items.len(), field)?;
                 let mut out = Vec::with_capacity(items.len());
-                for (i, item) in items.iter().enumerate() {
+                let mut i = 0usize;
+                for item in items {
                     match schema.get("items") {
                         Some(item_schema) => {
                             let at = format!("{field}[{i}]");
-                            out.push(self.walk(item_schema, item, &at, depth.saturating_add(1))?);
+                            out.push(self.walk(item_schema, item, at.as_str(), depth + 1)?);
                         }
                         None => out.push(item.clone()),
                     }
+                    i = i.saturating_add(1);
                 }
-                if schema.get("uniqueItems").and_then(Value::as_bool) == Some(true) {
-                    if let Some(repeated) = first_repeat(&out) {
-                        return Err(fail(&format!("must not repeat an item: {repeated}")));
+                if is_true(schema, "uniqueItems") {
+                    if let Some(repeated) = first_repeat(out.as_slice()) {
+                        return Err(ToolError::invalid(
+                            field,
+                            &format!("must not repeat an item: {}", exo_json_rt::to_string(repeated)),
+                        ));
                     }
                 }
                 Value::Array(out)
             }
             Some("object") => {
-                let Some(map) = value.as_object() else {
-                    return Err(fail("must be an object"));
+                let map = match value.as_object() {
+                    Some(map) => map,
+                    None => return Err(ToolError::invalid(field, "must be an object")),
                 };
                 let no_properties = Map::new();
-                let properties =
-                    schema.get("properties").and_then(Value::as_object).unwrap_or(&no_properties);
-                if let Some(required) = schema.get("required").and_then(Value::as_array) {
+                let properties = match object_member(schema, "properties") {
+                    Some(properties) => properties,
+                    None => &no_properties,
+                };
+                if let Some(required) = array_member(schema, "required") {
                     for name in required {
                         if let Some(name) = name.as_str() {
                             if !map.contains_key(name) {
-                                return Err(ToolError::invalid(&child_path(path, name), "is required"));
+                                return Err(ToolError::invalid(child_path(path, name).as_str(), "is required"));
                             }
                         }
                     }
                 }
                 // In key order, so the first violation reported does not depend on the
                 // order the caller wrote the keys in.
-                let mut keys: Vec<&str> = map.keys().collect();
+                let mut keys: Vec<&str> = Vec::with_capacity(map.len());
+                for key in map.keys() {
+                    keys.push(key.as_str());
+                }
                 keys.sort_unstable();
-                let closed = schema.get("additionalProperties").and_then(Value::as_bool) == Some(false);
+                let closed = is_false(schema, "additionalProperties");
                 let mut out = Map::new();
-                for key in keys {
-                    let Some(child) = map.get(key) else {
-                        continue;
+                for key in keys.as_slice() {
+                    let key: &str = key;
+                    let child = match map.get(key) {
+                        Some(child) => child,
+                        None => continue,
                     };
                     match properties.get(key) {
                         Some(child_schema) => {
                             let at = child_path(path, key);
-                            let walked = self.walk(child_schema, child, &at, depth.saturating_add(1))?;
-                            out.insert(key, walked);
+                            let walked = self.walk(child_schema, child, at.as_str(), depth + 1)?;
+                            let _old = out.insert(key, walked);
                         }
                         None => {
                             if closed {
-                                let mut known: Vec<&str> = properties.keys().collect();
-                                known.sort_unstable();
-                                return Err(ToolError::invalid(
-                                    &child_path(path, key),
-                                    &format!("is not a known parameter; the parameters are: {}", known.join(", ")),
-                                ));
+                                return Err(unknown_parameter(path, key, properties));
                             }
-                            out.insert(key, child.clone());
+                            let _old = out.insert(key, child.clone());
                         }
                     }
                 }
-                if let Some(min) = limit("minProperties") {
+                if let Some(min) = limit(schema, "minProperties") {
                     if (map.len() as u64) < min {
-                        return Err(fail(&format!("must have at least {min} field(s)")));
+                        return Err(ToolError::invalid(field, &format!("must have at least {min} field(s)")));
                     }
                 }
-                for (name, child_schema) in properties.entries() {
+                for (name, child_schema) in properties.iter() {
                     if !out.contains_key(name) {
                         if let Some(default) = child_schema.get("default") {
-                            out.insert(name.clone(), default.clone());
+                            let _old = out.insert(name, default.clone());
                         }
                     }
                 }
@@ -390,77 +453,266 @@ impl Catalog {
                 return Err(internal(format!("unsupported schema type {other:?}")));
             }
         };
+        check_enum(schema, &out, field)?;
+        Ok(out)
+    }
 
-        if let Some(allowed) = schema.get("enum").and_then(Value::as_array) {
-            if !allowed.contains(&out) {
-                let mut listed = String::new();
-                for (i, value) in allowed.iter().enumerate() {
-                    if i > 0 {
-                        listed.push_str(", ");
-                    }
-                    exo_json::write_compact(&mut listed, value);
+    /// A string against `minLength`, `maxLength` and `pattern`.
+    #[total]
+    fn walk_string(&self, schema: &Map, value: &Value, field: &str) -> Result<Value, ToolError> {
+        let text = match value.as_str() {
+            Some(text) => text,
+            None => return Err(ToolError::invalid(field, "must be a string")),
+        };
+        // JSON Schema counts characters, not bytes.
+        let length = char_count(text);
+        if let Some(min) = limit(schema, "minLength") {
+            if length < min {
+                if min == 1 {
+                    return Err(ToolError::invalid(field, "must not be empty"));
                 }
-                return Err(fail(&format!("must be one of {listed}")));
+                return Err(ToolError::invalid(field, &format!("must be at least {min} characters long")));
             }
         }
-        Ok(out)
+        if let Some(max) = limit(schema, "maxLength") {
+            if length > max {
+                return Err(ToolError::invalid(field, &format!("must be at most {max} characters long, and is {length}")));
+            }
+        }
+        if let Some(pattern) = text_member(schema, "pattern") {
+            if !self.pattern_matches(pattern, text)? {
+                return Err(ToolError::invalid(field, &format!("must match the pattern {pattern}")));
+            }
+        }
+        Ok(value.clone())
     }
 }
 
+/// An error of the file at `at`.
+#[total]
+fn bad(at: &str, what: String) -> ToolError {
+    internal(format!("tools-v2.json: {at}: {what}"))
+}
+
+/// The number of characters of `text`.
+#[total]
+fn char_count(text: &str) -> u64 {
+    let mut count = 0u64;
+    for _ in text.chars() {
+        count = count.saturating_add(1);
+    }
+    count
+}
+
+/// An integer against `minimum` and `maximum`; the answer is the integer.
+#[total]
+fn walk_integer(schema: &Map, value: &Value, field: &str) -> Result<Value, ToolError> {
+    let n = match as_integer(value) {
+        Some(n) => n,
+        None => {
+            if value.is_number() {
+                return Err(ToolError::invalid(field, "must be a whole number in range"));
+            }
+            return Err(ToolError::invalid(field, "must be an integer"));
+        }
+    };
+    if let Some(min) = integer_member(schema, "minimum") {
+        if n < min {
+            return Err(ToolError::invalid(field, &format!("must be at least {min}")));
+        }
+    }
+    if let Some(max) = integer_member(schema, "maximum") {
+        if n > max {
+            return Err(ToolError::invalid(field, &format!("must be at most {max}")));
+        }
+    }
+    Ok(Value::from(n))
+}
+
+/// The member `key` of a schema when it is an `i64`.
+#[total]
+fn integer_member(schema: &Map, key: &str) -> Option<i64> {
+    match schema.get(key) {
+        Some(value) => value.as_i64(),
+        None => None,
+    }
+}
+
+/// The member `key` of a schema as a float, when it is a number.
+#[total]
+fn float_member(schema: &Map, key: &str) -> Option<f64> {
+    match schema.get(key) {
+        Some(value) => value.as_f64(),
+        None => None,
+    }
+}
+
+/// A number against `minimum` and `maximum`.
+#[total]
+fn walk_number(schema: &Map, value: &Value, field: &str) -> Result<Value, ToolError> {
+    let n = match value.as_f64() {
+        Some(n) => n,
+        None => return Err(ToolError::invalid(field, "must be a number")),
+    };
+    if let Some(min) = float_member(schema, "minimum") {
+        if n < min {
+            return Err(ToolError::invalid(field, &format!("must be at least {min}")));
+        }
+    }
+    if let Some(max) = float_member(schema, "maximum") {
+        if n > max {
+            return Err(ToolError::invalid(field, &format!("must be at most {max}")));
+        }
+    }
+    Ok(value.clone())
+}
+
+/// An array's length against `minItems` and `maxItems`.
+#[total]
+fn count_items(schema: &Map, len: usize, field: &str) -> Result<(), ToolError> {
+    let count = len as u64;
+    if let Some(min) = limit(schema, "minItems") {
+        if count < min {
+            return Err(ToolError::invalid(field, &format!("must have at least {min} item(s)")));
+        }
+    }
+    if let Some(max) = limit(schema, "maxItems") {
+        if count > max {
+            return Err(ToolError::invalid(field, &format!("must have at most {max} item(s), and has {count}")));
+        }
+    }
+    Ok(())
+}
+
+/// The error for a key of a closed object that is not a property: it lists the
+/// properties in byte order.
+#[total]
+fn unknown_parameter(path: &str, key: &str, properties: &Map) -> ToolError {
+    let mut known: Vec<&str> = Vec::with_capacity(properties.len());
+    for name in properties.keys() {
+        known.push(name.as_str());
+    }
+    known.sort_unstable();
+    let mut listed = String::new();
+    let mut first = true;
+    for name in known.as_slice() {
+        if !first {
+            listed.push_str(", ");
+        }
+        listed.push_str(name);
+        first = false;
+    }
+    ToolError::invalid(
+        child_path(path, key).as_str(),
+        &format!("is not a known parameter; the parameters are: {listed}"),
+    )
+}
+
+/// The walked value against `enum`.
+#[total]
+fn check_enum(schema: &Map, out: &Value, field: &str) -> Result<(), ToolError> {
+    let allowed = match array_member(schema, "enum") {
+        Some(allowed) => allowed,
+        None => return Ok(()),
+    };
+    for value in allowed {
+        if value.equals(out) {
+            return Ok(());
+        }
+    }
+    let mut listed = String::new();
+    let mut first = true;
+    for value in allowed {
+        if !first {
+            listed.push_str(", ");
+        }
+        exo_json_rt::write_compact(&mut listed, value);
+        first = false;
+    }
+    Err(ToolError::invalid(field, &format!("must be one of {listed}")))
+}
+
+/// A pattern, compiled. The error says which pattern; unlike the twin's, it does not
+/// add the regex error's own text, whose `Display` is Rust-dialect code in
+/// `exo_regex_rt` that total code can't call (NOTES.md).
+#[total]
 fn compile(pattern: &str) -> Result<Regex, ToolError> {
     match Regex::new(pattern) {
         Ok(regex) => Ok(regex),
-        Err(e) => Err(internal(format!("schema pattern {pattern:?} does not compile: {e}"))),
+        Err(_) => Err(internal(format!("schema pattern {pattern:?} does not compile"))),
     }
 }
 
 /// Replaces every `{"$ref": "#/$defs/X", ...}` with a copy of definition `X`. Keys that
 /// stand beside the `$ref` (a more specific `description`, for example) win over the
 /// definition's.
+#[total]
 pub fn inline_refs(value: &Value, defs: &Map, depth: usize) -> Result<Value, ToolError> {
     if depth > MAX_SCHEMA_DEPTH {
-        return Err(internal("tools-v2.json: $defs refer to each other in a loop".to_string()));
+        return Err(internal(String::from("tools-v2.json: $defs refer to each other in a loop")));
     }
-    Ok(match value {
+    match value {
         Value::Object(map) => {
             let mut out = Map::new();
             if let Some(reference) = map.get("$ref") {
-                let Some(name) = reference.as_str().and_then(|r| r.strip_prefix("#/$defs/")) else {
-                    return Err(internal(format!("tools-v2.json: unsupported $ref {reference}")));
+                let name = match reference.as_str() {
+                    Some(text) => text.strip_prefix("#/$defs/"),
+                    None => None,
                 };
-                let Some(def) = defs.get(name) else {
-                    return Err(internal(format!("tools-v2.json: no definition {name}")));
+                let name = match name {
+                    Some(name) => name,
+                    None => {
+                        return Err(internal(format!(
+                            "tools-v2.json: unsupported $ref {}",
+                            exo_json_rt::to_string(reference)
+                        )));
+                    }
                 };
-                if let Value::Object(inlined) = inline_refs(def, defs, depth.saturating_add(1))? {
-                    out = inlined;
+                let def = match defs.get(name) {
+                    Some(def) => def,
+                    None => return Err(internal(format!("tools-v2.json: no definition {name}"))),
+                };
+                match inline_refs(def, defs, depth + 1)? {
+                    Value::Object(inlined) => out = inlined,
+                    _ => {}
                 }
             }
-            for (key, child) in map.entries() {
+            for (key, child) in map.iter() {
                 if key != "$ref" {
-                    out.insert(key.clone(), inline_refs(child, defs, depth.saturating_add(1))?);
+                    let _old = out.insert(key, inline_refs(child, defs, depth + 1)?);
                 }
             }
-            Value::Object(out)
+            Ok(Value::Object(out))
         }
         Value::Array(items) => {
             let mut out = Vec::with_capacity(items.len());
-            for item in items {
-                out.push(inline_refs(item, defs, depth.saturating_add(1))?);
+            for item in items.as_slice() {
+                out.push(inline_refs(item, defs, depth + 1)?);
             }
-            Value::Array(out)
+            Ok(Value::Array(out))
         }
-        other => other.clone(),
-    })
+        other => Ok(other.clone()),
+    }
 }
 
 /// Keywords the validator enforces that a client does not need in order to make a right
 /// call, each with the one value the contract files give it. [`served`] leaves them out
 /// of what `tools/list` announces; validation still reads them.
+#[total]
 fn validation_only(key: &str, value: &Value) -> bool {
     match key {
-        "additionalProperties" => value == &Value::Bool(false),
-        "uniqueItems" => value == &Value::Bool(true),
-        "minLength" | "minItems" | "minProperties" => value.as_u64() == Some(1),
+        "additionalProperties" => match value.as_bool() {
+            Some(flag) => !flag,
+            None => false,
+        },
+        "uniqueItems" => match value.as_bool() {
+            Some(flag) => flag,
+            None => false,
+        },
+        "minLength" | "minItems" | "minProperties" => match value.as_u64() {
+            Some(n) => n == 1,
+            None => false,
+        },
         _ => false,
     }
 }
@@ -469,49 +721,59 @@ fn validation_only(key: &str, value: &Value) -> bool {
 /// validation-only keywords. Every property, type, enum, pattern, bound, `required`
 /// list, `default` and description stays, and `maxItems` or a `minLength` other than 1
 /// stays too.
+#[total]
 pub fn served(schema: &Value) -> Value {
     served_at(schema, 0)
 }
 
+#[total]
 fn served_at(schema: &Value, depth: usize) -> Value {
-    let Value::Object(map) = schema else {
-        return schema.clone();
+    let map = match schema {
+        Value::Object(map) => map,
+        _ => return schema.clone(),
     };
     if depth > MAX_SCHEMA_DEPTH {
         return schema.clone();
     }
     let mut out = Map::new();
-    for (key, value) in map.entries() {
+    for (key, value) in map.iter() {
         if validation_only(key, value) {
             continue;
         }
-        let value = match (key.as_str(), value) {
-            ("items", _) => served_at(value, depth.saturating_add(1)),
+        let value = if key == "items" {
+            served_at(value, depth + 1)
+        } else if key == "properties" {
             // `properties` maps names, not keywords: a property may be called anything.
-            ("properties", Value::Object(properties)) => {
-                let mut children = Map::new();
-                for (name, child) in properties.entries() {
-                    children.insert(name.clone(), served_at(child, depth.saturating_add(1)));
+            match value {
+                Value::Object(properties) => {
+                    let mut children = Map::new();
+                    for (name, child) in properties.iter() {
+                        let _old = children.insert(name, served_at(child, depth + 1));
+                    }
+                    Value::Object(children)
                 }
-                Value::Object(children)
+                _ => value.clone(),
             }
-            _ => value.clone(),
+        } else {
+            value.clone()
         };
-        out.insert(key.clone(), value);
+        let _old = out.insert(key, value);
     }
     Value::Object(out)
 }
 
 /// One tool as rmcp's `Tool` prints: `name`, `description`, `inputSchema`, then
 /// `annotations` with the hints in rmcp's order.
+#[total]
 fn announced(def: &ToolDef) -> Result<Value, ToolError> {
     let mut tool = ObjectBuilder::new()
         .field("name", def.name.as_str())
         .field("description", def.description.as_str())
         .field("inputSchema", served(&def.input_schema));
     if !def.annotations.is_null() {
-        let Some(given) = def.annotations.as_object() else {
-            return Err(internal(format!("the annotations of {} are not an object", def.name)));
+        let given = match def.annotations.as_object() {
+            Some(given) => given,
+            None => return Err(internal(format!("the annotations of {} are not an object", def.name))),
         };
         let mut hints = Map::new();
         if let Some(title) = given.get("title") {
@@ -519,14 +781,15 @@ fn announced(def: &ToolDef) -> Result<Value, ToolError> {
                 if !title.is_string() {
                     return Err(internal(format!("the title of {} is not a string", def.name)));
                 }
-                hints.insert("title", title.clone());
+                let _old = hints.insert("title", title.clone());
             }
         }
         for key in ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"] {
             match given.get(key) {
-                None | Some(Value::Null) => {}
+                None => {}
+                Some(Value::Null) => {}
                 Some(Value::Bool(hint)) => {
-                    hints.insert(key, *hint);
+                    let _old = hints.insert(key, *hint);
                 }
                 Some(_) => return Err(internal(format!("{key} of {} is not true or false", def.name))),
             }
@@ -561,9 +824,10 @@ const ANNOTATIONS: [&str; 4] = ["description", "default", "title", "$comment"];
 
 const TYPES: [&str; 6] = ["string", "integer", "number", "boolean", "array", "object"];
 
+#[total]
 fn child_path(parent: &str, key: &str) -> String {
     if parent.is_empty() {
-        return key.to_string();
+        return String::from(key);
     }
     let mut path = String::with_capacity(parent.len().saturating_add(key.len()).saturating_add(1));
     path.push_str(parent);
@@ -573,60 +837,57 @@ fn child_path(parent: &str, key: &str) -> String {
 }
 
 /// A JSON number as an integer: an integer literal, or a float with no fraction that a
-/// double holds exactly.
+/// double holds exactly (at most 2^53 in size).
+#[total]
 fn as_integer(value: &Value) -> Option<i64> {
-    const EXACT: f64 = 9_007_199_254_740_992.0; // 2^53
-    let number = value.as_number()?;
+    let number = match value.as_number() {
+        Some(number) => number,
+        None => return None,
+    };
     if let Some(i) = number.as_i64() {
         return Some(i);
     }
     if number.is_u64() {
         return None; // over i64::MAX
     }
-    let f = number.as_f64();
-    if f.fract() == 0.0 && f.abs() <= EXACT { Some(f as i64) } else { None }
+    crate::jsonrpc::whole_float(number.as_f64().to_bits(), true)
 }
 
 /// The JSON text of `value` with the keys of every object sorted: equal values give the
 /// same text.
+#[total]
 pub fn canonical_json(value: &Value) -> String {
     let mut sorted = value.clone();
     sorted.sort_all_keys();
-    exo_json::to_string(&sorted)
+    exo_json_rt::to_string(&sorted)
 }
 
-/// The first item of `items` that an earlier item equals.
+/// The first item of `items`, in the order written, that an earlier item equals.
+#[total]
 fn first_repeat(items: &[Value]) -> Option<&Value> {
-    let mut seen: Vec<String> = Vec::with_capacity(items.len());
+    let mut order: Vec<(String, usize)> = Vec::with_capacity(items.len());
+    let mut index = 0usize;
     for item in items {
-        seen.push(canonical_json(item));
+        order.push((canonical_json(item), index));
+        index = index.saturating_add(1);
     }
-    let mut order: Vec<usize> = Vec::with_capacity(seen.len());
-    for i in 0..seen.len() {
-        order.push(i);
-    }
-    order.sort_by(|a, b| match (seen.get(*a), seen.get(*b)) {
-        (Some(x), Some(y)) => match x.cmp(y) {
-            std::cmp::Ordering::Equal => a.cmp(b),
-            other => other,
-        },
-        _ => std::cmp::Ordering::Equal,
-    });
-    // Equal texts are now neighbours, in the order written. The reference reports the
-    // first item, in the order written, that an earlier item equals.
+    // By text, then by place: equal texts are now neighbours, in the order written.
+    order.sort_unstable();
     let mut best: Option<usize> = None;
-    let mut i = 1usize;
-    while i < order.len() {
-        if let (Some(prev), Some(this)) = (order.get(i.saturating_sub(1)), order.get(i)) {
-            if seen.get(*prev) == seen.get(*this) {
-                let earlier = match best {
-                    Some(found) => found.min(*this),
-                    None => *this,
-                };
-                best = Some(earlier);
-            }
+    let mut previous: Option<&str> = None;
+    for entry in order.as_slice() {
+        let text = entry.0.as_str();
+        let same = match previous {
+            Some(before) => before == text,
+            None => false,
+        };
+        if same {
+            best = match best {
+                Some(found) => Some(if found < entry.1 { found } else { entry.1 }),
+                None => Some(entry.1),
+            };
         }
-        i = i.saturating_add(1);
+        previous = Some(text);
     }
     match best {
         Some(index) => items.get(index),

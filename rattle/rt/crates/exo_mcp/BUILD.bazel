@@ -8,15 +8,17 @@ rattle_library(
     const_eval = True,
     deps = [
         "@rattle//library/std",
-        "//rust/crates/exo_access",
-        "//rust/crates/exo_http",
-        "//rust/crates/exo_json",
-        "//rust/crates/exo_regex",
-        # Decoding and the opening decision read exo_json_rt values, so they can be
-        # total. The tools and the schema still use the twin's values.
+        "//rt/crates/exo_access:exo_access_rt",
         "//rt/crates/exo_json:exo_json_rt",
+        "//rt/crates/exo_regex:exo_regex_rt",
+        # The HTTP transport (http.rt, http_checks.rt) is still the twin's, in the Rust
+        # dialect, on the twin's server.
+        "//rust/crates/exo_http",
     ],
+    # The differential tests compare with the Rust twin, and build its inputs.
     test_deps = [
+        "//rust/crates/exo_access",
+        "//rust/crates/exo_json",
         "//rust/crates/exo_mcp",
     ],
     visibility = ["//visibility:public"],

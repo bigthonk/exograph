@@ -1,0 +1,152 @@
+#![dialect(Rust)]
+
+//! `Debug` and `PartialEq` for the types that hold `exo_json_rt` values, which have
+//! neither (they have `Display` and `Value::equals`). Written out by hand, in the Rust
+//! dialect, for the tests' `assert_eq!` and `{:?}`: nothing in the library calls them.
+//! Values print as their compact JSON and compare as `Value::equals` does.
+
+use std::fmt;
+
+use exo_json_rt::{Map, Value};
+
+use crate::error::ToolError;
+use crate::jsonrpc::{Incoming, Notification, Request};
+use crate::reply::{Outgoing, RpcError};
+use crate::schema::{Catalog, ToolDef};
+use crate::session::Step;
+
+fn json(map: &Map) -> String {
+    exo_json_rt::to_string(&Value::Object(map.clone()))
+}
+
+fn same_map(a: &Map, b: &Map) -> bool {
+    a.equals(b)
+}
+
+fn same_option(a: &Option<Value>, b: &Option<Value>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => a.equals(b),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+impl fmt::Debug for Request {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let params = match &self.params {
+            Some(params) => json(params),
+            None => "None".to_string(),
+        };
+        write!(
+            f,
+            "Request {{ id: {:?}, method: {:?}, params: {}, meta: {}, repeated: {:?} }}",
+            self.id,
+            self.method,
+            params,
+            json(&self.meta),
+            self.repeated
+        )
+    }
+}
+
+impl fmt::Debug for Notification {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let params = match &self.params {
+            Some(params) => json(params),
+            None => "None".to_string(),
+        };
+        write!(f, "Notification {{ method: {:?}, params: {}, meta: {} }}", self.method, params, json(&self.meta))
+    }
+}
+
+impl fmt::Debug for Incoming {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Incoming::Request(request) => write!(f, "Request({request:?})"),
+            Incoming::Notification(note) => write!(f, "Notification({note:?})"),
+            Incoming::Response { id } => write!(f, "Response {{ id: {id:?} }}"),
+            Incoming::Error { id } => write!(f, "Error {{ id: {id:?} }}"),
+        }
+    }
+}
+
+impl fmt::Debug for ToolError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "ToolError {{ code: {:?}, message: {:?}, extra: {} }}", self.code, self.message, json(&self.extra))
+    }
+}
+
+impl PartialEq for ToolError {
+    fn eq(&self, other: &ToolError) -> bool {
+        self.code == other.code && self.message == other.message && same_map(&self.extra, &other.extra)
+    }
+}
+
+impl fmt::Debug for ToolDef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "ToolDef {{ name: {:?}, description: {:?}, annotations: {}, input_schema: {} }}",
+            self.name, self.description, self.annotations, self.input_schema
+        )
+    }
+}
+
+impl PartialEq for ToolDef {
+    fn eq(&self, other: &ToolDef) -> bool {
+        self.name == other.name
+            && self.description == other.description
+            && self.annotations.equals(&other.annotations)
+            && self.input_schema.equals(&other.input_schema)
+    }
+}
+
+impl fmt::Debug for Catalog {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Catalog {{ defs: {:?} }}", self.defs())
+    }
+}
+
+impl fmt::Debug for RpcError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let data = match &self.data {
+            Some(data) => data.to_string(),
+            None => "None".to_string(),
+        };
+        write!(f, "RpcError {{ code: {}, message: {:?}, data: {} }}", self.code, self.message, data)
+    }
+}
+
+impl PartialEq for RpcError {
+    fn eq(&self, other: &RpcError) -> bool {
+        self.code == other.code && self.message == other.message && same_option(&self.data, &other.data)
+    }
+}
+
+impl fmt::Debug for Outgoing {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.to_json())
+    }
+}
+
+impl PartialEq for Outgoing {
+    fn eq(&self, other: &Outgoing) -> bool {
+        match (self, other) {
+            (Outgoing::Result { id: a, result: x }, Outgoing::Result { id: b, result: y }) => a == b && x.equals(y),
+            (Outgoing::Error { id: a, error: x }, Outgoing::Error { id: b, error: y }) => a == b && x == y,
+            _ => false,
+        }
+    }
+}
+
+impl fmt::Debug for Step {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Step {{ state: {:?}, out: {:?}, fatal: {:?} }}", self.state, self.out, self.fatal)
+    }
+}
+
+impl PartialEq for Step {
+    fn eq(&self, other: &Step) -> bool {
+        self.state == other.state && self.out == other.out && self.fatal == other.fatal
+    }
+}
