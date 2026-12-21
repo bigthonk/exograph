@@ -1,0 +1,209 @@
+-- Why `parse_rfc3339` reads back what `format_rfc3339` writes for the years 0 to 9999.
+--
+-- The writer: `civil_from_days` gives a date whose day count is the time's day
+-- (`round_trip`), and the date is real. Were its day past the end of its month, the
+-- same day count would be that of a real date in the next month, and `inverse` would
+-- have returned that one instead. The second of the day is the Euclidean remainder.
+--
+-- The reader: the stamp's bytes are fixed digits and marks, so each `two_digits` reads
+-- its part back, the zone is `Z`, and `days_from_civil` is the calendar.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Time ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, ℕ, ℤ, pos, cond, eqb, leb, true, false, inl, inr, refl, [], ◌∷◌, ◌++◌,
+    ◌≡◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌≤ℤ◌, ◌<ℤ◌, ◌+ℤ◌, ◌-ℤ◌, ◌*ℤ◌, ◌⊎◌
+from RattleIntegers.Integer use positive_part, ◌/ℤ◌, ◌%ℤ◌
+from Rattle.exo_access_rt.specs.Time use
+    march_year, era_of, march_month, day_of_year, day_of_era, days_from_civil, is_leap, days_in_month,
+    real_date, small_year, digit_value, two_of, two_at, two, four, stamp, Stamp
+from Rattle.exo_access_rt.crate.proofs.Calendar use bool-cases, yoe_of, yoe-range, leap-era
+from native.List use get_elem?, length
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.core.specs.Lemmas.Numbers.Integers.Signed use div_euclid_is, rem_euclid_is
+from Rattle.exo_access_rt.crate.needs use
+    time-format_rfc3339-returns-then-y-le-clause-text-goal, time-parse_rfc3339-returns-clause-round_trip-goal,
+    time-rfc3339_round_trip-returns-goal, time-digit_at-returns-clause-digit-goal,
+    time-two_digits-returns-in_err-checked_add-clause-digits-goal
+from native.List use get_elem?-eq-none
+from RattleGenerated.Prelude use ltb
+
+-- ---- The digits of a stamp
+
+pub digit : (k : ℕ) → k < 10 → digit_value (Some (48 + k)) ≡ Some k
+digit k lt = grind (lt)
+
+-- Two digits read back as the last two digits of the number.
+pub two-read : (n : ℕ) → two_of (digit_value (Some (48 + n / 10 % 10))) (digit_value (Some (48 + n % 10))) ≡ Some (n % 100)
+two-read n =
+  let a = digit (n / 10 % 10) (omega) in
+  let b = digit (n % 10) (omega) in
+  grind (a, b)
+
+-- What `parse_rfc3339` reads from a stamp, part by part.
+pub stamp-reads : (y m d s : ℕ) → y < 10000 → m < 100 → d < 100 → s < 86400 →
+  (length (stamp y m d s) ≡ 20) × (get_elem? (stamp y m d s) 19 ≡ Some 90)
+    × (two_at (stamp y m d s) 0 ≡ Some (y / 100)) × (two_at (stamp y m d s) 2 ≡ Some (y % 100))
+    × (two_at (stamp y m d s) 5 ≡ Some m) × (two_at (stamp y m d s) 8 ≡ Some d)
+    × (two_at (stamp y m d s) 11 ≡ Some (s / 3600)) × (two_at (stamp y m d s) 14 ≡ Some (s % 3600 / 60))
+    × (two_at (stamp y m d s) 17 ≡ Some (s % 60))
+stamp-reads y m d s yl ml dl sl =
+  let century : y / 100 / 10 ≡ y / 1000 = omega in
+  ( refl
+  , refl
+  , grind (two-read (y / 100), century, yl)
+  , two-read y
+  , grind (two-read m, ml)
+  , grind (two-read d, dl)
+  , grind (two-read (s / 3600), sl)
+  , grind (two-read (s % 3600 / 60), sl)
+  , grind (two-read (s % 60)) )
+
+-- ---- The days of a date, a month on
+
+-- The days before a March year's first day, from 0000-03-01 (era 0, year 0).
+abbrev pub before : ℤ → ℤ
+before y = era_of y *ℤ pos 146097 +ℤ day_of_era (yoe_of y) (pos 0)
+
+pub dfc-split : (y : ℤ) (m d : ℕ) → days_from_civil y m d ≡ before (march_year y m) +ℤ day_of_year m d -ℤ pos 719468
+dfc-split y m d = grind
+
+-- A March year from 0 on has 365 days, or 366 when the February it ends with has a 29th.
+pub before-step : (y : ℤ) → pos 0 ≤ℤ y → before y ≡ before (y -ℤ pos 1) +ℤ cond (is_leap y) (pos 366) (pos 365)
+before-step y lo =
+  let r = yoe-range y in
+  grind (lo, r)
+
+-- The first days of the next month are the days past the end of this one.
+pub next-month : (y : ℤ) (m e : ℕ) → pos 0 ≤ℤ y → 1 ≤ m → m ≤ 11
+  → days_from_civil y (m + 1) e ≡ days_from_civil y m (e + days_in_month y m)
+next-month y m e lo ml mh =
+  let a = dfc-split y (m + 1) e in
+  let b = dfc-split y m (e + days_in_month y m) in
+  elim (bool-cases (eqb m 2)) [
+      inl feb ↦
+        let step = before-step y lo in
+        grind (feb, a, b, step)
+    | inr other ↦ grind (other, a, b, ml, mh)
+    ]
+
+-- A date that `civil_from_days` returns is real: see the top of this file.
+pub civil-real : (y : ℤ) (m d : ℕ) → pos 0 ≤ℤ y → y ≤ℤ pos 9999 → 1 ≤ m → m ≤ 12 → 1 ≤ d → d ≤ 31
+  → ((y2 : ℤ) (m2 d2 : ℕ) → small_year y2 → real_date y2 m2 d2 → days_from_civil y m d ≡ days_from_civil y2 m2 d2
+       → (y ≡ y2) × (m ≡ m2) × (d ≡ d2))
+  → real_date y m d
+civil-real y m d lo hi ml mh dl dh inv =
+  elim (bool-cases (leb d (days_in_month y m))) [
+      inl fits ↦ grind (ml, mh, dl, fits)
+    | inr past ↦
+        let early : m ≤ 11 = grind (past, mh, dh) in
+        let e = d - days_in_month y m in
+        let sum : e + days_in_month y m ≡ d = grind (past) in
+        let same = next-month y m e lo ml early in
+        let real : real_date y (m + 1) e = grind (past, early, ml, dh) in
+        let back = inv y (m + 1) e (grind (lo, hi)) real (ap (λ k. days_from_civil y m k) (sym sum) ∙ sym same) in
+        absurd (omega (back.1))
+    ]
+
+-- ---- The answers
+
+-- A byte that is there is before the end.
+pub inside : (xs : List ℕ) (i v : ℕ) → get_elem? xs i ≡ Some v → i < length xs
+inside xs i v at = elim (bool-cases (ltb i (length xs))) [
+    inl lt ↦ grind (lt)
+  | inr ge ↦ absurd (grind (at, get_elem?-eq-none xs {n = i} (grind (ge))))
+  ]
+
+-- Only a byte that is there has a digit value.
+pub digit-some : (o : Option ℕ) (f : ℕ) → digit_value o ≡ Some f → (c : ℕ) × (o ≡ Some c)
+digit-some None f e = absurd (grind (e))
+digit-some (Some c) f e = (c, refl)
+
+pub time-digit_at-returns-clause-digit {𝓁} : time-digit_at-returns-clause-digit-goal {𝓁}
+time-digit_at-returns-clause-digit known =
+  elim known.match-get.branch [
+      inl way ↦
+        let g : get_elem? known.args.bytes.now known.args.at ≡ Some way.in-Some.field-0.now =
+          grind (known.get.ensures.value, way.in-Some.is) in
+        elim way.after-if-b-ge48.branch [
+            inl w ↦ grind (g, w.if-b-ge48.is, w.if-b-le57.is, w.value-is, way.value-is)
+          | inr w ↦ elim w.not-then-b-ge48.branch [
+                inl v ↦ grind (g, v.if-b-ge48.is, w.value-is, way.value-is)
+              | inr v ↦ grind (g, v.if-b-ge48.is, v.if-b-le57.is, w.value-is, way.value-is)
+              ]
+          ]
+    | inr way ↦
+        let past : length known.args.bytes.now ≤ known.args.at = grind (known.get.ensures.value, way.in-None.is) in
+        grind (get_elem?-eq-none known.args.bytes.now {n = known.args.at} past, way.value-is)
+    ]
+
+-- `at + 1` overflows only past the end, where the first digit is not.
+pub time-two_digits-returns-in_err-checked_add-clause-digits {𝓁} : time-two_digits-returns-in_err-checked_add-clause-digits-goal {𝓁}
+time-two_digits-returns-in_err-checked_add-clause-digits known =
+  let dv : digit_value (get_elem? known.args.bytes.now known.args.at) ≡ Some known.in_ok-high.field-0 =
+    sym known.digit_at-high.ensures.digit ∙ known.in_ok-high.is in
+  let c = digit-some (get_elem? known.args.bytes.now known.args.at) known.in_ok-high.field-0 dv in
+  let lt = inside known.args.bytes.now known.args.at c.0 c.1 in
+  absurd (grind (lt, known.checked_add.ensures.value, known.in_err-checked_add.is, known.ranges.bytes-length,
+    known.wide_words.address_space, known.target-width))
+
+pub time-format_rfc3339-returns-then-y-le-clause-text {𝓁} : time-format_rfc3339-returns-then-y-le-clause-text-goal {𝓁}
+time-format_rfc3339-returns-then-y-le-clause-text known iny =
+  let c = known.civil_from_days-y.ensures in
+  let r = known.civil_from_days-y.result in
+  let lo = known.if-y.is in
+  let hi = known.if-y-le.is in
+  let real = civil-real r.0 r.1 r.2 lo hi c.value.0 c.value.1 c.value.2 c.value.3
+      (λ y2 m2 d2 sm re eq. c.inverse y2 m2 d2 sm re (sym c.round_trip ∙ eq)) in
+  let pp : pos (positive_part r.0) ≡ r.0 = grind (lo) in
+  let secs = known.rem_euclid-secs.result in
+  let nz : ¬ (pos 86400 ≡ pos 0) = grind in
+  let q = div_euclid_is known.args.unix (pos 86400) nz in
+  let m = rem_euclid_is known.args.unix (pos 86400) nz in
+  let sp : pos (positive_part secs) ≡ secs = grind (known.rem_euclid-secs.ensures.value, m) in
+  ( positive_part r.0, r.1, r.2, positive_part secs
+  , subst (λ v. real_date v r.1 r.2) (sym pp) real
+  , grind (hi, pp)
+  , grind (known.rem_euclid-secs.ensures.value, m, sp)
+  , grind (known.div_euclid-days.ensures.value, known.rem_euclid-secs.ensures.value, q, m, pp, sp, c.round_trip)
+  , known.stamp.ensures.value )
+
+pub time-parse_rfc3339-returns-clause-round_trip {𝓁} : time-parse_rfc3339-returns-clause-round_trip-goal {𝓁}
+time-parse_rfc3339-returns-clause-round_trip known t st =
+  let y = st.0 in
+  let m = st.1 in
+  let d = st.2 in
+  let s = st.3 in
+  let real = st.4 in
+  let r = stamp-reads y m d s st.5 (grind (real)) (grind (real)) st.6 in
+  let b : known.as_bytes-b.result.now ≡ stamp y m d s = known.as_bytes-b.ensures.same ∙ st.8 in
+  let at = λ (i : ℕ). ap (λ l. two_at l i) b in
+  let century : known.in-Some.field-0 ≡ y / 100 =
+    grind (sym known.in-Some.is ∙ known.two_digits.ensures.digits ∙ at 0 ∙ r.2) in
+  let years : known.in-Some-2.field-0 ≡ y % 100 =
+    grind (sym known.in-Some-2.is ∙ known.two_digits-2.ensures.digits ∙ at 2 ∙ r.3) in
+  let month : known.in-Some-3.field-0 ≡ m =
+    grind (sym known.in-Some-3.is ∙ known.two_digits-3.ensures.digits ∙ at 5 ∙ r.4) in
+  let day : known.in-Some-4.field-0 ≡ d =
+    grind (sym known.in-Some-4.is ∙ known.two_digits-4.ensures.digits ∙ at 8 ∙ r.5) in
+  let hour : known.in-Some-5.field-0 ≡ s / 3600 =
+    grind (sym known.in-Some-5.is ∙ known.two_digits-5.ensures.digits ∙ at 11 ∙ r.6) in
+  let minute : known.in-Some-6.field-0 ≡ s % 3600 / 60 =
+    grind (sym known.in-Some-6.is ∙ known.two_digits-6.ensures.digits ∙ at 14 ∙ r.7) in
+  let second : known.in-Some-7.field-0 ≡ s % 60 =
+    grind (sym known.in-Some-7.is ∙ known.two_digits-7.ensures.digits ∙ at 17 ∙ r.8) in
+  let utc = known.zone_offset.ensures.utc (ap length b ∙ r.0) (ap (λ l. get_elem? l 19) b ∙ r.1) in
+  let offset : known.in-Some-zone_offset.field-0 ≡ pos 0 = grind (sym known.in-Some-zone_offset.is ∙ utc) in
+  let year : known.year.result ≡ y = grind (known.year.is, century, years) in
+  let secs : known.in-Some-5.field-0 * 3600 + known.in-Some-6.field-0 * 60 + known.in-Some-7.field-0 ≡ s =
+    grind (hour, minute, second, st.6) in
+  let days : known.days_from_civil-days.result ≡ days_from_civil (pos y) m d =
+    known.days_from_civil-days.ensures.calendar ∙ grind (year, month, day) in
+  grind (offset, secs, days, st.7)
+
+pub time-rfc3339_round_trip-returns {𝓁} : time-rfc3339_round_trip-returns-goal {𝓁}
+time-rfc3339_round_trip-returns known =
+  let st = known.format_rfc3339.ensures.text known.requires in
+  let same : known.format_rfc3339.result ≡ known.deref.result.now = grind (known.deref.ensures.value) in
+  known.parse_rfc3339.ensures.round_trip known.args.unix (subst (λ l. Stamp known.args.unix l) same st)

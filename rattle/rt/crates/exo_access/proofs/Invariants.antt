@@ -3,7 +3,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.exo_access_rt.crate.given use
     token-all_lower_hex-given, stored-skip_space-given, stored-uint-given,
-    stored-string-given, stored-read_fields-given, time-parse_rfc3339-given, credential-list_all-given,
+    stored-string-given, stored-read_fields-given, time-zone_offset-given, credential-list_all-given,
     store-impl-MemStore-plant-given, store-impl-MemStore-find-given, credential-line_top-given, credential-state-given, credential-find-given,
     identity-copy_all-given, identity-impl-Chain-new-given, org-agent_in-given, org-contains-given, org-person_in-given,
     reach-add_owned_agents-given, reach-all_in-given, reach-check_all-given, reach-base-given, reach-holds-given,
@@ -156,11 +156,9 @@ stored-read_fields = record {
   keys-measure = λ now. length now.b - now.at;
 }
 
-abbrev pub time-parse_rfc3339 {𝓁} : time-parse_rfc3339-given {𝓁, _}
-time-parse_rfc3339 = record {
-  loop-at = λ now.
-      (20 ≤ now.at) × (now.at ≤ length now.b.now) × (now.year < 10000) × (1 ≤ now.month) × (now.month ≤ 12)
-      × (1 ≤ now.day) × (now.day ≤ 31) × (now.hour ≤ 23) × (now.minute ≤ 59) × (now.second ≤ 60);
+abbrev pub time-zone_offset {𝓁} : time-zone_offset-given {𝓁, _}
+time-zone_offset = record {
+  loop-at = λ now. (20 ≤ now.at) × (now.at ≤ length now.b.now);
   loop-at-measure = λ now. length now.b - now.at;
 }
 

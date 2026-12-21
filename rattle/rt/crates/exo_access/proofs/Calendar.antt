@@ -1,0 +1,60 @@
+-- Copied from rattle/rt/crates/exo_vault/proofs/Dates.antt, with its calendar.
+--
+-- Why `time::civil_from_days` gives back a real date from its day count: the day count
+-- of a real date splits into an era, a day of that era within 0 to 146,096, a year of
+-- the era within 0 to 399 and a day of that year that the year has, and a month whose
+-- day is one the month arithmetic counts. The helpers' `inverse` clauses then give
+-- each part back.
+
+from RattleGenerated.Prelude use Bool, ℕ, ℤ, false, true, cond, eqb, pos, inl, inr, refl, ◌⊎◌, ◌≡◌, ◌+◌, ◌-◌, ◌≤◌, ◌≤ℤ◌, ◌<ℤ◌, ◌+ℤ◌, ◌-ℤ◌, ◌*ℤ◌
+from Rattle.exo_access_rt.specs.Time use
+    march_year, era_of, march_month, day_of_year, day_of_era, is_leap, days_in_month, real_date,
+    march_year_days, march_month_days
+from RattleIntegers.Integer use eqb_ℤ, ◌%ℤ◌, ◌/ℤ◌
+
+-- The year of the era that holds a March year.
+abbrev pub yoe_of : ℤ → ℤ
+yoe_of y = y -ℤ era_of y *ℤ pos 400
+
+pub yoe-range : (y : ℤ) → (pos 0 ≤ℤ yoe_of y) × (yoe_of y ≤ℤ pos 399)
+yoe-range y = grind
+
+-- Adding whole eras keeps a year a leap year or not.
+pub leap-era : (a e : ℤ) → is_leap (a +ℤ e *ℤ pos 400) ≡ is_leap a
+leap-era a e = grind
+
+-- A month other than February: the day is one the month arithmetic counts, and the day
+-- of the year is at most 336 (January 31).
+pub not-february : (y : ℤ) (m d : ℕ) → real_date y m d → eqb m 2 ≡ false
+  → (d ≤ march_month_days m) × (day_of_year m d ≤ℤ pos 336)
+not-february y m d real other = grind (real, other)
+
+-- February: its 29th comes only in a leap year, the last day of a March year.
+pub february : (y : ℤ) (m d : ℕ) → real_date y m d → eqb m 2 ≡ true
+  → (d ≤ march_month_days m) × (day_of_year m d <ℤ cond (is_leap y) (pos 366) (pos 365))
+february y m d real feb = grind (real, feb)
+
+-- A Bool is one or the other, with the equation kept.
+pub bool-cases : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+bool-cases true = inl refl
+bool-cases false = inr refl
+
+-- What the helpers' `inverse` clauses ask of a real date: a day the month arithmetic
+-- counts, and a day of the March year that the year has.
+pub date-fit : (y : ℤ) (m d : ℕ) → real_date y m d →
+  (d ≤ march_month_days m) × (pos 0 ≤ℤ day_of_year m d)
+    × (day_of_year m d <ℤ march_year_days (yoe_of (march_year y m)))
+date-fit y m d real = elim (bool-cases (eqb m 2)) [
+    inl feb ↦
+      let f = february y m d real feb in
+      let same = leap-era (yoe_of (march_year y m) +ℤ pos 1) (era_of (march_year y m)) in
+      grind (real, feb, f, same)
+  | inr other ↦
+      let f = not-february y m d real other in
+      grind (real, other, f)
+  ]
+
+-- The day of the era of a real date is within an era.
+pub doe-range : (yoe doy : ℤ) → pos 0 ≤ℤ yoe → yoe ≤ℤ pos 399 → pos 0 ≤ℤ doy → doy <ℤ march_year_days yoe
+  → (pos 0 ≤ℤ day_of_era yoe doy) × (day_of_era yoe doy ≤ℤ pos 146096)
+doe-range yoe doy lo hi dlo dhi = grind (lo, hi, dlo, dhi)
