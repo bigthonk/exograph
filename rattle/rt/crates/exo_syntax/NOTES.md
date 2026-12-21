@@ -170,9 +170,10 @@ its functions are unconfined and the tests that call them are `#[unconfined]`.
 
 - `same_limits_as_the_twin`: 3,000 pseudo-random byte strings of up to 64 bytes over 48
   bytes that the functions treat specially (brackets, `/`, `{`, `}`, `%`, white space,
-  bytes of two- and three-byte white space, `0x7F`), plus contents of up to
-  9,000 bytes made to sit at the nesting and line limits, and contents of 4,095 to
-  4,097 bytes with lines of 199 to 201 bytes, for the mean.
+  bytes of two- and three-byte white space, `0x7F`), plus contents of up to 90,000
+  bytes (up to 9,000 repetitions of a piece) made to sit at the nesting and line
+  limits, and contents of 4,095 to 4,097 bytes with lines of 199 to 201 bytes, for the
+  mean.
 - `same_limits_as_the_twin` also compares one line of 4,095 to 4,097 bytes with no
   line end, `\n`, `\r\n` and `\n\n` after it (alone and after a `\r\n` line), and 20
   or 21 lines of 199 to 201 bytes with and without a trailing line end.
@@ -229,8 +230,8 @@ reads. Nothing needed was missing (searched with `grep -RnE 'fn NAME\b'` over
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` but tests) | 1,040 |
-| Tests (`src/tests.rt`) | 551 |
+| Code (`src/*.rt` but tests) | 1,041 |
+| Tests (`src/tests.rt`) | 557 |
 | Specs (`specs/*.antt`) | 372 |
 | Proofs (`proofs/*.antt`) | 292 |
 

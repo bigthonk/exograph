@@ -242,6 +242,8 @@ fn signatures() {
     assert!(signature_text("fn  f(\n  a: u32,\n) -> u32 {") == String::from("fn f( a: u32, ) -> u32"));
     assert!(signature_text("def f(x):") == String::from("def f(x)"));
     assert!(signature_text("") == String::new());
+    assert!(signature_text("  ") == String::new());
+    assert!(signature_text(" \t\n\u{3000} ") == String::new());
     let mut long = Vec::new();
     repeat(&mut long, b"word ", 200);
     let cut = signature_text(text_of(&long));
@@ -480,6 +482,10 @@ fn same_texts_as_the_twin() {
 #[test]
 #[unconfined]
 fn same_long_signatures_as_the_twin() {
+    let blank: [&str; 6] = ["  ", "\t\n", " \u{a0}\u{2028} ", "=", " : ", "a {"];
+    for text in blank {
+        assert!(signature_text(text) == exo_syntax::signature_text(text));
+    }
     let words: [&str; 7] = ["word ", "é", "\u{2028}", "ab\n\n", "…", "😀", "x😀 "];
     for word in words {
         for n in [99usize, 100, 101, 133, 134, 200, 399, 400, 401, 402] {
