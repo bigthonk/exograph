@@ -4,6 +4,17 @@ import { useEffect, useRef, type ReactNode } from 'react';
 let shownBefore = false;
 
 /**
+ * Whether a modal dialog is open (the palette, the keyboard map, a composer), or focus
+ * is in a dialog. The docked trace drawer is not one: a route change moves focus out
+ * of it to the new view's h1, as for any other control (section 7).
+ */
+function overlayHoldsFocus(): boolean {
+  if (document.querySelector('[aria-modal="true"]')) return true;
+  const active = document.activeElement;
+  return active instanceof Element && active.closest('[role="dialog"]') !== null;
+}
+
+/**
  * A view's frame: its one h1 (the sidebar title, and the document's), a line under it,
  * and its content, in a column of at most 1120px padded 24px, 16px below 768px (design
  * spec, section 4). After a route change the h1 takes focus (section 7).
@@ -27,8 +38,9 @@ export function Page({
     document.title = `${title} · Exograph`;
   }, [title]);
   useEffect(() => {
-    // A view that finishes loading must not take focus from an open dialog.
-    if (shownBefore && !document.querySelector('[aria-modal="true"]')) heading.current?.focus();
+    // A view can finish loading after a dialog or overlay has opened, for example a
+    // lazy atlas under Cmd+K. The heading must not take focus back from it.
+    if (shownBefore && !overlayHoldsFocus()) heading.current?.focus();
     shownBefore = true;
   }, []);
   return (

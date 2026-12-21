@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createLiveSource, liveBackendServed, resolveLiveSource } from './source';
 import type { LiveEvent } from './types';
@@ -33,11 +33,23 @@ const NEWER = {
   transport: 'stdio',
 };
 
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
 describe('the live source', () => {
-  it('reads GET /api/trace once that route is in the contract', async () => {
+  it('loads GET /api/trace once that route is in the contract', async () => {
     expect(liveBackendServed({ session: '/api/session' })).toBe(false);
     expect(liveBackendServed({ trace: '/api/trace' })).toBe(true);
-    const fetch = vi.fn<typeof globalThis.fetch>(() => new Promise<Response>(() => undefined));
+    expect(liveBackendServed()).toBe(true);
+    const fetch = vi.fn<typeof globalThis.fetch>(() =>
+      Promise.resolve(
+        new Response(JSON.stringify({ events: [], newest: 'ab-0' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      ),
+    );
     vi.stubGlobal('fetch', fetch);
     const source = resolveLiveSource();
     const controller = new AbortController();
@@ -55,11 +67,10 @@ describe('the live source', () => {
     await vi.waitFor(() => {
       expect(fetch).toHaveBeenCalled();
     });
-    const url = fetch.mock.calls[0]?.[0];
-    const path = typeof url === 'string' ? url : url instanceof URL ? url.href : url?.url;
-    expect(path).toContain('/api/trace');
+    const first = fetch.mock.calls[0]?.[0];
+    const url = typeof first === 'string' ? first : first instanceof URL ? first.href : first?.url;
+    expect(url).toBe('/api/trace?limit=100');
     controller.abort();
-    vi.unstubAllGlobals();
   });
 
   it('loads the trace page oldest first, then continues from the newest cursor', async () => {

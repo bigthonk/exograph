@@ -58,5 +58,49 @@ describe('a trace page', () => {
       getToken: () => 't',
     });
     expect(refused.kind).toBe('refused');
+    if (refused.kind === 'refused') expect(refused.message).toBe('Live connection lost');
+  });
+
+  it('treats a body cut off mid-read as a lost connection, so the drawer retries', async () => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"events": ['));
+        controller.error(new TypeError('network error'));
+      },
+    });
+    const result = await fetchTracePage({
+      fetch: () => Promise.resolve(new Response(body, { status: 200 })),
+      getToken: () => 't',
+    });
+    expect(result.kind).toBe('lost');
+  });
+
+  it('still passes an abort through', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      fetchTracePage({
+        fetch: (_url, init) =>
+          init?.signal?.aborted
+            ? Promise.reject(new DOMException('aborted', 'AbortError'))
+            : Promise.resolve(new Response('{}')),
+        getToken: () => 't',
+        signal: controller.signal,
+      }),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('shows the server sentence for a 403 that has one', async () => {
+    const refused = await fetchTracePage({
+      fetch: () =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify({ error: { code: 'forbidden', message: 'This tab may not watch.' } }),
+            { status: 403, headers: { 'Content-Type': 'application/json' } },
+          ),
+        ),
+      getToken: () => 't',
+    });
+    expect(refused).toEqual({ kind: 'refused', message: 'This tab may not watch.' });
   });
 });

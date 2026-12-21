@@ -170,6 +170,28 @@ describe('every write from the UI', () => {
   });
 });
 
+/** A quoted `model:` literal. A UI write must never send one. */
+function writesModel(text: string): boolean {
+  return /\bmodel:\s*['"`]/.test(text);
+}
+
+/**
+ * The one `model:` literal that is not a write: the search grammar's read-only
+ * `model:` facet. Only that literal is exempt; the rest of the file is still scanned.
+ */
+const SEARCH_FACET = { file: '../search/grammar.ts', literal: "startsWith('model:')" };
+
+/** Files whose source could put a model on a write. */
+function writePathsWithModel(files: Record<string, string>): string[] {
+  return Object.entries(files)
+    .filter(([file, text]) => {
+      if (file.startsWith('../api/')) return false;
+      const scanned = file === SEARCH_FACET.file ? text.replaceAll(SEARCH_FACET.literal, '') : text;
+      return writesModel(scanned);
+    })
+    .map(([file]) => file);
+}
+
 describe('the code that writes', () => {
   const sources = import.meta.glob<string>(
     ['../**/*.ts', '../**/*.tsx', '!../**/*.test.*', '!../**/testing.ts'],
@@ -191,7 +213,28 @@ describe('the code that writes', () => {
     for (const [file, text] of Object.entries(sources)) {
       if (file.startsWith('../api/')) continue;
       expect([file, /provenance:\s*'(inferred|hunch)'/.test(text)]).toEqual([file, false]);
-      expect([file, /(?:^|[^'"\w])model\s*:\s*['"`]/.test(text)]).toEqual([file, false]);
     }
+    expect(writePathsWithModel(sources)).toEqual([]);
+  });
+
+  it('still fails when a write path plants a model', () => {
+    const transport = sources['./transport.ts'];
+    if (transport === undefined) throw new Error('missing write transport');
+    const planted = {
+      ...sources,
+      './transport.ts': `${transport}\nconst leak = { model: 'example/model' };\n`,
+    };
+    expect(writePathsWithModel(planted)).toEqual(['./transport.ts']);
+  });
+
+  it('exempts only the search facet literal, not the rest of the grammar file', () => {
+    const grammar = sources[SEARCH_FACET.file];
+    if (grammar === undefined) throw new Error('missing search grammar');
+    expect(grammar).toContain(SEARCH_FACET.literal);
+    const planted = {
+      ...sources,
+      [SEARCH_FACET.file]: `${grammar}\nconst leak = { model: 'example/model' };\n`,
+    };
+    expect(writePathsWithModel(planted)).toEqual([SEARCH_FACET.file]);
   });
 });
