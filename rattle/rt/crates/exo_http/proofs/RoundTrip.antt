@@ -357,10 +357,10 @@ FieldsOk max (nv ∷ rest) =
   (token nv.0 ≡ true) × (in_lowercase nv.0 ≡ nv.0) × (all field_byte nv.1 ≡ true)
   × (trim_ows nv.1 ≡ nv.1) × (length (field_line_wire nv.0 nv.1) ≤ max) × FieldsOk max rest
 
-as_suc : (k : ℕ) → 1 ≤ k → suc (k - 1) ≡ k
+pub as_suc : (k : ℕ) → 1 ≤ k → suc (k - 1) ≡ k
 as_suc k pos = omega
 
-drop_line : (line z : List ℕ) → drop (length line + 2) (line ++ (13 ∷ (10 ∷ z))) ≡ z
+pub drop_line : (line z : List ℕ) → drop (length line + 2) (line ++ (13 ∷ (10 ∷ z))) ≡ z
 drop_line [] z = refl
 drop_line (x ∷ xs) z =
   let k : length (x ∷ xs) + 2 ≡ suc (length xs + 2) = omega in
@@ -651,7 +651,7 @@ unfolding chunk_size_t
 chunk_size_back n wide = rw (chunk_size_round_trip n wide) refl
 
 -- One step of each body state that a chunked body goes through.
-size_step : (k limit n : ℕ) (lim : parse-Limits-Value) (buf got line : List ℕ) (pos : ℕ)
+pub size_step : (k limit n : ℕ) (lim : parse-Limits-Value) (buf got line : List ℕ) (pos : ℕ)
     → line_of (drop pos buf) max_chunk_line BadChunkSize ≡ Ok (Some line)
     → chunk_size_t line ≡ Ok n → eqb n 0 ≡ false → ltb limit (length got + n) ≡ false
     → body_from (suc k) lim limit Chunked buf pos ChunkSize got
@@ -668,14 +668,14 @@ unfolding body_from
 last_step k limit lim buf got pos read trailer =
   rw (read, chunk_size_back 0 omega, trailer) refl
 
-data_step : (k limit r : ℕ) (lim : parse-Limits-Value) (buf got : List ℕ) (pos : ℕ)
+pub data_step : (k limit r : ℕ) (lim : parse-Limits-Value) (buf got : List ℕ) (pos : ℕ)
     → ltb (length (drop pos buf)) r ≡ false
     → body_from (suc k) lim limit Chunked buf pos (ChunkData r) got
       ≡ body_from k lim limit Chunked buf (pos + r) ChunkEnd (got ++ take r (drop pos buf))
 unfolding body_from
 data_step k limit r lim buf got pos long = rw long refl
 
-end_step : (k limit : ℕ) (lim : parse-Limits-Value) (buf got : List ℕ) (pos : ℕ)
+pub end_step : (k limit : ℕ) (lim : parse-Limits-Value) (buf got : List ℕ) (pos : ℕ)
     → crlf_end (drop pos buf) ≡ 0
     → body_from (suc k) lim limit Chunked buf pos ChunkEnd got
       ≡ body_from k lim limit Chunked buf (pos + 2) ChunkSize got
@@ -687,7 +687,7 @@ drop_all [] z = refl
 drop_all (x ∷ xs) z = drop_all xs z
 
 -- Skipping `a` more bytes of what is left.
-drop_on : (buf : List ℕ) (pos a : ℕ) → drop (pos + a) buf ≡ drop a (drop pos buf)
+pub drop_on : (buf : List ℕ) (pos a : ℕ) → drop (pos + a) buf ≡ drop a (drop pos buf)
 drop_on buf pos a = ap (λ k. drop k buf) (omega) ∙ sym (drop-drop a pos buf)
 
 tail_shape : (c w r : List ℕ) → ((c ++ (13 ∷ (10 ∷ []))) ++ w) ++ r ≡ c ++ (13 ∷ (10 ∷ (w ++ r)))
