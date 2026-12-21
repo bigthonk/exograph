@@ -1,0 +1,1196 @@
+//! Tests: the twin's unit tests (RFC 8448's key schedule, the record layer, message
+//! parsing, ChangeCipherSpec and KeyUpdate handling, and five handshakes recorded
+//! against `openssl s_server` replayed byte for byte), and tests of the state machine.
+//! `differential.rt` runs the twin on the same inputs.
+
+mod rfc8448;
+pub mod vectors;
+
+use super::*;
+use crate::keys::Secret;
+use crate::state::{Check, Event, State, step};
+use crate::wire as hs;
+use vectors::*;
+
+/// 2030-01-01T00:00:00Z, the time of the recordings (the test PKI is valid 2026-2036).
+pub const NOW: i64 = 1893456000;
+
+#[unconfined]
+pub fn unhex(s: &str) -> Vec<u8> {
+    match exo_hash::hex_decode(s) {
+        Some(v) => v,
+        None => panic!("bad hex in a test"),
+    }
+}
+
+/// `s` as 32 bytes.
+#[unconfined]
+pub fn unhex32(s: &str) -> [u8; 32] {
+    let v = unhex(s);
+    assert!(v.len() == 32);
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&v);
+    out
+}
+
+/// The fixed randomness of the recordings (the twin's `examples/record.rs`).
+#[total]
+pub fn entropy() -> Entropy {
+    let mut e = Entropy { random: [0; 32], session_id: [0; 32], key: [0; 32] };
+    for i in 0..32 {
+        let b = i as u8;
+        e.random[i] = b;
+        e.session_id[i] = 0x80 | b;
+        e.key[i] = 0x40 ^ b.wrapping_mul(7);
+    }
+    e
+}
+
+/// A stream that serves `input` at most `chunk` bytes per read and keeps what is
+/// written.
+#[derive(Drop)]
+pub struct Mock {
+    pub input: Vec<u8>,
+    pub at: usize,
+    pub chunk: usize,
+    pub output: Vec<u8>,
+    ghost within: { at ≤ length input },
+}
+
+impl Mock {
+    #[total]
+    pub fn new(input: Vec<u8>, chunk: usize) -> Mock {
+        Mock { input, at: 0, chunk, output: Vec::new() }
+    }
+}
+
+impl Read for Mock {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let left = self.input.len() - self.at;
+        let mut n = buf.len();
+        if self.chunk < n {
+            n = self.chunk;
+        }
+        if left < n {
+            n = left;
+        }
+        let at = self.at;
+        buf[..n].copy_from_slice(&self.input[at..at + n]);
+        self.at = at + n;
+        Ok(n)
+    }
+}
+
+impl Write for Mock {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.output.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The base64 digit for the low six bits of `v`.
+#[total]
+fn b64_digit(v: u32) -> u8 {
+    let i = v % 64;
+    if i < 26 {
+        b'A' + i as u8
+    } else if i < 52 {
+        b'a' + (i - 26) as u8
+    } else if i < 62 {
+        b'0' + (i - 52) as u8
+    } else if i == 62 {
+        b'+'
+    } else {
+        b'/'
+    }
+}
+
+/// Byte `i` of `v`, or 0 past its end.
+#[total]
+fn byte_or_zero(v: &[u8], i: usize) -> u32
+    ensures { result < 256 }
+{
+    match v.get(i) {
+        Some(b) => *b as u32,
+        None => 0,
+    }
+}
+
+#[unconfined]
+fn base64(data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let groups = data.len() / 3 + 1;
+    for g in 0..groups {
+        let i = 3 * g;
+        if i >= data.len() {
+            break;
+        }
+        let left = data.len() - i;
+        let n = byte_or_zero(data, i) * 65536
+            + byte_or_zero(data, i + 1) * 256
+            + byte_or_zero(data, i + 2);
+        out.push(b64_digit(n / 262144));
+        out.push(b64_digit(n / 4096));
+        out.push(if left > 1 { b64_digit(n / 64) } else { b'=' });
+        out.push(if left > 2 { b64_digit(n) } else { b'=' });
+    }
+    out
+}
+
+/// A store that holds the test root.
+#[unconfined]
+pub fn store() -> exo_trust::TrustStore {
+    let mut pem = Vec::new();
+    pem.extend_from_slice(b"-----BEGIN CERTIFICATE-----\n");
+    pem.extend_from_slice(&base64(&unhex(ROOT)));
+    pem.extend_from_slice(b"\n-----END CERTIFICATE-----\n");
+    exo_trust::TrustStore::from_pem(&pem)
+}
+
+/// Replays a recording: the handshake, the request, the whole response and the closes.
+/// Returns what the client wrote and the response, or the first error.
+#[unconfined]
+pub fn replay(
+    server: &[u8],
+    chunk: usize,
+    host: &str,
+    now: i64,
+    e: &Entropy,
+) -> Result<(Vec<u8>, Vec<u8>), TlsError> {
+    let store = store();
+    let alpn = ["http/1.1"];
+    let config = Config { store: &store, alpn: &alpn };
+    let mock = Mock::new(server.to_vec(), chunk);
+    let mut tls = TlsStream::connect_with(mock, host, &config, now, e)?;
+    if let Err(e) = tls.write_all(b"GET / HTTP/1.0\r\n\r\n") {
+        return Err(TlsError::Io(e));
+    }
+    let mut response = Vec::new();
+    let mut buf = [0u8; 1000];
+    loop {
+        match tls.read(&mut buf) {
+            Ok(n) => {
+                if n == 0 {
+                    break;
+                }
+                if n > buf.len() {
+                    panic!("read past the buffer");
+                }
+                response.extend_from_slice(&buf[..n]);
+            }
+            Err(e) => return Err(TlsError::Io(e)),
+        }
+    }
+    if let Err(e) = tls.close() {
+        return Err(TlsError::Io(e));
+    }
+    Ok((tls.get_ref().output.clone(), response))
+}
+
+/// The (offset, length) of each record in a recording.
+#[unconfined]
+pub fn records(data: &[u8]) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < data.len() && data.len() - at >= 5 {
+        let n = (data[at + 3] as usize) * 256 + data[at + 4] as usize;
+        out.push((at, 5 + n));
+        at += 5 + n;
+    }
+    out
+}
+
+/// True when `needle` occurs in `hay`.
+#[unconfined]
+fn contains(hay: &[u8], needle: &[u8]) -> bool {
+    if needle.len() > hay.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i <= hay.len() - needle.len() {
+        if &hay[i..i + needle.len()] == needle {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+#[total]
+fn is_protocol(r: &Result<[u8; 32], Fault>) -> bool {
+    match r {
+        Err(Fault::Protocol(_)) => true,
+        _ => false,
+    }
+}
+
+#[total]
+fn is_unsupported(r: &Result<[u8; 32], Fault>) -> bool {
+    match r {
+        Err(Fault::Unsupported(_)) => true,
+        _ => false,
+    }
+}
+
+#[test]
+#[unconfined]
+fn recorded_handshakes_replay_byte_for_byte() {
+    let cases = [
+        (ECDSA_CLIENT, ECDSA_SERVER, ECDSA_RESPONSE, ECDSA_ALPN),
+        (RSA_CLIENT, RSA_SERVER, RSA_RESPONSE, RSA_ALPN),
+        (CERT_REQUEST_CLIENT, CERT_REQUEST_SERVER, CERT_REQUEST_RESPONSE, CERT_REQUEST_ALPN),
+    ];
+    for case in &cases {
+        let (client, server, response, alpn) = *case;
+        // Whole records, and the stream cut into 1- and 7-byte reads.
+        for chunk in [usize::MAX, 7, 1] {
+            match replay(&unhex(server), chunk, "tls.test", NOW, &entropy()) {
+                Ok((written, got)) => {
+                    assert!(written == unhex(client));
+                    assert!(got == unhex(response));
+                }
+                Err(e) => panic!("{}", e),
+            }
+        }
+        assert!(unhex(alpn).as_slice() == b"http/1.1");
+    }
+    // For an IP address no server_name is sent, and the certificate's iPAddress matches.
+    match replay(&unhex(IP_SERVER), 7, "127.0.0.1", NOW, &entropy()) {
+        Ok((written, got)) => {
+            assert!(written == unhex(IP_CLIENT));
+            assert!(got == unhex(IP_RESPONSE));
+        }
+        Err(e) => panic!("{}", e),
+    }
+    assert!(unhex(IP_ALPN).as_slice() == b"http/1.1");
+    assert!(!contains(&unhex(IP_CLIENT), b"tls.test"));
+    // The response is what s_server -www writes.
+    assert!(unhex(ECDSA_RESPONSE).starts_with(b"HTTP/1.0 200 ok\r\n"));
+    // Asked for a certificate, the client sent one more record than without (the empty
+    // Certificate, 8 bytes, protected: 30), before its Finished, and the server, which
+    // checks that Finished over a transcript holding it, answered.
+    assert!(records(&unhex(CERT_REQUEST_CLIENT)).len() == records(&unhex(ECDSA_CLIENT)).len() + 1);
+    assert!(unhex(CERT_REQUEST_CLIENT).len() == unhex(ECDSA_CLIENT).len() + 30);
+    assert!(unhex(CERT_REQUEST_RESPONSE).starts_with(b"HTTP/1.0 200 ok\r\n"));
+}
+
+/// Where a recording is cut around the record at `at` of `len` bytes: at its start,
+/// inside its header, after it, and before its last byte.
+#[total]
+pub fn cut_points(at: usize, len: usize) -> [usize; 5] {
+    [
+        at,
+        at.wrapping_add(1),
+        at.wrapping_add(4),
+        at.wrapping_add(5),
+        at.wrapping_add(len).wrapping_sub(1),
+    ]
+}
+
+/// True when byte `i` of `server` is the legacy version of a plaintext record, which
+/// section 5.1 says to ignore.
+#[unconfined]
+pub fn ignored_byte(server: &[u8], recs: &[(usize, usize)], i: usize) -> bool {
+    for r in recs {
+        let (at, _) = *r;
+        if at < server.len() && server[at] != 23 && (i == at + 1 || i == at + 2) {
+            return true;
+        }
+    }
+    false
+}
+
+/// True when byte `i` lies in a record longer than 500 bytes.
+#[unconfined]
+pub fn in_long_record(recs: &[(usize, usize)], i: usize) -> bool {
+    for r in recs {
+        let (at, n) = *r;
+        if i >= at && i - at < n && n > 500 {
+            return true;
+        }
+    }
+    false
+}
+
+/// `v` with bit 0 of byte `i` flipped.
+#[unconfined]
+pub fn flipped(v: &[u8], i: usize) -> Vec<u8> {
+    let mut out = v.to_vec();
+    if i < out.len() {
+        out[i] ^= 0x01;
+    }
+    out
+}
+
+#[test]
+#[unconfined]
+fn any_changed_server_byte_fails_the_connection() {
+    let server = unhex(ECDSA_SERVER);
+    let recs = records(&server);
+    let mut i = 0;
+    while i < server.len() {
+        let result = replay(&flipped(&server, i), usize::MAX, "tls.test", NOW, &entropy());
+        if ignored_byte(&server, &recs, i) {
+            assert!(result.is_ok());
+        } else {
+            assert!(result.is_err());
+        }
+        // Every byte of the short records, and every 61st of the long ones.
+        i += if in_long_record(&recs, i) { 61 } else { 1 };
+    }
+}
+
+#[test]
+#[unconfined]
+fn a_cut_stream_is_an_error_never_a_short_response() {
+    let server = unhex(ECDSA_SERVER);
+    for r in &records(&server) {
+        let (at, len) = *r;
+        for cut in cut_points(at, len) {
+            assert!(cut <= server.len());
+            match replay(&server[..cut], usize::MAX, "tls.test", NOW, &entropy()) {
+                Err(TlsError::Truncated) => {}
+                Err(TlsError::Io(e)) => assert!(e.kind() == std::io::ErrorKind::UnexpectedEof),
+                _ => panic!("cut at {}", cut),
+            }
+        }
+    }
+}
+
+/// The certificate error of a replay that must fail with one.
+#[unconfined]
+fn certificate_error(server: &[u8], host: &str, now: i64) -> exo_trust::TrustError {
+    match replay(server, usize::MAX, host, now, &entropy()) {
+        Err(TlsError::Certificate(e)) => e,
+        _ => panic!("expected a certificate error"),
+    }
+}
+
+#[test]
+#[unconfined]
+fn the_server_must_be_trusted_for_the_host_now() {
+    let server = unhex(ECDSA_SERVER);
+    assert!(match certificate_error(&server, "tls.test", 2082758401) {
+        exo_trust::TrustError::Expired => true,
+        _ => false,
+    });
+    assert!(match certificate_error(&server, "tls.test", 1767225599) {
+        exo_trust::TrustError::NotYetValid => true,
+        _ => false,
+    });
+    // Another store.
+    let empty = exo_trust::TrustStore::from_pem(b"");
+    let alpn = ["http/1.1"];
+    let config = Config { store: &empty, alpn: &alpn };
+    let mock = Mock::new(server.clone(), usize::MAX);
+    match TlsStream::connect_with(mock, "tls.test", &config, NOW, &entropy()) {
+        Err(TlsError::Certificate(exo_trust::TrustError::UnknownIssuer)) => {}
+        _ => panic!("expected UnknownIssuer"),
+    }
+    match replay(&server, usize::MAX, "bad host", NOW, &entropy()) {
+        Err(TlsError::BadHost) => {}
+        _ => panic!("expected BadHost"),
+    }
+    // Recorded for wrong.test, which the certificate does not name: the client stops
+    // after the server's Certificate and sends bad_certificate (42) under its handshake
+    // keys, which is what it wrote last.
+    let store = store();
+    let config = Config { store: &store, alpn: &alpn };
+    let mock = Mock::new(unhex(WRONG_HOST_SERVER), usize::MAX);
+    match TlsStream::connect_with(mock, "wrong.test", &config, NOW, &entropy()) {
+        Err(TlsError::Certificate(exo_trust::TrustError::NameMismatch)) => {}
+        _ => panic!("expected NameMismatch"),
+    }
+    let written = unhex(WRONG_HOST_CLIENT);
+    let recs = records(&written);
+    match recs.last() {
+        Some(last) => {
+            let (at, n) = *last;
+            assert!(at < written.len());
+            assert!(written[at] == 23 && n == 5 + 2 + 1 + 16);
+        }
+        None => panic!("no records"),
+    }
+}
+
+/// A handshake with the ECDSA recording under other randomness.
+#[unconfined]
+fn run_with(e: &Entropy) -> Result<(), TlsError> {
+    let store = store();
+    let alpn = ["http/1.1"];
+    let config = Config { store: &store, alpn: &alpn };
+    let mock = Mock::new(unhex(ECDSA_SERVER), usize::MAX);
+    match TlsStream::connect_with(mock, "tls.test", &config, NOW, e) {
+        Ok(_) => Ok(()),
+        Err(err) => Err(err),
+    }
+}
+
+#[test]
+#[unconfined]
+fn other_client_randomness_cannot_read_the_server() {
+    // With other randomness the transcript differs, so the handshake keys differ and the
+    // recorded server's first protected record cannot be opened.
+    let mut e = entropy();
+    e.key[1] ^= 1;
+    assert!(match run_with(&e) { Err(TlsError::BadRecordMac) => true, _ => false });
+    let mut e = entropy();
+    e.random[0] ^= 1;
+    assert!(match run_with(&e) { Err(TlsError::BadRecordMac) => true, _ => false });
+    let mut e = entropy();
+    e.session_id[0] ^= 1;
+    assert!(match run_with(&e) { Err(TlsError::Protocol(_)) => true, _ => false }); // not echoed
+    // The low three bits of the X25519 key are cleared by clamping (RFC 7748), so this
+    // is the same key, and the same handshake.
+    let mut e = entropy();
+    e.key[0] ^= 1;
+    assert!(run_with(&e).is_ok());
+}
+
+#[test]
+#[unconfined]
+fn rfc_8448_key_schedule() {
+    // RFC 8448, section 3. Its suite is AES-128-GCM, but the SHA-256 schedule, the
+    // transcript, HKDF-Expand-Label and the Finished MAC are the same for ChaCha20.
+    let shared = match exo_x25519::shared_secret(
+        &unhex32(rfc8448::CLIENT_PRIVATE),
+        &unhex32(rfc8448::SERVER_PUBLIC),
+    ) {
+        Ok(s) => s,
+        Err(_) => panic!("low order"),
+    };
+    assert!(shared.to_vec() == unhex(rfc8448::SHARED));
+    let mut t = Transcript::new();
+    t.add(&unhex(rfc8448::CLIENT_HELLO));
+    t.add(&unhex(rfc8448::SERVER_HELLO));
+    let schedule = Schedule::new(&shared);
+    let (c_hs, s_hs) = schedule.handshake_traffic(&t.current());
+    assert!(c_hs.to_vec() == unhex(rfc8448::C_HS_TRAFFIC));
+    assert!(s_hs.to_vec() == unhex(rfc8448::S_HS_TRAFFIC));
+    let mut k16 = [0u8; 16];
+    keys::expand_label(&s_hs, b"key", &[], &mut k16);
+    assert!(k16.to_vec() == unhex(rfc8448::S_HS_KEY_16));
+    let mut iv = [0u8; 12];
+    keys::expand_label(&s_hs, b"iv", &[], &mut iv);
+    assert!(iv.to_vec() == unhex(rfc8448::S_HS_IV));
+    t.add(&unhex(rfc8448::ENCRYPTED_EXTENSIONS));
+    t.add(&unhex(rfc8448::CERTIFICATE));
+    t.add(&unhex(rfc8448::CERTIFICATE_VERIFY));
+    let finished = unhex(rfc8448::SERVER_FINISHED);
+    assert!(finished.len() == 36);
+    assert!(keys::finished_mac(&s_hs, &t.current()).as_slice() == &finished[4..]);
+    t.add(&finished);
+    let (c_ap, s_ap) = schedule.application_traffic(&t.current());
+    assert!(c_ap.to_vec() == unhex(rfc8448::C_AP_TRAFFIC));
+    assert!(s_ap.to_vec() == unhex(rfc8448::S_AP_TRAFFIC));
+    // The RFC's messages parse as this crate reads them, as far as they go: the server
+    // chose AES-128-GCM, which is refused, and its Certificate is read.
+    let sh = unhex(rfc8448::SERVER_HELLO);
+    assert!(sh.len() > 4);
+    assert!(is_protocol(&hs::server_hello(&sh[4..], &[0u8; 32])));
+    let certificate = unhex(rfc8448::CERTIFICATE);
+    assert!(certificate.len() > 4);
+    match hs::certificate(&certificate[4..]) {
+        Ok(chain) => assert!(chain.len() == 1),
+        Err(_) => panic!("RFC 8448's Certificate"),
+    }
+    let ee = unhex(rfc8448::ENCRYPTED_EXTENSIONS);
+    assert!(ee.len() > 4);
+    // Its EncryptedExtensions answers with record_size_limit (28), which was not offered.
+    let none: [&str; 0] = [];
+    assert!(hs::encrypted_extensions(&ee[4..], true, &none).is_err());
+    let cv = unhex(rfc8448::CERTIFICATE_VERIFY);
+    assert!(cv.len() > 4);
+    match hs::certificate_verify(&cv[4..]) {
+        Ok((scheme, signature)) => {
+            assert!(scheme == hs::RSA_PSS_RSAE_SHA256 && signature.len() == 128)
+        }
+        Err(_) => panic!("RFC 8448's CertificateVerify"),
+    }
+}
+
+/// One record read back from bytes.
+#[unconfined]
+pub fn reread(bytes: &[u8]) -> Record {
+    let mut input = bytes;
+    match read_record(&mut input) {
+        Ok(Some(r)) => r,
+        _ => panic!("not one record"),
+    }
+}
+
+/// `open`'s result, for comparing.
+#[unconfined]
+fn opened(r: Result<(u8, Vec<u8>), Fault>) -> Option<(u8, Vec<u8>)> {
+    match r {
+        Ok(t) => Some(t),
+        Err(_) => None,
+    }
+}
+
+/// `seal`'s result, which must be a record.
+#[unconfined]
+pub fn sealed(r: Result<Vec<u8>, Fault>) -> Vec<u8> {
+    match r {
+        Ok(v) => v,
+        Err(_) => panic!("seal refused"),
+    }
+}
+
+#[test]
+#[unconfined]
+fn records_seal_and_open() {
+    let secret = [7u8; 32];
+    let mut writer = Keys::new(&secret);
+    let mut reader = Keys::new(&secret);
+    let empty: [u8; 0] = [];
+    let cases: [(u8, &[u8]); 4] = [(23, b"hello"), (22, &[1, 2, 3]), (21, &[1, 0]), (23, &empty)];
+    for case in &cases {
+        let (kind, data) = *case;
+        let record = sealed(writer.seal(kind, data));
+        assert!(record.len() == 5 + data.len() + 1 + 16);
+        assert!(record[0] == 23 && record[1] == 3 && record[2] == 3);
+        let r = reread(&record);
+        assert!(opened(reader.open(r)) == Some((kind, data.to_vec())));
+    }
+    // The largest record, and one byte more.
+    let mut big = Vec::new();
+    big.resize(MAX_PLAINTEXT, 0x55u8);
+    let record = sealed(writer.seal(23, &big));
+    assert!(opened(reader.open(reread(&record))) == Some((23, big.clone())));
+    big.push(0);
+    assert!(writer.seal(23, &big).is_err());
+    // Out of order: the nonce follows the sequence number.
+    let _first = sealed(writer.seal(23, b"one"));
+    let second = sealed(writer.seal(23, b"two"));
+    assert!(reader.open(reread(&second)) == Err(Fault::BadRecordMac));
+}
+
+/// A protected record built by hand: `inner` is TLSInnerPlaintext (content, type,
+/// zeros), sealed under the key and nonce of a fresh `Keys` for `secret`.
+#[unconfined]
+fn hand_record(secret: &[u8; 32], inner: &[u8]) -> Record {
+    let mut k = Keys::new(secret);
+    // seal() appends the type byte; seal the inner bytes minus their last one with the
+    // last one as the type.
+    assert!(!inner.is_empty());
+    let last = inner.len() - 1;
+    let record = sealed(k.seal(inner[last], &inner[..last]));
+    reread(&record)
+}
+
+#[test]
+#[unconfined]
+fn records_that_break_the_rules_are_refused() {
+    let secret = [9u8; 32];
+    // Padding is stripped; content type 0 with only zeros is refused.
+    let r = hand_record(&secret, &[b'h', b'i', 23, 0, 0, 0, 0]);
+    assert!(opened(Keys::new(&secret).open(r)) == Some((23, b"hi".to_vec())));
+    let r = hand_record(&secret, &[0, 0, 22, 0]);
+    assert!(opened(Keys::new(&secret).open(r)) == Some((22, vec![0, 0])));
+    let r = hand_record(&secret, &[0, 0, 0]);
+    assert!(Keys::new(&secret).open(r).is_err());
+    // A changed header (the additional data) or body.
+    let mut record = sealed(Keys::new(&secret).seal(23, b"data"));
+    assert!(record.len() > 2);
+    record[2] ^= 1;
+    assert!(Keys::new(&secret).open(reread(&record)) == Err(Fault::BadRecordMac));
+    // Too short to hold a tag and a type; an unprotected type after keys.
+    let short = Record { content_type: 23, header: [23, 3, 3, 0, 16], body: vec![0; 16] };
+    assert!(Keys::new(&secret).open(short).is_err());
+    let plain = Record { content_type: 22, header: [22, 3, 3, 0, 20], body: vec![0; 20] };
+    assert!(Keys::new(&secret).open(plain).is_err());
+    // Lengths over the limits, an empty plaintext record, and ends inside a record.
+    let mut s: &[u8] = &[23, 3, 3, 0x41, 0x01];
+    assert!(read_record(&mut s).is_err());
+    let mut s: &[u8] = &[22, 3, 3, 0x40, 0x01];
+    assert!(read_record(&mut s).is_err());
+    let mut s: &[u8] = &[22, 3, 3, 0, 0];
+    assert!(read_record(&mut s).is_err());
+    let mut s: &[u8] = &[22, 3];
+    assert!(match read_record(&mut s) { Err(TlsError::Truncated) => true, _ => false });
+    let mut s: &[u8] = &[22, 3, 3, 0, 2, 1];
+    assert!(match read_record(&mut s) { Err(TlsError::Truncated) => true, _ => false });
+    let mut s: &[u8] = &[];
+    assert!(match read_record(&mut s) { Ok(None) => true, _ => false });
+}
+
+#[test]
+fn record_headers_are_bounded_before_the_body_is_read() {
+    assert!(record::check_header(&[23, 3, 3, 0x41, 0x00]) == Ok((23, 16640)));
+    assert!(record::check_header(&[23, 3, 3, 0x41, 0x01]).is_err());
+    assert!(record::check_header(&[23, 3, 3, 0, 0]) == Ok((23, 0)));
+    assert!(record::check_header(&[22, 3, 3, 0x40, 0x00]) == Ok((22, 16384)));
+    assert!(record::check_header(&[22, 3, 3, 0x40, 0x01]).is_err());
+    assert!(record::check_header(&[21, 9, 9, 0, 2]) == Ok((21, 2)));
+    assert!(record::check_header(&[20, 3, 3, 0, 0]).is_err());
+    assert!(record::inner_plaintext(&[1, 2, 22, 0, 0]) == Ok((22, 2)));
+    assert!(record::inner_plaintext(&[0, 0, 0]).is_err());
+    assert!(record::inner_plaintext(&[]).is_err());
+}
+
+/// A ServerHello body with these parts.
+#[unconfined]
+fn server_hello_body(version: u16, random: &[u8; 32], echo: &[u8], suite: u16, exts: &[u8]) -> Vec<u8> {
+    let mut b = Vec::new();
+    b.push((version / 256) as u8);
+    b.push((version % 256) as u8);
+    b.extend_from_slice(random);
+    b.push((echo.len() % 256) as u8);
+    b.extend_from_slice(echo);
+    b.push((suite / 256) as u8);
+    b.push((suite % 256) as u8);
+    b.push(0);
+    let n = exts.len() % 65536;
+    b.push((n / 256) as u8);
+    b.push((n % 256) as u8);
+    b.extend_from_slice(exts);
+    b
+}
+
+#[unconfined]
+pub fn ext(kind: u16, body: &[u8]) -> Vec<u8> {
+    let mut v = Vec::new();
+    v.push((kind / 256) as u8);
+    v.push((kind % 256) as u8);
+    let n = body.len() % 65536;
+    v.push((n / 256) as u8);
+    v.push((n % 256) as u8);
+    v.extend_from_slice(body);
+    v
+}
+
+#[unconfined]
+fn cat(a: &[u8], b: &[u8]) -> Vec<u8> {
+    let mut v = a.to_vec();
+    v.extend_from_slice(b);
+    v
+}
+
+/// A ServerHello of version 0x0303 with these parts, read for the session id 0x80...
+#[unconfined]
+fn sh(random: &[u8; 32], echo: &[u8], suite: u16, exts: &[u8]) -> Result<[u8; 32], Fault> {
+    hs::server_hello(&server_hello_body(0x0303, random, echo, suite, exts), &[0x80u8; 32])
+}
+
+#[test]
+#[unconfined]
+fn server_hellos_are_read_strictly() {
+    let id = [0x80u8; 32];
+    let key = [9u8; 32];
+    let ones = [1u8; 32];
+    let versions = ext(43, &[3, 4]);
+    let mut share_body = vec![0u8, 0x1d, 0, 32];
+    share_body.extend_from_slice(&key);
+    let share = ext(51, &share_body);
+    let good = cat(&versions, &share);
+    assert!(sh(&ones, &id, 0x1303, &good) == Ok(key));
+    assert!(sh(&ones, &id, 0x1303, &cat(&share, &versions)) == Ok(key));
+    // HelloRetryRequest, TLS 1.2 (no supported_versions) and a wrong version.
+    let retry = exo_hash::sha256(b"HelloRetryRequest");
+    assert!(is_unsupported(&sh(&retry, &id, 0x1303, &good)));
+    assert!(is_unsupported(&sh(&ones, &id, 0x1303, &share)));
+    assert!(is_unsupported(&sh(&ones, &id, 0x1303, &cat(&ext(43, &[3, 3]), &share))));
+    assert!(is_unsupported(&hs::server_hello(
+        &server_hello_body(0x0302, &ones, &id, 0x1303, &good),
+        &id
+    )));
+    // Another session id, suite, group or key length; extensions not offered, repeated,
+    // or missing; trailing bytes.
+    assert!(is_protocol(&sh(&ones, &[0x80; 31], 0x1303, &good)));
+    assert!(is_protocol(&sh(&ones, &id, 0x1301, &good)));
+    let mut p256 = share_body.clone();
+    p256[1] = 0x17;
+    assert!(is_protocol(&sh(&ones, &id, 0x1303, &cat(&versions, &ext(51, &p256)))));
+    assert!(is_protocol(&sh(&ones, &id, 0x1303, &cat(&versions, &ext(51, &share_body[..35])))));
+    assert!(is_protocol(&sh(&ones, &id, 0x1303, &cat(&good, &ext(0, &[])))));
+    assert!(is_protocol(&sh(&ones, &id, 0x1303, &cat(&good, &versions))));
+    assert!(is_protocol(&sh(&ones, &id, 0x1303, &versions)));
+    let mut trailing = server_hello_body(0x0303, &ones, &id, 0x1303, &good);
+    trailing.push(0);
+    assert!(is_protocol(&hs::server_hello(&trailing, &id)));
+    let short = server_hello_body(0x0303, &ones, &id, 0x1303, &good);
+    let mut n = 0;
+    while n < short.len() {
+        assert!(hs::server_hello(&short[..n], &id).is_err());
+        n += 1;
+    }
+}
+
+/// An extension list: a 2-byte length, then the extensions.
+#[unconfined]
+fn ext_list(exts: &[Vec<u8>]) -> Vec<u8> {
+    let mut body = Vec::new();
+    for e in exts {
+        body.extend_from_slice(e);
+    }
+    let mut v = Vec::new();
+    let n = body.len() % 65536;
+    v.push((n / 256) as u8);
+    v.push((n % 256) as u8);
+    v.extend_from_slice(&body);
+    v
+}
+
+/// An ALPN extension naming one protocol.
+#[unconfined]
+fn alpn_ext(name: &[u8]) -> Vec<u8> {
+    let mut names = Vec::new();
+    names.push((name.len() % 256) as u8);
+    names.extend_from_slice(name);
+    let mut body = Vec::new();
+    let n = names.len() % 65536;
+    body.push((n / 256) as u8);
+    body.push((n % 256) as u8);
+    body.extend_from_slice(&names);
+    ext(16, &body)
+}
+
+#[test]
+#[unconfined]
+fn encrypted_extensions_hold_only_what_was_offered() {
+    let offered = ["http/1.1"];
+    let none: [&str; 0] = [];
+    let no_exts: [Vec<u8>; 0] = [];
+    assert!(hs::encrypted_extensions(&ext_list(&no_exts), true, &offered) == Ok(None));
+    assert!(
+        hs::encrypted_extensions(
+            &ext_list(&[ext(0, &[]), ext(10, &[0, 2, 0, 0x1d]), alpn_ext(b"http/1.1")]),
+            true,
+            &offered
+        ) == Ok(Some(b"http/1.1".to_vec()))
+    );
+    assert!(hs::encrypted_extensions(&ext_list(&[alpn_ext(b"h2")]), true, &offered).is_err());
+    assert!(hs::encrypted_extensions(&ext_list(&[alpn_ext(b"http/1.1")]), true, &none).is_err());
+    assert!(hs::encrypted_extensions(&ext_list(&[ext(0, &[0])]), true, &offered).is_err());
+    assert!(hs::encrypted_extensions(&ext_list(&[ext(28, &[0x40, 1])]), true, &offered).is_err());
+    assert!(
+        hs::encrypted_extensions(&ext_list(&[ext(0, &[]), ext(0, &[])]), true, &offered).is_err()
+    );
+    // server_name answers only a server_name that was sent (none is for an IP address).
+    assert!(hs::encrypted_extensions(&ext_list(&[ext(0, &[])]), false, &offered).is_err());
+}
+
+#[test]
+#[unconfined]
+fn the_client_hello_offers_one_suite_one_group_and_tls_1_3() {
+    let e = entropy();
+    let share = exo_x25519::public_key(&e.key);
+    let alpn = ["http/1.1"];
+    let with = hs::client_hello(&hs::Hello {
+        random: &e.random,
+        session_id: &e.session_id,
+        key_share: &share,
+        server_name: Some(b"tls.test"),
+        alpn: &alpn,
+    });
+    let without = hs::client_hello(&hs::Hello {
+        random: &e.random,
+        session_id: &e.session_id,
+        key_share: &share,
+        server_name: None,
+        alpn: &alpn,
+    });
+    // The recorded ClientHello is this message in a record.
+    let recorded = unhex(ECDSA_CLIENT);
+    assert!(recorded.len() >= 5 + with.len());
+    assert!(&recorded[5..5 + with.len()] == with.as_slice());
+    assert!(contains(&with, &[0, 2, 0x13, 0x03, 1, 0])); // one suite, null compression
+    assert!(contains(&with, &[0, 43, 0, 3, 2, 3, 4])); // supported_versions: TLS 1.3
+    assert!(contains(&with, &[0, 10, 0, 4, 0, 2, 0, 0x1d])); // supported_groups: X25519
+    assert!(contains(&with, b"\x00\x00\x00\x0d\x00\x0b\x00\x00\x08tls.test"));
+    assert!(!contains(&without, b"tls.test"));
+    assert!(with.len() == without.len() + 17);
+}
+
+#[test]
+#[unconfined]
+fn certificate_verify_schemes_must_fit_the_key() {
+    let root = unhex(ROOT);
+    let cert = match exo_x509::parse(&root) {
+        Ok(c) => c,
+        Err(_) => panic!("the test root"),
+    };
+    let p256 = cert.public_key;
+    assert!(match verify_algorithm(hs::ECDSA_P256_SHA256, &p256) {
+        Ok(SignatureAlgorithm::EcdsaSha256) => true,
+        _ => false,
+    });
+    for scheme in [hs::ECDSA_P384_SHA384, hs::RSA_PSS_RSAE_SHA256, 0x0401, 0x0201, 0x0807, 0] {
+        assert!(verify_algorithm(scheme, &p256).is_err());
+    }
+    let n = [0xc5u8; 256];
+    let e = [1u8, 0, 1];
+    let rsa = PublicKeyInfo::Rsa { n: &n, e: &e };
+    assert!(match verify_algorithm(hs::RSA_PSS_RSAE_SHA384, &rsa) {
+        Ok(SignatureAlgorithm::RsaPssSha384) => true,
+        _ => false,
+    });
+    assert!(verify_algorithm(0x0401, &rsa).is_err()); // PKCS #1 v1.5 is not for TLS 1.3
+    assert!(verify_algorithm(hs::ECDSA_P256_SHA256, &rsa).is_err());
+    assert!(verify_algorithm(hs::RSA_PSS_RSAE_SHA256, &PublicKeyInfo::Unsupported).is_err());
+}
+
+#[test]
+#[unconfined]
+fn post_handshake_messages_and_alerts() {
+    assert!(hs::key_update(&[0]) == Ok(false));
+    assert!(hs::key_update(&[1]) == Ok(true));
+    assert!(hs::key_update(&[]).is_err());
+    assert!(hs::key_update(&[2]).is_err());
+    assert!(hs::key_update(&[0, 0]).is_err());
+    assert!(alert_fault(&[2, 40]) == Fault::Alert(40));
+    assert!(match alert_fault(&[2]) { Fault::Protocol(_) => true, _ => false });
+    assert!(alert_name(40) == "handshake_failure");
+    assert!(alert_for(&TlsError::BadFinished) == Some(51));
+    assert!(alert_for(&TlsError::Certificate(exo_trust::TrustError::UnknownIssuer)) == Some(48));
+    assert!(alert_for(&TlsError::Truncated) == None);
+    // The next traffic secret is HKDF-Expand-Label(secret, "traffic upd", "", 32).
+    let mut expected = [0u8; 32];
+    keys::expand_label(&[3u8; 32], b"traffic upd", &[], &mut expected);
+    assert!(keys::next_traffic_secret(&[3u8; 32]) == expected);
+}
+
+#[test]
+fn alerts_fail_the_handshake_and_the_connection() {
+    // During the handshake every alert is a failure, close_notify too.
+    assert!(handshake_record(ALERT, &[1, 0]) == Err(Fault::Alert(0)));
+    assert!(handshake_record(ALERT, &[2, 40]) == Err(Fault::Alert(40)));
+    assert!(handshake_record(HANDSHAKE, &[]).is_err());
+    assert!(handshake_record(APPLICATION_DATA, &[1]).is_err());
+    assert!(handshake_record(HANDSHAKE, &[1]) == Ok(()));
+    // After it, only close_notify ends reading cleanly, whatever its level byte says.
+    assert!(classify(ALERT, &[1, 0], false) == Ok(Incoming::CloseNotify));
+    assert!(classify(ALERT, &[2, 0], false) == Ok(Incoming::CloseNotify));
+    assert!(classify(ALERT, &[1, 90], false) == Err(Fault::Alert(90)));
+    assert!(classify(ALERT, &[0], false).is_err());
+    assert!(classify(APPLICATION_DATA, &[], false) == Ok(Incoming::Data));
+    assert!(classify(APPLICATION_DATA, &[1], true).is_err());
+    assert!(classify(HANDSHAKE, &[], false).is_err());
+    assert!(classify(CHANGE_CIPHER_SPEC, &[1], false).is_err());
+}
+
+#[test]
+fn the_state_machine_needs_every_check_in_order() {
+    let mut s = State::WaitServerHello;
+    let events = [
+        Event::Got(hs::SERVER_HELLO),
+        Event::Got(hs::ENCRYPTED_EXTENSIONS),
+        Event::Got(hs::CERTIFICATE_REQUEST),
+        Event::Got(hs::CERTIFICATE),
+        Event::Verdict(Check::Chain, true),
+        Event::Got(hs::CERTIFICATE_VERIFY),
+        Event::Verdict(Check::Signature, true),
+        Event::Got(hs::FINISHED),
+        Event::Verdict(Check::FinishedMac, true),
+    ];
+    for e in events {
+        s = step(s, e);
+        assert!(s != State::Failed);
+    }
+    assert!(s == State::Connected);
+    // Nothing more is expected once connected, and Failed is never left.
+    assert!(step(State::Connected, Event::Got(hs::FINISHED)) == State::Failed);
+    assert!(step(State::Failed, Event::Got(hs::SERVER_HELLO)) == State::Failed);
+    assert!(step(State::Failed, Event::Verdict(Check::Chain, true)) == State::Failed);
+    // A failed check, an alert, a broken record, a check out of turn, a message out of turn.
+    assert!(step(State::CheckChain, Event::Verdict(Check::Chain, false)) == State::Failed);
+    assert!(step(State::CheckSignature, Event::Verdict(Check::Signature, false)) == State::Failed);
+    assert!(step(State::CheckFinished, Event::Verdict(Check::FinishedMac, false)) == State::Failed);
+    assert!(step(State::WaitFinished, Event::AlertReceived) == State::Failed);
+    assert!(step(State::WaitVerify, Event::Broken) == State::Failed);
+    assert!(step(State::CheckChain, Event::Verdict(Check::Signature, true)) == State::Failed);
+    assert!(step(State::WaitVerify, Event::Got(hs::FINISHED)) == State::Failed);
+    assert!(step(State::WaitCertOrRequest, Event::Got(hs::CERTIFICATE)) == State::CheckChain);
+    assert!(step(State::WaitCertificate, Event::Got(hs::CERTIFICATE_REQUEST)) == State::Failed);
+}
+
+#[test]
+#[unconfined]
+fn the_certificate_limit_is_exo_trusts() {
+    assert!(hs::MAX_PRESENTED == exo_trust::MAX_PRESENTED);
+}
+
+/// A Certificate body with one entry: the DER `30 00` and these entry extensions.
+#[unconfined]
+fn certificate_entry(exts: &[u8]) -> Vec<u8> {
+    let mut e = vec![0u8, 0, 2, 0x30, 0];
+    let n = exts.len() % 65536;
+    e.push((n / 256) as u8);
+    e.push((n % 256) as u8);
+    e.extend_from_slice(exts);
+    let mut b = vec![0u8, 0, 0, (e.len() % 256) as u8];
+    b.extend_from_slice(&e);
+    b
+}
+
+/// A CertificateRequest body.
+#[unconfined]
+fn certificate_request_body(context: &[u8], exts: &[u8]) -> Vec<u8> {
+    let mut b = Vec::new();
+    b.push((context.len() % 256) as u8);
+    b.extend_from_slice(context);
+    let n = exts.len() % 65536;
+    b.push((n / 256) as u8);
+    b.push((n % 256) as u8);
+    b.extend_from_slice(exts);
+    b
+}
+
+#[test]
+#[unconfined]
+fn certificate_requests_and_entries_hold_only_what_fits() {
+    let sig_algs = ext(13, &[0, 2, 0x04, 0x03]);
+    assert!(hs::certificate_request(&certificate_request_body(&[], &sig_algs)) == Ok(()));
+    // A context (only for post-handshake authentication), no signature_algorithms, no
+    // extensions at all, a repeated one, trailing bytes.
+    assert!(hs::certificate_request(&certificate_request_body(&[7], &sig_algs)).is_err());
+    assert!(hs::certificate_request(&certificate_request_body(&[], &ext(0, &[]))).is_err());
+    assert!(hs::certificate_request(&certificate_request_body(&[], &[])).is_err());
+    assert!(
+        hs::certificate_request(&certificate_request_body(&[], &cat(&sig_algs, &sig_algs)))
+            .is_err()
+    );
+    let mut trailing = certificate_request_body(&[], &sig_algs);
+    trailing.push(0);
+    assert!(hs::certificate_request(&trailing).is_err());
+    assert!(hs::empty_certificate().as_slice() == &[11u8, 0, 0, 4, 0, 0, 0, 0]);
+    // A Certificate entry with an extension (an unrequested OCSP response) is refused.
+    let body = certificate_entry(&[]);
+    match hs::certificate(&body) {
+        Ok(chain) => {
+            assert!(chain.len() == 1);
+            assert!(chain[0] == &[0x30u8, 0]);
+        }
+        Err(_) => panic!("one entry"),
+    }
+    assert!(hs::certificate(&certificate_entry(&ext(5, &[1, 0, 0, 1, 0]))).is_err());
+}
+
+/// A Certificate body with `n` entries, each the DER `30 00`.
+#[unconfined]
+fn certificate_of(n: usize) -> Vec<u8> {
+    let mut entries = Vec::new();
+    for _i in 0..n {
+        entries.extend_from_slice(&[0, 0, 2, 0x30, 0, 0, 0]);
+    }
+    let mut b = vec![0u8];
+    let len = entries.len();
+    b.push(((len / 65536) % 256) as u8);
+    b.push(((len / 256) % 256) as u8);
+    b.push((len % 256) as u8);
+    b.extend_from_slice(&entries);
+    b
+}
+
+#[test]
+#[unconfined]
+fn certificate_chains_hold_1_to_16_entries() {
+    assert!(hs::certificate(&certificate_of(0)).is_err());
+    for n in [1usize, 2, 15, 16] {
+        match hs::certificate(&certificate_of(n)) {
+            Ok(chain) => assert!(chain.len() == n),
+            Err(_) => panic!("{} entries", n),
+        }
+    }
+    assert!(hs::certificate(&certificate_of(17)).is_err());
+}
+
+/// A handshake in progress over `mock`, before any keys.
+#[unconfined]
+fn handshake_reading(mock: &mut Mock) -> Handshake<'_, Mock> {
+    Handshake {
+        stream: mock,
+        transcript: Transcript::new(),
+        buffer: Vec::new(),
+        read_keys: None,
+        ccs_dropped: 0,
+    }
+}
+
+/// `n` copies of `bytes`.
+#[unconfined]
+fn repeated(bytes: &[u8], n: usize) -> Vec<u8> {
+    let mut v = Vec::new();
+    for _i in 0..n {
+        v.extend_from_slice(bytes);
+    }
+    v
+}
+
+/// The message that `next_message` gives, if any.
+#[unconfined]
+fn next_of(h: &mut Handshake<'_, Mock>) -> Option<Vec<u8>> {
+    match h.next_message() {
+        Ok((_, m)) => Some(m),
+        Err(_) => None,
+    }
+}
+
+#[test]
+#[unconfined]
+fn change_cipher_spec_is_dropped_only_between_messages() {
+    let ccs = plain_record(CHANGE_CIPHER_SPEC, 0x0303, &[1]);
+    let message = hs::message(hs::ENCRYPTED_EXTENSIONS, &[0, 0]);
+    assert!(message.len() == 6);
+    // Up to MAX_CCS of them, before and between whole messages, are dropped.
+    let mut input = repeated(&ccs, MAX_CCS - 1);
+    input.extend_from_slice(&plain_record(HANDSHAKE, 0x0303, &message));
+    input.extend_from_slice(&ccs);
+    input.extend_from_slice(&plain_record(HANDSHAKE, 0x0303, &message));
+    let mut mock = Mock::new(input, usize::MAX);
+    let mut h = handshake_reading(&mut mock);
+    assert!(next_of(&mut h) == Some(message.clone()));
+    assert!(next_of(&mut h) == Some(message.clone()));
+    // One more is refused.
+    let mut input = repeated(&ccs, MAX_CCS + 1);
+    input.extend_from_slice(&plain_record(HANDSHAKE, 0x0303, &message));
+    let mut mock = Mock::new(input, usize::MAX);
+    assert!(match handshake_reading(&mut mock).next_message() {
+        Err(TlsError::Protocol(_)) => true,
+        _ => false,
+    });
+    // Between two records of one message (section 5.1), or with a byte other than 1.
+    let mut input = plain_record(HANDSHAKE, 0x0303, &message[..3]);
+    input.extend_from_slice(&ccs);
+    input.extend_from_slice(&plain_record(HANDSHAKE, 0x0303, &message[3..]));
+    let mut mock = Mock::new(input, usize::MAX);
+    assert!(match handshake_reading(&mut mock).next_message() {
+        Err(TlsError::Protocol(_)) => true,
+        _ => false,
+    });
+    let mut input = plain_record(CHANGE_CIPHER_SPEC, 0x0303, &[2]);
+    input.extend_from_slice(&plain_record(HANDSHAKE, 0x0303, &message));
+    let mut mock = Mock::new(input, usize::MAX);
+    assert!(next_of(&mut handshake_reading(&mut mock)).is_none());
+    // Without the CCS, the split message is put back together.
+    let mut input = plain_record(HANDSHAKE, 0x0303, &message[..3]);
+    input.extend_from_slice(&plain_record(HANDSHAKE, 0x0303, &message[3..]));
+    let mut mock = Mock::new(input, usize::MAX);
+    assert!(next_of(&mut handshake_reading(&mut mock)) == Some(message.clone()));
+}
+
+/// A connection after its handshake, with these traffic secrets, over a stream that
+/// serves `input`.
+#[unconfined]
+pub fn connected(input: Vec<u8>, read: &Secret, write: &Secret) -> TlsStream<Mock> {
+    TlsStream {
+        stream: Mock::new(input, usize::MAX),
+        read_keys: Keys::new(read),
+        write_keys: Keys::new(write),
+        read_secret: *read,
+        write_secret: *write,
+        pending: Vec::new(),
+        pending_at: 0,
+        post_handshake: Vec::new(),
+        alpn: None,
+        closed: false,
+        failed: false,
+    }
+}
+
+/// Everything `tls` reads up to close_notify, or the error.
+#[unconfined]
+fn read_to_end(tls: &mut TlsStream<Mock>) -> std::io::Result<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut buf = [0u8; 256];
+    loop {
+        let n = tls.recv(&mut buf)?;
+        if n == 0 {
+            return Ok(out);
+        }
+        assert!(n <= buf.len());
+        out.extend_from_slice(&buf[..n]);
+    }
+}
+
+#[test]
+#[unconfined]
+fn key_update_changes_the_keys_at_a_record_boundary() {
+    let read = [5u8; 32];
+    let write = [6u8; 32];
+    let next_read = keys::next_traffic_secret(&read);
+    let next_write = keys::next_traffic_secret(&write);
+    let ticket = hs::message(hs::NEW_SESSION_TICKET, &[0; 13]);
+    for requested in [0u8, 1] {
+        // A NewSessionTicket and data under the first keys, the server's KeyUpdate, then
+        // data and close_notify under the next ones.
+        let mut old = Keys::new(&read);
+        let mut new = Keys::new(&next_read);
+        let mut input = sealed(old.seal(HANDSHAKE, &ticket));
+        input.extend_from_slice(&sealed(old.seal(APPLICATION_DATA, b"before ")));
+        input.extend_from_slice(&sealed(old.seal(HANDSHAKE, &hs::message(hs::KEY_UPDATE, &[requested]))));
+        input.extend_from_slice(&sealed(new.seal(APPLICATION_DATA, b"after")));
+        input.extend_from_slice(&sealed(new.seal(ALERT, &[1, 0])));
+        let mut tls = connected(input, &read, &write);
+        match read_to_end(&mut tls) {
+            Ok(got) => assert!(got.as_slice() == b"before after"),
+            Err(_) => panic!("read failed"),
+        }
+        assert!(tls.send(b"x").is_ok());
+        // Asked to, the client answers with its own KeyUpdate (not requesting one) under
+        // its old keys, and writes under its next ones from then on.
+        let mut old_w = Keys::new(&write);
+        let mut expected = Vec::new();
+        if requested == 1 {
+            expected.extend_from_slice(&sealed(old_w.seal(HANDSHAKE, &hs::message(hs::KEY_UPDATE, &[0]))));
+            let mut new_w = Keys::new(&next_write);
+            expected.extend_from_slice(&sealed(new_w.seal(APPLICATION_DATA, b"x")));
+        } else {
+            expected.extend_from_slice(&sealed(old_w.seal(APPLICATION_DATA, b"x")));
+        }
+        assert!(tls.get_ref().output == expected);
+    }
+    // Data under the old keys after a KeyUpdate fails its tag.
+    let mut old = Keys::new(&read);
+    let mut input = sealed(old.seal(HANDSHAKE, &hs::message(hs::KEY_UPDATE, &[0])));
+    input.extend_from_slice(&sealed(old.seal(APPLICATION_DATA, b"stale")));
+    assert!(match connected(input, &read, &write).fill() {
+        Err(TlsError::BadRecordMac) => true,
+        _ => false,
+    });
+    // A KeyUpdate with more handshake bytes after it in its record (a key change inside
+    // a record), or split before data, is refused; a failed connection stays failed.
+    let mut old = Keys::new(&read);
+    let mut inner = hs::message(hs::KEY_UPDATE, &[0]);
+    assert!(ticket.len() >= 2);
+    inner.extend_from_slice(&ticket[..2]);
+    let input = sealed(old.seal(HANDSHAKE, &inner));
+    let mut tls = connected(input, &read, &write);
+    assert!(read_to_end(&mut tls).is_err());
+    assert!(tls.has_failed());
+    assert!(tls.send(b"x").is_err());
+    let mut buf = [0u8; 4];
+    assert!(tls.recv(&mut buf).is_err());
+    let mut old = Keys::new(&read);
+    let update = hs::message(hs::KEY_UPDATE, &[0]);
+    assert!(update.len() >= 2);
+    let mut input = sealed(old.seal(HANDSHAKE, &update[..2]));
+    input.extend_from_slice(&sealed(old.seal(APPLICATION_DATA, b"data")));
+    assert!(read_to_end(&mut connected(input, &read, &write)).is_err());
+}
+
+#[test]
+#[unconfined]
+fn an_alert_after_the_handshake_fails_the_connection_for_good() {
+    let read = [5u8; 32];
+    let write = [6u8; 32];
+    let mut k = Keys::new(&read);
+    let mut input = sealed(k.seal(APPLICATION_DATA, b"some"));
+    input.extend_from_slice(&sealed(k.seal(ALERT, &[2, 80])));
+    let mut tls = connected(input, &read, &write);
+    let mut buf = [0u8; 16];
+    assert!(match tls.recv(&mut buf) { Ok(4) => true, _ => false });
+    assert!(tls.recv(&mut buf).is_err());
+    assert!(tls.has_failed());
+    // The client answers nothing to an alert (alert_for gives none).
+    assert!(tls.get_ref().output.is_empty());
+    assert!(tls.recv(&mut buf).is_err());
+    assert!(tls.send(b"x").is_err());
+    assert!(match tls.close() { Ok(()) => true, _ => false });
+    assert!(tls.get_ref().output.is_empty());
+}

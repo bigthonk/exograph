@@ -1,0 +1,139 @@
+//! The TLS 1.3 key schedule (RFC 8446, section 7) for SHA-256 and the record keys of
+//! TLS_CHACHA20_POLY1305_SHA256. SHA-256 and HKDF come from the Rust-dialect crates
+//! `exo_hash` and `exo_hkdf`, so every function here is unconfined.
+
+use exo_hash::{Sha256, sha256};
+use exo_hkdf::{HmacSha256, hkdf_expand, hkdf_extract};
+
+pub type Secret = [u8; 32];
+
+/// The HkdfLabel of section 7.1 for `label` (without its "tls13 " prefix), `context` and
+/// an output of `out_len` bytes. Lengths that do not fit their field wrap, as the twin's
+/// casts do; every label, context and output here is at most 32 bytes.
+#[total]
+pub fn hkdf_label(out_len: usize, label: &[u8], context: &[u8]) -> Vec<u8> {
+    let mut info = Vec::new();
+    let n = out_len % 65536;
+    info.push((n / 256) as u8);
+    info.push((n % 256) as u8);
+    info.push(((6 + label.len() % 256) % 256) as u8);
+    info.extend_from_slice(b"tls13 ");
+    info.extend_from_slice(label);
+    info.push((context.len() % 256) as u8);
+    info.extend_from_slice(context);
+    info
+}
+
+/// HKDF-Expand-Label (section 7.1). The lengths used here are 12, 16 and 32, so the
+/// expansion cannot fail; its result is ignored as the twin ignores it.
+#[unconfined]
+pub fn expand_label(secret: &[u8], label: &[u8], context: &[u8], out: &mut [u8]) {
+    let info = hkdf_label(out.len(), label, context);
+    let _ = hkdf_expand(secret, &info, out);
+}
+
+/// Derive-Secret (section 7.1) with the transcript hash already taken.
+#[unconfined]
+pub fn derive_secret(secret: &[u8], label: &[u8], transcript_hash: &[u8]) -> Secret {
+    let mut out = [0u8; 32];
+    expand_label(secret, label, transcript_hash, &mut out);
+    out
+}
+
+/// The secrets of a full handshake without a PSK, in the order they are made.
+#[derive(Drop)]
+pub struct Schedule {
+    handshake_secret: Secret,
+}
+
+impl Schedule {
+    /// From the (EC)DHE shared secret: Early Secret with no PSK, then Handshake Secret.
+    #[unconfined]
+    pub fn new(shared: &[u8]) -> Schedule {
+        let early = hkdf_extract(&[], &[0u8; 32]);
+        let derived = derive_secret(&early, b"derived", &sha256(b""));
+        Schedule { handshake_secret: hkdf_extract(&derived, shared) }
+    }
+
+    /// client_handshake_traffic_secret and server_handshake_traffic_secret, over the
+    /// transcript hash of ClientHello..ServerHello.
+    #[unconfined]
+    pub fn handshake_traffic(&self, hello_hash: &[u8]) -> (Secret, Secret) {
+        (
+            derive_secret(&self.handshake_secret, b"c hs traffic", hello_hash),
+            derive_secret(&self.handshake_secret, b"s hs traffic", hello_hash),
+        )
+    }
+
+    /// client_application_traffic_secret_0 and server_application_traffic_secret_0, over
+    /// the transcript hash of ClientHello..server Finished.
+    #[unconfined]
+    pub fn application_traffic(&self, finished_hash: &[u8]) -> (Secret, Secret) {
+        let derived = derive_secret(&self.handshake_secret, b"derived", &sha256(b""));
+        let master = hkdf_extract(&derived, &[0u8; 32]);
+        (
+            derive_secret(&master, b"c ap traffic", finished_hash),
+            derive_secret(&master, b"s ap traffic", finished_hash),
+        )
+    }
+}
+
+/// The Finished MAC (section 4.4.4) for a traffic secret over a transcript hash.
+#[unconfined]
+pub fn finished_mac(traffic_secret: &[u8], transcript_hash: &[u8]) -> Secret {
+    let mut key = [0u8; 32];
+    expand_label(traffic_secret, b"finished", &[], &mut key);
+    let mut mac = HmacSha256::new(&key);
+    mac.update(transcript_hash);
+    mac.finalize()
+}
+
+/// The next traffic secret after a KeyUpdate (section 7.2).
+#[unconfined]
+pub fn next_traffic_secret(secret: &[u8]) -> Secret {
+    let mut out = [0u8; 32];
+    expand_label(secret, b"traffic upd", &[], &mut out);
+    out
+}
+
+/// The running transcript hash: every handshake message, as sent, in order.
+#[derive(Clone, Drop)]
+pub struct Transcript {
+    hash: Sha256,
+}
+
+impl Transcript {
+    #[unconfined]
+    pub fn new() -> Transcript {
+        Transcript { hash: Sha256::new() }
+    }
+
+    #[unconfined]
+    pub fn add(&mut self, message: &[u8]) {
+        self.hash.update(message);
+    }
+
+    /// The hash of what has been added so far; the transcript goes on.
+    #[unconfined]
+    pub fn current(&self) -> Secret {
+        self.hash.clone().finalize()
+    }
+}
+
+/// True when `a` and `b` are equal, in time that depends only on their lengths. Used
+/// for the server's Finished, so a wrong MAC is refused by a function with a contract.
+#[total]
+pub fn ct_eq(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ true → a.now ≡ b.now }
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff: u8 = 0;
+    let mut i = 0;
+    while i < a.len() {
+        diff |= a[i] ^ b[i];
+        i += 1;
+    }
+    diff == 0
+}

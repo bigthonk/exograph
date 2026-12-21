@@ -1,0 +1,162 @@
+//! The handshake as a state machine (RFC 8446, section 2, figure 1, without PSK, from the
+//! client's side). `step` is total: every state takes every event, and any event that is
+//! not the one expected next leads to `Failed`, which no event leaves.
+//!
+//! The three checks that authenticate the server (the chain for the host, the
+//! CertificateVerify signature and the server's Finished MAC) are events of their own, so
+//! the only way to `Connected` passes through a successful verdict for each of them, in
+//! order. `proofs/Trace.antt` proves that of every run of `specs.step`.
+
+use crate::wire::{
+    CERTIFICATE, CERTIFICATE_REQUEST, CERTIFICATE_VERIFY, ENCRYPTED_EXTENSIONS, FINISHED,
+    SERVER_HELLO,
+};
+
+/// Where the handshake is: what the client waits for next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Drop)]
+pub enum State {
+    /// ClientHello sent; the ServerHello is next.
+    WaitServerHello,
+    /// Handshake keys set; EncryptedExtensions is next.
+    WaitExtensions,
+    /// A CertificateRequest or the server's Certificate is next.
+    WaitCertOrRequest,
+    /// After a CertificateRequest, the server's Certificate is next.
+    WaitCertificate,
+    /// The Certificate was read; the chain's verdict is next.
+    CheckChain,
+    /// The chain is trusted for the host; CertificateVerify is next.
+    WaitVerify,
+    /// CertificateVerify was read; the signature's verdict is next.
+    CheckSignature,
+    /// The signature verifies; the server's Finished is next.
+    WaitFinished,
+    /// Finished was read; the MAC's verdict is next.
+    CheckFinished,
+    /// The handshake is done.
+    Connected,
+    /// The handshake failed. No event leaves this state.
+    Failed,
+}
+
+/// The three checks that authenticate the server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Drop)]
+pub enum Check {
+    /// The chain is trusted for the host at the current time (`exo_trust`).
+    Chain,
+    /// The CertificateVerify signature verifies under the leaf's key (`exo_x509`).
+    Signature,
+    /// The server's Finished MAC equals the expected one.
+    FinishedMac,
+}
+
+/// What can happen next in a handshake.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Drop)]
+pub enum Event {
+    /// A whole handshake message of this type was read.
+    Got(u8),
+    /// A check ended: passed or not.
+    Verdict(Check, bool),
+    /// The server sent an alert.
+    AlertReceived,
+    /// Anything else that ends the handshake: a malformed message or record, an end of
+    /// stream, an IO error.
+    Broken,
+}
+
+/// The state after `event`.
+#[total]
+pub fn step(state: State, event: Event) -> State
+    ensures spec { result ≡ specs.step state event }
+    ensures absorbing { state ≡ types.state-State.Failed → result ≡ types.state-State.Failed }
+    ensures alert { event ≡ types.state-Event.AlertReceived → result ≡ types.state-State.Failed }
+    ensures broken { event ≡ types.state-Event.Broken → result ≡ types.state-State.Failed }
+    ensures rejected {
+        (c : _) → event ≡ types.state-Event.Verdict c false → result ≡ types.state-State.Failed
+    }
+    ensures connected {
+        result ≡ types.state-State.Connected
+            → (state ≡ types.state-State.CheckFinished)
+              × (event ≡ types.state-Event.Verdict types.state-Check.FinishedMac true)
+    }
+{
+    match event {
+        Event::Got(kind) => on_message(state, kind),
+        Event::Verdict(check, passed) => on_verdict(state, check, passed),
+        Event::AlertReceived => State::Failed,
+        Event::Broken => State::Failed,
+    }
+}
+
+/// The state after a handshake message of type `kind`.
+#[total]
+fn on_message(state: State, kind: u8) -> State
+    ensures { result ≡ specs.on_message state kind }
+{
+    match state {
+        State::WaitServerHello => {
+            if kind == SERVER_HELLO { State::WaitExtensions } else { State::Failed }
+        }
+        State::WaitExtensions => {
+            if kind == ENCRYPTED_EXTENSIONS { State::WaitCertOrRequest } else { State::Failed }
+        }
+        State::WaitCertOrRequest => {
+            if kind == CERTIFICATE_REQUEST {
+                State::WaitCertificate
+            } else if kind == CERTIFICATE {
+                State::CheckChain
+            } else {
+                State::Failed
+            }
+        }
+        State::WaitCertificate => {
+            if kind == CERTIFICATE { State::CheckChain } else { State::Failed }
+        }
+        State::WaitVerify => {
+            if kind == CERTIFICATE_VERIFY { State::CheckSignature } else { State::Failed }
+        }
+        State::WaitFinished => {
+            if kind == FINISHED { State::CheckFinished } else { State::Failed }
+        }
+        State::CheckChain => State::Failed,
+        State::CheckSignature => State::Failed,
+        State::CheckFinished => State::Failed,
+        State::Connected => State::Failed,
+        State::Failed => State::Failed,
+    }
+}
+
+/// The state after a check's verdict.
+#[total]
+fn on_verdict(state: State, check: Check, passed: bool) -> State
+    ensures { result ≡ specs.on_verdict state check passed }
+{
+    if !passed {
+        return State::Failed;
+    }
+    match state {
+        State::CheckChain => match check {
+            Check::Chain => State::WaitVerify,
+            Check::Signature => State::Failed,
+            Check::FinishedMac => State::Failed,
+        },
+        State::CheckSignature => match check {
+            Check::Chain => State::Failed,
+            Check::Signature => State::WaitFinished,
+            Check::FinishedMac => State::Failed,
+        },
+        State::CheckFinished => match check {
+            Check::Chain => State::Failed,
+            Check::Signature => State::Failed,
+            Check::FinishedMac => State::Connected,
+        },
+        State::WaitServerHello => State::Failed,
+        State::WaitExtensions => State::Failed,
+        State::WaitCertOrRequest => State::Failed,
+        State::WaitCertificate => State::Failed,
+        State::WaitVerify => State::Failed,
+        State::WaitFinished => State::Failed,
+        State::Connected => State::Failed,
+        State::Failed => State::Failed,
+    }
+}

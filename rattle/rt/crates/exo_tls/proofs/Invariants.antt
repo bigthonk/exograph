@@ -1,0 +1,51 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.exo_tls_rt.crate.given use
+    impl-TlsStream-S-fill-given, keys-ct_eq-given, record-inner_plaintext-given,
+    record-read_record-given, wire-certificate-given, wire-same-given
+from native.List use get_elem?, length
+from RattleGenerated.Prelude use Some, ℕ, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌
+from Rattle.std.contracts use string-String-read-Hidden
+
+abbrev pub wire-same {𝓁} : wire-same-given {𝓁, _}
+wire-same = record {
+  loop-i = λ now.
+      (now.i ≤ length now.a.now)
+      × (length now.a.now ≡ length now.b.now)
+      × ((j : ℕ) → j < now.i → get_elem? now.a.now j ≡ get_elem? now.b.now j);
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub keys-ct_eq {𝓁} : keys-ct_eq-given {𝓁, _}
+keys-ct_eq = record {
+  loop-i = λ now.
+      (now.i ≤ length now.a.now)
+      × (length now.a.now ≡ length now.b.now)
+      × (now.diff ≡ 0 → (j : ℕ) → j < now.i → get_elem? now.a.now j ≡ get_elem? now.b.now j);
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub record-inner_plaintext {𝓁} : record-inner_plaintext-given {𝓁, _}
+record-inner_plaintext = record {
+  loop-end = λ now.
+      (now.end ≤ length now.body.now)
+      × ((i : ℕ) → now.end ≤ i → i < length now.body.now → get_elem? now.body.now i ≡ Some 0);
+  loop-end-measure = λ now. now.end;
+}
+
+abbrev pub record-read_record {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (g : _) → record-read_record-given {𝓁, _} g
+record-read_record = λ g. record {
+  loop-got = λ now. now.got ≤ 5;
+  loop-filled = λ now. (now.filled ≤ now.len) × (length now.body ≡ now.len) × (now.len ≤ 16640);
+}
+
+abbrev pub wire-certificate {𝓁} : wire-certificate-given {𝓁, _}
+wire-certificate = record {
+  loop-_pass = λ now. length now.out ≤ 16;
+}
+
+abbrev pub impl-TlsStream-S-fill {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (g : _) → impl-TlsStream-S-fill-given {𝓁, _} g
+impl-TlsStream-S-fill = λ g. record {
+  loop-self = λ now. now.self.old.pending_at ≤ length now.self.old.pending;
+}
