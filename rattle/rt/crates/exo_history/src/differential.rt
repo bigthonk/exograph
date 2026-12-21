@@ -611,7 +611,9 @@ fn write_commit(dir: &std::path::Path, tree: &exo_git::Oid, parents: &[exo_git::
     for p in parents {
         text.push_str(&format!("parent {p}\n"));
     }
-    text.push_str(&format!("author A <a@example.test> {time} +0000\n"));
+    // The author's time differs from the committer's, so a load that read the wrong one
+    // would show.
+    text.push_str(&format!("author A <a@example.test> {} +0000\n", time - 5));
     text.push_str(&format!("committer C <c@example.test> {time} +0000\n\n{message}\n"));
     write_object(dir, exo_git::Kind::Commit, text.as_bytes())
 }
@@ -669,6 +671,8 @@ fn load_agrees_with_the_twins_repo_source() {
     assert_eq!(over.code(), "internal");
     assert_eq!(over.message(), format!("more than 6 commits reach {c5}"));
     assert!(load(&mut ours_repo, &rt(&c5), 7).is_ok());
+    let over = load_from(&mut ours_repo, &[rt(&c5), rt(&side)], 7).err().unwrap();
+    assert_eq!(over.message(), format!("more than 7 commits reach {c5}, {side}"));
     let theirs = exo_history::source::ancestors(&mut exo_history::RepoSource::new(&mut repo), &gone).unwrap_err();
     let ours = load(&mut ours_repo, &rt(&gone), 100).err().unwrap();
     assert_eq!(ours_error(&ours), theirs_error(&theirs));

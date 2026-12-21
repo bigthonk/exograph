@@ -180,7 +180,8 @@ are not sorted returns a wrong row or none, never a fault). With one hand answer
 - **`gitload::load` and `load_from`** read a repository through `exo_git_rt::Repo`,
   whose reads are `#[unconfined] #[partial]`, so these two are as well and promise
   memory safety only. Their loop ends in practice (each id is visited once, and at most
-  `limit` commits are read), but that is not proved. Everything they hand on is checked
+  `limit + 1` commits are read: the one past the limit is read, then refused), but that
+  is not proved. Everything they hand on is checked
   by the total code. The rest of `gitload.rt` (`from_git`, `to_git`, the sorted search
   of the ids seen) is total. An id `Oid::from_raw` refuses (none should be: every
   `exo_git_rt::Oid` is 20 or 32 bytes) is an `internal` error, not skipped.
