@@ -1,0 +1,97 @@
+// One-line labels for a live call, matching the trace drawer wireframe (design spec 13.8).
+
+import type { LiveEvent, Place } from './types';
+
+/** The actor at the end of the chain, without its `agent:` or `person:` prefix. */
+export function agentName(event: LiveEvent): string {
+  const chain = event.chain;
+  const last = chain && chain.length > 0 ? chain[chain.length - 1] : undefined;
+  const raw = last ?? event.client ?? 'agent';
+  return raw.replace(/^(agent|person):/, '');
+}
+
+/** A stable colour slot from the agent name, so the same agent keeps the same mark. */
+export function agentTone(name: string): 'ai' | 'human' | 'accent' {
+  if (name.startsWith('person') || name === 'ada' || name === 'alice') return 'human';
+  let hash = 0;
+  for (let i = 0; i < name.length; i += 1) hash = (hash + name.charCodeAt(i) * (i + 1)) % 3;
+  return hash === 0 ? 'ai' : hash === 1 ? 'accent' : 'ai';
+}
+
+function shortId(id: string): string {
+  return id.length > 8 ? `${id.slice(0, 8)}…` : id;
+}
+
+function placeLabel(place: Place | undefined): string | undefined {
+  if (!place) return undefined;
+  if (place.note) {
+    const leaf = place.note.split('/').pop() ?? place.note;
+    return leaf.replace(/\.md$/, '');
+  }
+  if (place.symbol) return place.symbol;
+  if (place.path) return place.path.split('/').pop() ?? place.path;
+  if (place.repo) return place.repo;
+  if (place.line_id) return `line ${shortId(place.line_id)}`;
+  return undefined;
+}
+
+function countLabel(event: LiveEvent): string | undefined {
+  const counts = event.counts;
+  if (!counts) return undefined;
+  if (counts.hits !== undefined) {
+    return `${String(counts.hits)} ${counts.hits === 1 ? 'hit' : 'hits'}`;
+  }
+  if (counts.edges !== undefined) {
+    return `${String(counts.edges)} ${counts.edges === 1 ? 'edge' : 'edges'}`;
+  }
+  if (counts.lines !== undefined) {
+    return `${String(counts.lines)} ${counts.lines === 1 ? 'line' : 'lines'}`;
+  }
+  return undefined;
+}
+
+/** Target of the call: the query, the note, or the write. */
+export function eventTarget(event: LiveEvent): string {
+  if (event.write) {
+    const n = event.write.line_ids.length;
+    return `${String(n)} ${n === 1 ? 'line' : 'lines'}`;
+  }
+  if (event.args_summary) {
+    const summary = event.args_summary;
+    return event.tool === 'search' ? `"${summary}"` : summary;
+  }
+  const fromSubject = placeLabel(event.subject);
+  if (fromSubject) return fromSubject;
+  const first = event.touched?.[0];
+  return placeLabel(first) ?? '';
+}
+
+/** `14:02:11` from an RFC 3339 timestamp; the raw value if it cannot be read. */
+export function eventTime(t: string): string {
+  const match = /T(\d{2}:\d{2}:\d{2})/.exec(t);
+  return match?.[1] ?? t;
+}
+
+/** One line: tool, target, result counts. */
+export function eventSummary(event: LiveEvent): string {
+  if (!event.ok) {
+    const message = event.error?.message ?? event.error?.code ?? 'refused';
+    return `${event.tool} refused: ${message}`;
+  }
+  const parts = [event.tool];
+  const target = eventTarget(event);
+  if (target) parts.push(target);
+  const counts = countLabel(event);
+  if (counts && event.tool !== 'note_append') parts.push(counts);
+  return parts.join('  ');
+}
+
+/** The collapsed handle: agent, summary, time. */
+export function handleLine(event: LiveEvent): string {
+  return `${agentName(event)}  ${eventSummary(event)}  ${eventTime(event.t)}`;
+}
+
+/** Spoken summary for the polite live region. */
+export function spokenSummary(event: LiveEvent): string {
+  return `${agentName(event)} ${eventSummary(event)}`;
+}
