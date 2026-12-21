@@ -4,26 +4,33 @@
 //! subjectAltName (RFC 6125).
 //!
 //! It parses what server authentication needs and refuses what it cannot judge: an
-//! unknown critical extension, a duplicate extension, a signature or key algorithm
-//! outside the short list below, or anything that is not strict DER. Chain building and
-//! the trust store are `exo_trust`'s.
+//! unknown critical extension, a duplicate extension, or anything that is not strict
+//! DER. A signature or key algorithm outside the supported ones (`SignatureAlgorithm`,
+//! `PublicKeyInfo`) still parses: as a `signature_algorithm` of None, so nothing can be
+//! checked against it, or as an `Unsupported` key, which `verify_signature` refuses.
+//! Chain building and the trust store are `exo_trust`'s.
 //!
 //! What is proved (NOTES.md has the details):
-//! - the crate is `#![total]`: `parse`, `parse_algorithm`, `matches_dns_name` and
-//!   `matches_ip` never panic, always end and do no IO, on any input. Only
-//!   `verify_signature`, which calls the Rust-dialect crypto crates, is unconfined;
-//! - `parse` fails closed: a certificate it returns has no extension marked critical
-//!   other than the five it processes (`specs/Extensions.antt`, `CertFailsClosed`);
-//! - the DER reader reads exactly what the strict-DER spec `specs/Der.antt` says.
+//! - the crate is `#![total]`, `verify_signature` included: no function panics, loops
+//!   forever or does IO, on any input;
+//! - `parse` returns what the DER says (`specs/Cert.antt`, `CertIs`): the fields of a
+//!   returned certificate are the RFC 5280 decoding of the input under exo_der_rt's spec
+//!   of strict DER (all but the validity times, and a `signature_algorithm` of None), and
+//!   it fails closed on extensions (`specs/Extensions.antt`);
+//! - `verify_signature` answers what RSASSA-PKCS1-v1_5 and RSASSA-PSS verification
+//!   (exo_rsa_rt's specs) and FIPS 186-5 ECDSA verification (exo_ecdsa_rt's `verifies`,
+//!   given that the curve's p is prime) answer (`specs/Sig.antt`);
+//! - `matches_dns_name` and `matches_ip` compute the byte-level RFC 6125 matching of
+//!   `specs/Name.antt`.
 
 #![targets("x86_64-linux")]
 #![total]
 
 mod cert;
-mod der;
 mod name;
 mod oids;
 mod sig;
+mod tag;
 
 #[cfg(test)]
 mod tests;
@@ -64,3 +71,24 @@ impl std::fmt::Display for X509Error {
 }
 
 impl std::error::Error for X509Error {}
+
+/// Every DER error is `Malformed`, as in exo_x509.
+impl From<exo_der_rt::DerError> for X509Error {
+    fn from(_: exo_der_rt::DerError) -> X509Error {
+        X509Error::Malformed
+    }
+}
+
+/// Byte-for-byte equality.
+fn same(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ true ↔ a.now ≡ b.now }
+{
+    a == b
+}
+
+/// Byte-for-byte equality, as `specs.same_bytes` computes it.
+fn bytes_eq(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ specs.same_bytes a.now b.now }
+{
+    same(a, b)
+}

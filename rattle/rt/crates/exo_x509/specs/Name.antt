@@ -1,0 +1,137 @@
+-- Matching a host against a certificate's subjectAltName (RFC 6125, section 6.4, and
+-- RFC 9525, section 6.3), byte by byte. These are the twins that the contracts of
+-- src/name.rt use: each function there returns what its namesake here computes.
+--
+-- A DNS name is read as its labels: one trailing dot is dropped, the rest is split at
+-- each dot, and the name is plausible when it is 1 to 253 bytes long and every label is
+-- 1 to 63 bytes of letters, digits, `-`, `_` and `*`. A host matches a pattern when both
+-- are plausible, the host has no `*`, they have as many labels, and each pair of labels
+-- is equal ignoring ASCII case, except that the pattern's first label may be exactly `*`
+-- (matching any one label) when the pattern has at least three labels. Any other `*` in
+-- a pattern matches nothing.
+
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, ltb, not, true, ℕ,
+    ◌&&◌, ◌+◌, ◌||◌, ◌∷◌
+from Rattle.exo_x509_rt.types use Dns, Ip, Other, cert-GeneralName
+from Rattle.exo_x509_rt.specs.Cert use same_bytes
+
+-- ---- Bytes
+
+-- A letter, a digit, `-`, `_` or `*`.
+abbrev pub is_label_byte : ℕ → Bool
+is_label_byte b =
+    (leb 97 b && leb b 122) || (leb 65 b && leb b 90) || (leb 48 b && leb b 57) || eqb b 45
+      || eqb b 95 || eqb b 42
+
+-- ASCII upper case made lower.
+abbrev pub lower : ℕ → ℕ
+lower b = cond (leb 65 b && leb b 90) (b + 32) b
+
+-- ---- Labels
+
+-- The length of the label at the start: the bytes before the first dot.
+abbrev pub label_len : List ℕ → ℕ
+label_len [] = 0
+label_len (b ∷ bs) = cond (eqb b 46) 0 (label_len bs + 1)
+
+abbrev pub cons_head : ℕ → List (List ℕ) → List (List ℕ)
+cons_head b [] = (b ∷ []) ∷ []
+cons_head b (l ∷ ls) = (b ∷ l) ∷ ls
+
+-- The bytes split at each dot (so `a..b` has an empty label, and `` one empty label).
+abbrev pub split_dots : List ℕ → List (List ℕ)
+split_dots [] = [] ∷ []
+split_dots (b ∷ bs) = cond (eqb b 46) ([] ∷ split_dots bs) (cons_head b (split_dots bs))
+
+-- One trailing dot dropped.
+abbrev pub strip_dot : List ℕ → List ℕ
+strip_dot [] = []
+strip_dot (b ∷ []) = cond (eqb b 46) [] (b ∷ [])
+strip_dot (b ∷ c ∷ rest) = b ∷ strip_dot (c ∷ rest)
+
+abbrev pub label_bytes_ok : List ℕ → Bool
+label_bytes_ok [] = true
+label_bytes_ok (b ∷ bs) = is_label_byte b && label_bytes_ok bs
+
+abbrev pub label_ok : List ℕ → Bool
+label_ok l = not (eqb (length l) 0) && leb (length l) 63 && label_bytes_ok l
+
+abbrev pub all_ok : List (List ℕ) → Bool
+all_ok [] = true
+all_ok (l ∷ ls) = label_ok l && all_ok ls
+
+-- The labels of a name without its trailing dot, when it is plausible.
+abbrev pub labels_of : List ℕ → Option (List (List ℕ))
+labels_of n =
+    cond (eqb (length n) 0 || ltb 253 (length n)) None
+      (cond (all_ok (split_dots n)) (Some (split_dots n)) None)
+
+abbrev pub labels : List ℕ → Option (List (List ℕ))
+labels name = labels_of (strip_dot name)
+
+-- ---- Comparing labels
+
+abbrev pub has_star : List ℕ → Bool
+has_star [] = false
+has_star (b ∷ bs) = eqb b 42 || has_star bs
+
+abbrev pub any_star : List (List ℕ) → Bool
+any_star [] = false
+any_star (l ∷ ls) = has_star l || any_star ls
+
+-- Equal ignoring ASCII case.
+abbrev pub label_eq : List ℕ → List ℕ → Bool
+label_eq [] [] = true
+label_eq [] (y ∷ ys) = false
+label_eq (x ∷ xs) [] = false
+label_eq (x ∷ xs) (y ∷ ys) = eqb (lower x) (lower y) && label_eq xs ys
+
+-- A pattern label without a wildcard, equal to the host's.
+abbrev pub label_matches : List ℕ → List ℕ → Bool
+label_matches p h = not (has_star p) && label_eq p h
+
+-- As many labels, and each pair matching.
+abbrev pub pairs_match : List (List ℕ) → List (List ℕ) → Bool
+pairs_match [] [] = true
+pairs_match [] (h ∷ hs) = false
+pairs_match (p ∷ ps) [] = false
+pairs_match (p ∷ ps) (h ∷ hs) = label_matches p h && pairs_match ps hs
+
+-- The first label may be exactly `*` when there are at least three.
+abbrev pub labels_match : List (List ℕ) → List (List ℕ) → Bool
+labels_match [] hs = pairs_match [] hs
+labels_match (p ∷ ps) [] = false
+labels_match (p ∷ ps) (h ∷ hs) =
+    cond (same_bytes p (42 ∷ [])) (leb 3 (length ps + 1)) (label_matches p h) && pairs_match ps hs
+
+abbrev pub dns_match_of : Option (List (List ℕ)) → Option (List (List ℕ)) → Bool
+dns_match_of None h = false
+dns_match_of (Some ps) None = false
+dns_match_of (Some ps) (Some hs) = not (any_star hs) && labels_match ps hs
+
+-- The dNSName `pattern` covers `host`.
+abbrev pub dns_matches : List ℕ → List ℕ → Bool
+dns_matches pattern host = dns_match_of (labels pattern) (labels host)
+
+-- ---- subjectAltName
+
+abbrev pub name_dns : cert-GeneralName → List ℕ → Bool
+name_dns (Dns d) host = dns_matches d.now host
+name_dns (Ip a) host = false
+name_dns Other host = false
+
+-- Some dNSName covers `host`.
+abbrev pub any_dns : List cert-GeneralName → List ℕ → Bool
+any_dns [] host = false
+any_dns (n ∷ ns) host = name_dns n host || any_dns ns host
+
+abbrev pub name_ip : cert-GeneralName → List ℕ → Bool
+name_ip (Dns d) ip = false
+name_ip (Ip a) ip = same_bytes a.now ip
+name_ip Other ip = false
+
+-- Some iPAddress is `ip`, byte for byte.
+abbrev pub any_ip : List cert-GeneralName → List ℕ → Bool
+any_ip [] ip = false
+any_ip (n ∷ ns) ip = name_ip n ip || any_ip ns ip
