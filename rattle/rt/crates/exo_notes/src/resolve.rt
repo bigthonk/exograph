@@ -25,47 +25,12 @@ fn copy_bytes(s: &[u8]) -> Vec<u8> {
     out
 }
 
-#[total]
-fn push_char(out: &mut Vec<u8>, c: char) {
-    let mut buf: [u8; 4] = [0, 0, 0, 0];
-    let encoded = c.encode_utf8(&mut buf);
-    let bytes = encoded.as_bytes();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        out.push(bytes[i]);
-        i += 1;
-    }
-}
-
-/// Rust's `str::to_lowercase`, as UTF-8 bytes. Invalid UTF-8 is copied through.
+/// Rust's `str::to_lowercase`, as UTF-8 bytes. That includes the final sigma.
+/// Invalid UTF-8 is copied through.
 #[total]
 fn lowercase_bytes(s: &[u8]) -> Vec<u8> {
-    let mut out: Vec<u8> = Vec::new();
     match core::str::from_utf8(s) {
-        Ok(text) => {
-            let mut chars = text.chars();
-            let mut steps = 0usize;
-            while steps < s.len() {
-                match chars.next() {
-                    Some(c) => {
-                        let mut mapped = c.to_lowercase();
-                        let mut n = 0usize;
-                        while n < 3 {
-                            match mapped.next() {
-                                Some(ch) => push_char(&mut out, ch),
-                                None => {}
-                            }
-                            n += 1;
-                        }
-                    }
-                    None => {
-                        return out;
-                    }
-                }
-                steps += 1;
-            }
-            out
-        }
+        Ok(text) => copy_bytes(text.to_lowercase().as_bytes()),
         Err(_) => copy_bytes(s),
     }
 }

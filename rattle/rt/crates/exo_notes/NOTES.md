@@ -103,8 +103,8 @@ panic. The proofs show that each one is in bounds. Beyond that, the contracts sa
   twin's field by field, and sealing those tables encodes back to the same file.
 - **Resolve.** Every `Resolver` function is total. The differential test checks that
   `resolve`, `candidates`, `titled`, `titled_ignoring_case`, `by_path`, `path` and
-  `layer` agree with the twin, including a title whose lowercase is not ASCII and a
-  path given twice, where both keep the last index.
+  `layer` agree with the twin, including a title whose lowercase is not ASCII, the
+  final sigma of `ΟΔΟΣ`, and a path given twice, where both keep the last index.
 
 ## Tests
 

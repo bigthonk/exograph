@@ -2112,7 +2112,7 @@ fn duplicate_vaults_are_refused_alike() {
 /// The twin's resolver fixture, plus a title whose lowercase is not ASCII.
 #[unconfined]
 fn fill_resolvers(ours: &mut crate::resolve::Resolver, theirs: &mut twin_resolve::Resolver) {
-    let paths: [&[u8]; 9] = [
+    let paths: [&[u8]; 10] = [
         b"notes/pricing-review.md",
         b"notes/standup.md",
         b"people/sam.md",
@@ -2122,8 +2122,9 @@ fn fill_resolvers(ours: &mut crate::resolve::Resolver, theirs: &mut twin_resolve
         b"sources/sam.md",
         b"notes/cafe.md",
         b"notes/istanbul.md",
+        b"notes/odos.md",
     ];
-    let titles: [&[u8]; 9] = [
+    let titles: [&[u8]; 10] = [
         b"Pricing review",
         b"Standup",
         b"Sam Field",
@@ -2133,9 +2134,10 @@ fn fill_resolvers(ours: &mut crate::resolve::Resolver, theirs: &mut twin_resolve
         b"Interview with Sam",
         "café".as_bytes(),
         "İstanbul".as_bytes(),
+        "ΟΔΟΣ".as_bytes(),
     ];
     let mut i = 0usize;
-    while i < 9 {
+    while i < 10 {
         ours.add(paths[i], titles[i]);
         theirs.add(
             core::str::from_utf8(paths[i]).unwrap(),
@@ -2178,9 +2180,9 @@ fn resolve_agrees_with_the_twin() {
     fill_resolvers(&mut ours, &mut theirs);
     assert!(ours.len() == theirs.len());
     assert!(ours.is_empty() == theirs.is_empty());
-    assert!(ours.len() == 9);
+    assert!(ours.len() == 10);
 
-    let targets: [&[u8]; 22] = [
+    let targets: [&[u8]; 27] = [
         b"projects/pricing.md",
         b"projects/pricing",
         b"./projects/pricing.md",
@@ -2203,9 +2205,14 @@ fn resolve_agrees_with_the_twin() {
         b"notes/pricing-review.md",
         "CAFÉ".as_bytes(),
         "i\u{307}stanbul".as_bytes(),
+        b"notes/standup",
+        b"Standup#^abc",
+        b"#x",
+        "\u{a0}Pricing".as_bytes(),
+        "οδος".as_bytes(),
     ];
     let mut t = 0usize;
-    while t < 22 {
+    while t < 27 {
         resolve_agrees(&ours, &theirs, targets[t], false);
         resolve_agrees(&ours, &theirs, targets[t], true);
         t += 1;
@@ -2229,6 +2236,14 @@ fn resolve_agrees_with_the_twin() {
         &ours.titled_ignoring_case("i\u{307}stanbul".as_bytes()),
         &theirs.titled_ignoring_case("i\u{307}stanbul"),
     );
+    same_indices(
+        &ours.titled_ignoring_case("οδος".as_bytes()),
+        &theirs.titled_ignoring_case("οδος"),
+    );
+    same_indices(
+        &ours.titled_ignoring_case("οδοσ".as_bytes()),
+        &theirs.titled_ignoring_case("οδοσ"),
+    );
 
     assert!(ours.by_path(b"sources/sam.md") == theirs.by_path("sources/sam.md"));
     assert!(ours.by_path(b"missing.md") == theirs.by_path("missing.md"));
@@ -2248,4 +2263,7 @@ fn resolve_agrees_with_the_twin() {
     theirs.add("notes/standup.md", "Standup again");
     assert!(ours.by_path(b"notes/standup.md") == theirs.by_path("notes/standup.md"));
     resolve_agrees(&ours, &theirs, b"notes/standup.md", false);
+    resolve_agrees(&ours, &theirs, b"Standup", false);
+    same_indices(&ours.titled(b"Standup"), &theirs.titled("Standup"));
+    same_indices(&ours.candidates(b"Standup"), &theirs.candidates("Standup"));
 }

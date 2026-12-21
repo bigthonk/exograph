@@ -10,20 +10,6 @@ resolve-copy_bytes = record {
   loop-i-measure = λ now. length now.s - now.i;
 }
 
-abbrev pub resolve-push_char : given.resolve-push_char-given
-resolve-push_char = record {
-  loop-i = λ now. now.i ≤ length now.bytes.now;
-  loop-i-measure = λ now. length now.bytes - now.i;
-}
-
-abbrev pub resolve-lowercase_bytes : given.resolve-lowercase_bytes-given
-resolve-lowercase_bytes = record {
-  loop-steps = λ now. now.steps ≤ length now.s.now;
-  loop-steps-measure = λ now. length now.s - now.steps;
-  loop-n = λ now. now.n ≤ 3;
-  loop-n-measure = λ now. 3 - now.n;
-}
-
 abbrev pub resolve-before_heading : given.resolve-before_heading-given
 resolve-before_heading = record {
   loop-i = λ now. now.i ≤ length now.target.now;
