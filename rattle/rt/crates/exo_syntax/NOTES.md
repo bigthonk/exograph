@@ -346,9 +346,12 @@ tests check the rest. In the code of the scanners:
   one it records with `first: p` (which `core` always gives), so that the size of
   `emit_core` is plain; `emit_core` also asks that the `<` of the arguments stands
   after the name, which it always does. A local function's `where` clauses are read
-  while `e < limit` as well (the twin's loop ends there too, since a token at or past
-  the limit is a closer or the end), and the first `where` is stepped over before
-  the loop to the clause's end. `after_string` returns `forward(i, q)`, which is `q`.
+  while `e < limit` as well. The twin's loop ends there too: every opener inside the
+  frame gets a mate no later than the frame's closer, so `after_group` of the
+  parameters is at most the limit, and the token at the limit is a closer or the end,
+  never a `where` (with brackets that do not pair, too:
+  `class C { void M() { int F(int x } } ) where T : A` ends in the twin). The first
+  `where` is stepped over before the loop to the clause's end. `after_string` returns `forward(i, q)`, which is `q`.
 
 ### The core
 
@@ -437,8 +440,9 @@ member made a field) failed four.
   `instanceof`, explicit type arguments and `catch`.
 - `same_rows_as_the_twin_on_deep_and_wide_c_sharp`: the twin's own hostile C# inputs
   (25 openers, from `(` to `$"{$"`, `delegate*<`, `#if A` and `a?.`, repeated 1,500 and
-  3,000 times: 47 of these 50 are read, and the other three are refused by both, as
-  over the bracket limit; 5,000 fields and 5,000 parameters), and seven kinds of
+  3,000 times: 47 of these 50 are read (the test asks for at least 47), and the
+  other three are refused by both, as over the bracket limit; 5,000 fields and 5,000
+  parameters), and seven kinds of
   type (generic, with two arguments, qualified and nullable, arrays, tuples, function
   pointers, `global::`) nested 34 to 47 deep, around `MAX_DEPTH` (40), in every place a
   type is read (bases, constraints, fields, properties, results, parameters, locals,
@@ -568,7 +572,7 @@ reads. Nothing needed was missing (searched with `grep -RnE 'fn NAME\b'` over
 | of which the second (`brace`, `go_lex`, `go_scan`) | 2,557 |
 | of which the third (`java_lex`, `java_scan`, and `ensures` in `brace`) | 2,215 |
 | of which the fourth (`cs_lex`, `cs_scan`, and `run_until` in `brace`) | 3,802 |
-| Tests (`tests.rt`, `scan_tests.rt`, `cases.rt`) | 3,278 |
+| Tests (`tests.rt`, `scan_tests.rt`, `cases.rt`) | 3,284 |
 | Specs (`specs/*.antt`) | 372 |
 | Proofs (`proofs/*.antt`) | 1,500 |
 
