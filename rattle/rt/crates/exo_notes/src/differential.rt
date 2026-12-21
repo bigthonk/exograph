@@ -3480,6 +3480,10 @@ fn native_inputs(inputs: &[exo_notes::build::VaultInput]) -> Vec<build::VaultInp
 
 #[unconfined]
 fn build_agrees(config: &exo_write::Config, inputs: &[exo_notes::build::VaultInput]) {
+    // The native config is `native_config()`, so every caller passes the twin config
+    // of the same organisation: principal `alex`, the one person.
+    assert!(config.principal == "alex");
+    assert!(config.org.has_person("alex"));
     let ours = native_inputs(inputs);
     let native = native_config();
     match (build::build(&native, &ours), exo_notes::build::build(config, inputs)) {
@@ -3734,6 +3738,131 @@ fn branch_rows_are_there(config: &exo_write::Config, inputs: &[exo_notes::build:
     assert!(first_copy && second_copy);
 }
 
+/// A recorded author of the twin's config, built from the implicit author of `name`
+/// with its fields replaced.
+#[unconfined]
+fn agent_record(
+    config: &exo_write::Config,
+    name: &str,
+    id: &str,
+    kind: exo_write::AuthorKind,
+    model: Option<(&str, exo_write::Trust)>,
+    harness: Option<(&str, exo_write::Trust)>,
+) -> exo_write::Author {
+    let mut record = exo_write::authors::implicit_author(config, name);
+    record.id = id.to_string();
+    record.kind = kind;
+    record.chain.insert(0, "person:alex".to_string());
+    record.owners.insert(record.actor.clone(), "person:alex".to_string());
+    record.identity_trust = exo_access::IdentityTrust::Credential;
+    match model {
+        Some((m, trust)) => {
+            record.model = Some(m.to_string());
+            record.model_trust = Some(trust);
+        }
+        None => {}
+    }
+    match harness {
+        Some((h, trust)) => {
+            record.harness = Some(h.to_string());
+            record.harness_trust = Some(trust);
+        }
+        None => {}
+    }
+    record.origin = exo_write::AuthorOrigin::Record;
+    record
+}
+
+/// An agent vault whose lines are stamped with record ids: a line whose stamp names
+/// its record's actor resolves to the record, and a stamp whose id is a record of
+/// another actor resolves to the implicit author of its name. The records have every
+/// kind of field: owners, a model and a harness with each trust, credential trust,
+/// and the `Ai` and `Mixed` kinds. A write by the agent has tools in its read-set.
+#[unconfined]
+fn agent_inputs(config: &exo_write::Config) -> Vec<exo_notes::build::VaultInput> {
+    let claude = agent_record(
+        config,
+        "claude",
+        "c1a0de00",
+        exo_write::AuthorKind::Ai,
+        Some(("model-1", exo_write::Trust::Configured)),
+        Some(("harness-1", exo_write::Trust::ClientReported)),
+    );
+    let bot = agent_record(
+        config,
+        "bot",
+        "b0b0b0b0",
+        exo_write::AuthorKind::Mixed,
+        Some(("model-2", exo_write::Trust::ClientReported)),
+        Some(("harness-2", exo_write::Trust::Configured)),
+    );
+    let line = "- [fact] stamped by the agent #stated (by:claude@c1a0de00 2026-12-08) (unsourced - owner fiat, test)";
+    let mut text = String::from("# Agent\n\n");
+    text.push_str(line);
+    text.push('\n');
+    text.push_str("- [fact] mixed author #inferred (by:bot@b0b0b0b0 2026-12-09) (unsourced - owner fiat, test)\n");
+    text.push_str("- [fact] id of another actor #hunch (by:sam@c1a0de00 2026-12-10) (unsourced - owner fiat, test)\n");
+    let mut notes: Vec<(String, Vec<u8>)> = Vec::new();
+    notes.push(("agent.md".to_string(), text.into_bytes()));
+
+    let mut served = exo_write::ReadSet::default();
+    served.tools.insert("note_read".to_string(), 2);
+    served.tools.insert("search".to_string(), 1);
+    served.code.push("code://payments/src/retry.rs@0123456".to_string());
+    let mut log = exo_notes::build::VaultLog::default();
+    log.records.insert(claude.id.clone(), claude.clone());
+    log.records.insert(bot.id.clone(), bot);
+    log.entries.push(logged_write(
+        "cc0000000001.1",
+        "cc0000000001",
+        1,
+        30,
+        &claude.id,
+        "agent.md",
+        line,
+        served,
+    ));
+    let mut inputs: Vec<exo_notes::build::VaultInput> = Vec::new();
+    inputs.push(exo_notes::build::VaultInput {
+        vault: "agent/claude".to_string(),
+        notes,
+        log,
+    });
+    inputs
+}
+
+/// The agent fixture produced obs rows by both records and by an implicit author,
+/// author rows with models and harnesses, and tool reads.
+#[unconfined]
+fn agent_rows_are_there(config: &exo_write::Config, inputs: &[exo_notes::build::VaultInput]) {
+    let index = exo_notes::build::build(config, inputs).unwrap();
+    let tables = index.tables();
+    assert!(tables.obs.len() == 3);
+    assert!(tables.obs[0].author_id == "c1a0de00");
+    assert!(tables.obs[1].author_id == "b0b0b0b0");
+    assert!(tables.obs[2].author_id != "c1a0de00");
+    assert!(tables.obs[0].write_id.as_deref() == Some("cc0000000001.1"));
+    let mut modelled = 0usize;
+    let mut i = 0usize;
+    while i < tables.authors.len() {
+        if tables.authors[i].model.is_some() && tables.authors[i].harness.is_some() {
+            modelled = modelled.saturating_add(1);
+        }
+        i += 1;
+    }
+    assert!(modelled == 2);
+    let mut tools = 0usize;
+    i = 0;
+    while i < tables.reads.len() {
+        match tables.reads[i].kind {
+            exo_notes::rows::ReadKind::Tool => tools = tools.saturating_add(1),
+            _ => {}
+        }
+        i += 1;
+    }
+    assert!(tools == 2);
+}
+
 /// `build` and `World` give the twin's index, including writes, an edit, and refusals.
 #[test]
 #[unconfined]
@@ -3879,6 +4008,9 @@ fn build_agrees_with_the_twin() {
     let branches = branch_inputs(&config);
     branch_rows_are_there(&config, &branches);
     build_agrees(&config, &branches);
+    let agents = agent_inputs(&config);
+    agent_rows_are_there(&config, &agents);
+    build_agrees(&config, &agents);
 
     // An edit, then the index again, matches building the edited vaults anew.
     let mut ours = build::World::new(&native);

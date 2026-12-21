@@ -450,7 +450,7 @@ pub fn line_author(
         Some(stamp) => {
             if let Some(id) = &stamp.author_id {
                 if let Some(record) = records.get(id) {
-                    if same_text(&record.actor, &stamp.name) {
+                    if same_text(record.actor_name(), &stamp.name) {
                         return record.clone();
                     }
                 }

@@ -1,9 +1,9 @@
 //! The file-system edge: reading a root into a `World`. The twin is `load.rs`.
 //!
-//! Plain Rattle over `exo_access_rt` and `exo_write_rt`. Only the three functions that
-//! touch the file system are `#[unconfined]`: `vaults_on_disk` lists `vaults/`,
-//! `read_vault` reads one vault's log, author records and note files, and `load_root`
-//! runs the two over a root. Everything they decide is in `#[total]` functions:
+//! Plain Rattle over `exo_access_rt` and `exo_write_rt`. Only the functions that touch
+//! the file system are `#[unconfined]`: `vaults_on_disk` lists `vaults/`, `read_vault`
+//! reads one vault's log, author records and note files, `load_root` runs the two over
+//! a root, and the private `unlistable` asks whether a directory can be listed. Everything they decide is in `#[total]` functions:
 //! `vault_entry` (what an entry under `vaults/<kind>/` is), `vault_log` (what the pass
 //! keeps of a log and its records) and `put_vault` (what was read, into the world).
 

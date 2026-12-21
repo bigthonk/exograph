@@ -9,8 +9,9 @@ target runs this crate's tests next to it, and the differential tests check that
 two give the same answers.
 
 This slice moves `build.rt` and `load.rt` out of the Rust dialect, onto the native
-crates. Every function of `build.rt` is `#[total]`. In `load.rt`, only the three
-functions that touch the file system are `#[unconfined]`, and what they read goes
+crates. Every function of `build.rt` is `#[total]`. In `load.rt`, only the four
+functions that touch the file system are `#[unconfined]` (`vaults_on_disk`,
+`read_vault`, `load_root` and the private `unlistable`), and what they read goes
 into the world through `#[total]` functions. The slice before it added
 `load_root` and `vaults_on_disk`. PR #127 added `build` and `World`. The first slice (PR #37) covered codes,
 integers, FNV-1a, the string table, the header, and drift spans. PR #65 added the
@@ -166,9 +167,9 @@ panic. The proofs show that each one is in bounds. Beyond that, the contracts sa
 - **Load.** `vault_entry`, `vault_log` and `put_vault` are `#[total]`.
   `vault_entry` says `Skipped` for a name that is not UTF-8. `vault_log` keeps the
   log's damaged count and the walk's skipped count, counts the rejected records,
-  and adds the log's unreadable count to the edge's. `vaults_on_disk`, `read_vault`
-  and `load_root` are `#[unconfined]`, with no contract: they list directories,
-  read metadata and read files.
+  and adds the log's unreadable count to the edge's. `vaults_on_disk`, `read_vault`,
+  `load_root` and `unlistable` are `#[unconfined]`, with no contract: they list
+  directories, read metadata and read files.
 - There is no contract that `build` equals the twin. The differential test checks
   that `build` and a `World` edited note by note encode to the twin's bytes, and
   that the tables, documents, titles and note bytes match. A seal error from
@@ -305,6 +306,15 @@ differential tests against `//rust/crates/exo_notes`:
   note at the same place, names an `at` past `i64::MAX`, and names `at` equal to
   `i64::MAX`, so the duplicate is dropped, the past-the-end place is skipped, and
   the ordinal is clamped.
+- An agent vault has two author records with every kind of field: owners, a
+  model and a harness under each trust, credential identity trust, and the `Ai`
+  and `Mixed` kinds. Its lines are stamped `(by:claude@c1a0de00 ...)` and
+  `(by:bot@b0b0b0b0 ...)`, which resolve to the records, and
+  `(by:sam@c1a0de00 ...)`, whose id is a record of another actor, so it resolves
+  to the implicit author of `sam`. A write by the agent has two tools in its
+  read-set. The test asserts those rows in the twin's tables before it compares
+  the two builds. This fixture caught a port bug that compared the record's
+  `actor` (`agent:claude`) with the stamp's bare name instead of `actor_name()`.
 - `vaults_on_disk` and `load_root` agree with the twin on an empty root and on a
   root with `org`, `person/alex`, `team/ops`, a name that is not a vault id, a
   valid id that is a file, a valid id that is a symbolic link, a dot name, a
@@ -380,8 +390,8 @@ a part not ported yet. No goal is closed by weakening a contract.
     entry, that `in_write_order` returns a permutation of its entries, or what
     rows `link_vault` makes from a vault. The differential tests check the rows
     against the twin.
-11. **The file-system edge.** `vaults_on_disk`, `read_vault` and `load_root` are
-    `#[unconfined]` with no contract. Rattle's `std::fs` contracts do not tie a
+11. **The file-system edge.** `vaults_on_disk`, `read_vault`, `load_root` and
+    `unlistable` are `#[unconfined]` with no contract. Rattle's `std::fs` contracts do not tie a
     directory listing or a read to the files on disk, so no clause could say what
     they read. Their decisions are made in the total `vault_entry`, `vault_log`
     and `put_vault`.
