@@ -9,9 +9,9 @@ target runs this crate's tests next to it, and the differential tests check that
 two give the same answers.
 
 This slice moves `build.rt` and `load.rt` out of the Rust dialect, onto the native
-crates. Every function of `build.rt` is `#[total]`. In `load.rt`, only the four
+crates. Every function of `build.rt` is `#[total]`. In `load.rt`, only the five
 functions that touch the file system are `#[unconfined]` (`vaults_on_disk`,
-`read_vault`, `load_root` and the private `unlistable`), and what they read goes
+`read_vault`, `load_root` and the private `list_kind` and `unlistable`), and what they read goes
 into the world through `#[total]` functions. The slice before it added
 `load_root` and `vaults_on_disk`. PR #127 added `build` and `World`. The first slice (PR #37) covered codes,
 integers, FNV-1a, the string table, the header, and drift spans. PR #65 added the
@@ -197,11 +197,13 @@ panic. The proofs show that each one is in bounds. Beyond that, the contracts sa
   `from_utf8_lossy` then `trim_end`. That gives the twin's lines because a line
   feed is one byte and is never inside a sequence that `from_utf8_lossy`
   replaces. Only the bound is proved. That the lines are the twin's rests on that
-  argument and on `held_lines_are_the_twins`, which compares 13 byte strings
+  argument and on `held_lines_are_the_twins`, which compares 15 byte strings
   (invalid UTF-8, CR, empty and repeated lines, Unicode spaces) with the twin's
-  reading. `shadow_no` is `Ok (i + 1)` below 255. `Authors::place` keeps at most
-  255 shadows of an id, so the `TooManyShadows` it returns past that is not
-  reached. `to_u32` remains only where the twin clamps too (`n_lines`) or the value
+  reading, once with every line wanted and once with every other line. `shadow_no` is `Ok (i + 1)` below 255. Shadow numbers stay in a `u8` by a
+  check, not a proof: `Authors::place` refuses a 256th different shadow of an id
+  with `TooManyShadows`, as the twin does, so the `TooManyShadows` that
+  `shadow_no` gives past 254 is not reached. `Authors` has no invariant that
+  would prove it. `to_u32` remains only where the twin clamps too (`n_lines`) or the value
   is at most a `u32` (`front`). `read_line_ord` is `2^32 + at` when that is at most
   `i64::MAX`, and never more than `i64::MAX`. `same_text`, `same_opt_text` and
   `same_opt_bytes` are equality.
@@ -464,8 +466,9 @@ a part not ported yet. No goal is closed by weakening a contract.
     `exo_write_rt`'s `implicit_author`, `same_fields`, `same_author` and
     `in_write_order`, which are total there.
 14. **Counters past their type.** Closed: no counter of the pass or the edge
-    saturates. Each is a proved bound, or an `Overflow`/`Rows` error at the step
-    where the twin panics or `seal` refuses (see What is proved).
+    saturates. Each is a proved bound, an `Overflow`/`Rows` error that stands in
+    for the twin's panic or refusal, or (shadow numbers) the twin's own check
+    (see What is proved).
 
 ## Split
 
