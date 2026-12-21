@@ -23,7 +23,10 @@ fn head(target: &str, headers: &[(&str, &str)]) -> Head {
 fn ip(text: &str) -> IpAddr {
     match text.parse() {
         Ok(ip) => ip,
-        Err(_) => IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+        Err(_) => {
+            assert!(false);
+            IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)
+        }
     }
 }
 
@@ -74,6 +77,8 @@ fn the_hosts_served_are_loopback_the_bound_address_and_the_flags() {
     assert!(hosts_served(ip("0.0.0.0"), &[]).len() == 3);
     assert!(hosts_served(ip("::"), &[]).len() == 3);
     assert!(hosts_served(ip("::1"), &[]).len() == 3);
+    assert!(hosts_served(ip("2001:db8::1"), &[]).len() == 4);
+    assert!(hosts_served(ip("fe80::1:0:0:1"), &[]).len() == 4);
     match AllowedHost::parse("memory.example.org") {
         Some(extra) => {
             let named = hosts_served(ip("192.0.2.10"), &[extra]);

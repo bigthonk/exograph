@@ -378,7 +378,10 @@ fn same_event(event: Option<&str>, data: Option<&str>, id: Option<&str>, retry: 
 fn ip(text: &str) -> std::net::IpAddr {
     match text.parse() {
         Ok(ip) => ip,
-        Err(_) => std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+        Err(_) => {
+            assert!(false);
+            std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)
+        }
     }
 }
 
@@ -467,6 +470,9 @@ fn same_hosts(local: std::net::IpAddr, extra: &[AllowedHost]) {
     let ours = hosts_served(local, extra);
     let twin = exo_http::policy::hosts_served(local, &twin_extra);
     same_host_list(&ours, &twin);
+    if extra.is_empty() && !local.is_unspecified() && !local.is_loopback() {
+        assert!(ours.len() == 4);
+    }
 }
 
 #[unconfined]
