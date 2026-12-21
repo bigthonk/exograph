@@ -257,6 +257,17 @@ allowlist for code that ships, and none of it does: the CSS it outputs is ours. 
 tools are like the CI actions listed under "Build and CI tools" below. `ui/.npmrc` sets
 `ignore-scripts=true`, so installing runs no package's install script.
 
+Test-only, for the end-to-end suite in `ui/e2e/` (`npm run e2e`), added on 2026-12-21 and
+read from each repository's licence through the GitHub API that day: `@playwright/test`,
+`playwright` and `playwright-core` 1.66.1 (Apache-2.0, `microsoft/playwright`), which
+drive a real browser against the built binary; `@axe-core/playwright` and `axe-core`
+4.14.1 (MPL-2.0, `dequelabs/axe-core-npm` and `dequelabs/axe-core`), which the suite
+injects into the page under test to check WCAG 2.2 AA. Like `lightningcss`, none of it
+ships: nothing in `ui/dist/` or the binary includes them, and `npm run check:licenses`
+still holds the shipped packages to the allowlist. The browser itself is downloaded by
+`npx playwright install chromium-headless-shell` on the machine that runs the suite, and
+is not part of the repository.
+
 ## Transitive licences
 
 ### This repository's own lock file, again (measured 2026-12-03, hosted mode)
