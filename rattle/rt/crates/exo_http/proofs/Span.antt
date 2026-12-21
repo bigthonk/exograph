@@ -1,0 +1,421 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Span ⦃this_target : ThisTarget⦄ where
+
+-- The parts of a request target, against specs/Policy.antt: where the authority of an
+-- absolute form starts and ends, and the path and the query after it. The parts are cut
+-- out of the target's text at ASCII bytes, so every cut is at a character boundary.
+
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Traits.Cmp use by_bool
+from Rattle.core.specs.Lemmas.Text.Str use before_ascii, after_ascii, test_in
+from Rattle.core.specs.Text.Str use IsBoundary, IsRange, between, is_utf8
+from Rattle.exo_http_rt.crate.needs use
+    policy-authority_span-returns-goal, policy-authority_span-returns-clause-fits-goal,
+    policy-target_authority-returns-goal, parse-impl-Head-path-returns-goal,
+    parse-impl-Head-query-returns-goal, parse-impl-Head-authority-returns-goal
+from Rattle.exo_http_rt.crate.proofs.Grammar use empty_of_length, find_some
+from Rattle.exo_http_rt.crate.proofs.Hosts use slashes_long, slice_some
+from Rattle.exo_http_rt.specs use
+    after_sep, slashes, path_start, target_authority, authority_span, rest_start, query_mark, path_t, query_t,
+    find_byte
+from std.Option use none, some
+from native.List use drop, take, get_elem?, get_elem?-eq-none
+from Rattle.core.specs.Sequences.Slice use Gets
+from std.Path use ap, refl, sym, subst, ◌∙◌
+from RattleGenerated.Prelude use
+    ℕ, Bool, List, Option, None, Some, [], cond, eqb, length, true, false, ⊤,
+    inl, inr, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌∷◌, ◌&&◌, ◌||◌, ◌⊎◌
+
+on_opt : {A P : Type 0} (o : Option A) → (o ≡ None → P) → ((a : A) → o ≡ Some a → P) → P
+on_opt None k1 k2 = k1 refl
+on_opt (Some a) k1 k2 = k2 a refl
+
+-- ---- Lists
+
+get_drop : (t : List ℕ) (s k : ℕ) → get_elem? (drop s t) k ≡ get_elem? t (s + k)
+get_drop [] zero k = refl
+get_drop [] (suc s) k = refl
+get_drop (x ∷ xs) zero k =
+  let zero_add : k ≡ 0 + k = omega in
+  ap (λ j. get_elem? (x ∷ xs) j) zero_add
+get_drop (x ∷ xs) (suc s) k =
+  let shift : suc s + k ≡ suc (s + k) = omega in
+  get_drop xs s k ∙ ap (λ j. get_elem? (x ∷ xs) j) (sym shift)
+
+len_drop : (t : List ℕ) (s : ℕ) → s ≤ length t → length (drop s t) + s ≡ length t
+len_drop t zero _ = omega
+len_drop [] (suc s) fits = absurd (omega only fits)
+len_drop (x ∷ xs) (suc s) fits = omega only (len_drop xs s (omega only fits))
+
+take_nil : (j : ℕ) (t : List ℕ) → length t ≡ 0 → take j t ≡ []
+take_nil zero [] e = refl
+take_nil zero (x ∷ xs) e = refl
+take_nil (suc j) [] e = refl
+take_nil (suc j) (x ∷ xs) e = absurd (omega only e)
+
+nil_drop : (n : ℕ) (t : List ℕ) → length t ≡ 0 → drop n t ≡ []
+nil_drop zero [] e = refl
+nil_drop zero (x ∷ xs) e = absurd (omega only e)
+nil_drop (suc n) [] e = refl
+nil_drop (suc n) (x ∷ xs) e = absurd (omega only e)
+
+drop_take : (t : List ℕ) (s k : ℕ) → drop s (take (s + k) t) ≡ take k (drop s t)
+drop_take t zero k =
+  let zero_add : 0 + k ≡ k = omega in
+  ap (λ j. take j t) zero_add
+drop_take [] (suc s) k =
+  ap (drop (suc s)) (take_nil (suc s + k) [] refl) ∙ nil_drop (suc s) [] refl
+    ∙ sym (take_nil k (drop (suc s) []) (ap length (nil_drop (suc s) [] refl)))
+drop_take (x ∷ xs) (suc s) k =
+  let shift : suc s + k ≡ suc (s + k) = omega in
+  ap (λ j. drop (suc s) (take j (x ∷ xs))) shift ∙ drop_take xs s k
+
+-- ---- Where the first `://` ends
+
+slashes_view : (l : List ℕ) → slashes l ≡ true → l ≡ 47 ∷ (47 ∷ drop 2 l)
+slashes_view [] h = absurd (grind only h)
+slashes_view (a ∷ []) h = absurd (grind only h)
+slashes_view (a ∷ (b ∷ r)) h =
+  let both : (a ≡ 47) × (b ≡ 47) = grind only h in
+  grind only (both.0, both.1)
+
+-- What follows the first `://` is the target from a place whose byte before is `/`.
+sep_facts : (t a : List ℕ) → after_sep t ≡ Some a
+    → (s : ℕ) × (a ≡ drop s t) × (3 ≤ s) × (s ≤ length t) × (get_elem? t (s - 1) ≡ some 47)
+unfolding after_sep
+sep_facts [] a got = absurd (grind only got)
+sep_facts (b ∷ rest) a got =
+  by_bool (eqb b 58 && slashes rest)
+    (λ hit.
+      let view : rest ≡ 47 ∷ (47 ∷ drop 2 rest) = slashes_view rest (grind only hit) in
+      let picked : Some (drop 2 rest) ≡ Some a = sym (rw hit refl) ∙ got in
+      let is : a ≡ drop 2 rest = grind only picked in
+      let long : 2 ≤ length rest = slashes_long rest (grind only hit) in
+      let at : get_elem? (b ∷ rest) 2 ≡ some 47 = rw view refl in
+      (3, is, omega, omega only long, at))
+    (λ miss.
+      let skip : after_sep (b ∷ rest) ≡ after_sep rest = rw miss refl in
+      let later = sep_facts rest a (sym skip ∙ got) in
+      let s = later.0 in
+      let back : suc s - 1 ≡ suc (s - 1) = omega only later.2 in
+      let at : get_elem? (b ∷ rest) (suc s - 1) ≡ some 47 =
+        ap (λ j. get_elem? (b ∷ rest) j) back ∙ ap (λ j. get_elem? rest j) (omega only later.2) ∙ later.4 in
+      (suc s, later.1, omega only later.2, omega only later.3, at))
+
+-- ---- Where the authority ends
+
+path_hit : (z : List ℕ) → (path_start z ≡ length z) ⊎ ((b : ℕ) × (get_elem? z (path_start z) ≡ some b) × (b < 128))
+unfolding path_start
+path_hit [] = inl refl
+path_hit (x ∷ xs) =
+  by_bool (eqb x 47 || eqb x 63)
+    (λ stop. inr (x, rw stop refl, grind only stop))
+    (λ go. elim (path_hit xs) [
+      | inl e ↦ inl (rw go (ap suc e))
+      | inr h ↦ inr (h.0, rw go h.1, h.2)
+    ])
+
+boundary_end : (t : List ℕ) → IsBoundary t (length t)
+boundary_end t = (omega, λ byte _ e. absurd (grind only (get_elem?-eq-none, e)))
+
+boundary_zero : (t : List ℕ) → IsBoundary t 0
+boundary_zero t = (omega, λ byte later _. absurd (omega only later))
+
+-- ---- The span
+
+span_at : (b : ℕ) (rest after : List ℕ)
+    → (eqb b 47 || (eqb b 42 && eqb (length rest) 0)) ≡ false
+    → after_sep (b ∷ rest) ≡ Some after
+    → authority_span (b ∷ rest) ≡ Some (length (b ∷ rest) - length after, length (b ∷ rest) - length after + path_start after)
+span_at b rest after plain found = rw (plain, found) refl
+
+-- What a span says of the target.
+abbrev Spans : List ℕ → ℕ → ℕ → Type 0
+Spans t start end =
+  (a : List ℕ) × (after_sep t ≡ Some a) × (a ≡ drop start t) × (end ≡ start + path_start a)
+    × (3 ≤ start) × (start ≤ length t) × (get_elem? t (start - 1) ≡ some 47)
+    × (target_authority t ≡ Some (take (path_start a) a))
+
+spans_of : (t : List ℕ) (start end : ℕ) → authority_span t ≡ Some (start, end) → Spans t start end
+spans_of [] start end got = absurd (grind only got)
+spans_of (b ∷ rest) start end got =
+  by_bool (eqb b 47 || (eqb b 42 && eqb (length rest) 0))
+    (λ form. absurd (grind only (got, form)))
+    (λ plain.
+      on_opt (after_sep (b ∷ rest))
+        (λ none. absurd (grind only (got, plain, none)))
+        (λ a found.
+          let facts = sep_facts (b ∷ rest) a found in
+          let sized : length a + facts.0 ≡ length (b ∷ rest) =
+            ap (λ l. length l + facts.0) facts.1 ∙ len_drop (b ∷ rest) facts.0 facts.3 in
+          let pair : Some (length (b ∷ rest) - length a, length (b ∷ rest) - length a + path_start a) ≡ Some (start, end) =
+            sym (span_at b rest a plain found) ∙ got in
+          let l0 : length (b ∷ rest) - length a ≡ start = grind only pair in
+          let l1 : length (b ∷ rest) - length a + path_start a ≡ end = grind only pair in
+          let first : start ≡ facts.0 = omega only (l0, sized) in
+          let second : end ≡ start + path_start a = omega only (l0, l1) in
+          let named : target_authority (b ∷ rest) ≡ Some (take (path_start a) a) = rw (plain, found) refl in
+          (a, found, facts.1 ∙ ap (λ j. drop j (b ∷ rest)) (sym first), second, omega only (first, facts.2),
+           omega only (first, facts.3), ap (λ j. get_elem? (b ∷ rest) (j - 1)) first ∙ facts.4, named)))
+
+span_none : (t : List ℕ) → authority_span t ≡ None → target_authority t ≡ None
+span_none [] _ = refl
+span_none (b ∷ rest) gone =
+  by_bool (eqb b 47 || (eqb b 42 && eqb (length rest) 0))
+    (λ form. rw form refl)
+    (λ plain.
+      on_opt (after_sep (b ∷ rest))
+        (λ none. rw (plain, none) refl)
+        (λ a found. absurd (grind only (gone, span_at b rest a plain found))))
+
+-- The authority is the text between the span's ends.
+span_between : (t : List ℕ) (start end : ℕ) → Spans t start end → target_authority t ≡ Some (between t start end)
+span_between t start end sp =
+  let cut : between t start end ≡ take (path_start sp.0) sp.0 =
+    ap (λ j. drop start (take j t)) sp.3 ∙ drop_take t start (path_start sp.0) ∙ ap (take (path_start sp.0)) (sym sp.2) in
+  sp.7 ∙ ap Some (sym cut)
+
+-- Both ends of a span are character boundaries of a UTF-8 text.
+span_range : (t : List ℕ) (start end : ℕ) → is_utf8 t ≡ true → Spans t start end → IsRange t start end
+span_range t start end utf8 sp =
+  let a = sp.0 in
+  let back : suc (start - 1) ≡ start = omega only sp.4 in
+  let first : IsBoundary t start =
+    subst (IsBoundary t) back (after_ascii t (start - 1) 47 utf8 sp.6 omega) in
+  let sized : length a + start ≡ length t = ap (λ l. length l + start) sp.2 ∙ len_drop t start sp.5 in
+  let last : IsBoundary t end =
+    elim (path_hit a) [
+      | inl e ↦
+          let whole : end ≡ length t = sp.3 ∙ omega only (e, sized) in
+          subst (IsBoundary t) (sym whole) (boundary_end t)
+      | inr h ↦
+          let at : get_elem? t end ≡ some h.0 =
+            ap (λ j. get_elem? t j) sp.3 ∙ sym (get_drop t start (path_start a)) ∙ ap (λ l. get_elem? l (path_start a)) (sym sp.2) ∙ h.1 in
+          before_ascii t end h.0 at h.2
+    ] in
+  (omega only sp.3, first, last)
+
+-- ---- Where the path starts and ends
+
+drop_drop : (t : List ℕ) (s k : ℕ) → drop k (drop s t) ≡ drop (s + k) t
+drop_drop [] s k = ap (drop k) (nil_drop s [] refl) ∙ nil_drop k [] refl ∙ sym (nil_drop (s + k) [] refl)
+drop_drop (x ∷ xs) zero k =
+  let zero_add : k ≡ 0 + k = omega in
+  ap (λ j. drop j (x ∷ xs)) zero_add
+drop_drop (x ∷ xs) (suc s) k =
+  let shift : suc (s + k) ≡ suc s + k = omega in
+  drop_drop xs s k ∙ ap (λ j. drop j (x ∷ xs)) shift
+
+-- The path starts at a boundary: after the authority, or at 0.
+rest_bound : (t : List ℕ) → is_utf8 t ≡ true → IsBoundary t (rest_start t)
+rest_bound t utf8 =
+  on_opt (authority_span t)
+    (λ none.
+      let zero : 0 ≡ rest_start t = sym (rw none refl) in
+      subst (IsBoundary t) zero (boundary_zero t))
+    (λ span found.
+      let sp = spans_of t span.0 span.1 found in
+      let at : span.1 ≡ rest_start t = sym (rw found refl) in
+      subst (IsBoundary t) at (span_range t span.0 span.1 utf8 sp).2)
+
+-- And ends at a boundary: at the first `?` after it, or at the end.
+mark_bound : (t : List ℕ) (s : ℕ) → s ≤ length t
+    → (s + query_mark (drop s t) ≤ length t) × IsBoundary t (s + query_mark (drop s t))
+mark_bound t s fits =
+  let sized : length (drop s t) + s ≡ length t = len_drop t s fits in
+  on_opt (find_byte (drop s t) 63)
+    (λ none.
+      let all : query_mark (drop s t) ≡ length (drop s t) = rw none refl in
+      let whole : length t ≡ s + query_mark (drop s t) = omega only (all, sized) in
+      (omega only whole, subst (IsBoundary t) whole (boundary_end t)))
+    (λ q found.
+      let mark : query_mark (drop s t) ≡ q = rw found refl in
+      let hit = find_some (drop s t) 63 q found in
+      let at : get_elem? t (s + query_mark (drop s t)) ≡ some 63 =
+        ap (λ j. get_elem? t (s + j)) mark ∙ sym (get_drop t s q) ∙ hit.1 in
+      (omega only (mark, hit.0, sized), before_ascii t (s + query_mark (drop s t)) 63 at omega))
+
+path_le : (z : List ℕ) → path_start z ≤ length z
+path_le z = elim (path_hit z) [
+  | inl e ↦ omega only e
+  | inr h ↦ grind only (get_elem?-eq-none, h.1)
+]
+
+span_len : (t : List ℕ) (start end : ℕ) → Spans t start end → end ≤ length t
+span_len t start end sp =
+  let sized : length sp.0 + start ≡ length t = ap (λ l. length l + start) sp.2 ∙ len_drop t start sp.5 in
+  omega only (sp.3, path_le sp.0, sized)
+
+-- ---- Answers
+
+gets_some : {A : Type 0} {Fits : Type 0} {Picks : A → Type 0} (r : Option A) (a : A)
+    → Gets Fits Picks r → r ≡ Some a → Picks a
+gets_some {Fits = Fits} {Picks = Picks} r a got e = (subst (Gets Fits Picks) e got).1
+
+gets_none : {A : Type 0} {Fits : Type 0} {Picks : A → Type 0} (r : Option A)
+    → Gets Fits Picks r → r ≡ None → Fits → ⊥
+gets_none {Fits = Fits} {Picks = Picks} r got e = subst (Gets Fits Picks) e got
+
+pub policy-authority_span-returns {𝓁} : policy-authority_span-returns-goal {𝓁}
+unfolding after_sep
+policy-authority_span-returns known =
+  let after = known.in_ok-after.field-0.now in
+  let found : after_sep known.args.target.now ≡ Some after =
+    grind (known.after_scheme-after.ensures.value, known.in_ok-after.is) in
+  let spec : authority_span known.args.target.now ≡ Some (length known.args.target.now - length after, length known.args.target.now - length after + path_start after) =
+    elim known.after-match-split_first.branch [
+      | inl way ↦
+          let b = way.in-Some.field-0.0.now in
+          let tail = way.in-Some.field-0.1.now in
+          let step : known.args.target.now ≡ b ∷ tail = grind (known.split_first.ensures.value, way.in-Some.is) in
+          let star : eqb b 42 ≡ true = grind only way.in_42.is in
+          let slash : eqb b 47 ≡ false = grind only way.in_42.is in
+          let long : eqb (length tail) 0 ≡ false = sym way.is_empty.ensures.value ∙ way.if-is_empty.is in
+          let plain : (eqb b 47 || (eqb b 42 && eqb (length tail) 0)) ≡ false = rw (slash, star, long) refl in
+          subst (λ t. authority_span t ≡ Some (length t - length after, length t - length after + path_start after)) (sym step)
+            (span_at b tail after plain (subst (λ t. after_sep t ≡ Some after) step found))
+      | inr way ↦ elim way.match-split_first.branch [
+          | inl w ↦
+              let b = w.in-Some.field-0.0.now in
+              let tail = w.in-Some.field-0.1.now in
+              let step : known.args.target.now ≡ b ∷ tail = grind (known.split_first.ensures.value, w.in-Some.is) in
+              let other : (eqb b 47 ≡ false) × (eqb b 42 ≡ false) = grind (w.in_default.is) in
+              let plain : (eqb b 47 || (eqb b 42 && eqb (length tail) 0)) ≡ false = rw (other.0, other.1) refl in
+              subst (λ t. authority_span t ≡ Some (length t - length after, length t - length after + path_start after)) (sym step)
+                (span_at b tail after plain (subst (λ t. after_sep t ≡ Some after) step found))
+          | inr w ↦
+              let size : length known.args.target.now ≡ 0 =
+                grind (known.split_first.ensures.value, w.in-None.is) in
+              let ended : known.args.target.now ≡ [] = empty_of_length known.args.target.now size in
+              let gone : after_sep [] ≡ Some after = subst (λ t. after_sep t ≡ Some after) ended found in
+              absurd (grind only gone)
+        ]
+    ] in
+  let facts = sep_facts known.args.target.now after found in
+  let sized : length after + facts.0 ≡ length known.args.target.now =
+    ap (λ l. length l + facts.0) facts.1 ∙ len_drop known.args.target.now facts.0 facts.3 in
+  let sub : known.saturating_sub-start.result ≡ length known.args.target.now - length after =
+    grind (known.saturating_sub-start.ensures.value, known.len.ensures.value, known.len-2.ensures.value) in
+  let ps : known.path_start.result ≡ path_start after = known.path_start.ensures.value in
+  let wide : known.saturating_sub-start.result + known.path_start.result < 18446744073709551616 =
+    omega (sub, sized, known.path_start.ensures.fits, known.ranges.target-length, known.wide_words.address_space) in
+  let sat : known.saturating_add.result ≡ length known.args.target.now - length after + path_start after =
+    grind (known.saturating_add.ensures.value, wide, sub, ps) in
+  let pair : (known.saturating_sub-start.result, known.saturating_add.result)
+      ≡ (length known.args.target.now - length after, length known.args.target.now - length after + path_start after) =
+    rw (sub, sat) refl in
+  ap Some pair ∙ sym spec
+
+pub policy-authority_span-returns-clause-fits {𝓁} : policy-authority_span-returns-clause-fits-goal {𝓁}
+policy-authority_span-returns-clause-fits known =
+  let after = known.in_ok-after.field-0.now in
+  let found : after_sep known.args.target.now ≡ Some after =
+    grind (known.after_scheme-after.ensures.value, known.in_ok-after.is) in
+  let facts = sep_facts known.args.target.now after found in
+  let sized : length after + facts.0 ≡ length known.args.target.now =
+    ap (λ l. length l + facts.0) facts.1 ∙ len_drop known.args.target.now facts.0 facts.3 in
+  let sub : known.saturating_sub-start.result ≡ length known.args.target.now - length after =
+    grind (known.saturating_sub-start.ensures.value, known.len.ensures.value, known.len-2.ensures.value) in
+  let ps : known.path_start.result ≡ path_start after = known.path_start.ensures.value in
+  let wide : known.saturating_sub-start.result + known.path_start.result < 18446744073709551616 =
+    omega (sub, sized, known.path_start.ensures.fits, known.ranges.target-length, known.wide_words.address_space) in
+  let sat : known.saturating_add.result ≡ known.saturating_sub-start.result + known.path_start.result =
+    grind (known.saturating_add.ensures.value, wide) in
+  (omega only sat, omega only (sat, sub, ps, sized, known.path_start.ensures.fits))
+
+pub policy-target_authority-returns {𝓁} : policy-target_authority-returns-goal {𝓁}
+policy-target_authority-returns known =
+  let t = known.args.target.now in
+  let span = known.in_ok-start.field-0 in
+  let got : authority_span t ≡ Some span = sym known.authority_span-start.ensures.value ∙ known.in_ok-start.is in
+  let sp = spans_of t span.0 span.1 got in
+  let fits : (span.0 ≤ span.1) × (span.1 ≤ length t) = (omega only sp.3, span_len t span.0 span.1 sp) in
+  slice_some (λ part. part.now) (between t span.0 span.1) (target_authority t)
+    known.get.result known.get.ensures.value fits (span_between t span.0 span.1 sp)
+
+pub parse-impl-Head-authority-returns {𝓁} : parse-impl-Head-authority-returns-goal {𝓁}
+parse-impl-Head-authority-returns known =
+  let t = known.args.self.now.target in
+  let bytes : known.as_bytes.result.now ≡ t = known.as_bytes.ensures.same in
+  let text : known.deref.result.now ≡ t = known.deref.ensures.value in
+  let utf8 : is_utf8 t ≡ true = test_in known.as_bytes.ensures.is_utf8 in
+  let span = known.in_ok-start.field-0 in
+  let got : authority_span t ≡ Some span =
+    subst (λ l. authority_span l ≡ Some span) bytes (sym known.authority_span-start.ensures.value ∙ known.in_ok-start.is) in
+  let sp = spans_of t span.0 span.1 got in
+  let fits : IsRange known.deref.result.now span.0 span.1 =
+    subst (λ l. IsRange l span.0 span.1) (sym text) (span_range t span.0 span.1 utf8 sp) in
+  let named : target_authority t ≡ Some (between known.deref.result.now span.0 span.1) =
+    span_between t span.0 span.1 sp ∙ ap (λ l. Some (between l span.0 span.1)) (sym text) in
+  slice_some (λ part. part.now) (between known.deref.result.now span.0 span.1) (target_authority t)
+    known.get.result known.get.ensures.value fits named
+
+pub parse-impl-Head-query-returns {𝓁} : parse-impl-Head-query-returns-goal {𝓁}
+parse-impl-Head-query-returns known =
+  let t = known.args.self.now.target in
+  let bytes : known.as_bytes-bytes.result.now ≡ t = known.as_bytes-bytes.ensures.same in
+  let text : known.deref.result.now ≡ t = known.deref.ensures.value in
+  let utf8 : is_utf8 t ≡ true = test_in known.as_bytes-bytes.ensures.is_utf8 in
+  let long : 2 * length known.as_bytes-bytes.result.now < 18446744073709551616 =
+    omega (known.as_bytes-bytes.range-length, known.wide_words.address_space) in
+  let tl : 2 * length t < 18446744073709551616 = subst (λ l. 2 * length l < 18446744073709551616) bytes long in
+  let s = known.rest_start-start.result in
+  let start : s ≡ rest_start t = known.rest_start-start.ensures.value ∙ ap rest_start bytes in
+  let s_fits : s ≤ length t = subst (λ j. j ≤ length t) (sym start) (rest_bound t utf8).0 in
+  let rest : known.in_ok-rest.field-0.now ≡ drop s t =
+    grind (known.get-rest.ensures.value, known.in_ok-rest.is, bytes) in
+  let m = known.in_ok-mark.field-0 in
+  let found : find_byte (drop s t) 63 ≡ Some m =
+    subst (λ l. find_byte l 63 ≡ Some m) rest (sym known.find_byte-mark.ensures.value ∙ known.in_ok-mark.is) in
+  let hit = find_some (drop s t) 63 m found in
+  let sized : length (drop s t) + s ≡ length t = len_drop t s s_fits in
+  let wide : s + m + 1 < 18446744073709551616 =
+    omega (hit.0, sized, tl) in
+  let first : known.saturating_add.result ≡ s + m = grind (known.saturating_add.ensures.value, wide) in
+  let second : known.saturating_add-2.result ≡ s + m + 1 =
+    grind (known.saturating_add-2.ensures.value, wide, first) in
+  let at : get_elem? t (s + m) ≡ some 63 = sym (get_drop t s m) ∙ hit.1 in
+  let next : suc (s + m) ≡ known.saturating_add-2.result = omega only second in
+  let fits : IsBoundary known.deref.result.now known.saturating_add-2.result =
+    subst (λ l. IsBoundary l known.saturating_add-2.result) (sym text)
+      (subst (IsBoundary t) next (after_ascii t (s + m) 63 utf8 at omega)) in
+  let spec : query_t t ≡ Some (drop known.saturating_add-2.result known.deref.result.now) =
+    rw (sym start, found) refl ∙ ap Some (drop_drop t s (m + 1) ∙ ap (λ j. drop j t) (omega only second) ∙ ap (drop known.saturating_add-2.result) (sym text)) in
+  slice_some (λ part. part.now) (drop known.saturating_add-2.result known.deref.result.now) (query_t t)
+    known.get.result known.get.ensures.value fits spec
+
+pub parse-impl-Head-path-returns {𝓁} : parse-impl-Head-path-returns-goal {𝓁}
+parse-impl-Head-path-returns known =
+  let t = known.args.self.now.target in
+  let bytes : known.as_bytes-bytes.result.now ≡ t = known.as_bytes-bytes.ensures.same in
+  let text : known.deref.result.now ≡ t = known.deref.ensures.value in
+  let utf8 : is_utf8 t ≡ true = test_in known.as_bytes-bytes.ensures.is_utf8 in
+  let long : 2 * length known.as_bytes-bytes.result.now < 18446744073709551616 =
+    omega (known.as_bytes-bytes.range-length, known.wide_words.address_space) in
+  let tl : 2 * length t < 18446744073709551616 = subst (λ l. 2 * length l < 18446744073709551616) bytes long in
+  let s = known.rest_start-start.result in
+  let start : s ≡ rest_start t = known.rest_start-start.ensures.value ∙ ap rest_start bytes in
+  let first : IsBoundary t s = subst (IsBoundary t) (sym start) (rest_bound t utf8) in
+  let rest : known.in-Some.field-0.now ≡ drop s t =
+    grind (known.get.ensures.value, known.in-Some.is, bytes) in
+  let q = query_mark (drop s t) in
+  let mark : known.query_mark.result ≡ q = known.query_mark.ensures.value ∙ ap query_mark rest in
+  let last = mark_bound t s first.0 in
+  let wide : s + q < 18446744073709551616 =
+    omega (last.0, tl) in
+  let e = known.saturating_add-end.result in
+  let end : e ≡ s + q = grind (known.saturating_add-end.ensures.value, wide, mark) in
+  let moved : (q ≡ 0) → ⊥ = λ z. known.if-end-start.is (omega only (end, z)) in
+  let nz : eqb q 0 ≡ false = by_bool (eqb q 0) (λ z. absurd (moved (grind only z))) (λ n. n) in
+  let spec : path_t t ≡ take q (drop s t) = rw (sym start, nz) refl in
+  let fits : IsRange known.deref.result.now s e =
+    subst (λ l. IsRange l s e) (sym text) (omega only end, first, subst (IsBoundary t) (sym end) last.1) in
+  let cut : between known.deref.result.now s e ≡ path_t t =
+    ap (λ l. between l s e) text ∙ ap (λ j. drop s (take j t)) end ∙ drop_take t s q
+      ∙ sym spec in
+  elim known.match-get-2.branch [
+    | inl way ↦
+        let picked = gets_some known.get-2.result way.in-Some-get.field-0 known.get-2.ensures.value way.in-Some-get.is in
+        ap (λ v. v.now) way.value-is ∙ picked ∙ cut
+    | inr way ↦ absurd (gets_none known.get-2.result known.get-2.ensures.value way.in-None-get.is fits)
+  ]

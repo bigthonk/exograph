@@ -11,15 +11,17 @@ from Rattle.exo_http_rt.crate.given use
     parse-impl-Headers-one-given, parse-impl-Headers-get-given, parse-impl-Headers-lists-given, response-push_decimal-given, response-push_hex-given,
     response-encode_head-given, response-valid_name-given, response-valid_value-given,
     policy-parse_port-given, policy-hosts_served-given,
-    policy-all_ipv6-given, policy-all_host-given, policy-allows-given, parse-ascii_text-given,
-    response-push_field-given, response-push_data-given, server-has_room-given
+    policy-all_ipv6-given, policy-all_host-given, policy-allows-given, policy-has_host-given, parse-ascii_text-given,
+    response-push_field-given, response-push_data-given, server-has_room-given,
+    response-impl-Response-S-asks_close-given
+from Rattle.std.contracts use string-String-read-Hidden
 from Rattle.exo_http_rt.types use
     Missing, Single, Multiple
 from Rattle.exo_http_rt.specs use
     body_from, body_measure, body_rank, head_from,
     all, count_name, decimal, decimal_acc, drop_ows, field_byte, fields_wire, find_byte, first_value, hex_acc, tchar,
     trim_ows, visible_target_byte, data_body, data_label, sse_plain, port, port_acc, ipv6_byte, host_byte, text_byte, path_start, after_sep,
-    allowed_by, items_acc, any_item, lists_token, lists_in
+    allowed_by, has_host, add_hosts, served_t, items_acc, any_item, lists_token, lists_in, AsksClose, count_source
 from std.List use reverse
 from RattleGenerated.Prelude use
     Err, List, None, Ok, Result, Some, cond, drop, false, length, ltb, take, ℕ, ⊤,
@@ -305,11 +307,24 @@ policy-allows = record {
 
 abbrev pub policy-hosts_served {𝓁} : policy-hosts_served-given {𝓁, _}
 policy-hosts_served = record {
-  loop-name = λ now. ⊤;
-  loop-host = λ now. ⊤;
+  loop-host = λ now. add_hosts now.hosts now.host-iterator ≡ served_t now.local now.extra.now;
+}
+
+abbrev pub policy-has_host {𝓁} : policy-has_host-given {𝓁, _}
+policy-has_host = record {
+  loop-allowed-1 = λ now. has_host now.hosts.now now.wanted.now ≡ has_host now.allowed-iterator now.wanted.now;
+}
+
+-- What is left of the fields asks to close exactly when all of them do.
+abbrev pub response-impl-Response-S-asks_close {𝓁}
+    : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _)
+    → response-impl-Response-S-asks_close-given {𝓁, _} generics
+response-impl-Response-S-asks_close generics = record {
+  loop-name = λ now. (AsksClose now.self.now.headers → AsksClose now.name-iterator)
+    × (AsksClose now.name-iterator → AsksClose now.self.now.headers);
 }
 
 abbrev pub server-has_room {𝓁} : server-has_room-given {𝓁, _}
 server-has_room = record {
-  loop-entry = λ now. ⊤;
+  loop-entry = λ now. now.from + count_source now.entry-iterator now.source ≡ count_source now.open.now now.source;
 }

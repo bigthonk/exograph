@@ -227,10 +227,10 @@ response-encode_event-returns known =
 
 -- ---- allows
 
-same_host : (key name : List ℕ) → text_eq key name ≡ true → list_eq key name ≡ true
+pub same_host : (key name : List ℕ) → text_eq key name ≡ true → list_eq key name ≡ true
 same_host key name holds = rfc_eq key name (same_text key name holds)
 
-other_host : (key name : List ℕ) → text_eq key name ≡ false → list_eq key name ≡ false
+pub other_host : (key name : List ℕ) → text_eq key name ≡ false → list_eq key name ≡ false
 other_host key name misses =
   let differs : key ≢ name = λ same. absurd (grind only (misses, (text_eq-eq key name).1 same)) in
   rfc_diff key name differs

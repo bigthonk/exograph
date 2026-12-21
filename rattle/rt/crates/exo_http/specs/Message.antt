@@ -19,7 +19,7 @@ from Rattle.exo_http_rt.specs.Rfc9112 use
     scan_line, request_line, field_line, framing, chunk_size, encode_chunk
 from Rattle.exo_http_rt.types use
     parse-Framing, parse-Head, parse-Limits, parse-ParseError, parse-Request, parse-State,
-    parse-Version, RequestLine, Headers, BodyStart, Fixed, ChunkSize, ChunkData, ChunkEnd, Trailer,
+    parse-Version, parse-Phase, RequestLine, Headers, BodyStart, Fixed, ChunkSize, ChunkData, ChunkEnd, Trailer,
     Http10, Http11, Length, Chunked,
     RequestLineTooLong, HeaderLineTooLong, TooManyHeaders, HeadTooLarge, BareLf, BareCr,
     BadRequestLine, BadMethod, BadTarget, BadVersion, ObsFold, BadHeaderLine, BadHeaderName,
@@ -342,3 +342,21 @@ chunks_wire (c ∷ cs) = encode_chunk c ++ chunks_wire cs
 abbrev pub chunks_data : List (List ℕ) → List ℕ
 chunks_data [] = []
 chunks_data (c ∷ cs) = c ++ chunks_data cs
+
+-- ---- Where a parser is
+
+-- What to call next: `Failed` after a refusal, `Head` before a head is out, `Body` after.
+abbrev pub phase_of : Option parse-ParseError → parse-State → parse-Phase
+phase_of (Some _) _ = types.Failed
+phase_of None RequestLine = types.Head
+phase_of None Headers = types.Head
+phase_of None BodyStart = types.Body
+phase_of None (Fixed _) = types.Body
+phase_of None ChunkSize = types.Body
+phase_of None (ChunkData _) = types.Body
+phase_of None ChunkEnd = types.Body
+phase_of None Trailer = types.Body
+
+abbrev pub at_request_line : parse-State → Bool
+at_request_line RequestLine = true
+at_request_line _ = false

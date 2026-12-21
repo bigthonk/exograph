@@ -244,7 +244,7 @@ get_after (x ∷ xs) ys i d =
   let k : length (x ∷ xs) + i ≡ suc (length xs + i) = omega in
   ap (λ j. get_or (x ∷ (xs ++ ys)) j d) k ∙ get_after xs ys i d
 
-take_front : (xs ys : List ℕ) → take (length xs) (xs ++ ys) ≡ xs
+pub take_front : (xs ys : List ℕ) → take (length xs) (xs ++ ys) ≡ xs
 take_front [] ys = refl
 take_front (x ∷ xs) ys = ap (λ t. x ∷ t) (take_front xs ys)
 
@@ -278,7 +278,7 @@ line_round_trip line rest max too_long no_lf no_cr short =
 
 -- ---- The request line and field lines
 
-find_at : (xs ys : List ℕ) (needle : ℕ)
+pub find_at : (xs ys : List ℕ) (needle : ℕ)
     → find_byte xs needle ≡ None → find_byte (xs ++ (needle ∷ ys)) needle ≡ Some (length xs)
 find_at xs ys needle miss =
   let here : eqb needle needle ≡ true = grind in

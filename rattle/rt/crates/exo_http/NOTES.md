@@ -95,7 +95,47 @@ the `#[test]` functions.
   `hosts`, and the target's authority, if it is in absolute form, names one of `hosts`
   too. That is the check against DNS rebinding.
   `target_authority` (after the first `://`, up to the first `/` or `?`) is proved
-  against the spec of the same name.
+  against the spec of the same name, through `authority_span`, which gives where that
+  authority starts and ends in the target (`specs.authority_span`).
+- The target's parts, in `proofs/Span.antt`: `Head::authority` is `target_authority`,
+  `Head::path` is `path_t` (from where the authority ends, or from the start, up to the
+  first `?`, and `/` when that is empty) and `Head::query` is `query_t` (what follows
+  that `?`). Each part is cut out of the target's text at an ASCII byte (`/`, `?`, or
+  the end), so every cut is at a character boundary and `str::get` never refuses it.
+- `AllowedHost::parse` is `split_t` of the value trimmed as `str::trim` trims it
+  (`TrimsSpace`). `AllowedHost::ip` is `ip_host`: the address as `IpAddr`'s `Display`
+  writes it, with no port. `AllowedHost::authority` writes `authority_t`: the host, in
+  brackets when it holds a colon, then `:port` when there is a port. Two round trips in
+  `proofs/Allowed.antt` join them: `authority_round_trip` (`split_t x ≡ Some (h, p)`
+  gives `split_t (authority_t h p) ≡ Some (h, p)`) and `parse_authority_round_trip` (an
+  allowed host that `parse` read is read back the same from its `authority()`, trimmed).
+- `hosts_served local extra` is `served_t local extra`: `localhost`, `127.0.0.1` and
+  `::1`, then the bound address unless it is unspecified, then each extra host, each
+  host and port once and in that order. `served_allows` says what that list lets in:
+  a host and port is allowed by it exactly when a loopback name allows it, or the bound
+  address does and is not unspecified, or an extra host does.
+- `bearer` also promises `bearer_token` of the token it returns: one or more text bytes
+  whose first and last are neither a space nor a tab. That is exactly what it accepts:
+  `bearer_takes` shows that every such token after `Bearer` and one space, in the one
+  `Authorization` field, is returned. It does not check RFC 6750's narrower `b64token`,
+  as the twin does not; see the comment on `bearer_token`.
+- Small accessors have exact contracts: `Limits::standard`, `Headers::push`, `entries`,
+  `is_empty` and `get_str`, `Head::header`, `Parser::phase` (`phase_of`) and `is_idle`,
+  `Refusal::message` (`refusal_message`), `Event::data`, the `Response` constructors
+  (`new`, `header`, `body`, `text`, `json`, `events`), `Config::contract` (field by
+  field, durations in nanoseconds) and `Server::local_addr`.
+- Server helpers: `frame` writes `event_wire`, inside `encode_chunk` when the body is
+  chunked (`framed_event`). `has_room` is `has_room_t`: fewer than `total` connections
+  open and, with a cap per source, fewer than `most` from this source (`count_source`,
+  through `same_source`: the same kind and the same octets or segments; a loop
+  invariant in `proofs/Invariants.antt`, the count's bound in `proofs/Room.antt`).
+  `Server::stopper`'s wake address is `wake_t`: the bound address, with the loopback
+  address of its kind in place of an unspecified one.
+- `Response::asks_close` is `AsksClose`: some field named `connection` in any case whose
+  value, trimmed as `str::trim` trims it, is `close` in any case; `false` exactly when
+  there is none. `str::trim`'s contract is a relation, so `proofs/Trim.antt` proves
+  `trims_unique`: it holds of one text only, from the library's `first_once` and
+  `last_once`.
 - `bearer` is proved equal to `bearer_t`: the one `Authorization` field, when its value is
   text, split at its first space; the scheme is `Bearer` in any case and the token is the
   rest with OWS trimmed, not empty (RFC 6750 section 2.1, RFC 9110 section 11.1).
@@ -273,20 +313,26 @@ the ways its header lists, and looser in these, which the differential tests pin
 
 ## Open goals
 
-- `hosts_served`, `AllowedHost::authority`, `AllowedHost::parse` and `AllowedHost::ip`
-  are total and compared with the twin by the differential tests, without functional
-  contracts.
-- `bearer` returns the token without checking it against RFC 6750's `b64token`, as the
-  twin does; `bearer_t` states that.
 - `specs/Message.antt` joins the leaf twins with the parser's own state machine (its
   `State`, the `body_rank` measure, `crlf_end`'s codes). The round trips check that
   joining for requests written by `request_wire`, with a body framed by `content-length`
   or chunked; inputs the round trips do not reach (bad framing, chunk extensions,
   trailer fields, limits exceeded) are checked against RFC 9112 sections
-  2.1 and 6.3 only by the differential tests.
-- `Headers::get_str`, `Head::path`, `query`, `authority`, `header`, and the small
-  `Response` constructors are total. Their results are checked by the unit tests and the
-  differential tests, not by functional contracts.
+  2.1 and 6.3 only by the differential tests. Closing that gap needs a second,
+  independent statement of RFC 9112's message grammar with its error cases, and a proof
+  that the two agree on every input. That is reachable in principle, but it is a project
+  of its own rather than a contract, and it is the one goal left that is not out of
+  reach.
+- Functions with no functional contract, and why:
+  - `forget_closed` reads each connection's `AtomicBool`, which other threads set, so
+    which connections it keeps depends on them and an exact contract is out of reach.
+    That it keeps some of them in order could be stated, but says little.
+  - `Server::stopper` shares the stop flag through an `Arc` clone, and a contract cannot
+    say that two `Arc`s point at one flag; only its wake address is stated.
+  - `NoStream::next` (always `End`) and the default body of `Handler::too_large` (a
+    `413` text answer): Rattle takes an impl method's `ensures` from its trait, so a
+    contract here would bind every implementor of `EventStream` or `Handler`.
+  - The `#[unconfined]` IO functions listed above.
 
 ## Split
 
@@ -315,6 +361,11 @@ APIs are present. The gaps that changed the port are proof gaps, not missing fun
   `Stopper` do not derive it.
 - A constant that calls `Duration::from_secs` needs `const_eval = True` on the library
   rule.
+- `str::trim` is stated as a relation (`Trims`), with no lemma that it is a function;
+  `proofs/Trim.antt` proves that (`trims_unique`) for `asks_close`.
+- Specs cannot import the generated contracts module, so they cannot name a derived
+  `PartialEq`'s `eq`. `has_room` compares sources with a written-out `same_source`
+  instead of `==`, comparing as the derive does: the same variant and equal arrays.
 - A tactic does not unfold an `unfoldable` spec unless the proof names it on an
   `unfolding` line. `chunked_line`, `close_line`, `keep_alive_line`, and `date_prefix`
   stay `abbrev`, so a proof can name their bytes without unfolding them.

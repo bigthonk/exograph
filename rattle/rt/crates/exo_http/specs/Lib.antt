@@ -20,6 +20,9 @@ unfoldable pub from Rfc9112 use
 unfoldable pub from Message use
     line_of, head_line_of, head_from, body_from, request, request_at, request_line_t, field_line_t, framing_t,
     chunk_size_t
-unfoldable pub from Policy use data_body, event_wire, allowed_by, items_acc, after_sep, path_start
+unfoldable pub from Policy use data_body, event_wire, allowed_by, items_acc, after_sep, path_start, AsksClose
 unfoldable pub from Date use year_days, month_days
 pub from Rattle.core.specs.Text.Utf8 use IsUtf8
+pub from Rattle.std.specs.System.Net use ip_text
+pub from Rattle.core.specs.Text.Str use in_lowercase
+pub from Rattle.core.specs.Numbers.Int.Duration use nanos

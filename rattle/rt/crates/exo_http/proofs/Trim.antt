@@ -1,0 +1,184 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Trim ⦃this_target : ThisTarget⦄ where
+
+-- `str::trim` is stated as a relation (`Trims`): it holds of what is left after white
+-- space is stripped from both ends, as long as no more can be stripped. This shows that
+-- it holds of one text only, and with it answers `Response::asks_close`, which compares
+-- a trimmed value.
+
+from Rattle.core.specs.Lemmas.Text.Utf8 use first_once, last_once, encode_length
+from Rattle.core.specs.Text.Char use is_whitespace
+from Rattle.core.specs.Text.Str.Pattern use Matcher, Strips, StripsAll, EndIs, Trims, TrimsEnd, nothing, another
+from Rattle.core.specs.Text.Utf8 use IsFirst, IsLast, encode
+from Rattle.exo_http_rt.crate.needs use
+    response-closes-returns-goal, response-closes-returns-clause-exact-goal,
+    response-impl-Response-S-asks_close-returns-then-closes-goal,
+    response-impl-Response-S-asks_close-returns-clause-exact-goal,
+    response-impl-Response-S-asks_close-loop-name-preserved-goal
+from Rattle.exo_http_rt.crate.proofs.Grammar use ci_bool
+from Rattle.exo_http_rt.specs use Closes, AsksClose, TrimsSpace, same_ci, connection_field, close_token
+from Rattle.std.contracts use string-String-read-Hidden
+from std.Option use none, some
+from std.Path use ap, refl, sym, subst, ◌∙◌
+from RattleGenerated.Prelude use
+    ℕ, Bool, List, Option, [], length, true, false, inl, inr, ◌≤◌, ◌≡◌, ◌∷◌, ◌⊎◌
+
+-- ---- One way to strip
+
+-- The first match of a chain of matches, the chain being built from its last.
+first_step : {m : Matcher} {cut : ℕ → List ℕ → List ℕ} {t : List ℕ} (a : List ℕ) → Strips m cut t a
+    → (a ≡ t) ⊎ ((l : ℕ) × m t (some l) × Strips m cut (cut l t) a)
+first_step _ nothing = inl refl
+first_step {m = m} {cut = cut} {t = t} _ (another x len earlier found) =
+  elim (first_step x earlier) [
+    | inl e ↦
+        inr (len, subst (λ y. m y (some len)) e found,
+             subst (λ y. Strips m cut (cut len t) (cut len y)) (sym e) nothing)
+    | inr s ↦ inr (s.0, s.1, another x len s.2 found)
+  ]
+
+abbrev OneMatch : Matcher → Type 0
+OneMatch m = (t : List ℕ) (l k : ℕ) → m t (some l) → m t (some k) → l ≡ k
+
+abbrev Stuck : Matcher → Type 0
+Stuck m = (t : List ℕ) (l : ℕ) → (m t none ⊎ m t (some 0)) → m t (some l) → ⊥
+
+-- Of two chains from one text, one goes on from the other.
+comparable : {m : Matcher} {cut : ℕ → List ℕ → List ℕ} {w : List ℕ} (a b : List ℕ) → OneMatch m
+    → Strips m cut w a → Strips m cut w b → Strips m cut a b ⊎ Strips m cut b a
+comparable a _ one sa nothing = inr sa
+comparable {m = m} {cut = cut} a _ one sa (another t len sb found) =
+  elim (comparable a t one sa sb) [
+    | inl s ↦ inl (another t len s found)
+    | inr s ↦ elim (first_step a s) [
+        | inl e ↦ inl (subst (λ y. Strips m cut y (cut len t)) (sym e) (another t len nothing found))
+        | inr st ↦ inr (subst (λ j. Strips m cut (cut j t) a) (one t st.0 len st.1 found) st.2)
+      ]
+  ]
+
+strips_unique : {m : Matcher} {cut : ℕ → List ℕ → List ℕ} {w : List ℕ} (a b : List ℕ)
+    → OneMatch m → Stuck m → StripsAll m cut w a → StripsAll m cut w b → a ≡ b
+strips_unique a b one stuck sa sb =
+  elim (comparable a b one sa.0 sb.0) [
+    | inl s ↦ elim (first_step b s) [
+        | inl e ↦ sym e
+        | inr st ↦ absurd (stuck a st.0 sa.1 st.1)
+      ]
+    | inr s ↦ elim (first_step a s) [
+        | inl e ↦ e
+        | inr st ↦ absurd (stuck b st.0 sb.1 st.1)
+      ]
+  ]
+
+first_one : (P : ℕ → Type 0) → OneMatch (EndIs IsFirst P)
+first_one P t l k a b =
+  a.4 ∙ ap (λ c. length (encode c)) (first_once a.0 b.0 a.1 b.1 a.2 b.2).0 ∙ sym b.4
+
+last_one : (P : ℕ → Type 0) → OneMatch (EndIs IsLast P)
+last_one P t l k a b =
+  a.4 ∙ ap (λ c. length (encode c)) (last_once a.0 b.0 a.1 b.1 a.2 b.2).0 ∙ sym b.4
+
+first_stuck : (P : ℕ → Type 0) → Stuck (EndIs IsFirst P)
+first_stuck P t l (inl gone) s = gone s.0 s.1 s.2 s.3
+first_stuck P t l (inr z) s = omega only ((encode_length z.0).0, z.4)
+
+last_stuck : (P : ℕ → Type 0) → Stuck (EndIs IsLast P)
+last_stuck P t l (inl gone) s = gone s.0 s.1 s.2 s.3
+last_stuck P t l (inr z) s = omega only ((encode_length z.0).0, z.4)
+
+-- `str::trim` leaves one text.
+pub trims_unique : (w a b : List ℕ) → TrimsSpace w a → TrimsSpace w b → a ≡ b
+trims_unique w a b ta tb =
+  let P : ℕ → Type 0 = λ c. is_whitespace c ≡ true in
+  let mid : ta.0 ≡ tb.0 = strips_unique ta.0 tb.0 (first_one P) (first_stuck P) ta.1 tb.1 in
+  strips_unique a b (last_one P) (last_stuck P) ta.2 (subst (λ x. TrimsEnd is_whitespace x b) (sym mid) tb.2)
+
+-- ---- `closes`
+
+pub response-closes-returns {𝓁} : response-closes-returns-goal {𝓁}
+response-closes-returns known =
+  elim known.after-if-eq_ignore_ascii_case.branch [
+    | inl way ↦ λ _.
+        let named : same_ci known.args.name.now connection_field ≡ true =
+          sym (ci_bool known.args.name.now connection_field known.eq_ignore_ascii_case.result
+                 known.eq_ignore_ascii_case.ensures.value.0 known.eq_ignore_ascii_case.ensures.value.1)
+            ∙ way.if-eq_ignore_ascii_case.is in
+        let t = way.trim.result.now in
+        let closed : same_ci t close_token ≡ true =
+          sym (ci_bool t close_token way.eq_ignore_ascii_case-then-eq_ignore_ascii_case.result
+                 way.eq_ignore_ascii_case-then-eq_ignore_ascii_case.ensures.value.0
+                 way.eq_ignore_ascii_case-then-eq_ignore_ascii_case.ensures.value.1)
+            ∙ way.if-eq_ignore_ascii_case-then-eq_ignore_ascii_case.is in
+        (named, (t, way.trim.ensures.value, closed))
+    | inr way ↦ λ yes. absurd (grind only (way.value-is, yes))
+  ]
+
+pub response-closes-returns-clause-exact {𝓁} : response-closes-returns-clause-exact-goal {𝓁}
+response-closes-returns-clause-exact known =
+  let name = known.args.name.now in
+  let ci : known.eq_ignore_ascii_case.result ≡ same_ci name connection_field =
+    ci_bool name connection_field known.eq_ignore_ascii_case.result
+      known.eq_ignore_ascii_case.ensures.value.0 known.eq_ignore_ascii_case.ensures.value.1 in
+  elim known.after-if-eq_ignore_ascii_case.branch [
+    | inl way ↦ λ no. absurd (grind only (way.value-is, no))
+    | inr way ↦ λ _ c. elim way.not-then-eq_ignore_ascii_case.branch [
+        | inl w ↦
+            let other : same_ci name connection_field ≡ false = sym ci ∙ w.if-eq_ignore_ascii_case.is in
+            grind only (other, c.0)
+        | inr w ↦
+            let t = w.trim.result.now in
+            let open_t : same_ci t close_token ≡ false =
+              sym (ci_bool t close_token w.eq_ignore_ascii_case-then-eq_ignore_ascii_case.result
+                     w.eq_ignore_ascii_case-then-eq_ignore_ascii_case.ensures.value.0
+                     w.eq_ignore_ascii_case-then-eq_ignore_ascii_case.ensures.value.1)
+                ∙ w.if-eq_ignore_ascii_case-then-eq_ignore_ascii_case.is in
+            let same : t ≡ c.1.0 = trims_unique known.args.value.now t c.1.0 w.trim.ensures.value c.1.1 in
+            let shut : same_ci t close_token ≡ true = ap (λ x. same_ci x close_token) same ∙ c.1.2 in
+            grind only (open_t, shut)
+      ]
+  ]
+
+-- ---- `asks_close`
+
+pub response-impl-Response-S-asks_close-returns-then-closes {𝓁}
+    : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → response-impl-Response-S-asks_close-returns-then-closes-goal {𝓁}
+unfolding AsksClose
+response-impl-Response-S-asks_close-returns-then-closes generics known = λ _.
+  let a = known.in-Some.field-0.now in
+  let step : known.loop-name.name-iterator ≡ a ∷ known.borrow-next.new =
+    grind (known.next.ensures.value, known.in-Some.is) in
+  let n : known.deref.result.now ≡ a.0 = known.deref.ensures.value in
+  let v : known.deref-2.result.now ≡ a.1 = known.deref-2.ensures.value in
+  let here : Closes known.deref.result.now known.deref-2.result.now =
+    known.closes.ensures.value known.if-closes.is in
+  let mine : Closes a.0 a.1 = subst (λ x. Closes x a.1) n (subst (λ y. Closes known.deref.result.now y) v here) in
+  known.loop-name.invariant.1 (subst AsksClose (sym step) (inl mine))
+
+pub response-impl-Response-S-asks_close-returns-clause-exact {𝓁}
+    : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → response-impl-Response-S-asks_close-returns-clause-exact-goal {𝓁}
+unfolding AsksClose
+response-impl-Response-S-asks_close-returns-clause-exact generics known = λ _ asks.
+  let ended : known.loop-name.name-iterator ≡ [] = grind (known.next.ensures.value, known.in-None.is) in
+  subst AsksClose ended (known.loop-name.invariant.0 asks)
+
+pub response-impl-Response-S-asks_close-loop-name-preserved {𝓁}
+    : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → response-impl-Response-S-asks_close-loop-name-preserved-goal {𝓁}
+unfolding AsksClose
+response-impl-Response-S-asks_close-loop-name-preserved generics known =
+  let a = known.in-Some.field-0.now in
+  let rest = known.borrow-next.new in
+  let step : known.loop-name.name-iterator ≡ a ∷ rest =
+    grind (known.next.ensures.value, known.in-Some.is) in
+  let n : known.deref.result.now ≡ a.0 = known.deref.ensures.value in
+  let v : known.deref-2.result.now ≡ a.1 = known.deref-2.ensures.value in
+  let never : Closes a.0 a.1 → ⊥ = λ c.
+    known.closes.ensures.exact known.if-closes.is
+      (subst (λ x. Closes x known.deref-2.result.now) (sym n) (subst (λ y. Closes a.0 y) (sym v) c)) in
+  let fwd : AsksClose known.args.self.now.headers → AsksClose rest = λ h.
+    elim (subst AsksClose step (known.loop-name.invariant.0 h)) [
+      | inl c ↦ absurd (never c)
+      | inr r ↦ r
+    ] in
+  let back : AsksClose rest → AsksClose known.args.self.now.headers = λ r.
+    known.loop-name.invariant.1 (subst AsksClose (sym step) (inr r)) in
+  (fwd, back)
