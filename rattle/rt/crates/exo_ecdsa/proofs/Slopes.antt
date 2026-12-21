@@ -1,0 +1,213 @@
+-- The group law's small identities, in any commutative ring; each is found by the
+-- solver's `ideal` (or written out for `combination`) and checked. A point on the curve:
+-- y^2 = x^3 - 3x + b. R1 and R2 of a slope s through (x1, y1) and (x2, y2):
+-- s (x2 - x1) = y2 - y1 and s (y1 + y2) = x1^2 + x1 x2 + x2^2 - 3, which the chord and the
+-- tangent both satisfy. The point of slope s: x3 = s^2 - x1 - x2 and
+-- y3 = s (x1 - x3) - y1. proofs/Assoc.antt takes them to the integers modulo p.
+
+from Rattle.exo_ecdsa_rt.crate.proofs.Solver.Algebra use Ring
+from Rattle.exo_ecdsa_rt.crate.proofs.Solver.Facts use found, ◌&◌
+from Rattle.exo_ecdsa_rt.crate.proofs.Solver.Ideal use Ideals, combination, given, ideal, of_ring
+from Rattle.exo_ecdsa_rt.crate.proofs.Solver.Ring use atoms
+from std.Path use ap, ap₂, ◌≡◌
+
+mod _ {ℓ} {R : Type ℓ} (A : Ring R) where
+  infixl 65 ◌+◌ ◌-◌
+  infixl 70 ◌*◌
+  infixr 75 ◌^◌
+  open A use neg, ◌-◌
+  open A.semiring use 𝟘, 𝟙, ◌+◌, ◌*◌, ◌^◌, nat
+
+  instance abbrev of_a_ring : Ideals R
+  of_a_ring = of_ring A
+
+  -- The chord's slope (y2 - y1) / (x2 - x1) satisfies R1 and R2.
+  pub chord-r1 : (x1 y1 x2 y2 s w : R)
+      → s ≡ (y2 - y1) * w → w * (x2 - x1) ≡ 𝟙
+      → s * (x2 - x1) ≡ y2 - y1
+  chord-r1 x1 y1 x2 y2 s w hs hw = ideal (given R & hs & hw) (reify atoms) found tt
+
+  pub chord-r2 : (b x1 y1 x2 y2 s w : R)
+      → y1 * y1 ≡ x1 * x1 * x1 + b - nat 3 * x1 → y2 * y2 ≡ x2 * x2 * x2 + b - nat 3 * x2
+      → s * (x2 - x1) ≡ y2 - y1 → w * (x2 - x1) ≡ 𝟙
+      → s * (y1 + y2) ≡ x1 * x1 + x1 * x2 + x2 * x2 - nat 3
+  chord-r2 b x1 y1 x2 y2 s w h1 h2 hs hw = ideal (given R & h1 & h2 & hs & hw) (reify atoms) found tt
+
+  -- The tangent's slope (3x^2 - 3) / 2y satisfies R2 (R1 is 0 = 0).
+  pub tan-r1 : (x y s : R) → s * (x - x) ≡ y - y
+  tan-r1 x y s = ideal (given R) (reify atoms) found tt
+
+  pub tan-r2 : (x y s w : R)
+      → s ≡ (nat 3 * x * x - nat 3) * w → w * (nat 2 * y) ≡ 𝟙
+      → s * (y + y) ≡ x * x + x * x + x * x - nat 3
+  tan-r2 x y s w hs hw = ideal (given R & hs & hw) (reify atoms) found tt
+
+  pub tan-nd : (y w : R) → w * (nat 2 * y) ≡ 𝟙 → w * (y + y) ≡ 𝟙
+  tan-nd y w hw = ideal (given R & hw) (reify atoms) found tt
+
+  -- One slope satisfies R1 and R2 where x2 - x1 or y1 + y2 has an inverse.
+  pub uniq-1 : (x1 y1 x2 y2 s t u : R)
+      → s * (x2 - x1) ≡ y2 - y1 → t * (x2 - x1) ≡ y2 - y1 → u * (x2 - x1) ≡ 𝟙 → s ≡ t
+  uniq-1 x1 y1 x2 y2 s t u hs ht hu = ideal (given R & hs & ht & hu) (reify atoms) found tt
+
+  pub uniq-2 : (x1 y1 x2 y2 s t w : R)
+      → s * (y1 + y2) ≡ x1 * x1 + x1 * x2 + x2 * x2 - nat 3
+      → t * (y1 + y2) ≡ x1 * x1 + x1 * x2 + x2 * x2 - nat 3
+      → w * (y1 + y2) ≡ 𝟙 → s ≡ t
+  uniq-2 x1 y1 x2 y2 s t w hs ht hw = ideal (given R & hs & ht & hw) (reify atoms) found tt
+
+  -- Neither inverse exists for opposite points (both would make 1 = 0).
+  pub opp-1 : (x u : R) → u * (x - x) ≡ 𝟙 → 𝟘 ≡ 𝟙
+  opp-1 x u hu = ideal (given R & hu) (reify atoms) found tt
+
+  pub opp-2 : (y1 y2 w : R) → y2 ≡ 𝟘 - y1 → w * (y1 + y2) ≡ 𝟙 → 𝟘 ≡ 𝟙
+  opp-2 y1 y2 w hy hw = ideal (given R & hy & hw) (reify atoms) found tt
+
+  -- Two points of one x: equal y, or opposite.
+  pub same-x : (b x y1 y2 w : R)
+      → y1 * y1 ≡ x * x * x + b - nat 3 * x → y2 * y2 ≡ x * x * x + b - nat 3 * x
+      → w * (y2 - y1) ≡ 𝟙 → y2 ≡ 𝟘 - y1
+  same-x b x y1 y2 w h1 h2 hw = ideal (given R & h1 & h2 & hw) (reify atoms) found tt
+
+  pub zero-opp : (y : R) → y ≡ 𝟘 → y ≡ 𝟘 - y
+  zero-opp y h = ideal (given R & h) (reify atoms) found tt
+
+  -- y = -y with 2 invertible: y = 0.
+  pub self-opp : (y h : R) → y ≡ 𝟘 - y → h * nat 2 ≡ 𝟙 → y ≡ 𝟘
+  self-opp y h e hh = combination (ap₂ ◌+◌ (ap (λ z. (𝟘 - y) * z) hh) (ap (λ z. h * z) e)) (reify atoms) tt
+
+  -- The point of a slope satisfying R1 and R2 is on the curve.
+  pub through-on : (b x1 y1 x2 y2 s x3 y3 : R)
+      → y1 * y1 ≡ x1 * x1 * x1 + b - nat 3 * x1
+      → s * (x2 - x1) ≡ y2 - y1 → s * (y1 + y2) ≡ x1 * x1 + x1 * x2 + x2 * x2 - nat 3
+      → x3 ≡ s * s - (x1 + x2) → y3 ≡ s * (x1 - x3) - y1
+      → y3 * y3 ≡ x3 * x3 * x3 + b - nat 3 * x3
+  through-on b x1 y1 x2 y2 s x3 y3 h1 r1 r2 hx hy = ideal (given R & h1 & r1 & r2 & hx & hy) (reify atoms) found tt
+
+  -- The negation of a point is on the curve.
+  pub neg-on : (b x y y' : R) → y * y ≡ x * x * x + b - nat 3 * x → y' ≡ 𝟘 - y
+      → y' * y' ≡ x * x * x + b - nat 3 * x
+  neg-on b x y y' h e = ideal (given R & h & e) (reify atoms) found tt
+
+  pub neg-neg : (y y' y'' : R) → y' ≡ 𝟘 - y → y'' ≡ 𝟘 - y' → y'' ≡ y
+  neg-neg y y' y'' e1 e2 = ideal (given R & e1 & e2) (reify atoms) found tt
+
+  -- Commutativity: the slope of (x2, y2) and (x1, y1) is s, and the point is the same.
+  pub comm-r1 : (x1 y1 x2 y2 s : R) → s * (x2 - x1) ≡ y2 - y1 → s * (x1 - x2) ≡ y1 - y2
+  comm-r1 x1 y1 x2 y2 s h = ideal (given R & h) (reify atoms) found tt
+
+  pub comm-r2 : (x1 y1 x2 y2 s : R)
+      → s * (y1 + y2) ≡ x1 * x1 + x1 * x2 + x2 * x2 - nat 3
+      → s * (y2 + y1) ≡ x2 * x2 + x2 * x1 + x1 * x1 - nat 3
+  comm-r2 x1 y1 x2 y2 s h = ideal (given R & h) (reify atoms) found tt
+
+  pub comm-x : (x1 x2 s x3 x3' : R) → x3 ≡ s * s - (x1 + x2) → x3' ≡ s * s - (x2 + x1) → x3 ≡ x3'
+  comm-x x1 x2 s x3 x3' h h' = ideal (given R & h & h') (reify atoms) found tt
+
+  pub comm-y : (x1 y1 x2 y2 s x3 x3' y3 y3' : R)
+      → s * (x2 - x1) ≡ y2 - y1 → x3' ≡ x3
+      → y3 ≡ s * (x1 - x3) - y1 → y3' ≡ s * (x2 - x3') - y2 → y3 ≡ y3'
+  comm-y x1 y1 x2 y2 s x3 x3' y3 y3' r1 hx h h' = ideal (given R & r1 & hx & h & h') (reify atoms) found tt
+
+  pub flip-inv : (x1 x2 u : R) → u * (x2 - x1) ≡ 𝟙 → (𝟘 - u) * (x1 - x2) ≡ 𝟙
+  flip-inv x1 x2 u h = ideal (given R & h) (reify atoms) found tt
+
+  pub swap-inv : (y1 y2 w : R) → w * (y1 + y2) ≡ 𝟙 → w * (y2 + y1) ≡ 𝟙
+  swap-inv y1 y2 w h = ideal (given R & h) (reify atoms) found tt
+
+  pub opp-neg : (y1 y2 y1' y2' : R) → y2 ≡ 𝟘 - y1 → y1' ≡ 𝟘 - y1 → y2' ≡ 𝟘 - y2 → y2' ≡ 𝟘 - y1'
+  opp-neg y1 y2 y1' y2' h e1 e2 = ideal (given R & h & e1 & e2) (reify atoms) found tt
+
+  -- Negation: -P and -Q have the slope -s, and the point is the negation.
+  pub neg-r1 : (x1 y1 x2 y2 s y1' y2' : R) → s * (x2 - x1) ≡ y2 - y1
+      → y1' ≡ 𝟘 - y1 → y2' ≡ 𝟘 - y2 → (𝟘 - s) * (x2 - x1) ≡ y2' - y1'
+  neg-r1 x1 y1 x2 y2 s y1' y2' h e1 e2 = ideal (given R & h & e1 & e2) (reify atoms) found tt
+
+  pub neg-r2 : (x1 y1 x2 y2 s y1' y2' : R)
+      → s * (y1 + y2) ≡ x1 * x1 + x1 * x2 + x2 * x2 - nat 3
+      → y1' ≡ 𝟘 - y1 → y2' ≡ 𝟘 - y2
+      → (𝟘 - s) * (y1' + y2') ≡ x1 * x1 + x1 * x2 + x2 * x2 - nat 3
+  neg-r2 x1 y1 x2 y2 s y1' y2' h e1 e2 = ideal (given R & h & e1 & e2) (reify atoms) found tt
+
+  pub neg-nd2 : (y1 y2 y1' y2' w : R) → w * (y1 + y2) ≡ 𝟙
+      → y1' ≡ 𝟘 - y1 → y2' ≡ 𝟘 - y2 → (𝟘 - w) * (y1' + y2') ≡ 𝟙
+  neg-nd2 y1 y2 y1' y2' w h e1 e2 = ideal (given R & h & e1 & e2) (reify atoms) found tt
+
+  pub neg-x : (x1 x2 s x3 x3' : R) → x3 ≡ s * s - (x1 + x2) → x3' ≡ (𝟘 - s) * (𝟘 - s) - (x1 + x2) → x3' ≡ x3
+  neg-x x1 x2 s x3 x3' h h' = ideal (given R & h & h') (reify atoms) found tt
+
+  pub neg-y : (x1 y1 s x3 x3' y3 y1' y3' y3'' : R)
+      → x3' ≡ x3 → y3 ≡ s * (x1 - x3) - y1 → y1' ≡ 𝟘 - y1 → y3' ≡ (𝟘 - s) * (x1 - x3') - y1' → y3'' ≡ 𝟘 - y3
+      → y3' ≡ y3''
+  neg-y x1 y1 s x3 x3' y3 y1' y3' y3'' hx h e1 h' e3 = ideal (given R & hx & h & e1 & h' & e3) (reify atoms) found tt
+
+  -- (P + Q) - Q: the slope of P + Q = (x3, y3) and -Q = (x2, y2') is -s, and its point is P.
+  pub back-r1 : (x1 y1 x2 y2 s x3 y3 y2' : R)
+      → s * (x2 - x1) ≡ y2 - y1 → x3 ≡ s * s - (x1 + x2) → y3 ≡ s * (x1 - x3) - y1 → y2' ≡ 𝟘 - y2
+      → (𝟘 - s) * (x2 - x3) ≡ y2' - y3
+  back-r1 x1 y1 x2 y2 s x3 y3 y2' r1 hx hy e = ideal (given R & r1 & hx & hy & e) (reify atoms) found tt
+
+  pub back-r2 : (b x1 y1 x2 y2 s x3 y3 y2' : R)
+      → y1 * y1 ≡ x1 * x1 * x1 + b - nat 3 * x1
+      → s * (x2 - x1) ≡ y2 - y1 → s * (y1 + y2) ≡ x1 * x1 + x1 * x2 + x2 * x2 - nat 3
+      → x3 ≡ s * s - (x1 + x2) → y3 ≡ s * (x1 - x3) - y1 → y2' ≡ 𝟘 - y2
+      → (𝟘 - s) * (y3 + y2') ≡ x3 * x3 + x3 * x2 + x2 * x2 - nat 3
+  back-r2 b x1 y1 x2 y2 s x3 y3 y2' h1 r1 r2 hx hy e = ideal (given R & h1 & r1 & r2 & hx & hy & e) (reify atoms) found tt
+
+  pub back-x : (x1 x2 s x3 x4 : R) → x3 ≡ s * s - (x1 + x2) → x4 ≡ (𝟘 - s) * (𝟘 - s) - (x3 + x2) → x4 ≡ x1
+  back-x x1 x2 s x3 x4 hx h4 = ideal (given R & hx & h4) (reify atoms) found tt
+
+  pub back-y : (x1 y1 s x3 y3 x4 y4 : R) → y3 ≡ s * (x1 - x3) - y1 → x4 ≡ x1
+      → y4 ≡ (𝟘 - s) * (x3 - x4) - y3 → y4 ≡ y1
+  back-y x1 y1 s x3 y3 x4 y4 hy h4 hy4 = ideal (given R & hy & h4 & hy4) (reify atoms) found tt
+
+  -- P + Q = Q makes b^2 = 4: the curve would be singular.
+  pub singular : (b x1 y1 x2 y2 s x3 y3 h k : R)
+      → y2 * y2 ≡ x2 * x2 * x2 + b - nat 3 * x2
+      → s * (x2 - x1) ≡ y2 - y1 → s * (y1 + y2) ≡ x1 * x1 + x1 * x2 + x2 * x2 - nat 3
+      → x3 ≡ s * s - (x1 + x2) → y3 ≡ s * (x1 - x3) - y1
+      → x3 ≡ x2 → y3 ≡ y2 → h * nat 2 ≡ 𝟙 → k * nat 3 ≡ 𝟙
+      → b * b ≡ nat 4
+  singular b x1 y1 x2 y2 s x3 y3 h k h2 r1 r2 hx hy ex ey hh hk =
+    let e1 : y2 ≡ 𝟘 - y2 = ideal (given R & r1 & hy & ex & ey) (reify atoms) found tt in
+    let e2 : y2 ≡ 𝟘 = self-opp y2 h e1 hh in
+    let f1 : y1 ≡ s * (x1 - x2) = ideal (given R & r1 & e2) (reify atoms) found tt in
+    let f2 : x1 ≡ s * s - nat 2 * x2 = ideal (given R & hx & ex) (reify atoms) found tt in
+    let f3 : nat 3 * (x2 * x2) ≡ nat 3 =
+      combination
+        (ap₂ ◌+◌ (ap₂ ◌+◌ (ap₂ ◌+◌ (ap (λ z. (𝟘 - 𝟙) * z) r2) (ap (λ z. s * z) f1)) (ap (λ z. s * z) e2))
+          (ap (λ z. (𝟘 - (x1 - x2)) * z) f2))
+        (reify atoms) tt in
+    let e3 : x2 * x2 ≡ 𝟙 =
+      combination (ap₂ ◌+◌ (ap (λ z. k * z) f3) (ap (λ z. (𝟘 - (x2 * x2 - 𝟙)) * z) hk)) (reify atoms) tt in
+    ideal (given R & h2 & e2 & e3) (reify atoms) found tt
+
+  -- Moving terms across.
+  pub sub-of : (u v w : R) → u + v ≡ w → u ≡ w - v
+  sub-of u v w h = ideal (given R & h) (reify atoms) found tt
+
+  pub eq-of-sub : (u v : R) → u - v ≡ 𝟘 → u ≡ v
+  eq-of-sub u v h = ideal (given R & h) (reify atoms) found tt
+
+  pub opp-back : (y1 y2 y2' : R) → y2 ≡ 𝟘 - y1 → y2' ≡ 𝟘 - y2 → y2' ≡ y1
+  opp-back y1 y2 y2' h h' = ideal (given R & h & h') (reify atoms) found tt
+
+  pub sum-zero : (y2 y3 y2' : R) → y3 + y2' ≡ 𝟘 → y2' ≡ 𝟘 - y2 → y3 ≡ y2
+  sum-zero y2 y3 y2' h h' = ideal (given R & h & h') (reify atoms) found tt
+
+  -- The denominators cleared, and an inverse of each: the identity itself. AssocIds.antt
+  -- gives the cleared identities (Nm/Dm and Nr/Dr are the slopes m and r).
+  pub cancel-x : (M Rr I J Nm Dm Nr Dr x1 x3 x4 x5 : R)
+      → M * Dm ≡ Nm → I * Dm ≡ 𝟙 → Rr * Dr ≡ Nr → J * Dr ≡ 𝟙
+      → (Nm ^ 2 - x4 * Dm ^ 2 - x3 * Dm ^ 2) * Dr ^ 2 ≡ (Nr ^ 2 - x1 * Dr ^ 2 - x5 * Dr ^ 2) * Dm ^ 2
+      → M ^ 2 - x4 - x3 ≡ Rr ^ 2 - x1 - x5
+  cancel-x M Rr I J Nm Dm Nr Dr x1 x3 x4 x5 hm im hr ir e =
+    ideal (given R & hm & im & hr & ir & e) (reify atoms) found tt
+
+  pub cancel-y : (M Rr I J Nm Dm Nr Dr x1 y1 x3 x4 y4 x5 : R)
+      → M * Dm ≡ Nm → I * Dm ≡ 𝟙 → Rr * Dr ≡ Nr → J * Dr ≡ 𝟙
+      → (Nm * (x4 * Dm ^ 2 - (Nm ^ 2 - x4 * Dm ^ 2 - x3 * Dm ^ 2)) - y4 * Dm ^ 3) * Dr ^ 3
+        ≡ (Nr * (x1 * Dr ^ 2 - (Nr ^ 2 - x1 * Dr ^ 2 - x5 * Dr ^ 2)) - y1 * Dr ^ 3) * Dm ^ 3
+      → M * (x4 - (M ^ 2 - x4 - x3)) - y4 ≡ Rr * (x1 - (Rr ^ 2 - x1 - x5)) - y1
+  cancel-y M Rr I J Nm Dm Nr Dr x1 y1 x3 x4 y4 x5 hm im hr ir e =
+    ideal (given R & hm & im & hr & ir & e) (reify atoms) found tt

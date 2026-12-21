@@ -1,12 +1,17 @@
 -- k P as k additions of P, and verification stated with it. The spec's `mul` (Ecdsa.antt)
--- is double-and-add; that it is k additions of P rests on associativity of the group law,
--- which proofs/Multiples.antt takes on the multiples of P only (NOTES.md).
+-- is double-and-add; that it is k additions of P rests on associativity of the group law
+-- (proofs/Multiples.antt takes it on the multiples of P, `AssocOn`), which proofs/Assoc.antt
+-- proves of the curve's points (`Good`).
 
-from Prim.Native.Nat use suc, zero, ℕ
-from Rattle.exo_ecdsa_rt.specs.Ecdsa use Point, Which, accepts, add, base, infinity, u1, u2
-from std.Bool use Bool
-from std.List use List
-from std.Path use ◌≡◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌<◌
+from native.Bool use eqb, ltb, ltb-eq-true_iff
+from native.List use drop, length, take
+from Rattle.exo_ecdsa_rt.specs.Ecdsa use
+    Point, Which, accepts, add, affine, base, be, infinity, key_of, on_curve, prime, size, u1, u2
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use none, none-ne-some, some, some_inj
+from std.Path use refl, subst, ◌≡◌
 
 -- P + P + ... + P, k times (infinity when k is 0).
 abbrev pub rep : Which → ℕ → Point → Point
@@ -14,10 +19,38 @@ rep c zero p = infinity
 rep c (suc k) p = add c (rep c k p) p
 
 -- Adding P to a sum of multiples of P is associative: iP + (jP + P) = (iP + jP) + P. A
--- special case of associativity of the group law, which is not proved.
+-- special case of associativity of the group law (proofs/Assoc.antt, `assoc-on`).
 abbrev pub AssocOn : Which → Point → Type 0
 AssocOn c p = (i j : ℕ) → add c (rep c i p) (add c (rep c j p) p) ≡ add c (add c (rep c i p) (rep c j p)) p
 
 -- `verifies` with u1 G and u2 Q as repeated additions.
 abbrev pub verifies_rep : Which → Point → List ℕ → ℕ → ℕ → Bool
 verifies_rep c q digest r s = accepts c r s (add c (rep c (u1 c digest s) (base c)) (rep c (u2 c r s) q))
+
+-- A point of the curve: the point at infinity, or coordinates below p that satisfy its
+-- equation, as `key_of` gives and G is.
+abbrev pub Good : Which → Point → Type 0
+Good c infinity = Unit
+Good c (affine x y) = (x < prime c) × (y < prime c) × (on_curve c x y ≡ true)
+
+-- `key_of` gives points of the curve (so a key that `from_sec1` accepts is one).
+pub key-good : (c : Which) (bytes : List ℕ) (P : Point) → key_of c bytes ≡ some P → Good c P
+key-good c [] P h = absurd (none-ne-some P h)
+key-good c (tag ∷ rest) P h =
+    at (eqb tag 4) (eqb (length rest) (2 * size c)) (ltb x (prime c)) (ltb y (prime c)) (on_curve c x y)
+      refl refl refl refl refl h
+  where
+    x : ℕ
+    x = be (take (size c) rest)
+    y : ℕ
+    y = be (drop (size c) rest)
+    at : (b1 b2 b3 b4 b5 : Bool) → eqb tag 4 ≡ b1 → eqb (length rest) (2 * size c) ≡ b2
+        → ltb x (prime c) ≡ b3 → ltb y (prime c) ≡ b4 → on_curve c x y ≡ b5
+        → cond (b1 && b2 && b3 && b4 && b5) (some (affine x y)) none ≡ some P → Good c P
+    at true true true true true e1 e2 e3 e4 e5 h =
+      subst (λ q. Good c q) (some_inj.0 h) ((ltb-eq-true_iff _ _).0 e3, (ltb-eq-true_iff _ _).0 e4, e5)
+    at false b2 b3 b4 b5 e1 e2 e3 e4 e5 h = absurd (none-ne-some P h)
+    at true false b3 b4 b5 e1 e2 e3 e4 e5 h = absurd (none-ne-some P h)
+    at true true false b4 b5 e1 e2 e3 e4 e5 h = absurd (none-ne-some P h)
+    at true true true false b5 e1 e2 e3 e4 e5 h = absurd (none-ne-some P h)
+    at true true true true false e1 e2 e3 e4 e5 h = absurd (none-ne-some P h)

@@ -1,6 +1,7 @@
 -- The contracts of verify and verify_raw without the hypothesis that p is prime: their
 -- `sec1` clauses (Verify.antt) with `inverts` (Curves.antt), and `repeated`, the same
--- verdict with u1 G and u2 Q as repeated additions (Multiples.antt).
+-- verdict with u1 G and u2 Q as repeated additions, for a key's point on the curve
+-- (Multiples.antt, Assoc.antt).
 
 from RattleGenerated.Prelude use ThisTarget
 mod Verdict ⦃this_target : ThisTarget⦄ where
@@ -16,13 +17,13 @@ from Rattle.exo_ecdsa_rt.crate.needs use
     verify_raw-returns-then-is_zero-2-clause-verdict-goal,
     verify_raw-returns-then-is_zero-clause-verdict-goal
 from Rattle.exo_ecdsa_rt.crate.proofs.Curves use inverts
-from Rattle.exo_ecdsa_rt.crate.proofs.Multiples use verifies-rep
+from Rattle.exo_ecdsa_rt.crate.proofs.Assoc use verifies-good
 from Rattle.exo_ecdsa_rt.crate.proofs.Verify use
     verify-returns-clause-sec1, verify_raw-returns-clause-sec1,
     verify_raw-returns-in-Err-2-clause-sec1, verify_raw-returns-in-Err-clause-sec1,
     verify_raw-returns-then-is_zero-2-clause-sec1, verify_raw-returns-then-is_zero-clause-sec1
-from Rattle.exo_ecdsa_rt.specs.Ecdsa use Point, Which, base, verifies
-from Rattle.exo_ecdsa_rt.specs.Multiples use AssocOn, verifies_rep
+from Rattle.exo_ecdsa_rt.specs.Ecdsa use Point, Which, verifies
+from Rattle.exo_ecdsa_rt.specs.Multiples use Good, verifies_rep
 from Prim.Native.Nat use ℕ
 from std.Bool use false
 from std.List use List
@@ -49,33 +50,34 @@ verify_raw-returns-clause-verdict known P rep = verify_raw-returns-clause-sec1 k
 pub verify-returns-clause-verdict {𝓁} : verify-returns-clause-verdict-goal {𝓁}
 verify-returns-clause-verdict known r s hd P rep = verify-returns-clause-sec1 known r s hd P rep (inverts _)
 
--- An answer about `verifies` is one about `verifies_rep`, given associativity.
+-- An answer about `verifies` is one about `verifies_rep`, for a point on the curve
+-- (associativity, proofs/Assoc.antt).
 to-rep {ℓ} : {A : Type ℓ} {c : Which} {q : Point} {d : List ℕ} {r s : ℕ}
-    → AssocOn c (base c) → AssocOn c q → (A ↔ (verifies c q d r s ≡ false)) → (A ↔ (verifies_rep c q d r s ≡ false))
-to-rep {A} {c} {q} {d} {r} {s} hg hq v =
-  let e : verifies c q d r s ≡ verifies_rep c q d r s = verifies-rep c q d r s hg hq in
+    → Good c q → (A ↔ (verifies c q d r s ≡ false)) → (A ↔ (verifies_rep c q d r s ≡ false))
+to-rep {A} {c} {q} {d} {r} {s} g v =
+  let e : verifies c q d r s ≡ verifies_rep c q d r s = verifies-good c q d r s g in
   (λ a. sym e ∙ v.0 a, λ b. v.1 (e ∙ b))
 
 pub verify-returns-clause-repeated {𝓁} : verify-returns-clause-repeated-goal {𝓁}
-verify-returns-clause-repeated known r s hd P rep hg hq =
-  to-rep hg hq (verify-returns-clause-sec1 known r s hd P rep (inverts _))
+verify-returns-clause-repeated known r s hd P rep g =
+  to-rep g (verify-returns-clause-sec1 known r s hd P rep (inverts _))
 
 pub verify_raw-returns-in-Err-clause-repeated {𝓁} : verify_raw-returns-in-Err-clause-repeated-goal {𝓁}
-verify_raw-returns-in-Err-clause-repeated known P rep hg hq =
-  to-rep hg hq (verify_raw-returns-in-Err-clause-sec1 known P rep (inverts _))
+verify_raw-returns-in-Err-clause-repeated known P rep g =
+  to-rep g (verify_raw-returns-in-Err-clause-sec1 known P rep (inverts _))
 
 pub verify_raw-returns-in-Err-2-clause-repeated {𝓁} : verify_raw-returns-in-Err-2-clause-repeated-goal {𝓁}
-verify_raw-returns-in-Err-2-clause-repeated known P rep hg hq =
-  to-rep hg hq (verify_raw-returns-in-Err-2-clause-sec1 known P rep (inverts _))
+verify_raw-returns-in-Err-2-clause-repeated known P rep g =
+  to-rep g (verify_raw-returns-in-Err-2-clause-sec1 known P rep (inverts _))
 
 pub verify_raw-returns-then-is_zero-clause-repeated {𝓁} : verify_raw-returns-then-is_zero-clause-repeated-goal {𝓁}
-verify_raw-returns-then-is_zero-clause-repeated known P rep hg hq =
-  to-rep hg hq (verify_raw-returns-then-is_zero-clause-sec1 known P rep (inverts _))
+verify_raw-returns-then-is_zero-clause-repeated known P rep g =
+  to-rep g (verify_raw-returns-then-is_zero-clause-sec1 known P rep (inverts _))
 
 pub verify_raw-returns-then-is_zero-2-clause-repeated {𝓁} : verify_raw-returns-then-is_zero-2-clause-repeated-goal {𝓁}
-verify_raw-returns-then-is_zero-2-clause-repeated known P rep hg hq =
-  to-rep hg hq (verify_raw-returns-then-is_zero-2-clause-sec1 known P rep (inverts _))
+verify_raw-returns-then-is_zero-2-clause-repeated known P rep g =
+  to-rep g (verify_raw-returns-then-is_zero-2-clause-sec1 known P rep (inverts _))
 
 pub verify_raw-returns-clause-repeated {𝓁} : verify_raw-returns-clause-repeated-goal {𝓁}
-verify_raw-returns-clause-repeated known P rep hg hq =
-  to-rep hg hq (verify_raw-returns-clause-sec1 known P rep (inverts _))
+verify_raw-returns-clause-repeated known P rep g =
+  to-rep g (verify_raw-returns-clause-sec1 known P rep (inverts _))

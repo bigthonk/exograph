@@ -1,0 +1,534 @@
+-- Associativity of the group law on the curves' points (NOTES.md): P + (Q + R) =
+-- (P + Q) + R for P, Q and R `Good` (the point at infinity, or coordinates below p on the
+-- curve), so `AssocOn` holds of every such point, and verification with double-and-add is
+-- verification with repeated additions for G and every key's point.
+--
+-- The proof works in the integers modulo p as a ring (Fp.antt), where the solver
+-- (proofs/Solver) checks the identities (Slopes.antt, AssocIds.antt). `add-is` says what the
+-- spec's `add` is there: the point at infinity for opposite points, else the point of a
+-- slope that satisfies R1 and R2 with an inverse of x2 - x1 or of y1 + y2 (`Slope`), and
+-- `add-by` that any such slope gives the spec's sum. Then commutativity, negation and
+-- (P + Q) - Q = P (which needs b^2 not 4 modulo p: the curve is not singular), and
+-- associativity: the cases where a sum is the point at infinity reduce to those, and the
+-- rest is one of four identities of AssocIds.antt, by whether the slope of each outer
+-- sum has x2 - x1 or y1 + y2 invertible.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
+from native.Fin use Fin, is_lt, val_path
+from native.Nat use mod-eq_of_lt, mod-lt, zero-mod
+from Rattle.exo_ecdsa_rt.crate.proofs.AssocIds use
+    assoc-chord-chord, assoc-chord-tangent, assoc-tangent-chord, assoc-tangent-tangent
+from Rattle.exo_ecdsa_rt.crate.proofs.Cong use C, cadd, cmod, cmul, cplus, to
+from Rattle.exo_ecdsa_rt.crate.proofs.Curves use inverts
+from Rattle.exo_ecdsa_rt.crate.proofs.Field use below, inv-c, nz-below, nz-mul, nz-two, pos, two-lt
+from Rattle.exo_ecdsa_rt.crate.proofs.Fp use back, e, e-eq, e-val, ring
+from Rattle.exo_ecdsa_rt.crate.proofs.Multiples use verifies-rep
+from Rattle.exo_ecdsa_rt.crate.proofs.Slopes use
+    back-r1, back-r2, back-x, back-y, chord-r1, chord-r2, comm-r1, comm-r2, comm-x, comm-y, eq-of-sub, flip-inv,
+    neg-neg, neg-nd2, neg-on, neg-r1, neg-r2, neg-x, neg-y, opp-1, opp-2, opp-back, opp-neg, same-x,
+    singular, sub-of, sum-zero, swap-inv, tan-nd, tan-r1, tan-r2, through-on, uniq-1, uniq-2, zero-opp
+from Rattle.exo_ecdsa_rt.crate.proofs.Solver.Algebra use Ring
+from Rattle.exo_ecdsa_rt.specs.Ecdsa use Point, Which, add, add_at, affine, base, coeff_b, double_at, infinity,
+    inverse, on_curve, p256, p384, prime, sub_mod, tangent, through, verifies
+from Rattle.exo_ecdsa_rt.specs.Jacobian use Inverts
+from Rattle.exo_ecdsa_rt.specs.Multiples use AssocOn, Good, rep, verifies_rep
+from std.Bool use Bool, cond, false, true
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- -P.
+abbrev pub neg-pt : Which → Point → Point
+neg-pt c infinity = infinity
+neg-pt c (affine x y) = affine x (sub_mod (prime c) 0 y)
+
+pub three-lt : (c : Which) → 3 < prime c
+three-lt p256 = omega
+three-lt p384 = omega
+
+-- b^2 is not 4 modulo p: the curves are not singular (4 (-3)^3 + 27 b^2 is not 0).
+pub nonsingular : (c : Which) → ¬ (C (prime c) (coeff_b c * coeff_b c) 4)
+nonsingular p256 h = (eqb-eq-false_iff _ _).0 refl h
+nonsingular p384 h = (eqb-eq-false_iff _ _).0 refl h
+
+pub add-inf : (c : Which) (x : Point) → add c x infinity ≡ x
+add-inf c infinity = refl
+add-inf c (affine x y) = refl
+
+mod _ (c : Which) (inv : Inverts c) where
+  infixl 65 ◌⊕◌ ◌⊖◌
+  infixl 70 ◌⊗◌
+
+  abbrev F : Type 0
+  F = Fin (prime c)
+
+  abbrev Rg : Ring F
+  Rg = ring (prime c) (pos c)
+
+  abbrev ◌⊕◌ : F → F → F
+  a ⊕ b = Rg.semiring.◌+◌ a b
+
+  abbrev ◌⊗◌ : F → F → F
+  a ⊗ b = Rg.semiring.◌*◌ a b
+
+  abbrev ◌⊖◌ : F → F → F
+  a ⊖ b = Rg.◌-◌ a b
+
+  abbrev 𝟎 : F
+  𝟎 = Rg.semiring.𝟘
+
+  abbrev 𝟏 : F
+  𝟏 = Rg.semiring.𝟙
+
+  -- The residue of a number modulo p.
+  abbrev E : ℕ → F
+  E a = e (prime c) (pos c) a
+
+  pub E-add : (a b : ℕ) → E (a + b) ≡ E a ⊕ E b
+  E-add a b = e-eq (prime c) (pos c) (sym (cadd (cmod (prime c) a) (cmod (prime c) b)))
+
+  pub E-mul : (a b : ℕ) → E (a * b) ≡ E a ⊗ E b
+  E-mul a b = e-eq (prime c) (pos c) (sym (cmul (cmod (prime c) a) (cmod (prime c) b)))
+
+  pub E-sub : (a b : ℕ) → E (sub_mod (prime c) a b) ≡ E a ⊖ E b
+  E-sub a b =
+    let p = prime c in
+    let l : b % p < p = mod-lt b (pos c) in
+    e-eq p (pos c) (cmod p (a % p + p - b % p) ∙ to (a % p + (p - b % p)) omega ∙ sym (cadd refl (cmod p (p - b % p))))
+
+  pub E-mod : (a : ℕ) → E (a % prime c) ≡ E a
+  E-mod a = e-eq (prime c) (pos c) (cmod (prime c) a)
+
+  -- Numbers below p with one residue are equal.
+  pub red : {x x' : ℕ} → x < prime c → x' < prime c → E x ≡ E x' → x ≡ x'
+  red l l' h = sym (below l) ∙ e-val (prime c) (pos c) h ∙ below l'
+
+  pub E-zero : {a : ℕ} → E a ≡ 𝟎 → a % prime c ≡ 0
+  E-zero h = e-val (prime c) (pos c) h ∙ zero-mod (prime c)
+
+  pub zero-one : ¬ (𝟎 ≡ 𝟏)
+  zero-one h =
+    let l : 1 < prime c = omega (two-lt c) in
+    let k : 0 % prime c ≡ 1 % prime c = e-val (prime c) (pos c) h in
+    let z : 0 ≡ 1 = sym (zero-mod (prime c)) ∙ k ∙ mod-eq_of_lt l in
+    omega (z)
+
+  -- The inverse of a nonzero residue.
+  pub inv-E : (a : ℕ) → ¬ (a % prime c ≡ 0) → E (inverse (prime c) a) ⊗ E a ≡ 𝟏
+  inv-E a nz =
+    let p = prime c in
+    e-eq p (pos c) (cmul (cmod p (inverse p a)) (cmod p a) ∙ to (a * inverse p a) omega ∙ inv-c c inv a nz)
+
+  -- Every element is zero or has an inverse.
+  pub inv-F : (z : F) → (z ≡ 𝟎) ⊎ ((w : F) × (w ⊗ z ≡ 𝟏))
+  inv-F z =
+    let split : (z.val ≡ 0) ⊎ (0 < z.val) = omega in
+    elim split [
+        inl h ↦ inl (val_path (h ∙ sym (zero-mod (prime c))))
+      | inr h ↦
+          let l : z.val < prime c = is_lt z in
+          let nz : ¬ (z.val % prime c ≡ 0) = λ k. omega (h, sym (mod-eq_of_lt l) ∙ k) in
+          inr (E (inverse (prime c) z.val),
+            sym (ap (λ t. E (inverse (prime c) z.val) ⊗ t) (back (prime c) (pos c) z)) ∙ inv-E z.val nz) ]
+
+  abbrev B : F
+  B = E (coeff_b c)
+
+  -- (x, y) is on the curve, in F.
+  abbrev On : ℕ → ℕ → Type 0
+  On x y = E y ⊗ E y ≡ E x ⊗ E x ⊗ E x ⊕ B ⊖ E 3 ⊗ E x
+
+  rhs-E : (x : ℕ) → x < prime c
+      → E (x * x * x + coeff_b c + 3 * prime c - 3 * x) ≡ E x ⊗ E x ⊗ E x ⊕ B ⊖ E 3 ⊗ E x
+  rhs-E x l =
+    let p = prime c in
+    let b = coeff_b c in
+    let t = x * x * x + b + 3 * p - 3 * x in
+    let o : t + 3 * x ≡ x * x * x + b + p * 3 = omega (l) in
+    let s1 : E t ⊕ E (3 * x) ≡ E (x * x * x + b) =
+      sym (E-add t (3 * x)) ∙ ap E o ∙ e-eq p (pos c) (cplus p (x * x * x + b) 3) in
+    let s2 : E (x * x * x + b) ≡ E x ⊗ E x ⊗ E x ⊕ B =
+      E-add (x * x * x) b ∙ ap (λ u. u ⊕ B) (E-mul (x * x) x ∙ ap (λ u. u ⊗ E x) (E-mul x x)) in
+    sub-of Rg (E t) (E 3 ⊗ E x) (E x ⊗ E x ⊗ E x ⊕ B) (ap (λ u. E t ⊕ u) (sym (E-mul 3 x)) ∙ s1 ∙ s2)
+
+  pub on-F : {x y : ℕ} → Good c (affine x y) → On x y
+  on-F {x} {y} g =
+    let h : C (prime c) (y * y) (x * x * x + coeff_b c + 3 * prime c - 3 * x) = (eqb-eq-true_iff _ _).0 g.2 in
+    sym (E-mul y y) ∙ e-eq (prime c) (pos c) h ∙ rhs-E x g.0
+
+  pub on-back : {x y : ℕ} → x < prime c → On x y → on_curve c x y ≡ true
+  on-back {x} {y} l h = (eqb-eq-true_iff _ _).1 (e-val (prime c) (pos c) (E-mul y y ∙ h ∙ sym (rhs-E x l)))
+
+  -- R1 and R2 of a slope s through (x1, y1) and (x2, y2), and an inverse of x2 - x1 or
+  -- of y1 + y2: the two points are not opposite.
+  abbrev Nd : ℕ → ℕ → ℕ → ℕ → Type 0
+  Nd x1 y1 x2 y2 = ((u : F) × (u ⊗ (E x2 ⊖ E x1) ≡ 𝟏)) ⊎ ((w : F) × (w ⊗ (E y1 ⊕ E y2) ≡ 𝟏))
+
+  abbrev Slope : F → ℕ → ℕ → ℕ → ℕ → Type 0
+  Slope s x1 y1 x2 y2 =
+    (s ⊗ (E x2 ⊖ E x1) ≡ E y2 ⊖ E y1)
+    × (s ⊗ (E y1 ⊕ E y2) ≡ E x1 ⊗ E x1 ⊕ E x1 ⊗ E x2 ⊕ E x2 ⊗ E x2 ⊖ E 3)
+    × Nd x1 y1 x2 y2
+
+  -- (x3, y3), below p, is the point of slope s through (x1, y1) and a point whose x is x2.
+  abbrev Thru : F → ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+  Thru s x1 y1 x2 x3 y3 =
+    (x3 < prime c) × (y3 < prime c) × (E x3 ≡ s ⊗ s ⊖ (E x1 ⊕ E x2)) × (E y3 ≡ s ⊗ (E x1 ⊖ E x3) ⊖ E y1)
+
+  -- q is the point of a slope through (x1, y1) and (x2, y2).
+  abbrev Sum : ℕ → ℕ → ℕ → ℕ → Point → Type 0
+  Sum x1 y1 x2 y2 q = (s : F) × Slope s x1 y1 x2 y2 × (x3 : ℕ) × (y3 : ℕ) × (q ≡ affine x3 y3) × Thru s x1 y1 x2 x3 y3
+
+  -- (x2, y2) is the negation of (x1, y1).
+  abbrev Opp : ℕ → ℕ → ℕ → ℕ → Type 0
+  Opp x1 y1 x2 y2 = (x2 ≡ x1) × (E y2 ≡ 𝟎 ⊖ E y1)
+
+  abbrev Res : ℕ → ℕ → ℕ → ℕ → Point → Type 0
+  Res x1 y1 x2 y2 q = ((q ≡ infinity) × Opp x1 y1 x2 y2) ⊎ Sum x1 y1 x2 y2 q
+
+  pub thru-of : (t x1 y1 x2 : ℕ)
+      → Thru (E t) x1 y1 x2 (sub_mod (prime c) (t * t) (x1 + x2))
+          (sub_mod (prime c) (t * sub_mod (prime c) x1 (sub_mod (prime c) (t * t) (x1 + x2))) y1)
+  thru-of t x1 y1 x2 =
+    let p = prime c in
+    let x3 = sub_mod p (t * t) (x1 + x2) in
+    (mod-lt _ (pos c), mod-lt _ (pos c),
+      E-sub (t * t) (x1 + x2) ∙ ap (λ u. u ⊖ E (x1 + x2)) (E-mul t t) ∙ ap (λ u. E t ⊗ E t ⊖ u) (E-add x1 x2),
+      E-sub (t * sub_mod p x1 x3) y1 ∙ ap (λ u. u ⊖ E y1) (E-mul t (sub_mod p x1 x3) ∙ ap (λ u. E t ⊗ u) (E-sub x1 x3)))
+
+  -- The doubling of (x, y).
+  dbl-is : (x y : ℕ) → Good c (affine x y) → Res x y x y (double_at c x y)
+  dbl-is x y g = at (eqb (y % prime c) 0) refl
+    where
+      at : (b : Bool) → eqb (y % prime c) 0 ≡ b
+          → Res x y x y (cond b infinity (through c (tangent c x y) x y x))
+      at true e0 =
+        let z : E y ≡ 𝟎 = e-eq (prime c) (pos c) ((eqb-eq-true_iff _ _).0 e0 ∙ sym (zero-mod (prime c))) in
+        inl (refl, (refl, zero-opp Rg (E y) z))
+      at false e0 =
+        let p = prime c in
+        let nz : ¬ (y % p ≡ 0) = (eqb-eq-false_iff _ _).0 e0 in
+        let w = E (inverse p (2 * y)) in
+        let hw : w ⊗ (E 2 ⊗ E y) ≡ 𝟏 =
+          ap (λ u. w ⊗ u) (sym (E-mul 2 y)) ∙ inv-E (2 * y) (nz-mul c inv 2 y (nz-two c) nz) in
+        let t = tangent c x y in
+        let hs : E t ≡ (E 3 ⊗ E x ⊗ E x ⊖ E 3) ⊗ w =
+          E-mod _ ∙ E-mul (sub_mod p (3 * x * x) 3) (inverse p (2 * y))
+            ∙ ap (λ u. u ⊗ w) (E-sub (3 * x * x) 3 ∙ ap (λ u. u ⊖ E 3) (E-mul (3 * x) x ∙ ap (λ u. u ⊗ E x) (E-mul 3 x))) in
+        inr (E t, (tan-r1 Rg (E x) (E y) (E t), tan-r2 Rg (E x) (E y) (E t) w hs hw, inr (w, tan-nd Rg (E y) w hw)),
+          _, _, refl, thru-of t x y x)
+
+  -- (x, y1) + (x, y2).
+  same-is : (x y1 y2 : ℕ) → Good c (affine x y1) → Good c (affine x y2)
+      → Res x y1 x y2 (cond (eqb y1 y2) (double_at c x y1) infinity)
+  same-is x y1 y2 g1 g2 = at (eqb y1 y2) refl
+    where
+      at : (b : Bool) → eqb y1 y2 ≡ b → Res x y1 x y2 (cond b (double_at c x y1) infinity)
+      at true ey =
+        let y12 : y1 ≡ y2 = (eqb-eq-true_iff _ _).0 ey in
+        subst (λ z. Res x y1 x z (double_at c x y1)) y12 (dbl-is x y1 g1)
+      at false ey =
+        let n12 : ¬ (y1 ≡ y2) = (eqb-eq-false_iff _ _).0 ey in
+        elim (inv-F (E y2 ⊖ E y1)) [
+            inl z ↦ absurd (n12 (sym (red g2.1 g1.1 (eq-of-sub Rg (E y2) (E y1) z))))
+          | inr (w, hw) ↦ inl (refl, (refl, same-x Rg B (E x) (E y1) (E y2) w (on-F g1) (on-F g2) hw)) ]
+
+  -- P + Q, for P and Q on the curve: the point at infinity when they are opposite, else the
+  -- point of a slope through them.
+  pub add-is : (x1 y1 x2 y2 : ℕ) → Good c (affine x1 y1) → Good c (affine x2 y2)
+      → Res x1 y1 x2 y2 (add_at c x1 y1 x2 y2)
+  add-is x1 y1 x2 y2 g1 g2 = at (eqb x1 x2) refl
+    where
+      at : (b : Bool) → eqb x1 x2 ≡ b
+          → Res x1 y1 x2 y2 (cond b (cond (eqb y1 y2) (double_at c x1 y1) infinity)
+              (through c (sub_mod (prime c) y2 y1 * inverse (prime c) (sub_mod (prime c) x2 x1) % prime c) x1 y1 x2))
+      at true ex =
+        let x12 : x1 ≡ x2 = (eqb-eq-true_iff _ _).0 ex in
+        subst (λ z. Res x1 y1 z y2 (cond (eqb y1 y2) (double_at c x1 y1) infinity)) x12
+          (same-is x1 y1 y2 g1 (subst (λ z. Good c (affine z y2)) (sym x12) g2))
+      at false ex =
+        let p = prime c in
+        let n12 : ¬ (x1 ≡ x2) = (eqb-eq-false_iff _ _).0 ex in
+        let d = sub_mod p x2 x1 in
+        let nzd : ¬ (d % p ≡ 0) = λ k.
+          let z : E d ≡ 𝟎 = e-eq p (pos c) (k ∙ sym (zero-mod p)) in
+          n12 (sym (red g2.0 g1.0 (eq-of-sub Rg (E x2) (E x1) (sym (E-sub x2 x1) ∙ z)))) in
+        let w = E (inverse p d) in
+        let hw : w ⊗ (E x2 ⊖ E x1) ≡ 𝟏 = ap (λ u. w ⊗ u) (sym (E-sub x2 x1)) ∙ inv-E d nzd in
+        let t = sub_mod p y2 y1 * inverse p d % p in
+        let hs : E t ≡ (E y2 ⊖ E y1) ⊗ w = E-mod _ ∙ E-mul (sub_mod p y2 y1) (inverse p d) ∙ ap (λ u. u ⊗ w) (E-sub y2 y1) in
+        let r1 = chord-r1 Rg (E x1) (E y1) (E x2) (E y2) (E t) w hs hw in
+        let r2 = chord-r2 Rg B (E x1) (E y1) (E x2) (E y2) (E t) w (on-F g1) (on-F g2) r1 hw in
+        inr (E t, (r1, r2, inl (w, hw)), _, _, refl, thru-of t x1 y1 x2)
+
+  -- Opposite points have no slope.
+  pub not-both : {x1 y1 x2 y2 : ℕ} {s : F} → Opp x1 y1 x2 y2 → Slope s x1 y1 x2 y2 → ⊥
+  not-both {x1} {y1} {x2} {y2} {s} op sl =
+    elim sl.2 [
+        inl (u, hu) ↦ zero-one (opp-1 Rg (E x1) u (subst (λ z. u ⊗ (E z ⊖ E x1) ≡ 𝟏) op.0 hu))
+      | inr (w, hw) ↦ zero-one (opp-2 Rg (E y1) (E y2) w op.1 hw) ]
+
+  -- The sum is the point of any slope through the two points.
+  pub add-by : (x1 y1 x2 y2 : ℕ) (s : F) → Good c (affine x1 y1) → Good c (affine x2 y2) → Slope s x1 y1 x2 y2
+      → (x3 : ℕ) × (y3 : ℕ) × (add_at c x1 y1 x2 y2 ≡ affine x3 y3) × Thru s x1 y1 x2 x3 y3
+  add-by x1 y1 x2 y2 s g1 g2 sl =
+    elim (add-is x1 y1 x2 y2 g1 g2) [
+        inl (q, op) ↦ absurd (not-both op sl)
+      | inr (t, slt, x3, y3, eq, th) ↦
+          let st : t ≡ s = elim sl.2 [
+              inl (u, hu) ↦ uniq-1 Rg (E x1) (E y1) (E x2) (E y2) t s u slt.0 sl.0 hu
+            | inr (w, hw) ↦ uniq-2 Rg (E x1) (E y1) (E x2) (E y2) t s w slt.1 sl.1 hw ] in
+          (x3, y3, eq, subst (λ v. Thru v x1 y1 x2 x3 y3) st th) ]
+
+  pub add-opp : (x1 y1 x2 y2 : ℕ) → Good c (affine x1 y1) → Good c (affine x2 y2) → Opp x1 y1 x2 y2
+      → add_at c x1 y1 x2 y2 ≡ infinity
+  add-opp x1 y1 x2 y2 g1 g2 op =
+    elim (add-is x1 y1 x2 y2 g1 g2) [
+        inl (q, o) ↦ q
+      | inr (s, sl, x3, y3, eq, th) ↦ absurd (not-both op sl) ]
+
+  -- The point of a slope is on the curve.
+  pub good-thru : {x1 y1 x2 y2 x3 y3 : ℕ} {s : F} → Good c (affine x1 y1) → Slope s x1 y1 x2 y2
+      → Thru s x1 y1 x2 x3 y3 → Good c (affine x3 y3)
+  good-thru {x1} {y1} {x2} {y2} {x3} {y3} {s} g1 sl th =
+    (th.0, th.1, on-back th.0 (through-on Rg B (E x1) (E y1) (E x2) (E y2) s (E x3) (E y3) (on-F g1) sl.0 sl.1 th.2 th.3))
+
+  pub good-add : (P Q : Point) → Good c P → Good c Q → Good c (add c P Q)
+  good-add infinity Q gp gq = gq
+  good-add (affine x y) infinity gp gq = gp
+  good-add (affine x1 y1) (affine x2 y2) g1 g2 =
+    elim (add-is x1 y1 x2 y2 g1 g2) [
+        inl (q, op) ↦ subst (λ z. Good c z) (sym q) tt
+      | inr (s, sl, x3, y3, eq, th) ↦ subst (λ z. Good c z) (sym eq) (good-thru g1 sl th) ]
+
+  pub E-neg : (y : ℕ) → E (sub_mod (prime c) 0 y) ≡ 𝟎 ⊖ E y
+  E-neg y = E-sub 0 y
+
+  pub good-neg : (P : Point) → Good c P → Good c (neg-pt c P)
+  good-neg infinity g = tt
+  good-neg (affine x y) g =
+    (g.0, mod-lt _ (pos c), on-back g.0 (neg-on Rg B (E x) (E y) (E (sub_mod (prime c) 0 y)) (on-F g) (E-neg y)))
+
+  -- P + (-P) = O.
+  pub add-neg : (P : Point) → Good c P → add c P (neg-pt c P) ≡ infinity
+  add-neg infinity g = refl
+  add-neg (affine x y) g = add-opp x y x (sub_mod (prime c) 0 y) g (good-neg (affine x y) g) (refl, E-neg y)
+
+  pub neg-neg-pt : (P : Point) → Good c P → neg-pt c (neg-pt c P) ≡ P
+  neg-neg-pt infinity g = refl
+  neg-neg-pt (affine x y) g =
+    let y' = sub_mod (prime c) 0 y in
+    ap (λ z. affine x z) (red (mod-lt _ (pos c)) g.1 (neg-neg Rg (E y) (E y') (E (sub_mod (prime c) 0 y')) (E-neg y) (E-neg y')))
+
+  pub slope-comm : {x1 y1 x2 y2 : ℕ} {s : F} → Slope s x1 y1 x2 y2 → Slope s x2 y2 x1 y1
+  slope-comm {x1} {y1} {x2} {y2} {s} sl =
+    (comm-r1 Rg (E x1) (E y1) (E x2) (E y2) s sl.0, comm-r2 Rg (E x1) (E y1) (E x2) (E y2) s sl.1,
+      elim sl.2 [
+          inl (u, hu) ↦ inl (𝟎 ⊖ u, flip-inv Rg (E x1) (E x2) u hu)
+        | inr (w, hw) ↦ inr (w, swap-inv Rg (E y1) (E y2) w hw) ])
+
+  -- P + Q = Q + P.
+  pub comm : (P Q : Point) → Good c P → Good c Q → add c P Q ≡ add c Q P
+  comm infinity infinity gp gq = refl
+  comm infinity (affine x y) gp gq = refl
+  comm (affine x y) infinity gp gq = refl
+  comm (affine x1 y1) (affine x2 y2) g1 g2 =
+    elim (add-is x1 y1 x2 y2 g1 g2) [
+        inl (q, op) ↦
+          elim (add-is x2 y2 x1 y1 g2 g1) [
+              inl (q', op') ↦ q ∙ sym q'
+            | inr (s, sl, x3, y3, eq, th) ↦ absurd (not-both op (slope-comm sl)) ]
+      | inr (s, sl, x3, y3, eq, th) ↦
+          let (x3', y3', eq', th') = add-by x2 y2 x1 y1 s g2 g1 (slope-comm sl) in
+          let hx : E x3' ≡ E x3 = sym (comm-x Rg (E x1) (E x2) s (E x3) (E x3') th.2 th'.2) in
+          let xs : x3 ≡ x3' = red th.0 th'.0 (sym hx) in
+          let ys : y3 ≡ y3' =
+            red th.1 th'.1 (comm-y Rg (E x1) (E y1) (E x2) (E y2) s (E x3) (E x3') (E y3) (E y3') sl.0 hx th.3 th'.3) in
+          eq ∙ ap₂ (λ a b. affine a b) xs ys ∙ sym eq' ]
+
+  -- -(P + Q) = -P + -Q.
+  pub neg-add : (P Q : Point) → Good c P → Good c Q → neg-pt c (add c P Q) ≡ add c (neg-pt c P) (neg-pt c Q)
+  neg-add infinity Q gp gq = refl
+  neg-add (affine x y) infinity gp gq = refl
+  neg-add (affine x1 y1) (affine x2 y2) g1 g2 =
+    let p = prime c in
+    let y1' = sub_mod p 0 y1 in
+    let y2' = sub_mod p 0 y2 in
+    let n1 = good-neg (affine x1 y1) g1 in
+    let n2 = good-neg (affine x2 y2) g2 in
+    elim (add-is x1 y1 x2 y2 g1 g2) [
+        inl (q, op) ↦
+          ap (neg-pt c) q
+            ∙ sym (add-opp x1 y1' x2 y2' n1 n2 (op.0, opp-neg Rg (E y1) (E y2) (E y1') (E y2') op.1 (E-neg y1) (E-neg y2)))
+      | inr (s, sl, x3, y3, eq, th) ↦
+          let nd : Nd x1 y1' x2 y2' = elim sl.2 [
+              inl (u, hu) ↦ inl (u, hu)
+            | inr (w, hw) ↦ inr (𝟎 ⊖ w, neg-nd2 Rg (E y1) (E y2) (E y1') (E y2') w hw (E-neg y1) (E-neg y2)) ] in
+          let sl' : Slope (𝟎 ⊖ s) x1 y1' x2 y2' =
+            (neg-r1 Rg (E x1) (E y1) (E x2) (E y2) s (E y1') (E y2') sl.0 (E-neg y1) (E-neg y2),
+              neg-r2 Rg (E x1) (E y1) (E x2) (E y2) s (E y1') (E y2') sl.1 (E-neg y1) (E-neg y2), nd) in
+          let (x3', y3', eq', th') = add-by x1 y1' x2 y2' (𝟎 ⊖ s) n1 n2 sl' in
+          let hx : E x3' ≡ E x3 = neg-x Rg (E x1) (E x2) s (E x3) (E x3') th.2 th'.2 in
+          let xs : x3 ≡ x3' = red th.0 th'.0 (sym hx) in
+          let ys : sub_mod p 0 y3 ≡ y3' =
+            red (mod-lt _ (pos c)) th'.1
+              (sym (neg-y Rg (E x1) (E y1) s (E x3) (E x3') (E y3) (E y1') (E y3') (E (sub_mod p 0 y3))
+                hx th.3 (E-neg y1) th'.3 (E-neg y3))) in
+          ap (neg-pt c) eq ∙ ap₂ (λ a b. affine a b) xs ys ∙ sym eq' ]
+
+  -- (P + Q) + (-Q) = P.
+  pub cancel-r : (P Q : Point) → Good c P → Good c Q → add c (add c P Q) (neg-pt c Q) ≡ P
+  cancel-r infinity Q gp gq = add-neg Q gq
+  cancel-r (affine x y) infinity gp gq = refl
+  cancel-r (affine x1 y1) (affine x2 y2) g1 g2 =
+    let p = prime c in
+    let y2' = sub_mod p 0 y2 in
+    let n2 = good-neg (affine x2 y2) g2 in
+    elim (add-is x1 y1 x2 y2 g1 g2) [
+        inl (q, op) ↦
+          ap (λ z. add c z (affine x2 y2')) q
+            ∙ ap₂ (λ a b. affine a b) op.0 (red (mod-lt _ (pos c)) g1.1 (opp-back Rg (E y1) (E y2) (E y2') op.1 (E-neg y2)))
+      | inr (s, sl, x3, y3, eq, th) ↦
+          let gC = good-thru {s = s} g1 sl th in
+          let r1 = back-r1 Rg (E x1) (E y1) (E x2) (E y2) s (E x3) (E y3) (E y2') sl.0 th.2 th.3 (E-neg y2) in
+          let r2 = back-r2 Rg B (E x1) (E y1) (E x2) (E y2) s (E x3) (E y3) (E y2') (on-F g1) sl.0 sl.1 th.2 th.3 (E-neg y2) in
+          let h = E (inverse p 2) in
+          let k = E (inverse p 3) in
+          let hh : h ⊗ E 2 ≡ 𝟏 = inv-E 2 (nz-two c) in
+          let hk : k ⊗ E 3 ≡ 𝟏 = inv-E 3 (nz-below c 3 (three-lt c) omega) in
+          let nd : Nd x3 y3 x2 y2' = elim (inv-F (E x2 ⊖ E x3)) [
+              inr (u, hu) ↦ inl (u, hu)
+            | inl z ↦ elim (inv-F (E y3 ⊕ E y2')) [
+                  inr (w, hw) ↦ inr (w, hw)
+                | inl z' ↦
+                    let ex : E x3 ≡ E x2 = sym (eq-of-sub Rg (E x2) (E x3) z) in
+                    let ey : E y3 ≡ E y2 = sum-zero Rg (E y2) (E y3) (E y2') z' (E-neg y2) in
+                    let bb : B ⊗ B ≡ E 4 =
+                      singular Rg B (E x1) (E y1) (E x2) (E y2) s (E x3) (E y3) h k (on-F g2) sl.0 sl.1 th.2 th.3 ex ey hh hk in
+                    let cb : C p (coeff_b c * coeff_b c) 4 =
+                      sym (cmul (cmod p (coeff_b c)) (cmod p (coeff_b c))) ∙ e-val p (pos c) bb in
+                    absurd (nonsingular c cb) ] ] in
+          let sl' : Slope (𝟎 ⊖ s) x3 y3 x2 y2' = (r1, r2, nd) in
+          let (x4, y4, eq4, th4) = add-by x3 y3 x2 y2' (𝟎 ⊖ s) gC n2 sl' in
+          let hx : E x4 ≡ E x1 = back-x Rg (E x1) (E x2) s (E x3) (E x4) th.2 th4.2 in
+          let ys : y4 ≡ y1 = red th4.1 g1.1 (back-y Rg (E x1) (E y1) s (E x3) (E y3) (E x4) (E y4) th.3 hx th4.3) in
+          ap (λ z. add c z (affine x2 y2')) eq ∙ eq4 ∙ ap₂ (λ a b. affine a b) (red th4.0 g1.0 hx) ys ]
+
+  -- (-P) + P = O.
+  pub neg-add-self : (P : Point) → Good c P → add c (neg-pt c P) P ≡ infinity
+  neg-add-self P g = comm (neg-pt c P) P (good-neg P g) g ∙ add-neg P g
+
+  -- P + ((-P) + Q) = Q.
+  pub cancel-l : (P Q : Point) → Good c P → Good c Q → add c P (add c (neg-pt c P) Q) ≡ Q
+  cancel-l P Q gp gq =
+    let np = good-neg P gp in
+    comm P (add c (neg-pt c P) Q) gp (good-add (neg-pt c P) Q np gq)
+      ∙ ap (λ z. add c z P) (comm (neg-pt c P) Q np gq)
+      ∙ ap (λ z. add c (add c Q (neg-pt c P)) z) (sym (neg-neg-pt P gp))
+      ∙ cancel-r Q (neg-pt c P) gq np
+
+  -- Q + -(P + Q) = -P.
+  pub cancel-m : (P Q : Point) → Good c P → Good c Q → add c Q (neg-pt c (add c P Q)) ≡ neg-pt c P
+  cancel-m P Q gp gq =
+    let np = good-neg P gp in
+    let nq = good-neg Q gq in
+    ap (λ z. add c Q z) (neg-add P Q gp gq)
+      ∙ comm Q (add c (neg-pt c P) (neg-pt c Q)) gq (good-add (neg-pt c P) (neg-pt c Q) np nq)
+      ∙ ap (λ z. add c (add c (neg-pt c P) (neg-pt c Q)) z) (sym (neg-neg-pt Q gq))
+      ∙ cancel-r (neg-pt c P) (neg-pt c Q) np nq
+
+  -- -(Q + R) + Q = -R.
+  pub cancel-n : (Q R : Point) → Good c Q → Good c R → add c (neg-pt c (add c Q R)) Q ≡ neg-pt c R
+  cancel-n Q R gq gr =
+    let nq = good-neg Q gq in
+    let nr = good-neg R gr in
+    ap (λ z. add c z Q) (neg-add Q R gq gr ∙ comm (neg-pt c Q) (neg-pt c R) nq nr)
+      ∙ ap (λ z. add c (add c (neg-pt c R) (neg-pt c Q)) z) (sym (neg-neg-pt Q gq))
+      ∙ cancel-r (neg-pt c R) (neg-pt c Q) nr nq
+
+  -- The opposite of (x1, y1) is -(x1, y1).
+  opp-is : {x1 y1 x2 y2 : ℕ} → Good c (affine x1 y1) → Good c (affine x2 y2) → Opp x1 y1 x2 y2
+      → affine x2 y2 ≡ neg-pt c (affine x1 y1)
+  opp-is {x1} {y1} {x2} {y2} g1 g2 op =
+    ap₂ (λ a b. affine a b) op.0 (red g2.1 (mod-lt _ (pos c)) (op.1 ∙ sym (E-neg y1)))
+
+  -- All three affine.
+  assoc-at : (x1 y1 x2 y2 x3 y3 : ℕ) → Good c (affine x1 y1) → Good c (affine x2 y2) → Good c (affine x3 y3)
+      → add c (affine x1 y1) (add c (affine x2 y2) (affine x3 y3)) ≡ add c (add c (affine x1 y1) (affine x2 y2)) (affine x3 y3)
+  assoc-at x1 y1 x2 y2 x3 y3 g1 g2 g3 =
+    let P = affine x1 y1 in
+    let Q = affine x2 y2 in
+    let R = affine x3 y3 in
+    elim (add-is x1 y1 x2 y2 g1 g2) [
+        inl (qS, opS) ↦
+          ap (λ z. add c P (add c z R)) (opp-is g1 g2 opS) ∙ cancel-l P R g1 g3 ∙ sym (ap (λ z. add c z R) qS)
+      | inr (l, sl, x4, y4, eqS, thS) ↦
+          let gS = good-thru {s = l} g1 sl thS in
+          elim (add-is x2 y2 x3 y3 g2 g3) [
+              inl (qT, opT) ↦
+                ap (λ z. add c P z) qT ∙ sym (cancel-r P Q g1 g2)
+                  ∙ ap (λ z. add c (add c P Q) z) (sym (opp-is g2 g3 opT))
+            | inr (n, sn, x5, y5, eqT, thT) ↦
+                let gT = good-thru {s = n} g2 sn thT in
+                elim (add-is x4 y4 x3 y3 gS g3) [
+                    inl (qU, opU) ↦
+                      ap (λ z. add c P (add c Q z)) (opp-is gS g3 opU ∙ ap (neg-pt c) (sym eqS))
+                        ∙ ap (λ z. add c P z) (cancel-m P Q g1 g2) ∙ add-neg P g1
+                        ∙ sym qU ∙ sym (ap (λ z. add c z R) eqS)
+                  | inr (m, sm, xu, yu, eqU, thU) ↦
+                      elim (add-is x1 y1 x5 y5 g1 gT) [
+                          inl (qV, opV) ↦
+                            let pn : P ≡ neg-pt c (add c Q R) =
+                              sym (neg-neg-pt P g1) ∙ ap (neg-pt c) (sym (opp-is g1 gT opV)) ∙ ap (neg-pt c) (sym eqT) in
+                            ap (λ z. add c P z) eqT ∙ qV ∙ sym (neg-add-self R g3)
+                              ∙ sym (ap (λ z. add c z R) (cancel-n Q R g2 g3))
+                              ∙ ap (λ z. add c (add c z Q) R) (sym pn)
+                        | inr (r, sr, xv, yv, eqV, thV) ↦
+                            let core : (E xu ≡ E xv) × (E yu ≡ E yv) =
+                              elim sm.2 [
+                                  inl (i, hi) ↦ elim sr.2 [
+                                      inl (j, hj) ↦ assoc-chord-chord Rg (E x1) (E y1) (E x2) (E y2) (E x3) (E y3) l n m r
+                                        (E x4) (E y4) (E x5) (E y5) (E xu) (E yu) (E xv) (E yv) i j
+                                        sl.0 sl.1 thS.2 thS.3 sn.0 sn.1 thT.2 thT.3 sm.0 sm.1 thU.2 thU.3 sr.0 sr.1 thV.2 thV.3 hi hj
+                                    | inr (j, hj) ↦ assoc-chord-tangent Rg (E x1) (E y1) (E x2) (E y2) (E x3) (E y3) l n m r
+                                        (E x4) (E y4) (E x5) (E y5) (E xu) (E yu) (E xv) (E yv) i j
+                                        sl.0 sl.1 thS.2 thS.3 sn.0 sn.1 thT.2 thT.3 sm.0 sm.1 thU.2 thU.3 sr.0 sr.1 thV.2 thV.3 hi hj ]
+                                | inr (i, hi) ↦ elim sr.2 [
+                                      inl (j, hj) ↦ assoc-tangent-chord Rg (E x1) (E y1) (E x2) (E y2) (E x3) (E y3) l n m r
+                                        (E x4) (E y4) (E x5) (E y5) (E xu) (E yu) (E xv) (E yv) i j
+                                        sl.0 sl.1 thS.2 thS.3 sn.0 sn.1 thT.2 thT.3 sm.0 sm.1 thU.2 thU.3 sr.0 sr.1 thV.2 thV.3 hi hj
+                                    | inr (j, hj) ↦ assoc-tangent-tangent Rg (E x1) (E y1) (E x2) (E y2) (E x3) (E y3) l n m r
+                                        (E x4) (E y4) (E x5) (E y5) (E xu) (E yu) (E xv) (E yv) i j
+                                        sl.0 sl.1 thS.2 thS.3 sn.0 sn.1 thT.2 thT.3 sm.0 sm.1 thU.2 thU.3 sr.0 sr.1 thV.2 thV.3 hi hj ] ] in
+                            let xs : xu ≡ xv = red thU.0 thV.0 core.0 in
+                            let ys : yu ≡ yv = red thU.1 thV.1 core.1 in
+                            ap (λ z. add c P z) eqT ∙ eqV ∙ ap₂ (λ a b. affine a b) (sym xs) (sym ys)
+                              ∙ sym eqU ∙ sym (ap (λ z. add c z R) eqS) ] ] ] ]
+
+  -- The group law is associative on the curve's points.
+  pub assoc : (P Q R : Point) → Good c P → Good c Q → Good c R → add c P (add c Q R) ≡ add c (add c P Q) R
+  assoc infinity Q R gp gq gr = refl
+  assoc (affine x1 y1) infinity R gp gq gr = refl
+  assoc (affine x1 y1) (affine x2 y2) infinity gp gq gr = sym (add-inf c (add c (affine x1 y1) (affine x2 y2)))
+  assoc (affine x1 y1) (affine x2 y2) (affine x3 y3) gp gq gr = assoc-at x1 y1 x2 y2 x3 y3 gp gq gr
+
+-- Every multiple of a curve point is one.
+pub good-rep : (c : Which) (P : Point) → Good c P → (k : ℕ) → Good c (rep c k P)
+good-rep c P g zero = tt
+good-rep c P g (suc k) = good-add c (inverts c) (rep c k P) P (good-rep c P g k) g
+
+-- The hypothesis of `mul-rep` and `verifies-rep` (proofs/Multiples.antt), discharged.
+pub assoc-on : (c : Which) (P : Point) → Good c P → AssocOn c P
+assoc-on c P g i j = assoc c (inverts c) (rep c i P) (rep c j P) P (good-rep c P g i) (good-rep c P g j) g
+
+-- G is on the curve.
+pub good-base : (c : Which) → Good c (base c)
+good-base p256 = (omega, omega, refl)
+good-base p384 = (omega, omega, refl)
+
+-- Verification with double-and-add is verification with repeated additions, for a key's
+-- point on the curve.
+pub verifies-good : (c : Which) (q : Point) (digest : List ℕ) (r s : ℕ)
+    → Good c q → verifies c q digest r s ≡ verifies_rep c q digest r s
+verifies-good c q digest r s g = verifies-rep c q digest r s (assoc-on c (base c) (good-base c)) (assoc-on c q g)
