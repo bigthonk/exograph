@@ -4,10 +4,15 @@
 -- `scan::next_wiki` then say which of those spans the scanner picks (the longest DATE,
 -- the leftmost wiki-link), and that it finds one whenever there is one.
 
+from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    Bool, List, Option, ℕ, false, true, eqb, leb, ◌&&◌, ◌||◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌⊎◌
-from native.List use get_elem?
+    Bool, List, Option, ℕ, false, true, cond, eqb, leb, ltb, length, ◌&&◌, ◌||◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌⊎◌
+from native.List use drop, get_elem?
 from std.Option use some, none
+from Rattle.core.specs.Text.Utf8 use IsFirst
+from Rattle.exo_vault_rt.types use word-RANGES, word-WORD_FIRST, word-WORD_LAST, date-NoteDate as NoteDate
+from Rattle.core.specs.Sequences.Slice use between
+from Rattle.exo_vault_rt.specs.Dates use parse_date
 
 -- The byte at `i`, if there is one (`get_elem?`, under a name that clauses can use).
 abbrev pub byte : List ℕ → ℕ → Option ℕ
@@ -61,3 +66,79 @@ abbrev pub WikiAt : List ℕ → ℕ → ℕ → Type 0
 WikiAt xs s e =
     (s + 5 ≤ e) × (byte_is xs s 91 ≡ true) × (byte_is xs (s + 1) 91 ≡ true)
     × NoBracket xs (s + 2) (e - 2) × (byte_is xs (e - 2) 93 ≡ true) × (byte_is xs (e - 1) 93 ≡ true)
+
+-- ---- `\w` and `\b`, as the reference's regex engine has them (Unicode).
+
+-- An ASCII letter, digit or `_`.
+abbrev pub is_ascii_word : ℕ → Bool
+is_ascii_word c = eqb c 95 || is_dec c || (leb 65 c && leb c 90) || (leb 97 c && leb c 122)
+
+-- Whether range `k` of the table holds `c`.
+abbrev pub range_holds : ℕ → ℕ → Bool
+range_holds k c = holds_at (λ first. leb first c) (get_elem? word-WORD_FIRST k) && holds_at (λ last. leb c last) (get_elem? word-WORD_LAST k)
+
+-- Whether one of the first `k` ranges of the table holds `c`.
+abbrev pub ranges_below : ℕ → ℕ → Bool
+ranges_below zero c = false
+ranges_below (suc k) c = ranges_below k c || range_holds k c
+
+-- `\w`: `[\p{Alphabetic}\p{M}\p{Nd}\p{Pc}\p{Join_Control}]`. Its ASCII part is spelled
+-- out; the rest is `src/word.rt`'s table (`WORD_FIRST[k]` to `WORD_LAST[k]`), which is
+-- `regex-syntax`'s `PERL_WORD` without its ASCII ranges.
+abbrev pub is_word : ℕ → Bool
+is_word c = cond (ltb c 128) (is_ascii_word c) (ranges_below word-RANGES c)
+
+-- `\b` at `p` after a word character: the end of the text, or a character that is not
+-- in `\w`.
+abbrev pub WordEnd : List ℕ → ℕ → Type 0
+WordEnd xs p = (p ≡ length xs) ⊎ ((c : ℕ) × (rest : List ℕ) × IsFirst (drop p xs) c rest × (is_word c ≡ false))
+
+-- `(DATE)\b` matches the `n` bytes at `at`. The reference's engine takes the longest
+-- such `n` (DATE's optional parts are greedy, and it gives one back only when no
+-- boundary follows).
+abbrev pub DateEnd : List ℕ → ℕ → ℕ → Type 0
+DateEnd xs at n = DateAt xs at n × WordEnd xs (at + n)
+
+-- `xs[from..to]`.
+abbrev pub bytes_in : List ℕ → ℕ → ℕ → List ℕ
+bytes_in xs from to = between xs from to
+
+-- ---- The closing date, `\((DATE)\)$`, on a text whose end is trimmed.
+
+-- The pattern matches the last `n + 2` bytes: `(`, a DATE of `n` bytes, `)`.
+abbrev pub ClosingAt : List ℕ → ℕ → Type 0
+ClosingAt xs n =
+    (n + 2 ≤ length xs) × (byte_is xs (length xs - 1) 41 ≡ true) × (byte_is xs (length xs - n - 2) 40 ≡ true)
+    × DateAt xs (length xs - n - 1) n
+
+-- What the reference makes of that match: the date, parsed.
+abbrev pub closing_value : List ℕ → ℕ → Option NoteDate
+closing_value xs n = parse_date (bytes_in xs (length xs - n - 1) (length xs - 1))
+
+-- ---- What follows a citation, `^(?: @(m[0-9]+)\b| @(DATE)\b| (p\.[0-9]+)\b)`.
+
+-- `[0-9]+` from `from`, taken whole: digits up to `to`, and none at `to`. The engine
+-- takes the run whole and would give digits back only if no `\b` followed, but `\b`
+-- never holds between two digits, so a shorter run never matches.
+abbrev pub DigitRun : List ℕ → ℕ → ℕ → Type 0
+DigitRun xs from to = (from < to) × ((i : ℕ) → from ≤ i → i < to → dec_at xs i ≡ true) × (dec_at xs to ≡ false)
+
+-- `[0-9]+\b` from `from` to `to`.
+abbrev pub NumberEnd : List ℕ → ℕ → ℕ → Type 0
+NumberEnd xs from to = DigitRun xs from to × WordEnd xs to
+
+-- `(DATE)\b` at `at`, `n` bytes, as the engine takes it (the longest), and a real date.
+abbrev pub RealDateEnd : List ℕ → ℕ → ℕ → Type 0
+RealDateEnd xs at n = DateEnd xs at n × ((m : ℕ) → DateEnd xs at m → m ≤ n) × (parse_date (bytes_in xs at (at + n)) ≡ none → ⊥)
+
+-- The pattern matches at `from`, capturing `xs[s..e]`: ` @m` and digits, ` @` and a
+-- real date, or ` p.` and digits. The second needs no `m` after the `@`, since a DATE
+-- starts with a digit.
+abbrev pub CiteAt : List ℕ → ℕ → ℕ → ℕ → Type 0
+CiteAt xs from s e =
+    ((byte_is xs from 32 ≡ true) × (byte_is xs (from + 1) 64 ≡ true) × (byte_is xs (from + 2) 109 ≡ true)
+      × (s ≡ from + 2) × NumberEnd xs (from + 3) e)
+    ⊎ ((byte_is xs from 32 ≡ true) × (byte_is xs (from + 1) 64 ≡ true) × (s ≡ from + 2) × (s ≤ e)
+      × RealDateEnd xs s (e - s))
+    ⊎ ((byte_is xs from 32 ≡ true) × (byte_is xs (from + 1) 112 ≡ true) × (byte_is xs (from + 2) 46 ≡ true)
+      × (s ≡ from + 1) × NumberEnd xs (from + 3) e)

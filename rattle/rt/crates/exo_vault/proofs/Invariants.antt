@@ -7,7 +7,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from RattleGenerated.Prelude use
     Bool, List, None, Some, length, pos, true, false, ℕ, ℤ, ⊤, ◌*◌, ◌+◌, ◌+ℤ◌, ◌-◌, ◌/◌, ◌<◌,
     ◌<ℤ◌, ◌≡◌, ◌≤◌, ◌≤ℤ◌, ◌⊎◌, ◌++◌, ◌%◌, cond, drop, take
-from Rattle.exo_vault_rt.specs use lines_after, newlines, Ids12, all_digits, NoBracket, WikiAt
+from Rattle.exo_vault_rt.specs use lines_after, newlines, Ids12, all_digits, NoBracket, WikiAt, ranges_below, dec_at
 from Rattle.exo_vault_rt.crate.given use
     text-count_lines-given, text-split_lines-given, text-char_before-given, text-find_bytes-given,
     word-is_word_char-given, ids-impl-Oid-from_bytes-given,
@@ -59,8 +59,8 @@ text-find_bytes = record {
 
 abbrev pub word-is_word_char {𝓁} : word-is_word_char-given {𝓁, _}
 word-is_word_char = record {
-  loop-low = λ now. (now.low ≤ now.high) × (now.high ≤ 792);
-  loop-low-measure = λ now. now.high - now.low;
+  loop-i = λ now. (now.i ≤ 792) × (now.code ≡ now.args.c) × (128 ≤ now.code) × (ranges_below now.i now.code ≡ false);
+  loop-i-measure = λ now. 792 - now.i;
 }
 
 -- ids.rt
@@ -77,7 +77,8 @@ ids-impl-Oid-from_bytes = record {
 
 abbrev pub scan-digits_end {𝓁} : scan-digits_end-given {𝓁, _}
 scan-digits_end = record {
-  loop-bytes = λ now. (now.at ≤ now.end) × (now.end ≤ length now.bytes.now);
+  loop-bytes = λ now. (now.at ≤ now.end) × (now.end ≤ length now.bytes.now)
+    × ((i : ℕ) → now.at ≤ i → i < now.end → dec_at now.bytes.now i ≡ true);
   loop-bytes-measure = λ now. length now.bytes - now.end;
 }
 

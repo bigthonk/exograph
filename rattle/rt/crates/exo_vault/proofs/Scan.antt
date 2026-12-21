@@ -1,12 +1,25 @@
 -- Facts that the contracts of src/scan.rt need about bytes by position.
 
 from Prim.Native.Nat use suc, zero
-from RattleGenerated.Prelude use List, ℕ, [], ◌∷◌, ◌≡◌, ◌<◌, length
+from RattleGenerated.Prelude use List, ℕ, [], ◌∷◌, ◌≡◌, ◌<◌, ◌≤◌, length, ltb, true, false, inl, inr
 from native.List use get_elem?
 from std.Option use none
+from Rattle.exo_vault_rt.specs use DigitRun, dec_at
+from Rattle.exo_vault_rt.crate.proofs.Dates use bool-cases
 
 -- A position inside the bytes holds a byte.
 pub inside-some : (xs : List ℕ) (i : ℕ) → i < length xs → get_elem? xs i ≡ none → ⊥
 inside-some [] i lt _ = absurd (omega lt)
 inside-some (x ∷ r) zero lt e = absurd (grind_qf only (e))
 inside-some (x ∷ r) (suc i) lt e = inside-some r i (omega lt) e
+
+-- A run of digits taken whole ends where the scan for its end stops.
+pub run-end-unique : (xs : List ℕ) (a e r : ℕ) → DigitRun xs a e → a ≤ r
+  → ((i : ℕ) → a ≤ i → i < r → dec_at xs i ≡ true) → dec_at xs r ≡ false → e ≡ r
+run-end-unique xs a e r run le digits stop = elim (bool-cases (ltb e r)) [
+    inl before ↦ absurd (grind (digits e (omega (run.0)) (grind (before)), run.2))
+  | inr after ↦ elim (bool-cases (ltb r e)) [
+        inl beyond ↦ absurd (grind (run.1 r le (grind (beyond)), stop))
+      | inr not_beyond ↦ grind (after, not_beyond)
+      ]
+  ]

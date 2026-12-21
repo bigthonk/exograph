@@ -135,6 +135,7 @@ fn days_in_month(year: i64, month: u32) -> u32
 #[total]
 fn digit_at(bytes: &[u8], at: usize) -> Option<u32>
     ensures { (v : ℕ) → result ≡ Some v → v < 10 }
+    ensures digit { result ≡ specs.digit_value (specs.byte bytes.now at) }
 {
     match bytes.get(at) {
         Some(&b) => {
@@ -152,6 +153,7 @@ fn digit_at(bytes: &[u8], at: usize) -> Option<u32>
 #[total]
 fn two_digits(bytes: &[u8], at: usize) -> Option<u32>
     ensures { (v : ℕ) → result ≡ Some v → v < 100 }
+    ensures digits { result ≡ specs.two_at bytes.now at }
 {
     let high = digit_at(bytes, at)?;
     let low = digit_at(bytes, at.checked_add(1)?)?;
@@ -176,8 +178,20 @@ impl NoteDate {
     pub fn parse(s: &str) -> Option<NoteDate>
         ensures { (d : _) → result ≡ Some d → specs.valid_date d.year d.month d.day }
         ensures real { (d : _) → result ≡ Some d → specs.real_note_date d.year d.month d.day }
+        ensures exact { result ≡ specs.parse_date s.now }
+        ensures width { (d : _) → result ≡ Some d → specs.date_width d.month d.day ≡ length s.now }
     {
-        let b = s.as_bytes();
+        NoteDate::parse_bytes(s.as_bytes())
+    }
+
+    /// [`NoteDate::parse`] on the bytes of a text.
+    #[total]
+    pub(crate) fn parse_bytes(b: &[u8]) -> Option<NoteDate>
+        ensures { (d : _) → result ≡ Some d → specs.valid_date d.year d.month d.day }
+        ensures real { (d : _) → result ≡ Some d → specs.real_note_date d.year d.month d.day }
+        ensures exact { result ≡ specs.parse_date b.now }
+        ensures width { (d : _) → result ≡ Some d → specs.date_width d.month d.day ≡ length b.now }
+    {
         if b.len() != 4 && b.len() != 7 && b.len() != 10 {
             return None;
         }

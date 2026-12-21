@@ -6,22 +6,37 @@ pub mod Anchor
 pub mod Scan
 pub mod Lines
 pub mod Dates
+pub mod Word
 
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
 from Rattle.exo_vault_rt.crate.proofs.Note use ids12-snoc
 from Rattle.exo_vault_rt.crate.proofs.Anchor use commit-digits
-from Rattle.exo_vault_rt.crate.proofs.Scan use inside-some
+from Rattle.exo_vault_rt.crate.proofs.Scan use inside-some, run-end-unique
 from Rattle.exo_vault_rt.crate.proofs.Lines use newlines-snoc, count-nl, count-other
 from Rattle.exo_vault_rt.crate.proofs.Dates use yoe_of, yoe-range, date-fit, doe-range
-from Rattle.exo_vault_rt.specs use march_year, era_of, day_of_year, day_of_era
+from Rattle.exo_vault_rt.specs use march_year, era_of, day_of_year, day_of_era, range_holds, ranges_below, is_ascii_word, is_word,
+    RealDateEnd, CiteAt, DigitRun, WordEnd, dec_at, parse_date, bytes_in
+from Rattle.exo_vault_rt.types use word-RANGES
+from RattleGenerated.Prelude use true, cond, ltb, ℕ, ◌+◌, ◌≤◌, ◌<◌
+from Rattle.exo_vault_rt.specs use byte_is
+from Rattle.exo_vault_rt.crate.proofs.Word use ranges-mono, first-boundary, end-boundary, empty-no-first
+from Rattle.core.specs.Text.Utf8 use IsFirst, Takes
+from Rattle.core.specs.Text.Str use IsBoundary
+from Rattle.core.specs.Lemmas.Text.Utf8 use first_once
+from native.List use drop
+from Prim.Native.Nat use suc
 from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next, written_next
 from Rattle.exo_vault_rt.crate.needs use
     anchor-parse-returns-clause-commit-goal, scan-bracket_from-returns-clause-stops-goal, text-split_lines-returns-goal,
-    ids-impl-Oid-from_bytes-returns-goal, date-civil_from_days-returns-clause-inverse-goal
-from native.List use length-append, get_elem?, take-length, take_of_length-le
-from std.Path use ap, sym, ◌∙◌
-from std.Option use some
+    ids-impl-Oid-from_bytes-returns-goal, date-civil_from_days-returns-clause-inverse-goal,
+    word-is_word_char-returns-then-code-goal, word-is_word_char-returns-goal,
+    scan-word_ends_at-returns-clause-sound-goal, scan-word_ends_at-returns-clause-complete-goal,
+    scan-citation_at-returns-then-eq-2-clause-matches-goal, scan-number_then_boundary-returns-clause-complete-goal,
+    scan-real_date_then_boundary-returns-in_err-date_in-clause-complete-goal
+from native.List use length-append, get_elem?, take-length, take_of_length-le, length-drop, drop-length
+from std.Path use ap, sym, subst, ◌∙◌
+from std.Option use some, none
 from native.List use drop_of_length-le
 from std.List use append-nil, append_assoc
 
@@ -106,3 +121,149 @@ date-civil_from_days-returns-clause-inverse known y m d small real is =
       inl way ↦ grind (way.value-is, way.if-m-le2.is, known.y.is, era, year, md)
     | inr way ↦ grind (way.value-is, way.if-m-le2.is, known.y.is, era, year, md)
     ]
+
+-- A range that holds the character: it is among the first `i + 1`, so among all 792.
+-- (`subst` rather than `grind` across `ranges_below 792`, which `grind` would unfold.)
+pub word-is_word_char-returns-then-code {𝓁} : word-is_word_char-returns-then-code-goal {𝓁}
+word-is_word_char-returns-then-code known =
+  let inv = known.loop-i.invariant in
+  let i = known.loop-i.i in
+  let c = known.code.result in
+  let hold : range_holds i c ≡ true =
+    grind (known.element-value.is, known.element-value-2.is, known.if-code.is, known.if-code-then-code.is) in
+  let next : ranges_below (suc i) c ≡ true = grind (hold) in
+  let up : ranges_below 792 c ≡ true = ranges-mono (suc i) 792 c (omega (known.loop-i-test.is)) next in
+  let up2 : ranges_below 792 known.args.c ≡ true = subst (λ x. ranges_below 792 x ≡ true) inv.1 up in
+  let big : ltb known.args.c 128 ≡ false = grind only (inv.1, inv.2) in
+  subst (λ t. true ≡ cond t (is_ascii_word known.args.c) (ranges_below word-RANGES known.args.c)) (sym big) (sym up2)
+
+-- No range of the 792 holds the character.
+pub word-is_word_char-returns {𝓁} : word-is_word_char-returns-goal {𝓁}
+word-is_word_char-returns known =
+  let inv = known.loop-i.invariant in
+  let at_end : known.loop-i.i ≡ 792 = omega (inv.0, known.loop-i-test.is) in
+  let none : ranges_below 792 known.code.result ≡ false =
+    subst (λ k. ranges_below k known.code.result ≡ false) at_end inv.3 in
+  let none2 : ranges_below 792 known.args.c ≡ false = subst (λ x. ranges_below 792 x ≡ false) inv.1 none in
+  let big : ltb known.args.c 128 ≡ false = grind only (inv.1, inv.2) in
+  subst (λ t. false ≡ cond t (is_ascii_word known.args.c) (ranges_below word-RANGES known.args.c)) (sym big) (sym none2)
+
+-- `\b` after a word character: what `get(at..)` and the first character of the rest say.
+pub scan-word_ends_at-returns-clause-sound {𝓁} : scan-word_ends_at-returns-clause-sound-goal {𝓁}
+scan-word_ends_at-returns-clause-sound known holds =
+  let text = known.args.text.now in
+  let at = known.args.at in
+  elim known.match-get.branch [
+    inl way ↦
+      let picked : way.in-Some.field-0.now ≡ drop at text = grind (way.in-Some.is, known.get.ensures.value) in
+      let le : at ≤ length text = grind (way.in-Some.is, known.get.ensures.value) in
+      let rest = way.chars.result in
+      let is_rest : rest ≡ drop at text = way.chars.ensures.same ∙ picked in
+      elim way.match-next.branch [
+        inl w ↦
+          let c = w.in-Some-next.field-0 in
+          let took : IsFirst rest c way.borrow-next.new =
+            subst (λ r. Takes IsFirst rest r way.borrow-next.new) w.in-Some-next.is way.next.ensures.value.lower in
+          let first : IsFirst (drop at text) c way.borrow-next.new =
+            subst (λ ys. IsFirst ys c way.borrow-next.new) is_rest took in
+          let other : is_word c ≡ false = grind (holds, way.value-is, w.value-is, w.is_word_char.ensures.value) in
+          inr (c, way.borrow-next.new, first, other)
+      | inr w ↦
+          let took : Takes IsFirst rest none way.borrow-next.new =
+            subst (λ r. Takes IsFirst rest r way.borrow-next.new) w.in-None.is way.next.ensures.value.lower in
+          let empty : drop at text ≡ [] = sym is_rest ∙ took.2 in
+          inl (grind (le, empty, length-drop at text))
+      ]
+  | inr way ↦ absurd (grind (holds, way.value-is))
+  ]
+
+pub scan-word_ends_at-returns-clause-complete {𝓁} : scan-word_ends_at-returns-clause-complete-goal {𝓁}
+scan-word_ends_at-returns-clause-complete known ends =
+  let text = known.args.text.now in
+  let at = known.args.at in
+  elim known.match-get.branch [
+    inl way ↦
+      let picked : way.in-Some.field-0.now ≡ drop at text = grind (way.in-Some.is, known.get.ensures.value) in
+      let rest = way.chars.result in
+      let is_rest : rest ≡ drop at text = way.chars.ensures.same ∙ picked in
+      elim way.match-next.branch [
+        inl w ↦
+          let c = w.in-Some-next.field-0 in
+          let took : IsFirst rest c way.borrow-next.new =
+            subst (λ r. Takes IsFirst rest r way.borrow-next.new) w.in-Some-next.is way.next.ensures.value.lower in
+          let first : IsFirst (drop at text) c way.borrow-next.new =
+            subst (λ ys. IsFirst ys c way.borrow-next.new) is_rest took in
+          elim ends [
+            inl at_end ↦
+              let empty : drop at text ≡ [] = subst (λ p. drop p text ≡ []) (sym at_end) (drop-length text) in
+              absurd (empty-no-first c way.borrow-next.new (subst (λ ys. IsFirst ys c way.borrow-next.new) empty first))
+          | inr other ↦
+              let same = first_once c other.0 way.borrow-next.new other.1 first other.2 in
+              grind (way.value-is, w.value-is, w.is_word_char.ensures.value, same.0, other.3)
+          ]
+      | inr w ↦ grind (way.value-is, w.value-is)
+      ]
+  | inr way ↦
+      let nofit : IsBoundary text at → ⊥ = λ fits. grind (way.in-None-get.is, known.get.ensures.value, fits) in
+      elim ends [
+        inl at_end ↦ absurd (nofit (subst (λ p. IsBoundary text p) (sym at_end) (end-boundary text)))
+      | inr other ↦ absurd (nofit (first-boundary text at other.0 other.1 other.2))
+      ]
+  ]
+
+-- ` @` and a real date: the second of the three forms, with `e - s` the date's length.
+pub scan-citation_at-returns-then-eq-2-clause-matches {𝓁} : scan-citation_at-returns-then-eq-2-clause-matches-goal {𝓁}
+scan-citation_at-returns-then-eq-2-clause-matches known m is =
+  let text = known.args.text.now in
+  let from = known.args.from in
+  let s = known.start.result in
+  let len = known.in_ok-len.field-0 in
+  let real : RealDateEnd text s len = known.real_date_then_boundary-len.ensures.matches len known.in_ok-len.is in
+  let back : len ≡ (s + len) - s = omega in
+  let real2 : RealDateEnd text s ((s + len) - s) = subst (λ k. RealDateEnd text s k) back real in
+  let space : byte_is text from 32 ≡ true =
+    grind (known.eq.ensures.value, known.if-not-eq.is, known.byte_at.ensures.byte, known.as_bytes-bytes.ensures.same) in
+  let at_sign : byte_is text (from + 1) 64 ≡ true =
+    grind (known.eq-2.ensures.value, known.if-eq.is, known.byte_at-2.ensures.byte, known.as_bytes-bytes.ensures.same) in
+  let cite : CiteAt text from s (s + len) = inr (inl (space, at_sign, known.start.is, omega, real2)) in
+  let k : (s, s + len) ≡ m = cc in
+  subst (λ p. CiteAt text from p.0 p.1) k cite
+
+-- The run of digits that the pattern takes is the one `digits_end` finds; so it is
+-- longer than nothing, and the boundary after it is the one `word_ends_at` was asked.
+pub scan-number_then_boundary-returns-clause-complete {𝓁} : scan-number_then_boundary-returns-clause-complete-goal {𝓁}
+scan-number_then_boundary-returns-clause-complete known e ends _ =
+  let text = known.args.text.now in
+  let at = known.args.at in
+  let found = known.digits_end-end in
+  let same = known.as_bytes.ensures.same in
+  let digits : (i : ℕ) → at ≤ i → i < found.result → dec_at text i ≡ true =
+    λ i lo hi. subst (λ ys. dec_at ys i ≡ true) same (found.ensures.run i lo hi) in
+  let stop : dec_at text found.result ≡ false = subst (λ ys. dec_at ys found.result ≡ false) same found.ensures.stop in
+  let here : e ≡ found.result = run-end-unique text at e found.result ends.0 found.ensures.value.0 digits stop in
+  elim known.not-then-end-at.branch [
+    inl way ↦ absurd (omega (ends.0.0, here, way.if-end-at.is))
+  | inr way ↦
+      let boundary : WordEnd text found.result = subst (λ p. WordEnd text p) here ends.1 in
+      absurd (grind (way.word_ends_at.ensures.complete boundary, way.if-word_ends_at.is))
+  ]
+
+-- The date the pattern takes is the longest, which `date_then_boundary` found; it is a
+-- real one, so `date_in` cannot have refused it.
+pub scan-real_date_then_boundary-returns-in_err-date_in-clause-complete {𝓁} :
+    scan-real_date_then_boundary-returns-in_err-date_in-clause-complete-goal {𝓁}
+scan-real_date_then_boundary-returns-in_err-date_in-clause-complete known n real _ =
+  let text = known.args.text.now in
+  let at = known.args.at in
+  let len = known.in_ok-len.field-0 in
+  let found = known.date_then_boundary-len.ensures in
+  let fits = found.value len known.in_ok-len.is in
+  let up : n ≤ len = found.longest len n known.in_ok-len.is real.0 in
+  let down : len ≤ n = real.1 len (found.matches len known.in_ok-len.is) in
+  let here : n ≡ len = omega (up, down) in
+  let fit2 : at + len ≤ length known.as_bytes.result.now =
+    subst (λ ys. at + len ≤ length ys) (sym known.as_bytes.ensures.same) fits.1 in
+  let parsed = known.date_in.ensures.value (omega) fit2 in
+  let none_here : parse_date (bytes_in text at (at + len)) ≡ none =
+    grind (parsed, known.in_err-date_in.is, known.as_bytes.ensures.same) in
+  real.2 (subst (λ k. parse_date (bytes_in text at (at + k)) ≡ none) (sym here) none_here)

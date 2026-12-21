@@ -14,7 +14,7 @@
 
 use crate::date::NoteDate;
 use crate::model::Stamp;
-use crate::text::{char_at, find_bytes, has_at};
+use crate::text::{find_bytes, has_at};
 use crate::word::is_word_char;
 
 /// The byte at `at + k`, if there is one.
@@ -91,6 +91,8 @@ fn date_len(bytes: &[u8], at: usize) -> usize
 fn digits_end(bytes: &[u8], at: usize) -> usize
     requires { at ≤ length bytes.now }
     ensures { (at ≤ result) × (result ≤ length bytes.now) }
+    ensures run { (i : ℕ) → at ≤ i → i < result → specs.dec_at bytes.now i ≡ true }
+    ensures stop { specs.dec_at bytes.now result ≡ false }
 {
     let mut end = at;
     while is_digit_at(bytes, end, 0) {
@@ -100,12 +102,19 @@ fn digits_end(bytes: &[u8], at: usize) -> usize
 }
 
 /// `\b` at `at`, where the character before `at` is a word character: true at the end
-/// of the text and before a character that is not in `\w`.
+/// of the text and before a character that is not in `\w` (`specs.WordEnd`). False
+/// inside a character, where the reference's engine never looks.
 #[total]
-fn word_ends_at(text: &str, at: usize) -> bool {
-    match char_at(text, at) {
-        Some(c) => !is_word_char(c),
-        None => true,
+fn word_ends_at(text: &str, at: usize) -> bool
+    ensures sound { result ≡ true → specs.WordEnd text.now at }
+    ensures complete { specs.WordEnd text.now at → result ≡ true }
+{
+    match text.get(at..) {
+        Some(rest) => match rest.chars().next() {
+            Some(c) => !is_word_char(c),
+            None => true,
+        },
+        None => false,
     }
 }
 
@@ -115,6 +124,9 @@ fn word_ends_at(text: &str, at: usize) -> bool {
 #[total]
 fn date_then_boundary(text: &str, at: usize) -> Option<usize>
     ensures { (n : ℕ) → result ≡ Some n → (4 ≤ n) × (at + n ≤ length text.now) }
+    ensures matches { (n : ℕ) → result ≡ Some n → specs.DateEnd text.now at n }
+    ensures longest { (n m : ℕ) → result ≡ Some n → specs.DateEnd text.now at m → m ≤ n }
+    ensures complete { (m : ℕ) → specs.DateEnd text.now at m → result ≡ None → ⊥ }
 {
     let longest = date_len(text.as_bytes(), at);
     if longest >= 10 && word_ends_at(text, at + 10) {
@@ -127,6 +139,20 @@ fn date_then_boundary(text: &str, at: usize) -> Option<usize>
         return Some(4);
     }
     None
+}
+
+/// The date that `bytes[from..to]` spells, when it spells a real one.
+#[total]
+fn date_in(bytes: &[u8], from: usize, to: usize) -> Option<NoteDate>
+    ensures { from ≤ to → to ≤ length bytes.now → result ≡ specs.parse_date (specs.bytes_in bytes.now from to) }
+    ensures width {
+        (d : _) → result ≡ Some d → (from ≤ to) × (to ≤ length bytes.now) × (specs.date_width d.month d.day ≡ to - from)
+    }
+{
+    match bytes.get(from..to) {
+        Some(part) => NoteDate::parse_bytes(part),
+        None => None,
+    }
 }
 
 /// The text of `text[from..to]`, or the empty text when the range is not one of the
@@ -383,9 +409,15 @@ pub(crate) fn last_effective(text: &str) -> Option<Effective> {
 // ---------------------------------------------------------------------------
 
 /// `\((DATE)\)$`: the date in brackets that `text` ends with, when it is a real one.
-/// The caller has trimmed the end of `text`.
+/// The caller has trimmed the end of `text`. When the pattern matches, with a date of
+/// `n` bytes, the result is that date parsed (`value`); a date it returns is one that
+/// the pattern matched (`matches`), so it returns `None` when the pattern does not
+/// match.
 #[total]
-pub(crate) fn closing_date(text: &str) -> Option<NoteDate> {
+pub(crate) fn closing_date(text: &str) -> Option<NoteDate>
+    ensures matches { (d : _) → result ≡ Some d → specs.ClosingAt text.now (specs.date_width d.month d.day) }
+    ensures value { (n : ℕ) → specs.ClosingAt text.now n → result ≡ specs.closing_value text.now n }
+{
     let bytes = text.as_bytes();
     let n = bytes.len();
     if n == 0 || bytes[n - 1] != b')' {
@@ -395,13 +427,13 @@ pub(crate) fn closing_date(text: &str) -> Option<NoteDate> {
     // The three forms have different lengths, and at most one of them has its `(` in
     // the right place.
     if close > 10 && bytes[close - 11] == b'(' && date_len(bytes, close - 10) == 10 {
-        return NoteDate::parse(part(text, close - 10, close));
+        return date_in(bytes, close - 10, close);
     }
     if close > 7 && bytes[close - 8] == b'(' && date_len(bytes, close - 7) == 7 {
-        return NoteDate::parse(part(text, close - 7, close));
+        return date_in(bytes, close - 7, close);
     }
     if close > 4 && bytes[close - 5] == b'(' && date_len(bytes, close - 4) == 4 {
-        return NoteDate::parse(part(text, close - 4, close));
+        return date_in(bytes, close - 4, close);
     }
     None
 }
@@ -483,34 +515,59 @@ pub(crate) fn next_wiki(bytes: &[u8], from: usize) -> Option<(usize, usize)>
 
 /// `^(?: @(m[0-9]+)\b| @(DATE)\b| (p\.[0-9]+)\b)` on `text[from..]`: where the match
 /// ends, and where the captured position starts (after the space and the `@`). `None`
-/// when nothing matches, and also when a date matches that is not a real one.
+/// when nothing matches, and also when a date matches that is not a real one. The
+/// result is the one span `specs.CiteAt` allows (`matches`, `complete`).
 #[total]
 pub(crate) fn citation_at(text: &str, from: usize) -> Option<(usize, usize)>
     ensures { (m : _) → result ≡ Some m → (from < m.0) × (m.0 < m.1) × (m.1 ≤ length text.now) }
+    ensures matches { (m : _) → result ≡ Some m → specs.CiteAt text.now from m.0 m.1 }
+    ensures complete { (s e : ℕ) → specs.CiteAt text.now from s e → result ≡ None → ⊥ }
 {
     let bytes = text.as_bytes();
-    if has_at(bytes, from, b" @m") {
-        let start = from + 2;
-        let end = digits_end(bytes, start + 1);
-        if end > start + 1 && word_ends_at(text, end) {
-            return Some((start, end));
-        }
+    if byte_at(bytes, from, 0) != Some(b' ') {
         return None;
     }
-    if has_at(bytes, from, b" @") {
+    if byte_at(bytes, from, 1) == Some(b'@') {
         let start = from + 2;
-        let len = date_then_boundary(text, start)?;
-        let _ = NoteDate::parse(part(text, start, start + len))?;
-        return Some((start, start + len));
-    }
-    if has_at(bytes, from, b" p.") {
-        let start = from + 1;
-        let end = digits_end(bytes, start + 2);
-        if end > start + 2 && word_ends_at(text, end) {
+        if byte_at(bytes, from, 2) == Some(b'm') {
+            let end = number_then_boundary(text, from + 3)?;
             return Some((start, end));
         }
+        let len = real_date_then_boundary(text, start)?;
+        return Some((start, start + len));
+    }
+    if byte_at(bytes, from, 1) == Some(b'p') && byte_at(bytes, from, 2) == Some(b'.') {
+        let end = number_then_boundary(text, from + 3)?;
+        return Some((from + 1, end));
     }
     None
+}
+
+/// `[0-9]+\b` at `at`: where the run of digits ends, when a boundary follows it.
+#[total]
+fn number_then_boundary(text: &str, at: usize) -> Option<usize>
+    requires { at ≤ length text.now }
+    ensures { (e : ℕ) → result ≡ Some e → (at < e) × (e ≤ length text.now) }
+    ensures matches { (e : ℕ) → result ≡ Some e → specs.NumberEnd text.now at e }
+    ensures complete { (e : ℕ) → specs.NumberEnd text.now at e → result ≡ None → ⊥ }
+{
+    let end = digits_end(text.as_bytes(), at);
+    if end > at && word_ends_at(text, end) {
+        return Some(end);
+    }
+    None
+}
+
+/// `(DATE)\b` at `at`, as the engine takes it, when the date is a real one: its length.
+#[total]
+fn real_date_then_boundary(text: &str, at: usize) -> Option<usize>
+    ensures { (n : ℕ) → result ≡ Some n → (4 ≤ n) × (at + n ≤ length text.now) }
+    ensures matches { (n : ℕ) → result ≡ Some n → specs.RealDateEnd text.now at n }
+    ensures complete { (n : ℕ) → specs.RealDateEnd text.now at n → result ≡ None → ⊥ }
+{
+    let len = date_then_boundary(text, at)?;
+    let _ = date_in(text.as_bytes(), at, at + len)?;
+    Some(len)
 }
 
 // ---------------------------------------------------------------------------
