@@ -16,8 +16,8 @@
 //! proves the root is at most `document::TABLE_DEPTH_LIMIT` (6640) tables and
 //! arrays deep, the most it can make, so `parse_toml` needs no check after it.
 //!
-//! A `Config` carries the table it was read from as a ghost (`Config::document`,
-//! a `Seen<Table>` that takes no space at run time). A successful `Config::parse`
+//! A `Config` from `parse` carries the table it was read from as a ghost
+//! (`Config::document`, a `Seen<Table>` that takes no space at run time). A successful `Config::parse`
 //! ensures that the organisation is the string under that table's
 //! `organisation` key, that a missing or empty `[index]`, `[fetch]` or `[hosted]`
 //! table in it gives `DEFAULT_MAX_TEXT_BYTES`, `DEFAULT_POLL_SECONDS` or

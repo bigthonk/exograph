@@ -39,9 +39,10 @@ the tests theorem. No goal uses `proved = False`.
 - **The nesting of the events, and no depth guard in the builder.**
   `parse_events` ensures `specs.EventsNest events`: no prefix of the events
   leaves more than 80 arrays and inline tables open (`open_after`, `NestBounded`
-  in `specs/Lib.antt`). Every grammar method of the event parser keeps
-  `specs.Nested events depth`: its `depth` counter is the count the events leave
-  open, at most 80, and every prefix was within 80. `push` and `plain` move the
+  in `specs/Lib.antt`). Apart from `push`, `plain`, `open` and `close`, every
+  method of the event parser keeps `specs.Nested events depth`: its `depth`
+  counter is the count the events leave open, at most 80, and every prefix was
+  within 80. `push` and `plain` move the
   count by the event's step and leave `depth` alone; `open` and `close` push their
   event and move `depth` to match. `Parser::open` refuses before it pushes the
   81st. The builder requires `EventsNest`. `Builder::next` ensures that reading
@@ -238,11 +239,11 @@ No goal uses `proved = False`. These are things the contracts do not say:
   compare that table with the twin's on the corpus.
 - **`on_key`'s `None` arm is argued, not proved.** After `close_key` there is
   always a last key, since `current` held the first one, but `close_key` has no
-  contract that says so; the arm returns the twin's "recursion limit" error.
+  contract that says so; the arm returns a "recursion limit" error.
 - **That the `organisation` key is present is implied, not stated.** The `read`
-  clause holds for every `name` with `TableString organisation_key name`, which
-  is vacuous when the key is absent; two different names make it say the key is
-  there. A separate presence clause would be easier for callers.
+  clause holds for every `name` with `TableString organisation_key name`, and
+  that premise holds for every `name` when the key is absent, so two different
+  names make it say the key is there. A separate presence clause would be easier for callers.
 - **`on_key` steps back over an event that is not part of a key.** Inside keys
   the event parser emits only `SimpleKey`, `KeySep` and `Whitespace`, so on its
   events this never happens and the builder reads what it read before. It lets
