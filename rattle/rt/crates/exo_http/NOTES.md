@@ -169,6 +169,16 @@ the `#[test]` functions.
   `field_line_complete` (any OWS around the value, any case in the name),
   `framing_sound` and `framing_complete`, and `chunk_size_sound` and
   `chunk_size_complete` (leading zeros and upper-case digits included).
+- `specs/Abnf.antt` also states a whole request: `IsRequest lim limit wire req` is
+  `IsHead` (any number of empty lines, the request line, the field lines and the empty
+  line, each line ended by CRLF, within `lim`'s four head limits, with `Framed`
+  framing) followed by `IsBody` (nothing, exactly the Content-Length bytes, or
+  `IsChunked`: chunks of `IsChunkSize` digits and as many data bytes, a last chunk of
+  zeros and an empty trailer), with at most `limit` body bytes. `request_complete` in
+  `proofs/Whole.antt` proves that `request (wire ++ rest) lim limit` reads any such
+  `wire` as `req` and takes exactly `length wire` bytes, whatever `rest` is. Unlike the
+  round trips, the head may have leading empty lines, any OWS and any case in field
+  names, and the chunk sizes may have leading zeros or upper-case digits.
 - Round trips in `proofs/RoundTrip.antt` check the parse twins against the serialize
   twins, apart from the code: `decimal (decimal_digits n) ≡ Some n` and
   `chunk_size (hex_digits n) ≡ Ok n` for every `u64`; `scan_line` and `line_of` on a line
@@ -337,9 +347,10 @@ the ways its header lists, and looser in these, which the differential tests pin
   trailer fields, limits exceeded) are checked against RFC 9112 sections
   2.1 and 6.3 only by the differential tests. Closing that gap needs an independent
   statement of RFC 9112's message grammar, and a proof that the parser agrees with it
-  in both directions. The leaf rules and their proofs (`specs/Abnf.antt`,
-  `proofs/Leaves.antt`) are done; the whole-message rule and the proof for
-  `parse_request` are the next change.
+  in both directions. The rules (`specs/Abnf.antt`), the leaves' proofs in both
+  directions (`proofs/Leaves.antt`) and completeness for a whole request
+  (`proofs/Whole.antt`) are done. Soundness, that what `request` reads has the rule's
+  shape, is the next change.
 - Functions with no functional contract, and why:
   - `forget_closed` reads each connection's `AtomicBool`, which other threads set, so
     which connections it keeps depends on them and an exact contract is out of reach.

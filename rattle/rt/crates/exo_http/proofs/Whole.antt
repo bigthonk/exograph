@@ -1,0 +1,418 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Whole ⦃this_target : ThisTarget⦄ where
+
+-- The whole-request rule `IsRequest` of specs/Abnf.antt against `request`
+-- (specs/Message.antt): bytes that have the rule's shape, whatever follows them,
+-- `request` reads as that request and takes exactly those bytes.
+
+from Prim.Native.Nat use suc, zero
+from Rattle.exo_http_rt.crate.proofs.Hosts use all_app
+from Rattle.exo_http_rt.crate.proofs.RoundTrip use
+    take_front, all_miss, line_round_trip, drop_line, as_suc, size_step, data_step, end_step, drop_on
+from Rattle.exo_http_rt.crate.proofs.Leaves use
+    request_line_complete, field_line_complete, framing_complete, chunk_size_complete, hex_miss
+from Rattle.exo_http_rt.specs use
+    all, tchar, token, field_byte, ows_byte, visible_target_byte, version_wire, line_of, head_from,
+    head_line_of, head_record, body_from, body_measure, request, request_at, framing_t, request_line_t,
+    field_line_t, chunk_size_t, max_chunk_line, crlf_end,
+    IsRequestLine, IsFieldLine, IsChunkSize, lines_wire, blank_lines, FieldLines, IsHead, chunk_lines,
+    chunk_data, Chunks, IsBody, IsRequest
+from Rattle.exo_http_rt.contracts use
+    parse-Version-Value, parse-Limits-Value, parse-Framing-Value, parse-Head-Value, parse-Request-Value
+from Rattle.exo_http_rt.types use
+    Http10, Http11, Headers, RequestLine, BodyStart, HeaderLineTooLong, RequestLineTooLong, Length, Chunked,
+    ChunkSize, BadChunkSize
+use Rattle.exo_http_rt.types as types
+from native.List use drop, drop-drop, take, length-append
+from std.List use append-nil, append_assoc
+from std.Path use ap, refl, sym, subst, ◌∙◌
+from RattleGenerated.Prelude use
+    Bool, List, None, Ok, Some, [], eqb, false, leb, length, ltb, true, ℕ,
+    ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌∷◌, ◌≡◌
+
+-- ---- Lines of the grammar hold no CR or LF
+
+all_mono : (p q : ℕ → Bool) → ((b : ℕ) → p b ≡ true → q b ≡ true)
+    → (l : List ℕ) → all p l ≡ true → all q l ≡ true
+all_mono p q pq [] _ = refl
+all_mono p q pq (x ∷ xs) h =
+  let hx : p x ≡ true = grind only h in
+  let hs : all p xs ≡ true = grind only (h, hx) in
+  rw (pq x hx) (all_mono p q pq xs hs)
+
+tchar_field : (b : ℕ) → tchar b ≡ true → field_byte b ≡ true
+tchar_field b h = grind only h
+
+visible_field : (b : ℕ) → visible_target_byte b ≡ true → field_byte b ≡ true
+visible_field b h = grind only h
+
+ows_field : (b : ℕ) → ows_byte b ≡ true → field_byte b ≡ true
+ows_field b h = grind only h
+
+version_field : (v : parse-Version-Value) → all field_byte (version_wire v) ≡ true
+version_field Http10 = refl
+version_field Http11 = refl
+
+-- A request line of the grammar is all field bytes.
+line_bytes : (line m t : List ℕ) (v : parse-Version-Value) → IsRequestLine line m t v → all field_byte line ≡ true
+line_bytes line m t v rl =
+  let am : all field_byte m ≡ true = all_mono tchar field_byte tchar_field m (grind only rl.1) in
+  let at : all field_byte t ≡ true = all_mono visible_target_byte field_byte visible_field t rl.2.0 in
+  let tail : all field_byte (32 ∷ (t ++ (32 ∷ version_wire v))) ≡ true =
+    all_app field_byte t (32 ∷ version_wire v) at (version_field v) in
+  subst (λ x. all field_byte x ≡ true) (sym rl.0) (all_app field_byte m (32 ∷ (t ++ (32 ∷ version_wire v))) am tail)
+
+-- So is a field line.
+field_bytes : (line name value : List ℕ) → IsFieldLine line name value → all field_byte line ≡ true
+field_bytes line name value fl =
+  let ar : all field_byte fl.0 ≡ true = all_mono tchar field_byte tchar_field fl.0 (grind only fl.4) in
+  let a1 : all field_byte fl.1 ≡ true = all_mono ows_byte field_byte ows_field fl.1 fl.6 in
+  let a2 : all field_byte fl.2 ≡ true = all_mono ows_byte field_byte ows_field fl.2 fl.7 in
+  let av : all field_byte value ≡ true = fl.8.0 in
+  let rest : all field_byte (58 ∷ (fl.1 ++ (value ++ fl.2))) ≡ true =
+    all_app field_byte fl.1 (value ++ fl.2) a1 (all_app field_byte value fl.2 av a2) in
+  subst (λ x. all field_byte x ≡ true) (sym fl.3) (all_app field_byte fl.0 (58 ∷ (fl.1 ++ (value ++ fl.2))) ar rest)
+
+-- A token starts a line, so the line is not empty.
+nonempty : (a ys : List ℕ) → token a ≡ true → eqb (length (a ++ ys)) 0 ≡ false
+nonempty [] ys bad = absurd (grind only bad)
+nonempty (x ∷ xs) ys good = grind
+
+-- ---- Lists
+
+drop_all : (xs z : List ℕ) → drop (length xs) (xs ++ z) ≡ z
+drop_all [] z = refl
+drop_all (x ∷ xs) z = drop_all xs z
+
+blanks_len : (k : ℕ) → length (blank_lines k) ≡ k + k
+blanks_len zero = refl
+blanks_len (suc k) = omega only (blanks_len k)
+
+lines_len : (raws : List (List ℕ)) → length raws + length raws ≤ length (lines_wire raws)
+lines_len [] = omega
+lines_len (l ∷ ls) =
+  let grown : length (lines_wire (l ∷ ls)) ≡ length l + 2 + length (lines_wire ls) =
+    length-append l (13 ∷ (10 ∷ lines_wire ls)) ∙ omega in
+  omega only (grown, lines_len ls)
+
+-- ---- The head
+
+-- The field lines, then the empty line: the head ends after the empty line.
+fields_back : (raws : List (List ℕ)) (fs acc : List (List ℕ × List ℕ)) (g : ℕ) (lim : parse-Limits-Value)
+    (buf tail : List ℕ) (pos counted : ℕ) (m t : List ℕ) (v : parse-Version-Value) (f : parse-Framing-Value)
+    → FieldLines lim.max_header_line raws fs
+    → length raws ≤ g
+    → length acc + length fs ≤ lim.max_headers
+    → counted + length (lines_wire raws) + 2 ≤ lim.max_head_bytes
+    → drop pos buf ≡ lines_wire raws ++ (13 ∷ (10 ∷ tail))
+    → framing_t (acc ++ fs) v ≡ Ok f
+    → head_from (suc g) lim buf pos counted Headers m t v acc
+      ≡ Ok (Some (head_record m t v (acc ++ fs) f, pos + length (lines_wire raws) + 2))
+unfolding head_from head_line_of
+fields_back [] [] acc g lim buf tail pos counted m t v f fl short room fit at framed =
+  let line : line_of (drop pos buf) lim.max_header_line HeaderLineTooLong ≡ Ok (Some []) =
+    rw at (line_round_trip [] tail lim.max_header_line HeaderLineTooLong refl refl omega) in
+  let size : ltb (lim.max_head_bytes - counted) (0 + 2) ≡ false = grind only fit in
+  let whole : acc ++ [] ≡ acc = append-nil acc in
+  let framed0 : framing_t acc v ≡ Ok f = ap (λ fs. framing_t fs v) (sym whole) ∙ framed in
+  rw line (rw size (rw framed0 (rw whole refl)))
+fields_back (l ∷ ls) (nv ∷ fs) acc g lim buf tail pos counted m t v f fl short room fit at framed =
+  let after = lines_wire ls ++ (13 ∷ (10 ∷ tail)) in
+  let at1 : drop pos buf ≡ l ++ (13 ∷ (10 ∷ after)) =
+    at ∙ append_assoc l (13 ∷ (10 ∷ lines_wire ls)) (13 ∷ (10 ∷ tail)) in
+  let clean = field_bytes l nv.0 nv.1 fl.0 in
+  let got : line_of (drop pos buf) lim.max_header_line HeaderLineTooLong ≡ Ok (Some l) =
+    rw at1 (line_round_trip l after lim.max_header_line HeaderLineTooLong
+      (all_miss field_byte l 10 clean refl) (all_miss field_byte l 13 clean refl) fl.1) in
+  let grown : length (lines_wire (l ∷ ls)) ≡ length l + 2 + length (lines_wire ls) =
+    length-append l (13 ∷ (10 ∷ lines_wire ls)) ∙ omega in
+  let size : ltb (lim.max_head_bytes - counted) (length l + 2) ≡ false = grind only (fit, grown) in
+  let some_line : eqb (length l) 0 ≡ false =
+    subst (λ x. eqb (length x) 0 ≡ false) (sym fl.0.3) (nonempty fl.0.0 _ fl.0.4) in
+  let under : leb lim.max_headers (length acc) ≡ false = grind only room in
+  let parsed : field_line_t l ≡ Ok (nv.0, nv.1) = field_line_complete l nv.0 nv.1 fl.0 in
+  let next_at : drop (pos + length l + 2) buf ≡ after =
+    ap (λ k. drop k buf) (omega) ∙ sym (drop-drop (length l + 2) pos buf) ∙ ap (drop (length l + 2)) at1
+      ∙ drop_line l after in
+  let framed1 : framing_t ((acc ++ (nv ∷ [])) ++ fs) v ≡ Ok f =
+    ap (λ x. framing_t x v) (append_assoc acc (nv ∷ []) fs) ∙ framed in
+  let more : head_from (suc (g - 1)) lim buf (pos + length l + 2) (counted + length l + 2) Headers m t v
+        (acc ++ (nv ∷ []))
+      ≡ Ok (Some (head_record m t v ((acc ++ (nv ∷ [])) ++ fs) f,
+           pos + length l + 2 + length (lines_wire ls) + 2)) =
+    fields_back ls fs (acc ++ (nv ∷ [])) (g - 1) lim buf tail (pos + length l + 2) (counted + length l + 2)
+      m t v f fl.2 (omega only short) (rw (length-append acc (nv ∷ [])) (omega only room)) (omega only (fit, grown))
+      next_at framed1 in
+  let fuel : suc (g - 1) ≡ g = as_suc g (omega only short) in
+  let joined : (acc ++ (nv ∷ [])) ++ fs ≡ acc ++ (nv ∷ fs) = append_assoc acc (nv ∷ []) fs in
+  let ended : pos + length l + 2 + length (lines_wire ls) + 2 ≡ pos + length (lines_wire (l ∷ ls)) + 2 =
+    omega only grown in
+  rw got (rw size (rw some_line (rw under (rw parsed (rw (sym fuel)
+    (more ∙ rw joined (rw ended refl)))))))
+fields_back [] (nv ∷ fs) acc g lim buf tail pos counted m t v f fl short room fit at framed = absurd fl
+fields_back (l ∷ ls) [] acc g lim buf tail pos counted m t v f fl short room fit at framed = absurd fl
+
+-- The request line, then the fields.
+line_back : (g : ℕ) (lim : parse-Limits-Value) (buf tail : List ℕ) (pos counted : ℕ) (line : List ℕ)
+    (raws : List (List ℕ)) (m t : List ℕ) (v : parse-Version-Value) (fs : List (List ℕ × List ℕ))
+    (f : parse-Framing-Value)
+    → IsRequestLine line m t v → length line ≤ lim.max_request_line
+    → FieldLines lim.max_header_line raws fs
+    → length raws < g → length fs ≤ lim.max_headers
+    → counted + length line + 2 + length (lines_wire raws) + 2 ≤ lim.max_head_bytes
+    → drop pos buf ≡ line ++ (13 ∷ (10 ∷ (lines_wire raws ++ (13 ∷ (10 ∷ tail)))))
+    → framing_t fs v ≡ Ok f
+    → head_from (suc g) lim buf pos counted RequestLine [] [] Http11 []
+      ≡ Ok (Some (head_record m t v fs f, pos + length line + 2 + length (lines_wire raws) + 2))
+unfolding head_from head_line_of
+line_back g lim buf tail pos counted line raws m t v fs f rl short_l fl short room fit at framed =
+  let after = lines_wire raws ++ (13 ∷ (10 ∷ tail)) in
+  let clean = line_bytes line m t v rl in
+  let got : line_of (drop pos buf) lim.max_request_line RequestLineTooLong ≡ Ok (Some line) =
+    rw at (line_round_trip line after lim.max_request_line RequestLineTooLong
+      (all_miss field_byte line 10 clean refl) (all_miss field_byte line 13 clean refl) short_l) in
+  let size : ltb (lim.max_head_bytes - counted) (length line + 2) ≡ false = grind only fit in
+  let some_line : eqb (length line) 0 ≡ false =
+    subst (λ x. eqb (length x) 0 ≡ false) (sym rl.0) (nonempty m _ rl.1) in
+  let parsed : request_line_t line ≡ Ok (m, t, v) = request_line_complete line m t v rl in
+  let next_at : drop (pos + length line + 2) buf ≡ after =
+    ap (λ k. drop k buf) (omega) ∙ sym (drop-drop (length line + 2) pos buf) ∙ ap (drop (length line + 2)) at
+      ∙ drop_line line after in
+  let fuel : suc (g - 1) ≡ g = as_suc g (omega only short) in
+  let more : head_from (suc (g - 1)) lim buf (pos + length line + 2) (counted + length line + 2) Headers m t v []
+      ≡ Ok (Some (head_record m t v ([] ++ fs) f, pos + length line + 2 + length (lines_wire raws) + 2)) =
+    fields_back raws fs [] (g - 1) lim buf tail (pos + length line + 2) (counted + length line + 2) m t v f fl
+      (omega only short) (omega only room) (omega only fit) next_at framed in
+  rw got (rw size (rw some_line (rw parsed (rw (sym fuel) more))))
+
+head_eq : (g : ℕ) (lim : parse-Limits-Value) (buf : List ℕ) (p1 p2 c1 c2 : ℕ) → p1 ≡ p2 → c1 ≡ c2
+    → head_from g lim buf p1 c1 RequestLine [] [] Http11 [] ≡ head_from g lim buf p2 c2 RequestLine [] [] Http11 []
+head_eq g lim buf p1 p2 c1 c2 ep ec = rw ep (rw ec refl)
+
+-- One empty line before the request line is skipped.
+blank_step : (g : ℕ) (lim : parse-Limits-Value) (buf rest : List ℕ) (pos counted : ℕ)
+    → counted + 2 ≤ lim.max_head_bytes → drop pos buf ≡ 13 ∷ (10 ∷ rest)
+    → head_from (suc g) lim buf pos counted RequestLine [] [] Http11 []
+      ≡ head_from g lim buf (pos + 0 + 2) (counted + 0 + 2) RequestLine [] [] Http11 []
+unfolding head_from head_line_of
+blank_step g lim buf rest pos counted fit at =
+  let got : line_of (drop pos buf) lim.max_request_line RequestLineTooLong ≡ Ok (Some []) =
+    rw at (line_round_trip [] rest lim.max_request_line RequestLineTooLong refl refl omega) in
+  let size : ltb (lim.max_head_bytes - counted) (0 + 2) ≡ false = grind only fit in
+  rw got (rw size refl)
+
+-- Any number of them.
+blanks_back : (k fuel g : ℕ) (lim : parse-Limits-Value) (buf rest : List ℕ) (pos counted : ℕ)
+    → fuel ≡ k + g → counted + length (blank_lines k) ≤ lim.max_head_bytes
+    → drop pos buf ≡ blank_lines k ++ rest
+    → head_from fuel lim buf pos counted RequestLine [] [] Http11 []
+      ≡ head_from g lim buf (pos + length (blank_lines k)) (counted + length (blank_lines k)) RequestLine [] [] Http11 []
+blanks_back zero fuel g lim buf rest pos counted e fit at =
+  ap (λ j. head_from j lim buf pos counted RequestLine [] [] Http11 []) (omega only e)
+    ∙ head_eq g lim buf pos (pos + 0) counted (counted + 0) omega omega
+blanks_back (suc k) fuel g lim buf rest pos counted e fit at =
+  let lens = blanks_len (suc k) in
+  let step : head_from (suc (k + g)) lim buf pos counted RequestLine [] [] Http11 []
+      ≡ head_from (k + g) lim buf (pos + 0 + 2) (counted + 0 + 2) RequestLine [] [] Http11 [] =
+    blank_step (k + g) lim buf (blank_lines k ++ rest) pos counted (omega only (fit, lens)) at in
+  let at1 : drop (pos + 0 + 2) buf ≡ blank_lines k ++ rest =
+    ap (λ j. drop j buf) (omega) ∙ drop_on buf pos 2 ∙ ap (drop 2) at in
+  let ih = blanks_back k (k + g) g lim buf rest (pos + 0 + 2) (counted + 0 + 2) refl
+    (omega only (fit, lens, blanks_len k)) at1 in
+  ap (λ j. head_from j lim buf pos counted RequestLine [] [] Http11 []) (omega only e)
+    ∙ step ∙ ih
+    ∙ head_eq g lim buf (pos + 0 + 2 + length (blank_lines k)) (pos + length (blank_lines (suc k)))
+        (counted + 0 + 2 + length (blank_lines k)) (counted + length (blank_lines (suc k)))
+        (omega only (lens, blanks_len k)) (omega only (lens, blanks_len k))
+
+-- A head of the grammar: `head_from` reads it whole, whatever follows.
+head_back : (lim : parse-Limits-Value) (buf tail hw : List ℕ) (h : parse-Head-Value) (g pos : ℕ)
+    → IsHead lim hw h → length hw ≤ g → drop pos buf ≡ hw ++ tail
+    → head_from (suc g) lim buf pos 0 RequestLine [] [] Http11 [] ≡ Ok (Some (h, pos + length hw))
+head_back lim buf tail hw h g pos ih short at =
+  let k = ih.0 in
+  let line = ih.1 in
+  let raws = ih.2 in
+  let blanks = blank_lines k in
+  let lw = lines_wire raws in
+  let shape : hw ++ tail ≡ blanks ++ (line ++ (13 ∷ (10 ∷ (lw ++ (13 ∷ (10 ∷ tail)))))) =
+    ap (λ x. x ++ tail) ih.8 ∙ append_assoc blanks (line ++ (13 ∷ (10 ∷ (lw ++ (13 ∷ (10 ∷ [])))))) tail
+      ∙ ap (λ x. blanks ++ x)
+          (append_assoc line (13 ∷ (10 ∷ (lw ++ (13 ∷ (10 ∷ []))))) tail
+            ∙ ap (λ x. line ++ (13 ∷ (10 ∷ x))) (append_assoc lw (13 ∷ (10 ∷ [])) tail)) in
+  let len : length hw ≡ length blanks + (length line + 2 + (length lw + 2)) =
+    ap length ih.8 ∙ length-append blanks (line ++ (13 ∷ (10 ∷ (lw ++ (13 ∷ (10 ∷ []))))))
+      ∙ ap (λ x. length blanks + x)
+          (length-append line (13 ∷ (10 ∷ (lw ++ (13 ∷ (10 ∷ []))))) ∙ ap (λ x. length line + suc (suc x))
+            (length-append lw (13 ∷ (10 ∷ [])))) ∙ omega in
+  let bl = blanks_len k in
+  let ll = lines_len raws in
+  let at0 : drop pos buf ≡ blanks ++ (line ++ (13 ∷ (10 ∷ (lw ++ (13 ∷ (10 ∷ tail)))))) = at ∙ shape in
+  let skip = blanks_back k (suc g) (suc (g - k)) lim buf (line ++ (13 ∷ (10 ∷ (lw ++ (13 ∷ (10 ∷ tail)))))) pos 0
+    (omega only (short, len, bl)) (omega only (ih.13, len)) at0 in
+  let at1 : drop (pos + length blanks) buf ≡ line ++ (13 ∷ (10 ∷ (lw ++ (13 ∷ (10 ∷ tail))))) =
+    drop_on buf pos (length blanks) ∙ ap (drop (length blanks)) at0
+      ∙ drop_all blanks (line ++ (13 ∷ (10 ∷ (lw ++ (13 ∷ (10 ∷ tail)))))) in
+  let read = line_back (g - k) lim buf tail (pos + length blanks) (0 + length blanks) line raws ih.3 ih.4 ih.5 ih.6 ih.7
+    ih.9 ih.10 ih.11 (omega only (short, len, bl, ll)) ih.12 (omega only (ih.13, len)) at1
+    (framing_complete ih.6 ih.5 ih.7 ih.14) in
+  let ends : pos + length blanks + length line + 2 + length lw + 2 ≡ pos + length hw = omega only len in
+  skip ∙ read ∙ ap (λ e. Ok (Some (head_record ih.3 ih.4 ih.5 ih.6 ih.7, e))) ends
+    ∙ ap (λ x. Ok (Some (x, pos + length hw))) (sym ih.15)
+
+-- ---- The body
+
+-- The last chunk, then the empty trailer.
+last_back : (k limit : ℕ) (lim : parse-Limits-Value) (buf got zeros : List ℕ) (pos : ℕ)
+    → line_of (drop pos buf) max_chunk_line BadChunkSize ≡ Ok (Some zeros)
+    → chunk_size_t zeros ≡ Ok 0
+    → line_of (drop (pos + length zeros + 2) buf) lim.max_header_line HeaderLineTooLong ≡ Ok (Some [])
+    → body_from (suc (suc k)) lim limit Chunked buf pos ChunkSize got
+      ≡ Ok (Some (got, pos + length zeros + 2 + 0 + 2))
+unfolding body_from
+last_back k limit lim buf got zeros pos read sized trailer = rw (read, sized, trailer) refl
+
+chunk_shape : (a b w r : List ℕ)
+    → (a ++ (13 ∷ (10 ∷ (b ++ (13 ∷ (10 ∷ w)))))) ++ r ≡ a ++ (13 ∷ (10 ∷ (b ++ (13 ∷ (10 ∷ (w ++ r))))))
+chunk_shape a b w r =
+  append_assoc a (13 ∷ (10 ∷ (b ++ (13 ∷ (10 ∷ w))))) r
+    ∙ ap (λ x. a ++ (13 ∷ (10 ∷ x))) (append_assoc b (13 ∷ (10 ∷ w)) r)
+
+-- From a chunk-size line on, the chunks, the last chunk and the empty trailer read back
+-- as the chunks' data.
+chunks_back : (cs : List (List ℕ × List ℕ)) (zeros : List ℕ) (k limit : ℕ) (lim : parse-Limits-Value)
+    (buf rest got : List ℕ) (pos : ℕ)
+    → Chunks cs → IsChunkSize zeros 0
+    → length (chunk_lines cs) + length zeros + 4 ≤ k
+    → length got + length (chunk_data cs) ≤ limit
+    → drop pos buf ≡ chunk_lines cs ++ (zeros ++ (13 ∷ (10 ∷ (13 ∷ (10 ∷ rest)))))
+    → body_from k lim limit Chunked buf pos ChunkSize got
+      ≡ Ok (Some (got ++ chunk_data cs, pos + length (chunk_lines cs) + length zeros + 4))
+chunks_back [] zeros k limit lim buf rest got pos ch zc fuel room at =
+  let read : line_of (drop pos buf) max_chunk_line BadChunkSize ≡ Ok (Some zeros) =
+    rw at (line_round_trip zeros (13 ∷ (10 ∷ rest)) max_chunk_line BadChunkSize
+      (hex_miss 0 zeros 0 10 refl zc.2) (hex_miss 0 zeros 0 13 refl zc.2) zc.1) in
+  let after : drop (pos + length zeros + 2) buf ≡ 13 ∷ (10 ∷ rest) =
+    ap (λ j. drop j buf) (omega) ∙ drop_on buf pos (length zeros + 2) ∙ ap (drop (length zeros + 2)) at
+      ∙ drop_line zeros (13 ∷ (10 ∷ rest)) in
+  let trailer : line_of (drop (pos + length zeros + 2) buf) lim.max_header_line HeaderLineTooLong ≡ Ok (Some []) =
+    ap (λ b. line_of b lim.max_header_line HeaderLineTooLong) after
+      ∙ line_round_trip [] rest lim.max_header_line HeaderLineTooLong refl refl (omega) in
+  let none : length (chunk_lines []) ≡ 0 = refl in
+  let fuel_eq : k ≡ suc (suc (k - 2)) = omega only (fuel, none) in
+  let ends : pos + length zeros + 2 + 0 + 2 ≡ pos + length (chunk_lines []) + length zeros + 4 = omega only none in
+  subst (λ j. body_from j lim limit Chunked buf pos ChunkSize got
+      ≡ Ok (Some (got ++ chunk_data [], pos + length (chunk_lines []) + length zeros + 4))) (sym fuel_eq)
+    (last_back (k - 2) limit lim buf got zeros pos read (chunk_size_complete zeros 0 zc) trailer
+      ∙ ap (λ e. Ok (Some (got, e))) ends
+      ∙ ap (λ g. Ok (Some (g, pos + length (chunk_lines []) + length zeros + 4))) (sym (append-nil got)))
+chunks_back (c ∷ cs) zeros k limit lim buf rest got pos ch zc fuel room at =
+  let d = c.0 in
+  let bytes = c.1 in
+  let n = length bytes in
+  let w = chunk_lines cs in
+  let r = zeros ++ (13 ∷ (10 ∷ (13 ∷ (10 ∷ rest)))) in
+  let shaped : drop pos buf ≡ d ++ (13 ∷ (10 ∷ (bytes ++ (13 ∷ (10 ∷ (w ++ r)))))) =
+    at ∙ chunk_shape d bytes w r in
+  let wl : length (chunk_lines (c ∷ cs)) ≡ length d + 2 + n + 2 + length w =
+    length-append d (13 ∷ (10 ∷ (bytes ++ (13 ∷ (10 ∷ w)))))
+      ∙ ap (λ x. length d + suc (suc x)) (length-append bytes (13 ∷ (10 ∷ w))) ∙ omega in
+  let sized : length (chunk_data (c ∷ cs)) ≡ n + length (chunk_data cs) = length-append bytes (chunk_data cs) in
+  let digits : 1 ≤ length d = ch.0.0 in
+  let fuel_eq : k ≡ suc (suc (suc (k - 3))) = omega only (fuel, wl, digits) in
+  let read : line_of (drop pos buf) max_chunk_line BadChunkSize ≡ Ok (Some d) =
+    rw shaped (line_round_trip d (bytes ++ (13 ∷ (10 ∷ (w ++ r)))) max_chunk_line BadChunkSize
+      (hex_miss 0 d n 10 refl ch.0.2) (hex_miss 0 d n 13 refl ch.0.2) ch.0.1) in
+  let nonzero : eqb n 0 ≡ false = grind only ch.1 in
+  let roomy : ltb limit (length got + n) ≡ false = grind only (room, sized) in
+  let p1 = pos + length d + 2 in
+  let at1 : drop p1 buf ≡ bytes ++ (13 ∷ (10 ∷ (w ++ r))) =
+    ap (λ j. drop j buf) (omega) ∙ drop_on buf pos (length d + 2) ∙ ap (drop (length d + 2)) shaped
+      ∙ drop_line d (bytes ++ (13 ∷ (10 ∷ (w ++ r)))) in
+  let long : ltb (length (drop p1 buf)) n ≡ false =
+    grind only (ap length at1, length-append bytes (13 ∷ (10 ∷ (w ++ r)))) in
+  let taken : take n (drop p1 buf) ≡ bytes = ap (take n) at1 ∙ take_front bytes (13 ∷ (10 ∷ (w ++ r))) in
+  let p2 = p1 + n in
+  let at2 : drop p2 buf ≡ 13 ∷ (10 ∷ (w ++ r)) =
+    drop_on buf p1 n ∙ ap (drop n) at1 ∙ drop_all bytes (13 ∷ (10 ∷ (w ++ r))) in
+  let crlf : crlf_end (drop p2 buf) ≡ 0 = rw at2 refl in
+  let p3 = p2 + 2 in
+  let at3 : drop p3 buf ≡ w ++ r = drop_on buf p2 2 ∙ ap (drop 2) at2 in
+  let at3r : drop p3 buf ≡ chunk_lines cs ++ (zeros ++ (13 ∷ (10 ∷ (13 ∷ (10 ∷ rest))))) = at3 in
+  let ih = chunks_back cs zeros (k - 3) limit lim buf rest (got ++ bytes) p3 ch.2 zc
+    (omega only (fuel, wl, digits)) (grind only (room, sized, length-append got bytes)) at3r in
+  let ends : p3 + length w + length zeros + 4 ≡ pos + length (chunk_lines (c ∷ cs)) + length zeros + 4 =
+    omega only wl in
+  subst (λ j. body_from j lim limit Chunked buf pos ChunkSize got
+      ≡ Ok (Some (got ++ chunk_data (c ∷ cs), pos + length (chunk_lines (c ∷ cs)) + length zeros + 4)))
+    (sym fuel_eq)
+    (size_step (suc (suc (k - 3))) limit n lim buf got d pos read (chunk_size_complete d n ch.0) nonzero roomy
+      ∙ data_step (suc (k - 3)) limit n lim buf got p1 long
+      ∙ end_step (k - 3) limit lim buf (got ++ take n (drop p1 buf)) p2 crlf
+      ∙ ap (λ g. body_from (k - 3) lim limit Chunked buf p3 ChunkSize (got ++ g)) taken
+      ∙ ih
+      ∙ ap (λ e. Ok (Some ((got ++ bytes) ++ chunk_data cs, e))) ends
+      ∙ ap (λ g. Ok (Some (g, pos + length (chunk_lines (c ∷ cs)) + length zeros + 4)))
+          (append_assoc got bytes (chunk_data cs)))
+
+-- A body of the grammar, as its framing frames it: `body_from` reads it whole.
+body_back : (f : parse-Framing-Value) (k limit : ℕ) (lim : parse-Limits-Value) (buf rest bw body : List ℕ) (pos : ℕ)
+    → IsBody limit f bw body → 1 ≤ k → length bw ≤ k → drop pos buf ≡ bw ++ rest
+    → body_from (suc k) lim limit f buf pos BodyStart [] ≡ Ok (Some (body, pos + length bw))
+unfolding body_from
+body_back types.None k limit lim buf rest bw body pos ib one fuel at =
+  rw ib.0 (rw ib.1 (ap (λ e. Ok (Some ([], e))) omega))
+body_back (Length n) k limit lim buf rest bw body pos ib one fuel at =
+  let at1 : drop pos buf ≡ body ++ rest = subst (λ x. drop pos buf ≡ x ++ rest) ib.0 at in
+  let ok : ltb limit (0 + n) ≡ false = grind only ib.2 in
+  let fuel1 : suc (k - 1) ≡ k = as_suc k one in
+  let long : ltb (length (drop pos buf)) n ≡ false =
+    rw at1 (rw (length-append body rest) (grind only ib.1)) in
+  let taken : take n (drop pos buf) ≡ body = rw at1 (rw (sym ib.1) (take_front body rest)) in
+  rw ok (rw (sym fuel1) (rw long (rw taken (rw ib.0 (ap (λ e. Ok (Some (body, e))) (rw ib.1 refl))))))
+body_back Chunked k limit lim buf rest bw body pos ib one fuel at =
+  let chunked = ib.0 in
+  let cs = chunked.0 in
+  let zeros = chunked.1 in
+  let tail : (zeros ++ (13 ∷ (10 ∷ (13 ∷ (10 ∷ []))))) ++ rest ≡ zeros ++ (13 ∷ (10 ∷ (13 ∷ (10 ∷ rest)))) =
+    append_assoc zeros (13 ∷ (10 ∷ (13 ∷ (10 ∷ [])))) rest in
+  let at1 : drop pos buf ≡ chunk_lines cs ++ (zeros ++ (13 ∷ (10 ∷ (13 ∷ (10 ∷ rest))))) =
+    at ∙ ap (λ x. x ++ rest) chunked.2 ∙ append_assoc (chunk_lines cs) (zeros ++ (13 ∷ (10 ∷ (13 ∷ (10 ∷ []))))) rest
+      ∙ ap (λ x. chunk_lines cs ++ x) tail in
+  let len : length bw ≡ length (chunk_lines cs) + length zeros + 4 =
+    ap length chunked.2 ∙ length-append (chunk_lines cs) (zeros ++ (13 ∷ (10 ∷ (13 ∷ (10 ∷ [])))))
+      ∙ ap (λ x. length (chunk_lines cs) + x) (length-append zeros (13 ∷ (10 ∷ (13 ∷ (10 ∷ []))))) ∙ omega in
+  let room : 0 + length (chunk_data cs) ≤ limit = omega only (ib.1, ap length chunked.5) in
+  let got = chunks_back cs zeros k limit lim buf rest [] pos chunked.3 chunked.4 (omega only (fuel, len)) room at1 in
+  got ∙ ap (λ e. Ok (Some (chunk_data cs, e))) (omega only len) ∙ ap (λ x. Ok (Some (x, pos + length bw))) (sym chunked.5)
+
+-- ---- A whole request
+
+-- What has the shape of a request, `request` reads as that request, taking exactly its
+-- bytes, whatever follows them.
+pub request_complete : (wire rest : List ℕ) (lim : parse-Limits-Value) (limit : ℕ) (req : parse-Request-Value)
+    → IsRequest lim limit wire req
+    → request (wire ++ rest) lim limit ≡ Ok (Some (req, length wire))
+unfolding request request_at
+request_complete wire rest lim limit req ir =
+  let hw = ir.0 in
+  let bw = ir.1 in
+  let h = ir.2 in
+  let body = ir.3 in
+  let input = wire ++ rest in
+  let whole : input ≡ hw ++ (bw ++ rest) = ap (λ x. x ++ rest) ir.4 ∙ append_assoc hw bw rest in
+  let wl : length wire ≡ length hw + length bw = ap length ir.4 ∙ length-append hw bw in
+  let il : length input ≡ length wire + length rest = length-append wire rest in
+  let head : head_from (suc (length input - 0)) lim input 0 0 RequestLine [] [] Http11 []
+      ≡ Ok (Some (h, 0 + length hw)) =
+    head_back lim input (bw ++ rest) hw h (length input - 0) 0 ir.5 (omega only (wl, il)) whole in
+  let at1 : drop (0 + length hw) input ≡ bw ++ rest =
+    ap (λ j. drop j input) (omega) ∙ ap (drop (length hw)) whole ∙ drop_all hw (bw ++ rest) in
+  let got : body_from (suc (body_measure input (0 + length hw) BodyStart)) lim limit h.framing input (0 + length hw)
+        BodyStart []
+      ≡ Ok (Some (body, 0 + length hw + length bw)) =
+    body_back h.framing (body_measure input (0 + length hw) BodyStart) limit lim input rest bw body (0 + length hw)
+      ir.6 (omega) (omega only (wl, il)) at1 in
+  let ends : 0 + length hw + length bw ≡ length wire = omega only wl in
+  rw head (rw got (ap (λ e. Ok (Some (record { head = h; body = body }, e))) ends
+    ∙ ap (λ x. Ok (Some (x, length wire))) (sym ir.7)))

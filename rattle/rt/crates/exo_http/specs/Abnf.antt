@@ -9,24 +9,25 @@
 -- class; the values of digit strings (`decimal`, `hex_acc`, each a left fold that
 -- refuses a value above 2^64-1); and the plain list functions that count fields with a
 -- name and take the first one's value (`count_name`, `first_value`). From Message.antt
--- only `version_wire`, the two version literals, and from the core library
--- `in_lowercase`. The rules here put those together. Where the crate is stricter than
+-- only `version_wire`, the two version literals, and `head_record`, which builds the
+-- head record; from the core library `in_lowercase`. The rules here put those together. Where the crate is stricter than
 -- the RFC, the rule is too, and its comment says so; where it is looser, the comment
 -- says that too.
 
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use suc, zero, ℕ
 from Rattle.exo_http_rt.specs.Rfc9112 use
-    SP, COLON, STAR, SLASH, QUESTION, all, token, ows_byte, field_byte, visible_target_byte,
+    CR, LF, SP, COLON, STAR, SLASH, QUESTION, all, token, ows_byte, field_byte, visible_target_byte,
     decimal, hex_acc, count_name, first_value, content_length_name, transfer_encoding_name,
     chunked_token
-from Rattle.exo_http_rt.specs.Message use version_wire
+from Rattle.exo_http_rt.specs.Message use version_wire, head_record
 from Rattle.core.specs.Text.Str use in_lowercase
-from Rattle.exo_http_rt.types use parse-Version, parse-Framing, Http11, Length, Chunked
+from Rattle.exo_http_rt.types use
+    parse-Version, parse-Framing, parse-Head, parse-Limits, parse-Request, Http11, Length, Chunked
 use Rattle.exo_http_rt.types as types
 from native.List use get_or
 from std.List use reverse
 from RattleGenerated.Prelude use
-    List, Some, [], length, eqb, true, false, ◌++◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+    List, Some, [], ⊤, length, eqb, true, false, ◌++◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
 
 -- ---- Request line (RFC 9112 section 3)
 
@@ -123,3 +124,82 @@ Framed fields v Chunked =
 -- and no `chunk-ext`.
 abbrev pub IsChunkSize : List ℕ → ℕ → Type 0
 IsChunkSize digits n = (1 ≤ length digits) × (length digits ≤ 16) × (hex_acc 0 digits ≡ Some n)
+
+-- ---- A request (RFC 9112 sections 2, 6 and 7.1)
+
+-- Lines, each ended by CRLF (section 2.2).
+abbrev pub lines_wire : List (List ℕ) → List ℕ
+lines_wire [] = []
+lines_wire (l ∷ ls) = l ++ (CR ∷ (LF ∷ lines_wire ls))
+
+-- `k` empty lines.
+abbrev pub blank_lines : ℕ → List ℕ
+blank_lines zero = []
+blank_lines (suc k) = CR ∷ (LF ∷ blank_lines k)
+
+-- Field lines, each at most `max` bytes, and the field each one gives.
+abbrev pub FieldLines : ℕ → List (List ℕ) → List (List ℕ × List ℕ) → Type 0
+FieldLines max [] [] = ⊤
+FieldLines max (l ∷ ls) (nv ∷ fs) = IsFieldLine l nv.0 nv.1 × (length l ≤ max) × FieldLines max ls fs
+FieldLines max [] (nv ∷ fs) = ⊥
+FieldLines max (l ∷ ls) [] = ⊥
+
+-- `*CRLF request-line CRLF *( field-line CRLF ) CRLF`, within the limits: the request
+-- line at most `max_request_line` bytes, each field line at most `max_header_line`, at
+-- most `max_headers` fields, and the whole head, its CRLFs counted, at most
+-- `max_head_bytes`. Section 2.2 lets a server skip empty lines before the request line;
+-- this one skips any number. Stricter than the RFC: every line ends with CRLF, never a
+-- bare LF (section 2.2 allows a recipient to take one), and a body is framed as
+-- `Framed` says.
+abbrev pub IsHead : parse-Limits → List ℕ → parse-Head → Type 0
+IsHead lim wire h =
+  (k : ℕ) × (line : List ℕ) × (raws : List (List ℕ))
+    × (m : List ℕ) × (t : List ℕ) × (v : parse-Version) × (fields : List (List ℕ × List ℕ))
+    × (f : parse-Framing)
+    × (wire ≡ blank_lines k ++ (line ++ (CR ∷ (LF ∷ (lines_wire raws ++ (CR ∷ (LF ∷ [])))))))
+    × IsRequestLine line m t v × (length line ≤ lim.max_request_line)
+    × FieldLines lim.max_header_line raws fields × (length fields ≤ lim.max_headers)
+    × (length wire ≤ lim.max_head_bytes)
+    × Framed fields v f × (h ≡ head_record m t v fields f)
+
+-- Chunks as (chunk-size, chunk-data) pairs, each line ended by CRLF.
+abbrev pub chunk_lines : List (List ℕ × List ℕ) → List ℕ
+chunk_lines [] = []
+chunk_lines (c ∷ cs) = c.0 ++ (CR ∷ (LF ∷ (c.1 ++ (CR ∷ (LF ∷ chunk_lines cs)))))
+
+abbrev pub chunk_data : List (List ℕ × List ℕ) → List ℕ
+chunk_data [] = []
+chunk_data (c ∷ cs) = c.1 ++ chunk_data cs
+
+-- `chunk = chunk-size CRLF chunk-data CRLF`, with as many data bytes as the size says
+-- and at least one (a size of zero is the last chunk).
+abbrev pub Chunks : List (List ℕ × List ℕ) → Type 0
+Chunks [] = ⊤
+Chunks (c ∷ cs) = IsChunkSize c.0 (length c.1) × (1 ≤ length c.1) × Chunks cs
+
+-- `chunked-body = *chunk last-chunk trailer-section CRLF`, with `last-chunk =
+-- 1*("0") CRLF`, and the body its chunks' data. Stricter than the RFC: no chunk-ext,
+-- no trailer fields (section 7.1.2), and the last chunk's zeros, like every chunk-size,
+-- at most 16 digits; so the body ends in 1 to 16 `0`s, CRLF, CRLF.
+abbrev pub IsChunked : List ℕ → List ℕ → Type 0
+IsChunked wire body =
+  (chunks : List (List ℕ × List ℕ)) × (zeros : List ℕ)
+    × (wire ≡ chunk_lines chunks ++ (zeros ++ (CR ∷ (LF ∷ (CR ∷ (LF ∷ []))))))
+    × Chunks chunks × IsChunkSize zeros 0 × (body ≡ chunk_data chunks)
+
+-- The body's bytes on the wire and the body they give, as `Framed` frames them
+-- (section 6.3), at most `limit` bytes of body: none, exactly the Content-Length, or
+-- chunked.
+abbrev pub IsBody : ℕ → parse-Framing → List ℕ → List ℕ → Type 0
+IsBody limit types.None wire body = (wire ≡ []) × (body ≡ [])
+IsBody limit (Length n) wire body = (wire ≡ body) × (length body ≡ n) × (n ≤ limit)
+IsBody limit Chunked wire body = IsChunked wire body × (length body ≤ limit)
+
+-- `HTTP-message = start-line CRLF *( field-line CRLF ) CRLF [ message-body ]`
+-- (section 2.1) for a request: the bytes `wire` are one request, `req`, within the
+-- head limits `lim` and the body limit `limit`.
+abbrev pub IsRequest : parse-Limits → ℕ → List ℕ → parse-Request → Type 0
+IsRequest lim limit wire req =
+  (hw : List ℕ) × (bw : List ℕ) × (h : parse-Head) × (body : List ℕ)
+    × (wire ≡ hw ++ bw) × IsHead lim hw h × IsBody limit h.framing bw body
+    × (req ≡ record { head = h; body = body })

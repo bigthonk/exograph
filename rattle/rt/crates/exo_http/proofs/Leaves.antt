@@ -529,10 +529,11 @@ framing_complete fields Http10 Chunked fr = absurd (grind only fr.0)
 
 -- ---- Chunk size
 
--- A hex number holds no `;`, so no chunk extension.
-hex_miss : (a : ℕ) (l : List ℕ) (n : ℕ) → hex_acc a l ≡ Some n → find_byte l 59 ≡ None
-hex_miss a [] n _ = refl
-hex_miss a (b ∷ bs) n h =
+-- A hex number holds no byte that is not a hex digit: no `;`, so no chunk extension,
+-- and no CR or LF.
+pub hex_miss : (a : ℕ) (l : List ℕ) (n c : ℕ) → hex_value c ≡ None → hex_acc a l ≡ Some n → find_byte l c ≡ None
+hex_miss a [] n c nc _ = refl
+hex_miss a (b ∷ bs) n c nc h =
   on_opt (hex_value b)
     (λ hn. absurd (grind only (sym (hex_acc_none a b bs hn) ∙ h)))
     (λ d hd.
@@ -540,14 +541,14 @@ hex_miss a (b ∷ bs) n h =
         (λ over. absurd (grind only (sym (hex_acc_over a b d bs hd (grind only over)) ∙ h)))
         (λ ok.
           let tail : hex_acc (a * 16 + d) bs ≡ Some n = sym (hex_acc_step a b d bs hd (grind only ok)) ∙ h in
-          let differs : eqb b 59 ≡ false =
-            by_bool (eqb b 59)
+          let differs : eqb b c ≡ false =
+            by_bool (eqb b c)
               (λ same.
-                let is : b ≡ 59 = grind only same in
-                let none : hex_value b ≡ None = ap hex_value is in
+                let is : b ≡ c = grind only same in
+                let none : hex_value b ≡ None = ap hex_value is ∙ nc in
                 absurd (grind only (sym hd ∙ none)))
               (λ no. no) in
-          find_cons b bs 59 ∙ rw differs (rw (hex_miss (a * 16 + d) bs n tail) refl)))
+          find_cons b bs c ∙ rw differs (rw (hex_miss (a * 16 + d) bs n c nc tail) refl)))
 
 -- What `chunk_size` reads is a chunk-size of the grammar, and its value.
 pub chunk_size_sound : (line : List ℕ) (n : ℕ) → chunk_size_t line ≡ Ok n → IsChunkSize line n
@@ -577,4 +578,4 @@ pub chunk_size_complete : (line : List ℕ) (n : ℕ) → IsChunkSize line n →
 unfolding chunk_size_t chunk_size has_byte
 chunk_size_complete line n cs =
   let fine : (eqb (length line) 0 || ltb 16 (length line)) ≡ false = grind only (cs.0, cs.1) in
-  rw (hex_miss 0 line n cs.2, fine, cs.2) refl
+  rw (hex_miss 0 line n 59 refl cs.2, fine, cs.2) refl
