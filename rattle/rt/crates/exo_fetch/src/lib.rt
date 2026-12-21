@@ -31,6 +31,7 @@ mod connect;
 mod layout;
 mod refs;
 mod repack;
+mod seal;
 
 #[cfg(test)]
 mod tests;
@@ -44,6 +45,7 @@ pub use names::{is_oid, is_safe_ref_name, keeps, needs_own_refspec};
 pub use refs::{write_head, write_refs};
 pub use repack::{merge_count, merge_small_packs};
 pub use text::packed_refs_text;
+pub use seal::is_sealed;
 
 use exo_git_rt::{Kind, Oid, Repo};
 use exo_pack_rt::{Indexed, PackError, index_pack};
@@ -331,6 +333,15 @@ fn peel(repo: &mut Repo, oid: &Oid) -> Result<Option<Oid>> {
     }
 }
 
+/// The error for a pack whose trailer is not the SHA-1 of its contents: `exo_pack_rt`'s
+/// text, which `index_pack` gives first.
+#[total]
+fn unsealed() -> Error {
+    Error::Pack(PackError::Corrupt(String::from(
+        "its checksum does not match its contents",
+    )))
+}
+
 #[total]
 fn missing_object(id: &Oid) -> Error {
     Error::Refused(format!(
@@ -416,6 +427,10 @@ fn fetch_objects<C: Connector + Drop>(
         Ok(i) => i,
         Err(e) => return Err(Error::Pack(e)),
     };
+    // `index_pack` checked the trailer, but its contract does not say so.
+    if !is_sealed(&pack) {
+        return Err(unsealed());
+    }
     let written = write_pack(git_dir, &pack, &indexed, options.max_pack_bytes)?;
     drop(pack);
     let checked = match repo.refresh() {
@@ -538,7 +553,8 @@ fn haves(repo: &mut Repo) -> Result<Vec<String>>
 /// Writes `pack` and its index into `objects/pack/` under git's names, each through a
 /// new temporary file renamed into place, the index last (readers look for it). A pack
 /// already there is left as it is. Returns the paths written, if any. Never writes a
-/// pack over `max_pack_bytes`.
+/// pack over `max_pack_bytes`, nor one whose trailer is not the SHA-1 of its contents
+/// ([`is_sealed`]).
 #[unconfined]
 #[partial]
 fn write_pack(
@@ -548,6 +564,7 @@ fn write_pack(
     max_pack_bytes: u64,
 ) -> Result<Option<(PathBuf, PathBuf)>>
     requires { length pack.now ≤ max_pack_bytes }
+    requires sealed { specs.Sealed pack.now }
 {
     let dir = git_dir.join("objects").join("pack");
     let name = indexed.name();

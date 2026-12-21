@@ -9,12 +9,13 @@ from Rattle.exo_fetch_rt.crate.given use
     choose-prefixes-given,
     text-packed_refs_text-given,
     layout-head_is_sound-given, layout-space_before-given, layout-is_clone_leftover-given,
-    repack-merge_count-given, peel_all-given, haves-given, to_listed-given
+    repack-merge_count-given, peel_all-given, haves-given, to_listed-given,
+    connect-position-given, connect-check-given
 from Rattle.exo_fetch_rt.specs use
     all_hex, all_digits, all_sound, clone_leftover, has_name, is_oid, is_tracked, lock_part,
     packed_lines, packed_text, prefixes_of, same, scan,
     starts_with, wanted, sum, id_of, heads, heads_of, fit, name_cmp, ordered, listed_of,
-    heads_prefix, tags_prefix, notes_prefix
+    heads_prefix, tags_prefix, notes_prefix, Pending
 from native.List use take, drop
 from std.List use map
 from Rattle.std.contracts use string-String-read-Hidden
@@ -157,4 +158,27 @@ haves g = record {
 abbrev pub to_listed {𝓁} : to_listed-given {𝓁, _}
 to_listed = record {
   loop-r = λ now. now.native ++ listed_of now.r-iterator ≡ listed_of now.listed.now;
+}
+
+abbrev pub connect-position {𝓁} : connect-position-given {𝓁, _}
+connect-position = record {
+  loop-lo = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.entries.now);
+  loop-lo-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub connect-check {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (g : _) → connect-check-given {𝓁, _} g
+connect-check g = record {
+  loop-i = λ now.
+      (length now.queued ≡ now.i) × (length now.done ≡ now.i) × (now.i ≤ now.n)
+    × (now.n ≡ length now.entries.now)
+    × ((j : ℕ) → get_elem? now.queued j ≡ Some true → ⊥);
+  loop-w = λ now.
+      Pending now.queued now.done now.stack
+    × (length now.queued ≡ length now.entries.now) × (length now.done ≡ length now.queued);
+  walk = λ now.
+      Pending now.queued now.done now.stack
+    × (length now.queued ≡ length now.entries.now) × (length now.done ≡ length now.queued);
+  loop-link = λ now.
+      Pending now.queued now.done now.stack
+    × (length now.queued ≡ length now.entries.now) × (length now.done ≡ length now.queued);
 }

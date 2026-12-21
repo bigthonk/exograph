@@ -1,0 +1,19 @@
+//! A pack's trailer: the last 20 bytes of a pack are the SHA-1 of the bytes before
+//! them. `exo_pack_rt` checks it while indexing, but its contract does not say so; this
+//! check, on `exo_hash_rt::sha1`'s contract, is what `write_pack` requires.
+
+use crate::names::same;
+
+/// Whether `pack` ends with the SHA-1 of the bytes before its last 20.
+#[total]
+pub fn is_sealed(pack: &[u8]) -> bool
+    ensures sealed { result ≡ true → specs.Sealed pack.now }
+    ensures complete { specs.Sealed pack.now → result ≡ true }
+{
+    if pack.len() < 20 {
+        return false;
+    }
+    let body = pack.len() - 20;
+    let sum = exo_hash_rt::sha1(&pack[..body]);
+    same(&sum, &pack[body..])
+}
