@@ -65,6 +65,7 @@ fn new_implicit(dotted: bool, inline: bool, key: &Key) -> Entry
 /// table that is not inline, or into the last table of an array of tables.
 fn descend_path<'t>(table: &'t mut Table, path: &[Key], dotted: bool) -> Result<&'t mut Table, TomlError>
     ensures here { (r : _) → result ≡ Ok r → path.now ≡ [] → (r.old ≡ table.old) × (table.new ≡ r.new) }
+    ensures accepts { path.now ≡ [] → (r : _) × (result ≡ Ok r) }
     ensures shape {
         (p : ℕ) (r : _) → result ≡ Ok r → p + length path.now ≤ 159 → specs.TableShape p table.old
         → specs.TableShape (p + length path.now) r.old
@@ -303,6 +304,13 @@ impl<'a> Builder<'a> {
               → result ≡ Ok r → last.new ≡ Some key
               → (key.text ≡ specs.slice_of self.now.input.now event.span.start event.span.end) × (path.new ≡ path.old)
         }
+        ensures accepts {
+            (event : _) → current.old ≡ Some event → event.encoding ≡ types.events-Encoding.Bare
+              → specs.Ascii self.now.input.now → specs.SpanIn self.now.input.now event.span
+              → 0 < length (specs.slice_of self.now.input.now event.span.start event.span.end)
+              → specs.AllBytes specs.bare_byte (specs.slice_of self.now.input.now event.span.start event.span.end)
+              → (r : _) × (result ≡ Ok r)
+        }
     {
         let event = match current.take() {
             Some(event) => event,
@@ -335,6 +343,15 @@ impl<'a> Builder<'a> {
               → result ≡ Ok pair
               → (pair.0 ≡ []) × (pair.1.text ≡ specs.slice_of self.old.input.now first.span.start first.span.end)
                 × (self.new.at ≡ self.old.at) × (self.new.input ≡ self.old.input)
+        }
+        ensures accepts {
+            first.encoding ≡ types.events-Encoding.Bare
+              → specs.Ascii self.old.input.now → specs.SpanIn self.old.input.now first.span
+              → specs.kind_at self.old.events.now self.old.at ≡ Some types.events-EventKind.Whitespace
+              → specs.kind_at self.old.events.now (self.old.at + 1) ≡ Some types.events-EventKind.KeyValSep
+              → 0 < length (specs.slice_of self.old.input.now first.span.start first.span.end)
+              → specs.AllBytes specs.bare_byte (specs.slice_of self.old.input.now first.span.start first.span.end)
+              → (pair : _) × (result ≡ Ok pair)
         }
     {
         self.keys_closed();
@@ -409,6 +426,13 @@ impl<'a> Builder<'a> {
               → specs.Ascii self.now.input.now → specs.SpanIn self.now.input.now event.span
               → result ≡ Ok item → specs.item_string item ≡ Some (specs.literal_text self.now.input.now event.span)
         }
+        ensures accepts {
+            (text : _) → event.encoding ≡ types.events-Encoding.LiteralString
+              → specs.Ascii self.now.input.now → specs.SpanIn self.now.input.now event.span
+              → specs.slice_of self.now.input.now event.span.start event.span.end ≡ 39 ∷ (text ++ (39 ∷ []))
+              → specs.AllBytes specs.text_byte text
+              → (item : _) × (result ≡ Ok item)
+        }
     {
         let value = decode_scalar(self.raw(event.span), event.encoding, event.span.start)?;
         Ok(Item {
@@ -438,6 +462,14 @@ impl<'a> Builder<'a> {
               → result ≡ Ok item
               → (specs.item_string item ≡ Some (specs.literal_text self.old.input.now event.span))
                 × (self.new.at ≡ self.old.at + 1) × (self.new.input ≡ self.old.input)
+        }
+        ensures accepts {
+            (event text : _) → specs.nth_event self.old.events.now self.old.at ≡ Some event
+              → event.kind ≡ types.events-EventKind.Scalar → event.encoding ≡ types.events-Encoding.LiteralString
+              → specs.Ascii self.old.input.now → specs.SpanIn self.old.input.now event.span
+              → specs.slice_of self.old.input.now event.span.start event.span.end ≡ 39 ∷ (text ++ (39 ∷ []))
+              → specs.AllBytes specs.text_byte text
+              → (item : _) × (result ≡ Ok item)
         }
     {
         if let Some(event) = self.next() {
@@ -577,6 +609,24 @@ impl<'a> Builder<'a> {
                     ≡ specs.find_text sought (specs.slice_of self.old.input.now first.span.start first.span.end)
                         (specs.literal_text self.old.input.now span) (specs.table_find sought table.old))
         }
+        ensures accepts {
+            (span text : _) → first.encoding ≡ types.events-Encoding.Bare
+              → specs.Ascii self.old.input.now → specs.SpanIn self.old.input.now first.span
+              → specs.RestOfLine self.old.events.now self.old.at self.old.input.now span
+              → 0 < length (specs.slice_of self.old.input.now first.span.start first.span.end)
+              → specs.AllBytes specs.bare_byte (specs.slice_of self.old.input.now first.span.start first.span.end)
+              → specs.slice_of self.old.input.now span.start span.end ≡ 39 ∷ (text ++ (39 ∷ []))
+              → specs.AllBytes specs.text_byte text
+              → specs.table_find (specs.slice_of self.old.input.now first.span.start first.span.end) table.old ≡ None
+              → (r : _) × (result ≡ Ok r)
+        }
+        ensures fresh {
+            (span r : _) → first.encoding ≡ types.events-Encoding.Bare
+              → specs.Ascii self.old.input.now → specs.SpanIn self.old.input.now first.span
+              → specs.RestOfLine self.old.events.now self.old.at self.old.input.now span
+              → result ≡ Ok r
+              → specs.table_find (specs.slice_of self.old.input.now first.span.start first.span.end) table.old ≡ None
+        }
     {
         let (path, key) = self.on_key(first)?;
         if self.kind_ahead(0) == Some(EventKind::Whitespace) {
@@ -610,6 +660,16 @@ impl<'a> Builder<'a> {
             (lines : _) (root : _) → specs.FlatOk lines → self.old.input.now ≡ specs.render lines
               → self.old.at ≡ 0 → self.old.events.now ≡ specs.flat_events lines 0
               → result ≡ Ok root → specs.FlatTable lines root
+        }
+        ensures accepts {
+            (lines : _) → specs.FlatOk lines → specs.KeysDistinct lines → self.old.input.now ≡ specs.render lines
+              → self.old.at ≡ 0 → self.old.events.now ≡ specs.flat_events lines 0
+              → (root : _) × (result ≡ Ok root)
+        }
+        ensures distinct {
+            (lines : _) (root : _) → specs.FlatOk lines → self.old.input.now ≡ specs.render lines
+              → self.old.at ≡ 0 → self.old.events.now ≡ specs.flat_events lines 0
+              → result ≡ Ok root → specs.KeysDistinct lines
         }
     {
         let mut root = Table::default();
@@ -726,6 +786,7 @@ fn finish_table(
     current_header: &mut Option<Header>,
 ) -> Result<(), TomlError>
     ensures root_lines { current_header.old ≡ None → result ≡ Ok tt → root.new ≡ current_table.old }
+    ensures accepts { current_header.old ≡ None → result ≡ Ok tt }
     ensures shape {
         result ≡ Ok tt → specs.TableShape 0 root.old → specs.header_level current_header.old ≤ 80
         → specs.TableShape (specs.header_level current_header.old) current_table.old
@@ -790,6 +851,8 @@ fn capture_key_value(table: &mut Table, path: &[Key], key: Key, item: Item) -> R
         (h : ℕ) → result ≡ Ok tt → h ≤ 80 → length path.now < 80 → specs.TableShape h table.old
         → specs.ItemWritten specs.value_limit item → specs.TableShape h table.new
     }
+    ensures accepts { path.now ≡ [] → specs.table_find key.text table.old ≡ None → result ≡ Ok tt }
+    ensures fresh { path.now ≡ [] → result ≡ Ok tt → specs.table_find key.text table.old ≡ None }
 {
     let dotted = !path.is_empty();
     let parent = descend_path(table, path, dotted)?;
@@ -874,6 +937,14 @@ pub(crate) fn table_within(table: &Table, limit: usize) -> bool
 pub fn parse(input: &str) -> Result<Table, TomlError>
     ensures depth { (table : _) → result ≡ Ok table → specs.TableWithin specs.table_depth_limit table }
     ensures parses { (table : _) → result ≡ Ok table → specs.Parses input.now table }
+    ensures accepts {
+        (lines : _) → specs.FlatOk lines → specs.KeysDistinct lines → input.now ≡ specs.render lines
+          → (table : _) × (result ≡ Ok table)
+    }
+    ensures distinct {
+        (lines : _) (table : _) → specs.FlatOk lines → input.now ≡ specs.render lines → result ≡ Ok table
+          → specs.KeysDistinct lines
+    }
 {
     let tokens = lex(input);
     parse_tokens(input, &tokens)
@@ -885,6 +956,14 @@ fn parse_tokens(input: &str, tokens: &[Token]) -> Result<Table, TomlError>
     ensures depth { (table : _) → result ≡ Ok table → specs.TableWithin specs.table_depth_limit table }
     ensures flat {
         (table : _) → specs.Lexes input.now tokens.now → result ≡ Ok table → specs.Parses input.now table
+    }
+    ensures accepts {
+        (lines : _) → specs.FlatOk lines → specs.KeysDistinct lines → input.now ≡ specs.render lines
+          → tokens.now ≡ specs.flat_tokens lines 0 → (table : _) × (result ≡ Ok table)
+    }
+    ensures distinct {
+        (lines : _) (table : _) → specs.FlatOk lines → input.now ≡ specs.render lines
+          → tokens.now ≡ specs.flat_tokens lines 0 → result ≡ Ok table → specs.KeysDistinct lines
     }
 {
     let events = parse_events(input, tokens)?;

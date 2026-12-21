@@ -54,6 +54,7 @@ pub mod Keys
 pub mod Flat
 pub mod Tokens
 pub mod Lex
+pub mod Accept
 pub mod Nest
 pub mod Read
 pub from Rattle.exo_config_rt.crate.proofs.Digits use
@@ -66,6 +67,30 @@ pub from Rattle.exo_config_rt.crate.proofs.Flat use
     document-impl-Builder-a-document-returns-clause-flat,
     document-impl-Builder-a-document-loop-self-preserved,
     strings-slice-returns-clause-sliced
+pub from Rattle.exo_config_rt.crate.proofs.Accept use
+    document-impl-Builder-a-document-returns-in_err-header-clause-accepts,
+    document-impl-Builder-a-document-returns-in_err-start_table-clause-accepts,
+    document-impl-Builder-a-document-returns-in_err-key_value-clause-accepts,
+    document-impl-Builder-a-document-returns-clause-distinct,
+    strings-decode_unquoted_key-returns-then-not-is_unquoted_char-clause-accepts,
+    strings-decode_literal_string-returns-then-not-is_literal_char-clause-accepts,
+    strings-between-returns-then-not-ends_with-clause-accepts,
+    document-impl-Builder-a-on_scalar-returns-in_err-value-clause-accepts,
+    document-capture_key_value-returns-then-contains_key-clause-accepts,
+    document-capture_key_value-returns-clause-fresh,
+    events-impl-Parser-a-newline-returns-then-lone_cr-clause-accepts,
+    events-impl-Parser-a-document-loop-self-init, events-impl-Parser-a-document-loop-self-preserved,
+    events-impl-Parser-a-document-returns-in_err-on_table-clause-accepts,
+    events-impl-Parser-a-document-returns-in-RightSquare-clause-accepts,
+    events-impl-Parser-a-document-returns-in_err-simple_key-2-clause-accepts,
+    events-impl-Parser-a-document-returns-in_err-key_value_from-clause-accepts,
+    events-impl-Parser-a-document-returns-in_err-simple_key-3-clause-accepts,
+    events-impl-Parser-a-document-returns-in_err-rest_of_expression-2-clause-accepts,
+    events-impl-Parser-a-document-returns-in_err-newline-clause-accepts,
+    events-impl-Parser-a-document-returns-in_err-on_comment-clause-accepts,
+    events-impl-Parser-a-document-returns-in-Comma-clause-accepts,
+    events-impl-Parser-a-document-returns-in_err-simple_key-clause-accepts,
+    events-impl-Parser-a-document-returns-in_err-rest_of_expression-clause-accepts
 pub from Rattle.exo_config_rt.crate.proofs.Lex use
     lexer-starts_with-returns-clause-prefix,
     lexer-literal_string_end-returns-then-bytes-eq39-clause-closed,
@@ -80,7 +105,6 @@ pub from Rattle.exo_config_rt.crate.proofs.Tokens use
     events-impl-Parser-a-next-returns-clause-ended, events-impl-Parser-a-next_if-returns-clause-taken_space,
     events-impl-Parser-a-next_if-returns-clause-taken_equals,
     events-impl-Parser-a-key_value_from-returns-clause-flat, events-impl-Parser-a-rest_of_expression-returns-clause-flat,
-    events-impl-Parser-a-document-loop-self-init, events-impl-Parser-a-document-loop-self-preserved,
     events-impl-Parser-a-document-returns-clause-flat
 pub from Rattle.exo_config_rt.crate.proofs.Keys use
     document-impl-Builder-a-more_key-returns-clause-dot_next, document-impl-Builder-a-on_key-loop-self-preserved,

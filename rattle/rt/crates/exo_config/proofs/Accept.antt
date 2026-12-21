@@ -1,0 +1,640 @@
+-- The subset of TOML that `Parses` names (specs/Lib.antt): its lines are read, not
+-- refused, when their keys differ.
+from Rattle.core.specs.Lemmas.Auto use auto
+from RattleGenerated.Prelude use ThisTarget
+mod Accept {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.exo_config_rt.crate.needs use
+    events-impl-Parser-a-newline-returns-then-lone_cr-clause-accepts-goal,
+    document-impl-Builder-a-document-returns-in_err-header-clause-accepts-goal,
+    document-impl-Builder-a-document-returns-in_err-start_table-clause-accepts-goal,
+    document-impl-Builder-a-document-returns-in_err-key_value-clause-accepts-goal,
+    document-impl-Builder-a-document-returns-clause-distinct-goal,
+    strings-decode_unquoted_key-returns-then-not-is_unquoted_char-clause-accepts-goal,
+    strings-decode_literal_string-returns-then-not-is_literal_char-clause-accepts-goal,
+    strings-between-returns-then-not-ends_with-clause-accepts-goal,
+    document-impl-Builder-a-on_scalar-returns-in_err-value-clause-accepts-goal,
+    document-capture_key_value-returns-then-contains_key-clause-accepts-goal,
+    document-capture_key_value-returns-clause-fresh-goal,
+    events-impl-Parser-a-document-loop-self-init-goal,
+    events-impl-Parser-a-document-loop-self-preserved-goal,
+    events-impl-Parser-a-document-returns-in_err-on_table-clause-accepts-goal,
+    events-impl-Parser-a-document-returns-in-RightSquare-clause-accepts-goal,
+    events-impl-Parser-a-document-returns-in_err-simple_key-2-clause-accepts-goal,
+    events-impl-Parser-a-document-returns-in_err-key_value_from-clause-accepts-goal,
+    events-impl-Parser-a-document-returns-in_err-simple_key-3-clause-accepts-goal,
+    events-impl-Parser-a-document-returns-in_err-rest_of_expression-2-clause-accepts-goal,
+    events-impl-Parser-a-document-returns-in_err-newline-clause-accepts-goal,
+    events-impl-Parser-a-document-returns-in_err-on_comment-clause-accepts-goal,
+    events-impl-Parser-a-document-returns-in-Comma-clause-accepts-goal,
+    events-impl-Parser-a-document-returns-in_err-simple_key-clause-accepts-goal,
+    events-impl-Parser-a-document-returns-in_err-rest_of_expression-clause-accepts-goal
+from Rattle.exo_config_rt.types use lexer-Token, events-Event
+use Rattle.exo_config_rt.types as types
+from Rattle.exo_config_rt.specs use AllBytes, FlatLine, FlatOk, bare_byte, text_byte, render, render_line, line_length,
+    flat_tokens, line_tokens, token_at, flat_events, event_at
+from Rattle.exo_config_rt.crate.proofs.Flat use gets_some, gets_none, get_below, get_app_ge, get_app_lt, app_nil, len_app, take_all,
+    drop_app', ascii_slice, entries_round, key_line, kind_start, kind_end, exit_count, render_ascii, within
+from Rattle.exo_config_rt.crate.proofs.Tokens use start_kind, end_token, key_token, after_key, assemble
+from Rattle.exo_config_rt.crate.proofs.Lex use byte_after, lt_or_eq, line_bytes, all_at, ok_at
+from Rattle.exo_config_rt.specs use Ascii, EntryM, entry_text, slice_of, table_find, SpanIn, RestOfLine, found_text, KeysDistinct
+from Rattle.core.specs.Traits.Cmp use text_cmp
+from Rattle.std.specs.Collections.BTree use lookup
+from Rattle.core.specs.Text.Str.Pattern use EndsWith
+from RattleGenerated.Prelude use Bool, Option, false, inl, inr, true, ◌⊎◌
+from native.List use drop, get_elem?, length, take
+from std.Option use none, none-ne-some, some
+from std.List use List, [], ◌++◌, ◌∷◌
+from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
+from Rattle.core.specs.Lemmas.Text.Pattern use same_bytes
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- A line feed is not a lone carriage return
+
+-- The first byte of `xs[a..e]`.
+cut_first : (xs : List ℕ) (a e c : ℕ) (ys : List ℕ) → drop a (take e xs) ≡ c ∷ ys → get_elem? xs a ≡ some c
+cut_first xs zero zero c ys is = absurd (cc is)
+cut_first [] zero (suc _) c ys is = absurd (cc is)
+cut_first (x ∷ xs) zero (suc e) c ys is = let same : x ≡ c = cc is in ap some same
+cut_first xs (suc a) zero c ys is = absurd (cc is)
+cut_first [] (suc a) (suc e) c ys is = absurd (cc is)
+cut_first (x ∷ xs) (suc a) (suc e) c ys is = cut_first xs a e c ys is
+
+pub events-impl-Parser-a-newline-returns-then-lone_cr-clause-accepts : events-impl-Parser-a-newline-returns-then-lone_cr-clause-accepts-goal {𝓁}
+events-impl-Parser-a-newline-returns-then-lone_cr-clause-accepts known ten = elim known.match-get.branch [
+  | inl way ↦
+      let picked = gets_some {𝓁} known.get.result way.in-Some.field-0 known.get.ensures.value way.in-Some.is in
+      let part = way.in-Some.field-0.now in
+      let input = known.args.self.old.input.now in
+      let same : list_eq (λ x y. is_eq (nat_cmp x y)) part (13 ∷ []) ≡ true =
+          sym way.eq-lone_cr.ensures.value ∙ sym way.lone_cr-is ∙ known.if-lone_cr.is in
+      let equal : part ≡ 13 ∷ [] = (same_bytes part (13 ∷ [])).0 same in
+      let cut : drop known.args.span.start (take known.args.span.end input) ≡ 13 ∷ [] = sym picked ∙ equal in
+      let got = cut_first input known.args.span.start known.args.span.end 13 [] cut in
+      absurd (cc (sym ten ∙ got))
+  | inr way ↦ absurd (cc (sym known.if-lone_cr.is ∙ way.lone_cr-is))
+]
+
+-- ---- Where the lines' tokens and bytes are
+
+-- The byte of line `d`'s line feed.
+newline_byte : (lines : List FlatLine) (d : ℕ) (line : FlatLine) → get_elem? lines d ≡ some line
+    → get_elem? (render lines) (length (render (take d lines)) + length line.0 + length line.1 + 5) ≡ some 10
+newline_byte lines d (key, text) found =
+    let o = length (render (take d lines)) in
+    let r = render (drop (suc d) lines) in
+    let y = 32 ∷ (61 ∷ (32 ∷ (39 ∷ (text ++ (39 ∷ (10 ∷ r)))))) in
+    let j = suc (suc (suc (suc (1 + length text)))) in
+    let here = byte_after {𝓁} (render lines) (key ++ y) o (j + length key) (line_bytes {𝓁} lines d key text found) in
+    ap (get_elem? (render lines)) (let z : o + length key + length text + 5 ≡ o + (j + length key) = omega in z)
+      ∙ here ∙ get_app_ge {𝓁} key y j ∙ get_app_ge {𝓁} text (39 ∷ (10 ∷ r)) 1
+
+-- The token at the start of a line is its key, or the end after the last line.
+line_start : (lines : List FlatLine) (ts : List lexer-Token) (at : ℕ) (t : lexer-Token)
+    → ts ≡ flat_tokens lines 0 → (d : ℕ) → at ≡ 6 * d → d ≤ length lines → get_elem? ts at ≡ some t
+    → ((d < length lines) × (t.kind ≡ types.lexer-TokenKind.Atom)) ⊎ (t.kind ≡ types.lexer-TokenKind.Eof)
+line_start lines ts at t same d at_is le got =
+    let got' : get_elem? (flat_tokens lines 0) (6 * d) ≡ some t =
+        ap (λ xs. get_elem? xs (6 * d)) (sym same) ∙ ap (get_elem? ts) (sym at_is) ∙ got in
+    elim (lt_or_eq {𝓁} d (length lines) le) [
+      | inl small ↦ inl (small, start_kind {𝓁} lines d t small got')
+      | inr last ↦ inr (end_token {𝓁} lines t (subst (λ m. get_elem? (flat_tokens lines 0) (6 * m) ≡ some t) last got'))
+    ]
+
+-- ---- The event parser accepts the tokens of lines
+
+pub events-impl-Parser-a-document-loop-self-init : events-impl-Parser-a-document-loop-self-init-goal {𝓁}
+events-impl-Parser-a-document-loop-self-init known =
+    (omega, refl, λ h. h, λ h. h,
+     λ lines toks at0. (0, at0 ∙ (let z : 0 ≡ 6 * 0 = omega in z), omega, sym (app_nil {𝓁} known.args.self.old.events)),
+     λ lines ok toks at0 inp kd0. (refl, kd0))
+
+pub events-impl-Parser-a-document-loop-self-preserved : events-impl-Parser-a-document-loop-self-preserved-goal {𝓁}
+events-impl-Parser-a-document-loop-self-preserved known =
+    let inv = known.loop-self.invariant in
+    let s = known.loop-self.self in
+    let t = known.in-Some.field-0 in
+    let b = known.borrow-next.new in
+    let moved_at : b.at ≡ s.at + 1 = (known.next.ensures.some t known.in-Some.is).0 in
+    (grind (auto), grind (auto), grind (auto), grind (auto),
+     λ lines toks at0.
+      let f = inv.4 lines toks at0 in
+      let d = f.0 in
+      let tokens_now : s.tokens.now ≡ flat_tokens lines 0 = inv.1 ∙ toks in
+      let got : get_elem? (flat_tokens lines 0) (6 * d) ≡ some t =
+          ap (λ ts. get_elem? ts (6 * d)) (sym tokens_now) ∙ ap (get_elem? s.tokens.now) (sym f.1)
+            ∙ known.next.ensures.got t known.in-Some.is in
+      let goal : (d' : ℕ) × (known.match-kind.self.at ≡ 6 * d') × (d' ≤ length lines)
+          × (known.match-kind.self.events ≡ known.args.self.old.events ++ flat_events (take d' lines) 0) =
+        elim (lt_or_eq {𝓁} d (length lines) f.2) [
+        | inl small ↦
+            let kind = start_kind {𝓁} lines d t small got in
+            elim known.match-kind.branch [
+              | inl way ↦ absurd (cc (sym kind ∙ way.in-LeftSquare.is))
+              | inr (inl way) ↦ elim way.in-LiteralString.is [
+                  | inl c ↦ absurd (cc (sym kind ∙ c.is))
+                  | inr (inl c) ↦ absurd (cc (sym kind ∙ c.is))
+                  | inr (inr (inl c)) ↦ absurd (cc (sym kind ∙ c.is))
+                  | inr (inr (inr (inl c))) ↦ absurd (cc (sym kind ∙ c.is))
+                  | inr (inr (inr (inr c))) ↦
+                      let line = get_below {𝓁} lines d small in
+                      let k = way.borrow-simple_key.new in
+                      let key = key_token {𝓁} lines d line.0 t line.1 got in
+                      let enc : way.encoding_of.result ≡ types.events-Encoding.Bare = way.encoding_of.ensures.bare kind in
+                      let kept = way.simple_key.ensures.kept in
+                      let k_tokens : k.tokens.now ≡ flat_tokens lines 0 = kept.1 ∙ known.next.ensures.kept ∙ tokens_now in
+                      let k_at : k.at ≡ 6 * d + 1 = kept.0 ∙ moved_at ∙ ap (λ x. x + 1) f.1 in
+                      let rest = way.rest_of_expression.ensures.flat _ _ _ _ _ way.in_ok-rest_of_expression.field-0
+                          (after_key {𝓁} lines d line.0 line.1 k.tokens.now k.at k_tokens k_at)
+                          way.in_ok-rest_of_expression.is in
+                      let sk_is = ap (λ c. event_at types.events-EventKind.SimpleKey c t.span.start t.span.end) enc
+                          ∙ ap (λ x. event_at types.events-EventKind.SimpleKey types.events-Encoding.Bare x.span.start x.span.end) key in
+                      let events = assemble {𝓁} lines d line.0 line.1 known.args.self.old.events b.events k.events _
+                          (known.next.ensures.same_events ∙ f.3)
+                          (way.simple_key.ensures.pushed way.in_ok-simple_key.field-0 way.in_ok-simple_key.is)
+                          sk_is in
+                      (suc d,
+                       ap (λ x. x.at) way.self-is ∙ rest.1 ∙ ap (λ x. x + 5) k_at ∙ (let z : (6 * d + 1) + 5 ≡ 6 * suc d = omega in z),
+                       omega,
+                       ap (λ x. x.events) way.self-is ∙ rest.0 ∙ events)
+                ]
+              | inr (inr (inl way)) ↦ absurd (cc (sym kind ∙ way.in-Equals.is))
+              | inr (inr (inr (inl way))) ↦ absurd (cc (sym kind ∙ way.in-Dot.is))
+              | inr (inr (inr (inr (inl way)))) ↦ absurd (cc (sym kind ∙ way.in-Whitespace.is))
+              | inr (inr (inr (inr (inr (inl way))))) ↦ absurd (cc (sym kind ∙ way.in-Newline.is))
+              | inr (inr (inr (inr (inr (inr way))))) ↦ absurd (cc (sym kind ∙ way.in-Comment.is))
+            ]
+        | inr last ↦
+            let kind = end_token {𝓁} lines t (subst (λ m. get_elem? (flat_tokens lines 0) (6 * m) ≡ some t) last got) in
+            absurd (elim known.match-kind.branch [
+              | inl way ↦ cc (sym kind ∙ way.in-LeftSquare.is)
+              | inr (inl way) ↦ elim way.in-LiteralString.is [
+                  | inl c ↦ cc (sym kind ∙ c.is)
+                  | inr (inl c) ↦ cc (sym kind ∙ c.is)
+                  | inr (inr (inl c)) ↦ cc (sym kind ∙ c.is)
+                  | inr (inr (inr (inl c))) ↦ cc (sym kind ∙ c.is)
+                  | inr (inr (inr (inr c))) ↦ cc (sym kind ∙ c.is)
+                ]
+              | inr (inr (inl way)) ↦ cc (sym kind ∙ way.in-Equals.is)
+              | inr (inr (inr (inl way))) ↦ cc (sym kind ∙ way.in-Dot.is)
+              | inr (inr (inr (inr (inl way)))) ↦ cc (sym kind ∙ way.in-Whitespace.is)
+              | inr (inr (inr (inr (inr (inl way))))) ↦ cc (sym kind ∙ way.in-Newline.is)
+              | inr (inr (inr (inr (inr (inr way))))) ↦ cc (sym kind ∙ way.in-Comment.is)
+            ])
+        ] in
+      goal,
+     λ lines ok toks at0 inp kd0.
+      let f = inv.4 lines toks at0 in
+      let g = inv.5 lines ok toks at0 inp kd0 in
+      let d = f.0 in
+      let tokens_now : s.tokens.now ≡ flat_tokens lines 0 = inv.1 ∙ toks in
+      let got : get_elem? (flat_tokens lines 0) (6 * d) ≡ some t =
+          ap (λ ts. get_elem? ts (6 * d)) (sym tokens_now) ∙ ap (get_elem? s.tokens.now) (sym f.1)
+            ∙ known.next.ensures.got t known.in-Some.is in
+      let goal : (known.match-kind.self.input ≡ known.args.self.old.input) × (known.match-kind.self.key_depth ≡ 0) =
+        elim (lt_or_eq {𝓁} d (length lines) f.2) [
+        | inl small ↦
+            let kind = start_kind {𝓁} lines d t small got in
+            elim known.match-kind.branch [
+              | inl way ↦ absurd (cc (sym kind ∙ way.in-LeftSquare.is))
+              | inr (inl way) ↦ elim way.in-LiteralString.is [
+                  | inl c ↦ absurd (cc (sym kind ∙ c.is))
+                  | inr (inl c) ↦ absurd (cc (sym kind ∙ c.is))
+                  | inr (inr (inl c)) ↦ absurd (cc (sym kind ∙ c.is))
+                  | inr (inr (inr (inl c))) ↦ absurd (cc (sym kind ∙ c.is))
+                  | inr (inr (inr (inr c))) ↦
+                      let line = get_below {𝓁} lines d small in
+                      let k = way.borrow-simple_key.new in
+                      let kept = way.simple_key.ensures.kept in
+                      let k_tokens : k.tokens.now ≡ flat_tokens lines 0 = kept.1 ∙ known.next.ensures.kept ∙ tokens_now in
+                      let k_at : k.at ≡ 6 * d + 1 = kept.0 ∙ moved_at ∙ ap (λ x. x + 1) f.1 in
+                      let k_input : k.input ≡ known.args.self.old.input =
+                          way.simple_key.ensures.same ∙ known.next.ensures.same.0 ∙ g.0 in
+                      let p = length (render (take d lines)) in
+                      let nb : get_elem? k.input.now (p + length line.0.0 + length line.0.1 + 5) ≡ some 10 =
+                          ap (λ i. get_elem? i.now (p + length line.0.0 + length line.0.1 + 5)) k_input
+                            ∙ ap (λ bs. get_elem? bs (p + length line.0.0 + length line.0.1 + 5)) inp
+                            ∙ newline_byte lines d line.0 line.1 in
+                      let acc = way.rest_of_expression.ensures.accepts _ _ _ _ _
+                          (after_key {𝓁} lines d line.0 line.1 k.tokens.now k.at k_tokens k_at) nb in
+                      (ap (λ x. x.input) way.self-is ∙ acc.1 ∙ k_input, ap (λ x. x.key_depth) way.self-is ∙ acc.2)
+                ]
+              | inr (inr (inl way)) ↦ absurd (cc (sym kind ∙ way.in-Equals.is))
+              | inr (inr (inr (inl way))) ↦ absurd (cc (sym kind ∙ way.in-Dot.is))
+              | inr (inr (inr (inr (inl way)))) ↦ absurd (cc (sym kind ∙ way.in-Whitespace.is))
+              | inr (inr (inr (inr (inr (inl way))))) ↦ absurd (cc (sym kind ∙ way.in-Newline.is))
+              | inr (inr (inr (inr (inr (inr way))))) ↦ absurd (cc (sym kind ∙ way.in-Comment.is))
+            ]
+        | inr last ↦
+            let kind = end_token {𝓁} lines t (subst (λ m. get_elem? (flat_tokens lines 0) (6 * m) ≡ some t) last got) in
+            absurd (elim known.match-kind.branch [
+              | inl way ↦ cc (sym kind ∙ way.in-LeftSquare.is)
+              | inr (inl way) ↦ elim way.in-LiteralString.is [
+                  | inl c ↦ cc (sym kind ∙ c.is)
+                  | inr (inl c) ↦ cc (sym kind ∙ c.is)
+                  | inr (inr (inl c)) ↦ cc (sym kind ∙ c.is)
+                  | inr (inr (inr (inl c))) ↦ cc (sym kind ∙ c.is)
+                  | inr (inr (inr (inr c))) ↦ cc (sym kind ∙ c.is)
+                ]
+              | inr (inr (inl way)) ↦ cc (sym kind ∙ way.in-Equals.is)
+              | inr (inr (inr (inl way))) ↦ cc (sym kind ∙ way.in-Dot.is)
+              | inr (inr (inr (inr (inl way)))) ↦ cc (sym kind ∙ way.in-Whitespace.is)
+              | inr (inr (inr (inr (inr (inl way))))) ↦ cc (sym kind ∙ way.in-Newline.is)
+              | inr (inr (inr (inr (inr (inr way))))) ↦ cc (sym kind ∙ way.in-Comment.is)
+            ])
+        ] in
+      goal)
+
+
+pub events-impl-Parser-a-document-returns-in_err-on_table-clause-accepts : events-impl-Parser-a-document-returns-in_err-on_table-clause-accepts-goal {𝓁}
+events-impl-Parser-a-document-returns-in_err-on_table-clause-accepts known lines ok toks at0 inp kd0 =
+    let inv = known.loop-self.invariant in
+    let s = known.loop-self.self in
+    let f = inv.4 lines toks at0 in
+    let t = known.in-Some.field-0 in
+    let k = line_start lines s.tokens.now s.at t (inv.1 ∙ toks) f.0 f.1 f.2 (known.next.ensures.got t known.in-Some.is) in
+    absurd (elim k [
+      | inl a ↦ cc (sym a.1 ∙ known.in-LeftSquare.is)
+      | inr e ↦ cc (sym e ∙ known.in-LeftSquare.is)
+    ])
+
+pub events-impl-Parser-a-document-returns-in-RightSquare-clause-accepts : events-impl-Parser-a-document-returns-in-RightSquare-clause-accepts-goal {𝓁}
+events-impl-Parser-a-document-returns-in-RightSquare-clause-accepts known lines ok toks at0 inp kd0 =
+    let inv = known.loop-self.invariant in
+    let s = known.loop-self.self in
+    let f = inv.4 lines toks at0 in
+    let t = known.in-Some.field-0 in
+    let k = line_start lines s.tokens.now s.at t (inv.1 ∙ toks) f.0 f.1 f.2 (known.next.ensures.got t known.in-Some.is) in
+    absurd (elim k [
+      | inl a ↦ cc (sym a.1 ∙ known.in-RightSquare.is)
+      | inr e ↦ cc (sym e ∙ known.in-RightSquare.is)
+    ])
+
+pub events-impl-Parser-a-document-returns-in_err-simple_key-2-clause-accepts : events-impl-Parser-a-document-returns-in_err-simple_key-2-clause-accepts-goal {𝓁}
+events-impl-Parser-a-document-returns-in_err-simple_key-2-clause-accepts known lines ok toks at0 inp kd0 =
+    let inv = known.loop-self.invariant in
+    let s = known.loop-self.self in
+    let f = inv.4 lines toks at0 in
+    let t = known.in-Some.field-0 in
+    let k = line_start lines s.tokens.now s.at t (inv.1 ∙ toks) f.0 f.1 f.2 (known.next.ensures.got t known.in-Some.is) in
+    absurd (elim k [
+      | inl a ↦ cc (sym a.1 ∙ known.in-Equals.is)
+      | inr e ↦ cc (sym e ∙ known.in-Equals.is)
+    ])
+
+pub events-impl-Parser-a-document-returns-in_err-key_value_from-clause-accepts : events-impl-Parser-a-document-returns-in_err-key_value_from-clause-accepts-goal {𝓁}
+events-impl-Parser-a-document-returns-in_err-key_value_from-clause-accepts known lines ok toks at0 inp kd0 =
+    let inv = known.loop-self.invariant in
+    let s = known.loop-self.self in
+    let f = inv.4 lines toks at0 in
+    let t = known.in-Some.field-0 in
+    let k = line_start lines s.tokens.now s.at t (inv.1 ∙ toks) f.0 f.1 f.2 (known.next.ensures.got t known.in-Some.is) in
+    absurd (elim k [
+      | inl a ↦ cc (sym a.1 ∙ known.in-Equals.is)
+      | inr e ↦ cc (sym e ∙ known.in-Equals.is)
+    ])
+
+pub events-impl-Parser-a-document-returns-in_err-simple_key-3-clause-accepts : events-impl-Parser-a-document-returns-in_err-simple_key-3-clause-accepts-goal {𝓁}
+events-impl-Parser-a-document-returns-in_err-simple_key-3-clause-accepts known lines ok toks at0 inp kd0 =
+    let inv = known.loop-self.invariant in
+    let s = known.loop-self.self in
+    let f = inv.4 lines toks at0 in
+    let t = known.in-Some.field-0 in
+    let k = line_start lines s.tokens.now s.at t (inv.1 ∙ toks) f.0 f.1 f.2 (known.next.ensures.got t known.in-Some.is) in
+    absurd (elim k [
+      | inl a ↦ cc (sym a.1 ∙ known.in-Dot.is)
+      | inr e ↦ cc (sym e ∙ known.in-Dot.is)
+    ])
+
+pub events-impl-Parser-a-document-returns-in_err-rest_of_expression-2-clause-accepts : events-impl-Parser-a-document-returns-in_err-rest_of_expression-2-clause-accepts-goal {𝓁}
+events-impl-Parser-a-document-returns-in_err-rest_of_expression-2-clause-accepts known lines ok toks at0 inp kd0 =
+    let inv = known.loop-self.invariant in
+    let s = known.loop-self.self in
+    let f = inv.4 lines toks at0 in
+    let t = known.in-Some.field-0 in
+    let k = line_start lines s.tokens.now s.at t (inv.1 ∙ toks) f.0 f.1 f.2 (known.next.ensures.got t known.in-Some.is) in
+    absurd (elim k [
+      | inl a ↦ cc (sym a.1 ∙ known.in-Dot.is)
+      | inr e ↦ cc (sym e ∙ known.in-Dot.is)
+    ])
+
+pub events-impl-Parser-a-document-returns-in_err-newline-clause-accepts : events-impl-Parser-a-document-returns-in_err-newline-clause-accepts-goal {𝓁}
+events-impl-Parser-a-document-returns-in_err-newline-clause-accepts known lines ok toks at0 inp kd0 =
+    let inv = known.loop-self.invariant in
+    let s = known.loop-self.self in
+    let f = inv.4 lines toks at0 in
+    let t = known.in-Some.field-0 in
+    let k = line_start lines s.tokens.now s.at t (inv.1 ∙ toks) f.0 f.1 f.2 (known.next.ensures.got t known.in-Some.is) in
+    absurd (elim k [
+      | inl a ↦ cc (sym a.1 ∙ known.in-Newline.is)
+      | inr e ↦ cc (sym e ∙ known.in-Newline.is)
+    ])
+
+pub events-impl-Parser-a-document-returns-in_err-on_comment-clause-accepts : events-impl-Parser-a-document-returns-in_err-on_comment-clause-accepts-goal {𝓁}
+events-impl-Parser-a-document-returns-in_err-on_comment-clause-accepts known lines ok toks at0 inp kd0 =
+    let inv = known.loop-self.invariant in
+    let s = known.loop-self.self in
+    let f = inv.4 lines toks at0 in
+    let t = known.in-Some.field-0 in
+    let k = line_start lines s.tokens.now s.at t (inv.1 ∙ toks) f.0 f.1 f.2 (known.next.ensures.got t known.in-Some.is) in
+    absurd (elim k [
+      | inl a ↦ cc (sym a.1 ∙ known.in-Comment.is)
+      | inr e ↦ cc (sym e ∙ known.in-Comment.is)
+    ])
+
+pub events-impl-Parser-a-document-returns-in-Comma-clause-accepts : events-impl-Parser-a-document-returns-in-Comma-clause-accepts-goal {𝓁}
+events-impl-Parser-a-document-returns-in-Comma-clause-accepts known lines ok toks at0 inp kd0 =
+    let inv = known.loop-self.invariant in
+    let s = known.loop-self.self in
+    let f = inv.4 lines toks at0 in
+    let t = known.in-Some.field-0 in
+    let k = line_start lines s.tokens.now s.at t (inv.1 ∙ toks) f.0 f.1 f.2 (known.next.ensures.got t known.in-Some.is) in
+    absurd (elim known.in-Comma.is [
+      | inl c ↦ elim k [ | inl a ↦ cc (sym a.1 ∙ c.is) | inr e ↦ cc (sym e ∙ c.is) ]
+      | inr (inl c) ↦ elim k [ | inl a ↦ cc (sym a.1 ∙ c.is) | inr e ↦ cc (sym e ∙ c.is) ]
+      | inr (inr c) ↦ elim k [ | inl a ↦ cc (sym a.1 ∙ c.is) | inr e ↦ cc (sym e ∙ c.is) ]
+    ])
+
+pub events-impl-Parser-a-document-returns-in_err-simple_key-clause-accepts : events-impl-Parser-a-document-returns-in_err-simple_key-clause-accepts-goal {𝓁}
+events-impl-Parser-a-document-returns-in_err-simple_key-clause-accepts known lines ok toks at0 inp kd0 =
+    let inv = known.loop-self.invariant in
+    let s = known.loop-self.self in
+    let f = inv.4 lines toks at0 in
+    let t = known.in-Some.field-0 in
+    let k = line_start lines s.tokens.now s.at t (inv.1 ∙ toks) f.0 f.1 f.2 (known.next.ensures.got t known.in-Some.is) in
+    elim k [
+      | inl a ↦
+          let kd : known.borrow-next.new.key_depth ≡ 0 = known.next.ensures.same.1 ∙ (inv.5 lines ok toks at0 inp kd0).1 in
+          absurd (cc (sym (known.simple_key.ensures.accepts kd) ∙ known.in_err-simple_key.is))
+      | inr e ↦ absurd (elim known.in-LiteralString.is [
+          | inl c ↦ cc (sym e ∙ c.is)
+          | inr (inl c) ↦ cc (sym e ∙ c.is)
+          | inr (inr (inl c)) ↦ cc (sym e ∙ c.is)
+          | inr (inr (inr (inl c))) ↦ cc (sym e ∙ c.is)
+          | inr (inr (inr (inr c))) ↦ cc (sym e ∙ c.is)
+        ])
+    ]
+
+pub events-impl-Parser-a-document-returns-in_err-rest_of_expression-clause-accepts : events-impl-Parser-a-document-returns-in_err-rest_of_expression-clause-accepts-goal {𝓁}
+events-impl-Parser-a-document-returns-in_err-rest_of_expression-clause-accepts known lines ok toks at0 inp kd0 =
+    let inv = known.loop-self.invariant in
+    let s = known.loop-self.self in
+    let f = inv.4 lines toks at0 in
+    let t = known.in-Some.field-0 in
+    let k = line_start lines s.tokens.now s.at t (inv.1 ∙ toks) f.0 f.1 f.2 (known.next.ensures.got t known.in-Some.is) in
+    let g = inv.5 lines ok toks at0 inp kd0 in
+    let tokens_now : s.tokens.now ≡ flat_tokens lines 0 = inv.1 ∙ toks in
+    let moved_at : known.borrow-next.new.at ≡ s.at + 1 = (known.next.ensures.some t known.in-Some.is).0 in
+    elim k [
+      | inl a ↦
+          let line = get_below {𝓁} lines f.0 a.0 in
+          let kk = known.borrow-simple_key.new in
+          let kept = known.simple_key.ensures.kept in
+          let k_tokens : kk.tokens.now ≡ flat_tokens lines 0 = kept.1 ∙ known.next.ensures.kept ∙ tokens_now in
+          let k_at : kk.at ≡ 6 * f.0 + 1 = kept.0 ∙ moved_at ∙ ap (λ x. x + 1) f.1 in
+          let k_input : kk.input ≡ known.args.self.old.input = known.simple_key.ensures.same ∙ known.next.ensures.same.0 ∙ g.0 in
+          let p = length (render (take f.0 lines)) in
+          let nb : get_elem? kk.input.now (p + length line.0.0 + length line.0.1 + 5) ≡ some 10 =
+              ap (λ i. get_elem? i.now (p + length line.0.0 + length line.0.1 + 5)) k_input
+                ∙ ap (λ bs. get_elem? bs (p + length line.0.0 + length line.0.1 + 5)) inp
+                ∙ newline_byte lines f.0 line.0 line.1 in
+          let acc = known.rest_of_expression.ensures.accepts _ _ _ _ _
+              (after_key {𝓁} lines f.0 line.0 line.1 kk.tokens.now kk.at k_tokens k_at) nb in
+          absurd (cc (sym acc.0 ∙ known.in_err-rest_of_expression.is))
+      | inr e ↦ absurd (elim known.in-LiteralString.is [
+          | inl c ↦ cc (sym e ∙ c.is)
+          | inr (inl c) ↦ cc (sym e ∙ c.is)
+          | inr (inr (inl c)) ↦ cc (sym e ∙ c.is)
+          | inr (inr (inr (inl c))) ↦ cc (sym e ∙ c.is)
+          | inr (inr (inr (inr c))) ↦ cc (sym e ∙ c.is)
+        ])
+    ]
+
+-- ---- Decoding a line's key and string
+
+pub strings-decode_unquoted_key-returns-then-not-is_unquoted_char-clause-accepts : strings-decode_unquoted_key-returns-then-not-is_unquoted_char-clause-accepts-goal {𝓁}
+strings-decode_unquoted_key-returns-then-not-is_unquoted_char-clause-accepts known nonempty all =
+    let same : known.as_bytes-bytes.result.now ≡ known.args.raw.now = known.as_bytes-bytes.ensures.same in
+    let bare = all_at {𝓁} bare_byte known.args.raw.now known.loop-i.i known.element-bytes.value all
+        (ap (λ b. get_elem? b known.loop-i.i) (sym same) ∙ known.element-bytes.is) in
+    absurd (cc (sym (known.is_unquoted_char.ensures.bare bare) ∙ known.if-not-is_unquoted_char.is))
+
+-- A byte between the quotes of `'text'`.
+in_quoted : (text : List ℕ) (i c : ℕ) → 1 ≤ i → i < length text + 1
+    → get_elem? (39 ∷ (text ++ (39 ∷ []))) i ≡ some c → AllBytes text_byte text → text_byte c ≡ true
+in_quoted text zero c low _ _ _ = let no : ⊥ = omega in absurd no
+in_quoted text (suc j) c _ high got all =
+    all_at {𝓁} text_byte text j c all (sym (get_app_lt {𝓁} text (39 ∷ []) j omega) ∙ got)
+
+pub strings-decode_literal_string-returns-then-not-is_literal_char-clause-accepts : strings-decode_literal_string-returns-then-not-is_literal_char-clause-accepts-goal {𝓁}
+strings-decode_literal_string-returns-then-not-is_literal_char-clause-accepts known text ascii is all =
+    let pair = known.in_ok-start.field-0 in
+    let place = known.between-start.ensures.place pair known.in_ok-start.is in
+    let inv = known.loop-i.invariant in
+    let i = known.loop-i.i in
+    let test = known.loop-i-test.is in
+    let same : known.as_bytes-bytes.result.now ≡ known.args.raw.now = known.as_bytes-bytes.ensures.same in
+    let got : get_elem? (39 ∷ (text ++ (39 ∷ []))) i ≡ some known.element-bytes.value =
+        ap (λ b. get_elem? b i) (sym is ∙ sym same) ∙ known.element-bytes.is in
+    let long : length known.args.raw.now ≡ suc (length (text ++ (39 ∷ []))) = ap length is in
+    let l2 = len_app {𝓁} text (39 ∷ []) in
+    let p0 = place.0 in
+    let p1 = place.1 in
+    let low = inv.2 in
+    let ok = in_quoted text i known.element-bytes.value omega omega got all in
+    absurd (cc (sym (known.is_literal_char.ensures.text ok) ∙ known.if-not-is_literal_char.is))
+
+pub strings-between-returns-then-not-ends_with-clause-accepts : strings-between-returns-then-not-ends_with-clause-accepts-goal {𝓁}
+strings-between-returns-then-not-ends_with-clause-accepts known text ascii is =
+    let raw = known.args.raw.now in
+    let opening = known.args.open.now in
+    let close = known.args.close.now in
+    let l1 = known.len-start.ensures.value in
+    let l2 = known.len.ensures.value in
+    let la = len_app {𝓁} opening (text ++ close) in
+    let lb = len_app {𝓁} text close in
+    let lr : length raw ≡ length opening + (length text + length close) = ap length is ∙ la ∙ ap (λ m. length opening + m) lb in
+    let start = known.len-start.result in
+    let rest_is = known.slice-rest.ensures.sliced ascii omega omega in
+    let cut : drop start (take known.len.result raw) ≡ text ++ close =
+        ap (λ m. drop start (take m raw)) l2 ∙ ap (drop start) (take_all {𝓁} raw) ∙ ap (drop start) is
+          ∙ drop_app' {𝓁} start 0 opening (text ++ close) omega in
+    let rest_now : known.slice-rest.result.now ≡ text ++ close = rest_is ∙ cut in
+    let tail : drop (length (text ++ close) - length close) (text ++ close) ≡ close =
+        drop_app' {𝓁} (length (text ++ close) - length close) 0 text close omega in
+    let none_case : EndsWith close known.slice-rest.result.now none =
+        subst (λ (b : Bool). elim b [
+            | true ↦ (len : ℕ) × EndsWith close known.slice-rest.result.now (some len)
+            | false ↦ EndsWith close known.slice-rest.result.now none
+          ]) known.if-not-ends_with.is known.ends_with.ensures.value in
+    absurd (none_case (ap (λ r. drop (length r - length close) r) rest_now ∙ tail))
+
+pub document-impl-Builder-a-on_scalar-returns-in_err-value-clause-accepts : document-impl-Builder-a-on_scalar-returns-in_err-value-clause-accepts-goal {𝓁}
+document-impl-Builder-a-on_scalar-returns-in_err-value-clause-accepts known text lit ascii within sl all =
+    let input = known.args.self.now.input.now in
+    let span = known.args.event.span in
+    let r : known.raw.result.now ≡ slice_of input span.start span.end = known.raw.ensures.sliced ascii within.0 within.1 in
+    let raw_ascii : Ascii known.raw.result.now = subst Ascii (sym r) (ascii_slice {𝓁} input span.start span.end ascii) in
+    let acc = known.decode_scalar-value.ensures.accepts text lit raw_ascii (r ∙ sl) all in
+    absurd (cc (sym acc.1 ∙ known.in_err-value.is))
+
+-- ---- A key that the table does not have yet
+
+no_entry : (r : Option EntryM) → entry_text r ≡ none → r ≡ none
+no_entry none _ = refl
+no_entry (some e) is = absurd (cc is)
+
+pub document-capture_key_value-returns-then-contains_key-clause-accepts : document-capture_key_value-returns-then-contains_key-clause-accepts-goal {𝓁}
+document-capture_key_value-returns-then-contains_key-clause-accepts known empty fresh =
+    let parent = known.in_ok-parent.field-0 in
+    let here = known.descend_path-parent.ensures.here parent known.in_ok-parent.is empty in
+    let before = known.fields_of-parent.entries in
+    let key = known.args.key.text in
+    let found : table_find key known.args.table.old ≡ entry_text (lookup (text_cmp key) before) =
+        ap (table_find key) (sym here.0 ∙ known.fields_of-parent.is)
+          ∙ ap (λ l. entry_text (lookup (text_cmp key) l)) (entries_round {𝓁} before) in
+    let nothing : lookup (text_cmp key) before ≡ none = no_entry _ (sym found ∙ fresh) in
+    let has = sym known.contains_key.ensures.value ∙ known.if-contains_key.is in
+    absurd (grind (auto, has, nothing))
+
+pub document-capture_key_value-returns-clause-fresh : document-capture_key_value-returns-clause-fresh-goal {𝓁}
+document-capture_key_value-returns-clause-fresh known empty _ =
+    let parent = known.in_ok-parent.field-0 in
+    let here = known.descend_path-parent.ensures.here parent known.in_ok-parent.is empty in
+    let before = known.fields_of-parent.entries in
+    let key = known.args.key.text in
+    let found : table_find key known.args.table.old ≡ entry_text (lookup (text_cmp key) before) =
+        ap (table_find key) (sym here.0 ∙ known.fields_of-parent.is)
+          ∙ ap (λ l. entry_text (lookup (text_cmp key) l)) (entries_round {𝓁} before) in
+    let has = sym known.contains_key.ensures.value ∙ known.if-contains_key.is in
+    found ∙ grind (auto, has)
+
+-- ---- The builder accepts the events of lines with distinct keys
+
+pub document-impl-Builder-a-document-returns-in_err-header-clause-accepts : document-impl-Builder-a-document-returns-in_err-header-clause-accepts-goal {𝓁}
+document-impl-Builder-a-document-returns-in_err-header-clause-accepts known lines ok distinct input_is at0 events_is =
+    let inv = known.loop-self.invariant in
+    let f = inv.5 lines ok input_is at0 events_is in
+    let done = f.2 in
+    let s = known.loop-self.self in
+    let e = known.in-Some.field-0 in
+    let got : get_elem? (flat_events lines 0) s.at ≡ some e =
+        ap (λ es. get_elem? es s.at) (sym (inv.1 ∙ events_is)) ∙ known.next.ensures.got e known.in-Some.is in
+    absurd (elim done.1 [
+      | inl start ↦
+          let kind = kind_start {𝓁} lines s.at ((s.at + 1) / 6) e start got in
+          elim known.in-StdTableOpen.is [
+            | inl c ↦ cc (sym c.is ∙ kind)
+            | inr c ↦ cc (sym c.is ∙ kind)
+          ]
+      | inr end ↦
+          let kind = kind_end {𝓁} lines s.at ((s.at + 1) / 6) e end.1 end.0 done.0 got in
+          elim known.in-StdTableOpen.is [
+            | inl c ↦ cc (sym c.is ∙ kind)
+            | inr c ↦ cc (sym c.is ∙ kind)
+          ]
+    ])
+
+pub document-impl-Builder-a-document-returns-in_err-start_table-clause-accepts : document-impl-Builder-a-document-returns-in_err-start_table-clause-accepts-goal {𝓁}
+document-impl-Builder-a-document-returns-in_err-start_table-clause-accepts known lines ok distinct input_is at0 events_is =
+    let inv = known.loop-self.invariant in
+    let f = inv.5 lines ok input_is at0 events_is in
+    let done = f.2 in
+    let s = known.loop-self.self in
+    let e = known.in-Some.field-0 in
+    let got : get_elem? (flat_events lines 0) s.at ≡ some e =
+        ap (λ es. get_elem? es s.at) (sym (inv.1 ∙ events_is)) ∙ known.next.ensures.got e known.in-Some.is in
+    absurd (elim done.1 [
+      | inl start ↦
+          let kind = kind_start {𝓁} lines s.at ((s.at + 1) / 6) e start got in
+          elim known.in-StdTableOpen.is [
+            | inl c ↦ cc (sym c.is ∙ kind)
+            | inr c ↦ cc (sym c.is ∙ kind)
+          ]
+      | inr end ↦
+          let kind = kind_end {𝓁} lines s.at ((s.at + 1) / 6) e end.1 end.0 done.0 got in
+          elim known.in-StdTableOpen.is [
+            | inl c ↦ cc (sym c.is ∙ kind)
+            | inr c ↦ cc (sym c.is ∙ kind)
+          ]
+    ])
+
+pub document-impl-Builder-a-document-returns-in_err-key_value-clause-accepts : document-impl-Builder-a-document-returns-in_err-key_value-clause-accepts-goal {𝓁}
+document-impl-Builder-a-document-returns-in_err-key_value-clause-accepts known lines ok distinct input_is at0 events_is =
+    let inv = known.loop-self.invariant in
+    let f = inv.5 lines ok input_is at0 events_is in
+    let done = f.2 in
+    let s = known.loop-self.self in
+    let e = known.in-Some.field-0 in
+    let b = known.borrow-next.new in
+    let moved = (known.next.ensures.some e known.in-Some.is).0 in
+    let events_now : s.events.now ≡ flat_events lines 0 = inv.1 ∙ events_is in
+    let got : get_elem? (flat_events lines 0) s.at ≡ some e =
+        ap (λ es. get_elem? es s.at) (sym events_now) ∙ known.next.ensures.got e known.in-Some.is in
+    let b_events : b.events.now ≡ flat_events lines 0 = known.next.ensures.kept ∙ events_now in
+    let b_input : b.input.now ≡ render lines = ap (λ i. i.now) known.next.ensures.same_input ∙ f.1 in
+    let table = known.loop-self.current_table in
+    elim done.1 [
+      | inl start ↦
+          let d = (s.at + 1) / 6 in
+          let pk = key_line {𝓁} lines s.at e ok start got in
+          let span = pk.3 in
+          let facts = ok_at {𝓁} lines d pk.0 pk.1 ok pk.2 in
+          let a_b = subst Ascii (sym b_input) (render_ascii {𝓁} lines ok) in
+          let k_b = subst (λ i. SpanIn i e.span) (sym b_input) pk.5 in
+          let r_b = subst (λ es. RestOfLine es b.at b.input.now span) (sym b_events)
+              (subst (λ i. RestOfLine (flat_events lines 0) b.at i span) (sym b_input)
+                (subst (λ a. RestOfLine (flat_events lines 0) a (render lines) span) (sym moved) pk.6)) in
+          let key_b : slice_of b.input.now e.span.start e.span.end ≡ pk.0 =
+              ap (λ i. slice_of i e.span.start e.span.end) b_input ∙ pk.7 in
+          let lit_b : slice_of b.input.now span.start span.end ≡ 39 ∷ (pk.1 ++ (39 ∷ [])) =
+              ap (λ i. slice_of i span.start span.end) b_input ∙ pk.8 in
+          let fresh_key : table_find pk.0 table ≡ none = done.2 pk.0 ∙ ap found_text (distinct d (pk.0, pk.1) pk.2) in
+          let acc = known.key_value.ensures.accepts span pk.1 pk.4 a_b k_b r_b
+              (subst (λ k. 0 < length k) (sym key_b) facts.0)
+              (subst (AllBytes bare_byte) (sym key_b) facts.1)
+              lit_b facts.2
+              (subst (λ k. table_find k table ≡ none) (sym key_b) fresh_key) in
+          absurd (cc (sym acc.1 ∙ known.in_err-key_value.is))
+      | inr end ↦
+          absurd (cc (sym (kind_end {𝓁} lines s.at ((s.at + 1) / 6) e end.1 end.0 done.0 got) ∙ known.in-SimpleKey.is))
+    ]
+
+pub document-impl-Builder-a-document-returns-clause-distinct : document-impl-Builder-a-document-returns-clause-distinct-goal {𝓁}
+document-impl-Builder-a-document-returns-clause-distinct known lines root ok input_is at0 events_is is_ok =
+    let inv = known.loop-self.invariant in
+    let f = inv.5 lines ok input_is at0 events_is in
+    let seen = inv.6 lines ok input_is at0 events_is in
+    let done = f.2 in
+    let s = known.loop-self.self in
+    let events_now : s.events.now ≡ flat_events lines 0 = inv.1 ∙ events_is in
+    elim known.after-loop-self.branch [
+      | inl way ↦
+          let e = way.in-Some.field-0 in
+          let got : get_elem? (flat_events lines 0) s.at ≡ some e =
+              ap (λ es. get_elem? es s.at) (sym events_now) ∙ known.next.ensures.got e way.in-Some.is in
+          let b = known.borrow-next.new in
+          let moved = (known.next.ensures.some e way.in-Some.is).0 in
+          let b_events : b.events.now ≡ flat_events lines 0 = known.next.ensures.kept ∙ events_now in
+          let b_input : b.input.now ≡ render lines = ap (λ i. i.now) known.next.ensures.same_input ∙ f.1 in
+          absurd (elim done.1 [
+            | inl start ↦
+                let pk = key_line {𝓁} lines s.at e ok start got in
+                let span = pk.3 in
+                let a_b = subst Ascii (sym b_input) (render_ascii {𝓁} lines ok) in
+                let k_b = subst (λ i. SpanIn i e.span) (sym b_input) pk.5 in
+                let r_b = subst (λ es. RestOfLine es b.at b.input.now span) (sym b_events)
+                    (subst (λ i. RestOfLine (flat_events lines 0) b.at i span) (sym b_input)
+                      (subst (λ a. RestOfLine (flat_events lines 0) a (render lines) span) (sym moved) pk.6)) in
+                let r = way.key_value.ensures.flat span way.in_ok-key_value.field-0 pk.4 a_b k_b r_b way.in_ok-key_value.is in
+                cc (sym r.0 ∙ way.if-not-key_value.is)
+            | inr end ↦
+                cc (sym (kind_end {𝓁} lines s.at ((s.at + 1) / 6) e end.1 end.0 done.0 got) ∙ way.in-SimpleKey.is)
+          ])
+      | inr way ↦
+          let ended : get_elem? (flat_events lines 0) s.at ≡ none =
+              ap (λ es. get_elem? es s.at) (sym events_now) ∙ known.next.ensures.ended way.in-None.is in
+          let all = exit_count {𝓁} lines s.at known.loop-self.current_table done ended in
+          λ d line found. let inside = within {𝓁} lines d line found in seen d line omega found
+    ]
