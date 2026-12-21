@@ -1,0 +1,86 @@
+-- What a trigram query demands of a folded text: the semantics that the planner's
+-- "never under-selects" contracts are stated in (src/trigram.rt, src/plan.rt).
+
+from Rattle.exo_text_rt.types use trigram-TrigramQuery, trigram-TrigramQuery-list, trigram-TrigramQuery-list-cons,
+    trigram-TrigramQuery-list-nil, trigram-TrigramQuery-list-view, All, Tri, And, Or
+from Rattle.exo_text_rt.specs.Text use Folds
+from Rattle.core.specs.Text.Char use is_whitespace
+from Rattle.core.specs.Text.Utf8 use Encodes, encode
+from Rattle.core.specs.Text.Str use IsBoundary, between
+from Rattle.std.specs.Collections.BTree use BTreeMap, entries, keys
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, drop, false, leb, ltb, true, ℕ, ⊤, length, ◌&&◌, ◌<◌, ◌++◌, ◌+◌, ◌||◌, ◌∷◌, ◌≡◌, ◌⊎◌
+
+-- `needle` lies in `text`.
+abbrev pub Occurs : (text needle : List ℕ) → Type 0
+Occurs text needle = (before : List ℕ) × (after : List ℕ) × (text ≡ before ++ (needle ++ after))
+
+-- The folded text `text` has what the query demands: the bytes of a `Tri`, every part of
+-- an `And`, one part of an `Or`. `All` demands nothing.
+abbrev mutual
+  pub holds : List ℕ → trigram-TrigramQuery → Type 0
+  holds _ All = ⊤
+  holds text (Tri t) = Occurs text t
+  holds text (And parts) = holds_all text parts
+  holds text (Or parts) = holds_any text parts
+
+  pub holds_all : List ℕ → trigram-TrigramQuery-list → Type 0
+  holds_all _ trigram-TrigramQuery-list-nil = ⊤
+  holds_all text (trigram-TrigramQuery-list-cons q qs) = holds text q × holds_all text qs
+
+  pub holds_any : List ℕ → trigram-TrigramQuery-list → Type 0
+  holds_any _ trigram-TrigramQuery-list-nil = ⊥
+  holds_any text (trigram-TrigramQuery-list-cons q qs) = holds text q ⊎ holds_any text qs
+
+-- The same over the list a `Vec` of parts holds.
+abbrev pub every : List ℕ → List trigram-TrigramQuery → Type 0
+every _ [] = ⊤
+every text (q ∷ qs) = holds text q × every text qs
+
+abbrev pub some_of : List ℕ → List trigram-TrigramQuery → Type 0
+some_of _ [] = ⊥
+some_of text (q ∷ qs) = holds text q ⊎ some_of text qs
+
+-- The members of a `BTreeSet` of queries, in order.
+abbrev pub members : BTreeMap trigram-TrigramQuery (Unit {0}) → List trigram-TrigramQuery
+members set = keys (entries set)
+
+-- Each of the needles lies in the folded text `text`.
+abbrev pub OccursAll : List ℕ → List (List ℕ) → Type 0
+OccursAll _ [] = ⊤
+OccursAll text (w ∷ ws) = Occurs text w × OccursAll text ws
+
+-- Each word folds to the fold at its place.
+abbrev pub FoldEach : List (List ℕ) → List (List ℕ) → Type 0
+FoldEach [] [] = ⊤
+FoldEach [] (_ ∷ _) = ⊥
+FoldEach (_ ∷ _) [] = ⊥
+FoldEach (w ∷ ws) (f ∷ fs) = Folds w f × FoldEach ws fs
+
+-- ---- The words of a `words` query (`query_words`)
+
+-- A character that separates words: whitespace or a control character (`is_word_break`).
+abbrev pub is_break : ℕ → Bool
+is_break c = is_whitespace c || ltb c 32 || (leb 127 c && leb c 159)
+
+-- A word that has begun ends here.
+abbrev pub flush : List ℕ → List (List ℕ) → List (List ℕ)
+flush [] words = words
+flush (b ∷ bs) words = (b ∷ bs) ∷ words
+
+-- The words in the characters `chars`, the first of them continuing `run`, the UTF-8 of
+-- the word so far.
+abbrev pub words_from : List ℕ → List ℕ → List (List ℕ)
+words_from run [] = flush run []
+words_from run (c ∷ chars) = cond (is_break c) (flush run (words_from [] chars)) (words_from (run ++ encode c) chars)
+
+-- `chars` are the characters of `text`, which is their UTF-8.
+abbrev pub Spells : (chars text : List ℕ) → Type 0
+Spells chars text = Encodes chars text
+
+-- What `query_words` has found when it has read `text` up to the byte `count`, where
+-- `rest` are the characters left and `chars` all of them: the words before, and, if a
+-- word began at `start`, that word so far.
+abbrev pub WordsSoFar : (text : List ℕ) (found : List (List ℕ)) (start : Option ℕ) (count : ℕ) (rest chars : List ℕ) → Type 0
+WordsSoFar _ found None _ rest chars = found ++ words_from [] rest ≡ words_from [] chars
+WordsSoFar text found (Some start) count rest chars = (start < count) × IsBoundary text start
+    × (found ++ words_from (between text start count) rest ≡ words_from [] chars)

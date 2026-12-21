@@ -1,0 +1,866 @@
+-- The planner never under-selects: `accepts_at` answers true where a query holds, and
+-- the builders of queries keep what holds (specs/Plan.antt).
+
+from RattleGenerated.Prelude use ThisTarget
+mod Plan ⦃this_target : ThisTarget⦄ where
+
+from Rattle.exo_text_rt.crate.needs use
+    trigram-impl-TrigramQuery-accepts_at-loop-part-init-goal,
+    trigram-impl-TrigramQuery-accepts_at-loop-part-in-Or-init-goal,
+    trigram-impl-TrigramQuery-accepts_at-returns-clause-sound-goal,
+    trigram-from_set-returns-clause-all-goal, trigram-from_set-returns-clause-any-goal,
+    trigram-impl-TrigramQuery-and-loop-p-init-goal, trigram-impl-TrigramQuery-and-loop-p-preserved-goal,
+    trigram-impl-TrigramQuery-and-loop-part-preserved-goal,
+    trigram-impl-TrigramQuery-or-loop-p-init-goal, trigram-impl-TrigramQuery-or-loop-p-preserved-goal,
+    trigram-impl-TrigramQuery-or-loop-part-preserved-goal,
+    trigram-impl-TrigramQuery-literal_folded-loop-c-preserved-goal,
+    trigram-impl-TrigramQuery-literal_folded-loop-i-preserved-goal,
+    trigram-impl-TrigramQuery-limited-loop-part-init-goal, trigram-impl-TrigramQuery-limited-loop-part-preserved-goal,
+    trigram-impl-TrigramQuery-limited-loop-tri-preserved-goal, trigram-impl-TrigramQuery-limited-loop-part-2-init-goal,
+    trigram-impl-TrigramQuery-limited-loop-part-2-preserved-goal,
+    fold-fold_str-loop-c-preserved-goal, plan-plan-loop-word-init-goal,
+    plan-query_words-loop-at-init-goal, plan-query_words-loop-at-preserved-goal, plan-query_words-returns-clause-words-goal, plan-plan-loop-word-preserved-goal
+from Rattle.core.specs.Traits.Iterator use Lifted, YieldsFirst
+from Rattle.exo_text_rt.contracts use trigram-TrigramQuery-impl-Ord-members, trigram-TrigramQuery-impl-Ord-cmp-steps
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, and_then, is_eq, list_cmp, nat_cmp
+from Rattle.core.specs.Lemmas.Traits.Hash use same_nat
+from Rattle.core.specs.Lemmas.Traits.CmpLists use same_if_list_cmp
+from Rattle.std.specs.Collections.BTree use Alters, BTreeMap, altered, keys, pick
+from Rattle.core.specs.Traits.Iterator.Counted use Counted, IsExact, WhileExact
+from std.Option use Option, none, some
+from Rattle.exo_text_rt.specs.Text use Folds, FoldsChars, fold_ascii
+from Rattle.exo_text_rt.specs.Plan use Spells, WordsSoFar, flush, words_from, is_break, FoldEach, OccursAll, Occurs, holds, holds_all, holds_any, every, some_of, members
+from Rattle.exo_text_rt.types use trigram-TrigramQuery, trigram-TrigramQuery-list, trigram-TrigramQuery-list-back,
+    trigram-TrigramQuery-list-view, trigram-TrigramQuery-list-cons, trigram-TrigramQuery-list-nil, All, Tri, And, Or
+from Rattle.core.specs.Text.Str.Pattern use NoneStarts, IsFirstMatch, StartsWith
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.core.specs.Text.Utf8 use IsFirst, Takes, encode, encode_all
+from Rattle.core.specs.Lemmas.Text.Str use test_out
+from Rattle.core.specs.Lemmas.Text.Characters use characters_back
+from Rattle.core.specs.Lemmas.Text.Utf8 use encode_length
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Str use IsBoundary, IsRange, YieldsFirstIndexed, between
+from Rattle.core.specs.Sequences.Slice use Gets
+from Rattle.core.specs.Text.Utf8 use IsScalar
+from native.List use drop, drop_left, drop_of_length-le, get_elem?, length, length-append, length-drop, length-take, length-take_of_le, take, take-add, take_left, take_of_length-le
+from std.List use Permᴰ, append-nil, append_assoc, map
+use std.List.Permᴰ
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, [], cond, false, inl, inr, refl, Some, true, ℕ, ⊤, ◌++◌, ◌+◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Between a `Vec` of parts and the ring's list
+
+pub every_back : (text : List ℕ) (parts : List trigram-TrigramQuery)
+    → holds_all text (trigram-TrigramQuery-list-back parts) → every text parts
+every_back _ [] _ = tt
+every_back text (q ∷ qs) h = (h.0, every_back text qs h.1)
+
+pub some_back : (text : List ℕ) (parts : List trigram-TrigramQuery)
+    → holds_any text (trigram-TrigramQuery-list-back parts) → some_of text parts
+some_back _ [] h = h
+some_back text (q ∷ qs) (inl h) = inl h
+some_back text (q ∷ qs) (inr h) = inr (some_back text qs h)
+
+pub all_back : (text : List ℕ) (parts : List trigram-TrigramQuery)
+    → every text parts → holds_all text (trigram-TrigramQuery-list-back parts)
+all_back _ [] _ = tt
+all_back text (q ∷ qs) h = (h.0, all_back text qs h.1)
+
+pub any_back : (text : List ℕ) (parts : List trigram-TrigramQuery)
+    → some_of text parts → holds_any text (trigram-TrigramQuery-list-back parts)
+any_back _ [] h = h
+any_back text (q ∷ qs) (inl h) = inl h
+any_back text (q ∷ qs) (inr h) = inr (any_back text qs h)
+
+-- An iterator of a `BTreeSet` that gives nothing has nothing left.
+pub ended {ℓ} : {A : Type 0} (it after : Counted A) (r : Option A)
+    → r ≡ none → Lifted {ℓ} (WhileExact YieldsFirst) it r after → IsExact it → it.left ≡ []
+ended it after r e step exact = ((subst (λ o. Lifted (WhileExact YieldsFirst) it o after) e step).lower exact).1.0
+
+-- ---- A `BTreeSet` of queries
+
+-- Inserting a key that holds keeps every member holding: a key that is there already
+-- stays, and the new one holds.
+every_pick : (text : List ℕ) (o : Ordering) (a b c : List (trigram-TrigramQuery × Unit {0}))
+    → every text (keys a) → every text (keys b) → every text (keys c) → every text (keys (pick o a b c))
+every_pick _ Less _ _ _ x _ _ = x
+every_pick _ Equal _ _ _ _ x _ = x
+every_pick _ Greater _ _ _ _ _ x = x
+
+every_altered : (text : List ℕ) (q : trigram-TrigramQuery → Ordering) (key : trigram-TrigramQuery)
+    (l : List (trigram-TrigramQuery × Unit {0}))
+    → every text (keys l) → holds text key → every text (keys (altered q (some (key, tt)) (some tt) l))
+every_altered _ _ _ [] _ k = (k, tt)
+every_altered text q key (first ∷ rest) h k =
+    every_pick text (q first.0) _ _ _ (k, h) (h.0, h.1) (h.0, every_altered text q key rest h.1 k)
+
+pub insert_every : (text : List ℕ) (cmp : trigram-TrigramQuery → trigram-TrigramQuery → Ordering)
+    (old new : BTreeMap trigram-TrigramQuery (Unit {0})) (key : trigram-TrigramQuery)
+    → Alters cmp old new (cmp key) (some (key, tt)) (some tt)
+    → every text (members old) → holds text key → every text (members new)
+insert_every text cmp old new key alters h k =
+    subst (λ l. every text (keys l)) (sym alters.1) (every_altered text (cmp key) key old h k)
+
+-- ---- The derived order of queries: `Equal` only for the same query
+
+-- One layer of the derived `cmp`, from what the compiler states about it.
+unfolds {𝓁} : (x y : trigram-TrigramQuery)
+    → (trigram-TrigramQuery-impl-Ord-members {𝓁}).cmp x y
+      ≡ (trigram-TrigramQuery-impl-Ord-cmp-steps {𝓁}).steps.member
+          ((trigram-TrigramQuery-impl-Ord-cmp-steps {𝓁}).view x) ((trigram-TrigramQuery-impl-Ord-cmp-steps {𝓁}).view y)
+unfolds x y = (trigram-TrigramQuery-impl-Ord-cmp-steps).unfolds x y
+
+then_equal : (r s : Ordering) → and_then r s ≡ Equal → (r ≡ Equal) × (s ≡ Equal)
+then_equal Less _ e = absurd (grind only e)
+then_equal Equal _ e = (refl, e)
+then_equal Greater _ e = absurd (grind only e)
+
+same_byte : (x y : ℕ) → nat_cmp x y ≡ Equal → x ≡ y
+same_byte x y e = same_nat x y (ap is_eq e)
+
+mutual
+  pub same_query {𝓁} : (x y : trigram-TrigramQuery)
+      → (trigram-TrigramQuery-impl-Ord-members {𝓁}).cmp x y ≡ Equal → x ≡ y
+  same_query All All _ = refl
+  same_query (Tri s) (Tri t) e =
+      let tied = then_equal (list_cmp nat_cmp s t) Equal (sym (unfolds (Tri s) (Tri t)) ∙ e) in
+      ap Tri (same_if_list_cmp nat_cmp s t tied.0 same_byte)
+  same_query (And ps) (And qs) e =
+      let tied = then_equal _ Equal (sym (unfolds (And ps) (And qs)) ∙ e) in
+      ap And (same_parts ps qs tied.0)
+  same_query (Or ps) (Or qs) e =
+      let tied = then_equal _ Equal (sym (unfolds (Or ps) (Or qs)) ∙ e) in
+      ap Or (same_parts ps qs tied.0)
+  same_query All (Tri b) e = absurd (grind only (sym (unfolds All (Tri b)) ∙ e))
+  same_query All (And b) e = absurd (grind only (sym (unfolds All (And b)) ∙ e))
+  same_query All (Or b) e = absurd (grind only (sym (unfolds All (Or b)) ∙ e))
+  same_query (Tri a) All e = absurd (grind only (sym (unfolds (Tri a) All) ∙ e))
+  same_query (Tri a) (And b) e = absurd (grind only (sym (unfolds (Tri a) (And b)) ∙ e))
+  same_query (Tri a) (Or b) e = absurd (grind only (sym (unfolds (Tri a) (Or b)) ∙ e))
+  same_query (And a) All e = absurd (grind only (sym (unfolds (And a) All) ∙ e))
+  same_query (And a) (Tri b) e = absurd (grind only (sym (unfolds (And a) (Tri b)) ∙ e))
+  same_query (And a) (Or b) e = absurd (grind only (sym (unfolds (And a) (Or b)) ∙ e))
+  same_query (Or a) All e = absurd (grind only (sym (unfolds (Or a) All) ∙ e))
+  same_query (Or a) (Tri b) e = absurd (grind only (sym (unfolds (Or a) (Tri b)) ∙ e))
+  same_query (Or a) (And b) e = absurd (grind only (sym (unfolds (Or a) (And b)) ∙ e))
+
+  pub same_parts {𝓁} : (ps qs : trigram-TrigramQuery-list)
+      → list_cmp (λ x y. (trigram-TrigramQuery-impl-Ord-members {𝓁}).cmp x y)
+          (trigram-TrigramQuery-list-view ps) (trigram-TrigramQuery-list-view qs) ≡ Equal
+      → ps ≡ qs
+  same_parts trigram-TrigramQuery-list-nil trigram-TrigramQuery-list-nil _ = refl
+  same_parts trigram-TrigramQuery-list-nil (trigram-TrigramQuery-list-cons _ _) e = absurd (grind only e)
+  same_parts (trigram-TrigramQuery-list-cons _ _) trigram-TrigramQuery-list-nil e = absurd (grind only e)
+  same_parts (trigram-TrigramQuery-list-cons p ps) (trigram-TrigramQuery-list-cons q qs) e =
+      let tied = then_equal _ _ e in
+      λ i. trigram-TrigramQuery-list-cons (same_query p q tied.0 i) (same_parts ps qs tied.1 i)
+
+-- Inserting a key keeps a member that holds, and if the key holds, it or the stored key
+-- that the order calls equal to it is a member. `same` makes that one the key itself.
+some_pick : (text : List ℕ) (o : Ordering) (a b c : List (trigram-TrigramQuery × Unit {0}))
+    → some_of text (keys a) → (o ≡ Equal → some_of text (keys b)) → some_of text (keys c)
+    → some_of text (keys (pick o a b c))
+some_pick _ Less _ _ _ x _ _ = x
+some_pick _ Equal _ _ _ _ x _ = x refl
+some_pick _ Greater _ _ _ _ _ x = x
+
+some_altered : (text : List ℕ) (q : trigram-TrigramQuery → Ordering) (key : trigram-TrigramQuery)
+    (same : (k : trigram-TrigramQuery) → q k ≡ Equal → key ≡ k)
+    (l : List (trigram-TrigramQuery × Unit {0}))
+    → some_of text (keys l) ⊎ holds text key
+    → some_of text (keys (altered q (some (key, tt)) (some tt) l))
+some_altered _ _ _ _ [] (inl h) = absurd h
+some_altered _ _ _ _ [] (inr k) = inl k
+some_altered text q key same (first ∷ rest) h =
+    some_pick text (q first.0) _ _ _
+      (elim h [ | inl m ↦ inr m | inr k ↦ inl k ])
+      (λ eq. elim h [ | inl m ↦ m | inr k ↦ inl (subst (holds text) (same first.0 eq) k) ])
+      (elim h [
+        | inl m ↦ elim m [ | inl f ↦ inl f | inr r ↦ inr (some_altered text q key same rest (inl r)) ]
+        | inr k ↦ inr (some_altered text q key same rest (inr k))
+      ])
+
+pub insert_some {𝓁} : (text : List ℕ) (old new : BTreeMap trigram-TrigramQuery (Unit {0})) (key : trigram-TrigramQuery)
+    → Alters (trigram-TrigramQuery-impl-Ord-members {𝓁}).cmp old new ((trigram-TrigramQuery-impl-Ord-members {𝓁}).cmp key)
+        (some (key, tt)) (some tt)
+    → some_of text (members old) ⊎ holds text key → some_of text (members new)
+insert_some text old new key alters h =
+    subst (λ l. some_of text (keys l)) (sym alters.1)
+      (some_altered text _ key (λ k e. same_query key k e) old h)
+
+-- An iterator over a list that gives `x` had it first.
+pub stepped {ℓ} : {A : Type 0} (old new : List A) (r : Option A) (x : A)
+    → r ≡ some x → Lifted {ℓ} YieldsFirst old r new → old ≡ x ∷ new
+stepped old new r x e step = (subst (λ o. Lifted YieldsFirst old o new) e step).lower
+
+-- ---- A substring is found
+
+-- The first byte of a character's encoding is not a continuation byte.
+lead_byte : (c x : ℕ) (rest more : List ℕ) → encode c ++ more ≡ x ∷ rest → x / 64 ≢ 2
+lead_byte c x rest more e = grind (e)
+
+lead_of : (x : ℕ) (rest chars : List ℕ) → x ∷ rest ≡ encode_all chars → x / 64 ≢ 2
+lead_of _ _ [] e = absurd (grind only e)
+lead_of x rest (c ∷ cs) e = lead_byte c x rest (encode_all cs) (sym e)
+
+at_after : {A : Type 0} (before : List A) (x : A) (rest : List A)
+    → get_elem? (before ++ (x ∷ rest)) (length before) ≡ Some x
+at_after [] _ _ = refl
+at_after (_ ∷ b) x rest = at_after b x rest
+
+-- A text that holds a valid UTF-8 needle has a match of it at a boundary.
+pub found : (text needle : List ℕ)
+    → is_utf8 needle ≡ true
+    → Occurs text needle
+    → NoneStarts (StartsWith needle) text 0 (length text + 1)
+    → ⊥
+found text [] _ _ nothing = nothing 0 grind grind (grind, λ _ later _. absurd (grind only later)) grind
+found text (x ∷ rest) utf (before, after, whole) nothing =
+  let chars = test_out (x ∷ rest) utf in
+  let lens : length text ≡ length before + (length (x ∷ rest) + length after) =
+    grind (ap length whole, length-append before (x ∷ rest ++ after), length-append (x ∷ rest) after) in
+  let dropped : drop (length before) text ≡ x ∷ rest ++ after =
+    ap (drop (length before)) whole ∙ drop_left before (x ∷ rest ++ after) in
+  let at_x : get_elem? text (length before) ≡ Some x =
+    ap (λ t. get_elem? t (length before)) whole ∙ at_after before x (rest ++ after) in
+  nothing (length before) grind (grind (lens))
+    (grind (lens), λ byte _ at.
+      let same : byte ≡ x = grind (at, at_x) in
+      subst (λ b. b / 64 ≢ 2) (sym same) (lead_of x rest chars.0 chars.2))
+    (ap (take (length (x ∷ rest))) dropped ∙ take_left (x ∷ rest) after)
+
+bool_cases : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+bool_cases true = inl refl
+bool_cases false = inr refl
+
+-- ---- The windows of a literal
+
+pub encode_all_append : (xs ys : List ℕ) → encode_all (xs ++ ys) ≡ encode_all xs ++ encode_all ys
+encode_all_append [] _ = refl
+encode_all_append (x ∷ xs) ys =
+    ap (λ r. encode x ++ r) (encode_all_append xs ys) ∙ sym (append_assoc (encode x) (encode_all xs) (encode_all ys))
+
+-- Three elements in a row of a list, with what is before and after them.
+pub window : (cs : List ℕ) (i a b c : ℕ)
+    → get_elem? cs i ≡ Some a → get_elem? cs (i + 1) ≡ Some b → get_elem? cs (i + 2) ≡ Some c
+    → (pre : List ℕ) × (post : List ℕ) × (cs ≡ pre ++ (a ∷ b ∷ c ∷ post))
+window [] _ _ _ _ ea _ _ = absurd (grind only ea)
+window (_ ∷ []) zero _ _ _ _ eb _ = absurd (grind only eb)
+window (_ ∷ _ ∷ []) zero _ _ _ _ _ ec = absurd (grind only ec)
+window (x ∷ y ∷ z ∷ post) zero a b c ea eb ec = ([], post, grind (ea, eb, ec))
+window (x ∷ rest) (suc i) a b c ea eb ec =
+  let eb' : get_elem? rest (i + 1) ≡ Some b = grind (eb) in
+  let ec' : get_elem? rest (i + 2) ≡ Some c = grind (ec) in
+  let (pre, post, e) = window rest i a b c ea eb' ec' in
+  (x ∷ pre, post, ap (λ l. x ∷ l) e)
+
+-- A window of a literal lies wherever the literal does.
+pub occurs_window : (text pre post : List ℕ) (a b c : ℕ)
+    → Occurs text (encode_all (pre ++ (a ∷ b ∷ c ∷ post)))
+    → Occurs text ((encode a ++ encode b) ++ encode c)
+occurs_window text pre post a b c (before, after, e) =
+  let E = encode a in
+  let F = encode b in
+  let G = encode c in
+  let P = encode_all pre in
+  let Q = encode_all post in
+  let left : (E ++ (F ++ (G ++ Q))) ++ after ≡ E ++ (F ++ (G ++ (Q ++ after))) =
+    append_assoc E (F ++ (G ++ Q)) after
+    ∙ ap (λ r. E ++ r) (append_assoc F (G ++ Q) after ∙ ap (λ r. F ++ r) (append_assoc G Q after)) in
+  let right : ((E ++ F) ++ G) ++ (Q ++ after) ≡ E ++ (F ++ (G ++ (Q ++ after))) =
+    append_assoc (E ++ F) G (Q ++ after) ∙ append_assoc E F (G ++ (Q ++ after)) in
+  let whole : before ++ (encode_all (pre ++ (a ∷ b ∷ c ∷ post)) ++ after)
+      ≡ (before ++ P) ++ (((E ++ F) ++ G) ++ (Q ++ after)) =
+    ap (λ m. before ++ (m ++ after)) (encode_all_append pre (a ∷ b ∷ c ∷ post))
+    ∙ ap (λ m. before ++ m) (append_assoc P (E ++ (F ++ (G ++ Q))) after)
+    ∙ sym (append_assoc before P ((E ++ (F ++ (G ++ Q))) ++ after))
+    ∙ ap (λ m. (before ++ P) ++ m) (left ∙ sym right) in
+  (before ++ P, Q ++ after, e ∙ whole)
+
+pub every_snoc : (text : List ℕ) (xs : List trigram-TrigramQuery) (x : trigram-TrigramQuery)
+    → every text xs → holds text x → every text (xs ++ [ x ])
+every_snoc _ [] _ _ h = (h, tt)
+every_snoc text (y ∷ ys) x e h = (e.0, every_snoc text ys x e.1 h)
+
+-- Reordering parts keeps every one holding.
+pub every_perm : (text : List ℕ) {xs ys : List trigram-TrigramQuery} → Permᴰ xs ys → every text xs → every text ys
+every_perm _ Permᴰ.nil h = h
+every_perm text (Permᴰ.cons heads tails) h = (subst (holds text) heads h.0, every_perm text tails h.1)
+every_perm text (Permᴰ.swap down up) h = (subst (holds text) up h.1.0, (subst (holds text) down h.0, h.1.1))
+every_perm text (Permᴰ.trans first second) h = every_perm text second (every_perm text first h)
+
+-- ---- `accepts_at`
+
+pub trigram-impl-TrigramQuery-accepts_at-loop-part-init {𝓁} : trigram-impl-TrigramQuery-accepts_at-loop-part-init-goal {𝓁}
+trigram-impl-TrigramQuery-accepts_at-loop-part-init known = λ h.
+  subst (every known.args.folded.now) (sym known.into_iter.ensures.value)
+    (every_back known.args.folded.now known.in-And.field-0
+      (subst (holds known.args.folded.now) known.in-And.is h))
+
+pub trigram-impl-TrigramQuery-accepts_at-loop-part-in-Or-init {𝓁} : trigram-impl-TrigramQuery-accepts_at-loop-part-in-Or-init-goal {𝓁}
+trigram-impl-TrigramQuery-accepts_at-loop-part-in-Or-init known = λ h.
+  subst (some_of known.args.folded.now) (sym known.into_iter-in-Or.ensures.value)
+    (some_back known.args.folded.now known.in-Or.field-0
+      (subst (holds known.args.folded.now) known.in-Or.is h))
+
+pub trigram-impl-TrigramQuery-accepts_at-returns-clause-sound {𝓁} : trigram-impl-TrigramQuery-accepts_at-returns-clause-sound-goal {𝓁}
+trigram-impl-TrigramQuery-accepts_at-returns-clause-sound known = λ h.
+  elim known.match-self.branch [
+    | inl way ↦ way.value-is
+    | inr (inl way) ↦
+        let F = known.args.folded.now in
+        let same : way.as_str.result.now ≡ way.in-Tri.field-0 = way.as_str.ensures.value in
+        let utf : is_utf8 way.as_str.result.now ≡ true = ap is_utf8 same ∙ way.as_str.ensures.is_utf8 in
+        let occ = subst (Occurs F) (sym same) (subst (holds F) way.in-Tri.is h) in
+        way.value-is
+        ∙ elim (bool_cases way.contains.result) [
+            | inl is_true ↦ is_true
+            | inr is_false ↦
+                let nothing : NoneStarts (StartsWith way.as_str.result.now) F 0 (length F + 1) =
+                  grind only (way.contains.ensures.value, is_false) in
+                absurd (found F way.as_str.result.now utf occ nothing)
+          ]
+    | inr (inr (inl way)) ↦ way.value-is
+    | inr (inr (inr way)) ↦
+        let left = way.loop-part-in-Or.invariant h in
+        let empty : way.loop-part-in-Or.part-iterator ≡ [] =
+          grind only (way.next-in-Or.ensures.value, way.in-None-next.is) in
+        absurd (subst (some_of known.args.folded.now) empty left)
+  ]
+
+-- ---- `from_set`
+
+-- After the loop the parts are the members of the set.
+taken : {A : Type 0} (parts left all : List A) → parts ++ left ≡ all → left ≡ [] → parts ≡ all
+taken parts left all e empty = sym (append-nil parts) ∙ ap (λ l. parts ++ l) (sym empty) ∙ e
+
+pub trigram-from_set-returns-clause-all {𝓁} : trigram-from_set-returns-clause-all-goal {𝓁}
+trigram-from_set-returns-clause-all known = λ text is_and h.
+  let inv = known.loop-part.invariant in
+  let it = known.loop-part.part-iterator in
+  let parts = known.loop-part.parts in
+  let done : parts ≡ members known.args.flat =
+    taken parts it.left (members known.args.flat) inv.1
+      (ended it known.borrow-next.new known.next.result known.in-None.is known.next.ensures.value inv.0) in
+  let all = subst (every text) (sym done) h in
+  elim known.if-is_empty.branch [
+    | inl way ↦ subst (holds text) (sym way.value-is) tt
+    | inr way ↦
+        elim way.if-and.branch [
+          | inl w ↦ subst (holds text) (sym (way.value-is ∙ w.value-is)) (all_back text parts all)
+          | inr w ↦ absurd (grind only (is_and, w.if-and.is))
+        ]
+  ]
+
+pub trigram-from_set-returns-clause-any {𝓁} : trigram-from_set-returns-clause-any-goal {𝓁}
+trigram-from_set-returns-clause-any known = λ text is_or h.
+  let inv = known.loop-part.invariant in
+  let it = known.loop-part.part-iterator in
+  let parts = known.loop-part.parts in
+  let done : parts ≡ members known.args.flat =
+    taken parts it.left (members known.args.flat) inv.1
+      (ended it known.borrow-next.new known.next.result known.in-None.is known.next.ensures.value inv.0) in
+  let one = subst (some_of text) (sym done) h in
+  elim known.if-is_empty.branch [
+    | inl way ↦ subst (holds text) (sym way.value-is) tt
+    | inr way ↦
+        elim way.if-and.branch [
+          | inl w ↦ absurd (grind only (is_or, w.if-and.is))
+          | inr w ↦ subst (holds text) (sym (way.value-is ∙ w.value-is)) (any_back text parts one)
+        ]
+  ]
+
+-- ---- `and`
+
+pub trigram-impl-TrigramQuery-and-loop-p-init {𝓁} : trigram-impl-TrigramQuery-and-loop-p-init-goal {𝓁}
+trigram-impl-TrigramQuery-and-loop-p-init known = λ text h.
+  let inv = known.loop-part.invariant text h in
+  let st = stepped known.loop-part.part-iterator known.borrow-next.new known.next.result known.in-Some.field-0
+    known.in-Some.is known.next.ensures.value in
+  let ev = subst (every text) st inv.0 in
+  let hp = subst (holds text) known.in-And.is ev.0 in
+  (ev.1, subst (every text) (sym known.into_iter-in-And.ensures.value) (every_back text known.in-And.field-0 hp), inv.1)
+
+pub trigram-impl-TrigramQuery-and-loop-p-preserved {𝓁} : trigram-impl-TrigramQuery-and-loop-p-preserved-goal {𝓁}
+trigram-impl-TrigramQuery-and-loop-p-preserved known = λ text h.
+  let inv = known.loop-p.invariant text h in
+  let st = stepped known.loop-p.p-iterator known.borrow-next-in-And.new known.next-in-And.result
+    known.in-Some-next.field-0 known.in-Some-next.is known.next-in-And.ensures.value in
+  let ev = subst (every text) st inv.1 in
+  (inv.0, ev.1, insert_every text _ known.loop-p.flat known.borrow-insert.new known.in-Some-next.field-0
+    known.insert.ensures.value.1 inv.2 ev.0)
+
+pub trigram-impl-TrigramQuery-and-loop-part-preserved {𝓁} : trigram-impl-TrigramQuery-and-loop-part-preserved-goal {𝓁}
+trigram-impl-TrigramQuery-and-loop-part-preserved known = λ text h.
+  let inv = known.loop-part.invariant text h in
+  let st = stepped known.loop-part.part-iterator known.borrow-next.new known.next.result known.in-Some.field-0
+    known.in-Some.is known.next.ensures.value in
+  let ev = subst (every text) st inv.0 in
+  elim known.match-part.branch [
+    | inl way ↦ (ev.1, subst (λ f. every text (members f)) (sym way.flat-is) inv.1)
+    | inr (inl way) ↦
+        let pinv = way.loop-p.invariant text h in
+        (pinv.0, subst (λ f. every text (members f)) (sym way.flat-is) pinv.2)
+    | inr (inr way) ↦
+        (ev.1, subst (λ f. every text (members f)) (sym way.flat-is)
+          (insert_every text _ known.loop-part.flat way.borrow-insert-in_default.new known.in-Some.field-0
+            way.insert-in_default.ensures.value.1 inv.1 ev.0))
+  ]
+
+
+-- ---- `or`
+
+pub trigram-impl-TrigramQuery-or-loop-p-init {𝓁} : trigram-impl-TrigramQuery-or-loop-p-init-goal {𝓁}
+trigram-impl-TrigramQuery-or-loop-p-init known = λ text h.
+  let st = stepped known.loop-part.part-iterator known.borrow-next.new known.next.result known.in-Some.field-0
+    known.in-Some.is known.next.ensures.value in
+  let inner = known.in-Or.field-0 in
+  let to_inner = λ (hp : holds text known.in-Some.field-0).
+    subst (some_of text) (sym known.into_iter-in-Or.ensures.value)
+      (some_back text inner (subst (holds text) known.in-Or.is hp)) in
+  elim (known.loop-part.invariant text h) [
+    | inl left ↦
+        elim (subst (some_of text) st left) [
+          | inl hp ↦ inr (inl (to_inner hp))
+          | inr later ↦ inl later
+        ]
+    | inr m ↦ inr (inr m)
+  ]
+
+pub trigram-impl-TrigramQuery-or-loop-p-preserved {𝓁} : trigram-impl-TrigramQuery-or-loop-p-preserved-goal {𝓁}
+trigram-impl-TrigramQuery-or-loop-p-preserved known = λ text h.
+  let st = stepped known.loop-p.p-iterator known.borrow-next-in-Or.new known.next-in-Or.result
+    known.in-Some-next.field-0 known.in-Some-next.is known.next-in-Or.ensures.value in
+  let put = insert_some text known.loop-p.flat known.borrow-insert.new known.in-Some-next.field-0
+    known.insert.ensures.value.1 in
+  elim (known.loop-p.invariant text h) [
+    | inl later ↦ inl later
+    | inr rest ↦
+        elim rest [
+          | inl ps ↦
+              elim (subst (some_of text) st ps) [
+                | inl hk ↦ inr (inr (put (inr hk)))
+                | inr more ↦ inr (inl more)
+              ]
+          | inr m ↦ inr (inr (put (inl m)))
+        ]
+  ]
+
+pub trigram-impl-TrigramQuery-or-loop-part-preserved {𝓁} : trigram-impl-TrigramQuery-or-loop-part-preserved-goal {𝓁}
+trigram-impl-TrigramQuery-or-loop-part-preserved known = λ text h.
+  let st = stepped known.loop-part.part-iterator known.borrow-next.new known.next.result known.in-Some.field-0
+    known.in-Some.is known.next.ensures.value in
+  elim known.match-part.branch [
+    | inl way ↦
+        let empty : way.loop-p.p-iterator ≡ [] =
+          ((subst (λ o. Lifted YieldsFirst way.loop-p.p-iterator o way.borrow-next-in-Or.new) way.in-None.is
+            way.next-in-Or.ensures.value).lower).0 in
+        elim (way.loop-p.invariant text h) [
+          | inl later ↦ inl later
+          | inr rest ↦
+              elim rest [
+                | inl ps ↦ absurd (subst (some_of text) empty ps)
+                | inr m ↦ inr (subst (λ f. some_of text (members f)) (sym way.flat-is) m)
+              ]
+        ]
+    | inr way ↦
+        let put = insert_some text known.loop-part.flat way.borrow-insert-in_default.new known.in-Some.field-0
+          way.insert-in_default.ensures.value.1 in
+        elim (known.loop-part.invariant text h) [
+          | inl left ↦
+              elim (subst (some_of text) st left) [
+                | inl hp ↦ inr (subst (λ f. some_of text (members f)) (sym way.flat-is) (put (inr hp)))
+                | inr later ↦ inl later
+              ]
+          | inr m ↦ inr (subst (λ f. some_of text (members f)) (sym way.flat-is) (put (inl m)))
+        ]
+  ]
+
+-- ---- `literal_folded`
+
+pub trigram-impl-TrigramQuery-literal_folded-loop-c-preserved {𝓁} : trigram-impl-TrigramQuery-literal_folded-loop-c-preserved-goal {𝓁}
+trigram-impl-TrigramQuery-literal_folded-loop-c-preserved known =
+  let st = (subst (λ o. Lifted (Takes IsFirst) known.loop-c.c-iterator o known.borrow-next.new) known.in-Some.is
+    known.next.ensures.value).lower in
+  let c = known.in-Some.field-0 in
+  ap (λ l. encode_all l ++ known.borrow-next.new) known.push.ensures.value
+  ∙ ap (λ l. l ++ known.borrow-next.new) (encode_all_append known.loop-c.chars [ c ])
+  ∙ grind (append_assoc (encode_all known.loop-c.chars) (encode c), st.1, known.loop-c.invariant, append-nil (encode c))
+
+pub trigram-impl-TrigramQuery-literal_folded-loop-i-preserved {𝓁} : trigram-impl-TrigramQuery-literal_folded-loop-i-preserved-goal {𝓁}
+trigram-impl-TrigramQuery-literal_folded-loop-i-preserved known =
+  let inv = known.loop-i.invariant in
+  let cs = known.loop-c.chars in
+  let i = known.loop-i.i in
+  let a = known.element-value.value in
+  let b = known.element-value-2.value in
+  let c = known.element-value-3.value in
+  let ea : get_elem? cs i ≡ Some a = subst (λ l. get_elem? l i ≡ Some a) known.deref.ensures.value known.element-value.is in
+  let eb : get_elem? cs (i + 1) ≡ Some b =
+    subst (λ l. get_elem? l (i + 1) ≡ Some b) known.deref-2.ensures.value known.element-value-2.is in
+  let ec : get_elem? cs (i + 2) ≡ Some c =
+    subst (λ l. get_elem? l (i + 2) ≡ Some c) known.deref-3.ensures.value known.element-value-3.is in
+  let (pre, post, split) = window cs i a b c ea eb ec in
+  let tri : known.borrow-push-4.new ≡ (encode a ++ encode b) ++ encode c =
+    known.push-4.ensures.value
+    ∙ ap (λ t. t ++ encode c) (known.push-3.ensures.value
+        ∙ ap (λ t. t ++ encode b) (known.push-2.ensures.value ∙ ap (λ t. t ++ encode a) known.new-tri.ensures.value)) in
+  ( grind (inv.0, known.loop-i-test.is, known.len.ensures.value, known.i.is)
+  , inv.1
+  , λ text occ.
+      let w = occurs_window text pre post a b c
+        (subst (Occurs text) (sym inv.1 ∙ ap encode_all split) occ) in
+      subst (every text) (sym known.push-5.ensures.value)
+        (every_snoc text known.loop-i.parts _ (inv.2 text occ) (subst (Occurs text) (sym tri) w))
+  )
+
+-- ---- `limited`
+
+pub trigram-impl-TrigramQuery-limited-loop-part-init {𝓁} : trigram-impl-TrigramQuery-limited-loop-part-init-goal {𝓁}
+trigram-impl-TrigramQuery-limited-loop-part-init known = λ text h.
+  let parts = known.in-And.field-0 in
+  ( subst (every text) (sym known.into_iter.ensures.value)
+      (every_back text parts (subst (holds text) known.in-And.is h))
+  , subst (every text) (sym known.new-tris.ensures.value) tt
+  , subst (every text) (sym known.new-rest.ensures.value) tt )
+
+pub trigram-impl-TrigramQuery-limited-loop-part-preserved {𝓁} : trigram-impl-TrigramQuery-limited-loop-part-preserved-goal {𝓁}
+trigram-impl-TrigramQuery-limited-loop-part-preserved known = λ text h.
+  let inv = known.loop-part.invariant text h in
+  let st = stepped known.loop-part.part-iterator known.borrow-next.new known.next.result known.in-Some.field-0
+    known.in-Some.is known.next.ensures.value in
+  let ev = subst (every text) st inv.0 in
+  elim known.match-part.branch [
+    | inl way ↦
+        ( ev.1
+        , subst (every text) (sym (way.tris-is ∙ way.push.ensures.value))
+            (every_snoc text known.loop-part.tris _ inv.1 (subst (holds text) way.in-Tri.is ev.0))
+        , subst (every text) (sym way.rest-is) inv.2 )
+    | inr way ↦
+        ( ev.1
+        , subst (every text) (sym way.tris-is) inv.1
+        , subst (every text) (sym (way.rest-is ∙ way.push-in_default.ensures.value))
+            (every_snoc text known.loop-part.rest _ inv.2 ev.0) )
+  ]
+
+pub trigram-impl-TrigramQuery-limited-loop-tri-preserved {𝓁} : trigram-impl-TrigramQuery-limited-loop-tri-preserved-goal {𝓁}
+trigram-impl-TrigramQuery-limited-loop-tri-preserved known =
+  let st = stepped known.loop-tri.tri-iterator known.borrow-next-then-take-gt0.new known.next-then-take-gt0.result
+    known.in-Some-next.field-0 known.in-Some-next.is known.next-then-take-gt0.ensures.value in
+  ( grind (known.loop-tri.invariant.0, known.i.is, ap length st)
+  , λ text h.
+      let inv = known.loop-tri.invariant.1 text h in
+      let ev = subst (every text) st inv.0 in
+      ( ev.1
+      , elim known.if-deref.branch [
+          | inl way ↦
+              subst (every text) (sym (way.kept-is ∙ way.push-then-deref.ensures.value))
+                (every_snoc text known.loop-tri.kept _ inv.1 ev.0)
+          | inr way ↦ subst (every text) (sym way.kept-is) inv.1
+        ]
+      , inv.2 ) )
+
+pub trigram-impl-TrigramQuery-limited-loop-part-2-init {𝓁} : trigram-impl-TrigramQuery-limited-loop-part-2-init-goal {𝓁}
+trigram-impl-TrigramQuery-limited-loop-part-2-init known = λ text h.
+  let rest = (known.loop-part.invariant text h).2 in
+  let sorted = subst (every text) known.deref_mut-2.ensures.after
+    (every_perm text known.sort_by.ensures.moves (subst (every text) (sym known.deref_mut-2.ensures.before) rest)) in
+  ( subst (every text) (sym known.into_iter-2.ensures.value) sorted
+  , elim known.if-take-gt0.branch [
+      | inl way ↦ subst (every text) (sym way.kept-is) (way.loop-tri.invariant.1 text h).1
+      | inr way ↦ subst (every text) (sym (way.kept-is ∙ known.new-kept.ensures.value)) tt
+    ] )
+
+pub trigram-impl-TrigramQuery-limited-loop-part-2-preserved {𝓁} : trigram-impl-TrigramQuery-limited-loop-part-2-preserved-goal {𝓁}
+trigram-impl-TrigramQuery-limited-loop-part-2-preserved known = λ text h.
+  let inv = known.loop-part-2.invariant text h in
+  let st = stepped known.loop-part-2.part-iterator known.borrow-next-2.new known.next-2.result
+    known.in-Some-next-2.field-0 known.in-Some-next-2.is known.next-2.ensures.value in
+  let ev = subst (every text) st inv.0 in
+  ( ev.1
+  , elim known.if-cost-budget.branch [
+      | inl way ↦
+          subst (every text) (sym (way.kept-is ∙ way.push-then-cost-budget.ensures.value))
+            (every_snoc text known.loop-part-2.kept _ inv.1 ev.0)
+      | inr way ↦ subst (every text) (sym way.kept-is) inv.1
+    ] )
+
+-- ---- `fold_str`
+
+folds_snoc : (cs ds : List ℕ) (c d : ℕ)
+    → FoldsChars cs ds → (c < 128 → d ≡ fold_ascii c) → FoldsChars (cs ++ [ c ]) (ds ++ [ d ])
+folds_snoc [] [] _ _ _ h = (h, tt)
+folds_snoc [] (_ ∷ _) _ _ f _ = absurd f
+folds_snoc (_ ∷ _) [] _ _ f _ = absurd f
+folds_snoc (_ ∷ xs) (_ ∷ ys) c d f h = (f.0, folds_snoc xs ys c d f.1 h)
+
+pub fold-fold_str-loop-c-preserved {𝓁} : fold-fold_str-loop-c-preserved-goal {𝓁}
+fold-fold_str-loop-c-preserved known =
+  let (cs, ds, read, out, f) = known.loop-c.invariant in
+  let st = (subst (λ o. Lifted (Takes IsFirst) known.loop-c.c-iterator o known.borrow-next.new) known.in-Some.is
+    known.next.ensures.value).lower in
+  let c = known.in-Some.field-0 in
+  let d = known.fold_char.result in
+  ( cs ++ [ c ], ds ++ [ d ]
+  , ap (λ l. l ++ known.borrow-next.new) (encode_all_append cs [ c ])
+    ∙ grind (append_assoc (encode_all cs) (encode c), st.1, read, append-nil (encode c))
+  , known.push.ensures.value ∙ ap (λ l. l ++ encode d) out
+    ∙ grind (encode_all_append ds [ d ], append-nil (encode d))
+  , folds_snoc cs ds c d f known.fold_char.ensures.ascii )
+
+-- ---- `plan`, for `words`
+
+fold_each_snoc : (ws fs : List (List ℕ)) (w f : List ℕ)
+    → FoldEach ws fs → Folds w f → FoldEach (ws ++ [ w ]) (fs ++ [ f ])
+fold_each_snoc [] [] _ _ _ h = (h, tt)
+fold_each_snoc [] (_ ∷ _) _ _ e _ = absurd e
+fold_each_snoc (_ ∷ _) [] _ _ e _ = absurd e
+fold_each_snoc (_ ∷ ws) (_ ∷ fs) w f e h = (e.0, fold_each_snoc ws fs w f e.1 h)
+
+occurs_all_snoc : (text : List ℕ) (fs : List (List ℕ)) (f : List ℕ)
+    → OccursAll text (fs ++ [ f ]) → OccursAll text fs × Occurs text f
+occurs_all_snoc _ [] _ h = (tt, h.0)
+occurs_all_snoc text (_ ∷ fs) f h = let rest = occurs_all_snoc text fs f h.1 in ((h.0, rest.0), rest.1)
+
+pub plan-plan-loop-word-init {𝓁} : plan-plan-loop-word-init-goal {𝓁}
+plan-plan-loop-word-init known = ([], [], tt, refl, λ text _. subst (every text) (sym known.new-parts.ensures.value) tt)
+
+pub plan-plan-loop-word-preserved {𝓁} : plan-plan-loop-word-preserved-goal {𝓁}
+plan-plan-loop-word-preserved known =
+  let (ws, fs, each, order, sound) = known.loop-word.invariant in
+  let (f, folds, lit) = known.literal.ensures.sound in
+  let w = known.in-Some.field-0 in
+  let st = stepped known.loop-word.word-iterator known.borrow-next.new known.next.result w known.in-Some.is
+    known.next.ensures.value in
+  ( ws ++ [ w.now ], fs ++ [ f ], fold_each_snoc ws fs w.now f each folds
+  , order ∙ ap (λ l. ws ++ map (λ (v : _). v.now) l) st
+    ∙ sym (append_assoc ws [ w.now ] (map (λ (v : _). v.now) known.borrow-next.new))
+  , λ text all.
+      let both = occurs_all_snoc text fs f all in
+      subst (every text) (sym known.push.ensures.value)
+        (every_snoc text known.loop-word.parts _ (sound text both.0) (lit text both.1)) )
+
+-- ---- `query_words`
+
+pub map_snoc : {A B : Type 0} (f : A → B) (xs : List A) (x : A) → map f (xs ++ [ x ]) ≡ map f xs ++ [ f x ]
+map_snoc _ [] _ = refl
+map_snoc f (y ∷ ys) x = ap (λ l. f y ∷ l) (map_snoc f ys x)
+
+-- A text has one spelling in characters.
+spells_same : (a b text : List ℕ) → Spells a text → Spells b text → a ≡ b
+spells_same a b _ sa sb = sym (characters_back a sa.0) ∙ ap characters_of (sym sa.1 ∙ sb.1) ∙ characters_back b sb.0
+
+spells_cons : (c : ℕ) (rest src : List ℕ) → IsScalar c → Spells rest src → Spells (c ∷ rest) (encode c ++ src)
+spells_cons c _ _ scalar s = ((scalar, s.0), ap (λ l. encode c ++ l) s.1)
+
+at_drop : (xs : List ℕ) (k : ℕ) → get_elem? xs k ≡ get_elem? (drop k xs) 0
+at_drop [] zero = refl
+at_drop [] (suc _) = refl
+at_drop (_ ∷ _) zero = refl
+at_drop (_ ∷ rest) (suc k) = at_drop rest k
+
+head_of : (xs : List ℕ) (b : ℕ) → get_elem? xs 0 ≡ Some b → xs ≡ b ∷ drop 1 xs
+head_of [] _ e = absurd (grind only e)
+head_of (x ∷ rest) b e = ap (λ y. y ∷ rest) (grind only e)
+
+-- A character starts where it is read.
+pub boundary_at : (text : List ℕ) (k c : ℕ) (rest : List ℕ) → drop k text ≡ encode c ++ rest → IsBoundary text k
+boundary_at text k c rest e =
+  ( grind (length-drop k text, ap length e, length-append (encode c) rest, (encode_length c).0)
+  , λ byte _ at.
+      let first : get_elem? (encode c ++ rest) 0 ≡ Some byte = sym (ap (λ l. get_elem? l 0) e) ∙ sym (at_drop text k) ∙ at in
+      lead_byte c byte (drop 1 (encode c ++ rest)) rest (head_of (encode c ++ rest) byte first) )
+
+drop_add : (k n : ℕ) (xs : List ℕ) → drop (k + n) xs ≡ drop n (drop k xs)
+drop_add zero n xs = ap (λ m. drop m xs) {x = 0 + n} {y = n} (grind)
+drop_add (suc k) n [] = grind
+drop_add (suc k) n (x ∷ rest) = ap (λ m. drop m (x ∷ rest)) {x = suc k + n} {y = suc (k + n)} (grind) ∙ drop_add k n rest
+
+drop_append_le : (s : ℕ) (xs ys : List ℕ) → s ≤ length xs → drop s (xs ++ ys) ≡ drop s xs ++ ys
+drop_append_le zero _ _ _ = refl
+drop_append_le (suc _) [] _ le = absurd (grind only le)
+drop_append_le (suc s) (_ ∷ xs) ys le = drop_append_le s xs ys (grind only le)
+
+-- The bytes of a word grow by the character read.
+between_step : (text : List ℕ) (s k : ℕ) (pre rest : List ℕ)
+    → s ≤ k → k ≤ length text → drop k text ≡ pre ++ rest → between text s (k + length pre) ≡ between text s k ++ pre
+between_step text s k pre rest le fits e =
+  ap (drop s) (take-add k (length pre) text ∙ ap (λ l. take k text ++ take (length pre) l) e
+    ∙ ap (λ l. take k text ++ l) (take_left pre rest))
+  ∙ drop_append_le s (take k text) pre (grind (length-take_of_le k text fits, le))
+
+between_self : (text : List ℕ) (k : ℕ) → between text k k ≡ []
+between_self text k = drop_of_length-le (take k text) (grind (length-take k text))
+
+
+flush_full : (run : List ℕ) (words : List (List ℕ)) → 0 < length run → flush run words ≡ run ∷ words
+flush_full [] _ e = absurd (grind only e)
+flush_full (_ ∷ _) _ _ = refl
+
+-- The four ways a character is read.
+break_none : (text : List ℕ) (found : List (List ℕ)) (k k' c : ℕ) (rest chars : List ℕ)
+    → is_break c ≡ true → WordsSoFar text found None k (c ∷ rest) chars → WordsSoFar text found None k' rest chars
+break_none text found k k' c rest chars b h = ap (λ l. found ++ l) (sym (ap (λ x. cond x (flush [] (words_from [] rest)) (words_from ([] ++ encode c) rest)) b)) ∙ h
+
+break_some : (text : List ℕ) (found : List (List ℕ)) (s k k' c : ℕ) (rest chars : List ℕ)
+    → k ≤ length text → is_break c ≡ true → WordsSoFar text found (Some s) k (c ∷ rest) chars
+    → WordsSoFar text (found ++ [ between text s k ]) None k' rest chars
+break_some text found s k k' c rest chars fits b h =
+  let run = between text s k in
+  let full : 0 < length run = grind (h.0, fits, length-drop s (take k text), length-take_of_le k text fits) in
+  append_assoc found [ run ] (words_from [] rest)
+  ∙ ap (λ l. found ++ l) (sym (flush_full run (words_from [] rest) full))
+  ∙ ap (λ l. found ++ l) (sym (ap (λ x. cond x (flush run (words_from [] rest)) (words_from (run ++ encode c) rest)) b))
+  ∙ h.2
+
+go_none : (text : List ℕ) (found : List (List ℕ)) (k c : ℕ) (src rest chars : List ℕ)
+    → drop k text ≡ encode c ++ src → is_break c ≡ false → WordsSoFar text found None k (c ∷ rest) chars
+    → WordsSoFar text found (Some k) (k + length (encode c)) rest chars
+go_none text found k c src rest chars e b h =
+  ( grind ((encode_length c).0)
+  , boundary_at text k c src e
+  , ap (λ l. found ++ words_from l rest) (between_step text k k (encode c) src (grind) (boundary_at text k c src e).0 e ∙ ap (λ l. l ++ encode c) (between_self text k))
+    ∙ ap (λ l. found ++ l) (sym (ap (λ x. cond x (flush [] (words_from [] rest)) (words_from ([] ++ encode c) rest)) b))
+    ∙ h )
+
+go_some : (text : List ℕ) (found : List (List ℕ)) (s k c : ℕ) (src rest chars : List ℕ)
+    → drop k text ≡ encode c ++ src → is_break c ≡ false → WordsSoFar text found (Some s) k (c ∷ rest) chars
+    → WordsSoFar text found (Some s) (k + length (encode c)) rest chars
+go_some text found s k c src rest chars e b h =
+  ( grind (h.0)
+  , h.1
+  , ap (λ l. found ++ words_from l rest) (between_step text s k (encode c) src (grind (h.0)) (boundary_at text k c src e).0 e)
+    ∙ ap (λ l. found ++ l)
+        (sym (ap (λ x. cond x (flush (between text s k) (words_from [] rest)) (words_from (between text s k ++ encode c) rest)) b))
+    ∙ h.2 )
+
+wsf_at : (text : List ℕ) (f f' : List (List ℕ)) (o o' : Option ℕ) (k k' : ℕ) (rest chars : List ℕ)
+    → f ≡ f' → o ≡ o' → k ≡ k' → WordsSoFar text f o k rest chars → WordsSoFar text f' o' k' rest chars
+wsf_at text f f' o o' k k' rest chars ef eo ek h =
+  subst (λ g. WordsSoFar text g o' k' rest chars) ef
+    (subst (λ p. WordsSoFar text f p k' rest chars) eo (subst (λ m. WordsSoFar text f o m rest chars) ek h))
+
+none_of : (o : Option ℕ) → elim o [ | Some _ ↦ false | None ↦ true ] ≡ true → o ≡ None
+none_of None _ = refl
+none_of (Some _) e = absurd (grind only e)
+
+some_of_false : (o : Option ℕ) → elim o [ | Some _ ↦ false | None ↦ true ] ≡ false → (s : ℕ) × (o ≡ Some s)
+some_of_false None e = absurd (grind only e)
+some_of_false (Some s) _ = (s, refl)
+
+pub plan-query_words-loop-at-init {𝓁} : plan-query_words-loop-at-init-goal {𝓁}
+plan-query_words-loop-at-init known =
+  let ci = known.char_indices.ensures.value in
+  let Q = known.args.query.now in
+  ( ci.0 ∙ ap (λ m. drop m Q) (sym ci.1)
+  , grind (ci.0, ci.1)
+  , λ chars rest sp sr.
+      let same = spells_same rest chars Q (subst (Spells rest) ci.0 sr) sp in
+      ap (λ ws. map (λ (w : _). w.now) ws ++ words_from [] rest) known.new-words.ensures.value ∙ ap (words_from []) same )
+
+pub plan-query_words-loop-at-preserved {𝓁} : plan-query_words-loop-at-preserved-goal {𝓁}
+plan-query_words-loop-at-preserved known =
+  let Q = known.args.query.now in
+  let O = known.loop-at.at-iterator in
+  let N = known.borrow-next.new in
+  let inv = known.loop-at.invariant in
+  let it = known.in-Some.field-0 in
+  let st = (subst (λ r. Lifted YieldsFirstIndexed O r N) known.in-Some.is known.next.ensures.value).lower in
+  let c = it.1 in
+  let k = O.count in
+  let n = length (encode c) in
+  let e : drop k Q ≡ encode c ++ N.source = sym inv.0 ∙ st.0.1 in
+  let fits = (boundary_at Q k c N.source e).0 in
+  let cnt : N.count ≡ k + n = grind (st.2) in
+  let found = map (λ (w : _). w.now) known.loop-at.words in
+  let brk : known.is_word_break.result ≡ is_break c = known.is_word_break.ensures.value in
+  ( sym (ap (λ m. drop m Q) cnt ∙ drop_add k n Q ∙ ap (drop n) e ∙ drop_left (encode c) N.source)
+  , grind (inv.1, cnt, ap length st.0.1, length-append (encode c) N.source)
+  , λ chars rest sp sr.
+      let ih = inv.2 chars (c ∷ rest) sp (subst (Spells (c ∷ rest)) (sym st.0.1) (spells_cons c rest N.source st.0.0 sr)) in
+      elim known.if-is_word_break.branch [
+        | inl way ↦
+            let b : is_break c ≡ true = sym brk ∙ way.if-is_word_break.is in
+            elim way.after-match-start.branch [
+              | inl w ↦
+                  let s = w.in-Some-start.field-0 in
+                  let ih' = subst (λ o. WordsSoFar Q found o k (c ∷ rest) chars) w.in-Some-start.is ih in
+                  elim w.after-match-get.branch [
+                    | inl g ↦
+                        let word = g.in-Some-get.field-0 in
+                        let gets = subst (λ r. Gets (IsRange Q s it.0) (λ (part : _). part.now ≡ between Q s it.0) r)
+                          g.in-Some-get.is w.get.ensures.value in
+                        let words : map (λ (v : _). v.now) known.if-is_word_break.words ≡ found ++ [ between Q s k ] =
+                          ap (map (λ (v : _). v.now)) (way.words-is ∙ w.words-is ∙ g.words-is ∙ g.push.ensures.value)
+                          ∙ map_snoc (λ (v : _). v.now) known.loop-at.words word
+                          ∙ ap (λ x. found ++ [ x ]) (gets.1 ∙ ap (between Q s) st.1) in
+                        wsf_at Q _ _ _ _ _ _ rest chars (sym words) (sym way.start-is) refl
+                          (break_some Q found s k N.count c rest chars fits b ih')
+                    | inr g ↦
+                        let gets = subst (λ r. Gets (IsRange Q s it.0) (λ (part : _). part.now ≡ between Q s it.0) r)
+                          g.in-None-get.is w.get.ensures.value in
+                        absurd (gets (grind (ih'.0, st.1), ih'.1, subst (IsBoundary Q) (sym st.1) (boundary_at Q k c N.source e)))
+                  ]
+              | inr w ↦
+                  let ih' = subst (λ o. WordsSoFar Q found o k (c ∷ rest) chars) w.in-None.is ih in
+                  wsf_at Q _ _ _ _ _ _ rest chars (ap (map (λ (v : _). v.now)) (sym (way.words-is ∙ w.words-is)))
+                    (sym way.start-is) refl (break_none Q found k N.count c rest chars b ih')
+            ]
+        | inr way ↦
+            let b : is_break c ≡ false = sym brk ∙ way.if-is_word_break.is in
+            let same_words = ap (map (λ (v : _). v.now)) (sym way.words-is) in
+            elim way.if-is_none.branch [
+              | inl w ↦
+                  let is_none = none_of known.loop-at.start (sym way.is_none.ensures.value ∙ w.if-is_none.is) in
+                  let ih' = subst (λ o. WordsSoFar Q found o k (c ∷ rest) chars) is_none ih in
+                  wsf_at Q _ _ _ _ _ _ rest chars same_words
+                    (ap Some (sym st.1) ∙ sym w.start-is ∙ sym way.start-is) (sym cnt)
+                    (go_none Q found k c N.source rest chars e b ih')
+              | inr w ↦
+                  let (s, is_some) = some_of_false known.loop-at.start (sym way.is_none.ensures.value ∙ w.if-is_none.is) in
+                  let ih' = subst (λ o. WordsSoFar Q found o k (c ∷ rest) chars) is_some ih in
+                  wsf_at Q _ _ _ _ _ _ rest chars same_words
+                    (sym is_some ∙ sym w.start-is ∙ sym way.start-is) (sym cnt)
+                    (go_some Q found s k c N.source rest chars e b ih')
+            ]
+      ] )
+
+pub plan-query_words-returns-clause-words {𝓁} : plan-query_words-returns-clause-words-goal {𝓁}
+plan-query_words-returns-clause-words known = λ chars sp.
+  let Q = known.args.query.now in
+  let O = known.loop-at.at-iterator in
+  let inv = known.loop-at.invariant in
+  let st = (subst (λ r. Lifted YieldsFirstIndexed O r known.borrow-next.new) known.in-None-next.is known.next.ensures.value).lower in
+  let empty : O.source ≡ [] = st.0.2 in
+  let ih = inv.2 chars [] sp (subst (Spells []) (sym empty) (tt, refl)) in
+  let found = map (λ (w : _). w.now) known.loop-at.words in
+  let whole : O.count ≡ length Q = grind (inv.1, empty) in
+  elim known.after-match-start-2.branch [
+    | inl w ↦
+        let s = w.in-Some-start-2.field-0 in
+        let ih' = subst (λ o. WordsSoFar Q found o O.count [] chars) w.in-Some-start-2.is ih in
+        elim w.after-match-get-in-Some.branch [
+          | inl g ↦
+              let word = g.in-Some-get-2.field-0 in
+              let gets = subst (λ r. Gets (IsBoundary Q s) (λ (part : _). part.now ≡ drop s Q) r)
+                g.in-Some-get-2.is w.get-in-Some.ensures.value in
+              let run : between Q s O.count ≡ word.now =
+                ap (drop s) (take_of_length-le Q (grind (whole))) ∙ sym gets.1 in
+              let full : 0 < length (between Q s O.count) =
+                grind (ih'.0, whole, length-drop s (take O.count Q), length-take_of_le O.count Q (grind (whole))) in
+              ap (map (λ (v : _). v.now)) (w.words-is ∙ g.words-is ∙ g.push-in-Some.ensures.value)
+              ∙ map_snoc (λ (v : _). v.now) known.loop-at.words word
+              ∙ ap (λ x. found ++ [ x ]) (sym run)
+              ∙ ap (λ l. found ++ l) (sym (flush_full (between Q s O.count) [] full))
+              ∙ ih'.2
+          | inr g ↦
+              let gets = subst (λ r. Gets (IsBoundary Q s) (λ (part : _). part.now ≡ drop s Q) r)
+                g.in-None-get-2.is w.get-in-Some.ensures.value in
+              absurd (gets ih'.1)
+        ]
+    | inr w ↦
+        let ih' = subst (λ o. WordsSoFar Q found o O.count [] chars) w.in-None-start.is ih in
+        ap (map (λ (v : _). v.now)) w.words-is ∙ sym (append-nil found) ∙ ih'
+  ]

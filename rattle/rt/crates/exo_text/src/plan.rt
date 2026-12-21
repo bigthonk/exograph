@@ -22,6 +22,10 @@ use std::collections::BTreeSet;
 use crate::digits::read_number;
 use crate::trigram::{MAX_TERMS, TrigramQuery};
 
+ghost { use Rattle.exo_text_rt.specs.Plan as ptwin };
+ghost { use Rattle.exo_text_rt.specs.Text as ttwin };
+ghost { from std.List use map };
+
 /// Groups nested deeper than this are not analysed (the reader recurses once a level).
 const MAX_DEPTH: usize = 32;
 
@@ -65,7 +69,9 @@ pub const MAX_QUERY_WORDS: usize = 64;
 /// True for the characters that separate the words of a `words` query: whitespace and
 /// control characters (general category Cc).
 #[total]
-pub fn is_word_break(c: char) -> bool {
+pub fn is_word_break(c: char) -> bool
+    ensures { result ≡ ptwin.is_break c }
+{
     let code = c as u32;
     c.is_whitespace() || code < 0x20 || (0x7F..=0x9F).contains(&code)
 }
@@ -73,7 +79,9 @@ pub fn is_word_break(c: char) -> bool {
 /// The words of a `words` query: the runs of text between whitespace and control
 /// characters, in order.
 #[total]
-pub fn query_words(query: &str) -> Vec<&str> {
+pub fn query_words(query: &str) -> Vec<&str>
+    ensures words { (chars : List ℕ) → ptwin.Spells chars query.now → map (λ (w : _). w.now) result ≡ ptwin.words_from [] chars }
+{
     let mut words: Vec<&str> = Vec::new();
     let mut start: Option<usize> = None;
     for (at, c) in query.char_indices() {
@@ -193,7 +201,19 @@ impl Pattern {
 ///
 /// The index is folded, so the requirement is the same whether or not the search is
 /// case-sensitive.
-pub fn plan(pattern: &Pattern) -> TrigramQuery {
+pub fn plan(pattern: &Pattern) -> TrigramQuery
+    ensures literal {
+        pattern.now.mode ≡ types.Literal
+          → (folded : List ℕ) × ttwin.Folds pattern.now.query folded
+            × ((text : List ℕ) → ptwin.Occurs text folded → ptwin.holds text result)
+    }
+    ensures words {
+        pattern.now.mode ≡ types.Words
+          → (chars : List ℕ) → ptwin.Spells chars pattern.now.query
+          → (folds : List (List ℕ)) × ptwin.FoldEach (ptwin.words_from [] chars) folds
+            × ((text : List ℕ) → ptwin.OccursAll text folds → ptwin.holds text result)
+    }
+{
     let query = match pattern.mode {
         SearchMode::Literal => TrigramQuery::literal(&pattern.query),
         SearchMode::Words => {

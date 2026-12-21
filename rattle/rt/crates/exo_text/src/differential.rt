@@ -407,6 +407,68 @@ fn queries_and_plans_agree() {
     }
 }
 
+/// `literal` is `literal_folded` of the folded literal, and agrees with the twin's
+/// `literal`; `fold_str` keeps the number of characters and folds each one as
+/// `fold_char` does (its contract says so for ASCII); `query_words` gives the runs
+/// between breaks (the contract's `words_from`); and the literal and words plans equal
+/// the twin's and accept a text that contains the query (the planner never under-selects).
+#[test]
+#[unconfined]
+fn folded_literals_and_words_agree() {
+    let mut rng = Rng(21);
+    let alphabet = [
+        'a', 'B', 'c', 'σ', 'ς', 'Σ', 'ſ', '\u{212A}', 'k', '\0', ' ', '語', 'ß', '\u{1E9E}', '\u{1FD3}', 'İ',
+        '\t', '\u{85}', '\u{3000}', '\u{7f}',
+    ];
+    for _ in 0..2000 {
+        let s = rng.text(&alphabet, 10);
+        let folded = crate::fold::fold_str(&s);
+        let ours = crate::trigram::TrigramQuery::literal_folded(&folded);
+        assert_eq!(dbg(&ours), dbg(&crate::trigram::TrigramQuery::literal(&s)));
+        assert_eq!(dbg(&ours), dbg(&twin::trigram::TrigramQuery::literal(&s)));
+        assert_eq!(folded.chars().count(), s.chars().count());
+        for (c, d) in s.chars().zip(folded.chars()) {
+            assert_eq!(d, crate::fold::fold_char(c));
+        }
+        let mut words: Vec<String> = Vec::new();
+        let mut run = String::new();
+        for c in s.chars() {
+            let code = c as u32;
+            if c.is_whitespace() || code < 0x20 || (0x7F <= code && code <= 0x9F) {
+                if !run.is_empty() {
+                    words.push(run.clone());
+                }
+                run = String::new();
+            } else {
+                run.push(c);
+            }
+        }
+        if !run.is_empty() {
+            words.push(run);
+        }
+        let found: Vec<String> = crate::plan::query_words(&s).iter().map(|w| w.to_string()).collect();
+        assert_eq!(found, words);
+        assert_eq!(crate::plan::query_words(&s), twin::plan::query_words(&s));
+        let text = format!("{}{}{}", rng.text(&alphabet, 6), s, rng.text(&alphabet, 6));
+        for mode in 0..2 {
+            let ours = crate::plan::Pattern {
+                query: s.clone(),
+                mode: [crate::plan::SearchMode::Words, crate::plan::SearchMode::Literal][mode],
+                case_sensitive: rng.below(2) == 0,
+            };
+            let theirs = twin::plan::Pattern {
+                query: s.clone(),
+                mode: [twin::plan::SearchMode::Words, twin::plan::SearchMode::Literal][mode],
+                case_sensitive: ours.case_sensitive,
+            };
+            let query = crate::plan::plan(&ours);
+            assert_eq!(dbg(&query), dbg(&twin::plan::plan(&theirs)));
+            assert!(query.accepts(&text), "{s:?} in {text:?}");
+            assert!(query.accepts_folded(&crate::fold::fold_str(&text)), "{s:?} in {text:?}");
+        }
+    }
+}
+
 /// Random searches for both crates, with languages, symbols and definitions so that
 /// every [`crate::rank::GroupBy`] has something to count.
 #[unconfined]
