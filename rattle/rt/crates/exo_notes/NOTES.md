@@ -6,9 +6,9 @@ plain Rattle with contracts, AnTT specs and proofs. The twin is
 target runs this crate's tests next to it, and the differential tests check that the
 two give the same answers.
 
-This slice adds the row arrays, `Index::seal`, and the rest of `codec::encode` and
-`codec::decode`. The first slice (PR #37) covered codes, integers, FNV-1a, the string
-table, the header, and drift spans.
+This slice adds the remaining index lookups. The first slice (PR #37) covered codes,
+integers, FNV-1a, the string table, the header, and drift spans. PR #65 added the row
+arrays, `Index::seal`, and the rest of `codec::encode` and `codec::decode`.
 
 ## What is here
 
@@ -18,7 +18,7 @@ table, the header, and drift spans.
 | `src/bytes.rt` | little-endian `u32`/`u64` written and read, FNV-1a 64 | `codec.rs` (`put_*`, `get_*`), `exo_text::run::fnv1a` |
 | `src/strings.rt` | `Strings`, the string table: `from_sorted`, `from_parts`, `get`, `opt`, `lower_bound`, `find`; `bytes_lt` (`str`'s order) and `bytes_eq` | `strings.rs` |
 | `src/header.rt` | the index file's header (`encode_header`, `decode_header`, `file_len`), its string section (`encode_strings`, `decode_strings`), and `decode_prefix` | `codec.rs` |
-| `src/rows.rt` | the nine row types, `Parts`, `Index`, and `Index::seal`, which checks every rule of the twin's rows and derives the offsets and orders | `rows.rs` |
+| `src/rows.rt` | the nine row types, `Parts`, `Index`, `Index::seal`, which checks every rule of the twin's rows and derives the offsets and orders, and the index lookups | `rows.rs` |
 | `src/codec.rt` | `encode` and `decode` of a whole index, with the twin's checks in the twin's order | `codec.rs` |
 | `src/drift.rt` | `DriftState` and `DriftBasis` and their names, `line_span`, `symbol_bytes` | `drift.rs` |
 | `src/tests.rt` | the twin's tests of the first slice, ported | `tests/` |
@@ -122,6 +122,17 @@ differential tests against `//rust/crates/exo_notes`:
   searches that vault's span. The same calls run for a vault index past the end, and
   `vault_named` is asked for a note path that is in the table and is not a vault.
   Those calls read the vault note and write offsets.
+- The remaining index lookups agree with the twin's on the same fixtures:
+  `authors_of_vault`, `oversize_of_vault`, `obs_of_note`, `rels_of_note`,
+  `links_of_note`, `reads_of_write`, `rels_to`, `obs_of_write`, `reads_with_target`
+  and `links_into`. Each is also asked for an owner past the end. `reads_with_target`
+  is asked for every kind over the whole string table and over each read's own
+  target. `links_into` is asked for every link's repository, for a note path that
+  is in the table, and for a repository that is not in the table. The rich fixture
+  has two relations to one note, one write that owns two observations, two links
+  into one repository and a link into another, and two reads of one target, and the
+  test asserts those groups before it compares them. Those calls read the derived
+  offsets and orders, including the order of rows that share a key.
 - `from_sorted`, `get`, `opt` (every id up to past the end, and `NONE`), `find` and
   `lower_bound` agree with the twin's `Strings` over a set of tables and queries. The
   same goes for `from_parts`, both on those tables' parts and on crafted cases, and the
@@ -156,12 +167,7 @@ a part not ported yet. No goal is closed by weakening a contract.
    anew", order independence), the gate (exo_access stream), the queries (`names`,
    `lines`, `read`, `links`, `citing`, `readset`, `out`, `error`, `glob`), text and
    search, and `load` (IO). Queries need the gate, which this stream does not touch.
-   Also not ported: `Tables`, `Tables::seal`, `Index::tables`, and the lookups
-   `authors_of_vault`, `oversize_of_vault`, `obs_of_note`, `rels_of_note`,
-   `links_of_note`, `reads_of_write`, `rels_to`, `obs_of_write`, `reads_with_target`
-   and `links_into`. The derived orders `rels_in`, `obs_by_write`, `reads_by_target`
-   and `links_by_repo` are built by `seal`, and nothing ported reads them, so they
-   are unchecked.
+   Also not ported: `Tables`, `Tables::seal` and `Index::tables`.
 
 ## Split
 
@@ -188,8 +194,8 @@ which is what reads them.
 - The derived orders (`rels_in`, `obs_by_write`, `reads_by_target`, `links_by_repo`)
   are built by insertion. Each insert scans the order built so far, so the work is
   quadratic in the number of rows. A later slice can replace the scan if a large
-  index needs it. The twin accessors that read those orders are not ported, so this
-  slice does not check that the orders match.
+  index needs it. The differential test compares the lookups that read those orders
+  with the twin's.
 - No library gap blocked this slice. The proofs needed `native.List` (`take`, `drop`,
   `get_elem?`, `length-append`, `take-length`, `drop-append_of_le`, `length-take_of_le`,
   `get_or-take`), `native.Bool`, `native.Nat`, `Rattle.core.specs.Lemmas.Unsafe.Elements`,

@@ -3,7 +3,8 @@
 //! way to make an `Index` and checks every rule of the twin's `rows.rs`.
 
 use crate::codes::{
-    identity_trust_of, kind_of, layer_of, origin_of, provenance_of, read_kind_of, trust_of, Layer,
+    identity_trust_of, kind_of, layer_of, origin_of, provenance_of, read_kind_code, read_kind_of,
+    trust_of, Layer,
 };
 use crate::strings::{bytes_eq, Strings, NONE};
 
@@ -1068,6 +1069,210 @@ impl Index {
             Some(at as u32)
         } else {
             None
+        }
+    }
+
+    /// The span of a vault or note, or an empty span when the offsets do not name one.
+    #[total]
+    fn row_span(offsets: &[u32], owner: u32, len: usize) -> (usize, usize)
+        ensures { (result.0 ≤ result.1) × (result.1 ≤ len) }
+    {
+        let (a, b) = Index::span(offsets, owner);
+        if a > b || b > len {
+            (0, 0)
+        } else {
+            (a, b)
+        }
+    }
+
+    #[total]
+    pub fn authors_of_vault(&self, vault: u32) -> &[AuthorRow] {
+        let (a, b) = Index::row_span(&self.vault_authors, vault, self.parts.authors.len());
+        &self.parts.authors[a..b]
+    }
+
+    #[total]
+    pub fn oversize_of_vault(&self, vault: u32) -> &[OversizeRow] {
+        let (a, b) = Index::row_span(&self.vault_oversize, vault, self.parts.oversize.len());
+        &self.parts.oversize[a..b]
+    }
+
+    #[total]
+    pub fn obs_of_note(&self, note: u32) -> &[ObsRow] {
+        let (a, b) = Index::row_span(&self.note_obs, note, self.parts.obs.len());
+        &self.parts.obs[a..b]
+    }
+
+    #[total]
+    pub fn rels_of_note(&self, note: u32) -> &[RelRow] {
+        let (a, b) = Index::row_span(&self.note_rels, note, self.parts.rels.len());
+        &self.parts.rels[a..b]
+    }
+
+    #[total]
+    pub fn links_of_note(&self, note: u32) -> &[LinkRow] {
+        let (a, b) = Index::row_span(&self.note_links, note, self.parts.links.len());
+        &self.parts.links[a..b]
+    }
+
+    #[total]
+    pub fn reads_of_write(&self, write: u32) -> &[ReadRow] {
+        let (a, b) = Index::row_span(&self.write_reads, write, self.parts.reads.len());
+        &self.parts.reads[a..b]
+    }
+
+    /// The first place in `rels_in` whose target is not below `note`, or not at most `note`.
+    #[total]
+    fn rels_to_bound(&self, note: u32, inclusive: bool) -> usize
+        ensures { result ≤ length self.now.rels_in }
+    {
+        let n = self.rels_in.len();
+        let mut lo = 0usize;
+        let mut hi = n;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let row = self.rels_in[mid] as usize;
+            if row >= self.parts.rels.len() {
+                return n;
+            }
+            let key = self.parts.rels[row].to_note;
+            let before = if inclusive { key <= note } else { key < note };
+            if before {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
+    }
+
+    /// The rows of `rels` that point at a note, in (pointing note, line, ord) order.
+    #[total]
+    pub fn rels_to(&self, note: u32) -> &[u32] {
+        let a = Index::rels_to_bound(self, note, false);
+        let b = Index::rels_to_bound(self, note, true);
+        if a > b || b > self.rels_in.len() {
+            &self.rels_in[0..0]
+        } else {
+            &self.rels_in[a..b]
+        }
+    }
+
+    #[total]
+    fn obs_of_write_bound(&self, write: u32, inclusive: bool) -> usize
+        ensures { result ≤ length self.now.obs_by_write }
+    {
+        let n = self.obs_by_write.len();
+        let mut lo = 0usize;
+        let mut hi = n;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let row = self.obs_by_write[mid] as usize;
+            if row >= self.parts.obs.len() {
+                return n;
+            }
+            let key = self.parts.obs[row].write;
+            let before = if inclusive { key <= write } else { key < write };
+            if before {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
+    }
+
+    /// The rows of `obs` a write wrote, in (note, line) order.
+    #[total]
+    pub fn obs_of_write(&self, write: u32) -> &[u32] {
+        let a = Index::obs_of_write_bound(self, write, false);
+        let b = Index::obs_of_write_bound(self, write, true);
+        if a > b || b > self.obs_by_write.len() {
+            &self.obs_by_write[0..0]
+        } else {
+            &self.obs_by_write[a..b]
+        }
+    }
+
+    #[total]
+    fn reads_with_target_bound(&self, kind: u8, target: u32, inclusive: bool) -> usize
+        ensures { result ≤ length self.now.reads_by_target }
+    {
+        let n = self.reads_by_target.len();
+        let mut lo = 0usize;
+        let mut hi = n;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let row = self.reads_by_target[mid] as usize;
+            if row >= self.parts.reads.len() {
+                return n;
+            }
+            let r = self.parts.reads[row];
+            let before = if inclusive {
+                r.kind < kind || (r.kind == kind && r.target <= target)
+            } else {
+                r.kind < kind || (r.kind == kind && r.target < target)
+            };
+            if before {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
+    }
+
+    /// The rows of `reads` of one kind whose target is a string in `from..to`, in
+    /// (target, row) order.
+    #[total]
+    pub fn reads_with_target(&self, kind: ReadKind, from: u32, to: u32) -> &[u32] {
+        let k = read_kind_code(kind);
+        let a = Index::reads_with_target_bound(self, k, from, false);
+        let b = Index::reads_with_target_bound(self, k, to, false);
+        if a >= b || b > self.reads_by_target.len() {
+            &self.reads_by_target[0..0]
+        } else {
+            &self.reads_by_target[a..b]
+        }
+    }
+
+    #[total]
+    fn links_into_bound(&self, repo: u32, inclusive: bool) -> usize
+        ensures { result ≤ length self.now.links_by_repo }
+    {
+        let n = self.links_by_repo.len();
+        let mut lo = 0usize;
+        let mut hi = n;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let row = self.links_by_repo[mid] as usize;
+            if row >= self.parts.links.len() {
+                return n;
+            }
+            let key = self.parts.links[row].repo;
+            let before = if inclusive { key <= repo } else { key < repo };
+            if before {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
+    }
+
+    /// The rows of `links` into a repository, in (note, line, ord) order.
+    #[total]
+    pub fn links_into(&self, repo: &[u8]) -> &[u32] {
+        let id = match self.parts.strings.find(repo) {
+            Some(id) => id,
+            None => return &self.links_by_repo[0..0],
+        };
+        let a = Index::links_into_bound(self, id, false);
+        let b = Index::links_into_bound(self, id, true);
+        if a > b || b > self.links_by_repo.len() {
+            &self.links_by_repo[0..0]
+        } else {
+            &self.links_by_repo[a..b]
         }
     }
 }
