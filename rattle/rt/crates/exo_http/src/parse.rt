@@ -441,8 +441,13 @@ fn find_byte(bytes: &[u8], needle: u8) -> Option<usize> {
     let mut i = 0usize;
     while i < bytes.len() {
         match bytes.get(i) {
-            Some(&b) if b == needle => return Some(i),
-            _ => i += 1,
+            Some(&b) => {
+                if b == needle {
+                    return Some(i);
+                }
+                i += 1;
+            }
+            None => i += 1,
         }
     }
     None
@@ -778,7 +783,13 @@ pub struct Parser {
 
 impl Parser {
     #[total]
-    pub fn new(limits: Limits) -> Parser {
+    pub fn new(limits: Limits) -> Parser
+        ensures {
+            (result.pos ≡ 0)
+            × (length result.buf ≡ 0)
+            × (result.failed ≡ None)
+        }
+    {
         Parser {
             limits,
             buf: Vec::new(),
@@ -798,7 +809,14 @@ impl Parser {
 
     /// Takes more bytes of the connection.
     #[total]
-    pub fn feed(&mut self, bytes: &[u8]) {
+    pub fn feed(&mut self, bytes: &[u8])
+        ensures {
+            (self.new.pos ≤ length self.new.buf)
+            × ((self.old.failed ≡ None × self.old.pos ≡ 0) → self.new.pos ≡ 0)
+            × ((self.old.failed ≡ None × self.old.pos ≡ 0 × length self.old.buf ≡ 0)
+                → length self.new.buf ≡ length bytes.now)
+        }
+    {
         if self.failed.is_some() {
             return;
         }
@@ -839,7 +857,12 @@ impl Parser {
     }
 
     #[total]
-    fn fail<T: Drop>(&mut self, error: ParseError) -> Result<T, ParseError> {
+    fn fail<T: Drop>(&mut self, error: ParseError) -> Result<T, ParseError>
+        ensures {
+            (self.new.buf ≡ self.old.buf)
+            × (self.new.pos ≡ self.old.pos)
+        }
+    {
         self.failed = Some(error);
         Err(error)
     }
@@ -918,7 +941,12 @@ impl Parser {
 
     /// The next request's head, once, when it is all there.
     #[total]
-    pub fn poll_head(&mut self) -> Result<Option<Head>, ParseError> {
+    pub fn poll_head(&mut self) -> Result<Option<Head>, ParseError>
+        ensures {
+            (self.new.buf ≡ self.old.buf)
+            × (self.old.pos ≤ self.new.pos)
+        }
+    {
         if let Some(error) = self.failed {
             return Err(error);
         }
@@ -929,7 +957,12 @@ impl Parser {
     }
 
     #[total]
-    fn head_step(&mut self) -> Result<Option<Head>, ParseError> {
+    fn head_step(&mut self) -> Result<Option<Head>, ParseError>
+        ensures {
+            (self.new.buf ≡ self.old.buf)
+            × (self.old.pos ≤ self.new.pos)
+        }
+    {
         loop {
             match self.state {
                 State::RequestLine => {
@@ -969,7 +1002,12 @@ impl Parser {
     }
 
     #[total]
-    fn finish_head(&mut self) -> Result<Head, ParseError> {
+    fn finish_head(&mut self) -> Result<Head, ParseError>
+        ensures {
+            (self.new.buf ≡ self.old.buf)
+            × (self.new.pos ≡ self.old.pos)
+        }
+    {
         let framing = framing_of(&self.headers, self.version)?;
         self.framing = framing;
         self.state = State::BodyStart;
@@ -988,7 +1026,12 @@ impl Parser {
     /// of more than `limit` bytes is `BodyTooLarge`, as soon as its length is known.
     /// Give the same `limit` each time for one request.
     #[total]
-    pub fn poll_body(&mut self, limit: usize) -> Result<Option<Vec<u8>>, ParseError> {
+    pub fn poll_body(&mut self, limit: usize) -> Result<Option<Vec<u8>>, ParseError>
+        ensures {
+            (self.new.buf ≡ self.old.buf)
+            × (self.old.pos ≤ self.new.pos)
+        }
+    {
         if let Some(error) = self.failed {
             return Err(error);
         }
@@ -999,7 +1042,12 @@ impl Parser {
     }
 
     #[total]
-    fn body_step(&mut self, limit: usize) -> Result<Option<Vec<u8>>, ParseError> {
+    fn body_step(&mut self, limit: usize) -> Result<Option<Vec<u8>>, ParseError>
+        ensures {
+            (self.new.buf ≡ self.old.buf)
+            × (self.old.pos ≤ self.new.pos)
+        }
+    {
         loop {
             match self.state {
                 State::RequestLine | State::Headers => return Ok(None),
@@ -1087,7 +1135,12 @@ impl Parser {
     }
 
     #[total]
-    fn finish_body(&mut self) -> Vec<u8> {
+    fn finish_body(&mut self) -> Vec<u8>
+        ensures {
+            (self.new.buf ≡ self.old.buf)
+            × (self.new.pos ≡ self.old.pos)
+        }
+    {
         self.state = State::RequestLine;
         self.framing = Framing::None;
         std::mem::take(&mut self.body)
@@ -1102,8 +1155,14 @@ fn fits(more: u64, limit: usize, have: usize) -> Result<usize, ParseError> {
     }
     let more = more as usize;
     match have.checked_add(more) {
-        Some(total) if total <= limit => Ok(more),
-        _ => Err(ParseError::BodyTooLarge),
+        Some(total) => {
+            if total <= limit {
+                Ok(more)
+            } else {
+                Err(ParseError::BodyTooLarge)
+            }
+        }
+        None => Err(ParseError::BodyTooLarge),
     }
 }
 
@@ -1129,6 +1188,9 @@ pub fn parse_request(
         Some(body) => body,
         None => return Ok(None),
     };
-    let used = input.len().saturating_sub(parser.buffered());
+    // One feed into an empty parser leaves `buf` as `input`. The polls leave `buf`
+    // alone and only advance `pos`, so the bytes still buffered are the suffix, and
+    // the count consumed is the prefix. The subtraction is that prefix.
+    let used = input.len() - parser.buffered();
     Ok(Some((Request { head, body }, used)))
 }

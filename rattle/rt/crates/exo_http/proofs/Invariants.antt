@@ -26,13 +26,19 @@ body_rank Headers = 0
 
 abbrev pub parse-impl-Parser-head_step {𝓁} : parse-impl-Parser-head_step-given {𝓁, _}
 parse-impl-Parser-head_step = record {
-  loop-self = λ now. now.self.old.pos ≤ length now.self.old.buf;
+  loop-self = λ now.
+    (now.self.old.pos ≤ length now.self.old.buf)
+    × (now.self.old.buf ≡ now.self-initial.old.buf)
+    × (now.self-initial.old.pos ≤ now.self.old.pos);
   loop-self-measure = λ now. length now.self.buf - now.self.pos;
 }
 
 abbrev pub parse-impl-Parser-body_step {𝓁} : parse-impl-Parser-body_step-given {𝓁, _}
 parse-impl-Parser-body_step = record {
-  loop-self = λ now. now.self.old.pos ≤ length now.self.old.buf;
+  loop-self = λ now.
+    (now.self.old.pos ≤ length now.self.old.buf)
+    × (now.self.old.buf ≡ now.self-initial.old.buf)
+    × (now.self-initial.old.pos ≤ now.self.old.pos);
   loop-self-measure = λ now. (length now.self.buf - now.self.pos) * 8 + body_rank now.self.state;
 }
 

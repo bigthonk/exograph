@@ -4,7 +4,9 @@ use crate::parse::{
     Framing, Limits, ParseError, Parser, Phase, Version, parse_chunk_size, parse_decimal,
     parse_header_line, parse_request, parse_request_line,
 };
-use crate::policy::{AllowedHost, bearer, names_allowed_host, refused_host_or_origin, source_of};
+use crate::policy::{
+    AllowedHost, Refusal, bearer, hosts_served, names_allowed_host, refused_host_or_origin, source_of,
+};
 use crate::response::{
     Delimit, Event, HeadOptions, encode_chunk, encode_event, encode_full, encode_head, http_date,
     reason,
@@ -98,6 +100,34 @@ fn twin_version_code(version: exo_http::parse::Version) -> u8 {
     }
 }
 
+/// Every field of a head, against the twin's head of the same request.
+#[unconfined]
+fn same_head(head: &crate::parse::Head, twin: &exo_http::parse::Head) {
+    assert!(head.method.as_str() == twin.method.as_str());
+    assert!(head.target.as_str() == twin.target.as_str());
+    assert!(head.path() == twin.path());
+    assert!(head.query() == twin.query());
+    assert!(head.authority() == twin.authority());
+    assert!(version_code(head.version) == twin_version_code(twin.version));
+    assert!(framing_code(head.framing) == twin_framing_code(twin.framing));
+    assert!(head.keep_alive() == twin.keep_alive());
+    assert!(head.expects_continue() == twin.expects_continue());
+    assert!(head.headers.len() == twin.headers.len());
+    let ours_entries = head.headers.entries();
+    let twin_entries = twin.headers.entries();
+    let mut i = 0usize;
+    while i < ours_entries.len() {
+        match (ours_entries.get(i), twin_entries.get(i)) {
+            (Some((name, value)), Some((twin_name, twin_value))) => {
+                assert!(name.as_str() == twin_name.as_str());
+                assert!(value == twin_value);
+            }
+            _ => assert!(false),
+        }
+        i += 1;
+    }
+}
+
 #[unconfined]
 fn same_parse(input: &[u8], max_body: usize) {
     let ours = parse_request(input, Limits::standard(), max_body);
@@ -112,29 +142,7 @@ fn same_parse(input: &[u8], max_body: usize) {
             assert!(used == twin_used);
             assert!(used <= input.len());
             assert!(request.body == twin.body);
-            assert!(request.head.method.as_str() == twin.head.method.as_str());
-            assert!(request.head.target.as_str() == twin.head.target.as_str());
-            assert!(request.head.path() == twin.head.path());
-            assert!(request.head.query() == twin.head.query());
-            assert!(request.head.authority() == twin.head.authority());
-            assert!(version_code(request.head.version) == twin_version_code(twin.head.version));
-            assert!(framing_code(request.head.framing) == twin_framing_code(twin.head.framing));
-            assert!(request.head.keep_alive() == twin.head.keep_alive());
-            assert!(request.head.expects_continue() == twin.head.expects_continue());
-            assert!(request.head.headers.len() == twin.head.headers.len());
-            let ours_entries = request.head.headers.entries();
-            let twin_entries = twin.head.headers.entries();
-            let mut i = 0usize;
-            while i < ours_entries.len() {
-                match (ours_entries.get(i), twin_entries.get(i)) {
-                    (Some((name, value)), Some((twin_name, twin_value))) => {
-                        assert!(name.as_str() == twin_name.as_str());
-                        assert!(value == twin_value);
-                    }
-                    _ => assert!(false),
-                }
-                i += 1;
-            }
+            same_head(&request.head, &twin.head);
         }
         _ => assert!(false),
     }
@@ -350,6 +358,86 @@ fn response_bytes_agree_with_the_twin() {
     assert!(ours_event == theirs_event);
 }
 
+fn ip(text: &str) -> std::net::IpAddr {
+    match text.parse() {
+        Ok(ip) => ip,
+        Err(_) => std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+    }
+}
+
+#[unconfined]
+fn policy_head(target: &str, headers: &[(&str, &str)]) -> crate::parse::Head {
+    let mut all = crate::parse::Headers::new();
+    for (name, value) in headers {
+        all.push(name, value.as_bytes());
+    }
+    crate::parse::Head {
+        method: "POST".to_string(),
+        target: target.to_string(),
+        version: Version::Http11,
+        headers: all,
+        framing: Framing::None,
+    }
+}
+
+#[unconfined]
+fn twin_policy_head(target: &str, headers: &[(&str, &str)]) -> exo_http::parse::Head {
+    let mut all = exo_http::parse::Headers::new();
+    for (name, value) in headers {
+        all.push(name, value.as_bytes());
+    }
+    exo_http::parse::Head {
+        method: "POST".to_string(),
+        target: target.to_string(),
+        version: exo_http::parse::Version::Http11,
+        headers: all,
+        framing: exo_http::parse::Framing::None,
+    }
+}
+
+fn refusal_code(refusal: Option<Refusal>) -> u8 {
+    match refusal {
+        None => 0,
+        Some(Refusal::Origin) => 1,
+        Some(Refusal::Host) => 2,
+    }
+}
+
+fn twin_refusal_code(refusal: Option<exo_http::policy::Refusal>) -> u8 {
+    match refusal {
+        None => 0,
+        Some(exo_http::policy::Refusal::Origin) => 1,
+        Some(exo_http::policy::Refusal::Host) => 2,
+    }
+}
+
+#[unconfined]
+fn same_bearer(headers: &[(&str, &str)]) {
+    let head = policy_head("/mcp", headers);
+    let twin = twin_policy_head("/mcp", headers);
+    let ours = bearer(&head);
+    let theirs = exo_http::policy::bearer(&twin);
+    match (ours, theirs) {
+        (Some(a), Some(b)) => assert!(a == b),
+        (None, None) => {}
+        _ => assert!(false),
+    }
+}
+
+#[unconfined]
+fn same_refusal(
+    target: &str,
+    headers: &[(&str, &str)],
+    hosts: &[AllowedHost],
+    twin_hosts: &[exo_http::policy::AllowedHost],
+) {
+    let head = policy_head(target, headers);
+    let twin = twin_policy_head(target, headers);
+    let ours = refused_host_or_origin(&head, hosts);
+    let theirs = exo_http::policy::refused_host_or_origin(&twin, twin_hosts);
+    assert!(refusal_code(ours) == twin_refusal_code(theirs));
+}
+
 #[test]
 #[unconfined]
 fn policy_agrees_with_the_twin() {
@@ -401,6 +489,66 @@ fn policy_agrees_with_the_twin() {
     assert!(exo_http::policy::bearer(&twin_head) == Some("abc"));
     assert!(refused_host_or_origin(&head, &hosts).is_none());
     assert!(exo_http::policy::refused_host_or_origin(&twin_head, &twin_hosts).is_none());
+
+    for value in [
+        "Bearer abc",
+        "bearer abc",
+        "BEARER   abc  ",
+        "Basic abc",
+        "Bearer ",
+        "Bearer",
+        "Bearer\tabc",
+    ] {
+        same_bearer(&[("authorization", value)]);
+    }
+    same_bearer(&[]);
+    same_bearer(&[("authorization", "Bearer a"), ("authorization", "Bearer b")]);
+
+    let served = hosts_served(ip("127.0.0.1"), &[]);
+    let twin_served = exo_http::policy::hosts_served(ip("127.0.0.1"), &[]);
+    assert!(served.len() == twin_served.len());
+    let mut hi = 0usize;
+    while hi < served.len() {
+        match (served.get(hi), twin_served.get(hi)) {
+            (Some(ours), Some(theirs)) => {
+                assert!(ours.host.as_str() == theirs.host.as_str());
+                assert!(ours.port == theirs.port);
+                assert!(ours.authority().as_str() == theirs.authority().as_str());
+            }
+            _ => assert!(false),
+        }
+        hi += 1;
+    }
+    match AllowedHost::parse("[::1]:9") {
+        Some(ours) => match exo_http::policy::AllowedHost::parse("[::1]:9") {
+            Some(theirs) => assert!(ours.authority().as_str() == theirs.authority().as_str()),
+            None => assert!(false),
+        },
+        None => assert!(false),
+    }
+
+    for path in ["/mcp", "/credential/exchange", "/nope"] {
+        same_refusal(path, &[("host", "localhost:7000")], &served, &twin_served);
+        same_refusal(path, &[("host", "rebind.attacker.example:7000")], &served, &twin_served);
+        same_refusal(path, &[], &served, &twin_served);
+        same_refusal(path, &[("host", "localhost:7000"), ("host", "localhost:7000")], &served, &twin_served);
+        same_refusal(
+            path,
+            &[("host", "localhost:7000"), ("origin", "http://localhost:7000")],
+            &served,
+            &twin_served,
+        );
+        same_refusal(path, &[("host", "localhost:7000"), ("origin", "null")], &served, &twin_served);
+        same_refusal(
+            path,
+            &[("host", "localhost:7000"), ("origin", "http://rebind.attacker.example")],
+            &served,
+            &twin_served,
+        );
+    }
+    same_refusal("http://rebind.attacker.example/mcp", &[("host", "localhost")], &served, &twin_served);
+    same_refusal("http://user@localhost/mcp", &[("host", "localhost")], &served, &twin_served);
+    same_refusal("http://localhost:7000/mcp", &[("host", "localhost:7000")], &served, &twin_served);
 
     for text in ["198.51.100.9", "::ffff:198.51.100.9", "2001:db8:0:1::1", "::1"] {
         match text.parse() {
@@ -461,9 +609,7 @@ fn same_feed(pieces: &[&[u8]], limits: Limits, max_body: usize) -> usize {
                 match (ours.poll_head(), theirs.poll_head()) {
                     (Ok(None), Ok(None)) => break,
                     (Ok(Some(head)), Ok(Some(twin))) => {
-                        assert!(head.method.as_str() == twin.method.as_str());
-                        assert!(head.target.as_str() == twin.target.as_str());
-                        assert!(head.path() == twin.path());
+                        same_head(&head, &twin);
                     }
                     (Err(a), Err(b)) => {
                         assert!(error_code(a) == twin_error_code(b));

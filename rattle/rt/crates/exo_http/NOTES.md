@@ -12,10 +12,15 @@ the `#[test]` functions.
   ends, and it does no IO. `#![total(derives)]` makes the standard derives total.
 - The parser is bounded. `Parser` has the ghost invariant `pos ≤ length buf`. `rest` and
   `buffered` say how that cursor relates to the buffer. A finished line advances `pos`.
-- `parse_request` promises `used ≤ length input` when it returns a whole request. That
-  clause follows from `input.len().saturating_sub(parser.buffered())`. It is an arithmetic
-  bound on the returned count. That `used` is the prefix the parser consumed, including
-  when bytes remain for the next request, is checked against the twin.
+- `parse_request` promises `used ≤ length input` when it returns a whole request. The
+  count is `input.len() - parser.buffered()`, with no saturating subtraction. `Parser::new`
+  starts with an empty buffer and cursor 0. One `feed` of `input` leaves the buffer the
+  same length as `input` and the cursor at 0. `poll_head` and `poll_body` leave the buffer
+  unchanged and never move the cursor backward, and the head and body loops keep that
+  frame from the state the loop started in. `buffered` is then the unconsumed suffix, so
+  `used` is the prefix the parser consumed, and the subtraction is in range. That this
+  count agrees with the twin, including when bytes remain for the next request, is checked
+  by the differential tests.
 - `ParseError::status` promises that the status is one of 400, 413, 414 and 431.
 - Loop invariants and measures are in `proofs/Invariants.antt`. The head loop decreases
   `length buf - pos`. The body loop decreases `(length buf - pos) * 8` plus a rank of the
@@ -33,9 +38,12 @@ the `#[test]` functions.
 `src/differential.rt` compares this crate with `//rust/crates/exo_http` on the same
 inputs: whole requests, pipelined requests, unfinished requests, the twin's refusal
 table, small head limits, request-line and header pieces, and both parsers fed in one
-piece, in two pieces, and one byte at a time. Response bytes cover version, keep-alive,
-each delimiter and a date, plus chunk encoding and event data that holds CR. Policy
-checks cover allowed hosts, the bearer token, and sources.
+piece, in two pieces, and one byte at a time. Each head those feeds produce is compared
+in full: method, target, path, query, authority, version, framing, keep-alive, expect,
+and every header. Response bytes cover version, keep-alive, each delimiter and a date,
+plus chunk encoding and event data that holds CR. Policy checks cover allowed hosts,
+the bearer token and its refusals, `hosts_served`, `AllowedHost::authority`, the host
+and origin refusals, and sources.
 
 The unit tests in `src/tests/` are the twin's tests, written without `unwrap`. The
 server tests start the server on `127.0.0.1:0` and speak to it over a loopback socket.
