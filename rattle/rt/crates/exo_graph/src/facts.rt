@@ -3,8 +3,8 @@
 //! column (`docs/contract/shard-v1.sql`), as in `rust/crates/exo_graph/src/facts.rs`.
 //!
 //! `normalise` checks an input and puts it in order: files by path, facts by
-//! `local_id`. It is meant to depend on the input's elements, not on their order: the
-//! tests check that, and the proof is an open goal (`NOTES.md`).
+//! `local_id`. What it accepts depends on the input's elements, not on their order:
+//! `order_free` proves that for two accepted inputs, and the tests check it (`NOTES.md`).
 
 use crate::csr::same_text;
 
