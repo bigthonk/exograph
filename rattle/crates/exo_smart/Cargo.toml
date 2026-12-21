@@ -1,0 +1,11 @@
+[package]
+name = "exo_smart"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+exo_tls = { path = "../exo_tls" }
+
+[lints]
+workspace = true

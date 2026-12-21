@@ -26,24 +26,37 @@ the workspace share a name, and cargo gives no output-collision warning. Bazel:
 
 ## Deliberate differences
 
-- **`sync` does not fetch.** Rattle starts no process and this workspace has no git
-  transport. `sync` indexes each mirror as it is on disk; with fetching asked for
-  (the default) it says so on standard error and goes on, so that `exograph sync`
-  after a `git fetch` in the mirrors does what a user expects. A repository without a
-  mirror is reported as the reference reports it under `--no-fetch`. So this binary
-  cannot build a fresh evaluation root: `eval/setup_root.py --binary <this binary>`
-  needs `--mirrors` with a root that the reference binary built (`docs/EVAL.md`,
-  "How to run"). Issue #7 tracks clone and fetch.
+- **`sync` fetches over https and http only.** Rattle starts no process, so git is
+  not run: `sync` clones a missing mirror and fetches the others in process
+  (`exo_fetch` over `exo_smart` and `exo_tls`, servers checked against the system
+  trust store), leaving the refs and objects `git clone --bare` and `git fetch --prune`
+  leave. A repository at another URL (a local path, ssh) is indexed as its mirror is on
+  disk, with a note on standard error, or reported as having no mirror if it has
+  none. Credentials come from the URL only (no credential helpers).
+
+## The indexer
+
+`serve` (stdio and HTTP) takes the indexer lease of the root when no other process
+holds it (`index/rattle-v1/sync.lock`) and then says `serving <dir> as indexer`, and
+`status` reports `server.role` `indexer`; otherwise it serves as a `reader` and asks for
+the lease again at every tick. The indexer syncs every repository once, then every
+`[fetch] poll_seconds` asks each remote for its tracked refs and syncs those that are
+behind, retries failing repositories with a growing pause, and indexes the vaults when
+their files change. `status` fills `lag_seconds` from what the checks and fetches saw.
+`exograph sync` is refused while a server holds the lease, as the reference's is. See
+`exo_tools/NOTES.md`, "The indexer".
 
 ## Not done
 
-- No background indexer: `serve` is always a `reader`. Run `sync` to index.
 - `BUILD.bazel` was written by analogy with the sibling crates and has not been built
   with Bazel.
 
 ## Tests
 
-`cargo test -p exograph`: that `exo_tools::Source` satisfies the seam's trait. The
+`cargo test -p exograph`: that `exo_tools::Source` satisfies the seam's trait, and
+(`tests/reference.rs`, cargo only, skipped without `<repository>/target/release/exograph`)
+that one stdio session gives the reference's answers line for line, `server.role`
+`indexer` included, with the same first line on standard error. The
 seam itself is tested in `exo_cli` (`sync_goes_through_the_seam`), `sync` in
 `exo_tools`.
 

@@ -94,7 +94,8 @@ dependencies (each line needs only the lines above it):
 cd $EXO
 for c in exo_hash exo_inflate exo_json exo_diff exo_graph exo_http exo_regex exo_text exo_syntax \
          exo_sha512 exo_x25519 exo_hkdf exo_chacha exo_bignum exo_rsa exo_ecdsa \
-         exo_access exo_vault exo_git \
+         exo_der exo_x509 exo_trust exo_tls exo_smart \
+         exo_access exo_vault exo_git exo_pack exo_fetch \
          exo_write exo_code exo_mcp \
          exo_config exo_notes exo_history exo_search \
          exo_cli exo_tools; do
@@ -128,6 +129,20 @@ build/rattle build --unproved --crate-name exograph --output /tmp/exograph \
     exo_access=$EXO/crates/exo_access/src/lib.rs,core,std,exo_hash \
     exo_git=$EXO/crates/exo_git/src/lib.rs,core,std,exo_hash,exo_inflate \
     exo_vault=$EXO/crates/exo_vault/src/lib.rs,core,std,exo_hash \
+    exo_sha512=$EXO/crates/exo_sha512/src/lib.rs,core,std \
+    exo_x25519=$EXO/crates/exo_x25519/src/lib.rs,core,std \
+    exo_hkdf=$EXO/crates/exo_hkdf/src/lib.rs,core,std,exo_hash \
+    exo_chacha=$EXO/crates/exo_chacha/src/lib.rs,core,std,exo_hash \
+    exo_bignum=$EXO/crates/exo_bignum/src/lib.rs,core,std \
+    exo_rsa=$EXO/crates/exo_rsa/src/lib.rs,core,std,exo_bignum,exo_hash,exo_sha512 \
+    exo_ecdsa=$EXO/crates/exo_ecdsa/src/lib.rs,core,std,exo_bignum \
+    exo_der=$EXO/crates/exo_der/src/lib.rs,core,std \
+    exo_x509=$EXO/crates/exo_x509/src/lib.rs,core,std,exo_der,exo_ecdsa,exo_hash,exo_rsa,exo_sha512 \
+    exo_trust=$EXO/crates/exo_trust/src/lib.rs,core,std,exo_x509 \
+    exo_tls=$EXO/crates/exo_tls/src/lib.rs,core,std,exo_chacha,exo_ecdsa,exo_hash,exo_hkdf,exo_trust,exo_x25519,exo_x509 \
+    exo_smart=$EXO/crates/exo_smart/src/lib.rs,core,std,exo_tls \
+    exo_pack=$EXO/crates/exo_pack/src/lib.rs,core,std,exo_git,exo_hash,exo_inflate \
+    exo_fetch=$EXO/crates/exo_fetch/src/lib.rs,core,std,exo_git,exo_pack,exo_smart \
     exo_code=$EXO/crates/exo_code/src/lib.rs,core,std,exo_git,exo_graph,exo_syntax \
     exo_mcp=$EXO/crates/exo_mcp/src/lib.rs,core,std,exo_access,exo_http,exo_json,exo_regex \
     exo_write=$EXO/crates/exo_write/src/lib.rs,core,std,exo_access,exo_hash,exo_json,exo_vault \
@@ -136,7 +151,7 @@ build/rattle build --unproved --crate-name exograph --output /tmp/exograph \
     exo_notes=$EXO/crates/exo_notes/src/lib.rs,core,std,exo_access,exo_hash,exo_text,exo_vault,exo_write \
     exo_search=$EXO/crates/exo_search/src/lib.rs,core,std,exo_code,exo_git,exo_graph,exo_regex,exo_text \
     exo_cli=$EXO/crates/exo_cli/src/lib.rs,core,std,exo_access,exo_config,exo_http,exo_json,exo_mcp,exo_write \
-    exo_tools=$EXO/crates/exo_tools/src/lib.rs,core,std,exo_access,exo_cli,exo_code,exo_config,exo_diff,exo_git,exo_graph,exo_hash,exo_history,exo_json,exo_mcp,exo_notes,exo_regex,exo_search,exo_syntax,exo_text,exo_vault,exo_write \
+    exo_tools=$EXO/crates/exo_tools/src/lib.rs,core,std,exo_access,exo_cli,exo_code,exo_config,exo_diff,exo_fetch,exo_git,exo_graph,exo_hash,exo_history,exo_json,exo_mcp,exo_notes,exo_regex,exo_search,exo_smart,exo_syntax,exo_text,exo_trust,exo_vault,exo_write \
     exograph=$EXO/crates/exograph/src/main.rs,core,std,exo_cli,exo_tools
 /tmp/exograph --version
 ```
@@ -210,10 +225,11 @@ If proofs block the bring-up:
   very large crates come close to AnTT's step limit. If it fails, split it by language
   or mark it `proved = False`. exo_tools and the crates above it then have to be
   unproved too.
-- **Loopback sockets in the sandbox.** The tests of exo_cli, exo_http and exo_mcp open
-  loopback sockets, and their `rattle_test`s carry the tag `needs_loopback`, as Rattle's
-  do. `.bazelrc` turns the sandbox's network off, as Rattle's does. If those tests fail
-  for that reason, run them with `--sandbox_default_allow_network=true`.
+- **Loopback sockets in the sandbox.** The tests of exo_cli, exo_http, exo_mcp,
+  exo_smart and exo_tools open loopback sockets, and their `rattle_test`s carry the tag
+  `needs_loopback`, as Rattle's do. `.bazelrc` turns the sandbox's network off, as
+  Rattle's does. If those tests fail for that reason, run them with
+  `--sandbox_default_allow_network=true`.
 - **exo_write's module named `core`.** In a `.rs` root, `core` is also a name for `std`.
   Whether a crate module called `core` shadows it as it does in rustc is unknown. If it
   doesn't, rename the module.

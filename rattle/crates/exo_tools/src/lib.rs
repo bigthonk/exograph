@@ -5,6 +5,8 @@
 //! |---|---|
 //! | `store.rs` | where the index lives on disk; a repository opened for reading |
 //! | `sync.rs` | [`sync::sync`]: mirrors and vaults to index files |
+//! | `remote.rs` | what the remotes were last seen at (`lag_seconds`), and asking them |
+//! | `indexer.rs` | the background work of a server: the lease, polls, passes |
 //! | `notes.rs` | the notes of a session: the index and the bytes it is bound to |
 //! | `call.rs`, `support.rs`, `cursor.rs`, `err.rs`, `out.rs` | what the tools share |
 //! | `readset.rs` | the read set of a session |
@@ -28,6 +30,7 @@ pub mod cursor;
 pub mod drift;
 pub mod err;
 pub mod history;
+pub mod indexer;
 pub mod links;
 pub mod localtime;
 pub mod noteline;
@@ -37,6 +40,7 @@ pub mod notes;
 pub mod out;
 pub mod read;
 pub mod readset;
+pub mod remote;
 pub mod search;
 pub mod status;
 pub mod store;
@@ -45,6 +49,7 @@ pub mod symbol;
 pub mod sync;
 
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use exo_access::{Caller, Reach};
 use exo_config::Config;
@@ -115,20 +120,34 @@ impl<'a> Ctx<'a> {
     }
 }
 
-/// Opens the tools of a session: what `exo_cli::run_process` takes.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Source;
+/// Opens the tools of a session: what `exo_cli::run_process` takes. While a server
+/// runs, it holds the server's background work ([`indexer::start`]), which the
+/// sessions it opens ask for their role.
+#[derive(Clone, Default)]
+pub struct Source {
+    serving: Arc<Mutex<Option<Arc<indexer::Background>>>>,
+}
 
 impl Source {
     pub fn new() -> Source {
-        Source
+        Source::default()
+    }
+
+    fn running(&self) -> Option<Arc<indexer::Background>> {
+        match self.serving.lock() {
+            Ok(guard) => guard.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        }
+    }
+
+    fn replace(&self, with: Option<Arc<indexer::Background>>) -> Option<Arc<indexer::Background>> {
+        let mut guard = match self.serving.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        core::mem::replace(&mut *guard, with)
     }
 }
-
-/// What `exograph sync` says on standard error when fetching was asked for (the
-/// default): this build never fetches.
-pub const NO_FETCH_NOTE: &str =
-    "this build does not fetch; each mirror was indexed as it is on disk (--no-fetch says so)";
 
 /// The tools of one session.
 pub struct Tools {
@@ -140,6 +159,9 @@ pub struct Tools {
     session_started: i64,
     writes: u32,
     root_state: exo_write::store::RootState,
+    /// The background work of the server this session belongs to; `None` for a
+    /// one-shot command, which is a reader.
+    background: Option<Arc<indexer::Background>>,
 }
 
 fn session_id() -> String {
@@ -176,6 +198,28 @@ impl Tools {
             session_started: store::now_unix(),
             writes: 0,
             root_state: exo_write::store::RootState::new(),
+            background: None,
+        }
+    }
+
+    /// The tools of a session of a server whose background work is `background`.
+    pub fn serving(background: Option<Arc<indexer::Background>>) -> Tools {
+        let mut tools = Tools::new();
+        tools.background = background;
+        tools
+    }
+
+    /// `indexer` while this process holds the indexer lease, else `reader`.
+    pub fn role(&self) -> &'static str {
+        match &self.background {
+            Some(background) => {
+                if background.is_indexer() {
+                    "indexer"
+                } else {
+                    "reader"
+                }
+            }
+            None => "reader",
         }
     }
 
@@ -197,12 +241,13 @@ impl Tools {
         config: &Config,
     ) -> Option<ToolResult> {
         let call = Call { tool: name, args, given };
+        let role = self.role();
         let mut ctx = Ctx {
             root_dir,
             config,
             caller,
             client,
-            role: "reader",
+            role,
             views: &mut self.views,
             notes: &mut self.notes,
             drift: &mut self.drift,
@@ -257,18 +302,39 @@ impl exo_cli::ToolSet for Tools {
         };
         self.run(name, args, context.given, caller, client, session.root_dir, session.config)
     }
+
+    fn role(&self) -> &'static str {
+        Tools::role(self)
+    }
 }
 
 impl exo_cli::ToolSource for Source {
     type Set = Tools;
 
     fn open(&self, _root_dir: &Path, _config: &Config) -> Tools {
-        Tools::new()
+        Tools::serving(self.running())
     }
 
-    /// Indexes the root (`repo` limits the run to one repository). Nothing is fetched:
-    /// with `fetch` asked for, the report is followed by [`NO_FETCH_NOTE`]. An error
-    /// carries the bare message the reference prints.
+    /// Takes the indexer lease when it is free and starts the indexer thread
+    /// ([`indexer::start`]).
+    fn start_serving(&self, root_dir: &Path, config: &Config) {
+        let started = indexer::start(root_dir, config);
+        if let Some(earlier) = self.replace(Some(started)) {
+            earlier.stop(indexer::SHUTDOWN_GRACE);
+        }
+    }
+
+    /// Stops the indexer thread, giving a running pass [`indexer::SHUTDOWN_GRACE`].
+    fn stop_serving(&self) {
+        if let Some(running) = self.replace(None) {
+            running.stop(indexer::SHUTDOWN_GRACE);
+        }
+    }
+
+    /// Indexes the root (`repo` limits the run to one repository), cloning and fetching
+    /// mirrors first when `fetch` is asked for. A repository whose URL this build cannot
+    /// fetch from is indexed as it is, and its note follows the report. An error carries
+    /// the bare message the reference prints.
     fn sync(
         &self,
         root_dir: &Path,
@@ -276,14 +342,16 @@ impl exo_cli::ToolSource for Source {
         fetch: bool,
         repo: Option<&str>,
     ) -> Option<core::result::Result<exo_cli::SyncDone, ToolError>> {
-        let options = SyncOptions { repo: repo.map(str::to_string) };
+        let options = SyncOptions { repo: repo.map(str::to_string), fetch };
         let report = match sync::sync(root_dir, config, &options) {
             Ok(report) => report,
             Err(e) => return Some(Err(ToolError::new(&e.code, &sync::failure_text(&e)))),
         };
         let mut notes = Vec::new();
-        if fetch {
-            notes.push(NO_FETCH_NOTE.to_string());
+        for r in &report.repos {
+            if let Some(note) = &r.unfetched {
+                notes.push(note.clone());
+            }
         }
         Some(Ok(exo_cli::SyncDone { report: report.to_json(), notes }))
     }

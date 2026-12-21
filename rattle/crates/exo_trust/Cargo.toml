@@ -1,0 +1,11 @@
+[package]
+name = "exo_trust"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+exo_x509 = { path = "../exo_x509" }
+
+[lints]
+workspace = true

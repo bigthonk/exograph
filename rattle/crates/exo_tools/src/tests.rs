@@ -109,7 +109,7 @@ fn sync_follows_a_moved_ref_and_forgets_a_ref_that_went() {
     );
     root.git.set_ref("refs/heads/main", &next);
     std::fs::remove_file(root.git.dir.join("refs/heads/feature")).unwrap();
-    let report = sync(&root.dir, &config, &SyncOptions { repo: Some(TINY.to_string()) }).unwrap();
+    let report = sync(&root.dir, &config, &SyncOptions { repo: Some(TINY.to_string()), fetch: false }).unwrap();
     assert_eq!(report.repos.len(), 1);
     let tiny = &report.repos[0];
     assert_eq!(tiny.error, None);
@@ -132,7 +132,7 @@ fn sync_follows_a_moved_ref_and_forgets_a_ref_that_went() {
     assert!(store::text_dir(&dir, &next).exists());
     assert!(!store::text_dir(&dir, &root.main).exists());
 
-    let unknown = sync(&root.dir, &config, &SyncOptions { repo: Some("nope".to_string()) }).unwrap_err();
+    let unknown = sync(&root.dir, &config, &SyncOptions { repo: Some("nope".to_string()), fetch: false }).unwrap_err();
     assert_eq!(unknown.code, "not_found");
 }
 
@@ -391,7 +391,7 @@ fn a_state_of_other_rules_is_not_indexed_until_the_next_sync() {
     std::fs::write(&path, written.replacen(&rules, "rules 0\n", 1)).unwrap();
     let err = ask(&root, "symbol", r#"{"op":"definitions","name":"add","repo":["example.test/acme/tiny"]}"#).unwrap_err();
     assert_eq!(err.code, "not_indexed");
-    let report = sync(&root.dir, &config, &SyncOptions { repo: Some(TINY.to_string()) }).unwrap();
+    let report = sync(&root.dir, &config, &SyncOptions { repo: Some(TINY.to_string()), fetch: false }).unwrap();
     assert_eq!(report.repos[0].error, None);
     assert_eq!(report.repos[0].refs.iter().filter(|r| r.old_head.is_none()).count(), 2, "both refs indexed anew");
     assert_eq!(std::fs::read_to_string(&path).unwrap().lines().next(), written.lines().next());
@@ -736,4 +736,387 @@ fn map_lists_the_routes_a_repository_serves() {
     assert_eq!(text(&out, "/routes/0/name"), "/v1/items/{}");
     assert_eq!(text(&out, "/routes/0/method"), "GET");
     assert_eq!(text(&out, "/routes/0/loc/symbol"), "item");
+}
+
+#[test]
+fn sync_with_fetching_notes_urls_it_cannot_fetch_and_reports_transport_errors() {
+    let root = testkit::root("fetching");
+    // A local path and ssh cannot be fetched by this build: a mirror on disk is indexed
+    // as it is, with a note; no mirror is an error that says why.
+    let config = testkit::CONFIG
+        .replace(
+            "https://example.test/acme/absent.git",
+            "git@example.test:acme/absent.git",
+        )
+        .replace("https://example.test/acme/tiny.git", "../upstream/tiny.git");
+    std::fs::write(root.dir.join("exograph.toml"), config).unwrap();
+    let config = Config::load(&root.dir).unwrap();
+    let fetching = SyncOptions {
+        repo: None,
+        fetch: true,
+    };
+    let report = sync(&root.dir, &config, &fetching).unwrap();
+    let absent = report.repos[0].error.as_deref().unwrap();
+    assert!(
+        absent.starts_with("repository example.test/acme/absent has no mirror yet, and git@example.test:acme/absent.git: this build fetches over https:// and http:// only"),
+        "{absent}"
+    );
+    let tiny = &report.repos[1];
+    assert_eq!(tiny.error, None);
+    assert_eq!(tiny.refs.len(), 2);
+    assert_eq!((tiny.cloned, tiny.fetched), (false, false));
+    let note = tiny.unfetched.as_deref().unwrap();
+    assert!(note.starts_with("example.test/acme/tiny: "), "{note}");
+    assert!(
+        note.ends_with("its mirror was indexed as it is on disk"),
+        "{note}"
+    );
+    let json = report.to_json();
+    assert_eq!(json.pointer("/repos/1/cloned"), Some(&Value::Bool(false)));
+    assert_eq!(json.pointer("/repos/1/fetched"), Some(&Value::Bool(false)));
+    // Without fetching, no note.
+    let report = sync(&root.dir, &config, &SyncOptions::default()).unwrap();
+    assert_eq!(report.repos[1].unfetched, None);
+
+    // An http URL is fetched: a server that is not there is the repository's error, as
+    // git's would be, and the mirror is left as it was.
+    let config = testkit::CONFIG.replace(
+        "https://example.test/acme/tiny.git",
+        "http://127.0.0.1:1/acme/tiny.git",
+    );
+    std::fs::write(root.dir.join("exograph.toml"), config).unwrap();
+    let config = Config::load(&root.dir).unwrap();
+    let only_tiny = SyncOptions {
+        repo: Some(TINY.to_string()),
+        fetch: true,
+    };
+    let report = sync(&root.dir, &config, &only_tiny).unwrap();
+    let tiny = &report.repos[0];
+    let error = tiny.error.as_deref().unwrap();
+    assert!(error.starts_with("git: "), "{error}");
+    assert_eq!((tiny.cloned, tiny.fetched), (false, false));
+    let mirror = root.dir.join("mirrors/example.test/acme/tiny.git");
+    assert_eq!(
+        std::fs::read_to_string(mirror.join("refs/heads/main"))
+            .unwrap()
+            .trim(),
+        root.main.to_hex()
+    );
+}
+
+#[test]
+fn http_needs_no_trust_store_and_https_does() {
+    let missing: Result<exo_trust::TrustStore, String> = Err("no file".to_string());
+    assert!(crate::sync::store_for(&missing, false).is_ok());
+    let refused = crate::sync::store_for(&missing, true).unwrap_err();
+    assert_eq!(
+        refused.message,
+        "git: no trust store to check https servers with: no file"
+    );
+    let found = Ok(exo_trust::TrustStore::default());
+    assert!(crate::sync::store_for(&found, true).is_ok());
+}
+
+/// A remote that answers what it is told to, and remembers what it was asked.
+struct FakeRemote {
+    answer: core::result::Result<Option<crate::remote::Listing>, String>,
+    asked: Vec<(String, Vec<String>)>,
+}
+
+impl crate::remote::Lister for FakeRemote {
+    fn list(&mut self, url: &str, prefixes: &[&str]) -> core::result::Result<Option<crate::remote::Listing>, String> {
+        let mut asked = Vec::new();
+        for p in prefixes {
+            asked.push(p.to_string());
+        }
+        self.asked.push((url.to_string(), asked));
+        self.answer.clone()
+    }
+}
+
+/// What the fake remote of the tiny repository lists: `main` at `main`, `feature` at
+/// `feature`, and `HEAD` naming `default`.
+fn tiny_listing(main: exo_git::Oid, feature: exo_git::Oid, default: &str) -> crate::remote::Listing {
+    crate::remote::Listing {
+        refs: vec![
+            ("HEAD".to_string(), main),
+            ("refs/heads/feature".to_string(), feature),
+            ("refs/heads/main".to_string(), main),
+        ],
+        head: Some(default.to_string()),
+    }
+}
+
+fn status_of(root: &TestRoot, args: &str) -> Value {
+    let mut tools = Tools::new();
+    call(&mut tools, root, "status", args).unwrap()
+}
+
+fn quiet(_: &str) {}
+
+#[test]
+fn a_poll_records_what_the_remote_says_and_status_reports_the_lag() {
+    let (root, config) = synced("poll");
+    let lease = store::Lease::try_acquire(&root.dir).unwrap().unwrap();
+    // Before any check, an indexed ref has no lag to report.
+    let before = status_of(&root, r#"{"verbosity":"detailed","repo":["example.test/acme/tiny"]}"#);
+    assert_eq!(before.pointer("/repos/0/lag_seconds"), Some(&Value::Null));
+    assert!(before.pointer("/repos/0/checked_at").is_none());
+
+    // The remote is where the index is.
+    let mut remote = FakeRemote { answer: Ok(Some(tiny_listing(root.main, root.feature, "refs/heads/main"))), asked: Vec::new() };
+    let polled = crate::remote::poll(&root.dir, &config, &lease, &[], &mut remote);
+    assert_eq!(polled.behind, vec!["example.test/acme/absent".to_string()], "no mirror: behind, and not asked");
+    assert!(polled.failed.is_empty());
+    assert_eq!(
+        remote.asked,
+        vec![(
+            "https://example.test/acme/tiny.git".to_string(),
+            vec!["refs/heads/main".to_string(), "refs/heads/feature".to_string()]
+        )]
+    );
+    let detailed = status_of(&root, r#"{"verbosity":"detailed","repo":["example.test/acme/tiny"]}"#);
+    assert_eq!(detailed.pointer("/repos/0/lag_seconds").and_then(Value::as_u64), Some(0));
+    assert_eq!(detailed.pointer("/repos/1/lag_seconds").and_then(Value::as_u64), Some(0));
+    assert_eq!(text(&detailed, "/repos/0/remote"), root.main.to_hex());
+    assert!(text(&detailed, "/repos/0/checked_at").ends_with('Z'));
+    let concise = status_of(&root, r#"{"verbosity":"concise"}"#);
+    assert_eq!(exo_json::to_string(concise.get("totals").unwrap()), r#"{"behind":1,"max_lag_seconds":0,"repos":2}"#);
+    // `remote` and `checked_at` are details.
+    let named = status_of(&root, r#"{"verbosity":"concise","repo":["example.test/acme/tiny"]}"#);
+    assert!(named.pointer("/repos/0/remote").is_none());
+
+    // The remote's main moved: behind from now on, and listed at concise.
+    let moved = root.first;
+    remote.answer = Ok(Some(tiny_listing(moved, root.feature, "refs/heads/main")));
+    let polled = crate::remote::poll(&root.dir, &config, &lease, &[], &mut remote);
+    assert_eq!(polled.behind, vec!["example.test/acme/absent".to_string(), TINY.to_string()]);
+    let seen = crate::remote::read(&root.dir, TINY);
+    let main = seen.find("refs/heads/main").unwrap();
+    assert_eq!(main.remote, moved);
+    let since = main.behind_since.unwrap();
+    assert_eq!(seen.find("refs/heads/feature").unwrap().behind_since, None);
+    // Asked again, the time it was first seen ahead stays.
+    crate::remote::poll(&root.dir, &config, &lease, &[], &mut remote);
+    assert_eq!(crate::remote::read(&root.dir, TINY).find("refs/heads/main").unwrap().behind_since, Some(since));
+    let concise = status_of(&root, r#"{"verbosity":"concise"}"#);
+    assert_eq!(concise.pointer("/totals/behind").and_then(Value::as_u64), Some(2));
+    assert!(concise.pointer("/totals/max_lag_seconds").and_then(Value::as_u64).unwrap() >= 1);
+    let repos = concise.get("repos").and_then(Value::as_array).unwrap();
+    assert_eq!(repos.len(), 3, "the never-fetched ref and both refs of tiny");
+    assert!(repos[1].get("lag_seconds").and_then(Value::as_u64).unwrap() >= 1);
+    assert_eq!(repos[2].get("lag_seconds").and_then(Value::as_u64), Some(0));
+
+    // The remote names another default branch: behind, so that a fetch follows it.
+    remote.answer = Ok(Some(tiny_listing(root.main, root.feature, "refs/heads/feature")));
+    let polled = crate::remote::poll(&root.dir, &config, &lease, &[], &mut remote);
+    assert!(polled.behind.contains(&TINY.to_string()));
+    assert_eq!(crate::remote::read(&root.dir, TINY).find("refs/heads/main").unwrap().behind_since, None);
+
+    // A remote that cannot be asked: a failure for status, and skipped repositories are
+    // not asked at all.
+    remote.answer = Err("git: HTTP 503: unavailable".to_string());
+    remote.asked.clear();
+    let polled = crate::remote::poll(&root.dir, &config, &lease, &[], &mut remote);
+    assert_eq!(polled.failed, vec![(TINY.to_string(), "git: HTTP 503: unavailable".to_string())]);
+    let failing = crate::remote::read(&root.dir, TINY).error.unwrap();
+    let concise = status_of(&root, r#"{"verbosity":"concise","repo":["example.test/acme/tiny"]}"#);
+    assert!(concise.pointer("/repos/0/lag_seconds").and_then(Value::as_u64).unwrap() >= 1, "unknown since the failure");
+    assert_eq!(concise.pointer("/totals/behind").and_then(Value::as_u64), Some(2));
+    crate::remote::poll(&root.dir, &config, &lease, &[TINY.to_string()], &mut remote);
+    assert!(remote.asked.len() == 1, "{:?}", remote.asked);
+    assert_eq!(crate::remote::read(&root.dir, TINY).error, Some(failing));
+
+    // A remote this build cannot ask: the mirror is all there is, and it has not moved.
+    remote.answer = Ok(None);
+    let polled = crate::remote::poll(&root.dir, &config, &lease, &[], &mut remote);
+    assert!(!polled.behind.contains(&TINY.to_string()));
+    // Another program fetched the mirror: behind, so that the index follows it.
+    let mut git = crate::testkit::GitDir::create(&root.git.dir);
+    let next = git.commit(&[("README.md", b"# tiny, again\n")], &[root.main], "Alex Example <alex@example.test>", "Again");
+    git.set_ref("refs/heads/main", &next);
+    let polled = crate::remote::poll(&root.dir, &config, &lease, &[], &mut remote);
+    assert!(polled.behind.contains(&TINY.to_string()));
+}
+
+#[test]
+fn a_sync_records_its_fetches_and_failures_for_status() {
+    let (root, _) = synced("record");
+    let fetched = crate::sync::RepoSync { repo_id: TINY.to_string(), fetched: true, ..Default::default() };
+    crate::remote::record_sync(&root.dir, &fetched, 1_000);
+    let seen = crate::remote::read(&root.dir, TINY);
+    assert_eq!(seen.error, None);
+    assert_eq!(seen.refs.len(), 2);
+    assert_eq!((seen.refs[0].remote, seen.refs[0].checked_at, seen.refs[0].behind_since), (root.main, 1_000, None));
+    let detailed = status_of(&root, r#"{"verbosity":"detailed","repo":["example.test/acme/tiny"]}"#);
+    assert_eq!(detailed.pointer("/repos/0/lag_seconds").and_then(Value::as_u64), Some(0));
+    assert_eq!(text(&detailed, "/repos/0/checked_at"), "1970-01-01T00:16:40Z");
+
+    let failed = crate::sync::RepoSync { repo_id: TINY.to_string(), error: Some("git: refused\nmore".to_string()), ..Default::default() };
+    crate::remote::record_sync(&root.dir, &failed, 2_000);
+    crate::remote::record_sync(&root.dir, &failed, 3_000);
+    assert_eq!(crate::remote::read(&root.dir, TINY).error, Some((2_000, "git: refused".to_string())));
+    // A sync without a fetch says nothing of the remote.
+    let unfetched = crate::sync::RepoSync { repo_id: TINY.to_string(), ..Default::default() };
+    crate::remote::record_sync(&root.dir, &unfetched, 4_000);
+    assert_eq!(crate::remote::read(&root.dir, TINY).error, Some((2_000, "git: refused".to_string())));
+    crate::remote::record_sync(&root.dir, &fetched, 5_000);
+    let seen = crate::remote::read(&root.dir, TINY);
+    assert_eq!((seen.error, seen.refs[0].checked_at), (None, 5_000));
+    // A repository this build cannot fetch from: a sync that indexed its mirror as it
+    // is clears a failure, and says nothing of the remote.
+    crate::remote::record_sync(&root.dir, &failed, 6_000);
+    let local = crate::sync::RepoSync { repo_id: TINY.to_string(), unfetched: Some("a note".to_string()), ..Default::default() };
+    crate::remote::record_sync(&root.dir, &local, 7_000);
+    let seen = crate::remote::read(&root.dir, TINY);
+    assert_eq!((seen.error, seen.refs[0].checked_at), (None, 5_000));
+
+    // `exograph sync` without fetching records the failure of the repository that has
+    // no mirror, as the reference does.
+    let absent = crate::remote::read(&root.dir, "example.test/acme/absent");
+    assert_eq!(absent.error.unwrap().1, "repository example.test/acme/absent has no mirror yet; sync it with fetching enabled");
+}
+
+#[test]
+fn sync_is_refused_while_another_process_holds_the_lease() {
+    let root = testkit::root("leased");
+    let config = Config::load(&root.dir).unwrap();
+    let lease = store::Lease::try_acquire(&root.dir).unwrap().unwrap();
+    assert!(lease.still_held());
+    assert!(store::Lease::try_acquire(&root.dir).unwrap().is_none(), "one holder at a time");
+    let e = sync(&root.dir, &config, &SyncOptions::default()).unwrap_err();
+    assert_eq!(
+        (e.code.as_str(), e.message.as_str()),
+        ("refused", "another exograph process is indexing this root; it holds index/rattle-v1/sync.lock")
+    );
+    drop(lease);
+    assert!(sync(&root.dir, &config, &SyncOptions::default()).is_ok());
+    // The index deleted from under a holder: it no longer holds the lease.
+    let lease = store::Lease::try_acquire(&root.dir).unwrap().unwrap();
+    std::fs::remove_dir_all(root.dir.join("index")).unwrap();
+    assert!(!lease.still_held());
+}
+
+#[test]
+fn the_indexer_syncs_follows_its_mirrors_and_the_vault_and_takes_the_lease_back() {
+    let root = testkit::root("indexer");
+    let config = Config::load(&root.dir).unwrap();
+    let background = std::sync::Arc::new(crate::indexer::Background::default());
+    let lease = store::Lease::try_acquire(&root.dir).unwrap();
+    let remote = FakeRemote { answer: Ok(None), asked: Vec::new() };
+    let mut indexer = crate::indexer::Indexer::new(&root.dir, &config, background.clone(), lease, remote, quiet);
+
+    // The first tick syncs everything: the mirror and the vault are indexed, and the
+    // repository without a mirror waits before it is tried again.
+    indexer.tick();
+    let state = store::read_state(&root.dir, TINY).unwrap();
+    assert_eq!(state.heads[0].commit, root.main);
+    assert!(store::vault_index_path(&root.dir).is_file());
+    assert_eq!(indexer.backing_off(), vec!["example.test/acme/absent".to_string()]);
+    assert!(store::Lease::try_acquire(&root.dir).unwrap().is_none());
+
+    // Another program moves the mirror: the next poll indexes the new head.
+    let mut git = crate::testkit::GitDir::create(&root.git.dir);
+    let next = git.commit(&[("README.md", b"# tiny, again\n")], &[root.main], "Alex Example <alex@example.test>", "Again");
+    git.set_ref("refs/heads/main", &next);
+    indexer.tick();
+    assert_eq!(store::read_state(&root.dir, TINY).unwrap().heads[0].commit, root.main, "not before the poll is due");
+    indexer.poll_next_tick();
+    indexer.tick();
+    assert_eq!(store::read_state(&root.dir, TINY).unwrap().heads[0].commit, next);
+
+    // The remote moved past the mirror: the poll records it (status: behind), and once
+    // the mirror has the commit, as a fetch would leave it, the sync indexes it and the
+    // remote is where the index is.
+    let ahead = git.commit(&[("README.md", b"# tiny, ahead\n")], &[next], "Alex Example <alex@example.test>", "Ahead");
+    let feature = root.feature;
+    indexer.set_lister(FakeRemote { answer: Ok(Some(tiny_listing(ahead, feature, "refs/heads/main"))), asked: Vec::new() });
+    indexer.poll_next_tick();
+    indexer.tick();
+    let seen = crate::remote::read(&root.dir, TINY);
+    assert_eq!(seen.find("refs/heads/main").unwrap().remote, ahead);
+    assert!(seen.find("refs/heads/main").unwrap().behind_since.is_some());
+    assert_eq!(store::read_state(&root.dir, TINY).unwrap().heads[0].commit, next, "the mirror does not have it yet");
+    git.set_ref("refs/heads/main", &ahead);
+    indexer.poll_next_tick();
+    indexer.tick();
+    assert_eq!(store::read_state(&root.dir, TINY).unwrap().heads[0].commit, ahead);
+    indexer.poll_next_tick();
+    indexer.tick();
+    let main = status_of(&root, r#"{"verbosity":"concise","repo":["example.test/acme/tiny"]}"#);
+    assert_eq!(main.pointer("/repos/0/lag_seconds").and_then(Value::as_u64), Some(0));
+    let next = ahead;
+    indexer.set_lister(FakeRemote { answer: Ok(None), asked: Vec::new() });
+
+    // A new note: the stored notes index follows at the next tick.
+    let vault = root.dir.join("vaults/person/alex/decisions");
+    std::fs::write(vault.join("second.md"), testkit::NOTE.replace("Ledger", "Second")).unwrap();
+    indexer.tick();
+    assert_eq!(std::fs::read_to_string(store::vault_stamp_path(&root.dir)).unwrap(), crate::notes::vault_stamp(&root.dir));
+
+    // `index/` deleted: the lease is taken again on a new lock file, and everything
+    // is indexed again.
+    std::fs::remove_dir_all(root.dir.join("index")).unwrap();
+    assert!(store::Lease::try_acquire(&root.dir).unwrap().is_some(), "nobody holds the new file yet");
+    indexer.tick();
+    assert!(background.is_indexer());
+    assert!(store::Lease::try_acquire(&root.dir).unwrap().is_none());
+    assert_eq!(store::read_state(&root.dir, TINY).unwrap().heads[0].commit, next);
+
+    // A process that does not hold the lease is a reader and writes nothing.
+    let reader_bg = std::sync::Arc::new(crate::indexer::Background::default());
+    let remote = FakeRemote { answer: Ok(None), asked: Vec::new() };
+    let mut reader = crate::indexer::Indexer::new(&root.dir, &config, reader_bg.clone(), None, remote, quiet);
+    std::fs::remove_dir_all(store::repo_dir(&root.dir, TINY)).unwrap();
+    reader.tick();
+    assert!(!reader_bg.is_indexer());
+    assert!(store::read_state(&root.dir, TINY).is_none());
+}
+
+#[test]
+fn a_server_is_the_indexer_until_it_stops_and_another_then_takes_over() {
+    use exo_cli::ToolSource;
+    let root = testkit::root("serving");
+    // URLs this build cannot fetch from, so that nothing goes to the network; a poll
+    // every second.
+    let config = testkit::CONFIG
+        .replace("https://example.test/acme/absent.git", "../upstream/absent.git")
+        .replace("https://example.test/acme/tiny.git", "../upstream/tiny.git")
+        .replacen("\n[[repo]]", "\n[fetch]\npoll_seconds = 1\n\n[[repo]]", 1);
+    std::fs::write(root.dir.join("exograph.toml"), config).unwrap();
+    let config = Config::load(&root.dir).unwrap();
+    assert_eq!(config.poll_seconds, 1);
+    let first = crate::Source::new();
+    assert_eq!(first.open(&root.dir, &config).role(), "reader", "not serving yet");
+    first.start_serving(&root.dir, &config);
+    assert_eq!(first.open(&root.dir, &config).role(), "indexer");
+    wait_for("the first pass", || store::read_state(&root.dir, TINY).is_some());
+
+    let second = crate::Source::new();
+    second.start_serving(&root.dir, &config);
+    let session = second.open(&root.dir, &config);
+    assert_eq!(session.role(), "reader");
+    let answer = status_of_session(session, &root);
+    assert_eq!(answer.pointer("/server/role").and_then(Value::as_str), Some("reader"));
+
+    first.stop_serving();
+    assert_eq!(first.open(&root.dir, &config).role(), "reader");
+    wait_for("the second server takes the lease", || second.open(&root.dir, &config).role() == "indexer");
+    let answer = status_of_session(second.open(&root.dir, &config), &root);
+    assert_eq!(answer.pointer("/server/role").and_then(Value::as_str), Some("indexer"));
+    second.stop_serving();
+    assert!(store::Lease::try_acquire(&root.dir).unwrap().is_some(), "the lease is given back");
+}
+
+/// Waits up to 20 seconds for `done`.
+fn wait_for<F: Fn() -> bool>(what: &str, done: F) {
+    let started = std::time::Instant::now();
+    while !done() {
+        assert!(started.elapsed() < std::time::Duration::from_secs(20), "{what}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+fn status_of_session(mut tools: Tools, root: &TestRoot) -> Value {
+    call(&mut tools, root, "status", r#"{"verbosity":"concise"}"#).unwrap()
 }

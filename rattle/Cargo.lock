@@ -50,6 +50,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "exo_der"
+version = "0.0.0"
+
+[[package]]
 name = "exo_diff"
 version = "0.0.0"
 
@@ -58,6 +62,15 @@ name = "exo_ecdsa"
 version = "0.0.0"
 dependencies = [
  "exo_bignum",
+]
+
+[[package]]
+name = "exo_fetch"
+version = "0.0.0"
+dependencies = [
+ "exo_git",
+ "exo_pack",
+ "exo_smart",
 ]
 
 [[package]]
@@ -129,6 +142,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "exo_pack"
+version = "0.0.0"
+dependencies = [
+ "exo_git",
+ "exo_hash",
+ "exo_inflate",
+]
+
+[[package]]
 name = "exo_regex"
 version = "0.0.0"
 
@@ -157,12 +179,32 @@ name = "exo_sha512"
 version = "0.0.0"
 
 [[package]]
+name = "exo_smart"
+version = "0.0.0"
+dependencies = [
+ "exo_tls",
+]
+
+[[package]]
 name = "exo_syntax"
 version = "0.0.0"
 
 [[package]]
 name = "exo_text"
 version = "0.0.0"
+
+[[package]]
+name = "exo_tls"
+version = "0.0.0"
+dependencies = [
+ "exo_chacha",
+ "exo_ecdsa",
+ "exo_hash",
+ "exo_hkdf",
+ "exo_trust",
+ "exo_x25519",
+ "exo_x509",
+]
 
 [[package]]
 name = "exo_tools"
@@ -173,6 +215,7 @@ dependencies = [
  "exo_code",
  "exo_config",
  "exo_diff",
+ "exo_fetch",
  "exo_git",
  "exo_graph",
  "exo_hash",
@@ -182,10 +225,19 @@ dependencies = [
  "exo_notes",
  "exo_regex",
  "exo_search",
+ "exo_smart",
  "exo_syntax",
  "exo_text",
+ "exo_trust",
  "exo_vault",
  "exo_write",
+]
+
+[[package]]
+name = "exo_trust"
+version = "0.0.0"
+dependencies = [
+ "exo_x509",
 ]
 
 [[package]]
@@ -208,6 +260,17 @@ dependencies = [
 [[package]]
 name = "exo_x25519"
 version = "0.0.0"
+
+[[package]]
+name = "exo_x509"
+version = "0.0.0"
+dependencies = [
+ "exo_der",
+ "exo_ecdsa",
+ "exo_hash",
+ "exo_rsa",
+ "exo_sha512",
+]
 
 [[package]]
 name = "exograph"

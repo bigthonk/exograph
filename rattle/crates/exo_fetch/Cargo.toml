@@ -1,0 +1,13 @@
+[package]
+name = "exo_fetch"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+exo_git = { path = "../exo_git" }
+exo_pack = { path = "../exo_pack" }
+exo_smart = { path = "../exo_smart" }
+
+[lints]
+workspace = true

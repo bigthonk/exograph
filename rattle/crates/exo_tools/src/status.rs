@@ -4,9 +4,20 @@
 //! `exo_cli::status` gives the parts that need no index (`server`, `author`); this
 //! module gives `repos`, `totals` and `vault` from the index files.
 //!
-//! `lag_seconds` is how long a ref has been behind its remote. This build never
-//! contacts a remote, so it is `null` for every ref, as it is in the reference for a
-//! ref whose remote was never checked.
+//! `lag_seconds` is how long a ref has been behind its remote, from the repository's
+//! remote file (`remote.rs`), as the reference reads its poller's columns:
+//!
+//! | State of a ref | `indexed` | `lag_seconds` | Behind |
+//! |---|---|---|---|
+//! | configured, not indexed yet | absent | `null` | yes |
+//! | indexed, remote never checked | set | `null` | no |
+//! | indexed, the remote's head is the indexed one | set | `0` | no |
+//! | indexed, the remote's head differs | set | seconds since that was first seen, at least 1 | yes |
+//!
+//! A repository is behind when any of its refs is, and when its last clone, fetch,
+//! remote check or index pass failed: its `lag_seconds` is then at least the time since
+//! that failure was first seen. At `detailed`, an entry whose remote was checked also
+//! says what the remote was at (`remote`) and when (`checked_at`).
 
 use exo_json::{ObjectBuilder, Value};
 use exo_notes::gate::Gate;
@@ -32,6 +43,8 @@ pub fn run(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
     ids.sort();
     let mut repos: Vec<Value> = Vec::new();
     let mut behind = 0u64;
+    let mut max_lag = 0u64;
+    let now = store::now_unix();
     for id in &ids {
         let configured = match ctx.config.repo(id) {
             Some(repo) => repo,
@@ -43,16 +56,45 @@ pub fn run(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
             Some(state) => (state.heads.as_slice(), Some(state.counts)),
             None => (&[][..], None),
         };
+        let remote = crate::remote::read(ctx.root_dir, id);
+        let failing_since = match &remote.error {
+            Some((since, _)) => Some(*since),
+            None => None,
+        };
         let mut entries: Vec<Value> = Vec::new();
-        let mut repo_behind = false;
+        let mut repo_behind = failing_since.is_some();
         for (position, head) in heads.iter().enumerate() {
+            let seen = remote.find(&head.ref_name);
+            let mut lag = crate::remote::lag_seconds(&head.commit, seen, now);
+            if let Some(since) = failing_since {
+                // The remote could not be asked or fetched since then, so the index
+                // may be that far behind it.
+                let unknown_for = crate::remote::seconds_since(since, now);
+                let known = match lag {
+                    Some(lag) => lag,
+                    None => 0,
+                };
+                lag = Some(known.max(unknown_for));
+            }
+            if let Some(lag) = lag {
+                if lag > 0 {
+                    repo_behind = true;
+                }
+                max_lag = max_lag.max(lag);
+            }
             let mut entry = ObjectBuilder::new()
                 .field("repo", *id)
                 .field("ref", head.ref_name.as_str())
                 .field("indexed", head.commit.to_hex())
-                .field("lag_seconds", Value::Null);
+                .field("lag_seconds", match lag {
+                    Some(lag) => Value::from(lag),
+                    None => Value::Null,
+                });
             if detailed && is_selected {
                 entry = entry.field("indexed_at", format_rfc3339(head.indexed_at));
+                if let Some(seen) = seen {
+                    entry = entry.field("remote", seen.remote.to_hex()).field("checked_at", format_rfc3339(seen.checked_at));
+                }
                 if position == 0 {
                     if let Some(c) = &counts {
                         let mut skipped = ObjectBuilder::new()
@@ -125,7 +167,7 @@ pub fn run(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
     let totals = ObjectBuilder::new()
         .field("repos", ids.len())
         .field("behind", behind)
-        .field("max_lag_seconds", 0u64)
+        .field("max_lag_seconds", max_lag)
         .build();
 
     let mut out = match base {

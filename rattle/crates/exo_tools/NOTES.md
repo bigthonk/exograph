@@ -4,7 +4,7 @@ The eight tools of the contract (`search`, `read`, `symbol`, `map`, `history`, `
 `note_append`, `status`) over the indexes of the sibling crates, behind `exo_cli`'s
 seam (`ToolSource` / `ToolSet`), and `sync`, which writes those indexes. A port of the
 reference's `src/mcp/tools/*.rs`, `src/mcp/{support,cursor,readset,views}.rs` and the
-part of `src/store/indexer.rs` that does not fetch.
+`sync` of `src/store/indexer.rs`, fetching through `exo_fetch`.
 
 `exo_tools::Source` is the `ToolSource`; it opens one `Tools` per session and answers
 `sync` (`ToolSource::sync`). The crate `exograph` is the three-line program around it.
@@ -15,13 +15,15 @@ part of `src/store/indexer.rs` that does not fetch.
 |---|---|---|
 | the seam, one call from validation to read set | `lib.rs` (`Source`, `Tools`, `Ctx`) | exo_cli (`ToolSet`, `fit::fit_or_size`), exo_mcp (`ToolError`, `CallContext`) |
 | where the index lives; a repository opened for reading | `store.rs` (`RepoView`, `Views`, `RepoState`) | exo_git `Repo`, exo_code (`index_commit` through the facts cache, read only), exo_graph `decode`, exo_history `decode` + `Lookup`, exo_text `TrigramDir`, exo_search (`CodeIndex`, `RepoSource`) |
+| the indexer of a server: the lease, polls, passes | `indexer.rs` (`start`, `Indexer`, `Background`) | `sync.rs`, `remote.rs`; `store::Lease` |
+| what the remotes were seen at; asking them | `remote.rs` (`RemoteState`, `record_sync`, `poll`, `Lister`) | exo_smart (`Remote::ls_refs`), exo_git (`resolve_ref`, `head`) |
 | `sync` | `sync.rs` | exo_code (`CacheDir`, `index_commit`, `build`), exo_graph `encode`, exo_search `sync_text_dir`, exo_history (`build`, `extend`, `encode`, `SyntaxExtractor`), exo_notes (`load_root`, `World::index`, `codec::encode`) |
 | the notes of a session | `notes.rs` (`NotesState`) | exo_notes (`codec::decode`, `load_root`, `Snapshot::bind`), exo_write (`Root`, `walk_notes`) |
 | arguments, `resolved`, `When` arguments, paging | `call.rs`, `support.rs` | exo_history (`resolve_when`, `WhenDate`), exo_git (`resolve_rev`, `is_ancestor`, `resolve_ref`) |
 | cursors | `cursor.rs` | exo_hash (SHA-256), exo_json |
 | the read set | `readset.rs` | exo_vault (`anchor::format_parts`), exo_write (`ReadSet`) |
 | errors of the siblings as contract errors | `err.rs` | every sibling's error type |
-| `status` | `status.rs` | exo_cli `status::run` for `server` and `author`; the state files; `Gate::counts` |
+| `status` | `status.rs` | exo_cli `status::run` for `server` and `author`; the state and remote files; `Gate::counts` |
 | `read` | `read.rs`, `read/diff.rs` | exo_git (blobs, `entry_at`, `diff_commits`), exo_diff, exo_graph, exo_notes (`read::read`, `names::named`, `readset::anchors`) |
 | `symbol` | `symbol.rs` | exo_graph (`definitions`, `walk`, `outline`, ...), blobs for signatures and edge text |
 | `map` | `map.rs`, `map/{node,entry,owners}.rs` | exo_graph, exo_code, exo_history (`churn`, `owners`), exo_notes `citing` |
@@ -52,8 +54,9 @@ reference's rule: it does not limit code by caller either.
 ```text
 <root>/mirrors/<repo id>.git                          the bare repository; never written here
 <root>/index/rattle-v1/
-    sync.lock                                         held (flock) by a running sync
+    sync.lock                                         the indexer lease (flock): held by `sync` for its run, by a server while it serves
     repos/<repo id>/state                             indexed heads in tracked order, counts, max_text_bytes, rules version
+    repos/<repo id>/remote                            what the remote was last seen at, and the last failure (`lag_seconds`)
     repos/<repo id>/blobs                             the contents of all tracked trees (for new/removed counts)
     repos/<repo id>/facts/r<rules>/..                 exo_code's cache: one record per content
     repos/<repo id>/refs/<16 hex>/graph-<commit>      exo_graph::encode
@@ -101,14 +104,60 @@ changed notes; building anew costs one parse of the vault and makes a `note_appe
 visible to the session that wrote it. `status.vault` therefore counts the vault as it
 is, and `search` never reports `unindexed.notes`.
 
-No background indexer: `server.role` is always `reader`, and `lag_seconds` is always
-`null` (no remote is ever contacted; the reference prints `null` for a ref whose
-remote it never checked).
+## The indexer
+
+A port of the reference's indexer thread (`src/mcp/server.rs`) and of the poller's part
+of its catalog (`poll_remotes_except`, the `state` columns of `repo_ref`, the
+`sync_error:` rows), issue #8.
+
+- **The lease** is `store::Lease`, an exclusive `flock` on `index/rattle-v1/sync.lock`,
+  the file `sync` already locked. `exo_cli` calls `Source::start_serving` before a
+  server opens its first session: it takes the lease when it is free (the process is
+  then the `indexer`: the `serving` line, `status.server.role`) and starts the indexer
+  thread (`indexer::start`). `exograph sync` cannot take it while a server holds it and
+  is refused: "another exograph process is indexing this root; it holds
+  index/rattle-v1/sync.lock". `exograph call` never takes it. `Lease::still_held`
+  compares the device and inode of the locked file with the path's: after
+  `rm -rf index/` the holder gives the lease up and asks again, as the reference's does.
+- **The loop** (`Indexer::tick`, every `[fetch] poll_seconds`, at most 5 s): without
+  the lease, try to take it; with it, sync every repository and the vaults once (again
+  at the pace of the poll until that works), then every `poll_seconds` ask the remotes
+  (`remote::poll`) and sync the repositories that are behind, sync the first failing
+  repository whose pause is over (`poll_seconds` times 2, 4, 8, ... up to 15 minutes; a
+  failing repository is not polled), and index the vaults when their stamp changed.
+  Syncs fetch through `exo_fetch` as `exograph sync` does and log what the reference
+  logs (`indexed <repo>: N ref(s) moved, M new file content(s)`, `could not sync ...`,
+  `could not ask the remote of ...`, `took the indexer lease; ...`).
+- **The remote file** (`remote.rs`): per indexed ref, the commit the remote was seen at,
+  when, and since when it is ahead; and the last failure with the time the run of
+  failures began. `sync::sync_one` records each repository's sync in it
+  (`record_sync`): a fetch that worked sets every indexed ref's remote to its indexed
+  commit and clears the failure; a failure is kept; a sync that was to fetch but
+  indexed the mirror of a URL this build cannot fetch from as it is clears the failure
+  too (it did what this build can), and says nothing of the remote. `remote::poll` lists each remote's
+  tracked refs (`exo_smart::Remote::ls_refs`; the reference runs `git ls-remote`) and
+  records what it saw. A repository is behind when it has no mirror or no index, a
+  tracked ref's remote commit differs from the indexed one, the remote gained a tracked
+  ref the mirror lacks or dropped one the index holds, or its `HEAD` names another
+  branch than the mirror's.
+- **`status`** reads the remote file as the reference reads those columns: `lag_seconds`
+  is `null` for a ref never checked, 0 when the remote is at the indexed commit, the
+  seconds since it was first seen ahead otherwise (at least 1); a repository whose last
+  sync or check failed is behind, with a lag of at least the time since the failure.
+  `max_lag_seconds` and `behind` follow. At `detailed`, a checked ref also has `remote`
+  and `checked_at`.
 
 ## Deliberate differences from the reference
 
-1. **No fetch.** `sync` indexes mirrors as they are (see `exograph/NOTES.md`).
-   `cloned` and `fetched` are always false in the report.
+1. **Fetching is in process, over https and http only.** With fetching asked for,
+   `sync` clones or fetches each mirror through `exo_fetch` (see
+   `exograph/NOTES.md`) and reports `cloned` and `fetched` as the reference does. A
+   repository at another URL is indexed as its mirror is, and `Source::sync` prints
+   a note for it; without a mirror it is `not_indexed`. A clone or fetch failure is
+   the repository's error, `git: ...`, as in the reference. The system trust store
+   is read once, and only https needs it. Each connection has a
+   30-second stall timeout and a total limit of `EXOGRAPH_GIT_TIMEOUT_SECONDS`
+   (default 3600), as the reference gives git.
 2. **Drift is checked when served, not stored.** `drift.rs` ports
    `src/vault/drift.rs` over `RepoView`; `read` (the `drift` list and each line's
    `anchors`), `links` (anchor edges, `group_by: "drift"`), `search` (anchors of note
@@ -172,6 +221,28 @@ remote it never checked).
    debug build; the reference takes 15-20 ms).
 10. The facts cache keeps records of contents no tracked tree holds any more (exo_code's
    `CacheDir` has no removal). It only costs disk; `rm -rf index/` is always safe.
+11. **The indexer** (above) differs from the reference's in these ways:
+   - Its lease is this build's own lock file, `index/rattle-v1/sync.lock`, beside this
+     build's index, not the reference's `index/lease.lock`: a root served by both
+     programs has one indexer of each kind, and both fetch the shared mirrors. A
+     harness that wants a reader of this build holds that file.
+   - One thread does everything in turn. The reference syncs on a worker thread while
+     it keeps checking the vault, and retries a failing repository on a thread of its
+     own; here a long pass delays the next vault check (no answer depends on it: a
+     session builds the notes index from the files whenever the stored one is not of
+     the files as they are) and a stalled remote costs up to `exo_smart`'s 30-second
+     stall timeout per try.
+   - A lease that cannot even be asked for (an `index/` that cannot be created) does not
+     stop `serve`: it is logged, the process serves as a reader and asks again at every
+     tick. The reference's `serve` fails then.
+   - A repository whose URL this build cannot fetch from or ask (a local path, ssh) is
+     not polled: it is behind, and synced from its mirror, when the mirror's tracked
+     refs are not the indexed heads, so a mirror another program fetches is followed.
+     Its `lag_seconds` stays `null`. Its note ("indexed as it is on disk") is logged
+     once per server.
+   - No damaged-file repair: a file of the index that cannot be read is
+     `not_indexed` for the tools (above), and a later pass writes it again when its
+     head moves; `rm -rf index/` rebuilds everything.
 
 ## The differential harness
 
@@ -226,11 +297,12 @@ Plus `cmp_drift.py` on `rootDR` (about 1,700 anchors in every drift state and ba
 no difference in `read`, `links`, `search`, `status`, `map` or the sync report.
 `status` on a template whose reference index recorded a failed fetch (`rootRMF`,
 `rootDF`) also differs in `lag_seconds` and `totals.behind` (the reference counts the
-time since the failure; this build never fetches, so lag stays `null`).
+time since the failure; this build recorded no failed fetches then, so lag stayed
+`null`). Since the indexer (issue #8) `sync` records failures and fetches too; the
+harness has not been run again since.
 
 ## Not done
 
-- Fetching and a background indexer (above).
 - The reference's hosted-mode vault commits and `vault.failed_commits`.
 - Paths never reached by a differential call, ported line for line and unit-tested
   only where pure: `symbol` `ambiguous` past 1024 definitions; the 256 MiB pickaxe scan
@@ -244,7 +316,7 @@ About 13,900 lines with tests, far over one crate's 1000. The seams are already 
 
 | New crate | Files | Depends on |
 |---|---|---|
-| `exo_index` (store + sync) | `store.rs`, `sync.rs`, `notes.rs`, `drift.rs` | the index crates; no tool |
+| `exo_index` (store + sync) | `store.rs`, `sync.rs`, `notes.rs`, `drift.rs`, `remote.rs`, `indexer.rs` | the index crates; no tool |
 | `exo_toolkit` | `call.rs`, `support.rs`, `cursor.rs`, `err.rs`, `out.rs`, `readset.rs`, `noteline.rs` | `exo_index` |
 | one crate per tool | `status.rs`; `read.rs` + `read/`; `symbol.rs`; `map.rs` + `map/`; `history.rs`; `links.rs`; `search.rs`; `note_append.rs` | `exo_toolkit` |
 | `exo_tools` | `lib.rs` | all of them |
@@ -265,7 +337,8 @@ arguments against the merge of scopes (`search`).
 3. **Paging partitions.** For each paged tool, concatenating the pages got by
    following cursors from offset 0, at any limits, is the unpaged list, each item once.
 4. **`decode_state(encode_state(s)) == Some(s)`**, and `decode_state` is total and
-   refuses every proper prefix (tested by exhaustion on one state).
+   refuses every proper prefix (tested by exhaustion on one state); the same for
+   `remote::decode` and `remote::encode`.
 5. **Sync is idempotent and atomic**: a second run changes no file; at every point of
    a run, `state` names only files that exist (until the sweep of a later run).
 6. **The read set only grows**, holds each location once, and records only what the
@@ -296,6 +369,24 @@ hemispheres, TZif files cut at every byte).
 (ends, label, detailed text without its carriage return, `group_by: "tier"`, and a
 provider head that moves under the same session); `map_lists_the_routes_a_repository_serves`
 checks `routes` with method and handler.
+The indexer (issue #8): `remote.rs` has unit tests of its file (round trip, every
+proper prefix and malformed lines refused), the lag arithmetic ported from the
+reference's `lag_arithmetic`, the ref-name rules and the listing. In `src/tests.rs`,
+with a fake remote (`FakeRemote`, a `remote::Lister`):
+`a_poll_records_what_the_remote_says_and_status_reports_the_lag` (equal, ahead, a new
+default branch, a failure, a skipped repository, a remote that cannot be asked and a
+mirror another program moved), `a_sync_records_its_fetches_and_failures_for_status`,
+`sync_is_refused_while_another_process_holds_the_lease`,
+`the_indexer_syncs_follows_its_mirrors_and_the_vault_and_takes_the_lease_back` (ticks
+called one by one: the first pass, the backoff, a moved mirror, a new note, `index/`
+deleted, a reader that writes nothing) and
+`a_server_is_the_indexer_until_it_stops_and_another_then_takes_over` (two `Source`s,
+their threads, the role in `status`, the lease handed over and given back).
+`tests/indexer.rs` (cargo only, skipped without git or python3) runs a server's
+indexer against `git http-backend` behind exo_smart's `gen/server.py`: the first pass
+clones, and after a push upstream a poll through the real `Fetcher` (`ls-refs`) sees
+the remote ahead, the sync fetches and indexes the new head, and the remote file says
+the remote is at the indexed commit.
 
 ## Standard library
 
@@ -310,12 +401,17 @@ binary_search_by, partition_point, chunks}`, `div_ceil`, the `checked_*` and
 `io::ErrorKind::NotADirectory`, `env::var_os`, `OsString::into_string`,
 `{u32,i64}::from_be_bytes`, `i64::{div_euclid, rem_euclid}`, `f64::ln` (bm25 over commit messages; float order goes
 through `exo_text::rank::total_cmp`), `{:o}` formatting. Tests also use `AtomicU64` and `std::env::temp_dir`.
-Not used: process spawning, mmap, threads, `HashMap`, `dyn`, `RefCell`, `unsafe`.
+The indexer adds `std::thread::Builder` (`name`, `spawn`), `Mutex`, `Condvar::wait_timeout`,
+`AtomicBool`, `Arc`, `Instant::{now, elapsed, checked_add}`, `Duration::{saturating_sub,
+is_zero}`, `File::metadata` and `std::os::unix::fs::MetadataExt::{dev, ino}`; tests use
+`std::thread::sleep`.
+Not used: process spawning, mmap, `HashMap`, `dyn`, `RefCell`, `unsafe`.
 
 ## Gaps and oddities in sibling crates
 
 - **exo_cli**: had no seam for `sync`; it now has `ToolSource::sync`, which `Source`
-  implements (the report, and on standard error the note that nothing was fetched).
+  implements (the report, and on standard error a note for each repository it could
+  not fetch).
 - **exo_git**: a ref name no file can have (a component over 255 bytes) comes back
   from `resolve_rev` / `resolve_ref` as `Error::Io` ("File name too long") where git
   says not found. Reproduction: `Repo::resolve_rev(&"a".repeat(300))`. Worked around in
