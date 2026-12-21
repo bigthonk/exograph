@@ -214,7 +214,9 @@ pub fn get_ids(bytes: &[u8], section: Section) -> Result<Vec<u64>, RunError>
 
 /// The ids in both lists. Both must be ascending; so is the result.
 #[total]
-pub fn intersect(a: &[u64], b: &[u64]) -> Vec<u64> {
+pub fn intersect(a: &[u64], b: &[u64]) -> Vec<u64>
+    ensures { result ≡ twin.inter a.now b.now }
+{
     let mut out: Vec<u64> = Vec::new();
     let mut i = 0;
     let mut j = 0;
@@ -280,7 +282,9 @@ pub fn difference(a: &[u64], b: &[u64]) -> Vec<u64> {
 
 /// True when every id of `a` is in `b`. Both must be ascending.
 #[total]
-pub fn is_subset(a: &[u64], b: &[u64]) -> bool {
+pub fn is_subset(a: &[u64], b: &[u64]) -> bool
+    ensures { result ≡ twin.subset a.now b.now }
+{
     let mut j = 0;
     for &x in a {
         while j < b.len() && b[j] < x {

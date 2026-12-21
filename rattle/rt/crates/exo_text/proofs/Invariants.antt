@@ -9,7 +9,8 @@ from Rattle.exo_text_rt.crate.given use
     verify-split_lines-given, verify-count_lines-given, verify-terms_matching-given,
     verify-match_by_line-given
 from Rattle.exo_text_rt.specs.Text use newlines, last_from
-from Rattle.exo_text_rt.specs.Ids use fnv, varint, ascending, gaps, id_list, rd, last_id, fits64
+from Rattle.exo_text_rt.specs.Ids use fnv, varint, ascending, gaps, id_list, rd, last_id, fits64, inter, subset
+from Rattle.exo_text_rt.specs.Run use bytes_lt
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
@@ -59,7 +60,8 @@ ids-get_ids = record {
 
 abbrev pub ids-intersect {𝓁} : ids-intersect-given {𝓁, _}
 ids-intersect = record {
-  loop-i = λ now. (now.i ≤ length now.args.a.now) × (now.j ≤ length now.args.b.now);
+  loop-i = λ now. (now.i ≤ length now.args.a.now) × (now.j ≤ length now.args.b.now)
+      × (now.out ++ inter (drop now.i now.args.a.now) (drop now.j now.args.b.now) ≡ inter now.args.a.now now.args.b.now);
   loop-i-measure = λ now. (length now.a - now.i) + (length now.b - now.j);
 }
 
@@ -82,14 +84,17 @@ ids-difference = record {
 
 abbrev pub ids-is_subset {𝓁} : ids-is_subset-given {𝓁, _}
 ids-is_subset = record {
-  loop-x = λ now. now.j ≤ length now.args.b.now;
-  loop-j = λ now. now.j ≤ length now.args.b.now;
+  loop-x = λ now. (now.j ≤ length now.args.b.now)
+      × (subset now.x-iterator (drop now.j now.args.b.now) ≡ subset now.args.a.now now.args.b.now);
+  loop-j = λ now. (now.j ≤ length now.args.b.now)
+      × (subset (now.x ∷ now.x-iterator) (drop now.j now.args.b.now) ≡ subset now.args.a.now now.args.b.now);
   loop-j-measure = λ now. length now.b - now.j;
 }
 
 abbrev pub run-bytes_lt {𝓁} : run-bytes_lt-given {𝓁, _}
 run-bytes_lt = record {
-  loop-i = λ now. (now.i ≤ length now.args.a.now) × (now.i ≤ length now.args.b.now);
+  loop-i = λ now. (now.i ≤ length now.args.a.now) × (now.i ≤ length now.args.b.now)
+      × (bytes_lt (drop now.i now.args.a.now) (drop now.i now.args.b.now) ≡ bytes_lt now.args.a.now now.args.b.now);
   loop-i-measure = λ now. length now.a - now.i;
 }
 

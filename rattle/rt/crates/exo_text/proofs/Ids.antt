@@ -1,6 +1,7 @@
 -- Lemmas about the twins of src/ids.rt. They cite no goal.
 
-from Rattle.exo_text_rt.specs.Ids use fnv, leb128, varint, ascending, gaps, id_list, rd, ReadsAs, last_id, fits64, id_tail
+from Rattle.exo_text_rt.specs.Ids use fnv, leb128, varint, ascending, gaps, id_list, rd, ReadsAs, last_id, fits64, id_tail, inter
+from Rattle.exo_text_rt.specs.Run use bytes_lt
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
@@ -360,3 +361,14 @@ pub id-is-next :
     (ids : List ℕ) (v y id : ℕ) → id ≡ cond (eqb (length ids) 0) v (last_id 0 ids + 1 + v)
     → v ≡ cond (eqb (length ids) 0) y (y - last_id 0 ids - 1) → (eqb (length ids) 0 ≡ false → last_id 0 ids < y) → id ≡ y
 id-is-next ids v y id = id-is-next-at (eqb (length ids) 0) (last_id 0 ids) v y id
+
+pub inter-nil : (xs : List ℕ) → inter xs [] ≡ []
+inter-nil [] = refl
+inter-nil (x ∷ xs) = inter-nil xs
+
+-- Where a byte string is used up, the shorter one is the smaller.
+pub bytes_lt-ended : (a b : List ℕ) → (a ≡ []) ⊎ (b ≡ []) → bytes_lt a b ≡ ltb (length a) (length b)
+bytes_lt-ended [] [] _ = refl
+bytes_lt-ended [] (_ ∷ _) _ = grind
+bytes_lt-ended (_ ∷ _) [] _ = grind
+bytes_lt-ended (x ∷ xs) (y ∷ ys) e = elim e [ inl p ↦ absurd (cc p) | inr p ↦ absurd (cc p) ]

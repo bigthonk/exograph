@@ -1,0 +1,14 @@
+-- The twins of src/run.rt: byte-string order, the bytes of a header and of a run.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+
+-- `a < b` as byte strings: the first difference decides, and a prefix is smaller.
+abbrev pub bytes_lt : List ℕ → List ℕ → Bool
+bytes_lt [] [] = false
+bytes_lt [] (_ ∷ _) = true
+bytes_lt (_ ∷ _) [] = false
+bytes_lt (x ∷ xs) (y ∷ ys) = cond (eqb x y) (bytes_lt xs ys) (ltb x y)

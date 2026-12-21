@@ -10,17 +10,20 @@ from Rattle.exo_text_rt.crate.needs use
     ids-get_ids-loop-pos-preserved-goal, ids-get_ids-returns-clause-canonical-goal,
     ids-get_ids-returns-in_err-value-clause-round_trip-goal, ids-get_ids-returns-in-None-clause-round_trip-goal,
     ids-get_ids-returns-in-None-2-clause-round_trip-goal, ids-get_ids-returns-clause-round_trip-goal,
-    ids-get_ids-loop-pos-init-goal
+    ids-get_ids-loop-pos-init-goal, ids-intersect-returns-goal, run-bytes_lt-returns-goal
 from Rattle.exo_text_rt.crate.proofs.Ids use
     varint-small, varint-big, reads-advances, reads-round-trip, reads-canonical, take-varint, id_list-snoc,
-    ascending-snoc, last_id-snoc, ascending-step, id_list-step, drop-tail, id_tail-empty, get_ids-next, id-is-next
+    ascending-snoc, last_id-snoc, ascending-step, id_list-step, drop-tail, id_tail-empty, get_ids-next, id-is-next,
+    inter-nil, bytes_lt-ended
+from Rattle.exo_text_rt.specs.Ids use inter
+from Rattle.exo_text_rt.specs.Run use bytes_lt
 from std.List use append-nil, append_assoc
 from Rattle.exo_text_rt.specs.Ids use last_id, id_list, id_tail
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, length, ltb, refl, take, true, ℕ,
     ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from std.Path use ap, sym, ◌∙◌
-from native.List use take-length, length-drop
+from native.List use take-length, length-drop, drop_of_length-le
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc, varint-small, varint-big, drop_next, reads-advances, id_list-snoc, ascending-snoc, last_id-snoc)
 
@@ -145,3 +148,42 @@ ids-get_ids-returns-clause-canonical known xs got =
   let ended : known.loop-pos.pos ≡ length bytes = grind (inv.0, known.loop-pos-test) in
   let all : id_list known.loop-pos.ids ≡ bytes = sym inv.2 ∙ rw ended (take-length bytes) in
   rw (sym same) (inv.1, all)
+
+pub ids-intersect-returns {𝓁} : ids-intersect-returns-goal {𝓁}
+ids-intersect-returns known =
+  let inv = known.loop-i.invariant in
+  let a = known.args.a.now in
+  let b = known.args.b.now in
+  let ended : (drop known.loop-i.i a ≡ []) ⊎ (drop known.loop-i.j b ≡ []) =
+    elim known.not-then-i-len.branch [
+      inl way ↦
+        let le : length a ≤ known.loop-i.i = grind (way.if-i-len.is, known.len.ensures.value) in
+        inl (drop_of_length-le a le)
+    | inr way ↦
+        let le : length b ≤ known.loop-i.j = grind (way.if-j-len.is, way.len-then-i-len.ensures.value) in
+        inr (drop_of_length-le b le)
+    ] in
+  let rest : inter (drop known.loop-i.i a) (drop known.loop-i.j b) ≡ [] =
+    elim ended [ inl e ↦ rw e refl | inr e ↦ rw e (inter-nil (drop known.loop-i.i a)) ] in
+  sym (append-nil known.loop-i.out) ∙ ap (λ t. known.loop-i.out ++ t) (sym rest) ∙ inv.2
+
+pub run-bytes_lt-returns {𝓁} : run-bytes_lt-returns-goal {𝓁}
+run-bytes_lt-returns known =
+  let inv = known.loop-i.invariant in
+  let a = known.args.a.now in
+  let b = known.args.b.now in
+  let i = known.loop-i.i in
+  let la : known.len-2.result ≡ length a = grind (known.len-2.ensures.value) in
+  let lb : known.len-3.result ≡ length b = grind (known.len-3.ensures.value) in
+  let d1 : length (drop i a) ≡ length a - i = length-drop i a in
+  let d2 : length (drop i b) ≡ length b - i = length-drop i b in
+  elim known.not-then-i-len.branch [
+    inl way ↦
+      let le : length a ≤ i = grind (way.if-i-len.is, known.len.ensures.value) in
+      let e1 = bytes_lt-ended (drop i a) (drop i b) (inl (drop_of_length-le a le)) in
+      grind (inv.1, inv.2, e1, d1, d2, la, lb, le)
+  | inr way ↦
+      let le : length b ≤ i = grind (way.if-i-len-then-i-len.is, way.len-then-i-len.ensures.value) in
+      let e1 = bytes_lt-ended (drop i a) (drop i b) (inr (drop_of_length-le b le)) in
+      grind (inv.0, inv.2, e1, d1, d2, la, lb, le)
+  ]

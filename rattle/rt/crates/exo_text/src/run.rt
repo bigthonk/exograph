@@ -7,6 +7,8 @@
 
 use std::collections::BTreeMap;
 
+ghost { use Rattle.exo_text_rt.specs.Run as rtwin };
+
 pub use crate::ids::{
     RunError, Section, difference, fnv1a, fnv1a_more, get_ids, get_varint, intersect,
     is_ascending, is_subset, put_ids, put_varint, union,
@@ -213,7 +215,9 @@ pub struct Table {
 
 /// `a < b` as byte strings.
 #[total]
-pub fn bytes_lt(a: &[u8], b: &[u8]) -> bool {
+pub fn bytes_lt(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ rtwin.bytes_lt a.now b.now }
+{
     let mut i = 0;
     while i < a.len() && i < b.len() {
         if a[i] != b[i] {
