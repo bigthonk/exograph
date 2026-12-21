@@ -231,49 +231,109 @@ pub struct XEdge {
     pub tier: u8,
 }
 
-/// The spelling under which two manifests name the same package.
+/// PEP 503: ASCII case is ignored, and runs of `-`, `_` and `.` are one `-` (none at the
+/// start or the end).
 #[total]
-pub fn package_key(ecosystem: &str, package: &str) -> String {
-    let bytes = package.as_bytes();
+fn pypi_key(bytes: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.pypi_key bytes.now }
+{
     let mut key: Vec<u8> = Vec::with_capacity(bytes.len());
-    if ecosystem == "pypi" {
-        // PEP 503: case-insensitive, and runs of `-`, `_` and `.` are one separator.
-        let mut separator = false;
-        let mut i = 0;
-        while i < bytes.len() {
-            let byte = bytes[i];
-            if byte == b'-' || byte == b'_' || byte == b'.' {
-                separator = true;
-            } else {
-                if separator && !key.is_empty() {
-                    key.push(b'-');
+    let mut separator = false;
+    let mut started = false;
+    let mut rest = bytes;
+    'walk: loop {
+        match rest.split_first() {
+            Some((first, next)) => {
+                let byte = *first;
+                if byte == b'-' || byte == b'_' || byte == b'.' {
+                    separator = true;
+                } else {
+                    if separator && started {
+                        key.push(b'-');
+                    }
+                    separator = false;
+                    started = true;
+                    key.push(byte.to_ascii_lowercase());
                 }
-                separator = false;
-                key.push(byte.to_ascii_lowercase());
+                rest = next;
             }
-            i += 1;
+            None => break 'walk,
         }
-    } else if ecosystem == "cargo" {
-        // Cargo treats `-` and `_` as the same character.
-        let mut i = 0;
-        while i < bytes.len() {
-            key.push(if bytes[i] == b'_' { b'-' } else { bytes[i] });
-            i += 1;
-        }
-    } else if ecosystem == "nuget" {
-        // NuGet ids are case-insensitive.
-        let mut i = 0;
-        while i < bytes.len() {
-            key.push(bytes[i].to_ascii_lowercase());
-            i += 1;
-        }
-    } else {
-        key.extend_from_slice(bytes);
     }
-    // Only ASCII bytes changed, so the text is still UTF-8.
-    match String::from_utf8(key) {
+    key
+}
+
+/// Cargo treats `-` and `_` as the same character.
+#[total]
+fn cargo_key(bytes: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.cargo_key bytes.now }
+{
+    let mut key: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut rest = bytes;
+    'walk: loop {
+        match rest.split_first() {
+            Some((first, next)) => {
+                key.push(if *first == b'_' { b'-' } else { *first });
+                rest = next;
+            }
+            None => break 'walk,
+        }
+    }
+    key
+}
+
+/// NuGet ids are ASCII-case-insensitive.
+#[total]
+fn lower_key(bytes: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.lower_key bytes.now }
+{
+    let mut key: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut rest = bytes;
+    'walk: loop {
+        match rest.split_first() {
+            Some((first, next)) => {
+                key.push(first.to_ascii_lowercase());
+                rest = next;
+            }
+            None => break 'walk,
+        }
+    }
+    key
+}
+
+/// The bytes of [`package_key`]: the spelling rule of `ecosystem` applied to `name`.
+#[total]
+pub fn package_key_bytes(ecosystem: &str, name: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.package_key_bytes ecosystem.now name.now }
+{
+    if ecosystem == "pypi" {
+        pypi_key(name)
+    } else if ecosystem == "cargo" {
+        cargo_key(name)
+    } else if ecosystem == "nuget" {
+        lower_key(name)
+    } else {
+        name.to_vec()
+    }
+}
+
+/// The spelling under which two manifests name the same package. Only ASCII bytes
+/// change, so the key is UTF-8 whenever the name is; the `Err` arm keeps the package
+/// as written, and is never taken (that is tested, not proved: `NOTES.md`).
+#[total]
+pub fn package_key(ecosystem: &str, name: &str) -> String
+    ensures key {
+        specs.utf8.IsUtf8 (specs.package_key_bytes ecosystem.now name.now)
+            → result ≡ specs.package_key_bytes ecosystem.now name.now
+    }
+    ensures kept {
+        ¬ (specs.utf8.IsUtf8 (specs.package_key_bytes ecosystem.now name.now))
+            → result ≡ name.now
+    }
+{
+    match String::from_utf8(package_key_bytes(ecosystem, name.as_bytes())) {
         Ok(key) => key,
-        Err(_) => String::from(package),
+        Err(_) => String::from(name),
     }
 }
 

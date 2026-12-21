@@ -64,13 +64,15 @@ from Rattle.exo_code_rt.crate.given use
     xedge-is_proto_path-given,
     xedge-order_by_local_id-given,
     xedge-order_by_path-given,
-    xedge-package_key-given,
+    xedge-cargo_key-given,
+    xedge-lower_key-given,
+    xedge-pypi_key-given,
     xedge-push_apis-given,
     xedge-push_deps-given,
     xedge-push_refs-given,
     xedge-segments-given
-from Rattle.exo_code_rt.specs use has_nul_in, newlines, open_after
-from RattleGenerated.Prelude use cond, false, length, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌⊎◌, ⊤
+from Rattle.exo_code_rt.specs use cargo_key, has_nul_in, lower_key, newlines, open_after, pypi_go
+from RattleGenerated.Prelude use cond, false, length, ◌++◌, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌⊎◌, ⊤
 
 abbrev pub codec-fnv1a {𝓁} : codec-fnv1a-given {𝓁, _}
 codec-fnv1a = record {
@@ -325,21 +327,6 @@ xedge-is_proto_path = record {
   loop-i-measure = λ now. 6 - now.i;
 }
 
-abbrev pub xedge-package_key {𝓁} : xedge-package_key-given {𝓁, _}
-xedge-package_key = record {
-  loop-i = λ now. now.i ≤ length now.bytes.now;
-  loop-i-measure = λ now. length now.bytes - now.i;
-  loop-i-then-eq = λ now. now.i ≤ length now.bytes.now;
-  loop-i-then-eq-measure = λ now. length now.bytes - now.i;
-  loop-i-then-eq-2 = λ now. now.i ≤ length now.bytes.now;
-  loop-i-then-eq-2-measure = λ now. length now.bytes - now.i;
-}
-
-abbrev pub xedge-segments {𝓁} : xedge-segments-given {𝓁, _}
-xedge-segments = record {
-  loop-rest = λ now. ⊤;
-  loop-rest-measure = λ now. length now.rest.now;
-}
 
 abbrev pub record-same_syms {𝓁} : record-same_syms-given {𝓁, _}
 record-same_syms = record {
@@ -549,4 +536,28 @@ abbrev pub index-same_errors {𝓁} : index-same_errors-given {𝓁, _}
 index-same_errors = record {
   loop-i = λ now. (now.i ≤ length now.a.now) × (length now.a.now ≡ length now.b.now);
   loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub xedge-pypi_key {𝓁} : xedge-pypi_key-given {𝓁, _}
+xedge-pypi_key = record {
+  walk = λ now. now.key ++ pypi_go now.separator now.started now.rest.now ≡ pypi_go false false now.bytes.now;
+  walk-measure = λ now. length now.rest;
+}
+
+abbrev pub xedge-cargo_key {𝓁} : xedge-cargo_key-given {𝓁, _}
+xedge-cargo_key = record {
+  walk = λ now. now.key ++ cargo_key now.rest.now ≡ cargo_key now.bytes.now;
+  walk-measure = λ now. length now.rest;
+}
+
+abbrev pub xedge-lower_key {𝓁} : xedge-lower_key-given {𝓁, _}
+xedge-lower_key = record {
+  walk = λ now. now.key ++ lower_key now.rest.now ≡ lower_key now.bytes.now;
+  walk-measure = λ now. length now.rest;
+}
+
+abbrev pub xedge-segments {𝓁} : xedge-segments-given {𝓁, _}
+xedge-segments = record {
+  loop-rest = λ now. ⊤;
+  loop-rest-measure = λ now. length now.rest.now;
 }

@@ -6,6 +6,8 @@ from RattleGenerated.Prelude use
     not, take, true, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌≥◌
 from native.List use get_elem?, get_or
 from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.core.specs.Text.Char use to_ascii_lowercase
+from Rattle.core.specs.Traits.Cmp use text_eq
 -- UTF-8 as core's `str::from_utf8` states it.
 pub use Rattle.core.specs.Text.Utf8 as utf8
 
@@ -70,3 +72,41 @@ abbrev pub be_prefix : List ℕ → ℕ
 be_prefix bytes = of_big_endian
     (byte_or_zero bytes 0 ∷ byte_or_zero bytes 1 ∷ byte_or_zero bytes 2 ∷ byte_or_zero bytes 3
       ∷ byte_or_zero bytes 4 ∷ byte_or_zero bytes 5 ∷ byte_or_zero bytes 6 ∷ byte_or_zero bytes 7 ∷ [])
+
+-- ---- Package names (xedge.rt)
+
+-- A PEP 503 separator: `-`, `_` or `.`.
+abbrev pub is_separator : ℕ → Bool
+is_separator b = cond (eqb b 45) true (cond (eqb b 95) true (eqb b 46))
+
+-- PEP 503 after a separator run (`pending`) and with or without bytes already written
+-- (`started`): a pending run becomes one `-` before the next byte that is written.
+unfoldable pub pypi_go : Bool → Bool → List ℕ → List ℕ
+pypi_go _ _ [] = []
+pypi_go pending started (b ∷ rest) =
+    cond (is_separator b)
+      (pypi_go true started rest)
+      (cond (cond pending started false)
+        (45 ∷ to_ascii_lowercase b ∷ pypi_go false true rest)
+        (to_ascii_lowercase b ∷ pypi_go false true rest))
+
+abbrev pub pypi_key : List ℕ → List ℕ
+pypi_key bytes = pypi_go false false bytes
+
+-- Cargo: `_` reads as `-`.
+unfoldable pub cargo_key : List ℕ → List ℕ
+cargo_key [] = []
+cargo_key (b ∷ rest) = cond (eqb b 95) 45 b ∷ cargo_key rest
+
+-- NuGet: ASCII lower case.
+unfoldable pub lower_key : List ℕ → List ℕ
+lower_key [] = []
+lower_key (b ∷ rest) = to_ascii_lowercase b ∷ lower_key rest
+
+-- The twin's `package_key`, as bytes: by the ecosystem's name.
+abbrev pub package_key_bytes : List ℕ → List ℕ → List ℕ
+package_key_bytes ecosystem name =
+    cond (text_eq ecosystem (112 ∷ 121 ∷ 112 ∷ 105 ∷ [])) (pypi_key name)
+      (cond (text_eq ecosystem (99 ∷ 97 ∷ 114 ∷ 103 ∷ 111 ∷ [])) (cargo_key name)
+        (cond (text_eq ecosystem (110 ∷ 117 ∷ 103 ∷ 101 ∷ 116 ∷ [])) (lower_key name)
+          name))

@@ -1581,3 +1581,137 @@ fn no_repositories_and_empty_repositories_give_no_rows() {
     assert!(found.len() == 1);
     assert!(found[0] == "b -> a schema p.S at c.proto:1 to x/API.PROTO:2 [proto 2]");
 }
+
+fn flip<T: Copy + Default>(value: Option<T>) -> Option<T> {
+    match value {
+        Some(_) => None,
+        None => Some(T::default()),
+    }
+}
+
+fn flip_text(value: &Option<String>) -> Option<String> {
+    match value {
+        Some(_) => None,
+        None => Some(String::new()),
+    }
+}
+
+/// Many tests compare records and inputs with `Record::same` and `Inputs::same`, which
+/// are written by hand (the rows of `exo_graph_rt` have no `PartialEq`). Each must tell
+/// apart two values that differ in any one field, or those tests would pass vacuously.
+#[test]
+#[unconfined]
+#[partial]
+fn same_tells_records_and_inputs_apart() {
+    let records = sample_records();
+    let mut r = 0;
+    while r < records.len() {
+        assert!(records[r].same(&records[r].copy()));
+        let mut s = 0;
+        while s < records.len() {
+            if s != r {
+                assert!(!records[r].same(&records[s]));
+            }
+            s += 1;
+        }
+        r += 1;
+    }
+    // One field at a time, on a record that has rows of every kind.
+    let base = &records[8];
+    assert!(base.syms.len() > 2 && base.refs.len() > 1 && base.deps.len() > 1 && base.apis.len() > 1);
+    let changes: Vec<fn(&mut Record)> = vec![
+        |r| r.meta.size += 1,
+        |r| r.meta.lines = 0,
+        |r| r.meta.class = if matches!(r.meta.class, TextClass::Binary) { TextClass::Text } else { TextClass::Binary },
+        |r| r.meta.shebang = if r.meta.shebang.is_some() { None } else { Lang::from_code(1) },
+        |r| r.meta.lang = if r.meta.lang.is_some() { None } else { Lang::from_code(1) },
+        |r| r.meta.manifest = if r.meta.manifest.is_some() { None } else { ManifestKind::from_code(1) },
+        |r| r.meta.parse = if matches!(r.meta.parse, Parse::Partial) { Parse::Ok } else { Parse::Partial },
+        |r| r.meta.manifest_read = !r.meta.manifest_read,
+        |r| r.syms[0].local_id += 1,
+        |r| r.syms[0].parent = flip(r.syms[0].parent),
+        |r| r.syms[0].kind.push('x'),
+        |r| r.syms[0].name.push('x'),
+        |r| r.syms[0].qname.push('x'),
+        |r| r.syms[0].start_line += 1,
+        |r| r.syms[0].end_line += 1,
+        |r| r.syms[0].start_byte += 1,
+        |r| r.syms[0].end_byte ^= 1,
+        |r| r.syms[0].signature = flip_text(&r.syms[0].signature),
+        |r| r.syms[0].doc_start = flip(r.syms[0].doc_start),
+        |r| r.syms[0].doc_end = flip(r.syms[0].doc_end),
+        |r| r.syms.truncate(1),
+        |r| r.refs[0].local_id += 1,
+        |r| r.refs[0].kind.push('x'),
+        |r| r.refs[0].name.push('x'),
+        |r| r.refs[0].enclosing = flip(r.refs[0].enclosing),
+        |r| r.refs[0].line += 1,
+        |r| r.refs[0].start_byte += 1,
+        |r| r.refs[0].end_byte += 1,
+        |r| r.refs.truncate(1),
+        |r| r.deps[0].local_id += 1,
+        |r| r.deps[0].ecosystem.push('x'),
+        |r| r.deps[0].role.push('x'),
+        |r| r.deps[0].package.push('x'),
+        |r| r.deps[0].version = flip_text(&r.deps[0].version),
+        |r| r.deps[0].scope = flip_text(&r.deps[0].scope),
+        |r| r.deps[0].line = flip(r.deps[0].line),
+        |r| r.deps.truncate(1),
+        |r| r.apis[0].local_id += 1,
+        |r| r.apis[0].kind.push('x'),
+        |r| r.apis[0].role.push('x'),
+        |r| r.apis[0].name.push('x'),
+        |r| r.apis[0].method = flip_text(&r.apis[0].method),
+        |r| r.apis[0].source.push('x'),
+        |r| r.apis[0].sym = flip(r.apis[0].sym),
+        |r| r.apis[0].line = flip(r.apis[0].line),
+        |r| r.apis.truncate(1),
+    ];
+    let mut c = 0;
+    while c < changes.len() {
+        let mut changed = base.copy();
+        changes[c](&mut changed);
+        assert!(!base.same(&changed), "change {c}");
+        assert!(!changed.same(base), "change {c}");
+        c += 1;
+    }
+
+    let mut source = MemSource::default();
+    let files = mini(&mut source);
+    let full = scratch(&mut source, &files, &SMALL);
+    assert!(full.inputs.same(&full.inputs.copy()));
+    assert!(full.same(&scratch(&mut source, &files, &SMALL)));
+    let input_changes: Vec<fn(&mut Inputs)> = vec![
+        |i| i.files[0].path.push('x'),
+        |i| i.files[1].oid = i.files[0].oid,
+        |i| {
+            i.files.pop();
+        },
+        |i| i.oids[0] = i.oids[1],
+        |i| i.metas[0].lines += 1,
+        |i| i.facts[0].blob += 1,
+        |i| {
+            let at = i.facts.iter().position(|f| !f.syms.is_empty()).unwrap();
+            i.facts[at].syms[0].name.push('x');
+        },
+        |i| {
+            let at = i.facts.iter().position(|f| !f.refs.is_empty()).unwrap();
+            i.facts[at].refs[0].line += 1;
+        },
+        |i| {
+            let at = i.facts.iter().position(|f| !f.deps.is_empty()).unwrap();
+            i.facts[at].deps[0].package.push('x');
+        },
+    ];
+    let mut c = 0;
+    while c < input_changes.len() {
+        let mut changed = full.inputs.copy();
+        input_changes[c](&mut changed);
+        assert!(!full.inputs.same(&changed), "input change {c}");
+        c += 1;
+    }
+    let mut run = full.run.clone();
+    run.extracted += 1;
+    let moved = Indexed { inputs: full.inputs.copy(), run };
+    assert!(!full.same(&moved));
+}
