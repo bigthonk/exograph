@@ -380,6 +380,11 @@ pub fn decode_scalar(raw: &str, encoding: Encoding, base: usize) -> Decoded
         (v : _) → encoding ≡ types.events-Encoding.LiteralString → result ≡ Ok v → specs.Ascii raw.now
           → v ≡ specs.VString (specs.slice_of raw.now 1 (length raw.now - 1))
     }
+    ensures accepts {
+        (text : _) → encoding ≡ types.events-Encoding.LiteralString → specs.Ascii raw.now
+          → raw.now ≡ 39 ∷ (text ++ (39 ∷ [])) → specs.AllBytes specs.text_byte text
+          → (v : _) × (result ≡ Ok v)
+    }
 {
     match encoding {
         Encoding::LiteralString => Ok(Value::String(strings::decode_literal_string(raw, base)?)),
