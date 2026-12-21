@@ -1,9 +1,9 @@
 -- The wire format of the handshake messages that the client reads (RFC 8446, section
 -- 4), as the bytes that encode them. src/wire.rt's parsers return what these encode.
 
-from Prim.Native.Nat use ℕ
-from RattleGenerated.Prelude use List, Some, [], ◌/◌, ◌%◌, ◌≡◌, ◌++◌, ◌∷◌
-from native.List use get_elem?, length, replicate
+from Prim.Native.Nat use ℕ, ◌-◌
+from RattleGenerated.Prelude use List, Some, [], ⊤, ◌/◌, ◌%◌, ◌≡◌, ◌++◌, ◌∷◌
+from native.List use drop, get_elem?, length, replicate
 from RattleOwnership.References use RefValue
 
 -- uint16 and uint24, big-endian (section 3.3).
@@ -12,6 +12,11 @@ be16 n = [ n / 256, n % 256 ]
 
 abbrev pub be24 : ℕ → List ℕ
 be24 n = [ n / 65536, n / 256 % 256, n % 256 ]
+
+-- A handshake message of type `kind` (section 4): the type, a uint24 length that is the
+-- body's, then the body.
+abbrev pub handshake_message : ℕ → List ℕ → Type 0
+handshake_message kind m = m ≡ [ kind ] ++ be24 (length m - 4) ++ drop 4 m
 
 -- Certificate (section 4.4.2) with X.509 entries and no entry extensions: each
 -- CertificateEntry is cert_data<1..2^24-1>, then extensions<0..2^16-1>, empty.
@@ -35,11 +40,24 @@ extensions_of [] _ = []
 extensions_of (k ∷ ks) [] = []
 extensions_of (k ∷ ks) (b ∷ bs) = be16 k ++ be16 (length b) ++ b ++ extensions_of ks bs
 
+-- The random of a HelloRetryRequest (section 4.1.3): SHA-256 of "HelloRetryRequest".
+abbrev pub hello_retry_random : List ℕ
+hello_retry_random =
+    [ 207, 33, 173, 116, 229, 154, 97, 17, 190, 29, 140, 2, 30, 101, 184, 145
+    , 194, 162, 17, 22, 122, 187, 140, 94, 7, 158, 9, 226, 200, 168, 51, 156 ]
+
+-- No value comes twice: each one is absent from the rest of the list.
+unfoldable pub distinct : List ℕ → Type 0
+distinct [] = ⊤
+distinct (k ∷ ks) = ((i : ℕ) → get_elem? ks i ≡ Some k → ⊥) × distinct ks
+
 -- The ServerHello body (section 4.1.3) that the client accepts holds `key` as the server's
--- X25519 key share: legacy_version 0x0303, a 32-byte random, the client's
--- legacy_session_id echoed, cipher suite TLS_CHACHA20_POLY1305_SHA256 (0x1303), compression
--- 0, then an extension list in which one extension is key_share (51) with group x25519
--- (29) and a 32-byte key_exchange (section 4.2.8).
+-- X25519 key share: legacy_version 0x0303, a 32-byte random that is not the
+-- HelloRetryRequest one, the client's legacy_session_id echoed, cipher suite
+-- TLS_CHACHA20_POLY1305_SHA256 (0x1303), compression 0, then an extension list in which no
+-- type repeats (section 4.2), one extension is key_share (51) with group x25519 (29) and a
+-- 32-byte key_exchange (section 4.2.8), and one is supported_versions (43) selecting
+-- TLS 1.3, 0x0304 (section 4.2.1).
 abbrev pub server_hello_key : List ℕ → List ℕ → List ℕ → Type 0
 server_hello_key body session_id key =
     (random : List ℕ) × (kinds : List ℕ) × (bodies : List (List ℕ)) × (i : ℕ)
@@ -48,6 +66,9 @@ server_hello_key body session_id key =
       × (length random ≡ 32)
       × (get_elem? kinds i ≡ Some 51)
       × (get_elem? bodies i ≡ Some ([ 0, 29, 0, 32 ] ++ key))
+      × (random ≡ hello_retry_random → ⊥)
+      × distinct kinds
+      × (v : ℕ) × (get_elem? kinds v ≡ Some 43) × (get_elem? bodies v ≡ Some [ 3, 4 ])
 
 -- What CertificateVerify signs (section 4.4.3): 64 spaces, the context string
 -- "TLS 1.3, server CertificateVerify", a zero byte, then the transcript hash.

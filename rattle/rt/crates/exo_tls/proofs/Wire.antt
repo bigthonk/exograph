@@ -11,7 +11,14 @@ from Rattle.exo_tls_rt.crate.needs use
     wire-certificate_verify-returns-clause-encodes-goal, wire-verify_content-returns-goal,
     wire-extensions-loop-_pass-init-goal, wire-extensions-loop-_pass-preserved-goal,
     wire-extensions-returns-clause-encodes-goal, wire-server_hello-loop-i-init-goal,
-    wire-server_hello-loop-i-preserved-goal, wire-server_hello-returns-clause-key_share-goal
+    wire-server_hello-loop-i-preserved-goal, wire-server_hello-returns-clause-key_share-goal,
+    wire-extensions-returns-clause-distinct-goal, wire-extensions-loop-j-init-goal,
+    wire-extensions-loop-j-preserved-goal
+from Rattle.exo_tls_rt.specs.Wire use distinct
+from RattleGenerated.Prelude use Bool, true, false, ◌<◌, ◌⊎◌
+from native.Bool use eqb-eq-true_iff, ltb, ltb-eq-true_iff, ltb-eq-false_iff
+from std.Bool use false≢true
+from native.List use get_elem?-eq-none, length-map
 from Rattle.exo_tls_rt.specs.Wire use be16, extensions_of
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use None, Option, Some, inl, inr, ⊤
@@ -128,36 +135,6 @@ extensions_snoc (y ∷ ys) x f g =
     ap (λ t. be16 (f y) ++ be16 (length (g y)) ++ g y ++ t) (extensions_snoc ys x f g)
     ∙ grind (append_assoc)
 
-pub wire-extensions-loop-_pass-init {𝓁} : wire-extensions-loop-_pass-init-goal {𝓁}
-unfolding extensions_of
-wire-extensions-loop-_pass-init known =
-    ( grind (known.new-r.ensures.value)
-    , grind (known.new-r.ensures.value, known.new-out.ensures.value)
-    )
-
-pub wire-extensions-loop-_pass-preserved {𝓁} : wire-extensions-loop-_pass-preserved-goal {𝓁}
-wire-extensions-loop-_pass-preserved known =
-    let inv = known.loop-_pass.invariant in
-    let kind = known.in_ok-kind.field-0 in
-    let body = known.in_ok-body.field-0 in
-    let r1 = known.u16-kind.ensures.read kind known.in_ok-kind.is in
-    let o1 = known.u16-kind.ensures.ok kind known.in_ok-kind.is in
-    let r2 = known.vec16-body.ensures.read body known.in_ok-body.is in
-    let o2 = known.vec16-body.ensures.ok body known.in_ok-body.is in
-    let snoc = extensions_snoc known.loop-_pass.out (kind, body) (λ e. e.0) (λ e. e.1.now) in
-    ( grind (inv.0, o1, o2)
-    , grind (r1, r2, o1, o2, inv.1, known.push.ensures.value, snoc, append_assoc)
-    )
-
-pub wire-extensions-returns-clause-encodes {𝓁} : wire-extensions-returns-clause-encodes-goal {𝓁}
-wire-extensions-returns-clause-encodes known found ok =
-    let c : known.loop-_pass.out ≡ found = ap (unok found) ok in
-    let inv = known.loop-_pass.invariant in
-    let fin = known.finish.ensures.value known.in_ok-finish.is in
-    let whole : take (length known.args.data.now) known.args.data.now ≡ known.args.data.now =
-        take-length known.args.data.now in
-    grind (inv.0, inv.1, fin, whole, c)
-
 -- What a function makes of an optional value.
 abbrev opt_map : {A B : Type 0} → (A → B) → Option A → Option B
 opt_map f None = None
@@ -173,13 +150,116 @@ pub elem_map : {A B : Type 0} (l : List A) (f : A → B) (n : ℕ) (a : A)
     → get_elem? l n ≡ Some a → get_elem? (map f l) n ≡ Some (f a)
 elem_map l f n a h = get_map l f n ∙ ap (opt_map f) h
 
+-- `i < j` or not.
+pub split_lt : (i j : ℕ) → (i < j) ⊎ (j ≤ i)
+split_lt i j = go (ltb i j) refl
+  where
+    go : (b : Bool) → ltb i j ≡ b → (i < j) ⊎ (j ≤ i)
+    go true e = inl ((ltb-eq-true_iff i j).0 e)
+    go false e = inr ((ltb-eq-false_iff i j).0 e)
+
+pub map_snoc : {A B : Type 0} (f : A → B) (xs : List A) (x : A) → map f (xs ++ [ x ]) ≡ map f xs ++ [ f x ]
+map_snoc f [] x = refl
+map_snoc f (y ∷ ys) x = ap (λ t. f y ∷ t) (map_snoc f ys x)
+
+-- An element of `ks ++ [ k ]` is one of `ks` or `k`.
+pub get_snoc : (ks : List ℕ) (k i y : ℕ) → get_elem? (ks ++ [ k ]) i ≡ Some y
+    → (get_elem? ks i ≡ Some y) ⊎ (k ≡ y)
+get_snoc [] k zero y h = inr (some-injective _ _ h)
+get_snoc [] k (suc i) y h = absurd (none-ne-some y h)
+get_snoc (z ∷ zs) k zero y h = inl h
+get_snoc (z ∷ zs) k (suc i) y h = get_snoc zs k i y h
+
+-- A value that is in no place of a distinct list keeps it distinct at its end.
+pub distinct_snoc : (ks : List ℕ) (k : ℕ) → distinct ks
+    → ((i : ℕ) → get_elem? ks i ≡ Some k → ⊥) → distinct (ks ++ [ k ])
+unfolding distinct
+distinct_snoc [] k d h = (λ i e. none-ne-some k e, tt)
+distinct_snoc (y ∷ ys) k d h =
+    ( λ i e. elim (get_snoc ys k i y e)
+        [ inl a ↦ d.0 i a
+        | inr b ↦ h zero (ap Some (sym b))
+        ]
+    , distinct_snoc ys k d.1 (λ i e. h (suc i) e)
+    )
+
+pub wire-extensions-loop-_pass-init {𝓁} : wire-extensions-loop-_pass-init-goal {𝓁}
+unfolding extensions_of distinct
+wire-extensions-loop-_pass-init known =
+    ( grind (known.new-r.ensures.value)
+    , grind (known.new-r.ensures.value, known.new-out.ensures.value)
+    , subst (λ o. distinct (map (λ e. e.0) o)) (sym known.new-out.ensures.value) tt
+    )
+
+pub wire-extensions-loop-_pass-preserved {𝓁} : wire-extensions-loop-_pass-preserved-goal {𝓁}
+wire-extensions-loop-_pass-preserved known =
+    let inv = known.loop-_pass.invariant in
+    let kind = known.in_ok-kind.field-0 in
+    let body = known.in_ok-body.field-0 in
+    let r1 = known.u16-kind.ensures.read kind known.in_ok-kind.is in
+    let o1 = known.u16-kind.ensures.ok kind known.in_ok-kind.is in
+    let r2 = known.vec16-body.ensures.read body known.in_ok-body.is in
+    let o2 = known.vec16-body.ensures.ok body known.in_ok-body.is in
+    let snoc = extensions_snoc known.loop-_pass.out (kind, body) (λ e. e.0) (λ e. e.1.now) in
+    let out = known.loop-_pass.out in
+    let ks = map (λ e. e.0) out in
+    let jinv = known.loop-j.invariant in
+    let fresh : (i : ℕ) → get_elem? ks i ≡ Some kind → ⊥ = λ i e. elim (split_lt i known.loop-j.j)
+      [ inl lt ↦ jinv.1 i lt e
+      | inr ge ↦
+          let none : get_elem? ks i ≡ None =
+              get_elem?-eq-none ks (omega (ge, known.loop-j-test.is, known.len-2.ensures.value,
+                                           length-map out (λ e. e.0))) in
+          none-ne-some kind (sym none ∙ e)
+      ] in
+    let grown : map (λ e. e.0) known.borrow-push.new ≡ ks ++ [ kind ] =
+        ap (map (λ e. e.0)) known.push.ensures.value ∙ map_snoc (λ e. e.0) out (kind, body) in
+    ( grind (inv.0, o1, o2)
+    , grind (r1, r2, o1, o2, inv.1, known.push.ensures.value, snoc, append_assoc)
+    , subst distinct (sym grown) (distinct_snoc ks kind inv.2 fresh)
+    )
+
+pub wire-extensions-returns-clause-distinct {𝓁} : wire-extensions-returns-clause-distinct-goal {𝓁}
+wire-extensions-returns-clause-distinct known found ok =
+    subst (λ o. distinct (map (λ e. e.0) o)) (ap (unok found) ok) known.loop-_pass.invariant.2
+
+pub wire-extensions-loop-j-init {𝓁} : wire-extensions-loop-j-init-goal {𝓁}
+wire-extensions-loop-j-init known = (omega, λ i lt e. absurd (omega lt))
+
+pub wire-extensions-loop-j-preserved {𝓁} : wire-extensions-loop-j-preserved-goal {𝓁}
+wire-extensions-loop-j-preserved known =
+    let jinv = known.loop-j.invariant in
+    let out = known.loop-_pass.out in
+    ( omega (known.j.is, known.loop-j-test.is, known.len-2.ensures.value)
+    , λ i lt e. elim (split_lt i known.loop-j.j)
+        [ inl l ↦ jinv.1 i l e
+        | inr ge ↦
+            let same : i ≡ known.loop-j.j = omega (ge, lt, known.j.is) in
+            let at = elem_map out (λ e. e.0) known.loop-j.j known.element-value.value
+                (ap (λ l. get_elem? l known.loop-j.j) (sym known.deref.ensures.value)
+                 ∙ known.element-value.is) in
+            known.if-deref-kind.is
+              (some-injective _ _ (sym at ∙ ap (λ n. get_elem? (map (λ e. e.0) out) n) (sym same) ∙ e))
+        ]
+    )
+
+pub wire-extensions-returns-clause-encodes {𝓁} : wire-extensions-returns-clause-encodes-goal {𝓁}
+wire-extensions-returns-clause-encodes known found ok =
+    let c : known.loop-_pass.out ≡ found = ap (unok found) ok in
+    let inv = known.loop-_pass.invariant in
+    let fin = known.finish.ensures.value known.in_ok-finish.is in
+    let whole : take (length known.args.data.now) known.args.data.now ≡ known.args.data.now =
+        take-length known.args.data.now in
+    grind (inv.0, inv.1, fin, whole, c)
+
 -- An Ok is not an Err.
 abbrev is_ok : {A E : Type 0} → Result A E → Type 0
 is_ok (Ok _) = ⊤
 is_ok (Err _) = ⊥
 
 pub wire-server_hello-loop-i-init {𝓁} : wire-server_hello-loop-i-init-goal {𝓁}
-wire-server_hello-loop-i-init known = (omega, λ k h. absurd (none-ne-some k h))
+wire-server_hello-loop-i-init known =
+    (omega, λ k h. absurd (none-ne-some k h), λ v h. absurd (none-ne-some v h))
 
 pub wire-server_hello-loop-i-preserved {𝓁} : wire-server_hello-loop-i-preserved-goal {𝓁}
 wire-server_hello-loop-i-preserved known =
@@ -214,15 +294,39 @@ wire-server_hello-loop-i-preserved known =
                 ∙ ap Some (body ∙ ap (λ t. [ 0, 29, 0, 32 ] ++ t) (sym src ∙ copied))
             )
         ]
+    , λ v h. elim known.if-kind-eq43.branch
+        [ inl way ↦
+            let u = way.in_ok-u16-3.field-0 in
+            let uv : u ≡ v = some-injective _ _ (sym way.version-is ∙ h) in
+            let r1 = way.u16-then-kind-eq43.ensures.read u way.in_ok-u16-3.is in
+            let o1 = way.u16-then-kind-eq43.ensures.ok u way.in_ok-u16-3.is in
+            let fin = known.finish-2.ensures.value known.in_ok-finish-2.is in
+            let whole : take (length el.1.now) el.1.now ≡ el.1.now = take-length el.1.now in
+            let body : el.1.now ≡ be16 u =
+                grind (whole, fin, way.e-is, r1, o1, known.new-e.ensures.value) in
+            ( known.loop-i.i
+            , elem_map found (λ e. e.0) known.loop-i.i el at ∙ ap Some way.if-kind-eq43.is
+            , elem_map found (λ e. e.1.now) known.loop-i.i el at ∙ ap Some (body ∙ ap be16 uv)
+            )
+        | inr way ↦ inv.2 v (sym way.version-is ∙ h)
+        ]
     )
 
 pub wire-server_hello-returns-clause-key_share {𝓁} : wire-server_hello-returns-clause-key_share-goal {𝓁}
 wire-server_hello-returns-clause-key_share known k h =
     elim known.match-key.branch
       [ inl way ↦
-          let same_k : way.in-Some.field-0 ≡ k = ap (unok k) (sym way.value-is ∙ h) in
+          let same_k : way.in-Some-key.field-0 ≡ k = ap (unok k) (sym way.value-is ∙ h) in
           let found = known.in_ok-found.field-0 in
-          let at = known.loop-i.invariant.1 k (way.in-Some.is ∙ ap Some same_k) in
+          let at = known.loop-i.invariant.1 k (way.in-Some-key.is ∙ ap Some same_k) in
+          let vh : known.loop-i.version ≡ Some 772 = elim known.match-version.branch
+            [ inl w ↦
+                w.in-Some.is
+                ∙ ap Some ((eqb-eq-true_iff w.in-Some.field-0 772).0
+                             (sym w.tls13.is ∙ sym w.tls13-is ∙ known.if-not-tls13.is))
+            | inr w ↦ absurd (false≢true (sym w.tls13-is ∙ known.if-not-tls13.is))
+            ] in
+          let ver = known.loop-i.invariant.2 772 vh in
           let rnd = known.in_ok-random.field-0 in
           let s8 = known.in_ok-vec8.field-0 in
           let l = known.in_ok-list.field-0 in
@@ -250,6 +354,11 @@ wire-server_hello-returns-clause-key_share known k h =
           , grind (o2)
           , at.1
           , at.2
+          , λ e. known.same.ensures.differ known.if-same.is e
+          , known.extensions-found.ensures.distinct found known.in_ok-found.is
+          , ver.0
+          , ver.1
+          , ver.2
           )
       | inr way ↦ absurd (subst is_ok (sym (sym way.value-is ∙ h)) tt)
       ]

@@ -2,7 +2,8 @@
 -- key_share. Its `authentic` clause: the chain verdict passed only on exo_trust_rt's
 -- `chain_trusted`, and the signature verdict only on exo_x509_rt's `Verified`, over the
 -- CertificateVerify content of the transcript up to the Certificate. connect_with
--- restates them, and `keyed`, over the stream's HandshakeLog.
+-- restates them, `keyed`, `authenticated`, `finished` and `client_finished`, over the
+-- stream's HandshakeLog.
 
 from RattleGenerated.Prelude use Err, Ok, Result, ThisTarget
 mod Auth ⦃this_target : ThisTarget⦄ where
@@ -12,11 +13,14 @@ from native.List use drop, get_elem?
 from Rattle.exo_tls_rt.crate.needs use
     handshake-returns-2-clause-authentic-goal, handshake-returns-2-clause-key_share-goal,
     impl-TlsStream-S-connect_with-returns-clause-authentic-goal,
+    impl-TlsStream-S-connect_with-returns-clause-authenticated-goal,
+    impl-TlsStream-S-connect_with-returns-clause-client_finished-goal,
+    impl-TlsStream-S-connect_with-returns-clause-finished-goal,
     impl-TlsStream-S-connect_with-returns-clause-keyed-goal,
     impl-TlsStream-S-connect_with-returns-clause-key_share-goal
-from Rattle.exo_tls_rt.types use state-Check
+from Rattle.exo_tls_rt.types use state-Check, state-State
 from Rattle.exo_tls_rt.specs use
-    certificate_verify_body, leaf_signed, server_authenticated, server_hello_key, transcript_hash,
+    Passed, certificate_verify_body, leaf_signed, run, server_authenticated, server_hello_key, transcript_hash,
     verify_content
 from Rattle.exo_trust_rt.specs use chain_trusted
 from Rattle.exo_x509_rt.specs use Verified
@@ -199,5 +203,42 @@ impl-TlsStream-S-connect_with-returns-clause-authentic _ known t h =
       [ inl way ↦
           rw (sym (ap (unok t) (sym way.value-is ∙ h)))
             (known.run_handshake.ensures.authentic way.in-Ok.field-0 way.in-Ok.is)
+      | inr way ↦ absurd (subst is_ok (sym (sym way.value-is ∙ h)) tt)
+      ]
+
+pub impl-TlsStream-S-connect_with-returns-clause-authenticated {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → impl-TlsStream-S-connect_with-returns-clause-authenticated-goal {𝓁}
+impl-TlsStream-S-connect_with-returns-clause-authenticated _ known t h =
+    elim known.match-run_handshake.branch
+      [ inl way ↦
+          rw (sym (ap (unok t) (sym way.value-is ∙ h)))
+            (subst (λ tr. (run state-State.WaitServerHello tr ≡ state-State.Connected)
+                          × Passed state-Check.Chain tr × Passed state-Check.Signature tr
+                          × Passed state-Check.FinishedMac tr)
+               (sym way.of.ensures.value)
+               (known.run_handshake.ensures.authenticated way.in-Ok.field-0 way.in-Ok.is))
+      | inr way ↦ absurd (subst is_ok (sym (sym way.value-is ∙ h)) tt)
+      ]
+
+pub impl-TlsStream-S-connect_with-returns-clause-finished {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → impl-TlsStream-S-connect_with-returns-clause-finished-goal {𝓁}
+impl-TlsStream-S-connect_with-returns-clause-finished _ known t h =
+    elim known.match-run_handshake.branch
+      [ inl way ↦
+          rw (sym (ap (unok t) (sym way.value-is ∙ h)))
+            (known.run_handshake.ensures.finished way.in-Ok.field-0 way.in-Ok.is)
+      | inr way ↦ absurd (subst is_ok (sym (sym way.value-is ∙ h)) tt)
+      ]
+
+pub impl-TlsStream-S-connect_with-returns-clause-client_finished {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → impl-TlsStream-S-connect_with-returns-clause-client_finished-goal {𝓁}
+impl-TlsStream-S-connect_with-returns-clause-client_finished _ known t h =
+    elim known.match-run_handshake.branch
+      [ inl way ↦
+          rw (sym (ap (unok t) (sym way.value-is ∙ h)))
+            (known.run_handshake.ensures.client_finished way.in-Ok.field-0 way.in-Ok.is)
       | inr way ↦ absurd (subst is_ok (sym (sym way.value-is ∙ h)) tt)
       ]

@@ -1,0 +1,177 @@
+-- handshake's `client_finished` clause (RFC 8446 section 4.4.4): the client's Finished is a
+-- whole handshake message of type 20 whose body is verify_data of the client handshake
+-- secret over the transcript up to the server's Finished, followed by the client's
+-- Certificate if the server sent a CertificateRequest. That Certificate is the empty one
+-- (section 4.4.2: no certificate is available), and is sent only if a CertificateRequest
+-- of at least a header was read. Its `alpn_offered` clause: the protocol the server chose
+-- is one the client offered.
+
+from RattleGenerated.Prelude use Err, Ok, Result, ThisTarget
+mod Finished ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use List, Some, [], false, inl, inr, true, ℕ, ◌≡◌, ◌<◌, ◌≤◌, ◌++◌, ◌⊎◌, ◌∷◌
+from native.List use drop, length
+from Rattle.exo_tls_rt.crate.needs use
+    handshake-returns-2-clause-alpn_offered-goal, handshake-returns-2-clause-client_finished-goal
+from Rattle.exo_tls_rt.specs use handshake_message, transcript_hash, verify_data
+from Rattle.std.contracts use string-String-read-Hidden
+from std.Bool use false≢true
+from std.List use append-nil
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- Taking a Result apart.
+abbrev unok : {A E : Type 0} → A → Result A E → A
+unok d (Ok a) = a
+unok d (Err _) = d
+
+pub handshake-returns-2-clause-alpn_offered {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → handshake-returns-2-clause-alpn_offered-goal {𝓁}
+handshake-returns-2-clause-alpn_offered _ known d p ok h =
+    let done = ap (unok d) ok in
+    let d_alpn : d.alpn ≡ known.in_ok-alpn.field-0 = sym (ap (λ x. x.alpn) done) in
+    known.encrypted_extensions.ensures.offered p
+        (known.lift-alpn.ensures.ok _ known.in_ok-alpn.is ∙ ap (λ v. Ok v) (sym d_alpn ∙ h))
+
+pub handshake-returns-2-clause-client_finished {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → handshake-returns-2-clause-client_finished-goal {𝓁}
+handshake-returns-2-clause-client_finished _ known d ok =
+    let done = ap (unok d) ok in
+    -- The transcript, message by message.
+    let hello : List ℕ = known.client_hello-hello.result in
+    let sh : List ℕ = known.in_ok-kind.field-0.1 in
+    let ee : List ℕ = known.in_ok-kind-2.field-0.1 in
+    let third : List ℕ = known.in_ok-kind-3.field-0.1 in
+    let cr : List ℕ = known.if-kind-eq13.certificate_request.1 in
+    let cert : List ℕ = known.if-kind-eq13.message in
+    let cv : List ℕ = known.in_ok-kind-4.field-0.1 in
+    let fin : List ℕ = known.in_ok-kind-5.field-0.1 in
+    let ccert : List ℕ = known.if-requested.client_certificate.1 in
+    let m0 : known.borrow-add.new.messages ≡ hello =
+        grind (known.add.ensures.value, known.new-transcript.ensures.value, known.deref-3.ensures.value) in
+    let m1 : known.borrow-read_message.new.messages ≡ hello ++ sh =
+        known.read_message-kind.ensures.added _ known.in_ok-kind.is ∙ ap (λ t. t ++ sh) m0 in
+    let m2 : known.borrow-read_message-3.new.messages ≡ hello ++ sh ++ ee =
+        known.read_message-kind-2.ensures.added _ known.in_ok-kind-2.is ∙ ap (λ t. t ++ ee) m1 in
+    let m3 : known.borrow-read_message-5.new.messages ≡ hello ++ sh ++ ee ++ third =
+        known.read_message-kind-3.ensures.added _ known.in_ok-kind-3.is ∙ ap (λ t. t ++ third) m2 in
+    let m4 : known.if-kind-eq13.transcript.messages ≡ hello ++ sh ++ ee ++ cr ++ cert = elim known.if-kind-eq13.branch
+      [ inl way ↦
+          ap (λ t. t.messages) way.transcript-is
+          ∙ way.read_message-next.ensures.added _ way.in_ok-next.is
+          ∙ ap (λ t. t ++ way.in_ok-next.field-0.1) m3
+          ∙ grind (way.certificate_request-is, way.of-certificate_request-then-kind-eq13.ensures.value,
+                   way.message-is)
+      | inr way ↦
+          ap (λ t. t.messages) way.transcript-is
+          ∙ m3
+          ∙ ap (λ t. t ++ third) (sym (append-nil (hello ++ sh ++ ee)))
+          ∙ grind (way.certificate_request-is, known.of-certificate_request.ensures.value,
+                   known.new-no_request.ensures.value, way.message-is)
+      ] in
+    let m5 : known.borrow-read_message-7.new.messages ≡ hello ++ sh ++ ee ++ cr ++ cert ++ cv =
+        known.read_message-kind-4.ensures.added _ known.in_ok-kind-4.is ∙ ap (λ t. t ++ cv) m4 in
+    let m6 : known.borrow-read_message-9.new.messages ≡ hello ++ sh ++ ee ++ cr ++ cert ++ cv ++ fin =
+        known.read_message-kind-5.ensures.added _ known.in_ok-kind-5.is ∙ ap (λ t. t ++ fin) m5 in
+    -- A CertificateRequest was read (and is at least a header) exactly when `requested`.
+    let req : ((known.if-kind-eq13.requested ≡ false) × (cr ≡ []))
+              ⊎ ((known.if-kind-eq13.requested ≡ true) × (4 ≤ length cr)) = elim known.if-kind-eq13.branch
+      [ inl way ↦ inr
+          ( way.requested-is
+          , subst (λ c. 4 ≤ length c)
+              (sym (ap (λ s. s.1) way.certificate_request-is
+                    ∙ way.of-certificate_request-then-kind-eq13.ensures.value))
+              (known.read_message-kind-3.ensures.whole _ known.in_ok-kind-3.is).0
+          )
+      | inr way ↦ inl
+          ( way.requested-is
+          , grind (way.certificate_request-is, known.of-certificate_request.ensures.value,
+                   known.new-no_request.ensures.value)
+          )
+      ] in
+    -- The flight: the empty Certificate went into the transcript exactly when requested.
+    let flight : (known.if-requested.transcript.messages
+                    ≡ hello ++ sh ++ ee ++ cr ++ cert ++ cv ++ fin ++ ccert)
+                 × (((cr ≡ []) × (ccert ≡ []))
+                    ⊎ ((4 ≤ length cr) × (ccert ≡ [ 11, 0, 0, 4, 0, 0, 0, 0 ]))) = elim known.if-requested.branch
+      [ inl way ↦ elim req
+          [ inl r ↦ absurd (false≢true (sym r.0 ∙ way.if-requested.is))
+          | inr r ↦
+              let empty : ccert ≡ [ 11, 0, 0, 4, 0, 0, 0, 0 ] =
+                  ap (λ s. s.1) way.client_certificate-is
+                  ∙ way.of-client_certificate-then-requested.ensures.value
+                  ∙ way.empty_certificate-empty.ensures.value in
+              ( ap (λ t. t.messages) way.transcript-is
+                ∙ grind (way.add-then-requested.ensures.value, way.deref-then-requested.ensures.value,
+                         m6, way.client_certificate-is,
+                         way.of-client_certificate-then-requested.ensures.value)
+              , inr (r.1, empty)
+              )
+          ]
+      | inr way ↦ elim req
+          [ inl r ↦
+              let none : ccert ≡ [] =
+                  ap (λ s. s.1) way.client_certificate-is
+                  ∙ known.of-client_certificate.ensures.value
+                  ∙ known.new-no_certificate.ensures.value in
+              ( ap (λ t. t.messages) way.transcript-is
+                ∙ m6
+                ∙ sym (append-nil (hello ++ sh ++ ee ++ cr ++ cert ++ cv ++ fin))
+                ∙ ap (λ c. hello ++ sh ++ ee ++ cr ++ cert ++ cv ++ fin ++ c) (sym none)
+              , inl (r.1, none)
+              )
+          | inr r ↦ absurd (false≢true (sym way.if-requested.is ∙ r.0))
+          ]
+      ] in
+    -- What `d` holds.
+    let d_hello : d.client_hello.1 ≡ hello =
+        sym (ap (λ x. x.client_hello.1) done) ∙ known.of-client_hello.ensures.value in
+    let d_sh : d.server_hello.1 ≡ sh =
+        sym (ap (λ x. x.server_hello.1) done) ∙ known.of-server_hello_seen.ensures.value in
+    let d_ee : d.encrypted_extensions.1 ≡ ee =
+        sym (ap (λ x. x.encrypted_extensions.1) done) ∙ known.of-encrypted_extensions.ensures.value in
+    let d_cr : d.certificate_request.1 ≡ cr = sym (ap (λ x. x.certificate_request.1) done) in
+    let d_cert : d.certificate.1 ≡ cert =
+        sym (ap (λ x. x.certificate.1) done) ∙ known.of-certificate.ensures.value in
+    let d_cv : d.certificate_verify.1 ≡ cv =
+        sym (ap (λ x. x.certificate_verify.1) done) ∙ known.of-certificate_verify.ensures.value in
+    let d_fin : d.server_finished.1 ≡ fin =
+        sym (ap (λ x. x.server_finished.1) done) ∙ known.of-server_finished.ensures.value in
+    let d_ccert : d.client_certificate.1 ≡ ccert = sym (ap (λ x. x.client_certificate.1) done) in
+    let d_cfin : d.client_finished.1 ≡ known.message-finished_message.result =
+        sym (ap (λ x. x.client_finished.1) done) ∙ known.of-client_finished.ensures.value in
+    let d_chs : d.client_handshake.1 ≡ known.handshake_traffic-client_hs.result.0 =
+        sym (ap (λ x. x.client_handshake.1) done) ∙ known.of-client_handshake.ensures.value in
+    let all : d.client_hello.1 ++ d.server_hello.1 ++ d.encrypted_extensions.1
+                ++ d.certificate_request.1 ++ d.certificate.1 ++ d.certificate_verify.1
+                ++ d.server_finished.1 ++ d.client_certificate.1
+              ≡ hello ++ sh ++ ee ++ cr ++ cert ++ cv ++ fin ++ ccert =
+        grind (d_hello, d_sh, d_ee, d_cr, d_cert, d_cv, d_fin, d_ccert) in
+    -- The MAC, over the transcript the flight left.
+    let mac : known.finished_mac-mac.result
+              ≡ verify_data known.handshake_traffic-client_hs.result.0
+                  (transcript_hash known.if-requested.transcript.messages) =
+        known.finished_mac-mac.ensures.value
+        ∙ ap (verify_data known.handshake_traffic-client_hs.result.0) known.current-3.ensures.value in
+    -- HMAC-SHA256 gives 32 bytes, so the length fits the 3-byte header.
+    let short : length known.finished_mac-mac.result < 16777216 =
+        omega known.finished_mac-mac.ensures.length in
+    ( subst (λ m. handshake_message 20 m) (sym d_cfin)
+        (known.message-finished_message.ensures.framed short)
+    , ap (drop 4) d_cfin
+      ∙ known.message-finished_message.ensures.body
+      ∙ mac
+      ∙ ap (λ m. verify_data known.handshake_traffic-client_hs.result.0 (transcript_hash m))
+          (flight.0 ∙ sym all)
+      ∙ ap (λ s. verify_data s
+              (transcript_hash
+                  (d.client_hello.1 ++ d.server_hello.1 ++ d.encrypted_extensions.1
+                    ++ d.certificate_request.1 ++ d.certificate.1 ++ d.certificate_verify.1
+                    ++ d.server_finished.1 ++ d.client_certificate.1)))
+          (sym d_chs)
+    , elim flight.1
+        [ inl c ↦ inl (d_cr ∙ c.0, d_ccert ∙ c.1)
+        | inr c ↦ inr (subst (λ x. 4 ≤ length x) (sym d_cr) c.0, d_ccert ∙ c.1)
+        ]
+    )

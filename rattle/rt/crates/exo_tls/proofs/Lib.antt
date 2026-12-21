@@ -18,6 +18,8 @@ pub mod Handshake
 pub mod Record
 pub mod Wire
 pub mod Auth
+pub mod Framing
+pub mod Finished
 
 pub ruleset default_tactic = (auto)
 
