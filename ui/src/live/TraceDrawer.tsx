@@ -9,7 +9,30 @@ import { Kbd } from '../components/Kbd';
 import { EmptyState, LoadingState } from '../components/states';
 import { agentName, agentTone, eventSummary, eventTime, handleLine } from './format';
 import type { LiveEvent } from './types';
-import type { LiveTrace } from './useLiveTrace';
+import type { LiveTrace, TraceSession } from './useLiveTrace';
+
+/**
+ * The chooser's option for each session: its agent and start, with the date when it
+ * is not today, and the end of its id when another option would read the same.
+ */
+function sessionLabels(sessions: readonly TraceSession[]): Map<string, string> {
+  const today = new Date().toISOString().slice(0, 10);
+  const base = new Map(
+    sessions.map((session) => {
+      const day = session.started.slice(0, 10);
+      const when = day === today ? '' : `${day} `;
+      return [session.id, `${session.agent} · from ${when}${eventTime(session.started)}`];
+    }),
+  );
+  const seen = new Map<string, number>();
+  for (const label of base.values()) seen.set(label, (seen.get(label) ?? 0) + 1);
+  return new Map(
+    [...base].map(([id, label]) => [
+      id,
+      (seen.get(label) ?? 0) > 1 ? `${label} · …${id.slice(-4)}` : label,
+    ]),
+  );
+}
 
 function LostState({ message, onRetry }: { message: string; onRetry: () => void }) {
   const lost = message === 'Live connection lost';
@@ -160,6 +183,10 @@ export function TraceDrawer({
   }, [open, trace.paused, trace.visible.length, trace.latest?.seq]);
 
   const latest = trace.latest;
+  const labels = sessionLabels(trace.sessions);
+  const chosen = trace.sessionChosen
+    ? trace.sessions.find((session) => session.id === trace.session)
+    : undefined;
   const connecting = trace.status === 'connecting' || trace.status === 'idle';
   const lost = trace.status === 'lost' || trace.status === 'denied';
 
@@ -203,6 +230,25 @@ export function TraceDrawer({
               <span className="text-xs text-warning">Some earlier steps were dropped</span>
             ) : null}
             <div className="ml-auto flex items-center gap-2">
+              {/* Always there, even with no session, so a reset does not take focus out of the drawer. */}
+              <label className="flex items-center gap-2 text-xs text-fg-muted">
+                Session
+                <select
+                  className="h-8 max-w-80 min-w-0 rounded-md border border-line-control bg-surface-2 px-2 text-sm text-fg"
+                  value={trace.sessionChosen && trace.session ? trace.session : ''}
+                  onChange={(event) => {
+                    trace.setSession(event.target.value || null);
+                  }}
+                >
+                  <option value="">Follow the latest</option>
+                  {trace.sessions.map((session) => (
+                    <option key={session.id} value={session.id}>
+                      {labels.get(session.id)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
               <label className="flex min-h-6 items-center gap-2 text-xs text-fg-muted">
                 <input
                   type="checkbox"
@@ -310,6 +356,12 @@ export function TraceDrawer({
           }}
         >
           <span className="text-xs font-medium tracking-wide text-fg-muted uppercase">Trace</span>
+          {chosen ? (
+            // The choice outlives the open drawer: say so, as it holds the atlas too.
+            <span className="shrink-0 rounded-sm bg-accent-soft px-2 text-xs text-accent-soft-fg">
+              {chosen.agent} session
+            </span>
+          ) : null}
           <span className="min-w-0 flex-1 truncate text-fg-muted">
             {latest
               ? handleLine(latest)
