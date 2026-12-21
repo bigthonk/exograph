@@ -7,7 +7,8 @@ from RattleGenerated.Prelude use
     inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
     ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
 from Rattle.exo_x25519_rt.crate.given use
-    differential-arr-given, tests-arr-given, tests-field_round_trips-given,
+    differential-arr-given, differential-twin_iterated_1000-given,
+    differential-twin_small_order_points-given, tests-arr-given, tests-field_round_trips-given,
     tests-points_of_small_order_are_refused-given, tests-rfc7748_5_2_iterated_1_and_1000_times-given
 from native.List use length
 from std.Path use ◌≡◌
@@ -42,4 +43,20 @@ abbrev pub tests-rfc7748_5_2_iterated_1_and_1000_times {𝓁} :
 tests-rfc7748_5_2_iterated_1_and_1000_times = record {
   loop-i = λ now. (now.i ≤ 1000) × (length now.k ≡ 32) × (length now.u ≡ 32);
   loop-i-measure = λ now. 1000 - now.i;
+}
+
+abbrev pub differential-twin_small_order_points {𝓁} :
+    differential-twin_small_order_points-given {𝓁, _}
+differential-twin_small_order_points = record {
+  loop-i = λ now. (now.i ≤ 6) × (length now.points ≡ 6);
+}
+
+abbrev pub differential-twin_iterated_1000 {𝓁} : differential-twin_iterated_1000-given {𝓁, _}
+differential-twin_iterated_1000 = record {
+  loop-i = λ now.
+    (now.i ≤ 1000)
+        × (length now.k ≡ 32)
+        × (length now.u ≡ 32)
+        × (length now.twin_k ≡ 32)
+        × (length now.twin_u ≡ 32);
 }

@@ -10,7 +10,9 @@ from Rattle.exo_x25519_rt.crate.given use
     field-add-given, field-cswap-given, field-invert-given, field-load64-given, field-mul_small-given,
     field-sub-given, field-to_bytes-given, shared_secret-given, x25519-given
 from Rattle.exo_x25519_rt.specs.Field use
-    bounded51, bounded52, bounded54, four_p, limb_sum, or_upto, p, packed, partial_exp, pow_mod, value
+    bounded51, bounded52, bounded54, four_p, from_bytes_limbs, limb_sum, or_upto, p, packed,
+    partial_exp, pow_mod, value
+from Rattle.exo_x25519_rt.specs.Ladder use clamp, ladder_after, u_coordinate
 from native.List use get_or, length
 from std.Path use ◌≡◌
 
@@ -65,13 +67,21 @@ field-invert = record {
 abbrev pub x25519 {𝓁} : x25519-given {𝓁, _}
 x25519 = record {
   loop-step = λ now.
+    let st = ladder_after (u_coordinate now.u.now) (clamp now.scalar.now) now.step in
     (now.step ≤ 255)
         × (now.swap ≤ 1)
+        × (now.k ≡ clamp now.scalar.now)
+        × (now.x1 ≡ from_bytes_limbs now.u.now)
         × bounded51 now.x1
         × bounded52 now.x2
         × bounded52 now.z2
         × bounded52 now.x3
-        × bounded52 now.z3;
+        × bounded52 now.z3
+        × (value now.x2 % p ≡ st.x2)
+        × (value now.z2 % p ≡ st.z2)
+        × (value now.x3 % p ≡ st.x3)
+        × (value now.z3 % p ≡ st.z3)
+        × (now.swap ≡ st.swap);
   loop-step-measure = λ now. 255 - now.step;
 }
 

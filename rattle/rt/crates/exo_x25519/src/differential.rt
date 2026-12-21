@@ -108,3 +108,82 @@ fn twin_base_point_constant()
     assert_eq!(BASE_POINT, exo_x25519::BASE_POINT);
     assert_eq!(X25519_LEN, exo_x25519::X25519_LEN);
 }
+
+/// The six small-order encodings the known-answer test refuses, through both crates.
+#[test]
+#[unconfined]
+#[partial]
+fn twin_small_order_points()
+    panics_only_if { ⊤ }
+{
+    let k = arr("a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4");
+    let zero = [0u8; 32];
+    let mut one = [0u8; 32];
+    one[0] = 1;
+    let mut p_minus_1 = [0xffu8; 32];
+    p_minus_1[0] = 0xec;
+    p_minus_1[31] = 0x7f;
+    let mut p = [0xffu8; 32];
+    p[0] = 0xed;
+    p[31] = 0x7f;
+    let mut p_plus_1 = p;
+    p_plus_1[0] = 0xee;
+    let order_8 = arr("e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800");
+    let points = [zero, one, p_minus_1, p, p_plus_1, order_8];
+    let mut i = 0;
+    while i < 6 {
+        assert_eq!(x25519(&k, &points[i]), exo_x25519::x25519(&k, &points[i]));
+        assert!(same_secret(shared_secret(&k, &points[i]), exo_x25519::shared_secret(&k, &points[i])));
+        i += 1;
+    }
+}
+
+/// Non-canonical u-coordinates, including values at and above p, where `to_bytes`
+/// takes the q = 1 branch on the decoded limbs.
+#[test]
+#[unconfined]
+#[partial]
+fn twin_noncanonical_u()
+    panics_only_if { ⊤ }
+{
+    let k = arr("a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4");
+    let mut p_minus_1 = [0xffu8; 32];
+    p_minus_1[0] = 0xec;
+    p_minus_1[31] = 0x7f;
+    let mut p = [0xffu8; 32];
+    p[0] = 0xed;
+    p[31] = 0x7f;
+    let mut top = [0xffu8; 32];
+    top[31] = 0x7f;
+    let mut top_bit = top;
+    top_bit[31] = 0xff;
+    assert_eq!(x25519(&k, &p_minus_1), exo_x25519::x25519(&k, &p_minus_1));
+    assert_eq!(x25519(&k, &p), exo_x25519::x25519(&k, &p));
+    assert_eq!(x25519(&k, &top), exo_x25519::x25519(&k, &top));
+    assert_eq!(x25519(&k, &top_bit), exo_x25519::x25519(&k, &top_bit));
+    assert_eq!(x25519(&k, &top), exo_x25519::x25519(&k, &top_bit));
+}
+
+/// RFC 7748 section 5.2, 1,000 iterations, native crate and twin on the same state.
+#[test]
+#[unconfined]
+#[partial]
+fn twin_iterated_1000()
+    panics_only_if { ⊤ }
+{
+    let mut k = BASE_POINT;
+    let mut u = BASE_POINT;
+    let mut twin_k = exo_x25519::BASE_POINT;
+    let mut twin_u = exo_x25519::BASE_POINT;
+    let mut i = 0usize;
+    while i < 1000 {
+        let r = x25519(&k, &u);
+        let twin_r = exo_x25519::x25519(&twin_k, &twin_u);
+        assert_eq!(r, twin_r);
+        u = k;
+        k = r;
+        twin_u = twin_k;
+        twin_k = twin_r;
+        i += 1;
+    }
+}

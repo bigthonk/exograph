@@ -1,8 +1,9 @@
 //! exo_x25519_rt: the X25519 function of RFC 7748, in native Rattle.
 //!
 //! The Montgomery ladder runs the same 255 steps for every scalar and swaps with a mask,
-//! and the field arithmetic (`field.rt`) has no branch or index on a value, so the time
-//! taken does not depend on the private key.
+//! and the field arithmetic (`field.rt`) has no branch or index on a value. That shape is
+//! the constant-time intent of the code. The contracts do not state a timing property:
+//! Rattle has no relational constant-time judgment. They state the functional result.
 //!
 //! Nothing here panics on any input: every index is bounded by a fixed count, and the
 //! limb arithmetic stays inside the bounds given in `field.rt`.
@@ -10,7 +11,8 @@
 #![total]
 
 ghost {
-    from Rattle.exo_x25519_rt.specs use clamp, canonical_bytes, shared_ok
+    from Rattle.exo_x25519_rt.specs use
+        base_point, canonical_bytes, clamp, decode_le, shared_secret_ok, x25519_value
 };
 
 mod field;
@@ -43,11 +45,12 @@ fn clamp(scalar: &[u8; X25519_LEN]) -> [u8; X25519_LEN]
 /// X25519(scalar, u) (RFC 7748, section 5). Any 32 bytes are accepted for both: the
 /// scalar is clamped, and the top bit of u is ignored.
 ///
-/// The ladder is constant-time in form: it always runs 255 steps, `cswap` is a mask,
-/// and no field operation branches or indexes on a secret value. The contracts of
-/// `cswap` and of the field operations state those facts. This function's contract
-/// states that the result is a canonical encoding (32 bytes, value below p).
+/// The loop always runs 255 steps and `cswap` is a mask. Those are facts about the
+/// code, not a proved timing claim. The contract states that the result is the
+/// canonical encoding of the Montgomery ladder on the clamped scalar and the decoded
+/// u-coordinate, modulo p.
 pub fn x25519(scalar: &[u8; X25519_LEN], u: &[u8; X25519_LEN]) -> [u8; X25519_LEN]
+    ensures { specs.decode_le result ≡ specs.x25519_value scalar.now u.now }
     ensures { specs.canonical_bytes result }
 {
     let k = clamp(scalar);
@@ -89,6 +92,7 @@ pub fn x25519(scalar: &[u8; X25519_LEN], u: &[u8; X25519_LEN]) -> [u8; X25519_LE
 
 /// The public key of a private scalar: X25519(scalar, 9).
 pub fn public_key(scalar: &[u8; X25519_LEN]) -> [u8; X25519_LEN]
+    ensures { specs.decode_le result ≡ specs.x25519_value scalar.now specs.base_point }
     ensures { specs.canonical_bytes result }
 {
     x25519(scalar, &BASE_POINT)
@@ -105,7 +109,7 @@ pub fn shared_secret(
     scalar: &[u8; X25519_LEN],
     peer: &[u8; X25519_LEN],
 ) -> Result<[u8; X25519_LEN], LowOrderPoint>
-    ensures { specs.shared_ok result }
+    ensures { specs.shared_secret_ok result scalar.now peer.now }
 {
     let secret = x25519(scalar, peer);
     let mut any = 0u8;

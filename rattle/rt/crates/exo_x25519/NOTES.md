@@ -20,15 +20,9 @@ Field arithmetic, modulo `p = 2^255 - 19`:
 Ladder and API:
 
 - `clamp` equals the RFC 7748 `decodeScalar25519` masks.
-- `x25519` and `public_key` return a canonical encoding: 32 bytes whose little-endian value is below `p`.
-- `shared_secret` returns `Ok` only for a canonical encoding that is not all zeros. The zero scan reads every byte.
-
-Constant-time shape, as far as the contracts state it:
-
-- `cswap` is a mask. Its contract says the new limbs are exactly the swap selected by `swap % 2`, so the result does not depend on a branch.
-- `invert` branches only on the public bit index of `p - 2`.
-- The ladder loop in `x25519` runs while `step < 255`, and `step` starts at 0 and increases by 1. The crate is total, so that loop ends.
-- `shared_secret` ors every secret byte through `black_box` before it tests the accumulator.
+- `x25519` returns the canonical encoding of `specs.x25519_value`: the Montgomery ladder of RFC 7748 section 5, on the clamped scalar and the decoded u-coordinate, reduced modulo `p`. The spec is `specs/Ladder.antt`. The loop invariant says that after `step` turns, the four coordinates are congruent to that ladder state, and `swap` is the last scalar bit.
+- `public_key` is that same value on the base point 9.
+- `shared_secret` returns `Ok` only for the X25519 output, canonical and not all zeros. It returns `Err` only when that output is the residue 0. The zero scan reads every byte.
 
 Checked by running, in `src/tests.rt` and `src/differential.rt`:
 
@@ -37,18 +31,29 @@ Checked by running, in `src/tests.rt` and `src/differential.rt`:
 - The top bit of `u` is ignored, `p + 9` matches the base point, and clamping ignores the bits RFC 7748 clears or sets.
 - Six small-order points are refused.
 - Field round trips and inversion.
-- The same inputs given to `//rust/crates/exo_x25519` produce the same outputs.
+- The same inputs given to `//rust/crates/exo_x25519` produce the same outputs, including the six small-order points, non-canonical u-coordinates at and above `p`, and the 1,000-step iteration.
 
 ## Open goals
 
-- There is no spec of the Montgomery ladder, so `x25519` is not proved equal to the RFC function. The contracts prove that it terminates, does not panic, and returns a canonical encoding. The RFC vectors and the differential tests check the values against the twin.
-- Rattle has no relational constant-time or noninterference judgment. The contracts above state the mask swap, the public inversion exponent, and the canonical result. They do not state that two executions with the same public inputs take the same time.
-- `shared_ok` on `Err` is `⊤`. The `Ok` branch is proved canonical and nonzero. The contract does not say that `Err` happens exactly when the X25519 output is all zeros. The small-order tests check that refusal on the RFC points.
+- Rattle has no relational constant-time or noninterference judgment. The ladder always runs 255 steps, `cswap` is a mask, `invert` branches only on the public bits of `p - 2`, and the zero scan reads every byte. Those are facts about the code. The contracts prove the functional result, the limb bounds, and termination. They do not prove that two executions with the same public inputs take the same time.
+- The ladder spec is the RFC 7748 Montgomery ladder written over residues modulo `p`. It is not a separate proof that this ladder equals scalar multiplication on Curve25519. The RFC vectors check that agreement on the published inputs.
 
 ## Library gaps
 
-- `LowOrderPoint` derives `Clone`, `Copy`, `Debug`, `Drop`, `PartialEq` and `Eq`. The twin also implements `Display` and `Error`. Those traits need `fmt`, which is IO, and this crate is `#![total]`, so they are left out.
+Search run, following symbolic links, under `/home/ubuntu/rattle/rattle/library`:
+
+```
+grep -RnE 'fn wrapping_sub' library/core/src/num
+grep -RnE 'fn from_le_bytes' library/core/src/num
+grep -RnE 'fn black_box' library/core/src
+grep -RnE 'fn as_bytes' library/core/src/str library/std/src
+grep -RnE 'fn fmt' library/std/src
+```
+
+- `u64::wrapping_sub`, `u64::from_le_bytes`, `std::hint::black_box`, `str::as_bytes` and `u128` are in the library, and this crate uses them.
+- `LowOrderPoint` derives `Clone`, `Copy`, `Debug`, `Drop`, `PartialEq` and `Eq`. The twin also implements `Display` and `Error`. `fmt` exists in the library (`library/std/src/sync/mutex/condvar.rt` and other `fmt` impls). Those traits need `fmt`, which is IO, and this crate is `#![total]`, so they are left out.
 - The Rust-dialect twin is not `#![total]` and its functions may do IO. The differential tests are therefore `#[unconfined]` and `#[partial]`. They still compare the two crates on the same inputs. The native functions they call stay total.
+- The twin's `field` module is private, so the differential tests call the public API only.
 
 ## Public API
 

@@ -1,8 +1,9 @@
 //! Arithmetic modulo p = 2^255 - 19 in five 51-bit limbs, with 128-bit products.
 //!
-//! No branch and no index depends on a value: carries are shifts and masks, the final
-//! reduction selects with arithmetic, and `cswap` swaps with a mask. The only loops are
-//! over fixed counts.
+//! Carries are shifts and masks, the final reduction selects with arithmetic, and
+//! `cswap` swaps with a mask. No branch and no index depends on a value. That is the
+//! shape of the code. The contracts below state the limb bounds and the value modulo p,
+//! and they do not state a timing property. The only loops are over fixed counts.
 //!
 //! Bounds: every function takes limbs below 2^54 and returns limbs below 2^52 (each
 //! ends with a carry pass), so a product of two limbs, one times 19, is below

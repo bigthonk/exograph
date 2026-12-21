@@ -9,9 +9,10 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
 from Rattle.core.specs.Numbers.Bits use of_little_endian
 from Rattle.core.specs.Lemmas.Unsafe.Elements use take_written
 from Rattle.exo_x25519_rt.specs.Field use
-    bounded, bounded51, bounded52, bounded54, carried_limbs, four_p, limb, limb_sum, mask51, or_upto, p,
-    p_minus_2, partial_exp, pow_mod, radix, value
-from Rattle.exo_x25519_rt.specs.Ladder use any_nonzero
+    bounded, bounded51, bounded52, bounded54, carried_limbs, cswap_left, cswap_right, four_p, limb,
+    limb_sum, mask51, or_upto, p, p_minus_2, partial_exp, pow_mod, radix, value
+from Rattle.exo_x25519_rt.specs.Ladder use
+    any_nonzero, fadd, finv, fmul, fsub, ladder_after, ladder_step
 from native.Bits use
     bit_and-two-pow-sub-one, bit_and-zero, bit_or-eq-zero_iff, bit_or-zero, bit_or_assoc, bit_or_comm,
     bit_and_comm, bit_or_comm, bit_xor-lt-two-pow, bit_xor-zero, bit_xor_assoc, bit_xor_cancel_left,
@@ -22,9 +23,10 @@ from native.List use
     get_or-replicate, get_or-set-ne, get_or-take, length, length-append, length-drop, length-set,
     length-take, set, take-length
 from native.Nat use
-    add-mod, div-add-mod', div-div-eq-div-mul, div-eq_of_lt-le, div-lt_iff_lt-mul, mod-add-div,
-    div-le_of_le-mul, lt-mul-div-succ, mod-eq_of_lt, mod-lt, mod-mod, mul-le-mul, mul-le-mul_right,
-    mul-mod, mul-mod-mod, mul-mod_left, mul-sub, mul_comm, pow-add, pow-suc
+    add-mod, add-mul-mod_self_right, div-add-mod', div-div-eq-div-mul, div-eq_of_lt-le,
+    div-lt_iff_lt-mul, mod-add-div, div-le_of_le-mul, lt-mul-div-succ, mod-eq-sub-mod, mod-eq_of_lt,
+    mod-lt, mod-mod, mul-le-mul, mul-le-mul_right, mul-mod, mul-mod-mod, mul-mod_left, mul-sub,
+    mul_comm, pow-add, pow-suc
 from std.Path use ap, subst, sym, ◌∙◌
 
 pub limb_of_elem : (xs : List ℕ) (i v : ℕ) → get_elem? xs i ≡ Some v → limb xs i ≡ v
@@ -803,4 +805,132 @@ pub reduced_at4 : (a b c d e : ℕ) →
           2251799813685247
 unfolding reduced_of reduce_q limb
 reduced_at4 a b c d e = refl
+
+-- Ladder arithmetic: the field contracts speak of unreduced limb values, and the
+-- ladder spec speaks of residues below p.
+
+pub value_below_4p : (xs : List ℕ) → bounded52 xs → value xs < 4 * p
+unfolding bounded52 bounded value limb radix p
+value_below_4p xs (len, b0, b1, b2, b3, b4) = omega (b0, b1, b2, b3, b4)
+
+pub add_mod_f : (a b : ℕ) → (a + b) % p ≡ fadd (a % p) (b % p)
+unfolding fadd
+add_mod_f a b = add-mod a b p
+
+pub mul_mod_f : (a b : ℕ) → a * b % p ≡ fmul (a % p) (b % p)
+unfolding fmul
+mul_mod_f a b = mul-mod a b p
+
+pub small_mod : 121665 % p ≡ 121665
+small_mod =
+    let below : 121665 < p = omega in
+    mod-eq_of_lt below
+
+pub mul_small_mod_f : (a : ℕ) → a * 121665 % p ≡ fmul (a % p) 121665
+unfolding fmul
+mul_small_mod_f a =
+    let reduced : a * 121665 % p ≡ a % p * (121665 % p) % p = mul-mod a 121665 p in
+    rw small_mod at reduced
+
+pub residue_lt : (n : ℕ) → n % p < p
+residue_lt n = mod-lt n p_pos
+
+-- (a + 4p - b) mod p is the field subtraction of the two residues, when b < 4p.
+pub sub_mod_p : (a b : ℕ) → b < 4 * p →
+    (a + 4 * p - b) % p ≡ (a % p + p - b % p) % p
+sub_mod_p a b small =
+    let ar = a % p in
+    let br = b % p in
+    let a_split : ar + p * (a / p) ≡ a = mod-add-div a p in
+    let b_split : br + p * (b / p) ≡ b = mod-add-div b p in
+    let ar_lt : ar < p = mod-lt a p_pos in
+    let br_lt : br < p = mod-lt b p_pos in
+    let wide : b ≤ a + 4 * p = omega small in
+    let cases : (br ≤ ar) ⊎ (ar < br) = omega in
+    elim cases
+      [ inl ge ↦
+          let left : a + 4 * p - b ≡ ar + 4 * p - br + p * (a / p) - p * (b / p) =
+            omega (a_split, b_split, wide, ge, ar_lt, br_lt) in
+          let right : ar + p - br ≡ ar + p - br = refl in
+          grind (left, mod-eq-sub-mod, add-mul-mod_self_right, p_pos, ge, ar_lt, br_lt)
+      | inr lt ↦
+          grind (a_split, b_split, wide, lt, ar_lt, br_lt, mod-eq-sub-mod,
+            add-mul-mod_self_right, p_pos) ]
+
+pub sub_mod_f : (a b : ℕ) → b < 4 * p →
+    (a + 4 * p - b) % p ≡ fsub (a % p) (b % p)
+unfolding fsub
+sub_mod_f a b small =
+    let once = sub_mod_p a b small in
+    let ar : a % p % p ≡ a % p = mod-mod a p in
+    let br : b % p % p ≡ b % p = mod-mod b p in
+    grind (once, ar, br)
+
+pub pow_mod_base : (a e : ℕ) → pow_mod a e p ≡ pow_mod (a % p) e p
+unfolding pow_mod
+pow_mod_base a zero = refl
+pow_mod_base a (suc e) =
+    let ih = pow_mod_base a e in
+    grind (ih, mul-mod a (pow_mod a e p) p, mul-mod (a % p) (pow_mod (a % p) e p) p,
+      mod-mod a p)
+
+pub finv_mod : (a : ℕ) → pow_mod a p_minus_2 p ≡ finv (a % p)
+unfolding finv
+finv_mod a = pow_mod_base a p_minus_2
+
+pub and_one : (n : ℕ) → bit_and n 1 ≡ n % 2
+and_one n = bit_and-two-pow-sub-one 1 n
+
+pub bit_le_one : (n : ℕ) → n % 2 ≤ 1
+bit_le_one n =
+    let below : n % 2 < 2 = mod-lt n omega in
+    omega below
+
+pub xor_le_one : (a b : ℕ) → a ≤ 1 → b ≤ 1 → bit_xor a b ≤ 1
+xor_le_one a b ha hb =
+    let ca : (a ≡ 0) ⊎ (a ≡ 1) = omega ha in
+    let cb : (b ≡ 0) ⊎ (b ≡ 1) = omega hb in
+    elim ca
+      [ inl a0 ↦ elim cb
+          [ inl b0 ↦ grind (a0, b0, bit_xor-zero 0)
+          | inr b1 ↦ grind (a0, b1) ]
+      | inr a1 ↦ elim cb
+          [ inl b0 ↦ grind (a1, b0, bit_xor-zero 1)
+          | inr b1 ↦ grind (a1, b1) ] ]
+
+pub mod2_of_le_one : (n : ℕ) → n ≤ 1 → n % 2 ≡ n
+mod2_of_le_one n le = mod-eq_of_lt (omega le)
+
+pub swap_choice : (s : ℕ) (a b : List ℕ) → s ≤ 1 →
+    cswap_left (s % 2) a b ≡ cond (eqb s 0) a b
+        × (cswap_right (s % 2) a b ≡ cond (eqb s 0) b a)
+unfolding cswap_left cswap_right
+swap_choice s a b le =
+    let same : s % 2 ≡ s = mod2_of_le_one s le in
+    (rw same refl, rw same refl)
+
+pub ladder_after_suc : (x1 : ℕ) (k : List ℕ) (s : ℕ) →
+    ladder_after x1 k (s + 1) ≡ ladder_step x1 k s (ladder_after x1 k s)
+unfolding ladder_after
+ladder_after_suc x1 k s =
+    let next : s + 1 ≡ suc s = omega in
+    rw next refl
+
+pub decode_zeros : (xs : List ℕ) →
+    ((j : ℕ) → j < length xs → get_or xs j 0 ≡ 0) → of_little_endian xs ≡ 0
+unfolding of_little_endian
+decode_zeros [] zeros = refl
+decode_zeros (b ∷ rest) zeros =
+    let head : b ≡ 0 = zeros 0 omega in
+    let tail : (j : ℕ) → j < length rest → get_or rest j 0 ≡ 0 =
+      λ j lt. zeros (suc j) (omega lt) in
+    grind (head, decode_zeros rest tail)
+
+pub bounded52_cond : (s : ℕ) (a b : List ℕ) →
+    bounded52 a → bounded52 b → bounded52 (cond (eqb s 0) a b)
+bounded52_cond s a b ha hb =
+    let pick : (eqb s 0 ≡ true) ⊎ (eqb s 0 ≡ false) = grind in
+    elim pick
+      [ inl hit ↦ rw hit ha
+      | inr miss ↦ rw miss hb ]
 
