@@ -4,6 +4,15 @@ from RattleGenerated.Prelude use List, ℕ, true, [], ◌∷◌, ◌≡◌, ◌+
 from Rattle.exo_vault_rt.specs use all_digits, is_lower_hex
 from native.List use drop-take, length-take_of_le, length-drop
 from std.Path use ap, ◌∙◌
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Option, inl, inr, ◌<◌
+from std.Option use none, some
+from std.Path use sym, subst, refl
+from native.List use drop-drop
+from native.List use get_elem?
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.exo_vault_rt.specs use escape, decode_n, decode
+from Rattle.exo_vault_rt.crate.proofs.Scan use opt-cases, inside-some
 
 -- A run of at least one lowercase digit is lowercase hex.
 pub all_digits-lower_hex : (l : List ℕ) → 1 ≤ length l → all_digits l ≡ true → is_lower_hex l ≡ true
@@ -24,3 +33,56 @@ commit-digits token at digits seven fits h =
   let len : length (take digits (drop (at + 1) token)) ≡ digits =
     length-take_of_le digits (drop (at + 1) token) room in
   rw e (all_digits-lower_hex (take digits (drop (at + 1) token)) (omega len) h)
+
+-- ---- Percent-decoding
+
+-- One more step of fuel than the bytes need changes nothing.
+pub decode-more : (n : ℕ) (zs : List ℕ) → length zs ≤ n → decode_n (suc n) zs ≡ decode_n n zs
+decode-more zero [] _ = refl
+decode-more (suc m) [] _ = refl
+decode-more zero (x ∷ rest) le = absurd (omega le)
+decode-more (suc m) (x ∷ rest) le = elim (opt-cases (escape (x ∷ rest))) [
+    inl gone ↦
+      let ih = decode-more m rest (omega le) in
+      grind (gone, ih)
+  | inr found ↦
+      let short : length (drop 2 rest) ≤ m = let d = length-drop 2 rest in omega (d, le) in
+      let ih = decode-more m (drop 2 rest) short in
+      grind (found.1, ih)
+  ]
+
+pub decode-up : (k : ℕ) (zs : List ℕ) → decode_n (length zs + k) zs ≡ decode_n (length zs) zs
+decode-up zero zs = let e : length zs + 0 ≡ length zs = omega in ap (λ n. decode_n n zs) e
+decode-up (suc k) zs =
+  let e : length zs + suc k ≡ suc (length zs + k) = omega in
+  ap (λ n. decode_n n zs) e ∙ decode-more (length zs + k) zs (omega) ∙ decode-up k zs
+
+-- Any fuel at least the length gives `decode`.
+pub decode-fuel : (n : ℕ) (zs : List ℕ) → length zs ≤ n → decode_n n zs ≡ decode zs
+decode-fuel n zs le =
+  let e : n ≡ length zs + (n - length zs) = omega le in
+  ap (λ m. decode_n m zs) e ∙ decode-up (n - length zs) zs
+
+-- A byte that starts no escape stands for itself.
+pub decode-byte : (xs : List ℕ) (i x : ℕ) → get_elem? xs i ≡ some x → escape (drop i xs) ≡ none
+  → decode (drop i xs) ≡ x ∷ decode (drop (i + 1) xs)
+decode-byte xs i x at gone =
+  let split : drop i xs ≡ x ∷ drop (i + 1) xs = drop_next xs i at in
+  subst (λ ys. escape ys ≡ none → decode ys ≡ x ∷ decode (drop (i + 1) xs)) (sym split)
+    (λ g. grind (g)) gone
+
+-- An escape stands for its byte, and the decoding goes on after its three bytes.
+pub decode-escape : (xs : List ℕ) (i v : ℕ) → i < length xs → escape (drop i xs) ≡ some v
+  → decode (drop i xs) ≡ v ∷ decode (drop (i + 3) xs)
+decode-escape xs i v inside found = elim (opt-cases (get_elem? xs i)) [
+    inl gone ↦ absurd (inside-some xs i inside gone)
+  | inr got ↦
+      let split : drop i xs ≡ got.0 ∷ drop (i + 1) xs = drop_next xs i got.1 in
+      let rest = drop (i + 1) xs in
+      let later : drop 2 rest ≡ drop (i + 3) xs =
+        let k : i + 1 + 2 ≡ i + 3 = omega in drop-drop 2 (i + 1) xs ∙ ap (λ n. drop n xs) k in
+      let fuel : decode_n (length rest) (drop 2 rest) ≡ decode (drop 2 rest) =
+        decode-fuel (length rest) (drop 2 rest) (let d = length-drop 2 rest in omega d) in
+      subst (λ ys. escape ys ≡ some v → decode ys ≡ v ∷ decode (drop (i + 3) xs)) (sym split)
+        (λ f. grind (f, fuel, later)) found
+  ]

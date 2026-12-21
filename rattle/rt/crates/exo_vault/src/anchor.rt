@@ -57,6 +57,7 @@ fn encode_into(text: &str, encode_hash: bool, out: &mut String) {
 #[total]
 fn hex_digit(b: u8) -> Option<u8>
     ensures { (v : ℕ) → result ≡ Some v → v < 16 }
+    ensures digit { result ≡ specs.hex_value b }
 {
     if b >= b'0' && b <= b'9' {
         Some(b - b'0')
@@ -70,12 +71,13 @@ fn hex_digit(b: u8) -> Option<u8>
 }
 
 /// The byte that the escape at `i` of `bytes` stands for, when `bytes[i]` is a `%`
-/// followed by two hex digits and at least one more byte. (An escape that ends the text
-/// stands for itself; an anchor's text never ends with one, since the commit follows.)
+/// followed by two hex digits (`specs.escape`). An escape that ends the text is decoded
+/// too: `i + 2 < len` is all the check asks.
 #[total]
 fn escape_at(bytes: &[u8], i: usize) -> Option<u8>
     requires { i < length bytes.now }
     ensures { (b : ℕ) → result ≡ Some b → i + 3 ≤ length bytes.now }
+    ensures escape { result ≡ specs.escape (drop i bytes.now) }
 {
     if bytes[i] != b'%' || i + 2 >= bytes.len() {
         return None;
@@ -88,7 +90,9 @@ fn escape_at(bytes: &[u8], i: usize) -> Option<u8>
 /// Reverses [`encode_into`]. A `%` that is not followed by two hex digits stands for
 /// itself. `None` when the decoded bytes are not UTF-8.
 #[total]
-fn decode(text: &str) -> Option<String> {
+fn decode(text: &str) -> Option<String>
+    ensures { result ≡ specs.decoded text.now }
+{
     match String::from_utf8(decode_bytes(text)) {
         Ok(decoded) => Some(decoded),
         Err(_) => None,
@@ -97,7 +101,9 @@ fn decode(text: &str) -> Option<String> {
 
 /// The bytes [`decode`] reads `text` as.
 #[total]
-fn decode_bytes(text: &str) -> Vec<u8> {
+fn decode_bytes(text: &str) -> Vec<u8>
+    ensures { result ≡ specs.decode text.now }
+{
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;

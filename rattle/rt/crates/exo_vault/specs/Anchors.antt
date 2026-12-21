@@ -1,0 +1,261 @@
+-- What `anchor::parse` reads (contract 4.3), as a function of the bytes of the text and
+-- of the configured repository ids. Every cut it makes is at an ASCII byte (`@`, `#`,
+-- `/`, `%`, `L`, `-`) or before a whitespace character, so the spec reads bytes only.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, ℕ, false, true, cond, eqb, leb, ltb, length, take, [], ◌∷◌, ◌++◌, ◌&&◌,
+    ◌||◌, ◌+◌, ◌*◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌
+from native.List use drop
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.exo_hash_rt.specs.Hex use is_digit
+from Rattle.exo_vault_rt.specs.Patterns use byte_is, is_dec
+from Rattle.exo_vault_rt.specs.Scans use run_len
+from Rattle.exo_vault_rt.types use model-Anchor as Anchor, model-Fragment as Fragment
+use Rattle.exo_vault_rt.types as types
+
+-- ---- Searching
+
+-- `xs` starts with `ys`.
+abbrev pub starts : List ℕ → List ℕ → Bool
+starts [] xs = true
+starts (y ∷ ys) [] = false
+starts (y ∷ ys) (x ∷ xs) = eqb y x && starts ys xs
+
+-- The first position of `xs` whose suffix passes `p`; the length of `xs` when none does
+-- before the end.
+abbrev pub upto : (List ℕ → Bool) → List ℕ → ℕ
+upto p [] = 0
+upto p (x ∷ xs) = cond (p (x ∷ xs)) 0 (suc (upto p xs))
+
+-- The byte at `i` is from `low` to `high`.
+abbrev pub in_range : List ℕ → ℕ → ℕ → ℕ → Bool
+in_range xs i low high = elim (drop i xs) [ [] ↦ false | (c ∷ _) ↦ leb low c && leb c high ]
+
+-- `xs` starts with a whitespace character (`char::is_whitespace`: U+0009 to U+000D,
+-- U+0020, U+0085, U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F,
+-- U+3000), by its UTF-8 bytes.
+abbrev pub is_space : List ℕ → Bool
+is_space xs =
+    ((byte_is xs 0 9 || byte_is xs 0 10 || byte_is xs 0 11 || byte_is xs 0 12 || byte_is xs 0 13)
+      || byte_is xs 0 32)
+    || (byte_is xs 0 194 && (byte_is xs 1 133 || byte_is xs 1 160))
+    || (byte_is xs 0 225 && byte_is xs 1 154 && byte_is xs 2 128)
+    || (byte_is xs 0 226 && byte_is xs 1 128
+        && (in_range xs 2 128 138 || byte_is xs 2 168 || byte_is xs 2 169 || byte_is xs 2 175))
+    || (byte_is xs 0 226 && byte_is xs 1 129 && byte_is xs 2 159)
+    || (byte_is xs 0 227 && byte_is xs 1 128 && byte_is xs 2 128)
+
+-- ---- The commit: the last `@` that at least seven lowercase hex digits follow
+
+-- The last `@` before `n` with at least seven digits after it, and their number.
+abbrev pub marker_below : List ℕ → ℕ → Option (ℕ × ℕ)
+marker_below xs zero = None
+marker_below xs (suc k) =
+    cond (byte_is xs k 64 && leb 7 (run_len is_digit (drop (k + 1) xs)))
+      (Some (k, run_len is_digit (drop (k + 1) xs)))
+      (marker_below xs k)
+
+abbrev pub commit_marker : List ℕ → Option (ℕ × ℕ)
+commit_marker xs = marker_below xs (length xs)
+
+-- ---- Percent-decoding
+
+-- The value of a hex digit in either case.
+abbrev pub hex_value : ℕ → Option ℕ
+hex_value c =
+    cond (leb 48 c && leb c 57) (Some (c - 48))
+      (cond (leb 97 c && leb c 102) (Some (c - 87))
+        (cond (leb 65 c && leb c 70) (Some (c - 55)) None))
+
+abbrev pub hex_pair : Option ℕ → Option ℕ → Option ℕ
+hex_pair (Some high) (Some low) = Some (high * 16 + low)
+hex_pair _ _ = None
+
+-- The byte the escape that `xs` starts with stands for: `%` and two hex digits.
+abbrev pub escape : List ℕ → Option ℕ
+escape [] = None
+escape (x ∷ []) = None
+escape (x ∷ a ∷ []) = None
+escape (x ∷ a ∷ b ∷ rest) = cond (eqb x 37) (hex_pair (hex_value a) (hex_value b)) None
+
+-- `decode_bytes`, with `n` steps to go (each reads at least one byte).
+abbrev pub decode_n : ℕ → List ℕ → List ℕ
+decode_n zero xs = []
+decode_n (suc n) [] = []
+decode_n (suc n) (x ∷ rest) =
+    elim (escape (x ∷ rest)) [ None ↦ x ∷ decode_n n rest | Some v ↦ v ∷ decode_n n (drop 2 rest) ]
+
+abbrev pub decode : List ℕ → List ℕ
+decode xs = decode_n (length xs) xs
+
+-- `decode`, when what it gives is UTF-8.
+abbrev pub decoded : List ℕ → Option (List ℕ)
+decoded xs = cond (is_utf8 (decode xs)) (Some (decode xs)) None
+
+-- ---- The place: the repository id and the path
+
+-- A `/`-separated text with an empty segment: empty, starting or ending with `/`, or
+-- holding `//`. `start` says the last byte read was a `/`, or none was.
+abbrev pub empty_segment : Bool → List ℕ → Bool
+empty_segment start [] = start
+empty_segment start (x ∷ xs) = cond (eqb x 47) (cond start true (empty_segment true xs)) (empty_segment false xs)
+
+abbrev pub without_slashes : List ℕ → List ℕ
+without_slashes [] = []
+without_slashes (x ∷ xs) = cond (eqb x 47) (without_slashes xs) (x ∷ xs)
+
+-- The end of the third segment, or the length when there are fewer; `k` slashes to go.
+abbrev pub segments_end : ℕ → List ℕ → ℕ
+segments_end k [] = 0
+segments_end k (x ∷ xs) =
+    cond (eqb x 47) (cond (eqb k 1) 0 (suc (segments_end (k - 1) xs))) (suc (segments_end k xs))
+
+-- `id` is a whole-segment prefix of `location`.
+abbrev pub prefixes : List ℕ → List ℕ → Bool
+prefixes id location =
+    starts id location && (eqb (length location) (length id) || byte_is location (length id) 47)
+
+-- The longest configured id that is a whole-segment prefix of `location`; among ids of
+-- the same length, the last (they are then the same text).
+abbrev pub longest_id : {S : Type 0} → (S → List ℕ) → List S → List ℕ → Option (List ℕ) → Option (List ℕ)
+longest_id txt [] location best = best
+longest_id txt (s ∷ rest) location best =
+    longest_id txt rest location
+      (cond ((ltb 0 (length (txt s)) && prefixes (txt s) location)
+          && elim best [ None ↦ true | Some b ↦ leb (length b) (length (txt s)) ])
+        (Some (txt s)) best)
+
+-- The repository id, whether it is a configured one, and the path, of a decoded place
+-- with no empty segment.
+abbrev pub place_in : {S : Type 0} → (S → List ℕ) → List S → List ℕ → Option (List ℕ × Bool × List ℕ)
+place_in txt ids location =
+    elim (longest_id txt ids location None) [
+      Some id ↦ Some (id, true, without_slashes (drop (length id) location))
+    | None ↦ cond (eqb (segments_end 3 location) 0) None
+        (Some (take (segments_end 3 location) location, false,
+          without_slashes (drop (segments_end 3 location) location)))
+    ]
+
+abbrev pub place_of : {S : Type 0} → (S → List ℕ) → List S → List ℕ → Option (List ℕ × Bool × List ℕ)
+place_of txt ids raw =
+    elim (decoded raw) [
+      None ↦ None
+    | Some location ↦ cond (empty_segment true location) None (place_in txt ids location)
+    ]
+
+-- ---- The fragment
+
+abbrev pub run_digits : List ℕ → Bool
+run_digits [] = true
+run_digits (x ∷ xs) = is_dec x && run_digits xs
+
+-- A run of ASCII digits, not empty.
+abbrev pub dec_digits : List ℕ → Bool
+dec_digits [] = false
+dec_digits (x ∷ xs) = is_dec x && run_digits xs
+
+-- The number the digits spell, most significant first, from `acc`.
+abbrev pub digits_value : ℕ → List ℕ → ℕ
+digits_value acc [] = acc
+digits_value acc (x ∷ xs) = digits_value (acc * 10 + (x - 48)) xs
+
+-- `anchor::number`: the value, when the text is digits and it fits a `u32`.
+abbrev pub number : List ℕ → Option ℕ
+number xs = cond (dec_digits xs && leb (digits_value 0 xs) 4294967295) (Some (digits_value 0 xs)) None
+
+-- After the `L`: the first `-L` splits it.
+abbrev pub dash_l : List ℕ → ℕ
+dash_l xs = upto (starts (45 ∷ 76 ∷ [])) xs
+
+abbrev pub has_dash_l : List ℕ → Bool
+has_dash_l xs = ltb (dash_l xs) (length xs)
+
+abbrev pub looks_like_span : List ℕ → Bool
+looks_like_span [] = false
+looks_like_span (x ∷ rest) =
+    eqb x 76
+      && cond (has_dash_l rest)
+        (dec_digits (take (dash_l rest) rest) && dec_digits (drop (dash_l rest + 2) rest))
+        (dec_digits rest)
+
+abbrev pub pair_of : Option ℕ → Option ℕ → Option (ℕ × ℕ)
+pair_of (Some a) (Some b) = Some (a, b)
+pair_of _ _ = None
+
+abbrev pub line_span : List ℕ → Option (ℕ × ℕ)
+line_span [] = None
+line_span (x ∷ rest) =
+    cond (eqb x 76)
+      (cond (has_dash_l rest)
+        (pair_of (number (take (dash_l rest) rest)) (number (drop (dash_l rest + 2) rest)))
+        (pair_of (number rest) (number rest)))
+      None
+
+abbrev pub lines_of : Option (ℕ × ℕ) → Option Fragment
+lines_of None = None
+lines_of (Some (first, last)) = cond (ltb 0 first && leb first last) (Some (types.model-Fragment.Lines first last)) None
+
+abbrev pub symbol_of : Option (List ℕ) → Option Fragment
+symbol_of None = None
+symbol_of (Some name) = Some (types.model-Fragment.Symbol name)
+
+-- `anchor::fragment_of` on the raw text after the `#`.
+abbrev pub fragment_of : List ℕ → Option Fragment
+fragment_of raw =
+    cond (eqb (length raw) 0) None
+      (cond (looks_like_span raw) (lines_of (line_span raw)) (symbol_of (decoded raw)))
+
+-- ---- The anchor
+
+-- `code://`
+abbrev pub scheme : List ℕ
+scheme = 99 ∷ 111 ∷ 100 ∷ 101 ∷ 58 ∷ 47 ∷ 47 ∷ []
+
+-- The fragment of the anchor, given the raw text after the first `#` of the body (if
+-- any) and the path.
+abbrev pub fragment_part : Option (List ℕ) → List ℕ → Option (Option Fragment)
+fragment_part None path = Some None
+fragment_part (Some raw) path =
+    cond (eqb (length path) 0) None (elim (fragment_of raw) [ None ↦ None | Some f ↦ Some (Some f) ])
+
+abbrev pub anchor_of : List ℕ → ℕ → ℕ → (List ℕ × Bool × List ℕ) → Option (Option Fragment) → Option Anchor
+anchor_of token at digits place None = None
+anchor_of token at digits (repo, known, path) (Some fragment) =
+    Some (record {
+      raw = scheme ++ take (at + 1 + digits) token;
+      repo = repo;
+      repo_known = known;
+      path = path;
+      fragment = fragment;
+      commit = take digits (drop (at + 1) token);
+    })
+
+-- The body (before the commit's `@`) and the token: the place before the first `#`,
+-- the fragment after it.
+abbrev pub body_of : {S : Type 0} → (S → List ℕ) → List S → List ℕ → ℕ → ℕ → Option Anchor
+body_of txt ids token at digits =
+    elim (place_of txt ids (take (upto (starts (35 ∷ [])) (take at token)) (take at token))) [
+      None ↦ None
+    | Some place ↦
+        anchor_of token at digits place
+          (fragment_part
+            (cond (ltb (upto (starts (35 ∷ [])) (take at token)) at)
+              (Some (drop (upto (starts (35 ∷ [])) (take at token) + 1) (take at token)))
+              None)
+            place.2)
+    ]
+
+-- The token: the rest of the text up to its first whitespace.
+abbrev pub token_of : List ℕ → List ℕ
+token_of rest = take (upto is_space rest) rest
+
+-- What `anchor::parse` returns for the text `xs`, with the configured ids `ids`.
+abbrev pub parse_anchor : {S : Type 0} → (S → List ℕ) → List S → List ℕ → Option Anchor
+parse_anchor txt ids xs =
+    cond (starts scheme xs)
+      (elim (commit_marker (token_of (drop 7 xs))) [
+          None ↦ None
+        | Some m ↦ cond (leb m.1 64) (body_of txt ids (token_of (drop 7 xs)) m.0 m.1) None
+        ])
+      None

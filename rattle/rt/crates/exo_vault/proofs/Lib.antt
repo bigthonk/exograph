@@ -11,7 +11,11 @@ pub mod Word
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
 from Rattle.exo_vault_rt.crate.proofs.Note use ids12-snoc
-from Rattle.exo_vault_rt.crate.proofs.Anchor use commit-digits
+from Rattle.exo_vault_rt.crate.proofs.Anchor use commit-digits, decode-byte, decode-escape
+from Rattle.exo_vault_rt.specs use decode, escape
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.core.specs.Lemmas.Text.Str use test_out
+from RattleGenerated.Prelude use Ok, Err
 from Rattle.exo_vault_rt.crate.proofs.Scan use
     inside-some, run-end-unique, skip, to_end, run_end-passes, run_end-fails, opt-cases, turn-hit, turn-miss, keep-when,
     reads-none
@@ -24,7 +28,7 @@ from Rattle.exo_vault_rt.types use model-Stamp as Stamp
 from Rattle.core.specs.Text.Str.Pattern use Trims
 from Rattle.core.specs.Text.Char use is_whitespace
 from native.List use get_elem?-eq-none
-from RattleGenerated.Prelude use List, Option, ◌-◌, [], ◌⊎◌
+from RattleGenerated.Prelude use List, Option, ◌-◌, [], ◌⊎◌, ◌++◌
 from Rattle.exo_vault_rt.crate.proofs.Lines use newlines-snoc, count-nl, count-other
 from Rattle.exo_vault_rt.crate.proofs.Dates use yoe_of, yoe-range, date-fit, doe-range
 from Rattle.exo_vault_rt.specs use march_year, era_of, day_of_year, day_of_era, range_holds, ranges_below, is_ascii_word, is_word,
@@ -41,6 +45,7 @@ from native.List use drop
 from Prim.Native.Nat use suc
 from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next, written_next
 from Rattle.exo_vault_rt.crate.needs use
+    anchor-decode-returns-goal, anchor-decode_bytes-loop-i-preserved-goal,
     anchor-parse-returns-clause-commit-goal, scan-bracket_from-returns-clause-stops-goal, text-split_lines-returns-goal,
     ids-impl-Oid-from_bytes-returns-goal, date-civil_from_days-returns-clause-inverse-goal,
     word-is_word_char-returns-then-code-goal, word-is_word_char-returns-goal,
@@ -621,3 +626,65 @@ scan-last_effective-returns known =
     (length xs + 1 - pos) pos known.loop-bytes.found (omega (le))
     (λ j lo _. inl (λ m. known.find_bytes.ensures.none known.in-None.is (grind) j lo
       (subst (λ ys. MarkerAt ys j effective_marker) (sym same) m))))
+
+-- ---- `anchor::decode` and `anchor::decode_bytes`
+
+-- `String::from_utf8` keeps the bytes exactly when they are UTF-8.
+pub anchor-decode-returns {𝓁} : anchor-decode-returns-goal {𝓁}
+anchor-decode-returns known =
+  let bytes = known.decode_bytes.result in
+  let dec : bytes ≡ decode known.args.text.now = known.decode_bytes.ensures.value in
+  elim known.match-from_utf8.branch [
+    inl way ↦
+      let utf : IsUtf8 bytes × (way.in-Ok.field-0 ≡ bytes) =
+        subst (λ r. elim r [ | Ok t ↦ IsUtf8 bytes × (t ≡ bytes) | Err _ ↦ IsUtf8 bytes → ⊥ ])
+          way.in-Ok.is known.from_utf8.ensures.value in
+      grind (way.value-2-is, utf.1, dec, test_in utf.0)
+  | inr way ↦
+      let bad : IsUtf8 bytes → ⊥ =
+        subst (λ r. elim r [ | Ok t ↦ IsUtf8 bytes × (t ≡ bytes) | Err _ ↦ IsUtf8 bytes → ⊥ ])
+          way.in-Err.is known.from_utf8.ensures.value in
+      elim (bool-cases (is_utf8 bytes)) [
+        inl yes_utf ↦ absurd (bad (test_out bytes yes_utf))
+      | inr not_utf ↦ grind (way.value-2-is, not_utf, dec)
+      ]
+  ]
+
+-- One step: a byte that starts no escape, or an escape's three.
+pub anchor-decode_bytes-loop-i-preserved {𝓁} : anchor-decode_bytes-loop-i-preserved-goal {𝓁}
+anchor-decode_bytes-loop-i-preserved known =
+  let xs = known.as_bytes-bytes.result.now in
+  let inv = known.loop-i.invariant in
+  let i = known.loop-i.i in
+  let out = known.loop-i.out in
+  let lt : i < length xs = grind (known.loop-i-test.is, known.len-2.ensures.value) in
+  -- After pushing `v` and moving to `j`, the decoding so far plus the rest is the whole.
+  let goes_on = λ (v j : ℕ) (step : decode (drop i xs) ≡ v ∷ decode (drop j xs)).
+    append_assoc out (v ∷ []) (decode (drop j xs)) ∙ ap (λ r. out ++ r) (sym step) ∙ inv.3 in
+  elim known.match-escape_at.branch [
+    inl way ↦
+      let v = way.in-Some.field-0 in
+      let found : escape (drop i xs) ≡ some v = sym known.escape_at.ensures.escape ∙ way.in-Some.is in
+      let fits = known.escape_at.ensures.value v way.in-Some.is in
+      let new_out : known.match-escape_at.out ≡ out ++ (v ∷ []) = way.out-is ∙ way.push.ensures.value in
+      let new_i : known.match-escape_at.i ≡ i + 3 = way.i-is ∙ way.i.is in
+      let longer = length-append out (v ∷ []) in
+      ( grind (new_i, fits)
+      , grind (new_out, new_i, longer, inv.1)
+      , inv.2
+      , subst (λ o. o ++ decode (drop known.match-escape_at.i xs) ≡ decode xs) (sym new_out)
+          (subst (λ j. (out ++ (v ∷ [])) ++ decode (drop j xs) ≡ decode xs) (sym new_i)
+            (goes_on v (i + 3) (decode-escape xs i v lt found))) )
+  | inr way ↦
+      let x = way.element-bytes.value in
+      let gone : escape (drop i xs) ≡ none = sym known.escape_at.ensures.escape ∙ way.in-None.is in
+      let new_out : known.match-escape_at.out ≡ out ++ (x ∷ []) = way.out-is ∙ way.push-in-None.ensures.value in
+      let new_i : known.match-escape_at.i ≡ i + 1 = way.i-is ∙ way.i.is in
+      let longer = length-append out (x ∷ []) in
+      ( grind (new_i, lt)
+      , grind (new_out, new_i, longer, inv.1)
+      , inv.2
+      , subst (λ o. o ++ decode (drop known.match-escape_at.i xs) ≡ decode xs) (sym new_out)
+          (subst (λ j. (out ++ (x ∷ [])) ++ decode (drop j xs) ≡ decode xs) (sym new_i)
+            (goes_on x (i + 1) (decode-byte xs i x way.element-bytes.is gone))) )
+  ]
