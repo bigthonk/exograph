@@ -5,6 +5,7 @@ pub mod Note
 pub mod Anchor
 pub mod Scan
 pub mod Lines
+pub mod Dates
 
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
@@ -12,10 +13,12 @@ from Rattle.exo_vault_rt.crate.proofs.Note use ids12-snoc
 from Rattle.exo_vault_rt.crate.proofs.Anchor use commit-digits
 from Rattle.exo_vault_rt.crate.proofs.Scan use inside-some
 from Rattle.exo_vault_rt.crate.proofs.Lines use newlines-snoc, count-nl, count-other
+from Rattle.exo_vault_rt.crate.proofs.Dates use yoe_of, yoe-range, date-fit, doe-range
+from Rattle.exo_vault_rt.specs use march_year, era_of, day_of_year, day_of_era
 from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next, written_next
 from Rattle.exo_vault_rt.crate.needs use
     anchor-parse-returns-clause-commit-goal, scan-bracket_from-returns-clause-stops-goal, text-split_lines-returns-goal,
-    ids-impl-Oid-from_bytes-returns-goal
+    ids-impl-Oid-from_bytes-returns-goal, date-civil_from_days-returns-clause-inverse-goal
 from native.List use length-append, get_elem?, take-length, take_of_length-le
 from std.Path use ap, sym, ◌∙◌
 from std.Option use some
@@ -84,3 +87,22 @@ ids-impl-Oid-from_bytes-returns known o e =
     inl way ↦ grind (e, tb, way.if-n-ne20.is)
   | inr way ↦ grind (e, tb, whole, way.if-n-ne20.is, way.if-n-ne32.is)
   ]
+
+-- A real date's day count splits into an era, a year of the era, a day of that year and
+-- a month and day, each in the range its helper's `inverse` clause asks for; those
+-- clauses give each part back, and the year is the March year, one more for January
+-- and February.
+pub date-civil_from_days-returns-clause-inverse {𝓁} : date-civil_from_days-returns-clause-inverse-goal {𝓁}
+date-civil_from_days-returns-clause-inverse known y m d small real is =
+  let yy = march_year y m in
+  let doy = day_of_year m d in
+  let r = yoe-range yy in
+  let fit = date-fit y m d real in
+  let doe = doe-range (yoe_of yy) doy r.0 r.1 fit.1 fit.2 in
+  let era = known.era_of_days-era.ensures.inverse (era_of yy) (day_of_era (yoe_of yy) doy) doe.0 doe.1 (grind (is)) in
+  let year = known.year_of_era-yoe.ensures.inverse (yoe_of yy) doy r.0 r.1 fit.1 fit.2 era.1 in
+  let md = known.month_day-m.ensures.inverse m d real.0 real.1 real.2 fit.0 (sym year.1) in
+  elim known.if-m-le2.branch [
+      inl way ↦ grind (way.value-is, way.if-m-le2.is, known.y.is, era, year, md)
+    | inr way ↦ grind (way.value-is, way.if-m-le2.is, known.y.is, era, year, md)
+    ]

@@ -2,9 +2,9 @@
 -- holds.
 
 from RattleGenerated.Prelude use
-    List, None, Option, Some, cond, leb, ltb, ℕ, ℤ, pos, ⊤, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌-ℤ◌, ◌+ℤ◌, ◌*ℤ◌, ◌<◌,
-    ◌≤◌, ◌≤ℤ◌
-from RattleIntegers.Integer use leb_ℤ, ◌/ℤ◌
+    Bool, List, None, Option, Some, cond, eqb, false, leb, ltb, true, ℕ, ℤ, pos, ⊤, ◌*◌, ◌+◌, ◌-◌, ◌/◌,
+    ◌-ℤ◌, ◌+ℤ◌, ◌*ℤ◌, ◌<◌, ◌≤◌, ◌≤ℤ◌, ◌||◌
+from RattleIntegers.Integer use eqb_ℤ, leb_ℤ, ◌/ℤ◌, ◌%ℤ◌
 
 -- Within 2^20 of year 0, either way.
 abbrev pub small_year : ℤ → Type 0
@@ -62,3 +62,35 @@ days_from_civil year month day =
     let y = march_year year month in
     let era = era_of y in
     era *ℤ pos 146097 +ℤ day_of_era (y -ℤ era *ℤ pos 400) (day_of_year month day) -ℤ pos 719468
+
+-- ---- Real dates: the day is one that the month has.
+
+-- A Gregorian leap year: divisible by 4, and not by 100 unless by 400.
+abbrev pub is_leap : ℤ → Bool
+is_leap y = cond (eqb_ℤ (y %ℤ pos 400) (pos 0)) true (cond (eqb_ℤ (y %ℤ pos 100) (pos 0)) false (eqb_ℤ (y %ℤ pos 4) (pos 0)))
+
+-- The days of `month` in `year`, and 0 for a month that is not 1 to 12.
+abbrev pub days_in_month : ℤ → ℕ → ℕ
+days_in_month y m =
+    cond (eqb m 2) (cond (is_leap y) 29 28)
+      (cond (eqb m 4 || eqb m 6 || eqb m 9 || eqb m 11) 30 (cond (leb 1 m) (cond (leb m 12) 31 0) 0))
+
+-- A month of 1 to 12 and a day that it has.
+abbrev pub real_date : ℤ → ℕ → ℕ → Type 0
+real_date y m d = (1 ≤ m) × (m ≤ 12) × (1 ≤ d) × (d ≤ days_in_month y m)
+
+-- What `NoteDate::parse` gives beyond `valid_date`: a day that the month has.
+abbrev pub real_note_date : ℕ → Option ℕ → Option ℕ → Type 0
+real_note_date year (Some m) (Some d) = d ≤ days_in_month (pos year) m
+real_note_date _ _ _ = ⊤
+
+-- The days of the year of an era that starts on March 1 of year `yoe` of the era: 366
+-- when the February it ends with has a 29th. That February is in year `yoe + 1`, and a
+-- year and the same year of another era are leap years alike.
+abbrev pub march_year_days : ℤ → ℤ
+march_year_days yoe = cond (is_leap (yoe +ℤ pos 1)) (pos 366) (pos 365)
+
+-- The days of a month in a year that starts on March 1, as the month arithmetic sees
+-- it: 31 or 30, and 30 for February, whose real length the year's length bounds.
+abbrev pub march_month_days : ℕ → ℕ
+march_month_days m = (153 * (march_month m + 1) + 2) / 5 - (153 * march_month m + 2) / 5
