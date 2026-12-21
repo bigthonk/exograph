@@ -2,13 +2,12 @@
 //! partial and failed extractions. A pure function of the inputs, so two runs that reach
 //! the same commit by different ways report the same.
 //!
-//! This module is in the Rust dialect because it reads `Inputs`, whose `Oid` keys use
-//! the dialect's comparisons.
+//! Every function here is total.
 
-#![dialect(Rust)]
+use core::cmp::Ordering;
 
 use crate::detect::{Lang, ManifestKind};
-use crate::index::Inputs;
+use crate::index::{Inputs, bytes_cmp};
 use crate::record::{Parse, TextClass};
 
 /// The files of one language. Counts are of files (paths) unless they say contents.
@@ -71,47 +70,79 @@ pub struct Summary {
     pub file_refs: u64,
 }
 
-fn lang_slot(langs: &mut Vec<LangCount>, lang: Lang) -> usize {
+/// The place of `lang`'s row in `langs` (in name order), added when it is missing.
+#[total]
+fn lang_slot(langs: &mut Vec<LangCount>, lang: Lang) -> usize
+    ensures { result < length langs.new }
+{
     let name = lang.name();
     let mut i = 0;
     while i < langs.len() {
-        if langs[i].lang == name {
-            return i;
-        }
-        if langs[i].lang.as_str() > name {
-            break;
+        match bytes_cmp(langs[i].lang.as_bytes(), name.as_bytes()) {
+            Ordering::Equal => return i,
+            Ordering::Greater => break,
+            Ordering::Less => {}
         }
         i += 1;
     }
-    let mut fresh = LangCount::default();
-    fresh.lang.push_str(name);
+    let fresh = LangCount {
+        lang: String::from(name),
+        files: 0,
+        contents: 0,
+        ok: 0,
+        partial: 0,
+        unsupported: 0,
+        failed: 0,
+        syms: 0,
+        refs: 0,
+    };
     langs.insert(i, fresh);
     i
 }
 
-fn manifest_slot(manifests: &mut Vec<ManifestCount>, kind: ManifestKind) -> usize {
+/// The place of `kind`'s row in `manifests` (in name order), added when it is missing.
+#[total]
+fn manifest_slot(manifests: &mut Vec<ManifestCount>, kind: ManifestKind) -> usize
+    ensures { result < length manifests.new }
+{
     let name = kind.name();
     let mut i = 0;
     while i < manifests.len() {
-        if manifests[i].kind == name {
-            return i;
-        }
-        if manifests[i].kind.as_str() > name {
-            break;
+        match bytes_cmp(manifests[i].kind.as_bytes(), name.as_bytes()) {
+            Ordering::Equal => return i,
+            Ordering::Greater => break,
+            Ordering::Less => {}
         }
         i += 1;
     }
-    let mut fresh = ManifestCount::default();
-    fresh.kind.push_str(name);
+    let fresh = ManifestCount { kind: String::from(name), files: 0, read: false, deps: 0 };
     manifests.insert(i, fresh);
     i
 }
 
-#[unconfined]
+/// What the inputs of a commit hold. A pure function of the inputs. Counts add with
+/// saturation: they are counts of files and rows held in memory, far below `u64::MAX`.
+#[total]
 pub fn summary(inputs: &Inputs) -> Summary {
-    let mut out = Summary::default();
-    out.files = inputs.files.len() as u64;
-    out.contents = inputs.oids.len() as u64;
+    let mut out = Summary {
+        files: inputs.files.len() as u64,
+        contents: inputs.oids.len() as u64,
+        files_without_language: 0,
+        langs: Vec::new(),
+        manifests: Vec::new(),
+        skipped_oversize: 0,
+        skipped_binary: 0,
+        skipped_not_utf8: 0,
+        unreadable: 0,
+        failed_too_large: 0,
+        failed_nesting: 0,
+        failed_long_lines: 0,
+        syms: 0,
+        refs: 0,
+        deps: 0,
+        file_syms: 0,
+        file_refs: 0,
+    };
 
     let mut i = 0;
     while i < inputs.metas.len() && i < inputs.facts.len() {
@@ -119,40 +150,40 @@ pub fn summary(inputs: &Inputs) -> Summary {
         let facts = &inputs.facts[i];
         let syms = facts.syms.len() as u64;
         let refs = facts.refs.len() as u64;
-        out.syms += syms;
-        out.refs += refs;
-        out.deps += facts.deps.len() as u64;
+        out.syms = out.syms.saturating_add(syms);
+        out.refs = out.refs.saturating_add(refs);
+        out.deps = out.deps.saturating_add(facts.deps.len() as u64);
         match meta.class {
             TextClass::Text => {}
-            TextClass::Oversize => out.skipped_oversize += 1,
-            TextClass::Binary => out.skipped_binary += 1,
-            TextClass::NotUtf8 => out.skipped_not_utf8 += 1,
-            TextClass::Unreadable => out.unreadable += 1,
+            TextClass::Oversize => out.skipped_oversize = out.skipped_oversize.saturating_add(1),
+            TextClass::Binary => out.skipped_binary = out.skipped_binary.saturating_add(1),
+            TextClass::NotUtf8 => out.skipped_not_utf8 = out.skipped_not_utf8.saturating_add(1),
+            TextClass::Unreadable => out.unreadable = out.unreadable.saturating_add(1),
         }
         if let Some(lang) = meta.lang {
             let slot = lang_slot(&mut out.langs, lang);
             let count = &mut out.langs[slot];
-            count.contents += 1;
-            count.syms += syms;
-            count.refs += refs;
+            count.contents = count.contents.saturating_add(1);
+            count.syms = count.syms.saturating_add(syms);
+            count.refs = count.refs.saturating_add(refs);
             match meta.parse {
                 Parse::None => {}
-                Parse::Ok => count.ok += 1,
-                Parse::Partial => count.partial += 1,
-                Parse::Unsupported => count.unsupported += 1,
+                Parse::Ok => count.ok = count.ok.saturating_add(1),
+                Parse::Partial => count.partial = count.partial.saturating_add(1),
+                Parse::Unsupported => count.unsupported = count.unsupported.saturating_add(1),
                 Parse::FailedTooLarge => {
-                    count.failed += 1;
-                    out.failed_too_large += 1;
+                    count.failed = count.failed.saturating_add(1);
+                    out.failed_too_large = out.failed_too_large.saturating_add(1);
                 }
                 Parse::FailedNesting => {
-                    count.failed += 1;
-                    out.failed_nesting += 1;
+                    count.failed = count.failed.saturating_add(1);
+                    out.failed_nesting = out.failed_nesting.saturating_add(1);
                 }
                 Parse::FailedLongLines => {
-                    count.failed += 1;
-                    out.failed_long_lines += 1;
+                    count.failed = count.failed.saturating_add(1);
+                    out.failed_long_lines = out.failed_long_lines.saturating_add(1);
                 }
-                Parse::FailedNotUtf8 => count.failed += 1,
+                Parse::FailedNotUtf8 => count.failed = count.failed.saturating_add(1),
             }
         }
         i += 1;
@@ -169,25 +200,33 @@ pub fn summary(inputs: &Inputs) -> Summary {
             f += 1;
             continue;
         };
-        out.file_syms += facts.syms.len() as u64;
-        out.file_refs += facts.refs.len() as u64;
+        out.file_syms = out.file_syms.saturating_add(facts.syms.len() as u64);
+        out.file_refs = out.file_refs.saturating_add(facts.refs.len() as u64);
         match meta.lang {
             Some(lang) => {
                 let slot = lang_slot(&mut out.langs, lang);
-                out.langs[slot].files += 1;
+                out.langs[slot].files = out.langs[slot].files.saturating_add(1);
             }
-            None => out.files_without_language += 1,
+            None => out.files_without_language = out.files_without_language.saturating_add(1),
         }
         // A manifest is counted where its own path names one: a content read as a
         // manifest because of its smallest path may sit at other paths too.
-        if meta.class == TextClass::Text {
+        let text = match meta.class {
+            TextClass::Text => true,
+            _ => false,
+        };
+        if text {
             if let Some(kind) = ManifestKind::of_path(&file.path) {
                 let slot = manifest_slot(&mut out.manifests, kind);
+                let read_as = match meta.manifest {
+                    Some(manifest) => manifest.code() == kind.code(),
+                    None => false,
+                };
                 let count = &mut out.manifests[slot];
-                count.files += 1;
-                if meta.manifest == Some(kind) && meta.manifest_read {
+                count.files = count.files.saturating_add(1);
+                if read_as && meta.manifest_read {
                     count.read = true;
-                    count.deps += facts.deps.len() as u64;
+                    count.deps = count.deps.saturating_add(facts.deps.len() as u64);
                 }
             }
         }

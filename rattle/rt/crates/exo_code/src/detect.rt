@@ -2,8 +2,9 @@
 //! and by a `#!` line last (the reference's `src/syntax/detect.rs`); and which manifest
 //! reader, by file name.
 //!
-//! Every function here except `ManifestKind::of_path` and `recipe` is total. Those two
-//! call `exo_syntax`, whose crate root is a `.rs` file.
+//! Every function here is total. `manifest_name` is a copy of `exo_syntax`'s
+//! `manifest_kind` (the twin's crate root is a `.rs` file, so total code cannot call it);
+//! the differential tests compare the two on every path they try.
 
 /// Parser names of the reference (`blob.lang`). A language's code is its place here
 /// plus one; the codes are written into cache records, so the order never changes.
@@ -181,13 +182,87 @@ impl ManifestKind {
     }
 
     /// The format of the manifest at `path`, by its file name.
-    #[unconfined]
+    #[total]
     pub fn of_path(path: &str) -> Option<ManifestKind> {
-        match exo_syntax::manifest_kind(path) {
+        match manifest_name(path) {
             Some(name) => ManifestKind::from_name(name),
             None => None,
         }
     }
+}
+
+/// The last `/`-separated segment of `path`, as bytes.
+#[total]
+fn last_segment(path: &[u8]) -> &[u8]
+    ensures { length result.now ≤ length path.now }
+{
+    let mut i = path.len();
+    while i > 0 && path[i - 1] != b'/' {
+        i -= 1;
+    }
+    match path.get(i..) {
+        Some(name) => name,
+        None => path,
+    }
+}
+
+/// Everything before the last `/` of `path`; empty without one.
+#[total]
+fn parent_dir(path: &[u8]) -> &[u8] {
+    let mut i = path.len();
+    while i > 0 && path[i - 1] != b'/' {
+        i -= 1;
+    }
+    if i == 0 {
+        return &[];
+    }
+    match path.get(..i - 1) {
+        Some(dir) => dir,
+        None => &[],
+    }
+}
+
+/// `exo_syntax::manifest_kind`: the manifest format of the file at `path`, by its name.
+#[total]
+pub fn manifest_name(path: &str) -> Option<&'static str> {
+    let bytes = path.as_bytes();
+    let name = last_segment(bytes);
+    if name == b"Cargo.toml" {
+        return Some("cargo");
+    }
+    if name == b"package.json" {
+        return Some("npm");
+    }
+    if name == b"pyproject.toml" {
+        return Some("pyproject");
+    }
+    if name == b"setup.cfg" {
+        return Some("setup.cfg");
+    }
+    if name == b"go.mod" {
+        return Some("go.mod");
+    }
+    if name == b"pom.xml" {
+        return Some("pom");
+    }
+    if name == b"Gemfile" {
+        return Some("gemfile");
+    }
+    if name.ends_with(b".csproj") {
+        return Some("csproj");
+    }
+    if name.ends_with(b".gemspec") {
+        return Some("gemspec");
+    }
+    if name.ends_with(b".txt")
+        && (name.starts_with(b"requirements")
+            || name.ends_with(b"-requirements.txt")
+            || name.ends_with(b"_requirements.txt")
+            || last_segment(parent_dir(bytes)) == b"requirements")
+    {
+        return Some("requirements");
+    }
+    None
 }
 
 /// The last path segment.
@@ -423,6 +498,26 @@ pub fn detect_lang(path: &str, bytes: &[u8]) -> Option<Lang> {
     }
 }
 
+/// True when both name the same parser, or both none.
+#[total]
+pub fn same_lang(a: Option<Lang>, b: Option<Lang>) -> bool {
+    match (a, b) {
+        (Some(x), Some(y)) => x.code == y.code,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// True when both name the same manifest format, or both none.
+#[total]
+pub fn same_manifest(a: Option<ManifestKind>, b: Option<ManifestKind>) -> bool {
+    match (a, b) {
+        (Some(x), Some(y)) => x.code == y.code,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
 /// How the content at a path is read: with which parser and which manifest reader.
 #[derive(Drop, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Recipe {
@@ -433,7 +528,7 @@ pub struct Recipe {
 /// The recipe for `path`, given what the content's `#!` line names. A function of the
 /// path and of one fact about the content, so a cached record can be checked against a
 /// new path without reading the content again.
-#[unconfined]
+#[total]
 pub fn recipe(path: &str, shebang: Option<Lang>) -> Recipe {
     let lang = match extension_lang(path) {
         Some(answer) => answer,

@@ -1,10 +1,16 @@
 //! Differential tests: this crate and its Rust twin, `//rust/crates/exo_code`, give the
 //! same answers on the same inputs. The twin's crate root is a `.rs` file, so it is
 //! unconfined, and so are these tests. They are in the Rust dialect.
+//!
+//! The twin's ids and rows are `exo_git`'s and `exo_graph`'s; ours are `exo_git_rt`'s
+//! and `exo_graph_rt`'s. Ids are compared by their hex, rows by converting ours to the
+//! twin's types field by field and using the twin's derived `==`, and graphs by their
+//! encoded bytes.
 
 #![dialect(Rust)]
 
 use crate::*;
+use exo_graph_rt::facts as nf;
 
 fn lang_name(lang: Option<detect::Lang>) -> Option<&'static str> {
     lang.map(|l| l.name())
@@ -81,27 +87,115 @@ fn copy_record(record: &record::Record) -> exo_code::Record {
             },
             manifest_read: record.meta.manifest_read,
         },
-        syms: record.syms.clone(),
-        refs: record.refs.clone(),
-        deps: record.deps.clone(),
-        apis: record.apis.clone(),
+        syms: twin_syms(&record.syms),
+        refs: twin_refs(&record.refs),
+        deps: twin_deps(&record.deps),
+        apis: twin_apis(&record.apis),
     }
 }
 
 #[unconfined]
+fn twin_syms(rows: &[nf::SymFact]) -> Vec<exo_graph::SymFact> {
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(exo_graph::SymFact {
+            local_id: row.local_id,
+            parent: row.parent,
+            kind: row.kind.clone(),
+            name: row.name.clone(),
+            qname: row.qname.clone(),
+            start_line: row.start_line,
+            end_line: row.end_line,
+            start_byte: row.start_byte,
+            end_byte: row.end_byte,
+            signature: row.signature.clone(),
+            doc_start: row.doc_start,
+            doc_end: row.doc_end,
+        });
+    }
+    out
+}
+
+#[unconfined]
+fn twin_refs(rows: &[nf::RefFact]) -> Vec<exo_graph::RefFact> {
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(exo_graph::RefFact {
+            local_id: row.local_id,
+            kind: row.kind.clone(),
+            name: row.name.clone(),
+            enclosing: row.enclosing,
+            line: row.line,
+            start_byte: row.start_byte,
+            end_byte: row.end_byte,
+        });
+    }
+    out
+}
+
+#[unconfined]
+fn twin_deps(rows: &[nf::DepFact]) -> Vec<exo_graph::DepFact> {
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(exo_graph::DepFact {
+            local_id: row.local_id,
+            ecosystem: row.ecosystem.clone(),
+            role: row.role.clone(),
+            package: row.package.clone(),
+            version: row.version.clone(),
+            scope: row.scope.clone(),
+            line: row.line,
+        });
+    }
+    out
+}
+
+#[unconfined]
+fn twin_apis(rows: &[nf::ApiFact]) -> Vec<exo_graph::ApiFact> {
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(exo_graph::ApiFact {
+            local_id: row.local_id,
+            kind: row.kind.clone(),
+            role: row.role.clone(),
+            name: row.name.clone(),
+            method: row.method.clone(),
+            source: row.source.clone(),
+            sym: row.sym,
+            line: row.line,
+        });
+    }
+    out
+}
+
+#[unconfined]
+fn metas_agree(native: &record::BlobMeta, twin: &exo_code::BlobMeta) -> bool {
+    native.size == twin.size
+        && native.lines == twin.lines
+        && same_class(native.class, twin.class)
+        && lang_name(native.shebang) == twin_lang_name(twin.shebang)
+        && lang_name(native.lang) == twin_lang_name(twin.lang)
+        && native.manifest.map(|k| k.name()) == twin.manifest.map(|k| k.name())
+        && same_parse(native.parse, twin.parse)
+        && native.manifest_read == twin.manifest_read
+}
+
+#[unconfined]
+fn facts_agree(native: &nf::BlobFacts, twin: &exo_graph::BlobFacts) -> bool {
+    native.blob == twin.blob
+        && twin_syms(&native.syms) == twin.syms
+        && twin_refs(&native.refs) == twin.refs
+        && twin_deps(&native.deps) == twin.deps
+        && twin_apis(&native.apis) == twin.apis
+}
+
+#[unconfined]
 fn records_agree(native: &record::Record, twin: &exo_code::Record) -> bool {
-    native.meta.size == twin.meta.size
-        && native.meta.lines == twin.meta.lines
-        && same_class(native.meta.class, twin.meta.class)
-        && lang_name(native.meta.shebang) == twin_lang_name(twin.meta.shebang)
-        && lang_name(native.meta.lang) == twin_lang_name(twin.meta.lang)
-        && native.meta.manifest.map(|k| k.name()) == twin.meta.manifest.map(|k| k.name())
-        && same_parse(native.meta.parse, twin.meta.parse)
-        && native.meta.manifest_read == twin.meta.manifest_read
-        && native.syms == twin.syms
-        && native.refs == twin.refs
-        && native.deps == twin.deps
-        && native.apis == twin.apis
+    metas_agree(&native.meta, &twin.meta)
+        && twin_syms(&native.syms) == twin.syms
+        && twin_refs(&native.refs) == twin.refs
+        && twin_deps(&native.deps) == twin.deps
+        && twin_apis(&native.apis) == twin.apis
 }
 
 const PATHS: &[&str] = &[
@@ -203,8 +297,7 @@ fn differential_analyze_and_codec_match_the_twin() {
             match exo_code::decode_record(&native_bytes) {
                 Ok((k, r)) => {
                     assert_eq!(k, key);
-                    assert!(records_agree(&native, &r) || records_agree(&copy_back(&r), &twin));
-                    let _ = r;
+                    assert!(records_agree(&native, &r));
                 }
                 Err(_) => panic!("twin refused native bytes for {path}"),
             }
@@ -320,41 +413,6 @@ impl Rng {
     }
 }
 
-#[unconfined]
-fn copy_back(record: &exo_code::Record) -> record::Record {
-    record::Record {
-        meta: record::BlobMeta {
-            size: record.meta.size,
-            lines: record.meta.lines,
-            class: match record.meta.class {
-                exo_code::TextClass::Text => record::TextClass::Text,
-                exo_code::TextClass::Oversize => record::TextClass::Oversize,
-                exo_code::TextClass::Binary => record::TextClass::Binary,
-                exo_code::TextClass::NotUtf8 => record::TextClass::NotUtf8,
-                exo_code::TextClass::Unreadable => record::TextClass::Unreadable,
-            },
-            shebang: record.meta.shebang.and_then(|l| detect::Lang::from_code(l.code())),
-            lang: record.meta.lang.and_then(|l| detect::Lang::from_code(l.code())),
-            manifest: record.meta.manifest.and_then(|k| detect::ManifestKind::from_code(k.code())),
-            parse: match record.meta.parse {
-                exo_code::Parse::None => record::Parse::None,
-                exo_code::Parse::Ok => record::Parse::Ok,
-                exo_code::Parse::Partial => record::Parse::Partial,
-                exo_code::Parse::Unsupported => record::Parse::Unsupported,
-                exo_code::Parse::FailedTooLarge => record::Parse::FailedTooLarge,
-                exo_code::Parse::FailedNesting => record::Parse::FailedNesting,
-                exo_code::Parse::FailedLongLines => record::Parse::FailedLongLines,
-                exo_code::Parse::FailedNotUtf8 => record::Parse::FailedNotUtf8,
-            },
-            manifest_read: record.meta.manifest_read,
-        },
-        syms: record.syms.clone(),
-        refs: record.refs.clone(),
-        deps: record.deps.clone(),
-        apis: record.apis.clone(),
-    }
-}
-
 #[test]
 #[unconfined]
 #[partial]
@@ -408,13 +466,14 @@ impl exo_code::BlobSource for TwinSource {
 
 #[derive(Drop, Default)]
 struct NativeSource {
-    blobs: Vec<(exo_git::Oid, Vec<u8>)>,
+    blobs: Vec<(exo_git_rt::Oid, Vec<u8>)>,
+    broken: Vec<exo_git_rt::Oid>,
 }
 
 impl NativeSource {
     #[unconfined]
-    fn add(&mut self, bytes: &[u8]) -> exo_git::Oid {
-        let oid = exo_git::hash_object(exo_git::Kind::Blob, bytes);
+    fn add(&mut self, bytes: &[u8]) -> exo_git_rt::Oid {
+        let oid = exo_git_rt::hash_object(exo_git_rt::Kind::Blob, bytes);
         let mut i = 0;
         let mut found = false;
         while i < self.blobs.len() {
@@ -432,7 +491,7 @@ impl NativeSource {
 
 impl index::BlobSource for NativeSource {
     #[unconfined]
-    fn size(&mut self, oid: &exo_git::Oid) -> Result<u64, String> {
+    fn size(&mut self, oid: &exo_git_rt::Oid) -> Result<u64, String> {
         let mut i = 0;
         while i < self.blobs.len() {
             if self.blobs[i].0 == *oid {
@@ -440,10 +499,13 @@ impl index::BlobSource for NativeSource {
             }
             i += 1;
         }
-        Err(format!("no object {oid}"))
+        Err(format!("no object {}", oid.to_hex()))
     }
     #[unconfined]
-    fn read(&mut self, oid: &exo_git::Oid) -> Result<Vec<u8>, String> {
+    fn read(&mut self, oid: &exo_git_rt::Oid) -> Result<Vec<u8>, String> {
+        if self.broken.iter().any(|b| b == oid) {
+            return Err(String::from("corrupt: bad delta"));
+        }
         let mut i = 0;
         while i < self.blobs.len() {
             if self.blobs[i].0 == *oid {
@@ -451,77 +513,404 @@ impl index::BlobSource for NativeSource {
             }
             i += 1;
         }
-        Err(format!("no object {oid}"))
+        Err(format!("no object {}", oid.to_hex()))
     }
+}
+
+#[derive(Default)]
+struct TwinBroken {
+    source: TwinSource,
+    broken: Vec<exo_git::Oid>,
+}
+
+impl exo_code::BlobSource for TwinBroken {
+    #[unconfined]
+    fn size(&mut self, oid: &exo_git::Oid) -> Result<u64, String> {
+        self.source.size(oid)
+    }
+    #[unconfined]
+    fn read(&mut self, oid: &exo_git::Oid) -> Result<Vec<u8>, String> {
+        if self.broken.iter().any(|b| b == oid) {
+            return Err(String::from("corrupt: bad delta"));
+        }
+        self.source.read(oid)
+    }
+}
+
+#[unconfined]
+fn twin_oid(oid: &exo_git_rt::Oid) -> exo_git::Oid {
+    exo_git::Oid::from_hex(&oid.to_hex()).unwrap()
+}
+
+/// Both pipelines' results agree: files, contents, meta facts, every row, the run's
+/// counts and errors, and the summary, field by field.
+#[unconfined]
+fn indexed_agree(native: &index::Indexed, twin: &exo_code::Indexed) {
+    assert_eq!(native.inputs.files.len(), twin.inputs.files.len());
+    for (n, t) in native.inputs.files.iter().zip(twin.inputs.files.iter()) {
+        assert_eq!(n.path, t.path);
+        assert_eq!(n.oid.to_hex(), t.oid.to_hex());
+    }
+    assert_eq!(native.inputs.oids.len(), twin.inputs.oids.len());
+    for (n, t) in native.inputs.oids.iter().zip(twin.inputs.oids.iter()) {
+        assert_eq!(n.to_hex(), t.to_hex());
+    }
+    assert_eq!(native.inputs.metas.len(), twin.inputs.metas.len());
+    for (n, t) in native.inputs.metas.iter().zip(twin.inputs.metas.iter()) {
+        assert!(metas_agree(n, t));
+    }
+    assert_eq!(native.inputs.facts.len(), twin.inputs.facts.len());
+    for (n, t) in native.inputs.facts.iter().zip(twin.inputs.facts.iter()) {
+        assert!(facts_agree(n, t));
+    }
+    let (nr, tr) = (&native.run, &twin.run);
+    assert_eq!(nr.extracted, tr.extracted);
+    assert_eq!(nr.reused_previous, tr.reused_previous);
+    assert_eq!(nr.reused_cache, tr.reused_cache);
+    assert_eq!(nr.bytes_read, tr.bytes_read);
+    assert_eq!(nr.duplicate_paths, tr.duplicate_paths);
+    assert_eq!(nr.id_collisions, tr.id_collisions);
+    assert_eq!(nr.errors.len(), tr.errors.len());
+    for (n, t) in nr.errors.iter().zip(tr.errors.iter()) {
+        assert_eq!(n.path, t.path);
+        assert_eq!(n.oid.to_hex(), t.oid.to_hex());
+        assert_eq!(n.message, t.message);
+    }
+    summaries_agree(&summary(&native.inputs), &exo_code::summary(&twin.inputs));
+    let native_graph = build(&native.inputs);
+    let twin_graph = exo_code::build(&twin.inputs);
+    match (native_graph, twin_graph) {
+        (Ok(n), Ok(t)) => assert_eq!(exo_graph_rt::codec::encode(&n), exo_graph::encode(&t)),
+        (Err(_), Err(_)) => {}
+        _ => panic!("build disagreed"),
+    }
+}
+
+#[unconfined]
+fn summaries_agree(n: &report::Summary, t: &exo_code::Summary) {
+    assert_eq!(n.files, t.files);
+    assert_eq!(n.contents, t.contents);
+    assert_eq!(n.files_without_language, t.files_without_language);
+    assert_eq!(n.skipped_oversize, t.skipped_oversize);
+    assert_eq!(n.skipped_binary, t.skipped_binary);
+    assert_eq!(n.skipped_not_utf8, t.skipped_not_utf8);
+    assert_eq!(n.unreadable, t.unreadable);
+    assert_eq!(n.failed_too_large, t.failed_too_large);
+    assert_eq!(n.failed_nesting, t.failed_nesting);
+    assert_eq!(n.failed_long_lines, t.failed_long_lines);
+    assert_eq!(n.syms, t.syms);
+    assert_eq!(n.refs, t.refs);
+    assert_eq!(n.deps, t.deps);
+    assert_eq!(n.file_syms, t.file_syms);
+    assert_eq!(n.file_refs, t.file_refs);
+    assert_eq!(n.langs.len(), t.langs.len());
+    for (a, b) in n.langs.iter().zip(t.langs.iter()) {
+        assert_eq!(a.lang, b.lang);
+        assert_eq!(
+            (a.files, a.contents, a.ok, a.partial, a.unsupported, a.failed, a.syms, a.refs),
+            (b.files, b.contents, b.ok, b.partial, b.unsupported, b.failed, b.syms, b.refs)
+        );
+    }
+    assert_eq!(n.manifests.len(), t.manifests.len());
+    for (a, b) in n.manifests.iter().zip(t.manifests.iter()) {
+        assert_eq!(a.kind, b.kind);
+        assert_eq!((a.files, a.read, a.deps), (b.files, b.read, b.deps));
+    }
+}
+
+const PIPELINE: &[(&str, &[u8])] = &[
+    ("src/main.rs", b"mod util;\nuse crate::util::round;\nfn main() { helper(round(2)); }\nfn helper(n: u32) {}\n"),
+    ("src/util.rs", b"/// Rounds.\npub fn round(n: u32) -> u32 { n }\npub struct Price { pub cents: u32 }\n"),
+    ("old/util_copy.rs", b"/// Rounds.\npub fn round(n: u32) -> u32 { n }\npub struct Price { pub cents: u32 }\n"),
+    ("Cargo.toml", b"[package]\nname = \"mini\"\nversion = \"0.1.0\"\n\n[dependencies]\nserde = \"1\"\n"),
+    ("sub/Cargo.toml", b"[package]\nname = \"sub\"\n"),
+    ("web/package.json", b"{\"name\": \"web\", \"dependencies\": {\"left-pad\": \"1\"}}\n"),
+    ("web/app.js", b"import { f } from './lib';\nfunction g() { return f(); }\nfetch('/v1/users/' + id);\n"),
+    ("web/lib.ts", b"export function f() { return 1; }\n"),
+    ("py/app.py", b"from helpers import double\n\ndef run():\n    return double(2)\n"),
+    ("py/helpers.py", b"def double(n):\n    return n * 2\n"),
+    ("py/routes.py", b"@app.route(\"/a/<id>\", methods=[\"GET\", \"POST\"])\ndef a(id):\n    pass\n"),
+    ("requirements/dev.txt", b"pytest==7\n"),
+    ("proto/p.proto", b"package p.v1;\nimport \"common/m.proto\";\nservice S {\n  rpc A (X) returns (Y);\n}\n"),
+    ("bin/run", b"#!/usr/bin/env python3\ndef main():\n    pass\n"),
+    ("bin/tool", b"#!/usr/bin/ruby\nputs 1\n"),
+    ("Gemfile", b"source 'https://rubygems.org'\ngem 'rails'\n"),
+    ("go.mod", b"module example.test/x\n\nrequire example.test/y v1.0.0\n"),
+    ("cmd/main.go", b"package main\n\nfunc main() {}\n"),
+    ("App.csproj", b"<Project><ItemGroup><PackageReference Include=\"A.B\" Version=\"1\" /></ItemGroup></Project>\n"),
+    ("logo.png", b"\x89PNG\x00\x00binary"),
+    ("latin.txt", b"caf\xe9\n"),
+    ("README.md", b"# mini\n"),
+    ("long.py", b"x = 1\n"),
+    ("dup/a.rs", b"fn a() {}\n"),
+    ("dup/a.rs", b"fn b() {}\n"),
+];
+
+#[unconfined]
+fn both_trees(
+    spec: &[(&str, &[u8])],
+    native_src: &mut NativeSource,
+    twin_src: &mut TwinSource,
+) -> (Vec<index::Listed>, Vec<exo_code::Listed>) {
+    let mut native_files = Vec::new();
+    let mut twin_files = Vec::new();
+    for (path, bytes) in spec {
+        native_files.push(index::Listed { path: path.to_string(), oid: native_src.add(bytes) });
+        twin_files.push(exo_code::Listed { path: path.to_string(), oid: twin_src.add(bytes) });
+    }
+    (native_files, twin_files)
 }
 
 #[test]
 #[unconfined]
 #[partial]
 fn differential_pipeline_matches_the_twin() {
-    let files_spec: &[(&str, &[u8])] = &[
-        ("src/main.rs", b"fn main() { helper(); }\nfn helper() {}\n"),
-        ("src/util.rs", b"pub fn round(n: u32) -> u32 { n }\n"),
-        ("Cargo.toml", b"[package]\nname = \"mini\"\nversion = \"0.1.0\"\n"),
-        ("py/app.py", b"def run():\n    return 1\n"),
-        ("bin/run", b"#!/usr/bin/env python3\ndef main():\n    pass\n"),
-        ("logo.png", b"\x89PNG\x00\x00binary"),
-        ("latin.txt", b"caf\xe9\n"),
-        ("README.md", b"# mini\n"),
-    ];
+    for max in [16u64, 64, 4096] {
+        let mut native_src = NativeSource::default();
+        let mut twin_src = TwinSource::default();
+        let (mut native_files, mut twin_files) = both_trees(PIPELINE, &mut native_src, &mut twin_src);
+        // The order of the list must not matter; give each side a different one.
+        native_files.reverse();
+        twin_files.rotate_left(3);
+        let native = update(
+            index::Inputs::default(),
+            &native_files,
+            &mut native_src,
+            &mut index::NoCache,
+            &Options { max_text_bytes: max },
+        );
+        let twin = exo_code::update(
+            exo_code::Inputs::default(),
+            &twin_files,
+            &mut twin_src,
+            &mut exo_code::NoCache,
+            &exo_code::Options { max_text_bytes: max },
+        );
+        indexed_agree(&native, &twin);
+    }
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn differential_incremental_runs_match_the_twin() {
     let mut native_src = NativeSource::default();
     let mut twin_src = TwinSource::default();
-    let mut native_files = Vec::new();
-    let mut twin_files = Vec::new();
-    for (path, bytes) in files_spec {
-        native_files.push(index::Listed { path: path.to_string(), oid: native_src.add(bytes) });
-        twin_files.push(exo_code::Listed { path: path.to_string(), oid: twin_src.add(bytes) });
+    let (native_a, twin_a) = both_trees(&PIPELINE[..12], &mut native_src, &mut twin_src);
+    let (native_b, twin_b) = both_trees(&PIPELINE[6..], &mut native_src, &mut twin_src);
+    let mut native_cache = index::MemCache::default();
+    let mut twin_cache = exo_code::MemCache::default();
+    let small = Options { max_text_bytes: 4096 };
+    let twin_small = exo_code::Options { max_text_bytes: 4096 };
+    let na = update(index::Inputs::default(), &native_a, &mut native_src, &mut native_cache, &small);
+    let ta = exo_code::update(exo_code::Inputs::default(), &twin_a, &mut twin_src, &mut twin_cache, &twin_small);
+    indexed_agree(&na, &ta);
+    // The caches hold the same bytes under the same ids.
+    assert_eq!(native_cache.entries.len(), twin_cache.entries.len());
+    for (n, t) in native_cache.entries.iter().zip(twin_cache.entries.iter()) {
+        assert_eq!(n.0.to_hex(), t.0.to_hex());
+        assert_eq!(n.1, t.1);
     }
-    let native = update(
-        index::Inputs::default(),
-        &native_files,
-        &mut native_src,
-        &mut index::NoCache,
-        &Options { max_text_bytes: 4096 },
-    );
-    let twin = exo_code::update(
-        exo_code::Inputs::default(),
-        &twin_files,
-        &mut twin_src,
-        &mut exo_code::NoCache,
-        &exo_code::Options { max_text_bytes: 4096 },
-    );
-    assert_eq!(native.inputs.files.len(), twin.inputs.files.len());
-    assert_eq!(native.inputs.oids, twin.inputs.oids);
-    assert_eq!(native.run.extracted, twin.run.extracted);
-    assert_eq!(native.run.bytes_read, twin.run.bytes_read);
-    let mut i = 0;
-    while i < native.inputs.files.len() {
-        assert_eq!(native.inputs.files[i].path, twin.inputs.files[i].path);
-        i += 1;
+    assert_eq!(native_cache.bytes(), twin_cache.bytes());
+    // On top of the earlier inputs, and then from the cache alone.
+    let nb = update(na.inputs.copy(), &native_b, &mut native_src, &mut index::NoCache, &small);
+    let tb = exo_code::update(ta.inputs.clone(), &twin_b, &mut twin_src, &mut exo_code::NoCache, &twin_small);
+    indexed_agree(&nb, &tb);
+    let nc = update(index::Inputs::default(), &native_b, &mut native_src, &mut native_cache, &small);
+    let tc = exo_code::update(exo_code::Inputs::default(), &twin_b, &mut twin_src, &mut twin_cache, &twin_small);
+    indexed_agree(&nc, &tc);
+    // A wider limit reads again what a narrow one left out.
+    let wide = Options { max_text_bytes: 1 << 20 };
+    let nd = update(nb.inputs.copy(), &native_b, &mut native_src, &mut index::NoCache, &wide);
+    let td = exo_code::update(tb.inputs.clone(), &twin_b, &mut twin_src, &mut exo_code::NoCache, &exo_code::Options { max_text_bytes: 1 << 20 });
+    indexed_agree(&nd, &td);
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn differential_trouble_and_collisions_match_the_twin() {
+    // Two ids that share their first eight bytes, and a content that cannot be read.
+    let mut a = [7u8; 20];
+    let mut b = [7u8; 20];
+    a[19] = 1;
+    b[19] = 2;
+    let (na, nb) = (exo_git_rt::Oid::from_bytes(&a).unwrap(), exo_git_rt::Oid::from_bytes(&b).unwrap());
+    let (ta, tb) = (exo_git::Oid::from_bytes(&a).unwrap(), exo_git::Oid::from_bytes(&b).unwrap());
+    assert_eq!(blob_id(&na), exo_code::blob_id(&ta));
+    assert_eq!(blob_id(&nb), exo_code::blob_id(&tb));
+    let mut native_src = NativeSource::default();
+    let mut twin = TwinBroken::default();
+    native_src.blobs.push((na, b"fn a() {}\n".to_vec()));
+    native_src.blobs.push((nb, b"fn b() {}\n".to_vec()));
+    twin.source.blobs.push((ta, b"fn a() {}\n".to_vec()));
+    twin.source.blobs.push((tb, b"fn b() {}\n".to_vec()));
+    let (mut native_files, mut twin_files) = both_trees(&PIPELINE[..6], &mut native_src, &mut twin.source);
+    native_src.broken.push(native_files[1].oid);
+    twin.broken.push(twin_files[1].oid);
+    for (path, n, t) in [("1.rs", nb, tb), ("2.rs", na, ta), ("3.rs", nb, tb)] {
+        native_files.push(index::Listed { path: path.to_string(), oid: n });
+        twin_files.push(exo_code::Listed { path: path.to_string(), oid: t });
     }
-    let mut j = 0;
-    while j < native.inputs.metas.len() {
-        assert_eq!(native.inputs.metas[j].size, twin.inputs.metas[j].size);
-        assert!(same_class(native.inputs.metas[j].class, twin.inputs.metas[j].class));
+    // A content no source has.
+    let gone = [9u8; 20];
+    native_files.push(index::Listed { path: "gone.rs".to_string(), oid: exo_git_rt::Oid::from_bytes(&gone).unwrap() });
+    twin_files.push(exo_code::Listed { path: "gone.rs".to_string(), oid: exo_git::Oid::from_bytes(&gone).unwrap() });
+    let native = update(index::Inputs::default(), &native_files, &mut native_src, &mut index::NoCache, &Options::DEFAULT);
+    let twin = exo_code::update(exo_code::Inputs::default(), &twin_files, &mut twin, &mut exo_code::NoCache, &exo_code::Options::DEFAULT);
+    assert!(native.run.id_collisions == 2 && native.run.errors.len() == 4);
+    indexed_agree(&native, &twin);
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn differential_listing_matches_the_twin() {
+    let blob = b"x";
+    let n = exo_git_rt::hash_object(exo_git_rt::Kind::Blob, blob);
+    let t = exo_git::hash_object(exo_git::Kind::Blob, blob);
+    let rows: &[(&[u8], u32)] = &[
+        (b"a.rs", 0o100644),
+        (b"bad\xff.rs", 0o100644),
+        (b"link", 0o120000),
+        (b"vendor/lib", 0o160000),
+        (b"z/\xc3\xa9.py", 0o100755),
+    ];
+    let native = exo_git_rt::TreeListing {
+        entries: rows.iter().map(|(p, m)| exo_git_rt::FileEntry { path: p.to_vec(), mode: *m, oid: n }).collect(),
+        skipped_malformed: 2,
+    };
+    let twin = exo_git::TreeListing {
+        entries: rows.iter().map(|(p, m)| exo_git::FileEntry { path: p.to_vec(), mode: *m, oid: t }).collect(),
+        skipped_malformed: 2,
+    };
+    let a = listing_of(&native);
+    let b = exo_code::listing_of(&twin);
+    assert_eq!(a.files.len(), b.files.len());
+    for (x, y) in a.files.iter().zip(b.files.iter()) {
+        assert_eq!(x.path, y.path);
+        assert_eq!(x.oid.to_hex(), y.oid.to_hex());
+    }
+    assert_eq!(
+        (a.skipped_non_utf8, a.submodules, a.skipped_malformed),
+        (b.skipped_non_utf8, b.submodules, b.skipped_malformed)
+    );
+}
+
+const MANIFEST_PATHS: &[&str] = &[
+    "Cargo.toml",
+    "a/Cargo.toml",
+    "cargo.toml",
+    "package.json",
+    "web/package.json5",
+    "pyproject.toml",
+    "setup.cfg",
+    "go.mod",
+    "go.sum",
+    "pom.xml",
+    "Gemfile",
+    "Gemfile.lock",
+    "App.csproj",
+    ".csproj",
+    "x.gemspec",
+    "requirements.txt",
+    "requirements-dev.txt",
+    "dev-requirements.txt",
+    "dev_requirements.txt",
+    "requirements/base.txt",
+    "a/requirements/base.txt",
+    "requirements/base.in",
+    "notrequirements/base.txt",
+    "requirements",
+    "requirements.txt/x",
+    "",
+    "/",
+    "a/",
+    "txt",
+    ".txt",
+];
+
+#[test]
+#[unconfined]
+#[partial]
+fn differential_manifests_match_the_twin() {
+    for path in MANIFEST_PATHS {
+        assert_eq!(manifest_name(path), exo_syntax::manifest_kind(path), "{path}");
         assert_eq!(
-            lang_name(native.inputs.metas[j].lang),
-            twin_lang_name(twin.inputs.metas[j].lang)
+            ManifestKind::of_path(path).map(|k| k.name()),
+            exo_code::ManifestKind::of_path(path).map(|k| k.name())
         );
-        assert_eq!(native.inputs.facts[j].blob, twin.inputs.facts[j].blob);
-        assert_eq!(native.inputs.facts[j].syms, twin.inputs.facts[j].syms);
-        j += 1;
     }
-    let native_sum = summary(&native.inputs);
-    let twin_sum = exo_code::summary(&twin.inputs);
-    assert_eq!(native_sum.files, twin_sum.files);
-    assert_eq!(native_sum.contents, twin_sum.contents);
-    assert_eq!(native_sum.files_without_language, twin_sum.files_without_language);
-    assert_eq!(native_sum.skipped_binary, twin_sum.skipped_binary);
-    assert_eq!(native_sum.syms, twin_sum.syms);
-    assert_eq!(native_sum.refs, twin_sum.refs);
-    assert_eq!(native_sum.deps, twin_sum.deps);
-    let native_graph = build(&native.inputs).unwrap();
-    let twin_graph = exo_code::build(&twin.inputs).unwrap();
-    assert_eq!(exo_graph::encode(&native_graph), exo_graph::encode(&twin_graph));
+    for path in PATHS {
+        assert_eq!(manifest_name(path), exo_syntax::manifest_kind(path));
+    }
+}
+
+#[unconfined]
+fn repo_facts(
+    name: &str,
+    spec: &[(&str, &[u8])],
+) -> (RepoFacts, exo_code::RepoFacts) {
+    let mut native_src = NativeSource::default();
+    let mut twin_src = TwinSource::default();
+    let (native_files, twin_files) = both_trees(spec, &mut native_src, &mut twin_src);
+    let native = update(index::Inputs::default(), &native_files, &mut native_src, &mut index::NoCache, &Options::DEFAULT);
+    let twin = exo_code::update(exo_code::Inputs::default(), &twin_files, &mut twin_src, &mut exo_code::NoCache, &exo_code::Options::DEFAULT);
+    (RepoFacts::from_inputs(name, &native.inputs), exo_code::RepoFacts::from_inputs(name, &twin.inputs))
+}
+
+#[unconfined]
+fn edge_text(src: &str, dst: &str, kind: &str, name: &str, sp: &str, sl: u32, dp: &str, dl: u32, r: &str, t: u8) -> String {
+    format!("{src} -> {dst} {kind} {name} at {sp}:{sl} to {dp}:{dl} [{r} {t}]")
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn differential_xedges_match_the_twin() {
+    let core: &[(&str, &[u8])] = &[
+        ("Cargo.toml", b"[package]\nname = \"pricing-core\"\nversion = \"0.1.0\"\n"),
+        ("py/pyproject.toml", b"[project]\nname = \"Acme_Pricing\"\nversion = \"0.1.0\"\n"),
+        ("proto/pricing.proto", b"syntax = \"proto3\";\npackage pricing;\nservice Pricing {\n  rpc Quote (A) returns (B);\n}\n"),
+        ("proto/money.proto", b"syntax = \"proto3\";\nmessage Money { int64 cents = 1; }\n"),
+        ("api/users.py", b"@app.route(\"/v1/users/<id>\")\ndef user(id):\n    pass\n"),
+    ];
+    let web: &[(&str, &[u8])] = &[
+        ("Cargo.toml", b"[package]\nname = \"web\"\n\n[dependencies]\npricing_core = \"0.1\"\n"),
+        ("requirements.txt", b"acme.pricing==1\n"),
+        ("api/gw.proto", b"syntax = \"proto3\";\nimport \"proto/pricing.proto\";\nimport \"money.proto\";\n"),
+        ("client.go", b"package main\n\nfunc q(cc Conn) error {\n\treturn cc.Invoke(ctx, \"/pricing.Pricing/Quote\", in, out)\n}\n"),
+        ("app.js", b"fetch('/v1/users/' + id);\nfetch(`/v1/users/${id}`);\n"),
+    ];
+    let names = ["example.test/core", "example.test/web", "example.test/a"];
+    let (n0, t0) = repo_facts(names[0], core);
+    let (n1, t1) = repo_facts(names[1], web);
+    let (n2, t2) = repo_facts(names[2], &PIPELINE[..]);
+    let native = derive_xedges(&[n1.clone(), n2.clone(), n0.clone()]);
+    let twin = exo_code::derive_xedges(&[t1.clone(), t2.clone(), t0.clone()]);
+    // Every kind of edge is reached.
+    for kind in ["package", "schema", "route"] {
+        assert!(twin.iter().any(|e| e.kind == kind), "{kind}");
+    }
+    edges_agree(&native, &twin);
+    // What each repository contributes, through the edges a repository gets alone with
+    // a mirror of itself under another name.
+    for (n, t) in [(&n0, &t0), (&n1, &t1), (&n2, &t2)] {
+        let mut nm = n.clone();
+        nm.name = String::from("mirror");
+        let mut tm = t.clone();
+        tm.name = String::from("mirror");
+        edges_agree(&derive_xedges(&[n.clone(), nm]), &exo_code::derive_xedges(&[t.clone(), tm]));
+    }
+}
+
+#[unconfined]
+fn edges_agree(native: &[XEdge], twin: &[exo_code::XEdge]) {
+    assert_eq!(native.len(), twin.len());
+    for (x, y) in native.iter().zip(twin.iter()) {
+        assert_eq!(
+            edge_text(&x.src, &x.dst, x.kind, &x.name, &x.src_path, x.src_line, &x.dst_path, x.dst_line, x.resolver, x.tier),
+            edge_text(&y.src, &y.dst, y.kind, &y.name, &y.src_path, y.src_line, &y.dst_path, y.dst_line, y.resolver, y.tier)
+        );
+    }
 }

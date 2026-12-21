@@ -27,7 +27,7 @@
 //! which is what the extractor gives. The encoding is canonical: bytes that decode
 //! encode to themselves.
 
-use exo_graph::{ApiFact, DepFact, RefFact, SymFact};
+use exo_graph_rt::facts::{ApiFact, DepFact, RefFact, SymFact};
 
 use crate::detect::{Lang, ManifestKind};
 use crate::record::{BlobMeta, Parse, Record, TextClass};
@@ -365,59 +365,6 @@ pub fn encode_record(key: &str, record: &Record) -> Vec<u8>
     out
 }
 
-/// Rows read before they are handed to `exo_graph`. Dropping these is total;
-/// dropping the dialect rows is not, so the reader loops stay `#[total]` and
-/// `decode_record` converts them.
-#[derive(Drop, Clone)]
-struct SymRow {
-    local_id: u32,
-    parent: Option<u32>,
-    kind: String,
-    name: String,
-    qname: String,
-    start_line: u32,
-    end_line: u32,
-    start_byte: u32,
-    end_byte: u32,
-    signature: Option<String>,
-    doc_start: Option<u32>,
-    doc_end: Option<u32>,
-}
-
-#[derive(Drop, Clone)]
-struct RefRow {
-    local_id: u32,
-    kind: String,
-    name: String,
-    enclosing: Option<u32>,
-    line: u32,
-    start_byte: u32,
-    end_byte: u32,
-}
-
-#[derive(Drop, Clone)]
-struct DepRow {
-    local_id: u32,
-    ecosystem: String,
-    role: String,
-    package: String,
-    version: Option<String>,
-    scope: Option<String>,
-    line: Option<u32>,
-}
-
-#[derive(Drop, Clone)]
-struct ApiRow {
-    local_id: u32,
-    kind: String,
-    role: String,
-    name: String,
-    method: Option<String>,
-    source: String,
-    sym: Option<u32>,
-    line: Option<u32>,
-}
-
 #[derive(Drop, Clone, Copy)]
 struct Reader<'a> {
     bytes: &'a [u8],
@@ -679,7 +626,7 @@ impl<'a> Reader<'a> {
     // remaining payload is the loop measure and a false count ends at the end.
 
     #[total]
-    fn syms(&mut self) -> Result<Vec<SymRow>, CacheError>
+    fn syms(&mut self) -> Result<Vec<SymFact>, CacheError>
         ensures stay { self.new.bytes ≡ self.old.bytes }
         ensures ok {
             (rows : _) → result ≡ Ok rows → length rows ≤ length self.old.bytes.now
@@ -687,7 +634,7 @@ impl<'a> Reader<'a> {
     {
         let dense = self.flag()?;
         let count = self.varint()?;
-        let mut syms: Vec<SymRow> = Vec::new();
+        let mut syms: Vec<SymFact> = Vec::new();
         let mut i: u64 = 0;
         while i < count {
             let local_id = self.local_id(dense, i)?;
@@ -702,7 +649,7 @@ impl<'a> Reader<'a> {
             let signature = self.opt_text()?;
             let doc_start = self.opt_u32()?;
             let doc_end = self.opt_u32()?;
-            syms.push(SymRow {
+            syms.push(SymFact {
                 local_id,
                 parent,
                 kind,
@@ -718,14 +665,14 @@ impl<'a> Reader<'a> {
             });
             i += 1;
         }
-        if !dense && sym_rows_dense(&syms) {
+        if !dense && syms_dense(&syms) {
             return Err(CacheError::Value);
         }
         Ok(syms)
     }
 
     #[total]
-    fn refs(&mut self) -> Result<Vec<RefRow>, CacheError>
+    fn refs(&mut self) -> Result<Vec<RefFact>, CacheError>
         ensures stay { self.new.bytes ≡ self.old.bytes }
         ensures ok {
             (rows : _) → result ≡ Ok rows → length rows ≤ length self.old.bytes.now
@@ -733,7 +680,7 @@ impl<'a> Reader<'a> {
     {
         let dense = self.flag()?;
         let count = self.varint()?;
-        let mut refs: Vec<RefRow> = Vec::new();
+        let mut refs: Vec<RefFact> = Vec::new();
         let mut i: u64 = 0;
         while i < count {
             let local_id = self.local_id(dense, i)?;
@@ -743,17 +690,17 @@ impl<'a> Reader<'a> {
             let line = self.u32()?;
             let start_byte = self.u32()?;
             let end_byte = self.u32()?;
-            refs.push(RefRow { local_id, kind, name, enclosing, line, start_byte, end_byte });
+            refs.push(RefFact { local_id, kind, name, enclosing, line, start_byte, end_byte });
             i += 1;
         }
-        if !dense && ref_rows_dense(&refs) {
+        if !dense && refs_dense(&refs) {
             return Err(CacheError::Value);
         }
         Ok(refs)
     }
 
     #[total]
-    fn deps(&mut self) -> Result<Vec<DepRow>, CacheError>
+    fn deps(&mut self) -> Result<Vec<DepFact>, CacheError>
         ensures stay { self.new.bytes ≡ self.old.bytes }
         ensures ok {
             (rows : _) → result ≡ Ok rows → length rows ≤ length self.old.bytes.now
@@ -761,7 +708,7 @@ impl<'a> Reader<'a> {
     {
         let dense = self.flag()?;
         let count = self.varint()?;
-        let mut deps: Vec<DepRow> = Vec::new();
+        let mut deps: Vec<DepFact> = Vec::new();
         let mut i: u64 = 0;
         while i < count {
             let local_id = self.local_id(dense, i)?;
@@ -771,17 +718,17 @@ impl<'a> Reader<'a> {
             let version = self.opt_text()?;
             let scope = self.opt_text()?;
             let line = self.opt_u32()?;
-            deps.push(DepRow { local_id, ecosystem, role, package, version, scope, line });
+            deps.push(DepFact { local_id, ecosystem, role, package, version, scope, line });
             i += 1;
         }
-        if !dense && dep_rows_dense(&deps) {
+        if !dense && deps_dense(&deps) {
             return Err(CacheError::Value);
         }
         Ok(deps)
     }
 
     #[total]
-    fn apis(&mut self) -> Result<Vec<ApiRow>, CacheError>
+    fn apis(&mut self) -> Result<Vec<ApiFact>, CacheError>
         ensures stay { self.new.bytes ≡ self.old.bytes }
         ensures ok {
             (rows : _) → result ≡ Ok rows → length rows ≤ length self.old.bytes.now
@@ -789,7 +736,7 @@ impl<'a> Reader<'a> {
     {
         let dense = self.flag()?;
         let count = self.varint()?;
-        let mut apis: Vec<ApiRow> = Vec::new();
+        let mut apis: Vec<ApiFact> = Vec::new();
         let mut i: u64 = 0;
         while i < count {
             let local_id = self.local_id(dense, i)?;
@@ -800,156 +747,14 @@ impl<'a> Reader<'a> {
             let source = self.text()?;
             let sym = self.link()?;
             let line = self.opt_u32()?;
-            apis.push(ApiRow { local_id, kind, role, name, method, source, sym, line });
+            apis.push(ApiFact { local_id, kind, role, name, method, source, sym, line });
             i += 1;
         }
-        if !dense && api_rows_dense(&apis) {
+        if !dense && apis_dense(&apis) {
             return Err(CacheError::Value);
         }
         Ok(apis)
     }
-}
-
-#[total]
-fn sym_rows_dense(syms: &[SymRow]) -> bool {
-    let mut i = 0;
-    while i < syms.len() {
-        if syms[i].local_id as usize != i {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
-#[total]
-fn ref_rows_dense(refs: &[RefRow]) -> bool {
-    let mut i = 0;
-    while i < refs.len() {
-        if refs[i].local_id as usize != i {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
-#[total]
-fn dep_rows_dense(deps: &[DepRow]) -> bool {
-    let mut i = 0;
-    while i < deps.len() {
-        if deps[i].local_id as usize != i {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
-#[total]
-fn api_rows_dense(apis: &[ApiRow]) -> bool {
-    let mut i = 0;
-    while i < apis.len() {
-        if apis[i].local_id as usize != i {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
-#[unconfined]
-fn sym_facts(rows: Vec<SymRow>) -> Vec<SymFact>
-    ensures { length result ≡ length rows }
-{
-    let mut syms = Vec::new();
-    let mut i = 0;
-    while i < rows.len() {
-        let row = &rows[i];
-        syms.push(SymFact {
-            local_id: row.local_id,
-            parent: row.parent,
-            kind: row.kind.clone(),
-            name: row.name.clone(),
-            qname: row.qname.clone(),
-            start_line: row.start_line,
-            end_line: row.end_line,
-            start_byte: row.start_byte,
-            end_byte: row.end_byte,
-            signature: row.signature.clone(),
-            doc_start: row.doc_start,
-            doc_end: row.doc_end,
-        });
-        i += 1;
-    }
-    syms
-}
-
-#[unconfined]
-fn ref_facts(rows: Vec<RefRow>) -> Vec<RefFact>
-    ensures { length result ≡ length rows }
-{
-    let mut refs = Vec::new();
-    let mut i = 0;
-    while i < rows.len() {
-        let row = &rows[i];
-        refs.push(RefFact {
-            local_id: row.local_id,
-            kind: row.kind.clone(),
-            name: row.name.clone(),
-            enclosing: row.enclosing,
-            line: row.line,
-            start_byte: row.start_byte,
-            end_byte: row.end_byte,
-        });
-        i += 1;
-    }
-    refs
-}
-
-#[unconfined]
-fn dep_facts(rows: Vec<DepRow>) -> Vec<DepFact>
-    ensures { length result ≡ length rows }
-{
-    let mut deps = Vec::new();
-    let mut i = 0;
-    while i < rows.len() {
-        let row = &rows[i];
-        deps.push(DepFact {
-            local_id: row.local_id,
-            ecosystem: row.ecosystem.clone(),
-            role: row.role.clone(),
-            package: row.package.clone(),
-            version: row.version.clone(),
-            scope: row.scope.clone(),
-            line: row.line,
-        });
-        i += 1;
-    }
-    deps
-}
-
-#[unconfined]
-fn api_facts(rows: Vec<ApiRow>) -> Vec<ApiFact>
-    ensures { length result ≡ length rows }
-{
-    let mut apis = Vec::new();
-    let mut i = 0;
-    while i < rows.len() {
-        let row = &rows[i];
-        apis.push(ApiFact {
-            local_id: row.local_id,
-            kind: row.kind.clone(),
-            role: row.role.clone(),
-            name: row.name.clone(),
-            method: row.method.clone(),
-            source: row.source.clone(),
-            sym: row.sym,
-            line: row.line,
-        });
-        i += 1;
-    }
-    apis
 }
 
 #[total]
@@ -983,8 +788,8 @@ fn le_u64(bytes: &[u8], at: usize) -> Option<u64> {
 /// The key and the record that `bytes` hold, or why they hold none. The caller
 /// compares the key with the id it asked for. Bounded: the reader never walks past
 /// the input, a successful key is at most 64 ASCII bytes, and each row list is no
-/// longer than the input. Unconfined because dropping the `exo_graph` rows may do IO.
-#[unconfined]
+/// longer than the input.
+#[total]
 pub fn decode_record(bytes: &[u8]) -> Result<(String, Record), CacheError>
     ensures short {
         length bytes.now < specs.header_len → result ≡ Err types.codec-CacheError.Length
@@ -1036,10 +841,10 @@ pub fn decode_record(bytes: &[u8]) -> Result<(String, Record), CacheError>
     let manifest = reader.manifest()?;
     let parse = reader.parse()?;
     let manifest_read = reader.flag()?;
-    let syms = sym_facts(reader.syms()?);
-    let refs = ref_facts(reader.refs()?);
-    let deps = dep_facts(reader.deps()?);
-    let apis = api_facts(reader.apis()?);
+    let syms = reader.syms()?;
+    let refs = reader.refs()?;
+    let deps = reader.deps()?;
+    let apis = reader.apis()?;
     if reader.at != payload.len() {
         return Err(CacheError::Truncated);
     }

@@ -1,14 +1,12 @@
 //! The git edge: a repository path and a revision to the inputs of the graph. All
-//! reading of objects goes through `exo_git`; nothing is ever written to a repository.
+//! reading of objects goes through `exo_git_rt`; nothing is ever written to a repository.
 //!
-//! This module is in the Rust dialect because `Oid` and `exo_git::Error` derive the
-//! dialect's comparisons.
-
-#![dialect(Rust)]
+//! `listing_of` is total. The rest opens and reads a repository, so it is `#[unconfined]`
+//! and `#[partial]`.
 
 use std::path::Path;
 
-use exo_git::{MODE_GITLINK, Oid, Repo, TreeListing};
+use exo_git_rt::{MODE_GITLINK, Oid, Repo, TreeListing};
 
 use crate::index::{BlobSource, Indexed, Inputs, Listed, NoCache, RecordCache, update};
 use crate::record::Options;
@@ -18,11 +16,11 @@ use crate::store::CacheDir;
 /// could not be read. Trouble with single files is in the report instead.
 #[derive(Drop, Clone, PartialEq, Eq)]
 pub enum Error {
-    Git(exo_git::Error),
+    Git(exo_git_rt::Error),
 }
 
 impl std::fmt::Display for Error {
-    #[unconfined]
+    #[partial]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Error::Git(error) => error.fmt(f),
@@ -46,7 +44,7 @@ pub struct Listing {
 
 /// Pure: the files of a tree listing whose paths are text and that are not submodules.
 /// Symbolic links stay: their content is the target's path, as in the reference.
-#[unconfined]
+#[total]
 pub fn listing_of(tree: &TreeListing) -> Listing {
     let mut out = Listing {
         files: Vec::with_capacity(tree.entries.len()),
@@ -58,13 +56,13 @@ pub fn listing_of(tree: &TreeListing) -> Listing {
     while i < tree.entries.len() {
         let entry = &tree.entries[i];
         if entry.mode == MODE_GITLINK {
-            out.submodules += 1;
+            out.submodules = out.submodules.saturating_add(1);
             i += 1;
             continue;
         }
         match core::str::from_utf8(&entry.path) {
             Ok(path) => out.files.push(Listed { path: String::from(path), oid: entry.oid }),
-            Err(_) => out.skipped_non_utf8 += 1,
+            Err(_) => out.skipped_non_utf8 = out.skipped_non_utf8.saturating_add(1),
         }
         i += 1;
     }
@@ -78,6 +76,7 @@ struct RepoSource<'a> {
 
 impl<'a> BlobSource for RepoSource<'a> {
     #[unconfined]
+    #[partial]
     fn size(&mut self, oid: &Oid) -> Result<u64, String> {
         match self.repo.blob_size(oid) {
             Ok(size) => Ok(size),
@@ -86,6 +85,7 @@ impl<'a> BlobSource for RepoSource<'a> {
     }
 
     #[unconfined]
+    #[partial]
     fn read(&mut self, oid: &Oid) -> Result<Vec<u8>, String> {
         match self.repo.blob(oid) {
             Ok(bytes) => Ok(bytes),
@@ -95,7 +95,7 @@ impl<'a> BlobSource for RepoSource<'a> {
 }
 
 /// One commit, indexed.
-#[derive(Drop, Clone, PartialEq, Eq)]
+#[derive(Drop)]
 pub struct RepoIndex {
     pub commit: Oid,
     pub skipped_non_utf8: u64,
@@ -106,6 +106,7 @@ pub struct RepoIndex {
 
 /// Indexes `commit` of an open repository on top of `previous` (see [`update`]).
 #[unconfined]
+#[partial]
 pub fn index_commit<C: RecordCache + Drop>(
     repo: &mut Repo,
     commit: &Oid,
@@ -134,6 +135,7 @@ pub fn index_commit<C: RecordCache + Drop>(
 /// indexes it on top of `previous`, with the facts cache under `cache_dir` when one is
 /// given.
 #[unconfined]
+#[partial]
 pub fn update_repo(
     previous: Inputs,
     path: &Path,
@@ -160,6 +162,7 @@ pub fn update_repo(
 
 /// [`update_repo`] from nothing: the first index of a commit.
 #[unconfined]
+#[partial]
 pub fn index_repo(
     path: &Path,
     rev: &str,

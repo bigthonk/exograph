@@ -1,0 +1,573 @@
+//! The edges between repositories (`xedge.rt` says what each kind means): the
+//! reference's `links`, as a pure function of every repository's `RepoFacts`.
+//!
+//! An edge never points at the repository it starts in. A consumer that itself provides
+//! what it uses (the same route, the same rpc, the imported file) is taken to be using
+//! its own, and gets no edge.
+//!
+//! The reference keys its rows by catalog row ids and keeps, for each key, the first
+//! value found; repository names stand in for the ids here, which changes no row (one
+//! name, one id) and no value (the first found does not depend on the key's order).
+//!
+//! Maps are sorted vectors: the twin's `BTreeMap` and `BTreeSet` are not used here.
+//!
+//! This module is in the Rust dialect, and `derive` is unconfined, because it calls
+//! `exo_syntax`'s route helpers (`grpc_method`, `normalized_route`, `route_is_specific`,
+//! `routes_match`), whose crate root is a `.rs` file. It moves to plain Rattle when
+//! `exo_syntax_rt` lands.
+
+#![dialect(Rust)]
+
+use crate::xedge::{ROUTE_PROVIDER_CAP, RepoFacts, XEdge, package_key, segments};
+
+#[derive(Drop, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Key {
+    src: String,
+    dst: String,
+    kind: &'static str,
+    name: String,
+    src_path: String,
+    src_line: u32,
+}
+
+#[derive(Drop, Clone)]
+struct Value {
+    dst_path: String,
+    dst_line: u32,
+    resolver: &'static str,
+    tier: u8,
+}
+
+#[derive(Drop, Clone)]
+struct Row {
+    key: Key,
+    value: Value,
+}
+
+/// Keeps the first value found for a key.
+fn put(rows: &mut Vec<Row>, key: Key, value: Value) {
+    let mut i = 0;
+    while i < rows.len() {
+        if rows[i].key == key {
+            return;
+        }
+        i += 1;
+    }
+    rows.push(Row { key, value });
+}
+
+fn sort_rows(rows: &mut Vec<Row>) {
+    let mut i = 1;
+    while i < rows.len() {
+        let mut j = i;
+        while j > 0 {
+            if rows[j - 1].key <= rows[j].key {
+                break;
+            }
+            let tmp = rows[j - 1].clone();
+            rows[j - 1] = rows[j].clone();
+            rows[j] = tmp;
+            j -= 1;
+        }
+        i += 1;
+    }
+}
+
+/// A provided route: (repository index, name, path, line).
+type Provider = (usize, String, String, u32);
+
+fn sort_providers(matches: &mut Vec<Provider>) {
+    let mut i = 1;
+    while i < matches.len() {
+        let mut j = i;
+        while j > 0 {
+            if matches[j - 1] <= matches[j] {
+                break;
+            }
+            let tmp = matches[j - 1].clone();
+            matches[j - 1] = matches[j].clone();
+            matches[j] = tmp;
+            j -= 1;
+        }
+        i += 1;
+    }
+}
+
+fn contains_usize(items: &[usize], want: usize) -> bool {
+    let mut i = 0;
+    while i < items.len() {
+        if items[i] == want {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn sort_repos<'a>(repos: &'a [RepoFacts]) -> Vec<&'a RepoFacts> {
+    let mut sorted: Vec<&RepoFacts> = Vec::with_capacity(repos.len());
+    let mut i = 0;
+    while i < repos.len() {
+        sorted.push(&repos[i]);
+        i += 1;
+    }
+    let mut n = 1;
+    while n < sorted.len() {
+        let mut j = n;
+        while j > 0 {
+            if sorted[j - 1].name <= sorted[j].name {
+                break;
+            }
+            let tmp = sorted[j - 1];
+            sorted[j - 1] = sorted[j];
+            sorted[j] = tmp;
+            j -= 1;
+        }
+        n += 1;
+    }
+    sorted
+}
+
+/// The edges between `repos`, in the order the reference's `links` reads them: by
+/// source and destination repository, kind, name, source path and line.
+#[unconfined]
+pub fn derive(repos: &[RepoFacts]) -> Vec<XEdge> {
+    // Repository-id order, whatever order the caller found them in: it decides which
+    // providers a capped route keeps.
+    let repos = sort_repos(repos);
+    let mut rows: Vec<Row> = Vec::new();
+
+    // ---- package ----
+    // provided: (ecosystem, package_key) -> list of (index, package, path, line)
+    let mut provided: Vec<((String, String), Vec<(usize, String, String, u32)>)> = Vec::new();
+    let mut index = 0;
+    while index < repos.len() {
+        let repo = repos[index];
+        let mut d = 0;
+        while d < repo.deps.len() {
+            let (ecosystem, package, role, path, line) = &repo.deps[d];
+            if role == "provides" {
+                let key = (ecosystem.clone(), package_key(ecosystem, package));
+                let mut found = false;
+                let mut p = 0;
+                while p < provided.len() {
+                    if provided[p].0 == key {
+                        provided[p].1.push((index, package.clone(), path.clone(), *line));
+                        found = true;
+                        break;
+                    }
+                    p += 1;
+                }
+                if !found {
+                    let mut list = Vec::new();
+                    list.push((index, package.clone(), path.clone(), *line));
+                    provided.push((key, list));
+                }
+            }
+            d += 1;
+        }
+        index += 1;
+    }
+    let mut index = 0;
+    while index < repos.len() {
+        let repo = repos[index];
+        let mut d = 0;
+        while d < repo.deps.len() {
+            let (ecosystem, package, role, path, line) = &repo.deps[d];
+            if role != "requires" {
+                d += 1;
+                continue;
+            }
+            let key = (ecosystem.clone(), package_key(ecosystem, package));
+            let mut providers: Option<&Vec<(usize, String, String, u32)>> = None;
+            let mut p = 0;
+            while p < provided.len() {
+                if provided[p].0 == key {
+                    providers = Some(&provided[p].1);
+                    break;
+                }
+                p += 1;
+            }
+            let Some(providers) = providers else {
+                d += 1;
+                continue;
+            };
+            // A workspace that provides the package itself depends on its own copy.
+            let mut own = false;
+            let mut q = 0;
+            while q < providers.len() {
+                if providers[q].0 == index {
+                    own = true;
+                }
+                q += 1;
+            }
+            if own {
+                d += 1;
+                continue;
+            }
+            let mut q = 0;
+            while q < providers.len() {
+                let (provider, name, dst_path, dst_line) = &providers[q];
+                put(
+                    &mut rows,
+                    Key {
+                        src: repo.name.clone(),
+                        dst: repos[*provider].name.clone(),
+                        kind: "package",
+                        name: name.clone(),
+                        src_path: path.clone(),
+                        src_line: *line,
+                    },
+                    Value {
+                        dst_path: dst_path.clone(),
+                        dst_line: *dst_line,
+                        resolver: "manifest",
+                        tier: 1,
+                    },
+                );
+                q += 1;
+            }
+            d += 1;
+        }
+        index += 1;
+    }
+
+    // ---- schema: gRPC method literals, and routes ----
+    let mut rpcs: Vec<(String, Vec<(usize, String, u32)>)> = Vec::new();
+    // Provided routes by number of segments, then by first segment (`{}` for a parameter).
+    let mut routes: Vec<((usize, String), Vec<Provider>)> = Vec::new();
+    let mut index = 0;
+    while index < repos.len() {
+        let repo = repos[index];
+        let mut a = 0;
+        while a < repo.apis.len() {
+            let (kind, name, path, line) = &repo.apis[a];
+            if kind == "rpc" {
+                let mut found = false;
+                let mut p = 0;
+                while p < rpcs.len() {
+                    if rpcs[p].0 == *name {
+                        rpcs[p].1.push((index, path.clone(), *line));
+                        found = true;
+                        break;
+                    }
+                    p += 1;
+                }
+                if !found {
+                    let mut list = Vec::new();
+                    list.push((index, path.clone(), *line));
+                    rpcs.push((name.clone(), list));
+                }
+            } else if kind == "route" {
+                let parts = segments(name);
+                let first = match parts.get(1) {
+                    Some(first) => (*first).to_string(),
+                    None => String::new(),
+                };
+                let key = (parts.len(), first);
+                let entry = (index, name.clone(), path.clone(), *line);
+                let mut found = false;
+                let mut p = 0;
+                while p < routes.len() {
+                    if routes[p].0 == key {
+                        routes[p].1.push(entry.clone());
+                        found = true;
+                        break;
+                    }
+                    p += 1;
+                }
+                if !found {
+                    let mut list = Vec::new();
+                    list.push(entry);
+                    routes.push((key, list));
+                }
+            }
+            a += 1;
+        }
+        index += 1;
+    }
+    let mut index = 0;
+    while index < repos.len() {
+        let repo = repos[index];
+        let mut c = 0;
+        while c < repo.client_urls.len() {
+            let (literal, path, line) = &repo.client_urls[c];
+            if exo_syntax::grpc_method(literal) {
+                let method = match literal.strip_prefix('/') {
+                    Some(method) => method,
+                    None => {
+                        c += 1;
+                        continue;
+                    }
+                };
+                let mut providers: Option<&Vec<(usize, String, u32)>> = None;
+                let mut p = 0;
+                while p < rpcs.len() {
+                    if rpcs[p].0 == method {
+                        providers = Some(&rpcs[p].1);
+                        break;
+                    }
+                    p += 1;
+                }
+                let Some(providers) = providers else {
+                    c += 1;
+                    continue;
+                };
+                let mut own = false;
+                let mut q = 0;
+                while q < providers.len() {
+                    if providers[q].0 == index {
+                        own = true;
+                    }
+                    q += 1;
+                }
+                if own {
+                    c += 1;
+                    continue;
+                }
+                let mut q = 0;
+                while q < providers.len() {
+                    let (provider, dst_path, dst_line) = &providers[q];
+                    put(
+                        &mut rows,
+                        Key {
+                            src: repo.name.clone(),
+                            dst: repos[*provider].name.clone(),
+                            kind: "schema",
+                            name: method.to_string(),
+                            src_path: path.clone(),
+                            src_line: *line,
+                        },
+                        Value {
+                            dst_path: dst_path.clone(),
+                            dst_line: *dst_line,
+                            resolver: "proto",
+                            tier: 2,
+                        },
+                    );
+                    q += 1;
+                }
+                c += 1;
+                continue;
+            }
+            let Some(route) = exo_syntax::normalized_route(literal) else {
+                c += 1;
+                continue;
+            };
+            if !exo_syntax::route_is_specific(&route) {
+                c += 1;
+                continue;
+            }
+            let parts = segments(&route);
+            let count = parts.len();
+            let first = match parts.get(1) {
+                Some(first) => *first,
+                None => "",
+            };
+            // Routes whose first segment is the same, or a parameter on either side.
+            let mut matches: Vec<Provider> = Vec::new();
+            if first == "{}" {
+                let mut r = 0;
+                while r < routes.len() {
+                    if routes[r].0.0 == count {
+                        let mut p = 0;
+                        while p < routes[r].1.len() {
+                            let provider = &routes[r].1[p];
+                            if exo_syntax::routes_match(&provider.1, &route) {
+                                matches.push(provider.clone());
+                            }
+                            p += 1;
+                        }
+                    }
+                    r += 1;
+                }
+            } else {
+                let keys = [(count, first.to_string()), (count, String::from("{}"))];
+                let mut k = 0;
+                while k < 2 {
+                    let mut r = 0;
+                    while r < routes.len() {
+                        if routes[r].0 == keys[k] {
+                            let mut p = 0;
+                            while p < routes[r].1.len() {
+                                let provider = &routes[r].1[p];
+                                if exo_syntax::routes_match(&provider.1, &route) {
+                                    matches.push(provider.clone());
+                                }
+                                p += 1;
+                            }
+                        }
+                        r += 1;
+                    }
+                    k += 1;
+                }
+            }
+            let mut own = false;
+            let mut m = 0;
+            while m < matches.len() {
+                if matches[m].0 == index {
+                    own = true;
+                }
+                m += 1;
+            }
+            if own {
+                c += 1;
+                continue;
+            }
+            // Providers in repository-id order (the order of `repos`), then file order.
+            sort_providers(&mut matches);
+            let mut allowed: Vec<usize> = Vec::new();
+            let mut m = 0;
+            while m < matches.len() {
+                if allowed.len() >= ROUTE_PROVIDER_CAP && !contains_usize(&allowed, matches[m].0) {
+                    break;
+                }
+                if !contains_usize(&allowed, matches[m].0) {
+                    allowed.push(matches[m].0);
+                }
+                m += 1;
+            }
+            let mut m = 0;
+            while m < matches.len() {
+                let (provider, name, dst_path, dst_line) = &matches[m];
+                if contains_usize(&allowed, *provider) {
+                    put(
+                        &mut rows,
+                        Key {
+                            src: repo.name.clone(),
+                            dst: repos[*provider].name.clone(),
+                            kind: "route",
+                            name: name.clone(),
+                            src_path: path.clone(),
+                            src_line: *line,
+                        },
+                        Value {
+                            dst_path: dst_path.clone(),
+                            dst_line: *dst_line,
+                            resolver: "route-literal",
+                            tier: 4,
+                        },
+                    );
+                }
+                m += 1;
+            }
+            c += 1;
+        }
+        index += 1;
+    }
+
+    // ---- schema: proto imports ----
+    let mut index = 0;
+    while index < repos.len() {
+        let repo = repos[index];
+        let mut im = 0;
+        while im < repo.proto_imports.len() {
+            let (import, path, line) = &repo.proto_imports[im];
+            let mut suffix = String::with_capacity(import.len() + 1);
+            suffix.push('/');
+            suffix.push_str(import);
+            // The repository has the imported file itself: a local import.
+            let mut local = false;
+            let mut f = 0;
+            while f < repo.proto_files.len() {
+                let file = &repo.proto_files[f];
+                if file == import || file.ends_with(&suffix) {
+                    local = true;
+                }
+                f += 1;
+            }
+            if local {
+                im += 1;
+                continue;
+            }
+            let mut provider = 0;
+            while provider < repos.len() {
+                if provider == index {
+                    provider += 1;
+                    continue;
+                }
+                let other = repos[provider];
+                let mut f = 0;
+                while f < other.proto_files.len() {
+                    let file = &other.proto_files[f];
+                    if !(file == import || file.ends_with(&suffix)) {
+                        f += 1;
+                        continue;
+                    }
+                    // One edge per service the file declares; the file itself when it
+                    // declares none (messages only).
+                    let mut services: Vec<(String, u32)> = Vec::new();
+                    let mut a = 0;
+                    while a < other.apis.len() {
+                        let (kind, name, api_path, api_line) = &other.apis[a];
+                        if kind == "rpc" && api_path == file {
+                            if let Some((service, _)) = name.split_once('/') {
+                                let mut known = false;
+                                let mut s = 0;
+                                while s < services.len() {
+                                    if services[s].0 == service {
+                                        known = true;
+                                    }
+                                    s += 1;
+                                }
+                                if !known {
+                                    services.push((service.to_string(), *api_line));
+                                }
+                            }
+                        }
+                        a += 1;
+                    }
+                    if services.is_empty() {
+                        services.push((import.clone(), 0));
+                    }
+                    let mut s = 0;
+                    while s < services.len() {
+                        put(
+                            &mut rows,
+                            Key {
+                                src: repo.name.clone(),
+                                dst: other.name.clone(),
+                                kind: "schema",
+                                name: services[s].0.clone(),
+                                src_path: path.clone(),
+                                src_line: *line,
+                            },
+                            Value {
+                                dst_path: file.clone(),
+                                dst_line: services[s].1,
+                                resolver: "proto",
+                                tier: 2,
+                            },
+                        );
+                        s += 1;
+                    }
+                    f += 1;
+                }
+                provider += 1;
+            }
+            im += 1;
+        }
+        index += 1;
+    }
+
+    sort_rows(&mut rows);
+    let mut out: Vec<XEdge> = Vec::with_capacity(rows.len());
+    let mut i = 0;
+    while i < rows.len() {
+        let row = &rows[i];
+        out.push(XEdge {
+            src: row.key.src.clone(),
+            dst: row.key.dst.clone(),
+            kind: row.key.kind,
+            name: row.key.name.clone(),
+            src_path: row.key.src_path.clone(),
+            src_line: row.key.src_line,
+            dst_path: row.value.dst_path.clone(),
+            dst_line: row.value.dst_line,
+            resolver: row.value.resolver,
+            tier: row.value.tier,
+        });
+        i += 1;
+    }
+    out
+}

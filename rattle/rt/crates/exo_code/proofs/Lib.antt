@@ -71,19 +71,19 @@ codec-decode_record-returns-clause-rows known k r ok =
   let flag_bytes : known.borrow-flag.new.bytes ≡ payload =
       known.flag-manifest_read.ensures.stay ∙ parse_bytes in
   let syms_bytes : known.borrow-syms.new.bytes ≡ payload =
-      known.syms.ensures.stay ∙ flag_bytes in
+      known.syms-syms.ensures.stay ∙ flag_bytes in
   let refs_bytes : known.borrow-refs.new.bytes ≡ payload =
-      known.refs.ensures.stay ∙ syms_bytes in
+      known.refs-refs.ensures.stay ∙ syms_bytes in
   let deps_bytes : known.borrow-deps.new.bytes ≡ payload =
-      known.deps.ensures.stay ∙ refs_bytes in
+      known.deps-deps.ensures.stay ∙ refs_bytes in
   let syms_le : length known.in_ok-syms.field-0 ≤ length known.borrow-flag.new.bytes.now =
-      known.syms.ensures.ok known.in_ok-syms.field-0 known.in_ok-syms.is in
+      known.syms-syms.ensures.ok known.in_ok-syms.field-0 known.in_ok-syms.is in
   let refs_le : length known.in_ok-refs.field-0 ≤ length known.borrow-syms.new.bytes.now =
-      known.refs.ensures.ok known.in_ok-refs.field-0 known.in_ok-refs.is in
+      known.refs-refs.ensures.ok known.in_ok-refs.field-0 known.in_ok-refs.is in
   let deps_le : length known.in_ok-deps.field-0 ≤ length known.borrow-refs.new.bytes.now =
-      known.deps.ensures.ok known.in_ok-deps.field-0 known.in_ok-deps.is in
+      known.deps-deps.ensures.ok known.in_ok-deps.field-0 known.in_ok-deps.is in
   let apis_le : length known.in_ok-apis.field-0 ≤ length known.borrow-deps.new.bytes.now =
-      known.apis.ensures.ok known.in_ok-apis.field-0 known.in_ok-apis.is in
+      known.apis-apis.ensures.ok known.in_ok-apis.field-0 known.in_ok-apis.is in
   ( grind (syms_le, flag_bytes, within)
   , grind (refs_le, syms_bytes, within)
   , grind (deps_le, refs_bytes, within)
