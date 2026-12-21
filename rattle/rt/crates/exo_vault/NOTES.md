@@ -14,11 +14,11 @@ contract is a statement about FIPS 180-4 SHA-256.
 | Module | Holds | Contracts |
 |---|---|---|
 | `model.rt` | `Provenance`, `Layer`, `Fragment`, `Anchor`, `CodeLoc`, `Stamp`, `Pointer`, `Observation`, `ParsedNote` | none (data) |
-| `date.rt` | `NoteDate`, the civil-day arithmetic | a parsed date is valid; `days_from_civil` equals its spec; `civil_from_days` round-trips through it; ranges |
+| `date.rt` | `NoteDate`, the civil-day arithmetic | `NoteDate::parse` equals its spec `parse_date` and returns real dates; `days_from_civil` equals its spec; `civil_from_days` round-trips through it both ways; ranges |
 | `ids.rt` | `Oid` | `from_hex` then `to_hex` gives the text back; `from_bytes`, `as_bytes`, `to_hex` equal their specs |
-| `text.rt` | line counting and splitting, character helpers | `count_lines` equals its spec; `split_lines` gives `count_lines` lines; bounds of `find_bytes`, `has_at`, `next_char` |
-| `word.rt` | the `\w` table, as a binary search | none |
-| `scan.rt` | the hand-written token matchers | DATE and the wiki-link match their pattern specs; every returned offset is inside the text and moves forward |
+| `text.rt` | line counting and splitting, character helpers | `count_lines` equals its spec; `split_lines` gives `count_lines` lines; `has_at` and `find_bytes` against `MarkerAt`; bounds of `next_char` |
+| `word.rt` | the `\w` table, as two arrays of range ends | `is_word_char` equals `specs.is_word` (ASCII, then membership in the table) |
+| `scan.rt` | the hand-written token matchers | DATE, `\b`, the wiki-link, the stamp, `@effective`, the unsourced marker, the citation tail and the closing date match their pattern specs; every returned offset is inside the text and moves forward |
 | `frontmatter.rt` | the YAML subset | `parse` uses at most the lines it gets; the quoted-scalar readers stay inside their text and move forward |
 | `anchor.rt` | `code://` reader and writer, `LineAnchors` | `parse`: the commit is 7 to 64 lowercase hex digits, a fragment comes with a non-empty path, a line span has `1 ≤ first ≤ last` |
 | `parse.rt` | lines, notes, rendering | the checksum is SHA-256 of the bytes; every line id has 12 characters; `lines` is `count_lines` |
@@ -64,6 +64,16 @@ proves the contracts listed in this section. The crate uses no `proved = False`,
    gives the same value as this crate's `days_from_civil(..) + 1`.
    The ranges stay: `days_from_civil` stays within 2^29 days for a year within 2^20 of
    0, and `start_unix`, `end_unix`, `day_after` and `from_unix` cannot overflow.
+   The other direction holds too (`civil_from_days`'s `inverse` clause): for a real
+   date (`specs.real_date`: a month of 1 to 12 and a day the month has, leap years
+   included) with a year within 2^20 of 0, `civil_from_days(days_from_civil(y, m, d))`
+   is `(y, m, d)`. Each helper carries its own `inverse` clause (`era_of_days` gives the
+   era and day of era back, `year_of_era` the year of era and day of year,
+   `month_day` the month and day); `proofs/Dates.antt` holds the arithmetic lemmas.
+   `NoteDate::parse` (through `parse_bytes`) equals `specs.parse_date`, which reads the
+   reference's steps: four, seven or ten bytes, a year of four digits, `-` and a month
+   of 1 to 12, `-` and a day the month has (`specs.days_in_month`). So a date it returns
+   is a real one (`real` clause), and its width (4, 7 or 10) is the length of its text.
 5. **Anchors.** An anchor that `anchor::parse` returns has a commit of 7 to 64 bytes,
    every one a lowercase hex digit (`specs.is_lower_hex`, exo_hash_rt's spec:
    `commit_marker` promises that the run it counts is digits, and `proofs/Anchor.antt`
@@ -71,8 +81,9 @@ proves the contracts listed in this section. The crate uses no `proved = False`,
    is not empty, and a `Fragment::Lines(first, last)` fragment has
    `1 ≤ first ≤ last` (`fragment_of` promises it; the clause names the constructor as
    `types.Lines`).
-6. **Two scanners against their patterns** (`specs/Patterns.antt`). The specs say, by
-   byte position, which spans each regex can match when anchored at a position.
+6. **The scanners against their patterns** (`specs/Patterns.antt`, `specs/Scans.antt`).
+   The specs say, by byte position, which spans each regex can match when anchored at
+   a position, and for the `last_*` scanners which match `captures_iter` keeps.
    - `DATE` = `[0-9]{4}(?:-[0-9]{2}(?:-[0-9]{2})?)?` (`specs.DateAt`): `date_len`
      returns a length that DATE matches (`matches`), and no match is longer
      (`longest`). Every DATE in a stamp, an `@effective`, a citation or a closing
@@ -83,6 +94,41 @@ proves the contracts listed in this section. The crate uses no `proved = False`,
      (`matches`, `first`), and `None` only when there is none (`complete`). That is
      what the reference's `captures_iter` gives, since the pattern has at most one
      match per start.
+   - `\w` (`specs.is_word`): ASCII letters, digits and `_`, or a code point in one of
+     the 792 ranges of `word::WORD_FIRST` / `WORD_LAST`. `is_word_char` equals it. The
+     spec names the table, so that the table is `regex-syntax`'s `PERL_WORD` is checked
+     by the twin's tests, not proved.
+   - `\b` after a word character (`specs.WordEnd`): the end of the text, or a first
+     character there (`IsFirst` of the UTF-8 decoding) that is not in `\w`.
+     `word_ends_at` returns true exactly then (`sound`, `complete`).
+   - `(DATE)\b` (`specs.DateEnd`): `date_then_boundary` returns the longest DATE that
+     a boundary follows (`matches`, `longest`), and `None` only when there is none
+     (`complete`). That is the engine's choice: it gives parts of DATE back until a
+     boundary follows.
+   - The citation tail `^(?: @(m[0-9]+)\b| @(DATE)\b| (p\.[0-9]+)\b)`
+     (`specs.CiteAt`): `citation_at` returns a captured span the pattern allows
+     (`matches`) and `None` only when it allows none (`complete`). A date must be a
+     real one, as the reference then parses it (`specs.RealDateEnd`).
+   - The closing date `\((DATE)\)$` (`specs.ClosingAt`): a date `closing_date` returns
+     closes the text in brackets (`matches`), and when the pattern matches the result
+     is that date parsed (`value`).
+   - The three `last_*` scanners: `last_stamp` (`specs.LastStamp`), `last_effective`
+     (`specs.LastEffective`) and `last_unsourced` (`specs.LastUnsourced`). Each pattern
+     starts with a fixed marker. `specs.FindLast` walks the text as `captures_iter`
+     does: at each start, either no match (no marker, or no match after it), or the
+     match there, after whose end the walk goes on. It keeps the value of the last
+     match that has one. A match is given as a relation (`Match start end reading`),
+     and each pattern here matches at most one way at a start. The stamp
+     (`specs.stamp_rest`) and the bracket form of `@effective`
+     (`specs.effective_bracket`) are functions of the start, since none of their parts
+     gives anything back. The colon form (`specs.EffectiveColon`) is the longest DATE
+     that a boundary follows. The unsourced place (`specs.unsourced_rest`) runs to the
+     first `)`, and is kept trimmed (`str::trim`'s `Trims`) when that is not empty.
+     A stamp's or a period's value is `none` when a date is not real
+     (`specs.parse_date`), and the walk then keeps what it had.
+   - `text::has_at` and `text::find_bytes` against `specs.MarkerAt`: `find_bytes`
+     returns the first occurrence at or after `from` and `None` only when there is
+     none.
 7. **Ids.** `Oid::from_hex(h)` returning `Some(o)` means `o.to_hex() == h`: `from_hex`
    promises `hex (oid_bytes o) ≡ h` (from `exo_hash_rt::hex_decode`'s `round_trip`
    clause and the copy loop of `from_bytes`), and `to_hex` equals
@@ -107,7 +153,15 @@ clause and watching the build fail:
   returning 4 where 7 matches; `wiki_at` with an empty inner text; `next_wiki`
   skipping a position; `wiki_at` refusing a position; `split_lines` dropping a last
   byte that is not a line feed; `as_bytes` returning 19 bytes; `from_bytes` copying
-  zeros.
+  zeros;
+- the scanner version: `specs.real_date` allowing a day one past the month's end;
+  `march_year_days` of 366 for every year; `parse_date` allowing day 31 in every
+  month; `parse_date` dropping the year's last two digits; the stamp name without
+  `-`; the stamp's closing `)` as `(`; `[^)]` as `[^(]`; the closing `)` of the
+  bracket form of `@effective` as `(`; the colon form taking the shortest date; an
+  open period read as closed at its start; the citation's `p` as `q`; `\b` before a
+  word character; `ascii_text` reading one byte too many; `keep` forgetting what was
+  found. Each made the build fail.
 
 ## Deliberate differences from the twin
 
@@ -148,6 +202,25 @@ Each one is behaviour-preserving, and the differential tests check that.
   library gaps).
 - **`reads_as_another_type`** compares words with `eq_ignore_ascii_case` instead of
   allocating `to_ascii_lowercase()`.
+- **`word::WORD_RANGES`**, a table of pairs, became two arrays, `WORD_FIRST` and
+  `WORD_LAST`, so that a spec can name them (an array of tuples cannot be imported into
+  a spec). `is_word_char` tries the ranges one by one instead of by halves, so that it
+  equals the table's membership whatever the order. It is asked only of a character
+  that is not ASCII and follows a date or a number.
+- **`scan::word_ends_at`** reads the character at `at` with `text.get(at..)` and
+  `chars().next()`, and returns false when `at` is inside a character, where the
+  engine never looks (a date or a number ends with an ASCII digit).
+- **`text::has_at`** compares byte by byte in a loop instead of `get` and `==` on
+  slices, which carries `MarkerAt` across the loop.
+- **`scan::citation_at`** checks its bytes with `byte_at`, and its two forms go through
+  `number_then_boundary` and `real_date_then_boundary`.
+- **`scan::stamp_at`** is split into `stamp_at` and `stamp_date`, with the runs read by
+  `name_end_from` and `hex_end_from`, and the name and id copied by `ascii_text`.
+  `last_unsourced` finds the `)` with `close_from`; `blanks_end` is a `while` loop over
+  `is_blank`.
+- **Dates inside a text** are parsed with `scan::date_in(bytes, from, to)`, which calls
+  `NoteDate::parse_bytes` on `bytes[from..to]`, instead of `NoteDate::parse` on a
+  `&str` part. `parse` itself calls `parse_bytes` on its bytes.
 - **`==` on enums** (`LineKind`, `Layer`) became `match`. Derived `PartialEq` leaves
   `eq-ends` / `eq-allowed` goals in total code.
 - **`Frontmatter::empty()`** and **`ParsedLine::empty()`** stand in for the twin's
@@ -159,38 +232,44 @@ Each one is behaviour-preserving, and the differential tests check that.
 ## Open goals
 
 These are not stated as contracts. The differential tests check each one against the
-twin.
+twin. They are being closed in this order, one pull request each.
 
-1. **The other scanners against their patterns.** DATE and the wiki-link are proved
-   (item 6). Not yet: the stamp `\(by:([a-z0-9][A-Za-z0-9-]*)(?:@([0-9a-f]{8}))?
-   (DATE)\)`, `@effective`, the unsourced marker, the citation tail, the closing date
-   `\((DATE)\)$`, the relation head, and the `\b` of `date_then_boundary`, which needs
-   a spec of Unicode `\w`. The `last_*` scanners also pick the last match whose date
-   is real, among matches that do not overlap, so their specs need `NoteDate::parse`
-   as a spec as well. The same `byte`/`holds_at` style should carry over; it is a
-   matter of time, not of a missing tool.
-2. **`LineAnchors::at(pos) ≡ parse(&line[pos..])`.** Not proved. The reader keeps a
-   token's end, its commit marker, the next `#` and `//` and the decoded fragments
-   across calls, so the proof needs a struct invariant tying those fields to the line
-   and to the last position asked about, and a spec of `parse` itself (the decoding,
-   the repository id, the fragment). The properties `parse` promises (item 5) are not
-   yet stated for `at` either; the commit's would need the same struct invariant. It
-   is checked by `differential::anchors_read_and_write_the_same` at every offset of a
+1. **A functional spec of `anchor::parse`.** Today `parse` promises only the commit's
+   form, a path under a fragment and a line span's order (item 5). The equations
+   below need `specs.parse_anchor text repo_ids : Option Anchor`: the token up to the
+   first whitespace (`find_whitespace`), the last `@` with 7 to 64 lowercase hex digits
+   after it (`commit_marker`), the split at the first `#`, percent-decoding
+   (`escape_at`, `decode_bytes`) and UTF-8 (`String::from_utf8`), the empty-segment
+   rule, the longest configured repository id on whole segments or else the first
+   three segments (`place_of`, `third_segment_end`, `trim_start_matches('/')`), and
+   the fragment (`looks_like_line_span`, `line_span`, `number` with `u32` overflow).
+2. **`LineAnchors::at(pos) ≡ parse(&line[pos..])`.** It needs the spec of item 1, and
+   an invariant of the reader's fields that holds between calls: `token_end` and
+   `marker` are those of the token that the last asked position starts, `hash` and
+   `slashes` are the first `#` and `//` at or after it, and `fragments` (`plain_from`,
+   the hashes and their decoded offsets, `utf8_suffixes`) describe the fragments that
+   end at the marker. `at`'s precondition then has to say that each position comes
+   after the last. `utf8_suffixes` needs a spec of `str::from_utf8` on up to four
+   bytes, and `is_utf8_after` a binary-search argument over sorted hashes. It is
+   checked by `differential::anchors_read_and_write_the_same` at every offset of a
    generated grid, and by the twin's `line_cost_tests`.
-3. **Write/read round trips**: `anchor::format_*` then `parse`, and
-   `frontmatter::write_scalar` then `frontmatter::parse`. Both are covered by
-   generated differential and property tests. A proof needs functional specs of the
-   readers: percent-decoding and UTF-8 for anchors, and the YAML subset (lines, keys,
-   quoting, escapes, `\u` codes) for the frontmatter. `Fragment::as_text` /
-   `from_text` would also need a spec of `u32::to_string`, which goes through
-   `Display`.
-4. **Line ids beyond their length.** That a line id is the first 12 hex digits of the
+3. **The anchor round trip**: `anchor::format_*` then `parse`. It needs item 1, a spec
+   of `encode_into` (whitespace, `%` and, in the place, `#`, as UTF-8 bytes in
+   uppercase hex) and its inverse under `decode_bytes`, and for line spans a spec of
+   `u32::to_string`, which goes through `Display`. `Fragment::as_text` / `from_text`
+   need the same.
+4. **The frontmatter round trip**: `frontmatter::write_scalar` then
+   `frontmatter::parse`. It needs a functional spec of the YAML subset that `parse`
+   reads (lines, keys, indentation, plain, quoted and block scalars, escapes, `\u`
+   codes, flow lists), and of `write_scalar`'s quoting choice.
+5. **The relation head** `^([a-z][A-Za-z0-9_]*) \[\[[^\[\]]+\]\]`
+   (`scan::relation_type`) has no pattern spec yet. It is one anchored match, so it
+   should take a clause like `wiki_at`'s.
+6. **Line ids beyond their length.** That a line id is the first 12 hex digits of the
    SHA-256 of the line's body holds by construction (`exo_hash_rt::line_id`), but
    `exo_hash_rt::line_body` has no `ensures` and `line_id` promises only its length, so
    no clause here can say more than `length ≡ 12` (see exo_hash_rt's NOTES, "Not
    specified").
-5. **`civil_from_days ∘ days_from_civil ≡ id` on valid dates.** The other direction
-   of item 4 needs `day ≤ days_in_month`. It is checked on about 4,000 day counts.
 
 ## Library gaps met
 
@@ -200,7 +279,14 @@ twin.
 - **`get_elem?` is not in scope in a clause.** `specs/Patterns.antt` names it `byte`
   so that `scan::byte_at` can promise `result ≡ specs.byte bytes.now (at + k)`.
 - **`exo_hash_rt::line_body` has no contract** (another stream's crate), which caps
-  open goal 4.
+  open goal 6.
+- **An array of tuples cannot be imported into a spec**, only arrays of integers, so
+  the `\w` table became two arrays (see the differences).
+- **`grind` unfolds `ranges_below 792`** and runs out of steps, so the `\w` proofs move
+  facts across it with `subst` (`proofs/Word.antt`).
+- **`specs.slice` and `specs.str` in a clause resolve to this crate's specs**, not
+  std's, so `specs/Patterns.antt` re-exports std's `IsRange` and `between` as
+  `TextRange` and `bytes_in`.
 - **`String::from_utf8_lossy` returns `CowStr`**, so `parse_note` calls `.as_ref()`.
 - **`body.get(pos..)` and character boundaries.** The `str` contracts say what `get`
   gives, but a loop cannot easily carry "this offset is a character boundary". That is
@@ -235,14 +321,15 @@ twin.
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without the tests; it includes the 792-range `\w` table) | 4,059 |
-| Contract clauses (`requires` / `ensures`) in that code | 114 |
-| Specs (`specs/*.antt`) | 174 |
-| Proofs (`proofs/*.antt`: invariants 296, hand answers and ruleset 86, line counting 51, commit digits 26, positions 12, line ids 10) | 481 |
-| Tests (ported tests, the pattern tests and `differential.rt`, which is 441) | 4,411 |
+| Code (`src/*.rt` without the tests; it includes the 792-range `\w` table) | 4,241 |
+| Contract clauses (`requires` / `ensures`) in that code | 187 |
+| Specs (`specs/*.antt`: scans 219, patterns 161, dates 149, the rest 49) | 578 |
+| Proofs (`proofs/*.antt`: hand answers and ruleset 623, invariants 328, the `FindLast` walk and runs 146, dates 58, words 51, line counting 51, commit digits 26, line ids 10) | 1,293 |
+| Tests (ported tests, the pattern tests and `differential.rt`) | 4,412 |
 
 With Rattle std, `exo_hash_rt` and the twins in the shared disk cache, from `rattle/`:
 
-- `bazel build //rt/crates/exo_vault:exo_vault_rt` takes about 30 s.
+- `bazel build //rt/crates/exo_vault:exo_vault_rt` takes about 15 to 30 s once its
+  dependencies are cached; checking the crate's theorem is one action of about 10 s.
 - `bazel test //rt/crates/exo_vault:exo_vault_rt_test` takes about 40 s, with 2 to 3 s
   running the tests.
