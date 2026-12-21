@@ -276,11 +276,8 @@ fn vectors_match_the_twin() {
         let mut ab = h(a);
         ab.extend_from_slice(&h(b));
         assert_eq!(m.to_be_bytes(&m.elem_reduced(&ab)), t.to_be_bytes(&t.elem_reduced(&ab)), "elem_reduced");
-        // Fermat's inverse is a^(m - 2) for any odd m; the moduli up to 1024 bits keep the
-        // test quick.
-        if m.bits() <= 1024 {
-            assert_eq!(m.to_be_bytes(&m.inverse_prime(&x)), t.to_be_bytes(&t.inverse_prime(&tx)), "inverse_prime");
-        }
+        // Fermat's inverse is a^(m - 2) for any odd m, prime or not.
+        assert_eq!(m.to_be_bytes(&m.inverse_prime(&x)), t.to_be_bytes(&t.inverse_prime(&tx)), "inverse_prime");
     }
 }
 
@@ -289,8 +286,10 @@ fn vectors_match_the_twin() {
 fn random_inputs_match_the_twin() {
     let mut r = Bytes(0x9e37_79b9_7f4a_7c15);
     for round in 0..120 {
-        // Moduli of 1 to 72 bytes, some with leading zero bytes; most odd.
-        let len = 1 + (r.next() as usize) % 72;
+        // Moduli of 1 to 72 bytes, and every tenth round up to 1025 bytes (past the
+        // largest accepted); some with leading zero bytes; most odd.
+        let span = if round % 10 == 9 { 1025 } else { 72 };
+        let len = 1 + ((r.next() as usize) * 256 + (r.next() as usize)) % span;
         let mut be = r.fill(len);
         if round % 7 != 0 {
             be[len - 1] |= 1;
@@ -324,7 +323,7 @@ fn random_inputs_match_the_twin() {
             None => (m.small(v), t.small(v)),
         };
         compare_ops(&m, &t, &x, &tx, &y, &ty, &exp);
-        if m.bits() <= 256 {
+        if m.bits() <= 1024 {
             assert_eq!(m.to_be_bytes(&m.inverse_prime(&x)), t.to_be_bytes(&t.inverse_prime(&tx)), "inverse_prime");
         }
     }
@@ -363,7 +362,13 @@ fn edge_moduli_match_the_twin() {
             if let Some((x, tx)) = got {
                 let (y, ty) = (m.small(u64::MAX), t.small(u64::MAX));
                 compare_ops(&m, &t, &x, &tx, &y, &ty, &[0xffu8, 0x01]);
+                assert_eq!(m.to_be_bytes(&m.inverse_prime(&x)), t.to_be_bytes(&t.inverse_prime(&tx)), "inverse_prime");
             }
+            // The same bytes and twice their length, reduced: at, below and above m.
+            assert_eq!(m.to_be_bytes(&m.elem_reduced(&picks[j])), t.to_be_bytes(&t.elem_reduced(&picks[j])), "elem_reduced");
+            let mut twice = picks[j].clone();
+            twice.extend_from_slice(&picks[j]);
+            assert_eq!(m.to_be_bytes(&m.elem_reduced(&twice)), t.to_be_bytes(&t.elem_reduced(&twice)), "elem_reduced, twice");
         }
     }
 }

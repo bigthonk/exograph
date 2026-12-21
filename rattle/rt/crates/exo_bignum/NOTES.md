@@ -37,9 +37,12 @@ secret), so there is no constant-time property to keep. Do not use it with priva
 
 ## Proved
 
-Every function is `#[total]`: no panic, no overflow, no index out of bounds, it ends,
-and it does no IO, on every input. Nothing is `#[unconfined]`, trusted or assumed, and
-no goal is answered by `proved = False`. The contracts, in terms of `specs/Lib.antt`
+Every function in `src/limbs.rt` and `src/modulus.rt`, which is all of the crate's
+arithmetic and public API, is `#[total]`: no panic, no overflow, no index out of bounds,
+it ends, and it does no IO, on every input. Nothing there is `#[unconfined]`, trusted or
+assumed, and no goal is answered by `proved = False`. The rest is plain Rattle with
+memory safety only: `BigError`'s `Display` and `Error` impls in `src/lib.rt` (text, as in
+the twin), and the tests, which are `#[unconfined]` where they call the twin. The contracts, in terms of `specs/Lib.antt`
 (`md` is the modulus's model, `M = md.value`, `plain md e = number e × R⁻¹ mod M` with
 `R = 2^(64 × limbs)`):
 
@@ -81,20 +84,21 @@ the mathematical facts the answers rely on.
 
 `bazel test //rt/crates/exo_bignum:exo_bignum_rt_test`: 10 tests.
 
-- The twin's 7, ported: the 10 Python-checked vectors (moduli of 2 to 8192 bits:
+- The twin's 7, ported: the 12 Python-checked vectors (moduli of 2 to 8192 bits:
   product, sum, difference, power and round trip), inverses modulo six primes, refused
   moduli, numbers not below the modulus, `elem_reduced` wrapping, `small` on a one-limb
   modulus, and `pow` edge cases.
 - `vectors_match_the_twin`: every vector through both crates, also `elem_reduced` of
-  the two inputs joined, both `sub` orders, `is_zero` and (up to 1024 bits)
-  `inverse_prime`.
+  the two inputs joined, both `sub` orders, `is_zero` and `inverse_prime` (all 12, up to 8192 bits).
 - `random_inputs_match_the_twin`: 120 rounds of a seeded xorshift: moduli of 1 to 72
-  bytes (some even, some with a leading zero byte), numbers below and above them,
+  bytes, and every tenth round of 1 to 1025 bytes, past the largest accepted (some even,
+  some with a leading zero byte), numbers below and above them,
   `new`, `bits`, `byte_len`, `elem` (verdict and value), `elem_reduced`, `small`, every
-  operation, `pow` with exponents of 0 to 11 bytes, and `inverse_prime` up to 256 bits.
+  operation, `pow` with exponents of 0 to 11 bytes, and `inverse_prime` up to 1024 bits.
 - `edge_moduli_match_the_twin`: the empty, 0, 1, 2 and 3 moduli, leading zeros, one and
   two limbs of 0xff, 8192 bits and one byte more, an even modulus, and 2^64 + 1, each
-  with 0, 1, m - 1 and m.
+  with 0, 1, m - 1 and m: every operation, `inverse_prime`, and `elem_reduced` of each
+  and of each twice over.
 
 ## Differences from the twin
 
@@ -135,11 +139,24 @@ not ruled out by the types, only left without a promise.
   `rw` sees through `number` to `value_below xs (length xs)` and rewrites inside it,
   so rewriting a length uses `subst` with an explicit family.
 
+## Commands
+
+From `rattle/`:
+
+```
+bazel build //rt/crates/exo_bignum:exo_bignum_rt
+bazel test //rt/crates/exo_bignum:exo_bignum_rt_test
+bazel run //rt/crates/exo_bignum:exo_bignum_rt.dev
+```
+
+The proved build takes about 8 to 15 s once Rattle's std is cached (`.dev` about 20 s),
+and the tests about 12 s.
+
 ## Line counts
 
 | | lines |
 |---|---|
 | code (`src/lib.rt`, `limbs.rt`, `modulus.rt`) | 637 |
-| tests (`src/tests.rt`, `src/tests/vectors.rt`) | 491 |
+| tests (`src/tests.rt`, `src/tests/vectors.rt`) | 496 |
 | specs (`specs/Lib.antt`) | 105 |
 | proofs (`proofs/*.antt`, `proofs/Invariants/*.antt`) | 3280 (of which 1627 invariants and lemmas) |
