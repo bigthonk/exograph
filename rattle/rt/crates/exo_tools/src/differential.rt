@@ -1102,10 +1102,11 @@ fn an_executor_error_prints_as_exo_mcp_prints_it() {
             .with("index", Value::from(7u64)),
     );
     errors.push(exo_mcp::ToolError::invalid(&long, "x"));
-    // Byte 4096 inside a character, so that the cut walks back to a boundary: one
-    // byte before a run of three-byte and of four-byte characters, in each text the
-    // cut shortens.
-    for text in [format!("a{}", "€".repeat(100_000)), format!("ab{}", "😀".repeat(70_000))] {
+    // Byte 4096 inside a character, so that the cut walks back to a boundary: two
+    // bytes, then a run of three-byte (`€`) or four-byte (`😀`) characters, which
+    // start at 2 + 3k and 2 + 4k, never at 4096. In each text the cut shortens.
+    for text in [format!("ab{}", "€".repeat(100_000)), format!("ab{}", "😀".repeat(70_000))] {
+        assert!(!text.is_char_boundary(4096));
         errors.push(exo_mcp::ToolError::new("refused", &text));
         errors.push(exo_mcp::ToolError::invalid(&text, "x"));
         errors.push(exo_mcp::ToolError::new("refused", "m").with("reason", Value::from(text.as_str())));
