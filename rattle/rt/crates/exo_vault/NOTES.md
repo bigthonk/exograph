@@ -45,9 +45,10 @@ module and no axiom.
    `civil_from_days` returns a month of 1 to 12 and a day of 1 to 31 for any day count
    within 2^47 of the epoch, which covers every `i64` Unix time divided by 86,400.
    `days_from_civil` stays within 2^29 days for a year within 2^20 of 0 and a month
-   and day of at most 1,000, which are its `requires`. So `start_unix`, `end_unix`, `day_after`
-   and `from_unix` cannot overflow, even for a `NoteDate` built by hand with out-of-range
-   fields.
+   and day of at most 1,000, which are its `requires`. So `start_unix`, `end_unix` and
+   `day_after` cannot overflow, even for a `NoteDate` built by hand with out-of-range
+   fields, and neither can `from_unix`, through the 2^47-day range of
+   `civil_from_days`.
 5. **Anchors.** An anchor that `anchor::parse` returns has a commit 7 to 64 bytes
    long, and it has a fragment only if its path is not empty. That the commit's bytes
    are lowercase hex digits is open (see open goal 7).
@@ -167,8 +168,8 @@ twin.
   crate and of the twin `exo_vault::` on the same inputs:
   - the fixture vault, as notes and as lines, under four repository sets;
   - 1,500 generated lines per repository set, built from 64 pieces;
-  - 300 generated notes;
-  - mutated fixture bytes;
+  - 300 generated notes, under the same four repository sets;
+  - mutated fixture bytes, under the same four repository sets;
   - an anchor grid with `LineAnchors` at every offset, plus the anchor writers;
   - 1,000 random frontmatter blocks, plus `write_scalar`;
   - dates (parse, text, `first_day`/`day_after`/`start_unix`/`end_unix`, odd field
@@ -184,7 +185,7 @@ twin.
 | Contract clauses (`requires` / `ensures`) in that code | 78 |
 | Specs (`specs/*.antt`) | 105 |
 | Proofs (`proofs/*.antt`: invariants 300, hex lemmas 91, ruleset 15) | 406 |
-| Tests (ported tests and `differential.rt`, which is 406) | 4,225 |
+| Tests (ported tests and `differential.rt`, which is 438) | 4,281 |
 
 The first build compiles and proves `core`, `alloc` and `std`, and that is most of its
 time. It took about 47 minutes on a loaded shared machine. After that, from `rattle/`:
