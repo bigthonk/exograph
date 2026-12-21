@@ -26,8 +26,11 @@ server applies the curation rules rather than trusting the page to assemble the
 2. **The write is `note_append`.** Accept, correct and dismiss call
    `vault::curation::triage`, which appends through `note_append` only. The line is
    `#stated`, the caller is a person chain of one, and `model` is absent. The call
-   uses the same caller, lease and write lock as `POST /api/note_append`, and a
-   successful write nudges the indexer.
+   uses the same caller and lease as `POST /api/note_append`, and a successful write
+   nudges the indexer. Hosted, the write lock is held around the `note_append` only,
+   not around the checks before it, which read every vault the caller reads to find
+   the inbox item. Other sessions' writes and the commit tick wait for the write
+   alone.
 3. **`Exograph-Session` names the write session.** A triage call with the header
    runs in that write session, as a tool call does, so the draft and the write
    share one read-set. An id that is not an open session of this credential is

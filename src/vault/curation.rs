@@ -576,6 +576,11 @@ fn stated_args(request: &StatedAppend) -> Result<Value> {
 }
 
 fn note_append(ctx: &mut Ctx, args: Value) -> Result<AppendResult> {
+    // Hosted, writes run one at a time and never while a vault is committed. The lock
+    // is held for the write only, not for the checks before it, which may read every
+    // vault the caller reads.
+    let pending = ctx.commits.clone();
+    let _writing = pending.as_ref().map(|pending| pending.writing());
     let value = call_tool(ctx, "note_append", &args)?;
     serde_json::from_value(value).map_err(|e| {
         Error::internal(format!(

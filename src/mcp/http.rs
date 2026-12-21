@@ -270,10 +270,11 @@ pub(crate) fn run_call(
 }
 
 /// Runs `job` on an HTTP session with the same preparation as [`run_call`]: the
-/// caller and config of the request, the indexer lease, and, when `write` is set,
-/// the write lock a `note_append` holds. The UI's curation routes use this so a
-/// triage write is the session's `note_append`, with the read-set the session
-/// already holds.
+/// caller and config of the request, and the indexer lease. The UI's curation routes
+/// use this so a triage write is the session's `note_append`, with the read-set the
+/// session already holds. The write lock ([`Pending::writing`]) is not taken here: the
+/// job's checks read every vault the caller reads, so the curation write takes it
+/// around its `note_append` only (`ctx.commits`).
 pub(crate) fn run_prepared(
     base: &Shared,
     shared: &Shared,
@@ -285,10 +286,6 @@ pub(crate) fn run_prepared(
     let lease = lock(base).shared_lease();
     let pending = access.as_ref().map(|a| a.pending.clone());
     let mut read_vaults: Vec<crate::access::VaultId> = Vec::new();
-    let _writing = match &pending {
-        Some(pending) if write => Some(pending.writing()),
-        _ => None,
-    };
     let outcome = super::server::run_prepared_job(shared, "curation", |ctx: &mut Ctx| {
         if let Some(client) = client {
             ctx.set_client(client);

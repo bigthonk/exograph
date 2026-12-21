@@ -909,7 +909,11 @@ Endorse, Dismiss and the replacement action are offered only when the vault is
 writable. Opening an action creates a write session, as the composer does
 (section 8.4). The page sends that id as `Exograph-Session` on
 `POST /api/review/draft` and on `POST /api/review/accept`, `/dismiss` or
-`/correct`. The draft gives the checksum and the draft text. The
+`/correct`. The draft gives the checksum and the draft text. Before a
+write after four minutes without a call, or after the server answers that
+the session has ended, the page opens a new write session and drafts again
+in it. The person's text is kept. A changed checksum is shown as a stale
+draft to submit again. The
 replacement action uses the same label rule as the
 inspector: Supersede on an `#inferred` or `#hunch` line, Correct
 otherwise, including when the line has no provenance tag. A defect or

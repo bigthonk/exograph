@@ -25,6 +25,7 @@ import {
   obsLine,
   VAULT,
 } from '../provenance/testing';
+import { SESSION_REFRESH_MS } from '../compose/useComposer';
 import ReviewPage, { INDEX_POLL_MS, INDEX_WAIT_MS } from './ReviewPage';
 
 const RAW = NOTE_TEXT.split('\n');
@@ -529,6 +530,91 @@ describe('the review inbox', () => {
     expect(
       within(items()[0] ?? document.body).getByText(/Dismissed \(indexing…\)/),
     ).toBeInTheDocument();
+  });
+
+  it('ends the write session when the person cancels, and sends it on the write', async () => {
+    const { user, api } = renderInbox();
+    await screen.findByRole('list', { name: 'Review inbox' });
+    await user.click(within(items()[0] ?? document.body).getByRole('button', { name: 'Dismiss' }));
+    const first = await screen.findByRole('dialog', { name: 'Dismiss line 0f1e2d3c4b5a' });
+    await waitFor(() => {
+      expect(api.calls.some((call) => call.tool === 'review_draft')).toBe(true);
+    });
+    await user.click(within(first).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => {
+      expect(api.closed).toEqual(['w1']);
+    });
+    await user.click(within(items()[0] ?? document.body).getByRole('button', { name: 'Dismiss' }));
+    const second = await screen.findByRole('dialog', { name: 'Dismiss line 0f1e2d3c4b5a' });
+    await confirmUnsourced(user, second);
+    await user.click(within(second).getByRole('button', { name: 'Append' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    expect(api.opened).toEqual(['w1', 'w2']);
+    expect(api.calls.find((call) => call.tool === 'review_dismiss')?.session).toBe('w2');
+    // The server ends a session with its write; the page does not close it again.
+    expect(api.closed).toEqual(['w1']);
+  });
+
+  it('opens a fresh session and drafts again before a write after a long pause', async () => {
+    const now = vi.spyOn(Date, 'now');
+    now.mockReturnValue(1_000_000);
+    const { user, api } = renderInbox();
+    await screen.findByRole('list', { name: 'Review inbox' });
+    await user.click(within(items()[0] ?? document.body).getByRole('button', { name: 'Dismiss' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Dismiss line 0f1e2d3c4b5a' });
+    await confirmUnsourced(user, dialog);
+    now.mockReturnValue(1_000_000 + SESSION_REFRESH_MS + 1);
+    await user.click(within(dialog).getByRole('button', { name: 'Append' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    const triage = api.calls
+      .filter((call) => call.tool.startsWith('review_'))
+      .map((call) => `${call.tool}:${String(call.session)}`);
+    expect(triage).toEqual(['review_draft:w1', 'review_draft:w2', 'review_dismiss:w2']);
+    expect(api.closed).toEqual(['w1']);
+    now.mockRestore();
+  });
+
+  it('opens another session and keeps the text when the server has ended the first', async () => {
+    const api = inboxApi();
+    const inner = api.post.bind(api);
+    let refused = false;
+    api.post = (route, body, options) => {
+      if (route === 'review_dismiss' && !refused) {
+        refused = true;
+        return Promise.reject(
+          new ApiError(404, 'not_found', 'no such write session', {
+            error: { code: 'not_found', message: 'no such write session' },
+          }),
+        );
+      }
+      return inner(route, body, options);
+    };
+    const { user } = renderInbox({ api });
+    await screen.findByRole('list', { name: 'Review inbox' });
+    await user.click(within(items()[0] ?? document.body).getByRole('button', { name: 'Dismiss' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Dismiss line 0f1e2d3c4b5a' });
+    const text = within(dialog).getByLabelText('Text');
+    await user.type(text, ' checked');
+    const typed = (text as HTMLTextAreaElement).value;
+    await confirmUnsourced(user, dialog);
+    await user.click(within(dialog).getByRole('button', { name: 'Append' }));
+    expect(
+      await within(dialog).findByText(/write session had ended\. Your text is kept/),
+    ).toBeInTheDocument();
+    expect(text).toHaveValue(typed);
+    await user.click(within(dialog).getByRole('button', { name: 'Append' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    expect(refused).toBe(true);
+    expect(api.opened).toEqual(['w1', 'w2']);
+    expect(api.closed).toEqual(['w1']);
+    const writes = api.calls.filter((call) => call.tool === 'review_dismiss');
+    expect(writes.map((call) => call.session)).toEqual(['w2']);
   });
 
   it('moves with j and k, and Enter opens the item in the Inspector', async () => {

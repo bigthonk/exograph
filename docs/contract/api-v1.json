@@ -55,7 +55,7 @@
     "review_draft": {
       "method": "POST",
       "path": "/api/review/draft",
-      "description": "M3 of issue 34: drafts the [supersedes] line for one observation. Reads the note through the caller's API session and writes nothing. docs/decisions/2026-12-21-api-triage-routes.md.",
+      "description": "M3 of issue 34: drafts the [supersedes] line for one observation. Reads the note in the write session Exograph-Session names, or else the caller's API session, and writes nothing (requests.write_session). docs/decisions/2026-12-21-api-triage-routes.md.",
       "request": {"$ref": "#/$defs/ReviewDraftRequest"},
       "response": {"$ref": "#/$defs/CorrectionDraft"}
     },

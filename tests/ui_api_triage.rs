@@ -241,6 +241,34 @@ fn an_agent_is_refused_and_an_unreadable_vault_is_not_found() {
     assert_eq!(refused.json()["error"]["code"], "refused");
     assert_eq!(note_text(&o, "org", "handbook.md"), before);
 
+    // Refused in a write session, the write leaves that session open.
+    let session = open_write(&server, &agent);
+    let header = [("Exograph-Session", session.as_str())];
+    let in_session = post_json(
+        &server,
+        "/api/review/dismiss",
+        &agent,
+        &json!({
+            "vault": item["vault"],
+            "note": item["note"],
+            "line_id": item["line_id"],
+            "expected_checksum": draft["expected_checksum"],
+            "unsourced": "agent write",
+        }),
+        &header,
+    );
+    assert_eq!(in_session.status, 403, "{}", in_session.body);
+    assert_eq!(in_session.json()["error"]["code"], "refused");
+    assert_eq!(note_text(&o, "org", "handbook.md"), before);
+    let still_open = post_json(
+        &server,
+        "/api/review/draft",
+        &agent,
+        &draft_body(&item),
+        &header,
+    );
+    assert_eq!(still_open.status, 200, "{}", still_open.body);
+
     let hidden = post_json(
         &server,
         "/api/review/draft",

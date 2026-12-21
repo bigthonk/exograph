@@ -2,7 +2,9 @@
 // session, drafts the line through POST /api/review/draft in that session, and keeps
 // the checksum the person is shown. Confirming evidence posts accept, correct or
 // dismiss in the same session. The server appends through note_append, as the
-// signed-in person, #stated. Cancel ends the session.
+// signed-in person, #stated. Cancel ends the session. A session the server may have
+// ended (five minutes idle, or a write whose answer was lost) is opened again and the
+// line drafted again in it before the write, as the composer does.
 
 import { useEffect, useId, useRef, useState } from 'react';
 
@@ -13,6 +15,7 @@ import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
 import { ErrorState, LoadingState } from '../components/states';
 import { useWriteTransport } from '../compose/transport';
+import { SESSION_REFRESH_MS } from '../compose/useComposer';
 import { useOverlay } from '../keyboard/useOverlay';
 
 export type TriageKind = 'endorse' | 'replace' | 'dismiss';
@@ -41,6 +44,12 @@ function startingText(kind: TriageKind, item: ReviewItem, draft: CorrectionDraft
 }
 
 const MAX_TEXT = 2000;
+
+const STALE = 'The note changed since this draft. Your text is kept; submit again.';
+
+function asApiError(error: unknown): ApiError {
+  return error instanceof ApiError ? error : new ApiError(0, 'internal', String(error));
+}
 
 function hasEvidence(
   text: string,
@@ -83,6 +92,8 @@ export function TriageDialog({
   const [sessionReady, setSessionReady] = useState(false);
   const finished = useRef(false);
   const sessionRef = useRef<string | undefined>(undefined);
+  // When the last call in the write session ended: the server counts idleness from it.
+  const usedAt = useRef(0);
   const epoch = useRef(0);
   useOverlay(true);
 
@@ -117,17 +128,21 @@ export function TriageDialog({
     };
   }, [api, transport]);
 
+  // The first draft, once the session is open. A session opened again by submit keeps
+  // the person's text, so this runs once.
   useEffect(() => {
     if (!sessionReady || loadError) return;
     const controller = new AbortController();
-    const options = writeSession
-      ? { signal: controller.signal, session: writeSession }
+    const session = sessionRef.current;
+    const options = session
+      ? { signal: controller.signal, session }
       : { signal: controller.signal };
     api
       .post('review_draft', { vault: item.vault, note: item.note, line_id: item.line_id }, options)
       .then(
         (next) => {
           if (controller.signal.aborted) return;
+          usedAt.current = Date.now();
           setDraft(next);
           setText(startingText(kind, item, next));
           if (item.kind === 'drift' || next.anchors.length > 0) setMode('anchor');
@@ -139,7 +154,7 @@ export function TriageDialog({
     return () => {
       controller.abort();
     };
-  }, [api, item, kind, sessionReady, writeSession, loadError]);
+  }, [api, item, kind, sessionReady, loadError]);
 
   const sourceReady = mode !== 'source' || picked.length > 0 || source.trim() !== '';
   const ready =
@@ -159,15 +174,67 @@ export function TriageDialog({
           ? 'The line is longer than 2,000 characters.'
           : 'Confirm a source, a code:// anchor, or an unsourced marker.';
 
-  const submit = () => {
+  const redraft = async (session: string): Promise<CorrectionDraft> => {
+    const next = await api.post(
+      'review_draft',
+      { vault: item.vault, note: item.note, line_id: item.line_id },
+      { session },
+    );
+    usedAt.current = Date.now();
+    return next;
+  };
+
+  // Ends the session this dialog holds and opens another. Undefined when the dialog
+  // closed meanwhile; the late session is then ended too.
+  const reopen = async (): Promise<string | undefined> => {
+    const mine = epoch.current;
+    const old = sessionRef.current;
+    sessionRef.current = undefined;
+    if (old) void transport.close(old);
+    const opened = await transport.open();
+    if (epoch.current !== mine) {
+      void transport.close(opened);
+      return undefined;
+    }
+    sessionRef.current = opened;
+    setWriteSession(opened);
+    return opened;
+  };
+
+  // A new draft that keeps the person's text, with why they must submit again.
+  const kept = (next: CorrectionDraft, problem: ApiError, message: string) => {
+    setDraft(next);
+    setSaving(false);
+    setSaveError(new ApiError(problem.status, problem.code, message, problem.body, problem.field));
+  };
+
+  const submit = async () => {
     if (!draft || !ready || saving) return;
     setSaving(true);
     setSaveError(null);
+    let current = draft;
+    let session = sessionRef.current;
+    try {
+      if (session === undefined || Date.now() - usedAt.current > SESSION_REFRESH_MS) {
+        session = await reopen();
+        if (session === undefined) return;
+        const next = await redraft(session);
+        if (next.expected_checksum !== current.expected_checksum) {
+          kept(next, new ApiError(409, 'stale_checksum', ''), STALE);
+          return;
+        }
+        current = next;
+      }
+    } catch (error) {
+      setSaving(false);
+      setSaveError(asApiError(error));
+      return;
+    }
     const body = {
       vault: item.vault,
       note: item.note,
       line_id: item.line_id,
-      expected_checksum: draft.expected_checksum,
+      expected_checksum: current.expected_checksum,
       text,
       ...(mode === 'source'
         ? {
@@ -181,53 +248,43 @@ export function TriageDialog({
         : {}),
       ...(mode === 'unsourced' ? { unsourced: unsourced.trim() } : {}),
     };
-    if (!writeSession) return;
-    const posted = api.post(ROUTE[kind], body, { session: writeSession });
-    posted.then(
-      (result) => {
-        finished.current = true;
+    let result: AppendResult;
+    try {
+      result = await api.post(ROUTE[kind], body, { session });
+    } catch (error) {
+      const problem = asApiError(error);
+      // A write whose answer was lost may have landed, and ends its session: the next
+      // submit opens another and drafts again, which shows a changed note as stale.
+      usedAt.current = problem.code === 'network' ? 0 : Date.now();
+      if (problem.code !== 'stale_checksum' && problem.code !== 'not_found') {
         setSaving(false);
-        onDone(result, draft.title);
-      },
-      (error: unknown) => {
-        const problem =
-          error instanceof ApiError ? error : new ApiError(0, 'internal', String(error));
-        if (problem.code !== 'stale_checksum') {
-          setSaving(false);
-          setSaveError(problem);
-          return;
+        setSaveError(problem);
+        return;
+      }
+      // Spec 8.4: reload the draft, keep the person's text, and ask them to submit again.
+      // not_found after a draft is a session the server ended: open another first.
+      try {
+        if (problem.code === 'not_found') {
+          session = await reopen();
+          if (session === undefined) return;
         }
-        // Spec 8.4: reload the draft, keep the person's text, and ask them to submit again.
-        const options = writeSession ? { session: writeSession } : undefined;
-        api
-          .post(
-            'review_draft',
-            { vault: item.vault, note: item.note, line_id: item.line_id },
-            options,
-          )
-          .then(
-            (next) => {
-              setDraft(next);
-              setSaving(false);
-              setSaveError(
-                new ApiError(
-                  problem.status,
-                  problem.code,
-                  'The note changed since this draft. Your text is kept; submit again.',
-                  problem.body,
-                  problem.field,
-                ),
-              );
-            },
-            (reload: unknown) => {
-              setSaving(false);
-              setSaveError(
-                reload instanceof ApiError ? reload : new ApiError(0, 'internal', String(reload)),
-              );
-            },
-          );
-      },
-    );
+        const next = await redraft(session);
+        kept(
+          next,
+          problem,
+          problem.code === 'stale_checksum'
+            ? STALE
+            : 'The write session had ended. Your text is kept; submit again.',
+        );
+      } catch (reload) {
+        setSaving(false);
+        setSaveError(asApiError(reload));
+      }
+      return;
+    }
+    finished.current = true;
+    setSaving(false);
+    onDone(result, current.title);
   };
 
   return (
@@ -255,12 +312,12 @@ export function TriageDialog({
           className="flex flex-col gap-4"
           onSubmit={(event) => {
             event.preventDefault();
-            submit();
+            void submit();
           }}
           onKeyDown={(event) => {
             if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
               event.preventDefault();
-              submit();
+              void submit();
             }
           }}
         >
