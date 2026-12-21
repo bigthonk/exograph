@@ -8,7 +8,8 @@ from Rattle.exo_access_rt.crate.given use
     store-impl-MemStore-plant-given, store-impl-MemStore-find-given, ct-ct_eq-given, credential-line_top-given, credential-state-given, credential-find-given,
     identity-copy_all-given, identity-impl-Chain-new-given, org-agent_in-given, org-contains-given, org-person_in-given,
     reach-add_owned_agents-given, reach-all_in-given, reach-check_all-given, reach-base-given, reach-holds-given,
-    reach-insert_sorted-given, reach-keep-given, reach-narrow-given
+    reach-insert_sorted-given, reach-keep-given, reach-narrow-given,
+    org-insert_text-given, org-impl-OrgBuilder-person-given, org-impl-OrgBuilder-agent-given
 from Rattle.exo_access_rt.specs.Vaults use Sub, has, same
 from Rattle.exo_access_rt.specs.Access use
     agents_hit, all_act, all_allow, all_known, allows, find_agent, find_person, has_text, org_vault, team_hit,
@@ -204,11 +205,13 @@ credential-list_all generics = record {
   loop-name = λ now. ⊤;
   loop-id = λ now. ⊤;
   loop-at = λ now. now.at ≤ length now.credentials;
+  loop-at-measure = λ now. now.at;
 }
 
 abbrev pub store-impl-MemStore-plant {𝓁} : store-impl-MemStore-plant-given {𝓁, _}
 store-impl-MemStore-plant = record {
   loop-at = λ now. now.at ≤ length now.self.old.files;
+  loop-at-measure = λ now. length now.self.files - now.at;
 }
 
 abbrev pub store-impl-MemStore-find {𝓁} : store-impl-MemStore-find-given {𝓁, _}
@@ -235,4 +238,22 @@ credential-state = record {
       (now.step-end ≡ 9)
       × (now.step ≤ 7 → LineLive now.all.now now.current.now now.now (7 - now.step)
           → LineLive now.all.now now.credential.now now.now 7);
+}
+
+abbrev pub org-insert_text {𝓁} : org-insert_text-given {𝓁, _}
+org-insert_text = record {
+  loop-at = λ now. now.at ≤ length now.list.old;
+  loop-at-measure = λ now. length now.list - now.at;
+}
+
+abbrev pub org-impl-OrgBuilder-person {𝓁} : org-impl-OrgBuilder-person-given {𝓁, _}
+org-impl-OrgBuilder-person = record {
+  loop-at = λ now. now.at ≤ length now.self.old.people;
+  loop-at-measure = λ now. length now.self.people - now.at;
+}
+
+abbrev pub org-impl-OrgBuilder-agent {𝓁} : org-impl-OrgBuilder-agent-given {𝓁, _}
+org-impl-OrgBuilder-agent = record {
+  loop-at = λ now. now.at ≤ length now.self.old.agents;
+  loop-at-measure = λ now. length now.self.agents - now.at;
 }

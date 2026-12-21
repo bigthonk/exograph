@@ -17,7 +17,7 @@ Rust twin `//rust/crates/exo_access` beside it.
 | `token.rt` | the token format, `is_id`, `token_id`, `token_hash`, `same_hash`, `format_token`, `RandomSource`, `OsRandom`, `new_token` | `is_id` is its twin; `token_id` returns only an id that `is_id` accepts, cut from a text of the token's shape; `same_hash` is true exactly when the hashes are equal; `format_token` gives `exg_` ++ `hex id` ++ `_` ++ `hex secret` |
 | `hex.rt`, `ct.rt`, `sha256.rt` | lowercase hex, the constant-time comparison and SHA-256, copied from `exo_hash_rt` (see below) | `hex_encode` and `hex_val` are their twins, `ct_eq` is equality; all total |
 | `time.rt` | `format_rfc3339`, `parse_rfc3339`, with `exo_vault_rt`'s calendar arithmetic | total; a parsed time is within 2^46 s of 1970 |
-| `stored.rt` | the credential file's JSON: `to_json`, `from_json` (a reader for exactly that shape) | the reader (`read_fields` and the functions under it) is total for every text; what `from_json` reads has an `is_id` id, and an `is_id` parent if any |
+| `stored.rt` | the credential file's JSON: `to_json`, `from_json` (a reader for exactly that shape) | `from_json` is total for every text; what it reads has an `is_id` id, and an `is_id` parent if any |
 | `store.rt` | `CredentialStore`, `DirStore` (`#[unconfined]` methods), `MemStore` | `MemStore::find` stays in bounds |
 | `credential.rt` | `Credential`, `Issued`, `Listing`, `load`, `list_all`, `list`, `check_expiry`, `issue`, `revoke`, `authenticate`, `authenticate_line`, `line_top`, `state`, `exchange_expiry`, `exchange`, `is_prunable`, `prune`, `parse_duration` | see "What is proved", points 6 to 9 |
 | `tests.rt`, `credential_tests.rt` | the twin's tests, and the differential tests (Rust dialect, `#![dialect(Rust)]`) | tests are proved safe, and run by `rattle_test` |
@@ -25,8 +25,22 @@ Rust twin `//rust/crates/exo_access` beside it.
 ## What is proved
 
 `bazel build //rt/crates/exo_access:exo_access_rt` proves every function: no undefined
-behaviour anywhere, `#[total]` where marked, and these contracts. No `proved = False`, no
-`unproved` module, no axiom.
+behaviour anywhere, every function total (see "Totality" below), and these contracts.
+No `proved = False`, no `unproved` module, no axiom.
+
+**Totality.** The crate is `#![total]`: every function ends and does not panic, in both
+halves, the parsers (`is_name`, `Identity::parse`, `Chain::parse`, `VaultId::parse`,
+`OrgBuilder`) and `from_json` included. A function generic over `CredentialStore` or
+`RandomSource` is total when its store's and source's methods are (Rattle's rule for
+generic functions): with `MemStore` and a source whose `fill` is total, `issue`,
+`exchange`, `prune` and the rest are total. Out of scope by design, and `#[partial]`:
+`DirStore`'s methods (`ensure_dir`, `read`, `write`, `names` and `remove` do IO whose
+ending depends on the file system; `describe` formats a `Path`, whose `Display` has no
+contract in `std`), `OsRandom::fill` (the system's random source), and the test
+functions in `tests.rt` and `credential_tests.rt` (they may panic, through `assert!`
+and `unwrap`, and many call the Rust twin). A planted loop that does not shrink in
+`insert_text`, which has no mark of its own, was refused, so the crate default reaches
+it.
 
 1. **The decision is the reach** (`decide(reach, v)`). `reach(org, chain)` is `Ok r`
    exactly when `access.chain_ok org chain.ids` holds, and then for every vault `v`,
@@ -80,11 +94,9 @@ behaviour anywhere, `#[total]` where marked, and these contracts. No `proved = F
    store came out of `is_id`. `same_hash(a, b)` is true exactly when `a ≡ b` (the
    constant-time loop of `exo_hash_rt`'s `ct_eq`, with its proof, `proofs/Ct.antt`).
    `format_token` returns `hex id` and `exg_ ++ hex id ++ _ ++ hex secret`.
-7. **Credential files** (`stored.rt`). The reader of the JSON shape (`read_fields`
-   and every function under it) is total: every reader function returns where it
-   stopped, and its contract says the position moves forward and stays in the text,
-   which gives each loop its measure. `from_json` itself is not marked total, because
-   it calls `Chain::parse`, which is not. A credential it reads has an id that `is_id`
+7. **Credential files** (`stored.rt`). `from_json` is total: every reader function
+   returns where it stopped, and its contract says the position moves forward and
+   stays in the text, which gives each loop its measure. A credential it reads has an id that `is_id`
    accepts, and so has its parent, if it names one; its chain is a `Chain`, so it
    keeps `IsChain`. `load(store, id)` returns only the credential named `id`, and
    only for an `id` that `is_id` accepts (`c.id ≡ id`).
@@ -170,8 +182,8 @@ No goal is open. What the contracts leave unsaid:
   reference's `what_a_chain_reaches` and `a_chain_that_is_refused_stays_refused_when_it_grows`
   are ported as tests over this crate's own chains (the latter up to length 4).
 - **Parsing.** `is_name`, `Identity::parse`, `VaultId::parse`, `Chain::parse` and
-  `OrgBuilder` are proved free of undefined behaviour, with no functional contract. They
-  are differential-tested.
+  `OrgBuilder` are proved total and free of undefined behaviour, with no functional
+  contract. They are differential-tested.
 - **Error messages** carry no contract; they are compared with the Rust twin's.
 
 - **The credential half: what is left unsaid.** That `token_hash` and `log_ref` compute
@@ -184,12 +196,9 @@ No goal is open. What the contracts leave unsaid:
   make and on 3,000 times). That a new credential's id is an `is_id` (it is `hex` of six
   bytes; the store refuses any other name on write). The order of a `Listing`, and what
   `prune` removes from the store.
-- **Totality in the credential half.** The token, hex, SHA-256 and time functions, the
-  JSON reader functions up to `read_fields` (not `from_json`, which calls the non-total
-  `Chain::parse`), `line_top`, `state`, `exchange_expiry`, `is_prunable`, `is_live`,
-  `log_ref` and `matches_token` are `#[total]`. The functions generic over the store
-  and the random source are not: marking them would require it of every store's
-  methods, and `DirStore`'s do IO. They are proved free of undefined behaviour.
+- **Totality of the IO.** `DirStore`'s methods and `OsRandom::fill` are `#[partial]`
+  (see "Totality" above), so `issue`, `exchange` and the rest over a `DirStore` or
+  `OsRandom` are proved free of undefined behaviour, not to end.
 
 ## The `exo_hash` boundary
 
@@ -332,10 +341,10 @@ None blocked the port. Worth knowing:
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without tests) | 3,877 (the access half 1,730, the credential half 2,147) |
-| Tests (`src/tests.rt`, `src/credential_tests.rt`) | 3,017 (975 and 2,042) |
+| Code (`src/*.rt` without tests) | 3,891 (`error`, `identity`, `lib`, `org`, `reach`, `vault_id` 1,775; the credential modules 2,116) |
+| Tests (`src/tests.rt`, `src/credential_tests.rt`) | 3,154 (1,029 and 2,125) |
 | Specs (`specs/*.antt`) | 408 |
-| Proofs (`proofs/*.antt`) | 599 |
+| Proofs (`proofs/*.antt`) | 620 |
 
 The twin's credential half is 1,544 lines with its unit tests (`credential.rs` 497,
 `store.rs` 304, `stored.rs` 404, `time.rs` 209, `token.rs` 130); the native one is

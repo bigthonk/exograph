@@ -1,4 +1,5 @@
 #![targets("x86_64-linux")]
+#![total]
 
 //! exo_access_rt: identities, chains, vault ids, who reaches which vault (contract 7.1
 //! to 7.3), and the bearer tokens of the hosted server (7.4), written in plain Rattle
@@ -15,6 +16,9 @@
 //! [`CredentialStore`] and a [`RandomSource`]. They are confined: only [`DirStore`]
 //! touches files and only [`OsRandom`] asks for random bytes, and their methods are the
 //! only `#[unconfined]` code outside the tests.
+//!
+//! The crate is `#![total]`. Only the IO (`DirStore`'s methods, `OsRandom::fill`) and
+//! the tests are `#[partial]`.
 
 pub mod credential;
 mod ct;
