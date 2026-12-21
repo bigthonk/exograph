@@ -172,6 +172,7 @@ pub trait EventStream: Drop {
 pub struct NoStream;
 
 impl EventStream for NoStream {
+    #[total]
     fn next(&mut self, _wait: Duration) -> Next {
         Next::End
     }

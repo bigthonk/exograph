@@ -342,20 +342,37 @@ fn response_bytes_agree_with_the_twin() {
     }
     assert!(reason(413) == exo_http::response::reason(413));
     assert!(reason(431) == exo_http::response::reason(431));
-    let mut ours_event = Vec::new();
-    let mut theirs_event = Vec::new();
-    let event = Event { event: None, data: Some("a\nb".to_string()), id: Some("1".to_string()), retry: Some(3000) };
-    encode_event(&event, &mut ours_event);
+    same_event(None, Some("a\nb"), Some("1"), Some(3000));
+    same_event(Some("tick"), Some("a\nb"), Some("1"), Some(3000));
+    same_event(Some("a\rb"), Some("data"), Some("id"), None);
+    same_event(Some("a\nb"), Some("data"), Some("id"), None);
+    same_event(Some("ok"), Some("data"), Some("a\rb"), None);
+    same_event(Some("ok"), Some("data"), Some("a\0b"), None);
+}
+
+#[unconfined]
+fn same_event(event: Option<&str>, data: Option<&str>, id: Option<&str>, retry: Option<u64>) {
+    let mut ours = Vec::new();
+    let mut theirs = Vec::new();
+    encode_event(
+        &Event {
+            event: event.map(str::to_string),
+            data: data.map(str::to_string),
+            id: id.map(str::to_string),
+            retry,
+        },
+        &mut ours,
+    );
     exo_http::response::encode_event(
         &exo_http::response::Event {
-            event: None,
-            data: Some("a\nb".to_string()),
-            id: Some("1".to_string()),
-            retry: Some(3000),
+            event: event.map(str::to_string),
+            data: data.map(str::to_string),
+            id: id.map(str::to_string),
+            retry,
         },
-        &mut theirs_event,
+        &mut theirs,
     );
-    assert!(ours_event == theirs_event);
+    assert!(ours == theirs);
 }
 
 fn ip(text: &str) -> std::net::IpAddr {
@@ -422,6 +439,34 @@ fn same_bearer(headers: &[(&str, &str)]) {
         (None, None) => {}
         _ => assert!(false),
     }
+}
+
+#[unconfined]
+fn same_host_list(ours: &[AllowedHost], twin: &[exo_http::policy::AllowedHost]) {
+    assert!(ours.len() == twin.len());
+    let mut i = 0usize;
+    while i < ours.len() {
+        match (ours.get(i), twin.get(i)) {
+            (Some(a), Some(b)) => {
+                assert!(a.host.as_str() == b.host.as_str());
+                assert!(a.port == b.port);
+                assert!(a.authority().as_str() == b.authority().as_str());
+            }
+            _ => assert!(false),
+        }
+        i += 1;
+    }
+}
+
+#[unconfined]
+fn same_hosts(local: std::net::IpAddr, extra: &[AllowedHost]) {
+    let mut twin_extra: Vec<exo_http::policy::AllowedHost> = Vec::new();
+    for host in extra {
+        twin_extra.push(exo_http::policy::AllowedHost { host: host.host.clone(), port: host.port });
+    }
+    let ours = hosts_served(local, extra);
+    let twin = exo_http::policy::hosts_served(local, &twin_extra);
+    same_host_list(&ours, &twin);
 }
 
 #[unconfined]
@@ -504,21 +549,39 @@ fn policy_agrees_with_the_twin() {
     same_bearer(&[]);
     same_bearer(&[("authorization", "Bearer a"), ("authorization", "Bearer b")]);
 
-    let served = hosts_served(ip("127.0.0.1"), &[]);
-    let twin_served = exo_http::policy::hosts_served(ip("127.0.0.1"), &[]);
-    assert!(served.len() == twin_served.len());
-    let mut hi = 0usize;
-    while hi < served.len() {
-        match (served.get(hi), twin_served.get(hi)) {
-            (Some(ours), Some(theirs)) => {
-                assert!(ours.host.as_str() == theirs.host.as_str());
-                assert!(ours.port == theirs.port);
-                assert!(ours.authority().as_str() == theirs.authority().as_str());
-            }
-            _ => assert!(false),
+    same_hosts(ip("127.0.0.1"), &[]);
+    same_hosts(ip("0.0.0.0"), &[]);
+    same_hosts(ip("::"), &[]);
+    same_hosts(ip("::1"), &[]);
+    let extra = match AllowedHost::parse("memory.example.org:8443") {
+        Some(host) => host,
+        None => {
+            assert!(false);
+            AllowedHost { host: "memory.example.org".to_string(), port: Some(8443) }
         }
-        hi += 1;
+    };
+    let twin_extra = match exo_http::policy::AllowedHost::parse("memory.example.org:8443") {
+        Some(host) => host,
+        None => {
+            assert!(false);
+            exo_http::policy::AllowedHost { host: "memory.example.org".to_string(), port: Some(8443) }
+        }
+    };
+    same_hosts(ip("192.0.2.10"), &[extra.clone(), extra.clone()]);
+    let served = hosts_served(ip("127.0.0.1"), &[extra]);
+    let twin_served = exo_http::policy::hosts_served(ip("127.0.0.1"), &[twin_extra]);
+    same_host_list(&served, &twin_served);
+    for name in [
+        "memory.example.org:8443",
+        "memory.example.org",
+        "memory.example.org:443",
+        "MEMORY.EXAMPLE.ORG:8443",
+    ] {
+        assert!(names_allowed_host(name, &served) == exo_http::policy::names_allowed_host(name, &twin_served));
     }
+    same_refusal("/mcp", &[("host", "memory.example.org:8443")], &served, &twin_served);
+    same_refusal("/mcp", &[("host", "memory.example.org")], &served, &twin_served);
+    same_refusal("/mcp", &[("host", "memory.example.org:443")], &served, &twin_served);
     match AllowedHost::parse("[::1]:9") {
         Some(ours) => match exo_http::policy::AllowedHost::parse("[::1]:9") {
             Some(theirs) => assert!(ours.authority().as_str() == theirs.authority().as_str()),
@@ -815,18 +878,6 @@ fn response_heads_agree_with_the_twin() {
     encode_chunk(&[b'x'; 26], &mut ours_chunk);
     exo_http::response::encode_chunk(&[b'x'; 26], &mut theirs_chunk);
     assert!(ours_chunk == theirs_chunk);
-    let mut ours_event = Vec::new();
-    let mut theirs_event = Vec::new();
-    let event = Event { event: None, data: Some("a\r\nb\rc".to_string()), id: Some("1".to_string()), retry: None };
-    encode_event(&event, &mut ours_event);
-    exo_http::response::encode_event(
-        &exo_http::response::Event {
-            event: None,
-            data: Some("a\r\nb\rc".to_string()),
-            id: Some("1".to_string()),
-            retry: None,
-        },
-        &mut theirs_event,
-    );
-    assert!(ours_event == theirs_event);
+    same_event(Some("tick"), Some("a\r\nb\rc"), Some("1"), None);
+    same_event(Some("a\nb"), Some("a\r\nb\rc"), Some("id\rx"), None);
 }

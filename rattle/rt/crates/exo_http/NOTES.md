@@ -8,8 +8,9 @@ differential tests can link the Rust-dialect twin beside it.
 `bazel build //rt/crates/exo_http:exo_http_rt` proves the crate, and the same build proves
 the `#[test]` functions.
 
-- Every function in `parse`, `response` and `policy` is `#[total]`: it does not panic, it
-  ends, and it does no IO. `#![total(derives)]` makes the standard derives total.
+- Every function in `parse`, `response` and `policy` is `#[total]`, including
+  `NoStream::next`: it does not panic, it ends, and it does no IO. `#![total(derives)]`
+  makes the standard derives total.
 - The parser is bounded. `Parser` has the ghost invariant `pos ≤ length buf`. `rest` and
   `buffered` say how that cursor relates to the buffer. A finished line advances `pos`.
 - `parse_request` promises `used ≤ length input` when it returns a whole request. The
@@ -41,9 +42,12 @@ table, small head limits, request-line and header pieces, and both parsers fed i
 piece, in two pieces, and one byte at a time. Each head those feeds produce is compared
 in full: method, target, path, query, authority, version, framing, keep-alive, expect,
 and every header. Response bytes cover version, keep-alive, each delimiter and a date,
-plus chunk encoding and event data that holds CR. Policy checks cover allowed hosts,
-the bearer token and its refusals, `hosts_served`, `AllowedHost::authority`, the host
-and origin refusals, and sources.
+plus chunk encoding and event lines. Event comparisons cover an `event` name, and an
+`event` or `id` that holds CR, LF or NUL, which the encoder leaves out. Policy checks
+cover allowed hosts, the bearer token and its refusals, `hosts_served` for loopback, the
+unspecified address, an IPv6 bound address and a repeated `--allowed-host`,
+`AllowedHost::authority`, a host allowed on one port only, the host and origin refusals,
+and sources.
 
 The unit tests in `src/tests/` are the twin's tests, written without `unwrap`. The
 server tests start the server on `127.0.0.1:0` and speak to it over a loopback socket.
@@ -84,7 +88,8 @@ APIs are present. The gaps that changed the port are proof gaps, not missing fun
 - A caller sees only a callee's contract, so `take_line`, `take_head_line`, `take_data`,
   `consume`, `rest` and `buffered` state how `pos` and `buf` change. Without those
   clauses the head and body loop measures do not prove.
-- `IpAddr` implements `Display`, which `Source::name` uses.
+- `IpAddr` implements `Display`, which `AllowedHost::ip` uses. `Source::name` writes the
+  address itself.
 - Derived `Debug` on `TcpListener` and `AtomicBool` is not total, so `Server` and
   `Stopper` do not derive it.
 - A constant that calls `Duration::from_secs` needs `const_eval = True` on the library
